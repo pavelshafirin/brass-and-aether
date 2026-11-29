@@ -188,7 +188,7 @@ const NET = (() => {
         this.gaps.push(now - this.lastArr - (s.k - this.lastK) * 50);
         if (this.gaps.length > 60) this.gaps.shift();
         const sorted = this.gaps.slice().sort((a, b) => a - b);
-        this.lead = Math.max(1, Math.min(10, Math.ceil(Math.max(0, sorted[Math.floor(sorted.length * 0.9)] || 0) / 50) + 1));
+        this.lead = Math.max(1, Math.min(10, Math.ceil(Math.max(0, (sorted[Math.floor(sorted.length * 0.9)] || 0) - 20) / 50) + 1));   // jitter under 20 ms: one snapshot
       }
       this.lastArr = now;
       this.arrivals.push(now); while (this.arrivals.length && now - this.arrivals[0] > 2000) this.arrivals.shift();

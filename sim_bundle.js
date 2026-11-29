@@ -562,6 +562,7 @@ class Game {
     this.cmds = [];
     this.projectiles = [];
     this.path_queue = [];
+    this.path_now = 0;
     this.over = false;
     this.speed = 1.0;
     this.players = slots.map((sl, i) => new Player(i, sl[0], COLORS[i], sl[1], sl.length > 2 ? sl[2] : "concord"));
@@ -1054,6 +1055,7 @@ class Game {
 
   process_paths() {
     let budget = 16000;                 // A* nodes per tick: many short paths, or a few long ones
+    this.path_now = 8000;               // and for paths needed at once, by units that just got an order
     while (this.path_queue.length && budget > 0) {
       const u = this.ents.get(this.path_queue.shift());
       if (!u || u.dead || !u.path_pending || !u.path_goal) {
@@ -1143,7 +1145,13 @@ class Game {
         u.path_pending = false;
       } else {
         u.path = [];
-        if (!u.path_pending) {
+        if (this.path_now > 0) {
+          // a fresh order: find the way at once (within this tick's budget) so the unit doesn't stand for a tick
+          this.astar_nodes = 0;
+          u.path_pending = true;
+          this.compute_path(u);
+          this.path_now -= this.astar_nodes + 40;
+        } else if (!u.path_pending) {
           u.path_pending = true;
           this.path_queue.push(u.id);
         }

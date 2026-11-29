@@ -166,43 +166,22 @@ function connect(online) {
     showPanel("connect");
   };
 }
-// Guests see the host's game a few hundred milliseconds late. So that orders don't feel sluggish, a guest draws its own
-// units ahead of the host's (late) position along the velocity the host reports, i.e. along the real path, by about
-// that lateness. Right after a move order, before the host's answer can arrive, a unit sets off towards the click.
-function predictMove(ids, wx, wy, am = false) {
+// Guests see the host's game a little late. Drawing units ahead of the host's positions (tried) makes them swing about
+// whenever their path turns, so a guest's own units only turn to face the click at once, until the host's answer
+// shows them moving; everything drawn stays where the host says it is.
+function predictMove(ids, wx, wy) {
   if (!ws || !ws.remote || !G) return;
   const now = performance.now();
-  const spread = (0.6 * Math.sqrt(ids.length) + 0.5) * T;      // the group spreads out around the click
   for (const id of ids) {
     const e = G.ents.get(id);
     if (!e || e.isBld || e.owner !== G.me || !(D.units[e.kind].speed > 0) || (e.fl & (1 << 18) && e.kind === "sentinel")) continue;
-    e.pred = { sx: e.bx ?? e.x, sy: e.by ?? e.y, tx: wx, ty: wy, t0: now, spread, am };
+    e.pred = { tx: wx, ty: wy, t0: now };
   }
 }
-// the drawing offset (lx, ly) of one of the guest's own units, eased towards its goal each frame
-function predict(e, now, dt) {
-  const p = e.pred;
-  // only after this player's own orders (a unit stopping to fight on its own would be drawn past where it stops)
-  const spd = (D.units[e.kind].speed || 0) * T, L = Math.min(0.5, G.predLag || 0.4) * (p && p.am ? 0.5 : 1);
-  let gx = p ? (e.vx || 0) * L : 0, gy = p ? (e.vy || 0) * L : 0;
-  const v = Math.hypot(e.vx || 0, e.vy || 0);
-  if (p) {
-    const t = (now - p.t0) / 1000;
-    const dist = Math.hypot(p.tx - p.sx, p.ty - p.sy) || 1;
-    // until the host shows the unit going: a short start towards the click (never more than halfway there)
-    const along = Math.min(spd * Math.min(t, L), dist * 0.5);
-    const kx = p.sx + (p.tx - p.sx) / dist * along - e.bx, ky = p.sy + (p.ty - p.sy) / dist * along - e.by;
-    const w = Math.min(1, v / (0.5 * spd || 1));                  // 0: host not moving yet, 1: host under way
-    gx = kx * (1 - w) + gx * w; gy = ky * (1 - w) + gy * w;
-    // ease off near the clicked spot: each unit stops somewhere in the group's spread around it
-    const rem = Math.max(0, Math.hypot(p.tx - e.bx, p.ty - e.by) - p.spread), g = Math.hypot(gx, gy);
-    if (g > rem) { gx *= rem / g; gy *= rem / g; }
-    if (t > L + 0.8 && w < 0.2) e.pred = null;                    // the host never moved it (or it has arrived)
-  }
-  const a = Math.min(1, dt * 10);
-  e.lx = (e.lx || 0) + (gx - (e.lx || 0)) * a; e.ly = (e.ly || 0) + (gy - (e.ly || 0)) * a;
-  e.x += e.lx; e.y += e.ly;
-  if (p && v < 0.2 * spd && Math.hypot(e.lx, e.ly) > 2) e.face = Math.atan2(e.ly, e.lx);
+function predict(e, now) {
+  const p = e.pred, t = (now - p.t0) / 1000, spd = (D.units[e.kind].speed || 0) * T;
+  if (t > Math.min(1, (G.predLag || 0.3) + 0.3) || Math.hypot(e.vx || 0, e.vy || 0) > 0.3 * spd) { e.pred = null; return; }
+  if (Math.hypot(p.tx - e.x, p.ty - e.y) > 4) e.face = Math.atan2(p.ty - e.y, p.tx - e.x);
 }
 // leaving a room: a guest goes back to its own in-browser lobby
 function leaveRoom() {
@@ -1179,7 +1158,7 @@ function targetCommand(c, wx, wy, t, shift) {
   if (c === "amove") {
     // any unit or building under the cursor is attacked, your own included (even one of the selected units)
     if (t && !t.isRes && t.owner >= 0) { cmd({ c: "attack", ids, tid: t.id, q }); markerEnt(t, "#ff5040"); }
-    else { cmd({ c: "amove", ids, x: wx, y: wy, q }); marker(wx, wy, "#ff5040"); if (!q) predictMove(ids, wx, wy, true); }
+    else { cmd({ c: "amove", ids, x: wx, y: wy, q }); marker(wx, wy, "#ff5040"); if (!q) predictMove(ids, wx, wy); }
   } else if (c === "move") { cmd({ c: "move", ids, x: wx, y: wy, q }); marker(wx, wy, "#7fff7f"); if (!q) predictMove(ids, wx, wy); }
   else if (c === "gather") { if (t && (t.isRes || t.kind === "pump")) smartCommand(wx, wy, t, shift); }
   else if (c === "repair") { if (t && t.owner === G.me) { cmd({ c: "repair", ids, tid: t.id, q }); marker(t.x, t.y, "#ecd08a"); } }
@@ -1371,6 +1350,7 @@ const LOCK = (() => {
     else if (hoverEl) { if (hoverEl.onmouseleave) hoverEl.onmouseleave(); hoverEl = null; }
   });
   function place() { cur.style.transform = `translate(${x}px, ${y}px)`; }
+  let moveQueued = false;
   function under() {
     const el = document.elementFromPoint(x, y);
     return el || document.body;
@@ -1400,6 +1380,9 @@ const LOCK = (() => {
         x = Math.max(0, Math.min(innerWidth - 1, x + ev.movementX));
         y = Math.max(0, Math.min(innerHeight - 1, y + ev.movementY));
         place();
+        // fast mice send hundreds of moves a second: look up what's under the cursor once per frame
+        if (!moveQueued) { moveQueued = true; requestAnimationFrame(() => { moveQueued = false; if (!locked) return; const el = under(); hover(el); onMouseMove(fake(ev, el)); }); }
+        return;
       }
       const el = under();
       const f = fake(ev, el);
@@ -2256,19 +2239,20 @@ function frame(now) {
   clampCam();
   // interpolation
   const k = Math.min(1, (now - G.snapT) / (G.snapIv || 100));
-  const lead = !!(ws && ws.remote);
+  // a late snapshot: units glide on along their last step for up to half an interval instead of stopping dead
+  const ku = Math.min(1.5, (now - G.snapT) / (G.snapIv || 100));
   for (const e of G.ents.values()) {
     if (e.isRes) continue;
     let da = e.tf - e.sf; while (da > Math.PI) da -= R.TAU; while (da < -Math.PI) da += R.TAU;
     e.face = e.sf + da * k;                                     // tower turrets turn smoothly too
     if (e.isBld) continue;
-    e.x = e.bx = e.sx + (e.tx - e.sx) * k;
-    e.y = e.by = e.sy + (e.ty - e.sy) * k;
+    e.x = e.bx = e.sx + (e.tx - e.sx) * ku;
+    e.y = e.by = e.sy + (e.ty - e.sy) * ku;
     if (e.ttf != null) {
       let dt2 = e.ttf - e.tsf; while (dt2 > Math.PI) dt2 -= R.TAU; while (dt2 < -Math.PI) dt2 += R.TAU;
       e.turret = e.tsf + dt2 * k;
     }
-    if (lead && e.owner === G.me) predict(e, now, dt);
+    if (e.pred) predict(e, now);
   }
   const [mwx, mwy] = toWorld(m.x, m.y);
   G.hover = m.in && m.canvas ? entAt(mwx, mwy) : null;
