@@ -13,6 +13,12 @@ const NET = (() => {
   const watchers = new Set();
   const newCode = () => Array.from({ length: 5 }, () => ALPHA[Math.floor(Math.random() * ALPHA.length)]).join("");
   const cleanCode = (c) => String(c || "").toUpperCase().replace(/^BA-?/, "").replace(/[^A-Z0-9]/g, "").slice(0, 8);
+  // Network addresses: Google's STUN lets most home networks connect directly. Strict networks need a TURN relay:
+  // config.js (optional, next to the page) can set window.BA_ICE (a list of iceServers) or window.BA_TURN_API (a URL
+  // returning that list, e.g. Metered.ca's credentials endpoint).
+  let iceServers = Array.isArray(window.BA_ICE) ? window.BA_ICE : [{ urls: ["stun:stun.l.google.com:19302", "stun:stun1.l.google.com:19302"] }];
+  const iceReady = (typeof window.BA_TURN_API === "string" ? fetch(window.BA_TURN_API).then((r) => r.json()).then((l) => { if (Array.isArray(l)) iceServers = iceServers.concat(l); }).catch((e) => console.warn("TURN credentials", e)) : Promise.resolve());
+  const peerOpts = () => ({ config: { iceServers } });
 
   // ---- packing big snapshots: JSON text -> deflate-raw -> base64
   const canZip = typeof CompressionStream === "function" && typeof DecompressionStream === "function";
@@ -35,7 +41,7 @@ const NET = (() => {
     if (H) { H.info = info; return; }
     const h = H = { code: newCode(), info, sock, guests: new Map(), open: false, tries: 0 };
     const start = () => {
-      h.peer = new Peer(PREFIX + h.code);
+      h.peer = new Peer(PREFIX + h.code, peerOpts());
       h.peer.on("open", () => { h.open = true; for (const f of watchers) f(); });
       h.peer.on("error", (e) => {
         if (e && e.type === "unavailable-id" && h.tries++ < 5) { h.peer.destroy(); h.code = newCode(); start(); return; }
@@ -45,7 +51,7 @@ const NET = (() => {
       h.peer.on("disconnected", () => { if (H === h && !h.peer.destroyed) h.peer.reconnect(); });   // the introducer only; games carry on
       h.peer.on("connection", (conn) => hostConn(h, conn));
     };
-    start();
+    iceReady.then(start);
   }
   function hostConn(h, conn) {
     const md = conn.metadata || {};
@@ -117,7 +123,16 @@ const NET = (() => {
     start() {
       if (!ok) return setTimeout(() => this.drop("Online play couldn't load (the PeerJS library is missing)."), 0);
       this.status(`Looking for game ${this.code}…`);
-      this.peer = new Peer();
+      iceReady.then(() => this.open());
+    }
+    open() {
+      if (this.closed) return;
+      this.peer = new Peer(peerOpts());
+      // the browsers found each other but couldn't make a connection: say so instead of waiting forever
+      this.fail = setTimeout(() => {
+        if (!this.readyState) this.drop(`Couldn't connect to game ${this.code}: your two networks don't allow a direct connection. ` +
+          "Try another network, or play through the claude.ai link instead.");
+      }, 20000);
       this.peer.on("error", (e) => {
         if (e && e.type === "peer-unavailable") this.drop(`No game with the code ${this.code} is open right now.`);
         else if (!this.readyState) this.drop("Couldn't connect: " + ((e && (e.type || e.message)) || e));
@@ -131,6 +146,7 @@ const NET = (() => {
           this.snap = this.peer.connect(PREFIX + this.code, { label: "snap", reliable: false, serialization: "raw", metadata: md });
           this.snap.on("data", (d) => this.onSnapData(d));
           this.readyState = 1;
+          clearTimeout(this.fail);
           this.status(`Connected to game ${this.code} (direct link).`);
           if (this.onopen) this.onopen();
           this.ping = setInterval(() => { try { this.rel.send(JSON.stringify({ __ping: performance.now() })); } catch (e) { } }, 1000);
@@ -209,7 +225,7 @@ const NET = (() => {
     close() {
       if (this.closed) return;
       this.closed = true;
-      clearInterval(this.ping); clearInterval(this.pump);
+      clearInterval(this.ping); clearInterval(this.pump); clearTimeout(this.fail);
       try { this.peer && this.peer.destroy(); } catch (e) { }
     }
   }
