@@ -2633,6 +2633,7 @@ Object.assign(Game.prototype, {
 
   acquire(u, rad, only_air = false) {
     let best = null, bscore = 1e18;
+    const rng = only_air ? (this.aa_weapon(u)?.range ?? 0) * T : this.stat_range(u);
     for (const e of this.query(u.x, u.y, rad + 2 * T)) {
       if (e.owner === u.owner || e.owner < 0 || e.dead || e.hidden) continue;
       if (only_air) {
@@ -2643,11 +2644,18 @@ Object.assign(Game.prototype, {
       if (!this.visible_to(u.owner, e)) continue;
       const d = this.edge_dist(u, e);
       if (d > rad) continue;
-      const threat = (!e.is_bld && (e.data.dmg ?? 0) > 0) || (e.is_bld && e.data.dmg && e.done);
-      const score = d + (threat ? 0 : (!e.is_bld ? 300 : 900));
+      const score = this.target_score(u, e, d, rng);
       if (score < bscore) { best = e; bscore = score; }
     }
     return best;
+  },
+
+  // lower is better: armed enemies before workers and buildings, then whatever is already within reach (the wounded
+  // first, so shots finish kills instead of spreading out), then the nearest
+  target_score(u, e, d, rng) {
+    const threat = (!e.is_bld && (e.data.dmg ?? 0) > 0) || (e.is_bld && e.data.dmg && e.done);
+    const base = threat ? 0 : (!e.is_bld ? 300 : 900);
+    return base + (d <= rng ? (e.hp / (e.maxhp || 1)) * 2 * T : rng + d);
   },
 
   update_unit(u) {
@@ -3234,7 +3242,9 @@ Object.assign(Game.prototype, {
       if (!cand && aa) {          // nothing the main gun can hit: aircraft for the anti-air gun
         cand = this.acquire(u, chase ? sight : aa.range * T, true);
       }
-      if (cand && (!tg || this.edge_dist(u, cand) < this.edge_dist(u, tg) - T)) {
+      // switch only for a clearly better target (no flicker between two equal ones)
+      if (cand && cand !== tg && (!tg || this.target_score(u, cand, this.edge_dist(u, cand), rng) <
+          this.target_score(u, tg, this.edge_dist(u, tg), rng) - T)) {
         tg = cand;
         u.target = cand.id;
       }

@@ -166,33 +166,43 @@ function connect(online) {
     showPanel("connect");
   };
 }
-// Guests see the host's game about half a second late. So that a move order doesn't feel ignored, the guest's own
-// units set off at once along a straight line to the spot; as soon as the host's real position catches up (or the
-// real path turns away from that line, or nothing happens) the drawing hands back to it.
-function predictMove(ids, wx, wy) {
+// Guests see the host's game a few hundred milliseconds late. So that orders don't feel sluggish, a guest draws its own
+// units ahead of the host's (late) position along the velocity the host reports, i.e. along the real path, by about
+// that lateness. Right after a move order, before the host's answer can arrive, a unit sets off towards the click.
+function predictMove(ids, wx, wy, am = false) {
   if (!ws || !ws.remote || !G) return;
   const now = performance.now();
+  const spread = (0.6 * Math.sqrt(ids.length) + 0.5) * T;      // the group spreads out around the click
   for (const id of ids) {
     const e = G.ents.get(id);
     if (!e || e.isBld || e.owner !== G.me || !(D.units[e.kind].speed > 0) || (e.fl & (1 << 18) && e.kind === "sentinel")) continue;
-    e.pred = { sx: e.x, sy: e.y, tx: wx, ty: wy, t0: now, w: 0, done: false };
+    e.pred = { sx: e.bx ?? e.x, sy: e.by ?? e.y, tx: wx, ty: wy, t0: now, spread, am };
   }
 }
+// the drawing offset (lx, ly) of one of the guest's own units, eased towards its goal each frame
 function predict(e, now, dt) {
-  const p = e.pred, t = (now - p.t0) / 1000;
-  const dist = Math.hypot(p.tx - p.sx, p.ty - p.sy) || 1, ux = (p.tx - p.sx) / dist, uy = (p.ty - p.sy) / dist;
-  const along = Math.min(dist, (D.units[e.kind].speed || 0) * T * t);
-  // where the host's (late) position is along that line, and how far off it
-  const sa = (e.x - p.sx) * ux + (e.y - p.sy) * uy, perp = Math.abs((e.x - p.sx) * uy - (e.y - p.sy) * ux);
-  const lag = G.predLag || 0.7;
-  // hand back once the host's position has caught up with the prediction (after it got going), has left the line,
-  // or never started moving at all
-  if (!p.done && ((t > 0.15 && sa >= along - 2) || perp > 1.5 * T || t > lag + 3 || (t > lag + 0.6 && sa < 4))) p.done = true;
-  p.w = p.done ? Math.max(0, p.w - dt / 0.35) : Math.min(1, p.w + dt / 0.08);
-  if (p.done && p.w <= 0) { e.pred = null; return; }
-  e.x += (p.sx + ux * along - e.x) * p.w;
-  e.y += (p.sy + uy * along - e.y) * p.w;
-  if (p.w > 0.5 && along < dist) e.face = Math.atan2(uy, ux);
+  const p = e.pred;
+  // only after this player's own orders (a unit stopping to fight on its own would be drawn past where it stops)
+  const spd = (D.units[e.kind].speed || 0) * T, L = Math.min(0.5, G.predLag || 0.4) * (p && p.am ? 0.5 : 1);
+  let gx = p ? (e.vx || 0) * L : 0, gy = p ? (e.vy || 0) * L : 0;
+  const v = Math.hypot(e.vx || 0, e.vy || 0);
+  if (p) {
+    const t = (now - p.t0) / 1000;
+    const dist = Math.hypot(p.tx - p.sx, p.ty - p.sy) || 1;
+    // until the host shows the unit going: a short start towards the click (never more than halfway there)
+    const along = Math.min(spd * Math.min(t, L), dist * 0.5);
+    const kx = p.sx + (p.tx - p.sx) / dist * along - e.bx, ky = p.sy + (p.ty - p.sy) / dist * along - e.by;
+    const w = Math.min(1, v / (0.5 * spd || 1));                  // 0: host not moving yet, 1: host under way
+    gx = kx * (1 - w) + gx * w; gy = ky * (1 - w) + gy * w;
+    // ease off near the clicked spot: each unit stops somewhere in the group's spread around it
+    const rem = Math.max(0, Math.hypot(p.tx - e.bx, p.ty - e.by) - p.spread), g = Math.hypot(gx, gy);
+    if (g > rem) { gx *= rem / g; gy *= rem / g; }
+    if (t > L + 0.8 && w < 0.2) e.pred = null;                    // the host never moved it (or it has arrived)
+  }
+  const a = Math.min(1, dt * 10);
+  e.lx = (e.lx || 0) + (gx - (e.lx || 0)) * a; e.ly = (e.ly || 0) + (gy - (e.ly || 0)) * a;
+  e.x += e.lx; e.y += e.ly;
+  if (p && v < 0.2 * spd && Math.hypot(e.lx, e.ly) > 2) e.face = Math.atan2(e.ly, e.lx);
 }
 // leaving a room: a guest goes back to its own in-browser lobby
 function leaveRoom() {
@@ -604,7 +614,14 @@ function onSnap(m) {
       else { e.r = info.radius * T; e.maxhp = info.hp; e.air = info.tags.includes("air"); }
       G.ents.set(id, e);
     } else {
-      e.sx = e.x; e.sy = e.y; e.tx = x; e.ty = y; e.sf = e.face; e.tf = face;
+      if (!e.isBld && !e.isRes && G.snapT) {
+        // the host's velocity (px/s), smoothed; jumps (blink, unload) don't count
+        const ddt = Math.max(0.02, (now - G.snapT) / 1000), cap = (entInfo(e.kind).speed || 0) * T * 1.6;
+        let vx = (x - e.tx) / ddt, vy = (y - e.ty) / ddt;
+        if (Math.hypot(vx, vy) > cap) vx = vy = 0;
+        e.vx = (e.vx || 0) * 0.3 + vx * 0.7; e.vy = (e.vy || 0) * 0.3 + vy * 0.7;
+      }
+      e.sx = e.bx ?? e.x; e.sy = e.by ?? e.y; e.tx = x; e.ty = y; e.sf = e.face; e.tf = face;
       if (tface != null) { e.tsf = e.turret == null ? tface : e.turret; e.ttf = tface; }
       if (owner === G.me && hp < e.hp && !e.isRes) underAttack(e);
       if (!e.isRes || isVisible(e.x, e.y)) e.hp = hp;     // remembered amount until scouted again
@@ -622,7 +639,7 @@ function onSnap(m) {
     G.ents.delete(id); G.sel.delete(id);
   }
   // online snapshots come less regularly: interpolate over the measured interval
-  if (G.snapT) G.snapIv = Math.max(80, Math.min(400, (G.snapIv || 100) * 0.8 + (now - G.snapT) * 0.2));
+  if (G.snapT) G.snapIv = Math.max(45, Math.min(400, (G.snapIv || 100) * 0.8 + (now - G.snapT) * 0.2));
   G.snapT = now;
   for (const ev of m.ev) handleEvent(ev);
   computeFog();
@@ -1162,7 +1179,7 @@ function targetCommand(c, wx, wy, t, shift) {
   if (c === "amove") {
     // any unit or building under the cursor is attacked, your own included (even one of the selected units)
     if (t && !t.isRes && t.owner >= 0) { cmd({ c: "attack", ids, tid: t.id, q }); markerEnt(t, "#ff5040"); }
-    else { cmd({ c: "amove", ids, x: wx, y: wy, q }); marker(wx, wy, "#ff5040"); if (!q) predictMove(ids, wx, wy); }
+    else { cmd({ c: "amove", ids, x: wx, y: wy, q }); marker(wx, wy, "#ff5040"); if (!q) predictMove(ids, wx, wy, true); }
   } else if (c === "move") { cmd({ c: "move", ids, x: wx, y: wy, q }); marker(wx, wy, "#7fff7f"); if (!q) predictMove(ids, wx, wy); }
   else if (c === "gather") { if (t && (t.isRes || t.kind === "pump")) smartCommand(wx, wy, t, shift); }
   else if (c === "repair") { if (t && t.owner === G.me) { cmd({ c: "repair", ids, tid: t.id, q }); marker(t.x, t.y, "#ecd08a"); } }
@@ -2239,18 +2256,19 @@ function frame(now) {
   clampCam();
   // interpolation
   const k = Math.min(1, (now - G.snapT) / (G.snapIv || 100));
+  const lead = !!(ws && ws.remote);
   for (const e of G.ents.values()) {
     if (e.isRes) continue;
     let da = e.tf - e.sf; while (da > Math.PI) da -= R.TAU; while (da < -Math.PI) da += R.TAU;
     e.face = e.sf + da * k;                                     // tower turrets turn smoothly too
     if (e.isBld) continue;
-    e.x = e.sx + (e.tx - e.sx) * k;
-    e.y = e.sy + (e.ty - e.sy) * k;
+    e.x = e.bx = e.sx + (e.tx - e.sx) * k;
+    e.y = e.by = e.sy + (e.ty - e.sy) * k;
     if (e.ttf != null) {
       let dt2 = e.ttf - e.tsf; while (dt2 > Math.PI) dt2 -= R.TAU; while (dt2 < -Math.PI) dt2 += R.TAU;
       e.turret = e.tsf + dt2 * k;
     }
-    if (e.pred) predict(e, now, dt);
+    if (lead && e.owner === G.me) predict(e, now, dt);
   }
   const [mwx, mwy] = toWorld(m.x, m.y);
   G.hover = m.in && m.canvas ? entAt(mwx, mwy) : null;
