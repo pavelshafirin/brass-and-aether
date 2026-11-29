@@ -546,7 +546,7 @@
    ],
    "supply": 1,
    "time": 24,
-   "hp": 45,
+   "hp": 65,
    "armor": 0,
    "speed": 2.9,
    "radius": 0.32,
@@ -566,7 +566,8 @@
    "empower": {
     "idle": 4,
     "mult": 2,
-    "research": "patientHunter"
+    "research": "patientHunter",
+    "ap": "light"
    }
   },
   "sentinel": {
@@ -577,11 +578,11 @@
    ],
    "supply": 3,
    "time": 46,
-   "hp": 320,
+   "hp": 200,
    "armor": 2,
    "speed": 1.8,
    "radius": 0.6,
-   "dmg": 14.4,
+   "dmg": 7.2,
    "range": 0.8,
    "cd": 1.4,
    "sight": 9,
@@ -596,7 +597,7 @@
    "root": {
     "armor": 3,
     "range": 5,
-    "dmg": 14,
+    "dmg": 7,
     "slowRadius": 3,
     "slow": 0.4,
     "regen": 2
@@ -1058,7 +1059,10 @@
   "dragon": {
    "name": "Elder Dragon",
    "faction": "court",
-   "cost": [200, 1000],
+   "cost": [
+    200,
+    1000
+   ],
    "supply": 8,
    "time": 180,
    "hp": 1800,
@@ -1067,31 +1071,75 @@
    "radius": 1.1,
    "dmg": 18,
    "splash": 0.7,
-   "bonus": {"air": 4},
+   "bonus": {
+    "air": 4
+   },
    "range": 4,
    "cd": 1.3,
    "sight": 11,
-   "tags": ["beast", "air", "heavy"],
+   "tags": [
+    "beast",
+    "air",
+    "heavy"
+   ],
    "weapon": "dragonfire",
    "targets": "both",
    "ap": "light",
    "turn": 2.6,
    "hotkey": "",
    "boss": true,
-   "inertia": {"accel": 2.0, "turn": 1.9, "grip": 2.4},
-   "aura": {"radius": 6, "cdPct": 15},
-   "flight": {"time": 1.6, "hotkey": "F"},
-   "roar": {"radius": 6, "duration": 10, "cooldown": 35, "mult": 0.7, "hotkey": "R"},
-   "landed": {"armor": 5, "speed": 1.7, "dmg": 34, "splash": 1.4, "bonus": {}, "range": 4.5, "cd": 2.2, "sight": 10,
-              "weapon": "breath", "ap": "full", "targets": "ground", "turn": 2.0, "accel": 1.0, "aura": null, "inertia": null},
-   "traits": ["Boss: one at a time", "Flies with momentum", "In the air: fire at ground and air (light piercing), allies nearby attack 15% faster",
-              "Landed: armour 5, heavy fire breath that ignores armour (ground only), Roar"],
+   "inertia": {
+    "accel": 2.0,
+    "turn": 1.9,
+    "grip": 2.4
+   },
+   "aura": {
+    "radius": 6,
+    "cdPct": 15
+   },
+   "flight": {
+    "time": 1.6,
+    "hotkey": "F"
+   },
+   "roar": {
+    "radius": 6,
+    "duration": 10,
+    "cooldown": 35,
+    "mult": 0.7,
+    "hotkey": "R"
+   },
+   "landed": {
+    "armor": 5,
+    "speed": 1.7,
+    "dmg": 34,
+    "splash": 1.4,
+    "bonus": {},
+    "range": 4.5,
+    "cd": 2.2,
+    "sight": 10,
+    "weapon": "breath",
+    "ap": "light",
+    "targets": "ground",
+    "turn": 2.0,
+    "accel": 1.0,
+    "aura": null,
+    "inertia": null
+   },
+   "traits": [
+    "Boss: one at a time",
+    "Flies with momentum",
+    "In the air: fire at ground and air (light piercing), allies nearby attack 15% faster",
+    "Landed: armour 5, heavy fire breath (light piercing) (ground only), Roar"
+   ],
    "desc": "Hatched from a Dragon Roost fed with Sprigs. In the air it sweeps along with real momentum, breathes fire at ground and air targets and quickens the attacks of allies nearby. Land (F) and it gains armour and a far stronger fire breath against ground targets, and can Roar (R) to weaken the attacks of every enemy close by; take off again to fly."
   },
   "landship": {
    "name": "Landship",
    "faction": "concord",
-   "cost": [850, 600],
+   "cost": [
+    850,
+    600
+   ],
    "supply": 8,
    "time": 120,
    "hp": 2600,
@@ -1100,11 +1148,16 @@
    "radius": 1.45,
    "dmg": 70,
    "splash": 1.2,
-   "bonus": {"structure": 70},
+   "bonus": {
+    "structure": 70
+   },
    "range": 4.5,
    "cd": 3.2,
    "sight": 10,
-   "tags": ["mech", "heavy"],
+   "tags": [
+    "mech",
+    "heavy"
+   ],
    "weapon": "cannon",
    "targets": "ground",
    "ap": "full",
@@ -1115,17 +1168,82 @@
    "hotkey": "",
    "boss": true,
    "weapons": [
-    {"name": "Port Flamethrower", "weapon": "flame", "mount": [0.1, -0.95], "dir": -1.5708, "arc": 1.1, "range": 2.6, "dmg": 6, "splash": 0.8,
-     "bonus": {"infantry": 4, "plant": 6}, "cd": 0.3, "targets": "ground"},
-    {"name": "Starboard Flamethrower", "weapon": "flame", "mount": [0.1, 0.95], "dir": 1.5708, "arc": 1.1, "range": 2.6, "dmg": 6, "splash": 0.8,
-     "bonus": {"infantry": 4, "plant": 6}, "cd": 0.3, "targets": "ground"},
-    {"name": "Aft Anti-Air Turret", "weapon": "autocannon", "mount": [-0.8, -0.45], "turret": 4.5, "rest": 3.1416, "range": 6.5, "dmg": 8, "cd": 0.6,
-     "targets": "air", "ap": "light"},
-    {"name": "Aft Anti-Air Turret", "weapon": "autocannon", "mount": [-0.8, 0.45], "turret": 4.5, "rest": 3.1416, "range": 6.5, "dmg": 8, "cd": 0.6,
-     "targets": "air", "ap": "light"}
+    {
+     "name": "Port Flamethrower",
+     "weapon": "flame",
+     "mount": [
+      0.1,
+      -0.95
+     ],
+     "dir": -1.5708,
+     "arc": 1.1,
+     "range": 2.6,
+     "dmg": 6,
+     "splash": 0.8,
+     "bonus": {
+      "infantry": 4,
+      "plant": 6
+     },
+     "cd": 0.3,
+     "targets": "ground"
+    },
+    {
+     "name": "Starboard Flamethrower",
+     "weapon": "flame",
+     "mount": [
+      0.1,
+      0.95
+     ],
+     "dir": 1.5708,
+     "arc": 1.1,
+     "range": 2.6,
+     "dmg": 6,
+     "splash": 0.8,
+     "bonus": {
+      "infantry": 4,
+      "plant": 6
+     },
+     "cd": 0.3,
+     "targets": "ground"
+    },
+    {
+     "name": "Aft Anti-Air Turret",
+     "weapon": "autocannon",
+     "mount": [
+      -0.8,
+      -0.45
+     ],
+     "turret": 4.5,
+     "rest": 3.1416,
+     "range": 6.5,
+     "dmg": 8,
+     "cd": 0.6,
+     "targets": "air",
+     "ap": "light"
+    },
+    {
+     "name": "Aft Anti-Air Turret",
+     "weapon": "autocannon",
+     "mount": [
+      -0.8,
+      0.45
+     ],
+     "turret": 4.5,
+     "rest": 3.1416,
+     "range": 6.5,
+     "dmg": 8,
+     "cd": 0.6,
+     "targets": "air",
+     "ap": "light"
+    }
    ],
-   "traits": ["Boss: one at a time", "Counts as a building: anti-building attacks ignore its armour", "Bow cannon: double damage to buildings, aimed by turning the hull",
-              "Side flamethrowers cover only their own flank", "Two anti-air turrets aft"],
+   "traits": [
+    "Boss: one at a time",
+    "Counts as a building: anti-building attacks ignore its armour",
+    "Bow cannon: double damage to buildings, aimed by turning the hull",
+    "Side flamethrowers cover only their own flank",
+    "Two anti-air turrets aft"
+   ],
    "desc": "A land battleship rolled out of a Landship Slipway: a slow, enormously armoured siege engine that drives forwards or in reverse. Its great bow cannon (aimed by turning the whole hull) pierces all armour and does double damage to buildings; flamethrowers on each flank roast anything that swarms it, and two turrets aft shoot at aircraft. Engineers can repair it."
   }
  },
@@ -1846,7 +1964,10 @@
   "roost": {
    "name": "Dragon Roost",
    "faction": "court",
-   "cost": [200, 600],
+   "cost": [
+    200,
+    600
+   ],
    "time": 90,
    "hp": 1400,
    "armor": 4,
@@ -1854,25 +1975,46 @@
    "sight": 9,
    "needsBloom": true,
    "hotkey": "R",
-   "requires": ["shrine", "mooneyrie"],
+   "requires": [
+    "shrine",
+    "mooneyrie"
+   ],
    "boss": "dragon",
-   "hatch": {"min": 8, "extra": 10, "time": 180, "fast": 90},
+   "hatch": {
+    "min": 8,
+    "extra": 10,
+    "time": 180,
+    "fast": 90
+   },
    "desc": "A great nest of living stone and thorn around a slumbering egg. Sacrifice Sprigs into it (right-click it with Sprigs): with 8 the Elder Dragon starts to hatch (3 minutes); up to 10 more hurry it, each a little less, down to 1.5 minutes. The Roost crumbles away when the Dragon comes out. One Dragon at a time; every player is warned when a Roost has grown."
   },
   "slipway": {
    "name": "Landship Slipway",
    "faction": "concord",
-   "cost": [400, 250],
+   "cost": [
+    400,
+    250
+   ],
    "time": 75,
    "hp": 1800,
    "armor": 5,
    "size": 4,
    "sight": 9,
    "hotkey": "S",
-   "requires": ["works"],
+   "requires": [
+    "works"
+   ],
    "boss": "landship",
-   "complete": {"name": "Complete the Landship", "cost": [450, 350], "time": 120, "hotkey": "L",
-                "desc": "Rivet on the armour, mount the guns and fire the boilers: after 2 minutes the Slipway rolls out the Landship (needs 8 free supply)."},
+   "complete": {
+    "name": "Complete the Landship",
+    "cost": [
+     450,
+     350
+    ],
+    "time": 120,
+    "hotkey": "L",
+    "desc": "Rivet on the armour, mount the guns and fire the boilers: after 2 minutes the Slipway rolls out the Landship (needs 8 free supply)."
+   },
    "desc": "Gantries and a launching cradle for a land battleship. Once built, Complete the Landship (L) to finish the hull; the Slipway then becomes the Landship. One Landship at a time; every player is warned when a Slipway is finished."
   },
   "spire": {
@@ -2050,7 +2192,7 @@
    "time": 54,
    "hotkey": "L",
    "effect": {},
-   "desc": "Engineers can bury Landmines (B \u2192 L)."
+   "desc": "Engineers can bury Landmines (B → L)."
   },
   "camo": {
    "name": "Ghillie Suits",
@@ -2273,7 +2415,7 @@
     "sanctum"
    ],
    "effect": {},
-   "desc": "Briar Archers: an archer that hasn't shot for 4 seconds looses an empowered arrow for double damage (a glowing arrow shows it is ready)."
+   "desc": "Briar Archers: an archer that hasn't shot for 4 seconds looses an empowered arrow for double damage that pierces light armour (a glowing arrow shows it is ready)."
   },
   "venomGlands": {
    "name": "Venom Glands",

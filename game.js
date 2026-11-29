@@ -807,11 +807,11 @@ function handleEvent(ev) {
     if (w === "lightning") return;
     if (w === "dragonfire" || w === "breath") { bossBreath(aid, w, x1, y1, x2, y2); return; }
     const dist = Math.hypot(x2 - x1, y2 - y1);
-    const speeds = { grenade: 9, mortar: 6, rocket: 13, cannon: 18, glimmer: 5 };
+    const speeds = { grenade: 9, mortar: 6, rocket: 13, cannon: 18, glimmer: 7 };
     const ang = Math.atan2(y2 - y1, x2 - x1);
     if (speeds[w]) {
       const dur = Math.max(0.15, dist / (speeds[w] * T));
-      G.shots.push({ w, x1, y1, x2, y2, t0: now, dur: dur * 1000, ang });
+      G.shots.push({ w, x1, y1, x2, y2, t0: now, dur: dur * 1000, ang, tid: ev[7] });      // tid: a homing orb follows it
       if (w === "mortar" || w === "cannon") { for (let i = 0; i < 4; i++) smoke(x1 + Math.cos(ang) * 16, y1 + Math.sin(ang) * 16, 5, false); }
     } else if (w === "flame") {
       for (let i = 0; i < 7; i++) {
@@ -1024,7 +1024,7 @@ function clickSelect(ev) {
   const dbl = now - G.lastClick.t < 350 && G.lastClick.id === e.id;
   G.lastClick = { t: now, id: e.id };
   if ((dbl || ev.ctrlKey) && e.owner === G.me) {
-    const list = [...G.ents.values()].filter((o) => o.owner === G.me && o.kind === e.kind && onScreen(o) && !(o.fl & 16));
+    const list = [...G.ents.values()].filter((o) => o.owner === G.me && famKind(o) === famKind(e) && onScreen(o) && !(o.fl & 16));
     setSel(ev.shiftKey ? [...G.sel, ...list.map((o) => o.id)] : list.map((o) => o.id));
   } else if (ev.shiftKey && e.owner === G.me) {
     if (G.sel.has(e.id)) G.sel.delete(e.id); else G.sel.add(e.id);
@@ -1256,8 +1256,8 @@ addEventListener("keydown", (ev) => {
   if (k === "Tab") { ev.preventDefault(); G.subIdx = (G.subIdx || 0) + 1; G.cardSig = ""; selSound(); return; }
   const cardHas = (key) => currentButtons().some((b) => b && b.hotkey === key);
   if ((k === "q" || k === "Q") && !ctrl && !cardHas("Q")) {
-    const kinds = new Set(mySelected().map((e) => e.kind));
-    if (kinds.size) { setSel([...G.ents.values()].filter((e) => e.owner === G.me && kinds.has(e.kind) && !(e.fl & 16)).map((e) => e.id)); return; }
+    const kinds = new Set(mySelected().map(famKind));
+    if (kinds.size) { setSel([...G.ents.values()].filter((e) => e.owner === G.me && kinds.has(famKind(e)) && !(e.fl & 16)).map((e) => e.id)); return; }
   }
   if ((k === "z" || k === "Z") && !ctrl && !cardHas("Z")) { setSel([...G.ents.values()].filter((e) => e.owner === G.me && !e.isBld && !isWorker(e) && !(e.fl & 16)).map((e) => e.id)); return; }
   if (k === " " || k === "Backspace") {
@@ -1431,8 +1431,10 @@ function reqsMet(reqs) { return (reqs || []).every(hasBuilding); }
 
 // Subgroups: with mixed selections the command card shows one unit type's abilities at a time; Tab cycles.
 function subKinds(units) {
-  return [...new Set(units.map((e) => e.kind))].sort(kindOrder);
+  return [...new Set(units.map(famKind))].sort(kindOrder);
 }
+// a building's family: an upgraded building (Heavy Foundry) goes with its base (Foundry) for selection and orders
+function famKind(e) { return (e.isBld && D.buildings[e.kind] && D.buildings[e.kind].counts) || e.kind; }
 // selection order: casters (units with energy) first, so their spells are the default command card; then data order
 function kindOrder(a, b) {
   if (!G.korder) G.korder = Object.keys(D.units).concat(Object.keys(D.buildings));
@@ -1440,11 +1442,13 @@ function kindOrder(a, b) {
   return ca - cb || G.korder.indexOf(a) - G.korder.indexOf(b);
 }
 function activeKind(units) { const ks = subKinds(units); return ks.length ? ks[(G.subIdx || 0) % ks.length] : null; }
-function activeUnits(units) { const k = activeKind(units); return k ? units.filter((e) => e.kind === k) : units; }
+function activeUnits(units) { const k = activeKind(units); return k ? units.filter((e) => famKind(e) === k) : units; }
 // with only buildings selected (possibly several types), Tab picks whose command card is shown
 function activeBld(sel) {
   const blds = sel.filter((e) => e.isBld), k = activeKind(blds);
-  const of = blds.filter((e) => e.kind === k);
+  // the card of the family's most capable member (a Heavy Foundry's card has everything a Foundry's has, and more)
+  const n = (e) => (D.buildings[e.kind].trains || []).length;
+  const of = blds.filter((e) => famKind(e) === k).sort((a, b) => n(b) - n(a));
   return of.find((e) => !(e.extra && e.extra.p !== undefined)) || of[0] || null;
 }
 const ROMAN = ["", "I", "II", "III", "IV", "V"];
@@ -1733,8 +1737,10 @@ function currentButtons() {
     slots[d.addon.slot || 10] = { kind: "addonCmd", icon: R.icon("addonCmd"), hotkey: d.addon.hotkey, name: d.addon.name, cost: d.addon.cost, time: d.addon.time, desc: d.addon.desc,
       poor: !costOk(d.addon.cost), act: "addon" };
   }
-  if (d.convert && !(b.extra && b.extra.q)) {
-    const cv = d.convert, ok = cv.requiresAny.some(hasBuilding);
+  // refit: offered while any selected member of the family can still be refitted (and isn't busy)
+  const refitter = sel.find((e) => e.isBld && famKind(e) === famKind(b) && D.buildings[e.kind].convert && !(e.extra && (e.extra.q || e.extra.p !== undefined)));
+  if (refitter) {
+    const cv = D.buildings[refitter.kind].convert, ok = cv.requiresAny.some(hasBuilding);
     slots[cv.slot || 0] = { kind: "convert", icon: R.icon(cv.to, myColor(G.me)), hotkey: cv.hotkey, name: cv.name, cost: cv.cost, time: cv.time, desc: cv.desc,
       needAny: ok ? null : cv.requiresAny, locked: !ok, poor: !costOk(cv.cost), act: "convert" };
   }
@@ -1800,7 +1806,7 @@ function pressButton(b) {
   else if (b.act === "addon") { const ab = activeBld(sel); if (ab) cmd({ c: "addon", ids: [ab.id] }); }
   else if (b.act === "cancel" || b.act === "cancelBuild") { const ab = activeBld(sel); if (ab) cmd({ c: "cancel", ids: [ab.id] }); }
   else if (b.act === "convert") {
-    const ab = activeBld(sel), cv = ab && D.buildings[ab.kind].convert;
+    const ab = sel.find((e) => e.isBld && D.buildings[e.kind].convert && famKind(e) === activeKind(sel.filter((o) => o.isBld))), cv = ab && D.buildings[ab.kind].convert;
     if (!cv) return;
     if (b.locked) { SFX.play("error"); showMsg("Requires " + cv.requiresAny.map((r) => D.buildings[r].name).join(" or ") + ".", "bad"); return; }
     const free = sel.filter((e) => e.kind === ab.kind && !(e.extra && e.extra.q));
@@ -1996,7 +2002,7 @@ function traitsHtml(e, info) {
   for (const t of info.traits || []) chip(t, t, "txt");
   // temporary states
   const fl = e.fl || 0;
-  if (info.empower && (fl & (1 << 21))) chip("Empowered shot ready", `The next arrow deals ×${info.empower.mult} damage.`, "buff");
+  if (info.empower && (fl & (1 << 21))) chip("Empowered shot ready", `The next arrow deals ×${info.empower.mult} damage${info.empower.ap ? " and pierces " + info.empower.ap + " armour" : ""}.`, "buff");
   if (fl & 32) chip("Tonic", "Laudanum Tonic: faster movement and attacks.", "buff");
   if (fl & (1 << 25)) chip("Slowed", "Moves 40% slower.", "debuff");
   if (fl & (1 << 24)) chip("Entangled", "Held in place by roots.", "debuff");
@@ -2122,7 +2128,7 @@ function renderPanel() {
   const multi = subKinds(pool).length > 1;
   const sorted = sel.slice().sort((a, b) => kindOrder(a.kind, b.kind));        // casters first, like the command card
   for (const e of sorted) {
-    const c = document.createElement("div"); c.className = "mcell" + (e.kind === actK && multi ? " active" : ""); c.title = entInfo(e.kind).name + " · click: remove from selection · Shift-click: select only this · Ctrl-click: only this type";
+    const c = document.createElement("div"); c.className = "mcell" + (famKind(e) === actK && multi ? " active" : ""); c.title = entInfo(e.kind).name + " · click: remove from selection · Shift-click: select only this · Ctrl-click: only this type";
     const cv = document.createElement("canvas"); cv.width = cv.height = 48; cv.getContext("2d").drawImage(R.icon(e.kind, myColor(e.owner)), 0, 0);
     c.appendChild(cv);
     const f = e.hp / e.maxhp;
@@ -2486,6 +2492,7 @@ function frame(now) {
   G.shots = G.shots.filter((s) => now - s.t0 < s.dur);
   for (const s of G.shots) {
     const p = (now - s.t0) / s.dur;
+    if (s.tid != null) { const te = G.ents.get(s.tid); if (te) { s.x2 = te.x; s.y2 = te.y; } }     // homing: follows its target
     if (s.w === "glimmer") {
       // Glimmerwing witchfire: a lobbed, flickering orb with a sparkling trail
       const x = s.x1 + (s.x2 - s.x1) * p, y = s.y1 + (s.y2 - s.y1) * p, hh = Math.sin(p * Math.PI) * 40;

@@ -111,7 +111,7 @@ const COURT_DRINK = 3.5;      // seconds per drink; up to 3 Sprigs drink from a 
 const VENT_SLOTS = 3;
 const FACTIONS = DATA["factions"];
 const MAX_SUPPLY = 200;
-const PROJ_SPEED = { "grenade": 9, "mortar": 6, "rocket": 13, "cannon": 18, "glimmer": 5 };
+const PROJ_SPEED = { "grenade": 9, "mortar": 6, "rocket": 13, "cannon": 18, "glimmer": 7 };
 const DELAYED = { "lightning": 1.4 };     // strikes that land a fixed time after the warning
 const ARMOR_PCT = 0.10, ARMOR_CAP = 0.80;  // each armour point blocks 10% of damage, at most 80%
 // armour piercing: "light" halves the armour that counts, "full" ignores it (absent = "none")
@@ -3394,9 +3394,10 @@ Object.assign(Game.prototype, {
       splash = 0;
     }
     a.fired = 0.3;
-    const ap = this.stat_ap(a, w);
+    let ap = this.stat_ap(a, w);
     if (w == null && this.empower_ready(a)) {
       dmg *= a.data.empower.mult;              // Patient Hunter: the first arrow after a pause hits twice as hard
+      if (a.data.empower.ap && ap === "none") ap = a.data.empower.ap;      // ... and pierces light armour
     }
     a.shot_tick = this.tick;
     if (a.rooted && truthy(a.data.root)) {
@@ -3425,7 +3426,7 @@ Object.assign(Game.prototype, {
       t.shred = Math.min(sh.max, t.shred + sh.armor);
       t.shred_t = sh.duration;
     }
-    this.events.push(["shot", a.id, weapon, Math.round(a.x), Math.round(a.y), Math.round(t.x), Math.round(t.y)]);
+    this.events.push(["shot", a.id, weapon, Math.round(a.x), Math.round(a.y), Math.round(t.x), Math.round(t.y)].concat(weapon === "glimmer" && t.id != null ? [t.id] : []));
     const ff = truthy(a.data.friendlyFire);
     // projectile fields: ap = armour piercing, src = the attacker (anti-building and other per-attacker rules),
     // core = radius (px) round the impact where the blast pierces fully (mortar shells), nobld = spares buildings
@@ -3438,7 +3439,7 @@ Object.assign(Game.prototype, {
     } else if (Object.prototype.hasOwnProperty.call(PROJ_SPEED, weapon)) {
       const dist = Math.hypot(t.x - a.x, t.y - a.y);
       const tt = Math.max(0.15, dist / (PROJ_SPEED[weapon] * T));
-      const homing = (weapon === "rocket" || weapon === "cannon" || t.owner === a.owner || t.air) && t.id != null;
+      const homing = (weapon === "rocket" || weapon === "cannon" || weapon === "glimmer" || t.owner === a.owner || t.air) && t.id != null;
       this.projectiles.push({"t": tt, "tid": homing ? t.id : null, "x": t.x, "y": t.y,
                              "dmg": dmg, "extra": extra, "splash": splash, "owner": a.owner,
                              "w": weapon, "air": t.air, "ap": ap, "ff": ff, "src": a, "core": core, "nobld": false});
