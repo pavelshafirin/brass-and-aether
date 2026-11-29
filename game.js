@@ -180,7 +180,9 @@ function predictMove(ids, wx, wy) {
 }
 function predict(e, now) {
   const p = e.pred, t = (now - p.t0) / 1000, spd = (D.units[e.kind].speed || 0) * T;
-  if (t > Math.min(1, (G.predLag || 0.3) + 0.3) || Math.hypot(e.vx || 0, e.vy || 0) > 0.3 * spd) { e.pred = null; return; }
+  // hand back once the host shows it heading for the click (or after a while)
+  const vx = e.vx || 0, vy = e.vy || 0, v = Math.hypot(vx, vy), dx = p.tx - e.x, dy = p.ty - e.y, d = Math.hypot(dx, dy) || 1;
+  if (t > Math.min(1, (G.predLag || 0.3) + 0.3) || (v > 0.3 * spd && (vx * dx + vy * dy) / (v * d) > 0.5)) { e.pred = null; return; }
   if (Math.hypot(p.tx - e.x, p.ty - e.y) > 4) e.face = Math.atan2(p.ty - e.y, p.tx - e.x);
 }
 // leaving a room: a guest goes back to its own in-browser lobby
@@ -417,6 +419,7 @@ function startGame(m) {
     keys: {}, mouse: { x: innerWidth / 2, y: innerHeight / 2, in: false, canvas: false }, drag: null, pan: null, lastClick: { t: 0, id: 0 },
     lastAttackAlert: -99999, hover: null, cardSig: "", idleIdx: 0, hallIdx: 0,
   };
+  G.hz = m.hz || 20; window.BA_STEP = 1000 / G.hz;      // game ticks per second (the transports pace snapshots by it)
   G.terrainCanvas = R.terrain(w, h, T, terrain, levels, m.seed);
   // minimap layers: full-colour terrain (inside vision) over a greyed-out copy (outside vision)
   const mk = () => { const c = document.createElement("canvas"); c.width = c.height = 200; return c; };
@@ -595,10 +598,10 @@ function onSnap(m) {
     } else {
       if (!e.isBld && !e.isRes && G.snapT) {
         // the host's velocity (px/s), smoothed; jumps (blink, unload) don't count
-        const ddt = Math.max(0.02, (now - G.snapT) / 1000), cap = (entInfo(e.kind).speed || 0) * T * 1.6;
+        const ddt = Math.max(1, m.k - (G.lastK ?? m.k - 1)) / (G.hz || 30), cap = (entInfo(e.kind).speed || 0) * T * 1.6;
         let vx = (x - e.tx) / ddt, vy = (y - e.ty) / ddt;
         if (Math.hypot(vx, vy) > cap) vx = vy = 0;
-        e.vx = (e.vx || 0) * 0.3 + vx * 0.7; e.vy = (e.vy || 0) * 0.3 + vy * 0.7;
+        e.vx = vx; e.vy = vy;
       }
       e.sx = e.bx ?? e.x; e.sy = e.by ?? e.y; e.tx = x; e.ty = y; e.sf = e.face; e.tf = face;
       if (tface != null) { e.tsf = e.turret == null ? tface : e.turret; e.ttf = tface; }
@@ -618,8 +621,13 @@ function onSnap(m) {
     G.ents.delete(id); G.sel.delete(id);
   }
   // online snapshots come less regularly: interpolate over the measured interval
-  if (G.snapT) G.snapIv = Math.max(45, Math.min(400, (G.snapIv || 100) * 0.8 + (now - G.snapT) * 0.2));
-  G.snapT = now;
+  if (G.snapT) G.snapIv = Math.max(25, Math.min(400, (G.snapIv || 100) * 0.8 + (now - G.snapT) * 0.2));
+  G.snapT = now; G.lastK = m.k;
+  // a steady clock in game ticks: where "now" is in the game, smoothed over many snapshots so arrival jitter doesn't
+  // show (it follows quickly when snapshots run ahead of it, slowly when they come late)
+  const kOff = m.k - now * (G.hz || 30) / 1000;
+  if (G.kOff == null || Math.abs(kOff - G.kOff) > 10) G.kOff = kOff;
+  else G.kOff += (kOff - G.kOff) * (kOff > G.kOff ? 0.3 : 0.05);
   for (const ev of m.ev) handleEvent(ev);
   computeFog();
   computeBlocked();
@@ -1322,8 +1330,8 @@ function selectIdleEngineer() {
 // re-dispatch every mouse event to whatever element sits under that drawn cursor.
 // =====================================================================================
 const LOCK = (() => {
-  let pref = true, locked = false, x = 0, y = 0, hoverEl = null, downEl = null;
-  try { pref = localStorage.getItem("ba_lock") !== "0"; } catch (e) { }
+  let pref = false, locked = false, x = 0, y = 0, hoverEl = null, downEl = null;
+  try { pref = localStorage.getItem("ba_lock") === "1"; } catch (e) { }
   const cur = $("vcursor");
   function request(cx, cy) {
     if (!pref || locked || !canvas.requestPointerLock) return;
@@ -2202,7 +2210,7 @@ function renderTop() {
   $("rAether").textContent = p.aether;
   $("rSupply").textContent = p.used + "/" + p.cap;
   $("rSupply").parentElement.classList.toggle("warn", p.used >= p.cap && p.cap < 200);
-  const s = Math.floor(G.tick / 20);
+  const s = Math.floor(G.tick / (G.hz || 30));
   $("clock").textContent = Math.floor(s / 60) + ":" + String(s % 60).padStart(2, "0");
 }
 function showMsg(text, cls) {
@@ -2244,16 +2252,21 @@ function frame(now) {
   if (G.keys.ArrowDown || (edge && m.y >= innerHeight - 5) || (out && out.dy > 0)) G.cam.y += sp;
   clampCam();
   // interpolation
-  const k = Math.min(1, (now - G.snapT) / (G.snapIv || 100));
-  // a late snapshot: units glide on along their last step for up to half an interval instead of stopping dead
-  const ku = Math.min(1.5, (now - G.snapT) / (G.snapIv || 100));
+  const k = Math.max(0, Math.min(1, (now - G.snapT) / (G.snapIv || 100)));
+  // units are drawn at the newest snapshot carried forward along their velocity (no trailing a step behind); the jump
+  // a new snapshot would cause is eased out within a third of an interval
+  const hz = G.hz || 30, kNow = now * hz / 1000 + (G.kOff ?? 0);
+  const ahead = Math.max(-0.5, Math.min(2, kNow - (G.lastK ?? 0))) / hz;
+  // (a snapshot can land after this frame's timestamp: never ease backwards)
+  const ease = Math.max(0, Math.min(1, (now - G.snapT) / ((G.snapIv || 50) / 3)));
   for (const e of G.ents.values()) {
     if (e.isRes) continue;
     let da = e.tf - e.sf; while (da > Math.PI) da -= R.TAU; while (da < -Math.PI) da += R.TAU;
     e.face = e.sf + da * k;                                     // tower turrets turn smoothly too
     if (e.isBld) continue;
-    e.x = e.bx = e.sx + (e.tx - e.sx) * ku;
-    e.y = e.by = e.sy + (e.ty - e.sy) * ku;
+    const px = e.tx + (e.vx || 0) * ahead, py = e.ty + (e.vy || 0) * ahead;
+    e.x = e.bx = e.sx + (px - e.sx) * ease;
+    e.y = e.by = e.sy + (py - e.sy) * ease;
     if (e.ttf != null) {
       let dt2 = e.ttf - e.tsf; while (dt2 > Math.PI) dt2 -= R.TAU; while (dt2 < -Math.PI) dt2 += R.TAU;
       e.turret = e.tsf + dt2 * k;

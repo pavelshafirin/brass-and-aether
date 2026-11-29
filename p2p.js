@@ -6,6 +6,8 @@
 //   (unreliable) for snapshots, where a lost one is simply replaced by the next.
 // Everything a guest sends goes through the host's server checks like any client's.
 "use strict";
+// ms per game tick (the client sets BA_STEP from the start message; 30 per second by default)
+function STEP() { return window.BA_STEP || 1000 / 30; }
 const NET = (() => {
   const PREFIX = "brassaether-";
   const ALPHA = "ABCDEFGHJKMNPQRSTUVWXYZ23456789";     // no 0/O, 1/I/L
@@ -185,24 +187,24 @@ const NET = (() => {
       s.you = this.you;
       const now = performance.now();
       if (this.lastArr) {
-        this.gaps.push(now - this.lastArr - (s.k - this.lastK) * 50);
+        this.gaps.push(now - this.lastArr - (s.k - this.lastK) * STEP());
         if (this.gaps.length > 60) this.gaps.shift();
         const sorted = this.gaps.slice().sort((a, b) => a - b);
-        this.lead = Math.max(1, Math.min(10, Math.ceil(Math.max(0, (sorted[Math.floor(sorted.length * 0.9)] || 0) - 20) / 50) + 1));   // jitter under 20 ms: one snapshot
+        this.lead = Math.max(1, Math.min(10, Math.ceil(Math.max(0, (sorted[Math.floor(sorted.length * 0.9)] || 0) - 20) / STEP()) + 1));   // jitter under 20 ms: one snapshot
       }
       this.lastArr = now;
       this.arrivals.push(now); while (this.arrivals.length && now - this.arrivals[0] > 2000) this.arrivals.shift();
       this.lastK = s.k;
       this.sbuf.push(s);
       const L = this.lead;
-      if (this.t0 == null) this.t0 = now - (s.k - L) * 50;
-      const lead = s.k - (now - this.t0) / 50;
-      if (lead > L * 3 + 6 || lead < -L) this.t0 = now - (s.k - L) * 50;
-      else this.t0 -= (lead - L) * 50 * 0.1;
+      if (this.t0 == null) this.t0 = now - (s.k - L) * STEP();
+      const lead = s.k - (now - this.t0) / STEP();
+      if (lead > L * 3 + 6 || lead < -L) this.t0 = now - (s.k - L) * STEP();
+      else this.t0 -= (lead - L) * STEP() * 0.1;
     }
     release() {
       if (!this.sbuf.length || this.closed) return;
-      const play = (performance.now() - this.t0) / 50;
+      const play = (performance.now() - this.t0) / STEP();
       while (this.sbuf.length && this.sbuf[0].k <= play) {
         const s = this.sbuf.shift(), now = performance.now();
         if (this.lastRel && now - this.lastRel > 300) this.stallLog.push([now, now - this.lastRel]);
@@ -215,7 +217,7 @@ const NET = (() => {
       this.stallLog = this.stallLog.filter(([t]) => now - t < 30000);
       const avg = this.rtts.length ? this.rtts.reduce((a, b) => a + b, 0) / this.rtts.length : 0;
       return { direct: true, rtc: this.snap && this.snap.open ? "connected" : "connecting", rtt: Math.round(avg), ups: Math.round(this.arrivals.length / 2 * 10) / 10,
-        buffer: this.lead * 50, stalls: this.stallLog.length, worst: Math.round(Math.max(0, ...this.stallLog.map(([, d]) => d))) };
+        buffer: Math.round(this.lead * STEP()), stalls: this.stallLog.length, worst: Math.round(Math.max(0, ...this.stallLog.map(([, d]) => d))) };
     }
     drop(reason) {
       if (this.closed) return;

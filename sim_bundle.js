@@ -100,8 +100,10 @@ const DATA = globalThis.GAME_DATA;
 const UNITS = DATA["units"], BLDS = DATA["buildings"], UPS = DATA["upgrades"];
 const T = DATA["tile"];
 let W = 128, H = 128;                 // set per game by gen_map (maps come in several sizes)
-const TICK = 20;
+const TICK = 30;
 const DT = 1.0 / TICK;
+// a period written in 20-per-second ticks (the original rate), in ticks at the current rate
+function P20(n) { return Math.max(1, Math.round(n * TICK / 20)); }
 const COLORS = ["#c0392b", "#2e6fd8", "#3f9d4b", "#d9a21b"];
 const COAL_AMOUNT = 900, MAIN_COAL_AMOUNT = 1200, VENT_AMOUNT = 2250;
 const COAL_TRIP = 5, AETHER_TRIP = 5;
@@ -2084,7 +2086,7 @@ Object.assign(Game.prototype, {
     for (const v of this.vents) {
       if (v.busy > 0) v.busy -= DT;
     }
-    if (this.tick % 10 === 0 || this.bloom_now) { this.bloom_now = false; this.update_bloom(); }
+    if (this.tick % P20(10) === 0 || this.bloom_now) { this.bloom_now = false; this.update_bloom(); }
     this.count_gatherers();
     const cmds = this.cmds;
     this.cmds = [];
@@ -2098,8 +2100,8 @@ Object.assign(Game.prototype, {
     for (const ai of (this.ai || [])) {
       if (pmod(this.tick + ai.pidx * 7, ai.period) === 0) ai.think();
     }
-    if (this.tick % 4 === 1 || this.tick < 3) this.update_vision();
-    if (this.tick % 10 === 0) this.update_auras();
+    if (this.tick % P20(4) === 1 || this.tick < 3) this.update_vision();
+    if (this.tick % P20(10) === 0) this.update_auras();
     this.build_hash();
     this.process_paths();
     for (const e of [...this.ents.values()]) {
@@ -2112,7 +2114,7 @@ Object.assign(Game.prototype, {
     this.separate();
     this.cleanup();
     this.update_supply();
-    if (this.tick % 20 === 0) this.check_end();
+    if (this.tick % P20(20) === 0) this.check_end();
   },
 
   update_auras() {
@@ -2161,7 +2163,7 @@ Object.assign(Game.prototype, {
     // Ancient Spire: seen through by whoever alone has ground units next to it.
     // Relic Engine: captured by workers working on it; pays its holder a trickle of their main resource.
     const wt = b.data.watch, rl = b.data.relic;
-    if (wt && (this.tick + b.id) % 5 === 0) {
+    if (wt && (this.tick + b.id) % P20(5) === 0) {
       const near = new Set();
       for (const e of this.query(b.x, b.y, (wt.radius + 2) * T)) {
         if (e.owner >= 0 && !e.is_bld && !e.is_res && !e.air && !e.dead && !e.hidden && this.rect_dist(e.x, e.y, b) - e.r <= wt.radius * T) near.add(e.owner);
@@ -2326,7 +2328,7 @@ Object.assign(Game.prototype, {
       }
     }
     if (b.kind === "mine") {
-      if ((this.tick + b.id) % 2 === 0) {
+      if ((this.tick + b.id) % P20(2) === 0) {
         for (const e of this.query(b.x, b.y, T * 2)) {
           if (e.owner >= 0 && e.owner !== b.owner && !e.is_bld && !e.air && !e.hidden && !e.dead
               && Math.hypot(e.x - b.x, e.y - b.y) <= e.r + T * 0.55) {
@@ -2348,7 +2350,7 @@ Object.assign(Game.prototype, {
           b.forced = false;
         }
       }
-      if (!b.target && (this.tick + b.id) % 4 === 0) {
+      if (!b.target && (this.tick + b.id) % P20(4) === 0) {
         const t = this.acquire(b, this.stat_range(b));
         b.target = t ? t.id : null;
       }
@@ -2726,7 +2728,7 @@ Object.assign(Game.prototype, {
     const rt = u.data.root;
     if (rt && u.rooted) {
       u.hp = Math.min(u.maxhp, u.hp + rt.regen * DT);
-      if ((this.tick + u.id) % 5 === 0) {
+      if ((this.tick + u.id) % P20(5) === 0) {
         for (const e of this.query(u.x, u.y, rt.slowRadius * T + T)) {
           if (e.owner >= 0 && e.owner !== u.owner && !e.is_bld && !e.air
               && Math.hypot(e.x - u.x, e.y - u.y) <= rt.slowRadius * T) {
@@ -2752,7 +2754,7 @@ Object.assign(Game.prototype, {
       }
     }
     const mt = u.data.mites;
-    if (mt && u.auto && (this.tick + u.id) % 10 === 0
+    if (mt && u.auto && (this.tick + u.id) % P20(10) === 0
         && u.mites + u.mite_q + count(this.ents.values(), e => e.parent === u.id && !e.dead) < mt.max) {
       const p = this.players[u.owner];
       if (p.coal >= mt.cost[0]) {
@@ -2849,7 +2851,7 @@ Object.assign(Game.prototype, {
     const aa = this.aa_weapon(u);
     if (aa) {
       u.cd2 -= DT;
-      if (u.cd2 <= 0 && (this.tick + u.id) % 2 === 0) {
+      if (u.cd2 <= 0 && (this.tick + u.id) % P20(2) === 0) {
         let tg = u.aa_tgt ? (this.ents.get(u.aa_tgt) ?? null) : null;
         if (!tg || tg.dead || tg.hidden || !tg.air || this.edge_dist(u, tg) > aa.range * T || !this.visible_to(u.owner, tg)) {
           u.aa_tgt = null;
@@ -3062,7 +3064,7 @@ Object.assign(Game.prototype, {
   update_clouds() {
     for (const c of this.clouds) {
       c.t -= DT;
-      if ((this.tick % 10) === 0) {
+      if ((this.tick % P20(10)) === 0) {
         for (const e of this.query(c.x, c.y, c.r + T)) {
           if (e.owner >= 0 && e.owner !== c.owner && !e.is_bld && !e.dead
               && Math.hypot(e.x - c.x, e.y - c.y) <= c.r) {
@@ -3076,12 +3078,12 @@ Object.assign(Game.prototype, {
     // Healing Bloom: mends the caster's units standing in it (a Sprig's Bloom patch only grows Bloom)
     for (const z of this.zones) {
       z.t -= DT;
-      if (z.hps && (this.tick % 10) === 0) {
+      if (z.hps && (this.tick % P20(10)) === 0) {
         for (const e of this.query(z.x, z.y, z.r + T)) {
           if (e.owner === z.owner && !e.is_bld && !e.air && !e.dead && !e.illusion && e.hp < e.maxhp
               && Math.hypot(e.x - z.x, e.y - z.y) <= z.r) {
             e.hp = Math.min(e.maxhp, e.hp + z.hps * 0.5);
-            if ((this.tick % 20) === 0) this.events.push(["heal", e.id, e.id]);
+            if ((this.tick % P20(20)) === 0) this.events.push(["heal", e.id, e.id]);
           }
         }
       }
@@ -3244,7 +3246,7 @@ Object.assign(Game.prototype, {
       tg = null;
       u.target = null;
     }
-    if ((this.tick + u.acq_t) % 4 === 0) {
+    if ((this.tick + u.acq_t) % P20(4) === 0) {
       let cand = this.acquire(u, chase ? sight : rng);
       const aa = this.aa_weapon(u);
       if (!cand && aa) {          // nothing the main gun can hit: aircraft for the anti-air gun
@@ -3594,7 +3596,7 @@ Object.assign(Game.prototype, {
     }
     if (this.edge_dist(u, best) <= rng) {
       best.hp = Math.min(best.maxhp, best.hp + u.data.heal * DT);
-      if ((this.tick + u.id) % 8 === 0) {
+      if ((this.tick + u.id) % P20(8) === 0) {
         this.events.push(["heal", u.id, best.id]);
       }
       u.face = Math.atan2(best.y - u.y, best.x - u.x);
@@ -3783,7 +3785,7 @@ Object.assign(Game.prototype, {
         this.finish(u);
         return;
       }
-      if (res.kind === "coal" && mapGet(this.gcount, res.id, 0) > 2 && (this.tick + u.id) % 10 === 0) {
+      if (res.kind === "coal" && mapGet(this.gcount, res.id, 0) > 2 && (this.tick + u.id) % P20(10) === 0) {
         // crowded patch: peel off to an unclaimed one nearby while walking
         const alt = this.best_patch(u, res, res);
         if (alt && mapGet(this.gcount, alt.id, 0) === 0) {
@@ -3822,7 +3824,7 @@ Object.assign(Game.prototype, {
           if (users.includes(u.id)) {
             u.gs = "drinking";
             u.gtimer = COURT_DRINK;
-          } else if ((this.tick + u.id) % 10 === 0) {
+          } else if ((this.tick + u.id) % P20(10) === 0) {
             const cands = [];
             for (const v of this.vents) {
               if (v !== res && this.drinkable(v, u, "vent")
@@ -3843,7 +3845,7 @@ Object.assign(Game.prototype, {
           u.hidden = true;
           u.x = res.x;
           u.y = res.y;
-        } else if ((this.tick + u.id) % 10 === 0) {
+        } else if ((this.tick + u.id) % P20(10) === 0) {
           const cands = [];
           for (const e of this.ents.values()) {
             if (this.drinkable(e, u, res.kind) && e !== res && Math.hypot(e.x - res.x, e.y - res.y) < 14 * T) {
@@ -4180,7 +4182,7 @@ Object.assign(Game.prototype, {
 
   // ---------------------------------------------------------- network
   start_msg() {
-    return {"t": "start", "seed": this.seed, "w": W, "h": H,
+    return {"t": "start", "seed": this.seed, "w": W, "h": H, "hz": TICK,
             "map": {"id": this.map_id, "name": MAPS[this.map_id].name, "code": map_code(this.map_id, this.seed), "blind": !!MAPS[this.map_id].blind},
             "terrain": Array.from(this.terrain).join(""),
             "levels": Array.from(this.level).join(""),
@@ -4371,7 +4373,7 @@ Object.assign(Game.prototype, {
     const ev = this.events;
     this.events = [];
     const snap = {"t": "s", "k": this.tick, "e": ents, "p": pl, "ev": ev};
-    if (this.bloom_dirty || this.tick % 40 === 0) {
+    if (this.bloom_dirty || this.tick % P20(40) === 0) {
       snap.bl = this.bloom_rle();
       this.bloom_dirty = false;
     }
@@ -4636,7 +4638,7 @@ Object.assign(Game.prototype, {
       u.air = bs.mode === "air" && u.ground_t <= 0;                      // (vines may have dragged it down)
       if (bs.mode === "air") {
         if (bs.flew !== this.tick - 1) this.boss_coast(u, 1.0);          // not steered last tick: momentum carries it on
-        if ((this.tick + u.id) % 10 === 0) this.boss_aura(u);
+        if ((this.tick + u.id) % P20(10) === 0) this.boss_aura(u);
       }
     }
     this.boss_weapons(u);
@@ -4714,7 +4716,7 @@ Object.assign(Game.prototype, {
     const R = au.radius * T;
     for (const e of this.query(u.x, u.y, R + T)) {
       if (e !== u && e.owner === u.owner && !e.is_bld && !e.is_res && !e.dead && Math.hypot(e.x - u.x, e.y - u.y) <= R) {
-        e.haste_until = this.tick + 15;
+        e.haste_until = this.tick + P20(15);
         e.haste_m = 1 + au.cdPct / 100;
       }
     }
@@ -4796,7 +4798,7 @@ Object.assign(Game.prototype, {
       const [mx, my] = this.weapon_mount(u, w);
       let tg = st.tgt != null ? (this.ents.get(st.tgt) ?? null) : null;
       if (tg && !this.boss_can_shoot(u, w, tg, mx, my)) tg = null;
-      if (!tg && (this.tick + u.id + i) % 3 === 0) tg = this.boss_acquire(u, w, mx, my);
+      if (!tg && (this.tick + u.id + i) % P20(3) === 0) tg = this.boss_acquire(u, w, mx, my);
       st.tgt = tg ? tg.id : null;
       if (!tg) {
         // idle turrets swing slowly back to their rest position; fixed guns point along their arc
@@ -4955,7 +4957,7 @@ class AI {
   constructor(game, pidx, level = "normal", strat = null) {
     this.level = _has(LEVELS, level) ? level : "normal";
     this.cfg = LEVELS[this.level];
-    this.period = this.cfg["period"];
+    this.period = P20(this.cfg["period"]);
     if (this.level === "cheater") {
       game.players[pidx].mult = 1.2;
     }
@@ -5102,7 +5104,7 @@ class AI {
         reserve = [400, reserve[1]];        // save up, once there is an army to hold the line (or the coal runs out)
       }
     }
-    if ((g.tick + me * 13) % 200 === 0) this.balance_miners(coal_workers);
+    if ((g.tick + me * 13) % P20(200) === 0) this.balance_miners(coal_workers);
 
     // --- research (saved for, like buildings)
     for (const b of (this.cfg["research"] ? mine : [])) {
@@ -5743,7 +5745,7 @@ class AI {
 
 
 function TICKS(seconds) {
-  return Math.trunc(seconds * 20);
+  return Math.trunc(seconds * TICK);
 }
 
 
@@ -6069,7 +6071,7 @@ class CourtAI extends AI {
     // walks over and gives itself to the Bloom beside it, buying ~a minute, and a Lanternshroom is grown on that
     // Bloom to keep it for good.
     const g = this.g, me = this.pidx, p = g.players[me];
-    if ((g.tick + me * 11) % 40 !== 0) return;
+    if ((g.tick + me * 11) % P20(40) !== 0) return;
     this.rescued = this.rescued || new Map();
     const pend = this.shroom_for;
     if (pend) {
@@ -6315,7 +6317,7 @@ const LocalServer = (() => {
         } catch (err) {
           console.error(err);
         }
-        send_now = g.tick % 2 === 0 || r.humans().length > 1;     // online guests: every tick
+        send_now = true;                                           // every tick: smooth, prompt motion
       } else {
         r.idle = (r.idle ?? 0) + 1;
         send_now = r.idle % 10 === 0;
