@@ -114,6 +114,8 @@ const MAX_SUPPLY = 200;
 const PROJ_SPEED = { "grenade": 9, "mortar": 6, "rocket": 13, "cannon": 18, "glimmer": 5 };
 const DELAYED = { "lightning": 1.4 };     // strikes that land a fixed time after the warning
 const ARMOR_PCT = 0.10, ARMOR_CAP = 0.80;  // each armour point blocks 10% of damage, at most 80%
+// armour piercing: "light" halves the armour that counts, "full" ignores it (absent = "none")
+const AP_RANK = { "none": 0, "light": 1, "full": 2 };
 
 
 class GroundTarget {
@@ -430,7 +432,8 @@ function gen_map(seed, map_id = "CR") {
       return false;
     };
     if (!M.concat(O).every(([x, y]) => reach(x, y)) || !SP.concat(RL).every(([x, y]) => reach(x + 1, y + 1))) { why["r6"] = (why["r6"] || 0) + 1; continue; }
-    return { terrain, level, res, starts, spires: SP, relics: RL };
+    // bases: the centre of every base's resource ring (mains first), where a town hall belongs
+    return { terrain, level, res, starts, spires: SP, relics: RL, bases: M.concat(O).map(([x, y]) => [x, y]) };
   }
   throw new Error("map generation failed " + JSON.stringify(why));
 }
@@ -461,10 +464,13 @@ class Ent {
     this.parent = null; this.spd_f = null; this.forced = null; this.build_tick = null; this.last_by = null; this.aura = null;
     this.glide_out = false; this.root_tr = 0; this.veil_t = 0; this.mark_t = 0; this.mark_by = null; this.addon = false; this.wall_t = 0;
     this.ctrl = null; this.cap_p = null; this.cap_v = 0; this.capn = null; this.income_t = 0;
+    this.noauto = false; this.shot_tick = -99999; this.wall_d = 0;   // auto-attack off, last shot tick, Thornwall life
     this.energy = null; this.aa_tgt = null; this.ground_t = null; this.diving = null; this.stim = null;
     this.moved = null; this.fired = null; this.working = null; this.stuck = null; this.last_pos = null;
     this.done = null; this.progress = null; this.queue = null; this.rally = null; this.amount = null; this.vent = null;
     this.busy = null; this.builder = null; this.data = null; this.dead = null;
+    // boss units (game_e.js): their state object, and the dragon's aura / Roar marks on other units (tick until, mult)
+    this.bs = null; this.haste_until = 0; this.haste_m = 1; this.weak_until = 0; this.weak_m = 1;
     // non-None defaults
     this.path = [];
     this.queue = [];
@@ -538,6 +544,7 @@ class Game {
     this.map_id = MAPS[map_id] ? map_id : "CR";
     const gm = gen_map(this.seed, this.map_id);
     this.terrain = gm.terrain; this.level = gm.level;
+    this.bases = gm.bases;                     // base centres in tiles (the AI expands to these)
     const resources = gm.res, starts = gm.starts;
     this.base_block = new Uint8Array(W * H);
     for (let i = 0; i < W * H; i++) this.base_block[i] = BLOCKING.includes(this.terrain[i]) ? 1 : 0;
@@ -646,7 +653,7 @@ class Game {
     e.rev = false;
     e.acq_t = pmod(e.id, 4);
     if (truthy(d["energy"])) {
-      e.energy = num(d["energy"]["start"]);
+      e.energy = Math.min(num(d["energy"]["max"]), num(d["energy"]["start"]) + (owner >= 0 ? sum(this._effects(e), (f) => f["energyStart"] ?? 0) : 0));
     }
     return e;
   }
@@ -771,7 +778,7 @@ class Game {
       d = e.data["root"]["dmg"];
     }
     const pct = sum(this._effects(e), (f) => f["dmgPct"] ?? 0);
-    return d * (1 + pct / 100.0);
+    return d * (1 + pct / 100.0) * this.roar_mult(e);        // a dragon's Roar weakens (game_e.js)
   }
 
   stat_armor(e) {
@@ -819,6 +826,7 @@ class Game {
 
   stat_cd(e) {
     let c = (e.data["cd"] ?? 1) * (1 + sum(this._effects(e), (f) => f["cdPct"] ?? 0) / 100.0);
+    c /= this.haste_mult(e);                                    // a flying dragon's aura (game_e.js)
     return e.stim > 0 ? c / 1.5 : c;
   }
 
@@ -837,6 +845,31 @@ class Game {
 
   stat_sight(e) {
     return (e.data["sight"] ?? 8) * T;
+  }
+
+  stat_ap(e, w = null) {
+    // Armour piercing of e's main weapon, or of a secondary weapon / ability spec w: "none" | "light" | "full".
+    // The best of the weapon's own rating, a research that upgrades that weapon (apUp: {upgrade, ap}) and the
+    // unit's research effects ("ap" key) wins.
+    const src = w || e.data;
+    let best = AP_RANK[src["ap"]] ? src["ap"] : "none";
+    const up = src["apUp"];
+    if (up && e.owner >= 0 && this.players[e.owner].ups.has(up["upgrade"]) && AP_RANK[up["ap"]] > AP_RANK[best]) best = up["ap"];
+    for (const f of this._effects(e)) {
+      if (f["ap"] && AP_RANK[f["ap"]] > AP_RANK[best]) best = f["ap"];
+    }
+    return best;
+  }
+
+  up_level(pidx, key) {
+    // research level reached: tiers for tiered upgrades, 1 for a finished one-off research
+    const p = this.players[pidx];
+    return UPS[key] && UPS[key]["tiers"] ? (p.lvl[key] ?? 0) : (p.ups.has(key) ? 1 : 0);
+  }
+
+  levels_met(pidx, need) {
+    // an upgrade's requiresLevel: {upgradeKey: level} (e.g. Shaped Charges needs Brigandine Plate II)
+    return Object.keys(need || {}).every((k) => this.up_level(pidx, k) >= need[k]);
   }
 
   // ---------------------------------------------------------- spatial hash
@@ -1082,6 +1115,7 @@ class Game {
     }
     if (u.air) {
       // aircraft fly straight over cliffs, water and buildings
+      if (u.data.inertia) return this.fly_to(u, gx, gy, arrive);     // the dragon flies with momentum (game_e.js)
       let step = this.stat_speed(u) * DT;
       if (u.data["turn"]) {
         step *= this.steer(u, Math.atan2(gy - u.y, gx - u.x), d);
@@ -1289,14 +1323,15 @@ Object.assign(Game.prototype, {
         ids.push(i);
       }
     }
-    const units = ids.filter(i => !this.ents.get(i).is_bld).map(i => this.ents.get(i));
+    let units = ids.filter(i => !this.ents.get(i).is_bld).map(i => this.ents.get(i));
     const blds = ids.filter(i => this.ents.get(i).is_bld).map(i => this.ents.get(i));
+    // a rooted (or rooting / uprooting) Sentinel ignores move orders: only Uproot frees it
+    const anchored = (u) => u.rooted || u.root_tr > 0;
     if (c === "patrol") {
       // walk back and forth between here and the spot, fighting anything met on the way
       const x = num(m.x), y = num(m.y);
       for (const u of units) {
-        if (this.is_worker(u)) continue;
-        u.rooted = false;
+        if (this.is_worker(u) || anchored(u)) continue;
         this.give(u, { t: "patrol", x: x, y: y, ox: u.x, oy: u.y }, q);
       }
       return;
@@ -1305,14 +1340,15 @@ Object.assign(Game.prototype, {
       const x = num(m.x), y = num(m.y);
       if (!units.length) {
         for (const b of blds) {
-          if (truthy(b.data.trains)) {
+          if (truthy(b.data.trains) || truthy(b.data.brood)) {     // Brood Hollows take a rally point too
             b.rally = [x, y, m.tid ?? null];
           }
         }
         return;
       }
-      for (const u of units) {
-        u.rooted = false;                    // moving uproots a Sentinel
+      units = units.filter(u => !anchored(u));
+      if (!units.length) {
+        return;
       }
       const tgt = truthy(m.tid) ? (this.ents.get(m.tid) ?? null) : null;
       if (c === "move" && tgt && tgt.owner === pidx && !tgt.is_bld && !tgt.is_res) {
@@ -1344,6 +1380,7 @@ Object.assign(Game.prototype, {
         }
       }
       for (const u of units) {
+        if (u === t) continue;               // attacking one of the selected units: the rest turn on it
         if (((u.data.dmg ?? 0) > 0 && this.can_hit(u, t)) || (t.air && this.aa_weapon(u))) {
           this.give(u, { t: "attack", id: t.id }, q);
         } else {
@@ -1421,6 +1458,7 @@ Object.assign(Game.prototype, {
         this.msg(pidx, "Requires " + d.requires.map(r => BLDS[r].name).join(", ") + ".");
         return;
       }
+      if (d.boss && !this.boss_allow(pidx, kind)) return;       // one boss per player (game_e.js)
       if (!this.can_place(kind, tx, ty, pidx, true)) {
         this.msg(pidx, "Cannot build there.");
         return;
@@ -1492,6 +1530,11 @@ Object.assign(Game.prototype, {
       if ((tiers && (p.lvl[r] ?? 0) >= tiers) || (!tiers && p.ups.has(r))) {
         return;
       }
+      if (!this.levels_met(pidx, d.requiresLevel)) {
+        const need = Object.keys(d.requiresLevel).map(k => UPS[k].name + (UPS[k].tiers ? " " + ["", "I", "II", "III", "IV", "V"][d.requiresLevel[k]] : ""));
+        this.msg(pidx, "Requires " + need.join(", ") + ".");
+        return;
+      }
       const lv = p.lvl[r] ?? 0;
       const cost = tiers ? d.cost.map(c_ => Math.trunc(c_ * (1 + 0.5 * lv))) : d.cost;
       const tm = tiers ? d.time * (1 + 0.2 * lv) : d.time;
@@ -1552,13 +1595,30 @@ Object.assign(Game.prototype, {
       }
       this.update_supply();
     } else if (c === "ground") {
+      // one shell per order: the closest ready mortar that isn't already on its way to shell somewhere takes it
+      // (one that is too close for its minimum range only if nothing else can)
       const x = num(m.x), y = num(m.y);
-      for (const u of units) {
-        if (u.data.groundAttack) {
-          this.give(u, { t: "ground", x: x, y: y }, q);
-        }
+      let cands = units.filter(u => u.data.groundAttack && !(u.order && u.order.t === "ground"));
+      if (!cands.length) cands = units.filter(u => u.data.groundAttack);      // all busy: the nearest takes it next
+      if (!cands.length) {
+        return;
       }
-    } else if (["entangle", "mirror", "lightning", "roots", "blight", "bloomheal", "thornwall", "wispmark"].includes(c)) {
+      const near = (u) => Math.hypot(u.x - x, u.y - y) < (u.data.minRange ?? 0) * T;
+      const u = minBy(cands, u => (near(u) ? 1e6 : 0) + Math.max(0, u.cd) * 1e3 + Math.hypot(u.x - x, u.y - y));
+      this.give(u, { t: "ground", x: x, y: y }, q);
+    } else if (c === "stomp") {
+      for (const u of units) {
+        if (truthy(u.data.stomp) && u.abil_cd <= 0 && !u.illusion) this.stomp(u);
+      }
+    } else if (c === "autoatk") {
+      // toggle auto-attack (mortars, marksmen): all off if any of them still has it on, otherwise all on
+      const tg = units.filter(u => u.data.autoToggle);
+      const off = tg.some(u => !u.noauto);
+      for (const u of tg) {
+        u.noauto = off;
+        if (off && (!u.order || u.order.t === "hold")) u.target = null;
+      }
+    } else if (["entangle", "mirror", "lightning", "roots", "blight", "bloomheal", "thornwall", "wispmark", "bloomseed"].includes(c)) {
       let x = num(m.x), y = num(m.y);
       let tid = null;
       if (c === "wispmark") {
@@ -1580,11 +1640,10 @@ Object.assign(Game.prototype, {
         this.msg(pidx, "Requires " + UPS[spec.research].name + " research.");
         return;
       }
-      if (c === "mirror" && !this.vision[pidx][Math.trunc(fdiv(y, T)) * W + Math.trunc(fdiv(x, T))]) {
-        this.msg(pidx, "Mirror Step can only reach ground you can see.");
-        return;
-      }
       let ready = casters.filter(u => u.abil_cd <= 0);
+      if (c === "bloomseed") {
+        ready = ready.filter(u => !(u.order && u.order.t === "cast"));      // one Sprig per order
+      }
       if (truthy(spec) && spec.energy) {
         ready = ready.filter(u => (u.energy || 0) >= spec.energy && !(u.order && u.order.t === "cast"));
         if (casters.length && !ready.length) {
@@ -1758,35 +1817,6 @@ Object.assign(Game.prototype, {
       p.coal -= cv.cost[0];
       p.aether -= cv.cost[1];
       b.queue.push({ k: cv.to, t: cv.time, tot: cv.time, res: false, conv: true });
-    } else if (c === "sow") {
-      const g = first(blds, b => b.done && truthy(b.data.sow));
-      if (!g) {
-        return;
-      }
-      const sw = g.data.sow;
-      const tx = Math.trunc(fdiv(num(m.x), T)), ty = Math.trunc(fdiv(num(m.y), T));
-      if (g.camo_cd > 0) {
-        this.msg(pidx, "The Heart Grove is still regrowing its seed.");
-        return;
-      }
-      if (Math.hypot(tx + 0.5 - g.x / T, ty + 0.5 - g.y / T) > sw.range) {
-        this.msg(pidx, "Too far from the Heart Grove.");
-        return;
-      }
-      if (!(0 <= tx && tx < W && 0 <= ty && ty < H) || this.bloom[ty * W + tx] !== pidx + 1 || this.block[ty * W + tx]
-          || any(this.ents.values(), e => e.is_bld && e.ox === tx && e.oy === ty)) {
-        this.msg(pidx, "Bulbs must be sown on open Bloom.");
-        return;
-      }
-      if (p.aether < sw.cost[1] || p.coal < sw.cost[0]) {
-        this.msg(pidx, "Not enough Aetherium.");
-        return;
-      }
-      p.coal -= sw.cost[0];
-      p.aether -= sw.cost[1];
-      g.camo_cd = sw.cooldown;
-      this.place_building("bulb", pidx, tx, ty);
-      this.events.push(["sow", Math.round(g.x), Math.round(g.y), Math.round((tx + 0.5) * T), Math.round((ty + 0.5) * T)]);
     } else if (c === "surrender") {
       for (const e of this.ents.values()) {
         if (e.owner === pidx) {
@@ -1863,6 +1893,8 @@ Object.assign(Game.prototype, {
           }
         }
       }
+    } else if (["sacrifice", "flight", "roar", "complete"].includes(c)) {
+      this.boss_cmd(c, pidx, m, units, blds, q);            // boss units and their buildings (game_e.js)
     }
   },
 
@@ -1876,8 +1908,10 @@ Object.assign(Game.prototype, {
     const spread = Math.max(...units.map(u => Math.hypot(u.x - cx, u.y - cy)));
     let goals = [];
     if (spread < 5 * T && Math.hypot(x - cx, y - cy) > spread + T) {
+      // keep the formation, squeezed so the group still ends up close round the clicked point
+      const f = Math.min(0.8, Math.sqrt(n) * 0.55 * T / Math.max(spread, 1));
       for (const u of units) {
-        goals.push([x + (u.x - cx) * 0.8, y + (u.y - cy) * 0.8]);
+        goals.push([x + (u.x - cx) * f, y + (u.y - cy) * f]);
       }
     } else {
       // spiral packing around the point
@@ -1900,16 +1934,56 @@ Object.assign(Game.prototype, {
       }
       goals = units.map(u => pos.get(u.id));
     }
+    // every ground unit's goal stays on the clicked tile's own patch of ground (same level, joined to it within a
+    // few tiles), so a click beside a cliff doesn't send part of the group round to the other side of it
+    const reg = this.local_region(x, y, Math.max(6, Math.ceil(Math.sqrt(n)) + 4));
+    const taken = new Map();
     const out = [];
-    for (let [gx, gy] of goals) {
-      if (!this.pos_free(gx, gy)) {
-        const [tx, ty] = this.nearest_free(Math.trunc(fdiv(gx, T)), Math.trunc(fdiv(gy, T)));
-        gx = (tx + 0.5) * T;
-        gy = (ty + 0.5) * T;
+    for (let k = 0; k < goals.length; k++) {
+      let [gx, gy] = goals[k];
+      const ti = fdiv(gy, T) * W + fdiv(gx, T);
+      if (!units[k].air && (!reg.set.has(ti) || !this.pos_free(gx, gy))) {
+        // the region's nearest tile to where it would have stood, spreading the group over tiles not yet taken
+        let best = null;
+        for (const i of reg.tiles) {
+          const d = Math.hypot((pmod(i, W) + 0.5) * T - gx, (fdiv(i, W) + 0.5) * T - gy) + (taken.get(i) ?? 0) * T;
+          if (best === null || d < best[0]) best = [d, i];
+        }
+        if (best) {
+          taken.set(best[1], (taken.get(best[1]) ?? 0) + 1);
+          gx = (pmod(best[1], W) + 0.5) * T;
+          gy = (fdiv(best[1], W) + 0.5) * T;
+        } else if (!this.pos_free(gx, gy)) {
+          const [tx, ty] = this.nearest_free(Math.trunc(fdiv(gx, T)), Math.trunc(fdiv(gy, T)));
+          gx = (tx + 0.5) * T;
+          gy = (ty + 0.5) * T;
+        }
       }
       out.push([gx, gy]);
     }
     return out;
+  },
+
+  local_region(x, y, rad) {
+    // Walkable tiles joined to the tile at (x, y) without leaving a (2*rad+1)-tile square round it and without
+    // changing level (ramps join levels). {set: Set of tile indices, tiles: the same as an array}
+    let [sx, sy] = [Math.trunc(fdiv(x, T)), Math.trunc(fdiv(y, T))];
+    if (!this.tile_free(sx, sy)) [sx, sy] = this.nearest_free(sx, sy, 6);
+    const set = new Set(), tiles = [];
+    if (!this.tile_free(sx, sy)) return { set, tiles };
+    const lv0 = this.level[sy * W + sx], ramp0 = this.terrain[sy * W + sx] === RAMP;
+    const s0 = sy * W + sx;
+    set.add(s0); tiles.push(s0);
+    for (let h = 0; h < tiles.length; h++) {
+      const i = tiles[h], tx = pmod(i, W), ty = fdiv(i, W);
+      for (let di = 0; di < 4; di++) {
+        const nx = tx + DIRS[di][0], ny = ty + DIRS[di][1], j = ny * W + nx;
+        if (Math.abs(nx - sx) > rad || Math.abs(ny - sy) > rad || set.has(j) || !this.tile_free(nx, ny)) continue;
+        if (!ramp0 && this.level[j] !== lv0 && this.terrain[j] !== RAMP) continue;
+        set.add(j); tiles.push(j);
+      }
+    }
+    return { set, tiles };
   },
 
   can_place(kind, tx, ty, pidx, known_only = false) {
@@ -2067,6 +2141,7 @@ Object.assign(Game.prototype, {
         for (const cc of e.cocoons) {
           p.used += UNITS[cc.k].supply * (UNITS[cc.k].pack ?? 1);
         }
+        if (e.bs && e.bs.sprigs) p.used += Math.min(e.bs.sprigs, UNITS[e.data.boss].supply);   // Sprigs given to a Roost
       } else if (!e.illusion) {
         p.used += e.data.supply;
       }
@@ -2168,27 +2243,24 @@ Object.assign(Game.prototype, {
         b.hp -= b.maxhp * 0.004 * DT;       // Bloom slowly eats Concord structures
       }
     }
-    const ha = b.data.healAura;
-    if (ha && (this.tick + b.id) % 10 === 0) {
-      for (const e of this.query(b.x, b.y, ha.radius * T + T)) {
-        if (e.owner === b.owner && !e.is_bld && !e.dead && e.hp < e.maxhp
-            && Math.hypot(e.x - b.x, e.y - b.y) <= ha.radius * T) {
-          e.hp = Math.min(e.maxhp, e.hp + ha.rate * DT * 10);
-        }
-      }
-    }
     if (b.data.needsBloom && this.bloom[Math.floor(b.y / T) * W + Math.floor(b.x / T)] !== b.owner + 1) {
       b.hp -= b.maxhp * 0.02 * DT;          // Court buildings wither without Bloom underneath
     }
     if (b.busy > 0) b.busy -= DT;
     if (b.fired > 0) b.fired -= DT;
     if (b.data.temporary) {
-      // conjured walls wither away on their own
+      // conjured walls wither away on their own: they simply sink back into the ground (no wreck, not "lost")
       b.wall_t -= DT;
-      if (b.wall_t <= 0) b.hp = 0;
+      if (b.wall_t <= 0) {
+        b.dead = true;
+        this.set_block(b, 0);
+        this.ents.delete(b.id);
+        this.events.push(["gone", b.id, b.kind, Math.round(b.x), Math.round(b.y), b.owner]);
+      }
       return;
     }
     if (b.data.faction === "court" && b.done && b.hp < b.maxhp) b.hp = Math.min(b.maxhp, b.hp + 1.0 * DT);   // living wood slowly heals
+    if (b.data.boss && this.update_boss_building(b)) return;     // Dragon Roost / Landship Slipway (game_e.js)
     if (b.queue.length) {
       const q = b.queue[0];
       if (!q.res && !q.conv && !q.addon && !q.sup) {
@@ -2251,7 +2323,7 @@ Object.assign(Game.prototype, {
           if (e.owner >= 0 && e.owner !== b.owner && !e.is_bld && !e.air && !e.hidden && !e.dead
               && Math.hypot(e.x - b.x, e.y - b.y) <= e.r + T * 0.55) {
             this.events.push(["boom", Math.round(b.x), Math.round(b.y), Math.round(b.data.splash * T)]);
-            this.splash_at(b.x, b.y, b.data.splash * T, b.data.dmg, 0, b.owner, null, false);
+            this.splash_at(b.x, b.y, b.data.splash * T, b.data.dmg, 0, b.owner, null, false, this.stat_ap(b), false, b);
             b.hp = 0;
             break;
           }
@@ -2288,26 +2360,8 @@ Object.assign(Game.prototype, {
     let rx, ry;
     if (b.rally) { rx = b.rally[0]; ry = b.rally[1]; }
     else { rx = b.x; ry = b.y + T * 4; }
-    let best = null;
-    for (let ty = b.oy - 1; ty < b.oy + b.h + 1; ty++) {
-      for (let tx = b.ox - 1; tx < b.ox + b.w + 1; tx++) {
-        if (b.ox <= tx && tx < b.ox + b.w && b.oy <= ty && ty < b.oy + b.h) continue;
-        if (this.tile_free(tx, ty)) {
-          const d = Math.hypot((tx + 0.5) * T - rx, (ty + 0.5) * T - ry);
-          if (best === null || d < best[0]) best = [d, tx, ty];
-        }
-      }
-    }
-    let x, y;
-    if (best) {
-      x = (best[1] + 0.5) * T;
-      y = (best[2] + 0.5) * T;
-    } else {
-      const [tx, ty] = this.nearest_free(b.ox, b.oy + b.h);
-      x = (tx + 0.5) * T;
-      y = (ty + 0.5) * T;
-    }
-    const u = this.spawn_unit(kind, b.owner, x, y);
+    const [sx, sy] = this.spawn_tile(b, rx, ry);
+    const u = this.spawn_unit(kind, b.owner, (sx + 0.5) * T, (sy + 0.5) * T);
     this.send(b.owner, { t: "snd", k: "ready", kind: kind });
     if (b.rally) {
       const tid = b.rally.length > 2 ? b.rally[2] : null;
@@ -2330,6 +2384,28 @@ Object.assign(Game.prototype, {
       tgt = tgt || this.best_patch(u, b, null, false);
       if (tgt) this.assign_gather([u], tgt);
     }
+  },
+
+  spawn_tile(b, rx, ry) {
+    // Where a new unit steps out of building b: the free tile in the nearest ring round its footprint (on the
+    // building's own level if possible), and within that ring the one closest to the rally point.
+    const lv = this.level[Math.floor(b.y / T) * W + Math.floor(b.x / T)];
+    for (let pass = 0; pass < 2; pass++) {
+      for (let r = 1; r <= 14; r++) {
+        let best = null;
+        for (let ty = b.oy - r; ty < b.oy + b.h + r; ty++) {
+          for (let tx = b.ox - r; tx < b.ox + b.w + r; tx++) {
+            // only the ring at distance r
+            if (tx > b.ox - r && tx < b.ox + b.w + r - 1 && ty > b.oy - r && ty < b.oy + b.h + r - 1) continue;
+            if (!this.tile_free(tx, ty) || (pass === 0 && this.level[ty * W + tx] !== lv)) continue;
+            const d = Math.hypot((tx + 0.5) * T - rx, (ty + 0.5) * T - ry);
+            if (best === null || d < best[0]) best = [d, tx, ty];
+          }
+        }
+        if (best) return [best[1], best[2]];
+      }
+    }
+    return this.nearest_free(b.ox, b.oy + b.h);
   },
 
   nearest_res(x, y, kind, maxd) {
@@ -2594,8 +2670,9 @@ Object.assign(Game.prototype, {
       return;
     }
     const en = u.data.energy;
-    if (en && u.energy != null) {
-      u.energy = Math.min(en.max, u.energy + en.regen * DT);
+    if (en && u.energy != null && u.energy < en.max) {
+      const pct = sum(this._effects(u), (f) => f.energyRegenPct ?? 0);      // Heartwood Sap
+      u.energy = Math.min(en.max, u.energy + en.regen * (1 + pct / 100) * DT);
     }
     if (u.ground_t > 0) {
       u.ground_t -= DT;
@@ -2680,6 +2757,7 @@ Object.assign(Game.prototype, {
     if (u.fired > 0) u.fired -= DT;
     u.working = false;
     const ox = u.x, oy = u.y;
+    if (u.data.boss && this.boss_tick(u, ox, oy)) return;       // landing / take-off, momentum, aura, extra guns (game_e.js)
     const o = u.order;
     let t = o ? o.t : null;
     const is_fighter = (u.data.dmg ?? 0) > 0 && !this.is_worker(u);
@@ -2744,6 +2822,8 @@ Object.assign(Game.prototype, {
       this.build(u);
     } else if (t === "repair") {
       this.repair(u);
+    } else if (t === "sacrifice") {
+      this.sacrifice(u);                  // a Sprig walking into its Dragon Roost (game_e.js)
     }
     if (u.data.turret) {
       u.aimed = false;          // the turret simply stays where it was last pointed
@@ -2773,7 +2853,7 @@ Object.assign(Game.prototype, {
   },
 
   attack_ground(u, o) {
-    // Shell a spot on the ground (mortars, stormcallers) until told otherwise.
+    // Shell a spot on the ground (mortars): walk into range, wait for the reload, fire one shell, done.
     const d = Math.hypot(o.x - u.x, o.y - u.y);
     const rng = this.stat_range(u), minr = (u.data.minRange ?? 0) * T;
     if (d > rng) {
@@ -2787,7 +2867,10 @@ Object.assign(Game.prototype, {
     u.path = [];
     u.path_goal = null;
     u.face = Math.atan2(o.y - u.y, o.x - u.x);
-    if (u.cd <= 0) this.fire(u, new GroundTarget(o.x, o.y));
+    if (u.cd <= 0) {
+      this.fire(u, new GroundTarget(o.x, o.y));
+      this.finish(u);
+    }
   },
 
   cast(u, o) {
@@ -2795,10 +2878,6 @@ Object.assign(Game.prototype, {
     const ab = o.ab;
     const spec = u.data[ab];
     if (!spec || u.abil_cd > 0 || (spec.energy && (u.energy || 0) < spec.energy)) {
-      this.finish(u);
-      return;
-    }
-    if (ab === "mirror" && !this.vision[u.owner][Math.floor(o.y / T) * W + Math.floor(o.x / T)]) {
       this.finish(u);
       return;
     }
@@ -2812,11 +2891,15 @@ Object.assign(Game.prototype, {
       x = tg.x; y = tg.y;
     }
     const far = Math.hypot(x - u.x, y - u.y);
-    if (ab === "mirror" && far > spec.range * T) {
-      // out of reach: blink as far as it goes towards the spot instead of walking there first
-      const a = Math.atan2(y - u.y, x - u.x);
-      x = u.x + Math.cos(a) * spec.range * T * 0.98;
-      y = u.y + Math.sin(a) * spec.range * T * 0.98;
+    if (ab === "mirror") {
+      // never walks first: blink to the spot, or as close towards it as open, visible ground within reach allows
+      const spot = this.mirror_spot(u, x, y, spec.range * 0.98);
+      if (!spot) {
+        this.msg(u.owner, "Mirror Step has nowhere to land that way.");
+        this.finish(u);
+        return;
+      }
+      [x, y] = spot;
     } else if (far > spec.range * T) {
       this.move_to(u, x, y, spec.range * T * 0.95);
       return;
@@ -2836,8 +2919,10 @@ Object.assign(Game.prototype, {
       u.fired = 0.4;
       this.events.push(["shot", u.id, "lightning", Math.round(u.x), Math.round(u.y), Math.round(x), Math.round(y)]);
       this.events.push(["warn", Math.round(x), Math.round(y), Math.round(spec.radius * T), Math.trunc(spec.delay * 1000)]);
+      // ignores armour, strikes friend and foe alike, but leaves buildings standing
       this.projectiles.push({ t: spec.delay, tid: null, x: x, y: y, dmg: spec.dmg * this.stat_dmg_mult(u), extra: 0,
-                              splash: spec.radius * T, owner: u.owner, w: "lightning", air: false, pierce: 0.0, ff: false });
+                              splash: spec.radius * T, owner: u.owner, w: "lightning", air: false,
+                              ap: this.stat_ap(u, spec), ff: !!spec.friendlyFire, src: u, core: 0, nobld: !!spec.noBuildings });
     } else if (ab === "roots") {
       const air = !spec.airResearch || this.players[u.owner].ups.has(spec.airResearch);   // Deep Roots: aircraft too
       for (const e of this.query(x, y, spec.radius * T + T)) {
@@ -2874,7 +2959,7 @@ Object.assign(Game.prototype, {
         return;
       }
       const b = this.place_building("thornwall", u.owner, tx, ty, true);
-      b.wall_t = spec.duration;
+      b.wall_t = b.wall_d = spec.duration;
       for (const e of this.query(b.x, b.y, 2 * T)) {
         if (!e.is_bld && !e.is_res && !e.air && !e.dead && _overlap(["", tx, ty, 2, 2], ["", Math.floor(e.x / T), Math.floor(e.y / T), 1, 1], 0)) {
           const [fx, fy] = this.nearest_free(Math.floor(e.x / T), Math.floor(e.y / T));
@@ -2884,10 +2969,19 @@ Object.assign(Game.prototype, {
       }
       this.events.push(["entangle", Math.round(b.x), Math.round(b.y), Math.round(T * 1.4)]);
     } else if (ab === "mirror") {
-      const [tx, ty] = this.nearest_free(Math.floor(x / T), Math.floor(y / T));
-      this.events.push(["blink", Math.round(u.x), Math.round(u.y), Math.round((tx + 0.5) * T), Math.round((ty + 0.5) * T)]);
-      u.x = (tx + 0.5) * T;
-      u.y = (ty + 0.5) * T;
+      this.events.push(["blink", Math.round(u.x), Math.round(u.y), Math.round(x), Math.round(y)]);
+      u.x = x;
+      u.y = y;
+    } else if (ab === "bloomseed") {
+      // the Sprig gives itself to the Bloom: a patch of temporary Bloom grows round where it stood, then withers
+      this.zones.push({ x: u.x, y: u.y, r: spec.radius * T, t: spec.duration, hps: 0, owner: u.owner });
+      this.events.push(["morph", Math.round(u.x), Math.round(u.y)]);
+      this.events.push(["bloomseed", Math.round(u.x), Math.round(u.y), Math.round(spec.radius * T), Math.trunc(spec.duration * 1000)]);
+      this.bloom_now = true;
+      this.set_order(u, null);
+      u.dead = true;
+      this.ents.delete(u.id);
+      return;
     }
     u.abil_cd = spec.cooldown;
     if (spec.energy) u.energy -= spec.energy;
@@ -2895,10 +2989,58 @@ Object.assign(Game.prototype, {
     this.finish(u);
   },
 
+  mirror_spot(u, x, y, range) {
+    // Mirror Step's landing point: the spot itself if it is open ground the caster's side can see within `range`
+    // tiles; otherwise the nearest such tile to the spot (pulled in to the range first), so a blink into the dark
+    // or at a cliff, rock or water still goes as far towards it as it can. null if there is nowhere better.
+    const vis = this.vision[u.owner];
+    const ux = u.x / T, uy = u.y / T;
+    let gx = x / T, gy = y / T;
+    const d = Math.hypot(gx - ux, gy - uy);
+    if (d > range) { gx = ux + (gx - ux) / d * range; gy = uy + (gy - uy) / d * range; }
+    const ok = (tx, ty) => this.tile_free(tx, ty) && vis[ty * W + tx] === 1;
+    if (ok(Math.floor(gx), Math.floor(gy))) return [gx * T, gy * T];
+    let best = null;
+    const tx0 = Math.floor(ux), ty0 = Math.floor(uy), ri = Math.ceil(range);
+    for (let dy = -ri; dy <= ri; dy++) {
+      for (let dx = -ri; dx <= ri; dx++) {
+        const tx = tx0 + dx, ty = ty0 + dy;
+        if (Math.hypot(tx + 0.5 - ux, ty + 0.5 - uy) > range || !ok(tx, ty)) continue;
+        const s = Math.hypot(tx + 0.5 - gx, ty + 0.5 - gy);
+        if (best === null || s < best[0]) best = [s, tx, ty];
+      }
+    }
+    if (!best || (best[1] === tx0 && best[2] === ty0)) return null;
+    return [(best[1] + 0.5) * T, (best[2] + 0.5) * T];
+  },
+
+  stomp(u) {
+    // Mossback Behemoth's Stomp: every enemy ground unit close by takes a knock; all but the heavy ones are
+    // thrown back (pushed step by step, so nobody ends up inside a cliff or a building)
+    const sp = u.data.stomp;
+    const r = sp.radius * T;
+    for (const e of [...this.ents.values()]) {          // (runs from handle_cmd, before this tick's spatial hash)
+      if (e.owner < 0 || e.owner === u.owner || e.is_bld || e.is_res || e.air || e.dead || e.hidden) continue;
+      const d = Math.hypot(e.x - u.x, e.y - u.y);
+      if (d - e.r > r) continue;
+      this.damage(e, sp.dmg * this.stat_dmg_mult(u), u.owner, this.stat_ap(u, sp), u);
+      if ((e.data.tags ?? []).includes("heavy") || e.rooted) continue;
+      const a = d > 0.5 ? Math.atan2(e.y - u.y, e.x - u.x) : random.uniform(0, 6.283);
+      const dist = sp.push * T * (1.0 - 0.4 * Math.min(1, d / r));     // closer in, thrown further
+      for (let k = 0; k < 8; k++) this.try_move(e, e.x + Math.cos(a) * dist / 8, e.y + Math.sin(a) * dist / 8);
+      e.path = [];
+      e.path_goal = null;
+    }
+    u.fired = 0.4;
+    u.abil_cd = sp.cooldown;
+    this.events.push(["stomp", u.id, Math.round(u.x), Math.round(u.y), Math.round(r)]);
+    this.events.push(["cast", u.id]);
+  },
+
   stat_dmg_mult(u) {
     // Damage research multiplier for abilities (the same tiers as the unit's weapon).
     const base = u.data.dmg || 1;
-    return u.data.dmg ? this.stat_dmg(u) / base : 1.0 + 0.1 * (this.players[u.owner].lvl.feyWeapons ?? 0);
+    return u.data.dmg ? this.stat_dmg(u) / base : (1.0 + 0.1 * (this.players[u.owner].lvl.feyWeapons ?? 0)) * this.roar_mult(u);
   },
 
   update_clouds() {
@@ -2909,16 +3051,16 @@ Object.assign(Game.prototype, {
           if (e.owner >= 0 && e.owner !== c.owner && !e.is_bld && !e.dead
               && Math.hypot(e.x - c.x, e.y - c.y) <= c.r) {
             const amt = Math.min(c.dps * 0.5, e.hp - 1);      // Blight weakens but never kills: it stops at 1 hp
-            if (amt > 0) this.damage(e, amt, c.owner, 1.0);
+            if (amt > 0) this.damage(e, amt, c.owner, "full");
           }
         }
       }
     }
     this.clouds = this.clouds.filter(c => c.t > 0);
-    // Healing Bloom: mends the caster's units standing in it
+    // Healing Bloom: mends the caster's units standing in it (a Sprig's Bloom patch only grows Bloom)
     for (const z of this.zones) {
       z.t -= DT;
-      if ((this.tick % 10) === 0) {
+      if (z.hps && (this.tick % 10) === 0) {
         for (const e of this.query(z.x, z.y, z.r + T)) {
           if (e.owner === z.owner && !e.is_bld && !e.air && !e.dead && !e.illusion && e.hp < e.maxhp
               && Math.hypot(e.x - z.x, e.y - z.y) <= z.r) {
@@ -2953,7 +3095,7 @@ Object.assign(Game.prototype, {
     for (const e of this.query(u.x, u.y, r + 3 * T)) {
       if (e === u || e.owner < 0 || e.dead || e.hidden) continue;
       const dd = e.is_bld ? this.rect_dist(u.x, u.y, e) : Math.max(0, Math.hypot(e.x - u.x, e.y - u.y) - e.r);
-      if (dd <= r) this.damage(e, sd.dmg * (dd < r * 0.5 ? 1.0 : 0.5), u.owner);
+      if (dd <= r) this.damage(e, sd.dmg * (dd < r * 0.5 ? 1.0 : 0.5), u.owner, this.stat_ap(u, sd), u);
     }
     u.hp = 0;
     u.fuse = null;
@@ -2979,11 +3121,8 @@ Object.assign(Game.prototype, {
     u.working = true;
     u.snipe_t -= DT;
     if (u.snipe_t <= 0) {
-      if (this.players[u.owner].ups.has(sp.research ?? null)) {
-        tg.hp -= sp.dmg;                                       // Steel-Core Rounds: ignores armour
-      } else {
-        tg.hp -= sp.dmg * (1 - Math.min(ARMOR_CAP, this.stat_armor(tg) * ARMOR_PCT * 2));   // armour counts double
-      }
+      // partly pierces armour; with Steel-Core Rounds it ignores armour (snipe.apUp)
+      this.damage(tg, sp.dmg, u.owner, this.stat_ap(u, sp), u);
       this.events.push(["shot", u.id, "snipe", Math.round(u.x), Math.round(u.y), Math.round(tg.x), Math.round(tg.y)]);
       u.snipe_cd = sp.cooldown;
       u.snipe_t = null;
@@ -3077,6 +3216,11 @@ Object.assign(Game.prototype, {
 
   fight(u, chase) {
     // Auto-acquire and attack. Returns true if engaged.
+    if (u.noauto && (!u.order || u.order.t === "hold")) {
+      // auto-attack switched off (mortars, marksmen): only explicit orders make it fire
+      u.target = null;
+      return false;
+    }
     let tg = u.target ? (this.ents.get(u.target) ?? null) : null;
     const sight = this.stat_sight(u);
     const rng = this.stat_range(u);
@@ -3110,10 +3254,12 @@ Object.assign(Game.prototype, {
   },
 
   attack(u, tg, keep_order = false) {
-    if (u.data.glide) {
-      this.glide_attack(u, tg);
+    if (u.data.glide && !tg.air) {
+      this.glide_attack(u, tg);              // diving passes at ground prey; aircraft are fought like any brawler
       return;
     }
+    u.glide_out = false;
+    u.diving = false;
     if (!this.can_hit(u, tg)) {
       // only the anti-air gun reaches it: close in and let the turret do the work
       const aa = this.aa_weapon(u);
@@ -3131,7 +3277,8 @@ Object.assign(Game.prototype, {
     const d = this.edge_dist(u, tg);
     const minr = (u.data.minRange ?? 0) * T;
     const ch = u.data.charge;
-    if (ch && !u.charging && u.charge_cd <= 0 && 2 * T < d && d < 7 * T && this.visible_to(u.owner, tg)) {
+    if (ch && !u.charging && u.charge_cd <= 0 && 2 * T < d && d < 7 * T && this.visible_to(u.owner, tg)
+        && (!ch.research || this.players[u.owner].ups.has(ch.research))) {     // Thundering Charge
       u.charging = true;
     }
     if (!this.visible_to(u.owner, tg)) {
@@ -3229,7 +3376,11 @@ Object.assign(Game.prototype, {
       splash = 0;
     }
     a.fired = 0.3;
-    const pierce = a.data.pierce ?? 0.0;
+    const ap = this.stat_ap(a, w);
+    if (w == null && this.empower_ready(a)) {
+      dmg *= a.data.empower.mult;              // Patient Hunter: the first arrow after a pause hits twice as hard
+    }
+    a.shot_tick = this.tick;
     if (a.rooted && truthy(a.data.root)) {
       weapon = "thorn";
     }
@@ -3250,10 +3401,6 @@ Object.assign(Game.prototype, {
       extra += ch.bonus;
       a.charging = false;
       a.charge_cd = ch.cooldown;
-      if (!t.is_bld && !t.air && t.owner >= 0) {
-        const ang = Math.atan2(t.y - a.y, t.x - a.x);
-        this.try_move(t, t.x + Math.cos(ang) * ch.knock * T, t.y + Math.sin(ang) * ch.knock * T);
-      }
     }
     const sh = a.data.shred;
     if (truthy(sh) && !t.is_bld && t.owner >= 0) {
@@ -3262,24 +3409,27 @@ Object.assign(Game.prototype, {
     }
     this.events.push(["shot", a.id, weapon, Math.round(a.x), Math.round(a.y), Math.round(t.x), Math.round(t.y)]);
     const ff = truthy(a.data.friendlyFire);
+    // projectile fields: ap = armour piercing, src = the attacker (anti-building and other per-attacker rules),
+    // core = radius (px) round the impact where the blast pierces fully (mortar shells), nobld = spares buildings
+    const core = w == null && a.data.apCore ? a.data.apCore * T : 0;
     if (Object.prototype.hasOwnProperty.call(DELAYED, weapon)) {
       const delay = DELAYED[weapon];
       this.events.push(["warn", Math.round(t.x), Math.round(t.y), Math.round(splash || T), Math.trunc(delay * 1000)]);
       this.projectiles.push({"t": delay, "tid": null, "x": t.x, "y": t.y, "dmg": dmg, "extra": extra, "splash": splash,
-                             "owner": a.owner, "w": weapon, "air": t.air, "pierce": pierce, "ff": ff});
+                             "owner": a.owner, "w": weapon, "air": t.air, "ap": ap, "ff": ff, "src": a, "core": core, "nobld": false});
     } else if (Object.prototype.hasOwnProperty.call(PROJ_SPEED, weapon)) {
       const dist = Math.hypot(t.x - a.x, t.y - a.y);
       const tt = Math.max(0.15, dist / (PROJ_SPEED[weapon] * T));
       const homing = (weapon === "rocket" || weapon === "cannon" || t.owner === a.owner || t.air) && t.id != null;
       this.projectiles.push({"t": tt, "tid": homing ? t.id : null, "x": t.x, "y": t.y,
                              "dmg": dmg, "extra": extra, "splash": splash, "owner": a.owner,
-                             "w": weapon, "air": t.air, "pierce": pierce, "ff": ff});
+                             "w": weapon, "air": t.air, "ap": ap, "ff": ff, "src": a, "core": core, "nobld": false});
     } else {
       if (t.id != null) {
-        this.damage(t, dmg + extra, a.owner, pierce);
+        this.damage(t, dmg + extra, a.owner, core ? "full" : ap, a);
       }
       if (splash > 0) {
-        this.splash_at(t.x, t.y, splash, dmg, extra, a.owner, t, t.air, pierce, ff);
+        this.splash_at(t.x, t.y, splash, dmg, extra, a.owner, t, t.air, ap, ff, a, core);
       }
       const ch = a.data.chain;
       if (truthy(ch) && t.id != null && dmg > 0) {
@@ -3299,7 +3449,7 @@ Object.assign(Game.prototype, {
           if (!nxt) {
             break;
           }
-          this.damage(nxt, amt, a.owner, pierce);
+          this.damage(nxt, amt, a.owner, ap, a);
           this.events.push(["chain", Math.round(cur.x), Math.round(cur.y), Math.round(nxt.x), Math.round(nxt.y)]);
           hit.add(nxt.id);
           cur = nxt;
@@ -3309,20 +3459,21 @@ Object.assign(Game.prototype, {
     }
   },
 
-  splash_at(x, y, radius, dmg, extra, owner, primary, air, pierce = 0.0, ff = false) {
+  splash_at(x, y, radius, dmg, extra, owner, primary, air, ap = "none", ff = false, attacker = null, core = 0, no_bld = false) {
     // Area damage on the same layer (ground splash never hits aircraft and vice versa).
-    // Normally only enemies; friendly-fire weapons (mortars) hurt everyone.
+    // Normally only enemies; friendly-fire weapons (mortars, lightning) hurt everyone. Within `core` px of the
+    // middle the blast pierces armour fully (a mortar shell's direct hit); no_bld spares buildings (lightning).
     for (const e of this.query(x, y, radius + 3 * T)) {
       if (e === primary || (e.owner === owner && !ff) || e.owner < 0 || e.dead || e.hidden || e.kind === "mine") {
         continue;
       }
-      if (!!e.air !== !!air) {
+      if (!!e.air !== !!air || (no_bld && e.is_bld)) {
         continue;
       }
       const d = e.is_bld ? this.rect_dist(x, y, e) : Math.max(0, Math.hypot(e.x - x, e.y - y) - e.r);
       if (d <= radius) {
         const f = d <= radius * 0.5 ? 1.0 : 0.5;
-        this.damage(e, (dmg + extra) * f, owner, pierce);
+        this.damage(e, (dmg + extra) * f, owner, core && d <= core ? "full" : ap, attacker);
       }
     }
   },
@@ -3342,7 +3493,9 @@ Object.assign(Game.prototype, {
         if (primary && !primary.dead) {
           x = primary.x;
           y = primary.y;
-          this.damage(primary, pr.dmg + this._bonus(pr, primary), pr.owner, pr.pierce ?? 0);
+          if (!(pr.nobld && primary.is_bld)) {
+            this.damage(primary, pr.dmg + this._bonus(pr, primary), pr.owner, pr.core ? "full" : (pr.ap ?? "none"), pr.src ?? null);
+          }
         } else {
           primary = null;
         }
@@ -3353,7 +3506,7 @@ Object.assign(Game.prototype, {
       if (pr.splash > 0) {
         this.events.push(["boom", Math.round(x), Math.round(y), Math.round(pr.splash)]);
         this.splash_at(x, y, pr.splash, pr.dmg, pr.extra, pr.owner, primary, pr.air,
-                       pr.pierce ?? 0, pr.ff ?? false);
+                       pr.ap ?? "none", pr.ff ?? false, pr.src ?? null, pr.core ?? 0, pr.nobld ?? false);
       } else {
         this.events.push(["boom", Math.round(x), Math.round(y), 10]);
       }
@@ -3365,15 +3518,27 @@ Object.assign(Game.prototype, {
     return pr.extra;
   },
 
-  armor_mult(t, pierce = 0.0) {
-    return 1.0 - Math.min(ARMOR_CAP, this.stat_armor(t) * ARMOR_PCT * (1.0 - pierce));
+  armor_mult(t, ap = "none", attacker = null) {
+    // Fraction of a hit that gets through t's armour. Anti-building attackers ignore the armour of buildings
+    // (and of units that count as buildings, like the landship); otherwise piercing halves ("light") or removes
+    // ("full") the armour that counts.
+    if (attacker && attacker.data && attacker.data.antiBuilding && (t.is_bld || (t.data && t.data.armoredAsBuilding))) return 1.0;
+    if (typeof ap === "number") ap = ap >= 0.99 ? "full" : ap >= 0.3 ? "light" : "none";   // old numeric pierce
+    const f = ap === "full" ? 0.0 : ap === "light" ? 0.5 : 1.0;
+    return 1.0 - Math.min(ARMOR_CAP, this.stat_armor(t) * ARMOR_PCT * f);
   },
 
-  damage(t, amount, src_owner, pierce = 0.0) {
+  empower_ready(u) {
+    // Patient Hunter: an archer that hasn't shot for a while has an empowered arrow nocked
+    const em = u.data.empower;
+    return !!(em && u.owner >= 0 && this.players[u.owner].ups.has(em.research) && this.tick - u.shot_tick >= em.idle * TICK);
+  },
+
+  damage(t, amount, src_owner, ap = "none", attacker = null) {
     if (t.dead || t.owner < 0 || amount <= 0) {
       return;
     }
-    let dmg = Math.max(0.5, amount * this.armor_mult(t, pierce));
+    let dmg = Math.max(0.5, amount * this.armor_mult(t, ap, attacker));
     if (t.illusion) {
       dmg *= 2;
     }
@@ -4047,16 +4212,13 @@ Object.assign(Game.prototype, {
     if (truthy(d.camo)) {
       ab.camo = [rnd(Math.max(0, e.camo_cd), 1), d.camo.cooldown];
     }
-    if (truthy(d.sow)) {
-      ab.sow = [rnd(Math.max(0, e.camo_cd), 1), d.sow.cooldown];
-    }
     if (truthy(d.mites) && e.mite_q > 0) {
       ab.mite = [rnd(d.mites.time - e.mite_t, 1), d.mites.time];
     }
     if (e.life != null) {
       ab.life = [rnd(Math.max(0, e.life), 1), (e.illusion && truthy(d.mirror)) ? d.mirror.decoy : (d.life ?? 60)];
     }
-    for (const key of ["entangle", "mirror", "boost", "lightning", "roots", "blight", "bloomheal", "wispmark", "thornwall", "veil"]) {
+    for (const key of ["entangle", "mirror", "boost", "lightning", "roots", "blight", "bloomheal", "wispmark", "thornwall", "veil", "stomp"]) {
       if (truthy(d[key])) {
         ab[key] = [rnd(Math.max(0, e.abil_cd), 1), d[key].cooldown];
       }
@@ -4084,6 +4246,7 @@ Object.assign(Game.prototype, {
       }
       ab.cargo = cg;
     }
+    if (e.bs && !e.is_bld) this.boss_abil(e, ab);         // boss units (game_e.js)
     return truthy(ab) ? ab : null;
   },
 
@@ -4117,9 +4280,11 @@ Object.assign(Game.prototype, {
         if (e.boost_t > 0) fl |= 1 << 28;
         if (truthy(e.data.camo) && e.camo_cd <= 0 && this.players[e.owner].ups.has(e.data.camo.research)) fl |= 1 << 17;
         if (truthy(e.data.mites)) fl |= (e.mites << 18) | (e.mite_q << 21) | (e.auto ? (1 << 27) : 0);
+        if (e.data.empower && this.empower_ready(e)) fl |= 1 << 21;       // archer: empowered arrow nocked
+        if (e.noauto) fl |= 1 << 22;                                       // auto-attack switched off
+        fl |= this.boss_flags(e);                          // Roar-weakened, dragon landed (game_e.js)
       } else {
         if (e.fired && e.fired > 0) fl |= 2;
-        if (truthy(e.data.sow) && e.camo_cd <= 0) fl |= 1 << 17;
         if (truthy(e.data.townhall) && this.players[e.owner].faction === "court" && this.tick - this.players[e.owner].coal_t < 30 * TICK) {
           fl |= 1 << 18;      // embers: this Court player has been mining coal recently
         }
@@ -4149,11 +4314,13 @@ Object.assign(Game.prototype, {
           extra.r = [Math.round(e.rally[0]), Math.round(e.rally[1])];
         }
         if (e.addon) fl |= 1 << 20;                        // Coal Roots grown (everyone sees them)
+        if (e.data.temporary && e.wall_d > 0) extra.wl = rnd(Math.max(0, e.wall_t) / e.wall_d, 2);   // Thornwall: life left
         if (e.data.neutral) {
           if (e.ctrl != null) extra.ctrl = e.ctrl;
           if (e.cap_p != null) { extra.cp = Math.round(e.cap_v * 100); extra.cpp = e.cap_p; }
         }
         if (e.data.townhall && e.done) extra.sat = this.saturation(e);
+        if (e.bs) Object.assign(extra, this.boss_extra(e));   // Dragon Roost: Sprigs given, hatching (game_e.js)
         if (e.kind === "pump") {
           const v = this.ents.get(e.vent);
           if (!v || v.amount <= 0) extra.dry = 1;          // the vent under it is used up
@@ -4194,6 +4361,494 @@ Object.assign(Game.prototype, {
 
 });
 
+// ---- game_e.js
+// game_e.js: Game methods for the boss units (the Court's dragon and the Concord's landship) and their buildings.
+//
+// * One boss per player at a time, counting the building that will make it and any order to build one.
+// * Court: Sprigs grow a Dragon Roost (Heartwood Shrine + Moonlit Eyrie), then are sacrificed into it (at least
+//   hatch.min, up to hatch.extra more to hurry it, with diminishing returns). The Roost gives way to the Dragon.
+//   The Dragon lands and takes off (data "flight"): its data is swapped for the "landed" profile on the ground, so
+//   every stat_* helper reads the right armour, speed and breath weapon. In the air it flies with momentum and
+//   quickens nearby allies (aura); on the ground it can Roar, weakening every enemy close by (Game.roar_mult).
+// * Concord: Engineers build a Landship Slipway (Engineering Works); "Complete the Landship" (data "complete") then
+//   takes 2 more minutes in its queue and the Slipway turns into the Landship. Besides its fixed bow cannon (the
+//   ordinary weapon, aimed by turning the hull) it carries independent guns ("weapons": flamers with fixed side arcs
+//   and anti-air turrets), each with its own cooldown, target and turret angle (boss_weapons).
+// Hooks elsewhere: Ent fields (bs, haste_until/haste_m, weak_until/weak_m), stat_cd / stat_dmg / stat_dmg_mult,
+// move_to (fly_to), handle_cmd (boss_allow, boss_cmd), update_building (update_boss_building), update_unit
+// (boss_tick, the "sacrifice" order), update_supply (Sprigs inside a Roost), snapshot (boss_flags, boss_extra,
+// boss_abil).
+
+
+// the Dragon's landed body: its data entry with the "landed" block laid over it (built once per kind)
+const BOSS_LANDED = new Map();
+function boss_landed_data(kind) {
+  let d = BOSS_LANDED.get(kind);
+  if (!d) {
+    d = Object.assign({}, UNITS[kind], UNITS[kind].landed);
+    BOSS_LANDED.set(kind, d);
+  }
+  return d;
+}
+
+Object.assign(Game.prototype, {
+  boss_new_state(e) {
+    return { mode: e.data.flight ? (e.air ? "air" : "ground") : null, tr: 0, to: null, vx: 0, vy: 0, flew: -9,
+             roar_cd: 0, roar_t: -9999, main_t: -9999, cd_prev: null, w: null,
+             sprigs: 0, hatch: 0, started: false, ann: false };
+  },
+
+  // ---------------------------------------------------------- one boss per player
+  boss_count(pidx, kind) {
+    // the boss itself, the building that will make it (growing or done), and workers sent to build one
+    const builds = (o) => o && o.t === "build" && !("bid" in o) && BLDS[o.kind] && BLDS[o.kind].boss === kind;
+    let n = 0;
+    for (const e of this.ents.values()) {
+      if (e.owner !== pidx || e.dead) continue;
+      if (e.kind === kind) n += 1;
+      else if (e.is_bld && e.data.boss === kind) n += 1;
+      else if (!e.is_bld && !e.is_res && (builds(e.order) || e.oq.some(builds))) n += 1;
+    }
+    return n;
+  },
+
+  boss_allow(pidx, bkind) {
+    const kind = BLDS[bkind].boss;
+    if (this.boss_count(pidx, kind) > 0) {
+      this.msg(pidx, `Only one ${UNITS[kind].name} at a time (counting one on the way).`);
+      return false;
+    }
+    return true;
+  },
+
+  // ---------------------------------------------------------- commands
+  boss_cmd(c, pidx, m, units, blds, q) {
+    const p = this.players[pidx];
+    if (c === "sacrifice") {
+      // Sprigs walk into the Dragon Roost and are consumed by it
+      const b = this.ents.get(m.tid);
+      if (!b || b.owner !== pidx || !b.is_bld || !truthy(b.data.hatch)) return;
+      if (!b.done) {
+        this.msg(pidx, b.data.name + " is still growing.");
+        return;
+      }
+      const hd = b.data.hatch, bs = b.bs || (b.bs = this.boss_new_state(b));
+      const coming = count(this.ents.values(), (e) => e.order && e.order.t === "sacrifice" && e.order.id === b.id);
+      let room = hd.min + hd.extra - bs.sprigs - coming;
+      const sprigs = sortedBy(units.filter((u) => this.is_worker(u) && u.data.faction === "court"
+                                                  && !(u.order && u.order.t === "sacrifice" && u.order.id === b.id)),
+                              (u) => Math.hypot(u.x - b.x, u.y - b.y));
+      if (!sprigs.length) return;
+      if (room <= 0) {
+        this.msg(pidx, `The Roost can take no more Sprigs (${hd.min + hd.extra} at most).`);
+        return;
+      }
+      for (const u of sprigs) {
+        if (room <= 0) break;
+        room -= 1;
+        this.give(u, { t: "sacrifice", id: b.id }, q);
+      }
+    } else if (c === "flight") {
+      // land / take off (a short transition during which the dragon can neither move nor fight)
+      for (const u of units) {
+        if (!truthy(u.data.flight)) continue;
+        const bs = u.bs || (u.bs = this.boss_new_state(u));
+        if (bs.tr > 0) continue;
+        if (bs.mode === "ground" && u.root_t > 0) {
+          this.msg(pidx, "The Dragon is held fast and can't take off.");
+          continue;
+        }
+        bs.to = bs.mode === "air" ? "ground" : "air";
+        bs.tr = u.data.flight.time;
+        if (bs.to === "air") u.air = u.ground_t <= 0;          // it leaves the ground at once (out of reach of melee)
+        u.target = null;
+        u.path = [];
+        u.path_goal = null;
+        this.events.push(["flight", u.id, bs.to === "ground" ? 1 : 0]);
+      }
+    } else if (c === "roar") {
+      let flying = false;
+      for (const u of units) {
+        if (!truthy(u.data.roar)) continue;
+        const bs = u.bs || (u.bs = this.boss_new_state(u));
+        if (bs.mode !== "ground" || bs.tr > 0) { flying = true; continue; }
+        if (bs.roar_cd <= 0) this.boss_roar(u);
+      }
+      if (flying) this.msg(pidx, "The Dragon can only Roar on the ground.");
+    } else if (c === "complete") {
+      // Complete the Landship: paid now, then the Slipway works on it for a while and becomes the unit
+      const b = first(blds, (b) => b.done && truthy(b.data.complete) && !b.queue.length);
+      if (!b) return;
+      const cp = b.data.complete, d = UNITS[b.data.boss];
+      this.update_supply();
+      if (p.used + d.supply > p.cap) {
+        this.msg(pidx, p.cap < MAX_SUPPLY ? `Not enough supply (${d.supply} needed). Build more Tenements.` : "Supply limit reached.");
+        return;
+      }
+      if (p.coal < cp.cost[0]) {
+        this.msg(pidx, "Not enough coal.");
+        return;
+      }
+      if (p.aether < cp.cost[1]) {
+        this.msg(pidx, "Not enough aether.");
+        return;
+      }
+      p.coal -= cp.cost[0];
+      p.aether -= cp.cost[1];
+      b.queue.push({ k: b.data.boss, t: cp.time, tot: cp.time, res: false, boss: true, sup: true, wait: false, cost: cp.cost.slice() });
+      this.update_supply();
+      this.send(pidx, { t: "msg", text: `Work on the ${d.name} has begun.`, good: true });
+    }
+  },
+
+  // ---------------------------------------------------------- buildings
+  update_boss_building(b) {
+    // Called every tick for a finished Roost / Slipway (instead of the ordinary queue handling).
+    const bs = b.bs || (b.bs = this.boss_new_state(b));
+    if (!bs.ann) {
+      bs.ann = true;
+      this.boss_announce(b);
+    }
+    if (truthy(b.data.hatch)) {
+      const hd = b.data.hatch;
+      if (bs.sprigs >= hd.min) {
+        if (!bs.started) {
+          bs.started = true;
+          this.send(b.owner, { t: "msg", text: `The egg stirs: the ${UNITS[b.data.boss].name} will hatch in ${Math.round(this.hatch_time(b))}s. More Sprigs hurry it.`, good: true });
+        }
+        bs.hatch += DT * this.speed / this.hatch_time(b);
+        if (bs.hatch >= 1) this.boss_emerge(b);
+      }
+    } else if (b.queue.length) {
+      const q = b.queue[0];
+      q.t -= DT * this.speed * (1 + (b.aura ? b.aura.prod : 0)) * (b.data.prodMult ?? 1);
+      if (q.t <= 0) {
+        b.queue.shift();
+        this.boss_emerge(b);
+      }
+    }
+    return true;
+  },
+
+  hatch_time(b) {
+    // seconds for the whole hatching with the Sprigs given so far: each extra Sprig helps less than the last
+    const hd = b.data.hatch;
+    const n = Math.max(0, Math.min(hd.extra, b.bs.sprigs - hd.min));
+    const f = 1 - n / hd.extra;
+    return hd.fast + (hd.time - hd.fast) * f * f;
+  },
+
+  boss_announce(b) {
+    // every player hears that a boss is on its way
+    const kind = b.data.boss, uname = UNITS[kind].name, who = this.players[b.owner].name;
+    const own = truthy(b.data.hatch)
+      ? `${b.data.name} grown. Sacrifice ${b.data.hatch.min} Sprigs into it (right-click it with Sprigs) to hatch the ${uname}.`
+      : `${b.data.name} complete. Use ${b.data.complete.name} (${b.data.complete.hotkey}) to finish the ${uname}.`;
+    for (const p of this.players) {
+      if (p.idx === b.owner) this.send(p.idx, { t: "msg", text: own, good: true });
+      else this.send(p.idx, { t: "msg", text: `Warning: ${who} has ${truthy(b.data.hatch) ? "grown" : "built"} a ${b.data.name}. ${/^[AEIOU]/.test(uname) ? "An" : "A"} ${uname} is coming!`, alert: 1 });
+    }
+    this.events.push(["bossnote", b.id, kind]);
+  },
+
+  boss_emerge(b) {
+    // the Roost / Slipway gives way to the boss itself, standing where the building was
+    const kind = b.data.boss, owner = b.owner;
+    b.dead = true;
+    this.set_block(b, 0);
+    this.ents.delete(b.id);
+    const u = this.spawn_unit(kind, owner, b.x, b.y);
+    u.bs = this.boss_new_state(u);
+    u.face = truthy(u.data.flight) ? Math.PI / 2 : 0;
+    u.tface = u.face;
+    if (truthy(u.data.flight)) this.boss_set_mode(u, "ground");     // a hatchling dragon starts on the ground
+    if (!this.body_free(u.x, u.y, u.r)) {
+      const [tx, ty] = this.nearest_free(Math.floor(u.x / T), Math.floor(u.y / T));
+      u.x = (tx + 0.5) * T; u.y = (ty + 0.5) * T;
+    }
+    this.events.push(["emerge", u.id, kind, Math.round(u.x), Math.round(u.y), owner]);
+    const who = this.players[owner].name, verb = truthy(u.data.flight) ? "hatched" : "been launched";
+    for (const p of this.players) {
+      if (p.idx === owner) this.send(p.idx, { t: "msg", text: `The ${u.data.name} has ${verb}!`, good: true });
+      else this.send(p.idx, { t: "msg", text: `${who}'s ${u.data.name} has ${verb}!`, alert: 1 });
+    }
+    this.send(owner, { t: "snd", k: "ready", kind: kind });
+    return u;
+  },
+
+  sacrifice(u) {
+    // a Sprig walks into its Dragon Roost and is consumed by it
+    const b = this.ents.get(u.order.id);
+    const hd = b ? b.data.hatch : null;
+    if (!b || b.dead || !truthy(hd) || !b.done || b.owner !== u.owner || (b.bs && b.bs.sprigs >= hd.min + hd.extra)) {
+      this.finish(u);
+      return;
+    }
+    if (this.approach_rect(u, b, T * 0.5)) {
+      const bs = b.bs || (b.bs = this.boss_new_state(b));
+      bs.sprigs += 1;
+      this.set_order(u, null);
+      u.dead = true;
+      this.ents.delete(u.id);
+      this.events.push(["sacrifice", b.id, Math.round(u.x), Math.round(u.y)]);
+      if (bs.sprigs === hd.min + hd.extra) this.msg(u.owner, "The Roost can take no more Sprigs.");
+    }
+  },
+
+  // ---------------------------------------------------------- units
+  boss_tick(u, ox, oy) {
+    // Per tick, before the unit carries out its order. Returns true while the unit is busy (landing / taking
+    // off), in which case it does nothing else this tick.
+    const bs = u.bs || (u.bs = this.boss_new_state(u));
+    if (bs.cd_prev != null && u.cd > bs.cd_prev + 1e-6) bs.main_t = this.tick - 1;     // the main gun fired last tick
+    bs.cd_prev = u.cd;
+    if (bs.roar_cd > 0) bs.roar_cd -= DT;
+    if (truthy(u.data.flight)) {
+      if (bs.tr > 0) {
+        bs.tr -= DT;
+        u.path = [];
+        u.path_goal = null;
+        u.target = null;
+        if (bs.mode === "air") this.boss_coast(u, 2.5);                  // gliding down to a stop
+        if (bs.tr <= 0) this.boss_set_mode(u, bs.to);
+        u.moved = Math.hypot(u.x - ox, u.y - oy) > 0.3;
+        return true;
+      }
+      u.air = bs.mode === "air" && u.ground_t <= 0;                      // (vines may have dragged it down)
+      if (bs.mode === "air") {
+        if (bs.flew !== this.tick - 1) this.boss_coast(u, 1.0);          // not steered last tick: momentum carries it on
+        if ((this.tick + u.id) % 10 === 0) this.boss_aura(u);
+      }
+    }
+    this.boss_weapons(u);
+    return false;
+  },
+
+  boss_set_mode(u, mode) {
+    const bs = u.bs;
+    bs.mode = mode;
+    bs.tr = 0;
+    bs.to = null;
+    bs.vx = bs.vy = 0;
+    bs.w = null;
+    u.spd_f = 0.15;
+    if (mode === "ground") {
+      u.data = boss_landed_data(u.kind);
+      u.air = false;
+      if (!this.body_free(u.x, u.y, u.r)) {
+        // came down over a cliff, water or a building: settle on the nearest open ground
+        const [tx, ty] = this.nearest_free(Math.floor(u.x / T), Math.floor(u.y / T));
+        u.x = (tx + 0.5) * T; u.y = (ty + 0.5) * T;
+      }
+      this.events.push(["touch", u.id, Math.round(u.x), Math.round(u.y), Math.round(u.r * 1.8)]);
+    } else {
+      u.data = UNITS[u.kind];
+      u.air = u.ground_t <= 0;
+    }
+  },
+
+  fly_to(u, gx, gy, arrive) {
+    // Flight with momentum (data "inertia": accel = seconds to full speed, turn = rad/s, grip = how fast the
+    // velocity swings round to the new heading). Brakes to stop at the goal. Returns true on arrival.
+    const bs = u.bs || (u.bs = this.boss_new_state(u));
+    const inr = u.data.inertia;
+    bs.flew = this.tick;
+    const vmax = this.stat_speed(u), acc = vmax / inr.accel;
+    const dx = gx - u.x, dy = gy - u.y, d = Math.hypot(dx, dy);
+    const want = Math.atan2(dy, dx);
+    if (d > 2) u.face = this.turn_toward(u.face, want, inr.turn);
+    const off = Math.abs(this.angdiff(u.face, want));
+    const sp = Math.hypot(bs.vx, bs.vy);
+    let goal = Math.min(vmax, Math.sqrt(2 * acc * 0.8 * Math.max(0, d - arrive)));    // brake in time for the spot
+    goal *= 0.4 + 0.6 * Math.max(0, Math.cos(Math.min(off, Math.PI / 2)));             // ease off while banking round
+    const ns = sp < goal ? Math.min(goal, sp + acc * DT) : Math.max(goal, sp - acc * 1.6 * DT);
+    // the velocity only gradually follows the heading, so it swings wide through turns
+    const k = Math.min(1, inr.grip * DT);
+    let vx = bs.vx + (Math.cos(u.face) * ns - bs.vx) * k, vy = bs.vy + (Math.sin(u.face) * ns - bs.vy) * k;
+    const m = Math.hypot(vx, vy);
+    if (m > 1e-6) { vx *= ns / m; vy *= ns / m; }
+    bs.vx = vx; bs.vy = vy;
+    u.x = Math.min(Math.max(u.x + vx * DT, 4), W * T - 4);
+    u.y = Math.min(Math.max(u.y + vy * DT, 4), H * T - 4);
+    return Math.hypot(gx - u.x, gy - u.y) <= Math.max(arrive, 1);
+  },
+
+  boss_coast(u, brake) {
+    // no one steering: keep drifting the way it was going, slowing down
+    const bs = u.bs, sp = Math.hypot(bs.vx, bs.vy);
+    if (!u.air || sp < 0.5) {
+      bs.vx = bs.vy = 0;
+      return;
+    }
+    const inr = u.data.inertia || UNITS[u.kind].inertia;
+    const dec = (u.data.speed || 1) * T / inr.accel * brake * DT;
+    const ns = Math.max(0, sp - dec);
+    bs.vx *= ns / sp; bs.vy *= ns / sp;
+    u.x = Math.min(Math.max(u.x + bs.vx * DT, 4), W * T - 4);
+    u.y = Math.min(Math.max(u.y + bs.vy * DT, 4), H * T - 4);
+  },
+
+  boss_aura(u) {
+    // the dragon on the wing: allied units close by attack faster (refreshed every half second)
+    const au = u.data.aura;
+    if (!truthy(au)) return;
+    const R = au.radius * T;
+    for (const e of this.query(u.x, u.y, R + T)) {
+      if (e !== u && e.owner === u.owner && !e.is_bld && !e.is_res && !e.dead && Math.hypot(e.x - u.x, e.y - u.y) <= R) {
+        e.haste_until = this.tick + 15;
+        e.haste_m = 1 + au.cdPct / 100;
+      }
+    }
+  },
+
+  boss_roar(u) {
+    // the landed dragon roars: enemies close by (units and defences) deal less damage for a while
+    const rr = u.data.roar, R = rr.radius * T;
+    for (const e of this.ents.values()) {             // (a command: the spatial hash may be a tick old here)
+      if (e.owner < 0 || e.owner === u.owner || e.dead || e.is_res || e.hidden) continue;
+      const d = e.is_bld ? this.rect_dist(u.x, u.y, e) : Math.hypot(e.x - u.x, e.y - u.y) - e.r;
+      if (d <= R) {
+        e.weak_until = this.tick + Math.round(rr.duration * TICK);
+        e.weak_m = rr.mult;
+      }
+    }
+    u.bs.roar_cd = rr.cooldown;
+    u.bs.roar_t = this.tick;
+    u.fired = 0.6;
+    this.events.push(["roar", u.id, Math.round(u.x), Math.round(u.y), Math.round(R)]);
+  },
+
+  roar_mult(e) {
+    // damage multiplier for anything a Roar has weakened (applied by stat_dmg / stat_dmg_mult)
+    return this.tick < e.weak_until ? e.weak_m : 1;
+  },
+
+  haste_mult(e) {
+    // attack-speed multiplier from the flying dragon's aura (stat_cd divides the cooldown by it)
+    return this.tick < e.haste_until ? e.haste_m : 1;
+  },
+
+  // ---------------------------------------------------------- independent guns (data "weapons")
+  weapon_mount(u, w) {
+    // world position of a gun mounted at w.mount = [forward, right] tiles from the hull's centre
+    if (!w.mount) return [u.x, u.y];
+    const cs = Math.cos(u.face), sn = Math.sin(u.face);
+    return [u.x + (w.mount[0] * cs - w.mount[1] * sn) * T, u.y + (w.mount[0] * sn + w.mount[1] * cs) * T];
+  },
+
+  boss_can_shoot(u, w, tg, mx, my) {
+    if (tg.dead || tg.hidden || tg.is_res || tg.owner < 0 || tg.owner === u.owner) return false;
+    const tgs = w.targets || "ground";
+    if (tgs !== "both" && (tgs === "air") !== !!tg.air) return false;
+    if (!this.visible_to(u.owner, tg)) return false;
+    const d = tg.is_bld ? this.rect_dist(mx, my, tg) : Math.hypot(tg.x - mx, tg.y - my) - tg.r;
+    if (d > w.range * T) return false;
+    if (w.dir != null && w.arc != null) {
+      // fixed guns only cover their own arc (the flamethrowers: each its own flank)
+      const ta = Math.atan2(tg.y - my, tg.x - mx);
+      if (Math.abs(this.angdiff(u.face + w.dir, ta)) > w.arc) return false;
+    }
+    return true;
+  },
+
+  boss_acquire(u, w, mx, my) {
+    let best = null, bscore = 1e18;
+    for (const e of this.query(mx, my, w.range * T + 2 * T)) {
+      if (!this.boss_can_shoot(u, w, e, mx, my)) continue;
+      const d = e.is_bld ? this.rect_dist(mx, my, e) : Math.hypot(e.x - mx, e.y - my);
+      const threat = (!e.is_bld && (e.data.dmg ?? 0) > 0) || (e.is_bld && e.data.dmg && e.done);
+      const score = d + (threat ? 0 : (!e.is_bld ? 300 : 900));
+      if (score < bscore) { best = e; bscore = score; }
+    }
+    return best;
+  },
+
+  boss_weapons(u) {
+    const ws = u.data.weapons;
+    if (!ws || !ws.length) return;
+    const bs = u.bs;
+    if (!bs.w || bs.w.length !== ws.length) {
+      bs.w = ws.map((w) => ({ cd: 0, tgt: null, ang: u.face + (w.dir ?? w.rest ?? 0), t: -9999 }));
+    }
+    const cdk = this.stat_cd(u) / (u.data.cd || 1);       // fire-rate research, haste... apply to every gun
+    for (let i = 0; i < ws.length; i++) {
+      const w = ws[i], st = bs.w[i];
+      if (st.cd > 0) st.cd -= DT;
+      const [mx, my] = this.weapon_mount(u, w);
+      let tg = st.tgt != null ? (this.ents.get(st.tgt) ?? null) : null;
+      if (tg && !this.boss_can_shoot(u, w, tg, mx, my)) tg = null;
+      if (!tg && (this.tick + u.id + i) % 3 === 0) tg = this.boss_acquire(u, w, mx, my);
+      st.tgt = tg ? tg.id : null;
+      if (!tg) {
+        // idle turrets swing slowly back to their rest position; fixed guns point along their arc
+        st.ang = w.turret ? this.turn_toward(st.ang, u.face + (w.rest ?? 0), w.turret * 0.4) : u.face + (w.dir ?? 0);
+        continue;
+      }
+      const ta = Math.atan2(tg.y - my, tg.x - mx);
+      let aligned = true;
+      if (w.turret) {
+        st.ang = this.turn_toward(st.ang, ta, w.turret);
+        aligned = Math.abs(this.angdiff(st.ang, ta)) < 0.2;
+      } else {
+        st.ang = ta;
+      }
+      if (st.cd <= 0 && aligned) {
+        this.boss_fire(u, w, tg, mx, my);
+        st.cd = w.cd * cdk;
+        st.t = this.tick;
+      }
+    }
+  },
+
+  boss_fire(u, w, tg, mx, my) {
+    // an independent gun's shot: instant hit plus splash, with the gun's own armour piercing
+    const mult = u.data.dmg ? this.stat_dmg(u) / u.data.dmg : this.roar_mult(u);    // damage research and Roar
+    const dmg = w.dmg * mult;
+    const tags = (tg.is_bld ? ["structure"] : Array.from(tg.data.tags ?? [])).concat(tg.air ? ["air"] : []);
+    let extra = 0;
+    for (const k of Object.keys(w.bonus ?? {})) {
+      if (tags.includes(k)) extra += w.bonus[k];
+    }
+    u.fired = 0.3;
+    this.events.push(["shot", u.id, w.weapon, Math.round(mx), Math.round(my), Math.round(tg.x), Math.round(tg.y)]);
+    const ap = this.stat_ap(u, w);
+    this.damage(tg, dmg + extra, u.owner, ap, u);
+    if (w.splash) this.splash_at(tg.x, tg.y, w.splash * T, dmg, extra, u.owner, tg, tg.air, ap, false, u);
+  },
+
+  // ---------------------------------------------------------- snapshot
+  boss_flags(e) {
+    // fl bits: 30 weakened by a Roar (any unit); 23 dragon landed; 29 dragon on the ground (client: not airborne)
+    let f = 0;
+    if (this.tick < e.weak_until) f |= 1 << 30;
+    const bs = e.bs;
+    if (bs && bs.mode === "ground") f |= 1 << 23;
+    if (bs && bs.mode && !e.air) f |= 1 << 29;
+    return f;
+  },
+
+  boss_extra(b) {
+    // Dragon Roost: sp = Sprigs given, hx = hatching progress %, ht = seconds left (-1 = not started)
+    const bs = b.bs;
+    if (!bs || !b.done || !truthy(b.data.hatch)) return null;
+    const hd = b.data.hatch;
+    return { sp: bs.sprigs, hx: Math.round(bs.hatch * 100), ht: bs.sprigs >= hd.min ? Math.ceil((1 - bs.hatch) * this.hatch_time(b)) : -1 };
+  },
+
+  boss_abil(e, ab) {
+    // dragon: roar cooldown, flight transition; guns: seconds since each fired (main gun first) and turret angles
+    // relative to the hull, so the art can recoil and swing them
+    const d = e.data, bs = e.bs;
+    if (truthy(d.roar)) ab.roar = [rnd(Math.max(0, bs.roar_cd), 1), d.roar.cooldown];
+    if (bs.tr > 0) ab.flight = [rnd(bs.tr, 2), d.flight.time];
+    if (d.weapons && d.weapons.length) {
+      const age = (t) => rnd(Math.min(9.9, (this.tick - t) / TICK), 1);
+      ab.wf = [age(bs.main_t)].concat(bs.w ? bs.w.map((st) => age(st.t)) : []);
+      if (bs.w) ab.wa = bs.w.map((st) => rnd(this.angdiff(e.face, st.ang), 2));
+    }
+  },
+});
+
 // ---- ai.js
 // JavaScript port of ai.py: a simple computer opponent that plays through the same command interface as humans.
 // Uses UNITS, BLDS, UPS, T, W, H, _overlap, FACTIONS from game_a.js and the helpers from helpers.js.
@@ -4202,9 +4857,10 @@ Object.assign(Game.prototype, {
 const PLANS = {
   "bio": {
     "build": [["barracks", 9], ["pump", 11], ["barracks", 14], ["academy", 16], ["pump", 18],
-              ["barracks", 20], ["tower", 22], ["foundry", 28]],
-    "research": ["infWeapons", "tonic", "infArmor", "longRifles", "breechLoaders", "veteranDrill", "greekFire", "proxFuses"],
-    "mix": {"barracks": [["rifleman", 5], ["flamer", 2], ["rocketeer", 2], ["surgeon", 1]],
+              ["barracks", 20], ["tower", 22], ["foundry", 28], ["lodge", 44]],
+    // Shaped Charges (rocketeers pierce fully) waits for Brigandine Plate II and the Lodge
+    "research": ["infWeapons", "tonic", "infArmor", "shapedCharges", "longRifles", "breechLoaders", "veteranDrill", "greekFire", "proxFuses", "steelcore"],
+    "mix": {"barracks": [["rifleman", 5], ["flamer", 2], ["rocketeer", 2], ["surgeon", 1], ["sniper", 0.6]],
             "foundry": [["walker", 1]]},
   },
   "mech": {
@@ -4238,26 +4894,27 @@ const COURT_PLANS = {
   // the fey host: archers and Sentinels backed by Oracles, Stormcallers and Glimmerwings
   "fey": {
     "build": [["glade", 9], ["glade", 13], ["thornspitter", 18], ["sanctum", 21], ["moonwell", 23], ["glade", 26], ["watcher", 28], ["shrine", 40]],
-    "research": ["feyWeapons", "feyArmor", "blightbloom", "moonsilverArrows", "heartwoodBark", "graspingRoots", "farsight", "shadowdance"],
+    "research": ["feyWeapons", "patientHunter", "wispLanterns", "feyArmor", "bloomsong", "blightbloom", "moonsilverArrows",
+                 "heartwoodSap", "heartwoodBark", "graspingRoots", "farsight", "shadowdance"],
     "mix": {"glade": [["archer", 4], ["sentinel", 2], ["veilblade", 1]],
             "moonwell": [["oracle", 2], ["stormcaller", 2], ["thornweaver", 1]]},
     "expand": 0.8,
     "hatch": [],
   },
-  // the beast tide: hatched in bursts from a cluster of Brood Hollows
+  // the beast tide: hatched in bursts from a cluster of Brood Hollows (the Eyrie only unlocks the flyers there)
   "beast": {
     "build": [["hollow", 9], ["hollow", 13], ["thornspitter", 19], ["den", 22], ["watcher", 28], ["eyrie", 32]],
-    "research": ["beastWeapons", "packInstinct", "beastArmor"],
+    "research": ["boarCharge", "beastWeapons", "venomGlands", "packInstinct", "beastArmor"],
     "expand": 0.85,
-    "mix": {"eyrie": [["roc", 1]]},
-    "hatch": [["wolf", 4], ["boar", 3], ["spitter", 2], ["swarm", 1], ["behemoth", 1]],
+    "mix": {},
+    "hatch": [["wolf", 3], ["boar", 3], ["spitter", 2], ["swarm", 1], ["behemoth", 1], ["roc", 1]],
   },
   "mixed": {
     "build": [["glade", 9], ["hollow", 12], ["thornspitter", 19], ["den", 22], ["sanctum", 24], ["moonwell", 26], ["watcher", 28], ["eyrie", 34]],
-    "research": ["feyWeapons", "beastWeapons", "feyArmor", "beastArmor"],
+    "research": ["feyWeapons", "boarCharge", "beastWeapons", "patientHunter", "wispLanterns", "feyArmor", "venomGlands", "beastArmor", "bloomsong"],
     "expand": 0.8,
-    "mix": {"glade": [["archer", 3], ["sentinel", 2]], "moonwell": [["oracle", 1], ["stormcaller", 1]], "eyrie": [["roc", 1]]},
-    "hatch": [["wolf", 3], ["boar", 2], ["spitter", 2], ["behemoth", 1]],
+    "mix": {"glade": [["archer", 3], ["sentinel", 2]], "moonwell": [["oracle", 1], ["stormcaller", 1]]},
+    "hatch": [["wolf", 2], ["boar", 3], ["spitter", 2], ["behemoth", 1], ["roc", 1]],
   },
 };
 
@@ -4328,6 +4985,7 @@ class AI {
       }
     }
     const pumps = mine.filter(e => e.kind === "pump" && e.done);
+    const pressed = this.pressed(mine, army);
 
     // --- economy: idle engineers back to work, staff the pumps
     const on_pump = new Map();
@@ -4363,9 +5021,10 @@ class AI {
       }
     }
 
-    const want = Math.min(this.cfg["workers"] * halls.length + 3 * pumps.length, 38);
+    // engineers grow with the army that guards them: past 14 a bigger workforce waits for soldiers
+    const want = Math.min(this.cfg["workers"] * halls.length + 3 * pumps.length, 38, 14 + 2 * sum(army, u => u.data["supply"]));
     for (const h of halls) {
-      if (h.done && h.queue.length < this.cfg["queue"] && engs.length + sum(halls, x => x.queue.length) < want && p.coal >= 50) {
+      if (h.done && h.queue.length < this.cfg["queue"] && engs.length + sum(halls, x => x.queue.length) < (pressed ? Math.min(want, 12) : want) && p.coal >= 50) {
         this.cmd({c: "train", ids: [h.id], kind: "engineer"});
       }
     }
@@ -4398,7 +5057,7 @@ class AI {
     }
     // pumps: every vent at a finished base for machine doctrines, two per base for infantry
     const per = ["mech", "air"].includes(this.strat) ? 3 : 2;
-    if (supply >= 14 && (counts["pump"] ?? 0) < per * halls.length && p.coal >= 75 + reserve[0] &&
+    if (supply >= 14 && (counts["pump"] ?? 0) < per * halls.length && p.coal >= 75 + reserve[0] && p.aether < 300 &&
         !any(engs, e => truthy(e.order) && e.order.kind === "pump")) {
       this.build("pump", home);
     }
@@ -4415,16 +5074,16 @@ class AI {
       }
     }
 
-    // --- expand
-    const ex = this.cfg["expand"] && this.cfg["expand"] * (this.plan.expand ?? 1.0);
-    if (ex != null) {
-      if (g.tick > TICKS(ex) && count(mine, e => e.kind === "hall") < 2 && p.coal >= 400) {
+    // --- expand: on a timer, and early whenever the bases we hold run low (saving up for it first)
+    const my_halls = mine.filter(e => e.kind === "hall");
+    if (this.expand_due(my_halls)) {
+      if (p.coal >= 400) {
         this.expand(home);
-      }
-      if (g.tick > TICKS(ex * 1.8) && count(mine, e => e.kind === "hall") < 3 && p.coal >= 600) {
-        this.expand(home);
+      } else if ((sum(army, u => u.data.supply) >= 10 || this.main_left(my_halls) < 2600) && reserve[0] < 400) {
+        reserve = [400, reserve[1]];        // save up, once there is an army to hold the line (or the coal runs out)
       }
     }
+    if ((g.tick + me * 13) % 200 === 0) this.balance_miners(coal_workers);
 
     // --- research (saved for, like buildings)
     for (const b of (this.cfg["research"] ? mine : [])) {
@@ -4456,6 +5115,9 @@ class AI {
         break;
       }
     }
+
+    reserve = this.boss_think(mine, home, reserve);      // the Landship, late in the game
+    if (pressed) reserve = [0, 0];                       // under attack: every coin goes to the army
 
     // --- production
     for (const b of mine) {
@@ -4619,6 +5281,7 @@ class AI {
       return false;
     }
     if (!this.g.reqs_met(this.pidx, d.requires ?? null)) return false;
+    if (!this.g.levels_met(this.pidx, d.requiresLevel)) return false;
     return d.tiers ? (p.lvl[r] ?? 0) < d["tiers"] : !p.ups.has(r);
   }
 
@@ -4629,6 +5292,100 @@ class AI {
   }
 
   // ------------------------------------------------------------------
+  // Boss units (both factions): late in the game, once the economy is big enough, get the prerequisites, the
+  // Dragon Roost / Landship Slipway, then the boss itself (saving up for each step); then use its abilities.
+  // Returns the resources to keep back for it (or the reserve passed in).
+  boss_think(mine, home, reserve) {
+    const g = this.g, me = this.pidx, p = g.players[me];
+    const court = p.faction === "court";
+    const kind = court ? "dragon" : "landship", bk = court ? "roost" : "slipway";
+    const boss = mine.find(e => e.kind === kind && !e.dead);
+    if (boss) {
+      this.boss_abilities(boss);
+      return reserve;
+    }
+    // (the Court starts sooner: its road to the Dragon is longer, and the hatching itself takes minutes)
+    if (this.level === "easy" || g.tick < TICKS(court ? 480 : 600) || p.used < (court ? 50 : 60)) return reserve;
+    const save = (c) => (teq(reserve, [0, 0]) ? c.slice() : reserve);
+    const site = mine.find(e => e.is_bld && e.kind === bk);
+    if (site) {
+      if (!site.done) return reserve;
+      if (court) {
+        // feed the Roost: the minimum at once, then a few more to hurry it while the economy can spare them
+        const hd = site.data.hatch, given = site.bs ? site.bs.sprigs : 0;
+        const coming = count(mine, e => e.order && e.order.t === "sacrifice");
+        const free = mine.filter(e => e.kind === "sprig" && !(e.order && ["sacrifice", "build"].includes(e.order.t)));
+        let want = hd.min - given - coming;
+        if (want <= 0 && free.length > 20 && given + coming < hd.min + hd.extra) want = Math.min(3, hd.min + hd.extra - given - coming);
+        const keep = 12;
+        if (want > 0 && free.length > keep) {
+          const pick = sortedBy(free, e => Math.hypot(e.x - site.x, e.y - site.y)).slice(0, Math.min(want, free.length - keep));
+          if (pick.length) this.cmd({c: "sacrifice", ids: pick.map(e => e.id), tid: site.id});
+        }
+        return reserve;
+      }
+      const cp = site.data.complete;
+      if (!site.queue.length) {
+        if (p.coal >= cp.cost[0] && p.aether >= cp.cost[1] && p.cap - p.used >= UNITS[kind].supply) this.cmd({c: "complete", ids: [site.id]});
+        else return save(cp.cost);
+      }
+      return reserve;
+    }
+    // prerequisites in order, then the boss building itself
+    const need = court ? ["glade", "sanctum", "shrine", "hollow", "eyrie", "mooneyrie", bk] : ["barracks", "foundry", "works", bk];
+    for (const k of need) {
+      if (g.has_building(me, k)) continue;
+      if (k === "mooneyrie") {
+        // the Eyrie's Moonlit Roost conversion
+        const ey = mine.find(e => e.is_bld && e.kind === "eyrie" && e.done);
+        if (!ey || ey.queue.some(q => q.conv)) return reserve;
+        const cv = ey.data.convert;
+        if (!ey.queue.length && p.coal >= cv.cost[0] && p.aether >= cv.cost[1]) this.cmd({c: "convert", ids: [ey.id]});
+        return save(cv.cost);
+      }
+      const pending = mine.some(e => e.is_bld && (e.kind === k || e.data.counts === k))
+        || mine.some(e => !e.is_bld && truthy(e.order) && e.order.t === "build" && e.order.kind === k);
+      if (pending) return reserve;
+      const d = BLDS[k];
+      if (p.coal >= d.cost[0] && p.aether >= d.cost[1]) this.build(k, home);
+      return save(d.cost);
+    }
+    return reserve;
+  }
+
+  boss_abilities(u) {
+    // the Dragon lands to fight a ground army (and Roars), and takes to the air against aircraft, to travel, or when hurt
+    const g = this.g;
+    if (u.kind !== "dragon" || !u.bs || u.bs.tr > 0) return;
+    let gnd = 0, air = 0;
+    for (const e of g.ents.values()) {
+      if (e.owner < 0 || e.owner === this.pidx || e.dead || e.hidden || e.is_res || Math.hypot(e.x - u.x, e.y - u.y) > 8 * T) continue;
+      if (e.is_bld) { if (e.data.dmg && e.done) gnd += 1; }
+      else if (e.air) air += 1;
+      else if ((e.data.dmg ?? 0) > 0) gnd += 1;
+    }
+    if (u.bs.mode === "air") {
+      if (gnd >= 4 && air === 0 && u.hp > u.maxhp * 0.35) this.cmd({c: "flight", ids: [u.id]});
+    } else if (air >= 2 || u.hp < u.maxhp * 0.25 || (gnd === 0 && truthy(u.order) && ["move", "amove", "attack"].includes(u.order.t))) {
+      this.cmd({c: "flight", ids: [u.id]});
+    } else if (gnd >= 3 && u.bs.roar_cd <= 0) {
+      this.cmd({c: "roar", ids: [u.id]});
+    }
+  }
+
+  // ------------------------------------------------------------------
+  // an enemy force at our buildings that outweighs our army (workers aside): fight first, build later
+  pressed(mine, army) {
+    const g = this.g, me = this.pidx;
+    const blds = mine.filter(e => e.is_bld);
+    let foe = 0;
+    for (const e of g.ents.values()) {
+      if (e.owner >= 0 && e.owner !== me && !e.is_bld && !e.hidden && !e.data.tags.includes("worker") &&
+          blds.some(b => Math.abs(e.x - b.x) < 13 * T && Math.abs(e.y - b.y) < 13 * T)) foe += e.data["supply"] ?? 1;
+    }
+    return foe > 0 && foe > sum(army, u => u.data["supply"]) * 0.8;
+  }
+
   army_control(mine, army, home) {
     const g = this.g, me = this.pidx;
     if (!army.length) {
@@ -4709,7 +5466,134 @@ class AI {
   }
 
   coal_near(e) {
-    return this.g.nearest_res(e.x, e.y, "coal", 30 * T);
+    // the least crowded coal patch at one of our finished town halls (nearest first), else any coal not too far
+    const g = this.g;
+    const halls = this.halls().filter(h => h.done);
+    const cands = [];
+    for (const c of g.ents.values()) {
+      if (c.kind === "coal" && c.amount > 0 && halls.some(h => Math.hypot(c.x - h.x, c.y - h.y) < 12 * T)) cands.push(c);
+    }
+    if (cands.length) return minBy(cands, c => mapGet(g.gcount, c.id, 0) * 8 * T + Math.hypot(c.x - e.x, c.y - e.y));
+    return g.nearest_res(e.x, e.y, "coal", 60 * T);
+  }
+
+  balance_miners(coal_workers) {
+    // move engineers from an over-crowded base's coal to a base with free patches (e.g. a new expansion)
+    const g = this.g;
+    const halls = this.halls().filter(h => h.done);
+    if (halls.length < 2) return;
+    const info = halls.map(h => {
+      const patches = [];
+      for (const c of g.ents.values()) if (c.kind === "coal" && c.amount > 0 && Math.hypot(c.x - h.x, c.y - h.y) < 12 * T) patches.push(c);
+      const ids = new Set(patches.map(c => c.id));
+      return { h, patches, miners: coal_workers.filter(w => ids.has(w.gres)) };
+    });
+    const src = maxBy(info, b => b.miners.length - 2 * b.patches.length);
+    const dst = minBy(info, b => b.miners.length - 2 * b.patches.length);
+    const surplus = src.miners.length - 2 * src.patches.length, room = 2 * dst.patches.length - dst.miners.length;
+    const n = Math.min(surplus, room, 6);
+    if (src === dst || n <= 0 || !dst.patches.length) return;
+    const movers = src.miners.filter(w => !w.carry).slice(0, n);
+    const tgt = minBy(dst.patches, c => mapGet(g.gcount, c.id, 0));
+    if (movers.length) this.cmd({c: "gather", ids: movers.map(w => w.id), tid: tgt.id});
+  }
+
+  // --- expansions
+  main_left(halls) {
+    // the main resource still in the ground round these town halls (coal for the Concord, Aetherium for the Court)
+    const g = this.g, kind = g.players[this.pidx].faction === "court" ? "vent" : "coal";
+    let left = 0;
+    for (const e of g.ents.values()) {
+      if (e.kind === kind && e.amount > 0 && halls.some(h => Math.hypot(e.x - h.x, e.y - h.y) < 13 * T)) left += e.amount;
+    }
+    return left;
+  }
+
+  expanding() {
+    // a worker is on its way to put down a town hall
+    const hall_kind = FACTIONS[this.g.players[this.pidx].faction]["hall"];
+    return any(this.g.ents.values(), e => e.owner === this.pidx && !e.is_bld && !e.is_res && truthy(e.order)
+               && e.order.t === "build" && e.order.kind === hall_kind && !("bid" in e.order));
+  }
+
+  expand_due(halls) {
+    // Time for another base? On a timer (each further base sooner than it used to come), and in any case as soon as
+    // the bases we hold are running low. Easy Automatons only expand when they are running dry.
+    const g = this.g, n = halls.length;
+    if (n >= 5 || this.expanding()) return false;
+    const ex = this.cfg["expand"] && this.cfg["expand"] * (this.plan.expand ?? 1.0);
+    if (ex && g.tick > TICKS(ex * (0.9 + 0.9 * (n - 1)))) return true;
+    const start = ex ? ex * 0.45 : 420;
+    return g.tick > TICKS(start) && n < (ex ? 5 : 3) && this.main_left(halls) < 2600;
+  }
+
+  ground_dist(home) {
+    // walking distance in tiles from home to every tile (terrain only), cached per home
+    if (this._gd && this._gd_home === home.id) return this._gd;
+    const g = this.g, dist = new Float32Array(W * H).fill(-1);
+    let [sx, sy] = g.nearest_free(Math.floor(home.x / T), Math.floor(home.y / T) + 3);
+    const q = [sy * W + sx];
+    dist[q[0]] = 0;
+    for (let h = 0; h < q.length; h++) {
+      const i = q[h], x = pmod(i, W), y = fdiv(i, W);
+      for (let d = 0; d < 4; d++) {
+        const nx = x + DIRS[d][0], ny = y + DIRS[d][1], j = ny * W + nx;
+        if (nx < 0 || ny < 0 || nx >= W || ny >= H || dist[j] >= 0 || g.base_block[j]) continue;
+        dist[j] = dist[i] + 1;
+        q.push(j);
+      }
+    }
+    this._gd = dist; this._gd_home = home.id;
+    return dist;
+  }
+
+  expand(home) {
+    // Take the best free base: one of the map's base sites (each the centre of a ring of coal and vents) that no
+    // town hall holds and no enemy has built near, with plenty left in it, close to home on foot. The hall goes as
+    // near the centre of the ring as it can, so it reaches every patch and vent.
+    const g = this.g, me = this.pidx;
+    const hall_kind = FACTIONS[g.players[me].faction]["hall"];
+    if (this.expanding()) return;
+    const court = g.players[me].faction === "court";
+    const halls = [], foes = [];
+    for (const e of g.ents.values()) {
+      if (e.is_bld && truthy(e.data.townhall)) halls.push(e);
+      if (e.is_bld && e.owner >= 0 && e.owner !== me && e.kind !== "mine") foes.push(e);
+    }
+    const dist = this.ground_dist(home);
+    let best = null;
+    for (const [bx, by] of g.bases || []) {
+      if (halls.some(h => Math.hypot(h.x / T - bx, h.y / T - by) < 10)) continue;
+      if (foes.some(e => Math.hypot(e.x / T - bx, e.y / T - by) < 15)) continue;
+      let value = 0;
+      for (const r of g.ents.values()) {
+        if (r.is_res && r.amount > 0 && Math.hypot(r.x / T - bx, r.y / T - by) < 12.5) {
+          value += r.kind === (court ? "vent" : "coal") ? r.amount : r.amount * 0.35;
+        }
+      }
+      if (value < 1500) continue;
+      let d = -1;
+      for (let k = 0; k < 9 && d < 0; k++) d = dist[(Math.floor(by) + (k % 3) - 1) * W + Math.floor(bx) + fdiv(k, 3) - 1];
+      if (d < 0) continue;                  // not reachable on foot
+      const score = d - value / 500;
+      if (!best || score < best[0]) best = [score, bx, by];
+    }
+    if (!best) return;
+    // the hall origin closest to the site's centre that can be placed
+    let spot = null;
+    const s = BLDS[hall_kind].size;
+    for (let ty = Math.round(best[2] - s / 2) - 5; ty <= Math.round(best[2] - s / 2) + 5; ty++) {
+      for (let tx = Math.round(best[1] - s / 2) - 5; tx <= Math.round(best[1] - s / 2) + 5; tx++) {
+        const dd = Math.hypot(tx + s / 2 - best[1], ty + s / 2 - best[2]);
+        if (spot && dd >= spot[0]) continue;
+        if (g.can_place(hall_kind, tx, ty, me)) spot = [dd, tx, ty];
+      }
+    }
+    if (!spot) return;
+    const b = this.builder([(spot[1] + s / 2) * T, (spot[2] + s / 2) * T]);
+    if (b) {
+      this.cmd({c: "build", ids: [b.id], kind: hall_kind, tx: spot[1], ty: spot[2]});
+    }
   }
 
   builder(near) {
@@ -4836,48 +5720,6 @@ class AI {
     return null;
   }
 
-  expand(home) {
-    const g = this.g;
-    const hall_kind = FACTIONS[g.players[this.pidx].faction]["hall"];
-    for (const e of g.ents.values()) {
-      if (e.owner === this.pidx && !e.is_bld && !e.is_res && truthy(e.order) && e.order.kind === hall_kind) {
-        return;
-      }
-    }
-    const halls = [];
-    for (const e of g.ents.values()) if (e.is_bld && truthy(e.data.townhall)) halls.push(e);
-    const coal = [];
-    for (const e of g.ents.values()) {
-      if (e.kind === "coal" && halls.every(h => Math.hypot(e.x - h.x, e.y - h.y) > 13 * T)) coal.push(e);
-    }
-    if (!coal.length) {
-      return;
-    }
-    // cluster: the closest free seam and its neighbours
-    const first_ = minBy(coal, c => Math.hypot(c.x - home.x, c.y - home.y));
-    const cluster = coal.filter(c => Math.hypot(c.x - first_.x, c.y - first_.y) < 12 * T);
-    const mx = sum(cluster, c => c.x) / cluster.length / T;
-    const my = sum(cluster, c => c.y) / cluster.length / T;
-    let best = null;
-    for (let ty = Math.trunc(my) - 10; ty < Math.trunc(my) + 10; ty++) {
-      for (let tx = Math.trunc(mx) - 10; tx < Math.trunc(mx) + 10; tx++) {
-        if (!g.can_place(hall_kind, tx, ty, this.pidx)) {
-          continue;
-        }
-        const cxh = (tx + 2) * T, cyh = (ty + 2) * T;
-        const sc = sum(cluster, c => Math.hypot(c.x - cxh, c.y - cyh));
-        if (best == null || sc < best[0]) {
-          best = [sc, tx, ty];
-        }
-      }
-    }
-    if (best) {
-      const b = this.builder([(best[1] + 2) * T, (best[2] + 2) * T]);
-      if (b) {
-        this.cmd({c: "build", ids: [b.id], kind: hall_kind, tx: best[1], ty: best[2]});
-      }
-    }
-  }
 }
 
 
@@ -4969,15 +5811,8 @@ class CourtAI extends AI {
           this.cmd({c: "train", ids: [gr.id], kind: "sprig"});
         }
       }
-      // keep the Bloom spreading toward the middle of the map
-      const bulbs = count(mine, e => e.kind === "bulb");
-      if (gr.done && gr.camo_cd <= 0 && p.aether >= 125 && bulbs < 5 + 3 * groves.length) {
-        const spot = this.bloom_edge(gr);
-        if (spot) {
-          this.cmd({c: "sow", ids: [gr.id], x: (spot[0] + 0.5) * T, y: (spot[1] + 0.5) * T});
-        }
-      }
     }
+    this.rescue_bloom(mine, sprigs);
     // housing
     const growing = count(mine, e => e.kind === "lanternshroom" && !e.done) +
       count(sprigs, e => truthy(e.order) && e.order.kind === "lanternshroom");
@@ -4987,9 +5822,8 @@ class CourtAI extends AI {
     }
     // build order (saving up for an expansion comes first once it's due)
     let reserve = [0, 0];
-    const ex = this.cfg["expand"] && this.cfg["expand"] * (this.plan.expand ?? 1.0);
-    if (ex != null && ((g.tick > TICKS(ex) && groves.length < 2) || (g.tick > TICKS(ex * 1.8) && groves.length < 3)) &&
-        !any(sprigs, e => truthy(e.order) && e.order.kind === "heartgrove")) {
+    const exp_due = this.expand_due(groves);
+    if (exp_due) {
       reserve = [0, 350];
     }
     const planned = {};
@@ -5015,14 +5849,9 @@ class CourtAI extends AI {
         this.build(extra, home);
       }
     }
-    // expand
-    if (ex != null) {
-      if (g.tick > TICKS(ex) && groves.length < 2 && p.aether >= 350) {
-        AI.prototype.expand.call(this, home);
-      }
-      if (g.tick > TICKS(ex * 1.8) && groves.length < 3 && p.aether >= 450) {
-        AI.prototype.expand.call(this, home);
-      }
+    // expand (on a timer, and early when the vents we hold run low)
+    if (exp_due && p.aether >= 350) {
+      AI.prototype.expand.call(this, home);
     }
     // research
     for (const b of (this.cfg["research"] ? mine : [])) {
@@ -5040,6 +5869,7 @@ class CourtAI extends AI {
         }
       }
     }
+    reserve = this.boss_think(mine, home, reserve);      // the Dragon, late in the game
     // fey production
     for (const b of mine) {
       if (b.is_bld && b.done && (b.kind in this.plan["mix"]) && b.queue.length < this.cfg["queue"]) {
@@ -5104,20 +5934,47 @@ class CourtAI extends AI {
     if (!foes.length) {
       return;
     }
+    const ups = g.players[this.pidx].ups;
+    const has_res = (spec) => !spec.research || ups.has(spec.research);
     for (const u of army) {
       if (u.kind === "oracle" && u.abil_cd <= 0 && !(truthy(u.order) && u.order.t === "cast")) {
-        // Healing Bloom under a hurt group; otherwise Entangle a clump of enemies (once researched)
+        // Healing Bloom under a hurt group (once researched)
         const hurt = army.filter(f => !f.air && f.hp < f.maxhp * 0.7 && Math.hypot(f.x - u.x, f.y - u.y) < 7 * T);
-        if (hurt.length >= 3 && (u.energy || 0) >= u.data.bloomheal.energy) {
+        if (has_res(u.data.bloomheal) && hurt.length >= 3 && (u.energy || 0) >= u.data.bloomheal.energy) {
           const cx = sum(hurt, f => f.x) / hurt.length, cy = sum(hurt, f => f.y) / hurt.length;
           this.cmd({c: "bloomheal", ids: [u.id], x: cx, y: cy});
           continue;
         }
+        // Thornwall in the path of melee attackers closing on our archers and casters
+        if ((u.energy || 0) >= u.data.thornwall.energy && random.random() < 0.5) {
+          const soft = army.filter(f => !f.air && ["archer", "oracle", "stormcaller", "thornweaver", "spitter"].includes(f.kind)
+                                        && Math.hypot(f.x - u.x, f.y - u.y) < 8 * T);
+          const brutes = foes.filter(e => !e.air && (e.data.dmg ?? 0) > 0 && (e.data.range ?? 0) <= 1.5 && !g.is_worker(e)
+                                          && Math.hypot(e.x - u.x, e.y - u.y) < 9 * T);
+          if (soft.length && brutes.length >= 2) {
+            const m = minBy(brutes, e => Math.min(...soft.map(f => Math.hypot(f.x - e.x, f.y - e.y))));
+            const f = minBy(soft, s => Math.hypot(s.x - m.x, s.y - m.y));
+            const d = Math.hypot(f.x - m.x, f.y - m.y);
+            if (d > 1.6 * T && d < 5 * T) {
+              // a little in front of the leading brute, on its way to our line
+              this.cmd({c: "thornwall", ids: [u.id], x: m.x + (f.x - m.x) * 0.45, y: m.y + (f.y - m.y) * 0.45});
+              continue;
+            }
+          }
+        }
         // Wisp Mark the nearest enemy now and then, to keep an eye on the enemy army
         const far = foes.filter(e => Math.hypot(e.x - u.x, e.y - u.y) < 9 * T && !e.mark_t);
-        if (far.length && (u.energy || 0) >= u.data.wispmark.energy + 75 && random.random() < 0.1) {
+        if (has_res(u.data.wispmark) && far.length && (u.energy || 0) >= u.data.wispmark.energy + 75 && random.random() < 0.1) {
           const e = minBy(far, f => Math.hypot(f.x - u.x, f.y - u.y));
           this.cmd({c: "wispmark", ids: [u.id], x: e.x, y: e.y, tid: e.id});
+        }
+      } else if (u.kind === "behemoth" && u.abil_cd <= 0 && truthy(u.data.stomp)) {
+        // Stomp when a crowd of small enemies swarms it (or when hurt and anything is at its feet)
+        const r = u.data.stomp.radius * T;
+        const feet = foes.filter(e => !e.air && Math.hypot(e.x - u.x, e.y - u.y) - e.r <= r);
+        const light = count(feet, e => !(e.data.tags ?? []).includes("heavy"));
+        if (light >= 3 || (feet.length >= 1 && u.hp < u.maxhp * 0.5)) {
+          this.cmd({c: "stomp", ids: [u.id]});
         }
       } else if (u.kind === "sentinel") {
         const close = any(foes, e => Math.hypot(e.x - u.x, e.y - u.y) < 5 * T && !e.air);
@@ -5133,12 +5990,19 @@ class CourtAI extends AI {
         if (!near.length) {
           continue;
         }
-        const ups = g.players[this.pidx].ups;
         const best = maxBy(near, e => count(near, f => Math.hypot(f.x - e.x, f.y - e.y) < 2.2 * T));
         const crowd = count(near, f => Math.hypot(f.x - best.x, f.y - best.y) < 2.2 * T);
         const fliers = count(near, f => f.air && Math.hypot(f.x - best.x, f.y - best.y) < 2.5 * T);
-        if (u.kind === "stormcaller" && u.energy >= 50 && u.abil_cd <= 0 && crowd >= 2 && !best.air) {
-          this.cmd({c: "lightning", ids: [u.id], x: best.x, y: best.y});
+        if (u.kind === "stormcaller" && u.energy >= 50 && u.abil_cd <= 0) {
+          // lightning hurts our own units too: strike where enemy ground units bunch up and none of ours stand
+          const lr = (u.data.lightning.radius + 0.6) * T;
+          const ground = near.filter(e => !e.air);
+          const pick = maxBy(ground, e => count(ground, f => Math.hypot(f.x - e.x, f.y - e.y) < lr)
+                                          - 3 * count(army, f => !f.air && Math.hypot(f.x - e.x, f.y - e.y) < lr));
+          if (pick && count(ground, f => Math.hypot(f.x - pick.x, f.y - pick.y) < lr) >= 2
+              && !any(army, f => !f.air && f !== u && Math.hypot(f.x - pick.x, f.y - pick.y) < lr)) {
+            this.cmd({c: "lightning", ids: [u.id], x: pick.x, y: pick.y});
+          }
         } else if (u.kind === "thornweaver" && u.abil_cd <= 0) {
           if (u.energy >= 125 && ((ups.has("graspingRoots") && fliers >= 2) || crowd - fliers >= 4)) {
             this.cmd({c: "roots", ids: [u.id], x: best.x, y: best.y});
@@ -5181,30 +6045,63 @@ class CourtAI extends AI {
     }
   }
 
-  bloom_edge(gr) {
-    const g = this.g;
-    const cx = W / 2, cy = H / 2;
-    let best = null, bs = -1e9;
-    const taken = new Set();
-    for (const e of g.ents.values()) if (e.is_bld) taken.add(`${e.ox},${e.oy}`);
-    const rng = g.ents.get(gr.id).data["sow"]["range"];
-    for (let _ = 0; _ < 60; _++) {
-      const a = random.uniform(0, 6.283);
-      const r = random.uniform(Math.min(6, rng - 1), rng - 0.8);
-      const tx = Math.trunc(gr.x / T + Math.cos(a) * r), ty = Math.trunc(gr.y / T + Math.sin(a) * r);
-      if (!(0 <= tx && tx < W && 0 <= ty && ty < H)) {
-        continue;
-      }
-      const i = ty * W + tx;
-      if (g.bloom[i] !== this.pidx + 1 || g.block[i] || taken.has(`${tx},${ty}`)) {
-        continue;
-      }
-      const sc = -Math.hypot(tx - cx, ty - cy) + r;
-      if (sc > bs) {
-        best = [tx, ty]; bs = sc;
+  rescue_bloom(mine, sprigs) {
+    // A building whose Bloom is withering (the Lanternshroom or Grove feeding it died) will wither too: a Sprig
+    // walks over and gives itself to the Bloom beside it, buying ~a minute, and a Lanternshroom is grown on that
+    // Bloom to keep it for good.
+    const g = this.g, me = this.pidx, p = g.players[me];
+    if ((g.tick + me * 11) % 40 !== 0) return;
+    this.rescued = this.rescued || new Map();
+    const pend = this.shroom_for;
+    if (pend) {
+      // once the Sprig's Bloom is down beside the building, grow the Lanternshroom on it
+      const b = g.ents.get(pend.bid);
+      const ready = b && g.zones.some(z => z.owner === me && Math.hypot(z.x - b.x, z.y - b.y) < 4 * T);
+      if (!b || b.dead || g.tick - pend.t > TICKS(40)) this.shroom_for = null;
+      else if (ready && g.tick - pend.t > TICKS(2) && p.aether >= BLDS.lanternshroom.cost[1]) {
+        this.shroom_for = null;
+        this.build_near("lanternshroom", b);
       }
     }
-    return best;
+    this.bloom_prev = this.bloom_prev || new Map();
+    const dry = [];
+    for (const b of mine) {
+      if (!b.is_bld || !b.done || !b.data.needsBloom) continue;
+      const i = Math.floor(b.y / T) * W + Math.floor(b.x / T);
+      const st = g.bloom[i] === me + 1 ? g.bloom_s[i] : 0, prev = this.bloom_prev.get(b.id);
+      this.bloom_prev.set(b.id, st);
+      if (st === 0 || (prev != null && st < prev && st < 16)) dry.push(b);   // no Bloom, or Bloom withering away
+    }
+    if (sprigs.length < 8) return;
+    for (const b of dry) {
+      const last = this.rescued.get(b.id);
+      if (last != null && g.tick - last < TICKS(55)) continue;
+      const s = minBy(sprigs.filter(sp => !(truthy(sp.order) && ["build", "cast"].includes(sp.order.t)) && !sp.carry
+                                          && Math.hypot(sp.x - b.x, sp.y - b.y) < 30 * T),
+                      sp => Math.hypot(sp.x - b.x, sp.y - b.y));
+      if (!s) return;
+      this.rescued.set(b.id, g.tick);
+      const [tx, ty] = g.spawn_tile(b, s.x, s.y);
+      this.cmd({c: "bloomseed", ids: [s.id], x: (tx + 0.5) * T, y: (ty + 0.5) * T});
+      this.shroom_for = { bid: b.id, t: g.tick };
+      return;
+    }
+  }
+
+  build_near(kind, b) {
+    // put a building down on our Bloom right next to building b
+    const g = this.g, s = BLDS[kind]["size"];
+    let best = null;
+    for (let ty = b.oy - s - 4; ty <= b.oy + b.h + 4; ty++) {
+      for (let tx = b.ox - s - 4; tx <= b.ox + b.w + 4; tx++) {
+        const d = Math.hypot(tx + s / 2 - b.x / T, ty + s / 2 - b.y / T);
+        if ((best && d >= best[0]) || !g.can_place(kind, tx, ty, this.pidx)) continue;
+        best = [d, tx, ty];
+      }
+    }
+    if (!best) return;
+    const w = this.builder([(best[1] + s / 2) * T, (best[2] + s / 2) * T]);
+    if (w) this.cmd({c: "build", ids: [w.id], kind: kind, tx: best[1], ty: best[2]});
   }
 
   find_spot(kind, home) {
@@ -5468,6 +6365,12 @@ const LocalServer = (() => {
         }
       }
     }
+    // hold the clock until every human has the map, then count down (set up before sending: without a worker the
+    // client answers "ready" synchronously)
+    r.ready = new Set();
+    r.waiting = true;
+    r.countdown = 0;
+    r.start_t = performance.now();
     const start = r.game.start_msg();
     for (let i = 0; i < r.slots.length; i++) {
       const c = clients.get(r.slots[i].cid);
@@ -5475,11 +6378,6 @@ const LocalServer = (() => {
         c.ws.send({...start, you: i});
       }
     }
-    // hold the clock until every human has the map, then count down
-    r.ready = new Set();
-    r.waiting = true;
-    r.countdown = 0;
-    r.start_t = performance.now();
     r.task = run_game(r);
     push_lobby();
   }

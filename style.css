@@ -187,3 +187,128 @@ select.lvl { font-family: inherit; font-size: 14px; padding: 4px 6px; border-rad
 .p2pcode { margin: 8px 0; color: #ecd08a; }
 .p2pcode b { font-family: "Cinzel", serif; font-size: 1.15em; letter-spacing: 1px; color: #fff1c4; }
 #p2pJoin { margin-top: 8px; }
+
+/* ---------- selection panel: a clear sans face, stats with buff (+) / debuff (−) deltas, trait chips ---------- */
+#selinfo, #tooltip { font-family: "Alegreya Sans", "Segoe UI", system-ui, -apple-system, sans-serif; }
+#selinfo { position: relative; font-size: 15px; }
+#selinfo .selname { font-size: 19px; letter-spacing: .3px; }
+#selinfo .selname .muted { font-family: "Alegreya Sans", system-ui, sans-serif; font-style: normal; font-weight: 700; font-size: 15px; }
+#selinfo .selstats { font-size: 15px; color: #efe2c2; gap: 3px 16px; align-items: baseline; }
+#selinfo .desc { font-style: normal; font-size: 14px; line-height: 1.3; color: #cbbd9c; }
+#selinfo .portrait ~ .selmain .desc { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }   /* full text on hover */
+.selstats .st { white-space: nowrap; }
+.selstats .st i { font-style: normal; font-weight: 500; font-size: 12.5px; text-transform: uppercase; letter-spacing: .5px; color: #b9a983; }
+.selstats .st b { font-weight: 800; color: #fff4d8; }
+.selstats .st em { font-style: normal; font-weight: 800; margin-left: 3px; }
+.selstats .st em.up { color: #86e36c; text-shadow: 0 0 6px #4c9a3a66; }
+.selstats .st em.dn { color: #ff6c56; text-shadow: 0 0 6px #b0302066; }
+.selstats .st small { margin-left: 4px; font-size: 13px; color: #b9a983; }
+.selstats .st.energy b { color: #a8c8ff; }
+.st[title] { cursor: help; }
+.seltraits { flex: 0 0 270px; display: flex; flex-wrap: wrap; gap: 5px; align-content: flex-start; overflow: hidden; padding-top: 2px; }
+.trait { font: 700 13px/1.2 "Alegreya Sans", system-ui, sans-serif; padding: 3px 9px; border: 1px solid #8a7450; background: #0007; color: #efe2c2; border-radius: 4px; cursor: help; white-space: nowrap; }
+.trait.ap { border-color: #e0a050; color: #ffd08a; }
+.trait.det { border-color: #6fb4e8; color: #b4ddff; }
+.trait.txt { white-space: normal; font-weight: 500; }
+.trait.buff { border-color: #6cc35a; color: #b2f09e; box-shadow: 0 0 6px #6cc35a55; }
+.trait.debuff { border-color: #d0503c; color: #ffab9c; }
+.trait.dim { opacity: .55; }
+#tooltip { font-size: 14.5px; }
+
+/* ---------- faction-dressed HUD (game.js hudTheme sets data-faction and the painted --hud-tex) ---------- */
+#game[data-faction] #mmWrap, #game[data-faction] #cmdcard { position: relative; }
+#game[data-faction] #selinfo::before, #game[data-faction] #cmdcard::before, #game[data-faction] #mmWrap::before,
+#game[data-faction] #selinfo::after, #game[data-faction] #cmdcard::after, #game[data-faction] #mmWrap::after { content: ""; position: absolute; pointer-events: none; }
+
+/* Brass Concord: riveted iron plate in a brass frame, a brass rail along the top, steam-age gauges */
+#game[data-faction="concord"] :is(#selinfo, #cmdcard, #mmWrap, #topbar) {
+  background:
+    linear-gradient(180deg, rgba(255,226,160,.08), rgba(0,0,0,0) 30%, rgba(0,0,0,.35)),
+    var(--hud-tex) 0 0 / 256px 256px, #2b2520;
+  border: 4px solid #6e5220; border-top-color: #c39a45;
+  box-shadow: inset 0 0 0 1px #0009, inset 0 0 0 3px #a8823a, inset 0 0 0 4px #24180a, inset 0 0 26px #000c, 0 -4px 14px #0009;
+}
+#game[data-faction="concord"] :is(#selinfo, #cmdcard, #mmWrap)::before {
+  /* brass rail with a rivet line along the top edge */
+  left: 4px; right: 4px; top: 4px; height: 9px;
+  background: radial-gradient(circle at 50% 50%, #fff0c0 0 1.2px, #b88f3e 1.8px, #3a2810 2.6px, transparent 3px) 6px 0 / 24px 9px repeat-x,
+    linear-gradient(180deg, #f3dc9a, #c39a45 45%, #6e5220);
+  border-bottom: 1px solid #1a1008; box-shadow: 0 2px 3px #0008;
+}
+#game[data-faction="concord"] :is(#selinfo, #cmdcard, #mmWrap)::after {
+  /* rivets down both sides of the plate */
+  left: 7px; right: 7px; top: 20px; bottom: 0;
+  background: radial-gradient(circle, #e8cf8a 0 1.4px, #6e5220 2.1px, #1a1008 2.8px, transparent 3.2px) 0 0 / 7px 30px repeat-y,
+    radial-gradient(circle, #e8cf8a 0 1.4px, #6e5220 2.1px, #1a1008 2.8px, transparent 3.2px) 100% 0 / 7px 30px repeat-y;
+}
+#game[data-faction="concord"] #selinfo { padding-top: 18px; padding-left: 18px; }
+#game[data-faction="concord"] #cmdcard { padding-top: 17px; }
+#game[data-faction="concord"] #mmWrap { padding-top: 14px; height: 224px; margin-top: -24px; }
+#game[data-faction="concord"] #topbar { border-top: 0; border-right: 0; box-shadow: inset 0 0 0 1px #0009, inset 0 -2px 0 #a8823a, inset 0 0 18px #000c, 0 3px 10px #0009; }
+#game[data-faction="concord"] .selname { color: #f3dc9a; text-shadow: 0 1px 0 #000, 0 -1px 0 #6e522088; }
+#game[data-faction="concord"] .portrait { border: 3px solid #a8823a; border-radius: 50%; box-shadow: inset 0 0 0 2px #24180a, inset 0 0 18px #000c, 0 0 0 2px #24180a, 0 2px 6px #000;
+  background: radial-gradient(circle at 40% 32%, #6a5a44, #2a2016 70%, #120c06); }
+#game[data-faction="concord"] .hpbar { height: 11px; border: 1px solid #a8823a; border-radius: 6px; box-shadow: inset 0 1px 3px #000, 0 0 0 1px #24180a; background: #120c06; }
+#game[data-faction="concord"] .cbtn { border: 2px solid #8a6a2a; border-radius: 6px;
+  background: radial-gradient(circle at 4px 4px, #e8cf8a 0 1px, #5a3d14 1.6px, transparent 2px), radial-gradient(circle at calc(100% - 4px) 4px, #e8cf8a 0 1px, #5a3d14 1.6px, transparent 2px),
+    radial-gradient(circle at 4px calc(100% - 4px), #e8cf8a 0 1px, #5a3d14 1.6px, transparent 2px), radial-gradient(circle at calc(100% - 4px) calc(100% - 4px), #e8cf8a 0 1px, #5a3d14 1.6px, transparent 2px),
+    radial-gradient(circle at 38% 30%, #54483a, #1e1812 75%);
+  box-shadow: inset 0 0 0 1px #000, inset 0 2px 2px #fff2, 0 2px 3px #000a; }
+#game[data-faction="concord"] .cbtn:hover { border-color: #f3dc9a; box-shadow: inset 0 0 0 1px #000, 0 0 10px #ecd08aaa; }
+#game[data-faction="concord"] :is(.mcell, .qitem) { border-color: #8a6a2a; background: radial-gradient(circle at 40% 30%, #3e342a, #15100b); box-shadow: inset 0 0 0 1px #000; }
+#game[data-faction="concord"] .grp { background: linear-gradient(180deg, #4a4038, #1e1812); border-color: #a8823a; }
+#game[data-faction="concord"] .trait { border-radius: 2px; background: linear-gradient(180deg, #3a3026e0, #1a140ee0); box-shadow: inset 0 1px 0 #fff1; }
+#game[data-faction="concord"] #tooltip { background: linear-gradient(180deg, rgba(255,226,160,.06), rgba(0,0,0,.3)), var(--hud-tex) 0 0 / 256px 256px; border: 2px solid #a8823a; box-shadow: inset 0 0 0 1px #000, 0 4px 16px #000c; }
+
+/* Verdant Court: living bark framed by moss and leaves, with a soft fey glow */
+#game[data-faction="court"] :is(#selinfo, #cmdcard, #mmWrap, #topbar) {
+  background:
+    radial-gradient(ellipse at 50% 0%, rgba(160,240,140,.12), transparent 60%),
+    linear-gradient(180deg, rgba(0,0,0,0) 30%, rgba(0,0,0,.45)),
+    var(--hud-tex) 0 0 / 256px 256px, #2a2016;
+  border: 4px solid #3b2a18; border-top-color: #5b7a2e;
+  box-shadow: inset 0 0 0 1px #0a0704, inset 0 0 0 2px rgba(160,230,120,.28), inset 0 0 28px #000c, 0 0 18px rgba(130,220,120,.18), 0 -4px 14px #0009;
+}
+#game[data-faction="court"] #selinfo { border-radius: 30px 22px 0 0 / 22px 30px 0 0; padding-top: 16px; padding-left: 18px; }
+#game[data-faction="court"] #cmdcard { border-top-left-radius: 30px 22px; padding-top: 16px; }
+#game[data-faction="court"] #mmWrap { border-top-right-radius: 30px 22px; padding-top: 14px; height: 224px; margin-top: -24px; }
+/* the HUD panels sit on the screen edges: no frame along those edges */
+#game[data-faction] #selinfo { border-bottom: 0; }
+#game[data-faction] #cmdcard { border-right: 0; border-bottom: 0; }
+#game[data-faction] #mmWrap { border-left: 0; border-bottom: 0; }
+#game[data-faction="court"] #topbar { border-bottom-left-radius: 22px 30px; }
+#game[data-faction="court"] :is(#selinfo, #cmdcard, #mmWrap)::before {
+  /* a garland of moss and leaves along the top edge */
+  left: 10px; right: 10px; top: -2px; height: 16px;
+  background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='64' height='16' viewBox='0 0 64 16'%3E%3Cpath d='M0 7 Q16 1 32 7 T64 7' fill='none' stroke='%23453015' stroke-width='2.4'/%3E%3Cpath d='M0 7 Q16 1 32 7 T64 7' fill='none' stroke='%237aa040' stroke-width='1' stroke-dasharray='2 3'/%3E%3Cpath d='M10 5 q5 -6 12 -3 q-5 6 -12 3z' fill='%236c9a36' stroke='%232c4214' stroke-width='.6'/%3E%3Cpath d='M40 9 q6 6 13 2 q-6 -6 -13 -2z' fill='%23578a2c' stroke='%232c4214' stroke-width='.6'/%3E%3Cpath d='M28 7 q-2 5 2 8 q2 -4 -2 -8z' fill='%2389b84a'/%3E%3Ccircle cx='55' cy='4' r='1.4' fill='%23e8f8b0'/%3E%3C/svg%3E") 0 0 / 64px 16px repeat-x;
+  filter: drop-shadow(0 2px 2px #000a);
+}
+#game[data-faction="court"] :is(#selinfo, #cmdcard, #mmWrap)::after {
+  /* a drifting firefly mote: the soft fey glow */
+  width: 7px; height: 7px; top: 10px; left: 12%; border-radius: 50%;
+  background: radial-gradient(circle, #f4ffd0 0 1.5px, rgba(190,255,140,.6) 2.5px, transparent 3.5px);
+  box-shadow: 0 0 10px 3px rgba(170,255,130,.35); animation: firefly 14s ease-in-out infinite alternate;
+}
+#game[data-faction="court"] #cmdcard::after { animation-duration: 11s; animation-delay: -4s; }
+#game[data-faction="court"] #mmWrap::after { animation-duration: 17s; animation-delay: -8s; }
+@keyframes firefly { 0% { transform: translate(0, 0); opacity: .2; } 20% { opacity: 1; } 50% { transform: translate(55%, 18px); opacity: .5; } 70% { opacity: 1; }
+  100% { transform: translate(600%, 4px); opacity: .3; } }
+#game[data-faction="court"] .selname { color: #d6efb0; text-shadow: 0 1px 0 #000, 0 0 10px rgba(150,230,120,.35); }
+#game[data-faction="court"] .portrait { border: 3px solid #5a4424; border-radius: 46% 54% 48% 52% / 54% 46% 54% 46%; box-shadow: inset 0 0 0 2px #1a1208, inset 0 0 18px #000c, 0 0 10px rgba(150,230,120,.3);
+  background: radial-gradient(circle at 40% 32%, #3e5a30, #1c2614 70%, #0c1008); }
+#game[data-faction="court"] .hpbar { height: 11px; border: 1px solid #5a4424; border-radius: 6px 2px 6px 2px; box-shadow: inset 0 1px 3px #000; background: #0c0a06; }
+#game[data-faction="court"] .cbtn { border: 2px solid #5a4424; border-radius: 12px 6px 12px 6px;
+  background: radial-gradient(ellipse at 70% 80%, rgba(110,150,60,.35), transparent 45%), radial-gradient(circle at 38% 30%, #4a3a26, #1a1208 75%);
+  box-shadow: inset 0 0 0 1px #0a0704, inset 0 1px 2px rgba(200,255,170,.15), 0 2px 3px #000a; }
+#game[data-faction="court"] .cbtn:hover { border-color: #a8e080; box-shadow: inset 0 0 0 1px #0a0704, 0 0 12px rgba(170,250,130,.6); }
+#game[data-faction="court"] .cbtn.active { border-color: #bff; box-shadow: 0 0 10px #8fe; }
+#game[data-faction="court"] :is(.mcell, .qitem) { border-color: #5a4424; border-radius: 8px 4px 8px 4px; background: radial-gradient(circle at 40% 30%, #2e3a22, #0e120a); }
+#game[data-faction="court"] .mcell.active { border-color: #b8f090; box-shadow: 0 0 8px rgba(170,250,130,.6); }
+#game[data-faction="court"] .grp { background: linear-gradient(180deg, #3a3020, #16120a); border-color: #5b7a2e; border-radius: 10px 10px 0 0; color: #dff0b8; }
+#game[data-faction="court"] .grp.on { border-color: #b8f090; }
+#game[data-faction="court"] .res { border-color: rgba(160,230,120,.3); }
+#game[data-faction="court"] .trait { border-radius: 10px 3px 10px 3px; background: #0f140acc; }
+#game[data-faction="court"] .trait.ap { border-color: #d8b860; }
+#game[data-faction="court"] #tooltip { background: radial-gradient(ellipse at 50% 0%, rgba(160,240,140,.1), transparent 60%), var(--hud-tex) 0 0 / 256px 256px; border: 2px solid #5b7a2e; border-radius: 12px 4px 12px 4px; box-shadow: 0 0 14px rgba(130,220,120,.25), 0 4px 16px #000c; }
+#game[data-faction="court"] #tooltip b { color: #d6efb0; }
+#game[data-faction="court"] .hpbar.prog div { background: linear-gradient(180deg, #d8f0a0, #6a9a3a); }

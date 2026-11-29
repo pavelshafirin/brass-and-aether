@@ -125,10 +125,11 @@
    "requires": [
     "academy"
    ],
-   "desc": "Fires Congreve rockets. Excels against machines and structures. With Proximity Fuses (Royal Academy, late) they also shoot down aircraft.",
+   "desc": "Fires Congreve rockets that partly pierce armour and ignore the armour of buildings. Excels against machines and structures. With Proximity Fuses (Royal Academy, late) they also shoot down aircraft; Shaped Charges make them pierce armour completely.",
    "targets": "ground",
    "faction": "concord",
-   "pierce": 0.6,
+   "ap": "light",
+   "antiBuilding": true,
    "aa": {
     "dmg": 9.6,
     "range": 6,
@@ -200,9 +201,14 @@
     "range": 12,
     "channel": 1.5,
     "cooldown": 25,
-    "research": "steelcore"
+    "ap": "light",
+    "apUp": {
+     "upgrade": "steelcore",
+     "ap": "full"
+    }
    },
-   "desc": "Elephant-gun marksman with extreme range; hits ground and air. Snipe (X): aim 1.5s, then 150 damage to a unit (not buildings). Taking damage spoils the aim. Armour softens Snipe unless Steel-Core Rounds are researched. Ghillie Suits unlock Camouflage (V).",
+   "autoToggle": true,
+   "desc": "Elephant-gun marksman with extreme range; hits ground and air. Snipe (X): aim 1.5s, then 150 damage to a unit (not buildings) that partly pierces armour. Taking damage spoils the aim. Steel-Core Rounds make its rifle partly pierce armour and Snipe ignore it. Ghillie Suits unlock Camouflage (V). Auto-attack can be switched off (O).",
    "camo": {
     "duration": 15,
     "cooldown": 45,
@@ -221,8 +227,8 @@
    "hp": 90,
    "armor": 0,
    "speed": 4.2,
-   "radius": 0.4,
-   "dmg": 4.8,
+   "radius": 0.48,
+   "dmg": 4.0,
    "range": 0.6,
    "cd": 0.55,
    "sight": 10,
@@ -269,7 +275,7 @@
    "supply": 4,
    "time": 84,
    "hp": 500,
-   "armor": 2,
+   "armor": 3,
    "speed": 1.9,
    "radius": 0.75,
    "dmg": 24.0,
@@ -278,7 +284,8 @@
    "cd": 2.0,
    "sight": 10,
    "tags": [
-    "mech"
+    "mech",
+    "heavy"
    ],
    "hotkey": "I",
    "weapon": "cannon",
@@ -292,7 +299,7 @@
    "turret": true,
    "turretTurn": 3.2,
    "faction": "concord",
-   "pierce": 0.3,
+   "ap": "light",
    "accel": 1.5
   },
   "mortar": {
@@ -314,18 +321,23 @@
    "cd": 6.0,
    "sight": 11,
    "tags": [
-    "mech"
+    "mech",
+    "heavy"
    ],
    "hotkey": "M",
    "weapon": "mortar",
    "requires": [
     "works"
    ],
-   "desc": "Crawling siege engine with a great mortar. Shells land where they were aimed (a marker shows everyone) and hurt friend and foe alike. Attack Ground (G) shells a spot. Cannot fire up close.",
+   "desc": "Crawling siege engine with a great mortar. Shells land where they were aimed (a marker shows everyone) and hurt friend and foe alike; they ignore the armour of buildings, pierce armour completely right where they land and partly in the rest of the blast. Attack Ground (G): the nearest ready mortar fires one shell at a spot. Auto-attack can be switched off (O). Cannot fire up close.",
    "targets": "ground",
    "faction": "concord",
    "groundAttack": true,
-   "friendlyFire": true
+   "friendlyFire": true,
+   "ap": "light",
+   "apCore": 0.5,
+   "antiBuilding": true,
+   "autoToggle": true
   },
   "gyro": {
    "name": "Gyrocopter",
@@ -357,7 +369,8 @@
     "range": 6,
     "cd": 1.5,
     "weapon": "rocket",
-    "upgrade": "skyRockets"
+    "upgrade": "skyRockets",
+    "ap": "light"
    }
   },
   "dropship": {
@@ -396,7 +409,7 @@
    ],
    "supply": 6,
    "time": 97,
-   "hp": 600,
+   "hp": 800,
    "armor": 2,
    "speed": 1.4,
    "radius": 1.0,
@@ -406,11 +419,13 @@
    "sight": 11,
    "tags": [
     "mech",
-    "air"
+    "air",
+    "heavy"
    ],
    "hotkey": "Z",
    "weapon": "cannon",
    "targets": "ground",
+   "ap": "light",
    "aa": {
     "dmg": 6.4,
     "range": 6,
@@ -515,7 +530,13 @@
    "weapon": "melee",
    "targets": "ground",
    "hotkey": "S",
-   "desc": "Twig-and-moss sprite. Gathers Aetherium straight from vents (3 per vent is ideal) and coal from seams. Turns into the buildings it plants."
+   "bloomseed": {
+    "range": 0.5,
+    "radius": 4,
+    "duration": 50,
+    "cooldown": 0
+   },
+   "desc": "Twig-and-moss sprite. Gathers Aetherium straight from vents (3 per vent is ideal) and coal from seams. Turns into the buildings it plants. Give to the Bloom (F): the Sprig sinks into the ground where it stands and grows a patch of Bloom 4 tiles round that lasts 50s, then withers."
   },
   "archer": {
    "name": "Briar Archer",
@@ -540,8 +561,13 @@
    "weapon": "thorn",
    "targets": "both",
    "hotkey": "R",
-   "desc": "Elf archer with briar-thorn arrows. Quick, light shots at ground and air; strong on Bloom where it moves faster.",
-   "faction": "court"
+   "desc": "Elf archer with briar-thorn arrows. Quick, light shots at ground and air; strong on Bloom where it moves faster. With Patient Hunter (Glade Court), an archer that hasn't shot for 4 seconds looses an empowered arrow for double damage.",
+   "faction": "court",
+   "empower": {
+    "idle": 4,
+    "mult": 2,
+    "research": "patientHunter"
+   }
   },
   "sentinel": {
    "name": "Oakheart Sentinel",
@@ -561,7 +587,8 @@
    "sight": 9,
    "tags": [
     "plant",
-    "fey"
+    "fey",
+    "heavy"
    ],
    "weapon": "melee",
    "targets": "ground",
@@ -574,7 +601,7 @@
     "slow": 0.4,
     "regen": 2
    },
-   "desc": "Walking oak. Root (R): plants itself to hurl thorn-bolts (range 5), gains +3 armour, regenerates and slows enemies nearby. Burns well: Flame Troopers deal bonus damage.",
+   "desc": "Walking oak. Root (R): plants itself to hurl thorn-bolts (range 5), gains +3 armour, regenerates and slows enemies nearby. While rooted it ignores move orders: only Uproot (R) frees it. Burns well: Flame Troopers deal bonus damage.",
    "faction": "court"
   },
   "oracle": {
@@ -601,7 +628,7 @@
    "requires": [
     "sanctum"
    ],
-   "desc": "Fey seer and support caster. Healing Bloom (B): grows a patch of Bloom that heals your ground units standing in it. Wisp Mark (W): marks an enemy unit and shows the area around it for 15s. Thornwall (F, researched at the Moonwell): a briar wall that blocks ground units for a few seconds.",
+   "desc": "Fey seer and support caster. Thornwall (F): a briar wall that blocks ground units for a few seconds. Wisp Mark (W, researched at the Moonwell): marks an enemy unit and shows the area around it for 15s. Healing Bloom (B, researched at the Moonwell after Wisp Lanterns): grows a patch of Bloom that heals your ground units standing in it.",
    "faction": "court",
    "energy": {
     "max": 200,
@@ -614,21 +641,22 @@
     "duration": 8,
     "hps": 5,
     "energy": 75,
-    "cooldown": 2
+    "cooldown": 2,
+    "research": "bloomsong"
    },
    "wispmark": {
     "range": 9,
     "radius": 4,
     "duration": 15,
     "energy": 25,
-    "cooldown": 2
+    "cooldown": 2,
+    "research": "wispLanterns"
    },
    "thornwall": {
     "range": 8,
     "duration": 7,
     "energy": 50,
-    "cooldown": 2,
-    "research": "thornwallWard"
+    "cooldown": 2
    }
   },
   "veilblade": {
@@ -662,7 +690,7 @@
     "range": 8,
     "cooldown": 18
    },
-   "desc": "Permanently cloaked duellist. Mirror Step (F): blinks to visible ground up to 8 tiles away (towards the spot if it is further).",
+   "desc": "Permanently cloaked duellist. Mirror Step (F): blinks up to 8 tiles. Aimed further, into the dark or at a cliff, rock or water, it lands on the nearest open ground it can see towards the spot.",
    "faction": "court"
   },
   "stormcaller": {
@@ -686,7 +714,7 @@
    "requires": [
     "sanctum"
    ],
-   "desc": "Druid of the storm. Call Lightning (L, 50 energy): after a 1.4s warning every player can see, lightning strikes an area. Has no ordinary attack.",
+   "desc": "Druid of the storm. Call Lightning (L, 50 energy): after a 1.4s warning every player can see, lightning strikes an area, ignoring armour. It hurts your own units too, but leaves buildings unharmed. Has no ordinary attack.",
    "faction": "court",
    "energy": {
     "max": 200,
@@ -699,21 +727,24 @@
     "dmg": 44,
     "delay": 1.4,
     "energy": 50,
-    "cooldown": 1.5
+    "cooldown": 1.5,
+    "ap": "full",
+    "friendlyFire": true,
+    "noBuildings": true
    }
   },
   "glimmerwing": {
    "name": "Glimmerwing",
    "cost": [
-    150,
-    150
+    200,
+    200
    ],
    "supply": 4,
    "time": 70,
    "hp": 160,
    "armor": 0,
    "speed": 2.6,
-   "radius": 0.6,
+   "radius": 0.85,
    "dmg": 34,
    "range": 9,
    "cd": 3.6,
@@ -728,8 +759,10 @@
    "requires": [
     "mooneyrie"
    ],
-   "desc": "Great moth of the deep wood that lobs balls of witchfire from far away. Long-range siege: strong against buildings and clumped ground units, but slow to fire and cannot hit aircraft. Needs a Moonlit Eyrie.",
+   "desc": "Great moth of the deep wood that lobs balls of witchfire from far away. Long-range siege: its witchfire partly pierces armour and ignores the armour of buildings; strong against buildings and clumped ground units, but slow to fire and cannot hit aircraft. Hatched at Brood Hollows once the Eyrie has its Moonlit Roost.",
    "faction": "court",
+   "ap": "light",
+   "antiBuilding": true,
    "splash": 0.9,
    "bonus": {
     "structure": 26
@@ -746,9 +779,9 @@
    "time": 19,
    "hp": 40,
    "armor": 0,
-   "speed": 4.0,
-   "radius": 0.32,
-   "dmg": 4.8,
+   "speed": 4.4,
+   "radius": 0.4,
+   "dmg": 4.0,
    "range": 0.4,
    "cd": 0.6,
    "sight": 8,
@@ -766,16 +799,16 @@
   "boar": {
    "name": "Thornback Boar",
    "cost": [
-    25,
-    75
+    0,
+    125
    ],
    "supply": 2,
    "time": 30,
-   "hp": 140,
-   "armor": 1,
-   "speed": 3.0,
+   "hp": 170,
+   "armor": 2,
+   "speed": 2.8,
    "radius": 0.48,
-   "dmg": 11.2,
+   "dmg": 9,
    "range": 0.5,
    "cd": 1.2,
    "sight": 8,
@@ -789,13 +822,10 @@
    "charge": {
     "bonus": 20,
     "cooldown": 10,
-    "knock": 1.2
+    "research": "boarCharge"
    },
-   "desc": "Spiny brute. Charges at targets a few tiles away, hitting harder and knocking them back.",
-   "faction": "court",
-   "requires": [
-    "den"
-   ]
+   "desc": "Spiny, thick-hided brute: the Court's early front line, hatched from the start. With Thundering Charge (Brood Hollow) it charges at targets a few tiles away, closing in fast and hitting harder.",
+   "faction": "court"
   },
   "spitter": {
    "name": "Bog Spitter",
@@ -820,14 +850,8 @@
    "targets": "both",
    "hotkey": "S",
    "charges": 1,
-   "shred": {
-    "armor": 1,
-    "max": 3,
-    "duration": 8
-   },
-   "desc": "Giant marsh toad. Acid strips 1 armour per hit (up to 3) for 8 seconds: the answer to machines.",
+   "desc": "Giant marsh toad that spits acid at ground and air. Venom Glands (Primal Den) make its spit partly pierce armour: the answer to machines.",
    "faction": "court",
-   "pierce": 0.4,
    "requires": [
     "den"
    ]
@@ -856,8 +880,9 @@
    "targets": "ground",
    "hotkey": "X",
    "charges": 1,
-   "desc": "Cloud of giant hornets. Fast, cheap air raiders that only attack the ground.",
+   "desc": "Cloud of giant hornets. Fast, cheap air raiders that only attack the ground; their stings ignore armour.",
    "faction": "court",
+   "ap": "full",
    "requires": [
     "den"
    ]
@@ -872,7 +897,7 @@
    "time": 60,
    "hp": 220,
    "armor": 1,
-   "speed": 3.6,
+   "speed": 4.2,
    "radius": 0.7,
    "dmg": 20,
    "bonus": {
@@ -883,7 +908,8 @@
    "sight": 10,
    "tags": [
     "beast",
-    "air"
+    "air",
+    "heavy"
    ],
    "weapon": "talon",
    "targets": "both",
@@ -892,7 +918,7 @@
     "eyrie",
     "den"
    ],
-   "desc": "Huge raptor. It never hovers: it must make a diving pass through its target to strike with its talons, then circle round for another pass. Hits air and ground.",
+   "desc": "Huge, fast raptor. Against ground targets it never hovers: it must make a diving pass through its target to strike with its talons, then circle round for another pass. Against aircraft it closes in and claws like any brawler. Hatched at Brood Hollows (needs a Skyroot Eyrie and a Primal Den).",
    "faction": "court",
    "glide": {
     "turn": 2.4
@@ -920,7 +946,8 @@
    "cd": 2.0,
    "sight": 9,
    "tags": [
-    "beast"
+    "beast",
+    "heavy"
    ],
    "weapon": "stomp",
    "targets": "ground",
@@ -931,8 +958,15 @@
     "shrine"
    ],
    "regen": 3,
-   "desc": "Living hill of moss and muscle. Stomps in an area, wrecks buildings and regenerates on Bloom. Up to 2 Briar Archers can climb onto its back and shoot from there (they can't climb down). Costs 3 charges.",
+   "desc": "Living hill of moss and muscle. Smashes an area with each blow, ignores the armour of buildings and regenerates on Bloom. Stomp (T): shakes the ground, hurting nearby enemy ground units and throwing back all but the heaviest. Up to 2 Briar Archers can climb onto its back and shoot from there (they can't climb down). Costs 3 charges.",
    "faction": "court",
+   "antiBuilding": true,
+   "stomp": {
+    "radius": 2.6,
+    "dmg": 18,
+    "push": 2.2,
+    "cooldown": 15
+   },
    "howdah": {
     "capacity": 2,
     "units": [
@@ -972,7 +1006,7 @@
     "regen": 0.7
    },
    "roots": {
-    "range": 8,
+    "range": 7,
     "radius": 2.5,
     "duration": 4,
     "energy": 125,
@@ -988,7 +1022,7 @@
     "cooldown": 2,
     "research": "blightbloom"
    },
-   "desc": "Ancient weaver of the deep wood. Grasping Roots (R, 125 energy, researched): vines root every enemy in an area for 4s and drag aircraft down to the ground, where anything can hit them. Blight (B, 100 energy, researched): a poison cloud that eats at every enemy inside it for 8s, ignoring armour."
+   "desc": "Ancient weaver of the deep wood. Grasping Roots (R, 125 energy, researched): vines root every enemy in an area for 4s and drag aircraft down to the ground, where anything can hit them. Blight (B, 100 energy, researched): a poison cloud that eats at every enemy inside it for 8s, ignoring armour. Heartwood Sap (Heartwood Shrine): starts with more energy and regains it 20% faster."
   },
   "duskowl": {
    "name": "Dusk Owl",
@@ -1017,9 +1051,82 @@
     "duration": 3,
     "cooldown": 25
    },
-   "desc": "Silent great owl that carries up to 8 supply of units and sees invisible units nearby (detector). Veil (V): turns invisible for 3 seconds.",
+   "desc": "Silent great owl that carries up to 8 supply of units and sees invisible units nearby (detector). Veil (V): turns invisible for 3 seconds. Hatched at Brood Hollows once you have a Skyroot Eyrie.",
    "charges": 1,
    "detect": 8
+  },
+  "dragon": {
+   "name": "Elder Dragon",
+   "faction": "court",
+   "cost": [200, 1000],
+   "supply": 8,
+   "time": 180,
+   "hp": 1800,
+   "armor": 2,
+   "speed": 3.1,
+   "radius": 1.1,
+   "dmg": 18,
+   "splash": 0.7,
+   "bonus": {"air": 4},
+   "range": 4,
+   "cd": 1.3,
+   "sight": 11,
+   "tags": ["beast", "air", "heavy"],
+   "weapon": "dragonfire",
+   "targets": "both",
+   "ap": "light",
+   "turn": 2.6,
+   "hotkey": "",
+   "boss": true,
+   "inertia": {"accel": 2.0, "turn": 1.9, "grip": 2.4},
+   "aura": {"radius": 6, "cdPct": 15},
+   "flight": {"time": 1.6, "hotkey": "F"},
+   "roar": {"radius": 6, "duration": 10, "cooldown": 35, "mult": 0.7, "hotkey": "R"},
+   "landed": {"armor": 5, "speed": 1.7, "dmg": 34, "splash": 1.4, "bonus": {}, "range": 4.5, "cd": 2.2, "sight": 10,
+              "weapon": "breath", "ap": "full", "targets": "ground", "turn": 2.0, "accel": 1.0, "aura": null, "inertia": null},
+   "traits": ["Boss: one at a time", "Flies with momentum", "In the air: fire at ground and air (light piercing), allies nearby attack 15% faster",
+              "Landed: armour 5, heavy fire breath that ignores armour (ground only), Roar"],
+   "desc": "Hatched from a Dragon Roost fed with Sprigs. In the air it sweeps along with real momentum, breathes fire at ground and air targets and quickens the attacks of allies nearby. Land (F) and it gains armour and a far stronger fire breath against ground targets, and can Roar (R) to weaken the attacks of every enemy close by; take off again to fly."
+  },
+  "landship": {
+   "name": "Landship",
+   "faction": "concord",
+   "cost": [850, 600],
+   "supply": 8,
+   "time": 120,
+   "hp": 2600,
+   "armor": 6,
+   "speed": 1.15,
+   "radius": 1.45,
+   "dmg": 70,
+   "splash": 1.2,
+   "bonus": {"structure": 70},
+   "range": 4.5,
+   "cd": 3.2,
+   "sight": 10,
+   "tags": ["mech", "heavy"],
+   "weapon": "cannon",
+   "targets": "ground",
+   "ap": "full",
+   "armoredAsBuilding": true,
+   "turn": 0.55,
+   "reverse": true,
+   "accel": 2.5,
+   "hotkey": "",
+   "boss": true,
+   "weapons": [
+    {"name": "Port Flamethrower", "weapon": "flame", "mount": [0.1, -0.95], "dir": -1.5708, "arc": 1.1, "range": 2.6, "dmg": 6, "splash": 0.8,
+     "bonus": {"infantry": 4, "plant": 6}, "cd": 0.3, "targets": "ground"},
+    {"name": "Starboard Flamethrower", "weapon": "flame", "mount": [0.1, 0.95], "dir": 1.5708, "arc": 1.1, "range": 2.6, "dmg": 6, "splash": 0.8,
+     "bonus": {"infantry": 4, "plant": 6}, "cd": 0.3, "targets": "ground"},
+    {"name": "Aft Anti-Air Turret", "weapon": "autocannon", "mount": [-0.8, -0.45], "turret": 4.5, "rest": 3.1416, "range": 6.5, "dmg": 8, "cd": 0.6,
+     "targets": "air", "ap": "light"},
+    {"name": "Aft Anti-Air Turret", "weapon": "autocannon", "mount": [-0.8, 0.45], "turret": 4.5, "rest": 3.1416, "range": 6.5, "dmg": 8, "cd": 0.6,
+     "targets": "air", "ap": "light"}
+   ],
+   "traits": ["Boss: one at a time", "Counts as a building: anti-building attacks ignore its armour", "Bow cannon: double damage to buildings, aimed by turning the hull",
+              "Side flamethrowers cover only their own flank", "Two anti-air turrets aft"],
+   "desc": "A land battleship rolled out of a Landship Slipway: a slow, enormously armoured siege engine that drives forwards or in reverse. Its great bow cannon (aimed by turning the whole hull) pierces all armour and does double damage to buildings; flamethrowers on each flank roast anything that swarms it, and two turrets aft shoot at aircraft. Engineers can repair it."
   }
  },
  "buildings": {
@@ -1031,7 +1138,7 @@
    ],
    "time": 88,
    "hp": 1500,
-   "armor": 1,
+   "armor": 5,
    "size": 4,
    "supply": 12,
    "sight": 11,
@@ -1055,7 +1162,7 @@
    ],
    "time": 28,
    "hp": 400,
-   "armor": 1,
+   "armor": 4,
    "size": 2,
    "supply": 8,
    "sight": 9,
@@ -1076,7 +1183,7 @@
    ],
    "time": 28,
    "hp": 500,
-   "armor": 1,
+   "armor": 4,
    "size": 3,
    "sight": 7,
    "onVent": true,
@@ -1092,7 +1199,7 @@
    ],
    "time": 56,
    "hp": 1000,
-   "armor": 1,
+   "armor": 4,
    "size": 3,
    "sight": 9,
    "trains": [
@@ -1117,7 +1224,7 @@
    ],
    "time": 44,
    "hp": 750,
-   "armor": 1,
+   "armor": 4,
    "size": 3,
    "sight": 9,
    "research": [
@@ -1128,7 +1235,8 @@
     "breechLoaders",
     "greekFire",
     "veteranDrill",
-    "proxFuses"
+    "proxFuses",
+    "shapedCharges"
    ],
    "requires": [
     "barracks"
@@ -1145,7 +1253,7 @@
    ],
    "time": 56,
    "hp": 1250,
-   "armor": 1,
+   "armor": 4,
    "size": 4,
    "sight": 9,
    "trains": [
@@ -1182,7 +1290,7 @@
    ],
    "time": 1,
    "hp": 1500,
-   "armor": 2,
+   "armor": 5,
    "size": 4,
    "sight": 9,
    "trains": [
@@ -1209,7 +1317,7 @@
    ],
    "time": 44,
    "hp": 750,
-   "armor": 1,
+   "armor": 4,
    "size": 3,
    "sight": 9,
    "research": [
@@ -1233,11 +1341,11 @@
    ],
    "time": 31,
    "hp": 450,
-   "armor": 1,
+   "armor": 5,
    "size": 2,
    "sight": 9,
    "dmg": 6.0,
-   "range": 6.5,
+   "range": 7.5,
    "cd": 0.4,
    "weapon": "gatling",
    "requires": [
@@ -1272,7 +1380,7 @@
    ],
    "time": 50,
    "hp": 700,
-   "armor": 1,
+   "armor": 4,
    "size": 3,
    "sight": 9,
    "requires": [
@@ -1294,7 +1402,7 @@
    ],
    "time": 62,
    "hp": 1100,
-   "armor": 1,
+   "armor": 4,
    "size": 4,
    "sight": 9,
    "requires": [
@@ -1321,7 +1429,7 @@
    ],
    "time": 31,
    "hp": 300,
-   "armor": 0,
+   "armor": 4,
    "size": 2,
    "sight": 16,
    "elevated": true,
@@ -1341,14 +1449,15 @@
    ],
    "time": 8,
    "hp": 20,
-   "armor": 0,
+   "armor": 2,
    "size": 1,
    "sight": 2,
    "requiresResearch": "mines",
    "hotkey": "L",
    "dmg": 59.5,
    "splash": 1.4,
-   "desc": "Buried pressure mine, invisible to the enemy. Explodes when an enemy ground unit steps on it.",
+   "ap": "full",
+   "desc": "Buried pressure mine, invisible to the enemy. Explodes when an enemy ground unit steps on it; the blast ignores armour.",
    "cloaked": true,
    "faction": "concord"
   },
@@ -1360,23 +1469,23 @@
    ],
    "time": 1,
    "hp": 550,
-   "armor": 2,
+   "armor": 6,
    "size": 2,
-   "sight": 9,
+   "sight": 10,
    "dmg": 22.1,
    "bonus": {
     "mech": 14,
     "structure": 8
    },
-   "range": 7,
+   "range": 9,
    "cd": 1.8,
    "weapon": "cannon",
    "targets": "ground",
    "buildable": false,
    "hotkey": "",
-   "desc": "Armour-piercing cannon emplacement. Devastating against machines; cannot hit aircraft.",
+   "desc": "Armour-piercing cannon emplacement with the longest reach of any defence. Devastating against machines; cannot hit aircraft.",
    "faction": "concord",
-   "pierce": 0.6,
+   "ap": "light",
    "turn": 2.2
   },
   "heartgrove": {
@@ -1389,7 +1498,7 @@
    ],
    "time": 88,
    "hp": 1500,
-   "armor": 1,
+   "armor": 5,
    "size": 4,
    "supply": 10,
    "sight": 11,
@@ -1397,17 +1506,9 @@
     "sprig"
    ],
    "dropoff": true,
-   "bloom": 10,
+   "bloom": 14,
    "hotkey": "H",
-   "sow": {
-    "cost": [
-     0,
-     25
-    ],
-    "cooldown": 30,
-    "range": 14
-   },
-   "desc": "The heart of a Court settlement: a great tree with the Wardens' hall grown into it. Grows Sprigs, spreads Bloom, takes in Aetherium, and coal once it has grown Coal Roots.",
+   "desc": "The heart of a Court settlement: a great tree with the Wardens' hall grown into it. Grows Sprigs, spreads Bloom far around it, takes in Aetherium, and coal once it has grown Coal Roots.",
    "addon": {
     "name": "Grow Coal Roots",
     "cost": [
@@ -1429,18 +1530,14 @@
    ],
    "time": 25,
    "hp": 350,
-   "armor": 0,
+   "armor": 4,
    "size": 2,
    "supply": 8,
    "sight": 9,
-   "bloom": 4,
+   "bloom": 6,
    "needsBloom": true,
    "hotkey": "T",
-   "desc": "One enormous bioluminescent mushroom. Provides 8 supply, spreads a little Bloom, lights up the area around it and slowly heals Court units nearby.",
-   "healAura": {
-    "radius": 4,
-    "rate": 1.5
-   }
+   "desc": "One enormous bioluminescent mushroom. Provides 8 supply, spreads Bloom around it and lights up the area."
   },
   "bulb": {
    "name": "Bloom Bulb",
@@ -1451,7 +1548,7 @@
    ],
    "time": 10,
    "hp": 150,
-   "armor": 0,
+   "armor": 3,
    "size": 1,
    "sight": 5,
    "bloom": 7,
@@ -1467,7 +1564,7 @@
    ],
    "time": 50,
    "hp": 900,
-   "armor": 1,
+   "armor": 4,
    "size": 3,
    "sight": 9,
    "needsBloom": true,
@@ -1477,12 +1574,13 @@
     "sentinel",
     "veilblade"
    ],
-   "desc": "A small forest palace where the fey warriors gather: trains Briar Archers, Oakheart Sentinels and Veilblades, and researches their late-game upgrades (with a Heartwood Shrine).",
+   "desc": "A small forest palace where the fey warriors gather: trains Briar Archers, Oakheart Sentinels and Veilblades, and researches their upgrades (Patient Hunter with a Starlit Sanctum, the rest with a Heartwood Shrine).",
    "faction": "court",
    "research": [
     "moonsilverArrows",
     "heartwoodBark",
-    "shadowdance"
+    "shadowdance",
+    "patientHunter"
    ]
   },
   "moonwell": {
@@ -1494,7 +1592,7 @@
    ],
    "time": 50,
    "hp": 800,
-   "armor": 1,
+   "armor": 4,
    "size": 3,
    "sight": 9,
    "needsBloom": true,
@@ -1508,9 +1606,10 @@
     "thornweaver"
    ],
    "research": [
-    "thornwallWard"
+    "wispLanterns",
+    "bloomsong"
    ],
-   "desc": "A pool of moonlight where fey casters are called: Lumen Oracles, Stormcallers and Thornweavers. Researches the Oracles' Thornwall."
+   "desc": "A pool of moonlight where fey casters are called: Lumen Oracles, Stormcallers and Thornweavers. Researches the Oracles' Wisp Mark and, after it, Healing Bloom."
   },
   "sanctum": {
    "name": "Starlit Sanctum",
@@ -1520,7 +1619,7 @@
    ],
    "time": 50,
    "hp": 700,
-   "armor": 1,
+   "armor": 4,
    "size": 3,
    "sight": 9,
    "needsBloom": true,
@@ -1544,7 +1643,7 @@
    ],
    "time": 44,
    "hp": 800,
-   "armor": 1,
+   "armor": 4,
    "size": 3,
    "sight": 8,
    "needsBloom": true,
@@ -1553,8 +1652,11 @@
     "max": 6,
     "regen": 14
    },
-   "desc": "A mossy cave where beasts are bred. Holds up to 6 Brood charges and regains one every 14s; hatching spends charges. Dire Wolves from the start; a Primal Den unlocks the rest.",
-   "faction": "court"
+   "desc": "A mossy cave where beasts are bred. Holds up to 6 Brood charges and regains one every 14s; hatching spends charges. Dire Wolves and Thornback Boars from the start; a Primal Den unlocks more, and the flyers come once you have a Skyroot Eyrie. Researches Thundering Charge. Can be given a rally point.",
+   "faction": "court",
+   "research": [
+    "boarCharge"
+   ]
   },
   "den": {
    "name": "Primal Den",
@@ -1564,7 +1666,7 @@
    ],
    "time": 50,
    "hp": 700,
-   "armor": 1,
+   "armor": 4,
    "size": 3,
    "sight": 8,
    "needsBloom": true,
@@ -1575,9 +1677,10 @@
    "research": [
     "beastWeapons",
     "beastArmor",
-    "packInstinct"
+    "packInstinct",
+    "venomGlands"
    ],
-   "desc": "Bone-strewn lair of the alpha. Unlocks the Earth Wyrm, Roc and Mossback Behemoth, and beast research.",
+   "desc": "Bone-strewn lair of the alpha. Unlocks the Bog Spitter, Stinger Swarm, Roc and Mossback Behemoth, and beast research.",
    "faction": "court"
   },
   "eyrie": {
@@ -1589,7 +1692,7 @@
    ],
    "time": 55,
    "hp": 850,
-   "armor": 1,
+   "armor": 4,
    "size": 3,
    "sight": 10,
    "needsBloom": true,
@@ -1597,12 +1700,7 @@
    "requires": [
     "hollow"
    ],
-   "trains": [
-    "roc",
-    "glimmerwing",
-    "duskowl"
-   ],
-   "desc": "Great nests high in a living tree: raises Dusk Owls, Rocs (with a Primal Den) and, after the Moonlit Roost upgrade, Glimmerwings. Its flyers can also be hatched from Brood Hollows.",
+   "desc": "Great nests high in a living tree. Lets your Brood Hollows hatch Dusk Owls, Rocs (with a Primal Den) and, after the Moonlit Roost upgrade, Glimmerwings.",
    "convert": {
     "to": "mooneyrie",
     "name": "Moonlit Roost",
@@ -1616,7 +1714,7 @@
     "requiresAny": [
      "sanctum"
     ],
-    "desc": "Fey magic soaks into the Eyrie: Glimmerwings can be raised here and hatched at Brood Hollows. Needs a Starlit Sanctum."
+    "desc": "Fey magic soaks into the Eyrie: your Brood Hollows can then hatch Glimmerwings. Needs a Starlit Sanctum."
    }
   },
   "mooneyrie": {
@@ -1628,7 +1726,7 @@
    ],
    "time": 1,
    "hp": 950,
-   "armor": 1,
+   "armor": 4,
    "size": 3,
    "sight": 10,
    "needsBloom": true,
@@ -1636,12 +1734,7 @@
    "requires": [
     "hollow"
    ],
-   "trains": [
-    "roc",
-    "glimmerwing",
-    "duskowl"
-   ],
-   "desc": "A Skyroot Eyrie touched by fey magic: raises Glimmerwings as well as Rocs and Dusk Owls.",
+   "desc": "A Skyroot Eyrie touched by fey magic: your Brood Hollows can hatch Glimmerwings as well as Rocs and Dusk Owls.",
    "counts": "eyrie",
    "buildable": false
   },
@@ -1653,13 +1746,13 @@
    ],
    "time": 31,
    "hp": 400,
-   "armor": 1,
+   "armor": 5,
    "size": 2,
-   "sight": 8,
+   "sight": 9,
    "needsBloom": true,
    "hotkey": "N",
    "dmg": 8.5,
-   "range": 6.5,
+   "range": 7.5,
    "cd": 0.9,
    "weapon": "thorn",
    "targets": "ground",
@@ -1667,25 +1760,25 @@
    "faction": "court"
   },
   "watcher": {
-   "name": "Watcher Bloom",
+   "name": "Quillspire",
    "cost": [
     25,
     75
    ],
    "time": 31,
    "hp": 350,
-   "armor": 0,
+   "armor": 5,
    "size": 2,
    "sight": 10,
    "needsBloom": true,
    "hotkey": "A",
    "dmg": 7.6,
-   "range": 7,
+   "range": 8,
    "cd": 0.8,
    "weapon": "spore",
    "targets": "air",
    "detect": 8,
-   "desc": "Many-eyed flower. Spits spores at aircraft and detects invisible units and mines.",
+   "desc": "A barbed living spire bristling with quills. Hurls volleys of spines at aircraft, and its many hidden eyes see invisible units and mines nearby (detector). Cannot hit ground units.",
    "faction": "court"
   },
   "dock": {
@@ -1697,7 +1790,7 @@
    ],
    "time": 56,
    "hp": 900,
-   "armor": 1,
+   "armor": 4,
    "size": 3,
    "sight": 8,
    "requires": [
@@ -1718,7 +1811,7 @@
    ],
    "time": 75,
    "hp": 900,
-   "armor": 2,
+   "armor": 5,
    "size": 3,
    "sight": 9,
    "needsBloom": true,
@@ -1728,9 +1821,10 @@
    ],
    "research": [
     "graspingRoots",
-    "blightbloom"
+    "blightbloom",
+    "heartwoodSap"
    ],
-   "desc": "A shrine grown in the heart of an ancient oak. Lets Glade Courts call Thornweavers and teaches their great workings."
+   "desc": "A shrine grown in the heart of an ancient oak. Lets Moonwells call Thornweavers and teaches their great workings."
   },
   "thornwall": {
    "name": "Thornwall",
@@ -1741,13 +1835,45 @@
    ],
    "time": 1,
    "hp": 400,
-   "armor": 3,
+   "armor": 5,
    "size": 2,
    "sight": 2,
    "buildable": false,
    "hotkey": "",
    "temporary": true,
    "desc": "A briar wall conjured by a Lumen Oracle. Blocks ground units, then withers away."
+  },
+  "roost": {
+   "name": "Dragon Roost",
+   "faction": "court",
+   "cost": [200, 600],
+   "time": 90,
+   "hp": 1400,
+   "armor": 4,
+   "size": 3,
+   "sight": 9,
+   "needsBloom": true,
+   "hotkey": "R",
+   "requires": ["shrine", "mooneyrie"],
+   "boss": "dragon",
+   "hatch": {"min": 8, "extra": 10, "time": 180, "fast": 90},
+   "desc": "A great nest of living stone and thorn around a slumbering egg. Sacrifice Sprigs into it (right-click it with Sprigs): with 8 the Elder Dragon starts to hatch (3 minutes); up to 10 more hurry it, each a little less, down to 1.5 minutes. The Roost crumbles away when the Dragon comes out. One Dragon at a time; every player is warned when a Roost has grown."
+  },
+  "slipway": {
+   "name": "Landship Slipway",
+   "faction": "concord",
+   "cost": [400, 250],
+   "time": 75,
+   "hp": 1800,
+   "armor": 5,
+   "size": 4,
+   "sight": 9,
+   "hotkey": "S",
+   "requires": ["works"],
+   "boss": "landship",
+   "complete": {"name": "Complete the Landship", "cost": [450, 350], "time": 120, "hotkey": "L",
+                "desc": "Rivet on the armour, mount the guns and fire the boilers: after 2 minutes the Slipway rolls out the Landship (needs 8 free supply)."},
+   "desc": "Gantries and a launching cradle for a land battleship. Once built, Complete the Landship (L) to finish the hull; the Slipway then becomes the Landship. One Landship at a time; every player is warned when a Slipway is finished."
   },
   "spire": {
    "name": "Ancient Spire",
@@ -1766,7 +1892,7 @@
    "neutral": true,
    "watch": {
     "radius": 1.6,
-    "sight": 12
+    "sight": 16
    },
    "desc": "An ancient watchtower. Whoever alone has units standing next to it sees far around it."
   },
@@ -2031,13 +2157,18 @@
   "steelcore": {
    "name": "Steel-Core Rounds",
    "cost": [
-    150,
-    150
+    250,
+    250
    ],
-   "time": 72,
+   "time": 120,
    "hotkey": "S",
-   "effect": {},
-   "desc": "Snipe ignores armour."
+   "effect": {
+    "units": [
+     "sniper"
+    ],
+    "ap": "light"
+   },
+   "desc": "Marksmen: rifle shots partly pierce armour, and Snipe ignores armour completely."
   },
   "skyRockets": {
    "name": "Sky Rockets",
@@ -2083,16 +2214,113 @@
    "effect": {},
    "desc": "Thornweavers learn Blight: a lingering poison cloud that ignores armour."
   },
-  "thornwallWard": {
-   "name": "Thornwall Ward",
+  "wispLanterns": {
+   "name": "Wisp Lanterns",
+   "cost": [
+    100,
+    100
+   ],
+   "time": 60,
+   "hotkey": "W",
+   "effect": {},
+   "desc": "Lumen Oracles learn Wisp Mark: mark an enemy unit and see everything around it for 15 seconds."
+  },
+  "bloomsong": {
+   "name": "Bloomsong",
+   "cost": [
+    150,
+    150
+   ],
+   "time": 80,
+   "hotkey": "B",
+   "requiresLevel": {
+    "wispLanterns": 1
+   },
+   "effect": {},
+   "desc": "Lumen Oracles learn Healing Bloom: a patch of Bloom that heals your ground units standing in it. Needs Wisp Lanterns first."
+  },
+  "shapedCharges": {
+   "name": "Shaped Charges",
+   "cost": [
+    200,
+    200
+   ],
+   "time": 110,
+   "hotkey": "C",
+   "requires": [
+    "lodge"
+   ],
+   "requiresLevel": {
+    "infArmor": 2
+   },
+   "effect": {
+    "units": [
+     "rocketeer"
+    ],
+    "ap": "full"
+   },
+   "desc": "Rocketeers' rockets pierce armour completely. Needs a Marksman Lodge and Brigandine Plate II."
+  },
+  "patientHunter": {
+   "name": "Patient Hunter",
    "cost": [
     125,
     125
    ],
-   "time": 75,
-   "hotkey": "F",
+   "time": 70,
+   "hotkey": "P",
+   "requires": [
+    "sanctum"
+   ],
    "effect": {},
-   "desc": "Lumen Oracles learn Thornwall: conjure a briar wall that blocks ground units for 7 seconds."
+   "desc": "Briar Archers: an archer that hasn't shot for 4 seconds looses an empowered arrow for double damage (a glowing arrow shows it is ready)."
+  },
+  "venomGlands": {
+   "name": "Venom Glands",
+   "cost": [
+    125,
+    125
+   ],
+   "time": 70,
+   "hotkey": "V",
+   "effect": {
+    "units": [
+     "spitter"
+    ],
+    "ap": "light"
+   },
+   "desc": "Bog Spitters' poisoned acid partly pierces armour."
+  },
+  "boarCharge": {
+   "name": "Thundering Charge",
+   "cost": [
+    100,
+    100
+   ],
+   "time": 60,
+   "hotkey": "C",
+   "requires": [
+    "den"
+   ],
+   "effect": {},
+   "desc": "Thornback Boars charge at targets a few tiles away: they close in at double speed and the first blow hits harder. Needs a Primal Den."
+  },
+  "heartwoodSap": {
+   "name": "Heartwood Sap",
+   "cost": [
+    150,
+    150
+   ],
+   "time": 80,
+   "hotkey": "S",
+   "effect": {
+    "units": [
+     "thornweaver"
+    ],
+    "energyStart": 60,
+    "energyRegenPct": 20
+   },
+   "desc": "Thornweavers start with 60 more energy and regain energy 20% faster."
   },
   "proxFuses": {
    "name": "Proximity Fuses",

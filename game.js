@@ -226,6 +226,7 @@ function onMsg(m) {
     case "msg":
       if (G) {
         showMsg(m.text, m.good ? "good" : "bad");
+        if (m.alert) SFX.play("alert", 0.8);                  // a boss is coming / has arrived
         if (m.bk) { SFX.play("b_" + m.bk, 0.6); SFX.play("complete"); }
         else if (m.good) SFX.play(/researched/.test(m.text) ? "research" : "complete");
         else if (/^(Not enough|Cannot|Requires|Queue|Build an)/.test(m.text)) SFX.play("error");
@@ -364,6 +365,49 @@ function showCountdown(text, small) {
   el.textContent = text;
   if (text && !small) { el.classList.remove("pop"); void el.offsetWidth; el.classList.add("pop"); }
 }
+// The HUD is dressed after the faction played (style.css #game[data-faction]): painted panel textures made once here.
+// Concord: dark riveted iron plate with brushed streaks, rust and brass patina. Court: fissured living bark with moss.
+const hudTex = {};
+function hudTheme(fac) {
+  $("game").dataset.faction = fac;
+  if (!hudTex[fac]) {
+    const S = 256, cv = document.createElement("canvas"); cv.width = cv.height = S;
+    const c = cv.getContext("2d"), img = c.createImageData(S, S), d = img.data;
+    // tileable value noise
+    const rnd = (x, y, s) => { const n = Math.sin(x * 127.1 + y * 311.7 + s * 74.7) * 43758.5453; return n - Math.floor(n); };
+    const vn = (x, y, p, s) => {
+      const xi = Math.floor(x), yi = Math.floor(y), xf = x - xi, yf = y - yi, u = xf * xf * (3 - 2 * xf), v = yf * yf * (3 - 2 * yf);
+      const g = (i, j) => rnd(((xi + i) % p + p) % p, ((yi + j) % p + p) % p, s);
+      return (g(0, 0) * (1 - u) + g(1, 0) * u) * (1 - v) + (g(0, 1) * (1 - u) + g(1, 1) * u) * v;
+    };
+    for (let y = 0; y < S; y++) for (let x = 0; x < S; x++) {
+      const i = (y * S + x) * 4;
+      let r, g, b;
+      if (fac === "court") {
+        // bark: long vertical fibres and dark fissures, moss creeping in the cracks
+        const fib = vn(x / 3, y / 40, S / 3, 1) * 0.6 + vn(x / 9, y / 70, Math.round(S / 9), 2) * 0.4;
+        const fis = Math.pow(Math.abs(vn(x / 14, y / 90, Math.round(S / 14), 3) - 0.5) * 2, 0.6);
+        const moss = Math.max(0, vn(x / 24, y / 24, Math.round(S / 24), 4) - 0.55) * 2.2 * (1 - fis);
+        const l = 0.35 + fib * 0.45 * fis + fis * 0.25;
+        r = 74 * l + 20; g = 52 * l + 16; b = 34 * l + 10;
+        r = r * (1 - moss) + 58 * moss; g = g * (1 - moss) + 86 * moss; b = b * (1 - moss) + 34 * moss;
+      } else {
+        // iron plate: brushed horizontal grain, mottled tarnish, a little rust and brass bloom
+        const br = vn(x / 40, y / 1.5, Math.round(S / 40), 1) * 0.5 + vn(x / 7, y / 0.8, Math.round(S / 7), 2) * 0.2;
+        const mot = vn(x / 32, y / 32, Math.round(S / 32), 3), rust = Math.max(0, vn(x / 20, y / 20, Math.round(S / 20), 5) - 0.6) * 2.5;
+        const pat = Math.max(0, vn(x / 48, y / 48, Math.round(S / 48), 6) - 0.55) * 1.6;      // faint brass bloom
+        const l = 0.55 + br * 0.35 + (mot - 0.5) * 0.35;
+        r = 50 * l; g = 45 * l; b = 40 * l;
+        r = r * (1 - rust * 0.5) + 70 * rust * 0.5; g = g * (1 - rust * 0.5) + 40 * rust * 0.5; b = b * (1 - rust * 0.5) + 22 * rust * 0.5;
+        r += pat * 22; g += pat * 16; b += pat * 4;
+      }
+      d[i] = r; d[i + 1] = g; d[i + 2] = b; d[i + 3] = 255;
+    }
+    c.putImageData(img, 0, 0);
+    hudTex[fac] = cv.toDataURL("image/jpeg", 0.85);
+  }
+  $("game").style.setProperty("--hud-tex", `url(${hudTex[fac]})`);
+}
 function startGame(m) {
   $("lobby").classList.add("hidden");
   $("game").classList.remove("hidden");
@@ -405,6 +449,7 @@ function startGame(m) {
   const resC = $("rCoal").parentElement, resA = $("rAether").parentElement;
   if (G.faction === "court") { resC.parentElement.insertBefore(resA, resC); resA.title = "Aetherium (main resource)"; resC.title = "Coal (tech resource)"; }
   else { resC.parentElement.insertBefore(resC, resA); resC.title = "Coal (main resource)"; resA.title = "Aether (tech resource)"; }
+  hudTheme(G.faction);
   G.bloomCanvas = document.createElement("canvas"); G.bloomCanvas.width = w; G.bloomCanvas.height = h;
   G.bloomCtx = G.bloomCanvas.getContext("2d"); G.bloomImg = G.bloomCtx.createImageData(w, h);
   for (const [id, k] of [["icoCoal", "coal"], ["icoAether", "aether"], ["icoSupply", "supply"]]) {
@@ -760,8 +805,11 @@ function handleEvent(ev) {
     if (!isVisible(x1, y1) && !isVisible(x2, y2)) return;
     const shooter = G.ents.get(aid);
     if (shooter) shooter.fireT = now;                          // drives recoil / muzzle-flash animations
-    sfxAt(shooter && shooter.kind === "engineer" ? "wrench" : w, x1, y1);
+    // riders on a Behemoth's back shoot from the beast's position while hidden: animate the howdah archers
+    if (!shooter || (shooter.fl & 16)) for (const b of G.ents.values()) if (b.kind === "behemoth" && Math.abs(b.x - x1) < T * 0.8 && Math.abs(b.y - y1) < T * 0.8) { b.riderT = now; break; }
+    sfxAt(shooter && shooter.kind === "engineer" ? "wrench" : shooter && shooter.kind === "veilblade" ? "blade" : w, x1, y1);
     if (w === "lightning") return;
+    if (w === "dragonfire" || w === "breath") { bossBreath(aid, w, x1, y1, x2, y2); return; }
     const dist = Math.hypot(x2 - x1, y2 - y1);
     const speeds = { grenade: 9, mortar: 6, rocket: 13, cannon: 18, glimmer: 5 };
     const ang = Math.atan2(y2 - y1, x2 - x1);
@@ -831,17 +879,23 @@ function handleEvent(ev) {
       for (let i = 0; i < 14; i++) { const a = Math.random() * R.TAU, sp = 30 + Math.random() * 60; addP({ type: "spark", x, y, vx: Math.cos(a) * sp, vy: Math.sin(a) * sp, life: 0, max: 0.6, col: Math.random() < 0.5 ? "140,230,120" : "200,150,255" }); }
       sfxAt("b_mine", x, y);
     }
-  } else if (ev[0] === "sow") {
-    const [, x1, y1, x2, y2] = ev;
-    if (isVisible(x1, y1) || isVisible(x2, y2)) G.shots.push({ w: "seed", x1, y1, x2, y2, t0: now, dur: 900, ang: Math.atan2(y2 - y1, x2 - x1) });
   } else if (ev[0] === "drop") {
     const [, x, y] = ev;
     if (isVisible(x, y)) { for (let i = 0; i < 4; i++) smoke(x, y, 4, false); sfxAt("wrench", x, y); }
+  } else if (["roar", "touch", "flight", "sacrifice", "emerge"].includes(ev[0])) {
+    bossEvent(ev);                                             // boss units (Dragon, Landship)
   } else if (ev[0] === "die") {
     const [, id, kind, x, y, owner] = ev;
+    if (D.units[kind] && D.units[kind].boss) bossDied(kind, owner);
     if (!isVisible(x, y) && owner !== G.me) return;
     const info = entInfo(kind);
-    if (D.buildings[kind]) {
+    if (kind === "thornwall") {
+      // the briar has already withered into the ground: only a little dust and a few dry leaves
+      const s = info.size * T;
+      for (let i = 0; i < 4; i++) smoke(x + (Math.random() - 0.5) * s * 0.8, y + s * 0.2, 3, false, 0, -6);
+      for (let i = 0; i < 8; i++) { const a = Math.random() * R.TAU, sp = 10 + Math.random() * 25; addP({ type: "spark", x: x + (Math.random() - 0.5) * s * 0.7, y: y + (Math.random() - 0.3) * s * 0.4, vx: Math.cos(a) * sp, vy: Math.sin(a) * sp - 10, life: 0, max: 0.7, col: Math.random() < 0.5 ? "120,96,50" : "90,110,50" }); }
+      G.ghosts.delete(id);
+    } else if (D.buildings[kind]) {
       sfxAt("boom", x, y, 60);
       const s = info.size * T;
       for (let i = 0; i < 6; i++) setTimeout(() => G && explosion(x + (Math.random() - 0.5) * s * 0.7, y + (Math.random() - 0.5) * s * 0.7, 26), i * 120);
@@ -981,7 +1035,6 @@ function clickSelect(ev) {
     G.menu = "main";
   } else {
     setSel([e.id]);
-    if (e.isBld && e.owner === G.me && !(e.extra && e.extra.p !== undefined)) SFX.play("b_" + e.kind, 0.35);
   }
 }
 function onScreen(e) {
@@ -1002,6 +1055,19 @@ function setSel(ids) {
   G.sel = new Set(ids.slice(0, 60));
   G.menu = "main";
   G.mode = null;
+  selSound();
+}
+// a short sound for the top (active) unit of the selection only: engines, gear, footsteps, growls, chimes
+function selSound() {
+  const mine = mySelected(), units = mine.filter((e) => !e.isBld);
+  const pool = units.length ? units : mine.filter((e) => !(e.extra && e.extra.p !== undefined));
+  const k = pool.length && activeKind(pool);
+  if (!k) return;
+  const now = performance.now();
+  if (now - (G.selSndT || 0) < 120) return;
+  G.selSndT = now;
+  const info = entInfo(k);
+  SFX.select(k, info && info.tags, !!D.buildings[k], G.faction);
 }
 function selected() { return [...G.sel].map((id) => G.ents.get(id)).filter(Boolean); }
 function mySelected() { return selected().filter((e) => e.owner === G.me); }
@@ -1016,7 +1082,7 @@ function smartCommand(wx, wy, t, shift) {
   if (!sel.length) return;
   const units = sel.filter((e) => !e.isBld);
   if (!units.length) {
-    const blds = sel.filter((e) => e.isBld && D.buildings[e.kind].trains);
+    const blds = sel.filter((e) => e.isBld && (D.buildings[e.kind].trains || D.buildings[e.kind].brood));   // Brood Hollows rally too
     if (blds.length) { cmd({ c: "move", ids: blds.map((e) => e.id), x: wx, y: wy, tid: t ? t.id : null }); marker(wx, wy, "#ecd08a"); }
     return;
   }
@@ -1033,6 +1099,12 @@ function smartCommand(wx, wy, t, shift) {
   }
   if (t && t.owner === G.me && D.units[t.kind] && D.units[t.kind].capacity && units.some((e) => !e.air && e.id !== t.id)) {
     cmd({ c: "board", ids: units.filter((e) => !e.air && e.id !== t.id).map((e) => e.id), tid: t.id, q }); marker(t.x, t.y, "#7fff7f");
+    return;
+  }
+  if (t && engs.length && t.owner === G.me && t.isBld && D.buildings[t.kind].hatch && !(t.extra && t.extra.p !== undefined)) {
+    // Sprigs right-clicked onto their Dragon Roost are sacrificed into it
+    cmd({ c: "sacrifice", ids: engs, tid: t.id, q }); markerEnt(t, "#b46cff");
+    if (others.length) cmd({ c: "move", ids: others, x: wx, y: wy, q });
     return;
   }
   if (t && engs.length && t.kind === "relic") {
@@ -1072,7 +1144,6 @@ function targetCommand(c, wx, wy, t, shift) {
   }
   if (c === "ground") { cmd({ c: "ground", ids, x: wx, y: wy, q }); marker(wx, wy, "#ff5040"); return; }
   if (c === "patrol") { cmd({ c: "patrol", ids, x: wx, y: wy, q }); marker(wx, wy, "#ffd060"); return; }
-  if (c === "mirror" && !isVisible(wx, wy)) { SFX.play("error"); showMsg("Mirror Step can only reach ground you can see.", "bad"); return; }
   if (c === "wispmark") {
     if (t && !t.isRes && !t.isBld && t.owner >= 0 && t.owner !== G.me) { cmd({ c, ids, x: wx, y: wy, tid: t.id, q }); markerEnt(t, "#9fd0ff"); }
     else { SFX.play("error"); showMsg("Wisp Mark needs an enemy unit as its target.", "bad"); }
@@ -1081,11 +1152,16 @@ function targetCommand(c, wx, wy, t, shift) {
   if (["entangle", "mirror", "lightning", "roots", "blight", "bloomheal", "thornwall"].includes(c)) {
     cmd({ c, ids, x: wx, y: wy, q }); marker(wx, wy, { entangle: "#8fe07a", mirror: "#b46cff", lightning: "#9fc4ff", roots: "#8fe07a", blight: "#b8d860", bloomheal: "#9ee07a", thornwall: "#c8a060" }[c]); return;
   }
-  if (c === "sow") { cmd({ c: "sow", ids, x: wx, y: wy }); marker(wx, wy, "#b46cff"); return; }
+  if (c === "sacrifice") {
+    if (t && t.owner === G.me && t.isBld && D.buildings[t.kind].hatch) { cmd({ c: "sacrifice", ids, tid: t.id, q }); markerEnt(t, "#b46cff"); }
+    else { SFX.play("error"); showMsg("Choose your Dragon Roost.", "bad"); }
+    return;
+  }
   if (c === "unload") { cmd({ c: "unload", ids, x: wx, y: wy, q }); marker(wx, wy, "#7fff7f"); return; }
   if (c === "convert") return;
   if (c === "amove") {
-    if (t && !t.isRes && t.owner >= 0 && !G.sel.has(t.id)) { cmd({ c: "attack", ids, tid: t.id, q }); markerEnt(t, "#ff5040"); }
+    // any unit or building under the cursor is attacked, your own included (even one of the selected units)
+    if (t && !t.isRes && t.owner >= 0) { cmd({ c: "attack", ids, tid: t.id, q }); markerEnt(t, "#ff5040"); }
     else { cmd({ c: "amove", ids, x: wx, y: wy, q }); marker(wx, wy, "#ff5040"); if (!q) predictMove(ids, wx, wy); }
   } else if (c === "move") { cmd({ c: "move", ids, x: wx, y: wy, q }); marker(wx, wy, "#7fff7f"); if (!q) predictMove(ids, wx, wy); }
   else if (c === "gather") { if (t && (t.isRes || t.kind === "pump")) smartCommand(wx, wy, t, shift); }
@@ -1181,7 +1257,7 @@ addEventListener("keydown", (ev) => {
   if (k.startsWith("Arrow")) { G.keys[k] = true; ev.preventDefault(); return; }
   if (k === "Escape") { if (G.mode) G.mode = null; else if (G.menu !== "main") G.menu = "main"; return; }
   if (code === "Backquote") { ev.preventDefault(); selectIdleEngineer(); return; }
-  if (k === "Tab") { ev.preventDefault(); G.subIdx = (G.subIdx || 0) + 1; G.cardSig = ""; return; }
+  if (k === "Tab") { ev.preventDefault(); G.subIdx = (G.subIdx || 0) + 1; G.cardSig = ""; selSound(); return; }
   const cardHas = (key) => currentButtons().some((b) => b && b.hotkey === key);
   if ((k === "q" || k === "Q") && !ctrl && !cardHas("Q")) {
     const kinds = new Set(mySelected().map((e) => e.kind));
@@ -1355,8 +1431,13 @@ function reqsMet(reqs) { return (reqs || []).every(hasBuilding); }
 
 // Subgroups: with mixed selections the command card shows one unit type's abilities at a time; Tab cycles.
 function subKinds(units) {
-  const order = Object.keys(D.units).concat(Object.keys(D.buildings));
-  return [...new Set(units.map((e) => e.kind))].sort((a, b) => order.indexOf(a) - order.indexOf(b));
+  return [...new Set(units.map((e) => e.kind))].sort(kindOrder);
+}
+// selection order: casters (units with energy) first, so their spells are the default command card; then data order
+function kindOrder(a, b) {
+  if (!G.korder) G.korder = Object.keys(D.units).concat(Object.keys(D.buildings));
+  const ca = D.units[a] && D.units[a].energy ? 0 : 1, cb = D.units[b] && D.units[b].energy ? 0 : 1;
+  return ca - cb || G.korder.indexOf(a) - G.korder.indexOf(b);
 }
 function activeKind(units) { const ks = subKinds(units); return ks.length ? ks[(G.subIdx || 0) % ks.length] : null; }
 function activeUnits(units) { const k = activeKind(units); return k ? units.filter((e) => e.kind === k) : units; }
@@ -1373,6 +1454,132 @@ function abilCd(units, key) {
   for (const e of units) { const a = e.ab && e.ab[key]; if (a && (!best || a[0] < best[0])) best = a; }
   return best;
 }
+
+// ---- boss units (Court Dragon, Concord Landship): buttons, panel lines, events and drawing hooks
+function bossOnWay(kind) {
+  // the server's one-per-player rule as far as the client can see it (the server has the final word)
+  return [...G.ents.values()].some((e) => e.owner === G.me && (e.kind === kind || (e.isBld && D.buildings[e.kind].boss === kind)));
+}
+function myRoost() { return [...G.ents.values()].find((e) => e.owner === G.me && e.isBld && D.buildings[e.kind].hatch && !(e.extra && e.extra.p !== undefined)); }
+function bossBuildSlot(slots) {
+  const k = G.faction === "court" ? "roost" : "slipway", d = D.buildings[k], taken = bossOnWay(d.boss);
+  slots[G.faction === "court" ? 13 : 9] = { kind: k, icon: R.icon(k, myColor(G.me)), hotkey: d.hotkey, name: d.name, cost: d.cost, desc: d.desc, reqs: d.requires,
+    locked: !reqsMet(d.requires) || taken, taken, poor: !costOk(d.cost), act: "place" };
+}
+function bossUnitButtons(slots, act, ad) {
+  if (ad.flight) {
+    const landed = act.every((e) => e.fl & (1 << 23)), busy = act.some((e) => e.ab && e.ab.flight);
+    slots[7] = { kind: landed ? "takeoffCmd" : "landCmd", icon: R.icon(landed ? "takeoffCmd" : "landCmd"), hotkey: ad.flight.hotkey, name: landed ? "Take Off" : "Land", act: "flight", locked: busy, busy,
+      desc: landed ? `Take to the air (${ad.flight.time}s): fire at ground and air targets, flight with momentum, and allies within ${ad.aura.radius} tiles attack ${ad.aura.cdPct}% faster.`
+        : `Settle on the ground (${ad.flight.time}s): armour ${ad.landed.armor}, a far stronger fire breath against ground targets (range ${ad.landed.range}, wide splash) and Roar. It can't hit aircraft there.` };
+  }
+  if (ad.roar) {
+    const landed = act.some((e) => (e.fl & (1 << 23)) && !(e.ab && e.ab.flight));
+    slots[8] = { kind: "roarCmd", icon: R.icon("roarCmd"), hotkey: ad.roar.hotkey, name: "Roar", act: "roar", cd: abilCd(act, "roar"),
+      desc: `Landed only. Every enemy within ${ad.roar.radius} tiles deals ${Math.round((1 - ad.roar.mult) * 100)}% less damage for ${ad.roar.duration}s.`,
+      locked: !landed || !act.some((e) => !(e.ab && e.ab.roar && e.ab.roar[0] > 0)) };
+  }
+  if ((ad.tags || []).includes("worker") && G.faction === "court" && myRoost()) {
+    slots[8] = { kind: "sacrificeCmd", icon: R.icon("sacrificeCmd"), hotkey: "X", name: "Sacrifice to the Roost", act: "target", cmd: "sacrifice",
+      desc: "Send Sprigs into your Dragon Roost (or right-click the Roost with them). 8 start the hatching; up to 10 more hurry it." };
+  }
+}
+function bossBldButtons(slots, b, d) {
+  if (d.complete && !(b.extra && b.extra.q)) {
+    const cp = d.complete, u = D.units[d.boss];
+    slots[0] = { kind: "completeCmd", icon: R.icon(d.boss, myColor(G.me)), hotkey: cp.hotkey, name: cp.name, cost: cp.cost, time: cp.time, supply: u.supply, desc: cp.desc,
+      poor: !costOk(cp.cost), act: "complete", stats: u };
+  }
+}
+function bossInfo(e) {
+  // a landed dragon shows its landed stats
+  const i = entInfo(e.kind);
+  return i && i.landed && (e.fl & (1 << 23)) ? Object.assign({}, i, i.landed) : i;
+}
+function bossSig(e) { return e.extra && e.extra.sp !== undefined ? [e.extra.sp, e.extra.ht] : (e.fl & ((1 << 23) | (1 << 30))) + (e.ab && e.ab.flight ? 1 : 0); }
+function bossPanel(e, info) {
+  let h = "";
+  const x = e.extra;
+  if (info.hatch && x && x.sp !== undefined) {
+    const hd = info.hatch, sp = x.sp;
+    h += `<div class="selstats">Sprigs given: ${sp} / ${hd.min}${sp > hd.min ? ` (+${sp - hd.min} of ${hd.extra} extra)` : ""}</div>`;
+    if (x.ht >= 0) h += `<div class="selstats">Hatching ${x.hx}% · ${Math.floor(x.ht / 60)}:${String(x.ht % 60).padStart(2, "0")} left</div><div class="hpbar prog"><div style="width:${x.hx}%"></div></div>`;
+    else h += `<div class="selstats">${hd.min - sp} more Sprig${hd.min - sp > 1 ? "s" : ""} to start the hatching</div>`;
+  }
+  if (info.flight) h += `<div class="selstats">${e.ab && e.ab.flight ? ((e.fl & (1 << 23)) ? "Taking off…" : "Landing…") : (e.fl & (1 << 23)) ? "Landed" : "On the wing"}</div>`;
+  if (e.fl & (1 << 30)) h += `<div class="selstats" style="color:#f08060">Shaken by a Roar: deals less damage</div>`;
+  return h;
+}
+function bossDraw(e) {
+  // hands the boss's state to the art (turrets, gun timers, flight phase, hatching), plus a few particles
+  const info = entInfo(e.kind);
+  if (!info || !info.boss || !R.setBoss) return;
+  const now = performance.now(), dt = Math.min(0.1, (now - (e.bossT || now)) / 1000);
+  e.bossT = now;
+  R.setBoss(e, (now - (G.snapT || now)) / 1000);
+  if (e.kind === "landship" && Math.random() < dt * ((e.fl & 1) ? 9 : 3)) {
+    const cs = Math.cos(e.face), sn = Math.sin(e.face);
+    for (const sy of [-5, 5]) smoke(e.x - 14 * cs - sy * sn, e.y - 14 * sn + sy * cs - 3, 4.5, true, -cs * 8, -16);     // the two funnels
+  }
+  if (e.kind === "dragon" && (e.fl & (1 << 23)) && Math.random() < dt * 1.5) {
+    smoke(e.x + Math.cos(e.face) * e.r * 1.1, e.y + Math.sin(e.face) * e.r * 1.1, 2.5, true, Math.cos(e.face) * 6, -8);      // smoke curling from the nostrils
+  }
+}
+function bossBreath(aid, w, x1, y1, x2, y2) {
+  const big = w === "breath", ang = Math.atan2(y2 - y1, x2 - x1), sh = G.ents.get(aid);
+  const mx = x1 + Math.cos(ang) * (sh && sh.r ? sh.r * 0.95 : 30), my = y1 + Math.sin(ang) * (sh && sh.r ? sh.r * 0.95 : 30) - (sh && sh.air ? 6 : 0);
+  const dist = Math.hypot(x2 - mx, y2 - my), n = big ? 22 : 11;
+  for (let i = 0; i < n; i++) {
+    const f = Math.random(), tt = 0.28 + Math.random() * 0.18, spr = (Math.random() - 0.5) * (big ? 0.5 : 0.3);
+    const sp = dist / tt * (0.75 + Math.random() * 0.35);
+    addP({ type: "fire", x: mx, y: my, vx: Math.cos(ang + spr) * sp, vy: Math.sin(ang + spr) * sp, life: 0, max: tt + 0.2 + f * 0.2, r: (big ? 5 : 3.5) + f * (big ? 7 : 4) });
+  }
+  setTimeout(() => {
+    if (!G) return;
+    addP({ type: "flash", x: x2, y: y2, life: 0, max: 0.2, r: big ? 36 : 20 });
+    for (let i = 0; i < (big ? 4 : 2); i++) smoke(x2 + (Math.random() - 0.5) * 20, y2 + (Math.random() - 0.5) * 16, big ? 7 : 4, true);
+  }, 260);
+  sfxAt("flame", x1, y1); if (big) sfxAt("stomp", x2, y2);
+}
+function bossEvent(ev) {
+  const k = ev[0];
+  if (k === "roar") {
+    const [, id, x, y, r] = ev, e = G.ents.get(id);
+    if (e) e.roarT = performance.now();
+    if (isVisible(x, y)) { sfxAt("b_den", x, y); sfxAt("stomp", x, y); for (let i = 0; i < 18; i++) { const a = i / 18 * R.TAU; addP({ type: "spark", x: x + Math.cos(a) * 20, y: y + Math.sin(a) * 16, vx: Math.cos(a) * r * 1.6, vy: Math.sin(a) * r * 1.3, life: 0, max: 0.6, col: "255,150,90" }); } }
+  } else if (k === "touch") {
+    const [, id, x, y, r] = ev;
+    if (isVisible(x, y)) { for (let i = 0; i < 10; i++) { const a = i / 10 * R.TAU; smoke(x + Math.cos(a) * r * 0.6, y + Math.sin(a) * r * 0.45, 5, false, Math.cos(a) * 30, Math.sin(a) * 22 - 4); } sfxAt("stomp", x, y); }
+  } else if (k === "flight") {
+    const e = G.ents.get(ev[1]);
+    if (e && entVisible(e)) sfxAt("b_aerodrome", e.x, e.y);
+  } else if (k === "sacrifice") {
+    const [, bid, x, y] = ev, b = G.ents.get(bid);
+    if (b && isVisible(x, y)) {
+      for (let i = 0; i < 12; i++) { const f = Math.random(); addP({ type: "spark", x, y, vx: (b.x - x) * (1.2 + f) + (Math.random() - 0.5) * 50, vy: (b.y - y) * (1.2 + f) - 30 * f, life: 0, max: 0.7, col: Math.random() < 0.5 ? "150,240,120" : "220,160,255" }); }
+      sfxAt("b_bulb", x, y);
+    }
+  } else if (k === "emerge") {
+    const [, id, kind, x, y] = ev;
+    if (isVisible(x, y)) {
+      explosion(x, y, 30); sfxAt(kind === "dragon" ? "b_den" : "cannon", x, y);
+      for (let i = 0; i < 24; i++) { const a = Math.random() * R.TAU, s = 60 + Math.random() * 120; addP({ type: "spark", x, y, vx: Math.cos(a) * s, vy: Math.sin(a) * s, life: 0, max: 0.8, col: kind === "dragon" ? "235,225,190" : "255,200,120" }); }
+      for (let i = 0; i < 10; i++) smoke(x + (Math.random() - 0.5) * 60, y + (Math.random() - 0.5) * 50, 8, kind !== "dragon");
+    }
+  }
+}
+function bossDied(kind, owner) {
+  const who = G.players[owner] ? G.players[owner].name : "";
+  showMsg(owner === G.me ? `Your ${D.units[kind].name} has fallen!` : `${who}'s ${D.units[kind].name} has fallen!`, owner === G.me ? "bad" : "good");
+  SFX.play("alert", 0.7);
+}
+function bossWeakGlyph(e, t) {
+  // shaken by a Roar: a small cracked red fang mark above the unit
+  const x = e.x, y = e.y - e.r - 9 + Math.sin(t * 4 + e.id) * 1.2;
+  R.circle(ctx, x, y, 5, "rgba(60,10,8,.75)", "rgba(255,110,80,.9)", 1);
+  ctx.beginPath(); ctx.moveTo(x - 2.5, y - 2.5); ctx.lineTo(x, y + 3); ctx.lineTo(x + 2.5, y - 2.5); ctx.strokeStyle = "#ffd0b0"; ctx.lineWidth = 1.2; ctx.stroke();
+}
+
 function currentButtons() {
   if (!G) return [];
   const sel = mySelected();
@@ -1392,6 +1599,7 @@ function currentButtons() {
         slots[i] = { kind: k, icon: R.icon(k, myColor(G.me)), hotkey: d.hotkey, name: d.name, cost: d.cost, desc: d.desc,
           reqs: d.requires, needRes, locked: !reqsMet(d.requires) || !!needRes, poor: !costOk(d.cost), act: "place" };
       }
+      bossBuildSlot(slots);            // Dragon Roost / Landship Slipway
       slots[14] = { kind: "back", icon: R.icon("back"), hotkey: "Escape", name: "Back", act: "back" };
       return slots;
     }
@@ -1410,11 +1618,20 @@ function currentButtons() {
       slots[10] = { kind: "build", icon: R.icon("build"), hotkey: "B", name: court ? "Grow" : "Build",
         desc: court ? "Choose a building. The Sprig walks there and turns into it." : "Open the construction menu.", act: "menu" };
     }
-    if (ad.groundAttack) slots[6] = { kind: "groundCmd", icon: R.icon("groundCmd"), hotkey: "G", name: "Attack Ground", desc: "Bombard a spot on the ground until given another order.", act: "target", cmd: "ground", cd: abilCd(act, "shot") };
+    if (ad.groundAttack) slots[6] = { kind: "groundCmd", icon: R.icon("groundCmd"), hotkey: "G", name: "Attack Ground", desc: "Fire one shell at a spot on the ground: the nearest ready mortar in the selection takes the shot. Press again for the next mortar.", act: "target", cmd: "ground", cd: abilCd(act, "shot") };
+    if (ad.autoToggle) {
+      const on = act.some((e) => !(e.fl & (1 << 22)));
+      slots[10] = { kind: "autoCmd", icon: R.icon("autoCmd"), hotkey: "O", name: on ? "Auto-Attack: On" : "Auto-Attack: Off", auto: on, act: "autoatk",
+        desc: "Toggle whether these units open fire by themselves. When off they only shoot at targets you order them to attack (attack-move still engages)." };
+    }
     if (ad.root) {
       const rooted = act.every((e) => e.fl & (1 << 18));
-      slots[7] = { kind: "rootCmd", icon: R.icon("rootCmd"), hotkey: "R", name: rooted ? "Uproot" : "Root", desc: "Root in place: thorn-bolts at range 5, +3 armour, regenerate, slow enemies within 3 tiles. Moving uproots.", act: "root" };
+      slots[7] = { kind: "rootCmd", icon: R.icon("rootCmd"), hotkey: "R", name: rooted ? "Uproot" : "Root", desc: "Root in place: thorn-bolts at range 5, +3 armour, regenerate, slow enemies within 3 tiles. While rooted, move orders are ignored: Uproot (R) to walk again.", act: "root" };
     }
+    if (ad.stomp) slots[7] = { kind: "stompCmd", icon: R.icon("stompCmd"), hotkey: "T", name: "Stomp", act: "stomp", cd: abilCd(act, "stomp"), locked: !act.some((e) => !(e.ab && e.ab.stomp && e.ab.stomp[0] > 0)),
+      desc: `Shake the ground: enemy ground units within ${ad.stomp.radius} tiles take ${ad.stomp.dmg} damage and all but heavy ones are thrown back. ${ad.stomp.cooldown}s cooldown.` };
+    if (ad.bloomseed && G.faction === "court") slots[7] = { kind: "bloomSeedCmd", icon: R.icon("bloomSeedCmd"), hotkey: "F", name: "Give to the Bloom", act: "bloomseed",
+      desc: `One Sprig sinks into the ground where it stands and grows a patch of Bloom ${ad.bloomseed.radius} tiles round. It lasts ${ad.bloomseed.duration}s, then withers. The Sprig is used up.` };
     // energy casts: available when some selected caster has the energy (and the research, where needed)
     const energyOk = (cost) => act.some((e) => e.ab && e.ab.energy && e.ab.energy[0] >= cost);
     const castBtn = (key, slot, icon, hotkey, name, desc) => {
@@ -1431,7 +1648,7 @@ function currentButtons() {
     if (ad.lightning) castBtn("lightning", 5, "lightningCmd", "L", "Call Lightning", `After a ${ad.lightning.delay}s warning every player can see, lightning strikes everything within ${ad.lightning.radius} tiles. Range ${ad.lightning.range}.`);
     if (ad.roots) castBtn("roots", 7, "rootsCmd", "R", "Grasping Roots", `Roots every enemy ground unit within ${ad.roots.radius} tiles for ${ad.roots.duration}s. With Deep Roots (Heartwood Shrine) aircraft are caught too and dragged to the ground, where anything can hit them.`);
     if (ad.blight) castBtn("blight", 8, "blightCmd", "B", "Blight", `A poison cloud ${ad.blight.radius} tiles across eats at every enemy inside for ${ad.blight.duration}s, ignoring armour.`);
-    if (ad.mirror) slots[7] = { kind: "mirrorCmd", icon: R.icon("mirrorCmd"), hotkey: "F", name: "Mirror Step", desc: "Blink to ground you can see up to 8 tiles away. Further away, it blinks the full 8 tiles towards the spot.", act: "target", cmd: "mirror", cd: abilCd(act, "mirror"), locked: !act.some((e) => !(e.ab && e.ab.mirror && e.ab.mirror[0] > 0)) };
+    if (ad.mirror) slots[7] = { kind: "mirrorCmd", icon: R.icon("mirrorCmd"), hotkey: "F", name: "Mirror Step", desc: `Blink up to ${ad.mirror.range} tiles. Aimed further, into the dark or at a cliff, rock or water, it lands on the nearest open ground you can see towards the spot.`, act: "target", cmd: "mirror", cd: abilCd(act, "mirror"), locked: !act.some((e) => !(e.ab && e.ab.mirror && e.ab.mirror[0] > 0)) };
     if (ad.burrow) {
       const under = act.every((e) => e.fl & (1 << 18));
       slots[7] = { kind: "burrowCmd", icon: R.icon("burrowCmd"), hotkey: "B", name: under ? "Surface" : "Burrow", desc: "Tunnel underground: invisible unless detected, slower, can't attack. The first bite after surfacing does double damage.", act: "burrow" };
@@ -1448,7 +1665,7 @@ function currentButtons() {
       const ready = act.some((e) => e.kind === "sniper" && (e.fl & 128));
       slots[8] = { kind: "snipe", icon: R.icon("snipe"), hotkey: "X", name: "Snipe", desc: D.units.sniper.desc, act: "target", cmd: "snipe", locked: !ready, busy: !ready, cd: abilCd(act, "snipe") };
       const hasCamo = p.ups.includes("camo"), camoReady = act.some((e) => e.kind === "sniper" && (e.fl & (1 << 17)));
-      slots[9] = { kind: "camoCmd", icon: R.icon("camoCmd"), hotkey: "V", name: "Camouflage", desc: "Marksmen turn invisible for 15 seconds (45s cooldown). Detectors (Observation Towers, Skywatch Aerostats, Watcher Blooms) still see them.",
+      slots[9] = { kind: "camoCmd", icon: R.icon("camoCmd"), hotkey: "V", name: "Camouflage", desc: "Marksmen turn invisible for 15 seconds (45s cooldown). Detectors (Observation Towers, Skywatch Aerostats, Quillspires, Dusk Owls) still see them.",
         act: "camo", locked: !camoReady, busy: hasCamo && !camoReady, needRes: hasCamo ? null : D.upgrades.camo.name + " (Marksman Lodge)", cd: hasCamo ? abilCd(act, "camo") : null };
     }
     if (act.some((e) => D.units[e.kind].mites)) {
@@ -1460,8 +1677,10 @@ function currentButtons() {
         act: "mite", locked: full, poor: !costOk(mt.cost), auto: act.some((e) => D.units[e.kind].mites && (e.fl & (1 << 27))), autoAct: "miteauto", cd: abilCd(act, "mite") };
       slots[8] = { kind: "dropCmd", icon: R.icon("dropCmd"), hotkey: "D", name: "Drop Mites", desc: "Release all stored mites onto the ground below.", act: "drop", locked: stored === 0 };
     }
-    if (p.ups.includes("tonic") && act.some((e) => ["rifleman", "flamer", "rocketeer"].includes(e.kind))) {
-      slots[11] = { kind: "tonicCmd", icon: R.icon("tonicCmd"), hotkey: "T", name: "Laudanum Tonic", desc: "Infantry lose 10–20 health but gain +50% speed and fire rate for 10 seconds.", act: "tonic" };
+    bossUnitButtons(slots, act, ad);     // Dragon: Land / Take Off, Roar; Sprigs: Sacrifice to the Roost
+    // shown whatever unit type the card is on: it stims every rifleman, flame trooper and rocketeer selected
+    if (p.ups.includes("tonic") && units.some((e) => ["rifleman", "flamer", "rocketeer"].includes(e.kind))) {
+      slots[11] = { kind: "tonicCmd", icon: R.icon("tonicCmd"), hotkey: "T", name: "Laudanum Tonic", desc: "Every selected rifleman, flame trooper and rocketeer loses 10–20 health but gains +50% speed and fire rate for 10 seconds.", act: "tonic" };
     }
     return slots;
   }
@@ -1490,7 +1709,11 @@ function currentButtons() {
     slots[i] = { kind: k, icon: R.icon(k, myColor(G.me)), hotkey: u.hotkey, name: u.name, cost: u.cost, supply: u.supply, desc: u.desc,
       reqs: u.requires, locked: !reqsMet(u.requires), poor: !costOk(u.cost), act: "train", stats: u };
   });
-  const rbase = d.trains ? 5 : 0;
+  const rbase = d.brood ? 10 : d.trains ? 5 : 0;           // a Hollow's beasts fill the first rows
+  // research needing another research's level first (requiresLevel: {upgrade: tier}) shows locked with what it needs
+  const lvlOf = (k) => (D.upgrades[k].tiers ? ((p.lv && p.lv[k]) || 0) : (p.ups.includes(k) ? 1 : 0));
+  const lvlNeed = (u) => Object.keys(u.requiresLevel || {}).filter((k) => lvlOf(k) < u.requiresLevel[k])
+    .map((k) => D.upgrades[k].name + (D.upgrades[k].tiers ? " " + ROMAN[u.requiresLevel[k]] : "")).join(", ") || null;
   (d.research || []).forEach((k, i) => {
     const u = D.upgrades[k];
     if (u.tiers) {
@@ -1502,15 +1725,10 @@ function currentButtons() {
       return;
     }
     if (p.ups.includes(k)) return;
-    slots[rbase + i] = { kind: k, icon: R.icon(k), hotkey: u.hotkey, name: u.name, cost: u.cost, desc: u.desc, reqs: u.requires,
-      locked: p.res.includes(k) || !reqsMet(u.requires), poor: !costOk(u.cost), act: "research", busy: p.res.includes(k) };
+    const needLvl = lvlNeed(u);
+    slots[rbase + i] = { kind: k, icon: R.icon(k), hotkey: u.hotkey, name: u.name, cost: u.cost, desc: u.desc, reqs: u.requires, needRes: needLvl,
+      locked: p.res.includes(k) || !reqsMet(u.requires) || !!needLvl, poor: !costOk(u.cost), act: "research", busy: p.res.includes(k) };
   });
-  if (d.sow) {
-    const ready = !!(b.fl & (1 << 17));
-    slots[5] = { kind: "sowCmd", icon: R.icon("sowCmd"), hotkey: "B", name: "Sow Bloom Bulb", cost: d.sow.cost,
-      desc: `Fling a seed onto your Bloom up to ${d.sow.range} tiles away. It grows into a Bloom Bulb that spreads Bloom further. ${d.sow.cooldown}s to regrow a seed.`,
-      act: "target", cmd: "sow", locked: !ready, busy: !ready, poor: !costOk(d.sow.cost), cd: abilCd([b], "sow") };
-  }
   if (d.addon && !(b.fl & (1 << 20)) && !(b.extra && b.extra.q && b.extra.q.some((q) => q[0] === b.kind))) {
     slots[d.addon.slot || 10] = { kind: "addonCmd", icon: R.icon("addonCmd"), hotkey: d.addon.hotkey, name: d.addon.name, cost: d.addon.cost, time: d.addon.time, desc: d.addon.desc,
       poor: !costOk(d.addon.cost), act: "addon" };
@@ -1520,7 +1738,8 @@ function currentButtons() {
     slots[cv.slot || 0] = { kind: "convert", icon: R.icon(cv.to, myColor(G.me)), hotkey: cv.hotkey, name: cv.name, cost: cv.cost, time: cv.time, desc: cv.desc,
       needAny: ok ? null : cv.requiresAny, locked: !ok, poor: !costOk(cv.cost), act: "convert" };
   }
-  if (d.trains) slots[13] = { kind: "rally", icon: R.icon("rally"), hotkey: "Y", name: "Set Rally Point", desc: "New units gather here. Rally workers onto a resource to start gathering automatically.", act: "target", cmd: "rally" };
+  if (d.boss) bossBldButtons(slots, b, d);          // Complete the Landship
+  if (d.trains || d.brood) slots[13] = { kind: "rally", icon: R.icon("rally"), hotkey: "Y", name: "Set Rally Point", desc: "New units gather here. Rally workers onto a resource to start gathering automatically.", act: "target", cmd: "rally" };
   if (b.extra && b.extra.q) slots[14] = { kind: "cancel", icon: R.icon("cancel"), hotkey: "Escape", name: "Cancel Last", desc: "Cancel the last item in the queue (full refund).", act: "cancel" };
   return slots;
 }
@@ -1531,7 +1750,7 @@ function pressButton(b) {
   if (b.act === "target") {
     if (b.needRes) { SFX.play("error"); showMsg("Requires " + b.needRes + ".", "bad"); return; }
     if (b.poor && ["entangle", "lightning", "roots", "blight", "bloomheal", "wispmark", "thornwall"].includes(b.cmd)) { SFX.play("error"); showMsg("Not enough energy.", "bad"); return; }
-    if (b.locked) { SFX.play("error"); showMsg(b.cd ? "Not ready yet." : b.cmd === "sow" ? "The Heart Grove is still regrowing its seed." : "Nothing to unload.", "bad"); return; }
+    if (b.locked) { SFX.play("error"); showMsg(b.cd ? "Not ready yet." : "Nothing to unload.", "bad"); return; }
     G.mode = { type: "target", cmd: b.cmd };
   }
   else if (b.act === "stop") cmd({ c: "stop", ids });
@@ -1549,6 +1768,7 @@ function pressButton(b) {
   else if (b.act === "place") {
     const d = D.buildings[b.kind];
     if (!reqsMet(d.requires)) { SFX.play("error"); showMsg("Requires " + d.requires.map((r) => D.buildings[r].name).join(", ") + ".", "bad"); return; }
+    if (b.taken) { SFX.play("error"); showMsg(`Only one ${D.units[d.boss].name} at a time (counting one on the way).`, "bad"); return; }
     if (b.needRes) { SFX.play("error"); showMsg("Requires " + b.needRes + " research.", "bad"); return; }
     if (!costOk(d.cost)) { SFX.play("error"); showMsg(G.pl[G.me].coal < d.cost[0] ? "Not enough coal." : "Not enough aether.", "bad"); return; }
     G.mode = { type: "build", kind: b.kind };
@@ -1557,12 +1777,23 @@ function pressButton(b) {
     if (!reqsMet(u.requires)) { showMsg("Requires " + u.requires.map((r) => D.buildings[r].name).join(", ") + ".", "bad"); return; }
     const bl = sel.filter((e) => e.isBld && (D.buildings[e.kind].trains || []).includes(b.kind));
     cmd({ c: "train", ids: bl.map((e) => e.id), kind: b.kind });
-  } else if (b.act === "research") { cmd({ c: "research", ids, kind: b.kind }); }
+  } else if (b.act === "research") {
+    if (b.needRes && !b.busy) { SFX.play("error"); showMsg("Requires " + b.needRes + ".", "bad"); return; }
+    cmd({ c: "research", ids, kind: b.kind });
+  }
+  else if (b.act === "autoatk") cmd({ c: "autoatk", ids: activeUnits(sel.filter((e) => !e.isBld)).map((e) => e.id) });
+  else if (b.act === "bloomseed") {
+    // one Sprig per press: an idle or empty-handed one if there is one
+    const sp = activeUnits(sel.filter((e) => !e.isBld && D.units[e.kind] && D.units[e.kind].bloomseed));
+    const pick = sp.find((e) => !(e.fl & 12)) || sp[0];
+    if (pick) cmd({ c: "bloomseed", ids: [pick.id], x: pick.x, y: pick.y });
+  }
   else if (b.act === "hatch") {
     if (b.locked) { SFX.play("error"); showMsg("Requires " + b.reqs.map((r) => D.buildings[r].name).join(", ") + ".", "bad"); return; }
     cmd({ c: "hatch", ids: sel.filter((e) => D.buildings[e.kind] && D.buildings[e.kind].brood).map((e) => e.id), kind: b.kind });
   }
-  else if (["root", "burrow", "boost", "selfdestruct", "veil"].includes(b.act)) {
+  else if (b.act === "complete") { const ab = activeBld(sel); if (ab) cmd({ c: "complete", ids: [ab.id] }); }
+  else if (["root", "burrow", "boost", "selfdestruct", "veil", "flight", "roar", "stomp"].includes(b.act)) {
     if (b.locked) { SFX.play("error"); showMsg("Not ready yet.", "bad"); return; }
     cmd({ c: b.act, ids: activeUnits(sel.filter((e) => !e.isBld)).map((e) => e.id) });
   }
@@ -1652,13 +1883,140 @@ function hideTip() { $("tooltip").classList.add("hidden"); }
 // =====================================================================================
 // Selection panel / top bar
 // =====================================================================================
+// ---- single selection: stats with buffs (green +x) and debuffs (red −x), and the unit's special traits
+// research effects that apply to e (same matching as the sim's _effects), each tagged with its name for the tooltip
+function panelEffects(e, info) {
+  const P = G.pl ? G.pl[e.owner] : null, tags = info.tags || [];
+  if (!P) return [];
+  return P.ups.map((u) => [u, 1]).concat(Object.entries(P.lv || {})).filter(([u, lv]) => D.upgrades[u] && lv > 0).map(([u, lv]) => {
+    const up = D.upgrades[u], f = up.effect || {}, o = { _n: up.name + (up.tiers ? " " + ROMAN[lv] : "") };
+    for (const k in f) o[k] = typeof f[k] === "number" ? f[k] * lv : f[k];
+    return o;
+  }).filter((f) => (f.units && f.units.includes(e.kind)) || (f.tag && tags.includes(f.tag) && !tags.includes(f.exclude)));
+}
+// a friendly entity of one of these kinds within r pixels (auras the snapshot doesn't flag: Tenements, a flying dragon)
+function friendNear(e, test, r) {
+  for (const o of G.ents.values()) if (o !== e && o.owner === e.owner && test(o) && Math.hypot(o.x - e.x, o.y - e.y) <= r + (e.isBld ? e.w * T / 2 : 0)) return o;
+  return null;
+}
+const AP_NAME = { light: "light", full: "full" }, AP_RANK = { none: 0, light: 1, full: 2 };
+function panelAp(e, info, w) {
+  // the sim's stat_ap: best of the weapon's own piercing, a research that upgrades it (apUp) and research effects
+  const P = G.pl ? G.pl[e.owner] : null, src = w || info;
+  let best = AP_RANK[src.ap] ? src.ap : "none";
+  if (src.apUp && P && P.ups.includes(src.apUp.upgrade) && AP_RANK[src.apUp.ap] > AP_RANK[best]) best = src.apUp.ap;
+  if (!w) for (const f of panelEffects(e, info)) if (AP_RANK[f.ap] > AP_RANK[best]) best = f.ap;
+  return best;
+}
+function unitStats(e, info) {
+  const effs = panelEffects(e, info), fl = e.fl || 0;
+  const sum = (k) => effs.reduce((a, f) => a + (f[k] || 0), 0), from = (k) => effs.filter((f) => f[k]).map((f) => f._n);
+  const rooted = !e.isBld && info.root && (fl & (1 << 18));
+  const base = rooted ? Object.assign({}, info, { dmg: info.root.dmg, range: info.root.range, armor: (info.armor || 0) + info.root.armor, speed: 0 }) : info;
+  const rows = [];
+  const row = (k, b, buf, fin, up, dn, extra) => rows.push({ k, b, buf, fin, up: up.filter(Boolean), dn: dn.filter(Boolean), extra: extra || "" });
+  const maxhp = (info.hp || 0) + sum("hp");
+  row("Health", info.hp, maxhp, maxhp, from("hp"), [], "");
+  // armour: research, a Tenement next door (buildings); acid shred takes it away (amount not sent: flagged only)
+  const ten = e.isBld && friendNear(e, (o) => o.isBld && D.buildings[o.kind] && D.buildings[o.kind].aura && !(o.extra && o.extra.p !== undefined), 4 * T + T);
+  const tenA = ten ? D.buildings[ten.kind].aura.armor : 0;
+  row("Armour", base.armor || 0, (base.armor || 0) + sum("armor") + tenA, (base.armor || 0) + sum("armor") + tenA, from("armor").concat(ten ? ["Tenement"] : []), fl & (1 << 26) ? ["Shredded by acid"] : []);
+  if (base.dmg) {
+    const roar = Object.values(D.units).find((u) => u.roar), rm = (fl & (1 << 30)) && roar ? roar.roar.mult : 1;
+    const buf = base.dmg * (1 + sum("dmgPct") / 100);
+    const bonus = base.bonus && Object.keys(base.bonus).length ? " (+" + Object.entries(base.bonus).map(([k, v]) => v + " vs " + k).join(", ") + ")" : "";
+    row("Damage", base.dmg, buf, buf * rm, from("dmgPct"), rm < 1 ? ["Shaken by a Roar"] : [], bonus);
+    if (base.cd) {
+      // attacks per minute: faster is better, so research / Tonic / a dragon's aura show as green +
+      const drag = !e.isBld && friendNear(e, (o) => { const d = D.units[o.kind]; return d && d.aura && d.aura.cdPct && !(o.fl & (1 << 23)); }, 99999);
+      const dA = drag && Math.hypot(drag.x - e.x, drag.y - e.y) <= D.units[drag.kind].aura.radius * T ? D.units[drag.kind].aura : null;
+      let cd = base.cd * (1 + sum("cdPct") / 100);
+      if (dA) cd /= 1 + dA.cdPct / 100;
+      if (fl & 32) cd /= 1.5;
+      row("Attacks/min", 60 / base.cd, 60 / cd, 60 / cd, from("cdPct").concat(dA ? [entInfo(drag.kind).name + "'s presence"] : [], fl & 32 ? ["Laudanum Tonic"] : []), []);
+    }
+    if (base.range) row("Range", base.range, base.range + sum("range"), base.range + sum("range"), from("range"), []);
+    if (base.splash) row("Splash", base.splash, base.splash * (1 + sum("splashPct") / 100), base.splash * (1 + sum("splashPct") / 100), from("splashPct"), []);
+  }
+  if (info.heal) row("Heals/s", info.heal, info.heal, info.heal, [], []);
+  if (base.speed && !e.isBld) {
+    const up = from("speedPct");
+    let buf = base.speed * (1 + sum("speedPct") / 100);
+    if (fl & 32) { buf *= 1.5; up.push("Laudanum Tonic"); }
+    if ((fl & (1 << 28)) && info.boost) { buf *= info.boost.mult; up.push("Afterburner"); }
+    if ((fl & (1 << 18)) && info.charge) { buf *= 2.2; up.push("Charging"); }
+    if (info.faction === "court" && !e.air && G.bloomTrue) {
+      const i = Math.floor(e.y / T) * G.w + Math.floor(e.x / T);
+      if (G.bloomTrue[i] === e.owner + 1) { buf *= 1.2; up.push("Own Bloom"); }
+    }
+    let fin = buf; const dn = [];
+    if (fl & (1 << 25)) { fin *= 0.6; dn.push("Slowed"); }
+    if ((fl & (1 << 18)) && info.burrow) { fin *= info.burrow.speed; dn.push("Burrowed"); }
+    if (fl & (1 << 24)) { fin = 0; dn.push("Entangled"); }
+    row("Speed", base.speed, buf, fin, up, dn);
+  }
+  return rows;
+}
+function fmtStat(v) { return String(Math.round(v * 10) / 10); }
+function statsHtml(e, info) {
+  return unitStats(e, info).map((r) => {
+    const up = r.buf - r.b, dn = r.fin - r.buf;
+    const pre = r.k === "Health" ? `${e.hp} / ` : "";
+    const tip = (r.up.length ? "Buffs: " + r.up.join(", ") : "") + (r.dn.length ? (r.up.length ? " · " : "") + "Debuffs: " + r.dn.join(", ") : "");
+    // shred: armour lost but the amount isn't known here
+    const dnTxt = Math.abs(dn) > 0.04 ? `<em class="dn">−${fmtStat(-dn)}</em>` : r.dn.length && r.k === "Armour" ? `<em class="dn">−?</em>` : "";
+    return `<span class="st"${tip ? ` title="${esc(tip)}"` : ""}><i>${r.k}</i> <b>${pre}${fmtStat(r.b)}</b>${
+      up > 0.04 ? `<em class="up">+${fmtStat(up)}</em>` : up < -0.04 ? `<em class="dn">−${fmtStat(-up)}</em>` : ""}${dnTxt}${r.extra ? `<small>${esc(r.extra)}</small>` : ""}</span>`;
+  }).join("");
+}
+const AP_TXT = { light: "Armour piercing (light): armour counts half against it", full: "Armour piercing (full): ignores armour" };
+const WPN_NAME = { aa: "Anti-air gun", aaUp: "Anti-air rockets", snipe: "Snipe", lightning: "Call Lightning", stomp: "Stomp", blight: "Blight" };
+function traitsHtml(e, info) {
+  const P = G.pl ? G.pl[e.owner] : null, chips = [];
+  const chip = (txt, tip, cls) => chips.push(`<span class="trait${cls ? " " + cls : ""}" title="${esc(tip)}">${esc(txt)}</span>`);
+  if (!e.isBld && info.dmg) {
+    const ap = panelAp(e, info);
+    if (ap !== "none") chip("Piercing: " + AP_NAME[ap], AP_TXT[ap], "ap");
+    else if (info.pierce) chip("Partly piercing", "Its attacks ignore part of the target's armour.", "ap");
+  }
+  for (const [k, n] of Object.entries(WPN_NAME)) {
+    const w = info[k];
+    if (!w || typeof w !== "object") continue;
+    const have = !w.upgrade || (P && P.ups.includes(w.upgrade));
+    const ap = panelAp(e, info, w);
+    if ((k === "aa" || k === "aaUp") && w.dmg) chip(n + (have ? "" : " (research)"), `${n}: ${w.dmg} damage, range ${w.range}` + (w.upgrade ? ` · needs ${D.upgrades[w.upgrade] ? D.upgrades[w.upgrade].name : w.upgrade}` : "") + (ap !== "none" ? " · " + AP_TXT[ap] : ""), have ? "" : "dim");
+    else if (ap !== "none") chip(n + ": piercing " + AP_NAME[ap], n + " · " + AP_TXT[ap], "ap");
+  }
+  if (info.antiBuilding) chip("Anti-building", "Ignores the armour of buildings (and of anything armoured like one).", "ap");
+  if (info.armoredAsBuilding) chip("Armoured like a building", "Anti-building attacks ignore its armour.");
+  if ((info.tags || []).includes("heavy")) chip("Heavy", "Big and heavy: can't be shoved aside (e.g. by a Behemoth's Stomp).");
+  if (info.detect) chip("Detector " + info.detect, `Reveals cloaked, burrowed and camouflaged enemies within ${info.detect} tiles.`, "det");
+  if (info.cloaked) chip("Cloaked", "Permanently invisible: enemies need a detector to see or hit it.");
+  if (!e.isBld && info.dmg && info.targets) chip(info.targets === "both" ? "Hits ground & air" : info.targets === "air" ? "Hits air only" : "Ground only", "What its main attack can target.");
+  for (const t of info.traits || []) chip(t, t, "txt");
+  // temporary states
+  const fl = e.fl || 0;
+  if (info.empower && (fl & (1 << 21))) chip("Empowered shot ready", `The next arrow deals ×${info.empower.mult} damage.`, "buff");
+  if (fl & 32) chip("Tonic", "Laudanum Tonic: faster movement and attacks.", "buff");
+  if (fl & (1 << 25)) chip("Slowed", "Moves 40% slower.", "debuff");
+  if (fl & (1 << 24)) chip("Entangled", "Held in place by roots.", "debuff");
+  if (fl & (1 << 26)) chip("Shredded", "Acid has eaten away some armour.", "debuff");
+  if (fl & (1 << 30)) chip("Roared at", "Shaken by a Roar: deals less damage.", "debuff");
+  return chips.length ? `<div class="seltraits">${chips.join("")}</div>` : "";
+}
+// what the single-selection stats depend on beyond the entity itself: research, temporary states, auras
+function panelBuffSig(sel) {
+  if (sel.length !== 1 || sel[0].isRes) return "";
+  const e = sel[0], info = entInfo(e.kind);
+  return info ? "|" + JSON.stringify(unitStats(e, bossInfo(e)).map((r) => [r.buf, r.fin, r.up.length, r.dn.length])) + (e.fl & (32 | (1 << 21) | (1 << 24) | (1 << 25) | (1 << 26) | (1 << 30))) : "";
+}
 function renderPanel() {
   const el = $("selinfo");
   const sel = selected().filter((e) => e.isRes || entVisible(e) || e.owner === G.me);
   // rebuild only when what it shows changes: replacing the elements under a press swallows the click
   const sig = JSON.stringify(sel.map((e) => [e.id, e.kind, Math.ceil(e.hp / (e.maxhp || 1) * 20), e.extra && e.extra.p, e.extra && e.extra.q && e.extra.q.map((q) => [q[0], Math.floor(q[1] / 5)]),
     e.extra && e.extra.qw, e.extra && e.extra.cc && e.extra.cc.length, e.extra && e.extra.ch != null && Math.floor(e.extra.ch * 4), e.ab && e.ab.cargo && e.ab.cargo.length,
-    e.ab && e.ab.energy && Math.floor(e.ab.energy[0] / 5), e.fl & (128 | 256 | (1 << 16) | (1 << 17) | (1 << 18) | (15 << 9)), e.isRes && e.hp])) + "|" + G.subIdx + "|" + G.faction;
+    e.ab && e.ab.energy && Math.floor(e.ab.energy[0] / 5), e.fl & (128 | 256 | (1 << 16) | (1 << 17) | (1 << 18) | (15 << 9)), e.isRes && e.hp, bossSig(e)])) + "|" + G.subIdx + "|" + G.faction + panelBuffSig(sel);
   if (sig === G.panelSig) return;
   G.panelSig = sig;
   el.innerHTML = "";
@@ -1666,7 +2024,7 @@ function renderPanel() {
     el.innerHTML = G.faction === "court"
       ? `<div class="selmain"><div class="selname">The wood awaits, Warden</div>
       <div class="desc">Send Sprigs to drink Aetherium from the glowing vents (3 per vent) and a few to mine coal. Select a Sprig and press <b>B</b> to grow a building: the Sprig becomes it.
-      Court buildings must stand on your <b>Bloom</b>; the Heart Grove sows <b>Bloom Bulbs</b> (B) to spread it. Your units move 20% faster on Bloom.</div></div>`
+      Court buildings must stand on your <b>Bloom</b>; it spreads from the Heart Grove, Lanternshrooms and Bloom Bulbs, and a Sprig can give itself to seed more (F). Your units move 20% faster on Bloom.</div></div>`
       : `<div class="selmain"><div class="selname">Awaiting orders, Commander</div>
       <div class="desc">Select Engineers and press <b>B</b> to build. Right-click coal to mine. Build an Aether Pump on a glowing vent to harvest Aether.
       Barracks → Royal Academy leads to the <b>Infantry</b> doctrine; Barracks → Steam Foundry → Engineering Works leads to the <b>Mechanised</b> doctrine.</div></div>`;
@@ -1674,7 +2032,7 @@ function renderPanel() {
   }
   if (sel.length === 1) {
     const e = sel[0];
-    const info = e.isRes ? null : entInfo(e.kind);
+    const info = e.isRes ? null : bossInfo(e);          // (a landed dragon shows its landed stats)
     const col = myColor(e.owner);
     const por = document.createElement("canvas"); por.className = "portrait"; por.width = por.height = 96;
     const pc = por.getContext("2d");
@@ -1684,26 +2042,17 @@ function renderPanel() {
     } else pc.drawImage(R.icon(e.kind, col, 96), 0, 0);
     el.appendChild(por);
     const m = document.createElement("div"); m.className = "selmain";
+    let traits = "";
     if (e.isRes) {
       m.innerHTML = `<div class="selname">${e.kind === "coal" ? "Coal Seam" : "Aether Vent"}</div><div class="selstats">Remaining: ${e.hp}</div>
         <div class="desc">${e.kind === "coal" ? D.resources.coal.desc : D.resources.aether.desc}</div>`;
     } else {
       const owner = G.players[e.owner];
       let h = `<div class="selname">${esc(info.name)} <span class="muted" style="color:${col}">— ${esc(owner ? owner.name : "")}</span></div>`;
-      h += `<div class="hpbar"><div style="width:${(100 * e.hp / e.maxhp).toFixed(1)}%"></div></div><div class="selstats"><span>${e.hp} / ${e.maxhp}</span>`;
-      const P = G.pl ? G.pl[e.owner] : null;
-      const ups = P ? P.ups.map((u) => [u, 1]).concat(Object.entries(P.lv || {})) : [];
-      const effs = ups.map(([u, lv]) => { const f = D.upgrades[u].effect, o = {}; for (const k in f) o[k] = typeof f[k] === "number" ? f[k] * lv : f[k]; return o; }).filter((f) => (f.units && f.units.includes(e.kind)) || (f.tag && info.tags && info.tags.includes(f.tag) && !info.tags.includes(f.exclude)));
-      const armor = (info.armor || 0) + effs.reduce((a, f) => a + (f.armor || 0), 0);
-      h += `<span>Armour ${armor}</span>`;
-      if (info.dmg) {
-        const dmg = info.dmg * (1 + effs.reduce((a, f) => a + (f.dmgPct || 0), 0) / 100);
-        const rng = info.range + effs.reduce((a, f) => a + (f.range || 0), 0);
-        h += `<span>Damage ${Math.round(dmg * 10) / 10}${info.bonus ? " (+" + Object.entries(info.bonus).map(([k, v]) => v + " vs " + k).join(", ") + ")" : ""}</span><span>Range ${rng}</span>`;
-      }
-      if (info.heal) h += `<span>Heals ${info.heal}/s</span>`;
-      if (info.speed) h += `<span>Speed ${info.speed}</span>`;
+      h += `<div class="hpbar"><div style="width:${Math.min(100, 100 * e.hp / e.maxhp).toFixed(1)}%"></div></div><div class="selstats">${statsHtml(e, info)}`;
+      if (e.ab && e.ab.energy) h += `<span class="st energy"><i>Energy</i> <b>${e.ab.energy[0]} / ${e.ab.energy[1]}</b></span>`;
       h += `</div>`;
+      traits = traitsHtml(e, info);
       if (info.capacity && e.owner === G.me) h += `<div class="selstats">Cargo: ${(e.fl >> 9) & 15} / ${info.capacity} supply</div>`;
       if (info.mites && e.owner === G.me) {
         h += `<div class="selstats">Mites stored: ${(e.fl >> 18) & 7} / ${info.mites.max}${(e.fl >> 21) & 7 ? " (+" + ((e.fl >> 21) & 7) + " queued)" : ""}${e.fl & (1 << 27) ? " · auto-assembling" : ""}</div>`;
@@ -1711,21 +2060,19 @@ function renderPanel() {
         if (mp) h += `<div class="selstats">Assembling mite</div><div class="hpbar prog"><div style="width:${(100 * (1 - mp[0] / mp[1])).toFixed(0)}%"></div></div>`;
       }
       if (e.ab && e.ab.life) h += `<div class="selstats">Runs down in ${Math.ceil(e.ab.life[0])}s</div>`;
-      if (e.ab && e.ab.energy) h += `<div class="selstats"><span style="color:#8fb8ff">Energy ${e.ab.energy[0]} / ${e.ab.energy[1]}</span></div>`;
       if (info.brood && e.extra && e.owner === G.me) {
         const ch = e.extra.ch || 0;
         h += `<div class="selstats">Brood charges: ${Math.floor(ch)} / ${info.brood.max}</div><div class="charges">${
           Array.from({ length: info.brood.max }, (_, i) => `<span class="pip"><i style="width:${Math.max(0, Math.min(1, ch - i)) * 100}%"></i></span>`).join("")}</div>`;
       }
-      if (info.detect) h += `<div class="selstats">Detects invisible units within ${info.detect}</div>`;
+      h += bossPanel(e, info);                                  // Roost hatching, dragon flight state, Roar debuff
       if ((e.fl & (1 << 16)) && e.owner === G.me) h += `<div class="selstats">Invisible</div>`;
       if (e.kind === "sniper" && e.owner === G.me) h += `<div class="selstats">${e.fl & 256 ? "Aiming…" : e.fl & 128 ? "Snipe ready (X)" : "Snipe recharging"}</div>`;
-      if (info.targets && info.dmg) h += `<div class="desc">Targets: ${info.targets === "both" ? "ground and air" : info.targets}${info.aa ? " · plus anti-air gun" : ""}</div>`;
       if (e.isBld && e.extra && e.extra.qw && e.owner === G.me) h += `<div class="selstats" style="color:#f08060">Paused: waiting for supply</div>`;
       if (e.isBld && e.extra && e.extra.p !== undefined) h += `<div class="selstats">Under construction: ${e.extra.p}%</div>`;
       else if (!e.isBld || !(e.extra && e.extra.q)) {
         const busy = e.owner === G.me && ((e.ab && e.ab.cargo && e.ab.cargo.length) || (e.extra && e.extra.cc && e.extra.cc.length));
-        if (!busy) h += `<div class="desc">${esc(info.desc)}</div>`;          // the passenger / cocoon row needs the room
+        if (!busy) h += `<div class="desc" title="${esc(info.desc)}">${esc(info.desc)}</div>`;          // the passenger / cocoon row needs the room
       }
       m.innerHTML = h;
       if (e.isBld && e.extra && e.extra.q && e.owner === G.me) {
@@ -1742,6 +2089,7 @@ function renderPanel() {
       }
     }
     el.appendChild(m);
+    if (traits) el.insertAdjacentHTML("beforeend", traits);
     const cargo = e.owner === G.me && e.ab && e.ab.cargo;
     if (cargo && cargo.length) {
       const q = document.createElement("div"); q.className = "queue";
@@ -1772,8 +2120,7 @@ function renderPanel() {
   const pool = mineU.length ? mineU : mine;                  // Tab cycles unit types, or building types if there are no units
   const actK = activeKind(pool);
   const multi = subKinds(pool).length > 1;
-  const korder = Object.keys(D.units).concat(Object.keys(D.buildings));
-  const sorted = sel.slice().sort((a, b) => korder.indexOf(a.kind) - korder.indexOf(b.kind));
+  const sorted = sel.slice().sort((a, b) => kindOrder(a.kind, b.kind));        // casters first, like the command card
   for (const e of sorted) {
     const c = document.createElement("div"); c.className = "mcell" + (e.kind === actK && multi ? " active" : ""); c.title = entInfo(e.kind).name + " · click: remove from selection · Shift-click: select only this · Ctrl-click: only this type";
     const cv = document.createElement("canvas"); cv.width = cv.height = 48; cv.getContext("2d").drawImage(R.icon(e.kind, myColor(e.owner)), 0, 0);
@@ -1955,14 +2302,31 @@ function frame(now) {
         R.circle(ctx, d.x + Math.cos(ang) * d.r * 0.7 * ((k % 4) / 4 + 0.2), d.y + Math.sin(ang) * d.r * 0.55 * ((k % 4) / 4 + 0.2) - life * 18, 1.6, `rgba(220,255,200,${0.8 * (1 - life)})`);
       }
     } else if (d.kind === "blight") {
+      // Blight: a murky poison cloud kept inside its true radius, with a clearly drawn, faintly glowing rim
+      // (sickly green over violet) and puffs rolling along the edge, so you can see exactly where it bites
       ctx.globalAlpha = Math.min(1, a * 3);
-      for (let k = 0; k < 9; k++) {
-        const ang = k * 2.4 + now / 2400, rr = d.r * (0.25 + (k % 3) * 0.28);
-        const px = d.x + Math.cos(ang) * rr, py = d.y + Math.sin(ang) * rr * 0.8;
-        const g = ctx.createRadialGradient(px, py, 2, px, py, d.r * 0.55);
-        g.addColorStop(0, "rgba(150,170,70,.42)"); g.addColorStop(1, "rgba(90,60,90,0)");
-        R.circle(ctx, px, py, d.r * 0.55, g);
+      const bt = now / 1000;
+      ctx.save(); ctx.beginPath(); ctx.arc(d.x, d.y, d.r, 0, R.TAU); ctx.clip();
+      const bg = ctx.createRadialGradient(d.x, d.y, d.r * 0.1, d.x, d.y, d.r);
+      bg.addColorStop(0, "rgba(70,80,30,.38)"); bg.addColorStop(0.75, "rgba(80,60,80,.3)"); bg.addColorStop(1, "rgba(120,160,50,.42)");
+      ctx.fillStyle = bg; ctx.fillRect(d.x - d.r, d.y - d.r, d.r * 2, d.r * 2);
+      for (let k = 0; k < 7; k++) {
+        const ang = k * 2.4 + bt / 2.4, rr = d.r * (0.2 + (k % 3) * 0.24);
+        const px = d.x + Math.cos(ang) * rr, py = d.y + Math.sin(ang) * rr * 0.85;
+        const g = ctx.createRadialGradient(px, py, 2, px, py, d.r * 0.5);
+        g.addColorStop(0, "rgba(150,170,70,.36)"); g.addColorStop(1, "rgba(90,60,90,0)");
+        R.circle(ctx, px, py, d.r * 0.5, g);
       }
+      ctx.restore();
+      for (let k = 0; k < 14; k++) {                                       // puffs rolling round the edge
+        const ang = k / 14 * R.TAU + bt * 0.25 * (k % 2 ? 1 : -1), wob = Math.sin(bt * 1.7 + k * 1.3);
+        const px = d.x + Math.cos(ang) * d.r * (0.97 + wob * 0.03), py = d.y + Math.sin(ang) * d.r * (0.97 + wob * 0.03);
+        R.circle(ctx, px, py, d.r * (0.11 + 0.03 * wob), k % 3 ? "rgba(130,165,60,.28)" : "rgba(120,80,130,.26)");
+      }
+      ctx.lineWidth = 5; ctx.strokeStyle = `rgba(170,230,80,${0.16 + 0.06 * Math.sin(bt * 3)})`; ctx.beginPath(); ctx.arc(d.x, d.y, d.r, 0, R.TAU); ctx.stroke();   // soft glow
+      ctx.lineWidth = 1.6; ctx.strokeStyle = "rgba(200,250,110,.75)"; ctx.setLineDash([9, 4]); ctx.lineDashOffset = -bt * 8;
+      ctx.beginPath(); ctx.arc(d.x, d.y, d.r, 0, R.TAU); ctx.stroke(); ctx.setLineDash([]);
+      ctx.lineWidth = 1; ctx.strokeStyle = "rgba(150,90,170,.6)"; ctx.beginPath(); ctx.arc(d.x, d.y, d.r - 2.5, 0, R.TAU); ctx.stroke();
       for (let k = 0; k < 6; k++) { const life = ((now / 1600) + k / 6) % 1; R.circle(ctx, d.x + Math.sin(k * 3.7) * d.r * 0.6, d.y + Math.cos(k * 2.1) * d.r * 0.5 - life * 14, 1.8, `rgba(200,220,110,${0.7 * (1 - life)})`); }
     } else if (d.kind === "vines") {
       for (let k = 0; k < 14; k++) { const a = k / 14 * R.TAU, r1 = d.r * (0.3 + (k % 3) * 0.25); ctx.beginPath(); ctx.moveTo(d.x, d.y); ctx.quadraticCurveTo(d.x + Math.cos(a + 0.5) * r1 * 0.6, d.y + Math.sin(a + 0.5) * r1 * 0.6, d.x + Math.cos(a) * r1, d.y + Math.sin(a) * r1); ctx.strokeStyle = "rgba(80,160,50,.8)"; ctx.lineWidth = 2; ctx.stroke(); }
@@ -2029,16 +2393,18 @@ function frame(now) {
       else for (let i = 0; i < 3; i++) R.circle(ctx, s * (0.2 + 0.3 * i), s - 6 - Math.sin(t * 3 + i) * 3, 3, "rgba(170,240,150,.7)");
     } else {
       if (e.fl & (1 << 16)) ctx.globalAlpha = e.owner === G.me ? 0.5 : 0.35 + 0.2 * Math.sin(t * 8);
-      R.setShotAge(e.fireT ? (performance.now() - e.fireT) / 1000 : 99);
-      const em = R.building(ctx, e.kind, col, s, t + e.id, { face: e.face, fl: e.fl | (e.extra && e.extra.q ? 64 : 0), ch: e.extra && e.extra.ch, cc: e.extra && e.extra.cc, dry: e.extra && e.extra.dry,
-        cp: e.extra && e.extra.cp, cc2: e.extra && e.extra.cpp != null ? myColor(e.extra.cpp) : undefined });
+      R.setShotAge(e.fireT ? (performance.now() - e.fireT) / 1000 : 99); bossDraw(e);
+      // fl 64 = producing / researching (not while paused for supply): each building shows its own working cue;
+      // qk / qp: what it is making and how far along; wl: a temporary building's remaining life (Thornwall grows / withers)
+      const wq = e.extra && e.extra.q && !e.extra.qw ? e.extra.q[0] : null;
+      const em = R.building(ctx, e.kind, col, s, t + e.id, { face: e.face, fl: e.fl | (wq ? 64 : 0), ch: e.extra && e.extra.ch, cc: e.extra && e.extra.cc, dry: e.extra && e.extra.dry,
+        cp: e.extra && e.extra.cp, cc2: e.extra && e.extra.cpp != null ? myColor(e.extra.cpp) : undefined, qk: wq ? wq[0] : undefined, qp: wq ? wq[1] : 0, wl: e.extra && e.extra.wl });
       R.setShotAge(99);
       ctx.globalAlpha = 1;
       for (const [px, py, inten] of em) {
         if (inten < 0) { if (Math.random() < -inten * dt * 30) steam(e.ox * T + px, e.oy * T + py); }
         else if (Math.random() < inten * dt * 5) smoke(e.ox * T + px, e.oy * T + py, 5 * inten + 2, inten > 0.9, 4, -14);
       }
-      if (e.extra && e.extra.q && Math.random() < dt * 4) sparks(e.ox * T + s * Math.random(), e.oy * T + s * (0.6 + Math.random() * 0.4), 1);
       if (e.hp < e.maxhp * 0.5 && Math.random() < dt * 6) {
         const fx = e.ox * T + s * (0.2 + Math.random() * 0.6), fy = e.oy * T + s * (0.2 + Math.random() * 0.6);
         addP({ type: "fire", x: fx, y: fy, vx: 0, vy: -20, life: 0, max: 0.5, r: 4 }); smoke(fx, fy, 6, true);
@@ -2073,7 +2439,7 @@ function frame(now) {
   const air = allUnits.filter((e) => e.air);
   // aircraft shadows are drawn on the ground before ground units
   for (const e of air) {
-    const low = e.kind === "roc" && (e.fl & (1 << 18)) ? 0.35 : 1;          // diving: shadow closes in under it
+    const low = (e.kind === "roc" && (e.fl & (1 << 18)) ? 0.35 : 1) * (e.alt ?? 1);   // diving / a dragon landing: shadow closes in under it
     R.ellipse(ctx, e.x + 18 * low, e.y + 26 * low, e.r * 1.1, e.r * 0.6, "rgba(0,0,0,.25)"); R.ellipse(ctx, e.x + 18 * low, e.y + 26 * low, e.r * 1.1, e.r * 0.6, null, myColor(e.owner) + "99", 1.4);
   }
   for (const e of allUnits.filter((e) => !e.air)) {
@@ -2089,7 +2455,8 @@ function frame(now) {
       ctx.translate(Math.sin(t * 13 + e.id) * 0.8, 0);
     }
     if ((e.fl & (1 << 19)) && e.owner === G.me && !D.units[e.kind].mites) ctx.globalAlpha = 0.55;      // your own decoys look ghostly (only to you)
-    R.setShotAge(e.fireT ? (performance.now() - e.fireT) / 1000 : 99);
+    R.setShotAge(e.fireT ? (performance.now() - e.fireT) / 1000 : 99); bossDraw(e);
+    if (e.kind === "behemoth") R.setRiderAge(e.riderT ? (performance.now() - e.riderT) / 1000 : 99);
     if (e.kind === "sentinel" && R.setRootPhase) {
       // rooting takes a second: ease the drawing from walking form (0) to rooted (1) and back
       const goal = (e.fl & (1 << 20)) ? ((e.fl & (1 << 18)) ? 0 : 1) : ((e.fl & (1 << 18)) ? 1 : 0);
@@ -2105,6 +2472,7 @@ function frame(now) {
     if (e.fl & (1 << 24)) for (let k = 0; k < 6; k++) { const a = k / 6 * R.TAU + t; R.line(ctx, e.x + Math.cos(a) * e.r * 0.4, e.y + Math.sin(a) * e.r * 0.4, e.x + Math.cos(a + 0.6) * (e.r + 5), e.y + Math.sin(a + 0.6) * (e.r + 5), "rgba(90,170,60,.9)", 2); }
     if (e.fl & (1 << 25)) R.ellipse(ctx, e.x, e.y + 3, e.r + 3, (e.r + 3) * 0.5, null, "rgba(120,200,255,.6)", 1.2);
     if (e.fl & (1 << 26)) R.circle(ctx, e.x + e.r * 0.6, e.y - e.r * 0.6, 2.5, "rgba(170,255,80,.9)");
+    if (e.fl & (1 << 30)) bossWeakGlyph(e, t);
     // exhaust
     if ((e.kind === "walker" || e.kind === "ironclad" || e.kind === "mortar") && Math.random() < dt * ((e.fl & 1) ? 7 : 1.5)) {
       const back = e.kind === "walker" ? -5 : e.kind === "mortar" ? -14 : -16;
@@ -2188,7 +2556,7 @@ function frame(now) {
     }
     ctx.save(); ctx.translate(e.x + jx, e.y + bob); ctx.rotate(e.face);
     if (e.kind === "roc" && (e.fl & (1 << 18))) ctx.scale(0.86, 0.86);
-    R.setShotAge(e.fireT ? (performance.now() - e.fireT) / 1000 : 99);
+    R.setShotAge(e.fireT ? (performance.now() - e.fireT) / 1000 : 99); bossDraw(e);
     R.unit(ctx, e.kind, col, e.anim + e.id, e.fl, t + e.id * 0.37, e.turret != null ? e.turret - e.face : 0);
     R.setShotAge(99);
     if (sd && Math.sin(t * 18) > 0) {                         // flashing red warning lamps along the hull
@@ -2356,7 +2724,7 @@ function frame(now) {
   LOCK.setTarget(cur === "crosshair");
   if (G.mode && G.mode.type === "target") {
     ctx.font = "bold 13px Cinzel, serif"; ctx.fillStyle = "#ffe9a8"; ctx.strokeStyle = "#000"; ctx.lineWidth = 3;
-    const label = { move: "Move", amove: "Attack", patrol: "Patrol", gather: "Gather", repair: "Repair", rally: "Rally", snipe: "Snipe", unload: "Unload", sow: "Sow Bulb", ground: "Attack Ground", entangle: "Entangle", mirror: "Mirror Step", lightning: "Call Lightning", roots: "Grasping Roots", blight: "Blight" }[G.mode.cmd];
+    const label = { move: "Move", amove: "Attack", patrol: "Patrol", gather: "Gather", repair: "Repair", rally: "Rally", snipe: "Snipe", unload: "Unload", ground: "Attack Ground", entangle: "Entangle", mirror: "Mirror Step", lightning: "Call Lightning", roots: "Grasping Roots", blight: "Blight", sacrifice: "Sacrifice to the Roost" }[G.mode.cmd];
     ctx.strokeText(label, m.x + 14, m.y + 22); ctx.fillText(label, m.x + 14, m.y + 22);
   }
 

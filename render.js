@@ -635,6 +635,7 @@ const R = (() => {
   function hit(d) { return shotAge < d ? 1 - shotAge / d : 0; }
   function wind(cd, lead) { if (shotAge > cd + 0.7) return 0; const w = (shotAge - cd + lead) / lead; return w < 0 ? 0 : w > 1 ? 1 : w; }
   function inCombat(cd) { return shotAge < cd + 0.7; }
+  let riderAge = 99;            // seconds since a Behemoth's riders last loosed (set by the client before drawing it)
   const cdCache = {};
   function cdOf(kind) {
     if (cdCache[kind] === undefined) { const D = window.GAME_DATA, u = D && D.units && D.units[kind]; cdCache[kind] = (u && u.cd) || 1.2; }
@@ -831,25 +832,69 @@ const R = (() => {
       // ranger: team cloak streaming behind, leather jerkin, and a long yew bow held out front
       legs(ctx, t, moving, 3, "#2a2218");
       ctx.save(); gait(ctx, t, moving);
-      rrect(ctx, -8, -6.5, 3.4, 7.5, 1.4, org(ctx, -6.5, -3, 4, "#5e4228"), "#20140a", 0.6);
-      for (let i = 0; i < 3; i++) line(ctx, -7.6 + i * 1.1, -6.5, -8.6 + i * 1.1, -8.6, "#c8c0a8", 0.7);
       const fw = Math.sin(anim * 6) * (moving ? 1.3 : 0.5), tail = moving ? -10 : -8.5;                  // cloak streams out behind on the march
       ctx.beginPath(); ctx.moveTo(1.5, -4.8); ctx.quadraticCurveTo(-5, -6.5, tail, -1.5 + fw); ctx.lineTo(tail + 0.3, 1.5 + fw); ctx.quadraticCurveTo(-5, 6.5, 1.5, 4.8); ctx.closePath();
       ctx.fillStyle = org(ctx, -3, 0, 7, cloak); ctx.fill(); ctx.strokeStyle = cloakDk; ctx.lineWidth = 0.7; ctx.stroke();
+      for (let i = 0; i < 5; i++) {                                                                       // leaf trim along the cloak's hem
+        const f = i / 4, lx = tail + 0.4 + f * 0.2, ly = (-1.5 + f * 3) + fw, la = (f - 0.5) * 1.2;
+        ellipse(ctx, lx - 0.4, ly, 1.3, 0.7, i % 2 ? "#5e8a3a" : "#7aa04a", "rgba(20,40,10,.6)", 0.3);
+        if (i < 4) ellipse(ctx, -3.5 - f * 3, (i < 2 ? -1 : 1) * (5.6 - f * 1.5), 1.1, 0.6, "#6a9442");
+        void la;
+      }
+      // quiver slung across the back, over the drawing (right) shoulder: fletchings stick up by the shoulder
+      ctx.save(); ctx.translate(-4.6, 3.6); ctx.rotate(0.5);
+      rrect(ctx, -4.2, -1.6, 7, 3.2, 1.4, org(ctx, -1, -0.5, 4, "#6a4a2a"), "#20140a", 0.6);
+      line(ctx, -2.6, -1.6, -2.6, 1.6, "#c8a050", 0.5); line(ctx, 1, -1.6, 1, 1.6, "#c8a050", 0.5);   // brass bands
+      for (let i = 0; i < 4; i++) { const y = -1.1 + i * 0.75; line(ctx, 2.8, y, 4.8, y + (i - 1.5) * 0.25, i % 2 ? "#e8e0c8" : "#b84030", 0.8); }
+      ctx.restore();
       ellipse(ctx, 0, 0, 3.2, 4.4, org(ctx, 0, 0, 4.4, "#5e4a32"), "#20160c", 0.6);                      // jerkin
-      // the bow is loosed at shotAge 0; a fresh arrow is nocked and drawn over the next half second. Lowered on the march.
-      const cd = cdOf("archer"), fight = inCombat(cd), draw = fight ? Math.min(1, Math.max(0, (shotAge - 0.12) / 0.42)) : 0.1;
+      line(ctx, -2.2, -3.2, 1.6, 3.8, "#3a2614", 0.8);                                                     // quiver strap
+      // Bow timing follows the real attack: an arrow sits nocked while walking or standing; at shotAge 0 the string snaps
+      // forward and the arrow flies; the hand goes back over the shoulder to the quiver, nocks a fresh arrow and draws it
+      // so it is at full draw exactly when the next shot is due. Lowered on the march.
+      const cd = cdOf("archer"), fight = inCombat(cd), s = shotAge;
+      const tReach = 0.06, tBack = tReach + cd * 0.25, tNock = tBack + cd * 0.2, tFull = cd * 0.95;
+      let draw = 0.12, reach = 0, nocked = true;
+      if (fight) {
+        if (s < tReach) { nocked = false; reach = 0; draw = 0; }
+        else if (s < tBack) { nocked = false; reach = (s - tReach) / (tBack - tReach); draw = 0; }
+        else if (s < tNock) { nocked = false; reach = 1 - (s - tBack) / (tNock - tBack); draw = 0; }
+        else { const k = Math.min(1, Math.max(0, (s - tNock) / Math.max(0.05, tFull - tNock))); draw = k * k * (3 - 2 * k); }
+      }
       const kick = hit(0.12), lower = fight ? -kick * 0.12 : moving ? 0.55 : 0.18;
+      const emp = !!(fl & (1 << 21));
       ctx.save(); ctx.translate(1, 0); ctx.rotate(lower); ctx.translate(-1, 0);
-      const nx = 6.6 - draw * 4.4 + (shotAge < 0.15 ? Math.sin(shotAge * 160) * 1.3 * (1 - shotAge / 0.15) : 0), tip = 9.5 - draw * 0.9, tx = 6.4 - draw * 1.5;
-      line(ctx, 1, -3.4, 6.6 + kick, -1.2, "#5e4a32", 1.4); line(ctx, 1, 3.4, nx - 0.6, 0.6, "#5e4a32", 1.4);   // arms
+      const twang = s < 0.18 ? Math.sin(s * 160) * 1.3 * (1 - s / 0.18) : 0;
+      const nx = (nocked ? 6.6 - draw * 4.4 : 6.6 + twang), tip = 9.5 - draw * 0.9, tx = 6.4 - draw * 1.5;
+      // drawing hand: on the string when nocked, else travelling to the quiver mouth and back (arcing out over the shoulder)
+      const qx = -3.2, qy = 6.2, ra = reach * reach * (3 - 2 * reach);
+      const hx = nocked ? nx : (s < tReach ? 4.4 : 6 + (qx - 6) * ra), hy = nocked ? 0.5 : (s < tReach ? 1.2 : 0.8 + (qy - 0.8) * ra + Math.sin(ra * Math.PI) * 2);
+      line(ctx, 1, -3.4, 6.6 + kick, -1.2, "#5e4a32", 1.4); line(ctx, 1, 3.4, hx - 0.4, hy, "#5e4a32", 1.4);   // arms
+      rrect(ctx, 3.2, -2.9, 2.4, 1.3, 0.5, "#3a2614", null);                                               // leather bracer on the bow arm
+      circle(ctx, hx, hy, 0.85, skin);
       ctx.beginPath(); ctx.moveTo(tx, -tip); ctx.bezierCurveTo(10.5 + kick, -5.5, 10.5 + kick, 5.5, tx, tip); ctx.strokeStyle = "#4a2e16"; ctx.lineWidth = 1.9; ctx.stroke();
       ctx.strokeStyle = "#8a6a44"; ctx.lineWidth = 0.6; ctx.stroke();
+      line(ctx, 9.7 + kick, -1, 9.7 + kick, 1, "#c8b88a", 1.4);                                            // grip wrap
       line(ctx, tx, -tip, nx, 0, "#ddd6c0", 0.45); line(ctx, nx, 0, tx, tip, "#ddd6c0", 0.45);
-      if (fight ? shotAge > 0.1 : draw > 0.3) { line(ctx, nx, 0, nx + 8.5, 0, "#6a5034", 0.9); line(ctx, nx + 7.4, 0, nx + 9, 0, "#c0c6c8", 1.2); line(ctx, nx, -0.6, nx + 1.4, 0, "#c04030", 0.6); }
-      if (shotAge < 0.1) { const x = 13 + shotAge * 220; line(ctx, x, 0, x + 7, 0, `rgba(230,220,190,${1 - shotAge * 10})`, 0.9); }   // the loosed arrow
+      const arrow = (ax, ay, ang) => {
+        ctx.save(); ctx.translate(ax, ay); ctx.rotate(ang);
+        if (emp) {                                                                                         // empowered shot ready: moonsilver glow
+          const p = 0.75 + 0.25 * Math.sin(anim * 9);
+          line(ctx, 0, 0, 9, 0, `rgba(170,240,255,${0.45 * p})`, 2.6);
+          circle(ctx, 8.6, 0, 3.2, `rgba(190,245,255,${0.35 * p})`);
+        }
+        line(ctx, 0, 0, 8.5, 0, emp ? "#d8f4ff" : "#6a5034", 0.9);
+        ctx.fillStyle = emp ? "#ffffff" : "#c0c6c8"; ctx.beginPath(); ctx.moveTo(10, 0); ctx.lineTo(7.6, -0.9); ctx.lineTo(7.6, 0.9); ctx.closePath(); ctx.fill();
+        line(ctx, 0, -0.8, 1.6, 0, emp ? "#9ae8ff" : "#c04030", 0.7); line(ctx, 0, 0.8, 1.6, 0, emp ? "#9ae8ff" : "#e8e0c8", 0.7);   // fletching
+        ctx.restore();
+      };
+      if (nocked) arrow(nx, 0, 0);
+      else if (s >= tBack) arrow(hx - 1, hy, Math.atan2(-hy, 6.6 - hx) * 0.8);                            // fresh arrow carried back to the string
+      if (s < 0.1) { const x = 13 + s * 220; line(ctx, x, 0, x + 7, 0, `rgba(230,220,190,${1 - s * 10})`, 0.9); line(ctx, x, -0.7, x + 1.2, 0, `rgba(200,70,50,${1 - s * 10})`, 0.6); }   // the loosed arrow
       ctx.restore();
-      circle(ctx, 0.6, 0, 3, org(ctx, 0.6, 0, 3, cloakDk), "#100804", 0.5);                               // hood
+      ctx.beginPath(); ctx.moveTo(-4.4, 0); ctx.arc(0.6, 0, 3, -2.44, 2.44); ctx.closePath();                    // hood, peaked at the back
+      ctx.fillStyle = org(ctx, 0.6, 0, 3.4, cloakDk); ctx.fill(); ctx.strokeStyle = "#100804"; ctx.lineWidth = 0.5; ctx.stroke();
+      ctx.beginPath(); ctx.arc(0.6, 0, 3, -0.9, 0.9); ctx.strokeStyle = "#6a9442"; ctx.lineWidth = 0.6; ctx.stroke();   // leafy hood rim
       ellipse(ctx, 2.4, 0, 1, 1.6, skin);
       ctx.restore();
       return;
@@ -942,49 +987,78 @@ const R = (() => {
     }
   }
   function thornweaver(ctx, col, t, fl, anim) {
-    // an ancient tree-shaper: a hunched figure robed in bark and moss, crowned with branching horns,
-    // trailing living vines and carrying a thorn-wound staff tipped with a glowing seed
-    const moving = fl & 1, cd = cdOf("thornweaver"), h = hit(0.4), wd = wind(cd, 0.7);
+    // an old and sentient weaver of the deep wood: a great spider of bark and moss on eight jointed legs, a cluster of
+    // pale-green eyes, the owner's fey sigils glowing on its abdomen. It trails silk from its spinnerets and holds a
+    // web spread between its forelegs: the web brightens as it gathers power, flares as thorns (or a spell) are flung
+    const moving = fl & 1, cd = cdOf("thornweaver"), h = hit(0.4), wd = wind(cd, 0.7), cast = Math.max(h, wd);
     const pulse = 0.6 + 0.4 * Math.sin(anim * 2) + wd * 0.5 * (0.5 + 0.5 * Math.sin(anim * 18));
-    for (let i = 0; i < 4; i++) {                                                                            // living vines trailing and writhing
-      const sd = i < 2 ? -1 : 1, k = i % 2, tr = moving ? 3 : 0, ey = sd * (4 + k * 3) + Math.sin(anim * 1.5 + i + (moving ? t * 4 : 0)) * 2;
-      ctx.beginPath(); ctx.moveTo(-6, sd * (2 + k * 3));
-      ctx.bezierCurveTo(-11, sd * (3 + k * 4) + Math.sin(anim * 2 + i) * 2, -15 - tr, sd * (1 + k * 5), -19 - k * 3 - tr, ey);
-      ctx.strokeStyle = "#3e4a26"; ctx.lineWidth = 1.6; ctx.stroke();
-      circle(ctx, -19 - k * 3 - tr, ey, 1.6, "#4e6232");
+    const sway = Math.sin(anim * 1.3), drift = moving ? 4 : 0;
+    // silk trailing from the spinnerets, with a few cross strands: a web fragment dragged behind it
+    const ends = [];
+    ctx.strokeStyle = "rgba(235,240,228,.45)"; ctx.lineWidth = 0.5;
+    for (let k = 0; k < 3; k++) {
+      const ex = -30 - k * 2 - drift, ey = (k - 1) * 8 + sway * 3 + (moving ? Math.sin(t * 5 + k) * 2 : 0);
+      const mx = -24 - drift * 0.5, my = (k - 1) * 3 + sway * 2;
+      ctx.beginPath(); ctx.moveTo(-17.5, 0); ctx.quadraticCurveTo(mx, my, ex, ey); ctx.stroke();
+      ends.push([qpt(-17.5, 0, mx, my, ex, ey, 0.55), qpt(-17.5, 0, mx, my, ex, ey, 0.85)]);
     }
-    const s0 = moving ? Math.sin(t * 6) * 2.5 : 0;
-    ellipse(ctx, s0, -5, 3, 2, "#2e2014"); ellipse(ctx, -s0, 5, 3, 2, "#2e2014");
-    ctx.save(); if (moving) ctx.rotate(-Math.sin(t * 6) * 0.07);                                             // a slow, hunched shuffle
-    ellipse(ctx, -2.5, 0, 9, 10.5, org(ctx, -2.5, 0, 10.5, "#4e3e2a"), "#1a120a", 1);                       // bark robe
-    for (let k = 0; k < 6; k++) line(ctx, -9 + k * 2.6, -8 + (k % 2) * 2, -10 + k * 2.6, 8 - (k % 2) * 2, "rgba(20,12,6,.4)", 0.8);
-    for (const [x, y, r] of [[-7, -5, 2.6], [-4, 6, 2.2], [-9, 2, 2]]) circle(ctx, x, y, r, org(ctx, x, y, r, "#5c6e3a"));
-    ctx.fillStyle = org(ctx, 0, 0, 9, shade(col, -0.1)); ctx.beginPath();                                    // the owner's mantle across the shoulders
-    ctx.moveTo(3, -8.5); ctx.quadraticCurveTo(-3, -9.5, -5, -4); ctx.lineTo(-5, 4); ctx.quadraticCurveTo(-3, 9.5, 3, 8.5); ctx.quadraticCurveTo(1, 0, 3, -8.5); ctx.fill();
-    ctx.strokeStyle = shade(col, -0.6); ctx.lineWidth = 0.7; ctx.stroke();
-    // branch-arm and staff: drawn back as the seed charges, then thrust forward as the thorns fly
-    const sx = h * 4 - wd * 2.5, sy = -h * 1.5;
-    ctx.save(); ctx.translate(sx, sy);
-    line(ctx, 1 - sx, 6 - sy, 8, 8, "#4e3e2a", 2.4);
-    line(ctx, -2, 8, 21, 8, "#3a2a18", 2);
-    ctx.strokeStyle = "#5a6a34"; ctx.lineWidth = 0.9; ctx.beginPath();
-    for (let x = 0; x <= 20; x += 2) { const y = 8 + Math.sin(x * 1.1) * 1.8; x ? ctx.lineTo(x, y) : ctx.moveTo(x, y); } ctx.stroke();
-    for (let x = 3; x < 20; x += 4) line(ctx, x, 8 + Math.sin(x * 1.1) * 1.8, x + 1, 6 + Math.sin(x * 1.1) * 1.8, "#cfc4a0", 0.6);
-    circle(ctx, 21.5, 8, 3 + wd * 0.8, `rgba(190,240,150,${Math.min(1, 0.75 + 0.25 * pulse)})`, "#3a4a1e", 0.8);
-    circle(ctx, 21.5, 8, 7 + wd * 3 + h * 5, `rgba(180,240,140,${Math.min(0.6, 0.15 * pulse + wd * 0.15 + h * 0.35)})`);
-    if (h > 0) for (let k = -2; k <= 2; k++) {                                                               // a spray of thorns
-      const a = k * 0.16, d = 24 + (1 - h) * 16;
-      line(ctx, Math.cos(a) * (d - 4), 8 + Math.sin(a) * (d - 4), Math.cos(a) * d, 8 + Math.sin(a) * d, `rgba(220,210,160,${h})`, 1.1);
+    for (let j = 0; j < 2; j++) { ctx.beginPath(); ctx.moveTo(ends[0][j][0], ends[0][j][1]); ctx.lineTo(ends[1][j][0], ends[1][j][1]); ctx.lineTo(ends[2][j][0], ends[2][j][1]); ctx.stroke(); }
+    // eight jointed legs, walking in alternating sets of four
+    const g = moving ? t * 9 : 0;
+    const LEGS = [[4, 10, 9, 15, 15], [2, 5, 11.5, 7, 18], [0, -3, 11.5, -5, 18], [-2, -9, 9.5, -15, 15]];
+    for (const sd of [-1, 1]) LEGS.forEach(([ax, kx, ky, fx, fy], i) => {
+      const ph = g + ((i + (sd > 0 ? 1 : 0)) % 2) * Math.PI, sw = moving ? Math.sin(ph) : 0, lift = moving ? Math.max(0, Math.cos(ph)) : 0;
+      const kxx = kx + sw * 1.6, kyy = sd * (ky + lift * 1.2), fxx = fx + sw * 3.2, fyy = sd * (fy - lift * 1.5);
+      line(ctx, ax, sd * 3, kxx, kyy, "#3e2e1e", 2.5); line(ctx, ax, sd * 3, kxx, kyy, "#6a5236", 1.1);   // femur, lit along its top
+      line(ctx, kxx, kyy, fxx, fyy, "#4a3826", 1.6);
+      line(ctx, fxx, fyy, fxx + (fx > 0 ? 1.2 : -1.2), fyy + sd * 0.8, "#1a120a", 1);                         // dark claw tip
+      circle(ctx, kxx, kyy, 1.35, "#2e2216");
+      if (i % 2 === 0) circle(ctx, kxx, kyy, 0.75, "#5c7a3a");                                                 // moss on the knee
+      else circle(ctx, kxx, kyy, 0.6, alpha(col, 0.9));                                                      // a dyed thread wound round the joint
+    });
+    ctx.save(); if (moving) ctx.rotate(Math.sin(t * 9) * 0.03);
+    // abdomen: bark plates, moss, and the owner's glowing fey sigils
+    ellipse(ctx, -9.5, 0, 9.5, 7.6, org(ctx, -9.5, 0, 9.5, "#4e3e2a"), "#1a120a", 1);
+    for (let k = 0; k < 4; k++) { ctx.beginPath(); ctx.arc(-4 - k * 3.4, 0, 7.4 - k * 0.6, Math.PI * 0.62, Math.PI * 1.38); ctx.strokeStyle = "rgba(20,12,6,.45)"; ctx.lineWidth = 0.8; ctx.stroke(); }
+    for (const [x, y, r] of [[-14, -4.6, 2.1], [-6.5, 5.2, 1.8], [-13, 4.8, 1.5], [-17, 0.8, 1.2]]) circle(ctx, x, y, r, org(ctx, x, y, r, "#5c6e3a"));
+    const sg = 0.55 + 0.25 * pulse + cast * 0.3;
+    ctx.fillStyle = alpha(col, Math.min(0.35, 0.15 * sg)); ctx.beginPath(); ctx.ellipse(-10, 0, 7, 3.6, 0, 0, TAU); ctx.fill();   // sigil glow
+    ctx.fillStyle = alpha(shade(col, 0.15), Math.min(1, 0.7 + 0.2 * sg)); ctx.beginPath();                                   // hourglass sigil along the spine
+    ctx.moveTo(-3.5, 0); ctx.lineTo(-7, -2.4); ctx.lineTo(-9.5, -0.6); ctx.lineTo(-12, -2.4); ctx.lineTo(-15.5, 0); ctx.lineTo(-12, 2.4); ctx.lineTo(-9.5, 0.6); ctx.lineTo(-7, 2.4); ctx.closePath(); ctx.fill();
+    ctx.strokeStyle = "rgba(255,250,230,.5)"; ctx.lineWidth = 0.4; ctx.stroke();
+    for (const sd of [-1, 1]) for (let k = 0; k < 3; k++) circle(ctx, -6 - k * 4, sd * (5 - Math.abs(k - 1) * 0.6), 0.65, `rgba(200,250,160,${0.5 + 0.4 * sg})`);   // fey lights
+    circle(ctx, -18, 0, 1.3, "#2e2216");                                                                       // spinnerets
+    // cephalothorax, fangs and the eye cluster
+    ellipse(ctx, 3, 0, 5.8, 4.8, org(ctx, 3, 0, 5.8, "#5a4630"), "#1a120a", 0.9);
+    line(ctx, -1.5, 0, 6, 0, "rgba(20,12,6,.4)", 0.7);
+    for (const sd of [-1, 1]) { ctx.beginPath(); ctx.moveTo(8, sd * 1.4); ctx.quadraticCurveTo(10.6, sd * 1.8, 10.4, sd * 0.4); ctx.strokeStyle = "#1e140a"; ctx.lineWidth = 1.3; ctx.stroke(); }
+    const eg = 0.7 + 0.3 * pulse;
+    circle(ctx, 6.4, 0, 3.6, `rgba(190,255,150,${0.12 * eg + cast * 0.12})`);
+    for (const [x, y, r] of [[7.3, -1.2, 1.05], [7.3, 1.2, 1.05], [6.1, -2.7, 0.75], [6.1, 2.7, 0.75], [5.2, -1.3, 0.6], [5.2, 1.3, 0.6], [4.4, -2.6, 0.45], [4.4, 2.6, 0.45]]) {
+      circle(ctx, x, y, r, "#0e140a"); circle(ctx, x + 0.1, y, r * 0.72, `rgba(200,255,160,${Math.min(1, eg)})`); circle(ctx, x - r * 0.25, y - r * 0.25, r * 0.25, "#f4fff0");
     }
-    ctx.restore();
-    circle(ctx, 1.5, 0, 4.2, org(ctx, 1.5, 0, 4.2, "#3e3024"), "#120c06", 0.7);                              // bark-masked head
-    circle(ctx, 4, -1.4, 0.6, "#bff09a"); circle(ctx, 4, 1.4, 0.6, "#bff09a");
-    for (const sd of [-1, 1]) {                                                                              // branching horns
-      ctx.strokeStyle = "#5a4630"; ctx.lineWidth = 1.6; ctx.lineCap = "round";
-      ctx.beginPath(); ctx.moveTo(0.5, sd * 2.5); ctx.quadraticCurveTo(-3, sd * 8, -8, sd * 10); ctx.stroke();
-      ctx.lineWidth = 1.1;
-      ctx.beginPath(); ctx.moveTo(-2, sd * 6); ctx.lineTo(-1, sd * 10); ctx.moveTo(-5.5, sd * 8.6); ctx.lineTo(-6, sd * 12.5); ctx.moveTo(-4, sd * 7.6); ctx.lineTo(-7.5, sd * 6.5); ctx.stroke();
-      circle(ctx, -1, sd * 10, 1.1, "#5c7a3a"); circle(ctx, -6, sd * 12.5, 1.1, "#5c7a3a");
+    // forelegs raised and spread with the gathering power, a glowing web strung between their tips
+    const wx = 17 + cast * 2.5 - h * 1.5, wr = 4.2 + cast * 2.6;
+    const tips = [];
+    for (const sd of [-1, 1]) {
+      const ex = 12 + cast * 1.5, ey = sd * (5 + cast * 2.5), tx = wx + 0.5, ty = sd * (wr + 0.5);
+      line(ctx, 7.5, sd * 2.8, ex, ey, "#3e2e1e", 1.7); line(ctx, ex, ey, tx, ty, "#4a3826", 1.3);
+      circle(ctx, ex, ey, 0.9, "#2e2216"); tips.push([tx, ty]);
+    }
+    const wa = Math.min(1, 0.45 + 0.2 * pulse + cast * 0.45);
+    circle(ctx, wx, 0, wr * 1.5 + h * 6, `rgba(180,240,140,${Math.min(0.55, 0.08 * pulse + wd * 0.18 + h * 0.35)})`);
+    ctx.strokeStyle = `rgba(230,250,215,${wa})`; ctx.lineWidth = 0.45; ctx.beginPath();
+    const N = 8;
+    for (let k = 0; k < N; k++) { const a = k / N * TAU + 0.2; ctx.moveTo(wx, 0); ctx.lineTo(wx + Math.cos(a) * wr * 0.75, Math.sin(a) * wr); }   // radial threads
+    for (const rf of [0.35, 0.65, 0.95]) {                                                                       // the spiral, as sagging rings
+      for (let k = 0; k <= N; k++) { const a = k / N * TAU + 0.2, x = wx + Math.cos(a) * wr * 0.75 * rf, y = Math.sin(a) * wr * rf; k ? ctx.lineTo(x, y) : ctx.moveTo(x, y); }
+    }
+    for (const [tx, ty] of tips) { ctx.moveTo(tx, ty); ctx.lineTo(wx, ty * 0.92); }                              // anchor threads to the forelegs
+    ctx.stroke();
+    circle(ctx, wx, 0, 1.4 + cast * 0.8, `rgba(210,255,170,${Math.min(1, 0.6 + 0.3 * pulse + cast * 0.3)})`);
+    if (h > 0) for (let k = -2; k <= 2; k++) {                                                                  // a spray of thorns loosed from the web
+      const a = k * 0.16, d = wx + 6 + (1 - h) * 16;
+      line(ctx, Math.cos(a) * (d - 4), Math.sin(a) * (d - 4), Math.cos(a) * d, Math.sin(a) * d, `rgba(220,210,160,${h})`, 1.1);
     }
     ctx.restore();
   }
@@ -1101,12 +1175,15 @@ const R = (() => {
     circle(ctx, 11, -1.7, 1, "#1a120a"); circle(ctx, 11, 1.7, 1, "#1a120a");
     for (const sd of [-1, 1]) { ctx.beginPath(); ctx.moveTo(11.5, sd); ctx.quadraticCurveTo(15, sd * 3, 15.5, sd * 7); ctx.strokeStyle = "#5a4a36"; ctx.lineWidth = 0.8; ctx.stroke(); }   // feathered antennae
     // the witchfire sac, cradled in the forelegs
-    const sx = 16 - charge * 0.5, rs = (3.3 + charge * 2 +0.35 * Math.sin(anim * (3 + charge * 16))) * grow;
+    // charge: dim right after a throw, brightening through the cooldown, then a bright steady glow once recharged (no flicker)
+    const kc = Math.min(1, shotAge / cd), ready = kc >= 1, ch = kc * kc;
+    const sx = 16 - ch * 0.5, rs = (3.3 + ch * 2 + (ready ? 0 : 0.3 * Math.sin(anim * (3 + charge * 16)) * (1 - kc))) * grow;
     for (const sd of [-1, 1]) line(ctx, 8, sd * 2.6, sx - 1, sd * (rs * 0.7 + 1), "#3a2e20", 1);
     if (rs > 0.3) {
-      circle(ctx, sx, 0, rs * 2.6, `rgba(150,255,190,${0.1 + charge * 0.22})`);
-      circle(ctx, sx, 0, rs, `rgba(120,${200 + charge * 55 | 0},160,.92)`, "#2e4a26", 0.8);
-      circle(ctx, sx - rs * 0.25, -rs * 0.2, rs * 0.55, `rgba(225,255,215,${0.55 + charge * 0.4})`);
+      if (ready) circle(ctx, sx, 0, rs * 3.6, "rgba(170,255,200,.16)");
+      circle(ctx, sx, 0, rs * 2.6, `rgba(150,255,190,${0.06 + ch * 0.3})`);
+      circle(ctx, sx, 0, rs, `rgba(${90 + ch * 60 | 0},${150 + ch * 105 | 0},${120 + ch * 60 | 0},.94)`, "#2e4a26", 0.8);
+      circle(ctx, sx - rs * 0.25, -rs * 0.2, rs * 0.55, `rgba(225,255,215,${0.3 + ch * 0.65})`);
       ctx.strokeStyle = "rgba(40,70,40,.5)"; ctx.lineWidth = 0.5; ctx.beginPath(); ctx.moveTo(sx - rs, 0); ctx.quadraticCurveTo(sx, rs * 0.4, sx + rs, 0); ctx.stroke();
     }
     ctx.restore();
@@ -1123,6 +1200,15 @@ const R = (() => {
     // Slow, silent wingbeats broken by long glides.
     const glide = 0.5 + 0.5 * Math.sin(t * 0.6), beat = Math.sin(t * 3.6) * (0.3 + 0.7 * glide);
     const plume = "#6a5e62", plumeDk = "#3a323c", bar = "rgba(34,28,36,.55)";
+    // Veil (bit 16): the owl fades to a pale grey-blue ghost, half see-through, shedding wisps of mist behind it
+    const veil = fl & (1 << 16);
+    if (veil) {
+      for (let k = 0; k < 6; k++) {
+        const ph = (anim * 0.9 + k / 6) % 1, x = -10 - ph * 26, y = Math.sin(k * 2.3 + anim * 1.7) * (6 + ph * 10);
+        ellipse(ctx, x, y, 5 + ph * 7, 3 + ph * 4, `rgba(205,215,235,${0.22 * (1 - ph)})`);
+      }
+      ctx.save(); ctx.globalAlpha *= 0.5; ctx.filter = "grayscale(1) brightness(1.45) contrast(0.7)";
+    }
     ctx.save(); ctx.translate(beat * 0.8, 0);
     for (const sd of [-1, 1]) {
       const span = 33 + beat * 6, tipX = -2 - beat * 4, root = 6;
@@ -1174,6 +1260,14 @@ const R = (() => {
     ctx.fillStyle = "#3a3236"; ctx.beginPath(); ctx.moveTo(5.8, -0.8); ctx.lineTo(7, 0); ctx.lineTo(5.8, 0.8); ctx.closePath(); ctx.fill();   // hooked beak tip
     ctx.restore();
     ctx.restore();
+    if (veil) {
+      ctx.restore();
+      // a cold, shimmering outline where the body and wings should be (also the fallback where canvas filters are missing)
+      const sh = 0.3 + 0.15 * Math.sin(anim * 6);
+      ellipse(ctx, -1, 0, 12, 7.5, `rgba(200,215,240,${sh * 0.35})`, `rgba(225,235,255,${sh})`, 0.8);
+      for (const sd of [-1, 1]) { ctx.beginPath(); ctx.moveTo(7, sd * 4); ctx.quadraticCurveTo(11, sd * 16, -2, sd * 34); ctx.strokeStyle = `rgba(225,235,255,${sh * 0.8})`; ctx.lineWidth = 0.8; ctx.setLineDash([3, 3]); ctx.stroke(); ctx.setLineDash([]); }
+      circle(ctx, 9.5, 0, 6.6, null, `rgba(225,235,255,${sh})`, 0.7);
+    }
   }
   function quad(ctx, t, moving, len, wid, legCol, legW) {
     const s = moving ? Math.sin(t * 12) * len * 0.22 : 0;
@@ -1292,18 +1386,25 @@ const R = (() => {
       for (const sd of [-1, 1]) {
         let span = 31 + beat * 6 + h * 5, sweep = -6 - beat * 4 + h * 5;
         if (dive) { span = 15 + h * 9; sweep = -21 + h * 9; }
-        ctx.beginPath(); ctx.moveTo(4, sd * 3);
-        ctx.quadraticCurveTo(dive ? 2 : 6, sd * span * 0.6, sweep, sd * span);
+        const wp = new Path2D(); wp.moveTo(4, sd * 3);
+        wp.quadraticCurveTo(dive ? 2 : 6, sd * span * 0.6, sweep, sd * span);
         const fan = dive ? 0.5 : 1;                                                                                 // primaries closed tight in the stoop
-        for (let k = 0; k < 4; k++) { ctx.lineTo(sweep - 3 - k * 1.6 * fan, sd * (span - 1 - k * 2.2 * fan)); ctx.lineTo(sweep - 2 - k * 1.6 * fan, sd * (span - 3 - k * 2.2 * fan)); }   // separated primaries
-        ctx.lineTo(-10, sd * 4); ctx.closePath();
+        for (let k = 0; k < 4; k++) { wp.lineTo(sweep - 3 - k * 1.6 * fan, sd * (span - 1 - k * 2.2 * fan)); wp.lineTo(sweep - 2 - k * 1.6 * fan, sd * (span - 3 - k * 2.2 * fan)); }   // separated primaries
+        wp.lineTo(-10, sd * 4); wp.closePath();
         const wg = ctx.createLinearGradient(0, 0, 0, sd * span); wg.addColorStop(0, "#6a4c30"); wg.addColorStop(1, beat > 0.3 && !dive ? "#4a3420" : "#3e2c1a");
-        ctx.fillStyle = wg; ctx.fill(); ctx.strokeStyle = "#1e140a"; ctx.lineWidth = 0.7; ctx.stroke();
+        ctx.fillStyle = wg; ctx.fill(wp);
+        ctx.save(); ctx.clip(wp);
+        // the owner's colour dyed into the feathers: a broad war-band across the coverts and dyed primary tips
+        ctx.fillStyle = alpha(shade(col, -0.1), 0.88); ctx.beginPath(); ctx.moveTo(7, sd * span * 0.3); ctx.lineTo(-11, sd * span * 0.34); ctx.lineTo(-11, sd * span * 0.5); ctx.lineTo(8, sd * span * 0.46); ctx.closePath(); ctx.fill();
+        ctx.fillStyle = alpha(shade(col, -0.35), 0.75); ctx.beginPath(); ctx.ellipse(sweep - 4, sd * span, 6, 4.5, 0, 0, TAU); ctx.fill();
+        ctx.fillStyle = "rgba(255,240,210,.18)"; ctx.beginPath(); ctx.ellipse(4, sd * span * 0.2, 3, span * 0.22, 0, 0, TAU); ctx.fill();   // light catching the leading edge
+        ctx.restore();
+        ctx.strokeStyle = "#1e140a"; ctx.lineWidth = 0.7; ctx.stroke(wp);
         for (let k = 1; k < 5; k++) line(ctx, -2 - k * 1.5, sd * (span * 0.2 + k * span * 0.16), sweep - 3 - k, sd * (span - 3 - k * 2), "rgba(20,12,6,.4)", 0.8);
-        ctx.save(); ctx.clip(); ctx.fillStyle = alpha(col, 0.9); ctx.beginPath(); ctx.moveTo(4, sd * span * 0.32); ctx.lineTo(-10, sd * span * 0.36); ctx.lineTo(-10, sd * span * 0.46); ctx.lineTo(5, sd * span * 0.42); ctx.closePath(); ctx.fill(); ctx.restore();   // painted team band
       }
       const tf = dive ? 3.2 : 5 + h * 2;                                                                            // tail fans to brake on a strike
       ctx.fillStyle = "#3e2c1a"; ctx.beginPath(); ctx.moveTo(-10, 0); ctx.lineTo(-19, -tf); ctx.lineTo(-20.5, 0); ctx.lineTo(-19, tf); ctx.closePath(); ctx.fill();
+      ctx.fillStyle = col; ctx.beginPath(); ctx.moveTo(-17, -tf * 0.78); ctx.lineTo(-19, -tf); ctx.lineTo(-20.5, 0); ctx.lineTo(-19, tf); ctx.lineTo(-17, tf * 0.78); ctx.lineTo(-18.6, 0); ctx.closePath(); ctx.fill();   // dyed tail band
       if (rake > 0) for (const sd of [-1, 1]) {                                                                     // talons thrust forward under the breast
         const fx = 9 + rake * 9, fy = sd * (3.6 + h * 1.5);
         line(ctx, 3, sd * 2.6, fx, fy, "#b8862e", 1.6);
@@ -1311,6 +1412,12 @@ const R = (() => {
       }
       ellipse(ctx, -2, 0, 11, 4.8, org(ctx, -2, 0, 11, "#5e4430"), "#1e140a", 0.8);
       const hx = dive ? 1.5 : 0;
+      for (let k = 0; k < 3; k++) {                                                                                  // war-plumes of the owner's colour streaming back from the crown
+        const yy = (k - 1) * 1.3, fl2 = Math.sin(anim * 5 + k) * 0.6;
+        ctx.fillStyle = k === 1 ? col : shade(col, -0.3); ctx.beginPath(); ctx.moveTo(8.5 + hx, yy * 0.6); ctx.quadraticCurveTo(3 + hx, yy * 1.6 + fl2, (dive ? -4 : -2) + hx, yy * 2.6 + fl2); ctx.quadraticCurveTo(4 + hx, yy * 0.6 + 0.8, 8.5 + hx, yy * 0.6 + 0.9); ctx.fill();
+        ctx.strokeStyle = "rgba(20,10,5,.45)"; ctx.lineWidth = 0.4; ctx.stroke();
+      }
+      ctx.strokeStyle = shade(col, -0.25); ctx.lineWidth = 1.6; ctx.beginPath(); ctx.arc(-2, 0, 4.2, -0.9, 0.9); ctx.stroke();   // dyed leather harness strap across the breast
       circle(ctx, 9 + hx, 0, 3.6, org(ctx, 9 + hx, 0, 3.6, "#e6ddc6"), "#6a6050", 0.6);
       ctx.fillStyle = "#c8902e"; ctx.beginPath(); ctx.moveTo(11.6 + hx, -1.4); ctx.quadraticCurveTo(16 + hx, -0.4, 16.2 + hx, 0.8); ctx.lineTo(11.6 + hx, 1.4); ctx.closePath(); ctx.fill();
       circle(ctx, 10 + hx, -1.5, 0.5, "#111"); circle(ctx, 10 + hx, 1.5, 0.5, "#111");
@@ -1351,7 +1458,8 @@ const R = (() => {
       // howdah archers keep their own loosing rhythm while the beast is fighting, and sway with its stride
       const riders = (fl >> 9) & 15, sa = shotAge, fight = inCombat(cd) || (fl & 2), acd = cdOf("archer");
       for (let i = 0; i < riders; i++) {
-        shotAge = fight ? (anim + i * 0.37) % acd : 99;
+        // the riders' own shots when the client has them (riderAge), else a rhythm while the beast fights
+        shotAge = riderAge < acd + 0.7 ? (i ? (riderAge + acd * 0.5) % acd : riderAge) : fight ? (anim + i * 0.37) % acd : 99;
         ctx.save(); ctx.translate(-1 + (moving ? Math.sin(g + i) * 0.6 : 0), i ? 3.2 : -3.2); ctx.scale(0.85, 0.85); fey(ctx, "archer", col, anim, 0, anim); ctx.restore();
       }
       shotAge = sa;
@@ -1365,7 +1473,481 @@ const R = (() => {
     }
   }
 
+  // =====================================================================================
+  // Boss units: the Court's Elder Dragon and the Concord's Landship, with the Dragon Roost and Landship Slipway.
+  // The client hands over the entity (R.setBoss) just before drawing one, for its flight phase, gun timers, turret
+  // angles and hatching / building progress; without it (icons, gallery) they are drawn at rest.
+  // =====================================================================================
+  let bossE = null, bossSince = 0;
+  function bossSet(e, since) {
+    bossE = e; bossSince = since || 0;
+    if (e && e.kind === "dragon") e.alt = dragonAlt(e);
+  }
+  function dragonAlt(e) {
+    // 0 on the ground .. 1 on the wing, eased through a landing or a take-off
+    const fl = e.ab && e.ab.flight, landed = e.fl & (1 << 23);
+    if (!fl) return landed ? 0 : 1;
+    const k = Math.max(0, Math.min(1, (fl[0] - bossSince) / fl[1]));       // share of the transition still to go
+    const a = landed ? 1 - k : k;
+    return a * a * (3 - 2 * a);
+  }
+  function bossAge(i) {
+    // seconds since gun i last fired (0 = the main gun), from the snapshot timers
+    const wf = bossE && bossE.ab && bossE.ab.wf;
+    return wf && wf[i] != null ? wf[i] + bossSince : 99;
+  }
+  function bossTurret(i, rest) {
+    // a gun's angle relative to the hull, eased toward the latest snapshot so the turrets swing smoothly
+    if (!bossE) return rest;
+    const wa = bossE.ab && bossE.ab.wa, want = wa && wa[i] != null ? wa[i] : rest;
+    const st = bossE._wa || (bossE._wa = []);
+    if (st[i] == null) st[i] = want;
+    const d = ((want - st[i] + Math.PI) % TAU + TAU) % TAU - Math.PI;
+    st[i] += Math.max(-0.12, Math.min(0.12, d));
+    return st[i];
+  }
+  function flameJet(ctx, x, y, ang, len, wid, k, t) {
+    // a roaring tongue of fire from (x, y) along ang: layered, flickering, white-hot at the nozzle
+    if (k <= 0.02) return;
+    ctx.save(); ctx.translate(x, y); ctx.rotate(ang);
+    ctx.globalCompositeOperation = "lighter";
+    const L = len * (0.55 + 0.45 * k);
+    const cols = [["255,236,190", "255,150,50", "190,50,20"], ["255,248,220", "255,196,80", "235,90,30"], ["255,255,250", "255,240,180", "255,170,70"]];
+    for (let layer = 0; layer < 3; layer++) {
+      const lw = wid * [1, 0.62, 0.3][layer], ll = L * [1, 0.84, 0.58][layer], cs = cols[layer];
+      const g = ctx.createLinearGradient(0, 0, ll, 0);
+      g.addColorStop(0, `rgba(${cs[0]},${0.9 * k})`); g.addColorStop(0.45, `rgba(${cs[1]},${0.7 * k})`); g.addColorStop(1, `rgba(${cs[2]},0)`);
+      ctx.fillStyle = g; ctx.beginPath(); ctx.moveTo(0, -lw * 0.16);
+      for (let i = 1; i <= 7; i++) { const f = i / 7; ctx.lineTo(ll * f, -lw * (0.16 + f * 0.84) * (0.78 + 0.26 * Math.sin(t * 37 + i * 2.1 + layer))); }
+      for (let i = 7; i >= 1; i--) { const f = i / 7; ctx.lineTo(ll * f, lw * (0.16 + f * 0.84) * (0.78 + 0.26 * Math.sin(t * 41 + i * 1.7 + layer * 2))); }
+      ctx.lineTo(0, lw * 0.16); ctx.closePath(); ctx.fill();
+    }
+    for (let i = 0; i < 5; i++) {                                                   // bright licks rolling along it
+      const f = ((t * 2.3 + i * 0.21) % 1), r = wid * (0.1 + f * 0.25);
+      circle(ctx, L * f * 0.9, Math.sin(t * 23 + i * 3) * wid * 0.25 * f, r, `rgba(255,220,140,${0.35 * k * (1 - f)})`);
+    }
+    ctx.restore();
+  }
+
+  function dragon(ctx, col, t, fl, anim) {
+    // Elder Dragon, seen from above facing +x. On the wing: great membrane wings beating slowly (fast and ragged
+    // while landing / taking off), legs tucked, a faint ring showing its quickening aura. Landed: wings folded along
+    // the flanks, four clawed legs that walk. Fire breath from the jaws follows shotAge; a Roar throws shockwaves.
+    const alt = bossE ? (bossE.alt ?? 1) : (fl & (1 << 23) ? 0 : 1);
+    const ab = bossE && bossE.ab, trans = !!(ab && ab.flight), moving = fl & 1;
+    const rr = ab && ab.roar, er = rr ? rr[1] - rr[0] + bossSince : 99;
+    const roar = er < 1.4 ? Math.sin(Math.min(1, er / 1.4) * Math.PI) : 0;
+    const landed = alt < 0.5;
+    const breath = shotAge < 0.6 ? Math.min(1, shotAge / 0.05) * (1 - shotAge / 0.6) : 0;
+    const windup = wind(landed ? 2.2 : 1.3, 0.5);
+    const base = mix("#3d342c", col, 0.28), dark = shade(base, -0.55), horn = "#d9caa2", memb = shade(col, -0.3);
+    // the quickening aura while on the wing, and the shockwaves of a Roar (world-sized rings round the dragon)
+    if (bossE && alt > 0.85) {
+      ctx.save(); ctx.setLineDash([5, 11]); ctx.lineDashOffset = -t * 14;
+      ctx.strokeStyle = alpha(mix(col, "#ffe8a0", 0.55), 0.2 * alt); ctx.lineWidth = 1.4; ctx.beginPath(); ctx.arc(0, 0, 192, 0, TAU); ctx.stroke();
+      ctx.restore();
+    }
+    if (er < 1.3) {
+      for (let k = 0; k < 3; k++) {
+        const f = (er - k * 0.16) / 0.95;
+        if (f <= 0 || f >= 1) continue;
+        const R = 24 + f * 168;
+        ctx.strokeStyle = `rgba(255,${130 + k * 30},80,${0.55 * (1 - f)})`; ctx.lineWidth = 1 + 5 * (1 - f);
+        ctx.beginPath(); ctx.arc(0, 0, R, 0, TAU); ctx.stroke();
+        ctx.strokeStyle = `rgba(255,230,190,${0.3 * (1 - f)})`; ctx.lineWidth = 1;
+        ctx.beginPath(); for (let i = 0; i <= 48; i++) { const a = i / 48 * TAU, r2 = R - 6 + Math.sin(a * 9 + er * 20) * 3; i ? ctx.lineTo(Math.cos(a) * r2, Math.sin(a) * r2) : ctx.moveTo(Math.cos(a) * r2, Math.sin(a) * r2); } ctx.stroke();
+      }
+    }
+    const sc = 0.92 + 0.12 * alt;
+    ctx.save(); ctx.scale(sc, sc);
+    // ---- tail: a sinuous taper ending in a team-coloured spade
+    const N = 12, sway = landed ? 1 : 0.55;
+    const tp = [];
+    for (let i = 0; i <= N; i++) tp.push([-16 - i * 4.4, Math.sin(t * 1.7 - i * 0.48) * i * 0.55 * sway]);
+    ctx.beginPath();
+    for (let i = 0; i <= N; i++) { const w = 10 * (1 - i / N) + 1.2; ctx.lineTo(tp[i][0], tp[i][1] - w); }
+    for (let i = N; i >= 0; i--) { const w = 10 * (1 - i / N) + 1.2; ctx.lineTo(tp[i][0], tp[i][1] + w); }
+    ctx.closePath();
+    const tg = ctx.createLinearGradient(0, -8, 0, 8); tg.addColorStop(0, shade(base, 0.15)); tg.addColorStop(0.5, base); tg.addColorStop(1, dark);
+    ctx.fillStyle = tg; ctx.fill(); ctx.strokeStyle = "rgba(10,8,6,.8)"; ctx.lineWidth = 0.9; ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(tp[0][0], tp[0][1]); for (let i = 1; i <= N; i++) ctx.lineTo(tp[i][0], tp[i][1]);
+    ctx.strokeStyle = alpha(col, 0.85); ctx.lineWidth = 1.6; ctx.stroke();
+    const te = tp[N], tq = tp[N - 1], ta = Math.atan2(te[1] - tq[1], te[0] - tq[0]);
+    ctx.save(); ctx.translate(te[0], te[1]); ctx.rotate(ta);
+    ctx.beginPath(); ctx.moveTo(-2, 0); ctx.lineTo(4, -6); ctx.lineTo(11, 0); ctx.lineTo(4, 6); ctx.closePath();
+    ctx.fillStyle = org(ctx, 4, 0, 7, shade(col, -0.1)); ctx.fill(); ctx.strokeStyle = "#140c08"; ctx.lineWidth = 0.8; ctx.stroke();
+    ctx.restore();
+    // ---- wings: membranes dyed in the owner's colour stretched between finger bones; folded along the flanks on the ground
+    const beat = alt > 0.05 ? Math.sin(t * (trans ? 6.8 : 2.6)) : 0;
+    const open = 0.16 + 0.84 * alt;
+    for (const sd of [-1, 1]) {
+      const span = (10 + 61 * open) * (1 - 0.24 * Math.max(0, -beat) * alt) + 5 * beat * alt * (trans ? 1.4 : 1);
+      const back = (1 - open) * 34;
+      const sh = [7, sd * 8], wr = [11 - back * 0.9 + beat * 3 * alt, sd * span * 0.5];
+      const tips = [[wr[0] - 9 - back * 0.8, sd * span], [wr[0] - 22 - back * 0.6, sd * span * 0.9],
+        [wr[0] - 33 - back * 0.4, sd * span * 0.68], [wr[0] - 38 - back * 0.25, sd * span * 0.4]];
+      const root = [-19, sd * 6];
+      const wp = new Path2D();
+      wp.moveTo(sh[0], sh[1]); wp.quadraticCurveTo(sh[0] + 4, (sh[1] + wr[1]) / 2 + sd * 2, wr[0], wr[1]); wp.lineTo(tips[0][0], tips[0][1]);
+      let prev = tips[0];
+      for (let k = 1; k < tips.length; k++) {
+        const q = tips[k], mx = (prev[0] + q[0]) / 2, my = (prev[1] + q[1]) / 2;
+        wp.quadraticCurveTo(mx + (wr[0] - mx) * 0.32, my + (wr[1] - my) * 0.32, q[0], q[1]); prev = q;
+      }
+      wp.quadraticCurveTo((prev[0] + root[0]) / 2 + 4, (prev[1] + root[1]) / 2 - sd * 4, root[0], root[1]); wp.closePath();
+      const wg = ctx.createRadialGradient(wr[0], wr[1], 2, wr[0], wr[1], span * 0.95);
+      wg.addColorStop(0, alpha(shade(memb, -0.35), 0.96)); wg.addColorStop(0.6, alpha(memb, 0.9)); wg.addColorStop(1, alpha(mix(memb, "#f0d8b0", 0.25), 0.8));
+      ctx.fillStyle = wg; ctx.fill(wp);
+      ctx.save(); ctx.clip(wp);                                                     // veins and light through the membrane
+      for (const q of tips) line(ctx, (wr[0] + q[0]) / 2, (wr[1] + q[1]) / 2, (root[0] + q[0]) / 2, (root[1] + q[1]) / 2, alpha(shade(memb, -0.5), 0.5), 0.8);
+      ctx.fillStyle = "rgba(255,230,190,.12)"; ctx.beginPath(); ctx.ellipse(wr[0] - 8, wr[1] * 0.85, 10, span * 0.18, 0.3 * sd, 0, TAU); ctx.fill();
+      ctx.restore();
+      ctx.strokeStyle = "rgba(14,8,6,.8)"; ctx.lineWidth = 0.9; ctx.stroke(wp);
+      for (const q of tips) line(ctx, wr[0], wr[1], q[0], q[1], dark, 1.8);           // finger bones
+      line(ctx, sh[0], sh[1], wr[0], wr[1], dark, 4.2); line(ctx, sh[0], sh[1], wr[0], wr[1], shade(base, 0.2), 2);   // arm, lit along its top
+      ctx.beginPath(); ctx.moveTo(wr[0], wr[1]); ctx.quadraticCurveTo(wr[0] + 5, wr[1] + sd * 1, wr[0] + 6, wr[1] - sd * 3); ctx.strokeStyle = horn; ctx.lineWidth = 1.4; ctx.stroke();   // wrist claw
+    }
+    // ---- legs: walking on the ground, tucked in flight
+    const walk = moving && landed ? Math.sin(anim * 6.5) : 0, tuck = alt;
+    const legW = shade(base, -0.2);
+    const foot = (x, y, a) => { ellipse(ctx, x, y, 3.6, 2.6, legW, "#0e0a08", 0.7); for (const da of [-0.5, 0, 0.5]) line(ctx, x + Math.cos(a + da) * 2.5, y + Math.sin(a + da) * 2.5, x + Math.cos(a + da) * 5.5, y + Math.sin(a + da) * 5.5, horn, 1); };
+    for (const sd of [-1, 1]) {
+      const fx = 14 + walk * sd * 5 - tuck * 2, fy = sd * (19 - 9 * tuck);
+      const hx = -10 - walk * sd * 5 - tuck * 14, hy = sd * (21 - 14 * tuck);
+      line(ctx, 8, sd * 7, (8 + fx) / 2 + 2, sd * (Math.abs(fy) + 2), dark, 6); line(ctx, (8 + fx) / 2 + 2, sd * (Math.abs(fy) + 2), fx, fy, dark, 4.5);
+      line(ctx, -12, sd * 8, (hx - 12) / 2 - 1, sd * (Math.abs(hy) + 1), dark, 7.5); line(ctx, (hx - 12) / 2 - 1, sd * (Math.abs(hy) + 1), hx, hy, dark, 5);
+      if (tuck < 0.7) { foot(fx, fy, 0.35 * sd); foot(hx, hy, 0.3 * sd); }
+    }
+    // ---- body: scaled torso lit from the top-left, a team-coloured saddle and a ridge of horn spines
+    const bp = new Path2D(); bp.ellipse(-1, 0, 24, 12.5, 0, 0, TAU);
+    ctx.fillStyle = org(ctx, -4, -3, 22, base); ctx.fill(bp);
+    ctx.save(); ctx.clip(bp);
+    ctx.strokeStyle = "rgba(8,6,4,.32)"; ctx.lineWidth = 0.7;
+    for (let x = -22, r = 0; x < 20; x += 3.6, r++) { ctx.beginPath(); for (let y = -13 + (r % 2) * 2; y < 13; y += 4) { ctx.moveTo(x + 2, y); ctx.arc(x, y, 2, 0, Math.PI); } ctx.stroke(); }
+    ctx.fillStyle = alpha(col, 0.55); ctx.beginPath(); ctx.ellipse(-3, 0, 12, 6.5, 0, 0, TAU); ctx.fill();
+    for (let i = 0; i < 3; i++) line(ctx, -11 + i * 7, -5, -8 + i * 7, 5, alpha(shade(col, 0.45), 0.6), 1);       // war-paint chevrons
+    ctx.fillStyle = "rgba(255,240,215,.13)"; ctx.beginPath(); ctx.ellipse(-4, -6, 14, 3.5, -0.1, 0, TAU); ctx.fill();
+    if (windup > 0 || breath > 0) halo(ctx, 8, 0, 16, "255,140,50", 0.4 * Math.max(windup, breath));   // fire kindling in the chest
+    ctx.restore();
+    ctx.strokeStyle = "rgba(10,7,5,.85)"; ctx.lineWidth = 1; ctx.stroke(bp);
+    for (let i = 0; i < 8; i++) {
+      const x = 18 - i * 5, s2 = 2.8 - i * 0.18;
+      ctx.beginPath(); ctx.moveTo(x + s2 * 0.6, -s2 * 0.5); ctx.quadraticCurveTo(x - s2 * 0.2, -s2 * 0.2, x - s2 * 1.3, 0); ctx.quadraticCurveTo(x - s2 * 0.2, s2 * 0.2, x + s2 * 0.6, s2 * 0.5); ctx.closePath();
+      ctx.fillStyle = mix(shade(horn, -0.25), col, 0.35); ctx.fill(); ctx.strokeStyle = "rgba(20,12,6,.7)"; ctx.lineWidth = 0.6; ctx.stroke();
+    }
+    // ---- neck and head (the jaws part to breathe fire or roar)
+    const hsway = Math.sin(t * 1.3) * 2.2 * (1 - breath);
+    const hx = 31 + breath * 4 + roar * 3, hy = hsway;
+    ctx.beginPath(); ctx.moveTo(11, -8); ctx.quadraticCurveTo(22, -6 + hy * 0.5, hx - 4, hy - 5); ctx.lineTo(hx - 4, hy + 5); ctx.quadraticCurveTo(22, 6 + hy * 0.5, 11, 8); ctx.closePath();
+    ctx.fillStyle = org(ctx, 18, -2, 12, base); ctx.fill(); ctx.strokeStyle = "rgba(10,7,5,.85)"; ctx.lineWidth = 0.9; ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(12, 0); ctx.quadraticCurveTo(22, hy * 0.5, hx - 4, hy); ctx.strokeStyle = alpha(col, 0.8); ctx.lineWidth = 1.8; ctx.stroke();
+    if (windup > 0 || breath > 0) halo(ctx, hx - 6, hy, 11, "255,170,60", 0.5 * Math.max(windup, breath));
+    ctx.save(); ctx.translate(hx, hy); ctx.scale(1 + roar * 0.08, 1 + roar * 0.08);
+    const jaw = Math.min(1, Math.max(breath * 1.1, roar * 1.3, windup * 0.25));
+    if (jaw > 0.05) {                                                                // the maw: embers and a glowing throat
+      const mg = ctx.createRadialGradient(9, 0, 1, 9, 0, 12);
+      mg.addColorStop(0, `rgba(255,240,180,${jaw})`); mg.addColorStop(0.5, `rgba(255,120,40,${0.9 * jaw})`); mg.addColorStop(1, "rgba(80,10,5,0)");
+      ellipse(ctx, 9, 0, 12, 4 + jaw * 5, mg);
+    }
+    for (const sd of [-1, 1]) {
+      ctx.save(); ctx.rotate(sd * jaw * 0.24);
+      ctx.beginPath(); ctx.moveTo(-5, 0); ctx.lineTo(-5, sd * 6.5); ctx.lineTo(1, sd * 7.4); ctx.lineTo(4, sd * 5.2); ctx.lineTo(11, sd * 4.4);
+      ctx.lineTo(17, sd * 2.6); ctx.lineTo(19, sd * 0.8); ctx.lineTo(19, 0); ctx.closePath();
+      ctx.fillStyle = org(ctx, 4, sd * 2, 10, shade(base, 0.08)); ctx.fill(); ctx.strokeStyle = "rgba(10,7,5,.9)"; ctx.lineWidth = 0.8; ctx.stroke();
+      if (jaw > 0.2) for (let k = 0; k < 4; k++) line(ctx, 8 + k * 2.6, sd * (3.4 - k * 0.5), 8 + k * 2.6, sd * (1.6 - k * 0.4), "#f4ecd6", 0.8);   // teeth
+      circle(ctx, 17.5, sd * 1.4, 0.8, "#0c0806");                                  // nostril
+      ctx.beginPath(); ctx.moveTo(-1, sd * 5.5); ctx.quadraticCurveTo(-5, sd * 9.5, -11, sd * 11);   // swept-back horns
+      ctx.strokeStyle = "#2a2016"; ctx.lineWidth = 2.6; ctx.lineCap = "round"; ctx.stroke(); ctx.strokeStyle = horn; ctx.lineWidth = 1.4; ctx.stroke();
+      for (let k = 0; k < 3; k++) line(ctx, 1 - k * 2.5, sd * (7 + k * 0.4), -1 - k * 3, sd * (9.5 + k), mix(horn, col, 0.4), 1);   // cheek frills
+      const eg = 0.65 + 0.35 * Math.max(breath, roar, windup);
+      halo(ctx, 6, sd * 3.7, 4.5, "255,190,70", 0.45 * eg);
+      ellipse(ctx, 6, sd * 3.7, 2.2, 1.3, `rgba(255,${200 + 40 * eg | 0},90,1)`); line(ctx, 6, sd * 3.0, 6, sd * 4.4, "#1a0c04", 0.6);   // slit pupil
+      ctx.restore();
+    }
+    ctx.restore();
+    if (breath > 0) flameJet(ctx, hx + 18, hy, 0, landed ? 130 : 96, landed ? 46 : 28, breath, t);
+    ctx.restore();
+  }
+
+  function landship(ctx, col, t, fl, anim) {
+    // Landship, seen from above facing +x: two great track belts, a riveted hull banded in the owner's colour, a bridge
+    // with twin funnels, a casemate bow gun that recoils, flamethrower sponsons on each flank that swing within their
+    // arc and spout fire, and two twin-barrelled anti-air turrets aft.
+    const moving = fl & 1;
+    const off = moving ? (anim * 24) % 7 : 0;
+    const steel = mix("#5b5c61", col, 0.16), steelDk = shade(steel, -0.5);
+    for (const sd of [-1, 1]) {                                                         // tracks
+      const y0 = sd > 0 ? 19 : -34;
+      rrect(ctx, -58, y0, 114, 15, 7, "#1d1c1f", "#09090a", 1.2);
+      ctx.save(); ctx.beginPath(); ctx.rect(-58, y0, 114, 15); ctx.clip();
+      for (let x = -62 + off; x < 58; x += 7) { line(ctx, x, y0 + 1, x, y0 + 14, "#4a494e", 2.4, "butt"); line(ctx, x + 1.4, y0 + 1, x + 1.4, y0 + 14, "rgba(0,0,0,.5)", 0.8, "butt"); }
+      ctx.restore();
+      rrect(ctx, -50, sd > 0 ? 16 : -25, 100, 9, 2, metal(ctx, -10, sd * 18, 40, steel, shade(steel, 0.3), steelDk), "#121214", 1);    // track guards
+      line(ctx, -48, sd * 23.6, 48, sd * 23.6, col, 2.2, "butt");
+      rivets(ctx, Array.from({ length: 12 }, (_, i) => [-44 + i * 8, sd * 18.5]), "#9fa1a8");
+    }
+    // hull
+    const hp = new Path2D();
+    hp.moveTo(-53, -19); hp.lineTo(38, -19); hp.lineTo(54, -9); hp.lineTo(57, 0); hp.lineTo(54, 9); hp.lineTo(38, 19); hp.lineTo(-53, 19); hp.closePath();
+    ctx.fillStyle = metal(ctx, -14, -10, 60, steel, shade(steel, 0.32), steelDk); ctx.fill(hp);
+    ctx.save(); ctx.clip(hp);
+    for (const x of [-38, -22, 18, 32]) line(ctx, x, -19, x, 19, "rgba(0,0,0,.35)", 1);
+    for (const x0 of [-47, 23]) { ctx.fillStyle = col; ctx.fillRect(x0, -19, 6, 38); line(ctx, x0, -19, x0, 19, shade(col, -0.5), 0.8); line(ctx, x0 + 6, -19, x0 + 6, 19, shade(col, -0.5), 0.8); }
+    ctx.fillStyle = "rgba(255,255,255,.08)"; ctx.fillRect(-53, -19, 110, 6);
+    ctx.restore();
+    ctx.strokeStyle = "#0f0f11"; ctx.lineWidth = 1.3; ctx.stroke(hp);
+    rivets(ctx, [-50, -42, -34, -26, -18, -10, -2, 6, 14, 22, 30].flatMap((x) => [[x, -16], [x, 16]]), "#a8aab1");
+    // bridge with twin funnels and a mast with the owner's pennant
+    rrect(ctx, -19, -11, 28, 22, 3, "rgba(0,0,0,.35)"); rrect(ctx, -21, -13, 28, 22, 3, metal(ctx, -12, -8, 20, shade(steel, 0.1), shade(steel, 0.4), steelDk), "#101012", 1);
+    for (let i = 0; i < 4; i++) rrect(ctx, 0, -9 + i * 5, 4, 2, 0.6, "rgba(255,210,120,.8)");
+    circle(ctx, -6, -2, 4.5, col, shade(col, -0.5), 0.8);                                // painted roundel
+    for (const sy of [-5, 5]) { circle(ctx, -14, sy, 4.4, "#2b2420", "#0c0a08", 1); circle(ctx, -14, sy, 3, "#0b0908"); circle(ctx, -14, sy, 4.4, null, C.brass, 0.8); }
+    ctx.beginPath(); ctx.moveTo(5, 0); for (let i = 0; i <= 5; i++) ctx.lineTo(5 - i * 2.4, -1 + Math.sin(t * 6 + i) * 1.1 - i * 0.2);
+    for (let i = 5; i >= 0; i--) ctx.lineTo(5 - i * 2.4, 2.5 + Math.sin(t * 6 + i) * 1.1 - i * 0.2); ctx.closePath(); ctx.fillStyle = col; ctx.fill();
+    circle(ctx, 5, 0, 1.4, C.brass);
+    // bow gun: armoured casemate and a long barrel that kicks back when it fires
+    const a0 = bossAge(0), rec = a0 < 0.6 ? -9 * (1 - a0 / 0.6) * Math.min(1, a0 / 0.03 + 0.3) : 0;
+    rrect(ctx, 36 + rec, -3.8, 36, 7.6, 2.5, metal(ctx, 50, -2, 20, "#3a3b40", "#6a6c72", "#151517"), "#08080a", 0.9);
+    rrect(ctx, 66 + rec, -5, 7, 10, 1.5, "#2a2b2f", "#08080a", 0.8);
+    ctx.beginPath(); ctx.moveTo(30, -12); ctx.lineTo(44, -9); ctx.lineTo(48, 0); ctx.lineTo(44, 9); ctx.lineTo(30, 12); ctx.closePath();
+    ctx.fillStyle = metal(ctx, 36, -5, 14, shade(steel, 0.15), shade(steel, 0.45), steelDk); ctx.fill(); ctx.strokeStyle = "#0e0e10"; ctx.lineWidth = 1; ctx.stroke();
+    rivets(ctx, [[33, -8], [33, 8], [40, -6], [40, 6]], "#b0b2b8");
+    const sa = shotAge; shotAge = a0; muzzle(ctx, 73 + rec, 0, 5); shotAge = sa;
+    // flamethrower sponsons, one per flank, each only covering its own side
+    for (const i of [1, 2]) {
+      const sd = i === 1 ? -1 : 1, mx = 3, my = sd * 30;
+      const ang = bossTurret(i - 1, sd * Math.PI / 2), age = bossAge(i), k = age < 0.42 ? 1 - age / 0.42 : 0;
+      circle(ctx, mx, my, 7.5, metal(ctx, mx - 2, my - 2, 8, steel, shade(steel, 0.35), steelDk), "#0e0e10", 1);
+      ctx.save(); ctx.translate(mx, my); ctx.rotate(ang);
+      rrect(ctx, 2, -2.2, 11, 4.4, 1.5, "#2a2a2e", "#0a0a0b", 0.8); rrect(ctx, 11, -3, 3, 6, 1, C.copper);
+      circle(ctx, 15, 0, 1.3 + Math.sin(t * 17 + i) * 0.4, "rgba(120,190,255,.9)");     // pilot flame
+      ctx.restore();
+      if (k > 0) flameJet(ctx, mx + Math.cos(ang) * 15, my + Math.sin(ang) * 15, ang, 84, 30, k, t + i);
+    }
+    // anti-air turrets aft: twin barrels, turning freely
+    for (const j of [2, 3]) {
+      const my = j === 2 ? -14.4 : 14.4, mx = -25.6, ang = bossTurret(j, Math.PI), age = bossAge(j + 1);
+      circle(ctx, mx, my, 7, metal(ctx, mx - 2, my - 2, 7, C.brass, C.brassLight, C.brassDark), "#3d2b0e", 1);
+      ctx.save(); ctx.translate(mx, my); ctx.rotate(ang);
+      const kick = age < 0.15 ? -2 * (1 - age / 0.15) : 0;
+      for (const by of [-1.8, 1.8]) rrect(ctx, 3 + kick, by - 1, 13, 2, 0.8, "#1e1e21", "#000", 0.5);
+      if (age < 0.08) { circle(ctx, 17, -1.8, 2.6, "rgba(255,220,120,.85)"); circle(ctx, 17, 1.8, 2.6, "rgba(255,220,120,.85)"); }
+      ctx.restore();
+      circle(ctx, mx, my, 2.4, col);
+    }
+  }
+
+  function roost3(ctx, col, s, t) {
+    // Dragon Roost: a mossy mound ringed by eight standing stones, a briar nest round a great dark egg veined in the
+    // owner's colour. Each stone's rune lights up for a Sprig given (8 start the hatching); extra Sprigs circle the egg
+    // as wisps. While it hatches the egg glows, wobbles harder and cracks open, light leaking through.
+    const x = bossE && bossE.extra, sp = x && x.sp != null ? x.sp : 0, p = x && x.hx != null ? x.hx / 100 : 0, hatching = !!(x && x.ht >= 0);
+    forestPlot(ctx, s, col);
+    const cx = s / 2, cy = s * 0.6, rx = s * 0.39, ry = s * 0.19;
+    ellipse(ctx, cx, cy + 4, s * 0.45, s * 0.23, org(ctx, cx - 8, cy - 4, s * 0.45, "#4f5b33"), "rgba(20,24,12,.7)", 1);
+    for (let i = 0; i < 9; i++) circle(ctx, cx - s * 0.36 + hash(i, 7, 61) * s * 0.72, cy + hash(i, 8, 61) * s * 0.16 - 2, 2 + hash(i, 9, 61) * 2, "rgba(110,140,60,.6)");
+    const stones = [];
+    for (let i = 0; i < 8; i++) { const a = -Math.PI / 2 + (i + 0.5) / 8 * TAU; stones.push([cx + Math.cos(a) * rx, cy + Math.sin(a) * ry, i, Math.sin(a)]); }
+    const lit = (i) => i < sp;
+    const glowCol = mix(col, "#b8ff9a", 0.45);
+    const drawStone = ([sx, sy, i]) => {
+      const h = 21 + hash(i, 3, 62) * 8;
+      menhir(ctx, sx, sy, 9, h, "#7c7a6c", i + 11);
+      if (lit(i)) halo(ctx, sx, sy - h * 0.55, 8, rgbOf(glowCol).join(","), 0.5 + 0.2 * Math.sin(t * 3 + i));
+      rune(ctx, sx, sy - h * 0.55, 2.6, lit(i) ? glowCol : "rgba(40,40,34,.7)", i, lit(i) ? 1 : 0.6);
+      if (i % 3 === 1) { line(ctx, sx - 4, sy - h + 5, sx + 4, sy - h + 7, col, 2); line(ctx, sx + 3, sy - h + 7, sx + 4, sy - h + 13 + Math.sin(t * 2 + i), col, 1.6); }
+    };
+    for (const st of stones) if (st[3] < 0) drawStone(st);
+    // briar nest: back half
+    const thorns = (a0, a1) => {
+      for (let k = 0; k < 3; k++) {
+        ctx.beginPath(); for (let i = 0; i <= 16; i++) { const a = a0 + (a1 - a0) * i / 16, r = 1 + Math.sin(a * 7 + k * 2) * 0.06; ctx.lineTo(cx + Math.cos(a) * 21 * r, cy - 6 + Math.sin(a) * 9 * r - k * 2); }
+        ctx.strokeStyle = k % 2 ? "#4a3220" : "#2e1e12"; ctx.lineWidth = 3 - k * 0.6; ctx.stroke();
+      }
+      for (let i = 0; i < 9; i++) { const a = a0 + (a1 - a0) * (i + 0.5) / 9, px = cx + Math.cos(a) * 21, py = cy - 7 + Math.sin(a) * 9; line(ctx, px, py, px + Math.cos(a + 1) * 3, py + Math.sin(a + 1) * 3 - 1, "#c8b88a", 0.8); }
+    };
+    thorns(Math.PI, TAU);
+    // wisps behind the egg
+    const extraW = Math.max(0, sp - 8);
+    const wisp = (i, front) => {
+      const a = t * 0.9 + i / Math.max(1, extraW) * TAU, wy = Math.sin(a);
+      if ((wy > 0) !== front) return;
+      const wx = cx + Math.cos(a) * 25, wyy = cy - 22 + wy * 8 + Math.sin(t * 3 + i) * 2;
+      const c2 = i % 2 ? "170,255,140" : "220,170,255";
+      halo(ctx, wx, wyy, 6, c2, 0.55); circle(ctx, wx, wyy, 1.4, "#fffbe8");
+    };
+    for (let i = 0; i < extraW; i++) wisp(i, false);
+    // the egg
+    const wob = hatching ? Math.sin(t * (3 + 10 * p)) * 0.05 * (0.25 + p) : Math.sin(t * 0.8) * 0.008;
+    ctx.save(); ctx.translate(cx, cy - 4); ctx.rotate(wob); ctx.translate(0, -18);
+    const ec = rgbOf(mix(col, "#ffb050", 0.45)).join(",");
+    halo(ctx, 0, 4, 34, ec, (hatching ? 0.25 + 0.45 * p : 0.08 + 0.02 * sp) * (0.85 + 0.15 * Math.sin(t * 2.4)));
+    const ep = new Path2D(); ep.ellipse(0, 0, 14.5, 19.5, 0, 0, TAU);
+    ctx.fillStyle = org(ctx, -3, -5, 20, mix("#2c2632", col, 0.22)); ctx.fill(ep);
+    ctx.save(); ctx.clip(ep);
+    ctx.strokeStyle = "rgba(0,0,0,.35)"; ctx.lineWidth = 0.7;
+    for (let y = -20, r = 0; y < 22; y += 3.4, r++) { ctx.beginPath(); for (let xx = -16 + (r % 2) * 2; xx < 16; xx += 4) { ctx.moveTo(xx + 2, y); ctx.arc(xx, y, 2, 0, Math.PI); } ctx.stroke(); }
+    const pulse = 0.6 + 0.4 * Math.sin(t * (1.5 + 4 * p));
+    ctx.strokeStyle = alpha(mix(col, "#ffffff", 0.3), (0.25 + 0.6 * p) * pulse + 0.1); ctx.lineWidth = 1;
+    ctx.beginPath(); ctx.moveTo(-2, 19); ctx.quadraticCurveTo(-10, 4, -4, -16); ctx.moveTo(3, 19); ctx.quadraticCurveTo(10, 2, 5, -15); ctx.moveTo(0, 18); ctx.quadraticCurveTo(2, 0, -1, -19); ctx.stroke();
+    const nCr = Math.floor(p * 11);
+    for (let i = 0; i < nCr; i++) {                                                 // cracks with light leaking through
+      let px = (hash(i, 5, 63) - 0.5) * 20, py = (hash(i, 6, 63) - 0.5) * 30;
+      ctx.beginPath(); ctx.moveTo(px, py);
+      for (let k = 0; k < 4; k++) { px += (hash(i, k, 64) - 0.5) * 9; py += (hash(i, k, 65) - 0.3) * 7; ctx.lineTo(px, py); }
+      ctx.strokeStyle = `rgba(255,190,90,${0.5 * pulse})`; ctx.lineWidth = 3; ctx.stroke();
+      ctx.strokeStyle = `rgba(255,248,210,${0.9 * pulse})`; ctx.lineWidth = 1; ctx.stroke();
+    }
+    ctx.fillStyle = "rgba(255,245,230,.16)"; ctx.beginPath(); ctx.ellipse(-5, -8, 4, 8, 0.3, 0, TAU); ctx.fill();
+    ctx.restore();
+    ctx.strokeStyle = "rgba(8,6,10,.9)"; ctx.lineWidth = 1; ctx.stroke(ep);
+    if (p > 0.85) for (let k = 0; k < 4; k++) { const a = -Math.PI / 2 + (k - 1.5) * 0.45; line(ctx, Math.cos(a) * 18, Math.sin(a) * 22, Math.cos(a) * (30 + 6 * Math.sin(t * 5 + k)), Math.sin(a) * (36 + 6 * Math.sin(t * 5 + k)), `rgba(255,230,160,${(p - 0.85) * 3 * pulse})`, 2); }
+    ctx.restore();
+    thorns(0, Math.PI);
+    for (let i = 0; i < extraW; i++) wisp(i, true);
+    for (const st of stones) if (st[3] >= 0) drawStone(st);
+  }
+
+  function slipway3(ctx, col, s, t, extra, smoke) {
+    // Landship Slipway: a granite launching ramp between two lattice gantries with a travelling crane. The hull lies in
+    // the cradle side-on; while "Complete the Landship" runs it goes from keel and ribs to plating, then the rhomboid
+    // tracks, then the bridge, funnels and bow gun, with welding sparks at the work front.
+    const q = bossE && bossE.extra && bossE.extra.q, p = q && q[0] && q[0][0] === "landship" ? q[0][1] / 100 : 0;
+    const working = !!q || !!(extra && extra.fl & 64);
+    plot(ctx, s, col);
+    TEAM = col;
+    ctx.save(); ctx.translate(0, s); ctx.scale(1, 0.8); ctx.translate(0, -s);
+    const base = s - 14, L = 16, Rr = s - 16;
+    shadow3(ctx, 8, base - 92, s - 16, 92, 60);
+    // granite slipway with greased rails and timber chocks
+    ctx.fillStyle = "#4c4a46"; ctx.fillRect(6, base - 6, s - 12, 14); ctx.strokeStyle = "rgba(0,0,0,.6)"; ctx.strokeRect(6.5, base - 5.5, s - 13, 13);
+    for (let x = 12; x < s - 8; x += 12) line(ctx, x, base - 6, x, base + 8, "rgba(0,0,0,.25)", 1);
+    line(ctx, 6, base - 2, s - 6, base - 2, "#8a8a90", 1.4); line(ctx, 6, base + 4, s - 6, base + 4, "#8a8a90", 1.4);
+    for (let x = 24; x < s - 20; x += 18) rrect(ctx, x, base - 9, 8, 6, 1, C.wood, "#2a1a0c", 0.6);
+    // back gantry legs and the crane beam
+    const gant = (gx) => { for (const dx of [0, 8]) line(ctx, gx + dx, base, gx + dx, base - 92, "#2c2c30", 2.2); for (let y = base; y > base - 92; y -= 10) { line(ctx, gx, y, gx + 8, y - 10, "#3c3c42", 1); line(ctx, gx + 8, y, gx, y - 10, "#3c3c42", 1); } };
+    gant(6); gant(s - 14);
+    rrect(ctx, 4, base - 96, s - 8, 6, 1, "#33343a", "#0e0e10", 1);
+    for (let x = 8; x < s - 8; x += 8) line(ctx, x, base - 96, x + 4, base - 90, "#4a4b52", 0.8);
+    const trol = working ? s * 0.5 + Math.sin(t * 0.6) * s * 0.28 : s * 0.3;
+    rrect(ctx, trol - 6, base - 94, 12, 7, 1, C.brassDark, "#20160a", 0.8);
+    const hookY = base - 62 + (working ? Math.sin(t * 0.9) * 8 : 0);
+    line(ctx, trol, base - 87, trol, hookY, "#1a1a1c", 1);
+    // ---- the hull at its stage of completion
+    const keelY = base - 9;
+    rrect(ctx, L + 4, keelY - 3, Rr - L - 8, 4, 1, "#2a2624", "#0c0a08", 0.6);
+    const pl = Math.max(0, Math.min(1, (p - 0.12) / 0.45)), tr = Math.max(0, Math.min(1, (p - 0.5) / 0.25)), top = Math.max(0, Math.min(1, (p - 0.72) / 0.22));
+    const ribs = Math.min(1, 0.4 + p * 3);
+    const hullTop = keelY - 40;
+    const outline = (pth) => { pth.moveTo(L + 8, keelY); pth.lineTo(L, keelY - 24); pth.lineTo(L + 14, hullTop); pth.lineTo(Rr - 22, hullTop); pth.lineTo(Rr + 4, keelY - 22); pth.lineTo(Rr - 14, keelY); pth.closePath(); };
+    for (let x = L + 6; x < L + 6 + (Rr - L - 10) * ribs; x += 7) {                 // frames, rust-red primer
+      line(ctx, x, keelY - 2, x + (x < s / 2 ? -3 : 3), hullTop + 4, "#2a1810", 3);
+      line(ctx, x, keelY - 2, x + (x < s / 2 ? -3 : 3), hullTop + 4, "#9a4a2a", 1.6);
+    }
+    line(ctx, L + 12, hullTop + 2, L + 12 + (Rr - L - 30) * ribs, hullTop + 2, "#2a1810", 3.4);
+    line(ctx, L + 12, hullTop + 2, L + 12 + (Rr - L - 30) * ribs, hullTop + 2, "#9a4a2a", 2);
+    if (pl > 0) {
+      const hp = new Path2D(); outline(hp);
+      ctx.save(); ctx.beginPath(); ctx.rect(0, 0, L + (Rr + 6 - L) * pl, s); ctx.clip();
+      const steel = mix("#5b5c61", col, 0.14);
+      const g = ctx.createLinearGradient(0, hullTop, 0, keelY); g.addColorStop(0, shade(steel, 0.3)); g.addColorStop(1, shade(steel, -0.45));
+      ctx.fillStyle = g; ctx.fill(hp); ctx.strokeStyle = "#0e0e10"; ctx.lineWidth = 1.1; ctx.stroke(hp);
+      ctx.save(); ctx.clip(hp);
+      for (let x = L + 14; x < Rr; x += 14) line(ctx, x, hullTop, x, keelY, "rgba(0,0,0,.3)", 0.9);
+      for (let x = L + 10; x < Rr; x += 4) { circle(ctx, x, hullTop + 4, 0.6, "#a0a2a8"); circle(ctx, x, keelY - 4, 0.6, "#a0a2a8"); }
+      if (p > 0.9) { ctx.fillStyle = alpha(col, Math.min(1, (p - 0.9) * 10)); ctx.fillRect(L, hullTop + 12, Rr, 5); }
+      ctx.restore();
+      ctx.restore();
+      if (working && pl < 1) {                                                      // welding at the work front
+        const wx = L + (Rr + 6 - L) * pl, wy = hullTop + 8 + ((t * 7) % 1) * 26;
+        halo(ctx, wx, wy, 9, "180,220,255", 0.6 + 0.4 * Math.sin(t * 40)); circle(ctx, wx, wy, 1.6, "#ffffff");
+        for (let k = 0; k < 4; k++) { const f = (t * 3 + k * 0.25) % 1; circle(ctx, wx + f * 10 * (k % 2 ? 1 : -1), wy + f * f * 18, 0.9, `rgba(255,210,120,${1 - f})`); }
+      }
+    }
+    if (tr > 0) {                                                                   // the rhomboid track run round the hull side
+      const tp = new Path2D(); outline(tp);
+      ctx.save(); ctx.beginPath(); ctx.rect(0, 0, L - 2 + (Rr + 8 - L) * tr, s); ctx.clip();
+      ctx.strokeStyle = "#1c1b1e"; ctx.lineWidth = 7; ctx.lineJoin = "round"; ctx.stroke(tp);
+      ctx.setLineDash([2, 3]); ctx.lineDashOffset = working ? -t * 4 : 0; ctx.strokeStyle = "#55545a"; ctx.lineWidth = 5; ctx.stroke(tp); ctx.setLineDash([]);
+      for (let x = L + 16; x < Rr - 14; x += 11) circle(ctx, x, keelY - 5, 3, "#2a2a2e", "#0a0a0c", 0.6);
+      ctx.restore();
+      if (tr >= 1) { circle(ctx, s / 2 - 4, keelY - 18, 7, mix("#5b5c61", col, 0.14), "#0e0e10", 1); line(ctx, s / 2 - 4, keelY - 18, s / 2 - 4, keelY - 8, "#2a2a2e", 3); }   // a flamer sponson
+    }
+    if (top > 0) {                                                                  // bridge, funnels and the bow gun rising into place
+      const hgt = top;
+      ctx.globalAlpha = Math.min(1, top * 2);
+      wall3(ctx, s / 2 - 22, hullTop - 14 * hgt, 28, 14 * hgt, "#6a6b70", "#3a3b40", false);
+      for (let i = 0; i < 4; i++) rrect(ctx, s / 2 - 19 + i * 6, hullTop - 11 * hgt, 3, 3 * hgt, 0.5, "rgba(255,210,120,.85)");
+      for (const fx of [s / 2 - 16, s / 2 - 6]) { cyl3(ctx, fx, hullTop - 14 * hgt, 3.4, 18 * hgt, "#3a2e26", "#1a120c"); if (top >= 1) smoke.push([fx, hullTop - 32, 0.6]); }
+      if (p > 0.85) { rrect(ctx, Rr - 10, keelY - 30, 26, 5, 2, "#2c2d32", "#09090a", 0.8); rrect(ctx, Rr + 12, keelY - 31, 5, 7, 1, "#222"); }
+      ctx.globalAlpha = 1;
+    }
+    if (working) {                                                                  // an armour plate swinging on the crane
+      rrect(ctx, trol - 9, hookY, 18, 11, 1, "#5d5e63", "#151517", 0.8); circle(ctx, trol, hookY, 1.4, C.brass);
+    }
+    // front gantry legs, team flags on top
+    for (const gx of [6, s - 14]) { line(ctx, gx, base + 2, gx, base - 92, "#3e3e44", 2.6); line(ctx, gx + 8, base + 2, gx + 8, base - 92, "#3e3e44", 2.6); flag3(ctx, gx + 4, base - 96, 12, col, t + gx); }
+    // a little donkey-engine shed driving the winches
+    wall3(ctx, s - 34, base - 14, 18, 12, BR.brick, BR.brickDk); flat3(ctx, s - 34, base - 18, 18, 5, BR.slate);
+    stack3(ctx, smoke, s - 20, base - 16, 12, 2.6);
+    ctx.restore();
+    TEAM = null;
+    for (const pt of smoke) pt[1] = s - (s - pt[1]) * 0.8;
+  }
+
+  function bossBuilding(ctx, kind, col, s, t, extra) {
+    const smoke = [];
+    if (kind === "roost") {
+      ctx.save(); ctx.translate(0, s); ctx.scale(1, 0.82); ctx.translate(0, -s);
+      roost3(ctx, col, s, t);
+      ctx.restore();
+    } else slipway3(ctx, col, s, t, extra, smoke);
+    bossE = null;
+    return smoke;
+  }
+
+  function bossIcon(ctx, kind, col, size) {
+    ctx.scale(size / (kind === "dragon" ? 120 : 132), size / (kind === "dragon" ? 120 : 132));
+    ctx.rotate(-Math.PI / 2 + 0.5);
+    if (kind === "dragon") { ctx.translate(10, 0); dragon(ctx, col, 0.4, 0, 0); }
+    else { ctx.translate(-6, 0); landship(ctx, col, 0.6, 0, 0); }
+  }
+
+  function bossCmdIcon(ctx, kind) {
+    const c = "#ecd08a";
+    const sil = (y, open) => {                                                      // a small dragon silhouette, head up
+      ctx.save(); ctx.translate(0, y);
+      for (const sd of [-1, 1]) { ctx.beginPath(); ctx.moveTo(0, -3); ctx.quadraticCurveTo(sd * 8 * open, -9 * open - 2, sd * 16 * open + sd * 3, -4); ctx.lineTo(sd * 10 * open + sd * 2, 0); ctx.lineTo(sd * 5, 3); ctx.closePath(); ctx.fillStyle = "#8a3a2a"; ctx.fill(); ctx.strokeStyle = "#1a0c08"; ctx.lineWidth = 1; ctx.stroke(); }
+      ellipse(ctx, 0, 0, 3.4, 7, "#3d342c", "#0c0806", 1); circle(ctx, 0, -8, 2.6, "#3d342c", "#0c0806", 1); line(ctx, 0, 6, 0, 13, "#3d342c", 2);
+      ctx.restore();
+    };
+    if (kind === "landCmd" || kind === "takeoffCmd") {
+      const up = kind === "takeoffCmd";
+      ellipse(ctx, 0, 13, 15, 4, "rgba(70,90,45,.9)", "#2a3a1a", 1);
+      sil(up ? -3 : 2, up ? 1 : 0.55);
+      ctx.beginPath(); const ax = 14; ctx.moveTo(ax, up ? 6 : -12); ctx.lineTo(ax, up ? -12 : 6); ctx.moveTo(ax - 4, up ? -8 : 2); ctx.lineTo(ax, up ? -12 : 6); ctx.lineTo(ax + 4, up ? -8 : 2);
+      ctx.strokeStyle = c; ctx.lineWidth = 2.6; ctx.lineCap = "round"; ctx.stroke();
+      return true;
+    }
+    if (kind === "roarCmd") {
+      for (let k = 0; k < 3; k++) { ctx.beginPath(); ctx.arc(-4, 0, 8 + k * 5, -0.9, 0.9); ctx.strokeStyle = `rgba(255,${140 + k * 30},80,${0.9 - k * 0.25})`; ctx.lineWidth = 2.2; ctx.stroke(); }
+      for (const sd of [-1, 1]) { ctx.beginPath(); ctx.moveTo(-14, 0); ctx.lineTo(-14, sd * 7); ctx.lineTo(-4, sd * 5); ctx.lineTo(2, sd * 7.5 * 0.9); ctx.lineTo(-6, sd * 1); ctx.closePath(); ctx.fillStyle = "#4a3c30"; ctx.fill(); ctx.strokeStyle = "#0c0806"; ctx.lineWidth = 1; ctx.stroke(); }
+      ellipse(ctx, -5, 0, 6, 2.6, "rgba(255,150,60,.9)"); circle(ctx, -10, -4, 1.3, "#ffcc55"); circle(ctx, -10, 4, 1.3, "#ffcc55");
+      return true;
+    }
+    if (kind === "sacrificeCmd") {
+      halo(ctx, 0, 2, 16, "255,190,90", 0.45);
+      ellipse(ctx, 0, 3, 8, 11, org(ctx, -2, 0, 11, "#3a2c40"), "#0c080e", 1);
+      line(ctx, -1, 12, -3, -4, "rgba(255,210,120,.9)", 1); line(ctx, 2, 11, 3, -2, "rgba(255,210,120,.7)", 1);
+      for (let k = 0; k < 3; k++) { const a = k / 3 * TAU + 0.6; ctx.beginPath(); ctx.moveTo(Math.cos(a) * 17, Math.sin(a) * 15); ctx.quadraticCurveTo(Math.cos(a + 0.8) * 12, Math.sin(a + 0.8) * 10, Math.cos(a + 1.2) * 8, Math.sin(a + 1.2) * 7); ctx.strokeStyle = k % 2 ? "#b8ff9a" : "#d8a8ff"; ctx.lineWidth = 2; ctx.stroke(); circle(ctx, Math.cos(a) * 17, Math.sin(a) * 15, 2, "#f0ffe0"); }
+      return true;
+    }
+    return false;
+  }
+
   function unit(ctx, kind, col, t, fl, anim, trel) {
+    if (kind === "dragon") { dragon(ctx, col, t, fl, anim); bossE = null; return; }
+    if (kind === "landship") { landship(ctx, col, t, fl, anim); bossE = null; return; }
     if (kind === "archer" || kind === "oracle" || kind === "veilblade" || kind === "stormcaller") return fey(ctx, kind, col, t, fl, anim);
     if (kind === "sentinel") { sentinel(ctx, col, t, fl, anim); rootPhase = -1; return; }     // the client sets rootPhase per sentinel
     if (kind === "thornweaver") return thornweaver(ctx, col, t, fl, anim);
@@ -1798,7 +2380,7 @@ const R = (() => {
     ctx.fillStyle = fill; ctx.fill();
   }
   function courtBuilding3(ctx, kind, col, s, t, extra, smoke) {
-    const c = s / 2;
+    const c = s / 2, work = !!((extra.fl || 0) & 64);
     if (kind === "heartgrove") {
       // the Wardens' hall grown into a great living oak: doors and windows are set into the bole, the two wings are
       // walled in by its roots, and their bark-shingle roofs run up into the crown. fl bit 18: coal-fed embers;
@@ -1884,6 +2466,27 @@ const R = (() => {
         R(c - 22, tb + 2, c - 46, s + 6, 9, 4, 7); R(c + 22, tb + 2, c + 48, s + 6, 9, -4, 8);
         R(c - 8, tb + 5, c - 18, s + 8, 6, 3, 9); R(c + 10, tb + 5, c + 20, s + 8, 6, -3, 10);
         for (let i = 0; i < 9; i++) { const ex = 6 + hash(i, 5, 74) * (s - 12), ey = s - 6 + hash(i, 6, 74) * 5; circle(ctx, ex, ey, 1.6, "#1a1614"); circle(ctx, ex, ey, 0.7, `rgba(255,130,40,${0.5 + 0.4 * Math.sin(t * 3 + i)})`); }
+      }
+      if (work) {
+        // growing a Sprig: sap-light pulses up the bole's ridges and out along the roots, and a glowing seed-bud swells
+        // on the threshold as the new Sprig takes shape
+        const sap = mix("#e0ffa0", col, 0.2);
+        ctx.save(); ctx.setLineDash([7, 46]); ctx.lineCap = "round";
+        for (const k of [-3.5, 1, 4.5]) {
+          ctx.lineDashOffset = -t * 26 - k * 9;
+          ctx.beginPath(); ctx.moveTo(c + k * 6.6, tb + 1); ctx.bezierCurveTo(c + k * 4.4, tb - 40, c + k * 3.6, 28, c + k * 4.4, -6);
+          ctx.strokeStyle = alpha(sap, 0.3); ctx.lineWidth = 4; ctx.stroke(); ctx.strokeStyle = alpha(sap, 0.9); ctx.lineWidth = 1.3; ctx.stroke();
+        }
+        for (const [x1, x2] of [[c - 36, 6], [c + 36, s - 6]]) { ctx.beginPath(); ctx.moveTo(x1, tb + 1); ctx.quadraticCurveTo((x1 + x2) / 2, tb + 7, x2, tb + 5); ctx.strokeStyle = alpha(sap, 0.8); ctx.lineWidth = 1.1; ctx.lineDashOffset = t * 22; ctx.stroke(); }
+        ctx.restore();
+        const p = qFrac(extra, t), br = 2.5 + 4 * p, bpy = tb - 2 - br;
+        halo(ctx, c, bpy, br * 3, "200,255,150", 0.45 + 0.2 * Math.sin(t * 3));
+        ctx.save(); ctx.translate(c, bpy); ctx.scale(1, 1.25);
+        ellipse(ctx, 0, 0, br * 0.8, br, org(ctx, 0, 0, br, "#9ad070"), "#2a4a18", 0.7);
+        for (const sd of [-1, 1]) { ctx.fillStyle = "#5a8a3a"; ctx.beginPath(); ctx.ellipse(sd * br * 0.6, br * 0.5, br * 0.55, br * 0.25, sd * 0.7, 0, TAU); ctx.fill(); }
+        ctx.restore();
+        circle(ctx, c - br * 0.25, bpy - br * 0.4, br * 0.25, "rgba(255,255,220,.8)");
+        moteSwirl(ctx, c, bpy, 10, 4, 6, t, "220,255,170", col, 14);
       }
       for (const bx of [4, s - 4]) banner(ctx, bx, s - 4, 36, col, t, 9);
       if (embers) {
@@ -1983,6 +2586,23 @@ const R = (() => {
       circle(ctx, c, gy - 14 - gr, 2, col, shade(col, -0.6), 0.6);
       for (const sd of [-1, 1]) { const lx = c + sd * (gr + 5); line(ctx, lx, gy, lx, gy - 10, "#4a3a28", 1); circle(ctx, lx, gy - 11, 4, "rgba(255,210,140,.18)"); rrect(ctx, lx - 1.6, gy - 13, 3.2, 3.6, 1, `rgba(255,220,150,${0.85 + 0.15 * Math.sin(t * 2 + sd)})`, "#4a3418", 0.5); }
       for (const [bx, sd] of [[7, 51], [s - 7, 53]]) { leafBlob(ctx, bx, s - 8, 6, WD.leafLt, WD.leaf, WD.leafDk); for (let k = 0; k < 4; k++) circle(ctx, bx - 4 + hash(k, sd, 56) * 8, s - 12 + hash(k, sd, 57) * 7, 0.9, "#f2ecf6"); }
+      if (work) {
+        // calling a warrior: the moon-gate fills with pale light, leaves whirl round it and a figure of light gathers
+        // inside, brightening as it nears completion. Researching: runes circle the moon window instead
+        if (isResearch(extra.qk)) {
+          for (let i = 0; i < 5; i++) { const a = t * 0.8 + i * TAU / 5; rune(ctx, c + Math.cos(a) * 13, front - 13 + Math.sin(a) * 6, 2.2, mix(col, "#ffffff", 0.45), i, 0.6 + 0.35 * Math.sin(t * 2 + i)); }
+          halo(ctx, c, front - 13, 12, "220,240,255", 0.35 + 0.15 * Math.sin(t * 2));
+          leafSwirl(ctx, c, front - 13, 18, 8, 6, t, col);
+        } else {
+          ctx.save(); ctx.beginPath(); ctx.arc(c, gy - 14, gr - 1.5, Math.PI, 0); ctx.lineTo(c + gr - 1.5, gy); ctx.lineTo(c - gr + 1.5, gy); ctx.closePath();
+          const mg = ctx.createRadialGradient(c, gy - 10, 1, c, gy - 10, gr + 4); mg.addColorStop(0, "rgba(235,255,225,.55)"); mg.addColorStop(1, "rgba(150,220,170,.08)");
+          ctx.fillStyle = mg; ctx.fill(); ctx.clip();
+          lightFigure(ctx, c, gy - 1, 20, qFrac(extra, t), "235,255,215", t);
+          ctx.restore();
+          leafSwirl(ctx, c, gy - 13, gr + 6, 8, 9, t, col);
+          moteSwirl(ctx, c, gy - 10, gr, 6, 7, t, "230,255,200", col, 18);
+        }
+      }
       return smoke;
     }
     if (kind === "sanctum") {
@@ -2037,6 +2657,16 @@ const R = (() => {
         circle(ctx, mx, my, 1.1 + (i % 2) * 0.5, i % 3 ? `rgba(230,236,255,${Math.sin(life * Math.PI) * 0.9})` : alpha(rc, Math.sin(life * Math.PI) * 0.9));
       }
       orbit(true);
+      if (work) {
+        // researching: the beam blazes and a wide ring of star-glyphs wheels round the crystal, flaring as they pass in front
+        halo(ctx, c, fy, 34, "190,200,255", 0.3 + 0.12 * Math.sin(t * 3));
+        for (let i = 0; i < 7; i++) {
+          const a = -t * 0.7 + i * TAU / 7, ox = Math.cos(a) * 32, oy = Math.sin(a) * 9, fr = oy > 0 ? 1 : 0.5;
+          const sx = c + ox, sy = fy + 6 + oy, r = 2.4 * fr + 0.6;
+          ctx.beginPath(); for (let k = 0; k < 8; k++) { const b = k * Math.PI / 4 + t, rr = k % 2 ? r * 0.4 : r * 1.6; k ? ctx.lineTo(sx + Math.cos(b) * rr, sy + Math.sin(b) * rr) : ctx.moveTo(sx + Math.cos(b) * rr, sy + Math.sin(b) * rr); }
+          ctx.closePath(); ctx.fillStyle = i % 3 ? `rgba(235,240,255,${0.5 + 0.45 * fr})` : alpha(rc, 0.5 + 0.45 * fr); ctx.fill();
+        }
+      }
       for (const st of stones) if (st[1] >= dy - 4) drawStone(st);
       return smoke;
     }
@@ -2054,6 +2684,17 @@ const R = (() => {
       ctx.strokeStyle = col; ctx.lineWidth = 4; ctx.beginPath(); ctx.moveTo(c - 22, s - 40); ctx.quadraticCurveTo(c, s - 46, c + 22, s - 40); ctx.stroke();   // team cloth swag over the door
       for (const bx of [10, s - 10]) banner(ctx, bx, s - 6, 30, col, t, 8);
       for (const lx of [c - 16, c + 16]) { line(ctx, lx, s - 50, lx, s - 44, "#3a2a1a", 0.8); circle(ctx, lx, s - 42, 2.4, `rgba(255,214,140,${0.8 + 0.2 * Math.sin(t * 2 + lx)})`); }
+      if (work) {
+        // researching: runes kindle one after another up the heartwood, the shrine-door blazes, green light seeps
+        // through the cracks in the bark
+        halo(ctx, c, s - 26, 22, "170,250,150", 0.3 + 0.15 * Math.sin(t * 2.5));
+        const rg = mix(col, "#d8ffc0", 0.55);
+        for (let i = 0; i < 6; i++) {
+          const u = i / 5, rx = c + (i % 2 ? -1 : 1) * (15 - u * 4), ry = s - 22 - u * 40, on = (t * 0.9 - u) % 1.4;
+          rune(ctx, rx, ry, 2.6, rg, i, on > 0 && on < 1 ? 0.4 + 0.6 * Math.sin(on * Math.PI) : 0.25);
+        }
+        for (const [x1, y1, x2, y2] of [[c - 18, s - 20, c - 14, s - 44], [c + 17, s - 18, c + 13, s - 50]]) line(ctx, x1, y1, x2, y2, `rgba(190,255,170,${0.45 + 0.3 * Math.sin(t * 3 + x1)})`, 1);
+      }
       return smoke;
     }
     if (kind === "hollow") {
@@ -2133,7 +2774,16 @@ const R = (() => {
       ctx.fillStyle = "#0c0806"; ctx.beginPath(); ctx.moveTo(c - 12, by); ctx.quadraticCurveTo(c - 13, eave + 2, c, eave); ctx.quadraticCurveTo(c + 13, eave + 2, c + 12, by); ctx.closePath(); ctx.fill();
       ctx.strokeStyle = "#2a1c10"; ctx.lineWidth = 1.4; ctx.stroke();
       const eye = 0.5 + 0.5 * Math.sin(t * 0.9);
-      if (eye > 0.55) for (const ex of [c - 3.5, c + 3.5]) circle(ctx, ex, by - 11, 1, `rgba(240,180,70,${eye})`);
+      if (work) {
+        // researching: the den is full of beasts being trained, eyes burning in the dark and dust kicked out the door
+        halo(ctx, c, by - 8, 13, "255,150,60", 0.18 + 0.08 * Math.sin(t * 4));
+        for (const [ex, ey, k] of [[c - 3.5, by - 11, 0], [c - 7, by - 6, 1.7], [c + 5, by - 5, 3.1], [c + 1.5, by - 15, 4.6]]) {
+          if ((t * 0.5 + k * 0.37) % 1 < 0.06) continue;                                  // a blink
+          const g = 0.7 + 0.3 * Math.sin(t * 2 + k);
+          for (const sd of [-1.5, 1.5]) { halo(ctx, ex + sd, ey, 2.6, "255,190,70", 0.5 * g); circle(ctx, ex + sd, ey, 0.9, `rgba(255,220,120,${g})`); }
+        }
+        for (let i = 0; i < 4; i++) { const life = (t * 0.8 + i / 4) % 1; circle(ctx, c - 8 + i * 5 + Math.sin(i * 3) * 2, by - 1 - life * 6, 1.5 + life * 4, `rgba(150,120,80,${0.45 * (1 - life)})`); }
+      } else if (eye > 0.55) for (const ex of [c - 3.5, c + 3.5]) circle(ctx, ex, by - 11, 1, `rgba(240,180,70,${eye})`);
       for (const [gx, gy] of [[x + 10, eave + 10], [x + w - 20, eave + 9]]) for (let k = 0; k < 3; k++) line(ctx, gx + k * 3, gy, gx + k * 3 + 5, gy + 9, "rgba(230,205,160,.75)", 1);   // claw gouges
       // the horned skull over the door
       const sy = eave - 4;
@@ -2198,6 +2848,14 @@ const R = (() => {
       lg.addColorStop(0, "rgba(200,220,255,0)"); lg.addColorStop(1, `rgba(210,225,255,${0.16 + 0.08 * pulse})`);
       ctx.fillStyle = lg; ctx.beginPath(); ctx.moveTo(c - prx * 0.8, py); ctx.lineTo(c - 8, py - 70); ctx.lineTo(c + 8, py - 70); ctx.lineTo(c + prx * 0.8, py); ctx.closePath(); ctx.fill();
       for (let i = 0; i < 8; i++) { const life = (t * 0.22 + i / 8) % 1, mx = c + Math.sin(i * 2.3 + t * 0.6) * (prx * 0.7 * (1 - life * 0.6)), myy = py - life * 60; circle(ctx, mx, myy, 1.1 + (i % 2) * 0.5, i % 3 ? `rgba(225,235,255,${Math.sin(life * Math.PI) * 0.9})` : alpha(rc, Math.sin(life * Math.PI) * 0.9)); }
+      if (work) {
+        // calling a caster: the pool brims with light, a column of motes pours upward and a figure of moonlight rises
+        // out of the water as it nears completion (researching: a ring of runes turns over the pool instead)
+        halo(ctx, c, py, prx + 8, "220,235,255", 0.35 + 0.15 * Math.sin(t * 3));
+        moteSwirl(ctx, c, py - 4, prx * 0.6, pry * 0.5, 10, t * 1.6, "230,240,255", col, 56);
+        if (isResearch(extra.qk)) for (let i = 0; i < 5; i++) { const a = t * 0.9 + i * TAU / 5; rune(ctx, c + Math.cos(a) * 20, py - 26 + Math.sin(a) * 6, 2.4, rc, i, 0.7 + 0.3 * Math.sin(t * 2 + i)); }
+        else { const p = qFrac(extra, t); ctx.save(); ctx.beginPath(); ctx.rect(c - 20, py - 60, 40, 60); ctx.clip(); lightFigure(ctx, c, py + 2 - p * 8, 22, p, "225,235,255", t); ctx.restore(); }
+      }
       ang.forEach((a, i) => { if (Math.sin(a) >= 0) block(a, i); });
       return smoke;
     }
@@ -2255,6 +2913,23 @@ const R = (() => {
         ctx.save(); ctx.translate(fx, fy); ctx.rotate(fa); ctx.globalAlpha = Math.min(1, (1 - life) * 3);
         ellipse(ctx, 0, 0, 1.4, 4, i === 1 ? alpha(col, 0.9) : "#ece4d0"); line(ctx, 0, -4, 0, 5, "#8a7a5a", 0.5); ctx.restore();
       }
+      if (work) {
+        // raising a flyer: the great nest glows with a hatching egg's warmth, down drifts thick from the crown and a
+        // parent bird wheels round the tree
+        const eg = 0.6 + 0.4 * Math.sin(t * 2.4);
+        halo(ctx, c + 4, -40, 24, "255,220,150", 0.35 * eg);
+        ellipse(ctx, c + 4, -42, 4.2, 5.2, org(ctx, c + 4, -42, 5, "#f4ead0"), "#7a6a4a", 0.6);
+        halo(ctx, c + 4, -42, 7, moon ? "190,215,255" : "255,235,180", 0.6 * eg);
+        line(ctx, c + 3, -45, c + 5, -42, `rgba(90,60,30,${0.4 + 0.4 * qFrac(extra, t)})`, 0.6);   // the shell starting to crack
+        for (let i = 0; i < 4; i++) {
+          const life = (t * 0.25 + i / 4) % 1, fx = c - 20 + i * 14 + Math.sin(life * 8 + i) * 7, fy = -30 + life * 70, fa = Math.sin(life * 8 + i) * 0.9;
+          ctx.save(); ctx.translate(fx, fy); ctx.rotate(fa); ctx.globalAlpha = Math.sin(life * Math.PI);
+          ellipse(ctx, 0, 0, 1, 2.6, i % 2 ? "#f6f0e2" : alpha(col, 0.85)); ctx.restore();
+        }
+        const ba = t * 0.9, bx = c + Math.cos(ba) * 46, byy = -56 + Math.sin(ba) * 12, wf = Math.sin(t * 9) * 3.5;
+        ctx.strokeStyle = "#2a2018"; ctx.lineWidth = 1.4; ctx.lineCap = "round";
+        ctx.beginPath(); ctx.moveTo(bx - 6, byy - wf); ctx.quadraticCurveTo(bx - 3, byy - 2, bx, byy); ctx.quadraticCurveTo(bx + 3, byy - 2, bx + 6, byy - wf); ctx.stroke();
+      }
       if (moon) {
         // moonstone bursting from the rock, glowing cocoons on silk from the limbs, runes adrift in the moonlight
         moonstone(ctx, c - 22, pb - 16, 9, t, 1); moonstone(ctx, c + 8, pb - 38, 8, t, 2); moonstone(ctx, c + 30, pb - 2, 7, t, 3); moonstone(ctx, c - 8, 24, 7, t, 4);
@@ -2268,36 +2943,90 @@ const R = (() => {
       return smoke;
     }
     if (kind === "thornwall") {
-      // Thornwall: a briar conjured out of the earth, a dense knot of thorned brambles writhing slowly; the buds along
-      // it swell with sap glowing in the owner's colour
-      const sg = mix(col, "#ffffff", 0.3), sgr = rgbOf(sg).join(",");
-      ellipse(ctx, c + 6, s - 12, s * 0.52, 12, "rgba(0,0,0,.32)");
-      ellipse(ctx, c, s - 14, s * 0.5, 13, org(ctx, c, s - 16, 34, "#4a3a26"));          // torn earth
-      for (let i = 0; i < 6; i++) { const x = 6 + hash(i, 1, 88) * (s - 12), y = s - 12 + hash(i, 2, 88) * 6; ellipse(ctx, x, y, 2.4, 1.3, "#2a2016"); }
-      for (const [x, y, rx, ry] of [[c - 14, s - 28, 18, 15], [c + 14, s - 30, 18, 16], [c, s - 40, 17, 14]]) ellipse(ctx, x, y, rx, ry, "rgba(18,24,10,.92)");   // the dark heart of the tangle
-      for (let L = 0; L < 3; L++) for (let i = 0; i < 7; i++) {
-        const k = L * 7 + i, bx = 3 + hash(k, 1, 89) * (s - 6), byy = s - 12 - L * 2 + hash(k, 2, 89) * 4, hgt = 34 + hash(k, 3, 89) * 22 - L * 6;
-        const ex = Math.max(-4, Math.min(s + 4, bx + (hash(k, 4, 89) - 0.5) * 64)), ey = byy - 2 - hash(k, 5, 89) * 12, wob = Math.sin(t * 1.3 + k) * 1.6;
-        const mx = (bx + ex) / 2 + wob, my = byy - hgt * 1.25;
-        ctx.beginPath(); ctx.moveTo(bx, byy); ctx.quadraticCurveTo(mx, my, ex, ey);
-        ctx.strokeStyle = "#141a0c"; ctx.lineWidth = 3.6 - L * 0.4; ctx.lineCap = "round"; ctx.stroke();
-        ctx.strokeStyle = L === 2 ? "#5a5a2c" : "#3e4422"; ctx.lineWidth = 1.8 - L * 0.2; ctx.stroke();
+      // Thornwall: a living briar hedge called up out of the earth: gnarled woody canes twisting up through a lattice of
+      // arching bramble stems armed with hooked thorns, serrated leaves and a few wild roses; sap glows in the owner's
+      // colour along the canes and in the swelling buds. extra.wl (remaining life 1..0): it heaves up out of the ground
+      // over the first moments; at the end it browns, sheds its leaves, droops and sinks back into the earth
+      const wl = extra.wl, ez = (u) => u * u * (3 - 2 * u);
+      const grow = ez(wl == null ? 1 : Math.min(1, (1 - wl) / 0.12)), wither = ez(wl == null ? 0 : Math.max(0, Math.min(1, 1 - wl / 0.2))), live = 1 - wither;
+      const gy = s - 12, sg = mix(col, "#ffffff", 0.3), sgr = rgbOf(sg).join(",");
+      const brown = ez(wl == null ? 0 : Math.max(0, Math.min(1, 1 - wl / 0.32)));         // it starts to brown a little before it sinks
+      const stemC = mix("#465226", "#7a6440", brown), stemD = mix("#141a0a", "#2a1e10", brown), caneC = mix("#5a4a2c", "#5e4c34", brown), thornC = mix("#d8c890", "#9a8458", brown);
+      const leafC = mix("#4e7a30", "#8a6a30", brown), leafL = mix("#7aa848", "#a88a48", brown);
+      // torn earth heaped along its foot, there before the briar breaks through and after it has gone
+      ellipse(ctx, c + 6, gy + 2, s * 0.52, 10, "rgba(0,0,0,.3)");
+      ellipse(ctx, c, gy, s * 0.5, 10, org(ctx, c, gy - 2, 34, "#4a3a26"));
+      for (let i = 0; i < 8; i++) ellipse(ctx, 5 + hash(i, 1, 88) * (s - 10), gy - 4 + hash(i, 2, 88) * 8, 2.6, 1.4, i % 2 ? "#2a2016" : "#6a5638");
+      if (grow < 0.03 || wither > 0.98) return smoke;
+      ctx.save();
+      ctx.beginPath(); ctx.rect(-24, -70, s + 48, gy + 73); ctx.clip();                   // nothing shows below the ground line
+      // it pushes up out of the earth (rising and stretching) as it is raised, and sinks back into it at the end
+      ctx.translate(0, gy + (1 - grow) * 44 + wither * 52); ctx.scale(1, 0.55 + 0.45 * grow - wither * 0.15); ctx.translate(0, -gy);
+      const wob = (k) => Math.sin(t * 1.2 + k * 1.7) * 1.4 * live;
+      ellipse(ctx, c - 12, gy - 18, 21, 17, alpha(stemD, 0.9)); ellipse(ctx, c + 13, gy - 20, 20, 18, alpha(stemD, 0.9)); ellipse(ctx, c, gy - 34, 18, 15, alpha(stemD, 0.85));   // the dark heart
+      // a hooked thorn: a curved spike swept back toward the stem's root
+      const thorns = (pts, n, sz) => {
         ctx.beginPath();
-        for (let j = 1; j < 7; j++) {                                     // thorns
-          const u = j / 7, p = qpt(bx, byy, mx, my, ex, ey, u), q = qpt(bx, byy, mx, my, ex, ey, u + 0.03), dx = q[0] - p[0], dy = q[1] - p[1], Ln = Math.hypot(dx, dy) || 1, sd = j % 2 ? 1 : -1;
-          ctx.moveTo(p[0] - dx / Ln * 0.9, p[1] - dy / Ln * 0.9); ctx.lineTo(p[0] - dy / Ln * 2.4 * sd + dx / Ln * 1.2, p[1] + dx / Ln * 2.4 * sd + dy / Ln * 1.2); ctx.lineTo(p[0] + dx / Ln * 0.9, p[1] + dy / Ln * 0.9);
+        for (let j = 1; j < n; j++) {
+          const u = j / n, p = pts(u), q = pts(u + 0.02), dx = q[0] - p[0], dy = q[1] - p[1], L = Math.hypot(dx, dy) || 1, ux = dx / L, uy = dy / L, sd = j % 2 ? 1 : -1;
+          const nx = -uy * sd, ny = ux * sd;
+          ctx.moveTo(p[0] + ux * sz * 0.5, p[1] + uy * sz * 0.5);
+          ctx.quadraticCurveTo(p[0] + nx * sz * 0.9, p[1] + ny * sz * 0.9, p[0] + nx * sz * 1.3 - ux * sz * 0.9, p[1] + ny * sz * 1.3 - uy * sz * 0.9);
+          ctx.lineTo(p[0] - ux * sz * 0.5, p[1] - uy * sz * 0.5);
         }
-        ctx.fillStyle = "#b8a878"; ctx.fill();
-        if (i % 3 === L % 3) {                                            // a sap-bud near the arch of the vine
-          const p = qpt(bx, byy, mx, my, ex, ey, 0.45 + hash(k, 6, 89) * 0.2), gl = 0.6 + 0.4 * Math.sin(t * 2.4 + k);
-          halo(ctx, p[0], p[1], 6, sgr, 0.45 * gl);
-          circle(ctx, p[0], p[1], 1.9, sg, shade(col, -0.5), 0.5);
+        ctx.fillStyle = thornC; ctx.fill();
+      };
+      const leaves = (pts, k0, n) => {
+        for (let j = 0; j < n; j++) {
+          if (hash(k0, j, 91) < brown * 1.1) continue;                                        // shed as it withers
+          const u = 0.2 + j * 0.6 / n + hash(k0, j, 92) * 0.1, p = pts(u), q = pts(u + 0.03), a = Math.atan2(q[1] - p[1], q[0] - p[0]) + (j % 2 ? 0.9 : -0.9) + wither * 1.2;
+          ctx.save(); ctx.translate(p[0], p[1]); ctx.rotate(a);
+          ctx.fillStyle = j % 3 ? leafC : leafL; ctx.beginPath(); ctx.moveTo(0, 0); ctx.quadraticCurveTo(2.5, -2.2, 6, 0); ctx.quadraticCurveTo(2.5, 2.2, 0, 0); ctx.fill();
+          ctx.strokeStyle = "rgba(20,30,10,.5)"; ctx.lineWidth = 0.4; ctx.beginPath(); ctx.moveTo(0.5, 0); ctx.lineTo(5.5, 0); ctx.stroke();
+          ctx.restore();
+        }
+      };
+      // arching bramble stems (back layer darker), crossing one another so they knit into a lattice
+      const arch = (k, front) => {
+        const bx = 2 + hash(k, 1, 89) * (s - 4), toR = k % 2 ? 1 : -1, ex = Math.max(-6, Math.min(s + 6, bx + toR * (18 + hash(k, 4, 89) * 30)));
+        const hgt = (front ? 34 : 44) + hash(k, 3, 89) * 14, mx = (bx + ex) / 2 + wob(k), my = gy - hgt * 1.3 + wither * hgt * 0.5, ey = gy - 2 - hash(k, 5, 89) * 10 + wither * 8;
+        const pts = (u) => qpt(bx, gy, mx, my, ex, ey, u);
+        ctx.beginPath(); ctx.moveTo(bx, gy); ctx.quadraticCurveTo(mx, my, ex, ey); ctx.lineCap = "round";
+        ctx.strokeStyle = stemD; ctx.lineWidth = front ? 3.4 : 3; ctx.stroke();
+        ctx.strokeStyle = front ? stemC : mix(stemC, "#000000", 0.3); ctx.lineWidth = front ? 1.7 : 1.4; ctx.stroke();
+        thorns(pts, 8, front ? 2.4 : 2);
+        if (front) leaves(pts, k, 4);
+        return pts;
+      };
+      for (let k = 0; k < 7; k++) arch(k, false);
+      // the canes: gnarled woody stems twisting straight up, a thread of sap-light in the owner's colour inside each
+      for (let i = 0; i < 4; i++) {
+        const bx = 9 + i * (s - 18) / 3 + (hash(i, 7, 89) - 0.5) * 6, top = gy - 54 - hash(i, 8, 89) * 8 + wither * 18, tw = (i % 2 ? 1 : -1) * 5;
+        const tx = bx + tw * 0.4 + wob(i + 9) + wither * tw * 1.4;
+        const pts = (u) => [bx + Math.sin(u * 5 + i) * tw * (1 - u * 0.4) + (tx - bx) * u, gy - (gy - top) * u];
+        ctx.beginPath(); for (let j = 0; j <= 10; j++) { const p = pts(j / 10); j ? ctx.lineTo(p[0], p[1]) : ctx.moveTo(p[0], p[1]); }
+        ctx.lineJoin = "round"; ctx.strokeStyle = stemD; ctx.lineWidth = 5; ctx.stroke();
+        ctx.strokeStyle = caneC; ctx.lineWidth = 3; ctx.stroke();
+        ctx.strokeStyle = "rgba(230,210,160,.22)"; ctx.lineWidth = 0.8; ctx.translate(-0.9, 0); ctx.stroke(); ctx.translate(0.9, 0);
+        if (live > 0.05) { ctx.strokeStyle = alpha(sg, (0.35 + 0.25 * Math.sin(t * 2 + i)) * live); ctx.lineWidth = 0.9; ctx.stroke(); }
+        thorns(pts, 9, 2.8);
+      }
+      // front stems, leaves, buds and roses
+      for (let k = 7; k < 13; k++) {
+        const pts = arch(k, true);
+        if (k % 2 && live > 0.05) {                                                         // a sap-bud swelling near the arch
+          const p = pts(0.45 + hash(k, 6, 89) * 0.15), gl = (0.6 + 0.4 * Math.sin(t * 2.4 + k)) * live;
+          halo(ctx, p[0], p[1], 6, sgr, 0.5 * gl);
+          ellipse(ctx, p[0], p[1], 1.6, 2.2, sg, shade(col, -0.5), 0.5);
         }
       }
-      for (const [fx, fy] of [[c - 18, s - 34], [c + 20, s - 38], [c + 2, s - 46]]) {   // a few pale briar-roses with team hearts
-        for (let k = 0; k < 5; k++) { const a = k / 5 * TAU + t * 0.2; ellipse(ctx, fx + Math.cos(a) * 2, fy + Math.sin(a) * 1.6, 1.8, 1.3, "#efe2e6"); }
-        circle(ctx, fx, fy, 1.2, sg);
+      for (const [fx, fy, k] of [[c - 17, gy - 26, 0], [c + 19, gy - 33, 1], [c + 1, gy - 44, 2], [c - 6, gy - 14, 3]]) {   // wild roses, closing and browning at the end
+        const r = 2.3 * (1 - brown * 0.6);
+        if (hash(k, 9, 93) < brown * 0.9) continue;
+        for (let j = 0; j < 5; j++) { const a = j / 5 * TAU + k; ellipse(ctx, fx + Math.cos(a) * r, fy + Math.sin(a) * r * 0.8, r * 0.85, r * 0.65, mix("#f2dce4", "#a07a58", brown), "rgba(120,60,80,.35)", 0.4); }
+        circle(ctx, fx, fy, 1.2, mix(sg, "#6a5030", brown));
       }
+      ctx.restore();
       return smoke;
     }
     if (kind === "thornspitter") {
@@ -2343,39 +3072,79 @@ const R = (() => {
       return smoke;
     }
     if (kind === "watcher") {
-      // Watcher Bloom: a tall slender stem rising from a leafy rosette, crowned by an eye-like bloom: pale petals round a
-      // watchful eye whose iris glows in the owner's colour and turns toward its quarry; spore sacs hang beneath it,
-      // ready to burst at fliers
-      const by = s - 8, ey = 16, f = extra.face || 0, ic = mix(col, "#ffe9a0", 0.25);
-      ellipse(ctx, c + 12, by - 1, 20, 7, "rgba(0,0,0,.28)");
-      for (let i = 0; i < 7; i++) { const a = i / 7 * TAU + 0.2; ctx.fillStyle = org(ctx, c + Math.cos(a) * 9, by - 2 + Math.sin(a) * 4, 9, i % 2 ? "#4a6a34" : "#3a5428"); ctx.beginPath(); ctx.ellipse(c + Math.cos(a) * 10, by - 2 + Math.sin(a) * 4, 10, 3.4, a, 0, TAU); ctx.fill(); }
-      // the stem, swaying a little, with two leaves and the owner's ribbon
-      const sw = Math.sin(t * 0.8) * 1.5;
-      ctx.beginPath(); ctx.moveTo(c, by - 2); ctx.bezierCurveTo(c - 6, by - 20, c + 6 + sw, ey + 22, c + sw, ey + 6);
-      ctx.strokeStyle = "#1e2c14"; ctx.lineWidth = 5; ctx.lineCap = "round"; ctx.stroke(); ctx.strokeStyle = "#4e6e34"; ctx.lineWidth = 3; ctx.stroke(); ctx.strokeStyle = "rgba(200,230,150,.35)"; ctx.lineWidth = 1; ctx.translate(-1, 0); ctx.stroke(); ctx.translate(1, 0);
-      for (const [lx, ly, a] of [[c - 3, by - 18, -2.5], [c + 2, by - 30, -0.5]]) { ctx.fillStyle = org(ctx, lx, ly, 8, "#4e7034"); ctx.beginPath(); ctx.ellipse(lx + Math.cos(a) * 6, ly + Math.sin(a) * 3, 7, 2.6, a, 0, TAU); ctx.fill(); }
-      ctx.strokeStyle = col; ctx.lineWidth = 3; ctx.beginPath(); ctx.moveTo(c - 4, by - 24); ctx.lineTo(c + 4, by - 26); ctx.stroke();
-      line(ctx, c + 4, by - 26, c + 7, by - 18, col, 1.6);
-      // spore sacs under the bloom, pulsing
-      const ex = c + sw;
-      for (let i = 0; i < 3; i++) { const sx = ex - 7 + i * 7, sy = ey + 13 + (i === 1 ? 3 : 0), p = 0.7 + 0.3 * Math.sin(t * 3 + i * 2); line(ctx, ex + (i - 1) * 3, ey + 6, sx, sy - 3, "#3e5428", 1); halo(ctx, sx, sy, 6, "220,240,140", 0.3 * p); ellipse(ctx, sx, sy, 2.6 * p + 0.6, 3.2 * p + 0.6, org(ctx, sx, sy, 3.5, "#c8d878"), "#5a6a2a", 0.6); }
-      // petals round the eye, the back ones darker
-      const petal = (a, L, wd, base) => { ctx.fillStyle = org(ctx, ex + Math.cos(a) * L * 0.6, ey + Math.sin(a) * L * 0.5, L, base); ctx.beginPath(); ctx.ellipse(ex + Math.cos(a) * L * 0.6, ey + Math.sin(a) * L * 0.48, L * 0.6, wd, a, 0, TAU); ctx.fill(); ctx.strokeStyle = "rgba(60,30,50,.45)"; ctx.lineWidth = 0.6; ctx.stroke(); };
-      for (let i = 0; i < 9; i++) { const a = i / 9 * TAU + 0.15; if (Math.sin(a) < 0.2) petal(a, 17, 4.2, i % 2 ? "#c8a8c0" : "#b494b0"); }
-      for (let i = 0; i < 9; i++) { const a = i / 9 * TAU + 0.15; if (Math.sin(a) >= 0.2) petal(a, 17, 4.2, i % 2 ? "#d8b8d0" : "#c4a4bc"); }
-      halo(ctx, ex, ey, 18, rgbOf(ic).join(","), 0.18 + 0.1 * Math.sin(t * 2));
-      const blink = (t * 0.23 + c) % 1 < 0.03;
-      const sg2 = ctx.createRadialGradient(ex - 2, ey - 2, 1, ex, ey, 8); sg2.addColorStop(0, "#fffaf0"); sg2.addColorStop(0.8, "#e8d8d0"); sg2.addColorStop(1, "#b89090");
-      ellipse(ctx, ex, ey, 8, 7, sg2, "#4a2a3a", 1);
-      if (!blink) {
-        ctx.strokeStyle = "rgba(180,60,60,.45)"; ctx.lineWidth = 0.5; for (const a of [0.4, 2.6, 3.7, 5.6]) { ctx.beginPath(); ctx.moveTo(ex + Math.cos(a) * 7.5, ey + Math.sin(a) * 6.5); ctx.lineTo(ex + Math.cos(a + 0.2) * 5, ey + Math.sin(a + 0.2) * 4.5); ctx.stroke(); }
-        const look = f + Math.sin(t * 0.7) * 0.3, ix = ex + Math.cos(look) * 2.6, iy = ey + Math.sin(look) * 1.8;   // the iris turns toward its quarry
-        const ig = ctx.createRadialGradient(ix, iy, 0.5, ix, iy, 4.6); ig.addColorStop(0, mix(ic, "#ffffff", 0.5)); ig.addColorStop(0.6, ic); ig.addColorStop(1, shade(col, -0.5));
-        circle(ctx, ix, iy, 4.4, ig, shade(col, -0.7), 0.7);
-        ellipse(ctx, ix, iy, 1.2, 3, "#0a0608");
-        circle(ctx, ix - 1.4, iy - 1.6, 1, "rgba(255,255,255,.9)");
-      } else { ctx.fillStyle = "#b494b0"; ctx.beginPath(); ctx.ellipse(ex, ey, 8, 7, 0, 0, TAU); ctx.fill(); line(ctx, ex - 7, ey, ex + 7, ey, "#4a2a3a", 1); }
-      for (let i = 0; i < 5; i++) { const life = (t * 0.3 + i / 5) % 1; circle(ctx, ex + Math.sin(life * 6 + i * 2) * 10, ey - 6 - life * 40, 1, `rgba(220,240,150,${Math.sin(life * Math.PI) * 0.8})`); }   // drifting spores
+      // Quillspire: a gnarled, armoured thorn-pod squatting on clawed root legs, its crown a quiver of long barbed quills
+      // cocked at the sky (they lean toward the flier it is tracking). The quills it has just loosed are stubs that
+      // regrow before the next volley. A slit-pupilled eye glows in the pod's face and slowly scans round (it is a
+      // detector), with two smaller eyes beside it; the seams of its bark armour glow with the owner's colour
+      const by = s - 8, f = extra.face || 0, py = 33, ic = mix(col, "#ffcc70", 0.4), seam = mix(col, "#ffffff", 0.3);
+      const cd = (window.GAME_DATA && GAME_DATA.buildings.watcher && GAME_DATA.buildings.watcher.cd) || 0.8;
+      const fire = shotAge < 0.18 ? 1 - shotAge / 0.18 : 0, regrow = Math.min(1, shotAge / (cd * 0.8));
+      ellipse(ctx, c + 12, by - 1, 24, 7, "rgba(0,0,0,.3)");
+      ellipse(ctx, c, by - 2, 18, 6, org(ctx, c, by - 3, 18, "#4e4030"));
+      // clawed root legs gripping the earth, the back ones first
+      const legs = [[-20, -2, 4], [20, -1, -4], [-12, 3, 3], [13, 3, -3], [-4, 5, 2], [5, 5, -2]];
+      for (const [dx, dy, b] of legs.slice(0, 2)) root3(ctx, c + dx * 0.3, py + 8, c + dx, by + dy - 4, 5, b, "#3e3424", 1.4);
+      // the pod: a squat, tapering bulb of overlapping bark plates
+      const pod = () => { ctx.beginPath(); ctx.moveTo(c - 10, py + 13); ctx.bezierCurveTo(c - 19, py + 6, c - 17, py - 10, c - 8, py - 15); ctx.lineTo(c + 8, py - 15); ctx.bezierCurveTo(c + 17, py - 10, c + 19, py + 6, c + 10, py + 13); ctx.closePath(); };
+      ctx.save(); ctx.translate(c, py + 13); ctx.scale(1 + fire * 0.06, 1 - fire * 0.06); ctx.translate(-c, -py - 13);   // it flinches as it looses a volley
+      pod(); ctx.fillStyle = org(ctx, c, py - 2, 18, "#4c4a2e"); ctx.fill(); ctx.strokeStyle = "#141408"; ctx.lineWidth = 1.2; ctx.stroke();
+      ctx.save(); pod(); ctx.clip();
+      for (let r = 0; r < 5; r++) {                                                         // armour plates, row by row, glowing seams between
+        const yy = py - 13 + r * 6;
+        ctx.strokeStyle = alpha(seam, 0.35 + 0.25 * Math.sin(t * 1.8 + r)); ctx.lineWidth = 1; ctx.beginPath(); ctx.moveTo(c - 20, yy + 5); ctx.quadraticCurveTo(c, yy + 8, c + 20, yy + 5); ctx.stroke();
+        for (let k = 0; k < 6; k++) {
+          const x = c - 17 + k * 6.5 + (r % 2) * 3.2;
+          ctx.fillStyle = org(ctx, x, yy + 2, 4.5, r % 2 ? "#5c5836" : "#4a4a2c"); ctx.beginPath(); ctx.moveTo(x - 3.4, yy); ctx.quadraticCurveTo(x, yy - 1.5, x + 3.4, yy); ctx.quadraticCurveTo(x + 3, yy + 4.5, x, yy + 5.5); ctx.quadraticCurveTo(x - 3, yy + 4.5, x - 3.4, yy); ctx.fill();
+          ctx.strokeStyle = "rgba(16,16,6,.6)"; ctx.lineWidth = 0.6; ctx.stroke();
+        }
+      }
+      ctx.fillStyle = "rgba(255,240,200,.08)"; ctx.fillRect(c - 18, py - 16, 9, 30);           // light catching the left flank
+      ctx.restore();
+      for (const [x, y, sd] of [[c - 16, py - 4, -1], [c - 17, py + 4, -1], [c + 16, py - 5, 1], [c + 17, py + 3, 1], [c - 12, py + 10, -1], [c + 12, py + 10, 1]]) {   // hooked barbs on the flanks
+        ctx.fillStyle = "#d8cca0"; ctx.beginPath(); ctx.moveTo(x, y - 1.4); ctx.quadraticCurveTo(x + sd * 4, y - 1.5, x + sd * 5.5, y - 4); ctx.lineTo(x, y + 1.4); ctx.closePath(); ctx.fill();
+      }
+      // the eyes: a big slit-pupilled one in the pod's face scanning slowly round, two small ones beside it
+      const eye = (ex, ey, rx, ry, k, main) => {
+        const shut = (t * 0.21 + k * 0.37) % 1 < 0.035;
+        ellipse(ctx, ex, ey, rx + 1.4, ry + 1.4, "#24200e");                                   // the bark lids
+        if (shut) { line(ctx, ex - rx, ey, ex + rx, ey, "#6a6040", 0.9); return; }
+        halo(ctx, ex, ey, rx * 2.6, rgbOf(ic).join(","), main ? 0.35 + 0.12 * Math.sin(t * 2) : 0.3);
+        ctx.save(); ctx.beginPath(); ctx.ellipse(ex, ey, rx, ry, 0, 0, TAU); ctx.clip();
+        const lk = Math.sin(t * 0.5 + k) * 0.8 + Math.cos(f) * 0.3, lx = ex + lk * rx * 0.45, ly = ey + Math.sin(t * 0.37 + k) * ry * 0.25;
+        const ig = ctx.createRadialGradient(lx, ly, 0.3, lx, ly, ry * 1.4); ig.addColorStop(0, mix(ic, "#ffffff", 0.55)); ig.addColorStop(0.55, ic); ig.addColorStop(1, shade(col, -0.55));
+        ctx.fillStyle = ig; ctx.fillRect(ex - rx, ey - ry, rx * 2, ry * 2);
+        ellipse(ctx, lx, ly, main ? 0.9 : 0.5, ry * 0.85, "#0a0604");                        // the slit pupil
+        if (main) circle(ctx, lx - 1.6, ly - 1, 0.7, "rgba(255,255,255,.85)");
+        ctx.restore();
+      };
+      eye(c, py + 1, 5.6, 3, 0, true); eye(c - 9.5, py + 6, 2, 1.2, 1, false); eye(c + 9.5, py + 5, 2, 1.2, 2, false);
+      ctx.restore();
+      for (const [dx, dy, b] of legs.slice(2)) root3(ctx, c + dx * 0.4, py + 10, c + dx, by + dy - 4, 4.5, b, "#4a3e2a", 1.2);
+      for (let i = 0; i < 5; i++) circle(ctx, c - 10 + i * 5, py + 13 + (i % 2), 2.2, org(ctx, c - 10 + i * 5, py + 13, 2.2, WD.moss));   // moss round its foot
+      // the quiver: a dark socket at the crown, the quills fanned skyward and leaning toward its quarry
+      const lean = Math.cos(f) * 0.22, fore = Math.sin(f), qy = py - 15;
+      ellipse(ctx, c, qy, 9, 3.4, "#1a160a", "#0a0804", 0.8);
+      halo(ctx, c, qy, 9, rgbOf(seam).join(","), 0.3 + 0.15 * Math.sin(t * 2.2));
+      const quill = (i) => {
+        const u = (i - 4) / 4, a = -Math.PI / 2 + u * 0.68 + lean + Math.sin(i * 2.3) * 0.05, loosed = i >= 3 && i <= 5;
+        const L = (27 + (1 - Math.abs(u)) * 9 + (i % 2) * 3 - (fore < 0 ? 0 : fore * 4)) * (loosed ? 0.12 + 0.88 * regrow : 1);
+        const x0 = c + u * 6.5, y0 = qy + Math.abs(u) * 1.5, x1 = x0 + Math.cos(a) * L, y1 = y0 + Math.sin(a) * L;
+        // a long needle, thick at the root and tapering to a hardened, barbed point
+        const nx = -Math.sin(a), ny = Math.cos(a);
+        ctx.beginPath(); ctx.moveTo(x0 + nx * 1.5, y0 + ny * 1.5); ctx.lineTo(x1, y1); ctx.lineTo(x0 - nx * 1.5, y0 - ny * 1.5); ctx.closePath();
+        ctx.fillStyle = i % 2 ? "#e2d6ae" : "#cbbf94"; ctx.fill(); ctx.strokeStyle = "rgba(30,24,10,.8)"; ctx.lineWidth = 0.6; ctx.stroke();
+        line(ctx, x0 + (x1 - x0) * 0.35 - nx * 1, y0 + (y1 - y0) * 0.35 - ny * 1, x0 + (x1 - x0) * 0.35 + nx * 1, y0 + (y1 - y0) * 0.35 + ny * 1, "#4a3e24", 0.7);   // a dark band
+        line(ctx, x0 + (x1 - x0) * 0.78, y0 + (y1 - y0) * 0.78, x1, y1, "#3a1810", 1);         // the dark tip
+        line(ctx, x0 + (x1 - x0) * 0.86, y0 + (y1 - y0) * 0.86, x0 + (x1 - x0) * 0.8 + nx * 1.8, y0 + (y1 - y0) * 0.8 + ny * 1.8, "#3a1810", 0.7);   // barb
+        line(ctx, x0, y0, x0 + Math.cos(a) * 2, y0 + Math.sin(a) * 2, alpha(seam, 0.7), 1.8);   // the glowing socket of each quill
+      };
+      for (let i = 0; i < 9; i += 2) quill(i);
+      for (let i = 1; i < 9; i += 2) quill(i);
+      if (fire > 0) {                                                                          // a volley leaving the crown
+        halo(ctx, c + lean * 20, qy - 16, 12, "230,240,180", 0.6 * fire);
+        for (let k = 0; k < 3; k++) { const a = -Math.PI / 2 + lean + (k - 1) * 0.12, d = 26 + (1 - fire) * 30; line(ctx, c + Math.cos(a) * d, qy + Math.sin(a) * d, c + Math.cos(a) * (d + 7), qy + Math.sin(a) * (d + 7), "#efe4c0", 1.4); }
+      }
+      banner(ctx, 7, s - 4, 22, col, t, 6);
       return smoke;
     }
     return courtBuilding(ctx, kind, col, s, t, extra, smoke);      // bloom bulb
@@ -2635,10 +3404,97 @@ const R = (() => {
     if (live) for (let i = 0; i < 6; i++) { const life = (t * 0.3 + i / 6) % 1; circle(ctx, c + Math.sin(i * 2.2 + life * 4) * 8, cy - 8 - life * 34, 1.2, `rgba(${lr},${Math.sin(life * Math.PI) * 0.9})`); }   // tribute rising
   }
 
+  // ---- working cues: drawn only while a building trains or researches (extra.fl bit 64; extra.qk = what it is making,
+  // extra.qp = its progress 0..100). Each building has its own: lit interiors, moving machinery, gathering light
+  function isResearch(k) { const D = window.GAME_DATA; return !!(k && D && D.upgrades && D.upgrades[k]); }
+  function qFrac(extra, t) { return extra.qp != null && extra.qk ? Math.max(0.05, extra.qp / 100) : 0.35 + 0.3 * Math.sin(t * 0.4); }
+  // the machine taking shape on a factory floor: a dark, backlit silhouette finished up to `p` (bottom up), the rest a
+  // faint outline. fy is the floor line; about 22 px tall at sc 1
+  function chassisSil(ctx, kind, cx, fy, sc, p, rim) {
+    const shape = () => {
+      ctx.beginPath();
+      if (kind === "spider" || kind === "mite") {
+        ctx.ellipse(0, -7, 8, 4.5, 0, 0, TAU); ctx.moveTo(6, -9); ctx.arc(9, -9, 3, 0, TAU); ctx.fill();
+        ctx.beginPath(); for (const sd of [-1, 1]) for (let k = 0; k < 3; k++) { ctx.moveTo((k - 1) * 3, -6); ctx.lineTo(sd * (7 + k * 2) + (k - 1) * 2, -13 + k); ctx.lineTo(sd * (10 + k * 2.5) + (k - 1) * 2, 0); }
+        ctx.lineWidth = 1.6; ctx.stroke();
+      } else if (kind === "walker") {
+        ctx.roundRect(-7, -22, 14, 9, 2); ctx.rect(5, -20, 9, 2.6); ctx.arc(-2, -23, 3.5, Math.PI, 0); ctx.fill();
+        ctx.beginPath(); ctx.moveTo(-3, -13); ctx.lineTo(-6, -7); ctx.lineTo(-4, 0); ctx.moveTo(3, -13); ctx.lineTo(6, -7); ctx.lineTo(5, 0); ctx.lineWidth = 2.6; ctx.stroke();
+      } else if (kind === "ironclad") {
+        ctx.roundRect(-14, -8, 28, 8, 3); ctx.ellipse(-1, -10, 7, 3.6, 0, 0, TAU); ctx.rect(4, -12, 13, 2.4); ctx.fill();
+      } else if (kind === "mortar") {
+        ctx.roundRect(-11, -8, 22, 8, 3); ctx.fill(); ctx.beginPath(); ctx.moveTo(-1, -7); ctx.lineTo(6, -20); ctx.lineWidth = 6; ctx.stroke();
+      } else if (kind === "gyro") {
+        ctx.ellipse(0, -9, 9, 4.5, 0, 0, TAU); ctx.rect(6, -10, 9, 2); ctx.rect(-1, -18, 2, 6); ctx.fill();
+        ctx.beginPath(); ctx.moveTo(-5, -4); ctx.lineTo(-7, 0); ctx.moveTo(5, -4); ctx.lineTo(7, 0); ctx.lineWidth = 1.2; ctx.stroke();
+      } else if (kind === "dropship" || kind === "dreadnought" || kind === "balloon") {
+        ctx.ellipse(0, -15, 16, 6.5, 0, 0, TAU); ctx.roundRect(-6, -8, 12, 5, 1.5); ctx.moveTo(-16, -15); ctx.lineTo(-20, -21); ctx.lineTo(-20, -9); ctx.fill();
+      } else { ctx.roundRect(-9, -12, 18, 12, 2); ctx.fill(); }
+    };
+    ctx.save(); ctx.translate(cx, fy); ctx.scale(sc, sc);
+    ctx.fillStyle = ctx.strokeStyle = "rgba(20,12,6,.3)"; ctx.lineCap = "round"; shape();
+    ctx.beginPath(); ctx.rect(-30, -26 * p, 60, 26 * p + 2); ctx.clip();
+    ctx.fillStyle = ctx.strokeStyle = "#1a1008"; shape();
+    if (rim) { ctx.translate(0.8, -0.6); ctx.fillStyle = ctx.strokeStyle = rim; ctx.globalAlpha = 0.35; shape(); }
+    ctx.restore();
+  }
+  // a factory's assembly bay seen through its open doors while it works: hot light, a hook running along the crane
+  // rail, the machine taking shape on the floor and the blue-white stutter of welding torches on it
+  function assemblyBay(ctx, x, y, w, h, extra, t, sc) {
+    const ig = ctx.createLinearGradient(0, y, 0, y + h);
+    ig.addColorStop(0, "#3a2210"); ig.addColorStop(0.55, "#a85a24"); ig.addColorStop(1, "#ffc878");
+    ctx.fillStyle = ig; ctx.fillRect(x, y, w, h);
+    ctx.save(); ctx.beginPath(); ctx.rect(x, y, w, h); ctx.clip();
+    for (let k = x + 5; k < x + w; k += 9) line(ctx, k, y, k, y + h, "rgba(50,24,8,.4)", 1.1, "butt");     // girders of the back wall
+    line(ctx, x, y + 2.5, x + w, y + 2.5, "#24160a", 2, "butt");                                       // crane rail
+    const hx = x + w / 2 + Math.sin(t * 0.8) * (w / 2 - 5), hl = h * (0.32 + 0.12 * Math.sin(t * 1.7));
+    rrect(ctx, hx - 3, y + 1, 6, 3.5, 1, "#1a1008");
+    line(ctx, hx, y + 4, hx, y + hl, "#1a1008", 0.8);
+    ctx.beginPath(); ctx.arc(hx, y + hl + 2, 2, -Math.PI / 2, Math.PI * 0.9); ctx.strokeStyle = "#1a1008"; ctx.lineWidth = 1.2; ctx.stroke();
+    const cx = x + w / 2 + Math.sin(t * 0.3) * w * 0.06;
+    chassisSil(ctx, extra.qk, cx, y + h - 1.5, sc, qFrac(extra, t), "#ffd8a0");
+    const ph = Math.floor(t * 6), on = (t * 6) % 1 < 0.6 && hash(ph, 3, 41) < 0.75;
+    if (on) {                                                                                    // welding torch
+      const wx = cx + (hash(ph, 1, 41) - 0.5) * 18 * sc, wy = y + h - 3 - hash(ph, 2, 41) * 12 * sc;
+      halo(ctx, wx, wy, 8, "180,215,255", 0.85); circle(ctx, wx, wy, 1.2, "#ffffff");
+      for (let k = 0; k < 3; k++) { const a = -0.5 - hash(ph, k + 5, 41) * 2.2; line(ctx, wx, wy, wx + Math.cos(a) * 4, wy - Math.sin(a) * 4 + 2, "rgba(255,230,160,.9)", 0.7); }
+    }
+    ctx.restore();
+    line(ctx, x, y + h - 0.5, x + w, y + h - 0.5, "rgba(255,220,150,.55)", 1, "butt");                // light spilling over the sill
+  }
+  // a figure of gathering light (a Court unit being called), faint at first and brightening with progress p
+  function lightFigure(ctx, x, by, h, p, rgb, t) {
+    const a = 0.2 + 0.7 * p, bob = Math.sin(t * 2) * 0.6;
+    halo(ctx, x, by - h * 0.5, h * 0.75, rgb, 0.3 * a);
+    ctx.save(); ctx.globalAlpha = a; ctx.fillStyle = `rgba(${rgb},.85)`;
+    ctx.beginPath(); ctx.arc(x, by - h * 0.86 + bob, h * 0.12, 0, TAU); ctx.fill();
+    ctx.beginPath(); ctx.moveTo(x - h * 0.13, by - h * 0.72 + bob); ctx.quadraticCurveTo(x - h * 0.2, by - h * 0.3, x - h * 0.17, by); ctx.lineTo(x + h * 0.17, by); ctx.quadraticCurveTo(x + h * 0.2, by - h * 0.3, x + h * 0.13, by - h * 0.72 + bob); ctx.closePath(); ctx.fill();
+    ctx.strokeStyle = "rgba(40,70,60,.45)"; ctx.lineWidth = 0.7; ctx.stroke();                     // a soft edge so it reads on bright light
+    ctx.restore();
+  }
+  // motes of light spiralling round a point (Court working cue)
+  function moteSwirl(ctx, x, y, rx, ry, n, t, rgb, col, rise) {
+    for (let i = 0; i < n; i++) {
+      const life = (t * 0.35 + i / n) % 1, a = t * 1.6 + i * TAU / n, r = 1 - life * 0.5;
+      const px = x + Math.cos(a) * rx * r, py = y + Math.sin(a) * ry * r - life * (rise || 0), al = Math.sin(life * Math.PI);
+      circle(ctx, px, py, 1 + (i % 3 === 0 ? 0.6 : 0), i % 4 === 0 && col ? alpha(col, al) : `rgba(${rgb},${al * 0.95})`);
+    }
+  }
+  function leafSwirl(ctx, x, y, rx, ry, n, t, col) {
+    for (let i = 0; i < n; i++) {
+      const life = (t * 0.3 + i / n) % 1, a = t * 1.3 + i * TAU / n, px = x + Math.cos(a) * rx, py = y + Math.sin(a) * ry - life * 10;
+      ctx.save(); ctx.translate(px, py); ctx.rotate(a * 2 + i); ctx.globalAlpha = Math.sin(life * Math.PI);
+      ellipse(ctx, 0, 0, 2.2, 1, i % 3 === 0 ? mix(col, "#a8e080", 0.5) : i % 2 ? "#9ad070" : "#cfe890");
+      ctx.restore();
+    }
+  }
+
   function building(ctx, kind, col, s, t, extra) {
     const smoke = [];
     extra = extra || {};
+    const work = !!((extra.fl || 0) & 64);
     if (kind === "mine") return buildingFlat(ctx, kind, col, s, t, extra);
+    if (kind === "roost" || kind === "slipway") return bossBuilding(ctx, kind, col, s, t, extra);
     if (kind === "spire" || kind === "relic") {
       // neutral ruins, drawn squat like the Court's
       ctx.save(); ctx.translate(0, s); ctx.scale(1, 0.82); ctx.translate(0, -s);
@@ -2686,6 +3542,10 @@ const R = (() => {
       rrect(ctx, px - 4, top + d - 4, pw + 8, 6, 1, BR.stone, BR.stoneDk, 0.8);
       for (let i = 0; i < 4; i++) { const cx = px + 4 + i * 12; rrect(ctx, cx, front + 4, 4, h - 8, 1, BR.marble, BR.marbleDk, 0.8); }
       rrect(ctx, px + 15, front + 12, 14, h - 16, 1, "#3a2614", "#1a1008", 0.8);       // doors
+      if (work) {                                                                       // thrown open on the lit hall, a new hand stepping out
+        rrect(ctx, px + 17, front + 13, 10, h - 17, 1, "#f2c878");
+        const ex = px + 22 + Math.sin(t * 1.3) * 2; circle(ctx, ex, front + h - 11, 1.8, "#2a1a10"); ctx.fillStyle = "#2a1a10"; ctx.fillRect(ex - 1.8, front + h - 9.5, 3.6, 5.5);
+      }
       rrect(ctx, px - 2, front - 1, pw + 4, 5, 1, BR.marble, BR.marbleDk, 0.8);
       ctx.fillStyle = BR.marble; ctx.beginPath(); ctx.moveTo(px - 3, front - 1); ctx.lineTo(px + pw / 2, front - 13); ctx.lineTo(px + pw + 3, front - 1); ctx.closePath(); ctx.fill();
       ctx.strokeStyle = BR.marbleDk; ctx.lineWidth = 1; ctx.stroke();
@@ -2700,7 +3560,8 @@ const R = (() => {
       for (let i = 0; i < 12; i++) { const a = i / 12 * TAU; line(ctx, tx + 11 + Math.cos(a) * 6, tb - th + 13 + Math.sin(a) * 6, tx + 11 + Math.cos(a) * 7, tb - th + 13 + Math.sin(a) * 7, "#333", 0.8); }
       line(ctx, tx + 11, tb - th + 13, tx + 11 + Math.cos(t / 20 - 1.57) * 4.5, tb - th + 13 + Math.sin(t / 20 - 1.57) * 4.5, "#111", 1.5);
       line(ctx, tx + 11, tb - th + 13, tx + 11 + Math.cos(t / 2 - 1.57) * 6.5, tb - th + 13 + Math.sin(t / 2 - 1.57) * 6.5, "#111", 1);
-      win3(ctx, tx + 4, tb - th + 28, 5, 10, true, false); win3(ctx, tx + 13, tb - th + 28, 5, 10, true, false);
+      win3(ctx, tx + 4, tb - th + 28, 5, 10, true, work); win3(ctx, tx + 13, tb - th + 28, 5, 10, true, work);   // the tower lit while it works
+      if (work) halo(ctx, tx + 11, tb - th + 13, 14, "255,230,160", 0.3 + 0.1 * Math.sin(t * 2));                // the clock face glows
       // belfry + spire
       rrect(ctx, tx - 2, tb - th - 4, tw + 4, 5, 1, BR.stone, BR.stoneDk, 0.8);
       ctx.fillStyle = BR.slate; ctx.beginPath(); ctx.moveTo(tx - 2, tb - th - 4); ctx.lineTo(tx + tw / 2, tb - th - 34); ctx.lineTo(tx + tw + 2, tb - th - 4); ctx.closePath(); ctx.fill();
@@ -2757,7 +3618,14 @@ const R = (() => {
       // a stone garrison: crenellated walls, squat corner turrets, an iron-gated arch and a drill yard
       const x = 8, w = s - 16, top = 18, d = 48, h = 26, front = top + d - h;
       rrect(ctx, 6, top + d + 2, s - 12, s - top - d - 6, 3, "#a89470", "#6d5a34", 1);   // drill yard
-      for (let i = 0; i < 4; i++) for (let j = 0; j < 2; j++) { const px = 22 + i * 10, py = top + d + 10 + j * 8; circle(ctx, px, py, 2.2, col, "#000", 0.5); circle(ctx, px + 0.4, py - 0.6, 1.2, "#1f2233"); }
+      // recruits on the drill yard: standing easy while idle, marching up and down in step while it trains
+      const mx = work ? Math.sin(t * 0.9) * 9 : 0;
+      for (let i = 0; i < 4; i++) for (let j = 0; j < 2; j++) {
+        const px = 22 + i * 10 + mx, py = top + d + 10 + j * 8 - (work ? Math.abs(Math.sin(t * 6 + j)) * 1.2 : 0);
+        circle(ctx, px, py, 2.2, col, "#000", 0.5); circle(ctx, px + 0.4, py - 0.6, 1.2, "#1f2233");
+        if (work) line(ctx, px + 1.6, py - 0.5, px + 3.2, py - 3.4, "#3a2a18", 0.8);                  // shouldered rifles
+      }
+      if (work) { const sx = 16 + mx * 0.6; circle(ctx, sx, top + d + 14, 2.4, mix(col, "#000", 0.3), "#000", 0.5); circle(ctx, sx, top + d + 13.4, 1.3, "#5a1a10"); }   // the drill sergeant
       shadow3(ctx, x, top, w, d, 34);
       // the walls run all the way round: rear wall with its own turrets, side wall-walks, and a slate-roofed
       // barrack hall standing inside the courtyard, so the back reads as more of the same fortress
@@ -2783,15 +3651,22 @@ const R = (() => {
       }
       wall3(ctx, x, front, w, h, "#9a8a72", "#5e5242");
       for (let bx = x + 1; bx < x + w - 3; bx += 8) rrect(ctx, bx, front - 5, 5, 6, 0.5, "#aa9c82", "#4a4034", 0.8);   // battlements
-      for (let i = 0; i < 6; i++) { const wx = x + 22 + i * (w - 44) / 5; rrect(ctx, wx - 1.3, front + 6, 2.6, 10, 1, "#1a1410"); }   // arrow slits
+      for (let i = 0; i < 6; i++) { const wx = x + 22 + i * (w - 44) / 5; rrect(ctx, wx - 1.3, front + 6, 2.6, 10, 1, work ? `rgba(255,${170 + 40 * Math.sin(t * 7 + i * 2)},80,.95)` : "#1a1410"); }   // arrow slits (lamplit while it trains)
       // gatehouse: arched opening with an iron portcullis, regimental banner over it
       const gx = s / 2;
       rrect(ctx, gx - 13, front - 9, 26, h + 9, 1, "#a89a80", "#4a4034", 1);
       for (let bx = gx - 13; bx < gx + 12; bx += 6) rrect(ctx, bx, front - 13, 4, 5, 0.5, "#b0a288", "#4a4034", 0.6);
-      ctx.fillStyle = "#14100c"; ctx.beginPath(); ctx.moveTo(gx - 8, front + h); ctx.lineTo(gx - 8, front + 8); ctx.arc(gx, front + 8, 8, Math.PI, 0); ctx.lineTo(gx + 8, front + h); ctx.closePath(); ctx.fill();
+      // the gate: portcullis down and dark while idle; while it trains the portcullis is raised on a torchlit courtyard
+      ctx.beginPath(); ctx.moveTo(gx - 8, front + h); ctx.lineTo(gx - 8, front + 8); ctx.arc(gx, front + 8, 8, Math.PI, 0); ctx.lineTo(gx + 8, front + h); ctx.closePath();
+      if (work) { const gg = ctx.createLinearGradient(0, front, 0, front + h); gg.addColorStop(0, "#4a2a12"); gg.addColorStop(1, `rgba(255,${180 + 30 * Math.sin(t * 9)},90,1)`); ctx.fillStyle = gg; } else ctx.fillStyle = "#14100c";
+      ctx.fill();
+      if (work) { const fx = gx + Math.sin(t * 0.9) * 3; circle(ctx, fx, front + h - 9, 2, "#2a1a10"); ctx.fillStyle = "#2a1a10"; ctx.fillRect(fx - 2, front + h - 7, 4, 7); }   // a recruit marching out
+      const pb = work ? front + 9 : front + h;                                             // the portcullis' lower edge
       ctx.strokeStyle = "#4a4d56"; ctx.lineWidth = 1.1;
-      for (let k = -6; k <= 6; k += 3) { ctx.beginPath(); ctx.moveTo(gx + k, front + 3); ctx.lineTo(gx + k, front + h); ctx.stroke(); }
-      for (let yy = front + 6; yy < front + h; yy += 4) { ctx.beginPath(); ctx.moveTo(gx - 8, yy); ctx.lineTo(gx + 8, yy); ctx.stroke(); }
+      for (let k = -6; k <= 6; k += 3) { ctx.beginPath(); ctx.moveTo(gx + k, front + 3); ctx.lineTo(gx + k, pb); ctx.stroke(); }
+      for (let yy = front + 6; yy < pb; yy += 4) { ctx.beginPath(); ctx.moveTo(gx - 8, yy); ctx.lineTo(gx + 8, yy); ctx.stroke(); }
+      if (work) for (let k = -6; k <= 6; k += 3) line(ctx, gx + k, pb, gx + k, pb + 2, "#4a4d56", 1.1);   // spikes
+      if (work) for (const sd of [-1, 1]) { const tx2 = gx + sd * 16, ty = front + 6; line(ctx, tx2, ty + 4, tx2, ty, "#3a2a18", 1.2); halo(ctx, tx2, ty - 2, 7, "255,170,60", 0.55 + 0.2 * Math.sin(t * 11 + sd)); circle(ctx, tx2, ty - 1.5, 1.6, "#ffd070"); }   // gate torches
       rrect(ctx, gx - 4, front - 7, 8, 10, 1, col, "rgba(0,0,0,.5)", 0.8);
       line(ctx, gx - 3, front - 5, gx + 3, front + 1, "#e8e0c8", 1); line(ctx, gx + 3, front - 5, gx - 3, front + 1, "#e8e0c8", 1);   // crossed rifles
       // corner turrets
@@ -2809,8 +3684,14 @@ const R = (() => {
       const x = 8, w = s - 16, top = 28, d = s - top - 8, h = 26, front = top + d - h;
       shadow3(ctx, x, top, w, d, 52);
       wall3(ctx, x, front, w, h, BR.marble, BR.marbleDk, false);
+      if (work) {
+        // researching: lamplight in the tall windows between the columns, a chalkboard glowing with aether-blue sums
+        for (let i = 0; i < 5; i++) { const wx = x + 6 + (i + 0.5) * (w - 16) / 5 + 2; if (Math.abs(wx - s / 2) < 6) continue; rrect(ctx, wx - 3, front + 7, 6, h - 12, 1, i === 0 ? "#22302a" : `rgba(255,${200 + 20 * Math.sin(t * 3 + i)},120,.85)`); }
+        const bx = x + 6 + 0.5 * (w - 16) / 5 + 2;
+        for (let k = 0; k < 3; k++) line(ctx, bx - 2, front + 10 + k * 4, bx - 2 + 2 + hash(Math.floor(t * 0.7), k, 51) * 2.5, front + 10 + k * 4, "rgba(140,230,255,.95)", 0.8);
+      }
       for (let i = 0; i < 6; i++) { const cx = x + 6 + i * (w - 16) / 5; rrect(ctx, cx, front + 5, 4, h - 7, 1, "#faf6ea", BR.marbleDk, 0.8); }
-      rrect(ctx, s / 2 - 5, front + 10, 10, h - 10, 1, "#3a2614");
+      rrect(ctx, s / 2 - 5, front + 10, 10, h - 10, 1, work ? "#f0c070" : "#3a2614");
       flat3(ctx, x, top - h, w, d, "#cfc6b0");
       ctx.fillStyle = BR.marble; ctx.beginPath(); ctx.moveTo(x + 10, front); ctx.lineTo(s / 2, front - 12); ctx.lineTo(x + w - 10, front); ctx.closePath(); ctx.fill();
       ctx.strokeStyle = BR.marbleDk; ctx.lineWidth = 1; ctx.stroke();
@@ -2823,8 +3704,18 @@ const R = (() => {
       ctx.fillStyle = dg; ctx.beginPath(); ctx.ellipse(dc, db - 8, 20, 22, 0, Math.PI, 0); ctx.closePath(); ctx.fill();
       ctx.strokeStyle = "#3d2b0e"; ctx.stroke();
       for (let i = 1; i < 5; i++) { ctx.beginPath(); ctx.ellipse(dc, db - 8, 20 * Math.cos(i / 5 * Math.PI / 2 + 0.3) , 22, 0, Math.PI, 0); ctx.strokeStyle = "rgba(60,40,10,.25)"; ctx.stroke(); }
-      ctx.save(); ctx.translate(dc, db - 22); ctx.rotate(-0.5 + Math.sin(t * 0.15) * 0.4);
-      rrect(ctx, -2, -3, 26, 6, 2, C.brassDark, C.brassLight, 1); ctx.restore();
+      if (work) {
+        // the observing slit thrown open and glowing, the telescope sweeping the sky, stars pricking out above it
+        ctx.save(); ctx.beginPath(); ctx.ellipse(dc, db - 8, 20, 22, 0, Math.PI, 0); ctx.clip();
+        const sg = ctx.createLinearGradient(0, db - 30, 0, db - 8); sg.addColorStop(0, "rgba(160,220,255,.95)"); sg.addColorStop(1, "rgba(40,60,110,.9)");
+        ctx.fillStyle = sg; ctx.fillRect(dc - 4, db - 32, 8, 26); ctx.restore();
+        halo(ctx, dc, db - 22, 16, "150,210,255", 0.35 + 0.15 * Math.sin(t * 2));
+        for (let i = 0; i < 5; i++) { const tw = Math.sin(t * 3 + i * 1.7); if (tw > 0) { const sx = dc - 20 + hash(i, 1, 52) * 52, sy = db - 46 - hash(i, 2, 52) * 18; line(ctx, sx - 2 * tw, sy, sx + 2 * tw, sy, "rgba(230,240,255,.9)", 0.7); line(ctx, sx, sy - 2 * tw, sx, sy + 2 * tw, "rgba(230,240,255,.9)", 0.7); } }
+      }
+      ctx.save(); ctx.translate(dc, db - 22); ctx.rotate(work ? -0.9 + Math.sin(t * 0.5) * 0.6 : -0.5);
+      rrect(ctx, -2, -3, 26, 6, 2, C.brassDark, C.brassLight, 1);
+      if (work) circle(ctx, 25, 0, 2.2, "rgba(190,230,255,.9)");
+      ctx.restore();
       flag3(ctx, x + 4, front, 26, col, t);
     } else if (kind === "foundry" || kind === "heavyfoundry") {
       // the Heavy Foundry refit: armour-plated gunmetal walls, a big assembly bay with hazard-striped doors,
@@ -2847,21 +3738,35 @@ const R = (() => {
         for (let bx = x; bx < x + w; bx += 16) { line(ctx, bx, front, bx, front + h, "rgba(0,0,0,.45)", 1.2); for (let yy = front + 4; yy < front + h; yy += 8) circle(ctx, bx + 2.5, yy, 0.9, "#9aa0a8"); }
         rrect(ctx, x, front + 2, w, 4, 0, col, "rgba(0,0,0,.4)", 0.6);
         // assembly bay: wide doors with hazard stripes, half open on a glowing interior
-        const dx = x + 50, dw = w - 56, dy = front + 8, dh = h - 8;
+        // shut while idle; rolled open on the lit assembly floor while it builds
+        const dx = x + 50, dw = w - 56, dy = front + 8, dh = h - 8, lw = work ? 0.16 : 0.5;
         rrect(ctx, dx - 2, dy - 2, dw + 4, dh + 2, 1, "#2a2d33", "#000", 1);
-        const ig = ctx.createLinearGradient(0, dy, 0, dy + dh); ig.addColorStop(0, "#5a3a1a"); ig.addColorStop(1, "#f0a050");
-        ctx.fillStyle = ig; ctx.fillRect(dx + dw * 0.3, dy, dw * 0.4, dh);
-        for (const [px, pw] of [[dx, dw * 0.3], [dx + dw * 0.7, dw * 0.3]]) {
+        if (work) assemblyBay(ctx, dx + dw * lw, dy, dw * (1 - 2 * lw), dh, extra, t, 1);
+        for (const [px, pw] of [[dx, dw * lw], [dx + dw * (1 - lw), dw * lw]]) {
           rrect(ctx, px, dy, pw, dh, 0, "#5c616a", "#16181c", 1);
           ctx.save(); ctx.beginPath(); ctx.rect(px, dy + dh - 6, pw, 6); ctx.clip();
           for (let k = -6; k < pw + 6; k += 6) { ctx.fillStyle = (k / 6) % 2 ? "#e0b020" : "#151515"; ctx.beginPath(); ctx.moveTo(px + k, dy + dh); ctx.lineTo(px + k + 6, dy + dh - 6); ctx.lineTo(px + k + 12, dy + dh - 6); ctx.lineTo(px + k + 6, dy + dh); ctx.fill(); }
           ctx.restore();
         }
-        // an ironclad hull taking shape inside
-        rrect(ctx, dx + dw * 0.33, dy + dh - 10, dw * 0.34, 8, 3, "#3c4048", "#111", 0.8);
+        if (!work) line(ctx, dx + dw / 2, dy, dx + dw / 2, dy + dh, "#16181c", 1.2);                   // the closed doors' seam
+        if (work) for (const lx of [dx - 2, dx + dw + 2]) { halo(ctx, lx, dy - 3, 5, "255,170,60", 0.6 + 0.4 * Math.sin(t * 6 + lx)); circle(ctx, lx, dy - 3, 1.3, "#ffd070"); }   // amber warning lamps
       } else {
         for (let bx = x + 8; bx < x + w; bx += 12) line(ctx, bx, front, bx, front + h, "rgba(0,0,0,.25)", 1);   // corrugation
-        winRow(ctx, x + 50, front + 4, w - 54, 4, 7, 10, true);
+        // the assembly hangar: a roller shutter under a row of small clerestory windows. Down while idle; rolled
+        // up on the lit floor (crane, welding, the machine taking shape) while it builds
+        winRow(ctx, x + 52, front + 1, w - 56, 6, 4, 4, false);
+        const dx = x + 52, dw = w - 58, dy = front + 8, dh = h - 8, up = work ? 0.84 + 0.03 * Math.sin(t * 0.7) : 0;
+        rrect(ctx, dx - 2, dy - 2, dw + 4, dh + 2, 1, "#2a2a2e", "#000", 1);
+        if (work) assemblyBay(ctx, dx, dy, dw, dh, extra, t, 0.85);
+        const sh = dh * (1 - up);
+        if (sh > 0.5) {
+          const sg = ctx.createLinearGradient(0, dy, 0, dy + sh); sg.addColorStop(0, "#6a6e76"); sg.addColorStop(1, "#3a3d44");
+          ctx.fillStyle = sg; ctx.fillRect(dx, dy, dw, sh);
+          for (let yy = dy + sh - 2; yy > dy; yy -= 3) line(ctx, dx, yy, dx + dw, yy, "rgba(0,0,0,.35)", 0.8, "butt");
+          rrect(ctx, dx, dy + sh - 2.5, dw, 2.5, 0.5, "#8a8e96", "#1a1a1e", 0.6);
+        }
+        rrect(ctx, dx - 3, dy - 4, dw + 6, 4, 1, C.brass, C.brassDark, 0.8);                       // shutter box
+        if (work) { halo(ctx, dx + dw + 3, dy - 2, 5, "255,170,60", 0.6 + 0.4 * Math.sin(t * 6)); circle(ctx, dx + dw + 3, dy - 2, 1.3, "#ffd070"); }
       }
       // furnace doors with molten glow
       rrect(ctx, x + 10, front + 10, 34, h - 10, 3, "#1a0e08", "#000", 1);
@@ -2869,7 +3774,6 @@ const R = (() => {
       const fg = ctx.createRadialGradient(x + 27, front + 24, 2, x + 27, front + 24, 24);
       fg.addColorStop(0, `rgba(255,230,140,${fl})`); fg.addColorStop(0.5, `rgba(255,120,30,${fl * 0.8})`); fg.addColorStop(1, "rgba(120,30,0,0)");
       circle(ctx, x + 27, front + 24, 24, fg);
-      if (!heavy) rrect(ctx, x + 48, front + 18, 70, 4, 1, C.brass, C.brassDark, 0.8);   // conveyor rail
       rrect(ctx, x + w - 20, front - 4, 16, 8, 2, col, "#000", 1);
       if (heavy) {
         // gantry crane straddling the roof: two A-frame legs, a team-painted girder, a trolley with a hull plate
@@ -2880,16 +3784,16 @@ const R = (() => {
         }
         rrect(ctx, x - 2, gy - 5, w + 4, 8, 1, col, "#000", 1);
         for (let k = x + 4; k < x + w; k += 8) line(ctx, k, gy - 4, k + 4, gy + 2, "rgba(0,0,0,.35)", 1);
-        const tx = x + w / 2 + Math.sin(t * 0.35) * (w / 2 - 16);
+        const tx = x + w / 2 + (work ? Math.sin(t * 0.35) * (w / 2 - 16) : 12);           // the trolley only runs while it builds
         rrect(ctx, tx - 7, gy - 2, 14, 7, 1, "#3a3d44", "#000", 0.8);
         line(ctx, tx - 3, gy + 5, tx - 3, gy + 22, "#111", 1); line(ctx, tx + 3, gy + 5, tx + 3, gy + 22, "#111", 1);
-        ctx.save(); ctx.translate(tx, gy + 26); ctx.rotate(Math.sin(t * 1.1) * 0.08);
+        ctx.save(); ctx.translate(tx, gy + 26); ctx.rotate(Math.sin(t * 1.1) * (work ? 0.08 : 0.015));
         rrect(ctx, -13, -4, 26, 9, 3, metal(ctx, -2, -2, 12, C.iron, C.ironLight, C.ironDark), "#0d0d0f", 1);
         rivets(ctx, [[-9, 0], [-3, 0], [3, 0], [9, 0]], C.ironLight);
         ctx.restore();
       } else {
         // crane on the roof edge
-        ctx.save(); ctx.translate(x + w - 14, top - h + 10); ctx.rotate(2.6 + Math.sin(t * 0.3) * 0.5);
+        ctx.save(); ctx.translate(x + w - 14, top - h + 10); ctx.rotate(2.6 + (work ? Math.sin(t * 0.3) * 0.5 : 0.2));
         rrect(ctx, -2, -3, 36, 6, 1, C.brass, C.brassDark, 1); line(ctx, 32, 0, 32, 10, "#222", 1); ctx.restore();
       }
     } else if (kind === "works") {
@@ -2901,7 +3805,8 @@ const R = (() => {
       cyl3(ctx, tc, tb, 7, 22, C.copper, C.copperDark);
       for (let k = 0; k < 4; k++) ellipse(ctx, tc, tb - 4 - k * 5, 7.5, 3, null, C.copperDark, 1);
       circle(ctx, tc, tb - 26, 5, metal(ctx, tc - 1, tb - 27, 5, "#bbb", "#fff", "#666"), "#333", 0.8);
-      if ((t * 3 + s) % 2.3 < 0.3) {
+      if (work) halo(ctx, tc, tb - 26, 14, "170,210,255", 0.35 + 0.25 * Math.sin(t * 13) * Math.sin(t * 7));   // researching: the coil crackles
+      if (work ? (t * 5) % 1 < 0.45 : (t * 3 + s) % 7 < 0.2) {
         ctx.beginPath(); let px = tc, py = tb - 26; ctx.moveTo(px, py); const a = Math.random() * TAU;
         for (let k = 0; k < 6; k++) { px += Math.cos(a) * 4 + (Math.random() - 0.5) * 7; py += Math.sin(a) * 4 + (Math.random() - 0.5) * 7; ctx.lineTo(px, py); }
         ctx.strokeStyle = "rgba(180,220,255,.95)"; ctx.lineWidth = 1.4; ctx.stroke();
@@ -2910,17 +3815,30 @@ const R = (() => {
       wall3(ctx, x, front, w, h, BR.brick, BR.brickDk);
       quoins(ctx, x, front, w, h);
       winRow(ctx, x + w / 2, front + 6, w / 2 - 4, 3, 6, 9, true);
-      // a great gear half-set into the wall
+      if (work) for (let i = 0; i < 3; i++) {                                              // forge-light flickering in the windows
+        const wx = x + w / 2 + (i + 0.5) * (w / 2 - 4) / 3, fk = 0.6 + 0.4 * Math.sin(t * 9 + i * 2.1) * Math.sin(t * 5.3 + i);
+        rrect(ctx, wx - 2.6, front + 9, 5.2, 5.6, 1, `rgba(255,${110 + 60 * fk},40,${0.55 + 0.4 * fk})`); halo(ctx, wx, front + 12, 7, "255,140,50", 0.25 * fk);
+      }
+      // a great gear half-set into the wall: idling slowly, driven hard while research is under way
+      const gs = work ? 1 : 0.12;
       ctx.save(); ctx.beginPath(); ctx.rect(x, front - 30, w, h + 30); ctx.clip();
-      gear(ctx, x + 22, front + h - 2, 22, 14, t * 0.6, C.brass);
+      gear(ctx, x + 22, front + h - 2, 22, 14, t * 0.6 * gs, C.brass);
       ctx.restore();
-      gear(ctx, x + 46, front + 12, 9, 9, -t * 1.47, C.copper);
-      cornice(ctx, x, front, w);
+      gear(ctx, x + 46, front + 12, 9, 9, -t * 1.47 * gs, C.copper);      cornice(ctx, x, front, w);
       flag3(ctx, x + w - 4, front, 22, col, t);
     } else if (kind === "lodge") {
       const x = 6, w = s - 12, top = 12, d = 48, h = 22, front = top + d - h;
       rrect(ctx, 8, top + d + 2, s - 16, s - top - d - 8, 2, "#a48b5c", "#5d4a2a", 1);   // firing range
-      for (let i = 0; i < 3; i++) { const tx = 20 + i * 28; line(ctx, tx, s - 8, tx, s - 18, BR.timber, 2); circle(ctx, tx, s - 20, 6, "#efe6cc", "#5a3a22", 1); circle(ctx, tx, s - 20, 3.6, "#b03a2a"); circle(ctx, tx, s - 20, 1.3, "#efe6cc"); }
+      // while it researches, marksmen practise from the windows: a shot every second or so, the struck target rocks
+      const ph = (t * 0.7) % 1, shot = Math.floor(t * 0.7) % 3, hitK = work && ph < 0.3 ? 1 - ph / 0.3 : 0;
+      for (let i = 0; i < 3; i++) {
+        const tx = 20 + i * 28, rk = i === shot ? Math.sin(ph * 30) * hitK * 0.25 : 0;
+        ctx.save(); ctx.translate(tx, s - 8); ctx.rotate(rk); ctx.translate(-tx, 8 - s);
+        line(ctx, tx, s - 8, tx, s - 18, BR.timber, 2); circle(ctx, tx, s - 20, 6, "#efe6cc", "#5a3a22", 1); circle(ctx, tx, s - 20, 3.6, "#b03a2a"); circle(ctx, tx, s - 20, 1.3, "#efe6cc");
+        if (work) for (let k = 0; k < 3; k++) circle(ctx, tx - 3 + hash(i, k, 53) * 6, s - 23 + hash(i, k + 3, 53) * 6, 0.7, "#1a1008");   // bullet holes
+        ctx.restore();
+        if (i === shot && hitK > 0) for (let k = 0; k < 4; k++) { const a = k * 1.6 + i; line(ctx, tx + Math.cos(a) * 3, s - 20 + Math.sin(a) * 3, tx + Math.cos(a) * (4 + 5 * (1 - hitK)), s - 20 + Math.sin(a) * (4 + 5 * (1 - hitK)), `rgba(230,210,170,${hitK})`, 0.8); }
+      }
       shadow3(ctx, x, top, w, d, 32);
       // log walls
       const lg = ctx.createLinearGradient(0, front, 0, front + h);
@@ -2928,7 +3846,12 @@ const R = (() => {
       ctx.fillStyle = lg; ctx.fillRect(x, front, w, h);
       for (let yy = front + 3; yy < front + h; yy += 4) { line(ctx, x, yy, x + w, yy, "rgba(30,18,8,.55)", 1.2); circle(ctx, x + 1, yy - 1, 1.8, "#c9a070"); circle(ctx, x + w - 1, yy - 1, 1.8, "#c9a070"); }
       ctx.strokeStyle = "#000"; ctx.lineWidth = 1; ctx.strokeRect(x + 0.5, front + 0.5, w - 1, h - 1);
-      win3(ctx, x + 10, front + 6, 8, 8); win3(ctx, x + w - 18, front + 6, 8, 8);
+      win3(ctx, x + 10, front + 6, 8, 8, false, work); win3(ctx, x + w - 18, front + 6, 8, 8, false, work);
+      if (work) for (const wx of [x + 14, x + w - 14]) {                                   // rifle barrels at the windows, a flash and a puff on each shot
+        line(ctx, wx, front + 11, wx + (wx < s / 2 ? 2 : -2), front + 17, "#1a1410", 1.4);
+        if (ph < 0.08 && (wx < s / 2) === (shot !== 2)) { halo(ctx, wx, front + 18, 6, "255,220,140", 0.9); circle(ctx, wx, front + 18, 1.6, "#fff6d0"); }
+        if (ph < 0.5 && (wx < s / 2) === (shot !== 2)) circle(ctx, wx + ph * 8, front + 16 - ph * 10, 2 + ph * 6, `rgba(220,215,200,${0.5 * (1 - ph * 2)})`);
+      }
       rrect(ctx, s / 2 - 6, front + 8, 12, h - 8, 1, "#3a2614", "#1a1008", 0.8);
       line(ctx, s / 2 - 9, front + 2, s / 2, front + 6, "#e6dcc4", 1.6); line(ctx, s / 2 + 9, front + 2, s / 2, front + 6, "#e6dcc4", 1.6);   // antlers
       line(ctx, s / 2 - 6, front + 1, s / 2 - 8, front - 2, "#e6dcc4", 1.2); line(ctx, s / 2 + 6, front + 1, s / 2 + 8, front - 2, "#e6dcc4", 1.2);
@@ -2956,8 +3879,20 @@ const R = (() => {
       ctx.beginPath(); arch(0); ctx.lineTo(x + w, front + h); ctx.lineTo(x, front + h); ctx.closePath();
       ctx.fillStyle = "#7a6a52"; ctx.fill(); ctx.strokeStyle = "#000"; ctx.lineWidth = 1; ctx.stroke();
       ctx.beginPath(); ctx.moveTo(x + 12, front + h); ctx.lineTo(x + 12, spring + 2); ctx.bezierCurveTo(x + 12, apex - 2, x + w - 12, apex - 2, x + w - 12, spring + 2); ctx.lineTo(x + w - 12, front + h); ctx.closePath();
-      ctx.fillStyle = "#1a120a"; ctx.fill();
-      const open = 0.5 + 0.5 * Math.sin(t * 0.25);
+      // the great doors: shut while idle; while it builds they stand open on a lit hangar, an aircraft taking shape
+      // under the lamps, its propeller turning over on the test stand
+      if (work) {
+        const hg = ctx.createLinearGradient(0, apex, 0, front + h); hg.addColorStop(0, "#3a2614"); hg.addColorStop(0.6, "#9a6030"); hg.addColorStop(1, "#ffcc80");
+        ctx.fillStyle = hg; ctx.fill();
+        ctx.save(); ctx.clip();
+        for (const lx of [x + w * 0.35, x + w * 0.65]) { line(ctx, lx, apex - 2, lx, apex + 4, "#1a1008", 0.8); halo(ctx, lx, apex + 6, 12, "255,220,150", 0.5); }
+        const ak = extra.qk && !isResearch(extra.qk) ? extra.qk : "gyro";
+        chassisSil(ctx, ak, x + w / 2, front + h - 1, ak === "gyro" ? 1.1 : 0.95, qFrac(extra, t), "#ffd8a0");
+        if (ak === "gyro") { const pr = Math.abs(Math.sin(t * 25)) * 11; ellipse(ctx, x + w / 2, front + h - 1 - 19 * 1.1, pr + 1, 1.2, "rgba(30,18,8,.6)"); }
+        else ellipse(ctx, x + w / 2 - 22, front + h - 17, 1.4, 4 + Math.abs(Math.sin(t * 20)) * 3, "rgba(30,18,8,.55)");
+        ctx.restore();
+      } else { ctx.fillStyle = "#1a120a"; ctx.fill(); }
+      const open = work ? 1 : -1 / 3;
       for (const sd of [-1, 1]) { const dx = x + w / 2 + sd * (4 + open * 12); rrect(ctx, sd < 0 ? x + 12 : dx, front + 2, sd < 0 ? dx - x - 12 : x + w - 12 - dx, h - 2, 1, "#5a4a36", "#2a1e12", 1); }
       rrect(ctx, x + w / 2 - 14, apex - 1, 28, 6, 1, col, "#000", 0.8);
       // lattice mooring mast
@@ -2965,6 +3900,7 @@ const R = (() => {
       for (const ox of [-6, 6]) line(ctx, mx + ox, mb, mx + ox * 0.4, mb - mh, "#222", 2);
       for (let k = 0; k < 6; k++) { const yy = mb - k * mh / 6; line(ctx, mx - 6 + k * 0.6, yy, mx + 6 - k * 0.6, yy - mh / 6, "#333", 1); line(ctx, mx + 6 - k * 0.6, yy, mx - 6 + k * 0.6, yy - mh / 6, "#333", 1); }
       cyl3(ctx, mx, mb - mh, 6, 4, C.brass, C.brassDark);
+      if (work && (t * 1.2) % 1 < 0.5) { halo(ctx, mx, mb - mh - 6, 9, "255,60,40", 0.8); circle(ctx, mx, mb - mh - 6, 1.8, "#ffb0a0"); }   // the mast's beacon blinks
       ctx.save(); ctx.translate(mx + 4, mb - mh - 2); ctx.rotate(Math.sin(t * 0.8) * 0.3);
       ctx.beginPath(); ctx.moveTo(0, -3); ctx.lineTo(16, -1.5); ctx.lineTo(16, 1.5); ctx.lineTo(0, 3); ctx.closePath(); ctx.fillStyle = col; ctx.fill(); ctx.restore();
     } else if (kind === "dock") {
@@ -2981,19 +3917,28 @@ const R = (() => {
       rrect(ctx, L + 8, gb - 6, Rr - L - 16, 6, 2, "#5a4a3a", "#2a1e14", 1);              // cradle
       for (const x of [hx - 20, hx, hx + 20]) line(ctx, x, gb - 6, x, hy + 8, "#4a3a2a", 3);
       ctx.save(); ctx.beginPath(); ctx.ellipse(hx, hy, 34, 13, 0, 0, TAU); ctx.clip();
-      ctx.fillStyle = "#6c6e75"; ctx.fillRect(hx - 34, hy - 13, 40, 26);                 // half-plated envelope
+      const pw = work ? 12 + 56 * qFrac(extra, t) : 40;                                   // plating creeps along the hull while it works
+      ctx.fillStyle = "#6c6e75"; ctx.fillRect(hx - 34, hy - 13, pw, 26);                 // half-plated envelope
+      if (work) { const eg = ctx.createLinearGradient(hx - 34 + pw - 6, 0, hx - 34 + pw + 2, 0); eg.addColorStop(0, "rgba(255,200,120,0)"); eg.addColorStop(1, "rgba(255,200,120,.55)"); ctx.fillStyle = eg; ctx.fillRect(hx - 34 + pw - 6, hy - 13, 8, 26); }
       for (let x = hx - 30; x < hx + 34; x += 6) line(ctx, x, hy - 13, x, hy + 13, "#3a3c44", 1.4);   // ribs
       ctx.restore();
       ellipse(ctx, hx, hy, 34, 13, null, "#222", 1.2);
       line(ctx, hx - 34, hy, hx + 34, hy, "#3a3c44", 1);
       ctx.fillStyle = col; ctx.fillRect(hx - 18, hy - 13, 5, 26);
-      const cx = L + 14 + ((Math.sin(t * 0.4) + 1) / 2) * (Rr - L - 28);                  // travelling crane hook
+      // travelling crane hook: parked while idle; while researching it ferries plates, the gantry lamps burn and the
+      // riveters' sparks fly along the plating's edge
+      const cx = work ? L + 14 + ((Math.sin(t * 0.4) + 1) / 2) * (Rr - L - 28) : L + 16;
       line(ctx, cx, gb - gh, cx, gb - gh + 22, "#222", 1);
       rrect(ctx, cx - 3, gb - gh + 22, 6, 4, 1, C.brass);
-      if (Math.random() < 0.4) circle(ctx, hx + (Math.random() - 0.3) * 30, hy + (Math.random() - 0.5) * 16, 1.5, "rgba(255,230,140,.9)");   // rivet sparks
+      if (work) {
+        rrect(ctx, cx - 7, gb - gh + 26, 14, 3, 0.5, "#7a7c84", "#222", 0.6);
+        for (const gx of [L, Rr]) { halo(ctx, gx, gb - gh + 4, 10, "255,220,150", 0.5); circle(ctx, gx, gb - gh + 4, 1.8, "#ffe8b0"); }
+        if (Math.random() < 0.6) { const sx = hx - 34 + pw, sy = hy + (Math.random() - 0.5) * 22; halo(ctx, sx, sy, 5, "255,210,120", 0.8); circle(ctx, sx, sy, 1.2, "#fff6d0"); }
+      }
       flag3(ctx, Rr, gb - gh - 6, 12, col, t);
     }
     TEAM = null;
+    if (work) for (const p of smoke) if (p[2] > 0) p[2] = Math.max(p[2], Math.min(0.85, p[2] * 1.7 + 0.15));   // the chimneys work harder while it produces
     if (squat) {
       ctx.restore();
       for (const p of smoke) p[1] = s - (s - p[1]) * 0.8;
@@ -3024,7 +3969,9 @@ const R = (() => {
     const ctx = cv.getContext("2d");
     const D = window.GAME_DATA;
     ctx.translate(size / 2, size / 2);
-    if (D.units[kind]) {
+    if (D.units[kind] && D.units[kind].boss) {
+      bossIcon(ctx, kind, col, size);
+    } else if (D.units[kind]) {
       const r = D.units[kind].radius * 32;
       const sc = (size * 0.36) / Math.max(r + 6, 12);
       ctx.scale(sc * 1.6, sc * 1.6); ctx.rotate(-Math.PI / 2 + 0.5);
@@ -3042,33 +3989,430 @@ const R = (() => {
     iconCache[key] = cv;
     return cv;
   }
+  // Research icons sit on a plate in their faction's style: a riveted, brass-rimmed iron disc for the Concord;
+  // a ring of living bark round a mossy heart, with a soft fey glow, for the Court.
+  let upFaction = null;
+  function upgradeFaction(kind) {
+    if (!upFaction) {
+      upFaction = {};
+      for (const b of Object.values(window.GAME_DATA.buildings)) for (const r of b.research || []) upFaction[r] = b.faction;
+    }
+    return upFaction[kind] || "concord";
+  }
+  function leafI(ctx, x, y, len, ang, col) {
+    ctx.save(); ctx.translate(x, y); ctx.rotate(ang);
+    ctx.beginPath(); ctx.moveTo(0, 0); ctx.quadraticCurveTo(len * 0.5, -len * 0.42, len, 0); ctx.quadraticCurveTo(len * 0.5, len * 0.42, 0, 0);
+    ctx.fillStyle = col; ctx.fill(); ctx.strokeStyle = "rgba(20,40,10,.6)"; ctx.lineWidth = 0.6; ctx.stroke();
+    line(ctx, 0, 0, len * 0.85, 0, "rgba(230,255,190,.45)", 0.6);
+    ctx.restore();
+  }
+  function concordPlate(ctx) {
+    circle(ctx, 0, 0, 21, "rgba(0,0,0,.35)");
+    circle(ctx, 0, 0, 20, metal(ctx, 0, 0, 20, C.brass, C.brassLight, C.brassDark), "#2a1c08", 1);
+    circle(ctx, 0, 0, 16.6, metal(ctx, 0, 0, 16.6, "#3b3226", "#6a5a43", "#1c1710"), "#1a1208", 1);
+    for (let i = 0; i < 8; i++) { const a = i / 8 * TAU + 0.39, x = Math.cos(a) * 18.3, y = Math.sin(a) * 18.3; circle(ctx, x, y, 1, "#5a4214"); circle(ctx, x - 0.3, y - 0.3, 0.5, "#fff2c0"); }
+  }
+  function courtPlate(ctx) {
+    const gl = ctx.createRadialGradient(0, 0, 14, 0, 0, 24);
+    gl.addColorStop(0, "rgba(170,255,150,0)"); gl.addColorStop(0.6, "rgba(160,250,150,.24)"); gl.addColorStop(1, "rgba(160,250,150,0)");
+    circle(ctx, 0, 0, 24, gl);
+    circle(ctx, 0, 0, 20, org(ctx, 0, 0, 20, "#5e3f22"), "#1e1208", 1.1);
+    for (let i = 0; i < 26; i++) { const a = i / 26 * TAU + hash(i, 3, 9) * 0.12; line(ctx, Math.cos(a) * 16.8, Math.sin(a) * 16.8, Math.cos(a + 0.06) * 19.6, Math.sin(a + 0.06) * 19.6, "rgba(18,10,4,.55)", 0.9); }
+    circle(ctx, 0, 0, 16.6, metal(ctx, 0, 0, 16.6, "#2c4424", "#56763c", "#121e0c"), "#0e1808", 1);
+    for (const a of [0.7, 2.2, 3.9, 5.4]) { const x = Math.cos(a) * 17.6, y = Math.sin(a) * 17.6; circle(ctx, x, y, 2.4, "#4f7a32"); circle(ctx, x - 0.6, y - 0.7, 1.2, "#8cc05a"); }
+    leafI(ctx, -12, -15, 7, -0.4, "#7cb04a"); leafI(ctx, -12, -15, 6, -1.8, "#5e9a3a");
+  }
+  function flameI(ctx, x, y, w, h) {             // a licking flame rising from (x, y): orange outside, white-hot core
+    for (const [k, col] of [[1, "#d8481a"], [0.68, "#ffa62e"], [0.36, "#fff2b0"]]) {
+      ctx.beginPath(); ctx.moveTo(x - w * k, y);
+      ctx.bezierCurveTo(x - w * k * 1.1, y - h * k * 0.5, x - w * k * 0.2, y - h * k * 0.6, x + w * 0.15, y - h * k);
+      ctx.bezierCurveTo(x + w * k * 0.3, y - h * k * 0.55, x + w * k * 1.2, y - h * k * 0.45, x + w * k, y);
+      ctx.closePath(); ctx.fillStyle = col; ctx.fill();
+    }
+  }
+  function puffI(ctx, x, y, r, col, dark) {      // a round cloud puff, lit from the top-left
+    circle(ctx, x, y, r, metal(ctx, x, y, r, col, shade(col, 0.35), dark || shade(col, -0.45)));
+  }
+  function ghillieI(ctx) {
+    // a marksman's hood under a ghillie cloak of ragged leafy strips, a rifle muzzle poking out
+    ctx.beginPath(); ctx.moveTo(-13, 13); ctx.quadraticCurveTo(-14, -1, -7, -8); ctx.quadraticCurveTo(0, -15, 7, -8); ctx.quadraticCurveTo(14, -1, 13, 13); ctx.closePath();
+    ctx.fillStyle = org(ctx, 0, -2, 15, "#4c5a30"); ctx.fill();
+    const greens = ["#6a7a3a", "#3a4a22", "#8a9a50", "#5a6a2e"];
+    for (let i = 0; i < 34; i++) {
+      const x = -12 + hash(i, 1, 5) * 24, y = -10 + hash(i, 2, 5) * 22;
+      if (Math.abs(x) > 6 + (y + 10) * 0.45) continue;
+      line(ctx, x, y, x + (hash(i, 3, 5) - 0.5) * 3, y + 3 + hash(i, 4, 5) * 3, greens[i % 4], 1.4);
+    }
+    ellipse(ctx, 0, -2, 4.6, 3.6, "#120e08");
+    circle(ctx, -1.6, -2.2, 0.7, "#e8e0c0"); circle(ctx, 1.6, -2.2, 0.7, "#e8e0c0");
+    line(ctx, 3, 4, 15, -7, "#1e1e22", 2.2); line(ctx, 3, 4, 15, -7, "#5a5c64", 0.7);
+  }
+  const UPI = {
+    infWeapons(ctx) {
+      // a rifle barrel running out to its muzzle, the spiral rifling visible in the bore
+      line(ctx, -10, 9, 3, -4, "#141518", 11); line(ctx, -10, 9, 3, -4, "#5a5c64", 9); line(ctx, -11.5, 7.5, 1.5, -5.5, "#a4a6ae", 2.2);
+      line(ctx, -10, 1, -2, 9, C.brass, 3); line(ctx, -10, 1, -2, 9, C.brassLight, 0.8);
+      circle(ctx, 4, -5, 9, metal(ctx, 4, -5, 9, "#6a6c74", "#c4c6ce", "#24252a"), "#111", 1);
+      circle(ctx, 4, -5, 5.2, "#08080a");
+      for (let i = 0; i < 6; i++) { const a = i / 6 * TAU; ctx.beginPath(); ctx.arc(4, -5, 4, a, a + 0.9); ctx.strokeStyle = "rgba(170,175,185,.75)"; ctx.lineWidth = 1; ctx.stroke(); }
+      ctx.beginPath(); ctx.arc(4, -5, 7.4, Math.PI * 1.05, Math.PI * 1.55); ctx.strokeStyle = "rgba(255,255,255,.6)"; ctx.lineWidth = 1.2; ctx.stroke();
+    },
+    infArmor(ctx) {
+      // a brigandine: a padded red coat with rows of brass rivets holding the plates inside
+      ctx.beginPath(); ctx.moveTo(-6, -13); ctx.lineTo(-12, -9); ctx.lineTo(-12, 4); ctx.quadraticCurveTo(-11, 12, 0, 14); ctx.quadraticCurveTo(11, 12, 12, 4);
+      ctx.lineTo(12, -9); ctx.lineTo(6, -13); ctx.quadraticCurveTo(0, -7, -6, -13); ctx.closePath();
+      ctx.fillStyle = org(ctx, 0, 0, 15, "#8e2c22"); ctx.fill(); ctx.strokeStyle = "#1a0806"; ctx.lineWidth = 1; ctx.stroke();
+      line(ctx, 0, -8, 0, 13.5, "rgba(0,0,0,.45)", 1.2);
+      for (let y = -6; y <= 10; y += 4) for (let x = -9; x <= 9; x += 4.5) { if (Math.abs(x) < 1) continue; circle(ctx, x, y, 1.1, "#5a4214"); circle(ctx, x - 0.3, y - 0.3, 0.6, C.brassLight); }
+      ctx.beginPath(); ctx.moveTo(-6, -13); ctx.quadraticCurveTo(0, -7, 6, -13); ctx.strokeStyle = C.brass; ctx.lineWidth = 1.6; ctx.stroke();
+    },
+    mechArmor(ctx) {
+      // overlapping riveted boiler-iron plates, shield-shaped
+      ctx.save();
+      ctx.beginPath(); ctx.moveTo(0, -14); ctx.lineTo(12, -9); ctx.lineTo(10, 6); ctx.lineTo(0, 14); ctx.lineTo(-10, 6); ctx.lineTo(-12, -9); ctx.closePath();
+      ctx.fillStyle = C.ironDark; ctx.fill(); ctx.clip();
+      for (let r = 0; r < 4; r++) {
+        const y = -14 + r * 7;
+        rrect(ctx, -13, y, 26, 9.5, 1.5, metal(ctx, -5, y + 1, 18, C.iron, C.ironLight, C.ironDark), "#111", 0.8);
+        line(ctx, -12, y + 0.8, 12, y + 0.8, "rgba(255,255,255,.25)", 0.8);
+        for (let x = -9; x <= 9; x += 4.5) { circle(ctx, x, y + 3, 1.1, "#1a1a1e"); circle(ctx, x - 0.3, y + 2.7, 0.6, "#d8dce4"); }
+      }
+      ctx.restore();
+      ctx.beginPath(); ctx.moveTo(0, -14); ctx.lineTo(12, -9); ctx.lineTo(10, 6); ctx.lineTo(0, 14); ctx.lineTo(-10, 6); ctx.lineTo(-12, -9); ctx.closePath();
+      ctx.strokeStyle = C.brass; ctx.lineWidth = 1.6; ctx.stroke();
+    },
+    longRifles(ctx) {
+      // a brass telescopic sight, its lens showing the cross-hairs
+      ctx.save(); ctx.rotate(-0.38);
+      const g = ctx.createLinearGradient(0, -4, 0, 4); g.addColorStop(0, C.brassLight); g.addColorStop(0.5, C.brass); g.addColorStop(1, C.brassDark);
+      rrect(ctx, -15, -3.2, 20, 6.4, 3, g, "#3a2a0a", 0.8);
+      rrect(ctx, -16, -4.4, 5, 8.8, 1.5, C.brassDark, "#2a1c08", 0.8);
+      line(ctx, -6, -3, -6, 3, "#3a2a0a", 1);
+      ctx.restore();
+      circle(ctx, 8, -3, 8.4, metal(ctx, 8, -3, 8.4, C.brass, C.brassLight, C.brassDark), "#2a1c08", 1);
+      const gl = ctx.createRadialGradient(6, -5, 0.5, 8, -3, 6.4); gl.addColorStop(0, "#9ad0f0"); gl.addColorStop(0.5, "#2a4a6a"); gl.addColorStop(1, "#0c1620");
+      circle(ctx, 8, -3, 6.4, gl);
+      line(ctx, 2, -3, 14, -3, "#111", 0.9); line(ctx, 8, -9, 8, 3, "#111", 0.9); circle(ctx, 8, -3, 1.3, "#e33");
+      ctx.beginPath(); ctx.arc(8, -3, 5, Math.PI * 1.1, Math.PI * 1.45); ctx.strokeStyle = "rgba(255,255,255,.7)"; ctx.lineWidth = 1.2; ctx.stroke();
+    },
+    mechWeapons(ctx) {
+      // a riveted copper boiler with its pressure gauge in the red and steam escaping
+      puffI(ctx, -7, -11, 4, "#c8c8c8"); puffI(ctx, -11, -15, 3.4, "#b8b8b8");
+      rrect(ctx, -12, -6, 17, 19, 6, metal(ctx, -6, 0, 16, C.copper, "#f0b080", C.copperDark), "#2a1206", 1);
+      for (const y of [-1, 7]) { line(ctx, -11.5, y, 4.5, y, "rgba(40,16,4,.6)", 1.2); for (let x = -9; x <= 3; x += 3) circle(ctx, x, y - 1.3, 0.7, "#ffd0a0"); }
+      line(ctx, 3, -2, 6, -5, C.brassDark, 3);
+      circle(ctx, 7, -7, 7.5, metal(ctx, 7, -7, 7.5, C.brass, C.brassLight, C.brassDark), "#2a1c08", 1);
+      circle(ctx, 7, -7, 5.6, "#f2ead2");
+      ctx.beginPath(); ctx.arc(7, -7, 4.4, -0.6, 0.5); ctx.strokeStyle = "#d22"; ctx.lineWidth = 1.8; ctx.stroke();
+      for (let i = 0; i < 7; i++) { const a = Math.PI * 0.75 + i / 6 * Math.PI * 1.5; line(ctx, 7 + Math.cos(a) * 4, -7 + Math.sin(a) * 4, 7 + Math.cos(a) * 5.3, -7 + Math.sin(a) * 5.3, "#333", 0.7); }
+      line(ctx, 7, -7, 10.8, -5.6, "#a01010", 1.3); circle(ctx, 7, -7, 1, "#222");
+    },
+    governors(ctx) {
+      // a fly-ball governor: two brass balls swung out on their arms round a spinning spindle
+      ellipse(ctx, 0, 3, 14, 3.4, null, "rgba(236,208,138,.45)", 1);
+      rrect(ctx, -7, 10, 14, 4, 1, metal(ctx, 0, 11, 8, C.iron, C.ironLight, C.ironDark), "#111", 0.8);
+      line(ctx, 0, -14, 0, 11, "#2a2b30", 2.6); line(ctx, 0, -14, 0, 11, "#b8bac2", 1.1);
+      for (const sd of [-1, 1]) {
+        line(ctx, 0, -11, sd * 10, 2, C.brassDark, 2.2); line(ctx, 0, -11, sd * 10, 2, C.brassLight, 0.8);
+        line(ctx, 0, 5, sd * 5, -4.5, C.brassDark, 1.6);
+        circle(ctx, sd * 10, 2, 4.6, metal(ctx, sd * 10, 2, 4.6, C.brass, "#fff2c0", C.brassDark), "#2a1c08", 0.8);
+      }
+      rrect(ctx, -3, 4, 6, 3.4, 1, C.brass, "#2a1c08", 0.8);
+      circle(ctx, 0, -13, 2.2, metal(ctx, 0, -13, 2.2, C.brass, C.brassLight, C.brassDark));
+    },
+    camo(ctx) { ghillieI(ctx); },
+    flakTurret(ctx) {
+      // a twin-barrelled flak mount firing into a sky pocked with bursts
+      for (const [x, y, r] of [[-8, -10, 4.6], [7, -13, 3.8], [11, -4, 3]]) { puffI(ctx, x, y, r, "#4a4a50", "#1a1a1e"); circle(ctx, x - r * 0.15, y + r * 0.1, r * 0.4, "rgba(255,160,60,.85)"); }
+      for (const dx of [-2, 2.5]) { line(ctx, dx, 8, dx + 8, -6, "#141518", 3.4); line(ctx, dx - 0.6, 7.6, dx + 7.4, -6.4, "#8d8f96", 0.9); }
+      circle(ctx, 10.5, -7.5, 2.4, "rgba(255,220,120,.9)");
+      ellipse(ctx, 0, 9, 9, 5, metal(ctx, -2, 7, 10, C.iron, C.ironLight, C.ironDark), "#111", 0.9);
+      rrect(ctx, -12, 10, 24, 4, 1.5, metal(ctx, 0, 11, 12, C.brass, C.brassLight, C.brassDark), "#2a1c08", 0.8);
+      rivets(ctx, [[-8, 12], [-3, 12], [3, 12], [8, 12]], "#fff2c0");
+    },
+    proxFuses(ctx) {
+      // a rocket whose fuse senses its quarry: pulses ring out ahead of the nose
+      const a = -0.78, nx = -2 + Math.cos(a) * 12, ny = 4 + Math.sin(a) * 12;
+      for (const r of [4.5, 8, 11.5]) { ctx.beginPath(); ctx.arc(nx, ny, r, a - 1.0, a + 1.0); ctx.strokeStyle = `rgba(255,214,120,${0.95 - r * 0.05})`; ctx.lineWidth = 1.5; ctx.stroke(); }
+      ctx.save(); ctx.translate(-2, 4); ctx.rotate(a);
+      ctx.beginPath(); ctx.moveTo(-13, -2.4); ctx.lineTo(-20, 0); ctx.lineTo(-13, 2.4); ctx.closePath(); ctx.fillStyle = "#ffa62e"; ctx.fill();
+      ctx.beginPath(); ctx.moveTo(-12, -3); ctx.lineTo(-15, -6.5); ctx.lineTo(-9, -3); ctx.moveTo(-12, 3); ctx.lineTo(-15, 6.5); ctx.lineTo(-9, 3); ctx.fillStyle = C.ironDark; ctx.fill();
+      const g = ctx.createLinearGradient(0, -3, 0, 3); g.addColorStop(0, C.brassLight); g.addColorStop(0.5, C.brass); g.addColorStop(1, C.brassDark);
+      rrect(ctx, -13, -3, 19, 6, 2, g, "#2a1c08", 0.8);
+      rrect(ctx, 3, -3.3, 2.4, 6.6, 0.6, "#d83a2a");
+      ctx.beginPath(); ctx.moveTo(6, -3); ctx.lineTo(12, 0); ctx.lineTo(6, 3); ctx.closePath(); ctx.fillStyle = "#8d8f96"; ctx.fill(); ctx.strokeStyle = "#222"; ctx.lineWidth = 0.7; ctx.stroke();
+      ctx.restore();
+    },
+    breechLoaders(ctx) {
+      // the breech swung open and a brass cartridge dropping into the chamber; chevrons for the faster fire
+      const g = ctx.createLinearGradient(0, -3, 0, 3); g.addColorStop(0, "#a4a6ae"); g.addColorStop(0.5, "#5a5c64"); g.addColorStop(1, "#1e1f24");
+      rrect(ctx, -1, -2, 16, 5.5, 1.5, g, "#111", 0.8);
+      rrect(ctx, -12, -4, 12, 10, 1.5, metal(ctx, -8, -2, 10, C.iron, C.ironLight, C.ironDark), "#111", 0.9);
+      rrect(ctx, -9, -3.2, 6, 4, 1, "#0a0a0c");
+      rrect(ctx, -15, 2, 6, 9, 2, org(ctx, -12, 5, 7, "#7a5030"), "#2a1808", 0.8);
+      line(ctx, -12, -4, -16, -11, C.ironDark, 2.6); circle(ctx, -16, -11.5, 2, metal(ctx, -16, -11.5, 2, C.brass, C.brassLight, C.brassDark));
+      const cg = ctx.createLinearGradient(-8.5, 0, -3.5, 0); cg.addColorStop(0, C.brassDark); cg.addColorStop(0.45, "#f6dc90"); cg.addColorStop(1, C.brassDark);
+      rrect(ctx, -8.4, -15, 4.8, 9, 0.8, cg, "#3a2a0a", 0.7);
+      rrect(ctx, -9, -15.6, 6, 1.6, 0.5, C.brassDark);
+      ctx.beginPath(); ctx.moveTo(-8.2, -6); ctx.lineTo(-8.2, -4.6); ctx.quadraticCurveTo(-6, -1.4, -3.8, -4.6); ctx.lineTo(-3.8, -6); ctx.closePath(); ctx.fillStyle = "#9a8a7a"; ctx.fill();
+      for (let i = 0; i < 2; i++) { ctx.beginPath(); ctx.moveTo(2 + i * 5, 6.5); ctx.lineTo(5.5 + i * 5, 9.5); ctx.lineTo(2 + i * 5, 12.5); ctx.strokeStyle = i ? C.brassLight : "rgba(236,208,138,.55)"; ctx.lineWidth = 2.2; ctx.lineCap = "round"; ctx.stroke(); }
+    },
+    greekFire(ctx) {
+      // a terracotta pot of Greek fire, flames leaping from its mouth and dripping down its side
+      flameI(ctx, 0, -4, 7, 13);
+      ellipse(ctx, 0, 5.5, 9.5, 8, org(ctx, -2, 3, 11, "#a8522a"), "#3a1608", 1);
+      rrect(ctx, -4, -5, 8, 4.5, 1, org(ctx, -1, -4, 5, "#a8522a"), "#3a1608", 0.8);
+      ellipse(ctx, 0, -5, 5.6, 1.8, "#5a2410", "#3a1608", 0.8);
+      ctx.beginPath(); for (let i = 0; i <= 8; i++) { const x = -8 + i * 2, y = 5 + (i % 2 ? -1.6 : 1.6); i ? ctx.lineTo(x, y) : ctx.moveTo(x, y); } ctx.strokeStyle = "#1e0c04"; ctx.lineWidth = 1.2; ctx.stroke();
+      line(ctx, -8.5, 1.5, 8.5, 1.5, "rgba(30,12,4,.7)", 0.8); line(ctx, -8.5, 8.5, 8.5, 8.5, "rgba(30,12,4,.7)", 0.8);
+      ctx.beginPath(); ctx.moveTo(4, -3); ctx.quadraticCurveTo(7, 0, 7.5, 4); ctx.strokeStyle = "rgba(255,150,40,.9)"; ctx.lineWidth = 1.6; ctx.stroke(); circle(ctx, 7.5, 5, 1.3, "#ffd060");
+      ellipse(ctx, -4, 3, 2, 3.4, "rgba(255,220,180,.25)");
+    },
+    veteranDrill(ctx) {
+      // a campaign medal: a brass cross pattée on a striped ribbon
+      ctx.beginPath(); ctx.moveTo(-7, -15); ctx.lineTo(7, -15); ctx.lineTo(3.4, -2); ctx.lineTo(-3.4, -2); ctx.closePath();
+      ctx.fillStyle = "#a02a2a"; ctx.fill(); ctx.strokeStyle = "#3a0a0a"; ctx.lineWidth = 0.8; ctx.stroke();
+      line(ctx, -2.2, -15, -1.1, -2, "#e8d8a0", 1.4); line(ctx, 2.2, -15, 1.1, -2, "#e8d8a0", 1.4);
+      ctx.save(); ctx.translate(0, 5);
+      ctx.beginPath();
+      for (let k = 0; k < 4; k++) { const r = k * Math.PI / 2, P = (x, y) => [x * Math.cos(r) - y * Math.sin(r), x * Math.sin(r) + y * Math.cos(r)];
+        for (const [x, y] of [[-1.8, -2], [-5, -9.5], [5, -9.5], [1.8, -2]].map(([x, y]) => P(x, y))) ctx.lineTo(x, y); }
+      ctx.closePath(); ctx.fillStyle = metal(ctx, 0, 0, 10, C.brass, "#fff2c0", C.brassDark); ctx.fill(); ctx.strokeStyle = "#3a2a08"; ctx.lineWidth = 0.9; ctx.stroke();
+      circle(ctx, 0, 0, 3.6, "#a02a2a", C.brassLight, 1); line(ctx, -1.8, 0, 1.8, 0, "#f6e8c0", 1.2); line(ctx, 0, -1.8, 0, 1.8, "#f6e8c0", 1.2);
+      ctx.restore();
+    },
+    feyWeapons(ctx) {
+      // a moon-silver thorn for an arrowhead, glinting at its point
+      circle(ctx, 8, -11, 6, "rgba(220,235,255,.25)");
+      line(ctx, -13, 13, -4, 4, "#5a3a1e", 2.6);
+      leafI(ctx, -11, 11, 6, 2.2, "#7ac050"); leafI(ctx, -11, 11, 6, 3.7, "#5ea040");
+      ctx.beginPath(); ctx.moveTo(-7, 7); ctx.quadraticCurveTo(-3, -4, 9, -12); ctx.quadraticCurveTo(2, -1, 1, 10); ctx.quadraticCurveTo(-3, 6, -7, 7); ctx.closePath();
+      const g = ctx.createLinearGradient(-6, 8, 6, -8); g.addColorStop(0, "#6a7488"); g.addColorStop(0.5, "#e8f0ff"); g.addColorStop(1, "#9aa8c0");
+      ctx.fillStyle = g; ctx.fill(); ctx.strokeStyle = "#2a3040"; ctx.lineWidth = 0.8; ctx.stroke();
+      ctx.beginPath(); ctx.moveTo(-4, 5); ctx.quadraticCurveTo(0, -3, 8, -11); ctx.strokeStyle = "rgba(255,255,255,.7)"; ctx.lineWidth = 0.8; ctx.stroke();
+      for (const [x, y, r] of [[9, -12, 3], [3, -3, 1.6]]) { line(ctx, x - r, y, x + r, y, "#fff", 0.9); line(ctx, x, y - r, x, y + r, "#fff", 0.9); }
+    },
+    feyArmor(ctx) {
+      // a barkskin charm: a carved bark disc hung on a cord, its leaf rune glowing
+      line(ctx, -8, -15, 0, -7, "#c8b080", 1.2); line(ctx, 8, -15, 0, -7, "#c8b080", 1.2);
+      circle(ctx, -4.5, -11, 1.7, "#7ac0d0"); circle(ctx, 4.5, -11, 1.7, "#e6b8ff");
+      circle(ctx, 0, 3, 10, org(ctx, 0, 3, 10, "#7a5232"), "#24140a", 1);
+      for (let i = 0; i < 14; i++) { const a = i / 14 * TAU; line(ctx, Math.cos(a) * 7.6, 3 + Math.sin(a) * 7.6, Math.cos(a + 0.08) * 9.6, 3 + Math.sin(a + 0.08) * 9.6, "rgba(30,16,6,.6)", 0.8); }
+      circle(ctx, 0, 3, 6.6, "rgba(184,240,138,.18)");
+      ctx.save(); ctx.translate(0, 3); ctx.rotate(-Math.PI / 2 - 0.3);
+      ctx.beginPath(); ctx.moveTo(-5, 0); ctx.quadraticCurveTo(0, -4.4, 5.5, 0); ctx.quadraticCurveTo(0, 4.4, -5, 0); ctx.strokeStyle = "#c8ff98"; ctx.lineWidth = 1.4; ctx.stroke();
+      line(ctx, -5, 0, 4.5, 0, "#c8ff98", 1); for (const x of [-1.5, 1.5]) { line(ctx, x, 0, x + 1.8, -2, "#c8ff98", 0.8); line(ctx, x, 0, x + 1.8, 2, "#c8ff98", 0.8); }
+      ctx.restore();
+      circle(ctx, 0, -7, 1.6, C.brass);
+    },
+    beastWeapons(ctx) {
+      // three great curved talons, a fresh raking scratch behind them
+      for (let k = 0; k < 3; k++) { line(ctx, -13 + k * 7, -9, -1 + k * 7, 13, "rgba(120,10,10,.6)", 2.4); line(ctx, -13 + k * 7, -9, -1 + k * 7, 13, "rgba(230,60,40,.75)", 1); }
+      ellipse(ctx, -2, -12, 11, 4.5, org(ctx, -2, -13, 11, "#4a3a2e"), "#1a120c", 0.8);
+      for (let k = 0; k < 3; k++) {
+        const x = -9 + k * 6.5, y0 = -11 + Math.abs(k - 1) * 1.5;
+        ctx.beginPath(); ctx.moveTo(x - 3, y0); ctx.quadraticCurveTo(x + 8, y0 + 6, x + 4, y0 + 20); ctx.quadraticCurveTo(x + 4.5, y0 + 7, x + 3, y0); ctx.closePath();
+        const g = ctx.createLinearGradient(x, y0, x + 4, y0 + 20); g.addColorStop(0, "#d8cdb0"); g.addColorStop(0.5, "#fbf6e8"); g.addColorStop(0.92, "#d0c4a4"); g.addColorStop(1, "#5a4a38");
+        ctx.fillStyle = g; ctx.fill(); ctx.strokeStyle = "#2a1e12"; ctx.lineWidth = 0.9; ctx.stroke();
+        ctx.beginPath(); ctx.moveTo(x - 1, y0 + 1); ctx.quadraticCurveTo(x + 5.5, y0 + 6, x + 3.6, y0 + 15); ctx.strokeStyle = "rgba(255,255,255,.75)"; ctx.lineWidth = 0.7; ctx.stroke();
+      }
+    },
+    beastArmor(ctx) {
+      // a thick, scarred hide stretched out like a pelt
+      const pts = [[0, -13], [5, -11], [11, -14], [10, -7], [8, 0], [12, 7], [8, 11], [3, 9], [0, 13], [-3, 9], [-8, 11], [-12, 7], [-8, 0], [-10, -7], [-11, -14], [-5, -11]];
+      ctx.beginPath();
+      for (let i = 0; i <= pts.length; i++) { const p = pts[i % pts.length], q = pts[(i + 1) % pts.length], mx = (p[0] + q[0]) / 2, my = (p[1] + q[1]) / 2; i ? ctx.quadraticCurveTo(p[0], p[1], mx, my) : ctx.moveTo(mx, my); }
+      ctx.closePath(); ctx.fillStyle = org(ctx, 0, -1, 14, "#8a6440"); ctx.fill(); ctx.strokeStyle = "#2a1a0c"; ctx.lineWidth = 1; ctx.stroke();
+      ellipse(ctx, 0, 0, 4.5, 8.5, "rgba(235,205,155,.22)");
+      ctx.setLineDash([1.6, 1.4]); line(ctx, 0, -11, 0, 11, "rgba(40,24,10,.75)", 1); ctx.setLineDash([]);
+      for (let i = 0; i < 16; i++) { const x = -8 + hash(i, 7, 2) * 16, y = -9 + hash(i, 8, 2) * 18; line(ctx, x, y, x + 1, y + 2.4, "rgba(50,30,14,.55)", 0.8); }
+      line(ctx, -6, -4, 4, 5, "#e8c8a0", 1.1); for (let i = 0; i < 4; i++) { const x = -4.5 + i * 2.8, y = -2.6 + i * 2.6; line(ctx, x - 1, y + 1.2, x + 1, y - 1.2, "#3a2210", 0.7); }
+    },
+    graspingRoots(ctx) {
+      // roots reaching up out of the earth, wrapped round a winged flyer and hauling it down
+      ellipse(ctx, 0, 11, 13, 3.6, "#3a2a18", "#1a1008", 0.8);
+      for (const [x, y] of [[-9, -15], [9, -15]]) { line(ctx, x, y, x, y + 5, "rgba(236,208,138,.8)", 1.3); line(ctx, x - 1.6, y + 3.4, x, y + 5, "rgba(236,208,138,.8)", 1.3); line(ctx, x + 1.6, y + 3.4, x, y + 5, "rgba(236,208,138,.8)", 1.3); }
+      // a bird of prey, wings flung up as it is dragged down
+      for (const [x0, cx, x1, y1] of [[-8, -9, -2, -1], [8, 9, 2, -1], [0, -2, 0, 0]]) {
+        ctx.beginPath(); ctx.moveTo(x0, 11); ctx.quadraticCurveTo(cx, 4, x1, y1);
+        ctx.strokeStyle = "#4a2e16"; ctx.lineWidth = 3.4; ctx.lineCap = "round"; ctx.stroke(); ctx.strokeStyle = "#9a7146"; ctx.lineWidth = 1; ctx.stroke();
+      }
+      ctx.beginPath(); ctx.moveTo(-1.5, -7); ctx.quadraticCurveTo(-7, -9, -13, -14); ctx.lineTo(-11, -10.5); ctx.lineTo(-13, -10); ctx.lineTo(-10, -7.5); ctx.lineTo(-11.5, -6.5); ctx.quadraticCurveTo(-5, -4, -1.5, -3.5);
+      ctx.lineTo(1.5, -3.5); ctx.quadraticCurveTo(5, -4, 11.5, -6.5); ctx.lineTo(10, -7.5); ctx.lineTo(13, -10); ctx.lineTo(11, -10.5); ctx.lineTo(13, -14); ctx.quadraticCurveTo(7, -9, 1.5, -7); ctx.closePath();
+      ctx.fillStyle = "#c89a5a"; ctx.fill(); ctx.strokeStyle = "#2a1c0e"; ctx.lineWidth = 0.9; ctx.stroke();
+      ellipse(ctx, 0, -4.5, 2.4, 3.8, "#8a6038", "#2a1c0e", 0.7); circle(ctx, 0, -9, 1.9, "#8a6038", "#2a1c0e", 0.7);
+      ctx.beginPath(); ctx.moveTo(0, -10.8); ctx.lineTo(1.2, -12.6); ctx.lineTo(-1.2, -12.6); ctx.closePath(); ctx.fillStyle = "#e8c050"; ctx.fill();
+      for (const sd of [-1, 1]) { ctx.beginPath(); ctx.moveTo(sd * 2, -0.5); ctx.quadraticCurveTo(sd * 4.5, -3, sd * 1.5, -4.5); ctx.strokeStyle = "#4a2e16"; ctx.lineWidth = 1.6; ctx.stroke(); }
+      for (const [x, y] of [[-8, 4], [8, 4], [1.5, 2]]) leafI(ctx, x, y, 4, x < 0 ? -2.6 : x > 2 ? -0.5 : -1.2, "#6aa040");
+    },
+    blightbloom(ctx) {
+      // a noxious flower exhaling a sickly poison cloud
+      for (const [x, y, r] of [[-9, -6, 5], [8, -9, 4.4], [10, 2, 3.6], [-11, 3, 3.4]]) circle(ctx, x, y, r, "rgba(150,200,60,.32)");
+      ctx.beginPath(); ctx.moveTo(0, 13); ctx.quadraticCurveTo(-2, 6, 0, 1); ctx.strokeStyle = "#3a5a20"; ctx.lineWidth = 2; ctx.stroke();
+      leafI(ctx, -1, 9, 7, Math.PI + 0.5, "#4a6a2a"); leafI(ctx, 0, 7, 6, -0.5, "#567a30");
+      for (let i = 0; i < 5; i++) {
+        const a = i / 5 * TAU - Math.PI / 2;
+        ctx.save(); ctx.translate(0, -2); ctx.rotate(a);
+        ctx.beginPath(); ctx.moveTo(0, 0); ctx.quadraticCurveTo(4.5, -3.6, 10, 0); ctx.quadraticCurveTo(4.5, 3.6, 0, 0);
+        const g = ctx.createLinearGradient(0, 0, 10, 0); g.addColorStop(0, "#2a0e32"); g.addColorStop(0.6, "#6a2a7a"); g.addColorStop(1, "#b070c8");
+        ctx.fillStyle = g; ctx.fill(); ctx.strokeStyle = "#1a0820"; ctx.lineWidth = 0.6; ctx.stroke();
+        ctx.restore();
+      }
+      circle(ctx, 0, -2, 3.4, "#c8e040", "#4a5a10", 0.8);
+      for (let i = 0; i < 5; i++) { const a = i / 5 * TAU; circle(ctx, Math.cos(a) * 1.8, -2 + Math.sin(a) * 1.8, 0.6, "#4a5a10"); }
+      for (const [x, y] of [[-6, -12], [3, -14], [-2, -10]]) circle(ctx, x, y, 1.2, "rgba(200,240,80,.85)");
+    },
+    thornwallWard(ctx) {
+      // a ward rune glowing over a hedge of briar stakes
+      const gl = ctx.createRadialGradient(0, -7, 1, 0, -7, 10); gl.addColorStop(0, "rgba(200,255,180,.7)"); gl.addColorStop(1, "rgba(160,250,150,0)");
+      circle(ctx, 0, -7, 10, gl);
+      circle(ctx, 0, -7, 6.5, null, "#d8ffc0", 1.3);
+      line(ctx, 0, -12, 0, -2, "#d8ffc0", 1.2); line(ctx, -3.6, -9.5, 3.6, -4.5, "#d8ffc0", 1); line(ctx, 3.6, -9.5, -3.6, -4.5, "#d8ffc0", 1);
+      for (let i = 0; i < 5; i++) {
+        const x = -12 + i * 6, h = 11 + (i % 2) * 3;
+        ctx.beginPath(); ctx.moveTo(x - 2, 13); ctx.quadraticCurveTo(x + 2, 13 - h * 0.6, x + 1, 13 - h); ctx.quadraticCurveTo(x + 3.5, 13 - h * 0.5, x + 2.4, 13); ctx.closePath();
+        ctx.fillStyle = org(ctx, x, 6, 8, "#5a3a1e"); ctx.fill(); ctx.strokeStyle = "#1e1008"; ctx.lineWidth = 0.7; ctx.stroke();
+        for (let k = 0; k < 3; k++) { const y = 11 - k * 3.6; line(ctx, x + 1, y, x + 4, y - 2, "#d8c890", 1); }
+      }
+      ctx.beginPath(); ctx.moveTo(-14, 8); ctx.bezierCurveTo(-6, 3, 4, 10, 14, 5); ctx.strokeStyle = "#3f6a2a"; ctx.lineWidth = 1.8; ctx.stroke();
+      leafI(ctx, -4, 6, 4.5, -0.8, "#7ab050"); leafI(ctx, 8, 7, 4.5, -2.2, "#7ab050");
+    },
+    heartwoodBark(ctx) {
+      // the cut end of an oak limb: bark round tight growth rings and a ruddy heartwood core, a new shoot on top
+      circle(ctx, 0, 2, 13, org(ctx, 0, 2, 13, "#4a3018"), "#1a0e06", 1);
+      for (let i = 0; i < 18; i++) { const a = i / 18 * TAU; line(ctx, Math.cos(a) * 11, 2 + Math.sin(a) * 11, Math.cos(a + 0.1) * 12.8, 2 + Math.sin(a + 0.1) * 12.8, "rgba(10,6,2,.6)", 0.9); }
+      circle(ctx, 0, 2, 10.6, metal(ctx, 0, 2, 10.6, "#c8945a", "#ecc890", "#8a5a30"));
+      for (const r of [8.6, 6.6, 4.8]) { ctx.beginPath(); ctx.ellipse(0.4, 2.3, r, r * 0.95, 0, 0, TAU); ctx.strokeStyle = "rgba(110,60,25,.6)"; ctx.lineWidth = 0.9; ctx.stroke(); }
+      circle(ctx, 0.6, 2.5, 3.2, "#8a2e18"); circle(ctx, 0.6, 2.5, 1.4, "#d86a30");
+      line(ctx, 0.6, 2.5, 8, -3, "rgba(60,30,10,.6)", 0.8);
+      ctx.beginPath(); ctx.moveTo(3, -10); ctx.quadraticCurveTo(4, -13, 6, -15); ctx.strokeStyle = "#4a7a2a"; ctx.lineWidth = 1.4; ctx.stroke();
+      leafI(ctx, 5, -13, 6, -0.3, "#8ac050"); leafI(ctx, 5, -13, 5.5, -2.6, "#6aa040");
+    },
+    moonsilverArrows(ctx) {
+      // a moon-silver arrow under a crescent moon
+      circle(ctx, -4, -4, 11, "rgba(220,235,255,.12)");
+      crescent(ctx, -4, -4, 9.5, "#e8f0ff");
+      line(ctx, -12, 12, 9, -9, "#3a2410", 2.4); line(ctx, -12, 12, 9, -9, "#a07a4a", 1);
+      leafI(ctx, -11, 11, 6, -2.1, "#a8e070"); leafI(ctx, -11, 11, 6, 0.55, "#7ac050");
+      ctx.beginPath(); ctx.moveTo(13, -13); ctx.lineTo(5, -10); ctx.lineTo(8, -8); ctx.lineTo(10, -5); ctx.closePath();
+      ctx.fillStyle = "#f2f6ff"; ctx.fill(); ctx.strokeStyle = "#5a6a8a"; ctx.lineWidth = 0.8; ctx.stroke();
+      for (const [x, y, r] of [[13, -13, 3.2], [-9, -9, 1.6]]) { line(ctx, x - r, y, x + r, y, "#fff", 0.9); line(ctx, x, y - r, x, y + r, "#fff", 0.9); }
+    },
+    shapedCharges(ctx) {
+      // a rocket's copper-lined cone warhead punching a hot jet clean through a riveted plate
+      ctx.save(); ctx.translate(2, -1); ctx.rotate(0.12);
+      rrect(ctx, 1, -10, 6, 20, 1, metal(ctx, 3, -4, 12, C.iron, C.ironLight, C.ironDark), "#111", 0.9);
+      for (const y of [-7, 0, 7]) { circle(ctx, 4, y, 1, "#1a1a1e"); circle(ctx, 3.7, y - 0.3, 0.5, "#d8dce4"); }
+      ctx.beginPath(); ctx.moveTo(1, -3.6); ctx.lineTo(4, -2); ctx.lineTo(3, 0); ctx.lineTo(4.6, 2.4); ctx.lineTo(1, 3.6); ctx.closePath(); ctx.fillStyle = "#1a0a04"; ctx.fill();
+      ellipse(ctx, 4, 0, 2.4, 3.6, "rgba(255,150,40,.85)");
+      ctx.beginPath(); ctx.moveTo(7, -2.4); ctx.lineTo(15, 0); ctx.lineTo(7, 2.4); ctx.closePath(); ctx.fillStyle = "#fff0a0"; ctx.fill();
+      for (const [x, y] of [[10, -5], [12, 4], [9, 6], [13, -3]]) line(ctx, 8, y * 0.3, x, y, "#ffb347", 1.1);
+      ctx.restore();
+      const g = ctx.createLinearGradient(0, -4, 0, 4); g.addColorStop(0, C.brassLight); g.addColorStop(0.5, C.brass); g.addColorStop(1, C.brassDark);
+      rrect(ctx, -15, -3.2, 12, 6.4, 1.5, g, "#2a1c08", 0.8);
+      ctx.beginPath(); ctx.moveTo(-3, -3.6); ctx.lineTo(2, 0); ctx.lineTo(-3, 3.6); ctx.closePath(); ctx.fillStyle = metal(ctx, -2, -1, 5, C.copper, "#f8c090", C.copperDark); ctx.fill(); ctx.strokeStyle = "#2a1206"; ctx.lineWidth = 0.7; ctx.stroke();
+      ctx.beginPath(); ctx.moveTo(-13, -3); ctx.lineTo(-16, -7); ctx.lineTo(-10, -3); ctx.moveTo(-13, 3); ctx.lineTo(-16, 7); ctx.lineTo(-10, 3); ctx.fillStyle = C.ironDark; ctx.fill();
+    },
+    venomGlands(ctx) {
+      // a dripping fang with a swollen, glowing venom gland at its root
+      const gl = ctx.createRadialGradient(-3, -6, 1, -3, -6, 11); gl.addColorStop(0, "rgba(190,255,90,.55)"); gl.addColorStop(1, "rgba(150,230,60,0)"); circle(ctx, -3, -6, 11, gl);
+      ellipse(ctx, -3, -7, 8, 6, metal(ctx, -3, -7, 8, "#7ab830", "#d8ff90", "#2a4a10"), "#1a2a08", 0.9);
+      for (const [x, y] of [[-6, -9], [-1, -5], [-4, -4]]) circle(ctx, x, y, 0.9, "rgba(40,70,10,.6)");
+      ctx.beginPath(); ctx.moveTo(1, -6); ctx.quadraticCurveTo(9, -2, 7, 10); ctx.quadraticCurveTo(4, 0, -1, -2); ctx.closePath();
+      const g = ctx.createLinearGradient(0, -6, 7, 10); g.addColorStop(0, "#d8ccb0"); g.addColorStop(0.5, "#fbf6e8"); g.addColorStop(1, "#c8bc9c");
+      ctx.fillStyle = g; ctx.fill(); ctx.strokeStyle = "#2a2014"; ctx.lineWidth = 0.8; ctx.stroke();
+      ctx.beginPath(); ctx.moveTo(2, -3); ctx.quadraticCurveTo(6, 0, 6.4, 7); ctx.strokeStyle = "rgba(160,230,60,.9)"; ctx.lineWidth = 0.9; ctx.stroke();
+      for (const [x, y, r] of [[7, 13, 1.8], [3, 14, 1.2]]) { ctx.beginPath(); ctx.moveTo(x, y - r * 2.2); ctx.quadraticCurveTo(x + r, y, x, y + r * 0.8); ctx.quadraticCurveTo(x - r, y, x, y - r * 2.2); ctx.fillStyle = "#b8f040"; ctx.fill(); }
+    },
+    heartwoodSap(ctx) {
+      // a tap in living bark brimming with glowing amber sap that feeds a caster's well of energy
+      ctx.beginPath(); ctx.moveTo(-14, -14); ctx.lineTo(-4, -14); ctx.quadraticCurveTo(-3, 0, -6, 14); ctx.lineTo(-14, 14); ctx.closePath();
+      ctx.fillStyle = org(ctx, -9, -2, 12, "#5a3a1e"); ctx.fill();
+      for (let i = 0; i < 4; i++) line(ctx, -12 + i * 2.2, -13, -12.5 + i * 2.4, 13, "rgba(20,10,4,.5)", 0.9);
+      rrect(ctx, -5, -6, 8, 3, 1, C.woodLight, "#2a1808", 0.7);
+      const gl = ctx.createRadialGradient(4, 6, 1, 4, 6, 11); gl.addColorStop(0, "rgba(140,200,255,.55)"); gl.addColorStop(1, "rgba(140,200,255,0)"); circle(ctx, 4, 6, 11, gl);
+      ctx.beginPath(); ctx.moveTo(3, -3); ctx.quadraticCurveTo(4.6, 0, 3.4, 1.5); ctx.strokeStyle = "#ffb030"; ctx.lineWidth = 1.4; ctx.stroke();
+      ctx.beginPath(); ctx.moveTo(4, -1); ctx.bezierCurveTo(12, 6, 10, 14, 4, 14); ctx.bezierCurveTo(-2, 14, -4, 6, 4, -1);
+      const g = ctx.createRadialGradient(2, 6, 0.5, 4, 8, 8); g.addColorStop(0, "#fff0b0"); g.addColorStop(0.5, "#f0a030"); g.addColorStop(1, "#8a4a10");
+      ctx.fillStyle = g; ctx.fill(); ctx.strokeStyle = "#4a2408"; ctx.lineWidth = 0.8; ctx.stroke();
+      circle(ctx, 4, 9, 2.4, "#bfe6ff"); circle(ctx, 4, 9, 1.1, "#fff");
+      for (const [x, y] of [[10, -6], [13, 0], [-1, -11]]) { line(ctx, x - 1.6, y, x + 1.6, y, "#bfe6ff", 1); line(ctx, x, y - 1.6, x, y + 1.6, "#bfe6ff", 1); }
+    },
+    patientHunter(ctx) {
+      // a bow held at full draw, its arrowhead kindled amber by the long wait; a little sand-glass counts it down
+      ctx.beginPath(); ctx.moveTo(-4, -14); ctx.quadraticCurveTo(10, 0, -4, 14); ctx.strokeStyle = "#3a2410"; ctx.lineWidth = 3.4; ctx.lineCap = "round"; ctx.stroke(); ctx.strokeStyle = "#a07a4a"; ctx.lineWidth = 1.4; ctx.stroke();
+      leafI(ctx, 3, -6, 4.5, -0.9, "#7ac050"); leafI(ctx, 3, 6, 4.5, 0.9, "#7ac050");
+      line(ctx, -4, -14, -10, 0, "#e8e0c8", 0.9); line(ctx, -10, 0, -4, 14, "#e8e0c8", 0.9);
+      const gl = ctx.createRadialGradient(12, 0, 0.5, 12, 0, 7); gl.addColorStop(0, "rgba(255,220,120,.95)"); gl.addColorStop(1, "rgba(255,170,60,0)"); circle(ctx, 12, 0, 7, gl);
+      line(ctx, -12, 0, 9, 0, "#6a4a28", 1.6);
+      ctx.beginPath(); ctx.moveTo(14, 0); ctx.lineTo(8.5, -2.6); ctx.lineTo(9.5, 0); ctx.lineTo(8.5, 2.6); ctx.closePath(); ctx.fillStyle = "#ffe8a0"; ctx.fill(); ctx.strokeStyle = "#a06010"; ctx.lineWidth = 0.6; ctx.stroke();
+      leafI(ctx, -12, 0, 4, -2.6, "#a8e070"); leafI(ctx, -12, 0, 4, 2.6, "#a8e070");
+      ctx.save(); ctx.translate(-9, 10);
+      ctx.beginPath(); ctx.moveTo(-3, -4); ctx.lineTo(3, -4); ctx.lineTo(0, 0); ctx.lineTo(3, 4); ctx.lineTo(-3, 4); ctx.lineTo(0, 0); ctx.closePath(); ctx.fillStyle = "rgba(220,240,255,.5)"; ctx.fill(); ctx.strokeStyle = "#5a3a1e"; ctx.lineWidth = 0.9; ctx.stroke();
+      ctx.beginPath(); ctx.moveTo(-1.8, 3.4); ctx.lineTo(1.8, 3.4); ctx.lineTo(0, 1); ctx.closePath(); ctx.fillStyle = "#e8c070"; ctx.fill();
+      line(ctx, -3.6, -4.4, 3.6, -4.4, "#5a3a1e", 1.2); line(ctx, -3.6, 4.4, 3.6, 4.4, "#5a3a1e", 1.2);
+      ctx.restore();
+    },
+    bloomsong(ctx) {
+      // a song-note grown from a vine, blossoming, with healing motes rising
+      ctx.beginPath(); ctx.moveTo(-3, 9); ctx.quadraticCurveTo(-2, -2, -3, -12); ctx.quadraticCurveTo(4, -11, 9, -8); ctx.quadraticCurveTo(8, -1, 9, 5);
+      ctx.strokeStyle = "#2e5a1e"; ctx.lineWidth = 2.6; ctx.lineCap = "round"; ctx.stroke(); ctx.strokeStyle = "#7ac050"; ctx.lineWidth = 1; ctx.stroke();
+      for (const [x, y, c] of [[-6, 9, "#f4c8e0"], [6, 5, "#fff4d0"]]) { for (let i = 0; i < 5; i++) { const a = i / 5 * TAU; ellipse(ctx, x + Math.cos(a) * 2.6, y + Math.sin(a) * 2.6, 2.4, 2.4, c, "rgba(90,40,60,.5)", 0.5); } circle(ctx, x, y, 1.5, "#e8c040"); }
+      leafI(ctx, -3, -4, 5, Math.PI - 0.4, "#5ea040"); leafI(ctx, 9, -3, 4.5, -0.3, "#5ea040");
+      for (const [x, y] of [[-11, -2], [-9, -9], [12, -12]]) { line(ctx, x - 1.6, y, x + 1.6, y, "#c8ffb0", 1.1); line(ctx, x, y - 1.6, x, y + 1.6, "#c8ffb0", 1.1); }
+    },
+    wispLanterns(ctx) {
+      // a seed-pod lantern hung from a twig, a blue wisp glowing inside it
+      line(ctx, -12, -13, 10, -11, "#4a2e16", 2); leafI(ctx, 6, -11, 5, -0.6, "#6aa040");
+      line(ctx, 0, -12, 0, -7, "#c8b080", 0.9);
+      const gl = ctx.createRadialGradient(0, 2, 1, 0, 2, 13); gl.addColorStop(0, "rgba(160,220,255,.7)"); gl.addColorStop(1, "rgba(140,200,255,0)"); circle(ctx, 0, 2, 13, gl);
+      ctx.beginPath(); ctx.moveTo(0, -7); ctx.bezierCurveTo(9, -5, 9, 10, 0, 12); ctx.bezierCurveTo(-9, 10, -9, -5, 0, -7); ctx.fillStyle = "rgba(240,200,120,.55)"; ctx.fill(); ctx.strokeStyle = "#6a4420"; ctx.lineWidth = 1; ctx.stroke();
+      for (const k of [-1, 1]) { ctx.beginPath(); ctx.moveTo(0, -7); ctx.quadraticCurveTo(k * 4.5, 2.5, 0, 12); ctx.strokeStyle = "rgba(110,70,30,.7)"; ctx.lineWidth = 0.8; ctx.stroke(); }
+      circle(ctx, 0, 3, 3.6, "#bfe6ff"); circle(ctx, 0, 3, 1.8, "#ffffff");
+      ctx.beginPath(); ctx.moveTo(0, -0.5); ctx.quadraticCurveTo(2.5, -3, 1, -5); ctx.strokeStyle = "rgba(220,240,255,.8)"; ctx.lineWidth = 1; ctx.stroke();
+      rrect(ctx, -2, 11.5, 4, 2.5, 1, "#6a4420");
+    },
+    boarCharge(ctx) {
+      // a boar's head lowered for the charge, tusk first, dust and speed lines streaming behind
+      for (let i = 0; i < 3; i++) line(ctx, -15, -6 + i * 6, -8, -6 + i * 6, "rgba(236,208,138,.7)", 1.6);
+      for (const [x, y, r] of [[-9, 9, 2.8], [-13, 7, 2.2]]) circle(ctx, x, y, r, "rgba(170,140,100,.5)");
+      ctx.beginPath(); ctx.moveTo(-8, -8); ctx.quadraticCurveTo(0, -13, 7, -6); ctx.quadraticCurveTo(10, -3, 14, 1); ctx.quadraticCurveTo(15, 4, 12, 5); ctx.quadraticCurveTo(5, 6, 1, 9);
+      ctx.quadraticCurveTo(-6, 10, -9, 5); ctx.closePath(); ctx.fillStyle = org(ctx, 0, -2, 13, "#5a3e2a"); ctx.fill(); ctx.strokeStyle = "#1a0e06"; ctx.lineWidth = 0.9; ctx.stroke();
+      for (let i = 0; i < 7; i++) { const x = -7 + i * 2.2; line(ctx, x, -8 - Math.sin(i / 6 * Math.PI) * 3, x - 1.4, -11 - Math.sin(i / 6 * Math.PI) * 3.4, "#2a1a0e", 1.2); }
+      ellipse(ctx, 13.4, 2.6, 1.8, 2.4, "#8a5a48", "#2a1408", 0.6);
+      ctx.beginPath(); ctx.moveTo(9, 4.5); ctx.quadraticCurveTo(13, 6, 13, 0.5); ctx.quadraticCurveTo(11.5, 4, 8, 3); ctx.closePath(); ctx.fillStyle = "#f4ecd6"; ctx.fill(); ctx.strokeStyle = "#3a3020"; ctx.lineWidth = 0.6; ctx.stroke();
+      circle(ctx, 5, -4, 1.4, "#e83020"); circle(ctx, 5.3, -4.3, 0.5, "#ffd0a0");
+      ctx.beginPath(); ctx.moveTo(-2, -9); ctx.lineTo(0, -14); ctx.lineTo(2, -9); ctx.closePath(); ctx.fillStyle = "#4a3020"; ctx.fill();
+    },
+    shadowdance(ctx) {
+      // a curved blade whirling, trailing violet afterimages
+      ctx.beginPath(); ctx.arc(0, 0, 13, Math.PI * 0.9, Math.PI * 1.7); ctx.strokeStyle = "rgba(200,160,255,.5)"; ctx.setLineDash([2, 2.5]); ctx.lineWidth = 1.4; ctx.stroke(); ctx.setLineDash([]);
+      for (let k = 2; k >= 0; k--) {
+        ctx.save(); ctx.translate(-k * 4.5, k * 1.5); ctx.rotate(-k * 0.22); ctx.globalAlpha = k ? 0.42 / k : 1;
+        ctx.beginPath(); ctx.moveTo(-3, 11); ctx.quadraticCurveTo(10, 1, 5, -13); ctx.quadraticCurveTo(5, 1, -6, 9); ctx.closePath();
+        const g = ctx.createLinearGradient(-4, 10, 6, -12); g.addColorStop(0, k ? "#6a3aa0" : "#8a7ab0"); g.addColorStop(0.6, k ? "#a070e0" : "#f2eeff"); g.addColorStop(1, "#c8b8ff");
+        ctx.fillStyle = g; ctx.fill(); ctx.strokeStyle = k ? "rgba(60,20,100,.6)" : "#2a1a40"; ctx.lineWidth = 0.8; ctx.stroke();
+        if (!k) { line(ctx, -7, 8, -1, 13, "#2a1a10", 2.4); line(ctx, -6.5, 12.5, -9.5, 15, "#3a2818", 2.6); circle(ctx, -4.2, 10.5, 1.4, "#b46cff"); }
+        ctx.restore();
+      }
+    },
+  };
   function upgradeIcon(ctx, kind, size) {
     const s = size / 48;
     ctx.scale(s, s);
-    circle(ctx, 0, 0, 19, metal(ctx, 0, 0, 19, "#3b3226", "#6a5a43", "#1c1710"), C.brass, 2);
-    if (kind === "infWeapons") { line(ctx, -12, 8, 12, -8, "#4a3320", 4); line(ctx, 2, -1, 14, -9, "#999", 2.5); }
-    else if (kind === "infArmor" || kind === "mechArmor") {
-      ctx.beginPath(); ctx.moveTo(0, -13); ctx.lineTo(11, -8); ctx.lineTo(9, 6); ctx.lineTo(0, 13); ctx.lineTo(-9, 6); ctx.lineTo(-11, -8); ctx.closePath();
-      ctx.fillStyle = kind === "mechArmor" ? C.iron : C.brass; ctx.fill(); ctx.strokeStyle = "#111"; ctx.stroke();
-      rivets(ctx, [[-6, -5], [6, -5], [0, 6], [-5, 3], [5, 3]], "#eee");
-    }
-    else if (kind === "tonic") { rrect(ctx, -6, -6, 12, 17, 4, "rgba(170,90,210,.9)", "#ddd", 1.5); rrect(ctx, -3, -13, 6, 7, 1, "#6e4c2c"); }
-    else if (kind === "longRifles") { circle(ctx, 0, 0, 10, null, "#ddd", 2); line(ctx, -14, 0, 14, 0, "#ddd", 1.5); line(ctx, 0, -14, 0, 14, "#ddd", 1.5); circle(ctx, 0, 0, 2, "#c33"); }
-    else if (kind === "mechWeapons") { circle(ctx, 0, 2, 10, metal(ctx, 0, 2, 10, C.copper, "#f0b080", C.copperDark)); circle(ctx, 4, -10, 4, "rgba(220,220,220,.7)"); circle(ctx, -3, -13, 5, "rgba(220,220,220,.5)"); }
-    else if (kind === "governors") { gear(ctx, 0, 0, 12, 10, 0.3, C.brass); line(ctx, -14, 12, 14, 12, "#ddd", 2); }
-    else if (kind === "camo") { ctx.globalAlpha = 0.6; circle(ctx, 0, -4, 6, "#4a5a35"); ellipse(ctx, 0, 8, 9, 7, "#4a5a35"); ctx.globalAlpha = 1; for (let i = 0; i < 6; i++) line(ctx, -12 + i * 5, -12, -9 + i * 5, 14, "rgba(160,200,140,.6)", 1.5); }
+    if (upgradeFaction(kind) === "court") courtPlate(ctx); else concordPlate(ctx);
+    if (UPI[kind]) { UPI[kind](ctx); return; }
+    if (kind === "tonic") { rrect(ctx, -6, -6, 12, 17, 4, "rgba(170,90,210,.9)", "#ddd", 1.5); rrect(ctx, -3, -13, 6, 7, 1, "#6e4c2c"); }
     else if (kind === "mines") { circle(ctx, 0, 2, 11, "rgba(90,70,45,.9)"); circle(ctx, 0, 2, 7, C.brass, C.brassDark, 1.5); circle(ctx, 0, 2, 2.5, "#e33"); line(ctx, -12, -10, -6, -4, "#ffb347", 2); line(ctx, 12, -10, 6, -4, "#ffb347", 2); }
     else if (kind === "steelcore") { rrect(ctx, -3, -12, 6, 20, 3, "#9aa0aa", "#333", 1); ctx.beginPath(); ctx.moveTo(-3, -9); ctx.lineTo(0, -15); ctx.lineTo(3, -9); ctx.fillStyle = "#d8dce4"; ctx.fill(); rrect(ctx, -3.5, 6, 7, 6, 1, C.brass); }
     else if (kind === "skyRockets") { for (const dx of [-6, 6]) { rrect(ctx, dx - 2.5, -8, 5, 16, 2, C.brass, "#333", 0.8); ctx.beginPath(); ctx.moveTo(dx - 2.5, -8); ctx.lineTo(dx, -14); ctx.lineTo(dx + 2.5, -8); ctx.fillStyle = "#c33"; ctx.fill(); circle(ctx, dx, 11, 2.5, "#ffb347"); } }
-    else if (kind === "feyWeapons") { line(ctx, -12, 12, 10, -10, "#cfe0f0", 2.5); ctx.beginPath(); ctx.moveTo(10, -10); ctx.lineTo(4, -9); ctx.lineTo(9, -4); ctx.closePath(); ctx.fillStyle = "#e8f4ff"; ctx.fill(); for (const k of [-1, 1]) line(ctx, -10, 10, -12 + k * 3, 8 - k * 3, "#7ac050", 2); }
-    else if (kind === "feyArmor" || kind === "beastArmor") { ctx.beginPath(); ctx.moveTo(0, -13); ctx.lineTo(11, -8); ctx.lineTo(9, 6); ctx.lineTo(0, 13); ctx.lineTo(-9, 6); ctx.lineTo(-11, -8); ctx.closePath(); ctx.fillStyle = kind === "feyArmor" ? "#6a4a2a" : "#7a6a5a"; ctx.fill(); ctx.strokeStyle = "#111"; ctx.stroke(); if (kind === "feyArmor") { for (let i = 0; i < 4; i++) line(ctx, -7 + i * 4.5, -8, -6 + i * 4.5, 8, "rgba(30,18,8,.6)", 1.2); circle(ctx, 0, 0, 3, "#9ad070"); } else { for (let i = 0; i < 3; i++) line(ctx, -6, -6 + i * 6, 6, -4 + i * 6, "rgba(40,30,20,.6)", 1.5); } }
     else if (kind === "farsight") { ellipse(ctx, 0, 0, 13, 8, "#f4ecd8", "#6a3a5a", 1.5); circle(ctx, 0, 0, 5.5, "#5ad0a0"); circle(ctx, 0, 0, 2.6, "#111"); for (let i = 0; i < 6; i++) { const a = i / 6 * TAU; circle(ctx, Math.cos(a) * 16, Math.sin(a) * 16, 1.2, "#e8e0ff"); } }
-    else if (kind === "beastWeapons") { for (let k = 0; k < 3; k++) { ctx.beginPath(); ctx.moveTo(-10 + k * 7, -12); ctx.quadraticCurveTo(-4 + k * 7, 0, -8 + k * 7, 12); ctx.strokeStyle = "#e8e0c8"; ctx.lineWidth = 3; ctx.lineCap = "round"; ctx.stroke(); } }
     else if (kind === "packInstinct") { for (const [x, y] of [[-6, -4], [6, -4], [0, 7]]) { ellipse(ctx, x, y, 4.5, 3.6, "#8a8892"); circle(ctx, x - 3.5, y - 3.5, 1.4, "#8a8892"); circle(ctx, x + 3.5, y - 3.5, 1.4, "#8a8892"); circle(ctx, x - 1.3, y - 4.8, 1.2, "#8a8892"); circle(ctx, x + 1.3, y - 4.8, 1.2, "#8a8892"); } }
     else if (kind === "shrapnel") { for (let i = 0; i < 10; i++) { const a = i / 10 * TAU; line(ctx, Math.cos(a) * 4, Math.sin(a) * 4, Math.cos(a) * 14, Math.sin(a) * 14, "#ffb347", 2); } circle(ctx, 0, 0, 5, "#222"); }
   }
   function cmdIcon(ctx, kind, size) {
     const s = size / 48; ctx.scale(s, s);
+    if (bossCmdIcon(ctx, kind)) return;                    // Dragon / Roost abilities
     const c = "#ecd08a";
     if (kind === "move") { ctx.beginPath(); ctx.moveTo(-12, 10); ctx.lineTo(10, -10); ctx.moveTo(10, -10); ctx.lineTo(-1, -10); ctx.moveTo(10, -10); ctx.lineTo(10, 1); ctx.strokeStyle = c; ctx.lineWidth = 3.5; ctx.lineCap = "round"; ctx.stroke(); }
     else if (kind === "stop") { rrect(ctx, -10, -10, 20, 20, 3, "#a33", c, 2); }
@@ -3082,9 +4426,100 @@ const R = (() => {
     else if (kind === "cancel") { line(ctx, -9, -9, 9, 9, "#d55", 4); line(ctx, -9, 9, 9, -9, "#d55", 4); }
     else if (kind === "snipe") { circle(ctx, 0, 0, 12, null, "#ff6a4a", 2.5); line(ctx, -16, 0, -6, 0, "#ff6a4a", 2); line(ctx, 6, 0, 16, 0, "#ff6a4a", 2); line(ctx, 0, -16, 0, -6, "#ff6a4a", 2); line(ctx, 0, 6, 0, 16, "#ff6a4a", 2); circle(ctx, 0, 0, 2.5, "#fff"); }
     else if (kind === "unload") { rrect(ctx, -12, 2, 24, 12, 2, "#5a3e24", c, 1.5); ctx.beginPath(); ctx.moveTo(0, -14); ctx.lineTo(0, 6); ctx.moveTo(-7, -1); ctx.lineTo(0, 6); ctx.lineTo(7, -1); ctx.strokeStyle = c; ctx.lineWidth = 3; ctx.lineCap = "round"; ctx.stroke(); }
-    else if (kind === "camoCmd") { ctx.globalAlpha = 0.55; circle(ctx, 0, -4, 6, "#4a5a35"); ellipse(ctx, 0, 8, 9, 7, "#4a5a35"); ctx.globalAlpha = 1; for (let i = 0; i < 6; i++) line(ctx, -12 + i * 5, -12, -9 + i * 5, 14, "rgba(160,200,140,.6)", 1.5); }
+    else if (kind === "camoCmd") { ghillieI(ctx); ctx.setLineDash([2, 3]); circle(ctx, 0, 0, 17, null, "rgba(200,230,170,.7)", 1.4); ctx.setLineDash([]); }
+    // Stormcaller's Call Lightning: a bolt forking out of a storm cloud
+    else if (kind === "lightningCmd") {
+      for (const [x, y, r] of [[-7, -8, 6.5], [1, -11, 7.5], [8.5, -7, 5.8], [0, -5, 7]]) puffI(ctx, x, y, r, "#4c5470", "#1c2030");
+      ellipse(ctx, 1, -2.5, 14, 3, "#2a3048");
+      const gl = ctx.createRadialGradient(0, 5, 1, 0, 5, 14); gl.addColorStop(0, "rgba(170,210,255,.55)"); gl.addColorStop(1, "rgba(170,210,255,0)"); circle(ctx, 0, 5, 14, gl);
+      ctx.beginPath(); ctx.moveTo(2, -4); ctx.lineTo(-5, 5); ctx.lineTo(-0.5, 5.5); ctx.lineTo(-6, 16); ctx.lineTo(6, 2.5); ctx.lineTo(1.5, 2); ctx.lineTo(6, -4); ctx.closePath();
+      ctx.fillStyle = "#fffbe0"; ctx.fill(); ctx.strokeStyle = "#7ab8ff"; ctx.lineWidth = 1.2; ctx.stroke();
+      line(ctx, 4, 0, 10, 7, "#cfe6ff", 1.2); line(ctx, 10, 7, 9, 11, "#cfe6ff", 1);
+    }
+    // Thornweaver's Grasping Roots: gnarled roots clawing up out of a ring of torn earth
+    else if (kind === "rootsCmd") {
+      ellipse(ctx, 0, 9, 15, 5.5, "rgba(50,34,18,.9)", "#9a7146", 1);
+      ellipse(ctx, 0, 9, 10, 3.4, "#1a1008");
+      for (let i = 0; i < 5; i++) {
+        const x0 = -9 + i * 4.5, tip = [x0 * 0.4 + (i - 2) * 0.6, -13 + Math.abs(i - 2) * 2.5];
+        ctx.beginPath(); ctx.moveTo(x0, 9); ctx.quadraticCurveTo(x0 * 1.6, -2, tip[0], tip[1]);
+        ctx.strokeStyle = "#3e2612"; ctx.lineWidth = 4 - Math.abs(i - 2) * 0.5; ctx.lineCap = "round"; ctx.stroke();
+        ctx.strokeStyle = "#a07a4a"; ctx.lineWidth = 1; ctx.stroke();
+        ctx.beginPath(); ctx.moveTo(tip[0], tip[1]); ctx.quadraticCurveTo(tip[0] - (i - 2) * 2.5, tip[1] - 2, tip[0] - (i - 2) * 3.5, tip[1] + 1.5); ctx.strokeStyle = "#3e2612"; ctx.lineWidth = 1.6; ctx.stroke();
+      }
+      for (const [x, y] of [[-10, 0], [10, -1], [-4, -6], [5, -7]]) line(ctx, x, y, x + (x < 0 ? -2.4 : 2.4), y - 1.6, "#d8c890", 1);
+      leafI(ctx, -7, 2, 4.5, -2.4, "#7ab050"); leafI(ctx, 7, 1, 4.5, -0.7, "#7ab050");
+    }
+    // dragon: Take Off (wings flung wide over an upward arrow) / Land (wings cupped, settling onto the ground)
+    else if (kind === "takeoffCmd" || kind === "landCmd") {
+      const up = kind === "takeoffCmd";
+      if (!up) { ellipse(ctx, 0, 13, 14, 3, "rgba(60,44,26,.9)"); for (const sd of [-1, 1]) line(ctx, sd * 8, 11, sd * 15, 9, "rgba(236,208,138,.6)", 1.3); }
+      for (const sd of [-1, 1]) {
+        ctx.save(); ctx.scale(sd, 1); ctx.translate(0, up ? -1 : 3); if (!up) ctx.rotate(0.55);
+        ctx.beginPath(); ctx.moveTo(2, 0); ctx.lineTo(9, -11); ctx.lineTo(17, -7);
+        ctx.quadraticCurveTo(14, -3, 16, 2); ctx.quadraticCurveTo(11, 0, 10, 5); ctx.quadraticCurveTo(6, 2, 3, 5); ctx.closePath();
+        ctx.fillStyle = org(ctx, 9, -4, 10, "#7a3a2a"); ctx.fill(); ctx.strokeStyle = "#1e0c06"; ctx.lineWidth = 0.9; ctx.stroke();
+        for (const [x, y] of [[17, -7], [16, 2], [10, 5]]) line(ctx, 9, -11, x, y, "rgba(30,12,6,.7)", 0.9);
+        line(ctx, 2, 0, 9, -11, "#3a1a10", 2); circle(ctx, 9, -11, 1.2, "#e8d8b0");
+        ctx.restore();
+      }
+      ellipse(ctx, 0, up ? 1 : 5, 2.6, 5, org(ctx, 0, 2, 5, "#8a4a30"), "#1e0c06", 0.8);
+      const ay = up ? -4 : -14;
+      ctx.beginPath(); ctx.moveTo(0, ay + (up ? 12 : 0)); ctx.lineTo(0, ay + (up ? -10 : 9)); ctx.moveTo(-4.5, ay + (up ? -5.5 : 4.5)); ctx.lineTo(0, ay + (up ? -10 : 9)); ctx.lineTo(4.5, ay + (up ? -5.5 : 4.5));
+      ctx.strokeStyle = "#ecd08a"; ctx.lineWidth = 2.6; ctx.lineCap = "round"; ctx.stroke();
+    }
+    // dragon's Roar: a horned head bellowing, the roar rolling out in rings
+    else if (kind === "roarCmd") {
+      for (const r of [6, 10, 14]) { ctx.beginPath(); ctx.arc(4, 2, r, -0.7, 0.7); ctx.strokeStyle = `rgba(255,170,90,${1 - r * 0.05})`; ctx.lineWidth = 2; ctx.stroke(); }
+      ctx.beginPath(); ctx.moveTo(-15, -2); ctx.quadraticCurveTo(-10, -11, -1, -7); ctx.lineTo(6, -4); ctx.lineTo(1, -1); ctx.lineTo(6, 4); ctx.lineTo(-1, 6);
+      ctx.quadraticCurveTo(-8, 10, -15, 6); ctx.closePath();
+      ctx.fillStyle = org(ctx, -7, -2, 10, "#7a3a2a"); ctx.fill(); ctx.strokeStyle = "#1e0c06"; ctx.lineWidth = 0.9; ctx.stroke();
+      ctx.beginPath(); ctx.moveTo(-1, -1); ctx.lineTo(5, -3.4); ctx.lineTo(5, 3.4); ctx.lineTo(-1, 4); ctx.closePath(); ctx.fillStyle = "#3a0a06"; ctx.fill();
+      for (const x of [1, 3.5]) { line(ctx, x, -3, x + 0.4, -1.4, "#f4ecd6", 1); line(ctx, x, 3.6, x + 0.4, 2, "#f4ecd6", 1); }
+      ctx.beginPath(); ctx.moveTo(-9, -8); ctx.quadraticCurveTo(-13, -14, -17, -14); ctx.quadraticCurveTo(-13, -11, -12, -6.5); ctx.closePath(); ctx.fillStyle = "#e8d8b0"; ctx.fill(); ctx.strokeStyle = "#3a3020"; ctx.lineWidth = 0.6; ctx.stroke();
+      circle(ctx, -6, -4, 1.6, "#ffcc40"); line(ctx, -6, -5.2, -6, -2.8, "#1a0a04", 0.7);
+      for (let i = 0; i < 4; i++) line(ctx, -14 + i * 2.5, 6.5 - i * 0.2, -13 + i * 2.5, 9 - i * 0.2, "#3a1a10", 1);
+    }
+    // Sacrifice to the Roost: a Sprig walking into the glow of a dragon egg in its nest
+    else if (kind === "sacrificeCmd") {
+      const gl = ctx.createRadialGradient(5, 2, 1, 5, 2, 14); gl.addColorStop(0, "rgba(255,190,90,.6)"); gl.addColorStop(1, "rgba(255,150,60,0)"); circle(ctx, 5, 2, 14, gl);
+      ellipse(ctx, 5, 10, 10, 4, "#4a3018", "#1e1008", 0.8);
+      for (let i = 0; i < 7; i++) line(ctx, -4 + i * 3, 8 + (i % 2), -2 + i * 3, 12 - (i % 2), "#7a5a34", 1.1);
+      ellipse(ctx, 5, 1, 6.4, 8.6, metal(ctx, 4, -2, 9, "#a83a24", "#ffb070", "#4a1008"), "#2a0a04", 0.9);
+      for (const [x, y] of [[3, -3], [7, 1], [4, 4]]) ctx.beginPath(), ctx.arc(x, y, 1.6, 0, Math.PI), ctx.strokeStyle = "rgba(255,210,120,.7)", ctx.lineWidth = 0.7, ctx.stroke();
+      ctx.beginPath(); ctx.moveTo(-6, 0); ctx.lineTo(-2, 0); ctx.moveTo(-4, -2); ctx.lineTo(-2, 0); ctx.lineTo(-4, 2); ctx.strokeStyle = "#ecd08a"; ctx.lineWidth = 1.6; ctx.lineCap = "round"; ctx.stroke();
+      line(ctx, -12, 6, -13, 11, "#3a5a20", 1.4); line(ctx, -10, 6, -9, 11, "#3a5a20", 1.4);
+      ellipse(ctx, -11, 3, 3, 4, org(ctx, -11, 2, 4, "#6aa040"), "#1e3a10", 0.7);
+      circle(ctx, -11, -3, 3, org(ctx, -11, -4, 3, "#8ac060"), "#1e3a10", 0.7);
+      leafI(ctx, -11, -5.5, 4.5, -2.2, "#a8e070"); circle(ctx, -10, -3, 0.7, "#1a2a08");
+    }
+    // Behemoth's Stomp: a huge mossy foot slamming down, the shockwave rolling out and flinging stones
+    else if (kind === "stompCmd") {
+      for (const [rx, a] of [[16, 0.35], [12, 0.6]]) ellipse(ctx, 0, 10, rx, rx * 0.32, null, `rgba(236,208,138,${a})`, 2);
+      ellipse(ctx, 0, 10, 9, 3, "#3a2a18");
+      for (const [x, y, r] of [[-13, 2, 1.8], [12, 1, 2.2], [-9, -3, 1.4], [9, -5, 1.5]]) circle(ctx, x, y, r, "#8a7a62", "#2a2016", 0.6);
+      for (const sd of [-1, 1]) line(ctx, sd * 11, 6, sd * 15, 3, "rgba(236,208,138,.7)", 1.4);
+      for (const x of [-13, 13]) for (let k = 0; k < 2; k++) line(ctx, x, -14 + k * 6, x, -10 + k * 6, "rgba(236,208,138,.75)", 1.6);
+      ctx.beginPath(); ctx.moveTo(-5, -16); ctx.lineTo(5, -16); ctx.quadraticCurveTo(6, -4, 11, 3); ctx.quadraticCurveTo(13, 8, 9, 9); ctx.quadraticCurveTo(0, 11, -9, 9); ctx.quadraticCurveTo(-13, 8, -11, 3); ctx.quadraticCurveTo(-6, -4, -5, -16); ctx.closePath();
+      ctx.fillStyle = org(ctx, -3, -5, 15, "#6e5e4a"); ctx.fill(); ctx.strokeStyle = "#1e160e"; ctx.lineWidth = 1; ctx.stroke();
+      for (const y of [-6, -2, 2]) { ctx.beginPath(); ctx.moveTo(-6 - (y + 6) * 0.4, y); ctx.quadraticCurveTo(0, y + 1.6, 6 + (y + 6) * 0.4, y); ctx.strokeStyle = "rgba(30,20,12,.55)"; ctx.lineWidth = 0.8; ctx.stroke(); }
+      for (const [x, y] of [[-2, -13], [3, -10], [-4, -8]]) { circle(ctx, x, y, 2.2, "#4f7a32"); circle(ctx, x - 0.5, y - 0.6, 1, "#8cc05a"); }
+      for (const x of [-7, -2.4, 2.4, 7]) ellipse(ctx, x, 8, 2.2, 1.6, "#d8ccb0", "#3a3020", 0.6);
+    }
+    // Thornweaver's Blight: a sickly poison cloud with a skull in it, dripping
+    else if (kind === "blightCmd") {
+      for (const [x, y, r] of [[-8, 2, 7], [7, 3, 6.5], [0, -5, 8.5], [-1, 6, 7.5]]) puffI(ctx, x, y, r, "#7a9a34", "#2a3a10");
+      for (const [x, y, r] of [[-9, -3, 2], [9, -1, 1.6], [4, -9, 1.4]]) circle(ctx, x, y, r, "rgba(150,70,170,.7)");
+      circle(ctx, 0, 0, 5, "#ece4cc", "#3a3020", 0.8); rrect(ctx, -3, 3.4, 6, 3.4, 1, "#ece4cc", "#3a3020", 0.8);
+      circle(ctx, -1.9, -0.4, 1.4, "#1a1208"); circle(ctx, 1.9, -0.4, 1.4, "#1a1208"); line(ctx, -1, 4.2, -1, 6.2, "#3a3020", 0.6); line(ctx, 1, 4.2, 1, 6.2, "#3a3020", 0.6);
+      for (const [x, y] of [[-6, 13], [2, 15], [8, 12]]) { ctx.beginPath(); ctx.moveTo(x, y - 3); ctx.quadraticCurveTo(x + 1.6, y, x, y + 1.4); ctx.quadraticCurveTo(x - 1.6, y, x, y - 3); ctx.fillStyle = "#b8e040"; ctx.fill(); }
+    }
     else if (kind === "miteCmd") { ctx.scale(2.2, 2.2); mite(ctx, "#c0392b", 0, 0); }
     else if (kind === "dropCmd") { ctx.beginPath(); ctx.moveTo(0, -14); ctx.lineTo(0, 4); ctx.moveTo(-6, -2); ctx.lineTo(0, 4); ctx.lineTo(6, -2); ctx.strokeStyle = c; ctx.lineWidth = 3; ctx.lineCap = "round"; ctx.stroke(); ctx.save(); ctx.translate(0, 11); ctx.scale(1.4, 1.4); mite(ctx, "#c0392b", 0, 0); ctx.restore(); }
+    // auto-attack toggle: crosshair inside a turning arrow
+    else if (kind === "autoCmd") { ctx.beginPath(); ctx.arc(0, 0, 13, -2.6, 2.2); ctx.strokeStyle = c; ctx.lineWidth = 2.6; ctx.lineCap = "round"; ctx.stroke(); ctx.beginPath(); ctx.moveTo(Math.cos(2.2) * 13 - 4, Math.sin(2.2) * 13 - 1); ctx.lineTo(Math.cos(2.2) * 13, Math.sin(2.2) * 13); ctx.lineTo(Math.cos(2.2) * 13 + 1, Math.sin(2.2) * 13 - 5); ctx.stroke(); circle(ctx, 0, 0, 6, null, "#ff6a4a", 1.8); line(ctx, -9, 0, -3, 0, "#ff6a4a", 1.6); line(ctx, 3, 0, 9, 0, "#ff6a4a", 1.6); line(ctx, 0, -9, 0, -3, "#ff6a4a", 1.6); line(ctx, 0, 3, 0, 9, "#ff6a4a", 1.6); }
+    // Sprig gives itself to the Bloom: a sprout sinking into a spreading green ring
+    else if (kind === "bloomSeedCmd") { ellipse(ctx, 0, 8, 15, 6, "rgba(120,220,110,.35)", "#7ac050", 1.2); ellipse(ctx, 0, 8, 8, 3, "#3f7a35"); line(ctx, 0, 8, 0, -6, "#5a8a3a", 2.4); leafI(ctx, 0, -5, 6, -2.2, "#9ee07a"); leafI(ctx, 0, -1, 5, -0.9, "#7ac050"); for (const sd of [-1, 1]) line(ctx, sd * 11, 2, sd * 15, 0, "rgba(158,224,122,.8)", 1.4); }
     else if (kind === "sowCmd") { ctx.beginPath(); ctx.moveTo(-12, 10); ctx.quadraticCurveTo(0, -18, 12, 8); ctx.strokeStyle = "rgba(220,180,255,.8)"; ctx.setLineDash([3, 3]); ctx.lineWidth = 2; ctx.stroke(); ctx.setLineDash([]); circle(ctx, 12, 8, 5, "#8a4bbf", "#e6b8ff", 1.5); circle(ctx, -12, 10, 3, "#3f6a33"); }
     else if (kind === "groundCmd") { circle(ctx, 0, 4, 11, null, "#ff6a4a", 2); ellipse(ctx, 0, 4, 11, 5, "rgba(255,106,74,.25)"); ctx.beginPath(); ctx.moveTo(-12, -12); ctx.quadraticCurveTo(-2, -20, 0, 2); ctx.strokeStyle = c; ctx.setLineDash([3, 3]); ctx.lineWidth = 2; ctx.stroke(); ctx.setLineDash([]); circle(ctx, 0, 2, 3, "#222", c, 1); }
     else if (kind === "rootCmd") { for (let i = 0; i < 7; i++) { const a = Math.PI * 0.15 + i / 6 * Math.PI * 0.7; ctx.beginPath(); ctx.moveTo(0, 2); ctx.quadraticCurveTo(Math.cos(a) * 8, 2 + Math.sin(a) * 6, Math.cos(a) * 15, 2 + Math.sin(a) * 13); ctx.strokeStyle = "#8a6440"; ctx.lineWidth = 2.4; ctx.stroke(); } circle(ctx, 0, -6, 9, "#3f7a35", "#8cc060", 1.5); }
@@ -3122,5 +4557,5 @@ const R = (() => {
     return cv;
   }
 
-  return { setShotAge: (a) => { shotAge = a; }, setRootPhase: (p) => { rootPhase = p; }, bloomLayer, terrain, coal, vent, unit, building, scaffold, icon, resIcon, circle, ellipse, line, rrect, gear, shade, C, TAU };
+  return { setBoss: bossSet, setRiderAge: (a) => { riderAge = a; }, setShotAge: (a) => { shotAge = a; }, setRootPhase: (p) => { rootPhase = p; }, bloomLayer, terrain, coal, vent, unit, building, scaffold, icon, resIcon, circle, ellipse, line, rrect, gear, shade, C, TAU };
 })();

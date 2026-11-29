@@ -49,6 +49,52 @@ const SFX = (() => {
   function bell(t, f, gain, dur) {
     for (const [m, a] of [[1, 1], [2.76, 0.4], [5.4, 0.18]]) tone(t, "sine", f * m, f * m * 0.998, dur / m, gain * a, 0.002);
   }
+  // a filtered oscillator whose loudness (am: [Hz, depth 0..1]) and pitch (vib: [Hz, Hz]) wobble: engines, rotors, growls, hoots
+  function voice(t, o) {
+    const dur = o.dur, osc = ac.createOscillator(); osc.type = o.type || "sawtooth";
+    osc.frequency.setValueAtTime(o.f0, t); osc.frequency.exponentialRampToValueAtTime(Math.max(20, o.f1 || o.f0), t + dur);
+    const f = ac.createBiquadFilter(); f.type = o.ftype || "lowpass"; f.frequency.value = o.filt || 900; f.Q.value = o.q || 1;
+    const am = ac.createGain(), g = ac.createGain(); env(g, t, o.gain, o.attack || 0.03, dur);
+    osc.connect(f); f.connect(am); am.connect(g); g.connect(master);
+    const lfos = [osc];
+    if (o.am) {
+      am.gain.value = 1 - o.am[1] / 2;
+      const l = ac.createOscillator(), lg = ac.createGain(); l.frequency.value = o.am[0]; lg.gain.value = o.am[1] / 2;
+      l.connect(lg); lg.connect(am.gain); lfos.push(l);
+    }
+    if (o.vib) {
+      const l = ac.createOscillator(), lg = ac.createGain(); l.frequency.value = o.vib[0]; lg.gain.value = o.vib[1];
+      l.connect(lg); lg.connect(osc.frequency); lfos.push(l);
+    }
+    for (const x of lfos) { x.start(t); x.stop(t + dur + 0.05); }
+  }
+  // ---- building blocks for the selection sounds (equipment, engines, creatures; no voices)
+  function steps(t, g, n, gap, heavy) {
+    for (let i = 0; i < n; i++) { const dt = t + i * gap; noise(dt, 0.06, "lowpass", heavy ? 380 : 650, 120, (heavy ? 0.5 : 0.32) * g); tone(dt, "sine", heavy ? 90 : 140, 60, 0.05, (heavy ? 0.3 : 0.12) * g); }
+  }
+  function clicks(t, g, n, gap, f) {           // bolts, latches, ratchets: tiny metallic ticks
+    for (let i = 0; i < n; i++) { const dt = t + i * gap; tone(dt, "square", f, f * 0.8, 0.014, 0.05 * g, 0.001); noise(dt, 0.02, "highpass", 3500, 3500, 0.16 * g); }
+  }
+  function rattle(t, g, dur) { for (let i = 0; i < 6; i++) { const dt = t + Math.random() * dur; noise(dt, 0.025, "highpass", 4200, 4200, 0.12 * g); tone(dt, "triangle", 2400 + Math.random() * 1600, 2200, 0.03, 0.03 * g, 0.001); } }
+  function hiss(t, g, dur, f) { noise(t, dur, "bandpass", f || 5000, (f || 5000) * 0.6, 0.22 * g, 0.8); }
+  function clank(t, g, f) { [1, 2.3, 3.7].forEach((m, k) => tone(t, "sine", f * m, f * m * 0.99, 0.35 / (k + 1), 0.16 * g / (k + 1), 0.001)); noise(t, 0.04, "lowpass", 1200, 300, 0.4 * g); }
+  function engine(t, g, f, dur, chug) { voice(t, { type: "sawtooth", f0: f * 0.8, f1: f, dur, gain: 0.32 * g, filt: f * 5, am: [chug, 0.75], attack: 0.08 }); }
+  function rustle(t, g, dur) { noise(t, dur, "bandpass", 3200, 2200, 0.16 * g, 1.2); noise(t + dur * 0.4, dur * 0.6, "bandpass", 4200, 2600, 0.1 * g, 1.5); }
+  function flap(t, g, n, gap) { for (let i = 0; i < n; i++) noise(t + i * gap, 0.14, "lowpass", 1100, 220, 0.5 * g); }
+  function growl(t, g, f, dur) {
+    voice(t, { type: "sawtooth", f0: f * 1.15, f1: f * 0.85, dur, gain: 0.3 * g, filt: f * 6, am: [24, 0.7], vib: [5, f * 0.04], attack: 0.06 });
+    noise(t, dur, "lowpass", 500, 200, 0.18 * g);
+  }
+  function snort(t, g) { for (const dt of [0, 0.16]) noise(t + dt, 0.12, "bandpass", 700, 260, 0.6 * g, 2.5); }
+  function chirp(t, g, f) { tone(t, "sine", f, f * 1.45, 0.06, 0.12 * g, 0.004); tone(t + 0.08, "sine", f * 1.1, f * 1.6, 0.05, 0.1 * g, 0.004); }
+  function hoot(t, g, f) { voice(t, { type: "sine", f0: f * 1.06, f1: f * 0.92, dur: 0.26, gain: 0.22 * g, filt: 1600, vib: [6, 4], attack: 0.05 }); }
+  function creak(t, g, f, dur) { voice(t, { type: "square", f0: f, f1: f * 1.3, dur, gain: 0.12 * g, ftype: "bandpass", filt: 700, q: 4, am: [11, 0.9], attack: 0.04 }); }
+  function chimes(t, g, fs, gap) { fs.forEach((f, i) => bell(t + i * gap, f, 0.09 * g, 0.9)); }
+  function shing(t, g) {        // a drawn / slicing blade: a fast airy swish and a short steel ring
+    noise(t, 0.14, "highpass", 1800, 7000, 0.45 * g);
+    noise(t, 0.1, "bandpass", 5200, 2600, 0.2 * g, 2);
+    for (const [f, a] of [[2650, 1], [3980, 0.6], [6120, 0.35]]) tone(t + 0.02, "sine", f, f * 0.997, 0.32, 0.05 * g * a, 0.002);
+  }
 
   const defs = {
     // weapons
@@ -102,6 +148,54 @@ const SFX = (() => {
     b_thornspitter(t, g) { for (let i = 0; i < 3; i++) defs.thorn(t + i * 0.12, g); },
     b_watcher(t, g) { tone(t, "sine", 1400, 1800, 0.3, 0.08 * g, 0.05); tone(t + 0.25, "sine", 1800, 1400, 0.3, 0.08 * g, 0.05); },
     b_dock(t, g) { for (let i = 0; i < 4; i++) { tone(t + i * 0.18, "triangle", 600, 580, 0.06, 0.12 * g); noise(t + i * 0.18, 0.05, "highpass", 3000, 3000, 0.15 * g); } defs.b_aerodrome(t + 0.6, g * 0.7); },
+    blade(t, g) { shing(t, g); noise(t + 0.03, 0.06, "lowpass", 900, 300, 0.25 * g); },        // Veilblade's cut
+    // signature sounds for the buildings that had none
+    b_heavyfoundry(t, g) { defs.b_foundry(t, g); for (let i = 0; i < 10; i++) tone(t + 0.7 + i * 0.045, "square", 900 + (i % 2) * 120, 880, 0.02, 0.04 * g, 0.001); hiss(t + 0.6, g, 0.5, 4200); },
+    b_moonwell(t, g) { for (let i = 0; i < 4; i++) tone(t + i * 0.16 + Math.random() * 0.04, "sine", 700 + Math.random() * 300, 1500, 0.07, 0.12 * g, 0.004); bell(t + 0.3, 523, 0.1 * g, 2); bell(t + 0.5, 784, 0.07 * g, 2); },
+    b_shrine(t, g) { for (const dt of [0, 0.3]) { tone(t + dt, "sine", 110, 70, 0.4, 0.4 * g, 0.004); noise(t + dt, 0.06, "lowpass", 500, 150, 0.3 * g); } chimes(t + 0.55, g, [784, 988, 1319], 0.14); },
+    b_eyrie(t, g) { noise(t, 1.1, "bandpass", 500, 900, 0.18 * g, 0.7); chirp(t + 0.25, g, 2300); chirp(t + 0.6, g, 2600); flap(t + 0.1, g * 0.6, 2, 0.2); },
+    b_mooneyrie(t, g) { defs.b_eyrie(t, g); bell(t + 0.4, 1047, 0.08 * g, 1.6); },
+    b_thornwall(t, g) { rustle(t, g, 0.45); creak(t + 0.1, g, 60, 0.4); },
+    b_roost(t, g) { growl(t, g * 0.7, 55, 0.9); chimes(t + 0.5, g, [659, 880], 0.2); },
+    b_slipway(t, g) { for (let i = 0; i < 3; i++) clank(t + i * 0.22, g, 180 + i * 15); hiss(t + 0.7, g, 0.6, 4500); },
+    // selection: one short sound for the unit at the top of a new selection (see select())
+    sel_engineer(t, g) { steps(t, g, 2, 0.17); tone(t + 0.1, "triangle", 900, 860, 0.12, 0.08 * g); },
+    sel_rifleman(t, g) { steps(t, g, 2, 0.16); clicks(t + 0.2, g, 1, 0, 2200); clicks(t + 0.32, g, 1, 0, 1700); },
+    sel_flamer(t, g) { steps(t, g, 2, 0.2, true); hiss(t + 0.1, g * 0.8, 0.35, 1600); voice(t + 0.05, { type: "sine", f0: 160, f1: 120, dur: 0.3, gain: 0.08 * g, am: [9, 0.8] }); },
+    sel_rocketeer(t, g) { rattle(t, g, 0.25); clicks(t + 0.28, g, 1, 0, 1500); steps(t, g * 0.7, 1, 0); },
+    sel_surgeon(t, g) { steps(t, g, 2, 0.17); bell(t + 0.12, 2600, 0.04 * g, 0.3); bell(t + 0.2, 3100, 0.035 * g, 0.3); },
+    sel_sniper(t, g) { rustle(t, g * 0.8, 0.25); clicks(t + 0.24, g * 0.8, 1, 0, 2600); },
+    sel_mite(t, g) { clicks(t, g * 0.8, 7, 0.035, 2600); },
+    sel_spider(t, g) { clicks(t, g, 8, 0.04, 1800); hiss(t + 0.28, g * 0.6, 0.18, 5500); },
+    sel_walker(t, g) { hiss(t, g, 0.3, 4800); clank(t + 0.2, g, 110); voice(t + 0.05, { type: "sawtooth", f0: 260, f1: 480, dur: 0.25, gain: 0.05 * g, ftype: "bandpass", filt: 900, q: 3 }); },
+    sel_ironclad(t, g) { engine(t, g, 52, 0.7, 9); clank(t + 0.45, g * 0.7, 95); },
+    sel_mortar(t, g) { engine(t, g, 44, 0.6, 7); clicks(t + 0.3, g, 4, 0.08, 700); },
+    sel_gyro(t, g) { noise(t, 0.6, "bandpass", 380, 420, 0.5 * g, 1.2); engine(t, g * 0.5, 120, 0.6, 14); },
+    sel_dropship(t, g) { engine(t, g * 0.8, 70, 0.7, 6); creak(t + 0.25, g * 0.6, 55, 0.3); },
+    sel_dreadnought(t, g) { engine(t, g, 42, 0.9, 5); bell(t + 0.2, 330, 0.12 * g, 1.2); bell(t + 0.45, 330, 0.08 * g, 1); },
+    sel_balloon(t, g) { noise(t, 0.45, "bandpass", 700, 900, 0.4 * g, 0.8); creak(t + 0.3, g * 0.5, 70, 0.25); },
+    sel_sprig(t, g) { rustle(t, g, 0.25); bell(t + 0.12, 1760, 0.05 * g, 0.5); },
+    sel_archer(t, g) { rustle(t, g * 0.8, 0.22); creak(t + 0.12, g * 0.6, 130, 0.18); tone(t + 0.3, "triangle", 330, 325, 0.25, 0.06 * g, 0.002); },
+    sel_sentinel(t, g) { creak(t, g, 48, 0.5); rustle(t + 0.25, g * 0.8, 0.3); steps(t + 0.1, g, 1, 0, true); },
+    sel_oracle(t, g) { chimes(t, g, [1319, 1568, 1976], 0.09); },
+    sel_veilblade(t, g) { shing(t, g * 0.55); },
+    sel_stormcaller(t, g) { for (let i = 0; i < 5; i++) noise(t + i * 0.035 + Math.random() * 0.02, 0.02, "highpass", 5000, 5000, 0.18 * g); bell(t + 0.1, 440, 0.08 * g, 1.1); },
+    sel_thornweaver(t, g) { clicks(t, g * 0.7, 6, 0.05, 900); bell(t + 0.2, 587, 0.07 * g, 1); voice(t + 0.15, { type: "sine", f0: 196, f1: 196, dur: 0.4, gain: 0.05 * g, vib: [5, 3] }); },
+    sel_glimmerwing(t, g) { noise(t, 0.4, "bandpass", 1500, 1100, 0.3 * g, 1.5); bell(t + 0.15, 2093, 0.05 * g, 0.7); },
+    sel_wolf(t, g) { growl(t, g, 105, 0.45); },
+    sel_boar(t, g) { snort(t, g); },
+    sel_spitter(t, g) { for (let i = 0; i < 5; i++) tone(t + i * 0.05, "sine", 260 + Math.random() * 240, 700, 0.04, 0.12 * g, 0.004); noise(t, 0.3, "lowpass", 600, 200, 0.2 * g); },
+    sel_swarm(t, g) { voice(t, { type: "sawtooth", f0: 190, f1: 215, dur: 0.5, gain: 0.12 * g, filt: 1600, am: [38, 0.6], attack: 0.08 }); },
+    sel_roc(t, g) { flap(t, g, 2, 0.2); voice(t + 0.25, { type: "triangle", f0: 1500, f1: 1050, dur: 0.28, gain: 0.07 * g, ftype: "bandpass", filt: 1600, q: 2, vib: [28, 40], attack: 0.02 }); },
+    sel_behemoth(t, g) { growl(t, g * 1.2, 52, 0.7); steps(t + 0.15, g, 1, 0, true); },
+    sel_duskowl(t, g) { hoot(t, g, 400); hoot(t + 0.32, g * 0.8, 370); flap(t + 0.05, g * 0.5, 1, 0); },
+    sel_dragon(t, g) { growl(t, g * 1.3, 46, 0.9); flap(t + 0.35, g, 2, 0.25); },
+    sel_landship(t, g) { engine(t, g * 1.2, 38, 1.0, 5); clank(t + 0.5, g, 140); },
+    // fallbacks by kind of unit
+    sel_mech(t, g) { engine(t, g, 70, 0.5, 9); hiss(t + 0.3, g * 0.6, 0.2); },
+    sel_infantry(t, g) { steps(t, g, 2, 0.17); rattle(t, g * 0.6, 0.2); },
+    sel_beast(t, g) { growl(t, g, 90, 0.45); },
+    sel_fey(t, g) { rustle(t, g, 0.25); chimes(t + 0.1, g, [1175, 1568], 0.1); },
     // interface / economy
     place(t, g) {
       for (const dt of [0, 0.16]) { tone(t + dt, "triangle", 620, 560, 0.09, 0.35 * g); noise(t + dt, 0.07, "bandpass", 2500, 1500, 0.35 * g, 2); tone(t + dt, "sine", 140, 90, 0.08, 0.3 * g); }
@@ -161,10 +255,17 @@ const SFX = (() => {
     last[name] = t;
     try { defs[name](t + 0.005, gain === undefined ? 1 : gain, size); } catch (e) { console.warn("sfx", name, e); }
   }
+  // the sound for the top unit / building of a new selection: its own if it has one, else one for its kind
+  function select(kind, tags, isBld, faction) {
+    if (isBld) return play(defs["b_" + kind] ? "b_" + kind : faction === "court" ? "b_bulb" : "b_tenement", 0.35);
+    tags = tags || [];
+    const name = defs["sel_" + kind] ? "sel_" + kind : tags.includes("mech") ? "sel_mech" : tags.includes("beast") ? "sel_beast" : tags.includes("fey") ? "sel_fey" : "sel_infantry";
+    play(name, 0.7);
+  }
   function setVolume(v) {
     vol = v;
     try { localStorage.setItem("ba_vol", String(v)); } catch (e) { }
     if (master) master.gain.value = v;
   }
-  return { play, setVolume, get volume() { return vol; }, init };
+  return { play, select, setVolume, get volume() { return vol; }, init };
 })();
