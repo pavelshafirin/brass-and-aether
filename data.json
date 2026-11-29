@@ -1,0 +1,2246 @@
+{
+ "tile": 32,
+ "resources": {
+  "coal": {
+   "name": "Coal",
+   "desc": "Primary fuel. Mined by Engineers from coal seams."
+  },
+  "aether": {
+   "name": "Aether",
+   "desc": "Luminous vapour for advanced machinery. Requires an Aether Pump on a vent.",
+   "courtName": "Aetherium"
+  }
+ },
+ "units": {
+  "engineer": {
+   "name": "Engineer",
+   "cost": [
+    50,
+    0
+   ],
+   "supply": 1,
+   "time": 16,
+   "hp": 45,
+   "armor": 0,
+   "speed": 2.8,
+   "radius": 0.3,
+   "dmg": 4.0,
+   "range": 0.4,
+   "cd": 1.5,
+   "sight": 7,
+   "tags": [
+    "infantry",
+    "worker"
+   ],
+   "hotkey": "E",
+   "desc": "Mines coal and aether, constructs buildings and repairs machinery.",
+   "targets": "ground",
+   "weapon": "wrench",
+   "faction": "concord"
+  },
+  "rifleman": {
+   "name": "Rifleman",
+   "cost": [
+    50,
+    0
+   ],
+   "supply": 1,
+   "time": 24,
+   "hp": 50,
+   "armor": 0,
+   "speed": 2.75,
+   "radius": 0.32,
+   "dmg": 8.0,
+   "range": 5,
+   "cd": 1.45,
+   "sight": 9,
+   "tags": [
+    "infantry"
+   ],
+   "hotkey": "R",
+   "weapon": "rifle",
+   "desc": "Line infantry with breech-loading rifles. Slow, heavy shots: fire, step back, reload.",
+   "targets": "both",
+   "faction": "concord"
+  },
+  "flamer": {
+   "name": "Flame Trooper",
+   "cost": [
+    75,
+    25
+   ],
+   "supply": 2,
+   "time": 32,
+   "hp": 110,
+   "armor": 1,
+   "speed": 2.5,
+   "radius": 0.4,
+   "dmg": 4.0,
+   "splash": 0.7,
+   "bonus": {
+    "infantry": 3,
+    "plant": 6
+   },
+   "range": 2.2,
+   "cd": 0.28,
+   "sight": 8,
+   "tags": [
+    "infantry"
+   ],
+   "hotkey": "F",
+   "weapon": "flame",
+   "targets": "ground",
+   "requires": [
+    "academy"
+   ],
+   "desc": "Pressurised naphtha projector. Roasts packed infantry at close range and burns plant creatures (Oakheart Sentinels). Cannot hit air.",
+   "faction": "concord"
+  },
+  "rocketeer": {
+   "name": "Rocketeer",
+   "cost": [
+    100,
+    50
+   ],
+   "supply": 2,
+   "time": 38,
+   "hp": 70,
+   "armor": 0,
+   "speed": 2.4,
+   "radius": 0.36,
+   "dmg": 9.6,
+   "bonus": {
+    "mech": 20,
+    "structure": 10,
+    "beast": 8
+   },
+   "range": 6,
+   "cd": 2.6,
+   "sight": 10,
+   "tags": [
+    "infantry"
+   ],
+   "hotkey": "K",
+   "weapon": "rocket",
+   "requires": [
+    "academy"
+   ],
+   "desc": "Fires Congreve rockets. Excels against machines and structures. With Proximity Fuses (Royal Academy, late) they also shoot down aircraft.",
+   "targets": "ground",
+   "faction": "concord",
+   "pierce": 0.6,
+   "aa": {
+    "dmg": 9.6,
+    "range": 6,
+    "cd": 2.6,
+    "weapon": "rocket",
+    "bonus": {
+     "mech": 20
+    },
+    "upgrade": "proxFuses"
+   }
+  },
+  "surgeon": {
+   "name": "Field Surgeon",
+   "cost": [
+    75,
+    50
+   ],
+   "supply": 1,
+   "time": 32,
+   "hp": 60,
+   "armor": 1,
+   "speed": 2.6,
+   "radius": 0.32,
+   "dmg": 0,
+   "heal": 2,
+   "range": 4,
+   "cd": 1,
+   "sight": 9,
+   "tags": [
+    "infantry"
+   ],
+   "hotkey": "D",
+   "requires": [
+    "academy"
+   ],
+   "desc": "Tends wounded infantry nearby. Cannot attack.",
+   "faction": "concord"
+  },
+  "sniper": {
+   "name": "Marksman",
+   "cost": [
+    150,
+    125
+   ],
+   "supply": 3,
+   "time": 61,
+   "hp": 60,
+   "armor": 0,
+   "speed": 2.4,
+   "radius": 0.34,
+   "dmg": 16.0,
+   "bonus": {
+    "infantry": 8
+   },
+   "range": 10,
+   "cd": 3.2,
+   "sight": 12,
+   "tags": [
+    "infantry"
+   ],
+   "hotkey": "M",
+   "weapon": "sniper",
+   "targets": "both",
+   "requires": [
+    "lodge"
+   ],
+   "snipe": {
+    "dmg": 150,
+    "range": 12,
+    "channel": 1.5,
+    "cooldown": 25,
+    "research": "steelcore"
+   },
+   "desc": "Elephant-gun marksman with extreme range; hits ground and air. Snipe (X): aim 1.5s, then 150 damage to a unit (not buildings). Taking damage spoils the aim. Armour softens Snipe unless Steel-Core Rounds are researched. Ghillie Suits unlock Camouflage (V).",
+   "camo": {
+    "duration": 15,
+    "cooldown": 45,
+    "research": "camo"
+   },
+   "faction": "concord"
+  },
+  "spider": {
+   "name": "Clockwork Spider",
+   "cost": [
+    75,
+    25
+   ],
+   "supply": 2,
+   "time": 24,
+   "hp": 90,
+   "armor": 0,
+   "speed": 4.2,
+   "radius": 0.4,
+   "dmg": 4.8,
+   "range": 0.6,
+   "cd": 0.55,
+   "sight": 10,
+   "tags": [
+    "mech"
+   ],
+   "hotkey": "C",
+   "weapon": "melee",
+   "desc": "Fast wind-up automaton. Shreds infantry and scouts the field.",
+   "targets": "ground",
+   "faction": "concord"
+  },
+  "walker": {
+   "name": "Steam Walker",
+   "cost": [
+    125,
+    50
+   ],
+   "supply": 3,
+   "time": 40,
+   "hp": 220,
+   "armor": 1,
+   "speed": 1.8,
+   "radius": 0.55,
+   "dmg": 14.4,
+   "range": 5.5,
+   "cd": 1.2,
+   "sight": 10,
+   "tags": [
+    "mech"
+   ],
+   "hotkey": "W",
+   "weapon": "autocannon",
+   "desc": "Two-legged boiler-driven war machine with twin autocannons.",
+   "targets": "both",
+   "faction": "concord"
+  },
+  "ironclad": {
+   "name": "Ironclad",
+   "cost": [
+    250,
+    175
+   ],
+   "supply": 4,
+   "time": 84,
+   "hp": 500,
+   "armor": 2,
+   "speed": 1.9,
+   "radius": 0.75,
+   "dmg": 24.0,
+   "splash": 0.5,
+   "range": 6.5,
+   "cd": 2.0,
+   "sight": 10,
+   "tags": [
+    "mech"
+   ],
+   "hotkey": "I",
+   "weapon": "cannon",
+   "requires": [
+    "works"
+   ],
+   "desc": "Tracked land-battleship. Heavy armour and a shell-firing cannon in a rotating turret. Slow to turn; drives forwards or in reverse, whichever is quicker.",
+   "targets": "ground",
+   "turn": 1.1,
+   "reverse": true,
+   "turret": true,
+   "turretTurn": 3.2,
+   "faction": "concord",
+   "pierce": 0.3,
+   "accel": 1.5
+  },
+  "mortar": {
+   "name": "Siege Mortar",
+   "cost": [
+    225,
+    200
+   ],
+   "supply": 3,
+   "time": 84,
+   "hp": 150,
+   "armor": 0,
+   "speed": 1.6,
+   "radius": 0.6,
+   "dmg": 24,
+   "splash": 1.4,
+   "range": 11,
+   "minRange": 3,
+   "cd": 6.0,
+   "sight": 11,
+   "tags": [
+    "mech"
+   ],
+   "hotkey": "M",
+   "weapon": "mortar",
+   "requires": [
+    "works"
+   ],
+   "desc": "Crawling siege engine with a great mortar. Shells land where they were aimed (a marker shows everyone) and hurt friend and foe alike. Attack Ground (G) shells a spot. Cannot fire up close.",
+   "targets": "ground",
+   "faction": "concord",
+   "groundAttack": true,
+   "friendlyFire": true
+  },
+  "gyro": {
+   "name": "Gyrocopter",
+   "cost": [
+    100,
+    50
+   ],
+   "supply": 2,
+   "time": 30,
+   "hp": 90,
+   "armor": 0,
+   "speed": 4.6,
+   "radius": 0.45,
+   "dmg": 4.0,
+   "range": 4,
+   "cd": 0.7,
+   "sight": 10,
+   "tags": [
+    "mech",
+    "air"
+   ],
+   "hotkey": "G",
+   "weapon": "mg",
+   "targets": "both",
+   "desc": "Fast rotor craft with a pintle machine gun. With Sky Rockets it fires long-range rockets at aircraft instead.",
+   "faction": "concord",
+   "aaUp": {
+    "dmg": 14.4,
+    "range": 6,
+    "cd": 1.5,
+    "weapon": "rocket",
+    "upgrade": "skyRockets"
+   }
+  },
+  "dropship": {
+   "name": "Transport Dirigible",
+   "cost": [
+    125,
+    75
+   ],
+   "supply": 2,
+   "time": 35,
+   "hp": 220,
+   "armor": 1,
+   "speed": 2.8,
+   "radius": 0.8,
+   "dmg": 0,
+   "sight": 9,
+   "tags": [
+    "mech",
+    "air"
+   ],
+   "hotkey": "T",
+   "capacity": 8,
+   "desc": "Armoured blimp carrying up to 8 supply of ground units. Right-click it with units, or right-click units with it, to load. Unload (U) at a spot, or click a passenger in the panel. Afterburner (B): a short burst of speed.",
+   "faction": "concord",
+   "boost": {
+    "mult": 1.7,
+    "duration": 4,
+    "cooldown": 30
+   }
+  },
+  "dreadnought": {
+   "name": "Dreadnought Zeppelin",
+   "cost": [
+    400,
+    300
+   ],
+   "supply": 6,
+   "time": 97,
+   "hp": 600,
+   "armor": 2,
+   "speed": 1.4,
+   "radius": 1.0,
+   "dmg": 27.2,
+   "range": 6.5,
+   "cd": 2.4,
+   "sight": 11,
+   "tags": [
+    "mech",
+    "air"
+   ],
+   "hotkey": "Z",
+   "weapon": "cannon",
+   "targets": "ground",
+   "aa": {
+    "dmg": 6.4,
+    "range": 6,
+    "cd": 0.45,
+    "weapon": "mg",
+    "turret": true,
+    "upgrade": "flakTurret"
+   },
+   "requires": [
+    "works",
+    "dock"
+   ],
+   "desc": "Flying battleship. Its fixed bow cannon needs the ship turned toward the target. Research Flak Turret at the Airship Dock to add a dorsal anti-air gun that fires in any direction. Self-Destruct (D): explodes after 2s, hurting everything nearby, friend or foe.",
+   "turn": 2.0,
+   "faction": "concord",
+   "accel": 1.4,
+   "selfDestruct": {
+    "fuse": 4,
+    "dmg": 150,
+    "radius": 3
+   }
+  },
+  "balloon": {
+   "name": "Skywatch Aerostat",
+   "cost": [
+    75,
+    100
+   ],
+   "supply": 2,
+   "time": 42,
+   "hp": 140,
+   "armor": 0,
+   "speed": 2.4,
+   "radius": 0.6,
+   "dmg": 0,
+   "sight": 11,
+   "detect": 10,
+   "tags": [
+    "mech",
+    "air"
+   ],
+   "hotkey": "B",
+   "mites": {
+    "max": 5,
+    "cost": [
+     25,
+     0
+    ],
+    "time": 8
+   },
+   "desc": "Observation aerostat that detects invisible units and mines. Keeps up to 5 Clockwork Mites in play (stored or dropped): F assembles one (25 coal; right-click F to auto-assemble), D drops them. Mites last 40 seconds.",
+   "faction": "concord"
+  },
+  "mite": {
+   "name": "Clockwork Mite",
+   "cost": [
+    25,
+    0
+   ],
+   "supply": 0,
+   "time": 8,
+   "hp": 40,
+   "armor": 0,
+   "speed": 3.6,
+   "radius": 0.25,
+   "dmg": 2.4,
+   "range": 0.4,
+   "cd": 0.7,
+   "sight": 6,
+   "tags": [
+    "mech"
+   ],
+   "weapon": "melee",
+   "targets": "ground",
+   "hotkey": "",
+   "desc": "Tiny wind-up biting automaton, dropped from a Skywatch Aerostat. Runs down after 40 seconds.",
+   "faction": "concord",
+   "life": 40
+  },
+  "sprig": {
+   "name": "Sprig",
+   "faction": "court",
+   "cost": [
+    0,
+    50
+   ],
+   "supply": 1,
+   "time": 13,
+   "hp": 40,
+   "armor": 0,
+   "speed": 2.9,
+   "radius": 0.3,
+   "dmg": 3.2,
+   "range": 0.4,
+   "cd": 1.3,
+   "sight": 7,
+   "tags": [
+    "infantry",
+    "worker",
+    "fey"
+   ],
+   "weapon": "melee",
+   "targets": "ground",
+   "hotkey": "S",
+   "desc": "Twig-and-moss sprite. Gathers Aetherium straight from vents (3 per vent is ideal) and coal from seams. Turns into the buildings it plants."
+  },
+  "archer": {
+   "name": "Briar Archer",
+   "cost": [
+    0,
+    50
+   ],
+   "supply": 1,
+   "time": 24,
+   "hp": 45,
+   "armor": 0,
+   "speed": 2.9,
+   "radius": 0.32,
+   "dmg": 4.8,
+   "range": 5,
+   "cd": 0.85,
+   "sight": 9,
+   "tags": [
+    "infantry",
+    "fey"
+   ],
+   "weapon": "thorn",
+   "targets": "both",
+   "hotkey": "R",
+   "desc": "Elf archer with briar-thorn arrows. Quick, light shots at ground and air; strong on Bloom where it moves faster.",
+   "faction": "court"
+  },
+  "sentinel": {
+   "name": "Oakheart Sentinel",
+   "cost": [
+    0,
+    125
+   ],
+   "supply": 3,
+   "time": 46,
+   "hp": 320,
+   "armor": 2,
+   "speed": 1.8,
+   "radius": 0.6,
+   "dmg": 14.4,
+   "range": 0.8,
+   "cd": 1.4,
+   "sight": 9,
+   "tags": [
+    "plant",
+    "fey"
+   ],
+   "weapon": "melee",
+   "targets": "ground",
+   "hotkey": "E",
+   "root": {
+    "armor": 3,
+    "range": 5,
+    "dmg": 14,
+    "slowRadius": 3,
+    "slow": 0.4,
+    "regen": 2
+   },
+   "desc": "Walking oak. Root (R): plants itself to hurl thorn-bolts (range 5), gains +3 armour, regenerates and slows enemies nearby. Burns well: Flame Troopers deal bonus damage.",
+   "faction": "court"
+  },
+  "oracle": {
+   "name": "Lumen Oracle",
+   "cost": [
+    50,
+    100
+   ],
+   "supply": 2,
+   "time": 38,
+   "hp": 60,
+   "armor": 0,
+   "speed": 2.6,
+   "radius": 0.32,
+   "dmg": 0,
+   "range": 0,
+   "cd": 1,
+   "sight": 10,
+   "tags": [
+    "infantry",
+    "fey"
+   ],
+   "hotkey": "O",
+   "requires": [
+    "sanctum"
+   ],
+   "desc": "Fey seer and support caster. Healing Bloom (B): grows a patch of Bloom that heals your ground units standing in it. Wisp Mark (W): marks an enemy unit and shows the area around it for 15s. Thornwall (F, researched at the Moonwell): a briar wall that blocks ground units for a few seconds.",
+   "faction": "court",
+   "energy": {
+    "max": 200,
+    "start": 50,
+    "regen": 0.7
+   },
+   "bloomheal": {
+    "range": 7,
+    "radius": 2.5,
+    "duration": 8,
+    "hps": 5,
+    "energy": 75,
+    "cooldown": 2
+   },
+   "wispmark": {
+    "range": 9,
+    "radius": 4,
+    "duration": 15,
+    "energy": 25,
+    "cooldown": 2
+   },
+   "thornwall": {
+    "range": 8,
+    "duration": 7,
+    "energy": 50,
+    "cooldown": 2,
+    "research": "thornwallWard"
+   }
+  },
+  "veilblade": {
+   "name": "Veilblade",
+   "cost": [
+    100,
+    100
+   ],
+   "supply": 2,
+   "time": 40,
+   "hp": 80,
+   "armor": 1,
+   "speed": 3.2,
+   "radius": 0.34,
+   "dmg": 16.0,
+   "range": 0.6,
+   "cd": 1.5,
+   "sight": 9,
+   "tags": [
+    "infantry",
+    "fey"
+   ],
+   "weapon": "melee",
+   "targets": "ground",
+   "hotkey": "V",
+   "requires": [
+    "sanctum"
+   ],
+   "cloaked": true,
+   "mirror": {
+    "range": 8,
+    "cooldown": 18
+   },
+   "desc": "Permanently cloaked duellist. Mirror Step (F): blinks to visible ground up to 8 tiles away (towards the spot if it is further).",
+   "faction": "court"
+  },
+  "stormcaller": {
+   "name": "Stormcaller",
+   "cost": [
+    125,
+    125
+   ],
+   "supply": 3,
+   "time": 63,
+   "hp": 70,
+   "armor": 0,
+   "speed": 2.2,
+   "radius": 0.36,
+   "sight": 11,
+   "tags": [
+    "infantry",
+    "fey"
+   ],
+   "hotkey": "C",
+   "requires": [
+    "sanctum"
+   ],
+   "desc": "Druid of the storm. Call Lightning (L, 50 energy): after a 1.4s warning every player can see, lightning strikes an area. Has no ordinary attack.",
+   "faction": "court",
+   "energy": {
+    "max": 200,
+    "start": 75,
+    "regen": 0.75
+   },
+   "lightning": {
+    "range": 10,
+    "radius": 1.3,
+    "dmg": 44,
+    "delay": 1.4,
+    "energy": 50,
+    "cooldown": 1.5
+   }
+  },
+  "glimmerwing": {
+   "name": "Glimmerwing",
+   "cost": [
+    150,
+    150
+   ],
+   "supply": 4,
+   "time": 70,
+   "hp": 160,
+   "armor": 0,
+   "speed": 2.6,
+   "radius": 0.6,
+   "dmg": 34,
+   "range": 9,
+   "cd": 3.6,
+   "sight": 10,
+   "tags": [
+    "fey",
+    "air"
+   ],
+   "weapon": "glimmer",
+   "targets": "ground",
+   "hotkey": "W",
+   "requires": [
+    "mooneyrie"
+   ],
+   "desc": "Great moth of the deep wood that lobs balls of witchfire from far away. Long-range siege: strong against buildings and clumped ground units, but slow to fire and cannot hit aircraft. Needs a Moonlit Eyrie.",
+   "faction": "court",
+   "splash": 0.9,
+   "bonus": {
+    "structure": 26
+   },
+   "charges": 2
+  },
+  "wolf": {
+   "name": "Dire Wolf",
+   "cost": [
+    0,
+    50
+   ],
+   "supply": 1,
+   "time": 19,
+   "hp": 40,
+   "armor": 0,
+   "speed": 4.0,
+   "radius": 0.32,
+   "dmg": 4.8,
+   "range": 0.4,
+   "cd": 0.6,
+   "sight": 8,
+   "tags": [
+    "beast"
+   ],
+   "weapon": "bite",
+   "targets": "ground",
+   "hotkey": "F",
+   "charges": 1,
+   "pack": 2,
+   "desc": "Fast, fragile pack hunters. One charge hatches two.",
+   "faction": "court"
+  },
+  "boar": {
+   "name": "Thornback Boar",
+   "cost": [
+    25,
+    75
+   ],
+   "supply": 2,
+   "time": 30,
+   "hp": 140,
+   "armor": 1,
+   "speed": 3.0,
+   "radius": 0.48,
+   "dmg": 11.2,
+   "range": 0.5,
+   "cd": 1.2,
+   "sight": 8,
+   "tags": [
+    "beast"
+   ],
+   "weapon": "gore",
+   "targets": "ground",
+   "hotkey": "B",
+   "charges": 1,
+   "charge": {
+    "bonus": 20,
+    "cooldown": 10,
+    "knock": 1.2
+   },
+   "desc": "Spiny brute. Charges at targets a few tiles away, hitting harder and knocking them back.",
+   "faction": "court",
+   "requires": [
+    "den"
+   ]
+  },
+  "spitter": {
+   "name": "Bog Spitter",
+   "cost": [
+    50,
+    75
+   ],
+   "supply": 2,
+   "time": 32,
+   "hp": 90,
+   "armor": 0,
+   "speed": 2.4,
+   "radius": 0.42,
+   "dmg": 7.2,
+   "range": 5,
+   "cd": 1.2,
+   "sight": 9,
+   "tags": [
+    "beast"
+   ],
+   "weapon": "acid",
+   "targets": "both",
+   "hotkey": "S",
+   "charges": 1,
+   "shred": {
+    "armor": 1,
+    "max": 3,
+    "duration": 8
+   },
+   "desc": "Giant marsh toad. Acid strips 1 armour per hit (up to 3) for 8 seconds: the answer to machines.",
+   "faction": "court",
+   "pierce": 0.4,
+   "requires": [
+    "den"
+   ]
+  },
+  "swarm": {
+   "name": "Stinger Swarm",
+   "cost": [
+    15,
+    60
+   ],
+   "supply": 1,
+   "time": 24,
+   "hp": 60,
+   "armor": 0,
+   "speed": 4.4,
+   "radius": 0.4,
+   "dmg": 4.0,
+   "range": 1.2,
+   "cd": 0.5,
+   "sight": 8,
+   "tags": [
+    "beast",
+    "air"
+   ],
+   "weapon": "sting",
+   "targets": "ground",
+   "hotkey": "X",
+   "charges": 1,
+   "desc": "Cloud of giant hornets. Fast, cheap air raiders that only attack the ground.",
+   "faction": "court",
+   "requires": [
+    "den"
+   ]
+  },
+  "roc": {
+   "name": "Roc",
+   "cost": [
+    100,
+    125
+   ],
+   "supply": 4,
+   "time": 60,
+   "hp": 220,
+   "armor": 1,
+   "speed": 3.6,
+   "radius": 0.7,
+   "dmg": 20,
+   "bonus": {
+    "air": 8
+   },
+   "range": 0.7,
+   "cd": 1.0,
+   "sight": 10,
+   "tags": [
+    "beast",
+    "air"
+   ],
+   "weapon": "talon",
+   "targets": "both",
+   "hotkey": "R",
+   "requires": [
+    "eyrie",
+    "den"
+   ],
+   "desc": "Huge raptor. It never hovers: it must make a diving pass through its target to strike with its talons, then circle round for another pass. Hits air and ground.",
+   "faction": "court",
+   "glide": {
+    "turn": 2.4
+   },
+   "charges": 2
+  },
+  "behemoth": {
+   "name": "Mossback Behemoth",
+   "cost": [
+    250,
+    325
+   ],
+   "supply": 6,
+   "time": 79,
+   "hp": 700,
+   "armor": 3,
+   "speed": 1.5,
+   "radius": 1.0,
+   "dmg": 30.4,
+   "splash": 1.0,
+   "bonus": {
+    "structure": 30
+   },
+   "range": 1.0,
+   "cd": 2.0,
+   "sight": 9,
+   "tags": [
+    "beast"
+   ],
+   "weapon": "stomp",
+   "targets": "ground",
+   "hotkey": "H",
+   "charges": 3,
+   "requires": [
+    "den",
+    "shrine"
+   ],
+   "regen": 3,
+   "desc": "Living hill of moss and muscle. Stomps in an area, wrecks buildings and regenerates on Bloom. Up to 2 Briar Archers can climb onto its back and shoot from there (they can't climb down). Costs 3 charges.",
+   "faction": "court",
+   "howdah": {
+    "capacity": 2,
+    "units": [
+     "archer"
+    ]
+   }
+  },
+  "thornweaver": {
+   "name": "Thornweaver",
+   "cost": [
+    150,
+    225
+   ],
+   "supply": 4,
+   "time": 80,
+   "hp": 170,
+   "armor": 1,
+   "speed": 2.1,
+   "radius": 0.5,
+   "dmg": 7,
+   "range": 6,
+   "cd": 1.5,
+   "sight": 11,
+   "tags": [
+    "fey"
+   ],
+   "weapon": "thorn",
+   "targets": "both",
+   "hotkey": "T",
+   "requires": [
+    "shrine"
+   ],
+   "faction": "court",
+   "energy": {
+    "max": 250,
+    "start": 75,
+    "regen": 0.7
+   },
+   "roots": {
+    "range": 8,
+    "radius": 2.5,
+    "duration": 4,
+    "energy": 125,
+    "cooldown": 2,
+    "airResearch": "graspingRoots"
+   },
+   "blight": {
+    "range": 8,
+    "radius": 2.2,
+    "duration": 8,
+    "dps": 7,
+    "energy": 100,
+    "cooldown": 2,
+    "research": "blightbloom"
+   },
+   "desc": "Ancient weaver of the deep wood. Grasping Roots (R, 125 energy, researched): vines root every enemy in an area for 4s and drag aircraft down to the ground, where anything can hit them. Blight (B, 100 energy, researched): a poison cloud that eats at every enemy inside it for 8s, ignoring armour."
+  },
+  "duskowl": {
+   "name": "Dusk Owl",
+   "faction": "court",
+   "cost": [
+    100,
+    100
+   ],
+   "supply": 2,
+   "time": 40,
+   "hp": 160,
+   "armor": 1,
+   "speed": 3.4,
+   "radius": 0.7,
+   "sight": 10,
+   "tags": [
+    "beast",
+    "air"
+   ],
+   "capacity": 8,
+   "hotkey": "D",
+   "requires": [
+    "eyrie"
+   ],
+   "veil": {
+    "duration": 3,
+    "cooldown": 25
+   },
+   "desc": "Silent great owl that carries up to 8 supply of units and sees invisible units nearby (detector). Veil (V): turns invisible for 3 seconds.",
+   "charges": 1,
+   "detect": 8
+  }
+ },
+ "buildings": {
+  "hall": {
+   "name": "Town Hall",
+   "cost": [
+    400,
+    0
+   ],
+   "time": 88,
+   "hp": 1500,
+   "armor": 1,
+   "size": 4,
+   "supply": 12,
+   "sight": 11,
+   "trains": [
+    "engineer"
+   ],
+   "dropoff": true,
+   "hotkey": "H",
+   "desc": "The civic heart of your settlement. Trains Engineers, receives resources and researches Pressure Mines. Must stand 3 tiles clear of coal and vents.",
+   "research": [
+    "mines"
+   ],
+   "faction": "concord",
+   "townhall": true
+  },
+  "tenement": {
+   "name": "Tenement",
+   "cost": [
+    100,
+    0
+   ],
+   "time": 28,
+   "hp": 400,
+   "armor": 1,
+   "size": 2,
+   "supply": 8,
+   "sight": 9,
+   "hotkey": "T",
+   "desc": "Housing for the workforce. Provides 8 supply. Its fire wardens and spare hands give buildings close by +1 armour and 20% faster production and research (the faint ring shows the area).",
+   "faction": "concord",
+   "aura": {
+    "radius": 4,
+    "armor": 1,
+    "prod": 0.2
+   }
+  },
+  "pump": {
+   "name": "Aether Pump",
+   "cost": [
+    75,
+    0
+   ],
+   "time": 28,
+   "hp": 500,
+   "armor": 1,
+   "size": 3,
+   "sight": 7,
+   "onVent": true,
+   "hotkey": "P",
+   "desc": "Built on an Aether vent. Engineers extract Aether from it.",
+   "faction": "concord"
+  },
+  "barracks": {
+   "name": "Barracks",
+   "cost": [
+    150,
+    0
+   ],
+   "time": 56,
+   "hp": 1000,
+   "armor": 1,
+   "size": 3,
+   "sight": 9,
+   "trains": [
+    "rifleman",
+    "flamer",
+    "rocketeer",
+    "surgeon",
+    "sniper"
+   ],
+   "requires": [
+    "hall"
+   ],
+   "hotkey": "B",
+   "desc": "Raises infantry regiments. The heart of the Infantry doctrine.",
+   "faction": "concord"
+  },
+  "academy": {
+   "name": "Royal Academy",
+   "cost": [
+    150,
+    50
+   ],
+   "time": 44,
+   "hp": 750,
+   "armor": 1,
+   "size": 3,
+   "sight": 9,
+   "research": [
+    "infWeapons",
+    "infArmor",
+    "tonic",
+    "longRifles",
+    "breechLoaders",
+    "greekFire",
+    "veteranDrill",
+    "proxFuses"
+   ],
+   "requires": [
+    "barracks"
+   ],
+   "hotkey": "A",
+   "desc": "Infantry doctrine. Unlocks Grenadiers, Rocketeers, Surgeons and infantry research.",
+   "faction": "concord"
+  },
+  "foundry": {
+   "name": "Steam Foundry",
+   "cost": [
+    150,
+    100
+   ],
+   "time": 56,
+   "hp": 1250,
+   "armor": 1,
+   "size": 4,
+   "sight": 9,
+   "trains": [
+    "spider",
+    "walker"
+   ],
+   "requires": [
+    "barracks"
+   ],
+   "hotkey": "F",
+   "desc": "Forges war machines: Clockwork Spiders and Steam Walkers. Refit it as a Heavy Foundry (needs Engineering Works) to build Ironclads and Siege Mortars.",
+   "faction": "concord",
+   "convert": {
+    "to": "heavyfoundry",
+    "name": "Refit as Heavy Foundry",
+    "cost": [
+     150,
+     150
+    ],
+    "time": 45,
+    "hotkey": "U",
+    "slot": 10,
+    "requiresAny": [
+     "works"
+    ],
+    "desc": "Add a heavy assembly bay and gantry crane: this Foundry can then build Ironclads and Siege Mortars, and builds everything 20% faster."
+   }
+  },
+  "heavyfoundry": {
+   "name": "Heavy Foundry",
+   "cost": [
+    0,
+    0
+   ],
+   "time": 1,
+   "hp": 1500,
+   "armor": 2,
+   "size": 4,
+   "sight": 9,
+   "trains": [
+    "spider",
+    "walker",
+    "ironclad",
+    "mortar"
+   ],
+   "requires": [
+    "barracks"
+   ],
+   "hotkey": "",
+   "desc": "A Steam Foundry refitted with a heavy assembly bay: builds Ironclads and Siege Mortars as well as Spiders and Walkers, and works 20% faster.",
+   "faction": "concord",
+   "prodMult": 1.2,
+   "counts": "foundry",
+   "buildable": false
+  },
+  "works": {
+   "name": "Engineering Works",
+   "cost": [
+    150,
+    100
+   ],
+   "time": 44,
+   "hp": 750,
+   "armor": 1,
+   "size": 3,
+   "sight": 9,
+   "research": [
+    "mechWeapons",
+    "mechArmor",
+    "governors",
+    "shrapnel"
+   ],
+   "requires": [
+    "foundry"
+   ],
+   "hotkey": "E",
+   "desc": "Mechanised doctrine. Unlocks Ironclads, Siege Mortars and machine research.",
+   "faction": "concord"
+  },
+  "tower": {
+   "name": "Gatling Tower",
+   "cost": [
+    125,
+    0
+   ],
+   "time": 31,
+   "hp": 450,
+   "armor": 1,
+   "size": 2,
+   "sight": 9,
+   "dmg": 6.0,
+   "range": 6.5,
+   "cd": 0.4,
+   "weapon": "gatling",
+   "requires": [
+    "barracks"
+   ],
+   "hotkey": "G",
+   "desc": "Crank-driven gatling emplacement for base defence. Hits air and ground. Can be converted into a Cannon Tower once you have a Royal Academy or Engineering Works.",
+   "targets": "both",
+   "convert": {
+    "to": "cannontower",
+    "name": "Convert to Cannon Tower",
+    "cost": [
+     100,
+     75
+    ],
+    "time": 30,
+    "hotkey": "C",
+    "requiresAny": [
+     "academy",
+     "works"
+    ],
+    "desc": "Swap the gatling for an armour-piercing cannon: heavy damage to machines and buildings, but no longer hits aircraft."
+   },
+   "faction": "concord",
+   "turn": 4.0
+  },
+  "lodge": {
+   "name": "Marksman Lodge",
+   "cost": [
+    250,
+    150
+   ],
+   "time": 50,
+   "hp": 700,
+   "armor": 1,
+   "size": 3,
+   "sight": 9,
+   "requires": [
+    "academy"
+   ],
+   "hotkey": "M",
+   "desc": "Shooting club for the finest shots in the regiment. Unlocks the Marksman at the Barracks.",
+   "research": [
+    "camo",
+    "steelcore"
+   ],
+   "faction": "concord"
+  },
+  "aerodrome": {
+   "name": "Aerodrome",
+   "cost": [
+    200,
+    150
+   ],
+   "time": 62,
+   "hp": 1100,
+   "armor": 1,
+   "size": 4,
+   "sight": 9,
+   "requires": [
+    "foundry"
+   ],
+   "hotkey": "D",
+   "trains": [
+    "gyro",
+    "dropship",
+    "dreadnought",
+    "balloon"
+   ],
+   "desc": "Mooring mast and hangar. Builds Gyrocopters, Transport Dirigibles, and Skywatch Aerostats. Dreadnoughts also need an Airship Dock.",
+   "faction": "concord",
+   "research": [
+    "skyRockets"
+   ]
+  },
+  "watchtower": {
+   "name": "Observation Tower",
+   "cost": [
+    75,
+    25
+   ],
+   "time": 31,
+   "hp": 300,
+   "armor": 0,
+   "size": 2,
+   "sight": 16,
+   "elevated": true,
+   "requires": [
+    "barracks"
+   ],
+   "hotkey": "O",
+   "desc": "Tall stone lookout with a great telescope. Very long sight that sees over cliffs onto high ground, and detects invisible units. No weapons.",
+   "detect": 12,
+   "faction": "concord"
+  },
+  "mine": {
+   "name": "Landmine",
+   "cost": [
+    25,
+    0
+   ],
+   "time": 8,
+   "hp": 20,
+   "armor": 0,
+   "size": 1,
+   "sight": 2,
+   "requiresResearch": "mines",
+   "hotkey": "L",
+   "dmg": 59.5,
+   "splash": 1.4,
+   "desc": "Buried pressure mine, invisible to the enemy. Explodes when an enemy ground unit steps on it.",
+   "cloaked": true,
+   "faction": "concord"
+  },
+  "cannontower": {
+   "name": "Cannon Tower",
+   "cost": [
+    0,
+    0
+   ],
+   "time": 1,
+   "hp": 550,
+   "armor": 2,
+   "size": 2,
+   "sight": 9,
+   "dmg": 22.1,
+   "bonus": {
+    "mech": 14,
+    "structure": 8
+   },
+   "range": 7,
+   "cd": 1.8,
+   "weapon": "cannon",
+   "targets": "ground",
+   "buildable": false,
+   "hotkey": "",
+   "desc": "Armour-piercing cannon emplacement. Devastating against machines; cannot hit aircraft.",
+   "faction": "concord",
+   "pierce": 0.6,
+   "turn": 2.2
+  },
+  "heartgrove": {
+   "name": "Heart Grove",
+   "faction": "court",
+   "townhall": true,
+   "cost": [
+    0,
+    350
+   ],
+   "time": 88,
+   "hp": 1500,
+   "armor": 1,
+   "size": 4,
+   "supply": 10,
+   "sight": 11,
+   "trains": [
+    "sprig"
+   ],
+   "dropoff": true,
+   "bloom": 10,
+   "hotkey": "H",
+   "sow": {
+    "cost": [
+     0,
+     25
+    ],
+    "cooldown": 30,
+    "range": 14
+   },
+   "desc": "The heart of a Court settlement: a great tree with the Wardens' hall grown into it. Grows Sprigs, spreads Bloom, takes in Aetherium, and coal once it has grown Coal Roots.",
+   "addon": {
+    "name": "Grow Coal Roots",
+    "cost": [
+     0,
+     75
+    ],
+    "time": 30,
+    "hotkey": "C",
+    "slot": 10,
+    "desc": "Deep roots that take in coal: Sprigs can bring coal back to this Heart Grove. Everyone can see the blackened roots."
+   }
+  },
+  "lanternshroom": {
+   "name": "Lanternshroom",
+   "faction": "court",
+   "cost": [
+    0,
+    100
+   ],
+   "time": 25,
+   "hp": 350,
+   "armor": 0,
+   "size": 2,
+   "supply": 8,
+   "sight": 9,
+   "bloom": 4,
+   "needsBloom": true,
+   "hotkey": "T",
+   "desc": "One enormous bioluminescent mushroom. Provides 8 supply, spreads a little Bloom, lights up the area around it and slowly heals Court units nearby.",
+   "healAura": {
+    "radius": 4,
+    "rate": 1.5
+   }
+  },
+  "bulb": {
+   "name": "Bloom Bulb",
+   "faction": "court",
+   "cost": [
+    0,
+    25
+   ],
+   "time": 10,
+   "hp": 150,
+   "armor": 0,
+   "size": 1,
+   "sight": 5,
+   "bloom": 7,
+   "buildable": false,
+   "hotkey": "",
+   "desc": "A pulsing seed-bulb sown by a Heart Grove. Spreads Bloom around it; if it dies, the Bloom it fed withers away."
+  },
+  "glade": {
+   "name": "Glade Court",
+   "cost": [
+    0,
+    150
+   ],
+   "time": 50,
+   "hp": 900,
+   "armor": 1,
+   "size": 3,
+   "sight": 9,
+   "needsBloom": true,
+   "hotkey": "G",
+   "trains": [
+    "archer",
+    "sentinel",
+    "veilblade"
+   ],
+   "desc": "A small forest palace where the fey warriors gather: trains Briar Archers, Oakheart Sentinels and Veilblades, and researches their late-game upgrades (with a Heartwood Shrine).",
+   "faction": "court",
+   "research": [
+    "moonsilverArrows",
+    "heartwoodBark",
+    "shadowdance"
+   ]
+  },
+  "moonwell": {
+   "name": "Moonwell",
+   "faction": "court",
+   "cost": [
+    0,
+    150
+   ],
+   "time": 50,
+   "hp": 800,
+   "armor": 1,
+   "size": 3,
+   "sight": 9,
+   "needsBloom": true,
+   "hotkey": "M",
+   "requires": [
+    "glade"
+   ],
+   "trains": [
+    "oracle",
+    "stormcaller",
+    "thornweaver"
+   ],
+   "research": [
+    "thornwallWard"
+   ],
+   "desc": "A pool of moonlight where fey casters are called: Lumen Oracles, Stormcallers and Thornweavers. Researches the Oracles' Thornwall."
+  },
+  "sanctum": {
+   "name": "Starlit Sanctum",
+   "cost": [
+    100,
+    100
+   ],
+   "time": 50,
+   "hp": 700,
+   "armor": 1,
+   "size": 3,
+   "sight": 9,
+   "needsBloom": true,
+   "hotkey": "S",
+   "requires": [
+    "glade"
+   ],
+   "research": [
+    "feyWeapons",
+    "feyArmor",
+    "farsight"
+   ],
+   "desc": "Crystal shrine of the old stars. Unlocks the Oracle, Veilblade, Stormcaller and Glimmerwing, and fey research.",
+   "faction": "court"
+  },
+  "hollow": {
+   "name": "Brood Hollow",
+   "cost": [
+    0,
+    150
+   ],
+   "time": 44,
+   "hp": 800,
+   "armor": 1,
+   "size": 3,
+   "sight": 8,
+   "needsBloom": true,
+   "hotkey": "W",
+   "brood": {
+    "max": 6,
+    "regen": 14
+   },
+   "desc": "A mossy cave where beasts are bred. Holds up to 6 Brood charges and regains one every 14s; hatching spends charges. Dire Wolves from the start; a Primal Den unlocks the rest.",
+   "faction": "court"
+  },
+  "den": {
+   "name": "Primal Den",
+   "cost": [
+    100,
+    100
+   ],
+   "time": 50,
+   "hp": 700,
+   "armor": 1,
+   "size": 3,
+   "sight": 8,
+   "needsBloom": true,
+   "hotkey": "D",
+   "requires": [
+    "hollow"
+   ],
+   "research": [
+    "beastWeapons",
+    "beastArmor",
+    "packInstinct"
+   ],
+   "desc": "Bone-strewn lair of the alpha. Unlocks the Earth Wyrm, Roc and Mossback Behemoth, and beast research.",
+   "faction": "court"
+  },
+  "eyrie": {
+   "name": "Skyroot Eyrie",
+   "faction": "court",
+   "cost": [
+    100,
+    150
+   ],
+   "time": 55,
+   "hp": 850,
+   "armor": 1,
+   "size": 3,
+   "sight": 10,
+   "needsBloom": true,
+   "hotkey": "Y",
+   "requires": [
+    "hollow"
+   ],
+   "trains": [
+    "roc",
+    "glimmerwing",
+    "duskowl"
+   ],
+   "desc": "Great nests high in a living tree: raises Dusk Owls, Rocs (with a Primal Den) and, after the Moonlit Roost upgrade, Glimmerwings. Its flyers can also be hatched from Brood Hollows.",
+   "convert": {
+    "to": "mooneyrie",
+    "name": "Moonlit Roost",
+    "cost": [
+     150,
+     150
+    ],
+    "time": 60,
+    "hotkey": "U",
+    "slot": 10,
+    "requiresAny": [
+     "sanctum"
+    ],
+    "desc": "Fey magic soaks into the Eyrie: Glimmerwings can be raised here and hatched at Brood Hollows. Needs a Starlit Sanctum."
+   }
+  },
+  "mooneyrie": {
+   "name": "Moonlit Eyrie",
+   "faction": "court",
+   "cost": [
+    0,
+    0
+   ],
+   "time": 1,
+   "hp": 950,
+   "armor": 1,
+   "size": 3,
+   "sight": 10,
+   "needsBloom": true,
+   "hotkey": "",
+   "requires": [
+    "hollow"
+   ],
+   "trains": [
+    "roc",
+    "glimmerwing",
+    "duskowl"
+   ],
+   "desc": "A Skyroot Eyrie touched by fey magic: raises Glimmerwings as well as Rocs and Dusk Owls.",
+   "counts": "eyrie",
+   "buildable": false
+  },
+  "thornspitter": {
+   "name": "Thornspitter",
+   "cost": [
+    25,
+    75
+   ],
+   "time": 31,
+   "hp": 400,
+   "armor": 1,
+   "size": 2,
+   "sight": 8,
+   "needsBloom": true,
+   "hotkey": "N",
+   "dmg": 8.5,
+   "range": 6.5,
+   "cd": 0.9,
+   "weapon": "thorn",
+   "targets": "ground",
+   "desc": "Rooted thorn-cannon plant. Defends against ground attackers.",
+   "faction": "court"
+  },
+  "watcher": {
+   "name": "Watcher Bloom",
+   "cost": [
+    25,
+    75
+   ],
+   "time": 31,
+   "hp": 350,
+   "armor": 0,
+   "size": 2,
+   "sight": 10,
+   "needsBloom": true,
+   "hotkey": "A",
+   "dmg": 7.6,
+   "range": 7,
+   "cd": 0.8,
+   "weapon": "spore",
+   "targets": "air",
+   "detect": 8,
+   "desc": "Many-eyed flower. Spits spores at aircraft and detects invisible units and mines.",
+   "faction": "court"
+  },
+  "dock": {
+   "name": "Airship Dock",
+   "faction": "concord",
+   "cost": [
+    150,
+    150
+   ],
+   "time": 56,
+   "hp": 900,
+   "armor": 1,
+   "size": 3,
+   "sight": 8,
+   "requires": [
+    "aerodrome"
+   ],
+   "hotkey": "K",
+   "desc": "Gantry and gas-works for the great airships. Required for Dreadnought Zeppelins.",
+   "research": [
+    "flakTurret"
+   ]
+  },
+  "shrine": {
+   "name": "Heartwood Shrine",
+   "faction": "court",
+   "cost": [
+    150,
+    200
+   ],
+   "time": 75,
+   "hp": 900,
+   "armor": 2,
+   "size": 3,
+   "sight": 9,
+   "needsBloom": true,
+   "hotkey": "O",
+   "requires": [
+    "sanctum"
+   ],
+   "research": [
+    "graspingRoots",
+    "blightbloom"
+   ],
+   "desc": "A shrine grown in the heart of an ancient oak. Lets Glade Courts call Thornweavers and teaches their great workings."
+  },
+  "thornwall": {
+   "name": "Thornwall",
+   "faction": "court",
+   "cost": [
+    0,
+    0
+   ],
+   "time": 1,
+   "hp": 400,
+   "armor": 3,
+   "size": 2,
+   "sight": 2,
+   "buildable": false,
+   "hotkey": "",
+   "temporary": true,
+   "desc": "A briar wall conjured by a Lumen Oracle. Blocks ground units, then withers away."
+  },
+  "spire": {
+   "name": "Ancient Spire",
+   "faction": "neutral",
+   "cost": [
+    0,
+    0
+   ],
+   "time": 1,
+   "hp": 1,
+   "armor": 0,
+   "size": 2,
+   "sight": 2,
+   "buildable": false,
+   "hotkey": "",
+   "neutral": true,
+   "watch": {
+    "radius": 1.6,
+    "sight": 12
+   },
+   "desc": "An ancient watchtower. Whoever alone has units standing next to it sees far around it."
+  },
+  "relic": {
+   "name": "Relic Engine",
+   "faction": "neutral",
+   "cost": [
+    0,
+    0
+   ],
+   "time": 1,
+   "hp": 1,
+   "armor": 0,
+   "size": 2,
+   "sight": 3,
+   "buildable": false,
+   "hotkey": "",
+   "neutral": true,
+   "relic": {
+    "time": 24,
+    "income": 12,
+    "every": 5
+   },
+   "desc": "An ancient engine. Workers capture it by working on it (more workers, faster; they are not used up). Whoever holds it gets a modest trickle of their main resource. Enemies can take it the same way."
+  }
+ },
+ "upgrades": {
+  "infWeapons": {
+   "name": "Rifled Barrels",
+   "cost": [
+    75,
+    75
+   ],
+   "time": 54,
+   "hotkey": "W",
+   "effect": {
+    "tag": "infantry",
+    "exclude": "worker",
+    "dmgPct": 10
+   },
+   "desc": "+10% damage per tier (5 tiers).",
+   "tiers": 5
+  },
+  "infArmor": {
+   "name": "Brigandine Plate",
+   "cost": [
+    100,
+    100
+   ],
+   "time": 60,
+   "hotkey": "A",
+   "effect": {
+    "tag": "infantry",
+    "exclude": "worker",
+    "armor": 1
+   },
+   "desc": "+1 armour per tier (3 tiers). Each armour point blocks 10% of damage (max 80%).",
+   "tiers": 3
+  },
+  "tonic": {
+   "name": "Laudanum Tonic",
+   "cost": [
+    100,
+    100
+   ],
+   "time": 84,
+   "hotkey": "T",
+   "effect": {
+    "ability": "tonic"
+   },
+   "desc": "Unlocks the Tonic ability (T): infantry sacrifice health for +50% speed and fire rate for 10s."
+  },
+  "longRifles": {
+   "name": "Whitworth Sights",
+   "cost": [
+    100,
+    75
+   ],
+   "time": 60,
+   "hotkey": "L",
+   "effect": {
+    "units": [
+     "rifleman",
+     "rocketeer",
+     "sniper"
+    ],
+    "range": 1
+   },
+   "desc": "+1 range for Riflemen, Rocketeers and Marksmen."
+  },
+  "mechWeapons": {
+   "name": "High-Pressure Boilers",
+   "cost": [
+    75,
+    75
+   ],
+   "time": 54,
+   "hotkey": "W",
+   "effect": {
+    "tag": "mech",
+    "dmgPct": 10
+   },
+   "desc": "+10% damage per tier (5 tiers).",
+   "tiers": 5
+  },
+  "mechArmor": {
+   "name": "Riveted Plating",
+   "cost": [
+    100,
+    100
+   ],
+   "time": 60,
+   "hotkey": "A",
+   "effect": {
+    "tag": "mech",
+    "armor": 1
+   },
+   "desc": "+1 armour per tier (3 tiers). Each armour point blocks 10% of damage (max 80%).",
+   "tiers": 3
+  },
+  "governors": {
+   "name": "Governor Valves",
+   "cost": [
+    100,
+    100
+   ],
+   "time": 60,
+   "hotkey": "G",
+   "effect": {
+    "tag": "mech",
+    "speedPct": 20
+   },
+   "desc": "+20% machine movement speed."
+  },
+  "shrapnel": {
+   "name": "Shrapnel Shells",
+   "cost": [
+    125,
+    125
+   ],
+   "time": 72,
+   "hotkey": "S",
+   "effect": {
+    "tag": "mech",
+    "splashPct": 50
+   },
+   "desc": "+50% splash radius for Ironclads, Siege Mortars and Dreadnoughts."
+  },
+  "mines": {
+   "name": "Pressure Mines",
+   "cost": [
+    100,
+    100
+   ],
+   "time": 54,
+   "hotkey": "L",
+   "effect": {},
+   "desc": "Engineers can bury Landmines (B \u2192 L)."
+  },
+  "camo": {
+   "name": "Ghillie Suits",
+   "cost": [
+    100,
+    100
+   ],
+   "time": 72,
+   "hotkey": "C",
+   "effect": {},
+   "desc": "Marksmen gain Camouflage (V): invisible for 15 seconds (45s cooldown)."
+  },
+  "feyWeapons": {
+   "name": "Silverthorn Tips",
+   "cost": [
+    75,
+    75
+   ],
+   "time": 54,
+   "hotkey": "W",
+   "effect": {
+    "tag": "fey",
+    "dmgPct": 10
+   },
+   "desc": "+10% damage per tier (5 tiers).",
+   "tiers": 5
+  },
+  "feyArmor": {
+   "name": "Barkskin Charms",
+   "cost": [
+    100,
+    100
+   ],
+   "time": 60,
+   "hotkey": "A",
+   "effect": {
+    "tag": "fey",
+    "armor": 1
+   },
+   "desc": "+1 armour per tier (3 tiers). Each armour point blocks 10% of damage (max 80%).",
+   "tiers": 3
+  },
+  "farsight": {
+   "name": "Farsight Runes",
+   "cost": [
+    75,
+    100
+   ],
+   "time": 60,
+   "hotkey": "F",
+   "effect": {
+    "units": [
+     "archer",
+     "stormcaller"
+    ],
+    "range": 1
+   },
+   "desc": "+1 range for Briar Archers and Stormcallers."
+  },
+  "beastWeapons": {
+   "name": "Feral Fury",
+   "cost": [
+    75,
+    75
+   ],
+   "time": 54,
+   "hotkey": "W",
+   "effect": {
+    "tag": "beast",
+    "dmgPct": 10
+   },
+   "desc": "+10% damage per tier (5 tiers).",
+   "tiers": 5
+  },
+  "beastArmor": {
+   "name": "Thick Hide",
+   "cost": [
+    100,
+    100
+   ],
+   "time": 60,
+   "hotkey": "A",
+   "effect": {
+    "tag": "beast",
+    "armor": 1
+   },
+   "desc": "+1 armour per tier (3 tiers). Each armour point blocks 10% of damage (max 80%).",
+   "tiers": 3
+  },
+  "packInstinct": {
+   "name": "Pack Instinct",
+   "cost": [
+    100,
+    75
+   ],
+   "time": 60,
+   "hotkey": "P",
+   "effect": {
+    "tag": "beast",
+    "speedPct": 15
+   },
+   "desc": "+15% beast movement speed."
+  },
+  "steelcore": {
+   "name": "Steel-Core Rounds",
+   "cost": [
+    150,
+    150
+   ],
+   "time": 72,
+   "hotkey": "S",
+   "effect": {},
+   "desc": "Snipe ignores armour."
+  },
+  "skyRockets": {
+   "name": "Sky Rockets",
+   "cost": [
+    150,
+    100
+   ],
+   "time": 72,
+   "hotkey": "R",
+   "effect": {},
+   "desc": "Gyrocopters attack aircraft with rockets: 18 damage, range 6."
+  },
+  "flakTurret": {
+   "name": "Flak Turret",
+   "cost": [
+    150,
+    150
+   ],
+   "time": 84,
+   "hotkey": "F",
+   "effect": {},
+   "desc": "Dreadnought Zeppelins mount a dorsal flak gun that shoots aircraft in any direction while the bow cannon fires."
+  },
+  "graspingRoots": {
+   "name": "Deep Roots",
+   "cost": [
+    150,
+    200
+   ],
+   "time": 90,
+   "hotkey": "R",
+   "effect": {},
+   "desc": "Grasping Roots also drags aircraft down to the ground, where anything can hit them."
+  },
+  "blightbloom": {
+   "name": "Blightbloom",
+   "cost": [
+    175,
+    175
+   ],
+   "time": 90,
+   "hotkey": "B",
+   "effect": {},
+   "desc": "Thornweavers learn Blight: a lingering poison cloud that ignores armour."
+  },
+  "thornwallWard": {
+   "name": "Thornwall Ward",
+   "cost": [
+    125,
+    125
+   ],
+   "time": 75,
+   "hotkey": "F",
+   "effect": {},
+   "desc": "Lumen Oracles learn Thornwall: conjure a briar wall that blocks ground units for 7 seconds."
+  },
+  "proxFuses": {
+   "name": "Proximity Fuses",
+   "cost": [
+    150,
+    150
+   ],
+   "time": 80,
+   "hotkey": "F",
+   "requires": [
+    "lodge"
+   ],
+   "effect": {},
+   "desc": "Rocketeers can fire at aircraft."
+  },
+  "breechLoaders": {
+   "name": "Breech-Loading Rifles",
+   "cost": [
+    175,
+    150
+   ],
+   "time": 90,
+   "hotkey": "B",
+   "requires": [
+    "lodge"
+   ],
+   "effect": {
+    "units": [
+     "rifleman"
+    ],
+    "range": 1,
+    "cdPct": -20
+   },
+   "desc": "Riflemen: +1 range and fire 25% faster."
+  },
+  "greekFire": {
+   "name": "Greek Fire",
+   "cost": [
+    150,
+    150
+   ],
+   "time": 80,
+   "hotkey": "G",
+   "requires": [
+    "lodge"
+   ],
+   "effect": {
+    "units": [
+     "flamer"
+    ],
+    "dmgPct": 20,
+    "splashPct": 50
+   },
+   "desc": "Flame Troopers: +20% damage and 50% wider splash."
+  },
+  "veteranDrill": {
+   "name": "Veteran Drill",
+   "cost": [
+    200,
+    200
+   ],
+   "time": 100,
+   "hotkey": "V",
+   "requires": [
+    "lodge"
+   ],
+   "effect": {
+    "tag": "infantry",
+    "exclude": "worker",
+    "hp": 20
+   },
+   "desc": "All infantry: +20 maximum health."
+  },
+  "heartwoodBark": {
+   "name": "Heartwood Bark",
+   "cost": [
+    150,
+    175
+   ],
+   "time": 90,
+   "hotkey": "H",
+   "requires": [
+    "shrine"
+   ],
+   "effect": {
+    "units": [
+     "sentinel"
+    ],
+    "hp": 100,
+    "armor": 1
+   },
+   "desc": "Oakheart Sentinels: +100 maximum health and +1 armour."
+  },
+  "moonsilverArrows": {
+   "name": "Moonsilver Arrows",
+   "cost": [
+    150,
+    150
+   ],
+   "time": 80,
+   "hotkey": "M",
+   "requires": [
+    "shrine"
+   ],
+   "effect": {
+    "units": [
+     "archer"
+    ],
+    "range": 1,
+    "dmgPct": 20
+   },
+   "desc": "Briar Archers: +1 range and +20% damage."
+  },
+  "shadowdance": {
+   "name": "Shadowdance",
+   "cost": [
+    150,
+    150
+   ],
+   "time": 80,
+   "hotkey": "S",
+   "requires": [
+    "shrine"
+   ],
+   "effect": {
+    "units": [
+     "veilblade"
+    ],
+    "cdPct": -20,
+    "speedPct": 20
+   },
+   "desc": "Veilblades: attack 25% faster and move 20% faster."
+  }
+ },
+ "factions": {
+  "concord": {
+   "name": "Brass Concord",
+   "hall": "hall",
+   "worker": "engineer",
+   "main": "coal",
+   "desc": "Victorian industry: steady production, artillery, machines and airships."
+  },
+  "court": {
+   "name": "Verdant Court",
+   "hall": "heartgrove",
+   "worker": "sprig",
+   "main": "aether",
+   "desc": "Fey and beasts of the wild wood. Living Bloom ground, Sprigs that become buildings, Aetherium economy."
+  }
+ }
+}

@@ -1,0 +1,138 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Brass &amp; Aether</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Cinzel:wght@500;700;900&family=IM+Fell+English:ital@0;1&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<!-- ============ LOBBY ============ -->
+<div id="lobby" class="screen">
+  <div class="title">
+    <canvas id="gearsL" class="gears left" width="230" height="140"></canvas>
+    <h1>Brass <span>&amp;</span> Aether</h1>
+    <canvas id="gearsR" class="gears right" width="230" height="140"></canvas>
+    <p class="subtitle"><span class="ind">Steam &amp; Steel</span> <i>against</i> <span class="nat">Root &amp; Thorn</span></p>
+  </div>
+  <div id="connect" class="panel">
+    <h2>Present Your Card</h2>
+    <label>Commander name <input id="nameInput" maxlength="20" placeholder="Lord Ironsworth"></label>
+    <button id="connectBtn" class="brass">Enter the Club</button>
+    <p id="connStatus" class="muted"></p>
+  </div>
+  <div id="browser" class="panel hidden">
+    <h2>Open Engagements</h2>
+    <div id="roomList"></div>
+    <div id="p2pJoin" class="row hidden">
+      <input id="joinCode" maxlength="12" placeholder="Friend's game code (e.g. BA-7K3QX)">
+      <button id="joinCodeBtn" class="brass">Join Game</button>
+    </div>
+    <p id="netStatus" class="netstatus"></p>
+    <div class="row">
+      <input id="roomName" maxlength="30" placeholder="Name your engagement">
+      <button id="createBtn" class="brass">Host a Game</button>
+    </div>
+    <div class="chatbox"><div id="lobbyChat" class="chatlog"></div><input id="lobbyChatIn" placeholder="Speak to the room…" maxlength="200"></div>
+  </div>
+  <div id="roomPanel" class="panel hidden">
+    <h2 id="roomTitle">Engagement</h2>
+    <div id="slots"></div>
+    <div id="mapRow" class="maprow"></div>
+    <div id="p2pCode" class="p2pcode hidden"></div>
+    <div class="row">
+      <button id="addAIBtn" class="brass">Add Automaton (AI)</button>
+      <button id="startBtn" class="brass big">Commence Battle</button>
+      <button id="leaveBtn" class="dark">Leave</button>
+    </div>
+    <p id="soloWarn" class="warn hidden">You have no opponent: nothing will attack you and the game won't end until you leave. Add an Automaton for a real battle.</p>
+    <p class="muted">Up to four commanders. Share this page's address with friends on your network so they can join.</p>
+    <div class="chatbox"><div id="roomChat" class="chatlog"></div><input id="roomChatIn" placeholder="Speak to the room…" maxlength="200"></div>
+  </div>
+  <div id="howto" class="panel">
+    <h2>Field Manual</h2>
+    <ul>
+      <li><b>Left-click / drag</b> select · <b>Right-click</b> move, attack, mine, repair</li>
+      <li><b>A</b> attack-move · <b>S</b> stop · <b>H</b> hold · <b>B</b> build (with Engineers)</li>
+      <li><b>Ctrl+1–9</b> set group · <b>1–9</b> recall · <b>Shift+1–9</b> add · <b>Double-click</b> select type</li>
+      <li><b>Arrows / screen edge / middle-drag</b> scroll · <b>Wheel</b> zoom · <b>Space</b> home</li>
+      <li><b>Ctrl+F1–F8</b> save camera · <b>F1–F8</b> jump · <b>`</b> idle worker · <b>Z</b> whole army · <b>F10</b> menu · <b>Enter</b> chat</li>
+      <li><b>Tab</b> cycle which unit type's abilities are shown · <b>Q</b> select all of the selected types · <b>Right-click a friend</b> follow it</li>
+    </ul>
+    <div class="factions">
+      <p class="ind"><b>The Brass Concord</b> burns <b>coal</b> and pumps <b>aether</b> from vents for advanced tech.
+        Drill <b>infantry</b> (Barracks → Royal Academy → Lodge) or forge <b>machines</b> (Steam Foundry → Works → Aerodrome → Dock), or blend both.</p>
+      <p class="nat"><b>The Verdant Court</b> drinks <b>Aetherium</b> straight from the vents with its Sprigs and digs coal for tech. It builds only on living <b>Bloom</b>,
+        and Sprigs become the buildings. Call <b>fey</b> from the Glade Court one by one, or hatch <b>beasts</b> in bursts from the charges of Brood Hollows.</p>
+    </div>
+  </div>
+</div>
+
+<!-- ============ GAME ============ -->
+<div id="game" class="hidden">
+  <canvas id="view"></canvas>
+  <!-- everything in #ui is laid out for a 1000px-tall screen and scaled to fit the display -->
+  <div id="ui">
+    <div id="topbar">
+      <div class="res"><canvas id="icoCoal" width="22" height="22"></canvas><span id="rCoal">0</span></div>
+      <div class="res"><canvas id="icoAether" width="22" height="22"></canvas><span id="rAether">0</span></div>
+      <div class="res"><canvas id="icoSupply" width="22" height="22"></canvas><span id="rSupply">0/0</span></div>
+      <div class="res clock" id="clock">0:00</div>
+      <button id="menuBtn" class="dark small">Menu (F10)</button>
+    </div>
+    <div id="pauseBanner" class="hidden">Paused</div>
+    <div id="countdown" class="hidden"></div>
+    <div id="netInfo" class="hidden"></div>
+    <div id="msgs"></div>
+    <div id="chatlog" class="chatlog ingame"></div>
+    <input id="chatIn" class="hidden" maxlength="200" placeholder="Say something… (Enter to send, Esc to cancel)">
+    <div id="hud">
+      <div id="mmWrap"><canvas id="minimap" width="200" height="200"></canvas></div>
+      <div id="centre">
+        <div id="groups"></div>
+        <div id="selinfo"></div>
+      </div>
+      <div id="cmdcard"></div>
+    </div>
+    <div id="tooltip" class="hidden"></div>
+    <div id="menu" class="overlay hidden">
+      <div class="panel menuPanel">
+        <h2>Field Office</h2>
+        <button id="mResume" class="brass">Return to Battle</button>
+        <button id="mPause" class="brass">Pause Game</button>
+        <button id="mFull" class="brass">Fullscreen (unlocks all hotkeys)</button>
+        <button id="mLock" class="brass">Keep cursor inside the game: On</button>
+        <label class="vol">Sound volume <input id="mVol" type="range" min="0" max="1" step="0.05"></label>
+        <p id="mapInfo" class="muted small"></p>
+        <button id="mSurrender" class="dark">Surrender</button>
+        <button id="mLeave" class="dark">Leave Game</button>
+        <p class="muted small">Hotkeys: Ctrl+1–9 set group, 1–9 select, Shift+1–9 add ·
+          Ctrl+F1–F8 save camera, F1–F8 jump · <b>`</b> idle worker · <b>Z</b> army · <b>Tab</b> next unit type · <b>Q</b> same types · Space home.
+          Browsers reserve some Ctrl shortcuts; fullscreen lets the game use them.</p>
+      </div>
+    </div>
+    <div id="over" class="overlay hidden">
+      <div class="panel">
+        <h1 id="overText">Victory</h1>
+        <div class="row center">
+          <button id="watchBtn" class="dark hidden">Keep Watching</button>
+          <button id="overBtn" class="brass big">Return to the Club</button>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<div id="vcursor" class="hidden"></div>
+<script>window.SIM_DIR = "";</script>
+<script src="data.js"></script>
+<script src="local.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/peerjs@1.5.4/dist/peerjs.min.js"></script>
+<script src="p2p.js"></script>
+<script src="audio.js"></script>
+<script src="render.js"></script>
+<script src="game.js"></script>
+</body>
+</html>
