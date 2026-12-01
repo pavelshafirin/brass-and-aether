@@ -1288,7 +1288,7 @@ window.GAME_DATA = {
   "tenement": {
    "name": "Tenement",
    "cost": [
-    150,
+    100,
     0
    ],
    "time": 28,

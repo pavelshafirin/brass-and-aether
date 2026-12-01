@@ -4367,9 +4367,9 @@ Object.assign(Game.prototype, {
       u.face = Math.atan2(b.y - u.y, b.x - u.x);
       const rate = DT * this.speed / b.data.time;
       if (b.build_tick === this.tick) {
-        // extra Engineers speed construction up, but each helper costs 25% of the building's price
+        // extra Engineers speed construction up, but each helper costs 50% of the building's price
         const p = this.players[u.owner];
-        const cc = b.data.cost[0] * 0.25 * rate, ca = b.data.cost[1] * 0.25 * rate;
+        const cc = b.data.cost[0] * 0.5 * rate, ca = b.data.cost[1] * 0.5 * rate;
         if (p.coal < cc || p.aether < ca) {
           return;
         }
