@@ -137,8 +137,8 @@ const DIRS = [[1, 0, 1.0], [-1, 0, 1.0], [0, 1, 1.0], [0, -1, 1.0],
 
 // --------------------------------------------------------------------------- map
 // terrain codes: 0 ground, 1 rock, 2 water, 3 cliff, 4 ramp (passable, not buildable)
-const GROUND = 0, ROCK = 1, WATER = 2, CLIFF = 3, RAMP = 4;
-const BLOCKING = [ROCK, WATER, CLIFF];
+const GROUND = 0, ROCK = 1, WATER = 2, CLIFF = 3, RAMP = 4, FOREST = 5;    // forest: woodland, impassable on foot
+const BLOCKING = [ROCK, WATER, CLIFF, FOREST];
 
 
 // The maps a host can pick. All but one are hand-designed and fixed: the same ground, bases and neutral structures
@@ -154,9 +154,9 @@ const MAPS = {
           seats: { 2: [0, 3], 3: [0, 1, 2], 4: [0, 1, 2, 3] }, teams: { 3: [0, 0, 1], 4: [0, 0, 1, 1] },
           desc: "2v2: allies start side by side (seats 1-2 against 3-4). Each team holds two sheltered and two exposed bases; two rich bases lie between the fronts." },
   "CF": { name: "Copperfen", size: 128, players: 2, sym: "rot2", fixed: true, seats: { 2: [0, 1] },
-          desc: "Compact duel: a main and three expansions each, short attack paths through the fen." },
+          desc: "Compact duel: a main and three expansions each, short attack paths through the fen, split into lanes by woods and a stream." },
   "IE": { name: "Ironwood Expanse", size: 176, players: 2, sym: "rot2", fixed: true, seats: { 2: [0, 1] },
-          desc: "Large duel: five bases each and a long road between the mains." },
+          desc: "Large duel: five bases each and a long road between the mains, past forests and copses." },
   "WL": { name: "Uncharted Wilds", size: 128, players: 4, sym: "none", style: "wild", blind: true, desc: "Irregular, unmirrored and unexplored: you only learn the land by scouting it." },
 };
 const MAP_ALIAS = { "CR": "FB", "HL": "FB", "TR": "CF", "RB": "IE" };   // retired random maps
@@ -186,7 +186,10 @@ function parse_map_code(code) {
 //          out by LAYOUTS[lay] round `face` (degrees, default: away from the map centre; flip mirrors the layout);
 //          tag: main / nat / third / far / mid (contested)
 //   spires, relics: 2x2 origins
-// shapes: {c: [x, y, r]} circle, {s: [x0, y0, x1, y1, r]} thick line, {r: [x0, y0, x1, y1]} box; j: edge wobble (tiles)
+//   forest: woodland shapes (painted like rock and water)
+// shapes: {c: [x, y, r]} circle, {s: [x0, y0, x1, y1, r]} thick line, {r: [x0, y0, x1, y1]} box,
+//         {l: [[x, y], ...], w} thick polyline of half-width w (belts of woodland, ridges), {p: [[x, y], ...]} polygon;
+//         j: edge wobble (tiles)
 const _SYM_PTS = {
   "mirror4": (S, x, y) => [[x, y], [S - x, y], [x, S - y], [S - x, S - y]],
   "rot2": (S, x, y) => [[x, y], [S - x, S - y]],
@@ -211,11 +214,34 @@ function _in_shape(sh, x, y) {
     return Math.hypot(x - x0 - dx * t, y - y0 - dy * t) <= r + j;
   }
   if (sh.r) return x >= sh.r[0] - j && x <= sh.r[2] + j && y >= sh.r[1] - j && y <= sh.r[3] + j;
+  if (sh.l) {
+    for (let k = 0; k + 1 < sh.l.length; k++) {
+      const [x0, y0] = sh.l[k], [x1, y1] = sh.l[k + 1], dx = x1 - x0, dy = y1 - y0, L = dx * dx + dy * dy;
+      const t = L ? Math.max(0, Math.min(1, ((x - x0) * dx + (y - y0) * dy) / L)) : 0;
+      if (Math.hypot(x - x0 - dx * t, y - y0 - dy * t) <= sh.w + j) return true;
+    }
+    return false;
+  }
+  if (sh.p) {
+    // inside the polygon (even-odd), with the edge pushed out or in by the wobble
+    let inside = false, de = Infinity;
+    for (let a = 0, b = sh.p.length - 1; a < sh.p.length; b = a++) {
+      const [xa, ya] = sh.p[a], [xb, yb] = sh.p[b], dx = xb - xa, dy = yb - ya, L = dx * dx + dy * dy;
+      if ((ya > y) !== (yb > y) && x < dx * (y - ya) / dy + xa) inside = !inside;
+      const t = L ? Math.max(0, Math.min(1, ((x - xa) * dx + (y - ya) * dy) / L)) : 0;
+      de = Math.min(de, Math.hypot(x - xa - dx * t, y - ya - dy * t));
+    }
+    return inside ? de > -j : de <= j;
+  }
   return false;
 }
 function _shape_box(sh) {
   const m = Math.abs(sh.j || 0) + 1;
   if (sh.c) return [sh.c[0] - sh.c[2] - m, sh.c[1] - sh.c[2] - m, sh.c[0] + sh.c[2] + m, sh.c[1] + sh.c[2] + m];
+  if (sh.l || sh.p) {
+    const pts = sh.l || sh.p, e = (sh.w || 0) + m;
+    return [Math.min(...pts.map((q) => q[0])) - e, Math.min(...pts.map((q) => q[1])) - e, Math.max(...pts.map((q) => q[0])) + e, Math.max(...pts.map((q) => q[1])) + e];
+  }
   if (sh.s) { const [x0, y0, x1, y1, r] = sh.s; return [Math.min(x0, x1) - r - m, Math.min(y0, y1) - r - m, Math.max(x0, x1) + r + m, Math.max(y0, y1) + r + m]; }
   return [sh.r[0] - m, sh.r[1] - m, sh.r[2] + m, sh.r[3] + m];
 }
@@ -344,7 +370,7 @@ function build_fixed_map(id) {
   for (const [, ox, oy, w, h] of res) keep_circle(ox + w / 2, oy + h / 2, 3);
   for (const [, ox, oy] of SP.concat(RL)) keep_circle(ox + 1, oy + 1, 4);
   for (const [rx, ry] of ramps) keep_circle(rx, ry, 4.5);
-  for (const [kind, list] of [[ROCK, spec.rock || []], [WATER, spec.water || []]]) {
+  for (const [kind, list] of [[ROCK, spec.rock || []], [WATER, spec.water || []], [FOREST, spec.forest || []]]) {
     for (const sh of list) cover(sh, (i) => { if (terrain[i] === GROUND && !keep[i]) terrain[i] = kind; });
   }
   // ---- checks: everything on flat open ground, and reachable on foot from the first start
@@ -383,6 +409,9 @@ function build_fixed_map(id) {
     return false;
   };
   for (const b of bases) if (!reach(b.x, b.y)) errors.push(`base at ${b.x},${b.y} unreachable on foot`);
+  // and by the biggest body (the Landship needs a road three tiles wide all the way)
+  const wide = _wide_seen(S, blk, Math.floor(mains[0].x), Math.floor(mains[0].y) + 4);
+  for (const b of bases) if (!_near_seen(wide, S, b.x, b.y, 5)) errors.push(`base at ${b.x},${b.y} has no road wide enough for a Landship`);
   for (const [k, ox, oy] of SP.concat(RL)) if (!reach(ox + 1, oy + 1)) errors.push(`${k} at ${ox},${oy} unreachable on foot`);
   // mains first (in the map's own order), then the other bases
   const order = mains.concat(bases.filter((b) => b.tag !== "main"));
@@ -428,6 +457,9 @@ const FIXED_MAPS = {
     rock: [{ c: [71, 71, 3.5], j: 1 }, { c: [66, 50, 3], j: 1 }, { s: [62, 41, 54, 46, 2.2], j: 0.8 }, { s: [30, 72, 36, 66, 2.2], j: 0.8 },
            { c: [70, 22, 2.5], j: 1 }, { c: [42, 62, 2.5], j: 1 }],
     water: [{ c: [42, 84, 6], j: 1.5 }],
+    // woods: belts along the outer edges, a copse between each natural and its side spire, one by the centre
+    forest: [{ l: [[34, 3], [50, 2], [66, 4]], w: 3, j: 1.5 }, { l: [[3, 34], [2, 44]], w: 2.6, j: 1.2 }, { l: [[3, 62], [2, 72]], w: 2.6, j: 1.2 },
+             { p: [[24, 64], [34, 61], [39, 69], [31, 76], [22, 72]], j: 1.4 }, { p: [[59, 63], [68, 60], [72, 66], [64, 71]], j: 1.2 }],
     spires: [[79, 79], [12, 79]],
     relics: [[79, 14]],
   },
@@ -449,6 +481,9 @@ const FIXED_MAPS = {
     ],
     rock: [{ c: [80, 40, 3], j: 1 }, { c: [66, 68, 3], j: 1 }, { c: [21, 66, 2.5], j: 1 }, { c: [100, 56, 2], j: 1 }],
     water: [{ c: [80, 64, 5], j: 1.5 }],
+    // woods: the corner behind each main, the outer edge by the far base, a copse in the open field before the middle
+    forest: [{ p: [[1, 1], [22, 1], [17, 9], [8, 15], [1, 21]], j: 1.5 }, { l: [[3, 60], [2, 74]], w: 2.8, j: 1.2 },
+             { p: [[19, 61], [29, 59], [34, 67], [27, 73], [18, 70]], j: 1.3 }],
     spires: [[12, 79]],
     relics: [[79, 79]],
   },
@@ -468,7 +503,15 @@ const FIXED_MAPS = {
       { x: 20, y: 90, lv: 0, tag: "far", face: 180 },
     ],
     rock: [{ c: [56, 40, 2.5], j: 1 }, { c: [36, 68, 3], j: 1 }, { c: [76, 50, 2.5], j: 1 }, { c: [26, 112, 2.5], j: 1 }, { c: [94, 22, 2], j: 1 }],
-    water: [{ c: [64, 36, 4], j: 1.5 }, { c: [42, 82, 4.5], j: 1.5 }],
+    // the fen: a winding stream instead of one pond, a pool by the far base road
+    water: [{ l: [[57, 31], [62, 35], [68, 36], [73, 33]], w: 2, j: 1.2 }, { c: [42, 82, 4.5], j: 1.5 }],
+    // woods: the north edge past the third, the west edge by the far base, a wood between the natural and the far
+    // base (the far base is reached round its east side), copses flanking the central hill, a wood in each
+    // player's half between their third and the other's far base
+    forest: [{ l: [[36, 3], [64, 2], [98, 4]], w: 3.2, j: 1.5 }, { l: [[3, 104], [3, 124]], w: 3, j: 1.3 },
+             { p: [[3, 61], [21, 63], [29, 69], [23, 76], [4, 77]], j: 1.5 },
+             { p: [[36, 56], [46, 53], [51, 61], [45, 68], [38, 66]], j: 1.3 },
+             { p: [[73, 10], [89, 8], [96, 16], [88, 24], [76, 22]], j: 1.5 }],
     spires: [[63, 63]],
     relics: [[78, 20]],
   },
@@ -492,7 +535,13 @@ const FIXED_MAPS = {
     ],
     rock: [{ c: [76, 36, 3], j: 1 }, { c: [40, 90, 3.5], j: 1 }, { c: [110, 60, 3], j: 1 }, { s: [112, 26, 116, 36, 2.5], j: 1 }, { c: [70, 120, 3], j: 1 },
            { c: [24, 140, 3], j: 1 }, { c: [146, 70, 2.5], j: 1 }],
-    water: [{ c: [30, 120, 6], j: 1.5 }, { s: [96, 48, 104, 54, 3.5], j: 1 }],
+    water: [{ c: [30, 120, 6], j: 1.5 }, { l: [[92, 44], [97, 49], [104, 53], [109, 52]], w: 2.6, j: 1.2 }],
+    // woods: the north edge between the third and the far base, the west edge, a forest south of the natural
+    // (between it and the inner plateau), copses on the road from the third to the far base and along the middle road
+    forest: [{ l: [[64, 3], [76, 2], [86, 3]], w: 3, j: 1.4 }, { l: [[2, 70], [3, 86], [2, 100]], w: 3.2, j: 1.4 },
+             { p: [[16, 76], [34, 74], [42, 84], [36, 96], [20, 94]], j: 1.6 },
+             { p: [[69, 30], [81, 28], [86, 38], [77, 43], [68, 38]], j: 1.4 },
+             { p: [[96, 58], [105, 55], [111, 62], [104, 68], [96, 66]], j: 1.3 }],
     spires: [[87, 87], [40, 112]],
     relics: [[150, 22]],
   },
@@ -727,6 +776,12 @@ function gen_map(seed, map_id = "IE") {
         if (Math.abs(n + 0.12) < 0.035 && noise(x + 7, y - 5) < 0.45) paint(x, y, ROCK);
       }
     }
+    if (spec.style === "wild") {
+      // woodland: patches and belts wherever a second, finer noise field runs high
+      for (let y = fx0; y < fy1; y++) for (let x = fx0; x < fx1; x++) {
+        if (noise(x * 1.7 + 41, y * 1.7 - 23) > 0.27 && noise(x * 0.6 - 9, y * 0.6 + 14) > -0.3) paint(x, y, FOREST);
+      }
+    }
     const nblobs = spec.style === "open" ? rng.randint(9, 13) : rng.randint(4, 7);
     for (let q = 0; q < nblobs; q++) {
       const kind = rng.random() < (spec.style === "open" ? 0.45 : 0.25) ? WATER : ROCK;
@@ -749,6 +804,63 @@ function gen_map(seed, map_id = "IE") {
     if (bad) { why["r4"] = (why["r4"] || 0) + 1; continue; }
     // halls (4x4) on each main's plateau
     const starts = M.map(([x, y]) => [Math.round(x - 2), Math.round(y - 2)]);
+    // roads: every base gets a way in three tiles wide (the Landship's size). Where none exists, the cheapest route
+    // in is opened up: woodland, rock and water along it are cleared and cliffs cut into ramps, two tiles either
+    // side, in every symmetric copy so the map stays fair
+    const fixed_blk = new Uint8Array(S * S);
+    for (const [k, ox, oy, w, h] of things) for (let yy = oy - 1; yy < oy + h + 1; yy++) for (let xx = ox - 1; xx < ox + w + 1; xx++) if (inside(xx, yy, 0)) fixed_blk[yy * S + xx] = 1;
+    for (const [sx, sy] of starts) for (let yy = sy; yy < sy + 4; yy++) for (let xx = sx; xx < sx + 4; xx++) fixed_blk[yy * S + xx] = 1;
+    let roads_ok = false;
+    for (let fix = 0; fix < 8 && !roads_ok; fix++) {
+      const wb = new Uint8Array(S * S);
+      for (let i = 0; i < S * S; i++) wb[i] = fixed_blk[i] || BLOCKING.includes(terrain[i]) ? 1 : 0;
+      const wide = _wide_seen(S, wb, starts[0][0] + 1, starts[0][1] + 5);
+      const lost = M.concat(O).filter(([x, y]) => !_near_seen(wide, S, x, y, 5));
+      if (!lost.length) { roads_ok = true; break; }
+      // cheapest route from the road network to the first base cut off: open ground 1, woods/rock/water 6, cliffs 12
+      const [lx, ly] = lost[0];
+      const cost = new Float64Array(S * S).fill(Infinity), from = new Int32Array(S * S).fill(-1), heap = [];
+      for (let i = 0; i < S * S; i++) if (wide[i]) { cost[i] = 0; heappush(heap, [0, i]); }
+      // (done on reaching any free tile within 3 of the base centre: the centre itself may be under a town hall)
+      const near_goal = (i) => Math.max(Math.abs(i % S + 0.5 - lx), Math.abs(Math.floor(i / S) + 0.5 - ly)) <= 3 && !fixed_blk[i];
+      let goal = -1;
+      while (heap.length) {
+        const [c0, i] = heappop(heap);
+        if (c0 > cost[i]) continue;
+        if (near_goal(i) && !wide[i]) { goal = i; break; }
+        const x = i % S, y = Math.floor(i / S);
+        for (let di = 0; di < 4; di++) {
+          const nx = x + DIRS[di][0], ny = y + DIRS[di][1];
+          if (!inside(nx, ny, 1)) continue;
+          const j = ny * S + nx;
+          if (fixed_blk[j]) continue;
+          const t = terrain[j], c1 = c0 + (t === CLIFF ? 12 : BLOCKING.includes(t) ? 6 : 1);
+          if (c1 < cost[j]) { cost[j] = c1; from[j] = i; heappush(heap, [c1, j]); }
+        }
+      }
+      if (goal < 0) break;
+      for (let i = goal; i >= 0 && !wide[i]; i = from[i]) {
+        const x = i % S, y = Math.floor(i / S);
+        for (let dy = -2; dy <= 2; dy++) for (let dx = -2; dx <= 2; dx++) {
+          if (dx * dx + dy * dy > 5) continue;
+          for (const [px, py] of ops.pts(x + dx, y + dy)) {
+            if (!inside(px, py, 0) || fixed_blk[py * S + px]) continue;
+            const t = terrain[py * S + px];
+            if (t === CLIFF) terrain[py * S + px] = RAMP;
+            else if (BLOCKING.includes(t)) terrain[py * S + px] = GROUND;
+          }
+        }
+      }
+      // fresh ramps count as the lower level they lead down to
+      for (let i = 0; i < S * S; i++) {
+        if (terrain[i] !== RAMP) continue;
+        const x = i % S, y = Math.floor(i / S);
+        let mn = 9;
+        for (let ny = Math.max(0, y - 1); ny < Math.min(S, y + 2); ny++) for (let nx = Math.max(0, x - 1); nx < Math.min(S, x + 2); nx++) mn = Math.min(mn, level[ny * S + nx]);
+        level[i] = mn;
+      }
+    }
+    if (!roads_ok) { why["roads"] = (why["roads"] || 0) + 1; continue; }
     // connectivity: every base, spire and relic reachable on foot from the first main
     const blk = new Uint8Array(S * S);
     for (let i = 0; i < S * S; i++) blk[i] = BLOCKING.includes(terrain[i]) ? 1 : 0;
@@ -776,6 +888,40 @@ function gen_map(seed, map_id = "IE") {
   throw new Error("map generation failed " + JSON.stringify(why));
 }
 
+
+// Tiles a 3x3 body can get to from near tile (sx, sy) over the open tiles of blk (1 = blocked): BFS over the tiles
+// covered by a free 3x3 square. The maps use it to promise every base a road wide enough for the Landship.
+function _wide_seen(S, blk, sx, sy) {
+  const fit = new Uint8Array(S * S);
+  for (let y = 0; y + 3 <= S; y++) for (let x = 0; x + 3 <= S; x++) {
+    let ok = true;
+    for (let yy = y; yy < y + 3 && ok; yy++) for (let xx = x; xx < x + 3; xx++) if (blk[yy * S + xx]) { ok = false; break; }
+    if (ok) for (let yy = y; yy < y + 3; yy++) for (let xx = x; xx < x + 3; xx++) fit[yy * S + xx] = 1;
+  }
+  const seen = new Uint8Array(S * S);
+  let s0 = -1;
+  for (let r = 0; r < 8 && s0 < 0; r++) for (let dy = -r; dy <= r && s0 < 0; dy++) for (let dx = -r; dx <= r; dx++) {
+    const x = sx + dx, y = sy + dy;
+    if (0 <= x && x < S && 0 <= y && y < S && fit[y * S + x]) { s0 = y * S + x; break; }
+  }
+  if (s0 < 0) return seen;
+  const dq = [s0]; let head = 0; seen[s0] = 1;
+  while (head < dq.length) {
+    const i = dq[head++], x = i % S, y = Math.floor(i / S);
+    for (let di = 0; di < 4; di++) {
+      const nx = x + DIRS[di][0], ny = y + DIRS[di][1];
+      if (0 <= nx && nx < S && 0 <= ny && ny < S) { const j = ny * S + nx; if (!seen[j] && fit[j]) { seen[j] = 1; dq.push(j); } }
+    }
+  }
+  return seen;
+}
+function _near_seen(seen, S, x, y, r) {
+  for (let dy = -r; dy <= r; dy++) for (let dx = -r; dx <= r; dx++) {
+    const xx = Math.floor(x) + dx, yy = Math.floor(y) + dy;
+    if (0 <= xx && xx < S && 0 <= yy && yy < S && seen[yy * S + xx]) return true;
+  }
+  return false;
+}
 
 function _overlap(a, b, margin) {
   const ax = a[1], ay = a[2], aw = a[3], ah = a[4];
