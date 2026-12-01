@@ -733,6 +733,40 @@ function computeBlocked() {
   for (const g of G.ghosts.values()) if (g.kind !== "pump") mark(g.ox, g.oy, g.w, g.w);
 }
 
+// the server's line-of-sight circles (sim los_circle): offsets nearest first, each with the offset one step back
+// towards the centre; a tile is hidden when woodland lies anywhere along that chain
+const LOS = new Map();
+function losCircle(r) {
+  let c = LOS.get(r);
+  if (!c) {
+    const ri = Math.ceil(r), pts = [];
+    for (let dy = -ri; dy <= ri; dy++) for (let dx = -ri; dx <= ri; dx++) if (dx * dx + dy * dy <= r * r) pts.push([dx, dy]);
+    pts.sort((a, b) => (a[0] * a[0] + a[1] * a[1]) - (b[0] * b[0] + b[1] * b[1]) || a[1] - b[1] || a[0] - b[0]);
+    const at = new Map(pts.map(([dx, dy], k) => [dx * 1000 + dy, k]));
+    const offs = new Int16Array(pts.length * 2), par = new Int32Array(pts.length);
+    pts.forEach(([dx, dy], k) => {
+      offs[2 * k] = dx; offs[2 * k + 1] = dy;
+      const d = Math.hypot(dx, dy);
+      par[k] = d < 1.5 ? -1 : at.get(Math.round(dx * (d - 1) / d) * 1000 + Math.round(dy * (d - 1) / d));
+    });
+    c = { offs, par, hid: new Uint8Array(pts.length) };
+    LOS.set(r, c);
+  }
+  return c;
+}
+const FOREST_T = 5;
+function forestNear(tx, ty, r) {
+  const { w, h, terrain } = G;
+  if (!G.forestSat) {
+    const W1 = w + 1, f = G.forestSat = new Int32Array(W1 * (h + 1));
+    for (let y = 0; y < h; y++) { let row = 0; for (let x = 0; x < w; x++) { row += terrain[y * w + x] === FOREST_T ? 1 : 0; f[(y + 1) * W1 + x + 1] = f[y * W1 + x + 1] + row; } }
+  }
+  const x0 = Math.max(0, tx - r), y0 = Math.max(0, ty - r), x1 = Math.min(w - 1, tx + r), y1 = Math.min(h - 1, ty + r);
+  if (x0 > x1 || y0 > y1) return false;
+  const W1 = w + 1, f = G.forestSat;
+  return f[(y1 + 1) * W1 + x1 + 1] - f[y0 * W1 + x1 + 1] - f[(y1 + 1) * W1 + x0] + f[y0 * W1 + x0] > 0;
+}
+
 function computeFog() {
   const { w, h, vis, explored } = G;
   vis.fill(G.defeated ? 1 : 0);
@@ -746,7 +780,21 @@ function computeFog() {
     const tx = Math.floor(e.x / T), ty = Math.floor(e.y / T);
     const ul = (e.air || info.elevated) ? 9 : lev[Math.max(0, Math.min(h - 1, ty)) * w + Math.max(0, Math.min(w - 1, tx))];
     const r2 = sr * sr;
-    // same rule as the server: you only see ground at or below your own height
+    // same rules as the server: you only see ground at or below your own height, and not past woodland
+    if (ul < 9 && forestNear(tx, ty, Math.ceil(sr))) {
+      const { offs, par, hid } = losCircle(sr), ter = G.terrain;
+      for (let k = 0; k < par.length; k++) {
+        const x = tx + offs[2 * k], y = ty + offs[2 * k + 1];
+        let hd = 0;
+        if (par[k] >= 0) {
+          const p = par[k], px = tx + offs[2 * p], py = ty + offs[2 * p + 1];
+          hd = hid[p] || (px >= 0 && px < w && py >= 0 && py < h && ter[py * w + px] === FOREST_T && lev[py * w + px] >= ul) ? 1 : 0;
+        }
+        hid[k] = hd;
+        if (x >= 0 && x < w && y >= 0 && y < h) { visAir[y * w + x] = 1; if (!hd && lev[y * w + x] <= ul) vis[y * w + x] = 1; }
+      }
+      continue;
+    }
     for (let y = Math.max(0, ty - sr); y <= Math.min(h - 1, ty + sr); y++) {
       for (let x = Math.max(0, tx - sr); x <= Math.min(w - 1, tx + sr); x++) {
         const dx = x - tx, dy = y - ty;
@@ -1387,8 +1435,8 @@ function selectIdleEngineer() {
 // re-dispatch every mouse event to whatever element sits under that drawn cursor.
 // =====================================================================================
 const LOCK = (() => {
-  let pref = false, locked = false, x = 0, y = 0, hoverEl = null, downEl = null;
-  try { pref = localStorage.getItem("ba_lock") === "1"; } catch (e) { }
+  let pref = true, locked = false, x = 0, y = 0, hoverEl = null, downEl = null;      // (on unless turned off)
+  try { pref = localStorage.getItem("ba_lock") !== "0"; } catch (e) { }
   const cur = $("vcursor");
   function request(cx, cy) {
     if (!pref || locked || !canvas.requestPointerLock) return;
@@ -2935,6 +2983,7 @@ function frame(now) {
   }
   // map edge
   ctx.strokeStyle = "#000"; ctx.lineWidth = 6; ctx.strokeRect(-3, -3, G.w * T + 6, G.h * T + 6);
+  TUT.drawWorld(ctx, now);                // the tutorial's rings round what a lesson is about
 
   // screen space
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
@@ -2944,6 +2993,7 @@ function frame(now) {
     ctx.fillRect(Math.min(d.x0, d.x1), Math.min(d.y0, d.y1), Math.abs(d.x1 - d.x0), Math.abs(d.y1 - d.y0));
     ctx.strokeRect(Math.min(d.x0, d.x1) + 0.5, Math.min(d.y0, d.y1) + 0.5, Math.abs(d.x1 - d.x0), Math.abs(d.y1 - d.y0));
   }
+  TUT.drawScreen(ctx, now);               // and its arrows
   // cursor
   let cur = "default";
   if (G.mode && G.mode.type === "target") cur = "crosshair";

@@ -1319,7 +1319,7 @@ window.GAME_DATA = {
    "size": 3,
    "sight": 7,
    "onVent": true,
-   "hotkey": "P",
+   "hotkey": "V",
    "desc": "Built on an Aether vent. Engineers extract Aether from it.",
    "faction": "concord"
   },
