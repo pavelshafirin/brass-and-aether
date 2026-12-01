@@ -86,6 +86,7 @@ function initLobby() {
   try { saved = localStorage.getItem("ba_name") || ""; } catch (e) { }
   $("nameInput").value = saved;
   $("connectBtn").onclick = () => connect();
+  $("tutorialBtn").onclick = () => startTutorial();
   $("nameInput").onkeydown = (e) => { if (e.key === "Enter") connect(); };
   $("createBtn").onclick = () => send({ t: "create", name: $("roomName").value.trim() });
   $("addAIBtn").onclick = () => send({ t: "addAI" });
@@ -147,6 +148,19 @@ function initLobby() {
   }
 }
 
+// the tutorial runs on our own in-browser server: ask it straight away if we're connected to it, else connect first
+let tutPending = false;
+function startTutorial() {
+  roomState = null;
+  if (ws && !ws.remote && ws.readyState === 1 && me.id != null) {
+    if (typeof NET !== "undefined") NET.unadvertise();
+    send({ t: "tutorial" });
+    return;
+  }
+  tutPending = true;
+  connect();
+}
+
 function connect(online) {
   const name = $("nameInput").value.trim() || "Commander";
   try { localStorage.setItem("ba_name", name); } catch (e) { }
@@ -201,6 +215,7 @@ function onMsg(m) {
   switch (m.t) {
     case "welcome":
       me.id = m.id; me.name = m.name; showPanel("browser");
+      if (tutPending && !ws.remote) { tutPending = false; send({ t: "tutorial" }); break; }
       // opened from an invite link: join that game once we're in our own lobby
       if (typeof NET !== "undefined" && NET.pendingJoin && !ws.remote) { const c = NET.pendingJoin; NET.pendingJoin = null; setTimeout(() => connect({ code: c, host: "BA-" + c }), 200); }
       break;
@@ -225,8 +240,12 @@ function onMsg(m) {
       } else alertLobby(m.text);
       break;
     case "snd": if (G && m.k === "ready") SFX.play("ready"); break;
+    case "tut": TUT.event(m); break;
     case "chat": addChat(m); break;
-    case "over": if (G) { gameOver(m.winners ? (m.winners.includes(G.me) ? G.me : (m.winners.length ? m.winners[0] : -1)) : m.winner); showStats(m); } break;
+    case "over": if (G) {
+      gameOver(m.winners ? (m.winners.includes(G.me) ? G.me : (m.winners.length ? m.winners[0] : -1)) : m.winner); showStats(m);
+      if (TUT.active()) TUT.over(m.winners ? m.winners.includes(G.me) : m.winner === G.me);
+    } break;
   }
 }
 function alertLobby(text) { $("connStatus").textContent = text; addChat({ from: "Club", text }); }
@@ -467,11 +486,13 @@ function startGame(m) {
   // the server holds the clock until everyone has loaded, then counts down from 3
   G.countdown = "wait";
   showCountdown("Preparing the battlefield…", true);
+  if (m.tutorial) TUT.start(); else TUT.stop();
   send({ t: "ready" });
   if (!loopRunning) { loopRunning = true; requestAnimationFrame(frame); }
 }
 
 function endGame() {
+  TUT.stop();
   showCountdown("", false);
   LOCK.release();
   G = null;
@@ -1972,7 +1993,7 @@ function pressButton(b) {
 
 function renderCard() {
   const btns = currentButtons();
-  const sig = btns.map((b) => b ? b.kind + b.name + (b.locked ? "L" : "") + (b.poor ? "P" : "") + (b.auto ? "A" : "") + (b.cd && b.cd[0] > 0 ? Math.ceil(b.cd[0]) : "") + (G.mode && G.mode.cmd === b.cmd ? "a" : "") : "-").join(",") + G.me;
+  const sig = btns.map((b) => b ? b.kind + b.name + (b.locked ? "L" : "") + (b.poor ? "P" : "") + (b.auto ? "A" : "") + (b.cd && b.cd[0] > 0 ? Math.ceil(b.cd[0]) : "") + (G.mode && G.mode.cmd === b.cmd ? "a" : "") + (TUT.hi(b) ? "T" : "") : "-").join(",") + G.me;
   if (sig === G.cardSig) return;
   G.cardSig = sig;
   const el = $("cmdcard");
@@ -1996,6 +2017,7 @@ function renderCard() {
       if (b.locked) { const l = d.querySelector(".lock"); if (l) l.remove(); }
     }
     if (b.auto) d.classList.add("autocast");
+    if (TUT.hi(b)) d.classList.add("tuthi");             // the button the tutorial's current lesson points at
     if (b.autoAct) d.oncontextmenu = (ev) => { ev.preventDefault(); cmd({ c: b.autoAct, ids: mySelected().map((e) => e.id) }); };
     d.onclick = () => pressButton(b);
     d.onmouseenter = () => showTip(d, b);
@@ -2937,7 +2959,7 @@ function frame(now) {
 
   drawMinimap(now);
   uiTimer += dt;
-  if (uiTimer > 0.15) { uiTimer = 0; renderTop(); renderPanel(); renderGroups(); }
+  if (uiTimer > 0.15) { uiTimer = 0; renderTop(); renderPanel(); renderGroups(); TUT.update(); }
   renderCard();
 }
 

@@ -102,6 +102,9 @@ const T = DATA["tile"];
 let W = 128, H = 128;                 // set per game by gen_map (maps come in several sizes)
 const TICK = 30;
 const DT = 1.0 / TICK;
+// power-building, indexed by the number of Engineers on one construction (0 unused): speed and total price multipliers
+const POWER_SPEED = [0, 1, 1.5, 1.9, 2.2, 2.4, 2.5];
+const POWER_COST = [1, 1, 1.2, 1.4, 1.6, 1.8, 2.0];
 // a period written in 20-per-second ticks (the original rate), in ticks at the current rate
 function P20(n) { return Math.max(1, Math.round(n * TICK / 20)); }
 const COLORS = ["#c0392b", "#2e6fd8", "#3f9d4b", "#d9a21b"];
@@ -796,7 +799,7 @@ class Ent {
     this.charges = null; this.cocoons = null; this.rooted = null; this.root_t = null; this.slow_t = null; this.illusion = null;
     this.burrowed = null; this.ambush = null; this.charging = null;
     this.charge_cd = null; this.shred = null; this.shred_t = null; this.abil_cd = null; this.boost_t = null; this.fuse = null;
-    this.parent = null; this.spd_f = null; this.forced = null; this.build_tick = null; this.last_by = null; this.aura = null;
+    this.parent = null; this.spd_f = null; this.forced = null; this.build_tick = null; this.build_n = 0; this.last_by = null; this.aura = null;
     this.glide_out = false; this.root_tr = 0; this.veil_t = 0; this.mark_t = 0; this.mark_by = null; this.addon = false; this.wall_t = 0;
     this.ctrl = null; this.cap_p = null; this.cap_v = 0; this.capn = null; this.income_t = 0;
     this.noauto = false; this.shot_tick = -99999; this.wall_d = 0;   // auto-attack off, last shot tick, Thornwall life
@@ -1661,6 +1664,13 @@ class Game {
     if (order == null || order["t"] !== "gather") {
       if (u.hidden) {
         u.hidden = false;
+        if (u.gs === "in_pump") {
+          // called out of an Aether Pump: step out beside it (it stands on the vent, which blocks movement)
+          const [tx, ty] = this.nearest_free(Math.trunc(fdiv(u.x, T)), Math.trunc(fdiv(u.y, T)));
+          u.x = (tx + 0.5) * T;
+          u.y = (ty + 0.5) * T;
+          u.gs = null;
+        }
       }
     }
   }
@@ -1686,6 +1696,10 @@ Object.assign(Game.prototype, {
       }
     }
     const c = m.c ?? null;
+    if (c === "tut") {                   // the tutorial page asking for the scripted enemy's next move
+      if (this.tutorial && pidx !== this.tutorial.pidx) this.tutorial.event(m.ev);
+      return;
+    }
     let q = truthy(m.q);
     const p = this.players[pidx];
     let rawIds = ("ids" in m) ? m.ids : [];
@@ -4365,18 +4379,27 @@ Object.assign(Game.prototype, {
     if (this.approach_rect(u, b, T * 0.8)) {
       u.working = true;
       u.face = Math.atan2(b.y - u.y, b.x - u.x);
-      const rate = DT * this.speed / b.data.time;
-      if (b.build_tick === this.tick) {
-        // extra Engineers speed construction up, but each helper costs 50% of the building's price
+      // power-building: n Engineers on one site build POWER_SPEED[n] times as fast for POWER_COST[n] times the price
+      // (the extra paid as the work is done); the k-th Engineer this tick adds the k-th share, a 7th adds nothing
+      if (b.build_tick !== this.tick) {
+        b.build_tick = this.tick;
+        b.build_n = 0;
+      }
+      const k = b.build_n + 1;
+      if (k >= POWER_SPEED.length) return;
+      const base = DT * this.speed / b.data.time;
+      const rate = base * (POWER_SPEED[k] - POWER_SPEED[k - 1]);
+      const extra = base * ((POWER_COST[k] - 1) * POWER_SPEED[k] - (POWER_COST[k - 1] - 1) * POWER_SPEED[k - 1]);
+      if (extra > 0) {
         const p = this.players[u.owner];
-        const cc = b.data.cost[0] * 0.5 * rate, ca = b.data.cost[1] * 0.5 * rate;
+        const cc = b.data.cost[0] * extra, ca = b.data.cost[1] * extra;
         if (p.coal < cc || p.aether < ca) {
           return;
         }
         p.coal -= cc;
         p.aether -= ca;
       }
-      b.build_tick = this.tick;
+      b.build_n = k;
       b.progress = Math.min(1.0, b.progress + rate);
       b.hp = Math.min(b.maxhp, b.hp + b.maxhp * 0.9 * rate);
       if (b.progress >= 1.0) {
@@ -4583,6 +4606,7 @@ Object.assign(Game.prototype, {
     return {"t": "start", "seed": this.seed, "w": W, "h": H, "hz": TICK,
             "map": {"id": this.map_id, "name": MAPS[this.map_id].name, "code": map_code(this.map_id, this.seed), "blind": !!MAPS[this.map_id].blind,
                     "players": MAPS[this.map_id].players, "teams": !!MAPS[this.map_id].team_map},
+            "tutorial": !!this.tutorial,
             "terrain": Array.from(this.terrain).join(""),
             "levels": Array.from(this.level).join(""),
             "players": this.players.map((p) => ({"name": p.name, "color": p.color, "ai": p.ai, "faction": p.faction, "team": p.team}))};
@@ -7865,6 +7889,143 @@ class CourtAI extends AI {
   }
 }
 
+// ---- tutorial.js
+// tutorial.js: the scripted opponent of the tutorial. The player (slot 0) commands the Brass Concord on Copperfen;
+// slot 1 is a small Verdant Court outpost that has no economy and never builds. The lessons themselves run on the
+// page (public/tutorial.js), which asks for the enemy's moves with {c: "tut", ev} commands:
+//   ev "raid":   a raiding party marches on the player's base; {t: "tut", ev: "raid", x, y} says where it comes from,
+//                and {t: "tut", ev: "raid_over"} follows once every raider is dead
+//   ev "target": {t: "tut", ev: "target", x, y} gives the outpost's position for the final assault
+// It sits in g.ai, so the game loop calls think() every `period` ticks.
+
+
+const TUT_RAID = ["archer", "archer", "archer", "archer", "wolf", "wolf", "sentinel", "sentinel"];
+const TUT_GUARDS = ["archer", "sentinel"];
+
+class Tutorial {
+  constructor(g, pidx = 1) {
+    this.g = g;
+    this.pidx = pidx;
+    this.period = P20(10);
+    this.raid = null;          // ids of the raiding party once it has been sent
+    this.raid_t = 0;
+    g.tutorial = this;
+    this.setup();
+  }
+
+  setup() {
+    const g = this.g, me = this.pidx;
+    // no Sprigs: the outpost is a Heart Grove with a Glade Court, two Lanternshrooms, a Thornspitter and a few guards
+    for (const e of [...g.ents.values()]) {
+      if (e.owner === me && !e.is_bld) { e.dead = true; g.ents.delete(e.id); }
+    }
+    const hall = [...g.ents.values()].find((e) => e.owner === me && e.is_bld);
+    this.hall = hall;
+    hall.bloom_r = hall.data.bloom;
+    g.update_bloom();
+    // towards the map centre (where the player comes from) for the Glade and the Thornspitter, sideways for the rest
+    const a = Math.atan2(H / 2 - hall.y / T, W / 2 - hall.x / T);
+    const at = (ang, dist) => [hall.x / T + Math.cos(a + ang) * dist, hall.y / T + Math.sin(a + ang) * dist];
+    const glade = this.place("glade", ...at(0.5, 7));
+    this.place("thornspitter", ...at(0, 9));
+    this.place("lanternshroom", ...at(-1.3, 6.5));
+    this.place("lanternshroom", ...at(1.6, 6.5));
+    for (const e of g.ents.values()) {
+      if (e.owner !== me || !e.is_bld) continue;
+      if (e.data.bloom) e.bloom_r = e.data.bloom;
+      e.maxhp = e.hp = Math.round(e.maxhp * 0.5);        // a young outpost: half health, so the final assault doesn't drag
+    }
+    g.update_bloom();
+    const [gx, gy] = glade ? [glade.x, glade.y] : [hall.x, hall.y];
+    for (const k of TUT_GUARDS) g.spawn_unit(k, me, ...this.spot(gx / T + Math.cos(a) * 3, gy / T + Math.sin(a) * 3));
+    // a little head start for the student
+    g.players[1 - me].coal += 100;
+  }
+
+  // a building on the nearest open spot to (x, y) in tiles, a tile clear of everything else so nothing gets walled in
+  place(kind, x, y) {
+    const g = this.g, s = BLDS[kind].size;
+    let best = null, bd = Infinity;
+    for (let dy = -8; dy <= 8; dy++) {
+      for (let dx = -8; dx <= 8; dx++) {
+        const tx = Math.round(x - s / 2) + dx, ty = Math.round(y - s / 2) + dy, d = dx * dx + dy * dy;
+        if (d >= bd || !g.can_place(kind, tx, ty, this.pidx)) continue;
+        if (any(g.ents.values(), (e) => (e.is_bld || e.is_res) && _overlap(["", tx, ty, s, s], ["", e.ox, e.oy, e.w, e.h], 1))) continue;
+        best = [tx, ty]; bd = d;
+      }
+    }
+    return best ? this.g.place_building(kind, this.pidx, best[0], best[1], true) : null;
+  }
+
+  // the centre of the free tile nearest (x, y) in tiles that no ground unit stands on yet (units made in one tick
+  // aren't in the spatial grid, and units piled onto one tile get shoved far apart)
+  spot(x, y) {
+    const g = this.g, x0 = Math.floor(x), y0 = Math.floor(y);
+    for (let r = 0; r < 12; r++) {
+      for (let dy = -r; dy <= r; dy++) {
+        for (let dx = -r; dx <= r; dx++) {
+          if (Math.max(Math.abs(dx), Math.abs(dy)) !== r) continue;
+          const tx = x0 + dx, ty = y0 + dy, px = (tx + 0.5) * T, py = (ty + 0.5) * T;
+          if (!g.tile_free(tx, ty)) continue;
+          if (any(g.ents.values(), (e) => !e.is_bld && !e.is_res && !e.air && Math.abs(e.x - px) < T * 0.7 && Math.abs(e.y - py) < T * 0.7)) continue;
+          return [px, py];
+        }
+      }
+    }
+    const [fx, fy] = g.nearest_free(x0, y0);
+    return [(fx + 0.5) * T, (fy + 0.5) * T];
+  }
+
+  // the player's town hall (or any building of theirs left standing)
+  home() {
+    const g = this.g, foe = 1 - this.pidx;
+    let best = null;
+    for (const e of g.ents.values()) {
+      if (e.owner !== foe || !e.is_bld || e.dead) continue;
+      if (!best || (e.data.townhall && !best.data.townhall)) best = e;
+    }
+    return best;
+  }
+
+  event(ev) {
+    const g = this.g;
+    if (ev === "raid" && !this.raid) {
+      const home = this.home();
+      if (!home) return;
+      // the raiders gather at the expansion nearest the player's main (but out of sight of it) and march in
+      let src = null, sd = Infinity;
+      for (const [bx, by] of g.bases) {
+        const d = Math.hypot(bx * T - home.x, by * T - home.y);
+        if (d > 22 * T && d < sd) { src = [bx, by]; sd = d; }
+      }
+      if (!src) src = [this.hall.x / T, this.hall.y / T];
+      this.raid = [];
+      for (const k of TUT_RAID) this.raid.push(g.spawn_unit(k, this.pidx, ...this.spot(src[0], src[1])).id);
+      this.charge();
+      g.send(1 - this.pidx, { t: "tut", ev: "raid", x: Math.round(src[0] * T), y: Math.round(src[1] * T) });
+    } else if (ev === "target") {
+      g.send(1 - this.pidx, { t: "tut", ev: "target", x: Math.round(this.hall.x), y: Math.round(this.hall.y) });
+    }
+  }
+
+  charge() {
+    const home = this.home(), ids = (this.raid || []).filter((id) => this.g.ents.has(id));
+    if (home && ids.length) this.g.cmds.push([this.pidx, { c: "amove", ids, x: home.x, y: home.y }]);
+  }
+
+  think() {
+    if (!this.raid || this.raid_t < 0) return;
+    const alive = this.raid.filter((id) => { const e = this.g.ents.get(id); return e && !e.dead; });
+    if (!alive.length) {
+      this.raid_t = -1;
+      this.g.send(1 - this.pidx, { t: "tut", ev: "raid_over" });
+      return;
+    }
+    // keep the raiders coming: a raider that has run out of orders heads for the base again
+    if (++this.raid_t % 3 === 0 && alive.some((id) => !this.g.ents.get(id).order)) this.charge();
+  }
+}
+
 // ---- server.js
 // JavaScript port of server.py's lobby + game loop, for ONE local human client in the browser (no sockets).
 //   const srv = new LocalServer(post);   // post(msgObject): delivers one server->client message
@@ -7922,7 +8083,7 @@ const LocalServer = (() => {
   }
 
   function lobby_msg() {
-    return {"t": "lobby", "rooms": [...rooms.values()].map(r => ({"id": r.id, "name": r.name, "n": r.slots.length, "started": r.game != null}))};
+    return {"t": "lobby", "rooms": [...rooms.values()].filter(r => !r.tutorial).map(r => ({"id": r.id, "name": r.name, "n": r.slots.length, "started": r.game != null}))};
   }
 
   function push_lobby() {
@@ -7999,6 +8160,12 @@ const LocalServer = (() => {
     let nxt = 0;
     let end_ticks = null;
     const finish = () => {
+      if (r.tutorial) {
+        // the tutorial has no room to go back to: straight back to the lobby
+        rooms.delete(r.id);
+        for (const h of r.humans()) { h.room = null; h.ws.send(lobby_msg()); }
+        return;
+      }
       // back to the room screen for a rematch
       r.game = null;
       r.task = null;
@@ -8085,7 +8252,8 @@ const LocalServer = (() => {
     r.game = new Game(r.slots.map((s, i) => [s.name, s.ai, factions[i], lobby_teams ? (s.team ?? null) : null]), send, broadcast, r.seed, r.map);
     r.paused = null; r.pauses = new Map();
     const ais = [];
-    for (let i = 0; i < r.slots.length; i++) {
+    if (r.tutorial) ais.push(new Tutorial(r.game, 1));
+    else for (let i = 0; i < r.slots.length; i++) {
       const s = r.slots[i], f = factions[i];
       if (s.ai) {
         ais.push(new (f === "court" ? CourtAI : AI)(r.game, i, s.level ?? "normal"));
@@ -8144,6 +8312,17 @@ const LocalServer = (() => {
       c.room = r.id;
       push_room(r);
       push_lobby();
+    } else if (t === "tutorial") {
+      // the tutorial: the Brass Concord against a scripted Verdant Court outpost on Copperfen (tutorial.js)
+      if (r) leave_room(c);
+      r = new Room("Tutorial", c.id);
+      r.tutorial = true;
+      r.map = "CF"; r.map_auto = false;
+      r.slots.push({"cid": c.id, "ai": false, "name": c.name, "faction": "concord"});
+      r.slots.push({"cid": null, "ai": true, "level": "normal", "faction": "court", "name": "Verdant Outpost"});
+      rooms.set(r.id, r);
+      c.room = r.id;
+      start_game(r);
     } else if (t === "leave") {
       leave_room(c);
       c.ws.send(lobby_msg());

@@ -317,3 +317,23 @@ select.lvl { font-family: inherit; font-size: 14px; padding: 4px 6px; border-rad
 #game[data-faction="court"] #tooltip { background: radial-gradient(ellipse at 50% 0%, rgba(160,240,140,.1), transparent 60%), var(--hud-tex) 0 0 / 256px 256px; border: 2px solid #5b7a2e; border-radius: 12px 4px 12px 4px; box-shadow: 0 0 14px rgba(130,220,120,.25), 0 4px 16px #000c; }
 #game[data-faction="court"] #tooltip b { color: #d6efb0; }
 #game[data-faction="court"] .hpbar.prog div { background: linear-gradient(180deg, #d8f0a0, #6a9a3a); }
+
+/* ---- tutorial: the lobby card, the lesson panel, and the command card button a lesson points at */
+#tutorialBox p { margin: 0 0 12px; }
+#tutPanel { position: absolute; top: 10px; left: 10px; width: 360px; padding: 12px 14px 10px; background: rgba(28, 19, 11, .92);
+  border: 2px solid var(--brass-d); border-radius: 8px; box-shadow: 0 4px 18px #000a; color: var(--paper); font-size: 14px; line-height: 1.45; z-index: 5; }
+#tutPanel h3, #tutOver h3 { font-family: "Cinzel", serif; color: var(--brass-l); margin: 2px 0 6px; font-size: 18px; }
+#tutPanel p { margin: 0 0 8px; }
+#tutPanel .tutStep { font-size: 11px; letter-spacing: .08em; text-transform: uppercase; color: #c39a45; }
+#tutPanel .tutHint { color: #e8d8b0; font-style: italic; }
+#tutPanel .warn { color: #ff8a6a; font-style: normal; }
+#tutPanel .tutBar { position: relative; height: 18px; margin: 4px 0 8px; background: #0006; border: 1px solid #6e5220; border-radius: 4px; overflow: hidden; }
+#tutPanel .tutBar i { position: absolute; left: 0; top: 0; bottom: 0; background: linear-gradient(90deg, #8a6a2a, #e0bd6a); transition: width .3s; }
+#tutPanel .tutBar span { position: relative; display: block; text-align: center; font-size: 12px; font-weight: 700; line-height: 18px; text-shadow: 0 1px 2px #000; }
+#tutPanel .tutBtns { display: flex; gap: 6px; flex-wrap: wrap; }
+#tutPanel kbd, #tutOver kbd { display: inline-block; padding: 0 5px; border: 1px solid #c39a45; border-bottom-width: 2px; border-radius: 3px;
+  background: #3a2a18; color: #f3dc9a; font: 700 12px/1.5 "Alegreya Sans", sans-serif; }
+#tutOver { max-width: 520px; margin: 0 auto 12px; text-align: left; }
+#tutOver p { margin: 0; }
+.cbtn.tuthi { outline: 3px solid #ffd27a; outline-offset: -1px; animation: tutPulse 1s ease-in-out infinite; }
+@keyframes tutPulse { 50% { outline-color: #ffd27a33; box-shadow: 0 0 14px #ffd27a; } }
