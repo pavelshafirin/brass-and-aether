@@ -55,6 +55,11 @@ select.lvl { font-family: inherit; font-size: 14px; padding: 4px 6px; border-rad
 .slot { display: flex; align-items: center; gap: 10px; padding: 8px 12px; margin-bottom: 6px; background: #0005; border-radius: 6px; border-left: 6px solid; }
 .slot .nm { flex: 1; font-size: 18px; }
 .slot .tag { font-family: "Cinzel"; font-size: 11px; color: var(--brass-l); border: 1px solid var(--brass-d); padding: 1px 6px; border-radius: 4px; }
+/* teams: a team badge on lobby seats, "Ally" beside an ally's name in the selection panel */
+.slot .tag.team0, .slot .tag.team1 { white-space: nowrap; }
+.slot .tag.team0 { color: #ffd27a; border-color: #b08a3a; }
+.slot .tag.team1 { color: #9fd0ff; border-color: #4f7fae; }
+.tag.ally { font-family: "Cinzel"; font-size: 11px; color: #9fd8ff; border: 1px solid #4f8fbe; padding: 0 5px; border-radius: 4px; vertical-align: middle; }
 #howto ul { margin: 0 0 10px; padding-left: 20px; line-height: 1.6; }
 .chatbox { margin-top: 10px; }
 .chatlog { max-height: 130px; overflow: auto; font-size: 15px; line-height: 1.35; }
@@ -143,7 +148,7 @@ select.lvl { font-family: inherit; font-size: 14px; padding: 4px 6px; border-rad
 #over h1 { font-family: "Cinzel"; font-size: 56px; margin: 0 0 20px; color: var(--brass-l); text-shadow: 0 3px 4px #000; }
 
 /* game-drawn cursor used while the real one is locked to the window */
-#vcursor { position: fixed; left: 0; top: 0; width: 26px; height: 26px; pointer-events: none; z-index: 1000;
+#vcursor { position: fixed; left: 0; top: 0; width: 26px; height: 26px; pointer-events: none; z-index: 1000; will-change: transform;
   background: no-repeat center/contain url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 26 26'%3E%3Cpath d='M2 2 L2 21 L7 16 L11 24 L14.5 22.5 L10.5 14.5 L18 14.5 Z' fill='%23ecd08a' stroke='%23241608' stroke-width='1.6' stroke-linejoin='round'/%3E%3Cpath d='M4 5.5 L4 16 L7 13' fill='none' stroke='%23fff6' stroke-width='1'/%3E%3C/svg%3E"); }
 #vcursor.target { width: 30px; height: 30px; margin: -15px 0 0 -15px;
   background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 30 30'%3E%3Ccircle cx='15' cy='15' r='9' fill='none' stroke='%23241608' stroke-width='4'/%3E%3Ccircle cx='15' cy='15' r='9' fill='none' stroke='%23ff6a4a' stroke-width='2'/%3E%3Cpath d='M15 1v8M15 21v8M1 15h8M21 15h8' stroke='%23241608' stroke-width='4'/%3E%3Cpath d='M15 2v7M15 21v7M2 15h7M21 15h7' stroke='%23ff6a4a' stroke-width='2'/%3E%3C/svg%3E"); }

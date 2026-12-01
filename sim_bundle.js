@@ -138,22 +138,253 @@ const GROUND = 0, ROCK = 1, WATER = 2, CLIFF = 3, RAMP = 4;
 const BLOCKING = [ROCK, WATER, CLIFF];
 
 
-// The maps a host can pick. Symmetric maps are fair by construction (mirrored in four, or turned half a turn
-// for two players); the Uncharted Wilds are lopsided, irregular and hidden until explored, but every player still
-// gets the same bases and an equally distant relic.
+// The maps a host can pick. All but one are hand-designed and fixed: the same ground, bases and neutral structures
+// every game, fair by construction (four mirrored quarters, or two halves turned half a turn). The Uncharted Wilds
+// are generated from a seed each game: lopsided, irregular and hidden until explored, but every player still gets the
+// same bases and an equally distant relic. `seats`: which start (in the map's own order, see build_fixed_map) each
+// player slot gets, by player count; `teams`: fixed teams by slot (2v2 map), by player count.
 const MAPS = {
-  "CR": { name: "Crossroads", size: 128, players: 4, sym: "mirror4", style: "open", desc: "Four corners, wide open middle with lakes and rocks." },
-  "HL": { name: "Highlands", size: 128, players: 4, sym: "mirror4", style: "ridges", desc: "Four corners split by rocky ridges and narrow passes." },
-  "TR": { name: "Twin Rivers", size: 112, players: 2, sym: "rot2", style: "river", desc: "Duel map: a river with three fords between two corners." },
-  "RB": { name: "Ridgeback", size: 112, players: 2, sym: "rot2", style: "ridges", desc: "Duel map: winding ridges and chokepoints." },
+  "FB": { name: "Foundry Basin", size: 160, players: 4, sym: "mirror4", fixed: true,
+          seats: { 2: [0, 3], 3: [0, 3, 1], 4: [0, 3, 1, 2] },
+          desc: "Four players, one in each corner of a wide basin: a sheltered natural and an exposed third each, two rich bases by the middle." },
+  "TF": { name: "Twinforge Front", size: 160, players: 4, sym: "mirror4", fixed: true, team_map: true,
+          seats: { 2: [0, 3], 3: [0, 1, 2], 4: [0, 1, 2, 3] }, teams: { 3: [0, 0, 1], 4: [0, 0, 1, 1] },
+          desc: "2v2: allies start side by side (seats 1-2 against 3-4). Each team holds two sheltered and two exposed bases; two rich bases lie between the fronts." },
+  "CF": { name: "Copperfen", size: 128, players: 2, sym: "rot2", fixed: true, seats: { 2: [0, 1] },
+          desc: "Compact duel: a main and three expansions each, short attack paths through the fen." },
+  "IE": { name: "Ironwood Expanse", size: 176, players: 2, sym: "rot2", fixed: true, seats: { 2: [0, 1] },
+          desc: "Large duel: five bases each and a long road between the mains." },
   "WL": { name: "Uncharted Wilds", size: 128, players: 4, sym: "none", style: "wild", blind: true, desc: "Irregular, unmirrored and unexplored: you only learn the land by scouting it." },
 };
+const MAP_ALIAS = { "CR": "FB", "HL": "FB", "TR": "CF", "RB": "IE" };   // retired random maps
+const DEFAULT_MAP = { 1: "CF", 2: "CF", 3: "FB", 4: "TF" };          // by player count
+const MAP_MAX = 192;                  // largest map side (scratch arrays are sized for it)
 
-// a replayable map code: map id + seed, e.g. "HL-48213"
-function map_code(id, seed) { return id + "-" + seed; }
+// a map code: just the id for fixed maps ("FB"); id + seed for the generated one, e.g. "WL-48213"
+function map_code(id, seed) { return MAPS[id] && MAPS[id].fixed ? id : id + "-" + seed; }
 function parse_map_code(code) {
-  const m = /^([A-Z]{2})-(\d{1,9})$/.exec(String(code || "").trim().toUpperCase());
-  return m && MAPS[m[1]] ? [m[1], Number(m[2])] : null;
+  const m = /^([A-Z]{2})(?:-(\d{1,9}))?$/.exec(String(code || "").trim().toUpperCase());
+  if (!m) return null;
+  const id = MAP_ALIAS[m[1]] || m[1];
+  if (!MAPS[id]) return null;
+  if (MAPS[id].fixed) return [id, null];
+  return m[2] != null ? [id, Number(m[2])] : null;
+}
+
+// ---- hand-designed maps
+// A fixed map is drawn in one part and copied through its symmetry ("mirror4": four mirrored quarters, "rot2": two
+// halves turned half a turn), so every start gets exactly the same ground. Coordinates are tiles (continuous: tile x
+// covers x..x+1). Spec fields (FIXED_MAPS below):
+//   lv: [[level, shape], ...] painted in order (later wins) over level 0
+//   rock, water: shapes painted afterwards on flat ground (never on cliffs, ramps, base sites or neutral structures)
+//   ramps: [[x0, y0, x1, y1, w?], ...]: walking from (x0, y0) towards (x1, y1), the first cliff met becomes a ramp
+//          of radius w (default 2.4)
+//   bases: [{x, y, lv, tag, lay, face, flip}, ...]: a town hall belongs at (x, y), on level lv; its resources are laid
+//          out by LAYOUTS[lay] round `face` (degrees, default: away from the map centre; flip mirrors the layout);
+//          tag: main / nat / third / far / mid (contested)
+//   spires, relics: 2x2 origins
+// shapes: {c: [x, y, r]} circle, {s: [x0, y0, x1, y1, r]} thick line, {r: [x0, y0, x1, y1]} box; j: edge wobble (tiles)
+const _SYM_PTS = {
+  "mirror4": (S, x, y) => [[x, y], [S - x, y], [x, S - y], [S - x, S - y]],
+  "rot2": (S, x, y) => [[x, y], [S - x, S - y]],
+};
+// resource layouts round a hall: [angle from `face` (degrees), distance (tiles)] for each vent (3x3) and coal patch (2x1)
+const LAYOUTS = {
+  "std": { vent: [[30, 9.6], [60, 9.6], [90, 9.6]], coal: [[-97, 7.0], [-75, 7.0], [-53, 7.0], [-86, 9.2], [-64, 9.2], [-42, 9.2]] },
+  // richer: four vents and eight patches
+  "rich": { vent: [[22, 9.7], [50, 9.7], [78, 9.7], [106, 9.9]], coal: [[-104, 7.1], [-82, 7.1], [-60, 7.1], [-38, 7.1], [-93, 9.3], [-71, 9.3], [-49, 9.3], [-27, 9.6]] },
+  // half of a rich base standing on a mirror line (the symmetry adds the other half): 4 vents, 8 patches in all
+  "half": { vent: [[16, 9.9], [46, 9.7]], coal: [[74, 7.1], [97, 7.1], [84, 9.3], [107, 9.3]] },
+};
+function _wob(x, y) {
+  return (Math.sin(x * 0.37 + 1.3) * Math.cos(y * 0.29 + 0.6) + Math.sin((x + y) * 0.21 + 2.1) * 0.6 + Math.sin((x - y) * 0.47 + 0.4) * 0.4) / 2;
+}
+function _in_shape(sh, x, y) {
+  const j = sh.j ? sh.j * _wob(x, y) : 0;
+  if (sh.c) return Math.hypot(x - sh.c[0], y - sh.c[1]) <= sh.c[2] + j;
+  if (sh.s) {
+    const [x0, y0, x1, y1, r] = sh.s, dx = x1 - x0, dy = y1 - y0, L = dx * dx + dy * dy;
+    const t = L ? Math.max(0, Math.min(1, ((x - x0) * dx + (y - y0) * dy) / L)) : 0;
+    return Math.hypot(x - x0 - dx * t, y - y0 - dy * t) <= r + j;
+  }
+  if (sh.r) return x >= sh.r[0] - j && x <= sh.r[2] + j && y >= sh.r[1] - j && y <= sh.r[3] + j;
+  return false;
+}
+function _shape_box(sh) {
+  const m = Math.abs(sh.j || 0) + 1;
+  if (sh.c) return [sh.c[0] - sh.c[2] - m, sh.c[1] - sh.c[2] - m, sh.c[0] + sh.c[2] + m, sh.c[1] + sh.c[2] + m];
+  if (sh.s) { const [x0, y0, x1, y1, r] = sh.s; return [Math.min(x0, x1) - r - m, Math.min(y0, y1) - r - m, Math.max(x0, x1) + r + m, Math.max(y0, y1) + r + m]; }
+  return [sh.r[0] - m, sh.r[1] - m, sh.r[2] + m, sh.r[3] + m];
+}
+
+function build_fixed_map(id) {
+  // Returns the same shape as gen_map, plus tags (one per base) and errors (design problems; gen_map throws on them)
+  const spec = FIXED_MAPS[id];
+  const S = MAPS[id].size, C = S / 2;
+  W = S; H = S;
+  const ops = _SYM_PTS[MAPS[id].sym];
+  const NI = ops(S, 0, 0).length;
+  const img = (x, y, k) => ops(S, x, y)[k];
+  const inside = (x, y, m) => x >= m && y >= m && x < S - m && y < S - m;
+  const errors = [];
+  // every tile a shape covers, in any of its symmetric copies (the symmetries are their own inverses)
+  const cover = (sh, f) => {
+    const [bx0, by0, bx1, by1] = _shape_box(sh);
+    for (let k = 0; k < NI; k++) {
+      const [ax, ay] = img(bx0, by0, k), [cx, cy] = img(bx1, by1, k);
+      const x0 = Math.max(0, Math.floor(Math.min(ax, cx))), x1 = Math.min(S - 1, Math.ceil(Math.max(ax, cx)));
+      const y0 = Math.max(0, Math.floor(Math.min(ay, cy))), y1 = Math.min(S - 1, Math.ceil(Math.max(ay, cy)));
+      for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) {
+        const [px, py] = img(x + 0.5, y + 0.5, k);
+        if (_in_shape(sh, px, py)) f(y * S + x, x, y);
+      }
+    }
+  };
+  // a rectangle's symmetric copies, without repeats
+  const rect_imgs = (ox, oy, w, h) => {
+    const out = [];
+    for (let k = 0; k < NI; k++) {
+      const [ax, ay] = img(ox, oy, k), [cx, cy] = img(ox + w, oy + h, k);
+      const r = [Math.round(Math.min(ax, cx)), Math.round(Math.min(ay, cy))];
+      if (!out.some((q) => teq(q, r))) out.push(r);
+    }
+    return out;
+  };
+  // ---- bases (all copies) and their resources
+  const bases = [], res = [], halls = [];
+  for (const b of spec.bases) {
+    const face = b.face != null ? b.face : Math.atan2(b.y - C, b.x - C) * 180 / Math.PI;
+    const lay = LAYOUTS[b.lay || "std"], sg = b.flip ? -1 : 1;
+    const own = [];
+    const put = (list, kind, w, h) => {
+      for (const [a, r] of list) {
+        const ang = radians(face + sg * a);
+        const rect = [kind, Math.round(b.x + Math.cos(ang) * r - w / 2), Math.round(b.y + Math.sin(ang) * r - h / 2), w, h, b.lv];
+        if (own.some((o) => _overlap(rect, o, 0))) errors.push(`resources overlap at base ${b.x},${b.y}`);
+        else own.push(rect);
+      }
+    };
+    put(lay.vent, "vent", 3, 3);
+    put(lay.coal, "coal", 2, 1);
+    for (const [kind, ox, oy, w, h, lv] of own) {
+      for (const [rx, ry] of rect_imgs(ox, oy, w, h)) {
+        const cand = [kind, rx, ry, w, h, lv];
+        if (res.some((q) => q[1] === rx && q[2] === ry && q[0] === kind)) continue;
+        if (res.some((q) => _overlap(q, cand, 0))) errors.push(`resources overlap their mirror image near ${rx},${ry}`);
+        else res.push(cand);
+      }
+    }
+    for (let k = 0; k < NI; k++) {
+      const [x, y] = img(b.x, b.y, k);
+      if (!bases.some((o) => Math.hypot(o.x - x, o.y - y) < 1)) bases.push({ x, y, lv: b.lv, tag: b.tag || "far" });
+    }
+  }
+  for (const b of bases) halls.push(["hall", Math.round(b.x - 2), Math.round(b.y - 2), 4, 4, b.lv]);
+  const neutral = (list, kind) => {
+    const out = [];
+    for (const [x, y] of list || []) for (const p of rect_imgs(x, y, 2, 2)) if (!out.some((q) => teq(q, p))) out.push(p);
+    return out.map(([x, y]) => [kind, x, y, 2, 2]);
+  };
+  const SP = neutral(spec.spires, "spire"), RL = neutral(spec.relics, "relic");
+  // ---- height
+  const level = new Uint8Array(S * S), terrain = new Uint8Array(S * S);
+  for (const [L, sh] of spec.lv) cover(sh, (i) => { level[i] = L; });
+  // flat ground under and round every hall site and resource, at its base's level
+  for (const [, ox, oy, w, h, lv] of res.concat(halls)) {
+    for (let y = oy - 2; y < oy + h + 2; y++) for (let x = ox - 2; x < ox + w + 2; x++) if (inside(x, y, 0)) level[y * S + x] = lv;
+  }
+  for (const [, ox, oy] of SP.concat(RL)) {
+    const lv = level[(oy + 1) * S + ox + 1];
+    for (let y = oy - 2; y < oy + 4; y++) for (let x = ox - 2; x < ox + 4; x++) if (inside(x, y, 0)) level[y * S + x] = lv;
+  }
+  // ---- cliffs: a higher tile touching (8-way) a lower one
+  for (let y = 0; y < S; y++) for (let x = 0; x < S; x++) {
+    const L = level[y * S + x];
+    for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
+      const nx = x + dx, ny = y + dy;
+      if (0 <= nx && nx < S && 0 <= ny && ny < S && level[ny * S + nx] < L) terrain[y * S + x] = CLIFF;
+    }
+  }
+  // ---- ramps
+  const ramps = [];
+  for (const [x0, y0, x1, y1, w] of spec.ramps) {
+    const a = Math.atan2(y1 - y0, x1 - x0), len = Math.hypot(x1 - x0, y1 - y0);
+    let start = null, mid = null;
+    for (let r = 0; r <= len + 8 && !mid; r += 0.25) {
+      const x = x0 + Math.cos(a) * r, y = y0 + Math.sin(a) * r;
+      if (!inside(Math.floor(x), Math.floor(y), 0)) break;
+      const t = terrain[Math.floor(y) * S + Math.floor(x)];
+      if (t === CLIFF && start === null) start = [x, y];
+      if (start !== null && t !== CLIFF) mid = [(start[0] + x) / 2, (start[1] + y) / 2];
+    }
+    if (!mid) { errors.push(`ramp ${x0},${y0} -> ${x1},${y1} meets no cliff`); continue; }
+    const rr = w || 2.4;
+    cover({ c: [mid[0], mid[1], rr] }, (i) => { if (terrain[i] === CLIFF) terrain[i] = RAMP; });
+    for (let k = 0; k < NI; k++) ramps.push(img(mid[0], mid[1], k));
+  }
+  // a ramp tile counts as the lower level it leads down to
+  for (let i = 0; i < S * S; i++) {
+    if (terrain[i] !== RAMP) continue;
+    const x = i % S, y = Math.floor(i / S);
+    let mn = 9;
+    for (let ny = Math.max(0, y - 1); ny < Math.min(S, y + 2); ny++) for (let nx = Math.max(0, x - 1); nx < Math.min(S, x + 2); nx++) mn = Math.min(mn, level[ny * S + nx]);
+    level[i] = mn;
+  }
+  // ---- rocks and water, kept off base sites, mining lanes, ramps and neutral structures
+  const keep = new Uint8Array(S * S);
+  const keep_circle = (cx, cy, r) => {
+    for (let y = Math.floor(cy - r); y <= cy + r; y++) for (let x = Math.floor(cx - r); x <= cx + r; x++) {
+      if (inside(x, y, 0) && (x + 0.5 - cx) ** 2 + (y + 0.5 - cy) ** 2 <= r * r) keep[y * S + x] = 1;
+    }
+  };
+  for (const b of bases) keep_circle(b.x, b.y, 11.5);
+  for (const [, ox, oy, w, h] of res) keep_circle(ox + w / 2, oy + h / 2, 3);
+  for (const [, ox, oy] of SP.concat(RL)) keep_circle(ox + 1, oy + 1, 4);
+  for (const [rx, ry] of ramps) keep_circle(rx, ry, 4.5);
+  for (const [kind, list] of [[ROCK, spec.rock || []], [WATER, spec.water || []]]) {
+    for (const sh of list) cover(sh, (i) => { if (terrain[i] === GROUND && !keep[i]) terrain[i] = kind; });
+  }
+  // ---- checks: everything on flat open ground, and reachable on foot from the first start
+  const things = res.map((r) => r.slice(0, 5)).concat(SP, RL);
+  for (let i = 0; i < things.length; i++) {
+    const [k, ox, oy, w, h] = things[i];
+    if (!inside(ox, oy, 2) || !inside(ox + w, oy + h, 2)) { errors.push(`${k} at ${ox},${oy} too close to the edge`); continue; }
+    for (let j = i + 1; j < things.length; j++) if (_overlap(things[i], things[j], 0)) errors.push(`${k} at ${ox},${oy} overlaps ${things[j][0]}`);
+    let bad = false;
+    for (let y = oy - 1; y < oy + h + 1; y++) for (let x = ox - 1; x < ox + w + 1; x++) if (terrain[y * S + x] !== GROUND) bad = true;
+    if (bad) errors.push(`${k} at ${ox},${oy} not on open ground`);
+  }
+  for (const [, ox, oy, w, h] of halls) {
+    let bad = !inside(ox, oy, 1) || !inside(ox + w, oy + h, 1);
+    for (let y = oy; y < oy + h && !bad; y++) for (let x = ox; x < ox + w; x++) if (terrain[y * S + x] !== GROUND) bad = true;
+    if (things.some((t) => _overlap(t, ["hall", ox, oy, w, h], 0))) bad = true;
+    if (bad) errors.push(`no room for a town hall at ${ox},${oy}`);
+  }
+  const mains = bases.filter((b) => b.tag === "main");
+  const starts = mains.map((b) => [Math.round(b.x - 2), Math.round(b.y - 2)]);
+  const blk = new Uint8Array(S * S);
+  for (let i = 0; i < S * S; i++) blk[i] = BLOCKING.includes(terrain[i]) ? 1 : 0;
+  for (const [, ox, oy, w, h] of things) for (let y = oy; y < oy + h; y++) for (let x = ox; x < ox + w; x++) blk[y * S + x] = 1;
+  const seen = new Uint8Array(S * S);
+  const s0 = Math.floor(mains[0].y) * S + Math.floor(mains[0].x);
+  const dq = [s0]; let head = 0; seen[s0] = 1;
+  while (head < dq.length) {
+    const i = dq[head++], x = i % S, y = Math.floor(i / S);
+    for (let di = 0; di < 4; di++) {
+      const nx = x + DIRS[di][0], ny = y + DIRS[di][1];
+      if (0 <= nx && nx < S && 0 <= ny && ny < S) { const j = ny * S + nx; if (!seen[j] && !blk[j]) { seen[j] = 1; dq.push(j); } }
+    }
+  }
+  const reach = (x, y) => {
+    for (let dy = -3; dy <= 3; dy++) for (let dx = -3; dx <= 3; dx++) { const xx = Math.floor(x) + dx, yy = Math.floor(y) + dy; if (inside(xx, yy, 0) && seen[yy * S + xx]) return true; }
+    return false;
+  };
+  for (const b of bases) if (!reach(b.x, b.y)) errors.push(`base at ${b.x},${b.y} unreachable on foot`);
+  for (const [k, ox, oy] of SP.concat(RL)) if (!reach(ox + 1, oy + 1)) errors.push(`${k} at ${ox},${oy} unreachable on foot`);
+  // mains first (in the map's own order), then the other bases
+  const order = mains.concat(bases.filter((b) => b.tag !== "main"));
+  return { terrain, level, res: res.map((r) => r.slice(0, 5)), starts, spires: SP.map((t) => [t[1], t[2]]), relics: RL.map((t) => [t[1], t[2]]),
+           bases: order.map((b) => [b.x, b.y]), tags: order.map((b) => b.tag), ramps, errors };
 }
 
 function _sym_ops(sym, S) {
@@ -171,9 +402,109 @@ function _sym_ops(sym, S) {
   return { pts: (x, y) => [[x, y]], rects: (ox, oy) => [[ox, oy]], canon: (x, y) => [x, y] };
 }
 
-function gen_map(seed, map_id = "CR") {
+// the fixed maps, each drawn in its top-left part (a quarter for mirror4; for rot2 the first player's corner and
+// whatever else belongs to that player)
+const FIXED_MAPS = {
+  // 4 players: high main in each corner, a natural down its ramp behind one choke, a third on the low ground below
+  // the main's cliff, rich contested bases above and below the centre, a spire in the middle and on the side pods,
+  // relics between the top and bottom pairs
+  "FB": {
+    lv: [
+      [2, { c: [20, 20, 18], j: 1.5 }],
+      [1, { c: [19, 52, 13.5], j: 1.5 }], [1, { s: [20, 50, 31, 40, 8], j: 1 }],
+      [1, { c: [13, 80, 9], j: 1 }],
+      [1, { c: [58, 66, 5.5], j: 1 }],
+    ],
+    ramps: [[20, 20, 34, 46], [18, 52, 42, 50], [13, 80, 16, 62], [13, 80, 32, 80], [58, 66, 48, 76]],
+    bases: [
+      { x: 20, y: 20, lv: 2, tag: "main" },
+      { x: 18, y: 52, lv: 1, tag: "nat", face: 180, flip: true },
+      { x: 53, y: 30, lv: 0, tag: "third", face: -100 },
+      { x: 80, y: 58, lv: 0, tag: "mid", lay: "half", face: -90 },
+    ],
+    rock: [{ c: [71, 71, 3.5], j: 1 }, { c: [66, 50, 3], j: 1 }, { s: [62, 41, 54, 46, 2.2], j: 0.8 }, { s: [30, 72, 36, 66, 2.2], j: 0.8 },
+           { c: [70, 22, 2.5], j: 1 }, { c: [42, 62, 2.5], j: 1 }],
+    water: [{ c: [42, 84, 6], j: 1.5 }],
+    spires: [[79, 79], [12, 79]],
+    relics: [[79, 14]],
+  },
+  // 2v2: allies' mains side by side at the top (bottom), both ramps down into a shared forge yard holding their
+  // naturals, with two chokes out; each player's exposed far base sits out on the flank; two rich bases and the
+  // spires on the middle line between the fronts, a relic in the centre
+  "TF": {
+    lv: [
+      [1, { s: [64, 22, 80, 22, 21], j: 2 }], [1, { r: [60, 0, 80, 6] }],
+      [1, { s: [29, 52, 31, 66, 5], j: 1.2 }],
+      [2, { c: [38, 18, 16], j: 1.5 }],
+    ],
+    ramps: [[38, 18, 66, 22], [63, 30, 61, 60], [30, 60, 44, 62]],
+    bases: [
+      { x: 38, y: 18, lv: 2, tag: "main" },
+      { x: 67, y: 25, lv: 1, tag: "nat", face: -90, flip: true },
+      { x: 13, y: 46, lv: 0, tag: "far", face: 180 },
+      { x: 48, y: 80, lv: 0, tag: "mid", lay: "half", face: 180 },
+    ],
+    rock: [{ c: [80, 40, 3], j: 1 }, { c: [66, 68, 3], j: 1 }, { c: [21, 66, 2.5], j: 1 }, { c: [100, 56, 2], j: 1 }],
+    water: [{ c: [80, 64, 5], j: 1.5 }],
+    spires: [[12, 79]],
+    relics: [[79, 79]],
+  },
+  // small duel: main, natural, third under the main's cliff, a far base down the side; fen ponds, a spire on the
+  // central hill, relics in the empty corners between one player's third and the other's far base
+  "CF": {
+    lv: [
+      [2, { c: [18, 18, 16], j: 1.5 }],
+      [1, { c: [17, 48, 12.5], j: 1.5 }], [1, { s: [18, 46, 28, 37, 7], j: 1 }],
+      [1, { c: [64, 64, 7], j: 1 }],
+    ],
+    ramps: [[18, 18, 31, 42], [17, 48, 40, 47], [64, 64, 50, 72]],
+    bases: [
+      { x: 18, y: 18, lv: 2, tag: "main" },
+      { x: 16, y: 48, lv: 1, tag: "nat", face: 180, flip: true },
+      { x: 48, y: 26, lv: 0, tag: "third", face: -100 },
+      { x: 20, y: 90, lv: 0, tag: "far", face: 180 },
+    ],
+    rock: [{ c: [56, 40, 2.5], j: 1 }, { c: [36, 68, 3], j: 1 }, { c: [76, 50, 2.5], j: 1 }, { c: [26, 112, 2.5], j: 1 }, { c: [94, 22, 2], j: 1 }],
+    water: [{ c: [64, 36, 4], j: 1.5 }, { c: [42, 82, 4.5], j: 1.5 }],
+    spires: [[63, 63]],
+    relics: [[78, 20]],
+  },
+  // large duel: five bases each (main, natural, third, a far base along the top edge, one on an inner plateau),
+  // a long road through the middle; relics in the far corners, spires on the central hill and by the side lanes
+  "IE": {
+    lv: [
+      [2, { c: [21, 21, 18], j: 1.5 }],
+      [1, { c: [19, 54, 13.5], j: 1.5 }], [1, { s: [20, 52, 32, 42, 8], j: 1 }],
+      [1, { c: [62, 70, 13], j: 1.5 }],
+      [1, { c: [88, 88, 9], j: 1 }],
+      [1, { c: [130, 46, 8], j: 1.2 }],
+    ],
+    ramps: [[21, 21, 36, 48], [19, 54, 44, 52], [62, 70, 50, 50], [62, 70, 84, 66], [88, 88, 76, 100], [130, 46, 118, 58]],
+    bases: [
+      { x: 21, y: 21, lv: 2, tag: "main" },
+      { x: 18, y: 54, lv: 1, tag: "nat", face: 180, flip: true },
+      { x: 56, y: 30, lv: 0, tag: "third", face: -100 },
+      { x: 98, y: 20, lv: 0, tag: "far", face: -90 },
+      { x: 60, y: 70, lv: 1, tag: "far", face: 200 },
+    ],
+    rock: [{ c: [76, 36, 3], j: 1 }, { c: [40, 90, 3.5], j: 1 }, { c: [110, 60, 3], j: 1 }, { s: [112, 26, 116, 36, 2.5], j: 1 }, { c: [70, 120, 3], j: 1 },
+           { c: [24, 140, 3], j: 1 }, { c: [146, 70, 2.5], j: 1 }],
+    water: [{ c: [30, 120, 6], j: 1.5 }, { s: [96, 48, 104, 54, 3.5], j: 1 }],
+    spires: [[87, 87], [40, 112]],
+    relics: [[150, 22]],
+  },
+};
+
+function gen_map(seed, map_id = "IE") {
   // Returns {terrain, level, res: [kind, ox, oy, w, h][], starts: hall origins (player order), spires, relics}
-  const spec = MAPS[map_id] || MAPS["CR"];
+  map_id = MAP_ALIAS[map_id] || map_id;
+  if (!MAPS[map_id]) map_id = "IE";
+  if (MAPS[map_id].fixed) {
+    const gm = build_fixed_map(map_id);       // the same every time: the seed is not used
+    if (gm.errors.length) throw new Error(`map ${map_id} is broken: ` + gm.errors.join("; "));
+    return gm;
+  }
+  const spec = MAPS[map_id];
   const S = spec.size;
   W = S; H = S;
   const rng = new Rand(seed);
@@ -224,6 +555,8 @@ function gen_map(seed, map_id = "CR") {
     for (const [x, y] of others) for (const [px, py] of ops.pts(x - 0.5, y - 0.5)) O.push([px + 0.5, py + 0.5]);
     const inside = (x, y, m) => x >= m && y >= m && x < S - m && y < S - m;
     if (!M.concat(O).every(([x, y]) => inside(x, y, 12))) { why["r0"] = (why["r0"] || 0) + 1; continue; }
+    // spires and relics are never right next to a start
+    if (spires.concat(relics).some(([sx, sy]) => M.some(([mx, my]) => Math.hypot(sx + 1 - mx, sy + 1 - my) < 24))) { why["r7"] = (why["r7"] || 0) + 1; continue; }
     if (spec.sym === "none") {
       // keep bases apart from each other
       const B = M.concat(O);
@@ -473,6 +806,9 @@ class Ent {
     this.busy = null; this.builder = null; this.data = null; this.dead = null;
     // boss units (game_e.js): their state object, and the dragon's aura / Roar marks on other units (tick until, mult)
     this.bs = null; this.haste_until = 0; this.haste_m = 1; this.weak_until = 0; this.weak_m = 1;
+    // a Landship's Boiler Overdrive on nearby allies (tick until, attack-speed and move-speed multipliers);
+    // fom_t: seconds left during which a fire-on-the-move unit (Steam Walker) keeps its guns turned to tface
+    this.od_until = 0; this.od_m = 1; this.od_s = 1; this.fom_t = 0;
     // non-None defaults
     this.path = [];
     this.queue = [];
@@ -517,6 +853,7 @@ class Player {
     this.researching = new Set();
     this.alive = true;
     this.mult = 1.0;      // income multiplier (cheating AI gets more)
+    this.team = null;     // team number (allies share it), null = on nobody's side
     this.coal_t = -99999; // tick of the last coal delivery (a Court Heart Grove glows with embers for a while)
     this.mined = [0, 0];  // totals gathered, for the end-of-game summary
     this.made = 0;        // units produced
@@ -530,23 +867,29 @@ class Player {
 function _gkey(cx, cy) { return (cx + 2048) * 8192 + (cy + 2048); }
 
 // scratch arrays for astar (stand-ins for its per-call gs/came dicts and closed set, reset via a generation stamp)
-const _AS_G = new Float64Array(W * H);
-const _AS_CAME = new Int32Array(W * H);
-const _AS_STAMP = new Int32Array(W * H);     // == _as_gen: gs/came entries valid for this call
-const _AS_CLOSED = new Int32Array(W * H);    // == _as_gen: node is in the closed set
+const _AS_G = new Float64Array(MAP_MAX * MAP_MAX);
+const _AS_CAME = new Int32Array(MAP_MAX * MAP_MAX);
+const _AS_STAMP = new Int32Array(MAP_MAX * MAP_MAX);     // == _as_gen: gs/came entries valid for this call
+const _AS_CLOSED = new Int32Array(MAP_MAX * MAP_MAX);    // == _as_gen: node is in the closed set
 let _as_gen = 0;
 
 
 // --------------------------------------------------------------------------- game
 class Game {
-  constructor(slots, send, broadcast, seed = null, map_id = "CR") {
-    // slots: list of (name, is_ai[, faction]). send(pidx, msg), broadcast(msg).
+  constructor(slots, send, broadcast, seed = null, map_id = "IE") {
+    // slots: list of (name, is_ai[, faction[, team]]). send(pidx, msg), broadcast(msg). Without a map (test pages)
+    // the game is on the roomy Ironwood Expanse; the lobby always names one.
     this.send = send; this.broadcast = broadcast;
     this.seed = seed != null ? seed : random.randrange(1e6);
-    this.map_id = MAPS[map_id] ? map_id : "CR";
+    map_id = MAP_ALIAS[map_id] || map_id;
+    this.map_id = MAPS[map_id] ? map_id : "IE";
+    // a fixed map looks the same every game too: the seed only picks the client's ground decoration there
+    if (MAPS[this.map_id].fixed) this.seed = 1000 + Object.keys(MAPS).indexOf(this.map_id);
     const gm = gen_map(this.seed, this.map_id);
     this.terrain = gm.terrain; this.level = gm.level;
-    this.bases = gm.bases;                     // base centres in tiles (the AI expands to these)
+    this.bases = gm.bases;                     // base centres in tiles (the AI expands to these): mains first
+    // per base: "main", "nat" (beside a main), "third", "far" (further out, harder to hold) or "mid" (contested)
+    this.base_tags = gm.tags || gm.bases.map((b, i) => (i < gm.starts.length ? "main" : "far"));
     const resources = gm.res, starts = gm.starts;
     this.base_block = new Uint8Array(W * H);
     for (let i = 0; i < W * H; i++) this.base_block[i] = BLOCKING.includes(this.terrain[i]) ? 1 : 0;
@@ -568,6 +911,18 @@ class Game {
     this.over = false;
     this.speed = 1.0;
     this.players = slots.map((sl, i) => new Player(i, sl[0], COLORS[i], sl[1], sl.length > 2 ? sl[2] : "concord"));
+    // teams: fixed by seat on a team map (2v2), else whatever the lobby set (null = on nobody's side)
+    const mspec = MAPS[this.map_id], np = slots.length;
+    let teams = slots.map((sl) => (sl.length > 3 && Number.isInteger(sl[3]) ? sl[3] : null));
+    if (mspec.teams && mspec.teams[np]) teams = mspec.teams[np].slice();
+    if (np > 1 && teams.every((t) => t != null && t === teams[0])) teams = teams.map(() => null);   // nobody left to fight
+    this.players.forEach((p, i) => { p.team = teams[i]; });
+    // which start each player gets: the map's seating, or (lobby teams, 3+ players) allies on neighbouring starts
+    let seat = mspec.seats && mspec.seats[np] ? mspec.seats[np].slice() : range(np);
+    if (!mspec.teams && np > 2 && teams.some((t) => t != null) && starts.length >= np) {
+      const by_team = sortedBy(range(np), (i) => [teams[i] != null ? teams[i] : 99 + i, i]);
+      by_team.forEach((pi, k) => { seat[pi] = k; });
+    }
     this.bloom = new Uint8Array(W * H);        // owner + 1 of the Bloom on each tile (0 = none)
     this.bloom_s = new Uint8Array(W * H);      // Bloom strength; uncovered Bloom withers as this runs down
     this.bloom_tiles = new Set();
@@ -589,9 +944,9 @@ class Game {
       e.hp = e.maxhp = 1;
       this.set_block(e, 2);
     }
-    const order = slots.length > 2 ? [0, 1, 2, 3] : [0, 1];
+    this.seats = seat;                         // player -> index into this.bases (mains come first)
     for (const p of this.players) {
-      const [sx, sy] = starts[order[p.idx]];
+      const [sx, sy] = starts[seat[p.idx]];
       const fac = FACTIONS[p.faction];
       const hall = this.place_building(fac["hall"], p.idx, sx, sy, true);
       hall.bloom_r = hall.data["bloom"] ?? null;
@@ -619,6 +974,20 @@ class Game {
     this.vents = [...this.ents.values()].filter((e) => e.kind === "vent");
     this.update_bloom();
     this.update_supply();
+  }
+
+  // ---------------------------------------------------------- teams
+  // Every "is this an enemy?" check goes through hostile(): two different players (owners >= 0) not on one team.
+  // Neutral structures (owner -1) and Attack Ground marks (-2) are nobody's enemy.
+  hostile(pa, pb) {
+    if (pa === pb || pa == null || pb == null || pa < 0 || pb < 0) return false;
+    const ta = this.players[pa].team;
+    return ta == null || ta !== this.players[pb].team;
+  }
+
+  // the same player, or two players on one team
+  allied(pa, pb) {
+    return pa === pb || (pa != null && pb != null && pa >= 0 && pb >= 0 && !this.hostile(pa, pb));
   }
 
   // ---------------------------------------------------------- helpers
@@ -776,25 +1145,19 @@ class Game {
   }
 
   stat_dmg(e) {
-    let d = e.data["dmg"] ?? 0;
-    if (e.rooted && truthy(e.data["root"])) {
-      d = e.data["root"]["dmg"];
-    }
+    const d = e.data["dmg"] ?? 0;
     const pct = sum(this._effects(e), (f) => f["dmgPct"] ?? 0);
     return d * (1 + pct / 100.0) * this.roar_mult(e);        // a dragon's Roar weakens (game_e.js)
   }
 
   stat_armor(e) {
     let a = (e.data["armor"] ?? 0) + sum(this._effects(e), (f) => f["armor"] ?? 0);
-    if (e.rooted && truthy(e.data["root"])) {
-      a += e.data["root"]["armor"];
-    }
     if (e.aura) a += e.aura.armor;              // a Tenement's fire wardens next door
     return Math.max(0, a - e.shred);
   }
 
   stat_range(e) {
-    const base = (e.rooted && truthy(e.data["root"])) ? e.data["root"]["range"] : (e.data["range"] ?? 0);
+    const base = e.data["range"] ?? 0;
     return (base + sum(this._effects(e), (f) => f["range"] ?? 0)) * T;
   }
 
@@ -803,7 +1166,8 @@ class Game {
     if (e.stim > 0) {
       s *= 1.5;
     }
-    if (e.root_t > 0 || e.rooted) {
+    if (this.tick < e.od_until) s *= e.od_s;          // a Landship's Boiler Overdrive (game_e.js)
+    if (e.root_t > 0) {
       return 0.0;
     }
     if (e.slow_t > 0) {
@@ -821,7 +1185,7 @@ class Game {
     if (!e.air && e.data["faction"] === "court") {
       const i = fdiv(e.y, T) * W + fdiv(e.x, T);
       if (0 <= i && i < W * H && this.bloom[i] === e.owner + 1) {
-        s *= 1.2;                       // +20% on own Bloom
+        s *= FACTIONS.court.bloomSpeed ?? 1.2;      // faster on own Bloom (data: factions.court.bloomSpeed)
       }
     }
     return s * T;
@@ -959,7 +1323,7 @@ class Game {
     return [tx, ty];
   }
 
-  astar(sx, sy, gx, gy, limit = 7000) {
+  astar(sx, sy, gx, gy, limit = Math.max(7000, Math.round(W * H * 0.4))) {    // (bigger maps search further)
     // returns a list of [tx, ty] tiles
     const blk = this.block;
     [sx, sy] = this.nearest_free(sx, sy, 4);
@@ -1335,13 +1699,11 @@ Object.assign(Game.prototype, {
     }
     let units = ids.filter(i => !this.ents.get(i).is_bld).map(i => this.ents.get(i));
     const blds = ids.filter(i => this.ents.get(i).is_bld).map(i => this.ents.get(i));
-    // a rooted (or rooting / uprooting) Sentinel ignores move orders: only Uproot frees it
-    const anchored = (u) => u.rooted || u.root_tr > 0;
     if (c === "patrol") {
       // walk back and forth between here and the spot, fighting anything met on the way
       const x = num(m.x), y = num(m.y);
       for (const u of units) {
-        if (this.is_worker(u) || anchored(u)) continue;
+        if (this.is_worker(u)) continue;
         this.give(u, { t: "patrol", x: x, y: y, ox: u.x, oy: u.y }, q);
       }
       return;
@@ -1356,15 +1718,11 @@ Object.assign(Game.prototype, {
         }
         return;
       }
-      units = units.filter(u => !anchored(u));
-      if (!units.length) {
-        return;
-      }
       const tgt = truthy(m.tid) ? (this.ents.get(m.tid) ?? null) : null;
-      if (c === "move" && tgt && tgt.owner === pidx && !tgt.is_bld && !tgt.is_res) {
-        for (const u of units) {             // move onto a friendly unit = follow it
+      if (c === "move" && tgt && this.allied(pidx, tgt.owner) && !tgt.is_bld && !tgt.is_res) {
+        for (const u of units) {             // move onto a friendly (or allied) unit = follow it
           if (u !== tgt) {
-            if (u.data.capacity && !tgt.air && (tgt.data.supply ?? 0) > 0) {
+            if (u.data.capacity && !tgt.air && (tgt.data.supply ?? 0) > 0 && tgt.owner === pidx) {
               this.give(u, { t: "pickup", id: tgt.id }, q);
             } else {
               this.give(u, { t: "follow", id: tgt.id }, q);
@@ -1634,8 +1992,8 @@ Object.assign(Game.prototype, {
       if (c === "wispmark") {
         // marks an enemy unit: the clicked one, or the nearest visible enemy unit to the spot
         let t = this.ents.get(m.tid);
-        if (!t || t.is_bld || t.is_res || t.owner === pidx || t.owner < 0 || !this.visible_to(pidx, t)) {
-          t = minBy([...this.query(x, y, 2 * T)].filter(e => !e.is_bld && !e.is_res && e.owner >= 0 && e.owner !== pidx && !e.dead && this.visible_to(pidx, e)),
+        if (!t || t.is_bld || t.is_res || !this.hostile(pidx, t.owner) || !this.visible_to(pidx, t)) {
+          t = minBy([...this.query(x, y, 2 * T)].filter(e => !e.is_bld && !e.is_res && this.hostile(pidx, e.owner) && !e.dead && this.visible_to(pidx, e)),
                     e => Math.hypot(e.x - x, e.y - y));
         }
         if (!t) {
@@ -1668,14 +2026,6 @@ Object.assign(Game.prototype, {
       }
       const u = minBy(casters, e => Math.hypot(e.x - x, e.y - y));
       this.give(u, { t: "cast", ab: c, x: x, y: y, tid: tid }, q);
-    } else if (c === "root") {
-      // rooting and uprooting take a second, during which the Sentinel can neither move nor fight
-      for (const u of units) {
-        if (truthy(u.data.root) && u.root_tr <= 0) {
-          u.root_tr = 1.0;
-          this.set_order(u, null);
-        }
-      }
     } else if (c === "capture") {
       const r = this.ents.get(m.tid);
       if (!r || !r.data || !r.data.relic) return;
@@ -1777,7 +2127,7 @@ Object.assign(Game.prototype, {
       this.update_supply();
     } else if (c === "snipe") {
       const t = this.ents.get(m.tid);
-      if (!t || t.is_res || t.is_bld || t.owner === pidx) {
+      if (!t || t.is_res || t.is_bld || this.allied(pidx, t.owner)) {
         this.msg(pidx, "Snipe can only target enemy units.");
         return;
       }
@@ -1903,7 +2253,7 @@ Object.assign(Game.prototype, {
           }
         }
       }
-    } else if (["sacrifice", "flight", "roar", "complete"].includes(c)) {
+    } else if (["sacrifice", "flight", "roar", "complete", "inferno", "overdrive"].includes(c)) {
       this.boss_cmd(c, pidx, m, units, blds, q);            // boss units and their buildings (game_e.js)
     }
   },
@@ -2160,7 +2510,7 @@ Object.assign(Game.prototype, {
   },
 
   update_neutral(b) {
-    // Ancient Spire: seen through by whoever alone has ground units next to it.
+    // Ancient Spire: seen through by whoever alone (one player, or one team) has ground units next to it.
     // Relic Engine: captured by workers working on it; pays its holder a trickle of their main resource.
     const wt = b.data.watch, rl = b.data.relic;
     if (wt && (this.tick + b.id) % P20(5) === 0) {
@@ -2168,12 +2518,19 @@ Object.assign(Game.prototype, {
       for (const e of this.query(b.x, b.y, (wt.radius + 2) * T)) {
         if (e.owner >= 0 && !e.is_bld && !e.is_res && !e.air && !e.dead && !e.hidden && this.rect_dist(e.x, e.y, b) - e.r <= wt.radius * T) near.add(e.owner);
       }
-      b.ctrl = near.size === 1 ? [...near][0] : null;
+      const ps = [...near].sort((a, c) => a - c);
+      // allies standing there together still hold it (allied vision covers the rest of the team)
+      b.ctrl = ps.length && ps.every((p) => this.allied(p, ps[0])) ? (ps.includes(b.ctrl) ? b.ctrl : ps[0]) : null;
     }
     if (rl) {
-      const working = [...b.capn].filter(([p, n]) => n > 0);
+      let working = [...b.capn].filter(([p, n]) => n > 0);
       b.capn.clear();
-      if (working.length === 1 && working[0][0] !== b.ctrl) {
+      // allies capturing together count as one (credited to whoever has the most workers on it)
+      if (working.length > 1 && working.every(([p]) => this.allied(p, working[0][0]))) {
+        const lead = maxBy(working, ([p, n]) => n * 100 - p)[0];
+        working = [[lead, sum(working, ([p, n]) => n)]];
+      }
+      if (working.length === 1 && !this.allied(working[0][0], b.ctrl)) {
         const [p, n] = working[0];
         if (b.cap_p !== p) { b.cap_p = p; b.cap_v = 0; }
         b.cap_v += n * DT / rl.time;               // more workers, faster, no penalty
@@ -2201,7 +2558,7 @@ Object.assign(Game.prototype, {
 
   capture(u) {
     const r = this.ents.get(u.order.id);
-    if (!r || !r.data.relic || r.ctrl === u.owner) {
+    if (!r || !r.data.relic || this.allied(r.ctrl, u.owner)) {     // (never taken from an ally)
       this.finish(u);
       return;
     }
@@ -2249,7 +2606,7 @@ Object.assign(Game.prototype, {
     }
     if (b.data.faction !== "court") {
       const bl = this.bloom[Math.floor(b.y / T) * W + Math.floor(b.x / T)];
-      if (bl && bl !== b.owner + 1) {
+      if (bl && this.hostile(b.owner, bl - 1)) {
         b.hp -= b.maxhp * 0.004 * DT;       // Bloom slowly eats Concord structures
       }
     }
@@ -2330,7 +2687,7 @@ Object.assign(Game.prototype, {
     if (b.kind === "mine") {
       if ((this.tick + b.id) % P20(2) === 0) {
         for (const e of this.query(b.x, b.y, T * 2)) {
-          if (e.owner >= 0 && e.owner !== b.owner && !e.is_bld && !e.air && !e.hidden && !e.dead
+          if (this.hostile(b.owner, e.owner) && !e.is_bld && !e.air && !e.hidden && !e.dead
               && Math.hypot(e.x - b.x, e.y - b.y) <= e.r + T * 0.55) {
             this.events.push(["boom", Math.round(b.x), Math.round(b.y), Math.round(b.data.splash * T)]);
             this.splash_at(b.x, b.y, b.data.splash * T, b.data.dmg, 0, b.owner, null, false, this.stat_ap(b), false, b);
@@ -2399,15 +2756,23 @@ Object.assign(Game.prototype, {
   spawn_tile(b, rx, ry) {
     // Where a new unit steps out of building b: the free tile in the nearest ring round its footprint (on the
     // building's own level if possible), and within that ring the one closest to the rally point.
+    // (scans every entity: units spawned this tick are not in the spatial grid yet; spawning is rare)
+    // Tiles already holding a ground unit are skipped, so units that appear together (a Hollow hatching several at
+    // once) line up round the building instead of piling onto one tile and being shoved far apart.
     const lv = this.level[Math.floor(b.y / T) * W + Math.floor(b.x / T)];
-    for (let pass = 0; pass < 2; pass++) {
+    const taken = (tx, ty) => {
+      const cx = (tx + 0.5) * T, cy = (ty + 0.5) * T;
+      for (const e of this.ents.values()) if (!e.is_bld && !e.is_res && !e.air && !e.dead && !e.inside && Math.abs(e.x - cx) < T * 0.6 && Math.abs(e.y - cy) < T * 0.6) return true;
+      return false;
+    };
+    for (let pass = 0; pass < 3; pass++) {
       for (let r = 1; r <= 14; r++) {
         let best = null;
         for (let ty = b.oy - r; ty < b.oy + b.h + r; ty++) {
           for (let tx = b.ox - r; tx < b.ox + b.w + r; tx++) {
             // only the ring at distance r
             if (tx > b.ox - r && tx < b.ox + b.w + r - 1 && ty > b.oy - r && ty < b.oy + b.h + r - 1) continue;
-            if (!this.tile_free(tx, ty) || (pass === 0 && this.level[ty * W + tx] !== lv)) continue;
+            if (!this.tile_free(tx, ty) || (pass === 0 && this.level[ty * W + tx] !== lv) || (pass < 2 && taken(tx, ty))) continue;
             const d = Math.hypot((tx + 0.5) * T - rx, (ty + 0.5) * T - ry);
             if (best === null || d < best[0]) best = [d, tx, ty];
           }
@@ -2590,6 +2955,17 @@ Object.assign(Game.prototype, {
         }
       }
     }
+    // allies share vision and detection: each team's grids are merged and shared by its members
+    const teams = new Map();
+    for (const p of this.players) if (p.team != null) { if (!teams.has(p.team)) teams.set(p.team, []); teams.get(p.team).push(p.idx); }
+    for (const ids of teams.values()) {
+      if (ids.length < 2) continue;
+      for (const gs of [grids, agrids, dgrids]) {
+        const m = gs[ids[0]];
+        for (let k = 1; k < ids.length; k++) { const o = gs[ids[k]]; for (let i = 0; i < m.length; i++) m[i] |= o[i]; }
+        for (let k = 1; k < ids.length; k++) gs[ids[k]] = m;
+      }
+    }
     this.vision = grids;
     this.vision_air = agrids;
     this.detect = dgrids;
@@ -2606,7 +2982,7 @@ Object.assign(Game.prototype, {
   },
 
   visible_to(pidx, e) {
-    if (e.owner !== pidx && e.owner >= 0 && this.cloaked(e) && !this.detected_by(pidx, e)) return false;
+    if (!this.allied(pidx, e.owner) && e.owner >= 0 && this.cloaked(e) && !this.detected_by(pidx, e)) return false;
     let g = this.vision[pidx];
     if (e.is_bld) {
       const x1 = e.ox + e.w - 1, y1 = e.oy + e.h - 1;
@@ -2645,7 +3021,7 @@ Object.assign(Game.prototype, {
     let best = null, bscore = 1e18;
     const rng = only_air ? (this.aa_weapon(u)?.range ?? 0) * T : this.stat_range(u);
     for (const e of this.query(u.x, u.y, rad + 2 * T)) {
-      if (e.owner === u.owner || e.owner < 0 || e.dead || e.hidden) continue;
+      if (!this.hostile(u.owner, e.owner) || e.dead || e.hidden) continue;
       if (only_air) {
         if (!e.air) continue;
       } else if (!this.can_hit(u, e)) {
@@ -2714,27 +3090,6 @@ Object.assign(Game.prototype, {
       if (u.fuse <= 0) {
         this.self_destruct(u);
         return;
-      }
-    }
-    if (u.root_tr > 0) {
-      // rooting / uprooting: stands still and can't fight until done
-      u.root_tr -= DT;
-      u.path = [];
-      u.path_goal = null;
-      u.target = null;
-      if (u.root_tr <= 0) u.rooted = !u.rooted;
-      return;
-    }
-    const rt = u.data.root;
-    if (rt && u.rooted) {
-      u.hp = Math.min(u.maxhp, u.hp + rt.regen * DT);
-      if ((this.tick + u.id) % P20(5) === 0) {
-        for (const e of this.query(u.x, u.y, rt.slowRadius * T + T)) {
-          if (e.owner >= 0 && e.owner !== u.owner && !e.is_bld && !e.air
-              && Math.hypot(e.x - u.x, e.y - u.y) <= rt.slowRadius * T) {
-            e.slow_t = 0.6;
-          }
-        }
       }
     }
     if (u.data.regen) {
@@ -2843,8 +3198,11 @@ Object.assign(Game.prototype, {
     } else if (t === "sacrifice") {
       this.sacrifice(u);                  // a Sprig walking into its Dragon Roost (game_e.js)
     }
+    if (u.data.fireOnMove) this.fire_on_move(u, ox, oy);
     if (u.data.turret) {
       u.aimed = false;          // the turret simply stays where it was last pointed
+    } else if (u.fom_t > 0) {
+      u.fom_t -= DT;            // fired on the move: the guns stay turned onto the mark (tface) for a moment
     } else {
       u.tface = u.face;
     }
@@ -2868,6 +3226,24 @@ Object.assign(Game.prototype, {
     if (u.data.accel && !u.moved) {
       u.spd_f = Math.max(0.15, u.spd_f - DT * 2 / u.data.accel);
     }
+  },
+
+  fire_on_move(u, ox, oy) {
+    // Units that shoot while walking (Steam Walkers, data fireOnMove): under any order (a move too, or while
+    // pinned in a crowd) whenever the guns are loaded, they shoot their target or whatever else is in range. The
+    // guns turn to the mark (tface) while the legs keep walking.
+    if (u.cd > 0 || u.illusion) return;
+    const rng = this.stat_range(u);
+    const ok = (e) => e && !e.dead && !e.hidden && this.hostile(u.owner, e.owner) && this.can_hit(u, e)
+                      && this.edge_dist(u, e) <= rng && this.visible_to(u.owner, e);
+    const o = u.order;
+    let tg = o && o.t === "attack" ? (this.ents.get(o.id) ?? null) : null;
+    if (!ok(tg)) tg = u.target ? (this.ents.get(u.target) ?? null) : null;
+    if (!ok(tg)) tg = (this.tick + u.id) % P20(2) === 0 ? this.acquire(u, rng) : null;
+    if (!tg) return;
+    u.tface = Math.atan2(tg.y - u.y, tg.x - u.x);
+    u.fom_t = 0.6;
+    this.fire(u, tg);
   },
 
   attack_ground(u, o) {
@@ -2924,7 +3300,7 @@ Object.assign(Game.prototype, {
     }
     if (ab === "entangle") {
       for (const e of this.query(x, y, spec.radius * T + T)) {
-        if (e.owner >= 0 && e.owner !== u.owner && !e.is_bld && !e.air && !e.dead
+        if (this.hostile(u.owner, e.owner) && !e.is_bld && !e.air && !e.dead
             && Math.hypot(e.x - x, e.y - y) <= spec.radius * T) {
           e.root_t = spec.duration;
           e.path = [];
@@ -2944,7 +3320,7 @@ Object.assign(Game.prototype, {
     } else if (ab === "roots") {
       const air = !spec.airResearch || this.players[u.owner].ups.has(spec.airResearch);   // Deep Roots: aircraft too
       for (const e of this.query(x, y, spec.radius * T + T)) {
-        if (e.owner >= 0 && e.owner !== u.owner && !e.is_bld && !e.dead && !e.hidden && (air || !e.air)
+        if (this.hostile(u.owner, e.owner) && !e.is_bld && !e.dead && !e.hidden && (air || !e.air)
             && Math.hypot(e.x - x, e.y - y) <= spec.radius * T) {
           e.root_t = spec.duration;
           e.path = [];
@@ -3038,11 +3414,11 @@ Object.assign(Game.prototype, {
     const sp = u.data.stomp;
     const r = sp.radius * T;
     for (const e of [...this.ents.values()]) {          // (runs from handle_cmd, before this tick's spatial hash)
-      if (e.owner < 0 || e.owner === u.owner || e.is_bld || e.is_res || e.air || e.dead || e.hidden) continue;
+      if (!this.hostile(u.owner, e.owner) || e.is_bld || e.is_res || e.air || e.dead || e.hidden) continue;
       const d = Math.hypot(e.x - u.x, e.y - u.y);
       if (d - e.r > r) continue;
       this.damage(e, sp.dmg * this.stat_dmg_mult(u), u.owner, this.stat_ap(u, sp), u);
-      if ((e.data.tags ?? []).includes("heavy") || e.rooted) continue;
+      if ((e.data.tags ?? []).includes("heavy")) continue;
       const a = d > 0.5 ? Math.atan2(e.y - u.y, e.x - u.x) : random.uniform(0, 6.283);
       const dist = sp.push * T * (1.0 - 0.4 * Math.min(1, d / r));     // closer in, thrown further
       for (let k = 0; k < 8; k++) this.try_move(e, e.x + Math.cos(a) * dist / 8, e.y + Math.sin(a) * dist / 8);
@@ -3062,12 +3438,23 @@ Object.assign(Game.prototype, {
   },
 
   update_clouds() {
+    // Blight (kind undefined) and the dragon's Inferno fire (kind "fire": ground units only, can kill, a unit in
+    // several overlapping patches burns only once per pulse)
+    const pulse = (this.tick % P20(10)) === 0;
+    const burnt = pulse ? new Set() : null;
     for (const c of this.clouds) {
       c.t -= DT;
-      if ((this.tick % P20(10)) === 0) {
+      if (pulse) {
+        const fire = c.kind === "fire";
         for (const e of this.query(c.x, c.y, c.r + T)) {
-          if (e.owner >= 0 && e.owner !== c.owner && !e.is_bld && !e.dead
+          if (this.hostile(c.owner, e.owner) && !e.is_bld && !e.dead
               && Math.hypot(e.x - c.x, e.y - c.y) <= c.r) {
+            if (fire) {
+              if (e.air || e.hidden || burnt.has(e.id)) continue;
+              burnt.add(e.id);
+              this.damage(e, c.dps * 0.5, c.owner, c.ap ?? "none");
+              continue;
+            }
             const amt = Math.min(c.dps * 0.5, e.hp - 1);      // Blight weakens but never kills: it stops at 1 hp
             if (amt > 0) this.damage(e, amt, c.owner, "full");
           }
@@ -3402,9 +3789,6 @@ Object.assign(Game.prototype, {
       if (a.data.empower.ap && ap === "none") ap = a.data.empower.ap;      // ... and pierces light armour
     }
     a.shot_tick = this.tick;
-    if (a.rooted && truthy(a.data.root)) {
-      weapon = "thorn";
-    }
     const tags = (t.is_bld ? ["structure"] : Array.from(t.data.tags ?? [])).concat(t.air ? ["air"] : []);
     let extra = 0;
     for (const k of Object.keys(bonus)) {
@@ -3459,7 +3843,7 @@ Object.assign(Game.prototype, {
         for (let j = 0; j < ch.jumps; j++) {
           const cands = [];
           for (const e of this.query(cur.x, cur.y, ch.range * T + T)) {
-            if (!hit.has(e.id) && e.owner >= 0 && e.owner !== a.owner && !e.dead && !e.hidden
+            if (!hit.has(e.id) && this.hostile(a.owner, e.owner) && !e.dead && !e.hidden
                 && !e.is_bld && this.visible_to(a.owner, e)
                 && Math.hypot(e.x - cur.x, e.y - cur.y) <= ch.range * T) {
               cands.push(e);
@@ -3482,10 +3866,11 @@ Object.assign(Game.prototype, {
 
   splash_at(x, y, radius, dmg, extra, owner, primary, air, ap = "none", ff = false, attacker = null, core = 0, no_bld = false) {
     // Area damage on the same layer (ground splash never hits aircraft and vice versa).
-    // Normally only enemies; friendly-fire weapons (mortars, lightning) hurt everyone. Within `core` px of the
-    // middle the blast pierces armour fully (a mortar shell's direct hit); no_bld spares buildings (lightning).
+    // Normally only enemies (allies are spared like your own); friendly-fire weapons (mortars, lightning) hurt
+    // everyone. Within `core` px of the middle the blast pierces armour fully (a mortar shell's direct hit); no_bld
+    // spares buildings (lightning).
     for (const e of this.query(x, y, radius + 3 * T)) {
-      if (e === primary || (e.owner === owner && !ff) || e.owner < 0 || e.dead || e.hidden || e.kind === "mine") {
+      if (e === primary || (!ff && this.allied(owner, e.owner)) || e.owner < 0 || e.dead || e.hidden || e.kind === "mine") {
         continue;
       }
       if (!!e.air !== !!air || (no_bld && e.is_bld)) {
@@ -3550,9 +3935,12 @@ Object.assign(Game.prototype, {
   },
 
   empower_ready(u) {
-    // Patient Hunter: an archer that hasn't shot for a while has an empowered arrow nocked
+    // Patient Hunter: an archer that hasn't shot for a while has an empowered arrow nocked. The wait is idleCd
+    // times its current reload (two skipped shots' worth of time), or a fixed `idle` in seconds.
     const em = u.data.empower;
-    return !!(em && u.owner >= 0 && this.players[u.owner].ups.has(em.research) && this.tick - u.shot_tick >= em.idle * TICK);
+    if (!em || u.owner < 0 || !this.players[u.owner].ups.has(em.research)) return false;
+    const idle = em.idleCd != null ? em.idleCd * this.stat_cd(u) : em.idle;
+    return this.tick - u.shot_tick >= idle * TICK;
   },
 
   damage(t, amount, src_owner, ap = "none", attacker = null) {
@@ -4097,6 +4485,13 @@ Object.assign(Game.prototype, {
           if (a.owner !== b.owner) {
             wa = wb = 0.5;
           }
+          // a unit on Hold Position stands its ground: whoever bumps into it (friend or foe) gives way, so a few
+          // units holding a choke can't simply be shoved aside
+          const ah = !!(a.order && a.order.t === "hold"), bh = !!(b.order && b.order.t === "hold");
+          if (ah !== bh) {
+            wa = ah ? 0.1 : 0.9;
+            wb = 1 - wa;
+          }
           const nx = dx / d, ny = dy / d;
           this.try_move(a, a.x - nx * ov * wa * 2 * 0.5, a.y - ny * ov * wa * 2 * 0.5);
           this.try_move(b, b.x + nx * ov * wb * 2 * 0.5, b.y + ny * ov * wb * 2 * 0.5);
@@ -4120,7 +4515,7 @@ Object.assign(Game.prototype, {
       if (e.owner >= 0 && !e.illusion && !(e.is_bld && e.done === false && e.data.faction === "court" && e.hp > 0)) {
         const val = sum(e.data.cost ?? [0, 0]) / (!e.is_bld ? (e.data.pack ?? 1) : 1);
         this.players[e.owner].lost += val;
-        if (e.last_by != null && 0 <= e.last_by && e.last_by < this.players.length && e.last_by !== e.owner) {
+        if (e.last_by != null && 0 <= e.last_by && e.last_by < this.players.length && this.hostile(e.last_by, e.owner)) {
           this.players[e.last_by].killed += val;
         }
       }
@@ -4171,9 +4566,12 @@ Object.assign(Game.prototype, {
       }
     }
     const alive = this.players.filter((p) => p.alive);
-    if (alive.length === 0 || (this.players.length > 1 && alive.length <= 1)) {
+    // over when nobody is left, or everyone still standing is on one side (one player, or one team)
+    if (alive.length === 0 || (this.players.length > 1 && alive.every((p) => this.allied(p.idx, alive[0].idx)))) {
       this.over = true;
-      this.broadcast({"t": "over", "winner": alive.length ? alive[0].idx : -1, "secs": fdiv(this.tick, TICK),
+      // winners: the whole winning team (its defeated members too)
+      const winners = alive.length ? this.players.filter((p) => this.allied(p.idx, alive[0].idx)).map((p) => p.idx) : [];
+      this.broadcast({"t": "over", "winner": alive.length ? alive[0].idx : -1, "winners": winners, "secs": fdiv(this.tick, TICK),
                       "stats": this.players.map((p) => ({"name": p.name, "faction": p.faction, "color": p.color,
                                                          "mined": p.mined.map((x) => Math.trunc(x)),
                                                          "made": p.made, "killed": Math.trunc(p.killed), "lost": Math.trunc(p.lost)}))});
@@ -4183,10 +4581,11 @@ Object.assign(Game.prototype, {
   // ---------------------------------------------------------- network
   start_msg() {
     return {"t": "start", "seed": this.seed, "w": W, "h": H, "hz": TICK,
-            "map": {"id": this.map_id, "name": MAPS[this.map_id].name, "code": map_code(this.map_id, this.seed), "blind": !!MAPS[this.map_id].blind},
+            "map": {"id": this.map_id, "name": MAPS[this.map_id].name, "code": map_code(this.map_id, this.seed), "blind": !!MAPS[this.map_id].blind,
+                    "players": MAPS[this.map_id].players, "teams": !!MAPS[this.map_id].team_map},
             "terrain": Array.from(this.terrain).join(""),
             "levels": Array.from(this.level).join(""),
-            "players": this.players.map((p) => ({"name": p.name, "color": p.color, "ai": p.ai, "faction": p.faction}))};
+            "players": this.players.map((p) => ({"name": p.name, "color": p.color, "ai": p.ai, "faction": p.faction, "team": p.team}))};
   },
 
   order_point(o) {
@@ -4290,8 +4689,7 @@ Object.assign(Game.prototype, {
         if (e.kind === "sniper" && e.snipe_cd <= 0) fl |= 128;
         if (e.snipe_t != null) fl |= 256;
         if (e.cargo.length) fl |= Math.min(15, Math.trunc(this.cargo_load(e))) << 9;
-        if (e.rooted || e.burrowed || e.charging || e.diving) fl |= 1 << 18;
-        if (e.root_tr > 0) fl |= 1 << 20;                 // rooting / uprooting under way
+        if (e.burrowed || e.charging || e.diving) fl |= 1 << 18;
         if (e.kind === "dreadnought" && this.aa_weapon(e)) fl |= 1 << 18;     // flak turret fitted
         if (e.ground_t > 0) fl |= 1 << 29;
         if (e.illusion) fl |= 1 << 19;
@@ -4364,7 +4762,7 @@ Object.assign(Game.prototype, {
       }
       ents.push([e.id, e.kind, e.owner, rnd(e.x, 1), rnd(e.y, 1), Math.max(1, Math.ceil(e.hp)),
                  rnd(e.face, 2), fl, extra, det,
-                 (!e.is_bld && truthy(e.data.turret)) ? rnd(e.tface, 2) : null,
+                 (!e.is_bld && (truthy(e.data.turret) || truthy(e.data.fireOnMove))) ? rnd(e.tface, 2) : null,   // fireOnMove: the walker's guns turn to their mark
                  this.abil_state(e)]);
     }
     const pl = this.players.map((p) => ({"coal": Math.trunc(p.coal), "aether": Math.trunc(p.aether), "used": p.used, "cap": p.cap,
@@ -4390,7 +4788,10 @@ Object.assign(Game.prototype, {
 //   hatch.min, up to hatch.extra more to hurry it, with diminishing returns). The Roost gives way to the Dragon.
 //   The Dragon lands and takes off (data "flight"): its data is swapped for the "landed" profile on the ground, so
 //   every stat_* helper reads the right armour, speed and breath weapon. In the air it flies with momentum and
-//   quickens nearby allies (aura); on the ground it can Roar, weakening every enemy close by (Game.roar_mult).
+//   quickens nearby allies (aura) and can make an Inferno Sweep (data "inferno": a line of burning ground, fire
+//   clouds in update_clouds); on the ground it can Roar, weakening every enemy close by (Game.roar_mult).
+// * The Landship's Boiler Overdrive (data "overdrive") hastens allies near it for a while (Ent od_until/od_m/od_s,
+//   read by stat_cd via haste_mult and by stat_speed) and patches up machines.
 // * Concord: Engineers build a Landship Slipway (Engineering Works); "Complete the Landship" (data "complete") then
 //   takes 2 more minutes in its queue and the Slipway turns into the Landship. Besides its fixed bow cannon (the
 //   ordinary weapon, aimed by turning the hull) it carries independent guns ("weapons": flamers with fixed side arcs
@@ -4416,6 +4817,7 @@ Object.assign(Game.prototype, {
   boss_new_state(e) {
     return { mode: e.data.flight ? (e.air ? "air" : "ground") : null, tr: 0, to: null, vx: 0, vy: 0, flew: -9,
              roar_cd: 0, roar_t: -9999, main_t: -9999, cd_prev: null, w: null,
+             inferno_cd: 0, sweep: null, od_cd: 0, od_t: 0,
              sprigs: 0, hatch: 0, started: false, ann: false };
   },
 
@@ -4496,6 +4898,30 @@ Object.assign(Game.prototype, {
         if (bs.roar_cd <= 0) this.boss_roar(u);
       }
       if (flying) this.msg(pidx, "The Dragon can only Roar on the ground.");
+    } else if (c === "inferno") {
+      // the flying dragon swoops along a line toward the spot, setting the ground ablaze behind it
+      const x = num(m.x), y = num(m.y);
+      let grounded = false;
+      for (const u of units) {
+        if (!truthy(u.data.inferno)) continue;
+        const bs = u.bs || (u.bs = this.boss_new_state(u));
+        if (bs.mode !== "air" || bs.tr > 0 || !u.air) { grounded = true; continue; }
+        if (bs.inferno_cd <= 0 && !bs.sweep) this.boss_inferno(u, x, y);
+      }
+      if (grounded) this.msg(pidx, "The Dragon can only sweep fire from the air.");
+    } else if (c === "overdrive") {
+      // the Landship opens its boilers: allies close by fight and move faster, machines are patched up
+      for (const u of units) {
+        const od = u.data.overdrive;
+        if (!truthy(od)) continue;
+        const bs = u.bs || (u.bs = this.boss_new_state(u));
+        if (bs.od_cd > 0) continue;
+        bs.od_cd = od.cooldown;
+        bs.od_t = od.duration;
+        u.fired = 0.5;
+        this.boss_overdrive(u);
+        this.events.push(["overdrive", u.id, Math.round(u.x), Math.round(u.y), Math.round(od.radius * T)]);
+      }
     } else if (c === "complete") {
       // Complete the Landship: paid now, then the Slipway works on it for a while and becomes the unit
       const b = first(blds, (b) => b.done && truthy(b.data.complete) && !b.queue.length);
@@ -4624,7 +5050,19 @@ Object.assign(Game.prototype, {
     if (bs.cd_prev != null && u.cd > bs.cd_prev + 1e-6) bs.main_t = this.tick - 1;     // the main gun fired last tick
     bs.cd_prev = u.cd;
     if (bs.roar_cd > 0) bs.roar_cd -= DT;
+    if (bs.inferno_cd > 0) bs.inferno_cd -= DT;
+    if (bs.od_cd > 0) bs.od_cd -= DT;
+    if (bs.od_t > 0) {
+      bs.od_t -= DT;
+      if ((this.tick + u.id) % P20(10) === 0) this.boss_overdrive(u);     // refreshed every half second
+    }
     if (truthy(u.data.flight)) {
+      if (bs.sweep) {
+        // Inferno Sweep under way: flies the line and nothing else
+        this.boss_sweep(u);
+        u.moved = Math.hypot(u.x - ox, u.y - oy) > 0.3;
+        return true;
+      }
       if (bs.tr > 0) {
         bs.tr -= DT;
         u.path = [];
@@ -4726,7 +5164,7 @@ Object.assign(Game.prototype, {
     // the landed dragon roars: enemies close by (units and defences) deal less damage for a while
     const rr = u.data.roar, R = rr.radius * T;
     for (const e of this.ents.values()) {             // (a command: the spatial hash may be a tick old here)
-      if (e.owner < 0 || e.owner === u.owner || e.dead || e.is_res || e.hidden) continue;
+      if (!this.hostile(u.owner, e.owner) || e.dead || e.is_res || e.hidden) continue;
       const d = e.is_bld ? this.rect_dist(u.x, u.y, e) : Math.hypot(e.x - u.x, e.y - u.y) - e.r;
       if (d <= R) {
         e.weak_until = this.tick + Math.round(rr.duration * TICK);
@@ -4739,14 +5177,70 @@ Object.assign(Game.prototype, {
     this.events.push(["roar", u.id, Math.round(u.x), Math.round(u.y), Math.round(R)]);
   },
 
+  boss_inferno(u, x, y) {
+    // start an Inferno Sweep: a line from the dragon toward the spot (at most inferno.length tiles), set ablaze
+    // patch by patch as the dragon flies along it
+    const inf = u.data.inferno, bs = u.bs;
+    let dx = x - u.x, dy = y - u.y, d = Math.hypot(dx, dy);
+    if (d < 1) { dx = Math.cos(u.face); dy = Math.sin(u.face); d = 1; }
+    const len = Math.min(inf.length * T, Math.max(3 * T, d));
+    const x2 = Math.min(Math.max(u.x + dx / d * len, 4), W * T - 4), y2 = Math.min(Math.max(u.y + dy / d * len, 4), H * T - 4);
+    const L = Math.hypot(x2 - u.x, y2 - u.y);
+    bs.sweep = { x1: u.x, y1: u.y, x2: x2, y2: y2, len: L, n: Math.floor(L / (inf.spacing * T)) + 1, k: 0, t: 0 };
+    bs.inferno_cd = inf.cooldown;
+    u.target = null;
+    u.path = [];
+    u.path_goal = null;
+    u.fired = 0.6;
+    this.events.push(["inferno", u.id, Math.round(u.x), Math.round(u.y), Math.round(x2), Math.round(y2)]);
+  },
+
+  boss_sweep(u) {
+    // fly the sweep line; each fire patch lights as the dragon passes its spot (all the rest after 4s, should it
+    // swing wide). Patches are ground fire clouds (update_clouds): they burn enemy ground units for a few seconds.
+    const inf = u.data.inferno || UNITS[u.kind].inferno, sw = u.bs.sweep;
+    if (!u.air) {                 // dragged out of the sky by roots: the sweep is over
+      u.bs.sweep = null;
+      return;
+    }
+    sw.t += DT;
+    this.fly_to(u, sw.x2, sw.y2, T * 0.5);
+    const ux = sw.x2 - sw.x1, uy = sw.y2 - sw.y1, L = Math.max(1, sw.len);
+    const along = ((u.x - sw.x1) * ux + (u.y - sw.y1) * uy) / L;
+    const step = sw.n > 1 ? L / (sw.n - 1) : 0;
+    while (sw.k < sw.n && (sw.k * step <= along + 0.3 * T || sw.t > 4)) {
+      const f = sw.n > 1 ? sw.k / (sw.n - 1) : 0;
+      const px = sw.x1 + ux * f, py = sw.y1 + uy * f, r = inf.radius * T;
+      // (no per-patch event: the client draws the patches from the "inferno" event and data spacing/radius/duration)
+      this.clouds.push({ x: px, y: py, r: r, t: inf.duration, dps: inf.dps * this.stat_dmg_mult(u), owner: u.owner, kind: "fire", ap: inf.ap ?? "none" });
+      sw.k += 1;
+    }
+    if (sw.k >= sw.n) u.bs.sweep = null;
+  },
+
+  boss_overdrive(u) {
+    // Boiler Overdrive pulse: allied units within the radius attack and move faster until the next pulse;
+    // machines among them are patched up a little
+    const od = u.data.overdrive, R = od.radius * T;
+    for (const e of this.ents.values()) {           // (also runs from handle_cmd, before this tick's spatial hash)
+      if (e === u || e.is_bld || e.is_res || e.dead || e.inside || !this.allied(u.owner, e.owner)) continue;
+      if (Math.hypot(e.x - u.x, e.y - u.y) > R) continue;
+      e.od_until = this.tick + P20(15);
+      e.od_m = 1 + od.atkPct / 100;
+      e.od_s = 1 + od.speedPct / 100;
+      if ((e.data.tags ?? []).includes("mech") && e.hp < e.maxhp && !e.illusion) e.hp = Math.min(e.maxhp, e.hp + od.repair * 0.5);
+    }
+  },
+
   roar_mult(e) {
     // damage multiplier for anything a Roar has weakened (applied by stat_dmg / stat_dmg_mult)
     return this.tick < e.weak_until ? e.weak_m : 1;
   },
 
   haste_mult(e) {
-    // attack-speed multiplier from the flying dragon's aura (stat_cd divides the cooldown by it)
-    return this.tick < e.haste_until ? e.haste_m : 1;
+    // attack-speed multiplier from the flying dragon's aura and a Landship's Boiler Overdrive (stat_cd divides the
+    // cooldown by it)
+    return (this.tick < e.haste_until ? e.haste_m : 1) * (this.tick < e.od_until ? e.od_m : 1);
   },
 
   // ---------------------------------------------------------- independent guns (data "weapons")
@@ -4758,7 +5252,7 @@ Object.assign(Game.prototype, {
   },
 
   boss_can_shoot(u, w, tg, mx, my) {
-    if (tg.dead || tg.hidden || tg.is_res || tg.owner < 0 || tg.owner === u.owner) return false;
+    if (tg.dead || tg.hidden || tg.is_res || !this.hostile(u.owner, tg.owner)) return false;
     const tgs = w.targets || "ground";
     if (tgs !== "both" && (tgs === "air") !== !!tg.air) return false;
     if (!this.visible_to(u.owner, tg)) return false;
@@ -4861,6 +5355,11 @@ Object.assign(Game.prototype, {
     // relative to the hull, so the art can recoil and swing them
     const d = e.data, bs = e.bs;
     if (truthy(d.roar)) ab.roar = [rnd(Math.max(0, bs.roar_cd), 1), d.roar.cooldown];
+    if (truthy(d.inferno)) ab.inferno = [rnd(Math.max(0, bs.inferno_cd), 1), d.inferno.cooldown];
+    if (truthy(d.overdrive)) {
+      ab.overdrive = [rnd(Math.max(0, bs.od_t), 1), d.overdrive.duration];        // active time left (art: the steam ring)
+      ab.overdriveCd = [rnd(Math.max(0, bs.od_cd), 1), d.overdrive.cooldown];     // cooldown (command button sweep)
+    }
     if (bs.tr > 0) ab.flight = [rnd(bs.tr, 2), d.flight.time];
     if (d.weapons && d.weapons.length) {
       const age = (t) => rnd(Math.min(9.9, (this.tick - t) / TICK), 1);
@@ -4878,32 +5377,33 @@ Object.assign(Game.prototype, {
 const PLANS = {
   "bio": {
     "build": [["barracks", 9], ["pump", 11], ["barracks", 14], ["academy", 16], ["pump", 18],
-              ["barracks", 20], ["tower", 22], ["foundry", 28], ["lodge", 44]],
+              ["barracks", 20], ["tower", 22], ["foundry", 28], ["lodge", 44], ["works", 70]],
     // Shaped Charges (rocketeers pierce fully) waits for Brigandine Plate II and the Lodge
     "research": ["infWeapons", "tonic", "infArmor", "shapedCharges", "longRifles", "breechLoaders", "veteranDrill", "greekFire", "proxFuses", "steelcore"],
     "mix": {"barracks": [["rifleman", 5], ["flamer", 2], ["rocketeer", 2], ["surgeon", 1], ["sniper", 0.6]],
             "foundry": [["walker", 1]]},
   },
+  // machines behind a screen of riflemen (and rocketeers once the Academy stands)
   "mech": {
-    "build": [["barracks", 9], ["pump", 11], ["pump", 13], ["foundry", 15], ["works", 18],
-              ["foundry", 21], ["tower", 22]],
+    "build": [["barracks", 9], ["pump", 11], ["foundry", 14], ["pump", 16], ["barracks", 18], ["works", 22],
+              ["academy", 24], ["tower", 25], ["foundry", 28]],
     "research": ["mechWeapons", "mechArmor", "governors", "shrapnel"],
     "expand": 0.75,
-    "mix": {"barracks": [["rifleman", 1]],
+    "mix": {"barracks": [["rifleman", 3], ["rocketeer", 1]],
             "foundry": [["walker", 4], ["ironclad", 3], ["mortar", 2], ["spider", 2]]},
   },
-  // sky fleet: gyrocopters early, Dreadnoughts once the Dock is up
+  // sky fleet: gyrocopters early, Dreadnoughts once the Dock is up, over a ground core
   "air": {
-    "build": [["barracks", 9], ["pump", 11], ["foundry", 13], ["pump", 15], ["aerodrome", 17], ["works", 21],
-              ["aerodrome", 24], ["dock", 27], ["tower", 28]],
+    "build": [["barracks", 9], ["pump", 11], ["barracks", 13], ["foundry", 15], ["pump", 17], ["aerodrome", 20], ["tower", 22],
+              ["academy", 24], ["works", 27], ["aerodrome", 32], ["dock", 36]],
     "research": ["mechWeapons", "skyRockets", "flakTurret", "mechArmor"],
     "expand": 0.75,
-    "mix": {"barracks": [["rifleman", 1]], "foundry": [["walker", 1]],
-            "aerodrome": [["gyro", 5], ["dreadnought", 2], ["balloon", 0.3]]},
+    "mix": {"barracks": [["rifleman", 4], ["rocketeer", 1]], "foundry": [["walker", 2]],
+            "aerodrome": [["gyro", 4], ["dreadnought", 2], ["balloon", 0.3]]},
   },
   // early pressure: three barracks and an early first wave
   "rush": {
-    "build": [["barracks", 8], ["barracks", 10], ["barracks", 13], ["pump", 16], ["academy", 20], ["foundry", 26]],
+    "build": [["barracks", 8], ["barracks", 10], ["barracks", 13], ["pump", 16], ["academy", 20], ["foundry", 26], ["lodge", 50]],
     "research": ["infWeapons", "tonic"],
     "expand": 1.5,
     "mix": {"barracks": [["rifleman", 6], ["flamer", 2], ["rocketeer", 1]], "foundry": [["walker", 1]]},
@@ -4912,9 +5412,10 @@ const PLANS = {
 };
 
 const COURT_PLANS = {
-  // the fey host: archers and Sentinels backed by Oracles, Stormcallers and Glimmerwings
+  // the fey host: archers and Thornspears (id "sentinel") backed by Oracles, Stormcallers and Glimmerwings
   "fey": {
-    "build": [["glade", 9], ["glade", 13], ["thornspitter", 18], ["sanctum", 21], ["moonwell", 23], ["glade", 26], ["watcher", 28], ["shrine", 40]],
+    "build": [["glade", 9], ["glade", 13], ["thornspitter", 18], ["sanctum", 21], ["moonwell", 23], ["glade", 26], ["watcher", 28], ["nightbower", 32],
+              ["shrine", 40]],      // (the Nightbower trains the Veilblades)
     "research": ["feyWeapons", "patientHunter", "wispLanterns", "feyArmor", "bloomsong", "blightbloom", "moonsilverArrows",
                  "heartwoodSap", "heartwoodBark", "graspingRoots", "farsight", "shadowdance"],
     "mix": {"glade": [["archer", 4], ["sentinel", 2], ["veilblade", 1]],
@@ -4924,14 +5425,16 @@ const COURT_PLANS = {
   },
   // the beast tide: hatched in bursts from a cluster of Brood Hollows (the Eyrie only unlocks the flyers there)
   "beast": {
-    "build": [["hollow", 9], ["hollow", 13], ["thornspitter", 19], ["den", 22], ["watcher", 28], ["eyrie", 32]],
+    "build": [["hollow", 9], ["hollow", 13], ["thornspitter", 19], ["den", 22], ["watcher", 28], ["eyrie", 32],
+              ["glade", 46], ["sanctum", 52], ["shrine", 60]],      // late: the Shrine unlocks the Mossback Behemoth
     "research": ["boarCharge", "beastWeapons", "venomGlands", "packInstinct", "beastArmor"],
     "expand": 0.85,
     "mix": {},
     "hatch": [["wolf", 3], ["boar", 3], ["spitter", 2], ["swarm", 1], ["behemoth", 1], ["roc", 1]],
   },
   "mixed": {
-    "build": [["glade", 9], ["hollow", 12], ["thornspitter", 19], ["den", 22], ["sanctum", 24], ["moonwell", 26], ["watcher", 28], ["eyrie", 34]],
+    "build": [["glade", 9], ["hollow", 12], ["thornspitter", 19], ["den", 22], ["sanctum", 24], ["moonwell", 26], ["watcher", 28], ["eyrie", 34],
+              ["shrine", 48]],
     "research": ["feyWeapons", "boarCharge", "beastWeapons", "patientHunter", "wispLanterns", "feyArmor", "venomGlands", "beastArmor", "bloomsong"],
     "expand": 0.8,
     "mix": {"glade": [["archer", 3], ["sentinel", 2]], "moonwell": [["oracle", 1], ["stormcaller", 1]]},
@@ -4944,9 +5447,12 @@ const COURT_PLANS = {
 const LEVELS = {
   "easy":    {"period": 30, "workers": 7,  "first_wave": 26, "wave_step": 10, "expand": null, "research": false, "tonic": false, "queue": 1, "delay": 8, "extra": false},
   "normal":  {"period": 10, "workers": 14, "first_wave": 14, "wave_step": 8,  "expand": 330,  "research": true,  "tonic": true,  "queue": 2, "delay": 0, "extra": true},
-  "hard":    {"period": 5,  "workers": 20, "first_wave": 12, "wave_step": 6,  "expand": 240,  "research": true,  "tonic": true,  "queue": 3, "delay": 0, "extra": true},
+  "hard":    {"period": 5,  "workers": 16, "first_wave": 12, "wave_step": 6,  "expand": 240,  "research": true,  "tonic": true,  "queue": 2, "delay": 0, "extra": true},
   "cheater": {"period": 5,  "workers": 18, "first_wave": 12, "wave_step": 6,  "expand": 240,  "research": true,  "tonic": true,  "queue": 2, "delay": 0, "extra": true},
 };
+
+// how often each strategy is picked (relative; others 1), for tuning the mix of openings
+const STRAT_W = { "bio": 1.1, "rush": 1, "mech": 1, "air": 0.9 };
 
 function _has(o, k) { return Object.prototype.hasOwnProperty.call(o, k); }   // `k in d` for a plain-object dict
 
@@ -4963,7 +5469,9 @@ class AI {
     }
     this.g = game; this.pidx = pidx;
     const P = this.constructor.PLANS;
-    this.strat = _has(P, strat) ? strat : random.choice(Object.keys(P));
+    // a random strategy (weighted by STRAT_W)
+    const keys = Object.keys(P);
+    this.strat = _has(P, strat) ? strat : random.choices(keys, keys.map(k => STRAT_W[k] ?? 1))[0];
     this.plan = P[this.strat];
     this.wave = 0;
     this.attacking = false;
@@ -4993,6 +5501,9 @@ class AI {
     const home = halls[0];
     const engs = mine.filter(e => e.kind === "engineer");
     const army = mine.filter(e => !e.is_bld && e.kind !== "engineer");
+    this.tac_init();
+    this.intel(mine);
+    this.scout_think(army, engs, home);
     const counts = {};
     for (const e of mine) {
       if (e.is_bld) {
@@ -5007,6 +5518,7 @@ class AI {
     }
     const pumps = mine.filter(e => e.kind === "pump" && e.done);
     const pressed = this.pressed(mine, army);
+    this._pressed = pressed;
 
     // --- economy: idle engineers back to work, staff the pumps
     const on_pump = new Map();
@@ -5022,9 +5534,24 @@ class AI {
         }
       }
     }
+    // aether piling up while coal runs short: fewer engineers on the pumps (a player pulls them off gas)
+    let staff = 3;
+    if (this.sk && this.sk.fog) {
+      if (p.aether > 700 && p.aether > 3 * p.coal) staff = 1;
+      else if (p.aether > 400 && p.aether > 2 * p.coal) staff = 2;
+      if (staff < 3) {
+        for (const pp of pumps) {
+          const on = engs.filter(e => e.order && e.order.t === "gather" && e.gres === pp.id && !e.carry);
+          for (const w of on.slice(0, Math.max(0, on.length - staff))) {
+            const c = this.coal_near(w);
+            if (c) { this.cmd({c: "gather", ids: [w.id], tid: c.id}); on_pump.set(pp.id, on_pump.get(pp.id) - 1); coal_workers.push(w); }
+          }
+        }
+      }
+    }
     for (const e of engs) {
       if (e.order == null) {
-        const need = first(pumps, pp => on_pump.get(pp.id) < 3);
+        const need = first(pumps, pp => on_pump.get(pp.id) < staff);
         const tgt = need || this.coal_near(e);
         if (tgt) {
           this.cmd({c: "gather", ids: [e.id], tid: tgt.id});
@@ -5035,7 +5562,7 @@ class AI {
       }
     }
     for (const pp of pumps) {
-      while (on_pump.get(pp.id) < 3 && coal_workers.length) {
+      while (on_pump.get(pp.id) < staff && coal_workers.length) {
         const w = coal_workers.pop();
         this.cmd({c: "gather", ids: [w.id], tid: pp.id});
         on_pump.set(pp.id, on_pump.get(pp.id) + 1);
@@ -5043,9 +5570,9 @@ class AI {
     }
 
     // engineers grow with the army that guards them: past 14 a bigger workforce waits for soldiers
-    const want = Math.min(this.cfg["workers"] * halls.length + 3 * pumps.length, 38, 14 + 2 * sum(army, u => u.data["supply"]));
+    const want = Math.min(this.cfg["workers"] * halls.length + 3 * pumps.length, this.sk.fog ? 52 : 38, 14 + 2 * sum(army, u => u.data["supply"]));
     for (const h of halls) {
-      if (h.done && h.queue.length < this.cfg["queue"] && engs.length + sum(halls, x => x.queue.length) < (pressed ? Math.min(want, 12) : want) && p.coal >= 50) {
+      if (h.done && h.queue.length < this.cfg["queue"] && engs.length + sum(halls, x => x.queue.length) < (pressed ? Math.min(want, 12) : want) && p.coal >= 50 && p.used < p.cap) {
         this.cmd({c: "train", ids: [h.id], kind: "engineer"});
       }
     }
@@ -5059,14 +5586,17 @@ class AI {
       }
     }
 
-    // --- build order
+    // --- build order (when the enemy army we saw outweighs ours: production, housing and a defence first)
     const supply = p.used;
     const planned = {};
     let reserve = [0, 0];
+    const behind = this.behind(army);
+    if (behind) this.defend_build(mine, home, "tower", counts);
     for (const [kind, at] of this.plan["build"]) {
       planned[kind] = (planned[kind] ?? 0) + 1;
       if ((counts[kind] ?? 0) < planned[kind] && this.due(at, supply)) {
         const d = BLDS[kind];
+        if (behind && !truthy(d.trains)) break;
         if (g.reqs_met(me, d.requires ?? null)) {
           reserve = d["cost"];
         }
@@ -5076,8 +5606,9 @@ class AI {
         break;
       }
     }
+    if (!pressed && !behind) reserve = this.adapt_build(home, counts, reserve);     // a counter or the next tier it can't make yet
     // pumps: every vent at a finished base for machine doctrines, two per base for infantry
-    const per = ["mech", "air"].includes(this.strat) ? 3 : 2;
+    const per = ["mech", "air"].includes(this.strat) || g.tick > TICKS(600) ? 3 : 2;
     if (supply >= 14 && (counts["pump"] ?? 0) < per * halls.length && p.coal >= 75 + reserve[0] && p.aether < 300 &&
         !any(engs, e => truthy(e.order) && e.order.kind === "pump")) {
       this.build("pump", home);
@@ -5100,14 +5631,15 @@ class AI {
     if (this.expand_due(my_halls)) {
       if (p.coal >= 400) {
         this.expand(home);
-      } else if ((sum(army, u => u.data.supply) >= 10 || this.main_left(my_halls) < 2600) && reserve[0] < 400) {
+      } else if ((sum(army, u => u.data.supply) >= 10 || this.main_left(my_halls) < 2600 || (this.sk.fog && !pressed && !behind && this.aggr < 30))
+                 && reserve[0] < 400) {
         reserve = [400, reserve[1]];        // save up, once there is an army to hold the line (or the coal runs out)
       }
     }
     if ((g.tick + me * 13) % P20(200) === 0) this.balance_miners(coal_workers);
 
-    // --- research (saved for, like buildings)
-    for (const b of (this.cfg["research"] ? mine : [])) {
+    // --- research (saved for, like buildings; not while the enemy army outweighs ours, unless aether piles up)
+    for (const b of (this.cfg["research"] && (!behind || p.aether > 300) ? mine : [])) {
       if (b.is_bld && b.done && truthy(b.data.research) && !b.queue.length && b.kind !== "hall") {
         for (const r of this.plan["research"]) {
           if (b.data["research"].includes(r) && this.can_research(r)) {
@@ -5129,7 +5661,7 @@ class AI {
     for (const b of mine) {
       const cv = b.is_bld && b.done && b.kind === "foundry" ? b.data.convert : null;
       if (cv && !b.queue.some(q => q.conv) && cv.requiresAny.some(r => g.has_building(me, r))
-          && (this.plan["mix"]["foundry"] ?? []).some(([k, w]) => !b.data.trains.includes(k) && BLDS[cv.to].trains.includes(k))) {
+          && this.mix_for("foundry").some(([k, w]) => w >= 0.8 && !b.data.trains.includes(k) && BLDS[cv.to].trains.includes(k))) {
         refit = b;
         if (!b.queue.length && p.coal >= cv.cost[0] && p.aether >= cv.cost[1]) this.cmd({c: "convert", ids: [b.id]});
         else if (teq(reserve, [0, 0])) reserve = cv.cost.slice();
@@ -5141,10 +5673,13 @@ class AI {
     if (pressed) reserve = [0, 0];                       // under attack: every coin goes to the army
 
     // --- production
-    for (const b of mine) {
+    if (this.sk.adapt) {
+      this.produce_all(mine, refit, reserve, home, army);
+    }
+    for (const b of (this.sk.adapt ? [] : mine)) {
       const mk = b.is_bld ? (b.data.counts ?? b.kind) : null;          // a Heavy Foundry uses the Foundry's mix
-      if (b.is_bld && b.done && b !== refit && (mk in this.plan["mix"]) && b.queue.length < this.cfg["queue"]) {
-        const opts = this.plan["mix"][mk].filter(([k, w]) => g.reqs_met(me, UNITS[k].requires ?? null) && (b.data.trains ?? []).includes(k));
+      if (b.is_bld && b.done && b !== refit && truthy(b.data.trains) && b.kind !== "hall" && b.queue.length < this.cfg["queue"]) {
+        const opts = this.mix_for(mk).filter(([k, w]) => g.reqs_met(me, UNITS[k].requires ?? null) && (b.data.trains ?? []).includes(k));
         if (!opts.length) {
           continue;
         }
@@ -5165,17 +5700,11 @@ class AI {
       }
     }
 
-    // --- tonic in combat
-    if (p.ups.has("tonic") && this.cfg["tonic"]) {
-      const fighting = army.filter(u => u.target && u.stim <= 0 && u.hp > u.maxhp * 0.7);
-      if (fighting.length) {
-        this.cmd({c: "tonic", ids: fighting.map(u => u.id)});
-      }
-    }
-
     this.detection(mine, army, home, "watchtower", "engineer");
-    this.claim_relics(home, engs);
+    this.relics_think(army, engs, home);
     this.army_control(mine, army, home);
+    this.micro(army, home);                // abilities, Tonic, the wounded, focus fire, kiting: in the one fight it watches
+    this.upkeep(mine, engs);
   }
 
   // ------------------------------------------------------------------
@@ -5184,7 +5713,7 @@ class AI {
     const g = this.g;
     if (pmod(fdiv(g.tick, 20), 3) === 0 || this._cloak === undefined) {
       const mark = mine.filter(e => e.is_bld || !e.hidden);
-      this._cloak = any(g.ents.values(), e => e.owner >= 0 && e.owner !== this.pidx && !e.dead && !e.is_res && g.cloaked(e)
+      this._cloak = any(g.ents.values(), e => this.hostile(e.owner) && !e.dead && !e.is_res && g.cloaked(e)
                         && any(mark, m => Math.hypot(e.x - m.x, e.y - m.y) < 16 * T));
       if (this._cloak) {
         this.seen_cloak = g.tick;
@@ -5193,10 +5722,22 @@ class AI {
     return this._cloak || g.tick - (this.seen_cloak ?? -99999) < TICKS(240);
   }
 
+  cloak_expected() {
+    // no shimmer yet, but invisible units could be on the way: we saw a Veilblade (or Camouflage), or the tech for
+    // them (a Court Sanctum, a Concord Marksman Lodge); or, mid-game with resources to spare, just in case
+    const g = this.g, p = g.players[this.pidx], now = g.tick, kt = this.kinds_t || {};
+    const recent = (k) => kt[k] != null && now - kt[k] < TICKS(300);
+    if (recent("veilblade") || (recent("sanctum") && now > TICKS(300)) || (recent("lodge") && now > TICKS(480))) return true;
+    const main = FACTIONS[p.faction].main === "coal" ? p.coal : p.aether;
+    return this.level !== "easy" && now > TICKS(540) && main > 600;
+  }
+
   // Answer cloaked threats: a detector building at every base (and by the choke), and for the Concord a
-  // Skywatch Aerostat that travels with the army.
+  // Skywatch Aerostat that travels with the army (the Court hatches a Dusk Owl once it has an Eyrie). When cloaked
+  // units are only expected, one detector per base.
   detection(mine, army, home, tower_kind, worker_kind) {
-    if (!this.cloak_threat(mine)) {
+    const threat = this.cloak_threat(mine);
+    if (!threat && !(this.sk && this.sk.fog && this.cloak_expected())) {
       return;
     }
     const g = this.g, p = this.g.players[this.pidx];
@@ -5204,15 +5745,32 @@ class AI {
     const towers = mine.filter(e => e.kind === tower_kind);
     const pending = any(mine, e => !e.is_bld && truthy(e.order) && e.order.kind === tower_kind);
     const d = BLDS[tower_kind];
-    if (towers.length < bases.length + 1 && !pending && g.reqs_met(this.pidx, d.requires ?? null)
+    if (towers.length < bases.length + (threat ? 1 : 0) && !pending && g.reqs_met(this.pidx, d.requires ?? null)
         && p.coal >= d["cost"][0] && p.aether >= d["cost"][1]) {
       const uncovered = bases.filter(b => !any(towers, t => Math.hypot(t.x - b.x, t.y - b.y) < 9 * T));
-      this.build(tower_kind, uncovered.length ? uncovered[0] : home);
+      if (uncovered.length || threat) this.build(tower_kind, uncovered.length ? uncovered[0] : home);
+    }
+    if (!threat) return;
+    if (p.faction === "court") {
+      const owls = mine.filter(e => e.kind === "duskowl");
+      const hol = mine.filter(b => b.is_bld && b.done && truthy(b.data.brood) && b.charges >= 1);
+      if (!owls.length && hol.length && g.reqs_met(this.pidx, UNITS.duskowl.requires ?? null) && p.coal >= UNITS.duskowl.cost[0]
+          && p.aether >= UNITS.duskowl.cost[1] && p.cap - p.used >= UNITS.duskowl.supply) {
+        this.cmd({c: "hatch", ids: hol.map(b => b.id), kind: "duskowl"});
+      }
+      const fighters = army.filter(u => u.kind !== "duskowl" && truthy(u.data.dmg) && !(this.role && this.role.has(u.id)));
+      if (fighters.length) {
+        const f = this.fight;
+        const lead = f ? minBy(fighters, u => Math.hypot(u.x - f.x, u.y - f.y)) : maxBy(fighters, u => u.data["hp"]);
+        for (const o of owls) {
+          if (!(truthy(o.order) && o.order.t === "follow" && o.order.id === lead.id)) this.cmd({c: "move", ids: [o.id], x: lead.x, y: lead.y, tid: lead.id});
+        }
+      }
     }
     if (p.faction === "concord") {
       const ships = mine.filter(e => e.kind === "balloon");
       const dromes = mine.filter(e => e.kind === "aerodrome" && e.done && e.queue.length < 2);
-      if (ships.length < 1 + fdiv(army.length, 25) && dromes.length && p.coal >= 75 && p.aether >= 100 &&
+      if (ships.length < 1 + fdiv(army.length, 25) && dromes.length && p.coal >= 75 && p.aether >= 100 && p.used + 2 <= p.cap &&
           !any(mine, e => e.kind === "aerodrome" && e.queue.some(q => q["k"] === "balloon"))) {
         this.cmd({c: "train", ids: [dromes[0].id], kind: "balloon"});
       }
@@ -5274,24 +5832,6 @@ class AI {
 
   // A build-order step is due at its supply count (later for easy AIs), or after a while regardless:
   // an easy AI's small economy may never reach the supply count at all.
-  // Relic Engines near home: send a couple of workers to take them once the economy is going
-  claim_relics(home, workers) {
-    const g = this.g, me = this.pidx, p = g.players[me];
-    if (p.used < 24 || workers.length < 10) return;
-    let best = null, bd = 45 * T;
-    for (const r of g.ents.values()) {
-      if (!r.data || !r.data.relic || r.ctrl === me) continue;
-      const d = Math.hypot(r.x - home.x, r.y - home.y);
-      if (d < bd) { best = r; bd = d; }
-    }
-    if (!best) return;
-    const on = workers.filter(w => w.order && w.order.t === "capture" && w.order.id === best.id);
-    if (on.length >= 2) return;
-    const free = workers.filter(w => w.order && w.order.t === "gather" && !w.carry);
-    const pick = sortedBy(free, w => Math.hypot(w.x - best.x, w.y - best.y)).slice(0, 2 - on.length);
-    if (pick.length) this.cmd({c: "capture", ids: pick.map(w => w.id), tid: best.id});
-  }
-
   due(at, supply) {
     return supply >= at + this.cfg["delay"] || (this.cfg["delay"] && this.g.tick > TICKS(60 + at * 12));
   }
@@ -5375,12 +5915,31 @@ class AI {
   }
 
   boss_abilities(u) {
-    // the Dragon lands to fight a ground army (and Roars), and takes to the air against aircraft, to travel, or when hurt
-    const g = this.g;
-    if (u.kind !== "dragon" || !u.bs || u.bs.tr > 0) return;
+    // the Dragon lands to fight a ground army (and Roars), and takes to the air against aircraft, to travel, or when hurt;
+    // on the wing it breathes Inferno on a valuable ground clump. The Landship's Overdrive when its escort is in a fight.
+    // (Both only if data.json gives the boss those abilities; one try every few seconds, the boss being one unit.)
+    const g = this.g, now = g.tick;
+    if (!u.bs || u.bs.tr > 0) return;
+    this.boss_try = this.boss_try || {};
+    const cdk = { "overdrive": "od_cd" };
+    const ready = (ab) => truthy(u.data[ab]) && (u.bs[cdk[ab] ?? ab + "_cd"] ?? 0) <= 0 && !u.bs.sweep && now - (this.boss_try[ab] ?? -1e9) > TICKS(4);
+    const foes = this.foes || [];
+    if (ready("overdrive")) {
+      const r = (u.data.overdrive.radius ?? 6) * T;
+      const own = count(g.ents.values(), e => e.owner === this.pidx && !e.is_bld && e !== u && (e.data.dmg ?? 0) > 0 && Math.hypot(e.x - u.x, e.y - u.y) < r);
+      const near = count(foes, e => (e.data.dmg ?? 0) > 0 && Math.hypot(e.x - u.x, e.y - u.y) < r + 4 * T);
+      if (own >= 3 && near >= 3) { this.boss_try.overdrive = now; this.cmd({c: "overdrive", ids: [u.id]}); }
+    }
+    if (u.kind === "dragon" && u.bs.mode === "air" && ready("inferno")) {
+      const sp = u.data.inferno;
+      // (a sweep from the dragon toward the spot: aim at a clump within its length)
+      const best = this.clump(foes, u.x, u.y, (sp.range ?? sp.length ?? 8) * T * 0.8, (sp.radius ?? 2.5) * T, null, { ground: true });
+      if (best && best[0] >= 300 && best[3] >= 3) { this.boss_try.inferno = now; this.cmd({c: "inferno", ids: [u.id], x: best[1], y: best[2]}); return; }
+    }
+    if (u.kind !== "dragon") return;
     let gnd = 0, air = 0;
     for (const e of g.ents.values()) {
-      if (e.owner < 0 || e.owner === this.pidx || e.dead || e.hidden || e.is_res || Math.hypot(e.x - u.x, e.y - u.y) > 8 * T) continue;
+      if (!this.hostile(e.owner) || e.dead || e.hidden || e.is_res || Math.hypot(e.x - u.x, e.y - u.y) > 8 * T) continue;
       if (e.is_bld) { if (e.data.dmg && e.done) gnd += 1; }
       else if (e.air) air += 1;
       else if ((e.data.dmg ?? 0) > 0) gnd += 1;
@@ -5400,80 +5959,10 @@ class AI {
     const g = this.g, me = this.pidx;
     const blds = mine.filter(e => e.is_bld);
     let foe = 0;
-    for (const e of g.ents.values()) {
-      if (e.owner >= 0 && e.owner !== me && !e.is_bld && !e.hidden && !e.data.tags.includes("worker") &&
-          blds.some(b => Math.abs(e.x - b.x) < 13 * T && Math.abs(e.y - b.y) < 13 * T)) foe += e.data["supply"] ?? 1;
+    for (const e of this.foes) {
+      if (!e.data.tags.includes("worker") && blds.some(b => Math.abs(e.x - b.x) < 13 * T && Math.abs(e.y - b.y) < 13 * T)) foe += e.data["supply"] ?? 1;
     }
     return foe > 0 && foe > sum(army, u => u.data["supply"]) * 0.8;
-  }
-
-  army_control(mine, army, home) {
-    const g = this.g, me = this.pidx;
-    if (!army.length) {
-      return;
-    }
-    const my_blds = mine.filter(e => e.is_bld);
-    let threat = null;
-    for (const e of g.ents.values()) {
-      if (e.owner >= 0 && e.owner !== me && !e.is_bld && !e.hidden) {
-        for (const b of my_blds) {
-          if (Math.hypot(e.x - b.x, e.y - b.y) < 13 * T) {
-            threat = e;
-            break;
-          }
-        }
-      }
-      if (threat) {
-        break;
-      }
-    }
-    const army_supply = sum(army, u => u.data["supply"]);
-    if (threat && !this.attacking) {
-      const idle = army.filter(u => !u.target).map(u => u.id);
-      if (idle.length) {
-        this.cmd({c: "amove", ids: idle, x: threat.x, y: threat.y});
-      }
-      return;
-    }
-    if (!this.attacking && army_supply >= this.threshold) {
-      this.attacking = true;
-    }
-    if (this.attacking) {
-      if (army_supply < this.threshold * 0.35) {
-        this.attacking = false;
-        this.wave += 1;
-        this.threshold = Math.min(60, this.threshold + this.cfg["wave_step"]);
-        const [rx, ry] = this.rally_point(home);
-        this.cmd({c: "move", ids: army.map(u => u.id), x: rx, y: ry});
-        return;
-      }
-      const tgt = this.enemy_target(home);
-      if (tgt) {
-        const idle = army.filter(u => u.order == null || (u.order.t === "move")).map(u => u.id);
-        if (idle.length) {
-          this.cmd({c: "amove", ids: idle, x: tgt.x, y: tgt.y});
-        }
-      }
-    } else {
-      const [rx, ry] = this.rally_point(home);
-      const far = army.filter(u => u.order == null && Math.hypot(u.x - rx, u.y - ry) > 5 * T).map(u => u.id);
-      if (far.length) {
-        this.cmd({c: "amove", ids: far, x: rx, y: ry});
-      }
-    }
-  }
-
-  enemy_target(home) {
-    let best = null, bd = 1e18;
-    for (const e of this.g.ents.values()) {
-      if (e.owner >= 0 && e.owner !== this.pidx && e.is_bld && e.kind !== "mine") {
-        const d = Math.hypot(e.x - home.x, e.y - home.y) - (e.kind === "hall" ? 2000 : 0) * 0;
-        if (d < bd) {
-          best = e; bd = d;
-        }
-      }
-    }
-    return best;
   }
 
   rally_point(home) {
@@ -5579,7 +6068,7 @@ class AI {
     const halls = [], foes = [];
     for (const e of g.ents.values()) {
       if (e.is_bld && truthy(e.data.townhall)) halls.push(e);
-      if (e.is_bld && e.owner >= 0 && e.owner !== me && e.kind !== "mine") foes.push(e);
+      if (e.is_bld && this.hostile(e.owner) && e.kind !== "mine") foes.push(e);
     }
     const dist = this.ground_dist(home);
     let best = null;
@@ -5621,7 +6110,7 @@ class AI {
     const g = this.g;
     let best = null, bd = 1e18;
     for (const e of g.ents.values()) {
-      if (e.owner === this.pidx && e.kind === "engineer" && !e.hidden) {
+      if (e.owner === this.pidx && e.kind === "engineer" && !e.hidden && !(this.role && this.role.has(e.id))) {
         const o = e.order;
         if (truthy(o) && ["build", "repair"].includes(o.t)) {
           continue;
@@ -5741,6 +6230,1177 @@ class AI {
     return null;
   }
 
+  // ================================================================== the thinking layer (shared by both factions)
+  // Knowledge from what it has seen (fog), scouting, answering the enemy's army, timing pushes, holding Relic Engines
+  // and Spires, and a limited budget of "micro" clicks spent on the one fight it is watching.
+
+  hostile(o) {
+    const g = this.g;
+    return o >= 0 && o !== this.pidx && (g.hostile ? g.hostile(this.pidx, o) : true);
+  }
+
+  tac_init() {
+    if (this.sk) return;
+    const g = this.g, me = this.pidx;
+    this.sk = SKILL[this.level];
+    this.tok = this.sk.burst; this.tok_t = g.tick;
+    this.known = new Map();          // enemy buildings seen: id -> {id, kind, owner, x, y, th, def, det, t}
+    this.seen = new Map();           // enemy units seen: id -> {kind, owner, x, y, t}
+    this.kinds_t = {};               // when each enemy unit / building kind was last seen
+    this.role = new Map();           // units with a job of their own: id -> {r: scout|det|rguard|spire|wounded, t, x, y}
+    this.touched = new Map();        // id -> tick of the last micro order (the army orders leave it alone a moment)
+    this.ugoal = new Map();          // id -> [x, y] of the last army order, so it isn't repeated every think
+    this.mode = "home";              // home | gather | attack | defend
+    this.fight = null;               // the one fight it is watching: {x, y}
+    this.acts = 0; this.stat = { scouted: -1, timing: -1, relics: 0, kites: 0, focus: 0, pulls: 0, casts: 0, retreats: 0, adapt: [] };
+    this.aggr = 0;                   // how hard the enemy has been pressing us lately
+    this.next_scout = TICKS(this.level === "hard" || this.level === "cheater" ? 40 : 75);
+    const T0 = TIMINGS[this.strat];
+    this.timing = this.sk.timing && T0 ? Object.assign({}, random.choice(T0)) : null;
+    if (this.timing) this.timing.sup = Math.round(this.timing.sup * random.uniform(0.85, 1.2));
+    // where an enemy may live: on maps with fixed seats for the number of players a player knows the spawns in use;
+    // on other mirrored maps every spawn that mirrors ours (not which is taken); on the blind map any base site,
+    // furthest first
+    const hall = first(g.ents.values(), e => e.owner === me && e.is_bld && truthy(e.data.townhall));
+    this.starts = [];
+    const spec = MAPS[g.map_id] || {};
+    if (hall) {
+      const S = W * T, x = hall.x, y = hall.y;
+      let pts = [];
+      if (!spec.blind && (spec.seats || spec.sym === "rot2")) {
+        for (const e of g.ents.values()) {
+          if (e.is_bld && truthy(e.data.townhall) && this.hostile(e.owner)) pts.push([e.x, e.y]);
+        }
+      } else if (spec.sym === "mirror4") {
+        pts = [[S - x, y], [x, S - y], [S - x, S - y]];
+      }
+      if (spec.blind || !pts.length) {
+        pts = (g.bases || []).map(([bx, by]) => [(bx + 0.5) * T, (by + 0.5) * T]).filter(([px, py]) => Math.hypot(px - x, py - y) > 30 * T);
+        pts.sort((a, b) => Math.hypot(b[0] - x, b[1] - y) - Math.hypot(a[0] - x, a[1] - y));
+      }
+      for (const [px, py] of pts) {
+        if (!this.starts.some(s => Math.hypot(s.x - px, s.y - py) < 12 * T)) this.starts.push({ x: px, y: py, seen: false });
+      }
+    }
+    this.relic_ids = [];
+    this.spire_ids = [];
+    for (const e of g.ents.values()) {
+      if (e.data && e.data.relic) this.relic_ids.push(e.id);
+      if (e.data && e.data.watch && e.owner < 0) this.spire_ids.push(e.id);
+    }
+  }
+
+  // ---------------------------------------------------------------------------------------- what we know
+  intel(mine) {
+    const g = this.g, me = this.pidx, now = g.tick, fog = this.sk.fog;
+    this.foes = []; this.foe_blds = []; this.shimmer = [];
+    const vis0 = g.vision[me];
+    for (const e of g.ents.values()) {
+      if (e.is_res || e.dead || e.hidden || !this.hostile(e.owner)) continue;
+      if (fog && !g.visible_to(me, e)) {
+        // an invisible unit in plain sight still shimmers (a player sees it, but can't target it)
+        if (!e.is_bld && g.cloaked(e) && vis0[Math.floor(e.y / T) * W + Math.floor(e.x / T)]) this.shimmer.push(e);
+        continue;
+      }
+      if (e.is_bld) {
+        this.foe_blds.push(e);
+        let k = this.known.get(e.id);
+        if (!k) {
+          k = { id: e.id, kind: e.kind, owner: e.owner, x: e.x, y: e.y, th: truthy(e.data.townhall), def: !!e.data.dmg, det: !!e.data.detect, t: now };
+          this.known.set(e.id, k);
+        }
+        k.kind = e.kind; k.def = !!e.data.dmg; k.t = now;
+        this.kinds_t[e.kind] = now;
+      } else {
+        this.foes.push(e);
+        let s = this.seen.get(e.id);
+        if (!s) { s = { kind: e.kind, owner: e.owner, x: 0, y: 0, t: 0 }; this.seen.set(e.id, s); }
+        s.x = e.x; s.y = e.y; s.t = now;
+        this.kinds_t[e.kind] = now;
+      }
+    }
+    if (now >= (this.intel_t ?? 0)) {
+      // now and then: forget what is gone (dead units; buildings whose spot we see empty), tick off spawns we've seen
+      this.intel_t = now + TICKS(2);
+      const vis = g.vision[me];
+      const seen_at = (x, y) => !fog || vis[Math.floor(y / T) * W + Math.floor(x / T)] === 1;
+      for (const [id, k] of this.known) {
+        const e = g.ents.get(id);
+        if ((!e || e.dead || !this.hostile(e.owner)) && seen_at(k.x, k.y)) this.known.delete(id);
+      }
+      for (const [id, s] of this.seen) {
+        const e = g.ents.get(id);
+        if (!e || e.dead || now - s.t > TICKS(180)) this.seen.delete(id);
+      }
+      for (const s of this.starts) {
+        if (!s.seen && seen_at(s.x, s.y)) s.seen = true;
+      }
+      this.ea = this.enemy_army(120);
+    }
+    if (!this.ea) this.ea = this.enemy_army(120);
+  }
+
+  enemy_army(secs) {
+    // the enemy fighting units seen in the last `secs` seconds, by kind, with their total supply
+    const kinds = {}, lim = this.g.tick - TICKS(secs);
+    let sup = 0;
+    for (const s of this.seen.values()) {
+      const d = UNITS[s.kind];
+      if (s.t < lim || !d || (d.tags ?? []).includes("worker") || !((d.dmg ?? 0) > 0 || d.lightning)) continue;
+      kinds[s.kind] = (kinds[s.kind] ?? 0) + 1;
+      sup += d.supply ?? 1;
+    }
+    return { kinds, sup };
+  }
+
+  has_up(r) {
+    const p = this.g.players[this.pidx];
+    return p.ups.has(r) || (p.lvl[r] ?? 0) >= 1;
+  }
+
+  value(e) {
+    const c = e.data.cost ?? [0, 0];
+    return (c[0] + c[1]) / (e.data.pack ?? 1);
+  }
+
+  dps(e) {
+    // rough damage a second (buildings too); casters count for something, healers and transports for nothing
+    const g = this.g, d = e.data;
+    if (d.lightning) return 6;
+    if (e.is_bld && !e.done) return 0;
+    const dm = g.stat_dmg(e);
+    if (!dm || g.is_worker(e)) return g.is_worker(e) ? 1 : 0;
+    return dm / Math.max(0.2, g.stat_cd(e)) * (d.splash ? 1.5 : 1);
+  }
+
+  power(list) {
+    // fighting strength of a group (Lanchester-style: total damage x total health, square-rooted)
+    let a = 0, h = 0;
+    for (const e of list) { a += this.dps(e); h += e.hp; }
+    return Math.sqrt(a * h);
+  }
+
+  est_power(kinds) {
+    // the same from unit kinds only (an army we saw a while ago)
+    let a = 0, h = 0;
+    for (const k in kinds) {
+      const d = UNITS[k];
+      if (!d) continue;
+      a += kinds[k] * (d.lightning ? 6 : (d.dmg ?? 0) / (d.cd ?? 1) * (d.splash ? 1.5 : 1));
+      h += kinds[k] * d.hp;
+    }
+    return Math.sqrt(a * h);
+  }
+
+  spend() {
+    // one deliberate click from the attention budget
+    if (this.tok < 1) return false;
+    this.tok -= 1;
+    this.acts += 1;
+    return true;
+  }
+
+  // ---------------------------------------------------------------------------------------- answering the enemy
+  counter_score(k, ea) {
+    const C = counter_table()[k];
+    if (!C) return null;
+    let s = 0, n = 0;
+    for (const b in ea.kinds) {
+      if (C[b] == null) continue;
+      const w = ea.kinds[b] * (UNITS[b].supply ?? 1);
+      s += w * C[b]; n += w;
+    }
+    return n ? s / n : 0;
+  }
+
+  stage(k) {
+    // the stage of the game: later on, high-tech units count for more and the cheapest for less
+    const d = UNITS[k], c = d.cost[0] + d.cost[1], mins = this.g.tick / TICK / 60;
+    if (c >= 300) return Math.min(3, 1 + Math.max(0, mins - 8) * 0.12);
+    if (c <= 100) return Math.max(0.45, 1 - Math.max(0, mins - 12) * 0.04);
+    return 1;
+  }
+
+  // The units to make at a building (kind, or "hatch" for Brood Hollows): the plan's mix and, for an AI that adapts,
+  // the faction's other units there as possible counters, weighted by how they fare against the enemy army it has
+  // seen, by the stage of the game, and by a timing push it is still preparing.
+  mix_for(bk) {
+    // (units are matched to buildings by what data.json says each building trains, so a unit that moves to another
+    // building keeps its place in the plan)
+    let base = ((bk === "hatch" ? this.plan.hatch : this.plan.mix[bk]) ?? []).filter(([k, w]) => UNITS[k]);
+    const trains = bk === "hatch" ? null : ((BLDS[bk] && BLDS[bk].trains) || []);
+    if (trains) {
+      for (const key in this.plan.mix) {
+        if (key === bk) continue;
+        for (const [k, w] of this.plan.mix[key]) if (trains.includes(k) && !base.some(o => o[0] === k)) base = base.concat([[k, w]]);
+      }
+    }
+    const sk = this.sk;
+    if (!sk || !sk.adapt) return base;
+    const opts = base.map(([k, w]) => [k, w]);
+    const fac = this.g.players[this.pidx].faction;
+    const pool = (POOL[fac] ?? {});
+    for (const key in pool) {
+      for (const k of pool[key]) {
+        if (!UNITS[k] || !(key === bk || (trains && trains.includes(k)))) continue;
+        if (!opts.some(o => o[0] === k)) opts.push([k, 0.35 * sk.adapt]);
+      }
+    }
+    const ea = this.ea, tm = this.timing;
+    // spend what piles up: the tech resource floating -> units heavy in it; short of it -> cheap-in-it units
+    const p = this.g.players[this.pidx], ti = FACTIONS[fac].main === "coal" ? 1 : 0;
+    const tech = ti ? p.aether : p.coal, main = ti ? p.coal : p.aether;
+    const lean = tech > 400 && tech > main * 1.5 ? 1 : (main > 500 && tech < 120 ? -1 : 0);
+    return opts.map(([k, w]) => {
+      let f = this.stage(k);
+      if (lean) {
+        const c = UNITS[k].cost, share = c[ti] / Math.max(1, c[0] + c[1]);
+        f *= lean > 0 ? 0.6 + 1.2 * share : 1.3 - share;
+      }
+      if (ea && ea.sup >= 6) {
+        const s = this.counter_score(k, ea);
+        // (casters and artillery earn their place with spells and range, which the trade estimate doesn't see)
+        if (s != null && !((FOCUS_X[k] ?? 0) >= 1.8)) f *= Math.exp(0.6 * sk.adapt * s);
+      }
+      if (tm && !tm.done && tm.units && tm.units[k]) f *= 3;
+      return [k, w * Math.min(6, Math.max(0.12, f))];
+    });
+  }
+
+  behind(army) {
+    // the enemy army seen lately outweighs ours (and we're not out attacking): army before tech and greed
+    if (!this.sk || !this.sk.guard || this.mode === "attack") return false;
+    const ours = sum(army, u => ((u.data.dmg ?? 0) > 0 || u.data.lightning) && !this.g.is_worker(u) ? u.data.supply : 0);
+    const ea = this.enemy_army(75);
+    if (ea.sup >= 6 && ours < ea.sup * 0.9) return true;
+    // early on, a minimum army whatever we've seen: an attack may be on its way unseen
+    const mins = this.g.tick / TICK / 60;
+    return mins > 3.5 && mins < 8 && ours < 3 * (mins - 2.5);
+  }
+
+  defend_build(mine, home, kind, counts) {
+    // a defensive tower by the choke (two at most this way), while the enemy army outweighs ours early on
+    const g = this.g, p = g.players[this.pidx], d = BLDS[kind];
+    if (g.tick > TICKS(720) || !g.reqs_met(this.pidx, d.requires ?? null)) return;
+    const have = (counts[kind] ?? 0) + (counts["cannontower"] ?? 0);
+    const extra = FACTIONS[p.faction].main === "coal" ? [50, 0] : [0, 50];
+    if (have >= 2 || p.coal < d.cost[0] + extra[0] || p.aether < d.cost[1] + extra[1]) return;
+    if (mine.some(e => !e.is_bld && e.order && e.order.t === "build" && e.order.kind === kind)) return;
+    this.build(kind, home);
+  }
+
+  produce_all(mine, refit, reserve, home, army) {
+    // One plan for all production: the next unit is drawn from every building's mix at once (so a new tech building's
+    // units get their share instead of whatever the first building in the list wants), then made where the queue is
+    // shortest.
+    const g = this.g, me = this.pidx, p = g.players[me];
+    const blds = mine.filter(b => b.is_bld && b.done && b !== refit && truthy(b.data.trains) && !truthy(b.data.townhall));
+    for (const b of blds) {
+      if (b.rally == null) {
+        const [rx, ry] = this.rally_point(home);
+        this.cmd({c: "move", ids: [b.id], x: rx, y: ry});
+      }
+    }
+    const free = blds.filter(b => b.queue.length < this.cfg["queue"]);
+    if (!free.length) return;
+    const opts = new Map();          // kind -> weight
+    for (const b of free) {
+      for (const [k, w] of this.mix_for(b.data.counts ?? b.kind)) {
+        if (!(b.data.trains ?? []).includes(k) || !g.reqs_met(me, UNITS[k].requires ?? null)) continue;
+        opts.set(k, Math.max(opts.get(k) ?? 0, w));
+      }
+    }
+    // healers in proportion: about a Surgeon for every six infantry
+    const inf = count(army, u => (u.data.tags ?? []).includes("infantry") && u.kind !== "surgeon");
+    if (opts.has("surgeon") && count(army, u => u.kind === "surgeon") * 6 >= inf + 3) opts.delete("surgeon");
+    if (!opts.size) return;
+    for (let n = 0; n < 4; n++) {
+      let k = this.next_unit.get("all");
+      if (!opts.has(k)) {
+        k = random.choices([...opts.keys()], [...opts.values()])[0];
+        this.next_unit.set("all", k);
+      }
+      const d = UNITS[k];
+      if (p.coal - reserve[0] < d.cost[0] || p.aether - reserve[1] < d.cost[1]) return;
+      if (p.used + (d.supply ?? 0) > p.cap) return;                 // no room (more housing is on its way)
+      const b = minBy(free.filter(b => b.queue.length < this.cfg["queue"] && b.data.trains.includes(k)), b => b.queue.length);
+      this.next_unit.delete("all");
+      if (!b) return;
+      this.cmd({c: "train", ids: [b.id], kind: k});
+    }
+  }
+
+  next_building_for(k, counts) {
+    // the next building to put up on the way to unit k (null: nothing we can start, or it's already coming)
+    const g = this.g, me = this.pidx, d = UNITS[k];
+    const have = (b) => (counts[b] ?? 0) > 0 || g.has_building(me, b);
+    let trainer = null;
+    if (d.charges) trainer = "hollow";
+    else {
+      for (const b of Object.keys(BLDS)) {
+        if (!(BLDS[b].trains ?? []).includes(k)) continue;
+        if (BLDS[b].cost[0] + BLDS[b].cost[1] > 0) { trainer = b; break; }
+        const from = Object.keys(BLDS).find(f => BLDS[f].convert && BLDS[f].convert.to === b);
+        if (from) trainer = trainer ?? from;       // a refit (Heavy Foundry): the base building, then the refit logic
+      }
+    }
+    if (!trainer) return null;
+    const need = [trainer, ...(d.requires ?? [])];
+    const resolve = (b, depth) => {
+      if (depth > 4 || have(b)) return null;
+      const bd = BLDS[b];
+      if (!bd || bd.cost[0] + bd.cost[1] === 0) return "x";        // a conversion we don't chase here
+      for (const r of (bd.requires ?? [])) {
+        if (!have(r)) return resolve(r, depth + 1);
+      }
+      return b;
+    };
+    for (const b of need) {
+      if (have(b)) continue;
+      const r = resolve(b, 0);
+      return r === "x" ? null : r;
+    }
+    return null;
+  }
+
+  adapt_build(home, counts, reserve) {
+    // A counter we can't make yet (or the next tier, as the game goes on): get the building it needs, one at a time.
+    const g = this.g, me = this.pidx, p = g.players[me], sk = this.sk;
+    if (!sk.adapt || g.tick < TICKS(200) || this.stat.adapt.length >= 4) return reserve;
+    if (g.tick >= (this.adapt_t ?? 0)) {
+      this.adapt_t = g.tick + TICKS(15);
+      const ea = this.ea;
+      const pool = POOL[p.faction] ?? {};
+      let best = null, bs = -1e9, avail = -1e9;
+      for (const bk in pool) {
+        for (const k of pool[bk]) {
+          let s = Math.log(this.stage(k));
+          if (ea && ea.sup >= 6 && !((FOCUS_X[k] ?? 0) >= 1.8)) s += 0.6 * sk.adapt * (this.counter_score(k, ea) ?? 0);
+          const ok = g.reqs_met(me, UNITS[k].requires ?? null) && (UNITS[k].charges ? g.has_building(me, "hollow")
+            : Object.keys(BLDS).some(b => (BLDS[b].trains ?? []).includes(k) && g.has_building(me, b)));
+          if (ok) avail = Math.max(avail, s);
+          else if (s > bs) { bs = s; best = k; }
+        }
+      }
+      this.adapt_want = null;
+      if (best && bs > avail + 0.5) {
+        const b = this.next_building_for(best, counts);
+        if (b && !this.stat.adapt.includes(b)) this.adapt_want = b;
+      }
+      // a unit the plan counts on that no building of ours can make (e.g. it now needs a building of its own)
+      const can_make = (k) => UNITS[k].charges ? g.has_building(me, "hollow")
+        : Object.keys(BLDS).some(b => (BLDS[b].trains ?? []).includes(k) && g.has_building(me, b));
+      const plan_units = [].concat(...Object.values(this.plan.mix), this.plan.hatch ?? []);
+      for (const [k, w] of plan_units) {
+        if (!UNITS[k] || w < 1 || can_make(k)) continue;
+        const b = this.next_building_for(k, counts);
+        if (b && !this.stat.adapt.includes(b) && BLDS[b].trains && BLDS[b].trains.includes(k)) { this.adapt_want = b; break; }
+      }
+    }
+    const b = this.adapt_want;
+    if (!b || (counts[b] ?? 0) > 0) return reserve;
+    const d = BLDS[b];
+    if (!g.reqs_met(me, d.requires ?? null)) return reserve;
+    if (p.coal >= d.cost[0] + reserve[0] && p.aether >= d.cost[1] + reserve[1]) {
+      this.build(b, home);
+      this.stat.adapt.push(b);
+      this.adapt_want = null;
+      return reserve;
+    }
+    return teq(reserve, [0, 0]) ? d.cost.slice() : reserve;
+  }
+
+  // ---------------------------------------------------------------------------------------- scouting
+  scout_think(army, workers, home) {
+    const g = this.g, sk = this.sk, now = g.tick, p = g.players[this.pidx];
+    if (!sk.scout) return;
+    if (this.scout_id != null) {
+      const s = g.ents.get(this.scout_id);
+      if (!s || s.dead || s.owner !== this.pidx) {
+        this.role.delete(this.scout_id); this.scout_id = null;
+        return;
+      }
+      // found the enemy main: take a look round it, then go home
+      if (this.scout_wp.length && this.scout_wp[0].look == null) {
+        let k = first(this.known.values(), k => Math.hypot(k.x - s.x, k.y - s.y) < 14 * T && k.kind !== "mine");
+        if (k && !k.th) {
+          // a defence or outbuilding: their base is near; look round the spawn (or town hall) close to it
+          const st = minBy(this.starts, st => Math.hypot(st.x - k.x, st.y - k.y));
+          const th = first(this.known.values(), h => h.th && Math.hypot(h.x - k.x, h.y - k.y) < 30 * T);
+          k = th || (st && Math.hypot(st.x - k.x, st.y - k.y) < 30 * T ? { x: st.x, y: st.y } : k);
+        }
+        if (k) {
+          if (this.stat.scouted < 0) this.stat.scouted = now;
+          this.scout_wp = [0, 1, 2, 3].map(i => {
+            const a = Math.atan2(home.y - k.y, home.x - k.x) + 1.2 + i * 1.3;
+            return { x: k.x + Math.cos(a) * 8 * T, y: k.y + Math.sin(a) * 8 * T, look: true };
+          });
+          this.scout_wp.push({ x: home.x, y: home.y, look: true });
+          this.cmd({ c: "move", ids: [s.id], x: this.scout_wp[0].x, y: this.scout_wp[0].y });
+          return;
+        }
+      }
+      const hurt = s.hp < s.maxhp * 0.35 && this.scout_wp.length > 1;
+      if (hurt) this.scout_wp = [{ x: home.x, y: home.y, look: true }];
+      if (!s.order || s.order.t !== "move" || hurt) {
+        // a waypoint reached (or the way was blocked): on to the next
+        while (this.scout_wp.length) {
+          const w = this.scout_wp[0];
+          if (Math.hypot(w.x - s.x, w.y - s.y) < 5 * T || (w.st && this.starts.includes(w.st) && w.st.seen)) this.scout_wp.shift();
+          else break;
+        }
+        if (!this.scout_wp.length) {
+          this.role.delete(s.id); this.scout_id = null;
+          if (g.is_worker(s)) this.cmd({ c: "stop", ids: [s.id] });        // back to work (the economy picks it up)
+          return;
+        }
+        const w = this.scout_wp[0];
+        const [tx, ty] = g.nearest_free(Math.floor(w.x / T), Math.floor(w.y / T));
+        this.cmd({ c: "move", ids: [s.id], x: (tx + 0.5) * T, y: (ty + 0.5) * T });
+      }
+      return;
+    }
+    if (now < this.next_scout || this.mode === "attack") return;
+    // the first look: a worker once the first production is under way; later a quick, cheap unit (a worker if none)
+    const early = this.stat.scouted < 0 && !first(this.known.values(), k => k.th);
+    if (early && p.used < (this.level === "normal" ? 13 : 11)) return;
+    let s = null;
+    const cheap = army.filter(u => !this.role.has(u.id) && !u.inside && (u.data.dmg ?? 0) > 0
+                                   && this.value(u) <= 150 && !u.rooted && u.root_tr <= 0);
+    if (cheap.length && !early) s = maxBy(cheap, u => u.data.speed - this.value(u) / 200);
+    if (!s && (early || now < TICKS(600))) {
+      s = minBy(workers.filter(w => !w.carry && w.order && w.order.t === "gather" && !this.role.has(w.id)), w => Math.hypot(w.x - home.x, w.y - home.y));
+    }
+    this.next_scout = now + TICKS(this.level === "normal" ? 150 : 90);
+    if (!s) return;
+    // where: spawns not yet seen (nearest first), then known enemy town halls and the free base sites near them
+    const wp = [];
+    for (const st of sortedBy(this.starts.filter(st => !st.seen), st => Math.hypot(st.x - home.x, st.y - home.y))) wp.push({ x: st.x, y: st.y, st });
+    const halls = [...this.known.values()].filter(k => k.th);
+    if (halls.length) {
+      const near = (g.bases || []).map(([bx, by]) => [(bx + 0.5) * T, (by + 0.5) * T])
+        .filter(([x, y]) => !halls.some(h => Math.hypot(h.x - x, h.y - y) < 8 * T) && !this.halls().some(h => Math.hypot(h.x - x, h.y - y) < 8 * T));
+      const main = minBy(halls, h => -Math.hypot(h.x - home.x, h.y - home.y));
+      for (const [x, y] of sortedBy(near, ([x, y]) => Math.hypot(x - main.x, y - main.y)).slice(0, 3)) wp.push({ x, y });
+      if (!early) wp.push({ x: main.x, y: main.y });
+    }
+    if (!wp.length) {
+      for (const [bx, by] of (g.bases || [])) wp.push({ x: (bx + 0.5) * T, y: (by + 0.5) * T });
+      wp.sort((a, b) => Math.hypot(b.x - home.x, b.y - home.y) - Math.hypot(a.x - home.x, a.y - home.y));
+      wp.length = Math.min(wp.length, 4);
+    }
+    wp.push({ x: home.x, y: home.y, look: true });
+    this.scout_id = s.id; this.scout_wp = wp;
+    this.role.set(s.id, { r: "scout", t: now });
+    this.cmd({ c: "move", ids: [s.id], x: wp[0].x, y: wp[0].y });
+  }
+
+  // ---------------------------------------------------------------------------------------- Relic Engines and Spires
+  relics_think(army, workers, home) {
+    const g = this.g, me = this.pidx, sk = this.sk, p = g.players[me], now = g.tick;
+    if (now < (this.relic_t ?? 0)) return;
+    this.relic_t = now + TICKS(2);
+    const dist = this.ground_dist(home);
+    const gd = (e) => { const d = dist[Math.floor(e.y / T) * W + Math.floor(e.x / T)]; return d >= 0 ? d : Math.hypot(e.x - home.x, e.y - home.y) / T * 1.4; };
+    const field = army.filter(u => !this.role.has(u.id) && (u.data.dmg ?? 0) > 0 && !u.air && !u.inside && !u.rooted);
+    const fsup = sum(field, u => u.data.supply);
+    const pressed = this._pressed;
+    // release guards if home is under pressure
+    for (const [id, r] of this.role) {
+      if ((r.r === "rguard" || r.r === "spire" || r.r === "det") && (pressed || !g.ents.has(id) || (r.r === "det" && now - r.t > TICKS(25)))) this.role.delete(id);
+    }
+    let capturing = false;
+    const relics = this.relic_ids.map(id => g.ents.get(id)).filter(r => r);
+    const mine_held = count(relics, r => r.ctrl === me);
+    for (const r of sortedBy(relics, r => gd(r))) {
+      const near = this.foes.filter(e => !g.is_worker(e) && (e.data.dmg ?? 0) > 0 && Math.hypot(e.x - r.x, e.y - r.y) < 10 * T);
+      const nsup = sum(near, e => e.data.supply ?? 1);
+      const thieves = r.cap_p != null && r.cap_p !== me && this.hostile(r.cap_p);
+      if (r.ctrl === me) {
+        if (nsup > 0 || thieves) this.relic_alert = { x: r.x, y: r.y, sup: Math.max(nsup, 2), t: now };
+        // hard: leave a guard at a held relic once the army can spare one
+        if (sk.relics >= 3 && fsup >= 20 && !pressed && ![...this.role.values()].some(o => o.r === "rguard" && o.id === r.id)) {
+          const gu = minBy(field.filter(u => this.value(u) <= 150), u => Math.hypot(u.x - r.x, u.y - r.y));
+          if (gu) {
+            const a = Math.atan2(home.y - r.y, home.x - r.x);
+            const [tx, ty] = g.nearest_free(Math.floor((r.x + Math.cos(a) * 2.5 * T) / T), Math.floor((r.y + Math.sin(a) * 2.5 * T) / T));
+            this.role.set(gu.id, { r: "rguard", t: now, id: r.id, x: (tx + 0.5) * T, y: (ty + 0.5) * T });
+          }
+        }
+        continue;
+      }
+      if (capturing || !sk.relics || p.used < 20 || workers.length < 12 || now < TICKS(150)) continue;
+      // far out: only with an army to cover it, unless it lies on our side of the map (nearer us than any enemy spawn)
+      const ours = this.starts.every(s => Math.hypot(s.x - r.x, s.y - r.y) > 1.2 * Math.hypot(home.x - r.x, home.y - r.y));
+      if (gd(r) > (sk.relics >= 2 ? (ours ? 140 : 115) : (ours ? 90 : 50)) || mine_held >= sk.relics) continue;
+      if (gd(r) > 45 && (this.mode === "defend" || (fsup < 16 && !ours))) continue;
+      if (nsup > 0) {
+        // guarded: send the army to clear it first, if it can
+        if (this.mode !== "attack" && this.power(field) > 1.3 * this.power(near)) this.relic_alert = { x: r.x, y: r.y, sup: nsup, t: now };
+        continue;
+      }
+      capturing = true;
+      const on = workers.filter(w => w.order && w.order.t === "capture" && w.order.id === r.id);
+      const want = sk.relics >= 3 ? 3 : 2;
+      if (on.length >= want) continue;
+      const free = workers.filter(w => w.order && w.order.t === "gather" && !w.carry && !this.role.has(w.id));
+      const pick = sortedBy(free, w => Math.hypot(w.x - r.x, w.y - r.y)).slice(0, want - on.length);
+      if (pick.length) {
+        this.cmd({ c: "capture", ids: pick.map(w => w.id), tid: r.id });
+        // an escort for a far-off relic, when the army is at home and big enough to spare one
+        if (this.mode === "home" && gd(r) > 30 && fsup >= 18 && !this.relic_alert) this.relic_alert = { x: r.x, y: r.y, sup: 2, t: now };
+      }
+    }
+    this.stat.relics = Math.max(this.stat.relics, mine_held);
+    // Ancient Spires: a cheap unit standing by the nearest one or two lets us see far around them
+    if (sk.spires && fsup >= 12 && !pressed) {
+      const spires = sortedBy(this.spire_ids.map(id => g.ents.get(id)).filter(s => s), s => gd(s)).slice(0, sk.spires + (now > TICKS(600) ? 1 : 0));
+      for (const s of spires) {
+        if (gd(s) > 70 || [...this.role.values()].some(o => o.r === "spire" && o.id === s.id)) continue;
+        const gu = minBy(field.filter(u => this.value(u) <= 125), u => Math.hypot(u.x - s.x, u.y - s.y));
+        if (!gu) break;
+        const a = Math.atan2(home.y - s.y, home.x - s.x);
+        const [tx, ty] = g.nearest_free(Math.floor((s.x + Math.cos(a) * 1.8 * T) / T), Math.floor((s.y + Math.sin(a) * 1.8 * T) / T));
+        this.role.set(gu.id, { r: "spire", t: now, id: s.id, x: (tx + 0.5) * T, y: (ty + 0.5) * T });
+      }
+    }
+    // guards walk back to their posts when idle
+    for (const [id, r] of this.role) {
+      if (r.r !== "rguard" && r.r !== "spire") continue;
+      const u = g.ents.get(id);
+      if (u && !u.target && !(u.order && u.order.t === "move") && Math.hypot(u.x - r.x, u.y - r.y) > 1.5 * T) this.cmd({ c: "move", ids: [id], x: r.x, y: r.y });
+    }
+  }
+
+  // ---------------------------------------------------------------------------------------- the army
+  home_threat(mine) {
+    // the visible enemy force among our buildings (workers count only as scouts)
+    const g = this.g;
+    const blds = mine.filter(e => e.is_bld && e.kind !== "thornwall");
+    const us = [];
+    for (const e of this.foes.concat(this.shimmer || [])) {
+      if (e.air && !e.data.dmg) continue;
+      if (blds.some(b => Math.abs(e.x - b.x) < 13 * T && Math.abs(e.y - b.y) < 13 * T)) us.push(e);
+    }
+    if (!us.length) return null;
+    const armed = us.filter(e => !g.is_worker(e) && ((e.data.dmg ?? 0) > 0 || e.data.lightning));
+    const c = armed.length ? armed : us;
+    return { units: us, sup: sum(armed, e => e.data.supply ?? 1), pow: this.power(armed),
+             x: sum(c, e => e.x) / c.length, y: sum(c, e => e.y) / c.length };
+  }
+
+  flow(tx, ty) {
+    // walking distance (tiles, terrain only) from every tile to tile (tx, ty), cached for the latest goal
+    const key = ty * W + tx;
+    if (this._flow && this._flow_key === key) return this._flow;
+    const g = this.g, dist = new Float32Array(W * H).fill(-1);
+    const [sx, sy] = g.nearest_free(tx, ty);
+    const q = [sy * W + sx];
+    dist[q[0]] = 0;
+    for (let h = 0; h < q.length; h++) {
+      const i = q[h], x = pmod(i, W), y = fdiv(i, W);
+      for (let d = 0; d < 4; d++) {
+        const nx = x + DIRS[d][0], ny = y + DIRS[d][1], j = ny * W + nx;
+        if (nx < 0 || ny < 0 || nx >= W || ny >= H || dist[j] >= 0 || g.base_block[j]) continue;
+        dist[j] = dist[i] + 1;
+        q.push(j);
+      }
+    }
+    this._flow = dist; this._flow_key = key;
+    return dist;
+  }
+
+  advance_point(cx, cy, tx, ty, step, air) {
+    // a point `step` tiles from (cx, cy) along the way to (tx, ty) (on foot unless the army flies)
+    if (air) {
+      const d = Math.hypot(tx - cx, ty - cy);
+      return d <= step * T ? [tx, ty] : [cx + (tx - cx) / d * step * T, cy + (ty - cy) / d * step * T];
+    }
+    const dist = this.flow(Math.floor(tx / T), Math.floor(ty / T));
+    let x = Math.floor(cx / T), y = Math.floor(cy / T);
+    if (!(dist[y * W + x] >= 0)) {
+      let best = null;
+      for (let r = 1; r < 6 && !best; r++) {
+        for (let dy = -r; dy <= r; dy++) for (let dx = -r; dx <= r; dx++) {
+          const nx = x + dx, ny = y + dy;
+          if (nx >= 0 && ny >= 0 && nx < W && ny < H && dist[ny * W + nx] >= 0 && (!best || dist[ny * W + nx] < best[2])) best = [nx, ny, dist[ny * W + nx]];
+        }
+      }
+      if (!best) return [tx, ty];
+      [x, y] = best;
+    }
+    for (let s = 0; s < step; s++) {
+      const cur = dist[y * W + x];
+      if (cur <= 0) break;
+      let nb = null;
+      for (let d = 0; d < 8; d++) {
+        const nx = x + DIRS[d][0], ny = y + DIRS[d][1];
+        if (nx < 0 || ny < 0 || nx >= W || ny >= H) continue;
+        const v = dist[ny * W + nx];
+        if (v >= 0 && v < cur && (!nb || v < nb[2])) nb = [nx, ny, v];
+      }
+      if (!nb) break;
+      [x, y] = nb;
+    }
+    return [(x + 0.5) * T, (y + 0.5) * T];
+  }
+
+  attack_target(cx, cy) {
+    // the nearest enemy building we know of (town halls first, around defences), else where they may be
+    const g = this.g, now = g.tick;
+    let best = null, bd = 1e18;
+    for (const k of this.known.values()) {
+      if (k.kind === "mine" || k.kind === "thornwall" || !this.hostile(k.owner)) continue;
+      const d = Math.hypot(k.x - cx, k.y - cy) * (k.th ? 0.8 : 1) + (k.def ? 5 * T : 0);
+      if (d < bd) { bd = d; best = k; }
+    }
+    if (best) { this.search_t = null; return best; }
+    if (this.search_t == null) this.search_t = now;
+    const st = this.starts.filter(s => !s.seen);
+    if (st.length) return minBy(st, s => Math.hypot(s.x - cx, s.y - cy));
+    // sweep the base sites we haven't looked at lately
+    this.swept = this.swept || new Map();
+    const vis = g.vision[this.pidx];
+    let site = null, sd = 1e18;
+    for (const [bx, by] of (g.bases || [])) {
+      const key = by * W + bx;
+      if (vis[Math.floor(by) * W + Math.floor(bx)]) this.swept.set(key, now);
+      if (now - (this.swept.get(key) ?? -1e9) < TICKS(120)) continue;
+      const d = Math.hypot((bx + 0.5) * T - cx, (by + 0.5) * T - cy);
+      if (d < sd) { sd = d; site = { x: (bx + 0.5) * T, y: (by + 0.5) * T }; }
+    }
+    if (site && now - this.search_t < TICKS(150)) return site;
+    // a long search turned up nothing: they must be somewhere (a player would find them in the end)
+    let e = null; bd = 1e18;
+    for (const o of g.ents.values()) {
+      if (!this.hostile(o.owner) || o.dead || o.is_res || o.kind === "mine") continue;
+      const d = Math.hypot(o.x - cx, o.y - cy) + (o.is_bld ? 0 : 20 * T);
+      if (d < bd) { bd = d; e = o; }
+    }
+    return e ? { x: e.x, y: e.y } : site;
+  }
+
+  ready_to_attack(field, fsup) {
+    const g = this.g, now = g.tick, p = g.players[this.pidx];
+    if (now < (this.calm_until ?? 0)) return false;
+    const t = this.timing;
+    if (t && !t.done) {
+      const met = (!t.research || this.has_up(t.research))
+        && (!t.units || Object.keys(t.units).every(k => count(field, u => u.kind === k) >= t.units[k]));
+      if ((met && fsup >= t.sup * 0.8) || (now > TICKS(t.by) && fsup >= t.sup)) {
+        t.done = true; this.stat.timing = now;
+        return true;
+      }
+      if (now > TICKS(t.by + 150)) t.done = true;        // it never came together: play on with ordinary waves
+      return fsup >= this.threshold * 1.6;
+    }
+    if (fsup >= this.threshold || p.used >= 185) return true;
+    // the enemy army we last saw is much weaker than ours
+    if (this.sk.fog && fsup >= 16) {
+      const ea = this.enemy_army(60);
+      if (ea.sup > 0 && this.power(field) > 2.2 * this.est_power(ea.kinds)) return true;
+    }
+    return false;
+  }
+
+  army_control(mine, army, home) {
+    const g = this.g, sk = this.sk, now = g.tick;
+    {
+      // (stats: value lost and killed while in each mode)
+      const p = g.players[this.pidx], st = this.stat;
+      st.lk = st.lk || {};
+      const k = st.lk[this.mode] || (st.lk[this.mode] = [0, 0]);
+      k[0] += p.lost - (this._lost ?? 0); k[1] += p.killed - (this._killed ?? 0);
+      this._lost = p.lost; this._killed = p.killed;
+    }
+    const field = army.filter(u => !this.role.has(u.id) && !u.inside && !u.illusion && !["balloon", "mite", "dropship", "duskowl"].includes(u.kind));
+    this.attacking = this.mode === "attack";
+    if (!field.length) {
+      this.mode = "home"; this.attacking = false;
+      return;
+    }
+    const [rx, ry] = this.rally_point(home);
+    const fsup = sum(field, u => u.data.supply);
+    const busy = (u) => u.target != null || (u.order && ["attack", "cast", "snipe", "ground", "board", "pickup", "hold"].includes(u.order.t))
+                        || u.rooted || u.root_tr > 0 || now - (this.touched.get(u.id) ?? -1e9) < TICKS(2);
+    const go = (units, x, y, c = "amove") => {
+      const ids = [];
+      for (const u of units) {
+        const ug = this.ugoal.get(u.id);
+        if (u.order && u.order.t === c && ug && Math.hypot(ug[0] - x, ug[1] - y) < 3 * T) continue;
+        ids.push(u.id);
+        this.ugoal.set(u.id, [x, y]);
+      }
+      if (ids.length) this.cmd({ c, ids, x, y });
+    };
+    const thr = this.home_threat(mine);
+    if (thr) this.aggr = Math.min(200, this.aggr + thr.sup * this.period / TICK);
+    else this.aggr = Math.max(0, this.aggr - this.period / TICK * 0.5);
+    // a scout or a lone raider: a couple of units see to it
+    if (thr && thr.sup <= 2 && this.mode !== "attack") {
+      const tgt = thr.units[0];
+      const hunters = sortedBy(field.filter(u => !busy(u) && g.can_engage(u, tgt)), u => Math.hypot(u.x - tgt.x, u.y - tgt.y)).slice(0, 2);
+      go(hunters, tgt.x, tgt.y);
+    }
+    const big = thr && thr.sup > 2;
+    if (big && this.mode === "attack") {
+      // the base is in real danger: bring the army home (a small raid is left to the defences and reinforcements)
+      const c = this.centroid(field);
+      const tgt = this.wave_tgt;
+      const near_goal = tgt && Math.hypot(c[0] - tgt.x, c[1] - tgt.y) < 15 * T;
+      if (thr.pow > 0.6 * this.power(field) || (thr.pow > 0.3 * this.power(field) && !near_goal)) this.mode = "defend";
+    }
+    if (big && this.mode !== "attack") {
+      this.mode = "defend";
+      go(field.filter(u => !busy(u)), thr.x, thr.y);
+      return;
+    }
+    if (this.mode === "defend" && !thr) {
+      this.mode = "home";
+      this.calm_until = Math.max(this.calm_until ?? 0, now + TICKS(8));
+    }
+    // help at a Relic Engine (or escort workers to one)
+    const ra = this.relic_alert;
+    this.relic_alert = null;
+    if (ra && now - ra.t < TICKS(6) && this.mode !== "defend") {
+      const c = this.mode === "attack" ? this.centroid(field) : null;
+      if (!c || Math.hypot(c[0] - ra.x, c[1] - ra.y) < 25 * T) {
+        let s = 0;
+        const need = Math.min(ra.sup * 1.6 + 2, fsup * 0.6);
+        const det = [];
+        for (const u of sortedBy(field.filter(u => !busy(u) && !u.air), u => Math.hypot(u.x - ra.x, u.y - ra.y))) {
+          if (s >= need) break;
+          det.push(u); s += u.data.supply;
+        }
+        for (const u of det) this.role.set(u.id, { r: "det", t: now });
+        go(det, ra.x, ra.y);
+      }
+    }
+    if (this.mode === "home" || this.mode === "gather") {
+      // a fallback runs (move orders) only for a few seconds to break contact; then the rest of the way home they
+      // shoot back at whatever chases them
+      if (this.retreat_t != null && now - this.retreat_t > TICKS(5)) {
+        this.retreat_t = null;
+        go(field.filter(u => u.order && u.order.t === "move"), rx, ry);
+      }
+      // no chasing far from home in defence
+      const halls = this.halls();
+      for (const u of field) {
+        if (u.target != null && Math.hypot(u.x - rx, u.y - ry) > 18 * T && !halls.some(h => Math.hypot(u.x - h.x, u.y - h.y) < 20 * T)
+            && !(u.order && u.order.t === "attack")) {
+          this.cmd({ c: "move", ids: [u.id], x: rx, y: ry });
+          this.ugoal.set(u.id, [rx, ry]);
+        }
+      }
+      // (never set out while enemies are still among our buildings or fighting our army at home)
+      const busy_home = thr || field.some(u => u.target != null);
+      if (this.mode === "home" && !busy_home && this.ready_to_attack(field, fsup)) {
+        this.mode = "gather"; this.gather_t = now;
+      }
+      if (this.mode === "gather") {
+        // gather at the rally first, so the push goes out together
+        const near = sum(field.filter(u => Math.hypot(u.x - rx, u.y - ry) < 10 * T), u => u.data.supply);
+        if (!busy_home && (near >= fsup * 0.75 || now - this.gather_t > TICKS(sk.fog ? 20 : 1))) {
+          this.mode = "attack"; this.attacking = true;
+          this.start_sup = fsup; this.attack_t = now; this.wave_tgt = null;
+        }
+      }
+      if (this.mode !== "attack") {
+        go(field.filter(u => !busy(u) && (u.order == null || this.mode === "gather") && Math.hypot(u.x - rx, u.y - ry) > 5 * T), rx, ry);
+        return;
+      }
+    }
+    // --- attack: move as one body along the way to the target, judge each fight, fall back when it is lost
+    let c = this.centroid(field);
+    const core = field.filter(u => Math.hypot(u.x - c[0], u.y - c[1]) < 16 * T);
+    if (core.length >= field.length * 0.3) c = this.centroid(core);
+    const tgt = this.attack_target(c[0], c[1]);
+    this.wave_tgt = tgt;
+    const lf = this.foes.filter(e => !g.is_worker(e) && Math.hypot(e.x - c[0], e.y - c[1]) < 13 * T);
+    const towers = [];
+    for (const k of this.known.values()) {
+      if (!k.def || Math.hypot(k.x - c[0], k.y - c[1]) > 11 * T) continue;
+      const b = g.ents.get(k.id);
+      if (b && !b.dead && b.done) towers.push(b);
+    }
+    const mp = this.power(core.length ? core : field), fp = this.power(lf.concat(towers));
+    const lost = (sk.retreat && fp > 40 && mp < fp * sk.retreat) || fsup < this.threshold * 0.35;
+    if (lost || !tgt) {
+      if (lost) this.stat.retreats += 1;
+      this.mode = "home"; this.attacking = false;
+      this.wave += 1;
+      this.threshold = Math.min(70, this.threshold + this.cfg["wave_step"]);
+      this.calm_until = now + TICKS(lost ? 25 : 5);
+      const rooted = field.filter(u => u.rooted && u.root_tr <= 0);
+      if (rooted.length) this.cmd({ c: "root", ids: rooted.map(u => u.id) });       // rooted units pull up their roots
+      // fall back (move orders: no stopping to shoot) unless the fight is already at home, where they stand and fight
+      if (Math.hypot(c[0] - rx, c[1] - ry) > 22 * T) {
+        go(field, rx, ry, "move");
+        if (lost) this.retreat_t = now;
+      }
+      return;
+    }
+    const air = field.every(u => u.air);
+    const d = Math.hypot(tgt.x - c[0], tgt.y - c[1]);
+    const [wx, wy] = d < 12 * T ? [tgt.x, tgt.y] : this.advance_point(c[0], c[1], tgt.x, tgt.y, 9, air);
+    this.goal = [wx, wy];
+    const stragglers = field.filter(u => !core.includes(u) && !busy(u));
+    go(core.filter(u => !busy(u)), wx, wy);
+    // stragglers and reinforcements catch up (from the rally only in a group, so they don't trickle in to die)
+    const at_rally = stragglers.filter(u => Math.hypot(u.x - rx, u.y - ry) < 12 * T);
+    if (sum(at_rally, u => u.data.supply) >= 6 || core.length < field.length * 0.3) go(at_rally, c[0], c[1]);
+    go(stragglers.filter(u => !at_rally.includes(u)), c[0], c[1]);
+  }
+
+  centroid(units) {
+    return [sum(units, u => u.x) / units.length, sum(units, u => u.y) / units.length];
+  }
+
+  // ---------------------------------------------------------------------------------------- micro (the one fight)
+  micro(army, home) {
+    const g = this.g, sk = this.sk;
+    this.tok = Math.min(sk.burst, this.tok + sk.apm * (g.tick - this.tok_t) / TICK);
+    this.tok_t = g.tick;
+    // the wounded we pulled back rejoin once healed (or after a while)
+    for (const [id, r] of this.role) {
+      if (r.r !== "wounded") continue;
+      const u = g.ents.get(id);
+      if (!u || u.dead || u.hp >= u.maxhp * 0.8 || g.tick - r.t > TICKS(r.heal ? 40 : 14)) this.role.delete(id);
+    }
+    if (this.tok < 1 || !this.foes.length) return;
+    // which fight to watch: the 12-tile patch where most of our supply is engaged (it sticks with the current one)
+    const cell = 12 * T, score = new Map();
+    for (const u of army) {
+      if (u.target == null && !(u.order && u.order.t === "attack")) continue;
+      const k = Math.floor(u.x / cell) * 4096 + Math.floor(u.y / cell);
+      score.set(k, (score.get(k) ?? 0) + (u.data.supply ?? 1));
+    }
+    let bk = null, bs = 0;
+    for (const [k, s] of score) if (s > bs) { bs = s; bk = k; }
+    if (bk == null) { this.fight = null; return; }
+    const f = this.fight;
+    if (f) {
+      const fk = Math.floor(f.x / cell) * 4096 + Math.floor(f.y / cell);
+      if ((score.get(fk) ?? 0) >= bs * 0.5) bk = fk;
+    }
+    const kx = Math.floor(bk / 4096), ky = bk % 4096;
+    const inc = army.filter(u => Math.abs(Math.floor(u.x / cell) - kx) <= 1 && Math.abs(Math.floor(u.y / cell) - ky) <= 1 && (u.target != null || (u.order && u.order.t === "attack")));
+    if (!inc.length) { this.fight = null; return; }
+    const [fx, fy] = this.centroid(inc);
+    this.fight = { x: fx, y: fy };
+    const near = army.filter(u => !u.inside && Math.hypot(u.x - fx, u.y - fy) < 14 * T);
+    const foes = this.foes.filter(e => Math.hypot(e.x - fx, e.y - fy) < 16 * T);
+    if (!foes.length) return;
+    // in order of importance: spells and abilities, saving the wounded, focus fire, kiting
+    this.casts(near, foes, home);
+    if (sk.wounded) this.pull_wounded(near, foes, home);
+    if (sk.focus) this.focus_fire(near, foes);
+    if (sk.kite) this.kite(near, foes);
+  }
+
+  touch(ids) {
+    for (const id of ids) this.touched.set(id, this.g.tick);
+  }
+
+  pull_wounded(near, foes, home) {
+    const g = this.g;
+    for (const u of near) {
+      if (this.tok < 1) return;
+      if (this.role.has(u.id) || u.hp > u.maxhp * 0.3 || u.rooted || u.root_tr > 0 || u.data.boss || g.is_worker(u)) continue;
+      if (this.value(u) < 100 && !(u.data.tags ?? []).includes("heavy")) continue;      // not worth the click
+      if (!foes.some(e => !e.is_bld && g.can_engage(e, u) && g.edge_dist(e, u) < g.stat_range(e) + 2 * T)) continue;
+      const [x, y, heal] = this.heal_spot(u, near, foes, home);
+      if (!this.spend()) return;
+      this.cmd({ c: "move", ids: [u.id], x, y });
+      this.role.set(u.id, { r: "wounded", t: g.tick, heal });
+      this.touch([u.id]);
+      this.stat.pulls += 1;
+    }
+  }
+
+  heal_spot(u, near, foes, home) {
+    // where a wounded unit goes: to a surgeon (infantry) or a ready Oracle behind the line, else back home
+    // (Engineers patch machines there, and the Court heals on its Bloom)
+    const g = this.g, tags = u.data.tags ?? [];
+    const ec = this.centroid(foes);
+    const away = (x, y) => Math.hypot(x - ec[0], y - ec[1]) > Math.hypot(u.x - ec[0], u.y - ec[1]) + 1.5 * T;
+    let h = null;
+    if (tags.includes("infantry") && u.data.faction === "concord") h = minBy(near.filter(s => s.kind === "surgeon" && away(s.x, s.y)), s => Math.hypot(s.x - u.x, s.y - u.y));
+    if (!h && u.data.faction === "court" && !u.air) {
+      h = minBy(near.filter(s => s.kind === "oracle" && (s.energy ?? 0) >= 75 && s.abil_cd <= 0 && this.has_up("bloomsong") && away(s.x, s.y)), s => Math.hypot(s.x - u.x, s.y - u.y));
+    }
+    if (h) return [h.x, h.y, true];
+    // the rally point, unless the fight is there: then deeper, by the town hall
+    let [rx, ry] = this.rally_point(home);
+    if (!away(rx, ry)) [rx, ry] = [home.x, home.y + 2 * T];
+    const heal = tags.includes("mech") && u.data.faction === "concord" || u.data.faction === "court";
+    return [rx, ry, heal];
+  }
+
+  focus_fire(near, foes) {
+    // several ranged units together finish the most valuable target they can reach (casters, the wounded, what they
+    // counter), just enough of them to kill it; then they go back to attack-moving
+    const g = this.g;
+    if (this.tok < 1) return;
+    const shooters = near.filter(u => (u.data.dmg ?? 0) > 0 && g.stat_range(u) >= 2.5 * T && !this.role.has(u.id) && !u.data.boss
+                                     && !(u.order && ["cast", "snipe", "ground"].includes(u.order.t)) && !(u.noauto));
+    if (shooters.length < 3) return;
+    const cur = this.focus && g.ents.get(this.focus.id);
+    if (cur && !cur.dead && g.tick - this.focus.t < TICKS(2.5)) return;
+    let best = null, bs = 0, bin = null;
+    for (const e of foes) {
+      if (e.is_bld || g.is_worker(e)) continue;
+      const inr = shooters.filter(u => g.can_engage(u, e) && g.edge_dist(u, e) <= g.stat_range(u) + 1.5 * T);
+      if (inr.length < 2) continue;
+      let v = this.value(e) * (FOCUS_X[e.kind] ?? 1);
+      const ctr = this.ea && this.counter_score(e.kind, { kinds: this.ea.kinds, sup: 1 });
+      const burst = sum(inr, u => this.dps(u)) * 2.5;
+      const s = v / Math.max(20, e.hp) * (burst >= e.hp ? 1.6 : 1) * (1 + Math.max(0, ctr ?? 0) * 0.2);
+      if (s > bs) { bs = s; best = e; bin = inr; }
+    }
+    if (!best) return;
+    // just enough shooters to kill it in a few seconds, nearest first
+    const pick = [];
+    let dmg = 0;
+    for (const u of sortedBy(bin, u => g.edge_dist(u, best))) {
+      if (dmg >= best.hp * 1.4) break;
+      pick.push(u); dmg += this.dps(u) * 3;
+    }
+    if (pick.length < 2 || count(pick, u => u.order && u.order.t === "attack" && u.order.id === best.id) >= pick.length / 2) return;
+    if (!this.spend()) return;
+    const ids = pick.map(u => u.id);
+    this.cmd({ c: "attack", ids, tid: best.id });
+    const [gx, gy] = this.mode === "attack" && this.goal ? this.goal : [best.x, best.y];
+    this.cmd({ c: "amove", ids, x: gx, y: gy, q: true });
+    this.focus = { id: best.id, t: g.tick };
+    this.touch(ids);
+    this.stat.focus += 1;
+  }
+
+  kite(near, foes) {
+    // ranged units step back from slower or shorter-reaching attackers while they reload (one click for the group)
+    const g = this.g;
+    if (this.tok < 1) return;
+    const moves = [];
+    for (const u of near) {
+      if ((u.data.dmg ?? 0) <= 0 || u.rooted || u.root_tr > 0 || u.data.boss || u.data.minRange || this.role.has(u.id)) continue;
+      if (u.order && ["cast", "snipe", "ground", "move"].includes(u.order.t)) continue;
+      const rng = g.stat_range(u);
+      if (rng < 3.5 * T || u.cd < 0.35) continue;
+      let thr = null, td = 1e18;
+      for (const e of foes) {
+        if (e.is_bld || !g.can_engage(e, u) || (e.data.dmg ?? 0) <= 0) continue;
+        if (g.stat_range(e) > rng - 1.2 * T) continue;
+        const d = g.edge_dist(u, e);
+        if (d < td) { td = d; thr = e; }
+      }
+      if (!thr || td > g.stat_range(thr) + 2.5 * T) continue;
+      if (g.stat_speed(u) < g.stat_speed(thr) * 0.8) continue;      // can't get away from it: stand and shoot
+      const a = Math.atan2(u.y - thr.y, u.x - thr.x);
+      for (const da of [0, 0.6, -0.6, 1.2, -1.2]) {
+        const x = u.x + Math.cos(a + da) * 1.7 * T, y = u.y + Math.sin(a + da) * 1.7 * T;
+        if (u.air || g.pos_free(x, y)) { moves.push([u, x, y]); break; }
+      }
+    }
+    if (!moves.length || !this.spend()) return;
+    for (const [u, x, y] of moves.slice(0, 16)) this.cmd({ c: "move", ids: [u.id], x, y });
+    this.touch(moves.slice(0, 16).map(m => m[0].id));
+    this.stat.kites += 1;
+  }
+
+  clump(foes, cx, cy, reach, radius, own, opts = {}) {
+    // the best spot within `reach` of (cx, cy) to drop an area effect of `radius`: the value of enemies caught (those
+    // standing still count more) minus our own caught (when it hurts friends); returns [score, x, y, n] or null
+    let best = null;
+    for (const e of foes) {
+      if (e.is_bld || (opts.ground && e.air) || (opts.air === false && e.air)) continue;
+      if (Math.hypot(e.x - cx, e.y - cy) > reach) continue;
+      let v = 0, n = 0;
+      for (const f of foes) {
+        if (f.is_bld || (opts.ground && f.air)) continue;
+        if (Math.hypot(f.x - e.x, f.y - e.y) <= radius) { v += this.value(f) * (f.moved ? 0.6 : 1) * (FOCUS_X[f.kind] ?? 1); n += 1; }
+      }
+      if (own) for (const m of own) if (!m.air && Math.hypot(m.x - e.x, m.y - e.y) <= radius + 0.5 * T) v -= this.value(m) * 1.5;
+      if (!best || v > best[0]) best = [v, e.x, e.y, n];
+    }
+    return best;
+  }
+
+  casts(near, foes, home) {
+    // the Concord's abilities (the Court overrides this with its own)
+    const g = this.g, p = g.players[this.pidx];
+    for (const u of near) {
+      if (this.tok < 1) return;
+      if (u.kind === "sniper" && u.snipe_cd <= 0 && !(u.order && u.order.t === "snipe")) {
+        // Snipe the most valuable thing it can (casters, artillery, wounded heavies)
+        const sp = u.data.snipe;
+        const t = maxBy(foes.filter(e => !e.is_bld && g.edge_dist(u, e) <= sp.range * T),
+                        e => this.value(e) * (FOCUS_X[e.kind] ?? 1) * (e.hp <= sp.dmg ? 2 : 1) - e.hp * 0.2);
+        if (t && this.value(t) >= 100 && this.spend()) { this.cmd({ c: "snipe", ids: [u.id], tid: t.id }); this.touch([u.id]); this.stat.casts++; }
+      } else if (u.kind === "mortar" && u.cd <= 0 && !(u.order && u.order.t === "ground")) {
+        // shell a clump (never one with our own men in it)
+        const rng = g.stat_range(u), sr = g.stat_splash(u);
+        const best = this.clump(foes.filter(e => Math.hypot(e.x - u.x, e.y - u.y) > (u.data.minRange ?? 0) * T + T), u.x, u.y, rng, sr, near, { ground: true });
+        if (best && best[0] >= 220 && best[3] >= 3 && this.spend()) { this.cmd({ c: "ground", ids: [u.id], x: best[1], y: best[2] }); this.touch([u.id]); this.stat.casts++; }
+      } else if (u.kind === "dreadnought" && u.fuse == null && u.hp < u.maxhp * 0.2) {
+        const sd = u.data.selfDestruct, r = sd.radius * T;
+        const foe_v = sum(foes.filter(e => !e.is_bld && Math.hypot(e.x - u.x, e.y - u.y) < r), e => this.value(e));
+        const own_v = sum(near.filter(m => m !== u && Math.hypot(m.x - u.x, m.y - u.y) < r), m => this.value(m));
+        if (foe_v >= 350 && own_v < foe_v * 0.4 && this.spend()) { this.cmd({ c: "selfdestruct", ids: [u.id] }); this.stat.casts++; }
+      } else if (u.kind === "sniper" && u.data.camo && this.has_up(u.data.camo.research) && u.camo_cd <= 0 && u.target != null
+                 && !this.detector_near(u)) {
+        if (this.spend()) { this.cmd({ c: "camo", ids: [u.id] }); this.stat.casts++; }
+      } else if (u.kind === "balloon") {
+        if (!u.auto) this.cmd({ c: "miteauto", ids: [u.id] });             // a one-off setting, not a click in the fight
+        if (u.mites >= 3 && foes.some(e => !e.air && Math.hypot(e.x - u.x, e.y - u.y) < 6 * T) && this.spend()) { this.cmd({ c: "drop", ids: [u.id] }); this.stat.casts++; }
+      }
+    }
+    // Laudanum Tonic for the infantry in the thick of it
+    if (p.ups.has("tonic") && this.cfg["tonic"] && this.tok >= 1) {
+      const fighting = near.filter(u => u.target != null && u.stim <= 0 && u.hp > u.maxhp * 0.7 && (u.data.tags ?? []).includes("infantry")
+                                         && u.data.faction === "concord" && !g.is_worker(u) && !["surgeon", "sniper"].includes(u.kind));
+      if (fighting.length >= 3 && this.spend()) { this.cmd({ c: "tonic", ids: fighting.map(u => u.id) }); this.stat.casts++; }
+    }
+  }
+
+  detector_near(u) {
+    // an enemy detector we know of close to u (towers, aerostats, owls)
+    for (const k of this.known.values()) if (k.det && Math.hypot(k.x - u.x, k.y - u.y) < 13 * T) return true;
+    return this.foes.some(e => e.data.detect && Math.hypot(e.x - u.x, e.y - u.y) < 11 * T);
+  }
+
+  upkeep(mine, workers) {
+    // Concord: an engineer patches up machines resting at home and buildings once the fighting there is over
+    const g = this.g, now = g.tick, p = g.players[this.pidx];
+    if (now < (this.repair_t ?? 0) || !this.sk.wounded) return;
+    this.repair_t = now + TICKS(3);
+    const repairing = workers.filter(w => w.order && w.order.t === "repair");
+    if (repairing.length >= 2 || p.coal < 100) return;
+    const halls = this.halls();
+    const hurt = mine.filter(e => e.hp < e.maxhp * (e.is_bld ? 0.6 : 0.75) && (e.is_bld ? e.done && e.kind !== "thornwall" : (e.data.tags ?? []).includes("mech") && !e.air)
+                                  && halls.some(h => Math.hypot(e.x - h.x, e.y - h.y) < 22 * T)
+                                  && !this.foes.some(f => Math.hypot(f.x - e.x, f.y - e.y) < 12 * T)
+                                  && !repairing.some(w => w.order.id === e.id));
+    if (!hurt.length) return;
+    const t = maxBy(hurt, e => this.value(e) * (1 - e.hp / e.maxhp));
+    const w = minBy(workers.filter(w => w.order && w.order.t === "gather" && !w.carry && !this.role.has(w.id)), w => Math.hypot(w.x - t.x, w.y - t.y));
+    if (w) this.cmd({ c: "repair", ids: [w.id], tid: t.id });
+  }
+
+  summary() {
+    const s = this.stat || {};
+    return `${this.level} ${this.strat} acts ${this.acts ?? 0} timing ${this.timing ? this.timing.name + "@" + (s.timing >= 0 ? (s.timing / TICK / 60).toFixed(1) : "-") : "-"}`
+      + ` scouted ${s.scouted >= 0 ? (s.scouted / TICK / 60).toFixed(1) : "-"} waves ${this.wave} retreats ${s.retreats} relics ${s.relics}`
+      + ` kite ${s.kites} focus ${s.focus} pulls ${s.pulls} casts ${s.casts} adapt ${JSON.stringify(s.adapt)}`
+      + ` lost/killed ${JSON.stringify(Object.fromEntries(Object.entries(s.lk || {}).map(([k, v]) => [k, v.map(Math.round)])))}`;
+  }
+
+  debug() {
+    const ea = this.ea || { kinds: {}, sup: 0 };
+    const g = this.g, rl = (this.relic_ids || []).map(id => g.ents.get(id)).filter(r => r);
+    return `mode ${this.mode} thr ${this.threshold} known ${this.known ? this.known.size : 0} enemy ${JSON.stringify(ea.kinds)} roles ${this.role ? JSON.stringify([...this.role.values()].map(r => r.r)) : 0} tok ${(this.tok ?? 0).toFixed(1)}`
+      + ` relics ${JSON.stringify(rl.map(r => [Math.round(r.x / T), Math.round(r.y / T), r.ctrl, r.cap_p, +r.cap_v.toFixed(2)]))} tgt ${this.wave_tgt ? [Math.round(this.wave_tgt.x / T), Math.round(this.wave_tgt.y / T)] : "-"}`
+      + ` scout ${this.scout_id != null && g.ents.get(this.scout_id) ? [g.ents.get(this.scout_id).kind, Math.round(g.ents.get(this.scout_id).x / T), Math.round(g.ents.get(this.scout_id).y / T), JSON.stringify(this.scout_wp.map(w => [Math.round(w.x / T), Math.round(w.y / T)])), g.ents.get(this.scout_id).order && g.ents.get(this.scout_id).order.t] : "-"}`
+      + ` starts ${JSON.stringify((this.starts || []).map(s => [Math.round(s.x / T), Math.round(s.y / T), s.seen ? 1 : 0]))}`
+      + ` expanding ${this.expanding()} due ${this.expand_due(this.halls())}`;
+  }
+
+}
+
+
+// What an Automaton of each level can manage. apm: deliberate micro clicks a second (one order to a unit or a group,
+// as a player clicks), spent only in the one fight it is watching; burst: how many it can save up. fog: it only knows
+// what it has seen (easy peeks). adapt: how strongly it answers the enemy army it saw; retreat: it falls back when
+// the fight in front of it is weaker than this share of the enemy's; relics/spires: how many it bothers to hold;
+// guard: when the enemy army it saw (or early on, could expect) outweighs its own, army and a defence come first.
+const SKILL = {
+  "easy":    { "apm": 0.4, "burst": 1, "fog": false, "scout": false, "adapt": 0,   "kite": false, "focus": false, "wounded": false, "relics": 1, "spires": 0, "timing": false, "retreat": 0,    "guard": false },
+  "normal":  { "apm": 0.8, "burst": 1, "fog": true,  "scout": true,  "adapt": 0.4, "kite": false, "focus": false, "wounded": true,  "relics": 2, "spires": 0, "timing": true,  "retreat": 0.4,  "guard": false },
+  "hard":    { "apm": 3.5, "burst": 4, "fog": true,  "scout": true,  "adapt": 1.0, "kite": true,  "focus": true,  "wounded": true,  "relics": 3, "spires": 1, "timing": true,  "retreat": 0.5,  "guard": true },
+};
+SKILL["cheater"] = SKILL["hard"];
+
+// Timing pushes: a deliberate first attack when a milestone is reached (a research done, enough of a unit) with at
+// least `sup` army supply; each Automaton picks one for its strategy. `by`: past this (seconds) it goes anyway if the
+// army is big enough, and gives the timing up a while later.
+const TIMINGS = {
+  "bio":   [{ name: "tonic", research: "tonic", sup: 22, by: 480 }, { name: "flamers", units: { flamer: 4 }, sup: 24, by: 500 },
+            { name: "rifles+1", research: "infWeapons", sup: 26, by: 520 }],
+  "mech":  [{ name: "walkers", units: { walker: 5 }, sup: 24, by: 540 }, { name: "ironclads", units: { ironclad: 2 }, sup: 30, by: 660 },
+            { name: "boilers", research: "mechWeapons", sup: 28, by: 600 }],
+  "air":   [{ name: "gyros", units: { gyro: 6 }, sup: 20, by: 540 }, { name: "dreadnought", units: { dreadnought: 1 }, sup: 30, by: 720 }],
+  "rush":  [{ name: "rush", sup: 8, by: 240 }, { name: "rush+", sup: 12, by: 300 }],
+  "fey":   [{ name: "hunters", research: "patientHunter", sup: 22, by: 540 }, { name: "spears", units: { sentinel: 8 }, sup: 24, by: 520 },
+            { name: "storm", units: { stormcaller: 2 }, sup: 26, by: 600 }],
+  "beast": [{ name: "charge", research: "boarCharge", sup: 18, by: 420 }, { name: "wolves", units: { wolf: 12 }, sup: 16, by: 330 },
+            { name: "spitters", units: { spitter: 5 }, sup: 24, by: 540 }],
+  "mixed": [{ name: "charge", research: "boarCharge", sup: 22, by: 480 }, { name: "fey+1", research: "feyWeapons", sup: 26, by: 560 }],
+};
+
+// Units an adapting Automaton may add to a building's plan mix as counters ("hatch": the Brood Hollows).
+const POOL = {
+  "concord": { "barracks": ["rifleman", "flamer", "rocketeer", "sniper"], "foundry": ["walker", "spider", "ironclad", "mortar"],
+               "aerodrome": ["gyro", "dreadnought"] },
+  "court":   { "glade": ["archer", "sentinel", "veilblade"], "moonwell": ["stormcaller", "thornweaver"],
+               "hatch": ["wolf", "boar", "spitter", "swarm", "roc", "behemoth", "glimmerwing"] },
+};
+
+// Worth more than their price as targets (focus fire, Snipe, area spells): casters, healers and artillery.
+const FOCUS_X = { "stormcaller": 2.2, "thornweaver": 2, "oracle": 1.8, "surgeon": 1.8, "sniper": 1.8, "mortar": 1.8, "glimmerwing": 1.5,
+                  "spitter": 1.2, "rocketeer": 1.2, "balloon": 1.4, "duskowl": 1.3 };
+
+// How well unit kind a trades against kind b for equal cost (a rough Lanchester estimate from data.json, so it follows
+// balance changes): log of (a's damage a second on b x a's health) over (b's on a x b's health), each per cost^1.5.
+// Positive: a wins. Only units with a weapon (or Call Lightning) are rated.
+let _CTR = null;
+function _shot(a, b) {
+  // a's best damage a second against b (unit data), after armour, piercing, bonuses and splash
+  const air = (b.tags ?? []).includes("air");
+  const ws = [];
+  const tg = a.targets ?? "both";
+  if ((a.dmg ?? 0) > 0 && (tg === "both" || tg === (air ? "air" : "ground"))) ws.push([a, 1]);
+  if (air && a.aa) ws.push([a.aa, a.aa.upgrade ? 0.6 : 1]);
+  if (air && a.aaUp) ws.push([a.aaUp, 0.7]);
+  if (a.lightning && !air) ws.push([{ dmg: a.lightning.dmg, cd: 9, splash: a.lightning.radius, ap: "full" }, 1]);
+  let best = 0;
+  for (const [w, f] of ws) {
+    let dmg = w.dmg;
+    const bonus = w.bonus ?? a.bonus ?? {};
+    for (const t of (b.tags ?? [])) dmg += bonus[t] ?? 0;
+    const ap = w.ap ?? a.ap ?? "none";
+    const arm = ap === "full" ? 0 : (ap === "light" ? (b.armor ?? 0) / 2 : (b.armor ?? 0));
+    let dps = Math.max(0.5, dmg * (1 - Math.min(ARMOR_CAP, ARMOR_PCT * arm))) / (w.cd ?? a.cd ?? 1);
+    if (w.splash) dps *= 1 + w.splash * ((b.radius ?? 0.5) < 0.5 ? 2.2 : 0.7);      // small units bunch up
+    best = Math.max(best, dps * f);
+  }
+  return best;
+}
+function counter_table() {
+  if (_CTR) return _CTR;
+  _CTR = {};
+  const rated = Object.keys(UNITS).filter(k => !UNITS[k].boss && k !== "mite" && !(UNITS[k].tags ?? []).includes("worker")
+                                              && ((UNITS[k].dmg ?? 0) > 0 || UNITS[k].lightning));
+  const cost = (d) => Math.max(25, (d.cost[0] + d.cost[1]) / (d.pack ?? 1));
+  for (const a of rated) {
+    const A = UNITS[a];
+    _CTR[a] = {};
+    for (const b of rated) {
+      const B = UNITS[b];
+      const ab = _shot(A, B), ba = _shot(B, A);
+      let s;
+      if (ab <= 0 && ba <= 0) s = 0;
+      else if (ab <= 0) s = -2.5;
+      else if (ba <= 0) s = 2.5;
+      else {
+        // reach: the longer-ranged side gets shots in while the other closes (and melee crowds can't all strike)
+        const rf = Math.min(1.7, Math.max(0.6, 1 + 0.1 * ((A.range ?? 0) - (B.range ?? 0))));
+        s = Math.log(ab * A.hp * rf / Math.pow(cost(A), 1.5)) - Math.log(ba * B.hp / Math.pow(cost(B), 1.5));
+        s = Math.max(-2.5, Math.min(2.5, s));
+      }
+      _CTR[a][b] = s;
+    }
+  }
+  return _CTR;
 }
 
 
@@ -5769,6 +7429,10 @@ class CourtAI extends AI {
     const home = first(groves, gr => gr.done) ?? groves[0];
     const sprigs = mine.filter(e => e.kind === "sprig");
     const army = mine.filter(e => !e.is_bld && e.kind !== "sprig" && !e.illusion);
+    this.tac_init();
+    this.intel(mine);
+    this.scout_think(army, sprigs, home);
+    this._pressed = this.pressed(mine, army);
     const counts = {};
     for (const e of mine) {
       if (e.is_bld) {
@@ -5828,7 +7492,7 @@ class CourtAI extends AI {
     const want = Math.min(vents.length * 3 + coal_want + 3, 44);
     for (const gr of groves) {
       if (gr.done && gr.queue.length < this.cfg["queue"] && sprigs.length + sum(groves, x => x.queue.length) < want) {
-        if (p.aether >= 50) {
+        if (p.aether >= 50 && p.used < p.cap) {
           this.cmd({c: "train", ids: [gr.id], kind: "sprig"});
         }
       }
@@ -5843,7 +7507,9 @@ class CourtAI extends AI {
     }
     // build order (saving up for an expansion comes first once it's due)
     let reserve = [0, 0];
-    const exp_due = this.expand_due(groves);
+    const behind = this.behind(army);
+    if (behind) this.defend_build(mine, home, "thornspitter", counts);
+    const exp_due = this.expand_due(groves) && !behind;
     if (exp_due) {
       reserve = [0, 350];
     }
@@ -5852,6 +7518,7 @@ class CourtAI extends AI {
       planned[kind] = (planned[kind] ?? 0) + 1;
       if ((counts[kind] ?? 0) < planned[kind] && this.due(at, p.used)) {
         const d = BLDS[kind];
+        if (behind && !truthy(d.trains) && kind !== "hollow") break;
         if (g.reqs_met(me, d.requires ?? null)) {
           const need = [d["cost"][0] + reserve[0], d["cost"][1] + reserve[1]];
           if (teq(reserve, [0, 0])) {
@@ -5874,8 +7541,8 @@ class CourtAI extends AI {
     if (exp_due && p.aether >= 350) {
       AI.prototype.expand.call(this, home);
     }
-    // research
-    for (const b of (this.cfg["research"] ? mine : [])) {
+    // research (not while the enemy army outweighs ours, unless coal piles up)
+    for (const b of (this.cfg["research"] && (!behind || p.coal > 250) ? mine : [])) {
       if (b.is_bld && b.done && truthy(b.data.research) && !b.queue.length) {
         for (const r of this.plan["research"]) {
           if (b.data["research"].includes(r) && this.can_research(r)) {
@@ -5890,24 +7557,30 @@ class CourtAI extends AI {
         }
       }
     }
+    if (!this._pressed && !behind) reserve = this.adapt_build(home, counts, reserve);     // a counter or the next tier
     reserve = this.boss_think(mine, home, reserve);      // the Dragon, late in the game
+    if (this._pressed) reserve = [0, 0];                 // under attack: every coin goes to the army
     // fey production
     for (const b of mine) {
-      if (b.is_bld && b.done && (b.kind in this.plan["mix"]) && b.queue.length < this.cfg["queue"]) {
-        this.produce_from(b, this.plan["mix"][b.kind], reserve, home);
+      if (b.is_bld && b.done && truthy(b.data.trains) && b.kind !== "heartgrove" && b.queue.length < this.cfg["queue"]) {
+        const mix = this.mix_for(b.kind);
+        if (mix.length) this.produce_from(b, mix, reserve, home);
       }
     }
     // beast hatching: spend Brood charges as they come
     const hol = mine.filter(b => b.is_bld && b.done && truthy(b.data.brood));
-    if (hol.length && this.plan["hatch"].length) {
-      const opts = this.plan["hatch"].filter(([k, w]) => g.reqs_met(me, UNITS[k].requires ?? null));
+    const hmix = this.mix_for("hatch");
+    const hopts = hmix.filter(([k, w]) => g.reqs_met(me, UNITS[k].requires ?? null));
+    if (hol.length && hopts.length) {
+      const opts = hopts;
       let k = this.next_unit.get("hatch");
       if (!opts.some(o => o[0] === k)) {
         k = random.choices(opts.map(o => o[0]), opts.map(o => o[1]))[0];
         this.next_unit.set("hatch", k);
       }
       const d = UNITS[k];
-      if (Math.max(...hol.map(b => b.charges)) >= d["charges"] && p.coal - reserve[0] >= d["cost"][0] && p.aether - reserve[1] >= d["cost"][1]) {
+      if (Math.max(...hol.map(b => b.charges)) >= d["charges"] && p.coal - reserve[0] >= d["cost"][0] && p.aether - reserve[1] >= d["cost"][1]
+          && p.used + d.supply * (d.pack ?? 1) <= p.cap) {
         this.cmd({c: "hatch", ids: hol.map(b => b.id), kind: k});
         this.next_unit.delete("hatch");
       }
@@ -5918,15 +7591,15 @@ class CourtAI extends AI {
         }
       }
     }
-    this.abilities(army, home);
     this.detection(mine, army, home, "watcher", "sprig");
-    this.claim_relics(home, sprigs);
+    this.relics_think(army, sprigs, home);
     this.army_control(mine, army, home);
+    this.micro(army, home);                // spells, the wounded, focus fire, kiting: in the one fight it watches
   }
 
   produce_from(b, mix, reserve, home) {
     const g = this.g, p = this.g.players[this.pidx];
-    const opts = mix.filter(([k, w]) => g.reqs_met(this.pidx, UNITS[k].requires ?? null));
+    const opts = mix.filter(([k, w]) => UNITS[k] && g.reqs_met(this.pidx, UNITS[k].requires ?? null) && (b.data.trains ?? []).includes(k));
     if (!opts.length) {
       return;
     }
@@ -5936,7 +7609,7 @@ class CourtAI extends AI {
       this.next_unit.set(b.id, k);
     }
     const d = UNITS[k];
-    if (p.coal - reserve[0] >= d["cost"][0] && p.aether - reserve[1] >= d["cost"][1]) {
+    if (p.coal - reserve[0] >= d["cost"][0] && p.aether - reserve[1] >= d["cost"][1] && p.used + (d.supply ?? 0) <= p.cap) {
       this.cmd({c: "train", ids: [b.id], kind: k});
       this.next_unit.delete(b.id);
     }
@@ -5946,23 +7619,35 @@ class CourtAI extends AI {
     }
   }
 
-  abilities(army, home) {
+  casts(army, foes, home) {
+    // the Court's spells and abilities, in the fight it is watching (each cast is a click from the budget)
     const g = this.g;
-    const foes = [];
-    for (const e of g.ents.values()) {
-      if (e.owner >= 0 && e.owner !== this.pidx && !e.is_bld && !e.hidden && !e.dead) foes.push(e);
-    }
+    foes = foes.filter(e => !e.is_bld);
     if (!foes.length) {
       return;
     }
     const ups = g.players[this.pidx].ups;
     const has_res = (spec) => !spec.research || ups.has(spec.research);
+    const real = this.cmd;
+    this.cmd = (m) => { if (this.spend()) { real.call(this, m); this.stat.casts += 1; if (m.ids) this.touch(m.ids); } };
+    try {
+      this.court_casts(army, foes, home, ups, has_res);
+    } finally {
+      delete this.cmd;                 // back to the prototype's
+    }
+  }
+
+  court_casts(army, foes, home, ups, has_res) {
+    const g = this.g;
     for (const u of army) {
+      if (this.tok < 1) return;
       if (u.kind === "oracle" && u.abil_cd <= 0 && !(truthy(u.order) && u.order.t === "cast")) {
-        // Healing Bloom under a hurt group (once researched)
+        // Healing Bloom under a hurt group, or under a wounded unit we pulled back to it (once researched)
         const hurt = army.filter(f => !f.air && f.hp < f.maxhp * 0.7 && Math.hypot(f.x - u.x, f.y - u.y) < 7 * T);
-        if (has_res(u.data.bloomheal) && hurt.length >= 3 && (u.energy || 0) >= u.data.bloomheal.energy) {
-          const cx = sum(hurt, f => f.x) / hurt.length, cy = sum(hurt, f => f.y) / hurt.length;
+        const pulled = hurt.filter(f => this.role.has(f.id) && Math.hypot(f.x - u.x, f.y - u.y) < 3 * T && this.value(f) >= 150);
+        if (has_res(u.data.bloomheal) && (hurt.length >= 3 || pulled.length) && (u.energy || 0) >= u.data.bloomheal.energy) {
+          const grp = hurt.length >= 3 ? hurt : pulled;
+          const cx = sum(grp, f => f.x) / grp.length, cy = sum(grp, f => f.y) / grp.length;
           this.cmd({c: "bloomheal", ids: [u.id], x: cx, y: cy});
           continue;
         }
@@ -5997,38 +7682,46 @@ class CourtAI extends AI {
         if (light >= 3 || (feet.length >= 1 && u.hp < u.maxhp * 0.5)) {
           this.cmd({c: "stomp", ids: [u.id]});
         }
-      } else if (u.kind === "sentinel") {
+      } else if (truthy(u.data.root)) {
+        // units that can take root (if any still can): root when the fight comes to them, uproot when it's gone
         const close = any(foes, e => Math.hypot(e.x - u.x, e.y - u.y) < 5 * T && !e.air);
         if (close && !u.rooted && (u.target || !this.attacking)) {
           this.cmd({c: "root", ids: [u.id]});
         } else if (u.rooted && !any(foes, e => Math.hypot(e.x - u.x, e.y - u.y) < 8 * T)) {
           this.cmd({c: "root", ids: [u.id]});
         }
-      } else if (u.kind === "veilblade" && u.abil_cd <= 0 && u.hp < u.maxhp * 0.4) {
-        this.cmd({c: "mirror", ids: [u.id], x: home.x, y: home.y});
-      } else if (["stormcaller", "thornweaver"].includes(u.kind) && !(truthy(u.order) && u.order.t === "cast")) {
-        const near = foes.filter(e => Math.hypot(e.x - u.x, e.y - u.y) < 9 * T);
-        if (!near.length) {
-          continue;
-        }
-        const best = maxBy(near, e => count(near, f => Math.hypot(f.x - e.x, f.y - e.y) < 2.2 * T));
-        const crowd = count(near, f => Math.hypot(f.x - best.x, f.y - best.y) < 2.2 * T);
-        const fliers = count(near, f => f.air && Math.hypot(f.x - best.x, f.y - best.y) < 2.5 * T);
-        if (u.kind === "stormcaller" && u.energy >= 50 && u.abil_cd <= 0) {
-          // lightning hurts our own units too: strike where enemy ground units bunch up and none of ours stand
-          const lr = (u.data.lightning.radius + 0.6) * T;
-          const ground = near.filter(e => !e.air);
-          const pick = maxBy(ground, e => count(ground, f => Math.hypot(f.x - e.x, f.y - e.y) < lr)
-                                          - 3 * count(army, f => !f.air && Math.hypot(f.x - e.x, f.y - e.y) < lr));
-          if (pick && count(ground, f => Math.hypot(f.x - pick.x, f.y - pick.y) < lr) >= 2
-              && !any(army, f => !f.air && f !== u && Math.hypot(f.x - pick.x, f.y - pick.y) < lr)) {
-            this.cmd({c: "lightning", ids: [u.id], x: pick.x, y: pick.y});
+      } else if (u.kind === "veilblade" && u.abil_cd <= 0) {
+        if (u.hp < u.maxhp * 0.4) {
+          this.cmd({c: "mirror", ids: [u.id], x: home.x, y: home.y});           // slip away home
+        } else if (u.hp > u.maxhp * 0.7) {
+          // blink onto a caster or artillery piece behind their line
+          const prey = maxBy(foes.filter(e => !e.air && (FOCUS_X[e.kind] ?? 0) >= 1.5 && Math.hypot(e.x - u.x, e.y - u.y) < u.data.mirror.range * T
+                                              && Math.hypot(e.x - u.x, e.y - u.y) > 3 * T), e => this.value(e) * FOCUS_X[e.kind]);
+          if (prey) {
+            this.cmd({c: "mirror", ids: [u.id], x: prey.x, y: prey.y});
+            this.cmd({c: "attack", ids: [u.id], tid: prey.id, q: true});
           }
-        } else if (u.kind === "thornweaver" && u.abil_cd <= 0) {
-          if (u.energy >= 125 && ((ups.has("graspingRoots") && fliers >= 2) || crowd - fliers >= 4)) {
-            this.cmd({c: "roots", ids: [u.id], x: best.x, y: best.y});
-          } else if (ups.has("blightbloom") && u.energy >= 100 && crowd >= 3) {
-            this.cmd({c: "blight", ids: [u.id], x: best.x, y: best.y});
+        }
+      } else if (u.kind === "duskowl" && u.abil_cd <= 0 && u.data.veil && u.hp < u.maxhp * 0.6
+                 && foes.some(e => g.can_engage(e, u) && g.edge_dist(e, u) < g.stat_range(e) + T)) {
+        this.cmd({c: "veil", ids: [u.id]});
+      } else if (["stormcaller", "thornweaver"].includes(u.kind) && !(truthy(u.order) && u.order.t === "cast") && u.abil_cd <= 0) {
+        if (u.kind === "stormcaller" && u.energy >= u.data.lightning.energy) {
+          // lightning hurts our own units too: strike the most valuable clump of enemies none of ours stand in
+          const sp = u.data.lightning;
+          const best = this.clump(foes, u.x, u.y, sp.range * T, (sp.radius + 0.3) * T, army, { ground: true });
+          if (best && best[0] >= 150 && (best[3] >= 2 || best[0] >= 250)) this.cmd({c: "lightning", ids: [u.id], x: best[1], y: best[2]});
+        } else if (u.kind === "thornweaver") {
+          const rt = u.data.roots, bl = u.data.blight;
+          const air_ok = ups.has(rt.airResearch);
+          if (u.energy >= rt.energy) {
+            // Grasping Roots: pin a valuable group in place (aircraft too, with Deep Roots)
+            const best = this.clump(foes, u.x, u.y, rt.range * T, rt.radius * T, null, { ground: !air_ok });
+            if (best && best[0] >= 400 && best[3] >= 3) { this.cmd({c: "roots", ids: [u.id], x: best[1], y: best[2]}); continue; }
+          }
+          if (has_res(bl) && u.energy >= bl.energy) {
+            const best = this.clump(foes, u.x, u.y, bl.range * T, bl.radius * T, null, { ground: true });
+            if (best && best[0] >= 300 && best[3] >= 3) this.cmd({c: "blight", ids: [u.id], x: best[1], y: best[2]});
           }
         }
       }
@@ -6044,7 +7737,8 @@ class CourtAI extends AI {
   builder(near) {
     let best = null, bd = 1e18;
     for (const e of this.g.ents.values()) {
-      if (e.owner === this.pidx && e.kind === "sprig" && !(truthy(e.order) && e.order.t === "build")) {
+      if (e.owner === this.pidx && e.kind === "sprig" && !(truthy(e.order) && ["build", "sacrifice", "capture"].includes(e.order.t))
+          && !(this.role && this.role.has(e.id))) {
         const d = Math.hypot(e.x - near[0], e.y - near[1]) + e.carry * 40;
         if (d < bd) {
           best = e; bd = d;
@@ -6213,7 +7907,8 @@ const LocalServer = (() => {
       this.name = name;
       this.host = host;
       this.slots = [];  // {cid: int|null, ai: bool, name: str, level?, faction}
-      this.map = "CR";  // map id (MAPS in game_a.js)
+      this.map = DEFAULT_MAP[1];  // map id (MAPS in game_a.js)
+      this.map_auto = true;       // not picked by the host: follows the number of seats (see auto_map)
       this.seed = null; // fixed seed from a map code, or null for a fresh map each game
       this.game = null;
       this.task = null;
@@ -6239,13 +7934,30 @@ const LocalServer = (() => {
     }
   }
 
+  // A map the host hasn't picked follows the number of seats (DEFAULT_MAP: the 1v1 map, the 4-player map for three,
+  // the 2v2 map for four); a picked map too small for the seats gives way to the default too.
+  function auto_map(r) {
+    if (r.game) return;
+    const n = Math.max(1, Math.min(MAX_SLOTS, r.slots.length));
+    if (r.map_auto || MAPS[r.map].players < n) {
+      r.map = DEFAULT_MAP[n];
+      r.seed = null;
+      r.map_auto = true;
+    }
+  }
+
   function push_room(r) {
+    auto_map(r);
+    const mt = MAPS[r.map].teams;
     for (const c of r.humans()) {
       c.ws.send({"t": "room", "id": r.id, "name": r.name, "host": r.host, "started": r.game != null,
                  "map": r.map, "code": r.seed != null ? map_code(r.map, r.seed) : null,
-                 "maps": Object.keys(MAPS).map(k => ({"id": k, "name": MAPS[k].name, "players": MAPS[k].players, "desc": MAPS[k].desc})),
+                 "maps": Object.keys(MAPS).map(k => ({"id": k, "name": MAPS[k].name, "players": MAPS[k].players, "desc": MAPS[k].desc,
+                                                      "teams": !!MAPS[k].team_map, "fixed": !!MAPS[k].fixed})),
+                 // teams fixed by seat on this map for this many players (2v2 map), else null (the lobby sets them)
+                 "mapTeams": mt ? (mt[r.slots.length] ?? null) : null,
                  "you": c.id, "slots": r.slots.map(s => ({"name": s.name, "ai": s.ai, "cid": s.cid, "level": s.level ?? null,
-                                                          "faction": s.faction ?? "concord"}))});
+                                                          "faction": s.faction ?? "concord", "team": s.team ?? null}))});
     }
   }
 
@@ -6317,7 +8029,7 @@ const LocalServer = (() => {
         } catch (err) {
           console.error(err);
         }
-        send_now = true;                                           // every tick: smooth, prompt motion
+        send_now = g.tick % 2 === 0 || r.humans().length > 1;     // 15 a second alone (the client carries motion on), every tick online
       } else {
         r.idle = (r.idle ?? 0) + 1;
         send_now = r.idle % 10 === 0;
@@ -6368,7 +8080,9 @@ const LocalServer = (() => {
 
     let factions = r.slots.map(s => s.faction ?? "concord");
     factions = factions.map(f => (f === "random" ? random.choice(["concord", "court"]) : f));
-    r.game = new Game(r.slots.map((s, i) => [s.name, s.ai, factions[i]]), send, broadcast, r.seed, r.map);
+    // lobby teams count with three or more seats (the lobby only offers them then)
+    const lobby_teams = r.slots.length > 2;
+    r.game = new Game(r.slots.map((s, i) => [s.name, s.ai, factions[i], lobby_teams ? (s.team ?? null) : null]), send, broadcast, r.seed, r.map);
     r.paused = null; r.pauses = new Map();
     const ais = [];
     for (let i = 0; i < r.slots.length; i++) {
@@ -6448,6 +8162,16 @@ const LocalServer = (() => {
           push_room(r);
         }
       }
+    } else if (t === "team" && r && !r.game) {
+      // team per seat (null = free for all); maps with fixed teams ignore it
+      const i = m.i, tm = m.team;
+      if (Number.isInteger(i) && 0 <= i && i < r.slots.length && (tm === null || [0, 1, 2, 3].includes(tm))) {
+        const sl = r.slots[i];
+        if (sl.cid === c.id || (sl.ai && r.host === c.id)) {
+          sl.team = tm;
+          push_room(r);
+        }
+      }
     } else if (t === "aiLevel" && r && r.host === c.id && !r.game) {
       const i = m.i, lv = m.level;
       if (Number.isInteger(i) && 0 <= i && i < r.slots.length && r.slots[i].ai && ["easy", "normal", "hard", "cheater"].includes(lv)) {
@@ -6469,15 +8193,26 @@ const LocalServer = (() => {
           c.ws.send({"t": "msg", "text": "That isn't a valid map code."});
           return;
         }
+        if (MAPS[pc[0]].players < r.slots.length) {
+          c.ws.send({"t": "msg", "text": `${MAPS[pc[0]].name} is a map for ${MAPS[pc[0]].players} players.`});
+          return;
+        }
         [r.map, r.seed] = pc;
+        r.map_auto = false;
       } else if (typeof m.id === "string" && Object.prototype.hasOwnProperty.call(MAPS, m.id)) {
         r.map = m.id;
         r.seed = null;
+        r.map_auto = false;
       }
       push_room(r);
     } else if (t === "start" && r && r.host === c.id && !r.game) {
       if (r.slots.length > MAPS[r.map].players) {
         c.ws.send({"t": "msg", "text": `${MAPS[r.map].name} is a map for ${MAPS[r.map].players} players.`});
+        return;
+      }
+      const tms = r.slots.map(s => s.team ?? null);
+      if (!MAPS[r.map].teams && r.slots.length > 2 && tms.every(x => x != null && x === tms[0])) {
+        c.ws.send({"t": "msg", "text": "Everyone is on the same team: put someone on another team (or no team)."});
         return;
       }
       start_game(r);   // a lone commander may start a sandbox game (the client warns first)
@@ -6512,7 +8247,7 @@ const LocalServer = (() => {
       }
     } else if (t === "ready" && r && r.game) {
       r.ready.add(c.id);
-    } else if (t === "cmd" && r && r.game && !r.paused && !r.waiting && !(r.countdown > 0)) {
+    } else if (t === "cmd" && r && r.game && (!r.paused || (m && m.c === "surrender")) && !r.waiting && !(r.countdown > 0)) {
       const i = r.slots.findIndex(s => s.cid === c.id);
       const pidx = i >= 0 ? i : null;
       if (pidx != null) {

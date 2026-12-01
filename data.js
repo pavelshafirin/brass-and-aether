@@ -46,13 +46,13 @@ window.GAME_DATA = {
    ],
    "supply": 1,
    "time": 24,
-   "hp": 50,
+   "hp": 55,
    "armor": 0,
    "speed": 2.75,
    "radius": 0.32,
    "dmg": 8.0,
    "range": 5,
-   "cd": 1.45,
+   "cd": 1.3,
    "sight": 9,
    "tags": [
     "infantry"
@@ -71,15 +71,14 @@ window.GAME_DATA = {
    ],
    "supply": 2,
    "time": 32,
-   "hp": 110,
+   "hp": 90,
    "armor": 1,
    "speed": 2.5,
    "radius": 0.4,
-   "dmg": 4.0,
-   "splash": 0.7,
+   "dmg": 2,
+   "splash": 1.2,
    "bonus": {
-    "infantry": 3,
-    "plant": 6
+    "infantry": 4.5
    },
    "range": 2.2,
    "cd": 0.28,
@@ -93,29 +92,27 @@ window.GAME_DATA = {
    "requires": [
     "academy"
    ],
-   "desc": "Pressurised naphtha projector. Roasts packed infantry at close range and burns plant creatures (Oakheart Sentinels). Cannot hit air.",
+   "desc": "Pressurised naphtha projector with a wide splash. Roasts packed infantry at close range (Thornspears, archers) and a pack of beasts; a few alone get picked off before they reach anything. Cannot hit air.",
    "faction": "concord"
   },
   "rocketeer": {
    "name": "Rocketeer",
    "cost": [
     100,
-    50
+    25
    ],
    "supply": 2,
    "time": 38,
-   "hp": 70,
+   "hp": 100,
    "armor": 0,
    "speed": 2.4,
    "radius": 0.36,
-   "dmg": 9.6,
+   "dmg": 36,
    "bonus": {
-    "mech": 20,
-    "structure": 10,
-    "beast": 8
+    "structure": 10
    },
-   "range": 6,
-   "cd": 2.6,
+   "range": 7,
+   "cd": 2.4,
    "sight": 10,
    "tags": [
     "infantry"
@@ -125,19 +122,16 @@ window.GAME_DATA = {
    "requires": [
     "academy"
    ],
-   "desc": "Fires Congreve rockets that partly pierce armour and ignore the armour of buildings. Excels against machines and structures. With Proximity Fuses (Royal Academy, late) they also shoot down aircraft; Shaped Charges make them pierce armour completely.",
+   "desc": "Fires long-range Congreve rockets that partly pierce armour and ignore the armour of buildings: the answer to heavily armoured machines, big beasts and structures, outranging the Ironclad. Slow to reload, so it wastes its rockets on cheap, quick foes. With Proximity Fuses (Royal Academy, late) they also shoot down aircraft; Shaped Charges make them pierce armour completely.",
    "targets": "ground",
    "faction": "concord",
    "ap": "light",
    "antiBuilding": true,
    "aa": {
-    "dmg": 9.6,
-    "range": 6,
-    "cd": 2.6,
+    "dmg": 36,
+    "range": 7,
+    "cd": 2.4,
     "weapon": "rocket",
-    "bonus": {
-     "mech": 20
-    },
     "upgrade": "proxFuses"
    }
   },
@@ -154,7 +148,7 @@ window.GAME_DATA = {
    "speed": 2.6,
    "radius": 0.32,
    "dmg": 0,
-   "heal": 2,
+   "heal": 2.5,
    "range": 4,
    "cd": 1,
    "sight": 9,
@@ -176,11 +170,11 @@ window.GAME_DATA = {
    ],
    "supply": 3,
    "time": 61,
-   "hp": 60,
+   "hp": 70,
    "armor": 0,
    "speed": 2.4,
    "radius": 0.34,
-   "dmg": 16.0,
+   "dmg": 20.0,
    "bonus": {
     "infantry": 8
    },
@@ -200,7 +194,7 @@ window.GAME_DATA = {
     "dmg": 150,
     "range": 12,
     "channel": 1.5,
-    "cooldown": 25,
+    "cooldown": 20,
     "ap": "light",
     "apUp": {
      "upgrade": "steelcore",
@@ -224,11 +218,14 @@ window.GAME_DATA = {
    ],
    "supply": 2,
    "time": 24,
-   "hp": 90,
+   "hp": 120,
    "armor": 0,
    "speed": 4.2,
    "radius": 0.48,
-   "dmg": 4.0,
+   "dmg": 6.0,
+   "bonus": {
+    "infantry": 3
+   },
    "range": 0.6,
    "cd": 0.55,
    "sight": 10,
@@ -249,12 +246,12 @@ window.GAME_DATA = {
    ],
    "supply": 3,
    "time": 40,
-   "hp": 220,
-   "armor": 1,
-   "speed": 1.8,
+   "hp": 240,
+   "armor": 3,
+   "speed": 1.6,
    "radius": 0.55,
-   "dmg": 14.4,
-   "range": 5.5,
+   "dmg": 16,
+   "range": 5,
    "cd": 1.2,
    "sight": 10,
    "tags": [
@@ -262,7 +259,11 @@ window.GAME_DATA = {
    ],
    "hotkey": "W",
    "weapon": "autocannon",
-   "desc": "Two-legged boiler-driven war machine with twin autocannons.",
+   "fireOnMove": true,
+   "traits": [
+    "Fires on the move"
+   ],
+   "desc": "Two-legged boiler-driven war machine with twin autocannons that keep firing while it walks, so it can back away and shoot. Slow: quicker units can catch it or run rings round it.",
    "targets": "both",
    "faction": "concord"
   },
@@ -275,10 +276,10 @@ window.GAME_DATA = {
    "supply": 4,
    "time": 84,
    "hp": 500,
-   "armor": 3,
+   "armor": 5,
    "speed": 1.9,
    "radius": 0.75,
-   "dmg": 24.0,
+   "dmg": 30.0,
    "splash": 0.5,
    "range": 6.5,
    "cd": 2.0,
@@ -314,11 +315,11 @@ window.GAME_DATA = {
    "armor": 0,
    "speed": 1.6,
    "radius": 0.6,
-   "dmg": 24,
+   "dmg": 40,
    "splash": 1.4,
    "range": 11,
    "minRange": 3,
-   "cd": 6.0,
+   "cd": 5.0,
    "sight": 11,
    "tags": [
     "mech",
@@ -347,11 +348,11 @@ window.GAME_DATA = {
    ],
    "supply": 2,
    "time": 30,
-   "hp": 90,
+   "hp": 100,
    "armor": 0,
    "speed": 4.6,
    "radius": 0.45,
-   "dmg": 4.0,
+   "dmg": 6.0,
    "range": 4,
    "cd": 0.7,
    "sight": 10,
@@ -413,9 +414,10 @@ window.GAME_DATA = {
    "armor": 2,
    "speed": 1.4,
    "radius": 1.0,
-   "dmg": 27.2,
+   "dmg": 40,
+   "splash": 0.7,
    "range": 6.5,
-   "cd": 2.4,
+   "cd": 2.2,
    "sight": 11,
    "tags": [
     "mech",
@@ -438,7 +440,7 @@ window.GAME_DATA = {
     "works",
     "dock"
    ],
-   "desc": "Flying battleship. Its fixed bow cannon needs the ship turned toward the target. Research Flak Turret at the Airship Dock to add a dorsal anti-air gun that fires in any direction. Self-Destruct (D): explodes after 2s, hurting everything nearby, friend or foe.",
+   "desc": "Flying battleship. Its fixed bow cannon needs the ship turned toward the target. Research Flak Turret at the Airship Dock to add a dorsal anti-air gun that fires in any direction. Self-Destruct (D): explodes after 4s, hurting everything nearby, friend or foe.",
    "turn": 2.0,
    "faction": "concord",
    "accel": 1.4,
@@ -548,11 +550,11 @@ window.GAME_DATA = {
    "time": 24,
    "hp": 65,
    "armor": 0,
-   "speed": 2.9,
+   "speed": 3.0,
    "radius": 0.32,
    "dmg": 4.8,
-   "range": 5,
-   "cd": 0.85,
+   "range": 4.75,
+   "cd": 0.95,
    "sight": 9,
    "tags": [
     "infantry",
@@ -561,48 +563,39 @@ window.GAME_DATA = {
    "weapon": "thorn",
    "targets": "both",
    "hotkey": "R",
-   "desc": "Elf archer with briar-thorn arrows. Quick, light shots at ground and air; strong on Bloom where it moves faster. With Patient Hunter (Glade Court), an archer that hasn't shot for 4 seconds looses an empowered arrow for double damage.",
+   "desc": "Elf archer with briar-thorn arrows. Quick, light shots at ground and air. Faster than Riflemen (more so on your Bloom) but a little shorter-ranged: pick the fights, don't trade evenly. With Patient Hunter (Glade Court), an archer that holds its fire for two shots' worth of time looses an empowered arrow for 1.5x damage that pierces light armour: hit, step back, hit again.",
    "faction": "court",
    "empower": {
-    "idle": 4,
-    "mult": 2,
+    "idleCd": 2,
+    "mult": 1.5,
     "research": "patientHunter",
     "ap": "light"
    }
   },
   "sentinel": {
-   "name": "Oakheart Sentinel",
+   "name": "Thornspear",
    "cost": [
     0,
-    125
+    75
    ],
-   "supply": 3,
-   "time": 46,
-   "hp": 200,
-   "armor": 2,
-   "speed": 1.8,
-   "radius": 0.6,
-   "dmg": 7.2,
-   "range": 0.8,
-   "cd": 1.4,
+   "supply": 1,
+   "time": 26,
+   "hp": 130,
+   "armor": 1,
+   "speed": 2.65,
+   "radius": 0.34,
+   "dmg": 7,
+   "range": 1.4,
+   "cd": 0.7,
    "sight": 9,
    "tags": [
-    "plant",
-    "fey",
-    "heavy"
+    "infantry",
+    "fey"
    ],
    "weapon": "melee",
    "targets": "ground",
    "hotkey": "E",
-   "root": {
-    "armor": 3,
-    "range": 5,
-    "dmg": 7,
-    "slowRadius": 3,
-    "slow": 0.4,
-    "regen": 2
-   },
-   "desc": "Walking oak. Root (R): plants itself to hurl thorn-bolts (range 5), gains +3 armour, regenerates and slows enemies nearby. While rooted it ignores move orders: only Uproot (R) frees it. Burns well: Flame Troopers deal bonus damage.",
+   "desc": "Fey warrior with a long briar spear: quick thrusts from just beyond arm's reach. Beats Riflemen face to face, but is a little slower than them off the Bloom, so they can step back and shoot. On your Bloom it runs them down. Cannot hit air.",
    "faction": "court"
   },
   "oracle": {
@@ -672,7 +665,7 @@ window.GAME_DATA = {
    "armor": 1,
    "speed": 3.2,
    "radius": 0.34,
-   "dmg": 16.0,
+   "dmg": 23.0,
    "range": 0.6,
    "cd": 1.5,
    "sight": 9,
@@ -684,14 +677,14 @@ window.GAME_DATA = {
    "targets": "ground",
    "hotkey": "V",
    "requires": [
-    "sanctum"
+    "nightbower"
    ],
    "cloaked": true,
    "mirror": {
     "range": 8,
     "cooldown": 18
    },
-   "desc": "Permanently cloaked duellist. Mirror Step (F): blinks up to 8 tiles. Aimed further, into the dark or at a cliff, rock or water, it lands on the nearest open ground it can see towards the spot.",
+   "desc": "Permanently cloaked raider from the Nightshade Bower: it preys on workers, casters and stragglers where the enemy has no detection, and loses a straight fight once it is seen. Mirror Step (F): blinks up to 8 tiles. Aimed further, into the dark or at a cliff, rock or water, it lands on the nearest open ground it can see towards the spot.",
    "faction": "court"
   },
   "stormcaller": {
@@ -715,21 +708,21 @@ window.GAME_DATA = {
    "requires": [
     "sanctum"
    ],
-   "desc": "Druid of the storm. Call Lightning (L, 50 energy): after a 1.4s warning every player can see, lightning strikes an area, ignoring armour. It hurts your own units too, but leaves buildings unharmed. Has no ordinary attack.",
+   "desc": "Druid of the storm. Call Lightning (L, 50 energy): after a 1.4s warning every player can see, lightning strikes an area, partly piercing armour: the answer to packed infantry. It hurts your own units too, but leaves buildings unharmed. Arrives with energy for one storm. Has no ordinary attack.",
    "faction": "court",
    "energy": {
     "max": 200,
-    "start": 75,
+    "start": 50,
     "regen": 0.75
    },
    "lightning": {
     "range": 10,
     "radius": 1.3,
-    "dmg": 44,
+    "dmg": 50,
     "delay": 1.4,
     "energy": 50,
     "cooldown": 1.5,
-    "ap": "full",
+    "ap": "light",
     "friendlyFire": true,
     "noBuildings": true
    }
@@ -742,13 +735,13 @@ window.GAME_DATA = {
    ],
    "supply": 4,
    "time": 70,
-   "hp": 160,
+   "hp": 240,
    "armor": 0,
    "speed": 2.6,
    "radius": 0.85,
-   "dmg": 34,
+   "dmg": 40,
    "range": 9,
-   "cd": 3.6,
+   "cd": 3.2,
    "sight": 10,
    "tags": [
     "fey",
@@ -774,15 +767,15 @@ window.GAME_DATA = {
    "name": "Dire Wolf",
    "cost": [
     0,
-    50
+    60
    ],
    "supply": 1,
    "time": 19,
-   "hp": 40,
+   "hp": 32,
    "armor": 0,
    "speed": 4.4,
    "radius": 0.4,
-   "dmg": 4.0,
+   "dmg": 4.2,
    "range": 0.4,
    "cd": 0.6,
    "sight": 8,
@@ -805,11 +798,11 @@ window.GAME_DATA = {
    ],
    "supply": 2,
    "time": 30,
-   "hp": 170,
+   "hp": 180,
    "armor": 2,
    "speed": 2.8,
    "radius": 0.48,
-   "dmg": 9,
+   "dmg": 14,
    "range": 0.5,
    "cd": 1.2,
    "sight": 8,
@@ -832,17 +825,17 @@ window.GAME_DATA = {
    "name": "Bog Spitter",
    "cost": [
     50,
-    75
+    50
    ],
    "supply": 2,
    "time": 32,
-   "hp": 90,
+   "hp": 120,
    "armor": 0,
    "speed": 2.4,
    "radius": 0.42,
-   "dmg": 7.2,
+   "dmg": 12,
    "range": 5,
-   "cd": 1.2,
+   "cd": 1.15,
    "sight": 9,
    "tags": [
     "beast"
@@ -851,7 +844,7 @@ window.GAME_DATA = {
    "targets": "both",
    "hotkey": "S",
    "charges": 1,
-   "desc": "Giant marsh toad that spits acid at ground and air. Venom Glands (Primal Den) make its spit partly pierce armour: the answer to machines.",
+   "desc": "Giant marsh toad that spits acid at ground and air: the Court's sturdy ranged beast. Venom Glands (Primal Den) make its spit partly pierce armour: the answer to machines and aircraft.",
    "faction": "court",
    "requires": [
     "den"
@@ -894,18 +887,18 @@ window.GAME_DATA = {
     100,
     125
    ],
-   "supply": 4,
+   "supply": 3,
    "time": 60,
-   "hp": 220,
+   "hp": 250,
    "armor": 1,
    "speed": 4.2,
    "radius": 0.7,
-   "dmg": 20,
+   "dmg": 45,
    "bonus": {
     "air": 8
    },
    "range": 0.7,
-   "cd": 1.0,
+   "cd": 2.0,
    "sight": 10,
    "tags": [
     "beast",
@@ -934,11 +927,11 @@ window.GAME_DATA = {
    ],
    "supply": 6,
    "time": 79,
-   "hp": 700,
+   "hp": 800,
    "armor": 3,
    "speed": 1.5,
    "radius": 1.0,
-   "dmg": 30.4,
+   "dmg": 36,
    "splash": 1.0,
    "bonus": {
     "structure": 30
@@ -987,7 +980,7 @@ window.GAME_DATA = {
    "armor": 1,
    "speed": 2.1,
    "radius": 0.5,
-   "dmg": 7,
+   "dmg": 10,
    "range": 6,
    "cd": 1.5,
    "sight": 11,
@@ -1003,7 +996,7 @@ window.GAME_DATA = {
    "faction": "court",
    "energy": {
     "max": 250,
-    "start": 75,
+    "start": 125,
     "regen": 0.7
    },
    "roots": {
@@ -1108,6 +1101,16 @@ window.GAME_DATA = {
     "mult": 0.7,
     "hotkey": "R"
    },
+   "inferno": {
+    "length": 8,
+    "spacing": 1.2,
+    "radius": 1.3,
+    "dps": 14,
+    "duration": 5,
+    "cooldown": 30,
+    "ap": "light",
+    "hotkey": "E"
+   },
    "landed": {
     "armor": 5,
     "speed": 1.7,
@@ -1128,10 +1131,10 @@ window.GAME_DATA = {
    "traits": [
     "Boss: one at a time",
     "Flies with momentum",
-    "In the air: fire at ground and air (light piercing), allies nearby attack 15% faster",
+    "In the air: fire at ground and air (light piercing), allies nearby attack 15% faster, Inferno Sweep",
     "Landed: armour 5, heavy fire breath (light piercing) (ground only), Roar"
    ],
-   "desc": "Hatched from a Dragon Roost fed with Sprigs. In the air it sweeps along with real momentum, breathes fire at ground and air targets and quickens the attacks of allies nearby. Land (F) and it gains armour and a far stronger fire breath against ground targets, and can Roar (R) to weaken the attacks of every enemy close by; take off again to fly."
+   "desc": "Hatched from a Dragon Roost fed with Sprigs. In the air it sweeps along with real momentum, breathes fire at ground and air targets and quickens the attacks of allies nearby; Inferno Sweep (E) swoops up to 8 tiles toward a spot and sets the ground ablaze, burning enemy ground units for 5s (30s cooldown). Land (F) and it gains armour and a far stronger fire breath against ground targets, and can Roar (R) to weaken the attacks of every enemy close by; take off again to fly."
   },
   "landship": {
    "name": "Landship",
@@ -1162,6 +1165,15 @@ window.GAME_DATA = {
    "targets": "ground",
    "ap": "full",
    "armoredAsBuilding": true,
+   "overdrive": {
+    "radius": 7,
+    "duration": 10,
+    "cooldown": 45,
+    "atkPct": 25,
+    "speedPct": 15,
+    "repair": 4,
+    "hotkey": "E"
+   },
    "turn": 0.55,
    "reverse": true,
    "accel": 2.5,
@@ -1242,9 +1254,10 @@ window.GAME_DATA = {
     "Counts as a building: anti-building attacks ignore its armour",
     "Bow cannon: double damage to buildings, aimed by turning the hull",
     "Side flamethrowers cover only their own flank",
-    "Two anti-air turrets aft"
+    "Two anti-air turrets aft",
+    "Boiler Overdrive (E): allies nearby attack and move faster, machines repaired"
    ],
-   "desc": "A land battleship rolled out of a Landship Slipway: a slow, enormously armoured siege engine that drives forwards or in reverse. Its great bow cannon (aimed by turning the whole hull) pierces all armour and does double damage to buildings; flamethrowers on each flank roast anything that swarms it, and two turrets aft shoot at aircraft. Engineers can repair it."
+   "desc": "A land battleship rolled out of a Landship Slipway: a slow, enormously armoured siege engine that drives forwards or in reverse. Its great bow cannon (aimed by turning the whole hull) pierces all armour and does double damage to buildings; flamethrowers on each flank roast anything that swarms it, and two turrets aft shoot at aircraft. Boiler Overdrive (E): for 10s your units within 7 tiles attack 25% faster and move 15% faster, and machines among them are repaired (45s cooldown). Engineers can repair it."
   }
  },
  "buildings": {
@@ -1275,7 +1288,7 @@ window.GAME_DATA = {
   "tenement": {
    "name": "Tenement",
    "cost": [
-    100,
+    150,
     0
    ],
    "time": 28,
@@ -1689,15 +1702,13 @@ window.GAME_DATA = {
    "hotkey": "G",
    "trains": [
     "archer",
-    "sentinel",
-    "veilblade"
+    "sentinel"
    ],
-   "desc": "A small forest palace where the fey warriors gather: trains Briar Archers, Oakheart Sentinels and Veilblades, and researches their upgrades (Patient Hunter with a Starlit Sanctum, the rest with a Heartwood Shrine).",
+   "desc": "A small forest palace where the fey warriors gather: trains Briar Archers and Thornspears, and researches their upgrades (Patient Hunter and Heartwood Hafts with a Starlit Sanctum, Moonsilver Arrows with a Heartwood Shrine). Veilblades come from a Nightshade Bower.",
    "faction": "court",
    "research": [
     "moonsilverArrows",
     "heartwoodBark",
-    "shadowdance",
     "patientHunter"
    ]
   },
@@ -1750,7 +1761,7 @@ window.GAME_DATA = {
     "feyArmor",
     "farsight"
    ],
-   "desc": "Crystal shrine of the old stars. Unlocks the Oracle, Veilblade, Stormcaller and Glimmerwing, and fey research.",
+   "desc": "Crystal shrine of the old stars. Unlocks the Oracle, Stormcaller and Glimmerwing, fey research, and the Glade's and Nightshade Bower's upgrades.",
    "faction": "court"
   },
   "hollow": {
@@ -1869,9 +1880,9 @@ window.GAME_DATA = {
    "sight": 9,
    "needsBloom": true,
    "hotkey": "N",
-   "dmg": 8.5,
+   "dmg": 10,
    "range": 7.5,
-   "cd": 0.9,
+   "cd": 0.8,
    "weapon": "thorn",
    "targets": "ground",
    "desc": "Rooted thorn-cannon plant. Defends against ground attackers.",
@@ -1943,6 +1954,31 @@ window.GAME_DATA = {
     "heartwoodSap"
    ],
    "desc": "A shrine grown in the heart of an ancient oak. Lets Moonwells call Thornweavers and teaches their great workings."
+  },
+  "nightbower": {
+   "name": "Nightshade Bower",
+   "faction": "court",
+   "cost": [
+    100,
+    100
+   ],
+   "time": 50,
+   "hp": 750,
+   "armor": 4,
+   "size": 3,
+   "sight": 9,
+   "needsBloom": true,
+   "hotkey": "V",
+   "requires": [
+    "glade"
+   ],
+   "trains": [
+    "veilblade"
+   ],
+   "research": [
+    "shadowdance"
+   ],
+   "desc": "A hollow of nightshade and moonless shadow where the Veilblades are trained. Researches Shadowdance (needs a Starlit Sanctum)."
   },
   "thornwall": {
    "name": "Thornwall",
@@ -2415,7 +2451,7 @@ window.GAME_DATA = {
     "sanctum"
    ],
    "effect": {},
-   "desc": "Briar Archers: an archer that hasn't shot for 4 seconds looses an empowered arrow for double damage that pierces light armour (a glowing arrow shows it is ready)."
+   "desc": "Briar Archers: an archer that holds its fire for two shots' worth of time (twice its reload) looses an empowered arrow for 1.5x damage that pierces light armour (a glowing arrow shows it is ready). The answer to machines: hit, step back out of reach, hit again."
   },
   "venomGlands": {
    "name": "Venom Glands",
@@ -2537,24 +2573,24 @@ window.GAME_DATA = {
    "desc": "All infantry: +20 maximum health."
   },
   "heartwoodBark": {
-   "name": "Heartwood Bark",
+   "name": "Heartwood Hafts",
    "cost": [
-    150,
-    175
+    125,
+    125
    ],
-   "time": 90,
+   "time": 80,
    "hotkey": "H",
    "requires": [
-    "shrine"
+    "sanctum"
    ],
    "effect": {
     "units": [
      "sentinel"
     ],
-    "hp": 100,
+    "hp": 25,
     "armor": 1
    },
-   "desc": "Oakheart Sentinels: +100 maximum health and +1 armour."
+   "desc": "Thornspears: +25 maximum health and +1 armour."
   },
   "moonsilverArrows": {
    "name": "Moonsilver Arrows",
@@ -2585,7 +2621,7 @@ window.GAME_DATA = {
    "time": 80,
    "hotkey": "S",
    "requires": [
-    "shrine"
+    "sanctum"
    ],
    "effect": {
     "units": [
@@ -2610,6 +2646,7 @@ window.GAME_DATA = {
    "hall": "heartgrove",
    "worker": "sprig",
    "main": "aether",
+   "bloomSpeed": 1.3,
    "desc": "Fey and beasts of the wild wood. Living Bloom ground, Sprigs that become buildings, Aetherium economy."
   }
  }

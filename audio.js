@@ -176,7 +176,7 @@ const SFX = (() => {
     sel_balloon(t, g) { noise(t, 0.45, "bandpass", 700, 900, 0.4 * g, 0.8); creak(t + 0.3, g * 0.5, 70, 0.25); },
     sel_sprig(t, g) { rustle(t, g, 0.25); bell(t + 0.12, 1760, 0.05 * g, 0.5); },
     sel_archer(t, g) { rustle(t, g * 0.8, 0.22); creak(t + 0.12, g * 0.6, 130, 0.18); tone(t + 0.3, "triangle", 330, 325, 0.25, 0.06 * g, 0.002); },
-    sel_sentinel(t, g) { creak(t, g, 48, 0.5); rustle(t + 0.25, g * 0.8, 0.3); steps(t + 0.1, g, 1, 0, true); },
+    sel_sentinel(t, g) { rustle(t, g * 0.6, 0.15); shing(t + 0.08, g * 0.35); steps(t + 0.15, g * 0.8, 1, 0, false); },     // Thornspear: a spear hefted
     sel_oracle(t, g) { chimes(t, g, [1319, 1568, 1976], 0.09); },
     sel_veilblade(t, g) { shing(t, g * 0.55); },
     sel_stormcaller(t, g) { for (let i = 0; i < 5; i++) noise(t + i * 0.035 + Math.random() * 0.02, 0.02, "highpass", 5000, 5000, 0.18 * g); bell(t + 0.1, 440, 0.08 * g, 1.1); },

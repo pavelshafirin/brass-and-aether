@@ -123,7 +123,8 @@ function initLobby() {
   // two-step confirmation inside the menu (native confirm() popups are blocked in some browsers)
   $("mSurrender").onclick = (ev) => {
     if (!G || G.defeated || G.over) return;
-    confirmClick(ev.currentTarget, "Surrender", () => { cmd({ c: "surrender" }); toggleMenu(false); });
+    // close the menu first: against Automatons the open menu pauses the game, and a paused game takes no orders
+    confirmClick(ev.currentTarget, "Surrender", () => { toggleMenu(false); cmd({ c: "surrender" }); });
   };
   $("mLeave").onclick = (ev) => {
     if (!G) return;
@@ -174,7 +175,7 @@ function predictMove(ids, wx, wy) {
   const now = performance.now();
   for (const id of ids) {
     const e = G.ents.get(id);
-    if (!e || e.isBld || e.owner !== G.me || !(D.units[e.kind].speed > 0) || (e.fl & (1 << 18) && e.kind === "sentinel")) continue;
+    if (!e || e.isBld || e.owner !== G.me || !(D.units[e.kind].speed > 0)) continue;
     e.pred = { tx: wx, ty: wy, t0: now };
   }
 }
@@ -225,7 +226,7 @@ function onMsg(m) {
       break;
     case "snd": if (G && m.k === "ready") SFX.play("ready"); break;
     case "chat": addChat(m); break;
-    case "over": if (G) { gameOver(m.winner); showStats(m); } break;
+    case "over": if (G) { gameOver(m.winners ? (m.winners.includes(G.me) ? G.me : (m.winners.length ? m.winners[0] : -1)) : m.winner); showStats(m); } break;
   }
 }
 function alertLobby(text) { $("connStatus").textContent = text; addChat({ from: "Club", text }); }
@@ -276,6 +277,18 @@ function renderRoom(r) {
       fs.onchange = () => send({ t: "faction", i, faction: fs.value });
       d.appendChild(fs);
     } else d.insertAdjacentHTML("beforeend", `<span class="tag">${FA[s.faction || "concord"]}</span>`);
+    // teams: fixed by seat on the 2v2 map, otherwise picked here (3+ seats; no team = free for all)
+    if (r.mapTeams) d.insertAdjacentHTML("beforeend", `<span class="tag team${r.mapTeams[i]}">Team ${r.mapTeams[i] + 1}</span>`);
+    else if (r.slots.length > 2) {
+      if (s.cid === r.you || (s.ai && r.host === r.you)) {
+        const ts = document.createElement("select"); ts.className = "lvl"; ts.title = "Allies share vision and win together";
+        for (const [k, v] of [["", "No team"], ["0", "Team 1"], ["1", "Team 2"]]) {
+          const o = document.createElement("option"); o.value = k; o.textContent = v; if ((s.team == null ? "" : String(s.team)) === k) o.selected = true; ts.appendChild(o);
+        }
+        ts.onchange = () => send({ t: "team", i, team: ts.value === "" ? null : Number(ts.value) });
+        d.appendChild(ts);
+      } else if (s.team != null) d.insertAdjacentHTML("beforeend", `<span class="tag team${s.team}">Team ${s.team + 1}</span>`);
+    }
     if (s.ai && r.host === r.you) {
       const sel = document.createElement("select"); sel.className = "lvl";
       for (const [k, v] of Object.entries(LV)) { const o = document.createElement("option"); o.value = k; o.textContent = v; if ((s.level || "normal") === k) o.selected = true; sel.appendChild(o); }
@@ -290,28 +303,29 @@ function renderRoom(r) {
   // map: the host picks one (duel maps only with two seats) or pastes a map code to replay a map exactly
   const mr = $("mapRow"); mr.innerHTML = "";
   const cur = (r.maps || []).find((x) => x.id === r.map);
+  const mapKind = (mp) => (mp.teams ? "2v2" : mp.players === 2 ? "1v1" : mp.fixed ? `${mp.players} players` : `up to ${mp.players}`);
   if (cur) {
     const lab = document.createElement("span"); lab.className = "maplab"; lab.textContent = "Map:"; mr.appendChild(lab);
     if (host) {
       const ms = document.createElement("select"); ms.className = "lvl";
       for (const mp of r.maps) {
-        const o = document.createElement("option"); o.value = mp.id; o.textContent = `${mp.name} (${mp.players === 2 ? "1v1" : "up to 4"})`;
+        const o = document.createElement("option"); o.value = mp.id; o.textContent = `${mp.name} (${mapKind(mp)})`;
         if (mp.players < r.slots.length) o.disabled = true;
         if (mp.id === r.map) o.selected = true;
         ms.appendChild(o);
       }
       ms.onchange = () => send({ t: "map", id: ms.value });
       mr.appendChild(ms);
-      const ci = document.createElement("input"); ci.placeholder = "Map code (e.g. HL-48213)"; ci.maxLength = 14; ci.className = "mapcode";
+      const ci = document.createElement("input"); ci.placeholder = "Map code (e.g. WL-48213)"; ci.maxLength = 14; ci.className = "mapcode";
       const cb = document.createElement("button"); cb.className = "dark small"; cb.textContent = "Use code";
       cb.onclick = () => { if (ci.value.trim()) send({ t: "map", code: ci.value.trim() }); };
       ci.onkeydown = (e) => { if (e.key === "Enter") cb.onclick(); };
       mr.appendChild(ci); mr.appendChild(cb);
     } else {
-      const nm = document.createElement("b"); nm.textContent = cur.name; mr.appendChild(nm);
+      const nm = document.createElement("b"); nm.textContent = `${cur.name} (${mapKind(cur)})`; mr.appendChild(nm);
     }
     const ds = document.createElement("div"); ds.className = "muted small";
-    ds.textContent = cur.desc + " " + (r.code ? `Replaying map ${r.code}.` : "A fresh map each game: its code shows in the menu (F10) during play.");
+    ds.textContent = cur.desc + " " + (cur.fixed ? "" : r.code ? `Replaying map ${r.code}.` : "A fresh map each game: its code shows in the menu (F10) during play.");
     mr.appendChild(ds);
   }
   // standalone edition: the host's game code and invite link to send to friends
@@ -517,7 +531,9 @@ function toggleMenu(show, keepPaused) {
   if (G && !G.over && soloGame() && was !== show) send({ t: "menu", open: show, keep: !!keepPaused });
   if (show && G) {
     const mi = G.mapInfo;
-    $("mapInfo").textContent = mi ? `Map: ${mi.name} · code ${mi.code} (enter it in the lobby to play this exact map again)` : "";
+    const allies = G.players.filter((p, i) => isFriend(i)).map((p) => p.name);
+    $("mapInfo").textContent = !mi ? "" : `Map: ${mi.name} (${mi.teams ? "2v2" : mi.players === 2 ? "1v1" : `${mi.players} players`})` +
+      (mi.blind ? ` · code ${mi.code} (enter it in the lobby to play this exact map again)` : "") + (allies.length ? ` · Allied with ${allies.join(", ")}` : "");
     $("mPause").textContent = soloGame() ? "Close Menu, Stay Paused" : G.paused ? "Resume Game" : "Pause Game";
     $("mPause").disabled = G.over;
     $("mSurrender").disabled = G.defeated || G.over;
@@ -555,6 +571,13 @@ function isWorker(e) { const i = D.units[e.kind]; return !!(i && i.tags.includes
 function isTownHall(e) { const i = D.buildings[e.kind]; return !!(i && i.townhall); }
 function entInfo(kind) { return D.units[kind] || D.buildings[kind] || null; }
 function myColor(o) { return o >= 0 && G.players[o] ? G.players[o].color : "#999999"; }
+// teams (2v2): an ally is another player on our team; allies share vision and are never attacked by right-click
+function isAlly(o) {
+  if (o === G.me) return true;
+  const a = G.players[o], me = G.players[G.me];
+  return !!(a && me && a.team != null && a.team === me.team);
+}
+function isFriend(o) { return o !== G.me && isAlly(o); }        // an ally, not ourselves
 
 function onSnap(m) {
   const now = performance.now();
@@ -602,6 +625,14 @@ function onSnap(m) {
         let vx = (x - e.tx) / ddt, vy = (y - e.ty) / ddt;
         if (Math.hypot(vx, vy) > cap) vx = vy = 0;
         e.vx = vx; e.vy = vy;
+      }
+      if (!e.isBld && !e.isRes) {
+        // the jump this snapshot makes (drawn position vs where it now says the unit is, carried on to this moment);
+        // it fades out over a few frames while the unit keeps moving, so a correction never freezes it
+        const hz = G.hz || 30, kArr = now * hz / 1000 + (G.kOff ?? (m.k - now * hz / 1000));
+        const aA = Math.max(-0.5, Math.min(3, kArr - m.k)) / hz;
+        e.cx = (e.bx ?? e.x) - (x + (e.vx || 0) * aA); e.cy = (e.by ?? e.y) - (y + (e.vy || 0) * aA);
+        if (Math.hypot(e.cx, e.cy) > 3 * T) e.cx = e.cy = 0;              // a jump (blink, unload): just go there
       }
       e.sx = e.bx ?? e.x; e.sy = e.by ?? e.y; e.tx = x; e.ty = y; e.sf = e.face; e.tf = face;
       if (tface != null) { e.tsf = e.turret == null ? tface : e.turret; e.ttf = tface; }
@@ -688,7 +719,7 @@ function computeFog() {
   const visAir = G.visAir;
   const lev = G.levels;
   for (const e of G.ents.values()) {
-    if (e.owner !== G.me || G.defeated) continue;
+    if (!isAlly(e.owner) || G.defeated) continue;        // our own and our allies' sight
     const info = entInfo(e.kind);
     const sr = (e.isBld && e.extra && e.extra.p !== undefined) ? 4 : info.sight;
     const tx = Math.floor(e.x / T), ty = Math.floor(e.y / T);
@@ -711,8 +742,8 @@ function computeFog() {
   };
   const nowF = performance.now();
   for (const e of G.ents.values()) {
-    if (e.isBld && e.extra && e.extra.ctrl === G.me && D.buildings[e.kind].watch) reveal(e.x, e.y, D.buildings[e.kind].watch.sight);
-    if (e.markUntil > nowF && e.markBy === G.me) reveal(e.x, e.y, 4);
+    if (e.isBld && e.extra && e.extra.ctrl != null && isAlly(e.extra.ctrl) && D.buildings[e.kind].watch) reveal(e.x, e.y, D.buildings[e.kind].watch.sight);
+    if (e.markUntil > nowF && e.markBy != null && isAlly(e.markBy)) reveal(e.x, e.y, 4);
   }
   refreshBloom(false);
   const px = G.fogImg.data;
@@ -733,7 +764,7 @@ function computeFog() {
   G.unexCtx.putImageData(G.unexImg, 0, 0);
   // remembered enemy buildings
   for (const e of G.ents.values()) {
-    if (e.isBld && e.owner !== G.me && isVisible(e.x, e.y)) G.ghosts.set(e.id, { kind: e.kind, owner: e.owner, x: e.x, y: e.y, ox: e.ox, oy: e.oy, w: e.w, extra: e.extra });
+    if (e.isBld && !isAlly(e.owner) && isVisible(e.x, e.y)) G.ghosts.set(e.id, { kind: e.kind, owner: e.owner, x: e.x, y: e.y, ox: e.ox, oy: e.oy, w: e.w, extra: e.extra });
   }
   for (const [id, g] of G.ghosts) if (!G.ents.has(id) && isVisible(g.x, g.y)) G.ghosts.delete(id);
 }
@@ -744,7 +775,7 @@ function isVisible(x, y) {
 }
 function isExplored(tx, ty) { return tx >= 0 && ty >= 0 && tx < G.w && ty < G.h && G.explored[ty * G.w + tx] === 1; }
 function entVisible(e) {
-  if (e.owner === G.me) return !(e.fl & 16);
+  if (isAlly(e.owner)) return !(e.fl & 16);         // ours and our allies' (cloaked ones too)
   if (e.isRes || e.neutral) return !G.blind || isExplored(Math.floor(e.x / T), Math.floor(e.y / T));   // blind maps: only once scouted
   // invisible (cloaked units, buried mines) unless one of our detectors reveals them
   if ((e.fl & (1 << 16)) && !(e.det & (1 << G.me))) return false;
@@ -808,7 +839,9 @@ function handleEvent(ev) {
     }
     if (!isVisible(x1, y1) && !isVisible(x2, y2)) return;
     const shooter = G.ents.get(aid);
-    if (shooter) shooter.fireT = now;                          // drives recoil / muzzle-flash animations
+    const sdat = shooter && D.units[shooter.kind];
+    if (sdat && sdat.aa && sdat.aa.turret && w === sdat.aa.weapon && w !== sdat.weapon) { shooter.aaT = now; shooter.aaA = Math.atan2(y2 - y1, x2 - x1); }   // a free anti-air turret (Dreadnought flak) swings onto its mark
+    else if (shooter) shooter.fireT = now;                     // drives recoil / muzzle-flash animations
     // riders on a Behemoth's back shoot from the beast's position while hidden: animate the howdah archers
     if (!shooter || (shooter.fl & 16)) for (const b of G.ents.values()) if (b.kind === "behemoth" && Math.abs(b.x - x1) < T * 0.8 && Math.abs(b.y - y1) < T * 0.8) { b.riderT = now; break; }
     sfxAt(shooter && shooter.kind === "engineer" ? "wrench" : shooter && shooter.kind === "veilblade" ? "blade" : w, x1, y1);
@@ -886,7 +919,7 @@ function handleEvent(ev) {
   } else if (ev[0] === "drop") {
     const [, x, y] = ev;
     if (isVisible(x, y)) { for (let i = 0; i < 4; i++) smoke(x, y, 4, false); sfxAt("wrench", x, y); }
-  } else if (["roar", "touch", "flight", "sacrifice", "emerge"].includes(ev[0])) {
+  } else if (["roar", "touch", "flight", "sacrifice", "emerge", "inferno", "overdrive"].includes(ev[0])) {
     bossEvent(ev);                                             // boss units (Dragon, Landship)
   } else if (ev[0] === "die") {
     const [, id, kind, x, y, owner] = ev;
@@ -1093,9 +1126,11 @@ function smartCommand(wx, wy, t, shift) {
   const ids = units.map((e) => e.id);
   const engs = units.filter((e) => isWorker(e)).map((e) => e.id);
   const others = units.filter((e) => !isWorker(e)).map((e) => e.id);
-  if (t && !t.isRes && t.owner >= 0 && t.owner !== G.me) {
+  if (t && !t.isRes && t.owner >= 0 && !isAlly(t.owner)) {
     cmd({ c: "attack", ids, tid: t.id, q }); markerEnt(t, "#ff5040"); return;
   }
+  // an ally's unit: follow it (never attack it); an ally's building: just move there
+  if (t && isFriend(t.owner) && !t.isBld) { cmd({ c: "move", ids, x: t.x, y: t.y, tid: t.id, q }); markerEnt(t, "#7fd0ff"); return; }
   const hd = t && t.owner === G.me && D.units[t.kind] && D.units[t.kind].howdah;
   if (hd && units.some((e) => hd.units.includes(e.kind))) {
     cmd({ c: "board", ids: units.filter((e) => hd.units.includes(e.kind)).map((e) => e.id), tid: t.id, q }); markerEnt(t, "#7fff7f");
@@ -1149,12 +1184,12 @@ function targetCommand(c, wx, wy, t, shift) {
   if (c === "ground") { cmd({ c: "ground", ids, x: wx, y: wy, q }); marker(wx, wy, "#ff5040"); return; }
   if (c === "patrol") { cmd({ c: "patrol", ids, x: wx, y: wy, q }); marker(wx, wy, "#ffd060"); return; }
   if (c === "wispmark") {
-    if (t && !t.isRes && !t.isBld && t.owner >= 0 && t.owner !== G.me) { cmd({ c, ids, x: wx, y: wy, tid: t.id, q }); markerEnt(t, "#9fd0ff"); }
+    if (t && !t.isRes && !t.isBld && t.owner >= 0 && !isAlly(t.owner)) { cmd({ c, ids, x: wx, y: wy, tid: t.id, q }); markerEnt(t, "#9fd0ff"); }
     else { SFX.play("error"); showMsg("Wisp Mark needs an enemy unit as its target.", "bad"); }
     return;
   }
-  if (["entangle", "mirror", "lightning", "roots", "blight", "bloomheal", "thornwall"].includes(c)) {
-    cmd({ c, ids, x: wx, y: wy, q }); marker(wx, wy, { entangle: "#8fe07a", mirror: "#b46cff", lightning: "#9fc4ff", roots: "#8fe07a", blight: "#b8d860", bloomheal: "#9ee07a", thornwall: "#c8a060" }[c]); return;
+  if (["entangle", "mirror", "lightning", "roots", "blight", "bloomheal", "thornwall", "inferno"].includes(c)) {
+    cmd({ c, ids, x: wx, y: wy, q }); marker(wx, wy, { entangle: "#8fe07a", mirror: "#b46cff", lightning: "#9fc4ff", roots: "#8fe07a", blight: "#b8d860", bloomheal: "#9ee07a", thornwall: "#c8a060", inferno: "#ff8040" }[c]); return;
   }
   if (c === "sacrifice") {
     if (t && t.owner === G.me && t.isBld && D.buildings[t.kind].hatch) { cmd({ c: "sacrifice", ids, tid: t.id, q }); markerEnt(t, "#b46cff"); }
@@ -1164,8 +1199,9 @@ function targetCommand(c, wx, wy, t, shift) {
   if (c === "unload") { cmd({ c: "unload", ids, x: wx, y: wy, q }); marker(wx, wy, "#7fff7f"); return; }
   if (c === "convert") return;
   if (c === "amove") {
-    // any unit or building under the cursor is attacked, your own included (even one of the selected units)
-    if (t && !t.isRes && t.owner >= 0) { cmd({ c: "attack", ids, tid: t.id, q }); markerEnt(t, "#ff5040"); }
+    // any unit or building under the cursor is attacked, your own included (even one of the selected units), but
+    // not an ally's: over those it is an attack-move
+    if (t && !t.isRes && t.owner >= 0 && !isFriend(t.owner)) { cmd({ c: "attack", ids, tid: t.id, q }); markerEnt(t, "#ff5040"); }
     else { cmd({ c: "amove", ids, x: wx, y: wy, q }); marker(wx, wy, "#ff5040"); if (!q) predictMove(ids, wx, wy); }
   } else if (c === "move") { cmd({ c: "move", ids, x: wx, y: wy, q }); marker(wx, wy, "#7fff7f"); if (!q) predictMove(ids, wx, wy); }
   else if (c === "gather") { if (t && (t.isRes || t.kind === "pump")) smartCommand(wx, wy, t, shift); }
@@ -1491,6 +1527,19 @@ function bossUnitButtons(slots, act, ad) {
       desc: `Landed only. Every enemy within ${ad.roar.radius} tiles deals ${Math.round((1 - ad.roar.mult) * 100)}% less damage for ${ad.roar.duration}s.`,
       locked: !landed || !act.some((e) => !(e.ab && e.ab.roar && e.ab.roar[0] > 0)) };
   }
+  if (ad.inferno) {
+    // shown only while airborne (not landed, not in a landing / take-off transition)
+    const inf = ad.inferno, flying = act.filter((e) => !(e.fl & (1 << 23)) && !(e.ab && e.ab.flight));
+    if (flying.length) slots[9] = { kind: "infernoCmd", icon: R.icon("infernoCmd"), hotkey: inf.hotkey, name: "Inferno Sweep", act: "target", cmd: "inferno", cd: abilCd(flying, "inferno"),
+      desc: `In the air only. The Dragon swoops up to ${inf.length} tiles toward the spot, setting the ground ablaze: the fire burns enemy ground units for ${inf.duration}s (${inf.dps} damage a second). ${inf.cooldown}s cooldown.`,
+      locked: !flying.some((e) => !(e.ab && e.ab.inferno && e.ab.inferno[0] > 0)) };
+  }
+  if (ad.overdrive) {
+    const od = ad.overdrive;
+    slots[7] = { kind: "overdriveCmd", icon: R.icon("overdriveCmd"), hotkey: od.hotkey, name: "Boiler Overdrive", act: "overdrive", cd: abilCd(act, "overdriveCd"),
+      desc: `For ${od.duration}s, your units within ${od.radius} tiles attack ${od.atkPct}% faster and move ${od.speedPct}% faster, and machines among them are repaired ${od.repair} health a second. ${od.cooldown}s cooldown.`,
+      locked: !act.some((e) => !(e.ab && e.ab.overdriveCd && e.ab.overdriveCd[0] > 0)) };
+  }
   if ((ad.tags || []).includes("worker") && G.faction === "court" && myRoost()) {
     slots[8] = { kind: "sacrificeCmd", icon: R.icon("sacrificeCmd"), hotkey: "X", name: "Sacrifice to the Roost", act: "target", cmd: "sacrifice",
       desc: "Send Sprigs into your Dragon Roost (or right-click the Roost with them). 8 start the hatching; up to 10 more hurry it." };
@@ -1553,12 +1602,114 @@ function bossBreath(aid, w, x1, y1, x2, y2) {
   }, 260);
   sfxAt("flame", x1, y1); if (big) sfxAt("stomp", x2, y2);
 }
+// soft round sprites made once and drawn scaled (no gradients built per frame): scorched earth and a fire glow
+const bossSprites = {};
+function bossSprite(kind) {
+  if (bossSprites[kind]) return bossSprites[kind];
+  const cv = document.createElement("canvas"); cv.width = cv.height = 128;
+  const c = cv.getContext("2d"), g = c.createRadialGradient(64, 64, 4, 64, 64, 64);
+  if (kind === "scorch") { g.addColorStop(0, "rgba(28,16,10,.62)"); g.addColorStop(0.7, "rgba(40,22,12,.45)"); g.addColorStop(1, "rgba(40,22,12,0)"); }
+  else if (kind === "glow") { g.addColorStop(0, "rgba(255,230,140,.75)"); g.addColorStop(0.35, "rgba(255,140,40,.5)"); g.addColorStop(0.8, "rgba(200,60,10,.18)"); g.addColorStop(1, "rgba(160,40,0,0)"); }
+  else { g.addColorStop(0, "rgba(255,190,100,0)"); g.addColorStop(0.75, "rgba(255,170,80,.08)"); g.addColorStop(0.97, "rgba(255,190,110,.2)"); g.addColorStop(1, "rgba(255,190,110,0)"); }   // "pressure": the overdrive area
+  c.fillStyle = g; c.fillRect(0, 0, 128, 128);
+  return (bossSprites[kind] = cv);
+}
+function bossDecal(d, now, dt) {
+  if (d.kind === "fireground") {
+    // a burning patch: scorched ground, a flickering glow and licking flames, fading out as the fire dies
+    const age = now - d.t - d.delay; if (age < 0) return;
+    const left = d.life - d.delay - age, a = Math.min(1, age / 200, left / 900), r = d.r, ft = now / 1000;
+    ctx.globalAlpha = Math.min(1, age / 150); ctx.drawImage(bossSprite("scorch"), d.x - r * 1.1, d.y - r * 1.1, r * 2.2, r * 2.2);
+    const fl = 0.75 + 0.25 * Math.sin(ft * 13 + d.seed) * Math.sin(ft * 7.3 + d.seed * 2);
+    ctx.globalAlpha = a * fl; ctx.drawImage(bossSprite("glow"), d.x - r, d.y - r, r * 2, r * 2);
+    ctx.globalAlpha = a;
+    for (let k = 0; k < 6; k++) {                                       // flame tongues, each flickering on its own beat
+      const ang = d.seed * 3 + k * 2.4, dd = r * (0.15 + (k % 3) * 0.25), fx = d.x + Math.cos(ang) * dd, fy = d.y + Math.sin(ang) * dd * 0.8;
+      const h = (6 + (k % 2) * 4) * (0.6 + 0.4 * Math.sin(ft * 9 + k * 1.9 + d.seed)) * (0.5 + 0.5 * a), w = 2.6 + (k % 2);
+      ctx.beginPath(); ctx.moveTo(fx - w, fy); ctx.quadraticCurveTo(fx - w * 0.6, fy - h * 0.6, fx + Math.sin(ft * 5 + k) * 1.5, fy - h); ctx.quadraticCurveTo(fx + w * 0.6, fy - h * 0.6, fx + w, fy); ctx.closePath();
+      ctx.fillStyle = k % 3 ? "rgba(255,130,30,.85)" : "rgba(255,210,90,.9)"; ctx.fill();
+    }
+    if (left > 600 && isVisible(d.x, d.y)) {
+      if (Math.random() < dt * 4) addP({ type: "fire", x: d.x + (Math.random() - 0.5) * r, y: d.y + (Math.random() - 0.5) * r * 0.8, vx: 0, vy: -24, life: 0, max: 0.45, r: 3 + Math.random() * 2 });
+      if (Math.random() < dt * 1.2) smoke(d.x + (Math.random() - 0.5) * r, d.y - 4, 4, true, 0, -16);
+    }
+  } else if (d.kind === "inferno") {
+    // the swoop: a broad fiery streak racing from start to end, its head white-hot, then cooling and fading
+    const age = now - d.t, head = Math.min(1, age / d.sweep), fade = age < d.sweep ? 1 : Math.max(0, 1 - (age - d.sweep) / (d.life - d.sweep));
+    const hx = d.x1 + (d.x2 - d.x1) * head, hy = d.y1 + (d.y2 - d.y1) * head;
+    ctx.lineCap = "round";
+    for (const [w, col] of [[26, `rgba(200,50,10,${0.25 * fade})`], [15, `rgba(255,120,30,${0.45 * fade})`], [6, `rgba(255,220,120,${0.7 * fade})`]]) {
+      ctx.beginPath(); ctx.moveTo(d.x1, d.y1); ctx.lineTo(hx, hy); ctx.strokeStyle = col; ctx.lineWidth = w; ctx.stroke();
+    }
+    ctx.lineCap = "butt";
+    if (head < 1) {
+      ctx.globalAlpha = 1; ctx.drawImage(bossSprite("glow"), hx - 30, hy - 30, 60, 60);
+      R.circle(ctx, hx, hy, 6, "rgba(255,250,220,.9)");
+      if (isVisible(hx, hy)) for (let i = 0; i < 3; i++) { const a = Math.random() * R.TAU, s = 20 + Math.random() * 50; addP({ type: "fire", x: hx, y: hy, vx: Math.cos(a) * s, vy: Math.sin(a) * s - 20, life: 0, max: 0.4 + Math.random() * 0.3, r: 4 + Math.random() * 5 }); }
+    }
+  } else if (d.kind === "overdrive") {
+    // the pressure wave: a hot white ring rolling out to the edge of the overdrive's reach, with a shimmer inside
+    const f = (now - d.t) / d.life, rr = d.r * (0.15 + 0.85 * Math.sqrt(f));
+    ctx.globalAlpha = 1 - f;
+    R.circle(ctx, d.x, d.y, rr, "rgba(255,200,130,.10)", "rgba(255,240,210,.9)", 4 * (1 - f) + 1);
+    R.circle(ctx, d.x, d.y, rr * 0.8, null, "rgba(220,240,240,.5)", 2);
+  }
+}
+// Boiler Overdrive while it lasts (ab.overdrive = [remaining, total]): the reach drawn round the landship as a brass gauge ring
+// with a draining pressure arc, and a warm glow under the owner's (and allies') units inside it. Drawn under the units.
+function overdriveAuras(units, t) {
+  const spec = D.units.landship && D.units.landship.overdrive;
+  if (!spec) return;
+  const team = (a, b) => a === b || !!(G.players[a] && G.players[b] && G.players[a].team != null && G.players[a].team === G.players[b].team);
+  for (const ls of units) {
+    const od = ls.kind === "landship" && ls.ab && ls.ab.overdrive;
+    if (!od || !(od[0] > 0) || od[1] > spec.duration + 0.5) continue;              // a longer timer would be the cooldown, not the boost
+    const r = spec.radius * T, k = od[0] / od[1], pulse = 0.5 + 0.5 * Math.sin(t * 6);
+    ctx.drawImage(bossSprite("pressure"), ls.x - r, ls.y - r, r * 2, r * 2);
+    ctx.save(); ctx.translate(ls.x, ls.y);
+    ctx.setLineDash([10, 6]); ctx.lineDashOffset = -t * 20; ctx.strokeStyle = `rgba(236,190,110,${0.45 + 0.2 * pulse})`; ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.arc(0, 0, r, 0, R.TAU); ctx.stroke(); ctx.setLineDash([]);
+    ctx.strokeStyle = "rgba(255,230,170,.75)"; ctx.lineWidth = 3.5;                // the remaining pressure, draining anticlockwise
+    ctx.beginPath(); ctx.arc(0, 0, r + 4, -Math.PI / 2, -Math.PI / 2 + R.TAU * k); ctx.stroke();
+    ctx.restore();
+    for (const u of units) {
+      if (u === ls || !team(u.owner, ls.owner) || Math.hypot(u.x - ls.x, u.y - ls.y) > r) continue;
+      R.ellipse(ctx, u.x, u.y + 2, u.r + 4, (u.r + 4) * 0.72, `rgba(255,170,70,${0.12 + 0.06 * pulse})`, `rgba(255,200,120,${0.35 + 0.2 * pulse})`, 1);
+    }
+    if (Math.random() < 0.25 && isVisible(ls.x, ls.y)) { const a = Math.random() * R.TAU; steam(ls.x + Math.cos(a) * r * Math.random(), ls.y + Math.sin(a) * r * Math.random()); }
+  }
+}
 function bossEvent(ev) {
   const k = ev[0];
   if (k === "roar") {
     const [, id, x, y, r] = ev, e = G.ents.get(id);
     if (e) e.roarT = performance.now();
     if (isVisible(x, y)) { sfxAt("b_den", x, y); sfxAt("stomp", x, y); for (let i = 0; i < 18; i++) { const a = i / 18 * R.TAU; addP({ type: "spark", x: x + Math.cos(a) * 20, y: y + Math.sin(a) * 16, vx: Math.cos(a) * r * 1.6, vy: Math.sin(a) * r * 1.3, life: 0, max: 0.6, col: "255,150,90" }); } }
+  } else if (k === "inferno") {
+    // Inferno Sweep: a streak of fire races along the dragon's swoop and leaves burning ground behind it. The sim's fire
+    // clouds lie along that line (data inferno.spacing apart, inferno.radius across, inferno.duration long), so the
+    // client lays the same patches from the event, each catching light as the streak passes over it
+    const [, id, x1, y1, x2, y2] = ev, sp = (D.units.dragon && D.units.dragon.inferno) || {};
+    const len = Math.hypot(x2 - x1, y2 - y1), sweep = 650, now = performance.now();
+    const e = G.ents.get(id); if (e) e.fireT = now;
+    G.decals.push({ kind: "inferno", x: (x1 + x2) / 2, y: (y1 + y2) / 2, span: len / 2, x1, y1, x2, y2, t: now, life: sweep + 1100, sweep });
+    const n = Math.max(1, Math.round(len / ((sp.spacing || 1.2) * T)) + 1), dur = (sp.duration || 5) * 1000;
+    for (let i = 0; i < n; i++) {
+      const f = n > 1 ? i / (n - 1) : 0.5, delay = f * sweep;
+      G.decals.push({ kind: "fireground", x: x1 + (x2 - x1) * f, y: y1 + (y2 - y1) * f, r: (sp.radius || 1.3) * T, t: now, delay, life: dur + delay, seed: i * 1.7 + x1 * 0.01 });
+    }
+    if (isVisible(x1, y1) || isVisible(x2, y2)) { sfxAt("flame", x1, y1); setTimeout(() => G && sfxAt("flame", x2, y2), sweep * 0.7); }
+  } else if (k === "overdrive") {
+    // Boiler Overdrive: the landship vents a ring of steam and a pressure wave rolls out to the edge of its reach
+    const [, id, x, y, r] = ev;
+    const e = G.ents.get(id); if (e) e.odT = performance.now();
+    G.decals.push({ kind: "overdrive", x, y, r, span: r, t: performance.now(), life: 900 });
+    if (isVisible(x, y)) {
+      for (let i = 0; i < 22; i++) { const a = i / 22 * R.TAU + Math.random() * 0.2, sp = 50 + Math.random() * 40; addP({ type: "smoke", x: x + Math.cos(a) * 18, y: y + Math.sin(a) * 14, vx: Math.cos(a) * sp, vy: Math.sin(a) * sp * 0.8 - 8, life: 0, max: 0.9 + Math.random() * 0.6, r: 5, gr: 14, col: [215, 235, 235] }); }
+      addP({ type: "flash", x, y, life: 0, max: 0.2, r: 30 });
+      sparks(x, y, 10, "255,190,110");
+      sfxAt("b_foundry", x, y); sfxAt("boom", x, y, 6);
+    }
   } else if (k === "touch") {
     const [, id, x, y, r] = ev;
     if (isVisible(x, y)) { for (let i = 0; i < 10; i++) { const a = i / 10 * R.TAU; smoke(x + Math.cos(a) * r * 0.6, y + Math.sin(a) * r * 0.45, 5, false, Math.cos(a) * 30, Math.sin(a) * 22 - 4); } sfxAt("stomp", x, y); }
@@ -1582,7 +1733,7 @@ function bossEvent(ev) {
 }
 function bossDied(kind, owner) {
   const who = G.players[owner] ? G.players[owner].name : "";
-  showMsg(owner === G.me ? `Your ${D.units[kind].name} has fallen!` : `${who}'s ${D.units[kind].name} has fallen!`, owner === G.me ? "bad" : "good");
+  showMsg(owner === G.me ? `Your ${D.units[kind].name} has fallen!` : `${who}'s ${D.units[kind].name} has fallen!`, isAlly(owner) ? "bad" : "good");
   SFX.play("alert", 0.7);
 }
 function bossWeakGlyph(e, t) {
@@ -1603,7 +1754,7 @@ function currentButtons() {
     const hasEng = units.some((e) => isWorker(e));
     if (G.menu === "build" && hasEng) {
       // row 1: economy/defence, row 2: infantry doctrine, row 3: mechanised doctrine
-      const layout = G.faction === "court" ? { heartgrove: 0, lanternshroom: 1, thornspitter: 3, watcher: 4, glade: 5, moonwell: 6, sanctum: 7, shrine: 8, hollow: 10, den: 11, eyrie: 12 }
+      const layout = G.faction === "court" ? { heartgrove: 0, lanternshroom: 1, thornspitter: 3, watcher: 4, glade: 5, moonwell: 6, sanctum: 7, shrine: 8, nightbower: 9, hollow: 10, den: 11, eyrie: 12 }
         : { hall: 0, tenement: 1, pump: 2, tower: 3, watchtower: 4, barracks: 5, academy: 6, lodge: 7, mine: 8, foundry: 10, works: 11, aerodrome: 12, dock: 13 };
       for (const [k, i] of Object.entries(layout)) {
         const d = D.buildings[k];
@@ -1635,10 +1786,6 @@ function currentButtons() {
       const on = act.some((e) => !(e.fl & (1 << 22)));
       slots[10] = { kind: "autoCmd", icon: R.icon("autoCmd"), hotkey: "O", name: on ? "Auto-Attack: On" : "Auto-Attack: Off", auto: on, act: "autoatk",
         desc: "Toggle whether these units open fire by themselves. When off they only shoot at targets you order them to attack (attack-move still engages)." };
-    }
-    if (ad.root) {
-      const rooted = act.every((e) => e.fl & (1 << 18));
-      slots[7] = { kind: "rootCmd", icon: R.icon("rootCmd"), hotkey: "R", name: rooted ? "Uproot" : "Root", desc: "Root in place: thorn-bolts at range 5, +3 armour, regenerate, slow enemies within 3 tiles. While rooted, move orders are ignored: Uproot (R) to walk again.", act: "root" };
     }
     if (ad.stomp) slots[7] = { kind: "stompCmd", icon: R.icon("stompCmd"), hotkey: "T", name: "Stomp", act: "stomp", cd: abilCd(act, "stomp"), locked: !act.some((e) => !(e.ab && e.ab.stomp && e.ab.stomp[0] > 0)),
       desc: `Shake the ground: enemy ground units within ${ad.stomp.radius} tiles take ${ad.stomp.dmg} damage and all but heavy ones are thrown back. ${ad.stomp.cooldown}s cooldown.` };
@@ -1807,7 +1954,7 @@ function pressButton(b) {
     cmd({ c: "hatch", ids: sel.filter((e) => D.buildings[e.kind] && D.buildings[e.kind].brood).map((e) => e.id), kind: b.kind });
   }
   else if (b.act === "complete") { const ab = activeBld(sel); if (ab) cmd({ c: "complete", ids: [ab.id] }); }
-  else if (["root", "burrow", "boost", "selfdestruct", "veil", "flight", "roar", "stomp"].includes(b.act)) {
+  else if (["burrow", "boost", "selfdestruct", "veil", "flight", "roar", "stomp", "overdrive"].includes(b.act)) {
     if (b.locked) { SFX.play("error"); showMsg("Not ready yet.", "bad"); return; }
     cmd({ c: b.act, ids: activeUnits(sel.filter((e) => !e.isBld)).map((e) => e.id) });
   }
@@ -1925,8 +2072,7 @@ function panelAp(e, info, w) {
 function unitStats(e, info) {
   const effs = panelEffects(e, info), fl = e.fl || 0;
   const sum = (k) => effs.reduce((a, f) => a + (f[k] || 0), 0), from = (k) => effs.filter((f) => f[k]).map((f) => f._n);
-  const rooted = !e.isBld && info.root && (fl & (1 << 18));
-  const base = rooted ? Object.assign({}, info, { dmg: info.root.dmg, range: info.root.range, armor: (info.armor || 0) + info.root.armor, speed: 0 }) : info;
+  const base = info;
   const rows = [];
   const row = (k, b, buf, fin, up, dn, extra) => rows.push({ k, b, buf, fin, up: up.filter(Boolean), dn: dn.filter(Boolean), extra: extra || "" });
   const maxhp = (info.hp || 0) + sum("hp");
@@ -1961,7 +2107,7 @@ function unitStats(e, info) {
     if ((fl & (1 << 18)) && info.charge) { buf *= 2.2; up.push("Charging"); }
     if (info.faction === "court" && !e.air && G.bloomTrue) {
       const i = Math.floor(e.y / T) * G.w + Math.floor(e.x / T);
-      if (G.bloomTrue[i] === e.owner + 1) { buf *= 1.2; up.push("Own Bloom"); }
+      if (G.bloomTrue[i] === e.owner + 1) { buf *= D.factions.court.bloomSpeed || 1.2; up.push("Own Bloom"); }
     }
     let fin = buf; const dn = [];
     if (fl & (1 << 25)) { fin *= 0.6; dn.push("Slowed"); }
@@ -2038,7 +2184,7 @@ function renderPanel() {
     el.innerHTML = G.faction === "court"
       ? `<div class="selmain"><div class="selname">The wood awaits, Warden</div>
       <div class="desc">Send Sprigs to drink Aetherium from the glowing vents (3 per vent) and a few to mine coal. Select a Sprig and press <b>B</b> to grow a building: the Sprig becomes it.
-      Court buildings must stand on your <b>Bloom</b>; it spreads from the Heart Grove, Lanternshrooms and Bloom Bulbs, and a Sprig can give itself to seed more (F). Your units move 20% faster on Bloom.</div></div>`
+      Court buildings must stand on your <b>Bloom</b>; it spreads from the Heart Grove, Lanternshrooms and Bloom Bulbs, and a Sprig can give itself to seed more (F). Your units move ${Math.round(((D.factions.court.bloomSpeed || 1.2) - 1) * 100)}% faster on Bloom.</div></div>`
       : `<div class="selmain"><div class="selname">Awaiting orders, Commander</div>
       <div class="desc">Select Engineers and press <b>B</b> to build. Right-click coal to mine. Build an Aether Pump on a glowing vent to harvest Aether.
       Barracks → Royal Academy leads to the <b>Infantry</b> doctrine; Barracks → Steam Foundry → Engineering Works leads to the <b>Mechanised</b> doctrine.</div></div>`;
@@ -2062,7 +2208,8 @@ function renderPanel() {
         <div class="desc">${e.kind === "coal" ? D.resources.coal.desc : D.resources.aether.desc}</div>`;
     } else {
       const owner = G.players[e.owner];
-      let h = `<div class="selname">${esc(info.name)} <span class="muted" style="color:${col}">— ${esc(owner ? owner.name : "")}</span></div>`;
+      let h = `<div class="selname">${esc(info.name)} <span class="muted" style="color:${col}">— ${esc(owner ? owner.name : "")}</span>` +
+        (isFriend(e.owner) ? ` <span class="tag ally">Ally</span>` : "") + `</div>`;
       h += `<div class="hpbar"><div style="width:${Math.min(100, 100 * e.hp / e.maxhp).toFixed(1)}%"></div></div><div class="selstats">${statsHtml(e, info)}`;
       if (e.ab && e.ab.energy) h += `<span class="st energy"><i>Energy</i> <b>${e.ab.energy[0]} / ${e.ab.energy[1]}</b></span>`;
       h += `</div>`;
@@ -2234,6 +2381,36 @@ function markGlyph(e, t) {
   R.circle(ctx, e.x, y, 2.4, "#3a7ad0");
   R.ellipse(ctx, e.x, e.y + 2, e.r + 5, (e.r + 5) * 0.72, null, `rgba(150,210,255,${0.45 + 0.25 * Math.sin(t * 5)})`, 1.2);
 }
+// Tenement aura rings: show them clearly while one of your finished unit-producing buildings is selected, or while
+// placing one (or another Tenement)
+function auraHighlight() {
+  const trains = (k) => { const b = D.buildings[k]; return !!(b && b.trains && b.trains.length); };
+  if (G.mode && G.mode.type === "build") { const b = D.buildings[G.mode.kind]; if (b && (b.aura || trains(G.mode.kind))) return true; }
+  for (const id of G.sel) { const e = G.ents.get(id); if (e && e.isBld && e.owner === G.me && trains(e.kind) && !(e.extra && e.extra.p !== undefined)) return true; }
+  return false;
+}
+// the soft fill is a radial gradient cached per radius / look and drawn translated, so no gradient is made per frame
+const auraGrads = new Map();
+function auraRing(x, y, rr, hl, t) {
+  const key = rr + (hl ? "h" : "");
+  let g = auraGrads.get(key);
+  if (!g) {
+    g = ctx.createRadialGradient(0, 0, rr * (hl ? 0.35 : 0.55), 0, 0, rr);
+    if (hl) { g.addColorStop(0, "rgba(236,208,138,0)"); g.addColorStop(0.8, "rgba(236,208,138,.13)"); g.addColorStop(1, "rgba(236,208,138,.24)"); }
+    else { g.addColorStop(0, "rgba(236,208,138,0)"); g.addColorStop(0.85, "rgba(236,208,138,.07)"); g.addColorStop(1, "rgba(236,208,138,0)"); }
+    auraGrads.set(key, g);
+  }
+  ctx.save(); ctx.translate(x, y);
+  ctx.fillStyle = g; ctx.beginPath(); ctx.arc(0, 0, rr, 0, R.TAU); ctx.fill();
+  if (hl) {
+    ctx.strokeStyle = `rgba(250,222,150,${0.62 + 0.18 * Math.sin(t * 3)})`; ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.arc(0, 0, rr, 0, R.TAU); ctx.stroke();
+  } else {
+    ctx.setLineDash([3, 9]); ctx.strokeStyle = "rgba(236,208,138,.22)"; ctx.lineWidth = 1.5;
+    ctx.beginPath(); ctx.arc(0, 0, rr, 0, R.TAU); ctx.stroke(); ctx.setLineDash([]);
+  }
+  ctx.restore();
+}
 function frame(now) {
   requestAnimationFrame(frame);
   if (!G) return;
@@ -2256,7 +2433,8 @@ function frame(now) {
   // units are drawn at the newest snapshot carried forward along their velocity (no trailing a step behind); the jump
   // a new snapshot would cause is eased out within a third of an interval
   const hz = G.hz || 30, kNow = now * hz / 1000 + (G.kOff ?? 0);
-  const ahead = Math.max(-0.5, Math.min(2, kNow - (G.lastK ?? 0))) / hz;
+  // carried on for up to ~1.6 snapshot intervals (a late one doesn't freeze motion), never far
+  const ahead = Math.max(-0.5, Math.min(1.6 * (G.snapIv || 50) * hz / 1000 + 0.5, kNow - (G.lastK ?? 0))) / hz;
   // (a snapshot can land after this frame's timestamp: never ease backwards)
   const ease = Math.max(0, Math.min(1, (now - G.snapT) / ((G.snapIv || 50) / 3)));
   for (const e of G.ents.values()) {
@@ -2265,8 +2443,8 @@ function frame(now) {
     e.face = e.sf + da * k;                                     // tower turrets turn smoothly too
     if (e.isBld) continue;
     const px = e.tx + (e.vx || 0) * ahead, py = e.ty + (e.vy || 0) * ahead;
-    e.x = e.bx = e.sx + (px - e.sx) * ease;
-    e.y = e.by = e.sy + (py - e.sy) * ease;
+    e.x = e.bx = px + (e.cx || 0) * (1 - ease);
+    e.y = e.by = py + (e.cy || 0) * (1 - ease);
     if (e.ttf != null) {
       let dt2 = e.ttf - e.tsf; while (dt2 > Math.PI) dt2 -= R.TAU; while (dt2 < -Math.PI) dt2 += R.TAU;
       e.turret = e.tsf + dt2 * k;
@@ -2289,7 +2467,9 @@ function frame(now) {
   // Bloom: a soft, glowing moss layer (drawn under buildings and units)
   if (G.bloomVer) {
     if (G.bloomDrawn !== G.bloomVer) { G.bloomDrawn = G.bloomVer; G.bloomLayer = R.bloomLayer(G.bloomCanvas, G.w, G.h, T, G.seed); }
-    ctx.drawImage(G.bloomLayer, 0, 0, G.bloomLayer.width, G.bloomLayer.height, 0, 0, G.w * T, G.h * T);
+    // only the part on screen (the layer is as big as the map)
+    const bs = G.bloomLayer.width / (G.w * T);
+    if (sw > 0 && sh > 0) ctx.drawImage(G.bloomLayer, sx * bs, sy * bs, sw * bs, sh * bs, sx, sy, sw, sh);
   }
   // incoming mortar shells: a glowing ring on the ground that tightens as the shell falls
   G.targets = G.targets.filter((m) => now - m.t0 < m.dur);
@@ -2305,9 +2485,10 @@ function frame(now) {
   // decals
   G.decals = G.decals.filter((d) => now - d.t < (d.life || 30000));
   for (const d of G.decals) {
-    if (!vis(d.x, d.y, 80)) continue;
+    if (!vis(d.x, d.y, 80 + (d.span || 0))) continue;
     const a = Math.max(0, 1 - (now - d.t) / (d.life || 30000));
     ctx.globalAlpha = a;
+    if (d.kind === "fireground" || d.kind === "inferno" || d.kind === "overdrive") { bossDecal(d, now, dt); ctx.globalAlpha = 1; continue; }
     if (d.kind === "rubble") {
       R.ellipse(ctx, d.x, d.y, d.r, d.r * 0.85, "rgba(30,24,18,.7)");
       for (let i = 0; i < 14; i++) { const hx = Math.sin(i * 12.9 + d.x) * d.r * 0.7, hy = Math.cos(i * 7.3 + d.y) * d.r * 0.6; R.rrect(ctx, d.x + hx, d.y + hy, 6 + (i % 3) * 3, 4 + (i % 2) * 3, 1, i % 3 ? "#5b2619" : "#4a4a4f"); }
@@ -2383,22 +2564,19 @@ function frame(now) {
   for (const id of G.sel) {
     const e = G.ents.get(id);
     if (!e || e.isRes || !entVisible(e)) continue;
-    const col = e.owner === G.me ? "#6f6" : "#f55";
+    const col = e.owner === G.me ? "#6f6" : isFriend(e.owner) ? "#6cf" : "#f55";      // own / ally / everyone else
     if (e.isBld) { ctx.strokeStyle = col; ctx.lineWidth = 2; ctx.strokeRect(e.ox * T - 2, e.oy * T - 2, e.w * T + 4, e.h * T + 4); }
     else R.ellipse(ctx, e.x, e.y + 2, e.r + 3, (e.r + 3) * 0.8, null, col, 1.6);
   }
   // buildings
   const blds = [...G.ents.values()].filter((e) => e.isBld && vis(e.x, e.y, e.w * T) && entVisible(e)).sort((a, b) => a.y - b.y);
-  // a faint ring round your own Tenements marks where their armour / production bonus reaches (only you see it)
+  // a faint ring round your own Tenements marks where their armour / production bonus reaches (only you see it);
+  // it shows clearly while a finished unit-producing building is selected or one (or another Tenement) is being placed
+  const auraHL = auraHighlight();
   for (const e of blds) {
     const au = D.buildings[e.kind].aura;
     if (!au || e.owner !== G.me || (e.extra && e.extra.p !== undefined)) continue;
-    const rr = au.radius * T;
-    const g = ctx.createRadialGradient(e.x, e.y, rr * 0.55, e.x, e.y, rr);
-    g.addColorStop(0, "rgba(236,208,138,0)"); g.addColorStop(0.85, "rgba(236,208,138,.07)"); g.addColorStop(1, "rgba(236,208,138,0)");
-    ctx.fillStyle = g; ctx.beginPath(); ctx.arc(e.x, e.y, rr, 0, R.TAU); ctx.fill();
-    ctx.setLineDash([3, 9]); ctx.strokeStyle = "rgba(236,208,138,.22)"; ctx.lineWidth = 1.5;
-    ctx.beginPath(); ctx.arc(e.x, e.y, rr, 0, R.TAU); ctx.stroke(); ctx.setLineDash([]);
+    auraRing(e.x, e.y, au.radius * T, auraHL, t);
   }
   for (const e of blds) {
     const s = e.w * T, col = e.neutral ? (e.extra && e.extra.ctrl != null ? myColor(e.extra.ctrl) : "#8a8a8a") : myColor(e.owner);
@@ -2458,10 +2636,11 @@ function frame(now) {
   const allUnits = [...G.ents.values()].filter((e) => !e.isBld && !e.isRes && vis(e.x, e.y, 60) && entVisible(e)).sort((a, b) => a.y - b.y);
   const units = allUnits;
   const air = allUnits.filter((e) => e.air);
+  overdriveAuras(allUnits, t);                                  // Landship Boiler Overdrive: its reach and the glow under units inside
   // aircraft shadows are drawn on the ground before ground units
   for (const e of air) {
     const low = (e.kind === "roc" && (e.fl & (1 << 18)) ? 0.35 : 1) * (e.alt ?? 1);   // diving / a dragon landing: shadow closes in under it
-    R.ellipse(ctx, e.x + 18 * low, e.y + 26 * low, e.r * 1.1, e.r * 0.6, "rgba(0,0,0,.25)"); R.ellipse(ctx, e.x + 18 * low, e.y + 26 * low, e.r * 1.1, e.r * 0.6, null, myColor(e.owner) + "99", 1.4);
+    R.circle(ctx, e.x + 18 * low, e.y + 26 * low, e.r * 0.85, "rgba(0,0,0,.25)", myColor(e.owner) + "99", 1.4);       // a round shadow ringed in the owner's colour
   }
   for (const e of allUnits.filter((e) => !e.air)) {
     const col = myColor(e.owner);
@@ -2478,13 +2657,6 @@ function frame(now) {
     if ((e.fl & (1 << 19)) && e.owner === G.me && !D.units[e.kind].mites) ctx.globalAlpha = 0.55;      // your own decoys look ghostly (only to you)
     R.setShotAge(e.fireT ? (performance.now() - e.fireT) / 1000 : 99); bossDraw(e);
     if (e.kind === "behemoth") R.setRiderAge(e.riderT ? (performance.now() - e.riderT) / 1000 : 99);
-    if (e.kind === "sentinel" && R.setRootPhase) {
-      // rooting takes a second: ease the drawing from walking form (0) to rooted (1) and back
-      const goal = (e.fl & (1 << 20)) ? ((e.fl & (1 << 18)) ? 0 : 1) : ((e.fl & (1 << 18)) ? 1 : 0);
-      if (e.rootPh == null) e.rootPh = goal;
-      e.rootPh += Math.max(-dt, Math.min(dt, goal - e.rootPh));
-      R.setRootPhase(e.rootPh);
-    }
     R.unit(ctx, e.kind, col, e.anim + e.id, e.fl, t + e.id * 0.37, e.turret != null ? e.turret - e.face : 0);
     R.setShotAge(99);
     ctx.restore();
@@ -2579,8 +2751,15 @@ function frame(now) {
     ctx.save(); ctx.translate(e.x + jx, e.y + bob); ctx.rotate(e.face);
     if (e.kind === "roc" && (e.fl & (1 << 18))) ctx.scale(0.86, 0.86);
     R.setShotAge(e.fireT ? (performance.now() - e.fireT) / 1000 : 99); bossDraw(e);
+    if (e.aaT) {
+      // the anti-air turret turns quickly toward its mark (angle kept relative to the hull), back to the bow when idle
+      const goal = now - e.aaT < 4000 ? e.aaA - e.face : 0; if (e.aaRel == null) e.aaRel = 0;
+      const da = Math.atan2(Math.sin(goal - e.aaRel), Math.cos(goal - e.aaRel));
+      e.aaRel += Math.max(-dt * 9, Math.min(dt * 9, da));
+      R.setAim(e.aaRel, (now - e.aaT) / 1000);
+    }
     R.unit(ctx, e.kind, col, e.anim + e.id, e.fl, t + e.id * 0.37, e.turret != null ? e.turret - e.face : 0);
-    R.setShotAge(99);
+    R.setShotAge(99); if (e.aaT) R.setAim(0, 99);
     if (sd && Math.sin(t * 18) > 0) {                         // flashing red warning lamps along the hull
       for (const lx of [-e.r * 0.8, 0, e.r * 0.8]) { R.circle(ctx, lx, 0, 7, "rgba(255,40,20,.35)"); R.circle(ctx, lx, 0, 3, "#ff3a1a", "#fff", 0.8); }
     }
@@ -2709,6 +2888,7 @@ function frame(now) {
     const kind = G.mode.kind, s = D.buildings[kind].size;
     const [tx, ty] = placementOrigin(kind, mwx, mwy);
     const ok = canPlace(kind, tx, ty);
+    if (D.buildings[kind].aura) auraRing((tx + s / 2) * T, (ty + s / 2) * T, D.buildings[kind].aura.radius * T, true, t);   // where the new Tenement's bonus will reach
     ctx.globalAlpha = 0.55;
     ctx.save(); ctx.translate(tx * T, ty * T); R.building(ctx, kind, myColor(G.me), s * T, t, { face: 0, fl: 0 }); ctx.restore();
     ctx.globalAlpha = 1;
@@ -2725,7 +2905,12 @@ function frame(now) {
   }
   // fog
   ctx.imageSmoothingEnabled = true;
-  ctx.drawImage(G.fogCanvas, 0, 0, G.w, G.h, 0, 0, G.w * T, G.h * T);
+  {
+    // only the tiles on screen (plus a margin so the smoothed edge stays right)
+    const fx = Math.max(0, Math.floor(vx0 / T) - 1), fy = Math.max(0, Math.floor(vy0 / T) - 1);
+    const fw = Math.min(G.w, Math.ceil((vx0 + vw) / T) + 1) - fx, fh = Math.min(G.h, Math.ceil((vy0 + vh) / T) + 1) - fy;
+    if (fw > 0 && fh > 0) ctx.drawImage(G.fogCanvas, fx, fy, fw, fh, fx * T, fy * T, fw * T, fh * T);
+  }
   // map edge
   ctx.strokeStyle = "#000"; ctx.lineWidth = 6; ctx.strokeRect(-3, -3, G.w * T + 6, G.h * T + 6);
 
@@ -2740,13 +2925,13 @@ function frame(now) {
   // cursor
   let cur = "default";
   if (G.mode && G.mode.type === "target") cur = "crosshair";
-  else if (G.hover && !G.hover.isRes && G.hover.owner !== G.me && G.hover.owner >= 0 && mySelected().some((e) => !e.isBld)) cur = "crosshair";
+  else if (G.hover && !G.hover.isRes && !isAlly(G.hover.owner) && G.hover.owner >= 0 && mySelected().some((e) => !e.isBld)) cur = "crosshair";
   else if (G.hover) cur = "pointer";
   if (canvas.style.cursor !== cur) canvas.style.cursor = cur;
   LOCK.setTarget(cur === "crosshair");
   if (G.mode && G.mode.type === "target") {
     ctx.font = "bold 13px Cinzel, serif"; ctx.fillStyle = "#ffe9a8"; ctx.strokeStyle = "#000"; ctx.lineWidth = 3;
-    const label = { move: "Move", amove: "Attack", patrol: "Patrol", gather: "Gather", repair: "Repair", rally: "Rally", snipe: "Snipe", unload: "Unload", ground: "Attack Ground", entangle: "Entangle", mirror: "Mirror Step", lightning: "Call Lightning", roots: "Grasping Roots", blight: "Blight", sacrifice: "Sacrifice to the Roost" }[G.mode.cmd];
+    const label = { move: "Move", amove: "Attack", patrol: "Patrol", gather: "Gather", repair: "Repair", rally: "Rally", snipe: "Snipe", unload: "Unload", ground: "Attack Ground", entangle: "Entangle", mirror: "Mirror Step", lightning: "Call Lightning", roots: "Grasping Roots", blight: "Blight", sacrifice: "Sacrifice to the Roost", inferno: "Inferno Sweep" }[G.mode.cmd];
     ctx.strokeText(label, m.x + 14, m.y + 22); ctx.fillText(label, m.x + 14, m.y + 22);
   }
 
@@ -2791,7 +2976,7 @@ function drawMinimap(now) {
     mctx.fillStyle = e.neutral ? (e.extra && e.extra.ctrl != null ? myColor(e.extra.ctrl) : (e.kind === "relic" ? "#e8c050" : "#b080e0")) : myColor(e.owner);
     if (e.isBld) {
       mctx.fillRect(e.ox * T * s, e.oy * T * s, e.w * T * s, e.h * T * s);
-      mctx.strokeStyle = "#000"; mctx.lineWidth = 0.6; mctx.strokeRect(e.ox * T * s, e.oy * T * s, e.w * T * s, e.h * T * s);
+      mctx.strokeStyle = isFriend(e.owner) ? "#d8f0ff" : "#000"; mctx.lineWidth = 0.6; mctx.strokeRect(e.ox * T * s, e.oy * T * s, e.w * T * s, e.h * T * s);   // allies' outlined light
     } else {
       const r = Math.max(1.8, e.r * s * 1.3);
       mctx.fillRect(e.x * s - r / 2, e.y * s - r / 2, r, r);

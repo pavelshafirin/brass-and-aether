@@ -572,7 +572,8 @@ const R = (() => {
     line(ctx, 0, -4, 0, 4, C.brassLight, 1.6); ctx.restore();
     ctx.restore();
   }
-  function walker(ctx, col, t, fl, anim) {
+  function walker(ctx, col, t, fl, anim, trel) {
+    // trel: the hull and guns twist on the hips toward what they shoot at while the legs keep walking (fires on the move)
     const moving = fl & 1;
     const s = moving ? Math.sin(t * 7) * 7 : 0, c = moving ? Math.cos(t * 7) : 0;
     // legs: the forward-swinging foot is lifted (drawn larger); a stamp of steam as each one lands
@@ -584,7 +585,7 @@ const R = (() => {
       const plant = moving ? (side * c - 0.75) * 4 : 0;
       if (plant > 0) circle(ctx, off - 6, side * 13, 2 + plant, `rgba(235,235,230,${0.35 * plant})`);
     }
-    ctx.save(); if (moving) ctx.rotate(Math.sin(t * 7) * 0.05);                                              // the hull rolls with the stride
+    ctx.save(); ctx.rotate((trel || 0) + (moving ? Math.sin(t * 7) * 0.05 : 0));                             // the hull rolls with the stride
     // twin autocannons fire one after the other: each barrel kicks back, flashes and spits a spent casing
     for (const side of [-1, 1]) {
       const sa = side < 0 ? shotAge : shotAge - 0.12, kick = sa >= 0 && sa < 0.15 ? (1 - sa / 0.15) * 3 : 0;
@@ -629,13 +630,13 @@ const R = (() => {
     if (moving) { const k = (anim * 2.5) % 1; for (const sd of [-1, 1]) circle(ctx, -24 - k * 8, sd * 4.5, 1.5 + k * 3, `rgba(60,58,56,${0.35 * (1 - k)})`); }   // exhaust
   }
   let shotAge = 99;               // seconds since the unit being drawn last fired (set by the client per unit)
-  let rootPhase = -1;             // Oakheart Sentinel: 0 walking .. 1 fully rooted (set by the client per sentinel; -1 = unset, use the flag)
   // attack timing from shotAge: hit(d) is 1 the instant a blow lands and fades to 0 over d seconds;
   // wind(cd, lead) rises 0..1 over the last `lead` seconds before the next blow is due, while the unit is still fighting
   function hit(d) { return shotAge < d ? 1 - shotAge / d : 0; }
   function wind(cd, lead) { if (shotAge > cd + 0.7) return 0; const w = (shotAge - cd + lead) / lead; return w < 0 ? 0 : w > 1 ? 1 : w; }
   function inCombat(cd) { return shotAge < cd + 0.7; }
   let riderAge = 99;            // seconds since a Behemoth's riders last loosed (set by the client before drawing it)
+  let aimRel = 0, aimAge = 99;  // a secondary (anti-air) turret: its angle relative to the hull and seconds since it fired (Dreadnought flak)
   const cdCache = {};
   function cdOf(kind) {
     if (cdCache[kind] === undefined) { const D = window.GAME_DATA, u = D && D.units && D.units[kind]; cdCache[kind] = (u && u.cd) || 1.2; }
@@ -781,10 +782,12 @@ const R = (() => {
     circle(ctx, 0, 0, 2.2, col);
     ctx.restore();
     if (!(fl & (1 << 18))) { circle(ctx, -6, 0, 3, C.ironDark, "#111", 0.8); return; }      // a capped mounting until Flak Turret is researched
-    // dorsal flak turret
+    // dorsal flak turret: swings onto whatever it is shooting (aimRel from the client), twin barrels flashing in turn
     circle(ctx, -6, 0, 6, metal(ctx, -7, -1, 6, C.brass, C.brassLight, C.brassDark), "#3d2b0e", 1);
-    ctx.save(); ctx.translate(-6, 0); ctx.rotate(Math.sin(t * 0.7) * 0.9);
-    line(ctx, 3, -1.5, 13, -1.5, "#1f1f22", 1.4); line(ctx, 3, 1.5, 13, 1.5, "#1f1f22", 1.4);
+    ctx.save(); ctx.translate(-6, 0); ctx.rotate(aimRel);
+    const rk = aimAge < 0.12 ? (1 - aimAge / 0.12) * 2 : 0;
+    line(ctx, 3, -1.5, 13 - rk, -1.5, "#1f1f22", 1.4); line(ctx, 3, 1.5, 13 - rk, 1.5, "#1f1f22", 1.4);
+    if (aimAge < 0.06) { const f = 1 - aimAge / 0.06; circle(ctx, 14.5, 0, 2.6 * f + 1, `rgba(255,220,120,${0.85 * f})`); }
     ctx.restore();
     circle(ctx, -6, 0, 2, col);
   }
@@ -1063,88 +1066,48 @@ const R = (() => {
     ctx.restore();
   }
   function sentinel(ctx, col, t, fl, anim) {
-    // a walking oak: two root-legs, gnarled branch arms, a mossy crown. Rooting (rootPhase 0..1) sinks roots into the soil,
-    // draws the legs up into the trunk and spreads the boughs into a canopy; uprooting plays it backwards.
-    const moving = fl & 1, p = rootPhase >= 0 ? rootPhase : (fl >> 18) & 1, pe = p * p * (3 - 2 * p), walk = p < 0.5;
-    const cd = cdOf("sentinel"), h = hit(walk ? 0.4 : 0.3), wd = walk ? wind(cd, 0.6) : 0;
-    const side = (Math.floor((anim - shotAge) / cd + 0.5) & 1) ? 1 : -1;            // swings alternate arms from blow to blow
-    const step = moving ? Math.sin(t * 5) : 0, lift = moving ? Math.cos(t * 5) : 0;
-    if (p > 0.02 && p < 0.98) {                                                      // soil heaving while the roots work
-      const a = Math.sin(p * Math.PI);
-      for (let i = 0; i < 12; i++) { const an = i * 0.52 + 0.3, r = 12 + (i % 3) * 2.5 + p * 4; circle(ctx, Math.cos(an) * r, Math.sin(an) * r, 1.1 + (i % 2) * 0.9, `rgba(70,50,30,${0.85 * a})`); }
+    // Thornspear (kind "sentinel"): a lithe fey pikeman in a leaf-scale jerkin and a short mantle of the owner's colour,
+    // with a long ash spear tipped by a moonsilver leaf-blade. Quick thrusts follow the real attack: the spear is drawn
+    // back just before the next blow is due and driven out to full reach as it lands; sloped outward on the march.
+    const moving = fl & 1, cd = cdOf("sentinel"), fight = inCombat(cd);
+    const h = hit(Math.min(0.22, cd * 0.45)), wd = wind(cd, Math.min(0.3, cd * 0.5));
+    const cloak = shade(col, -0.18), cloakDk = shade(col, -0.55), skin = "#c9aa84";
+    legs(ctx, t, moving, 3.2, "#241c14");
+    ctx.save(); gait(ctx, t, moving);
+    ctx.translate(h * 2.2 - wd * 1.1, 0);                                                                // leans back, then lunges into the thrust
+    const fw = Math.sin(anim * 6) * (moving ? 1.2 : 0.4), tail = (moving ? -9.5 : -8) - h * 1.5;
+    ctx.beginPath(); ctx.moveTo(1, -4.6); ctx.quadraticCurveTo(-4.5, -6.2, tail, -2 + fw); ctx.lineTo(tail + 0.5, 2 + fw); ctx.quadraticCurveTo(-4.5, 6.2, 1, 4.6); ctx.closePath();
+    ctx.fillStyle = org(ctx, -3, 0, 7, cloak); ctx.fill(); ctx.strokeStyle = cloakDk; ctx.lineWidth = 0.7; ctx.stroke();   // mantle
+    for (let i = 0; i < 4; i++) ellipse(ctx, tail + 0.4, -2 + i * 1.33 + fw, 1.2, 0.65, i % 2 ? "#5e8a3a" : "#7aa04a", "rgba(20,40,10,.6)", 0.3);   // leaf hem
+    ellipse(ctx, 0, 0, 3.3, 4.6, org(ctx, 0, 0, 4.6, "#4f6036"), "#1a220e", 0.6);                        // leaf-scale jerkin
+    for (const [sx, sy] of [[-1.3, -2.5], [-1.3, 0], [-1.3, 2.5], [0.9, -1.25], [0.9, 1.25]]) ellipse(ctx, sx, sy, 1.1, 0.75, "rgba(150,180,100,.4)");
+    // the spear lies along the right side, angled in so the blade points down the centre line; ext slides it along its length
+    const ang = moving && !fight ? 0.26 : -0.13, ext = h * 7.5 - wd * 3.2 - (moving && !fight ? 2 : 0);
+    const ca = Math.cos(ang), sa = Math.sin(ang), at = (u) => [u * ca, 3.4 + u * sa];                      // a point u along the shaft, in body space
+    const [rx, ry] = at(-2.5 + ext * 0.7), [fx, fy] = at(4.6 + ext * 0.3);                               // the shaft slides through the front hand
+    line(ctx, 0.6, 3.6, rx, ry, "#4f6036", 1.5); line(ctx, 1, -3.4, fx, fy, "#4f6036", 1.5);           // arms: rear hand at the hip, front hand across the chest
+    ctx.save(); ctx.translate(0, 3.4); ctx.rotate(ang); ctx.translate(ext, 0);
+    line(ctx, -11, 0, 13, 0, "#3e2a18", 1.9); line(ctx, -11, -0.35, 13, -0.35, "#8a6a44", 0.55);          // ash shaft
+    circle(ctx, -11, 0, 1.1, "#c8a050", "#5a4020", 0.4);                                                  // brass butt-cap
+    const flut = Math.sin(anim * 9) * (moving || fight ? 0.9 : 0.4);
+    ctx.beginPath(); ctx.moveTo(12, 0.6); ctx.lineTo(7.4, 3 + flut); ctx.lineTo(9.6, 0.6); ctx.closePath(); ctx.fillStyle = col; ctx.fill();   // a little pennant in the owner's colour
+    line(ctx, 12, -1.1, 12, 1.1, "#c8a050", 1.3);                                                          // brass collar below the blade
+    ctx.beginPath(); ctx.moveTo(12.6, 0); ctx.quadraticCurveTo(16.4, -2.7, 21.5, 0); ctx.quadraticCurveTo(16.4, 2.7, 12.6, 0); ctx.closePath();
+    ctx.fillStyle = "#e4ecf2"; ctx.fill(); ctx.strokeStyle = "#3a4a56"; ctx.lineWidth = 0.5; ctx.stroke();   // moonsilver leaf-blade
+    line(ctx, 13.2, 0, 20.6, 0, "rgba(110,130,150,.85)", 0.45);
+    if (h > 0) {                                                                                           // the thrust: a streak off the point and a glint
+      line(ctx, 21.5, 0, 21.5 + 7 * h, 0, `rgba(255,252,235,${0.6 * h})`, 1.4);
+      if (h > 0.6) circle(ctx, 22, 0, 2.4 * h, `rgba(220,245,255,${0.7 * h})`);
     }
-    if (p > 0.08) {                                                                  // roots reaching out into the ground, one after another
-      ctx.lineCap = "round";
-      for (let i = 0; i < 11; i++) {
-        let g = (p - 0.08 - (i % 4) * 0.06) / 0.74; if (g <= 0) continue; if (g > 1) g = 1; g = g * g * (3 - 2 * g);
-        const a = i / 11 * TAU + 0.2, r = (15 + (i % 3) * 4.5) * g, bend = i % 2 ? 0.35 : -0.3;
-        const x2 = Math.cos(a) * (8 + r), y2 = Math.sin(a) * (8 + r);
-        ctx.beginPath(); ctx.moveTo(Math.cos(a) * 8, Math.sin(a) * 8); ctx.quadraticCurveTo(Math.cos(a + bend) * (8 + r * 0.55), Math.sin(a + bend) * (8 + r * 0.55), x2, y2);
-        ctx.strokeStyle = "#3a2918"; ctx.lineWidth = (3.8 - (i % 2) * 1.2) * (0.5 + 0.5 * g); ctx.stroke();
-        ctx.strokeStyle = "rgba(128,98,64,.5)"; ctx.lineWidth = 0.9; ctx.stroke();
-        const fx = Math.cos(a + bend * 0.4) * (8 + r * 0.72), fy = Math.sin(a + bend * 0.4) * (8 + r * 0.72);
-        line(ctx, fx, fy, fx + Math.cos(a - bend * 2.4) * 4.5 * g, fy + Math.sin(a - bend * 2.4) * 4.5 * g, "#3a2918", 1.3);
-      }
-    }
-    ctx.save();
-    ctx.rotate((step * 0.09 + (walk ? side * (wd * 0.14 - h * 0.22) : 0)) * (1 - pe));   // lumbering sway; twists its body into a blow
-    if (moving) { const b = 1 + Math.abs(lift) * 0.035; ctx.scale(b, b); }
-    if (pe < 0.97) {                                                                 // root-legs: stride while walking, draw up into the trunk as it roots
-      const L = 1 - pe;
-      for (const sd of [-1, 1]) {
-        const up = moving ? Math.max(0, sd * lift) : 0;                            // the leg swinging forward is lifted
-        const fx = (sd * step * 9 + 2) * L, fy = sd * (7 + 6 * L), ts = (1 + up * 0.35) * L;
-        ctx.beginPath(); ctx.moveTo(-1, sd * 5); ctx.quadraticCurveTo(fx * 0.5 - 2, sd * (9 + 5 * L), fx, fy);
-        ctx.strokeStyle = "#3e2c1c"; ctx.lineWidth = 5.5 + 3 * pe + up * 1.6; ctx.lineCap = "round"; ctx.stroke();
-        ctx.strokeStyle = "rgba(130,98,64,.45)"; ctx.lineWidth = 1.4; ctx.stroke();
-        for (let k = -1; k <= 1; k++) line(ctx, fx, fy, fx + 4.6 * ts, fy + (k * 2.7 + sd * 0.8) * ts, "#2e2014", 1.9);
-        if (moving && up === 0 && -sd * lift > 0.85) circle(ctx, fx + 3, fy + sd * 2, 2.6, "rgba(120,100,70,.3)");   // dust as a foot plants
-      }
-    }
-    const breeze = Math.sin(anim * 1.3) * 0.05 * (0.4 + pe), ls = 1 + 0.3 * pe;
-    const over = walk && h > 0.25 ? side : 0;                                       // a club swung across the front is drawn over the trunk
-    const arm = (sd) => {                                                                                         // gnarled branch arms
-      let a = 0.4 + pe * 0.85 + breeze * sd + sd * step * 0.32 * (1 - pe);
-      if (walk && sd === side) a += wd * 0.95 - h * 1.3;                            // wind back, then club across the front
-      if (!walk) a -= h * 0.3;                                                      // rooted: boughs flick as they loose thorns
-      ctx.save(); ctx.translate(0, sd * 9); ctx.rotate(sd * a); ctx.scale(ls, ls);
-      line(ctx, 0, 0, 13, sd * 2, "#4a3420", 4.2); line(ctx, 0, 0, 13, sd * 2, "#5e442a", 2);
-      line(ctx, 10, sd * 1.5, 15.5, sd * 6, "#4a3420", 2); line(ctx, 11, sd * 1.5, 16, sd * -2, "#4a3420", 2);
-      if (pe > 0.05) {                                                               // fresh boughs sprouting as it roots
-        const bx = 7 + 3 * pe, by = sd * (4 + 6 * pe);
-        line(ctx, 5, sd * 1, bx, by, "#4a3420", 1.7); circle(ctx, bx, by, 3.4 * pe, "#46623a");
-        line(ctx, 15, sd * 4, 18 + 2 * pe, sd * (5 + 4 * pe), "#4a3420", 1.2); circle(ctx, 18 + 2 * pe, sd * (5 + 4 * pe), 2.6 * pe, "#557a3e");
-      }
-      circle(ctx, 15.5, sd * 6, 2.6, org(ctx, 15.5, sd * 6, 2.6, "#4e6a38")); circle(ctx, 16, sd * -2, 1.6, "#4e6a38");
-      ctx.restore();
-      if (walk && sd === side && h > 0) swoosh(ctx, 0, sd * 9, 17, sd * 1.35, sd * a, h, 3);
-    };
-    for (const sd of [-1, 1]) if (sd !== over) arm(sd);
-    const tr = 11 + 1.6 * pe;
-    circle(ctx, 0, 0, tr, org(ctx, 0, 0, tr, "#5e4630"), "#1e140a", 1);                                           // trunk seen from above
-    ctx.strokeStyle = "rgba(20,12,6,.45)"; ctx.lineWidth = 0.8;
-    for (let i = 0; i < 6; i++) { ctx.beginPath(); ctx.arc(0, 0, 2.5 + i * 1.5, i * 1.3, i * 1.3 + 2); ctx.stroke(); }
-    ctx.strokeStyle = col; ctx.lineWidth = 3; ctx.beginPath(); ctx.arc(0, 0, tr - 1.8, 1.9, 4.4); ctx.stroke();  // team cloth bound round the trunk
-    ctx.strokeStyle = shade(col, -0.5); ctx.lineWidth = 0.8; ctx.beginPath(); ctx.arc(0, 0, tr - 0.4, 1.9, 4.4); ctx.stroke();
-    const crown = 1 + 0.3 * pe, shake = (walk ? h * 0.5 : h * 1.2) * Math.sin(anim * 45);
-    ctx.save(); ctx.translate(breeze * 6 + shake, shake * 0.6);
-    if (pe > 0.05) for (const [bx, by, br] of [[-8, -8, 4.2], [-8, 8, 4.2], [1, -8, 3.6], [1, 8, 3.6], [-11, 0, 3.6]]) circle(ctx, bx, by, br * pe, "#3f5a30");
-    for (const [bx, by, br] of [[-3, -5, 6], [-3, 5, 6], [-6.5, 0, 5], [0.5, 0, 4.5]]) circle(ctx, bx, by, br * crown, org(ctx, bx, by, br * crown, "#4e6a38"));
-    for (let i = 0; i < 8; i++) circle(ctx, -3 + Math.cos(i * 2.2) * 6 * crown, Math.sin(i * 2.2) * 7 * crown, 1.2, "rgba(150,180,110,.5)");
     ctx.restore();
-    const eye = pe > 0.5 ? "#cfe8a0" : (h > 0 || wd > 0.5) ? "#ffcf70" : "#e8b860";
-    line(ctx, 3.6, -2.6, 4.6, -1.8, eye, 1); line(ctx, 3.6, 2.6, 4.6, 1.8, eye, 1);                                  // ember-slit eyes
-    if (over) arm(over);
+    circle(ctx, rx, ry, 0.9, skin); circle(ctx, fx, fy, 0.9, skin);
+    // bark helm with a crest of thorns trailing back, and glowing fey eyes
+    circle(ctx, 0.5, 0, 2.9, org(ctx, 0.5, 0, 2.9, "#5a4a30"), "#1a1208", 0.5);
+    for (const [cx, cy, l] of [[-0.5, 0, 4.2], [0.2, -1.2, 3], [0.2, 1.2, 3]]) line(ctx, cx, cy, cx - l, cy * 1.6, "#2e2414", 0.9);
+    line(ctx, -0.8, 0, -4, 0, "#6a9442", 0.7);
+    ellipse(ctx, 2.4, 0, 0.9, 1.5, skin);
+    circle(ctx, 2.8, -0.7, 0.38, "#c8f0a0"); circle(ctx, 2.8, 0.7, 0.38, "#c8f0a0");
     ctx.restore();
-    if (h > 0) {
-      if (walk) for (let i = 0; i < 5; i++) {                                       // splinters and leaves knocked loose by the blow
-        const a = (i - 2) * 0.5 + side * 0.3, d = 15 + (1 - h) * 10;
-        circle(ctx, Math.cos(a) * d + 4, Math.sin(a) * d * 0.7, 1.3, i % 2 ? `rgba(120,160,80,${h})` : `rgba(150,110,70,${h})`);
-      } else {                                                                      // a volley of thorn-bolts
-        circle(ctx, 14, 0, 2 + 5 * (1 - h), `rgba(190,230,140,${0.6 * h})`);
-        for (let k = -1; k <= 1; k++) { const x = 15 + (1 - h) * 24, y = k * 2.5 * (1 - h) + k; line(ctx, x, y, x + 4.5, y, `rgba(220,206,150,${h})`, 1.3); }
-      }
-    }
   }
   function glimmerwing(ctx, col, t, fl, anim) {
     // a great siege moth: a heavy furred body on broad, slow-beating wings banded with the owner's colour, hauling a
@@ -1935,6 +1898,30 @@ const R = (() => {
       ellipse(ctx, -5, 0, 6, 2.6, "rgba(255,150,60,.9)"); circle(ctx, -10, -4, 1.3, "#ffcc55"); circle(ctx, -10, 4, 1.3, "#ffcc55");
       return true;
     }
+    if (kind === "inferno" || kind === "infernoCmd") {
+      // Inferno Sweep: the dragon swooping across, breathing down onto a line of ground it has already set burning
+      ellipse(ctx, -2, 14, 17, 3.5, "rgba(60,30,15,.9)");
+      ctx.beginPath(); ctx.moveTo(2, -2); ctx.lineTo(-5, 13); ctx.lineTo(9, 13); ctx.closePath(); ctx.fillStyle = "rgba(255,140,40,.75)"; ctx.fill();   // the breath
+      ctx.beginPath(); ctx.moveTo(2, -2); ctx.lineTo(-1, 12); ctx.lineTo(5, 12); ctx.closePath(); ctx.fillStyle = "rgba(255,235,150,.9)"; ctx.fill();
+      for (const [x, h] of [[-16, 6], [-9, 9], [9, 11], [15, 8]]) {
+        const y = 14;
+        ctx.beginPath(); ctx.moveTo(x - 3.4, y); ctx.quadraticCurveTo(x - 2.6, y - h * 0.6, x, y - h); ctx.quadraticCurveTo(x + 2.6, y - h * 0.6, x + 3.4, y); ctx.closePath();
+        ctx.fillStyle = "#ff7a18"; ctx.fill(); ctx.beginPath(); ctx.moveTo(x - 1.5, y); ctx.quadraticCurveTo(x, y - h * 0.7, x + 1.5, y); ctx.closePath(); ctx.fillStyle = "#ffe08a"; ctx.fill();
+      }
+      ctx.save(); ctx.translate(2, -9); ctx.rotate(Math.PI); ctx.scale(0.85, 0.85); sil(0, 1); ctx.restore();          // seen from above, diving head-first
+      return true;
+    }
+    if (kind === "overdrive" || kind === "overdriveCmd") {
+      // Boiler Overdrive: a brass pressure gauge with its needle hard into the red, steam bursting round it
+      for (const [x, y, r] of [[-13, -9, 5], [13, -10, 5.5], [-14, 8, 4.5], [14, 9, 5]]) puffI(ctx, x, y, r, "#e6eef0", "#8a9aa0");
+      circle(ctx, 0, 1, 12, metal(ctx, -2, -2, 12, C.brass, C.brassLight, C.brassDark), "#3d2b0e", 1.4);
+      circle(ctx, 0, 1, 9, "#f1e8cc", "#5a4a2a", 1);
+      ctx.beginPath(); ctx.arc(0, 1, 7.5, -0.3, 0.75); ctx.strokeStyle = "#d33"; ctx.lineWidth = 3; ctx.stroke();       // the red zone
+      for (let i = 0; i < 7; i++) { const a = Math.PI * 0.8 + i / 6 * Math.PI * 1.4; line(ctx, Math.cos(a) * 6, 1 + Math.sin(a) * 6, Math.cos(a) * 8, 1 + Math.sin(a) * 8, "#333", 0.9); }
+      line(ctx, 0, 1, 6.5, 4.5, "#1a1a1a", 1.8); circle(ctx, 0, 1, 1.8, "#222");
+      rrect(ctx, -2.5, -15, 5, 5, 1, C.brassDark, "#3d2b0e", 0.8);
+      return true;
+    }
     if (kind === "sacrificeCmd") {
       halo(ctx, 0, 2, 16, "255,190,90", 0.45);
       ellipse(ctx, 0, 3, 8, 11, org(ctx, -2, 0, 11, "#3a2c40"), "#0c080e", 1);
@@ -1949,7 +1936,7 @@ const R = (() => {
     if (kind === "dragon") { dragon(ctx, col, t, fl, anim); bossE = null; return; }
     if (kind === "landship") { landship(ctx, col, t, fl, anim); bossE = null; return; }
     if (kind === "archer" || kind === "oracle" || kind === "veilblade" || kind === "stormcaller") return fey(ctx, kind, col, t, fl, anim);
-    if (kind === "sentinel") { sentinel(ctx, col, t, fl, anim); rootPhase = -1; return; }     // the client sets rootPhase per sentinel
+    if (kind === "sentinel") return sentinel(ctx, col, t, fl, anim);                         // the Thornspear (fey spear infantry)
     if (kind === "thornweaver") return thornweaver(ctx, col, t, fl, anim);
     if (kind === "glimmerwing") return glimmerwing(ctx, col, t, fl, anim);
     if (kind === "duskowl") return duskowl(ctx, col, t, fl, anim);
@@ -1960,7 +1947,7 @@ const R = (() => {
     if (kind === "dropship") return dropship(ctx, col, t, fl, anim);
     if (kind === "dreadnought") return dreadnought(ctx, col, t, fl, anim, trel);
     if (kind === "spider") return spider(ctx, col, t, fl, anim);
-    if (kind === "walker") return walker(ctx, col, t, fl, anim);
+    if (kind === "walker") return walker(ctx, col, t, fl, anim, trel);
     if (kind === "ironclad") return ironclad(ctx, col, t, fl, anim, trel);
     if (kind === "mortar") return mortar(ctx, col, t, fl, anim);
     return infantry(ctx, kind, col, t, fl, anim);
@@ -2859,6 +2846,100 @@ const R = (() => {
       ang.forEach((a, i) => { if (Math.sin(a) >= 0) block(a, i); });
       return smoke;
     }
+    if (kind === "nightbower") {
+      // Nightshade Bower, where Veilblades are trained: a dome of black-barked boughs bent together and grown over with
+      // dusky foliage and night-blooming moonflowers under a silver crescent; the doorway is pure shadow behind a gauzy
+      // veil of the owner's colour, eyes glinting in the dark. Working: the veil draws aside, the flowers open wide and a
+      // shadowy figure gathers inside among swirling violet motes (researching: runes circle the crescent instead)
+      forestPlot(ctx, s, col);
+      rrect(ctx, 2, 2, s - 4, s - 8, 6, "rgba(18,10,30,.4)");                                           // the plot lies in its own dusk
+      const pulse = 0.6 + 0.4 * Math.sin(t * 1.3), vc = mix(col, "#c8a8ff", 0.4), dy = s - 13, dw = 70, top = dy - 74;
+      // back trees: crooked black trunks under violet-shadowed crowns
+      for (const [tx, ty, r, sd] of [[12, 0, 18, 71], [s - 11, -6, 19, 73]]) {
+        root3(ctx, tx + (tx < c ? 6 : -6), ty + r + 46, tx, ty + 4, 8, tx < c ? 6 : -6, "#2a2230", 3);
+        circle(ctx, tx + r * 0.15, ty + r * 0.2, r, "rgba(8,4,14,.35)");
+        for (let i = 0; i < 7; i++) { const a = hash(i, sd, 61) * TAU, d = r * 0.6 * hash(i, sd, 62); leafBlob(ctx, tx + Math.cos(a) * d, ty + Math.sin(a) * d * 0.8, r * (0.4 + 0.2 * hash(i, sd, 63)), "#6a5a8a", "#2e2648", "#120c1e"); }
+        for (let k = 0; k < 3; k++) { const fx = tx - r * 0.5 + hash(k, sd, 64) * r, fy = ty - r * 0.4 + hash(k, sd, 65) * r * 0.8; circle(ctx, fx, fy, 1.3, `rgba(235,225,255,${0.5 + 0.4 * Math.sin(t * 1.7 + k + sd)})`); }   // a few blooms open up there too
+      }
+      ellipse(ctx, c + 10, dy + 1, dw / 2 + 10, 10, "rgba(0,0,0,.35)");
+      // the dome: a pointed teardrop of dark leaves over bent black ribs
+      const domeP = () => { ctx.beginPath(); ctx.moveTo(c - dw / 2, dy); ctx.bezierCurveTo(c - dw / 2 - 4, dy - 34, c - 14, top + 6, c, top); ctx.bezierCurveTo(c + 14, top + 6, c + dw / 2 + 4, dy - 34, c + dw / 2, dy); ctx.closePath(); };
+      domeP();
+      const dg = ctx.createLinearGradient(c - dw / 2, top, c + dw / 2, dy); dg.addColorStop(0, "#4a5a5a"); dg.addColorStop(0.5, "#26303a"); dg.addColorStop(1, "#110c1c");
+      ctx.fillStyle = dg; ctx.fill(); ctx.strokeStyle = "#08060c"; ctx.lineWidth = 1.2; ctx.stroke();
+      ctx.save(); domeP(); ctx.clip();
+      for (let i = 0; i < 44; i++) {                                                                    // leaf masses, lit from the top-left
+        const u = hash(i, 5, 74), v = hash(i, 6, 74), lx = c - dw / 2 + u * dw, ly = top + 4 + v * (dy - top - 6);
+        leafBlob(ctx, lx, ly, 3 + hash(i, 7, 74) * 3, u + v < 0.8 ? "#5e7a6a" : "#3a4a52", "#26323a", "#0e0a16");
+      }
+      for (let i = 0; i < 60; i++) { const lx = c - dw / 2 + hash(i, 1, 76) * dw, ly = top + 6 + hash(i, 2, 76) * (dy - top - 8); ellipse(ctx, lx, ly, 1.6, 0.8, hash(i, 3, 76) < 0.5 ? "rgba(130,160,150,.4)" : "rgba(8,6,14,.45)"); }   // single leaves
+      ctx.restore();
+      for (const k of [-0.62, -0.25, 0.25, 0.62]) {                                                      // the bent boughs, meeting at the crown
+        ctx.beginPath(); ctx.moveTo(c + k * dw * 0.82, dy + 1); ctx.quadraticCurveTo(c + k * dw * 0.95, top + 12, c, top + 2);
+        ctx.strokeStyle = "#15101a"; ctx.lineWidth = 3; ctx.stroke(); ctx.strokeStyle = "rgba(140,120,150,.35)"; ctx.lineWidth = 0.8; ctx.stroke();
+      }
+      // moonflowers: pale five-petalled blooms that glow; they open wide while the bower works
+      const open = work ? 1 : 0.55 + 0.15 * pulse;
+      for (let i = 0; i < 9; i++) {
+        const fx = c - dw * 0.38 + hash(i, 8, 75) * dw * 0.76, fy = top + 14 + hash(i, 9, 75) * (dy - top - 34), r = (2.2 + hash(i, 3, 75)) * (0.6 + 0.4 * open);
+        if (Math.abs(fx - c) < 12 && fy > dy - 36) continue;                                            // not over the doorway
+        halo(ctx, fx, fy, r * 2.6, "210,190,255", 0.25 * open);
+        for (let k = 0; k < 5; k++) { const a = k / 5 * TAU + i; ellipse(ctx, fx + Math.cos(a) * r * 0.6, fy + Math.sin(a) * r * 0.6, r * 0.62, r * 0.42, "#efe8ff"); }
+        circle(ctx, fx, fy, r * 0.32, vc);
+      }
+      // the doorway: a pointed arch of shadow, eyes glinting in it
+      const door = () => { ctx.beginPath(); ctx.moveTo(c - 12, dy); ctx.lineTo(c - 12, dy - 18); ctx.quadraticCurveTo(c - 12, dy - 30, c, dy - 36); ctx.quadraticCurveTo(c + 12, dy - 30, c + 12, dy - 18); ctx.lineTo(c + 12, dy); ctx.closePath(); };
+      door(); ctx.fillStyle = "#07040c"; ctx.fill(); ctx.strokeStyle = "#2a2232"; ctx.lineWidth = 2.4; ctx.stroke();
+      if (work) {
+        ctx.save(); door(); ctx.clip();
+        halo(ctx, c, dy - 12, 20, "150,110,230", 0.45 + 0.15 * Math.sin(t * 3));
+        if (!isResearch(extra.qk)) lightFigure(ctx, c, dy - 1, 24, qFrac(extra, t), "150,120,220", t);
+        ctx.restore();
+      }
+      for (let i = 0; i < 2; i++) {                                                                     // pairs of violet eyes that blink now and then
+        if ((t * 0.31 + i * 0.47) % 1 < 0.07 || (work && i === 0)) continue;
+        const ex = c + (i ? 4 : -4), ey = dy - (i ? 12 : 22);
+        circle(ctx, ex - 1.5, ey, 0.75, "#c8a0ff"); circle(ctx, ex + 1.5, ey, 0.75, "#c8a0ff");
+      }
+      // the veil: gauze in the owner's colour hanging over the doorway; gathered to the sides while it works
+      const sway = Math.sin(t * 1.1) * 1.2;
+      if (!work) {
+        ctx.save(); door(); ctx.clip();
+        ctx.beginPath(); ctx.moveTo(c - 13, dy - 40); ctx.lineTo(c + 13, dy - 40); ctx.lineTo(c + 12 + sway, dy - 1);
+        for (let k = 0; k <= 6; k++) ctx.lineTo(c + 12 - k * 4 + sway * (1 - k / 6), dy - 1 - (k % 2) * 3);
+        ctx.closePath(); ctx.fillStyle = alpha(col, 0.36); ctx.fill();
+        for (let k = -2; k <= 2; k++) line(ctx, c + k * 4.5, dy - 34, c + k * 4.5 + sway * 0.6, dy - 3, alpha(mix(col, "#ffffff", 0.3), 0.3), 0.8);
+        ctx.restore();
+      } else for (const sd of [-1, 1]) {
+        ctx.beginPath(); ctx.moveTo(c + sd * 12, dy - 22); ctx.quadraticCurveTo(c + sd * 9, dy - 10, c + sd * 12.5, dy); ctx.lineTo(c + sd * 14, dy); ctx.lineTo(c + sd * 13.5, dy - 22); ctx.closePath();
+        ctx.fillStyle = alpha(col, 0.8); ctx.fill();
+      }
+      for (let i = 0; i < 6; i++) {                                                                     // night-blooming strands drooping over the arch
+        const u = (i + 0.5) / 6, ax = c - 13 + u * 26, ay = dy - 37 + Math.abs(u - 0.5) * 22, len = 5 + hash(i, 4, 77) * 6, sw = Math.sin(t * 1.2 + i) * 0.8;
+        line(ctx, ax, ay, ax + sw, ay + len, "#1e2a22", 0.7);
+        for (let k = 1; k <= 3; k++) circle(ctx, ax + sw * k / 3, ay + len * k / 3, 1 - k * 0.12, k % 2 ? "#b890e8" : "#e0d0ff");
+      }
+      // the silver crescent finial at the crown with a gem in the owner's colour
+      line(ctx, c, top + 2, c, top - 8, "#2a2232", 1.6);
+      halo(ctx, c, top - 13, 10, "200,210,255", 0.25 + 0.2 * pulse);
+      crescent(ctx, c, top - 13, 5.5, "#e8eef8");
+      circle(ctx, c + 1.5, top - 8, 1.7, mix(col, "#ffffff", 0.2), shade(col, -0.5), 0.5);
+      if (work && isResearch(extra.qk)) for (let i = 0; i < 5; i++) { const a = t * 0.8 + i * TAU / 5; rune(ctx, c + Math.cos(a) * 14, top - 12 + Math.sin(a) * 5, 2.2, vc, i, 0.6 + 0.35 * Math.sin(t * 2 + i)); }
+      // nightshade shrubs either side of the door, heavy with dark berries, and a pale stone step into the shadow
+      for (const [bx, sd] of [[c - 26, 76], [c + 27, 77]]) {
+        leafBlob(ctx, bx, dy - 2, 7, "#4a5a4a", "#22302a", "#0c1010");
+        for (let k = 0; k < 5; k++) circle(ctx, bx - 4 + hash(k, sd, 78) * 8, dy - 5 + hash(k, sd, 79) * 6, 1.1, k % 2 ? "#4a2a6a" : "#6a3a90", "#140a1e", 0.4);
+        for (let k = 0; k < 2; k++) { const fx = bx - 3 + k * 6, fy = dy - 6 + k * 3; for (let p = 0; p < 5; p++) { const a = p / 5 * TAU; ellipse(ctx, fx + Math.cos(a) * 1, fy + Math.sin(a) * 1, 1.1, 0.7, "#b890e8"); } }
+      }
+      rrect(ctx, c - 10, dy - 1, 20, 4, 1.5, "#8a8494", "#3a3444", 0.7);
+      // fireflies of violet light drifting round the bower; a swirl of motes into the doorway while it works
+      for (let i = 0; i < 7; i++) {
+        const life = (t * 0.12 + i / 7) % 1, a = i * 2.4 + t * 0.4, mx = c + Math.cos(a) * (dw * 0.55) * (0.6 + 0.4 * Math.sin(i + t * 0.3)), my = dy - 10 - life * 50 + Math.sin(a * 2) * 4;
+        circle(ctx, mx, my, 1 + (i % 2) * 0.4, `rgba(200,170,255,${Math.sin(life * Math.PI) * 0.85})`);
+      }
+      if (work) moteSwirl(ctx, c, dy - 14, 16, 7, 9, t, "200,170,255", col, 20);
+      return smoke;
+    }
     if (kind === "eyrie" || kind === "mooneyrie") {
       // Skyroot Eyrie: a gnarled tree growing out of a tall rock pinnacle, huge woven nests in its crown and on the
       // ledges, perches lashed out over the drop with streamers in the owner's colour, feathers drifting down.
@@ -3503,7 +3584,7 @@ const R = (() => {
       return smoke;
     }
     if (kind === "bulb") return courtBuilding(ctx, kind, col, s, t, extra, smoke);
-    if (["heartgrove", "lanternshroom", "glade", "sanctum", "shrine", "hollow", "den", "moonwell", "eyrie", "mooneyrie", "thornwall", "thornspitter", "watcher"].includes(kind)) {
+    if (["heartgrove", "lanternshroom", "glade", "sanctum", "shrine", "hollow", "den", "moonwell", "eyrie", "mooneyrie", "thornwall", "thornspitter", "watcher", "nightbower"].includes(kind)) {
       // drawn squat like the Concord's, so tall trees hide little behind them
       ctx.save(); ctx.translate(0, s); ctx.scale(1, 0.82); ctx.translate(0, -s);
       courtBuilding3(ctx, kind, col, s, t, extra, smoke);
@@ -3725,11 +3806,13 @@ const R = (() => {
       shadow3(ctx, x, top, w, d, heavy ? 92 : 76);
       // chimneys first: they stand at the back of the roof, so the front wall never hides behind them
       for (const [cx, hh] of heavy ? [[x + 22, 54], [x + 48, 78], [x + 74, 54]] : [[x + 22, 50], [x + 48, 60], [x + 74, 46]]) stack3(ctx, smoke, cx, top - h + 14, hh, heavy ? 8 : 7);
-      // sawtooth north-light roof
+      // sawtooth north-light roof, its glazed strips tinted in the owner's colour
       rrect(ctx, x - 2, top - h, w + 4, d, 2, "#50535c", "rgba(0,0,0,.65)", 1);
+      const glaze = mix(col, "#c8dce4", 0.25);
       for (let i = 0; i < 5; i++) {
         const ry = top - h + 6 + i * (d - 10) / 5;
-        ctx.fillStyle = "rgba(150,200,215,.55)"; ctx.fillRect(x + 2, ry, w - 4, 5);
+        ctx.fillStyle = glaze; ctx.fillRect(x + 2, ry, w - 4, 5);
+        ctx.fillStyle = "rgba(255,255,255,.22)"; ctx.fillRect(x + 2, ry, w - 4, 1.2);
         ctx.fillStyle = "#3d4048"; ctx.fillRect(x + 2, ry + 5, w - 4, (d - 10) / 5 - 5);
       }
       wall3(ctx, x, front, w, h, heavy ? "#4a4f57" : BR.iron, heavy ? "#22262c" : BR.ironDk);
@@ -3768,12 +3851,17 @@ const R = (() => {
         rrect(ctx, dx - 3, dy - 4, dw + 6, 4, 1, C.brass, C.brassDark, 0.8);                       // shutter box
         if (work) { halo(ctx, dx + dw + 3, dy - 2, 5, "255,170,60", 0.6 + 0.4 * Math.sin(t * 6)); circle(ctx, dx + dw + 3, dy - 2, 1.3, "#ffd070"); }
       }
-      // furnace doors with molten glow
+      // furnace doors: the molten glow flickers only while it is producing; banked down to a dull ember when idle
       rrect(ctx, x + 10, front + 10, 34, h - 10, 3, "#1a0e08", "#000", 1);
-      const fl = 0.75 + Math.random() * 0.25;
-      const fg = ctx.createRadialGradient(x + 27, front + 24, 2, x + 27, front + 24, 24);
-      fg.addColorStop(0, `rgba(255,230,140,${fl})`); fg.addColorStop(0.5, `rgba(255,120,30,${fl * 0.8})`); fg.addColorStop(1, "rgba(120,30,0,0)");
-      circle(ctx, x + 27, front + 24, 24, fg);
+      if (work) {
+        const fl = 0.75 + Math.random() * 0.25;
+        const fg = ctx.createRadialGradient(x + 27, front + 24, 2, x + 27, front + 24, 24);
+        fg.addColorStop(0, `rgba(255,230,140,${fl})`); fg.addColorStop(0.5, `rgba(255,120,30,${fl * 0.8})`); fg.addColorStop(1, "rgba(120,30,0,0)");
+        circle(ctx, x + 27, front + 24, 24, fg);
+      } else {
+        rrect(ctx, x + 14, front + h - 9, 26, 5, 2, "rgba(150,45,10,.55)");
+        for (let i = 0; i < 4; i++) line(ctx, x + 14 + i * 8.5, front + 13, x + 14 + i * 8.5, front + h - 3, "#2c2018", 1.6);   // grate bars
+      }
       rrect(ctx, x + w - 20, front - 4, 16, 8, 2, col, "#000", 1);
       if (heavy) {
         // gantry crane straddling the roof: two A-frame legs, a team-painted girder, a trolley with a hull plate
@@ -3791,10 +3879,6 @@ const R = (() => {
         rrect(ctx, -13, -4, 26, 9, 3, metal(ctx, -2, -2, 12, C.iron, C.ironLight, C.ironDark), "#0d0d0f", 1);
         rivets(ctx, [[-9, 0], [-3, 0], [3, 0], [9, 0]], C.ironLight);
         ctx.restore();
-      } else {
-        // crane on the roof edge
-        ctx.save(); ctx.translate(x + w - 14, top - h + 10); ctx.rotate(2.6 + (work ? Math.sin(t * 0.3) * 0.5 : 0.2));
-        rrect(ctx, -2, -3, 36, 6, 1, C.brass, C.brassDark, 1); line(ctx, 32, 0, 32, 10, "#222", 1); ctx.restore();
       }
     } else if (kind === "works") {
       const x = 8, w = s - 16, top = 26, d = s - top - 8, h = 28, front = top + d - h;
@@ -4557,5 +4641,5 @@ const R = (() => {
     return cv;
   }
 
-  return { setBoss: bossSet, setRiderAge: (a) => { riderAge = a; }, setShotAge: (a) => { shotAge = a; }, setRootPhase: (p) => { rootPhase = p; }, bloomLayer, terrain, coal, vent, unit, building, scaffold, icon, resIcon, circle, ellipse, line, rrect, gear, shade, C, TAU };
+  return { setBoss: bossSet, setRiderAge: (a) => { riderAge = a; }, setShotAge: (a) => { shotAge = a; }, setAim: (rel, age) => { aimRel = rel; aimAge = age; }, bloomLayer, terrain, coal, vent, unit, building, scaffold, icon, resIcon, circle, ellipse, line, rrect, gear, shade, C, TAU };
 })();
