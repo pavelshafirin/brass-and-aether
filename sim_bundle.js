@@ -874,6 +874,11 @@ const _AS_G = new Float64Array(MAP_MAX * MAP_MAX);
 const _AS_CAME = new Int32Array(MAP_MAX * MAP_MAX);
 const _AS_STAMP = new Int32Array(MAP_MAX * MAP_MAX);     // == _as_gen: gs/came entries valid for this call
 const _AS_CLOSED = new Int32Array(MAP_MAX * MAP_MAX);    // == _as_gen: node is in the closed set
+// Big ground units take up more than a tile: a unit's size class k (size_class) is the side of the square of free
+// tiles it needs (1, 2 or 3). fit_map(k)[tile] = 1 where some free k x k square covers the tile; paths for size k
+// keep to such tiles, so an Ironclad can't thread a one-tile gap and a Landship needs a three-tile road.
+const SIZE2_R = 0.6, SIZE3_R = 1.2;    // radius (tiles) from which a ground unit is size 2 / size 3
+const _SAT = new Int32Array((MAP_MAX + 1) * (MAP_MAX + 1));     // summed-area table of blocked tiles
 let _as_gen = 0;
 
 
@@ -1057,6 +1062,7 @@ class Game {
   }
 
   set_block(e, v) {
+    this.fit_dirty = true;
     for (let y = e.oy; y < e.oy + e.h; y++) {
       for (let x = e.ox; x < e.ox + e.w; x++) {
         this.block[y * W + x] = v ? v : this.base_block[y * W + x];
@@ -1284,13 +1290,16 @@ class Game {
   }
 
   // ---------------------------------------------------------- pathfinding
-  line_clear(x0, y0, x1, y1) {
+  line_clear(x0, y0, x1, y1, body = null) {
+    // body: a big ground unit whose whole body must fit all along the line (default: just the centre line)
     const d = Math.hypot(x1 - x0, y1 - y0);
     const n = Math.trunc(d / 10) + 1;
     const blk = this.block;
+    const bk = body ? this.size_class(body) : 1;
     for (let i = 0; i < n + 1; i++) {
       const t = i / n;
       const x = x0 + (x1 - x0) * t, y = y0 + (y1 - y0) * t;
+      if (bk > 1 && i > 0 && !this.body_free(x, y, body.r, bk)) return false;
       const tx = fdiv(x, T), ty = fdiv(y, T);
       if (!(0 <= tx && tx < W && 0 <= ty && ty < H) || blk[ty * W + tx]) {
         return false;
@@ -1326,11 +1335,88 @@ class Game {
     return [tx, ty];
   }
 
-  astar(sx, sy, gx, gy, limit = Math.max(7000, Math.round(W * H * 0.4))) {    // (bigger maps search further)
-    // returns a list of [tx, ty] tiles
+  // 1 for ordinary units and aircraft, 2 for big ground units (Mortar, Ironclad, Behemoth), 3 for the Landship
+  size_class(u) {
+    if (u.air) return 1;
+    const r = u.data.radius;
+    return r >= SIZE3_R ? 3 : r >= SIZE2_R ? 2 : 1;
+  }
+
+  // tiles covered by a free k x k square (k = 2 or 3), rebuilt when buildings go up or come down
+  fit_map(k) {
+    if (this.fit_dirty || !this.fits) {
+      this.fit_dirty = false;
+      this.fits = {};
+      const blk = this.block, W1 = W + 1;
+      for (let y = 0; y < H; y++) {
+        let row = 0;
+        for (let x = 0; x < W; x++) {
+          row += blk[y * W + x] ? 1 : 0;
+          _SAT[(y + 1) * W1 + x + 1] = _SAT[y * W1 + x + 1] + row;
+        }
+      }
+      for (const kk of [2, 3]) {
+        const f = new Uint8Array(W * H);
+        for (let y = 0; y + kk <= H; y++) {
+          for (let x = 0; x + kk <= W; x++) {
+            const n = _SAT[(y + kk) * W1 + x + kk] - _SAT[y * W1 + x + kk] - _SAT[(y + kk) * W1 + x] + _SAT[y * W1 + x];
+            if (n) continue;
+            for (let yy = y; yy < y + kk; yy++) for (let xx = x; xx < x + kk; xx++) f[yy * W + xx] = 1;
+          }
+        }
+        this.fits[kk] = f;
+        this.fits["b" + kk] = f.map((v) => 1 - v);      // the same as a blocking grid, for astar
+      }
+    }
+    return this.fits[k];
+  }
+
+  // nearest tile a size-k unit can stand on (nearest_free for k = 1)
+  nearest_fit(tx, ty, k, maxr = 12) {
+    if (k <= 1) return this.nearest_free(tx, ty, maxr);
+    const f = this.fit_map(k);
+    const ok = (x, y) => 0 <= x && x < W && 0 <= y && y < H && f[y * W + x];
+    if (ok(tx, ty)) return [tx, ty];
+    for (let r = 1; r < maxr; r++) {
+      let best = null;
+      for (let dy = -r; dy <= r; dy++) {
+        for (let dx = -r; dx <= r; dx++) {
+          if (Math.max(Math.abs(dx), Math.abs(dy)) !== r || !ok(tx + dx, ty + dy)) continue;
+          const d = dx * dx + dy * dy;
+          if (best === null || d < best[0]) best = [d, tx + dx, ty + dy];
+        }
+      }
+      if (best) return [best[1], best[2]];
+    }
+    return this.nearest_free(tx, ty, maxr);
+  }
+
+  // where a size-k unit should walk through tile (tx, ty): the middle of the free k x k squares covering it, so in a
+  // corridor just wide enough it keeps to the centre line rather than scraping one wall
+  fit_point(tx, ty, k) {
+    if (k <= 1) return [(tx + 0.5) * T, (ty + 0.5) * T];
     const blk = this.block;
+    let sx = 0, sy = 0, n = 0;
+    for (let oy = ty - k + 1; oy <= ty; oy++) {
+      for (let ox = tx - k + 1; ox <= tx; ox++) {
+        if (ox < 0 || oy < 0 || ox + k > W || oy + k > H) continue;
+        let free = true;
+        for (let y = oy; y < oy + k && free; y++) for (let x = ox; x < ox + k; x++) if (blk[y * W + x]) { free = false; break; }
+        if (!free) continue;
+        sx += (ox + k / 2) * T; sy += (oy + k / 2) * T; n++;
+      }
+    }
+    return n ? [sx / n, sy / n] : [(tx + 0.5) * T, (ty + 0.5) * T];
+  }
+
+  astar(sx, sy, gx, gy, limit = Math.max(7000, Math.round(W * H * 0.4)), k = 1) {    // (bigger maps search further)
+    // returns a list of [tx, ty] tiles; k: the walker's size class (it keeps to tiles where it fits)
+    // a big unit keeps to tiles it fits on, except close to where it starts: wedged in among buildings, it may
+    // pick its way out over tighter ground (at a cost) to the nearest open space
+    const nofit = k > 1 ? (this.fit_map(k), this.fits["b" + k]) : null, blk = this.block;
+    const sx0 = sx, sy0 = sy;
     [sx, sy] = this.nearest_free(sx, sy, 4);
-    [gx, gy] = this.nearest_free(gx, gy);
+    [gx, gy] = this.nearest_fit(gx, gy, k);
     const start = sy * W + sx, goal = gy * W + gx;
     if (start === goal) {
       return [[gx, gy]];
@@ -1376,7 +1462,11 @@ class Game {
         if (dx && dy && (blk[cy * W + nx] || blk[ny * W + cx])) {
           continue;
         }
-        const ng = g0 + c;
+        let ng = g0 + c;
+        if (nofit && nofit[ni]) {
+          if (Math.max(Math.abs(nx - sx0), Math.abs(ny - sy0)) > 5) continue;
+          ng += c * 4;
+        }
         if (ng < (stamp[ni] === gen ? gsv[ni] : 1e18)) {
           gsv[ni] = ng;
           came[ni] = cur;
@@ -1398,20 +1488,20 @@ class Game {
   }
 
   compute_path(u) {
-    const gx = u.path_goal[0], gy = u.path_goal[1];
-    const tiles = this.astar(fdiv(u.x, T), fdiv(u.y, T), fdiv(gx, T), fdiv(gy, T));
-    const pts = tiles.map(([tx, ty]) => [(tx + 0.5) * T, (ty + 0.5) * T]);
+    const gx = u.path_goal[0], gy = u.path_goal[1], k = this.size_class(u);
+    const tiles = this.astar(fdiv(u.x, T), fdiv(u.y, T), fdiv(gx, T), fdiv(gy, T), undefined, k);
+    const pts = tiles.map(([tx, ty]) => this.fit_point(tx, ty, k));
     // replace final tile centre with the exact goal if it is reachable from it
-    if (pts.length && this.pos_free(gx, gy) && fdiv(gx, T) === tiles[tiles.length - 1][0] && fdiv(gy, T) === tiles[tiles.length - 1][1]) {
+    if (pts.length && (k > 1 ? this.body_free(gx, gy, u.r, k) : this.pos_free(gx, gy)) && fdiv(gx, T) === tiles[tiles.length - 1][0] && fdiv(gy, T) === tiles[tiles.length - 1][1]) {
       pts[pts.length - 1] = [gx, gy];
     }
-    // string-pulling
+    // string-pulling (for big units the whole body has to clear the straight line, not just its centre)
     const out = [];
     let cx = u.x, cy = u.y;
     let i = 0;
     while (i < pts.length) {
       let j = pts.length - 1;
-      while (j > i && !this.line_clear(cx, cy, pts[j][0], pts[j][1])) {
+      while (j > i && !this.line_clear(cx, cy, pts[j][0], pts[j][1], k > 1 ? u : null)) {
         j -= 1;
       }
       out.push(pts[j]);
@@ -1506,10 +1596,11 @@ class Game {
     }
     const pg = u.path_goal;
     if (pg && u.path.length && Math.hypot(pg[0] - gx, pg[1] - gy) < 20) {
-      u.path[u.path.length - 1] = this.pos_free(gx, gy) ? [gx, gy] : u.path[u.path.length - 1];
+      const k = this.size_class(u);
+      u.path[u.path.length - 1] = (k > 1 ? this.body_free(gx, gy, u.r, k) : this.pos_free(gx, gy)) ? [gx, gy] : u.path[u.path.length - 1];
     } else if (!pg || pg[0] !== gx || pg[1] !== gy || (!u.path.length && !u.path_pending)) {
       u.path_goal = [gx, gy];
-      if (this.line_clear(u.x, u.y, gx, gy)) {
+      if (this.line_clear(u.x, u.y, gx, gy, this.size_class(u) > 1 ? u : null)) {
         u.path = [[gx, gy]];
         u.path_pending = false;
       } else {
@@ -1554,6 +1645,7 @@ class Game {
     }
     const px = u.x, py = u.y;
     this.try_move(u, nx, ny);
+    if (u.wriggle_t > 0) u.wriggle_t -= 1;
     if (Math.abs(u.x - px) + Math.abs(u.y - py) < step * 0.1) {
       // blocked (e.g. a building went up across a straight-line path): plan a fresh route
       u.blocked = (u.blocked || 0) + 1;
@@ -1561,17 +1653,29 @@ class Game {
         u.blocked = 0;
         u.path = [];
         u.path_goal = null;
+        // a big unit replanning again and again is wedged: let it wriggle free for two seconds
+        u.wedged = (u.wedged || 0) + 1;
+        if (u.wedged >= 3 && this.size_class(u) > 1) { u.wriggle_t = TICK * 2; u.wedged = 0; }
       }
     } else {
       u.blocked = 0;
+      if (u.wedged) u.wedged = Math.max(0, u.wedged - 0.02);
     }
     return Math.hypot(gx - u.x, gy - u.y) <= arrive;
   }
 
-  body_free(x, y, r) {
-    // centre plus a small margin so bodies don't visibly overlap cliffs and water
-    const m = Math.min(r * 0.5, 8);
-    return this.pos_free(x, y) && this.pos_free(x + m, y) && this.pos_free(x - m, y) && this.pos_free(x, y + m) && this.pos_free(x, y - m);
+  body_free(x, y, r, k = 1) {
+    // centre plus a small margin so bodies don't visibly overlap cliffs and water; big units (size class k > 1)
+    // check most of their real radius, all round, so they can't squeeze through gaps narrower than they are
+    // (the margin stays within what a free k x k square of tiles guarantees, so a path through fitting tiles is always
+    // walkable, and above half the next size down, so a size-2 body can't pass a one-tile gap nor size 3 a two-tile one)
+    const m = k > 1 ? Math.min(Math.max(r * 0.8, (k - 1) * T / 2 + 1), k * T / 2 - 4) : Math.min(r * 0.5, 8);
+    if (!(this.pos_free(x, y) && this.pos_free(x + m, y) && this.pos_free(x - m, y) && this.pos_free(x, y + m) && this.pos_free(x, y - m))) return false;
+    if (k > 1) {
+      const q = m * 0.7;
+      return this.pos_free(x + q, y + q) && this.pos_free(x - q, y + q) && this.pos_free(x + q, y - q) && this.pos_free(x - q, y - q);
+    }
+    return true;
   }
 
   try_move(u, nx, ny) {
@@ -1584,9 +1688,15 @@ class Game {
     let cands = [[nx, ny], [nx, u.y], [u.x, ny]];
     const moving = cands.filter((c) => Math.abs(c[0] - u.x) + Math.abs(c[1] - u.y) > 0.05);
     cands = moving.length ? moving : cands.slice(0, 1);
-    for (let pass = 0; pass < 2; pass++) {     // (self.body_free, lambda x, y, r: self.pos_free(x, y))
+    const k = this.size_class(u);
+    // the centre-only second pass lets a unit wriggle along walls; a big unit only gets it while it is wedged
+    // somewhere it doesn't fit (so it can work its way out), or it would squeeze through gaps too narrow for it
+    // (u.wriggle_t: a big unit that keeps failing to get anywhere gets the second pass for a moment too, so an awkward
+    // corner can never hold it for good)
+    const passes = k > 1 && this.body_free(u.x, u.y, u.r, k) && !(u.wriggle_t > 0) ? 1 : 2;
+    for (let pass = 0; pass < passes; pass++) {     // (self.body_free, lambda x, y, r: self.pos_free(x, y))
       for (const [cx, cy] of cands) {
-        if (pass === 0 ? this.body_free(cx, cy, u.r) : this.pos_free(cx, cy)) {
+        if (pass === 0 ? this.body_free(cx, cy, u.r, k) : this.pos_free(cx, cy)) {
           u.x = cx; u.y = cy;
           return;
         }
@@ -2741,8 +2851,9 @@ Object.assign(Game.prototype, {
     let rx, ry;
     if (b.rally) { rx = b.rally[0]; ry = b.rally[1]; }
     else { rx = b.x; ry = b.y + T * 4; }
-    const [sx, sy] = this.spawn_tile(b, rx, ry);
-    const u = this.spawn_unit(kind, b.owner, (sx + 0.5) * T, (sy + 0.5) * T);
+    const k = UNITS[kind].tags.includes("air") ? 1 : UNITS[kind].radius >= SIZE3_R ? 3 : UNITS[kind].radius >= SIZE2_R ? 2 : 1;
+    const [sx, sy] = this.spawn_tile(b, rx, ry, k);
+    const u = this.spawn_unit(kind, b.owner, ...(k > 1 ? this.fit_point(sx, sy, k) : [(sx + 0.5) * T, (sy + 0.5) * T]));
     this.send(b.owner, { t: "snd", k: "ready", kind: kind });
     if (b.rally) {
       const tid = b.rally.length > 2 ? b.rally[2] : null;
@@ -2767,26 +2878,29 @@ Object.assign(Game.prototype, {
     }
   },
 
-  spawn_tile(b, rx, ry) {
+  spawn_tile(b, rx, ry, k = 1) {
     // Where a new unit steps out of building b: the free tile in the nearest ring round its footprint (on the
     // building's own level if possible), and within that ring the one closest to the rally point.
     // (scans every entity: units spawned this tick are not in the spatial grid yet; spawning is rare)
     // Tiles already holding a ground unit are skipped, so units that appear together (a Hollow hatching several at
     // once) line up round the building instead of piling onto one tile and being shoved far apart.
+    // A big unit (size class k > 1) steps out where it fits, if anywhere does within reach.
+    const fit = k > 1 ? this.fit_map(k) : null;
     const lv = this.level[Math.floor(b.y / T) * W + Math.floor(b.x / T)];
     const taken = (tx, ty) => {
       const cx = (tx + 0.5) * T, cy = (ty + 0.5) * T;
       for (const e of this.ents.values()) if (!e.is_bld && !e.is_res && !e.air && !e.dead && !e.inside && Math.abs(e.x - cx) < T * 0.6 && Math.abs(e.y - cy) < T * 0.6) return true;
       return false;
     };
-    for (let pass = 0; pass < 3; pass++) {
+    for (let pass = fit ? -1 : 0; pass < 3; pass++) {
       for (let r = 1; r <= 14; r++) {
         let best = null;
         for (let ty = b.oy - r; ty < b.oy + b.h + r; ty++) {
           for (let tx = b.ox - r; tx < b.ox + b.w + r; tx++) {
             // only the ring at distance r
             if (tx > b.ox - r && tx < b.ox + b.w + r - 1 && ty > b.oy - r && ty < b.oy + b.h + r - 1) continue;
-            if (!this.tile_free(tx, ty) || (pass === 0 && this.level[ty * W + tx] !== lv) || (pass < 2 && taken(tx, ty))) continue;
+            if (!this.tile_free(tx, ty) || (pass <= 0 && this.level[ty * W + tx] !== lv) || (pass < 2 && taken(tx, ty))) continue;
+            if (pass < 0 && !fit[ty * W + tx]) continue;
             const d = Math.hypot((tx + 0.5) * T - rx, (ty + 0.5) * T - ry);
             if (best === null || d < best[0]) best = [d, tx, ty];
           }
@@ -3237,7 +3351,9 @@ Object.assign(Game.prototype, {
     }
     const moved = Math.hypot(u.x - ox, u.y - oy);
     u.moved = moved > 0.3;
-    if (u.data.accel && !u.moved) {
+    // a heavy vehicle loses its momentum only when it actually stops (at its crawling start it covers well under
+    // u.moved's 0.3 px a tick, and counting that as stopped kept it from ever getting up to speed)
+    if (u.data.accel && moved < 0.05) {
       u.spd_f = Math.max(0.15, u.spd_f - DT * 2 / u.data.accel);
     }
   },
@@ -4459,10 +4575,11 @@ Object.assign(Game.prototype, {
       if (!e.is_bld && !e.is_res && !e.hidden && !e.dead) movers.push(e);
     }
     // grid keyed by the (cx, cy) cell; a numeric key ((cx + 512) * 1024 + (cy + 512)) instead of a tuple / string
-    // (cells are 64 px: at most 48 per axis on the map, so the offset range is ample)
+    // (cells are 96 px, wider than the two biggest bodies side by side, so every overlapping pair is in
+    // neighbouring cells; at most 64 per axis on the map, so the offset range is ample)
     const g = new Map();
     for (const e of movers) {
-      const key = (fdiv(e.x, 64) + 512) * 1024 + (fdiv(e.y, 64) + 512);
+      const key = (fdiv(e.x, 96) + 512) * 1024 + (fdiv(e.y, 96) + 512);
       let l = g.get(key);
       if (l === undefined) {
         l = [];
@@ -4502,25 +4619,48 @@ Object.assign(Game.prototype, {
             dy = random.uniform(-1, 1);
           }
           const ov = (rr - d) * 0.5;
-          const am = a.moved, bm = b.moved;
-          let wa = am === bm ? 0.5 : (am ? 0.2 : 0.8);
-          let wb = 1 - wa;
-          if (a.owner !== b.owner) {
-            wa = wb = 0.5;
-          }
-          // a unit on Hold Position stands its ground: whoever bumps into it (friend or foe) gives way, so a few
-          // units holding a choke can't simply be shoved aside
+          // who gives way: the lighter body, by mass (push_mass); among one player's units whoever is walking
+          // shoulders aside whoever stands about (if not much heavier); a unit on Hold Position stands its ground against friend and foe,
+          // so a few units holding a choke can't simply be shoved aside; the Landship can't be pushed at all
+          let ma = this.push_mass(a), mb = this.push_mass(b);
+          // enemies in contact jostle evenly, whatever their size (mass would let big units bully small ones out of
+          // the way in a fight); only Hold Position and the unpushable Landship still count against them
+          if (a.owner !== b.owner && ma !== Infinity && mb !== Infinity) ma = mb = 1;
           const ah = !!(a.order && a.order.t === "hold"), bh = !!(b.order && b.order.t === "hold");
-          if (ah !== bh) {
-            wa = ah ? 0.1 : 0.9;
-            wb = 1 - wa;
+          if (a.owner === b.owner && a.moved !== b.moved && ah === bh) {
+            // (but nothing small shoulders aside something far heavier than itself: riflemen file round an Ironclad)
+            if (a.moved && ma * 2 >= mb) ma *= 4;
+            else if (b.moved && mb * 2 >= ma) mb *= 4;
           }
+          if (ah) ma *= 9;
+          if (bh) mb *= 9;
+          const wa = ma === mb ? 0.5 : ma === Infinity ? 0 : mb === Infinity ? 1 : mb / (ma + mb);
+          const wb = 1 - wa;
           const nx = dx / d, ny = dy / d;
-          this.try_move(a, a.x - nx * ov * wa * 2 * 0.5, a.y - ny * ov * wa * 2 * 0.5);
-          this.try_move(b, b.x + nx * ov * wb * 2 * 0.5, b.y + ny * ov * wb * 2 * 0.5);
+          // a walker nudging a friend who stands about moves them to the side of its path, not along in front of it
+          // (straight ahead, the push points forward and the bystander would be bulldozed all the way)
+          let ax = nx, ay = ny, bx = nx, by = ny;
+          if (a.owner === b.owner && a.moved !== b.moved) {
+            const m = a.moved ? a : b, f = m.rev ? m.face + Math.PI : m.face;
+            const hx = Math.cos(f), hy = Math.sin(f);
+            const sx = a.moved ? nx : -nx, sy = a.moved ? ny : -ny;      // from the walker to the bystander
+            const side = (hx * sy - hy * sx) >= 0 ? 1 : -1, px = -hy * side, py = hx * side;
+            const ex = sx * 0.4 + px, ey = sy * 0.4 + py, el = Math.hypot(ex, ey) || 1;
+            if (a.moved) { bx = ex / el; by = ey / el; } else { ax = -ex / el; ay = -ey / el; }
+          }
+          this.try_move(a, a.x - ax * ov * wa * 2 * 0.5, a.y - ay * ov * wa * 2 * 0.5);
+          this.try_move(b, b.x + bx * ov * wb * 2 * 0.5, b.y + by * ov * wb * 2 * 0.5);
         }
       }
     }
+  },
+
+  // how hard a unit is to shove: by body size (a Rifleman 1, an Ironclad about 7, a Behemoth about 13), heavier still
+  // for machines; Infinity for what can't be pushed (the Landship)
+  push_mass(u) {
+    if (u.data.unpushable) return Infinity;
+    const r = u.data.radius / 0.32;
+    return r * r * ((u.data.tags || []).includes("mech") ? 1.5 : 1);
   },
 
   cleanup() {

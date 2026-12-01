@@ -278,7 +278,7 @@
    "hp": 500,
    "armor": 5,
    "speed": 1.9,
-   "radius": 0.75,
+   "radius": 0.85,
    "dmg": 30.0,
    "splash": 0.5,
    "range": 6.5,
@@ -930,7 +930,7 @@
    "hp": 800,
    "armor": 3,
    "speed": 1.5,
-   "radius": 1.0,
+   "radius": 1.15,
    "dmg": 36,
    "splash": 1.0,
    "bonus": {
@@ -1257,7 +1257,8 @@
     "Two anti-air turrets aft",
     "Boiler Overdrive (E): allies nearby attack and move faster, machines repaired"
    ],
-   "desc": "A land battleship rolled out of a Landship Slipway: a slow, enormously armoured siege engine that drives forwards or in reverse. Its great bow cannon (aimed by turning the whole hull) pierces all armour and does double damage to buildings; flamethrowers on each flank roast anything that swarms it, and two turrets aft shoot at aircraft. Boiler Overdrive (E): for 10s your units within 7 tiles attack 25% faster and move 15% faster, and machines among them are repaired (45s cooldown). Engineers can repair it."
+   "desc": "A land battleship rolled out of a Landship Slipway: a slow, enormously armoured siege engine that drives forwards or in reverse. Its great bow cannon (aimed by turning the whole hull) pierces all armour and does double damage to buildings; flamethrowers on each flank roast anything that swarms it, and two turrets aft shoot at aircraft. Boiler Overdrive (E): for 10s your units within 7 tiles attack 25% faster and move 15% faster, and machines among them are repaired (45s cooldown). Engineers can repair it.",
+   "unpushable": true
   }
  },
  "buildings": {
