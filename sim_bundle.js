@@ -8493,7 +8493,7 @@ class CourtAI extends AI {
 // It sits in g.ai, so the game loop calls think() every `period` ticks.
 
 
-// (the raid is meant to be beaten by the six Riflemen the lessons ask for, even standing idle at home)
+// (the raid is meant to be beaten by the five Riflemen the lessons ask for, even standing idle at home)
 const TUT_RAID = ["wolf", "wolf", "wolf", "wolf", "wolf"];
 const TUT_GUARDS = ["archer", "archer", "sentinel", "sentinel"];
 const TUT_HASTE = 2.5, TUT_TRAIN = 1.5;
