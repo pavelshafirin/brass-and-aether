@@ -6,8 +6,10 @@
 //   TUT.hi(button): true for the command card button the current lesson points at (drawn highlighted)
 //   TUT.drawWorld(ctx, now) / TUT.drawScreen(ctx, now): rings and arrows over what the lesson is about, and an arrow
 //   at the screen's edge towards a place off screen
-// Every lesson moves on by itself as soon as its order is given (a building placed, a unit queued), not when the
-// work is finished; a reminder about supply cuts in whenever it is about to run out.
+// The student's Engineers start idle: the first lessons select them and send them mining. Every lesson moves on by
+// itself as soon as its order is given (a building placed, a unit queued), not when the work is finished; a reminder
+// about supply cuts in whenever it is about to run out. Where a lesson needs a worker, one free Engineer is ringed
+// (any will do). Short introductions (coal, supply, aether) ring the thing and light its counter, then move on.
 "use strict";
 
 const TUT = (() => {
@@ -24,109 +26,133 @@ const TUT = (() => {
   const key = (k) => `<kbd>${k}</kbd>`;
   const hk = (kind) => (D.buildings[kind] || D.units[kind]).hotkey;
   const hall = () => mine("hall")[0];
-  const engineersUnlessSelected = () => (selected().some((e) => e.kind === "engineer") ? [] : mine("engineer").slice(0, 6));
-  const progress = (kind) => { const b = building(kind); return b ? `${D.buildings[kind].name} going up: ${b.extra.p}%` : ""; };
+  // a free Engineer: one not off building something (the sim flags builders with the sign bit)
+  const free = (e) => e.kind === "engineer" && !(e.fl & (1 << 31));
+  const freeSelected = () => selected().some(free);
+  // one free Engineer to point at (the same one while it stays free), unless the player already has one selected;
+  // any Engineer the player picks will do
+  const oneFree = () => {
+    if (freeSelected()) return [];
+    let e = flags.pick != null && G.ents.get(flags.pick);
+    if (!e || !free(e)) { const h = hall(), fr = mine("engineer").filter(free); e = h ? nearest(fr, h.x, h.y, 1)[0] : fr[0]; flags.pick = e ? e.id : null; }
+    return e ? [e] : [];
+  };
+  const progress = (kind) => { const b = building(kind); return b ? `${D.buildings[kind].name}: ${b.extra.p}%` : ""; };
+  const nearest = (list, x, y, n) => list.sort((a, b) => Math.hypot(a.x - x, a.y - y) - Math.hypot(b.x - x, b.y - y)).slice(0, n);
   // what usually holds a new player up, said while it does
   const stuck = (unit) => {
     const p = P(), u = D.units[unit];
     if (p.used + u.supply > p.cap && p.cap < 200) return "";       // (the supply reminder takes over)
-    if (p.coal < u.cost[0]) return "Waiting for coal… more Engineers mine faster.";
-    if (p.aether < u.cost[1]) return "Waiting for aether… put another Engineer on the pump.";
+    if (p.coal < u.cost[0]) return "Waiting for coal. More Engineers mine faster.";
+    if (p.aether < u.cost[1]) return "Waiting for aether. Put another Engineer on the pump.";
     return "";
   };
-  const nearest = (list, x, y, n) => list.sort((a, b) => Math.hypot(a.x - x, a.y - y) - Math.hypot(b.x - x, b.y - y)).slice(0, n);
+  const near = (kind, n) => { const h = hall(); return h ? nearest([...G.ents.values()].filter((e) => e.isRes && e.kind === kind), h.x, h.y, n) : []; };
+  const unlessSelected = (kind) => (selected().some((e) => e.kind === kind) ? [] : mine(kind));
+  // a short introduction: points something out and moves on by itself after `secs` seconds
+  const intro = (secs) => ({ enter: () => { flags.t0 = performance.now(); }, done: () => performance.now() - flags.t0 > secs * 1000 });
 
   // each lesson: title, text (short HTML), done() or goal() => [have, want], hint(), hi (the command card button to
   // light up), marks() (things in the world to ring), enter() when it starts, show() (a place to point at),
   // skip: false where skipping would break the story
   const STEPS = [
-    { title: "Welcome, Commander", skip: false,
-      text: () => `Burn the Court outpost across the valley. First, <b>move the camera</b>: ${key("arrow keys")}, the screen edge, or drag with the middle mouse button. ${key("Space")} jumps home.`,
-      // (the game centres the camera itself as it starts: only a move after the first moments counts)
-      done: () => {
-        const now = performance.now();
-        if (!flags.camT) flags.camT = now;
-        if (now - flags.camT < 1500) { camStart = { x: G.cam.x, y: G.cam.y }; return false; }
-        return Math.hypot(G.cam.x - camStart.x, G.cam.y - camStart.y) > 6 * T;
-      } },
     { title: "Select an Engineer",
-      text: () => `<b>Left-click</b> one of your Engineers, the workers by the Town Hall.`,
-      marks: () => mine("engineer").slice(0, 6),
+      text: () => `<b>Left-click</b> one of your Engineers.`,
+      marks: () => mine("engineer").slice(0, 1),
       done: () => selected().some((e) => e.kind === "engineer") },
-    { title: "Select several",
-      text: () => `Hold the left button and <b>drag a box</b> around several Engineers.`,
-      marks: () => mine("engineer").slice(0, 6),
-      done: () => selected().filter((e) => e.kind === "engineer").length >= 3 },
-    { title: "More workers",
-      text: () => `Click your <b>Town Hall</b> and press ${key("E")} to train an Engineer. Queue two or three: more workers, more coal.`,
+    { title: "Select them all",
+      text: () => `Hold the left button and <b>drag a box</b> around all your Engineers.`,
+      marks: () => mine("engineer"),
+      done: () => selected().filter((e) => e.kind === "engineer").length >= 4 },
+    { title: "Coal", ...intro(6), top: "rCoal",
+      text: () => `These dark lumps are <b>coal</b>, your main resource. How much you have shows at the top right.`,
+      marks: () => near("coal", 6) },
+    { title: "Mine coal",
+      text: () => `<b>Right-click</b> a coal patch. They mine it and carry the coal to the Town Hall.`,
+      marks: () => near("coal", 3),
+      done: () => (orders.mine && orders.mine.size >= 3) || mine("engineer").filter((e) => e.fl & 4).length >= 3 },
+    { title: "The camera",
+      text: () => `Move the camera with the ${key("arrow keys")}, the screen edge, or by dragging with the middle mouse button. ${key("Space")} jumps back home.`,
+      enter: () => { camStart = { x: G.cam.x, y: G.cam.y }; },
+      done: () => Math.hypot(G.cam.x - camStart.x, G.cam.y - camStart.y) > 6 * T },
+    { title: "More Engineers",
+      text: () => `Select the <b>Town Hall</b> and press ${key("E")}. Queue two.`,
       enter: () => { flags.eng0 = mine("engineer").length; },
-      marks: () => (selected().some((e) => e.kind === "hall") ? [] : mine("hall")),
+      marks: () => unlessSelected("hall"),
       done: () => queued(hall(), "engineer") || mine("engineer").length > flags.eng0, hi: { train: "engineer" } },
-    { title: "Supply: a Tenement",
-      text: () => `The third counter at the top is <b>supply</b>: every unit needs some. For more, build a <b>Tenement</b>: select an Engineer, press ${key("B")}, then ${key("T")}, and click near the Town Hall.`,
-      marks: engineersUnlessSelected,
+    { title: "Supply", ...intro(6), top: "rSupply",
+      text: () => `Every unit takes <b>supply</b>. Top right: supply used / supply you have. Tenements give more.` },
+    { title: "Tenement",
+      text: () => `Select an Engineer, press ${key("B")}, then ${key("T")}, and place a <b>Tenement</b>.`,
+      marks: oneFree,
       done: () => placed("tenement") > 0, hi: { place: "tenement" } },
+    { title: "Another Engineer",
+      text: () => `That one is busy building. <b>Select a different Engineer.</b>`,
+      marks: oneFree,
+      done: () => freeSelected() },
     { title: "Barracks",
-      text: () => `Soldiers train at a <b>Barracks</b>. With one Engineer: ${key("B")}, then ${key("B")}, and click a spot.`,
-      marks: engineersUnlessSelected,
+      text: () => `Press ${key("B")}, then ${key("B")}, and place a <b>Barracks</b>.`,
+      marks: oneFree,
       done: () => placed("barracks") > 0, hi: { place: "barracks" } },
+    { title: "Aether", ...intro(6), top: "rAether",
+      text: () => `These glowing vents give <b>aether</b>, your second resource, for advanced units and buildings. Its count is next to coal.`,
+      marks: () => near("vent", 3) },
     { title: "Aether Pump",
-      text: () => `<b>Aether</b>, your second resource, comes from the glowing vents. Select an Engineer, press ${key("B")}, then ${key(hk("pump"))}, and click a vent.`,
-      marks: () => { const h = hall(); return engineersUnlessSelected().concat(h ? nearest([...G.ents.values()].filter((e) => e.isRes && e.kind === "vent"), h.x, h.y, 3) : []); },
+      text: () => `Select a free Engineer, press ${key("B")}, then ${key(hk("pump"))}, and click a vent.`,
+      marks: () => oneFree().concat(near("vent", 1)),
       done: () => placed("pump") > 0, hi: { place: "pump" } },
     { title: "Pump crew",
-      text: () => `Select <b>one more Engineer</b> and <b>right-click the pump</b>: two will pump all the aether you need (they help build it first).`,
+      text: () => `<b>Right-click the pump</b> with one more Engineer.`,
       marks: () => mine("pump"),
       hint: () => progress("pump"),
       done: () => P().aether >= 25 || (orders.crew && orders.crew.size >= 1) || mine("pump").some((p) => mine("engineer").filter((e) => Math.hypot(e.x - p.x, e.y - p.y) < 3.5 * T).length >= 2) },
     { title: "Riflemen",
-      text: () => `Select the <b>Barracks</b> and press ${key("R")} to train Riflemen. Queue a few.`,
-      marks: () => (selected().some((e) => e.kind === "barracks") ? [] : mine("barracks")),
+      text: () => `Select the <b>Barracks</b> and press ${key("R")}. Queue a few.`,
+      marks: () => unlessSelected("barracks"),
       hint: () => progress("barracks") || stuck("rifleman"),
       done: () => mine("rifleman").length > 0 || mine("barracks").some((b) => queued(b, "rifleman")), hi: { train: "rifleman" } },
-    { title: "A second Barracks, built together",
-      text: () => `Two Barracks train twice as fast. Select <b>three or four Engineers</b>, press ${key("B")}, ${key("B")}, and place it: they all build it, much faster (it costs a little more).`,
-      marks: () => (selected().filter((e) => e.kind === "engineer").length >= 3 ? [] : mine("engineer").slice(0, 6)),
+    { title: "Second Barracks",
+      text: () => `Select <b>three or four Engineers</b>, press ${key("B")}, then ${key("B")}. They build it together, faster.`,
+      marks: () => (selected().filter((e) => e.kind === "engineer").length >= 3 ? [] : mine("engineer").filter(free).slice(0, 4)),
       done: () => placed("barracks") >= 2, hi: { place: "barracks" } },
-    { title: "Raise an army",
-      text: () => `Train <b>6 Riflemen</b>, from both Barracks. Tip: with a Barracks selected, right-click the ground to choose where new troops gather.`,
+    { title: "Army",
+      text: () => `Train <b>6 Riflemen</b>. To choose where they gather, select a Barracks and right-click the ground.`,
       goal: () => [mine("rifleman").length, 6],
-      marks: () => (selected().some((e) => e.kind === "barracks") ? [] : mine("barracks")),
+      marks: () => unlessSelected("barracks"),
       hint: () => stuck("rifleman"), hi: { train: "rifleman" } },
     { title: "Control group",
-      text: () => `Select your Riflemen (<b>double-click</b> one) and press ${key("Ctrl")}+${key("1")}. From now on ${key("1")} selects them.
-        <span class="muted">If the browser grabs Ctrl+1, use Menu → Fullscreen.</span>`,
+      text: () => `Select your Riflemen and press ${key("Ctrl")}+${key("1")}. Then ${key("1")} selects them.`,
       marks: () => mine("rifleman"),
       done: () => (G.groups[1] || []).filter((id) => { const e = G.ents.get(id); return e && e.kind === "rifleman"; }).length >= 3 },
-    { title: "Raiders!", skip: false,
-      text: () => `Court raiders are coming (follow the arrow)! Select your Riflemen, press ${key("A")} and click by the raiders, or just hold at home: they come to you.`,
+    { title: "Wolves!", skip: false,
+      text: () => `Wolves are coming. Riflemen shoot whatever comes close. To go after them, press ${key("A")} and click.`,
       enter: () => { if (!flags.raid) { flags.raid = true; cmd({ c: "tut", ev: "raid" }); } },
-      hint: () => (mine("rifleman").length === 0 ? "Your Riflemen are down: train more at the Barracks!" : ""),
+      hint: () => (mine("rifleman").length === 0 ? "Your Riflemen are down. Train more." : ""),
       done: () => flags.raidOver, show: () => raidFrom },
     { title: "Royal Academy",
-      text: () => `Raid repelled! Next, <b>Rocketeers</b>, who smash buildings from afar. They need a <b>Royal Academy</b>: Engineer, ${key("B")}, then ${key("A")}.`,
-      marks: engineersUnlessSelected,
-      hint: () => (P().aether < D.buildings.academy.cost[1] ? "Waiting for aether… put another Engineer on the pump." : P().coal < D.buildings.academy.cost[0] ? "Waiting for coal… more Engineers mine faster." : ""),
+      text: () => `<b>Rocketeers</b> wreck buildings. They need a <b>Royal Academy</b>: a free Engineer, ${key("B")}, then ${key("A")}.`,
+      marks: oneFree,
+      hint: () => (P().aether < D.buildings.academy.cost[1] ? "Waiting for aether. Put another Engineer on the pump." : P().coal < D.buildings.academy.cost[0] ? "Waiting for coal. More Engineers mine faster." : ""),
       done: () => placed("academy") > 0, hi: { place: "academy" } },
     { title: "Rocketeers",
-      text: () => `When the Academy stands, select a <b>Barracks</b> and press ${key("K")}. Train <b>4 Rocketeers</b>: they outrange the outpost's Thornspitter.`,
+      text: () => `Select a <b>Barracks</b> and press ${key("K")}. Train <b>4 Rocketeers</b>.`,
       goal: () => [mine("rocketeer").length, 4],
-      marks: () => (selected().some((e) => e.kind === "barracks") ? [] : mine("barracks")),
+      marks: () => unlessSelected("barracks"),
       hint: () => progress("academy") || stuck("rocketeer"), hi: { train: "rocketeer" } },
-    { title: "Destroy the outpost", skip: false,
-      text: () => `Press ${key("Z")} to select your whole army, then ${key("A")}, and click the outpost (follow the arrow). Destroy <b>every Court building</b> to win.`,
+    { title: "Attack", skip: false,
+      text: () => `Press ${key("Z")} to select your army, then ${key("A")}, and click the outpost. Destroy every building.`,
       enter: () => { if (!flags.target) { flags.target = true; cmd({ c: "tut", ev: "target" }); } },
-      hint: () => (mine("rocketeer").length + mine("rifleman").length === 0 ? "Your army is gone: train more Riflemen and Rocketeers, then try again." : ""),
+      hint: () => (mine("rocketeer").length + mine("rifleman").length === 0 ? "Your army is gone. Train more and try again." : ""),
       done: () => false, show: () => target },
   ];
 
   // cuts in over any lesson after the first Tenement: supply about to run out with no Tenement going up
-  const SUPPLY = { title: "Supply almost full!", supply: true,
-    text: () => `You'll soon run out of supply. Build another <b>Tenement</b>: Engineer, ${key("B")}, then ${key("T")}.`,
-    marks: engineersUnlessSelected, hi: { place: "tenement" } };
+  const SUPPLY = { title: "Supply almost full", supply: true,
+    text: () => `Build another <b>Tenement</b>: a free Engineer, ${key("B")}, then ${key("T")}.`,
+    marks: oneFree, hi: { place: "tenement" } };
   const supplyLow = () => {
     const p = P();
-    return step > 4 && step < STEPS.length && p.cap > 0 && p.cap < 200 && p.used + 3 >= p.cap && !building("tenement")
+    return step > 7 && step < STEPS.length && p.cap > 0 && p.cap < 200 && p.used + 3 >= p.cap && !building("tenement")
       && !(orders.tenement > mine("tenement").length && performance.now() - (orders.tenement_t || 0) < 20000);
   };
   const cur = () => (step >= 0 && step < STEPS.length ? (supplyLow() ? SUPPLY : STEPS[step]) : null);
@@ -155,6 +181,8 @@ const TUT = (() => {
     sig = html;
     panel.innerHTML = html;
     panel.classList.toggle("urgent", !!s.supply);
+    // the resource counter a lesson talks about glows
+    for (const id of ["rCoal", "rAether", "rSupply"]) { const el = $(id); if (el) el.parentElement.classList.toggle("tuthi", s.top === id); }
     for (const b of panel.querySelectorAll("button")) b.onclick = () => act(b.dataset.a);
   }
 
@@ -196,9 +224,10 @@ const TUT = (() => {
           // (only one the player can pay for: the game turns the others down)
           const c = m && m.c === "build" && D.buildings[m.kind] && D.buildings[m.kind].cost;
           if (panel && c && P().coal >= c[0] && P().aether >= c[1]) { orders[m.kind] = Math.max(orders[m.kind] || 0, mine(m.kind).length) + 1; orders[m.kind + "_t"] = performance.now(); }
-          // Engineers sent to a pump (to help build it or to pump), by id
+          // Engineers sent to a pump (to help build it or to pump) or to coal, by id
           const tg = m && m.tid != null && G.ents.get(m.tid);
-          if (panel && tg && tg.kind === "pump" && tg.owner === G.me && m.ids) for (const id of m.ids) { const e = G.ents.get(id); if (e && e.kind === "engineer") (orders.crew || (orders.crew = new Set())).add(id); }
+          const to = tg && (tg.kind === "pump" && tg.owner === G.me ? "crew" : tg.isRes && tg.kind === "coal" ? "mine" : null);
+          if (panel && to && m.ids) for (const id of m.ids) { const e = G.ents.get(id); if (e && e.kind === "engineer") (orders[to] || (orders[to] = new Set())).add(id); }
           return send0(m);
         };
         cmd.tut = true;
@@ -214,6 +243,7 @@ const TUT = (() => {
     stop() {
       if (panel) panel.remove();
       $("ui").classList.remove("tut");
+      for (const id of ["rCoal", "rAether", "rSupply"]) { const el = $(id); if (el) el.parentElement.classList.remove("tuthi"); }
       const el = $("tutOver");
       if (el) el.remove();
       panel = null; step = -1;
@@ -279,7 +309,7 @@ const TUT = (() => {
       const p = s.show && s.show();
       if (!p) return;
       const w = viewW() * z, h = (innerHeight - hudPx()) , x = sx(p.x), y = sy(p.y);
-      const label = s === STEPS[STEPS.length - 1] ? "Court outpost" : "Raiders";
+      const label = s === STEPS[STEPS.length - 1] ? "Court outpost" : "Wolves";
       if (x > 30 && x < w - 30 && y > 60 && y < h - 20) { arrowDown(ctx, x, y - 20, now, label); return; }
       // off screen: an arrow on the edge, pointing the way
       const cx = w / 2, cy = h / 2, a = Math.atan2(y - cy, x - cx);

@@ -111,7 +111,7 @@
    "bonus": {
     "structure": 10
    },
-   "range": 7,
+   "range": 6,
    "cd": 2.4,
    "sight": 10,
    "tags": [
@@ -122,7 +122,7 @@
    "requires": [
     "academy"
    ],
-   "desc": "Fires long-range Congreve rockets that partly pierce armour and ignore the armour of buildings: the answer to heavily armoured machines, big beasts and structures, outranging the Ironclad. Slow to reload, so it wastes its rockets on cheap, quick foes. With Proximity Fuses (Royal Academy, late) they also shoot down aircraft; Shaped Charges make them pierce armour completely.",
+   "desc": "Fires long-range Congreve rockets that partly pierce armour and ignore the armour of buildings: the answer to heavily armoured machines, big beasts and structures. Slow to reload, so it wastes its rockets on cheap, quick foes. With Proximity Fuses (Royal Academy, late) they also shoot down aircraft; Shaped Charges make them pierce armour completely.",
    "targets": "ground",
    "faction": "concord",
    "ap": "light",

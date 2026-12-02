@@ -158,7 +158,7 @@ const MAPS = {
   "IE": { name: "Ironwood Expanse", size: 152, players: 2, sym: "rot2", fixed: true, seats: { 2: [0, 1] },
           desc: "Large duel: five bases each and a long way between the mains, past mesas, lakes and forests with hunters' trails through them." },
   // the tutorial's own map (never offered in the lobby)
-  "TU": { name: "Training Grounds", size: 96, players: 2, sym: "rot2", fixed: true, hidden: true, seats: { 2: [0, 1] },
+  "TU": { name: "Training Grounds", size: 56, players: 2, sym: "rot2", fixed: true, hidden: true, seats: { 2: [0, 1] },
           desc: "The tutorial's small valley: your base in one corner, the Court outpost in the other." },
   "WL": { name: "Uncharted Wilds", size: 128, players: 4, sym: "none", style: "wild", blind: true, desc: "Irregular, unmirrored and unexplored: you only learn the land by scouting it." },
 };
@@ -559,17 +559,13 @@ const FIXED_MAPS = {
     relics: [[78, 18]],
   },
   // the tutorial: a small valley, the student's main in one corner and the Court outpost (the same plateau) in the
-  // other, a natural each, woods in the empty corners, a pond, a copse and a rock or two along the way
+  // other, woods in the empty corners and a copse on the way
   "TU": {
-    lv: [[2, { c: [17, 17, 13], j: 1.2 }]],
-    ramps: [[14, 14, 31, 32]],
-    bases: [
-      { x: 14, y: 14, lv: 2, tag: "main" },
-      { x: 14, y: 46, lv: 0, tag: "nat", face: 180 },
-    ],
-    rock: [{ c: [30, 70, 2.4], j: 1 }, { c: [50, 44, 2], j: 1 }],
-    water: [{ c: [56, 62, 3.6], j: 1.3 }],
-    forest: [{ p: [[58, 3], [92, 3], [92, 32], [80, 36], [66, 22]], j: 1.5 }, { c: [40, 58, 3.4], j: 1.2 }],
+    lv: [[2, { c: [16, 16, 11], j: 1 }]],
+    ramps: [[14, 14, 27, 27]],
+    bases: [{ x: 14, y: 14, lv: 2, tag: "main" }],
+    rock: [{ c: [20, 40, 2], j: 0.8 }],
+    forest: [{ p: [[36, 2], [54, 2], [54, 20], [44, 18], [38, 10]], j: 1.2 }, { c: [32, 34, 2.2], j: 0.8 }],
   },
   // large duel: five bases each (main tucked in its corner, a natural below it, a third along the top edge, a far
   // base further along, one on an inner plateau), a central hill with a spire; the open ground is broken up by
@@ -1155,7 +1151,8 @@ class Player {
     this.researching = new Set();
     this.alive = true;
     this.mult = 1.0;      // income multiplier (cheating AI gets more)
-    this.haste = 1.0;     // building, training and research speed (the tutorial's student gets more)
+    this.haste = 1.0;     // construction speed (the tutorial's student gets more)
+    this.train_haste = 1.0;   // training and research speed (likewise)
     this.team = null;     // team number (allies share it), null = on nobody's side
     this.coal_t = -99999; // tick of the last coal delivery (a Court Heart Grove glows with embers for a while)
     this.mined = [0, 0];  // totals gathered, for the end-of-game summary
@@ -3071,7 +3068,7 @@ Object.assign(Game.prototype, {
           q.wait = true;
         }
       }
-      if (!q.wait) q.t -= DT * this.speed * this.players[b.owner].haste * (1 + (b.aura ? b.aura.prod : 0)) * (b.data.prodMult ?? 1);
+      if (!q.wait) q.t -= DT * this.speed * this.players[b.owner].train_haste * (1 + (b.aura ? b.aura.prod : 0)) * (b.data.prodMult ?? 1);
       if (q.t <= 0) {
         b.queue.shift();
         const p = this.players[b.owner];
@@ -5229,6 +5226,7 @@ Object.assign(Game.prototype, {
         if (truthy(e.data.mites)) fl |= (e.mites << 18) | (e.mite_q << 21) | (e.auto ? (1 << 27) : 0);
         if (e.data.empower && this.empower_ready(e)) fl |= 1 << 21;       // archer: empowered arrow nocked
         if (e.noauto) fl |= 1 << 22;                                       // auto-attack switched off
+        if (e.order && e.order.t === "build") fl |= 1 << 31;               // a worker off to build or building (the sign bit)
         fl |= this.boss_flags(e);                          // Roar-weakened, dragon landed (game_e.js)
       } else {
         if (e.fired && e.fired > 0) fl |= 2;
@@ -5496,7 +5494,7 @@ Object.assign(Game.prototype, {
       }
     } else if (b.queue.length) {
       const q = b.queue[0];
-      q.t -= DT * this.speed * this.players[b.owner].haste * (1 + (b.aura ? b.aura.prod : 0)) * (b.data.prodMult ?? 1);
+      q.t -= DT * this.speed * this.players[b.owner].train_haste * (1 + (b.aura ? b.aura.prod : 0)) * (b.data.prodMult ?? 1);
       if (q.t <= 0) {
         b.queue.shift();
         this.boss_emerge(b);
@@ -8486,7 +8484,8 @@ class CourtAI extends AI {
 // ---- tutorial.js
 // tutorial.js: the scripted opponent of the tutorial. The player (slot 0) commands the Brass Concord on the
 // Training Grounds (map TU); slot 1 is a small Verdant Court outpost that has no economy and never builds. The
-// student builds, trains and researches 2.5 times as fast and mines twice as much, so the lessons flow. The lessons themselves run on the
+// student's Engineers start idle (the first lessons put them to work); buildings go up 2.5 times as fast and
+// units train 1.5 times as fast, so the lessons flow. The lessons themselves run on the
 // page (public/tutorial.js), which asks for the enemy's moves with {c: "tut", ev} commands:
 //   ev "raid":   a raiding party marches on the player's base; {t: "tut", ev: "raid", x, y} says where it comes from,
 //                and {t: "tut", ev: "raid_over"} follows once every raider is dead
@@ -8495,9 +8494,9 @@ class CourtAI extends AI {
 
 
 // (the raid is meant to be beaten by the six Riflemen the lessons ask for, even standing idle at home)
-const TUT_RAID = ["archer", "archer", "wolf", "wolf", "wolf"];
-const TUT_GUARDS = ["archer", "sentinel", "spitter", "wolf", "wolf"];
-const TUT_HASTE = 2.5, TUT_INCOME = 2;
+const TUT_RAID = ["wolf", "wolf", "wolf", "wolf", "wolf"];
+const TUT_GUARDS = ["archer", "archer", "sentinel", "sentinel"];
+const TUT_HASTE = 2.5, TUT_TRAIN = 1.5;
 
 class Tutorial {
   constructor(g, pidx = 1) {
@@ -8537,9 +8536,14 @@ class Tutorial {
     for (const k of TUT_GUARDS) g.spawn_unit(k, me, ...this.spot(gx / T + Math.cos(a) * 3, gy / T + Math.sin(a) * 3));
     // a little head start for the student, and everything quicker
     const st = g.players[1 - me];
-    st.coal += 100;
+    st.coal += 250;
     st.haste = TUT_HASTE;
-    st.mult = TUT_INCOME;
+    st.train_haste = TUT_TRAIN;
+    // the student's Engineers wait for orders (the first lessons send them mining)
+    for (const e of g.ents.values()) {
+      if (e.owner !== 1 - me || e.is_bld || !g.is_worker(e)) continue;
+      e.order = null; e.oq = []; e.gs = null; e.gres = null; e.path = []; e.path_goal = null;
+    }
   }
 
   // a building on the nearest open spot to (x, y) in tiles, a tile clear of everything else so nothing gets walled in

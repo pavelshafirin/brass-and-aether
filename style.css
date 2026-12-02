@@ -320,23 +320,32 @@ select.lvl { font-family: inherit; font-size: 14px; padding: 4px 6px; border-rad
 
 /* ---- tutorial: the lobby card, the lesson panel, and the command card button a lesson points at */
 #tutorialBox p { margin: 0 0 12px; }
-#tutPanel { position: absolute; top: 54px; left: 50%; transform: translateX(-50%); width: 600px; padding: 12px 18px 10px; background: rgba(28, 19, 11, .93);
-  border: 2px solid var(--brass-d); border-radius: 9px; box-shadow: 0 4px 18px #000a; color: var(--paper); font-size: 19px; line-height: 1.45; z-index: 5; text-align: center; }
-#tutPanel.urgent { border-color: #ff8a5a; box-shadow: 0 0 22px #ff6a3a88; animation: tutUrgent 1.2s ease-in-out infinite; }
-@keyframes tutUrgent { 50% { box-shadow: 0 0 6px #ff6a3a44; } }
-#tutPanel h3, #tutOver h3 { font-family: "Cinzel", serif; color: var(--brass-l); margin: 2px 0 6px; font-size: 23px; }
-#tutPanel.urgent h3 { color: #ffb08a; }
-#tutPanel p { margin: 0 0 8px; }
-#tutPanel .tutStep { font-size: 12px; letter-spacing: .08em; text-transform: uppercase; color: #c39a45; margin-right: auto; align-self: center; }
-#tutPanel .tutHint { color: #e8d8b0; font-style: italic; }
+/* no box: the lesson floats over the battlefield as shadowed text */
+#tutPanel { position: absolute; top: 50px; left: 50%; transform: translateX(-50%); width: 640px; padding: 0 10px; color: #fff4dc; font-size: 21px;
+  line-height: 1.4; z-index: 5; text-align: center; pointer-events: none;
+  text-shadow: 0 0 3px #000, 0 0 6px #000, 0 2px 3px #000, 0 0 14px #000c; }
+#tutPanel button { pointer-events: auto; text-shadow: none; }
+#tutPanel h3, #tutOver h3 { font-family: "Cinzel", serif; color: var(--brass-l); margin: 0 0 4px; font-size: 25px; }
+#tutPanel.urgent h3 { color: #ffb08a; animation: tutUrgent 1s ease-in-out infinite; }
+@keyframes tutUrgent { 50% { color: #ff7a4a; } }
+#tutPanel p { margin: 0 0 6px; }
+#tutPanel b { color: #ffe08a; }
+#tutPanel .tutStep { font-size: 12px; letter-spacing: .08em; text-transform: uppercase; color: #d8b060; margin-right: auto; align-self: center; }
+#tutPanel .tutHint { color: #f0dcae; font-style: italic; font-size: 18px; }
 #tutPanel .warn { color: #ff8a6a; font-style: normal; }
-#tutPanel .tutBar { position: relative; height: 18px; margin: 4px 0 8px; background: #0006; border: 1px solid #6e5220; border-radius: 4px; overflow: hidden; }
+#tutPanel .tutBar { position: relative; height: 18px; width: 260px; margin: 4px auto 8px; background: #0006; border: 1px solid #6e5220; border-radius: 4px; overflow: hidden; }
 #tutPanel .tutBar i { position: absolute; left: 0; top: 0; bottom: 0; background: linear-gradient(90deg, #8a6a2a, #e0bd6a); transition: width .3s; }
 #tutPanel .tutBar span { position: relative; display: block; text-align: center; font-size: 14px; font-weight: 700; line-height: 18px; text-shadow: 0 1px 2px #000; }
-#tutPanel .tutBtns { display: flex; gap: 6px; flex-wrap: wrap; justify-content: flex-end; }
+#tutPanel .tutBtns { display: flex; gap: 6px; flex-wrap: wrap; justify-content: center; opacity: .8; }
+#tutPanel .tutBtns .tutStep { margin-right: 6px; }
 #tutPanel kbd, #tutOver kbd { display: inline-block; padding: 0 6px; border: 1px solid #c39a45; border-bottom-width: 2px; border-radius: 3px;
   background: #3a2a18; color: #f3dc9a; font: 700 16px/1.4 "Alegreya Sans", sans-serif; }
-#ui.tut #msgs { top: 250px; }        /* (below the lesson panel) */
+#ui.tut #msgs { top: 250px; }
+/* the resource counter a lesson points at */
+#topbar .res.tuthi { position: relative; border-radius: 6px; box-shadow: 0 0 0 3px #ffd27a, 0 0 18px 6px #ffcf5acc; animation: tutPulse .8s ease-in-out infinite; }
+#topbar .res.tuthi::after { content: "▲"; position: absolute; left: 50%; bottom: -30px; transform: translateX(-50%); font-size: 24px; color: #ffd760;
+  text-shadow: 0 0 4px #000, 0 2px 2px #000; animation: tutBobUp .6s ease-in-out infinite alternate; pointer-events: none; }
+@keyframes tutBobUp { to { bottom: -22px; } }        /* (below the lesson panel) */
 #tutOver { max-width: 520px; margin: 0 auto 12px; text-align: left; }
 #tutOver p { margin: 0; }
 /* the button a lesson points at: a thick pulsing glow and a bouncing arrow above it */
