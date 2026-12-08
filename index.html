@@ -52,7 +52,31 @@ html.menu-ready #cine .menu { opacity: 1; }
 #cine .menu::-webkit-scrollbar { display: none; }
 @supports (height: 100dvh) { #cine .menu { bottom: calc(18px - (100dvh - var(--frame-w) / 2.39) / 2); } }
 #cine .menu > .title { margin-bottom: auto; }
-#cine .menu:has(#browser:not(.hidden)), #cine .menu:has(#roomPanel:not(.hidden)) { width: min(520px, 42%); }
+#cine .menu:has(#browser:not(.hidden)) { width: min(520px, 42%); }
+/* a room needs room: up to four seats, each with several settings, beside the map, invite code and chat */
+#cine .menu:has(#roomPanel:not(.hidden)) { width: min(860px, 92%); }
+#roomPanel .slot { flex-wrap: wrap; gap: 6px 12px; padding: 8px 10px; }
+#roomPanel .slot .who { flex: 1 1 200px; min-width: 0; display: flex; align-items: center; gap: 8px; }
+#roomPanel .slot .nm { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: var(--f-body); }
+#roomPanel .slot .tag { white-space: nowrap; }
+#roomPanel .slot .ctl { flex: 1 1 auto; display: flex; flex-wrap: wrap; gap: 6px; justify-content: flex-end; align-items: center; }
+#roomPanel .slot .ctl:empty { display: none; }
+#roomPanel select.lvl { max-width: 100%; font-family: var(--f-ui); font-size: 14px; color: #d6c3a0; background: #140b07; border: 1px solid #6b4a22; border-radius: 2px; padding: 5px 6px; }
+#roomPanel .maprow { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+#roomPanel .maprow select { max-width: 100%; }
+#roomPanel .chatlog { max-height: 96px; }
+/* in a room the title steps back to one small line and the tutorial / manual links go, so the room fits the frame */
+#cine .menu:has(#roomPanel:not(.hidden)) { gap: 10px; padding-top: clamp(12px, 2.4%, 28px); }
+#cine .menu:has(#roomPanel:not(.hidden)) .entries,
+#cine .menu:has(#roomPanel:not(.hidden)) .title .eyebrow,
+#cine .menu:has(#roomPanel:not(.hidden)) .title .subtitle { display: none; }
+#cine .menu:has(#roomPanel:not(.hidden)) .title h1 { font-size: clamp(22px, 2vw, 32px); }
+#cine .menu:has(#roomPanel:not(.hidden)) .title h1 br { display: none; }
+#cine .menu:has(#roomPanel:not(.hidden)) .title h1 span { margin-right: .3em; }
+/* on short screens the room can still run past the frame: show a slim brass scrollbar so the chat isn't lost below */
+#cine .menu:has(#roomPanel:not(.hidden)) { scrollbar-width: thin; scrollbar-color: #8a6a2a #0008; padding-right: 6px; }
+#cine .menu:has(#roomPanel:not(.hidden))::-webkit-scrollbar { display: block; width: 8px; }
+#cine .menu:has(#roomPanel:not(.hidden))::-webkit-scrollbar-thumb { background: #8a6a2a; border-radius: 4px; }
 #lobby .title { text-align: left; margin: 0; }
 #lobby .title .gears { display: none; }
 #lobby .title h1 { font-family: var(--f-display); font-weight: 900; font-size: clamp(30px, 3.4vw, 60px); line-height: .95; letter-spacing: .04em; text-wrap: balance;

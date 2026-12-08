@@ -209,10 +209,20 @@ function leaveRoom() {
 
 function showPanel(which) {
   for (const p of ["connect", "browser", "roomPanel"]) $(p).classList.toggle("hidden", p !== which);
-  if (which !== "roomPanel") titleHandicap(0);         // out of a room: the title scene goes back to no handicap
+  if (which !== "roomPanel") titleMood(null);          // out of a room: the title scene goes back to its usual night
 }
-// the title scene (menu.js) darkens with the handicap you set yourself in the room
-function titleHandicap(pct) { if (window.TitleScene) window.TitleScene.setHandicap(pct); }
+// The title scene (menu.js) follows the room: sunny when every opponent is an Easy automaton or a handicapped
+// commander, darker toward the erupting mountain with the handicap you set yourself.
+function titleMood(r) {
+  if (!window.TitleScene) return;
+  const me = r ? r.slots.findIndex((s) => s.cid === r.you) : -1;
+  if (me < 0) { window.TitleScene.setMood(false, 0); return; }
+  const mine = r.slots[me];
+  const ally = (i) => (r.mapTeams ? r.mapTeams[i] === r.mapTeams[me] : r.slots.length > 2 && mine.team != null && r.slots[i].team === mine.team);
+  const foes = r.slots.filter((s, i) => i !== me && !ally(i));
+  const easy = foes.length > 0 && foes.every((s) => (s.ai ? (s.level || "normal") === "easy" : (s.hc || 0) > 0));
+  window.TitleScene.setMood(easy, mine.hc || 0);
+}
 // a unit's full health on the page: its data less its owner's lobby handicap (the sim's unit_maxhp, without research)
 function hpMul(owner) { const p = G && G.players && G.players[owner]; return p && p.hc ? 1 - p.hc / 100 : 1; }
 
@@ -291,8 +301,8 @@ function renderRoom(r) {
   const el = $("slots"); el.innerHTML = "";
   r.slots.forEach((s, i) => {
     const d = document.createElement("div"); d.className = "slot"; d.style.borderColor = COLORS[i];
-    d.innerHTML = `<span class="nm">${esc(s.name)}</span>` + (s.cid === r.host ? '<span class="tag">HOST</span>' : "") +
-      (s.ai ? '<span class="tag">AUTOMATON</span>' : "") + (s.cid === r.you ? '<span class="tag">YOU</span>' : "");
+    d.innerHTML = `<span class="nm" title="${esc(s.name)}">${esc(s.name)}</span>` + (s.cid === r.host ? '<span class="tag role">HOST</span>' : "") +
+      (s.ai ? '<span class="tag role">AUTOMATON</span>' : "") + (s.cid === r.you ? '<span class="tag role">YOU</span>' : "");
     const LV = { easy: "Easy", normal: "Normal", hard: "Hard", cheater: "Cheater (+20% income)" };
     const FA = { concord: "Brass Concord", court: "Verdant Court", random: "Random faction" };
     if (s.cid === r.you || (s.ai && r.host === r.you)) {
@@ -327,8 +337,12 @@ function renderRoom(r) {
       for (let v = 0; v <= 50; v += 5) { const o = document.createElement("option"); o.value = v; o.textContent = v ? `Handicap −${v}% health` : "No handicap"; if ((s.hc || 0) === v) o.selected = true; hs.appendChild(o); }
       hs.onchange = () => send({ t: "handicap", i, hc: Number(hs.value) });
       d.appendChild(hs);
-      titleHandicap(s.hc || 0);
     } else if (s.hc) d.insertAdjacentHTML("beforeend", `<span class="tag hc">Handicap −${s.hc}%</span>`);
+    // two groups: who sits here (name, role badges) and the seat's settings, which wrap under it when space runs out
+    const who = document.createElement("div"); who.className = "who";
+    const ctl = document.createElement("div"); ctl.className = "ctl";
+    for (const ch of [...d.children]) (ch.classList.contains("nm") || ch.classList.contains("role") ? who : ctl).appendChild(ch);
+    d.append(who, ctl);
     el.appendChild(d);
   });
   const host = r.host === r.you;
@@ -376,6 +390,7 @@ function renderRoom(r) {
   $("addAIBtn").style.display = host ? "" : "none";
   $("startBtn").style.display = host ? "" : "none";
   $("addAIBtn").disabled = r.slots.length >= 4;
+  titleMood(r);
 }
 function addChat(m) {
   const target = G ? $("chatlog") : (roomState ? $("roomChat") : $("lobbyChat"));

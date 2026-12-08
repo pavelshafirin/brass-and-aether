@@ -156,16 +156,17 @@
     Promise.race([fonts, new Promise((r) => setTimeout(r, 1200))]).then(() => document.documentElement.classList.add("menu-ready"));
   }, 0);
 
-  // ---- handicap: the lobby sets how much health a commander gives up (0-50 %); the scene darkens toward the
-  // erupting mountain as it rises. game.js calls TitleScene.setHandicap(pct) whenever the room changes.
-  let handicap = 0, onHandicap = null;
+  // ---- the room's mood: game.js calls TitleScene.setMood(easy, pct) whenever the room changes. easy: every
+  // opponent is an Easy automaton or a handicapped commander, so the day is sunny over a meadow; pct: your own
+  // handicap (0-50 % of your units' health), which darkens the scene toward the erupting mountain.
+  let handicap = 0, easyRoom = false, onHandicap = null;
   window.TitleScene = {
-    setHandicap(pct) {
+    setMood(easy, pct) {
       const h = Math.min(1, Math.max(0, (Number(pct) || 0) / 50));
-      if (h === handicap) return;
-      handicap = h;
-      document.documentElement.dataset.handicap = h > 0 ? "on" : "off";
-      if (onHandicap) onHandicap(h);
+      if (h === handicap && !!easy === easyRoom) return;
+      handicap = h; easyRoom = !!easy;
+      document.documentElement.dataset.mood = h > 0 ? "hard" : easyRoom ? "easy" : "normal";
+      if (onHandicap) onHandicap();
     },
   };
 
@@ -1803,6 +1804,80 @@
       for (const m of [shore, water]) { m.receiveShadow = true; m.material.userData.lamps = true; scene.add(m); }
     }
 
+    // ================= easy room: a sunny meadow over the plain =================
+    const meadow = new T.Group(); meadow.visible = false; scene.add(meadow);
+    {
+      const coarse = []; for (let i = 0; i <= NS; i += 8) coarse.push([PXs[i], PZs[i]]);
+      const clear = (x, z) => { if (inLake(x, z)) return false; for (const [px, pz] of coarse) if ((px - x) ** 2 + (pz - z) ** 2 < 16 * 16) return false; for (const E of ENGINES) if ((E.x - x) ** 2 + (E.z - z) ** 2 < 144) return false; return true; };
+      const blade = (h, lean, rot, col) => [new T.PlaneGeometry(0.07, h, 1, 2).translate(0, h / 2, 0).rotateX(lean).rotateY(rot), col];
+      const tuftGeo = bake([blade(0.7, 0.25, 0, "#4f7a2e"), blade(0.55, -0.3, 1.1, "#6a9a3a"), blade(0.8, 0.2, 2.2, "#3e6a26"), blade(0.5, -0.2, 2.9, "#7aa846")]);
+      const stemGeo = bake([[new T.CylinderGeometry(0.012, 0.016, 0.55, 4).translate(0, 0.275, 0), "#3e6a26"], [new T.PlaneGeometry(0.08, 0.16).translate(0.05, 0.25, 0).rotateZ(-0.6), "#5a8a34"]]);
+      const petalGeo = bake([[new T.CircleGeometry(0.1, 6).rotateX(-Math.PI / 2).translate(0, 0.56, 0), "#ffffff"], [new T.SphereGeometry(0.035, 6, 4).translate(0, 0.575, 0), "#ffd24a"]]);
+      const mat = new T.MeshLambertMaterial({ vertexColors: true, side: T.DoubleSide });
+      const NG = small ? 4000 : 10000, NF = small ? 2000 : 5000;
+      const grass = new T.InstancedMesh(tuftGeo, mat, NG), stems = new T.InstancedMesh(stemGeo, mat, NF), petals = new T.InstancedMesh(petalGeo, mat, NF);
+      petals.instanceMatrix = stems.instanceMatrix;
+      const o = new T.Object3D(), c = new T.Color(), cols = ["#ff8fb3", "#ffd84a", "#ffffff", "#b48cff", "#ff5a4a", "#ffb0d8", "#8fc8ff"];
+      const spot = () => { for (;;) { const z = rand(-60, 325), x = rand(-280, 210) * (0.5 + z / 650); if (clear(x, z)) return [x, z]; } };
+      for (let i = 0; i < NG; i++) { const [x, z] = spot(); o.position.set(x, 0, z); o.rotation.set(0, R() * 6.28, 0); o.scale.setScalar(rand(1.5, 2.6)); o.updateMatrix(); grass.setMatrixAt(i, o.matrix); }
+      for (let i = 0; i < NF; i++) { const [x, z] = spot(); o.position.set(x, 0, z); o.rotation.set(0, R() * 6.28, 0); o.scale.set(rand(2.2, 3.2), rand(1.6, 2.4), rand(2.2, 3.2)); o.updateMatrix(); stems.setMatrixAt(i, o.matrix); petals.setColorAt(i, c.set(pick(cols))); }
+      for (const m of [grass, stems, petals]) { m.receiveShadow = true; meadow.add(m); }
+      // a superbloom on the right of the road, past the engines: drifts of one colour each, and flowering bushes
+      const BLOOM = ["#ff7a14", "#ff8f1f", "#ffd02e", "#ffe14a", "#7c5cff", "#9a6cff", "#ea6aa6", "#fff2e2"].map((h) => new T.Color(h));
+      const drifts = [];
+      // drifts fill what the camera sees right of the road, from the near foreground back past the engines
+      const reach = (s2) => { const p = at(s2); return Math.min(150, 0.686 * (CAM0.z - p.z) - 8); };
+      for (let i = 0; i < 52; i++) { const s2 = rand(120, 262); drifts.push({ s: s2, lat: rand(32, Math.max(36, reach(s2))), r: rand(7, 16), c: pick(BLOOM) }); }
+      const busy = (x, z) => ENGINES.some((E) => (E.x - x) ** 2 + (E.z - z) ** 2 < 24 * 24) || REG.some(([rx, rz, rr]) => (rx - x) ** 2 + (rz - z) ** 2 < (rr + 12) ** 2);
+      const place = (d) => {
+        for (let k = 0; k < 12; k++) {
+          const s2 = Math.min(L - 1, Math.max(0, d.s + (R() - 0.5) * d.r * 1.6)), lat = d.lat + (R() - 0.5) * d.r * 2;
+          if (lat < 30) continue;
+          const p = at(s2), x = p.x + p.tz * lat, z = p.z - p.tx * lat;
+          if (!busy(x, z)) return [x, z];
+        }
+        return [0, -2000];                                 // (out of sight)
+      };
+      const NB = small ? 5000 : 13000;
+      const bStems = new T.InstancedMesh(stemGeo, mat, NB), bHeads = new T.InstancedMesh(petalGeo, mat, NB);
+      bHeads.instanceMatrix = bStems.instanceMatrix;
+      for (let i = 0; i < NB; i++) {
+        const d = drifts[i % drifts.length], [x, z] = place(d);
+        o.position.set(x, 0, z); o.rotation.set(0, R() * 6.28, 0); o.scale.set(rand(3, 4.4), rand(1.2, 2.0), rand(3, 4.4)); o.updateMatrix(); bStems.setMatrixAt(i, o.matrix);
+        bHeads.setColorAt(i, c.copy(R() < 0.88 ? d.c : pick(BLOOM)));
+      }
+      // shrubs: irregular mounds of foliage in several greens, blossoms dotted over their upper side
+      const n2 = noise2(16, 16, 341);
+      const shrubGeo = (() => {
+        const g = new T.IcosahedronGeometry(1, 3), p = g.attributes.position, col = new Float32Array(p.count * 3), cc = new T.Color();
+        const greens = ["#2f5220", "#3e6a26", "#4a7a2c", "#36592a"];
+        for (let i = 0; i < p.count; i++) {
+          const x = p.getX(i), y = p.getY(i), z = p.getZ(i), k = 0.7 + 0.55 * n2(x * 4 + 8, z * 4 + 8 + y * 2);
+          p.setXYZ(i, x * k, Math.max(-0.15, y) * 0.7 * k + 0.45, z * k);
+          cc.set(greens[Math.floor(R() * greens.length)]).multiplyScalar(0.8 + 0.4 * (y + 1) / 2);
+          col.set([cc.r, cc.g, cc.b], i * 3);
+        }
+        g.setAttribute("color", new T.BufferAttribute(col, 3)); g.computeVertexNormals(); return g;
+      })();
+      const dotGeo = bake([[new T.CircleGeometry(0.11, 5), "#ffffff"], [new T.SphereGeometry(0.035, 5, 3), "#ffd24a"]]);
+      const NBU = small ? 260 : 560, PER = 22;
+      const bush = new T.InstancedMesh(shrubGeo, mat, NBU), dots = new T.InstancedMesh(dotGeo, mat, NBU * PER);
+      const q = new T.Object3D();
+      for (let i = 0; i < NBU; i++) {
+        const d = drifts[(i * 7) % drifts.length], [x, z] = place(d), w = rand(1.0, 2.2), hgt = rand(0.7, 1.2) * w;
+        o.position.set(x, 0, z); o.rotation.set(0, R() * 6.28, 0); o.scale.set(w, hgt, w * rand(0.8, 1.2)); o.updateMatrix(); bush.setMatrixAt(i, o.matrix);
+        for (let k = 0; k < PER; k++) {
+          // a point on the mound's upper half, facing out
+          const a = R() * Math.PI * 2, e = rand(0.25, 1.35), nx = Math.cos(a) * Math.cos(e), ny = Math.sin(e), nz = Math.sin(a) * Math.cos(e);
+          q.position.set(x + nx * w * 0.92, (0.45 + ny * 0.7) * hgt + 0.05, z + nz * w * 0.92);
+          q.lookAt(x + nx * w * 3, (0.45 + ny * 0.7) * hgt + ny * 3, z + nz * w * 3);
+          q.scale.setScalar(rand(1.6, 2.6)); q.updateMatrix(); dots.setMatrixAt(i * PER + k, q.matrix);
+          dots.setColorAt(i * PER + k, c.copy(R() < 0.85 ? d.c : pick(BLOOM)));
+        }
+      }
+      for (const m of [bStems, bHeads, bush, dots]) { m.receiveShadow = true; meadow.add(m); }
+    }
+
     // ================= heavy handicap: the mountain wakes =================
     const volcano = new T.Group(); volcano.visible = false; scene.add(volcano);
     const CRATER = new T.Vector3(82, 250, -520);
@@ -1865,15 +1940,18 @@
     // ================= handicap: the Normal scene blended toward the erupting one =================
     const PRE = {
       normal: { exp: 0.98, bloom: 0.38, fog: "#342f2a", fogD: 0.0021, mist: 1, hs: "#474a52", hg: "#1a1714", hi: 0.7, kc: "#cfd6e2", ki: 3.2, fire: 0.9, ground: "#b4ae9e", mtn: "#1c1815",
-        hor: "#4a4036", mid: "#2a2622", top: "#0b0b0d", cl: "#6f6556", cd: "#141211", moon: "#efe4c8", sun: 0, volc: 0, beacon: 1, cover: 0, local: 0, sepia: 0, refl: [1, 1, 1] },
+        hor: "#4a4036", mid: "#2a2622", top: "#0b0b0d", cl: "#6f6556", cd: "#141211", moon: "#efe4c8", sun: 0, volc: 0, meadow: 0, beacon: 1, cover: 0, local: 0, sepia: 0, refl: [1, 1, 1] },
+      easy: { exp: 1.1, bloom: 0.4, fog: "#a6b8cc", fogD: 0.0008, mist: 0.2, hs: "#b4cef0", hg: "#6a7040", hi: 2.4, kc: "#fff0c8", ki: 7, fire: 0.3, ground: [2.1, 2.9, 1.25], mtn: [1.1, 1.2, 1.05],
+        hor: "#cfe2f6", mid: "#5b97da", top: "#1f55aa", cl: "#ffffff", cd: "#b6c4d8", moon: "#fff6dc", sun: 1, volc: 0, meadow: 1, beacon: 0.5, cover: 0.22, local: 0, sepia: 1, refl: [1, 1, 1] },
       hardcore: { exp: 0.92, bloom: 0.5, fog: "#2e211a", fogD: 0.0023, mist: 1.0, hs: "#4a3028", hg: "#140b07", hi: 0.65, kc: "#e0b8a0", ki: 2.4, fire: 1.1, ground: "#9a8a78", mtn: "#1c1815",
-        hor: "#5a2212", mid: "#231009", top: "#070403", cl: "#a2401c", cd: "#0d0806", moon: "#c07050", sun: 0, volc: 1, beacon: 1, cover: -0.16, local: 1, sepia: 0, refl: [2.6, 0.95, 0.3] },
+        hor: "#5a2212", mid: "#231009", top: "#070403", cl: "#a2401c", cd: "#0d0806", moon: "#c07050", sun: 0, volc: 1, meadow: 0, beacon: 1, cover: -0.16, local: 1, sepia: 0, refl: [2.6, 0.95, 0.3] },
     };
     const MODES = Object.keys(PRE);
     for (const p of Object.values(PRE)) for (const k in p) { if (typeof p[k] === "string") p[k] = new T.Color(p[k]); else if (Array.isArray(p[k])) p[k] = new T.Color(...p[k]); }
-    // H: the handicap the scene shows (eases toward the lobby's); the weights follow it
-    const W = { normal: 1, hardcore: 0 };
-    let H = handicap;
+    // H / E: the handicap and the sunny easy room the scene shows (easing toward the lobby's); the weights follow.
+    // Your own handicap wins over an easy room: the sun fades as it rises.
+    const W = { normal: 1, easy: 0, hardcore: 0 };
+    let H = handicap, E = easyRoom ? 1 : 0;
     onHandicap = () => { needFrame = true; wake && wake(); };
     const mixN = (k) => MODES.reduce((a, m) => a + PRE[m][k] * W[m], 0);
     const mixC = (out, k) => { out.setRGB(0, 0, 0); for (const m of MODES) { const c = PRE[m][k]; out.r += c.r * W[m]; out.g += c.g * W[m]; out.b += c.b * W[m]; } return out; };
@@ -1881,8 +1959,8 @@
     function applyModes(dt) {
       // ease toward the handicap set in the lobby over about a second and a half
       const k = dt ? 1 - Math.exp(-dt * 2.2) : 1;
-      H += (handicap - H) * k;
-      W.normal = 1 - H; W.hardcore = H;
+      H += (handicap - H) * k; E += ((easyRoom ? 1 : 0) - E) * k;
+      W.hardcore = H; W.easy = E * (1 - H); W.normal = 1 - W.hardcore - W.easy;
       mixC(FOG, "fog"); scene.fog.color.copy(FOG); scene.fog.density = mixN("fogD"); MIST.value = mixN("mist");
       mixC(hemi.color, "hs"); mixC(hemi.groundColor, "hg"); MODE.hemi = mixN("hi");
       mixC(moon.color, "kc"); moon.intensity = mixN("ki"); fire.intensity = mixN("fire");
@@ -1891,6 +1969,7 @@
       mixC(skyU.cHorizon.value, "hor"); mixC(skyU.cMid.value, "mid"); mixC(skyU.cTop.value, "top"); mixC(skyU.cCloudLit.value, "cl"); mixC(skyU.cCloudDark.value, "cd"); mixC(skyU.cMoon.value, "moon");
       skyU.uSun.value = mixN("sun"); skyU.uVolc.value = mixN("volc"); skyU.uCover.value = mixN("cover"); skyU.uLocal.value = mixN("local");
       MODE.exp = mixN("exp"); post.u.uBloom.value = mixN("bloom"); post.u.uSepia.value = mixN("sepia"); mixC(REFL_TINT.value, "refl");
+      const mw = mixN("meadow"); meadow.visible = mw > 0.01; meadow.scale.y = Math.max(0.01, mw);
       const vw = mixN("volc"); volcano.visible = vw > 0.01; volcanoStep(t, dt, vw);
       const bw = mixN("beacon"); orbHalo.material.opacity = 0.32 * bw; orbRays.material.opacity = 0.2 * bw;
     }
@@ -2157,12 +2236,13 @@
       orbRays.material.rotation = t * 0.04;
       beaconLight.intensity = 3800 * pulse;
       // lightning in the cloud, now and then
-      // lightning: now and then with no handicap, more often as it rises; none in the opening seconds
+      // lightning: none on a sunny day, now and then with no handicap, more often as it rises; none in the opening seconds
       applyModes(dt);
-      const gap = [12 + (1.2 - 12) * H, 26 + (4 - 26) * H];
+      const gap = W.easy > 0.5 ? null : [12 + (1.2 - 12) * H, 26 + (4 - 26) * H];
       if (!nextFlash) nextFlash = t + 25 - 20 * H;
-      nextFlash = Math.min(nextFlash, t + gap[1]);            // a raised handicap doesn't wait out the calm gap
-      if (!reduce && t > nextFlash) { flashT = t; nextFlash = t + rand(gap[0], gap[1]); newBolt(); }
+      if (gap) nextFlash = Math.min(nextFlash, t + gap[1]);   // a raised handicap doesn't wait out the calm gap
+      if (gap && !reduce && t > nextFlash) { flashT = t; nextFlash = t + rand(gap[0], gap[1]); newBolt(); }
+      if (!gap) nextFlash = Math.max(nextFlash, t + 6);
       const ft = t - flashT, flash = ft < 0 || ft > 1 ? 0 : (Math.exp(-((ft / 0.07) ** 2)) + 0.7 * Math.exp(-(((ft - 0.24) / 0.09) ** 2))) * (1 + 0.3 * H);
       // the eye's answer: just after the flash the world drops nearly black, then comes back (under half a second)
       // the dark falls right after the first pulse, the second flares out of it, then the world comes back
@@ -2255,7 +2335,7 @@
     // warm the particles up so smoke is already rising on the first frame
     for (let i = 0; i < 160; i++) { t += 0.05; update(0.05); }
     resize();
-    volcano.visible = true; renderer.compile(scene, cam); applyModes(0);
+    meadow.visible = volcano.visible = true; renderer.compile(scene, cam); applyModes(0);
     setPaused(paused);
     function setPaused(p) {
       paused = p;
