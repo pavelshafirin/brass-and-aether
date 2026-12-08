@@ -7,72 +7,250 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Cinzel:wght@500;700;900&family=IM+Fell+English:ital@0;1&family=Alegreya+Sans:wght@400;500;700;800&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="style.css">
+<style>
+/* Title screen: a 2.39:1 cinematic frame between black letterbox bars; the menu rides over the frame's dark left side
+   on wide screens and drops below the frame on narrow ones. The game screen keeps style.css untouched. */
+:root {
+  color-scheme: dark;
+  --bar: max(7vh, 28px);
+  --frame-w: min(100vw, calc((100vh - 2 * var(--bar)) * 2.39));
+  --night: #000;
+  --smoke: #0c0a08cc;
+  --brass-hi: #c9a463;
+  --brass-mid: #c39a45;
+  --amber: #d98a3a;
+  --aether: #8fd0ff;
+  --parch: #bfa987;
+  --dim: #8a7a62;
+  --f-display: "Cinzel", "Trajan Pro", Georgia, serif;
+  --f-body: "IM Fell English", Georgia, serif;
+  --f-ui: "Alegreya Sans", "Gill Sans", "Segoe UI", sans-serif;
+}
+html, body { background: var(--night); }
+@supports (height: 100dvh) { :root { --frame-w: min(100vw, calc((100dvh - 2 * var(--bar)) * 2.39)); } }
+
+#lobby.screen { padding: 0; gap: 0; background: var(--night); display: block; overflow-x: hidden; overflow-y: auto; }
+#cine { min-height: 100%; display: flex; flex-direction: column; align-items: center; }
+#cine .bar { flex: 1 0 var(--bar); width: var(--frame-w); max-width: 100%; display: flex; align-items: center; justify-content: space-between; gap: 16px; }
+#cine .bar.bottom { align-items: flex-start; justify-content: flex-end; gap: 22px; padding-top: 12px; }
+#cine .stage { position: relative; width: var(--frame-w); max-width: 100%; flex: none; }
+#cine .frame { position: relative; width: 100%; aspect-ratio: 2.39 / 1; overflow: hidden;
+  background: radial-gradient(ellipse at 38% 22%, #3a352e 0%, #1a1714 38%, #080706 75%); }
+#cineCanvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; opacity: 0; transition: opacity 2.4s ease; }
+#cine.live #cineCanvas { opacity: 1; }
+#cine .shade { position: absolute; inset: 0; pointer-events: none; background: linear-gradient(90deg, #000b 0%, #0007 22%, #0000 46%); }
+#cine.nogl .shade { background: linear-gradient(90deg, #000b 0%, #0007 22%, #0000 46%), radial-gradient(ellipse at 55% 45%, #0000 55%, #000a 100%); }
+#cine .perf { position: absolute; right: 10px; top: 8px; font: 600 11px/1 var(--f-ui); letter-spacing: .06em; color: #cfe8ff; background: #000a; padding: 5px 8px; border-radius: 2px; font-variant-numeric: tabular-nums; }
+
+/* ---- menu over the frame ---- */
+/* the menu fades in once its metal and fonts are ready (and after 3 s regardless), so nothing swaps in front of the viewer */
+#cine .menu { opacity: 0; transition: opacity .7s ease; animation: menuShow 0s 3s forwards; }
+html.menu-ready #cine .menu { opacity: 1; }
+@keyframes menuShow { to { opacity: 1; } }
+#cine .menu { position: absolute; z-index: 3; left: 0; top: 0; bottom: calc(18px - (100vh - var(--frame-w) / 2.39) / 2); width: min(430px, 36%); padding: clamp(18px, 4.2%, 44px) 0 clamp(16px, 3.6%, 36px) clamp(20px, 3.6%, 52px);
+  display: flex; flex-direction: column; gap: clamp(12px, 2.2vh, 22px); overflow-y: auto; scrollbar-width: none; }
+#cine .menu::-webkit-scrollbar { display: none; }
+@supports (height: 100dvh) { #cine .menu { bottom: calc(18px - (100dvh - var(--frame-w) / 2.39) / 2); } }
+#cine .menu > .title { margin-bottom: auto; }
+#cine .menu:has(#browser:not(.hidden)), #cine .menu:has(#roomPanel:not(.hidden)) { width: min(520px, 42%); }
+#lobby .title { text-align: left; margin: 0; }
+#lobby .title .gears { display: none; }
+#lobby .title h1 { font-family: var(--f-display); font-weight: 900; font-size: clamp(30px, 3.4vw, 60px); line-height: .95; letter-spacing: .04em; text-wrap: balance;
+  background: linear-gradient(180deg, #fff3cf 0%, var(--brass-hi) 30%, var(--brass-mid) 62%, #6e4f1c 100%); -webkit-background-clip: text; background-clip: text; color: transparent;
+  filter: drop-shadow(0 2px 0 #0009) drop-shadow(0 0 18px #000); }
+/* once the brass is painted: hammered metal in the letters, a lit bevel on their edges, and a few pixels of cast depth */
+.dressed #lobby .title h1 { background: linear-gradient(180deg, #fff3 0%, #fff0 22%, #0000 65%, #0006 100%), var(--brass) center / cover;
+  -webkit-background-clip: text; background-clip: text; -webkit-text-stroke: .6px #ffe2a838;
+  filter: drop-shadow(0 1px 0 #9a7330) drop-shadow(0 1px 0 #7c5a22) drop-shadow(0 1px 0 #5f4318) drop-shadow(0 1px 0 #422e10)
+    drop-shadow(0 4px 3px #000d) drop-shadow(0 0 20px #000); }
+#lobby .title h1 span { font-size: .62em; margin-left: .06em; vertical-align: .08em; }
+#lobby .subtitle { font-family: var(--f-body); margin: 10px 0 0; font-size: clamp(14px, 1.15vw, 18px); color: var(--dim); text-shadow: 0 1px 6px #000; }
+#lobby .eyebrow { font-family: var(--f-ui); font-weight: 700; font-size: 11px; letter-spacing: .32em; text-transform: uppercase; color: var(--amber); opacity: .85; margin: 0 0 10px; }
+
+#lobby .panel { width: 100%; background: linear-gradient(160deg, #2a1810f2, #120a07f0 70%); border: 1px solid #c39a4560; border-radius: 3px; padding: 16px 18px;
+  box-shadow: 0 0 0 1px #000, 0 18px 40px #000a; }
+.dressed #lobby .panel { border: 22px solid transparent; border-image: var(--frame) 48 round; border-radius: 0; padding: 12px 16px 14px;
+  background: radial-gradient(ellipse at 50% 45%, #0006 20%, #0000 75%), var(--gearTL) left -8px top -10px / 132px no-repeat, var(--gearBR) right -8px bottom -10px / 132px no-repeat,
+    radial-gradient(ellipse at 50% 45%, #0000 40%, #0006 100%), var(--rust) 0 0 / 256px;
+  background-origin: padding-box; background-color: #22120b; box-shadow: 0 18px 44px #000c; }
+#lobby .panel::before { display: none; }
+#lobby .panel h2 { font-family: var(--f-display); font-size: 15px; letter-spacing: .16em; text-transform: uppercase; color: var(--brass-hi);
+  border-bottom: 1px solid #0009; box-shadow: 0 1px 0 #ffc89a22; text-shadow: 0 1px 0 #000, 0 0 10px #000; }
+#lobby .panel label { font-family: var(--f-ui); font-size: 13px; letter-spacing: .06em; color: #9c8466; text-shadow: 0 1px 2px #000; }
+#lobby .panel p, #lobby .panel li { text-shadow: 0 1px 2px #000; }
+/* inputs: a recessed slot in the plate, with an engraved edge */
+#lobby input { font-family: var(--f-body); font-size: 17px; color: #d6c3a0; background: linear-gradient(#0b0604d9, #140b07cc), var(--rust, none) 0 0 / 256px, #140b07;
+  border: 1px solid #000; border-radius: 2px; padding: 9px 12px; box-shadow: inset 0 2px 6px #000e, inset 0 0 0 1px #6b3a2233, 0 1px 0 #ffc89a26; caret-color: var(--amber); }
+#lobby input::placeholder { color: #7a6450; font-style: italic; }
+#lobby input:focus { border-color: #7a4a22; box-shadow: inset 0 2px 6px #000e, 0 0 0 1px #ffb05466, 0 0 14px #ff9a3a44; outline: none; }
+#lobby button:focus-visible { outline: 2px solid var(--aether); outline-offset: 2px; }
+#lobby button.brass:not(#tutorialBtn) { color: #1c1105; border-color: #2e1f0a; background: linear-gradient(180deg, #ffffff22, #0000 40%, #0004), linear-gradient(180deg, #c29c5c, #94702f 45%, #5a4015);
+  box-shadow: inset 0 1px 0 #ffe7b04d, inset 0 -2px 3px #0006, 0 2px 5px #000b; text-shadow: 0 1px 0 #d9b97a55; }
+.dressed #lobby button.brass:not(#tutorialBtn) { background: linear-gradient(180deg, #ffffff1f, #0000 40%, #0005), var(--brass) center / 420px auto; }
+#connect button.brass { width: 100%; font-size: 15px; letter-spacing: .14em; text-transform: uppercase; padding: 11px 16px; }
+#connect .muted:empty { display: none; }
+
+/* a game-style list of entries under the active panel */
+#cine .entries { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 2px; }
+#cine .entries button, #tutorialBtn { all: unset; box-sizing: border-box; cursor: pointer; display: flex; align-items: baseline; gap: 12px; width: 100%; padding: 8px 4px 8px 22px; position: relative;
+  font-family: var(--f-display); font-weight: 700; font-size: clamp(15px, 1.25vw, 19px); letter-spacing: .14em; text-transform: uppercase; color: var(--parch); text-shadow: 0 1px 8px #000; transition: color .2s, padding .2s; }
+#cine .entries button::before, #tutorialBtn::before { content: ""; position: absolute; left: 4px; top: 50%; width: 9px; height: 9px; margin-top: -5px; transform: rotate(45deg); border: 1px solid #c39a4580; transition: background .2s, border-color .2s; }
+#cine .entries button:hover, #tutorialBtn:hover, #cine .entries button:focus-visible, #tutorialBtn:focus-visible { color: var(--brass-hi); padding-left: 28px; }
+#cine .entries button:hover::before, #tutorialBtn:hover::before, #cine .entries button:focus-visible::before, #tutorialBtn:focus-visible::before { background: var(--amber); border-color: var(--amber); box-shadow: 0 0 10px var(--amber); }
+#cine .entries small { font-family: var(--f-body); font-size: 13px; letter-spacing: 0; text-transform: none; font-weight: 400; color: var(--dim); font-style: italic; }
+#tutorialBox { all: unset; display: block; }
+#tutorialBox h2, #tutorialBox p { display: none; }
+
+/* ---- difficulty lever: a brass knob in a slot, three stops ---- */
+#lobby .difficulty { border: 0; margin: 0; padding: 0; min-width: 0; }
+#lobby .difficulty legend { padding: 0; margin: 0 0 10px; }
+#lobby .dial { position: relative; display: grid; grid-template-columns: repeat(3, 1fr); width: min(330px, 100%); }
+#lobby .dial::before { content: ""; position: absolute; left: 16.66%; right: 16.66%; top: 8px; height: 8px; border-radius: 4px;
+  background: radial-gradient(circle, #c39a45 0 2px, #0000 3px) 0 50% / 50% 100% repeat-x, linear-gradient(#070403, #1c110a);
+  box-shadow: inset 0 1px 3px #000, 0 1px 0 #ffc89a22; }
+#lobby .dial input { position: absolute; opacity: 0; width: 1px; height: 1px; margin: 0; }
+#lobby .dial label { position: relative; text-align: center; padding-top: 30px; cursor: pointer; font: 700 11px/1 var(--f-ui); letter-spacing: .16em; text-transform: uppercase; color: var(--dim); text-shadow: 0 1px 2px #000; transition: color .3s; }
+#lobby .dial input:checked + label { color: var(--brass-hi); }
+#lobby .dial input:focus-visible + label { outline: 2px solid var(--aether); outline-offset: 3px; }
+#lobby .dial .knob { position: absolute; top: 0; left: calc(50% - 12px); width: 24px; height: 24px; border-radius: 50%; pointer-events: none;
+  background: radial-gradient(circle, #2a1a0a 0 18%, #0000 19%), radial-gradient(circle at 35% 30%, #f3dc9e, #b28a40 55%, #5a3e14);
+  box-shadow: 0 0 0 2px #3a2610, 0 3px 6px #000d, inset 0 1px 0 #fff6; transition: left .5s cubic-bezier(.5, 1.5, .45, 1); }
+#lobby .dial:has(#diffGirlfriend:checked) .knob { left: calc(16.66% - 12px); }
+#lobby .dial:has(#diffHardcore:checked) .knob { left: calc(83.33% - 12px); }
+html[data-mode="girlfriend"] #lobby .dial .knob { box-shadow: 0 0 0 2px #3a2610, 0 0 14px #ffb7cf88, 0 3px 6px #000d; }
+html[data-mode="hardcore"] #lobby .dial .knob { box-shadow: 0 0 0 2px #3a2610, 0 0 14px #ff4a1a99, 0 3px 6px #000d; }
+#lobby .diffNote { margin: 8px 0 0; font: italic 15px var(--f-body); color: var(--dim); text-shadow: 0 1px 3px #000; transition: color .4s; }
+html[data-mode="girlfriend"] #lobby .diffNote { color: #e6a3b8; }
+html[data-mode="hardcore"] #lobby .diffNote { color: #e0643a; }
+@media (prefers-reduced-motion: reduce) { #lobby .dial .knob { transition: none; } }
+
+/* ---- Field Manual sheet ---- */
+#lobby #howto { display: none; position: absolute; z-index: 5; left: 50%; top: 50%; transform: translate(-50%, -50%); width: min(760px, 94%); max-height: 90%; overflow-y: auto; padding: 18px 24px; }
+#lobby #howto.open { display: block; }
+#howto .close { position: absolute; top: 12px; right: 12px; }
+#howto ul { font-family: var(--f-ui); font-size: 15px; line-height: 1.7; }
+#howto .factions { font-family: var(--f-body); font-size: 15px; line-height: 1.5; }
+
+/* ---- the letterbox bars ---- */
+#cine .caption { font-family: var(--f-ui); font-size: 11px; font-weight: 500; letter-spacing: .3em; text-transform: uppercase; color: #8a7e6c; padding-left: 4px; }
+#cine .caption b { color: var(--brass-mid); font-weight: 700; }
+#scenePause { font-family: var(--f-ui); font-weight: 700; font-size: 11px; letter-spacing: .22em; text-transform: uppercase; background: none; border: 1px solid #c39a4544; color: #b8a684; border-radius: 2px; padding: 6px 12px; }
+#scenePause:hover { color: var(--brass-hi); border-color: #c39a45aa; }
+#cine.nogl #scenePause { display: none; }
+
+/* ---- narrow or short screens: the frame on top, the menu beneath it ---- */
+@media (max-width: 880px), (max-height: 560px) {
+  :root { --bar: 22px; --frame-w: 100vw; }
+  #cine .bar.top { flex: 0 0 var(--bar); }
+  #cine .menu { position: static; width: 100%; padding: 18px 16px 8px; overflow: visible; }
+  #cine .bar.bottom { justify-content: space-between; }
+  #cine .menu:has(#browser:not(.hidden)), #cine .menu:has(#roomPanel:not(.hidden)) { width: 100%; }
+  #cine .shade { background: radial-gradient(ellipse at 55% 45%, #0000 55%, #000a 100%); }
+  #lobby .title { position: absolute; left: 16px; top: 0; height: calc(100vw / 2.39); display: flex; flex-direction: column; justify-content: center; max-width: 60%; }
+  #lobby .title h1 { font-size: clamp(22px, 6.4vw, 44px); }
+  #lobby .subtitle { font-size: 13px; }
+  #lobby .eyebrow { display: none; }
+  #lobby #howto { position: fixed; top: 50%; max-height: 86vh; }
+  #cine .bar.bottom { flex: 0 0 auto; padding: 8px 16px 24px; flex-wrap: wrap; }
+}
+@media (prefers-reduced-motion: reduce) { #cineCanvas, #cine .menu { transition: none; } }
+</style>
 </head>
 <body>
 <!-- ============ LOBBY ============ -->
 <div id="lobby" class="screen">
-  <div class="title">
-    <canvas id="gearsL" class="gears left" width="230" height="140"></canvas>
-    <h1>Brass <span>&amp;</span> Aether</h1>
-    <canvas id="gearsR" class="gears right" width="230" height="140"></canvas>
-    <p class="subtitle"><span class="ind">Steam &amp; Steel</span> <i>against</i> <span class="nat">Root &amp; Thorn</span></p>
-  </div>
-  <div id="connect" class="panel">
-    <h2>Present Your Card</h2>
-    <label>Commander name <input id="nameInput" maxlength="20" placeholder="Lord Ironsworth"></label>
-    <button id="connectBtn" class="brass">Enter the Club</button>
-    <p id="connStatus" class="muted"></p>
-  </div>
-  <div id="browser" class="panel hidden">
-    <h2>Open Engagements</h2>
-    <div id="roomList"></div>
-    <div id="p2pJoin" class="row hidden">
-      <input id="joinCode" maxlength="12" placeholder="Friend's game code (e.g. BA-7K3QX)">
-      <button id="joinCodeBtn" class="brass">Join Game</button>
+  <section id="cine" aria-label="Title screen">
+    <div class="bar top"></div>
+    <div class="stage">
+      <div class="frame">
+        <canvas id="cineCanvas" aria-hidden="true"></canvas>
+        <div class="shade"></div>
+      </div>
+      <div class="menu">
+        <div class="title">
+          <p class="eyebrow">A war of the Aether Age</p>
+          <canvas id="gearsL" class="gears left" width="230" height="140"></canvas>
+          <h1>Brass <span>&amp;</span><br>Aether</h1>
+          <canvas id="gearsR" class="gears right" width="230" height="140"></canvas>
+          <p class="subtitle"><span class="ind">Steam &amp; Steel</span> <i>against</i> <span class="nat">Root &amp; Thorn</span></p>
+        </div>
+        <fieldset class="difficulty">
+          <legend class="eyebrow">Difficulty</legend>
+          <div class="dial">
+            <input type="radio" name="difficulty" id="diffGirlfriend" value="girlfriend"><label for="diffGirlfriend">Girlfriend</label>
+            <input type="radio" name="difficulty" id="diffNormal" value="normal" checked><label for="diffNormal">Normal</label>
+            <input type="radio" name="difficulty" id="diffHardcore" value="hardcore"><label for="diffHardcore">Hardcore</label>
+            <span class="knob" aria-hidden="true"></span>
+          </div>
+          <p class="diffNote" id="diffNote" aria-live="polite">The war as the Concord fights it</p>
+        </fieldset>
+        <div id="connect" class="panel">
+          <h2>Present Your Card</h2>
+          <label>Commander name <input id="nameInput" maxlength="20" placeholder="Lord Ironsworth"></label>
+          <button id="connectBtn" class="brass">Enter the Club</button>
+          <p id="connStatus" class="muted"></p>
+        </div>
+        <div id="browser" class="panel hidden">
+          <h2>Open Engagements</h2>
+          <div id="roomList"></div>
+          <div id="p2pJoin" class="row hidden">
+            <input id="joinCode" maxlength="12" placeholder="Friend's game code (e.g. BA-7K3QX)">
+            <button id="joinCodeBtn" class="brass">Join Game</button>
+          </div>
+          <p id="netStatus" class="netstatus"></p>
+          <div class="row">
+            <input id="roomName" maxlength="30" placeholder="Name your engagement">
+            <button id="createBtn" class="brass">Host a Game</button>
+          </div>
+          <div class="chatbox"><div id="lobbyChat" class="chatlog"></div><input id="lobbyChatIn" placeholder="Speak to the room…" maxlength="200"></div>
+        </div>
+        <div id="roomPanel" class="panel hidden">
+          <h2 id="roomTitle">Engagement</h2>
+          <div id="slots"></div>
+          <div id="mapRow" class="maprow"></div>
+          <div id="p2pCode" class="p2pcode hidden"></div>
+          <div class="row">
+            <button id="addAIBtn" class="brass">Add Automaton (AI)</button>
+            <button id="startBtn" class="brass big">Commence Battle</button>
+            <button id="leaveBtn" class="dark">Leave</button>
+          </div>
+          <p id="soloWarn" class="warn hidden">You have no opponent: nothing will attack you and the game won't end until you leave. Add an Automaton for a real battle.</p>
+          <p class="muted">Up to four commanders. Share this page's address with friends on your network so they can join.</p>
+          <div class="chatbox"><div id="roomChat" class="chatlog"></div><input id="roomChatIn" placeholder="Speak to the room…" maxlength="200"></div>
+        </div>
+        <ul class="entries">
+          <li id="tutorialBox">
+            <h2>New to Command?</h2>
+            <p>Learn the basics in a guided battle.</p>
+            <button id="tutorialBtn" class="brass">Tutorial <small>a guided first battle</small></button>
+          </li>
+          <li><button id="howtoBtn" type="button" aria-expanded="false" aria-controls="howto">Field Manual <small>controls &amp; factions</small></button></li>
+        </ul>
+      </div>
+      <div id="howto" class="panel" role="dialog" aria-label="Field Manual">
+        <button id="howtoClose" class="dark small close" type="button">Close</button>
+        <h2>Field Manual</h2>
+        <ul>
+          <li><b>Left-click / drag</b> select · <b>Right-click</b> move, attack, mine, repair</li>
+          <li><b>A</b> attack-move · <b>S</b> stop · <b>H</b> hold · <b>B</b> build (with Engineers)</li>
+          <li><b>Ctrl+1–9</b> set group · <b>1–9</b> recall · <b>Shift+1–9</b> add · <b>Double-click</b> select type</li>
+          <li><b>Arrows / screen edge / middle-drag</b> scroll · <b>Wheel</b> zoom · <b>Space</b> home</li>
+          <li><b>Ctrl+F1–F8</b> save camera · <b>F1–F8</b> jump · <b>`</b> idle worker · <b>Z</b> whole army · <b>F10</b> menu · <b>Enter</b> chat</li>
+          <li><b>Tab</b> cycle which unit type's abilities are shown · <b>Q</b> select all of the selected types · <b>Right-click a friend</b> follow it</li>
+        </ul>
+        <div class="factions">
+          <p class="ind"><b>The Brass Concord</b> burns <b>coal</b> and pumps <b>aether</b> from vents for advanced tech.
+            Drill <b>infantry</b> (Barracks → Royal Academy → Lodge) or forge <b>machines</b> (Steam Foundry → Works → Aerodrome → Dock), or blend both.</p>
+          <p class="nat"><b>The Verdant Court</b> drinks <b>Aetherium</b> straight from the vents with its Sprigs and digs coal for tech. It builds only on living <b>Bloom</b>,
+            and Sprigs become the buildings. Call <b>fey</b> from the Glade Court one by one, or hatch <b>beasts</b> in bursts from the charges of Brood Hollows.</p>
+        </div>
+      </div>
     </div>
-    <p id="netStatus" class="netstatus"></p>
-    <div class="row">
-      <input id="roomName" maxlength="30" placeholder="Name your engagement">
-      <button id="createBtn" class="brass">Host a Game</button>
+    <div class="bar bottom">
+      <span class="caption"><b>Aetherholm</b> · the Concord legions march</span>
+      <button id="scenePause" type="button" aria-pressed="false" hidden>Pause scene</button>
     </div>
-    <div class="chatbox"><div id="lobbyChat" class="chatlog"></div><input id="lobbyChatIn" placeholder="Speak to the room…" maxlength="200"></div>
-  </div>
-  <div id="roomPanel" class="panel hidden">
-    <h2 id="roomTitle">Engagement</h2>
-    <div id="slots"></div>
-    <div id="mapRow" class="maprow"></div>
-    <div id="p2pCode" class="p2pcode hidden"></div>
-    <div class="row">
-      <button id="addAIBtn" class="brass">Add Automaton (AI)</button>
-      <button id="startBtn" class="brass big">Commence Battle</button>
-      <button id="leaveBtn" class="dark">Leave</button>
-    </div>
-    <p id="soloWarn" class="warn hidden">You have no opponent: nothing will attack you and the game won't end until you leave. Add an Automaton for a real battle.</p>
-    <p class="muted">Up to four commanders. Share this page's address with friends on your network so they can join.</p>
-    <div class="chatbox"><div id="roomChat" class="chatlog"></div><input id="roomChatIn" placeholder="Speak to the room…" maxlength="200"></div>
-  </div>
-  <div id="tutorialBox" class="panel">
-    <h2>New to Command?</h2>
-    <p>Learn the basics in a guided battle: selecting units, mining, supply, raising an army, and a raid on a Verdant Court outpost.</p>
-    <button id="tutorialBtn" class="brass">Play the Tutorial</button>
-  </div>
-  <div id="howto" class="panel">
-    <h2>Field Manual</h2>
-    <ul>
-      <li><b>Left-click / drag</b> select · <b>Right-click</b> move, attack, mine, repair</li>
-      <li><b>A</b> attack-move · <b>S</b> stop · <b>H</b> hold · <b>B</b> build (with Engineers)</li>
-      <li><b>Ctrl+1–9</b> set group · <b>1–9</b> recall · <b>Shift+1–9</b> add · <b>Double-click</b> select type</li>
-      <li><b>Arrows / screen edge / middle-drag</b> scroll · <b>Wheel</b> zoom · <b>Space</b> home</li>
-      <li><b>Ctrl+F1–F8</b> save camera · <b>F1–F8</b> jump · <b>`</b> idle worker · <b>Z</b> whole army · <b>F10</b> menu · <b>Enter</b> chat</li>
-      <li><b>Tab</b> cycle which unit type's abilities are shown · <b>Q</b> select all of the selected types · <b>Right-click a friend</b> follow it</li>
-    </ul>
-    <div class="factions">
-      <p class="ind"><b>The Brass Concord</b> burns <b>coal</b> and pumps <b>aether</b> from vents for advanced tech.
-        Drill <b>infantry</b> (Barracks → Royal Academy → Lodge) or forge <b>machines</b> (Steam Foundry → Works → Aerodrome → Dock), or blend both.</p>
-      <p class="nat"><b>The Verdant Court</b> drinks <b>Aetherium</b> straight from the vents with its Sprigs and digs coal for tech. It builds only on living <b>Bloom</b>,
-        and Sprigs become the buildings. Call <b>fey</b> from the Glade Court one by one, or hatch <b>beasts</b> in bursts from the charges of Brood Hollows.</p>
-    </div>
-  </div>
+  </section>
 </div>
 
 <!-- ============ GAME ============ -->
@@ -141,5 +319,8 @@
 <script src="render.js"></script>
 <script src="game.js"></script>
 <script src="tutorial.js"></script>
+<!-- title screen: the three.js cinematic behind the menu and the menu's painted metal (menu.js) -->
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/0.159.0/three.min.js"></script>
+<script src="menu.js"></script>
 </body>
 </html>
