@@ -2547,11 +2547,10 @@ Object.assign(Game.prototype, {
         this.msg(pidx, "Not enough Aetherium.");
         return;
       }
+      // taken even with no supply free, like trained units: the cocoon is paid for and waits, not growing, until
+      // there is room for what hatches from it (update_building)
       this.update_supply();
-      if (p.used + d.supply * (d.pack ?? 1) > p.cap) {
-        this.msg(pidx, p.cap < MAX_SUPPLY ? "Not enough supply. Grow more Lanternshrooms." : "Supply limit reached.");
-        return;
-      }
+      const room = p.used + d.supply * (d.pack ?? 1) <= p.cap;
       // max(hol, key=(charges - len(cocoons) * 0.5, -id)): spread hatching over the Hollows (first maximum, tuple key)
       let b = null, bkey = null;
       for (const h of hol) {
@@ -2564,7 +2563,7 @@ Object.assign(Game.prototype, {
       b.charges -= d.charges;
       p.coal -= d.cost[0];
       p.aether -= d.cost[1];
-      b.cocoons.push({ k: kind, t: d.time, tot: d.time });
+      b.cocoons.push({ k: kind, t: d.time, tot: d.time, sup: room, wait: false });
       this.update_supply();
     } else if (c === "snipe") {
       const t = this.ents.get(m.tid);
@@ -2942,7 +2941,7 @@ Object.assign(Game.prototype, {
           if (!q.res && !q.conv && q.sup) p.used += UNITS[q.k].supply;
         }
         for (const cc of e.cocoons) {
-          p.used += UNITS[cc.k].supply * (UNITS[cc.k].pack ?? 1);
+          if (cc.sup) p.used += UNITS[cc.k].supply * (UNITS[cc.k].pack ?? 1);
         }
         if (e.bs && e.bs.sprigs) p.used += Math.min(e.bs.sprigs, UNITS[e.data.boss].supply);   // Sprigs given to a Roost
       } else if (!e.illusion) {
@@ -3039,6 +3038,22 @@ Object.assign(Game.prototype, {
     if (br) {
       b.charges = Math.min(br.max, b.charges + DT * this.speed / br.regen);
       for (const cc of b.cocoons.slice()) {
+        if (!cc.sup) {
+          // a cocoon laid past the supply cap waits, not growing, until there is room for what hatches from it
+          const p = this.players[b.owner];
+          const need = UNITS[cc.k].supply * (UNITS[cc.k].pack ?? 1);
+          if (p.used + need <= p.cap) {
+            cc.sup = true;
+            cc.wait = false;
+            p.used += need;
+          } else {
+            if (!cc.wait && !b.cocoons.some(o => o.wait)) {    // one message per Hollow, not one per cocoon
+              this.msg(b.owner, p.cap < MAX_SUPPLY ? "Hatching paused: not enough supply. Grow more Lanternshrooms." : "Hatching paused: supply limit reached.");
+            }
+            cc.wait = true;
+            continue;
+          }
+        }
         cc.t -= DT * this.speed;
         if (cc.t <= 0) {
           removeItem(b.cocoons, cc);
@@ -5321,6 +5336,7 @@ Object.assign(Game.prototype, {
           extra.ch = rnd(e.charges, 2);
           if (e.cocoons.length) {
             extra.cc = e.cocoons.map((c_) => [c_.k, Math.round((1 - c_.t / c_.tot) * 100)]);
+            if (e.cocoons.some(c_ => c_.wait)) extra.qw = 1;     // "Paused: waiting for supply" on the panel
           }
         }
       }
