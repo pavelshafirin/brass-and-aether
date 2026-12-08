@@ -1707,8 +1707,9 @@ class Game {
     return n ? [sx / n, sy / n] : [(tx + 0.5) * T, (ty + 0.5) * T];
   }
 
-  astar(sx, sy, gx, gy, limit = Math.max(7000, Math.round(W * H * 0.4)), k = 1) {    // (bigger maps search further)
+  astar(sx, sy, gx, gy, limit = Math.max(7000, Math.round(W * H * 0.4)), k = 1, soft = null) {    // (bigger maps search further)
     // returns a list of [tx, ty] tiles; k: the walker's size class (it keeps to tiles where it fits)
+    // soft: optional Map tile index -> extra cost (tiles held by units that won't move aside, orca.js)
     // a big unit keeps to tiles it fits on, except close to where it starts: wedged in among buildings, it may
     // pick its way out over tighter ground (at a cost) to the nearest open space
     const nofit = k > 1 ? (this.fit_map(k), this.fits["b" + k]) : null, blk = this.block;
@@ -1761,6 +1762,10 @@ class Game {
           continue;
         }
         let ng = g0 + c;
+        if (soft !== null) {
+          const sc = soft.get(ni);
+          if (sc !== undefined) ng += sc;
+        }
         if (nofit && nofit[ni]) {
           if (Math.max(Math.abs(nx - sx0), Math.abs(ny - sy0)) > 5) continue;
           ng += c * 4;
@@ -1787,7 +1792,9 @@ class Game {
 
   compute_path(u) {
     const gx = u.path_goal[0], gy = u.path_goal[1], k = this.size_class(u);
-    const tiles = this.astar(fdiv(u.x, T), fdiv(u.y, T), fdiv(gx, T), fdiv(gy, T), undefined, k);
+    // a unit that found a wall of units in its way (orca.js) routes round the tiles they stand on
+    const soft = u.avoid_t > this.tick ? this.unit_wall_tiles(u) : null;
+    const tiles = this.astar(fdiv(u.x, T), fdiv(u.y, T), fdiv(gx, T), fdiv(gy, T), undefined, k, soft);
     const pts = tiles.map(([tx, ty]) => this.fit_point(tx, ty, k));
     // replace final tile centre with the exact goal if it is reachable from it
     if (pts.length && (k > 1 ? this.body_free(gx, gy, u.r, k) : this.pos_free(gx, gy)) && fdiv(gx, T) === tiles[tiles.length - 1][0] && fdiv(gy, T) === tiles[tiles.length - 1][1]) {
@@ -1799,7 +1806,8 @@ class Game {
     let i = 0;
     while (i < pts.length) {
       let j = pts.length - 1;
-      while (j > i && !this.line_clear(cx, cy, pts[j][0], pts[j][1], k > 1 ? u : null)) {
+      while (j > i && !(this.line_clear(cx, cy, pts[j][0], pts[j][1], k > 1 ? u : null)
+          && (soft === null || this.line_soft_clear(cx, cy, pts[j][0], pts[j][1], soft)))) {
         j -= 1;
       }
       out.push(pts[j]);
@@ -1898,7 +1906,7 @@ class Game {
       u.path[u.path.length - 1] = (k > 1 ? this.body_free(gx, gy, u.r, k) : this.pos_free(gx, gy)) ? [gx, gy] : u.path[u.path.length - 1];
     } else if (!pg || pg[0] !== gx || pg[1] !== gy || (!u.path.length && !u.path_pending)) {
       u.path_goal = [gx, gy];
-      if (this.line_clear(u.x, u.y, gx, gy, this.size_class(u) > 1 ? u : null)) {
+      if (!(u.avoid_t > this.tick) && this.line_clear(u.x, u.y, gx, gy, this.size_class(u) > 1 ? u : null)) {
         u.path = [[gx, gy]];
         u.path_pending = false;
       } else {
@@ -1928,23 +1936,37 @@ class Game {
         return false;
       }
     }
-    let nx, ny;
-    if (dist <= step) {
-      nx = wx; ny = wy;
+    // preferred velocity: along the path at full speed, braking onto the waypoint so nothing overshoots
+    const last = u.path.length === 1;
+    const want = Math.min(step, dist);
+    const pvx = dist > 0.01 ? dx / dist * want / DT : 0, pvy = dist > 0.01 ? dy / dist * want / DT : 0;
+    // ORCA: the nearest velocity that keeps clear of the neighbours (orca.js)
+    const v = this.orca_velocity(u, pvx, pvy, step / DT);
+    let nx = u.x + v.x * DT, ny = u.y + v.y * DT;
+    const free = Math.abs(v.x - pvx) + Math.abs(v.y - pvy) < 0.01 * step / DT;
+    if (free && dist <= step) { nx = wx; ny = wy; }           // unobstructed: land exactly on the waypoint
+    if (dist > 0.01 && !u.data["turn"]) {
+      // face where it is going (the avoidance velocity when it is really moving, else along the path)
+      const vs = Math.hypot(v.x, v.y);
+      u.face = vs * DT > step * 0.3 ? Math.atan2(v.y, v.x) : Math.atan2(dy, dx);
+    }
+    const px = u.x, py = u.y;
+    this.try_move(u, nx, ny);
+    u.cvx = (u.x - px) / DT; u.cvy = (u.y - py) / DT; u.cv_tick = this.tick; u.steer_tick = this.tick;
+    // waypoint reached: exactly (free walking) or near enough while being jostled round it (not the last one,
+    // which is the goal itself: arriving there is the caller's arrive radius)
+    const left = Math.hypot(wx - u.x, wy - u.y);
+    if (left <= 0.5 || (!last && left <= Math.max(step, 6))) {
       u.path.shift();
       if (!u.path.length) {
         u.path_goal = null;
       }
-    } else {
-      nx = u.x + dx / dist * step; ny = u.y + dy / dist * step;
     }
-    if (dist > 0.01 && !u.data["turn"]) {
-      u.face = Math.atan2(dy, dx);
-    }
-    const px = u.x, py = u.y;
-    this.try_move(u, nx, ny);
     if (u.wriggle_t > 0) u.wriggle_t -= 1;
-    if (Math.abs(u.x - px) + Math.abs(u.y - py) < step * 0.1) {
+    // blocked: it meant to go somewhere (after avoidance) and a wall or building stopped it. Units only held up by
+    // the crowd (avoidance chose to wait) don't count, or they'd keep planning new routes round each other.
+    const meant = Math.hypot(nx - px, ny - py);
+    if (meant > step * 0.3 && Math.abs(u.x - px) + Math.abs(u.y - py) < meant * 0.25) {
       // blocked (e.g. a building went up across a straight-line path): plan a fresh route
       u.blocked = (u.blocked || 0) + 1;
       if (u.blocked > 6) {
@@ -2064,6 +2086,7 @@ class Game {
       u.oq = [];
     }
     u.order = order;
+    if (order != null) u.arr_g = null;      // no longer standing where its last move put it (orca.js)
     u.target = null;
     u.path = [];
     u.path_goal = null;
@@ -2154,9 +2177,10 @@ Object.assign(Game.prototype, {
         return;
       }
       const goals = this.spread_goals(units, x, y);
+      const gid = this.grp_seq = (this.grp_seq || 0) + 1;      // one id per order: arrival by contact (orca.js)
       for (let k = 0; k < Math.min(units.length, goals.length); k++) {
         const u = units[k], [gx, gy] = goals[k];
-        this.give(u, { t: c, x: gx, y: gy }, q);
+        this.give(u, { t: c, x: gx, y: gy, g: gid }, q);
       }
     } else if (c === "attack") {
       const t = this.ents.get(m.tid);
@@ -2875,12 +2899,14 @@ Object.assign(Game.prototype, {
     if (this.tick % P20(4) === 1 || this.tick < 3) this.update_vision();
     if (this.tick % P20(10) === 0) this.update_auras();
     this.build_hash();
+    this.orca_begin();                 // everyone plans their step against the same snapshot (orca.js)
     this.process_paths();
     for (const e of [...this.ents.values()]) {
       if (e.dead) continue;
       if (e.is_bld) this.update_building(e);
       else if (!e.is_res) this.update_unit(e);
     }
+    this.orca_yield();                 // idle units step aside for friends walking through
     this.update_projectiles();
     this.update_clouds();
     this.separate();
@@ -3622,20 +3648,21 @@ Object.assign(Game.prototype, {
     if (t == null || t === "hold") {
       if (is_fighter) this.fight(u, t == null);
     } else if (t === "move") {
-      if (this.move_to(u, o.x, o.y, Math.max(4, u.r * 0.5)) || this.check_stuck(u, o)) this.finish(u);
+      if (this.move_done(u, o, Math.max(4, u.r * 0.5))) { u.arr_g = o.g; this.finish(u); }
     } else if (t === "amove") {
       const engaged = is_fighter && this.fight(u, true);
       if (!engaged) {
-        if (this.move_to(u, o.x, o.y, Math.max(4, u.r * 0.5)) || this.check_stuck(u, o)) this.finish(u);
+        if (this.move_done(u, o, Math.max(4, u.r * 0.5))) { u.arr_g = o.g; this.finish(u); }
       }
     } else if (t === "patrol") {
       const engaged = is_fighter && this.fight(u, true);
-      if (!engaged && (this.move_to(u, o.x, o.y, Math.max(4, u.r * 0.5)) || this.check_stuck(u, o))) {
+      if (!engaged && this.move_done(u, o, Math.max(4, u.r * 0.5))) {
         // reached one end: turn round for the other (a patrol never finishes by itself)
         [o.x, o.y, o.ox, o.oy] = [o.ox, o.oy, o.x, o.y];
         u.path = [];
         u.path_goal = null;
         u.stuck = 0;
+        o._bd = null;
       }
     } else if (t === "attack") {
       const tg = this.ents.get(o.id);
@@ -4981,20 +5008,27 @@ Object.assign(Game.prototype, {
           }
           const ov = (rr - d) * 0.5;
           // who gives way: the lighter body, by mass (push_mass); among one player's units whoever is walking
-          // shoulders aside whoever stands about (if not much heavier); a unit on Hold Position stands its ground against friend and foe,
-          // so a few units holding a choke can't simply be shoved aside; the Landship can't be pushed at all
+          // shoulders aside whoever stands about (if not much heavier); a unit on Hold Position never gives way, to
+          // friend or foe, so units holding a choke can't be shoved aside; the Landship can't be pushed at all
           let ma = this.push_mass(a), mb = this.push_mass(b);
-          // enemies in contact jostle evenly, whatever their size (mass would let big units bully small ones out of
-          // the way in a fight); only Hold Position and the unpushable Landship still count against them
-          if (a.owner !== b.owner && ma !== Infinity && mb !== Infinity) ma = mb = 1;
           const ah = !!(a.order && a.order.t === "hold"), bh = !!(b.order && b.order.t === "hold");
+          if (ah) ma = Infinity;
+          if (bh) mb = Infinity;
+          if (this.hostile(a.owner, b.owner) && ma !== Infinity && mb !== Infinity) {
+            // enemies never give way to each other: whoever walked into the other is the one put back (mass would
+            // let big units bully small ones out of the way in a fight); both walking or both standing: evenly
+            // ("walked": tried to walk this tick, so one held up pressing against an enemy line still counts)
+            const aw = a.moved || a.steer_tick === this.tick, bw = b.moved || b.steer_tick === this.tick;
+            if (aw !== bw) { ma = aw ? 1 : Infinity; mb = bw ? 1 : Infinity; }
+            else ma = mb = 1;
+          } else if (a.owner !== b.owner && ma !== Infinity && mb !== Infinity) {
+            ma = mb = 1;                      // allies jostle evenly
+          }
           if (a.owner === b.owner && a.moved !== b.moved && ah === bh) {
             // (but nothing small shoulders aside something far heavier than itself: riflemen file round an Ironclad)
             if (a.moved && ma * 2 >= mb) ma *= 4;
             else if (b.moved && mb * 2 >= ma) mb *= 4;
           }
-          if (ah) ma *= 9;
-          if (bh) mb *= 9;
           const wa = ma === mb ? 0.5 : ma === Infinity ? 0 : mb === Infinity ? 1 : mb / (ma + mb);
           const wb = 1 - wa;
           const nx = dx / d, ny = dy / d;
@@ -5893,6 +5927,364 @@ Object.assign(Game.prototype, {
       if (bs.w) ab.wa = bs.w.map((st) => rnd(this.angdiff(e.face, st.ang), 2));
     }
   },
+});
+
+// ---- orca.js
+// orca.js: local collision avoidance for ground units with ORCA (Optimal Reciprocal Collision Avoidance;
+// van den Berg, Guy, Lin & Manocha, "Reciprocal n-Body Collision Avoidance", 2011). The half-plane construction and
+// the three linear programs follow the authors' RVO2 library (Agent::computeNewVelocity, linearProgram1/2/3).
+//
+// Each tick:
+//   orca_begin()   snapshots every ground unit's position and velocity before anyone moves, so every unit plans
+//                  against the same picture of its neighbours (as RVO2 does: compute all, then move all);
+//   move_to()      turns the path step into a preferred velocity and asks orca_velocity() for the closest velocity
+//                  that keeps clear of the neighbours for ORCA_TAU seconds;
+//   orca_yield()   lets idle friendly units step out of the way of friends walking through them (preferred
+//                  velocity zero, so they only move when a walker's half-plane forces them to).
+// separate() still runs afterwards as the hard guarantee that bodies don't stay inside each other.
+//
+// Who gives way is the "responsibility" split of each pair's avoidance (0.5/0.5 in plain ORCA):
+//   * a unit on Hold Position, at work (building, repairing), rooted or the unpushable Landship never moves aside:
+//     everyone else takes the whole avoidance (share 1) against it;
+//   * enemies never give way to each other: a unit takes the whole avoidance against an enemy, and an idle unit
+//     doesn't step aside for an enemy at all;
+//   * between two friends walking (or two standing) the split goes by body mass (push_mass);
+//   * a friend standing about steps aside for a walker, who doesn't slow down for it (unless it is far heavier than
+//     the walker: then the walker goes round it).
+
+const ORCA_TAU = 1.0;          // time horizon against other units, seconds
+const ORCA_TAU_STATIC = 0.5;   // against units that won't move aside (shorter: walk up close, then slide round)
+const ORCA_MAX_NEIGH = 10;     // nearest neighbours considered
+const ORCA_EPS = 1e-5;
+
+function _det(ax, ay, bx, by) { return ax * by - ay * bx; }
+
+// RVO2 linearProgram1: best point on line `no` subject to lines[0..no-1] and |v| <= radius
+function _lp1(lines, no, radius, ox, oy, dirOpt, res) {
+  const L = lines[no];
+  const dot = L.px * L.dx + L.py * L.dy;
+  const disc = dot * dot + radius * radius - (L.px * L.px + L.py * L.py);
+  if (disc < 0) return false;                         // max speed circle fully invalidates line
+  const sq = Math.sqrt(disc);
+  let tl = -dot - sq, tr = -dot + sq;
+  for (let i = 0; i < no; i++) {
+    const M = lines[i];
+    const den = _det(L.dx, L.dy, M.dx, M.dy);
+    const num = _det(M.dx, M.dy, L.px - M.px, L.py - M.py);
+    if (Math.abs(den) <= ORCA_EPS) {
+      if (num < 0) return false;                      // parallel and pointing away
+      continue;
+    }
+    const t = num / den;
+    if (den >= 0) tr = Math.min(tr, t); else tl = Math.max(tl, t);
+    if (tl > tr) return false;
+  }
+  let t;
+  if (dirOpt) t = (ox * L.dx + oy * L.dy) > 0 ? tr : tl;
+  else {
+    t = L.dx * (ox - L.px) + L.dy * (oy - L.py);
+    if (t < tl) t = tl; else if (t > tr) t = tr;
+  }
+  res.x = L.px + t * L.dx; res.y = L.py + t * L.dy;
+  return true;
+}
+
+// RVO2 linearProgram2: velocity closest to (ox, oy) inside every half-plane and the speed circle;
+// returns the index of the first line that couldn't be satisfied (lines.length on success)
+function _lp2(lines, radius, ox, oy, dirOpt, res) {
+  if (dirOpt) { res.x = ox * radius; res.y = oy * radius; }
+  else if (ox * ox + oy * oy > radius * radius) { const l = Math.hypot(ox, oy); res.x = ox / l * radius; res.y = oy / l * radius; }
+  else { res.x = ox; res.y = oy; }
+  for (let i = 0; i < lines.length; i++) {
+    const L = lines[i];
+    if (_det(L.dx, L.dy, L.px - res.x, L.py - res.y) > 0) {
+      const sx = res.x, sy = res.y;
+      if (!_lp1(lines, i, radius, ox, oy, dirOpt, res)) { res.x = sx; res.y = sy; return i; }
+    }
+  }
+  return lines.length;
+}
+
+// RVO2 linearProgram3: no velocity satisfies everything (a dense crowd): minimise the worst violation instead
+function _lp3(lines, begin, radius, res) {
+  let distance = 0;
+  for (let i = begin; i < lines.length; i++) {
+    const Li = lines[i];
+    if (_det(Li.dx, Li.dy, Li.px - res.x, Li.py - res.y) > distance) {
+      const proj = [];
+      for (let j = 0; j < i; j++) {
+        const Lj = lines[j];
+        let px, py;
+        const d = _det(Li.dx, Li.dy, Lj.dx, Lj.dy);
+        if (Math.abs(d) <= ORCA_EPS) {
+          if (Li.dx * Lj.dx + Li.dy * Lj.dy > 0) continue;       // same direction
+          px = 0.5 * (Li.px + Lj.px); py = 0.5 * (Li.py + Lj.py);  // opposite direction
+        } else {
+          const t = _det(Lj.dx, Lj.dy, Li.px - Lj.px, Li.py - Lj.py) / d;
+          px = Li.px + t * Li.dx; py = Li.py + t * Li.dy;
+        }
+        let dx = Lj.dx - Li.dx, dy = Lj.dy - Li.dy;
+        const l = Math.hypot(dx, dy) || 1;
+        proj.push({ px, py, dx: dx / l, dy: dy / l });
+      }
+      const sx = res.x, sy = res.y;
+      if (_lp2(proj, radius, -Li.dy, Li.dx, true, res) < proj.length) { res.x = sx; res.y = sy; }
+      distance = _det(Li.dx, Li.dy, Li.px - res.x, Li.py - res.y);
+    }
+  }
+}
+
+Object.assign(Game.prototype, {
+
+  // ground units that take part in avoidance (gatherers walk through each other, as in separate())
+  orca_agent(e) {
+    return !e.is_bld && !e.is_res && !e.air && !e.hidden && !e.dead && !e.inside
+      && !(e.order && e.order.t === "gather");
+  },
+
+  // won't step aside for anybody
+  orca_static(e) {
+    return !!(e.data.unpushable || (e.order && e.order.t === "hold") || e.working || e.root_t > 0 || e.burrowed);
+  },
+
+  orca_begin() {
+    const tk = this.tick;
+    const cells = this.orca_cells = new Set();       // 128 px hash cells with someone walking (for orca_yield)
+    for (const e of this.ents.values()) {
+      if (!this.orca_agent(e)) { e.s_tick = -1; continue; }
+      e.s_tick = tk;
+      e.sx = e.x; e.sy = e.y;
+      const fresh = e.cv_tick === tk - 1;
+      e.svx = fresh ? e.cvx : 0; e.svy = fresh ? e.cvy : 0;
+      e.s_mov = e.steer_tick === tk - 1;                 // walked last tick (on its own legs, not pushed)
+      e.s_static = this.orca_static(e);
+      if (e.s_mov) cells.add(_gkey(fdiv(e.x, 128), fdiv(e.y, 128)));
+    }
+  },
+
+  // a's part of the avoidance between a and b (b's part is 1 minus it, so both see the same split)
+  orca_share(a, b) {
+    if (b.s_static) return a.s_static ? 0.5 : 1;
+    if (this.hostile(a.owner, b.owner)) return 1;
+    let ma = this.push_mass(a), mb = this.push_mass(b);
+    if (a.s_mov !== b.s_mov) {
+      // a walker and a friend standing about: the walker keeps its line and the friend steps aside (and is shouldered
+      // aside by separate() if it can't), as in StarCraft-style RTS movement. Avoiding idle friends instead makes
+      // walkers crawl through a packed crowd at the pace its middle can get out of the way. Exception, as in
+      // separate(): nothing small shoulders aside something far heavier (riflemen file round an idle Ironclad).
+      const wm = a.s_mov ? ma : mb, im = a.s_mov ? mb : ma;
+      const walker_keeps = wm * 2 >= im;
+      return a.s_mov === walker_keeps ? 0 : 1;
+    }
+    if (ma === mb) return 0.5;
+    if (ma === Infinity) return 0;
+    if (mb === Infinity) return 1;
+    return mb / (ma + mb);
+  },
+
+  // The velocity (px/s) nearest the preferred one that stays clear of the neighbours. yieldOnly: an idle unit
+  // checking whether a friend walking at it needs it to move (enemies and other idle units' wishes don't count).
+  orca_velocity(u, pvx, pvy, vmax, yieldOnly = false) {
+    const out = { x: pvx, y: pvy };
+    if (u.s_tick !== this.tick) return out;
+    const x = u.sx, y = u.sy, vx = u.svx, vy = u.svy;
+    const reach = u.r + 1.4 * T + vmax * ORCA_TAU;
+    const near = [];
+    let walker = false;
+    for (const b of this.query(x, y, reach + 1.5 * T)) {
+      if (b === u || b.s_tick !== this.tick || b.is_bld) continue;
+      const dx = b.sx - x, dy = b.sy - y;
+      const d2 = dx * dx + dy * dy, lim = reach + b.r;
+      if (d2 > lim * lim) continue;
+      if (yieldOnly) {
+        if (this.hostile(u.owner, b.owner)) continue;
+        if (b.s_mov && (!walker || d2 < walker[0])) walker = [d2, b];
+      }
+      near.push([d2, b]);
+    }
+    this.orca_walker = walker ? walker[1] : null;
+    if (!near.length || (yieldOnly && !walker)) return out;
+    near.sort((p, q) => p[0] - q[0]);
+    const lines = [];
+    const inv_dt = 1 / DT;
+    for (let k = 0; k < Math.min(near.length, ORCA_MAX_NEIGH); k++) {
+      const b = near[k][1];
+      const share = this.orca_share(u, b);
+      if (share <= 0) continue;
+      const tau = b.s_static ? ORCA_TAU_STATIC : ORCA_TAU;
+      const inv_tau = 1 / tau;
+      let rpx = b.sx - x, rpy = b.sy - y;                   // relative position
+      const bvx = b.s_static ? 0 : b.svx, bvy = b.s_static ? 0 : b.svy;
+      const rvx = vx - bvx, rvy = vy - bvy;                 // relative velocity
+      let dist2 = rpx * rpx + rpy * rpy;
+      const R = u.r + b.r + 1, R2 = R * R;
+      if (dist2 <= R2 * 1.0001) {
+        // already touching or overlapping: plan as if just touching ("get no closer") and leave pulling bodies
+        // apart to separate(). RVO2's "get apart within one tick" makes huge, opposed demands inside a crowd,
+        // and the solver then stops the unit dead.
+        const d = Math.sqrt(dist2);
+        const f = R * 1.01 / (d || 1);
+        if (d < 1e-3) { rpx = R * 1.01; rpy = 0; } else { rpx *= f; rpy *= f; }
+        dist2 = rpx * rpx + rpy * rpy;
+      }
+      let ldx, ldy, ux, uy;
+      if (dist2 > R2) {
+        // no collision yet: vector from the cut-off circle's centre to the relative velocity
+        const wx = rvx - inv_tau * rpx, wy = rvy - inv_tau * rpy;
+        const wl2 = wx * wx + wy * wy;
+        const dot1 = wx * rpx + wy * rpy;
+        if (dot1 < 0 && dot1 * dot1 > R2 * wl2) {
+          // project onto the cut-off circle
+          const wl = Math.sqrt(wl2), nx = wx / wl, ny = wy / wl;
+          ldx = ny; ldy = -nx;
+          ux = (R * inv_tau - wl) * nx; uy = (R * inv_tau - wl) * ny;
+        } else {
+          // project onto a leg of the velocity obstacle cone
+          const leg = Math.sqrt(dist2 - R2);
+          if (_det(rpx, rpy, wx, wy) > 0) {
+            ldx = (rpx * leg - rpy * R) / dist2; ldy = (rpx * R + rpy * leg) / dist2;
+          } else {
+            ldx = -(rpx * leg + rpy * R) / dist2; ldy = -(-rpx * R + rpy * leg) / dist2;
+          }
+          const dot2 = rvx * ldx + rvy * ldy;
+          ux = dot2 * ldx - rvx; uy = dot2 * ldy - rvy;
+        }
+      } else {
+        // already overlapping: get apart within this tick
+        let wx = rvx - inv_dt * rpx, wy = rvy - inv_dt * rpy;
+        let wl = Math.hypot(wx, wy);
+        if (wl < ORCA_EPS) { wx = -rpx || 1; wy = -rpy; wl = Math.hypot(wx, wy); }
+        const nx = wx / wl, ny = wy / wl;
+        ldx = ny; ldy = -nx;
+        ux = (R * inv_dt - wl) * nx; uy = (R * inv_dt - wl) * ny;
+      }
+      lines.push({ px: vx + share * ux, py: vy + share * uy, dx: ldx, dy: ldy });
+    }
+    if (!lines.length) return out;
+    const fail = _lp2(lines, vmax, pvx, pvy, false, out);
+    if (fail < lines.length) _lp3(lines, fail, vmax, out);
+    if (!Number.isFinite(out.x) || !Number.isFinite(out.y)) { out.x = 0; out.y = 0; }
+    return out;
+  },
+
+  // after everyone's own move: idle units step aside for friends walking through them
+  orca_yield() {
+    const tk = this.tick;
+    for (const u of this.ents.values()) {
+      if (u.s_tick !== tk || u.steer_tick === tk || u.s_static || u.dead || u.hidden) continue;
+      if (u.data.boss) continue;                               // bosses move by their own rules (game_e.js)
+      // nobody walking in this or the next hash cells: nothing to step aside for (most idle units, most ticks)
+      const cx = fdiv(u.sx, 128), cy = fdiv(u.sy, 128), cells = this.orca_cells;
+      let any = false;
+      for (let dy = -1; dy <= 1 && !any; dy++) for (let dx = -1; dx <= 1; dx++) if (cells.has(_gkey(cx + dx, cy + dy))) { any = true; break; }
+      if (!any) continue;
+      const sp = this.stat_speed(u);
+      if (sp <= 0) continue;
+      const v = this.orca_velocity(u, 0, 0, sp, true);
+      // step aside rather than ahead: drop most of the part of the move along the nearest walker's heading (running
+      // on in front of a column only gets the unit carried along with it; separate() shoves it aside at contact)
+      const w = this.orca_walker;
+      if (w) {
+        const wl = Math.hypot(w.svx, w.svy);
+        if (wl > 1) {
+          const hx = w.svx / wl, hy = w.svy / wl, along = v.x * hx + v.y * hy;
+          if (along > 0) { v.x -= 0.8 * along * hx; v.y -= 0.8 * along * hy; }
+        }
+      }
+      const s2 = v.x * v.x + v.y * v.y;
+      if (s2 < 4) continue;                                    // under 2 px/s: stay put (no creeping)
+      const px = u.x, py = u.y;
+      this.try_move(u, u.x + v.x * DT, u.y + v.y * DT);
+      u.cvx = (u.x - px) / DT; u.cvy = (u.y - py) / DT; u.cv_tick = tk;
+    }
+  },
+
+  // Group moves: a unit stops when it bumps into a unit from the same order that has already arrived, once it is
+  // near its own spot (the spot is taken or walled in by the ones already there). Units that stop this way count
+  // as arrived too, so a crowd settles from the goal outwards instead of shuffling for a place.
+  arrived_by_contact(u, o, d) {
+    if (o.g == null) return false;
+    const zone = Math.max(2.5 * T, 4 * u.r);
+    if (d > zone) return false;
+    for (const e of this.query(u.x, u.y, u.r + 2 * T)) {
+      if (e === u || e.arr_g !== o.g || e.dead || e.order || e.is_bld) continue;
+      if (Math.hypot(e.x - u.x, e.y - u.y) <= u.r + e.r + 3) return true;
+    }
+    return false;
+  },
+
+  // Tiles held by units that won't step aside for u (holding, working, the Landship, enemies it can see), with the
+  // extra path cost of walking through them: enough that a line of them is walked round, not so much that a long
+  // way round is taken to avoid a single one.
+  unit_wall_tiles(u) {
+    const soft = new Map();
+    const reach = 14 * T;
+    for (const e of this.query(u.x, u.y, reach)) {
+      if (e === u || e.is_bld || e.is_res || e.air || e.hidden || e.dead || e.inside) continue;
+      if (e.order && e.order.t === "gather") continue;
+      const enemy = this.hostile(u.owner, e.owner);
+      if (!enemy && !this.orca_static(e)) continue;
+      if (enemy && !this.visible_to(u.owner, e)) continue;
+      // every tile the body touches
+      const x0 = fdiv(e.x - e.r, T), x1 = fdiv(e.x + e.r, T), y0 = fdiv(e.y - e.r, T), y1 = fdiv(e.y + e.r, T);
+      for (let ty = y0; ty <= y1; ty++) for (let tx = x0; tx <= x1; tx++) {
+        if (0 <= tx && tx < W && 0 <= ty && ty < H) soft.set(ty * W + tx, 8);
+      }
+    }
+    // the tile it stands on itself never counts (it may be standing among them)
+    soft.delete(fdiv(u.y, T) * W + fdiv(u.x, T));
+    return soft;
+  },
+
+  line_soft_clear(x0, y0, x1, y1, soft) {
+    const d = Math.hypot(x1 - x0, y1 - y0);
+    const n = Math.trunc(d / 8) + 1;
+    for (let i = 1; i <= n; i++) {
+      const t = i / n;
+      if (soft.has(fdiv(y0 + (y1 - y0) * t, T) * W + fdiv(x0 + (x1 - x0) * t, T))) return false;
+    }
+    return true;
+  },
+
+  // pressing against units that won't make way (a line on Hold Position, enemies), or queued up behind a unit of
+  // the same order that already found such a line (so the column behind follows it round)?
+  unit_wall_ahead(u, gx, gy, g) {
+    const hx = gx - u.x, hy = gy - u.y, hl = Math.hypot(hx, hy) || 1;
+    for (const e of this.query(u.x, u.y, u.r + 2 * T)) {
+      if (e === u || e.s_tick !== this.tick) continue;
+      const leader = g != null && e.avoid_t > this.tick && e.order && e.order.g === g;
+      if (!leader && !e.s_static && !this.hostile(u.owner, e.owner)) continue;
+      const dx = e.x - u.x, dy = e.y - u.y, dl = Math.hypot(dx, dy) || 1;
+      if (dl <= u.r + e.r + 0.6 * T && (dx * hx + dy * hy) / (dl * hl) > 0.3) return true;
+    }
+    return false;
+  },
+
+  // A move is done when the unit is there, or when it stops getting closer near the goal (crowding): progress is
+  // judged by the best distance so far rather than by standing still, since avoidance keeps a blocked unit
+  // sliding about without getting anywhere.
+  move_done(u, o, arrive) {
+    if (this.move_to(u, o.x, o.y, arrive)) return true;
+    const d = Math.hypot(o.x - u.x, o.y - u.y);
+    if (this.arrived_by_contact(u, o, d)) return true;
+    if (o._bd == null || d < o._bd - 0.75) { o._bd = d; o._np = 0; }
+    else o._np += 1;
+    const big = Math.max(1.5 * T, 3 * u.r);
+    if (o._np > TICK * 0.5 && d < big) return true;            // pressed against the crowd at the goal
+    if (o._np === Math.round(TICK * 0.6) && !(u.avoid_t > this.tick) && this.unit_wall_ahead(u, o.x, o.y, o.g)) {
+      // a line of units that won't give way: find a way round them
+      u.avoid_t = this.tick + TICK * 6;
+      u.path = []; u.path_goal = null;
+    }
+    if (o._np > TICK * 1.5 && d < 4 * T) return true;
+    if (o._np > TICK * 2.5) {
+      o._np = 0; o._bd = d;
+      u.path = []; u.path_goal = null;                        // try another way round
+      if (d < 6 * T) return true;
+    }
+    return false;
+  },
+
 });
 
 // ---- ai.js
