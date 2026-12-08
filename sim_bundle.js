@@ -1942,8 +1942,9 @@ class Game {
     const pvx = dist > 0.01 ? dx / dist * want / DT : 0, pvy = dist > 0.01 ? dy / dist * want / DT : 0;
     // ORCA: the nearest velocity that keeps clear of the neighbours (orca.js)
     const v = this.orca_velocity(u, pvx, pvy, step / DT);
-    let nx = u.x + v.x * DT, ny = u.y + v.y * DT;
     const free = Math.abs(v.x - pvx) + Math.abs(v.y - pvy) < 0.01 * step / DT;
+    if (!free) this.orca_ease(u, v, step / DT, ORCA_ACCEL);     // dodging: no sudden lurches from tick to tick
+    let nx = u.x + v.x * DT, ny = u.y + v.y * DT;
     if (free && dist <= step) { nx = wx; ny = wy; }           // unobstructed: land exactly on the waypoint
     if (dist > 0.01 && !u.data["turn"]) {
       // face where it is going (the avoidance velocity when it is really moving, else along the path)
@@ -2296,17 +2297,11 @@ Object.assign(Game.prototype, {
       }
       if (!has(UNITS, kind)) throw new Error("KeyError: " + kind);
       const d = UNITS[kind];
-      // prefer the building with the shortest queue among selected. With no supply free the first order
-      // is refused, but more can be queued behind one already running: the building waits for supply.
+      // prefer the building with the shortest queue among selected. Orders are taken even with no supply free:
+      // one that reaches the front of the queue waits there (paid for, production paused) until there is room.
       this.update_supply();
       const room = p.used + d.supply <= p.cap;
-      let cands = blds.filter(x => x.done && (x.data.trains ?? []).includes(kind));
-      if (!room) cands = cands.filter(x => x.queue.length);
-      if (!cands.length) {
-        const house = p.faction === "court" ? "Lanternshrooms" : "Tenements";
-        this.msg(pidx, p.cap < MAX_SUPPLY ? `Not enough supply. Grow more ${house}.` : "Supply limit reached.");
-        return;
-      }
+      const cands = blds.filter(x => x.done && (x.data.trains ?? []).includes(kind));
       b = minBy(cands, x => x.queue.length);
       if (b.queue.length >= 5) {
         this.msg(pidx, "Queue is full.");
@@ -3673,7 +3668,7 @@ Object.assign(Game.prototype, {
     } else if (t === "follow") {
       const tg = this.ents.get(o.id);
       if (!tg || tg.dead) this.finish(u);
-      else this.move_to(u, tg.x, tg.y, u.r + (tg.r || 0) + 14);
+      else if (!this.follow_close(u, tg)) this.move_to(u, tg.x, tg.y, u.r + (tg.r || 0) + 14);
     } else if (t === "ground") {
       this.attack_ground(u, o);
     } else if (t === "cast") {
@@ -5014,6 +5009,9 @@ Object.assign(Game.prototype, {
           const ah = !!(a.order && a.order.t === "hold"), bh = !!(b.order && b.order.t === "hold");
           if (ah) ma = Infinity;
           if (bh) mb = Infinity;
+          // a follower never shoves the unit it follows: it is the one put back
+          if (this.follows(a, b)) { ma = 1; mb = Infinity; }
+          else if (this.follows(b, a)) { ma = Infinity; mb = 1; }
           if (this.hostile(a.owner, b.owner) && ma !== Infinity && mb !== Infinity) {
             // enemies never give way to each other: whoever walked into the other is the one put back (mass would
             // let big units bully small ones out of the way in a fight); both walking or both standing: evenly
@@ -5029,6 +5027,9 @@ Object.assign(Game.prototype, {
             if (a.moved && ma * 2 >= mb) ma *= 4;
             else if (b.moved && mb * 2 >= ma) mb *= 4;
           }
+          // neither can give way (both holding, or holding against the Landship): leave them be; avoidance keeps
+          // walkers from making such overlaps in the first place
+          if (ma === Infinity && mb === Infinity && (ah || bh)) continue;
           const wa = ma === mb ? 0.5 : ma === Infinity ? 0 : mb === Infinity ? 1 : mb / (ma + mb);
           const wb = 1 - wa;
           const nx = dx / d, ny = dy / d;
@@ -5043,11 +5044,23 @@ Object.assign(Game.prototype, {
             const ex = sx * 0.4 + px, ey = sy * 0.4 + py, el = Math.hypot(ex, ey) || 1;
             if (a.moved) { bx = ex / el; by = ey / el; } else { ax = -ex / el; ay = -ey / el; }
           }
-          this.try_move(a, a.x - ax * ov * wa * 2 * 0.5, a.y - ay * ov * wa * 2 * 0.5);
-          this.try_move(b, b.x + bx * ov * wb * 2 * 0.5, b.y + by * ov * wb * 2 * 0.5);
+          // between friends, a shove moves a unit no faster than it walks, so pushed units slide aside instead of
+          // popping (enemies, and bodies deep inside each other, are still put apart at once)
+          let da = ov * wa, db = ov * wb;
+          if (!this.hostile(a.owner, b.owner) && ov < 0.4 * Math.min(a.r, b.r)) {
+            da = Math.min(da, this.shove_pace(a)); db = Math.min(db, this.shove_pace(b));
+          }
+          this.try_move(a, a.x - ax * da, a.y - ay * da);
+          this.try_move(b, b.x + bx * db, b.y + by * db);
         }
       }
     }
+  },
+
+  // the most a friendly shove moves u in one push: a fraction of its walking step (a few pushes in one tick still
+  // come to about walking pace), so pushed units slide aside instead of popping
+  shove_pace(u) {
+    return Math.max(this.stat_speed(u), 0.6 * T) * DT * SHOVE_F;
   },
 
   // how hard a unit is to shove: by body size (a Rifleman 1, an Ironclad about 7, a Behemoth about 13), heavier still
@@ -5956,6 +5969,9 @@ const ORCA_TAU = 1.0;          // time horizon against other units, seconds
 const ORCA_TAU_STATIC = 0.5;   // against units that won't move aside (shorter: walk up close, then slide round)
 const ORCA_MAX_NEIGH = 10;     // nearest neighbours considered
 const ORCA_EPS = 1e-5;
+const SHOVE_F = 1.0;           // friendly shove per push, as a fraction of the pushed unit's walking step
+const ORCA_ACCEL = 10;         // how fast avoidance may change a walker's velocity: top speeds per second
+const ORCA_ACCEL_YIELD = 5;    // the same for an idle unit stepping aside (gentler: a sidestep, not a jump)
 
 function _det(ax, ay, bx, by) { return ax * by - ay * bx; }
 
@@ -6062,9 +6078,32 @@ Object.assign(Game.prototype, {
     }
   },
 
+  // a is following b (b never gives way to its own followers: they keep clear of it, it is not shoved about)
+  follows(a, b) {
+    return !!(a.order && a.order.t === "follow" && a.order.id === b.id);
+  },
+
+  // A follower stands still when close to the unit it follows, or when it is near and touching it or a fellow
+  // follower that is already standing (so a crowd of followers settles round the leader instead of jostling it).
+  follow_close(u, tg) {
+    const d = Math.hypot(tg.x - u.x, tg.y - u.y), ar = u.r + (tg.r || 0) + 14;
+    if (d <= ar) return true;
+    if (d > ar + Math.max(2.5 * T, 3 * u.r)) return false;
+    for (const e of this.query(u.x, u.y, u.r + 2 * T)) {
+      if (e === u || e.dead || e.is_bld || e.is_res || e.air !== u.air) continue;
+      const touch = Math.hypot(e.x - u.x, e.y - u.y) <= u.r + e.r + 4;
+      if (!touch) continue;
+      if (e === tg) return true;
+      if (this.follows(e, tg) && e.steer_tick !== this.tick && e.steer_tick !== this.tick - 1) return true;
+    }
+    return false;
+  },
+
   // a's part of the avoidance between a and b (b's part is 1 minus it, so both see the same split)
   orca_share(a, b) {
-    if (b.s_static) return a.s_static ? 0.5 : 1;
+    if (this.follows(a, b)) return 1;
+    if (this.follows(b, a)) return 0;
+    if (b.s_static) return 1;                      // (a static unit walking, e.g. the Landship, goes round holders)
     if (this.hostile(a.owner, b.owner)) return 1;
     let ma = this.push_mass(a), mb = this.push_mass(b);
     if (a.s_mov !== b.s_mov) {
@@ -6097,7 +6136,7 @@ Object.assign(Game.prototype, {
       const d2 = dx * dx + dy * dy, lim = reach + b.r;
       if (d2 > lim * lim) continue;
       if (yieldOnly) {
-        if (this.hostile(u.owner, b.owner)) continue;
+        if (this.hostile(u.owner, b.owner) || this.follows(b, u)) continue;   // nor for its own followers
         if (b.s_mov && (!walker || d2 < walker[0])) walker = [d2, b];
       }
       near.push([d2, b]);
@@ -6114,7 +6153,7 @@ Object.assign(Game.prototype, {
       const tau = b.s_static ? ORCA_TAU_STATIC : ORCA_TAU;
       const inv_tau = 1 / tau;
       let rpx = b.sx - x, rpy = b.sy - y;                   // relative position
-      const bvx = b.s_static ? 0 : b.svx, bvy = b.s_static ? 0 : b.svy;
+      const bvx = b.svx, bvy = b.svy;
       const rvx = vx - bvx, rvy = vy - bvy;                 // relative velocity
       let dist2 = rpx * rpx + rpy * rpy;
       const R = u.r + b.r + 1, R2 = R * R;
@@ -6167,6 +6206,13 @@ Object.assign(Game.prototype, {
     return out;
   },
 
+  // limit the change from last tick's velocity to accel top speeds per second
+  orca_ease(u, v, vmax, accel) {
+    if (u.s_tick !== this.tick) return;
+    const dx = v.x - u.svx, dy = v.y - u.svy, dl = Math.hypot(dx, dy), lim = vmax * accel * DT;
+    if (dl > lim) { v.x = u.svx + dx / dl * lim; v.y = u.svy + dy / dl * lim; }
+  },
+
   // after everyone's own move: idle units step aside for friends walking through them
   orca_yield() {
     const tk = this.tick;
@@ -6191,6 +6237,7 @@ Object.assign(Game.prototype, {
           if (along > 0) { v.x -= 0.8 * along * hx; v.y -= 0.8 * along * hy; }
         }
       }
+      this.orca_ease(u, v, sp, ORCA_ACCEL_YIELD);            // ease into and out of a sidestep
       const s2 = v.x * v.x + v.y * v.y;
       if (s2 < 4) continue;                                    // under 2 px/s: stay put (no creeping)
       const px = u.x, py = u.y;
