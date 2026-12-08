@@ -6,6 +6,7 @@ const SFX = (() => {
   try { const v = parseFloat(localStorage.getItem("ba_vol")); if (!isNaN(v)) vol = v; } catch (e) { }
   const last = {};
   const MIN_GAP = { flame: 0.12, mg: 0.05, sniper: 0.05, rifle: 0.03, gatling: 0.05, autocannon: 0.04, melee: 0.06, boom: 0.05, grenade: 0.05, rocket: 0.05, cannon: 0.05, mortar: 0.06, wrench: 0.12,
+    atk_walker: 0.1, atk_spider: 0.06, atk_mite: 0.04, atk_sprig: 0.05, atk_sentinel: 0.06, atk_thornweaver: 0.05, atk_gyro: 0.08, atk_dreadnought: 0.08, glimmer: 0.08, dragonfire: 0.12,
     thorn: 0.04, acid: 0.06, spore: 0.05, bite: 0.05, gore: 0.06, sting: 0.04, talon: 0.06, stomp: 0.1, chain: 0.05, lightning: 0.1, bolt: 0.08 };
 
   function init() {
@@ -30,12 +31,12 @@ const SFX = (() => {
     g.gain.exponentialRampToValueAtTime(Math.max(0.0002, peak), t + attack);
     g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
   }
-  function noise(t, dur, type, f0, f1, gain, q) {
+  function noise(t, dur, type, f0, f1, gain, q, attack) {
     const src = ac.createBufferSource(); src.buffer = noiseBuf;
     src.playbackRate.value = 0.7 + Math.random() * 0.6;
     const f = ac.createBiquadFilter(); f.type = type; f.Q.value = q || 0.9;
     f.frequency.setValueAtTime(f0, t); f.frequency.exponentialRampToValueAtTime(Math.max(20, f1), t + dur);
-    const g = ac.createGain(); env(g, t, gain, 0.004, dur);
+    const g = ac.createGain(); env(g, t, gain, attack || 0.004, dur);
     src.connect(f); f.connect(g); g.connect(master);
     src.start(t, Math.random() * 0.5); src.stop(t + dur + 0.05);
   }
@@ -104,7 +105,15 @@ const SFX = (() => {
     cannon(t, g) { noise(t, 0.6, "lowpass", 800, 90, 1.2 * g); tone(t, "sine", 85, 28, 0.5, 1.0 * g); },
     mortar(t, g) { tone(t, "sine", 190, 45, 0.32, 1.0 * g); noise(t, 0.3, "lowpass", 600, 120, 0.7 * g); },
     rocket(t, g) { noise(t, 0.75, "bandpass", 450, 2800, 0.55 * g, 1.6); noise(t, 0.08, "lowpass", 900, 300, 0.4 * g); },
-    flame(t, g) { noise(t, 0.32, "bandpass", 700, 400, 0.45 * g, 0.6); noise(t, 0.3, "lowpass", 300, 120, 0.4 * g); },
+    // a jet of burning fuel: a soft-edged roar (no sharp onset, so it never reads as a gunshot), a low rumble
+    // under it and a few crackles; shots 0.28 s apart overlap into one continuous gush
+    flame(t, g) {
+      noise(t, 0.5, "bandpass", 450, 900, 0.32 * g, 0.5, 0.07);
+      noise(t, 0.5, "lowpass", 260, 160, 0.42 * g, 0.7, 0.09);
+      tone(t, "sawtooth", 55, 48, 0.45, 0.05 * g, 0.08);
+      for (let i = 0; i < 3; i++) noise(t + 0.08 + Math.random() * 0.3, 0.018, "highpass", 3800, 3800, 0.13 * g);
+    },
+    dragonfire(t, g) { defs.flame(t, g * 1.2); tone(t, "sine", 70, 40, 0.5, 0.25 * g, 0.06); },
     sniper(t, g) { noise(t, 0.3, "bandpass", 3200, 600, 1.1 * g, 0.6); tone(t, "sine", 140, 40, 0.25, 0.8 * g); noise(t + 0.1, 0.9, "lowpass", 700, 150, 0.25 * g); },
     snipe(t, g) { defs.sniper(t, g * 1.2); tone(t + 0.05, "sine", 2400, 900, 0.5, 0.06 * g); },
     mg(t, g) { defs.gatling(t, g); },
@@ -121,6 +130,34 @@ const SFX = (() => {
     boom(t, g, size) {
       const s = Math.min(1.5, (size || 20) / 40);
       noise(t, 0.5 + s * 0.6, "lowpass", 1000, 50, 1.3 * g); tone(t, "sine", 75, 24, 0.45 + s * 0.3, 0.9 * g);
+    },
+    // unit-specific attack sounds (game.js plays atk_<kind> for a unit's main weapon when there is one)
+    // Steam Walker: twin autocannons, left then right barrel; each shot a short punchy thump with a steam chuff
+    atk_walker(t, g) {
+      for (const [dt, f] of [[0, 150], [0.22, 135]]) {
+        noise(t + dt, 0.1, "lowpass", 1700, 450, 0.7 * g); tone(t + dt, "sine", f, 50, 0.1, 0.5 * g);
+        noise(t + dt + 0.03, 0.12, "bandpass", 4500, 3000, 0.08 * g, 1.2);
+      }
+    },
+    // Clockwork Spider: a pincer snapping shut on a spring
+    atk_spider(t, g) { tone(t, "square", 700, 300, 0.04, 0.1 * g, 0.001); noise(t, 0.03, "highpass", 3200, 2500, 0.3 * g); clank(t + 0.025, g * 0.5, 320); },
+    // Mite: a tiny clockwork nip
+    atk_mite(t, g) { tone(t, "square", 2600, 1900, 0.025, 0.05 * g, 0.001); noise(t, 0.02, "highpass", 5000, 5000, 0.12 * g); },
+    // Sprig: a small wooden thwack
+    atk_sprig(t, g) { noise(t, 0.05, "bandpass", 1100, 700, 0.4 * g, 2); tone(t, "triangle", 420, 260, 0.06, 0.12 * g, 0.002); },
+    // Thornspear: the spear's thrust (a swish) and the hit
+    atk_sentinel(t, g) { noise(t, 0.09, "bandpass", 1800, 3600, 0.25 * g, 1.2, 0.02); noise(t + 0.08, 0.06, "lowpass", 900, 250, 0.5 * g); tone(t + 0.08, "triangle", 300, 150, 0.08, 0.15 * g); },
+    // Thornweaver: a heavier volley of thorns from a creaking briar
+    atk_thornweaver(t, g) { creak(t, g * 0.6, 90, 0.12); for (let i = 0; i < 3; i++) defs.thorn(t + 0.08 + i * 0.035, g * 0.75); },
+    // Gyrocopter: a short rattling machine-gun burst
+    atk_gyro(t, g) { for (let i = 0; i < 4; i++) { noise(t + i * 0.055, 0.04, "bandpass", 2400, 1500, 0.5 * g, 1); tone(t + i * 0.055, "square", 210, 140, 0.025, 0.06 * g); } },
+    // Dreadnought: a deck gun, deeper and longer than an Ironclad's
+    atk_dreadnought(t, g) { defs.cannon(t, g); tone(t, "sine", 55, 22, 0.8, 0.7 * g); noise(t + 0.1, 0.9, "lowpass", 400, 60, 0.4 * g); },
+    // Glimmerwing: a shimmering orb loosed with a rising chime
+    glimmer(t, g) {
+      noise(t, 0.35, "bandpass", 1400, 4200, 0.22 * g, 2, 0.03);
+      [1568, 2093, 2637].forEach((f, i) => tone(t + i * 0.04, "sine", f * 0.8, f, 0.35, 0.06 * g, 0.01));
+      tone(t, "sine", 220, 440, 0.25, 0.12 * g, 0.02);
     },
     // Verdant Court
     thorn(t, g) { noise(t, 0.08, "bandpass", 3800, 1800, 0.35 * g, 2.5); tone(t, "triangle", 900, 400, 0.06, 0.08 * g); },
@@ -267,5 +304,6 @@ const SFX = (() => {
     try { localStorage.setItem("ba_vol", String(v)); } catch (e) { }
     if (master) master.gain.value = v;
   }
-  return { play, select, setVolume, get volume() { return vol; }, init };
+  const has = (name) => !!defs[name];
+  return { play, select, setVolume, has, get volume() { return vol; }, init };
 })();

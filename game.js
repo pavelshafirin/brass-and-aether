@@ -913,7 +913,9 @@ function handleEvent(ev) {
     else if (shooter) shooter.fireT = now;                     // drives recoil / muzzle-flash animations
     // riders on a Behemoth's back shoot from the beast's position while hidden: animate the howdah archers
     if (!shooter || (shooter.fl & 16)) for (const b of G.ents.values()) if (b.kind === "behemoth" && Math.abs(b.x - x1) < T * 0.8 && Math.abs(b.y - y1) < T * 0.8) { b.riderT = now; break; }
-    sfxAt(shooter && shooter.kind === "engineer" ? "wrench" : shooter && shooter.kind === "veilblade" ? "blade" : w, x1, y1);
+    // a unit's own attack sound for its main weapon when it has one (atk_<kind> in audio.js), else the weapon's
+    const own = shooter && sdat && w === sdat.weapon && SFX.has && SFX.has("atk_" + shooter.kind) ? "atk_" + shooter.kind : null;
+    sfxAt(own || (shooter && shooter.kind === "engineer" ? "wrench" : shooter && shooter.kind === "veilblade" ? "blade" : w), x1, y1);
     if (w === "lightning") return;
     if (w === "dragonfire" || w === "breath") { bossBreath(aid, w, x1, y1, x2, y2); return; }
     const dist = Math.hypot(x2 - x1, y2 - y1);

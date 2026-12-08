@@ -982,7 +982,7 @@ const R = (() => {
     ctx.save(); ctx.rotate((trel || 0) + (moving ? Math.sin(t * 7) * 0.05 : 0));                             // the hull rolls with the stride
     // twin autocannons fire one after the other: each barrel kicks back, flashes and spits a spent casing
     for (const side of [-1, 1]) {
-      const sa = side < 0 ? shotAge : shotAge - 0.12, kick = sa >= 0 && sa < 0.15 ? (1 - sa / 0.15) * 3 : 0;
+      const sa = side < 0 ? shotAge : shotAge - 0.22, kick = sa >= 0 && sa < 0.15 ? (1 - sa / 0.15) * 3 : 0;
       rrect(ctx, 4 - kick, side * 8 - 2.2, 18, 4.4, 1.5, C.ironDark, "#111", 0.6);
       rrect(ctx, 4, side * 8 - 3, 6, 6, 1.5, C.copper, C.copperDark, 0.6);
       if (sa >= 0 && sa < 0.9) { const keep = shotAge; shotAge = sa; muzzle(ctx, 22 - kick, side * 8, 1.9); shotAge = keep; }
