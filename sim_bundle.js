@@ -116,6 +116,12 @@ const COURT_DRINK = 3.5;      // seconds per drink; up to 3 Sprigs drink from a 
 const VENT_SLOTS = 3;
 const FACTIONS = DATA["factions"];
 const MAX_SUPPLY = 200;
+// lobby handicap: % of maximum health a player's units give up, in steps of 5 up to 50 (anything else -> nearest valid)
+const MAX_HANDICAP = 50;
+function handicap_pct(v) {
+  const x = typeof v === "number" ? v : Number(v);
+  return Number.isFinite(x) ? Math.min(MAX_HANDICAP, Math.max(0, Math.round(x / 5) * 5)) : 0;
+}
 const PROJ_SPEED = { "grenade": 9, "mortar": 6, "rocket": 13, "cannon": 18, "glimmer": 7 };
 const DELAYED = { "lightning": 1.4 };     // strikes that land a fixed time after the warning
 const ARMOR_PCT = 0.10, ARMOR_CAP = 0.80;  // each armour point blocks 10% of damage, at most 80%
@@ -1152,6 +1158,7 @@ class Player {
     this.alive = true;
     this.mult = 1.0;      // income multiplier (cheating AI gets more)
     this.haste = 1.0;     // construction speed (the tutorial's student gets more)
+    this.hc = 0;          // handicap set in the lobby: % of maximum health this player's units give up (0-50)
     this.train_haste = 1.0;   // training and research speed (likewise)
     this.team = null;     // team number (allies share it), null = on nobody's side
     this.coal_t = -99999; // tick of the last coal delivery (a Court Heart Grove glows with embers for a while)
@@ -1182,7 +1189,7 @@ let _as_gen = 0;
 // --------------------------------------------------------------------------- game
 class Game {
   constructor(slots, send, broadcast, seed = null, map_id = "IE") {
-    // slots: list of (name, is_ai[, faction[, team]]). send(pidx, msg), broadcast(msg). Without a map (test pages)
+    // slots: list of (name, is_ai[, faction[, team[, handicap %]]]). send(pidx, msg), broadcast(msg). Without a map (test pages)
     // the game is on the roomy Ironwood Expanse; the lobby always names one.
     this.send = send; this.broadcast = broadcast;
     this.seed = seed != null ? seed : random.randrange(1e6);
@@ -1223,6 +1230,8 @@ class Game {
     if (mspec.teams && mspec.teams[np]) teams = mspec.teams[np].slice();
     if (np > 1 && teams.every((t) => t != null && t === teams[0])) teams = teams.map(() => null);   // nobody left to fight
     this.players.forEach((p, i) => { p.team = teams[i]; });
+    // handicap before any unit is made, so the starting workers carry it too
+    this.players.forEach((p, i) => { p.hc = handicap_pct(slots[i].length > 4 ? slots[i][4] : 0); });
     // which start each player gets: the map's seating, or (lobby teams, 3+ players) allies on neighbouring starts
     let seat = mspec.seats && mspec.seats[np] ? mspec.seats[np].slice() : range(np);
     if (!mspec.teams && np > 2 && teams.some((t) => t != null) && starts.length >= np) {
@@ -1319,10 +1328,7 @@ class Game {
     e.hp = e.maxhp = d["hp"];
     e.r = d["radius"] * T;
     e.air = (d["tags"] ?? []).includes("air");
-    if (owner >= 0) {
-      const hb = this.hp_bonus(e);
-      if (hb) { e.maxhp += hb; e.hp += hb; }
-    }
+    if (owner >= 0) e.hp = e.maxhp = this.unit_maxhp(e);
     if (owner >= 0 && this.tick > 0) {
       this.players[owner].made += 1;
     }
@@ -1502,6 +1508,12 @@ class Game {
     let c = (e.data["cd"] ?? 1) * (1 + sum(this._effects(e), (f) => f["cdPct"] ?? 0) / 100.0);
     c /= this.haste_mult(e);                                    // a flying dragon's aura (game_e.js)
     return e.stim > 0 ? c / 1.5 : c;
+  }
+
+  unit_maxhp(e) {
+    // a unit's full health: data plus health research, less its owner's lobby handicap
+    const hc = e.owner >= 0 ? this.players[e.owner].hc : 0;
+    return Math.max(1, Math.round((e.data.hp + this.hp_bonus(e)) * (1 - hc / 100)));
   }
 
   hp_bonus(e) {
@@ -3132,7 +3144,7 @@ Object.assign(Game.prototype, {
             // health research lifts the units already in the field too
             for (const e of this.ents.values()) {
               if (e.owner !== b.owner || e.is_bld || e.is_res) continue;
-              const want = e.data.hp + this.hp_bonus(e);
+              const want = this.unit_maxhp(e);
               if (want > e.maxhp) { e.hp += want - e.maxhp; e.maxhp = want; }
             }
           }
@@ -5172,7 +5184,7 @@ Object.assign(Game.prototype, {
             "tutorial": !!this.tutorial,
             "terrain": Array.from(this.terrain).join(""),
             "levels": Array.from(this.level).join(""),
-            "players": this.players.map((p) => ({"name": p.name, "color": p.color, "ai": p.ai, "faction": p.faction, "team": p.team}))};
+            "players": this.players.map((p) => ({"name": p.name, "color": p.color, "ai": p.ai, "faction": p.faction, "team": p.team, "hc": p.hc}))};
   },
 
   order_point(o) {
@@ -9179,7 +9191,7 @@ const LocalServer = (() => {
                  // teams fixed by seat on this map for this many players (2v2 map), else null (the lobby sets them)
                  "mapTeams": mt ? (mt[r.slots.length] ?? null) : null,
                  "you": c.id, "slots": r.slots.map(s => ({"name": s.name, "ai": s.ai, "cid": s.cid, "level": s.level ?? null,
-                                                          "faction": s.faction ?? "concord", "team": s.team ?? null}))});
+                                                          "faction": s.faction ?? "concord", "team": s.team ?? null, "hc": s.hc ?? 0}))});
     }
   }
 
@@ -9310,7 +9322,7 @@ const LocalServer = (() => {
     factions = factions.map(f => (f === "random" ? random.choice(["concord", "court"]) : f));
     // lobby teams count with three or more seats (the lobby only offers them then)
     const lobby_teams = r.slots.length > 2;
-    r.game = new Game(r.slots.map((s, i) => [s.name, s.ai, factions[i], lobby_teams ? (s.team ?? null) : null]), send, broadcast, r.seed, r.map);
+    r.game = new Game(r.slots.map((s, i) => [s.name, s.ai, factions[i], lobby_teams ? (s.team ?? null) : null, s.ai ? 0 : (s.hc ?? 0)]), send, broadcast, r.seed, r.map);
     r.paused = null; r.pauses = new Map();
     const ais = [];
     if (r.tutorial) ais.push(new Tutorial(r.game, 1));
@@ -9411,6 +9423,13 @@ const LocalServer = (() => {
           sl.team = tm;
           push_room(r);
         }
+      }
+    } else if (t === "handicap" && r && !r.game) {
+      // each commander (host or guest) sets only their own seat's handicap; automatons have none
+      const i = m.i;
+      if (Number.isInteger(i) && 0 <= i && i < r.slots.length && r.slots[i].cid === c.id && !r.slots[i].ai) {
+        r.slots[i].hc = handicap_pct(m.hc);
+        push_room(r);
       }
     } else if (t === "aiLevel" && r && r.host === c.id && !r.game) {
       const i = m.i, lv = m.level;

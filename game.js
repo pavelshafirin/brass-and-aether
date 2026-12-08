@@ -209,7 +209,12 @@ function leaveRoom() {
 
 function showPanel(which) {
   for (const p of ["connect", "browser", "roomPanel"]) $(p).classList.toggle("hidden", p !== which);
+  if (which !== "roomPanel") titleHandicap(0);         // out of a room: the title scene goes back to no handicap
 }
+// the title scene (menu.js) darkens with the handicap you set yourself in the room
+function titleHandicap(pct) { if (window.TitleScene) window.TitleScene.setHandicap(pct); }
+// a unit's full health on the page: its data less its owner's lobby handicap (the sim's unit_maxhp, without research)
+function hpMul(owner) { const p = G && G.players && G.players[owner]; return p && p.hc ? 1 - p.hc / 100 : 1; }
 
 function onMsg(m) {
   switch (m.t) {
@@ -316,6 +321,14 @@ function renderRoom(r) {
       const b = document.createElement("button"); b.className = "dark small"; b.textContent = "Remove";
       b.onclick = () => send({ t: "kick", i }); d.appendChild(b);
     } else if (s.ai) d.insertAdjacentHTML("beforeend", `<span class="tag">${LV[s.level || "normal"]}</span>`);
+    // handicap: each commander sets their own (up to half their units' health); others see it as a tag
+    if (s.cid === r.you && !s.ai) {
+      const hs = document.createElement("select"); hs.className = "lvl"; hs.title = "Your units have this much less health";
+      for (let v = 0; v <= 50; v += 5) { const o = document.createElement("option"); o.value = v; o.textContent = v ? `Handicap −${v}% health` : "No handicap"; if ((s.hc || 0) === v) o.selected = true; hs.appendChild(o); }
+      hs.onchange = () => send({ t: "handicap", i, hc: Number(hs.value) });
+      d.appendChild(hs);
+      titleHandicap(s.hc || 0);
+    } else if (s.hc) d.insertAdjacentHTML("beforeend", `<span class="tag hc">Handicap −${s.hc}%</span>`);
     el.appendChild(d);
   });
   const host = r.host === r.you;
@@ -637,7 +650,7 @@ function onSnap(m) {
       e.neutral = !!(D.buildings[kind] && D.buildings[kind].neutral);
       if (e.isRes) { e.w = kind === "coal" ? 2 : 3; e.h = kind === "coal" ? 1 : 3; e.maxhp = Math.max(1, hp); }
       else if (e.isBld) { e.w = e.h = info.size; e.maxhp = info.hp; }
-      else { e.r = info.radius * T; e.maxhp = info.hp; e.air = info.tags.includes("air"); }
+      else { e.r = info.radius * T; e.maxhp = Math.max(1, Math.round(info.hp * hpMul(owner))); e.air = info.tags.includes("air"); }
       G.ents.set(id, e);
     } else {
       if (!e.isBld && !e.isRes && G.snapT) {
@@ -661,7 +674,7 @@ function onSnap(m) {
       if (!e.isRes || isVisible(e.x, e.y)) e.hp = hp;     // remembered amount until scouted again
       e.fl = fl; e.extra = extra; e.owner = owner; e.det = det || 0;
       e.ab = ab || null;
-      if (e.kind !== kind) { e.kind = kind; const ni = entInfo(kind); if (ni) e.maxhp = ni.hp; }
+      if (e.kind !== kind) { e.kind = kind; const ni = entInfo(kind); if (ni) e.maxhp = e.isBld ? ni.hp : Math.max(1, Math.round(ni.hp * hpMul(owner))); }
     }
     if (e.isBld || e.isRes) { e.x = x; e.y = y; e.ox = Math.round(x / T - e.w / 2); e.oy = Math.round(y / T - e.h / 2); }
     else { const inf = entInfo(e.kind); e.air = inf.tags.includes("air") && !(e.fl & (1 << 29)); }
@@ -2147,8 +2160,9 @@ function unitStats(e, info) {
   const base = info;
   const rows = [];
   const row = (k, b, buf, fin, up, dn, extra) => rows.push({ k, b, buf, fin, up: up.filter(Boolean), dn: dn.filter(Boolean), extra: extra || "" });
-  const maxhp = (info.hp || 0) + sum("hp");
-  row("Health", info.hp, maxhp, maxhp, from("hp"), [], "");
+  const hm = e.isBld ? 1 : hpMul(e.owner), hcPct = Math.round((1 - hm) * 100);
+  const buffed = (info.hp || 0) + sum("hp"), maxhp = Math.max(1, Math.round(buffed * hm));
+  row("Health", info.hp, buffed, maxhp, from("hp"), hcPct ? [`Handicap −${hcPct}%`] : [], "");
   // armour: research, a Tenement next door (buildings); acid shred takes it away (amount not sent: flagged only)
   const ten = e.isBld && friendNear(e, (o) => o.isBld && D.buildings[o.kind] && D.buildings[o.kind].aura && !(o.extra && o.extra.p !== undefined), 4 * T + T);
   const tenA = ten ? D.buildings[ten.kind].aura.armor : 0;
