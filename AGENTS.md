@@ -101,39 +101,40 @@ Small arms (rifles, arrows, gatlings, bites) are held off by armour; `ap` and ta
 
 | Unit (id) | Role | Beats | Loses to |
 |---|---|---|---|
-| Rifleman | core ranged, anti-air | rocketeer, marksman, all light aircraft, casters | flamer, ironclad, behemoth, splash |
-| Flame Trooper (flamer) | anti-infantry splash | rifleman, archer, thornspear, wolf | walker, ironclad, boar, spitter, air |
+| Rifleman | core ranged, anti-air | rocketeer, marksman, all aircraft but the Dragon, wolf, casters | flamer, ironclad, walker, boar, behemoth, splash |
+| Flame Trooper (flamer) | anti-infantry splash | rifleman, archer, thornspear, wolf (just) | spider, walker, ironclad, boar, spitter, lightning, air |
 | Rocketeer | anti-armour, anti-building | walker, ironclad, behemoth, landship, towers | any cheap infantry, wolf, spider, boar |
-| Field Surgeon | heals infantry | | |
-| Marksman (sniper) | long-range caster killer (Snipe) | stormcaller, oracle, thornweaver, veilblade | anything that reaches it |
-| Clockwork Spider | fast raider, anti-infantry melee | marksman, mortar, casters, workers | walker, thornspear, boar, ironclad |
-| Steam Walker | armoured skirmisher, mobile anti-air | flamer, spider, archer, wolf, all aircraft | rocketeer, ironclad, thornspear, venom spitter, lightning |
-| Ironclad | main battle tank, splash | all light ground, walker, boar | rocketeer, behemoth (even), every aircraft |
-| Siege Mortar | siege, outranges towers | towers, buildings, standing clumps | everything that gets close, air |
-| Gyrocopter | air raider; Sky Rockets: air superiority | ground-only units, workers | rifleman, walker, archer, spitter, roc |
-| Dreadnought | capital airship (Flak Turret for AA) | all ground-only units | roc, gyro with rockets, massed anti-air |
+| Field Surgeon | heals infantry (8 a second) | | |
+| Marksman (sniper) | range 11 caster killer (Snipe) | stormcaller, oracle, thornweaver, veilblade, glimmerwing | anything that reaches it |
+| Clockwork Spider | fast raider, anti-infantry melee | flamer, rocketeer, marksman, mortar, casters, workers | walker, thornspear, boar, ironclad |
+| Steam Walker | armoured skirmisher, mobile anti-air | rifleman, archer, flamer, spider, wolf, all aircraft | rocketeer, ironclad, thornspear, boar, lightning, venom |
+| Ironclad | main battle tank, splash | all light ground, walker | rocketeer, behemoth, venom spitter, every aircraft |
+| Siege Mortar | siege, range 11 | towers and buildings (untouched), standing clumps | everything that gets close, air |
+| Gyrocopter | air raider; Sky Rockets against aircraft | ground-only units, swarm, glimmerwing, workers | rifleman, walker, archer, spitter, roc, towers |
+| Dreadnought | capital airship (Flak Turret for AA) | all ground-only units | roc, gyro, walker and spitter masses |
 | Aerostat (balloon), Observation Tower | detectors | | |
-| Landship | boss: siege and tank | every ground army | rocketeer, swarm, venom spitter, air; slow |
-| Briar Archer | core ranged, fast, anti-air | rocketeer, light aircraft, wolf | flamer, ironclad, walker, boar, behemoth |
-| Thornspear (sentinel) | line holder, bonus vs machines and beasts | spider, walker, wolf, boar, rocketeer | flamer, ironclad, lightning, behemoth, air |
+| Landship | boss: siege and tank | every ground army, the Dragon | rocketeer, stinger swarm; slow enough to walk away from |
+| Briar Archer | core ranged, fast, anti-air | rocketeer, aircraft but the Dragon, wolf, spitter | flamer, ironclad, walker, thornspear, boar, behemoth |
+| Thornspear (sentinel) | line holder, bonus vs machines and beasts | spider, walker, wolf, boar, spitter, rocketeer | flamer, ironclad, lightning, behemoth, air |
 | Lumen Oracle | support: wall, heal, mark | | marksman, raiders |
-| Stormcaller | area burst (lightning, light piercing) | thornspear, flamer, walker, clumps | wolf, spider, marksman, air |
+| Stormcaller | area burst (lightning, light piercing) | thornspear, flamer, walker, clumps behind a front line | wolf, spider, marksman, air |
 | Thornweaver | crowd control (roots, blight) | supports; roots pin aircraft with Deep Roots | everything alone |
 | Veilblade | cloaked assassin | workers, casters, anything without a detector | everything once detected |
-| Dire Wolf | fast swarm raider | rocketeer, marksman, mortar, stormcaller | flamer, thornspear, walker, boar, splash |
-| Thornback Boar | armoured charger | archer, rifleman (close), flamer, spider, rocketeer | thornspear, ironclad, spitter, air |
-| Bog Spitter | ranged anti-air and anti-armour (Venom) | all aircraft, flamer, boar; walker and ironclad with Venom | rifleman, archer, thornspear, behemoth |
+| Dire Wolf | fast swarm raider | rocketeer, marksman, mortar, stormcaller, spider | flamer, rifleman, archer, thornspear, walker, boar |
+| Thornback Boar | armoured charger | rifleman, archer, flamer, spider, rocketeer, walker, wolf | thornspear, ironclad, spitter, behemoth, air |
+| Bog Spitter | ranged anti-air and anti-armour | all aircraft, flamer, boar; walker, ironclad, behemoth with Venom | rifleman, archer, thornspear, lightning |
 | Stinger Swarm | air melee, pierces all armour, ground only | ironclad, mortar, behemoth, landship | anything that shoots up |
 | Roc | air superiority, diving raider | gyro, dreadnought, glimmerwing, swarm | rifleman, archer, walker, spitter |
 | Glimmerwing | air siege, range 9 | buildings, towers, ground-only units | all anti-air |
-| Mossback Behemoth | capital beast: splash, siege, tank | all light ground, walker, towers | rocketeer, swarm, every aircraft |
+| Mossback Behemoth | capital beast: splash, siege, tank | all light ground, walker, ironclad, boar, towers | rocketeer, stinger swarm, every aircraft, landship |
 | Dusk Owl, Quillspire | detectors (owl: transport) | | |
-| Elder Dragon | boss: flying splash | every army without massed anti-air | landship, walker and venom-spitter masses, upgraded rocketeers |
+| Elder Dragon | boss: flying splash | everything at equal cost but the Landship | narrowly: walker, spitter, upgraded rifleman or rocketeer masses |
 
-Static defence wins against its own cost in basic troops but not against twice it; Mortars, Glimmerwings and
-Behemoths break it. Gatling Tower: air and light ground; Cannon Tower: machines and heavy beasts; Thornspitter:
-ground; Quillspire: air and detection. Known soft spots: fully upgraded Riflemen and Archers outgrow Walkers, and a
-lone caster army proves little in an attack-move test (Thornweaver, Stormcaller, Marksman).
+Static defence beats its own cost in basic troops (about three quarters of it survive) and loses to twice its cost;
+Mortars and Marksmen out-range it, Glimmerwings and Behemoths break it. Gatling Tower: air and light ground; Cannon
+Tower: machines and heavy beasts; Thornspitter: ground; Quillspire: air and detection. Known soft spots: Riflemen
+and Archers with all their researches outgrow Walkers, Boars and (just) Behemoths, and a lone caster army proves
+little in an attack-move test (Thornweaver, Stormcaller, Marksman).
 
 ## Recipes
 

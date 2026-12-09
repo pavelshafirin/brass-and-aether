@@ -44,10 +44,12 @@ const SHORT = { rifleman: "rifle", flamer: "flame", rocketeer: "rockt", sniper: 
   thornweaver: "weavr", dragon: "dragn" };
 const short = (k) => SHORT[k] || k.slice(0, 5);
 const unitCost = (k) => (U[k].cost[0] + U[k].cost[1]) / (U[k].pack || 1);
-// a building's price; one that another is converted into (Cannon Tower) costs the first plus the conversion
+// a building's price; one that another is converted into (Cannon Tower) costs the first plus the conversion, and a
+// Court building also costs the Sprig that turns into it
 function bldCost(k) {
   const d = B[k];
   let c = d.cost[0] + d.cost[1];
+  if (c && d.faction === "court" && d.buildable !== false) c += unitCost(D.factions.court.worker);
   if (!c) for (const [bk, o] of Object.entries(B)) if (o.convert && o.convert.to === k) c = bldCost(bk) + o.convert.cost[0] + o.convert.cost[1];
   return c;
 }
@@ -280,7 +282,8 @@ function duel(specA, specB, opt = {}) {
   const order = () => {
     for (const i of [0, 1]) {
       const ids = sides[i].filter((e) => !e.dead && !e.is_bld && (e.data.dmg || !e.data.energy || !sides[1 - i].some((f) => !f.dead && g.visible_to(i, f)))
-                                         && !(e.order && ["cast", "snipe", "attack"].includes(e.order.t))).map((e) => e.id);
+                                         && !(e.order && ["cast", "snipe", "attack"].includes(e.order.t))
+                                         && !(e.order && e.target != null)).map((e) => e.id);      // (one that is shooting keeps its place)
       const foe = sides[1 - i].filter((e) => !e.dead);
       if (!ids.length || !foe.length) continue;
       const [x, y] = centre(sides[1 - i]);
@@ -467,7 +470,7 @@ if (mode === "_worker") {
   });
 } else if (mode === "static") {
   // equal-value armies against groups of towers, then the time armies take to raze key buildings
-  const towers = [["tower", 4], ["cannontower", 2], ["thornspitter", 5], ["watcher", 5]];
+  const towers = [["tower", 4], ["cannontower", 2], ["thornspitter", 4], ["watcher", 4]];
   const tcost = bldCost;
   const jobs = [];
   for (const [tk, n] of towers) for (const k of COMBAT) {
