@@ -138,7 +138,7 @@ Small arms (rifles, arrows, gatlings, bites) are held off by armour; `ap` and ta
 | Thornweaver | crowd control (roots, blight) | supports; roots pin aircraft with Deep Roots | everything alone |
 | Veilblade | cloaked assassin | workers, casters, anything without a detector | everything once detected |
 | Dire Wolf | fast swarm raider | rocketeer, marksman, mortar, stormcaller, spider | flamer, rifleman, archer, thornspear, walker, boar |
-| Thornback Boar | armoured charger | rifleman, archer, flamer, spider, rocketeer, walker, wolf | thornspear, ironclad, spitter, behemoth, air |
+| Thornback Boar | armoured charger | flamer, spider, rocketeer, wolf (even with rifleman and walker) | thornspear, massed archers, ironclad, spitter, behemoth, air |
 | Bog Spitter | ranged anti-air and anti-armour | all aircraft, flamer, boar; walker, ironclad, behemoth with Venom | rifleman, archer, thornspear, lightning |
 | Stinger Swarm | air melee, pierces all armour, ground only | ironclad, mortar, behemoth, landship | anything that shoots up |
 | Roc | air superiority, diving raider | gyro, dreadnought, glimmerwing, swarm | rifleman, archer, walker, spitter |
