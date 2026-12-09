@@ -11589,13 +11589,13 @@ FIXED_MAPS["CS"] = {
 // the Aether Ward's strength; ups: how fast the Combine's weapons improve (0 never); reward: salvage.
 const SIEGE_LEVELS = {
   "casual": { name: "Casual", time: 1.12, col: 0.6, escort: 0.45, wave: 0.35, probe: 0.3, guard: 0.6, muster: 24, band: 9, hold: 1.25, hspeed: 0.85,
-              keep: 1.4, tier: 2, ward: 1200, ups: 0, reward: 1.2 },
+              keep: 1.4, tier: 2, ward: 1600, ups: 0, reward: 1.2 },
   "normal": { name: "Normal", time: 1.0, col: 1.0, escort: 0.8, wave: 0.5, probe: 0.45, guard: 0.85, muster: 17, band: 13, hold: 1.0, hspeed: 1.0,
-              keep: 1.0, tier: 1, ward: 2200, ups: 0, reward: 1.0 },
+              keep: 1.0, tier: 1, ward: 3000, ups: 0, reward: 1.0 },
   "hard":   { name: "Hard", time: 0.95, col: 1.15, escort: 1.0, wave: 0.75, probe: 0.6, guard: 1.15, muster: 13, band: 18, hold: 0.9, hspeed: 1.08,
-              keep: 0.85, tier: 1, ward: 2800, ups: 1, reward: 1.0 },
+              keep: 0.85, tier: 1, ward: 3800, ups: 1, reward: 1.0 },
   "brutal": { name: "Brutal", time: 0.9, col: 1.45, escort: 1.35, wave: 1.0, probe: 0.8, guard: 1.5, muster: 10, band: 24, hold: 0.85, hspeed: 1.15,
-              keep: 0.7, tier: 0, ward: 3600, ups: 2, reward: 0.8 },
+              keep: 0.7, tier: 0, ward: 4800, ups: 2, reward: 0.8 },
 };
 // What each errand carried out adds to the final attack (convoys by the share of their haulers that got through):
 // plating: hull and armour; shells: the Great Bombard's damage; range: its reach in tiles (and the opening barrage,
@@ -11876,7 +11876,7 @@ class SiegeDirector extends CoopDirector {
       for (const [kind, ox, oy] of st.blds) st.ids.push(this.g.place_building(kind, this.foe, ox, oy, true).id);
       const gr = { kind: "post", ids: new Set(), x: st.x * T, y: st.y * T };
       this.groups.push(gr);
-      o.site = st; o.gr = gr; o.band = 0; o.next_muster = 0; o.camp = st.ids[0];
+      o.site = st; o.gr = gr; o.band = 0; o.next_muster = 0; o.camp = st.ids[0]; o.forced = true;
       return;
     }
     o.frac = lost ? 1 : 0;
@@ -12283,7 +12283,8 @@ class SiegeDirector extends CoopDirector {
     let best = null, bd = 1e18;
     const guard_sup = (gr) => { let n = 0; if (gr) for (const id of gr.ids) { const e = g.ents.get(id); if (e) n += e.data.supply || 1; } return n; };
     for (const o of this.objs) {
-      if (o.st !== "live") continue;
+      // (a camp dev/coop.js --force has given the Combine stays the Combine's: the test asks what the band adds)
+      if (o.st !== "live" || o.forced) continue;
       const d = o.d;
       let task = null, str = 0;
       if (d.kind === "hold") {
