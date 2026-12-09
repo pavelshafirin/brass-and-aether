@@ -33,10 +33,35 @@ const R = (() => {
     ctx.fillStyle = col || C.brassLight;
     for (const [x, y] of pts) { ctx.beginPath(); ctx.arc(x, y, 0.9, 0, TAU); ctx.fill(); }
   }
-  function metal(ctx, x, y, r, base, light, dark) {
-    const g = ctx.createRadialGradient(x - r * 0.35, y - r * 0.35, r * 0.1, x, y, r);
-    g.addColorStop(0, light); g.addColorStop(0.6, base); g.addColorStop(1, dark);
+  // The light comes from the top-left of the screen. Units are drawn rotated to their facing, so unit() turns that
+  // direction into the unit's own frame (LX, LY) and the highlights of metal() / org() stay top-left whichever way
+  // the unit faces; buildings and icons are drawn unrotated and get the plain top-left.
+  // The facing is rounded to 1/24 of a turn (LQ) so the gradients below can be cached: a gradient is defined in
+  // the drawing's own frame, so the same one serves every unit of a kind and colour facing about the same way, and
+  // the units of a big battle stop making a thousand new gradients each frame.
+  let LX = -0.35, LY = -0.35, LQ = 0;
+  function lightFrom(ctx) {
+    const m = ctx.getTransform();
+    LQ = Math.round(Math.atan2(m.b, m.a) / TAU * 24) & 23;
+    const a = LQ / 24 * TAU, c = Math.cos(a), s = Math.sin(a);
+    LX = -0.35 * c - 0.35 * s; LY = 0.35 * s - 0.35 * c;
+  }
+  const gradCache = new WeakMap();
+  function cachedGrad(ctx, key, make) {
+    let m = gradCache.get(ctx);
+    if (!m) { m = new Map(); gradCache.set(ctx, m); }
+    let g = m.get(key);
+    if (!g) { if (m.size > 6000) m.clear(); g = make(); m.set(key, g); }
     return g;
+  }
+  const q2 = (v) => Math.round(v * 2) / 2;            // positions to half a pixel (animated parts move a little)
+  function metal(ctx, x, y, r, base, light, dark) {
+    x = q2(x); y = q2(y);
+    return cachedGrad(ctx, "m" + x + "," + y + "," + r + base + light + dark + LQ, () => {
+      const g = ctx.createRadialGradient(x + r * LX, y + r * LY, r * 0.1, x, y, r);
+      g.addColorStop(0, light); g.addColorStop(0.6, base); g.addColorStop(1, dark);
+      return g;
+    });
   }
   function gear(ctx, x, y, r, teeth, rot, fill, hub) {
     ctx.save(); ctx.translate(x, y); ctx.rotate(rot);
@@ -67,9 +92,12 @@ const R = (() => {
   function alpha(c, a) { const A = rgbOf(c); return `rgba(${A[0]},${A[1]},${A[2]},${a})`; }
   // soft organic shading (hide, bark, cloth) lit from the top-left, like metal() for machines
   function org(ctx, x, y, r, base) {
-    const g = ctx.createRadialGradient(x - r * 0.35, y - r * 0.4, r * 0.08, x, y, r * 1.05);
-    g.addColorStop(0, shade(base, 0.22)); g.addColorStop(0.55, base); g.addColorStop(1, shade(base, -0.45));
-    return g;
+    x = q2(x); y = q2(y);
+    return cachedGrad(ctx, "o" + x + "," + y + "," + r + base + LQ, () => {
+      const g = ctx.createRadialGradient(x + r * LX, y + r * LY * 1.15, r * 0.08, x, y, r * 1.05);
+      g.addColorStop(0, shade(base, 0.22)); g.addColorStop(0.55, base); g.addColorStop(1, shade(base, -0.45));
+      return g;
+    });
   }
   function shade(hex, f) {
     let [r, g, b] = rgbOf(hex);
@@ -2444,6 +2472,80 @@ const R = (() => {
   }
 
   function unit(ctx, kind, col, t, fl, anim, trel) {
+    lightFrom(ctx);
+    unitBody(ctx, kind, col, t, fl, anim, trel);
+    LX = LY = -0.35; LQ = 0;
+  }
+  // how much bigger than its body radius a unit is drawn (infantry figures are small for their footprint)
+  const scaleCache = {};
+  function unitScale(kind) {
+    let s = scaleCache[kind];
+    if (s == null) { const u = window.GAME_DATA.units[kind]; s = scaleCache[kind] = u && u.tags.includes("infantry") ? 1.3 : 1; }
+    return s;
+  }
+
+  // ---------- what is drawn round every unit: shadow, owner ring, selection ring and health bar. One rule for all:
+  // the light comes from the top-left, so shadows fall to the bottom-right. A ground unit's shadow hugs its feet; an
+  // aircraft casts a shadow of roughly its own shape (length along its heading x width across) down and to the right,
+  // further the higher it flies, ringed faintly in its owner's colour so you can tell whose plane is over you.
+  const AIR_SHADOW = { gyro: [0.85, 0.85], dropship: [1.2, 0.55], dreadnought: [1.25, 0.58], balloon: [0.8, 0.8], glimmerwing: [0.6, 1.05],
+    swarm: [0.75, 0.75], roc: [0.62, 1.35], duskowl: [0.55, 1.25], dragon: [1.15, 1.7] };
+  function airShadow(ctx, e, col, alt) {
+    const k = AIR_SHADOW[e.kind] || [0.85, 0.85], h = alt == null ? 1 : alt, r = e.r;
+    ctx.save(); ctx.translate(e.x + 16 * h + 2, e.y + 24 * h + 3); ctx.rotate(e.face);
+    ellipse(ctx, 0, 0, r * k[0], r * k[1], "rgba(0,0,0,.24)", col ? alpha(col, 0.5) : null, 1.2);
+    ctx.restore();
+  }
+  // o.sel: the selection ring's colour (null: not selected); o.hover: under the cursor; o.alt: an aircraft's height
+  function unitDecor(ctx, e, col, o) {
+    o = o || {};
+    const r = e.r;
+    if (e.air) airShadow(ctx, e, col, o.alt);
+    else ellipse(ctx, e.x + 1.5, e.y + 2.5, r * 0.95, r * 0.7, "rgba(0,0,0,.3)");
+    // the selection ring replaces the owner ring (two rings side by side read as a blur); a brighter, thicker one
+    if (o.sel) {
+      ellipse(ctx, e.x, e.y + 2, r + 3, (r + 3) * 0.75, null, "rgba(0,0,0,.55)", 3.4);
+      ellipse(ctx, e.x, e.y + 2, r + 3, (r + 3) * 0.75, null, o.sel, 1.8);
+    } else if (!e.air && o.ring !== false) ellipse(ctx, e.x, e.y + 2, r + 2, (r + 2) * 0.72, null, alpha(col, 0.6), 1.4);
+    if (o.hover && !o.sel) ellipse(ctx, e.x, e.y + 2, r + 3, (r + 3) * 0.75, null, "rgba(255,255,255,.55)", 1.2);
+  }
+  // Scorch marks for blasts: four ready-made blotches (a sooty centre, ragged rays, a few cinders), drawn scaled
+  const scorchCache = [];
+  function scorchSprite(seed) {
+    const i = Math.abs(Math.floor(seed || 0)) % 4;
+    if (scorchCache[i]) return scorchCache[i];
+    const S = 96, cv = document.createElement("canvas"); cv.width = cv.height = S;
+    const c = cv.getContext("2d"), m = S / 2;
+    const g = c.createRadialGradient(m, m, 2, m, m, m);
+    g.addColorStop(0, "rgba(12,9,7,.75)"); g.addColorStop(0.45, "rgba(25,18,12,.5)"); g.addColorStop(1, "rgba(30,22,14,0)");
+    c.fillStyle = g; c.fillRect(0, 0, S, S);
+    for (let k = 0; k < 11; k++) {
+      const a = k / 11 * TAU + hash(k, i, 3) * 0.5, l = m * (0.55 + hash(k, i, 5) * 0.4);
+      c.beginPath(); c.moveTo(m + Math.cos(a - 0.12) * 6, m + Math.sin(a - 0.12) * 6);
+      c.lineTo(m + Math.cos(a) * l, m + Math.sin(a) * l); c.lineTo(m + Math.cos(a + 0.12) * 6, m + Math.sin(a + 0.12) * 6);
+      c.fillStyle = "rgba(15,11,8,.35)"; c.fill();
+    }
+    for (let k = 0; k < 6; k++) circle(c, m + (hash(k, i, 9) - 0.5) * m * 0.9, m + (hash(k, i, 11) - 0.5) * m * 0.9, 1.2 + hash(k, i, 13) * 1.5, "rgba(60,50,40,.6)");
+    scorchCache[i] = cv;
+    return cv;
+  }
+  // A health bar: dark frame, fill green / amber / red by health, a notch every 50 hit points on big pools so a
+  // Behemoth's bar reads differently from a Sprig's, and the energy bar under it. Width grows with the unit's size.
+  function hpBar(ctx, x, top, w, f, maxhp, energy, h) {
+    h = h || 3;
+    const bx = Math.round(x - w / 2) + 0.5, by = Math.round(top) + 0.5;
+    ctx.fillStyle = "rgba(10,8,6,.8)"; ctx.fillRect(bx - 1.5, by - 1.5, w + 3, h + 3 + (energy ? 3 : 0));
+    ctx.fillStyle = f > 0.6 ? "#58cf4c" : f > 0.3 ? "#e8c040" : "#e2452f";
+    ctx.fillRect(bx, by, w * Math.max(0, f), h);
+    ctx.fillStyle = "rgba(255,255,255,.28)"; ctx.fillRect(bx, by, w * Math.max(0, f), 1);
+    const step = w * 50 / maxhp;
+    if (step >= 4) {
+      ctx.fillStyle = "rgba(0,0,0,.45)";
+      for (let k = step; k < w - 1; k += step) ctx.fillRect(bx + Math.round(k), by, 1, h);
+    }
+    if (energy) { ctx.fillStyle = "#6f9fff"; ctx.fillRect(bx, by + h + 1, w * energy, 1.6); }
+  }
+  function unitBody(ctx, kind, col, t, fl, anim, trel) {
     if (kind === "dragon") { dragon(ctx, col, t, fl, anim); bossE = null; return; }
     if (kind === "landship") { landship(ctx, col, t, fl, anim); bossE = null; return; }
     if (kind === "archer" || kind === "oracle" || kind === "veilblade" || kind === "stormcaller") return fey(ctx, kind, col, t, fl, anim);
@@ -5152,5 +5254,5 @@ const R = (() => {
     return cv;
   }
 
-  return { setBoss: bossSet, setRiderAge: (a) => { riderAge = a; }, setShotAge: (a) => { shotAge = a; }, setAim: (rel, age) => { aimRel = rel; aimAge = age; }, bloomLayer, terrain, coal, vent, unit, building, scaffold, icon, resIcon, circle, ellipse, line, rrect, gear, shade, C, TAU };
+  return { setBoss: bossSet, setRiderAge: (a) => { riderAge = a; }, setShotAge: (a) => { shotAge = a; }, setAim: (rel, age) => { aimRel = rel; aimAge = age; }, bloomLayer, terrain, coal, vent, unit, unitScale, unitDecor, airShadow, hpBar, scorchSprite, building, scaffold, icon, resIcon, circle, ellipse, line, rrect, gear, shade, C, TAU };
 })();
