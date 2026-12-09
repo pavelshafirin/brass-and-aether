@@ -72,11 +72,11 @@ window.GAME_DATA = {
    "supply": 2,
    "time": 32,
    "hp": 90,
-   "armor": 1,
+   "armor": 2,
    "speed": 2.5,
    "radius": 0.4,
    "dmg": 2,
-   "splash": 1.2,
+   "splash": 0.9,
    "bonus": {
     "infantry": 4.5
    },
@@ -103,15 +103,17 @@ window.GAME_DATA = {
    ],
    "supply": 2,
    "time": 38,
-   "hp": 100,
+   "hp": 130,
    "armor": 0,
    "speed": 2.4,
    "radius": 0.36,
-   "dmg": 36,
+   "dmg": 26,
    "bonus": {
+    "mech": 20,
+    "heavy": 26,
     "structure": 10
    },
-   "range": 6,
+   "range": 6.5,
    "cd": 2.4,
    "sight": 10,
    "tags": [
@@ -122,7 +124,7 @@ window.GAME_DATA = {
    "requires": [
     "academy"
    ],
-   "desc": "Fires long-range Congreve rockets that partly pierce armour and ignore the armour of buildings: the answer to heavily armoured machines, big beasts and structures. Slow to reload, so it wastes its rockets on cheap, quick foes. With Proximity Fuses (Royal Academy, late) they also shoot down aircraft; Shaped Charges make them pierce armour completely.",
+   "desc": "Fires long-range Congreve rockets: heavy bonus damage to machines and to heavy units (both against an Ironclad), partly piercing armour and ignoring the armour of buildings. The answer to Walkers, Ironclads, Behemoths, the Landship and structures. Slow to reload and weak against cheap infantry, wolves and spears, which overrun it. With Proximity Fuses (Royal Academy, late) they also shoot down aircraft; Shaped Charges make them pierce armour completely.",
    "targets": "ground",
    "faction": "concord",
    "ap": "light",
@@ -165,21 +167,21 @@ window.GAME_DATA = {
   "sniper": {
    "name": "Marksman",
    "cost": [
-    150,
-    125
+    125,
+    100
    ],
-   "supply": 3,
-   "time": 61,
-   "hp": 70,
+   "supply": 2,
+   "time": 50,
+   "hp": 90,
    "armor": 0,
    "speed": 2.4,
    "radius": 0.34,
-   "dmg": 20.0,
+   "dmg": 26,
    "bonus": {
-    "infantry": 8
+    "infantry": 20
    },
    "range": 10,
-   "cd": 3.2,
+   "cd": 2.5,
    "sight": 12,
    "tags": [
     "infantry"
@@ -194,7 +196,7 @@ window.GAME_DATA = {
     "dmg": 150,
     "range": 12,
     "channel": 1.5,
-    "cooldown": 20,
+    "cooldown": 16,
     "ap": "light",
     "apUp": {
      "upgrade": "steelcore",
@@ -202,7 +204,7 @@ window.GAME_DATA = {
     }
    },
    "autoToggle": true,
-   "desc": "Elephant-gun marksman with extreme range; hits ground and air. Snipe (X): aim 1.5s, then 150 damage to a unit (not buildings) that partly pierces armour. Taking damage spoils the aim. Steel-Core Rounds make its rifle partly pierce armour and Snipe ignore it. Ghillie Suits unlock Camouflage (V). Auto-attack can be switched off (O).",
+   "desc": "Elephant-gun marksman with extreme range; hits ground and air, with a large bonus against infantry: the answer to casters, Veilblades and other costly foot troops, and useless in a brawl. Snipe (X): aim 1.5s, then 150 damage to a unit (not buildings) that partly pierces armour. Taking damage spoils the aim. Steel-Core Rounds make its rifle partly pierce armour and Snipe ignore it. Ghillie Suits unlock Camouflage (V). Auto-attack can be switched off (O).",
    "camo": {
     "duration": 15,
     "cooldown": 45,
@@ -218,8 +220,8 @@ window.GAME_DATA = {
    ],
    "supply": 2,
    "time": 24,
-   "hp": 120,
-   "armor": 0,
+   "hp": 140,
+   "armor": 1,
    "speed": 4.2,
    "radius": 0.48,
    "dmg": 6.0,
@@ -246,8 +248,8 @@ window.GAME_DATA = {
    ],
    "supply": 3,
    "time": 40,
-   "hp": 240,
-   "armor": 3,
+   "hp": 250,
+   "armor": 4,
    "speed": 1.6,
    "radius": 0.55,
    "dmg": 6,
@@ -263,7 +265,7 @@ window.GAME_DATA = {
    "traits": [
     "Fires on the move"
    ],
-   "desc": "Two-legged boiler-driven war machine with twin autocannons that keep firing while it walks, so it can back away and shoot. Slow: quicker units can catch it or run rings round it.",
+   "desc": "Two-legged boiler-driven war machine with twin autocannons that keep firing while it walks, so it can back away and shoot. Armoured against small arms: it wears down archers, wolves and aircraft, but Rocketeers, Thornspears, Bog Spitters, lightning and Ironclads break it. Slow: quicker units can catch it or run rings round it.",
    "targets": "both",
    "faction": "concord"
   },
@@ -275,13 +277,13 @@ window.GAME_DATA = {
    ],
    "supply": 4,
    "time": 84,
-   "hp": 500,
-   "armor": 5,
+   "hp": 580,
+   "armor": 8,
    "speed": 1.9,
    "radius": 0.85,
-   "dmg": 30.0,
-   "splash": 0.5,
-   "range": 6.5,
+   "dmg": 40,
+   "splash": 0.7,
+   "range": 6,
    "cd": 2.0,
    "sight": 10,
    "tags": [
@@ -293,7 +295,7 @@ window.GAME_DATA = {
    "requires": [
     "works"
    ],
-   "desc": "Tracked land-battleship. Heavy armour and a shell-firing cannon in a rotating turret. Slow to turn; drives forwards or in reverse, whichever is quicker.",
+   "desc": "Tracked land-battleship. Heavy armour and a shell-firing cannon in a rotating turret whose blast tears up lines of infantry and lighter machines. Needs Rocketeers, heavy beasts or aircraft to stop it: it cannot shoot up. Slow to turn; drives forwards or in reverse, whichever is quicker.",
    "targets": "ground",
    "turn": 1.1,
    "reverse": true,
@@ -306,20 +308,23 @@ window.GAME_DATA = {
   "mortar": {
    "name": "Siege Mortar",
    "cost": [
-    225,
-    200
+    200,
+    150
    ],
    "supply": 3,
-   "time": 84,
-   "hp": 150,
-   "armor": 0,
+   "time": 70,
+   "hp": 160,
+   "armor": 2,
    "speed": 1.6,
    "radius": 0.6,
-   "dmg": 40,
+   "dmg": 60,
    "splash": 1.4,
+   "bonus": {
+    "structure": 30
+   },
    "range": 11,
    "minRange": 3,
-   "cd": 5.0,
+   "cd": 4.5,
    "sight": 11,
    "tags": [
     "mech",
@@ -330,7 +335,7 @@ window.GAME_DATA = {
    "requires": [
     "works"
    ],
-   "desc": "Crawling siege engine with a great mortar. Shells land where they were aimed (a marker shows everyone) and hurt friend and foe alike; they ignore the armour of buildings, pierce armour completely right where they land and partly in the rest of the blast. Attack Ground (G): the nearest ready mortar fires one shell at a spot. Auto-attack can be switched off (O). Cannot fire up close.",
+   "desc": "Crawling siege engine with a great mortar that outranges every tower. Shells land where they were aimed (a marker shows everyone) and hurt friend and foe alike; they do extra damage to buildings and ignore their armour, pierce armour completely right where they land and partly in the rest of the blast. Attack Ground (G): the nearest ready mortar fires one shell at a spot. Auto-attack can be switched off (O). Cannot fire up close, and helpless alone.",
    "targets": "ground",
    "faction": "concord",
    "groundAttack": true,
@@ -349,7 +354,7 @@ window.GAME_DATA = {
    "supply": 2,
    "time": 30,
    "hp": 100,
-   "armor": 0,
+   "armor": 1,
    "speed": 4.6,
    "radius": 0.45,
    "dmg": 6.0,
@@ -383,7 +388,7 @@ window.GAME_DATA = {
    "supply": 2,
    "time": 35,
    "hp": 220,
-   "armor": 1,
+   "armor": 2,
    "speed": 2.8,
    "radius": 0.8,
    "dmg": 0,
@@ -410,12 +415,12 @@ window.GAME_DATA = {
    ],
    "supply": 6,
    "time": 97,
-   "hp": 800,
-   "armor": 2,
+   "hp": 850,
+   "armor": 5,
    "speed": 1.4,
    "radius": 1.0,
-   "dmg": 40,
-   "splash": 0.7,
+   "dmg": 50,
+   "splash": 0.9,
    "range": 6.5,
    "cd": 2.2,
    "sight": 11,
@@ -580,13 +585,17 @@ window.GAME_DATA = {
    ],
    "supply": 1,
    "time": 26,
-   "hp": 130,
-   "armor": 1,
+   "hp": 100,
+   "armor": 2,
    "speed": 2.65,
    "radius": 0.34,
-   "dmg": 7,
+   "dmg": 6.5,
+   "bonus": {
+    "mech": 3,
+    "beast": 3
+   },
    "range": 1.4,
-   "cd": 0.7,
+   "cd": 0.8,
    "sight": 9,
    "tags": [
     "infantry",
@@ -595,7 +604,7 @@ window.GAME_DATA = {
    "weapon": "melee",
    "targets": "ground",
    "hotkey": "E",
-   "desc": "Fey warrior with a long briar spear: quick thrusts from just beyond arm's reach. Beats Riflemen face to face, but is a little slower than them off the Bloom, so they can step back and shoot. On your Bloom it runs them down. Cannot hit air.",
+   "desc": "Fey warrior with a long briar spear: quick thrusts from just beyond arm's reach, with bonus damage to machines and beasts. It stops Spiders, Walkers, wolves and boars and holds the line for the archers; against Riflemen it is an even trade, and they can step back and shoot (it is a little slower than them off the Bloom). Flame, shells and lightning burn it down. Cannot hit air.",
    "faction": "court"
   },
   "oracle": {
@@ -657,11 +666,11 @@ window.GAME_DATA = {
    "name": "Veilblade",
    "cost": [
     100,
-    100
+    75
    ],
    "supply": 2,
    "time": 40,
-   "hp": 80,
+   "hp": 100,
    "armor": 1,
    "speed": 3.2,
    "radius": 0.34,
@@ -735,8 +744,8 @@ window.GAME_DATA = {
    ],
    "supply": 4,
    "time": 70,
-   "hp": 170,
-   "armor": 0,
+   "hp": 200,
+   "armor": 1,
    "speed": 2.0,
    "radius": 0.85,
    "dmg": 24,
@@ -771,11 +780,11 @@ window.GAME_DATA = {
    ],
    "supply": 1,
    "time": 19,
-   "hp": 32,
+   "hp": 36,
    "armor": 0,
    "speed": 4.4,
    "radius": 0.4,
-   "dmg": 4.2,
+   "dmg": 4.5,
    "range": 0.4,
    "cd": 0.6,
    "sight": 8,
@@ -798,11 +807,11 @@ window.GAME_DATA = {
    ],
    "supply": 2,
    "time": 30,
-   "hp": 180,
-   "armor": 2,
-   "speed": 2.8,
+   "hp": 210,
+   "armor": 4,
+   "speed": 3.0,
    "radius": 0.48,
-   "dmg": 14,
+   "dmg": 15,
    "range": 0.5,
    "cd": 1.2,
    "sight": 8,
@@ -818,7 +827,7 @@ window.GAME_DATA = {
     "cooldown": 10,
     "research": "boarCharge"
    },
-   "desc": "Spiny, thick-hided brute: the Court's early front line, hatched from the start. With Thundering Charge (Brood Hollow) it charges at targets a few tiles away, closing in fast and hitting harder.",
+   "desc": "Spiny, thick-hided brute: the Court's early front line, hatched from the start. Its hide shrugs off small arms, so it runs down archers, Flame Troopers, Spiders and Rocketeers; spears, acid and cannon stop it. With Thundering Charge (Brood Hollow) it charges at targets a few tiles away, closing in fast and hitting harder.",
    "faction": "court"
   },
   "spitter": {
@@ -829,11 +838,14 @@ window.GAME_DATA = {
    ],
    "supply": 2,
    "time": 32,
-   "hp": 120,
-   "armor": 0,
+   "hp": 110,
+   "armor": 1,
    "speed": 2.4,
    "radius": 0.42,
    "dmg": 12,
+   "bonus": {
+    "heavy": 4
+   },
    "range": 5,
    "cd": 1.15,
    "sight": 9,
@@ -844,11 +856,12 @@ window.GAME_DATA = {
    "targets": "both",
    "hotkey": "S",
    "charges": 1,
-   "desc": "Giant marsh toad that spits acid at ground and air: the Court's sturdy ranged beast. Venom Glands (Primal Den) make its spit partly pierce armour: the answer to machines and aircraft.",
+   "desc": "Giant marsh toad that spits acid at ground and air: the Court's sturdy ranged beast. Its acid partly pierces armour and does bonus damage to heavy units: the answer to machines and aircraft, though plain archers or Riflemen out-shoot it. Venom Glands (Primal Den) make it pierce armour completely.",
    "faction": "court",
    "requires": [
     "den"
-   ]
+   ],
+   "ap": "light"
   },
   "swarm": {
    "name": "Stinger Swarm",
@@ -890,7 +903,7 @@ window.GAME_DATA = {
    "supply": 3,
    "time": 60,
    "hp": 250,
-   "armor": 1,
+   "armor": 2,
    "speed": 4.2,
    "radius": 0.7,
    "dmg": 45,
@@ -927,17 +940,17 @@ window.GAME_DATA = {
    ],
    "supply": 6,
    "time": 79,
-   "hp": 560,
-   "armor": 3,
-   "speed": 1.3,
+   "hp": 750,
+   "armor": 6,
+   "speed": 1.7,
    "radius": 1.15,
-   "dmg": 36,
+   "dmg": 48,
    "splash": 1.0,
    "bonus": {
     "structure": 30
    },
    "range": 1.0,
-   "cd": 2.0,
+   "cd": 1.8,
    "sight": 9,
    "tags": [
     "beast",
@@ -980,15 +993,15 @@ window.GAME_DATA = {
    "name": "Thornweaver",
    "cost": [
     150,
-    225
+    200
    ],
-   "supply": 4,
+   "supply": 3,
    "time": 80,
    "hp": 170,
    "armor": 1,
    "speed": 2.1,
    "radius": 0.5,
-   "dmg": 10,
+   "dmg": 14,
    "range": 6,
    "cd": 1.5,
    "sight": 11,
@@ -1066,17 +1079,17 @@ window.GAME_DATA = {
    ],
    "supply": 8,
    "time": 180,
-   "hp": 1800,
-   "armor": 2,
+   "hp": 2400,
+   "armor": 5,
    "speed": 3.1,
    "radius": 1.1,
-   "dmg": 18,
-   "splash": 0.7,
+   "dmg": 28,
+   "splash": 1.0,
    "bonus": {
-    "air": 4
+    "air": 10
    },
    "range": 4,
-   "cd": 1.3,
+   "cd": 1.2,
    "sight": 11,
    "tags": [
     "beast",
@@ -1120,9 +1133,9 @@ window.GAME_DATA = {
     "hotkey": "E"
    },
    "landed": {
-    "armor": 5,
+    "armor": 10,
     "speed": 1.7,
-    "dmg": 34,
+    "dmg": 50,
     "splash": 1.4,
     "bonus": {},
     "range": 4.5,
@@ -1140,7 +1153,7 @@ window.GAME_DATA = {
     "Boss: one at a time",
     "Flies with momentum",
     "In the air: fire at ground and air (light piercing), allies nearby attack 15% faster, Inferno Sweep",
-    "Landed: armour 5, heavy fire breath (light piercing) (ground only), Roar"
+    "Landed: armour 10, heavy fire breath (light piercing) (ground only), Roar"
    ],
    "desc": "Hatched from a Dragon Roost fed with Sprigs. In the air it sweeps along with real momentum, breathes fire at ground and air targets and quickens the attacks of allies nearby; Inferno Sweep (E) swoops up to 8 tiles toward a spot and sets the ground ablaze, burning enemy ground units for 5s (30s cooldown). Land (F) and it gains armour and a far stronger fire breath against ground targets, and can Roar (R) to weaken the attacks of every enemy close by; take off again to fly."
   },
@@ -1154,13 +1167,13 @@ window.GAME_DATA = {
    "supply": 8,
    "time": 120,
    "hp": 2600,
-   "armor": 6,
+   "armor": 12,
    "speed": 1.15,
    "radius": 1.45,
-   "dmg": 70,
+   "dmg": 85,
    "splash": 1.2,
    "bonus": {
-    "structure": 70
+    "structure": 85
    },
    "range": 4.5,
    "cd": 3.2,
@@ -1278,7 +1291,7 @@ window.GAME_DATA = {
    ],
    "time": 88,
    "hp": 1500,
-   "armor": 5,
+   "armor": 8,
    "size": 4,
    "supply": 12,
    "sight": 11,
@@ -1302,7 +1315,7 @@ window.GAME_DATA = {
    ],
    "time": 28,
    "hp": 400,
-   "armor": 4,
+   "armor": 6,
    "size": 2,
    "supply": 8,
    "sight": 9,
@@ -1323,7 +1336,7 @@ window.GAME_DATA = {
    ],
    "time": 28,
    "hp": 500,
-   "armor": 4,
+   "armor": 6,
    "size": 3,
    "sight": 7,
    "onVent": true,
@@ -1339,7 +1352,7 @@ window.GAME_DATA = {
    ],
    "time": 56,
    "hp": 1000,
-   "armor": 4,
+   "armor": 6,
    "size": 3,
    "sight": 9,
    "trains": [
@@ -1364,7 +1377,7 @@ window.GAME_DATA = {
    ],
    "time": 44,
    "hp": 750,
-   "armor": 4,
+   "armor": 6,
    "size": 3,
    "sight": 9,
    "research": [
@@ -1382,7 +1395,7 @@ window.GAME_DATA = {
     "barracks"
    ],
    "hotkey": "A",
-   "desc": "Infantry doctrine. Unlocks Grenadiers, Rocketeers, Surgeons and infantry research.",
+   "desc": "Infantry doctrine. Unlocks Flame Troopers, Rocketeers, Surgeons and infantry research.",
    "faction": "concord"
   },
   "foundry": {
@@ -1393,7 +1406,7 @@ window.GAME_DATA = {
    ],
    "time": 56,
    "hp": 1250,
-   "armor": 4,
+   "armor": 6,
    "size": 4,
    "sight": 9,
    "trains": [
@@ -1430,7 +1443,7 @@ window.GAME_DATA = {
    ],
    "time": 1,
    "hp": 1500,
-   "armor": 5,
+   "armor": 8,
    "size": 4,
    "sight": 9,
    "trains": [
@@ -1457,7 +1470,7 @@ window.GAME_DATA = {
    ],
    "time": 44,
    "hp": 750,
-   "armor": 4,
+   "armor": 6,
    "size": 3,
    "sight": 9,
    "research": [
@@ -1480,13 +1493,13 @@ window.GAME_DATA = {
     0
    ],
    "time": 31,
-   "hp": 450,
-   "armor": 5,
+   "hp": 300,
+   "armor": 3,
    "size": 2,
    "sight": 9,
    "dmg": 6.0,
-   "range": 7.5,
-   "cd": 0.4,
+   "range": 7,
+   "cd": 0.45,
    "weapon": "gatling",
    "requires": [
     "barracks"
@@ -1520,7 +1533,7 @@ window.GAME_DATA = {
    ],
    "time": 50,
    "hp": 700,
-   "armor": 4,
+   "armor": 6,
    "size": 3,
    "sight": 9,
    "requires": [
@@ -1542,7 +1555,7 @@ window.GAME_DATA = {
    ],
    "time": 62,
    "hp": 1100,
-   "armor": 4,
+   "armor": 6,
    "size": 4,
    "sight": 9,
    "requires": [
@@ -1569,7 +1582,7 @@ window.GAME_DATA = {
    ],
    "time": 31,
    "hp": 300,
-   "armor": 4,
+   "armor": 6,
    "size": 2,
    "sight": 16,
    "elevated": true,
@@ -1608,13 +1621,14 @@ window.GAME_DATA = {
     0
    ],
    "time": 1,
-   "hp": 550,
-   "armor": 6,
+   "hp": 500,
+   "armor": 5,
    "size": 2,
    "sight": 10,
-   "dmg": 22.1,
+   "dmg": 24,
    "bonus": {
     "mech": 14,
+    "heavy": 10,
     "structure": 8
    },
    "range": 9,
@@ -1623,7 +1637,7 @@ window.GAME_DATA = {
    "targets": "ground",
    "buildable": false,
    "hotkey": "",
-   "desc": "Armour-piercing cannon emplacement with the longest reach of any defence. Devastating against machines; cannot hit aircraft.",
+   "desc": "Armour-piercing cannon emplacement with the longest reach of any defence. Devastating against machines and heavy beasts; cannot hit aircraft.",
    "faction": "concord",
    "ap": "light",
    "turn": 2.2
@@ -1638,7 +1652,7 @@ window.GAME_DATA = {
    ],
    "time": 88,
    "hp": 1500,
-   "armor": 5,
+   "armor": 8,
    "size": 4,
    "supply": 10,
    "sight": 11,
@@ -1670,7 +1684,7 @@ window.GAME_DATA = {
    ],
    "time": 25,
    "hp": 350,
-   "armor": 4,
+   "armor": 6,
    "size": 2,
    "supply": 8,
    "sight": 9,
@@ -1704,7 +1718,7 @@ window.GAME_DATA = {
    ],
    "time": 50,
    "hp": 900,
-   "armor": 4,
+   "armor": 6,
    "size": 3,
    "sight": 9,
    "needsBloom": true,
@@ -1730,7 +1744,7 @@ window.GAME_DATA = {
    ],
    "time": 50,
    "hp": 800,
-   "armor": 4,
+   "armor": 6,
    "size": 3,
    "sight": 9,
    "needsBloom": true,
@@ -1757,7 +1771,7 @@ window.GAME_DATA = {
    ],
    "time": 50,
    "hp": 700,
-   "armor": 4,
+   "armor": 6,
    "size": 3,
    "sight": 9,
    "needsBloom": true,
@@ -1781,7 +1795,7 @@ window.GAME_DATA = {
    ],
    "time": 44,
    "hp": 800,
-   "armor": 4,
+   "armor": 6,
    "size": 3,
    "sight": 8,
    "needsBloom": true,
@@ -1804,7 +1818,7 @@ window.GAME_DATA = {
    ],
    "time": 50,
    "hp": 700,
-   "armor": 4,
+   "armor": 6,
    "size": 3,
    "sight": 8,
    "needsBloom": true,
@@ -1830,7 +1844,7 @@ window.GAME_DATA = {
    ],
    "time": 55,
    "hp": 850,
-   "armor": 4,
+   "armor": 6,
    "size": 3,
    "sight": 10,
    "needsBloom": true,
@@ -1864,7 +1878,7 @@ window.GAME_DATA = {
    ],
    "time": 1,
    "hp": 950,
-   "armor": 4,
+   "armor": 6,
    "size": 3,
    "sight": 10,
    "needsBloom": true,
@@ -1883,14 +1897,14 @@ window.GAME_DATA = {
     75
    ],
    "time": 31,
-   "hp": 400,
-   "armor": 5,
+   "hp": 300,
+   "armor": 3,
    "size": 2,
    "sight": 9,
    "needsBloom": true,
    "hotkey": "N",
    "dmg": 10,
-   "range": 7.5,
+   "range": 7,
    "cd": 0.8,
    "weapon": "thorn",
    "targets": "ground",
@@ -1904,8 +1918,8 @@ window.GAME_DATA = {
     75
    ],
    "time": 31,
-   "hp": 350,
-   "armor": 5,
+   "hp": 280,
+   "armor": 3,
    "size": 2,
    "sight": 10,
    "needsBloom": true,
@@ -1928,7 +1942,7 @@ window.GAME_DATA = {
    ],
    "time": 56,
    "hp": 900,
-   "armor": 4,
+   "armor": 6,
    "size": 3,
    "sight": 8,
    "requires": [
@@ -1949,7 +1963,7 @@ window.GAME_DATA = {
    ],
    "time": 75,
    "hp": 900,
-   "armor": 5,
+   "armor": 8,
    "size": 3,
    "sight": 9,
    "needsBloom": true,
@@ -1973,7 +1987,7 @@ window.GAME_DATA = {
    ],
    "time": 50,
    "hp": 750,
-   "armor": 4,
+   "armor": 6,
    "size": 3,
    "sight": 9,
    "needsBloom": true,
@@ -1998,7 +2012,7 @@ window.GAME_DATA = {
    ],
    "time": 1,
    "hp": 400,
-   "armor": 5,
+   "armor": 8,
    "size": 2,
    "sight": 2,
    "buildable": false,
@@ -2015,7 +2029,7 @@ window.GAME_DATA = {
    ],
    "time": 90,
    "hp": 1400,
-   "armor": 4,
+   "armor": 6,
    "size": 3,
    "sight": 9,
    "needsBloom": true,
@@ -2042,7 +2056,7 @@ window.GAME_DATA = {
    ],
    "time": 75,
    "hp": 1800,
-   "armor": 5,
+   "armor": 8,
    "size": 4,
    "sight": 9,
    "hotkey": "S",
@@ -2136,7 +2150,7 @@ window.GAME_DATA = {
     "exclude": "worker",
     "armor": 1
    },
-   "desc": "+1 armour per tier (3 tiers). Each armour point blocks 10% of damage (max 80%).",
+   "desc": "+1 armour per tier (3 tiers). Each armour point adds 10% to effective health (5 armour: a third less damage, 10 armour: half).",
    "tiers": 3
   },
   "tonic": {
@@ -2197,7 +2211,7 @@ window.GAME_DATA = {
     "tag": "mech",
     "armor": 1
    },
-   "desc": "+1 armour per tier (3 tiers). Each armour point blocks 10% of damage (max 80%).",
+   "desc": "+1 armour per tier (3 tiers). Each armour point adds 10% to effective health (5 armour: a third less damage, 10 armour: half).",
    "tiers": 3
   },
   "governors": {
@@ -2277,7 +2291,7 @@ window.GAME_DATA = {
     "tag": "fey",
     "armor": 1
    },
-   "desc": "+1 armour per tier (3 tiers). Each armour point blocks 10% of damage (max 80%).",
+   "desc": "+1 armour per tier (3 tiers). Each armour point adds 10% to effective health (5 armour: a third less damage, 10 armour: half).",
    "tiers": 3
   },
   "farsight": {
@@ -2324,7 +2338,7 @@ window.GAME_DATA = {
     "tag": "beast",
     "armor": 1
    },
-   "desc": "+1 armour per tier (3 tiers). Each armour point blocks 10% of damage (max 80%).",
+   "desc": "+1 armour per tier (3 tiers). Each armour point adds 10% to effective health (5 armour: a third less damage, 10 armour: half).",
    "tiers": 3
   },
   "packInstinct": {
@@ -2344,10 +2358,10 @@ window.GAME_DATA = {
   "steelcore": {
    "name": "Steel-Core Rounds",
    "cost": [
-    250,
-    250
+    150,
+    150
    ],
-   "time": 120,
+   "time": 90,
    "hotkey": "S",
    "effect": {
     "units": [
@@ -2366,7 +2380,7 @@ window.GAME_DATA = {
    "time": 72,
    "hotkey": "R",
    "effect": {},
-   "desc": "Gyrocopters attack aircraft with rockets: 18 damage, range 6."
+   "desc": "Gyrocopters attack aircraft with rockets: 14 damage, range 6."
   },
   "flakTurret": {
    "name": "Flak Turret",
@@ -2474,9 +2488,9 @@ window.GAME_DATA = {
     "units": [
      "spitter"
     ],
-    "ap": "light"
+    "ap": "full"
    },
-   "desc": "Bog Spitters' poisoned acid partly pierces armour."
+   "desc": "Bog Spitters' poisoned acid pierces armour completely (without it, partly)."
   },
   "boarCharge": {
    "name": "Thundering Charge",
@@ -2526,7 +2540,7 @@ window.GAME_DATA = {
   "breechLoaders": {
    "name": "Breech-Loading Rifles",
    "cost": [
-    175,
+    150,
     150
    ],
    "time": 90,
@@ -2538,10 +2552,9 @@ window.GAME_DATA = {
     "units": [
      "rifleman"
     ],
-    "range": 1,
     "cdPct": -20
    },
-   "desc": "Riflemen: +1 range and fire 25% faster."
+   "desc": "Riflemen fire 25% faster."
   },
   "greekFire": {
    "name": "Greek Fire",
@@ -2577,9 +2590,9 @@ window.GAME_DATA = {
    "effect": {
     "tag": "infantry",
     "exclude": "worker",
-    "hp": 20
+    "hp": 10
    },
-   "desc": "All infantry: +20 maximum health."
+   "desc": "All infantry: +10 maximum health."
   },
   "heartwoodBark": {
    "name": "Heartwood Hafts",
@@ -2596,10 +2609,10 @@ window.GAME_DATA = {
     "units": [
      "sentinel"
     ],
-    "hp": 25,
+    "hp": 15,
     "armor": 1
    },
-   "desc": "Thornspears: +25 maximum health and +1 armour."
+   "desc": "Thornspears: +15 maximum health and +1 armour."
   },
   "moonsilverArrows": {
    "name": "Moonsilver Arrows",
@@ -2616,10 +2629,9 @@ window.GAME_DATA = {
     "units": [
      "archer"
     ],
-    "range": 1,
-    "dmgPct": 20
+    "dmgPct": 15
    },
-   "desc": "Briar Archers: +1 range and +20% damage."
+   "desc": "Briar Archers: +15% damage."
   },
   "shadowdance": {
    "name": "Shadowdance",

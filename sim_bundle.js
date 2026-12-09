@@ -125,7 +125,10 @@ function handicap_pct(v) {
 function minr_of(u) { return (u.data.minRange ?? 0) * T; }     // a weapon's minimum range, px
 const PROJ_SPEED = { "grenade": 9, "mortar": 6, "rocket": 13, "cannon": 18, "glimmer": 7 };
 const DELAYED = { "lightning": 1.4 };     // strikes that land a fixed time after the warning
-const ARMOR_PCT = 0.10, ARMOR_CAP = 0.80;  // each armour point blocks 10% of damage, at most 80%
+// each armour point adds 10% to a unit's effective health: damage taken = 1 / (1 + 0.1 x armour), so 5 armour
+// takes two thirds and 10 armour half, and every point is worth the same on a light unit as on a heavy one
+// (ARMOR_CAP is the most the AI's own damage estimate lets armour block)
+const ARMOR_PCT = 0.10, ARMOR_CAP = 0.80;
 // armour piercing: "light" halves the armour that counts, "full" ignores it (absent = "none")
 const AP_RANK = { "none": 0, "light": 1, "full": 2 };
 
@@ -4373,11 +4376,10 @@ Object.assign(Game.prototype, {
       if (a.data.empower.ap && ap === "none") ap = a.data.empower.ap;      // ... and pierces light armour
     }
     a.shot_tick = this.tick;
-    const tags = (t.is_bld ? ["structure"] : Array.from(t.data.tags ?? [])).concat(t.air ? ["air"] : []);
-    let extra = 0;
-    for (const k of Object.keys(bonus)) {
-      if (tags.includes(k)) extra += bonus[k];
-    }
+    // bonus damage by the target's tags; damage research (and a Roar) scale it like the base damage. Everything
+    // else caught in a splash gets the bonus that fits its own tags (bon), not the first target's.
+    const bon = [bonus, a.data.dmg ? this.stat_dmg(a) / a.data.dmg : 1];
+    let extra = this.bonus_vs(bon, t);
     if (a.illusion) {
       dmg = extra = 0;
     }
@@ -4405,20 +4407,20 @@ Object.assign(Game.prototype, {
       const delay = DELAYED[weapon];
       this.events.push(["warn", Math.round(t.x), Math.round(t.y), Math.round(splash || T), Math.trunc(delay * 1000)]);
       this.projectiles.push({"t": delay, "tid": null, "x": t.x, "y": t.y, "dmg": dmg, "extra": extra, "splash": splash,
-                             "owner": a.owner, "w": weapon, "air": t.air, "ap": ap, "ff": ff, "src": a, "core": core, "nobld": false});
+                             "owner": a.owner, "w": weapon, "air": t.air, "ap": ap, "ff": ff, "src": a, "core": core, "nobld": false, "bon": bon});
     } else if (Object.prototype.hasOwnProperty.call(PROJ_SPEED, weapon)) {
       const dist = Math.hypot(t.x - a.x, t.y - a.y);
       const tt = Math.max(0.15, dist / (PROJ_SPEED[weapon] * T));
       const homing = (weapon === "rocket" || weapon === "cannon" || weapon === "glimmer" || t.owner === a.owner || t.air) && t.id != null;
       this.projectiles.push({"t": tt, "tid": homing ? t.id : null, "x": t.x, "y": t.y,
                              "dmg": dmg, "extra": extra, "splash": splash, "owner": a.owner,
-                             "w": weapon, "air": t.air, "ap": ap, "ff": ff, "src": a, "core": core, "nobld": false});
+                             "w": weapon, "air": t.air, "ap": ap, "ff": ff, "src": a, "core": core, "nobld": false, "bon": bon});
     } else {
       if (t.id != null) {
         this.damage(t, dmg + extra, a.owner, core ? "full" : ap, a);
       }
       if (splash > 0) {
-        this.splash_at(t.x, t.y, splash, dmg, extra, a.owner, t, t.air, ap, ff, a, core);
+        this.splash_at(t.x, t.y, splash, dmg, extra, a.owner, t, t.air, ap, ff, a, core, false, a.illusion ? null : bon);
       }
       const ch = a.data.chain;
       if (truthy(ch) && t.id != null && dmg > 0) {
@@ -4448,11 +4450,23 @@ Object.assign(Game.prototype, {
     }
   },
 
-  splash_at(x, y, radius, dmg, extra, owner, primary, air, ap = "none", ff = false, attacker = null, core = 0, no_bld = false) {
+  bonus_vs(bon, t) {
+    // The bonus damage a weapon's table (bon = [bonus by tag, multiplier]) does to t: "structure" for buildings,
+    // a unit's own tags otherwise, "air" for anything in the air.
+    const tags = (t.is_bld ? ["structure"] : Array.from(t.data.tags ?? [])).concat(t.air ? ["air"] : []);
+    let extra = 0;
+    for (const k of Object.keys(bon[0])) {
+      if (tags.includes(k)) extra += bon[0][k];
+    }
+    return extra * bon[1];
+  },
+
+  splash_at(x, y, radius, dmg, extra, owner, primary, air, ap = "none", ff = false, attacker = null, core = 0, no_bld = false, bon = null) {
     // Area damage on the same layer (ground splash never hits aircraft and vice versa).
     // Normally only enemies (allies are spared like your own); friendly-fire weapons (mortars, lightning) hurt
     // everyone. Within `core` px of the middle the blast pierces armour fully (a mortar shell's direct hit); no_bld
-    // spares buildings (lightning).
+    // spares buildings (lightning). With `bon` (a weapon's bonus table, see bonus_vs) each victim takes the bonus
+    // for its own tags; without it they all take `extra`.
     for (const e of this.query(x, y, radius + 3 * T)) {
       if (e === primary || (!ff && this.allied(owner, e.owner)) || e.owner < 0 || e.dead || e.hidden || e.kind === "mine") {
         continue;
@@ -4463,7 +4477,7 @@ Object.assign(Game.prototype, {
       const d = e.is_bld ? this.rect_dist(x, y, e) : Math.max(0, Math.hypot(e.x - x, e.y - y) - e.r);
       if (d <= radius) {
         const f = d <= radius * 0.5 ? 1.0 : 0.5;
-        this.damage(e, (dmg + extra) * f, owner, core && d <= core ? "full" : ap, attacker);
+        this.damage(e, (dmg + (bon ? this.bonus_vs(bon, e) : extra)) * f, owner, core && d <= core ? "full" : ap, attacker);
       }
     }
   },
@@ -4496,7 +4510,7 @@ Object.assign(Game.prototype, {
       if (pr.splash > 0) {
         this.events.push(["boom", Math.round(x), Math.round(y), Math.round(pr.splash)]);
         this.splash_at(x, y, pr.splash, pr.dmg, pr.extra, pr.owner, primary, pr.air,
-                       pr.ap ?? "none", pr.ff ?? false, pr.src ?? null, pr.core ?? 0, pr.nobld ?? false);
+                       pr.ap ?? "none", pr.ff ?? false, pr.src ?? null, pr.core ?? 0, pr.nobld ?? false, pr.bon ?? null);
       } else {
         this.events.push(["boom", Math.round(x), Math.round(y), 10]);
       }
@@ -4515,7 +4529,7 @@ Object.assign(Game.prototype, {
     if (attacker && attacker.data && attacker.data.antiBuilding && (t.is_bld || (t.data && t.data.armoredAsBuilding))) return 1.0;
     if (typeof ap === "number") ap = ap >= 0.99 ? "full" : ap >= 0.3 ? "light" : "none";   // old numeric pierce
     const f = ap === "full" ? 0.0 : ap === "light" ? 0.5 : 1.0;
-    return 1.0 - Math.min(ARMOR_CAP, this.stat_armor(t) * ARMOR_PCT * f);
+    return 1.0 / (1.0 + this.stat_armor(t) * ARMOR_PCT * f);
   },
 
   empower_ready(u) {
@@ -5984,16 +5998,13 @@ Object.assign(Game.prototype, {
     // an independent gun's shot: instant hit plus splash, with the gun's own armour piercing
     const mult = u.data.dmg ? this.stat_dmg(u) / u.data.dmg : this.roar_mult(u);    // damage research and Roar
     const dmg = w.dmg * mult;
-    const tags = (tg.is_bld ? ["structure"] : Array.from(tg.data.tags ?? [])).concat(tg.air ? ["air"] : []);
-    let extra = 0;
-    for (const k of Object.keys(w.bonus ?? {})) {
-      if (tags.includes(k)) extra += w.bonus[k];
-    }
+    const bon = [w.bonus ?? {}, mult];
+    const extra = this.bonus_vs(bon, tg);
     u.fired = 0.3;
     this.events.push(["shot", u.id, w.weapon, Math.round(mx), Math.round(my), Math.round(tg.x), Math.round(tg.y)]);
     const ap = this.stat_ap(u, w);
     this.damage(tg, dmg + extra, u.owner, ap, u);
-    if (w.splash) this.splash_at(tg.x, tg.y, w.splash * T, dmg, extra, u.owner, tg, tg.air, ap, false, u);
+    if (w.splash) this.splash_at(tg.x, tg.y, w.splash * T, dmg, extra, u.owner, tg, tg.air, ap, false, u, 0, false, bon);
   },
 
   // ---------------------------------------------------------- snapshot
