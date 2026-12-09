@@ -92,6 +92,8 @@ const MUSIC = (() => {
     cSolo: { send: 0.45, cue: 1, trim: 0.24 }, cPluck: { send: 0.35, cue: 1, trim: 1.2 },
   };
   const LOOP_LAYERS = ["pad", "organ", "bass", "tick", "pluck", "keys", "solo", "ost", "brass", "perc"];
+  // On the title screen nothing competes with the music, so it plays this much louder than under a battle.
+  const TITLE_GAIN = 1.8;
 
   // In the game arrangement a layer's level is its calm level (a section may override it) cross-faded to its
   // battle level as the intensity crosses the layer's window [starts, full].
@@ -234,7 +236,7 @@ const MUSIC = (() => {
       }
       return normalise(y, 0.9);
     },
-    taikoLo: () => KIT.taiko(120, 62, 0.28, 1.0), taikoHi: () => KIT.taiko(230, 135, 0.16, 1.2),
+    taikoLo: () => KIT.taiko(150, 76, 0.26, 1.2), taikoHi: () => KIT.taiko(270, 155, 0.15, 1.4),
     boom() {
       const n = SR * 2.4, y = new Float32Array(n);
       let ph = 0, l = 0;
@@ -511,8 +513,10 @@ const MUSIC = (() => {
       for (let k = 0; k < 4; k++) {
         const s = s0 + k, t = c.t + k * STEP;
         if (fill) { drum(m, "perc", s % 2 ? "taikoHi" : "taikoLo", t, 0.35 + 0.07 * (s - 8), s % 2 ? 1 : 1.1); continue; }      // the run-up to the next phrase
-        if (s === 0 || (full && (s === 6 || s === 12))) drum(m, "perc", "taikoLo", t, s ? 0.75 : 1);
-        if (full ? (s === 3 || s === 9 || s === 14) : (s === 6 || s === 12)) drum(m, "perc", "taikoHi", t, full ? 0.5 : 0.6);
+        // two figures on the 3+3+2, picked afresh for each section
+        const alt = c.q.wind;
+        if (s === 0 || (full && (s === 6 || s === (alt ? 10 : 12)))) drum(m, "perc", "taikoLo", t, s ? 0.75 : 1);
+        if (full ? (s === 3 || s === (alt ? 8 : 9) || s === 14) : (s === 6 || s === 12)) drum(m, "perc", "taikoHi", t, full ? 0.5 : 0.6);
         if (lv > 0.5 && (s === 4 || s === 12)) drum(m, "perc", "anvil", t, 0.45);
         if (lv > 0.35 && s % 4 === 2) drum(m, "perc", "chuff", t, s === 2 || s === 10 ? 0.7 : 0.45);
       }
@@ -639,6 +643,7 @@ const MUSIC = (() => {
     if (want === "off") return;
     const t0 = now + (wasOff ? 0.2 : 1.6);
     S.seq = makeSeq(m, want, t0, { seed: (Date.now() & 0xffff) | 1, inten: () => S.inten });
+    m.post.gain.setTargetAtTime(want === "title" ? TITLE_GAIN : 1, t0 - 0.15, 0.05);
     fadeTo(1, t0 - 0.15, 0.05);
   }
   function tick() {
@@ -715,7 +720,7 @@ const MUSIC = (() => {
   function render(o) {
     const rate = o.rate || SR, ctx = new OfflineAudioContext(2, Math.ceil(rate * o.secs), rate), rig = SFX.makeRig(ctx, { raw: o.raw, defaults: true }), m = build(rig);
     m.spans = [];
-    m.fade.gain.value = 1; m.fadeW.gain.value = 1;
+    m.fade.gain.value = 1; m.fadeW.gain.value = 1; m.post.gain.value = o.form === "title" ? TITLE_GAIN : 1;
     const t0 = performance.now();
     if (o.cue) playCue(m, o.cue, 0.1);
     else {

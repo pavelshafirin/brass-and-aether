@@ -253,7 +253,7 @@ function onMsg(m) {
       break;
     case "snd": if (G && m.k === "ready") SFX.ready(m.kind, G.faction); break;
     case "tut": TUT.event(m); break;
-    case "chat": addChat(m); break;
+    case "chat": addChat(m); SFX.play("chat"); break;
     case "over": if (G) {
       gameOver(m.winners ? (m.winners.includes(G.me) ? G.me : (m.winners.length ? m.winners[0] : -1)) : m.winner); showStats(m);
       if (TUT.active()) TUT.over(m.winners ? m.winners.includes(G.me) : m.winner === G.me);
