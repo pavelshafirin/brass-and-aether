@@ -163,14 +163,14 @@ const BLOCKING = [ROCK, WATER, CLIFF, FOREST];
 const MAPS = {
   "FB": { name: "Foundry Basin", theme: "snow", size: 148, players: 4, sym: "mirror4", fixed: true,
           seats: { 2: [0, 3], 3: [0, 3, 1], 4: [0, 3, 1, 2] },
-          desc: "Four players in a snowbound basin split by a frozen river: two players on each bank share a rich base by the side edge. Cross by a bridge near either end or the long bridge over the ice lake, past the island with the watch spire." },
+          desc: "Four players in a snowbound basin split by a frozen river: two players on each bank share a rich base by the side edge and a base at the head of the lake bridge, and neighbours across the river share an islet by the edge. Cross over either islet or the long bridge over the ice lake, past the island with the watch spire." },
   "TF": { name: "Twinforge Front", theme: "volcanic", size: 148, players: 4, sym: "mirror4", fixed: true, team_map: true,
           seats: { 2: [0, 3], 3: [0, 1, 2], 4: [0, 1, 2, 3] }, teams: { 3: [0, 0, 1], 4: [0, 0, 1, 1] },
-          desc: "2v2 across a lava channel: allies start side by side (seats 1-2 against 3-4) above a shared forge yard. Rich bases sit on lava-ringed islands on the wings, bridged from both sides; the relic waits in the wide gate of solid ground in the middle." },
+          desc: "2v2 across a lava channel: allies start side by side (seats 1-2 against 3-4) above a shared forge yard, with a third below each main and a forward base for the pair under the yard. Rich bases on lava-ringed islands on the wings and bases by the side edges are fought over by both teams; the relic waits in the wide gate of solid ground in the middle." },
   "CF": { name: "Copperfen", theme: "temperate", size: 128, players: 2, sym: "rot2", fixed: true, seats: { 2: [0, 1] },
-          desc: "Compact duel across the Copper Run: the river winds from corner to corner round an island with the watch spire. A main and three expansions each; cross by the island's bridges or the long way over a flank bridge past a far base." },
+          desc: "Compact duel across the Copper Run: the river winds from corner to corner round an island with the watch spire. A main and four expansions each, two of them on river islets as near to either player; cross by the island's bridges or the long way over an islet on either flank." },
   "IE": { name: "Ironwood Expanse", theme: "autumn", size: 152, players: 2, sym: "rot2", fixed: true, seats: { 2: [0, 1] },
-          desc: "Large duel across the Ironwater: six bases each, a broad bridge in the middle and a flank bridge on each wing, a plateau base over the river, ironwood forests with hunters' trails through them." },
+          desc: "Large duel across the Ironwater: seven bases each, a broad bridge in the middle and a flank bridge on each wing, a plateau base over the river, ironwood forests with hunters' trails through them." },
   // the tutorial's own map (never offered in the lobby)
   "TU": { name: "Training Grounds", theme: "temperate", size: 56, players: 2, sym: "rot2", fixed: true, hidden: true, seats: { 2: [0, 1] },
           desc: "The tutorial's small valley: your base in one corner, the Court outpost in the other." },
@@ -178,9 +178,9 @@ const MAPS = {
           seats: { 2: [0, 3], 3: [0, 2, 4], 4: [0, 1, 3, 4], 5: [0, 1, 2, 3, 4], 6: [0, 1, 2, 3, 4, 5] },
           desc: "Six thrones round a crater on an island in a sea of lava, every one alike: a high main, a sheltered natural, a rich base on the crater's rim, and a contested base and watch spire between each pair of neighbours. The relic waits on the crater hill in the middle, open to all." },
   "RG": { name: "Rimeglass Gorge", theme: "snow", size: 136, players: 2, sym: "rot2", fixed: true, seats: { 2: [0, 1] },
-          desc: "Duel over a frozen gorge: each side holds a highland shelf with its natural and a safe third, and three ramps down into the gorge, where two exposed bases sit under its cliffs and bridges cross the ice." },
+          desc: "Duel over a frozen gorge: each side holds a highland shelf with its natural and a safe third, and three ramps down into the gorge, where two exposed bases sit under its cliffs and bridges cross the ice; a contested base waits at each end of the gorge." },
   "TS": { name: "Three Springs", theme: "desert", size: 156, players: 3, sym: "rot3", fixed: true, seats: { 2: [0, 1], 3: [0, 1, 2] },
-          desc: "Three players round a hill where three springs rise: every player's land lies between two streams, each with an inner and an outer bridge, and the ground round the hill's foot is open to all. The relic waits on the hill." },
+          desc: "Three players round a hill where three springs rise: every player's land lies between two streams, each with a bridge near the hill and a contested base where it sinks short of the shore, and the ground round the hill's foot is open to all. The relic waits on the hill." },
   "WL": { name: "Uncharted Wilds", size: 128, players: 4, sym: "none", style: "wild", blind: true, desc: "Irregular, unmirrored and unexplored: you only learn the land by scouting it." },
 };
 const MAP_ALIAS = { "CR": "FB", "HL": "FB", "TR": "CF", "RB": "IE" };   // retired random maps
@@ -561,117 +561,140 @@ const FIXED_MAPS = {
     spires: [[110, 48]],
     relics: [[87, 87]],
   },
-  // 4 players: a frozen river runs down the middle of the basin from edge to edge, widening into an ice lake round
-  // the island in the centre. Each player has a high main tucked in its corner with its ramp into the natural, a
-  // third along the top (bottom) edge by the river bridge, and shares a rich base by the side edge with its
-  // neighbour on the same bank. Across the river: a bridge near each end and the long bridge over the lake through
-  // the island, where the watch spire stands. Pine woods, mesas and rock ridges break up each bank; a relic sits on
-  // the ridge between the two players of a bank
+  // 4 players: a frozen river runs down the middle of the basin from edge to edge, splitting round an islet by
+  // the top (bottom) edge and widening into an ice lake round the island in the centre. Each player has a high
+  // main tucked in its corner whose ramp lands on a shelf with two ways down: into the natural, or out to the third
+  // along the top (bottom) edge. Contested ground: the islet base by the edge, bridged from both banks and shared
+  // with the neighbour across the river, and two bases on the line between the two players of a bank (a rich one
+  // by the side edge and one at the head of the long lake bridge). Across the river: the islet near each end and
+  // the long bridge over the lake through the island, where the watch spire stands. Pine woods, rock ridges and a
+  // watch hill split each bank into lanes; a relic sits between the two bases the bank's players share
   "FB": {
     lv: [
       [2, { c: [18, 18, 15], j: 1.5 }],
-      [1, { c: [15, 48, 11], j: 1.5 }], [1, { s: [16, 44, 27, 31, 6], j: 1 }],
-      // a watch hill over the lake shore (ramp from the natural's side) and mesas along the ridge between the
-      // bank's two players
-      [1, { c: [50, 50, 5.6], j: 1.2 }],
-      [1, { p: [[37, 58], [45, 57], [49, 63], [43, 67], [36, 65]], j: 1.2 }],
+      [1, { c: [15, 46, 11], j: 1.5 }], [1, { s: [16, 42, 27, 31, 6], j: 1 }], [1, { r: [0, 36, 8, 52] }],
+      // a watch hill over the lake shore (ramp from the natural's side)
+      [1, { c: [53, 50, 6.8], j: 1.2 }],
     ],
-    ramps: [[14, 14, 27, 36], [15, 48, 38, 50], [50, 50, 42, 42, 2.4]],
+    // main -> shelf, shelf -> third, natural -> the field, up the watch hill
+    ramps: [[14, 14, 27, 36], [24, 37, 40, 36], [15, 46, 38, 50], [53, 50, 44, 42, 2.4]],
     bases: [
       { x: 14, y: 14, lv: 2, tag: "main" },
-      { x: 13, y: 47, lv: 1, tag: "nat", face: 180, flip: true },
-      { x: 44, y: 13, lv: 0, tag: "third", face: -90 },
-      { x: 15, y: 74, lv: 0, tag: "mid", lay: "half", face: 180 },
+      { x: 13, y: 45, lv: 1, tag: "nat", face: 180, flip: true },
+      { x: 45, y: 13, lv: 0, tag: "third", face: -90 },
+      // shared with the neighbour on the same bank: the rich base by the side edge and the lake bridge's head
+      { x: 14, y: 74, lv: 0, tag: "mid", lay: "half", face: 180 },
+      { x: 42, y: 74, lv: 0, tag: "mid", lay: "half", face: 180 },
+      // shared with the neighbour across the river: the islet by the edge
+      { x: 74, y: 14, lv: 0, tag: "mid", lay: "half", face: -90 },
     ],
-    // the frozen river down the middle (its mirror image doubles it into a braided channel) and the lake ring
-    // round the island
-    water: [{ l: [[73, -3], [73, 20], [72, 40], [73, 58]], w: 2.4, j: 1.4 },
-            { l: _arc(74, 74, 14.5, 0, 360, 48, 1.5), w: 4.4, j: 1.2 },
-            // frozen ponds
-            { c: [60, 24, 2.6], j: 1 }],
-    bridges: [{ l: [[64, 36], [84, 36]], w: 2.8 }, { l: [[50, 74], [98, 74]], w: 2.9 }],
-    rock: [{ s: [36, 26, 40, 34, 1.7], j: 0.8 }, { c: [58, 60, 2.0], j: 1 }, { s: [26, 62, 31, 66, 1.6], j: 0.8 }, { c: [62, 46, 1.8], j: 0.8 },
-           { c: [30, 30, 1.6], j: 0.6 }, { c: [40, 96, 2.2], j: 1 }],
-    forest: [{ l: [[54, 3], [66, 5]], w: 2.6, j: 1.2 }, { p: [[30, 60], [36, 58], [37, 64], [32, 66]], j: 1 },
-             { c: [60, 64, 2.6], j: 1 }, { l: [[2, 58], [4, 63]], w: 2.2, j: 1 },
-             { p: [[56, 12], [64, 14], [64, 22], [57, 20]], j: 1.2 }, { l: [[30, 86], [36, 90]], w: 2.2, j: 1 }, { c: [60, 36, 2.2], j: 1 }],
-    trails: [],
+    // the frozen river (its mirror image is the other arm round the islet; below the islet the two run together
+    // into a braided channel) and the lake ring round the island
+    water: [{ l: [[59, -3], [59, 10], [61, 21], [66, 29], [72, 35], [73, 44], [73, 58]], w: 2.4, j: 1.2 },
+            { l: _arc(74, 74, 14.5, 0, 360, 48, 1.5), w: 4.4, j: 1.2 }],
+    bridges: [{ l: [[54, 22], [68, 22]], w: 2.8 }, { l: [[50, 74], [98, 74]], w: 2.9 }],
+    rock: [{ c: [58, 60, 2.0], j: 1 },
+           // dead ground filled in: between the main and natural cliffs at the edge, behind the third's coal
+           { r: [0, 28, 9, 46], j: 1 }, { r: [0, 52, 6, 57], j: 1 }, { p: [[32, 0], [40, 0], [39, 5], [33, 9]], j: 1 }],
+    // pines: a wood between the third's road and the field, one between the natural's road and the lake bridge's
+    // head, a belt below the natural, copses by the river
+    forest: [{ p: [[44, 27], [56, 28], [60, 37], [50, 41], [42, 35]], j: 1.3 },
+             { p: [[26, 58], [36, 57], [38, 63], [30, 66], [24, 63]], j: 1.2 },
+             { l: [[0, 60], [10, 60]], w: 2.4, j: 1 },
+             { c: [60, 66, 2.6], j: 1 }, { p: [[61, 32], [72, 36], [72, 57], [61, 56], [64, 44]], j: 1.2 }, { c: [38, 42, 3], j: 1 }, { c: [46, 59, 2.4], j: 1 }],
     spires: [[73, 73]],
-    relics: [[47, 73]],
+    relics: [[25, 73]],
   },
-  // 2v2: a lava channel runs across the map between the two teams. Allies' mains sit in the top (bottom) corners,
-  // both ramps down into a shared forge yard holding their naturals, with two exits; each player's exposed far
-  // base sits out on the flank by an edge bridge. The channel rings an island on each wing holding a rich base
-  // (a bridge onto it from either side), and leaves a wide gate of solid ground in the middle where the relic
-  // stands between rock pillars. A watch spire over the gate on each side
+  // 2v2: lava splits the map between the two teams. Allies' mains sit in the top (bottom) corners, both ramps down
+  // into a shared forge yard holding their naturals. The yard has three ways down: one out to each player's third
+  // on the flank below its main, and one in the middle towards the front. There the allies share a forward base
+  // under the yard, and every player has two bases contested with the enemy across the front: a rich base on a
+  // lava-ringed island on the wing (a bridge onto it from either side) and one on the solid ground by the side
+  // edge. Between the islands the lava leaves a wide gate of solid ground in the middle where the relic stands
+  // between rock pillars. A watch spire over the gate on each side
   "TF": {
     lv: [
       [1, { s: [44, 17, 74, 17, 12], j: 1.5 }], [1, { r: [40, 0, 74, 6] }],
       [2, { c: [17, 17, 15], j: 1.5 }],
-      // mesas in the field before the front
-      [1, { p: [[26, 30], [33, 28], [36, 35], [30, 38]], j: 1.2 }], [1, { c: [62, 46, 4.2], j: 1.2 }],
     ],
-    ramps: [[14, 14, 44, 20], [56, 18, 54, 50]],
+    // main -> yard, yard -> the front, yard -> the flank and the third
+    ramps: [[14, 14, 44, 20], [56, 18, 54, 50], [38, 22, 24, 40]],
     bases: [
       { x: 14, y: 14, lv: 2, tag: "main" },
-      { x: 58, y: 14, lv: 1, tag: "nat", face: -90, flip: true },
-      { x: 13, y: 46, lv: 0, tag: "far", face: 180 },
+      { x: 52, y: 14, lv: 1, tag: "nat", face: -90, flip: true },
+      { x: 13, y: 46, lv: 0, tag: "third", face: 180 },
+      // shared with the ally: the forward base under the yard
+      { x: 74, y: 44, lv: 0, tag: "mid", lay: "half", face: -90 },
+      // contested with the enemy across the front: the island and the edge
       { x: 40, y: 74, lv: 0, tag: "mid", lay: "half", face: 180 },
+      { x: 11, y: 74, lv: 0, tag: "mid", lay: "half", face: 0 },
     ],
-    // the lava: from the edge to the island's moat, and from the moat towards the gate
-    water: [{ l: [[-3, 74], [24, 74]], w: 2.8, j: 1.2 },
-            { l: _arc(40, 74, 16.5, 0, 360, 48, 2), w: 2.6, j: 1.2 },
-            { l: [[56, 74], [63, 74]], w: 2.8, j: 1.2 }],
-    bridges: [{ l: [[11, 66], [11, 82]], w: 2.8 }, { l: [[40, 51], [40, 63]], w: 2.8 }],
-    rock: [{ c: [70, 42, 2.4], j: 1 }, { c: [67, 68, 2.2], j: 1 }, { c: [74, 11, 3], j: 1 }, { s: [46, 40, 50, 46, 1.6], j: 0.8 },
-           { c: [8, 30, 1.8], j: 0.8 }],
-    // woods: the flank by the far base, by the yard's exit, along the island's shore
-    forest: [{ l: [[3, 56], [3, 62]], w: 2.4, j: 1.2 }, { p: [[20, 30], [26, 32], [28, 40], [22, 42], [18, 37]], j: 1.3 },
-             { c: [74, 27, 2.6], j: 1 }, { c: [60, 58, 2.4], j: 1 }],
-    trails: [],
+    // the lava: the moat round the island and the channel from the moat towards the gate
+    water: [{ l: _arc(40, 74, 16.5, 0, 360, 48, 2), w: 2.6, j: 1.2 }, { c: [64, 21, 2.4], j: 1 }, { c: [74, 64, 2.4], j: 1 },
+            { l: [[56, 74], [61, 74]], w: 2.8, j: 1.2 }],
+    bridges: [{ l: [[47, 51], [47, 64]], w: 2.8 }],
+    rock: [{ c: [65, 64, 2.2], j: 1 }, { c: [74, 11, 3], j: 1 }, { c: [8, 30, 1.8], j: 0.8 },
+           // dead ground filled in: between the main's cliff and the third at the edge
+           { c: [1, 31, 4.5], j: 1 }, { l: [[6, 34], [18, 33]], w: 1.8, j: 0.8 },
+           // outcrops in front of the third and on the approach to the gate
+           { c: [28, 45, 2.6], j: 1 }, { c: [66, 51, 2.2], j: 1 }],
+    // woods: the flank below the third, along the island's shore, and woods splitting the field under the yard
+    // into a way to the third, a way to the island bridge and a way to the forward base
+    forest: [{ p: [[0, 54], [10, 55], [12, 61], [0, 62]], j: 1.2 }, { c: [60, 58, 2.4], j: 1 },
+             { p: [[54, 42], [63, 42], [64, 52], [56, 54], [52, 48]], j: 1.2 },
+             { p: [[38, 31], [50, 31], [52, 38], [45, 44], [37, 40]], j: 1.3 }, { p: [[21, 54], [31, 51], [34, 57], [27, 62], [19, 60]], j: 1.3 }],
     spires: [[73, 55]],
     relics: [[73, 73]],
   },
   // small duel across a river: the Copper Run winds from corner to corner between the players and rings an island
-  // in the middle, where the watch spire stands. Each side has a high main with its ramp into the natural, a safe
-  // third along the top edge and an exposed far base down the side by the flank bridge; three ways over the
-  // water: a bridge onto the island from either bank (the short, narrow middle way) and a flank bridge at each
-  // end (long ways round past a far base). Fen pools, reed beds and willow woods break up the banks; a relic waits
-  // in each pocket of land beyond the river's mouths
+  // in the middle, where the watch spire stands. Each side has a high main whose ramp lands on a shelf with two ways
+  // down: on into the natural, or out to the third along the top edge. The natural has a second ramp down to the
+  // road to the far base on the side edge; past that, two contested river islets on the flanks, each bridged from
+  // both banks and as far from either main. Three ways over the water: a bridge onto the middle island from either
+  // bank (the short way) and a flank way at each end over an islet. Fen pools, reed beds and willow woods split the
+  // banks into lanes; a relic waits in each pocket of land by the river's mouths
   "CF": {
     lv: [
       [2, { c: [17, 17, 14], j: 1.5 }],
-      [1, { c: [15, 45, 11], j: 1.5 }], [1, { s: [16, 42, 26, 30, 6], j: 1 }],
-      // a knoll overlooking the way out of the natural (a ramp up from the island side), a mesa by the third
-      [1, { c: [47, 29, 5.6], j: 1.2 }], [1, { s: [64, 10, 70, 16, 3.6], j: 1.2 }],
+      [1, { c: [15, 45, 11], j: 1.5 }], [1, { s: [16, 42, 26, 30, 6], j: 1 }], [1, { r: [0, 35, 8, 53] }],
+      // a mesa by the third
+      [1, { s: [66, 10, 72, 16, 3.6], j: 1.2 }],
     ],
-    // (the natural's back door: a narrow ramp down onto the trail through the wood below it)
-    ramps: [[14, 14, 27, 35], [15, 45, 38, 50], [14, 45, 14, 66, 1.2], [47, 29, 55, 37, 2.4]],
+    // main -> shelf, shelf -> third, natural -> the field, natural -> the road down to the far base
+    ramps: [[14, 14, 27, 35], [26, 30, 40, 22], [15, 45, 38, 50], [18, 45, 18, 66]],
     bases: [
       { x: 14, y: 14, lv: 2, tag: "main" },
-      { x: 14, y: 44, lv: 1, tag: "nat", face: 180, flip: true },
-      { x: 43, y: 14, lv: 0, tag: "third", face: -90 },
-      { x: 14, y: 86, lv: 0, tag: "far", face: 180 },
+      { x: 14, y: 44, lv: 1, tag: "nat", face: 200, flip: true },
+      { x: 49, y: 13, lv: 0, tag: "third", face: -90 },
+      { x: 14, y: 78, lv: 0, tag: "far", face: 160 },
+      // the islet on the river (on the line between the two halves: as far from either main)
+      { x: 34, y: 94, lv: 0, tag: "mid", face: 135 },
     ],
-    // the river (one arm; the half turn adds the other) and the moat round the island
-    water: [{ l: [[-4, 132], [6, 122], [16, 114], [26, 108], [34, 100], [39, 92], [41, 84], [43, 78], [49, 74], [55, 72]], w: 2.5, j: 1.1 },
+    // the river (one arm; the half turn adds the other), the moat round the islet and the one round the island
+    water: [{ l: [[-4, 132], [6, 122], [16, 114], [24, 106]], w: 2.5, j: 1.1 },
+            { l: [[43, 83], [47, 77], [55, 72]], w: 2.5, j: 1.1 },
+            { l: _arc(34, 94, 15, 0, 360, 40, 1), w: 2.4, j: 0.8 },
             { l: _arc(64, 64, 12.5, 0, 360, 48, 1), w: 2.4, j: 0.8 },
             // fen pools
-            { p: [[33, 60], [40, 57], [44, 62], [39, 67], [34, 66]], j: 1.2 }, { c: [86, 20, 2.6], j: 1 }, { c: [27, 92, 2.4], j: 1 }],
-    bridges: [{ l: [[34, 86], [48, 86]], w: 2.8 }, { l: [[46, 64], [57, 64]], w: 2.8 }],
-    rock: [{ s: [54, 44, 58, 50, 1.6], j: 0.8 }, { c: [24, 80, 2.0], j: 1 }, { c: [62, 28, 2.0], j: 1 }, { s: [104, 6, 108, 12, 1.6], j: 0.8 },
-           { c: [59, 58, 1.4], j: 0.5 }, { c: [52, 96, 2.2], j: 1 }],
-    // woods: willows on the banks (gaps where the roads run), the wood between natural and far base with the
-    // hunters' trail, a copse on the island, woods by the river's mouths
-    forest: [{ p: [[2, 59], [20, 58], [26, 64], [21, 73], [2, 74]], j: 1.4 },
-             { l: [[18, 106], [28, 100]], w: 2, j: 1 }, { l: [[50, 80], [56, 78]], w: 1.8, j: 0.8 },
-             { l: [[60, 40], [70, 38], [78, 34]], w: 2.4, j: 1.3 },
+            { p: [[33, 60], [40, 57], [44, 62], [39, 67], [34, 66]], j: 1.2 }],
+    bridges: [{ l: [[34, 73], [34, 84]], w: 2.8 }, { l: [[44, 94], [55, 94]], w: 2.8 }, { l: [[46, 64], [57, 64]], w: 2.8 }],
+    rock: [{ s: [54, 44, 58, 50, 1.6], j: 0.8 }, { c: [62, 28, 2.0], j: 1 }, { s: [104, 6, 108, 12, 1.6], j: 0.8 },
+           { c: [59, 58, 1.4], j: 0.5 }, { c: [70, 47, 2.6], j: 1 },
+           // dead ground filled in: between the main and natural cliffs at the edge, behind the third's coal
+           { r: [0, 26, 9, 42], j: 1 }, { p: [[30, 0], [40, 0], [38, 6], [32, 10]], j: 1 }],
+    // woods: willows on the banks (gaps where the roads run), a wood between the natural's two roads, a copse on
+    // the island, woods by the river's mouths, and thickets that split the banks into lanes: one between the
+    // natural's road and the third's, one filling the land behind the third
+    forest: [{ p: [[22, 59], [28, 61], [28, 68], [22, 68]], j: 1.2 }, { p: [[0, 100], [14, 99], [20, 104], [14, 114], [0, 118]], j: 1.3 },
+             { l: [[50, 80], [56, 78]], w: 1.8, j: 0.8 },
+             { p: [[38, 32], [50, 30], [58, 36], [54, 44], [44, 47], [38, 41]], j: 1.3 },
+             { p: [[58, 0], [118, 0], [106, 10], [96, 15], [86, 14], [76, 20], [60, 20]], j: 1.4 },
+             { l: [[56, 40], [64, 42]], w: 2.2, j: 1 },
              { c: [66, 58, 2.0], j: 0.6 },
-             { p: [[88, 4], [100, 3], [98, 12], [90, 12]], j: 1.2 }, { l: [[116, 3], [126, 8]], w: 2.4, j: 1 },
+             { l: [[116, 3], [126, 8]], w: 2.4, j: 1 },
              { c: [44, 110, 3.2], j: 1.2 }, { c: [30, 122, 2.8], j: 1.2 }],
-    trails: [{ l: [[12, 56], [15, 66], [10, 77]], w: 1 }],
     spires: [[63, 63]],
-    relics: [[10, 108]],
+    relics: [[6, 92]],
   },
   // the tutorial: a small valley, the student's main in one corner and the Court outpost (the same plateau) in the
   // other, woods in the empty corners and a copse on the way
@@ -683,51 +706,64 @@ const FIXED_MAPS = {
     forest: [{ p: [[36, 2], [54, 2], [54, 20], [44, 18], [38, 10]], j: 1.2 }, { c: [32, 34, 2.2], j: 0.8 }],
   },
   // large duel across the Ironwater: the river winds through the middle from side to side, so each player holds a
-  // bank. Six bases each: a high main in the corner, its natural below, a third along the top edge, a base on the
-  // inner plateau overlooking the middle (exposed), one out at the far end of the top edge (safe but long to
-  // reach) and one at the river's mouth (by the flank bridge, exposed). Three bridges: a broad one in the middle
-  // and a flank bridge on each wing; the ironwood forests between them have hunters' trails through. A watch
-  // spire by each flank bridge on its own bank, a relic in the far corner of each bank
+  // bank. Seven bases each: a high main in the corner whose ramp lands on a shelf with two ways down (into the
+  // natural below, or out to the third along the top edge), a base on the inner plateau overlooking the middle
+  // (exposed), one at the river's mouth (by the flank bridge, exposed), one out at the far end of the top edge, and
+  // past it a contested base by the enemy's flank bridge, as far from either main. Three bridges: a broad one in the
+  // middle and a flank bridge on each wing; the ironwood forests split each bank into lanes and have hunters'
+  // trails through. A watch spire by each flank bridge on its own bank, a relic in the far corner of each bank
   "IE": {
     lv: [
       [2, { c: [18, 18, 15], j: 1.5 }],
-      [1, { c: [15, 48, 12], j: 1.5 }], [1, { s: [16, 45, 27, 32, 7], j: 1 }],
+      [1, { c: [15, 48, 12], j: 1.5 }], [1, { s: [16, 45, 27, 32, 7], j: 1 }], [1, { r: [0, 37, 8, 57] }],
       [1, { c: [54, 60, 11], j: 1.5 }],
-      // mesas: high ground with no way up
-      [1, { c: [70, 10, 7], j: 1.5 }], [1, { p: [[118, 18], [128, 12], [134, 20], [126, 28]], j: 1.4 }],
+      // a mesa: high ground with no way up
+      [1, { c: [70, 10, 7], j: 1.5 }],
     ],
-    // (the natural's back door: a narrow ramp down onto the trail through the wood below it)
-    ramps: [[14, 14, 27, 37], [15, 48, 40, 51], [54, 60, 38, 50], [54, 60, 74, 56], [14, 48, 14, 70, 1.2]],
+    // main -> shelf, shelf -> third, natural -> the field, the plateau's two ramps (the natural's back door: a
+    // narrow ramp down onto the trail through the wood below it)
+    ramps: [[14, 14, 27, 37], [25, 40, 40, 38], [15, 48, 40, 51], [54, 60, 38, 50], [54, 60, 74, 56], [14, 48, 14, 70, 1.2]],
     bases: [
       { x: 14, y: 14, lv: 2, tag: "main" },
       { x: 14, y: 47, lv: 1, tag: "nat", face: 180, flip: true },
-      { x: 45, y: 14, lv: 0, tag: "third", face: -90 },
+      { x: 46, y: 14, lv: 0, tag: "third", face: -90 },
       { x: 54, y: 60, lv: 1, tag: "third", face: 200 },
       { x: 98, y: 14, lv: 0, tag: "far", face: -90 },
       { x: 16, y: 88, lv: 0, tag: "far", face: 180 },
+      // by the enemy's flank bridge, on the line between the two halves
+      { x: 115, y: 35, lv: 0, tag: "mid" },
     ],
     // the river (one half; the half turn adds the other)
     water: [{ l: [[-3, 104], [12, 105], [26, 102], [36, 97], [48, 96], [58, 89], [66, 81], [76, 76]], w: 2.6, j: 1.1 },
-            { c: [26, 122, 4.5], j: 1.5 }, { p: [[86, 26], [94, 24], [98, 30], [92, 35]], j: 1.2 }],
+            { p: [[86, 26], [94, 24], [98, 30], [92, 35]], j: 1.2 }],
     bridges: [{ l: [[76, 68], [76, 84]], w: 3.1 }, { l: [[42, 90], [42, 104]], w: 2.8 }],
-    rock: [{ s: [36, 27, 40, 35, 1.8], j: 0.8 }, { s: [118, 40, 126, 36, 1.8], j: 0.8 }, { c: [64, 36, 2.4], j: 1 },
-           { c: [84, 62, 2.4], j: 1 }, { c: [68, 70, 1.8], j: 0.8 }, { s: [30, 82, 34, 76, 1.6], j: 0.8 }],
+    rock: [{ c: [64, 36, 2.8], j: 1 }, { c: [71, 48, 2.2], j: 1 }, { c: [84, 62, 2.4], j: 1 }, { c: [68, 70, 1.8], j: 0.8 }, { s: [30, 82, 34, 76, 1.6], j: 0.8 },
+           // dead ground filled in: between the main and natural cliffs at the edge, behind the third's coal
+           { r: [0, 27, 9, 47], j: 1 }, { p: [[32, 0], [40, 0], [39, 5], [33, 9]], j: 1 }],
     // ironwood: the wood below each natural with a hunters' trail and the natural's back door, a forest in the
-    // middle of each bank with another trail, belts along the edges, willows on the banks
+    // middle of each bank with another trail, a wood between the third's road and the field, one between the
+    // natural's road and the river, belts along the edges, willows on the banks
     forest: [{ p: [[2, 63], [22, 62], [28, 69], [22, 77], [2, 78]], j: 1.4 },
              { p: [[74, 30], [88, 40], [100, 44], [104, 54], [92, 56], [78, 46], [70, 40]], j: 1.5 },
+             { p: [[40, 32], [52, 29], [58, 36], [52, 44], [42, 42]], j: 1.3 },
+             { c: [36, 74, 2.6], j: 1 }, { c: [35, 58, 2.2], j: 1 },
              { l: [[120, 4], [146, 8]], w: 3, j: 1.3 }, { l: [[58, 22], [64, 24]], w: 2.2, j: 1 },
-             { p: [[136, 36], [148, 34], [149, 46], [138, 44]], j: 1.3 }, { c: [30, 112, 3.4], j: 1.2 },
-             { l: [[52, 102], [62, 98]], w: 2, j: 1 }, { c: [110, 30, 3.2], j: 1.2 }],
+             { p: [[136, 36], [148, 34], [149, 46], [138, 44]], j: 1.3 },
+             { l: [[52, 102], [62, 98]], w: 2, j: 1 },
+             // woods breaking up the open ground: under the plateau by the river, behind the contested base
+             { p: [[44, 77], [54, 75], [57, 82], [48, 87]], j: 1.2 },
+             { p: [[108, 2], [122, 3], [131, 13], [124, 21], [111, 19]], j: 1.3 }],
     trails: [{ l: [[14, 60], [17, 71], [26, 82]], w: 1 }, { l: [[68, 34], [86, 46], [98, 50], [106, 58]], w: 1 }],
     spires: [[27, 92]],
     relics: [[138, 26]],
   },
-  // duel in the snow over a gorge: each player holds a highland shelf (its main a step higher still, with the
-  // natural and a safe third up on the shelf); between the shelves a deep gorge runs from corner to corner with a
-  // frozen stream in its bed. Three ramps lead down from each shelf, so the shelf's edge is the line to hold; down
-  // in the gorge each side has two exposed bases under its cliffs, and the stream is crossed by a long bridge in the
-  // middle and a bridge at each wing. A watch spire at each end of the middle bridge, a relic at each end of the gorge
+  // duel in the snow over a gorge: each player holds a highland shelf (its main a step higher still, its ramp
+  // landing between the natural below it and the road out to the third along the top edge); between the shelves a
+  // deep gorge runs from corner to corner with a frozen stream in its bed. Three ramps lead down from each shelf,
+  // so the shelf's edge is the line to hold; down in the gorge each side has two exposed bases under its cliffs, the
+  // stream is crossed by a long bridge in the middle and a bridge at each wing, and it rises short of the gorge's
+  // ends, where a contested base sits on dry ground as far from either main. Pine woods and rock split the shelf
+  // into roads to the ramps. A watch spire at each end of the middle bridge, a relic in each end of the gorge
   "RG": {
     lv: [
       // the highland shelf (the half turn adds the other player's)
@@ -735,33 +771,46 @@ const FIXED_MAPS = {
                  [30, 72], [20, 76], [18, 86], [8, 94], [6, 100], [-3, 108]], j: 1.6 }],
       [2, { c: [16, 16, 13.5], j: 1.5 }],
     ],
-    ramps: [[14, 14, 32, 32], [18, 70, 34, 86], [40, 40, 64, 64], [70, 18, 86, 34]],
+    // main -> shelf, then the shelf's three ramps down into the gorge
+    ramps: [[14, 14, 20, 40], [18, 70, 34, 86], [40, 40, 64, 64], [70, 18, 86, 34]],
     bases: [
       { x: 14, y: 14, lv: 2, tag: "main" },
-      { x: 14, y: 46, lv: 1, tag: "nat", face: 180, flip: true },
+      { x: 13, y: 46, lv: 1, tag: "nat", face: 180, flip: true },
       { x: 48, y: 14, lv: 1, tag: "third", face: -90 },
       { x: 24, y: 90, lv: 0, tag: "far", face: 155 },
       { x: 90, y: 24, lv: 0, tag: "far", face: -65 },
+      // the gorge's end, past the stream's spring (on the line between the two halves)
+      { x: 14, y: 122, lv: 0, tag: "mid", face: 135 },
     ],
-    // the frozen stream down the gorge (one half; the half turn adds the other), frozen ponds on the shelf
-    water: [{ l: [[-3, 139], [10, 126], [20, 118], [30, 110], [42, 96], [54, 84], [62, 72], [68, 68]], w: 2.5, j: 1.1 },
-            { c: [36, 40, 2.8], j: 1.1 }, { p: [[60, 6], [68, 4], [70, 10], [63, 12]], j: 1 }],
+    // the frozen stream down the gorge (one half; the half turn adds the other), rising short of the gorge's end;
+    // frozen ponds on the shelf
+    water: [{ l: [[24, 110], [30, 104], [42, 96], [54, 84], [62, 72], [68, 68]], w: 2.5, j: 1.1 },
+            { p: [[60, 6], [68, 4], [70, 10], [63, 12]], j: 1 }, { c: [3, 33, 3.5], j: 1 }],
     bridges: [{ l: [[60, 60], [76, 76]], w: 3.4 }, { l: [[31, 91], [45, 105]], w: 3.2 }],
-    rock: [{ c: [44, 72, 2.2], j: 1 }, { c: [72, 46, 2.0], j: 1 }, { s: [28, 28, 32, 24, 1.4], j: 0.6 }, { c: [58, 92, 1.8], j: 0.8 },
-           { c: [8, 70, 2.0], j: 1 }, { c: [46, 102, 2.0], j: 1 }, { s: [96, 40, 100, 46, 1.6], j: 0.8 }],
-    // pines along the shelf's rim and in its corners, a wood in the gorge by each wing bridge
-    forest: [{ l: [[40, 26], [50, 30], [58, 26]], w: 2.4, j: 1.2 }, { p: [[4, 60], [14, 62], [16, 70], [6, 74]], j: 1.2 },
-             { c: [30, 52, 2.6], j: 1 }, { l: [[110, 4], [122, 8]], w: 2.4, j: 1.2 }, { c: [52, 108, 2.8], j: 1.1 },
-             { c: [84, 54, 2.4], j: 1 }, { p: [[62, 86], [70, 82], [72, 90], [64, 92]], j: 1.1 }],
-    trails: [],
+    rock: [{ c: [44, 72, 2.2], j: 1 }, { c: [72, 46, 2.0], j: 1 }, { c: [58, 92, 1.8], j: 0.8 },
+           { c: [8, 70, 2.0], j: 1 }, { s: [96, 40, 100, 46, 1.6], j: 0.8 },
+           // dead ground filled in: behind the third's coal, behind the far bases
+           { p: [[30, 0], [40, 0], [39, 5], [33, 8]], j: 1 }, { c: [6, 86, 3], j: 1 },
+           // outcrops in the gorge
+           { c: [40, 112, 2.4], j: 1 }, { c: [62, 100, 2.4], j: 1 }, { c: [46, 60, 2.2], j: 1 }, { c: [37, 79, 2.0], j: 1 },
+           { c: [32, 35, 1.8], j: 0.8 }, { c: [86, 42, 2.0], j: 1 }],
+    // pines on the shelf between its roads (to the natural and the west ramp, to the middle ramp, to the third and
+    // the east ramp) and along its rim, a wood in the gorge by each wing bridge, woods round the gorge's ends
+    forest: [{ p: [[26, 46], [36, 43], [42, 51], [37, 61], [28, 60]], j: 1.3 },
+             { p: [[37, 27], [55, 25], [62, 31], [56, 40], [44, 40]], j: 1.3 },
+             { p: [[0, 58], [15, 60], [19, 69], [13, 76], [0, 78]], j: 1.3 }, { p: [[72, 0], [100, 0], [96, 7], [85, 15], [74, 14]], j: 1.3 },
+             { l: [[110, 4], [122, 8]], w: 2.4, j: 1.2 },
+             { c: [84, 54, 2.4], j: 1 }, { p: [[62, 86], [70, 82], [72, 90], [64, 92]], j: 1.1 },
+             { p: [[34, 120], [46, 122], [50, 134], [36, 136]], j: 1.3 }],
     spires: [[54, 72]],
-    relics: [[106, 12]],
+    relics: [[104, 12]],
   },
   // 3 players, free for all, round (rot3: drawn for the top player, turned twice): three springs rise at the foot
-  // of the hill in the middle and run out to the shore between each pair of neighbours, so every player's land is
-  // bounded by two streams. Each player has a high main on the shore, a natural and a third either side of it, a
-  // watch spire by its outer bridge; each stream has an inner and an outer bridge, and round the hill's foot,
-  // above the springs, the ground is open to all three. The relic waits on the hill.
+  // of the hill in the middle and run out between each pair of neighbours, sinking into an oasis pool short of the
+  // shore, so every player's land is bounded by two streams. Each player has a high main on the shore, a natural
+  // and a third either side of it and a watch spire by its third; each stream has a bridge near the hill, and past
+  // each pool, on dry ground by the shore, a contested base sits as far from either neighbour. Round the hill's
+  // foot, above the springs, the ground is open to all three. The relic waits on the hill.
   "TS": {
     lv: [[2, { c: [78, 21, 13], j: 1.5 }], [1, { c: [78, 78, 11], j: 1.2 }],
          // a knoll between the main and the hill, its ramp facing the hill
@@ -771,16 +820,19 @@ const FIXED_MAPS = {
       { x: 78, y: 22, lv: 2, tag: "main" },
       { x: 58.3, y: 40.9, lv: 0, tag: "nat" },
       { x: 104.5, y: 35.6, lv: 0, tag: "third" },
+      // on the line between two neighbours, past the pool where their stream sinks
+      { x: 133.4, y: 46, lv: 0, tag: "mid" },
     ],
-    // the shore beyond the ring, and one stream (the turns add the other two)
+    // the shore beyond the ring, and one stream (the turns add the other two) with its pool
     water: [{ l: _arc(78, 78, 93, 0, 360, 72), w: 19.5, j: 1.6 },
-            { l: [[97.1, 67.0], [108.6, 63.1], [117.0, 53.6], [129.2, 50.8], [138.0, 41.9], [149.0, 37.0]], w: 2.5, j: 1.1 },
+            { l: [[97.1, 67.0], [108.6, 63.1], [117.0, 53.6]], w: 2.5, j: 1.1 }, { c: [119, 52, 3.6], j: 1.2 },
             { c: [66, 64, 2.2], j: 1 }],
-    bridges: [{ l: [[103.0, 56.8], [109.6, 69.2]], w: 3.4 }, { l: [[125.9, 44.6], [132.5, 57.0]], w: 3.4 }],
-    rock: [{ c: [62, 54, 2.0], j: 1 }, { c: [86, 68, 1.4], j: 0.5 }, { s: [116, 70, 122, 74, 1.6], j: 0.8 }],
+    bridges: [{ l: [[103.0, 56.8], [109.6, 69.2]], w: 3.4 }],
+    rock: [{ c: [62, 54, 2.0], j: 1 }, { c: [86, 68, 1.4], j: 0.5 }, { s: [116, 70, 122, 74, 1.6], j: 0.8 }, { c: [89, 58, 2.0], j: 1 }],
     forest: [{ l: [[56, 14], [62, 9]], w: 2.6, j: 1.2 }, { l: [[96, 9], [102, 14]], w: 2.6, j: 1.2 }, { c: [120, 22, 2.8], j: 1.1 },
-             { c: [70, 50, 2.2], j: 1 }, { p: [[110, 76], [118, 80], [114, 88], [106, 84]], j: 1.2 }],
-    trails: [],
+             { c: [70, 50, 2.2], j: 1 }, { p: [[110, 76], [118, 80], [114, 88], [106, 84]], j: 1.2 },
+             // a wood filling the open shore beyond the natural
+             { p: [[34, 22], [47, 17], [53, 25], [46, 33], [36, 33]], j: 1.3 }],
     spires: [[121, 31]],
     relics: [[77, 77]],
   },
