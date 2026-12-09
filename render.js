@@ -1707,6 +1707,14 @@ const R = (() => {
       g.setLineDash([]);
       for (const [x, y] of [tk.pts[0], tk.pts[tk.pts.length - 1]]) { g.beginPath(); g.arc(px(x), px(y), 4 * k, 0, TAU); g.fillStyle = "#1a1410"; g.fill(); g.strokeStyle = "#e9d9a8"; g.lineWidth = 1.5 * k; g.stroke(); }
     }
+    // a siege mission's roads (opt.roads, points in tiles, w its half-width): the Causeway paved and pale, the supply
+    // roads as dirt tracks
+    (opt.roads || []).forEach((rd, i) => {
+      for (const [lw, col] of i ? [[rd.w * 2 + 1, "#0008"], [rd.w * 2 - 0.4, "#9c7f58"]] : [[rd.w * 2 + 1.2, "#000a"], [rd.w * 2, "#cdbf9c"], [0.5, "#8d7f66"]]) {
+        g.beginPath(); rd.pts.forEach(([x, y], j) => (j ? g.lineTo(px(x), px(y)) : g.moveTo(px(x), px(y))));
+        g.lineWidth = Math.max(1.4 * k, px(lw)); g.strokeStyle = col; g.stroke();
+      }
+    });
     // what each base holds: its coal patches as dark lumps, its vents as glowing aether (true positions, never smaller
     // than a few pixels so the small picture still reads); older hosts send only the bases: a gold lozenge for each
     if (pv.res) {
@@ -3647,6 +3655,356 @@ const R = (() => {
     return [];
   }
   const coopBuilding = { blockhouse };
+
+  // ---------- the Siege of Bellwether's kinds (the Cinder Combine): the Colossus, its haulers, and the mission's
+  // buildings (the gantry it is built in, the errands' structures, Bellwether Keep).
+  // Cinder Colossus, seen from above facing +x: a hexapod walking fortress. Six jointed legs (a tripod gait: three
+  // feet planted while the other three swing), an octagonal armoured citadel with ember-lit seams, a furnace prow with
+  // two glowing ports, the Great Bombard (a squat mortar on a turntable, turning on its own: trel, recoiling when it
+  // fires), an autocannon sponson on each flank and a quad flak mount aft (boss guns 0-2), twin stacks, and the owner's
+  // banners. It is drawn at its true size: about five tiles across.
+  function colossus(ctx, col, t, fl, anim, trel) {
+    const moving = fl & 1, ph = moving ? anim * 1.6 : 0;
+    const iron = mix("#4b4a4f", col, 0.12), ironDk = shade(iron, -0.55), ember = (k) => `rgba(255,${120 + 60 * k | 0},40,${0.55 + 0.35 * k})`;
+    const glow = 0.6 + 0.4 * Math.sin(t * 2.3), a0 = bossAge(0);
+    // legs: [hip x, side]; legs 0, 3, 4 swing together, then 1, 2, 5
+    const LEGS = [[44, -1], [0, -1], [-44, -1], [44, 1], [0, 1], [-44, 1]];
+    LEGS.forEach(([hx, sd], i) => {
+      const grp = i === 0 || i === 2 || i === 4 ? 0 : 1;
+      const p = moving ? Math.sin(ph * TAU + grp * Math.PI) : 0, lift = moving ? Math.max(0, Math.cos(ph * TAU + grp * Math.PI)) : 0;
+      const fx = hx * 1.25 + p * 18, fy = sd * (96 - lift * 8);
+      const kx = (hx + fx) / 2 + hx * 0.15, ky = sd * (70 + lift * 5);
+      // shadow of the foot, then thigh and shin as armoured struts with a piston between them
+      ellipse(ctx, fx + 3 + lift * 4, fy + 4 + lift * 4, 13, 9, `rgba(0,0,0,${0.3 - lift * 0.12})`);
+      line(ctx, hx, sd * 34, kx, ky, "#121114", 13, "round"); line(ctx, hx, sd * 34, kx, ky, metal(ctx, kx, ky, 20, iron, shade(iron, 0.35), ironDk), 9, "round");
+      line(ctx, (hx + kx) / 2, sd * 40, (kx + fx) / 2, (ky + fy) / 2, "#2b2a2e", 3);       // the piston
+      line(ctx, kx, ky, fx, fy, "#121114", 11, "round"); line(ctx, kx, ky, fx, fy, shade(iron, 0.1), 7, "round");
+      circle(ctx, kx, ky, 7.5, metal(ctx, kx - 2, ky - 2, 8, C.brass, C.brassLight, C.brassDark), "#2b1d08", 1);            // knee
+      circle(ctx, kx, ky, 2.6, col);
+      // the foot: a broad splayed pad (smaller while lifted), three toes pointing outward
+      ctx.save(); ctx.translate(fx, fy); ctx.rotate(Math.atan2(fy - ky, fx - kx)); const fs = 1 - lift * 0.15;
+      for (const ta of [-0.7, 0, 0.7]) { ctx.save(); ctx.rotate(ta); rrect(ctx, 2 * fs, -3 * fs, 12 * fs, 6 * fs, 2.5, "#2a292d", "#080809", 1); ctx.restore(); }
+      ellipse(ctx, 0, 0, 10 * fs, 8.5 * fs, metal(ctx, -3, -3, 10, "#3d3c40", "#6e6d72", "#151417"), "#080809", 1.2);
+      circle(ctx, 0, 0, 4 * fs, null, C.brassDark, 1.4);
+      ctx.restore();
+    });
+    // the hull: an octagon of plate with dark seams glowing where the furnaces are close
+    const hull = new Path2D();
+    hull.moveTo(-70, -26); hull.lineTo(-50, -42); hull.lineTo(46, -42); hull.lineTo(70, -24); hull.lineTo(70, 24); hull.lineTo(46, 42); hull.lineTo(-50, 42); hull.lineTo(-70, 26); hull.closePath();
+    ctx.fillStyle = "rgba(0,0,0,.35)"; ctx.save(); ctx.translate(3, 4); ctx.fill(hull); ctx.restore();
+    ctx.fillStyle = metal(ctx, -20, -16, 90, iron, shade(iron, 0.38), ironDk); ctx.fill(hull);
+    ctx.save(); ctx.clip(hull);
+    for (const x of [-46, -22, 22, 46]) { line(ctx, x, -44, x, 44, "rgba(0,0,0,.45)", 2); line(ctx, x + 1.5, -44, x + 1.5, 44, ember(glow * 0.5), 0.9); }
+    for (const y of [-30, 30]) line(ctx, -72, y, 72, y, "rgba(0,0,0,.4)", 1.6);
+    ctx.fillStyle = col; ctx.fillRect(-60, -42, 8, 84); ctx.fillRect(30, -42, 6, 84);          // the owner's bands
+    ctx.fillStyle = "rgba(255,255,255,.07)"; ctx.fillRect(-72, -42, 144, 10);
+    ctx.restore();
+    ctx.strokeStyle = "#09090a"; ctx.lineWidth = 1.6; ctx.stroke(hull);
+    rivets(ctx, [-62, -52, -40, -28, -16, -4, 8, 20, 32, 44, 56].flatMap((x) => [[x, -37], [x, 37]]), "#9d9ca2");
+    // the prow: an armoured furnace face with two glowing ports and a ram
+    ctx.beginPath(); ctx.moveTo(56, -30); ctx.lineTo(82, -12); ctx.lineTo(90, 0); ctx.lineTo(82, 12); ctx.lineTo(56, 30); ctx.closePath();
+    ctx.fillStyle = metal(ctx, 70, -8, 22, shade(iron, 0.1), shade(iron, 0.45), ironDk); ctx.fill(); ctx.strokeStyle = "#09090a"; ctx.lineWidth = 1.3; ctx.stroke();
+    for (const y of [-20, -10, 0, 10, 20]) line(ctx, 60, y, 86, y * 0.3, "rgba(0,0,0,.35)", 1);
+    for (const sy of [-1, 1]) {
+      circle(ctx, 76, sy * 9, 7, `rgba(255,140,40,${0.18 * glow})`);
+      rrect(ctx, 71, sy * 9 - 2.6, 10, 5.2, 2, ember(glow), "#1a0a02", 1);
+    }
+    line(ctx, 84, 0, 98, 0, "#151416", 6, "round"); line(ctx, 84, 0, 98, 0, "#5e5d62", 3, "round");
+    // the furnace vents (guns 3, 4) belch fire forward to either side of the ram when anything comes close
+    for (const i of [3, 4]) {
+      const sd = i === 3 ? -1 : 1, age = bossAge(i + 1), k = age < 0.42 ? 1 - age / 0.42 : 0, ang = bossTurret(i, sd * 0.45);
+      rrect(ctx, 66, sd * 9.6 - 3, 9, 6, 2, "#151416");
+      if (k > 0) flameJet(ctx, 74, sd * 9.6, ang, 96, 34, k, t + i);
+    }
+    // stacks and the furnace grate aft of the turret
+    rrect(ctx, -58, -14, 18, 28, 3, "#1c1b1e", "#050505", 1);
+    for (let k = 0; k < 4; k++) line(ctx, -55 + k * 4, -11, -55 + k * 4, 11, ember(0.5 + 0.5 * Math.sin(t * 5 + k)), 1.6, "butt");
+    for (const sy of [-24, 24]) { circle(ctx, -34, sy, 8.5, "#232125", "#050505", 1.2); circle(ctx, -34, sy, 5.6, "#0a0909"); circle(ctx, -34, sy, 8.5, null, C.brassDark, 1); circle(ctx, -34, sy, 3.5, `rgba(255,110,30,${0.25 * glow})`); }
+    // the flak mount aft (gun 2): four short barrels on a brass ring
+    { const ang = bossTurret(2, Math.PI), age = bossAge(3), kick = age < 0.15 ? -2 * (1 - age / 0.15) : 0;
+      circle(ctx, -48, 0, 9, metal(ctx, -50, -2, 9, C.brass, C.brassLight, C.brassDark), "#2b1d08", 1.2);
+      ctx.save(); ctx.translate(-48, 0); ctx.rotate(ang);
+      for (const by of [-4.5, -1.5, 1.5, 4.5]) rrect(ctx, 4 + kick, by - 1, 15, 2, 0.6, "#1c1b1e", "#000", 0.5);
+      if (age < 0.08) for (const by of [-3, 3]) circle(ctx, 20, by, 3, "rgba(255,220,120,.8)");
+      ctx.restore(); circle(ctx, -48, 0, 3, col); }
+    // the sponsons (guns 0, 1): a drum on each flank with twin autocannon
+    for (const i of [0, 1]) {
+      const sd = i ? 1 : -1, mx = 11, my = sd * 37, ang = bossTurret(i, sd * Math.PI / 2), age = bossAge(i + 1), kick = age < 0.3 ? -4 * (1 - age / 0.3) : 0;
+      circle(ctx, mx, my, 11, metal(ctx, mx - 3, my - 3, 11, shade(iron, 0.15), shade(iron, 0.5), ironDk), "#09090a", 1.2);
+      ctx.save(); ctx.translate(mx, my); ctx.rotate(ang);
+      for (const by of [-3, 3]) { rrect(ctx, 5 + kick, by - 1.6, 20, 3.2, 1, "#232226", "#000", 0.6); rrect(ctx, 22 + kick, by - 2.2, 4, 4.4, 0.8, C.brassDark); }
+      if (age < 0.1) { circle(ctx, 29, -3, 4, "rgba(255,200,90,.85)"); circle(ctx, 29, 3, 4, "rgba(255,200,90,.85)"); }
+      rrect(ctx, -6, -6, 11, 12, 2, shade(iron, 0.25), "#09090a", 0.8);
+      ctx.restore();
+    }
+    // the Great Bombard: a turntable, a short fat mortar with hoops and a bell mouth (main gun: trel), recoil on firing
+    circle(ctx, 8, 0, 27, "rgba(0,0,0,.3)");
+    circle(ctx, 6, 0, 26, metal(ctx, 0, -8, 26, shade(iron, 0.2), shade(iron, 0.55), ironDk), "#060607", 1.5);
+    for (let k = 0; k < 16; k++) { const a = k / 16 * TAU; circle(ctx, 6 + Math.cos(a) * 22.5, Math.sin(a) * 22.5, 1.3, "#a9a8ae"); }
+    ctx.save(); ctx.translate(6, 0); ctx.rotate(trel || 0);
+    const rc = a0 < 0.7 ? -10 * (1 - a0 / 0.7) * Math.min(1, a0 / 0.04 + 0.3) : 0;
+    rrect(ctx, -16, -15, 26, 30, 5, metal(ctx, -6, -8, 18, "#3a393d", "#706f75", "#151417"), "#060607", 1.2);          // the cradle
+    ctx.save(); ctx.translate(rc, 0);
+    const bg = ctx.createLinearGradient(0, -13, 0, 13); bg.addColorStop(0, "#77767c"); bg.addColorStop(0.35, "#48474c"); bg.addColorStop(1, "#151417");
+    rrect(ctx, -4, -12, 40, 24, 10, bg, "#060607", 1.3);
+    for (const x of [6, 16, 26]) { line(ctx, x, -12, x, 12, "#1a191c", 3.4, "butt"); line(ctx, x - 0.8, -12, x - 0.8, 12, C.brassDark, 1.1, "butt"); }
+    circle(ctx, 38, 0, 15, metal(ctx, 36, -5, 15, "#4a494e", "#8a898f", "#18171a"), "#060607", 1.3);                     // the bell mouth
+    circle(ctx, 38, 0, 10.5, "#0b0a0a"); circle(ctx, 38, 0, 10.5, null, "rgba(255,120,40,.35)", 1.5);
+    if (a0 < 0.22) { const k = 1 - a0 / 0.22; circle(ctx, 40, 0, 26 * k + 8, `rgba(255,170,60,${0.55 * k})`); circle(ctx, 40, 0, 12 * k + 4, `rgba(255,240,180,${k})`); }
+    ctx.restore();
+    circle(ctx, -6, 0, 5, col, "#000", 0.8);
+    ctx.restore();
+    if (a0 < 1.6) for (let k = 0; k < 3; k++) { const a = a0 / 1.6; circle(ctx, 6 + Math.cos(trel || 0) * (44 + a * 30) + k * 6, Math.sin(trel || 0) * (44 + a * 30) - a * 10 + (k - 1) * 7, 6 + a * 14, `rgba(90,84,80,${0.4 * (1 - a)})`); }
+    // banners on poles at the hull's corners
+    for (const [x, y] of [[-62, -34], [-62, 34]]) {
+      line(ctx, x, y, x - 4, y, "#1a191c", 2);
+      ctx.beginPath(); ctx.moveTo(x - 3, y - 4);
+      for (let i = 0; i <= 6; i++) ctx.lineTo(x - 3 - i * 3.4, y - 4 + Math.sin(t * 5 + i * 0.8 + y) * 1.6);
+      for (let i = 6; i >= 0; i--) ctx.lineTo(x - 3 - i * 3.4, y + 4 + Math.sin(t * 5 + i * 0.8 + y) * 1.6);
+      ctx.closePath(); ctx.fillStyle = col; ctx.fill(); ctx.strokeStyle = "rgba(0,0,0,.5)"; ctx.lineWidth = 0.8; ctx.stroke();
+    }
+    // smoke from the stacks
+    for (let i = 0; i < 5; i++) {
+      const k = ((anim || t) * 0.9 + i / 5) % 1;
+      for (const sy of [-24, 24]) circle(ctx, -34 - k * 46, sy + Math.sin((t + i) * 1.7) * 4 * k, 5 + k * 13, `rgba(48,44,46,${0.45 * (1 - k)})`);
+    }
+    bossE = null;
+  }
+  // Cinder Hauler: a tracked steam tractor with its cargo bed (armour plate and crates under a tarpaulin in the owner's
+  // colour), seen from above facing +x
+  function hauler(ctx, col, t, fl, anim) {
+    const moving = fl & 1, off = moving ? (anim * 30) % 6 : 0;
+    for (const sd of [-1, 1]) {
+      rrect(ctx, -42, sd > 0 ? 13 : -24, 82, 11, 5, "#1b1a1c", "#060606", 1);
+      ctx.save(); ctx.beginPath(); ctx.rect(-42, sd > 0 ? 13 : -24, 82, 11); ctx.clip();
+      for (let x = -46 + off; x < 42; x += 6) line(ctx, x, sd > 0 ? 14 : -23, x, sd > 0 ? 23 : -14, "#47464b", 2, "butt");
+      ctx.restore();
+    }
+    rrect(ctx, -40, -15, 78, 30, 3, "#2a2826", "#080808", 1);                                    // chassis
+    // the cab and boiler in front
+    rrect(ctx, 14, -14, 26, 28, 4, metal(ctx, 22, -6, 18, mix("#55545a", col, 0.2), "#8c8b91", "#1d1c20"), "#080808", 1.2);
+    circle(ctx, 30, 0, 7, "#1a191c", "#050505", 1); circle(ctx, 30, 0, 4.4, "#0b0a0a");
+    rrect(ctx, 16, -11, 6, 22, 1.5, "#0e0d0f"); for (const y of [-7, 0, 7]) rrect(ctx, 17, y - 1.5, 4, 3, 0.6, "rgba(255,190,90,.8)");
+    line(ctx, 40, -12, 44, -12, "#111", 2); line(ctx, 40, 12, 44, 12, "#111", 2);
+    // the bed: plates stacked and strapped, crates, a tarpaulin half over them
+    for (let k = 0; k < 4; k++) rrect(ctx, -36 + k * 2, -12 + k * 1.2, 30, 24 - k * 2.4, 1.5, shade("#6e6d72", -0.1 * k), "#151417", 0.8);
+    for (const [x, y] of [[-6, -11], [-6, 1]]) { rrect(ctx, x, y, 14, 10, 1, "#7a5a34", "#2a1c0c", 0.8); line(ctx, x, y + 5, x + 14, y + 5, "#2a1c0c", 0.8); }
+    ctx.beginPath(); ctx.moveTo(-38, -13); ctx.quadraticCurveTo(-20, -15, -10, -12); ctx.lineTo(-12, 13); ctx.quadraticCurveTo(-24, 15, -38, 13); ctx.closePath();
+    ctx.fillStyle = shade(col, -0.15); ctx.fill(); ctx.strokeStyle = shade(col, -0.6); ctx.lineWidth = 0.9; ctx.stroke();
+    for (const x of [-30, -20]) line(ctx, x, -13, x, 13, "rgba(0,0,0,.35)", 1.4, "butt");
+    // a puff of steam from the stack now and then
+    const k = (t * 1.3) % 1;
+    if (moving) circle(ctx, 30 - k * 26, Math.sin(t * 3) * 3 * k, 4 + k * 8, `rgba(230,230,232,${0.45 * (1 - k)})`);
+  }
+  coopArt.colossus = colossus; coopArt.hauler = hauler;
+
+  // Colossus Gantry (8x8, neutral): two lattice towers either side of a launching cradle, a travelling crane between
+  // them, and the Colossus in it as far as it is built (extra.pg 0..1; above 1: launched, the cradle empty): first the
+  // keel and the leg struts, then the plating, then the turret and the furnaces lit; sparks at the work front.
+  function gantry(ctx, col, s, t, extra) {
+    const pg = extra.pg == null ? 0 : extra.pg, c = s / 2;
+    col = "#ef7d1a";
+    // the slipway floor: scorched flagstones, rails of the cradle, a dark pit at the front where it walks out
+    rrect(ctx, 4, 4, s - 8, s - 8, 6, "#57524b", "#1e1b17", 1.5);
+    ctx.strokeStyle = "rgba(0,0,0,.18)"; ctx.lineWidth = 1;
+    for (let y = 14; y < s - 6; y += 12) { ctx.beginPath(); ctx.moveTo(8, y); ctx.lineTo(s - 8, y); ctx.stroke(); }
+    for (const x of [c - 44, c + 44]) { line(ctx, x, 14, x, s - 10, "#2a2a2e", 5); line(ctx, x, 14, x, s - 10, "#8a8a90", 1.4); }
+    const gr = ctx.createLinearGradient(0, s - 40, 0, s - 4); gr.addColorStop(0, "rgba(0,0,0,0)"); gr.addColorStop(1, "rgba(0,0,0,.45)");
+    ctx.fillStyle = gr; ctx.fillRect(c - 50, s - 40, 100, 36);
+    // the machine, top view facing south (out of the gantry), revealed from the keel up
+    if (pg > 0 && pg <= 1) {
+      ctx.save(); ctx.translate(c, c + 4); ctx.rotate(Math.PI / 2); ctx.scale(0.95, 0.95);
+      if (pg < 0.35) {
+        // keel and ribs only: a skeleton
+        const k = pg / 0.35;
+        line(ctx, -66, 0, -66 + 150 * k, 0, "#2e2d31", 8);
+        for (let x = -60; x < -60 + 130 * k; x += 14) line(ctx, x, -40, x, 40, "#3e3d42", 3);
+        for (const [hx, sd] of [[44, -1], [0, -1], [-44, -1], [44, 1], [0, 1], [-44, 1]]) if (hx < -66 + 150 * k) line(ctx, hx, sd * 30, hx + (hx > 0 ? 18 : hx < 0 ? -18 : 0), sd * 70, "#3a393e", 6, "round");
+      } else {
+        ctx.save();
+        if (pg < 0.75) { ctx.beginPath(); ctx.rect(-100, -100, 40 + 160 * (pg - 0.35) / 0.4, 200); ctx.clip(); }
+        colossus(ctx, col, pg > 0.9 ? t : 0, 0, 0, 0);
+        ctx.restore();
+        if (pg < 0.75) for (let x = -60; x < 80; x += 14) line(ctx, x, -40, x, 40, "rgba(62,61,66,.8)", 3);
+      }
+      ctx.restore();
+      // sparks at the work front
+      if (pg < 1) for (let k = 0; k < 5; k++) {
+        const a = hash(k, Math.floor(t * 6), 3) * TAU, r = hash(k, Math.floor(t * 6), 5) * 10;
+        const fx = c + Math.sin(t * 0.7 + k) * 30, fy = c - 70 + 150 * Math.min(1, pg) * 0.9 + Math.cos(t * 1.3 + k) * 8;
+        line(ctx, fx, fy, fx + Math.cos(a) * r, fy + Math.sin(a) * r, "rgba(255,220,130,.9)", 1.2);
+      }
+    } else if (pg > 1) {
+      // launched: chains hanging from the crane over an empty cradle
+      for (const x of [c - 20, c, c + 20]) for (let y = 30; y < s - 30; y += 7) circle(ctx, x + Math.sin(t + y) * 0.6, y, 2, null, "#6b6a70", 1);
+    }
+    // the two lattice towers (west and east), seen at a slant, and the crane beam across
+    for (const x0 of [8, s - 30]) {
+      rrect(ctx, x0, 10, 22, s - 24, 2, "rgba(0,0,0,.25)");
+      for (let y = 14; y < s - 16; y += 14) { line(ctx, x0 + 2, y, x0 + 20, y + 14, "#3b3a3f", 2); line(ctx, x0 + 20, y, x0 + 2, y + 14, "#3b3a3f", 2); }
+      line(ctx, x0 + 2, 10, x0 + 2, s - 12, "#55545a", 3.5); line(ctx, x0 + 20, 10, x0 + 20, s - 12, "#55545a", 3.5);
+      line(ctx, x0 + 1.4, 10, x0 + 1.4, s - 12, "rgba(255,255,255,.2)", 1);
+    }
+    const cy = 40 + (s - 90) * (0.5 + 0.5 * Math.sin(t * 0.25));
+    rrect(ctx, 6, cy - 7, s - 12, 14, 2, metal(ctx, c, cy - 3, 60, "#5a595f", "#8b8a90", "#232226"), "#09090a", 1.2);
+    for (let x = 14; x < s - 14; x += 10) line(ctx, x, cy - 6, x + 5, cy + 6, "rgba(0,0,0,.35)", 1.2);
+    rrect(ctx, c - 12, cy - 10, 24, 20, 3, "#3c3b40", "#09090a", 1);
+    line(ctx, c, cy + 10, c, cy + 26, "#222", 1.4); circle(ctx, c, cy + 28, 3, "#6b6a70", "#111", 0.8);
+    for (const x0 of [12, s - 26]) { rrect(ctx, x0, 4, 14, 10, 2, col, "#2a1405", 1); circle(ctx, x0 + 7, 9, 2.2, `rgba(255,230,160,${0.6 + 0.4 * Math.sin(t * 3 + x0)})`); }
+    return [[19, 10, 0.6], [s - 19, 10, 0.6]];
+  }
+
+  // Ranging Tower (3x3): a riveted lattice tower on a concrete pad, a spotters' cabin on top with a long optical
+  // rangefinder sweeping slowly across the pass, and a heliograph winking back to the works
+  function rangefinder(ctx, col, s, t, extra) {
+    const c = s / 2, top = 18, base = s - 10;
+    rrect(ctx, 6, 8, s - 12, s - 12, 4, "#8b8170", "#3a3226", 1);
+    shadow3(ctx, c - 18, top + 4, 36, base - top - 4, 70);
+    // four legs leaning in, cross-braced
+    const L = [[12, base], [s - 12, base], [c - 9, top + 14], [c + 9, top + 14]];
+    for (const [x0, x1] of [[12, c - 9], [s - 12, c + 9]]) line(ctx, x0, base, x1, top + 14, "#2a2a2e", 4);
+    for (let k = 0; k < 4; k++) {
+      const y0 = base - k * (base - top - 14) / 4, y1 = base - (k + 1) * (base - top - 14) / 4;
+      const xa = (y) => 12 + (c - 9 - 12) * (base - y) / (base - top - 14), xb = (y) => s - 12 - (s - 12 - c - 9) * (base - y) / (base - top - 14);
+      line(ctx, xa(y0), y0, xb(y1), y1, "#3b3b40", 1.6); line(ctx, xb(y0), y0, xa(y1), y1, "#3b3b40", 1.6);
+      line(ctx, xa(y1), y1, xb(y1), y1, "#4a4a50", 1.4);
+    }
+    for (const [x0, x1] of [[12, c - 9], [s - 12, c + 9]]) line(ctx, x0 + 1, base, x1 + 1, top + 14, "rgba(255,255,255,.18)", 1);
+    // the cabin: iron box with a slit window, the owner's band
+    rrect(ctx, c - 16, top, 32, 18, 2, metal(ctx, c - 4, top + 4, 18, "#55545a", "#86858b", "#202024"), "#09090a", 1);
+    rrect(ctx, c - 12, top + 8, 24, 3.5, 1, "rgba(255,210,120,.85)");
+    line(ctx, c - 16, top + 16, c + 16, top + 16, col, 3, "butt");
+    // the rangefinder: a long brass tube on a pivot, sweeping
+    const a = Math.sin(t * 0.35) * 0.5, L2 = 30, ca = Math.cos(a), sa = Math.sin(a) * 0.45;
+    line(ctx, c - ca * L2, top - 3 - sa * L2, c + ca * L2, top - 3 + sa * L2, "#2a1d08", 6.5, "round");
+    line(ctx, c - ca * L2, top - 3 - sa * L2, c + ca * L2, top - 3 + sa * L2, C.brass, 4.2, "round");
+    line(ctx, c - ca * L2, top - 4.2 - sa * L2, c + ca * L2, top - 4.2 + sa * L2, C.brassLight, 1.2, "round");
+    for (const k of [-1, 1]) circle(ctx, c + k * ca * L2, top - 3 + k * sa * L2, 3.6, "#0e1a22", C.brassDark, 1.2);
+    circle(ctx, c, top - 3, 4, metal(ctx, c - 1, top - 4, 4, C.brass, C.brassLight, C.brassDark), "#2a1d08", 1);
+    // the heliograph: a mirror on a mast that flashes now and then
+    line(ctx, c + 13, top, c + 13, top - 16, "#222", 1.6);
+    const fl = (t * 0.8) % 2 < 0.12;
+    circle(ctx, c + 13, top - 18, 3.4, fl ? "#fffbe8" : "#9fb4c0", "#222", 1);
+    if (fl) halo(ctx, c + 13, top - 18, 16, "255,250,220", 0.6);
+    flag3(ctx, c - 13, top, 16, col, t);
+    return [];
+  }
+
+  // Aether Siphon (3x3): a drilling derrick over a hot aether spring, a walking-beam pump nodding over the bore, and two
+  // cells filling with glowing aether (extra.sa is ignored: it has no gun)
+  function siphon(ctx, col, s, t, extra) {
+    const c = s / 2;
+    rrect(ctx, 4, 6, s - 8, s - 10, 6, "#6f6656", "#2d271d", 1);
+    // the spring: a pool of light round the bore
+    const gl = 0.6 + 0.4 * Math.sin(t * 2.2);
+    halo(ctx, c - 10, s - 30, 26, "95,243,224", 0.45 * gl);
+    ellipse(ctx, c - 10, s - 30, 16, 8, `rgba(95,243,224,${0.55 + 0.3 * gl})`, "#1b4a46", 1.2);
+    ellipse(ctx, c - 10, s - 30, 7, 3.5, "#e8fffb");
+    // the derrick: an A-frame over the bore
+    line(ctx, c - 26, s - 28, c - 10, 12, "#3a2f24", 3.5); line(ctx, c + 6, s - 28, c - 10, 12, "#3a2f24", 3.5);
+    for (let k = 1; k < 4; k++) { const y = 12 + k * (s - 40) / 4, w = 16 * k / 4; line(ctx, c - 10 - w, y, c - 10 + w, y, "#4a3c2e", 1.6); }
+    // the walking beam, nodding
+    const nod = Math.sin(t * 2.6) * 0.28;
+    ctx.save(); ctx.translate(c + 8, 30); ctx.rotate(nod);
+    rrect(ctx, -26, -3, 44, 6, 2, metal(ctx, -4, -2, 20, "#56555b", "#8b8a90", "#202024"), "#09090a", 1);
+    rrect(ctx, -32, -8, 10, 16, 3, "#2e2d31", "#09090a", 1);                                  // the horse's head
+    ctx.restore();
+    line(ctx, c - 18, 30 - Math.sin(nod) * 26 + 6, c - 10, s - 34, "#222", 1.4);             // the rod into the bore
+    rrect(ctx, c + 4, 30, 8, 22, 2, "#3a393e", "#09090a", 1);                                 // the post
+    // the cells: two upright tanks banded in the owner's colour, aether climbing in their sight glasses
+    for (const [x, ph] of [[c + 22, 0], [c + 34, 1.7]]) {
+      cyl3(ctx, x, s - 16, 8, 34, "#5c5b61", "#1e1e22", "#77767c");
+      line(ctx, x - 8, s - 34, x + 8, s - 34, col, 3, "butt");
+      const fill = 0.35 + 0.3 * (0.5 + 0.5 * Math.sin(t * 0.7 + ph));
+      rrect(ctx, x - 2, s - 46, 4, 26, 1.5, "#0b1a1a", C.brassDark, 0.8);
+      rrect(ctx, x - 1.2, s - 21 - 24 * fill, 2.4, 24 * fill, 1, `rgba(95,243,224,${0.7 + 0.3 * gl})`);
+    }
+    line(ctx, c - 2, s - 30, c + 14, s - 28, "#2b2a2e", 3);                                   // the feed pipe
+    flag3(ctx, 12, s - 12, 18, col, t);
+    return [[c + 8, 26, -0.4]];
+  }
+
+  // Forward Camp (4x4): trampled ground inside a ring of sharpened stakes, three ridge tents striped in the owner's
+  // colour, a field forge glowing in the middle, a rack of spears, and the war band's standard
+  function warcamp(ctx, col, s, t, extra) {
+    const c = s / 2;
+    ellipse(ctx, c, c + 4, c - 4, c - 8, "#7a6a50", "#3a2f20", 1);
+    for (let k = 0; k < 26; k++) {
+      const a = k / 26 * TAU, x = c + Math.cos(a) * (c - 6), y = c + 4 + Math.sin(a) * (c - 10);
+      if (Math.abs(a - Math.PI / 2) < 0.3) continue;                                             // the gate
+      line(ctx, x, y + 2, x + Math.cos(a) * 3, y - 7, "#4a3520", 2.6); circle(ctx, x + Math.cos(a) * 3, y - 7, 1, "#c8b48a");
+    }
+    const tent = (x, y, w, d) => {
+      ellipse(ctx, x + 3, y + d + 2, w * 0.6, 4, "rgba(0,0,0,.25)");
+      ctx.beginPath(); ctx.moveTo(x - w / 2, y + d); ctx.lineTo(x - w / 2 + 4, y); ctx.lineTo(x + w / 2 - 4, y); ctx.lineTo(x + w / 2, y + d); ctx.closePath();
+      const g = ctx.createLinearGradient(0, y, 0, y + d); g.addColorStop(0, "#e2d6b8"); g.addColorStop(1, "#a8987a");
+      ctx.fillStyle = g; ctx.fill(); ctx.strokeStyle = "#4a3c28"; ctx.lineWidth = 1; ctx.stroke();
+      line(ctx, x - w / 2 + 4, y, x + w / 2 - 4, y, "#5a4630", 1.6);
+      ctx.beginPath(); ctx.moveTo(x - w / 2 + 2, y + d * 0.5); ctx.lineTo(x + w / 2 - 2, y + d * 0.5); ctx.strokeStyle = col; ctx.lineWidth = 3; ctx.stroke();
+      ctx.beginPath(); ctx.moveTo(x - 4, y + d); ctx.lineTo(x, y + d * 0.35); ctx.lineTo(x + 4, y + d); ctx.closePath(); ctx.fillStyle = "#2a2016"; ctx.fill();
+    };
+    tent(c - 30, 24, 34, 22); tent(c + 28, 22, 32, 22); tent(c + 30, c + 18, 30, 20);
+    // the forge: a stone hearth, fire, an anvil
+    rrect(ctx, c - 36, c + 12, 26, 18, 3, "#5c544a", "#221d18", 1);
+    const f = 0.6 + 0.4 * Math.sin(t * 9) * Math.sin(t * 5.3);
+    halo(ctx, c - 23, c + 18, 20, "255,150,50", 0.4 * f);
+    ellipse(ctx, c - 23, c + 18, 8, 4, `rgba(255,${150 + 60 * f | 0},50,.95)`);
+    rrect(ctx, c - 6, c + 18, 12, 6, 1.5, "#2a2a2e", "#09090a", 0.8);
+    // spear rack and the standard
+    for (let k = 0; k < 5; k++) line(ctx, c + 2 + k * 3, c - 6, c + 4 + k * 3, c - 26, "#5a4630", 1.4);
+    line(ctx, c - 2, c - 8, c + 20, c - 8, "#3a2c1c", 2);
+    banner(ctx, c, c - 2, 44, col, t, 10);
+    return [[c - 23, c + 14, 0.7]];
+  }
+
+  // Bellwether Keep (6x6): an old star fort. A low bastioned wall of pale stone round a yard, a round keep in the
+  // middle with crenellations, and on it "Prudence", the casemate gun, turning to extra.face; the garrison's colours
+  // on a tall staff
+  function citadel(ctx, col, s, t, extra) {
+    const c = s / 2, f = extra.face || 0, sf = Math.sin(f);
+    // the star: eight points, wall height drawn as a darker band along the front
+    const star = [];
+    for (let k = 0; k < 16; k++) { const a = k / 16 * TAU - Math.PI / 2, r = k % 2 ? c - 28 : c - 6; star.push([c + Math.cos(a) * r, c + 8 + Math.sin(a) * r * 0.82]); }
+    ctx.beginPath(); star.forEach(([x, y], i) => (i ? ctx.lineTo(x + 4, y + 6) : ctx.moveTo(x + 4, y + 6))); ctx.closePath(); ctx.fillStyle = "rgba(0,0,0,.3)"; ctx.fill();
+    ctx.beginPath(); star.forEach(([x, y], i) => (i ? ctx.lineTo(x, y + 10) : ctx.moveTo(x, y + 10))); ctx.closePath(); ctx.fillStyle = "#8a7f68"; ctx.fill(); ctx.strokeStyle = "#3a3226"; ctx.lineWidth = 1.2; ctx.stroke();
+    ctx.beginPath(); star.forEach(([x, y], i) => (i ? ctx.lineTo(x, y) : ctx.moveTo(x, y))); ctx.closePath();
+    const g = ctx.createLinearGradient(0, 0, 0, s); g.addColorStop(0, "#d8ccb0"); g.addColorStop(1, "#a89c80"); ctx.fillStyle = g; ctx.fill(); ctx.strokeStyle = "#3a3226"; ctx.lineWidth = 1.4; ctx.stroke();
+    // the yard inside the wall
+    ctx.beginPath(); star.forEach(([x, y], i) => { const dx = x - c, dy = y - c - 8, px = c + dx * 0.8, py = c + 8 + dy * 0.8; i ? ctx.lineTo(px, py) : ctx.moveTo(px, py); }); ctx.closePath();
+    ctx.fillStyle = "#7d7360"; ctx.fill(); ctx.strokeStyle = "rgba(0,0,0,.45)"; ctx.lineWidth = 1; ctx.stroke();
+    // crenels along the wall top
+    for (let k = 0; k < 16; k++) {
+      const [x0, y0] = star[k], [x1, y1] = star[(k + 1) % 16];
+      for (let u = 0.1; u < 0.95; u += 0.2) rrect(ctx, x0 + (x1 - x0) * u - 2, y0 + (y1 - y0) * u - 2.5, 4, 4, 0.8, "#e6dcc4", "#5a503e", 0.6);
+    }
+    // the garrison's sheds against the wall
+    for (const [x, y] of [[c - 44, c + 12], [c + 30, c + 16]]) { rrect(ctx, x, y, 16, 12, 1.5, "#5a4632", "#20170e", 0.8); line(ctx, x, y + 3, x + 16, y + 3, shade(col, -0.2), 2.4); }
+    // the keep: a round tower, crenellated
+    cyl3(ctx, c, c + 22, 30, 34, "#cfc3a6", "#6f6550", "#b9ad90");
+    for (let k = 0; k < 14; k++) { const a = k / 14 * TAU; rrect(ctx, c + Math.cos(a) * 27 - 3, c - 12 + Math.sin(a) * 11.3 - 3, 6, 6, 1, "#e6dcc4", "#5a503e", 0.7); }
+    for (const x of [-14, 0, 14]) rrect(ctx, c + x - 2.5, c + 2, 5, 9, 2, "#1c1712");
+    rrect(ctx, c - 30, c + 12, 60, 4, 0, col, "rgba(0,0,0,.4)", 0.6);
+    // Prudence: a heavy gun on the keep's roof, turning
+    const P = turretP(c, c - 14, f), rc = (extra.sa != null && extra.sa < 0.5) ? -6 * (1 - extra.sa / 0.5) : 0;
+    const gun = () => {
+      rbox(ctx, P, f, -9, 10, -7, 7, 0, 7, "#3e3f45");
+      rbar(ctx, P, 10 + rc, 36 + rc, 0, 4, 3.2, "#5e6068", "#0d0d0f");
+      const m = P(37 + rc, 0, 4); circle(ctx, m[0], m[1], 2.2, "#050505");
+      if (extra.sa != null && extra.sa < 0.18) { const k = 1 - extra.sa / 0.18; circle(ctx, m[0], m[1], 10 * k + 3, `rgba(255,170,70,${0.55 * k})`); }
+    };
+    if (sf < 0) gun();
+    ellipse(ctx, c, c - 12, 15, 6.5, metal(ctx, c - 4, c - 14, 15, C.brass, C.brassLight, C.brassDark), "#2a1d08", 1);
+    if (sf >= 0) gun();
+    // the colours
+    line(ctx, c + 22, c - 10, c + 22, c - 58, "#2a2420", 2);
+    ctx.beginPath(); ctx.moveTo(c + 22, c - 57);
+    for (let i = 0; i <= 8; i++) ctx.lineTo(c + 22 + i * 3, c - 57 + Math.sin(t * 4 + i * 0.8) * 1.8);
+    for (let i = 8; i >= 0; i--) ctx.lineTo(c + 22 + i * 3, c - 45 + Math.sin(t * 4 + i * 0.8) * 1.8);
+    ctx.closePath(); ctx.fillStyle = col; ctx.fill(); ctx.strokeStyle = "rgba(0,0,0,.45)"; ctx.lineWidth = 0.8; ctx.stroke();
+    circle(ctx, c + 34, c - 51, 3, "#f0e6c8", "rgba(0,0,0,.4)", 0.6);                       // the bell on the garrison's flag
+    return [[c - 24, c - 4, 0.25]];
+  }
+  Object.assign(coopBuilding, { gantry, rangefinder, siphon, warcamp, citadel });
 
   function unit(ctx, kind, col, t, fl, anim, trel) {
     lightFrom(ctx);
@@ -6534,4 +6892,134 @@ R.rails = function (cv, tracks, T, ter, w) {
       ctx.restore();
     }
   }
+};
+
+// ---------- the Siege of Bellwether's roads, painted onto a finished terrain canvas like the rails (game.js calls
+// this once after R.terrain). roads: [{pts: [[x, y], ...] in pixels about a tile apart, w: half-width in tiles}]; the
+// first is the Causeway, an old paved road (flagstones, kerbs, worn wheel ruts); the others are the Combine's dirt
+// supply roads, each starting from a quarry at the map's edge.
+R.roads = function (cv, roads, T) {
+  const ctx = cv.getContext("2d");
+  let seed = 11;
+  const rnd = () => { seed = (seed * 1664525 + 1013904223) >>> 0; return seed / 4294967296; };
+  roads.forEach((rd, ri) => {
+    const pts = rd.pts, n = pts.length, hw = rd.w * T;
+    const sm = [];
+    for (let i = 0; i + 1 < n; i++) {
+      const [x0, y0] = pts[i], [x1, y1] = pts[i + 1], d = Math.hypot(x1 - x0, y1 - y0), k = Math.max(1, Math.round(d / 4));
+      for (let j = 0; j < k; j++) sm.push([x0 + (x1 - x0) * j / k, y0 + (y1 - y0) * j / k, Math.atan2(y1 - y0, x1 - x0)]);
+    }
+    sm.push([pts[n - 1][0], pts[n - 1][1], sm[sm.length - 1][2]]);
+    for (let i = 0; i < sm.length; i++) { const a = sm[Math.max(0, i - 4)], b = sm[Math.min(sm.length - 1, i + 4)]; if (a !== b) sm[i][2] = Math.atan2(b[1] - a[1], b[0] - a[0]); }
+    const path = (off) => { ctx.beginPath(); sm.forEach(([x, y, a], i) => { const px = x - Math.sin(a) * off, py = y + Math.cos(a) * off; if (i) ctx.lineTo(px, py); else ctx.moveTo(px, py); }); };
+    ctx.lineJoin = "round"; ctx.lineCap = "round";
+    if (ri === 0) {
+      // the Causeway: a shadowed bed, kerbstones, flagstones in courses across it, two worn ruts
+      path(0); ctx.strokeStyle = "rgba(30,22,14,.3)"; ctx.lineWidth = hw * 2 + 10; ctx.stroke();
+      path(0); ctx.strokeStyle = "#8d7f66"; ctx.lineWidth = hw * 2 + 4; ctx.stroke();
+      path(0); ctx.strokeStyle = "#b3a585"; ctx.lineWidth = hw * 2 - 4; ctx.stroke();
+      for (let i = 0; i < sm.length; i += 3) {
+        const [x, y, a] = sm[i];
+        ctx.save(); ctx.translate(x, y); ctx.rotate(a);
+        const row = (i / 3) % 2, step = 15;
+        for (let o = -hw + 3 + row * 7; o < hw - 6; o += step) {
+          ctx.fillStyle = rnd() < 0.5 ? "rgba(70,58,40,.16)" : "rgba(255,245,220,.12)";
+          ctx.fillRect(-5.5, o, 11, step - 2);
+          ctx.strokeStyle = "rgba(60,48,32,.3)"; ctx.lineWidth = 0.8; ctx.strokeRect(-5.5, o, 11, step - 2);
+        }
+        ctx.restore();
+      }
+      for (const off of [-hw + 1.5, hw - 1.5]) { path(off); ctx.strokeStyle = "#6e6150"; ctx.lineWidth = 3.4; ctx.stroke(); path(off); ctx.strokeStyle = "rgba(230,220,195,.5)"; ctx.lineWidth = 1; ctx.stroke(); }
+      for (const off of [-hw * 0.42, hw * 0.42]) { path(off); ctx.strokeStyle = "rgba(60,50,36,.28)"; ctx.lineWidth = 6; ctx.stroke(); }
+      // milestones every so often along the kerb
+      for (let i = 30; i < sm.length - 10; i += 90) {
+        const [x, y, a] = sm[i], px = x - Math.sin(a) * (hw + 6), py = y + Math.cos(a) * (hw + 6);
+        ctx.fillStyle = "rgba(0,0,0,.3)"; ctx.fillRect(px - 2, py - 1, 6, 5);
+        ctx.fillStyle = "#cfc3a4"; ctx.fillRect(px - 3, py - 6, 6, 8); ctx.strokeStyle = "#4a3f2e"; ctx.lineWidth = 1; ctx.strokeRect(px - 3, py - 6, 6, 8);
+      }
+    } else {
+      // a supply road: packed dirt with ruts and loose stones
+      path(0); ctx.strokeStyle = "rgba(40,28,16,.22)"; ctx.lineWidth = hw * 2 + 8; ctx.stroke();
+      path(0); ctx.strokeStyle = "#8e7656"; ctx.lineWidth = hw * 2 + 2; ctx.stroke();
+      for (const off of [-hw * 0.45, hw * 0.45]) { path(off); ctx.strokeStyle = "rgba(55,40,24,.45)"; ctx.lineWidth = 4; ctx.stroke(); path(off + 1.5); ctx.strokeStyle = "rgba(220,200,160,.25)"; ctx.lineWidth = 1; ctx.stroke(); }
+      for (let i = 0; i < sm.length; i += 2) {
+        const [x, y, a] = sm[i], o = (rnd() - 0.5) * hw * 2;
+        ctx.fillStyle = rnd() < 0.5 ? "rgba(50,36,22,.45)" : "rgba(200,180,140,.45)";
+        ctx.fillRect(x - Math.sin(a) * o, y + Math.cos(a) * o, 1.8 + rnd() * 1.6, 1.4 + rnd() * 1.2);
+      }
+      // the quarry at its start: a pale cut in the rock, stacked blocks, a hand crane
+      const [qx, qy] = pts[0], dir = Math.sign(pts[1][0] - qx) || 1;
+      ctx.save(); ctx.translate(qx + dir * 22, qy);
+      ctx.beginPath(); ctx.ellipse(0, 0, 40, 30, 0, 0, Math.PI * 2); ctx.fillStyle = "rgba(60,46,30,.35)"; ctx.fill();
+      ctx.beginPath(); ctx.ellipse(-dir * 4, 0, 34, 24, 0, 0, Math.PI * 2); ctx.fillStyle = "#c7b493"; ctx.fill(); ctx.strokeStyle = "rgba(70,55,35,.6)"; ctx.lineWidth = 2; ctx.stroke();
+      for (let k = 0; k < 5; k++) { const bx = -20 + k * 9, by = -14 + (k % 2) * 6; ctx.fillStyle = "#e2d4b6"; ctx.fillRect(bx, by, 8, 6); ctx.strokeStyle = "#6a5a3e"; ctx.lineWidth = 0.8; ctx.strokeRect(bx, by, 8, 6); }
+      ctx.strokeStyle = "#3e2e1c"; ctx.lineWidth = 2.4; ctx.beginPath(); ctx.moveTo(10, 14); ctx.lineTo(16, -18); ctx.lineTo(-6, -10); ctx.stroke();
+      ctx.restore();
+    }
+  });
+};
+
+// ---------- Castellan Odile Brack, who speaks for Bellwether Keep: a head-and-shoulders portrait drawn into a square
+// of side S (the speaker panel's canvas). mood: calm | grim | alarm | glad sets her brows and mouth; talk (0..1) opens
+// the mouth while a line is being spoken; t (seconds) drives the blink and the breath.
+R.portrait = function (ctx, S, t, mood, talk) {
+  const k = S / 100;
+  ctx.save(); ctx.scale(k, k);
+  const circle = (x, y, r, f, s, w) => { ctx.beginPath(); ctx.arc(x, y, r, 0, Math.PI * 2); if (f) { ctx.fillStyle = f; ctx.fill(); } if (s) { ctx.strokeStyle = s; ctx.lineWidth = w || 1; ctx.stroke(); } };
+  const ell = (x, y, rx, ry, a, f, s, w) => { ctx.beginPath(); ctx.ellipse(x, y, rx, ry, a || 0, 0, Math.PI * 2); if (f) { ctx.fillStyle = f; ctx.fill(); } if (s) { ctx.strokeStyle = s; ctx.lineWidth = w || 1; ctx.stroke(); } };
+  const ln = (pts, s, w) => { ctx.beginPath(); pts.forEach(([x, y], i) => (i ? ctx.lineTo(x, y) : ctx.moveTo(x, y))); ctx.strokeStyle = s; ctx.lineWidth = w; ctx.lineCap = "round"; ctx.lineJoin = "round"; ctx.stroke(); };
+  // the backdrop: the Keep's wall at dusk, the bell tower behind her shoulder
+  const bg = ctx.createLinearGradient(0, 0, 0, 100);
+  bg.addColorStop(0, mood === "alarm" ? "#5a2a1e" : mood === "glad" ? "#3c4a3a" : "#3b3a40"); bg.addColorStop(1, "#16130f");
+  ctx.fillStyle = bg; ctx.fillRect(0, 0, 100, 100);
+  ctx.fillStyle = "rgba(0,0,0,.25)"; for (let y = 8; y < 100; y += 9) for (let x = (y / 9 % 2) * 7; x < 100; x += 14) ctx.fillRect(x, y, 13, 8);
+  ctx.fillStyle = "#24211d"; ctx.fillRect(74, 14, 18, 60); ctx.beginPath(); ctx.moveTo(72, 16); ctx.lineTo(83, 4); ctx.lineTo(94, 16); ctx.fill();
+  circle(83, 24, 4, "#c9a44a", "#2a1d08", 1);
+  const br = Math.sin(t * 1.6) * 0.6;
+  ctx.translate(0, br);
+  // shoulders: a teal greatcoat with a high collar, brass buttons, an epaulette, a cord in gold
+  ctx.beginPath(); ctx.moveTo(8, 102); ctx.quadraticCurveTo(12, 74, 34, 70); ctx.lineTo(66, 70); ctx.quadraticCurveTo(90, 74, 94, 102); ctx.closePath();
+  const coat = ctx.createLinearGradient(0, 70, 0, 100); coat.addColorStop(0, "#23807d"); coat.addColorStop(1, "#0e3d3b");
+  ctx.fillStyle = coat; ctx.fill(); ctx.strokeStyle = "#081c1b"; ctx.lineWidth = 1.2; ctx.stroke();
+  ctx.beginPath(); ctx.moveTo(37, 70); ctx.lineTo(50, 84); ctx.lineTo(63, 70); ctx.lineTo(60, 66); ctx.lineTo(50, 74); ctx.lineTo(40, 66); ctx.closePath(); ctx.fillStyle = "#16605d"; ctx.fill(); ctx.strokeStyle = "#081c1b"; ctx.stroke();
+  for (const y of [84, 92, 100]) circle(50, y, 1.8, "#e2c060", "#5a4210", 0.6);
+  ell(20, 76, 11, 5, -0.3, "#c9a44a", "#5a4210", 1); for (let i = 0; i < 6; i++) ln([[12 + i * 3, 79], [11 + i * 3, 84]], "#c9a44a", 1);
+  ln([[66, 74], [80, 86], [86, 96]], "#d8b050", 1.4);
+  // neck and face: weathered, a long jaw, a scar down the left cheek
+  ctx.fillStyle = "#b98a68"; ctx.fillRect(43, 58, 14, 14);
+  ctx.beginPath(); ctx.moveTo(33, 36); ctx.quadraticCurveTo(32, 58, 42, 64); ctx.quadraticCurveTo(50, 68, 58, 64); ctx.quadraticCurveTo(68, 58, 67, 36); ctx.quadraticCurveTo(66, 22, 50, 21); ctx.quadraticCurveTo(34, 22, 33, 36); ctx.closePath();
+  const face = ctx.createLinearGradient(30, 30, 70, 60); face.addColorStop(0, "#e0b591"); face.addColorStop(1, "#a9785a");
+  ctx.fillStyle = face; ctx.fill(); ctx.strokeStyle = "#4a2c1a"; ctx.lineWidth = 1.1; ctx.stroke();
+  ln([[36, 40], [39, 52]], "rgba(140,70,60,.8)", 1.2); ln([[35.5, 43], [38, 43.5]], "rgba(140,70,60,.6)", 0.8); ln([[36.5, 47], [39, 47.5]], "rgba(140,70,60,.6)", 0.8);
+  ln([[58, 52], [62, 49]], "rgba(90,50,30,.4)", 0.8); ln([[42, 52], [38, 49]], "rgba(90,50,30,.35)", 0.8);           // smile lines
+  // grey hair tucked behind the ears, under a battered peaked kepi with the garrison's bell badge
+  ctx.beginPath(); ctx.moveTo(33, 38); ctx.quadraticCurveTo(29, 48, 32, 56); ctx.lineTo(35, 50); ctx.quadraticCurveTo(34, 42, 36, 36); ctx.closePath(); ctx.fillStyle = "#b9b4ac"; ctx.fill();
+  ctx.beginPath(); ctx.moveTo(67, 38); ctx.quadraticCurveTo(71, 48, 68, 56); ctx.lineTo(65, 50); ctx.quadraticCurveTo(66, 42, 64, 36); ctx.closePath(); ctx.fill();
+  ctx.beginPath(); ctx.moveTo(31, 31); ctx.quadraticCurveTo(32, 14, 50, 13); ctx.quadraticCurveTo(68, 14, 69, 31); ctx.closePath();
+  const cap = ctx.createLinearGradient(0, 12, 0, 31); cap.addColorStop(0, "#1f6f6c"); cap.addColorStop(1, "#0f3b39");
+  ctx.fillStyle = cap; ctx.fill(); ctx.strokeStyle = "#061716"; ctx.lineWidth = 1.2; ctx.stroke();
+  ctx.beginPath(); ctx.moveTo(28, 31); ctx.quadraticCurveTo(50, 27, 72, 31); ctx.quadraticCurveTo(70, 36, 50, 35); ctx.quadraticCurveTo(32, 36, 28, 31); ctx.closePath(); ctx.fillStyle = "#14100c"; ctx.fill();
+  ln([[31, 29], [69, 29]], "#c9a44a", 1.6);
+  ctx.beginPath(); ctx.moveTo(46, 25); ctx.quadraticCurveTo(46, 18, 50, 18); ctx.quadraticCurveTo(54, 18, 54, 25); ctx.closePath(); ctx.fillStyle = "#e2c060"; ctx.fill(); ctx.strokeStyle = "#5a4210"; ctx.lineWidth = 0.8; ctx.stroke();
+  circle(50, 25.5, 1.1, "#5a4210");
+  // eyes: the right one sharp and grey, the left behind a black patch on a strap
+  const blink = (t % 4.3) < 0.13;
+  ln([[33, 33], [44, 38], [62, 37], [67, 33]], "#1a1410", 1.2);                                 // the patch's strap
+  ell(41, 41.5, 5.2, 4.2, 0, "#1a1410", "#000", 0.8);
+  if (blink) ln([[55, 41.5], [63, 41.5]], "#3a2416", 1.4);
+  else { ell(59, 41.5, 4, 2.6, 0, "#f2eee4", "#3a2416", 0.8); circle(59.4, 41.5, 1.8, "#58707c"); circle(59.6, 41.4, 0.9, "#0a0a0a"); circle(60.2, 40.8, 0.5, "#fff"); }
+  // brows by mood
+  const brow = { calm: [0, 0], grim: [3, -2], alarm: [-3, 2], glad: [-1, 1] }[mood] || [0, 0];
+  ln([[54, 37 + brow[0] * 0.4], [59, 36 - brow[1]], [64, 37.5 + brow[0] * 0.2]], "#9c968c", 2.2);
+  ln([[36, 37.5 + brow[0] * 0.2], [41, 36 - brow[1]], [46, 37 + brow[0] * 0.4]], "#9c968c", 2.2);
+  // the nose, then the mouth: a set line, a frown, an open shout or a lopsided grin, opening as she talks
+  ln([[51, 42], [53, 50], [50, 51.5]], "#7a4e34", 1.1);
+  const open = Math.max(0, talk || 0) * 3.2;
+  if (mood === "glad") { ctx.beginPath(); ctx.moveTo(43, 56); ctx.quadraticCurveTo(51, 61 + open, 59, 55); ctx.quadraticCurveTo(51, 58 + open * 0.3, 43, 56); ctx.fillStyle = "#5a2418"; ctx.fill(); ln([[43, 56], [51, 59.5 + open * 0.5], [59, 55]], "#4a2014", 1.2); }
+  else if (mood === "alarm") ell(51, 57.5, 4, 2.4 + open * 0.8 + 1, 0, "#3a140c", "#4a2014", 1);
+  else if (mood === "grim") { ln([[44, 58], [51, 56.5], [58, 58]], "#4a2014", 1.4); if (open > 0.3) ell(51, 57.4, 3, open * 0.5, 0, "#3a140c"); }
+  else { ln([[44, 57], [51, 57], [58, 56]], "#4a2014", 1.3); if (open > 0.3) ell(51, 57.4, 3.4, open * 0.5, 0, "#3a140c"); }
+  ctx.restore();
+  // a brass frame
+  ctx.strokeStyle = "#c9a44a"; ctx.lineWidth = 2 * k; ctx.strokeRect(k, k, S - 2 * k, S - 2 * k);
 };
