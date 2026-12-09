@@ -123,7 +123,7 @@ const MUSIC = (() => {
         mel: [[0, "a", "horn", { dbl: 1 }], [2, "a2", "horn", { dbl: 1 }], [4, "b", "horn", { dbl: 1 }], [6, "c", "horn", { dbl: 1 }],
           [0, "a", "cimb", { oct: 12 }], [2, "a2", "cimb", { oct: 12 }], [4, "b", "cimb", { oct: 12 }], [6, "c", "cimb", { oct: 12 }]] },
       { name: "tail", prog: "cad", orch: { tick: 0.8, bass: 0.5, pad: 0.55, keys: 0.6, pluck: 0.35 }, pluck: { inst: "harp", pat: "drip", lo: 62 }, hit: 1,
-        mel: [[0, "a", "piano"], [6, "c", "piano", { vel: 0.7 }]] },
+        mel: [[0, "h", "piano"], [6, "c", "piano", { vel: 0.7 }]] },
       { name: "tavern", prog: "tav", pedal: false, orch: { tick: 0.6, bass: 0.4, keys: 0.75, pluck: 0.6, solo: 0.85, pad: 0.25 }, keys: "oom", pluck: { inst: "banjo", pat: "chuck", lo: 62 },
         mel: [[0, "j1", "fiddle"], [2, "j2", "fiddle"], [4, "b", "fiddle"], [6, "c", "fiddle"]] },
       { name: "piano", prog: "T", orch: { tick: 0.7, bass: 0.5, pad: 0.6, keys: 0.8, pluck: 0.5, organ: 0.3 }, pluck: { inst: "cimbalom", pat: "drip", lo: 74 },
