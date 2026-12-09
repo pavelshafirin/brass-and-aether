@@ -10388,7 +10388,7 @@ const COOP_LEVELS = {
   "normal": { name: "Normal", need: 7, lose: 3, hp: 1.0, speed: 1.0, wave: 0.7, garrison: 0.8, escort: 0.8, ups: 0, t0: 390, gap: 170, bonus_hp: 1.0, reward: 1.0,
               fort: 1.0, tier: 1, refill: 32, patrol: 140, patrols: 2, psize: 0.7, build: 160, builders: 1, bsize: 0.75 },
   "hard":   { name: "Hard", need: 7, lose: 3, hp: 1.3, speed: 1.08, wave: 1.0, garrison: 1.3, escort: 1.2, ups: 1, t0: 360, gap: 165, bonus_hp: 1.3, reward: 1.0,
-              fort: 1.3, tier: 2, refill: 24, patrol: 105, patrols: 3, psize: 1.0, build: 110, builders: 2, bsize: 1.0 },
+              fort: 1.2, tier: 2, refill: 28, patrol: 120, patrols: 2, psize: 0.85, build: 130, builders: 1, bsize: 0.9 },
   "brutal": { name: "Brutal", need: 9, lose: 2, hp: 1.7, speed: 1.15, wave: 1.4, garrison: 1.6, escort: 1.6, ups: 2, t0: 335, gap: 160, bonus_hp: 1.6, reward: 0.8,
               fort: 1.6, tier: 3, refill: 16, patrol: 85, patrols: 4, psize: 1.3, build: 85, builders: 2, bsize: 1.25 },
 };

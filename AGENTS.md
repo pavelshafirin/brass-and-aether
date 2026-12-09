@@ -89,14 +89,16 @@ A map flagged `coop` in `MAPS` (registered from the `coop.js` section, hidden fr
 constructor append a hostile third seat with no base and create `game.coop`, a `CoopDirector`. The director is
 called from `Game.step`, `check_end`, `snapshot`, `start_msg` and `can_place` (one line each, all marked `coop.js`).
 It moves the trains itself along the rail lines (units of the kinds `engine`, `wagon`, `gunwagon`, on Hold Position,
-placed by distance each tick), spawns waves and escorts as ordinary units of the hostile player and orders them
-through `handle_cmd`, and decides the end by the objective. The page gets `start.coop`, `snapshot.co` (only when it
+placed by distance each tick), runs the Syndicate from two fortresses at the map's edges (raids, patrols along the lines, builder
+parties that put up and rebuild tower posts; only each fortress's own garrison reacts to attacks), guards the far
+bases with small outposts, orders everything as ordinary units of the hostile player through `handle_cmd`, and
+decides the end by the objective. The page gets `start.coop`, `snapshot.co` (only when it
 changes), events `["coop", "say" | "ping", ...]` and `over.coop`; its side is the "Co-op missions" section at the
 end of `game.js` (lobby mode control, objective panel, pings, pointer, result) plus `R.rails` and the train art in
 `render.js`. A room is put in co-op mode with `{t: "mode", mode: "coop"}` and `{t: "difficulty", level}` (host only,
 `coop_lobby` in the `server.js` section). The mission's own kinds are appended to the data files by
-`python3 dev/coop_data.py` (edit them there). Tune with `COOP_LEVELS`, `coop_run` and `coop_wave`, then
-`node dev/coop.js`.
+`python3 dev/coop_data.py` (edit them there). Tune with `COOP_LEVELS` (which also scales fortresses, patrols and
+builder parties), `coop_run` and `coop_wave`, then `node dev/coop.js`.
 
 ## Units and data
 
