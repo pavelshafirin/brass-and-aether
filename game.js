@@ -939,6 +939,36 @@ function spatial(x, y) {
   return d > 1.4 ? 0 : Math.max(0.12, 1 - d * 0.75);
 }
 function sfxAt(name, x, y, size) { const g = spatial(x, y); if (g > 0) SFX.play(name, g, size); }
+// The Behemoth's Bark Ward while it is up: a shell of glowing bark plates and leaves round the beast, brighter when a
+// hit lands on it (its strength drops), thinning as it is worn down, sealing in when raised.
+function drawWard(e, t, now) {
+  const [left, , , max] = e.ab.ward, f = Math.max(0.15, left / (max || 1));
+  if (e.wardLeft != null && left < e.wardLeft) e.wardHitT = now;
+  e.wardLeft = left;
+  const hit = e.wardHitT ? Math.max(0, 1 - (now - e.wardHitT) / 220) : 0;
+  const seal = e.wardT ? Math.min(1, (now - e.wardT) / 250) : 1;
+  const rx = e.r * (1.55 - 0.25 * (1 - seal)), ry = rx * 0.78, cx = e.x, cy = e.y - e.r * 0.25;
+  ctx.save();
+  const g = ctx.createRadialGradient(cx, cy, rx * 0.55, cx, cy, rx);
+  g.addColorStop(0, "rgba(140,220,110,0)");
+  g.addColorStop(0.8, `rgba(150,225,120,${0.10 + 0.12 * f + 0.25 * hit})`);
+  g.addColorStop(1, `rgba(220,240,170,${0.25 + 0.3 * f + 0.4 * hit})`);
+  ctx.fillStyle = g; ctx.beginPath(); ctx.ellipse(cx, cy, rx, ry, 0, 0, R.TAU); ctx.fill();
+  // plates: overlapping bark scales round the rim, gaps opening as the ward is worn down
+  const n = 14;
+  for (let k = 0; k < n; k++) {
+    if (k / n > f + 0.2 && (k * 7) % n > n * f) continue;
+    const a = k / n * R.TAU + t * 0.25, px = cx + Math.cos(a) * rx * 0.93, py = cy + Math.sin(a) * ry * 0.93;
+    ctx.save(); ctx.translate(px, py); ctx.rotate(a + Math.PI / 2);
+    ctx.fillStyle = `rgba(${150 + 80 * hit},${120 + 80 * hit},${70 + 40 * hit},${0.55 + 0.3 * f})`;
+    ctx.beginPath(); ctx.ellipse(0, 0, rx * 0.2, ry * 0.11, 0, 0, R.TAU); ctx.fill();
+    ctx.strokeStyle = `rgba(190,245,140,${0.5 + 0.4 * hit})`; ctx.lineWidth = 1; ctx.stroke();
+    ctx.restore();
+  }
+  ctx.strokeStyle = `rgba(200,250,160,${0.35 + 0.35 * f + 0.3 * hit})`; ctx.lineWidth = 1.5 + 1.5 * hit;
+  ctx.beginPath(); ctx.ellipse(cx, cy, rx, ry, 0, 0, R.TAU); ctx.stroke();
+  ctx.restore();
+}
 function handleEvent(ev) {
   const now = performance.now();
   if (ev[0] === "shot") {
@@ -1033,6 +1063,18 @@ function handleEvent(ev) {
     if (isVisible(x, y)) { for (let i = 0; i < 4; i++) smoke(x, y, 4, false); sfxAt("wrench", x, y); }
   } else if (["roar", "touch", "flight", "sacrifice", "emerge", "inferno", "overdrive"].includes(ev[0])) {
     bossEvent(ev);                                             // boss units (Dragon, Landship)
+  } else if (ev[0] === "ward" || ev[0] === "wardbreak") {
+    // Bark Ward raised (a ring of leaves and bark closing in) or splintered (shards and chips flying out)
+    const e = G.ents.get(ev[1]);
+    if (!e || !isVisible(e.x, e.y)) return;
+    const up = ev[0] === "ward", r = e.r * 1.5;
+    if (up) e.wardT = now; else e.wardBreakT = now;
+    sfxAt(ev[0], e.x, e.y);
+    for (let i = 0; i < (up ? 16 : 22); i++) {
+      const a = i / (up ? 16 : 22) * R.TAU + Math.random() * 0.3, sp = up ? -40 : 90 + Math.random() * 70;
+      addP({ type: "spark", x: e.x + Math.cos(a) * r, y: e.y + Math.sin(a) * r * 0.7, vx: Math.cos(a) * sp, vy: Math.sin(a) * sp * 0.7 - (up ? 0 : 20), life: 0, max: up ? 0.45 : 0.7,
+        col: up ? (i % 2 ? "150,230,110" : "230,200,120") : (i % 3 ? "170,120,60" : "200,240,150") });
+    }
   } else if (ev[0] === "die") {
     const [, id, kind, x, y, owner] = ev;
     if (D.units[kind] && D.units[kind].boss) bossDied(kind, owner);
@@ -1448,7 +1490,7 @@ addEventListener("keydown", (ev) => {
   }
   if (ctrl || ev.altKey) return;
   const btn = currentButtons().find((b) => b && b.hotkey && b.hotkey.toLowerCase() === k.toLowerCase());
-  if (btn) { ev.preventDefault(); pressButton(btn); }
+  if (btn) { ev.preventDefault(); pressButton(btn, ev.shiftKey); }
 });
 function setGroup(d) {
   G.groups[d] = [...G.sel].filter((id) => { const e = G.ents.get(id); return e && e.owner === G.me; });
@@ -2017,9 +2059,10 @@ function currentButtons() {
   return slots;
 }
 
-function pressButton(b) {
+// shift: queue the order after the ones already given (as with shift-clicks on the map)
+function pressButton(b, shift = false) {
   const sel = mySelected();
-  const ids = sel.map((e) => e.id);
+  const ids = sel.map((e) => e.id), q = !!shift;
   if (b.act === "target") {
     if (b.needRes) { SFX.play("error"); showMsg("Requires " + b.needRes + ".", "bad"); return; }
     if (b.poor && ["entangle", "lightning", "roots", "blight", "bloomheal", "wispmark", "thornwall"].includes(b.cmd)) { SFX.play("error"); showMsg("Not enough energy.", "bad"); return; }
@@ -2027,7 +2070,7 @@ function pressButton(b) {
     G.mode = { type: "target", cmd: b.cmd };
   }
   else if (b.act === "stop") cmd({ c: "stop", ids });
-  else if (b.act === "hold") cmd({ c: "hold", ids });
+  else if (b.act === "hold") cmd({ c: "hold", ids, q });
   else if (b.act === "tonic") cmd({ c: "tonic", ids });
   else if (b.act === "camo") {
     if (b.needRes) { SFX.play("error"); showMsg("Requires " + b.needRes + ".", "bad"); return; }
@@ -2110,7 +2153,7 @@ function renderCard() {
     if (b.auto) d.classList.add("autocast");
     if (TUT.hi(b)) d.classList.add("tuthi");             // the button the tutorial's current lesson points at
     if (b.autoAct) d.oncontextmenu = (ev) => { ev.preventDefault(); cmd({ c: b.autoAct, ids: mySelected().map((e) => e.id) }); };
-    d.onclick = () => pressButton(b);
+    d.onclick = (ev) => pressButton(b, ev.shiftKey);
     d.onmouseenter = () => showTip(d, b);
     d.onmouseleave = hideTip;
     el.appendChild(d);
@@ -2275,6 +2318,11 @@ function traitsHtml(e, info) {
   if (fl & (1 << 25)) chip("Slowed", "Moves 40% slower.", "debuff");
   if (fl & (1 << 24)) chip("Entangled", "Held in place by roots.", "debuff");
   if (fl & (1 << 26)) chip("Shredded", "Acid has eaten away some armour.", "debuff");
+  if (e.ab && e.ab.ward) {
+    const [left, cd] = e.ab.ward;
+    if (left > 0) chip(`Bark Ward up: ${left} left`, "Living bark soaks up damage for a moment.", "buff");
+    else if (cd > 0) chip(`Bark Ward regrows in ${Math.ceil(cd)}s`, "The next hit after it has regrown raises it again.", "");
+  }
   if (fl & (1 << 30)) chip("Roared at", "Shaken by a Roar: deals less damage.", "debuff");
   return chips.length ? `<div class="seltraits">${chips.join("")}</div>` : "";
 }
@@ -2282,7 +2330,8 @@ function traitsHtml(e, info) {
 function panelBuffSig(sel) {
   if (sel.length !== 1 || sel[0].isRes) return "";
   const e = sel[0], info = entInfo(e.kind);
-  return info ? "|" + JSON.stringify(unitStats(e, bossInfo(e)).map((r) => [r.buf, r.fin, r.up.length, r.dn.length])) + (e.fl & (32 | (1 << 21) | (1 << 24) | (1 << 25) | (1 << 26) | (1 << 30))) : "";
+  return info ? "|" + JSON.stringify(unitStats(e, bossInfo(e)).map((r) => [r.buf, r.fin, r.up.length, r.dn.length])) + (e.fl & (32 | (1 << 21) | (1 << 24) | (1 << 25) | (1 << 26) | (1 << 30)))
+    + (e.ab && e.ab.ward ? "w" + (e.ab.ward[0] > 0 ? e.ab.ward[0] : -Math.ceil(e.ab.ward[1])) : "") : "";
 }
 function renderPanel() {
   const el = $("selinfo");
@@ -2780,6 +2829,7 @@ function frame(now) {
     if (e.fl & (1 << 25)) R.ellipse(ctx, e.x, e.y + 3, e.r + 3, (e.r + 3) * 0.5, null, "rgba(120,200,255,.6)", 1.2);
     if (e.fl & (1 << 26)) R.circle(ctx, e.x + e.r * 0.6, e.y - e.r * 0.6, 2.5, "rgba(170,255,80,.9)");
     if (e.fl & (1 << 30)) bossWeakGlyph(e, t);
+    if (e.ab && e.ab.ward && e.ab.ward[0] > 0) drawWard(e, t, now);
     // exhaust
     if ((e.kind === "walker" || e.kind === "ironclad" || e.kind === "mortar") && Math.random() < dt * ((e.fl & 1) ? 7 : 1.5)) {
       const back = e.kind === "walker" ? -5 : e.kind === "mortar" ? -14 : -16;

@@ -168,6 +168,9 @@ const SFX = (() => {
     sting(t, g) { tone(t, "sawtooth", 1300 + Math.random() * 300, 1100, 0.05, 0.03 * g); },
     talon(t, g) { noise(t, 0.09, "highpass", 3000, 1500, 0.4 * g); tone(t, "square", 1800, 900, 0.07, 0.04 * g); },
     stomp(t, g) { tone(t, "sine", 70, 28, 0.45, 1.0 * g); noise(t, 0.4, "lowpass", 400, 60, 0.9 * g); },
+    // Behemoth's Bark Ward: a creak of living wood closing round it, and the crack of it splintering
+    ward(t, g) { noise(t, 0.5, "bandpass", 260, 700, 0.55 * g, 3); tone(t, "triangle", 180, 320, 0.4, 0.12 * g); for (let i = 0; i < 4; i++) noise(t + 0.05 + i * 0.06, 0.05, "bandpass", 1400, 1100, 0.18 * g, 4); },
+    wardbreak(t, g) { noise(t, 0.05, "highpass", 3000, 1800, 0.6 * g); for (let i = 0; i < 6; i++) noise(t + i * 0.03, 0.06, "bandpass", 1800 - i * 150, 900, 0.3 * g, 3); noise(t, 0.35, "lowpass", 600, 120, 0.4 * g); },
     lightning(t, g) { const o = ac.createOscillator(); o.type = "sawtooth"; o.frequency.setValueAtTime(80, t); o.frequency.exponentialRampToValueAtTime(900, t + 1.3);
       const f = ac.createBiquadFilter(); f.type = "bandpass"; f.frequency.value = 1500; f.Q.value = 2; const gg = ac.createGain(); env(gg, t, 0.05 * g, 0.9, 1.35);
       o.connect(f); f.connect(gg); gg.connect(master); o.start(t); o.stop(t + 1.4); },

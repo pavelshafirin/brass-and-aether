@@ -2098,8 +2098,10 @@ class Game {
   }
 
   give(u, order, queue) {
-    // Issue an order now, or append it to the unit's queue when shift is held.
-    if (queue && (u.order || u.oq.length)) {
+    // Issue an order now, or append it to the unit's queue when shift is held. Hold Position never ends by itself,
+    // so an order queued while a unit holds (with nothing else queued) replaces the hold instead of waiting forever.
+    const holding = u.order && u.order.t === "hold" && !u.oq.length;
+    if (queue && (u.order || u.oq.length) && !holding) {
       u.oq.push(order);
       return false;
     }
@@ -2264,7 +2266,7 @@ Object.assign(Game.prototype, {
       }
       let engs = units.filter(u => this.is_worker(u));
       if (q) {
-        const busy = engs.filter(u => truthy(u.order) || u.oq.length);
+        const busy = engs.filter(u => (truthy(u.order) && u.order.t !== "hold") || u.oq.length);   // (as in give)
         for (const u of busy) {
           u.oq.push({ t: "gather", id: t.id });
         }
@@ -3626,6 +3628,8 @@ Object.assign(Game.prototype, {
       }
     }
     if (u.root_t > 0) u.root_t -= DT;
+    if (u.bar_t > 0) u.bar_t -= DT;           // Bark Ward up (damage), and regrowing
+    if (u.bar_cd > 0) u.bar_cd -= DT;
     if (u.slow_t > 0) u.slow_t -= DT;
     if (u.charge_cd > 0) u.charge_cd -= DT;
     if (u.abil_cd > 0) u.abil_cd -= DT;
@@ -4516,6 +4520,21 @@ Object.assign(Game.prototype, {
     if (t.illusion) {
       dmg *= 2;
     }
+    // a ward like the Behemoth's Bark Ward (data "barrier", after StarCraft II's Immortal Barrier): the first hit
+    // while it is ready raises it; it soaks damage for a few seconds, up to its strength, then has to regrow
+    const br = t.data.barrier;
+    if (br && !t.is_bld && !t.illusion) {
+      if (!(t.bar_t > 0) && !(t.bar_cd > 0)) {
+        t.bar_t = br.duration; t.bar_hp = br.absorb; t.bar_cd = br.cooldown;
+        this.events.push(["ward", t.id]);
+      }
+      if (t.bar_t > 0 && t.bar_hp > 0) {
+        const soak = Math.min(t.bar_hp, dmg);
+        t.bar_hp -= soak; dmg -= soak;
+        if (t.bar_hp <= 0) { t.bar_t = 0; this.events.push(["wardbreak", t.id]); }
+      }
+      if (dmg <= 0) { t.last_by = src_owner; return; }
+    }
     t.hp -= dmg;
     t.last_by = src_owner;
     if (t.snipe_t != null && !t.is_bld) {
@@ -5275,6 +5294,10 @@ Object.assign(Game.prototype, {
     }
     if (d.groundAttack) {
       ab.shot = [rnd(Math.max(0, e.cd), 1), d.cd];        // reload shown on the Attack Ground button
+    }
+    if (d.barrier) {
+      // Bark Ward: strength left while it is up (0 when down), and its regrowth; everyone sees a raised ward
+      ab.ward = [e.bar_t > 0 ? Math.ceil(e.bar_hp) : 0, rnd(Math.max(0, e.bar_cd || 0), 1), d.barrier.cooldown, d.barrier.absorb];
     }
     if (e.fuse != null) {
       ab.fuse = [rnd(e.fuse, 1), d.selfDestruct.fuse];

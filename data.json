@@ -735,11 +735,11 @@
    ],
    "supply": 4,
    "time": 70,
-   "hp": 240,
+   "hp": 170,
    "armor": 0,
-   "speed": 2.6,
+   "speed": 2.0,
    "radius": 0.85,
-   "dmg": 40,
+   "dmg": 24,
    "range": 9,
    "cd": 3.2,
    "sight": 10,
@@ -753,13 +753,13 @@
    "requires": [
     "mooneyrie"
    ],
-   "desc": "Great moth of the deep wood that lobs balls of witchfire from far away. Long-range siege: its witchfire partly pierces armour and ignores the armour of buildings; strong against buildings and clumped ground units, but slow to fire and cannot hit aircraft. Hatched at Brood Hollows once the Eyrie has its Moonlit Roost.",
+   "desc": "Great moth of the deep wood that lobs balls of witchfire from far away. Long-range siege: its witchfire partly pierces armour and ignores the armour of buildings; strong against buildings, but slow in the air, slow to fire, frail for its cost and unable to hit aircraft: Riflemen that close in bring it down. Hatched at Brood Hollows once the Eyrie has its Moonlit Roost.",
    "faction": "court",
    "ap": "light",
    "antiBuilding": true,
-   "splash": 0.9,
+   "splash": 0.75,
    "bonus": {
-    "structure": 26
+    "structure": 34
    },
    "charges": 2
   },
@@ -927,9 +927,9 @@
    ],
    "supply": 6,
    "time": 79,
-   "hp": 800,
+   "hp": 560,
    "armor": 3,
-   "speed": 1.5,
+   "speed": 1.3,
    "radius": 1.15,
    "dmg": 36,
    "splash": 1.0,
@@ -952,7 +952,7 @@
     "shrine"
    ],
    "regen": 3,
-   "desc": "Living hill of moss and muscle. Smashes an area with each blow, ignores the armour of buildings and regenerates on Bloom. Stomp (T): shakes the ground, hurting nearby enemy ground units and throwing back all but the heaviest. Up to 2 Briar Archers can climb onto its back and shoot from there (they can't climb down). Costs 3 charges.",
+   "desc": "Living hill of moss and muscle. Smashes an area with each blow, ignores the armour of buildings and regenerates on Bloom. Bark Ward: the first hit it takes wraps it in living bark that soaks up to 160 damage for 2 seconds (then 30 seconds to regrow). Stomp (T): shakes the ground, hurting nearby enemy ground units and throwing back all but the heaviest. Up to 2 Briar Archers can climb onto its back and shoot from there (they can't climb down). Costs 3 charges.",
    "faction": "court",
    "antiBuilding": true,
    "stomp": {
@@ -966,7 +966,15 @@
     "units": [
      "archer"
     ]
-   }
+   },
+   "barrier": {
+    "absorb": 160,
+    "duration": 2,
+    "cooldown": 30
+   },
+   "traits": [
+    "Bark Ward: absorbs 160 damage"
+   ]
   },
   "thornweaver": {
    "name": "Thornweaver",
