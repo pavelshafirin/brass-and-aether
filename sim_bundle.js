@@ -10604,8 +10604,9 @@ class CoopDirector {
   }
 
   // ---------------------------------------------------------- hostile units
-  // counts {kind: n} times mult, set down in a cluster round (cx, cy) tiles; returns their ids
-  spawn_group(counts, cx, cy, mult = 1) {
+  // counts {kind: n} times mult, set down in a cluster round (cx, cy) tiles; returns their ids (the hostile
+  // player's, or owner's: a mission's allied garrison)
+  spawn_group(counts, cx, cy, mult = 1, owner = this.foe) {
     const g = this.g, ids = [];
     let i = 0;
     for (const kind of Object.keys(counts)) {
@@ -10617,8 +10618,8 @@ class CoopDirector {
           const [tx, ty] = g.nearest_free(fdiv(x, T), fdiv(y, T));
           if (tx !== fdiv(x, T) || ty !== fdiv(y, T)) { x = (tx + 0.5) * T; y = (ty + 0.5) * T; }
         }
-        ids.push(g.spawn_unit(kind, this.foe, Math.min(Math.max(x, T), (W - 1) * T), Math.min(Math.max(y, T), (H - 1) * T)).id);
-        this.stat.made += 1;
+        ids.push(g.spawn_unit(kind, owner, Math.min(Math.max(x, T), (W - 1) * T), Math.min(Math.max(y, T), (H - 1) * T)).id);
+        if (owner === this.foe) this.stat.made += 1;
       }
     }
     return ids;
@@ -11521,6 +11522,868 @@ function coop_ai_class(Base) {
 }
 const CoopAI = coop_ai_class(AI), CoopCourtAI = coop_ai_class(CourtAI);
 
+// ---- coop_siege.js
+// The second co-op mission, the Siege of Bellwether (map CS). The Cinder Combine is building a Colossus in its
+// Cinderworks at the north end of Bellwether Pass to break Bellwether Keep, an allied garrison at the south end. All
+// match long the Combine runs errands (ms.objectives), each of which adds something to the final attack if it is
+// carried out: a structure held at a site for a while (the commanders raze it), cargo hauled along a road to the
+// works (they wreck the haulers), a forward camp that musters a war band (they raze it). When the Colossus is
+// finished it walks the Causeway to the Keep with whatever the errands won it. Destroy it and the mission is won;
+// lose the Keep (or both bases) and it is lost. Castellan Brack, who holds the Keep, speaks for the garrison.
+//
+// The SiegeDirector extends the CoopDirector (coop.js section) and reuses its machinery: the hostile groups and
+// their orders (spawn_group, control: waves, builder parties, posts), the fortress (the Cinderworks, in
+// ms.fortresses), the threat and stronghold scans and the allied computer players (with their own ai_task). The
+// Keep belongs to a fourth seat, allied with the commanders, that nobody plays (ms.garrison, see coop_slots).
+//
+// What the page gets besides the CoopDirector's: start.coop.kind "siege" with the objectives, roads and the
+// speaker; snapshot.co {pg, ta, ob, col, keep, fa}; events ["coop", "voice", text, mood] (the Castellan).
+
+MAPS["CS"] = { name: "Bellwether Pass", theme: "desert", size: 144, players: 2, sym: "mirrorx", fixed: true, hidden: true, coop: true,
+               seats: { 1: [0], 2: [0, 1], 3: [0, 1, 0], 4: [0, 1, 0, 1] }, teams: { 2: [0, 0], 3: [0, 0, 1], 4: [0, 0, 1, 0] },
+               desc: "Co-op mission. A dusty pass: the Cinderworks on a shelf at the north end, Bellwether Keep on its hill at the south end, the Causeway running between them over the Knoll, and the two commanders on plateaus either side of it." };
+// Drawn for the western commander and mirrored for the eastern one (shapes on the centre line cover both halves):
+//   * the Cinderworks' shelf at the north edge (level 2): a wide gate south onto the Causeway, and a gate either side
+//     where the supply roads from the quarries at the map's edges come in;
+//   * Bellwether Keep's hill at the south edge (level 1), with its north gate at the Causeway's end and a gate on
+//     either flank;
+//   * the Knoll in the middle of the pass (level 1), ramps on all four sides, the Causeway running over it;
+//   * each commander's main on a plateau at the side (a ramp toward the Causeway and one north to the natural); the
+//     natural below the supply road, a third base in the south corner beside the Keep's flank; the forward camps'
+//     sites between the main and the Keep.
+FIXED_MAPS["CS"] = {
+  lv: [
+    [2, { p: [[50, -3], [94, -3], [98, 13], [91, 26], [53, 26], [46, 13]], j: 1.2 }],          // the Cinderworks' shelf
+    [1, { p: [[51, 113], [93, 113], [99, 126], [96, 147], [48, 147], [45, 126]], j: 1.0 }],     // Bellwether's hill
+    [1, { c: [72, 62, 8.5], j: 1.0 }],                                                         // the Knoll
+    [1, { p: [[7, 63], [31, 61], [39, 70], [39, 90], [31, 98], [10, 98], [4, 82]], j: 1.2 }],   // the western plateau
+    // mesas: sheer-sided, no way up (they shape the ways round the Knoll and past the works)
+    [2, { c: [50, 72, 3.4], j: 1.2 }], [2, { c: [57, 36, 3.0], j: 1.1 }], [2, { c: [36, 118, 3.2], j: 1.2 }], [2, { c: [6, 56, 3.4], j: 1.2 }],
+    [2, { c: [58, 98, 2.6], j: 1 }],
+  ],
+  ramps: [[72, 14, 72, 40, 3.6], [58, 12, 36, 12], [72, 126, 72, 100, 3.6], [58, 128, 36, 128],
+          [22, 80, 52, 80], [22, 80, 22, 50], [72, 62, 72, 44, 3.4], [72, 62, 72, 84, 3.4], [72, 62, 50, 62]],
+  bases: [
+    { x: 22, y: 80, lv: 1, tag: "main", face: 180, lay: "rich" },
+    { x: 20, y: 47, lv: 0, tag: "nat", face: 215 },
+    { x: 16, y: 124, lv: 0, tag: "far", face: 165 },
+  ],
+  rock: [
+    // the quarry's mouth at the west edge, where the supply road comes in
+    { s: [-1, 21, 7, 23, 2.2], j: 0.8 }, { s: [-1, 39, 6, 37, 2.2], j: 0.8 },
+    { c: [42, 35, 2.4], j: 1 }, { c: [52, 49, 2.0], j: 0.8 }, { s: [42, 58, 47, 66, 1.7], j: 0.7 }, { c: [52, 92, 2.0], j: 1 },
+    { c: [35, 108, 2.0], j: 0.8 }, { c: [5, 103, 2.4], j: 1 }, { c: [58, 78, 1.8], j: 0.7 }, { c: [30, 4, 2.4], j: 1 },
+  ],
+  forest: [
+    { c: [35, 46, 2.8], j: 1.1 }, { c: [8, 112, 3.0], j: 1.1 }, { c: [55, 104, 2.4], j: 1 }, { l: [[3, 141], [30, 142]], w: 2.2, j: 1 },
+    { c: [48, 86, 2.2], j: 1 }, { c: [14, 8, 3.2], j: 1.2 },
+  ],
+  spires: [[45, 40]],
+};
+
+// Difficulty. time: the schedule (errands and the assault) stretched or squeezed; col: the Colossus's hull; escort:
+// the troops that walk with it; wave: the raids on the commanders, probe: on the Keep; guard: the errands' guards and
+// escorts; muster: seconds between recruits at a forward camp, band: most it gathers; hold: the hold errands' timers;
+// hspeed: the haulers' speed; keep: the Keep's garrison, tier: which of its towers stand (tier t and below); ward:
+// the Aether Ward's strength; ups: how fast the Combine's weapons improve (0 never); reward: salvage.
+const SIEGE_LEVELS = {
+  "casual": { name: "Casual", time: 1.12, col: 0.7, escort: 0.5, wave: 0.35, probe: 0.3, guard: 0.6, muster: 24, band: 9, hold: 1.25, hspeed: 0.85,
+              keep: 1.4, tier: 2, ward: 900, ups: 0, reward: 1.2 },
+  "normal": { name: "Normal", time: 1.0, col: 1.0, escort: 0.8, wave: 0.5, probe: 0.45, guard: 0.85, muster: 17, band: 13, hold: 1.0, hspeed: 1.0,
+              keep: 1.0, tier: 1, ward: 1500, ups: 0, reward: 1.0 },
+  "hard":   { name: "Hard", time: 0.95, col: 1.3, escort: 1.1, wave: 0.75, probe: 0.6, guard: 1.15, muster: 13, band: 18, hold: 0.9, hspeed: 1.08,
+              keep: 0.85, tier: 1, ward: 2100, ups: 1, reward: 1.0 },
+  "brutal": { name: "Brutal", time: 0.9, col: 1.7, escort: 1.5, wave: 1.0, probe: 0.8, guard: 1.5, muster: 10, band: 24, hold: 0.85, hspeed: 1.15,
+              keep: 0.7, tier: 0, ward: 3000, ups: 2, reward: 0.8 },
+};
+// What each errand carried out adds to the final attack (convoys by the share of their haulers that got through):
+// plating: hull and armour; shells: the Great Bombard's damage; range: its reach in tiles (and the opening barrage,
+// a share of each Keep tower's health); a forward camp still standing sends its war band along.
+const SIEGE_FX = { plating_hp: 0.7, plating_armor: 3, shells: 0.7, range: 3, barrage: 0.55 };
+const SIEGE_WARN = 40;         // an errand is foreseen (the Castellan's warning) this many seconds before it begins
+const SIEGE_ASSAULT_WARN = 60; // and the assault
+const SIEGE_WALK = 0.55;       // the Colossus's pace on the Causeway, tiles a second
+
+// The Castellan's lines: key -> [mood, text] (or a list of them, said in turn). Moods pick her face on the page:
+// calm, grim, alarm, glad. {name} fields are filled in by voice().
+const SIEGE_LINES = {
+  intro: [["calm", "Castellan Brack, Bellwether Keep. Welcome to the pass, commanders. Mind the dust: it gets in the tea."],
+          ["grim", "That glow to the north is the Cinderworks. The Combine is building something in there big enough to walk through my walls, and it will be done in about {mins} minutes."],
+          ["calm", "Every errand of theirs you spoil is one trick fewer that machine brings to my gate. You needn't spoil them all. But I'd take it kindly."]],
+  ranging_warn: ["alarm", "Spotters with heavy optics are climbing toward the Knoll. If they get a tower up there they'll have the range of my walls."],
+  ranging_start: ["grim", "The Ranging Tower is up on the Knoll. Knock it down before they finish their sums: {secs} seconds, by my watch."],
+  ranging_won: ["glad", "Tower down! Their gunners will have to guess the range. Guessing is not their strong suit."],
+  ranging_lost: ["grim", "Too late: they have the range. When the Colossus comes it will shell my towers from beyond their reach, and it will open with a barrage."],
+  plating_warn: ["calm", "Haulers are loading at the west quarry. Armour plate, by the sound of it. A great deal of it."],
+  plating_start: ["grim", "Armour convoy on the West Road: {n} haulers bound for the Cinderworks. Wreck them before they reach the gate."],
+  plating_won: ["glad", "Not one plate reached the works. That machine goes to war in its shirtsleeves."],
+  plating_part: ["calm", "{d} of {n} haulers got through. Some plating, then. Better than all of it."],
+  plating_lost: ["grim", "The whole convoy made the gate. The Colossus will be wearing a great deal more armour."],
+  shells_warn: ["calm", "The east quarry's powder carts are rolling out. Powder for the Great Bombard, I'd wager."],
+  shells_start: ["grim", "Powder convoy on the East Road, {n} haulers. Every one that gets through puts a heavier shell in that great gun."],
+  shells_won: ["glad", "Powder convoy scattered! Their gunners will be firing ordinary shells. Merely enormous ones."],
+  shells_part: ["calm", "{d} of {n} powder haulers got through. The shells will hit harder. Not as hard as they hoped."],
+  shells_lost: ["grim", "The powder's all delivered. Prudence and Mercy are not amused."],
+  ward_warn: ["alarm", "Drill crews heading for Ember Springs. If they tap that aether, the Colossus gets a ward."],
+  ward_start: ["grim", "A siphon rig is drilling at Ember Springs, right across the Causeway. {secs} seconds until its cells are full."],
+  ward_won: ["glad", "The siphon's wrecked and the spring is spitting aether at the sky. No ward for the Colossus."],
+  ward_lost: ["grim", "The cells are full and on their way north. The Colossus will walk behind an aether ward: hit it hard and keep hitting."],
+  camp_e_warn: ["grim", "A column of engineers is forming up in the works yard. They're looking east, toward my flank."],
+  camp_w_warn: ["grim", "Another camp party in the yard, facing west this time. They do like their tents."],
+  camp_start: ["grim", "Engineers marching to raise a forward camp on the {side} flank. Every minute it stands it gathers soldiers for the final push."],
+  camp_up: ["alarm", "The {side} camp is up and recruiting. Burn it before its war band is ready to march."],
+  camp_won: ["glad", "The {side} camp is ashes. Its war band won't be joining the party."],
+  camp_none: ["glad", "Those engineers never got their camp up on the {side} flank. Good shooting."],
+  camp_lost: ["grim", "The {side} camp still stands. Its war band of {n} marches with the Colossus."],
+  pg25: ["calm", "The hammers in the works haven't stopped all night. My engineer reckons the Colossus is a quarter built."],
+  pg50: ["grim", "Half built. I can see its back over the works wall from my tower now. It's ugly."],
+  pg75: ["grim", "Three quarters done. They're mounting the Great Bombard. I've ordered the cellars cleared."],
+  pg90: ["alarm", "They're firing its boilers. Not long now, commanders."],
+  assault_warn: ["alarm", "The gantry is opening. One minute, commanders: get your armies onto the Causeway."],
+  assault: ["alarm", "There it is. The Colossus is walking. Everything you have, on the Causeway, now!"],
+  assault_bare: ["glad", "Thanks to you it comes with nothing but its own escort. We can do this."],
+  assault_full: ["grim", "It comes with everything they promised it. Heaven help us all."],
+  barrage: ["alarm", "Incoming! They had the range all along: the towers are hit!"],
+  col75: ["calm", "It's hurt! Keep at it!"],
+  col50: ["alarm", "Half its hull is gone and it's still walking. Keep firing!"],
+  col25: ["alarm", "It's burning! One more push, commanders!"],
+  inrange: ["alarm", "It's in range of the Keep. Prudence, Mercy: give it everything!"],
+  keep75: ["grim", "The Keep's taking hits. We'll hold."],
+  keep50: ["alarm", "Half the Keep is rubble. I would appreciate some help, commanders!"],
+  keep25: ["alarm", "The walls are coming down! I can't hold much longer!"],
+  tower: ["grim", "We've lost a gun tower."],
+  probe: ["calm", "A Combine raiding party is probing my walls. Nothing my lot can't handle. Probably."],
+  base_lost: ["grim", "One of your bases has fallen, commanders. Hold on: it isn't over while the Keep stands."],
+  won: ["glad", "It's down! The Colossus is down! Commanders, the tea is on me. The good tea."],
+  lost: ["grim", "The Keep is lost. Fall back, commanders. Bellwether will remember that you came."],
+  idle: [["calm", "Quiet. I don't like quiet. Quiet is when they're doing something clever."],
+         ["calm", "I've counted the shells twice. Still not enough. Never is."],
+         ["calm", "Prudence is the big gun on the north wall. Mercy is the little one. Mercy has the worse temper."],
+         ["grim", "My quartermaster asks whether the Combine takes prisoners. I told him to get back to work."],
+         ["calm", "If you've armies to spare, the Causeway is where they'll be wanted in the end. Just so you know."]],
+};
+
+// a building drawn for the west half and its mirror image on side 1 ([kind, ox, oy] in tiles)
+function siege_side_bld([kind, ox, oy], side) { return [kind, side ? W - ox - BLDS[kind].size : ox, oy]; }
+
+class SiegeDirector extends CoopDirector {
+  // (CoopDirector's constructor sets up what is common and calls set_level, which lays the mission out)
+  set_level(key) {
+    const g = this.g, ms = this.ms;
+    this.level = Object.prototype.hasOwnProperty.call(SIEGE_LEVELS, key) ? key : "normal";
+    const L = this.L = SIEGE_LEVELS[this.level];
+    this.keeper = 3;                                       // the Keep's seat
+    g.players[this.keeper].color = ms.garrison.color;
+    for (const e of [...g.ents.values()]) {
+      if (e.owner !== this.foe && e.owner !== this.keeper && e.kind !== "gantry") continue;
+      if (e.is_bld) g.set_block(e, 0);
+      e.dead = true; g.ents.delete(e.id);
+    }
+    this.groups = [];
+    // the roads: the Causeway (the Colossus walks it) and the supply roads (the haulers); nothing is built on them
+    this.roads = ms.roads.map(([name, ctrl, w]) => Object.assign(coop_track(name, ctrl), { w }));
+    this.rail.fill(0);
+    for (const rd of this.roads) for (const [x, y] of rd.pts) {
+      const r = rd.w + 0.5;
+      for (let ty = Math.floor(y / T - r); ty <= Math.floor(y / T + r); ty++) for (let tx = Math.floor(x / T - r); tx <= Math.floor(x / T + r); tx++) {
+        if (0 <= tx && tx < W && 0 <= ty && ty < H && Math.hypot((tx + 0.5) * T - x, (ty + 0.5) * T - y) <= (rd.w + 0.5) * T) this.rail[ty * W + tx] = 1;
+      }
+    }
+    this.t_assault = Math.round(ms.assault * L.time) * TICK;
+    this.objs = ms.objectives.map((d, i) => ({ i, d, key: d.key, st: "wait", t0: Math.round(d.at * L.time) * TICK, t1: 0, frac: 0, warned: false }));
+    this.next_wave = Math.round(ms.waves.t0 * L.time) * TICK;
+    this.wave_k = 0;
+    this.assault = null;                  // once the Colossus is out: {id, s, halt, plan, said}
+    this.said = {}; this.idle_k = 0; this.last_voice = 0;
+    this.stat = { kills: this.allies.map(() => 0), waves: 0, probes: 0, foes: 0, lost_units: 0, made: 0, forts: 0, outposts: 0, posts: 0 };
+    this.lay_out();
+    this.scan_forts();
+    this.dirty = true;
+  }
+
+  lay_out() {
+    super.lay_out();                      // the Cinderworks (ms.fortresses; there are no outposts or posts)
+    const g = this.g, ms = this.ms, L = this.L, K = ms.keep;
+    this.gantry = g.place_building("gantry", -1, ms.gantry[0], ms.gantry[1], true).id;
+    // Bellwether Keep: the citadel, its towers (more of them on the easier levels) and a small garrison on its walls
+    const c = g.place_building("citadel", this.keeper, K.citadel[0], K.citadel[1], true);
+    this.keep = { id: c.id, blds: [c.id], said: {}, towers: 0 };
+    for (const [kind, ox, oy, tier] of K.blds) {
+      if (tier > L.tier) continue;
+      for (const x of this.mirror_bld(kind, ox)) { this.keep.blds.push(g.place_building(kind, this.keeper, x, oy, true).id); this.keep.towers += 1; }
+    }
+    for (const id of this.spawn_group(K.units, K.at[0], K.at[1], L.keep, this.keeper)) g.ents.get(id).order = { t: "hold" };
+  }
+
+  // ---------------------------------------------------------- the Castellan
+  voice(key, vars = {}) {
+    let line = SIEGE_LINES[key];
+    if (!line) return;
+    if (Array.isArray(line[0])) {
+      const n = this.said["n_" + key] = (this.said["n_" + key] || 0) + 1;       // a list: its lines in turn
+      line = line[(n - 1) % line.length];
+    }
+    const text = line[1].replace(/\{(\w+)\}/g, (m, k) => (vars[k] != null ? String(vars[k]) : m));
+    this.g.events.push(["coop", "voice", text, line[0]]);
+    this.last_voice = this.g.tick;
+  }
+  side_name(side) { return side ? "east" : "west"; }
+
+  // ---------------------------------------------------------- the tick
+  step() {
+    const g = this.g;
+    if (g.over) return;
+    this.step_convoys();
+    this.step_colossus();
+    if (g.tick % TICK === 0) this.second();
+    for (const ai of (g.ai || [])) {
+      if (ai.coop_think && (g.tick + ai.co_me * 7) % 15 === 0) ai.coop_think();
+    }
+  }
+
+  second() {
+    const g = this.g, now = g.tick, L = this.L, ms = this.ms;
+    const sec = fdiv(now, TICK);
+    if (sec === 3 || sec === 14 || sec === 26) this.voice("intro", { mins: Math.round(this.t_assault / TICK / 60) });
+    if (sec === 2) this.say(`Destroy the Colossus before it breaks Bellwether Keep. It marches in ${Math.round(this.t_assault / TICK / 60)} minutes.`, "info");
+    // ---- the errands
+    for (const o of this.objs) {
+      if (o.st === "wait" && !o.warned && now >= o.t0 - SIEGE_WARN * TICK) {
+        o.warned = true;
+        this.voice(o.key + "_warn");
+        const [x, y] = this.obj_at(o);
+        this.ping(x * T, y * T, "soon", SIEGE_WARN);
+        this.dirty = true;
+      }
+      if (o.st === "wait" && now >= o.t0) this.obj_start(o);
+      else if (o.st === "live") this.obj_check(o);
+    }
+    // ---- the machine's progress, and the assault
+    const pg = Math.min(1, now / this.t_assault);
+    for (const k of [25, 50, 75, 90]) if (pg * 100 >= k && !this.said["pg" + k] && !this.assault) { this.said["pg" + k] = true; this.voice("pg" + k); this.dirty = true; }
+    if (!this.said.awarn && now >= this.t_assault - SIEGE_ASSAULT_WARN * TICK) {
+      this.said.awarn = true;
+      this.voice("assault_warn");
+      this.say("The Colossus marches in one minute!", "warn");
+      const p = coop_track_at(this.roads[0], 0);
+      this.ping(p[0], p[1], "wave", SIEGE_ASSAULT_WARN);
+    }
+    if (!this.assault && now >= this.t_assault) this.launch_colossus();
+    // ---- raids: a party on each commander out of the works yard; every other time a smaller one on the Keep
+    if (!this.assault && now >= this.next_wave) {
+      const k = this.wave_k, comp = coop_wave(k), f = this.live_forts()[0];
+      const [x, y] = f ? f.yard : ms.fortresses[0].yard;
+      for (const p of this.allies) {
+        if (!g.players[p].alive) continue;
+        const ids = this.spawn_group(comp, x + (p ? 3 : -3), y, L.wave);
+        this.groups.push({ kind: "wave", ids: new Set(ids), to: p });
+      }
+      this.ping(x * T, y * T, "wave", 8);
+      let extra = "";
+      if (comp.veilblade && !this.said.cloak) { this.said.cloak = true; extra = " Veilblades are among them: only a detector reveals them."; }
+      else if ((comp.gyro || comp.swarm || comp.roc) && !this.said.air) { this.said.air = true; extra = " They bring aircraft: ready your anti-air."; }
+      this.say("Combine raiders are marching out of the Cinderworks!" + extra, "warn");
+      if (k % 2 === 1) {
+        const ids = this.spawn_group(comp, x, y + 2, L.probe);
+        this.groups.push({ kind: "probe", ids: new Set(ids) });
+        this.stat.probes += 1;
+        if (!this.said.probe) { this.said.probe = true; this.voice("probe"); }
+      }
+      this.stat.waves += 1;
+      this.wave_k += 1;
+      this.next_wave += Math.round(ms.waves.gap * L.time) * TICK;
+    }
+    this.control();
+    this.keep_watch();
+    this.scan_threats();
+    this.scan_forts();
+    this.refill();
+    // the Combine's weapons improve with time on the harder levels
+    if (L.ups && now % (60 * TICK) === 0) {
+      const tier = Math.min(3, Math.floor(now / TICK / 60 / (L.ups > 1 ? 6 : 9)));
+      for (const u of ["infWeapons", "mechWeapons", "feyWeapons", "beastWeapons"]) if (tier) g.players[this.foe].lvl[u] = tier;
+      if (L.ups > 1 && tier > 1) for (const u of ["infArmor", "feyArmor", "beastArmor"]) g.players[this.foe].lvl[u] = tier - 1;
+    }
+    // something to say in a long quiet stretch before the assault
+    if (!this.assault && now - this.last_voice > 95 * TICK && sec > 60 && !this.objs.some((o) => o.st === "live" || (o.warned && o.st === "wait"))) this.voice("idle");
+    this.tally();
+  }
+
+  // where an errand happens (tiles): its site, or where its road starts
+  obj_at(o) {
+    const d = o.d;
+    if (d.kind === "convoy") { const p = coop_track_at(this.roads[d.road], 0); return [p[0] / T, p[1] / T]; }
+    if (d.kind === "camp") return [d.side ? W - this.ms.camp.at[0] : this.ms.camp.at[0], this.ms.camp.at[1]];
+    return d.at_xy;
+  }
+
+  // ---------------------------------------------------------- errands
+  obj_start(o) {
+    const g = this.g, d = o.d, L = this.L, now = g.tick;
+    o.st = "live";
+    this.dirty = true;
+    if (this.force) return this.force_obj(o);              // (dev/coop.js: the outcome decided in advance)
+    if (d.kind === "hold") {
+      // the structure goes up at its site with its guards round it; it has to stand until the timer runs out
+      const b = g.place_building(d.bld[0], this.foe, d.bld[1], d.bld[2], true);
+      o.bid = b.id;
+      o.t1 = now + Math.round(d.hold * L.hold) * TICK;
+      const [x, y] = d.at_xy, ids = this.spawn_group(d.guard, x, y + 3.5, L.guard);
+      const gr = { kind: "guard", guard: true, ids: new Set(ids), home: new Map(), post: { x: x * T, y: y * T, r: 11 * T, alarm: -1e9 } };
+      for (const id of ids) { const e = g.ents.get(id); e.order = { t: "hold" }; gr.home.set(id, [e.x, e.y]); }
+      this.groups.push(gr);
+      o.gr = gr;
+      this.voice(d.key + "_start", { secs: Math.round(d.hold * L.hold) });
+      this.say(`${d.name} ${d.where}: raze it within ${coop_clock(o.t1 - now)}!`, "warn");
+      this.ping(x * T, y * T, "obj", 10);
+    } else if (d.kind === "convoy") {
+      // the haulers come out of the quarry one behind the other and keep to their road; an escort walks with them
+      const rd = this.roads[d.road];
+      o.cars = [];
+      for (let k = 0; k < d.haulers; k++) o.cars.push({ id: null, off: k * 5 * T, st: 0, hp: Math.round(UNITS.hauler.hp * (0.6 + 0.4 * L.guard)) });
+      o.s = 0; o.speed = d.speed * L.hspeed * T; o.len = rd.len;
+      const p = coop_track_at(rd, 3 * T);
+      const ids = this.spawn_group(d.escort, p[0] / T, p[1] / T + 2.5, L.guard);
+      o.gr = { kind: "convoy", ids: new Set(ids), o, guard: false };
+      this.groups.push(o.gr);
+      this.voice(d.key + "_start", { n: d.haulers });
+      this.say(`${d.name} ${d.where}: wreck the haulers before they reach the Cinderworks!`, "warn");
+      this.ping(p[0], p[1], "obj", 10);
+    } else if (d.kind === "camp") {
+      // engineers and an escort march from the works yard to the camp's site and put it up (a builder party, as on
+      // the Nightrail: party_step); then the camp musters a war band until the assault
+      const C = this.ms.camp, side = d.side, f = this.live_forts()[0], yard = f ? f.yard : this.ms.fortresses[0].yard;
+      const st = { x: side ? W - C.at[0] : C.at[0], y: C.at[1], track: null, blds: C.blds.map((b) => siege_side_bld(b, side)), ids: [], party: null, up: false, last: now };
+      const eng = this.spawn_group({ engineer: 2 }, yard[0], yard[1]);
+      const esc = this.spawn_group(d.escort, yard[0], yard[1] + 1.5, L.guard);
+      const gr = { kind: "party", ids: new Set(eng.concat(esc)), eng: new Set(eng), site: st, st: "go" };
+      st.party = gr;
+      this.groups.push(gr);
+      o.site = st; o.gr = gr; o.band = 0; o.next_muster = 0; o.camp = null;
+      this.voice("camp_start", { side: this.side_name(side) });
+      this.say(`Combine engineers are marching to raise a forward camp on the ${this.side_name(side)} flank: stop them, or raze it!`, "warn");
+      this.ping(st.x * T, st.y * T, "obj", 10);
+    }
+  }
+
+  // dev/coop.js --force: carried out (o.d.force_lost) or spoiled outright, without a fight
+  force_obj(o) {
+    const lost = this.force === "none" || (this.force === "half" && o.i % 2 === 0);
+    if (o.d.kind === "camp" && lost) {
+      // the camp stands at once and musters as usual
+      const C = this.ms.camp, st = { x: o.d.side ? W - C.at[0] : C.at[0], y: C.at[1], blds: C.blds.map((b) => siege_side_bld(b, o.d.side)), ids: [] };
+      for (const [kind, ox, oy] of st.blds) st.ids.push(this.g.place_building(kind, this.foe, ox, oy, true).id);
+      const gr = { kind: "post", ids: new Set(), x: st.x * T, y: st.y * T };
+      this.groups.push(gr);
+      o.site = st; o.gr = gr; o.band = 0; o.next_muster = 0; o.camp = st.ids[0];
+      return;
+    }
+    o.frac = lost ? 1 : 0;
+    this.obj_done(o, !lost);
+  }
+
+  obj_check(o) {
+    const g = this.g, d = o.d, now = g.tick;
+    const alive = (id) => { const e = id != null ? g.ents.get(id) : null; return !!e && !e.dead && e.hp > 0; };
+    if (d.kind === "hold") {
+      if (!alive(o.bid)) return this.obj_done(o, true);
+      if (now >= o.t1) {
+        // the job is done: the crew takes its structure down and its guards turn on the nearest commander
+        const b = g.ents.get(o.bid);
+        g.events.push(["boom", Math.round(b.x), Math.round(b.y), 40]);
+        g.set_block(b, 0); b.dead = true; g.ents.delete(b.id);
+        o.frac = 1;
+        return this.obj_done(o, false);
+      }
+    } else if (d.kind === "convoy") {
+      if (o.cars.every((c) => c.st >= 2)) {
+        const got = count(o.cars, (c) => c.st === 3);
+        o.frac = got / o.cars.length;
+        return this.obj_done(o, got === 0);
+      }
+    } else if (d.kind === "camp") {
+      const st = o.site;
+      if (o.camp == null) {
+        const b = first(st.ids, (id) => { const e = g.ents.get(id); return e && e.kind === "warcamp"; });
+        if (b != null) o.camp = b;
+        else if (o.gr.kind === "post" && !this.force) return this.obj_done(o, true, "none");      // no camp was ever begun
+      }
+      if (o.camp != null) {
+        const c = g.ents.get(o.camp);
+        if (!c || c.dead || c.hp <= 0) return this.obj_done(o, true);
+        if (c.done && !o.up) { o.up = true; this.voice("camp_up", { side: this.side_name(d.side) }); this.dirty = true; }
+        // the muster: a recruit every so often while the camp stands, up to the band's size
+        if (c.done && now >= o.next_muster && o.gr.ids.size < this.L.band) {
+          o.next_muster = now + this.L.muster * TICK;
+          const kind = this.ms.band[o.band % this.ms.band.length];
+          o.band += 1;
+          const [id] = this.spawn_group({ [kind]: 1 }, c.x / T, c.y / T + 3);
+          o.gr.ids.add(id);
+          if (o.gr.kind === "post") { o.gr.x = c.x; o.gr.y = c.y + 3 * T; }
+          this.dirty = true;
+        }
+      }
+    }
+  }
+
+  // an errand ends: won (the commanders spoiled it) or lost (carried out, o.frac of it)
+  obj_done(o, won, how = "") {
+    const g = this.g, d = o.d;
+    o.st = won ? "won" : "lost";
+    o.t_end = g.tick;
+    this.dirty = true;
+    const side = this.side_name(d.side);
+    if (won) {
+      this.voice(d.kind === "camp" ? (how === "none" ? "camp_none" : "camp_won") : d.key + "_won", { side });
+      this.say(`${d.name} ${d.where} spoiled: ${d.denied}.`, "good");
+      const [c, a] = this.reward(d.reward[0], d.reward[1]);
+      if (c || a) this.say(`Salvage: +${c} coal and +${a} aether each`, "good");
+    } else if (d.kind === "convoy" && o.frac < 1) {
+      this.voice(d.key + "_part", { d: count(o.cars, (c) => c.st === 3), n: o.cars.length });
+      this.say(`${d.name}: ${count(o.cars, (c) => c.st === 3)} of ${o.cars.length} haulers got through.`, "bad");
+    } else {
+      this.voice(d.kind === "camp" ? "camp_lost" : d.key + "_lost", { side, n: o.gr ? o.gr.ids.size : 0 });
+      this.say(`${d.name} ${d.where}: the Combine has carried it out.`, "bad");
+    }
+    // whatever guarded it goes on the attack (a camp's band only once the camp is gone: until then it waits there)
+    if (o.gr && o.gr.ids.size && (won || d.kind !== "camp")) {
+      const near = this.nearest_ally(o.gr);
+      Object.assign(o.gr, { kind: "wave", to: near, guard: false });
+    }
+    if (o.gr && o.gr.site) o.gr.site.party = null;
+  }
+
+  // the commander whose buildings are nearest a group (for a party set loose)
+  nearest_ally(gr) {
+    const g = this.g;
+    let x = 0, y = 0, n = 0;
+    for (const id of gr.ids) { const e = g.ents.get(id); if (e) { x += e.x; y += e.y; n++; } }
+    if (!n) return 0;
+    const goal0 = this.march_goal(0, x / n, y / n), goal1 = this.march_goal(1, x / n, y / n);
+    if (!goal0) return 1;
+    if (!goal1) return 0;
+    return Math.hypot(goal0[0] - x / n, goal0[1] - y / n) <= Math.hypot(goal1[0] - x / n, goal1[1] - y / n) ? 0 : 1;
+  }
+
+  // ---------------------------------------------------------- convoys
+  step_convoys() {
+    const g = this.g;
+    for (const o of this.objs) {
+      if (o.d.kind !== "convoy" || o.st !== "live" || !o.cars) continue;
+      const rd = this.roads[o.d.road];
+      o.s += o.speed * DT;
+      for (let i = 0; i < o.cars.length; i++) {
+        const car = o.cars[i], cs = o.s - car.off;
+        if (car.st === 0) {
+          if (cs < 0) continue;
+          const [x, y, a] = coop_track_at(rd, cs);
+          const e = g.spawn_unit("hauler", this.foe, x, y);
+          e.hp = e.maxhp = car.hp;
+          e.face = e.tface = a;
+          e.order = { t: "hold" };
+          e.co_rail = true;
+          car.id = e.id; car.st = 1;
+          this.dirty = true;
+          continue;
+        }
+        if (car.st !== 1) continue;
+        const e = g.ents.get(car.id);
+        if (!e || e.dead || e.hp <= 0) {
+          car.st = 2; this.dirty = true;
+          const [c, a] = this.reward(this.ms.salvage[0], this.ms.salvage[1]);
+          this.say(`Hauler wrecked: +${c} coal and +${a} aether each`, "good");
+          continue;
+        }
+        if (cs >= rd.len) {
+          // into the works: delivered
+          e.dead = true; g.ents.delete(e.id);
+          car.st = 3; this.dirty = true;
+          this.ping(e.x, e.y, "bad", 4);
+          continue;
+        }
+        const [x, y, a] = coop_track_at(rd, cs);
+        e.x = x; e.y = y; e.face = a; e.moved = true;
+        if (!e.order || e.order.t !== "hold") e.order = { t: "hold" };
+        e.oq = []; e.path = []; e.path_goal = null;
+      }
+    }
+  }
+  // the lead hauler still on its road (for the escort, the allied players and the page)
+  convoy_lead(o) {
+    for (const c of o.cars || []) if (c.st === 1) { const e = this.g.ents.get(c.id); if (e) return [e, o.s - c.off]; }
+    return [null, 0];
+  }
+
+  // ---------------------------------------------------------- the Colossus and the assault
+  // What the final attack holds, from the errands so far: the Colossus's hull, armour, ward, shell damage (a
+  // multiplier) and extra range (tiles), the war bands of the camps still standing, and the escort's numbers.
+  plan() {
+    const L = this.L, by = (k) => first(this.objs, (o) => o.key === k);
+    const got = (k) => { const o = by(k); return o && o.st === "lost" ? o.frac : 0; };
+    const C = UNITS.colossus;
+    let bands = 0;
+    for (const o of this.objs) if (o.d.kind === "camp" && o.st !== "won" && o.gr && o.camp != null) bands += o.gr.ids.size;
+    return { hp: Math.round(C.hp * L.col * (1 + SIEGE_FX.plating_hp * got("plating"))), armor: C.armor + Math.round(SIEGE_FX.plating_armor * got("plating")),
+             ward: got("ward") ? L.ward : 0, dmg: 1 + SIEGE_FX.shells * got("shells"), range: got("ranging") ? SIEGE_FX.range : 0,
+             barrage: got("ranging") > 0, bands, escort: Math.round(sum(Object.entries(this.ms.escort), ([k, n]) => Math.max(1, Math.round(n * L.escort)) * UNITS[k].supply)) };
+  }
+
+  launch_colossus() {
+    const g = this.g, L = this.L, ms = this.ms, now = g.tick;
+    // a camp still standing has carried out its errand: its band joins the attack
+    for (const o of this.objs) {
+      if (o.st === "wait") { o.st = "won"; o.t_end = now; this.dirty = true; continue; }       // (never begun: nothing to add)
+      if (o.d.kind === "camp" && o.st === "live") {
+        if (o.camp != null) { o.frac = 1; this.obj_done(o, false); if (o.gr) o.gr.kind = "assault"; }
+        else this.obj_done(o, true, "none");
+      }
+    }
+    const P = this.plan(), rd = this.roads[0];
+    const [x, y, a] = coop_track_at(rd, 0);
+    const e = g.spawn_unit("colossus", this.foe, x, y);
+    // its own data, with what the errands added (stat_range, stat_dmg and the ward read it from there)
+    e.data = Object.assign({}, UNITS.colossus, { armor: P.armor, dmg: UNITS.colossus.dmg * P.dmg, range: UNITS.colossus.range + P.range,
+                                                  bonus: { structure: UNITS.colossus.bonus.structure * P.dmg },
+                                                  barrier: P.ward ? { absorb: P.ward, duration: 4, cooldown: 9 } : null,
+                                                  weapons: UNITS.colossus.weapons.map((w) => Object.assign({}, w, { dmg: w.dmg * (0.5 + 0.5 * P.dmg) })) });
+    e.hp = e.maxhp = P.hp;
+    e.face = e.tface = a;
+    e.order = { t: "hold" };
+    e.co_rail = true;
+    this.assault = { id: e.id, s: 0, halt: false, plan: P, said: {}, t0: now };
+    // the escort marches out of the yard with it
+    const f = ms.fortresses[0];
+    const ids = this.spawn_group(ms.escort, f.yard[0], f.yard[1] + 2, L.escort);
+    this.groups.push({ kind: "assault", ids: new Set(ids) });
+    this.voice("assault");
+    this.say("The Colossus is marching on Bellwether Keep! Destroy it!", "warn");
+    this.ping(x, y, "wave", 10);
+    const adds = this.objs.filter((o) => o.st === "lost").length;
+    if (!adds) this.voice("assault_bare");
+    else if (adds >= this.objs.length - 1) this.voice("assault_full");
+    // the opening barrage: shells were ranged on the Keep's towers before the machine even set out
+    if (P.barrage) {
+      for (const id of this.keep.blds) {
+        const b = g.ents.get(id);
+        if (!b) continue;
+        b.hp = Math.max(1, b.hp - b.maxhp * (b.id === this.keep.id ? 0.15 : SIEGE_FX.barrage));
+        g.events.push(["boom", Math.round(b.x), Math.round(b.y), 50]);
+      }
+      this.voice("barrage");
+    }
+    this.dirty = true;
+  }
+
+  colossus() {
+    const A = this.assault;
+    if (!A) return null;
+    const e = this.g.ents.get(A.id);
+    return e && !e.dead && e.hp > 0 ? e : null;
+  }
+
+  // Each tick: it walks the Causeway at its own pace, whatever is in the way, until the Keep is within reach of the
+  // Great Bombard, then stands and shells it (the Keep's buildings first while they are in range).
+  step_colossus() {
+    const A = this.assault;
+    if (!A || A.dead) return;
+    const g = this.g, e = this.colossus(), rd = this.roads[0];
+    if (!e) {
+      A.dead = true;
+      this.voice("won");
+      this.finish(true, "The Colossus is destroyed and Bellwether Keep stands.");
+      return;
+    }
+    const keep = g.ents.get(this.keep.id), rng = g.stat_range(e);
+    if (!A.halt) {
+      if (keep && g.edge_dist(e, keep) <= rng - 1.5 * T) { A.halt = true; this.voice("inrange"); this.dirty = true; }
+      else if (A.s >= rd.len) A.halt = true;
+      else A.s += SIEGE_WALK * T * DT;
+      const [x, y, a] = coop_track_at(rd, Math.min(rd.len, A.s));
+      e.x = x; e.y = y; e.face = a; e.moved = !A.halt;
+    }
+    if (!e.order || e.order.t !== "hold") e.order = { t: "hold" };
+    e.oq = []; e.path = []; e.path_goal = null;
+    // the Keep's buildings come first for the Great Bombard once they are in reach
+    if (g.tick % 10 === 0) {
+      const tg = e.target != null ? g.ents.get(e.target) : null;
+      if (!tg || !tg.is_bld) {
+        let best = null, bd = rng;
+        for (const id of this.keep.blds) { const b = g.ents.get(id); if (b && !b.dead) { const d = g.edge_dist(e, b); if (d < bd) { bd = d; best = b; } } }
+        if (best) e.target = best.id;
+      }
+    }
+    const f = e.hp / e.maxhp;
+    for (const k of [75, 50, 25]) if (f * 100 <= k && !A.said[k]) { A.said[k] = true; this.voice("col" + k); }
+  }
+
+  // the Keep: its health spoken of as it falls, a tower's loss, and its crews patching it up when nobody is at it
+  keep_watch() {
+    const g = this.g, K = this.keep, c = g.ents.get(K.id);
+    if (!c || c.dead) return;
+    const f = c.hp / c.maxhp;
+    for (const k of [75, 50, 25]) if (f * 100 <= k && !K.said[k]) { K.said[k] = true; this.voice("keep" + k); this.ping(c.x, c.y, "bad", 6); }
+    let towers = 0;
+    for (const id of K.blds) { const b = g.ents.get(id); if (b && !b.dead && b.hp > 0 && id !== K.id) towers += 1; }
+    if (towers < K.towers) { K.towers = towers; if (!K.said.tower) { K.said.tower = true; this.voice("tower"); } this.dirty = true; }
+    // (never once the Colossus is out: it shells the Keep from further off than any raider stands)
+    const quiet = !this.assault && !any(g.query(c.x, c.y, 16 * T), (e) => e.owner === this.foe && !e.dead && !e.is_bld);
+    if (quiet) for (const id of K.blds) { const b = g.ents.get(id); if (b && b.hp < b.maxhp) b.hp = Math.min(b.maxhp, b.hp + b.maxhp * 0.006); }
+  }
+
+  // ---------------------------------------------------------- hostile groups
+  control() {
+    super.control();                      // waves, builder parties, posts, the works' garrison (coop.js)
+    const g = this.g, col = this.colossus(), A = this.assault, rd = this.roads[0];
+    const idle = (list) => list.filter((u) => !u.order && u.target == null).map((u) => u.id);
+    const keep_goal = (x, y) => {
+      let best = null, bd = 1e18;
+      for (const id of this.keep.blds) { const b = g.ents.get(id); if (b && !b.dead) { const d = Math.hypot(b.x - x, b.y - y) - (id === this.keep.id ? 4 * T : 0); if (d < bd) { bd = d; best = b; } } }
+      return best ? [best.x, best.y] : null;
+    };
+    for (const gr of this.groups) {
+      const us = [];
+      for (const id of gr.ids) { const e = g.ents.get(id); if (e && !e.dead) us.push(e); }
+      if (!us.length) continue;
+      if (gr.kind === "guard") this.fort_step(gr, us, gr.post);
+      else if (gr.kind === "convoy") {
+        // walk beside the lead hauler, a little ahead of it; scattered once the haulers are all gone
+        const [lead, s] = this.convoy_lead(gr.o);
+        if (!lead) { if (gr.o.cars.every((c) => c.st !== 0)) Object.assign(gr, { kind: "wave", to: this.nearest_ally(gr) }); continue; }
+        const [lx, ly] = coop_track_at(this.roads[gr.o.d.road], Math.min(gr.o.len, s + 4 * T));
+        const run = [], walk = [];
+        for (const u of us) {
+          const d = Math.hypot(u.x - lead.x, u.y - lead.y);
+          if (d > 10 * T) run.push(u.id);
+          else if (u.target == null || d > 7 * T) walk.push(u.id);
+        }
+        this.order("move", run, lx, ly + 2 * T);
+        this.order("amove", walk, lx, ly + 2 * T);
+      } else if (gr.kind === "probe") {
+        const ids = idle(us);
+        if (!ids.length) continue;
+        const goal = keep_goal(g.ents.get(ids[0]).x, g.ents.get(ids[0]).y) || this.march_goal(0, g.ents.get(ids[0]).x, g.ents.get(ids[0]).y);
+        if (goal) this.order("amove", ids, goal[0], goal[1]);
+      } else if (gr.kind === "assault") {
+        // with the Colossus: keep up with it (ahead of it and beside it) while it walks; once it stands, storm the
+        // Keep; without it, turn on the nearest commander
+        if (!col) { Object.assign(gr, { kind: "wave", to: this.nearest_ally(gr) }); continue; }
+        if (!A.halt) {
+          const [lx, ly] = coop_track_at(rd, Math.min(rd.len, A.s + 7 * T));
+          const run = [], walk = [];
+          for (const u of us) {
+            const d = Math.hypot(u.x - col.x, u.y - col.y);
+            if (d > 16 * T) run.push(u.id);
+            else if (u.target == null || d > 10 * T) walk.push(u.id);
+          }
+          this.order("move", run, lx, ly);
+          this.order("amove", walk, lx, ly);
+        } else {
+          const ids = idle(us);
+          if (!ids.length) continue;
+          const goal = keep_goal(col.x, col.y);
+          if (goal) this.order("amove", ids, goal[0], goal[1]);
+        }
+      }
+    }
+  }
+
+  // ---------------------------------------------------------- the end
+  check_end() {
+    const g = this.g;
+    if (g.over) return;
+    const alive_before = this.allies.filter((pi) => g.players[pi].alive).length;
+    super.check_end();
+    if (g.over) { this.voice("lost"); return; }
+    if (this.allies.filter((pi) => g.players[pi].alive).length < alive_before) this.voice("base_lost");
+    const c = g.ents.get(this.keep.id);
+    if (!c || c.dead || c.hp <= 0) { this.voice("lost"); this.finish(false, "Bellwether Keep has fallen."); }
+  }
+
+  finish(won, why) {
+    const g = this.g;
+    if (g.over) return;
+    g.over = true;
+    this.dirty = true;
+    const c = g.ents.get(this.keep.id), col = this.colossus();
+    g.broadcast({ "t": "over", "winner": won ? this.allies[0] : this.foe, "winners": won ? this.allies.slice() : [this.foe], "secs": fdiv(g.tick, TICK),
+                  "stats": this.allies.map((pi) => { const p = g.players[pi]; return { "name": p.name, "faction": p.faction, "color": p.color, "mined": p.mined.map((x) => Math.trunc(x)), "made": p.made, "killed": Math.trunc(p.killed), "lost": Math.trunc(p.lost) }; }),
+                  "coop": { "kind": "siege", "won": won, "why": why, "title": this.ms.title, "level": this.L.name,
+                            "objs": this.objs.map((o) => [o.d.name, o.d.where, o.st, Math.round(o.frac * 100)]),
+                            "keep": c && !c.dead ? Math.round(100 * c.hp / c.maxhp) : 0, "col": this.assault ? (col ? Math.round(100 * col.hp / col.maxhp) : 0) : -1,
+                            "waves": this.stat.waves, "probes": this.stat.probes, "foes": this.stat.lost_units } });
+  }
+
+  // ---------------------------------------------------------- what the page is told
+  start_info() {
+    const L = this.L, ms = this.ms, K = this.g.ents.get(this.keep.id);
+    const thin = (rd) => rd.pts.filter((p, i) => i % 3 === 0 || i === rd.pts.length - 1).map((p) => [Math.round(p[0]), Math.round(p[1])]);
+    return { "kind": "siege", "title": ms.title, "enemy": ms.enemy.name, "foe": this.foe, "keeper": this.keeper, "level": this.level, "levelName": L.name,
+             "speaker": ms.garrison.speaker, "speakerTitle": ms.garrison.speakerTitle, "keepName": ms.garrison.keep,
+             "objs": this.objs.map((o) => { const [x, y] = this.obj_at(o); return { "key": o.key, "kind": o.d.kind, "name": o.d.name, "where": o.d.where, "gives": o.d.gives, "denied": o.d.denied, "x": Math.round(x * T), "y": Math.round(y * T) }; }),
+             "roads": this.roads.map((rd) => ({ "name": rd.name, "w": rd.w, "pts": thin(rd) })), "tracks": [],
+             "keep": [Math.round(K.x), Math.round(K.y)], "warn": SIEGE_WARN, "gantry": this.gantry,
+             // the Colossus as it would march with none of the errands carried out: [hull, armour, range in tiles]
+             "base": [Math.round(UNITS.colossus.hp * L.col), UNITS.colossus.armor, UNITS.colossus.range] };
+  }
+
+  snapshot(snap) {
+    const g = this.g;
+    if (!this.dirty && g.tick - this.sent < 2 * TICK) return;
+    this.dirty = false; this.sent = g.tick;
+    const ST = { wait: 0, live: 1, won: 2, lost: 3 }, hp = [];
+    const ob = this.objs.map((o) => {
+      const row = [ST[o.st], o.t0, o.t1 || 0, 0, 0, 0];
+      if (o.d.kind === "hold") { const b = o.bid != null ? g.ents.get(o.bid) : null; row[3] = b && !b.dead ? Math.round(100 * b.hp / b.maxhp) : -1; row[4] = o.bid != null ? o.bid : -1; }
+      else if (o.d.kind === "convoy") {
+        if (o.cars) { row[3] = count(o.cars, (c) => c.st <= 1); row[4] = count(o.cars, (c) => c.st === 2); row[5] = count(o.cars, (c) => c.st === 3); }
+        else row[3] = o.d.haulers;
+        for (const c of o.cars || []) if (c.st === 1) hp.push([c.id, c.hp]);
+        const [lead] = o.cars ? this.convoy_lead(o) : [null];
+        row.push(lead ? lead.id : -1);
+      } else if (o.d.kind === "camp") {
+        const c = o.camp != null ? g.ents.get(o.camp) : null;
+        row[3] = !o.camp ? 0 : c && c.done ? 2 : 1; row[4] = o.gr ? o.gr.ids.size : 0; row[5] = c && !c.dead ? c.id : -1;
+      }
+      return row;
+    });
+    const P = this.plan(), col = this.colossus(), K = g.ents.get(this.keep.id);
+    if (col) hp.push([col.id, col.maxhp]);
+    snap.co = { "pg": Math.round(1000 * Math.min(1, g.tick / this.t_assault)), "ta": this.t_assault, "ob": ob, "hp": hp,
+                "fa": [P.hp, P.armor, P.ward, Math.round(P.dmg * 100), P.range, P.bands, P.escort],
+                "col": col ? [col.id, Math.round(100 * Math.min(1, this.assault.s / this.roads[0].len)), this.assault.halt ? 1 : 0, Math.round(col.bar_t > 0 ? col.bar_hp : 0)] : (this.assault ? -1 : null),
+                "keep": K && !K.dead ? [K.id, Math.round(K.hp), K.maxhp] : null };
+  }
+
+  map_info() {
+    return { tracks: this.roads, spawns: this.fortresses.map((f) => f.yard), sites: [], fortresses: this.fortresses, routes: [],
+             camps: [0, 1].map((side) => ({ x: side ? W - this.ms.camp.at[0] : this.ms.camp.at[0], y: this.ms.camp.at[1], blds: this.ms.camp.blds.map((b) => siege_side_bld(b, side)) })),
+             holds: this.objs.filter((o) => o.d.kind === "hold").map((o) => o.d) };
+  }
+
+  // ---------------------------------------------------------- the allied computer players
+  // Their errands in the siege: once the Colossus is out, everything at it; shortly before, take up a place by the
+  // Causeway in front of the Keep; meanwhile the live errand the army is a match for, nearest first (a convoy is
+  // met ahead of its lead hauler, a camp party caught on its way); else help the other commander.
+  ai_task(ai, A) {
+    const g = this.g, { now, hall, body, sup, cx, cy, tha, other, reach, clear } = A, rd = this.roads[0];
+    const ours = hall.x < W * T / 2 ? -1 : 1;                 // which side of the Causeway is ours
+    const col = this.colossus();
+    if (col) {
+      const q = this.assault.halt ? [col.x, col.y] : coop_track_at(rd, Math.min(rd.len, this.assault.s + 5 * T));
+      return { t: "hunt", e: col, x: q[0] + ours * 2 * T, y: q[1], r: 13 * T, all: true };
+    }
+    // (where it will be met: by the Causeway two thirds of the way down, on our side)
+    const stage = coop_track_at(rd, rd.len * 0.62);
+    if (this.t_assault - now < (reach(stage[0], stage[1]) + 30) * TICK) return { t: "stage", x: stage[0] + ours * 5 * T, y: stage[1], all: true };
+    let best = null, bd = 1e18;
+    const guard_sup = (gr) => { let n = 0; if (gr) for (const id of gr.ids) { const e = g.ents.get(id); if (e) n += e.data.supply || 1; } return n; };
+    for (const o of this.objs) {
+      if (o.st !== "live") continue;
+      const d = o.d;
+      let task = null, str = 0;
+      if (d.kind === "hold") {
+        const b = g.ents.get(o.bid);
+        if (!b) continue;
+        str = guard_sup(o.gr) + 4;
+        task = { t: "obj", x: b.x, y: b.y + 2 * T };
+      } else if (d.kind === "convoy") {
+        const [lead, ls] = this.convoy_lead(o);
+        str = guard_sup(o.gr) + 2;
+        if (!lead) continue;
+        // the first point ahead of the lead hauler we can get to before it does, out of the works' reach
+        const rdc = this.roads[d.road];
+        for (let s = ls + 2 * T; s < rdc.len - 4 * T; s += 2 * T) {
+          const q = coop_track_at(rdc, s);
+          if (reach(q[0], q[1]) > (s - ls) / o.speed + 3 || !clear(q[0], q[1])) continue;
+          task = { t: "hunt", e: lead, x: q[0], y: q[1] + 2 * T, r: 12 * T };
+          break;
+        }
+        if (!task && Math.hypot(lead.x - cx, lead.y - cy) < 14 * T && clear(lead.x, lead.y)) task = { t: "hunt", e: lead, x: lead.x, y: lead.y, r: 12 * T };
+      } else if (d.kind === "camp") {
+        const c = o.camp != null ? g.ents.get(o.camp) : null;
+        str = guard_sup(o.gr) + (c ? 6 : 0) + 10;
+        if (c) task = { t: "obj", x: c.x, y: c.y };
+        else {
+          let x = 0, y = 0, n = 0;
+          for (const id of o.gr.ids) { const e = g.ents.get(id); if (e) { x += e.x; y += e.y; n++; } }
+          if (n) task = { t: "obj", x: x / n, y: y / n };
+        }
+      }
+      if (!task || sup < 1.2 * str + 5) continue;
+      const dist = Math.hypot(task.x - hall.x, task.y - hall.y);
+      if (dist < bd) { bd = dist; best = task; }
+    }
+    if (best) return best;
+    if (tha.sup >= 4 && g.players[other].alive && clear(tha.x, tha.y)) return { t: "help", x: tha.x, y: tha.y };
+    ai.co_note = "nothing to do";
+    return null;
+  }
+}
+function coop_clock(ticks) { const s = Math.max(0, Math.ceil(ticks / TICK)); return fdiv(s, 60) + ":" + String(s % 60).padStart(2, "0"); }
+
+// The mission, in tiles and seconds for Normal (SIEGE_LEVELS scales it); places are drawn for the west half and
+// mirrored for the east where a side is given.
+//   roads: [name, control points, half-width]: the Causeway first (the Colossus's way), then the supply roads
+//   objectives: the Combine's errands in order. kind hold (a structure bld [kind, ox, oy] raised at at_xy with
+//     guards, to stand hold seconds), convoy (haulers along road number `road` at speed tiles a second, with an
+//     escort), camp (engineers and an escort from the works raise ms.camp on `side`, which then musters ms.band);
+//     at: when it begins; gives: what it adds to the final attack; denied: what spoiling it denies; reward: salvage
+//     [coal, aether] to each commander when it is spoiled
+//   escort: the troops that march with the Colossus; keep: the Keep (citadel origin, towers [kind, ox, oy, tier],
+//     its garrison's units and where they stand); gantry: where the Colossus is built; assault: when it marches
+const _CS_WEST_ROAD = [[0.5, 30], [8, 30], [18, 28.5], [29, 25], [38, 19.5], [45, 14], [52, 12], [60, 11], [66.5, 10]];
+COOP_MISSIONS["CS"] = {
+  title: "The Siege of Bellwether",
+  director: SiegeDirector,
+  levels: SIEGE_LEVELS,
+  enemy: { name: "Cinder Combine", color: "#ef7d1a" },
+  garrison: { name: "Bellwether Garrison", color: "#1fa3a0", speaker: "Castellan Brack", speakerTitle: "Castellan Odile Brack, Bellwether Keep", keep: "Bellwether Keep" },
+  brief: ["The Cinder Combine is building a Colossus in its Cinderworks at the north end of the pass, to break Bellwether Keep at the south end. Castellan Brack's garrison cannot stop it alone.",
+          "While it is built, the Combine sends out errands that each make the final attack stronger: a ranging tower, convoys of armour and powder, a siphon rig, forward camps. Spoil them, and the panel shows what each one took away.",
+          "You don't have to spoil them all if you can mount a strong enough defence. Let most of them through and the Colossus will be very hard to stop.",
+          "When it is finished the Colossus walks the Causeway to the Keep. Destroy it before it breaks the Keep's walls.",
+          "Combine raiders march on your bases now and then; the Cinderworks itself is too strong to storm."],
+  goal: (L) => ["Destroy the Colossus before it breaks Bellwether Keep. It marches in {0} minutes.", [Math.round(1320 * L.time / 60)]],
+  roads: [["the Causeway", [[72, 13], [72, 20], [72, 30], [70, 40], [68.5, 50], [71, 62], [75, 74], [75.5, 86], [73, 97], [72, 106], [72, 113]], 2.6],
+          ["the West Road", _CS_WEST_ROAD, 1.3], ["the East Road", _CS_WEST_ROAD.map(([x, y]) => [144 - x, y]), 1.3]],
+  fortresses: [
+    { name: "Cinderworks", at: [72, 12], r: 18, yard: [72, 21], track: null,
+      blds: [["heavyfoundry", 53, 2, 0], ["barracks", 60, 3, 0], ["foundry", 54, 16, 0], ["blockhouse", 63, 20, 0], ["cannontower", 50, 7, 0],
+             ["tower", 59, 21, 1], ["cannontower", 51, 21, 2], ["tower", 65, 15, 3]],
+      posts: [[61, 24, { rifleman: 3, sentinel: 2, rocketeer: 1, walker: 1 }], [72, 24, { archer: 3, flamer: 2, ironclad: 1, gyro: 1 }]] },
+  ],
+  outposts: [], sites: [],
+  gantry: [68, 2],
+  keep: { citadel: [69, 124], blds: [["cannontower", 63, 117, 0], ["tower", 58, 124, 0], ["cannontower", 61, 132, 1], ["tower", 65, 138, 2]],
+          units: { rifleman: 4, rocketeer: 2, walker: 1 }, at: [72, 120] },
+  camp: { at: [44, 104], blds: [["warcamp", 42, 102], ["tower", 47, 99], ["cannontower", 39, 99]] },
+  band: ["rifleman", "sentinel", "archer", "walker", "rocketeer", "rifleman", "boar", "flamer", "spitter", "ironclad", "archer", "gyro"],
+  objectives: [
+    { key: "ranging", kind: "hold", name: "Ranging Tower", where: "on the Knoll", at: 200, hold: 150, bld: ["rangefinder", 70, 58], at_xy: [71.5, 59.5],
+      guard: { rifleman: 4, sentinel: 2, rocketeer: 2, walker: 1 }, reward: [100, 50],
+      gives: "Ranged guns: +3 range for the Great Bombard, and an opening barrage on the Keep's towers", denied: "no ranged guns, no opening barrage" },
+    { key: "plating", kind: "convoy", name: "Armour Convoy", where: "on the West Road", at: 380, road: 1, haulers: 3, speed: 1.1, reward: [60, 30],
+      escort: { walker: 2, rifleman: 4, sentinel: 2, gyro: 1 },
+      gives: "Armour plating: +70% hull and +3 armour for the Colossus", denied: "no armour plating" },
+    { key: "camp_e", kind: "camp", name: "Forward Camp", where: "on the east flank", side: 1, at: 530, reward: [120, 60],
+      escort: { rifleman: 4, sentinel: 2, walker: 1, rocketeer: 1 },
+      gives: "A war band mustered at the camp joins the attack", denied: "no war band from the east" },
+    { key: "ward", kind: "hold", name: "Aether Siphon", where: "at Ember Springs", at: 710, hold: 180, bld: ["siphon", 70, 91], at_xy: [71.5, 92.5],
+      guard: { archer: 4, sentinel: 3, walker: 2, spitter: 2, gyro: 1 }, reward: [100, 80],
+      gives: "Aether Ward: a shield that soaks up shot for the Colossus, again and again", denied: "no Aether Ward" },
+    { key: "shells", kind: "convoy", name: "Powder Convoy", where: "on the East Road", at: 920, road: 2, haulers: 3, speed: 1.1, reward: [60, 30],
+      escort: { ironclad: 1, walker: 2, rifleman: 4, archer: 2, gyro: 2 },
+      gives: "Heavy shells: +70% damage for the Colossus's guns", denied: "no heavy shells" },
+    { key: "camp_w", kind: "camp", name: "Forward Camp", where: "on the west flank", side: 0, at: 1040, reward: [120, 60],
+      escort: { rifleman: 4, archer: 2, walker: 2, rocketeer: 2 },
+      gives: "A second war band joins the attack", denied: "no war band from the west" },
+  ],
+  escort: { ironclad: 2, walker: 3, rifleman: 8, rocketeer: 3, archer: 6, sentinel: 4, spitter: 2, gyro: 2 },
+  waves: { t0: 330, gap: 220 },
+  assault: 1320,
+  salvage: [30, 20],
+};
+
 // ---- server.js
 // JavaScript port of server.py's lobby + game loop, for ONE local human client in the browser (no sockets).
 //   const srv = new LocalServer(post);   // post(msgObject): delivers one server->client message
@@ -11837,7 +12700,7 @@ const LocalServer = (() => {
              // the objective in a line: [text, figures] with {0}, {1}... standing for the figures (shown in bold)
              "goal": ms.goal ? ms.goal(L) : [`Destroy {0} trains. The mission fails if {1} get through.`, [L.need, L.lose]],
              "need": L.need, "lose": L.lose, "tracks": (ms.tracks || []).map(([name, ctrl]) => ({ "name": name, "pts": ctrl })),
-             "roads": (ms.roads || []).map(([name, ctrl]) => ({ "name": name, "pts": ctrl })), "seats": 2 };
+             "roads": (ms.roads || []).map(([name, ctrl, w]) => ({ "name": name, "pts": ctrl, "w": w })), "seats": 2 };
   }
   function coop_mode(r, on) {
     if (on) {

@@ -1,13 +1,17 @@
-// Co-op mission test: plays the mission headless with two allied computer players at each difficulty over several
-// seeds, and reports win or loss, trains destroyed and escaped, the bonus target, mission time, tick cost and NaNs.
-//   node dev/coop.js [--dir .] [--levels casual,normal,hard,brutal] [--seeds 4] [--seed0 1] [--ai hard] [--facs concord,court]
-//                    [--minutes 40] [--jobs 8] [--log] [--one level seed]
-//   --facs  the two commanders' factions; "mix" (default) varies them by seed
-//   --log   with --one: print the mission's announcements and a line of state every minute
+// Co-op mission test: plays a mission headless with two allied computer players at each difficulty over several
+// seeds, and reports win or loss, mission time, tick cost and NaNs, and the mission's own numbers: for the Nightrail
+// (CX) trains destroyed and escaped and the bonus target; for the Siege of Bellwether (CS) each errand's outcome,
+// what the final attack held, and how much of the Colossus and the Keep was left.
+//   node dev/coop.js [--dir .] [--mission CX|CS] [--levels casual,normal,hard,brutal] [--seeds 4] [--seed0 1] [--ai hard]
+//                    [--facs concord,court] [--minutes 40] [--jobs 8] [--log] [--one level seed] [--force all|none|half]
+//   --facs   the two commanders' factions; "mix" (default) varies them by seed
+//   --log    with --one: print the mission's announcements and a line of state every minute
+//   --force  (CS) decide every errand in advance: all spoiled, none spoiled (all carried out), or every other one
+//            spoiled; the allied players then only build up and meet the final attack
 // Each game runs in its own process (--jobs at once). A thrown error is reported with its stack and fails the run.
 "use strict";
 const fs = require("fs"), path = require("path"), vm = require("vm"), cp = require("child_process");
-const a = process.argv.slice(2), o = { dir: path.join(__dirname, ".."), levels: "casual,normal,hard,brutal", seeds: "4", seed0: "1", ai: "hard", facs: "mix", minutes: "40", jobs: "8" };
+const a = process.argv.slice(2), o = { dir: path.join(__dirname, ".."), mission: "CX", levels: "casual,normal,hard,brutal", seeds: "4", seed0: "1", ai: "hard", facs: "mix", minutes: "40", jobs: "8" };
 for (let i = 0; i < a.length; i++) {
   const k = a[i].replace(/^--/, "");
   if (k === "log") o.log = true; else if (k === "one") { o.one = [a[++i], Number(a[++i])]; } else o[k] = a[++i];
@@ -24,12 +28,15 @@ function play(level, seed) {
   const { Game } = globalThis.SIM;
   const facs = o.facs === "mix" ? MIX[seed % MIX.length] : o.facs.split(",");
   let over = null;
-  const g = new Game([["A", true, facs[0]], ["B", true, facs[1]]], () => {}, (m) => { if (m.t === "over") over = m; }, seed, "CX");
-  const co = g.coop;
+  const g = new Game([["A", true, facs[0]], ["B", true, facs[1]]], () => {}, (m) => { if (m.t === "over") over = m; }, seed, o.mission);
+  const co = g.coop, siege = o.mission === "CS";
   co.set_level(level);
+  if (o.force) co.force = o.force;
   g.ai = [0, 1].map((i) => co.make_ai(i, facs[i], o.ai));
   const ticks = Number(o.minutes) * 60 * 30;
-  let worst = 0, total = 0, maxUnits = 0, err = null;
+  let worst = 0, total = 0, maxUnits = 0, err = null, plan = null, colAt = 0, armies0 = null;
+  const keepPct = () => { const k = g.ents.get(co.keep && co.keep.id); return k && !k.dead ? Math.round(100 * k.hp / k.maxhp) : 0; };
+  const colPct = () => { const c = co.colossus && co.colossus(); return c ? Math.round(100 * c.hp / c.maxhp) : 0; };
   const tasks = [{}, {}];
   const army = (i) => { let n = 0; for (const e of g.ents.values()) if (e.owner === i && !e.is_bld && !g.is_worker(e)) n += e.data.supply || 0; return n; };
   const seenTr = new Map();
@@ -39,9 +46,10 @@ function play(level, seed) {
     const ms = Number(process.hrtime.bigint() - t0) / 1e6;
     total += ms; if (ms > worst) worst = ms;
     const snap = g.snapshot();           // as the server does: drains the events
-    if (o.log) for (const ev of snap.ev) if (ev[0] === "coop" && ev[1] === "say") console.log(`  ${clock(g.tick)} ${ev[3] === "info" ? "" : "[" + ev[3] + "] "}${ev[2]}`);
+    if (o.log) for (const ev of snap.ev) if (ev[0] === "coop" && (ev[1] === "say" || ev[1] === "voice")) console.log(`  ${clock(g.tick)} ${ev[1] === "voice" ? "Brack (" + ev[3] + "): " : ev[3] === "info" ? "" : "[" + ev[3] + "] "}${ev[2]}`);
+    if (siege && co.assault && !plan) { plan = co.assault.plan; colAt = g.tick; armies0 = [army(0), army(1)]; }
     if (t % 30 === 0) g.ai.forEach((ai, i) => { const k = ai.co_task || "-"; tasks[i][k] = (tasks[i][k] || 0) + 1; });
-    if (o.log) for (const tr of co.trains) {
+    if (o.log && !siege) for (const tr of co.trains) {
       // a line per train: the armies when it came out and when it was decided, and how much of the engine was left
       if (!seenTr.has(tr.no)) seenTr.set(tr.no, { a0: [army(0), army(1)], st: "run", hp: tr.cars[0].hp, did: [{}, {}] });
       const rec = seenTr.get(tr.no);
@@ -58,12 +66,19 @@ function play(level, seed) {
     }
     if (o.log && g.tick % 1800 === 0) {
       const sup = g.players.map((p) => p.used), foe = [...g.ents.values()].filter((e) => e.owner === co.foe && !e.is_bld).length;
-      console.log(`  ${clock(g.tick)} supply ${sup[0]}/${sup[1]}  hostile units ${foe}  trains ${co.destroyed} destroyed, ${co.escaped} escaped  tasks ${g.ai.map((x) => x.co_task || "-").join("/")}  threat ${co.threat.map((x) => x.sup).join("/")}`);
+      const what = siege ? `errands ${co.objs.map((x) => x.st[0]).join("")}  keep ${keepPct()}%` + (co.assault ? `  colossus ${colPct()}% at ${Math.round(100 * co.assault.s / co.roads[0].len)}% of the way` : "")
+                         : `trains ${co.destroyed} destroyed, ${co.escaped} escaped`;
+      console.log(`  ${clock(g.tick)} supply ${sup[0]}/${sup[1]}  hostile units ${foe}  ${what}  tasks ${g.ai.map((x) => x.co_task || "-").join("/")}  threat ${co.threat.map((x) => x.sup).join("/")}`);
     }
   }
   let nan = 0;
   for (const e of g.ents.values()) if (!Number.isFinite(e.x) || !Number.isFinite(e.y) || !Number.isFinite(e.hp)) nan++;
   const c = over && over.coop;
+  if (siege) return { level, seed, facs: facs.map((f) => (f === "court" ? "Court" : "Concord")).join("+"), result: err ? "ERROR" : !over ? "unfinished" : c.won ? "WIN" : "loss", why: c ? c.why : "",
+                      errands: co.objs.map((x) => ({ wait: ".", live: "?", won: "+", lost: "-" })[x.st]).join(""), plan, armies: armies0, colAt: clock(colAt),
+                      fight: colAt ? Math.round((g.tick - colAt) / 30) : 0, col: colPct(), keep: keepPct(), time: clock(g.tick), secs: Math.round(g.tick / 30),
+                      alive: g.players.slice(0, 2).map((p) => (p.alive ? 1 : 0)).join(""), supply: g.players.slice(0, 2).map((p) => p.used).join("/"),
+                      avg_ms: +(total / Math.max(1, g.tick)).toFixed(2), worst_ms: +worst.toFixed(0), maxUnits, nan, err, tasks };
   return { level, seed, facs: facs.map((f) => (f === "court" ? "Court" : "Concord")).join("+"), result: err ? "ERROR" : !over ? "unfinished" : c.won ? "WIN" : "loss", why: c ? c.why : "",
            destroyed: co.destroyed, escaped: co.escaped, bonus: co.bonus.done, time: clock(g.tick), secs: Math.round(g.tick / 30),
            outposts: co.stat.outposts, alive: g.players.slice(0, 2).map((p) => (p.alive ? 1 : 0)).join(""), supply: g.players.slice(0, 2).map((p) => p.used).join("/"),
@@ -87,12 +102,21 @@ if (o.one) {
     for (const lv of o.levels.split(",")) {
       const rs = res.filter((r) => r.level === lv);
       for (const r of rs) {
+        if (o.mission === "CS") {
+          const P = r.plan;
+          console.log(`${lv.padEnd(7)} seed ${String(r.seed).padStart(2)} ${r.facs}  ${r.result.padEnd(10)} errands ${r.errands || "?"}  ` +
+                      (P ? `attack: hull ${P.hp} armour ${P.armor} ward ${P.ward} shells x${P.dmg.toFixed(2)} range +${P.range} bands ${P.bands} escort ${P.escort}  armies ${r.armies.join("/")} at ${r.colAt}; fought ${r.fight}s, colossus ${r.col}% left, keep ${r.keep}%  `
+                         : "no assault  ") + `time ${r.time}  alive ${r.alive}  tick ${r.avg_ms} ms (worst ${r.worst_ms})  units ${r.maxUnits}  nan ${r.nan}`);
+          if (r.err) { console.log(r.err); bad++; }
+          if (r.nan) bad++;
+          continue;
+        }
         console.log(`${lv.padEnd(7)} seed ${String(r.seed).padStart(2)} ${r.facs}  ${r.result.padEnd(10)} trains ${r.destroyed} destroyed / ${r.escaped} escaped  bonus ${r.bonus}/2  outposts ${r.outposts}  time ${r.time}  alive ${r.alive}  supply ${r.supply}  tick ${r.avg_ms} ms (worst ${r.worst_ms})  units ${r.maxUnits}  nan ${r.nan}`);
         if (r.err) { console.log(r.err); bad++; }
         if (r.nan) bad++;
       }
       const wins = rs.filter((r) => r.result === "WIN").length, avg = rs.reduce((s, r) => s + r.secs, 0) / Math.max(1, rs.length);
-      console.log(`${lv.padEnd(7)} => ${wins}/${rs.length} won, average ${clock(avg * 30)}, bonus ${rs.reduce((s, r) => s + r.bonus, 0)}/${rs.length * 2}`);
+      console.log(`${lv.padEnd(7)} => ${wins}/${rs.length} won, average ${clock(avg * 30)}` + (o.mission === "CS" ? "" : `, bonus ${rs.reduce((s, r) => s + r.bonus, 0)}/${rs.length * 2}`));
     }
     process.exit(bad ? 1 : 0);
   };
