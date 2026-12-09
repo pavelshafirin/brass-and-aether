@@ -6876,6 +6876,7 @@ class AI {
     this.harass_think(army, home);
     this.micro(army, home);                // abilities, Tonic, the wounded, focus fire, kiting: in the one fight it watches
     this.upkeep(mine, engs);
+    this.works_think(mine, engs, home);
   }
 
   // ------------------------------------------------------------------
@@ -7384,7 +7385,13 @@ class AI {
   }
 
   find_spot(kind, home) {
-    return this._find_spot(kind, home, true) || this._find_spot(kind, home, false);
+    // (a search that found nothing is not repeated for a few seconds: it is the dearest thing an Automaton does)
+    const now = this.g.tick, key = kind + ":" + home.id;
+    this.no_spot = this.no_spot || new Map();
+    if (now < (this.no_spot.get(key) ?? 0)) return null;
+    const spot = this._find_spot(kind, home, true) || this._find_spot(kind, home, false);
+    if (!spot) this.no_spot.set(key, now + TICKS(6));
+    return spot;
   }
 
   _find_spot(kind, home, same_level) {
@@ -7798,7 +7805,8 @@ class AI {
 
   lane_blocked(tx, ty, s) {
     // would a building on these tiles stand between one of our town halls and its coal or vents?
-    for (const h of this.halls()) {
+    const g = this.g;
+    for (const h of (this._sc && this._sc.t === g.tick ? this._sc.halls : this.halls())) {
       if (Math.abs(h.x / T - tx) > 16 || Math.abs(h.y / T - ty) > 16) continue;
       for (const r of this.res_near(h)) {
         for (let k = 1; k < 12; k++) {
@@ -7820,7 +7828,13 @@ class AI {
         if (g.block[y * W + x] === 2 && x >= tx - 1 && x < tx + s + 1 && y >= ty - 1 && y < ty + s + 1) return false;
       }
     }
-    for (const e of g.ents.values()) if (e.is_res && _overlap(["", tx, ty, s, s], ["", e.ox, e.oy, e.w, e.h], 2)) return false;
+    // (the resources and our halls are listed once a tick: a search for a spot asks about hundreds of places)
+    if (!this._sc || this._sc.t !== g.tick) {
+      const res = [];
+      for (const e of g.ents.values()) if (e.is_res) res.push(e);
+      this._sc = { t: g.tick, res, halls: this.halls() };
+    }
+    for (const e of this._sc.res) if (_overlap(["", tx, ty, s, s], ["", e.ox, e.oy, e.w, e.h], 2)) return false;
     // the gathering place of the army stays open, and so does a spot a builder could not get to before
     const rp = this._rp;
     if (rp && Math.abs(tx + s / 2 - rp[0] / T) < s / 2 + 2.5 && Math.abs(ty + s / 2 - rp[1] / T) < s / 2 + 2.5) return false;
@@ -7831,7 +7845,7 @@ class AI {
   site_reach(tx, ty, s) {
     // can a builder walk there from the nearest of our town halls without a long way round (a ledge beyond a cliff
     // may be close as the crow flies and far, or cut off, on foot)?
-    const h = minBy(this.halls(), b => Math.hypot(b.x / T - tx, b.y / T - ty));
+    const h = minBy(this._sc && this._sc.t === this.g.tick ? this._sc.halls : this.halls(), b => Math.hypot(b.x / T - tx, b.y / T - ty));
     if (!h) return true;
     const dist = this.ground_dist(h);
     let best = -1;
@@ -8228,7 +8242,12 @@ class AI {
       }
       const hurt = s.hp < s.maxhp * 0.35 && this.scout_wp.length > 1;
       if (hurt) this.scout_wp = [{ x: home.x, y: home.y, look: true }];
-      if (!s.order || s.order.t !== "move" || hurt) {
+      // (a waypoint it can't get to, e.g. walled off: after standing 6 s it goes on to the next)
+      const sp = this.scout_pos;
+      if (!sp || sp.id !== s.id || Math.hypot(s.x - sp.x, s.y - sp.y) > T) this.scout_pos = { id: s.id, x: s.x, y: s.y, t: now };
+      const held = sp && sp.id === s.id && now - sp.t > TICKS(6);
+      if (held && this.scout_wp.length) { this.scout_wp.shift(); this.scout_pos = null; }
+      if (!s.order || s.order.t !== "move" || hurt || held) {
         // a waypoint reached (or the way was blocked): on to the next
         while (this.scout_wp.length) {
           const w = this.scout_wp[0];
@@ -8615,6 +8634,7 @@ class AI {
     }
     const [rx, ry] = this.rally_point(home);
     const fsup = sum(field, u => u.data.supply);
+    this.unstick(field);
     const busy = (u) => u.target != null || (u.order && ["attack", "cast", "snipe", "ground", "board", "pickup", "hold"].includes(u.order.t))
                         || u.rooted || u.root_tr > 0 || now - (this.touched.get(u.id) ?? -1e9) < TICKS(2);
     const go = (units, x, y, c = "amove") => {
@@ -8753,6 +8773,28 @@ class AI {
     const at_rally = stragglers.filter(u => Math.hypot(u.x - rx, u.y - ry) < 12 * T);
     if (sum(at_rally, u => u.data.supply) >= 6 || core.length < field.length * 0.3) go(at_rally, c[0], c[1]);
     go(stragglers.filter(u => !at_rally.includes(u)), c[0], c[1]);
+  }
+
+  // A unit that holds a move or attack-move order and has stood on one spot for 8 s without a target (its goal is
+  // inside something, the way is blocked) is stopped, so the next orders start it afresh.
+  unstick(field) {
+    const g = this.g, now = g.tick;
+    if (now < (this.unstick_t ?? 0)) return;
+    this.unstick_t = now + TICKS(2);
+    this.anchor = this.anchor || new Map();
+    const ids = [];
+    for (const u of field) {
+      const o = u.order;
+      if (!o || (o.t !== "move" && o.t !== "amove") || u.target != null || u.rooted || now - u.shot_tick < TICKS(4)) { this.anchor.delete(u.id); continue; }
+      const a = this.anchor.get(u.id);
+      if (!a || Math.hypot(u.x - a.x, u.y - a.y) > 0.75 * T) { this.anchor.set(u.id, { x: u.x, y: u.y, t: now }); continue; }
+      if (now - a.t > TICKS(8)) { ids.push(u.id); this.anchor.delete(u.id); this.ugoal.delete(u.id); }
+    }
+    if (ids.length) {
+      this.cmd({ c: "stop", ids });
+      this.stat.unstuck = (this.stat.unstuck ?? 0) + ids.length;
+    }
+    if (this.anchor.size > 400) this.anchor.clear();
   }
 
   // Where the army goes to defend (thr: the enemy force among our buildings, from home_threat; able: the units going).
@@ -9060,6 +9102,51 @@ class AI {
     return this.foes.some(e => e.data.detect && Math.hypot(e.x - u.x, e.y - u.y) < 11 * T);
   }
 
+  // Concord extras on the higher levels: Pressure Mines across the way the enemy comes (researched at the Town Hall
+  // once the economy can spare it), and gatling towers refitted with cannon against an enemy who brings machines
+  // and no aircraft.
+  works_think(mine, engs, home) {
+    const g = this.g, me = this.pidx, p = g.players[me], now = g.tick;
+    if (!this.sk.mines || now < TICKS(330) || now < (this.works_t ?? 0) || this._pressed) return;
+    this.works_t = now + TICKS(5);
+    // cannon towers
+    const ea = this.ea;
+    if (ea && ea.sup >= 10 && !(this.e_air > 0) && p.coal >= 300 && p.aether >= 150) {
+      let mech = 0;
+      for (const k in ea.kinds) if ((UNITS[k].tags ?? []).includes("mech") || (UNITS[k].tags ?? []).includes("heavy")) mech += ea.kinds[k] * (UNITS[k].supply ?? 1);
+      const tw = mech >= 0.5 * ea.sup ? mine.find(b => b.is_bld && b.done && b.kind === "tower" && b.data.convert && !b.queue.length
+                                                       && b.data.convert.requiresAny.some(r => g.has_building(me, r))) : null;
+      if (tw && !mine.some(b => b.is_bld && b.queue.some(q => q.conv) && b.kind === "tower")) this.cmd({c: "convert", ids: [tw.id]});
+    }
+    // mines
+    const md = BLDS.mine, mr = md && md.requiresResearch;
+    if (!md || !mr || !UPS[mr]) return;
+    if (!p.ups.has(mr)) {
+      const h = mine.find(b => b.is_bld && b.done && (b.data.research ?? []).includes(mr) && !b.queue.some(q => q.res));
+      const c = UPS[mr].cost;
+      if (h && !p.researching.has(mr) && p.coal >= c[0] + 250 && p.aether >= c[1] + 100) this.cmd({c: "research", ids: [h.id], kind: mr});
+      return;
+    }
+    if (this.mode === "defend" || p.coal < 200) return;
+    const laid = mine.filter(b => b.kind === "mine");
+    if (laid.length >= 8 || engs.some(e => e.order && e.order.t === "build" && e.order.kind === "mine")) return;
+    const foe = minBy([...this.known.values()].filter(k => k.th), k => Math.hypot(k.x - home.x, k.y - home.y)) || this.starts[0];
+    if (!foe) return;
+    // a belt across their way in: 8 to 15 tiles out from the rally point, a little to either side of the path
+    const [rx, ry] = this.rally_point(home);
+    const path = this.flow_path(rx, ry, foe.x, foe.y, 16, 0);
+    if (path.length < 10) return;
+    for (let tries = 0; tries < 6; tries++) {
+      const i = path[random.randint(8, path.length - 1)];
+      const tx = pmod(i, W) + random.randint(-2, 2), ty = fdiv(i, W) + random.randint(-2, 2);
+      if (tx < 1 || ty < 1 || tx >= W - 1 || ty >= H - 1 || no_build(g.terrain[ty * W + tx]) || !g.can_place("mine", tx, ty, me)) continue;
+      if (laid.some(b => Math.abs(b.ox - tx) < 2 && Math.abs(b.oy - ty) < 2)) continue;
+      if (this.foes.some(e => Math.hypot(e.x - (tx + 0.5) * T, e.y - (ty + 0.5) * T) < 12 * T)) return;
+      if (this.build_on("mine", [tx, ty])) this.stat.mines = (this.stat.mines ?? 0) + 1;
+      return;
+    }
+  }
+
   upkeep(mine, workers) {
     // Concord: an engineer patches up machines resting at home and buildings once the fighting there is over
     const g = this.g, now = g.tick, p = g.players[this.pidx];
@@ -9083,7 +9170,7 @@ class AI {
     return `${this.level} ${this.strat} acts ${this.acts ?? 0} timing ${this.timing ? this.timing.name + "@" + (s.timing >= 0 ? (s.timing / TICK / 60).toFixed(1) : "-") : "-"}`
       + ` scouted ${s.scouted >= 0 ? (s.scouted / TICK / 60).toFixed(1) : "-"} waves ${this.wave} retreats ${s.retreats} relics ${s.relics}`
       + ` kite ${s.kites} focus ${s.focus} pulls ${s.pulls} casts ${s.casts} adapt ${JSON.stringify(s.adapt)}`
-      + ` raids ${s.raids ?? 0} flees ${s.flees ?? 0} unbuilt ${s.unbuilt ?? 0}`
+      + ` raids ${s.raids ?? 0} flees ${s.flees ?? 0} unbuilt ${s.unbuilt ?? 0} unstuck ${s.unstuck ?? 0}`
       + ` lost/killed ${JSON.stringify(Object.fromEntries(Object.entries(s.lk || {}).map(([k, v]) => [k, v.map(Math.round)])))}`;
   }
 
@@ -9106,11 +9193,11 @@ class AI {
 // the fight in front of it is weaker than this share of the enemy's; relics/spires: how many it bothers to hold;
 // guard: when the enemy army it saw (or early on, could expect) outweighs its own, army and a defence come first.
 // flee: workers leave a mining line under attack (1: those being hit, 2: all within reach). harass: it raids
-// unguarded mining lines with a few fast units.
+// unguarded mining lines with a few fast units. mines: the Concord lays Pressure Mines and refits towers with cannon.
 const SKILL = {
-  "easy":    { "apm": 0.4, "burst": 1, "fog": false, "scout": false, "adapt": 0,   "kite": false, "focus": false, "wounded": false, "relics": 1, "spires": 0, "timing": false, "retreat": 0,    "guard": false, "flee": 0, "harass": false },
-  "normal":  { "apm": 0.8, "burst": 1, "fog": true,  "scout": true,  "adapt": 0.4, "kite": false, "focus": false, "wounded": true,  "relics": 2, "spires": 0, "timing": true,  "retreat": 0.4,  "guard": false, "flee": 1, "harass": false },
-  "hard":    { "apm": 3.5, "burst": 4, "fog": true,  "scout": true,  "adapt": 1.0, "kite": true,  "focus": true,  "wounded": true,  "relics": 3, "spires": 1, "timing": true,  "retreat": 0.5,  "guard": true,  "flee": 2, "harass": true },
+  "easy":    { "apm": 0.4, "burst": 1, "fog": false, "scout": false, "adapt": 0,   "kite": false, "focus": false, "wounded": false, "relics": 1, "spires": 0, "timing": false, "retreat": 0,    "guard": false, "flee": 0, "harass": false, "mines": false },
+  "normal":  { "apm": 0.8, "burst": 1, "fog": true,  "scout": true,  "adapt": 0.4, "kite": false, "focus": false, "wounded": true,  "relics": 2, "spires": 0, "timing": true,  "retreat": 0.4,  "guard": false, "flee": 1, "harass": false, "mines": false },
+  "hard":    { "apm": 3.5, "burst": 4, "fog": true,  "scout": true,  "adapt": 1.0, "kite": true,  "focus": true,  "wounded": true,  "relics": 3, "spires": 1, "timing": true,  "retreat": 0.5,  "guard": true,  "flee": 2, "harass": true,  "mines": true },
 };
 SKILL["cheater"] = SKILL["hard"];
 
@@ -9266,7 +9353,9 @@ class CourtAI extends AI {
         if (coal_miners.length < coal_want && (need == null || coal_miners.length < fdiv(coal_want, 2))) {
           need = null;
         }
-        const tgt = need || (coal_miners.length < coal_want ? g.nearest_res(e.x, e.y, "coal", 30 * T) : null);
+        // (spare Sprigs, kept for the next building, dig coal meanwhile instead of standing about)
+        const spare = need == null && coal_miners.length >= coal_want && p.coal < 400 && g.coal_dropoff_ok(me);
+        const tgt = need || (coal_miners.length < coal_want || spare ? g.nearest_res(e.x, e.y, "coal", 30 * T) : null);
         if (tgt) {
           this.cmd({c: "gather", ids: [e.id], tid: tgt.id});
           if (need) {
@@ -9388,12 +9477,29 @@ class CourtAI extends AI {
       }
     }
     this.detection(mine, army, home, "watcher", "sprig");
+    this.riders(army);
     this.build_watch(sprigs);
     this.worker_safety(mine, sprigs, army);
     this.relics_think(army, sprigs, home);
     this.army_control(mine, army, home);
     this.harass_think(army, home);
     this.micro(army, home);                // spells, the wounded, focus fire, kiting: in the one fight it watches
+  }
+
+  riders(army) {
+    // a beast with a howdah (the Mossback Behemoth) takes archers on its back when it stands idle among them
+    const g = this.g, now = g.tick;
+    if (this.level === "easy" || now < (this.riders_t ?? 0)) return;
+    this.riders_t = now + TICKS(4);
+    for (const b of army) {
+      const hd = b.data.howdah;
+      if (!hd || b.inside || b.cargo.length >= hd.capacity || b.target != null) continue;
+      const coming = count(army, u => u.order && u.order.t === "board" && u.order.id === b.id);
+      const pick = sortedBy(army.filter(u => hd.units.includes(u.kind) && !u.inside && !this.role.has(u.id) && u.target == null
+                                             && !(u.order && u.order.t === "board") && Math.hypot(u.x - b.x, u.y - b.y) < 9 * T),
+                            u => Math.hypot(u.x - b.x, u.y - b.y)).slice(0, hd.capacity - b.cargo.length - coming);
+      if (pick.length) this.cmd({c: "board", ids: pick.map(u => u.id), tid: b.id});
+    }
   }
 
   produce_from(b, mix, reserve, home) {
