@@ -401,7 +401,7 @@ function drawMapPreview(r) {
   // sharp on any screen: one canvas pixel per device pixel of its box
   const px = Math.round((cv.clientWidth || 264) * (window.devicePixelRatio || 1));
   if (cv.width !== px || cv.height !== px) cv.width = cv.height = px;
-  R.mapPreview(cv, pv, { colors: COLORS, owner: mapOwners(r), tracks: r.coop && r.coop.tracks, roads: r.coop && r.coop.roads });
+  R.mapPreview(cv, pv, { colors: COLORS, owner: mapOwners(r), tracks: r.coop && r.coop.tracks, roads: r.coop && r.coop.roads, marks: r.coop && r.coop.marks });
   cv.setAttribute("aria-label", `Map preview: ${pv.starts.length} starts`);
   if (mapBig && mapBig.isConnected) showMapBig(r);       // the large view follows the room
 }
@@ -420,7 +420,7 @@ function showMapBig(r) {
   const css = Math.max(264, Math.min(innerWidth - 40, innerHeight - 110, 880)), px = Math.round(css * (window.devicePixelRatio || 1));
   cv.style.width = cv.style.height = css + "px";
   if (cv.width !== px) cv.width = cv.height = px;
-  R.mapPreview(cv, r.preview, { colors: COLORS, owner: mapOwners(r), tracks: r.coop && r.coop.tracks, roads: r.coop && r.coop.roads });
+  R.mapPreview(cv, r.preview, { colors: COLORS, owner: mapOwners(r), tracks: r.coop && r.coop.tracks, roads: r.coop && r.coop.roads, marks: r.coop && r.coop.marks });
   cv.setAttribute("aria-label", `Map: ${cur ? cur.name : r.map}`);
   const key = (mark, text) => `<span style="white-space:nowrap">${mark} ${text}</span>`;
   mapBig.lastChild.innerHTML = `<b style="font:700 17px var(--f-display,serif);letter-spacing:.06em;color:#e8c46a">${esc(cur ? cur.name : "")}</b>`
@@ -428,7 +428,11 @@ function showMapBig(r) {
     + key('<span style="display:inline-block;width:14px;height:9px;border-radius:50%;background:#24232a;border:1px solid #a9a6b4;vertical-align:-1px"></span>', "coal")
     + key('<span style="display:inline-block;width:11px;height:11px;border-radius:50%;background:#7fd4ff;box-shadow:0 0 6px #7fd4ff;vertical-align:-1px"></span>', "aether vent")
     + key('<span style="color:#e4ebff">&#9650;</span>', "Ancient Spire")
-    + key('<span style="color:#c070ff">&#11042;</span>', "Relic Engine");
+    + key('<span style="color:#c070ff">&#11042;</span>', "Relic Engine")
+    // (a siege mission's places, drawn by R.mapPreview from room.coop.marks)
+    + (r.coop && r.coop.marks && r.coop.marks.length ? key('<span style="display:inline-block;width:12px;height:12px;border-radius:50%;background:#1fa3a0;border:1px solid #e9fffc;vertical-align:-2px"></span>', "the Keep")
+      + key('<span style="display:inline-block;width:14px;height:10px;background:#7a3a12;border:1px solid #ffe2b0;vertical-align:-1px"></span>', "the Cinderworks")
+      + key('<span style="color:#ef7d1a">&#9650;</span>', "errand sites") : "");
   if (!mapBig.isConnected) document.body.appendChild(mapBig);
 }
 function addChat(m) {

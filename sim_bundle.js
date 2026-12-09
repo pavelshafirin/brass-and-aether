@@ -11588,19 +11588,19 @@ FIXED_MAPS["CS"] = {
 // hspeed: the haulers' speed; keep: the Keep's garrison, tier: which of its towers stand (tier t and below); ward:
 // the Aether Ward's strength; ups: how fast the Combine's weapons improve (0 never); reward: salvage.
 const SIEGE_LEVELS = {
-  "casual": { name: "Casual", time: 1.12, col: 0.7, escort: 0.5, wave: 0.35, probe: 0.3, guard: 0.6, muster: 24, band: 9, hold: 1.25, hspeed: 0.85,
-              keep: 1.4, tier: 2, ward: 900, ups: 0, reward: 1.2 },
+  "casual": { name: "Casual", time: 1.12, col: 0.6, escort: 0.45, wave: 0.35, probe: 0.3, guard: 0.6, muster: 24, band: 9, hold: 1.25, hspeed: 0.85,
+              keep: 1.4, tier: 2, ward: 1200, ups: 0, reward: 1.2 },
   "normal": { name: "Normal", time: 1.0, col: 1.0, escort: 0.8, wave: 0.5, probe: 0.45, guard: 0.85, muster: 17, band: 13, hold: 1.0, hspeed: 1.0,
-              keep: 1.0, tier: 1, ward: 1500, ups: 0, reward: 1.0 },
-  "hard":   { name: "Hard", time: 0.95, col: 1.3, escort: 1.1, wave: 0.75, probe: 0.6, guard: 1.15, muster: 13, band: 18, hold: 0.9, hspeed: 1.08,
-              keep: 0.85, tier: 1, ward: 2100, ups: 1, reward: 1.0 },
-  "brutal": { name: "Brutal", time: 0.9, col: 1.7, escort: 1.5, wave: 1.0, probe: 0.8, guard: 1.5, muster: 10, band: 24, hold: 0.85, hspeed: 1.15,
-              keep: 0.7, tier: 0, ward: 3000, ups: 2, reward: 0.8 },
+              keep: 1.0, tier: 1, ward: 2200, ups: 0, reward: 1.0 },
+  "hard":   { name: "Hard", time: 0.95, col: 1.15, escort: 1.0, wave: 0.75, probe: 0.6, guard: 1.15, muster: 13, band: 18, hold: 0.9, hspeed: 1.08,
+              keep: 0.85, tier: 1, ward: 2800, ups: 1, reward: 1.0 },
+  "brutal": { name: "Brutal", time: 0.9, col: 1.45, escort: 1.35, wave: 1.0, probe: 0.8, guard: 1.5, muster: 10, band: 24, hold: 0.85, hspeed: 1.15,
+              keep: 0.7, tier: 0, ward: 3600, ups: 2, reward: 0.8 },
 };
 // What each errand carried out adds to the final attack (convoys by the share of their haulers that got through):
 // plating: hull and armour; shells: the Great Bombard's damage; range: its reach in tiles (and the opening barrage,
 // a share of each Keep tower's health); a forward camp still standing sends its war band along.
-const SIEGE_FX = { plating_hp: 0.7, plating_armor: 3, shells: 0.7, range: 3, barrage: 0.55 };
+const SIEGE_FX = { plating_hp: 1.0, plating_armor: 4, shells: 0.8, range: 3, barrage: 0.55 };
 const SIEGE_WARN = 40;         // an errand is foreseen (the Castellan's warning) this many seconds before it begins
 const SIEGE_ASSAULT_WARN = 60; // and the assault
 const SIEGE_WALK = 0.55;       // the Colossus's pace on the Causeway, tiles a second
@@ -11626,7 +11626,7 @@ const SIEGE_LINES = {
   shells_part: ["calm", "{d} of {n} powder haulers got through. The shells will hit harder. Not as hard as they hoped."],
   shells_lost: ["grim", "The powder's all delivered. Prudence and Mercy are not amused."],
   ward_warn: ["alarm", "Drill crews heading for Ember Springs. If they tap that aether, the Colossus gets a ward."],
-  ward_start: ["grim", "A siphon rig is drilling at Ember Springs, right across the Causeway. {secs} seconds until its cells are full."],
+  ward_start: ["grim", "A siphon rig is drilling at Ember Springs, right beside the Causeway. {secs} seconds until its cells are full."],
   ward_won: ["glad", "The siphon's wrecked and the spring is spitting aether at the sky. No ward for the Colossus."],
   ward_lost: ["grim", "The cells are full and on their way north. The Colossus will walk behind an aether ward: hit it hard and keep hitting."],
   camp_e_warn: ["grim", "A column of engineers is forming up in the works yard. They're looking east, toward my flank."],
@@ -12364,26 +12364,35 @@ COOP_MISSIONS["CS"] = {
   camp: { at: [44, 104], blds: [["warcamp", 42, 102], ["tower", 47, 99], ["cannontower", 39, 99]] },
   band: ["rifleman", "sentinel", "archer", "walker", "rocketeer", "rifleman", "boar", "flamer", "spitter", "ironclad", "archer", "gyro"],
   objectives: [
-    { key: "ranging", kind: "hold", name: "Ranging Tower", where: "on the Knoll", at: 200, hold: 150, bld: ["rangefinder", 70, 58], at_xy: [71.5, 59.5],
+    { key: "ranging", kind: "hold", name: "Ranging Tower", where: "on the Knoll", at: 200, hold: 150, bld: ["rangefinder", 74, 59], at_xy: [75.5, 60.5],
       guard: { rifleman: 4, sentinel: 2, rocketeer: 2, walker: 1 }, reward: [100, 50],
-      gives: "Ranged guns: +3 range for the Great Bombard, and an opening barrage on the Keep's towers", denied: "no ranged guns, no opening barrage" },
+      gives: `Ranged guns: +${SIEGE_FX.range} range for the Great Bombard, and an opening barrage on the Keep's towers`, denied: "no ranged guns, no opening barrage" },
     { key: "plating", kind: "convoy", name: "Armour Convoy", where: "on the West Road", at: 380, road: 1, haulers: 3, speed: 1.1, reward: [60, 30],
       escort: { walker: 2, rifleman: 4, sentinel: 2, gyro: 1 },
-      gives: "Armour plating: +70% hull and +3 armour for the Colossus", denied: "no armour plating" },
+      gives: `Armour plating: +${Math.round(SIEGE_FX.plating_hp * 100)}% hull and +${SIEGE_FX.plating_armor} armour for the Colossus`, denied: "no armour plating" },
     { key: "camp_e", kind: "camp", name: "Forward Camp", where: "on the east flank", side: 1, at: 530, reward: [120, 60],
       escort: { rifleman: 4, sentinel: 2, walker: 1, rocketeer: 1 },
       gives: "A war band mustered at the camp joins the attack", denied: "no war band from the east" },
-    { key: "ward", kind: "hold", name: "Aether Siphon", where: "at Ember Springs", at: 710, hold: 180, bld: ["siphon", 70, 91], at_xy: [71.5, 92.5],
+    { key: "ward", kind: "hold", name: "Aether Siphon", where: "at Ember Springs", at: 710, hold: 180, bld: ["siphon", 66, 90], at_xy: [67.5, 91.5],
       guard: { archer: 4, sentinel: 3, walker: 2, spitter: 2, gyro: 1 }, reward: [100, 80],
       gives: "Aether Ward: a shield that soaks up shot for the Colossus, again and again", denied: "no Aether Ward" },
     { key: "shells", kind: "convoy", name: "Powder Convoy", where: "on the East Road", at: 920, road: 2, haulers: 3, speed: 1.1, reward: [60, 30],
       escort: { ironclad: 1, walker: 2, rifleman: 4, archer: 2, gyro: 2 },
-      gives: "Heavy shells: +70% damage for the Colossus's guns", denied: "no heavy shells" },
+      gives: `Heavy shells: +${Math.round(SIEGE_FX.shells * 100)}% damage for the Colossus's guns`, denied: "no heavy shells" },
     { key: "camp_w", kind: "camp", name: "Forward Camp", where: "on the west flank", side: 0, at: 1040, reward: [120, 60],
       escort: { rifleman: 4, archer: 2, walker: 2, rocketeer: 2 },
       gives: "A second war band joins the attack", denied: "no war band from the west" },
   ],
   escort: { ironclad: 2, walker: 3, rifleman: 8, rocketeer: 3, archer: 6, sentinel: 4, spitter: 2, gyro: 2 },
+  // for the room's map picture: [x, y, kind] in tiles (the works, the Keep, the errands' sites)
+  marks() {
+    const out = [[72, 8, "works"], [72, 127, "keep"]];
+    for (const o of this.objectives) {
+      if (o.kind === "hold") out.push([o.at_xy[0], o.at_xy[1], "hold"]);
+      else if (o.kind === "camp") out.push([o.side ? W - this.camp.at[0] : this.camp.at[0], this.camp.at[1], "camp"]);
+    }
+    return out;
+  },
   waves: { t0: 330, gap: 220 },
   assault: 1320,
   salvage: [30, 20],
@@ -12705,7 +12714,8 @@ const LocalServer = (() => {
              // the objective in a line: [text, figures] with {0}, {1}... standing for the figures (shown in bold)
              "goal": ms.goal ? ms.goal(L) : [`Destroy {0} trains. The mission fails if {1} get through.`, [L.need, L.lose]],
              "need": L.need, "lose": L.lose, "tracks": (ms.tracks || []).map(([name, ctrl]) => ({ "name": name, "pts": ctrl })),
-             "roads": (ms.roads || []).map(([name, ctrl, w]) => ({ "name": name, "pts": ctrl, "w": w })), "seats": 2 };
+             "roads": (ms.roads || []).map(([name, ctrl, w]) => ({ "name": name, "pts": ctrl, "w": w })),
+             "marks": ms.marks ? ms.marks() : [], "seats": 2 };
   }
   function coop_mode(r, on) {
     if (on) {

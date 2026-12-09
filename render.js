@@ -1715,6 +1715,17 @@ const R = (() => {
         g.lineWidth = Math.max(1.4 * k, px(lw)); g.strokeStyle = col; g.stroke();
       }
     });
+    // and its places (opt.marks, [x, y, kind] in tiles): the Combine's works, the Keep, the errands' sites
+    for (const [x, y, kind] of opt.marks || []) {
+      const cx = px(x), cy = px(y), r = 5 * k;
+      shadow(true); g.beginPath();
+      if (kind === "keep") g.arc(cx, cy, r * 1.3, 0, TAU);
+      else if (kind === "works") g.rect(cx - r * 1.3, cy - r, r * 2.6, r * 2);
+      else if (kind === "hold") { g.moveTo(cx, cy - r); g.lineTo(cx + r, cy + r * 0.8); g.lineTo(cx - r, cy + r * 0.8); g.closePath(); }
+      else { g.moveTo(cx - r * 0.6, cy + r); g.lineTo(cx - r * 0.6, cy - r); g.lineTo(cx + r, cy - r * 0.4); g.lineTo(cx - r * 0.6, cy + r * 0.2); }
+      g.fillStyle = kind === "keep" ? "#1fa3a0" : kind === "works" ? "#7a3a12" : "#ef7d1a"; g.fill();
+      shadow(false); g.strokeStyle = kind === "keep" ? "#e9fffc" : "#ffe2b0"; g.lineWidth = 1.2 * k; g.stroke();
+    }
     // what each base holds: its coal patches as dark lumps, its vents as glowing aether (true positions, never smaller
     // than a few pixels so the small picture still reads); older hosts send only the bases: a gold lozenge for each
     if (pv.res) {
