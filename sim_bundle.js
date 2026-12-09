@@ -9508,7 +9508,7 @@ function _shot(a, b) {
     for (const t of (b.tags ?? [])) dmg += bonus[t] ?? 0;
     const ap = w.ap ?? a.ap ?? "none";
     const arm = ap === "full" ? 0 : (ap === "light" ? (b.armor ?? 0) / 2 : (b.armor ?? 0));
-    let dps = Math.max(0.5, dmg * (1 - Math.min(ARMOR_CAP, ARMOR_PCT * arm))) / (w.cd ?? a.cd ?? 1);
+    let dps = Math.max(0.5, dmg / (1 + ARMOR_PCT * Math.max(0, arm))) / (w.cd ?? a.cd ?? 1);     // as armor_mult
     if (w.splash) dps *= 1 + w.splash * ((b.radius ?? 0.5) < 0.5 ? 2.2 : 0.7);      // small units bunch up
     best = Math.max(best, dps * f);
   }
