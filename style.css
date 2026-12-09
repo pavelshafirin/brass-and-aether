@@ -464,3 +464,92 @@ select.lvl { font-family: inherit; font-size: 14px; padding: 4px 6px; border-rad
 #overStats .cocell.good b { color: #b9f0a0; } #overStats .cocell.bad b { color: #ff9a7a; }
 #roomPanel.coop .roomNote { display: none; }      /* (the versus note about six commanders does not apply) */
 #netInfo:not(.hidden) ~ #coopPanel { top: 72px; }   /* online: below the connection read-out */
+
+/* ============ Field Manual (manual.js): one overlay over the title menu or a battle ============ */
+#howto.manual { display: none; position: fixed; inset: 0; z-index: 1000; background: rgba(6, 4, 2, .72); backdrop-filter: blur(2px); }
+#howto.manual.open { display: flex; align-items: center; justify-content: center; }
+#howto .mSheet { position: relative; width: min(1180px, 96vw); height: min(900px, 92vh); max-width: none; display: flex; flex-direction: column; padding: 14px 18px 10px; box-sizing: border-box; }
+#howto .mHead { display: flex; align-items: center; gap: 18px; border-bottom: 1px solid #c39a4555; padding-bottom: 8px; flex-wrap: wrap; }
+#howto .mHead h2 { margin: 0; border: 0; padding: 0; }
+#howto .mHead .close { position: static; margin-left: auto; }
+#howto .mTabs { display: flex; gap: 4px; flex-wrap: wrap; }
+#howto .mTabs button { font: 600 14px var(--f-ui); letter-spacing: .08em; text-transform: uppercase; color: #cdb88f; background: #1a110a; border: 1px solid #6b4a22; border-radius: 3px; padding: 6px 12px; cursor: pointer; }
+#howto .mTabs button.on, #howto .mTabs button:hover { color: #1a0f05; background: linear-gradient(#e8cf8e, #b48c46); border-color: #e8cf8e; }
+#howto .mBody { flex: 1; overflow: auto; padding: 10px 6px 12px 2px; font: 15px/1.5 var(--f-body); color: #e3d4b4; outline: none; }
+#howto .mBody h3 { font: 600 19px "Cinzel", serif; color: var(--brass-l); margin: 18px 0 8px; }
+#howto .mBody h3:first-child { margin-top: 4px; }
+#howto .mBody h4 { font: 700 13px var(--f-ui); letter-spacing: .12em; text-transform: uppercase; color: #d9b06a; margin: 10px 0 4px; }
+#howto .mBody p { margin: 0 0 8px; }
+#howto .mBody ul { margin: 0 0 8px; padding-left: 18px; }
+#howto .mKeys { font: 15px/1.7 var(--f-ui); }
+#howto .mLead { font-size: 17px; color: #f0e2c0; }
+#howto .mHint { font: italic 13px var(--f-ui); color: #a8947a; }
+#howto .mCols { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 6px 22px; }
+#howto .mCols.two { grid-template-columns: repeat(auto-fit, minmax(380px, 1fr)); }
+#howto .mCoal { color: #e6dccb; font-weight: 700; font-family: var(--f-ui); }
+#howto .mAeth { color: #8fd8ff; font-weight: 700; font-family: var(--f-ui); }
+#howto img { image-rendering: auto; vertical-align: middle; }
+/* chips: a small icon and a name; units open their page */
+#howto .mChip { display: inline-flex; align-items: center; gap: 4px; margin: 2px 4px 2px 0; padding: 1px 8px 1px 2px; font: 13px var(--f-ui); color: #e8dcc2; background: #24170d; border: 1px solid #5a3f22; border-radius: 14px; vertical-align: middle; }
+#howto button.mChip { cursor: pointer; }
+#howto button.mChip:hover { border-color: #e8cf8e; background: #3a2614; }
+#howto .mChip.court { border-color: #3f6a3a; background: #14200f; }
+#howto .mChip em { font-style: normal; color: #a8947a; font-size: 11px; }
+#howto .mChips { margin-bottom: 6px; }
+/* tech tree: a top-down tree; manual.js draws the square arrows into .tWires and scales it to fit */
+#howto .tWrap { overflow: hidden; padding: 4px 0 10px; }
+#howto .tTree { position: relative; width: max-content; margin: 0 auto; transform-origin: top left; }
+#howto .tWires { position: absolute; left: 0; top: 0; pointer-events: none; overflow: visible; }
+#howto .tTop { display: flex; gap: 46px; align-items: flex-start; position: relative; z-index: 1; }
+#howto .tSide { display: flex; flex-direction: column; gap: 8px; padding: 8px; border: 1px dashed #6b4a2288; border-radius: 8px; }
+#howto .tSideHead { font: 700 10px var(--f-ui); letter-spacing: .18em; text-transform: uppercase; color: #8a7a62; text-align: center; }
+#howto .tSub { display: flex; flex-direction: column; align-items: center; }
+#howto .tKids { display: flex; gap: 14px; align-items: flex-start; margin-top: 38px; }
+#howto .tNode { width: 176px; box-sizing: border-box; background: linear-gradient(#2a1a0e, #1a1009); border: 2px solid #b0702e; border-radius: 6px; box-shadow: 0 3px 10px #000a, inset 0 0 0 1px #00000088; overflow: hidden; }
+#howto .tNode.court { background: linear-gradient(#17240f, #0f1709); border-color: #5f9a4a; }
+#howto .tNode.small { width: 172px; }
+#howto .tHead { display: flex; align-items: center; gap: 7px; padding: 5px 6px; }
+#howto .tHead img { border: 1px solid #00000088; border-radius: 4px; background: #0006; flex: none; }
+#howto .tHead b { display: block; font: 600 14px/1.15 var(--f-ui); color: #f3e3bf; }
+#howto .tHead small { display: block; font: 11px var(--f-ui); color: #a8947a; }
+#howto .tHead .tNote { color: #d9b06a; }
+#howto .tUnits { border-top: 1px solid #00000088; background: #0000002e; }
+#howto .tUnit { display: flex; align-items: center; gap: 5px; width: 100%; padding: 2px 6px; font: 13px var(--f-ui); color: #eadbb8; background: none; border: 0; border-top: 1px solid #ffffff0d; cursor: pointer; text-align: left; }
+#howto .tUnit:hover { background: #ffffff14; color: #fff; }
+#howto .tUnit em { display: block; font: normal 10px var(--f-ui); color: #a8947a; }
+#howto .tRes { display: flex; flex-wrap: wrap; gap: 2px; padding: 3px 5px; border-top: 1px solid #00000088; }
+#howto .tRes span { cursor: help; }
+#howto .tAddon { font: 11px var(--f-ui); color: #cdb88f; padding: 2px 4px; border: 1px solid #5a3f22; border-radius: 3px; align-self: center; }
+/* research */
+#howto .mRes { display: flex; gap: 10px; padding: 6px 0; border-bottom: 1px solid #c39a4522; }
+#howto .mRes b { font: 600 15px var(--f-ui); color: #f0e2c0; }
+#howto .mRes small { font: 12px var(--f-ui); color: #a8947a; }
+#howto .mRes p { margin: 2px 0 0; font-size: 14px; }
+/* units */
+#howto .mGrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 8px; }
+#howto .mCard { display: flex; flex-direction: column; align-items: center; gap: 2px; padding: 8px 6px; text-align: center; cursor: pointer; color: #e8dcc2; background: #1b120a; border: 1px solid #7a5628; border-radius: 6px; }
+#howto .mCard.court { background: #111a0d; border-color: #3f6a3a; }
+#howto .mCard:hover { border-color: #e8cf8e; transform: translateY(-1px); }
+#howto .mCard b { font: 600 15px var(--f-ui); }
+#howto .mCard small { font: 12px/1.3 var(--f-ui); color: #a8947a; }
+#howto .mBack { margin-bottom: 6px; }
+#howto .mUnitHead { display: flex; gap: 16px; align-items: center; padding: 8px 12px; border-radius: 8px; background: linear-gradient(90deg, #3a1a10aa, transparent); }
+#howto .mUnitHead.court { background: linear-gradient(90deg, #1c3412aa, transparent); }
+#howto .mUnitHead h3 { margin: 0; font-size: 24px; }
+#howto .mRole { font: 600 15px var(--f-ui); color: #e8cf8e; margin: 2px 0 4px; }
+#howto .mFrom { font: 13px var(--f-ui); color: #cdb88f; margin: 0; }
+#howto .mDesc { font-size: 16px; margin: 10px 0; }
+#howto .mTraits { font: 14px var(--f-ui); color: #cdb88f; }
+#howto .mStats { border-collapse: collapse; font: 14px var(--f-ui); align-self: start; width: 100%; }
+#howto .mStats th { text-align: left; color: #a8947a; font-weight: 600; padding: 4px 12px 4px 0; white-space: nowrap; vertical-align: top; width: 1%; }
+#howto .mStats td { color: #f0e2c0; padding: 4px 0; border-bottom: 1px solid #c39a451c; }
+#howto .mStats small { color: #a8947a; }
+#howto .mVs h4.good { color: #9fd38a; }
+#howto .mVs h4.bad { color: #f08a6a; }
+#howto .mNote { font-style: italic; color: #d8c8a6; }
+@media (max-width: 700px) { #howto .mSheet { height: 100vh; width: 100vw; border-radius: 0; } #howto .mCols.two { grid-template-columns: 1fr; } }
+#howto .tPick { display: flex; gap: 6px; justify-content: center; margin: 2px 0 6px; }
+#howto .tPick button { font: 600 14px var(--f-ui); letter-spacing: .08em; text-transform: uppercase; padding: 6px 16px; border-radius: 3px; cursor: pointer; color: #cdb88f; background: #1a110a; border: 1px solid #6b4a22; }
+#howto .tPick button.court { border-color: #3f6a3a; background: #111a0d; }
+#howto .tPick button.on { color: #1a0f05; background: linear-gradient(#e8cf8e, #b48c46); border-color: #e8cf8e; }
+#howto .tPick button.court.on { background: linear-gradient(#bfe6a0, #6aa04e); border-color: #bfe6a0; }
