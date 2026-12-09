@@ -107,7 +107,7 @@ const POWER_SPEED = [0, 1, 1.5, 1.9, 2.2, 2.4, 2.5];
 const POWER_COST = [1, 1, 1.2, 1.4, 1.6, 1.8, 2.0];
 // a period written in 20-per-second ticks (the original rate), in ticks at the current rate
 function P20(n) { return Math.max(1, Math.round(n * TICK / 20)); }
-const COLORS = ["#c0392b", "#2e6fd8", "#3f9d4b", "#d9a21b"];
+const COLORS = ["#c0392b", "#2e6fd8", "#3f9d4b", "#d9a21b", "#8e4fc2", "#1fa3a0"];
 const COAL_AMOUNT = 900, MAIN_COAL_AMOUNT = 1200, VENT_AMOUNT = 2250;
 const COAL_TRIP = 5, AETHER_TRIP = 5;
 const MINE_TIME = 1.3, PUMP_TIME = 2.1;
@@ -166,10 +166,13 @@ const MAPS = {
   // the tutorial's own map (never offered in the lobby)
   "TU": { name: "Training Grounds", size: 56, players: 2, sym: "rot2", fixed: true, hidden: true, seats: { 2: [0, 1] },
           desc: "The tutorial's small valley: your base in one corner, the Court outpost in the other." },
+  "HX": { name: "Sixfold Crown", size: 176, players: 6, sym: "rot6", fixed: true,
+          seats: { 2: [0, 3], 3: [0, 2, 4], 4: [0, 1, 3, 4], 5: [0, 1, 2, 3, 4], 6: [0, 1, 2, 3, 4, 5] },
+          desc: "Six thrones round a caldera, every one alike: a high main, a sheltered natural, a rich base on the crater's rim, and a contested base and watch spire between each pair of neighbours. The relic waits on the crater hill in the middle, open to all." },
   "WL": { name: "Uncharted Wilds", size: 128, players: 4, sym: "none", style: "wild", blind: true, desc: "Irregular, unmirrored and unexplored: you only learn the land by scouting it." },
 };
 const MAP_ALIAS = { "CR": "FB", "HL": "FB", "TR": "CF", "RB": "IE" };   // retired random maps
-const DEFAULT_MAP = { 1: "CF", 2: "CF", 3: "FB", 4: "TF" };          // by player count
+const DEFAULT_MAP = { 1: "CF", 2: "CF", 3: "FB", 4: "TF", 5: "HX", 6: "HX" };   // by player count
 const MAP_MAX = 192;                  // largest map side (scratch arrays are sized for it)
 
 // a map code: just the id for fixed maps ("FB"); id + seed for the generated one, e.g. "WL-48213"
@@ -204,6 +207,11 @@ function parse_map_code(code) {
 const _SYM_PTS = {
   "mirror4": (S, x, y) => [[x, y], [S - x, y], [x, S - y], [S - x, S - y]],
   "rot2": (S, x, y) => [[x, y], [S - x, S - y]],
+  // six turns of 60 degrees round the centre (a round map: the corners beyond the ring are lake)
+  "rot6": (S, x, y) => {
+    const C = S / 2, dx = x - C, dy = y - C;
+    return [0, 1, 2, 3, 4, 5].map((k) => { const a = k * Math.PI / 3, c = Math.cos(a), sn = Math.sin(a); return [C + dx * c - dy * sn, C + dx * sn + dy * c]; });
+  },
 };
 // resource layouts round a hall: [angle from `face` (degrees), distance (tiles)] for each vent (3x3) and coal patch (2x1)
 const LAYOUTS = {
@@ -265,27 +273,31 @@ function build_fixed_map(id) {
   const ops = _SYM_PTS[MAPS[id].sym];
   const NI = ops(S, 0, 0).length;
   const img = (x, y, k) => ops(S, x, y)[k];
+  // the inverse of image k (mirrors and the half turn undo themselves; a turn of k sixths is undone by 6 - k)
+  const inv = (k) => (MAPS[id].sym === "rot6" ? (NI - k) % NI : k);
   const inside = (x, y, m) => x >= m && y >= m && x < S - m && y < S - m;
   const errors = [];
-  // every tile a shape covers, in any of its symmetric copies (the symmetries are their own inverses)
+  // every tile a shape covers, in any of its symmetric copies: copy k's box (all four corners: a turn other than a
+  // half turn doesn't keep two opposite corners opposite) is scanned, and each tile in it taken back to the original
   const cover = (sh, f) => {
     const [bx0, by0, bx1, by1] = _shape_box(sh);
     for (let k = 0; k < NI; k++) {
-      const [ax, ay] = img(bx0, by0, k), [cx, cy] = img(bx1, by1, k);
-      const x0 = Math.max(0, Math.floor(Math.min(ax, cx))), x1 = Math.min(S - 1, Math.ceil(Math.max(ax, cx)));
-      const y0 = Math.max(0, Math.floor(Math.min(ay, cy))), y1 = Math.min(S - 1, Math.ceil(Math.max(ay, cy)));
+      const cs = [img(bx0, by0, k), img(bx1, by0, k), img(bx0, by1, k), img(bx1, by1, k)];
+      const x0 = Math.max(0, Math.floor(Math.min(...cs.map((q) => q[0])))), x1 = Math.min(S - 1, Math.ceil(Math.max(...cs.map((q) => q[0]))));
+      const y0 = Math.max(0, Math.floor(Math.min(...cs.map((q) => q[1])))), y1 = Math.min(S - 1, Math.ceil(Math.max(...cs.map((q) => q[1]))));
       for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) {
-        const [px, py] = img(x + 0.5, y + 0.5, k);
+        const [px, py] = img(x + 0.5, y + 0.5, inv(k));       // back from copy k to the drawn original
         if (_in_shape(sh, px, py)) f(y * S + x, x, y);
       }
     }
   };
-  // a rectangle's symmetric copies, without repeats
+  // a rectangle's symmetric copies, without repeats (an upright rectangle round its turned centre: under a 60 degree
+  // turn a patch or vent stays upright and only moves)
   const rect_imgs = (ox, oy, w, h) => {
     const out = [];
     for (let k = 0; k < NI; k++) {
-      const [ax, ay] = img(ox, oy, k), [cx, cy] = img(ox + w, oy + h, k);
-      const r = [Math.round(Math.min(ax, cx)), Math.round(Math.min(ay, cy))];
+      const [cx, cy] = img(ox + w / 2, oy + h / 2, k);
+      const r = [Math.round(cx - w / 2), Math.round(cy - h / 2)];
       if (!out.some((q) => teq(q, r))) out.push(r);
     }
     return out;
@@ -481,6 +493,12 @@ function _sym_ops(sym, S) {
 // the fixed maps, each drawn in its top-left part (a quarter for mirror4; for rot2 the first player's corner and
 // whatever else belongs to that player)
 const FIXED_MAPS = {
+  // 6 players, free for all, round (rot6: drawn for the top player, turned five times): a high main on the lake
+  // shore with a ramp straight down to its natural; on each border a contested base out by the shore and a rich
+  // one by the crater, a watch spire between them, and a belt of woods along the shore with a hunters' trail
+  // through; the relic sits on the crater hill in the middle, ringed by rock pillars, with a ramp up from each
+  // player's side. (Generated from polar positions; keep every copy's gaps wide, since turned tiles round unevenly.)
+  "HX": {lv: [[2, {c: [88.0, 21.0, 13], j: 1.5}], [1, {c: [88.0, 88.0, 14], j: 1.4}]], ramps: [[88.0, 22.0, 88.0, 50.0], [88.0, 61.0, 88.0, 88.0]], bases: [{x: 88.0, y: 22.0, lv: 2, tag: "main"}, {x: 88.0, y: 44.0, lv: 0, tag: "nat", face: 90}, {x: 118.0, y: 36.0, lv: 0, tag: "mid", face: 120}, {x: 103.0, y: 62.0, lv: 0, tag: "mid", lay: "rich"}], water: [{p: [[46.5, 16.1], [54.2, 12.2], [62.4, 9.1], [70.7, 6.8], [79.3, 5.5], [88.0, 5.0], [96.7, 5.5], [105.3, 6.8], [113.6, 9.1], [121.8, 12.2], [129.5, 16.1], [153.0, -24.6], [140.9, -30.8], [128.2, -35.6], [115.0, -39.2], [101.6, -41.3], [88.0, -42.0], [74.4, -41.3], [61.0, -39.2], [47.8, -35.6], [35.1, -30.8], [23.0, -24.6]], j: 1.6}, {c: [68.8, 35.4, 3.2], j: 1.1}], rock: [{c: [92.5, 80.2, 1.5], j: 0.5}], forest: [{l: [[123.0, 27.4], [130.0, 15.3]], w: 3.2, j: 1.2}, {c: [90.9, 67.2, 2.6], j: 1}, {c: [61.8, 23.1, 2.6], j: 1}], trails: [{l: [[114.9, 18.0], [125.5, 23.0], [135.2, 29.7]], w: 1}], spires: [[110, 48]], relics: [[87.0, 87.0]]},
   // 4 players: high main tucked in each corner, a natural down its ramp, a third along the top (bottom) edge, rich
   // contested bases above and below the central hill, spires on the hill and on the side pods, relics between the
   // top and bottom pairs; woods (one with a trail), lakes, a mesa and rock ridges break up the basin
@@ -9107,7 +9125,7 @@ class Tutorial {
 
 
 const LocalServer = (() => {
-  const MAX_SLOTS = 4;
+  const MAX_SLOTS = 6;
   const DEBUG = false;
 
   let _ids = 1;                       // ids = itertools.count(1), shared by clients and rooms
@@ -9180,8 +9198,33 @@ const LocalServer = (() => {
     }
   }
 
+  // A small picture of a fixed map for the room panel: one character per 2x2 tiles ("0"-"2" open ground by level,
+  // "w" water, "r" rock or cliff, "f" woods), with the starts (map order: seats[n] says which player gets which),
+  // the other bases, spires and relics in tiles. The generated map has none: it is unexplored until played.
+  const previews = new Map();
+  function map_preview(id) {
+    if (!MAPS[id].fixed) return null;
+    if (previews.has(id)) return previews.get(id);
+    const w0 = W, h0 = H;                 // building a map sets the map size: keep any game running here intact
+    let gm;
+    try { gm = build_fixed_map(id); } finally { W = w0; H = h0; }
+    const S = MAPS[id].size, n = Math.ceil(S / 2);
+    let cells = "";
+    for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) {
+      const i = Math.min(S - 1, y * 2 + 1) * S + Math.min(S - 1, x * 2 + 1), t = gm.terrain[i];
+      cells += t === WATER ? "w" : t === FOREST ? "f" : t === ROCK || t === CLIFF ? "r" : String(Math.min(2, gm.level[i]));
+    }
+    const pv = { size: S, n, cells, starts: gm.starts.map(([x, y]) => [x + 2, y + 2]), seats: MAPS[id].seats,
+                 bases: gm.bases.map(([x, y], k) => [Math.round(x), Math.round(y), gm.tags[k]]).filter((b) => b[2] !== "main"),
+                 spires: gm.spires.map(([x, y]) => [x + 1, y + 1]), relics: gm.relics.map(([x, y]) => [x + 1, y + 1]) };
+    previews.set(id, pv);
+    return pv;
+  }
+
   function push_room(r) {
     auto_map(r);
+    // a smaller map has fewer starts, so fewer teams: seats on a team it no longer has go back to no team
+    if (!r.game) for (const s of r.slots) if (s.team != null && s.team >= MAPS[r.map].players) s.team = null;
     const mt = MAPS[r.map].teams;
     for (const c of r.humans()) {
       c.ws.send({"t": "room", "id": r.id, "name": r.name, "host": r.host, "started": r.game != null,
@@ -9190,6 +9233,7 @@ const LocalServer = (() => {
                                                       "teams": !!MAPS[k].team_map, "fixed": !!MAPS[k].fixed})),
                  // teams fixed by seat on this map for this many players (2v2 map), else null (the lobby sets them)
                  "mapTeams": mt ? (mt[r.slots.length] ?? null) : null,
+                 "preview": map_preview(r.map),
                  "you": c.id, "slots": r.slots.map(s => ({"name": s.name, "ai": s.ai, "cid": s.cid, "level": s.level ?? null,
                                                           "faction": s.faction ?? "concord", "team": s.team ?? null, "hc": s.hc ?? 0}))});
     }
@@ -9402,7 +9446,7 @@ const LocalServer = (() => {
     } else if (t === "addAI" && r && r.host === c.id && !r.game && r.slots.length < MAX_SLOTS) {
       const n = count(r.slots, s => s.ai) + 1;
       r.slots.push({"cid": null, "ai": true, "level": "normal", "faction": "concord",
-                    "name": `Automaton ${"I II III IV".split(" ")[n - 1]}`});
+                    "name": `Automaton ${"I II III IV V VI".split(" ")[n - 1] || n}`});
       push_room(r);
       push_lobby();
     } else if (t === "faction" && r && !r.game) {
@@ -9415,9 +9459,9 @@ const LocalServer = (() => {
         }
       }
     } else if (t === "team" && r && !r.game) {
-      // team per seat (null = free for all); maps with fixed teams ignore it
+      // team per seat (null = free for all), as many teams as the map has starts; maps with fixed teams ignore it
       const i = m.i, tm = m.team;
-      if (Number.isInteger(i) && 0 <= i && i < r.slots.length && (tm === null || [0, 1, 2, 3].includes(tm))) {
+      if (Number.isInteger(i) && 0 <= i && i < r.slots.length && (tm === null || (Number.isInteger(tm) && 0 <= tm && tm < MAPS[r.map].players))) {
         const sl = r.slots[i];
         if (sl.cid === c.id || (sl.ai && r.host === c.id)) {
           sl.team = tm;

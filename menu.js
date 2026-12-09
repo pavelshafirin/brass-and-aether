@@ -1,6 +1,6 @@
 // Title-screen cinematic for Brass & Aether: the Spire of Aetherholm under a fogged moon, a Concord legion marching
 // out of its main gate through ground mist. A three.js scene drawn into #cineCanvas, framed 2.39:1 by the page's
-// letterbox. It sleeps while a battle is on (#lobby hidden), while the tab is hidden, or when the viewer pauses it.
+// letterbox. It sleeps while a battle is on (#lobby hidden) or the tab is hidden, and holds still with reduced motion.
 // Everything is built here from primitives and textures painted at load (on the GPU for the scene, on 2D canvases
 // for the menu's metal): no model or image files.
 "use strict";
@@ -8,7 +8,7 @@
   const stage = document.getElementById("cine");
   const canvas = document.getElementById("cineCanvas");
   const lobby = document.getElementById("lobby");
-  const pauseBtn = document.getElementById("scenePause");
+  const scenePick = document.getElementById("scenePick");
 
   // ---- Field Manual sheet (opens over the scene) ----
   const howto = document.getElementById("howto"), howBtn = document.getElementById("howtoBtn"), howClose = document.getElementById("howtoClose");
@@ -156,19 +156,31 @@
     Promise.race([fonts, new Promise((r) => setTimeout(r, 1200))]).then(() => document.documentElement.classList.add("menu-ready"));
   }, 0);
 
-  // ---- the room's mood: game.js calls TitleScene.setMood(easy, pct) whenever the room changes. easy: every
-  // opponent is an Easy automaton or a handicapped commander, so the day is sunny over a meadow; pct: your own
-  // handicap (0-50 % of your units' health), which darkens the scene toward the erupting mountain.
-  let handicap = 0, easyRoom = false, onHandicap = null;
-  window.TitleScene = {
-    setMood(easy, pct) {
-      const h = Math.min(1, Math.max(0, (Number(pct) || 0) / 50));
-      if (h === handicap && !!easy === easyRoom) return;
-      handicap = h; easyRoom = !!easy;
-      document.documentElement.dataset.mood = h > 0 ? "hard" : easyRoom ? "easy" : "normal";
-      if (onHandicap) onHandicap();
-    },
-  };
+  // ---- the scene's mood. By default it follows the room: game.js calls TitleScene.setMood(easy, pct) whenever the
+  // room changes (easy: every opponent is an Easy automaton or a handicapped commander, so the day is sunny over a
+  // meadow; pct: your own handicap, 0-50 % of your units' health, darkening it toward the erupting mountain). The
+  // Scene picker in the bottom bar can pin one of the three instead; that choice is remembered in this browser.
+  const PINNED = { night: [false, 0], sunny: [true, 0], eruption: [false, 50] };
+  let handicap = 0, easyRoom = false, onHandicap = null, room = [false, 0], pin = "auto";
+  try { const v = localStorage.getItem("ba-scene"); if (PINNED[v]) pin = v; } catch (e) { /* no storage: follow the room */ }
+  function applyMood() {
+    const [easy, pct] = PINNED[pin] || room;
+    const h = Math.min(1, Math.max(0, (Number(pct) || 0) / 50));
+    if (h === handicap && !!easy === easyRoom) return;
+    handicap = h; easyRoom = !!easy;
+    document.documentElement.dataset.mood = h > 0 ? "hard" : easyRoom ? "easy" : "normal";
+    if (onHandicap) onHandicap();
+  }
+  window.TitleScene = { setMood(easy, pct) { room = [!!easy, pct]; applyMood(); } };
+  if (scenePick) {
+    scenePick.value = pin;
+    scenePick.addEventListener("change", () => {
+      pin = PINNED[scenePick.value] ? scenePick.value : "auto";
+      try { localStorage.setItem("ba-scene", pin); } catch (e) { /* not remembered */ }
+      applyMood();
+    });
+  }
+  applyMood();
 
   if (!canvas || !window.THREE) { stage.classList.add("nogl"); return; }
   const T = window.THREE;
@@ -2336,14 +2348,8 @@
     for (let i = 0; i < 160; i++) { t += 0.05; update(0.05); }
     resize();
     meadow.visible = volcano.visible = true; renderer.compile(scene, cam); applyModes(0);
-    setPaused(paused);
-    function setPaused(p) {
-      paused = p;
-      pauseBtn.setAttribute("aria-pressed", String(p));
-      pauseBtn.textContent = p ? "Play scene" : "Pause scene";
-      needFrame = true; wake();
-    }
-    pauseBtn.addEventListener("click", () => setPaused(!paused));
-    pauseBtn.hidden = false;
+    // (with reduced motion the scene holds still: one frame, redrawn when its mood changes)
+    needFrame = true; wake();
+    if (scenePick) scenePick.closest(".scenePick").hidden = false;
   }
 })();

@@ -56,9 +56,13 @@ select.lvl { font-family: inherit; font-size: 14px; padding: 4px 6px; border-rad
 .slot .nm { flex: 1; font-size: 18px; }
 .slot .tag { font-family: "Cinzel"; font-size: 11px; color: var(--brass-l); border: 1px solid var(--brass-d); padding: 1px 6px; border-radius: 4px; }
 /* teams: a team badge on lobby seats, "Ally" beside an ally's name in the selection panel */
-.slot .tag.team0, .slot .tag.team1 { white-space: nowrap; }
+.slot .tag[class*="team"] { white-space: nowrap; }
 .slot .tag.team0 { color: #ffd27a; border-color: #b08a3a; }
 .slot .tag.team1 { color: #9fd0ff; border-color: #4f7fae; }
+.slot .tag.team2 { color: #a6e39a; border-color: #4f8f45; }
+.slot .tag.team3 { color: #ffb38a; border-color: #b06a3a; }
+.slot .tag.team4 { color: #d6a6ff; border-color: #7f4fae; }
+.slot .tag.team5 { color: #8ae6e0; border-color: #3a9a94; }
 .tag.ally { font-family: "Cinzel"; font-size: 11px; color: #9fd8ff; border: 1px solid #4f8fbe; padding: 0 5px; border-radius: 4px; vertical-align: middle; }
 #howto ul { margin: 0 0 10px; padding-left: 20px; line-height: 1.6; }
 .chatbox { margin-top: 10px; }

@@ -65,11 +65,11 @@ class LocalSocket {
 }
 
 document.addEventListener("DOMContentLoaded", () => {
-  const net = document.querySelector("#roomPanel p.muted");
+  const net = document.querySelector("#roomPanel .roomNote");
   const p2p = typeof NET !== "undefined" && NET.p2p;
   if (net) net.textContent = p2p
-    ? "Command against up to three Automatons, or with friends: send them your game code or invite link (shown above once your game is open). Keep this tab open while you host."
-    : "Command against up to three Automatons, or with friends: anyone who opens this same page sees your game under Open Engagements and can join it. Keep this tab open and visible while you host.";
+    ? "Up to six commanders, Automatons or friends: send friends your game code or invite link (above, once your game is open). Keep this tab open while you host."
+    : "Up to six commanders, Automatons or friends: anyone who opens this same page sees your game under Open Engagements and can join. Keep this tab open and visible while you host.";
   const sub = document.querySelector("#connect h2");
   if (sub) sub.textContent = "Present Your Card";
 });

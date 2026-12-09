@@ -295,85 +295,71 @@ function renderRooms(rooms) {
     el.appendChild(d);
   }
 }
-const COLORS = ["#c0392b", "#2e6fd8", "#3f9d4b", "#d9a21b"];
+const COLORS = ["#c0392b", "#2e6fd8", "#3f9d4b", "#d9a21b", "#8e4fc2", "#1fa3a0"];
+const MAX_SEATS = 6;
+const LV_NAMES = { easy: "Easy", normal: "Normal", hard: "Hard", cheater: "Cheater (+20% income)" };
+const FA_NAMES = { concord: "Brass Concord", court: "Verdant Court", random: "Random" };
+function optSelect(title, opts, value, onchange) {
+  const sel = document.createElement("select"); sel.className = "lvl"; if (title) sel.title = title;
+  for (const [k, v] of opts) { const o = document.createElement("option"); o.value = k; o.textContent = v; if (String(value) === String(k)) o.selected = true; sel.appendChild(o); }
+  sel.onchange = () => onchange(sel.value);
+  return sel;
+}
+function tagEl(text, cls) { const t = document.createElement("span"); t.className = "tag" + (cls ? " " + cls : ""); t.textContent = text; t.title = text; return t; }
 function renderRoom(r) {
   $("roomTitle").textContent = r.name;
+  const host = r.host === r.you;
+  const cur = (r.maps || []).find((x) => x.id === r.map);
+  const maxTeams = cur ? cur.players : 2;
+  $("roomCount").textContent = `${r.slots.length} of ${maxTeams} starts`;
   const el = $("slots"); el.innerHTML = "";
+  // one row per seat, its settings in columns: faction, team, then handicap (commanders) or skill (automatons)
   r.slots.forEach((s, i) => {
-    const d = document.createElement("div"); d.className = "slot"; d.style.borderColor = COLORS[i];
-    d.innerHTML = `<span class="nm" title="${esc(s.name)}">${esc(s.name)}</span>` + (s.cid === r.host ? '<span class="tag role">HOST</span>' : "") +
-      (s.ai ? '<span class="tag role">AUTOMATON</span>' : "") + (s.cid === r.you ? '<span class="tag role">YOU</span>' : "");
-    const LV = { easy: "Easy", normal: "Normal", hard: "Hard", cheater: "Cheater (+20% income)" };
-    const FA = { concord: "Brass Concord", court: "Verdant Court", random: "Random faction" };
-    if (s.cid === r.you || (s.ai && r.host === r.you)) {
-      const fs = document.createElement("select"); fs.className = "lvl";
-      for (const [k, v] of Object.entries(FA)) { const o = document.createElement("option"); o.value = k; o.textContent = v; if ((s.faction || "concord") === k) o.selected = true; fs.appendChild(o); }
-      fs.onchange = () => send({ t: "faction", i, faction: fs.value });
-      d.appendChild(fs);
-    } else d.insertAdjacentHTML("beforeend", `<span class="tag">${FA[s.faction || "concord"]}</span>`);
-    // teams: fixed by seat on the 2v2 map, otherwise picked here (3+ seats; no team = free for all)
-    if (r.mapTeams) d.insertAdjacentHTML("beforeend", `<span class="tag team${r.mapTeams[i]}">Team ${r.mapTeams[i] + 1}</span>`);
-    else if (r.slots.length > 2) {
-      if (s.cid === r.you || (s.ai && r.host === r.you)) {
-        const ts = document.createElement("select"); ts.className = "lvl"; ts.title = "Allies share vision and win together";
-        for (const [k, v] of [["", "No team"], ["0", "Team 1"], ["1", "Team 2"]]) {
-          const o = document.createElement("option"); o.value = k; o.textContent = v; if ((s.team == null ? "" : String(s.team)) === k) o.selected = true; ts.appendChild(o);
-        }
-        ts.onchange = () => send({ t: "team", i, team: ts.value === "" ? null : Number(ts.value) });
-        d.appendChild(ts);
-      } else if (s.team != null) d.insertAdjacentHTML("beforeend", `<span class="tag team${s.team}">Team ${s.team + 1}</span>`);
-    }
-    if (s.ai && r.host === r.you) {
-      const sel = document.createElement("select"); sel.className = "lvl";
-      for (const [k, v] of Object.entries(LV)) { const o = document.createElement("option"); o.value = k; o.textContent = v; if ((s.level || "normal") === k) o.selected = true; sel.appendChild(o); }
-      sel.onchange = () => send({ t: "aiLevel", i, level: sel.value });
-      d.appendChild(sel);
-      const b = document.createElement("button"); b.className = "dark small"; b.textContent = "Remove";
-      b.onclick = () => send({ t: "kick", i }); d.appendChild(b);
-    } else if (s.ai) d.insertAdjacentHTML("beforeend", `<span class="tag">${LV[s.level || "normal"]}</span>`);
-    // handicap: each commander sets their own (up to half their units' health); others see it as a tag
-    if (s.cid === r.you && !s.ai) {
-      const hs = document.createElement("select"); hs.className = "lvl"; hs.title = "Your units have this much less health";
-      for (let v = 0; v <= 50; v += 5) { const o = document.createElement("option"); o.value = v; o.textContent = v ? `Handicap −${v}% health` : "No handicap"; if ((s.hc || 0) === v) o.selected = true; hs.appendChild(o); }
-      hs.onchange = () => send({ t: "handicap", i, hc: Number(hs.value) });
-      d.appendChild(hs);
-    } else if (s.hc) d.insertAdjacentHTML("beforeend", `<span class="tag hc">Handicap −${s.hc}%</span>`);
-    // two groups: who sits here (name, role badges) and the seat's settings, which wrap under it when space runs out
+    const mine = s.cid === r.you, mayEdit = mine || (s.ai && host);
+    const d = document.createElement("div"); d.className = "slot"; d.setAttribute("role", "listitem"); d.style.borderColor = COLORS[i];
     const who = document.createElement("div"); who.className = "who";
-    const ctl = document.createElement("div"); ctl.className = "ctl";
-    for (const ch of [...d.children]) (ch.classList.contains("nm") || ch.classList.contains("role") ? who : ctl).appendChild(ch);
-    d.append(who, ctl);
+    who.innerHTML = `<span class="nm" title="${esc(s.name)}">${esc(s.name)}</span>` + (s.cid === r.host ? '<span class="tag role">HOST</span>' : "") +
+      (s.ai ? '<span class="tag role">AI</span>' : "") + (mine ? '<span class="tag role">YOU</span>' : "");
+    d.appendChild(who);
+    d.appendChild(mayEdit ? optSelect("Faction", Object.entries(FA_NAMES), s.faction || "concord", (v) => send({ t: "faction", i, faction: v }))
+      : tagEl(FA_NAMES[s.faction || "concord"]));
+    // teams: fixed by seat on a team map; otherwise as many as the map has starts (3+ seats; no team = free for all)
+    if (r.mapTeams) d.appendChild(tagEl(`Team ${r.mapTeams[i] + 1}`, `team${r.mapTeams[i]}`));
+    else if (r.slots.length > 2 && mayEdit) {
+      const opts = [["", "No team"]]; for (let k = 0; k < maxTeams; k++) opts.push([String(k), `Team ${k + 1}`]);
+      const ts = optSelect("Allies share vision and win together", opts, s.team == null ? "" : s.team, (v) => send({ t: "team", i, team: v === "" ? null : Number(v) }));
+      d.appendChild(ts);
+    } else if (r.slots.length > 2 && s.team != null) d.appendChild(tagEl(`Team ${s.team + 1}`, `team${s.team}`));
+    else d.insertAdjacentHTML("beforeend", '<span class="none">—</span>');
+    if (s.ai) {
+      d.appendChild(host ? optSelect("Automaton skill", Object.entries(LV_NAMES), s.level || "normal", (v) => send({ t: "aiLevel", i, level: v }))
+        : tagEl(LV_NAMES[s.level || "normal"]));
+    } else if (mine) {
+      // handicap: each commander sets their own (up to half their units' health)
+      const opts = []; for (let v = 0; v <= 50; v += 5) opts.push([String(v), v ? `−${v}% health` : "No handicap"]);
+      d.appendChild(optSelect("Handicap: your units have this much less health", opts, s.hc || 0, (v) => send({ t: "handicap", i, hc: Number(v) })));
+    } else if (s.hc) d.appendChild(tagEl(`Handicap −${s.hc}%`, "hc"));
+    else d.insertAdjacentHTML("beforeend", '<span class="none">—</span>');
+    if (s.ai && host) {
+      const b = document.createElement("button"); b.className = "kick"; b.textContent = "✕"; b.title = b.ariaLabel = `Remove ${s.name}`;
+      b.onclick = () => send({ t: "kick", i }); d.appendChild(b);
+    } else d.appendChild(document.createElement("span"));        // (keeps the last column, where ✕ goes)
     el.appendChild(d);
   });
-  const host = r.host === r.you;
-  // map: the host picks one (duel maps only with two seats) or pastes a map code to replay a map exactly
+  // the map: its picture, the host's choice (maps too small for the seats are greyed out), what it is
   const mr = $("mapRow"); mr.innerHTML = "";
-  const cur = (r.maps || []).find((x) => x.id === r.map);
   const mapKind = (mp) => (mp.teams ? "2v2" : mp.players === 2 ? "1v1" : mp.fixed ? `${mp.players} players` : `up to ${mp.players}`);
   if (cur) {
-    const lab = document.createElement("span"); lab.className = "maplab"; lab.textContent = "Map:"; mr.appendChild(lab);
     if (host) {
-      const ms = document.createElement("select"); ms.className = "lvl";
-      for (const mp of r.maps) {
-        const o = document.createElement("option"); o.value = mp.id; o.textContent = `${mp.name} (${mapKind(mp)})`;
-        if (mp.players < r.slots.length) o.disabled = true;
-        if (mp.id === r.map) o.selected = true;
-        ms.appendChild(o);
-      }
-      ms.onchange = () => send({ t: "map", id: ms.value });
+      const ms = optSelect("Map", r.maps.map((mp) => [mp.id, `${mp.name} (${mapKind(mp)})`]), r.map, (v) => send({ t: "map", id: v }));
+      [...ms.options].forEach((o, k) => { if (r.maps[k].players < r.slots.length) o.disabled = true; });
       mr.appendChild(ms);
-      const ci = document.createElement("input"); ci.placeholder = "Map code (e.g. WL-48213)"; ci.maxLength = 14; ci.className = "mapcode";
-      const cb = document.createElement("button"); cb.className = "dark small"; cb.textContent = "Use code";
-      cb.onclick = () => { if (ci.value.trim()) send({ t: "map", code: ci.value.trim() }); };
-      ci.onkeydown = (e) => { if (e.key === "Enter") cb.onclick(); };
-      mr.appendChild(ci); mr.appendChild(cb);
-    } else {
-      const nm = document.createElement("b"); nm.textContent = `${cur.name} (${mapKind(cur)})`; mr.appendChild(nm);
-    }
-    const ds = document.createElement("div"); ds.className = "muted small";
-    ds.textContent = cur.desc + " " + (cur.fixed ? "" : r.code ? `Replaying map ${r.code}.` : "A fresh map each game: its code shows in the menu (F10) during play.");
+    } else mr.insertAdjacentHTML("beforeend", `<span class="mapname">${esc(cur.name)} <small class="muted">(${mapKind(cur)})</small></span>`);
+    const ds = document.createElement("p"); ds.className = "muted small";
+    ds.textContent = cur.desc + (cur.fixed ? "" : " A fresh map each game.");
     mr.appendChild(ds);
   }
+  drawMapPreview(r);
   // standalone edition: the host's game code and invite link to send to friends
   const pc = $("p2pCode");
   if (typeof NET !== "undefined" && NET.p2p && host) {
@@ -381,7 +367,7 @@ function renderRoom(r) {
     const code = NET.code;
     if (!code) pc.textContent = "Opening your game to friends…";
     else {
-      pc.innerHTML = `Friends join with the code <b>BA-${esc(code)}</b> or this invite link: `;
+      pc.innerHTML = `Friends join with the code <b>BA-${esc(code)}</b> or `;
       const b = document.createElement("button"); b.className = "dark small"; b.textContent = "Copy invite link";
       b.onclick = () => { const l = NET.inviteLink(); (navigator.clipboard ? navigator.clipboard.writeText(l) : Promise.reject()).then(() => { b.textContent = "Copied!"; }).catch(() => prompt("Invite link:", l)); };
       pc.appendChild(b);
@@ -389,8 +375,35 @@ function renderRoom(r) {
   } else pc.classList.add("hidden");
   $("addAIBtn").style.display = host ? "" : "none";
   $("startBtn").style.display = host ? "" : "none";
-  $("addAIBtn").disabled = r.slots.length >= 4;
+  $("addAIBtn").disabled = r.slots.length >= MAX_SEATS;      // (a seat past the map's starts moves the room to a bigger map)
   titleMood(r);
+}
+// The room's map picture (from the server's preview: one cell per 2x2 tiles), with each seat's start in its colour.
+// The Uncharted Wilds have none: unexplored until played.
+const MAP_CELL = { 0: "#5c5038", 1: "#7a6a48", 2: "#9a8758", w: "#2c4f78", r: "#3a332c", f: "#2f5a2a" };
+function drawMapPreview(r) {
+  const cv = $("mapPreview"), blank = $("mapBlank"), pv = r.preview;
+  blank.hidden = !!pv;
+  const g = cv.getContext("2d");
+  g.clearRect(0, 0, cv.width, cv.height);
+  if (!pv) { cv.setAttribute("aria-label", "No preview: the map is unexplored"); return; }
+  const n = pv.n, k = cv.width / n;
+  for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) { g.fillStyle = MAP_CELL[pv.cells[y * n + x]] || "#000"; g.fillRect(x * k, y * k, k + 0.5, k + 0.5); }
+  const px = (t) => t / pv.size * cv.width;
+  const dot = (x, y, rad, fill, stroke) => { g.beginPath(); g.arc(px(x), px(y), rad, 0, Math.PI * 2); if (fill) { g.fillStyle = fill; g.fill(); } if (stroke) { g.strokeStyle = stroke; g.lineWidth = 1.5; g.stroke(); } };
+  for (const [x, y] of pv.bases) dot(x, y, 3, "#e8c46a", "#000");
+  for (const [x, y] of pv.spires) dot(x, y, 2.5, "#dfe6ff", "#000");
+  for (const [x, y] of pv.relics) dot(x, y, 3.5, "#c070ff", "#000");
+  // starts: whose is whose by the map's seating for this many seats (lobby teams may move allies next to each other)
+  const seats = pv.seats && (pv.seats[r.slots.length] || (r.slots.length === 1 ? [0] : null)), owner = new Map();
+  if (seats) seats.forEach((st, p) => owner.set(st, p));
+  pv.starts.forEach(([x, y], st) => {
+    const p = owner.get(st);
+    dot(x, y, 7, p != null ? COLORS[p] : "#0008", "#fff");
+    g.fillStyle = "#fff"; g.font = "bold 9px sans-serif"; g.textAlign = "center"; g.textBaseline = "middle";
+    if (p != null) g.fillText(String(p + 1), px(x), px(y) + 0.5);
+  });
+  cv.setAttribute("aria-label", `Map preview: ${pv.starts.length} starts`);
 }
 function addChat(m) {
   const target = G ? $("chatlog") : (roomState ? $("roomChat") : $("lobbyChat"));

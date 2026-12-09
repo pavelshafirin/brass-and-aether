@@ -131,6 +131,11 @@ workers skip avoidance. Tune with the constants at the top of the `orca.js` sect
   add it to `snapshot()` sparingly (it is sent 30 times a second to every player).
 * `Math.random` drives some sim randomness. The game is host-authoritative, not lockstep, so determinism across
   machines doesn't matter.
+* Up to six players: `MAX_SLOTS` (server.js section), `COLORS` in both `sim_bundle.js` and `game.js`, and each map's
+  `seats` by player count. A fixed map is checked by `build_fixed_map` (unreachable bases, narrow main roads,
+  resources off open ground): `gen_map` throws on any of its `errors`, so build a new or changed map once (load
+  `sim_bundle.js` with `build_fixed_map` added to the `SIM` export) and fix every error. `rot6` maps are drawn for
+  one 60-degree wedge; turned tiles round unevenly, so leave gaps a tile or two wider than on mirrored maps.
 * `config.js` holds the TURN relay settings used for online play. Leave it alone unless asked.
 * Commits often go straight to `main` (the owner tests from GitHub). Keep one commit per coherent change, with a
   message that says what changed in the game.
