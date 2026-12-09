@@ -217,9 +217,6 @@ html.menu-ready #cine .menu { opacity: 1; }
 
 
 /* ---- Field Manual sheet ---- */
-#lobby #howto { display: none; position: absolute; z-index: 5; left: 50%; top: 50%; transform: translate(-50%, -50%); width: min(760px, 94%); max-height: 90%; overflow-y: auto; padding: 18px 24px; }
-#lobby #howto.open { display: block; }
-#howto .close { position: absolute; top: 12px; right: 12px; }
 #howto ul { font-family: var(--f-ui); font-size: 15px; line-height: 1.7; }
 #howto .factions { font-family: var(--f-body); font-size: 15px; line-height: 1.5; }
 
@@ -249,7 +246,6 @@ html.menu-ready #cine .menu { opacity: 1; }
   #lobby .title h1 { font-size: clamp(22px, 6.4vw, 44px); }
   #lobby .subtitle { font-size: 13px; }
   #lobby .eyebrow { display: none; }
-  #lobby #howto { position: fixed; top: 50%; max-height: 86vh; }
   #cine .bar.bottom { flex: 0 0 auto; padding: 8px 16px 24px; flex-wrap: wrap; }
 }
 @media (prefers-reduced-motion: reduce) { #cineCanvas, #cine .menu { transition: none; } }
@@ -325,7 +321,7 @@ html.menu-ready #cine .menu { opacity: 1; }
             <button id="tutorialBtn" class="brass">Tutorial <small>a guided first battle</small></button>
           </li>
           <li><button id="coopBtn" type="button">Co-op Mission <small>two commanders against the Nightrail Syndicate</small></button></li>
-          <li><button id="howtoBtn" type="button" aria-expanded="false" aria-controls="howto">Field Manual <small>controls &amp; factions</small></button></li>
+          <li><button id="howtoBtn" type="button" aria-expanded="false" aria-controls="howto">Field Manual <small>factions, units &amp; tech</small></button></li>
         </ul>
       </div>
       <div id="howto" class="panel" role="dialog" aria-label="Field Manual">
@@ -400,6 +396,7 @@ html.menu-ready #cine .menu { opacity: 1; }
         <h2>Field Office</h2>
         <button id="mResume" class="brass">Return to Battle</button>
         <button id="mPause" class="brass">Pause Game</button>
+        <button id="mManual" class="brass">Field Manual (?)</button>
         <button id="mFull" class="brass">Fullscreen (unlocks all hotkeys)</button>
         <button id="mLock" class="brass">Keep cursor inside the game: On</button>
         <label class="vol">Sound volume <input id="mVol" type="range" min="0" max="1" step="0.05"></label>
@@ -438,6 +435,8 @@ html.menu-ready #cine .menu { opacity: 1; }
 <script src="render.js"></script>
 <script src="game.js"></script>
 <script src="tutorial.js"></script>
+<script src="logos.js"></script>
+<script src="manual.js"></script>
 <!-- title screen: the three.js cinematic behind the menu and the menu's painted metal (menu.js) -->
 <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/0.159.0/three.min.js"></script>
 <script src="menu.js"></script>

@@ -464,3 +464,138 @@ select.lvl { font-family: inherit; font-size: 14px; padding: 4px 6px; border-rad
 #overStats .cocell.good b { color: #b9f0a0; } #overStats .cocell.bad b { color: #ff9a7a; }
 #roomPanel.coop .roomNote { display: none; }      /* (the versus note about six commanders does not apply) */
 #netInfo:not(.hidden) ~ #coopPanel { top: 72px; }   /* online: below the connection read-out */
+
+/* ============ Field Manual (manual.js): one overlay over the title menu or a battle ============ */
+#howto.manual { display: none; position: fixed; inset: 0; z-index: 1000; background: rgba(6, 4, 2, .72); backdrop-filter: blur(2px); }
+#howto.manual.open { display: flex; align-items: center; justify-content: center; }
+#howto .mSheet { position: relative; width: min(1180px, 96vw); height: min(900px, 92vh); max-width: none; display: flex; flex-direction: column; padding: 14px 18px 10px; box-sizing: border-box; }
+#howto .mHead { display: flex; align-items: center; gap: 18px; border-bottom: 1px solid #c39a4555; padding-bottom: 8px; flex-wrap: wrap; }
+#howto .mHead h2 { margin: 0; border: 0; padding: 0; }
+#howto .mHead .close { position: static; margin-left: auto; }
+#howto .mTabs { display: flex; gap: 4px; flex-wrap: wrap; }
+#howto .mTabs button { font: 600 14px var(--f-ui); letter-spacing: .08em; text-transform: uppercase; color: #cdb88f; background: #1a110a; border: 1px solid #6b4a22; border-radius: 3px; padding: 6px 12px; cursor: pointer; }
+#howto .mTabs button.on, #howto .mTabs button:hover { color: #1a0f05; background: linear-gradient(#e8cf8e, #b48c46); border-color: #e8cf8e; }
+#howto .mBody { flex: 1; overflow: auto; padding: 10px 6px 12px 2px; font: 15px/1.5 var(--f-body); color: #e3d4b4; outline: none; }
+#howto .mBody h3 { font: 600 19px "Cinzel", serif; color: var(--brass-l); margin: 18px 0 8px; }
+#howto .mBody h3:first-child { margin-top: 4px; }
+#howto .mBody h4 { font: 700 13px var(--f-ui); letter-spacing: .12em; text-transform: uppercase; color: #d9b06a; margin: 10px 0 4px; }
+#howto .mBody p { margin: 0 0 8px; }
+#howto .mBody ul { margin: 0 0 8px; padding-left: 18px; }
+#howto .mKeys { font: 15px/1.7 var(--f-ui); }
+#howto .mLead { font-size: 17px; color: #f0e2c0; }
+#howto .mHint { font: italic 13px var(--f-ui); color: #a8947a; }
+#howto .mCols { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 6px 22px; }
+#howto .mCols.two { grid-template-columns: repeat(auto-fit, minmax(380px, 1fr)); }
+#howto .mCoal { color: #e6dccb; font-weight: 700; font-family: var(--f-ui); }
+#howto .mAeth { color: #8fd8ff; font-weight: 700; font-family: var(--f-ui); }
+#howto img { image-rendering: auto; vertical-align: middle; }
+/* chips: a small icon and a name; units open their page */
+#howto .mChip { display: inline-flex; align-items: center; gap: 4px; margin: 2px 4px 2px 0; padding: 1px 8px 1px 2px; font: 13px var(--f-ui); color: #e8dcc2; background: #24170d; border: 1px solid #5a3f22; border-radius: 14px; vertical-align: middle; }
+#howto button.mChip { cursor: pointer; }
+#howto button.mChip:hover { border-color: #e8cf8e; background: #3a2614; }
+#howto .mChip.court { border-color: #3f6a3a; background: #14200f; }
+#howto .mChip em { font-style: normal; color: #a8947a; font-size: 11px; }
+#howto .mChips { margin-bottom: 6px; }
+/* tech tree: a top-down tree; manual.js draws the square arrows into .tWires and scales it to fit */
+#howto .tWrap { overflow: hidden; padding: 4px 0 10px; }
+#howto .tTree { position: relative; width: max-content; margin: 0 auto; transform-origin: top left; }
+#howto .tWires { position: absolute; left: 0; top: 0; pointer-events: none; overflow: visible; }
+#howto .tTop { display: flex; gap: 46px; align-items: flex-start; position: relative; z-index: 1; }
+#howto .tSide { display: flex; flex-direction: column; gap: 8px; padding: 8px; border: 1px dashed #6b4a2288; border-radius: 8px; }
+#howto .tSideHead { font: 700 10px var(--f-ui); letter-spacing: .18em; text-transform: uppercase; color: #8a7a62; text-align: center; }
+#howto .tSub { display: flex; flex-direction: column; align-items: center; }
+#howto .tKids { display: flex; gap: 14px; align-items: flex-start; margin-top: 38px; }
+#howto .tNode { width: 176px; box-sizing: border-box; background: linear-gradient(#2a1a0e, #1a1009); border: 2px solid #b0702e; border-radius: 6px; box-shadow: 0 3px 10px #000a, inset 0 0 0 1px #00000088; overflow: hidden; }
+#howto .tNode.court { background: linear-gradient(#17240f, #0f1709); border-color: #5f9a4a; }
+#howto .tNode.small { width: 172px; }
+#howto .tHead { display: flex; align-items: center; gap: 7px; padding: 5px 6px; }
+#howto .tHead img { border: 1px solid #00000088; border-radius: 4px; background: #0006; flex: none; }
+#howto .tHead b { display: block; font: 600 14px/1.15 var(--f-ui); color: #f3e3bf; }
+#howto .tHead small { display: block; font: 11px var(--f-ui); color: #a8947a; }
+#howto .tHead .tNote { color: #d9b06a; }
+#howto .tUnits { border-top: 1px solid #00000088; background: #0000002e; }
+#howto .tUnit { display: flex; align-items: center; gap: 5px; width: 100%; padding: 2px 6px; font: 13px var(--f-ui); color: #eadbb8; background: none; border: 0; border-top: 1px solid #ffffff0d; cursor: pointer; text-align: left; }
+#howto .tUnit:hover { background: #ffffff14; color: #fff; }
+#howto .tUnit em { display: block; font: normal 10px var(--f-ui); color: #a8947a; }
+#howto .tRes { display: flex; flex-wrap: wrap; gap: 2px; padding: 3px 5px; border-top: 1px solid #00000088; }
+#howto .tRes span { cursor: help; }
+#howto .tAddon { font: 11px var(--f-ui); color: #cdb88f; padding: 2px 4px; border: 1px solid #5a3f22; border-radius: 3px; align-self: center; }
+/* research */
+#howto .mRes { display: flex; gap: 10px; padding: 6px 0; border-bottom: 1px solid #c39a4522; }
+#howto .mRes b { font: 600 15px var(--f-ui); color: #f0e2c0; }
+#howto .mRes small { font: 12px var(--f-ui); color: #a8947a; }
+#howto .mRes p { margin: 2px 0 0; font-size: 14px; }
+/* units */
+#howto .mGrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 8px; }
+#howto .mCard { display: flex; flex-direction: column; align-items: center; gap: 2px; padding: 8px 6px; text-align: center; cursor: pointer; color: #e8dcc2; background: #1b120a; border: 1px solid #7a5628; border-radius: 6px; }
+#howto .mCard.court { background: #111a0d; border-color: #3f6a3a; }
+#howto .mCard:hover { border-color: #e8cf8e; transform: translateY(-1px); }
+#howto .mCard b { font: 600 15px var(--f-ui); }
+#howto .mCard small { font: 12px/1.3 var(--f-ui); color: #a8947a; }
+#howto .mBack { margin-bottom: 6px; }
+#howto .mUnitHead { display: flex; gap: 16px; align-items: center; padding: 8px 12px; border-radius: 8px; background: linear-gradient(90deg, #3a1a10aa, transparent); }
+#howto .mUnitHead.court { background: linear-gradient(90deg, #1c3412aa, transparent); }
+#howto .mUnitHead h3 { margin: 0; font-size: 24px; }
+#howto .mRole { font: 600 15px var(--f-ui); color: #e8cf8e; margin: 2px 0 4px; }
+#howto .mFrom { font: 13px var(--f-ui); color: #cdb88f; margin: 0; }
+#howto .mDesc { font-size: 16px; margin: 10px 0; }
+#howto .mTraits { font: 14px var(--f-ui); color: #cdb88f; }
+#howto .mStats { border-collapse: collapse; font: 14px var(--f-ui); align-self: start; width: 100%; }
+#howto .mStats th { text-align: left; color: #a8947a; font-weight: 600; padding: 4px 12px 4px 0; white-space: nowrap; vertical-align: top; width: 1%; }
+#howto .mStats td { color: #f0e2c0; padding: 4px 0; border-bottom: 1px solid #c39a451c; }
+#howto .mStats small { color: #a8947a; }
+#howto .mVs h4.good { color: #9fd38a; }
+#howto .mVs h4.bad { color: #f08a6a; }
+#howto .mNote { font-style: italic; color: #d8c8a6; }
+@media (max-width: 700px) { #howto .mSheet { height: 100vh; width: 100vw; border-radius: 0; } #howto .mCols.two { grid-template-columns: 1fr; } }
+/* faction pages: each on a backdrop in its own style. The Concord's is a riveted iron plate over a blueprint grid with
+   faint cogs and a warm furnace glow; the Court's a night wood with vines, leaves and drifting motes under a moon. */
+#howto .mBody.concord { background:
+    radial-gradient(ellipse at 85% 0%, #ff8a3a22, transparent 55%),
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Cg fill='none' stroke='%23d9a45a' stroke-width='3' opacity='.13'%3E%3Ccircle cx='50' cy='50' r='30'/%3E%3Ccircle cx='50' cy='50' r='10'/%3E%3Cpath d='M50 8v12M50 80v12M8 50h12M80 50h12M20 20l9 9M71 71l9 9M80 20l-9 9M29 71l-9 9'/%3E%3C/g%3E%3C/svg%3E") right 30px top 40px / 260px no-repeat,
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Cg fill='none' stroke='%23d9a45a' stroke-width='3' opacity='.13'%3E%3Ccircle cx='50' cy='50' r='30'/%3E%3Ccircle cx='50' cy='50' r='10'/%3E%3Cpath d='M50 8v12M50 80v12M8 50h12M80 50h12M20 20l9 9M71 71l9 9M80 20l-9 9M29 71l-9 9'/%3E%3C/g%3E%3C/svg%3E") left -60px bottom 120px / 200px no-repeat,
+    repeating-linear-gradient(0deg, #6aa6d812 0 1px, transparent 1px 32px), repeating-linear-gradient(90deg, #6aa6d812 0 1px, transparent 1px 32px),
+    linear-gradient(#1a1410, #120d09); border-radius: 6px; padding-left: 14px; padding-right: 14px; }
+#howto .mBody.court { background:
+    radial-gradient(circle at 88% 6%, #f4ecc833 0 30px, #f4ecc811 31px, transparent 140px),
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 120 120'%3E%3Cg fill='none' stroke='%237fcf5a' stroke-width='2' opacity='.13'%3E%3Cpath d='M0 90 C30 70 40 100 60 80 S90 40 120 50'/%3E%3Cpath d='M20 0 C30 30 10 40 30 60'/%3E%3C/g%3E%3Cg fill='%237fcf5a' opacity='.14'%3E%3Cpath d='M40 82 c6 -6 12 -4 14 0 c-6 4 -10 4 -14 0z'/%3E%3Cpath d='M86 52 c4 -8 10 -8 14 -4 c-6 6 -10 6 -14 4z'/%3E%3Cpath d='M24 34 c-6 -4 -6 -10 -2 -14 c4 6 4 10 2 14z'/%3E%3Ccircle cx='100' cy='100' r='1.5'/%3E%3Ccircle cx='70' cy='15' r='1.2'/%3E%3C/g%3E%3C/svg%3E") 0 0 / 240px repeat,
+    radial-gradient(ellipse at 50% 120%, #2f6a3a55, transparent 60%),
+    linear-gradient(#0c1710, #08100b); border-radius: 6px; padding-left: 14px; padding-right: 14px; }
+#howto .fHead { display: flex; align-items: center; gap: 18px; margin: 4px 0 10px; padding: 10px 14px; border-radius: 8px; }
+#howto .fPage.concord .fHead { background: linear-gradient(90deg, #4a1a10cc, #2a160c66 70%, transparent); border: 1px solid #b0702e88; box-shadow: inset 0 0 0 3px #00000055; }
+#howto .fPage.court .fHead { background: linear-gradient(90deg, #1c3a18cc, #10200e66 70%, transparent); border: 1px solid #5f9a4a88; border-radius: 26px 8px 26px 8px; }
+#howto .fHead h3 { margin: 0 0 2px; font-size: 26px; }
+#howto .fPage.court h3, #howto .fPage.court h4 { color: #b9e48f; }
+#howto .fPage.court .mLead { color: #e2f0cf; }
+#howto .fTreeHead { margin-top: 22px; }
+#howto .logo { flex: none; vertical-align: middle; filter: drop-shadow(0 2px 3px #000a); }
+#howto .mTabs .logo { margin: -4px 6px -4px -4px; }
+#howto .mFacH { display: flex; align-items: center; gap: 8px; }
+#howto .mVsRow { display: flex; flex-wrap: wrap; align-items: center; gap: 2px; margin: 2px 0; }
+#howto .mVsRow .logo { margin-right: 4px; }
+#howto .mVsRow small { color: #a8947a; margin-right: 4px; font: 12px var(--f-ui); }
+#howto .mFx { font: 600 13px var(--f-ui); color: #f3d28a; margin: 2px 0; }
+#howto .mFx b { color: #fff3cf; }
+#howto .mUps .mRes { border-bottom-color: #c39a4533; }
+#howto .mRes .mChip { margin: 0 2px; }
+/* the trees in each faction's style: riveted brass plates on copper pipes; bark-and-leaf cards on vines */
+#howto .tWrap { border-radius: 10px; padding: 16px 6px 22px; }
+#howto .fPage.concord .tWrap { background: radial-gradient(ellipse at 50% 0%, #ffb06018, transparent 70%), #0e0b08cc; border: 2px solid #5a3a1a; box-shadow: inset 0 0 30px #000, inset 0 0 0 4px #1a120a; }
+#howto .fPage.court .tWrap { background: radial-gradient(ellipse at 50% 100%, #3a7a3a33, transparent 70%), #08120bcc; border: 2px solid #2f5a2a; border-radius: 30px 10px 30px 10px; box-shadow: inset 0 0 30px #000; }
+#howto .tNode { cursor: pointer; transition: transform .12s, box-shadow .12s; }
+#howto .tNode:hover, #howto .tNode:focus-visible { transform: translateY(-2px); box-shadow: 0 6px 16px #000c, 0 0 0 2px #f3d28a; outline: none; }
+#howto .tNode.concord { background:
+    radial-gradient(circle at 6px 6px, #f3d28a 0 1.6px, #3a200c 2.2px, transparent 2.8px), radial-gradient(circle at calc(100% - 6px) 6px, #f3d28a 0 1.6px, #3a200c 2.2px, transparent 2.8px),
+    radial-gradient(circle at 6px calc(100% - 6px), #f3d28a 0 1.6px, #3a200c 2.2px, transparent 2.8px), radial-gradient(circle at calc(100% - 6px) calc(100% - 6px), #f3d28a 0 1.6px, #3a200c 2.2px, transparent 2.8px),
+    linear-gradient(#3a2412, #1e130a); border: 3px solid; border-image: linear-gradient(135deg, #f3d28a, #8a5420 45%, #f0c66e 60%, #5a3412) 1; border-radius: 0; }
+#howto .tNode.concord .tHead { background: linear-gradient(90deg, #7a2a18aa, transparent); padding-left: 10px; }
+#howto .tNode.court { background: linear-gradient(#1d3014, #0d1709); border: 2px solid #6fae4f; border-radius: 18px 4px 18px 4px; box-shadow: 0 3px 10px #000a, inset 0 0 12px #6fbf4f22; }
+#howto .tNode.court:hover { box-shadow: 0 6px 16px #000c, 0 0 0 2px #b9f08a; }
+#howto .tNode.court .tHead b { color: #e2f6cc; }
+#howto .tWires .tLink { fill: none; stroke-width: 3; stroke-dasharray: 7 6; }
+#howto .tWires .concord .tLink { stroke: #f0b878; }
+#howto .tWires .court .tLink { stroke: #9ad66a; }
+#howto .tSide { border-color: #ffffff22; }
+/* the lobby's faction pick: the crest beside the choice */
+.slot .faPick { display: inline-flex; align-items: center; gap: 6px; }
+.slot .faPick .logo { flex: none; filter: drop-shadow(0 1px 2px #000a); }

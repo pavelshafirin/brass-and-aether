@@ -117,6 +117,7 @@ function initLobby() {
   $("watchBtn").onclick = () => { $("over").classList.add("hidden"); };
   $("menuBtn").onclick = () => toggleMenu();
   $("mResume").onclick = () => toggleMenu(false);
+  $("mManual").onclick = () => { toggleMenu(false); MANUAL.open(); };
   $("mPause").onclick = () => { if (soloGame()) toggleMenu(false, true); else { send({ t: "pause" }); toggleMenu(false); } };
   $("mFull").onclick = () => { goFullscreen(); toggleMenu(false); };
   $("mLock").onclick = () => { LOCK.setPref(!LOCK.pref); toggleMenu(true); };
@@ -321,8 +322,11 @@ function renderRoom(r) {
     who.innerHTML = `<span class="nm" title="${esc(s.name)}">${esc(s.name)}</span>` + (s.cid === r.host ? '<span class="tag role">HOST</span>' : "") +
       (s.ai ? '<span class="tag role">AI</span>' : "") + (mine ? '<span class="tag role">YOU</span>' : "");
     d.appendChild(who);
-    d.appendChild(mayEdit ? optSelect("Faction", Object.entries(FA_NAMES), s.faction || "concord", (v) => send({ t: "faction", i, faction: v }))
+    // the faction, with its crest beside it (logos.js)
+    const fa = document.createElement("span"); fa.className = "faPick"; fa.innerHTML = typeof LOGO === "function" ? LOGO(s.faction || "concord", 26) : "";
+    fa.appendChild(mayEdit ? optSelect("Faction", Object.entries(FA_NAMES), s.faction || "concord", (v) => send({ t: "faction", i, faction: v }))
       : tagEl(FA_NAMES[s.faction || "concord"]));
+    d.appendChild(fa);
     // teams: fixed by seat on a team map; otherwise as many as the map has starts (3+ seats; no team = free for all)
     if (r.mapTeams) d.appendChild(tagEl(`Team ${r.mapTeams[i] + 1}`, `team${r.mapTeams[i]}`));
     else if (r.slots.length > 2 && mayEdit) {
@@ -1231,6 +1235,7 @@ canvas.addEventListener("contextmenu", (e) => e.preventDefault());
 document.addEventListener("contextmenu", (e) => { if (G && !(e.target && e.target.tagName === "INPUT")) e.preventDefault(); }, true);
 // track the pointer over the whole window (also over the HUD) so edge scrolling works on every edge
 function onMouseMove(ev) {
+  if (MANUAL.isOpen()) return;                       // reading the Field Manual: no edge scrolling under it
   if (!G) return;
   G.mouse.x = ev.clientX; G.mouse.y = ev.clientY; G.mouse.in = true; G.mouse.out = null;
   G.mouse.canvas = ev.target === canvas;
@@ -1510,6 +1515,9 @@ function placeBuilding(wx, wy, keep) {
 // keyboard
 addEventListener("keydown", (ev) => {
   if (!G) return;
+  // the Field Manual over the battle takes the keyboard while it is open (Escape closes it: menu.js); ? opens and closes it
+  if (ev.key === "?" && !(document.activeElement && document.activeElement.tagName === "INPUT")) { ev.preventDefault(); MANUAL.toggle(); return; }
+  if (MANUAL.isOpen()) return;
   const chat = $("chatIn");
   if (document.activeElement === chat) {
     if (ev.key === "Enter") { if (chat.value.trim()) send({ t: "chat", text: chat.value.trim() }); chat.value = ""; chat.classList.add("hidden"); chat.blur(); }
