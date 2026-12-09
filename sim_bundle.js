@@ -12349,7 +12349,7 @@ COOP_MISSIONS["CS"] = {
   fortresses: [
     { name: "Cinderworks", at: [72, 12], r: 18, yard: [72, 21], track: null,
       blds: [["heavyfoundry", 53, 2, 0], ["barracks", 60, 3, 0], ["foundry", 54, 16, 0], ["blockhouse", 63, 20, 0], ["cannontower", 50, 7, 0],
-             ["tower", 59, 21, 1], ["cannontower", 51, 21, 2], ["tower", 65, 15, 3]],
+             ["tower", 59, 21, 1], ["cannontower", 53, 21, 2], ["tower", 65, 15, 3]],
       posts: [[61, 24, { rifleman: 3, sentinel: 2, rocketeer: 1, walker: 1 }], [72, 24, { archer: 3, flamer: 2, ironclad: 1, gyro: 1 }]] },
   ],
   outposts: [], sites: [],

@@ -1,7 +1,8 @@
 // Prints the co-op mission map as text with its rail lines, fortresses, outposts, posts and patrol beats, and checks
 // it: no design errors from build_fixed_map, every rail tile on open ground or a bridge, every hostile building on
 // flat open ground, every post by the line buildable, every fortress yard, outpost and post able to walk to both
-// commanders' halls, and every patrol beat reachable from its fortress.
+// commanders' halls, and every patrol beat reachable from its fortress. On the siege map (CS) the lines are its roads
+// (they may climb ramps onto higher ground), and each forward camp's and errand structure's site must be buildable.
 //   node dev/coop_map.js [dir] [map id]        (default: this repo, CX)
 // Legend: . ground (level 0), : level 1, ; level 2, # rock, ~ water, = bridge, ^ cliff, / ramp, f woods,
 //         H hall site, v vent, c coal, S spire, = rail (shown as "+"), O hostile building, x fortress yard,
@@ -35,7 +36,7 @@ if (co) {
     for (const [x, y] of tr.pts) {
       const tx = Math.floor(x / 32), ty = Math.floor(y / 32), t = gm.terrain[ty * S + tx];
       if (t !== 0 && t !== 6 && t !== 4) problems.push(`rail ${tr.name} crosses terrain ${t} at ${tx},${ty}`);
-      else if (ch[ty * S + tx] !== "." && ch[ty * S + tx] !== "=" && ch[ty * S + tx] !== "+") problems.push(`rail ${tr.name} runs over '${ch[ty * S + tx]}' at ${tx},${ty}`);
+      else if (!".=+/".includes(ch[ty * S + tx]) && !(info.camps && ":;".includes(ch[ty * S + tx]))) problems.push(`rail ${tr.name} runs over '${ch[ty * S + tx]}' at ${tx},${ty}`);
       ch[ty * S + tx] = "+";
     }
   }
@@ -55,11 +56,21 @@ if (co) {
     const s2 = SIM_BLDS[k].size;
     for (let y = oy; y < oy + s2; y++) for (let x = ox; x < ox + s2; x++) ch[y * S + x] = "P";
   }
+  // (the siege: its forward camps' sites, and where its errands put up their structures)
+  for (const st of info.camps || []) for (const [k, ox, oy] of st.blds) {
+    if (!g.can_place(k, ox, oy, co.foe)) problems.push(`camp ${k} at ${ox},${oy} cannot be built`);
+    for (let y = oy; y < oy + SIM_BLDS[k].size; y++) for (let x = ox; x < ox + SIM_BLDS[k].size; x++) ch[y * S + x] = "P";
+  }
+  for (const d of info.holds || []) {
+    const [k, ox, oy] = d.bld;
+    for (let y = oy; y < oy + SIM_BLDS[k].size; y++) for (let x = ox; x < ox + SIM_BLDS[k].size; x++) if (gm.terrain[y * S + x] !== 0) problems.push(`${k} at ${ox},${oy} stands on terrain ${gm.terrain[y * S + x]} at ${x},${y}`);
+  }
   for (const rt of info.routes) for (const [x, y] of rt) ch[Math.floor(y / 32) * S + Math.floor(x / 32)] = "r";
   for (const [x, y] of info.spawns) ch[Math.floor(y) * S + Math.floor(x)] = "x";
   // each patrol beat from its fortress's yard, point to point
   info.fortresses.forEach((f, fi) => [0, 1].forEach((side) => {
     const rt = info.routes[fi * 2 + side];
+    if (!rt) return;
     let [px, py] = f.yard;
     for (const [x, y] of rt) {
       const p = g.astar(Math.floor(px), Math.floor(py) + 1, Math.floor(x / 32), Math.floor(y / 32), 1e6);
@@ -69,7 +80,7 @@ if (co) {
   }));
   // walking distance from every spawn point and outpost to each hall
   const halls = [...g.ents.values()].filter((e) => e.is_bld && e.data.townhall);
-  const from = info.spawns.map(([x, y]) => ["fortress yard", x * 32, y * 32]).concat(info.sites.map((st) => ["post", st.x * 32, st.y * 32])).concat([...g.ents.values()].filter((e) => e.is_bld && e.owner === co.foe).map((e) => ["outpost " + e.kind, e.x, e.y + (e.h / 2 + 1) * 32]));
+  const from = info.spawns.map(([x, y]) => ["fortress yard", x * 32, y * 32]).concat(info.sites.map((st) => ["post", st.x * 32, st.y * 32])).concat((info.camps || []).map((st) => ["camp", st.x * 32, st.y * 32])).concat([...g.ents.values()].filter((e) => e.is_bld && e.owner === co.foe).map((e) => ["outpost " + e.kind, e.x, e.y + (e.h / 2 + 1) * 32]));
   for (const [nm, x, y] of from) for (const h of halls) {
     const p = g.astar(Math.floor(x / 32), Math.floor(y / 32), Math.floor(h.x / 32), Math.floor(h.y / 32) + 3, 1e6);
     if (!p || !p.length) problems.push(`${nm} at ${Math.round(x / 32)},${Math.round(y / 32)} cannot walk to the hall of player ${h.owner}`);
