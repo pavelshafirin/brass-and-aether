@@ -2443,7 +2443,195 @@ const R = (() => {
     return false;
   }
 
+  // ---------- co-op mission kinds (the Nightrail Syndicate): the armoured train, its wagons, the courier airship and
+  // the outposts' blockhouse. Units are top views pointing along +x like every other; coopArt[kind] is tried first
+  // by unit() and coopBuilding[kind] by building(). The cars are drawn a little longer than their bodies so a
+  // train reads as one coupled thing.
+  function railGear(ctx, x0, x1, hw, t, moving, wheels) {
+    // the running gear either side of a car: frame, wheel tops, and (wheels: driving wheels) a coupling rod at work
+    for (const side of [-1, 1]) {
+      rrect(ctx, x0, side * hw - 4, x1 - x0, 8, 2, "#1c1c20", "#070708", 1);
+      for (const wx of wheels) rrect(ctx, wx - 5.5, side * hw - 3, 11, 6, 2, "#3a3b42", "#0c0c0e", 0.8);
+      if (moving) for (const wx of wheels) line(ctx, wx - 4 + ((t * 40 + wx) % 8), side * hw - 3, wx - 4 + ((t * 40 + wx) % 8), side * hw + 3, "rgba(160,162,170,.5)", 1, "butt");
+    }
+    // buffers and coupling at both ends
+    for (const ex of [x0 - 3, x1]) { rrect(ctx, ex, -2, 3, 4, 1, "#141416"); for (const sy of [-9, 9]) rrect(ctx, ex, sy - 1.8, 3, 3.6, 1, "#2e2f34", "#070708", 0.6); }
+  }
+  function engine(ctx, col, t, fl, anim, trel) {
+    const moving = fl & 1;
+    railGear(ctx, -36, 30, 13, t, moving, [-25, -11, 3]);
+    for (const side of [-1, 1]) {
+      const rod = moving ? Math.sin(t * 9) * 3.5 : 0;
+      line(ctx, -25 + rod, side * 16.2, 3 + rod, side * 16.2, C.ironLight, 1.8);
+      line(ctx, 3 + rod, side * 16.2, 16, side * 14, "#6c6e76", 1.6);
+      rrect(ctx, 14, side * 13 - 3.6, 13, 7.2, 1.8, "#2a2b30", "#0c0c0e", 0.8);                   // cylinder
+      const k = (t * 1.5 + (side > 0 ? 0.5 : 0)) % 1;
+      if (moving && k < 0.45) circle(ctx, 29 + k * 6, side * (16 + k * 14), 2 + k * 9, `rgba(236,236,240,${0.5 * (1 - k / 0.45)})`);   // steam at each stroke
+    }
+    // the plough: an armoured wedge with the Syndicate's colour on its edges
+    ctx.beginPath(); ctx.moveTo(29, -14); ctx.lineTo(42, -3.5); ctx.lineTo(42, 3.5); ctx.lineTo(29, 14); ctx.closePath();
+    ctx.fillStyle = metal(ctx, 33, -5, 15, C.iron, C.ironLight, C.ironDark); ctx.fill(); ctx.strokeStyle = "#0b0b0c"; ctx.lineWidth = 1; ctx.stroke();
+    for (const y of [-9, -4.5, 0, 4.5, 9]) line(ctx, 30.5, y, 41, y * 0.32, "rgba(0,0,0,.45)", 0.9);
+    line(ctx, 29.5, -13, 41.5, -3.4, col, 1.6); line(ctx, 29.5, 13, 41.5, 3.4, col, 1.6);
+    // footplate, then the boiler: a dark barrel with brass bands
+    rrect(ctx, -37, -11, 68, 22, 3, "#232428", "#0b0b0c", 1);
+    const bg = ctx.createLinearGradient(0, -9, 0, 9);
+    bg.addColorStop(0, "#7b7d86"); bg.addColorStop(0.32, "#4d4e56"); bg.addColorStop(1, "#1b1c20");
+    rrect(ctx, -13, -9, 43, 18, 8, bg, "#0b0b0c", 1);
+    for (const x of [-5, 5, 15]) { line(ctx, x, -8.6, x, 8.6, C.brass, 2, "butt"); line(ctx, x + 1.3, -8.6, x + 1.3, 8.6, "rgba(0,0,0,.4)", 0.8, "butt"); }
+    line(ctx, -10, -5.6, 26, -5.6, "rgba(255,255,255,.24)", 1.4);
+    // aether feed pipes along the barrel, glowing faintly
+    const gl = 0.55 + 0.25 * Math.sin(t * 3);
+    line(ctx, -12, 6.2, 22, 6.2, `rgba(95,243,224,${gl})`, 1.3); line(ctx, -12, 6.2, 22, 6.2, "rgba(255,255,255,.25)", 0.5);
+    // smokebox door and headlamp (a night train: the lamp throws a short beam)
+    circle(ctx, 27.5, 0, 7.6, metal(ctx, 26, -2, 8, "#3b3c42", "#80828a", "#17181b"), "#0b0b0c", 1);
+    line(ctx, 23, 0, 32, 0, "rgba(0,0,0,.5)", 1); circle(ctx, 27.5, 0, 2, C.brass, C.brassDark, 0.6);
+    const beam = ctx.createLinearGradient(36, 0, 74, 0);
+    beam.addColorStop(0, "rgba(255,240,190,.34)"); beam.addColorStop(1, "rgba(255,240,190,0)");
+    ctx.fillStyle = beam; ctx.beginPath(); ctx.moveTo(36, -2); ctx.lineTo(74, -15); ctx.lineTo(74, 15); ctx.lineTo(36, 2); ctx.closePath(); ctx.fill();
+    circle(ctx, 36, 0, 2.6, "#fff2c0", C.brassDark, 0.8);
+    // chimney, steam dome, safety valves
+    circle(ctx, 20, 0, 5, "#17171a", "#050506", 1); circle(ctx, 20, 0, 3, "#050505");
+    circle(ctx, 9, 0, 4.4, metal(ctx, 8, -1.5, 4.4, C.brass, C.brassLight, C.brassDark), "#3b2a0b", 0.9);
+    circle(ctx, 0, -3, 1.5, C.brassLight); circle(ctx, 0, 3, 1.5, C.brassLight);
+    // the armoured cab, in the owner's colour, with its vision slits and roof hatch
+    rrect(ctx, -37, -13.5, 25, 27, 3, metal(ctx, -27, -6, 24, mix(C.iron, col, 0.42), mix(C.ironLight, col, 0.3), C.ironDark), "#0b0b0c", 1.2);
+    line(ctx, -35, -10.4, -14, -10.4, col, 3, "butt"); line(ctx, -35, 10.4, -14, 10.4, col, 3, "butt");
+    rivets(ctx, [-34, -27, -20, -14].flatMap((x) => [[x, -7.2], [x, 7.2]]), "#a9abb2");
+    for (const sy of [-5, 5]) rrect(ctx, -14.5, sy - 1.8, 2.2, 3.6, 0.6, "#060607");
+    // the cab's gatling cupola (turns on its own: trel)
+    ctx.save(); ctx.translate(-25, 0); ctx.rotate(trel || 0);
+    const rc = shotAge < 0.12 ? -1.5 * (1 - shotAge / 0.12) : 0;
+    for (const by of [-1.7, 0, 1.7]) line(ctx, 3, by, 14 + rc, by, "#1b1b1e", 1.3, "butt");
+    rrect(ctx, 11 + rc, -2.8, 2, 5.6, 0.8, "#2c2d32");
+    muzzle(ctx, 15 + rc, 0, 1.7);
+    circle(ctx, 0, 0, 6.2, metal(ctx, -1, -2, 6.2, C.brass, C.brassLight, C.brassDark), "#3b2a0b", 1);
+    circle(ctx, 0, 0, 2.2, col, "rgba(0,0,0,.5)", 0.6);
+    ctx.restore();
+    // smoke rolling back over the cab
+    if (moving) for (let i = 0; i < 4; i++) {
+      const k = (anim * 1.6 + i / 4) % 1;
+      circle(ctx, 20 - k * 44, Math.sin((anim + i) * 2.3) * 3 * k, 4 + k * 9, `rgba(54,52,56,${0.5 * (1 - k)})`);
+    }
+  }
+  function wagon(ctx, col, t, fl, anim) {
+    const moving = fl & 1;
+    railGear(ctx, -34, 34, 12.5, t, moving, [-24, -13, 13, 24]);
+    rrect(ctx, -35, -10.5, 70, 21, 2.5, "#2a2622", "#0b0b0c", 1);                                     // the flat bed
+    // the tank: a long riveted barrel strapped to the bed, sight glasses showing the aether inside
+    const tg = ctx.createLinearGradient(0, -9, 0, 9);
+    tg.addColorStop(0, "#8b8d96"); tg.addColorStop(0.3, mix("#55565c", col, 0.22)); tg.addColorStop(1, "#1d1e22");
+    rrect(ctx, -31, -9, 62, 18, 9, tg, "#0b0b0c", 1);
+    line(ctx, -26, -5.6, 26, -5.6, "rgba(255,255,255,.26)", 1.4);
+    for (const x of [-20, 0, 20]) { line(ctx, x, -9, x, 9, "#1a1a1d", 3, "butt"); line(ctx, x - 0.6, -9, x - 0.6, 9, C.brassDark, 1, "butt"); }
+    rrect(ctx, -31, -1.6, 62, 3.2, 1, col, "rgba(0,0,0,.45)", 0.6);                                   // the owner's band
+    const gl = 0.6 + 0.4 * Math.sin(t * 2.4 + 1);
+    for (const x of [-10, 10]) {
+      circle(ctx, x, 0, 6.4, `rgba(95,243,224,${0.16 * gl})`);
+      circle(ctx, x, 0, 3.6, "#0c2a28", C.brass, 1.2); circle(ctx, x, 0, 2.5, `rgba(95,243,224,${0.55 + 0.4 * gl})`); circle(ctx, x - 0.8, -0.8, 0.8, "rgba(255,255,255,.8)");
+    }
+    for (const x of [-25, 25]) { circle(ctx, x, 0, 3, metal(ctx, x - 1, -1, 3, C.brass, C.brassLight, C.brassDark), "#3b2a0b", 0.8); line(ctx, x - 2, 0, x + 2, 0, "rgba(0,0,0,.5)", 0.8); }   // filler hatches
+  }
+  function gunwagon(ctx, col, t, fl, anim, trel) {
+    const moving = fl & 1;
+    railGear(ctx, -34, 34, 13, t, moving, [-24, -13, 13, 24]);
+    // an armoured box with sloped ends and a raised fighting deck
+    ctx.beginPath(); ctx.moveTo(-35, -8); ctx.lineTo(-29, -13.5); ctx.lineTo(29, -13.5); ctx.lineTo(35, -8); ctx.lineTo(35, 8); ctx.lineTo(29, 13.5); ctx.lineTo(-29, 13.5); ctx.lineTo(-35, 8); ctx.closePath();
+    ctx.fillStyle = metal(ctx, -6, -6, 40, mix(C.iron, col, 0.3), C.ironLight, C.ironDark); ctx.fill(); ctx.strokeStyle = "#0b0b0c"; ctx.lineWidth = 1.2; ctx.stroke();
+    line(ctx, -29, -10.6, 29, -10.6, col, 3, "butt"); line(ctx, -29, 10.6, 29, 10.6, col, 3, "butt");
+    for (const x of [-18, 18]) line(ctx, x, -13, x, 13, "rgba(0,0,0,.4)", 1, "butt");
+    rivets(ctx, [-30, -24, -12, -6, 6, 12, 24, 30].flatMap((x) => [[x, -7.4], [x, 7.4]]), "#a9abb2");
+    for (const [x, y] of [[-33, -4], [-33, 4], [33, -4], [33, 4]]) rrect(ctx, x - 1, y - 1.6, 2, 3.2, 0.5, "#060607");   // firing slits
+    // the flak mount aft: twin barrels cocked skyward
+    circle(ctx, -22, 0, 5, metal(ctx, -23, -1, 5, C.brass, C.brassLight, C.brassDark), "#3b2a0b", 0.9);
+    line(ctx, -22, -1.4, -30, -5.4, "#1b1b1e", 1.5); line(ctx, -22, 1.4, -30, -2.6, "#1b1b1e", 1.5);
+    circle(ctx, -22, 0, 1.8, col);
+    // the turret and its cannon (trel: turned on its own), recoiling as it fires
+    ctx.save(); ctx.translate(6, 0); ctx.rotate(trel || 0);
+    const rc = shotAge < 0.5 ? -4.5 * (1 - shotAge / 0.5) * Math.min(1, shotAge / 0.03 + 0.3) : 0;
+    rrect(ctx, 5 + rc, -2.5, 25, 5, 2, "#2a2b30", "#0b0b0c", 0.8);
+    rrect(ctx, 26 + rc, -3.3, 5.5, 6.6, 1.5, C.brassDark);
+    ctx.beginPath(); ctx.moveTo(-9, -7); ctx.lineTo(4, -9); ctx.lineTo(9, -4.5); ctx.lineTo(9, 4.5); ctx.lineTo(4, 9); ctx.lineTo(-9, 7); ctx.closePath();
+    ctx.fillStyle = metal(ctx, -2, -3, 11, "#4d4e56", C.ironLight, "#1e1f23"); ctx.fill(); ctx.strokeStyle = "#0b0b0c"; ctx.lineWidth = 1; ctx.stroke();
+    circle(ctx, -2, 0, 3.4, null, "rgba(0,0,0,.4)", 1); circle(ctx, -2, 0, 1.6, col);
+    muzzle(ctx, 32 + rc, 0, 2.5);
+    ctx.restore();
+  }
+  function courier(ctx, col, t, fl) {
+    // a fast packet: a slim pale envelope, long tail fins, twin pusher screws, and a gondola with the strongbox aboard
+    fins(ctx, -25, col);
+    envelope(ctx, 31, 11.5, "#d8cfb8", "#8a8068", col, [-13, 11]);
+    ctx.strokeStyle = "rgba(60,45,25,.3)"; ctx.lineWidth = 0.7;
+    for (const k of [0.45, 0.8]) { ctx.beginPath(); ctx.ellipse(0, 0, 29, 11 * k, 0, 0, TAU); ctx.stroke(); }
+    propeller(ctx, -29, -7.5, 5.5, t * 1.4, 3); propeller(ctx, -29, 7.5, 5.5, t * 1.4 + 0.3, 3);
+    rrect(ctx, -9, -3.6, 20, 7.2, 2.5, "#4a3320", "#1d1208", 0.8);
+    for (const x of [-5, 0, 5]) rrect(ctx, x - 1.2, -2.4, 2.4, 1.6, 0.4, "rgba(255,214,130,.85)");       // lit cabin lights
+    const gl = 0.6 + 0.4 * Math.sin(t * 4);
+    circle(ctx, 7, 0, 5, `rgba(255,214,90,${0.22 * gl})`); rrect(ctx, 5, -2, 4, 4, 0.8, "#ffd76a", "#6a4a10", 0.8); line(ctx, 5, 0, 9, 0, "#6a4a10", 0.8);   // the strongbox
+    circle(ctx, 30, 0, 1.6, "#fff2c0");                                                              // bow lantern
+    // a long pennant streaming from the tail
+    ctx.beginPath(); ctx.moveTo(-31, 0);
+    for (let i = 1; i <= 6; i++) ctx.lineTo(-31 - i * 3.2, Math.sin(t * 7 + i * 0.9) * 1.6 * (i / 6) - 1.4);
+    for (let i = 6; i >= 1; i--) ctx.lineTo(-31 - i * 3.2, Math.sin(t * 7 + i * 0.9) * 1.6 * (i / 6) + 1.4);
+    ctx.closePath(); ctx.fillStyle = col; ctx.fill();
+  }
+  // (the rail cars are drawn a quarter larger than the figures above: a train should loom over a Steam Walker)
+  const railBig = (f) => (ctx, col, t, fl, anim, trel) => { ctx.save(); ctx.scale(1.25, 1.25); f(ctx, col, t, fl, anim, trel); ctx.restore(); };
+  const coopArt = { engine: railBig(engine), wagon: railBig(wagon), gunwagon: railBig(gunwagon), courier };
+  // Syndicate Blockhouse (3x3): a low casemate of poured stone and iron plate, sandbags along the roof, a cannon
+  // cupola that turns to extra.face, and a lookout lamp sweeping the ground (it spots hidden units)
+  function blockhouse(ctx, col, s, t, extra) {
+    const c = s / 2, f = extra.face || 0, sf = Math.sin(f);
+    plot(ctx, s, col);
+    ctx.save(); ctx.translate(0, s); ctx.scale(1, 0.8); ctx.translate(0, -s);
+    const x = 9, w = s - 18, top = 26, front = 58, h = 28, by = front + h;
+    shadow3(ctx, x, top, w, front - top, 40);
+    // battered foot and the front wall with its gun loops and iron door
+    ctx.fillStyle = "#4a4743"; ctx.beginPath(); ctx.moveTo(x - 4, by + 1); ctx.lineTo(x + w + 4, by + 1); ctx.lineTo(x + w, by - 8); ctx.lineTo(x, by - 8); ctx.closePath(); ctx.fill(); ctx.strokeStyle = "rgba(0,0,0,.65)"; ctx.lineWidth = 1; ctx.stroke();
+    wall3(ctx, x, front, w, h - 8, "#7c7873", "#45423e", false);
+    for (let yy = front + 6; yy < front + h - 8; yy += 7) line(ctx, x + 1, yy, x + w - 1, yy, "rgba(0,0,0,.2)", 1, "butt");       // the pour lines
+    rrect(ctx, x, front + 1.5, w, 4, 0, col, "rgba(0,0,0,.45)", 0.6);
+    for (const ex of [x + 10, x + 26, x + w - 34, x + w - 18]) { rrect(ctx, ex, front + 9, 8, 4, 1, "#0d0c0b"); line(ctx, ex + 1, front + 13.6, ex + 7, front + 13.6, "rgba(255,255,255,.12)", 0.8); }
+    rrect(ctx, c - 6, front + 7, 12, 14, 1, "#2e2d2f", "#0c0c0d", 1); rivets(ctx, [[c - 4, front + 9], [c + 4, front + 9], [c - 4, front + 18], [c + 4, front + 18]], C.ironLight);
+    // the roof slab, an iron plate at its middle, sandbags round the edge
+    rrect(ctx, x - 2, top, w + 4, front - top, 2, "#66625d", "rgba(0,0,0,.65)", 1);
+    rrect(ctx, x + 12, top + 5, w - 24, front - top - 10, 2, metal(ctx, c, top + 10, 34, "#4b4c52", "#74767e", "#26272b"), "rgba(0,0,0,.6)", 0.8);
+    for (let bx = x; bx < x + w - 2; bx += 8) { ellipse(ctx, bx + 4, top + 2, 4.4, 2.6, "#9a8a66", "#4a3f28", 0.7); ellipse(ctx, bx + 4, front - 1.5, 4.4, 2.6, "#a8976f", "#4a3f28", 0.7); }
+    for (let yy = top + 7; yy < front - 5; yy += 6) { ellipse(ctx, x + 1.5, yy, 3, 3.4, "#9a8a66", "#4a3f28", 0.7); ellipse(ctx, x + w - 1.5, yy, 3, 3.4, "#a8976f", "#4a3f28", 0.7); }
+    // the lookout lamp on its mast, beam sweeping
+    const lx = x + w - 13, ly = top + 9, la = t * 0.9;
+    const bm = ctx.createRadialGradient(lx, ly - 16, 2, lx, ly - 16, 46);
+    bm.addColorStop(0, "rgba(255,244,200,.3)"); bm.addColorStop(1, "rgba(255,244,200,0)");
+    ctx.fillStyle = bm; ctx.beginPath(); ctx.moveTo(lx, ly - 16); ctx.arc(lx, ly - 16, 46, la - 0.28, la + 0.28); ctx.closePath(); ctx.fill();
+    line(ctx, lx, ly, lx, ly - 15, "#2a2420", 2); circle(ctx, lx, ly - 16, 3.4, "#fff2c0", C.brassDark, 1);
+    flag3(ctx, x + 6, top + 6, 18, col, t);
+    // the cupola and its gun (the Cannon Tower's mount, heavier and lower)
+    const cx = c - 4, cy = top + 17, dr = 13, rc = shotAge < 0.5 ? -6 * (1 - shotAge / 0.5) : 0;
+    const P = turretP(cx, cy - 4, f);
+    const gun = () => {
+      rbox(ctx, P, f, 8, 13, -5, 5, -3.5, 3.5, "#34363c");
+      rbar(ctx, P, 11 + rc, 31 + rc, 0, 0, 3, "#585a62", "#0d0d0f");
+      rbox(ctx, P, f, 30 + rc, 35 + rc, -3.6, 3.6, -3.3, 3.3, "#2a2b2f");
+      const m = P(35.2 + rc, 0, 0); circle(ctx, m[0], m[1], 1.9, "#050505");
+    };
+    if (sf < 0) gun();
+    ellipse(ctx, cx, cy + 2, dr + 2, (dr + 2) * 0.42, "#232428");
+    const dg = ctx.createRadialGradient(cx - 4, cy - 8, 1, cx, cy - 2, dr + 2);
+    dg.addColorStop(0, mix(C.ironLight, col, 0.25)); dg.addColorStop(0.55, mix(C.iron, col, 0.3)); dg.addColorStop(1, C.ironDark);
+    ctx.fillStyle = dg; ctx.beginPath(); ctx.ellipse(cx, cy, dr, dr * 0.42, 0, 0, Math.PI); ctx.ellipse(cx, cy, dr, dr * 0.8, 0, Math.PI, 0); ctx.closePath(); ctx.fill();
+    ctx.strokeStyle = "#0d0d0f"; ctx.lineWidth = 1; ctx.stroke();
+    ctx.strokeStyle = col; ctx.lineWidth = 2.4; ctx.beginPath(); ctx.ellipse(cx, cy, dr, dr * 0.42, 0, 0.05, Math.PI - 0.05); ctx.stroke();
+    rivets(ctx, Array.from({ length: 7 }, (_, i) => { const a = 0.25 + i * 0.44; return [cx + Math.cos(a) * dr * 0.9, cy - 2.4 + Math.sin(a) * dr * 0.38]; }), C.ironLight);
+    if (sf >= 0) gun();
+    if (shotAge < 0.18) { const k = 1 - shotAge / 0.18, m = P(40, 0, 0); circle(ctx, m[0], m[1], 11 * k + 3, `rgba(255,170,70,${0.5 * k})`); circle(ctx, m[0], m[1], 5 * k + 2, `rgba(255,240,170,${k})`); }
+    if (shotAge < 1.2) { const k = shotAge / 1.2, m = P(37 + k * 6, 0, k * 10); circle(ctx, m[0], m[1], 4 + k * 8, `rgba(200,195,185,${0.45 * (1 - k)})`); }
+    ctx.restore();
+    return [];
+  }
+  const coopBuilding = { blockhouse };
+
   function unit(ctx, kind, col, t, fl, anim, trel) {
+    if (coopArt[kind]) return coopArt[kind](ctx, col, t, fl, anim, trel);           // co-op mission kinds (above)
     if (kind === "dragon") { dragon(ctx, col, t, fl, anim); bossE = null; return; }
     if (kind === "landship") { landship(ctx, col, t, fl, anim); bossE = null; return; }
     if (kind === "archer" || kind === "oracle" || kind === "veilblade" || kind === "stormcaller") return fey(ctx, kind, col, t, fl, anim);
@@ -4085,6 +4273,7 @@ const R = (() => {
     const smoke = [];
     extra = extra || {};
     const work = !!((extra.fl || 0) & 64);
+    if (coopBuilding[kind]) return coopBuilding[kind](ctx, col, s, t, extra);       // co-op mission kinds
     if (kind === "mine") return buildingFlat(ctx, kind, col, s, t, extra);
     if (kind === "roost" || kind === "slipway") return bossBuilding(ctx, kind, col, s, t, extra);
     if (kind === "spire" || kind === "relic") {
@@ -5154,3 +5343,91 @@ const R = (() => {
 
   return { setBoss: bossSet, setRiderAge: (a) => { riderAge = a; }, setShotAge: (a) => { shotAge = a; }, setAim: (rel, age) => { aimRel = rel; aimAge = age; }, bloomLayer, terrain, coal, vent, unit, building, scaffold, icon, resIcon, circle, ellipse, line, rrect, gear, shade, C, TAU };
 })();
+
+// ---------- co-op missions: the rail lines, painted as their own layer onto a finished terrain canvas (game.js
+// calls this once after R.terrain). tracks: [{pts: [[x, y], ...]}] in pixels, about a tile apart along a smooth
+// curve; ter / w: the terrain codes, so the line gets a timber deck where it crosses a bridge. Each end runs into
+// a tunnel mouth in the hill behind it.
+R.rails = function (cv, tracks, T, ter, w) {
+  const ctx = cv.getContext("2d");
+  let seed = 7;
+  const rnd = () => { seed = (seed * 1664525 + 1013904223) >>> 0; return seed / 4294967296; };
+  for (const tk of tracks) {
+    const pts = tk.pts, n = pts.length;
+    // the line resampled every 4 px with its heading
+    const sm = [];
+    for (let i = 0; i + 1 < n; i++) {
+      const [x0, y0] = pts[i], [x1, y1] = pts[i + 1], d = Math.hypot(x1 - x0, y1 - y0), k = Math.max(1, Math.round(d / 4));
+      for (let j = 0; j < k; j++) sm.push([x0 + (x1 - x0) * j / k, y0 + (y1 - y0) * j / k, Math.atan2(y1 - y0, x1 - x0)]);
+    }
+    sm.push([pts[n - 1][0], pts[n - 1][1], sm[sm.length - 1][2]]);
+    // headings smoothed over a few samples, so sleepers turn evenly through the curves
+    for (let i = 0; i < sm.length; i++) {
+      const a = sm[Math.max(0, i - 4)], b = sm[Math.min(sm.length - 1, i + 4)];
+      if (a !== b) sm[i][2] = Math.atan2(b[1] - a[1], b[0] - a[0]);
+    }
+    const path = (off) => {
+      ctx.beginPath();
+      sm.forEach(([x, y, a], i) => { const px = x - Math.sin(a) * off, py = y + Math.cos(a) * off; if (i) ctx.lineTo(px, py); else ctx.moveTo(px, py); });
+    };
+    const onBridge = (x, y) => ter && ter[Math.floor(y / T) * w + Math.floor(x / T)] === 6;
+    ctx.lineJoin = "round"; ctx.lineCap = "butt";
+    // the bed: a shadowed cutting, then ballast with loose stones (a plank deck on the bridge instead)
+    path(0); ctx.strokeStyle = "rgba(20,16,12,.28)"; ctx.lineWidth = 34; ctx.stroke();
+    path(0); ctx.strokeStyle = "#5b554d"; ctx.lineWidth = 27; ctx.stroke();
+    path(0); ctx.strokeStyle = "#6c655b"; ctx.lineWidth = 21; ctx.stroke();
+    for (let i = 0; i < sm.length; i++) {
+      const [x, y, a] = sm[i];
+      if (onBridge(x, y)) continue;
+      for (let j = 0; j < 3; j++) {
+        const o = (rnd() - 0.5) * 26, al = (rnd() - 0.5) * 4, px = x - Math.sin(a) * o + Math.cos(a) * al, py = y + Math.cos(a) * o + Math.sin(a) * al;
+        ctx.fillStyle = rnd() < 0.5 ? "rgba(40,36,32,.5)" : "rgba(150,142,128,.55)";
+        ctx.fillRect(px, py, 1.6 + rnd() * 1.6, 1.4 + rnd() * 1.2);
+      }
+    }
+    for (let i = 0; i < sm.length; i++) {
+      const [x, y, a] = sm[i];
+      if (!onBridge(x, y)) continue;
+      ctx.save(); ctx.translate(x, y); ctx.rotate(a);
+      ctx.fillStyle = i % 2 ? "#6a4c2c" : "#5d4226"; ctx.fillRect(-2.2, -17, 4.6, 34);
+      ctx.fillStyle = "rgba(0,0,0,.35)"; ctx.fillRect(-2.2, -17, 4.6, 2.5); ctx.fillRect(-2.2, 14.5, 4.6, 2.5);
+      ctx.restore();
+    }
+    // sleepers
+    for (let i = 1; i < sm.length - 1; i += 3) {
+      const [x, y, a] = sm[i];
+      ctx.save(); ctx.translate(x, y); ctx.rotate(a);
+      ctx.fillStyle = "#33261a"; ctx.fillRect(-2.6, -12.5, 5.2, 25);
+      ctx.fillStyle = "rgba(120,92,60,.55)"; ctx.fillRect(-2.6, -12.5, 1.4, 25);
+      ctx.restore();
+    }
+    // the two rails: dark web, bright worn top
+    for (const off of [-7.5, 7.5]) {
+      path(off); ctx.strokeStyle = "rgba(0,0,0,.45)"; ctx.lineWidth = 5; ctx.stroke();
+      path(off); ctx.strokeStyle = "#2a2b30"; ctx.lineWidth = 3.4; ctx.stroke();
+      path(off - 0.5); ctx.strokeStyle = "#b9bfca"; ctx.lineWidth = 1.2; ctx.stroke();
+    }
+    // a tunnel mouth at each end: stone wing walls, a keyed arch, the rails running into the dark
+    for (const [i, dir] of [[0, 1], [sm.length - 1, -1]]) {
+      const [x, y, a0] = sm[i], a = dir > 0 ? a0 : a0 + Math.PI;
+      ctx.save(); ctx.translate(x, y); ctx.rotate(a);                 // +x: out of the tunnel, along the line
+      const dark = ctx.createLinearGradient(-30, 0, 8, 0);
+      dark.addColorStop(0, "rgba(6,5,5,1)"); dark.addColorStop(0.75, "rgba(6,5,5,.92)"); dark.addColorStop(1, "rgba(6,5,5,0)");
+      ctx.fillStyle = dark; ctx.fillRect(-30, -15, 38, 30);
+      for (const sd of [-1, 1]) {
+        ctx.beginPath(); ctx.moveTo(-32, sd * 15); ctx.lineTo(-2, sd * 15); ctx.lineTo(16, sd * 30); ctx.lineTo(10, sd * 36); ctx.lineTo(-32, sd * 26); ctx.closePath();
+        ctx.fillStyle = "#7d766b"; ctx.fill(); ctx.strokeStyle = "rgba(20,16,12,.8)"; ctx.lineWidth = 1.5; ctx.stroke();
+        ctx.strokeStyle = "rgba(20,16,12,.3)"; ctx.lineWidth = 1;
+        for (let k = -26; k < 12; k += 7) { ctx.beginPath(); ctx.moveTo(k, sd * 15); ctx.lineTo(k + 3, sd * (k > -6 ? 24 + (k + 6) * 0.55 : 24)); ctx.stroke(); }
+      }
+      // the arch ring over the mouth, seen from above as a heavy lintel with its keystone
+      ctx.fillStyle = "#9a9284"; ctx.strokeStyle = "rgba(20,16,12,.85)"; ctx.lineWidth = 1.5;
+      ctx.fillRect(-34, -27, 9, 54); ctx.strokeRect(-34, -27, 9, 54);
+      for (let k = -21; k < 27; k += 9) { ctx.beginPath(); ctx.moveTo(-34, k); ctx.lineTo(-25, k); ctx.strokeStyle = "rgba(20,16,12,.4)"; ctx.lineWidth = 1; ctx.stroke(); }
+      ctx.fillStyle = "#c2b9a6"; ctx.fillRect(-35.5, -4.5, 12, 9); ctx.strokeStyle = "rgba(20,16,12,.85)"; ctx.lineWidth = 1.2; ctx.strokeRect(-35.5, -4.5, 12, 9);
+      // signal lamps either side of the mouth
+      for (const sd of [-1, 1]) { ctx.beginPath(); ctx.arc(-4, sd * 20, 6, 0, Math.PI * 2); ctx.fillStyle = "rgba(190,120,255,.25)"; ctx.fill(); ctx.beginPath(); ctx.arc(-4, sd * 20, 2.4, 0, Math.PI * 2); ctx.fillStyle = "#d9b0ff"; ctx.fill(); ctx.strokeStyle = "#1a1410"; ctx.lineWidth = 1; ctx.stroke(); }
+      ctx.restore();
+    }
+  }
+};

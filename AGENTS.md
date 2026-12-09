@@ -65,6 +65,7 @@ method may be defined far from `class Game`. Find one with `grep -n "  method_na
 | `orca.js` | Local avoidance for ground units (ORCA, after RVO2), who gives way to whom, arrival-by-contact for group moves, following, routing round walls of units |
 | `ai.js` | `AI` (Concord) and `CourtAI`: computer players that play through `handle_cmd` like humans |
 | `tutorial.js` | The tutorial's scripted enemy |
+| `coop.js` | Co-op missions: the mission map (`CX`), `COOP_MISSIONS` / `COOP_LEVELS`, the `CoopDirector` (trains, waves, bonus target, objective, win and loss) and the allied computer players (`CoopAI`, `CoopCourtAI`) |
 | `server.js` | `LocalServer`: lobby and rooms, starts `Game` and the AIs, runs the tick loop, sends snapshots |
 
 ### Movement in one paragraph
@@ -80,6 +81,21 @@ costly tiles widened by the walker's own radius (`unit_wall_tiles`, `WALL_COST`)
 round from the start; enemies join in once a unit has run into them (`avoid_t`). An idle unit pushed off its spot
 walks back to it once the traffic has passed (`idle_home`). Tune with the constants at the top of the `orca.js`
 section, then check with `dev/bench.js` (`holdwall`, `holdgap` and `pushreturn` cover these).
+
+### Co-op missions in one paragraph
+
+A map flagged `coop` in `MAPS` (registered from the `coop.js` section, hidden from the versus list) makes the `Game`
+constructor append a hostile third seat with no base and create `game.coop`, a `CoopDirector`. The director is
+called from `Game.step`, `check_end`, `snapshot`, `start_msg` and `can_place` (one line each, all marked `coop.js`).
+It moves the trains itself along the rail lines (units of the kinds `engine`, `wagon`, `gunwagon`, on Hold Position,
+placed by distance each tick), spawns waves and escorts as ordinary units of the hostile player and orders them
+through `handle_cmd`, and decides the end by the objective. The page gets `start.coop`, `snapshot.co` (only when it
+changes), events `["coop", "say" | "ping", ...]` and `over.coop`; its side is the "Co-op missions" section at the
+end of `game.js` (lobby mode control, objective panel, pings, pointer, result) plus `R.rails` and the train art in
+`render.js`. A room is put in co-op mode with `{t: "mode", mode: "coop"}` and `{t: "difficulty", level}` (host only,
+`coop_lobby` in the `server.js` section). The mission's own kinds are appended to the data files by
+`python3 dev/coop_data.py` (edit them there). Tune with `COOP_LEVELS`, `coop_run` and `coop_wave`, then
+`node dev/coop.js`.
 
 ## Units and data
 
@@ -135,6 +151,11 @@ section, then check with `dev/bench.js` (`holdwall`, `holdgap` and `pushreturn` 
   game in headless Firefox and screenshots it. `--auto` makes a hard computer player drive your own seat too (the
   server's `start` message takes `auto: true`), so the page shows a real battle. `--eval` runs in the page first
   (`G` is the client's game state, `G.cam` the camera, `send()` / `cmd()` talk to the sim).
+* `node dev/coop.js --seeds 4`: the co-op mission headless with two allied computer players at each difficulty
+  (win or loss, trains destroyed and escaped, bonus, time, tick cost); `--one normal 3 --log` prints one game's
+  announcements and a line per train. `node dev/coop_room.js`: the co-op lobby rules with two clients and a third
+  knocking. `node dev/coop_map.js`: the mission map as text, with its checks. `node dev/coop_shots.js --port 9315
+  --base http://localhost:8105/ --out /tmp/coop --level casual`: plays it in headless Firefox and takes screenshots.
 * `globalThis.SIM` also exports `Tutorial, MAPS, FIXED_MAPS, build_fixed_map, gen_map, map_theme, map_code` for
   tools that load `sim_bundle.js` with `vm.runInThisContext` (see the top of `dev/soak.js`).
 

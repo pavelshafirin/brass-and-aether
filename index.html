@@ -228,6 +228,7 @@ html.menu-ready #cine .menu { opacity: 1; }
         </div>
         <div id="roomPanel" class="panel hidden">
           <div class="roomHead"><h2 id="roomTitle">Engagement</h2><span id="roomCount"></span></div>
+          <div id="modeRow" class="moderow" role="group" aria-label="Game mode"></div>
           <div class="roomGrid">
             <section class="roomSeats" aria-label="Commanders">
               <div class="seatHead" aria-hidden="true"><span>Commander</span><span>Faction</span><span>Team</span><span>Handicap · skill</span><span></span></div>
@@ -237,12 +238,14 @@ html.menu-ready #cine .menu { opacity: 1; }
                 <button id="leaveBtn" class="dark">Leave</button>
                 <button id="startBtn" class="brass big">Commence Battle</button>
               </div>
+              <div id="coopNotes" class="coopnotes hidden"></div>
               <p id="soloWarn" class="warn hidden">You have no opponent: nothing will attack you and the game won't end until you leave. Add an Automaton for a real battle.</p>
               <div class="chatbox"><div id="roomChat" class="chatlog"></div><input id="roomChatIn" placeholder="Speak to the room…" maxlength="200"></div>
             </section>
             <aside class="roomMap" aria-label="Map">
               <div class="mapFrame"><canvas id="mapPreview" width="264" height="264" role="img" aria-label="Map preview"></canvas><span id="mapBlank" hidden>Uncharted<br><small>the land is unknown until scouted</small></span></div>
               <div id="mapRow" class="maprow"></div>
+              <div id="coopBrief" class="coopbrief hidden"></div>
               <div id="p2pCode" class="p2pcode hidden"></div>
               <p class="muted roomNote"></p>
             </aside>
@@ -254,6 +257,7 @@ html.menu-ready #cine .menu { opacity: 1; }
             <p>Learn the basics in a guided battle.</p>
             <button id="tutorialBtn" class="brass">Tutorial <small>a guided first battle</small></button>
           </li>
+          <li><button id="coopBtn" type="button">Co-op Mission <small>two commanders against the Nightrail Syndicate</small></button></li>
           <li><button id="howtoBtn" type="button" aria-expanded="false" aria-controls="howto">Field Manual <small>controls &amp; factions</small></button></li>
         </ul>
       </div>
@@ -306,6 +310,8 @@ html.menu-ready #cine .menu { opacity: 1; }
     <div id="countdown" class="hidden"></div>
     <div id="netInfo" class="hidden"></div>
     <div id="msgs"></div>
+    <div id="coopSay" aria-live="polite"></div>
+    <div id="coopPanel" class="hidden"></div>
     <div id="chatlog" class="chatlog ingame"></div>
     <input id="chatIn" class="hidden" maxlength="200" placeholder="Say something… (Enter to send, Esc to cancel)">
     <div id="hud">
