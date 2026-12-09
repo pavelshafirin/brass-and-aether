@@ -401,7 +401,7 @@ function drawMapPreview(r) {
   // sharp on any screen: one canvas pixel per device pixel of its box
   const px = Math.round((cv.clientWidth || 264) * (window.devicePixelRatio || 1));
   if (cv.width !== px || cv.height !== px) cv.width = cv.height = px;
-  R.mapPreview(cv, pv, { colors: COLORS, owner: mapOwners(r) });
+  R.mapPreview(cv, pv, { colors: COLORS, owner: mapOwners(r), tracks: r.coop && r.coop.tracks });
   cv.setAttribute("aria-label", `Map preview: ${pv.starts.length} starts`);
   if (mapBig && mapBig.isConnected) showMapBig(r);       // the large view follows the room
 }
@@ -420,12 +420,13 @@ function showMapBig(r) {
   const css = Math.max(264, Math.min(innerWidth - 40, innerHeight - 110, 880)), px = Math.round(css * (window.devicePixelRatio || 1));
   cv.style.width = cv.style.height = css + "px";
   if (cv.width !== px) cv.width = cv.height = px;
-  R.mapPreview(cv, r.preview, { colors: COLORS, owner: mapOwners(r) });
+  R.mapPreview(cv, r.preview, { colors: COLORS, owner: mapOwners(r), tracks: r.coop && r.coop.tracks });
   cv.setAttribute("aria-label", `Map: ${cur ? cur.name : r.map}`);
   const key = (mark, text) => `<span style="white-space:nowrap">${mark} ${text}</span>`;
   mapBig.lastChild.innerHTML = `<b style="font:700 17px var(--f-display,serif);letter-spacing:.06em;color:#e8c46a">${esc(cur ? cur.name : "")}</b>`
     + key('<span style="display:inline-block;width:13px;height:13px;border-radius:50%;background:#c0392b;border:2px solid #fff;vertical-align:-3px"></span>', "start")
-    + key('<span style="color:#e8c46a">&#9670;</span>', "expansion")
+    + key('<span style="display:inline-block;width:14px;height:9px;border-radius:50%;background:#24232a;border:1px solid #a9a6b4;vertical-align:-1px"></span>', "coal")
+    + key('<span style="display:inline-block;width:11px;height:11px;border-radius:50%;background:#7fd4ff;box-shadow:0 0 6px #7fd4ff;vertical-align:-1px"></span>', "aether vent")
     + key('<span style="color:#e4ebff">&#9650;</span>', "Ancient Spire")
     + key('<span style="color:#c070ff">&#11042;</span>', "Relic Engine");
   if (!mapBig.isConnected) document.body.appendChild(mapBig);
@@ -3493,20 +3494,8 @@ function coopRoom(r) {
   brief.insertAdjacentHTML("beforeend", `<p class="coobj">Destroy <b>${co.need}</b> trains. The mission fails if <b>${co.lose}</b> get through.</p>` +
     `<p class="small foe"><span class="swatch" style="background:${esc(co.color)}"></span>Against the ${esc(co.enemy)}</p>`);
   notes.innerHTML = `<h3>Briefing</h3><ul>` + co.brief.map((t) => `<li>${esc(t)}</li>`).join("") + `</ul>`;
-  // the rail lines over the map picture
-  const pv = r.preview, cv = $("mapPreview");
-  if (pv) {
-    const g = cv.getContext("2d"), k = cv.width / pv.size;
-    for (const tk of co.tracks) {
-      for (const [w, col, dash] of [[4, "#000a", []], [2, "#e9d9a8", [5, 4]]]) {
-        g.beginPath(); tk.pts.forEach(([x, y], i) => (i ? g.lineTo(x * k, y * k) : g.moveTo(x * k, y * k)));
-        g.lineWidth = w; g.strokeStyle = col; g.setLineDash(dash); g.lineJoin = "round"; g.stroke();
-      }
-      g.setLineDash([]);
-      for (const [x, y] of [tk.pts[0], tk.pts[tk.pts.length - 1]]) { g.beginPath(); g.arc(x * k, y * k, 4, 0, Math.PI * 2); g.fillStyle = "#1a1410"; g.fill(); g.strokeStyle = "#e9d9a8"; g.lineWidth = 1.5; g.stroke(); }
-    }
-    cv.setAttribute("aria-label", "Mission map: two commanders' starts in the south, two rail lines across the north");
-  }
+  // (the rail lines are painted into the map picture itself: R.mapPreview with tracks, so the large view has them too)
+  if (r.preview) $("mapPreview").setAttribute("aria-label", "Mission map with its rail lines");
 }
 
 // ---- the game

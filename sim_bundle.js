@@ -11228,7 +11228,9 @@ const LocalServer = (() => {
     }
     const pv = { size: S, n, theme: map_theme(id, 0), cells, tl, starts: gm.starts.map(([x, y]) => [x + 2, y + 2]), seats: MAPS[id].seats,
                  bases: gm.bases.map(([x, y], k) => [Math.round(x), Math.round(y), gm.tags[k]]).filter((b) => b[2] !== "main"),
-                 spires: gm.spires.map(([x, y]) => [x + 1, y + 1]), relics: gm.relics.map(([x, y]) => [x + 1, y + 1]) };
+                 spires: gm.spires.map(([x, y]) => [x + 1, y + 1]), relics: gm.relics.map(([x, y]) => [x + 1, y + 1]),
+                 // every coal patch and vent ([kind 0 coal / 1 vent, x, y, w, h] in tiles): the picture shows what each base holds
+                 res: gm.res.map(([kind, x, y, w, h]) => [kind === "vent" ? 1 : 0, x, y, w, h]) };
     previews.set(id, pv);
     return pv;
   }
