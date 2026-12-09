@@ -599,6 +599,7 @@ const R = (() => {
       }
     }
     GP.x.putImageData(GP.img, 0, 0);
+    mark("groundcalc");
     ctx.drawImage(GP.c, -s / 2, -s / 2, nw * s, nh * s);
     // a fine grain over everything (one repeating square per theme), so flat colour reads as ground rather than paint
     ctx.fillStyle = ctx.createPattern(grainTile(TH), "repeat"); ctx.fillRect(0, 0, w * T, h * T);
@@ -700,9 +701,9 @@ const R = (() => {
       for (let j = 0; j < nh; j++) for (let i = 0; i < nw; i++) {
         const q = j * nw + i, f = fW[q];
         if (f < 0.05) continue;
-        const L = lvNode(i, j), n = fbm(i / 9, j / 9, ns + 33) - 0.5;
+        const L = lvNode(i, j), n = (f < 0.6 ? fbm(i / 9, j / 9, ns + 33) : vnoise(i / 9, j / 9, ns + 33)) - 0.5;
         const wet = 1 - 0.4 * cl((f - 0.25) / 0.25), B = BANK[L];
-        put(PB, q, (B[0] + n * 30) * wet, (B[1] + n * 26) * wet, (B[2] + n * 20) * wet);
+        if (f < 0.6) put(PB, q, (B[0] + n * 30) * wet, (B[1] + n * 26) * wet, (B[2] + n * 20) * wet);
         const dd = cl(dW[q] / TQ / 1.7), k = dd * dd * (3 - 2 * dd), S = SH[L], D = DP[L];
         put(PW, q, mix(S[0], D[0], k) + n * 16, mix(S[1], D[1], k) + n * 18, mix(S[2], D[2], k) + n * 16);
       }
@@ -710,23 +711,24 @@ const R = (() => {
       fillPaint(PW, pW);
       ctx.save(); ctx.clip(pW);
       ctx.save(); ctx.translate(3, 4); ctx.fillStyle = "rgba(14,24,18,.35)"; ctx.fill(outside(pW), "evenodd"); ctx.restore();   // the bank's shadow
+      const rip = new Path2D();
       for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) if (at(x, y) === 2) {
         if (rnd() < 0.09) {                               // sky reflection streaks
           const px = (x + rnd()) * T, py = (y + rnd()) * T, L = 14 + rnd() * 26;
           ctx.save(); ctx.translate(px, py); ctx.rotate(-0.42); ellipse(ctx, 0, 0, L, 1.6 + rnd() * 1.5, "rgba(210,236,245,.13)"); ctx.restore();
         }
-        for (let q = 0; q < 2; q++) {                     // ripples
-          const px = (x + rnd()) * T, py = (y + rnd()) * T, r0 = 4 + rnd() * 7;
-          if (fAt(dW, px, py) < 1.5) continue;
-          ctx.beginPath(); ctx.arc(px, py + r0, r0, -Math.PI / 2 - 0.6, -Math.PI / 2 + 0.6);
-          ctx.strokeStyle = "rgba(200,236,236,.2)"; ctx.lineWidth = 1; ctx.stroke();
+        for (let q = 0; q < 2; q++) {                     // ripples (all stroked in one go below; fewer far out on open water)
+          const px = (x + rnd()) * T, py = (y + rnd()) * T, r0 = 4 + rnd() * 7, dd = dW[(y * TQ + 2) * nw + x * TQ + 2];
+          if (dd < 3 || (dd > 22 && q)) continue;
+          rip.moveTo(px + r0 * Math.cos(-Math.PI / 2 - 0.6), py + r0 + r0 * Math.sin(-Math.PI / 2 - 0.6)); rip.arc(px, py + r0, r0, -Math.PI / 2 - 0.6, -Math.PI / 2 + 0.6);
         }
       }
+      ctx.strokeStyle = "rgba(200,236,236,.2)"; ctx.lineWidth = 1; ctx.stroke(rip);
       strokeSegs(sW, null, "rgba(196,226,200,.35)", 3);                                                        // light shallow rim
       strokeSegs(sF, (q) => vnoise(sF[q] / 11, sF[q + 1] / 11, ns + 35) > 0.45, "rgba(232,244,236,.55)", 1.1);  // foam
       ctx.restore();
       // lowland water: lily pads in the shallows, reeds along the bank
-      for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) if (at(x, y) === 2 && lv(x, y) === 0) for (let q = 0; q < 3; q++) {
+      for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) if (at(x, y) === 2 && lv(x, y) === 0 && dW[(y * TQ + 2) * nw + x * TQ + 2] < 8) for (let q = 0; q < 3; q++) {
         const px = (x + rnd()) * T, py = (y + rnd()) * T, dd = fAt(dW, px, py), u = rnd();
         if (dd < 0.6 || dd > 4 || u > 0.4) continue;
         const r0 = 2.4 + rnd() * 1.8, a = rnd() * TAU;
