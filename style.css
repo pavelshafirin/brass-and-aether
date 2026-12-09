@@ -456,6 +456,54 @@ select.lvl { font-family: inherit; font-size: 14px; padding: 4px 6px; border-rad
 @keyframes coSayIn { from { opacity: 0; transform: scale(1.08); } }
 #ui.tut #coopSay { display: none; }
 
+/* the Siege of Bellwether: the machine, the Keep, the errands and the final attack in the panel; the Castellan's voice */
+#coopPanel .bar { grid-column: 1 / -1; display: block; height: 7px; margin-top: 3px; background: #000a; border: 1px solid #6e5220; border-radius: 2px; overflow: hidden; }
+#coopPanel .bar i { display: block; height: 100%; background: linear-gradient(90deg, #8a4a1c, #ef7d1a); }
+#coopPanel .bar.hull i { background: linear-gradient(90deg, #d85a3a, #ffb45a); }
+#coopPanel .bar.keep i { background: linear-gradient(90deg, #1a7a77, #5fd8cf); }
+#coopPanel .sgcol, #coopPanel .sgkeep { display: grid; grid-template-columns: 1fr auto; gap: 0 10px; align-items: baseline; margin-bottom: 6px; }
+#coopPanel .sgcol b, #coopPanel .sgkeep b { font-weight: 700; }
+#coopPanel .sgcol em, #coopPanel .sgkeep em { font: 700 15px "Cinzel", serif; font-style: normal; color: #fff1c4; font-variant-numeric: tabular-nums; }
+#coopPanel .sgcol small { grid-column: 1 / -1; font-size: 13px; color: #d8c9a6; margin-top: 2px; }
+#coopPanel .sgcol small b { font: 700 15px "Cinzel", serif; color: #fff1c4; font-variant-numeric: tabular-nums; }
+#coopPanel .sgcol.warn small b, #coopPanel .sgcol.live small b { color: #ffc454; }
+#coopPanel .sgcol.live > b { color: #ffb45a; }
+#coopPanel .sgcol small.ward { color: #7fe8dc; }
+#coopPanel .sgkeep b { color: #9fe6df; font-weight: 600; }
+#coopPanel .sgkeep.hot em { color: #ff9a7a; }
+#coopPanel .sghead { margin: 7px 0 4px; padding-top: 5px; border-top: 1px solid #c39a4544; font: 700 10.5px "Alegreya Sans", sans-serif; letter-spacing: .16em; text-transform: uppercase; color: #b9a983; }
+#coopPanel .sgobj { display: grid; grid-template-columns: 14px 1fr auto; gap: 0 6px; align-items: baseline; margin-bottom: 4px; font-size: 13.5px; }
+#coopPanel .sgobj i { font-style: normal; font-size: 11px; color: #ef9a4a; text-align: center; }
+#coopPanel .sgobj b { font-weight: 700; color: #f1e4c4; }
+#coopPanel .sgobj b span { font-weight: 400; color: #b9a983; }
+#coopPanel .sgobj em { font: 700 13px "Cinzel", serif; font-style: normal; color: #d8c9a6; font-variant-numeric: tabular-nums; white-space: nowrap; }
+#coopPanel .sgobj small { grid-column: 2 / -1; font-size: 12px; line-height: 1.2; color: #a99a78; }
+#coopPanel .sgobj.wait { opacity: .78; }
+#coopPanel .sgobj.soon { opacity: 1; } #coopPanel .sgobj.soon em { color: #ffe082; animation: coBlink 1s steps(2, start) infinite; }
+#coopPanel .sgobj.live { padding: 3px 4px; margin-left: -4px; margin-right: -4px; background: #ffaa3c1c; border: 1px solid #ffaa3c66; border-radius: 3px; }
+#coopPanel .sgobj.live em { color: #ffc454; }
+#coopPanel .sgobj.won i, #coopPanel .sgobj.won em { color: #a8e08a; } #coopPanel .sgobj.won small { color: #9fc98c; }
+#coopPanel .sgobj.won b { text-decoration: line-through; text-decoration-color: #a8e08a99; }
+#coopPanel .sgobj.lost i, #coopPanel .sgobj.lost em { color: #ff8a6a; } #coopPanel .sgobj.lost small { color: #e8a890; }
+#coopPanel .sgfa { display: grid; grid-template-columns: 1fr 1fr; gap: 2px 10px; font-size: 12.5px; color: #b9a983; }
+#coopPanel .sgfa b { font: 700 13px "Cinzel", serif; color: #e6d8b6; margin-right: 5px; font-variant-numeric: tabular-nums; }
+#coopPanel .sgfa .up b { color: #ff9a7a; }
+#coopVoice { position: absolute; left: 340px; top: 10px; width: min(470px, 40vw); display: flex; gap: 10px; align-items: flex-start; padding: 8px 12px 8px 8px; pointer-events: none;
+  background: linear-gradient(90deg, #120d08f0, #120d08c8); border: 1px solid #8a6d32; border-left: 3px solid #1fa3a0; border-radius: 4px; box-shadow: 0 3px 12px #0009;
+  opacity: 0; transform: translateY(-6px); transition: opacity .5s, transform .5s; }
+#coopVoice.on { opacity: 1; transform: none; }
+#coopVoice canvas { width: 92px; height: 92px; flex: none; border-radius: 3px; }
+#coopVoice .who { display: flex; flex-direction: column; margin-bottom: 4px; }
+#coopVoice .nm { font: 700 15px "Cinzel", serif; color: #7fe8dc; }
+#coopVoice .ti { font: 600 10.5px "Alegreya Sans", sans-serif; letter-spacing: .12em; text-transform: uppercase; color: #8fb5b0; }
+#coopVoice .ln { margin: 0; font: 16px/1.3 "Alegreya Sans", "Segoe UI", system-ui, sans-serif; color: #f3e6c4; min-height: 42px; }
+#coopVoice[data-mood="alarm"] { border-left-color: #ff7a5a; } #coopVoice[data-mood="alarm"] .ln { color: #ffd9b8; }
+#coopVoice[data-mood="glad"] { border-left-color: #a8e08a; }
+#ui.tut #coopVoice { display: none; }
+#netInfo:not(.hidden) ~ #coopVoice { top: 72px; }
+#overStats .sgerr { display: flex; flex-wrap: wrap; justify-content: center; gap: 4px 14px; margin: -6px auto 12px; max-width: 760px; font-size: 14px; }
+#overStats .sgerr span.won { color: #b9f0a0; } #overStats .sgerr span.lost { color: #ff9a7a; }
+
 #overStats .cowhy { font: 700 18px "Cinzel", serif; color: #f3e6c4; margin: -8px 0 4px; }
 #overStats .cogrid { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; margin: 12px auto 16px; max-width: 760px; }
 #overStats .cocell { min-width: 92px; padding: 7px 10px 6px; background: #0006; border: 1px solid #6e5220; border-radius: 5px; }

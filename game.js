@@ -401,7 +401,7 @@ function drawMapPreview(r) {
   // sharp on any screen: one canvas pixel per device pixel of its box
   const px = Math.round((cv.clientWidth || 264) * (window.devicePixelRatio || 1));
   if (cv.width !== px || cv.height !== px) cv.width = cv.height = px;
-  R.mapPreview(cv, pv, { colors: COLORS, owner: mapOwners(r), tracks: r.coop && r.coop.tracks });
+  R.mapPreview(cv, pv, { colors: COLORS, owner: mapOwners(r), tracks: r.coop && r.coop.tracks, roads: r.coop && r.coop.roads });
   cv.setAttribute("aria-label", `Map preview: ${pv.starts.length} starts`);
   if (mapBig && mapBig.isConnected) showMapBig(r);       // the large view follows the room
 }
@@ -420,7 +420,7 @@ function showMapBig(r) {
   const css = Math.max(264, Math.min(innerWidth - 40, innerHeight - 110, 880)), px = Math.round(css * (window.devicePixelRatio || 1));
   cv.style.width = cv.style.height = css + "px";
   if (cv.width !== px) cv.width = cv.height = px;
-  R.mapPreview(cv, r.preview, { colors: COLORS, owner: mapOwners(r), tracks: r.coop && r.coop.tracks });
+  R.mapPreview(cv, r.preview, { colors: COLORS, owner: mapOwners(r), tracks: r.coop && r.coop.tracks, roads: r.coop && r.coop.roads });
   cv.setAttribute("aria-label", `Map: ${cur ? cur.name : r.map}`);
   const key = (mark, text) => `<span style="white-space:nowrap">${mark} ${text}</span>`;
   mapBig.lastChild.innerHTML = `<b style="font:700 17px var(--f-display,serif);letter-spacing:.06em;color:#e8c46a">${esc(cur ? cur.name : "")}</b>`
@@ -2985,7 +2985,8 @@ function frame(now) {
       const wq = e.extra && e.extra.q && !e.extra.qw ? e.extra.q[0] : null;
       const em = R.building(ctx, e.kind, col, s, t + e.id, { face: e.face, fl: e.fl | (wq ? 64 : 0), ch: e.extra && e.extra.ch, cc: e.extra && e.extra.cc, dry: e.extra && e.extra.dry,
         cp: e.extra && e.extra.cp, cc2: e.extra && e.extra.cpp != null ? myColor(e.extra.cpp) : undefined, qk: wq ? wq[0] : undefined, qp: wq ? wq[1] : 0, wl: e.extra && e.extra.wl,
-        sa: e.fireT ? (performance.now() - e.fireT) / 1000 : 99, boss: e.extra });
+        sa: e.fireT ? (performance.now() - e.fireT) / 1000 : 99, boss: e.extra,
+        pg: e.kind === "gantry" && G.coop && G.coop.st ? (G.coop.st.col != null ? 2 : G.coop.st.pg / 1000) : undefined });
       R.setShotAge(99);
       ctx.globalAlpha = 1;
       for (const [px, py, inten] of em) {
@@ -3469,7 +3470,8 @@ function drawMinimap(now) {
 // =====================================================================================
 // ping colours by kind: a run, a raid leaving a fortress, the courier, a patrol setting out, a post the Syndicate's
 // engineers are on their way to fortify, and results
-const CO_COL = { train: "255,196,84", wave: "255,84,60", bonus: "120,222,255", patrol: "255,150,90", post: "200,150,255", bad: "255,84,60", good: "150,240,130" };
+const CO_COL = { train: "255,196,84", wave: "255,84,60", bonus: "120,222,255", patrol: "255,150,90", post: "200,150,255", bad: "255,84,60", good: "150,240,130",
+  obj: "255,170,60", soon: "255,224,130", colossus: "255,110,40" };      // (the last three: the siege's errands and its machine)
 const coClock = (ticks) => { const s = Math.max(0, Math.ceil(ticks / ((G && G.hz) || 30))); return Math.floor(s / 60) + ":" + String(s % 60).padStart(2, "0"); };
 
 // ---- lobby: the title menu's entry, and the room panel in co-op mode
@@ -3509,16 +3511,27 @@ function coopRoom(r) {
   $("mapRow").innerHTML = `<span class="mapname">${esc(co.map)} <small class="muted">(co-op)</small></span>`;
   // beside the map: the mission, its difficulty and the objective in a line; under the seats: the briefing
   brief.innerHTML = `<h3>${esc(co.title)}</h3>`;
+  // which mission (when there is more than one): the host's choice
+  if (co.missions && co.missions.length > 1) {
+    const mr = document.createElement("div"); mr.className = "codiff";
+    mr.insertAdjacentHTML("beforeend", "<span>Mission</span>");
+    mr.appendChild(host ? optSelect("Mission", co.missions.map(([id, title]) => [id, title]), co.mission, (v) => send({ t: "mission", id: v }))
+      : tagEl(co.title));
+    brief.appendChild(mr);
+  }
   const dr = document.createElement("div"); dr.className = "codiff";
   dr.insertAdjacentHTML("beforeend", "<span>Difficulty</span>");
   dr.appendChild(host ? optSelect("Mission difficulty", co.levels, co.diff, (v) => send({ t: "difficulty", level: v }))
     : tagEl((co.levels.find((l) => l[0] === co.diff) || ["", co.diff])[1]));
   brief.appendChild(dr);
-  brief.insertAdjacentHTML("beforeend", `<p class="coobj">Destroy <b>${co.need}</b> trains. The mission fails if <b>${co.lose}</b> get through.</p>` +
+  const [goal, figs] = co.goal || ["Destroy {0} trains. The mission fails if {1} get through.", [co.need, co.lose]];
+  brief.insertAdjacentHTML("beforeend", `<p class="coobj">${esc(goal).replace(/\{(\d+)\}/g, (m, i) => `<b>${esc(String(figs[i]))}</b>`)}</p>` +
     `<p class="small foe"><span class="swatch" style="background:${esc(co.color)}"></span>Against the ${esc(co.enemy)}</p>`);
   notes.innerHTML = `<h3>Briefing</h3><ul>` + co.brief.map((t) => `<li>${esc(t)}</li>`).join("") + `</ul>`;
   // (the rail lines are painted into the map picture itself: R.mapPreview with tracks, so the large view has them too)
-  if (r.preview) $("mapPreview").setAttribute("aria-label", "Mission map: the two commanders share a plateau in the middle; rail lines run past it to the north and south, each watched by a Syndicate fortress at the map's edge");
+  if (r.preview) $("mapPreview").setAttribute("aria-label", co.roads && co.roads.length
+    ? "Mission map: Bellwether Keep at the south end of the pass, the Cinderworks at the north end, the Causeway between them; the commanders' bases on the plateaus either side"
+    : "Mission map: the two commanders share a plateau in the middle; rail lines run past it to the north and south, each watched by a Syndicate fortress at the map's edge");
 }
 
 // ---- the game
@@ -3526,8 +3539,10 @@ function coopStart(m) {
   const co = m.coop || null;
   $("coopPanel").classList.toggle("hidden", !co);
   $("coopSay").innerHTML = "";
+  $("coopVoice").classList.add("hidden");
   if (!co) return;
   G.coop = { info: co, st: null, pings: [], hudT: 0, rail: new Uint8Array(G.w * G.h) };
+  if (co.kind === "siege") { siegeStart(co); siegeHud(); return; }
   // no building on or beside the rails (the sim's rule, CoopDirector.rail)
   for (const tk of co.tracks) for (let i = 0; i + 1 < tk.pts.length; i++) {
     const [x0, y0] = tk.pts[i], [x1, y1] = tk.pts[i + 1], n = Math.ceil(Math.hypot(x1 - x0, y1 - y0) / 10);
@@ -3550,6 +3565,7 @@ function coopSnap(co) {
 }
 function coopEvent(ev) {
   const c = G.coop; if (!c) return;
+  if (ev[1] === "voice") return siegeVoice(ev[2], ev[3]);
   if (ev[1] === "say") {
     const [, , text, cls] = ev, box = $("coopSay");
     const d = document.createElement("div"); d.className = cls || "info"; d.textContent = text;
@@ -3563,6 +3579,7 @@ function coopEvent(ev) {
 }
 // the things the mission wants looked at right now: [x, y, kind, label, entity or null, direction]
 function coopTargets() {
+  if (G.coop && G.coop.info.kind === "siege") return siegeTargets();
   const c = G.coop, st = c && c.st, out = [];
   if (!st || G.over) return out;
   for (const [id, , , no] of st.tr) { const e = G.ents.get(id); if (e) out.push([e.x, e.y, "train", "Train " + no, e]); }
@@ -3574,6 +3591,7 @@ function coopTargets() {
   return out;
 }
 function coopHud() {
+  if (G.coop.info.kind === "siege") { siegeHud(); coopHudMenu(G.coop.info); return; }
   const c = G.coop, co = c.info, st = c.st, el = $("coopPanel");
   const pips = (n, of, cls) => `<span class="pips ${cls}">` + Array.from({ length: of }, (_, i) => `<i class="${i < n ? "on" : ""}"></i>`).join("") + "</span>";
   let h = `<div class="cotitle">${esc(co.title)}<span>${esc(co.levelName)}</span></div>`;
@@ -3591,12 +3609,16 @@ function coopHud() {
     if (!G.over) h += `<div class="conext${st.w ? " warn" : ""}">${st.w ? (st.w.length > 1 ? "Trains" : "Train") + " in" : "Next train in"} <b>${coClock(st.nt - G.tick)}</b>${where ? `<small>${where}</small>` : ""}</div>`;
   }
   if (h !== c.hudHtml) { c.hudHtml = h; el.innerHTML = h; }
+  coopHudMenu(co);
+}
+function coopHudMenu(co) {
   // a commander whose base has fallen sees "Defeat" from the ordinary rules: in a mission it isn't over
   if (G.defeated && !G.over && $("overText").textContent === "Defeat") { $("overText").textContent = "Your base has fallen"; $("watchBtn").textContent = "Watch the Mission"; }
   // (and the menu's map line would call the two-commander map a duel)
   const mi = $("mapInfo"); if (mi.textContent.includes("(1v1)")) mi.textContent = mi.textContent.replace("(1v1)", `(co-op mission, ${co.levelName})`);
 }
 function coopMinimap(now, s) {
+  if (G.coop.info.kind === "siege") return siegeMinimap(now, s);
   const c = G.coop;
   // the rail lines, always (they are on the map before anything is explored)
   for (const tk of c.info.tracks) {
@@ -3626,6 +3648,7 @@ function coopMinimap(now, s) {
 }
 function coopDrawWorld(ctx, now) {
   const c = G.coop; if (!c) return;
+  if (c.info.kind === "siege") return siegeDrawWorld(ctx, now);
   const st = c.st;
   // an announced run: chevrons running out of the tunnel along the line, and the countdown over it
   if (st && st.w && !G.over) for (const [ti, dir] of st.w) {
@@ -3665,6 +3688,7 @@ function coopDrawWorld(ctx, now) {
 function coopDrawScreen(ctx, now) {
   const c = G.coop; if (!c) return;
   if (now - c.hudT > 200) { c.hudT = now; coopHud(); }
+  if (c.voice) siegeVoiceStep(now);
   // an arrow at the edge of the view toward each thing that is off screen
   const vw = innerWidth, vh = innerHeight - hudPx(), cx0 = vw / 2, cy0 = vh / 2 + 16, z = G.cam.z;
   for (const [x, y, kind, label] of coopTargets()) {
@@ -3678,14 +3702,16 @@ function coopDrawScreen(ctx, now) {
     ctx.fillStyle = `rgba(${col},.95)`; ctx.strokeStyle = "#000"; ctx.lineWidth = 2; ctx.fill(); ctx.stroke();
     ctx.restore();
     ctx.font = "bold 13px Cinzel, serif"; ctx.textAlign = "center"; ctx.lineWidth = 3; ctx.strokeStyle = "#000"; ctx.fillStyle = `rgb(${col})`;
-    const ty = Math.sin(ang) > 0.5 ? -22 : 30;
-    ctx.strokeText(label, 0, ty); ctx.fillText(label, 0, ty);
+    const ty = Math.sin(ang) > 0.5 ? -22 : 30, hw = ctx.measureText(label).width / 2 + 6;
+    const tx = Math.min(vw - hw - px, Math.max(hw - px, 0));                 // (a long label kept inside the view)
+    ctx.strokeText(label, tx, ty); ctx.fillText(label, tx, ty);
     ctx.restore();
   }
   ctx.textAlign = "left";
 }
 // the end of the mission: the banner, then what happened and what each commander did
 function coopOver(m) {
+  if (m.coop.kind === "siege") { siegeOver(m); if (G.coop) coopHud(); return; }
   const c = m.coop, el = $("overStats");
   $("overText").textContent = c.won ? "Mission Complete" : "Mission Failed";
   $("overText").style.color = c.won ? "#ecd08a" : "#ff8a6a";
@@ -3701,4 +3727,206 @@ function coopOver(m) {
       `<td>${c.trains[i] || 0}</td><td>${p.mined[0]}</td><td>${p.mined[1]}</td><td>${p.made}</td><td>${p.killed}</td><td>${p.lost}</td></tr>`).join("") + `</table>`;
   $("coopSay").innerHTML = "";
   coopHud();
+}
+
+// ---- the Siege of Bellwether (the sim's SiegeDirector): start.coop.kind is "siege". Its panel (the Colossus's
+// progress, the Combine's errands with their timers and what each adds, the final attack as it stands), the Castellan's
+// voice (a portrait panel with her lines in turn), the roads, and the result. snapshot.co here: pg (built, per mille),
+// ta (the tick it marches), ob (an errand each: [state 0 wait / 1 live / 2 spoiled / 3 carried out, start tick, end
+// tick, n1, n2, n3, lead]), fa (the final attack: hull, armour, ward, shell damage %, extra range, war band, escort
+// supply), col ([id, % of the Causeway walked, halted, ward left] once it marches), keep ([id, hp, max]).
+const coHz = () => (G && G.hz) || 30;
+const SG_ICON = { hold: "▲", convoy: "■", camp: "⚑" };
+function siegeStart(co) {
+  const c = G.coop;
+  c.voice = { q: [], cur: null };
+  // no building on or beside the roads (the sim's rule: SiegeDirector.set_level marks w + 0.5 tiles either side)
+  for (const rd of co.roads) for (let i = 0; i + 1 < rd.pts.length; i++) {
+    const [x0, y0] = rd.pts[i], [x1, y1] = rd.pts[i + 1], n = Math.ceil(Math.hypot(x1 - x0, y1 - y0) / 8), r = rd.w + 0.5;
+    for (let k = 0; k <= n; k++) {
+      const x = x0 + (x1 - x0) * k / n, y = y0 + (y1 - y0) * k / n;
+      for (let ty = Math.floor(y / T - r); ty <= Math.floor(y / T + r); ty++) for (let tx = Math.floor(x / T - r); tx <= Math.floor(x / T + r); tx++) {
+        if (tx >= 0 && ty >= 0 && tx < G.w && ty < G.h && Math.hypot((tx + 0.5) * T - x, (ty + 0.5) * T - y) <= r * T) c.rail[ty * G.w + tx] = 1;
+      }
+    }
+  }
+  R.roads(G.terrainCanvas, co.roads, T);
+  const v = $("coopVoice");
+  v.classList.remove("hidden", "on");
+  v.querySelector(".nm").textContent = co.speaker;
+  v.querySelector(".ti").textContent = co.speakerTitle;
+  v.querySelector(".ln").textContent = "";
+}
+// the Castellan speaks: one line at a time, each held long enough to read (shorter while others wait)
+function siegeVoice(text, mood) {
+  const v = G.coop.voice;
+  v.q.push({ text, mood: mood || "calm", tick: G.tick });
+  if (v.q.length > 4) v.q.splice(0, v.q.length - 4);
+}
+function siegeVoiceStep(now) {
+  const v = G.coop.voice, el = $("coopVoice");
+  if (v.cur && now > v.cur.end) { v.cur = null; if (!v.q.length) el.classList.remove("on"); }
+  while (v.q.length && G.tick - v.q[0].tick > 25 * coHz()) v.q.shift();      // (news that has gone stale)
+  if (!v.cur && v.q.length) {
+    const ln = v.q.shift(), hold = Math.max(4500, ln.text.length * 62) * (v.q.length ? 0.7 : 1);
+    v.cur = { ...ln, t0: now, end: now + hold };
+    el.classList.add("on");
+    el.dataset.mood = ln.mood;
+    el.querySelector(".ln").textContent = "";
+    SFX.play(ln.mood === "alarm" ? "alert" : "click", 0.35);
+  }
+  const cur = v.cur, cv = el.querySelector("canvas");
+  if (!cur && !el.classList.contains("on")) return;
+  const shown = cur ? Math.min(cur.text.length, Math.floor((now - cur.t0) / 22)) : 0, ln = el.querySelector(".ln");
+  if (cur && ln.textContent.length !== shown) ln.textContent = cur.text.slice(0, shown);
+  // the portrait, a little under 20 times a second (her mouth moves while the line is still being written out)
+  if (!v.drawT || now - v.drawT > 50) {
+    v.drawT = now;
+    const px = Math.round(cv.clientWidth * (window.devicePixelRatio || 1)) || 92;
+    if (cv.width !== px) cv.width = cv.height = px;
+    const talking = cur && shown < cur.text.length;
+    R.portrait(cv.getContext("2d"), px, now / 1000, cur ? cur.mood : "calm", talking ? Math.abs(Math.sin(now / 75)) : 0);
+  }
+}
+// the things the mission wants looked at right now: the Colossus, an errand under way, an errand about to begin
+function siegeTargets() {
+  const c = G.coop, st = c && c.st, co = c && c.info, out = [];
+  if (!st || G.over) return out;
+  if (st.col && st.col !== -1) { const e = G.ents.get(st.col[0]); if (e) out.push([e.x, e.y, "colossus", "The Colossus", e]); }
+  st.ob.forEach((r, i) => {
+    const o = co.objs[i];
+    if (r[0] === 1) {
+      let e = null;
+      if (o.kind === "hold") e = G.ents.get(r[4]);
+      else if (o.kind === "convoy") e = G.ents.get(r[6]);
+      else if (o.kind === "camp" && r[5] >= 0) e = G.ents.get(r[5]);
+      if (e) out.push([e.x, e.y, "obj", o.name, e]);
+      else out.push([o.x, o.y, "obj", o.name, null]);
+    } else if (r[0] === 0 && r[1] - G.tick <= co.warn * coHz()) out.push([o.x, o.y, "soon", `${o.name} ${coClock(r[1] - G.tick)}`, null]);
+  });
+  return out;
+}
+function siegeHud() {
+  const c = G.coop, co = c.info, st = c.st, el = $("coopPanel");
+  const bar = (f, cls) => `<span class="bar ${cls || ""}"><i style="width:${Math.round(Math.max(0, Math.min(1, f)) * 100)}%"></i></span>`;
+  let h = `<div class="cotitle">${esc(co.title)}<span>${esc(co.levelName)}</span></div>`;
+  if (!st) { if (h !== c.hudHtml) { c.hudHtml = h; el.innerHTML = h; } return; }
+  // the machine: how far it is built and when it marches; then, once out, its hull and how far it has walked
+  const col = st.col && st.col !== -1 ? G.ents.get(st.col[0]) : null;
+  if (st.col == null) {
+    const left = st.ta - G.tick, soon = left < 60 * coHz();
+    h += `<div class="sgcol${soon ? " warn" : ""}"><b>The Colossus</b><em>${Math.round(st.pg / 10)}% built</em>${bar(st.pg / 1000, "build")}` +
+      `<small>marches on the Keep in <b>${coClock(left)}</b></small></div>`;
+  } else if (col) {
+    const f = col.hp / (col.maxhp || 1);
+    h += `<div class="sgcol live"><b>Destroy the Colossus</b><em>${Math.round(f * 100)}%</em>${bar(f, "hull")}` +
+      (st.col[3] > 0 ? `<small class="ward">Aether Ward up: ${st.col[3]} to break</small>` : "") +
+      `<small>${st.col[2] ? "<b>in range of the Keep: shelling it</b>" : `on the Causeway, ${st.col[1]}% of the way`}</small></div>`;
+  }
+  if (st.keep) {
+    const f = st.keep[1] / st.keep[2];
+    h += `<div class="sgkeep${f < 0.5 ? " hot" : ""}"><b>${esc(co.keepName)}</b><em>${Math.round(f * 100)}%</em>${bar(f, "keep")}</div>`;
+  }
+  // the errands: what each one is, when, how it stands, and what it adds to the attack (or what spoiling it denied)
+  h += `<div class="sghead">The Combine's errands</div>`;
+  st.ob.forEach((r, i) => {
+    const o = co.objs[i], [s, t0, t1, n1, n2, n3] = r;
+    let stat = "", note = "", cls = ["wait", "live", "won", "lost"][s];
+    if (s === 0) {
+      const left = t0 - G.tick;
+      stat = left <= co.warn * coHz() ? `in ${coClock(left)}` : coClock(t0);
+      if (left <= co.warn * coHz()) cls += " soon";
+      note = `<small>adds: ${esc(o.gives)}</small>`;
+    } else if (s === 1) {
+      if (o.kind === "hold") { stat = coClock(t1 - G.tick); note = `<small>raze it before the timer runs out${n1 >= 0 ? `: ${n1}% left` : ""}</small>`; }
+      else if (o.kind === "convoy") { stat = `${n1} on the road`; note = `<small>${n2} wrecked, ${n3} through</small>`; }
+      else { stat = n1 === 2 ? `band ${n2}` : n1 === 1 ? "building" : "marching"; note = `<small>${n1 ? "raze the camp" : "stop the engineers"}${n1 === 2 ? ": it is mustering a war band" : ""}</small>`; }
+    } else if (s === 2) { stat = "spoiled"; note = `<small>${esc(o.denied)}</small>`; }
+    else {
+      stat = o.kind === "convoy" ? `${n3} of ${n1 + n2 + n3} through` : "carried out";
+      note = `<small>${esc(o.gives)}</small>`;
+    }
+    h += `<div class="sgobj ${cls}"><i>${SG_ICON[o.kind] || ""}</i><b>${esc(o.name)} <span>${esc(o.where)}</span></b><em>${stat}</em>${note}</div>`;
+  });
+  // the final attack as it stands
+  const [hp, armor, ward, dmg, range, bands, escort] = st.fa, [hp0, armor0, range0] = co.base;
+  const row = (label, val, up) => `<span class="${up ? "up" : ""}"><b>${val}</b>${label}</span>`;
+  h += `<div class="sghead">The final attack</div><div class="sgfa">` +
+    row("hull", hp.toLocaleString("en"), hp > hp0) + row("armour", armor, armor > armor0) + row("Bombard range", range0 + range, range > 0) +
+    row("shells", dmg > 100 ? `+${dmg - 100}%` : "plain", dmg > 100) + row("Aether Ward", ward ? ward.toLocaleString("en") : "none", ward > 0) +
+    row("war band", bands || "none", bands > 0) + row("escort", `${escort} supply`, false) + `</div>`;
+  if (h !== c.hudHtml) { c.hudHtml = h; el.innerHTML = h; }
+}
+function siegeMinimap(now, s) {
+  const c = G.coop;
+  c.info.roads.forEach((rd, i) => {
+    for (const [w, col] of i ? [[2.4, "rgba(0,0,0,.45)"], [1.1, "rgba(200,160,110,.85)"]] : [[3.6, "rgba(0,0,0,.55)"], [2, "rgba(236,226,196,.95)"]]) {
+      mctx.beginPath(); rd.pts.forEach(([x, y], j) => (j ? mctx.lineTo(x * s, y * s) : mctx.moveTo(x * s, y * s)));
+      mctx.lineWidth = w; mctx.strokeStyle = col; mctx.stroke();
+    }
+  });
+  c.pings = c.pings.filter((p) => now - p.t < p.dur);
+  for (const p of c.pings) {
+    const f = ((now - p.t) % 1200) / 1200, col = CO_COL[p.kind] || CO_COL.train;
+    mctx.beginPath(); mctx.arc(p.x * s, p.y * s, 3 + f * 13, 0, Math.PI * 2);
+    mctx.strokeStyle = `rgba(${col},${1 - f})`; mctx.lineWidth = 2; mctx.stroke();
+  }
+  for (const [x, y, kind, , e] of siegeTargets()) {
+    const col = CO_COL[kind], bl = 0.65 + 0.35 * Math.sin(now / 160);
+    mctx.save(); mctx.translate(x * s, y * s); mctx.fillStyle = `rgba(${col},${bl})`; mctx.strokeStyle = "#000"; mctx.lineWidth = 1;
+    if (kind === "colossus") { mctx.beginPath(); mctx.arc(0, 0, 5.5, 0, Math.PI * 2); mctx.fill(); mctx.stroke(); }
+    else if (e) { mctx.rotate(Math.PI / 4); mctx.fillRect(-3.5, -3.5, 7, 7); mctx.strokeRect(-3.5, -3.5, 7, 7); }
+    else { mctx.beginPath(); mctx.arc(0, 0, 4, 0, Math.PI * 2); mctx.stroke(); mctx.strokeStyle = `rgba(${col},${bl})`; mctx.lineWidth = 2; mctx.stroke(); }
+    mctx.restore();
+  }
+}
+function siegeDrawWorld(ctx, now) {
+  const c = G.coop, st = c.st;
+  for (const p of c.pings) {
+    const f = ((now - p.t) % 1200) / 1200, col = CO_COL[p.kind] || CO_COL.train;
+    R.ellipse(ctx, p.x, p.y, 20 + f * 60, (20 + f * 60) * 0.7, null, `rgba(${col},${0.9 * (1 - f)})`, 3);
+  }
+  // the minute before it marches: chevrons running out of the gantry down the Causeway
+  if (st && st.col == null && st.ta - G.tick < 60 * coHz() && !G.over) {
+    const p = c.info.roads[0].pts;
+    for (let k = 0; k < 9; k++) {
+      const i = Math.min(p.length - 2, 1 + k * 2), a = p[i], b = p[i + 1];
+      const ang = Math.atan2(b[1] - a[1], b[0] - a[0]), ph = ((now / 140 - k) % 9 + 9) % 9, al = ph < 2 ? 1 - ph / 2 : 0.15;
+      ctx.save(); ctx.translate(a[0], a[1]); ctx.rotate(ang);
+      ctx.beginPath(); ctx.moveTo(-12, -22); ctx.lineTo(9, 0); ctx.lineTo(-12, 22);
+      ctx.strokeStyle = `rgba(${CO_COL.colossus},${0.25 + 0.75 * al})`; ctx.lineWidth = 6; ctx.lineCap = "round"; ctx.lineJoin = "round"; ctx.stroke();
+      ctx.restore();
+    }
+  }
+  for (const [x, y, kind, label, e] of siegeTargets()) {
+    const col = `rgba(${CO_COL[kind]},.9)`;
+    if (e) {
+      const seen = entVisible(e), r = e.r + 10 + 2 * Math.sin(now / 200);
+      ctx.strokeStyle = col; ctx.lineWidth = 2.5;
+      for (let k = 0; k < 4; k++) { ctx.beginPath(); ctx.arc(x, y, r, k * Math.PI / 2 + 0.35, k * Math.PI / 2 + 1.22); ctx.stroke(); }
+      if (seen) continue;
+    } else {
+      // a site where an errand is about to begin (or one whose crew is still unseen): a dashed ring and its name
+      ctx.setLineDash([10, 8]); R.ellipse(ctx, x, y, 70, 49, null, col, 2.5); ctx.setLineDash([]);
+    }
+    ctx.font = "bold 15px Cinzel, serif"; ctx.textAlign = "center"; ctx.lineWidth = 3; ctx.strokeStyle = "#000"; ctx.fillStyle = col;
+    ctx.strokeText(label, x, y - 62); ctx.fillText(label, x, y - 62); ctx.textAlign = "left";
+  }
+}
+function siegeOver(m) {
+  const c = m.coop, el = $("overStats");
+  $("overText").textContent = c.won ? "Mission Complete" : "Mission Failed";
+  $("overText").style.color = c.won ? "#ecd08a" : "#ff8a6a";
+  const mm = Math.floor(m.secs / 60), ss = String(m.secs % 60).padStart(2, "0");
+  const cell = (label, val, cls) => `<div class="cocell${cls ? " " + cls : ""}"><b>${val}</b><span>${label}</span></div>`;
+  const spoiled = c.objs.filter((o) => o[2] === "won").length;
+  el.innerHTML = `<p class="cowhy">${esc(c.why)}</p><p class="muted">${esc(c.title)} · ${esc(c.level)} · ${mm}:${ss}</p>` +
+    `<div class="cogrid">` + cell("errands spoiled", `${spoiled} / ${c.objs.length}`, spoiled ? "good" : "") +
+    cell("Bellwether Keep", c.keep + "%", c.keep ? "good" : "bad") + (c.col >= 0 ? cell("the Colossus", c.col ? c.col + "%" : "destroyed", c.col ? "bad" : "good") : "") +
+    cell("raids faced", c.waves) + cell("hostiles destroyed", c.foes) + `</div>` +
+    `<p class="sgerr">` + c.objs.map(([name, where, st, frac]) => `<span class="${st}">${esc(name)} ${esc(where)}: ${st === "won" ? "spoiled" : st === "lost" ? (frac < 100 ? `${frac}% got through` : "carried out") : "never begun"}</span>`).join("") + `</p>` +
+    `<table><tr><th></th><th>Coal mined</th><th>Aether mined</th><th>Units built</th><th>Destroyed</th><th>Lost</th></tr>` +
+    m.stats.map((p) => `<tr><td><span class="swatch" style="background:${p.color}"></span>${esc(p.name)} <span class="muted">${p.faction === "court" ? "Verdant Court" : "Brass Concord"}</span></td>` +
+      `<td>${p.mined[0]}</td><td>${p.mined[1]}</td><td>${p.made}</td><td>${p.killed}</td><td>${p.lost}</td></tr>`).join("") + `</table>`;
+  $("coopSay").innerHTML = "";
 }
