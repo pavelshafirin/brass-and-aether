@@ -434,3 +434,5 @@ select.lvl { font-family: inherit; font-size: 14px; padding: 4px 6px; border-rad
 #overStats .cocell b { display: block; font: 700 21px "Cinzel", serif; color: #fff1c4; font-variant-numeric: tabular-nums; }
 #overStats .cocell span { font: 600 10.5px "Alegreya Sans", sans-serif; letter-spacing: .12em; text-transform: uppercase; color: #b9a983; }
 #overStats .cocell.good b { color: #b9f0a0; } #overStats .cocell.bad b { color: #ff9a7a; }
+#roomPanel.coop .roomNote { display: none; }      /* (the versus note about six commanders does not apply) */
+#netInfo:not(.hidden) ~ #coopPanel { top: 72px; }   /* online: below the connection read-out */
