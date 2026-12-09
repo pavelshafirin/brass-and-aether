@@ -1839,14 +1839,21 @@ class Game {
   }
 
   query(x, y, rad) {
+    // every entity in the cells the square round (x, y) touches, each once: a building is filed in every cell it
+    // covers, so it is taken only from the first of those cells inside the square (its top-left one there) -- the
+    // callers count, damage and pick from this list, and a 6x6 building listed four times took a splash four times
     const g = this.grid;
     const out = [];
-    const cy1 = fdiv(y + rad, 128) + 1, cx0 = fdiv(x - rad, 128), cx1 = fdiv(x + rad, 128) + 1;
-    for (let cy = fdiv(y - rad, 128); cy < cy1; cy++) {
+    const cy0 = fdiv(y - rad, 128), cy1 = fdiv(y + rad, 128) + 1, cx0 = fdiv(x - rad, 128), cx1 = fdiv(x + rad, 128) + 1;
+    for (let cy = cy0; cy < cy1; cy++) {
       for (let cx = cx0; cx < cx1; cx++) {
         const l = g.get(_gkey(cx, cy));
         if (l !== undefined && l.length) {
-          for (let i = 0; i < l.length; i++) out.push(l[i]);
+          for (let i = 0; i < l.length; i++) {
+            const e = l[i];
+            if (e.is_bld && (cx !== Math.max(cx0, fdiv(e.ox, 4)) || cy !== Math.max(cy0, fdiv(e.oy, 4)))) continue;
+            out.push(e);
+          }
         }
       }
     }
