@@ -4,11 +4,14 @@
 //   node dev/duel.js . duel rifleman archer [-v]      one match-up (a mix is written rifleman:8+surgeon:2)
 //   node dev/duel.js . matrix                         every combat unit against every other, equal cost
 //   node dev/duel.js . static                         armies against static defences, and time to kill key buildings
+//   node dev/duel.js . roles                          the intended counters (ROLES below) at three army sizes, without
+//                                                     and with upgrades: says which of them hold
 // Options: --supply (equal supply instead of equal cost), --budget N (army value, default 1500; supply 24),
 //   --ups 0|1|2 (0 none; 1 the unit's own researches + tier 1 weapons and armour; 2 everything, all tiers),
 //   --reps N (default 4, sides swapped every other one), --jobs N (parallel processes, default 8),
 //   --nodetect (cloaked units stay unseen), --json FILE (matrix results for later comparison),
-//   --diff FILE (matrix: show cells that changed against an earlier --json), --secs N (time limit, default 150).
+//   --diff FILE (matrix: show cells that changed against an earlier --json), --secs N (time limit, default 150),
+//   --no a,b (duel mode: leave these researches out, to see which one decides a match-up).
 // Both sides get a simple script for abilities (lightning, roots, stomp, snipe, tonic, overdrive, inferno ...), casters
 // start with full energy, and nobody kites: read the numbers as "a-move plus obvious spells".
 "use strict";
@@ -48,6 +51,32 @@ function bldCost(k) {
   if (!c) for (const [bk, o] of Object.entries(B)) if (o.convert && o.convert.to === k) c = bldCost(bk) + o.convert.cost[0] + o.convert.cost[1];
   return c;
 }
+
+// The intended counters: each unit and the units an equal-value army of it should beat when both just attack-move
+// (the "roles" mode checks them). Kept next to AGENTS.md's "Unit roles and counters".
+const ROLES = {
+  rifleman: "rocketeer sniper gyro swarm glimmerwing roc stormcaller",
+  flamer: "rifleman archer sentinel wolf",
+  rocketeer: "walker ironclad behemoth landship",
+  sniper: "stormcaller veilblade thornweaver",
+  spider: "sniper mortar stormcaller",
+  walker: "flamer spider archer wolf gyro swarm roc glimmerwing",
+  ironclad: "rifleman flamer walker archer sentinel boar wolf",
+  gyro: "ironclad mortar flamer sentinel boar behemoth",
+  dreadnought: "ironclad flamer sentinel boar behemoth",
+  landship: "ironclad walker rifleman archer sentinel dragon",
+  archer: "rocketeer gyro swarm roc glimmerwing wolf",
+  sentinel: "spider walker wolf boar rocketeer",
+  boar: "archer flamer spider rocketeer wolf",
+  wolf: "rocketeer sniper mortar stormcaller",
+  spitter: "gyro roc swarm flamer glimmerwing dreadnought",        // and Walkers and Ironclads once it has Venom Glands
+  stormcaller: "sentinel flamer walker",
+  swarm: "ironclad landship behemoth mortar",
+  roc: "gyro dreadnought glimmerwing swarm",
+  glimmerwing: "ironclad mortar flamer sentinel",
+  behemoth: "rifleman archer sentinel flamer walker wolf",
+  dragon: "rifleman archer roc gyro dreadnought",
+};
 
 // ------------------------------------------------------------------------------------------------ the field
 function newField(facA, facB) {
@@ -92,7 +121,7 @@ function giveUps(g, pidx, kinds, level) {
       }
       if (key === "tonic" && d.faction === "concord" && d.tags.includes("infantry") && !["surgeon", "sniper"].includes(k)) rel = true;
     }
-    if (!rel) continue;
+    if (!rel || (flags.no || "").split(",").includes(key)) continue;
     if (up.tiers) p.lvl[key] = level >= 2 ? up.tiers : 1; else p.ups.add(key);
   }
   void fac;
@@ -465,6 +494,32 @@ if (mode === "_worker") {
     const rb = {};
     for (const bk of blds) for (const k of COMBAT) { if (U[k].boss) continue; (rb[k] = rb[k] || {})[bk] = res[i++]; }
     for (const k of Object.keys(rb)) console.log(short(k).padEnd(8) + blds.map((bk) => { const r = rb[k][bk]; return (r.wins[0] ? r.secs.toFixed(0) : "-").padStart(13); }).join(""));
+  });
+} else if (mode === "roles") {
+  // every intended counter at 1000, 1500 and 2500 of army value (a boss: its own price), upgrade levels 0 and 1
+  const jobs = [], rows = [];
+  for (const [w, losers] of Object.entries(ROLES)) for (const l of losers.split(" ")) {
+    const boss = U[w].boss || U[l].boss;
+    const row = { w, l, at: [] };
+    for (const ups of [0, 1]) for (const budget of boss ? [Math.max(unitCost(w), unitCost(l))] : [1000, 1500, 2500]) {
+      row.at.push(jobs.length);
+      jobs.push([w, l, { ups, budget }]);
+    }
+    rows.push(row);
+  }
+  runJobs(jobs, opt, (res) => {
+    let bad = 0;
+    console.log("Intended counters: winner > loser, score at each army size (upgrades 0 | upgrades 1); ! = does not hold (average under +10)");
+    for (const r of rows) {
+      const sc = r.at.map((i) => res[i].score), half = sc.length / 2;
+      const avg = (a) => a.reduce((x, y) => x + y, 0) / a.length;
+      const a0 = avg(sc.slice(0, half)), a1 = avg(sc.slice(half));
+      const f = (v) => ((v >= 0 ? "+" : "-") + String(Math.round(Math.abs(v) * 100)).padStart(2, "0")).padStart(4);
+      const fail = (a0 < 0.1 ? "!" : " ") + (a1 < 0.1 ? "!" : " ");
+      if (fail.trim()) bad++;
+      console.log(`${fail} ${U[r.w].name.padEnd(20)} > ${U[r.l].name.padEnd(20)} ${sc.slice(0, half).map(f).join(" ")}  | ${sc.slice(half).map(f).join(" ")}    avg ${f(a0)} | ${f(a1)}`);
+    }
+    console.log(`${rows.length - bad} of ${rows.length} hold at both upgrade levels.`);
   });
 } else {
   console.log("modes: table | duel A B | matrix | static   (see the comment at the top of dev/duel.js)");

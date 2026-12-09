@@ -85,12 +85,55 @@ section, then check with `dev/bench.js` (`holdwall`, `holdgap` and `pushreturn` 
 
 * Distances in data are **tiles**, in the sim **pixels** (`T` = 32 px per tile). `speed` is tiles/s (`stat_speed`
   returns px/s), `radius` and `range` are tiles, `cd` is seconds between shots, `time` is build seconds.
-* Damage: `dmg` per shot, `bonus` per tag, `splash` radius in tiles, armor reduces damage by a percentage
-  (`armor_mult`). Upgrades are mostly `dmgPct` / percentage effects (`_effects`).
+* Damage: `dmg` per shot, `bonus` per tag of whatever is hit (each splash victim by its own tags, scaled by damage
+  research like `dmg`), `splash` radius in tiles. Armour: damage taken = 1 / (1 + 0.1 × armour) (`armor_mult`), so
+  every point is +10% effective health; `ap: "light"` halves the armour that counts, `"full"` ignores it, and
+  `antiBuilding` ignores the armour of buildings. Upgrades are mostly `dmgPct` / percentage effects (`_effects`).
 * `weapon` names the projectile or visual type and the default sound (`rifle`, `flame`, `autocannon`, `cannon`,
   `thorn`, ...). Visuals by weapon are in `handleEvent` (`game.js`) and the shot drawing in its rendering section.
 * A unit's id (`"walker"`, `"sentinel"`, ...) can differ from its display `name` ("Steam Walker", "Thornspear").
   `grep '"name"'` in `data.json` to map one to the other.
+
+## Unit roles and counters
+
+What each unit is for, at equal cost (checked by `node dev/duel.js . roles`; keep its `ROLES` table in step).
+Small arms (rifles, arrows, gatlings, bites) are held off by armour; `ap` and tag bonuses are the anti-armour tools.
+
+| Unit (id) | Role | Beats | Loses to |
+|---|---|---|---|
+| Rifleman | core ranged, anti-air | rocketeer, marksman, all light aircraft, casters | flamer, ironclad, behemoth, splash |
+| Flame Trooper (flamer) | anti-infantry splash | rifleman, archer, thornspear, wolf | walker, ironclad, boar, spitter, air |
+| Rocketeer | anti-armour, anti-building | walker, ironclad, behemoth, landship, towers | any cheap infantry, wolf, spider, boar |
+| Field Surgeon | heals infantry | | |
+| Marksman (sniper) | long-range caster killer (Snipe) | stormcaller, oracle, thornweaver, veilblade | anything that reaches it |
+| Clockwork Spider | fast raider, anti-infantry melee | marksman, mortar, casters, workers | walker, thornspear, boar, ironclad |
+| Steam Walker | armoured skirmisher, mobile anti-air | flamer, spider, archer, wolf, all aircraft | rocketeer, ironclad, thornspear, venom spitter, lightning |
+| Ironclad | main battle tank, splash | all light ground, walker, boar | rocketeer, behemoth (even), every aircraft |
+| Siege Mortar | siege, outranges towers | towers, buildings, standing clumps | everything that gets close, air |
+| Gyrocopter | air raider; Sky Rockets: air superiority | ground-only units, workers | rifleman, walker, archer, spitter, roc |
+| Dreadnought | capital airship (Flak Turret for AA) | all ground-only units | roc, gyro with rockets, massed anti-air |
+| Aerostat (balloon), Observation Tower | detectors | | |
+| Landship | boss: siege and tank | every ground army | rocketeer, swarm, venom spitter, air; slow |
+| Briar Archer | core ranged, fast, anti-air | rocketeer, light aircraft, wolf | flamer, ironclad, walker, boar, behemoth |
+| Thornspear (sentinel) | line holder, bonus vs machines and beasts | spider, walker, wolf, boar, rocketeer | flamer, ironclad, lightning, behemoth, air |
+| Lumen Oracle | support: wall, heal, mark | | marksman, raiders |
+| Stormcaller | area burst (lightning, light piercing) | thornspear, flamer, walker, clumps | wolf, spider, marksman, air |
+| Thornweaver | crowd control (roots, blight) | supports; roots pin aircraft with Deep Roots | everything alone |
+| Veilblade | cloaked assassin | workers, casters, anything without a detector | everything once detected |
+| Dire Wolf | fast swarm raider | rocketeer, marksman, mortar, stormcaller | flamer, thornspear, walker, boar, splash |
+| Thornback Boar | armoured charger | archer, rifleman (close), flamer, spider, rocketeer | thornspear, ironclad, spitter, air |
+| Bog Spitter | ranged anti-air and anti-armour (Venom) | all aircraft, flamer, boar; walker and ironclad with Venom | rifleman, archer, thornspear, behemoth |
+| Stinger Swarm | air melee, pierces all armour, ground only | ironclad, mortar, behemoth, landship | anything that shoots up |
+| Roc | air superiority, diving raider | gyro, dreadnought, glimmerwing, swarm | rifleman, archer, walker, spitter |
+| Glimmerwing | air siege, range 9 | buildings, towers, ground-only units | all anti-air |
+| Mossback Behemoth | capital beast: splash, siege, tank | all light ground, walker, towers | rocketeer, swarm, every aircraft |
+| Dusk Owl, Quillspire | detectors (owl: transport) | | |
+| Elder Dragon | boss: flying splash | every army without massed anti-air | landship, walker and venom-spitter masses, upgraded rocketeers |
+
+Static defence wins against its own cost in basic troops but not against twice it; Mortars, Glimmerwings and
+Behemoths break it. Gatling Tower: air and light ground; Cannon Tower: machines and heavy beasts; Thornspitter:
+ground; Quillspire: air and detection. Known soft spots: fully upgraded Riflemen and Archers outgrow Walkers, and a
+lone caster army proves little in an attack-move test (Thornweaver, Stormcaller, Marksman).
 
 ## Recipes
 
@@ -127,6 +170,16 @@ section, then check with `dev/bench.js` (`holdwall`, `holdgap` and `pushreturn` 
 
 * `node dev/soak.js . TF 4 10 [seed]`: a headless AI game (about 2 s per game minute for two players).
 * `node dev/bench.js`: movement scenarios.
+* `node dev/duel.js . table | duel A B | matrix | roles | static`: unit balance. Equal-cost (or `--supply`) armies
+  attack-moved into each other on a flat field with a simple ability script, with `--ups 0|1|2` research. `matrix`
+  is every combat unit against every other (`--json` / `--diff` to compare runs), `roles` checks the intended
+  counters (the `ROLES` table in the tool, the same as "Unit roles and counters" above), `static` is armies against
+  towers and time to raze buildings, `table` is cost efficiency. Results near ±20 are close fights that flip with
+  army size; read them as even.
+* `node dev/match.js . --games 24 --maps CF,IE,FB --matchups CF --minutes 20 --json out.json`: whole AI-vs-AI games
+  in parallel: win rates by faction, map and strategy, game length, economy and army over time, tech timings, and
+  per unit kind what was made, lost and dealt. `--report out.json` reprints a saved (even unfinished) run.
+* `node dev/econ.js . CF`: income per minute of N workers on a main base, both factions.
 * `node dev/ffx.js <url> --wait 2000 --eval "js" --shot out.png --console`: headless Firefox (no packages: WebDriver
   BiDi over Node's WebSocket). Opens a page, evaluates JavaScript in it, takes PNG screenshots, prints the console.
   Also a module (`launch()` → `goto`, `eval`, `shot`, `click`, `drag`, `key`). Each concurrent user needs its own

@@ -45,7 +45,7 @@ window.GAME_DATA = {
     0
    ],
    "supply": 1,
-   "time": 24,
+   "time": 20,
    "hp": 55,
    "armor": 0,
    "speed": 2.75,
@@ -70,13 +70,13 @@ window.GAME_DATA = {
     25
    ],
    "supply": 2,
-   "time": 32,
+   "time": 26,
    "hp": 90,
    "armor": 2,
    "speed": 2.5,
    "radius": 0.4,
-   "dmg": 2,
-   "splash": 0.9,
+   "dmg": 1.5,
+   "splash": 0.6,
    "bonus": {
     "infantry": 4.5
    },
@@ -92,7 +92,7 @@ window.GAME_DATA = {
    "requires": [
     "academy"
    ],
-   "desc": "Pressurised naphtha projector with a wide splash. Roasts packed infantry at close range (Thornspears, archers) and a pack of beasts; a few alone get picked off before they reach anything. Cannot hit air.",
+   "desc": "Pressurised naphtha projector whose flame washes over everything round its target. Roasts packed infantry at close range (Riflemen, archers, Thornspears) and scatters wolves; machines, boars and anything that out-ranges it (Walkers, Bog Spitters, lightning) beat it. Cannot hit air.",
    "faction": "concord"
   },
   "rocketeer": {
@@ -102,16 +102,16 @@ window.GAME_DATA = {
     25
    ],
    "supply": 2,
-   "time": 38,
+   "time": 30,
    "hp": 130,
    "armor": 0,
    "speed": 2.4,
    "radius": 0.36,
    "dmg": 26,
    "bonus": {
-    "mech": 20,
-    "heavy": 26,
-    "structure": 10
+    "mech": 24,
+    "heavy": 30,
+    "structure": 16
    },
    "range": 6.5,
    "cd": 2.4,
@@ -144,13 +144,13 @@ window.GAME_DATA = {
     50
    ],
    "supply": 1,
-   "time": 32,
+   "time": 26,
    "hp": 60,
    "armor": 1,
    "speed": 2.6,
    "radius": 0.32,
    "dmg": 0,
-   "heal": 2.5,
+   "heal": 8,
    "range": 4,
    "cd": 1,
    "sight": 9,
@@ -161,7 +161,7 @@ window.GAME_DATA = {
    "requires": [
     "academy"
    ],
-   "desc": "Tends wounded infantry nearby. Cannot attack.",
+   "desc": "Tends wounded infantry nearby, fast enough to matter between volleys. Cannot attack.",
    "faction": "concord"
   },
   "sniper": {
@@ -171,7 +171,7 @@ window.GAME_DATA = {
     100
    ],
    "supply": 2,
-   "time": 50,
+   "time": 40,
    "hp": 90,
    "armor": 0,
    "speed": 2.4,
@@ -180,7 +180,7 @@ window.GAME_DATA = {
    "bonus": {
     "infantry": 20
    },
-   "range": 10,
+   "range": 11,
    "cd": 2.5,
    "sight": 12,
    "tags": [
@@ -219,7 +219,7 @@ window.GAME_DATA = {
     25
    ],
    "supply": 2,
-   "time": 24,
+   "time": 20,
    "hp": 140,
    "armor": 1,
    "speed": 4.2,
@@ -247,9 +247,9 @@ window.GAME_DATA = {
     50
    ],
    "supply": 3,
-   "time": 40,
-   "hp": 250,
-   "armor": 4,
+   "time": 32,
+   "hp": 215,
+   "armor": 7,
    "speed": 1.6,
    "radius": 0.55,
    "dmg": 6,
@@ -265,7 +265,7 @@ window.GAME_DATA = {
    "traits": [
     "Fires on the move"
    ],
-   "desc": "Two-legged boiler-driven war machine with twin autocannons that keep firing while it walks, so it can back away and shoot. Armoured against small arms: it wears down archers, wolves and aircraft, but Rocketeers, Thornspears, Bog Spitters, lightning and Ironclads break it. Slow: quicker units can catch it or run rings round it.",
+   "desc": "Two-legged boiler-driven war machine with twin autocannons that keep firing while it walks, so it can back away and shoot. Thick plate against small arms: it wears down Riflemen, archers, wolves and aircraft, but armour-piercing weapons go through it (Rocketeers, Ironclads, lightning, venom) and Thornspears bring it down. Slow: quicker units can catch it or run rings round it.",
    "targets": "both",
    "faction": "concord"
   },
@@ -276,7 +276,7 @@ window.GAME_DATA = {
     175
    ],
    "supply": 4,
-   "time": 84,
+   "time": 64,
    "hp": 580,
    "armor": 8,
    "speed": 1.9,
@@ -312,7 +312,7 @@ window.GAME_DATA = {
     150
    ],
    "supply": 3,
-   "time": 70,
+   "time": 56,
    "hp": 160,
    "armor": 2,
    "speed": 1.6,
@@ -352,7 +352,7 @@ window.GAME_DATA = {
     50
    ],
    "supply": 2,
-   "time": 30,
+   "time": 26,
    "hp": 100,
    "armor": 1,
    "speed": 4.6,
@@ -386,7 +386,7 @@ window.GAME_DATA = {
     75
    ],
    "supply": 2,
-   "time": 35,
+   "time": 30,
    "hp": 220,
    "armor": 2,
    "speed": 2.8,
@@ -414,7 +414,7 @@ window.GAME_DATA = {
     300
    ],
    "supply": 6,
-   "time": 97,
+   "time": 80,
    "hp": 850,
    "armor": 5,
    "speed": 1.4,
@@ -462,7 +462,7 @@ window.GAME_DATA = {
     100
    ],
    "supply": 2,
-   "time": 42,
+   "time": 34,
    "hp": 140,
    "armor": 0,
    "speed": 2.4,
@@ -552,7 +552,7 @@ window.GAME_DATA = {
     50
    ],
    "supply": 1,
-   "time": 24,
+   "time": 20,
    "hp": 65,
    "armor": 0,
    "speed": 3.0,
@@ -584,15 +584,15 @@ window.GAME_DATA = {
     75
    ],
    "supply": 1,
-   "time": 26,
-   "hp": 100,
+   "time": 21,
+   "hp": 105,
    "armor": 2,
    "speed": 2.65,
    "radius": 0.34,
    "dmg": 6.5,
    "bonus": {
     "mech": 3,
-    "beast": 3
+    "beast": 2
    },
    "range": 1.4,
    "cd": 0.8,
@@ -614,7 +614,7 @@ window.GAME_DATA = {
     100
    ],
    "supply": 2,
-   "time": 38,
+   "time": 30,
    "hp": 60,
    "armor": 0,
    "speed": 2.6,
@@ -669,7 +669,7 @@ window.GAME_DATA = {
     75
    ],
    "supply": 2,
-   "time": 40,
+   "time": 32,
    "hp": 100,
    "armor": 1,
    "speed": 3.2,
@@ -703,7 +703,7 @@ window.GAME_DATA = {
     125
    ],
    "supply": 3,
-   "time": 63,
+   "time": 48,
    "hp": 70,
    "armor": 0,
    "speed": 2.2,
@@ -743,7 +743,7 @@ window.GAME_DATA = {
     200
    ],
    "supply": 4,
-   "time": 70,
+   "time": 56,
    "hp": 200,
    "armor": 1,
    "speed": 2.0,
@@ -807,7 +807,7 @@ window.GAME_DATA = {
    ],
    "supply": 2,
    "time": 30,
-   "hp": 210,
+   "hp": 220,
    "armor": 4,
    "speed": 3.0,
    "radius": 0.48,
@@ -901,7 +901,7 @@ window.GAME_DATA = {
     125
    ],
    "supply": 3,
-   "time": 60,
+   "time": 48,
    "hp": 250,
    "armor": 2,
    "speed": 4.2,
@@ -939,8 +939,8 @@ window.GAME_DATA = {
     325
    ],
    "supply": 6,
-   "time": 79,
-   "hp": 750,
+   "time": 64,
+   "hp": 720,
    "armor": 6,
    "speed": 1.7,
    "radius": 1.15,
@@ -965,7 +965,7 @@ window.GAME_DATA = {
     "shrine"
    ],
    "regen": 3,
-   "desc": "Living hill of moss and muscle. Smashes an area with each blow, ignores the armour of buildings and regenerates on Bloom. Bark Ward: the first hit it takes wraps it in living bark that soaks up to 160 damage for 2 seconds (then 30 seconds to regrow). Stomp (T): shakes the ground, hurting nearby enemy ground units and throwing back all but the heaviest. Up to 2 Briar Archers can climb onto its back and shoot from there (they can't climb down). Costs 3 charges.",
+   "desc": "Living hill of moss and muscle. Smashes an area with each blow that partly pierces armour, ignores the armour of buildings and regenerates on Bloom. Bark Ward: the first hit it takes wraps it in living bark that soaks up to 160 damage for 2 seconds (then 30 seconds to regrow). Stomp (T): shakes the ground, hurting nearby enemy ground units and throwing back all but the heaviest. Up to 2 Briar Archers can climb onto its back and shoot from there (they can't climb down). Costs 3 charges.",
    "faction": "court",
    "antiBuilding": true,
    "stomp": {
@@ -987,7 +987,8 @@ window.GAME_DATA = {
    },
    "traits": [
     "Bark Ward: absorbs 160 damage"
-   ]
+   ],
+   "ap": "light"
   },
   "thornweaver": {
    "name": "Thornweaver",
@@ -996,7 +997,7 @@ window.GAME_DATA = {
     200
    ],
    "supply": 3,
-   "time": 80,
+   "time": 60,
    "hp": 170,
    "armor": 1,
    "speed": 2.1,
@@ -1047,7 +1048,7 @@ window.GAME_DATA = {
     100
    ],
    "supply": 2,
-   "time": 40,
+   "time": 32,
    "hp": 160,
    "armor": 1,
    "speed": 3.4,
@@ -1079,8 +1080,8 @@ window.GAME_DATA = {
    ],
    "supply": 8,
    "time": 180,
-   "hp": 2400,
-   "armor": 5,
+   "hp": 2700,
+   "armor": 6,
    "speed": 3.1,
    "radius": 1.1,
    "dmg": 28,
@@ -1166,8 +1167,8 @@ window.GAME_DATA = {
    ],
    "supply": 8,
    "time": 120,
-   "hp": 2600,
-   "armor": 12,
+   "hp": 3400,
+   "armor": 10,
    "speed": 1.15,
    "radius": 1.45,
    "dmg": 85,
@@ -1185,7 +1186,6 @@ window.GAME_DATA = {
    "weapon": "cannon",
    "targets": "ground",
    "ap": "full",
-   "armoredAsBuilding": true,
    "overdrive": {
     "radius": 7,
     "duration": 10,
@@ -1272,13 +1272,12 @@ window.GAME_DATA = {
    ],
    "traits": [
     "Boss: one at a time",
-    "Counts as a building: anti-building attacks ignore its armour",
     "Bow cannon: double damage to buildings, aimed by turning the hull",
     "Side flamethrowers cover only their own flank",
     "Two anti-air turrets aft",
     "Boiler Overdrive (E): allies nearby attack and move faster, machines repaired"
    ],
-   "desc": "A land battleship rolled out of a Landship Slipway: a slow, enormously armoured siege engine that drives forwards or in reverse. Its great bow cannon (aimed by turning the whole hull) pierces all armour and does double damage to buildings; flamethrowers on each flank roast anything that swarms it, and two turrets aft shoot at aircraft. Boiler Overdrive (E): for 10s your units within 7 tiles attack 25% faster and move 15% faster, and machines among them are repaired (45s cooldown). Engineers can repair it.",
+   "desc": "A land battleship rolled out of a Landship Slipway: a slow, enormously armoured siege engine (only armour-piercing weapons really hurt it) that drives forwards or in reverse. Its great bow cannon (aimed by turning the whole hull) pierces all armour and does double damage to buildings; flamethrowers on each flank roast anything that swarms it, and two turrets aft shoot at aircraft. Boiler Overdrive (E): for 10s your units within 7 tiles attack 25% faster and move 15% faster, and machines among them are repaired (45s cooldown). Engineers can repair it.",
    "unpushable": true
   }
  },
@@ -1289,7 +1288,7 @@ window.GAME_DATA = {
     400,
     0
    ],
-   "time": 88,
+   "time": 76,
    "hp": 1500,
    "armor": 8,
    "size": 4,
@@ -1313,7 +1312,7 @@ window.GAME_DATA = {
     100,
     0
    ],
-   "time": 28,
+   "time": 24,
    "hp": 400,
    "armor": 6,
    "size": 2,
@@ -1350,7 +1349,7 @@ window.GAME_DATA = {
     150,
     0
    ],
-   "time": 56,
+   "time": 46,
    "hp": 1000,
    "armor": 6,
    "size": 3,
@@ -1375,7 +1374,7 @@ window.GAME_DATA = {
     150,
     50
    ],
-   "time": 44,
+   "time": 38,
    "hp": 750,
    "armor": 6,
    "size": 3,
@@ -1404,7 +1403,7 @@ window.GAME_DATA = {
     150,
     100
    ],
-   "time": 56,
+   "time": 48,
    "hp": 1250,
    "armor": 6,
    "size": 4,
@@ -1468,7 +1467,7 @@ window.GAME_DATA = {
     150,
     100
    ],
-   "time": 44,
+   "time": 38,
    "hp": 750,
    "armor": 6,
    "size": 3,
@@ -1553,7 +1552,7 @@ window.GAME_DATA = {
     200,
     150
    ],
-   "time": 62,
+   "time": 54,
    "hp": 1100,
    "armor": 6,
    "size": 4,
@@ -1650,7 +1649,7 @@ window.GAME_DATA = {
     0,
     350
    ],
-   "time": 88,
+   "time": 76,
    "hp": 1500,
    "armor": 8,
    "size": 4,
@@ -1716,7 +1715,7 @@ window.GAME_DATA = {
     0,
     150
    ],
-   "time": 50,
+   "time": 42,
    "hp": 900,
    "armor": 6,
    "size": 3,
@@ -1742,7 +1741,7 @@ window.GAME_DATA = {
     0,
     150
    ],
-   "time": 50,
+   "time": 42,
    "hp": 800,
    "armor": 6,
    "size": 3,
@@ -1769,7 +1768,7 @@ window.GAME_DATA = {
     100,
     100
    ],
-   "time": 50,
+   "time": 42,
    "hp": 700,
    "armor": 6,
    "size": 3,
@@ -1793,7 +1792,7 @@ window.GAME_DATA = {
     0,
     150
    ],
-   "time": 44,
+   "time": 40,
    "hp": 800,
    "armor": 6,
    "size": 3,
@@ -1816,7 +1815,7 @@ window.GAME_DATA = {
     100,
     100
    ],
-   "time": 50,
+   "time": 42,
    "hp": 700,
    "armor": 6,
    "size": 3,
@@ -1842,7 +1841,7 @@ window.GAME_DATA = {
     100,
     150
    ],
-   "time": 55,
+   "time": 48,
    "hp": 850,
    "armor": 6,
    "size": 3,
@@ -2572,9 +2571,9 @@ window.GAME_DATA = {
      "flamer"
     ],
     "dmgPct": 20,
-    "splashPct": 50
+    "splashPct": 30
    },
-   "desc": "Flame Troopers: +20% damage and 50% wider splash."
+   "desc": "Flame Troopers: +20% damage and 30% wider splash."
   },
   "veteranDrill": {
    "name": "Veteran Drill",
