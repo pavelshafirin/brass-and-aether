@@ -248,17 +248,18 @@
     const W = K.rnd(41);
     for (let i = 0; i < 16; i++) {
       const x = 10 + W() * 108, y = 32 + W() * 20 + Math.abs(x - 64) * -0.15, L = 5 + W() * 6;
-      for (let j = 0; j < L; j++) K.circle(g, x + Math.sin(j * 0.6) * 0.6, y + j * 1.1, 1.25 - j / L * 0.6, K.mix("#7a4ab0", "#efe0ff", j / L));
+      const wc = i % 2 ? K.mix(col, "#2a1a30", 0.15) : "#7a4ab0";           // half the racemes bloom in the owner's colour
+      for (let j = 0; j < L; j++) K.circle(g, x + Math.sin(j * 0.6) * 0.6, y + j * 1.1, 1.25 - j / L * 0.6, K.mix(wc, "#efe0ff", j / L));
     }
     // cloths in the owner's colour hanging from the low boughs
-    for (const [x, y] of [[30, 48], [96, 46]]) K.banner(g, x, y, 5, 15, col, "leaf");
+    for (const [x, y, w, h] of [[24, 46, 6.4, 20], [38, 49, 6.4, 18], [89, 44, 6.4, 19], [103, 47, 6.4, 20], [57, 56, 5, 15], [69, 56, 5, 15]]) K.banner(g, x, y, w, h, col, "leaf");
     // hanging lanterns (cords; the glass glows in anim)
-    for (const [x, y] of GROVE.lanterns) { K.line(g, x, y - 7, x, y - 1.5, "#2a1a0c", 0.6); lantern(g, x, y); }
+    for (const [x, y] of GROVE.lanterns) { K.line(g, x, y - 7, x, y - 1.5, "#2a1a0c", 0.6); lantern(g, x, y, K.mix("#ffe8a0", col, 0.5)); }
     // ivy on the trunk
     K.vine(g, 50, 46, 22, 3); K.vine(g, 78, 44, 26, -3);
     g.restore();
   }
-  function lantern(g, x, y) { K.poly(g, [[x - 2, y - 1.5], [x, y - 3.5], [x + 2, y - 1.5]], "#5a3a1a", OUT, 0.4); K.ellipse(g, x, y + 0.6, 2, 2.4, "#ffe8a0", OUT, 0.5); K.line(g, x - 2, y + 0.6, x + 2, y + 0.6, "rgba(90,60,20,.6)", 0.4); }
+  function lantern(g, x, y, glass = "#ffe8a0") { K.poly(g, [[x - 2, y - 1.5], [x, y - 3.5], [x + 2, y - 1.5]], "#5a3a1a", OUT, 0.4); K.ellipse(g, x, y + 0.6, 2, 2.4, glass, OUT, 0.5); K.line(g, x - 2, y + 0.6, x + 2, y + 0.6, "rgba(90,60,20,.6)", 0.4); }
   function timberFrame(g, x, top, w, bot) {
     const c = "#4a3220";
     for (let xx = x; xx <= x + w; xx += 11) K.line(g, xx, top, xx, bot, c, 2.2, "butt");
@@ -267,7 +268,7 @@
   }
   function groveAnim(g, col, s, t, x, smoke) {
     const N = GROVE.N, k = s / N; g.scale(k, k);
-    for (const [lx, ly] of GROVE.lanterns) K.glow(g, lx, ly + 0.5, 8 + Math.sin(t * 2.3 + lx) * 0.8, "#ffd070", 0.55);
+    for (const [lx, ly] of GROVE.lanterns) K.glow(g, lx, ly + 0.5, 8 + Math.sin(t * 2.3 + lx) * 0.8, K.mix("#ffd070", col, 0.55), 0.6);
     K.glow(g, 64, 90, 16 + Math.sin(t * 1.4) * 1.5, "#ffc070", 0.28);
     K.glow(g, 64, 118, 14 + Math.sin(t * 0.9) * 1.2, "#a0f0ff", 0.3);
     // drifting motes of light
