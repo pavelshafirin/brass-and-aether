@@ -1698,8 +1698,38 @@ const R = (() => {
     g.drawImage(previewBase(pv, size), 0, 0);
     const shadow = (on) => { g.shadowColor = on ? "rgba(0,0,0,.6)" : "rgba(0,0,0,0)"; g.shadowBlur = on ? 3 * k : 0; g.shadowOffsetX = g.shadowOffsetY = on ? 1 * k : 0; };
     g.lineJoin = "round";
-    // other bases: a gold lozenge; spires: a pale obelisk; relics: a violet gem
-    for (const [x, y] of pv.bases || []) {
+    // a co-op mission's rail lines (opt.tracks, points in tiles): a dark bed under a pale dashed line, a tunnel mouth at each end
+    for (const tk of opt.tracks || []) {
+      for (const [lw, col, dash] of [[4, "#000a", []], [2, "#e9d9a8", [5, 4]]]) {
+        g.beginPath(); tk.pts.forEach(([x, y], i) => (i ? g.lineTo(px(x), px(y)) : g.moveTo(px(x), px(y))));
+        g.lineWidth = lw * k; g.strokeStyle = col; g.setLineDash(dash.map((v) => v * k)); g.stroke();
+      }
+      g.setLineDash([]);
+      for (const [x, y] of [tk.pts[0], tk.pts[tk.pts.length - 1]]) { g.beginPath(); g.arc(px(x), px(y), 4 * k, 0, TAU); g.fillStyle = "#1a1410"; g.fill(); g.strokeStyle = "#e9d9a8"; g.lineWidth = 1.5 * k; g.stroke(); }
+    }
+    // what each base holds: its coal patches as dark lumps, its vents as glowing aether (true positions, never smaller
+    // than a few pixels so the small picture still reads); older hosts send only the bases: a gold lozenge for each
+    if (pv.res) {
+      const tp = size / pv.size;
+      for (const [kind, x, y, w, h] of pv.res) {
+        const cx = px(x + w / 2), cy = px(y + h / 2);
+        if (kind === 1) {
+          const r0 = Math.max(1.5 * tp, 3 * k);
+          const gl = g.createRadialGradient(cx, cy, 0, cx, cy, r0 * 2.2); gl.addColorStop(0, "rgba(140,220,255,.75)"); gl.addColorStop(1, "rgba(80,170,255,0)");
+          g.fillStyle = gl; g.beginPath(); g.arc(cx, cy, r0 * 2.2, 0, TAU); g.fill();
+          shadow(true); g.beginPath(); g.arc(cx, cy, r0, 0, TAU); g.fillStyle = "#7fd4ff"; g.fill();
+          shadow(false); g.strokeStyle = "#0d2a40"; g.lineWidth = 1 * k; g.stroke();
+          g.beginPath(); g.arc(cx - r0 * 0.3, cy - r0 * 0.3, r0 * 0.35, 0, TAU); g.fillStyle = "rgba(240,252,255,.9)"; g.fill();
+        } else {
+          const ww = Math.max(w * tp, 3.6 * k), hh = Math.max(h * tp, 2.4 * k);
+          shadow(true); g.fillStyle = "#24232a"; g.beginPath(); g.ellipse(cx, cy, ww / 2, hh / 2, 0, 0, TAU); g.fill();
+          shadow(false); g.strokeStyle = "#a9a6b4"; g.lineWidth = 0.8 * k; g.stroke();
+          g.fillStyle = "rgba(200,200,215,.55)"; g.fillRect(cx - ww * 0.25, cy - hh * 0.25, ww * 0.18, hh * 0.18);
+        }
+      }
+    }
+    // spires: a pale obelisk; relics: a violet gem
+    for (const [x, y] of pv.res ? [] : pv.bases || []) {
       const cx = px(x), cy = px(y), r0 = 3.4 * k;
       shadow(true); g.beginPath(); g.moveTo(cx, cy - r0); g.lineTo(cx + r0, cy); g.lineTo(cx, cy + r0); g.lineTo(cx - r0, cy); g.closePath(); g.fillStyle = "#e8c46a"; g.fill();
       shadow(false); g.strokeStyle = "#2a1c08"; g.lineWidth = 1.1 * k; g.stroke();
@@ -1798,6 +1828,8 @@ const R = (() => {
 
   // ---------- resources
   function coal(ctx, x, y, frac, t, id) {
+    // the detailed coal and vents in buildings/resources.js take over when loaded; this simpler art is the fallback
+    if (typeof RES2 !== "undefined") return RES2.coal(ctx, x, y, frac, t, id);
     // footprint 64x32 centred on (x,y)
     ellipse(ctx, x, y + 3, 34, 15, "rgba(25,20,15,.45)");
     const n = 4 + Math.ceil(frac * 7);
@@ -1815,6 +1847,7 @@ const R = (() => {
     }
   }
   function vent(ctx, x, y, frac, t) {
+    if (typeof RES2 !== "undefined") return RES2.vent(ctx, x, y, frac, t);
     // a natural rift: cracked stone around a glowing fissure, crystal growths and luminous wisps curling up
     if (frac <= 0) {
       // exhausted: a cold, dark scar with dead grey crystals and no light or vapour
@@ -5338,6 +5371,9 @@ const R = (() => {
     extra = extra || {};
     const work = !!((extra.fl || 0) & 64);
     if (coopBuilding[kind]) return coopBuilding[kind](ctx, col, s, t, extra);       // co-op mission kinds
+    // the faction buildings are drawn by the building set in buildings/ (B2: a detailed body baked once per kind,
+    // colour and state, with a light animated layer over it); the older art below stays for the mission's neutral kinds
+    if (typeof B2 !== "undefined" && B2.has(kind)) return B2.draw(ctx, kind, col, s, t, extra);
     if (kind === "mine") return buildingFlat(ctx, kind, col, s, t, extra);
     if (kind === "roost" || kind === "slipway") return bossBuilding(ctx, kind, col, s, t, extra);
     if (kind === "spire" || kind === "relic") {

@@ -401,7 +401,7 @@ function drawMapPreview(r) {
   // sharp on any screen: one canvas pixel per device pixel of its box
   const px = Math.round((cv.clientWidth || 264) * (window.devicePixelRatio || 1));
   if (cv.width !== px || cv.height !== px) cv.width = cv.height = px;
-  R.mapPreview(cv, pv, { colors: COLORS, owner: mapOwners(r) });
+  R.mapPreview(cv, pv, { colors: COLORS, owner: mapOwners(r), tracks: r.coop && r.coop.tracks });
   cv.setAttribute("aria-label", `Map preview: ${pv.starts.length} starts`);
   if (mapBig && mapBig.isConnected) showMapBig(r);       // the large view follows the room
 }
@@ -420,12 +420,13 @@ function showMapBig(r) {
   const css = Math.max(264, Math.min(innerWidth - 40, innerHeight - 110, 880)), px = Math.round(css * (window.devicePixelRatio || 1));
   cv.style.width = cv.style.height = css + "px";
   if (cv.width !== px) cv.width = cv.height = px;
-  R.mapPreview(cv, r.preview, { colors: COLORS, owner: mapOwners(r) });
+  R.mapPreview(cv, r.preview, { colors: COLORS, owner: mapOwners(r), tracks: r.coop && r.coop.tracks });
   cv.setAttribute("aria-label", `Map: ${cur ? cur.name : r.map}`);
   const key = (mark, text) => `<span style="white-space:nowrap">${mark} ${text}</span>`;
   mapBig.lastChild.innerHTML = `<b style="font:700 17px var(--f-display,serif);letter-spacing:.06em;color:#e8c46a">${esc(cur ? cur.name : "")}</b>`
     + key('<span style="display:inline-block;width:13px;height:13px;border-radius:50%;background:#c0392b;border:2px solid #fff;vertical-align:-3px"></span>', "start")
-    + key('<span style="color:#e8c46a">&#9670;</span>', "expansion")
+    + key('<span style="display:inline-block;width:14px;height:9px;border-radius:50%;background:#24232a;border:1px solid #a9a6b4;vertical-align:-1px"></span>', "coal")
+    + key('<span style="display:inline-block;width:11px;height:11px;border-radius:50%;background:#7fd4ff;box-shadow:0 0 6px #7fd4ff;vertical-align:-1px"></span>', "aether vent")
     + key('<span style="color:#e4ebff">&#9650;</span>', "Ancient Spire")
     + key('<span style="color:#c070ff">&#11042;</span>', "Relic Engine");
   if (!mapBig.isConnected) document.body.appendChild(mapBig);
@@ -559,6 +560,26 @@ function startGame(m) {
   MUSIC.setState("game");
   send({ t: "ready" });
   if (!loopRunning) { loopRunning = true; requestAnimationFrame(frame); }
+  prewarmBuildings();
+}
+function prewarmBuildings() {
+  // Each building's detailed body is baked the first time it is drawn (10-30 ms for the big ones), which would hitch
+  // the frame where a new kind first goes up. Bake every player's faction buildings in their colour now, one per
+  // timer slice while the countdown runs, at the screen's own scale so the bakes are the ones play will use.
+  if (typeof B2 === "undefined") return;
+  const g = document.createElement("canvas").getContext("2d"), z = devicePixelRatio * ((G.cam && G.cam.z) || 1);
+  const jobs = [], game = G;
+  for (const p of G.players) {
+    if (!p || !p.faction) continue;
+    for (const [k, b] of Object.entries(D.buildings)) if (b.faction === p.faction && B2.has(k)) jobs.push([k, p.color, b.size * T]);
+  }
+  const step = () => {
+    if (G !== game || !jobs.length) return;
+    const [k, col, s] = jobs.shift();
+    g.setTransform(z, 0, 0, z, 0, 0); R.building(g, k, col, s, 0, { face: 0, fl: 0 });
+    setTimeout(step, 0);
+  };
+  setTimeout(step, 0);
 }
 
 function endGame() {
@@ -2963,7 +2984,8 @@ function frame(now) {
       // qk / qp: what it is making and how far along; wl: a temporary building's remaining life (Thornwall grows / withers)
       const wq = e.extra && e.extra.q && !e.extra.qw ? e.extra.q[0] : null;
       const em = R.building(ctx, e.kind, col, s, t + e.id, { face: e.face, fl: e.fl | (wq ? 64 : 0), ch: e.extra && e.extra.ch, cc: e.extra && e.extra.cc, dry: e.extra && e.extra.dry,
-        cp: e.extra && e.extra.cp, cc2: e.extra && e.extra.cpp != null ? myColor(e.extra.cpp) : undefined, qk: wq ? wq[0] : undefined, qp: wq ? wq[1] : 0, wl: e.extra && e.extra.wl });
+        cp: e.extra && e.extra.cp, cc2: e.extra && e.extra.cpp != null ? myColor(e.extra.cpp) : undefined, qk: wq ? wq[0] : undefined, qp: wq ? wq[1] : 0, wl: e.extra && e.extra.wl,
+        sa: e.fireT ? (performance.now() - e.fireT) / 1000 : 99, boss: e.extra });
       R.setShotAge(99);
       ctx.globalAlpha = 1;
       for (const [px, py, inten] of em) {
@@ -3493,20 +3515,8 @@ function coopRoom(r) {
   brief.insertAdjacentHTML("beforeend", `<p class="coobj">Destroy <b>${co.need}</b> trains. The mission fails if <b>${co.lose}</b> get through.</p>` +
     `<p class="small foe"><span class="swatch" style="background:${esc(co.color)}"></span>Against the ${esc(co.enemy)}</p>`);
   notes.innerHTML = `<h3>Briefing</h3><ul>` + co.brief.map((t) => `<li>${esc(t)}</li>`).join("") + `</ul>`;
-  // the rail lines over the map picture
-  const pv = r.preview, cv = $("mapPreview");
-  if (pv) {
-    const g = cv.getContext("2d"), k = cv.width / pv.size;
-    for (const tk of co.tracks) {
-      for (const [w, col, dash] of [[4, "#000a", []], [2, "#e9d9a8", [5, 4]]]) {
-        g.beginPath(); tk.pts.forEach(([x, y], i) => (i ? g.lineTo(x * k, y * k) : g.moveTo(x * k, y * k)));
-        g.lineWidth = w; g.strokeStyle = col; g.setLineDash(dash); g.lineJoin = "round"; g.stroke();
-      }
-      g.setLineDash([]);
-      for (const [x, y] of [tk.pts[0], tk.pts[tk.pts.length - 1]]) { g.beginPath(); g.arc(x * k, y * k, 4, 0, Math.PI * 2); g.fillStyle = "#1a1410"; g.fill(); g.strokeStyle = "#e9d9a8"; g.lineWidth = 1.5; g.stroke(); }
-    }
-    cv.setAttribute("aria-label", "Mission map: two commanders' starts in the south, two rail lines across the north");
-  }
+  // (the rail lines are painted into the map picture itself: R.mapPreview with tracks, so the large view has them too)
+  if (r.preview) $("mapPreview").setAttribute("aria-label", "Mission map with its rail lines");
 }
 
 // ---- the game

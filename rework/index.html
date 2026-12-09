@@ -4,6 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Brass &amp; Aether</title>
+<link rel="icon" type="image/svg+xml" href="favicon.svg">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Cinzel:wght@500;700;900&family=IM+Fell+English:ital@0;1&family=Alegreya+Sans:wght@400;500;700;800&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="style.css">
@@ -76,7 +77,7 @@ html.menu-ready #cine .menu { opacity: 1; }
 #roomPanel .roomHead { display: flex; align-items: baseline; gap: 12px; border-bottom: 1px solid #0009; box-shadow: 0 1px 0 #ffc89a22; margin-bottom: 10px; }
 #roomPanel .roomHead h2 { border: 0; box-shadow: none; margin: 0; padding-bottom: 6px; flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 #roomCount { font: 600 12px var(--f-ui); letter-spacing: .14em; text-transform: uppercase; color: var(--dim); white-space: nowrap; }
-#cine { --mapW: clamp(168px, 12.5vw, 224px); }
+#cine { --mapW: clamp(168px, 16vw, 460px); }      /* (grows with big screens: a fixed cap left a postage stamp at 2560 px) */
 #cine .menu #roomPanel { position: static; width: min(820px, calc(100% - var(--mapW) - 64px)); }
 #roomPanel .roomGrid { display: block; }
 #roomPanel .roomSeats { container-type: inline-size; min-width: 0; }
@@ -210,7 +211,8 @@ html.menu-ready #cine .menu { opacity: 1; }
 #roomPanel .slot { background: #0d0906b8; box-shadow: inset 0 0 0 1px #c39a451f; }
 #roomPanel .mapFrame { box-shadow: 0 0 0 1px #c39a4566, 0 10px 30px #000c; }
 /* the map stands alone in the lit corner of the scene, so it and its words sit on one pane of glass */
-#roomPanel .roomMap select { font-size: 13px; padding: 4px 3px; }
+#roomPanel .roomMap select { font-size: clamp(13px, .7vw, 17px); padding: 4px 3px; }
+#roomPanel .roomMap .small { font-size: clamp(13px, .68vw, 16px); }
 /* the scene's caption shares the bottom bar's line with a room's chat when the frame is not wide enough for both */
 @media (max-width: 1680px) { #cine:has(#roomPanel:not(.hidden)) .caption { display: none; } }
 #roomPanel .roomMap { padding: 8px; border-radius: 3px; background: #0d0906b8; box-shadow: inset 0 0 0 1px #c39a451f;
@@ -436,6 +438,13 @@ html.menu-ready #cine .menu { opacity: 1; }
 <script src="audio.js"></script>
 <script src="music.js"></script>
 <script src="render.js"></script>
+<script src="buildings/kit.js"></script>
+<script src="buildings/exemplars.js"></script>
+<script src="buildings/concord_a.js"></script>
+<script src="buildings/concord_b.js"></script>
+<script src="buildings/court_a.js"></script>
+<script src="buildings/court_b.js"></script>
+<script src="buildings/resources.js"></script>
 <script src="game.js"></script>
 <script src="tutorial.js"></script>
 <script src="logos.js"></script>
