@@ -108,6 +108,9 @@ function newField(facA, facB) {
 function giveUps(g, pidx, kinds, level) {
   const p = g.players[pidx];
   if (!level) return;
+  // only researches some building of the side's own faction (or a shared one) offers
+  const offered = new Set();
+  for (const b of Object.values(B)) if (!b.faction || b.faction === p.faction) for (const r of b.research || []) offered.add(r);
   const fac = p.faction;
   for (const [key, up] of Object.entries(UP)) {
     const eff = up.effect || {};
@@ -123,7 +126,7 @@ function giveUps(g, pidx, kinds, level) {
       }
       if (key === "tonic" && d.faction === "concord" && d.tags.includes("infantry") && !["surgeon", "sniper"].includes(k)) rel = true;
     }
-    if (!rel || (flags.no || "").split(",").includes(key)) continue;
+    if (!rel || !offered.has(key) || (flags.no || "").split(",").includes(key)) continue;
     if (up.tiers) p.lvl[key] = level >= 2 ? up.tiers : 1; else p.ups.add(key);
   }
   void fac;
