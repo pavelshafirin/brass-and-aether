@@ -1,0 +1,189 @@
+<!doctype html>
+<!-- Art gallery: every unit, building and icon drawn with the game's own R.unit / R.building / R.icon, at game scale
+     and enlarged, in several facings, team colours and states, with the in-game shadow, owner ring, selection ring and
+     health bar (drawn by R.unitDecor / R.hpBar like game.js does). For checking the art for consistency.
+     Serve the repo root (python3 -m http.server) and open /dev/gallery.html
+       ?sec=units|air|buildings|icons|fx   one section only      ?only=walker,ironclad   only these kinds
+       ?z=1.6                               scale of the "game scale" samples (the in-game zoom)
+       ?bg=grass|dirt|snow|dark             ground colour        ?t=2.5   freeze the animation clock at this time -->
+<html><head><meta charset="utf-8"><title>Brass &amp; Aether art gallery</title>
+<style>
+  body { margin: 0; background: #1a1612; color: #e8dcc0; font: 13px Georgia, serif; }
+  h2 { margin: 14px 16px 6px; font: bold 18px Georgia, serif; color: #ecd08a; }
+  .grid { display: flex; flex-wrap: wrap; gap: 8px; padding: 0 12px; }
+  .card { background: #2a241c; border: 1px solid #4a3e2a; border-radius: 4px; padding: 4px; }
+  .card b { display: block; font-size: 12px; color: #ecd08a; margin: 0 2px 2px; white-space: nowrap; overflow: hidden; }
+  canvas { display: block; }
+  .icons { display: flex; flex-wrap: wrap; gap: 6px; padding: 0 12px; }
+  .ic { text-align: center; width: 64px; font-size: 9px; color: #b8a888; overflow: hidden; }
+  .ic canvas { margin: 0 auto; background: #241e16; border: 1px solid #4a3e2a; }
+</style></head>
+<body>
+<script src="../data.js"></script>
+<script src="../render.js"></script>
+<script>
+"use strict";
+const T = 32, D = window.GAME_DATA, Q = new URLSearchParams(location.search);
+const SEC = Q.get("sec"), ONLY = Q.get("only") ? Q.get("only").split(",") : null, Z = Number(Q.get("z") || 1.6);
+const FREEZE = Q.get("t") != null ? Number(Q.get("t")) : null;
+const BG = { grass: "#56603a", dirt: "#6b5a3e", snow: "#c9ccd0", dark: "#2a2e22" }[Q.get("bg") || "grass"];
+const COLORS = ["#c0392b", "#2e6fd8", "#3f9d4b", "#d9a21b", "#8e4fc2", "#1fa3a0"];
+const want = (k) => !ONLY || ONLY.includes(k);
+const show = (s) => !SEC || SEC === s;
+const draws = [];        // per-frame redraw callbacks (the art is animated)
+
+function section(title) { const h = document.createElement("h2"); h.textContent = title; document.body.appendChild(h); const g = document.createElement("div"); g.className = "grid"; document.body.appendChild(g); return g; }
+function card(parent, title, w, h) {
+  const c = document.createElement("div"); c.className = "card";
+  const b = document.createElement("b"); b.textContent = title; c.appendChild(b);
+  const cv = document.createElement("canvas"); cv.width = w; cv.height = h; c.appendChild(cv); parent.appendChild(c);
+  return cv.getContext("2d");
+}
+// a fake entity like the client's, enough for R.unitDecor and the art
+function ent(kind, owner, face, state) {
+  const u = D.units[kind];
+  return { kind, owner, face, r: u.radius * T, air: !!(u.tags.includes("air")), hp: state === "hurt" ? u.hp * 0.35 : u.hp * (state === "atk" ? 0.7 : 1), maxhp: u.hp,
+    fl: state === "move" ? 1 : 0, id: 7, anim: 0, ab: u.energy ? { energy: [u.energy.max * 0.6, u.energy.max] } : null };
+}
+// draws one unit the way the game does (shadow, owner ring, selection ring, body, health bar)
+function drawUnit(ctx, e, t, opt) {
+  const col = COLORS[e.owner];
+  if (e.fl & 1) e.anim = t * 1.0;
+  R.setShotAge(opt.atk ? (t * 0.9) % (opt.cd || 1.2) : 99);
+  if (R.unitDecor) {
+    R.unitDecor(ctx, e, col, { sel: opt.sel && !e.air ? "#7dff6a" : null });
+    if (e.air && opt.sel) { R.ellipse(ctx, e.x, e.y + 2, e.r + 3, (e.r + 3) * 0.75, null, "rgba(0,0,0,.5)", 3.4); R.ellipse(ctx, e.x, e.y + 2, e.r + 3, (e.r + 3) * 0.75, null, "#7dff6a", 1.8); }
+  }
+  else {
+    if (e.air) R.circle(ctx, e.x + 18, e.y + 26, e.r * 0.85, "rgba(0,0,0,.25)", col + "99", 1.4);
+    else { R.ellipse(ctx, e.x + 2, e.y + 3, e.r * 0.95, e.r * 0.7, "rgba(0,0,0,.28)"); R.ellipse(ctx, e.x, e.y + 2, e.r + 2, (e.r + 2) * 0.72, null, col + "8c", 1.5); }
+    if (opt.sel) R.ellipse(ctx, e.x, e.y + 2, e.r + 3, (e.r + 3) * 0.8, null, "#6f6", 1.6);
+  }
+  ctx.save(); ctx.translate(e.x, e.y + (e.air ? Math.sin(t * 1.6) * 1.5 : 0)); ctx.rotate(e.face);
+  const sc = R.unitScale ? R.unitScale(e.kind) : (D.units[e.kind].tags.includes("infantry") ? 1.3 : 1);
+  ctx.scale(sc, sc);
+  R.unit(ctx, e.kind, col, e.anim + e.id, e.fl, t + e.id * 0.37, opt.trel || 0);
+  ctx.restore();
+  R.setShotAge(99);
+  if (opt.bar !== false) {
+    if (R.hpBar) R.hpBar(ctx, e.x, e.y - e.r * (e.air ? 1.25 : 1.05) - 10, Math.round(Math.max(18, Math.min(60, e.r * 2.3))), e.hp / e.maxhp, e.maxhp, e.ab ? 0.6 : 0, e.r > 0.65 * T ? 4 : 3);
+    else {
+      const f = e.hp / e.maxhp, bw = Math.max(18, e.r * 2.2), bx = e.x - bw / 2, by = e.y - e.r - 9;
+      ctx.fillStyle = "rgba(0,0,0,.75)"; ctx.fillRect(bx - 1, by - 1, bw + 2, 5);
+      ctx.fillStyle = f > 0.6 ? "#5fd35f" : f > 0.3 ? "#e3c94a" : "#e0503a"; ctx.fillRect(bx, by, bw * f, 3);
+    }
+  }
+}
+
+const FACES = [0, Math.PI / 2, Math.PI, -Math.PI / 2, -2.4];
+function unitCards(filter, title) {
+  const g = section(title);
+  for (const [kind, u] of Object.entries(D.units)) {
+    if (!want(kind) || !filter(u)) continue;
+    const big = 3, cell = Math.max(46, u.radius * T * 2.6 * Z + 14) | 0;
+    const W = Math.max(cell * 7 + 10, 200) + 150, H = Math.max(150, cell * 2 + 30);
+    const ctx = card(g, `${u.name} (${kind}) r=${u.radius} hp=${u.hp}${u.boss ? " BOSS" : ""}`, W, H);
+    const cd = u.cd || 1.2;
+    draws.push((t) => {
+      ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.fillStyle = BG; ctx.fillRect(0, 0, W, H);
+      // enlarged, facing down-right, selected and in combat
+      ctx.save(); ctx.beginPath(); ctx.rect(0, 0, 146, H); ctx.clip();
+      const sb = Math.min(big, 60 / (u.radius * T + 10));
+      ctx.translate(73, H / 2 + 6); ctx.scale(sb, sb);
+      drawUnit(ctx, Object.assign(ent(kind, 0, -0.6, "atk"), { x: 0, y: 0 }), t, { atk: true, cd, sel: true });
+      ctx.restore();
+      ctx.strokeStyle = "rgba(0,0,0,.4)"; ctx.beginPath(); ctx.moveTo(146.5, 0); ctx.lineTo(146.5, H); ctx.stroke();
+      // game scale: row 1 idle in five facings + moving + attacking; row 2 the six team colours (one hurt)
+      ctx.save(); ctx.translate(150, 0); ctx.scale(Z, Z);
+      const c = cell / Z;
+      FACES.forEach((f, i) => drawUnit(ctx, Object.assign(ent(kind, 0, f, "idle"), { x: c * (i + 0.5), y: c * 0.62 }), t, {}));
+      drawUnit(ctx, Object.assign(ent(kind, 0, 0.3, "move"), { x: c * 5.5, y: c * 0.62 }), t, {});
+      drawUnit(ctx, Object.assign(ent(kind, 0, -0.3, "atk"), { x: c * 6.5, y: c * 0.62 }), t, { atk: true, cd });
+      COLORS.forEach((_, i) => drawUnit(ctx, Object.assign(ent(kind, i, -0.6 + i * 0.5, i === 5 ? "hurt" : "idle"), { x: c * (i + 0.5), y: c * 1.62 }), t, { sel: i === 1 }));
+      ctx.restore();
+    });
+  }
+}
+
+if (show("units")) unitCards((u) => !u.tags.includes("air") && !u.boss, "Ground units");
+if (show("air")) unitCards((u) => u.tags.includes("air") || u.boss, "Air units and bosses");
+
+if (show("buildings")) {
+  const g = section("Buildings (game scale, team red / blue, building at 40% and damaged at 30%)");
+  for (const [kind, b] of Object.entries(D.buildings)) {
+    if (!want(kind)) continue;
+    const s = b.size * T * Z * 0.75, W = s * 3 + 40, H = s * 1.9 + 40;
+    const ctx = card(g, `${b.name} (${kind}) ${b.size}x${b.size}`, W, H);
+    draws.push((t) => {
+      ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.fillStyle = BG; ctx.fillRect(0, 0, W, H);
+      const k = Z * 0.75, bs = b.size * T;
+      const one = (x, y, col, mode) => {
+        ctx.save(); ctx.translate(x, y); ctx.scale(k, k);
+        const e = { kind, owner: 0, x: bs / 2, y: bs / 2, ox: 0, oy: 0, w: b.size, h: b.size, isBld: true, hp: b.hp, maxhp: b.hp, fl: mode === "work" ? 64 : 0, extra: {} };
+        if (mode === "cons") {
+          const p = 0.4;
+          if (R.construction) R.construction(ctx, kind, col, bs, t, p);
+          else {
+            ctx.save(); ctx.beginPath(); ctx.rect(-60, bs - (bs * 2.2) * p, bs + 120, (bs * 2.2) * p + 10); ctx.clip();
+            R.building(ctx, kind, col, bs, t, { face: 0, fl: 0 }); ctx.restore();
+            ctx.globalAlpha = 0.25; R.building(ctx, kind, col, bs, 0, { face: 0, fl: 0 }); ctx.globalAlpha = 1;
+            if (b.faction !== "court") R.scaffold(ctx, bs, p);
+          }
+        } else {
+          R.building(ctx, kind, col, bs, t, { face: Math.sin(t * 0.5) * 2, fl: mode === "work" ? 64 : 0, qk: mode === "work" && b.trains ? b.trains[0] : undefined, qp: 40 });
+          if (mode === "hurt" && R.damageFx) R.damageFx(ctx, e, bs, t, 0.3);
+        }
+        ctx.restore();
+      };
+      one(10, 10, COLORS[0], "work");
+      one(20 + bs * k, 10, COLORS[1], "idle");
+      one(10, 30 + bs * k, COLORS[3], "cons");
+      one(20 + bs * k, 30 + bs * k, COLORS[2], "hurt");
+      // footprint outlines so the drawing's size can be judged against the tiles it covers
+      ctx.strokeStyle = "rgba(255,255,255,.25)"; ctx.setLineDash([3, 3]);
+      for (const [x, y] of [[10, 10], [20 + bs * k, 10], [10, 30 + bs * k], [20 + bs * k, 30 + bs * k]]) ctx.strokeRect(x + 0.5, y + 0.5, bs * k, bs * k);
+      ctx.setLineDash([]);
+      // the enlarged one
+      ctx.save(); ctx.translate(30 + bs * k * 2, 10); const kb = Math.min(2.2, (W - 40 - bs * k * 2) / bs); ctx.scale(kb, kb);
+      R.building(ctx, kind, COLORS[0], bs, t, { face: 0.6, fl: 64 }); ctx.restore();
+    });
+  }
+}
+
+if (show("icons")) {
+  const g = document.createElement("div");
+  const h = document.createElement("h2"); h.textContent = "Icons (R.icon at 48 px and the command card size)"; document.body.appendChild(h);
+  g.className = "icons"; document.body.appendChild(g);
+  const cmdKinds = ["move", "attack", "stop", "hold", "patrolCmd", "gather", "repair", "build", "rally", "cancel", "back", "snipe", "unload", "groundCmd",
+    "addonCmd", "autoCmd", "blightCmd", "bloomCmd", "bloomSeedCmd", "boostCmd", "burrowCmd", "camoCmd", "dropCmd", "entangleCmd", "landCmd", "takeoffCmd",
+    "lightningCmd", "markCmd", "mirrorCmd", "miteCmd", "roarCmd", "rootCmd", "rootsCmd", "sacrificeCmd", "sdCmd", "sowCmd", "stompCmd", "tonicCmd", "veilCmd", "wallCmd"];
+  const kinds = [...Object.keys(D.units), ...Object.keys(D.buildings), ...Object.keys(D.upgrades), ...cmdKinds].filter(want);
+  for (const k of kinds) {
+    const d = document.createElement("div"); d.className = "ic";
+    const cv = document.createElement("canvas"); cv.width = cv.height = 52; d.appendChild(cv);
+    cv.getContext("2d").drawImage(R.icon(k, COLORS[1], 48), 2, 2);
+    d.appendChild(document.createTextNode(k)); g.appendChild(d);
+  }
+  for (const k of ["coal", "aether", "supply"]) {
+    const d = document.createElement("div"); d.className = "ic";
+    const cv = document.createElement("canvas"); cv.width = cv.height = 52; d.appendChild(cv);
+    cv.getContext("2d").drawImage(R.resIcon(k, 40), 6, 6);
+    d.appendChild(document.createTextNode(k)); g.appendChild(d);
+  }
+}
+
+if (show("fx") && R.fxGallery) {
+  const g = section("Effects");
+  R.fxGallery(g, card, draws, BG);
+}
+
+const t0 = performance.now();
+function loop(now) {
+  const t = FREEZE != null ? FREEZE : (now - t0) / 1000 + 1;
+  for (const d of draws) d(t);
+  if (FREEZE == null) requestAnimationFrame(loop);
+}
+requestAnimationFrame(loop);
+window.GALLERY_READY = true;
+</script>
+</body></html>
