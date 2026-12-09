@@ -9333,8 +9333,9 @@ const LocalServer = (() => {
   }
 
   // A small picture of a fixed map for the room panel: one character per 2x2 tiles ("0"-"2" open ground by level,
-  // "w" water, "b" bridge, "r" rock or cliff, "f" woods), with the starts (map order: seats[n] says which player gets which),
-  // the other bases, spires and relics in tiles. The generated map has none: it is unexplored until played.
+  // "w" water, "b" bridge, "r" rock or cliff, "f" woods) and the full map run-length coded (tl), with the starts (map
+  // order: seats[n] says which player gets which), the other bases, spires and relics in tiles. The generated map has
+  // none: it is unexplored until played.
   const previews = new Map();
   function map_preview(id) {
     if (!MAPS[id].fixed) return null;
@@ -9348,7 +9349,16 @@ const LocalServer = (() => {
       const i = Math.min(S - 1, y * 2 + 1) * S + Math.min(S - 1, x * 2 + 1), t = gm.terrain[i];
       cells += t === WATER ? "w" : t === BRIDGE ? "b" : t === FOREST ? "f" : t === ROCK || t === CLIFF ? "r" : String(Math.min(2, gm.level[i]));
     }
-    const pv = { size: S, n, theme: map_theme(id, 0), cells, starts: gm.starts.map(([x, y]) => [x + 2, y + 2]), seats: MAPS[id].seats,
+    // the whole map for the room's painted picture (R.mapPreview), run-length coded: one letter per run of like tiles
+    // ("A" + terrain * 3 + level, terrain as in the game: 0 ground .. 6 bridge), then the run's length if over one
+    let tl = "", run = 0, prev = -1;
+    for (let i = 0; i <= S * S; i++) {
+      const c = i < S * S ? gm.terrain[i] * 3 + Math.min(2, gm.level[i]) : -2;
+      if (c === prev) { run++; continue; }
+      if (prev >= 0) tl += String.fromCharCode(65 + prev) + (run > 1 ? run : "");
+      prev = c; run = 1;
+    }
+    const pv = { size: S, n, theme: map_theme(id, 0), cells, tl, starts: gm.starts.map(([x, y]) => [x + 2, y + 2]), seats: MAPS[id].seats,
                  bases: gm.bases.map(([x, y], k) => [Math.round(x), Math.round(y), gm.tags[k]]).filter((b) => b[2] !== "main"),
                  spires: gm.spires.map(([x, y]) => [x + 1, y + 1]), relics: gm.relics.map(([x, y]) => [x + 1, y + 1]) };
     previews.set(id, pv);
