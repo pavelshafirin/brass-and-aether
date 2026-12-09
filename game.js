@@ -494,7 +494,7 @@ function startGame(m) {
     lastAttackAlert: -99999, hover: null, cardSig: "", idleIdx: 0, hallIdx: 0,
   };
   G.hz = m.hz || 20; window.BA_STEP = 1000 / G.hz;      // game ticks per second (the transports pace snapshots by it)
-  G.terrainCanvas = R.terrain(w, h, T, terrain, levels, m.seed);
+  G.terrainCanvas = R.terrain(w, h, T, terrain, levels, m.seed, m.map && m.map.theme);
   // minimap layers: full-colour terrain (inside vision) over a greyed-out copy (outside vision)
   const mk = () => { const c = document.createElement("canvas"); c.width = c.height = 200; return c; };
   G.mmColor = mk(); G.mmColor.getContext("2d").drawImage(G.terrainCanvas, 0, 0, 200, 200);

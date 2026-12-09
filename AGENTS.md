@@ -123,6 +123,21 @@ section, then check with `dev/bench.js` (`holdwall`, `holdgap` and `pushreturn` 
    on-page fallback.) The dev tools load `sim_bundle.js` with `vm.runInThisContext` after setting
    `globalThis.GAME_DATA`, and you can do the same in your own scratch scripts.
 
+## Dev tools (in `dev/`, need Node 20+; nothing to install)
+
+* `node dev/soak.js . TF 4 10 [seed]`: a headless AI game (about 2 s per game minute for two players).
+* `node dev/bench.js`: movement scenarios.
+* `node dev/ffx.js <url> --wait 2000 --eval "js" --shot out.png --console`: headless Firefox (no packages: WebDriver
+  BiDi over Node's WebSocket). Opens a page, evaluates JavaScript in it, takes PNG screenshots, prints the console.
+  Also a module (`launch()` → `goto`, `eval`, `shot`, `click`, `drag`, `key`). Each concurrent user needs its own
+  `--port`.
+* `node dev/play.js --base http://localhost:8000/ --map CF --ais 1 --auto --secs 120 --shot out.png`: starts a real
+  game in headless Firefox and screenshots it. `--auto` makes a hard computer player drive your own seat too (the
+  server's `start` message takes `auto: true`), so the page shows a real battle. `--eval` runs in the page first
+  (`G` is the client's game state, `G.cam` the camera, `send()` / `cmd()` talk to the sim).
+* `globalThis.SIM` also exports `Tutorial, MAPS, FIXED_MAPS, build_fixed_map, gen_map, map_theme, map_code` for
+  tools that load `sim_bundle.js` with `vm.runInThisContext` (see the top of `dev/soak.js`).
+
 ## Gotchas
 
 * **`data.js` must match `data.json`.** The page uses one and the simulation the other, so a change to only one
@@ -141,5 +156,5 @@ section, then check with `dev/bench.js` (`holdwall`, `holdgap` and `pushreturn` 
   `sim_bundle.js` with `build_fixed_map` added to the `SIM` export) and fix every error. `rot6` maps are drawn for
   one 60-degree wedge; turned tiles round unevenly, so leave gaps a tile or two wider than on mirrored maps.
 * `config.js` holds the TURN relay settings used for online play. Leave it alone unless asked.
-* Commits often go straight to `main` (the owner tests from GitHub). Keep one commit per coherent change, with a
-  message that says what changed in the game.
+* The rework lives on the `rework` branch; `main` is what GitHub Pages serves, so don't push to it unless the owner
+  asks. Keep one commit per coherent change, with a message that says what changed in the game.

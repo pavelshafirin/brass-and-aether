@@ -143,8 +143,11 @@ const DIRS = [[1, 0, 1.0], [-1, 0, 1.0], [0, 1, 1.0], [0, -1, 1.0],
 
 
 // --------------------------------------------------------------------------- map
-// terrain codes: 0 ground, 1 rock, 2 water, 3 cliff, 4 ramp (passable, not buildable)
-const GROUND = 0, ROCK = 1, WATER = 2, CLIFF = 3, RAMP = 4, FOREST = 5;    // forest: woodland, impassable on foot
+// terrain codes: 0 ground, 1 rock, 2 water, 3 cliff, 4 ramp (passable, not buildable), 5 forest (woodland,
+// impassable on foot), 6 bridge (over water: passable, not buildable)
+const GROUND = 0, ROCK = 1, WATER = 2, CLIFF = 3, RAMP = 4, FOREST = 5, BRIDGE = 6;
+// tiles you can walk on but not build on
+function no_build(t) { return t === RAMP || t === BRIDGE; }
 const BLOCKING = [ROCK, WATER, CLIFF, FOREST];
 
 
@@ -154,20 +157,20 @@ const BLOCKING = [ROCK, WATER, CLIFF, FOREST];
 // same bases and an equally distant relic. `seats`: which start (in the map's own order, see build_fixed_map) each
 // player slot gets, by player count; `teams`: fixed teams by slot (2v2 map), by player count.
 const MAPS = {
-  "FB": { name: "Foundry Basin", size: 148, players: 4, sym: "mirror4", fixed: true,
+  "FB": { name: "Foundry Basin", theme: "snow", size: 148, players: 4, sym: "mirror4", fixed: true,
           seats: { 2: [0, 3], 3: [0, 3, 1], 4: [0, 3, 1, 2] },
           desc: "Four players, one in each corner of a basin broken up by lakes, mesas and woods: a sheltered natural and an exposed third each, two rich bases by the central hill." },
-  "TF": { name: "Twinforge Front", size: 148, players: 4, sym: "mirror4", fixed: true, team_map: true,
+  "TF": { name: "Twinforge Front", theme: "volcanic", size: 148, players: 4, sym: "mirror4", fixed: true, team_map: true,
           seats: { 2: [0, 3], 3: [0, 1, 2], 4: [0, 1, 2, 3] }, teams: { 3: [0, 0, 1], 4: [0, 0, 1, 1] },
           desc: "2v2: allies start side by side (seats 1-2 against 3-4). Each team holds two sheltered and two exposed bases; two rich bases lie between the fronts." },
-  "CF": { name: "Copperfen", size: 128, players: 2, sym: "rot2", fixed: true, seats: { 2: [0, 1] },
+  "CF": { name: "Copperfen", theme: "temperate", size: 128, players: 2, sym: "rot2", fixed: true, seats: { 2: [0, 1] },
           desc: "Compact duel: a main and three expansions each, short attack paths through the fen, split into lanes by woods, ponds and a stream, with a hunters' trail through the woods." },
-  "IE": { name: "Ironwood Expanse", size: 152, players: 2, sym: "rot2", fixed: true, seats: { 2: [0, 1] },
+  "IE": { name: "Ironwood Expanse", theme: "temperate", size: 152, players: 2, sym: "rot2", fixed: true, seats: { 2: [0, 1] },
           desc: "Large duel: five bases each and a long way between the mains, past mesas, lakes and forests with hunters' trails through them." },
   // the tutorial's own map (never offered in the lobby)
-  "TU": { name: "Training Grounds", size: 56, players: 2, sym: "rot2", fixed: true, hidden: true, seats: { 2: [0, 1] },
+  "TU": { name: "Training Grounds", theme: "temperate", size: 56, players: 2, sym: "rot2", fixed: true, hidden: true, seats: { 2: [0, 1] },
           desc: "The tutorial's small valley: your base in one corner, the Court outpost in the other." },
-  "HX": { name: "Sixfold Crown", size: 176, players: 6, sym: "rot6", fixed: true,
+  "HX": { name: "Sixfold Crown", theme: "volcanic", size: 176, players: 6, sym: "rot6", fixed: true,
           seats: { 2: [0, 3], 3: [0, 2, 4], 4: [0, 1, 3, 4], 5: [0, 1, 2, 3, 4], 6: [0, 1, 2, 3, 4, 5] },
           desc: "Six thrones round a caldera, every one alike: a high main, a sheltered natural, a rich base on the crater's rim, and a contested base and watch spire between each pair of neighbours. The relic waits on the crater hill in the middle, open to all." },
   "WL": { name: "Uncharted Wilds", size: 128, players: 4, sym: "none", style: "wild", blind: true, desc: "Irregular, unmirrored and unexplored: you only learn the land by scouting it." },
@@ -175,6 +178,10 @@ const MAPS = {
 const MAP_ALIAS = { "CR": "FB", "HL": "FB", "TR": "CF", "RB": "IE" };   // retired random maps
 const DEFAULT_MAP = { 1: "CF", 2: "CF", 3: "FB", 4: "TF", 5: "HX", 6: "HX" };   // by player count
 const MAP_MAX = 192;                  // largest map side (scratch arrays are sized for it)
+
+// how a map is painted (client): its own theme, or for the generated map one picked by the seed
+const THEMES = ["temperate", "snow", "volcanic"];
+function map_theme(id, seed) { return MAPS[id].theme || THEMES[pmod(seed || 0, THEMES.length)]; }
 
 // a map code: just the id for fixed maps ("FB"); id + seed for the generated one, e.g. "WL-48213"
 function map_code(id, seed) { return MAPS[id] && MAPS[id].fixed ? id : id + "-" + seed; }
@@ -202,6 +209,8 @@ function parse_map_code(code) {
 //   forest: woodland shapes (painted like rock and water; woods block sight as well as feet)
 //   trails: shapes cut back to open ground through woods and rock after everything else, for narrow shortcuts
 //           (any other way narrower than three tiles is filled in)
+//   bridges: shapes laid over water as walkable deck (tile BRIDGE), e.g. {l: [[x, y], [x, y]], w: 2.4}
+// MAPS[id].theme: how the client paints it ("temperate", "snow" or "volcanic": there water is lava)
 // shapes: {c: [x, y, r]} circle, {s: [x0, y0, x1, y1, r]} thick line, {r: [x0, y0, x1, y1]} box,
 //         {l: [[x, y], ...], w} thick polyline of half-width w (belts of woodland, ridges), {p: [[x, y], ...]} polygon;
 //         j: edge wobble (tiles)
@@ -404,6 +413,12 @@ function build_fixed_map(id) {
     if (terrain[i] === FOREST || terrain[i] === ROCK) terrain[i] = GROUND;
     if (!BLOCKING.includes(terrain[i])) trail_t[i] = k + 1;
   }));
+  // bridges: water under a bridge shape becomes deck you can walk (not build) on; each must actually span water
+  (spec.bridges || []).forEach((sh, k) => {
+    let n = 0;
+    cover(sh, (i) => { if (terrain[i] === WATER) { terrain[i] = BRIDGE; n++; } });
+    if (!n) errors.push(`bridge ${k + 1} crosses no water`);
+  });
   // ---- checks: everything on flat open ground, and reachable on foot from the first start
   const things = res.map((r) => r.slice(0, 5)).concat(SP, RL);
   for (let i = 0; i < things.length; i++) {
@@ -2842,7 +2857,7 @@ Object.assign(Game.prototype, {
     if (known_only) {
       for (let y = ty; y < ty + s; y++) {
         for (let x = tx; x < tx + s; x++) {
-          if (this.base_block[y * W + x] || this.terrain[y * W + x] === RAMP) {
+          if (this.base_block[y * W + x] || no_build(this.terrain[y * W + x])) {
             return false;
           }
         }
@@ -2856,7 +2871,7 @@ Object.assign(Game.prototype, {
     } else {
       for (let y = ty; y < ty + s; y++) {
         for (let x = tx; x < tx + s; x++) {
-          if (this.block[y * W + x] || this.terrain[y * W + x] === RAMP) {
+          if (this.block[y * W + x] || no_build(this.terrain[y * W + x])) {
             return false;
           }
         }
@@ -4047,7 +4062,7 @@ Object.assign(Game.prototype, {
   wall_fits(tx, ty) {
     if (tx < 0 || ty < 0 || tx + 2 > W || ty + 2 > H) return false;
     for (let y = ty; y < ty + 2; y++) for (let x = tx; x < tx + 2; x++) {
-      if (this.block[y * W + x] || this.terrain[y * W + x] === RAMP) return false;
+      if (this.block[y * W + x] || no_build(this.terrain[y * W + x])) return false;
     }
     return true;
   },
@@ -5224,6 +5239,7 @@ Object.assign(Game.prototype, {
   start_msg() {
     return {"t": "start", "seed": this.seed, "w": W, "h": H, "hz": TICK,
             "map": {"id": this.map_id, "name": MAPS[this.map_id].name, "code": map_code(this.map_id, this.seed), "blind": !!MAPS[this.map_id].blind,
+                    "theme": map_theme(this.map_id, this.seed),
                     "players": MAPS[this.map_id].players, "teams": !!MAPS[this.map_id].team_map},
             "tutorial": !!this.tutorial,
             "terrain": Array.from(this.terrain).join(""),
@@ -9317,7 +9333,7 @@ const LocalServer = (() => {
   }
 
   // A small picture of a fixed map for the room panel: one character per 2x2 tiles ("0"-"2" open ground by level,
-  // "w" water, "r" rock or cliff, "f" woods), with the starts (map order: seats[n] says which player gets which),
+  // "w" water, "b" bridge, "r" rock or cliff, "f" woods), with the starts (map order: seats[n] says which player gets which),
   // the other bases, spires and relics in tiles. The generated map has none: it is unexplored until played.
   const previews = new Map();
   function map_preview(id) {
@@ -9330,9 +9346,9 @@ const LocalServer = (() => {
     let cells = "";
     for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) {
       const i = Math.min(S - 1, y * 2 + 1) * S + Math.min(S - 1, x * 2 + 1), t = gm.terrain[i];
-      cells += t === WATER ? "w" : t === FOREST ? "f" : t === ROCK || t === CLIFF ? "r" : String(Math.min(2, gm.level[i]));
+      cells += t === WATER ? "w" : t === BRIDGE ? "b" : t === FOREST ? "f" : t === ROCK || t === CLIFF ? "r" : String(Math.min(2, gm.level[i]));
     }
-    const pv = { size: S, n, cells, starts: gm.starts.map(([x, y]) => [x + 2, y + 2]), seats: MAPS[id].seats,
+    const pv = { size: S, n, theme: map_theme(id, 0), cells, starts: gm.starts.map(([x, y]) => [x + 2, y + 2]), seats: MAPS[id].seats,
                  bases: gm.bases.map(([x, y], k) => [Math.round(x), Math.round(y), gm.tags[k]]).filter((b) => b[2] !== "main"),
                  spires: gm.spires.map(([x, y]) => [x + 1, y + 1]), relics: gm.relics.map(([x, y]) => [x + 1, y + 1]) };
     previews.set(id, pv);
@@ -9490,8 +9506,9 @@ const LocalServer = (() => {
     if (r.tutorial) ais.push(new Tutorial(r.game, 1));
     else for (let i = 0; i < r.slots.length; i++) {
       const s = r.slots[i], f = factions[i];
-      if (s.ai) {
-        ais.push(new (f === "court" ? CourtAI : AI)(r.game, i, s.level ?? "normal"));
+      // (r.auto, a development aid: a computer player also drives the human seats, so a test page shows a real battle)
+      if (s.ai || r.auto) {
+        ais.push(new (f === "court" ? CourtAI : AI)(r.game, i, s.level ?? (r.auto ? "hard" : "normal")));
       }
     }
     r.game.ai = ais;
@@ -9636,6 +9653,7 @@ const LocalServer = (() => {
         c.ws.send({"t": "msg", "text": "Everyone is on the same team: put someone on another team (or no team)."});
         return;
       }
+      r.auto = m.auto === true;
       start_game(r);   // a lone commander may start a sandbox game (the client warns first)
     } else if (t === "pause" && r && r.game && !r.game.over) {
       let msg;
@@ -9722,5 +9740,6 @@ const LocalServer = (() => {
   return LocalServer;
 })();
 
-(typeof self !== "undefined" ? self : globalThis).SIM = { LocalServer, Game, AI, CourtAI };
+// (the names after CourtAI are for the dev tools: map building and checks)
+(typeof self !== "undefined" ? self : globalThis).SIM = { LocalServer, Game, AI, CourtAI, Tutorial, MAPS, FIXED_MAPS, build_fixed_map, gen_map, map_theme, map_code };
 })();
