@@ -380,7 +380,7 @@ function renderRoom(r) {
   titleMood(r);
 }
 // The room's map picture: a miniature painting of the map in its theme (R.mapPreview, from the server's preview) with
-// each seat's start in its colour. Click it for a large view with a legend. The Uncharted Wilds have none: unexplored
+// each seat's start in its colour. A click opens a large view with a legend. The Uncharted Wilds have none: unexplored
 // until played.
 function mapOwners(r) {
   // starts: whose is whose by the map's seating for this many seats (lobby teams may move allies next to each other)
@@ -391,7 +391,7 @@ function mapOwners(r) {
 function drawMapPreview(r) {
   const cv = $("mapPreview"), blank = $("mapBlank"), pv = r.preview;
   blank.hidden = !!pv;
-  cv.style.imageRendering = "auto"; cv.style.cursor = pv ? "zoom-in" : ""; cv.title = pv ? "Click to enlarge" : "";
+  cv.style.imageRendering = "auto";        // (no zoom cursor or tooltip: the large view is there for a click, unadvertised)
   cv.onclick = pv ? () => showMapBig(roomState || r) : null;
   if (!pv) { cv.getContext("2d").clearRect(0, 0, cv.width, cv.height); cv.setAttribute("aria-label", "No preview: the map is unexplored"); if (mapBig) mapBig.remove(); return; }
   // sharp on any screen: one canvas pixel per device pixel of its box
