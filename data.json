@@ -1470,8 +1470,8 @@
      "turret": 2.5,
      "rest": -1.5708,
      "range": 7,
-     "dmg": 30,
-     "splash": 0.7,
+     "dmg": 24,
+     "splash": 0.5,
      "cd": 0.8,
      "targets": "ground",
      "ap": "light"
@@ -1486,8 +1486,8 @@
      "turret": 2.5,
      "rest": 1.5708,
      "range": 7,
-     "dmg": 30,
-     "splash": 0.7,
+     "dmg": 24,
+     "splash": 0.5,
      "cd": 0.8,
      "targets": "ground",
      "ap": "light"
@@ -1516,13 +1516,13 @@
      "dir": -0.45,
      "arc": 0.8,
      "range": 3.2,
-     "dmg": 10,
-     "splash": 0.9,
+     "dmg": 8,
+     "splash": 0.7,
      "bonus": {
-      "infantry": 6,
-      "plant": 8
+      "infantry": 4,
+      "plant": 5
      },
-     "cd": 0.3,
+     "cd": 0.4,
      "targets": "ground"
     },
     {
@@ -1535,13 +1535,13 @@
      "dir": 0.45,
      "arc": 0.8,
      "range": 3.2,
-     "dmg": 10,
-     "splash": 0.9,
+     "dmg": 8,
+     "splash": 0.7,
      "bonus": {
-      "infantry": 6,
-      "plant": 8
+      "infantry": 4,
+      "plant": 5
      },
-     "cd": 0.3,
+     "cd": 0.4,
      "targets": "ground"
     }
    ],
