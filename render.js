@@ -1420,11 +1420,12 @@ const R = (() => {
   //       (one digit per tile) or just the coarse cells, starts, seats, bases, spires, relics (tiles) }
   //   opt: { colors: seat colours, owner: Map(start index -> seat) } for the start markers
   const pvCache = new Map();
-  function previewBase(pv, size) {
-    const key = size + "|" + pv.theme + "|" + (pv.tl || pv.terrain + pv.levels);
-    if (pvCache.has(key)) return pvCache.get(key);
-    const S = pv.size, N = S * S, ter = new Uint8Array(N), lev = new Uint8Array(N);
-    if (pv.tl) { let i = 0; const re = /([A-U])(\d*)/g; for (let m; (m = re.exec(pv.tl)) && i < N;) { const c = m[1].charCodeAt(0) - 65; for (let n = m[2] ? +m[2] : 1; n > 0 && i < N; n--, i++) { ter[i] = (c / 3) | 0; lev[i] = c % 3; } } }
+  function previewBase(pv, size, flat) {
+    const key = pv.ter ? null : size + "|" + pv.theme + "|" + (pv.tl || pv.terrain + pv.levels);
+    if (key && pvCache.has(key)) return pvCache.get(key);
+    const S = pv.size, N = S * S, ter = pv.ter || new Uint8Array(N), lev = pv.lev || new Uint8Array(N);
+    if (pv.ter) { }
+    else if (pv.tl) { let i = 0; const re = /([A-U])(\d*)/g; for (let m; (m = re.exec(pv.tl)) && i < N;) { const c = m[1].charCodeAt(0) - 65; for (let n = m[2] ? +m[2] : 1; n > 0 && i < N; n--, i++) { ter[i] = (c / 3) | 0; lev[i] = c % 3; } } }
     else if (pv.terrain) for (let i = 0; i < N; i++) { ter[i] = pv.terrain.charCodeAt(i) - 48; lev[i] = Math.min(2, pv.levels.charCodeAt(i) - 48); }
     else if (pv.cells) for (let i = 0; i < N; i++) {       // (an older host: only the coarse picture, one character per 2x2 tiles)
       const c = pv.cells[Math.min(pv.n - 1, (i / S) >> 1) * pv.n + Math.min(pv.n - 1, (i % S) >> 1)];
@@ -1516,14 +1517,15 @@ const R = (() => {
       } else if (lava && wv > 0.1) { const t = ss(wv, 0.1, 0.34) * 0.35; r += (255 - r) * t * 0.6; gg += (110 - gg) * t * 0.3; }     // the lava's glow on its shore
       const br = at(mB, u, v);
       if (br > 0.45) { const t = ss(br, 0.45, 0.6), e = br < 0.7 ? 0.62 : 1 + (vnoise(px / 1.4, 7, ns + 8) - 0.5) * 0.16; r += (BR[0] * e - r) * t; gg += (BR[1] * e - gg) * t; b += (BR[2] * e - b) * t; }
-      const vx = (px + 0.5) / size - 0.5, vy = (py + 0.5) / size - 0.5, vg = 1 - 0.34 * (vx * vx + vy * vy) * 2;
+      const vx = (px + 0.5) / size - 0.5, vy = (py + 0.5) / size - 0.5, vg = flat ? 1 : 1 - 0.34 * (vx * vx + vy * vy) * 2;
       d[o] = r * vg; d[o + 1] = gg * vg; d[o + 2] = b * vg; d[o + 3] = 255;
     }
     g.putImageData(img, 0, 0);
-    if (pvCache.size > 5) pvCache.delete(pvCache.keys().next().value);
-    pvCache.set(key, cv);
+    if (key) { if (pvCache.size > 5) pvCache.delete(pvCache.keys().next().value); pvCache.set(key, cv); }
     return cv;
   }
+  // the same painting without markers or vignette, for the in-game minimap (a square map's tiles and heights)
+  function minimap(size, S, ter, lev, theme) { return previewBase({ size: S, theme, ter, lev }, size, true); }
   function mapPreview(cv, pv, opt) {
     opt = opt || {};
     const size = cv.width, g = cv.getContext("2d"), k = size / 264, px = (t) => t / pv.size * size;
@@ -5970,5 +5972,5 @@ const R = (() => {
     return cv;
   }
 
-  return { setBoss: bossSet, setRiderAge: (a) => { riderAge = a; }, setShotAge: (a) => { shotAge = a; }, setAim: (rel, age) => { aimRel = rel; aimAge = age; }, bloomLayer, terrain, mapPreview, coal, vent, unit, building, scaffold, icon, resIcon, circle, ellipse, line, rrect, gear, shade, C, TAU };
+  return { setBoss: bossSet, setRiderAge: (a) => { riderAge = a; }, setShotAge: (a) => { shotAge = a; }, setAim: (rel, age) => { aimRel = rel; aimAge = age; }, bloomLayer, terrain, mapPreview, minimap, coal, vent, unit, building, scaffold, icon, resIcon, circle, ellipse, line, rrect, gear, shade, C, TAU };
 })();

@@ -107,7 +107,7 @@ function run() {
     if (tc.glow) ctx.drawImage(tc.glow, 0, 0, S * T * k, S * T * k);
   } else if (view === "mini") {
     const mk = () => { const c = document.createElement("canvas"); c.width = c.height = 200; return c; };
-    const col = mk(); col.getContext("2d").drawImage(tc, 0, 0, 200, 200);
+    const col = mk(); col.getContext("2d").drawImage(R.minimap ? R.minimap(200, S, ter, lev, B.theme) : tc, 0, 0, 200, 200);
     const gray = mk(), gc = gray.getContext("2d"); gc.drawImage(col, 0, 0);
     const im = gc.getImageData(0, 0, 200, 200), d = im.data;
     for (let i = 0; i < d.length; i += 4) { const l = (d[i] * 0.3 + d[i + 1] * 0.59 + d[i + 2] * 0.11) * 0.62; d[i] = l; d[i + 1] = l * 0.97; d[i + 2] = l * 0.92; }

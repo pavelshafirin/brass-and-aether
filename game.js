@@ -518,7 +518,8 @@ function startGame(m) {
   G.terrainCanvas = R.terrain(w, h, T, terrain, levels, m.seed, m.map && m.map.theme);
   // minimap layers: full-colour terrain (inside vision) over a greyed-out copy (outside vision)
   const mk = () => { const c = document.createElement("canvas"); c.width = c.height = 200; return c; };
-  G.mmColor = mk(); G.mmColor.getContext("2d").drawImage(G.terrainCanvas, 0, 0, 200, 200);
+  // (painted like the lobby's map picture: scaling the big terrain canvas down to 200 px comes out speckled and flat)
+  G.mmColor = mk(); G.mmColor.getContext("2d").drawImage(w === h ? R.minimap(200, w, terrain, levels, m.map && m.map.theme) : G.terrainCanvas, 0, 0, 200, 200);
   G.mmGray = mk();
   { const gc = G.mmGray.getContext("2d"); gc.drawImage(G.mmColor, 0, 0);
     const id = gc.getImageData(0, 0, 200, 200), d = id.data;
