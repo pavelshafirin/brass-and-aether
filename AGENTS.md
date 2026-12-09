@@ -9,7 +9,7 @@ or `grep` for a method name.
 ## How it fits together
 
 ```
-index.html ── config.js, data.js, local.js, p2p.js, audio.js, render.js, game.js, tutorial.js   (the page / client)
+index.html ── config.js, data.js, local.js, p2p.js, audio.js, music.js, render.js, game.js, tutorial.js   (the page / client)
                  │  JSON messages, as if over a WebSocket (LocalSocket in local.js)
                  ▼
 worker.js ── data.json + sim_bundle.js                                                          (the server, in a Web Worker)
@@ -37,7 +37,8 @@ worker.js ── data.json + sim_bundle.js                                      
 | `data.js` | **The same data** as `window.GAME_DATA = {...}` for the page. **Keep the two identical** (see Gotchas). |
 | `game.js` | Client: lobby, game setup, snapshot handling, effects, camera and input, command card (the buttons), selection panel, rendering loop. Sections are marked with `// ====` banners. |
 | `render.js` | `R`: procedural canvas art for terrain, units, buildings, icons. `R.unit(...)`, `R.building(...)`, `R.icon(...)`. One drawing function per unit or building kind. |
-| `audio.js` | `SFX`: synthesized Web Audio sounds, no sound files. See "Sounds". |
+| `audio.js` | `SFX`: synthesized Web Audio sounds, no sound files, and the mix (effects / interface / music buses, limiter, reverb). See "New or changed sound". |
+| `music.js` | `MUSIC`: the score, written as data (theme, chords, sections, orchestration) and synthesized live. Title, calm and battle arrangements, victory and defeat cues. See "Music". |
 | `tutorial.js` | Page side of the tutorial lessons (`TUT`). Its scripted opponent is the `tutorial.js` section of `sim_bundle.js`. |
 | `local.js` | `LocalSocket`: starts `worker.js` (or runs the sim on the page if workers are unavailable). |
 | `worker.js` | Hosts `LocalServer` instances from `sim_bundle.js` for the page and for remote players. |
@@ -156,10 +157,21 @@ little in an attack-move test (Thornweaver, Stormcaller, Marksman).
 
 * **Change a unit's stats:** edit it in `data.json` **and** `data.js` the same way, then check they still match
   (see Gotchas). Description text (`desc`, `traits`) lives there too.
-* **New or changed sound:** add a function to `defs` in `audio.js` (helpers: `noise`, `tone`, `bell`, `voice`,
-  `clank`, `hiss`, ...; `noise(t, dur, filterType, f0, f1, gain, q, attack)`). A unit's own attack sound is
-  `atk_<unitId>` and is used automatically for its main weapon. Otherwise the weapon's name is played. Selection
-  sounds are `sel_<unitId>`, building sounds `b_<buildingId>`. Add a `MIN_GAP` entry for anything that fires fast.
+* **New or changed sound:** add a function to `defs` in `audio.js` (helpers: `noise`, `tone`, `bell`, `metal`, `wood`,
+  `pluck`, `voice`, `horn`, `flute`, `whistle`, `clank`, `hiss`, ...; `noise(t, dur, filterType, f0, f1, gain, q, attack)`).
+  A unit's own attack sound is `atk_<unitId>` and is used automatically for its main weapon. Otherwise the weapon's
+  name is played. A unit's voice is one function in `voices` with three moods (selected, move order, attack order),
+  which become `sel_<unitId>`, `mov_<unitId>` and `chg_<unitId>`. Building sounds are `b_<buildingId>`, deaths
+  `die_<family or unitId>` (`SFX.death` picks). Battlefield sounds go through `sfxAt(name, x, y)` in `game.js`
+  (`SFX.at`: pan, distance, and they heat up the music); interface sounds through `SFX.play`. Add a `MIN_GAP` entry
+  for anything that fires fast and a `POLY` entry for anything long. Then run `node dev/audio.js levels` and paste
+  the `LEVEL` table it prints into `audio.js`: loudness is set by that measured table, not by the numbers in the recipe.
+* **Music:** everything musical in `music.js` is data at the top: `TH` (the theme's phrases), `PROG` (chord
+  progressions), `PAT` / `CELL` (plucked patterns and string ostinato cells), `LAYER` (the instrument groups and
+  their loudness) and `FORMS` (the sections of the title and in-game arrangements with their orchestration). The
+  in-game arrangement cross-fades each layer between its calm and battle level by `MUSIC.intensity`, which
+  `MUSIC.excite()` raises (called from `SFX.at` for combat sounds and from `underAttack` in `game.js`). Listen and
+  measure with `dev/audio.html`.
 * **Unit or building look:** its drawing function in `render.js` (search for the kind id). Animations read
   timestamps the client sets from events (for example `fireT` on a shot).
 * **New command:** a button in the command card (`game.js`, section "Command card", `slots[...]`, sent with
@@ -226,6 +238,11 @@ little in an attack-move test (Thornweaver, Stormcaller, Marksman).
   announcements and a line per train. `node dev/coop_room.js`: the co-op lobby rules with two clients and a third
   knocking. `node dev/coop_map.js`: the mission map as text, with its checks. `node dev/coop_shots.js --port 9315
   --base http://localhost:8105/ --out /tmp/coop --level casual`: plays it in headless Firefox and takes screenshots.
+* `node dev/audio.js --base http://localhost:8000/ sfx sizes music layers seam drift mix live`: measures the sounds
+  and the music without ears (offline renders in headless Firefox: peak, loudness, spectrum, clipping, loop seams,
+  tempo drift, node counts); `levels` prints the `LEVEL` table for `audio.js`; `wav <dir>` writes the music and
+  contact sheets of the effects as WAV files. `dev/audio.html` opened in a browser is a sound board: every sound
+  on a button, the music's arrangements and an intensity slider.
 * `globalThis.SIM` also exports `Tutorial, MAPS, FIXED_MAPS, build_fixed_map, gen_map, map_theme, map_code` for
   tools that load `sim_bundle.js` with `vm.runInThisContext` (see the top of `dev/soak.js`).
 

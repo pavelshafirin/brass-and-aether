@@ -1,0 +1,317 @@
+<!doctype html>
+<!-- Sound board and measuring bench for audio.js and music.js. Serve the repo (python3 -m http.server) and open
+     /dev/audio.html: click a name to hear it, or use the music buttons. The functions on window.AUD render sounds and
+     music with an OfflineAudioContext and measure them (peak, loudness, spectrum, clipping, seams, drift); dev/audio.js
+     drives them from Node through headless Firefox and prints the tables. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Brass &amp; Aether: sound bench</title>
+<style>
+  body { font: 13px/1.4 system-ui, sans-serif; background: #17120d; color: #d6c3a0; margin: 16px; }
+  h2 { font-size: 15px; margin: 18px 0 6px; color: #ecd08a; }
+  button { font: inherit; margin: 2px; padding: 3px 8px; background: #2c2117; color: #d6c3a0; border: 1px solid #6e5220; border-radius: 3px; cursor: pointer; }
+  button:hover { border-color: #c39a45; }
+  pre { background: #0c0805; padding: 10px; overflow: auto; max-height: 60vh; }
+  label { margin-right: 14px; }
+</style>
+</head>
+<body>
+<h1>Sound bench</h1>
+<p>Click once anywhere to start the audio. Sounds play through the real mix (buses, limiter, reverb).</p>
+<h2>Music</h2>
+<div>
+  <button data-m="title">Title arrangement</button><button data-m="game">In-game arrangement</button><button data-m="victory">Victory cue</button><button data-m="defeat">Defeat cue</button>
+  <label>Intensity <input id="inten" type="range" min="0" max="1" step="0.01" value="0"></label>
+  <label>Music volume <input id="mv" type="range" min="0" max="1" step="0.05"></label>
+  <span id="mstat"></span>
+</div>
+<div id="board"></div>
+<h2>Measurements</h2>
+<div><button id="runSfx">Measure every sound</button><button id="runMusic">Measure the music</button></div>
+<pre id="out"></pre>
+<script src="../data.js"></script>
+<script src="../audio.js"></script>
+<script src="../music.js"></script>
+<script>
+"use strict";
+const AUD = (() => {
+  const RATE = 48000, dB = (x) => 20 * Math.log10(Math.max(1e-9, x)), r1 = (x) => Math.round(x * 10) / 10;
+
+  // ---- analysis ----
+  // BS.1770 K-weighting at 48 kHz: a high shelf, then a high-pass
+  function kWeight(x) {
+    const st = [[1.53512485958697, -2.69169618940638, 1.19839281085285, -1.69065929318241, 0.73248077421585], [1, -2, 1, -1.99004745483398, 0.99007225036621]];
+    let y = x;
+    for (const [b0, b1, b2, a1, a2] of st) {
+      const o = new Float32Array(y.length);
+      let x1 = 0, x2 = 0, y1 = 0, y2 = 0;
+      for (let i = 0; i < y.length; i++) { const v = b0 * y[i] + b1 * x1 + b2 * x2 - a1 * y1 - a2 * y2; x2 = x1; x1 = y[i]; y2 = y1; y1 = v; o[i] = v; }
+      y = o;
+    }
+    return y;
+  }
+  function fft(re, im) {
+    const n = re.length;
+    for (let i = 1, j = 0; i < n; i++) { let bit = n >> 1; for (; j & bit; bit >>= 1) j ^= bit; j ^= bit; if (i < j) { let t = re[i]; re[i] = re[j]; re[j] = t; t = im[i]; im[i] = im[j]; im[j] = t; } }
+    for (let len = 2; len <= n; len <<= 1) {
+      const ang = -2 * Math.PI / len, wr = Math.cos(ang), wi = Math.sin(ang);
+      for (let i = 0; i < n; i += len) {
+        let cr = 1, ci = 0;
+        for (let k = 0; k < len / 2; k++) {
+          const ur = re[i + k], ui = im[i + k], vr = re[i + k + len / 2] * cr - im[i + k + len / 2] * ci, vi = re[i + k + len / 2] * ci + im[i + k + len / 2] * cr;
+          re[i + k] = ur + vr; im[i + k] = ui + vi; re[i + k + len / 2] = ur - vr; im[i + k + len / 2] = ui - vi;
+          const t = cr * wr - ci * wi; ci = cr * wi + ci * wr; cr = t;
+        }
+      }
+    }
+  }
+  const BANDS = [0, 120, 500, 2000, 6000, 24000], BAND_NAMES = ["sub<120", "low<500", "mid<2k", "pres<6k", "air>6k"];
+  // peak, RMS, loudness (integrated with the standard gates, and the loudest 100 ms and 400 ms), spectral centroid,
+  // share of energy per band, clipping, length
+  function analyse(buf) {
+    const L = buf.getChannelData(0), R = buf.numberOfChannels > 1 ? buf.getChannelData(1) : L, n = L.length, sr = buf.sampleRate;
+    let peak = 0, sq = 0, clip = 0, maxStep = 0, lastSound = 0, firstSound = -1;
+    for (let i = 0; i < n; i++) {
+      const a = Math.max(Math.abs(L[i]), Math.abs(R[i]));
+      if (a > peak) peak = a;
+      if (a >= 0.999) clip++;
+      if (a > 0.001) { lastSound = i; if (firstSound < 0) firstSound = i; }
+      sq += (L[i] * L[i] + R[i] * R[i]) / 2;
+      if (i) maxStep = Math.max(maxStep, Math.abs(L[i] - L[i - 1]));
+    }
+    const kl = kWeight(L), kr = R === L ? kl : kWeight(R);
+    const win = (len, hop) => { const o = []; for (let s = 0; s + len <= n; s += hop) { let e = 0; for (let i = s; i < s + len; i++) e += kl[i] * kl[i] + kr[i] * kr[i]; o.push(e / len); } return o; };
+    const lk = (ms) => -0.691 + 10 * Math.log10(Math.max(1e-12, ms));
+    const w100 = win(Math.floor(sr * 0.1), Math.floor(sr * 0.025)), w400 = win(Math.floor(sr * 0.4), Math.floor(sr * 0.1));
+    const k100 = lk(Math.max(1e-12, ...w100)), k400 = w400.length ? lk(Math.max(1e-12, ...w400)) : k100;
+    let gated = w400.filter((e) => lk(e) > -70), lufs = -99, lra = 0;
+    if (gated.length) {
+      const rel = lk(gated.reduce((a, b) => a + b, 0) / gated.length) - 10;
+      const g2 = gated.filter((e) => lk(e) > rel);
+      if (g2.length) { lufs = lk(g2.reduce((a, b) => a + b, 0) / g2.length); const s = g2.map(lk).sort((a, b) => a - b); lra = s[Math.floor(s.length * 0.95)] - s[Math.floor(s.length * 0.1)]; }
+    }
+    // spectrum: averaged over the frames that carry sound
+    const N = 4096, spec = new Float64Array(N / 2), re = new Float64Array(N), im = new Float64Array(N);
+    let frames = 0;
+    for (let s = 0; s + N <= n; s += N / 2) {
+      let e = 0;
+      for (let i = 0; i < N; i++) { const v = (L[s + i] + R[s + i]) / 2, w = 0.5 - 0.5 * Math.cos(2 * Math.PI * i / N); re[i] = v * w; im[i] = 0; e += v * v; }
+      if (e / N < 1e-8) continue;
+      fft(re, im); frames++;
+      for (let k = 0; k < N / 2; k++) spec[k] += re[k] * re[k] + im[k] * im[k];
+    }
+    let tot = 0, cen = 0; const bands = [0, 0, 0, 0, 0];
+    for (let k = 1; k < N / 2; k++) { const f = k * sr / N; tot += spec[k]; cen += spec[k] * f; for (let b = 0; b < 5; b++) if (f >= BANDS[b] && f < BANDS[b + 1]) bands[b] += spec[k]; }
+    return { peak: r1(dB(peak)), rms: r1(dB(Math.sqrt(sq / n))), k100: r1(k100), k400: r1(k400), lufs: r1(lufs), lra: r1(lra), centroid: tot ? Math.round(cen / tot) : 0,
+      bands: bands.map((b) => (tot ? Math.round(100 * b / tot) : 0)), clip, maxStep: r1(dB(maxStep)), start: firstSound < 0 ? -1 : r1(firstSound / sr), len: r1((lastSound - Math.max(0, firstSound)) / sr), silent: peak < 0.001 };
+  }
+  // what a sound of each family should measure at gain 1 (the loudest 100 ms, K-weighted, at the default volumes)
+  function family(name) {
+    if (/^(sel|mov|chg)_/.test(name)) return ["voice", -27];
+    if (/^b_/.test(name)) return ["building", -23];
+    if (/^build_/.test(name)) return ["construction", -29];
+    if (/^(cannon|sniper|snipe|bolt|atk_dreadnought|atk_landship|die_building|die_grove|die_landship|die_dragon|emerge_|roar)/.test(name)) return ["big", -15];
+    if (/^(rifle|autocannon|rocket|mortar|stomp|atk_walker|die_mech|die_air|overdrive|touchdown|dragonfire|breath|flame|boom|entangle|wardbreak|takeoff|lightning)/.test(name)) return ["medium", -20];
+    if (/^(victory|defeat)$/.test(name)) return ["stinger", -16];
+    if (/^(alarm_|alert)/.test(name)) return ["alarm", -18];
+    if (/^(complete|ready|research|good|capture|go$)/.test(name)) return ["notice", -21];
+    if (/^(error|poor|supply)/.test(name)) return ["refusal", -24];
+    if (/^(click|command|rally|place_|count|chat|ping)/.test(name)) return ["tick", -28];
+    return ["light", -25];
+  }
+  // ---- rendering ----
+  // one sound, through the mix without the limiter, at the default volumes. o: { gain, size, secs, raw (default true) }
+  async function sfx(name, o) {
+    o = o || {};
+    const ctx = new OfflineAudioContext(2, RATE * (o.secs || 3.5), RATE), rig = SFX.makeRig(ctx, { raw: o.raw !== false, defaults: true });
+    SFX.emit(rig, name, 0.05, { gain: o.gain === undefined ? 1 : o.gain, size: o.size, bus: o.bus });
+    const buf = await ctx.startRendering();
+    return Object.assign({ name, nodes: rig.started }, analyse(buf), { buf });
+  }
+  // every sound: the table, and for each how far it is from its family's level (averaged over a few renders,
+  // since most sounds have something random in them)
+  async function allSfx(names, N) {
+    const rows = [], n = N || 3, all = names || SFX.names();
+    const one = async (name) => {
+      const [fam, target] = family(name), rs = await Promise.all(Array.from({ length: n }, () => sfx(name))), a = rs[0], k = rs.reduce((s, r) => s + r.k100 / n, 0);
+      delete a.buf;
+      const peak = Math.max(...rs.map((r) => r.peak)), was = SFX.LEVEL[name] || 0;
+      // level: what audio.js's LEVEL entry should become. To the family's loudness, but a sound that is all
+      // transient may not peak more than 10 dB over it (headroom), nor be pushed more than 14 dB either way.
+      let level = Math.max(-14, Math.min(14, was + target - k));
+      const over = peak + (level - was) - (target + 10);
+      if (over > 0) level -= over;
+      return Object.assign(a, { fam, target, peak, k100: r1(k), off: r1(k - target), level: Math.round(level), held: over > -1.5 || Math.abs(level) >= 13.5 ? "y" : "", bus: SFX.busOf(name) });
+    };
+    for (let i = 0; i < all.length; i += 4) rows.push(...await Promise.all(all.slice(i, i + 4).map(one)));     // a dozen renders at a time
+    return rows;
+  }
+  // booms and deaths across their sizes
+  async function sizes() {
+    const rows = [];
+    for (const [name, list] of [["boom", [10, 20, 40, 70]], ["die_mech", [0.25, 0.55, 0.85, 1.45]], ["die_beast", [0.4, 0.7, 1.15]], ["die_building", [1, 2, 4]], ["die_grove", [1, 2, 4]], ["die_air", [0.45, 1]]])
+      for (const size of list) { const a = await sfx(name, { size }); delete a.buf; rows.push(Object.assign(a, { name: name + "(" + size + ")" })); }
+    return rows;
+  }
+  function overlap(spans) {
+    const ev = [];
+    for (let i = 0; i < spans.length; i += 2) { ev.push([spans[i], 1]); ev.push([spans[i + 1], -1]); }
+    ev.sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+    let c = 0, mx = 0; for (const e of ev) { c += e[1]; if (c > mx) mx = c; }
+    return mx;
+  }
+  // a stretch of music. o as MUSIC.render: { form, secs, si, inten, solo, raw, cue }
+  async function music(o) {
+    const r = await MUSIC.render(Object.assign({ raw: true }, o));
+    const a = analyse(r.buf);
+    return Object.assign(a, { sources: r.sources, peakSources: overlap(r.spans), schedMs: Math.round(r.schedMs), renderMs: Math.round(r.renderMs), realtime: r1(o.secs * 1000 / r.renderMs), buf: r.buf });
+  }
+  const secStart = (form, si) => { let b = 0; for (let i = 0; i < si; i++) b += MUSIC.PROG[MUSIC.FORMS[form][i].prog].length; return b * MUSIC.BAR; };
+  const formLen = (form) => secStart(form, MUSIC.FORMS[form].length);
+  // every section of both arrangements (the game one calm and in battle), then each layer alone in the fullest ones
+  async function allMusic() {
+    const jobs = [], rows = [];
+    for (const form of ["title", "game"]) for (const inten of form === "game" ? [0, 1] : [0]) for (let si = 0; si < MUSIC.FORMS[form].length; si++) {
+      const sec = MUSIC.FORMS[form][si], secs = MUSIC.PROG[sec.prog].length * MUSIC.BAR + 0.1;
+      jobs.push([{ form, si, secs, inten }, form + (form === "game" ? (inten ? " battle " : " calm ") : " ") + si + " " + sec.name]);
+    }
+    for (const kind of ["victory", "defeat"]) jobs.push([{ cue: kind, secs: 17 }, "cue " + kind]);
+    const one = async ([o, name]) => { const a = await music(o); delete a.buf; return Object.assign(a, { name }); };
+    for (let i = 0; i < jobs.length; i += 6) rows.push(...await Promise.all(jobs.slice(i, i + 6).map(one)));
+    return rows;
+  }
+  async function layers() {
+    const rows = [];
+    for (const [form, si, inten] of [["title", 4, 0], ["game", 2, 1], ["game", 1, 0]]) for (const solo of MUSIC.LOOP_LAYERS) {
+      const a = await music({ form, si, secs: 8 * MUSIC.BAR, inten, solo }); delete a.buf;
+      if (!a.silent) rows.push(Object.assign(a, { name: form + " " + MUSIC.FORMS[form][si].name + (inten ? " battle" : "") + ": " + solo }));
+    }
+    return rows;
+  }
+  // the lap's seam: the last section into the one the loop returns to. The loudness in 50 ms slices must carry
+  // across the bar line without a hole or a jump; compared with an ordinary section change earlier in the piece.
+  async function seam(form) {
+    const F = MUSIC.FORMS[form], last = F.length - 1, bars = MUSIC.PROG[F[last].prog].length, secs = (bars + 4) * MUSIC.BAR;
+    const r = await MUSIC.render({ form, si: last, secs, raw: true });
+    const L = r.buf.getChannelData(0), at = 0.1 + bars * MUSIC.BAR, sl = Math.floor(RATE * 0.05);
+    const slice = (t0) => { let e = 0; const s = Math.floor(t0 * RATE); for (let i = s; i < s + sl; i++) e += L[i] * L[i]; return r1(dB(Math.sqrt(e / sl))); };
+    const around = []; for (let k = -8; k < 8; k++) around.push(slice(at + k * 0.05));
+    const body = []; for (let t = 1; t < at - 1; t += 0.05) body.push(slice(t));
+    let maxStep = 0; for (let i = Math.floor((at - 0.2) * RATE); i < (at + 0.2) * RATE; i++) maxStep = Math.max(maxStep, Math.abs(L[i] - L[i - 1]));
+    return { form, from: F[last].name, to: F[F.loopTo].name, at: r1(at), slices: around, quietestNearSeam: Math.min(...around), quietestInBody: Math.min(...body), medianBody: body.sort((a, b) => a - b)[body.length >> 1], maxStepNearSeam: r1(dB(maxStep)) };
+  }
+  // ten minutes of the clock alone: where do the ticks land compared with where the tempo says they should?
+  async function drift(mins) {
+    const secs = (mins || 10) * 60, r = await MUSIC.render({ form: "game", secs, solo: "tick", raw: true, rate: 24000 });
+    const L = r.buf.getChannelData(0), sr = r.buf.sampleRate, spb = MUSIC.SPB;
+    let pk = 0; for (let i = 0; i < L.length; i++) pk = Math.max(pk, Math.abs(L[i]));
+    const errs = [];
+    // the layer's gain eases in, so skip the first bars
+    for (let n = 16; n * spb + 0.1 < secs - 0.2; n += 1) {
+      const t = 0.1 + n * spb, s = Math.floor((t - 0.02) * sr), e = Math.floor((t + 0.03) * sr);
+      let on = -1; for (let i = s; i < e; i++) if (Math.abs(L[i]) > pk * 0.12) { on = i; break; }
+      errs.push(on < 0 ? null : (on / sr - t) * 1000);
+    }
+    const ok = errs.filter((x) => x !== null), first = ok.slice(0, 50), end = ok.slice(-50), mean = (a) => a.reduce((x, y) => x + y, 0) / a.length;
+    return { beats: errs.length, missing: errs.length - ok.length, firstMs: r1(mean(first)), lastMs: r1(mean(end)), worstMs: r1(Math.max(...ok.map(Math.abs))), sources: r.sources, peakSources: overlap(r.spans), renderMs: Math.round(r.renderMs) };
+  }
+  // A battle through the whole mix with the limiter in: twelve seconds of a big fight (weapons at random screen
+  // places, explosions, deaths, a few interface sounds) over the battle music. Must not clip, and the buses' levels
+  // tell whether the music sits under the effects and the voices under the combat.
+  async function mix(o) {
+    o = o || {};
+    const secs = 12, names = ["rifle", "rifle", "rifle", "autocannon", "atk_walker", "cannon", "flame", "thorn", "atk_archer", "bite", "gore", "mg", "boom", "boom", "die_infantry", "die_mech", "die_beast", "rocket", "mortar", "atk_sentinel"];
+    const run = async (which) => {
+      const ctx = new OfflineAudioContext(2, RATE * secs, RATE), rig = SFX.makeRig(ctx, { raw: !!o.raw, defaults: true });
+      let seed = 12345; const rnd = () => { seed = (seed * 1664525 + 1013904223) >>> 0; return seed / 4294967296; };
+      const count = {};
+      for (let t = 0.2; t < secs - 1.5; t += 0.02 + rnd() * (o.gap || 0.09)) {
+        const name = names[Math.floor(rnd() * names.length)], pan = rnd() * 1.6 - 0.8, g = 0.6 + 0.4 * rnd(), size = name === "boom" ? 10 + rnd() * 50 : 0.3 + rnd();
+        // the live voice caps (four of a kind) thin a real battle like this; mimic them
+        count[name] = (count[name] || []).filter((e) => e > t); if (count[name].length >= 4) continue;
+        const end = which.sfx ? SFX.emit(rig, name, t, { gain: g / (1 + 0.2 * count[name].length), size, pan, vary: 1 }) : t + 0.3;
+        count[name].push(Math.min(end, t + 1.2));
+      }
+      if (which.ui) for (const [t, n, g] of [[1, "sel_rifleman", 0.62], [1.8, "command_atk", 0.7], [1.86, "chg_rifleman", 0.55], [4, "sel_walker", 0.62], [5, "mov_walker", 0.55], [7, "ready_concord", 0.8], [9, "alarm_base", 1]]) SFX.emit(rig, n, t, { gain: g });
+      let buf;
+      if (which.music) { const r = await MUSIC.render({ form: "game", si: 2, secs, inten: 1, raw: !!o.raw }); buf = r.buf; if (which.sfx || which.ui) { const m = ctx.createBufferSource(); m.buffer = r.buf; m.connect(ctx.destination); m.start(0); buf = await ctx.startRendering(); } }
+      else buf = await ctx.startRendering();
+      const a = analyse(buf); delete a.buf; return a;
+    };
+    return { sfx: await run({ sfx: 1 }), ui: await run({ ui: 1 }), music: await run({ music: 1 }), all: await run({ sfx: 1, ui: 1, music: 1 }) };
+  }
+  // What the audio thread pays, in milliseconds of rendering per second of sound (10 = 1% of one core), the best
+  // of three renders each. "yardstick" (30 sine oscillators) is there to compare machines and busy moments.
+  async function cost() {
+    const out = {}, best = async (fn) => { let b = 1e9; for (let i = 0; i < 3; i++) b = Math.min(b, await fn()); return r1(b); };
+    out.yardstick = await best(async () => { const ctx = new OfflineAudioContext(2, RATE * 10, RATE); for (let k = 0; k < 30; k++) { const o = ctx.createOscillator(), g = ctx.createGain(); o.frequency.value = 100 + k * 30; g.gain.value = 0.02; o.connect(g); g.connect(ctx.destination); o.start(0); } const t0 = performance.now(); await ctx.startRendering(); return (performance.now() - t0) / 10; });
+    out["empty mix (limiter, reverb idle)"] = await best(async () => { const ctx = new OfflineAudioContext(2, RATE * 10, RATE); SFX.makeRig(ctx, {}); const t0 = performance.now(); await ctx.startRendering(); return (performance.now() - t0) / 10; });
+    for (const [label, o] of [["music: clock only", { form: "game", si: 1, inten: 0, solo: "tick" }], ["music: calm", { form: "game", si: 1, inten: 0 }], ["music: half-way", { form: "game", si: 1, inten: 0.5 }], ["music: battle", { form: "game", si: 2, inten: 1 }], ["music: title, full statement", { form: "title", si: 4 }]])
+      out[label] = await best(async () => (await MUSIC.render(Object.assign({ secs: 19.3 }, o))).renderMs / 19.3);
+    for (const [label, gap] of [["effects: skirmish (4 sounds/s)", 0.25], ["effects: big battle (14 sounds/s)", 0.07]])
+      out[label] = await best(async () => {
+        const ctx = new OfflineAudioContext(2, RATE * 10, RATE), rig = SFX.makeRig(ctx, { defaults: true }), names = ["rifle", "autocannon", "atk_walker", "cannon", "flame", "thorn", "bite", "mg", "boom", "die_infantry", "die_mech", "atk_archer", "gore"];
+        for (let t = 0.1; t < 9; t += gap) SFX.emit(rig, names[Math.floor(Math.random() * names.length)], t, { gain: 0.8, pan: Math.random() - 0.5, size: 20, vary: 1 });
+        const t0 = performance.now(); await ctx.startRendering(); return (performance.now() - t0) / 10;
+      });
+    return out;
+  }
+  // ---- WAV out (dev/audio.js fetches it in pieces) ----
+  let wavBytes = null;
+  function wav(buf) {
+    const n = buf.length, ch = buf.numberOfChannels, b = new Uint8Array(44 + n * ch * 2), v = new DataView(b.buffer);
+    const str = (o, s) => { for (let i = 0; i < s.length; i++) b[o + i] = s.charCodeAt(i); };
+    str(0, "RIFF"); v.setUint32(4, 36 + n * ch * 2, true); str(8, "WAVEfmt "); v.setUint32(16, 16, true); v.setUint16(20, 1, true); v.setUint16(22, ch, true);
+    v.setUint32(24, buf.sampleRate, true); v.setUint32(28, buf.sampleRate * ch * 2, true); v.setUint16(32, ch * 2, true); v.setUint16(34, 16, true); str(36, "data"); v.setUint32(40, n * ch * 2, true);
+    const d = []; for (let c = 0; c < ch; c++) d.push(buf.getChannelData(c));
+    for (let i = 0, o = 44; i < n; i++) for (let c = 0; c < ch; c++, o += 2) v.setInt16(o, Math.max(-32768, Math.min(32767, Math.round(d[c][i] * 32767))), true);
+    wavBytes = b;
+    return b.length;
+  }
+  function chunk(i, size) { const s = wavBytes.subarray(i * size, (i + 1) * size); let str = ""; for (let k = 0; k < s.length; k += 8192) str += String.fromCharCode.apply(null, s.subarray(k, k + 8192)); return btoa(str); }
+  // music for listening: through the limiter, as the game plays it but with the music bus at full
+  async function musicWav(o) { const r = await MUSIC.render(Object.assign({ raw: false }, o)); const g = o.boost || 1; if (g !== 1) for (let c = 0; c < 2; c++) { const d = r.buf.getChannelData(c); for (let i = 0; i < d.length; i++) d[i] *= g; } return wav(r.buf); }
+  async function sfxWav(names, gap) {
+    // a contact sheet: the sounds one after another
+    gap = gap || 1.6;
+    const ctx = new OfflineAudioContext(2, RATE * (names.length * gap + 2), RATE), rig = SFX.makeRig(ctx, { defaults: true });
+    names.forEach((n, i) => SFX.emit(rig, n, 0.2 + i * gap, { gain: 1 }));
+    return wav(await ctx.startRendering());
+  }
+  // ---- the live engine, on a real AudioContext: scheduling cost on the main thread, sources alive, the beat clock ----
+  async function live(secs, state, heat) {
+    SFX.init();
+    MUSIC.setState(state || "game");
+    await new Promise((r) => setTimeout(r, 2500));
+    const a = MUSIC.stats(), t0 = performance.now(), series = [];
+    const iv = setInterval(() => { if (heat) MUSIC.excite(heat); if (heat) for (let k = 0; k < 3; k++) SFX.at(["rifle", "autocannon", "boom", "thorn", "cannon"][Math.floor(Math.random() * 5)], Math.random(), Math.random(), 20); series.push(MUSIC.stats().live); }, 100);
+    await new Promise((r) => setTimeout(r, secs * 1000));
+    clearInterval(iv);
+    const b = MUSIC.stats(), wall = (performance.now() - t0) / 1000;
+    return { secs: r1(wall), state: b.state, section: b.section, inten: r1(b.inten), schedMsPerSec: r1((b.cpuMs - a.cpuMs) / wall), maxTickMs: r1(b.maxTickMs), sourcesStarted: b.started - a.started, liveNow: b.live, livePeak: b.peak, liveFirstHalfMax: Math.max(...series.slice(0, series.length >> 1)), liveSecondHalfMax: Math.max(...series.slice(series.length >> 1)),
+      beatsAhead: r1((b.beatTime - b.now) / MUSIC.SPB), clock: r1(b.now), sfxLive: SFX.rig.live, sfxPeak: SFX.rig.peakLive, ctx: SFX.rig.ctx.state };
+  }
+  return { sfx, allSfx, sizes, music, allMusic, layers, seam, drift, mix, cost, wav, chunk, musicWav, sfxWav, live, analyse, family, formLen, secStart, BAND_NAMES };
+})();
+
+// ---- the sound board ----
+(() => {
+  const board = document.getElementById("board"), groups = {};
+  for (const n of SFX.names()) { const f = AUD.family(n)[0]; (groups[f] = groups[f] || []).push(n); }
+  for (const f in groups) {
+    const h = document.createElement("h2"); h.textContent = f; board.appendChild(h);
+    for (const n of groups[f].sort()) { const b = document.createElement("button"); b.textContent = n; b.onclick = () => { SFX.init(); SFX.play(n, 1, n === "boom" ? 30 : undefined); }; board.appendChild(b); }
+  }
+  const mv = document.getElementById("mv"); mv.value = SFX.vol("music"); mv.oninput = () => SFX.setVolume(+mv.value, "music");
+  let heat = null;
+  document.getElementById("inten").oninput = (e) => { clearInterval(heat); const v = +e.target.value; heat = setInterval(() => MUSIC.excite(v > MUSIC.intensity ? 0.05 : 0), 100); };
+  for (const b of document.querySelectorAll("button[data-m]")) b.onclick = () => { SFX.init(); const k = b.dataset.m; if (k === "victory" || k === "defeat") { MUSIC.setState("game"); setTimeout(() => MUSIC.cue(k), 300); } else MUSIC.setState(k); };
+  setInterval(() => { const s = MUSIC.stats(); document.getElementById("mstat").textContent = `${s.state} · ${s.section} · intensity ${s.inten.toFixed(2)} · ${s.live} sources`; }, 300);
+  const out = document.getElementById("out"), fmt = (rows, cols) => rows.map((r) => cols.map((c) => String(Array.isArray(r[c]) ? r[c].join("/") : r[c]).padEnd(c === "name" ? 30 : 9)).join("")).join("\n");
+  document.getElementById("runSfx").onclick = async () => { out.textContent = "measuring…"; const cols = ["name", "fam", "peak", "k100", "target", "off", "centroid", "bands", "len", "nodes"]; out.textContent = cols.map((c) => c.padEnd(c === "name" ? 30 : 9)).join("") + "\n" + fmt(await AUD.allSfx(), cols); };
+  document.getElementById("runMusic").onclick = async () => { out.textContent = "measuring…"; const cols = ["name", "peak", "lufs", "lra", "centroid", "bands", "peakSources", "realtime"]; out.textContent = cols.map((c) => c.padEnd(c === "name" ? 30 : 9)).join("") + "\n" + fmt(await AUD.allMusic(), cols); };
+})();
+</script>
+</body>
+</html>

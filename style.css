@@ -147,6 +147,8 @@ select.lvl { font-family: inherit; font-size: 14px; padding: 4px 6px; border-rad
 .menuPanel { width: 420px; display: flex; flex-direction: column; gap: 10px; }
 .menuPanel .vol { display: flex; flex-direction: row; align-items: center; gap: 10px; margin: 4px 0; }
 .menuPanel .vol input { flex: 1; padding: 0; }
+.menuPanel .vol { white-space: nowrap; }
+.menuPanel .vol button { min-width: 48px; padding: 3px 8px; }
 .small { font-size: 13px; }
 .row.center { justify-content: center; }
 #over .panel { text-align: center; width: auto; padding: 30px 50px; }

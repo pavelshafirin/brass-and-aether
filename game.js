@@ -250,15 +250,12 @@ function onMsg(m) {
     case "msg":
       if (G) {
         showMsg(m.text, m.good ? "good" : "bad");
-        if (m.alert) SFX.play("alert", 0.8);                  // a boss is coming / has arrived
-        if (m.bk) { SFX.play("b_" + m.bk, 0.6); SFX.play("complete"); }
-        else if (m.good) SFX.play(/researched/.test(m.text) ? "research" : "complete");
-        else if (/^(Not enough|Cannot|Requires|Queue|Build an)/.test(m.text)) SFX.play("error");
+        SFX.message(m, G.faction);                            // a boss is coming, a building done, research, a refusal...
       } else alertLobby(m.text);
       break;
-    case "snd": if (G && m.k === "ready") SFX.play("ready"); break;
+    case "snd": if (G && m.k === "ready") SFX.ready(m.kind, G.faction); break;
     case "tut": TUT.event(m); break;
-    case "chat": addChat(m); break;
+    case "chat": addChat(m); SFX.play("chat"); break;
     case "over": if (G) {
       gameOver(m.winners ? (m.winners.includes(G.me) ? G.me : (m.winners.length ? m.winners[0] : -1)) : m.winner); showStats(m);
       if (m.coop) coopOver(m);
@@ -555,12 +552,14 @@ function startGame(m) {
   G.countdown = "wait";
   showCountdown("Preparing the battlefield…", true);
   if (m.tutorial) TUT.start(); else TUT.stop();
+  MUSIC.setState("game");
   send({ t: "ready" });
   if (!loopRunning) { loopRunning = true; requestAnimationFrame(frame); }
 }
 
 function endGame() {
   TUT.stop();
+  MUSIC.setState("title");
   showCountdown("", false);
   LOCK.release();
   G = null;
@@ -584,6 +583,7 @@ function showStats(m) {
 function gameOver(winner) {
   G.over = true;
   const won = winner === G.me;
+  if (!G.defeated) SFX.stinger(won ? "victory" : winner < 0 ? null : "defeat");
   $("overText").textContent = won ? "Victory!" : (winner < 0 ? "Stalemate" : "Defeat");
   $("overText").style.color = won ? "#ecd08a" : "#ff8a6a";
   $("overBtn").textContent = "Return to the Club";
@@ -593,6 +593,7 @@ function gameOver(winner) {
 }
 function showDefeat() {
   G.defeated = true;
+  SFX.stinger("defeat");
   $("overText").textContent = "Defeat";
   $("overText").style.color = "#ff8a6a";
   $("overBtn").textContent = "Leave Battle";
@@ -676,10 +677,10 @@ function onSnap(m) {
     const was = G.countdown;
     G.countdown = cd;
     if (cd === "wait") showCountdown("Waiting for " + m.wait.map(esc).join(", ") + " to load…", true);
-    else if (cd) { showCountdown(String(cd), false); SFX.play("click", 0.8); }
+    else if (cd) { showCountdown(String(cd), false); SFX.play("count"); }
     else if (was) {
       showCountdown("", false);
-      SFX.play("ready");
+      SFX.play("go");
       showMsg(G.faction === "court" ? "The battle begins. Drink Aetherium, grow Coal Roots and raise your host!" : "The battle begins. Mine coal, pump aether and choose your doctrine!", "good");
       if (!document.fullscreenElement) setTimeout(() => G && showMsg("Tip: Menu → Fullscreen lets Ctrl+number group hotkeys work in every browser.", ""), 2500);
     }
@@ -940,11 +941,12 @@ function entVisible(e) {
 
 function underAttack(e) {
   const now = performance.now();
+  MUSIC.excite(0.1, "hurt");
   const sx = (e.x - G.cam.x) * G.cam.z, sy = (e.y - G.cam.y) * G.cam.z;
   const onScreen = sx > 0 && sy > 0 && sx < innerWidth && sy < innerHeight - hudPx();
   if (!onScreen && now - G.lastAttackAlert > 9000) {
     G.lastAttackAlert = now;
-    SFX.play("alert");
+    SFX.play(e.isBld || isWorker(e) ? "alarm_base" : "alarm_army");
     showMsg((isWorker(e) ? "Your workers are under attack!" : (e.isBld ? "Your base is under attack!" : "Your forces are under attack!")) + " (Space to look)", "bad");
     G.pings.push({ x: e.x, y: e.y, t: now });
   }
@@ -1009,7 +1011,7 @@ function spatial(x, y) {
   const d = Math.hypot(x - cx, y - cy) / Math.max(viewW(), viewH());
   return d > 1.4 ? 0 : Math.max(0.12, 1 - d * 0.75);
 }
-function sfxAt(name, x, y, size) { const g = spatial(x, y); if (g > 0) SFX.play(name, g, size); }
+function sfxAt(name, x, y, size) { SFX.at(name, (x - G.cam.x) / viewW(), (y - G.cam.y) / viewH(), size); }
 // The Behemoth's Bark Ward while it is up: a shell of glowing bark plates and leaves round the beast, brighter when a
 // hit lands on it (its strength drops), thinning as it is worn down, sealing in when raised.
 function drawWard(e, t, now) {
@@ -1099,17 +1101,18 @@ function handleEvent(ev) {
   } else if (ev[0] === "blight") {
     const [, x, y, r, dur] = ev;
     G.decals.push({ x, y, r, t: now, life: dur, kind: "blight" });
+    if (isVisible(x, y)) sfxAt("blight", x, y);
   } else if (ev[0] === "bloomheal") {
     const [, x, y, r, dur] = ev;
     G.decals.push({ x, y, r, t: now, life: dur, kind: "bloomheal" });
-    if (isVisible(x, y)) sfxAt("research", x, y);
+    if (isVisible(x, y)) sfxAt("bloomheal", x, y);
   } else if (ev[0] === "cast") {
     const e = G.ents.get(ev[1]);
     if (e) e.fireT = now;                                      // casting flourish on the caster
   } else if (ev[0] === "mark") {
     const [, id, dur, by] = ev;
     const e = G.ents.get(id);
-    if (e) { e.markUntil = now + dur; e.markBy = by; }
+    if (e) { e.markUntil = now + dur; e.markBy = by; if (entVisible(e)) sfxAt("mark", e.x, e.y); }
   } else if (ev[0] === "warn") {
     const [, x, y, r, dur] = ev;
     G.targets.push({ x, y, t0: now, dur, r, col: "lightning" });
@@ -1119,7 +1122,7 @@ function handleEvent(ev) {
   } else if (ev[0] === "heal") {
     const [, a, b] = ev;
     const ea = G.ents.get(a), eb = G.ents.get(b);
-    if (ea && eb && entVisible(ea)) G.beams.push({ a, b, t0: now, col: "120,255,150" });
+    if (ea && eb && entVisible(ea)) { G.beams.push({ a, b, t0: now, col: "120,255,150" }); sfxAt("heal", eb.x, eb.y); }
   } else if (ev[0] === "chain") {
     const [, x1, y1, x2, y2] = ev;
     if (isVisible(x1, y1) || isVisible(x2, y2)) { G.shots.push({ w: "chainArc", x1, y1, x2, y2, t0: now, dur: 220 }); sfxAt("chain", x2, y2); }
@@ -1128,16 +1131,16 @@ function handleEvent(ev) {
     if (isVisible(x, y)) { G.decals.push({ x, y, r, t: now, life: 4000, kind: "vines" }); sfxAt("entangle", x, y); }
   } else if (ev[0] === "blink") {
     const [, x1, y1, x2, y2] = ev;
-    for (const [x, y] of [[x1, y1], [x2, y2]]) if (isVisible(x, y)) { for (let i = 0; i < 10; i++) { const a = Math.random() * R.TAU; addP({ type: "spark", x, y, vx: Math.cos(a) * 80, vy: Math.sin(a) * 80, life: 0, max: 0.4, col: "200,160,255" }); } }
+    for (const [x, y] of [[x1, y1], [x2, y2]]) if (isVisible(x, y)) { for (let i = 0; i < 10; i++) { const a = Math.random() * R.TAU; addP({ type: "spark", x, y, vx: Math.cos(a) * 80, vy: Math.sin(a) * 80, life: 0, max: 0.4, col: "200,160,255" }); } sfxAt("blink", x, y); }
   } else if (ev[0] === "morph") {
     const [, x, y] = ev;
     if (isVisible(x, y)) {
       for (let i = 0; i < 14; i++) { const a = Math.random() * R.TAU, sp = 30 + Math.random() * 60; addP({ type: "spark", x, y, vx: Math.cos(a) * sp, vy: Math.sin(a) * sp, life: 0, max: 0.6, col: Math.random() < 0.5 ? "140,230,120" : "200,150,255" }); }
-      sfxAt("b_mine", x, y);
+      sfxAt("morph", x, y);
     }
   } else if (ev[0] === "drop") {
     const [, x, y] = ev;
-    if (isVisible(x, y)) { for (let i = 0; i < 4; i++) smoke(x, y, 4, false); sfxAt("wrench", x, y); }
+    if (isVisible(x, y)) { for (let i = 0; i < 4; i++) smoke(x, y, 4, false); sfxAt("mitedrop", x, y); }
   } else if (["roar", "touch", "flight", "sacrifice", "emerge", "inferno", "overdrive"].includes(ev[0])) {
     bossEvent(ev);                                             // boss units (Dragon, Landship)
   } else if (ev[0] === "ward" || ev[0] === "wardbreak") {
@@ -1157,6 +1160,7 @@ function handleEvent(ev) {
     if (D.units[kind] && D.units[kind].boss) bossDied(kind, owner);
     if (!isVisible(x, y) && owner !== G.me) return;
     const info = entInfo(kind);
+    sfxAt(SFX.death(kind), x, y, info && (info.size || info.radius));
     if (kind === "thornwall") {
       // the briar has already withered into the ground: only a little dust and a few dry leaves
       const s = info.size * T;
@@ -1164,7 +1168,6 @@ function handleEvent(ev) {
       for (let i = 0; i < 8; i++) { const a = Math.random() * R.TAU, sp = 10 + Math.random() * 25; addP({ type: "spark", x: x + (Math.random() - 0.5) * s * 0.7, y: y + (Math.random() - 0.3) * s * 0.4, vx: Math.cos(a) * sp, vy: Math.sin(a) * sp - 10, life: 0, max: 0.7, col: Math.random() < 0.5 ? "120,96,50" : "90,110,50" }); }
       G.ghosts.delete(id);
     } else if (D.buildings[kind]) {
-      sfxAt("boom", x, y, 60);
       const s = info.size * T;
       shake(x, y, 3 + info.size * 1.3);
       scorch(x, y, s * 0.75);
@@ -1174,7 +1177,6 @@ function handleEvent(ev) {
       G.ghosts.delete(id);
     } else if (info && info.tags.includes("mech")) {
       explosion(x, y, 18 + info.radius * 20);
-      sfxAt("boom", x, y, 30);
       G.decals.push({ x, y, r: info.radius * T * 1.2, t: now, kind: "scrap" });
     } else {
       for (let i = 0; i < 3; i++) smoke(x, y, 3, false);
@@ -1341,8 +1343,13 @@ function selSound() {
 function selected() { return [...G.sel].map((id) => G.ents.get(id)).filter(Boolean); }
 function mySelected() { return selected().filter((e) => e.owner === G.me); }
 
-function marker(x, y, col, silent) { G.markers.push({ x, y, col, t: performance.now() }); if (!silent) SFX.play("command", 0.6); }
-function markerEnt(e, col) { G.markers.push({ ent: e.id, col, t: performance.now() }); SFX.play("command", 0.6); }
+function marker(x, y, col, silent) { G.markers.push({ x, y, col, t: performance.now() }); if (!silent) orderSound(col); }
+function markerEnt(e, col) { G.markers.push({ ent: e.id, col, t: performance.now() }); orderSound(col); }
+// the answer to an order from the top unit of the selection: "attack!" for a red marker, "yes" for the rest, a flag for a rally point
+function orderSound(col) {
+  const mine = mySelected(), units = mine.filter((e) => !e.isBld), k = units.length ? activeKind(units) : null, info = k && entInfo(k);
+  SFX.order(k, info && info.tags, col === "#ff5040" ? "atk" : "mov", !units.length);
+}
 function cmd(m) { send(Object.assign({ t: "cmd" }, m)); }
 
 function smartCommand(wx, wy, t, shift) {
@@ -1494,6 +1501,7 @@ function placeBuilding(wx, wy, keep) {
     eng = (G.mode.eng && G.ents.get(G.mode.eng)) || engs.find((e) => !(e.fl & 64)) || engs[0];
   }
   cmd({ c: "build", ids: [eng.id], kind, tx, ty, q: keep });
+  SFX.play("place_" + (G.faction === "court" ? "court" : "concord"));
   if (keep) { G.mode.eng = engs.length > 1 ? null : eng.id; G.mode.placed = true; }
   marker(cx, cy, "#ecd08a", true);
   if (!keep) { G.mode = null; G.menu = "main"; }
@@ -1942,7 +1950,7 @@ function bossEvent(ev) {
   if (k === "roar") {
     const [, id, x, y, r] = ev, e = G.ents.get(id);
     if (e) e.roarT = performance.now();
-    if (isVisible(x, y)) { sfxAt("b_den", x, y); sfxAt("stomp", x, y); for (let i = 0; i < 18; i++) { const a = i / 18 * R.TAU; addP({ type: "spark", x: x + Math.cos(a) * 20, y: y + Math.sin(a) * 16, vx: Math.cos(a) * r * 1.6, vy: Math.sin(a) * r * 1.3, life: 0, max: 0.6, col: "255,150,90" }); } }
+    if (isVisible(x, y)) { sfxAt("roar", x, y); for (let i = 0; i < 18; i++) { const a = i / 18 * R.TAU; addP({ type: "spark", x: x + Math.cos(a) * 20, y: y + Math.sin(a) * 16, vx: Math.cos(a) * r * 1.6, vy: Math.sin(a) * r * 1.3, life: 0, max: 0.6, col: "255,150,90" }); } }
   } else if (k === "inferno") {
     // Inferno Sweep: a streak of fire races along the dragon's swoop and leaves burning ground behind it. The sim's fire
     // clouds lie along that line (data inferno.spacing apart, inferno.radius across, inferno.duration long), so the
@@ -1966,24 +1974,24 @@ function bossEvent(ev) {
       for (let i = 0; i < 22; i++) { const a = i / 22 * R.TAU + Math.random() * 0.2, sp = 50 + Math.random() * 40; addP({ type: "smoke", x: x + Math.cos(a) * 18, y: y + Math.sin(a) * 14, vx: Math.cos(a) * sp, vy: Math.sin(a) * sp * 0.8 - 8, life: 0, max: 0.9 + Math.random() * 0.6, r: 5, gr: 14, col: [215, 235, 235] }); }
       addP({ type: "flash", x, y, life: 0, max: 0.2, r: 30 });
       sparks(x, y, 10, "255,190,110");
-      sfxAt("b_foundry", x, y); sfxAt("boom", x, y, 6);
+      sfxAt("overdrive", x, y);
     }
   } else if (k === "touch") {
     const [, id, x, y, r] = ev;
-    if (isVisible(x, y)) { for (let i = 0; i < 10; i++) { const a = i / 10 * R.TAU; smoke(x + Math.cos(a) * r * 0.6, y + Math.sin(a) * r * 0.45, 5, false, Math.cos(a) * 30, Math.sin(a) * 22 - 4); } sfxAt("stomp", x, y); }
+    if (isVisible(x, y)) { for (let i = 0; i < 10; i++) { const a = i / 10 * R.TAU; smoke(x + Math.cos(a) * r * 0.6, y + Math.sin(a) * r * 0.45, 5, false, Math.cos(a) * 30, Math.sin(a) * 22 - 4); } sfxAt("touchdown", x, y); }
   } else if (k === "flight") {
     const e = G.ents.get(ev[1]);
-    if (e && entVisible(e)) sfxAt("b_aerodrome", e.x, e.y);
+    if (e && entVisible(e)) sfxAt("takeoff", e.x, e.y);
   } else if (k === "sacrifice") {
     const [, bid, x, y] = ev, b = G.ents.get(bid);
     if (b && isVisible(x, y)) {
       for (let i = 0; i < 12; i++) { const f = Math.random(); addP({ type: "spark", x, y, vx: (b.x - x) * (1.2 + f) + (Math.random() - 0.5) * 50, vy: (b.y - y) * (1.2 + f) - 30 * f, life: 0, max: 0.7, col: Math.random() < 0.5 ? "150,240,120" : "220,160,255" }); }
-      sfxAt("b_bulb", x, y);
+      sfxAt("sacrifice", x, y);
     }
   } else if (k === "emerge") {
     const [, id, kind, x, y] = ev;
     if (isVisible(x, y)) {
-      explosion(x, y, 30); sfxAt(kind === "dragon" ? "b_den" : "cannon", x, y);
+      explosion(x, y, 30); sfxAt(kind === "dragon" ? "emerge_dragon" : "emerge_landship", x, y);
       for (let i = 0; i < 24; i++) { const a = Math.random() * R.TAU, s = 60 + Math.random() * 120; addP({ type: "spark", x, y, vx: Math.cos(a) * s, vy: Math.sin(a) * s, life: 0, max: 0.8, col: kind === "dragon" ? "235,225,190" : "255,200,120" }); }
       for (let i = 0; i < 10; i++) smoke(x + (Math.random() - 0.5) * 60, y + (Math.random() - 0.5) * 50, 8, kind !== "dragon");
     }
@@ -2165,6 +2173,7 @@ function currentButtons() {
 
 // shift: queue the order after the ones already given (as with shift-clicks on the map)
 function pressButton(b, shift = false) {
+  SFX.play("click", 0.7);
   const sel = mySelected();
   const ids = sel.map((e) => e.id), q = !!shift;
   if (b.act === "target") {
@@ -2930,6 +2939,7 @@ function frame(now) {
     const s = e.w * T, col = e.neutral ? (e.extra && e.extra.ctrl != null ? myColor(e.extra.ctrl) : "#8a8a8a") : myColor(e.owner);
     ctx.save(); ctx.translate(e.ox * T, e.oy * T);
     const cons = e.extra && e.extra.p !== undefined;
+    if (cons && now > (e.hamT || 0) && entVisible(e)) { e.hamT = now + 350 + Math.random() * 900; sfxAt(D.buildings[e.kind].faction === "court" ? "build_court" : "build_concord", e.x, e.y); }   // hammering / growing
     if (cons) {
       const p = e.extra.p / 100;
       ctx.save(); ctx.beginPath(); ctx.rect(-60, s - (s * 2.2) * p, s + 120, (s * 2.2) * p + 10); ctx.clip();
