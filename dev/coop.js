@@ -43,11 +43,13 @@ function play(level, seed) {
     if (t % 30 === 0) g.ai.forEach((ai, i) => { const k = ai.co_task || "-"; tasks[i][k] = (tasks[i][k] || 0) + 1; });
     if (o.log) for (const tr of co.trains) {
       // a line per train: the armies when it came out and when it was decided, and how much of the engine was left
-      if (!seenTr.has(tr.no)) seenTr.set(tr.no, { a0: [army(0), army(1)], st: "run", hp: tr.cars[0].hp });
+      if (!seenTr.has(tr.no)) seenTr.set(tr.no, { a0: [army(0), army(1)], st: "run", hp: tr.cars[0].hp, did: [{}, {}] });
       const rec = seenTr.get(tr.no);
+      // what each commander was doing while it ran, in seconds (with the reason when it held back)
+      if (rec.st === "run" && tr.st === "run" && t % 30 === 0) g.ai.forEach((ai, i) => { const k = (ai.co_task || "idle") + (ai.co_task ? "" : ai.co_note ? " [" + ai.co_note.replace(/^train \d+: /, "").replace(/\d+ points/g, "points") + "]" : ""); rec.did[i][k] = (rec.did[i][k] || 0) + 1; });
       if (rec.st === "run" && tr.st !== "run") {
         rec.st = tr.st;
-        console.log(`  ${clock(g.tick)} train ${tr.no} (${co.tracks[tr.track].name} ${tr.dir > 0 ? "eastbound" : "westbound"}, engine ${rec.hp} hp, ${tr.cars.length - 1} wagons) ${tr.left == null ? "destroyed" : "escaped with " + Math.round(tr.left * 100) + "% left"} after ${Math.round((g.tick - tr.t0) / 30)} s; armies ${rec.a0.join("/")} -> ${army(0)}/${army(1)}; tasks ${g.ai.map((x) => x.co_task || "-").join("/")}`);
+        console.log(`  ${clock(g.tick)} train ${tr.no} (${co.tracks[tr.track].name} ${tr.dir > 0 ? "eastbound" : "westbound"}, engine ${rec.hp} hp, ${tr.cars.length - 1} wagons) ${tr.left == null ? "destroyed" : "escaped with " + Math.round(tr.left * 100) + "% left"} after ${Math.round((g.tick - tr.t0) / 30)} s; armies ${rec.a0.join("/")} -> ${army(0)}/${army(1)}; ${rec.did.map((d, i) => "P" + i + " " + Object.keys(d).sort((a, b) => d[b] - d[a]).slice(0, 3).map((k) => k + " " + d[k] + "s").join(", ")).join(" | ")}`);
       }
     }
     if (t % 300 === 0) {
@@ -62,7 +64,7 @@ function play(level, seed) {
   let nan = 0;
   for (const e of g.ents.values()) if (!Number.isFinite(e.x) || !Number.isFinite(e.y) || !Number.isFinite(e.hp)) nan++;
   const c = over && over.coop;
-  return { level, seed, facs: facs.map((f) => f[0]).join("+"), result: err ? "ERROR" : !over ? "unfinished" : c.won ? "WIN" : "loss", why: c ? c.why : "",
+  return { level, seed, facs: facs.map((f) => (f === "court" ? "Court" : "Concord")).join("+"), result: err ? "ERROR" : !over ? "unfinished" : c.won ? "WIN" : "loss", why: c ? c.why : "",
            destroyed: co.destroyed, escaped: co.escaped, bonus: co.bonus.done, time: clock(g.tick), secs: Math.round(g.tick / 30),
            outposts: co.stat.outposts, alive: g.players.slice(0, 2).map((p) => (p.alive ? 1 : 0)).join(""), supply: g.players.slice(0, 2).map((p) => p.used).join("/"),
            avg_ms: +(total / Math.max(1, g.tick)).toFixed(2), worst_ms: +worst.toFixed(0), maxUnits, nan, err, tasks };

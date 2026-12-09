@@ -9339,10 +9339,10 @@ function coop_track_at(tr, s) {
 // and speed, wave size, outpost garrisons and train escorts; ups: how fast the Syndicate's weapons improve (0 never);
 // t0: the first train (seconds), gap: between runs; bonus_hp: the courier's health; reward: on salvage and bonus.
 const COOP_LEVELS = {
-  "casual": { name: "Casual", need: 6, lose: 4, hp: 0.6, speed: 0.9, wave: 0.5, garrison: 0.6, escort: 0.5, ups: 0, t0: 420, gap: 180, bonus_hp: 0.7, reward: 1.2 },
-  "normal": { name: "Normal", need: 7, lose: 3, hp: 1.0, speed: 1.0, wave: 1.0, garrison: 1.0, escort: 1.0, ups: 0, t0: 390, gap: 170, bonus_hp: 1.0, reward: 1.0 },
-  "hard":   { name: "Hard", need: 7, lose: 3, hp: 1.35, speed: 1.08, wave: 1.4, garrison: 1.3, escort: 1.4, ups: 1, t0: 360, gap: 165, bonus_hp: 1.3, reward: 1.0 },
-  "brutal": { name: "Brutal", need: 8, lose: 2, hp: 1.75, speed: 1.15, wave: 1.9, garrison: 1.6, escort: 1.8, ups: 2, t0: 335, gap: 160, bonus_hp: 1.6, reward: 0.8 },
+  "casual": { name: "Casual", need: 6, lose: 4, hp: 0.75, speed: 0.9, wave: 0.45, garrison: 0.6, escort: 0.5, ups: 0, t0: 435, gap: 195, bonus_hp: 0.7, reward: 1.2 },
+  "normal": { name: "Normal", need: 7, lose: 3, hp: 1.0, speed: 1.0, wave: 0.7, garrison: 1.0, escort: 0.8, ups: 0, t0: 390, gap: 170, bonus_hp: 1.0, reward: 1.0 },
+  "hard":   { name: "Hard", need: 7, lose: 3, hp: 1.3, speed: 1.08, wave: 1.0, garrison: 1.3, escort: 1.2, ups: 1, t0: 360, gap: 165, bonus_hp: 1.3, reward: 1.0 },
+  "brutal": { name: "Brutal", need: 9, lose: 2, hp: 1.7, speed: 1.15, wave: 1.4, garrison: 1.6, escort: 1.6, ups: 2, t0: 335, gap: 160, bonus_hp: 1.6, reward: 0.8 },
 };
 const COOP_WARN = 45;          // a run is announced this many seconds ahead (line, tunnel, countdown)
 const COOP_WAVE_OFF = 80;      // a wave sets out this long after the previous run began: it lands between two trains
@@ -9387,8 +9387,9 @@ function coop_run(k) {
                 ["engine", "gunwagon", "wagon", "gunwagon", "wagon"]][Math.min(k, 6)];
   const escort = [null, null, { spider: 3, gyro: 2 }, { spider: 4, gyro: 3 }, { spider: 2, gyro: 2 },
                   { spider: 3, gyro: 3 }, { spider: 3, gyro: 3, wolf: 3, roc: 1 }][Math.min(k, 6)];
-  // each run's engines are tougher than the last (the first paired run no tougher than the single train before it)
-  const hp = 1 + 0.35 * Math.min(k, 3) + 0.4 * Math.max(0, k - 4);
+  // Each run's train is much tougher than the last: armies grow fast, and a train should outlast the first
+  // commander's ambush at the tunnel, so that it takes the chase and the second commander to finish it.
+  const hp = k < 4 ? 1 + k + 0.1 * k * k : 4.6 + 1.1 * (k - 4);
   if (k < 4) return [{ track: k % 2, dir: (k >> 1) % 2 ? -1 : 1, cars, escort, hp }];
   const d = k % 2 ? -1 : 1;
   return [{ track: 0, dir: d, cars, escort, hp }, { track: 1, dir: -d, cars, escort, hp }];

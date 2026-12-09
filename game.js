@@ -3367,11 +3367,17 @@ function coopDrawWorld(ctx, now) {
     R.ellipse(ctx, p.x, p.y, 20 + f * 60, (20 + f * 60) * 0.7, null, `rgba(${col},${0.9 * (1 - f)})`, 3);
   }
   // the objective itself: a gold bracket round a live engine and the courier
-  for (const [x, y, kind, , e] of coopTargets()) {
-    if (!e || !entVisible(e)) continue;
-    const r = e.r + 10 + 2 * Math.sin(now / 200), col = `rgba(${CO_COL[kind]},.9)`;
+  // (unseen in the fog, its place is still marked: scouts report where it is, not what guards it)
+  for (const [x, y, kind, label, e] of coopTargets()) {
+    if (!e) continue;
+    const seen = entVisible(e), r = e.r + 10 + 2 * Math.sin(now / 200), col = `rgba(${CO_COL[kind]},${seen ? 0.9 : 0.75})`, cy = y - (e.air ? 26 : 0);
     ctx.strokeStyle = col; ctx.lineWidth = 2.5;
-    for (let k = 0; k < 4; k++) { ctx.beginPath(); ctx.arc(x, y - (e.air ? 26 : 0), r, k * Math.PI / 2 + 0.35, k * Math.PI / 2 + 1.22); ctx.stroke(); }
+    for (let k = 0; k < 4; k++) { ctx.beginPath(); ctx.arc(x, cy, r, k * Math.PI / 2 + 0.35, k * Math.PI / 2 + 1.22); ctx.stroke(); }
+    if (!seen) {
+      ctx.beginPath(); ctx.moveTo(x, cy - 9); ctx.lineTo(x + 9, cy); ctx.lineTo(x, cy + 9); ctx.lineTo(x - 9, cy); ctx.closePath(); ctx.fillStyle = col; ctx.fill(); ctx.strokeStyle = "#000"; ctx.lineWidth = 1.5; ctx.stroke();
+      ctx.font = "bold 14px Cinzel, serif"; ctx.textAlign = "center"; ctx.lineWidth = 3; ctx.strokeStyle = "#000"; ctx.fillStyle = col;
+      ctx.strokeText(label, x, cy - r - 8); ctx.fillText(label, x, cy - r - 8); ctx.textAlign = "left";
+    }
   }
 }
 function coopDrawScreen(ctx, now) {
