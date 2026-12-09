@@ -1542,7 +1542,7 @@ class Game {
     this.vents = [...this.ents.values()].filter((e) => e.kind === "vent");
     this.update_bloom();
     this.update_supply();
-    if (mspec.coop) this.coop = new CoopDirector(this);        // co-op: the mission director (coop.js)
+    if (mspec.coop) this.coop = new (COOP_MISSIONS[this.map_id].director || CoopDirector)(this);     // co-op: the mission director (coop.js)
   }
 
   // ---------------------------------------------------------- teams
@@ -10487,12 +10487,13 @@ function coop_patrol(k) {
 function coop_party(k) {
   return [{ rifleman: 2, sentinel: 1 }, { rifleman: 3, sentinel: 2 }, { rifleman: 3, archer: 2, walker: 1 }, { walker: 2, rifleman: 3, rocketeer: 2, gyro: 1 }][Math.min(k, 3)];
 }
-// the hostile seat a co-op game adds after the two commanders (the Game constructor calls this)
+// the hostile seat a co-op game adds after the two commanders (the Game constructor calls this), and a fourth,
+// allied seat for a mission with a garrison of its own to defend (it has no base and nobody plays it)
 function coop_slots(slots, map_id) {
   const ms = COOP_MISSIONS[map_id];
   const two = slots.slice(0, 2).map((s) => s.slice());
   while (two.length < 2) two.push(["Automaton", true, "concord"]);
-  return two.concat([[ms.enemy.name, true, "concord"]]);
+  return two.concat([[ms.enemy.name, true, "concord"]], ms.garrison ? [[ms.garrison.name, true, "concord"]] : []);
 }
 
 class CoopDirector {
@@ -10500,8 +10501,8 @@ class CoopDirector {
     const g = this.g = game, ms = this.ms = COOP_MISSIONS[game.map_id];
     this.allies = [0, 1]; this.foe = 2;
     g.players[this.foe].color = ms.enemy.color;
-    this.tracks = ms.tracks.map(([name, ctrl]) => coop_track(name, ctrl));
-    this.air_path = coop_track("courier", ms.bonus.path);
+    this.tracks = (ms.tracks || []).map(([name, ctrl]) => coop_track(name, ctrl));
+    this.air_path = ms.bonus ? coop_track("courier", ms.bonus.path) : null;
     // nothing is built on or right beside the rails
     this.rail = new Uint8Array(W * H);
     for (const tr of this.tracks) for (const [x, y] of tr.pts) {
@@ -10530,8 +10531,9 @@ class CoopDirector {
   // afresh for the level (the fortresses' towers and garrisons, the outposts)
   set_level(key) {
     const g = this.g;
-    this.level = Object.prototype.hasOwnProperty.call(COOP_LEVELS, key) ? key : "normal";
-    const L = this.L = COOP_LEVELS[this.level];
+    const LV = this.ms.levels || COOP_LEVELS;
+    this.level = Object.prototype.hasOwnProperty.call(LV, key) ? key : "normal";
+    const L = this.L = LV[this.level];
     this.next_run = L.t0 * TICK;
     this.next_wave = (L.t0 - L.gap + COOP_WAVE_OFF) * TICK;
     this.next_patrol = Math.round(0.6 * L.patrol + 60) * TICK;
@@ -11075,8 +11077,9 @@ class CoopDirector {
 
   // A fortress's garrison does one thing: it turns on any commander's unit or building that comes within the
   // fortress's reach, and goes back to its posts (and holds there) once they are gone or dead.
-  fort_step(gr, us) {
-    const g = this.g, f = this.fortresses[gr.f], now = g.tick;
+  // (f: the stronghold it guards, {x, y, r, alarm}; a fortress's by default)
+  fort_step(gr, us, f = this.fortresses[gr.f]) {
+    const g = this.g, now = g.tick;
     let tgt = null, td = 1e18;
     for (const e of g.query(f.x, f.y, f.r)) {
       if (!this.allies.includes(e.owner) || e.dead || e.inside || e.hidden) continue;
@@ -11137,7 +11140,7 @@ class CoopDirector {
       if (b.data.dmg) f.guns.push([b.x, b.y, (b.data.range + 1.5) * T]);
     }
     for (const gr of this.groups) {
-      if (gr.kind !== "garrison" && gr.kind !== "post") continue;
+      if (gr.kind !== "garrison" && gr.kind !== "post" && !gr.guard) continue;
       for (const id of gr.ids) {
         const e = g.ents.get(id);
         if (!e) continue;
@@ -11254,6 +11257,77 @@ class CoopDirector {
   map_info() {
     return { tracks: this.tracks, spawns: this.fortresses.map((f) => f.yard), sites: this.sites, fortresses: this.fortresses,
              routes: this.fortresses.flatMap((f) => [0, 1].map((side) => this.patrol_route(f.track, side, f.y < H * T / 2 ? -1 : 1))) };
+  }
+
+  // The mission's own errands for an allied computer player with an army to spare (coop_think has seen to raiders
+  // at home already): meet a train, wait by the line for an announced run, chase the courier, help the other
+  // commander, storm an outpost. A: what coop_think worked out (the army's body and where it is, reach: seconds to
+  // get somewhere, hot / clear: kept clear of strongholds). Returns the task ({t, x, y, ...}) or null.
+  ai_task(ai, A) {
+    const co = this, { g, other, now, hall, blds, body, sup, cx, cy, tha, reach, hot, clear } = A;
+    let task = null;
+    const live = co.live_trains();
+    // with a train on each line, each commander takes first the one that comes out on their own side (west
+    // for the first seat), then the other, which is by then on its way to them
+    const mine = (dir) => (dir > 0) === (hall.x < W * T / 2);
+    if (live.length) {
+      for (const tr of live.slice().sort((a, b) => (mine(a.dir) ? 0 : 1) - (mine(b.dir) ? 0 : 1))) {
+        // where to meet it: the first point ahead of the engine, clear of the outposts, that the army can get
+        // to before it does; none left: this train is past us
+        const side = co.train_at(tr, tr.s)[1] < hall.y ? 2.5 * T : -2.5 * T;     // stand on our side of the rails
+        let late = 0, shut = 0;
+        for (let s = tr.s + 2 * T; s < tr.len - 3 * T; s += 2 * T) {
+          const q = co.train_at(tr, s);
+          if (reach(q[0], q[1] + side) > (s - tr.s) / tr.speed + 2) { late += 1; continue; }
+          if (!clear(q[0], q[1] + side)) { shut += 1; continue; }
+          task = { t: "train", tr, x: q[0], y: q[1] + side };
+          break;
+        }
+        if (!task && tr.cars[0].st === 1) {
+          // it has gone by: stay on its heels while the army is still in touch with it (few troops outrun a
+          // train, but the fast ones keep hitting it and the others shoot as long as they can)
+          const e = g.ents.get(tr.cars[0].id);
+          if (e && Math.hypot(e.x - cx, e.y - cy) < 15 * T && !hot(e.x, e.y + side)) {
+            const q = co.train_at(tr, Math.min(tr.len, tr.s + 4 * T));
+            task = { t: "train", tr, x: q[0], y: q[1] + side };
+          }
+        }
+        if (task) break;
+        ai.co_note = `train ${tr.no}: ${late} points too far, ${shut} behind an outpost`;
+      }
+    } else if (co.warn) {
+      // a run is announced: wait by the line where it passes our side, leaving in time to be there
+      const [ti] = co.warn.length > 1 ? first(co.warn, (w) => mine(w[1])) || co.warn[0] : co.warn[0], tk = co.tracks[ti];
+      let best = null, bd = 1e18;
+      for (let s = 10 * T; s <= tk.len - 10 * T; s += 2 * T) {
+        const q = coop_track_at(tk, s), d = Math.hypot(q[0] - hall.x, q[1] - hall.y);
+        if (d < bd && clear(q[0], q[1] + (q[1] < hall.y ? 2.5 * T : -2.5 * T))) { bd = d; best = q; }
+      }
+      if (best && (co.next_run - now) / TICK <= reach(best[0], best[1]) + 14) task = { t: "stage", x: best[0], y: best[1] + (best[1] < hall.y ? 2.5 * T : -2.5 * T) };
+    }
+    if (!task && co.bonus.id != null) {
+      const b = g.ents.get(co.bonus.id);
+      if (b && body.some((u) => g.can_engage(u, b))) task = { t: "bonus", b };
+    }
+    if (!task && tha.sup >= 4 && g.players[other].alive && clear(tha.x, tha.y)) task = { t: "help", x: tha.x, y: tha.y };
+    if (!task && !co.warn) {
+      // nothing pressing: storm the nearest outpost or post the army is a match for (the next run will call it
+      // back). An outpost on a far base comes first, and once our own bases' coal is running out it is taken on
+      // with less of a margin: the mission's map has only the main and the natural free, and a starved economy
+      // loses the mission more surely than a costly fight.
+      let coal = 0;
+      for (const r of g.ents.values()) if (r.kind === "coal" && r.amount > 0 && blds.some((b) => Math.hypot(b[0] - r.x, b[1] - r.y) < 12 * T)) coal += 1;
+      const starved = coal < 13;
+      let best = null, bd = 1e18;
+      for (const f of co.forts) {
+        const base = co.base_fort(f);
+        if (f.fortress || sup < (base && starved ? 1.2 * f.str + 4 : 1.8 * f.str + 8) || !clear(f.x, f.y)) continue;
+        const d = Math.hypot(f.x - hall.x, f.y - hall.y) - (base ? 40 * T : 0);
+        if (d < bd) { bd = d; best = f; }
+      }
+      if (best && (co.next_run - now) / TICK > reach(best.x, best.y) + 30) task = { t: "outpost", x: best.x, y: best.y };
+    }
+    return task;
   }
 
   // a commander left the game: an Automaton takes over their forces, so the other is not left alone
@@ -11385,67 +11459,8 @@ function coop_ai_class(Base) {
       if (army.length && hall && th.sup >= Math.max(3, 0.12 * sup_all)) { task = { t: "defend", x: th.x, y: th.y }; body = army; }
       else if (!(body.length && sup >= 4 && hall)) this.co_note = "no army";
       else {
-        const live = co.live_trains();
-        // with a train on each line, each commander takes first the one that comes out on their own side (west
-        // for the first seat), then the other, which is by then on its way to them
-        const mine = (dir) => (dir > 0) === (hall.x < W * T / 2);
-        if (live.length) {
-          for (const tr of live.slice().sort((a, b) => (mine(a.dir) ? 0 : 1) - (mine(b.dir) ? 0 : 1))) {
-            // where to meet it: the first point ahead of the engine, clear of the outposts, that the army can get
-            // to before it does; none left: this train is past us
-            const side = co.train_at(tr, tr.s)[1] < hall.y ? 2.5 * T : -2.5 * T;     // stand on our side of the rails
-            let late = 0, shut = 0;
-            for (let s = tr.s + 2 * T; s < tr.len - 3 * T; s += 2 * T) {
-              const q = co.train_at(tr, s);
-              if (reach(q[0], q[1] + side) > (s - tr.s) / tr.speed + 2) { late += 1; continue; }
-              if (!clear(q[0], q[1] + side)) { shut += 1; continue; }
-              task = { t: "train", tr, x: q[0], y: q[1] + side };
-              break;
-            }
-            if (!task && tr.cars[0].st === 1) {
-              // it has gone by: stay on its heels while the army is still in touch with it (few troops outrun a
-              // train, but the fast ones keep hitting it and the others shoot as long as they can)
-              const e = g.ents.get(tr.cars[0].id);
-              if (e && Math.hypot(e.x - cx, e.y - cy) < 15 * T && !hot(e.x, e.y + side)) {
-                const q = co.train_at(tr, Math.min(tr.len, tr.s + 4 * T));
-                task = { t: "train", tr, x: q[0], y: q[1] + side };
-              }
-            }
-            if (task) break;
-            this.co_note = `train ${tr.no}: ${late} points too far, ${shut} behind an outpost`;
-          }
-        } else if (co.warn) {
-          // a run is announced: wait by the line where it passes our side, leaving in time to be there
-          const [ti] = co.warn.length > 1 ? first(co.warn, (w) => mine(w[1])) || co.warn[0] : co.warn[0], tk = co.tracks[ti];
-          let best = null, bd = 1e18;
-          for (let s = 10 * T; s <= tk.len - 10 * T; s += 2 * T) {
-            const q = coop_track_at(tk, s), d = Math.hypot(q[0] - hall.x, q[1] - hall.y);
-            if (d < bd && clear(q[0], q[1] + (q[1] < hall.y ? 2.5 * T : -2.5 * T))) { bd = d; best = q; }
-          }
-          if (best && (co.next_run - now) / TICK <= reach(best[0], best[1]) + 14) task = { t: "stage", x: best[0], y: best[1] + (best[1] < hall.y ? 2.5 * T : -2.5 * T) };
-        }
-        if (!task && co.bonus.id != null) {
-          const b = g.ents.get(co.bonus.id);
-          if (b && body.some((u) => g.can_engage(u, b))) task = { t: "bonus", b };
-        }
-        if (!task && tha.sup >= 4 && g.players[other].alive && clear(tha.x, tha.y)) task = { t: "help", x: tha.x, y: tha.y };
-        if (!task && !co.warn) {
-          // nothing pressing: storm the nearest outpost or post the army is a match for (the next run will call it
-          // back). An outpost on a far base comes first, and once our own bases' coal is running out it is taken on
-          // with less of a margin: the mission's map has only the main and the natural free, and a starved economy
-          // loses the mission more surely than a costly fight.
-          let coal = 0;
-          for (const r of g.ents.values()) if (r.kind === "coal" && r.amount > 0 && blds.some((b) => Math.hypot(b[0] - r.x, b[1] - r.y) < 12 * T)) coal += 1;
-          const starved = coal < 13;
-          let best = null, bd = 1e18;
-          for (const f of co.forts) {
-            const base = co.base_fort(f);
-            if (f.fortress || sup < (base && starved ? 1.2 * f.str + 4 : 1.8 * f.str + 8) || !clear(f.x, f.y)) continue;
-            const d = Math.hypot(f.x - hall.x, f.y - hall.y) - (base ? 40 * T : 0);
-            if (d < bd) { bd = d; best = f; }
-          }
-          if (best && (co.next_run - now) / TICK > reach(best.x, best.y) + 30) task = { t: "outpost", x: best.x, y: best.y };
-        }
+        task = co.ai_task(this, { g, me, other, now, hall, blds, army, body, sup, cx, cy, tha, reach, hot, clear });
+        if (task && task.all) body = army;            // (an errand for everything we have, not only the body out already)
       }
       if (!task && army.length && hall && th.sup > 0) { task = { t: "defend", x: th.x, y: th.y }; body = army; }       // a stray raider or two
       const out = new Set();
@@ -11471,6 +11486,16 @@ function coop_ai_class(Base) {
         const lead = 5 * UNITS.courier.speed * T;
         const fx = Math.min(Math.max(b.x + Math.cos(b.face) * lead, T), (W - 1) * T), fy = Math.min(Math.max(b.y + Math.sin(b.face) * lead, T), (H - 1) * T);
         this.co_send(far, `m${Math.round(fx / (3 * T))},${Math.round(fy / (3 * T))}`, { c: "amove", x: fx, y: fy });
+      } else if (task && task.t === "hunt") {
+        // after one thing (task.e): those close to it and able to hit it attack it, the rest attack-move to (x, y)
+        const b = task.e, near = [], far = [];
+        for (const u of body) {
+          if (!g.can_engage(u, b)) { if (task.all) { out.add(u.id); far.push(u); } continue; }
+          out.add(u.id);
+          if (Math.hypot(u.x - b.x, u.y - b.y) < (task.r || 11 * T) && g.visible_to(me, b)) near.push(u); else far.push(u);
+        }
+        this.co_send(near, "a" + b.id, { c: "attack", tid: b.id });
+        this.co_send(far, `m${Math.round(task.x / (2 * T))},${Math.round(task.y / (2 * T))}`, { c: "amove", x: task.x, y: task.y });
       } else if (task) {
         for (const u of body) out.add(u.id);
         this.co_send(body, `m${Math.round(task.x / (3 * T))},${Math.round(task.y / (3 * T))}`, { c: "amove", x: task.x, y: task.y });
@@ -11797,20 +11822,26 @@ const LocalServer = (() => {
     push_lobby();
   }
 
-  // ---- co-op rooms (coop.js). A room is in versus mode (r.mode unset) or "coop": then its map is the mission's, it
-  // has two commander seats (allies; "+ Automaton" fills the second, and so does starting alone), and the host picks
-  // one of four difficulty levels. Everything is checked here, since guests send the same messages.
-  const COOP_MAP = first(Object.keys(MAPS), (k) => MAPS[k].coop);
+  // ---- co-op rooms (coop.js). A room is in versus mode (r.mode unset) or "coop": then its map is the mission's (the
+  // host picks one of the missions), it has two commander seats (allies; "+ Automaton" fills the second, and so
+  // does starting alone), and the host picks one of four difficulty levels. Everything is checked here, since guests
+  // send the same messages.
+  const COOP_MAPS = Object.keys(MAPS).filter((k) => MAPS[k].coop), COOP_MAP = COOP_MAPS[0];
+  const coop_levels = (map) => COOP_MISSIONS[map].levels || COOP_LEVELS;
   function coop_room(r) {
     if (r.mode !== "coop") return null;
-    const ms = COOP_MISSIONS[r.map], L = COOP_LEVELS[r.diff] || COOP_LEVELS.normal;
-    return { "title": ms.title, "map": MAPS[r.map].name, "enemy": ms.enemy.name, "color": ms.enemy.color, "brief": ms.brief,
-             "diff": r.diff || "normal", "levels": Object.keys(COOP_LEVELS).map((k) => [k, COOP_LEVELS[k].name]),
-             "need": L.need, "lose": L.lose, "tracks": ms.tracks.map(([name, ctrl]) => ({ "name": name, "pts": ctrl })), "seats": 2 };
+    const ms = COOP_MISSIONS[r.map], LV = coop_levels(r.map), L = LV[r.diff] || LV.normal;
+    return { "mission": r.map, "missions": COOP_MAPS.map((k) => [k, COOP_MISSIONS[k].title, MAPS[k].name]),
+             "title": ms.title, "map": MAPS[r.map].name, "enemy": ms.enemy.name, "color": ms.enemy.color, "brief": ms.brief,
+             "diff": r.diff || "normal", "levels": Object.keys(LV).map((k) => [k, LV[k].name]),
+             // the objective in a line: [text, figures] with {0}, {1}... standing for the figures (shown in bold)
+             "goal": ms.goal ? ms.goal(L) : [`Destroy {0} trains. The mission fails if {1} get through.`, [L.need, L.lose]],
+             "need": L.need, "lose": L.lose, "tracks": (ms.tracks || []).map(([name, ctrl]) => ({ "name": name, "pts": ctrl })),
+             "roads": (ms.roads || []).map(([name, ctrl]) => ({ "name": name, "pts": ctrl })), "seats": 2 };
   }
   function coop_mode(r, on) {
     if (on) {
-      r.mode = "coop"; r.map = COOP_MAP; r.map_auto = false; r.seed = null;
+      r.mode = "coop"; r.map = r.mission || COOP_MAP; r.map_auto = false; r.seed = null;
       r.diff = r.diff || "normal";
       for (const s of r.slots) s.team = null;
     } else if (r.mode === "coop") {
@@ -11836,6 +11867,7 @@ const LocalServer = (() => {
       rooms.set(r.id, r);
       r.slots.push({"cid": c.id, "ai": false, "name": c.name, "faction": "concord"});
       c.room = r.id;
+      if (typeof m.mission === "string" && COOP_MAPS.includes(m.mission)) r.mission = m.mission;     // (a mission named: that one)
       coop_mode(r, true);
       push_room(r);
       push_lobby();
@@ -11857,7 +11889,16 @@ const LocalServer = (() => {
     }
     if (r.mode !== "coop") return false;
     if (t === "difficulty") {
-      if (r.host === c.id && typeof m.level === "string" && Object.prototype.hasOwnProperty.call(COOP_LEVELS, m.level)) { r.diff = m.level; push_room(r); }
+      if (r.host === c.id && typeof m.level === "string" && Object.prototype.hasOwnProperty.call(coop_levels(r.map), m.level)) { r.diff = m.level; push_room(r); }
+      return true;
+    }
+    if (t === "mission") {
+      // the host picks another mission (its own map); the difficulty carries over where the mission has that level
+      if (r.host === c.id && typeof m.id === "string" && COOP_MAPS.includes(m.id)) {
+        r.map = r.mission = m.id;
+        if (!Object.prototype.hasOwnProperty.call(coop_levels(r.map), r.diff)) r.diff = "normal";
+        push_room(r);
+      }
       return true;
     }
     if (t === "addAI" && r.slots.length >= 2) return true;
