@@ -1419,6 +1419,169 @@
     "Unarmed aircraft: only anti-air weapons reach it",
     "Bonus objective"
    ]
+  },
+  "colossus": {
+   "name": "Cinder Colossus",
+   "faction": "syndicate",
+   "cost": [
+    3000,
+    2000
+   ],
+   "supply": 30,
+   "time": 1,
+   "hp": 22000,
+   "armor": 7,
+   "speed": 0.55,
+   "radius": 2.4,
+   "dmg": 110,
+   "splash": 2.0,
+   "bonus": {
+    "structure": 230
+   },
+   "range": 12,
+   "cd": 4.2,
+   "sight": 20,
+   "elevated": true,
+   "tags": [
+    "mech",
+    "heavy",
+    "rail"
+   ],
+   "hotkey": "",
+   "weapon": "cannon",
+   "targets": "ground",
+   "ap": "light",
+   "apCore": 0.6,
+   "antiBuilding": true,
+   "turret": true,
+   "turretTurn": 0.9,
+   "armoredAsBuilding": true,
+   "unpushable": true,
+   "rail": true,
+   "boss": true,
+   "weapons": [
+    {
+     "name": "Port Sponson",
+     "weapon": "autocannon",
+     "mount": [
+      0.35,
+      -1.15
+     ],
+     "turret": 2.5,
+     "rest": -1.5708,
+     "range": 7,
+     "dmg": 30,
+     "splash": 0.7,
+     "cd": 0.8,
+     "targets": "ground",
+     "ap": "light"
+    },
+    {
+     "name": "Starboard Sponson",
+     "weapon": "autocannon",
+     "mount": [
+      0.35,
+      1.15
+     ],
+     "turret": 2.5,
+     "rest": 1.5708,
+     "range": 7,
+     "dmg": 30,
+     "splash": 0.7,
+     "cd": 0.8,
+     "targets": "ground",
+     "ap": "light"
+    },
+    {
+     "name": "Flak Battery",
+     "weapon": "mg",
+     "mount": [
+      -1.5,
+      0
+     ],
+     "turret": 4,
+     "rest": 3.1416,
+     "range": 8,
+     "dmg": 12,
+     "cd": 0.35,
+     "targets": "both"
+    },
+    {
+     "name": "Port Furnace Vent",
+     "weapon": "flame",
+     "mount": [
+      2.3,
+      -0.3
+     ],
+     "dir": -0.45,
+     "arc": 0.8,
+     "range": 3.2,
+     "dmg": 10,
+     "splash": 0.9,
+     "bonus": {
+      "infantry": 6,
+      "plant": 8
+     },
+     "cd": 0.3,
+     "targets": "ground"
+    },
+    {
+     "name": "Starboard Furnace Vent",
+     "weapon": "flame",
+     "mount": [
+      2.3,
+      0.3
+     ],
+     "dir": 0.45,
+     "arc": 0.8,
+     "range": 3.2,
+     "dmg": 10,
+     "splash": 0.9,
+     "bonus": {
+      "infantry": 6,
+      "plant": 8
+     },
+     "cd": 0.3,
+     "targets": "ground"
+    }
+   ],
+   "desc": "The Cinder Combine's walking siege engine: a fortress on six iron legs carrying the Great Bombard, a mortar that throws shells the size of a cart at walls twelve tiles away. When it is finished it walks the Causeway to Bellwether Keep and does not stop.",
+   "traits": [
+    "Boss: walks the Causeway and cannot be stopped, only destroyed",
+    "Armoured like a building: siege weapons hit it at full strength",
+    "Great Bombard: long-range shells, double damage to buildings",
+    "Autocannon sponsons either side, furnace vents at the prow, a flak battery aft"
+   ]
+  },
+  "hauler": {
+   "name": "Cinder Hauler",
+   "faction": "syndicate",
+   "cost": [
+    200,
+    100
+   ],
+   "supply": 4,
+   "time": 1,
+   "hp": 700,
+   "armor": 4,
+   "speed": 1.5,
+   "radius": 1.25,
+   "dmg": 0,
+   "sight": 7,
+   "tags": [
+    "mech",
+    "heavy",
+    "rail"
+   ],
+   "hotkey": "",
+   "armoredAsBuilding": true,
+   "unpushable": true,
+   "rail": true,
+   "desc": "A tracked steam hauler on the Combine's supply roads, carrying parts and powder from its quarries to the Colossus. Each one that gets through makes the machine stronger.",
+   "traits": [
+    "Unarmed",
+    "Keeps to its road: cannot be stopped or pushed, only destroyed"
+   ]
   }
  },
  "buildings": {
@@ -2284,6 +2447,99 @@
    "buildable": false,
    "hotkey": "",
    "desc": "The strongpoint of a Syndicate outpost by the line: a cannon casemate with a lookout that spots hidden units."
+  },
+  "gantry": {
+   "name": "Colossus Gantry",
+   "faction": "neutral",
+   "cost": [
+    0,
+    0
+   ],
+   "time": 1,
+   "hp": 1,
+   "armor": 0,
+   "size": 8,
+   "sight": 2,
+   "buildable": false,
+   "hotkey": "",
+   "neutral": true,
+   "desc": "The Cinderworks' great gantry, where the Combine is riveting together its Colossus. Too deep inside the works to reach: spoil its supplies instead."
+  },
+  "rangefinder": {
+   "name": "Ranging Tower",
+   "faction": "syndicate",
+   "cost": [
+    300,
+    200
+   ],
+   "time": 1,
+   "hp": 1500,
+   "armor": 4,
+   "size": 3,
+   "sight": 14,
+   "detect": 8,
+   "buildable": false,
+   "hotkey": "",
+   "desc": "A tall optical tower whose spotters are taking the range of Bellwether Keep for the Great Bombard. Left standing long enough, the Colossus opens fire on the Keep's guns from beyond their reach."
+  },
+  "siphon": {
+   "name": "Aether Siphon",
+   "faction": "syndicate",
+   "cost": [
+    300,
+    300
+   ],
+   "time": 1,
+   "hp": 1700,
+   "armor": 4,
+   "size": 3,
+   "sight": 8,
+   "buildable": false,
+   "hotkey": "",
+   "desc": "A drilling rig sunk into a hot aether spring, filling cells for the Colossus's ward. Left to fill them, the machine walks into battle behind a shield that soaks up shells."
+  },
+  "warcamp": {
+   "name": "Forward Camp",
+   "faction": "syndicate",
+   "cost": [
+    0,
+    0
+   ],
+   "time": 45,
+   "hp": 1800,
+   "armor": 3,
+   "size": 4,
+   "sight": 10,
+   "buildable": false,
+   "hotkey": "",
+   "desc": "A Combine war camp of tents, a field forge and a muster yard. While it stands it gathers a war band, which joins the final attack on the Keep."
+  },
+  "citadel": {
+   "name": "Bellwether Keep",
+   "faction": "neutral",
+   "cost": [
+    0,
+    0
+   ],
+   "time": 1,
+   "hp": 8000,
+   "armor": 6,
+   "size": 6,
+   "sight": 12,
+   "detect": 10,
+   "dmg": 30,
+   "bonus": {
+    "mech": 12
+   },
+   "range": 9,
+   "cd": 1.6,
+   "weapon": "cannon",
+   "targets": "ground",
+   "ap": "light",
+   "turn": 1.6,
+   "buildable": false,
+   "hotkey": "",
+   "desc": "The old star fort at the head of Bellwether Pass, held by Castellan Brack's garrison. Its casemate guns cover the gate. If it falls, the mission is lost."
   }
  },
  "upgrades": {
