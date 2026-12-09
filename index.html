@@ -35,6 +35,9 @@ html, body { background: var(--night); }
 /* the bottom bar's controls stay above the menu, and its caption sits on the controls' centre line: wrapping makes the
    line only as tall as its tallest control, so align-items centres within that line, not the whole bar */
 #cine .bar.bottom { position: relative; z-index: 4; flex-wrap: wrap; align-content: flex-start; align-items: center; justify-content: flex-end; gap: 10px 22px; padding-top: 12px; }
+/* the bar is drawn over the foot of the menu when the window is short: only its own controls take clicks, so the menu's last buttons stay clickable */
+#cine .bar.bottom { pointer-events: none; }
+#cine .bar.bottom > * { pointer-events: auto; }
 #cine .stage { position: relative; width: var(--frame-w); max-width: 100%; flex: none; }
 #cine .frame { position: relative; width: 100%; aspect-ratio: 2.39 / 1; overflow: hidden;
   background: radial-gradient(ellipse at 38% 22%, #3a352e 0%, #1a1714 38%, #080706 75%); }
