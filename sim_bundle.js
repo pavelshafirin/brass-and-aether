@@ -10293,30 +10293,55 @@ _SYM_PTS["mirrorx"] = (S, x, y) => [[x, y], [S - x, y]];
 
 MAPS["CX"] = { name: "Nightrail Junction", theme: "snow", size: 144, players: 2, sym: "mirrorx", fixed: true, hidden: true, coop: true,
                seats: { 1: [0], 2: [0, 1], 3: [0, 1, 2] }, teams: { 2: [0, 0], 3: [0, 0, 1] },
-               desc: "Co-op mission. Two commanders hold the southern corners of a frozen pass; the Syndicate's two rail lines cross it from tunnel to tunnel to the north, guarded by outposts." };
-// drawn for the western commander (mirrored for the eastern one): a high main in the corner with one ramp down to a
-// yard, a natural along the south edge, a third to the north, a far base between the two rail lines; a tunnel hill
-// at each end of each line, a river from the north into a lake (the High Line crosses it on a bridge), a mesa and
-// woods between the lines
+               desc: "Co-op mission. Two commanders share a walled plateau in the middle of a frozen valley; the Syndicate's rail lines run past it to the north and south, each held from a fortress at the valley's edge." };
+// Drawn for the western commander and mirrored for the eastern one (shapes on the centre line cover both halves):
+//   * the middle: one high plateau holding both mains side by side, with ramps west (to the natural), north (to the
+//     High Line) and south (to the Low Line); the natural lies below it to the west behind a river;
+//   * the far base in the south-west corner beyond a second river, by the Low Line's tunnel, held by a Syndicate
+//     outpost (COOP_MISSIONS.outposts) until it is cleared;
+//   * the Syndicate's two fortresses on the centre line: the Nightrail Depot on a high shelf at the north edge
+//     above the High Line, the Coaling Yard on a lower one at the south edge below the Low Line, each with a ramp
+//     down on either side;
+//   * each line crosses a river on a bridge on either side of the map (the chokes worth holding), the High Line
+//     runs through a rock cutting below the Depot, and a watch hill with a spire overlooks the High Line's west end.
 FIXED_MAPS["CX"] = {
   lv: [
-    [2, { c: [18, 126, 15], j: 1.5 }],
-    [1, { c: [0, 74, 7], j: 0.5 }], [1, { c: [0, 40, 7], j: 0.5 }],
-    [1, { c: [43, 54, 5.5], j: 1.2 }],
+    // the shared plateau (both mains)
+    [1, { p: [[44, 62], [58, 58.5], [86, 58.5], [100, 62], [103, 78], [99, 92], [86, 95.5], [58, 95.5], [45, 92], [41, 78]], j: 1.2 }],
+    [2, { c: [72, 9, 15.5], j: 1.2 }],                  // the Nightrail Depot's shelf
+    [1, { c: [72, 138, 13], j: 1.2 }],                  // the Coaling Yard's
+    [1, { c: [0, 36, 7], j: 0.5 }], [1, { c: [0, 112, 7], j: 0.5 }],    // tunnel hills
+    [1, { c: [15, 50, 5.5], j: 1 }],                    // the watch hill
   ],
-  ramps: [[14, 130, 36, 110]],
+  ramps: [[57, 77, 30, 78], [72, 77, 72, 40], [72, 77, 72, 112], [66, 12, 54, 34], [66, 136, 54, 116], [15, 50, 30, 50]],
   bases: [
-    { x: 14, y: 130, lv: 2, tag: "main" },
-    { x: 50, y: 127, lv: 0, tag: "nat", face: 90 },
-    { x: 16, y: 96, lv: 0, tag: "third", face: 180 },
-    { x: 22, y: 56, lv: 0, tag: "far", face: 180 },
+    { x: 57, y: 77, lv: 1, tag: "main", face: 180, lay: "rich" },
+    { x: 23, y: 80, lv: 0, tag: "nat", face: 180, lay: "rich" },
+    { x: 17, y: 129, lv: 0, tag: "far", face: 160 },
   ],
-  rock: [{ c: [36, 104, 2.4], j: 1 }, { s: [58, 96, 62, 102, 1.7], j: 0.8 }, { c: [30, 22, 2.5], j: 1 }, { c: [56, 46, 2.2], j: 1 }],
-  water: [{ l: [[72, -3], [72, 44]], w: 3, j: 0.8 }, { c: [72, 54, 8.5], j: 1.5 }, { c: [72, 114, 4.5], j: 1.2 }],
-  forest: [{ p: [[27, 86], [39, 85], [44, 92], [36, 97], [26, 93]], j: 1.3 }, { l: [[3, 12], [3, 28]], w: 2.4, j: 1 },
-           { c: [44, 14, 4], j: 1.3 }, { c: [60, 64, 3.2], j: 1.1 }, { l: [[62, 139], [82, 139]], w: 2.2, j: 1 }],
-  bridges: [{ l: [[62, 29.2], [73, 28]], w: 3.1 }],       // (six or seven tiles wide: a Landship crosses beside the rails)
-  spires: [[71, 98]],
+  water: [
+    // the west river: from the north edge down past the High Line bridge, round the watch hill to the west edge
+    { l: [[30, -3], [31, 12], [37, 26], [38, 40], [35, 52], [25, 60], [10, 62.5], [-3, 63]], w: 2.2, j: 0.7 },
+    // the south river: from the west edge under the natural, across the Low Line, to the south edge
+    { l: [[-3, 95], [12, 98], [27, 103], [37, 113], [41, 125], [43, 136], [44, 147]], w: 2.2, j: 0.7 },
+  ],
+  bridges: [
+    { l: [[32.5, 40], [43.5, 40.5]], w: 3.2 },          // the High Line's (six tiles: a Landship crosses beside the rails)
+    { l: [[19, 55.5], [19, 68]], w: 3 },                // the natural's to the watch hill
+    { l: [[31, 110.6], [43.5, 113.2]], w: 3.4 },        // the Low Line's (on a slant)
+    { l: [[15, 91.5], [15, 105]], w: 3 },               // the natural's to the far base
+  ],
+  rock: [
+    { s: [47, 31, 54, 35, 1.9], j: 0.8 }, { s: [56, 50, 62, 52, 1.6], j: 0.7 },   // the cutting below the Depot
+    { c: [55, 105, 2.2], j: 1 }, { c: [6, 84, 2], j: 0.8 }, { c: [26, 21, 2.2], j: 1 }, { c: [58, 124, 1.8], j: 0.8 },
+  ],
+  forest: [
+    { p: [[2, 3], [17, 2], [22, 10], [13, 22], [3, 19]], j: 1.3 },
+    { c: [48, 15, 4.2], j: 1.2 }, { c: [33, 67, 3.0], j: 1.1 }, { c: [35, 89, 3.4], j: 1.2 },
+    { c: [52, 128, 3.4], j: 1.2 }, { l: [[3, 140], [24, 142]], w: 2.2, j: 1 }, { c: [24, 33, 2.6], j: 1 },
+    { c: [60, 108, 2.4], j: 1 },
+  ],
+  spires: [[14, 49]],
 };
 
 // ---------------------------------------------------------------------------------------- rail lines
@@ -10351,49 +10376,77 @@ function coop_track_at(tr, s) {
 
 // ---------------------------------------------------------------------------------------- the mission
 // Difficulty: trains to destroy (need) and escapes that lose the mission (lose); multipliers on train health (hp)
-// and speed, wave size, outpost garrisons and train escorts; ups: how fast the Syndicate's weapons improve (0 never);
-// t0: the first train (seconds), gap: between runs; bonus_hp: the courier's health; reward: on salvage and bonus.
+// and speed, wave size, the far outposts' garrisons and train escorts; ups: how fast the Syndicate's weapons improve
+// (0 never); t0: the first train (seconds), gap: between runs; bonus_hp: the courier's health; reward: on salvage and
+// bonus. The fortresses: fort (their garrisons' size), tier (which of their towers stand: a building of tier t is
+// there from tier t up), refill (seconds to replace a fallen defender). Their errands: patrol (seconds between
+// patrols), patrols (most out at once), psize (patrol size); build (seconds between builder parties), builders
+// (engineers in a party), bsize (its escort).
 const COOP_LEVELS = {
-  "casual": { name: "Casual", need: 6, lose: 4, hp: 0.75, speed: 0.9, wave: 0.45, garrison: 0.6, escort: 0.5, ups: 0, t0: 435, gap: 195, bonus_hp: 0.7, reward: 1.2 },
-  "normal": { name: "Normal", need: 7, lose: 3, hp: 1.0, speed: 1.0, wave: 0.7, garrison: 1.0, escort: 0.8, ups: 0, t0: 390, gap: 170, bonus_hp: 1.0, reward: 1.0 },
-  "hard":   { name: "Hard", need: 7, lose: 3, hp: 1.3, speed: 1.08, wave: 1.0, garrison: 1.3, escort: 1.2, ups: 1, t0: 360, gap: 165, bonus_hp: 1.3, reward: 1.0 },
-  "brutal": { name: "Brutal", need: 9, lose: 2, hp: 1.7, speed: 1.15, wave: 1.4, garrison: 1.6, escort: 1.6, ups: 2, t0: 335, gap: 160, bonus_hp: 1.6, reward: 0.8 },
+  "casual": { name: "Casual", need: 6, lose: 4, hp: 0.75, speed: 0.9, wave: 0.45, garrison: 0.6, escort: 0.5, ups: 0, t0: 435, gap: 195, bonus_hp: 0.7, reward: 1.2,
+              fort: 0.7, tier: 0, refill: 45, patrol: 170, patrols: 1, psize: 0.6, build: 180, builders: 1, bsize: 0.6 },
+  "normal": { name: "Normal", need: 7, lose: 3, hp: 1.0, speed: 1.0, wave: 0.7, garrison: 0.8, escort: 0.8, ups: 0, t0: 390, gap: 170, bonus_hp: 1.0, reward: 1.0,
+              fort: 1.0, tier: 1, refill: 32, patrol: 140, patrols: 2, psize: 0.7, build: 160, builders: 1, bsize: 0.75 },
+  "hard":   { name: "Hard", need: 7, lose: 3, hp: 1.3, speed: 1.08, wave: 1.0, garrison: 1.3, escort: 1.2, ups: 1, t0: 360, gap: 165, bonus_hp: 1.3, reward: 1.0,
+              fort: 1.3, tier: 2, refill: 24, patrol: 105, patrols: 3, psize: 1.0, build: 110, builders: 2, bsize: 1.0 },
+  "brutal": { name: "Brutal", need: 9, lose: 2, hp: 1.7, speed: 1.15, wave: 1.4, garrison: 1.6, escort: 1.6, ups: 2, t0: 335, gap: 160, bonus_hp: 1.6, reward: 0.8,
+              fort: 1.6, tier: 3, refill: 16, patrol: 85, patrols: 4, psize: 1.3, build: 85, builders: 2, bsize: 1.25 },
 };
 const COOP_WARN = 45;          // a run is announced this many seconds ahead (line, tunnel, countdown)
 const COOP_WAVE_OFF = 80;      // a wave sets out this long after the previous run began: it lands between two trains
 
-// The missions, by map id. Everything here is in tiles and seconds for Normal; COOP_LEVELS scales it.
+// The missions, by map id. Everything here is in tiles and seconds for Normal; COOP_LEVELS scales it. Lists of
+// places are drawn for the west half and mirrored for the east (one on the centre line is not doubled).
 //   tracks: [name, control points]; a train runs a line from its first point (dir 1) or from its last (dir -1)
-//   outposts: drawn for the west half and mirrored (one on the centre line is not doubled): at (where the garrison
-//             stands), blds [kind, ox, oy], units {kind: count}. They hold the middle of the pass: the ground between
-//             the lines and the High Line's middle stretch, so a High Line train can only be met on the flanks until
-//             they are cleared; the Low Line can be followed all the way along its south side
-//   spawns: where waves set out (mirrored: the west ones march on the western commander); tunnels: the rail tunnel
-//           mouths later waves come out of as well
+//   fortresses: the Syndicate's strongholds, which the commanders are not meant to take. at: the middle, r: how far
+//               out its garrison turns on intruders (it does nothing else), yard: where what it sends out sets off,
+//               track: the line its patrols walk; blds [kind, ox, oy, tier]; posts [x, y, {kind: count}]: where its
+//               garrison stands. It sends out the raids, the patrols and the builder parties for as long as one of
+//               its production buildings (fort_prod) stands.
+//   outposts: the guards on the far bases (at: where the garrison stands, blds [kind, ox, oy, tier], units {kind:
+//             count}): cleared, the base can be taken
+//   sites: where builder parties put up posts by the lines, and put them up again when they are razed: at (where the
+//          party stands), track, blds [kind, ox, oy]
 //   bonus: the courier's flight path, and when (seconds) it sets out; reward [coal, aether] to each commander
 const COOP_MISSIONS = {
   "CX": {
     title: "The Nightrail Run",
     enemy: { name: "Nightrail Syndicate", color: "#a04be0" },
-    brief: ["The Nightrail Syndicate is running smuggled aether through the pass in armoured trains, from tunnel to tunnel.",
+    brief: ["The Nightrail Syndicate runs smuggled aether through the valley in armoured trains, from tunnel to tunnel, past the plateau you hold together.",
             "Wreck the engines before they reach the far tunnel. Each run is announced: which line, and from which side.",
-            "Its raiders will strike both your bases between runs, later with aircraft and unseen Veilblades.",
-            "Twice a courier airship crosses the pass: bring it down for its strongbox."],
+            "Its two fortresses, the Nightrail Depot in the north and the Coaling Yard in the south, are too strong to storm. They send out the raids on your plateau, patrols along the tracks and engineers who fortify the lines: raze their posts and they come back to build them again.",
+            "Your natural lies below the plateau on your side; the far bases in the southern corners are held by Syndicate outposts: clear one to take it.",
+            "Twice a courier airship crosses the valley: bring it down for its strongbox."],
     tracks: [
-      ["Low Line", [[7.5, 74], [30, 74], [52, 80], [72, 82], [92, 80], [114, 74], [136.5, 74]]],
-      ["High Line", [[7.5, 40], [36, 36], [56, 30], [72, 28], [88, 30], [108, 36], [136.5, 40]]],
+      ["Low Line", [[7.5, 112], [22, 111.5], [37, 112], [50, 111], [62, 110], [72, 110], [82, 110], [94, 111], [107, 112], [122, 111.5], [136.5, 112]]],
+      ["High Line", [[7.5, 36], [22, 37], [38, 40.3], [50, 42], [62, 44], [72, 44.5], [82, 44], [94, 42], [106, 40.3], [122, 37], [136.5, 36]]],
+    ],
+    fortresses: [
+      { name: "Nightrail Depot", at: [72, 10], r: 16, yard: [72, 16], track: 1,
+        blds: [["heavyfoundry", 70, 2, 0], ["barracks", 63, 3, 0], ["foundry", 64, 8, 0], ["aerodrome", 70, 8, 0], ["blockhouse", 60, 13, 0], ["cannontower", 63, 18, 0],
+               ["tower", 66, 20, 1], ["cannontower", 71, 20, 1], ["blockhouse", 67, 14, 2], ["tower", 66, 17, 3], ["cannontower", 58, 10, 3]],
+        posts: [[63, 22, { rifleman: 3, sentinel: 2, rocketeer: 1, walker: 1 }], [72, 17, { archer: 3, flamer: 2, ironclad: 1, gyro: 1 }]] },
+      { name: "Coaling Yard", at: [72, 136], r: 13, yard: [72, 132], track: 0,
+        blds: [["barracks", 65, 138, 0], ["foundry", 70, 138, 0], ["blockhouse", 64, 133, 0], ["tower", 66, 129, 0],
+               ["cannontower", 71, 127, 1], ["tower", 68, 132, 1], ["cannontower", 62, 135, 2], ["blockhouse", 69, 134, 3]],
+        posts: [[65, 131, { rifleman: 3, sentinel: 2, walker: 1 }], [72, 131, { archer: 2, rocketeer: 2, boar: 1 }]] },
     ],
     outposts: [
-      { at: [53, 59], blds: [["blockhouse", 52, 54]], units: { rifleman: 3, sentinel: 2 } },
-      { at: [50, 42], blds: [["blockhouse", 49, 37], ["watchtower", 53, 41]], units: { archer: 3, rifleman: 2 } },
-      { at: [72, 73], blds: [["blockhouse", 66, 66], ["cannontower", 71, 70], ["watchtower", 71, 64]], units: { walker: 2, rifleman: 4, rocketeer: 2 } },
+      { at: [24, 123], blds: [["blockhouse", 24, 117, 0], ["tower", 20, 116, 0], ["cannontower", 28, 121, 2]], units: { rifleman: 3, sentinel: 2, rocketeer: 1, walker: 1 } },
     ],
-    spawns: [[22, 5], [54, 5]],
-    bonus: { path: [[3, 101], [36, 100], [72, 93], [108, 100], [141, 101]], at: [660, 1170], reward: [250, 250] },
+    sites: [
+      { at: [44, 48], track: 1, blds: [["cannontower", 45, 45], ["tower", 41, 46]] },
+      { at: [17, 29], track: 1, blds: [["tower", 14, 31], ["cannontower", 18, 31]] },
+      { at: [48, 104], track: 0, blds: [["cannontower", 47, 106], ["tower", 51, 106]] },
+      { at: [11, 107], track: 0, blds: [["tower", 8, 104], ["cannontower", 12, 104]] },
+    ],
+    bonus: { path: [[3, 54], [36, 53], [72, 52], [108, 53], [141, 54]], at: [660, 1170], reward: [250, 250] },
     salvage: [40, 40],            // each commander, per Aether Wagon cracked open
   },
 };
-
+// What keeps a fortress sending parties out. (No town hall among them: the computer players take an enemy town hall
+// for a base to scout and attack, and would keep sending workers up to the Depot to look at it.)
+const COOP_FORT_PROD = new Set(["heavyfoundry", "barracks", "foundry", "aerodrome"]);
 // A run's trains (k counts runs from 0): one train at first, on alternating lines and from alternating sides, each
 // longer than the last; from the fifth run on, a train on each line at once, from opposite sides.
 function coop_run(k) {
@@ -10422,6 +10475,18 @@ function coop_wave(k) {
   for (const kind of Object.keys(w)) out[kind] = w[kind] * grow;
   return out;
 }
+// A patrol sent along a line, by the time it sets out (k: every four minutes): a section of line infantry at first,
+// armour and aircraft later. (By the clock rather than by count, so that a level sending more patrols does not also
+// send stronger ones sooner.)
+function coop_patrol(k) {
+  return [{ rifleman: 3, sentinel: 2 }, { rifleman: 3, archer: 2, sentinel: 2 }, { walker: 1, rifleman: 4, archer: 2, sentinel: 1 },
+          { walker: 2, spider: 3, rifleman: 4, gyro: 1 }, { ironclad: 1, walker: 2, rifleman: 4, archer: 3, gyro: 2 },
+          { ironclad: 1, boar: 2, walker: 2, archer: 4, spitter: 2, roc: 1 }][Math.min(k, 5)];
+}
+// a builder party's escort, which stays to hold the post it puts up (k: every five minutes)
+function coop_party(k) {
+  return [{ rifleman: 2, sentinel: 1 }, { rifleman: 3, sentinel: 2 }, { rifleman: 3, archer: 2, walker: 1 }, { walker: 2, rifleman: 3, rocketeer: 2, gyro: 1 }][Math.min(k, 3)];
+}
 // the hostile seat a co-op game adds after the two commanders (the Game constructor calls this)
 function coop_slots(slots, map_id) {
   const ms = COOP_MISSIONS[map_id];
@@ -10444,56 +10509,95 @@ class CoopDirector {
         if (0 <= tx && tx < W && 0 <= ty && ty < H && Math.hypot((tx + 0.5) * T - x, (ty + 0.5) * T - y) <= 1.5 * T) this.rail[ty * W + tx] = 1;
       }
     }
-    this.spawns = [];                    // [x, y, the commander it marches on], tiles
-    for (const [x, y] of ms.spawns) { this.spawns.push([x, y, 0]); this.spawns.push([W - x, y, 1]); }
     this.trains = [];                    // every train so far (see launch)
-    this.groups = [];                    // hostile units with a job: {kind: wave | escort | garrison, ids, to, train, post}
+    // hostile units with a job: {kind, ids, ...}. kind: wave (marching on a commander: to), escort (beside a train),
+    // garrison (holds an outpost), fort (a fortress's garrison: f, home), patrol (walks a beat: route, i, d), party
+    // (a builder party: site, eng, st), post (a party's escort holding the post it put up: x, y)
+    this.groups = [];
     this.threat = this.allies.map(() => ({ sup: 0, x: 0, y: 0 }));   // hostile supply near each commander's buildings
     this.destroyed = 0; this.escaped = 0; this.run_k = 0; this.wave_k = 0; this.warn = null;
+    this.patrol_k = 0; this.party_k = 0;
     this.bonus = { k: 0, done: 0, id: null, s: 0, dir: 1, soon: false, hp: 0 };
-    this.stat = { kills: this.allies.map(() => 0), wagons: 0, outposts: 0, waves: 0, made: 0, lost_units: 0 };
+    this.stat = { kills: this.allies.map(() => 0), wagons: 0, outposts: 0, posts: 0, forts: 0, waves: 0, patrols: 0, parties: 0, made: 0, lost_units: 0 };
     this.said = {};
     this.dirty = true; this.sent = 0;
-    this.posts = [];
-    this.blockhouses = 0;
-    this.forts = [];
-    this.build_outposts();
+    this.fortresses = []; this.outposts = []; this.sites = [];
+    this.forts = [];                     // for the allied computer players: what to keep clear of or storm (scan_forts)
     this.set_level("normal");
   }
 
-  // difficulty (before the first tick): the schedule, and the outposts' garrisons
+  // difficulty (before the first tick): the schedule, and everything the Syndicate holds at the start, laid out
+  // afresh for the level (the fortresses' towers and garrisons, the outposts)
   set_level(key) {
     const g = this.g;
     this.level = Object.prototype.hasOwnProperty.call(COOP_LEVELS, key) ? key : "normal";
     const L = this.L = COOP_LEVELS[this.level];
     this.next_run = L.t0 * TICK;
     this.next_wave = (L.t0 - L.gap + COOP_WAVE_OFF) * TICK;
-    for (const gr of this.groups) for (const id of gr.ids) { const e = g.ents.get(id); if (e) { e.dead = true; g.ents.delete(id); } }
-    this.groups = [];
-    for (const po of this.posts) {
-      // a garrison holds its post: it shoots what comes within reach and never runs out after an army passing by
-      const ids = this.spawn_group(po.units, po.x, po.y, L.garrison);
-      for (const id of ids) g.ents.get(id).order = { t: "hold" };
-      this.groups.push({ kind: "garrison", ids: new Set(ids) });
+    this.next_patrol = Math.round(0.6 * L.patrol + 60) * TICK;
+    this.next_party = Math.round(0.6 * L.build + 90) * TICK;
+    for (const e of [...g.ents.values()]) {
+      if (e.owner !== this.foe) continue;
+      if (e.is_bld) g.set_block(e, 0);
+      e.dead = true; g.ents.delete(e.id);
     }
+    this.groups = [];
+    this.lay_out();
     this.scan_forts();
     this.dirty = true;
   }
 
-  build_outposts() {
-    const g = this.g;
-    for (const op of this.ms.outposts) {
-      const mid = op.at[0] * 2 === W;
-      for (const side of (mid ? [0] : [0, 1])) {
-        for (const [kind, ox, oy] of op.blds) {
-          const s = BLDS[kind].size, mx = W - ox - s;
-          for (const x of (mid && mx !== ox ? [ox, mx] : [side ? mx : ox])) {
-            g.place_building(kind, this.foe, x, oy, true);
-            if (kind === "blockhouse") this.blockhouses += 1;
-          }
+  // a building drawn for the west half, and its mirror image (once on the centre line); the same for a point
+  mirror_bld(kind, ox) { const mx = W - ox - BLDS[kind].size; return mx === ox ? [ox] : [ox, mx]; }
+  mirror_x(x) { return x * 2 === W ? [x] : [x, W - x]; }
+
+  lay_out() {
+    const g = this.g, ms = this.ms, L = this.L;
+    // the fortresses: their buildings (the level decides how many towers), and their garrisons at their posts
+    this.fortresses = ms.fortresses.map((fs, fi) => {
+      const f = { name: fs.name, fi, x: fs.at[0] * T, y: fs.at[1] * T, r: fs.r * T, yard: fs.yard, track: fs.track,
+                  prod: [], fallen: false, alarm: -1e9, want: [], next_refill: 0, group: null };
+      for (const [kind, ox, oy, tier] of fs.blds) {
+        if (tier > L.tier) continue;
+        for (const x of this.mirror_bld(kind, ox)) {
+          const b = g.place_building(kind, this.foe, x, oy, true);
+          b.co_fort = fi;
+          if (COOP_FORT_PROD.has(kind)) f.prod.push(b.id);
         }
-        this.posts.push({ x: side ? W - op.at[0] : op.at[0], y: op.at[1], units: op.units });
       }
+      const gr = f.group = { kind: "fort", f: fi, ids: new Set(), home: new Map() };
+      for (const [px, py, units] of fs.posts) for (const x of this.mirror_x(px)) {
+        for (const id of this.spawn_group(units, x, py, L.fort)) {
+          const e = g.ents.get(id);
+          e.order = { t: "hold" };
+          gr.ids.add(id); gr.home.set(id, [e.x, e.y]);
+          f.want.push([e.kind, e.x, e.y]);
+        }
+      }
+      this.groups.push(gr);
+      return f;
+    });
+    // the far bases' outposts
+    this.outposts = [];
+    for (const op of ms.outposts) for (const side of [0, 1]) {
+      const o = { bh: [], done: false };
+      for (const [kind, ox, oy, tier] of op.blds) {
+        if (tier > L.tier) continue;
+        const b = g.place_building(kind, this.foe, side ? W - ox - BLDS[kind].size : ox, oy, true);
+        if (kind === "blockhouse") o.bh.push(b.id);
+      }
+      // a garrison holds its post: it shoots what comes within reach and never runs out after an army passing by
+      const ids = this.spawn_group(op.units, side ? W - op.at[0] : op.at[0], op.at[1], L.garrison);
+      for (const id of ids) g.ents.get(id).order = { t: "hold" };
+      this.groups.push({ kind: "garrison", ids: new Set(ids) });
+      this.outposts.push(o);
+    }
+    // the posts by the lines: empty ground until a builder party puts them up
+    this.sites = [];
+    for (const st of ms.sites) for (const side of [0, 1]) {
+      this.sites.push({ x: side ? W - st.at[0] : st.at[0], y: st.at[1], track: st.track,
+                        blds: st.blds.map(([kind, ox, oy]) => [kind, side ? W - ox - BLDS[kind].size : ox, oy]),
+                        ids: [], party: null, up: false, last: -1e9 });
     }
   }
 
@@ -10694,15 +10798,15 @@ class CoopDirector {
       this.warn = null;
       this.dirty = true;
     }
-    // ---- waves: a party for each commander, from the north or (every third wave) out of the Low Line's tunnels
+    // ---- waves: a party for each commander, marching out of one fortress (the two take turns); with both fallen,
+    // out of the Low Line's tunnels
     if (now >= this.next_wave) {
-      const k = this.wave_k, comp = coop_wave(k);
-      const tunnel = k % 3 === 2;
+      const k = this.wave_k, comp = coop_wave(k), fs = this.live_forts(), f = fs.length ? fs[k % fs.length] : null;
       for (const p of this.allies) {
         if (!g.players[p].alive) continue;
         let x, y;
-        if (tunnel) { const tk = this.tracks[0]; [x, y] = coop_track_at(tk, p === 0 ? 3 * T : tk.len - 3 * T).map((v) => v / T); }
-        else { const sp = this.spawns.filter((s) => s[2] === p); [x, y] = sp[(k >> 1) % sp.length]; }
+        if (f) [x, y] = f.yard;
+        else { const tk = this.tracks[0]; [x, y] = coop_track_at(tk, p === 0 ? 3 * T : tk.len - 3 * T).map((v) => v / T); }
         const ids = this.spawn_group(comp, x, y, L.wave);
         this.groups.push({ kind: "wave", ids: new Set(ids), to: p });
         this.ping(x * T, y * T, "wave", 8);
@@ -10710,17 +10814,51 @@ class CoopDirector {
       let extra = "";
       if (comp.veilblade && !this.said.cloak) { this.said.cloak = true; extra = " Veilblades are among them: only a detector reveals them."; }
       else if ((comp.gyro || comp.swarm || comp.roc) && !this.said.air) { this.said.air = true; extra = " They bring aircraft: ready your anti-air."; }
-      this.say((tunnel ? "Syndicate raiders are pouring out of the Low Line tunnels!" : "Syndicate raiders are marching on your bases from the north!") + extra, "warn");
+      this.say((f ? `Syndicate raiders are marching out of the ${f.name}!` : "Syndicate raiders are pouring out of the Low Line tunnels!") + extra, "warn");
       this.stat.waves += 1;
       this.wave_k += 1;
       this.next_wave += L.gap * TICK;
+    }
+    // ---- patrols: a party from a fortress walks a stretch of its line back and forth until it is destroyed (the
+    // Depot and the Yard in turn, the west half and the east half in turn)
+    if (now >= this.next_patrol) {
+      this.next_patrol += L.patrol * TICK;
+      const fs = this.live_forts();
+      if (fs.length && count(this.groups, (gr) => gr.kind === "patrol" && gr.ids.size) < L.patrols) {
+        const k = this.patrol_k++, f = fs[k % fs.length], side = (k >> 1) % 2;
+        const route = this.patrol_route(f.track, side, f.y < H * T / 2 ? -1 : 1);
+        const ids = this.spawn_group(coop_patrol(fdiv(now, 240 * TICK)), f.yard[0], f.yard[1], L.psize);
+        this.groups.push({ kind: "patrol", ids: new Set(ids), route, i: -1, d: 1 });
+        this.stat.patrols += 1;
+        this.ping(route[0][0], route[0][1], "patrol", 6);
+        if (!this.said.patrol) { this.said.patrol = true; this.say(`A Syndicate patrol is setting out from the ${f.name} to walk the ${this.tracks[f.track].name}.`, "info"); }
+      }
+    }
+    // ---- builder parties: engineers with an escort, from the fortress that watches the line, to a post by the line
+    // that stands empty (never put up, or razed); the one waiting longest goes first
+    if (now >= this.next_party) {
+      this.next_party += L.build * TICK;
+      const free = this.sites.filter((s) => !s.party && !this.site_up(s));
+      const st = free.length ? minBy(free, (s) => s.last) : null, f = st ? this.fort_for(st.track) : null;
+      if (f) {
+        st.last = now;
+        this.party_k += 1;
+        const eng = this.spawn_group({ engineer: L.builders }, f.yard[0], f.yard[1]);
+        const esc = this.spawn_group(coop_party(fdiv(now, 300 * TICK)), f.yard[0], f.yard[1], L.bsize);
+        const gr = { kind: "party", ids: new Set(eng.concat(esc)), eng: new Set(eng), site: st, st: "go" };
+        st.party = gr;
+        this.groups.push(gr);
+        this.stat.parties += 1;
+        this.say(`Syndicate engineers are setting out from the ${f.name} to fortify the ${this.tracks[st.track].name}.`, "info");
+        this.ping(st.x * T, st.y * T, "post", 10);
+      }
     }
     // ---- the bonus target
     const B = this.bonus, bt = B.k < ms.bonus.at.length ? ms.bonus.at[B.k] * TICK : null;
     if (bt != null && B.id == null) {
       if (!B.soon && now >= bt - 20 * TICK) {
         B.soon = true; B.dir = B.k % 2 ? -1 : 1;
-        this.say(`A Syndicate courier airship is about to cross the pass from the ${B.dir > 0 ? "west" : "east"}. Bring it down for its strongbox!`, "info");
+        this.say(`A Syndicate courier airship is about to cross the valley from the ${B.dir > 0 ? "west" : "east"}. Bring it down for its strongbox!`, "info");
         const [x, y] = coop_track_at(this.air_path, B.dir > 0 ? 0 : this.air_path.len);
         this.ping(x, y, "bonus", 20);
         this.dirty = true;
@@ -10740,21 +10878,78 @@ class CoopDirector {
     this.control();
     this.scan_threats();
     this.scan_forts();
+    this.refill();
     // the Syndicate's weapons improve with time on the harder levels
     if (L.ups && now % (60 * TICK) === 0) {
       const tier = Math.min(3, Math.floor(now / TICK / 60 / (L.ups > 1 ? 6 : 9)));
       for (const u of ["infWeapons", "mechWeapons", "feyWeapons", "beastWeapons"]) if (tier) g.players[this.foe].lvl[u] = tier;
       if (L.ups > 1 && tier > 1) for (const u of ["infArmor", "feyArmor", "beastArmor"]) g.players[this.foe].lvl[u] = tier - 1;
     }
-    // outposts: a fallen blockhouse is worth a little salvage
-    const bh = count(g.ents.values(), (e) => e.kind === "blockhouse" && e.owner === this.foe && !e.dead);
-    if (bh < this.blockhouses - this.stat.outposts) {
-      this.stat.outposts = this.blockhouses - bh;
+    this.tally();
+  }
+
+  // what has fallen since the last second: an outpost (its blockhouse) is worth salvage and opens its far base; a
+  // razed post by the line a little salvage; a fortress whose production buildings are all gone sends nothing out
+  tally() {
+    const g = this.g, alive = (id) => { const e = g.ents.get(id); return e && !e.dead && e.hp > 0; };
+    for (const o of this.outposts) {
+      if (o.done || o.bh.some(alive)) continue;
+      o.done = true;
+      this.stat.outposts += 1;
       const [c, a] = this.reward(100, 50);
-      this.say(`Syndicate outpost destroyed (${this.stat.outposts} of ${this.blockhouses}): +${c} coal and +${a} aether each`, "good");
+      this.say(`Syndicate outpost destroyed (${this.stat.outposts} of ${this.outposts.length}): its far base is open. +${c} coal and +${a} aether each`, "good");
+    }
+    for (const s of this.sites) {
+      if (!s.up || this.site_up(s)) continue;
+      s.up = false; s.ids = [];
+      this.stat.posts += 1;
+      const [c, a] = this.reward(50, 25);
+      this.say(`Syndicate post on the ${this.tracks[s.track].name} razed: +${c} coal and +${a} aether each. Its engineers will be back.`, "good");
+    }
+    for (const f of this.fortresses) {
+      if (f.fallen || f.prod.some(alive)) continue;
+      f.fallen = true;
+      this.stat.forts += 1;
+      this.say(`The ${f.name} is broken: it sends out no more raids, patrols or engineers.`, "good");
+      this.ping(f.x, f.y, "good", 6);
     }
   }
 
+  // the fortresses still sending parties out; the one that watches a line (else any)
+  live_forts() { return this.fortresses.filter((f) => !f.fallen); }
+  fort_for(track) { const fs = this.live_forts(); return first(fs, (f) => f.track === track) || fs[0] || null; }
+  site_up(s) { return s.ids.some((id) => { const e = this.g.ents.get(id); return e && !e.dead && e.hp > 0; }); }
+
+  // A patrol's beat: points along one half of a line (side 0: the west half), from near the middle out to near the
+  // tunnel, three tiles off the rails on its fortress's side (oy: -1 north, 1 south), so it walks beside the track
+  // rather than in the trains' way.
+  patrol_route(ti, side, oy) {
+    const g = this.g, tk = this.tracks[ti], pts = [];
+    const s0 = tk.len / 2 - 6 * T, s1 = 14 * T;
+    for (let k = 0; k <= 4; k++) {
+      const s = s0 + (s1 - s0) * k / 4;
+      const [x, y] = coop_track_at(tk, side ? tk.len - s : s);
+      const [tx, ty] = g.nearest_free(fdiv(x, T), fdiv(y + oy * 3 * T, T));
+      pts.push([(tx + 0.5) * T, (ty + 0.5) * T]);
+    }
+    return pts;
+  }
+
+  // a fortress replaces a fallen defender now and then, for as long as it stands; the newcomer walks to its post
+  refill() {
+    const g = this.g, now = g.tick;
+    for (const f of this.fortresses) {
+      if (f.fallen || now < f.next_refill) continue;
+      f.next_refill = now + this.L.refill * TICK;
+      const gr = f.group, have = new Map();
+      for (const id of gr.ids) { const e = g.ents.get(id); if (e) have.set(e.kind, (have.get(e.kind) || 0) + 1); }
+      const miss = first(f.want, ([kind]) => { const n = have.get(kind) || 0; have.set(kind, n - 1); return n <= 0; });
+      if (!miss) continue;
+      const [id] = this.spawn_group({ [miss[0]]: 1 }, f.yard[0], f.yard[1]);
+      gr.ids.add(id); gr.home.set(id, [miss[1], miss[2]]);
+      this.order("move", [id], miss[1], miss[2]);
+    }
+  }
   step_bonus() {
     const g = this.g, B = this.bonus;
     if (B.id == null) return;
@@ -10779,19 +10974,29 @@ class CoopDirector {
     e.path = []; e.path_goal = null;
   }
 
-  // once a second: keep the hostile parties on their jobs
+  // Once a second: keep the hostile parties on their jobs. Nothing here answers an attack on the Syndicate's things
+  // (only a fortress's own garrison turns on intruders, in fort_step): raids march on, patrols walk their beat,
+  // builder parties go and build, garrisons hold, whatever happens to them.
   control() {
     const g = this.g, now = g.tick;
+    const idle = (list) => list.filter((u) => !u.order && u.target == null).map((u) => u.id);
     for (const gr of this.groups) {
       const us = [];
-      for (const id of gr.ids) { const e = g.ents.get(id); if (e && !e.dead) us.push(e); else { gr.ids.delete(id); this.stat.lost_units += 1; } }
+      for (const id of gr.ids) {
+        const e = g.ents.get(id);
+        if (e && !e.dead) { us.push(e); continue; }
+        gr.ids.delete(id); this.stat.lost_units += 1;
+        if (gr.home) gr.home.delete(id);
+        if (gr.eng) gr.eng.delete(id);
+      }
+      if (gr.kind === "party") this.party_step(gr, us);         // (with nobody left too: that frees its post)
       if (!us.length) continue;
       if (gr.kind === "wave") {
         // anyone standing about marches on: its commander's nearest building (or the other commander's)
-        const idle = us.filter((u) => !u.order && u.target == null);
-        if (!idle.length) continue;
-        const goal = this.march_goal(gr.to, idle[0].x, idle[0].y);
-        if (goal) this.order("amove", idle.map((u) => u.id), goal[0], goal[1]);
+        const ids = idle(us);
+        if (!ids.length) continue;
+        const goal = this.march_goal(gr.to, g.ents.get(ids[0]).x, g.ents.get(ids[0]).y);
+        if (goal) this.order("amove", ids, goal[0], goal[1]);
       } else if (gr.kind === "escort") {
         // keep up with the engine: those in a fight near it stay in it, stragglers run to catch up
         const tr = gr.train, eng = g.ents.get(tr.cars[0].id);
@@ -10805,9 +11010,94 @@ class CoopDirector {
         }
         this.order("move", run, lx, ly);
         this.order("amove", walk, lx, ly + (tr.track ? 2 : -2) * T);
+      } else if (gr.kind === "fort") {
+        this.fort_step(gr, us);
+      } else if (gr.kind === "patrol") {
+        // on to the next point of the beat once the body of the patrol is there (or nobody has anything to do),
+        // turning round at either end; stragglers and those done fighting rejoin it
+        let cx = 0, cy = 0;
+        for (const u of us) { cx += u.x; cy += u.y; }
+        cx /= us.length; cy /= us.length;
+        const ids = idle(us), wp = gr.route[gr.i];
+        if (!wp || ids.length === us.length || Math.hypot(cx - wp[0], cy - wp[1]) < 3.5 * T) {
+          if (gr.i + gr.d < 0 || gr.i + gr.d >= gr.route.length) gr.d = -gr.d;
+          gr.i += gr.d;
+          const [x, y] = gr.route[gr.i];
+          this.order("amove", us.map((u) => u.id), x, y);
+        } else this.order("amove", ids, wp[0], wp[1]);
+      } else if (gr.kind === "post") {
+        // a party's escort at the post it put up: whoever stands about there holds, whoever is away goes back
+        const near = [], far = [];
+        for (const id of idle(us)) { const u = g.ents.get(id); (Math.hypot(u.x - gr.x, u.y - gr.y) < 4 * T ? near : far).push(id); }
+        this.order("hold", near, gr.x, gr.y);
+        this.order("amove", far, gr.x, gr.y);
       }
     }
-    if (now % (20 * TICK) === 0) this.groups = this.groups.filter((gr) => gr.ids.size);
+    if (now % (20 * TICK) === 0) this.groups = this.groups.filter((gr) => gr.ids.size || gr.kind === "fort");
+  }
+
+  // A builder party: out to its post, where the engineers put up whatever of it is missing (shared out between
+  // them), and then the whole party stays as the post's garrison. Once it has set out it keeps on, under fire or
+  // not; without engineers the escort goes on to the post anyway.
+  party_step(gr, us) {
+    const g = this.g, st = gr.site, tx = st.x * T, ty = st.y * T;
+    const eng = us.filter((u) => gr.eng.has(u.id)), esc = us.filter((u) => !gr.eng.has(u.id));
+    for (const [kind, ox, oy] of st.blds) {
+      // the post's buildings as they go up (a building site counts: razing it unfinished razes the post as well)
+      if (st.ids.some((id) => { const e = g.ents.get(id); return e && e.ox === ox && e.oy === oy; })) continue;
+      const b = first(g.ents.values(), (e) => e.is_bld && e.owner === this.foe && e.kind === kind && e.ox === ox && e.oy === oy && !e.dead);
+      if (b) { st.ids.push(b.id); st.up = true; }
+    }
+    const idle = (list) => list.filter((u) => !u.order && u.target == null).map((u) => u.id);
+    if (gr.st === "go") {
+      if (!eng.length) gr.st = "hold";
+      else if (eng.some((u) => Math.hypot(u.x - tx, u.y - ty) < 5 * T)) {
+        gr.st = "build";
+        let k = 0;
+        for (const [kind, ox, oy] of st.blds) {
+          if (!g.can_place(kind, ox, oy, this.foe)) continue;
+          const u = eng[k % eng.length];
+          g.give(u, { t: "build", kind, tx: ox, ty: oy }, k >= eng.length);
+          k += 1;
+        }
+        if (!k) gr.st = "hold";
+      } else {
+        this.order("move", idle(eng), tx, ty);
+        this.order("amove", idle(esc), tx, ty);
+      }
+    }
+    if (gr.st === "build" && !eng.some((u) => (u.order && u.order.t === "build") || u.oq.some((o) => o.t === "build"))) gr.st = "hold";
+    if (gr.st === "hold") {
+      gr.kind = "post"; gr.x = tx; gr.y = ty;
+      st.party = null;
+    }
+  }
+
+  // A fortress's garrison does one thing: it turns on any commander's unit or building that comes within the
+  // fortress's reach, and goes back to its posts (and holds there) once they are gone or dead.
+  fort_step(gr, us) {
+    const g = this.g, f = this.fortresses[gr.f], now = g.tick;
+    let tgt = null, td = 1e18;
+    for (const e of g.query(f.x, f.y, f.r)) {
+      if (!this.allies.includes(e.owner) || e.dead || e.inside || e.hidden) continue;
+      const d = Math.hypot(e.x - f.x, e.y - f.y);
+      if (d <= f.r && d < td) { td = d; tgt = e; }
+    }
+    if (tgt) {
+      f.alarm = now;
+      const go = us.filter((u) => u.target == null && (!u.order || u.order.t !== "amove" || Math.hypot(u.order.x - tgt.x, u.order.y - tgt.y) > 6 * T));
+      this.order("amove", go.map((u) => u.id), tgt.x, tgt.y);
+      return;
+    }
+    if (now - f.alarm < 4 * TICK) return;
+    const hold = [];
+    for (const u of us) {
+      const h = gr.home.get(u.id);
+      if (!h || (u.order && u.order.t !== "amove") || u.target != null) continue;
+      if (Math.hypot(u.x - h[0], u.y - h[1]) > 2 * T) this.order("move", [u.id], h[0], h[1]);
+      else if (!u.order) hold.push(u.id);
+    }
+    this.order("hold", hold, f.x, f.y);
   }
 
   // hostile supply near each commander's buildings, and where (the allied computer players go by it)
@@ -10830,30 +11120,46 @@ class CoopDirector {
     }
   }
 
-  // The outposts still standing, for the allied computer players: clusters of hostile buildings with their
-  // strength (guns and garrison, in supply terms) and the reach of their guns.
+  // The Syndicate's strongholds, for the allied computer players: each fortress (fortress: true, never to be
+  // stormed), and clusters of its other buildings (outposts, posts by the lines) with their strength (guns and
+  // garrison, in supply terms) and the reach of their guns.
   scan_forts() {
     const g = this.g, W8 = { "blockhouse": 14, "cannontower": 8, "tower": 6 };
-    const forts = [];
+    const forts = this.fortresses.map((f) => ({ x: f.x, y: f.y, r: f.r, str: 1e6, guns: [], blds: [], n: 0, fortress: true }));
     for (const b of g.ents.values()) {
       if (b.owner !== this.foe || !b.is_bld || b.dead) continue;
-      let f = first(forts, (q) => Math.hypot(q.x - b.x, q.y - b.y) < 12 * T);
+      let f = b.co_fort != null ? forts[b.co_fort] : first(forts, (q) => !q.fortress && Math.hypot(q.x - b.x, q.y - b.y) < 12 * T);
       if (!f) { f = { x: b.x, y: b.y, str: 0, guns: [], blds: [], n: 0 }; forts.push(f); }
-      f.x = (f.x * f.n + b.x) / (f.n + 1); f.y = (f.y * f.n + b.y) / (f.n + 1); f.n += 1;
+      if (!f.fortress) { f.x = (f.x * f.n + b.x) / (f.n + 1); f.y = (f.y * f.n + b.y) / (f.n + 1); }
+      f.n += 1;
       f.blds.push([b.x, b.y]);
       f.str += W8[b.kind] ?? 2;
       if (b.data.dmg) f.guns.push([b.x, b.y, (b.data.range + 1.5) * T]);
     }
     for (const gr of this.groups) {
-      if (gr.kind !== "garrison") continue;
+      if (gr.kind !== "garrison" && gr.kind !== "post") continue;
       for (const id of gr.ids) {
         const e = g.ents.get(id);
         if (!e) continue;
-        const f = first(forts, (q) => Math.hypot(q.x - e.x, q.y - e.y) < 12 * T);
+        const f = first(forts, (q) => !q.fortress && Math.hypot(q.x - e.x, q.y - e.y) < 12 * T);
         if (f) f.str += e.data.supply || 1;
       }
     }
-    this.forts = forts;
+    this.forts = forts.filter((f) => f.n);
+  }
+
+  // Is a coal patch or vent held by the Syndicate: by one of its buildings, or at a base site with one of its
+  // buildings nearby (the far bases' outposts stand on the approach, a little away from the patches)?
+  held_res(r) {
+    const g = this.g, near = (x, y, d) => this.forts.some((f) => f.blds.some((b) => Math.hypot(b[0] - x, b[1] - y) < d));
+    if (near(r.x, r.y, 14 * T)) return true;
+    const site = first(g.bases || [], ([bx, by]) => Math.hypot(bx * T - r.x, by * T - r.y) < 13 * T);
+    return !!site && near(site[0] * T, site[1] * T, 16 * T);
+  }
+
+  // does this stronghold (from scan_forts) stand on a base site's approach, holding the base?
+  base_fort(f) {
+    return !f.fortress && (this.g.bases || []).some(([bx, by]) => f.blds.some((b) => Math.hypot(b[0] - bx * T, b[1] - by * T) < 16 * T));
   }
 
   // is (x, y) under an outpost's guns?
@@ -10907,7 +11213,8 @@ class CoopDirector {
                   "stats": this.allies.map((pi) => { const p = g.players[pi]; return { "name": p.name, "faction": p.faction, "color": p.color, "mined": p.mined.map((x) => Math.trunc(x)), "made": p.made, "killed": Math.trunc(p.killed), "lost": Math.trunc(p.lost) }; }),
                   "coop": { "won": won, "why": why, "title": this.ms.title, "level": this.L.name, "destroyed": this.destroyed, "need": this.L.need,
                             "escaped": this.escaped, "lose": this.L.lose, "bonus": this.bonus.done, "bonusOf": this.ms.bonus.at.length,
-                            "trains": st.kills.slice(), "wagons": st.wagons, "outposts": st.outposts, "outpostsOf": this.blockhouses,
+                            "trains": st.kills.slice(), "wagons": st.wagons, "outposts": st.outposts, "outpostsOf": this.outposts.length,
+                            "posts": st.posts, "forts": st.forts, "fortsOf": this.fortresses.length, "patrols": st.patrols, "parties": st.parties,
                             "waves": st.waves, "foes": st.lost_units } });
   }
 
@@ -10945,7 +11252,8 @@ class CoopDirector {
 
   // for dev/coop_map.js
   map_info() {
-    return { tracks: this.tracks, spawns: this.spawns.map((s) => [s[0], s[1]]), posts: this.posts };
+    return { tracks: this.tracks, spawns: this.fortresses.map((f) => f.yard), sites: this.sites, fortresses: this.fortresses,
+             routes: this.fortresses.flatMap((f) => [0, 1].map((side) => this.patrol_route(f.track, side, f.y < H * T / 2 ? -1 : 1))) };
   }
 
   // a commander left the game: an Automaton takes over their forces, so the other is not left alone
@@ -10989,11 +11297,19 @@ function coop_ai_class(Base) {
     }
 
     cmd(m) {
+      // No mining by a Syndicate outpost or post: once its own bases run low the ordinary play sends workers to any
+      // coal within reach, and the far bases' coal lies under the outposts' guns until they are cleared.
+      if (m && m.c === "gather" && m.tid != null) {
+        const r = this.co_g.ents.get(m.tid), co = this.co_g.coop;
+        if (r && r.is_res && co && co.held_res(r)) return;
+      }
       if (m && Array.isArray(m.ids) && COOP_ARMY_CMDS.has(m.c)) {
         // where the order leads: too far from home, and it is not given
         const g = this.co_g, t = m.tid != null ? g.ents.get(m.tid) : null;
         const x = t ? t.x : m.x, y = t ? t.y : m.y;
-        if (typeof x === "number" && typeof y === "number" && this.co_blds.length && !this.co_blds.some((b) => Math.hypot(b[0] - x, b[1] - y) < COOP_LEASH * T)) {
+        // (nor into a fortress's reach, where its garrison would sally out: a raid seen leaving one is not chased home)
+        const fort = typeof x === "number" && g.coop && g.coop.fortresses.some((f) => !f.fallen && Math.hypot(f.x - x, f.y - y) < f.r + 3 * T);
+        if (typeof x === "number" && typeof y === "number" && (fort || (this.co_blds.length && !this.co_blds.some((b) => Math.hypot(b[0] - x, b[1] - y) < COOP_LEASH * T)))) {
           const ids = m.ids.filter((i) => { const e = g.ents.get(i); return e && g.is_worker(e); });       // (workers go where they like: expansions)
           if (!ids.length) return;
           m = Object.assign({}, m, { ids });
@@ -11051,10 +11367,12 @@ function coop_ai_class(Base) {
       } else body = army;
       if (sup) { cx /= sup; cy /= sup; spd = Math.max(1.2 * T, spd / sup); }
       const reach = (x, y) => Math.hypot(x - cx, y - cy) * 1.15 / spd;         // seconds for the army to get there, roughly
-      // an outpost is kept clear of (its guns' reach, and near enough to be drawn into a fight with its garrison)
-      // until the army is a match for it; then it is simply fought
-      const strong = (f) => sup >= 1.5 * f.str + 6;
-      const hot = (x, y) => co.forts.some((f) => !strong(f) && f.blds.some((b) => Math.hypot(b[0] - x, b[1] - y) < 13 * T));
+      // an outpost or a post by the line is kept clear of (its guns' reach, and near enough to be drawn into a fight
+      // with its garrison) until the army is a match for it; then it is simply fought. A fortress never is.
+      const strong = (f) => !f.fortress && sup >= 1.5 * f.str + 6;
+      // (a fortress: anywhere its garrison would sally out to, and a little more)
+      const hot = (x, y) => co.forts.some((f) => f.fortress ? Math.hypot(f.x - x, f.y - y) < f.r + 4 * T
+                                                            : !strong(f) && f.blds.some((b) => Math.hypot(b[0] - x, b[1] - y) < 13 * T));
       // can the army walk straight to (x, y) without passing such an outpost?
       const clear = (x, y) => {
         const n = Math.ceil(Math.hypot(x - cx, y - cy) / (2 * T));
@@ -11112,11 +11430,18 @@ function coop_ai_class(Base) {
         }
         if (!task && tha.sup >= 4 && g.players[other].alive && clear(tha.x, tha.y)) task = { t: "help", x: tha.x, y: tha.y };
         if (!task && !co.warn) {
-          // nothing pressing: storm the nearest outpost the army is a match for (the next run will call it back)
+          // nothing pressing: storm the nearest outpost or post the army is a match for (the next run will call it
+          // back). An outpost on a far base comes first, and once our own bases' coal is running out it is taken on
+          // with less of a margin: the mission's map has only the main and the natural free, and a starved economy
+          // loses the mission more surely than a costly fight.
+          let coal = 0;
+          for (const r of g.ents.values()) if (r.kind === "coal" && r.amount > 0 && blds.some((b) => Math.hypot(b[0] - r.x, b[1] - r.y) < 12 * T)) coal += 1;
+          const starved = coal < 13;
           let best = null, bd = 1e18;
           for (const f of co.forts) {
-            if (sup < 1.8 * f.str + 8 || !clear(f.x, f.y)) continue;
-            const d = Math.hypot(f.x - hall.x, f.y - hall.y);
+            const base = co.base_fort(f);
+            if (f.fortress || sup < (base && starved ? 1.2 * f.str + 4 : 1.8 * f.str + 8) || !clear(f.x, f.y)) continue;
+            const d = Math.hypot(f.x - hall.x, f.y - hall.y) - (base ? 40 * T : 0);
             if (d < bd) { bd = d; best = f; }
           }
           if (best && (co.next_run - now) / TICK > reach(best.x, best.y) + 30) task = { t: "outpost", x: best.x, y: best.y };
