@@ -7,6 +7,7 @@
 //       the AI in seat 0; prints pass / fail with the numbers behind each verdict.
 //   node dev/aiwatch.js ladder [--pairs hard:normal,normal:easy] [--games 12] [--maps CF,IE] [--minutes 30]
 //       win rates between levels (factions and seats alternate).
+//   node dev/aiwatch.js report results.json        (print the report for a suite saved with --out)
 //   node dev/aiwatch.js run --map CF --n 2 --seed 1 --minutes 30 --levels hard,hard --facs concord,court [--scenario x] [--verbose]
 //       one game; prints its result as JSON (the other modes run this in child processes).
 // Common: --dir <repo> (default: the parent of dev/), --json (raw results), --jobs N (parallel games, default 6).
@@ -94,6 +95,7 @@ function runGame(opt) {
     const d = hp0 - t.hp;
     if (!(d > 0) || t.owner < 0 || src_owner == null || src_owner < 0 || !this.hostile(src_owner, t.owner)) return;
     P[src_owner].last_dmg = this.tick;
+    if (!t.is_bld && isWorker(t)) lastHit.set(t.id, this.tick);
     const k1 = src_owner + ":" + t.id;
     dealt.set(k1, (dealt.get(k1) || 0) + d);
     if (attacker && attacker.id != null) {
@@ -108,6 +110,8 @@ function runGame(opt) {
     }
   };
   const track = new Map();        // unit id -> {x, y, t0, rep}
+  const lastHit = new Map();      // worker id -> tick of the last damage it took (a worker gone right after was killed)
+  const workerIds = P.map(() => new Set());
   const seenBld = new Set();
   const terr = g.terrain;
   const nearTerr = (b, codes, m) => {
@@ -157,6 +161,13 @@ function runGame(opt) {
           }
         }
       }
+      // workers killed (a Sprig that became a building is not a loss)
+      for (const id of workerIds[ps.idx]) {
+        if (g.ents.has(id)) continue;
+        workerIds[ps.idx].delete(id);
+        if (now - (lastHit.get(id) ?? -1e9) < 3 * TICK) ps.workers_lost += 1;
+      }
+      for (const u of mine) if (!u.is_bld && isWorker(u)) workerIds[ps.idx].add(u.id);
       const done_halls = halls.filter(h => h.done).length;
       while (ps.bases.length < done_halls) ps.bases.push(mins(now));
       for (const u of mine) {
@@ -179,10 +190,21 @@ function runGame(opt) {
           if (!tr.rep) {
             tr.rep = true;
             const tg = o.id != null ? g.ents.get(o.id) : null;
-            ps.stuck.push({ t: mins(now), kind: u.kind, o: o.t, x: Math.round(u.x / T), y: Math.round(u.y / T), terr: terr[Math.floor(u.y / T) * W + Math.floor(u.x / T)],
+            const res = o.t === "gather" ? g.ents.get(u.gres) : null;
+            ps.stuck.push({ q: !!(res && g.edge_dist(u, res) < 1.6 * T) || undefined, t: mins(now), kind: u.kind, o: o.t, x: Math.round(u.x / T), y: Math.round(u.y / T), terr: terr[Math.floor(u.y / T) * W + Math.floor(u.x / T)],
                             to: o.x != null ? [Math.round(o.x / T), Math.round(o.y / T)] : (tg ? [tg.kind, Math.round(tg.x / T), Math.round(tg.y / T)] : (o.kind || null)),
                             mode: ai.mode, role: ai.role && ai.role.get(u.id) ? ai.role.get(u.id).r : null });
-            log(`stuck p${ps.idx} ${u.kind} ${o.t} at ${Math.round(u.x / T)},${Math.round(u.y / T)}`);
+            if (opt.verbose) {
+              const near = [];
+              for (const e of g.ents.values()) if (e !== u && !e.is_res && !e.dead && Math.hypot(e.x - u.x, e.y - u.y) < 2.5 * T) near.push(e.kind + (e.owner === u.owner ? "" : "!") + (e.is_bld ? "" : ":" + (e.order ? e.order.t : "idle")));
+              log(`stuck p${ps.idx} ${u.kind}#${u.id} at ${(u.x / T).toFixed(1)},${(u.y / T).toFixed(1)} order ${JSON.stringify(o)} path ${u.path ? u.path.length : 0} pend ${u.path_pending} stuck ${u.stuck} gs ${u.gs}`
+                + (o.t === "build" && o.kind && !("bid" in o) ? ` can_place ${g.can_place(o.kind, o.tx, o.ty, u.owner)}` : "") + ` near [${near.join(" ")}]` + ` pathto ${JSON.stringify(u.path.slice(0, 2).map(p => [+(p[0] / T).toFixed(2), +(p[1] / T).toFixed(2)]))} goal ${u.path_goal ? [+(u.path_goal[0] / T).toFixed(2), +(u.path_goal[1] / T).toFixed(2)] : null} blocked ${u.blocked} cv ${u.cvx},${u.cvy}`);
+              if (opt.evalstuck) { try { console.error("      eval:", eval(String(opt.evalstuck))); } catch (e) { console.error("      eval failed:", e); } }   // (g, u, o, T, W in scope)
+              if (opt.grid) {
+                const tx0 = Math.floor(u.x / T), ty0 = Math.floor(u.y / T);
+                for (let y = ty0 - 5; y <= ty0 + 5; y++) { let row = ""; for (let x = tx0 - 7; x <= tx0 + 7; x++) row += x < 0 || y < 0 || x >= W || y >= H ? "#" : (x === tx0 && y === ty0 ? "@" : String(g.block[y * W + x] || ".")); console.error("      " + row + "  y=" + y); }
+              }
+            }
           }
         }
         if (arm && o == null && u.target == null && farFromHome(u)) {
@@ -280,7 +302,7 @@ function runGame(opt) {
   // ---- the game loop
   const ticks = Math.round(minutes * 60 * TICK);
   let worst = 0, total = 0, maxUnits = 0, err = null;
-  const t0 = Date.now();
+  const t0 = Date.now(), cpu0 = process.cpuUsage();
   try {
     for (let t = 0; t < ticks; t++) {
       const a = process.hrtime.bigint();
@@ -312,13 +334,17 @@ function runGame(opt) {
     if (r.dmg < 120 || r.kind === "mine") continue;
     const back = dealt.get(r.victim + ":" + r.id) || 0;
     if (back >= 0.1 * r.dmg) continue;
-    const cls = r.cloak ? "cloaked" : r.air ? "air" : r.bld ? "tower" : "ground";
+    // (from the ground only artillery counts: troops shot by an archer they never reached are an ordinary lost fight)
+    const range = (UNITS[r.kind] || BLDS[r.kind] || {}).range || 0;
+    if (!r.cloak && !r.air && !r.bld && range < 8) continue;
+    const cls = r.cloak ? "cloaked" : r.air ? "air" : r.bld ? "tower" : "siege";
     const k = cls + ":" + r.kind;
     free[r.victim][k] = Math.round((free[r.victim][k] || 0) + r.dmg);
   }
   const res = {
     map, n, seed: seed0, ticks: g.tick, minutes: mins(g.tick), winner: over ? over.winner : null, winners: over ? over.winners : null,
-    avg_ms: +(total / Math.max(1, g.tick)).toFixed(3), worst_ms: +worst.toFixed(1), maxUnits, nan, err, wall_s: +((Date.now() - t0) / 1000).toFixed(1),
+    // (avg_ms from CPU time, so a busy machine doesn't inflate it; it includes this tool's own sampling)
+    avg_ms: +((process.cpuUsage(cpu0).user / 1000) / Math.max(1, g.tick)).toFixed(3), worst_ms: +worst.toFixed(1), maxUnits, nan, err, wall_s: +((Date.now() - t0) / 1000).toFixed(1),
     teams, scenario: opt.scenario || null,
     players: P.map((ps, i) => {
       const p = g.players[i], ai = ais[i];
@@ -339,7 +365,7 @@ function runGame(opt) {
         air_react: ps.air_seen == null ? null : (ps.aa_at == null ? -1 : Math.round((ps.aa_at - ps.air_seen) / TICK)),
         aa_share: ps.aa_share_n ? +(ps.aa_share_sum / ps.aa_share_n).toFixed(2) : null,
         cloak_react: ps.cloak_seen == null ? null : (ps.det_at == null ? -1 : Math.max(0, Math.round((ps.det_at - ps.cloak_seen) / TICK))),
-        att_idle_s: ps.att_idle_s, attack_s: ps.attack_s, modes: ps.modes, free: free[i],
+        att_idle_s: ps.att_idle_s, attack_s: ps.attack_s, modes: ps.modes, free: free[i], workers_lost: ps.workers_lost,
         summary: ai && ai.summary ? ai.summary() : null,
       };
     }),
@@ -395,7 +421,7 @@ function raidScenario(what, at) {
         } else {
           ctx.cmd(ctx.opp, { c: "move", ids: S.raiders.map(u => u.id), x: fx, y: fy });
         }
-        S.w0 = ctx.workers(ctx.me).length;
+        S.w0 = ctx.workers(ctx.me).length; S.wl0 = ctx.P[ctx.me].workers_lost;
         S.b0 = countLosses(ctx).blds;
         S.gather0 = ctx.workers(ctx.me).filter(w => w.order && w.order.t === "gather").length;
         ctx.log(`${what} raid sets out: ${S.n0} units`);
@@ -419,6 +445,11 @@ function raidScenario(what, at) {
           if (w && bd < 30 * ctx.T) ctx.cmd(ctx.opp, { c: "attack", ids: out.map(u => u.id), tid: w.id });
           else ctx.cmd(ctx.opp, { c: "amove", ids: out.map(u => u.id), x: S.tx, y: S.ty });
         }
+        if (ctx.opt.verbose && Math.round(t) % 4 === 0 && out.length) {
+          const c = [out.reduce((s, u) => s + u.x, 0) / out.length, out.reduce((s, u) => s + u.y, 0) / out.length];
+          const ai = ctx.ais[0];
+          ctx.log(`  raid ${out.length} alive at ${Math.round(c[0] / ctx.T)},${Math.round(c[1] / ctx.T)}, shown ${out.filter(u => g.visible_to(0, u)).length}, defenders within 10: ${ctx.units(0, u => ctx.armed(u) && Math.hypot(u.x - c[0], u.y - c[1]) < 10 * ctx.T).length}/${ctx.units(0, ctx.armed).length}, workers ${ctx.workers(0).length} fleeing ${[...ai.role.values()].filter(r => r.r === "flee").length} gathering ${ctx.workers(0).filter(w => w.order && w.order.t === "gather").length}, mode ${ai.mode}, detectors ${ctx.blds(0, b => b.data.detect).map(b => Math.round(b.x / ctx.T) + "," + Math.round(b.y / ctx.T) + (b.done ? "" : "*")).join(" ")}`);
+        }
         if (S.fled_max == null) S.fled_max = 0;
         // workers that left the mining line while the raid is on
         const ws = ctx.workers(ctx.me);
@@ -439,7 +470,7 @@ function raidScenario(what, at) {
       const kill_s = S.dead_t != null ? Math.round(S.dead_t - S.arrive) : -1;
       // workers lost during the raid: died while the raid was on (trained ones aside: count deaths through player stats is
       // not possible, so compare head counts, which understates a little)
-      const lostW = Math.max(0, S.w0 - (S.w1 != null ? S.w1 : ctx.workers(ctx.me).length));
+      const lostW = ctx.P[ctx.me].workers_lost - S.wl0;
       const blds = S.b0 - countLosses(ctx).blds;
       const out = { kill_s, raiders_left: live.length + "/" + S.n0, workers_lost: lostW, of: S.w0, fled_max: S.fled_max || 0, back_gathering: +(S.back ?? 0).toFixed(2),
                     blds_lost: Math.max(0, blds), air_react: me.air_react, cloak_react: me.cloak_react, alive: g.players[0].alive };
@@ -665,7 +696,7 @@ function report(results) {
   const stale = ok.filter(r => r.winner == null);
   out.push(`\nSTALEMATES (no winner at the limit): ${stale.length}/${ok.length}`);
   for (const r of stale) {
-    out.push(`  ${r.map} n${r.n} seed ${r.seed}: ` + r.players.map(p => `p${p.idx} ${p.faction[0] + p.faction[1]}/${p.strat} ${p.alive ? "" : "DEAD "}sup ${p.used} army ${p.army_sup} halls ${p.halls} w ${p.workers} res ${p.coal}/${p.aether} left ${p.res_left} ${p.mode} thr ${p.threshold} k/l ${p.killed}/${p.lost}`).join(" || "));
+    out.push(`  ${r.map} n${r.n} seed ${r.seed}: ` + r.players.map(p => `p${p.idx} ${p.faction.slice(0, 3)}/${p.strat} ${p.alive ? "" : "DEAD "}sup ${p.used} army ${p.army_sup} halls ${p.halls} w ${p.workers} res ${p.coal}/${p.aether} left ${p.res_left} ${p.mode} thr ${p.threshold} k/l ${p.killed}/${p.lost}`).join(" || "));
   }
   // ranked problems: how many player-games show each, and how much
   const rows = [];
@@ -673,7 +704,7 @@ function report(results) {
     const hit = list.filter(p => val(p) > 0);
     rows.push({ name, share: hit.length / Math.max(1, list.length), text: `${name}: ${hit.length}/${list.length} player-games, ${fmt(hit)}` });
   };
-  add("stuck units (>15 s with a move/attack/build/gather order)", pl, p => p.stuck.length, h => `${h.reduce((s, p) => s + p.stuck.length, 0)} episodes, ${h.reduce((s, p) => s + p.stuck_s, 0)} unit-seconds`);
+  add("stuck units (>15 s with a move/attack/build/gather order)", pl, p => p.stuck.filter(s => !s.q).length, h => `${h.reduce((s, p) => s + p.stuck.filter(s => !s.q).length, 0)} episodes (and ${h.reduce((s, p) => s + p.stuck.filter(s => s.q).length, 0)} waits at a busy patch), ${h.reduce((s, p) => s + p.stuck_s, 0)} unit-seconds`);
   add("idle beside an enemy fighter, away from home", pl, p => p.idle_foe_s >= 20 ? 1 : 0, h => `${h.reduce((s, p) => s + p.idle_foe_s, 0)} unit-seconds`);
   add("army units parked far from home and rally (not attacking)", pl, p => p.away_idle_s >= 60 ? 1 : 0, h => `${h.reduce((s, p) => s + p.away_idle_s, 0)} unit-seconds`);
   add("free hits taken (attacker never hurt back)", pl, p => Object.keys(p.free).length, h => {
@@ -697,10 +728,10 @@ function report(results) {
   for (const r of rows) out.push("  " + (r.share * 100).toFixed(0).padStart(3) + "%  " + r.text);
   // stuck detail
   const st = {};
-  for (const p of pl) for (const s of p.stuck) { const k = `${s.kind}/${s.o}/${s.mode}${s.role ? "/" + s.role : ""}`; st[k] = (st[k] || 0) + 1; }
+  for (const p of pl) for (const s of p.stuck) { if (s.q) continue; const k = `${s.kind}/${s.o}/${s.mode}${s.role ? "/" + s.role : ""}`; st[k] = (st[k] || 0) + 1; }
   out.push("\nstuck by unit/order/mode: " + Object.entries(st).sort((a, b) => b[1] - a[1]).slice(0, 14).map(([k, v]) => `${k} ${v}`).join(", "));
   const sm = {};
-  for (const p of pl) for (const s of p.stuck) { const k = `${p.map}@${s.x},${s.y}`; sm[k] = (sm[k] || 0) + 1; }
+  for (const p of pl) for (const s of p.stuck) { if (s.q) continue; const k = `${p.map}@${s.x},${s.y}`; sm[k] = (sm[k] || 0) + 1; }
   out.push("stuck hot spots: " + Object.entries(sm).sort((a, b) => b[1] - a[1]).slice(0, 10).map(([k, v]) => `${k} x${v}`).join(", "));
   out.push(`\neconomy: second base at (median) ${med(pl.filter(p => p.bases[1] != null).map(p => p.bases[1]))} min, third ${med(pl.filter(p => p.bases[2] != null).map(p => p.bases[2]))} min; ` +
     `float main ${Math.round(avg(pl.map(p => p.float_main)))} tech ${Math.round(avg(pl.map(p => p.float_tech)))}; idle workers ${(avg(pl.map(p => p.worker_idle)) * 100).toFixed(1)}%; blocked ${Math.round(avg(pl.map(p => p.blocked_s)))} s; peak army ${Math.round(avg(pl.map(p => p.peak_sup)))}`);
@@ -727,6 +758,10 @@ async function main() {
   const par = Number(o.jobs || Math.max(1, Math.min(6, os.cpus().length - 2)));
   const base = { dir: o.dir || null };
   const tick = (r, d, n) => process.stderr.write(`\r${d}/${n} `);
+  if (mode === "report") {
+    console.log(report(JSON.parse(fs.readFileSync(o._[1], "utf8"))));
+    return;
+  }
   if (mode === "suite") {
     const maps = String(o.maps || "CF,IE,TF,FB,HX,WL").split(",");
     const seeds = String(o.seeds || "1,2,3").split(",").map(Number);
