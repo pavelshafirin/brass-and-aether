@@ -1828,6 +1828,8 @@ const R = (() => {
 
   // ---------- resources
   function coal(ctx, x, y, frac, t, id) {
+    // the detailed coal and vents in buildings/resources.js take over when loaded; this simpler art is the fallback
+    if (typeof RES2 !== "undefined") return RES2.coal(ctx, x, y, frac, t, id);
     // footprint 64x32 centred on (x,y)
     ellipse(ctx, x, y + 3, 34, 15, "rgba(25,20,15,.45)");
     const n = 4 + Math.ceil(frac * 7);
@@ -1845,6 +1847,7 @@ const R = (() => {
     }
   }
   function vent(ctx, x, y, frac, t) {
+    if (typeof RES2 !== "undefined") return RES2.vent(ctx, x, y, frac, t);
     // a natural rift: cracked stone around a glowing fissure, crystal growths and luminous wisps curling up
     if (frac <= 0) {
       // exhausted: a cold, dark scar with dead grey crystals and no light or vapour
