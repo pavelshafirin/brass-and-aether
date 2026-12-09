@@ -135,6 +135,11 @@ section, then check with `dev/bench.js` (`holdwall`, `holdgap` and `pushreturn` 
   game in headless Firefox and screenshots it. `--auto` makes a hard computer player drive your own seat too (the
   server's `start` message takes `auto: true`), so the page shows a real battle. `--eval` runs in the page first
   (`G` is the client's game state, `G.cam` the camera, `send()` / `cmd()` talk to the sim).
+* `node dev/maps.js [dir] [ids] [--out dir]`: builds every fixed map (or `WL --seed n`), prints its errors and
+  design numbers (open ground, bases, rush distance, distance to each expansion, distinct attack routes and their
+  narrowest width, bridge levels) and writes a PNG of each layout to look at. `dev/mapview.html?id=CF` paints a
+  whole map with the real terrain painter (screenshot it with `dev/ffx.js`). `node dev/bridges.js` walks a mixed
+  group with a Landship over every bridge of every fixed map and back.
 * `globalThis.SIM` also exports `Tutorial, MAPS, FIXED_MAPS, build_fixed_map, gen_map, map_theme, map_code` for
   tools that load `sim_bundle.js` with `vm.runInThisContext` (see the top of `dev/soak.js`).
 
@@ -153,8 +158,11 @@ section, then check with `dev/bench.js` (`holdwall`, `holdgap` and `pushreturn` 
 * Up to six players: `MAX_SLOTS` (server.js section), `COLORS` in both `sim_bundle.js` and `game.js`, and each map's
   `seats` by player count. A fixed map is checked by `build_fixed_map` (unreachable bases, narrow main roads,
   resources off open ground): `gen_map` throws on any of its `errors`, so build a new or changed map once (load
-  `sim_bundle.js` with `build_fixed_map` added to the `SIM` export) and fix every error. `rot6` maps are drawn for
-  one 60-degree wedge; turned tiles round unevenly, so leave gaps a tile or two wider than on mirrored maps.
+  `sim_bundle.js` with `build_fixed_map` added to the `SIM` export) and fix every error. `rot6` (`rot3`) maps are drawn
+  for one 60 (120) degree wedge; turned tiles round unevenly, so leave gaps a tile or two wider than on mirrored
+  maps. Rivers are `water` polylines with `bridges` laid across them (a bridge at least 5 tiles wide, 6-7 where it
+  crosses on a slant); water is never painted inside a base's, ramp's or structure's keep circle, so keep rivers
+  clear of those or they get an unplanned ford.
 * `config.js` holds the TURN relay settings used for online play. Leave it alone unless asked.
 * The rework lives on the `rework` branch; `main` is what GitHub Pages serves, so don't push to it unless the owner
   asks. Keep one commit per coherent change, with a message that says what changed in the game.

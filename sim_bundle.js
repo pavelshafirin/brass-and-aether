@@ -152,10 +152,11 @@ const BLOCKING = [ROCK, WATER, CLIFF, FOREST];
 
 
 // The maps a host can pick. All but one are hand-designed and fixed: the same ground, bases and neutral structures
-// every game, fair by construction (four mirrored quarters, or two halves turned half a turn). The Uncharted Wilds
-// are generated from a seed each game: lopsided, irregular and hidden until explored, but every player still gets the
-// same bases and an equally distant relic. `seats`: which start (in the map's own order, see build_fixed_map) each
-// player slot gets, by player count; `teams`: fixed teams by slot (2v2 map), by player count.
+// every game, fair by construction (four mirrored quarters, two halves turned half a turn, or a round map turned in
+// thirds or sixths). The Uncharted Wilds are generated from a seed each game: lopsided, irregular and hidden until
+// explored, but every player still gets the same bases and an equally distant relic (and now and then a river to
+// cross). `seats`: which start (in the map's own order, see build_fixed_map) each player slot gets, by player
+// count; `teams`: fixed teams by slot (2v2 map), by player count.
 const MAPS = {
   "FB": { name: "Foundry Basin", theme: "snow", size: 148, players: 4, sym: "mirror4", fixed: true,
           seats: { 2: [0, 3], 3: [0, 3, 1], 4: [0, 3, 1, 2] },
@@ -173,10 +174,14 @@ const MAPS = {
   "HX": { name: "Sixfold Crown", theme: "volcanic", size: 176, players: 6, sym: "rot6", fixed: true,
           seats: { 2: [0, 3], 3: [0, 2, 4], 4: [0, 1, 3, 4], 5: [0, 1, 2, 3, 4], 6: [0, 1, 2, 3, 4, 5] },
           desc: "Six thrones round a crater on an island in a sea of lava, every one alike: a high main, a sheltered natural, a rich base on the crater's rim, and a contested base and watch spire between each pair of neighbours. The relic waits on the crater hill in the middle, open to all." },
+  "RG": { name: "Rimeglass Gorge", theme: "snow", size: 136, players: 2, sym: "rot2", fixed: true, seats: { 2: [0, 1] },
+          desc: "Duel over a frozen gorge: each side holds a highland shelf with its natural and a safe third, and three ramps down into the gorge, where two exposed bases sit under its cliffs and bridges cross the ice." },
+  "TS": { name: "Three Springs", theme: "temperate", size: 156, players: 3, sym: "rot3", fixed: true, seats: { 2: [0, 1], 3: [0, 1, 2] },
+          desc: "Three players round a hill where three springs rise: every player's land lies between two streams, each with an inner and an outer bridge, and the ground round the hill's foot is open to all. The relic waits on the hill." },
   "WL": { name: "Uncharted Wilds", size: 128, players: 4, sym: "none", style: "wild", blind: true, desc: "Irregular, unmirrored and unexplored: you only learn the land by scouting it." },
 };
 const MAP_ALIAS = { "CR": "FB", "HL": "FB", "TR": "CF", "RB": "IE" };   // retired random maps
-const DEFAULT_MAP = { 1: "CF", 2: "CF", 3: "FB", 4: "TF", 5: "HX", 6: "HX" };   // by player count
+const DEFAULT_MAP = { 1: "CF", 2: "CF", 3: "TS", 4: "TF", 5: "HX", 6: "HX" };   // by player count
 const MAP_MAX = 192;                  // largest map side (scratch arrays are sized for it)
 
 // how a map is painted (client): its own theme, or for the generated map one picked by the seed
@@ -196,7 +201,8 @@ function parse_map_code(code) {
 
 // ---- hand-designed maps
 // A fixed map is drawn in one part and copied through its symmetry ("mirror4": four mirrored quarters, "rot2": two
-// halves turned half a turn), so every start gets exactly the same ground. Coordinates are tiles (continuous: tile x
+// halves turned half a turn, "rot3" / "rot6": a round map turned in thirds / sixths), so every start gets exactly the
+// same ground. Coordinates are tiles (continuous: tile x
 // covers x..x+1). Spec fields (FIXED_MAPS below):
 //   lv: [[level, shape], ...] painted in order (later wins) over level 0
 //   rock, water: shapes painted afterwards on flat ground (never on cliffs, ramps, base sites or neutral structures)
@@ -221,6 +227,11 @@ const _SYM_PTS = {
   "rot6": (S, x, y) => {
     const C = S / 2, dx = x - C, dy = y - C;
     return [0, 1, 2, 3, 4, 5].map((k) => { const a = k * Math.PI / 3, c = Math.cos(a), sn = Math.sin(a); return [C + dx * c - dy * sn, C + dx * sn + dy * c]; });
+  },
+  // three turns of 120 degrees round the centre (round like rot6, for three players)
+  "rot3": (S, x, y) => {
+    const C = S / 2, dx = x - C, dy = y - C;
+    return [0, 1, 2].map((k) => { const a = k * 2 * Math.PI / 3, c = Math.cos(a), sn = Math.sin(a); return [C + dx * c - dy * sn, C + dx * sn + dy * c]; });
   },
 };
 // resource layouts round a hall: [angle from `face` (degrees), distance (tiles)] for each vent (3x3) and coal patch (2x1)
@@ -283,8 +294,9 @@ function build_fixed_map(id) {
   const ops = _SYM_PTS[MAPS[id].sym];
   const NI = ops(S, 0, 0).length;
   const img = (x, y, k) => ops(S, x, y)[k];
-  // the inverse of image k (mirrors and the half turn undo themselves; a turn of k sixths is undone by 6 - k)
-  const inv = (k) => (MAPS[id].sym === "rot6" ? (NI - k) % NI : k);
+  // the inverse of image k (mirrors and the half turn undo themselves; a turn of k sixths (thirds) is undone by
+  // 6 - k (3 - k))
+  const inv = (k) => (MAPS[id].sym === "rot6" || MAPS[id].sym === "rot3" ? (NI - k) % NI : k);
   const inside = (x, y, m) => x >= m && y >= m && x < S - m && y < S - m;
   const errors = [];
   // every tile a shape covers, in any of its symmetric copies: copy k's box (all four corners: a turn other than a
@@ -708,6 +720,67 @@ const FIXED_MAPS = {
     spires: [[27, 92]],
     relics: [[138, 26]],
   },
+  // duel in the snow over a gorge: each player holds a highland shelf (its main a step higher still, with the
+  // natural and a safe third up on the shelf); between the shelves a deep gorge runs from corner to corner with a
+  // frozen stream in its bed. Three ramps lead down from each shelf, so the shelf's edge is the line to hold; down
+  // in the gorge each side has two exposed bases under its cliffs, and the stream is crossed by a long bridge in the
+  // middle and a bridge at each wing. A watch spire at each end of the middle bridge, a relic at each end of the gorge
+  "RG": {
+    lv: [
+      // the highland shelf (the half turn adds the other player's)
+      [1, { p: [[-3, -3], [108, -3], [100, 6], [94, 8], [86, 18], [78, 20], [72, 30], [62, 34], [56, 44], [46, 48], [42, 58], [34, 62],
+                 [30, 72], [20, 76], [18, 86], [8, 94], [6, 100], [-3, 108]], j: 1.6 }],
+      [2, { c: [16, 16, 13.5], j: 1.5 }],
+    ],
+    ramps: [[14, 14, 32, 32], [18, 70, 34, 86], [40, 40, 64, 64], [70, 18, 86, 34]],
+    bases: [
+      { x: 14, y: 14, lv: 2, tag: "main" },
+      { x: 14, y: 46, lv: 1, tag: "nat", face: 180, flip: true },
+      { x: 48, y: 14, lv: 1, tag: "third", face: -90 },
+      { x: 24, y: 90, lv: 0, tag: "far", face: 155 },
+      { x: 90, y: 24, lv: 0, tag: "far", face: -65 },
+    ],
+    // the frozen stream down the gorge (one half; the half turn adds the other), frozen ponds on the shelf
+    water: [{ l: [[-3, 139], [10, 126], [20, 118], [30, 110], [42, 96], [54, 84], [62, 72], [68, 68]], w: 2.5, j: 1.1 },
+            { c: [36, 40, 2.8], j: 1.1 }, { p: [[60, 6], [68, 4], [70, 10], [63, 12]], j: 1 }],
+    bridges: [{ l: [[60, 60], [76, 76]], w: 3.4 }, { l: [[31, 91], [45, 105]], w: 3.2 }],
+    rock: [{ c: [44, 72, 2.2], j: 1 }, { c: [72, 46, 2.0], j: 1 }, { s: [28, 28, 32, 24, 1.4], j: 0.6 }, { c: [58, 92, 1.8], j: 0.8 },
+           { c: [8, 70, 2.0], j: 1 }, { c: [46, 102, 2.0], j: 1 }, { s: [96, 40, 100, 46, 1.6], j: 0.8 }],
+    // pines along the shelf's rim and in its corners, a wood in the gorge by each wing bridge
+    forest: [{ l: [[40, 26], [50, 30], [58, 26]], w: 2.4, j: 1.2 }, { p: [[4, 60], [14, 62], [16, 70], [6, 74]], j: 1.2 },
+             { c: [30, 52, 2.6], j: 1 }, { l: [[110, 4], [122, 8]], w: 2.4, j: 1.2 }, { c: [52, 108, 2.8], j: 1.1 },
+             { c: [84, 54, 2.4], j: 1 }, { p: [[62, 86], [70, 82], [72, 90], [64, 92]], j: 1.1 }],
+    trails: [],
+    spires: [[54, 72]],
+    relics: [[106, 12]],
+  },
+  // 3 players, free for all, round (rot3: drawn for the top player, turned twice): three springs rise at the foot
+  // of the hill in the middle and run out to the shore between each pair of neighbours, so every player's land is
+  // bounded by two streams. Each player has a high main on the shore, a natural and a third either side of it, a
+  // watch spire by its outer bridge; each stream has an inner and an outer bridge, and round the hill's foot,
+  // above the springs, the ground is open to all three. The relic waits on the hill.
+  "TS": {
+    lv: [[2, { c: [78, 21, 13], j: 1.5 }], [1, { c: [78, 78, 11], j: 1.2 }],
+         // a knoll between the main and the hill, its ramp facing the hill
+         [1, { p: [[86, 42], [94, 40], [98, 47], [91, 52]], j: 1.2 }]],
+    ramps: [[78, 22, 64, 38], [78, 60, 78, 78], [92, 46, 88, 58, 2.4]],
+    bases: [
+      { x: 78, y: 22, lv: 2, tag: "main" },
+      { x: 58.3, y: 40.9, lv: 0, tag: "nat" },
+      { x: 104.5, y: 35.6, lv: 0, tag: "third" },
+    ],
+    // the shore beyond the ring, and one stream (the turns add the other two)
+    water: [{ l: _arc(78, 78, 93, 0, 360, 72), w: 19.5, j: 1.6 },
+            { l: [[97.1, 67.0], [108.6, 63.1], [117.0, 53.6], [129.2, 50.8], [138.0, 41.9], [149.0, 37.0]], w: 2.5, j: 1.1 },
+            { c: [66, 64, 2.2], j: 1 }],
+    bridges: [{ l: [[103.0, 56.8], [109.6, 69.2]], w: 3.4 }, { l: [[125.9, 44.6], [132.5, 57.0]], w: 3.4 }],
+    rock: [{ c: [62, 54, 2.0], j: 1 }, { c: [86, 68, 1.4], j: 0.5 }, { s: [116, 70, 122, 74, 1.6], j: 0.8 }],
+    forest: [{ l: [[56, 14], [62, 9]], w: 2.6, j: 1.2 }, { l: [[96, 9], [102, 14]], w: 2.6, j: 1.2 }, { c: [120, 22, 2.8], j: 1.1 },
+             { c: [70, 50, 2.2], j: 1 }, { p: [[110, 76], [118, 80], [114, 88], [106, 84]], j: 1.2 }],
+    trails: [],
+    spires: [[121, 31]],
+    relics: [[77, 77]],
+  },
 };
 
 function gen_map(seed, map_id = "IE") {
@@ -908,6 +981,7 @@ function gen_map(seed, map_id = "IE") {
     const SP = uniq(spires), RL = uniq(relics);
     const protect = M.map(([x, y]) => [x, y, 17]).concat(O.map(([x, y]) => [x, y, 12]), ALLR.map(([x, y]) => [x, y, 6]),
       SP.concat(RL).map(([x, y]) => [x + 1, y + 1, 5]), res.map(([k, ox, oy, w, h]) => [ox + w / 2, oy + h / 2, 3.5]));
+    const lanes_from = protect.length;    // (a river bridges the lanes out of the mains: see below)
     for (const [mx, my] of M) {
       // a clear lane out of each main towards the middle
       for (let k = 0; k < 14; k++) { const f = k / 13; protect.push([mx + (C - mx) * f * 0.8, my + (C - my) * f * 0.8, 3.5]); }
@@ -932,6 +1006,28 @@ function gen_map(seed, map_id = "IE") {
         const c = Math.sin(along * 0.09 + wph) * wob;
         if (Math.abs(across - c) < 2.4 && Math.abs(along) > 4 && Math.abs(Math.abs(along) - 34) > 4) paint(x, y, WATER);
       }
+    }
+    if (spec.style === "wild" && new Rand(seed * 31 + attempt * 7 + 3).random() < 0.4) {
+      // now and then a river winds across the wilds through the middle (drawn from its own random numbers, so the
+      // rest of the land is the same as without it). Where it meets a lane out of a main it is bridged; base sites,
+      // ramps, neutral structures and cliffs stay dry, so it is forded or broken there. Painted before woods and
+      // rocks, which then grow along its banks. Where the uplands leave it too little room it is left out.
+      const rr = new Rand(seed * 31 + attempt * 7 + 4);
+      const ang = rr.uniform(0, Math.PI), dx = Math.cos(ang), dy = Math.sin(ang);
+      const wob = rr.uniform(4, 9), wfr = rr.uniform(0.035, 0.06), wph = rr.uniform(0, 6.283), half = rr.uniform(2.2, 2.9);
+      const firm = M.map(([x, y]) => [x, y, 13]).concat(O.map(([x, y]) => [x, y, 10.5]), ALLR.map(([x, y]) => [x, y, 4.5]),
+        SP.concat(RL).map(([x, y]) => [x + 1, y + 1, 4]), res.map(([k, ox, oy, w, h]) => [ox + w / 2, oy + h / 2, 3]));
+      const lane = protect.slice(lanes_from), wet = [];
+      for (let y = 0; y < S; y++) for (let x = 0; x < S; x++) {
+        const fx = x + 0.5 - C, fy = y + 0.5 - C, along = fx * dx + fy * dy, across = -fx * dy + fy * dx;
+        const bend = Math.sin(along * wfr + wph) * wob + Math.sin(along * wfr * 2.3 + wph * 1.7) * wob * 0.3;
+        if (Math.abs(across - bend) >= half + 0.6 * Math.sin(along * 0.21 + wph)) continue;
+        const i = y * S + x;
+        if (terrain[i] !== GROUND || !firm.every(([px, py, pr]) => (x + 0.5 - px) ** 2 + (y + 0.5 - py) ** 2 > pr * pr)) continue;
+        terrain[i] = lane.some(([px, py, pr]) => (x + 0.5 - px) ** 2 + (y + 0.5 - py) ** 2 <= pr * pr) ? BRIDGE : WATER;
+        wet.push(i);
+      }
+      if (wet.length < S * 2.5) for (const i of wet) terrain[i] = GROUND;
     }
     if (spec.style === "ridges" || spec.style === "wild") {
       // rocky ridge lines where the noise crosses a band: long walls with gaps, making passes and chokes
@@ -9386,7 +9482,7 @@ const LocalServer = (() => {
     }
   }
 
-  // A map the host hasn't picked follows the number of seats (DEFAULT_MAP: the 1v1 map, the 4-player map for three,
+  // A map the host hasn't picked follows the number of seats (DEFAULT_MAP: the 1v1 map, the 3-player map for three,
   // the 2v2 map for four); a picked map too small for the seats gives way to the default too.
   function auto_map(r) {
     if (r.game) return;
