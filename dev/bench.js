@@ -207,6 +207,44 @@ const scenarios = {
     s.idleMeanDisp = (idle.reduce((a, u, i) => a + Math.hypot(u.x - start[i][0], u.y - start[i][1]), 0) / idle.length).toFixed(1);
     return s;
   },
+  // a long wall of holders (too tight to slip between) across the way: walk round an end, don't press into it
+  holdwall() {
+    const g = newGame(); const A = openArea(g, 22);
+    const hold = [];
+    for (let i = 0; i < 15; i++) hold.push(spawn(g, "rifleman", 0, A.cx, A.cy + (i - 7) * 26));
+    cmd(g, 0, { c: "hold", ids: hold.map((u) => u.id) });
+    const mv = grid(g, "rifleman", 0, A.cx - 6 * T, A.cy, 16, 4, 24).concat(grid(g, "ironclad", 0, A.cx - 6 * T, A.cy + 4 * T, 2, 2, 64));
+    cmd(g, 0, { c: "move", ids: mv.map((u) => u.id), x: A.cx + 6 * T, y: A.cy });
+    const s = wallStats(g, mv, hold, 30 * TICK);
+    return s;
+  },
+  // the same wall with a gap (three holders missing) off to one side: go through the gap
+  holdgap() {
+    const g = newGame(); const A = openArea(g, 22);
+    const hold = [];
+    for (let i = 0; i < 15; i++) if (i < 2 || i > 4) hold.push(spawn(g, "rifleman", 0, A.cx, A.cy + (i - 7) * 26));
+    cmd(g, 0, { c: "hold", ids: hold.map((u) => u.id) });
+    const mv = grid(g, "rifleman", 0, A.cx - 6 * T, A.cy, 16, 4, 24);
+    cmd(g, 0, { c: "move", ids: mv.map((u) => u.id), x: A.cx + 6 * T, y: A.cy });
+    return wallStats(g, mv, hold, 30 * TICK);
+  },
+  // idle friends a column walked through: once it has gone, do they go back to where they stood?
+  pushreturn() {
+    const g = newGame(); const A = openArea(g, 22);
+    const idle = grid(g, "rifleman", 0, A.cx, A.cy, 9, 3, 28);
+    run(g, TICK);                      // settle, then remember where they stand
+    const start = idle.map((u) => [u.x, u.y]);
+    const mv = grid(g, "rifleman", 0, A.cx - 6 * T, A.cy, 16, 4, 24);
+    cmd(g, 0, { c: "move", ids: mv.map((u) => u.id), x: A.cx + 6 * T, y: A.cy });
+    let maxDisp = 0;
+    const s = finishStats(g, mv, 12 * TICK);
+    run(g, 6 * TICK, null, () => { for (let i = 0; i < idle.length; i++) maxDisp = Math.max(maxDisp, Math.hypot(idle[i].x - start[i][0], idle[i].y - start[i][1])); });
+    const disp = idle.map((u, i) => Math.hypot(u.x - start[i][0], u.y - start[i][1]));
+    s.pushedMax_px = maxDisp.toFixed(1);
+    s.idleEndMeanDisp_px = (disp.reduce((a, b) => a + b, 0) / disp.length).toFixed(1);
+    s.idleEndMaxDisp_px = Math.max(...disp).toFixed(1);
+    return s;
+  },
   // tanks and infantry heading opposite ways through each other
   mixed() {
     const g = newGame(); const A = openArea(g, 22);
@@ -219,12 +257,34 @@ const scenarios = {
 };
 
 const JERK = { sum: 0, n: 0, pops: 0 };
-function finishStats(g, us, ticks) {
-  let doneAt = null, settleAt = null;
+// a walk past a wall of holders: the usual numbers, plus how long walkers spent pressed against a holder and how far
+// they walked (a good path round is short and doesn't press)
+function wallStats(g, us, hold, ticks) {
+  let press = 0, walked = 0;
+  const prev = new Map(us.map((u) => [u.id, [u.x, u.y]]));
+  const start = hold.map((u) => [u.x, u.y]);
+  const watch = () => {
+    for (const u of us) {
+      const p = prev.get(u.id); walked += Math.hypot(u.x - p[0], u.y - p[1]); prev.set(u.id, [u.x, u.y]);
+      if (u.order && hold.some((h) => Math.hypot(h.x - u.x, h.y - u.y) <= h.r + u.r + 2)) press++;
+    }
+  };
   const goal = new Map(us.map((u) => [u.id, [u.order.x, u.order.y]]));
+  const s = finishStatsWith(g, us, ticks, watch, goal);
+  s.pressed_unit_s = (press / TICK).toFixed(1);
+  s.meanWalked_tiles = (walked / us.length / T).toFixed(1);
+  s.holdMaxDisp = Math.max(...hold.map((u, i) => Math.hypot(u.x - start[i][0], u.y - start[i][1]))).toFixed(1);
+  return s;
+}
+function finishStats(g, us, ticks) {
+  return finishStatsWith(g, us, ticks, null, new Map(us.map((u) => [u.id, [u.order.x, u.order.y]])));
+}
+function finishStatsWith(g, us, ticks, watch, goal) {
+  let doneAt = null, settleAt = null;
   let jitter = 0, after = 0;
   const prev = new Map(us.map((u) => [u.id, [u.x, u.y]]));
   const st = run(g, ticks, null, (t) => {
+    if (watch) watch(t);
     const busy = us.filter((u) => !u.dead && u.order && (u.order.t === "move"));
     if (doneAt === null && !busy.length) doneAt = t;
     let moving = 0;

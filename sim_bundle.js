@@ -122,6 +122,7 @@ function handicap_pct(v) {
   const x = typeof v === "number" ? v : Number(v);
   return Number.isFinite(x) ? Math.min(MAX_HANDICAP, Math.max(0, Math.round(x / 5) * 5)) : 0;
 }
+function minr_of(u) { return (u.data.minRange ?? 0) * T; }     // a weapon's minimum range, px
 const PROJ_SPEED = { "grenade": 9, "mortar": 6, "rocket": 13, "cannon": 18, "glimmer": 7 };
 const DELAYED = { "lightning": 1.4 };     // strikes that land a fixed time after the warning
 const ARMOR_PCT = 0.10, ARMOR_CAP = 0.80;  // each armour point blocks 10% of damage, at most 80%
@@ -1822,8 +1823,8 @@ class Game {
 
   compute_path(u) {
     const gx = u.path_goal[0], gy = u.path_goal[1], k = this.size_class(u);
-    // a unit that found a wall of units in its way (orca.js) routes round the tiles they stand on
-    const soft = u.avoid_t > this.tick ? this.unit_wall_tiles(u) : null;
+    // round units that won't step aside (and, once it has run into a wall of them, enemies): orca.js
+    const soft = u.air ? null : this.unit_wall_tiles(u);
     const tiles = this.astar(fdiv(u.x, T), fdiv(u.y, T), fdiv(gx, T), fdiv(gy, T), undefined, k, soft);
     const pts = tiles.map(([tx, ty]) => this.fit_point(tx, ty, k));
     // replace final tile centre with the exact goal if it is reachable from it
@@ -1936,7 +1937,8 @@ class Game {
       u.path[u.path.length - 1] = (k > 1 ? this.body_free(gx, gy, u.r, k) : this.pos_free(gx, gy)) ? [gx, gy] : u.path[u.path.length - 1];
     } else if (!pg || pg[0] !== gx || pg[1] !== gy || (!u.path.length && !u.path_pending)) {
       u.path_goal = [gx, gy];
-      if (!(u.avoid_t > this.tick) && this.line_clear(u.x, u.y, gx, gy, this.size_class(u) > 1 ? u : null)) {
+      if (!(u.avoid_t > this.tick) && this.line_clear(u.x, u.y, gx, gy, this.size_class(u) > 1 ? u : null)
+          && (u.air || this.line_soft_clear(u.x, u.y, gx, gy, this.static_wall(u)))) {
         u.path = [[gx, gy]];
         u.path_pending = false;
       } else {
@@ -2118,6 +2120,7 @@ class Game {
     }
     u.order = order;
     if (order != null) u.arr_g = null;      // no longer standing where its last move put it (orca.js)
+    u.home = null; u.homing = 0; u.home_off = null;     // it stands somewhere new once this order is done (idle_home)
     u.target = null;
     u.path = [];
     u.path_goal = null;
@@ -3686,7 +3689,8 @@ Object.assign(Game.prototype, {
       if (this.surgeon_work(u, t === "hold")) t = "busy";
     }
     if (t == null || t === "hold") {
-      if (is_fighter) this.fight(u, t == null);
+      const engaged = is_fighter && this.fight(u, t == null);
+      if (t == null) this.idle_home(u, engaged);        // pushed aside while idle: back to its spot (orca.js)
     } else if (t === "move") {
       if (this.move_done(u, o, Math.max(4, u.r * 0.5))) { u.arr_g = o.g; this.finish(u); }
     } else if (t === "amove") {
@@ -4240,6 +4244,9 @@ Object.assign(Game.prototype, {
     }
     const rng = this.stat_range(u);
     const d = this.edge_dist(u, tg);
+    // on Hold Position it only ever shoots from where it stands: never walks after a target (nor backs away)
+    const holding = !!(u.order && u.order.t === "hold");
+    if (holding && (d > rng || d < minr_of(u) - 1 || !this.visible_to(u.owner, tg))) return;
     const minr = (u.data.minRange ?? 0) * T;
     const ch = u.data.charge;
     if (ch && !u.charging && u.charge_cd <= 0 && 2 * T < d && d < 7 * T && this.visible_to(u.owner, tg)
@@ -6021,6 +6028,18 @@ const ORCA_ACCEL_YIELD = 5;    // the same for an idle unit stepping aside (gent
 
 function _det(ax, ay, bx, by) { return ax * by - ay * bx; }
 
+const WALL_COST = 24;          // extra path cost per tile next to a unit that won't step aside (unit_wall_tiles)
+// mark the tiles whose centre a walker of radius r can't reach without touching e's body
+function _wall_mark(soft, e, r) {
+  const R = e.r + r + 2;
+  const x0 = Math.max(0, fdiv(e.x - R, T)), x1 = Math.min(W - 1, fdiv(e.x + R, T));
+  const y0 = Math.max(0, fdiv(e.y - R, T)), y1 = Math.min(H - 1, fdiv(e.y + R, T));
+  for (let ty = y0; ty <= y1; ty++) for (let tx = x0; tx <= x1; tx++) {
+    const cx = (tx + 0.5) * T, cy = (ty + 0.5) * T;
+    if ((cx - e.x) ** 2 + (cy - e.y) ** 2 <= R * R) soft.set(ty * W + tx, WALL_COST);
+  }
+}
+
 // RVO2 linearProgram1: best point on line `no` subject to lines[0..no-1] and |v| <= radius
 function _lp1(lines, no, radius, ox, oy, dirOpt, res) {
   const L = lines[no];
@@ -6289,7 +6308,45 @@ Object.assign(Game.prototype, {
       const px = u.x, py = u.y;
       this.try_move(u, u.x + v.x * DT, u.y + v.y * DT);
       u.cvx = (u.x - px) / DT; u.cvy = (u.y - py) / DT; u.cv_tick = tk;
+      u.yield_tick = tk;
     }
+  },
+
+  // An idle unit remembers where it stood. Pushed off it by friends walking through (it stepped aside, or was
+  // shouldered aside), it walks back once they have gone, so a line or a group put somewhere stays put instead of
+  // ending up wherever the traffic left it. It gives up, taking where it is as its new spot, if it was moved far, if
+  // it is still off it after a few seconds (someone else kept standing there, or it couldn't get through). Moving
+  // on its own (a fight, an order) also gives it a new spot, and so does being nudged in its first moments idle
+  // (a group that just arrived jostles into place) or by only a few pixels.
+  idle_home(u, engaged) {
+    if (u.air || u.hidden || u.inside || u.data.boss || u.s_tick !== this.tick) { u.home = null; return; }
+    if (engaged || (u.steer_tick === this.tick && !u.homing)) { u.home = null; u.homing = 0; return; }
+    if (!u.home) { u.home = [u.x, u.y]; u.home_t = this.tick; u.homing = 0; return; }
+    const [hx, hy] = u.home, d = Math.hypot(hx - u.x, hy - u.y);
+    const settle = () => { u.home = [u.x, u.y]; u.homing = 0; u.home_off = null; u.path = []; u.path_goal = null; };
+    if (u.homing ? d <= 2 : d <= Math.max(6, 0.6 * u.r)) { if (u.homing) settle(); u.home_off = null; return; }
+    if (!u.homing && this.tick - u.home_t < 1.5 * TICK) { settle(); return; }       // still settling in
+    if (d > 4 * T || this.orca_static(u)) { settle(); return; }
+    if (u.home_off == null) u.home_off = this.tick;              // when it was first found off its spot
+    if (this.tick - u.home_off > 8 * TICK) { settle(); u.home_off = null; return; }
+    if (!u.homing) {
+      // wait until no friend has been walking past for a moment (and it hasn't just been stepping aside)
+      if (u.yield_tick > this.tick - 15) return;
+      for (const e of this.query(u.x, u.y, u.r + 2 * T)) {
+        if (e === u || e.s_tick !== this.tick || !e.s_mov || e.homing || this.hostile(u.owner, e.owner)) continue;
+        if (Math.hypot(e.x - u.x, e.y - u.y) <= u.r + e.r + 1.2 * T) { u.home_wait = this.tick; return; }
+      }
+      if (u.home_wait > this.tick - 15) return;
+      // someone else stands on the spot: wait for it to go (it may be pushed off its own spot, on its way back)
+      for (const e of this.query(hx, hy, u.r + 2 * T)) {
+        if (e === u || e.is_bld || e.is_res || e.air || e.dead || e.hidden) continue;
+        if (Math.hypot(e.x - hx, e.y - hy) < u.r + e.r - 2) return;
+      }
+      if (!this.pos_free(hx, hy)) { settle(); return; }
+      u.homing = this.tick;
+    }
+    if (this.tick - u.homing > 4 * TICK) { settle(); u.home_off = null; return; }
+    if (this.move_to(u, hx, hy, 2)) { settle(); u.home_off = null; }
   },
 
   // Group moves: a unit stops when it bumps into a unit from the same order that has already arrived, once it is
@@ -6306,26 +6363,40 @@ Object.assign(Game.prototype, {
     return false;
   },
 
-  // Tiles held by units that won't step aside for u (holding, working, the Landship, enemies it can see), with the
-  // extra path cost of walking through them: enough that a line of them is walked round, not so much that a long
-  // way round is taken to avoid a single one.
+  // Path costs for tiles where units stand that won't step aside for u. Units that never move aside (Hold Position,
+  // at work, rooted, the Landship) count for every path; enemies it can see only once it has run into a wall of
+  // units (avoid_t). Each body is widened by u's own radius, so a gap between two holders that u can't fit through
+  // counts as closed, and the cost (WALL_COST a tile) is high enough that any reasonable way round wins, but not
+  // infinite: fully walled in, it still has a path, and presses on (or the holders move).
   unit_wall_tiles(u) {
-    const soft = new Map();
-    const reach = 14 * T;
-    for (const e of this.query(u.x, u.y, reach)) {
-      if (e === u || e.is_bld || e.is_res || e.air || e.hidden || e.dead || e.inside) continue;
-      if (e.order && e.order.t === "gather") continue;
-      const enemy = this.hostile(u.owner, e.owner);
-      if (!enemy && !this.orca_static(e)) continue;
-      if (enemy && !this.visible_to(u.owner, e)) continue;
-      // every tile the body touches
-      const x0 = fdiv(e.x - e.r, T), x1 = fdiv(e.x + e.r, T), y0 = fdiv(e.y - e.r, T), y1 = fdiv(e.y + e.r, T);
-      for (let ty = y0; ty <= y1; ty++) for (let tx = x0; tx <= x1; tx++) {
-        if (0 <= tx && tx < W && 0 <= ty && ty < H) soft.set(ty * W + tx, 8);
+    const soft = new Map(this.static_wall(u));
+    if (u.avoid_t > this.tick) {
+      for (const e of this.query(u.x, u.y, 20 * T)) {
+        if (e === u || e.is_bld || e.is_res || e.air || e.hidden || e.dead || e.inside) continue;
+        if (e.order && e.order.t === "gather") continue;
+        if (!this.hostile(u.owner, e.owner) || !this.visible_to(u.owner, e)) continue;
+        _wall_mark(soft, e, u.r);
       }
     }
     // the tile it stands on itself never counts (it may be standing among them)
     soft.delete(fdiv(u.y, T) * W + fdiv(u.x, T));
+    return soft.size ? soft : null;
+  },
+
+  // Tiles round units that never move aside, for walkers of u's size: built once a tick per body size (and for u
+  // alone if it is such a unit itself, so it doesn't steer round its own body).
+  static_wall(u) {
+    const key = Math.round(u.r / 4);
+    if (this.sw_tick !== this.tick) { this.sw_tick = this.tick; this.sw_cache = new Map(); }
+    const mine = this.orca_static(u) && !u.air;
+    if (!mine && this.sw_cache.has(key)) return this.sw_cache.get(key);
+    const soft = new Map();
+    for (const e of this.ents.values()) {
+      if (e === u || e.is_bld || e.is_res || e.air || e.hidden || e.dead || e.inside) continue;
+      if (!this.orca_static(e)) continue;
+      _wall_mark(soft, e, key * 4);
+    }
+    if (!mine) this.sw_cache.set(key, soft);
     return soft;
   },
 
@@ -6353,6 +6424,23 @@ Object.assign(Game.prototype, {
     return false;
   },
 
+  // touching (or nearly) a unit that has already arrived from the same group move?
+  touches_arrived(u, g) {
+    for (const e of this.query(u.x, u.y, u.r + 2 * T)) {
+      if (e === u || e.arr_g !== g || e.dead || e.order || e.is_bld) continue;
+      if (Math.hypot(e.x - u.x, e.y - u.y) <= u.r + e.r + 0.5 * T) return true;
+    }
+    return false;
+  },
+
+  // how far u still has to walk along its path (straight-line distance d when it has none)
+  path_left(u, d) {
+    if (!u.path || !u.path.length) return d;
+    let px = u.x, py = u.y, sum = 0;
+    for (const [x, y] of u.path) { sum += Math.hypot(x - px, y - py); px = x; py = y; }
+    return sum;
+  },
+
   // A move is done when the unit is there, or when it stops getting closer near the goal (crowding): progress is
   // judged by the best distance so far rather than by standing still, since avoidance keeps a blocked unit
   // sliding about without getting anywhere.
@@ -6360,7 +6448,10 @@ Object.assign(Game.prototype, {
     if (this.move_to(u, o.x, o.y, arrive)) return true;
     const d = Math.hypot(o.x - u.x, o.y - u.y);
     if (this.arrived_by_contact(u, o, d)) return true;
-    if (o._bd == null || d < o._bd - 0.75) { o._bd = d; o._np = 0; }
+    // progress is measured along the way it is going (round a wall, through a gap), not as the crow flies: a unit
+    // working its way to a gap off to the side is getting somewhere even if no closer to the goal yet
+    const dp = this.path_left(u, d);
+    if (o._bd == null || dp < o._bd - 0.75) { o._bd = dp; o._np = 0; }
     else o._np += 1;
     const big = Math.max(1.5 * T, 3 * u.r);
     if (o._np > TICK * 0.5 && d < big) return true;            // pressed against the crowd at the goal
@@ -6369,11 +6460,15 @@ Object.assign(Game.prototype, {
       u.avoid_t = this.tick + TICK * 6;
       u.path = []; u.path_goal = null;
     }
-    if (o._np > TICK * 1.5 && d < 4 * T) return true;
+    // stuck short of the goal: done if it is at the edge of its group's crowd there (a group move's late comers), or
+    // for a lone move; otherwise (queueing at a gap, jostled along a wall on the way) try a fresh path, and give up
+    // only after a few tries
+    const at_crowd = o.g == null || this.touches_arrived(u, o.g);
+    if (o._np > TICK * 1.5 && d < 4 * T && at_crowd) return true;
     if (o._np > TICK * 2.5) {
-      o._np = 0; o._bd = d;
+      o._np = 0; o._bd = dp; o._tries = (o._tries || 0) + 1;
       u.path = []; u.path_goal = null;                        // try another way round
-      if (d < 6 * T) return true;
+      if (d < 6 * T && (at_crowd || o._tries >= 3)) return true;
     }
     return false;
   },

@@ -75,7 +75,11 @@ velocity. `orca_yield()` lets idle units step aside for friends, and `separate()
 Rules: Hold Position, working units and the unpushable Landship never move aside; enemies never give way to each
 other; walkers don't slow for idle friends (who step aside); a followed unit is never pushed by its followers.
 Group moves stop by contact with already-arrived units of the same order (`order.g`). Aircraft and gathering
-workers skip avoidance. Tune with the constants at the top of the `orca.js` section, then check with `dev/bench.js`.
+workers skip avoidance. Paths treat units that never step aside (Hold Position, working, rooted, the Landship) as
+costly tiles widened by the walker's own radius (`unit_wall_tiles`, `WALL_COST`), so walls of holders are walked
+round from the start; enemies join in once a unit has run into them (`avoid_t`). An idle unit pushed off its spot
+walks back to it once the traffic has passed (`idle_home`). Tune with the constants at the top of the `orca.js`
+section, then check with `dev/bench.js` (`holdwall`, `holdgap` and `pushreturn` cover these).
 
 ## Units and data
 
