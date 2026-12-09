@@ -560,6 +560,26 @@ function startGame(m) {
   MUSIC.setState("game");
   send({ t: "ready" });
   if (!loopRunning) { loopRunning = true; requestAnimationFrame(frame); }
+  prewarmBuildings();
+}
+function prewarmBuildings() {
+  // Each building's detailed body is baked the first time it is drawn (10-30 ms for the big ones), which would hitch
+  // the frame where a new kind first goes up. Bake every player's faction buildings in their colour now, one per
+  // timer slice while the countdown runs, at the screen's own scale so the bakes are the ones play will use.
+  if (typeof B2 === "undefined") return;
+  const g = document.createElement("canvas").getContext("2d"), z = devicePixelRatio * ((G.cam && G.cam.z) || 1);
+  const jobs = [], game = G;
+  for (const p of G.players) {
+    if (!p || !p.faction) continue;
+    for (const [k, b] of Object.entries(D.buildings)) if (b.faction === p.faction && B2.has(k)) jobs.push([k, p.color, b.size * T]);
+  }
+  const step = () => {
+    if (G !== game || !jobs.length) return;
+    const [k, col, s] = jobs.shift();
+    g.setTransform(z, 0, 0, z, 0, 0); R.building(g, k, col, s, 0, { face: 0, fl: 0 });
+    setTimeout(step, 0);
+  };
+  setTimeout(step, 0);
 }
 
 function endGame() {
@@ -2964,7 +2984,8 @@ function frame(now) {
       // qk / qp: what it is making and how far along; wl: a temporary building's remaining life (Thornwall grows / withers)
       const wq = e.extra && e.extra.q && !e.extra.qw ? e.extra.q[0] : null;
       const em = R.building(ctx, e.kind, col, s, t + e.id, { face: e.face, fl: e.fl | (wq ? 64 : 0), ch: e.extra && e.extra.ch, cc: e.extra && e.extra.cc, dry: e.extra && e.extra.dry,
-        cp: e.extra && e.extra.cp, cc2: e.extra && e.extra.cpp != null ? myColor(e.extra.cpp) : undefined, qk: wq ? wq[0] : undefined, qp: wq ? wq[1] : 0, wl: e.extra && e.extra.wl });
+        cp: e.extra && e.extra.cp, cc2: e.extra && e.extra.cpp != null ? myColor(e.extra.cpp) : undefined, qk: wq ? wq[0] : undefined, qp: wq ? wq[1] : 0, wl: e.extra && e.extra.wl,
+        sa: e.fireT ? (performance.now() - e.fireT) / 1000 : 99, boss: e.extra });
       R.setShotAge(99);
       ctx.globalAlpha = 1;
       for (const [px, py, inten] of em) {

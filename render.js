@@ -5368,6 +5368,9 @@ const R = (() => {
     extra = extra || {};
     const work = !!((extra.fl || 0) & 64);
     if (coopBuilding[kind]) return coopBuilding[kind](ctx, col, s, t, extra);       // co-op mission kinds
+    // the faction buildings are drawn by the building set in buildings/ (B2: a detailed body baked once per kind,
+    // colour and state, with a light animated layer over it); the older art below stays for the mission's neutral kinds
+    if (typeof B2 !== "undefined" && B2.has(kind)) return B2.draw(ctx, kind, col, s, t, extra);
     if (kind === "mine") return buildingFlat(ctx, kind, col, s, t, extra);
     if (kind === "roost" || kind === "slipway") return bossBuilding(ctx, kind, col, s, t, extra);
     if (kind === "spire" || kind === "relic") {
