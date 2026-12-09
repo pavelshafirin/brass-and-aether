@@ -67,6 +67,7 @@ method may be defined far from `class Game`. Find one with `grep -n "  method_na
 | `ai.js` | `AI` (Concord) and `CourtAI`: computer players that play through `handle_cmd` like humans |
 | `tutorial.js` | The tutorial's scripted enemy |
 | `coop.js` | Co-op missions: the mission map (`CX`), `COOP_MISSIONS` / `COOP_LEVELS`, the `CoopDirector` (trains, waves, bonus target, objective, win and loss) and the allied computer players (`CoopAI`, `CoopCourtAI`) |
+| `coop_siege.js` | The second mission, the Siege of Bellwether: its map (`CS`), `SIEGE_LEVELS` / `SIEGE_FX` / `SIEGE_LINES`, and `SiegeDirector extends CoopDirector` (the Colossus, the errands, the Keep, the Castellan's lines) |
 | `server.js` | `LocalServer`: lobby and rooms, starts `Game` and the AIs, runs the tick loop, sends snapshots |
 
 ### Movement in one paragraph
@@ -96,9 +97,19 @@ decides the end by the objective. The page gets `start.coop`, `snapshot.co` (onl
 changes), events `["coop", "say" | "ping", ...]` and `over.coop`; its side is the "Co-op missions" section at the
 end of `game.js` (lobby mode control, objective panel, pings, pointer, result) plus `R.rails` and the train art in
 `render.js`. A room is put in co-op mode with `{t: "mode", mode: "coop"}` and `{t: "difficulty", level}` (host only,
-`coop_lobby` in the `server.js` section). The mission's own kinds are appended to the data files by
+`coop_lobby` in the `server.js` section; `{t: "mission", id}` picks among the missions). The mission's own kinds are appended to the data files by
 `python3 dev/coop_data.py` (edit them there). Tune with `COOP_LEVELS` (which also scales fortresses, patrols and
 builder parties), `coop_run` and `coop_wave`, then `node dev/coop.js`.
+
+Each mission is an entry in `COOP_MISSIONS` keyed by its map; `director` (a `CoopDirector` subclass) and `levels`
+replace the defaults. The Siege of Bellwether (`CS`, `SiegeDirector`): the Combine builds a Colossus (a boss unit)
+for `assault` seconds and meanwhile runs `objectives` (hold a structure for a time, convoys of haulers along the
+supply roads, forward camps); each one carried out adds to the final attack through `plan()` (`SIEGE_FX`), then the
+Colossus walks the Causeway and shells Bellwether Keep (a fourth seat, the garrison). The page's side is the
+"Siege of Bellwether" part of the co-op section in `game.js` (`siege*`: panel, voice, targets, result), `R.roads`,
+`R.portrait` and the siege kinds' art in `render.js` (see `dev/siege_art.html`); `start.coop.kind` is `"siege"`, the
+Castellan speaks through `["coop", "voice", text, mood]` events. Tune with `SIEGE_LEVELS` and `SIEGE_FX`, then
+`node dev/coop.js --mission CS` with `--force all|half|none` (errands spoiled or carried out without a fight).
 
 ## Units and data
 
@@ -235,10 +246,10 @@ little in an attack-move test (Thornweaver, Stormcaller, Marksman).
   narrowest width, bridge levels) and writes a PNG of each layout to look at. `dev/mapview.html?id=CF` paints a
   whole map with the real terrain painter (screenshot it with `dev/ffx.js`). `node dev/bridges.js` walks a mixed
   group with a Landship over every bridge of every fixed map and back.
-* `node dev/coop.js --seeds 4`: the co-op mission headless with two allied computer players at each difficulty
+* `node dev/coop.js --seeds 4 [--mission CS]`: the co-op mission headless with two allied computer players at each difficulty
   (win or loss, trains destroyed and escaped, bonus, time, tick cost); `--one normal 3 --log` prints one game's
   announcements and a line per train. `node dev/coop_room.js`: the co-op lobby rules with two clients and a third
-  knocking. `node dev/coop_map.js`: the mission map as text, with its checks. `node dev/coop_shots.js --port 9315
+  knocking. `node dev/coop_map.js [. CS]`: the mission map as text, with its checks. `node dev/coop_shots.js --port 9315
   --base http://localhost:8105/ --out /tmp/coop --level casual`: plays it in headless Firefox and takes screenshots.
 * `node dev/audio.js --base http://localhost:8000/ sfx sizes music layers seam drift mix live`: measures the sounds
   and the music without ears (offline renders in headless Firefox: peak, loudness, spectrum, clipping, loop seams,
