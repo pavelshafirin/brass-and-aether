@@ -6748,7 +6748,7 @@ class AI {
     // --- housing
     const prod = count(mine, e => ["barracks", "foundry", "heavyfoundry", "hall", "aerodrome"].includes(e.kind) && e.done);
     const building_tenement = (counts["tenement"] ?? 0) - count(mine, e => e.kind === "tenement" && e.done);
-    if (p.cap < 200 && p.cap - p.used < 4 + 2.5 * prod && building_tenement < 1 + fdiv(prod, 3)) {
+    if (p.cap < 200 && p.cap - p.used < 3 + 1.4 * prod && building_tenement < 1 + fdiv(prod, 4)) {
       if (p.coal >= 100) {
         this.build("tenement", home);
       }
@@ -6758,7 +6758,7 @@ class AI {
     const supply = p.used;
     const planned = {};
     let reserve = [0, 0];
-    const behind = this.behind(army);
+    const behind = this._behind = this.behind(army);
     if (behind) this.defend_build(mine, home, "tower", counts);
     const urgent = this.urgent_need(mine, counts);
     if (urgent) {
@@ -6802,7 +6802,7 @@ class AI {
 
     // --- expand: on a timer, and early whenever the bases we hold run low (saving up for it first)
     const my_halls = mine.filter(e => e.kind === "hall");
-    if (this.expand_due(my_halls)) {
+    if (this.expand_due(my_halls) && (!(behind || pressed) || this.main_left(my_halls) < 1500)) {
       if (p.coal >= 400) {
         this.expand(home);
       } else if ((sum(army, u => u.data.supply) >= 10 || this.main_left(my_halls) < 2600 || (this.sk.fog && !pressed && !behind && this.aggr < 30))
@@ -6834,7 +6834,7 @@ class AI {
     let refit = null;
     for (const b of mine) {
       const cv = b.is_bld && b.done && b.kind === "foundry" ? b.data.convert : null;
-      if (cv && !b.queue.some(q => q.conv) && cv.requiresAny.some(r => g.has_building(me, r))
+      if (cv && !behind && !b.queue.some(q => q.conv) && cv.requiresAny.some(r => g.has_building(me, r))
           && this.mix_for("foundry").some(([k, w]) => w >= 0.8 && !b.data.trains.includes(k) && BLDS[cv.to].trains.includes(k))) {
         refit = b;
         if (!b.queue.length && p.coal >= cv.cost[0] && p.aether >= cv.cost[1]) this.cmd({c: "convert", ids: [b.id]});
@@ -7020,7 +7020,7 @@ class AI {
       const seen = new Set();
       this._ramps = [];
       for (let i = 0; i < W * H; i++) {
-        if (g.terrain[i] !== RAMP || seen.has(i)) {
+        if ((g.terrain[i] !== RAMP && g.terrain[i] !== BRIDGE) || seen.has(i)) {       // (a bridge is a way in like a ramp)
           continue;
         }
         const stack = [i], tiles = [];
@@ -7030,7 +7030,7 @@ class AI {
           tiles.push(j);
           for (const dj of [1, -1, W, -W]) {
             const k = j + dj;
-            if (0 <= k && k < W * H && !seen.has(k) && g.terrain[k] === RAMP) {
+            if (0 <= k && k < W * H && !seen.has(k) && g.terrain[k] === g.terrain[i]) {
               seen.add(k);
               stack.push(k);
             }
@@ -7266,7 +7266,14 @@ class AI {
     const g = this.g, n = halls.length;
     if (n >= 5 || this.expanding()) return false;
     const ex = this.cfg["expand"] && this.cfg["expand"] * (this.plan.expand ?? 1.0);
-    if (ex && g.tick > TICKS(ex * (0.9 + 0.9 * (n - 1)))) return true;
+    if (ex && g.tick > TICKS(ex * (1 + 1.2 * (n - 1)))) {
+      // (on the clock, once the bases we hold are nearly fully worked: a fourth base at eight minutes with a
+      // handful of soldiers was an invitation)
+      const fac = FACTIONS[g.players[this.pidx].faction];
+      const workers = count(g.ents.values(), e => e.owner === this.pidx && e.kind === fac.worker);
+      const done = count(halls, h => h.done);
+      if (n === done && workers >= (fac.main === "coal" ? 0.8 * this.cfg["workers"] * done : 5 * done + 3)) return true;
+    }
     const start = ex ? ex * 0.45 : 420;
     return g.tick > TICKS(start) && n < (ex ? 5 : 3) && this.main_left(halls) < 2600;
   }
@@ -7756,7 +7763,7 @@ class AI {
     // once its workers have had to run: raiders, flying or not, then meet a tower)
     const flying = this.e_air >= 3;
     const wary = (this.sk.flee >= 2 && g.tick > TICKS(270)) || (this.stat.flees ?? 0) > 0;
-    if (!flying && !(wary && !this._pressed && (FACTIONS[fac].main === "coal" ? p.coal : p.aether) >= 250)) return reserve;
+    if (!flying && !(wary && !this._pressed && !this._behind && (FACTIONS[fac].main === "coal" ? p.coal : p.aether) >= 250)) return reserve;
     if (this._aa_tower === undefined) {
       // the cheapest tower of ours that shoots at aircraft
       const c = Object.keys(BLDS).filter(k => BLDS[k].faction === fac && BLDS[k].buildable !== false && _kind_aa(k));
@@ -7771,7 +7778,7 @@ class AI {
       const pending = mine.some(e => !e.is_bld && truthy(e.order) && e.order.t === "build" && e.order.kind === tk);
       // (counted round the middle of the mining line: a tower at the choke doesn't cover the workers)
       const mid = (b) => { const rs = this.res_near(b); return rs.length ? [(b.x + sum(rs, r => r.x) / rs.length) / 2, (b.y + sum(rs, r => r.y) / rs.length) / 2] : [b.x, b.y]; };
-      const bare = bases.find(b => { const m = mid(b); return count(towers, t => Math.hypot(t.x - m[0], t.y - m[1]) < 7 * T) < per && count(towers, t => Math.hypot(t.x - b.x, t.y - b.y) < 12 * T) < per + 1; });
+      const bare = bases.find(b => { const m = mid(b); return count(towers, t => Math.hypot(t.x - m[0], t.y - m[1]) < 7 * T) < (flying ? per : 1) && count(towers, t => Math.hypot(t.x - b.x, t.y - b.y) < 12 * T) < (flying ? per + 1 : 2); });
       if (bare && !pending) {
         if (p.coal >= d.cost[0] && p.aether >= d.cost[1]) {
           // beside the mining line, where raiders go
@@ -8174,8 +8181,16 @@ class AI {
         k = random.choices([...opts.keys()], [...opts.values()])[0];
         this.next_unit.set("all", k);
       }
-      const d = UNITS[k];
-      if (p.coal - reserve[0] < d.cost[0] || p.aether - reserve[1] < d.cost[1]) return;
+      let d = UNITS[k];
+      if (p.coal - reserve[0] < d.cost[0] || p.aether - reserve[1] < d.cost[1]) {
+        // can't pay for it yet: wait and save, unless the enemy outweighs us or is at the door: then whatever
+        // can be afforded now
+        if (!(this._behind || this._pressed)) return;
+        const aff = [...opts.keys()].filter(kk => p.coal - reserve[0] >= UNITS[kk].cost[0] && p.aether - reserve[1] >= UNITS[kk].cost[1]);
+        if (!aff.length) return;
+        k = random.choices(aff, aff.map(kk => opts.get(kk)))[0];
+        d = UNITS[k];
+      }
       if (p.used + (d.supply ?? 0) > p.cap) return;                 // no room (more housing is on its way)
       const b = minBy(free.filter(b => b.queue.length < this.cfg["queue"] && b.data.trains.includes(k)), b => b.queue.length);
       this.next_unit.delete("all");
@@ -9169,7 +9184,7 @@ class AI {
   // and no aircraft.
   works_think(mine, engs, home) {
     const g = this.g, me = this.pidx, p = g.players[me], now = g.tick;
-    if (!this.sk.mines || now < TICKS(330) || now < (this.works_t ?? 0) || this._pressed) return;
+    if (!this.sk.mines || now < TICKS(330) || now < (this.works_t ?? 0) || this._pressed || this._behind) return;
     this.works_t = now + TICKS(5);
     // cannon towers
     const ea = this.ea;
@@ -9448,12 +9463,12 @@ class CourtAI extends AI {
     const growing = count(mine, e => e.kind === "lanternshroom" && !e.done) +
       count(sprigs, e => truthy(e.order) && e.order.kind === "lanternshroom");
     const prod = count(mine, e => ["glade", "heartgrove"].includes(e.kind) && e.done) + count(mine, e => e.kind === "hollow" && e.done) / 2;
-    if (p.cap < 200 && p.cap - p.used < 4 + 2 * prod && growing < 1 + fdiv(prod, 3) && p.aether >= 100 && sprigs.length > 4) {
+    if (p.cap < 200 && p.cap - p.used < 3 + 1.6 * prod && growing < 1 + fdiv(prod, 3) && p.aether >= 100 && sprigs.length > 4) {
       this.build("lanternshroom", home);
     }
     // build order (saving up for an expansion comes first once it's due)
     let reserve = [0, 0];
-    const behind = this.behind(army);
+    const behind = this._behind = this.behind(army);
     if (behind) this.defend_build(mine, home, "thornspitter", counts);
     const exp_due = this.expand_due(groves) && !behind;
     if (exp_due) {
@@ -9533,7 +9548,12 @@ class CourtAI extends AI {
         k = random.choices(opts.map(o => o[0]), opts.map(o => o[1]))[0];
         this.next_unit.set("hatch", k);
       }
-      const d = UNITS[k];
+      let d = UNITS[k];
+      if ((this._behind || this._pressed) && (p.coal - reserve[0] < d["cost"][0] || p.aether - reserve[1] < d["cost"][1])) {
+        const top = Math.max(...hol.map(b => b.charges));
+        const aff = opts.filter(o => UNITS[o[0]].charges <= top && p.coal - reserve[0] >= UNITS[o[0]].cost[0] && p.aether - reserve[1] >= UNITS[o[0]].cost[1]);
+        if (aff.length) { k = random.choices(aff.map(o => o[0]), aff.map(o => o[1]))[0]; d = UNITS[k]; }
+      }
       if (Math.max(...hol.map(b => b.charges)) >= d["charges"] && p.coal - reserve[0] >= d["cost"][0] && p.aether - reserve[1] >= d["cost"][1]
           && p.used + d.supply * (d.pack ?? 1) <= p.cap) {
         this.cmd({c: "hatch", ids: hol.map(b => b.id), kind: k});
@@ -9582,7 +9602,12 @@ class CourtAI extends AI {
       k = random.choices(opts.map(o => o[0]), opts.map(o => o[1]))[0];
       this.next_unit.set(b.id, k);
     }
-    const d = UNITS[k];
+    let d = UNITS[k];
+    if ((this._behind || this._pressed) && (p.coal - reserve[0] < d["cost"][0] || p.aether - reserve[1] < d["cost"][1])) {
+      // (outweighed or under attack: whatever can be afforded now instead of saving for the dear one)
+      const aff = opts.filter(o => p.coal - reserve[0] >= UNITS[o[0]].cost[0] && p.aether - reserve[1] >= UNITS[o[0]].cost[1]);
+      if (aff.length) { k = random.choices(aff.map(o => o[0]), aff.map(o => o[1]))[0]; d = UNITS[k]; }
+    }
     if (p.coal - reserve[0] >= d["cost"][0] && p.aether - reserve[1] >= d["cost"][1] && p.used + (d.supply ?? 0) <= p.cap) {
       this.cmd({c: "train", ids: [b.id], kind: k});
       this.next_unit.delete(b.id);
