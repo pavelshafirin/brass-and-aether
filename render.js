@@ -627,6 +627,7 @@ const R = (() => {
       }
     }
     GP.x.putImageData(GP.img, 0, 0);
+    mark("groundcalc");
     ctx.drawImage(GP.c, -s / 2, -s / 2, nw * s, nh * s);
     // a fine grain over everything (one repeating square per theme), so flat colour reads as ground rather than paint
     ctx.fillStyle = ctx.createPattern(grainTile(TH), "repeat"); ctx.fillRect(0, 0, w * T, h * T);
@@ -695,6 +696,8 @@ const R = (() => {
         if (r0 > 2.4) line(ctx, px - r0 * 0.5, py - r0 * 0.15, px - r0 * 0.05, py - r0 * 0.5, "rgba(255,250,230,.4)", 0.9);
       }
     }
+    decor();
+    mark("ramps");
     for (const C of cliffs) {
       const foot = new Path2D();                            // a dark crease along the foot, plus the cast shadow
       for (let q = 0; q < C.sA.length; q += 6) if (fAt(C.fB, segs2mx(C.sA, q), segs2my(C.sA, q)) < 0.3) { foot.moveTo(C.sA[q], C.sA[q + 1]); foot.lineTo(C.sA[q + 2], C.sA[q + 3]); }
@@ -728,9 +731,9 @@ const R = (() => {
       for (let j = 0; j < nh; j++) for (let i = 0; i < nw; i++) {
         const q = j * nw + i, f = fW[q];
         if (f < 0.05) continue;
-        const L = lvNode(i, j), n = fbm(i / 9, j / 9, ns + 33) - 0.5;
+        const L = lvNode(i, j), n = (f < 0.6 ? fbm(i / 9, j / 9, ns + 33) : vnoise(i / 9, j / 9, ns + 33)) - 0.5;
         const wet = 1 - 0.4 * cl((f - 0.25) / 0.25), B = BANK[L];
-        put(PB, q, (B[0] + n * 30) * wet, (B[1] + n * 26) * wet, (B[2] + n * 20) * wet);
+        if (f < 0.6) put(PB, q, (B[0] + n * 30) * wet, (B[1] + n * 26) * wet, (B[2] + n * 20) * wet);
         const dd = cl(dW[q] / TQ / 1.7), k = dd * dd * (3 - 2 * dd), S = SH[L], D = DP[L];
         put(PW, q, mix(S[0], D[0], k) + n * 16, mix(S[1], D[1], k) + n * 18, mix(S[2], D[2], k) + n * 16);
       }
@@ -738,23 +741,24 @@ const R = (() => {
       fillPaint(PW, pW);
       ctx.save(); ctx.clip(pW);
       ctx.save(); ctx.translate(3, 4); ctx.fillStyle = "rgba(14,24,18,.35)"; ctx.fill(outside(pW), "evenodd"); ctx.restore();   // the bank's shadow
+      const rip = new Path2D();
       for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) if (at(x, y) === 2) {
         if (rnd() < 0.09) {                               // sky reflection streaks
           const px = (x + rnd()) * T, py = (y + rnd()) * T, L = 14 + rnd() * 26;
           ctx.save(); ctx.translate(px, py); ctx.rotate(-0.42); ellipse(ctx, 0, 0, L, 1.6 + rnd() * 1.5, "rgba(210,236,245,.13)"); ctx.restore();
         }
-        for (let q = 0; q < 2; q++) {                     // ripples
-          const px = (x + rnd()) * T, py = (y + rnd()) * T, r0 = 4 + rnd() * 7;
-          if (fAt(dW, px, py) < 1.5) continue;
-          ctx.beginPath(); ctx.arc(px, py + r0, r0, -Math.PI / 2 - 0.6, -Math.PI / 2 + 0.6);
-          ctx.strokeStyle = "rgba(200,236,236,.2)"; ctx.lineWidth = 1; ctx.stroke();
+        for (let q = 0; q < 2; q++) {                     // ripples (all stroked in one go below; fewer far out on open water)
+          const px = (x + rnd()) * T, py = (y + rnd()) * T, r0 = 4 + rnd() * 7, dd = dW[(y * TQ + 2) * nw + x * TQ + 2];
+          if (dd < 3 || (dd > 22 && q)) continue;
+          rip.moveTo(px + r0 * Math.cos(-Math.PI / 2 - 0.6), py + r0 + r0 * Math.sin(-Math.PI / 2 - 0.6)); rip.arc(px, py + r0, r0, -Math.PI / 2 - 0.6, -Math.PI / 2 + 0.6);
         }
       }
+      ctx.strokeStyle = "rgba(200,236,236,.2)"; ctx.lineWidth = 1; ctx.stroke(rip);
       strokeSegs(sW, null, "rgba(196,226,200,.35)", 3);                                                        // light shallow rim
       strokeSegs(sF, (q) => vnoise(sF[q] / 11, sF[q + 1] / 11, ns + 35) > 0.45, "rgba(232,244,236,.55)", 1.1);  // foam
       ctx.restore();
       // lowland water: lily pads in the shallows, reeds along the bank
-      for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) if (at(x, y) === 2 && lv(x, y) === 0) for (let q = 0; q < 3; q++) {
+      for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) if (at(x, y) === 2 && lv(x, y) === 0 && dW[(y * TQ + 2) * nw + x * TQ + 2] < 8) for (let q = 0; q < 3; q++) {
         const px = (x + rnd()) * T, py = (y + rnd()) * T, dd = fAt(dW, px, py), u = rnd();
         if (dd < 0.6 || dd > 4 || u > 0.4) continue;
         const r0 = 2.4 + rnd() * 1.8, a = rnd() * TAU;
@@ -878,35 +882,54 @@ const R = (() => {
     }
 
     mark("cliffs");
-    // ---- rock outcrops: a contoured mass shaded as a low dome, piled with angular boulders, lit top-left
+    // ---- rock outcrops: a contoured mass that rises in two terraces (each with a lit edge towards the light and a dark
+    // one away from it), strewn with faceted boulders, lit top-left
     if (mR) {
       const dR = tdist(fR, nw, nh, 0.5), hg = new Float32Array(nw * nh), P = paint();
-      for (let q = 0; q < hg.length; q++) if (fR[q] > 0.2) hg[q] = Math.sqrt(Math.min(1, dR[q] / (TQ * 1.1))) + (fbm((q % nw) / 3, (q / nw | 0) / 3, ns + 53) - 0.5) * 0.35;
+      for (let q = 0; q < hg.length; q++) if (fR[q] > 0.2) hg[q] = Math.sqrt(Math.min(1, dR[q] / (TQ * 1.1))) + (fbm((q % nw) / 3, (q / nw | 0) / 3, ns + 53) - 0.5) * 0.4;
       const RK = TH.rock;
       for (let j = 1; j < nh - 1; j++) for (let i = 1; i < nw - 1; i++) {
         const q = j * nw + i; if (fR[q] < 0.2) continue;
-        const C = RK[lvNode(i, j)], m = cl(0.85 + 1.6 * (hg[q + nw + 1] - hg[q - nw - 1])) * 1.15 + (hash(i, j, ns + 55) - 0.5) * 0.06;
+        const C = RK[lvNode(i, j)], m = cl(0.8 + 1.9 * (hg[q + nw + 1] - hg[q - nw - 1])) * 1.12 + (hash(i, j, ns + 55) - 0.5) * 0.07 + hg[q] * 0.1;
         put(P, q, C[0] * m, C[1] * m, C[2] * m);
       }
       fillPaint(P, pR);
+      ctx.save(); ctx.clip(pR);
+      for (const lvT of [0.52, 0.86]) {
+        const sg = [], pT = tcontour(hg, nw, nh, s, lvT, sg), lit = (q) => sg[q + 4] * LX + sg[q + 5] * LY;
+        strokeSegs(sg, (q) => lit(q) < 0.1, "rgba(8,6,4,.3)", 4.5, 2.2);                 // the terrace's shadow on the one below
+        ctx.fillStyle = TH.snowy ? "rgba(244,248,255,.2)" : "rgba(255,248,230,.075)"; ctx.fill(pT);
+        strokeSegs(sg, (q) => lit(q) < 0.1, "rgba(14,11,8,.6)", 1.3);
+        strokeSegs(sg, (q) => lit(q) >= 0.1, TH.snowy ? "rgba(255,255,255,.75)" : "rgba(255,246,222,.32)", 1.4, -0.6);
+      }
+      ctx.restore();
       const bl = [];
-      for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) if (at(x, y) === 1) for (let q = 0; q < 6; q++) {
-        const px = (x + (q % 3 + rnd()) / 3) * T, py = (y + ((q / 3 | 0) * 1.5 + rnd()) / 3) * T, d = fAt(dR, px, py) * s;
-        if (d < 4 || rnd() < 0.2) continue;
-        bl.push([px, py, Math.min(d * 0.9, 5 + rnd() * 7), lv(x, y)]);
+      for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) if (at(x, y) === 1) for (let q = 0; q < 3; q++) {
+        const px = (x + rnd()) * T, py = (y + rnd()) * T, d = fAt(dR, px, py) * s;
+        if (d < 5 || rnd() < 0.35) continue;
+        bl.push([px, py, Math.min(d * 0.85, 5 + rnd() * 8), Math.min(2, lv(x, y))]);
       }
       bl.sort((a, b) => a[1] - b[1]);
-      for (const [px, py, r0, L] of bl) {
-        const C = RK[L], g = ctx.createLinearGradient(px - r0, py - r0, px + r0 * 0.7, py + r0 * 0.7);
-        g.addColorStop(0, `rgb(${C[0] * 1.45 | 0},${C[1] * 1.45 | 0},${C[2] * 1.4 | 0})`); g.addColorStop(0.45, `rgb(${C[0]},${C[1]},${C[2]})`); g.addColorStop(1, `rgb(${C[0] * 0.5 | 0},${C[1] * 0.5 | 0},${C[2] * 0.5 | 0})`);
-        ellipse(ctx, px + r0 * 0.25, py + r0 * 0.35, r0, r0 * 0.8, "rgba(15,12,8,.35)");
-        rock(px, py, r0, g, "rgba(22,18,12,.55)");
-        line(ctx, px - r0 * 0.55, py - r0 * 0.2, px - r0 * 0.05, py - r0 * 0.62, "rgba(255,248,225,.35)", 1);
-        if (r0 > 6 && rnd() < 0.5) line(ctx, px - r0 * 0.1, py - r0 * 0.1, px + r0 * 0.4, py + r0 * 0.3, "rgba(25,20,14,.4)", 0.8);
-      }
+      for (const [px, py, r0, L] of bl) facetRock(px, py, r0, RK[L]);
       strokeSegs(sR, (q) => sR[q + 4] * LX + sR[q + 5] * LY < 0, "rgba(22,17,10,.6)", 1.6);
       strokeSegs(sR, (q) => sR[q + 4] * LX + sR[q + 5] * LY >= 0, "rgba(235,225,200,.35)", 1.3, -0.8);
       formations(dR, RK);
+    }
+    // a faceted boulder: an angular outline with a peak off-centre; each facet between the peak and an edge is shaded by
+    // the way it faces (the light comes from the top-left)
+    function facetRock(px, py, r0, C, snow) {
+      const n = 6 + (rnd() * 3 | 0), a0 = rnd() * TAU, V = [], kx = px - r0 * 0.18, ky = py - r0 * 0.22, tone = 0.9 + rnd() * 0.25;
+      for (let a = 0; a < n; a++) { const ang = a0 + (a / n) * TAU + (rnd() - 0.5) * 0.3, rr = r0 * (0.7 + rnd() * 0.4); V.push(px + Math.cos(ang) * rr, py + Math.sin(ang) * rr * 0.82); }
+      ellipse(ctx, px + r0 * 0.3, py + r0 * 0.4, r0 * 1.05, r0 * 0.8, "rgba(12,10,8,.35)");
+      for (let a = 0; a < n; a++) {
+        const b = (a + 1) % n, ex = V[b * 2] - V[a * 2], ey = V[b * 2 + 1] - V[a * 2 + 1], el = Math.hypot(ex, ey) || 1;
+        const m = tone * (0.86 + 0.52 * ((ey * LX - ex * LY) / el));          // the edge's outward normal against the light
+        ctx.beginPath(); ctx.moveTo(kx, ky); ctx.lineTo(V[a * 2], V[a * 2 + 1]); ctx.lineTo(V[b * 2], V[b * 2 + 1]); ctx.closePath();
+        ctx.fillStyle = `rgb(${Math.min(255, C[0] * m) | 0},${Math.min(255, C[1] * m) | 0},${Math.min(255, C[2] * m) | 0})`; ctx.fill();
+      }
+      ctx.beginPath(); for (let a = 0; a < n; a++) a ? ctx.lineTo(V[a * 2], V[a * 2 + 1]) : ctx.moveTo(V[0], V[1]); ctx.closePath();
+      ctx.strokeStyle = "rgba(18,14,10,.6)"; ctx.lineWidth = 0.9; ctx.stroke();
+      if (snow || (TH.snowy && r0 > 5)) { ctx.fillStyle = "rgba(250,252,255,.92)"; ctx.beginPath(); ctx.ellipse(kx - r0 * 0.1, ky - r0 * 0.12, r0 * 0.55, r0 * 0.36, -0.5, 0, TAU); ctx.fill(); }
     }
 
     mark("rocks");
@@ -1114,8 +1137,9 @@ const R = (() => {
     // glowing cracks, so a big body frames the land instead of outshining it. The glow layer gets the pools blurred
     // twice (tight and wide) as their halo.
     function lavaPools(fW, sW, sF, pW, pBank, pWet, dW) {
-      const PB = paint(), PL = paint(), PC = paint(), cr = new Float32Array(nw * nh);
+      const PB = paint(), PL = paint(), PC = paint(), cr = new Float32Array(nw * nh), farF = new Float32Array(nw * nh), PG = gx && paint();
       const R0 = [74, 10, 6, 176, 36, 8, 234, 98, 16, 255, 204, 92], ST = [0, 0.3, 0.7, 1];
+      let anyFar = false;
       for (let j = 0; j < nh; j++) for (let i = 0; i < nw; i++) {
         const q = j * nw + i, f = fW[q];
         if (f < 0.05) { cr[q] = 1; continue; }
@@ -1125,13 +1149,20 @@ const R = (() => {
         const dd = cl(dT / 3.4), n2 = far < 1 ? fbm(i / 5.5, j / 5.5, ns + 71) : 0.5;
         const k = cl(dd * dd * (3 - 2 * dd) * 0.8 + 0.09 * Math.sin(dd * 13 + n * 9) + n * 0.25) * (1 - far * 0.5);
         let e = k < ST[1] ? 0 : k < ST[2] ? 1 : 2; const u = (k - ST[e]) / (ST[e + 1] - ST[e]); e *= 3;
-        put(PL, q, mix(R0[e], R0[e + 3], u), mix(R0[e + 1], R0[e + 4], u), mix(R0[e + 2], R0[e + 5], u));
-        // crust: more of it near the shore, little over a hot core; beyond the shore it carries on (so the plates'
-        // outline never runs along the bank); out at sea it is nearly whole, split by winding cracks
-        let c = f < 0.42 ? 1 : n2 + 0.2 * (1 - dd) - 0.12 * dd;
-        if (far > 0) { const web = 0.6 + (Math.abs(vnoise(i / 8.5, j / 8.5, ns + 75) * 0.8 + vnoise(i / 3.3, j / 3.3, ns + 77) * 0.2 - 0.5) - 0.042) * 7; c += (web - c) * far; }
-        cr[q] = c;
-        const m = 0.7 + (far < 1 ? n2 : 0.5 + n) * 0.6; put(PC, q, 34 * m, 23 * m, 22 * m);
+        let r = mix(R0[e], R0[e + 3], u), g = mix(R0[e + 1], R0[e + 4], u), b = mix(R0[e + 2], R0[e + 5], u);
+        const m = 0.7 + (far < 1 ? n2 : 0.5 + n) * 0.6;
+        if (far > 0) {
+          // the open sea: whole crust painted here (no plates to outline), split by winding veins that still glow
+          const web = Math.abs(vnoise(i / 8.5, j / 8.5, ns + 75) * 0.8 + vnoise(i / 3.3, j / 3.3, ns + 77) * 0.2 - 0.5), v = web > 0.1 ? 0 : 1 - web / 0.1, hot = v * v * v;
+          r += (34 * m + (255 - 34 * m) * hot - r) * far; g += (23 * m + (150 - 23 * m) * hot - g) * far; b += (22 * m + (44 - 22 * m) * hot * 0.8 - b) * far;
+          farF[q] = far; anyFar = true;
+          if (PG && hot > 0.05) { const o = q * 4; PG.d[o] = 255; PG.d[o + 1] = 140; PG.d[o + 2] = 40; PG.d[o + 3] = 150 * hot * far; }
+        }
+        put(PL, q, r, g, b);
+        // crust plates: more of them near the shore, few over a hot core; beyond the shore the crust carries on (so the
+        // plates' outline never runs along the bank), and towards the open sea they give way to the painted crust
+        cr[q] = (f < 0.42 ? 1 : n2 + 0.2 * (1 - dd) - 0.12 * dd) * (1 - far);
+        put(PC, q, 34 * m, 23 * m, 22 * m);
       }
       ctx.globalAlpha = 0.55; fillPaint(PB, pWet); ctx.globalAlpha = 1; fillPaint(PB, pBank);
       fillPaint(PL, pW);
@@ -1146,7 +1177,7 @@ const R = (() => {
       strokeSegs(sW, null, "rgba(255,206,96,.85)", 1.8, -0.8);                                                             // the shore burns bright
       for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) if (at(x, y) === 2 && rnd() < 0.3) {                        // bubbles and bright spatters
         const px = (x + rnd()) * T, py = (y + rnd()) * T;
-        if (fAt(cr, px, py) > 0.55 || fAt(dW, px, py) < 2) continue;
+        if (dW[(y * TQ + 2) * nw + x * TQ + 2] > 3 * TQ || fAt(cr, px, py) > 0.55 || fAt(dW, px, py) < 2) continue;
         const r0 = 1.2 + rnd() * 2.2;
         circle(ctx, px, py, r0 + 1, "rgba(120,30,6,.35)"); circle(ctx, px, py, r0, "rgba(255,226,130,.8)"); circle(ctx, px - r0 * 0.3, py - r0 * 0.3, r0 * 0.4, "rgba(255,255,220,.9)");
       }
@@ -1161,6 +1192,10 @@ const R = (() => {
         gx.save(); gx.clip(pW); gx.globalCompositeOperation = "destination-out"; gx.fillStyle = "rgba(0,0,0,.6)"; gx.fill(pC); gx.restore();
         const seam = new Path2D(); for (let q = 0; q < sC.length; q += 6) { seam.moveTo(sC[q], sC[q + 1]); seam.lineTo(sC[q + 2], sC[q + 3]); }
         gx.save(); gx.clip(pW); gx.strokeStyle = "rgba(255,150,50,.5)"; gx.lineWidth = 5; gx.lineCap = "round"; gx.stroke(seam); gx.restore();
+        if (anyFar) {                                         // the crusted sea is dark; only its veins glow
+          gx.save(); gx.globalCompositeOperation = "destination-out"; gx.filter = `blur(${10 * GS}px)`; gx.fillStyle = "rgba(0,0,0,.9)"; gx.fill(tcontour(farF, nw, nh, s, 0.5, null)); gx.restore();
+          PG.x.putImageData(PG.img, 0, 0); gx.drawImage(PG.c, -s / 2, -s / 2, nw * s, nh * s);
+        }
         gx.restore();
       }
     }
@@ -1358,29 +1393,156 @@ const R = (() => {
         }
       }
     }
+    // ---- ambient decor: relics of older times lying about, always near an edge (never out on open ground, never on
+    // a tile next to anything impassable), at most one per six-tile square, muted so nothing reads as a unit, a
+    // resource or a building: ruined wall corners, half-buried cogs, pipes, bones, mushroom rings, standing stones,
+    // cart wheels, fallen logs and lamp posts, picked to suit the theme
+    function decor() {
+      const kinds = TH.detail === "snow" ? ["ruin", "cog", "bones", "log", "stones", "lamp"] : TH.detail === "ash" ? ["ruin", "cog", "pipe", "bones", "bones", "lamp"]
+        : TH.detail === "sand" ? ["ruin", "bones", "cog", "pipe", "wheel", "bones"] : ["ruin", "cog", "ring", "stones", "wheel", "log", "lamp", "ring"];
+      const stone = TH.rock, CELL = 6;
+      const cap = (x, y, rx, ry) => { if (TH.snowy) { ctx.fillStyle = "rgba(250,252,255,.9)"; ctx.beginPath(); ctx.ellipse(x, y, rx, ry, 0, 0, TAU); ctx.fill(); } };
+      for (let cy = 0; cy < h; cy += CELL) for (let cx = 0; cx < w; cx += CELL) {
+        if (rnd() < 0.42) continue;
+        let tx = -1, ty = -1;
+        for (let k = 0; k < 16 && tx < 0; k++) {
+          const x = cx + (rnd() * CELL | 0), y = cy + (rnd() * CELL | 0); let ok = x > 1 && y > 1 && x < w - 2 && y < h - 2;
+          for (let dy = -1; dy <= 1 && ok; dy++) for (let dx = -1; dx <= 1; dx++) if (at(x + dx, y + dy) !== 0) { ok = false; break; }
+          if (!ok) continue;
+          const e = pAny[y * w + x]; if (e > 0.05 && e < 0.4) { tx = x; ty = y; }
+        }
+        if (tx < 0) continue;
+        const x = (tx + 0.5) * T, y = (ty + 0.5) * T, L = Math.min(2, lv(tx, ty)), C = stone[L], kind = kinds[rnd() * kinds.length | 0], a = rnd() * TAU;
+        const sc = (m) => `rgb(${C[0] * m | 0},${C[1] * m | 0},${C[2] * m | 0})`;
+        ctx.save(); ctx.translate(x, y); ctx.globalAlpha = 0.88;
+        if (kind === "ruin") {
+          // the corner of a wall: two runs of worn blocks, some fallen, rubble at their feet
+          ctx.rotate((a % 1.2) - 0.6);
+          for (const [dx, dy, n] of [[1, 0, 3 + (rnd() * 3 | 0)], [0, 1, 2 + (rnd() * 3 | 0)]]) for (let k = 0; k < n; k++) {
+            if (k && rnd() < 0.2) continue;
+            const bx = -14 + dx * k * 10 + (rnd() - 0.5) * 1.5, by = -10 + dy * k * 10 + (rnd() - 0.5) * 1.5, bw = dx ? 9.5 : 7, bh = dx ? 7 : 9.5, m = 0.85 + rnd() * 0.4;
+            ctx.fillStyle = "rgba(8,8,6,.3)"; ctx.fillRect(bx + 2.5, by + 3, bw, bh);
+            ctx.fillStyle = sc(m); ctx.fillRect(bx, by, bw, bh);
+            ctx.fillStyle = "rgba(255,250,235,.22)"; ctx.fillRect(bx, by, bw, 1.5); ctx.fillRect(bx, by, 1.5, bh);
+            ctx.strokeStyle = "rgba(16,14,10,.55)"; ctx.lineWidth = 0.8; ctx.strokeRect(bx, by, bw, bh);
+            cap(bx + bw / 2 - 1, by + bh / 2 - 1, bw * 0.4, bh * 0.3);
+          }
+          for (let k = 0; k < 6; k++) { const px = (rnd() - 0.3) * 30, py = (rnd() - 0.3) * 26; rock(px, py, 1 + rnd() * 2, sc(0.8 + rnd() * 0.4), "rgba(16,14,10,.5)"); }
+        } else if (kind === "cog") {
+          // a great cog half sunk in the ground: only an arc of it shows above a mound of earth
+          const r0 = 11 + rnd() * 6; ctx.rotate(a);
+          ctx.save(); ctx.beginPath(); ctx.rect(-r0 - 6, -r0 - 6, 2 * r0 + 12, r0 + 6); ctx.clip();
+          ctx.translate(2, 2.5); gear(ctx, 0, 0, r0, 9, 0.2, "rgba(8,8,6,.3)", "rgba(8,8,6,.3)"); ctx.translate(-2, -2.5);
+          gear(ctx, 0, 0, r0, 9, 0.2, TH.snowy ? "#6c6a62" : "#6e6044", "#3a3226");
+          ctx.strokeStyle = "rgba(230,214,170,.25)"; ctx.lineWidth = 1; ctx.beginPath(); ctx.arc(0, 0, r0 * 0.72, Math.PI * 1.1, Math.PI * 1.6); ctx.stroke();
+          ctx.restore();
+          const D = BIO[L].dirt; ctx.fillStyle = `rgba(${D[0] * 0.8 | 0},${D[1] * 0.8 | 0},${D[2] * 0.8 | 0},.9)`; ctx.beginPath(); ctx.ellipse(0, 0.5, r0 + 5, 3.2, 0, 0, TAU); ctx.fill();
+        } else if (kind === "pipe") {
+          const l = 12 + rnd() * 10; ctx.rotate(a); ctx.lineCap = "butt";
+          line(ctx, -l + 2, 3, l + 2, 3, "rgba(8,8,6,.3)", 6);
+          line(ctx, -l, 0, l, 0, "#54463a", 6); line(ctx, -l, -1.5, l, -1.5, "rgba(214,180,140,.3)", 1.4); line(ctx, -l, 2.2, l, 2.2, "rgba(10,8,6,.35)", 1.4);
+          for (const fx of [-l * 0.3, l * 0.55]) line(ctx, fx, -4.2, fx, 4.2, "#3c322a", 2.6);
+          ellipse(ctx, l, 0, 2, 3, "#14100c");
+          const D = BIO[L].dirt; ctx.fillStyle = `rgba(${D[0] * 0.8 | 0},${D[1] * 0.8 | 0},${D[2] * 0.8 | 0},.9)`; ctx.beginPath(); ctx.ellipse(-l, 0.5, 5, 6, 0, 0, TAU); ctx.fill();
+        } else if (kind === "bones") {
+          // the ribs of some great beast, and its skull a little way off
+          ctx.rotate(a); const bone = TH.detail === "ash" ? "#a89c88" : "#d6ccb2";
+          line(ctx, -13, 1.5, 13, 1.5, "rgba(8,8,6,.25)", 2); line(ctx, -13, 0, 13, 0, bone, 1.8);
+          ctx.strokeStyle = bone; ctx.lineWidth = 1.5; ctx.lineCap = "round";
+          for (let k = -2; k <= 2; k++) { const rx = k * 5, hh = 9 - Math.abs(k) * 1.5; ctx.beginPath(); ctx.moveTo(rx, 0); ctx.quadraticCurveTo(rx + 3.5, -hh * 0.7, rx + 1, -hh); ctx.stroke(); ctx.beginPath(); ctx.moveTo(rx, 0); ctx.quadraticCurveTo(rx + 3.5, hh * 0.7, rx + 1, hh); ctx.stroke(); }
+          ellipse(ctx, 18.5, 1.5, 4.5, 3.4, "rgba(8,8,6,.25)"); ellipse(ctx, 18, 0, 4.2, 3.2, bone, "rgba(40,34,24,.5)", 0.7); circle(ctx, 19.2, -1.2, 0.9, "#2a241a"); circle(ctx, 19.2, 1.2, 0.9, "#2a241a");
+        } else if (kind === "ring") {
+          // a ring of toadstools
+          const r0 = 9 + rnd() * 5, n = 8 + (rnd() * 4 | 0);
+          for (let k = 0; k < n; k++) {
+            if (rnd() < 0.15) continue;
+            const b = k / n * TAU + rnd() * 0.3, mx = Math.cos(b) * r0, my = Math.sin(b) * r0 * 0.85, rr = 1.5 + rnd() * 1.3;
+            circle(ctx, mx + 0.8, my + 1, rr, "rgba(8,12,4,.3)"); circle(ctx, mx, my, rr, TH.leafy ? "#b08a4a" : "#b8a078", "rgba(50,34,20,.6)", 0.6); circle(ctx, mx - rr * 0.3, my - rr * 0.3, rr * 0.35, "rgba(255,250,235,.6)");
+          }
+        } else if (kind === "stones") {
+          // a small ring of standing stones, one fallen
+          const r0 = 12 + rnd() * 4, n = 5 + (rnd() * 2 | 0);
+          for (let k = 0; k < n; k++) {
+            const b = k / n * TAU + a, mx = Math.cos(b) * r0, my = Math.sin(b) * r0 * 0.8;
+            if (k === 1) { ctx.fillStyle = "rgba(8,8,6,.28)"; ctx.fillRect(mx - 4, my + 1, 10, 4); ctx.fillStyle = sc(0.95); ctx.fillRect(mx - 5, my - 1, 10, 4); ctx.strokeStyle = "rgba(16,14,10,.5)"; ctx.lineWidth = 0.7; ctx.strokeRect(mx - 5, my - 1, 10, 4); continue; }
+            ellipse(ctx, mx + 2.5, my + 2, 4, 2.2, "rgba(8,8,6,.3)");
+            ctx.beginPath(); ctx.moveTo(mx - 2.6, my + 1); ctx.lineTo(mx - 2, my - 6); ctx.lineTo(mx + 0.5, my - 7.5); ctx.lineTo(mx + 2.6, my - 5.5); ctx.lineTo(mx + 2.8, my + 1); ctx.closePath();
+            const g = ctx.createLinearGradient(mx - 3, 0, mx + 3, 0); g.addColorStop(0, sc(1.3)); g.addColorStop(1, sc(0.6)); ctx.fillStyle = g; ctx.fill(); ctx.strokeStyle = "rgba(16,14,10,.55)"; ctx.lineWidth = 0.7; ctx.stroke();
+            cap(mx, my - 6.5, 2.2, 1.2);
+          }
+        } else if (kind === "wheel") {
+          // a broken cart wheel lying in the grass
+          const r0 = 8 + rnd() * 3; ctx.rotate(a); ctx.scale(1, 0.82);
+          ctx.strokeStyle = "rgba(8,8,6,.3)"; ctx.lineWidth = 2.6; ctx.beginPath(); ctx.arc(1.5, 2, r0, 0.5, TAU - 0.4); ctx.stroke();
+          ctx.strokeStyle = "#5e4a30"; ctx.lineWidth = 2.4; ctx.beginPath(); ctx.arc(0, 0, r0, 0.5, TAU - 0.4); ctx.stroke();
+          ctx.strokeStyle = "rgba(214,184,130,.3)"; ctx.lineWidth = 0.8; ctx.beginPath(); ctx.arc(0, 0, r0 + 0.6, 3.4, 5); ctx.stroke();
+          for (let k = 1; k < 7; k++) line(ctx, 0, 0, Math.cos(k * TAU / 7.4 + 0.5) * r0, Math.sin(k * TAU / 7.4 + 0.5) * r0, "#6a5436", 1.3);
+          circle(ctx, 0, 0, 2.2, "#4a3a26", "#2a2016", 0.7);
+        } else if (kind === "log") {
+          const l = 11 + rnd() * 7; ctx.rotate(a); ctx.lineCap = "round";
+          line(ctx, -l + 2, 3, l + 2, 3, "rgba(8,8,6,.3)", 6.5);
+          line(ctx, -l, 0, l, 0, TH.detail === "ash" ? "#2a2220" : "#5a4630", 6.5); line(ctx, -l, -1.6, l, -1.6, "rgba(200,170,120,.25)", 1.4);
+          for (let k = 0; k < 4; k++) { const px = -l + rnd() * 2 * l; line(ctx, px, -2.4, px + 2, 2.4, "rgba(20,14,8,.3)", 0.7); }
+          ellipse(ctx, l + 1, 0, 2.2, 3.3, "#8a7450", "#3a2c1c", 0.7); circle(ctx, l + 1, 0, 1, "#6a563a");
+          if (!TH.snowy && TH.detail === "grass") { ctx.fillStyle = "rgba(70,110,50,.55)"; ctx.beginPath(); ctx.ellipse(-l * 0.3, -1.5, 5, 1.8, 0, 0, TAU); ctx.fill(); }
+          cap(-l * 0.2, -1.8, l * 0.6, 1.8);
+        } else {
+          // a fallen lamp post
+          const l = 13 + rnd() * 6; ctx.rotate(a); ctx.lineCap = "round";
+          line(ctx, -l + 2, 2.5, l + 2, 2.5, "rgba(8,8,6,.3)", 2.4); line(ctx, -l, 0, l, 0, "#2e2c2c", 2.2); line(ctx, -l, -0.7, l, -0.7, "rgba(200,200,210,.25)", 0.7);
+          rrect(ctx, -l - 1, -2.5, 4, 5, 1, "#3a3836"); rrect(ctx, l - 1, -3.4, 7, 6.8, 1, "#2e2c2c", "#16140f", 0.7); rrect(ctx, l + 0.5, -2, 4, 4, 0.5, "rgba(190,180,140,.55)");
+          cap(0, -1, l * 0.5, 1.2);
+        }
+        ctx.restore();
+      }
+    }
     // ---- rock formations: a few tall landmarks where the rock is deepest, kept well apart. Each throws a long shadow
     // to the bottom-right, which is what makes it read as tall: clusters of basalt columns (volcanic), icy crags with
-    // snow caps (snow), banded sandstone stacks (elsewhere).
+    // snow caps (snow), weathered pinnacles banded with strata (elsewhere).
     function formations(dR, RK) {
       const cand = [], got = [];
       for (let y = 1; y < h - 1; y++) for (let x = 1; x < w - 1; x++) if (at(x, y) === 1) {
         const px = (x + 0.5) * T, py = (y + 0.5) * T, d = fAt(dR, px, py) * s;
-        if (d > 15) cand.push([d + hash(x, y, ns + 81) * 5, px, py, Math.min(2, lv(x, y))]);
+        if (d > 14) cand.push([d + hash(x, y, ns + 81) * 5, px, py, Math.min(2, lv(x, y))]);
       }
       cand.sort((a, b) => b[0] - a[0]);
-      const maxN = Math.max(3, Math.round(N / 1100));
+      const maxN = Math.max(3, Math.round(N / 1000));
       for (const c of cand) { if (got.length >= maxN) break; if (got.every((g) => Math.hypot(g[1] - c[1], g[2] - c[2]) > 4.2 * T)) got.push(c); }
       got.sort((a, b) => a[2] - b[2]);
       const rgb = (C, m, db) => `rgb(${Math.min(255, C[0] * m) | 0},${Math.min(255, C[1] * m) | 0},${Math.min(255, C[2] * m + (db || 0)) | 0})`;
+      // one pinnacle: a jagged outline split by a ridge into a lit left face and a shaded right one, crossed by strata
+      const spire = (bx, by, bw, hh, lean, lit, dark, line0, cap) => {
+        const ax = bx + lean, ay = by - hh, fx = bx + bw * 0.22, fy = by + bw * 0.32, rmx = bx + lean * 0.55 + bw * 0.1, rmy = by - hh * 0.5;
+        const Lp = [bx - bw, by, bx - bw * 0.82 + lean * 0.3, by - hh * (0.4 + rnd() * 0.12), bx - bw * 0.3 + lean * 0.9, by - hh * (0.86 + rnd() * 0.08), ax, ay];
+        const Rp = [ax + bw * 0.28, ay + hh * (0.06 + rnd() * 0.08), bx + bw * 0.78 + lean * 0.4, by - hh * (0.36 + rnd() * 0.12), bx + bw, by];
+        ctx.beginPath(); ctx.moveTo(Lp[0], Lp[1]); for (let k = 2; k < 8; k += 2) ctx.lineTo(Lp[k], Lp[k + 1]); ctx.lineTo(rmx, rmy); ctx.lineTo(fx, fy); ctx.closePath();
+        let g = ctx.createLinearGradient(0, ay, 0, by); g.addColorStop(0, lit[0]); g.addColorStop(1, lit[1]); ctx.fillStyle = g; ctx.fill();
+        ctx.beginPath(); ctx.moveTo(fx, fy); ctx.lineTo(rmx, rmy); ctx.lineTo(ax, ay); for (let k = 0; k < 6; k += 2) ctx.lineTo(Rp[k], Rp[k + 1]); ctx.closePath();
+        g = ctx.createLinearGradient(0, ay, 0, by); g.addColorStop(0, dark[0]); g.addColorStop(1, dark[1]); ctx.fillStyle = g; ctx.fill();
+        ctx.strokeStyle = line0; ctx.lineWidth = 0.8; ctx.lineJoin = "round";
+        for (let k = 1 + (rnd() * 2 | 0); k <= 3; k++) {       // strata: each a line down to the ridge and up the other side
+          const u = k / 4 + (rnd() - 0.5) * 0.1, lx = Lp[0] + (ax - Lp[0]) * u * 0.9, ly = by - hh * u + 2, rx = Rp[4] + (ax - Rp[4]) * u * 0.9, mx2 = fx + (ax - fx) * u, my2 = fy + (ay - fy) * u + 3;
+          ctx.beginPath(); ctx.moveTo(lx, ly); ctx.lineTo(mx2, my2); ctx.lineTo(rx, ly - 1); ctx.stroke();
+        }
+        ctx.beginPath(); ctx.moveTo(Lp[0], Lp[1]); for (let k = 2; k < 8; k += 2) ctx.lineTo(Lp[k], Lp[k + 1]); for (let k = 0; k < 6; k += 2) ctx.lineTo(Rp[k], Rp[k + 1]); ctx.lineTo(fx, fy); ctx.closePath();
+        ctx.strokeStyle = line0; ctx.lineWidth = 1.1; ctx.stroke();
+        ctx.beginPath(); ctx.moveTo(ax, ay); ctx.lineTo(rmx, rmy); ctx.lineTo(fx, fy); ctx.lineWidth = 0.7; ctx.stroke();
+        if (cap) {                                           // snow on the tip and banked at the foot
+          ctx.beginPath(); ctx.moveTo(ax, ay - 0.5); ctx.lineTo(Lp[4], Lp[5]); ctx.lineTo(Lp[4] + (Lp[2] - Lp[4]) * 0.45, Lp[5] + (Lp[3] - Lp[5]) * 0.45); ctx.lineTo(ax + (rmx - ax) * 0.3 - 2, ay + (rmy - ay) * 0.3 - 1);
+          ctx.lineTo(ax + (rmx - ax) * 0.55, ay + (rmy - ay) * 0.55); ctx.lineTo(Rp[0] + (Rp[2] - Rp[0]) * 0.3 - 1, Rp[1] + (Rp[3] - Rp[1]) * 0.3 - 2); ctx.lineTo(Rp[0], Rp[1]); ctx.closePath();
+          ctx.fillStyle = cap; ctx.fill();
+          ctx.beginPath(); ctx.ellipse(bx - 1, by + 2, bw * 1.2, 3.2, 0, 0, TAU); ctx.fill();
+        }
+      };
       for (const [d, x, y, L] of got) {
-        const r0 = Math.min(24, d * 0.8), H = r0 * (1.5 + rnd() * 0.7), C = RK[L];
-        ctx.fillStyle = "rgba(8,8,10,.34)"; ctx.beginPath(); ctx.ellipse(x + H * 0.42, y + H * 0.3 + 2, H * 0.62, r0 * 0.62, 0.62, 0, TAU); ctx.fill();
-        ctx.fillStyle = "rgba(8,8,10,.25)"; ctx.beginPath(); ctx.ellipse(x + 2, y + 3, r0 * 1.05, r0 * 0.6, 0, 0, TAU); ctx.fill();
+        const r0 = Math.max(15, Math.min(24, d * 0.95)), H = r0 * (2 + rnd() * 0.8), C = RK[L];
+        ctx.fillStyle = "rgba(8,8,10,.34)"; ctx.beginPath(); ctx.ellipse(x + H * 0.4, y + H * 0.28 + 2, H * 0.62, r0 * 0.55, 0.62, 0, TAU); ctx.fill();
+        ctx.fillStyle = "rgba(8,8,10,.25)"; ctx.beginPath(); ctx.ellipse(x + 2, y + 3, r0 * 1.05, r0 * 0.55, 0, 0, TAU); ctx.fill();
         const parts = [];
         if (TH.water === "lava") {
           // basalt: hexagonal columns of different heights, jointed alike, tallest in the middle
-          const a0 = rnd() * 1.05, n = 7 + (rnd() * 5 | 0);
-          for (let k = 0; k < n; k++) { const a = rnd() * TAU, dd = Math.sqrt(rnd()) * r0 * 0.75; parts.push([x + Math.cos(a) * dd, y + Math.sin(a) * dd * 0.6, 4.5 + rnd() * 4, H * (1 - dd / r0 * 0.6) * (0.6 + rnd() * 0.4)]); }
+          const a0 = rnd() * 1.05, n = 8 + (rnd() * 5 | 0);
+          for (let k = 0; k < n; k++) { const a = rnd() * TAU, dd = Math.sqrt(rnd()) * r0 * 0.8; parts.push([x + Math.cos(a) * dd, y + Math.sin(a) * dd * 0.6, 5.5 + rnd() * 4, H * (1 - dd / r0 * 0.6) * (0.55 + rnd() * 0.45)]); }
           parts.sort((a, b) => a[1] - b[1]);
           for (const [cx, cy, cr, hh] of parts) {
             const P = []; for (let k = 0; k < 6; k++) { const a = a0 + k * TAU / 6; P.push(cx + Math.cos(a) * cr, cy + Math.sin(a) * cr * 0.72); }
@@ -1388,49 +1550,24 @@ const R = (() => {
               const am = a0 + (k + 0.5) * TAU / 6; if (Math.sin(am) < -0.05) continue;
               const k2 = (k + 1) % 6;
               ctx.beginPath(); ctx.moveTo(P[k * 2], P[k * 2 + 1] - hh); ctx.lineTo(P[k2 * 2], P[k2 * 2 + 1] - hh); ctx.lineTo(P[k2 * 2], P[k2 * 2 + 1]); ctx.lineTo(P[k * 2], P[k * 2 + 1]); ctx.closePath();
-              const g = ctx.createLinearGradient(0, cy - hh, 0, cy), m = 0.78 - 0.4 * Math.cos(am);
-              g.addColorStop(0, rgb(C, m * 1.25, 4)); g.addColorStop(1, rgb(C, m * 0.55));
+              const g = ctx.createLinearGradient(0, cy - hh, 0, cy), m = 0.9 - 0.5 * Math.cos(am);
+              g.addColorStop(0, rgb(C, m * 1.3, 4)); g.addColorStop(1, rgb(C, m * 0.55));
               ctx.fillStyle = g; ctx.fill(); ctx.strokeStyle = "rgba(6,5,8,.6)"; ctx.lineWidth = 0.8; ctx.stroke();
             }
             ctx.beginPath(); for (let k = 0; k < 6; k++) k ? ctx.lineTo(P[k * 2], P[k * 2 + 1] - hh) : ctx.moveTo(P[0], P[1] - hh); ctx.closePath();
-            ctx.fillStyle = rgb(C, 1.55 + rnd() * 0.3, 6); ctx.fill(); ctx.strokeStyle = "rgba(6,5,8,.7)"; ctx.lineWidth = 0.9; ctx.stroke();
-            line(ctx, P[6] + 1, P[7] - hh, P[8], P[9] - hh + 0.6, "rgba(255,240,230,.25)", 0.8);
-          }
-        } else if (TH.snowy) {
-          // icy crags: leaning shards with a lit and a shaded facet, snow on their tips and banked at their feet
-          const n = 4 + (rnd() * 3 | 0);
-          for (let k = 0; k < n; k++) { const a = rnd() * TAU, dd = Math.sqrt(rnd()) * r0 * 0.7; parts.push([x + Math.cos(a) * dd, y + Math.sin(a) * dd * 0.55, 5 + rnd() * 5, H * (1.05 - dd / r0 * 0.6) * (0.6 + rnd() * 0.4), (rnd() - 0.5) * 9]); }
-          parts.sort((a, b) => a[1] - b[1]);
-          for (const [bx, by, bw, hh, lean] of parts) {
-            const ax = bx + lean, ay = by - hh, fx = bx + bw * 0.25, fy = by + 2.5;
-            ctx.beginPath(); ctx.moveTo(bx - bw, by); ctx.lineTo(ax, ay); ctx.lineTo(fx, fy); ctx.closePath();
-            let g = ctx.createLinearGradient(0, ay, 0, by); g.addColorStop(0, "#eef6ff"); g.addColorStop(1, rgb(C, 1.25, 16));
-            ctx.fillStyle = g; ctx.fill();
-            ctx.beginPath(); ctx.moveTo(fx, fy); ctx.lineTo(ax, ay); ctx.lineTo(bx + bw, by); ctx.closePath();
-            g = ctx.createLinearGradient(0, ay, 0, by); g.addColorStop(0, rgb(C, 1.0, 22)); g.addColorStop(1, rgb(C, 0.55, 12));
-            ctx.fillStyle = g; ctx.fill();
-            ctx.beginPath(); ctx.moveTo(bx - bw, by); ctx.lineTo(ax, ay); ctx.lineTo(bx + bw, by); ctx.strokeStyle = "rgba(34,46,70,.7)"; ctx.lineWidth = 0.9; ctx.stroke();
-            line(ctx, ax, ay, fx, fy, "rgba(34,46,70,.35)", 0.7);
-            const u = 0.3 + rnd() * 0.15, lx = ax + (bx - bw - ax) * u, ly = ay + (by - ay) * u, rx = ax + (bx + bw - ax) * u * 0.8, ry = ay + (by - ay) * u * 0.8;
-            ctx.beginPath(); ctx.moveTo(ax, ay - 0.5); ctx.lineTo(lx, ly); ctx.lineTo(lx + (rx - lx) * 0.35, ly - 2); ctx.lineTo(ax + (fx - ax) * u * 1.15, ay + (fy - ay) * u * 1.15); ctx.lineTo(rx - 1, ry - 2); ctx.lineTo(rx, ry); ctx.closePath();
-            ctx.fillStyle = "#fbfdff"; ctx.fill();
-            ctx.fillStyle = "rgba(250,252,255,.95)"; ctx.beginPath(); ctx.ellipse(bx - 1, by + 2, bw * 1.15, 3, 0, 0, TAU); ctx.fill();
+            ctx.fillStyle = rgb(C, 1.7 + rnd() * 0.35, 8); ctx.fill(); ctx.strokeStyle = "rgba(6,5,8,.7)"; ctx.lineWidth = 0.9; ctx.stroke();
+            line(ctx, P[6] + 1, P[7] - hh, P[8], P[9] - hh + 0.6, "rgba(255,240,230,.3)", 0.8);
           }
         } else {
-          // sandstone stacks: slabs of alternating bands, waisted in the middle, with a lit cap
-          const n = 2 + (rnd() * 2 | 0), BANDS = [[204, 162, 112], [176, 116, 78], [222, 196, 152], [158, 102, 70]];
-          for (let k = 0; k < n; k++) { const a = rnd() * TAU, dd = k ? r0 * (0.35 + rnd() * 0.35) : 0; parts.push([x + Math.cos(a) * dd, y + Math.sin(a) * dd * 0.55, r0 * (k ? 0.3 + rnd() * 0.15 : 0.48), H * (k ? 0.45 + rnd() * 0.3 : 1)]); }
+          const n = TH.snowy ? 4 + (rnd() * 3 | 0) : 3 + (rnd() * 2 | 0);
+          for (let k = 0; k < n; k++) { const a = rnd() * TAU, dd = k ? Math.sqrt(rnd()) * r0 * 0.75 : 0; parts.push([x + Math.cos(a) * dd, y + Math.sin(a) * dd * 0.5, (k ? 5 + rnd() * 4 : 8 + rnd() * 3) * (TH.snowy ? 0.9 : 1.15), H * (k ? (0.9 - dd / r0 * 0.5) * (0.5 + rnd() * 0.4) : 1), (rnd() - 0.5) * 8]); }
           parts.sort((a, b) => a[1] - b[1]);
-          for (const [bx, by, br, hh] of parts) {
-            const m = Math.max(3, Math.round(hh / 7)), st = hh / m; let rk = br;
-            for (let k = 0; k < m; k++) {
-              const yk = by - k * st, B0 = BANDS[(k + (bx | 0)) % 4], B = [mix(C[0], B0[0], 0.7), mix(C[1], B0[1], 0.7), mix(C[2], B0[2], 0.7)];
-              rk = br * (k === m - 1 ? 0.95 : 0.62 + 0.3 * Math.abs(Math.cos(k * 1.9 + bx)) + (k === 0 ? 0.2 : 0));
-              const g = ctx.createLinearGradient(bx - rk, 0, bx + rk, 0);
-              g.addColorStop(0, rgb(B, 1.12)); g.addColorStop(0.45, rgb(B, 0.92)); g.addColorStop(1, rgb(B, 0.5));
-              ctx.fillStyle = g; ctx.beginPath(); ctx.ellipse(bx, yk, rk, rk * 0.4, 0, 0, Math.PI); ctx.lineTo(bx - rk, yk - st); ctx.lineTo(bx + rk, yk - st); ctx.closePath(); ctx.fill();
-              ctx.strokeStyle = "rgba(40,24,12,.45)"; ctx.lineWidth = 0.8; ctx.beginPath(); ctx.ellipse(bx, yk, rk, rk * 0.4, 0, 0, Math.PI); ctx.stroke();
-              if (k === m - 1) { ctx.beginPath(); ctx.ellipse(bx, yk - st, rk, rk * 0.4, 0, 0, TAU); ctx.fillStyle = rgb(B, 1.25); ctx.fill(); ctx.strokeStyle = "rgba(40,24,12,.5)"; ctx.stroke(); ctx.beginPath(); ctx.ellipse(bx - rk * 0.2, yk - st - rk * 0.08, rk * 0.5, rk * 0.18, 0, 0, TAU); ctx.fillStyle = "rgba(255,246,220,.3)"; ctx.fill(); }
+          for (const [bx, by, bw, hh, lean] of parts) {
+            if (TH.snowy) spire(bx, by, bw, hh, lean, ["#e6f1fc", rgb(C, 1.2, 18)], [rgb(C, 0.95, 24), rgb(C, 0.5, 12)], "rgba(34,46,70,.6)", "#fbfdff");
+            else {
+              // warm weathered stone, a shade off the rock it stands on
+              const W = [C[0] * 0.6 + 80, C[1] * 0.6 + 62, C[2] * 0.6 + 40];
+              spire(bx, by, bw, hh, lean, [rgb(W, 1.3), rgb(W, 0.95)], [rgb(W, 0.78), rgb(W, 0.42)], "rgba(40,28,16,.55)", null);
             }
           }
         }
