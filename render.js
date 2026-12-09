@@ -668,6 +668,8 @@ const R = (() => {
         if (r0 > 2.4) line(ctx, px - r0 * 0.5, py - r0 * 0.15, px - r0 * 0.05, py - r0 * 0.5, "rgba(255,250,230,.4)", 0.9);
       }
     }
+    decor();
+    mark("ramps");
     for (const C of cliffs) {
       const foot = new Path2D();                            // a dark crease along the foot, plus the cast shadow
       for (let q = 0; q < C.sA.length; q += 6) if (fAt(C.fB, segs2mx(C.sA, q), segs2my(C.sA, q)) < 0.3) { foot.moveTo(C.sA[q], C.sA[q + 1]); foot.lineTo(C.sA[q + 2], C.sA[q + 3]); }
@@ -1349,6 +1351,109 @@ const R = (() => {
           ctx.strokeStyle = "rgba(24,14,6,.75)"; ctx.lineWidth = 0.8; ctx.strokeRect(x0 - 2, py, L + 4, 3.5);
           ctx.fillStyle = "rgba(20,14,10,.8)"; for (let xx = x0 + 4; xx < -x0; xx += 13) ctx.fillRect(xx, py + 1.2, 1.2, 1.2);
         }
+      }
+    }
+    // ---- ambient decor: relics of older times lying about, always near an edge (never out on open ground, never on
+    // a tile next to anything impassable), at most one per six-tile square, muted so nothing reads as a unit, a
+    // resource or a building: ruined wall corners, half-buried cogs, pipes, bones, mushroom rings, standing stones,
+    // cart wheels, fallen logs and lamp posts, picked to suit the theme
+    function decor() {
+      const kinds = TH.detail === "snow" ? ["ruin", "cog", "bones", "log", "stones", "lamp"] : TH.detail === "ash" ? ["ruin", "cog", "pipe", "bones", "bones", "lamp"]
+        : TH.detail === "sand" ? ["ruin", "bones", "cog", "pipe", "wheel", "bones"] : ["ruin", "cog", "ring", "stones", "wheel", "log", "lamp", "ring"];
+      const stone = TH.rock, CELL = 6;
+      const cap = (x, y, rx, ry) => { if (TH.snowy) { ctx.fillStyle = "rgba(250,252,255,.9)"; ctx.beginPath(); ctx.ellipse(x, y, rx, ry, 0, 0, TAU); ctx.fill(); } };
+      for (let cy = 0; cy < h; cy += CELL) for (let cx = 0; cx < w; cx += CELL) {
+        if (rnd() < 0.42) continue;
+        let tx = -1, ty = -1;
+        for (let k = 0; k < 16 && tx < 0; k++) {
+          const x = cx + (rnd() * CELL | 0), y = cy + (rnd() * CELL | 0); let ok = x > 1 && y > 1 && x < w - 2 && y < h - 2;
+          for (let dy = -1; dy <= 1 && ok; dy++) for (let dx = -1; dx <= 1; dx++) if (at(x + dx, y + dy) !== 0) { ok = false; break; }
+          if (!ok) continue;
+          const e = pAny[y * w + x]; if (e > 0.05 && e < 0.4) { tx = x; ty = y; }
+        }
+        if (tx < 0) continue;
+        const x = (tx + 0.5) * T, y = (ty + 0.5) * T, L = Math.min(2, lv(tx, ty)), C = stone[L], kind = kinds[rnd() * kinds.length | 0], a = rnd() * TAU;
+        const sc = (m) => `rgb(${C[0] * m | 0},${C[1] * m | 0},${C[2] * m | 0})`;
+        ctx.save(); ctx.translate(x, y); ctx.globalAlpha = 0.88;
+        if (kind === "ruin") {
+          // the corner of a wall: two runs of worn blocks, some fallen, rubble at their feet
+          ctx.rotate((a % 1.2) - 0.6);
+          for (const [dx, dy, n] of [[1, 0, 3 + (rnd() * 3 | 0)], [0, 1, 2 + (rnd() * 3 | 0)]]) for (let k = 0; k < n; k++) {
+            if (k && rnd() < 0.2) continue;
+            const bx = -14 + dx * k * 10 + (rnd() - 0.5) * 1.5, by = -10 + dy * k * 10 + (rnd() - 0.5) * 1.5, bw = dx ? 9.5 : 7, bh = dx ? 7 : 9.5, m = 0.85 + rnd() * 0.4;
+            ctx.fillStyle = "rgba(8,8,6,.3)"; ctx.fillRect(bx + 2.5, by + 3, bw, bh);
+            ctx.fillStyle = sc(m); ctx.fillRect(bx, by, bw, bh);
+            ctx.fillStyle = "rgba(255,250,235,.22)"; ctx.fillRect(bx, by, bw, 1.5); ctx.fillRect(bx, by, 1.5, bh);
+            ctx.strokeStyle = "rgba(16,14,10,.55)"; ctx.lineWidth = 0.8; ctx.strokeRect(bx, by, bw, bh);
+            cap(bx + bw / 2 - 1, by + bh / 2 - 1, bw * 0.4, bh * 0.3);
+          }
+          for (let k = 0; k < 6; k++) { const px = (rnd() - 0.3) * 30, py = (rnd() - 0.3) * 26; rock(px, py, 1 + rnd() * 2, sc(0.8 + rnd() * 0.4), "rgba(16,14,10,.5)"); }
+        } else if (kind === "cog") {
+          // a great cog half sunk in the ground: only an arc of it shows above a mound of earth
+          const r0 = 11 + rnd() * 6; ctx.rotate(a);
+          ctx.save(); ctx.beginPath(); ctx.rect(-r0 - 6, -r0 - 6, 2 * r0 + 12, r0 + 6); ctx.clip();
+          ctx.translate(2, 2.5); gear(ctx, 0, 0, r0, 9, 0.2, "rgba(8,8,6,.3)", "rgba(8,8,6,.3)"); ctx.translate(-2, -2.5);
+          gear(ctx, 0, 0, r0, 9, 0.2, TH.snowy ? "#6c6a62" : "#6e6044", "#3a3226");
+          ctx.strokeStyle = "rgba(230,214,170,.25)"; ctx.lineWidth = 1; ctx.beginPath(); ctx.arc(0, 0, r0 * 0.72, Math.PI * 1.1, Math.PI * 1.6); ctx.stroke();
+          ctx.restore();
+          const D = BIO[L].dirt; ctx.fillStyle = `rgba(${D[0] * 0.8 | 0},${D[1] * 0.8 | 0},${D[2] * 0.8 | 0},.9)`; ctx.beginPath(); ctx.ellipse(0, 0.5, r0 + 5, 3.2, 0, 0, TAU); ctx.fill();
+        } else if (kind === "pipe") {
+          const l = 12 + rnd() * 10; ctx.rotate(a); ctx.lineCap = "butt";
+          line(ctx, -l + 2, 3, l + 2, 3, "rgba(8,8,6,.3)", 6);
+          line(ctx, -l, 0, l, 0, "#54463a", 6); line(ctx, -l, -1.5, l, -1.5, "rgba(214,180,140,.3)", 1.4); line(ctx, -l, 2.2, l, 2.2, "rgba(10,8,6,.35)", 1.4);
+          for (const fx of [-l * 0.3, l * 0.55]) line(ctx, fx, -4.2, fx, 4.2, "#3c322a", 2.6);
+          ellipse(ctx, l, 0, 2, 3, "#14100c");
+          const D = BIO[L].dirt; ctx.fillStyle = `rgba(${D[0] * 0.8 | 0},${D[1] * 0.8 | 0},${D[2] * 0.8 | 0},.9)`; ctx.beginPath(); ctx.ellipse(-l, 0.5, 5, 6, 0, 0, TAU); ctx.fill();
+        } else if (kind === "bones") {
+          // the ribs of some great beast, and its skull a little way off
+          ctx.rotate(a); const bone = TH.detail === "ash" ? "#a89c88" : "#d6ccb2";
+          line(ctx, -13, 1.5, 13, 1.5, "rgba(8,8,6,.25)", 2); line(ctx, -13, 0, 13, 0, bone, 1.8);
+          ctx.strokeStyle = bone; ctx.lineWidth = 1.5; ctx.lineCap = "round";
+          for (let k = -2; k <= 2; k++) { const rx = k * 5, hh = 9 - Math.abs(k) * 1.5; ctx.beginPath(); ctx.moveTo(rx, 0); ctx.quadraticCurveTo(rx + 3.5, -hh * 0.7, rx + 1, -hh); ctx.stroke(); ctx.beginPath(); ctx.moveTo(rx, 0); ctx.quadraticCurveTo(rx + 3.5, hh * 0.7, rx + 1, hh); ctx.stroke(); }
+          ellipse(ctx, 18.5, 1.5, 4.5, 3.4, "rgba(8,8,6,.25)"); ellipse(ctx, 18, 0, 4.2, 3.2, bone, "rgba(40,34,24,.5)", 0.7); circle(ctx, 19.2, -1.2, 0.9, "#2a241a"); circle(ctx, 19.2, 1.2, 0.9, "#2a241a");
+        } else if (kind === "ring") {
+          // a ring of toadstools
+          const r0 = 9 + rnd() * 5, n = 8 + (rnd() * 4 | 0);
+          for (let k = 0; k < n; k++) {
+            if (rnd() < 0.15) continue;
+            const b = k / n * TAU + rnd() * 0.3, mx = Math.cos(b) * r0, my = Math.sin(b) * r0 * 0.85, rr = 1.5 + rnd() * 1.3;
+            circle(ctx, mx + 0.8, my + 1, rr, "rgba(8,12,4,.3)"); circle(ctx, mx, my, rr, TH.leafy ? "#b08a4a" : "#b8a078", "rgba(50,34,20,.6)", 0.6); circle(ctx, mx - rr * 0.3, my - rr * 0.3, rr * 0.35, "rgba(255,250,235,.6)");
+          }
+        } else if (kind === "stones") {
+          // a small ring of standing stones, one fallen
+          const r0 = 12 + rnd() * 4, n = 5 + (rnd() * 2 | 0);
+          for (let k = 0; k < n; k++) {
+            const b = k / n * TAU + a, mx = Math.cos(b) * r0, my = Math.sin(b) * r0 * 0.8;
+            if (k === 1) { ctx.fillStyle = "rgba(8,8,6,.28)"; ctx.fillRect(mx - 4, my + 1, 10, 4); ctx.fillStyle = sc(0.95); ctx.fillRect(mx - 5, my - 1, 10, 4); ctx.strokeStyle = "rgba(16,14,10,.5)"; ctx.lineWidth = 0.7; ctx.strokeRect(mx - 5, my - 1, 10, 4); continue; }
+            ellipse(ctx, mx + 2.5, my + 2, 4, 2.2, "rgba(8,8,6,.3)");
+            ctx.beginPath(); ctx.moveTo(mx - 2.6, my + 1); ctx.lineTo(mx - 2, my - 6); ctx.lineTo(mx + 0.5, my - 7.5); ctx.lineTo(mx + 2.6, my - 5.5); ctx.lineTo(mx + 2.8, my + 1); ctx.closePath();
+            const g = ctx.createLinearGradient(mx - 3, 0, mx + 3, 0); g.addColorStop(0, sc(1.3)); g.addColorStop(1, sc(0.6)); ctx.fillStyle = g; ctx.fill(); ctx.strokeStyle = "rgba(16,14,10,.55)"; ctx.lineWidth = 0.7; ctx.stroke();
+            cap(mx, my - 6.5, 2.2, 1.2);
+          }
+        } else if (kind === "wheel") {
+          // a broken cart wheel lying in the grass
+          const r0 = 8 + rnd() * 3; ctx.rotate(a); ctx.scale(1, 0.82);
+          ctx.strokeStyle = "rgba(8,8,6,.3)"; ctx.lineWidth = 2.6; ctx.beginPath(); ctx.arc(1.5, 2, r0, 0.5, TAU - 0.4); ctx.stroke();
+          ctx.strokeStyle = "#5e4a30"; ctx.lineWidth = 2.4; ctx.beginPath(); ctx.arc(0, 0, r0, 0.5, TAU - 0.4); ctx.stroke();
+          ctx.strokeStyle = "rgba(214,184,130,.3)"; ctx.lineWidth = 0.8; ctx.beginPath(); ctx.arc(0, 0, r0 + 0.6, 3.4, 5); ctx.stroke();
+          for (let k = 1; k < 7; k++) line(ctx, 0, 0, Math.cos(k * TAU / 7.4 + 0.5) * r0, Math.sin(k * TAU / 7.4 + 0.5) * r0, "#6a5436", 1.3);
+          circle(ctx, 0, 0, 2.2, "#4a3a26", "#2a2016", 0.7);
+        } else if (kind === "log") {
+          const l = 11 + rnd() * 7; ctx.rotate(a); ctx.lineCap = "round";
+          line(ctx, -l + 2, 3, l + 2, 3, "rgba(8,8,6,.3)", 6.5);
+          line(ctx, -l, 0, l, 0, TH.detail === "ash" ? "#2a2220" : "#5a4630", 6.5); line(ctx, -l, -1.6, l, -1.6, "rgba(200,170,120,.25)", 1.4);
+          for (let k = 0; k < 4; k++) { const px = -l + rnd() * 2 * l; line(ctx, px, -2.4, px + 2, 2.4, "rgba(20,14,8,.3)", 0.7); }
+          ellipse(ctx, l + 1, 0, 2.2, 3.3, "#8a7450", "#3a2c1c", 0.7); circle(ctx, l + 1, 0, 1, "#6a563a");
+          if (!TH.snowy && TH.detail === "grass") { ctx.fillStyle = "rgba(70,110,50,.55)"; ctx.beginPath(); ctx.ellipse(-l * 0.3, -1.5, 5, 1.8, 0, 0, TAU); ctx.fill(); }
+          cap(-l * 0.2, -1.8, l * 0.6, 1.8);
+        } else {
+          // a fallen lamp post
+          const l = 13 + rnd() * 6; ctx.rotate(a); ctx.lineCap = "round";
+          line(ctx, -l + 2, 2.5, l + 2, 2.5, "rgba(8,8,6,.3)", 2.4); line(ctx, -l, 0, l, 0, "#2e2c2c", 2.2); line(ctx, -l, -0.7, l, -0.7, "rgba(200,200,210,.25)", 0.7);
+          rrect(ctx, -l - 1, -2.5, 4, 5, 1, "#3a3836"); rrect(ctx, l - 1, -3.4, 7, 6.8, 1, "#2e2c2c", "#16140f", 0.7); rrect(ctx, l + 0.5, -2, 4, 4, 0.5, "rgba(190,180,140,.55)");
+          cap(0, -1, l * 0.5, 1.2);
+        }
+        ctx.restore();
       }
     }
     // ---- rock formations: a few tall landmarks where the rock is deepest, kept well apart. Each throws a long shadow
