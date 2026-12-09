@@ -5259,5 +5259,9 @@ const R = (() => {
     return cv;
   }
 
-  return { setBoss: bossSet, setRiderAge: (a) => { riderAge = a; }, setShotAge: (a) => { shotAge = a; }, setAim: (rel, age) => { aimRel = rel; aimAge = age; }, bloomLayer, terrain, coal, vent, unit, unitScale, unitDecor, airShadow, hpBar, scorchSprite, building, scaffold, icon, resIcon, circle, ellipse, line, rrect, gear, shade, C, TAU };
+  // Units are drawn from straight above but the world is seen at a slant (buildings rise up the screen and are drawn
+  // squat; rings and shadows on the ground are ellipses), so the client flattens each unit by this much before turning
+  // it to its facing: a tank facing the camera looks shorter than one crossing the screen, like its ring.
+  const TILT = 0.86;
+  return { TILT, setBoss: bossSet, setRiderAge: (a) => { riderAge = a; }, setShotAge: (a) => { shotAge = a; }, setAim: (rel, age) => { aimRel = rel; aimAge = age; }, bloomLayer, terrain, coal, vent, unit, unitScale, unitDecor, airShadow, hpBar, scorchSprite, building, scaffold, icon, resIcon, circle, ellipse, line, rrect, gear, shade, C, TAU };
 })();

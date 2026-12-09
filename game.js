@@ -2215,7 +2215,7 @@ function renderCard() {
     if (b.hotkey && b.hotkey.length === 1) { const h = document.createElement("span"); h.className = "hk"; h.textContent = b.hotkey; d.appendChild(h); }
     const bt = b.time != null ? b.time : (b.act === "train" || b.act === "hatch") && D.units[b.kind] ? D.units[b.kind].time : b.act === "place" && D.buildings[b.kind] ? D.buildings[b.kind].time : b.act === "research" && D.upgrades[b.kind] ? D.upgrades[b.kind].time : null;
     if (bt) { const s = document.createElement("span"); s.className = "bt"; s.textContent = Math.round(bt) + "s"; d.appendChild(s); }
-    if (b.locked) { const l = document.createElement("span"); l.className = "lock"; l.textContent = b.busy ? "…" : "🔒"; d.appendChild(l); }
+    if (b.locked) { const l = document.createElement("span"); l.className = b.busy ? "lock busy" : "lock"; l.textContent = b.busy ? "…" : ""; d.appendChild(l); }   // (style.css draws the padlock)
     if (b.cd && b.cd[0] > 0) {
       // clock-style sweep showing how much of the cooldown is left, plus the seconds remaining
       const f = Math.min(1, b.cd[0] / b.cd[1]);
@@ -2971,7 +2971,7 @@ function frame(now) {
     if (e.fl & 1) e.anim += dt;
     // shadow, owner ring (not round an enemy's cloaked unit), selection / hover ring
     R.unitDecor(ctx, e, col, { sel: G.sel.has(e.id) ? selCol(e) : null, hover: G.hover === e, ring: !(e.fl & (1 << 16)) || e.owner === G.me });
-    ctx.save(); ctx.translate(e.x, e.y); ctx.rotate(e.face);
+    ctx.save(); ctx.translate(e.x, e.y); ctx.scale(1, R.TILT); ctx.rotate(e.face);      // (seen at the same slant as the buildings)
     const sc = R.unitScale(e.kind);
     ctx.scale(sc, sc);
     if (e.fl & (1 << 16)) {
@@ -3081,7 +3081,7 @@ function frame(now) {
     // an aircraft's selection ring sits round it at its own height (over the ground units it flies above)
     const asel = G.sel.has(e.id) ? selCol(e) : G.hover === e ? "rgba(255,255,255,.55)" : null;
     if (asel) { R.ellipse(ctx, e.x, e.y + bob + 2, e.r + 3, (e.r + 3) * 0.75, null, "rgba(0,0,0,.5)", 3.4); R.ellipse(ctx, e.x, e.y + bob + 2, e.r + 3, (e.r + 3) * 0.75, null, asel, 1.8); }
-    ctx.save(); ctx.translate(e.x + jx, e.y + bob); ctx.rotate(e.face);
+    ctx.save(); ctx.translate(e.x + jx, e.y + bob); ctx.scale(1, R.TILT); ctx.rotate(e.face);
     if (e.kind === "roc" && (e.fl & (1 << 18))) ctx.scale(0.86, 0.86);
     R.setShotAge(e.fireT ? (performance.now() - e.fireT) / 1000 : 99); bossDraw(e);
     if (e.aaT) {
