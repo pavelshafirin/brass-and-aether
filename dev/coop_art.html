@@ -1,0 +1,49 @@
+<!doctype html>
+<!-- The co-op mission's art on one page: a train on a piece of line with a tunnel mouth, the cars turned to a few
+     headings, the courier airship and the blockhouse. Open through the dev server (python3 -m http.server):
+     http://localhost:8105/dev/coop_art.html   or   node dev/ffx.js <that url> -wait 1500 -shot /tmp/art.png -->
+<meta charset="utf-8">
+<title>Co-op art</title>
+<style>body { margin: 0; background: #20242a; } canvas { display: block; }</style>
+<canvas id="c" width="1440" height="900"></canvas>
+<script src="../data.js"></script>
+<script src="../render.js"></script>
+<script>
+"use strict";
+const cv = document.getElementById("c"), ctx = cv.getContext("2d"), T = 32, COL = "#a04be0";
+// ground: a snowy strip with a curve of line across it
+const ground = document.createElement("canvas"); ground.width = 1440; ground.height = 420;
+{ const g = ground.getContext("2d"); g.fillStyle = "#dfe6ee"; g.fillRect(0, 0, 1440, 420); g.fillStyle = "#6f6a64"; g.fillRect(0, 0, 150, 420); }
+const pts = []; for (let x = 150; x <= 1440; x += 32) pts.push([x, 210 + Math.sin((x - 150) / 260) * 70]);
+R.rails(ground, [{ pts }], T, null, 0);
+function at(s) { const i = Math.min(pts.length - 2, Math.floor(s / 33.5)), a = pts[i], b = pts[i + 1], u = s / 33.5 - i; return [a[0] + (b[0] - a[0]) * u, a[1] + (b[1] - a[1]) * u, Math.atan2(b[1] - a[1], b[0] - a[0])]; }
+function frame(now) {
+  const t = now / 1000;
+  ctx.clearRect(0, 0, 1440, 900);
+  ctx.drawImage(ground, 0, 0);
+  // a train rolling along it
+  const cars = ["engine", "gunwagon", "wagon", "gunwagon", "wagon"];
+  let s = 420 + (t * 60) % 700, prev = null;
+  for (const k of cars) {
+    if (prev) s -= (GAME_DATA.units[prev].radius + GAME_DATA.units[k].radius + 0.45) * T;
+    if (s > 0) { const [x, y, a] = at(s); ctx.save(); ctx.translate(x, y); ctx.rotate(a); R.setShotAge((t * 0.7) % 2.2); R.unit(ctx, k, COL, t, 1, t, k === "wagon" ? 0 : Math.sin(t * 0.8) * 1.2 - a); ctx.restore(); }
+    prev = k;
+  }
+  R.setShotAge(99);
+  // each kind, large, at three headings
+  ["engine", "wagon", "gunwagon", "courier"].forEach((k, ki) => {
+    [0, -0.6, Math.PI / 2].forEach((a, i) => {
+      ctx.save(); ctx.translate(95 + ki * 350 + [0, 135, 245][i], 570); ctx.scale(1.5, 1.5); ctx.rotate(a); R.unit(ctx, k, COL, t, a ? 1 : 0, t, a ? 0.8 : 0); ctx.restore();
+    });
+    ctx.fillStyle = "#cfd6de"; ctx.font = "14px sans-serif"; ctx.fillText(GAME_DATA.units[k].name, 30 + ki * 350, 462);
+  });
+  // the blockhouse, turning its gun, and the game's icons
+  for (const [i, f] of [[0, t * 0.5], [1, 2.2]]) {
+    ctx.save(); ctx.translate(90 + i * 260, 700); ctx.scale(1.8, 1.8); R.setShotAge(i ? (t % 1.6) : 99); R.building(ctx, "blockhouse", COL, 96, t, { face: f, fl: 0 }); ctx.restore();
+  }
+  R.setShotAge(99);
+  ["engine", "wagon", "gunwagon", "courier", "blockhouse"].forEach((k, i) => ctx.drawImage(R.icon(k, COL, 64), 700 + i * 80, 770));
+  requestAnimationFrame(frame);
+}
+requestAnimationFrame(frame);
+</script>

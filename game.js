@@ -87,11 +87,12 @@ function initLobby() {
   $("nameInput").value = saved;
   $("connectBtn").onclick = () => connect();
   $("tutorialBtn").onclick = () => startTutorial();
+  $("coopBtn").onclick = () => startCoopRoom();
   $("nameInput").onkeydown = (e) => { if (e.key === "Enter") connect(); };
   $("createBtn").onclick = () => send({ t: "create", name: $("roomName").value.trim() });
   $("addAIBtn").onclick = () => send({ t: "addAI" });
   $("startBtn").onclick = (ev) => {
-    if (roomState && roomState.slots.length < 2) {
+    if (roomState && roomState.slots.length < 2 && !roomState.coop) {
       // no opponent: warn once, second click starts a sandbox game
       const b = ev.currentTarget;
       if (!b.dataset.armed) {
@@ -231,6 +232,7 @@ function onMsg(m) {
     case "welcome":
       me.id = m.id; me.name = m.name; showPanel("browser");
       if (tutPending && !ws.remote) { tutPending = false; send({ t: "tutorial" }); break; }
+      if (coopPending && !ws.remote) { coopPending = false; send({ t: "coop" }); break; }
       // opened from an invite link: join that game once we're in our own lobby
       if (typeof NET !== "undefined" && NET.pendingJoin && !ws.remote) { const c = NET.pendingJoin; NET.pendingJoin = null; setTimeout(() => connect({ code: c, host: "BA-" + c }), 200); }
       break;
@@ -259,6 +261,7 @@ function onMsg(m) {
     case "chat": addChat(m); break;
     case "over": if (G) {
       gameOver(m.winners ? (m.winners.includes(G.me) ? G.me : (m.winners.length ? m.winners[0] : -1)) : m.winner); showStats(m);
+      if (m.coop) coopOver(m);
       if (TUT.active()) TUT.over(m.winners ? m.winners.includes(G.me) : m.winner === G.me);
     } break;
   }
@@ -376,6 +379,7 @@ function renderRoom(r) {
   $("addAIBtn").style.display = host ? "" : "none";
   $("startBtn").style.display = host ? "" : "none";
   $("addAIBtn").disabled = r.slots.length >= MAX_SEATS;      // (a seat past the map's starts moves the room to a bigger map)
+  coopRoom(r);                             // the Versus / Co-op control, and a co-op room's briefing
   titleMood(r);
 }
 // The room's map picture: a miniature painting of the map in its theme (R.mapPreview, from the server's preview) with
@@ -516,6 +520,7 @@ function startGame(m) {
   };
   G.hz = m.hz || 20; window.BA_STEP = 1000 / G.hz;      // game ticks per second (the transports pace snapshots by it)
   G.terrainCanvas = R.terrain(w, h, T, terrain, levels, m.seed, m.map && m.map.theme);
+  coopStart(m);                            // a co-op mission: its rails onto the ground, its objective panel
   // minimap layers: full-colour terrain (inside vision) over a greyed-out copy (outside vision)
   const mk = () => { const c = document.createElement("canvas"); c.width = c.height = 200; return c; };
   // (painted like the lobby's map picture: scaling the big terrain canvas down to 200 px comes out speckled and flat)
@@ -744,6 +749,7 @@ function onSnap(m) {
   const kOff = m.k - now * (G.hz || 30) / 1000;
   if (G.kOff == null || Math.abs(kOff - G.kOff) > 10) G.kOff = kOff;
   else G.kOff += (kOff - G.kOff) * (kOff > G.kOff ? 0.3 : 0.05);
+  if (m.co) coopSnap(m.co);
   for (const ev of m.ev) handleEvent(ev);
   computeFog();
   computeBlocked();
@@ -795,6 +801,7 @@ function computeBlocked() {
     mark(e.ox, e.oy, e.w, e.h);
   }
   for (const g of G.ghosts.values()) if (g.kind !== "pump") mark(g.ox, g.oy, g.w, g.w);
+  if (G.coop) coopBlocked(b);              // co-op: the rails
 }
 
 // the server's line-of-sight circles (sim los_circle): offsets nearest first, each with the offset one step back
@@ -1034,6 +1041,7 @@ function drawWard(e, t, now) {
   ctx.restore();
 }
 function handleEvent(ev) {
+  if (ev[0] === "coop") return coopEvent(ev);
   const now = performance.now();
   if (ev[0] === "shot") {
     const [, aid, w, x1, y1, x2, y2] = ev;
@@ -3311,6 +3319,7 @@ function frame(now) {
   // map edge
   ctx.strokeStyle = "#000"; ctx.lineWidth = 6; ctx.strokeRect(-3, -3, G.w * T + 6, G.h * T + 6);
   TUT.drawWorld(ctx, now);                // the tutorial's rings round what a lesson is about
+  coopDrawWorld(ctx, now);                // a co-op mission's markers
 
   // screen space
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
@@ -3321,6 +3330,7 @@ function frame(now) {
     ctx.strokeRect(Math.min(d.x0, d.x1) + 0.5, Math.min(d.y0, d.y1) + 0.5, Math.abs(d.x1 - d.x0), Math.abs(d.y1 - d.y0));
   }
   TUT.drawScreen(ctx, now);               // and its arrows
+  coopDrawScreen(ctx, now);               // a co-op mission's pointers and objective panel
   // cursor
   // cursor: red reticle to attack (an enemy under it with units selected, or attack-move), green for move-type
   // orders, blue for an ability's target, a gold hand over things you can select (style.css: #view.c-*)
@@ -3406,6 +3416,258 @@ function drawMinimap(now) {
     mctx.beginPath(); mctx.arc(p.x * s, p.y * s, 4 + f * 14, 0, Math.PI * 2);
     mctx.strokeStyle = `rgba(${p.col || "255,70,50"},${1 - f})`; mctx.lineWidth = 2; mctx.stroke();
   }
+  if (G.coop) coopMinimap(now, s);
   mctx.strokeStyle = "#fff"; mctx.lineWidth = 1;
   mctx.strokeRect(G.cam.x * s, G.cam.y * s, viewW() * s, (innerHeight - hudPx() + 10) / G.cam.z * s);
+}
+
+// =====================================================================================
+// Co-op missions (the sim's coop.js section): the room's mode control and briefing, then in the game the objective
+// panel, announcements, minimap pings, the pointer toward the current event, the rails, and the mission result.
+// The sim sends: start.coop (title, level, rail lines), snapshot.co (counters and timers, when they change),
+// events ["coop", "say" | "ping", ...] and over.coop (the result). Nothing here decides anything.
+// =====================================================================================
+const CO_COL = { train: "255,196,84", wave: "255,84,60", bonus: "120,222,255", bad: "255,84,60", good: "150,240,130" };
+const coClock = (ticks) => { const s = Math.max(0, Math.ceil(ticks / ((G && G.hz) || 30))); return Math.floor(s / 60) + ":" + String(s % 60).padStart(2, "0"); };
+
+// ---- lobby: the title menu's entry, and the room panel in co-op mode
+let coopPending = false;
+function startCoopRoom() {
+  if (roomState) { if (roomState.host === roomState.you) send({ t: "mode", mode: "coop" }); return; }
+  if (ws && !ws.remote && ws.readyState === 1 && me.id != null) { send({ t: "coop" }); return; }
+  coopPending = true;
+  connect();
+}
+function coopRoom(r) {
+  const host = r.host === r.you, co = r.coop || null;
+  // Versus / Co-op: the host's choice, shown to everyone
+  const row = $("modeRow"); row.innerHTML = "";
+  for (const [mode, label, title] of [["versus", "Versus", "Commanders fight each other, alone or in teams"], ["coop", "Co-op Mission", "Two allied commanders against a scripted enemy, with objectives to complete together"]]) {
+    const b = document.createElement("button"); b.type = "button";
+    const on = (co ? "coop" : "versus") === mode;
+    b.className = "modebtn" + (on ? " on" : ""); b.textContent = label; b.title = title; b.setAttribute("aria-pressed", String(on));
+    b.disabled = !host && !on;
+    if (host) b.onclick = () => { if (!on) send({ t: "mode", mode }); };
+    row.appendChild(b);
+  }
+  $("roomPanel").classList.toggle("coop", !!co);
+  const brief = $("coopBrief"), notes = $("coopNotes"), start = $("startBtn");
+  brief.classList.toggle("hidden", !co); notes.classList.toggle("hidden", !co);
+  if (!co) { brief.innerHTML = notes.innerHTML = ""; if (!start.dataset.armed) start.textContent = "Commence Battle"; return; }
+  start.textContent = "Begin Mission";
+  $("soloWarn").classList.add("hidden");
+  $("roomCount").textContent = `${r.slots.length} of ${co.seats} commanders`;
+  $("addAIBtn").disabled = r.slots.length >= co.seats;
+  // the second seat while it is empty
+  if (r.slots.length < co.seats) {
+    const d = document.createElement("div"); d.className = "slot open"; d.setAttribute("role", "listitem"); d.style.borderColor = COLORS[r.slots.length];
+    d.innerHTML = `<div class="who"><span class="nm">Open seat</span></div><span class="muted opennote">a friend can join it, or an Automaton takes it${host ? " (+ Automaton, or just begin)" : ""}</span>`;
+    $("slots").appendChild(d);
+  }
+  $("mapRow").innerHTML = `<span class="mapname">${esc(co.map)} <small class="muted">(co-op)</small></span>`;
+  // beside the map: the mission, its difficulty and the objective in a line; under the seats: the briefing
+  brief.innerHTML = `<h3>${esc(co.title)}</h3>`;
+  const dr = document.createElement("div"); dr.className = "codiff";
+  dr.insertAdjacentHTML("beforeend", "<span>Difficulty</span>");
+  dr.appendChild(host ? optSelect("Mission difficulty", co.levels, co.diff, (v) => send({ t: "difficulty", level: v }))
+    : tagEl((co.levels.find((l) => l[0] === co.diff) || ["", co.diff])[1]));
+  brief.appendChild(dr);
+  brief.insertAdjacentHTML("beforeend", `<p class="coobj">Destroy <b>${co.need}</b> trains. The mission fails if <b>${co.lose}</b> get through.</p>` +
+    `<p class="small foe"><span class="swatch" style="background:${esc(co.color)}"></span>Against the ${esc(co.enemy)}</p>`);
+  notes.innerHTML = `<h3>Briefing</h3><ul>` + co.brief.map((t) => `<li>${esc(t)}</li>`).join("") + `</ul>`;
+  // the rail lines over the map picture
+  const pv = r.preview, cv = $("mapPreview");
+  if (pv) {
+    const g = cv.getContext("2d"), k = cv.width / pv.size;
+    for (const tk of co.tracks) {
+      for (const [w, col, dash] of [[4, "#000a", []], [2, "#e9d9a8", [5, 4]]]) {
+        g.beginPath(); tk.pts.forEach(([x, y], i) => (i ? g.lineTo(x * k, y * k) : g.moveTo(x * k, y * k)));
+        g.lineWidth = w; g.strokeStyle = col; g.setLineDash(dash); g.lineJoin = "round"; g.stroke();
+      }
+      g.setLineDash([]);
+      for (const [x, y] of [tk.pts[0], tk.pts[tk.pts.length - 1]]) { g.beginPath(); g.arc(x * k, y * k, 4, 0, Math.PI * 2); g.fillStyle = "#1a1410"; g.fill(); g.strokeStyle = "#e9d9a8"; g.lineWidth = 1.5; g.stroke(); }
+    }
+    cv.setAttribute("aria-label", "Mission map: two commanders' starts in the south, two rail lines across the north");
+  }
+}
+
+// ---- the game
+function coopStart(m) {
+  const co = m.coop || null;
+  $("coopPanel").classList.toggle("hidden", !co);
+  $("coopSay").innerHTML = "";
+  if (!co) return;
+  G.coop = { info: co, st: null, pings: [], hudT: 0, rail: new Uint8Array(G.w * G.h) };
+  // no building on or beside the rails (the sim's rule, CoopDirector.rail)
+  for (const tk of co.tracks) for (let i = 0; i + 1 < tk.pts.length; i++) {
+    const [x0, y0] = tk.pts[i], [x1, y1] = tk.pts[i + 1], n = Math.ceil(Math.hypot(x1 - x0, y1 - y0) / 10);
+    for (let k = 0; k <= n; k++) {
+      const x = x0 + (x1 - x0) * k / n, y = y0 + (y1 - y0) * k / n;
+      for (let ty = Math.floor(y / T - 1.4); ty <= Math.floor(y / T + 1.4); ty++) for (let tx = Math.floor(x / T - 1.4); tx <= Math.floor(x / T + 1.4); tx++) {
+        if (tx >= 0 && ty >= 0 && tx < G.w && ty < G.h && Math.hypot((tx + 0.5) * T - x, (ty + 0.5) * T - y) <= 1.5 * T) G.coop.rail[ty * G.w + tx] = 1;
+      }
+    }
+  }
+  R.rails(G.terrainCanvas, co.tracks, T, G.terrain, G.w);
+  coopHud();
+}
+function coopBlocked(b) { const r = G.coop.rail; for (let i = 0; i < r.length; i++) if (r[i]) b[i] = 3; }
+function coopSnap(co) {
+  const c = G.coop; if (!c) return;
+  c.st = co;
+  // trains and the courier are tougher than their kind's data says: the sim tells their real full health
+  for (const [id, hp] of co.hp) { const e = G.ents.get(id); if (e) e.maxhp = hp; }
+}
+function coopEvent(ev) {
+  const c = G.coop; if (!c) return;
+  if (ev[1] === "say") {
+    const [, , text, cls] = ev, box = $("coopSay");
+    const d = document.createElement("div"); d.className = cls || "info"; d.textContent = text;
+    box.appendChild(d);
+    while (box.children.length > 3) box.firstChild.remove();
+    setTimeout(() => { d.classList.add("out"); setTimeout(() => d.remove(), 800); }, cls === "info" ? 7000 : 5500);
+    SFX.play(cls === "warn" ? "alert" : cls === "good" ? "complete" : cls === "bad" ? "error" : "click", cls === "warn" ? 0.7 : 0.6);
+  } else if (ev[1] === "ping") {
+    c.pings.push({ x: ev[2], y: ev[3], kind: ev[4], t: performance.now(), dur: (ev[5] || 6) * 1000 });
+  }
+}
+// the things the mission wants looked at right now: [x, y, kind, label, entity or null, direction]
+function coopTargets() {
+  const c = G.coop, st = c && c.st, out = [];
+  if (!st || G.over) return out;
+  for (const [id, , , no] of st.tr) { const e = G.ents.get(id); if (e) out.push([e.x, e.y, "train", "Train " + no, e]); }
+  if (st.w) for (const [ti, dir] of st.w) {
+    const p = c.info.tracks[ti].pts, q = dir > 0 ? p[0] : p[p.length - 1];
+    out.push([q[0], q[1], "train", coClock(st.nt - G.tick), null, dir]);
+  }
+  if (st.b[2] != null) { const e = G.ents.get(st.b[2]); if (e) out.push([e.x, e.y, "bonus", "Courier", e]); }
+  return out;
+}
+function coopHud() {
+  const c = G.coop, co = c.info, st = c.st, el = $("coopPanel");
+  const pips = (n, of, cls) => `<span class="pips ${cls}">` + Array.from({ length: of }, (_, i) => `<i class="${i < n ? "on" : ""}"></i>`).join("") + "</span>";
+  let h = `<div class="cotitle">${esc(co.title)}<span>${esc(co.levelName)}</span></div>`;
+  const d = st ? st.d : 0, x = st ? st.x : 0, b = st ? st.b : [0, 0, null, 0, 0];
+  h += `<div class="coobj main${d >= co.need ? " done" : ""}"><b>Destroy the Nightrail trains</b><em>${d} / ${co.need}</em>${pips(d, co.need, "good")}</div>`;
+  h += `<div class="coobj esc${x ? " hot" : ""}"><b>Trains that got through</b><em>${x} / ${co.lose}</em>${pips(x, co.lose, "bad")}</div>`;
+  h += `<div class="coobj bonus${b[2] != null ? " live" : ""}"><b>Bonus: bring down the courier airship</b><em>${b[0]} / ${co.bonusOf}</em>` +
+    (b[2] != null ? `<small>crossing now: ${coClock(b[3] - G.tick)} left</small>` : b[4] ? "<small>approaching…</small>" : b[1] >= co.bonusOf ? "" : "<small>watch for it</small>") + "</div>";
+  if (st) {
+    for (const [id, ti, dir, no] of st.tr) {
+      const e = G.ents.get(id), f = e ? Math.max(0, Math.min(1, e.hp / (e.maxhp || 1))) : 0;
+      h += `<div class="cotrain"><b>Train ${no}</b> ${esc(co.tracks[ti].name)}, ${dir > 0 ? "eastbound" : "westbound"}<span class="bar"><i style="width:${Math.round(f * 100)}%"></i></span></div>`;
+    }
+    const where = st.w ? st.w.map(([ti, dir]) => `${esc(co.tracks[ti].name)} from the ${dir > 0 ? "west" : "east"}`).join(" · ") : "";
+    if (!G.over) h += `<div class="conext${st.w ? " warn" : ""}">${st.w ? (st.w.length > 1 ? "Trains" : "Train") + " in" : "Next train in"} <b>${coClock(st.nt - G.tick)}</b>${where ? `<small>${where}</small>` : ""}</div>`;
+  }
+  if (h !== c.hudHtml) { c.hudHtml = h; el.innerHTML = h; }
+  // a commander whose base has fallen sees "Defeat" from the ordinary rules: in a mission it isn't over
+  if (G.defeated && !G.over && $("overText").textContent === "Defeat") { $("overText").textContent = "Your base has fallen"; $("watchBtn").textContent = "Watch the Mission"; }
+  // (and the menu's map line would call the two-commander map a duel)
+  const mi = $("mapInfo"); if (mi.textContent.includes("(1v1)")) mi.textContent = mi.textContent.replace("(1v1)", `(co-op mission, ${co.levelName})`);
+}
+function coopMinimap(now, s) {
+  const c = G.coop;
+  // the rail lines, always (they are on the map before anything is explored)
+  for (const tk of c.info.tracks) {
+    for (const [w, col, dash] of [[2.6, "rgba(0,0,0,.55)", []], [1.2, "rgba(240,224,180,.9)", [3, 3]]]) {
+      mctx.beginPath(); tk.pts.forEach(([x, y], i) => (i ? mctx.lineTo(x * s, y * s) : mctx.moveTo(x * s, y * s)));
+      mctx.lineWidth = w; mctx.strokeStyle = col; mctx.setLineDash(dash); mctx.stroke();
+    }
+    mctx.setLineDash([]);
+  }
+  c.pings = c.pings.filter((p) => now - p.t < p.dur);
+  for (const p of c.pings) {
+    const f = ((now - p.t) % 1200) / 1200, col = CO_COL[p.kind] || CO_COL.train;
+    mctx.beginPath(); mctx.arc(p.x * s, p.y * s, 3 + f * 13, 0, Math.PI * 2);
+    mctx.strokeStyle = `rgba(${col},${1 - f})`; mctx.lineWidth = 2; mctx.stroke();
+  }
+  for (const [x, y, kind, , e, dir] of coopTargets()) {
+    const col = CO_COL[kind], bl = 0.65 + 0.35 * Math.sin(now / 160);
+    mctx.save(); mctx.translate(x * s, y * s);
+    if (e) { mctx.rotate(Math.PI / 4); mctx.fillStyle = `rgba(${col},${bl})`; mctx.strokeStyle = "#000"; mctx.lineWidth = 1; mctx.fillRect(-3.5, -3.5, 7, 7); mctx.strokeRect(-3.5, -3.5, 7, 7); }
+    else {
+      // a tunnel the next train comes out of: an arrow pointing the way it will run
+      mctx.scale(dir, 1); mctx.fillStyle = `rgba(${col},${bl})`; mctx.strokeStyle = "#000"; mctx.lineWidth = 1;
+      mctx.beginPath(); mctx.moveTo(-2, -6); mctx.lineTo(9, 0); mctx.lineTo(-2, 6); mctx.closePath(); mctx.fill(); mctx.stroke();
+    }
+    mctx.restore();
+  }
+}
+function coopDrawWorld(ctx, now) {
+  const c = G.coop; if (!c) return;
+  const st = c.st;
+  // an announced run: chevrons running out of the tunnel along the line, and the countdown over it
+  if (st && st.w && !G.over) for (const [ti, dir] of st.w) {
+    const p = c.info.tracks[ti].pts, n = p.length;
+    for (let k = 0; k < 7; k++) {
+      const i = Math.min(n - 2, 1 + k * 2), a = dir > 0 ? p[i] : p[n - 1 - i], b = dir > 0 ? p[i + 1] : p[n - 2 - i];
+      const ang = Math.atan2(b[1] - a[1], b[0] - a[0]), ph = ((now / 140 - k) % 7 + 7) % 7, al = ph < 2 ? 1 - ph / 2 : 0.15;
+      ctx.save(); ctx.translate(a[0], a[1]); ctx.rotate(ang);
+      ctx.beginPath(); ctx.moveTo(-9, -15); ctx.lineTo(7, 0); ctx.lineTo(-9, 15);
+      ctx.strokeStyle = `rgba(${CO_COL.train},${0.25 + 0.75 * al})`; ctx.lineWidth = 5; ctx.lineCap = "round"; ctx.lineJoin = "round"; ctx.stroke();
+      ctx.restore();
+    }
+    const q = dir > 0 ? p[0] : p[n - 1];
+    ctx.font = "bold 22px Cinzel, serif"; ctx.textAlign = "center"; ctx.lineWidth = 4; ctx.strokeStyle = "#000"; ctx.fillStyle = `rgb(${CO_COL.train})`;
+    const txt = coClock(st.nt - G.tick);
+    ctx.strokeText(txt, q[0] + dir * 40, q[1] - 46); ctx.fillText(txt, q[0] + dir * 40, q[1] - 46);
+    ctx.textAlign = "left";
+  }
+  for (const p of c.pings) {
+    const f = ((now - p.t) % 1200) / 1200, col = CO_COL[p.kind] || CO_COL.train;
+    R.ellipse(ctx, p.x, p.y, 20 + f * 60, (20 + f * 60) * 0.7, null, `rgba(${col},${0.9 * (1 - f)})`, 3);
+  }
+  // the objective itself: a gold bracket round a live engine and the courier
+  // (unseen in the fog, its place is still marked: scouts report where it is, not what guards it)
+  for (const [x, y, kind, label, e] of coopTargets()) {
+    if (!e) continue;
+    const seen = entVisible(e), r = e.r + 10 + 2 * Math.sin(now / 200), col = `rgba(${CO_COL[kind]},${seen ? 0.9 : 0.75})`, cy = y - (e.air ? 26 : 0);
+    ctx.strokeStyle = col; ctx.lineWidth = 2.5;
+    for (let k = 0; k < 4; k++) { ctx.beginPath(); ctx.arc(x, cy, r, k * Math.PI / 2 + 0.35, k * Math.PI / 2 + 1.22); ctx.stroke(); }
+    if (!seen) {
+      ctx.beginPath(); ctx.moveTo(x, cy - 9); ctx.lineTo(x + 9, cy); ctx.lineTo(x, cy + 9); ctx.lineTo(x - 9, cy); ctx.closePath(); ctx.fillStyle = col; ctx.fill(); ctx.strokeStyle = "#000"; ctx.lineWidth = 1.5; ctx.stroke();
+      ctx.font = "bold 14px Cinzel, serif"; ctx.textAlign = "center"; ctx.lineWidth = 3; ctx.strokeStyle = "#000"; ctx.fillStyle = col;
+      ctx.strokeText(label, x, cy - r - 8); ctx.fillText(label, x, cy - r - 8); ctx.textAlign = "left";
+    }
+  }
+}
+function coopDrawScreen(ctx, now) {
+  const c = G.coop; if (!c) return;
+  if (now - c.hudT > 200) { c.hudT = now; coopHud(); }
+  // an arrow at the edge of the view toward each thing that is off screen
+  const vw = innerWidth, vh = innerHeight - hudPx(), cx0 = vw / 2, cy0 = vh / 2 + 16, z = G.cam.z;
+  for (const [x, y, kind, label] of coopTargets()) {
+    const sx = (x - G.cam.x) * z, sy = (y - G.cam.y) * z;
+    if (sx > 30 && sx < vw - 30 && sy > 50 && sy < vh - 20) continue;
+    const dx = sx - cx0, dy = sy - cy0, k = Math.min((vw / 2 - 54) / Math.max(1, Math.abs(dx)), (vh / 2 - 70) / Math.max(1, Math.abs(dy)));
+    const px = cx0 + dx * k, py = cy0 + dy * k, ang = Math.atan2(dy, dx), col = CO_COL[kind], pul = 1 + 0.08 * Math.sin(now / 150);
+    ctx.save(); ctx.translate(px, py);
+    ctx.save(); ctx.rotate(ang); ctx.scale(pul, pul);
+    ctx.beginPath(); ctx.moveTo(20, 0); ctx.lineTo(-10, -13); ctx.lineTo(-4, 0); ctx.lineTo(-10, 13); ctx.closePath();
+    ctx.fillStyle = `rgba(${col},.95)`; ctx.strokeStyle = "#000"; ctx.lineWidth = 2; ctx.fill(); ctx.stroke();
+    ctx.restore();
+    ctx.font = "bold 13px Cinzel, serif"; ctx.textAlign = "center"; ctx.lineWidth = 3; ctx.strokeStyle = "#000"; ctx.fillStyle = `rgb(${col})`;
+    const ty = Math.sin(ang) > 0.5 ? -22 : 30;
+    ctx.strokeText(label, 0, ty); ctx.fillText(label, 0, ty);
+    ctx.restore();
+  }
+  ctx.textAlign = "left";
+}
+// the end of the mission: the banner, then what happened and what each commander did
+function coopOver(m) {
+  const c = m.coop, el = $("overStats");
+  $("overText").textContent = c.won ? "Mission Complete" : "Mission Failed";
+  $("overText").style.color = c.won ? "#ecd08a" : "#ff8a6a";
+  const mm = Math.floor(m.secs / 60), ss = String(m.secs % 60).padStart(2, "0");
+  const cell = (label, val, cls) => `<div class="cocell${cls ? " " + cls : ""}"><b>${val}</b><span>${label}</span></div>`;
+  el.innerHTML = `<p class="cowhy">${esc(c.why)}</p><p class="muted">${esc(c.title)} · ${esc(c.level)} · ${mm}:${ss}</p>` +
+    `<div class="cogrid">` + cell("trains destroyed", `${c.destroyed} / ${c.need}`, c.won ? "good" : "") + cell("got through", `${c.escaped} / ${c.lose}`, c.escaped ? "bad" : "") +
+    cell("courier airships", `${c.bonus} / ${c.bonusOf}`, c.bonus ? "good" : "") + cell("outposts destroyed", `${c.outposts} / ${c.outpostsOf}`) +
+    cell("wagons salvaged", c.wagons) + cell("raids faced", c.waves) + cell("hostiles destroyed", c.foes) + `</div>` +
+    `<table><tr><th></th><th>Trains wrecked</th><th>Coal mined</th><th>Aether mined</th><th>Units built</th><th>Destroyed</th><th>Lost</th></tr>` +
+    m.stats.map((p, i) => `<tr><td><span class="swatch" style="background:${p.color}"></span>${esc(p.name)} <span class="muted">${p.faction === "court" ? "Verdant Court" : "Brass Concord"}</span></td>` +
+      `<td>${c.trains[i] || 0}</td><td>${p.mined[0]}</td><td>${p.mined[1]}</td><td>${p.made}</td><td>${p.killed}</td><td>${p.lost}</td></tr>`).join("") + `</table>`;
+  $("coopSay").innerHTML = "";
+  coopHud();
 }

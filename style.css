@@ -385,3 +385,80 @@ select.lvl { font-family: inherit; font-size: 14px; padding: 4px 6px; border-rad
 #idleBtn.alert { border-color: #ffd060; animation: idlePulse 1.2s ease-in-out infinite; }
 #idleBtn.alert b { background: #9a5a10; }
 @keyframes idlePulse { 50% { box-shadow: 0 0 12px #ffd060; } }
+
+/* ---------- co-op missions: the room's mode control and briefing, the objective panel, announcements, the result ---------- */
+.moderow { display: inline-flex; margin: 0 0 12px; border: 1px solid #c39a4566; border-radius: 6px; overflow: hidden; background: #0005; }
+.modebtn { all: unset; box-sizing: border-box; cursor: pointer; padding: 7px 18px; font: 700 13px "Cinzel", serif; letter-spacing: .08em; color: #b9a983; text-transform: uppercase; }
+.modebtn + .modebtn { border-left: 1px solid #c39a4566; }
+.modebtn:hover:not(:disabled):not(.on) { color: #fff1c4; background: #c39a4522; }
+.modebtn:focus-visible { outline: 2px solid var(--brass-l); outline-offset: -2px; }
+.modebtn.on { color: #1c140a; background: linear-gradient(180deg, #ecd08a, #c39a45); cursor: default; }
+.modebtn:disabled { cursor: default; opacity: .55; }
+#roomPanel.coop .slot.open { border-left-style: dashed; opacity: .8; display: flex; flex-wrap: wrap; gap: 4px 12px; }
+#roomPanel.coop .slot.open .nm { flex: 0 0 auto; font-style: italic; }
+#roomPanel.coop .slot.open .opennote { font-size: 13px; }
+.coopbrief h3 { font: 700 17px "Cinzel", serif; color: var(--brass-l); margin: 2px 0 6px; }
+.coopbrief .codiff { display: flex; align-items: center; gap: 8px; margin: 0 0 8px; font: 700 11px "Alegreya Sans", sans-serif; letter-spacing: .16em; text-transform: uppercase; color: #b9a983; }
+.coopbrief .codiff .tag { font-family: "Cinzel"; font-size: 12px; color: var(--brass-l); border: 1px solid var(--brass-d); padding: 2px 8px; border-radius: 4px; letter-spacing: 0; }
+.coopbrief .coobj { margin: 0 0 8px; padding: 6px 8px; font-size: 14px; line-height: 1.3; color: #f3e6c4; background: #0005; border-left: 3px solid #ecd08a; border-radius: 3px; }
+.coopbrief .coobj b { color: #ffd27a; }
+.coopbrief p.small { font-size: 12.5px; line-height: 1.3; margin: 0 0 5px; color: #cbbd9c; }
+.coopnotes { margin: 4px 0 10px; padding: 8px 12px; background: #0004; border: 1px solid #c39a4533; border-radius: 6px; }
+.coopnotes h3 { font: 700 11px "Alegreya Sans", sans-serif; letter-spacing: .2em; text-transform: uppercase; color: #b9a983; margin: 0 0 4px; }
+.coopnotes ul { margin: 0; padding-left: 18px; font-size: 14px; line-height: 1.35; color: #e6d8b6; }
+.coopnotes li { margin-bottom: 3px; }
+.coopbrief .foe { color: #e3d2ff; font-style: italic; }
+.coopbrief .swatch { display: inline-block; width: 11px; height: 11px; border-radius: 3px; margin-right: 6px; vertical-align: -1px; border: 1px solid #000; }
+
+#coopPanel { position: absolute; left: 10px; top: 10px; width: 318px; padding: 9px 12px 10px; pointer-events: none; color: #f1e4c4;
+  font: 14.5px/1.25 "Alegreya Sans", "Segoe UI", system-ui, sans-serif; background: linear-gradient(180deg, #17120ce6, #17120cb8);
+  border: 1px solid #8a6d32; border-left: 3px solid #ecd08a; border-radius: 4px; box-shadow: 0 3px 12px #0009; }
+#ui > #coopPanel, #ui > #coopSay { pointer-events: none; }
+#coopPanel .cotitle { display: flex; justify-content: space-between; align-items: baseline; gap: 10px; font: 700 15px "Cinzel", serif; color: var(--brass-l); margin-bottom: 7px; padding-bottom: 5px; border-bottom: 1px solid #c39a4555; }
+#coopPanel .cotitle span { font: 700 10.5px "Alegreya Sans", sans-serif; letter-spacing: .16em; text-transform: uppercase; color: #b9a983; }
+#coopPanel .coobj { display: grid; grid-template-columns: 1fr auto; gap: 1px 10px; align-items: baseline; margin-bottom: 7px; padding-left: 16px; position: relative; }
+#coopPanel .coobj::before { content: ""; position: absolute; left: 2px; top: 5px; width: 7px; height: 7px; transform: rotate(45deg); border: 1.5px solid #ecd08a; }
+#coopPanel .coobj b { font-weight: 700; }
+#coopPanel .coobj em { font: 700 15px "Cinzel", serif; font-style: normal; color: #fff1c4; font-variant-numeric: tabular-nums; }
+#coopPanel .coobj small { grid-column: 1 / -1; font-size: 12.5px; color: #b9a983; }
+#coopPanel .coobj.done::before { background: #a8e08a; border-color: #a8e08a; }
+#coopPanel .coobj.esc::before { border-color: #d8876c; }
+#coopPanel .coobj.esc b { color: #e8c7b6; font-weight: 500; }
+#coopPanel .coobj.esc.hot em { color: #ff9a7a; }
+#coopPanel .coobj.bonus::before { border-color: #7fdcff; border-radius: 50%; transform: none; }
+#coopPanel .coobj.bonus b { color: #cfefff; font-weight: 500; }
+#coopPanel .coobj.bonus.live small { color: #7fdcff; font-weight: 700; }
+#coopPanel .pips { grid-column: 1 / -1; display: flex; gap: 3px; margin-top: 2px; }
+#coopPanel .pips i { flex: 1; max-width: 34px; height: 5px; background: #0009; border: 1px solid #6e5220; border-radius: 2px; }
+#coopPanel .pips.good i.on { background: #a8e08a; border-color: #cdf5b6; box-shadow: 0 0 5px #a8e08a88; }
+#coopPanel .pips.bad i.on { background: #ff7a5a; border-color: #ffb8a4; box-shadow: 0 0 5px #ff7a5a88; }
+#coopPanel .cotrain { margin: 0 0 6px; padding: 5px 8px; background: #ffc45418; border: 1px solid #ffc45466; border-radius: 3px; font-size: 13.5px; color: #ffe3a6; }
+#coopPanel .cotrain b { font-family: "Cinzel", serif; color: #ffd27a; margin-right: 4px; }
+#coopPanel .cotrain .bar { display: block; height: 6px; margin-top: 4px; background: #000a; border: 1px solid #6e5220; border-radius: 2px; overflow: hidden; }
+#coopPanel .cotrain .bar i { display: block; height: 100%; background: linear-gradient(90deg, #d85a3a, #ffb45a); }
+#coopPanel .conext { margin-top: 2px; padding-top: 6px; border-top: 1px solid #c39a4544; color: #d8c9a6; }
+#coopPanel .conext b { font: 700 17px "Cinzel", serif; color: #fff1c4; font-variant-numeric: tabular-nums; margin-left: 4px; }
+#coopPanel .conext small { display: block; font-size: 13px; color: #ffd27a; }
+#coopPanel .conext.warn { color: #ffd27a; }
+#coopPanel .conext.warn b { color: #ffc454; animation: coBlink 1s steps(2, start) infinite; }
+@keyframes coBlink { 50% { opacity: .55; } }
+#game[data-faction="court"] #coopPanel { border-radius: 4px 14px 4px 14px; border-color: #6f7a3c; border-left-color: #cfe08a; }
+
+#coopSay { position: absolute; top: 172px; left: 50%; transform: translateX(-50%); width: min(760px, 62vw); display: flex; flex-direction: column; align-items: center; gap: 6px; pointer-events: none; z-index: 5; }
+#coopSay div { padding: 7px 22px; font: 700 19px "Cinzel", serif; text-align: center; color: #fff1c4; background: linear-gradient(90deg, #0000, #120d08d9 12%, #120d08d9 88%, #0000);
+  text-shadow: 0 2px 3px #000; border-top: 1px solid #c39a4566; border-bottom: 1px solid #c39a4566; transition: opacity .7s, transform .7s; animation: coSayIn .35s ease-out; }
+#coopSay div.warn { color: #ffc454; border-color: #ffc45488; }
+#coopSay div.good { color: #b9f0a0; border-color: #a8e08a77; }
+#coopSay div.bad { color: #ff9a7a; border-color: #ff7a5a88; }
+#coopSay div.out { opacity: 0; transform: translateY(-8px); }
+@keyframes coSayIn { from { opacity: 0; transform: scale(1.08); } }
+#ui.tut #coopSay { display: none; }
+
+#overStats .cowhy { font: 700 18px "Cinzel", serif; color: #f3e6c4; margin: -8px 0 4px; }
+#overStats .cogrid { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; margin: 12px auto 16px; max-width: 760px; }
+#overStats .cocell { min-width: 92px; padding: 7px 10px 6px; background: #0006; border: 1px solid #6e5220; border-radius: 5px; }
+#overStats .cocell b { display: block; font: 700 21px "Cinzel", serif; color: #fff1c4; font-variant-numeric: tabular-nums; }
+#overStats .cocell span { font: 600 10.5px "Alegreya Sans", sans-serif; letter-spacing: .12em; text-transform: uppercase; color: #b9a983; }
+#overStats .cocell.good b { color: #b9f0a0; } #overStats .cocell.bad b { color: #ff9a7a; }
+#roomPanel.coop .roomNote { display: none; }      /* (the versus note about six commanders does not apply) */
+#netInfo:not(.hidden) ~ #coopPanel { top: 72px; }   /* online: below the connection read-out */
