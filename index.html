@@ -308,6 +308,10 @@ html.menu-ready #cine .menu { opacity: 1; }
     <div id="msgs"></div>
     <div id="chatlog" class="chatlog ingame"></div>
     <input id="chatIn" class="hidden" maxlength="200" placeholder="Say something… (Enter to send, Esc to cancel)">
+    <div id="quick">
+      <div id="idleBtn" class="qbtn" title="Idle workers: click (or `) to select the next one, Ctrl-click for all of them"><canvas width="48" height="48"></canvas><b>0</b></div>
+      <div id="armyBtn" class="qbtn" title="Select your whole army (Z)"><canvas width="48" height="48"></canvas><b>0</b></div>
+    </div>
     <div id="hud">
       <div id="mmWrap"><canvas id="minimap" width="200" height="200"></canvas></div>
       <div id="centre">
@@ -329,7 +333,8 @@ html.menu-ready #cine .menu { opacity: 1; }
         <button id="mSurrender" class="dark">Surrender</button>
         <button id="mLeave" class="dark">Leave Game</button>
         <p class="muted small">Hotkeys: Ctrl+1–9 set group, 1–9 select, Shift+1–9 add ·
-          Ctrl+F1–F8 save camera, F1–F8 jump · <b>`</b> idle worker · <b>Z</b> army · <b>Tab</b> next unit type · <b>Q</b> same types · Space home.
+          Ctrl+F1–F8 save camera, F1–F8 jump · <b>`</b> idle worker (Ctrl+` all) · <b>Z</b> army · <b>Tab</b> next unit type · <b>Q</b> same types ·
+          <b>Space</b> last attack alert · <b>Backspace</b> home · hold <b>Alt</b> for every health bar.
           Browsers reserve some Ctrl shortcuts; fullscreen lets the game use them.</p>
       </div>
     </div>

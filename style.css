@@ -86,7 +86,7 @@ select.lvl { font-family: inherit; font-size: 14px; padding: 4px 6px; border-rad
 #msgs { position: absolute; top: 60px; left: 50%; transform: translateX(-50%); text-align: center; pointer-events: none; }
 #msgs div { font-family: "Cinzel"; font-weight: 700; font-size: 16px; color: #ffd27a; text-shadow: 0 2px 3px #000, 0 0 8px #000; margin-bottom: 4px; transition: opacity .6s; }
 #msgs div.bad { color: #ff8a6a; } #msgs div.good { color: #b9f0a0; }
-.chatlog.ingame { position: absolute; left: 10px; bottom: 236px; width: min(420px, 60vw); pointer-events: none; text-shadow: 0 1px 2px #000, 0 0 6px #000; max-height: 160px; overflow: hidden; }
+.chatlog.ingame { position: absolute; left: 10px; bottom: 270px; width: min(420px, 60vw); pointer-events: none; text-shadow: 0 1px 2px #000, 0 0 6px #000; max-height: 160px; overflow: hidden; }
 #chatIn { position: absolute; left: 10px; bottom: 206px; width: min(420px, 70vw); }
 #hud { position: absolute; left: 0; right: 0; bottom: 0; height: 200px; display: flex; gap: 8px; padding: 0 0 0 0; pointer-events: none; }
 #hud > * { pointer-events: auto; }
@@ -157,6 +157,15 @@ select.lvl { font-family: inherit; font-size: 14px; padding: 4px 6px; border-rad
 #vcursor.target { width: 30px; height: 30px; margin: -15px 0 0 -15px;
   background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 30 30'%3E%3Ccircle cx='15' cy='15' r='9' fill='none' stroke='%23241608' stroke-width='4'/%3E%3Ccircle cx='15' cy='15' r='9' fill='none' stroke='%23ff6a4a' stroke-width='2'/%3E%3Cpath d='M15 1v8M15 21v8M1 15h8M21 15h8' stroke='%23241608' stroke-width='4'/%3E%3Cpath d='M15 2v7M15 21v7M2 15h7M21 15h7' stroke='%23ff6a4a' stroke-width='2'/%3E%3C/svg%3E"); }
 #vcursor.hover { filter: drop-shadow(0 0 3px #fff); }
+/* order cursors: green four-way reticle for move-type orders, blue rune ring for an ability's target */
+#vcursor.tmove, #vcursor.tability { width: 30px; height: 30px; margin: -15px 0 0 -15px; }
+#vcursor.tmove { background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 30 30'%3E%3Cpath d='M15 3l4 6h-8zM15 27l4-6h-8zM3 15l6 4v-8zM27 15l-6 4v-8z' fill='%237dff6a' stroke='%23142a0a' stroke-width='1.5' stroke-linejoin='round'/%3E%3Ccircle cx='15' cy='15' r='2.2' fill='%237dff6a' stroke='%23142a0a'/%3E%3C/svg%3E"); }
+#vcursor.tability { background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 30 30'%3E%3Ccircle cx='15' cy='15' r='10' fill='none' stroke='%23101c30' stroke-width='4'/%3E%3Ccircle cx='15' cy='15' r='10' fill='none' stroke='%2390c8ff' stroke-width='2' stroke-dasharray='4 2.3'/%3E%3Ccircle cx='15' cy='15' r='3' fill='%23d8ecff' stroke='%23101c30'/%3E%3C/svg%3E"); }
+/* the same shapes as the real cursor while it isn't locked (game.js sets #view's class) */
+#view.c-select { cursor: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='26' height='26' viewBox='0 0 26 26'%3E%3Cpath d='M2 2 L2 21 L7 16 L11 24 L14.5 22.5 L10.5 14.5 L18 14.5 Z' fill='%23fff3c8' stroke='%23241608' stroke-width='1.6' stroke-linejoin='round'/%3E%3C/svg%3E") 2 2, pointer; }
+#view.c-attack { cursor: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='30' height='30' viewBox='0 0 30 30'%3E%3Ccircle cx='15' cy='15' r='9' fill='none' stroke='%23241608' stroke-width='4'/%3E%3Ccircle cx='15' cy='15' r='9' fill='none' stroke='%23ff6a4a' stroke-width='2'/%3E%3Cpath d='M15 1v8M15 21v8M1 15h8M21 15h8' stroke='%23241608' stroke-width='4'/%3E%3Cpath d='M15 2v7M15 21v7M2 15h7M21 15h7' stroke='%23ff6a4a' stroke-width='2'/%3E%3C/svg%3E") 15 15, crosshair; }
+#view.c-move { cursor: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='30' height='30' viewBox='0 0 30 30'%3E%3Cpath d='M15 3l4 6h-8zM15 27l4-6h-8zM3 15l6 4v-8zM27 15l-6 4v-8z' fill='%237dff6a' stroke='%23142a0a' stroke-width='1.5' stroke-linejoin='round'/%3E%3Ccircle cx='15' cy='15' r='2.2' fill='%237dff6a' stroke='%23142a0a'/%3E%3C/svg%3E") 15 15, crosshair; }
+#view.c-ability { cursor: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='30' height='30' viewBox='0 0 30 30'%3E%3Ccircle cx='15' cy='15' r='10' fill='none' stroke='%23101c30' stroke-width='4'/%3E%3Ccircle cx='15' cy='15' r='10' fill='none' stroke='%2390c8ff' stroke-width='2' stroke-dasharray='4 2.3'/%3E%3Ccircle cx='15' cy='15' r='3' fill='%23d8ecff' stroke='%23101c30'/%3E%3C/svg%3E") 15 15, crosshair; }
 
 .cbtn .cdmask { position: absolute; inset: 0; border-radius: 5px; pointer-events: none; }
 .cbtn .cdtext { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; font-family: "Cinzel"; font-weight: 900; font-size: 17px; color: #fff; text-shadow: 0 1px 3px #000, 0 0 6px #000; pointer-events: none; }
@@ -359,3 +368,18 @@ select.lvl { font-family: inherit; font-size: 14px; padding: 4px 6px; border-rad
   text-shadow: 0 0 4px #000, 0 2px 2px #000; animation: tutBob .6s ease-in-out infinite alternate; pointer-events: none; }
 @keyframes tutPulse { 50% { outline-color: #ffd27a44; box-shadow: 0 0 30px 12px #ffcf5a; transform: scale(1.08); } }
 @keyframes tutBob { to { top: -22px; } }
+
+/* ---------- quick buttons over the minimap: idle workers and the whole army (as in AoE and SC2) ---------- */
+#quick { position: absolute; left: 8px; bottom: 222px; display: flex; gap: 8px; pointer-events: none; }
+#quick.hidden { display: none; }
+.qbtn { pointer-events: auto; position: relative; width: 44px; height: 40px; cursor: pointer; border-radius: 8px;
+  background: radial-gradient(circle at 35% 30%, #4a3826, #1d140c); border: 2px solid var(--brass-d); box-shadow: 0 2px 8px #000a;
+  display: flex; align-items: center; justify-content: center; }
+.qbtn canvas { width: 34px; height: 34px; pointer-events: none; }
+.qbtn b { position: absolute; right: -6px; bottom: -6px; min-width: 18px; padding: 0 4px; border-radius: 9px; text-align: center;
+  font-family: "Cinzel"; font-size: 12px; line-height: 17px; color: #fff; background: #3a2a18; border: 1px solid var(--brass-d); text-shadow: 0 1px 2px #000; }
+.qbtn:hover { border-color: var(--brass-l); box-shadow: 0 0 8px #ecd08a88; }
+.qbtn.none { opacity: .45; }
+#idleBtn.alert { border-color: #ffd060; animation: idlePulse 1.2s ease-in-out infinite; }
+#idleBtn.alert b { background: #9a5a10; }
+@keyframes idlePulse { 50% { box-shadow: 0 0 12px #ffd060; } }
