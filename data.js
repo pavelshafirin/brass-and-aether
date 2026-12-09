@@ -1277,7 +1277,7 @@ window.GAME_DATA = {
    ],
    "supply": 6,
    "time": 1,
-   "hp": 900,
+   "hp": 650,
    "armor": 3,
    "speed": 2.0,
    "radius": 1.4,

@@ -3,7 +3,7 @@
 # (Edit the kinds here and run it again; everything else in the data files is left exactly as it is.)
 import json
 UNITS = {
-    "engine": {"name": "Nightrail Engine", "faction": "syndicate", "cost": [400, 300], "supply": 6, "time": 1, "hp": 900, "armor": 3,
+    "engine": {"name": "Nightrail Engine", "faction": "syndicate", "cost": [400, 300], "supply": 6, "time": 1, "hp": 650, "armor": 3,
                "speed": 2.0, "radius": 1.4, "dmg": 5, "range": 5.5, "cd": 0.5, "sight": 9, "tags": ["mech", "heavy", "rail"],
                "hotkey": "", "weapon": "gatling", "targets": "both", "turret": True, "turretTurn": 5, "armoredAsBuilding": True, "unpushable": True, "rail": True,
                "desc": "The Syndicate's armoured aether locomotive. Wreck it and the whole train is lost; let it reach the far tunnel and it escapes.",

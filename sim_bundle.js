@@ -9339,10 +9339,10 @@ function coop_track_at(tr, s) {
 // and speed, wave size, outpost garrisons and train escorts; ups: how fast the Syndicate's weapons improve (0 never);
 // t0: the first train (seconds), gap: between runs; bonus_hp: the courier's health; reward: on salvage and bonus.
 const COOP_LEVELS = {
-  "casual": { name: "Casual", need: 6, lose: 4, hp: 0.6, speed: 0.9, wave: 0.5, garrison: 0.6, escort: 0.5, ups: 0, t0: 360, gap: 195, bonus_hp: 0.7, reward: 1.2 },
-  "normal": { name: "Normal", need: 7, lose: 3, hp: 1.0, speed: 1.0, wave: 1.0, garrison: 1.0, escort: 1.0, ups: 0, t0: 330, gap: 185, bonus_hp: 1.0, reward: 1.0 },
-  "hard":   { name: "Hard", need: 7, lose: 3, hp: 1.35, speed: 1.08, wave: 1.4, garrison: 1.3, escort: 1.4, ups: 1, t0: 310, gap: 175, bonus_hp: 1.3, reward: 1.0 },
-  "brutal": { name: "Brutal", need: 8, lose: 2, hp: 1.75, speed: 1.15, wave: 1.9, garrison: 1.6, escort: 1.8, ups: 2, t0: 295, gap: 168, bonus_hp: 1.6, reward: 0.8 },
+  "casual": { name: "Casual", need: 6, lose: 4, hp: 0.6, speed: 0.9, wave: 0.5, garrison: 0.6, escort: 0.5, ups: 0, t0: 420, gap: 180, bonus_hp: 0.7, reward: 1.2 },
+  "normal": { name: "Normal", need: 7, lose: 3, hp: 1.0, speed: 1.0, wave: 1.0, garrison: 1.0, escort: 1.0, ups: 0, t0: 390, gap: 170, bonus_hp: 1.0, reward: 1.0 },
+  "hard":   { name: "Hard", need: 7, lose: 3, hp: 1.35, speed: 1.08, wave: 1.4, garrison: 1.3, escort: 1.4, ups: 1, t0: 360, gap: 165, bonus_hp: 1.3, reward: 1.0 },
+  "brutal": { name: "Brutal", need: 8, lose: 2, hp: 1.75, speed: 1.15, wave: 1.9, garrison: 1.6, escort: 1.8, ups: 2, t0: 335, gap: 160, bonus_hp: 1.6, reward: 0.8 },
 };
 const COOP_WARN = 45;          // a run is announced this many seconds ahead (line, tunnel, countdown)
 const COOP_WAVE_OFF = 80;      // a wave sets out this long after the previous run began: it lands between two trains
@@ -9350,7 +9350,9 @@ const COOP_WAVE_OFF = 80;      // a wave sets out this long after the previous r
 // The missions, by map id. Everything here is in tiles and seconds for Normal; COOP_LEVELS scales it.
 //   tracks: [name, control points]; a train runs a line from its first point (dir 1) or from its last (dir -1)
 //   outposts: drawn for the west half and mirrored (one on the centre line is not doubled): at (where the garrison
-//             stands), blds [kind, ox, oy], units {kind: count}
+//             stands), blds [kind, ox, oy], units {kind: count}. They hold the middle of the pass: the ground between
+//             the lines and the High Line's middle stretch, so a High Line train can only be met on the flanks until
+//             they are cleared; the Low Line can be followed all the way along its south side
 //   spawns: where waves set out (mirrored: the west ones march on the western commander); tunnels: the rail tunnel
 //           mouths later waves come out of as well
 //   bonus: the courier's flight path, and when (seconds) it sets out; reward [coal, aether] to each commander
@@ -9367,12 +9369,12 @@ const COOP_MISSIONS = {
       ["High Line", [[7.5, 40], [36, 36], [56, 30], [72, 28], [88, 30], [108, 36], [136.5, 40]]],
     ],
     outposts: [
-      { at: [38, 70], blds: [["blockhouse", 37, 65], ["tower", 41, 69]], units: { rifleman: 4, sentinel: 2 } },
-      { at: [50, 42], blds: [["blockhouse", 49, 37], ["tower", 45, 40], ["watchtower", 53, 41]], units: { archer: 3, rifleman: 3, walker: 1 } },
-      { at: [72, 76], blds: [["blockhouse", 66, 69], ["cannontower", 71, 73], ["watchtower", 71, 68]], units: { walker: 2, rifleman: 4, rocketeer: 2 } },
+      { at: [53, 59], blds: [["blockhouse", 52, 54]], units: { rifleman: 3, sentinel: 2 } },
+      { at: [50, 42], blds: [["blockhouse", 49, 37], ["watchtower", 53, 41]], units: { archer: 3, rifleman: 2 } },
+      { at: [72, 73], blds: [["blockhouse", 66, 66], ["cannontower", 71, 70], ["watchtower", 71, 64]], units: { walker: 2, rifleman: 4, rocketeer: 2 } },
     ],
     spawns: [[22, 5], [54, 5]],
-    bonus: { path: [[3, 101], [36, 100], [72, 93], [108, 100], [141, 101]], at: [570, 1125], reward: [250, 250] },
+    bonus: { path: [[3, 101], [36, 100], [72, 93], [108, 100], [141, 101]], at: [660, 1170], reward: [250, 250] },
     salvage: [40, 40],            // each commander, per Aether Wagon cracked open
   },
 };
@@ -9386,7 +9388,7 @@ function coop_run(k) {
   const escort = [null, null, { spider: 3, gyro: 2 }, { spider: 4, gyro: 3 }, { spider: 2, gyro: 2 },
                   { spider: 3, gyro: 3 }, { spider: 3, gyro: 3, wolf: 3, roc: 1 }][Math.min(k, 6)];
   // each run's engines are tougher than the last (the first paired run no tougher than the single train before it)
-  const hp = 1 + 0.4 * Math.min(k, 3) + 0.4 * Math.max(0, k - 4);
+  const hp = 1 + 0.35 * Math.min(k, 3) + 0.4 * Math.max(0, k - 4);
   if (k < 4) return [{ track: k % 2, dir: (k >> 1) % 2 ? -1 : 1, cars, escort, hp }];
   const d = k % 2 ? -1 : 1;
   return [{ track: 0, dir: d, cars, escort, hp }, { track: 1, dir: -d, cars, escort, hp }];
@@ -9820,8 +9822,9 @@ class CoopDirector {
     for (const b of g.ents.values()) {
       if (b.owner !== this.foe || !b.is_bld || b.dead) continue;
       let f = first(forts, (q) => Math.hypot(q.x - b.x, q.y - b.y) < 12 * T);
-      if (!f) { f = { x: b.x, y: b.y, str: 0, guns: [], n: 0 }; forts.push(f); }
+      if (!f) { f = { x: b.x, y: b.y, str: 0, guns: [], blds: [], n: 0 }; forts.push(f); }
       f.x = (f.x * f.n + b.x) / (f.n + 1); f.y = (f.y * f.n + b.y) / (f.n + 1); f.n += 1;
+      f.blds.push([b.x, b.y]);
       f.str += W8[b.kind] ?? 2;
       if (b.data.dmg) f.guns.push([b.x, b.y, (b.data.range + 1.5) * T]);
     }
@@ -9950,9 +9953,9 @@ class CoopDirector {
 // goes through this.cmd({c, ids, x, y, tid, ...}). Two rules are applied to those orders:
 //   * the ordinary play may send the army no further than COOP_LEASH tiles from its own buildings: there is no
 //     enemy base to attack, and a wave walking off across the map would only run into the outposts piecemeal;
-//   * while units are out on a mission errand (meeting a train, chasing the courier, helping the other commander,
-//     storming an outpost), the ordinary army orders for them are held back, and the last one is given when the
-//     errand ends.
+//   * while units are out on a mission errand (seeing off raiders at home, meeting a train, chasing the courier,
+//     helping the other commander, storming an outpost), the ordinary army orders for them are held back, and the
+//     last one is given when the errand ends.
 // Everything else (workers, production, research, abilities) passes untouched. The director calls coop_think()
 // twice a second.
 const COOP_ARMY_CMDS = new Set(["move", "amove", "attack", "patrol", "hold", "stop"]);
@@ -9966,7 +9969,7 @@ function coop_ai_class(Base) {
       this.co_last = new Map();         // id -> the errand order it has (not repeated every think)
       this.co_held = new Map();         // id -> the ordinary order held back meanwhile
       this.co_blds = [];                // our buildings' positions (for the leash), refreshed every think
-      this.co_task = null;              // what it is doing, for the tests: train | stage | bonus | help | outpost | null
+      this.co_task = null;              // what it is doing, for the tests: defend | train | stage | bonus | help | outpost | null
     }
 
     cmd(m) {
@@ -10018,13 +10021,24 @@ function coop_ai_class(Base) {
       this.co_blds = blds;
       this.co_note = "";                 // why it holds back, for the tests
       let task = null;
-      const th = co.threat[me], tha = co.threat[other];
+      const th = co.threat[me], tha = co.threat[other], sup_all = sup;
+      // While an errand is on, it is run by the body of troops that set out (and whoever is near them): units
+      // made meanwhile stay with the ordinary play at home instead of trailing after it one by one.
+      let body = army.filter((u) => this.co_ids.has(u.id));
+      if (body.length) {
+        let bx = 0, by = 0, bs = 0;
+        for (const u of body) { const w = u.data.supply || 1; bs += w; bx += u.x * w; by += u.y * w; }
+        bx /= bs; by /= bs;
+        body = army.filter((u) => this.co_ids.has(u.id) || Math.hypot(u.x - bx, u.y - by) < 14 * T);
+        sup = 0; cx = 0; cy = 0; spd = 0;
+        for (const u of body) { const w = u.data.supply || 1; sup += w; cx += u.x * w; cy += u.y * w; spd += g.stat_speed(u) * w; }
+      } else body = army;
       if (sup) { cx /= sup; cy /= sup; spd = Math.max(1.2 * T, spd / sup); }
       const reach = (x, y) => Math.hypot(x - cx, y - cy) * 1.15 / spd;         // seconds for the army to get there, roughly
       // an outpost is kept clear of (its guns' reach, and near enough to be drawn into a fight with its garrison)
       // until the army is a match for it; then it is simply fought
       const strong = (f) => sup >= 1.5 * f.str + 6;
-      const hot = (x, y) => co.forts.some((f) => !strong(f) && Math.hypot(f.x - x, f.y - y) < 12 * T) || (co.danger(x, y) && co.forts.some((f) => !strong(f) && Math.hypot(f.x - x, f.y - y) < 18 * T));
+      const hot = (x, y) => co.forts.some((f) => !strong(f) && f.blds.some((b) => Math.hypot(b[0] - x, b[1] - y) < 13 * T));
       // can the army walk straight to (x, y) without passing such an outpost?
       const clear = (x, y) => {
         const n = Math.ceil(Math.hypot(x - cx, y - cy) / (2 * T));
@@ -10032,8 +10046,10 @@ function coop_ai_class(Base) {
         return true;
       };
       // (with its own base under real attack it does nothing here: the ordinary defence has the army)
-      if (!(army.length && sup >= 4 && hall)) this.co_note = "no army";
-      else if (th.sup >= Math.max(3, 0.12 * sup)) this.co_note = "base under attack";
+      // Raiders at our own buildings come first, with everything we have. (The ordinary play would see to them too,
+      // but held at home while it wants to march on an enemy base, it can stand about beside a raid.)
+      if (army.length && hall && th.sup >= Math.max(3, 0.12 * sup_all)) { task = { t: "defend", x: th.x, y: th.y }; body = army; }
+      else if (!(body.length && sup >= 4 && hall)) this.co_note = "no army";
       else {
         const live = co.live_trains();
         if (live.length) {
@@ -10063,7 +10079,7 @@ function coop_ai_class(Base) {
         }
         if (!task && co.bonus.id != null) {
           const b = g.ents.get(co.bonus.id);
-          if (b && army.some((u) => g.can_engage(u, b))) task = { t: "bonus", b };
+          if (b && body.some((u) => g.can_engage(u, b))) task = { t: "bonus", b };
         }
         if (!task && tha.sup >= 4 && g.players[other].alive && clear(tha.x, tha.y)) task = { t: "help", x: tha.x, y: tha.y };
         if (!task && !co.warn) {
@@ -10077,11 +10093,12 @@ function coop_ai_class(Base) {
           if (best && (co.next_run - now) / TICK > reach(best.x, best.y) + 30) task = { t: "outpost", x: best.x, y: best.y };
         }
       }
+      if (!task && army.length && hall && th.sup > 0) { task = { t: "defend", x: th.x, y: th.y }; body = army; }       // a stray raider or two
       const out = new Set();
       if (task && task.t === "train") {
         const tr = task.tr, eng = tr.cars[0].st === 1 ? g.ents.get(tr.cars[0].id) : null;
         const near = [], far = [];
-        for (const u of army) {
+        for (const u of body) {
           if (eng && !g.can_engage(u, eng)) continue;
           out.add(u.id);
           if (eng && Math.hypot(u.x - eng.x, u.y - eng.y) < 11 * T && g.visible_to(me, eng) && !hot(u.x, u.y)) near.push(u); else far.push(u);
@@ -10090,7 +10107,7 @@ function coop_ai_class(Base) {
         this.co_send(far, `m${Math.round(task.x / (2 * T))},${Math.round(task.y / (2 * T))}`, { c: "amove", x: task.x, y: task.y });
       } else if (task && task.t === "bonus") {
         const b = task.b, near = [], far = [];
-        for (const u of army) {
+        for (const u of body) {
           if (!g.can_engage(u, b)) continue;
           out.add(u.id);
           if (Math.hypot(u.x - b.x, u.y - b.y) < 12 * T && g.visible_to(me, b)) near.push(u); else far.push(u);
@@ -10101,8 +10118,8 @@ function coop_ai_class(Base) {
         const fx = Math.min(Math.max(b.x + Math.cos(b.face) * lead, T), (W - 1) * T), fy = Math.min(Math.max(b.y + Math.sin(b.face) * lead, T), (H - 1) * T);
         this.co_send(far, `m${Math.round(fx / (3 * T))},${Math.round(fy / (3 * T))}`, { c: "amove", x: fx, y: fy });
       } else if (task) {
-        for (const u of army) out.add(u.id);
-        this.co_send(army, `m${Math.round(task.x / (3 * T))},${Math.round(task.y / (3 * T))}`, { c: "amove", x: task.x, y: task.y });
+        for (const u of body) out.add(u.id);
+        this.co_send(body, `m${Math.round(task.x / (3 * T))},${Math.round(task.y / (3 * T))}`, { c: "amove", x: task.x, y: task.y });
       }
       // errands over: those units go back to what the ordinary play last wanted of them (else home)
       const freed = [];
