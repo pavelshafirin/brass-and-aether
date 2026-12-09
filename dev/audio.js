@@ -11,6 +11,8 @@
 //     drift [minutes]  ten minutes of the clock layer: are the last ticks where the tempo says?
 //     mix              a big battle over battle music through the whole mix: clipping, and each bus's level
 //     live [secs] [title|game] [heat]   the real-time engine: scheduling cost, sources alive (a leak shows as growth)
+//     cost             what the audio thread pays: ms of rendering per second of sound for the music's states and for
+//                      battles' effects (10 = 1% of a core), next to a yardstick
 //     wav <dir>        writes title.wav, battle.wav, calm.wav, adaptive.wav, victory.wav, defeat.wav and sfx-*.wav
 // Bands are the share of energy below 120 Hz / to 500 / to 2 kHz / to 6 kHz / above.
 "use strict";
@@ -28,7 +30,7 @@ function table(rows, cols) {
   const jobs = [];
   for (let i = 0; i < a.length; i++) {
     if (a[i] === "--base") base = a[++i]; else if (a[i] === "--port") port = Number(a[++i]);
-    else { const job = [a[i]]; while (i + 1 < a.length && !/^(--|sfx$|sizes$|levels$|music$|layers$|seam$|drift$|mix$|live$|wav$)/.test(a[i + 1])) job.push(a[++i]); jobs.push(job); }
+    else { const job = [a[i]]; while (i + 1 < a.length && !/^(--|sfx$|sizes$|levels$|music$|layers$|seam$|drift$|mix$|live$|cost$|wav$)/.test(a[i + 1])) job.push(a[++i]); jobs.push(job); }
   }
   if (!jobs.length) { console.log(fs.readFileSync(__filename, "utf8").split("\n").slice(0, 17).join("\n")); return; }
   const b = await launch({ port, width: 1000, height: 700 });
@@ -56,6 +58,7 @@ function table(rows, cols) {
       else if (what === "seam") for (const f of ["title", "game"]) console.log(JSON.stringify(await b.eval(`AUD.seam("${f}")`)));
       else if (what === "drift") console.log(JSON.stringify(await b.eval(`AUD.drift(${Number(args[0]) || 10})`)));
       else if (what === "mix") { const r = await b.eval("AUD.mix()"); table(Object.entries(r).map(([k, v]) => Object.assign(v, { name: k })), ["name", "peak", "rms", "lufs", "k400", "centroid", "bands", "clip"]); }
+      else if (what === "cost") console.log(JSON.stringify(await b.eval("AUD.cost()"), null, 1));
       else if (what === "live") console.log(JSON.stringify(await b.eval(`AUD.live(${Number(args[0]) || 30}, ${JSON.stringify(args[1] || "game")}, ${Number(args[2]) || 0})`)));
       else if (what === "wav") {
         const dir = args[0] || ".";

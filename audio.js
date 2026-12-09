@@ -32,7 +32,7 @@ const SFX = (() => {
   // how many of one sound may ring at once (default 4), and of everything on the battlefield
   const POLY = { cannon: 3, boom: 5, flame: 3, dragonfire: 2, breath: 2, rocket: 3, mortar: 2, bolt: 2, sniper: 3, atk_dreadnought: 2, atk_landship: 2, die_building: 2, die_grove: 2, die_mech: 3,
     stomp: 2, lightning: 2, heal: 2, build_concord: 2, build_court: 2, entangle: 2 };
-  const MAX_SFX = 26;
+  const MAX_SFX = 22;
   // battlefield sounds that tell the music a fight is on (SFX.at): weapons, impacts and deaths
   const CALM = /^(b_|build_|heal|morph|mitedrop|takeoff|sacrifice|bloomheal|ward$|mark|blink|place)/;
 
@@ -42,18 +42,25 @@ const SFX = (() => {
 
   // ---- impulse response for the reverbs: decaying noise that darkens as it dies, a few early echoes at the front ----
   function makeIR(ctx, secs, bright) {
-    const sr = ctx.sampleRate, n = Math.floor(sr * secs), buf = ctx.createBuffer(2, n, sr);
-    for (let ch = 0; ch < 2; ch++) {
-      const d = buf.getChannelData(ch);
-      let lp = 0;
-      for (let i = 0; i < n; i++) {
-        const x = i / n, a = Math.max(0.02, (bright || 0.5) * (1 - x * 0.85));       // the low-pass closes over the tail
-        lp += a * ((Math.random() * 2 - 1) - lp);
-        d[i] = lp * Math.pow(1 - x, 1.5) * Math.exp(-x * 4.2) * Math.min(1, i / (sr * 0.004));
-      }
-      for (let k = 0; k < 6; k++) { const at = Math.floor(sr * (0.007 + 0.011 * k + 0.004 * ch + Math.random() * 0.006)); if (at < n) d[at] += (k % 2 ? -0.5 : 0.5) / (k + 1); }
+    const sr = ctx.sampleRate, n = Math.floor(sr * secs), buf = ctx.createBuffer(1, n, sr), d = buf.getChannelData(0);
+    let lp = 0;
+    for (let i = 0; i < n; i++) {
+      const x = i / n, a = Math.max(0.02, (bright || 0.5) * (1 - x * 0.85));       // the low-pass closes over the tail
+      lp += a * ((Math.random() * 2 - 1) - lp);
+      d[i] = lp * Math.pow(1 - x, 1.5) * Math.exp(-x * 4.2) * Math.min(1, i / (sr * 0.004));
     }
+    for (let k = 0; k < 6; k++) { const at = Math.floor(sr * (0.007 + 0.011 * k + Math.random() * 0.006)); if (at < n) d[at] += (k % 2 ? -0.5 : 0.5) / (k + 1); }
     return buf;
+  }
+  // A reverb: { in, out }. One mono convolution (a stereo one costs four times as much, measured), made wide
+  // afterwards by sending the right side a few milliseconds late.
+  function makeReverb(ctx, secs, bright, level) {
+    const input = ctx.createGain(), conv = ctx.createConvolver(), out = ctx.createGain(), late = ctx.createDelay(0.05), merge = ctx.createChannelMerger(2);
+    conv.channelCount = 1; conv.channelCountMode = "explicit";
+    conv.buffer = makeIR(ctx, secs, bright);
+    late.delayTime.value = 0.019; out.gain.value = level;
+    input.connect(conv); conv.connect(merge, 0, 0); conv.connect(late); late.connect(merge, 0, 1); merge.connect(out);
+    return { in: input, out };
   }
   // a rig: the buses, limiter and reverb on one context. opt.raw leaves the limiter and clipper out, opt.defaults
   // sets the buses to the default slider positions whatever the player has saved (both for measurements).
@@ -80,10 +87,8 @@ const SFX = (() => {
       r.limiter = lim;
     }
     r.bus.music.connect(r.master);
-    r.revIn = ctx.createGain();
-    const rev = ctx.createConvolver(); rev.buffer = makeIR(ctx, 1.25, 0.55);
-    const revOut = ctx.createGain(); revOut.gain.value = 0.8;
-    r.revIn.connect(rev); rev.connect(revOut); revOut.connect(r.bus.sfx);
+    const rev = makeReverb(ctx, 1.25, 0.55, 1.1);
+    r.revIn = rev.in; rev.out.connect(r.bus.sfx);
     r.noise = ctx.createBuffer(1, ctx.sampleRate * 2, ctx.sampleRate);
     const d = r.noise.getChannelData(0);
     for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
@@ -119,10 +124,13 @@ const SFX = (() => {
     g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
   }
   function noise(t, dur, type, f0, f1, gain, q, attack) {
+    // Kept cheap, because a battle makes hundreds of these: the noise is played as recorded (a random starting
+    // point is variety enough; another speed would mean resampling), and only a long sweep moves its filter (a
+    // moving filter is recomputed every sample); a short burst gets a fixed one in the middle of its sweep.
     const src = ac.createBufferSource(); src.buffer = cur.noise; src.loop = true;
-    src.playbackRate.value = 0.7 + Math.random() * 0.6;
     const f = ac.createBiquadFilter(); f.type = type; f.Q.value = q || 0.9;
-    f.frequency.setValueAtTime(f0 * pv, t); f.frequency.exponentialRampToValueAtTime(Math.max(20, f1 * pv), t + dur);
+    if (dur < 0.16 || f0 === f1) f.frequency.value = Math.max(20, Math.sqrt(f0 * f1) * pv);
+    else { f.frequency.setValueAtTime(f0 * pv, t); f.frequency.exponentialRampToValueAtTime(Math.max(20, f1 * pv), t + dur); }
     const g = ac.createGain(); env(g, t, gain, attack || 0.004, dur);
     src.connect(f); f.connect(g); g.connect(out);
     go(src, t, t + dur + 0.05, Math.random() * 1.5);
@@ -170,9 +178,9 @@ const SFX = (() => {
     banjo: { t60: 0.75, bright: 1, s: 0.22, pick: 0.13, body: 0.3 },
     lute: { t60: 1.4, bright: 0.55, s: 0.42, pick: 0.2 },
   };
-  const KS_RATE = 48000, pluckCache = new Map();
-  function ksRender(f, o) {
-    const sr = KS_RATE, t60 = o.t60 * (f < 180 ? 1.25 : f > 700 ? 0.6 : 1), n = Math.floor(sr * Math.min(4, t60 * 1.15 + 0.15)), y = new Float32Array(n);
+  const pluckCache = new Map();
+  function ksRender(f, o, sr) {
+    const t60 = o.t60 * (f < 180 ? 1.25 : f > 700 ? 0.6 : 1), n = Math.floor(sr * Math.min(4, t60 * 1.15 + 0.15)), y = new Float32Array(n);
     for (const cents of (o.pair ? [-o.pair, o.pair] : [0])) {
       const ff = f * Math.pow(2, cents / 1200), N = sr / ff, s = o.s, L = Math.max(2, Math.floor(N - s - 0.1)), d = N - s - L, c = (1 - d) / (1 + d);
       const line = new Float32Array(L), a = 0.12 + 0.88 * o.bright;
@@ -200,13 +208,14 @@ const SFX = (() => {
     for (let i = 0; i < n; i++) y[i] *= (0.9 / pk) * Math.min(1, (n - i) / fade);
     return y;
   }
-  function pluckBuf(kind, midi) {
+  // rate: the sample rate of the context it will play in (a buffer at another rate would be resampled on every play)
+  function pluckBuf(kind, midi, rate) {
     midi = Math.max(24, Math.min(100, midi));
-    const key = kind + midi;
+    const key = kind + midi + "@" + rate;
     let b = pluckCache.get(key);
     if (!b) {
-      const y = ksRender(440 * Math.pow(2, (midi - 69) / 12), PLUCK[kind]);
-      b = new AudioBuffer({ length: y.length, sampleRate: KS_RATE, numberOfChannels: 1 });
+      const y = ksRender(440 * Math.pow(2, (midi - 69) / 12), PLUCK[kind], rate);
+      b = new AudioBuffer({ length: y.length, sampleRate: rate, numberOfChannels: 1 });
       b.getChannelData(0).set(y);
       pluckCache.set(key, b);
     }
@@ -214,7 +223,7 @@ const SFX = (() => {
   }
   function pluck(t, f, gain, kind) {
     const midi = Math.round(69 + 12 * Math.log2(f / 440)), src = ac.createBufferSource();
-    src.buffer = pluckBuf(kind || "harp", midi);
+    src.buffer = pluckBuf(kind || "harp", midi, ac.sampleRate);
     src.playbackRate.value = pv * f / (440 * Math.pow(2, (midi - 69) / 12));
     const g = ac.createGain(); g.gain.value = gain;
     src.connect(g); g.connect(out);
@@ -298,7 +307,8 @@ const SFX = (() => {
   function debris(t, g, n, dur, wooden) {
     for (let i = 0; i < n; i++) {
       const dt = t + Math.pow(Math.random(), 0.7) * dur, a = g * (1 - (dt - t) / dur * 0.6);
-      if (wooden) wood(dt, a * 0.6, 300 + Math.random() * 500); else { metal(dt, a * 0.7, 500 + Math.random() * 1300, 0.12, [1, 2.7]); noise(dt, 0.03, "bandpass", 2600, 1800, 0.2 * a, 0.8); }
+      if (wooden) { const f = 300 + Math.random() * 500; tone(dt, "sine", f, f * 0.96, 0.075, 0.18 * a, 0.001); noise(dt, 0.014, "bandpass", f * 3.2, f * 3, 0.11 * a, 2); }
+      else { const f = 500 + Math.random() * 1300; tone(dt, "sine", f, f * 0.995, 0.12, 0.11 * a, 0.001); noise(dt, 0.03, "bandpass", 2600, 1800, 0.2 * a, 0.8); }
     }
   }
 
@@ -923,7 +933,7 @@ const SFX = (() => {
   if (typeof document !== "undefined") document.addEventListener("click", (e) => { if (e.target.closest && e.target.closest("#lobby button, #menu button, #over button")) fire("click", 1); });
 
   const has = (name) => !!defs[name];
-  return { play, at, select, order, built, ready, message, death, stinger, setVolume, has, init, emit, makeRig, makeIR, pluckBuf, busGain,
+  return { play, at, select, order, built, ready, message, death, stinger, setVolume, has, init, emit, makeRig, makeReverb, pluckBuf, busGain,
     get volume() { return VOL.sfx; }, vol: (bus) => VOL[bus], get rig() { return live; },
     names: () => Object.keys(defs), LEVEL, busOf: (name) => (UI.has(name) || isVoice(name) ? "ui" : "sfx") };
 })();

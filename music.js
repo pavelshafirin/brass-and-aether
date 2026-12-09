@@ -16,7 +16,8 @@
 // live oscillators. Notes are scheduled a beat at a time, half a second ahead, from a timer.
 "use strict";
 const MUSIC = (() => {
-  const BPM = 100, SPB = 60 / BPM, BAR = 4 * SPB, STEP = SPB / 4, SR = 48000;
+  const BPM = 100, SPB = 60 / BPM, BAR = 4 * SPB, STEP = SPB / 4;
+  let SR = 48000;              // the sample rate of the context being written for; every buffer is made at it
   const hz = (m) => 440 * Math.pow(2, (m - 69) / 12);
   const smooth = (a, b, x) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
   const _ = null;
@@ -74,30 +75,32 @@ const MUSIC = (() => {
   };
   const ACC = [1, 0.45, 0.55, 0.85, 0.45, 0.55, 0.8, 0.5, 1, 0.45, 0.55, 0.85, 0.45, 0.55, 0.8, 0.5];
 
-  // The layers. send: how much goes to the hall; lp / hp: a fixed filter on the whole layer; pan; trim: the layer's
+  // The layers. send: how much goes to the hall; lp / hp / hs [Hz, dB shelf]: fixed filters on the whole layer; sat: its
+  // peaks are rounded off (many short notes landing together spike far above their loudness); pan; trim: the layer's
   // loudness at level 1 (set with dev/audio.html so the layers balance).
   const LAYER = {
-    pad: { send: 0.5, lp: 2600, pan: 0, trim: 0.77 },          // string ensemble: sustained chords, the long melody lines
-    organ: { send: 0.55, lp: 3000, pan: 0, trim: 0.155 },
-    bass: { send: 0.12, lp: 1400, pan: 0, trim: 0.27 },         // the pedal, and the pulse in battle
+    pad: { send: 0.5, lp: 2600, pan: 0, trim: 0.9 },          // string ensemble: sustained chords, the long melody lines
+    organ: { send: 0.55, lp: 3000, pan: 0, trim: 0.4 },
+    bass: { send: 0.12, lp: 1400, pan: 0, trim: 0.23 },         // the pedal, and the pulse in battle
     tick: { send: 0.12, pan: 0.12, trim: 1.5 },               // the clockwork
     pluck: { send: 0.3, pan: -0.35, trim: 1.4 },              // cimbalom, harp, banjo
     keys: { send: 0.28, pan: 0.3, trim: 2.0 },                // the saloon piano
     solo: { send: 0.4, pan: -0.12, trim: 0.2 },              // the fiddle
-    ost: { send: 0.3, lp: 4500, hp: 140, pan: 0.18, trim: 3.0 },  // spiccato strings
-    brass: { send: 0.45, pan: 0.2, trim: 0.265 },
-    perc: { send: 0.3, pan: 0, trim: 0.6 },
+    ost: { send: 0.3, lp: 5000, hp: 140, hs: [1400, 6], sat: 1, pan: 0.18, trim: 3.4 },  // spiccato strings
+    brass: { send: 0.45, hs: [1300, 4], pan: 0.2, trim: 1.1 },
+    perc: { send: 0.3, pan: 0, trim: 0.68 },
     // the cues play past the loop's fader
-    cStr: { send: 0.5, lp: 2600, cue: 1, trim: 0.8 }, cBrass: { send: 0.45, cue: 1, trim: 0.3 }, cPerc: { send: 0.3, cue: 1, trim: 0.6 },
+    cStr: { send: 0.5, lp: 2600, cue: 1, trim: 0.8 }, cBrass: { send: 0.45, cue: 1, trim: 1.0 }, cPerc: { send: 0.3, cue: 1, trim: 0.6 },
     cSolo: { send: 0.45, cue: 1, trim: 0.24 }, cPluck: { send: 0.35, cue: 1, trim: 1.2 },
   };
   const LOOP_LAYERS = ["pad", "organ", "bass", "tick", "pluck", "keys", "solo", "ost", "brass", "perc"];
   // On the title screen nothing competes with the music, so it plays this much louder than under a battle.
-  const TITLE_GAIN = 1.8;
+  const TITLE_GAIN = 1.5;
 
-  // In the game arrangement a layer's level is its calm level (a section may override it) cross-faded to its
-  // battle level as the intensity crosses the layer's window [starts, full].
-  const CALM = { pad: 0.7, bass: 0.5, tick: 0.55 };
+  // In the game arrangement a layer's level is its calm level (a section may override it; all of them times CALM_GAIN,
+  // which sets how present the calm music is) cross-faded to its battle level as the intensity crosses the layer's
+  // window [starts, full].
+  const CALM = { pad: 0.7, bass: 0.5, tick: 0.55 }, CALM_GAIN = 1.45;
   const BATTLE = { pad: 0.65, organ: 0.4, bass: 1, tick: 0.6, pluck: 0.3, ost: 1, brass: 1, perc: 1 };
   const RISE = { pad: [0, 1], tick: [0, 1], bass: [0.22, 0.55], ost: [0.15, 0.5], pluck: [0.2, 0.6], keys: [0.2, 0.45], solo: [0.2, 0.45], perc: [0.3, 0.8], brass: [0.42, 0.9], organ: [0.6, 1] };
 
@@ -171,8 +174,12 @@ const MUSIC = (() => {
   // =====================================================================================
   // Instruments
   // =====================================================================================
+  // Buffers are made at the context's sample rate and always played at their recorded speed: a source that has to
+  // be resampled costs ten times as much on the audio thread (measured, dev/audio.html). So there is one buffer
+  // per pitch, not one per few semitones bent to fit.
   const cache = new Map();
   function buffer(key, make) {
+    key += "@" + SR;
     let b = cache.get(key);
     if (!b) {
       const y = make();
@@ -187,7 +194,7 @@ const MUSIC = (() => {
   // whole number of turns), so it can be held for any length. Low notes get a longer loop: a few cents is very
   // little there, and the beating between the players must still be slow and different for each pair.
   function strRender(f) {
-    const secs = f < 125 ? 4 : 2, n = SR * secs, y = new Float32Array(n), cents = [-13, -6, 0, 5, 12], amp = [0.7, 0.9, 1, 0.9, 0.7], used = new Set();
+    const secs = f < 108 ? 4 : f < 255 ? 2 : 1, n = SR * secs, y = new Float32Array(n), cents = [-13, -6, 0, 5, 12], amp = [0.7, 0.9, 1, 0.9, 0.7], used = new Set();
     for (let k = 0; k < 5; k++) {
       let ff = Math.round(f * Math.pow(2, cents[k] / 1200) * secs) / secs;
       while (used.has(ff)) ff += (k < 2 ? -1 : 1) / secs;
@@ -202,7 +209,13 @@ const MUSIC = (() => {
     }
     return normalise(y, 0.5);
   }
-  function strBuf(midi) { const base = Math.round(midi / 3) * 3; return { buf: buffer("str" + base, () => strRender(hz(base))), f: hz(base) }; }
+  const strBuf = (midi) => buffer("str" + midi, () => strRender(hz(midi)));
+  // an organ pipe holding one note: a few drawbars, as a one-second loop (the pitch is rounded to a whole Hz to close it)
+  function organRender(f) {
+    const n = SR, y = new Float32Array(n), f0 = Math.round(f);
+    [1, 0.55, 0.3, 0.22, 0, 0.12, 0, 0.07].forEach((a, k) => { if (!a) return; const w = 2 * Math.PI * f0 * (k + 1) / SR, p = Math.random() * 6; for (let i = 0; i < n; i++) y[i] += a * Math.sin(w * i + p); });
+    return normalise(y, 0.5);
+  }
   // A saloon upright: three strings per note that have drifted apart, stiff strings (the upper partials run sharp),
   // a felt thump at the front. Each partial is a ringing two-pole resonator started with a kick.
   function pianoRender(midi) {
@@ -306,27 +319,27 @@ const MUSIC = (() => {
     src.connect(g); g.connect(m.layers[layer].in);
     start(m, src, t, end);
   }
-  const pluck = (m, layer, inst, midi, t, vel, cut) => samp(m, layer, SFX.pluckBuf(inst, midi), t, vel, 1, cut);
+  const pluck = (m, layer, inst, midi, t, vel, cut) => samp(m, layer, SFX.pluckBuf(inst, midi, SR), t, vel, 1, cut);
   const piano = (m, layer, midi, t, vel, cut) => samp(m, layer, buffer("pno" + midi, () => pianoRender(midi)), t, vel, 1, cut);
-  const drum = (m, layer, name, t, vel, rate) => samp(m, layer, kit(name), t, vel, (rate || 1) * (0.985 + Math.random() * 0.03));
+  const drum = (m, layer, name, t, vel, rate) => samp(m, layer, kit(name), t, vel * (0.92 + Math.random() * 0.16), rate || 1);
   // strings, held (att and rel in seconds) ...
   function strNote(m, layer, midi, t, dur, vel, att, rel) {
-    const ctx = m.ctx, b = strBuf(midi), src = ctx.createBufferSource(), g = ctx.createGain();
-    src.buffer = b.buf; src.loop = true; src.playbackRate.value = hz(midi) / b.f;
+    const ctx = m.ctx, src = ctx.createBufferSource(), g = ctx.createGain();
+    src.buffer = strBuf(midi); src.loop = true;
     const end = adsr(m, g, t, att, vel, dur, rel);
     src.connect(g); g.connect(m.layers[layer].in);
-    start(m, src, t, end, Math.random() * b.buf.duration);
+    start(m, src, t, end, Math.random() * src.buffer.duration);
   }
   // ... and off the string: a short bite that rings for len seconds
   function spic(m, layer, midi, t, vel, len) {
-    const ctx = m.ctx, b = strBuf(midi), src = ctx.createBufferSource(), g = ctx.createGain();
-    src.buffer = b.buf; src.loop = true; src.playbackRate.value = hz(midi) / b.f;
+    const ctx = m.ctx, src = ctx.createBufferSource(), g = ctx.createGain();
+    src.buffer = strBuf(midi); src.loop = true;
     g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(vel, t + 0.007); g.gain.setTargetAtTime(0, t + 0.015, len / 3);
     src.connect(g); g.connect(m.layers[layer].in);
-    start(m, src, t, t + len * 2 + 0.03, Math.random() * b.buf.duration);
+    start(m, src, t, t + len * 2 + 0.03, Math.random() * src.buffer.duration);
   }
-  // brass: two saws through a low-pass that opens with the breath. o.swell: a long crescendo that is cut off;
-  // otherwise a tongued note that settles.
+  // brass: a section's saws (the same loop the strings use) through a low-pass that opens with the breath, which is
+  // what makes it brass. o.swell: a long crescendo that is cut off; otherwise a tongued note that settles.
   function brassNote(m, layer, midi, t, dur, vel, o) {
     const ctx = m.ctx, f = hz(midi), lp = ctx.createBiquadFilter(), g = ctx.createGain();
     lp.type = "lowpass"; lp.Q.value = 0.9;
@@ -342,15 +355,16 @@ const MUSIC = (() => {
       g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(vel, t + 0.05); g.gain.setTargetAtTime(vel * 0.75, t + 0.06, 0.25); g.gain.setTargetAtTime(0, t + Math.max(0.08, dur), 0.06);
       end = t + Math.max(0.08, dur) + 0.35;
     }
-    for (const c of [-6, 6]) { const o2 = ctx.createOscillator(); o2.type = "sawtooth"; o2.frequency.value = f; o2.detune.value = c; o2.connect(lp); start(m, o2, t, end); }
+    const src = ctx.createBufferSource(); src.buffer = strBuf(midi); src.loop = true; src.connect(lp);
+    start(m, src, t, end, Math.random() * src.buffer.duration);
     lp.connect(g); g.connect(m.layers[layer].in);
   }
   function organNote(m, layer, midi, t, dur, vel) {
-    const ctx = m.ctx, o = ctx.createOscillator(), g = ctx.createGain();
-    o.setPeriodicWave(m.organWave); o.frequency.value = hz(midi);
+    const ctx = m.ctx, o = ctx.createBufferSource(), g = ctx.createGain();
+    o.buffer = buffer("org" + midi, () => organRender(hz(midi))); o.loop = true;
     const end = adsr(m, g, t, 1.0, vel, dur, 1.4);
     o.connect(g); g.connect(m.layers[layer].in);
-    start(m, o, t, end);
+    start(m, o, t, end, Math.random());
   }
   function sub(m, layer, midi, t, dur, vel, att) {
     const ctx = m.ctx, o = ctx.createOscillator(), g = ctx.createGain();
@@ -407,23 +421,26 @@ const MUSIC = (() => {
     m.post = ctx.createGain(); m.post.connect(rig.bus.music);
     m.fade = ctx.createGain(); m.fade.connect(m.post);                 // the loop's fader (and its twin on the way to the hall)
     m.fadeW = ctx.createGain();
-    const hall = ctx.createConvolver(), ret = ctx.createGain();
-    hall.buffer = SFX.makeIR(ctx, 2.8, 0.4); ret.gain.value = 0.9;
-    m.fadeW.connect(hall); hall.connect(ret); ret.connect(m.post);
+    const rev = SFX.makeReverb(ctx, 2.8, 0.4, 1.25), hall = rev.in;
+    m.fadeW.connect(hall); rev.out.connect(m.post);
     for (const name in LAYER) {
       const o = LAYER[name], L = { in: ctx.createGain() };
       L.in.gain.value = o.cue ? o.trim : 0;
       let tail = L.in;
+      if (o.sat) {
+        const w = ctx.createWaveShaper(), c = new Float32Array(1025), pre = ctx.createGain();
+        for (let i = 0; i < 1025; i++) c[i] = Math.tanh((i / 512 - 1) * 4);          // the curve spans inputs of -4..4
+        w.curve = c; pre.gain.value = 0.25;
+        tail.connect(pre); pre.connect(w); tail = w;
+      }
       if (o.hp) { const f = ctx.createBiquadFilter(); f.type = "highpass"; f.frequency.value = o.hp; f.Q.value = 0.5; tail.connect(f); tail = f; }
       if (o.lp) { const f = ctx.createBiquadFilter(); f.type = "lowpass"; f.frequency.value = o.lp; f.Q.value = 0.6; tail.connect(f); tail = f; }
+      if (o.hs) { const f = ctx.createBiquadFilter(); f.type = "highshelf"; f.frequency.value = o.hs[0]; f.gain.value = o.hs[1]; tail.connect(f); tail = f; }
       if (o.pan && ctx.createStereoPanner) { const p = ctx.createStereoPanner(); p.pan.value = o.pan; tail.connect(p); tail = p; }
       tail.connect(o.cue ? m.post : m.fade);
       const s = ctx.createGain(); s.gain.value = o.send; tail.connect(s); s.connect(o.cue ? hall : m.fadeW);
       m.layers[name] = L;
     }
-    // drawbars: a soft pipe organ, mostly fundamental and octaves
-    const amps = [0, 1, 0.55, 0.3, 0.22, 0, 0.12, 0, 0.07];
-    m.organWave = ctx.createPeriodicWave(new Float32Array(amps.length), new Float32Array(amps));
     return m;
   }
 
@@ -557,12 +574,15 @@ const MUSIC = (() => {
     q.advance = (until) => { while (q.t0 + q.n * SPB < until) step(q); };
     return q;
   }
+  const boost = {};              // per layer, how much of CALM_GAIN applies right now (loudness only: the players
+                                 // go by the level itself, so calm bars stay sparse)
   function levels(sec, i, game) {
     if (!game) return sec.orch;
     const lv = {};
     for (const L of LOOP_LAYERS) {
       const calm = (sec.calm && sec.calm[L] !== undefined ? sec.calm[L] : CALM[L]) || 0, w = smooth(RISE[L][0], RISE[L][1], i);
       lv[L] = calm + ((BATTLE[L] || 0) - calm) * w;
+      boost[L] = 1 + (CALM_GAIN - 1) * (1 - w);
     }
     return lv;
   }
@@ -572,7 +592,7 @@ const MUSIC = (() => {
       const i = q.game ? q.inten() : 0, lv = levels(sec, i, q.game);
       const sw = sec.swell ? sec.swell[0] + (sec.swell[1] - sec.swell[0]) * (q.bar * 4 + q.beat) / (bars * 4) : 1;
       for (const L of LOOP_LAYERS) {
-        const g = (lv[L] || 0) * LAYER[L].trim * sw * (q.solo && q.solo !== L ? 0 : 1), was = q.lg[L];
+        const g = (lv[L] || 0) * LAYER[L].trim * sw * (q.game ? boost[L] : 1) * (q.solo && q.solo !== L ? 0 : 1), was = q.lg[L];
         if (was !== undefined && Math.abs(g - was) < 0.003) continue;
         // a layer coming in at a section's first beat must be up before its first note; everything else eases
         const p = m.layers[L].in.gain;
@@ -626,7 +646,7 @@ const MUSIC = (() => {
   // =====================================================================================
   // Live control
   // =====================================================================================
-  const S = { m: null, seq: null, state: "off", want: "title", on: true, heat: 0, inten: 0, lastEx: -99, lastTick: 0, cueUntil: 0, hurtT: -99, cpu: 0, ticks: 0, warm: [] };
+  const S = { m: null, seq: null, state: "off", want: "title", on: true, heat: 0, inten: 0, lastEx: -99, lastTick: 0, cueUntil: 0, hurtT: -99, cpu: 0, ticks: 0, maxMs: 0, warm: [] };
   try { if (localStorage.getItem("ba_music") === "0") S.on = false; } catch (e) { }
 
   function fadeTo(v, at, tau) { for (const g of [S.m.fade, S.m.fadeW]) { g.gain.cancelScheduledValues(at); g.gain.setTargetAtTime(v, at, tau); } }
@@ -661,20 +681,23 @@ const MUSIC = (() => {
     // if the timer was held up (a sleeping tab), skip to the beat that is about to start instead of playing catch-up
     for (let late = Math.ceil((now + 0.03 - (q.t0 + q.n * SPB)) / SPB); late > 0; late--) step(q, true);
     q.advance(now + (typeof document !== "undefined" && document.hidden ? 1.6 : 0.5));
-    S.cpu += performance.now() - t0; S.ticks++;
     // make the instruments' buffers ahead of need, one per tick, so a first note never stalls a frame
     if (S.warm.length) S.warm.shift()();
+    const ms = performance.now() - t0;
+    S.cpu += ms; S.ticks++; if (ms > S.maxMs) S.maxMs = ms;
   }
   function warmUp() {
     const scale = [0, 2, 4, 5, 7, 9, 10, 1], w = S.warm;
-    for (let b = 36; b <= 87; b += 3) w.push(() => strBuf(b));
+    for (let n = 33; n <= 89; n++) if (scale.includes(n % 12)) w.push(() => strBuf(n));
+    for (let n = 38; n <= 61; n++) if (scale.includes(n % 12)) w.push(() => buffer("org" + n, () => organRender(hz(n))));
     for (const k in KIT) if (k !== "taiko" && k !== "tickAt") w.push(() => kit(k));
-    for (let n = 50; n <= 93; n++) if (scale.includes(n % 12)) { w.push(() => SFX.pluckBuf("cimbalom", n)); if (n <= 86) w.push(() => SFX.pluckBuf("harp", n)); if (n <= 81) w.push(() => SFX.pluckBuf("banjo", n)); }
+    for (let n = 50; n <= 93; n++) if (scale.includes(n % 12)) { w.push(() => SFX.pluckBuf("cimbalom", n, SR)); if (n <= 86) w.push(() => SFX.pluckBuf("harp", n, SR)); if (n <= 81) w.push(() => SFX.pluckBuf("banjo", n, SR)); }
     for (let n = 38; n <= 86; n++) if (scale.includes(n % 12)) w.push(() => buffer("pno" + n, () => pianoRender(n)));
   }
   // called by audio.js once the AudioContext exists (the first click or key)
   function attach(rig) {
     if (S.m) return;
+    SR = rig.ctx.sampleRate;
     S.m = build(rig); S.lastTick = rig.ctx.currentTime;
     warmUp();
     setInterval(tick, 50);
@@ -712,13 +735,14 @@ const MUSIC = (() => {
     apply(); label();
   }
   // the off switch: a button in the in-game menu and one on the title screen
-  function label() { if (typeof document === "undefined") return; for (const id of ["mMusic", "tMusic"]) { const b = document.getElementById(id); if (b) b.textContent = id === "mMusic" ? "Music: " + (S.on ? "On" : "Off") : (S.on ? "On" : "Off"); } }
+  function label() { if (typeof document === "undefined") return; for (const id of ["mMusic", "tMusic"]) { const b = document.getElementById(id); if (b) { b.textContent = S.on ? "On" : "Off"; b.title = "Music " + (S.on ? "on" : "off"); } } }
   if (typeof document !== "undefined") { for (const id of ["mMusic", "tMusic"]) { const b = document.getElementById(id); if (b) b.addEventListener("click", () => setEnabled(!S.on)); } label(); }
 
   // ---- offline rendering (dev/audio.html): the same players, scheduled all at once into an OfflineAudioContext ----
   // o: { form, secs, si, inten (number or t => number), solo (one layer), raw (no limiter), rate, cue, trace }
   function render(o) {
-    const rate = o.rate || SR, ctx = new OfflineAudioContext(2, Math.ceil(rate * o.secs), rate), rig = SFX.makeRig(ctx, { raw: o.raw, defaults: true }), m = build(rig);
+    const rate = o.rate || 48000, ctx = new OfflineAudioContext(2, Math.ceil(rate * o.secs), rate), rig = SFX.makeRig(ctx, { raw: o.raw, defaults: true }), m = build(rig), liveRate = SR;
+    SR = rate;                     // everything below is scheduled at once, so the live rate can be put back straight after
     m.spans = [];
     m.fade.gain.value = 1; m.fadeW.gain.value = 1; m.post.gain.value = o.form === "title" ? TITLE_GAIN : 1;
     const t0 = performance.now();
@@ -729,12 +753,13 @@ const MUSIC = (() => {
       q.inten = () => (typeof o.inten === "function" ? o.inten(q.t0 + q.n * SPB) : o.inten || 0);
       q.advance(o.secs);
     }
+    SR = liveRate;
     const sched = performance.now() - t0, t1 = performance.now();
     return ctx.startRendering().then((buf) => ({ buf, sources: m.started, spans: m.spans, schedMs: sched, renderMs: performance.now() - t1 }));
   }
 
   return { attach, setState, excite, cue, setEnabled, render, FORMS, PROG, SPB, BAR, LAYER, LOOP_LAYERS,
     get enabled() { return S.on; }, get intensity() { return S.inten; }, get state() { return S.state; },
-    stats: () => ({ state: S.state, live: S.m ? S.m.live : 0, peak: S.m ? S.m.peak : 0, started: S.m ? S.m.started : 0, cpuMs: S.cpu, ticks: S.ticks, heat: S.heat, inten: S.inten, warm: S.warm.length,
+    stats: () => ({ state: S.state, live: S.m ? S.m.live : 0, peak: S.m ? S.m.peak : 0, started: S.m ? S.m.started : 0, cpuMs: S.cpu, ticks: S.ticks, maxTickMs: S.maxMs, heat: S.heat, inten: S.inten, warm: S.warm.length,
       beat: S.seq ? S.seq.n : 0, beatTime: S.seq ? S.seq.t0 + S.seq.n * SPB : 0, now: S.m ? S.m.ctx.currentTime : 0, section: S.seq ? S.seq.form[S.seq.si].name : "" }) };
 })();

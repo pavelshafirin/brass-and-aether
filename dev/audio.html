@@ -241,6 +241,22 @@ const AUD = (() => {
     };
     return { sfx: await run({ sfx: 1 }), ui: await run({ ui: 1 }), music: await run({ music: 1 }), all: await run({ sfx: 1, ui: 1, music: 1 }) };
   }
+  // What the audio thread pays, in milliseconds of rendering per second of sound (10 = 1% of one core), the best
+  // of three renders each. "yardstick" (30 sine oscillators) is there to compare machines and busy moments.
+  async function cost() {
+    const out = {}, best = async (fn) => { let b = 1e9; for (let i = 0; i < 3; i++) b = Math.min(b, await fn()); return r1(b); };
+    out.yardstick = await best(async () => { const ctx = new OfflineAudioContext(2, RATE * 10, RATE); for (let k = 0; k < 30; k++) { const o = ctx.createOscillator(), g = ctx.createGain(); o.frequency.value = 100 + k * 30; g.gain.value = 0.02; o.connect(g); g.connect(ctx.destination); o.start(0); } const t0 = performance.now(); await ctx.startRendering(); return (performance.now() - t0) / 10; });
+    out["empty mix (limiter, reverb idle)"] = await best(async () => { const ctx = new OfflineAudioContext(2, RATE * 10, RATE); SFX.makeRig(ctx, {}); const t0 = performance.now(); await ctx.startRendering(); return (performance.now() - t0) / 10; });
+    for (const [label, o] of [["music: clock only", { form: "game", si: 1, inten: 0, solo: "tick" }], ["music: calm", { form: "game", si: 1, inten: 0 }], ["music: half-way", { form: "game", si: 1, inten: 0.5 }], ["music: battle", { form: "game", si: 2, inten: 1 }], ["music: title, full statement", { form: "title", si: 4 }]])
+      out[label] = await best(async () => (await MUSIC.render(Object.assign({ secs: 19.3 }, o))).renderMs / 19.3);
+    for (const [label, gap] of [["effects: skirmish (4 sounds/s)", 0.25], ["effects: big battle (14 sounds/s)", 0.07]])
+      out[label] = await best(async () => {
+        const ctx = new OfflineAudioContext(2, RATE * 10, RATE), rig = SFX.makeRig(ctx, { defaults: true }), names = ["rifle", "autocannon", "atk_walker", "cannon", "flame", "thorn", "bite", "mg", "boom", "die_infantry", "die_mech", "atk_archer", "gore"];
+        for (let t = 0.1; t < 9; t += gap) SFX.emit(rig, names[Math.floor(Math.random() * names.length)], t, { gain: 0.8, pan: Math.random() - 0.5, size: 20, vary: 1 });
+        const t0 = performance.now(); await ctx.startRendering(); return (performance.now() - t0) / 10;
+      });
+    return out;
+  }
   // ---- WAV out (dev/audio.js fetches it in pieces) ----
   let wavBytes = null;
   function wav(buf) {
@@ -273,10 +289,10 @@ const AUD = (() => {
     await new Promise((r) => setTimeout(r, secs * 1000));
     clearInterval(iv);
     const b = MUSIC.stats(), wall = (performance.now() - t0) / 1000;
-    return { secs: r1(wall), state: b.state, section: b.section, inten: r1(b.inten), schedMsPerSec: r1((b.cpuMs - a.cpuMs) / wall), sourcesStarted: b.started - a.started, liveNow: b.live, livePeak: b.peak, liveFirstHalfMax: Math.max(...series.slice(0, series.length >> 1)), liveSecondHalfMax: Math.max(...series.slice(series.length >> 1)),
+    return { secs: r1(wall), state: b.state, section: b.section, inten: r1(b.inten), schedMsPerSec: r1((b.cpuMs - a.cpuMs) / wall), maxTickMs: r1(b.maxTickMs), sourcesStarted: b.started - a.started, liveNow: b.live, livePeak: b.peak, liveFirstHalfMax: Math.max(...series.slice(0, series.length >> 1)), liveSecondHalfMax: Math.max(...series.slice(series.length >> 1)),
       beatsAhead: r1((b.beatTime - b.now) / MUSIC.SPB), clock: r1(b.now), sfxLive: SFX.rig.live, sfxPeak: SFX.rig.peakLive, ctx: SFX.rig.ctx.state };
   }
-  return { sfx, allSfx, sizes, music, allMusic, layers, seam, drift, mix, wav, chunk, musicWav, sfxWav, live, analyse, family, formLen, secStart, BAND_NAMES };
+  return { sfx, allSfx, sizes, music, allMusic, layers, seam, drift, mix, cost, wav, chunk, musicWav, sfxWav, live, analyse, family, formLen, secStart, BAND_NAMES };
 })();
 
 // ---- the sound board ----
