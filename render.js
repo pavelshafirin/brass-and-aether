@@ -1411,6 +1411,158 @@ const R = (() => {
     return cv;
   }
 
+  // ---------- Map preview (the lobby's picture of a map)
+  // A miniature painting of the whole map at any size, in the map's theme: ground by height with soft tonal patches,
+  // relief shading (cliffs lit from the top-left, dark on the far side, throwing a shadow), water / ice / lava with
+  // depth and a shore line, woods and rock as raised textured masses, ramps and bridges. It is worked out per pixel from
+  // per-tile fields blurred a little and sampled smoothly, so shapes come out rounded rather than blocky.
+  //   pv: the server's preview: { size, theme, tl (run-length map, see map_preview in sim_bundle.js) or terrain + levels
+  //       (one digit per tile) or just the coarse cells, starts, seats, bases, spires, relics (tiles) }
+  //   opt: { colors: seat colours, owner: Map(start index -> seat) } for the start markers
+  const pvCache = new Map();
+  function previewBase(pv, size) {
+    const key = size + "|" + pv.theme + "|" + (pv.tl || pv.terrain + pv.levels);
+    if (pvCache.has(key)) return pvCache.get(key);
+    const S = pv.size, N = S * S, ter = new Uint8Array(N), lev = new Uint8Array(N);
+    if (pv.tl) { let i = 0; const re = /([A-U])(\d*)/g; for (let m; (m = re.exec(pv.tl)) && i < N;) { const c = m[1].charCodeAt(0) - 65; for (let n = m[2] ? +m[2] : 1; n > 0 && i < N; n--, i++) { ter[i] = (c / 3) | 0; lev[i] = c % 3; } } }
+    else if (pv.terrain) for (let i = 0; i < N; i++) { ter[i] = pv.terrain.charCodeAt(i) - 48; lev[i] = Math.min(2, pv.levels.charCodeAt(i) - 48); }
+    else if (pv.cells) for (let i = 0; i < N; i++) {       // (an older host: only the coarse picture, one character per 2x2 tiles)
+      const c = pv.cells[Math.min(pv.n - 1, (i / S) >> 1) * pv.n + Math.min(pv.n - 1, (i % S) >> 1)];
+      if (c >= "0" && c <= "2") lev[i] = +c; else ter[i] = c === "w" ? 2 : c === "b" ? 6 : c === "f" ? 5 : 1;
+    }
+    const TH = THEMES[pv.theme] || THEMES.temperate, BIO = TH.biome;
+    const blur = (a, times) => {                           // 1-2-1 blur, edges clamped
+      const b = new Float32Array(N);
+      for (; times > 0; times--) {
+        for (let y = 0; y < S; y++) for (let x = 0; x < S; x++) { const i = y * S + x; b[i] = (a[x > 0 ? i - 1 : i] + 2 * a[i] + a[x < S - 1 ? i + 1 : i]) / 4; }
+        for (let y = 0; y < S; y++) for (let x = 0; x < S; x++) { const i = y * S + x; a[i] = (b[y > 0 ? i - S : i] + 2 * b[i] + b[y < S - 1 ? i + S : i]) / 4; }
+      }
+      return a;
+    };
+    const F = (fn, times) => { const a = new Float32Array(N); for (let i = 0; i < N; i++) a[i] = fn(i); return blur(a, times); };
+    const H = F((i) => lev[i], 1), mW = F((i) => ter[i] === 2 || ter[i] === 6 ? 1 : 0, 1), mF = F((i) => ter[i] === 5 ? 1 : 0, 1), mR = F((i) => ter[i] === 1 ? 1 : 0, 1);
+    const mP = F((i) => ter[i] === 4 ? 1 : 0, 1), mB = F((i) => ter[i] === 6 ? 1 : 0, 0), far = F((i) => ter[i] === 2 || ter[i] === 6 ? 1 : 0, 5);
+    const mC = F((i) => ter[i] === 3 ? 1 : 0, 1);
+    const at = (A, u, v) => {
+      u = u < 0 ? 0 : u > S - 1.001 ? S - 1.001 : u; v = v < 0 ? 0 : v > S - 1.001 ? S - 1.001 : v;
+      const i = u | 0, j = v | 0, fx = u - i, fy = v - j, k = j * S + i;
+      return A[k] + (A[k + 1] - A[k]) * fx + (A[k + S] - A[k]) * fy + (A[k] - A[k + 1] - A[k + S] + A[k + S + 1]) * fx * fy;
+    };
+    const ss = (x, a, b) => { x = (x - a) / (b - a); return x <= 0 ? 0 : x >= 1 ? 1 : x * x * (3 - 2 * x); };
+    // woods: the colour of each height's commonest tree (snow-laden where it snows)
+    const canopy = [0, 1, 2].map((L) => {
+      const p = CROWN[TH.trees(L, 0.3)][0], p2 = CROWN[TH.trees(L, 0.85)][0], A = [rgbOf(p[0]), rgbOf(p[1]), rgbOf(p2[0]), rgbOf(p2[1])];
+      const c = [0, 1, 2].map((q) => (A[0][q] * 2 + A[1][q] + A[2][q] * 2 + A[3][q]) / 6);
+      return TH.snowy ? [c[0] * 0.5 + 112, c[1] * 0.5 + 116, c[2] * 0.5 + 122] : c;
+    });
+    const lava = TH.water === "lava", ice = TH.water === "ice";
+    const BR = TH.bridge === "stone" ? [172, 172, 170] : TH.bridge === "iron" ? [92, 96, 106] : [158, 118, 70];
+    const cv = document.createElement("canvas"); cv.width = cv.height = size;
+    const g = cv.getContext("2d"), img = g.createImageData(size, size), d = img.data, k = S / size, ns = 17;
+    for (let py = 0; py < size; py++) for (let px = 0; px < size; px++) {
+      const u = (px + 0.5) * k - 0.5, v = (py + 0.5) * k - 0.5, o = (py * size + px) * 4;
+      const wob = (vnoise(u * 0.8, v * 0.8, ns) - 0.5) * 0.16, h = at(H, u, v);
+      // ground by height, with broad tone and a second ground type in patches
+      const l0 = h >= 2 ? 2 : h | 0, f = ss(h - l0, 0.3, 0.7), A = BIO[l0], B = BIO[Math.min(2, l0 + 1)];
+      const tone = 1 + (vnoise(u / 9, v / 9, ns + 1) - 0.5) * 0.14, pa = ss(vnoise(u / 4.2 + 30, v / 4.2, ns + 2), 0.5, 0.7) * 0.6;
+      let r = (A.base[0] + (A.alt[0] - A.base[0]) * pa) * (1 - f) + (B.base[0] + (B.alt[0] - B.base[0]) * pa) * f;
+      let gg = (A.base[1] + (A.alt[1] - A.base[1]) * pa) * (1 - f) + (B.base[1] + (B.alt[1] - B.base[1]) * pa) * f;
+      let b = (A.base[2] + (A.alt[2] - A.base[2]) * pa) * (1 - f) + (B.base[2] + (B.alt[2] - B.base[2]) * pa) * f;
+      r *= tone; gg *= tone; b *= tone;
+      const L = f > 0.5 ? Math.min(2, l0 + 1) : l0;
+      const rp = at(mP, u, v);
+      if (rp > 0.3) { const t = ss(rp, 0.3, 0.6) * 0.5; r += (TH.ramp[0] - r) * t; gg += (TH.ramp[1] - gg) * t; b += (TH.ramp[2] - b) * t; }
+      // relief: the slope along the light's axis (lit when the ground rises away from the light), and the shadow thrown
+      // by higher ground towards the bottom-right; a steep slope shows the cliff's rock
+      const lit = at(H, u + 0.7, v + 0.7) - at(H, u - 0.7, v - 0.7), cb = at(mC, u, v) + wob * 0.5;
+      let m = 1 + (lit > 0 ? Math.min(0.3, lit * 0.45) : Math.max(-0.4, lit * 0.6)) * (1 - ss(rp, 0.2, 0.5) * 0.6);
+      if (cb > 0.4) {                                       // a cliff: its face, pale where it catches the light and dark where it doesn't
+        const FC = TH.face[Math.max(1, Math.min(2, Math.round(h + 0.35)))], t = ss(cb, 0.4, 0.5), q = Math.max(0, Math.min(1, 0.45 + lit * 1.1));
+        r += (FC[1][0] + (FC[0][0] - FC[1][0]) * q - r) * t; gg += (FC[1][1] + (FC[0][1] - FC[1][1]) * q - gg) * t; b += (FC[1][2] + (FC[0][2] - FC[1][2]) * q - b) * t;
+        m = 1 + (m - 1) * (1 - t * 0.6);
+      }
+      m *= 1 - 0.32 * ss(at(H, u - 1.5, v - 1.5) - h, 0.2, 0.8);
+      // rock and woods: raised, textured masses with their own lit and shaded sides, and a shadow on the ground
+      const rk = at(mR, u, v) + wob, fo = at(mF, u, v) + wob;
+      if (rk > 0.5) {
+        const C = TH.rock[L], l2 = at(mR, u + 0.6, v + 0.6) - at(mR, u - 0.6, v - 0.6), t = ss(rk, 0.5, 0.58), tx = 0.86 + vnoise(px / 2.6, py / 2.6, ns + 3) * 0.3;
+        r += (C[0] * tx - r) * t; gg += (C[1] * tx - gg) * t; b += (C[2] * tx - b) * t; m = 1 + (l2 > 0 ? l2 * 0.7 : l2 * 1.1);
+      } else if (fo > 0.5) {
+        const C = canopy[L], l2 = at(mF, u + 0.6, v + 0.6) - at(mF, u - 0.6, v - 0.6), t = ss(fo, 0.5, 0.58), tx = 0.74 + vnoise(px / 1.9, py / 1.9, ns + 4) * 0.52;
+        r += (C[0] * tx - r) * t; gg += (C[1] * tx - gg) * t; b += (C[2] * tx - b) * t; m = 1 + (l2 > 0 ? l2 * 0.5 : l2 * 0.9);
+      } else {
+        m *= 1 - 0.3 * ss(Math.max(at(mR, u - 0.9, v - 0.9), at(mF, u - 0.9, v - 0.9)) - Math.max(rk, fo), 0.15, 0.6);
+      }
+      r *= m; gg *= m; b *= m;
+      // water, ice or lava: bank, depth, a bright shore line
+      const wv = at(mW, u, v) + wob * 0.6;
+      if (wv > 0.34) {
+        if (wv <= 0.5) { const C = TH.bank[L], t = ss(wv, 0.34, 0.5) * 0.8; r += (C[0] - r) * t; gg += (C[1] - gg) * t; b += (C[2] - b) * t; }
+        else {
+          const dp = ss(wv, 0.5, 1.0), sea = ss(at(far, u, v), 0.93, 0.995);
+          if (lava) {
+            const cr = vnoise(u * 0.9 + 9, v * 0.9, ns + 5), web = Math.abs(vnoise(u / 2.2, v / 2.2, ns + 6) - 0.5);
+            r = 150 + 96 * dp; gg = 34 + 110 * dp * dp; b = 8 + 30 * dp * dp;
+            if (cr > 0.62 - sea * 0.1 && sea < 0.5) { r = 52; gg = 32; b = 28; }
+            if (sea > 0) { const t = sea * (web < 0.024 ? 0.3 : 0.95); r += (50 - r) * t; gg += (28 - gg) * t; b += (25 - b) * t; }
+          } else {
+            const C0 = TH.shallow[L], C1 = TH.deep[L], n = (vnoise(u * 0.7, v * 0.7, ns + 5) - 0.5) * (ice ? 26 : 12);
+            r = C0[0] + (C1[0] - C0[0]) * dp + n; gg = C0[1] + (C1[1] - C0[1]) * dp + n; b = C0[2] + (C1[2] - C0[2]) * dp + n;
+            const sh = ss(at(mW, u - 0.8, v - 0.8), 0.75, 0.35) * 0.25; r *= 1 - sh; gg *= 1 - sh; b *= 1 - sh;      // the bank's shadow
+          }
+          const rim = 1 - ss(Math.abs(wv - 0.53), 0, 0.05);
+          if (rim > 0) { const C = lava ? [255, 214, 110] : ice ? [255, 255, 255] : [206, 232, 226], t = rim * (lava || ice ? 0.9 : 0.55); r += (C[0] - r) * t; gg += (C[1] - gg) * t; b += (C[2] - b) * t; }
+        }
+      } else if (lava && wv > 0.1) { const t = ss(wv, 0.1, 0.34) * 0.35; r += (255 - r) * t * 0.6; gg += (110 - gg) * t * 0.3; }     // the lava's glow on its shore
+      const br = at(mB, u, v);
+      if (br > 0.45) { const t = ss(br, 0.45, 0.6), e = br < 0.7 ? 0.62 : 1 + (vnoise(px / 1.4, 7, ns + 8) - 0.5) * 0.16; r += (BR[0] * e - r) * t; gg += (BR[1] * e - gg) * t; b += (BR[2] * e - b) * t; }
+      const vx = (px + 0.5) / size - 0.5, vy = (py + 0.5) / size - 0.5, vg = 1 - 0.34 * (vx * vx + vy * vy) * 2;
+      d[o] = r * vg; d[o + 1] = gg * vg; d[o + 2] = b * vg; d[o + 3] = 255;
+    }
+    g.putImageData(img, 0, 0);
+    if (pvCache.size > 5) pvCache.delete(pvCache.keys().next().value);
+    pvCache.set(key, cv);
+    return cv;
+  }
+  function mapPreview(cv, pv, opt) {
+    opt = opt || {};
+    const size = cv.width, g = cv.getContext("2d"), k = size / 264, px = (t) => t / pv.size * size;
+    g.setTransform(1, 0, 0, 1, 0, 0); g.clearRect(0, 0, size, cv.height);
+    g.drawImage(previewBase(pv, size), 0, 0);
+    const shadow = (on) => { g.shadowColor = on ? "rgba(0,0,0,.6)" : "rgba(0,0,0,0)"; g.shadowBlur = on ? 3 * k : 0; g.shadowOffsetX = g.shadowOffsetY = on ? 1 * k : 0; };
+    g.lineJoin = "round";
+    // other bases: a gold lozenge; spires: a pale obelisk; relics: a violet gem
+    for (const [x, y] of pv.bases || []) {
+      const cx = px(x), cy = px(y), r0 = 3.4 * k;
+      shadow(true); g.beginPath(); g.moveTo(cx, cy - r0); g.lineTo(cx + r0, cy); g.lineTo(cx, cy + r0); g.lineTo(cx - r0, cy); g.closePath(); g.fillStyle = "#e8c46a"; g.fill();
+      shadow(false); g.strokeStyle = "#2a1c08"; g.lineWidth = 1.1 * k; g.stroke();
+      g.beginPath(); g.moveTo(cx - r0 * 0.45, cy - r0 * 0.1); g.lineTo(cx, cy - r0 * 0.55); g.strokeStyle = "rgba(255,250,220,.9)"; g.lineWidth = 0.9 * k; g.stroke();
+    }
+    for (const [x, y] of pv.spires || []) {
+      const cx = px(x), cy = px(y), hh = 6 * k, ww = 3 * k;
+      shadow(true); g.beginPath(); g.moveTo(cx, cy - hh); g.lineTo(cx + ww, cy + hh * 0.7); g.lineTo(cx - ww, cy + hh * 0.7); g.closePath(); g.fillStyle = "#e4ebff"; g.fill();
+      shadow(false); g.strokeStyle = "#141c36"; g.lineWidth = 1.1 * k; g.stroke();
+      g.beginPath(); g.moveTo(cx, cy - hh); g.lineTo(cx + ww, cy + hh * 0.7); g.lineTo(cx, cy + hh * 0.7); g.closePath(); g.fillStyle = "rgba(60,84,150,.45)"; g.fill();
+    }
+    for (const [x, y] of pv.relics || []) {
+      const cx = px(x), cy = px(y), r0 = 4.4 * k;
+      g.beginPath(); g.arc(cx, cy, r0 * 1.9, 0, TAU); g.fillStyle = "rgba(200,120,255,.25)"; g.fill();
+      shadow(true); g.beginPath(); for (let q = 0; q < 6; q++) { const a = q / 6 * TAU - Math.PI / 2; q ? g.lineTo(cx + Math.cos(a) * r0, cy + Math.sin(a) * r0) : g.moveTo(cx + Math.cos(a) * r0, cy + Math.sin(a) * r0); } g.closePath(); g.fillStyle = "#c070ff"; g.fill();
+      shadow(false); g.strokeStyle = "#2a0a40"; g.lineWidth = 1.1 * k; g.stroke();
+      g.beginPath(); g.moveTo(cx - r0 * 0.5, cy - r0 * 0.1); g.lineTo(cx - r0 * 0.05, cy - r0 * 0.6); g.strokeStyle = "rgba(255,240,255,.9)"; g.lineWidth = 1 * k; g.stroke();
+    }
+    // starts: a numbered disc in the seat's colour (grey where no one sits)
+    (pv.starts || []).forEach(([x, y], st) => {
+      const p = opt.owner ? opt.owner.get(st) : null, cx = px(x), cy = px(y), r0 = 8.2 * k;
+      shadow(true); g.beginPath(); g.arc(cx, cy, r0, 0, TAU); g.fillStyle = p != null ? (opt.colors && opt.colors[p]) || "#888" : "rgba(20,16,12,.55)"; g.fill();
+      shadow(false); g.strokeStyle = p != null ? "#fff" : "rgba(255,255,255,.6)"; g.lineWidth = 1.7 * k; g.stroke();
+      if (p != null) {
+        g.font = `bold ${Math.round(10.5 * k)}px sans-serif`; g.textAlign = "center"; g.textBaseline = "middle";
+        g.lineWidth = 2.4 * k; g.strokeStyle = "rgba(0,0,0,.55)"; g.strokeText(String(p + 1), cx, cy + 0.6 * k); g.fillStyle = "#fff"; g.fillText(String(p + 1), cx, cy + 0.6 * k);
+      }
+    });
+  }
+
   // ---------- Bloom (living ground of the Verdant Court)
   // A moss texture (rendered once) is cut out by the smoothed Bloom mask, then lightly tinted by owner colour.
   let bloomTex = null;
@@ -5818,5 +5970,5 @@ const R = (() => {
     return cv;
   }
 
-  return { setBoss: bossSet, setRiderAge: (a) => { riderAge = a; }, setShotAge: (a) => { shotAge = a; }, setAim: (rel, age) => { aimRel = rel; aimAge = age; }, bloomLayer, terrain, coal, vent, unit, building, scaffold, icon, resIcon, circle, ellipse, line, rrect, gear, shade, C, TAU };
+  return { setBoss: bossSet, setRiderAge: (a) => { riderAge = a; }, setShotAge: (a) => { shotAge = a; }, setAim: (rel, age) => { aimRel = rel; aimAge = age; }, bloomLayer, terrain, mapPreview, coal, vent, unit, building, scaffold, icon, resIcon, circle, ellipse, line, rrect, gear, shade, C, TAU };
 })();

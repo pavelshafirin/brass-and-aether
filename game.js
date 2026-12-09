@@ -378,32 +378,52 @@ function renderRoom(r) {
   $("addAIBtn").disabled = r.slots.length >= MAX_SEATS;      // (a seat past the map's starts moves the room to a bigger map)
   titleMood(r);
 }
-// The room's map picture (from the server's preview: one cell per 2x2 tiles), with each seat's start in its colour.
-// The Uncharted Wilds have none: unexplored until played.
-const MAP_CELL = { 0: "#5c5038", 1: "#7a6a48", 2: "#9a8758", w: "#2c4f78", r: "#3a332c", f: "#2f5a2a" };
+// The room's map picture: a miniature painting of the map in its theme (R.mapPreview, from the server's preview) with
+// each seat's start in its colour. Click it for a large view with a legend. The Uncharted Wilds have none: unexplored
+// until played.
+function mapOwners(r) {
+  // starts: whose is whose by the map's seating for this many seats (lobby teams may move allies next to each other)
+  const pv = r.preview, seats = pv.seats && (pv.seats[r.slots.length] || (r.slots.length === 1 ? [0] : null)), owner = new Map();
+  if (seats) seats.forEach((st, p) => owner.set(st, p));
+  return owner;
+}
 function drawMapPreview(r) {
   const cv = $("mapPreview"), blank = $("mapBlank"), pv = r.preview;
   blank.hidden = !!pv;
-  const g = cv.getContext("2d");
-  g.clearRect(0, 0, cv.width, cv.height);
-  if (!pv) { cv.setAttribute("aria-label", "No preview: the map is unexplored"); return; }
-  const n = pv.n, k = cv.width / n;
-  for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) { g.fillStyle = MAP_CELL[pv.cells[y * n + x]] || "#000"; g.fillRect(x * k, y * k, k + 0.5, k + 0.5); }
-  const px = (t) => t / pv.size * cv.width;
-  const dot = (x, y, rad, fill, stroke) => { g.beginPath(); g.arc(px(x), px(y), rad, 0, Math.PI * 2); if (fill) { g.fillStyle = fill; g.fill(); } if (stroke) { g.strokeStyle = stroke; g.lineWidth = 1.5; g.stroke(); } };
-  for (const [x, y] of pv.bases) dot(x, y, 3, "#e8c46a", "#000");
-  for (const [x, y] of pv.spires) dot(x, y, 2.5, "#dfe6ff", "#000");
-  for (const [x, y] of pv.relics) dot(x, y, 3.5, "#c070ff", "#000");
-  // starts: whose is whose by the map's seating for this many seats (lobby teams may move allies next to each other)
-  const seats = pv.seats && (pv.seats[r.slots.length] || (r.slots.length === 1 ? [0] : null)), owner = new Map();
-  if (seats) seats.forEach((st, p) => owner.set(st, p));
-  pv.starts.forEach(([x, y], st) => {
-    const p = owner.get(st);
-    dot(x, y, 7, p != null ? COLORS[p] : "#0008", "#fff");
-    g.fillStyle = "#fff"; g.font = "bold 9px sans-serif"; g.textAlign = "center"; g.textBaseline = "middle";
-    if (p != null) g.fillText(String(p + 1), px(x), px(y) + 0.5);
-  });
+  cv.style.imageRendering = "auto"; cv.style.cursor = pv ? "zoom-in" : ""; cv.title = pv ? "Click to enlarge" : "";
+  cv.onclick = pv ? () => showMapBig(roomState || r) : null;
+  if (!pv) { cv.getContext("2d").clearRect(0, 0, cv.width, cv.height); cv.setAttribute("aria-label", "No preview: the map is unexplored"); if (mapBig) mapBig.remove(); return; }
+  // sharp on any screen: one canvas pixel per device pixel of its box
+  const px = Math.round((cv.clientWidth || 264) * (window.devicePixelRatio || 1));
+  if (cv.width !== px || cv.height !== px) cv.width = cv.height = px;
+  R.mapPreview(cv, pv, { colors: COLORS, owner: mapOwners(r) });
   cv.setAttribute("aria-label", `Map preview: ${pv.starts.length} starts`);
+  if (mapBig && mapBig.isConnected) showMapBig(r);       // the large view follows the room
+}
+// the large view: the same painting as big as the window allows, with the map's name and what the markers mean
+let mapBig = null;
+function showMapBig(r) {
+  if (!r || !r.preview) return;
+  if (!mapBig) {
+    mapBig = document.createElement("div");
+    mapBig.style.cssText = "position:fixed;inset:0;z-index:900;display:grid;place-content:center;justify-items:center;gap:10px;background:rgba(6,4,2,.88);cursor:zoom-out";
+    mapBig.innerHTML = '<canvas role="img" style="display:block;border:1px solid #000;box-shadow:0 0 0 1px #c39a45aa,0 8px 40px #000"></canvas><div style="font:15px var(--f-body,serif);color:#cdbb96;display:flex;gap:6px 20px;flex-wrap:wrap;justify-content:center;align-items:center;max-width:92vw"></div>';
+    mapBig.onclick = () => mapBig.remove();
+    document.addEventListener("keydown", (ev) => { if (ev.key === "Escape" && mapBig.isConnected) mapBig.remove(); });
+  }
+  const cur = r.maps && r.maps.find((mp) => mp.id === r.map), cv = mapBig.firstChild;
+  const css = Math.max(264, Math.min(innerWidth - 40, innerHeight - 110, 880)), px = Math.round(css * (window.devicePixelRatio || 1));
+  cv.style.width = cv.style.height = css + "px";
+  if (cv.width !== px) cv.width = cv.height = px;
+  R.mapPreview(cv, r.preview, { colors: COLORS, owner: mapOwners(r) });
+  cv.setAttribute("aria-label", `Map: ${cur ? cur.name : r.map}`);
+  const key = (mark, text) => `<span style="white-space:nowrap">${mark} ${text}</span>`;
+  mapBig.lastChild.innerHTML = `<b style="font:700 17px var(--f-display,serif);letter-spacing:.06em;color:#e8c46a">${esc(cur ? cur.name : "")}</b>`
+    + key('<span style="display:inline-block;width:13px;height:13px;border-radius:50%;background:#c0392b;border:2px solid #fff;vertical-align:-3px"></span>', "start")
+    + key('<span style="color:#e8c46a">&#9670;</span>', "expansion")
+    + key('<span style="color:#e4ebff">&#9650;</span>', "Ancient Spire")
+    + key('<span style="color:#c070ff">&#11042;</span>', "Relic Engine");
+  if (!mapBig.isConnected) document.body.appendChild(mapBig);
 }
 function addChat(m) {
   const target = G ? $("chatlog") : (roomState ? $("roomChat") : $("lobbyChat"));
@@ -474,6 +494,7 @@ function hudTheme(fac) {
   $("game").style.setProperty("--hud-tex", `url(${hudTex[fac]})`);
 }
 function startGame(m) {
+  if (mapBig) mapBig.remove();
   $("lobby").classList.add("hidden");
   $("game").classList.remove("hidden");
   $("over").classList.add("hidden");
