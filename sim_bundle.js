@@ -10053,24 +10053,37 @@ function coop_ai_class(Base) {
       else if (!(body.length && sup >= 4 && hall)) this.co_note = "no army";
       else {
         const live = co.live_trains();
+        // with a train on each line, each commander takes first the one that comes out on their own side (west
+        // for the first seat), then the other, which is by then on its way to them
+        const mine = (dir) => (dir > 0) === (hall.x < W * T / 2);
         if (live.length) {
-          // the train to go for: with one on each line, each commander takes one (the other's when theirs is done)
-          const tr = live[live.length > 1 ? me % 2 : 0];
-          // where to meet it: the first point ahead of the engine, out of the outposts' reach, that the army can
-          // get to before it does; none left: this train is past us
-          const side = co.train_at(tr, tr.s)[1] < hall.y ? 2.5 * T : -2.5 * T;     // stand on our side of the rails
-          let late = 0, shut = 0;
-          for (let s = tr.s + 2 * T; s < tr.len - 3 * T; s += 2 * T) {
-            const q = co.train_at(tr, s);
-            if (reach(q[0], q[1] + side) > (s - tr.s) / tr.speed + 2) { late += 1; continue; }
-            if (!clear(q[0], q[1] + side)) { shut += 1; continue; }
-            task = { t: "train", tr, x: q[0], y: q[1] + side };
-            break;
+          for (const tr of live.slice().sort((a, b) => (mine(a.dir) ? 0 : 1) - (mine(b.dir) ? 0 : 1))) {
+            // where to meet it: the first point ahead of the engine, clear of the outposts, that the army can get
+            // to before it does; none left: this train is past us
+            const side = co.train_at(tr, tr.s)[1] < hall.y ? 2.5 * T : -2.5 * T;     // stand on our side of the rails
+            let late = 0, shut = 0;
+            for (let s = tr.s + 2 * T; s < tr.len - 3 * T; s += 2 * T) {
+              const q = co.train_at(tr, s);
+              if (reach(q[0], q[1] + side) > (s - tr.s) / tr.speed + 2) { late += 1; continue; }
+              if (!clear(q[0], q[1] + side)) { shut += 1; continue; }
+              task = { t: "train", tr, x: q[0], y: q[1] + side };
+              break;
+            }
+            if (!task && tr.cars[0].st === 1) {
+              // it has gone by: stay on its heels while the army is still in touch with it (few troops outrun a
+              // train, but the fast ones keep hitting it and the others shoot as long as they can)
+              const e = g.ents.get(tr.cars[0].id);
+              if (e && Math.hypot(e.x - cx, e.y - cy) < 15 * T && !hot(e.x, e.y + side)) {
+                const q = co.train_at(tr, Math.min(tr.len, tr.s + 4 * T));
+                task = { t: "train", tr, x: q[0], y: q[1] + side };
+              }
+            }
+            if (task) break;
+            this.co_note = `train ${tr.no}: ${late} points too far, ${shut} behind an outpost`;
           }
-          if (!task) this.co_note = `train ${tr.no}: ${late} points too far, ${shut} behind an outpost`;
         } else if (co.warn) {
           // a run is announced: wait by the line where it passes our side, leaving in time to be there
-          const [ti] = co.warn[me % co.warn.length], tk = co.tracks[ti];
+          const [ti] = co.warn.length > 1 ? first(co.warn, (w) => mine(w[1])) || co.warn[0] : co.warn[0], tk = co.tracks[ti];
           let best = null, bd = 1e18;
           for (let s = 10 * T; s <= tk.len - 10 * T; s += 2 * T) {
             const q = coop_track_at(tk, s), d = Math.hypot(q[0] - hall.x, q[1] - hall.y);

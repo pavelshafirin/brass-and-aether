@@ -21,9 +21,9 @@ for (let i = 0; i < a.length; i++) o[a[i].replace(/^--/, "")] = a[i + 1] && !a[i
     await b.eval(`(document.getElementById("nameInput").value = "Tester", document.getElementById("connectBtn").click(), 1)`);
     await b.wait(800);
     await b.eval(`(document.getElementById("coopBtn").click(), 1)`);          // the title menu's Co-op Mission
-    await b.wait(500);
+    for (let i = 0; i < 50 && !(await b.eval(`!!(roomState && roomState.coop)`)); i++) await b.wait(200);
     await b.eval(`(send({ t: "addAI" }), 1)`);
-    await b.wait(200);
+    for (let i = 0; i < 50 && !(await b.eval(`roomState.slots.length === 2`)); i++) await b.wait(200);
     await b.eval(`(send({ t: "faction", i: 1, faction: "court" }), send({ t: "aiLevel", i: 1, level: "hard" }), send({ t: "difficulty", level: ${JSON.stringify(o.level)} }), 1)`);
     await b.wait(500);
     console.log("room:", JSON.stringify(await b.eval(`({ mode: !!roomState.coop, diff: roomState.coop && roomState.coop.diff, slots: roomState.slots.map((s) => s.name + "/" + s.faction), map: roomState.map })`)));
