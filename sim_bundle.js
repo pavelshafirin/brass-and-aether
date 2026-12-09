@@ -11564,9 +11564,10 @@ FIXED_MAPS["CS"] = {
   ramps: [[72, 14, 72, 40, 3.6], [58, 12, 36, 12], [72, 126, 72, 100, 3.6], [58, 128, 36, 128],
           [22, 80, 52, 80], [22, 80, 22, 50], [72, 62, 72, 44, 3.4], [72, 62, 72, 84, 3.4], [72, 62, 50, 62]],
   bases: [
+    // (all three rich: the mission runs half an hour, and a Court commander's aether would run dry before the end)
     { x: 22, y: 80, lv: 1, tag: "main", face: 180, lay: "rich" },
-    { x: 20, y: 47, lv: 0, tag: "nat", face: 215 },
-    { x: 16, y: 124, lv: 0, tag: "far", face: 165 },
+    { x: 20, y: 47, lv: 0, tag: "nat", face: 215, lay: "rich" },
+    { x: 16, y: 124, lv: 0, tag: "far", face: 165, lay: "rich" },
   ],
   rock: [
     // the quarry's mouth at the west edge, where the supply road comes in
@@ -12268,12 +12269,16 @@ class SiegeDirector extends CoopDirector {
     const g = this.g, { now, hall, body, sup, cx, cy, tha, other, reach, clear } = A, rd = this.roads[0];
     const ours = hall.x < W * T / 2 ? -1 : 1;                 // which side of the Causeway is ours
     const col = this.colossus();
+    // (where it will be met: by the Causeway two thirds of the way down, on our side, well out of the reach of the
+    // works' guns and garrison, which would join in if it were fought as it walks out of the gantry)
+    const stage = coop_track_at(rd, rd.len * 0.62);
     if (col) {
+      if (!this.assault.halt && this.assault.s < rd.len * 0.62 - 18 * T && Math.hypot(col.x - cx, col.y - cy) > 14 * T) {
+        return { t: "stage", x: stage[0] + ours * 5 * T, y: stage[1], all: true };
+      }
       const q = this.assault.halt ? [col.x, col.y] : coop_track_at(rd, Math.min(rd.len, this.assault.s + 5 * T));
       return { t: "hunt", e: col, x: q[0] + ours * 2 * T, y: q[1], r: 13 * T, all: true };
     }
-    // (where it will be met: by the Causeway two thirds of the way down, on our side)
-    const stage = coop_track_at(rd, rd.len * 0.62);
     if (this.t_assault - now < (reach(stage[0], stage[1]) + 30) * TICK) return { t: "stage", x: stage[0] + ours * 5 * T, y: stage[1], all: true };
     let best = null, bd = 1e18;
     const guard_sup = (gr) => { let n = 0; if (gr) for (const id of gr.ids) { const e = g.ents.get(id); if (e) n += e.data.supply || 1; } return n; };
