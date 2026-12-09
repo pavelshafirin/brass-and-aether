@@ -6704,8 +6704,8 @@ class AI {
     // aether piling up while coal runs short: fewer engineers on the pumps (a player pulls them off gas)
     let staff = 3;
     if (this.sk && this.sk.fog) {
-      if (p.aether > 700 && p.aether > 3 * p.coal) staff = 1;
-      else if (p.aether > 400 && p.aether > 2 * p.coal) staff = 2;
+      if (p.aether > 450 && p.aether > 3 * p.coal) staff = 1;
+      else if (p.aether > 220 && p.aether > 2 * p.coal) staff = 2;
       if (staff < 3) {
         for (const pp of pumps) {
           const on = engs.filter(e => e.order && e.order.t === "gather" && e.gres === pp.id && !e.carry);
@@ -6736,8 +6736,9 @@ class AI {
       }
     }
 
-    // engineers grow with the army that guards them: past 14 a bigger workforce waits for soldiers
-    const want = Math.min(this.cfg["workers"] * halls.length + 3 * pumps.length, this.sk.fog ? 52 : 38, 14 + 2 * sum(army, u => u.data["supply"]));
+    // engineers grow with the army that guards them: past one base's worth (its coal and two pumps) a bigger
+    // workforce waits for soldiers. (Capped at 14 before, a machine doctrine starved for coal with aether piling up.)
+    const want = Math.min(this.cfg["workers"] * halls.length + 3 * pumps.length, this.sk.fog ? 52 : 38, Math.max(this.cfg["workers"] + 3 * Math.min(2, pumps.length), 14 + 2 * sum(army, u => u.data["supply"])));
     for (const h of halls) {
       if (h.done && h.queue.length < this.cfg["queue"] && engs.length + sum(halls, x => x.queue.length) < (pressed ? Math.min(want, 12) : want) && p.coal >= 50 && p.used < p.cap) {
         this.cmd({c: "train", ids: [h.id], kind: "engineer"});
@@ -6759,7 +6760,13 @@ class AI {
     let reserve = [0, 0];
     const behind = this.behind(army);
     if (behind) this.defend_build(mine, home, "tower", counts);
-    for (const [kind, at] of this.plan["build"]) {
+    const urgent = this.urgent_need(mine, counts);
+    if (urgent) {
+      // (a detector's or an anti-air unit's building: saved for and put up before anything else)
+      reserve = BLDS[urgent].cost;
+      if (p.coal >= reserve[0] && p.aether >= reserve[1]) this.build(urgent, home);
+    }
+    for (const [kind, at] of (urgent ? [] : this.plan["build"])) {
       planned[kind] = (planned[kind] ?? 0) + 1;
       if ((counts[kind] ?? 0) < planned[kind] && this.due(at, supply)) {
         const d = BLDS[kind];
@@ -6773,7 +6780,7 @@ class AI {
         break;
       }
     }
-    if (!pressed && !behind) reserve = this.adapt_build(home, counts, reserve);     // a counter or the next tier it can't make yet
+    if (!pressed && !behind && !urgent) reserve = this.adapt_build(home, counts, reserve);     // a counter or the next tier it can't make yet
     // pumps: every vent at a finished base for machine doctrines, two per base for infantry
     const per = ["mech", "air"].includes(this.strat) || g.tick > TICKS(600) ? 3 : 2;
     if (supply >= 14 && (counts["pump"] ?? 0) < per * halls.length && p.coal >= 75 + reserve[0] && p.aether < 300 &&
@@ -6837,8 +6844,10 @@ class AI {
     }
 
     reserve = this.boss_think(mine, home, reserve);      // the Landship, late in the game
-    reserve = this.air_defence(mine, home, counts, reserve);
     if (pressed) reserve = [0, 0];                       // under attack: every coin goes to the army
+    // (except what anti-air and detectors need: an army can do nothing about aircraft or cloaked units without them)
+    reserve = this.air_defence(mine, home, counts, reserve);
+    reserve = this.detection(mine, army, home, "watchtower", "engineer", reserve);
 
     // --- production
     if (this.sk.adapt) {
@@ -6868,7 +6877,6 @@ class AI {
       }
     }
 
-    this.detection(mine, army, home, "watchtower", "engineer");
     this.build_watch(engs);
     this.worker_safety(mine, engs, army);
     this.relics_think(army, engs, home);
@@ -6924,10 +6932,10 @@ class AI {
   // Answer cloaked threats: a detector building at every base (and by the choke), and for the Concord a
   // Skywatch Aerostat that travels with the army (the Court hatches a Dusk Owl once it has an Eyrie). When cloaked
   // units are only expected, one detector per base.
-  detection(mine, army, home, tower_kind, worker_kind) {
+  detection(mine, army, home, tower_kind, worker_kind, reserve = [0, 0]) {
     const threat = this.cloak_threat(mine);
     if (!threat && !(this.sk && this.sk.fog && this.cloak_expected())) {
-      return;
+      return reserve;
     }
     const g = this.g, p = this.g.players[this.pidx];
     const bases = mine.filter(e => e.is_bld && truthy(e.data.townhall) && e.done);
@@ -6951,18 +6959,17 @@ class AI {
           spot = this.spot_near(tower_kind, b0.x / T + Math.cos(a) * 4.5, b0.y / T + Math.sin(a) * 4.5, 5);
         }
         if (spot) this.build_on(tower_kind, spot);
-        else this.build(tower_kind, b0);
+        else if (!uncovered.length || pmod(g.tick, TICKS(20)) < this.period) this.build(tower_kind, b0);   // (no room there: now and then, anywhere near)
       }
     }
-    if (!threat) return;
-    // a detector that travels with the army: when nothing we have can make one, the building for it comes next
-    const dk = Object.keys(UNITS).filter(k => UNITS[k].faction === p.faction && UNITS[k].detect && !UNITS[k].boss && !(UNITS[k].tags ?? []).includes("worker"));
-    this.det_units = count(mine, e => !e.is_bld && truthy(e.data.detect));
-    if (dk.length && this.level !== "easy" && !this.det_units && !dk.some(k => this.can_make(k)) && this.counts) {
-      const b = this.next_building_for(dk[0], this.counts);
-      const pend = b && ((this.counts[b] ?? 0) > 0);
-      if (b && !pend && g.reqs_met(this.pidx, BLDS[b].requires ?? null) && p.coal >= BLDS[b].cost[0] && p.aether >= BLDS[b].cost[1]) this.build(b, home);
+    // (cloaked enemies are here and a base has no detector yet: the coal for one is kept back, even under attack,
+    // since nothing can be done about attackers nobody sees)
+    if (threat && uncovered.length && !pending && g.reqs_met(this.pidx, d.requires ?? null) && (p.coal < d["cost"][0] || p.aether < d["cost"][1])) {
+      reserve = [Math.max(reserve[0], d["cost"][0]), Math.max(reserve[1], d["cost"][1])];
     }
+    if (!threat) return reserve;
+    // (a detector that travels with the army: its building is seen to by urgent_need)
+    this.det_units = count(mine, e => !e.is_bld && truthy(e.data.detect));
     if (p.faction === "court") {
       const owls = mine.filter(e => e.kind === "duskowl");
       const hol = mine.filter(b => b.is_bld && b.done && truthy(b.data.brood) && b.charges >= 1);
@@ -6970,9 +6977,11 @@ class AI {
           && p.aether >= UNITS.duskowl.cost[1] && p.cap - p.used >= UNITS.duskowl.supply) {
         this.cmd({c: "hatch", ids: hol.map(b => b.id), kind: "duskowl"});
       }
+      if (!owls.length && hol.length && g.reqs_met(this.pidx, UNITS.duskowl.requires ?? null) && !this._pressed && teq(reserve, [0, 0])
+          && (p.coal < UNITS.duskowl.cost[0] || p.aether < UNITS.duskowl.cost[1])) reserve = UNITS.duskowl.cost.slice();
       const fighters = army.filter(u => u.kind !== "duskowl" && truthy(u.data.dmg) && !(this.role && this.role.has(u.id)));
       if (fighters.length) {
-        const f = this.fight;
+        const f = this.mode === "attack" && this.army_c ? { x: this.army_c[0], y: this.army_c[1] } : this.fight;
         const lead = f ? minBy(fighters, u => Math.hypot(u.x - f.x, u.y - f.y)) : maxBy(fighters, u => u.data["hp"]);
         for (const o of owls) {
           if (!(truthy(o.order) && o.order.t === "follow" && o.order.id === lead.id)) this.cmd({c: "move", ids: [o.id], x: lead.x, y: lead.y, tid: lead.id});
@@ -6986,16 +6995,21 @@ class AI {
           !any(mine, e => e.kind === "aerodrome" && e.queue.some(q => q["k"] === "balloon"))) {
         this.cmd({c: "train", ids: [dromes[0].id], kind: "balloon"});
       }
-      const fighters = army.filter(u => u.kind !== "balloon" && truthy(u.data.dmg));
+      if (!ships.length && dromes.length && !this._pressed && teq(reserve, [0, 0]) && (p.coal < 75 || p.aether < 100)) reserve = [75, 100];
+      const fighters = army.filter(u => u.kind !== "balloon" && truthy(u.data.dmg) && !u.air && !(this.role && this.role.has(u.id)));
       if (fighters.length) {
-        const lead = maxBy(fighters, u => u.data["hp"]);
+        // (with the army that is out: the unit nearest its middle; at home the sturdiest)
+        const ac = this.mode === "attack" ? this.army_c : null;
+        const lead = ac ? minBy(fighters, u => Math.hypot(u.x - ac[0], u.y - ac[1])) : maxBy(fighters, u => u.data["hp"]);
         for (const sh of ships) {
-          if (!(truthy(sh.order) && sh.order.t === "follow")) {
+          const cur = truthy(sh.order) && sh.order.t === "follow" ? g.ents.get(sh.order.id) : null;
+          if (!cur || (ac && Math.hypot(cur.x - ac[0], cur.y - ac[1]) > 12 * T)) {
             this.cmd({c: "move", ids: [sh.id], x: lead.x, y: lead.y, tid: lead.id});
           }
         }
       }
     }
+    return reserve;
   }
 
   // Where to stand guard: the outermost ramp of our territory (the main's ramp, or the natural's once
@@ -7701,6 +7715,7 @@ class AI {
     const p = this.g.players[this.pidx], ti = FACTIONS[fac].main === "coal" ? 1 : 0;
     const tech = ti ? p.aether : p.coal, main = ti ? p.coal : p.aether;
     const lean = tech > 400 && tech > main * 1.5 ? 1 : (main > 500 && tech < 120 ? -1 : 0);
+    const forts = count(this.known.values(), k => k.def);
     return this.aa_weight(opts.map(([k, w]) => {
       let f = this.stage(k);
       if (lean) {
@@ -7713,6 +7728,8 @@ class AI {
         if (s != null && !((FOCUS_X[k] ?? 0) >= 1.8)) f *= Math.exp(0.6 * sk.adapt * s);
       }
       if (tm && !tm.done && tm.units && tm.units[k]) f *= 3;
+      // an enemy behind towers: units made for buildings, or that outreach a tower, count for more
+      if (forts >= 3 && (UNITS[k].antiBuilding || (UNITS[k].range ?? 0) >= 8 || (UNITS[k].bonus && UNITS[k].bonus.structure))) f *= 1 + 0.25 * Math.min(forts, 8);
       return [k, w * Math.min(6, Math.max(0.12, f))];
     }));
   }
@@ -7760,27 +7777,38 @@ class AI {
         } else if (teq(reserve, [0, 0])) reserve = d.cost.slice();
       }
     }
-    if (this.aa_deficit > 0.4) {
-      const kinds = [].concat(...Object.values(POOL[fac] ?? {})).filter(k => UNITS[k] && _kind_aa(k, p.ups));
-      const can_make = (k) => g.reqs_met(me, UNITS[k].requires ?? null) && (UNITS[k].charges ? g.has_building(me, "hollow")
-        : Object.keys(BLDS).some(b => (BLDS[b].trains ?? []).includes(k) && g.has_building(me, b)));
-      if (kinds.length && !kinds.some(can_make)) {
-        // nothing we can make shoots up: the cheapest building on the way to a unit that does, ahead of everything else
-        let best = null;
-        for (const k of kinds) {
-          const b = this.next_building_for(k, counts);
-          if (!b || !g.reqs_met(me, BLDS[b].requires ?? null)) continue;
-          const c = BLDS[b].cost[0] + BLDS[b].cost[1];
-          if (!best || c < best[0]) best = [c, b];
-        }
-        if (best && !((counts[best[1]] ?? 0) > 0)) {
-          const d = BLDS[best[1]];
-          if (p.coal >= d.cost[0] && p.aether >= d.cost[1]) this.build(best[1], home);
-          else reserve = d.cost.slice();
-        }
-      }
-    }
     return reserve;
+  }
+
+  // A building that has to come before the rest of the build order: the one on the way to a detector that travels
+  // with the army, while cloaked or buried enemies are about and we have none; or to a unit that can shoot up, while
+  // the enemy flies and nothing we can make does. Returns its kind, or null.
+  urgent_need(mine, counts) {
+    const g = this.g, me = this.pidx, p = g.players[me], now = g.tick;
+    if (this.level === "easy" || this._pressed) return null;
+    const towards = (kinds) => {
+      // the cheapest building we can start now on the way to one of these units (null: one can be made already,
+      // or the building is on its way)
+      if (!kinds.length || kinds.some(k => this.can_make(k))) return null;
+      let best = null;
+      for (const k of kinds) {
+        const b = this.next_building_for(k, counts);
+        if (!b || (counts[b] ?? 0) > 0 || !g.reqs_met(me, BLDS[b].requires ?? null)) continue;
+        const c = BLDS[b].cost[0] + BLDS[b].cost[1];
+        if (!best || c < best[0]) best = [c, b];
+      }
+      return best ? best[1] : null;
+    };
+    if (now - (this.seen_cloak ?? -1e9) < TICKS(150) && !mine.some(e => !e.is_bld && truthy(e.data.detect))) {
+      const dk = Object.keys(UNITS).filter(k => UNITS[k].faction === p.faction && UNITS[k].detect && !UNITS[k].boss && !(UNITS[k].tags ?? []).includes("worker"));
+      const b = towards(dk);
+      if (b) return b;
+    }
+    if ((this.aa_deficit ?? 0) > 0.4) {
+      const b = towards([].concat(...Object.values(POOL[p.faction] ?? {})).filter(k => UNITS[k] && _kind_aa(k, p.ups)));
+      if (b) return b;
+    }
+    return null;
   }
 
   can_make(k) {
@@ -7964,16 +7992,21 @@ class AI {
   spot_near(kind, cx, cy, rmax = 8) {
     // the sound spot for a building nearest to tile (cx, cy)
     const g = this.g, s = BLDS[kind].size;
-    let best = null;
+    const key = kind + "@" + Math.round(cx) + "," + Math.round(cy);
+    this.no_spot = this.no_spot || new Map();
+    if (g.tick < (this.no_spot.get(key) ?? 0)) return null;
+    this.no_spot.set(key, g.tick + TICKS(6));             // (asked again only after a while, found or not)
+    const cands = [];
     for (let ty = Math.floor(cy - rmax); ty <= cy + rmax; ty++) {
       for (let tx = Math.floor(cx - rmax); tx <= cx + rmax; tx++) {
         const d = Math.hypot(tx + s / 2 - cx, ty + s / 2 - cy);
-        if (d > rmax || (best && d >= best[0])) continue;
-        if (!g.can_place(kind, tx, ty, this.pidx) || !this.spot_ok(tx, ty, s) || this.seals(tx, ty, s)) continue;
-        best = [d, tx, ty];
+        if (d <= rmax && g.can_place(kind, tx, ty, this.pidx) && this.spot_ok(tx, ty, s)) cands.push([d, tx, ty]);
       }
     }
-    return best ? [best[1], best[2]] : null;
+    cands.sort(cmp);
+    // (nearest first; the walling-in check floods the map, so only the first few are put to it)
+    for (const [, tx, ty] of cands.slice(0, 8)) if (!this.seals(tx, ty, s)) return [tx, ty];
+    return null;
   }
 
   build_on(kind, spot) {
@@ -7984,7 +8017,8 @@ class AI {
   }
 
   // Workers under attack: those within reach of enemy fighters that the defenders on the spot can't see off leave
-  // for a safer base (or the nearest defences, or just away from the raid) and go back to work once it is over.
+  // for the nearest defences, the soldiers coming to help or a safer base (to work there), or just away when the
+  // raiders are slower than they are, and go back to work once it is over.
   // A lone enemy worker or two poking at the base is chased by a few of ours when no soldier is near.
   worker_safety(mine, workers, army) {
     const g = this.g, now = g.tick, sk = this.sk;
@@ -7995,8 +8029,8 @@ class AI {
       const danger = r.r === "flee" ? raiders.some(e => !g.is_worker(e) && Math.hypot(e.x - r.fx, e.y - r.fy) < 13 * T) : (w && w.order && w.order.t === "attack");
       if (!w || w.dead || (!danger && now - r.t > TICKS(3)) || now - r.t > TICKS(r.r === "flee" ? 50 : 15)) {
         this.role.delete(id);
-        if (w && !w.dead) this.cmd({c: "stop", ids: [id]});         // idle: the economy puts it back to work
-      } else if (r.r === "flee" && w.order == null && Math.hypot(w.x - r.x, w.y - r.y) > 4 * T) {
+        if (w && !w.dead && !r.work) this.cmd({c: "stop", ids: [id]});         // idle: the economy puts it back to work
+      } else if (r.r === "flee" && !r.work && w.order == null && Math.hypot(w.x - r.x, w.y - r.y) > 4 * T) {
         this.cmd({c: "move", ids: [id], x: r.x, y: r.y});
       }
     }
@@ -8033,6 +8067,7 @@ class AI {
     const guard = soldiers.filter(u => hot.some(e => g.can_engage(u, e)) && Math.hypot(u.x - cx, u.y - cy) < 36 * T);
     const gc = guard.length >= 3 && this.power(guard) >= 0.6 * this.power(hot) ? this.centroid(guard) : null;
     const ids = new Map();          // destination -> [x, y, ids]
+    let fled = false;
     for (const e of hot) {
       for (const w of near_w(e)) {
         if (this.role.has(w.id)) continue;
@@ -8043,12 +8078,25 @@ class AI {
         const stw = minBy(safe_towers, b => Math.hypot(b.x - w.x, b.y - w.y));
         if (stw && Math.hypot(stw.x - w.x, stw.y - w.y) < 12 * T) { x = stw.x; y = stw.y + stw.r + T; }
         else if (gc) { x = gc[0]; y = gc[1]; }
-        else if (sh) { x = sh.x; y = sh.y + 3 * T; }
-        else {
+        else if (sh) {
+          // another base of ours: work there meanwhile
+          x = sh.x; y = sh.y + 3 * T;
+          const main = FACTIONS[g.players[this.pidx].faction].main === "coal" ? "coal" : "vent";
+          const patch = minBy(this.res_near(sh).filter(r => r.kind === main && r.amount > 0), r => mapGet(g.gcount, r.id, 0));
+          if (patch) {
+            this.role.set(w.id, { r: "flee", t: now, x, y, fx: w.x, fy: w.y, work: true });
+            this.cmd({c: "gather", ids: [w.id], tid: patch.id});
+            fled = true;
+            continue;
+          }
+        }
+        else if (hot.every(e => g.stat_speed(e) < g.stat_speed(w) * 0.95)) {
+          // nowhere safe to go, but the raiders are slow: just away from them
           const a = Math.atan2(w.y - cy, w.x - cx);
           const [tx, ty] = g.nearest_free(Math.floor((w.x + Math.cos(a) * 9 * T) / T), Math.floor((w.y + Math.sin(a) * 9 * T) / T));
           x = (tx + 0.5) * T; y = (ty + 0.5) * T;
         }
+        else continue;        // nowhere safe and they are faster: it may as well go on working
         this.role.set(w.id, { r: "flee", t: now, x, y, fx: w.x, fy: w.y });
         const key = Math.round(x) + "," + Math.round(y);
         if (!ids.has(key)) ids.set(key, [x, y, []]);
@@ -8056,7 +8104,7 @@ class AI {
       }
     }
     for (const [x, y, l] of ids.values()) this.cmd({c: "move", ids: l, x, y});
-    if (ids.size) this.stat.flees = (this.stat.flees ?? 0) + 1;
+    if (ids.size || fled) this.stat.flees = (this.stat.flees ?? 0) + 1;
   }
 
   aa_weight(opts) {
@@ -8601,11 +8649,18 @@ class AI {
     }
     // cloaked enemies about and a detector for the army on its way: wait for it (a while)
     if (this.det_wait(now)) return false;
-    if (fsup >= this.threshold || p.used >= 185) return true;
+    const quiet0 = now - Math.max(this.last_wave_t ?? 0, this.attack_t ?? 0);
+    if (p.used >= 185) return true;
+    if (this.sk.fog && this.sk.retreat && quiet0 < TICKS(330)) {
+      // a wave that the enemy army we saw lately would beat stays home and grows (until it is big, or a long time passed)
+      const ea = this.enemy_army(90);
+      if (ea.sup >= 8 && this.power(field) < 0.8 * this.est_power(ea.kinds) && fsup < 60) return false;
+    }
+    if (fsup >= this.threshold) return true;
     // never sit for ever: a long quiet spell (the army stopped growing, or the wave size outgrew the economy) ends
     // with whatever is at hand, and so does a base that has run dry
     const quiet = now - Math.max(this.last_wave_t ?? 0, this.attack_t ?? 0);
-    if (quiet > TICKS(this.level === "easy" ? 420 : 300) && fsup >= Math.max(8, this.threshold * 0.5)) return true;
+    if (quiet > TICKS(this.level === "easy" ? 600 : 300) && fsup >= Math.max(8, this.threshold * 0.5)) return true;
     if (quiet > TICKS(60) && !count(g.ents.values(), e => e.owner === this.pidx && g.is_worker(e)) && p.coal < 50 && p.aether < 50) return true;
     if (quiet > TICKS(120) && fsup >= 6 && this.main_left(this.halls()) < 400 && (FACTIONS[p.faction].main === "coal" ? p.coal : p.aether) < 200) return true;
     // the enemy army we last saw is much weaker than ours
@@ -8732,6 +8787,7 @@ class AI {
     let c = this.centroid(field);
     const core = field.filter(u => Math.hypot(u.x - c[0], u.y - c[1]) < 16 * T);
     if (core.length >= field.length * 0.3) c = this.centroid(core);
+    this.army_c = c;
     const tgt = this.attack_target(c[0], c[1]);
     this.wave_tgt = tgt;
     const lf = this.foes.filter(e => !g.is_worker(e) && Math.hypot(e.x - c[0], e.y - c[1]) < 13 * T);
@@ -9398,7 +9454,13 @@ class CourtAI extends AI {
       reserve = [0, 350];
     }
     const planned = {};
-    for (const [kind, at] of this.plan["build"]) {
+    const urgent = this.urgent_need(mine, counts);
+    if (urgent) {
+      // (a detector's or an anti-air unit's building: saved for and grown before anything else)
+      reserve = BLDS[urgent].cost;
+      if (p.coal >= reserve[0] && p.aether >= reserve[1] && sprigs.length > 4) this.build(urgent, home);
+    }
+    for (const [kind, at] of (urgent ? [] : this.plan["build"])) {
       planned[kind] = (planned[kind] ?? 0) + 1;
       if ((counts[kind] ?? 0) < planned[kind] && this.due(at, p.used)) {
         const d = BLDS[kind];
@@ -9441,10 +9503,12 @@ class CourtAI extends AI {
         }
       }
     }
-    if (!this._pressed && !behind) reserve = this.adapt_build(home, counts, reserve);     // a counter or the next tier
+    if (!this._pressed && !behind && !urgent) reserve = this.adapt_build(home, counts, reserve);     // a counter or the next tier
     reserve = this.boss_think(mine, home, reserve);      // the Dragon, late in the game
-    reserve = this.air_defence(mine, home, counts, reserve);
     if (this._pressed) reserve = [0, 0];                 // under attack: every coin goes to the army
+    // (except what anti-air and detectors need)
+    reserve = this.air_defence(mine, home, counts, reserve);
+    reserve = this.detection(mine, army, home, "watcher", "sprig", reserve);
     // fey production
     for (const b of mine) {
       if (b.is_bld && b.done && truthy(b.data.trains) && b.kind !== "heartgrove" && b.queue.length < this.cfg["queue"]) {
@@ -9476,7 +9540,6 @@ class CourtAI extends AI {
         }
       }
     }
-    this.detection(mine, army, home, "watcher", "sprig");
     this.riders(army);
     this.build_watch(sprigs);
     this.worker_safety(mine, sprigs, army);

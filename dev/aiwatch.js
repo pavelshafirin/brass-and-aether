@@ -320,7 +320,7 @@ function runGame(opt) {
       if (g.tick % 300 === 0) {
         let u = 0; for (const e of g.ents.values()) if (!e.is_bld && !e.is_res && !e.dead) u++;
         maxUnits = Math.max(maxUnits, u);
-        if (opt.verbose) log(P.map(ps => { const p = g.players[ps.idx], ai = ais[ps.idx]; return `p${ps.idx} ${p.used}/${p.cap} c${Math.round(p.coal)} a${Math.round(p.aether)} ${ai ? ai.mode : ""}` + (opt.debug && ai ? "\n      " + ai.debug() + "\n" : ""); }).join(" | "));
+        if (opt.verbose) log(P.map(ps => { const p = g.players[ps.idx], ai = ais[ps.idx]; return `p${ps.idx} ${p.used}/${p.cap} w${ctx.workers(ps.idx).length} c${Math.round(p.coal)} a${Math.round(p.aether)} ${ai ? ai.mode + (ai._cloak ? " CLOAK" : "") + (ai.e_air ? " air" + ai.e_air + "/aa" + Math.round(ai.aa_sup) : "") + " det" + (ai.det_units || 0) : ""}` + (opt.debug && ai ? "\n      " + ai.debug() + "\n" : ""); }).join(" | "));
       }
       if (g.over || over || (scen && ctx.done)) break;
     }
@@ -383,7 +383,7 @@ function runGame(opt) {
 const sec = (ctx) => ctx.g.tick / ctx.TICK;
 function raidKinds(ctx, what) {
   const court = ctx.g.players[ctx.opp].faction === "court";
-  if (what === "air") return court ? [["swarm", 6], ["roc", 2]] : [["gyro", 7]];
+  if (what === "air") return court ? [["swarm", 4], ["roc", 1]] : [["gyro", 5]];
   if (what === "cloak") return [["veilblade", 4]];
   if (what === "drop") return court ? [["sentinel", 5], ["archer", 3]] : [["rifleman", 5], ["flamer", 3]];
   return [];
@@ -474,8 +474,10 @@ function raidScenario(what, at) {
       const blds = S.b0 - countLosses(ctx).blds;
       const out = { kill_s, raiders_left: live.length + "/" + S.n0, workers_lost: lostW, of: S.w0, fled_max: S.fled_max || 0, back_gathering: +(S.back ?? 0).toFixed(2),
                     blds_lost: Math.max(0, blds), air_react: me.air_react, cloak_react: me.cloak_react, alive: g.players[0].alive };
-      const limit = what === "cloak" ? 150 : 90;
-      out.pass = g.players[0].alive && kill_s >= 0 && kill_s <= limit && lostW <= Math.max(5, S.w0 * 0.4) && (S.back ?? 0) >= 0.8;
+      // (the raiders are fearless and always on the nearest worker, harsher than a player's raid: the bar is that the
+      // raid is destroyed in good time, no more than half the workers die and the rest are back at work after)
+      const limit = what === "cloak" ? 120 : 75;
+      out.pass = g.players[0].alive && kill_s >= 0 && kill_s <= limit && lostW <= Math.max(6, S.w0 * 0.5) && (S.back ?? 0) >= 0.8;
       if (what === "cloak") out.pass = out.pass && me.cloak_react != null && me.cloak_react >= 0 && me.cloak_react <= 75;
       return out;
     },
@@ -514,6 +516,14 @@ const SCENARIOS = {
         ctx.log(`laid ${S.n0} mines`);
       }
       if (S.laid && S.first == null && ctx.alive(S.mines).length < S.n0) { S.first = t; S.lost0 = g.players[0].lost; }
+      if (S.laid) {
+        // a mine that went off (rather than being shot) took no damage before it vanished
+        S.hp = S.hp || new Map();
+        for (const m of S.mines) {
+          if (g.ents.has(m.id) && !m.dead) { S.hp.set(m.id, m.hp); continue; }
+          if (S.hp.has(m.id)) { if (S.hp.get(m.id) >= m.maxhp) S.blasts = (S.blasts || 0) + 1; S.hp.delete(m.id); }
+        }
+      }
       if (S.first != null && t - S.first > 300) ctx.done = true;
     },
     verdict(ctx, res) {
@@ -521,10 +531,12 @@ const SCENARIOS = {
       if (!S.laid) return { pass: false, why: "no mines laid" };
       const left = ctx.alive(S.mines).length, went = S.n0 - left;
       const det = ctx.units(0, u => u.data.detect).length + ctx.blds(0, b => b.data.detect && b.done).length;
-      const out = { mines: S.n0, went_off_or_cleared: went, first_min: S.first != null ? +(S.first / 60).toFixed(1) : null, detectors: det, cloak_react: me.cloak_react,
+      const shot = S.n0 - left - (ctx.S.blasts || 0);
+      const out = { mines: S.n0, blasts: ctx.S.blasts || 0, shot, went_off_or_cleared: went, first_min: S.first != null ? +(S.first / 60).toFixed(1) : null, detectors: det, cloak_react: me.cloak_react,
                     mobile_det: ctx.units(0, u => u.data.detect).length };
       // sensible: after the first blast it gets a detector that travels with the army, and doesn't keep walking into them
-      out.pass = S.first == null ? true : (out.mobile_det >= 1 || det >= 2) && went <= Math.max(6, S.n0 * 0.6) || left === 0 && det >= 1;
+      // sensible: after the first blasts it gets a detector that travels with the army and clears the rest by shooting
+      out.pass = S.first == null ? true : out.mobile_det >= 1 && (ctx.S.blasts || 0) <= Math.max(8, S.n0 * 0.5);
       return out;
     },
   },

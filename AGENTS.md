@@ -107,6 +107,11 @@ section, then check with `dev/bench.js` (`holdwall`, `holdgap` and `pushreturn` 
   in online games send the same messages.
 * **New order behaviour:** `update_unit` in the `game_c.js` section dispatches on `u.order.t`.
 * **AI behaviour:** the `ai.js` section. The AI only acts through `this.cmd({...})`, the same commands as a player.
+  `think()` runs economy, build order, production, then `detection`, `worker_safety`, `army_control`, `harass_think`
+  and `micro`. What each level does is in `LEVELS` and `SKILL`. Units with an entry in `ai.role` (scout, raid, flee,
+  wounded, or any tag of your own such as `"script"`) are left alone by the army orders. A subclass can override
+  `attack_target(cx, cy)` (where the army goes: returns `{x, y}`) and `defend_point(thr, able)` (where it defends:
+  returns `[x, y]`). Check a change with `node dev/aiwatch.js suite` and `node dev/aiwatch.js scen` (see below).
 
 ## Checking your work
 
@@ -127,6 +132,12 @@ section, then check with `dev/bench.js` (`holdwall`, `holdgap` and `pushreturn` 
 
 * `node dev/soak.js . TF 4 10 [seed]`: a headless AI game (about 2 s per game minute for two players).
 * `node dev/bench.js`: movement scenarios.
+* `node dev/aiwatch.js suite|scen|ladder|run ...`: the computer players under watch. `suite` plays AI games on every
+  map and ranks what went wrong (stuck units and where, idle armies, damage from aircraft or cloaked units never
+  answered, time to anti-air and detectors, idle workers, supply blocks, float, bad building spots, stalemates);
+  `scen` scripts an opponent (air raid, cloaked raid, mines, a massed unit, a turtle, a drop, a boss) against the AI
+  in seat 0 and prints pass / fail with numbers; `ladder` gives win rates between levels; `run --verbose` traces one
+  game. Its header lists the options. Tick cost there is CPU time, so it holds on a busy machine.
 * `node dev/ffx.js <url> --wait 2000 --eval "js" --shot out.png --console`: headless Firefox (no packages: WebDriver
   BiDi over Node's WebSocket). Opens a page, evaluates JavaScript in it, takes PNG screenshots, prints the console.
   Also a module (`launch()` → `goto`, `eval`, `shot`, `click`, `drag`, `key`). Each concurrent user needs its own
