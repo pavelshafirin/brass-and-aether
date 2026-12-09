@@ -3922,7 +3922,7 @@ function siegeOver(m) {
   const spoiled = c.objs.filter((o) => o[2] === "won").length;
   el.innerHTML = `<p class="cowhy">${esc(c.why)}</p><p class="muted">${esc(c.title)} · ${esc(c.level)} · ${mm}:${ss}</p>` +
     `<div class="cogrid">` + cell("errands spoiled", `${spoiled} / ${c.objs.length}`, spoiled ? "good" : "") +
-    cell("Bellwether Keep", c.keep + "%", c.keep ? "good" : "bad") + (c.col >= 0 ? cell("the Colossus", c.col ? c.col + "%" : "destroyed", c.col ? "bad" : "good") : "") +
+    cell("Bellwether Keep", c.keep + "%", c.keep ? "good" : "bad") + (c.col >= 0 ? cell(c.col ? "Colossus hull left" : "the Colossus", c.col ? c.col + "%" : "destroyed", c.col ? "bad" : "good") : "") +
     cell("raids faced", c.waves) + cell("hostiles destroyed", c.foes) + `</div>` +
     `<p class="sgerr">` + c.objs.map(([name, where, st, frac]) => `<span class="${st}">${esc(name)} ${esc(where)}: ${st === "won" ? "spoiled" : st === "lost" ? (frac < 100 ? `${frac}% got through` : "carried out") : "never begun"}</span>`).join("") + `</p>` +
     `<table><tr><th></th><th>Coal mined</th><th>Aether mined</th><th>Units built</th><th>Destroyed</th><th>Lost</th></tr>` +
