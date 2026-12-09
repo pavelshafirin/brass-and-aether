@@ -6711,17 +6711,20 @@ Object.assign(Game.prototype, {
 
 const PLANS = {
   "bio": {
-    "build": [["barracks", 9], ["pump", 11], ["barracks", 14], ["academy", 16], ["pump", 18],
-              ["barracks", 20], ["tower", 22], ["foundry", 28], ["lodge", 44], ["works", 70]],
+    // (production and a tower before the Academy: the first enemy push meets soldiers, not half-paid tech; the
+    // Foundry and the Works follow for Walkers and Ironclads, the infantry's answer to armoured beasts)
+    "build": [["barracks", 9], ["barracks", 12], ["pump", 13], ["tower", 17], ["academy", 19],
+              ["foundry", 24], ["barracks", 28], ["works", 34], ["lodge", 48]],
     // Shaped Charges (rocketeers pierce fully) waits for Brigandine Plate II and the Lodge
     "research": ["infWeapons", "tonic", "infArmor", "shapedCharges", "longRifles", "breechLoaders", "veteranDrill", "greekFire", "proxFuses", "steelcore"],
+    "expand": 0.9,
     "mix": {"barracks": [["rifleman", 5], ["flamer", 2], ["rocketeer", 2], ["surgeon", 1], ["sniper", 0.6]],
-            "foundry": [["walker", 1]]},
+            "foundry": [["walker", 2], ["ironclad", 2]]},
   },
   // machines behind a screen of riflemen (and rocketeers once the Academy stands)
   "mech": {
-    "build": [["barracks", 9], ["pump", 11], ["foundry", 14], ["pump", 16], ["barracks", 18], ["works", 22],
-              ["academy", 24], ["tower", 25], ["foundry", 28]],
+    "build": [["barracks", 9], ["pump", 11], ["foundry", 14], ["pump", 16], ["barracks", 18], ["tower", 20],
+              ["works", 23], ["foundry", 28], ["academy", 34]],
     "research": ["mechWeapons", "mechArmor", "governors", "shrapnel"],
     "expand": 0.75,
     "mix": {"barracks": [["rifleman", 3], ["rocketeer", 1]],
@@ -6729,8 +6732,8 @@ const PLANS = {
   },
   // sky fleet: gyrocopters early, Dreadnoughts once the Dock is up, over a ground core
   "air": {
-    "build": [["barracks", 9], ["pump", 11], ["barracks", 13], ["foundry", 15], ["pump", 17], ["aerodrome", 20], ["tower", 22],
-              ["academy", 24], ["works", 27], ["aerodrome", 32], ["dock", 36]],
+    "build": [["barracks", 9], ["pump", 11], ["barracks", 13], ["foundry", 15], ["pump", 17], ["tower", 19], ["aerodrome", 21],
+              ["works", 27], ["academy", 30], ["aerodrome", 33], ["dock", 37]],
     "research": ["mechWeapons", "skyRockets", "flakTurret", "mechArmor"],
     "expand": 0.75,
     "mix": {"barracks": [["rifleman", 4], ["rocketeer", 1]], "foundry": [["walker", 2]],
@@ -6738,10 +6741,11 @@ const PLANS = {
   },
   // early pressure: three barracks and an early first wave
   "rush": {
-    "build": [["barracks", 8], ["barracks", 10], ["barracks", 13], ["pump", 16], ["academy", 20], ["foundry", 26], ["lodge", 50]],
+    "build": [["barracks", 8], ["barracks", 10], ["barracks", 13], ["pump", 16], ["tower", 19], ["academy", 21], ["foundry", 26],
+              ["works", 36], ["lodge", 50]],
     "research": ["infWeapons", "tonic"],
-    "expand": 1.5,
-    "mix": {"barracks": [["rifleman", 6], ["flamer", 2], ["rocketeer", 1]], "foundry": [["walker", 1]]},
+    "expand": 1.2,
+    "mix": {"barracks": [["rifleman", 6], ["flamer", 2], ["rocketeer", 1]], "foundry": [["walker", 2], ["ironclad", 1]]},
     "first_wave": 8,
   },
 };
@@ -6919,7 +6923,10 @@ class AI {
 
     // engineers grow with the army that guards them: past one base's worth (its coal and two pumps) a bigger
     // workforce waits for soldiers. (Capped at 14 before, a machine doctrine starved for coal with aether piling up.)
-    const want = Math.min(this.cfg["workers"] * halls.length + 3 * pumps.length, this.sk.fog ? 52 : 38, Math.max(this.cfg["workers"] + 3 * Math.min(2, pumps.length), 14 + 2 * sum(army, u => u.data["supply"])));
+    let want = Math.min(this.cfg["workers"] * halls.length + 3 * pumps.length, this.sk.fog ? 52 : 38, Math.max(this.cfg["workers"] + 3 * Math.min(2, pumps.length), 14 + 2 * sum(army, u => u.data["supply"])));
+    // (one base's coal is fully worked by about a dozen: until a second hall is started, further engineers would
+    // only cost the soldiers the first enemy push has to meet)
+    if (count(mine, e => e.kind === "hall") < 2) want = Math.min(want, 13 + 3 * pumps.length);
     for (const h of halls) {
       if (h.done && h.queue.length < this.cfg["queue"] && engs.length + sum(halls, x => x.queue.length) < (pressed ? Math.min(want, 12) : want) && p.coal >= 50 && p.used < p.cap) {
         this.cmd({c: "train", ids: [h.id], kind: "engineer"});
@@ -6928,8 +6935,9 @@ class AI {
 
     // --- housing
     const prod = count(mine, e => ["barracks", "foundry", "heavyfoundry", "hall", "aerodrome"].includes(e.kind) && e.done);
+    const supply0 = p.used;        // (early on a smaller margin: a third and fourth Tenement at four minutes cost the first soldiers)
     const building_tenement = (counts["tenement"] ?? 0) - count(mine, e => e.kind === "tenement" && e.done);
-    if (p.cap < 200 && p.cap - p.used < 3 + 1.4 * prod && building_tenement < 1 + fdiv(prod, 4)) {
+    if (p.cap < 200 && p.cap - p.used < 2 + (supply0 < 40 ? 1.0 : 1.4) * prod && building_tenement < 1 + fdiv(prod, 4)) {
       if (p.coal >= 100) {
         this.build("tenement", home);
       }
@@ -6961,10 +6969,17 @@ class AI {
         break;
       }
     }
-    if (!pressed && !behind && !urgent) reserve = this.adapt_build(home, counts, reserve);     // a counter or the next tier it can't make yet
-    // pumps: every vent at a finished base for machine doctrines, two per base for infantry
-    const per = ["mech", "air"].includes(this.strat) || g.tick > TICKS(600) ? 3 : 2;
-    if (supply >= 14 && (counts["pump"] ?? 0) < per * halls.length && p.coal >= 75 + reserve[0] && p.aether < 300 &&
+    // --- expand: on a timer, and early whenever the bases we hold run low (saving up for it first)
+    const my_halls = mine.filter(e => e.kind === "hall");
+    const army_sup = sum(army, u => u.data.supply);
+    // (the second hall comes before an extra tech building: the Court has its second Heartgrove by five minutes)
+    const exp_due = this.expand_due(my_halls) && ((!pressed && (!behind || army_sup >= 8)) || this.main_left(my_halls) < 1500);
+    if (!pressed && !behind && !urgent && !(exp_due && my_halls.length < 2)) reserve = this.adapt_build(home, counts, reserve);     // a counter or the next tier it can't make yet
+    // pumps: every vent at a finished base for machine doctrines, two per base for infantry (whose second pump
+    // waits for an army: aether piled up unspent while coal ran short)
+    const machines = ["mech", "air"].includes(this.strat);
+    const per = machines || g.tick > TICKS(600) ? 3 : 2;
+    if (supply >= (machines || !(counts["pump"] ?? 0) ? 14 : 26) && (counts["pump"] ?? 0) < per * halls.length && p.coal >= 75 + reserve[0] && p.aether < 300 &&
         !any(engs, e => truthy(e.order) && e.order.kind === "pump")) {
       this.build("pump", home);
     }
@@ -6981,12 +6996,10 @@ class AI {
       }
     }
 
-    // --- expand: on a timer, and early whenever the bases we hold run low (saving up for it first)
-    const my_halls = mine.filter(e => e.kind === "hall");
-    if (this.expand_due(my_halls) && (!(behind || pressed) || this.main_left(my_halls) < 1500)) {
+    if (exp_due) {
       if (p.coal >= 400) {
         this.expand(home);
-      } else if ((sum(army, u => u.data.supply) >= 10 || this.main_left(my_halls) < 2600 || (this.sk.fog && !pressed && !behind && this.aggr < 30))
+      } else if ((army_sup >= 8 || this.main_left(my_halls) < 2600 || (this.sk.fog && !pressed && !behind && this.aggr < 30))
                  && reserve[0] < 400) {
         reserve = [400, reserve[1]];        // save up, once there is an army to hold the line (or the coal runs out)
       }
@@ -7902,7 +7915,8 @@ class AI {
     // spend what piles up: the tech resource floating -> units heavy in it; short of it -> cheap-in-it units
     const p = this.g.players[this.pidx], ti = FACTIONS[fac].main === "coal" ? 1 : 0;
     const tech = ti ? p.aether : p.coal, main = ti ? p.coal : p.aether;
-    const lean = tech > 400 && tech > main * 1.5 ? 1 : (main > 500 && tech < 120 ? -1 : 0);
+    // (the Concord sooner: its riflemen cost no aether at all, and a bank of it is Walkers and Flame Troopers unmade)
+    const lean = tech > (ti ? 180 : 400) && tech > main * 1.5 ? 1 : (main > 500 && tech < 120 ? -1 : 0);
     const forts = count(this.known.values(), k => k.def);
     return this.aa_weight(opts.map(([k, w]) => {
       let f = this.stage(k);
@@ -8840,6 +8854,12 @@ class AI {
     if (now < (this.calm_until ?? 0)) return false;
     const t = this.timing;
     if (t && !t.done) {
+      // (a timing push the enemy army we saw lately would beat stays home, like any other wave)
+      const ea = this.sk.fog && this.sk.retreat ? this.enemy_army(90) : null;
+      if (ea && ea.sup >= 8 && fsup < 60 && this.power(field) < 0.9 * this.est_power(ea.kinds)) {
+        if (now > TICKS(t.by + 150)) t.done = true;
+        return false;
+      }
       const met = (!t.research || this.has_up(t.research))
         && (!t.units || Object.keys(t.units).every(k => count(field, u => u.kind === k) >= t.units[k]));
       if ((met && fsup >= t.sup * 0.8) || (now > TICKS(t.by) && fsup >= t.sup)) {
