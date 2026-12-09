@@ -1,0 +1,129 @@
+<!doctype html>
+<!-- Terrain art bench: builds a map with the simulation's own map code and paints it with R.terrain in any theme.
+     Serve the repo root (python3 -m http.server) and open dev/terr.html with these query parameters:
+       id=CF|IE|FB|TF|HX|TU|WL   the map (WL: generated, seed=N)
+       theme=temperate|snow|volcanic|...   (default: the map's own)
+       view=full    the whole map scaled to the window (default)
+            crop    a 1:1 window at tile cx,cy (as in the game, with the glow layer laid over)
+            glow    the glow layer alone
+            mini    the in-game minimap picture (200 px, shown at 1x and 2x, colour and grey)
+            preview the lobby map preview at 264 px and enlarged (R.mapPreview)
+       cx, cy       crop centre in tiles (default: the map centre)
+       res=0        hide the resource, spire and relic markers (drawn by default so staining can be judged)
+       river=1      a test river with two bridges across the map (for maps that have none)
+       grid=1       tile grid on the crop
+     window.TERR holds the result: { ms (time R.terrain took), w, h, theme } once painted (TERR.done = true). -->
+<html>
+<head>
+<meta charset="utf-8">
+<title>Terrain bench</title>
+<style>
+  html, body { margin: 0; background: #0b0806; color: #cdbb96; font: 12px sans-serif; overflow: hidden; }
+  canvas { display: block; }
+  #info { position: fixed; left: 6px; bottom: 4px; background: #000a; padding: 2px 6px; }
+</style>
+</head>
+<body>
+<canvas id="cv"></canvas>
+<div id="info"></div>
+<script src="../data.js"></script>
+<script>globalThis.GAME_DATA = window.GAME_DATA;</script>
+<script src="../sim_bundle.js"></script>
+<script src="../render.js"></script>
+<script>
+"use strict";
+const q = new URLSearchParams(location.search), T = 32;
+const id = q.get("id") || "CF", view = q.get("view") || "full";
+const TERR = window.TERR = { done: false };
+function build() {
+  const fixed = SIM.MAPS[id].fixed, seed = Number(q.get("seed") || 7);
+  const gm = fixed ? SIM.build_fixed_map(id) : SIM.gen_map(seed, id);
+  const S = SIM.MAPS[id].size, ter = Uint8Array.from(gm.terrain), lev = Uint8Array.from(gm.level);
+  if (q.get("river") === "1") {
+    // a winding test river from the left edge to the right with two bridges, over open flat ground only
+    const open = (x, y) => { if (x < 0 || y < 0 || x >= S || y >= S) return false; const i = y * S + x; return ter[i] === 0 || ter[i] === 5 || ter[i] === 2; };
+    for (let x = 0; x < S; x++) {
+      const yc = S * 0.5 + Math.sin(x * 0.07) * S * 0.12 + Math.sin(x * 0.19) * 3, hw = 2.2 + Math.sin(x * 0.11) * 0.8;
+      for (let y = Math.floor(yc - hw); y <= yc + hw; y++) if (open(x, y)) ter[y * S + x] = 2;
+    }
+    for (let y = 0; y < S; y++) {
+      const xc = S * 0.33 + Math.sin(y * 0.09) * 6;
+      for (let x = Math.floor(xc - 2); x <= xc + 2; x++) if (open(x, y)) ter[y * S + x] = 2;
+    }
+    const deck = (x0, x1, y0, y1) => { for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) if (x >= 0 && y >= 0 && x < S && y < S && ter[y * S + x] === 2) ter[y * S + x] = 6; };
+    for (const fx of [0.2, 0.62, 0.8]) { const x = Math.round(S * fx); deck(x, x + 2, 0, S - 1); }                    // across the east-west river
+    for (const fy of [0.25, 0.75]) { const y = Math.round(S * fy); deck(0, S - 1, y, y + 3); }                         // across the north-south one
+    // keep decks only where they belong to the nearby river (a column of deck is at most ~8 tiles long)
+  }
+  return { gm, S, ter, lev, seed: fixed ? 12345 : seed, theme: q.get("theme") || SIM.map_theme(id, seed) };
+}
+function markers(ctx, gm) {
+  for (const [kind, ox, oy, w, h] of gm.res) {
+    const x = (ox + w / 2) * T, y = (oy + h / 2) * T;
+    if (kind === "coal") R.coal(ctx, x, y, 1, 0, ox * 7 + oy); else R.vent(ctx, x, y, 1, 0);
+  }
+  const ring = (x, y, r, col) => { ctx.beginPath(); ctx.arc(x, y, r, 0, 6.283); ctx.strokeStyle = col; ctx.lineWidth = 2; ctx.setLineDash([6, 5]); ctx.stroke(); ctx.setLineDash([]); };
+  for (const [x, y] of gm.starts) ring((x + 2) * T, (y + 2) * T, 2.2 * T, "rgba(255,255,255,.6)");
+  for (const [x, y] of gm.bases) ring(x * T, y * T, 1.6 * T, "rgba(255,220,120,.4)");
+  for (const [x, y] of gm.spires) ring((x + 1) * T, (y + 1) * T, T, "rgba(200,220,255,.7)");
+  for (const [x, y] of gm.relics) ring((x + 1) * T, (y + 1) * T, T, "rgba(200,120,255,.7)");
+}
+function run() {
+  const cv = document.getElementById("cv"), ctx = cv.getContext("2d"), W = innerWidth, H = innerHeight;
+  cv.width = W; cv.height = H;
+  const B = build(), { gm, S, ter, lev } = B;
+  if (view === "preview") {
+    const pv = { size: S, theme: B.theme, terrain: Array.from(ter).join(""), levels: Array.from(lev).join(""),
+                 starts: gm.starts.map(([x, y]) => [x + 2, y + 2]), seats: SIM.MAPS[id].seats,
+                 bases: gm.bases.map(([x, y], k) => [Math.round(x), Math.round(y), gm.tags ? gm.tags[k] : ""]).filter((b) => b[2] !== "main"),
+                 spires: gm.spires.map(([x, y]) => [x + 1, y + 1]), relics: gm.relics.map(([x, y]) => [x + 1, y + 1]) };
+    const n = gm.starts.length, owner = new Map(); (pv.seats && pv.seats[n] || []).forEach((st, p) => owner.set(st, p));
+    const COLORS = ["#d8433b", "#3b7bd8", "#3fae5a", "#d8a53b", "#a05ad8", "#3bc4c4"];
+    const t0 = performance.now();
+    const a = document.createElement("canvas"); a.width = a.height = 264;
+    R.mapPreview(a, pv, { colors: COLORS, owner });
+    TERR.ms = performance.now() - t0;
+    const big = Math.min(H - 20, W - 300), b = document.createElement("canvas"); b.width = b.height = big;
+    R.mapPreview(b, pv, { colors: COLORS, owner });
+    ctx.drawImage(a, 10, 10); ctx.drawImage(b, 290, 10);
+    Object.assign(TERR, { done: true, theme: B.theme });
+    document.getElementById("info").textContent = `${id} ${B.theme} preview ${TERR.ms.toFixed(0)} ms`;
+    return;
+  }
+  const t0 = performance.now();
+  const tc = R.terrain(S, S, T, ter, lev, B.seed, B.theme);
+  TERR.ms = performance.now() - t0;
+  if (tc.prof) { TERR.prof = {}; for (let i = 2; i < tc.prof.length; i += 2) TERR.prof[tc.prof[i]] = Math.round(tc.prof[i + 1] - tc.prof[i - 1]); }
+  if (q.get("res") !== "0" && view !== "mini" && view !== "glow") markers(tc.getContext("2d"), gm);
+  ctx.fillStyle = "#0b0806"; ctx.fillRect(0, 0, W, H);
+  if (view === "full") {
+    const k = Math.min(W, H) / (S * T);
+    ctx.imageSmoothingQuality = "high";
+    ctx.drawImage(tc, 0, 0, S * T * k, S * T * k);
+    if (tc.glow) { ctx.globalCompositeOperation = "lighter"; ctx.globalAlpha = 0.6; ctx.drawImage(tc.glow, 0, 0, S * T * k, S * T * k); ctx.globalAlpha = 1; ctx.globalCompositeOperation = "source-over"; }
+  } else if (view === "glow") {
+    const k = Math.min(W, H) / (S * T);
+    if (tc.glow) ctx.drawImage(tc.glow, 0, 0, S * T * k, S * T * k);
+  } else if (view === "mini") {
+    const mk = () => { const c = document.createElement("canvas"); c.width = c.height = 200; return c; };
+    const col = mk(); col.getContext("2d").drawImage(tc, 0, 0, 200, 200);
+    const gray = mk(), gc = gray.getContext("2d"); gc.drawImage(col, 0, 0);
+    const im = gc.getImageData(0, 0, 200, 200), d = im.data;
+    for (let i = 0; i < d.length; i += 4) { const l = (d[i] * 0.3 + d[i + 1] * 0.59 + d[i + 2] * 0.11) * 0.62; d[i] = l; d[i + 1] = l * 0.97; d[i + 2] = l * 0.92; }
+    gc.putImageData(im, 0, 0);
+    ctx.drawImage(col, 10, 10); ctx.drawImage(gray, 220, 10);
+    ctx.imageSmoothingEnabled = false; ctx.drawImage(col, 10, 220, 400, 400); ctx.drawImage(gray, 420, 220, 400, 400);
+  } else {
+    const cx = Number(q.get("cx") || S / 2) * T, cy = Number(q.get("cy") || S / 2) * T;
+    const sx = Math.max(0, Math.min(S * T - W, Math.round(cx - W / 2))), sy = Math.max(0, Math.min(S * T - H, Math.round(cy - H / 2)));
+    ctx.drawImage(tc, sx, sy, W, H, 0, 0, W, H);
+    if (tc.glow) { const g = tc.glow.width / (S * T); ctx.globalCompositeOperation = "lighter"; ctx.globalAlpha = 0.6; ctx.drawImage(tc.glow, sx * g, sy * g, W * g, H * g, 0, 0, W, H); ctx.globalAlpha = 1; ctx.globalCompositeOperation = "source-over"; }
+    if (q.get("grid") === "1") { ctx.strokeStyle = "rgba(255,255,255,.12)"; ctx.lineWidth = 1; for (let x = -(sx % T); x < W; x += T) { ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, H); ctx.stroke(); } for (let y = -(sy % T); y < H; y += T) { ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(W, y); ctx.stroke(); } }
+  }
+  Object.assign(TERR, { done: true, w: S, h: S, theme: B.theme });
+  document.getElementById("info").textContent = `${id} ${B.theme} ${view}  R.terrain ${TERR.ms.toFixed(0)} ms`;
+}
+try { run(); } catch (e) { TERR.err = String(e && e.stack || e); console.error(e); document.getElementById("info").textContent = TERR.err; }
+</script>
+</body>
+</html>

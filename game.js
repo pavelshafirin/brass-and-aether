@@ -2625,6 +2625,13 @@ function frame(now) {
   const sx = Math.max(0, vx0), sy = Math.max(0, vy0);
   const sw = Math.min(G.w * T, vx0 + vw) - sx, sh = Math.min(G.h * T, vy0 + vh) - sy;
   if (sw > 0 && sh > 0) ctx.drawImage(G.terrainCanvas, sx, sy, sw, sh, sx, sy, sw, sh);
+  // volcanic maps: the terrain's glow layer (lava, embers, hot cracks) laid over it additively, slowly pulsing
+  if (sw > 0 && sh > 0 && G.terrainCanvas.glow) {
+    const gl = G.terrainCanvas.glow, gs = gl.width / (G.w * T);
+    ctx.globalCompositeOperation = "lighter"; ctx.globalAlpha = 0.575 + 0.125 * Math.sin(now / 1400);
+    ctx.drawImage(gl, sx * gs, sy * gs, sw * gs, sh * gs, sx, sy, sw, sh);
+    ctx.globalAlpha = 1; ctx.globalCompositeOperation = "source-over";
+  }
   const vis = (x, y, pad) => x + pad > vx0 && x - pad < vx0 + vw && y + pad > vy0 && y - pad < vy0 + vh;
 
   // Bloom: a soft, glowing moss layer (drawn under buildings and units)
