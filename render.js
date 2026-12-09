@@ -1761,69 +1761,214 @@ const R = (() => {
   }
 
   // ---------- Bloom (living ground of the Verdant Court)
-  // A moss texture (rendered once) is cut out by the smoothed Bloom mask, then lightly tinted by owner colour.
-  let bloomTex = null;
-  function bloomTexture(W2, H2, seed) {
-    const cv = document.createElement("canvas"); cv.width = W2; cv.height = H2;
-    const ctx = cv.getContext("2d");
-    const rnd = (() => { let s0 = (seed ^ 0x5bd1) >>> 0 || 7; return () => (s0 = (s0 * 1664525 + 1013904223) >>> 0) / 4294967296; })();
-    // smooth moss colour: noise evaluated on a coarse grid, then scaled up with smoothing (no visible blocks)
-    const cw = Math.ceil(W2 / 4), ch = Math.ceil(H2 / 4);
-    const small = document.createElement("canvas"); small.width = cw; small.height = ch;
-    const sctx = small.getContext("2d"), img = sctx.createImageData(cw, ch);
-    for (let y = 0; y < ch; y++) for (let x = 0; x < cw; x++) {
-      const px = x * 4, py = y * 4;
-      const n = fbm(px / 70, py / 70, 77), v = fbm(px / 26 + 9, py / 26, 78);
-      let r = 46 + n * 30, g = 84 + n * 40, b = 52 + n * 22;
-      if (v > 0.62) { const k = (v - 0.62) * 2.4; r += 50 * k; g -= 10 * k; b += 70 * k; }      // violet patches
-      const i = (y * cw + x) * 4; img.data[i] = r; img.data[i + 1] = g; img.data[i + 2] = b; img.data[i + 3] = 255;
+  // The Bloom is laid over the ground, not painted instead of it: a faint, patchy iridescent wash, a luminous
+  // mycelial net (a few bright veins, many fine hyphae) with spore lights and tiny flowers, and a living edge: a
+  // brighter front where the net thins out, with curling tendrils creeping onward. Two tileable patterns (made once,
+  // the net and its glow) are cut out by the Bloom's shape and the glow is added on; bright lines carry a dark halo,
+  // so the net still reads on snow and sand. The layer is kept between calls and only the chunks round changed tiles
+  // are repainted. On screen (bloomDraw) it costs one drawImage, clipped to the Bloom's extent, plus a few rising,
+  // twinkling spore motes.
+  const BP = 512;                                            // pattern tile, in layer pixels (two world pixels each)
+  let bloomPats = null, BL = null;
+  function bloomPatterns() {
+    let s0 = 0x5bd1;
+    const rnd = () => (s0 = (s0 * 1664525 + 1013904223) >>> 0) / 4294967296;
+    const mk = () => { const c = document.createElement("canvas"); c.width = c.height = BP; return c; };
+    const net = mk(), glow = mk(), nx = net.getContext("2d"), gx = glow.getContext("2d");
+    // wandering, branching threads: a few long veins and many short, fine hyphae
+    const knots = [];
+    const walk = (out, x, y, a, len, depth, maxD, pb) => {
+      const pts = [x, y];
+      let turn = 0;
+      for (let i = 0; i < len; i++) {
+        turn = turn * 0.85 + (rnd() - 0.5) * 0.11; a += turn;      // the bend persists a while: threads meander, not zigzag
+        x += Math.cos(a) * 2.5; y += Math.sin(a) * 2.5; pts.push(x, y);
+        if (depth < maxD && rnd() < pb) {
+          if (out === veins) knots.push(x, y);
+          walk(out, x, y, a + (rnd() < 0.5 ? 1 : -1) * (0.6 + rnd() * 0.6), Math.max(6, len * 0.5 | 0), depth + 1, maxD, pb);
+        }
+      }
+      out.push({ pts, depth });
+    };
+    const veins = [], fine = [];
+    for (let k = 0; k < 11; k++) walk(veins, rnd() * BP, rnd() * BP, rnd() * TAU, 50 + rnd() * 50 | 0, 0, 2, 0.05);
+    for (let k = 0; k < 70; k++) walk(fine, rnd() * BP, rnd() * BP, rnd() * TAU, 10 + rnd() * 22 | 0, 0, 1, 0.1);
+    const OFF = [-BP, 0, BP];
+    const stroke = (ctx, paths, w0, col) => {                  // every path at the 9 wrap offsets, so the tile repeats seamlessly
+      ctx.strokeStyle = col; ctx.lineCap = ctx.lineJoin = "round";
+      for (const { pts, depth } of paths) {
+        ctx.lineWidth = w0 * (1 - depth * 0.3);
+        for (const ox of OFF) for (const oy of OFF) {
+          ctx.beginPath(); ctx.moveTo(pts[0] + ox, pts[1] + oy);
+          for (let i = 2; i < pts.length; i += 2) ctx.lineTo(pts[i] + ox, pts[i + 1] + oy);
+          ctx.stroke();
+        }
+      }
+    };
+    const dot = (ctx, x, y, r, col) => { for (const ox of OFF) for (const oy of OFF) circle(ctx, x + ox, y + oy, r, col); };
+    stroke(nx, fine, 1.7, "rgba(34,14,54,.15)"); stroke(nx, fine, 0.7, "rgba(190,250,235,.38)");
+    stroke(nx, veins, 3.0, "rgba(34,14,54,.3)"); stroke(nx, veins, 1.15, "rgba(205,255,238,.75)");
+    stroke(gx, veins, 3.2, "rgba(80,230,200,.17)"); stroke(gx, veins, 1.1, "rgba(200,255,240,.42)");
+    for (let k = 0; k < knots.length; k += 2) {                // little swollen knots where a vein forks
+      dot(nx, knots[k], knots[k + 1], 2.1, "rgba(34,14,54,.3)"); dot(nx, knots[k], knots[k + 1], 1.2, "rgba(210,255,240,.8)");
+      dot(gx, knots[k], knots[k + 1], 3.2, "rgba(120,255,215,.16)");
     }
-    sctx.putImageData(img, 0, 0);
-    ctx.imageSmoothingEnabled = true; ctx.imageSmoothingQuality = "high";
-    ctx.drawImage(small, 0, 0, cw * 4, ch * 4);
-    for (let i = 0; i < W2 * H2 / 90; i++) {                     // fine grain: little moss tufts
-      const x = rnd() * W2, y = rnd() * H2;
-      ctx.fillStyle = rnd() < 0.5 ? "rgba(20,50,25,.35)" : "rgba(120,170,90,.25)"; ctx.fillRect(x, y, 1.5, 1.5);
+    // spore lights: a dark ring with a coloured spark (reads on any ground), and a soft halo in the glow layer
+    const SP = ["rgba(170,255,230,.95)", "rgba(255,190,240,.95)", "rgba(255,226,140,.95)", "rgba(200,180,255,.95)"];
+    for (let i = 0; i < 110; i++) {
+      const x = rnd() * BP, y = rnd() * BP, c = SP[rnd() * SP.length | 0], r = 0.7 + rnd() * 0.6;
+      dot(nx, x, y, r + 0.9, "rgba(30,12,48,.35)"); dot(nx, x, y, r, c);
+      dot(gx, x, y, r * 4, "rgba(150,255,220,.14)"); dot(gx, x, y, r * 0.8, c);
     }
-    for (let i = 0; i < W2 * H2 / 260; i++) {
-      const x = rnd() * W2, y = rnd() * H2, q = rnd();
-      if (q < 0.45) circle(ctx, x, y, 0.8 + rnd() * 1.4, `rgba(${30 + rnd() * 30 | 0},${70 + rnd() * 40 | 0},40,.7)`);
-      else if (q < 0.6) { ctx.strokeStyle = "rgba(120,60,150,.35)"; ctx.lineWidth = 1; ctx.beginPath(); ctx.moveTo(x, y); ctx.quadraticCurveTo(x + (rnd() - .5) * 14, y + (rnd() - .5) * 14, x + (rnd() - .5) * 20, y + (rnd() - .5) * 20); ctx.stroke(); }
-      else if (q < 0.7) { circle(ctx, x, y, 1.1, "rgba(170,230,200,.45)"); circle(ctx, x, y, 2.6, "rgba(160,230,200,.08)"); }   // faint glow motes
-      else if (q < 0.76) circle(ctx, x, y, 1, "rgba(200,170,190,.45)");
-      else if (q < 0.8) { for (let k = 0; k < 4; k++) { const a = k / 4 * TAU + rnd(); circle(ctx, x + Math.cos(a) * 1.3, y + Math.sin(a) * 1.3, 0.8, "rgba(220,215,200,.55)"); } circle(ctx, x, y, 0.6, "#c8a840"); }
-      else { ctx.strokeStyle = "rgba(30,50,25,.4)"; ctx.lineWidth = 0.8; ctx.beginPath(); ctx.moveTo(x, y); ctx.lineTo(x + (rnd() - 0.5) * 4, y - 3); ctx.stroke(); }   // grass blades
+    // tiny five-petalled flowers
+    const FL = [["#ffd6f2", "#ffe680"], ["#f4f0ff", "#ffcf60"], ["#c8b4ff", "#fff2b0"]];
+    for (let i = 0; i < 48; i++) {
+      // in little clusters of three or four, so they read at play distance
+      const j = i >> 2, x = hash(j, 1, 91) * BP + (rnd() - 0.5) * 12, y = hash(j, 2, 91) * BP + (rnd() - 0.5) * 12, [pc, cc] = FL[rnd() * FL.length | 0], a0 = rnd() * TAU;
+      dot(nx, x, y + 0.6, 2.7, "rgba(30,12,48,.3)");
+      for (let k = 0; k < 5; k++) { const a = a0 + k / 5 * TAU; dot(nx, x + Math.cos(a) * 1.35, y + Math.sin(a) * 1.35, 1.1, pc); }
+      dot(nx, x, y, 0.7, cc); dot(gx, x, y, 3.2, "rgba(255,200,240,.12)");
     }
-    return cv;
+    // a soft round brush (white, fading out) for the edge of the shape, and the brighter front along the edge
+    const soft = document.createElement("canvas"); soft.width = soft.height = 64;
+    const sg = soft.getContext("2d"), rg = sg.createRadialGradient(32, 32, 0, 32, 32, 32);
+    rg.addColorStop(0, "rgba(255,255,255,1)"); rg.addColorStop(0.55, "rgba(255,255,255,.85)"); rg.addColorStop(1, "rgba(255,255,255,0)");
+    sg.fillStyle = rg; sg.fillRect(0, 0, 64, 64);
+    const halo = document.createElement("canvas"); halo.width = halo.height = 64;
+    const hg = halo.getContext("2d"), rh = hg.createRadialGradient(32, 32, 0, 32, 32, 32);
+    rh.addColorStop(0, "rgba(100,235,205,.27)"); rh.addColorStop(0.5, "rgba(100,235,205,.15)"); rh.addColorStop(1, "rgba(100,235,205,0)");
+    hg.fillStyle = rh; hg.fillRect(0, 0, 64, 64);
+    return { net, glow, soft, halo };
   }
   function bloomLayer(mask, w, h, T, seed) {
-    const sc = T / 2, W2 = w * sc, H2 = h * sc;
-    if (!bloomTex || bloomTex.width !== W2) bloomTex = bloomTexture(W2, H2, seed);
+    const sc = T / 2, W2 = w * sc, H2 = h * sc, CH = 12;     // CH: repaint chunk, in tiles
+    if (!bloomPats) bloomPats = bloomPatterns();
     const md = mask.getContext("2d").getImageData(0, 0, w, h).data;
-    const shape = document.createElement("canvas"); shape.width = W2; shape.height = H2;
-    const rim = document.createElement("canvas"); rim.width = W2; rim.height = H2;
-    const sx = shape.getContext("2d"), rx = rim.getContext("2d");
-    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
-      const i = (y * w + x) * 4, a = md[i + 3];
-      if (!a) continue;
-      const f = Math.min(1, a / 200), cx = (x + 0.5) * sc, cy = (y + 0.5) * sc;
-      const full = f >= 0.99 && md[i + 7] && md[i - 1] && md[i + w * 4 + 3] && md[i - w * 4 + 3];
-      const colr = `rgb(${md[i]},${md[i + 1]},${md[i + 2]})`;
-      sx.fillStyle = colr; rx.fillStyle = "#1c2a14";
-      if (full) { sx.fillRect(cx - sc * 0.75, cy - sc * 0.75, sc * 1.5, sc * 1.5); rx.fillRect(cx - sc * 0.9, cy - sc * 0.9, sc * 1.8, sc * 1.8); continue; }
-      const r = sc * (0.45 + 0.35 * f) * (0.85 + 0.3 * hash(x, y, 31));
-      const jx = (hash(x, y, 32) - 0.5) * sc * 0.3, jy = (hash(x, y, 33) - 0.5) * sc * 0.3;
-      sx.beginPath(); sx.arc(cx + jx, cy + jy, r, 0, TAU); sx.fill();
-      rx.beginPath(); rx.arc(cx + jx, cy + jy, r + 1.6, 0, TAU); rx.fill();
+    const ncx = Math.ceil(w / CH), ncy = Math.ceil(h / CH), dirty = new Uint8Array(ncx * ncy);
+    if (!BL || BL.mask !== mask || BL.w !== w || BL.h !== h) {
+      const mk = (cw, ch) => { const c = document.createElement("canvas"); c.width = cw; c.height = ch; return c; };
+      BL = { mask, w, h, CH, prev: new Uint8ClampedArray(md.length), cv: mk(W2, H2), shape: mk(W2, H2), wash: mk(w, h), mid: mk(w * 4, h * 4),
+             hue: new Float32Array(w * h), patch: new Float32Array(w * h), box: null };
+      for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {       // slow iridescent drift of the wash, and where it is thicker
+        BL.hue[y * w + x] = fbm(x / 9, y / 9, (seed | 0) % 997 + 41); BL.patch[y * w + x] = fbm(x / 4 + 30, y / 4, (seed | 0) % 997 + 43);
+      }
+      dirty.fill(1);
+    } else {
+      // a changed tile alters its neighbours' edges and tendrils up to two tiles away
+      const pv = BL.prev;
+      for (let j = 0; j < w * h; j++) {
+        const i = j * 4;
+        if (pv[i + 3] === md[i + 3] && pv[i] === md[i] && pv[i + 1] === md[i + 1]) continue;
+        const x = j % w, y = (j / w) | 0;
+        for (let cy = Math.max(0, (y - 2) / CH | 0); cy <= Math.min(ncy - 1, (y + 2) / CH | 0); cy++)
+          for (let cx = Math.max(0, (x - 2) / CH | 0); cx <= Math.min(ncx - 1, (x + 2) / CH | 0); cx++) dirty[cy * ncx + cx] = 1;
+      }
     }
-    const cv = document.createElement("canvas"); cv.width = W2; cv.height = H2;
-    const ctx = cv.getContext("2d");
-    ctx.drawImage(shape, 0, 0);
-    ctx.globalCompositeOperation = "source-in"; ctx.drawImage(bloomTex, 0, 0);
-    ctx.globalCompositeOperation = "soft-light"; ctx.globalAlpha = 0.45; ctx.drawImage(shape, 0, 0);
-    ctx.globalAlpha = 0.75; ctx.globalCompositeOperation = "destination-over"; ctx.drawImage(rim, 0, 0);
+    BL.prev.set(md);
+    if (!dirty.includes(1)) return BL.cv;
+    // the Bloom's extent in tiles (with room for the edge's tendrils), so drawing can skip the empty rest of the map
+    let bx0 = w, by0 = h, bx1 = -1, by1 = -1;
+    for (let j = 0; j < w * h; j++) if (md[j * 4 + 3]) { const x = j % w, y = (j / w) | 0; if (x < bx0) bx0 = x; if (x > bx1) bx1 = x; if (y < by0) by0 = y; if (y > by1) by1 = y; }
+    BL.box = bx1 < 0 ? null : [Math.max(0, bx0 - 2), Math.max(0, by0 - 2), Math.min(w, bx1 + 3), Math.min(h, by1 + 3)];
+    // the wash: one pixel per tile, tinted a little toward the owner by the mask's colour; scaled up smoothly
+    const wx = BL.wash.getContext("2d"), wimg = wx.createImageData(w, h), wd = wimg.data;
+    for (let j = 0; j < w * h; j++) {
+      const i = j * 4;
+      if (!md[i + 3]) continue;
+      const v = Math.min(1, Math.max(0, (BL.hue[j] - 0.3) * 2.5)), pa = Math.min(1, Math.max(0, (BL.patch[j] - 0.35) * 3));
+      wd[i] = (40 + 100 * v) * 0.75 + md[i] * 0.25; wd[i + 1] = (190 - 125 * v) * 0.75 + md[i + 1] * 0.25; wd[i + 2] = (175 + 40 * v) * 0.75 + md[i + 2] * 0.25;
+      wd[i + 3] = 30 + 46 * pa;
+    }
+    wx.putImageData(wimg, 0, 0);
+    const mx = BL.mid.getContext("2d"); mx.clearRect(0, 0, w * 4, h * 4); mx.imageSmoothingEnabled = true; mx.drawImage(BL.wash, 0, 0, w * 4, h * 4);
+    const ctx = BL.cv.getContext("2d"), sx = BL.shape.getContext("2d");
+    const { soft, halo } = bloomPats;
+    const netPat = ctx.createPattern(bloomPats.net, "repeat"), glowPat = sx.createPattern(bloomPats.glow, "repeat");
+    const on = (x, y) => x >= 0 && y >= 0 && x < w && y < h && md[(y * w + x) * 4 + 3] > 0;
+    for (let cy = 0; cy < ncy; cy++) for (let cx = 0; cx < ncx; cx++) {
+      if (!dirty[cy * ncx + cx]) continue;
+      const tx0 = cx * CH, ty0 = cy * CH, tx1 = Math.min(w, tx0 + CH), ty1 = Math.min(h, ty0 + CH);
+      const X = tx0 * sc, Y = ty0 * sc, RW = (tx1 - tx0) * sc, RH = (ty1 - ty0) * sc;
+      for (const c of [ctx, sx]) { c.save(); c.beginPath(); c.rect(X, Y, RW, RH); c.clip(); c.clearRect(X, Y, RW, RH); }
+      // the shape: solid inside, a soft round brush on edge tiles so the net thins out toward the edge
+      sx.fillStyle = "#fff";
+      const edges = [];
+      for (let y = Math.max(0, ty0 - 2); y < Math.min(h, ty1 + 2); y++) for (let x = Math.max(0, tx0 - 2); x < Math.min(w, tx1 + 2); x++) {
+        if (!on(x, y)) continue;
+        const L = on(x - 1, y), Rt = on(x + 1, y), U = on(x, y - 1), D = on(x, y + 1), px = (x + 0.5) * sc, py = (y + 0.5) * sc;
+        if (L && Rt && U && D) { sx.fillRect(px - sc * 0.75, py - sc * 0.75, sc * 1.5, sc * 1.5); continue; }
+        const r = sc * (1.0 + 0.35 * hash(x, y, 31)), jx = (hash(x, y, 32) - 0.5) * sc * 0.4, jy = (hash(x, y, 33) - 0.5) * sc * 0.4;
+        sx.drawImage(soft, px + jx - r, py + jy - r, r * 2, r * 2);
+        edges.push(x, y, px + jx, py + jy, r, (L ? 0 : -1) + (Rt ? 0 : 1), (U ? 0 : -1) + (D ? 0 : 1));
+      }
+      // the net cut out by the shape, then its glow (the shape turned into the glow pattern) added on; the wash
+      // goes under the net
+      ctx.drawImage(BL.shape, X, Y, RW, RH, X, Y, RW, RH); ctx.globalCompositeOperation = "source-in"; ctx.fillStyle = netPat; ctx.fillRect(X, Y, RW, RH);
+      sx.globalCompositeOperation = "source-in"; sx.fillStyle = glowPat; sx.fillRect(X, Y, RW, RH); sx.globalCompositeOperation = "source-over";
+      ctx.globalCompositeOperation = "lighter"; ctx.globalAlpha = 0.55; ctx.drawImage(BL.shape, X, Y, RW, RH, X, Y, RW, RH); ctx.globalAlpha = 1;
+      ctx.globalCompositeOperation = "destination-over"; ctx.imageSmoothingEnabled = true; ctx.drawImage(BL.mid, X / 4, Y / 4, RW / 4, RH / 4, X, Y, RW, RH);
+      // the living edge: the advancing front is a little thicker and brighter, and curling tendrils creep on beyond
+      // it, some with a bud
+      ctx.lineCap = "round";
+      for (let k = 0; k < edges.length; k += 7) ctx.drawImage(halo, edges[k + 2] - sc * 1.5, edges[k + 3] - sc * 1.5, sc * 3, sc * 3);
+      ctx.globalCompositeOperation = "source-over";
+      for (let k = 0; k < edges.length; k += 7) {
+        const x = edges[k], y = edges[k + 1], dx = edges[k + 5], dy = edges[k + 6];
+        if ((!dx && !dy) || hash(x, y, 34) > 0.5) continue;
+        // a tendril: a few short steps whose bend tightens, so the tip curls like a vine's
+        const side = hash(x, y, 37) < 0.5 ? -1 : 1, n = 5 + (hash(x, y, 36) * 4 | 0);
+        let a = Math.atan2(dy, dx) + (hash(x, y, 35) - 0.5) * 1.2, px = edges[k + 2], py = edges[k + 3], bend = 0.05;
+        const pts = [px, py], st = sc * 0.22;
+        for (let m = 0; m < n; m++) { a += side * bend; bend *= 1.55; px += Math.cos(a) * st; py += Math.sin(a) * st; pts.push(px, py); }
+        for (const [lw, cc] of [[2.6, "rgba(34,14,54,.32)"], [1.6, "rgba(150,255,220,.22)"], [1.05, "rgba(200,255,235,.9)"]]) {
+          ctx.strokeStyle = cc; ctx.lineWidth = lw; ctx.beginPath(); ctx.moveTo(pts[0], pts[1]);
+          for (let m = 2; m < pts.length; m += 2) ctx.lineTo(pts[m], pts[m + 1]);
+          ctx.stroke();
+        }
+        if (hash(x, y, 38) < 0.55) {                           // a bud or a tiny bloom at the base of the curl
+          const mi = (pts.length / 2 | 0) & ~1, bx = pts[mi], by = pts[mi + 1], j = (y * w + x) * 4;
+          // most buds carry the owner's colour, lightened (the mask's colour is a quarter owner, three quarters violet)
+          const oc = (c, v) => Math.max(0, Math.min(255, (md[j + c] - v * 0.75) * 4 * 0.6 + 255 * 0.4)) | 0;
+          const tip = hash(x, y, 39) < 0.6 ? `rgb(${oc(0, 70)},${oc(1, 40)},${oc(2, 120)})` : "#ffd6f2";
+          circle(ctx, bx, by, 2.4, "rgba(255,210,240,.12)"); circle(ctx, bx, by, 1.6, "rgba(34,14,54,.3)"); circle(ctx, bx, by, 0.95, tip);
+        }
+      }
+      for (const c of [ctx, sx]) c.restore();
+    }
+    return BL.cv;
+  }
+  // Draws the visible part of the Bloom layer (world rectangle vx, vy, vw, vh): one drawImage clipped to the Bloom's
+  // extent, then spore motes that rise a little from the net and fade, each on its own slow cycle (additive, so
+  // they read as light on dark ground and stay quiet on snow).
+  let moteSpr = null;
+  function bloomDraw(ctx, cv, T, vx, vy, vw, vh, now) {
+    if (!BL || BL.cv !== cv || !BL.box) return;
+    const k = cv.width / (BL.w * T);
+    const [bx0, by0, bx1, by1] = BL.box;
+    const x0 = Math.max(vx, bx0 * T), y0 = Math.max(vy, by0 * T), x1 = Math.min(vx + vw, bx1 * T), y1 = Math.min(vy + vh, by1 * T);
+    if (x1 <= x0 || y1 <= y0) return;
+    ctx.drawImage(cv, x0 * k, y0 * k, (x1 - x0) * k, (y1 - y0) * k, x0, y0, x1 - x0, y1 - y0);
+    if (!moteSpr) {
+      moteSpr = ["rgba(170,255,225,", "rgba(255,200,240,"].map((c) => {
+        const m = document.createElement("canvas"); m.width = m.height = 16;
+        const g = m.getContext("2d"), rg = g.createRadialGradient(8, 8, 0, 8, 8, 8);
+        rg.addColorStop(0, c + "1)"); rg.addColorStop(0.25, c + ".7)"); rg.addColorStop(1, c + "0)");
+        g.fillStyle = rg; g.fillRect(0, 0, 16, 16); return m;
+      });
+    }
+    const md = BL.prev, w = BL.w;
+    const tx0 = Math.floor(x0 / T), ty0 = Math.floor(y0 / T), tx1 = Math.ceil(x1 / T), ty1 = Math.ceil(y1 / T);
+    ctx.globalCompositeOperation = "lighter";
+    for (let y = ty0; y < ty1; y++) for (let x = tx0; x < tx1; x++) {
+      if (!md[(y * w + x) * 4 + 3] || hash(x, y, 61) > 0.06) continue;
+      const f = (now / 4800 + hash(x, y, 62)) % 1;
+      if (f > 0.65) continue;                                 // resting between rises
+      const u = f / 0.65, a = Math.sin(u * Math.PI);
+      ctx.globalAlpha = a * 0.8;
+      const px = (x + 0.2 + 0.6 * hash(x, y, 63)) * T + Math.sin(u * 5 + x) * 2, py = (y + 0.3 + 0.5 * hash(x, y, 64)) * T - u * 16;
+      ctx.drawImage(moteSpr[hash(x, y, 65) < 0.7 ? 0 : 1], px - 5, py - 5, 10, 10);
+    }
     ctx.globalAlpha = 1; ctx.globalCompositeOperation = "source-over";
-    return cv;
   }
 
   // ---------- resources
@@ -6445,7 +6590,7 @@ const R = (() => {
   // squat; rings and shadows on the ground are ellipses), so the client flattens each unit by this much before turning
   // it to its facing: a tank facing the camera looks shorter than one crossing the screen, like its ring.
   const TILT = 0.86;
-  return { TILT, setBoss: bossSet, setRiderAge: (a) => { riderAge = a; }, setShotAge: (a) => { shotAge = a; }, setAim: (rel, age) => { aimRel = rel; aimAge = age; }, bloomLayer, terrain, mapPreview, minimap, coal, vent, unit, unitScale, unitDecor, airShadow, hpBar, scorchSprite, building, scaffold, icon, resIcon, circle, ellipse, line, rrect, gear, shade, C, TAU };
+  return { TILT, setBoss: bossSet, setRiderAge: (a) => { riderAge = a; }, setShotAge: (a) => { shotAge = a; }, setAim: (rel, age) => { aimRel = rel; aimAge = age; }, bloomLayer, bloomDraw, terrain, mapPreview, minimap, coal, vent, unit, unitScale, unitDecor, airShadow, hpBar, scorchSprite, building, scaffold, icon, resIcon, circle, ellipse, line, rrect, gear, shade, C, TAU };
 })();
 
 // ---------- co-op missions: the rail lines, painted as their own layer onto a finished terrain canvas (game.js
