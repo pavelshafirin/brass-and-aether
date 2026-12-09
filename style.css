@@ -109,7 +109,9 @@ select.lvl { font-family: inherit; font-size: 14px; padding: 4px 6px; border-rad
 /* tech not unlocked yet: dark, desaturated, padlocked */
 .cbtn.locked { background: #120d09; border-color: #3a2c14; }
 .cbtn.locked canvas { filter: grayscale(1) brightness(.35); }
-.cbtn .lock { position: absolute; right: 2px; bottom: 0; font-size: 15px; filter: drop-shadow(0 1px 1px #000); }
+.cbtn .lock { position: absolute; right: 2px; bottom: 2px; width: 14px; height: 16px; filter: drop-shadow(0 1px 1px #000);
+  background: no-repeat center/contain url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 14 16'%3E%3Cpath d='M3.5 7V5a3.5 3.5 0 0 1 7 0v2' fill='none' stroke='%23c39a45' stroke-width='2'/%3E%3Crect x='1' y='7' width='12' height='8.5' rx='1.5' fill='%23c39a45' stroke='%23241608'/%3E%3Ccircle cx='7' cy='10.6' r='1.4' fill='%23241608'/%3E%3C/svg%3E"); }
+.cbtn .lock.busy { background: none; width: auto; height: auto; bottom: 0; font: 900 15px "Cinzel", serif; color: #ecd08a; }
 /* unlocked but can't afford: full colour icon with a red wash and the missing resource named */
 .cbtn.poor { border-color: #8a2a1c; }
 .cbtn.poor::after { content: ""; position: absolute; inset: 0; border-radius: 5px; background: rgba(170,30,20,.28); pointer-events: none; }
