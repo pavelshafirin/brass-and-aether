@@ -1388,14 +1388,17 @@
       part(plain, new T.BoxGeometry(0.62, 0.1, 0.62), brassL, 0, 5.35, 0);
       part(plain, new T.BoxGeometry(0.52, 0.8, 0.52), glass, 0, 5.85, 0);
       part(plain, new T.ConeGeometry(0.52, 0.45, 4), ironL, 0, 6.45, 0, 0, Math.PI / 4);
-      // far: one instanced post and box
+      // far: the plain lamp's own shape (shaft, brass collar, lit glass, cap), instanced in two draws: the metal, and
+      // the glass with the same glow as the nearer lamps (an unlit brown box here read as a lamp left half-built)
       const far = posts.filter((p) => p[2] >= 200);
-      const pg = bake([[new T.CylinderGeometry(0.11, 0.16, 5.6, 6).translate(0, 2.8, 0), "#2a2622"], [new T.BoxGeometry(0.62, 0.8, 0.62).translate(0, 5.9, 0), "#8a6a3a"], [new T.ConeGeometry(0.5, 0.5, 4).rotateY(Math.PI / 4).translate(0, 6.55, 0), "#2a2622"]]);
+      const pg = bake([[new T.CylinderGeometry(0.11, 0.17, 5.2, 8).translate(0, 2.6, 0), "#2a2622"], [new T.BoxGeometry(0.62, 0.1, 0.62).translate(0, 5.35, 0), "#b89458"],
+        [new T.ConeGeometry(0.52, 0.45, 4).rotateY(Math.PI / 4).translate(0, 6.45, 0), "#2a2622"]]);
       const lamps = new T.InstancedMesh(pg, new T.MeshStandardMaterial({ vertexColors: true, roughness: 0.6, metalness: 0.5 }), Math.max(1, far.length));
-      lamps.count = far.length; lamps.castShadow = true; lamps.material.userData.lamps = true;
+      const panes = new T.InstancedMesh(new T.BoxGeometry(0.52, 0.8, 0.52).translate(0, 5.85, 0), glass, Math.max(1, far.length));
+      lamps.count = panes.count = far.length; lamps.castShadow = true; lamps.material.userData.lamps = true;
       const o = new T.Object3D();
-      far.forEach(([x, z], i) => { o.position.set(x, 0, z); o.updateMatrix(); lamps.setMatrixAt(i, o.matrix); });
-      scene.add(lamps);
+      far.forEach(([x, z], i) => { o.position.set(x, 0, z); o.rotation.y = Math.atan2(CAM0.x - x, CAM0.z - z); o.updateMatrix(); lamps.setMatrixAt(i, o.matrix); panes.setMatrixAt(i, o.matrix); });
+      scene.add(lamps, panes);
       for (const [x, z, d] of posts) {
         if (d < 200) { const g = (d < 110 ? ornate : plain).clone(); g.position.set(x, 0, z); g.rotation.y = Math.atan2(CAM0.x - x, CAM0.z - z); props.add(g); }
         glow(x, 5.9, z, d < 110 ? 2.6 : 3.2, new T.Color("#ffb060").multiplyScalar(2.2), 0.95, 0.35);
@@ -1696,8 +1699,10 @@
         engines.push({ g, arm, gears, wheels, shot, halo, period: 26 + n * 5, phase: n * 9.5, fired: -99, fly: null });
       });
     }
-    // the firing cycle: loose (half a second), hold, wind back down over nine seconds with the gears turning
-    const COCK = -0.42, LOOSE = 1.72, tmpV = new T.Vector3(), fwd = new T.Vector3();
+    // the firing cycle: loose (half a second), hold, wind back down over nine seconds with the gears turning.
+    // COCK is the arm all the way down: the end of the beam rests on the ground (the bucket about 0.1 above it) and
+    // the beam still clears the chassis cross-beams, so a shot is only ever loosed from the ground, never from mid-air.
+    const COCK = -0.71, LOOSE = 1.72, tmpV = new T.Vector3(), fwd = new T.Vector3();
     function engineCycle(t, dt) {
       for (const E of engines) {
         const u = (t + E.phase) % E.period;
