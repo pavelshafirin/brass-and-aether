@@ -2476,11 +2476,16 @@ const R = (() => {
     unitBody(ctx, kind, col, t, fl, anim, trel);
     LX = LY = -0.35; LQ = 0;
   }
-  // how much bigger than its body radius a unit is drawn (infantry figures are small for their footprint)
+  // how much bigger than its body radius a unit is drawn: infantry figures are drawn small for their footprint and
+  // read as specks beside the buildings, so they are scaled up (a soldier stands about a third of a Barracks' door
+  // row tall); small machines and beasts a little
   const scaleCache = {};
   function unitScale(kind) {
     let s = scaleCache[kind];
-    if (s == null) { const u = window.GAME_DATA.units[kind]; s = scaleCache[kind] = u && u.tags.includes("infantry") ? 1.3 : 1; }
+    if (s == null) {
+      const u = window.GAME_DATA.units[kind];
+      s = scaleCache[kind] = !u ? 1 : u.tags.includes("infantry") ? 1.45 : u.radius < 0.5 && !u.tags.includes("air") ? 1.12 : 1;
+    }
     return s;
   }
 

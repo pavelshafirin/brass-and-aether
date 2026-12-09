@@ -482,7 +482,7 @@ function startGame(m) {
   const terrain = new Uint8Array(w * h), levels = new Uint8Array(w * h);
   for (let i = 0; i < w * h; i++) { terrain[i] = m.terrain.charCodeAt(i) - 48; levels[i] = m.levels.charCodeAt(i) - 48; }
   G = {
-    w, h, terrain, levels, players: m.players, me: m.you, seed: m.seed, zoom: 1, cams: {}, defeated: false, paused: null,
+    w, h, terrain, levels, players: m.players, me: m.you, seed: m.seed, zoom: 1.12, cams: {}, defeated: false, paused: null,
     blind: !!(m.map && m.map.blind), mapInfo: m.map || null,
     faction: (m.players[m.you] && m.players[m.you].faction) || "concord", bloom: new Uint8Array(w * h), bloomTrue: new Uint8Array(w * h), bloomVer: 0,
     ents: new Map(), sel: new Set(), groups: {}, lastGroup: { d: -1, t: 0 },
@@ -1482,6 +1482,7 @@ addEventListener("keydown", (ev) => {
   const k = ev.key, code = ev.code;
   const ctrl = ev.ctrlKey || ev.metaKey;
   if (k === "Alt") { G.keys.Alt = true; ev.preventDefault(); return; }        // held: every health bar shows
+  if (k === "Shift") G.keys.Shift = true;                                      // held: queued orders show
   if (k === "F10" || (k === "Escape" && !$("menu").classList.contains("hidden"))) { ev.preventDefault(); toggleMenu(); return; }
   if (k === "F9") { ev.preventDefault(); G.netInfo = !G.netInfo; return; }
   if (k === "Pause") { send({ t: "pause" }); return; }
@@ -2676,7 +2677,8 @@ function hitFlash(e, col, now, t) {
   ctx.globalCompositeOperation = op; ctx.globalAlpha = a;
 }
 // a unit's health bar shows while it is hurt, selected or under the cursor, or for everything while Alt is held
-function showBar(e) { return e.hp < e.maxhp || G.sel.has(e.id) || G.hover === e || G.keys.Alt || (e.isBld && e.extra && e.extra.p !== undefined); }
+// (a selection of more than 20 shows only the hurt ones' bars, or a big army is a carpet of bars)
+function showBar(e) { return e.hp < e.maxhp || (G.sel.has(e.id) && G.sel.size <= 20) || G.hover === e || G.keys.Alt || (e.isBld && e.extra && e.extra.p !== undefined); }
 // a range ring on the ground: a soft fill fading to a dashed rim
 function rangeRing(x, y, r, rgb, a) {
   ctx.save();
@@ -3156,7 +3158,7 @@ function frame(now) {
     if (e.owner !== G.me || !e.extra || !e.extra.q || !e.extra.q.length) continue;
     const [k, pct] = e.extra.q[0];
     // on the building's top-right corner (clear of the worker count over halls and of the health bar)
-    const bx = (e.ox + e.w) * T - 8, by = e.oy * T + 4;
+    const bx = (e.ox + e.w) * T - 8, by = e.oy * T + 16;
     R.circle(ctx, bx, by, 13, "rgba(20,14,8,.85)", "rgba(236,208,138,.5)", 1.2);
     ctx.beginPath(); ctx.arc(bx, by, 13, -Math.PI / 2, -Math.PI / 2 + R.TAU * pct / 100);
     ctx.strokeStyle = "#8fe07a"; ctx.lineWidth = 3; ctx.stroke();
@@ -3188,7 +3190,9 @@ function frame(now) {
   }
   // queued orders of selected units: green = move, red = attack, cyan = gather, gold = repair/build
   const ORDER_COL = { m: "rgba(110,255,110,.75)", a: "rgba(255,80,60,.8)", g: "rgba(95,243,224,.7)", r: "rgba(236,208,138,.8)", b: "rgba(236,208,138,.8)" };
-  for (const e of mySelected()) {
+  // (for a big selection only while Shift is held, as when queueing more orders: dozens of lines are just noise)
+  const showOrders = G.keys.Shift || G.sel.size <= 12;
+  for (const e of showOrders ? mySelected() : []) {
     if (e.isBld || !Array.isArray(e.extra) || !e.extra.length) continue;
     let px = e.x, py = e.y;
     ctx.setLineDash([5, 4]); ctx.lineDashOffset = -now / 70;          // the dashes march toward the next waypoint
