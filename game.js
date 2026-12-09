@@ -3467,7 +3467,9 @@ function drawMinimap(now) {
 // The sim sends: start.coop (title, level, rail lines), snapshot.co (counters and timers, when they change),
 // events ["coop", "say" | "ping", ...] and over.coop (the result). Nothing here decides anything.
 // =====================================================================================
-const CO_COL = { train: "255,196,84", wave: "255,84,60", bonus: "120,222,255", bad: "255,84,60", good: "150,240,130" };
+// ping colours by kind: a run, a raid leaving a fortress, the courier, a patrol setting out, a post the Syndicate's
+// engineers are on their way to fortify, and results
+const CO_COL = { train: "255,196,84", wave: "255,84,60", bonus: "120,222,255", patrol: "255,150,90", post: "200,150,255", bad: "255,84,60", good: "150,240,130" };
 const coClock = (ticks) => { const s = Math.max(0, Math.ceil(ticks / ((G && G.hz) || 30))); return Math.floor(s / 60) + ":" + String(s % 60).padStart(2, "0"); };
 
 // ---- lobby: the title menu's entry, and the room panel in co-op mode
@@ -3516,7 +3518,7 @@ function coopRoom(r) {
     `<p class="small foe"><span class="swatch" style="background:${esc(co.color)}"></span>Against the ${esc(co.enemy)}</p>`);
   notes.innerHTML = `<h3>Briefing</h3><ul>` + co.brief.map((t) => `<li>${esc(t)}</li>`).join("") + `</ul>`;
   // (the rail lines are painted into the map picture itself: R.mapPreview with tracks, so the large view has them too)
-  if (r.preview) $("mapPreview").setAttribute("aria-label", "Mission map with its rail lines");
+  if (r.preview) $("mapPreview").setAttribute("aria-label", "Mission map: the two commanders share a plateau in the middle; rail lines run past it to the north and south, each watched by a Syndicate fortress at the map's edge");
 }
 
 // ---- the game
@@ -3692,6 +3694,7 @@ function coopOver(m) {
   el.innerHTML = `<p class="cowhy">${esc(c.why)}</p><p class="muted">${esc(c.title)} · ${esc(c.level)} · ${mm}:${ss}</p>` +
     `<div class="cogrid">` + cell("trains destroyed", `${c.destroyed} / ${c.need}`, c.won ? "good" : "") + cell("got through", `${c.escaped} / ${c.lose}`, c.escaped ? "bad" : "") +
     cell("courier airships", `${c.bonus} / ${c.bonusOf}`, c.bonus ? "good" : "") + cell("outposts destroyed", `${c.outposts} / ${c.outpostsOf}`) +
+    cell("posts razed", c.posts || 0) + (c.forts ? cell("fortresses broken", `${c.forts} / ${c.fortsOf}`, "good") : "") +
     cell("wagons salvaged", c.wagons) + cell("raids faced", c.waves) + cell("hostiles destroyed", c.foes) + `</div>` +
     `<table><tr><th></th><th>Trains wrecked</th><th>Coal mined</th><th>Aether mined</th><th>Units built</th><th>Destroyed</th><th>Lost</th></tr>` +
     m.stats.map((p, i) => `<tr><td><span class="swatch" style="background:${p.color}"></span>${esc(p.name)} <span class="muted">${p.faction === "court" ? "Verdant Court" : "Brass Concord"}</span></td>` +
