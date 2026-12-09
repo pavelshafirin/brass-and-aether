@@ -53,6 +53,19 @@ host.send({ t: "mode", mode: "versus" });
 ok(host.last.room.coop === null && host.last.room.map !== "CX", "back to versus: an ordinary map again");
 host.send({ t: "mode", mode: "coop" });
 ok(host.last.room.coop.diff === "hard", "and to co-op again (the difficulty is remembered)");
+// the mission: the host's choice among them, the difficulty kept where the other mission has it too
+ok(host.last.room.coop.missions.length >= 2 && host.last.room.coop.mission === "CX", "the missions are listed, the first chosen");
+guest.send({ t: "mission", id: "CS" });
+ok(host.last.room.coop.mission === "CX", "a guest cannot change the mission");
+host.send({ t: "mission", id: "CF" });
+ok(host.last.room.coop.mission === "CX", "a versus map is not a mission");
+host.send({ t: "mission", id: "CS" });
+ok(guest.last.room.coop.mission === "CS" && guest.last.room.map === "CS" && guest.last.room.coop.diff === "hard" && guest.last.room.coop.roads.length === 3,
+   "the host's mission reaches the guest, with its roads and the same difficulty");
+host.send({ t: "mode", mode: "versus" }); host.send({ t: "mode", mode: "coop" });
+ok(host.last.room.coop.mission === "CS", "back from versus: the same mission");
+host.send({ t: "mission", id: "CX" });
+ok(host.last.room.coop.mission === "CX" && host.last.room.coop.goal[1][0] === 7, "and back to the Nightrail");
 
 host.send({ t: "start" });
 const sh = host.last.start, sg = guest.last.start;
