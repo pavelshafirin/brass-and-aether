@@ -1109,8 +1109,9 @@ const R = (() => {
     // glowing cracks, so a big body frames the land instead of outshining it. The glow layer gets the pools blurred
     // twice (tight and wide) as their halo.
     function lavaPools(fW, sW, sF, pW, pBank, pWet, dW) {
-      const PB = paint(), PL = paint(), PC = paint(), cr = new Float32Array(nw * nh);
+      const PB = paint(), PL = paint(), PC = paint(), cr = new Float32Array(nw * nh), farF = new Float32Array(nw * nh), PG = gx && paint();
       const R0 = [74, 10, 6, 176, 36, 8, 234, 98, 16, 255, 204, 92], ST = [0, 0.3, 0.7, 1];
+      let anyFar = false;
       for (let j = 0; j < nh; j++) for (let i = 0; i < nw; i++) {
         const q = j * nw + i, f = fW[q];
         if (f < 0.05) { cr[q] = 1; continue; }
@@ -1120,13 +1121,20 @@ const R = (() => {
         const dd = cl(dT / 3.4), n2 = far < 1 ? fbm(i / 5.5, j / 5.5, ns + 71) : 0.5;
         const k = cl(dd * dd * (3 - 2 * dd) * 0.8 + 0.09 * Math.sin(dd * 13 + n * 9) + n * 0.25) * (1 - far * 0.5);
         let e = k < ST[1] ? 0 : k < ST[2] ? 1 : 2; const u = (k - ST[e]) / (ST[e + 1] - ST[e]); e *= 3;
-        put(PL, q, mix(R0[e], R0[e + 3], u), mix(R0[e + 1], R0[e + 4], u), mix(R0[e + 2], R0[e + 5], u));
-        // crust: more of it near the shore, little over a hot core; beyond the shore it carries on (so the plates'
-        // outline never runs along the bank); out at sea it is nearly whole, split by winding cracks
-        let c = f < 0.42 ? 1 : n2 + 0.2 * (1 - dd) - 0.12 * dd;
-        if (far > 0) { const web = 0.6 + (Math.abs(vnoise(i / 8.5, j / 8.5, ns + 75) * 0.8 + vnoise(i / 3.3, j / 3.3, ns + 77) * 0.2 - 0.5) - 0.042) * 7; c += (web - c) * far; }
-        cr[q] = c;
-        const m = 0.7 + (far < 1 ? n2 : 0.5 + n) * 0.6; put(PC, q, 34 * m, 23 * m, 22 * m);
+        let r = mix(R0[e], R0[e + 3], u), g = mix(R0[e + 1], R0[e + 4], u), b = mix(R0[e + 2], R0[e + 5], u);
+        const m = 0.7 + (far < 1 ? n2 : 0.5 + n) * 0.6;
+        if (far > 0) {
+          // the open sea: whole crust painted here (no plates to outline), split by winding veins that still glow
+          const web = Math.abs(vnoise(i / 8.5, j / 8.5, ns + 75) * 0.8 + vnoise(i / 3.3, j / 3.3, ns + 77) * 0.2 - 0.5), v = web > 0.1 ? 0 : 1 - web / 0.1, hot = v * v * v;
+          r += (34 * m + (255 - 34 * m) * hot - r) * far; g += (23 * m + (150 - 23 * m) * hot - g) * far; b += (22 * m + (44 - 22 * m) * hot * 0.8 - b) * far;
+          farF[q] = far; anyFar = true;
+          if (PG && hot > 0.05) { const o = q * 4; PG.d[o] = 255; PG.d[o + 1] = 140; PG.d[o + 2] = 40; PG.d[o + 3] = 150 * hot * far; }
+        }
+        put(PL, q, r, g, b);
+        // crust plates: more of them near the shore, few over a hot core; beyond the shore the crust carries on (so the
+        // plates' outline never runs along the bank), and towards the open sea they give way to the painted crust
+        cr[q] = (f < 0.42 ? 1 : n2 + 0.2 * (1 - dd) - 0.12 * dd) * (1 - far);
+        put(PC, q, 34 * m, 23 * m, 22 * m);
       }
       ctx.globalAlpha = 0.55; fillPaint(PB, pWet); ctx.globalAlpha = 1; fillPaint(PB, pBank);
       fillPaint(PL, pW);
@@ -1141,7 +1149,7 @@ const R = (() => {
       strokeSegs(sW, null, "rgba(255,206,96,.85)", 1.8, -0.8);                                                             // the shore burns bright
       for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) if (at(x, y) === 2 && rnd() < 0.3) {                        // bubbles and bright spatters
         const px = (x + rnd()) * T, py = (y + rnd()) * T;
-        if (fAt(cr, px, py) > 0.55 || fAt(dW, px, py) < 2) continue;
+        if (dW[(y * TQ + 2) * nw + x * TQ + 2] > 3 * TQ || fAt(cr, px, py) > 0.55 || fAt(dW, px, py) < 2) continue;
         const r0 = 1.2 + rnd() * 2.2;
         circle(ctx, px, py, r0 + 1, "rgba(120,30,6,.35)"); circle(ctx, px, py, r0, "rgba(255,226,130,.8)"); circle(ctx, px - r0 * 0.3, py - r0 * 0.3, r0 * 0.4, "rgba(255,255,220,.9)");
       }
@@ -1156,6 +1164,10 @@ const R = (() => {
         gx.save(); gx.clip(pW); gx.globalCompositeOperation = "destination-out"; gx.fillStyle = "rgba(0,0,0,.6)"; gx.fill(pC); gx.restore();
         const seam = new Path2D(); for (let q = 0; q < sC.length; q += 6) { seam.moveTo(sC[q], sC[q + 1]); seam.lineTo(sC[q + 2], sC[q + 3]); }
         gx.save(); gx.clip(pW); gx.strokeStyle = "rgba(255,150,50,.5)"; gx.lineWidth = 5; gx.lineCap = "round"; gx.stroke(seam); gx.restore();
+        if (anyFar) {                                         // the crusted sea is dark; only its veins glow
+          gx.save(); gx.globalCompositeOperation = "destination-out"; gx.filter = `blur(${10 * GS}px)`; gx.fillStyle = "rgba(0,0,0,.9)"; gx.fill(tcontour(farF, nw, nh, s, 0.5, null)); gx.restore();
+          PG.x.putImageData(PG.img, 0, 0); gx.drawImage(PG.c, -s / 2, -s / 2, nw * s, nh * s);
+        }
         gx.restore();
       }
     }
