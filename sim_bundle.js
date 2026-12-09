@@ -159,20 +159,20 @@ const BLOCKING = [ROCK, WATER, CLIFF, FOREST];
 const MAPS = {
   "FB": { name: "Foundry Basin", theme: "snow", size: 148, players: 4, sym: "mirror4", fixed: true,
           seats: { 2: [0, 3], 3: [0, 3, 1], 4: [0, 3, 1, 2] },
-          desc: "Four players, one in each corner of a basin broken up by lakes, mesas and woods: a sheltered natural and an exposed third each, two rich bases by the central hill." },
+          desc: "Four players in a snowbound basin split by a frozen river: two players on each bank share a rich base by the side edge. Cross by a bridge near either end or the long bridge over the ice lake, past the island with the watch spire." },
   "TF": { name: "Twinforge Front", theme: "volcanic", size: 148, players: 4, sym: "mirror4", fixed: true, team_map: true,
           seats: { 2: [0, 3], 3: [0, 1, 2], 4: [0, 1, 2, 3] }, teams: { 3: [0, 0, 1], 4: [0, 0, 1, 1] },
-          desc: "2v2: allies start side by side (seats 1-2 against 3-4). Each team holds two sheltered and two exposed bases; two rich bases lie between the fronts." },
+          desc: "2v2 across a lava channel: allies start side by side (seats 1-2 against 3-4) above a shared forge yard. Rich bases sit on lava-ringed islands on the wings, bridged from both sides; the relic waits in the wide gate of solid ground in the middle." },
   "CF": { name: "Copperfen", theme: "temperate", size: 128, players: 2, sym: "rot2", fixed: true, seats: { 2: [0, 1] },
-          desc: "Compact duel: a main and three expansions each, short attack paths through the fen, split into lanes by woods, ponds and a stream, with a hunters' trail through the woods." },
+          desc: "Compact duel across the Copper Run: the river winds from corner to corner round an island with the watch spire. A main and three expansions each; cross by the island's bridges or the long way over a flank bridge past a far base." },
   "IE": { name: "Ironwood Expanse", theme: "temperate", size: 152, players: 2, sym: "rot2", fixed: true, seats: { 2: [0, 1] },
-          desc: "Large duel: five bases each and a long way between the mains, past mesas, lakes and forests with hunters' trails through them." },
+          desc: "Large duel across the Ironwater: six bases each, a broad bridge in the middle and a flank bridge on each wing, a plateau base over the river, ironwood forests with hunters' trails through them." },
   // the tutorial's own map (never offered in the lobby)
   "TU": { name: "Training Grounds", theme: "temperate", size: 56, players: 2, sym: "rot2", fixed: true, hidden: true, seats: { 2: [0, 1] },
           desc: "The tutorial's small valley: your base in one corner, the Court outpost in the other." },
   "HX": { name: "Sixfold Crown", theme: "volcanic", size: 176, players: 6, sym: "rot6", fixed: true,
           seats: { 2: [0, 3], 3: [0, 2, 4], 4: [0, 1, 3, 4], 5: [0, 1, 2, 3, 4], 6: [0, 1, 2, 3, 4, 5] },
-          desc: "Six thrones round a caldera, every one alike: a high main, a sheltered natural, a rich base on the crater's rim, and a contested base and watch spire between each pair of neighbours. The relic waits on the crater hill in the middle, open to all." },
+          desc: "Six thrones round a crater on an island in a sea of lava, every one alike: a high main, a sheltered natural, a rich base on the crater's rim, and a contested base and watch spire between each pair of neighbours. The relic waits on the crater hill in the middle, open to all." },
   "WL": { name: "Uncharted Wilds", size: 128, players: 4, sym: "none", style: "wild", blind: true, desc: "Irregular, unmirrored and unexplored: you only learn the land by scouting it." },
 };
 const MAP_ALIAS = { "CR": "FB", "HL": "FB", "TR": "CF", "RB": "IE" };   // retired random maps
@@ -217,7 +217,7 @@ function parse_map_code(code) {
 const _SYM_PTS = {
   "mirror4": (S, x, y) => [[x, y], [S - x, y], [x, S - y], [S - x, S - y]],
   "rot2": (S, x, y) => [[x, y], [S - x, S - y]],
-  // six turns of 60 degrees round the centre (a round map: the corners beyond the ring are lake)
+  // six turns of 60 degrees round the centre (a round map: the corners beyond the ring are water, lava on a volcanic map)
   "rot6": (S, x, y) => {
     const C = S / 2, dx = x - C, dy = y - C;
     return [0, 1, 2, 3, 4, 5].map((k) => { const a = k * Math.PI / 3, c = Math.cos(a), sn = Math.sin(a); return [C + dx * c - dy * sn, C + dx * sn + dy * c]; });
@@ -506,97 +506,157 @@ function _sym_ops(sym, S) {
   return { pts: (x, y) => [[x, y]], rects: (ox, oy) => [[ox, oy]], canon: (x, y) => [x, y] };
 }
 
+// points along a circle round (cx, cy) of radius r from angle a0 to a1 (degrees, 0 = east, 90 = south), n steps:
+// for ring-shaped water (a moat round an island) and curved belts. wob: the radius swells and shrinks by up to
+// about that many tiles round the ring, so the ring isn't a perfect circle; the swell is the same under the mirrors
+// and the half turn, so a ring on a mirror line or at the centre of a map lies on its own copies
+function _arc(cx, cy, r, a0, a1, n, wob = 0) {
+  const out = [];
+  for (let k = 0; k <= n; k++) {
+    const a = radians(a0 + (a1 - a0) * k / n), rr = r + wob * (Math.cos(a * 2) * 0.45 + Math.cos(a * 6) * 0.35 + Math.cos(a * 10) * 0.2);
+    out.push([cx + Math.cos(a) * rr, cy + Math.sin(a) * rr]);
+  }
+  return out;
+}
+
 // the fixed maps, each drawn in its top-left part (a quarter for mirror4; for rot2 the first player's corner and
 // whatever else belongs to that player)
 const FIXED_MAPS = {
-  // 6 players, free for all, round (rot6: drawn for the top player, turned five times): a high main on the lake
-  // shore with a ramp straight down to its natural; on each border a contested base out by the shore and a rich
-  // one by the crater, a watch spire between them, and a belt of woods along the shore with a hunters' trail
-  // through; the relic sits on the crater hill in the middle, ringed by rock pillars, with a ramp up from each
-  // player's side. (Generated from polar positions; keep every copy's gaps wide, since turned tiles round unevenly.)
-  "HX": {lv: [[2, {c: [88.0, 21.0, 13], j: 1.5}], [1, {c: [88.0, 88.0, 14], j: 1.4}]], ramps: [[88.0, 22.0, 88.0, 50.0], [88.0, 61.0, 88.0, 88.0]], bases: [{x: 88.0, y: 22.0, lv: 2, tag: "main"}, {x: 88.0, y: 44.0, lv: 0, tag: "nat", face: 90}, {x: 118.0, y: 36.0, lv: 0, tag: "mid", face: 120}, {x: 103.0, y: 62.0, lv: 0, tag: "mid", lay: "rich"}], water: [{p: [[46.5, 16.1], [54.2, 12.2], [62.4, 9.1], [70.7, 6.8], [79.3, 5.5], [88.0, 5.0], [96.7, 5.5], [105.3, 6.8], [113.6, 9.1], [121.8, 12.2], [129.5, 16.1], [153.0, -24.6], [140.9, -30.8], [128.2, -35.6], [115.0, -39.2], [101.6, -41.3], [88.0, -42.0], [74.4, -41.3], [61.0, -39.2], [47.8, -35.6], [35.1, -30.8], [23.0, -24.6]], j: 1.6}, {c: [68.8, 35.4, 3.2], j: 1.1}], rock: [{c: [92.5, 80.2, 1.5], j: 0.5}], forest: [{l: [[123.0, 27.4], [130.0, 15.3]], w: 3.2, j: 1.2}, {c: [90.9, 67.2, 2.6], j: 1}, {c: [61.8, 23.1, 2.6], j: 1}], trails: [{l: [[114.9, 18.0], [125.5, 23.0], [135.2, 29.7]], w: 1}], spires: [[110, 48]], relics: [[87.0, 87.0]]},
-  // 4 players: high main tucked in each corner, a natural down its ramp, a third along the top (bottom) edge, rich
-  // contested bases above and below the central hill, spires on the hill and on the side pods, relics between the
-  // top and bottom pairs; woods (one with a trail), lakes, a mesa and rock ridges break up the basin
+  // 6 players, free for all, round (rot6: drawn for the top player, turned five times): a high main on the shore
+  // of the lava sea with a ramp straight down to its natural; on each border a contested base out by the shore and
+  // a rich one nearer the crater, a watch spire between them, and woods along the shore with a hunters' trail
+  // through. The crater hill in the middle holds the relic, ringed by rock pillars, with a ramp up from each
+  // player's side. (Turned tiles round unevenly: keep every gap and bridge a tile or two
+  // wider than on mirrored maps.)
+  "HX": {
+    lv: [[2, { c: [88, 21, 13], j: 1.5 }], [1, { c: [88, 88, 13], j: 1.4 }]],
+    ramps: [[88, 22, 88, 50], [88, 61, 88, 88]],
+    bases: [
+      { x: 88, y: 22, lv: 2, tag: "main" },
+      { x: 88, y: 44, lv: 0, tag: "nat", face: 90 },
+      { x: 118, y: 36, lv: 0, tag: "mid", face: 120 },
+      { x: 103, y: 62, lv: 0, tag: "mid", lay: "rich" },
+    ],
+    // the lava sea beyond the ring, and pools
+    water: [{ p: [[46.5, 16.1], [54.2, 12.2], [62.4, 9.1], [70.7, 6.8], [79.3, 5.5], [88.0, 5.0], [96.7, 5.5], [105.3, 6.8], [113.6, 9.1], [121.8, 12.2], [129.5, 16.1], [153.0, -24.6], [140.9, -30.8], [128.2, -35.6], [115.0, -39.2], [101.6, -41.3], [88.0, -42.0], [74.4, -41.3], [61.0, -39.2], [47.8, -35.6], [35.1, -30.8], [23.0, -24.6]], j: 1.6 },
+            { c: [68.8, 35.4, 3.2], j: 1.1 }, { c: [100, 76, 1.8], j: 0.6 }],
+    rock: [{ c: [92.5, 80.2, 1.5], j: 0.5 }, { c: [76, 60, 2.0], j: 1 }, { c: [102, 40, 1.8], j: 0.8 }],
+    forest: [{ l: [[123, 27.4], [130, 15.3]], w: 3.2, j: 1.2 }, { c: [61.8, 23.1, 2.6], j: 1 }, { c: [72, 70, 2.4], j: 1 }],
+    trails: [{ l: [[114.9, 18.0], [125.5, 23.0], [135.2, 29.7]], w: 1 }],
+    spires: [[110, 48]],
+    relics: [[87, 87]],
+  },
+  // 4 players: a frozen river runs down the middle of the basin from edge to edge, widening into an ice lake round
+  // the island in the centre. Each player has a high main tucked in its corner with its ramp into the natural, a
+  // third along the top (bottom) edge by the river bridge, and shares a rich base by the side edge with its
+  // neighbour on the same bank. Across the river: a bridge near each end and the long bridge over the lake through
+  // the island, where the watch spire stands. Pine woods, mesas and rock ridges break up each bank; a relic sits on
+  // the ridge between the two players of a bank
   "FB": {
     lv: [
       [2, { c: [18, 18, 15], j: 1.5 }],
       [1, { c: [15, 48, 11], j: 1.5 }], [1, { s: [16, 44, 27, 31, 6], j: 1 }],
-      [1, { c: [12, 74, 7.5], j: 1 }],
-      [1, { c: [74, 74, 6.5], j: 1 }],
-      [1, { c: [55, 30, 5.2], j: 1.3 }],
+      // a watch hill over the lake shore (ramp from the natural's side) and mesas along the ridge between the
+      // bank's two players
+      [1, { c: [50, 50, 5.6], j: 1.2 }],
+      [1, { p: [[37, 58], [45, 57], [49, 63], [43, 67], [36, 65]], j: 1.2 }],
     ],
-    ramps: [[14, 14, 27, 36], [15, 48, 38, 50], [12, 74, 30, 74], [74, 74, 62, 62]],
+    ramps: [[14, 14, 27, 36], [15, 48, 38, 50], [50, 50, 42, 42, 2.4]],
     bases: [
       { x: 14, y: 14, lv: 2, tag: "main" },
       { x: 13, y: 47, lv: 1, tag: "nat", face: 180, flip: true },
       { x: 44, y: 13, lv: 0, tag: "third", face: -90 },
-      { x: 74, y: 41, lv: 0, tag: "mid", lay: "half", face: -90 },
+      { x: 15, y: 74, lv: 0, tag: "mid", lay: "half", face: 180 },
     ],
-    rock: [{ s: [36, 26, 40, 34, 1.7], j: 0.8 }, { s: [48, 58, 54, 52, 1.8], j: 0.8 }, { c: [58, 40, 2.2], j: 1 }, { c: [28, 86, 2.4], j: 1 }],
-    water: [{ c: [40, 74, 5], j: 1.5 }],
-    forest: [{ p: [[23, 57], [33, 55], [38, 62], [31, 69], [22, 66]], j: 1.3 }, { l: [[54, 3], [66, 4]], w: 2.6, j: 1.2 },
-             { c: [44, 37, 3.4], j: 1.2 }, { c: [60, 63, 3.2], j: 1.1 }, { l: [[2, 58], [3, 64]], w: 2.4, j: 1 }, { c: [74, 22, 2.6], j: 1 }],
-    trails: [{ l: [[22, 61], [30, 62], [38, 58]], w: 1 }],
-    spires: [[73, 73], [11, 73]],
-    relics: [[73, 11]],
+    // the frozen river down the middle (its mirror image doubles it into a braided channel) and the lake ring
+    // round the island
+    water: [{ l: [[73, -3], [73, 20], [72, 40], [73, 58]], w: 2.4, j: 1.4 },
+            { l: _arc(74, 74, 14.5, 0, 360, 48, 1.5), w: 4.4, j: 1.2 },
+            // frozen ponds
+            { c: [60, 24, 2.6], j: 1 }],
+    bridges: [{ l: [[64, 36], [84, 36]], w: 2.8 }, { l: [[50, 74], [98, 74]], w: 2.9 }],
+    rock: [{ s: [36, 26, 40, 34, 1.7], j: 0.8 }, { c: [58, 60, 2.0], j: 1 }, { s: [26, 62, 31, 66, 1.6], j: 0.8 }, { c: [62, 46, 1.8], j: 0.8 },
+           { c: [30, 30, 1.6], j: 0.6 }, { c: [40, 96, 2.2], j: 1 }],
+    forest: [{ l: [[54, 3], [66, 5]], w: 2.6, j: 1.2 }, { p: [[30, 60], [36, 58], [37, 64], [32, 66]], j: 1 },
+             { c: [60, 64, 2.6], j: 1 }, { l: [[2, 58], [4, 63]], w: 2.2, j: 1 },
+             { p: [[56, 12], [64, 14], [64, 22], [57, 20]], j: 1.2 }, { l: [[30, 86], [36, 90]], w: 2.2, j: 1 }, { c: [60, 36, 2.2], j: 1 }],
+    trails: [],
+    spires: [[73, 73]],
+    relics: [[47, 73]],
   },
-  // 2v2: allies' mains in the top (bottom) corners, both ramps down into a shared forge yard holding their
-  // naturals, with two chokes out; each player's exposed far base sits out on the flank; two rich bases and the
-  // spires on the middle line between the fronts, a relic in the centre ringed by mesas, lakes and woods
+  // 2v2: a lava channel runs across the map between the two teams. Allies' mains sit in the top (bottom) corners,
+  // both ramps down into a shared forge yard holding their naturals, with two exits; each player's exposed far
+  // base sits out on the flank by an edge bridge. The channel rings an island on each wing holding a rich base
+  // (a bridge onto it from either side), and leaves a wide gate of solid ground in the middle where the relic
+  // stands between rock pillars. A watch spire over the gate on each side
   "TF": {
     lv: [
       [1, { s: [44, 17, 74, 17, 12], j: 1.5 }], [1, { r: [40, 0, 74, 6] }],
       [2, { c: [17, 17, 15], j: 1.5 }],
-      [1, { s: [27, 54, 29, 64, 4.5], j: 1.2 }],
-      [1, { c: [56, 56, 5.5], j: 1.3 }],
+      // mesas in the field before the front
+      [1, { p: [[26, 30], [33, 28], [36, 35], [30, 38]], j: 1.2 }], [1, { c: [62, 46, 4.2], j: 1.2 }],
     ],
-    ramps: [[14, 14, 44, 20], [56, 18, 54, 50], [28, 59, 44, 62]],
+    ramps: [[14, 14, 44, 20], [56, 18, 54, 50]],
     bases: [
       { x: 14, y: 14, lv: 2, tag: "main" },
       { x: 58, y: 14, lv: 1, tag: "nat", face: -90, flip: true },
       { x: 13, y: 46, lv: 0, tag: "far", face: 180 },
       { x: 40, y: 74, lv: 0, tag: "mid", lay: "half", face: 180 },
     ],
-    rock: [{ c: [70, 42, 2.6], j: 1 }, { c: [20, 64, 2.4], j: 1 }, { c: [44, 46, 2.4], j: 1 }, { c: [60, 72, 2.4], j: 1 }, { c: [74, 11, 3], j: 1 }],
-    water: [{ c: [74, 58, 4.5], j: 1.5 }],
-    // woods: the outer edge by the far base, a copse in the field before the middle, woods by the centre, one by
-    // the yard's exit with a trail along the cliff
-    forest: [{ l: [[3, 58], [2, 68]], w: 2.6, j: 1.2 },
-             { c: [62, 64, 3], j: 1.1 }, { p: [[20, 30], [30, 34], [34, 42], [24, 44], [18, 38]], j: 1.3 }, { c: [74, 27, 2.6], j: 1 }, { c: [47, 58, 2.8], j: 1 }],
-    trails: [{ l: [[18, 40], [26, 38], [34, 36]], w: 1 }],
-    spires: [[11, 73]],
+    // the lava: from the edge to the island's moat, and from the moat towards the gate
+    water: [{ l: [[-3, 74], [24, 74]], w: 2.8, j: 1.2 },
+            { l: _arc(40, 74, 16.5, 0, 360, 48, 2), w: 2.6, j: 1.2 },
+            { l: [[56, 74], [63, 74]], w: 2.8, j: 1.2 }],
+    bridges: [{ l: [[11, 66], [11, 82]], w: 2.8 }, { l: [[40, 51], [40, 63]], w: 2.8 }],
+    rock: [{ c: [70, 42, 2.4], j: 1 }, { c: [67, 68, 2.2], j: 1 }, { c: [74, 11, 3], j: 1 }, { s: [46, 40, 50, 46, 1.6], j: 0.8 },
+           { c: [8, 30, 1.8], j: 0.8 }],
+    // woods: the flank by the far base, by the yard's exit, along the island's shore
+    forest: [{ l: [[3, 56], [3, 62]], w: 2.4, j: 1.2 }, { p: [[20, 30], [26, 32], [28, 40], [22, 42], [18, 37]], j: 1.3 },
+             { c: [74, 27, 2.6], j: 1 }, { c: [60, 58, 2.4], j: 1 }],
+    trails: [],
+    spires: [[73, 55]],
     relics: [[73, 73]],
   },
-  // small duel: main in its corner, a natural below it, a third along the top edge, a far base down the side;
-  // a spire on the central hill, relics in the corners between one player's third and the other's far base. Fen
-  // ponds, a stream, woods (a hunters' trail through the one between the natural and the far base) and a mesa
+  // small duel across a river: the Copper Run winds from corner to corner between the players and rings an island
+  // in the middle, where the watch spire stands. Each side has a high main with its ramp into the natural, a safe
+  // third along the top edge and an exposed far base down the side by the flank bridge; three ways over the
+  // water: a bridge onto the island from either bank (the short, narrow middle way) and a flank bridge at each
+  // end (long ways round past a far base). Fen pools, reed beds and willow woods break up the banks; a relic waits
+  // in each pocket of land beyond the river's mouths
   "CF": {
     lv: [
       [2, { c: [17, 17, 14], j: 1.5 }],
       [1, { c: [15, 45, 11], j: 1.5 }], [1, { s: [16, 42, 26, 30, 6], j: 1 }],
-      [1, { c: [64, 64, 7], j: 1 }],
-      [1, { c: [63, 7, 6.5], j: 1.3 }],
+      // a knoll overlooking the way out of the natural (a ramp up from the island side), a mesa by the third
+      [1, { c: [47, 29, 5.6], j: 1.2 }], [1, { s: [64, 10, 70, 16, 3.6], j: 1.2 }],
     ],
     // (the natural's back door: a narrow ramp down onto the trail through the wood below it)
-    ramps: [[14, 14, 27, 35], [15, 45, 38, 47], [64, 64, 50, 72], [14, 45, 14, 66, 1.2]],
+    ramps: [[14, 14, 27, 35], [15, 45, 38, 50], [14, 45, 14, 66, 1.2], [47, 29, 55, 37, 2.4]],
     bases: [
       { x: 14, y: 14, lv: 2, tag: "main" },
       { x: 14, y: 44, lv: 1, tag: "nat", face: 180, flip: true },
       { x: 43, y: 14, lv: 0, tag: "third", face: -90 },
-      { x: 14, y: 88, lv: 0, tag: "far", face: 180 },
+      { x: 14, y: 86, lv: 0, tag: "far", face: 180 },
     ],
-    rock: [{ c: [52, 40, 2.4], j: 1 }, { c: [34, 70, 2.6], j: 1 }, { c: [39, 31, 2.6], j: 1 }, { s: [86, 46, 92, 54, 1.7], j: 0.8 }, { c: [28, 110, 2.4], j: 1 }, { c: [96, 26, 2], j: 1 },
-           { s: [44, 96, 50, 104, 1.7], j: 0.8 }],
-    water: [{ l: [[54, 28], [60, 33], [68, 34], [75, 31]], w: 2, j: 1.2 }, { c: [42, 82, 4], j: 1.5 }],
-    forest: [{ p: [[2, 59], [20, 58], [28, 64], [22, 73], [2, 75]], j: 1.4 },
-             { p: [[36, 54], [46, 51], [51, 59], [45, 66], [38, 64]], j: 1.3 },
-             { p: [[84, 8], [98, 6], [104, 14], [96, 21], [86, 19]], j: 1.4 },
-             { l: [[100, 3], [124, 4]], w: 2.6, j: 1.2 }, { c: [62, 92, 3.2], j: 1.2 }, { c: [80, 36, 3], j: 1.1 },
-             { p: [[27, 90], [35, 87], [39, 97], [33, 105], [26, 101]], j: 1.3 }, { c: [40, 117, 4], j: 1.3 }, { c: [11, 110, 3.6], j: 1.2 }],
+    // the river (one arm; the half turn adds the other) and the moat round the island
+    water: [{ l: [[-4, 132], [6, 122], [16, 114], [26, 108], [34, 100], [39, 92], [41, 84], [43, 78], [49, 74], [55, 72]], w: 2.5, j: 1.1 },
+            { l: _arc(64, 64, 12.5, 0, 360, 48, 1), w: 2.4, j: 0.8 },
+            // fen pools
+            { p: [[33, 60], [40, 57], [44, 62], [39, 67], [34, 66]], j: 1.2 }, { c: [86, 20, 2.6], j: 1 }, { c: [27, 92, 2.4], j: 1 }],
+    bridges: [{ l: [[34, 86], [48, 86]], w: 2.8 }, { l: [[46, 64], [57, 64]], w: 2.8 }],
+    rock: [{ s: [54, 44, 58, 50, 1.6], j: 0.8 }, { c: [24, 80, 2.0], j: 1 }, { c: [62, 28, 2.0], j: 1 }, { s: [104, 6, 108, 12, 1.6], j: 0.8 },
+           { c: [59, 58, 1.4], j: 0.5 }, { c: [52, 96, 2.2], j: 1 }],
+    // woods: willows on the banks (gaps where the roads run), the wood between natural and far base with the
+    // hunters' trail, a copse on the island, woods by the river's mouths
+    forest: [{ p: [[2, 59], [20, 58], [26, 64], [21, 73], [2, 74]], j: 1.4 },
+             { l: [[18, 106], [28, 100]], w: 2, j: 1 }, { l: [[50, 80], [56, 78]], w: 1.8, j: 0.8 },
+             { l: [[60, 40], [70, 38], [78, 34]], w: 2.4, j: 1.3 },
+             { c: [66, 58, 2.0], j: 0.6 },
+             { p: [[88, 4], [100, 3], [98, 12], [90, 12]], j: 1.2 }, { l: [[116, 3], [126, 8]], w: 2.4, j: 1 },
+             { c: [44, 110, 3.2], j: 1.2 }, { c: [30, 122, 2.8], j: 1.2 }],
     trails: [{ l: [[12, 56], [15, 66], [10, 77]], w: 1 }],
     spires: [[63, 63]],
-    relics: [[78, 18]],
+    relics: [[10, 108]],
   },
   // the tutorial: a small valley, the student's main in one corner and the Court outpost (the same plateau) in the
   // other, woods in the empty corners and a copse on the way
@@ -607,40 +667,46 @@ const FIXED_MAPS = {
     rock: [{ c: [20, 40, 2], j: 0.8 }],
     forest: [{ p: [[36, 2], [54, 2], [54, 20], [44, 18], [38, 10]], j: 1.2 }, { c: [32, 34, 2.2], j: 0.8 }],
   },
-  // large duel: five bases each (main tucked in its corner, a natural below it, a third along the top edge, a far
-  // base further along, one on an inner plateau), a central hill with a spire; the open ground is broken up by
-  // mesas, woods (with hunters' trails through), a stream, lakes and rock ridges
+  // large duel across the Ironwater: the river winds through the middle from side to side, so each player holds a
+  // bank. Six bases each: a high main in the corner, its natural below, a third along the top edge, a base on the
+  // inner plateau overlooking the middle (exposed), one out at the far end of the top edge (safe but long to
+  // reach) and one at the river's mouth (by the flank bridge, exposed). Three bridges: a broad one in the middle
+  // and a flank bridge on each wing; the ironwood forests between them have hunters' trails through. A watch
+  // spire by each flank bridge on its own bank, a relic in the far corner of each bank
   "IE": {
     lv: [
       [2, { c: [18, 18, 15], j: 1.5 }],
       [1, { c: [15, 48, 12], j: 1.5 }], [1, { s: [16, 45, 27, 32, 7], j: 1 }],
-      [1, { c: [52, 65, 11], j: 1.5 }],
-      [1, { c: [76, 76, 7], j: 1 }],
+      [1, { c: [54, 60, 11], j: 1.5 }],
       // mesas: high ground with no way up
-      [1, { c: [68, 9, 8], j: 1.5 }], [1, { c: [139, 62, 9], j: 1.5 }],
+      [1, { c: [70, 10, 7], j: 1.5 }], [1, { p: [[118, 18], [128, 12], [134, 20], [126, 28]], j: 1.4 }],
     ],
     // (the natural's back door: a narrow ramp down onto the trail through the wood below it)
-    ramps: [[14, 14, 27, 37], [15, 48, 40, 51], [52, 65, 38, 51], [52, 65, 72, 59], [76, 76, 62, 86], [14, 48, 14, 70, 1.2]],
+    ramps: [[14, 14, 27, 37], [15, 48, 40, 51], [54, 60, 38, 50], [54, 60, 74, 56], [14, 48, 14, 70, 1.2]],
     bases: [
       { x: 14, y: 14, lv: 2, tag: "main" },
       { x: 14, y: 47, lv: 1, tag: "nat", face: 180, flip: true },
       { x: 45, y: 14, lv: 0, tag: "third", face: -90 },
-      { x: 93, y: 14, lv: 0, tag: "far", face: -90 },
-      { x: 50, y: 64, lv: 1, tag: "far", face: 200 },
+      { x: 54, y: 60, lv: 1, tag: "third", face: 200 },
+      { x: 98, y: 14, lv: 0, tag: "far", face: -90 },
+      { x: 16, y: 88, lv: 0, tag: "far", face: 180 },
     ],
-    rock: [{ s: [36, 27, 40, 35, 1.8], j: 0.8 }, { s: [92, 31, 98, 41, 1.8], j: 0.8 }, { c: [62, 37, 2.6], j: 1 }, { s: [118, 37, 126, 33, 1.8], j: 0.8 },
-           { c: [30, 97, 2.5], j: 1 }, { c: [87, 61, 2.6], j: 1 }],
-    water: [{ l: [[66, 43], [74, 48], [84, 49], [91, 45]], w: 2.4, j: 1.2 }, { c: [112, 23, 5], j: 1.5 }, { c: [22, 121, 5], j: 1.5 }],
-    // woods (they hide what moves behind them): one below each natural with a hunters' trail through, one across
-    // the far side with another trail, copses by the roads and the central hill
-    forest: [{ p: [[2, 63], [22, 62], [30, 69], [24, 80], [2, 82]], j: 1.4 },
-             { p: [[102, 51], [114, 48], [120, 57], [112, 65], [100, 61]], j: 1.3 },
-             { p: [[34, 77], [42, 81], [40, 91], [30, 89]], j: 1.2 },
-             { l: [[124, 5], [146, 7]], w: 3, j: 1.3 }, { l: [[58, 25], [66, 27]], w: 2.4, j: 1 },
-             { p: [[128, 34], [146, 30], [148, 44], [134, 46]], j: 1.3 }, { c: [79, 30, 3.6], j: 1.2 }],
-    trails: [{ l: [[14, 60], [17, 71], [26, 82]], w: 1 }, { l: [[100, 56], [110, 57], [121, 53]], w: 1 }],
-    spires: [[75, 75], [36, 105]],
-    relics: [[132, 22]],
+    // the river (one half; the half turn adds the other)
+    water: [{ l: [[-3, 104], [12, 105], [26, 102], [36, 97], [48, 96], [58, 89], [66, 81], [76, 76]], w: 2.6, j: 1.1 },
+            { c: [26, 122, 4.5], j: 1.5 }, { p: [[86, 26], [94, 24], [98, 30], [92, 35]], j: 1.2 }],
+    bridges: [{ l: [[76, 68], [76, 84]], w: 3.1 }, { l: [[42, 90], [42, 104]], w: 2.8 }],
+    rock: [{ s: [36, 27, 40, 35, 1.8], j: 0.8 }, { s: [118, 40, 126, 36, 1.8], j: 0.8 }, { c: [64, 36, 2.4], j: 1 },
+           { c: [84, 62, 2.4], j: 1 }, { c: [68, 70, 1.8], j: 0.8 }, { s: [30, 82, 34, 76, 1.6], j: 0.8 }],
+    // ironwood: the wood below each natural with a hunters' trail and the natural's back door, a forest in the
+    // middle of each bank with another trail, belts along the edges, willows on the banks
+    forest: [{ p: [[2, 63], [22, 62], [28, 69], [22, 77], [2, 78]], j: 1.4 },
+             { p: [[74, 30], [88, 40], [100, 44], [104, 54], [92, 56], [78, 46], [70, 40]], j: 1.5 },
+             { l: [[120, 4], [146, 8]], w: 3, j: 1.3 }, { l: [[58, 22], [64, 24]], w: 2.2, j: 1 },
+             { p: [[136, 36], [148, 34], [149, 46], [138, 44]], j: 1.3 }, { c: [30, 112, 3.4], j: 1.2 },
+             { l: [[52, 102], [62, 98]], w: 2, j: 1 }, { c: [110, 30, 3.2], j: 1.2 }],
+    trails: [{ l: [[14, 60], [17, 71], [26, 82]], w: 1 }, { l: [[68, 34], [86, 46], [98, 50], [106, 58]], w: 1 }],
+    spires: [[27, 92]],
+    relics: [[138, 26]],
   },
 };
 
