@@ -12,6 +12,7 @@
        res=0        hide the resource, spire and relic markers (drawn by default so staining can be judged)
        river=1      a test river with two bridges across the map (for maps that have none)
        grid=1       tile grid on the crop
+       render=path  another render.js to load instead (e.g. an older copy, to compare times under the same load)
      window.TERR holds the result: { ms (time R.terrain took), w, h, theme } once painted (TERR.done = true). -->
 <html>
 <head>
@@ -29,7 +30,7 @@
 <script src="../data.js"></script>
 <script>globalThis.GAME_DATA = window.GAME_DATA;</script>
 <script src="../sim_bundle.js"></script>
-<script src="../render.js"></script>
+<script>document.write('<script src="' + (new URLSearchParams(location.search).get("render") || "../render.js").replace(/[^\w./-]/g, "") + '"><\/script>');</script>
 <script>
 "use strict";
 const q = new URLSearchParams(location.search), T = 32;
