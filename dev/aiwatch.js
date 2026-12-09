@@ -181,7 +181,8 @@ function runGame(opt) {
         const o = u.order;
         const fighting = u.target != null || now - u.shot_tick < 5 * TICK || u.working;
         const wants = o && ["move", "amove", "attack", "patrol", "build", "repair", "capture", "board", "follow", "pickup", "unload", "sacrifice", "gather"].includes(o.t)
-          && !fighting && !u.rooted && !(u.root_tr > 0) && !(o.t === "gather" && (u.gs === "mine" || u.gs === 2 || u.gtimer > 0));
+          && !fighting && !u.rooted && !(u.root_tr > 0) && !(o.t === "gather" && ["mining", "drinking", "in_pump"].includes(u.gs))
+          && !(o.t === "follow" && g.ents.get(o.id) && Math.hypot(g.ents.get(o.id).x - u.x, g.ents.get(o.id).y - u.y) < 5 * T);   // (beside the unit it follows: it is where it should be)
         let tr = track.get(u.id);
         if (!tr) { tr = { x: u.x, y: u.y, t0: now, rep: false }; track.set(u.id, tr); }
         if (!wants || Math.hypot(u.x - tr.x, u.y - tr.y) > T) { tr.x = u.x; tr.y = u.y; tr.t0 = now; tr.rep = false; }
@@ -255,6 +256,7 @@ function runGame(opt) {
         }
         for (const u of byOwner[ps.idx]) {
           if (u.is_bld || u.air || u.hidden || u.inside != null) continue;
+          if (u.order && u.order.t === "gather" && ["mining", "drinking", "in_pump"].includes(u.gs)) continue;      // (a worker at its patch may stand on the resource's own tiles)
           const tx = Math.floor(u.x / T), ty = Math.floor(u.y / T);
           let ok = false;
           for (let dy = -1; dy <= 1 && !ok; dy++) for (let dx = -1; dx <= 1; dx++) if (reach[(ty + dy) * W + tx + dx]) { ok = true; break; }

@@ -7748,11 +7748,15 @@ class AI {
     return first.length ? first.concat(plan.filter(r => !first.includes(r))) : plan;
   }
 
-  // The enemy flies: an anti-air tower at every base (two on the higher levels against a real air force), and the
-  // building for a unit that can shoot up when nothing we can make does. Returns the resources to keep back for it.
+  // The enemy flies: an anti-air tower by the mining line of every base (two on the higher levels against a real air
+  // force). Returns the resources to keep back for it.
   air_defence(mine, home, counts, reserve) {
     const g = this.g, me = this.pidx, p = g.players[me], fac = p.faction;
-    if (!(this.e_air >= 3)) return reserve;
+    // (a hard Automaton also puts one by each mining line from the fifth minute, raid or no raid, and a normal one
+    // once its workers have had to run: raiders, flying or not, then meet a tower)
+    const flying = this.e_air >= 3;
+    const wary = (this.sk.flee >= 2 && g.tick > TICKS(270)) || (this.stat.flees ?? 0) > 0;
+    if (!flying && !(wary && !this._pressed && (FACTIONS[fac].main === "coal" ? p.coal : p.aether) >= 250)) return reserve;
     if (this._aa_tower === undefined) {
       // the cheapest tower of ours that shoots at aircraft
       const c = Object.keys(BLDS).filter(k => BLDS[k].faction === fac && BLDS[k].buildable !== false && _kind_aa(k));
@@ -7765,7 +7769,9 @@ class AI {
       const towers = mine.filter(e => e.is_bld && e.kind === tk);                    // (those still going up too)
       const per = this.level !== "easy" && this.e_air >= 10 ? 2 : 1;
       const pending = mine.some(e => !e.is_bld && truthy(e.order) && e.order.t === "build" && e.order.kind === tk);
-      const bare = bases.find(b => count(towers, t => Math.hypot(t.x - b.x, t.y - b.y) < 10 * T) < per);
+      // (counted round the middle of the mining line: a tower at the choke doesn't cover the workers)
+      const mid = (b) => { const rs = this.res_near(b); return rs.length ? [(b.x + sum(rs, r => r.x) / rs.length) / 2, (b.y + sum(rs, r => r.y) / rs.length) / 2] : [b.x, b.y]; };
+      const bare = bases.find(b => { const m = mid(b); return count(towers, t => Math.hypot(t.x - m[0], t.y - m[1]) < 7 * T) < per && count(towers, t => Math.hypot(t.x - b.x, t.y - b.y) < 12 * T) < per + 1; });
       if (bare && !pending) {
         if (p.coal >= d.cost[0] && p.aether >= d.cost[1]) {
           // beside the mining line, where raiders go
@@ -7774,7 +7780,7 @@ class AI {
           const side = count(towers, t => Math.hypot(t.x - bare.x, t.y - bare.y) < 10 * T) ? -1.1 : 1.1;
           const spot = this.spot_near(tk, bare.x / T + Math.cos(a + side) * 5.5, bare.y / T + Math.sin(a + side) * 5.5, 7);
           if (spot) this.build_on(tk, spot);
-        } else if (teq(reserve, [0, 0])) reserve = d.cost.slice();
+        } else if (flying && teq(reserve, [0, 0])) reserve = d.cost.slice();
       }
     }
     return reserve;
