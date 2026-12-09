@@ -18,18 +18,23 @@ async function startGame(o = {}) {
   const [w, h] = (o.size || "1440x900").split("x").map(Number);
   const b = await launch({ port: o.port || 9301, width: w, height: h });
   await b.goto((o.base || "http://localhost:8000/") + (o.query || ""));
+  // wait on conditions, not fixed times: a loaded machine can take seconds over each step
+  const until = async (expr, what) => { for (let i = 0; i < 150; i++) { if (await b.eval(expr)) return; await b.wait(200); } throw new Error("timed out waiting for " + what); };
+  const shown = (id) => `!document.getElementById("${id}").classList.contains("hidden")`;
+  await until(`typeof send === "function" && !!document.getElementById("connectBtn")`, "the page");
   await b.eval(`(document.getElementById("nameInput").value = "Tester", document.getElementById("connectBtn").click(), 1)`);
-  await b.wait(600);
+  await until(shown("browser"), "the lobby");
   await b.eval(`(document.getElementById("createBtn").click(), 1)`);
-  await b.wait(400);
+  await until(shown("roomPanel") + " && !!roomState", "the room");
   if (o.faction) await b.eval(`(send({ t: "faction", i: 0, faction: ${JSON.stringify(o.faction)} }), 1)`);
-  for (let i = 0; i < (o.ais ?? 1); i++) { await b.eval(`(send({ t: "addAI" }), 1)`); await b.wait(120); }
-  if (o.map) await b.eval(`(send({ t: "map", id: ${JSON.stringify(o.map)} }), 1)`);
+  if (o.map) { await b.eval(`(send({ t: "map", id: ${JSON.stringify(o.map)} }), 1)`); await until(`roomState.map === ${JSON.stringify(o.map)}`, "the map choice"); }
+  const n = o.ais ?? 1;
+  for (let i = 0; i < n; i++) { await b.eval(`(send({ t: "addAI" }), 1)`); await until(`roomState.slots.length >= ${i + 2}`, "automaton " + (i + 1)); }
   if (o.setup) await b.eval(o.setup);
-  await b.wait(300);
+  await b.wait(200);
   await b.eval(`(send({ t: "start", auto: ${o.auto ? "true" : "false"} }), 1)`);
   // loading, then the 3-second countdown
-  for (let i = 0; i < 100; i++) { await b.wait(200); if (await b.eval(`!!(typeof G !== "undefined" && G && G.tick > 0)`)) break; }
+  for (let i = 0; i < 400; i++) { await b.wait(200); if (await b.eval(`!!(typeof G !== "undefined" && G && G.tick > 0)`)) break; }
   return b;
 }
 module.exports = { startGame };

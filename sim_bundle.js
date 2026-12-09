@@ -166,7 +166,7 @@ const MAPS = {
           desc: "2v2 across a lava channel: allies start side by side (seats 1-2 against 3-4) above a shared forge yard. Rich bases sit on lava-ringed islands on the wings, bridged from both sides; the relic waits in the wide gate of solid ground in the middle." },
   "CF": { name: "Copperfen", theme: "temperate", size: 128, players: 2, sym: "rot2", fixed: true, seats: { 2: [0, 1] },
           desc: "Compact duel across the Copper Run: the river winds from corner to corner round an island with the watch spire. A main and three expansions each; cross by the island's bridges or the long way over a flank bridge past a far base." },
-  "IE": { name: "Ironwood Expanse", theme: "temperate", size: 152, players: 2, sym: "rot2", fixed: true, seats: { 2: [0, 1] },
+  "IE": { name: "Ironwood Expanse", theme: "autumn", size: 152, players: 2, sym: "rot2", fixed: true, seats: { 2: [0, 1] },
           desc: "Large duel across the Ironwater: six bases each, a broad bridge in the middle and a flank bridge on each wing, a plateau base over the river, ironwood forests with hunters' trails through them." },
   // the tutorial's own map (never offered in the lobby)
   "TU": { name: "Training Grounds", theme: "temperate", size: 56, players: 2, sym: "rot2", fixed: true, hidden: true, seats: { 2: [0, 1] },
@@ -176,7 +176,7 @@ const MAPS = {
           desc: "Six thrones round a crater on an island in a sea of lava, every one alike: a high main, a sheltered natural, a rich base on the crater's rim, and a contested base and watch spire between each pair of neighbours. The relic waits on the crater hill in the middle, open to all." },
   "RG": { name: "Rimeglass Gorge", theme: "snow", size: 136, players: 2, sym: "rot2", fixed: true, seats: { 2: [0, 1] },
           desc: "Duel over a frozen gorge: each side holds a highland shelf with its natural and a safe third, and three ramps down into the gorge, where two exposed bases sit under its cliffs and bridges cross the ice." },
-  "TS": { name: "Three Springs", theme: "temperate", size: 156, players: 3, sym: "rot3", fixed: true, seats: { 2: [0, 1], 3: [0, 1, 2] },
+  "TS": { name: "Three Springs", theme: "desert", size: 156, players: 3, sym: "rot3", fixed: true, seats: { 2: [0, 1], 3: [0, 1, 2] },
           desc: "Three players round a hill where three springs rise: every player's land lies between two streams, each with an inner and an outer bridge, and the ground round the hill's foot is open to all. The relic waits on the hill." },
   "WL": { name: "Uncharted Wilds", size: 128, players: 4, sym: "none", style: "wild", blind: true, desc: "Irregular, unmirrored and unexplored: you only learn the land by scouting it." },
 };
@@ -185,7 +185,7 @@ const DEFAULT_MAP = { 1: "CF", 2: "CF", 3: "TS", 4: "TF", 5: "HX", 6: "HX" };   
 const MAP_MAX = 192;                  // largest map side (scratch arrays are sized for it)
 
 // how a map is painted (client): its own theme, or for the generated map one picked by the seed
-const THEMES = ["temperate", "snow", "volcanic"];
+const THEMES = ["temperate", "snow", "volcanic", "autumn", "desert"];
 function map_theme(id, seed) { return MAPS[id].theme || THEMES[pmod(seed || 0, THEMES.length)]; }
 
 // a map code: just the id for fixed maps ("FB"); id + seed for the generated one, e.g. "WL-48213"
