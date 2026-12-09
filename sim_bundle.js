@@ -4208,6 +4208,7 @@ Object.assign(Game.prototype, {
       return false;
     }
     let tg = u.target ? (this.ents.get(u.target) ?? null) : null;
+    if (!tg) u.target = null;            // the target is gone from the game: forget it (an idle unit kept its id for good)
     const sight = this.stat_sight(u);
     const rng = this.stat_range(u);
     if (tg && (tg.dead || tg.hidden || this.edge_dist(u, tg) > sight * 1.2 || !this.visible_to(u.owner, tg))) {
