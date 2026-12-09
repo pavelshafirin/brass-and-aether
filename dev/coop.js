@@ -3,10 +3,11 @@
 // (CX) trains destroyed and escaped and the bonus target; for the Siege of Bellwether (CS) each errand's outcome,
 // what the final attack held, and how much of the Colossus and the Keep was left.
 //   node dev/coop.js [--dir .] [--mission CX|CS] [--levels casual,normal,hard,brutal] [--seeds 4] [--seed0 1] [--ai hard]
-//                    [--facs concord,court] [--minutes 40] [--jobs 8] [--log] [--one level seed] [--force all|none|half]
+//                    [--facs concord,court] [--minutes 40] [--jobs 8] [--log] [--one level seed] [--force all|none|half|110000]
 //   --facs   the two commanders' factions; "mix" (default) varies them by seed
 //   --log    with --one: print the mission's announcements and a line of state every minute
-//   --force  (CS) decide every errand in advance: all spoiled, none spoiled (all carried out), or every other one
+//   --force  (CS) decide every errand in advance: all spoiled, none spoiled (all carried out), every other one, or
+//            a mask in errand order (1: spoiled, 0: carried out)
 //            spoiled; the allied players then only build up and meet the final attack
 // Each game runs in its own process (--jobs at once). A thrown error is reported with its stack and fails the run.
 "use strict";

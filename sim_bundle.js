@@ -11597,17 +11597,18 @@ FIXED_MAPS["CS"] = {
 const SIEGE_LEVELS = {
   "casual": { name: "Casual", time: 1.12, col: 0.6, escort: 0.45, wave: 0.35, probe: 0.3, guard: 0.6, muster: 24, band: 9, hold: 1.25, hspeed: 0.85,
               keep: 1.4, tier: 2, ward: 1600, ups: 0, reward: 1.2 },
-  "normal": { name: "Normal", time: 1.0, col: 1.0, escort: 0.8, wave: 0.5, probe: 0.45, guard: 0.85, muster: 17, band: 13, hold: 1.0, hspeed: 1.0,
-              keep: 1.0, tier: 1, ward: 3000, ups: 0, reward: 1.0 },
-  "hard":   { name: "Hard", time: 0.95, col: 1.15, escort: 1.0, wave: 0.75, probe: 0.6, guard: 1.15, muster: 13, band: 18, hold: 0.9, hspeed: 1.08,
+  "normal": { name: "Normal", time: 1.0, col: 1.0, escort: 0.8, wave: 0.5, probe: 0.45, guard: 0.85, muster: 15, band: 16, hold: 1.0, hspeed: 1.0,
+              keep: 1.0, tier: 1, ward: 4000, ups: 0, reward: 1.0 },
+  "hard":   { name: "Hard", time: 0.95, col: 0.8, escort: 0.6, wave: 0.75, probe: 0.6, guard: 1.15, muster: 13, band: 18, hold: 0.9, hspeed: 1.08,
               keep: 0.85, tier: 1, ward: 3800, ups: 1, reward: 1.0 },
-  "brutal": { name: "Brutal", time: 0.9, col: 1.45, escort: 1.35, wave: 1.0, probe: 0.8, guard: 1.5, muster: 10, band: 24, hold: 0.85, hspeed: 1.15,
+  "brutal": { name: "Brutal", time: 0.9, col: 0.9, escort: 0.6, wave: 1.0, probe: 0.8, guard: 1.5, muster: 10, band: 24, hold: 0.85, hspeed: 1.15,
               keep: 0.7, tier: 0, ward: 4800, ups: 2, reward: 0.8 },
 };
 // What each errand carried out adds to the final attack (convoys by the share of their haulers that got through):
 // plating: hull and armour; shells: the Great Bombard's damage; range: its reach in tiles (and the opening barrage,
-// a share of each Keep tower's health); a forward camp still standing sends its war band along.
-const SIEGE_FX = { plating_hp: 1.0, plating_armor: 4, shells: 0.8, range: 3, barrage: 0.55 };
+// a share of each Keep tower's health); ward_cd: seconds between the Aether Ward's raisings (it soaks up to the
+// level's ward for 4 s of them); a forward camp still standing sends its war band along.
+const SIEGE_FX = { plating_hp: 1.5, plating_armor: 5, shells: 1.0, range: 3, barrage: 0.55, ward_cd: 7 };
 const SIEGE_WARN = 40;         // an errand is foreseen (the Castellan's warning) this many seconds before it begins
 const SIEGE_ASSAULT_WARN = 60; // and the assault
 const SIEGE_WALK = 0.55;       // the Colossus's pace on the Causeway, tiles a second
@@ -11874,18 +11875,14 @@ class SiegeDirector extends CoopDirector {
     }
   }
 
-  // dev/coop.js --force: carried out (o.d.force_lost) or spoiled outright, without a fight
+  // dev/coop.js --force: carried out or spoiled outright, without a fight. force is "all" (all spoiled), "none",
+  // "half" (every other one carried out, starting with the first) or a mask such as "110000" (1: spoiled).
+  // A camp carried out is not put on the map, where an ally passing by might raze it and change the test's
+  // answer: its full war band simply marches with the Colossus (launch_colossus, plan).
   force_obj(o) {
-    const lost = this.force === "none" || (this.force === "half" && o.i % 2 === 0);
-    if (o.d.kind === "camp" && lost) {
-      // the camp stands at once and musters as usual
-      const C = this.ms.camp, st = { x: o.d.side ? W - C.at[0] : C.at[0], y: C.at[1], blds: C.blds.map((b) => siege_side_bld(b, o.d.side)), ids: [] };
-      for (const [kind, ox, oy] of st.blds) st.ids.push(this.g.place_building(kind, this.foe, ox, oy, true).id);
-      const gr = { kind: "post", ids: new Set(), x: st.x * T, y: st.y * T };
-      this.groups.push(gr);
-      o.site = st; o.gr = gr; o.band = 0; o.next_muster = 0; o.camp = st.ids[0]; o.forced = true;
-      return;
-    }
+    const f = this.force;
+    const lost = f === "none" || (f === "half" && o.i % 2 === 0) || (/^[01]+$/.test(f) && f[o.i] !== "1");
+    if (o.d.kind === "camp" && lost) o.forced_band = true;
     o.frac = lost ? 1 : 0;
     this.obj_done(o, !lost);
   }
@@ -12030,7 +12027,10 @@ class SiegeDirector extends CoopDirector {
     const got = (k) => { const o = by(k); return o && o.st === "lost" ? o.frac : 0; };
     const C = UNITS.colossus;
     let bands = 0;
-    for (const o of this.objs) if (o.d.kind === "camp" && o.st !== "won" && o.gr && o.camp != null) bands += o.gr.ids.size;
+    for (const o of this.objs) {
+      if (o.forced_band) bands += L.band;
+      else if (o.d.kind === "camp" && o.st !== "won" && o.gr && o.camp != null) bands += o.gr.ids.size;
+    }
     return { hp: Math.round(C.hp * L.col * (1 + SIEGE_FX.plating_hp * got("plating"))), armor: C.armor + Math.round(SIEGE_FX.plating_armor * got("plating")),
              ward: got("ward") ? L.ward : 0, dmg: 1 + SIEGE_FX.shells * got("shells"), range: got("ranging") ? SIEGE_FX.range : 0,
              barrage: got("ranging") > 0, bands, escort: Math.round(sum(Object.entries(this.ms.escort), ([k, n]) => Math.max(1, Math.round(n * L.escort)) * UNITS[k].supply)) };
@@ -12052,7 +12052,7 @@ class SiegeDirector extends CoopDirector {
     // its own data, with what the errands added (stat_range, stat_dmg and the ward read it from there)
     e.data = Object.assign({}, UNITS.colossus, { armor: P.armor, dmg: UNITS.colossus.dmg * P.dmg, range: UNITS.colossus.range + P.range,
                                                   bonus: { structure: UNITS.colossus.bonus.structure * P.dmg },
-                                                  barrier: P.ward ? { absorb: P.ward, duration: 4, cooldown: 9 } : null,
+                                                  barrier: P.ward ? { absorb: P.ward, duration: 4, cooldown: SIEGE_FX.ward_cd } : null,
                                                   weapons: UNITS.colossus.weapons.map((w) => Object.assign({}, w, { dmg: w.dmg * (0.5 + 0.5 * P.dmg) })) });
     e.hp = e.maxhp = P.hp;
     e.face = e.tface = a;
@@ -12062,6 +12062,13 @@ class SiegeDirector extends CoopDirector {
     // the escort marches out of the yard with it
     const f = ms.fortresses[0];
     const ids = this.spawn_group(ms.escort, f.yard[0], f.yard[1] + 2, L.escort);
+    // (and a band from each camp dev/coop.js --force has carried out: see force_obj)
+    for (const o of this.objs) {
+      if (!o.forced_band) continue;
+      const band = {};
+      for (let i = 0; i < L.band; i++) { const k = ms.band[i % ms.band.length]; band[k] = (band[k] || 0) + 1; }
+      ids.push(...this.spawn_group(band, f.yard[0] + (o.d.side ? 3 : -3), f.yard[1] + 4));
+    }
     this.groups.push({ kind: "assault", ids: new Set(ids) });
     this.voice("assault");
     this.say("The Colossus is marching on Bellwether Keep! Destroy it!", "warn");
@@ -12290,8 +12297,7 @@ class SiegeDirector extends CoopDirector {
     let best = null, bd = 1e18;
     const guard_sup = (gr) => { let n = 0; if (gr) for (const id of gr.ids) { const e = g.ents.get(id); if (e) n += e.data.supply || 1; } return n; };
     for (const o of this.objs) {
-      // (a camp dev/coop.js --force has given the Combine stays the Combine's: the test asks what the band adds)
-      if (o.st !== "live" || o.forced) continue;
+      if (o.st !== "live") continue;
       const d = o.d;
       let task = null, str = 0;
       if (d.kind === "hold") {

@@ -109,7 +109,8 @@ Colossus walks the Causeway and shells Bellwether Keep (a fourth seat, the garri
 "Siege of Bellwether" part of the co-op section in `game.js` (`siege*`: panel, voice, targets, result), `R.roads`,
 `R.portrait` and the siege kinds' art in `render.js` (see `dev/siege_art.html`); `start.coop.kind` is `"siege"`, the
 Castellan speaks through `["coop", "voice", text, mood]` events. Tune with `SIEGE_LEVELS` and `SIEGE_FX`, then
-`node dev/coop.js --mission CS` with `--force all|half|none` (errands spoiled or carried out without a fight).
+`node dev/coop.js --mission CS` with `--force all|half|none|110000` (errands spoiled or carried out without a fight;
+a mask gives 1 for each errand spoiled, in order; a camp carried out sends its full band with the Colossus).
 
 ## Units and data
 
