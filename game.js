@@ -322,8 +322,11 @@ function renderRoom(r) {
     who.innerHTML = `<span class="nm" title="${esc(s.name)}">${esc(s.name)}</span>` + (s.cid === r.host ? '<span class="tag role">HOST</span>' : "") +
       (s.ai ? '<span class="tag role">AI</span>' : "") + (mine ? '<span class="tag role">YOU</span>' : "");
     d.appendChild(who);
-    d.appendChild(mayEdit ? optSelect("Faction", Object.entries(FA_NAMES), s.faction || "concord", (v) => send({ t: "faction", i, faction: v }))
+    // the faction, with its crest beside it (logos.js)
+    const fa = document.createElement("span"); fa.className = "faPick"; fa.innerHTML = typeof LOGO === "function" ? LOGO(s.faction || "concord", 26) : "";
+    fa.appendChild(mayEdit ? optSelect("Faction", Object.entries(FA_NAMES), s.faction || "concord", (v) => send({ t: "faction", i, faction: v }))
       : tagEl(FA_NAMES[s.faction || "concord"]));
+    d.appendChild(fa);
     // teams: fixed by seat on a team map; otherwise as many as the map has starts (3+ seats; no team = free for all)
     if (r.mapTeams) d.appendChild(tagEl(`Team ${r.mapTeams[i] + 1}`, `team${r.mapTeams[i]}`));
     else if (r.slots.length > 2 && mayEdit) {

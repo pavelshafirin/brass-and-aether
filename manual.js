@@ -7,6 +7,7 @@ const MANUAL = (() => {
   const sheet = document.getElementById("howto");
   if (!sheet) return { open() {}, close() {}, isOpen: () => false };
   document.body.appendChild(sheet);                  // out of the lobby, so it shows over a battle as well
+  sheet.classList.add("manual");                     // hidden (style.css) until something opens it
   const D = () => window.GAME_DATA;
   const esc = (s) => String(s == null ? "" : s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
   const COL = { concord: "#c0392b", court: "#3f9d4b" };
@@ -50,19 +51,42 @@ const MANUAL = (() => {
     duskowl: { role: "Detector and transport (8 supply)", note: "Veil (V) hides it for 3 seconds." },
     dragon: { role: "Boss: flying splash", beats: ["rifleman", "archer", "ironclad", "behemoth", "gyro", "roc"], loses: ["landship", "walker", "spitter", "rocketeer"], note: "Beats everything at equal cost but the Landship; masses of Walkers, Spitters or fully upgraded Riflemen or Rocketeers only narrowly lose." },
   };
-  // the reverse reading: A in B.beats means B in A.loses (unless that pair is already the other way round)
-  let MATCH = null;
-  function matchups() {
-    if (MATCH) return MATCH;
-    MATCH = {};
-    const get = (k) => (MATCH[k] = MATCH[k] || { beats: new Set(), loses: new Set() });
-    for (const [k, r] of Object.entries(ROLES)) { for (const b of r.beats || []) get(k).beats.add(b); for (const l of r.loses || []) get(k).loses.add(l); }
-    for (const [k, r] of Object.entries(ROLES)) {
-      for (const b of r.beats || []) if (ROLES[b] && !get(b).beats.has(k)) get(b).loses.add(k);
-      for (const l of r.loses || []) if (ROLES[l] && !get(l).loses.has(k)) get(l).beats.add(k);
-    }
-    return MATCH;
-  }
+  // the strongest matchups, three a faction each way: from dev/duel.js matrix (equal cost, no research), ranked by
+  // how much of the winner's army is left, with the intended counters above (ROLES) put first among close results.
+  // Bosses only appear on each other's lists. Re-run the matrix and refresh this table after a balance change.
+  const BEST = {
+    engineer: { beats: [], loses: ["spider","gyro","veilblade"] },
+    rifleman: { beats: ["sniper","gyro","rocketeer","thornweaver","glimmerwing","swarm"], loses: ["ironclad","flamer","walker","behemoth","sentinel"] },
+    flamer: { beats: ["rifleman","rocketeer","sniper","sentinel","archer","veilblade"], loses: ["gyro","dreadnought","ironclad","swarm","roc","glimmerwing"] },
+    rocketeer: { beats: ["mortar","walker","ironclad","thornweaver","veilblade"], loses: ["rifleman","gyro","dreadnought","swarm","roc","glimmerwing"] },
+    surgeon: { beats: [], loses: ["veilblade"] },
+    sniper: { beats: ["stormcaller","thornweaver","veilblade"], loses: ["rifleman","spider","walker","wolf","archer","spitter"] },
+    spider: { beats: ["mortar","sniper","flamer","thornweaver","veilblade","sprig"], loses: ["gyro","dreadnought","ironclad","glimmerwing","swarm","roc"] },
+    walker: { beats: ["gyro","flamer","spider","glimmerwing","roc","swarm"], loses: ["ironclad","rocketeer","dreadnought","stormcaller","sentinel","behemoth"] },
+    ironclad: { beats: ["flamer","rifleman","walker","archer","thornweaver","veilblade"], loses: ["gyro","dreadnought","rocketeer","swarm","roc","glimmerwing"] },
+    mortar: { beats: ["sniper","thornweaver"], loses: ["gyro","dreadnought","spider","swarm","roc","glimmerwing"] },
+    gyro: { beats: ["flamer","spider","ironclad","sentinel","stormcaller","veilblade"], loses: ["walker","rifleman","spitter","archer","roc"] },
+    dropship: { beats: [], loses: ["rifleman","walker","archer","spitter"] },
+    dreadnought: { beats: ["flamer","spider","ironclad","sentinel","veilblade","wolf"], loses: ["gyro","roc","spitter"] },
+    balloon: { beats: ["veilblade"], loses: ["rifleman","walker","archer","spitter"] },
+    landship: { beats: ["flamer","walker","ironclad","sentinel","boar","thornweaver"], loses: ["rocketeer","swarm"] },
+    sprig: { beats: [], loses: ["spider","gyro"] },
+    archer: { beats: ["gyro","rocketeer","sniper","glimmerwing","swarm","roc"], loses: ["flamer","ironclad","walker","behemoth","sentinel","boar"] },
+    sentinel: { beats: ["rocketeer","mortar","spider","wolf","veilblade","thornweaver"], loses: ["gyro","dreadnought","flamer","glimmerwing","swarm","roc"] },
+    oracle: { beats: [], loses: ["rifleman","sniper","spider"] },
+    stormcaller: { beats: ["walker","flamer","rocketeer","veilblade","sentinel","thornweaver"], loses: ["sniper","gyro","dreadnought","swarm","roc","glimmerwing"] },
+    thornweaver: { beats: [], loses: ["rifleman","spider","sniper","stormcaller","spitter","wolf"] },
+    veilblade: { beats: ["mortar","engineer","surgeon"], loses: ["gyro","dreadnought","flamer","stormcaller","swarm","roc"] },
+    wolf: { beats: ["sniper","mortar","rocketeer","thornweaver","veilblade","stormcaller"], loses: ["gyro","dreadnought","rifleman","glimmerwing","behemoth","swarm"] },
+    boar: { beats: ["rocketeer","sniper","spider","thornweaver","veilblade"], loses: ["gyro","dreadnought","ironclad","roc","glimmerwing","swarm"] },
+    spitter: { beats: ["gyro","flamer","sniper","glimmerwing","roc","swarm"], loses: ["rifleman","ironclad","walker","stormcaller","sentinel","archer"] },
+    swarm: { beats: ["flamer","ironclad","mortar","behemoth","sentinel","stormcaller"], loses: ["gyro","rifleman","walker","roc","archer","spitter"] },
+    roc: { beats: ["flamer","ironclad","mortar","boar","swarm","glimmerwing"], loses: ["rifleman","walker","spitter","archer"] },
+    glimmerwing: { beats: ["flamer","spider","ironclad","sentinel","wolf","boar"], loses: ["gyro","walker","rifleman","roc","archer","spitter"] },
+    behemoth: { beats: ["flamer","rifleman","mortar","archer","wolf","veilblade"], loses: ["gyro","dreadnought","swarm","roc","glimmerwing"] },
+    duskowl: { beats: [], loses: ["rifleman","walker","archer","spitter"] },
+    dragon: { beats: ["ironclad","gyro","flamer","behemoth","sentinel","stormcaller"], loses: ["landship"] },
+  };
 
   // ---- small builders ----
   const icon = (kind, faction, size = 40) => {
@@ -84,9 +108,13 @@ const MANUAL = (() => {
     return out.join(" · ") || "free";
   };
   const chip = (k, extra = "") => {
-    const d = D(), isUnit = !!(d.units[k] && ROLES[k]), f = facOf(k);
-    return `<${isUnit ? "button type=\"button\"" : "span"} class="mChip ${f || ""}" ${isUnit ? `data-unit="${k}"` : ""}>${ico(k, f, 26)}<span>${esc(nameOf(k))}${extra}</span></${isUnit ? "button" : "span"}>`;
+    const d = D(), f = facOf(k), attr = d.units[k] && ROLES[k] ? `data-unit="${k}"` : d.buildings[k] && BLD(f).includes(k) ? `data-bld="${k}"` : "";
+    return `<${attr ? "button type=\"button\"" : "span"} class="mChip ${f || ""}" ${attr}>${ico(k, f, 26)}<span>${esc(nameOf(k))}${extra}</span></${attr ? "button" : "span"}>`;
   };
+  const BLD = (f) => Object.keys(D().buildings).filter((k) => D().buildings[k].faction === f && k !== "thornwall");
+  // which building researches what
+  let RESAT = null;
+  const resAt = (r) => { if (!RESAT) { RESAT = {}; for (const [bk, b] of Object.entries(D().buildings)) for (const x of b.research || []) RESAT[x] = bk; } return RESAT[r]; };
   const UNITS = (f) => Object.keys(D().units).filter((k) => D().units[k].faction === f && ROLES[k]);
 
   // where a unit comes from
@@ -112,6 +140,23 @@ const MANUAL = (() => {
       if (byTag || byList || byText || (rk === "proxFuses" && k === "rocketeer") || (rk === "skyRockets" && k === "gyro") || (rk === "flakTurret" && k === "dreadnought")) out.push(rk);
     }
     return out;
+  }
+
+  // what a research does to this unit, in its own numbers (a tiered research: all tiers)
+  function effectOn(u, r) {
+    const e = r.effect || {}, n = r.tiers || 1, out = [], num = (x) => +(+x).toFixed(2);
+    const per = n > 1 ? " a tier" : "";
+    if (e.dmgPct && u.dmg) out.push(`damage ${u.dmg} → <b>${num(u.dmg * (1 + (e.dmgPct * n) / 100))}</b> <small>(+${e.dmgPct}%${per})</small>`);
+    if (e.armor) out.push(`armour ${u.armor} → <b>${u.armor + e.armor * n}</b> <small>(+${e.armor}${per})</small>`);
+    if (e.hp) out.push(`health ${u.hp} → <b>${u.hp + e.hp}</b>`);
+    if (e.speedPct) out.push(`speed ${u.speed} → <b>${num(u.speed * (1 + e.speedPct / 100))}</b> tiles/s`);
+    if (e.range && u.range) out.push(`range ${u.range} → <b>${u.range + e.range}</b>`);
+    if (e.splashPct && u.splash) out.push(`splash ${u.splash} → <b>${num(u.splash * (1 + e.splashPct / 100))}</b> tiles`);
+    if (e.cdPct && u.cd) out.push(`attacks every ${u.cd}s → <b>${num(u.cd * (1 + e.cdPct / 100))}s</b>`);
+    if (e.ap) out.push(e.ap === "full" ? "<b>pierces all armour</b>" : "<b>partly pierces armour</b>");
+    if (e.energyStart && u.energy) out.push(`starting energy ${u.energy.start} → <b>${u.energy.start + e.energyStart}</b>`);
+    if (e.energyRegenPct) out.push(`energy regained ${e.energyRegenPct}% faster`);
+    return out.join(" · ");
   }
 
   // ---- the pages ----
@@ -212,10 +257,11 @@ const MANUAL = (() => {
       const extra = (b.requires || []).filter((r) => B[r] && !anc.has(r));
       const refit = cfg.refit[k] ? `refit of ${esc(nameOf(cfg.refit[k]))}` : "";
       const conv = Object.values(B).find((x) => x.convert && x.convert.to === k);
-      const needs = [...extra.map(nameOf), ...(conv && conv.convert.requiresAny ? [conv.convert.requiresAny.map(nameOf).join(" or ")] : []), ...(k === "mine" ? ["Pressure Mines"] : [])];
+      const needs = [...extra.map(nameOf), ...(conv && conv.convert.requiresAny && !conv.convert.requiresAny.some((r) => anc.has(r)) ? [conv.convert.requiresAny.map(nameOf).join(" or ")] : []), ...(k === "mine" ? ["Pressure Mines"] : [])];
       const c = conv ? conv.convert.cost : b.cost;
       const us = unitsAt[k] || [];
-      return `<div class="tNode ${f} ${cls}" data-b="${k}">
+      const also = extra.filter((r) => keys.includes(r) && r !== cfg.root);
+      return `<div class="tNode ${f} ${cls}" data-bld="${k}" role="button" tabindex="0" title="Open the ${esc(b.name)} page"${also.length ? ` data-also="${also.join(" ")}"` : ""}>
         <div class="tHead">${ico(k, f, 40)}<div><b>${esc(b.name)}</b><small>${cost(c, f)}</small>${refit ? `<small class="tNote">${refit}</small>` : ""}${needs.length ? `<small class="tNote">+ ${esc(needs.join(", "))}</small>` : ""}</div></div>
         ${us.length ? `<div class="tUnits">${us.map(([u, from]) => `<button type="button" class="tUnit" data-unit="${u}">${ico(u, f, 24)}<span>${esc(d.units[u].name)}${from ? `<em>at ${esc(nameOf(from))}</em>` : ""}</span></button>`).join("")}</div>` : ""}
         ${(b.research || []).length || b.addon ? `<div class="tRes">${(b.research || []).map((r) => `<span title="${esc(nameOf(r))}: ${esc(d.upgrades[r].desc)}">${ico(r, f, 22)}</span>`).join("")}${b.addon ? `<span class="tAddon" title="${esc(b.addon.desc)}">${esc(b.addon.name)}</span>` : ""}</div>` : ""}
@@ -226,41 +272,63 @@ const MANUAL = (() => {
     return `<div class="tWrap"><div class="tTree" data-f="${f}"><svg class="tWires"></svg>
       <div class="tTop"><div class="tSide"><div class="tSideHead">Beside the hall</div>${cfg.side.map((k) => node(k, "small")).join("")}</div>${sub(cfg.root)}</div></div></div>`;
   }
-  // draw the square arrows: down from a building, along a bar over its children, down into each child
+  // draw the paths: down from a building, along a bar over its children, down into each child. The Concord's are
+  // copper steam pipes with flanged joints and brass arrowheads; the Court's are vines with leaves and thorn tips. A
+  // second requirement that is itself on the tree (the Dragon Roost's Moonlit Eyrie) gets a dashed link of its own.
   function wires(root) {
     for (const T of root.querySelectorAll(".tTree")) {
-      const wrap = T.parentElement, svg = T.querySelector(".tWires");
+      const wrap = T.parentElement, svg = T.querySelector(".tWires"), court = T.dataset.f === "court";
       T.style.transform = ""; wrap.style.height = "";
       const tb = T.getBoundingClientRect();
       if (!tb.width) continue;
       svg.setAttribute("width", T.scrollWidth); svg.setAttribute("height", T.scrollHeight);
-      const col = T.dataset.f === "court" ? "#7fbf6a" : "#d98a3a";
-      let p = "";
-      const pt = (r) => ({ cx: (r.left + r.right) / 2 - tb.left, top: r.top - tb.top, bot: r.bottom - tb.top });
+      let p = "", heads = "", joints = "", links = "";
+      const pt = (r) => ({ cx: (r.left + r.right) / 2 - tb.left, top: r.top - tb.top, bot: r.bottom - tb.top, l: r.left - tb.left, r: r.right - tb.left });
+      const head = (x, y) => court
+        ? `<path d="M${x},${y} C${x - 9},${y - 6} ${x - 7},${y - 15} ${x},${y - 17} C${x + 7},${y - 15} ${x + 9},${y - 6} ${x},${y} Z" fill="#7fcf5a" stroke="#1d3a14" stroke-width="1.2"/>`
+        : `<polygon points="${x - 8},${y - 11} ${x + 8},${y - 11} ${x},${y - 1}" fill="#f0c66e" stroke="#4a2c10" stroke-width="1.2"/>`;
+      const joint = (x, y) => court ? `<circle cx="${x}" cy="${y}" r="3.2" fill="#9ad66a"/>` : `<rect x="${x - 6}" y="${y - 6}" width="12" height="12" rx="2" fill="#b4733a" stroke="#3a200c" stroke-width="1.5"/><circle cx="${x}" cy="${y}" r="1.8" fill="#f3d28a"/>`;
+      const leaf = (x, y, s) => `<path transform="translate(${x},${y}) rotate(${s * 50})" d="M0,0 C4,-3 4,-8 0,-11 C-4,-8 -4,-3 0,0 Z" fill="#5fae45" stroke="#1d3a14" stroke-width=".8"/>`;
+      const nodes = {}; for (const N of T.querySelectorAll(".tNode")) nodes[N.dataset.bld] = pt(N.getBoundingClientRect());
       for (const S of T.querySelectorAll(".tSub")) {
         const kidsEl = S.querySelector(":scope > .tKids"); if (!kidsEl) continue;
         const a = pt(S.querySelector(":scope > .tNode").getBoundingClientRect());
         const kids = [...kidsEl.children].map((c) => pt(c.querySelector(":scope > .tNode").getBoundingClientRect()));
-        const bar = Math.min(...kids.map((k) => k.top)) - 16;
-        p += `M${a.cx},${a.bot} V${bar}`;
-        if (kids.length > 1) p += ` M${Math.min(...kids.map((k) => k.cx))},${bar} H${Math.max(...kids.map((k) => k.cx))}`;
-        for (const k of kids) p += ` M${k.cx},${bar} V${k.top - 7}`;
-        p += " ";
-        for (const k of kids) p += `<polygon points="${k.cx - 7},${k.top - 9} ${k.cx + 7},${k.top - 9} ${k.cx},${k.top - 1}" fill="${col}"/>`;
+        const bar = Math.min(...kids.map((k) => k.top)) - 18;
+        p += `M${a.cx},${a.bot} V${bar} `;
+        if (kids.length > 1) { p += `M${Math.min(...kids.map((k) => k.cx))},${bar} H${Math.max(...kids.map((k) => k.cx))} `; for (const k of kids) joints += joint(k.cx, bar); }
+        joints += joint(a.cx, bar);
+        for (const k of kids) { p += `M${k.cx},${bar} V${k.top - 9} `; heads += head(k.cx, k.top - 1); if (court) joints += leaf(k.cx - 1, (bar + k.top) / 2, k.cx % 2 ? 1 : -1); }
+        if (court) joints += leaf(a.cx, (a.bot + bar) / 2, 1);
       }
-      const lines = p.replace(/<polygon[^>]*\/>/g, ""), heads = (p.match(/<polygon[^>]*\/>/g) || []).join("");
-      svg.innerHTML = `<path d="${lines}" stroke="${col}" stroke-width="4" fill="none" stroke-linejoin="round"/>${heads}`;
+      for (const N of T.querySelectorAll(".tNode[data-also]")) {
+        const b = nodes[N.dataset.bld];
+        for (const src of N.dataset.also.split(" ")) {
+          const a = nodes[src]; if (!a || !b) continue;
+          // out of the side of the other requirement, round and in at the target's shoulder
+          const fromR = a.cx < b.cx, x0 = fromR ? a.r : a.l, y0 = (a.top + a.bot) / 2, x1 = b.cx + (fromR ? -40 : 40), y1 = b.top;
+          links += `<path d="M${x0},${y0} C${x0 + (fromR ? 60 : -60)},${y0} ${x1},${y1 - 70} ${x1},${y1 - 9}" class="tLink"/>` + head(x1, y1 - 1);
+        }
+      }
+      const pipe = court
+        ? `<path d="${p}" stroke="#1d3a14" stroke-width="7" fill="none" stroke-linecap="round" stroke-linejoin="round"/><path d="${p}" stroke="#6fbf4f" stroke-width="4" fill="none" stroke-linecap="round" stroke-linejoin="round"/><path d="${p}" stroke="#b6ec8a" stroke-width="1.2" fill="none" stroke-dasharray="2 9"/>`
+        : `<path d="${p}" stroke="#3a200c" stroke-width="9" fill="none" stroke-linejoin="miter"/><path d="${p}" stroke="#b4733a" stroke-width="6" fill="none"/><path d="${p}" stroke="#f0b878" stroke-width="1.6" fill="none" opacity=".8"/>`;
+      svg.innerHTML = `<g class="${court ? "court" : "concord"}">${pipe}${links}${joints}${heads}</g>`;
       // shrink to fit the sheet's width rather than scroll sideways
       const k = Math.min(1, (wrap.clientWidth - 4) / T.scrollWidth);
       if (k < 1) { T.style.transform = `scale(${k})`; wrap.style.height = T.scrollHeight * k + "px"; }
     }
   }
+  const logo = (f, size) => (typeof LOGO === "function" ? LOGO(f, size) : "");
+  // a faction's page: its crest and doctrine, then its tech tree, on a backdrop in its own style (style.css .fPage)
   function factionPage(f) {
-    return `<h3>${FNAME[f]}</h3>${FACTION_TEXT[f]}<p><button type="button" class="dark small" data-tree="${f}">See the ${FNAME[f]} tech tree →</button></p>`;
-  }
-  function treePage(f) {
-    return `<div class="tPick">${["concord", "court"].map((x) => `<button type="button" class="${x}${x === f ? " on" : ""}" data-tree="${x}">${FNAME[x]}</button>`).join("")}</div>
-      <p class="mHint">Each arrow leads from a building to what it unlocks. Units are listed under the building that unlocks them (and where they are made, if that is elsewhere); click one to open its page. Hover a research icon for what it does.</p>${tree(f)}`;
+    const [, lead, rest] = FACTION_TEXT[f].match(/<p class="mLead">([\s\S]*?)<\/p>([\s\S]*)/);
+    return `<div class="fPage ${f}">
+      <div class="fHead">${logo(f, 92)}<div><h3>${FNAME[f]}</h3><p class="mLead">${lead}</p></div></div>
+      ${rest}
+      <h3 class="fTreeHead">Tech tree</h3>
+      <p class="mHint">Each path leads from a building to what it unlocks; a dashed one is a second requirement. Units stand under the building that unlocks them (with where they are made, if that is elsewhere). Click a building or a unit for its page; hover a research icon for what it does.</p>
+      ${tree(f)}</div>`;
   }
   function researchPage() {
     const d = D();
@@ -276,11 +344,60 @@ const MANUAL = (() => {
   }
   function unitsPage() {
     const d = D();
-    const grid = (f) => `<h3>${FNAME[f]}</h3><div class="mGrid">${UNITS(f).map((k) => `<button type="button" class="mCard ${f}" data-unit="${k}">${ico(k, f, 48)}<b>${esc(d.units[k].name)}</b><small>${esc(ROLES[k].role)}</small></button>`).join("")}</div>`;
+    const grid = (f) => `<h3 class="mFacH ${f}">${logo(f, 30)}${FNAME[f]}</h3><div class="mGrid">${UNITS(f).map((k) => `<button type="button" class="mCard ${f}" data-unit="${k}">${ico(k, f, 48)}<b>${esc(d.units[k].name)}</b><small>${esc(ROLES[k].role)}</small></button>`).join("")}</div>`;
     return `<p class="mHint">Open a unit for its numbers, where it comes from and its matchups against both factions.</p>${grid("concord")}${grid("court")}`;
   }
+  function buildingsPage() {
+    const d = D();
+    const grid = (f) => `<h3 class="mFacH ${f}">${logo(f, 30)}${FNAME[f]}</h3><div class="mGrid">${BLD(f).map((k) => `<button type="button" class="mCard ${f}" data-bld="${k}">${ico(k, f, 48)}<b>${esc(d.buildings[k].name)}</b><small>${cost(d.buildings[k].cost, f)}</small></button>`).join("")}</div>`;
+    return `<p class="mHint">Open a building for its numbers, what it needs, what it makes and what it unlocks.</p>${grid("concord")}${grid("court")}`;
+  }
+  function buildingPage(k) {
+    const d = D(), B = d.buildings, b = B[k], f = b.faction, rows = [];
+    const add = (a, v) => v !== "" && v != null && v !== false && rows.push(`<tr><th>${a}</th><td>${v}</td></tr>`);
+    const made = Object.entries(B).find(([, x]) => x.convert && x.convert.to === k);
+    add("Cost", made ? `${cost(made[1].convert.cost, f)} <small>(refit of a ${esc(made[1].name)})</small>` : cost(b.cost, f));
+    add("Build time", `${made ? made[1].convert.time : b.time}s`);
+    add("Health", b.hp);
+    add("Armour", `${b.armor} <small>(takes ${Math.round(100 / (1 + 0.1 * b.armor))}% damage)</small>`);
+    add("Size", `${b.size} × ${b.size} tiles`);
+    add("Sight", `${b.sight} tiles${b.detect ? " · <b>detector</b>" : ""}${b.cloaked ? " · <b>cloaked</b>" : ""}`);
+    if (b.supply) add("Supply", `+${b.supply}`);
+    if (b.dmg) {
+      add("Damage", `${b.dmg}${b.bonus ? " " + Object.entries(b.bonus).map(([t, v]) => `<small>+${v} vs ${t}</small>`).join(" ") : ""}`);
+      add("Attack every", `${b.cd}s <small>(${(b.dmg / b.cd).toFixed(1)} damage a second)</small>`);
+      add("Range", `${b.range} tiles`);
+      add("Targets", b.targets === "both" ? "ground and air" : b.targets === "air" ? "air only" : "ground only");
+      if (b.splash) add("Splash", `${b.splash} tiles`);
+      if (b.ap) add("Piercing", b.ap === "full" ? "ignores armour" : "partly pierces armour");
+    }
+    const where = [b.needsBloom ? "on your Bloom" : "", b.onVent ? "on an aether vent" : "", b.townhall ? "3 tiles clear of coal and vents" : ""].filter(Boolean);
+    if (where.length) add("Stands", where.join(", "));
+    if (b.dropoff) add("Takes", "resources from workers");
+    if (b.prodMult) add("Production", `${Math.round((1 / b.prodMult - 1) * 100) || 20}% faster`);
+    const units = (u) => Object.keys(d.units).filter((x) => ROLES[x] && d.units[x].faction === f && u(d.units[x], x));
+    const trains = [...(b.trains || []).filter((x) => ROLES[x]), ...(b.boss ? [b.boss] : []), ...(b.brood ? units((u) => u.charges) : [])];
+    const unlocksB = BLD(f).filter((x) => (B[x].requires || []).includes(k) || (B[x].convert && (B[x].convert.requiresAny || []).includes(k)));
+    const unlocksU = units((u) => (u.requires || []).includes(k));
+    const unlocksR = Object.keys(d.upgrades).filter((r) => (d.upgrades[r].requires || []).includes(k));
+    const need = [...(b.requires || []), ...(made ? [made[0]] : [])];
+    const res = (b.research || []).map((rk) => { const r = d.upgrades[rk]; return `<div class="mRes">${ico(rk, f, 34)}<div><b>${esc(r.name)}</b>${r.tiers ? ` <small>(${r.tiers} tiers)</small>` : ""}<br><small>${cost(r.cost, f)} · ${r.time}s</small><p>${esc(r.desc)}</p></div></div>`; }).join("");
+    const extra = [b.convert ? `<div class="mRes">${ico(b.convert.to, f, 34)}<div><b>${esc(b.convert.name)}</b><br><small>${cost(b.convert.cost, f)} · ${b.convert.time}s${b.convert.requiresAny ? " · needs " + b.convert.requiresAny.map(nameOf).join(" or ") : ""}</small><p>${esc(b.convert.desc)}</p></div></div>` : "",
+      b.addon ? `<div class="mRes"><div><b>${esc(b.addon.name)}</b><p>${esc(b.addon.desc)}</p></div></div>` : ""].join("");
+    return `<button type="button" class="dark small mBack">← Back</button>
+      <div class="mUnitHead ${f}">${ico(k, f, 96)}<div><h3>${esc(b.name)}</h3><p class="mRole">${logo(f, 20)} ${FNAME[f]} · building</p><p class="mFrom">${need.length ? "Needs " + need.map((x) => chip(x)).join(" ") : "Needs nothing but workers"}</p></div></div>
+      <p class="mDesc">${esc(b.desc)}</p>
+      <div class="mCols two">
+        <table class="mStats">${rows.join("")}</table>
+        <div class="mVs">
+          ${trains.length ? `<h4>Makes</h4><div class="mChips">${trains.map((x) => chip(x)).join("")}</div>` : ""}
+          ${unlocksB.length || unlocksU.length ? `<h4>Unlocks</h4><div class="mChips">${[...unlocksB, ...unlocksU].map((x) => chip(x)).join("")}${unlocksR.length ? unlocksR.map((x) => chip(x)).join("") : ""}</div>` : ""}
+          ${res || extra ? `<h4>Research and refits here</h4>${res}${extra}` : ""}
+        </div>
+      </div>`;
+  }
   function unitPage(k) {
-    const d = D(), u = d.units[k], f = u.faction, M = matchups()[k] || { beats: new Set(), loses: new Set() }, r = ROLES[k];
+    const d = D(), u = d.units[k], f = u.faction, M = BEST[k] || { beats: [], loses: [] }, r = ROLES[k];
     const tags = u.tags || [];
     const rows = [];
     const add = (a, b) => b !== "" && b != null && rows.push(`<tr><th>${a}</th><td>${b}</td></tr>`);
@@ -305,61 +422,72 @@ const MANUAL = (() => {
     add("Speed", `${u.speed} tiles/s${f === "court" && !tags.includes("air") ? " <small>(+30% on Bloom)</small>" : ""}`);
     add("Sight", `${u.sight} tiles${u.detect ? " · <b>detector</b>" : ""}${u.cloaked ? " · <b>cloaked</b>" : ""}`);
     add("Kind", tags.join(", "));
-    const list = (s) => [...s].filter((x) => ROLES[x] || TOWERS.includes(x)).sort((a, b) => (facOf(a) === f) - (facOf(b) === f)).map((x) => chip(x)).join("") || `<span class="muted">—</span>`;
-    const ups = researchFor(k);
-    return `<button type="button" class="dark small mBack">← All units</button>
-      <div class="mUnitHead ${f}">${ico(k, f, 96)}<div><h3>${esc(u.name)}</h3><p class="mRole">${esc(r.role)}</p><p class="mFrom">${origin(k)}${u.requires ? ` · needs ${u.requires.map((b) => chip(b)).join(" ")}` : ""}</p></div></div>
+    // three a faction each way, the enemy's first; the towers it is made to break are listed after
+    const list = (s) => ["concord", "court"].sort((a, b) => (a === f) - (b === f)).map((x) => { const l = s.filter((y) => facOf(y) === x); return l.length ? `<div class="mVsRow">${logo(x, 18)}${l.map((y) => chip(y)).join("")}</div>` : ""; }).join("") || `<span class="muted">—</span>`;
+    const towers = (r.beats || []).filter((x) => TOWERS.includes(x));
+    const ups = researchFor(k).map((rk) => { const x = d.upgrades[rk], fx = effectOn(u, x), at = resAt(rk);
+      return `<div class="mRes">${ico(rk, f, 34)}<div><b>${esc(x.name)}</b>${x.tiers ? ` <small>(${x.tiers} tiers)</small>` : ""}<br><small>at ${at ? chip(at) : ""} · ${cost(x.cost, f)} · ${x.time}s</small>${fx ? `<p class="mFx">${fx}</p>` : ""}<p>${esc(x.desc)}</p></div></div>`; }).join("");
+    return `<button type="button" class="dark small mBack">← Back</button>
+      <div class="mUnitHead ${f}">${ico(k, f, 96)}<div><h3>${esc(u.name)}</h3><p class="mRole">${logo(f, 20)} ${esc(r.role)}</p><p class="mFrom">${origin(k)}${u.requires ? ` · needs ${u.requires.map((b) => chip(b)).join(" ")}` : ""}</p></div></div>
       <p class="mDesc">${esc(u.desc)}</p>
       ${(u.traits || []).length ? `<ul class="mTraits">${u.traits.map((t) => `<li>${esc(t)}</li>`).join("")}</ul>` : ""}
       <div class="mCols two">
         <table class="mStats">${rows.join("")}</table>
         <div class="mVs">
-          <h4 class="good">Strong against</h4><div class="mChips">${list(M.beats)}</div>
+          <h4 class="good">Strong against</h4><div class="mChips">${list(M.beats)}${towers.length ? `<div class="mVsRow"><small>and towers:</small>${towers.map((y) => chip(y)).join("")}</div>` : ""}</div>
           <h4 class="bad">Countered by</h4><div class="mChips">${list(M.loses)}</div>
           ${r.note ? `<p class="mNote">${esc(r.note)}</p>` : ""}
-          <p class="mHint">At equal cost, in a straight fight. Both factions' units are listed.</p>
-          ${ups.length ? `<h4>Research that changes it</h4><div class="mChips">${ups.map((x) => chip(x)).join("")}</div>` : ""}
+          <p class="mHint">The three best matchups from each faction, at equal cost in a straight fight without research.</p>
         </div>
-      </div>`;
+      </div>
+      ${ups ? `<h4>Research that improves it</h4><div class="mCols two mUps">${ups}</div>` : ""}`;
   }
 
   // ---- the sheet ----
-  const TABS = [["basics", "Basics"], ["concord", "Brass Concord"], ["court", "Verdant Court"], ["tree", "Tech Tree"], ["units", "Units"], ["research", "Research"]];
-  let built = false, body = null, tab = "basics", unit = null, treeF = "concord";
+  const TABS = [["basics", "Basics"], ["concord", "Brass Concord"], ["court", "Verdant Court"], ["units", "Units"], ["buildings", "Buildings"], ["research", "Research"]];
+  // where the reader is: a tab, and maybe a unit or building page opened from it. Back walks the pages opened since.
+  let built = false, body = null, cur = { tab: "basics" }, hist = [];
   function build() {
     built = true;
     const close = sheet.querySelector("#howtoClose");
     sheet.innerHTML = "";
     sheet.classList.add("manual"); sheet.classList.remove("panel");
-    sheet.innerHTML = `<div class="mSheet panel"><div class="mHead"><h2>Field Manual</h2><nav class="mTabs" role="tablist">${TABS.map(([k, n]) => `<button type="button" role="tab" data-tab="${k}">${n}</button>`).join("")}</nav></div><div class="mBody" tabindex="0"></div></div>`;
+    sheet.innerHTML = `<div class="mSheet panel"><div class="mHead"><h2>Field Manual</h2><nav class="mTabs" role="tablist">${TABS.map(([k, n]) => `<button type="button" role="tab" data-tab="${k}">${k === "concord" || k === "court" ? logo(k, 20) : ""}${n}</button>`).join("")}</nav></div><div class="mBody" tabindex="0"></div></div>`;
     sheet.querySelector(".mHead").appendChild(close);
     body = sheet.querySelector(".mBody");
+    const go = (st) => { hist.push(cur); render(st); };
     sheet.addEventListener("click", (e) => {
-      const t = e.target.closest("[data-tab]"), u = e.target.closest("[data-unit]"), back = e.target.closest(".mBack"), tr = e.target.closest("[data-tree]");
-      if (tr) { treeF = tr.dataset.tree; show("tree"); }
-      else if (t) show(t.dataset.tab);
-      else if (u) { show("units", u.dataset.unit); }
-      else if (back) show("units");
+      const t = e.target.closest("[data-tab]"), u = e.target.closest("[data-unit]"), bl = e.target.closest("[data-bld]"), back = e.target.closest(".mBack");
+      if (t) { hist = []; render({ tab: t.dataset.tab }); }
+      else if (u) go({ tab: cur.tab, unit: u.dataset.unit });
+      else if (bl) go({ tab: cur.tab, bld: bl.dataset.bld });
+      else if (back) render(hist.pop() || { tab: cur.tab });
       else if (e.target === sheet) MANUAL.close();
     });
+    sheet.addEventListener("keydown", (e) => { const n = e.target.closest && e.target.closest(".tNode[data-bld]"); if (n && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); n.click(); } });
     addEventListener("resize", () => sheet.classList.contains("open") && wires(body));
   }
-  function show(t, u = null) {
-    tab = t; unit = u;
+  function render(st) {
+    cur = st;
+    const t = st.tab;
     for (const b of sheet.querySelectorAll("[data-tab]")) b.classList.toggle("on", b.dataset.tab === t), b.setAttribute("aria-selected", String(b.dataset.tab === t));
-    body.innerHTML = t === "basics" ? basics() : t === "concord" || t === "court" ? factionPage(t) : t === "tree" ? treePage(treeF) : t === "research" ? researchPage() : u ? unitPage(u) : unitsPage();
+    // a faction's tab, or the page of one of its units or buildings, sits on that faction's backdrop
+    const fac = st.unit ? D().units[st.unit].faction : st.bld ? D().buildings[st.bld].faction : t === "concord" || t === "court" ? t : "";
+    body.className = "mBody" + (fac ? " " + fac : "");
+    body.innerHTML = st.unit ? unitPage(st.unit) : st.bld ? buildingPage(st.bld) : t === "basics" ? basics() : t === "concord" || t === "court" ? factionPage(t) : t === "research" ? researchPage() : t === "buildings" ? buildingsPage() : unitsPage();
     body.scrollTop = 0;
     requestAnimationFrame(() => wires(body));
   }
+  const show = (t) => { hist = []; render({ tab: t }); };
   // the lobby's button (menu.js) toggles the "open" class; anything that opens it lands here through the observer
   new MutationObserver(() => {
     if (!sheet.classList.contains("open")) return;
     if (!built) build();
-    if (!body.innerHTML) show(tab, unit);
+    if (!body.innerHTML) render(cur);
     requestAnimationFrame(() => wires(body));
   }).observe(sheet, { attributes: true, attributeFilter: ["class"] });
   return {
-    open(t) { if (!built) build(); sheet.classList.add("open"); if (t || !body.innerHTML) show(t || tab, t ? null : unit); sheet.querySelector(".mBody").focus(); },
+    open(t) { if (!built) build(); sheet.classList.add("open"); if (t) show(t); else if (!body.innerHTML) render(cur); sheet.querySelector(".mBody").focus(); },
     close() { sheet.classList.remove("open"); const b = document.getElementById("howtoBtn"); if (b) b.setAttribute("aria-expanded", "false"); },
     toggle(t) { this.isOpen() ? this.close() : this.open(t); },
     isOpen: () => sheet.classList.contains("open"),

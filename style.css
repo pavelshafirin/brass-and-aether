@@ -548,8 +548,54 @@ select.lvl { font-family: inherit; font-size: 14px; padding: 4px 6px; border-rad
 #howto .mVs h4.bad { color: #f08a6a; }
 #howto .mNote { font-style: italic; color: #d8c8a6; }
 @media (max-width: 700px) { #howto .mSheet { height: 100vh; width: 100vw; border-radius: 0; } #howto .mCols.two { grid-template-columns: 1fr; } }
-#howto .tPick { display: flex; gap: 6px; justify-content: center; margin: 2px 0 6px; }
-#howto .tPick button { font: 600 14px var(--f-ui); letter-spacing: .08em; text-transform: uppercase; padding: 6px 16px; border-radius: 3px; cursor: pointer; color: #cdb88f; background: #1a110a; border: 1px solid #6b4a22; }
-#howto .tPick button.court { border-color: #3f6a3a; background: #111a0d; }
-#howto .tPick button.on { color: #1a0f05; background: linear-gradient(#e8cf8e, #b48c46); border-color: #e8cf8e; }
-#howto .tPick button.court.on { background: linear-gradient(#bfe6a0, #6aa04e); border-color: #bfe6a0; }
+/* faction pages: each on a backdrop in its own style. The Concord's is a riveted iron plate over a blueprint grid with
+   faint cogs and a warm furnace glow; the Court's a night wood with vines, leaves and drifting motes under a moon. */
+#howto .mBody.concord { background:
+    radial-gradient(ellipse at 85% 0%, #ff8a3a22, transparent 55%),
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Cg fill='none' stroke='%23d9a45a' stroke-width='3' opacity='.13'%3E%3Ccircle cx='50' cy='50' r='30'/%3E%3Ccircle cx='50' cy='50' r='10'/%3E%3Cpath d='M50 8v12M50 80v12M8 50h12M80 50h12M20 20l9 9M71 71l9 9M80 20l-9 9M29 71l-9 9'/%3E%3C/g%3E%3C/svg%3E") right 30px top 40px / 260px no-repeat,
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Cg fill='none' stroke='%23d9a45a' stroke-width='3' opacity='.13'%3E%3Ccircle cx='50' cy='50' r='30'/%3E%3Ccircle cx='50' cy='50' r='10'/%3E%3Cpath d='M50 8v12M50 80v12M8 50h12M80 50h12M20 20l9 9M71 71l9 9M80 20l-9 9M29 71l-9 9'/%3E%3C/g%3E%3C/svg%3E") left -60px bottom 120px / 200px no-repeat,
+    repeating-linear-gradient(0deg, #6aa6d812 0 1px, transparent 1px 32px), repeating-linear-gradient(90deg, #6aa6d812 0 1px, transparent 1px 32px),
+    linear-gradient(#1a1410, #120d09); border-radius: 6px; padding-left: 14px; padding-right: 14px; }
+#howto .mBody.court { background:
+    radial-gradient(circle at 88% 6%, #f4ecc833 0 30px, #f4ecc811 31px, transparent 140px),
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 120 120'%3E%3Cg fill='none' stroke='%237fcf5a' stroke-width='2' opacity='.13'%3E%3Cpath d='M0 90 C30 70 40 100 60 80 S90 40 120 50'/%3E%3Cpath d='M20 0 C30 30 10 40 30 60'/%3E%3C/g%3E%3Cg fill='%237fcf5a' opacity='.14'%3E%3Cpath d='M40 82 c6 -6 12 -4 14 0 c-6 4 -10 4 -14 0z'/%3E%3Cpath d='M86 52 c4 -8 10 -8 14 -4 c-6 6 -10 6 -14 4z'/%3E%3Cpath d='M24 34 c-6 -4 -6 -10 -2 -14 c4 6 4 10 2 14z'/%3E%3Ccircle cx='100' cy='100' r='1.5'/%3E%3Ccircle cx='70' cy='15' r='1.2'/%3E%3C/g%3E%3C/svg%3E") 0 0 / 240px repeat,
+    radial-gradient(ellipse at 50% 120%, #2f6a3a55, transparent 60%),
+    linear-gradient(#0c1710, #08100b); border-radius: 6px; padding-left: 14px; padding-right: 14px; }
+#howto .fHead { display: flex; align-items: center; gap: 18px; margin: 4px 0 10px; padding: 10px 14px; border-radius: 8px; }
+#howto .fPage.concord .fHead { background: linear-gradient(90deg, #4a1a10cc, #2a160c66 70%, transparent); border: 1px solid #b0702e88; box-shadow: inset 0 0 0 3px #00000055; }
+#howto .fPage.court .fHead { background: linear-gradient(90deg, #1c3a18cc, #10200e66 70%, transparent); border: 1px solid #5f9a4a88; border-radius: 26px 8px 26px 8px; }
+#howto .fHead h3 { margin: 0 0 2px; font-size: 26px; }
+#howto .fPage.court h3, #howto .fPage.court h4 { color: #b9e48f; }
+#howto .fPage.court .mLead { color: #e2f0cf; }
+#howto .fTreeHead { margin-top: 22px; }
+#howto .logo { flex: none; vertical-align: middle; filter: drop-shadow(0 2px 3px #000a); }
+#howto .mTabs .logo { margin: -4px 6px -4px -4px; }
+#howto .mFacH { display: flex; align-items: center; gap: 8px; }
+#howto .mVsRow { display: flex; flex-wrap: wrap; align-items: center; gap: 2px; margin: 2px 0; }
+#howto .mVsRow .logo { margin-right: 4px; }
+#howto .mVsRow small { color: #a8947a; margin-right: 4px; font: 12px var(--f-ui); }
+#howto .mFx { font: 600 13px var(--f-ui); color: #f3d28a; margin: 2px 0; }
+#howto .mFx b { color: #fff3cf; }
+#howto .mUps .mRes { border-bottom-color: #c39a4533; }
+#howto .mRes .mChip { margin: 0 2px; }
+/* the trees in each faction's style: riveted brass plates on copper pipes; bark-and-leaf cards on vines */
+#howto .tWrap { border-radius: 10px; padding: 16px 6px 22px; }
+#howto .fPage.concord .tWrap { background: radial-gradient(ellipse at 50% 0%, #ffb06018, transparent 70%), #0e0b08cc; border: 2px solid #5a3a1a; box-shadow: inset 0 0 30px #000, inset 0 0 0 4px #1a120a; }
+#howto .fPage.court .tWrap { background: radial-gradient(ellipse at 50% 100%, #3a7a3a33, transparent 70%), #08120bcc; border: 2px solid #2f5a2a; border-radius: 30px 10px 30px 10px; box-shadow: inset 0 0 30px #000; }
+#howto .tNode { cursor: pointer; transition: transform .12s, box-shadow .12s; }
+#howto .tNode:hover, #howto .tNode:focus-visible { transform: translateY(-2px); box-shadow: 0 6px 16px #000c, 0 0 0 2px #f3d28a; outline: none; }
+#howto .tNode.concord { background:
+    radial-gradient(circle at 6px 6px, #f3d28a 0 1.6px, #3a200c 2.2px, transparent 2.8px), radial-gradient(circle at calc(100% - 6px) 6px, #f3d28a 0 1.6px, #3a200c 2.2px, transparent 2.8px),
+    radial-gradient(circle at 6px calc(100% - 6px), #f3d28a 0 1.6px, #3a200c 2.2px, transparent 2.8px), radial-gradient(circle at calc(100% - 6px) calc(100% - 6px), #f3d28a 0 1.6px, #3a200c 2.2px, transparent 2.8px),
+    linear-gradient(#3a2412, #1e130a); border: 3px solid; border-image: linear-gradient(135deg, #f3d28a, #8a5420 45%, #f0c66e 60%, #5a3412) 1; border-radius: 0; }
+#howto .tNode.concord .tHead { background: linear-gradient(90deg, #7a2a18aa, transparent); padding-left: 10px; }
+#howto .tNode.court { background: linear-gradient(#1d3014, #0d1709); border: 2px solid #6fae4f; border-radius: 18px 4px 18px 4px; box-shadow: 0 3px 10px #000a, inset 0 0 12px #6fbf4f22; }
+#howto .tNode.court:hover { box-shadow: 0 6px 16px #000c, 0 0 0 2px #b9f08a; }
+#howto .tNode.court .tHead b { color: #e2f6cc; }
+#howto .tWires .tLink { fill: none; stroke-width: 3; stroke-dasharray: 7 6; }
+#howto .tWires .concord .tLink { stroke: #f0b878; }
+#howto .tWires .court .tLink { stroke: #9ad66a; }
+#howto .tSide { border-color: #ffffff22; }
+/* the lobby's faction pick: the crest beside the choice */
+.slot .faPick { display: inline-flex; align-items: center; gap: 6px; }
+.slot .faPick .logo { flex: none; filter: drop-shadow(0 1px 2px #000a); }
