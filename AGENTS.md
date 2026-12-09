@@ -118,13 +118,13 @@ Small arms (rifles, arrows, gatlings, bites) are held off by armour; `ap` and ta
 
 | Unit (id) | Role | Beats | Loses to |
 |---|---|---|---|
-| Rifleman | core ranged, anti-air | rocketeer, marksman, all aircraft but the Dragon, wolf, casters | flamer, ironclad, walker, boar, behemoth, splash |
+| Rifleman | core ranged, anti-air | rocketeer, marksman, all aircraft but the Dragon, wolf, casters | flamer, ironclad, walker, behemoth, splash (even with the boar) |
 | Flame Trooper (flamer) | anti-infantry splash | rifleman, archer, thornspear, wolf (just) | spider, walker, ironclad, boar, spitter, lightning, air |
 | Rocketeer | anti-armour, anti-building | walker, ironclad, behemoth, landship, towers | any cheap infantry, wolf, spider, boar |
 | Field Surgeon | heals infantry (8 a second) | | |
 | Marksman (sniper) | range 11 caster killer (Snipe) | stormcaller, oracle, thornweaver, veilblade, glimmerwing | anything that reaches it |
 | Clockwork Spider | fast raider, anti-infantry melee | flamer, rocketeer, marksman, mortar, casters, workers | walker, thornspear, boar, ironclad |
-| Steam Walker | armoured skirmisher, mobile anti-air | rifleman, archer, flamer, spider, wolf, all aircraft | rocketeer, ironclad, thornspear, boar, lightning, venom |
+| Steam Walker | armoured skirmisher, mobile anti-air | rifleman, archer, flamer, spider, wolf, all aircraft | rocketeer, ironclad, thornspear, lightning, venom (even with the boar) |
 | Ironclad | main battle tank, splash | all light ground, walker | rocketeer, behemoth, venom spitter, every aircraft |
 | Siege Mortar | siege, range 11 | towers and buildings (untouched), standing clumps | everything that gets close, air |
 | Gyrocopter | air raider; Sky Rockets against aircraft | ground-only units, swarm, glimmerwing, workers | rifleman, walker, archer, spitter, roc, towers |
