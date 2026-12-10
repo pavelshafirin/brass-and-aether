@@ -209,6 +209,7 @@ const OV = (() => {
     if (!on || !e) return null;
     if (e.isBld) return bldMuzzle(e, weapon);
     const d = OB.UNITS[e.kind]; if (!d) return null;
+    e.obW = weapon;                                    // the weapon of its latest shot, for art whose variant shows it
     const name = (d.weapons && d.weapons[weapon]) || "muzzle", dir = dirOf(e.face || 0), v = variantOf(d, e);
     const P = poseOf(d, "attack"), st = frameOf("attack", P, 0);
     const sp = unitSprite(e.kind, col || "#888", dir, st, v, true);
