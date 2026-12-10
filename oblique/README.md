@@ -309,3 +309,8 @@ start; any unit kind and colour seen for the first time. Shadows are baked from 
 every other one of a walk). Pen faces only a few pixels across skip their texture and decor, and a band takes as many
 segments as its size needs: most of a small unit's bake is its finish. `lights(st)` is asked about ten times a second
 per entity, not every frame.
+
+**Ground marks** (tracks in the snow, `tracks.js`) need nothing from the art: they are ground decals in map
+coordinates, drawn over the terrain before the depth-sorted pass (so under every unit, shadow and ring), with the
+trees that stand in front of them (`G.treeAt`, `OV.drawTree`) cut out of them, and inked at dusk and night through
+`LIGHT.groundRatio()` like the terrain, so under the light map they keep their contrast with the ground.
