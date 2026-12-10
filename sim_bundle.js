@@ -7238,7 +7238,8 @@ class AI {
         if (behind && !truthy(d.trains)) break;
         // (the second hall before more than two Barracks: a Foundry or an Aerodrome put up first kept it a minute
         // later than the Court's second Heartgrove)
-        if (exp_first && kind !== "tower" && kind !== "pump" && !(kind === "barracks" && (counts["barracks"] ?? 0) < 2)) break;
+        // (a rush keeps its barracks coming: held back for the hall, its first attack went out a minute late and lost)
+        if (exp_first && kind !== "tower" && kind !== "pump" && !(kind === "barracks" && ((counts["barracks"] ?? 0) < 2 || this.strat === "rush"))) break;
         if (lag && !truthy(d.trains) && !["tower", "pump", "academy"].includes(kind)) break;
         if (this._gun_need && p.coal < d.cost[0] + this._gun_need) break;          // (a gun by a mining line first; see line_guard)
         if (g.reqs_met(me, d.requires ?? null)) {
@@ -7972,7 +7973,8 @@ class AI {
     const ex = this.cfg["expand"] && this.cfg["expand"] * (this.plan.expand ?? 1.0);
     // (a Concord Automaton's second hall a little sooner: its first stood a minute later than the Court's second
     // Heartgrove, while the main's coal, worked by more engineers than the Court's vents, runs dry as soon)
-    const concord = g.players[this.pidx].faction === "concord" && !!(this.sk && this.sk.fog);
+    // (not for a rush, whose coal goes into its first attack)
+    const concord = g.players[this.pidx].faction === "concord" && !!(this.sk && this.sk.fog) && this.strat !== "rush";
     if (ex && g.tick > TICKS(ex * (1 + 1.2 * (n - 1)) * (concord && n === 1 ? 0.85 : 1))) {
       // (on the clock, once the bases we hold are nearly fully worked: a fourth base at eight minutes with a
       // handful of soldiers was an invitation)
