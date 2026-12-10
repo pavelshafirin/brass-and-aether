@@ -349,9 +349,10 @@ const OV = (() => {
       const st = Object.assign(bldState(d, e, col, n), { stage: "cons", p: cons, t: now / 1000, hz, hp, dmg });
       if (d.consBody) {
         const step = Math.round(Math.max(0, Math.min(1, cons)) * CONS_STEPS);
-        let sp = consSprite(e.kind, col, n, step, false);
-        for (let k = step - 1; !sp && k >= Math.max(0, step - 3); k--) sp = get("bc|" + e.kind + "|" + col + "|" + n + "|" + k);
-        if (!sp) sp = consSprite(e.kind, col, n, step, true);
+        let sp = consSprite(e.kind, col, n, step, false), used = step;
+        for (let k = step - 1; !sp && k >= Math.max(0, step - 3); k--) { sp = get("bc|" + e.kind + "|" + col + "|" + n + "|" + k); used = k; }
+        if (!sp) { sp = consSprite(e.kind, col, n, step, true); used = step; }
+        st.pq = used / CONS_STEPS;                                                        // the step the body shown was baked at
         const w = sp.cv.width / sp.k, h = sp.cv.height / sp.k, x0 = X - sp.ax / sp.k, y0 = Y - sp.ay / sp.k;
         ctx.drawImage(sp.cv, x0, y0, w, h);
         const lit = typeof LIGHT !== "undefined" && LIGHT.active() && LIGHT.once(e);
