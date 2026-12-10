@@ -813,6 +813,273 @@
   OB.building("pump", { h: 60, body: bodyOf(pumpYard, pumpParts), live: pumpLive, hit: 22, cons: cons([6, 28, 90, 100, 30]),
     variant: (e) => e.extra && e.extra.dry ? "d" : "" });
 
+  // ================================================================== Barracks (3x3)
+  // A fortified depot: a brick block under an owner-slated mansard between two crenellated round towers (a
+  // searchlight on the east one), a stone gatehouse in the middle with the drill clock over a portcullis and banners
+  // in the owner's colour, a siren on its roof; the sanded drill square in front, a field gun and sandbags at its
+  // corner. live: recruits drilling on the square (marching while training), the searchlight sweeping, the clock.
+  const BK = { x0: 18, x1: 78, y0: 26, y1: 60, zW: 24, zR: 34, gx0: 36, gx1: 60, gy1: 70, gz: 34, tr: 10.5, tz: 36, ty: 62 };
+  function barYard(p, st) {
+    yard(p, st, { drains: [[10, 116]], extra: (q) => {
+      q.poly(rect(10, 76, 86, 116).map(([x, y]) => [x, y, 0.3]), "#c8b48a", { mat: { name: "earth", tint: "#d8c49a", mode: "source-over", ta: 0.6 }, ol: "rgba(80,60,30,.6)", frame: [[0, 0, 0.3], [1, 0, 0], [0, 1, 0]], w: 96, h: 125, decor: (ctx, pass) => {
+        if (pass) return; ctx.strokeStyle = "rgba(255,250,230,.55)"; ctx.lineWidth = 0.7; ctx.strokeRect(14, 80, 68, 32);
+        ctx.fillStyle = "rgba(90,70,40,.18)"; for (let i = 0; i < 3; i++) for (let j = 0; j < 5; j++) { ctx.beginPath(); ctx.ellipse(28 + j * 10, 86 + i * 8, 2.6, 1.6, 0, 0, TAU); ctx.fill(); }
+      } });
+    } });
+  }
+  function barTower(p, x, y, col) {
+    const { tr, tz } = BK;
+    p.vcyl(x, y, 0, tz, tr, BRICK, { r1: tr - 0.6, mat: brick, top: false, ao: 0.35, decor: (ctx, at, pass) => {
+      if (pass) return;
+      for (const a of [-0.5, 0.5]) at(a, tz - 8, (c) => { c.fillStyle = STONE; c.fillRect(-1.5, -0.6, 3, 6.6); c.fillStyle = "#140c08"; c.fillRect(-0.6, 0.4, 1.2, 5); });
+      at(0, tz - 22, (c) => { c.fillStyle = STONE; c.fillRect(-1.6, -0.6, 3.2, 7); c.fillStyle = "#140c08"; c.fillRect(-0.6, 0.4, 1.2, 5.4); });
+      for (const z of [3, tz - 3]) at(-1.5, z, (c) => { c.fillStyle = STONE; c.fillRect(0, 0, 60, 1.4); });
+    } });
+    p.vcyl(x, y, tz - 1, tz, tr + 1, STONE, { top: "#9a9080", mat: ashlar });
+    for (let i = 0; i < 12; i++) { const a = i / 12 * TAU; p.box(x + Math.cos(a) * tr, y + Math.sin(a) * tr, tz + 1.8, 1.6, 1.6, 1.8, STONE, { mat: ashlar, dp: [x + Math.cos(a) * tr, y + Math.sin(a) * tr, tz] }); }
+    void col;
+  }
+  function barParts(p, st) {
+    const col = st.col, { x0, x1, y0, y1, zW, zR, gx0, gx1, gy1, gz, ty } = BK;
+    stack(p, 26, 30, zW, zR + 16, 2.6, { band: 8 }); stack(p, 70, 30, zW, zR + 16, 2.6, { band: 8 });
+    layer(p);
+    const plan = rect(x0, y0, x1, y1);
+    walls(p, plan, 0, zW, BRICK, (ctx, w, h, i, pass) => {
+      if (pass === 0) dress(ctx, w, h, { courses: [11] });
+      winRow(ctx, w, 3, 6.5, 6, pass, { m: 2, skip: [[w / 2 - 14, w / 2 + 14]] });
+      winRow(ctx, w, 14, 6.5, 6, pass, { m: 2, skip: [[w / 2 - 14, w / 2 + 14]] });
+    }, { mat: brick, ao: 0.4 });
+    layer(p);
+    roof(p, plan, 9, zW, zR, col, (ctx, w, sl, i, pass) => { if (!pass) { ctx.fillStyle = BRASS; ctx.fillRect(0, sl - 1, w, 0.7); } }, { mat: slate(col), topCol: "#7a7c80", topMat: { name: "iron", a: 0.35 } });
+    layer(p);
+    barTower(p, 13, ty, col); barTower(p, 83, ty, col);
+    // the gatehouse
+    const gp = rect(gx0, 40, gx1, gy1);
+    walls(p, gp, 0, gz, STONE, (ctx, w, h, i, pass) => {
+      if (pass) return;
+      for (let y = 3; y < h; y += 3.6) { ctx.fillStyle = "rgba(60,48,30,.22)"; ctx.fillRect(0, y, w, 0.5); }
+      if (i !== 2) return;
+      ctx.fillStyle = STONED; ctx.fillRect(0, 0, w, 2.4); ctx.fillRect(0, h - 2.6, w, 2.6);
+      // the drill clock
+      const cy = 7.5;
+      ctx.fillStyle = BRASS; ctx.beginPath(); ctx.arc(w / 2, cy, 5.4, 0, TAU); ctx.fill();
+      ctx.fillStyle = "#f4ead0"; ctx.beginPath(); ctx.arc(w / 2, cy, 4.6, 0, TAU); ctx.fill();
+      ctx.fillStyle = "#2a2018"; for (let k = 0; k < 12; k++) { const a = k / 12 * TAU; ctx.fillRect(w / 2 + Math.cos(a) * 3.9 - 0.3, cy + Math.sin(a) * 3.9 - 0.3, 0.6, 0.6); }
+      DECO.banner(ctx, 2.4, 4, 3.8, 11, col); DECO.banner(ctx, w - 6.2, 4, 3.8, 11, col);
+      // the arch and its portcullis
+      ctx.fillStyle = STONED; ctx.beginPath(); ctx.moveTo(w / 2 - 8, h); ctx.lineTo(w / 2 - 8, h - 12); ctx.arc(w / 2, h - 12, 8, Math.PI, 0); ctx.lineTo(w / 2 + 8, h); ctx.fill();
+      ctx.fillStyle = "#1e1610"; ctx.beginPath(); ctx.moveTo(w / 2 - 6.6, h); ctx.lineTo(w / 2 - 6.6, h - 12); ctx.arc(w / 2, h - 12, 6.6, Math.PI, 0); ctx.lineTo(w / 2 + 6.6, h); ctx.fill();
+      ctx.fillStyle = "#4a4a50"; for (let x = -6; x <= 6; x += 2) ctx.fillRect(w / 2 + x - 0.3, h - 18, 0.6, 18); for (let y = h - 16; y < h; y += 2.4) ctx.fillRect(w / 2 - 6.6, y, 13.2, 0.5);
+    }, { mat: ashlar, ao: 0.4 });
+    layer(p);
+    flat(p, gp, gz, "#9a9080", { mat: ashlar });
+    walls(p, gp, gz, gz + 2.5, STONE, (ctx, w, h) => { for (let x = 2; x < w; x += 4.5) { ctx.fillStyle = "rgba(0,0,0,.35)"; ctx.fillRect(x, 0, 1.6, 1.5); } }, { mat: ashlar });
+    // the siren on its post
+    p.cap(48, 52, gz, 48, 52, gz + 7, 0.5, IRONDK);
+    p.cone(48, 54, gz + 7, gz + 7.1, 2.6, "#c8382c", { r1: 1.2 });
+    p.vcyl(48, 52, gz + 6, gz + 9, 1.8, "#c8382c", { top: "#a02820" });
+    layer(p);
+    // an armoury door with crossed rifles on the west wing, crates; the field gun and sandbags
+    p.at(28, y1 + 0.2, 8, (ctx) => { ctx.scale(1, C); ctx.strokeStyle = "#3a2a18"; ctx.lineWidth = 0.8; ctx.beginPath(); ctx.moveTo(-3, -3); ctx.lineTo(3, 3); ctx.moveTo(3, -3); ctx.lineTo(-3, 3); ctx.stroke(); });
+    crate(p, 24, 70, 2.6); crate(p, 30, 71, 2.2);
+    sandbags(p, 64, 110, 4, 2);
+    const gx = 76, gy = 104;
+    for (const dy of [-3.4, 3.4]) gearAt(p, gx, gy + dy, 3.4, 3.4, 12, 0.2, "#6a4a2a", { spokes: 6, back: "#2a1a10" });
+    p.cap(gx - 2, gy, 3.6, gx - 10, gy, 1, 0.8, "#5a3a20");
+    p.cap(gx, gy, 4, gx + 9, gy - 3, 6, 1.4, "#2a2a2e", { r1: 1.1, spec: true });
+    barrel(p, 86, 92);
+  }
+  function barLive(p, st) {
+    const col = st.col, t = st.t, { gy1, gz, tz } = BK;
+    // the clock's hands
+    p.at(48, gy1 + 0.3, gz - 7.5, (ctx) => { ctx.scale(1, C); const m = t / 60 * TAU, h = t / 720 * TAU + 1; ctx.strokeStyle = "#1a1410"; ctx.lineCap = "round"; ctx.lineWidth = 0.7; ctx.beginPath(); ctx.moveTo(0, 0); ctx.lineTo(Math.sin(h) * 2.6, -Math.cos(h) * 2.6); ctx.moveTo(0, 0); ctx.lineTo(Math.sin(m) * 3.8, -Math.cos(m) * 3.8); ctx.stroke(); });
+    flag(p, 13, BK.ty, tz + 3.5, 10, col, t, 8);
+    // the searchlight on the east tower, sweeping
+    const sa = -1.4 + Math.sin(t * 0.6) * 0.9, sx = 83, sy = BK.ty, sz = tz + 4;
+    p.vcyl(sx, sy, tz, tz + 2, 2, IRONDK, { top: IRON });
+    p.cap(sx - Math.cos(sa) * 1.5, sy - Math.sin(sa) * 1.5, sz, sx + Math.cos(sa) * 2, sy + Math.sin(sa) * 2, sz + 0.8, 2, BRASS, { spec: true, butt: true });
+    p.ball(sx + Math.cos(sa) * 2.3, sy + Math.sin(sa) * 2.3, sz + 0.8, 1.6, "#fffbe0", { emit: true, ol: false });
+    p.glow(sx + Math.cos(sa) * 3, sy + Math.sin(sa) * 3, sz + 1, 6, "#fff4c0", 0.6);
+    // the recruits: a squad of fifteen in the owner's colour, marching while one is trained
+    const marching = work(st);
+    for (let i = 0; i < 3; i++) for (let j = 0; j < 5; j++) {
+      const ph = marching ? t * 2.2 : 0, dx = marching ? Math.sin(t * 0.5) * 6 : 0;
+      fig(p, 28 + j * 10 + dx, 86 + i * 8, col, { step: marching ? Math.sin(ph * 3 + i) * 0.9 : 0, rifle: true, hat: "#1a1a22", s: 1.05 });
+    }
+    fig(p, 20, 94, "#3a3a44", { s: 1.1, hat: "#c8a040" });                        // the sergeant
+    p.emit("smoke", 26, 30, BK.zR + 19, 0.35); p.emit("smoke", 70, 30, BK.zR + 19, 0.35);
+    damage(p, st, [slopeHole(28, 60, 24, 9, 10, 0.5, 5), slopeHole(68, 60, 24, 9, 10, 0.5, 5)]);
+  }
+  OB.building("barracks", { h: 50, body: bodyOf(barYard, barParts), live: barLive, hit: 24, cons: cons([10, 26, 86, 70, 34]) });
+
+  // ================================================================== Royal Academy (3x3)
+  // Cream ashlar under an owner-slated hipped roof: a columned portico with a pediment bearing the owner's arms, two
+  // storeys of tall lit windows, a verdigris observatory dome on the roof with its brass refractor poking from the
+  // slit, a brass orrery on the west roof, a glazed lantern on the east one, lamps and clipped hedges along the
+  // front. live: the refractor sweeping the sky, the orrery's planets turning, the lamps.
+  const AC = { x0: 8, x1: 88, y0: 32, y1: 90, zW: 26, zR: 40, ox: 48, oy: 58, or: 15 };
+  function acYard(p, st) { yard(p, st, { drains: [[14, 116]], ruts: [48], rutY: 98 }); }
+  function acParts(p, st) {
+    const col = st.col, { x0, x1, y0, y1, zW, zR, ox, oy, or } = AC;
+    const plan = chamf(x0, y0, x1, y1, 5);
+    walls(p, plan, 0, zW, CREAM, (ctx, w, h, i, pass) => {
+      if (pass === 0) {
+        for (let y = h - 9; y < h - 3; y += 3) { ctx.fillStyle = "rgba(60,48,30,.25)"; ctx.fillRect(0, y, w, 0.5); }
+        ctx.fillStyle = STONED; ctx.fillRect(0, h - 3, w, 3); ctx.fillRect(0, 0, w, 2.4); ctx.fillRect(0, 11.5, w, 1.2);
+        ctx.fillStyle = "rgba(0,0,0,.2)"; for (let x = 1; x < w; x += 2.4) ctx.fillRect(x, 2.4, 1, 1);
+      }
+      const n = Math.max(1, Math.round(w / 9));
+      winRow(ctx, w, 3.6, 7, n, pass, { m: 2, skip: i === 4 ? [[w / 2 - 15, w / 2 + 15]] : null });
+      winRow(ctx, w, 14, 6.5, n, pass, { m: 2, square: true, skip: i === 4 ? [[w / 2 - 15, w / 2 + 15]] : null });
+    }, { mat: ashlar, ao: 0.35 });
+    layer(p);
+    roof(p, plan, 14, zW, zR, col, (ctx, w, sl, i, pass) => { if (!pass) { ctx.fillStyle = BRASS; ctx.fillRect(0, sl - 1, w, 0.7); } }, { mat: slate(col), topCol: "#7a7c80", topMat: { name: "iron", a: 0.35 } });
+    layer(p);
+    // the observatory: a stone drum and the verdigris dome, its shutter slit open to the south
+    p.vcyl(ox, oy, zR, zR + 5, or + 1, STONE, { mat: ashlar, top: STONED });
+    p.dome(ox, oy, zR + 5, or, 12, VERD, { mat: { name: "copper", tint: VERD, ta: 0.5 }, spec: true });
+    for (let i = 0; i < 9; i++) {
+      const b = (i - 4) * 0.36, pts = [];
+      for (let k = 0; k <= 6; k++) { const e = k / 6 * Math.PI / 2; pts.push([ox + Math.sin(b) * (or + 0.1) * Math.cos(e), oy + Math.cos(b) * (or + 0.1) * Math.cos(e), zR + 5 + 12.1 * Math.sin(e)]); }
+      for (let k = 0; k < 6; k++) p.cap(...pts[k], ...pts[k + 1], i === 3 || i === 5 ? 0.6 : 0.28, i === 3 || i === 5 ? BRASSDK : sh(VERD, -0.35), { ol: false, db: 30 });
+    }
+    { const pts = []; for (let k = 0; k <= 8; k++) { const e = k / 8 * Math.PI / 2; for (const s of [-1, 1]) pts.push([ox + s * 2.2 * Math.cos(e) * 0.9, oy + (or + 0.2) * Math.cos(e), zR + 5 + 12.2 * Math.sin(e)]); }
+      const L = pts.filter((_, i) => i % 2 === 0), R = pts.filter((_, i) => i % 2 === 1).reverse(); p.poly(L.concat(R), "#14101a", { emit: true, ol: false, db: 31 }); }
+    // the orrery on the west roof, the glazed lantern on the east
+    p.vcyl(24, 50, zR, zR + 2, 4, BRASSDK, { top: BRASS });
+    p.cap(24, 50, zR + 2, 24, 50, zR + 7, 0.5, BRASS);
+    block(p, 68, 46, 78, 56, zR, zR + 5, "#a8d0d8", { hard: true, cols: { t: "#c8e8f0" }, decor: { f: (c, w, h) => { c.fillStyle = IRONDK; for (let x = 0; x <= w; x += 2.5) c.fillRect(x - 0.2, 0, 0.4, h); }, t: (c, w, h) => { c.fillStyle = IRONDK; for (let x = 0; x <= w; x += 2.5) c.fillRect(x - 0.2, 0, 0.4, h); c.fillStyle = "rgba(255,255,255,.35)"; c.fillRect(0, 0, w, h * 0.3); } } });
+    p.cone(73, 51, zR + 5, zR + 9, 6.5, "#b8dce4", { ol: IRONDK, spec: true });
+    for (const x of [26, 70]) { block(p, x - 2.5, y0 + 2, x + 2.5, y0 + 6, zR - 4, zR + 6, CREAM, { mat: ashlar, cols: { t: STONED } }); }
+    layer(p);
+    // the portico: steps, four columns, the entablature, the pediment with the owner's arms
+    for (let i = 0; i < 3; i++) block(p, 30 - i * 1.6, y1, 66 + i * 1.6, y1 + 5 + i * 3.2, 0, 4 - i * 1.3, i ? "#d8ceb4" : STONE, { mat: ashlar, bevel: true });
+    for (const x of [33, 42, 54, 63]) {
+      p.vcyl(x, y1 + 3, 4, 5.4, 2.4, STONED, { top: STONE });
+      p.vcyl(x, y1 + 3, 5.4, 22, 1.8, "#f4eedc", { r1: 1.65, top: false, decor: (ctx, at) => { for (const a of [-1, -0.5, 0, 0.5, 1]) at(a, 5.4, (cc) => { cc.fillStyle = "rgba(60,50,30,.16)"; cc.fillRect(-0.12, 0, 0.24, 16.6); }); } });
+      p.box(x, y1 + 3, 22.8, 2.4, 2.4, 0.8, STONE, { bevel: true });
+    }
+    block(p, 30, y1 - 2, 66, y1 + 5, 23.6, 27, STONE, { mat: ashlar, decor: { f: (ctx, w, h) => { ctx.fillStyle = "rgba(0,0,0,.18)"; for (let x = 1; x < w; x += 2.2) ctx.fillRect(x, h - 1.1, 1, 1.1); ctx.fillStyle = BRASSDK; ctx.font = "bold 2px serif"; ctx.textAlign = "center"; ctx.fillText("SCIENTIA", w / 2, 2.2); } } });
+    p.gable(29.5, y1 - 4, 66.5, y1 + 5.5, 27, 7.5, col, { alongY: true, mat: slate(col), endCol: STONE, endMat: ashlar, endDecor: (ctx, w, h, pass) => {
+      if (pass) return;
+      ctx.strokeStyle = "rgba(80,60,40,.6)"; ctx.lineWidth = 0.6; ctx.beginPath(); ctx.moveTo(3, h - 0.7); ctx.lineTo(w / 2, 1.2); ctx.lineTo(w - 3, h - 0.7); ctx.closePath(); ctx.stroke();
+      ctx.save(); ctx.translate(w / 2, h * 0.62); ctx.fillStyle = col; ctx.beginPath(); ctx.moveTo(-2.2, -2); ctx.lineTo(2.2, -2); ctx.lineTo(2.2, 0.6); ctx.lineTo(0, 2.4); ctx.lineTo(-2.2, 0.6); ctx.closePath(); ctx.fill(); ctx.strokeStyle = BRASS; ctx.lineWidth = 0.5; ctx.stroke(); ctx.fillStyle = BRASSLT; ctx.beginPath(); ctx.arc(0, -0.2, 0.8, 0, TAU); ctx.fill(); ctx.restore();
+    } });
+    p.ball(48, y1 + 5.5, 35, 1, BRASS, { spec: true });
+    // the door behind the columns
+    p.at(48, y1 + 0.2, 9, (ctx) => { ctx.scale(1, C); const g = ctx.createLinearGradient(0, -9, 0, 9); g.addColorStop(0, "#ffe2a0"); g.addColorStop(1, "#ff9a40"); ctx.fillStyle = STONED; ctx.fillRect(-5, -10, 10, 19); ctx.fillStyle = g; ctx.beginPath(); ctx.moveTo(-3.6, 9); ctx.lineTo(-3.6, -5); ctx.arc(0, -5, 3.6, Math.PI, 0); ctx.lineTo(3.6, 9); ctx.fill(); });
+    layer(p);
+    // hedges, lamps and urns along the front
+    for (const [a, b] of [[10, 26], [70, 86]]) block(p, a, y1 + 6, b, y1 + 12, 0, 5, PAL.leaf, { mat: "leaf", bevel: true });
+    for (const x of [27, 69]) lamp(p, x, y1 + 16, 14);
+    for (const x of [16, 80]) { p.vcyl(x, y1 + 18, 0, 3, 2.4, STONE, { r1: 1.6, top: false }); p.vcyl(x, y1 + 18, 3, 5.5, 2.6, STONE, { top: PAL.leaf }); }
+  }
+  function acLive(p, st) {
+    const t = st.t, { zR, ox, oy } = AC;
+    // the refractor: from the slit, sweeping slowly across the southern sky
+    const a = Math.PI / 2 + Math.sin(t * 0.25) * 0.5, el = 0.75 + Math.sin(t * 0.17) * 0.12;
+    const bx = ox, by = oy + 6, bz = zR + 10, L = 17, tx = bx + Math.cos(a) * Math.cos(el) * L, ty = by + Math.sin(a) * Math.cos(el) * L, tz = bz + Math.sin(el) * L;
+    p.cap(bx, by, bz, tx, ty, tz, 1.7, BRASS, { r1: 2.1, spec: true, butt: true, db: 40 });
+    p.cap(tx, ty, tz, tx + Math.cos(a) * 0.6, ty + Math.sin(a) * 0.6, tz + 0.5, 2.2, BRASSDK, { butt: true, db: 41 });
+    p.cap(bx + (tx - bx) * 0.3, by + (ty - by) * 0.3, bz + (tz - bz) * 0.3 + 2.4, bx + (tx - bx) * 0.55, by + (ty - by) * 0.55, bz + (tz - bz) * 0.55 + 2.4, 0.6, BRASS, { db: 42 });
+    // the orrery: the sun and its planets on their arms
+    const cx = 24, cy = 50, cz = zR + 8;
+    p.ball(cx, cy, cz, 1.6, "#ffd060", { emit: true, spec: true });
+    p.glow(cx, cy, cz, 5, "#ffc040", 0.45);
+    for (let i = 0; i < 3; i++) { const r = 3.5 + i * 2.2, w = t * (1.2 - i * 0.3) + i * 2, px = cx + Math.cos(w) * r, py = cy + Math.sin(w) * r; p.seg(cx, cy, cz - 0.6, px, py, cz - 0.6, BRASSDK, 0.25); p.ball(px, py, cz - 0.4, 0.7 + i * 0.2, ["#8ab0d8", "#c86a40", "#d8c890"][i], { spec: true, ol: false }); }
+    for (const x of [27, 69]) lampGlow(p, x, AC.y1 + 16, 14, t);
+    p.glow(48, AC.y1 + 0.5, 6, 9, "#ffc060", 0.3);
+    damage(p, st, [slopeHole(24, 90, 26, 14, 14, 0.5, 5), slopeHole(72, 90, 26, 14, 14, 0.5, 5)]);
+  }
+  OB.building("academy", { h: 55, body: bodyOf(acYard, acParts), live: acLive, hit: 24, cons: cons([8, 32, 88, 90, 36]) });
+
+  // ================================================================== Engineering Works (3x3)
+  // A brick workshop under an owner-slated roof with a glazed ridge lantern; on its front the great brass gear train
+  // that drives the shop (turning), a roller door, racks of aether jars on the roof; at the front-right a Tesla coil
+  // on its riveted dynamo house with hazard stripes, arcing while it works; a clockwork spider prototype hangs from
+  // a hoist in the yard. live: the gears, the coil's sparks, the spider swaying, smoke.
+  const WK = { x0: 6, x1: 64, y0: 26, y1: 78, zW: 30, zR: 40, cx: 80, cy: 86 };
+  function wkYard(p, st) { yard(p, st, { drains: [[12, 116]], ruts: [36], rutY: 80 }); }
+  function wkParts(p, st) {
+    const col = st.col, { x0, x1, y0, y1, zW, zR, cx, cy } = WK;
+    stack(p, 56, 28, 0, 62, 3.4, { band: 11 });
+    layer(p);
+    const plan = rect(x0, y0, x1, y1);
+    walls(p, plan, 0, zW, BRICK, (ctx, w, h, i, pass) => {
+      if (pass === 0) dress(ctx, w, h, { courses: [], soot: true });
+      if (i !== 2) return;
+      // the roller door, the gear train's housing behind it, a high row of windows
+      winRow(ctx, w, 4, 6, 6, pass, { m: 2, square: true, skip: [[0, 30]] });
+      if (pass === 0) {
+        ctx.fillStyle = "#1a1208"; ctx.beginPath(); ctx.arc(16, h - 14, 13.5, Math.PI, 0); ctx.lineTo(29.5, h); ctx.lineTo(2.5, h); ctx.fill();
+        ctx.fillStyle = STONE; ctx.lineWidth = 1.4; ctx.strokeStyle = STONE; ctx.beginPath(); ctx.arc(16, h - 14, 14.2, Math.PI, 0); ctx.stroke();
+        ctx.fillStyle = "#5a5a62"; ctx.fillRect(32, h - 13, 14, 13); ctx.fillStyle = "#3a3a40"; for (let y = h - 12; y < h; y += 1.4) ctx.fillRect(32, y, 14, 0.5);
+        ctx.fillStyle = col; ctx.fillRect(31, h - 15, 16, 1.6);
+        for (let x = 0; x < 16; x += 2.4) { ctx.fillStyle = x % 4.8 < 2.4 ? "#e8c030" : "#1a1a1a"; ctx.fillRect(31 + x, h - 1.2, 2.4, 1.2); }
+      } else { const g = ctx.createRadialGradient(15, h - 4, 1, 15, h - 4, 12); g.addColorStop(0, "rgba(255,170,80,.8)"); g.addColorStop(1, "rgba(255,120,40,0)"); ctx.fillStyle = g; ctx.fillRect(4, h - 22, 22, 22); }
+    }, { mat: brick, ao: 0.4 });
+    layer(p);
+    roof(p, plan, 11, zW, zR, col, (ctx, w, sl, i, pass) => { if (!pass) { ctx.fillStyle = BRASS; ctx.fillRect(0, sl - 1, w, 0.7); } }, { mat: slate(col), topCol: "#7a7c80", topMat: { name: "iron", a: 0.35 } });
+    layer(p);
+    // the glazed ridge lantern and racks of aether jars on the roof
+    block(p, 20, 42, 50, 54, zR, zR + 4, "#a8d0d8", { hard: true, cols: { t: "#c0e4ec" }, decor: { f: (c, w, h) => { c.fillStyle = IRONDK; for (let x = 0; x <= w; x += 3) c.fillRect(x - 0.2, 0, 0.4, h); } } });
+    p.gable(19, 41, 51, 55, zR + 4, 3.5, "#b8dce4", { endCol: IRONDK, decor: (c, w, h) => { c.fillStyle = IRONDK; for (let x = 0; x <= w; x += 3) c.fillRect(x - 0.2, 0, 0.4, h); c.fillStyle = "rgba(255,255,255,.3)"; c.fillRect(0, 0, w, h * 0.4); } });
+    for (let i = 0; i < 5; i++) { const x = 24 + i * 5; p.vcyl(x, y1 - 7, zW + 2, zW + 7, 1.6, "#7ff0e0", { emit: true, top: BRASS, spec: true, ol: "#2a3a3a" }); }
+    layer(p);
+    // the boiler shed behind the coil: brick under a riveted iron roof, a copper boiler's dome through it
+    const sp = rect(68, 34, 92, 64);
+    walls(p, sp, 0, 16, BRICK, (ctx, w, h, i, pass) => { if (pass === 0) dress(ctx, w, h, { courses: [], soot: true, quoins: false }); if (i === 2) winRow(ctx, w, 4, 6, 3, pass, { m: 2, square: true }); }, { mat: brick, ao: 0.4 });
+    layer(p);
+    roof(p, sp, 6, 16, 22, IRON, null, { mat: ironM, topCol: IRONDK });
+    p.vcyl(80, 46, 22, 25, 4, COP, { top: false, mat: copM }); p.dome(80, 46, 25, 4, 3, COP, { spec: true });
+    pipe(p, [[80, 50, 24], [80, 66, 24], [80, 74, 16]], 1, COP);
+    layer(p);
+    // the Tesla coil on its dynamo house
+    block(p, cx - 13, cy - 12, cx + 13, cy + 8, 0, 14, IRON, { mat: ironM, bevel: true, decor: { f: (ctx, w, h, pass) => {
+      if (pass) return;
+      DECO.rivets(ctx, 1, 1, w - 1, 2.4); DECO.rivets(ctx, 1, h - 3.5, w - 1, 2.4);
+      for (let x = 0; x < w; x += 3) { ctx.fillStyle = (x / 3) % 2 ? "#1a1a1a" : "#e8c030"; ctx.beginPath(); ctx.moveTo(x, h); ctx.lineTo(x + 3, h); ctx.lineTo(x + 4.5, h - 2.4); ctx.lineTo(x + 1.5, h - 2.4); ctx.fill(); }
+      for (const gx of [w * 0.3, w * 0.7]) { ctx.fillStyle = BRASS; ctx.beginPath(); ctx.arc(gx, 6.5, 2.4, 0, TAU); ctx.fill(); ctx.fillStyle = "#f4ecd8"; ctx.beginPath(); ctx.arc(gx, 6.5, 1.8, 0, TAU); ctx.fill(); ctx.strokeStyle = "#1a1410"; ctx.lineWidth = 0.4; ctx.beginPath(); ctx.moveTo(gx, 6.5); ctx.lineTo(gx + 1.2, 5.6); ctx.stroke(); }
+    } } });
+    p.vcyl(cx, cy - 2, 14, 17, 5.5, "#2a2a2e", { top: "#3a3a40" });
+    p.vcyl(cx, cy - 2, 17, 50, 4.4, COP, { r1: 3.4, mat: copM, spec: true, top: false, decor: (ctx, at) => { for (let z = 18; z < 50; z += 0.9) for (let a = -1.4; a <= 1.45; a += 0.5) at(a, z, (c) => { c.fillStyle = "rgba(60,24,8,.45)"; c.fillRect(-1.6, 0, 3.2, 0.3); }); } });
+    p.ell(cx, cy - 2, 52, 7, 7, 2.6, BRASS, { spec: true });
+    p.ball(cx, cy - 2, 55, 1.3, "#e8f4ff", { spec: true });
+    // the spider prototype's hoist
+    for (const x of [6, 30]) p.cap(x, 100, 0, x, 100, 26, 0.8, IRONDK);
+    p.cap(5, 100, 26, 31, 100, 26, 1, IRONDK);
+    crate(p, 40, 106, 3); barrel(p, 46, 112); coal(p, 86, 110, 5);
+  }
+  function wkLive(p, st) {
+    const col = st.col, t = st.t, wk = work(st), { y1, cx, cy } = WK, sp = wk ? 1.4 : 0.35;
+    // the gear train on the front, meshing
+    gearAt(p, 16, y1 + 1.2, 14, 12.5, 22, t * sp, BRASS, { spokes: 6, db: 2 });
+    gearAt(p, 31, y1 + 1.4, 21, 5.4, 10, -t * sp * 2.3 + 0.16, BRASS, { spokes: 4, db: 2.2 });
+    gearAt(p, 30.5, y1 + 1.4, 8, 4, 8, -t * sp * 3.1, "#b88a40", { spokes: 0, db: 2.2 });
+    // the spider prototype swinging on its chain
+    const sw = Math.sin(t * 0.9) * 1.6, sx = 18 + sw, sz = 13;
+    p.seg(18, 100, 26, sx, 100, sz + 3.5, "#2a2a2e", 0.35);
+    p.ell(sx, 100, sz, 4.2, 3.4, 2.6, BRASS, { spec: true });
+    p.ball(sx + 3.6, 100, sz + 0.5, 1.6, BRASSDK, { spec: true });
+    p.ball(sx + 4.8, 100.8, sz + 0.8, 0.5, col, { emit: true, ol: false });
+    for (let i = 0; i < 4; i++) for (const s of [-1, 1]) { const lx = sx - 2.6 + i * 1.8, k = Math.sin(t * 2 + i) * 0.6; p.chain([[lx, 100 + s * 2.6, sz], [lx + 0.6, 100 + s * 5, sz + 1.5], [lx + 0.8 + k, 100 + s * 6.2, sz - 4]], 0.45, 0.3, IRONDK); }
+    // the coil: sparks and arcs while it works, a crackle at the top now and then otherwise
+    const tz = 52, on = wk || (t * 1.3) % 3 < 0.25;
+    if (on) {
+      const R = OB.rng(Math.floor(t * 14));
+      for (let k = 0; k < (wk ? 3 : 1); k++) {
+        const a = R() * TAU, len = 8 + R() * 8, pts = [[cx, cy - 2, tz]];
+        for (let j = 1; j <= 5; j++) { const u = j / 5; pts.push([cx + Math.cos(a) * len * u + (R() - 0.5) * 2.4, cy - 2 + Math.sin(a) * len * u * 0.8 + (R() - 0.5) * 2.4, tz + (R() - 0.3) * 4 * u - u * u * 6]); }
+        for (let j = 0; j < 5; j++) p.seg(...pts[j], ...pts[j + 1], "#e8f4ff", 0.5, { emit: true });
+      }
+      p.glow(cx, cy - 2, tz, 12, "#a8d8ff", wk ? 0.65 : 0.4);
+    }
+    p.emit("smoke", 56, 28, 65, wk ? 1 : 0.45);
+    if (wk) p.emit("spark", 15, y1 + 2, 4, 0.5);
+    damage(p, st, [slopeHole(46, 78, 30, 11, 10, 0.5, 6)]);
+  }
+  OB.building("works", { h: 55, body: bodyOf(wkYard, wkParts), live: wkLive, hit: 24, cons: cons([6, 26, 92, 96, 30]) });
+
   // ================================================================== Landmine (1x1)
   // A pressure mine in a patch of turned earth: a brass ring and a pressure cap with three prongs, an arming lamp
   // blinking. Small and nearly invisible, as it should be.
