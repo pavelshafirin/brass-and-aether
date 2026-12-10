@@ -181,9 +181,11 @@ little in an attack-move test (Thornweaver, Stormcaller, Marksman).
   in online games send the same messages.
 * **New order behaviour:** `update_unit` in the `game_c.js` section dispatches on `u.order.t`.
 * **AI behaviour:** the `ai.js` section. The AI only acts through `this.cmd({...})`, the same commands as a player.
-  `think()` runs economy, build order, production, then `detection`, `worker_safety`, `army_control`, `harass_think`
-  and `micro`. What each level does is in `LEVELS` and `SKILL`. Units with an entry in `ai.role` (scout, raid, flee,
-  wounded, or any tag of your own such as `"script"`) are left alone by the army orders. A subclass can override
+  `think()` runs economy, build order, production, then `detection`, `worker_safety`, `army_control` (which calls
+  `regroup_think`: an attacking army stops to mend after a costly fight), `harass_think`, `drop_think` (Dropship raids
+  for plans with `drops`) and `micro`. What each level does is in `LEVELS` and `SKILL`. Units with an entry in
+  `ai.role` (scout, raid, flee, wounded, det, drop, or any tag of your own such as `"script"`) are left alone by the
+  army orders. A subclass can override
   `attack_target(cx, cy)` (where the army goes: returns `{x, y}`) and `defend_point(thr, able)` (where it defends:
   returns `[x, y]`). Check a change with `node dev/aiwatch.js suite` and `node dev/aiwatch.js scen` (see below).
 
