@@ -151,9 +151,11 @@ Small arms (rifles, arrows, gatlings, bites) are held off by armour; `ap` and ta
 
 Static defence beats its own cost in basic troops (about three quarters of it survive) and loses to twice its cost;
 Mortars and Marksmen out-range it, Glimmerwings and Behemoths break it. Gatling Tower: air and light ground; Cannon
-Tower: machines and heavy beasts; Thornspitter: ground; Quillspire: air and detection. Known soft spots: Riflemen
-and Archers with all their researches outgrow Walkers, Boars and (just) Behemoths, and a lone caster army proves
-little in an attack-move test (Thornweaver, Stormcaller, Marksman).
+Tower: machines and heavy beasts; Thornspitter: ground; Quillspire: air and detection. Known soft spots (99 of 105
+`roles` rows hold): Boars lose to massed Archers, Spitters to the Dreadnought, Rocketeers trade only evenly with
+unresearched Behemoths, and a lone caster army proves little in an attack-move test (Thornweaver, Stormcaller,
+Marksman). Research is flat on purpose (three weapon tiers; armour research counts double on units with 3 or more
+armour), so fully researched Riflemen no longer outgrow Walkers and plate.
 
 ## Recipes
 
