@@ -4197,7 +4197,7 @@ Object.assign(Game.prototype, {
     }
     u.abil_cd = spec.cooldown;
     if (spec.energy) u.energy -= spec.energy;
-    this.events.push(["cast", u.id]);
+    this.events.push(["cast", u.id, ab]);          // (the ability's name: the oblique art plays that cast's own pose)
     this.finish(u);
   },
 
@@ -4246,7 +4246,7 @@ Object.assign(Game.prototype, {
     u.fired = 0.4;
     u.abil_cd = sp.cooldown;
     this.events.push(["stomp", u.id, Math.round(u.x), Math.round(u.y), Math.round(r)]);
-    this.events.push(["cast", u.id]);
+    this.events.push(["cast", u.id, "stomp"]);
   },
 
   stat_dmg_mult(u) {

@@ -1,0 +1,46 @@
+<!doctype html>
+<!-- Oblique ("3/4", StarCraft-like) view sample: a small scene, unit turnarounds and buildings drawn in an angled
+     view with procedural canvas art, next to the game's current top-down art (render.js) for comparison.
+     Not part of the game. Serve the repo root (python3 -m http.server) and open /dev/sideview.html
+       ?view=scene|flat|split|turn|bld   the oblique scene, the same scene in the current top-down art, both split by a
+                                         draggable divider, unit turnarounds, buildings close up
+       ?z=1.5  zoom       ?cx=..&cy=..  camera centre (map px)     ?dirs=8|16|0   facings (0: free)     ?t=3  freeze time
+     Keys: 1-5 the views, T toggles oblique / top-down, D cycles 8 / 16 / free facings, space pauses.
+     Drag to pan, wheel to zoom. -->
+<html><head><meta charset="utf-8"><title>Brass &amp; Aether: oblique view sample</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #14110d; color: #e8dcc0; font: 13px Georgia, serif; overflow: hidden; }
+  #bar { position: fixed; left: 0; top: 0; right: 0; height: 34px; display: flex; align-items: center; gap: 6px; padding: 0 10px;
+    background: linear-gradient(#2c241a, #1d1812); border-bottom: 1px solid #5a4a2e; z-index: 2; box-shadow: 0 2px 8px rgba(0,0,0,.5); }
+  #bar b { color: #ecd08a; font-size: 15px; margin-right: 10px; }
+  #bar button { background: #3a3022; color: #e8dcc0; border: 1px solid #6a5634; border-radius: 3px; padding: 4px 10px; font: 12px Georgia, serif; cursor: pointer; }
+  #bar button.on { background: #7d5f24; color: #fff4d8; border-color: #ecd08a; }
+  #bar span { margin-left: auto; color: #a89878; font-size: 12px; }
+  canvas#cv { position: fixed; left: 0; top: 34px; }
+  #cap { position: fixed; left: 10px; bottom: 8px; color: #e8dcc0; text-shadow: 0 1px 2px #000, 0 0 6px #000; font-size: 13px; pointer-events: none; z-index: 2; }
+</style></head>
+<body>
+<div id="bar"><b>Oblique view sample</b>
+  <button data-v="scene">1 Scene (oblique)</button><button data-v="flat">2 Scene (current top-down)</button><button data-v="split">3 Split</button>
+  <button data-v="turn">4 Unit turnarounds</button><button data-v="bld">5 Buildings</button>
+  <button id="dirs">facings: 16</button>
+  <span>drag: pan · wheel: zoom · T: oblique/top-down · space: pause</span></div>
+<canvas id="cv"></canvas>
+<div id="cap"></div>
+<script>window.SV_ERR = []; addEventListener("error", (e) => SV_ERR.push(e.message + " @" + (e.filename || "").split("/").pop() + ":" + e.lineno));</script>
+<script src="../data.js"></script>
+<script src="../render.js"></script>
+<script src="../buildings/kit.js"></script>
+<script src="../buildings/exemplars.js"></script>
+<script src="../buildings/concord_a.js"></script>
+<script src="../buildings/concord_b.js"></script>
+<script src="../buildings/court_a.js"></script>
+<script src="../buildings/court_b.js"></script>
+<script src="../buildings/resources.js"></script>
+<script src="sideview/core.js"></script>
+<script src="sideview/units.js"></script>
+<script src="sideview/buildings.js"></script>
+<script src="sideview/terrain.js"></script>
+<script src="sideview/scene.js"></script>
+<script src="sideview/main.js"></script>
+</body></html>

@@ -32,6 +32,8 @@ async function launch(opt = {}) {
     'user_pref("media.autoplay.blocking_policy", 0);',
     'user_pref("dom.min_background_timeout_value", 4);',
     'user_pref("layout.css.devPixelsPerPx", "1");',
+    'user_pref("browser.cache.disk.enable", false);',                // (pages and scripts under work change between runs:
+    'user_pref("browser.cache.memory.enable", false);',              //  never serve a stale copy from the profile)
   ].join("\n"));
   const ff = spawn(opt.bin || "firefox", ["--headless", "--no-remote", "--profile", prof, "--remote-debugging-port=" + port,
     "--width=" + width, "--height=" + height, "about:blank"], { stdio: ["ignore", "ignore", "pipe"] });

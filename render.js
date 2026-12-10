@@ -459,7 +459,23 @@ const R = (() => {
     });
     return crowns;
   }
-  function terrain(w, h, T, ter, lev, seed, theme) {
+  // a forest tree in the oblique view from the top-down crown sprites: trunk up from its ground point (x, y), the
+  // crown on top, seen a little from the side; shadow: its shadow on the ground too (the terrain painter)
+  function obTree(c, tr, shadow) {
+    const sprites = crownSprites(), z = tr.r0 / CR, cw = CS * z, ch = CS * z * 0.84;
+    const hgt = Math.min(tr.r0 * 1.05, Math.max(4, (tr.cap || 99) - CO * z * 0.84 - 1));
+    const bark = tr.sp === 8 ? "#1c1614" : tr.sp === 7 ? "#5a524c" : "#4a3420";
+    if (shadow) { ellipse(c, tr.x + hgt * 0.7 + 3, tr.y + hgt * 0.25 + 1, tr.r0 * 0.95, tr.r0 * 0.5, "rgba(8,10,4,.32)"); ellipse(c, tr.x + 1, tr.y + 1, 3.5, 1.6, "rgba(8,10,4,.4)"); }
+    line(c, tr.x, tr.y, tr.x + 0.4, tr.y - hgt - 2, bark, 2.8); line(c, tr.x - 0.7, tr.y - 0.5, tr.x - 0.4, tr.y - hgt, "rgba(150,110,70,.45)", 0.8);
+    c.drawImage(sprites[tr.sp][tr.v], tr.x - CO * z, tr.y - hgt - CO * z * 0.84, cw, ch);
+  }
+  // opts.oblique: painted for the oblique view (oblique/view.js): cliff faces turned toward the camera stand as walls
+  // (rock columns and cracks straight down, strata level, lit by how they face the light), faces turned away are
+  // hidden behind their rim, and trees stand up (opts.tree(ctx, x, y, r0, species, variant, cap) draws one with the
+  // oblique art and returns its scale; else obTree). The trees are listed on cv.trees so the game can draw the ones
+  // in front of a unit or building again over it.
+  function terrain(w, h, T, ter, lev, seed, theme, opts) {
+    const OBQ = !!(opts && opts.oblique);
     const TH = THEMES[theme] || THEMES.temperate, BIO = TH.biome;
     const cv = document.createElement("canvas");
     cv.width = w * T; cv.height = h * T;
@@ -489,7 +505,7 @@ const R = (() => {
     const outside = (p) => { const o = new Path2D(); o.rect(-2 * T, -2 * T, w * T + 4 * T, h * T + 4 * T); o.addPath(p); return o; };
     // node paint: put(k, r, g, b) per node, then fill a path with it scaled up smoothly
     const paint = () => { const c = document.createElement("canvas"); c.width = nw; c.height = nh; const x = c.getContext("2d"), img = x.createImageData(nw, nh); return { c, x, img, d: img.data }; };
-    const put = (P, k, r, g, b) => { const o = k * 4; P.d[o] = r; P.d[o + 1] = g; P.d[o + 2] = b; P.d[o + 3] = 255; };
+    const put = (P, k, r, g, b, a) => { const o = k * 4; P.d[o] = r; P.d[o + 1] = g; P.d[o + 2] = b; P.d[o + 3] = a == null ? 255 : a; };
     const fillPaint = (P, path, rule, sc, off) => {
       P.x.putImageData(P.img, 0, 0);
       const pat = ctx.createPattern(P.c, "no-repeat"); sc = sc || s;
@@ -792,23 +808,28 @@ const R = (() => {
         const t = cl(((0.5 - b) + (1.1 - a)) / 1.1);
         tf[q] = t + (fbm(i / 6, j / 6, ns + 41 + k) - 0.5) * 0.18;
         let gx = fA[q + 1] + fB[q + 1] - fA[q - 1] - fB[q - 1], gy = fA[q + nw] + fB[q + nw] - fA[q - nw] - fB[q - nw];
-        const gl = Math.hypot(gx, gy) || 1, lum = 0.76 + 0.3 * (-(gx * LX + gy * LY) / gl);
+        const gl = Math.hypot(gx, gy) || 1;
+        // (oblique: the face is a wall with the outward normal (-gx, -gy) lit by the oblique light, west lit, south a
+        // little dark; a face turned away from the camera fades out, its rim hides it)
+        const lum = OBQ ? 0.86 + 0.55 * ((gx * 0.62 + gy * 0.34) / gl) : 0.76 + 0.3 * (-(gx * LX + gy * LY) / gl);
+        const al = OBQ ? 255 * cl((-gy / gl + 0.55) / 0.4) : 255;
         const band = 0.07 * Math.sin(t * 15 + fbm(i / 5, j / 5, ns + 43) * 7), grain = (hash(i, j, ns + 45) - 0.5) * 0.08;
         const tt = Math.pow(t, 1.25), m = lum + band + grain;
-        put(P, q, mix(top[0], foot[0], tt) * m, mix(top[1], foot[1], tt) * m, mix(top[2], foot[2], tt) * m);
+        put(P, q, mix(top[0], foot[0], tt) * m, mix(top[1], foot[1], tt) * m, mix(top[2], foot[2], tt) * m, al);
       }
       fillPaint(P, face, "evenodd");
       // rock columns: each stretch of rim drops a quad down to the foot, shaded lighter or darker in runs
       const cols = [new Path2D(), new Path2D(), new Path2D(), new Path2D()];
       for (let q = 0; q < sB.length; q += 6) {
-        const nx = sB[q + 4], ny = sB[q + 5]; let d = 0;
+        if (OBQ && sB[q + 5] < 0.15) continue;               // (oblique: only faces toward the camera, columns straight down)
+        const nx = OBQ ? 0 : sB[q + 4], ny = OBQ ? 1 : sB[q + 5]; let d = 0;
         while (d < 48 && fAt(fA, segs2mx(sB, q) + nx * (d + 3), segs2my(sB, q) + ny * (d + 3)) > 0.52) d += 3;
         if (d < 6) continue;
         const tone = vnoise(segs2mx(sB, q) / 10, segs2my(sB, q) / 10, ns + 49 + k), b = tone < 0.3 ? 0 : tone < 0.5 ? 1 : tone < 0.7 ? 2 : 3, p = cols[b];
         p.moveTo(sB[q], sB[q + 1]); p.lineTo(sB[q + 2], sB[q + 3]); p.lineTo(sB[q + 2] + nx * d, sB[q + 3] + ny * d); p.lineTo(sB[q] + nx * d, sB[q + 1] + ny * d); p.closePath();
       }
       ["rgba(20,12,4,.2)", "rgba(20,12,4,.08)", "rgba(255,240,210,.05)", "rgba(255,240,210,.13)"].forEach((c, b) => { ctx.fillStyle = c; ctx.fill(cols[b]); });
-      const onFace = (sg) => (q) => { const x = segs2mx(sg, q), y = segs2my(sg, q); return fAt(fA, x, y) > 0.55 && fAt(fB, x, y) < 0.45; };
+      const onFace = (sg) => (q) => { const x = segs2mx(sg, q), y = segs2my(sg, q); return fAt(fA, x, y) > 0.55 && fAt(fB, x, y) < 0.45 && (!OBQ || fAt(fB, x, y - 6) > fAt(fB, x, y + 6)); };   // (oblique: not on a hidden face)
       for (const lvT of [0.3, 0.62]) {                      // strata: broken ledges following the rim
         const st = []; tcontour(tf, nw, nh, s, lvT, st, true);
         const ok0 = onFace(st), ok = (q) => vnoise(segs2mx(st, q) / 13, segs2my(st, q) / 13, ns + 51 + lvT * 10) > 0.38 && ok0(q);
@@ -817,8 +838,8 @@ const R = (() => {
       }
       const dark = new Path2D(), light = new Path2D();     // vertical cracks down the face
       for (let q = 0; q < sB.length; q += 6) {
-        if (hash(q, k, ns + 47) > 0.22) continue;
-        const nx = sB[q + 4], ny = sB[q + 5], d0 = rnd() * 9, n = 3 + rnd() * 8;
+        if (hash(q, k, ns + 47) > 0.22 || (OBQ && sB[q + 5] < 0.15)) continue;
+        const nx = OBQ ? 0 : sB[q + 4], ny = OBQ ? 1 : sB[q + 5], d0 = rnd() * 9, n = 3 + rnd() * 8;
         let x = segs2mx(sB, q) + nx * d0, y = segs2my(sB, q) + ny * d0;
         dark.moveTo(x, y); light.moveTo(x + 1.1, y + 0.2);
         for (let e = 0; e < n; e++) {
@@ -835,6 +856,8 @@ const R = (() => {
       strokeSegs(sB, (q) => rim(q) && lit(q) > 0.3, "rgba(255,240,200,.5)", 1.5, -0.6);
       strokeSegs(sB, (q) => rim(q) && lit(q) <= 0.3 && lit(q) > -0.4, "rgba(255,236,196,.4)", 1.4, -0.6);
       strokeSegs(sB, (q) => rim(q) && lit(q) <= -0.4, "rgba(250,230,190,.22)", 1.3, -0.6);
+      // (oblique: a rim turned away from the camera is the plateau's far edge against the low ground behind it)
+      if (OBQ) strokeSegs(sB, (q) => sB[q + 5] < -0.3, "rgba(18,12,6,.55)", 1.6, 0.8);
       if (TH.snowy) {
         // snow lying along the lip, deepest where it faces the light, and a few runs of it down the face
         strokeSegs(sB, (q) => rim(q) && vnoise(segs2mx(sB, q) / 9, segs2my(sB, q) / 9, ns + 61) > 0.3, "rgba(246,250,255,.9)", 3.2, -1.2);
@@ -952,6 +975,16 @@ const R = (() => {
         trees.push([px, py, r0, sp, rnd() * 6 | 0, fAt(fF, px, py + r0 + 6) < 0.5]);
       }
       trees.sort((a, b) => a[1] - b[1]);
+      if (OBQ) {
+        // standing up: each on its trunk, the crown no higher than a tile above its forest tile's north edge
+        cv.trees = [];
+        for (const [px, py, r0, sp, v] of trees) {
+          const tr = { x: px, y: py, r0, sp, v, cap: py - Math.floor(py / T) * T + T };
+          tr.s = opts.tree ? opts.tree(ctx, px, py, r0, sp, v, tr.cap) : null;
+          if (tr.s == null) obTree(ctx, tr, true);
+          cv.trees.push(tr);
+        }
+      } else
       for (const [px, py, r0, sp, v, edge] of trees) {
         if (edge) { const bark = sp === 8 ? "#1c1614" : sp === 7 ? "#5a524c" : "#4a3420"; ellipse(ctx, px + 2, py + r0 + 7, 4.5, 2, "rgba(8,10,4,.4)"); line(ctx, px, py + r0 * 0.3, px + 0.5, py + r0 + 7, bark, 2.8); line(ctx, px - 0.7, py + r0 * 0.3, px - 0.5, py + r0 + 6.5, "rgba(150,110,70,.5)", 0.8); }
         const z = r0 / CR;
@@ -2222,7 +2255,7 @@ const R = (() => {
       // flame lance
       line(ctx, -5, 4, 3, 4.5, "#3a3a3a", 1.2);                   // hose
       ctx.save(); ctx.translate(2, 4.5); ctx.rotate(burn ? Math.sin(anim * 5) * 0.12 : moving ? -0.3 + Math.sin(t * 13) * 0.08 : 0); ctx.translate(-2, -4.5);   // the lance sweeps the jet across the target
-      line(ctx, 2, 4.5, 14, 2.5, "#2b2b30", 2.6); rrect(ctx, 12, 1, 4, 3, 1, C.brass);
+      line(ctx, 2, 4.5, 14, 2.5, "#2b2b30", 2.6); rrect(ctx, 12, 1, 4, 3, 1, C.brass); mark(ctx, 16.5, 2.5);
       if (burn) {
         for (let i = 0; i < 7; i++) {
           const k = ((anim * 6 + i / 7) % 1), x = 17 + k * 20, r = 1.8 + k * 4.5;
@@ -2274,7 +2307,7 @@ const R = (() => {
       ctx.save(); ctx.translate(-kick, 0);
       rrect(ctx, -8, 2, 22, 4.2, 2, metal(ctx, 2, 4, 10, C.brass, C.brassLight, C.brassDark), "#3d2b0e", 0.8);
       const glow = shotAge < 0.25 ? 1 - shotAge / 0.25 : 0;
-      circle(ctx, 14, 4.1, 1.6, glow ? `rgba(255,${180 + glow * 60 | 0},80,1)` : "#2a1d0a");
+      circle(ctx, 14, 4.1, 1.6, glow ? `rgba(255,${180 + glow * 60 | 0},80,1)` : "#2a1d0a"); mark(ctx, 14, 4.1);
       rivets(ctx, [[-4, 4.1], [2, 4.1], [8, 4.1]], C.brassDark);
       const load = shotAge > 0.7 && shotAge < 1.5 ? 1 - (shotAge - 0.7) / 0.8 : 0;                         // reloading from the rear
       if (load > 0) { rrect(ctx, -9 - load * 8, 3, 6, 2.2, 1, "#7a2a1a", "#2a0a04", 0.5); circle(ctx, -9 - load * 8, 4.1, 1.1, C.skin); }
@@ -2408,8 +2441,31 @@ const R = (() => {
     ctx.beginPath(); ctx.arc(x, y, r, Math.min(a0, a1), Math.max(a0, a1));
     ctx.strokeStyle = `rgba(255,252,235,${0.5 * k})`; ctx.lineWidth = w || 2.4; ctx.lineCap = "round"; ctx.stroke();
   }
+  // Where a weapon's shot leaves, as drawn: mark(ctx, x, y) at the tip of the weapon; muzzleOf(kind, trel) draws the
+  // unit once (fighting, between shots) on a 1-pixel canvas and returns its first mark in the unit's own frame (x
+  // forward, y to its right, before the unit's scale), so the client starts tracers, flames and smoke there instead
+  // of at a fixed distance out along the aim (which missed every barrel held off-centre or turned on a turret).
+  let markRec = null;
+  function mark(ctx, x, y) {
+    if (!markRec || markRec.p) return;
+    const m = ctx.getTransform();
+    markRec.p = [m.a * x + m.c * y + m.e, m.b * x + m.d * y + m.f];
+  }
+  const mzCache = {};
+  let mzCtx = null;
+  function muzzleOf(kind, trel) {
+    const q = ((Math.round((trel || 0) / TAU * 32) % 32) + 32) % 32, key = kind + q;
+    if (key in mzCache) return mzCache[key];
+    if (!mzCtx) { const c = document.createElement("canvas"); c.width = c.height = 1; mzCtx = c.getContext("2d"); }
+    const keep = shotAge; shotAge = 0.5; markRec = { p: null };
+    mzCtx.setTransform(1, 0, 0, 1, 0, 0);
+    try { mzCtx.save(); unitBody(mzCtx, kind, "#888888", 0, 0, 0, q / 32 * TAU); mzCtx.restore(); } catch (err) { markRec.p = null; }
+    shotAge = keep; const p = markRec.p; markRec = null;
+    return (mzCache[key] = p);
+  }
   // muzzle flash + drifting smoke puff at (x, y) pointing +x, from shotAge
   function muzzle(ctx, x, y, size) {
+    mark(ctx, x, y);
     if (shotAge < 0.07) {
       const f = 1 - shotAge / 0.07;
       circle(ctx, x + size * 0.9, y, size * (0.7 + f * 0.6), `rgba(255,190,70,${0.55 * f})`);
@@ -2467,6 +2523,7 @@ const R = (() => {
     ctx.restore();
     for (let i = 0; i < 2; i++) { const k = (anim * 0.7 + i * 0.5) % 1; circle(ctx, -15 - k * 10, -5 - k * 3, 1.5 + k * 4, `rgba(60,58,56,${0.3 * (1 - k)})`); }   // coal smoke
     if (vent < 1) circle(ctx, -14 - vent * 8, 4 + vent * 3, 3 + vent * 9, `rgba(236,236,232,${0.5 * (1 - vent)})`);                  // the safety valve lifts
+    mark(ctx, 36 + recoil, 0);
     if (shotAge < 0.18) {                                                                      // muzzle blast, venting sideways through the brake
       const f = 1 - shotAge / 0.18, mx = 36 + recoil;
       circle(ctx, mx + 3, 0, 15 * f + 4, `rgba(255,150,50,${0.45 * f})`);
@@ -2493,6 +2550,7 @@ const R = (() => {
     ellipse(ctx, 4, 0, 3.6, 3.2, "rgba(140,220,230,.7)", C.brassDark, 0.8);
     circle(ctx, -1, 0, 2.6, "#5a3a22"); circle(ctx, 0, -1, 0.8, C.brassLight); circle(ctx, 0, 1, 0.8, C.brassLight);
     line(ctx, 7, 3, 13, 3, "#2a2a2e", 1.6);
+    mark(ctx, 15, 3);
     if (shotAge < 0.3 && (shotAge * 30 | 0) % 2 === 0) circle(ctx, 14.5, 3, 2.4, "rgba(255,220,120,.9)");     // a short chattering burst
     if (shotAge < 0.2) line(ctx, 15, 3, 15 + 12 + shotAge * 60, 3, `rgba(255,230,160,${0.8 - shotAge * 4})`, 0.8);
     // main rotor
@@ -2638,6 +2696,7 @@ const R = (() => {
       ctx.beginPath(); ctx.moveTo(tx, -tip); ctx.bezierCurveTo(10.5 + kick, -5.5, 10.5 + kick, 5.5, tx, tip); ctx.strokeStyle = "#4a2e16"; ctx.lineWidth = 1.9; ctx.stroke();
       ctx.strokeStyle = "#8a6a44"; ctx.lineWidth = 0.6; ctx.stroke();
       line(ctx, 9.7 + kick, -1, 9.7 + kick, 1, "#c8b88a", 1.4);                                            // grip wrap
+      mark(ctx, 10.5 + kick, 0);
       line(ctx, tx, -tip, nx, 0, "#ddd6c0", 0.45); line(ctx, nx, 0, tx, tip, "#ddd6c0", 0.45);
       const arrow = (ax, ay, ang) => {
         ctx.save(); ctx.translate(ax, ay); ctx.rotate(ang);
@@ -2795,6 +2854,7 @@ const R = (() => {
     ellipse(ctx, 3, 0, 5.8, 4.8, org(ctx, 3, 0, 5.8, "#5a4630"), "#1a120a", 0.9);
     line(ctx, -1.5, 0, 6, 0, "rgba(20,12,6,.4)", 0.7);
     for (const sd of [-1, 1]) { ctx.beginPath(); ctx.moveTo(8, sd * 1.4); ctx.quadraticCurveTo(10.6, sd * 1.8, 10.4, sd * 0.4); ctx.strokeStyle = "#1e140a"; ctx.lineWidth = 1.3; ctx.stroke(); }
+    mark(ctx, 10.6, 0);                                                                                       // thorns are flung from between the fangs
     const eg = 0.7 + 0.3 * pulse;
     circle(ctx, 6.4, 0, 3.6, `rgba(190,255,150,${0.12 * eg + cast * 0.12})`);
     for (const [x, y, r] of [[7.3, -1.2, 1.05], [7.3, 1.2, 1.05], [6.1, -2.7, 0.75], [6.1, 2.7, 0.75], [5.2, -1.3, 0.6], [5.2, 1.3, 0.6], [4.4, -2.6, 0.45], [4.4, 2.6, 0.45]]) {
@@ -2900,7 +2960,7 @@ const R = (() => {
     // the witchfire sac, cradled in the forelegs
     // charge: dim right after a throw, brightening through the cooldown, then a bright steady glow once recharged (no flicker)
     const kc = Math.min(1, shotAge / cd), ready = kc >= 1, ch = kc * kc;
-    const sx = 16 - ch * 0.5, rs = (3.3 + ch * 2 + (ready ? 0 : 0.3 * Math.sin(anim * (3 + charge * 16)) * (1 - kc))) * grow;
+    const sx = 16 - ch * 0.5; mark(ctx, 16, 0); const rs = (3.3 + ch * 2 + (ready ? 0 : 0.3 * Math.sin(anim * (3 + charge * 16)) * (1 - kc))) * grow;
     for (const sd of [-1, 1]) line(ctx, 8, sd * 2.6, sx - 1, sd * (rs * 0.7 + 1), "#3a2e20", 1);
     if (rs > 0.3) {
       if (ready) circle(ctx, sx, 0, rs * 3.6, "rgba(170,255,200,.16)");
@@ -3068,6 +3128,7 @@ const R = (() => {
       warpaint(ctx, col, [[-8, -6, -3, -7.5], [-8, 6, -3, 7.5], [-9, -2, -9, 2]], 2.2);                             // team chevrons
       ellipse(ctx, 7, 0, 4 + wd * 0.8, 6 + wd * 0.9, org(ctx, 7, 0, 6, "#6a6440"), "#24221a", 0.8);                // throat bulging with acid
       const gape = h > 0.3 ? h : 0;
+      mark(ctx, 10.6, 0);
       if (gape) ellipse(ctx, 10.4, 0, 1.4 * gape, 3.4 * gape, "#3a4410", "#24221a", 0.6); else line(ctx, 10.2, -3.4, 10.2, 3.4, "#24221a", 1.1);
       circle(ctx, 6.2, -4.2, 1.1, "#2a2410", "#a89850", 0.5); circle(ctx, 6.2, 4.2, 1.1, "#2a2410", "#a89850", 0.5);
       ctx.restore();
@@ -7026,7 +7087,7 @@ const R = (() => {
   // squat; rings and shadows on the ground are ellipses), so the client flattens each unit by this much before turning
   // it to its facing: a tank facing the camera looks shorter than one crossing the screen, like its ring.
   const TILT = 0.86;
-  return { TILT, setBoss: bossSet, setRiderAge: (a) => { riderAge = a; }, setShotAge: (a) => { shotAge = a; }, setAim: (rel, age) => { aimRel = rel; aimAge = age; }, bloomLayer, bloomDraw, terrain, mapPreview, minimap, coal, vent, unit, unitScale, unitDecor, airShadow, hpBar, scorchSprite, building, scaffold, icon, resIcon, circle, ellipse, line, rrect, gear, shade, C, TAU };
+  return { TILT, setBoss: bossSet, setRiderAge: (a) => { riderAge = a; }, setShotAge: (a) => { shotAge = a; }, setAim: (rel, age) => { aimRel = rel; aimAge = age; }, bloomLayer, bloomDraw, terrain, obTree, mapPreview, minimap, coal, vent, unit, unitScale, muzzleOf, unitDecor, airShadow, hpBar, scorchSprite, building, scaffold, icon, resIcon, circle, ellipse, line, rrect, gear, shade, C, TAU };
 })();
 
 // ---------- co-op missions: the rail lines, painted as their own layer onto a finished terrain canvas (game.js
