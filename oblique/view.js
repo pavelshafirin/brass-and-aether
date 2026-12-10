@@ -120,10 +120,14 @@ const OV = (() => {
   // casting (after a cast event), attacking (for the pose's `dur` after a shot, then holding the aim until the
   // weapon's cooldown has passed), walking (phase from the distance walked), flying (a loop) or idle (a slow loop).
   // Returns { pose, i (frame), f (0..1), n, dur }
+  // Art may add (README): poses.morph (a Sprig giving itself: e.morph), casts { abilityName: poseName } (the cast
+  // event names the ability: e.castAb), and state(e, now) -> { pose, f } or null, its own choice of pose from the
+  // entity's state (bosses: a roar, a take-off, which gun fired), tried before the usual ones.
   function unitState(e, d, now) {
-    if (e.deathT) { const P = poseOf(d, "death"); return frameOf("death", P, Math.min(0.999, (now - e.deathT) / 1000 / P.dur)); }
+    if (e.deathT) { const nm = e.morph && d.poses && d.poses.morph ? "morph" : "death", P = poseOf(d, nm); return frameOf(nm, P, Math.min(0.999, (now - e.deathT) / 1000 / P.dur)); }
+    if (d.state) { const r = d.state(e, now); if (r) { const P = poseOf(d, r.pose); return frameOf(r.pose, P, P.loop ? ((r.f % 1) + 1) % 1 : Math.max(0, Math.min(0.999, r.f))); } }
     const sinceShot = e.fireT ? (now - e.fireT) / 1000 : 99;
-    const cname = e.castT && d.poses ? castPose(d) : null;
+    const cname = e.castT && d.poses ? (d.casts && e.castAb && d.casts[e.castAb]) || castPose(d) : null;
     if (cname) { const P = poseOf(d, cname), f = (now - e.castT) / 1000 / P.dur; if (f < 1) return frameOf(cname, P, f); }
     const A = poseOf(d, "attack"), moving = e.fl & 1;
     if (sinceShot < A.dur) return frameOf("attack", A, sinceShot / A.dur);
@@ -205,11 +209,14 @@ const OV = (() => {
   // Where a shot leaves: the art marks a named point (p.mark("muzzle", x, y, z)) in the frame its attack starts
   // from; `weapons` maps a weapon name to a mark name ("muzzle" by default). Returns [x, y, z]: the map point under
   // the muzzle and its height (real px), or null (no oblique art: the caller uses the top-down muzzle).
-  function muzzle(e, weapon, col) {
+  // Art with several guns that turn on their own may answer itself: muzzleAt(e, weapon, x1, y1, x2, y2) -> [x, y, z]
+  // or null (the shot's ends tell it which gun fired and where it aims).
+  function muzzle(e, weapon, col, x1, y1, x2, y2) {
     if (!on || !e) return null;
     if (e.isBld) return bldMuzzle(e, weapon);
     const d = OB.UNITS[e.kind]; if (!d) return null;
     e.obW = weapon;                                    // the weapon of its latest shot, for art whose variant shows it
+    if (d.muzzleAt) { const r = d.muzzleAt(e, weapon, x1, y1, x2, y2); if (r) return r; }
     const name = (d.weapons && d.weapons[weapon]) || "muzzle", dir = dirOf(e.face || 0), v = variantOf(d, e);
     const P = poseOf(d, "attack"), st = frameOf("attack", P, 0);
     const sp = unitSprite(e.kind, col || "#888", dir, st, v, true);

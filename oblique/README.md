@@ -91,6 +91,10 @@ zoom steps), never per game frame, so detail is cheap at run time; keep frame co
 | `weapons` | `{ weaponName: markName }`: which mark each weapon fires from (default `"muzzle"`) |
 | `variant(e)` | extra state baked as separate sprites: a turret's angle to the hull (`ironclad`), a mode (`boar` charging); `e.obW` is the weapon of the unit's latest shot (set when its muzzle is asked for) |
 | `castPose` | the pose a cast plays (default `"cast"` or the first non-standard pose) |
+| `casts` | `{ abilityName: poseName }`: a pose per ability (the sim's `cast` event names it: `e.castAb`), e.g. `{ thornwall: "wall", bloomheal: "bloom" }` |
+| `poses.morph` | played instead of `death` when a Sprig gives itself to a building or to the Bloom (`e.morph`) |
+| `state(e, now)` | optional: `{ pose, f }` or null, the art's own choice of pose from the entity's state, tried first (bosses: a roar, a take-off, which of several guns fired) |
+| `muzzleAt(e, weapon, x1, y1, x2, y2)` | optional: `[x, y, z]` (map point and height) or null, for art with several guns that turn on their own (the shot's ends say which fired) |
 | `live(p, s)` | optional per-frame drawing over the sprite (`s.now`, `s.e`); use sparingly |
 
 **Poses and timing** (view.js `unitState`):
