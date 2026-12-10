@@ -169,6 +169,13 @@ night). The ground is lit a little darker than buildings and units, so the whole
 Emissive paint in the sprite (lit windows, glowing orbs, a furnace mouth) stays the art's job: draw it bright, the light
 map dims it with everything else and the light you give it brings it back.
 
+**Two ways to give light.** (1) **`p.light(x, y, z, r, col, a, { night, cone, glow })`** in any drawing (`body`,
+`consBody`, a turret's `draw`, a unit's `draw`, `live`, `cons`, a prop's `draw`): recorded like a mark and baked with
+the sprite, so it costs nothing to look up and follows the frame, the facing and the pen's transform exactly (a row of
+lit windows in a body, a maw that glows as the jaw opens, a furnace door in one frame of a pose). The best choice for
+everything that belongs to a frame of the art. (2) **`lights(st)`** on the def, called every frame, for light that
+changes faster than the baked frames (a sweeping searchlight, a flicker, a turret's aim): the same fields as below.
+
 **`lights(st)`** (buildings, units; props too: `lights({ v, t })`) returns an array of lights in the def's local frame,
 real px, like the body (units: x forward, y right, z up, before `sc`; an aircraft's `alt` is added for you):
 

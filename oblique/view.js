@@ -108,7 +108,7 @@ const OV = (() => {
     if (mode !== "shadow") p.flush();
     const dt = performance.now() - t0;
     spent += dt; baked++; stats.bakes++; stats.bakeMs += dt;
-    return { cv, ax: ax * k, ay: ay * k, k, marks: p.marks, emits: p.emits };
+    return { cv, ax: ax * k, ay: ay * k, k, marks: p.marks, emits: p.emits, lights: p.lights.length ? p.lights : null };
   }
 
   // ---------------------------------------------------------------- units
@@ -208,21 +208,26 @@ const OV = (() => {
     ctx.drawImage(sp.cv, X - sp.ax / sp.k, Y - sp.ay / sp.k, sp.cv.width / sp.k, sp.cv.height / sp.k);
     let ls = null;
     const lstate = () => ls || (ls = Object.assign(drawState(d, col, dirOf(e.face || 0), st, variantOf(d, e)), { now: now / 1000, e }));
+    let liveLights = null;
     if (d.live) {
       const p = new OB.Pen(ctx, 1, X, Y - (d.alt ? d.alt * C : 0), "lit");
       p.rz(yawOfDir(dirOf(e.face || 0))); if (d.sc) p.sc(d.sc);
       d.live(p, lstate());
       p.flush();
+      if (p.lights.length) liveLights = p.lights;
     }
-    // its light (lighting.js): the art's own lights, and its sprite for a rim; once a frame (not again for a hit
-    // flash or a silhouette), not for a cloaked unit (a rim would give it away)
+    // its light (lighting.js): the lights baked with the sprite (p.light), its live overlay's and its def's lights(s),
+    // and its sprite for a rim; once a frame (not again for a hit flash or a silhouette); a cloaked unit's lights are
+    // faint and it gets no rim (that would give it away)
     if (typeof LIGHT !== "undefined" && LIGHT.active() && LIGHT.once(e)) {
-      const cloaked = e.fl & (1 << 16);
+      const cloaked = e.fl & (1 << 16), dim = (list) => cloaked ? list.map((l) => Object.assign({}, l, { a: (l.a == null ? 1 : l.a) * 0.3 })) : list;
+      const flat = { x: X, y: Y - bob, yaw: 0, sc: 1, z0: 0, own: e.id, bob };
+      if (sp.lights) LIGHT.addLocal(dim(sp.lights), flat);
+      if (liveLights) LIGHT.addLocal(dim(liveLights), Object.assign({}, flat, { z0: d.alt || 0 }));
       if (d.lights) {
         let list = null;
         try { list = d.lights(lstate()); } catch (err) { artError(e.kind, "lights", err); }
-        if (list) LIGHT.addLocal(cloaked ? list.map((l) => Object.assign({}, l, { a: (l.a == null ? 1 : l.a) * 0.3 })) : list,
-          { x: X, y: Y - bob, yaw: yawOfDir(dirOf(e.face || 0)), sc: d.sc || 1, z0: d.alt || 0, own: e.id, bob });
+        if (list) LIGHT.addLocal(dim(list), { x: X, y: Y - bob, yaw: yawOfDir(dirOf(e.face || 0)), sc: d.sc || 1, z0: d.alt || 0, own: e.id, bob });
       }
       if (!cloaked) LIGHT.unit(sp, X - sp.ax / sp.k, Y - sp.ay / sp.k, sp.cv.width / sp.k, sp.cv.height / sp.k, X, Y - (topOf(e) - lift(e)) * 0.5 - (d.alt ? d.alt * C : 0), e.id);
     }
@@ -349,7 +354,12 @@ const OV = (() => {
         if (!sp) sp = consSprite(e.kind, col, n, step, true);
         const w = sp.cv.width / sp.k, h = sp.cv.height / sp.k, x0 = X - sp.ax / sp.k, y0 = Y - sp.ay / sp.k;
         ctx.drawImage(sp.cv, x0, y0, w, h);
-        if (d.cons) { const p = new OB.Pen(ctx, 1, X, Y, "lit"); try { d.cons(p, st); } catch (err) { artError(e.kind, "cons", err); } p.flush(); }
+        const lit = typeof LIGHT !== "undefined" && LIGHT.active() && LIGHT.once(e);
+        if (lit && sp.lights) LIGHT.addLocal(sp.lights, { x: X, y: Y, own: e.id });
+        if (d.cons) {
+          const p = new OB.Pen(ctx, 1, X, Y, "lit"); try { d.cons(p, st); } catch (err) { artError(e.kind, "cons", err); } p.flush();
+          if (lit && p.lights.length) LIGHT.addLocal(p.lights, { x: X, y: Y, own: e.id });
+        }
         return [[x0, y0, x0 + w, y0 + h], []];
       }
       const sp = bldSprite(e.kind, col, n, v, false) || bldSprite(e.kind, col, n, v, true);
@@ -367,14 +377,17 @@ const OV = (() => {
     const w = sp.cv.width / sp.k, h = sp.cv.height / sp.k, x0 = X - sp.ax / sp.k, y0 = Y - sp.ay / sp.k;
     ctx.drawImage(sp.cv, x0, y0, w, h);
     const emits = [];
+    // its light (lighting.js): what the body, the turret and the live overlay drew with p.light, and lights(st)
+    const lit = !o.ghost && typeof LIGHT !== "undefined" && LIGHT.active() && LIGHT.once(e);
+    if (lit && sp.lights) LIGHT.addLocal(sp.lights, { x: X, y: Y, own: e.id });
     if (d.turret) {
       const st = turretState(e, d, now), dir = dirOf(e.face || 0);
       const ts = bldTurret(e.kind, col, dir, st, false) || bldTurret(e.kind, col, dir, { pose: "idle", i: 0, f: 0, n: 1 }, true);
       const [tx, ty] = turretAt(e, d.turret);
       ctx.drawImage(ts.cv, tx - ts.ax / ts.k, ty - ts.ay / ts.k, ts.cv.width / ts.k, ts.cv.height / ts.k);
+      if (lit && ts.lights) LIGHT.addLocal(ts.lights, { x: X + d.turret.at[0], y: Y + d.turret.at[1] * S, z0: d.turret.at[2], own: e.id });
     }
-    const lit = !o.ghost && d.lights && typeof LIGHT !== "undefined" && LIGHT.active() && LIGHT.once(e);
-    if ((d.live || lit) && !o.ghost) {
+    if ((d.live || (lit && d.lights)) && !o.ghost) {
       // the state live() and lights() see: aim, the turret's facing as a yaw in the building's frame (real radians,
       // the frame its turret is drawn in), whether or not it has a turret
       const st = Object.assign(bldState(d, e, col, n), { t: now / 1000 + (e.id || 0), work: !!o.work, fl: e.fl || 0, face: e.face || 0,
@@ -384,8 +397,9 @@ const OV = (() => {
         d.live(p, st);
         p.flush();
         for (const m of p.emits) emits.push([X + m.w[0], Y + m.w[1] * S - m.w[2] * C, m.kind, m.n]);
+        if (lit && p.lights.length) LIGHT.addLocal(p.lights, { x: X, y: Y, own: e.id });
       }
-      if (lit) {
+      if (lit && d.lights) {
         let list = null;
         try { list = d.lights(st); } catch (err) { artError(e.kind, "lights", err); }
         if (list) LIGHT.addLocal(list, { x: X, y: Y, yaw: 0, sc: 1, own: e.id });
@@ -443,7 +457,8 @@ const OV = (() => {
     // a prop's moving parts (an aether vent's pulse and vapour), drawn every frame over its sprite
     const d = OB.PROPS[kind];
     if (d && d.live) { const p = new OB.Pen(ctx, s, x, y, "lit"); d.live(p, { v, t: performance.now() / 1000 }); p.flush(); }
-    // and its light (a vent's glow), if the art gives one
+    // and its light (a vent's glow), if the art gives one (p.light in its drawing, or lights({ v, t }))
+    if (d && sp.lights && typeof LIGHT !== "undefined" && LIGHT.active()) LIGHT.addLocal(sp.lights, { x, y, yaw: 0, sc: s });
     if (d && d.lights && typeof LIGHT !== "undefined" && LIGHT.active()) {
       let list = null;
       try { list = d.lights({ v, t: performance.now() / 1000 }); } catch (err) { artError(kind, "lights", err); }

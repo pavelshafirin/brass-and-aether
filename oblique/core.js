@@ -193,7 +193,7 @@ const OB = (() => {
       this.ctx = ctx; this.k = k; this.ox = ox; this.oy = oy; this.shadow = mode === "shadow";
       this.M = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0]; this.st = []; this.items = []; this.sort = true; this.seq = 0;
       this.ol = Math.max(0.6, Math.min(1.4, k * 0.42));
-      this.marks = {}; this.emits = [];
+      this.marks = {}; this.emits = []; this.lights = [];
     }
     push() { this.st.push(this.M.slice()); return this; }
     pop() { this.M = this.st.pop(); return this; }
@@ -218,6 +218,18 @@ const OB = (() => {
     mark(name, x, y, z) { if (!this.shadow) { const w = this.w(x, y, z); this.marks[name] = { w, s: this.P(w) }; } return this; }
     // ask the game for particles at a local point: kind "smoke" | "darksmoke" | "steam" | "spark" | "ember", n per second
     emit(kind, x, y, z, n) { if (!this.shadow) { const w = this.w(x, y, z); this.emits.push({ kind, w, s: this.P(w), n: n == null ? 1 : n }); } return this; }
+    // a light at a local point (oblique/lighting.js; README: Light): recorded with the drawing like a mark, so a baked
+    // sprite carries its own lights and they follow every frame and facing exactly (a lit window in a body, a maw
+    // glowing as it opens). r: radius (real px, scaled with the pen), col, a: strength 0..1; o: { night: only after
+    // dark, cone: { yaw (local), spread, len }, glow: false (no source spot) }. Shown only at dusk and night.
+    light(x, y, z, r, col, a, o) {
+      if (this.shadow) return this;
+      const w = this.w(x, y, z), m = this.M, k = Math.hypot(m[0], m[4], m[8]);
+      const l = { x: w[0], y: w[1], z: w[2], r: r * k, col, a: a == null ? 1 : a, night: !!(o && o.night), glow: o ? o.glow : undefined };
+      if (o && o.cone) { const d = this.wv(Math.cos(o.cone.yaw || 0), Math.sin(o.cone.yaw || 0), 0); l.cone = { yaw: Math.atan2(d[1], d[0]), spread: o.cone.spread, len: (o.cone.len || 80) * k }; }
+      this.lights.push(l);
+      return this;
+    }
 
     // ellipsoid with semi-axes rx, ry, rz along the local axes. o.clip: [axis, a, b] keeps only the slab a..b along
     // that local axis (a band painted round a body: a belt, a saddle-cloth, armour stripes); o.flat: one colour;
