@@ -609,7 +609,7 @@ function paintTerrain() {
 OV.onChange((on) => {
   if (!G) return;
   paintTerrain();
-  showMsg(on ? "Oblique view (\\ to switch back). Kinds without oblique art yet keep their top-down look." : "Top-down view.", "");
+  showMsg(on ? "Oblique view (\\ for top-down)." : "Top-down view (\\ for oblique).", "");
 });
 // the lighting setting changing between full and the lighter modes grades the ground differently: repaint it once
 LIGHT.onGradeChange(() => { if (G && OV.on) paintTerrain(); });
