@@ -300,7 +300,7 @@ function playGame(job) {
     for (const ev of g.events) {
       const k = ev[0];
       if (k === "shot" && ev[2] === "snipe") { const u = g.ents.get(ev[1]); if (u && u.owner < np) add(st[u.owner].casts, "sniper:snipe", 1); }
-      else if (k === "roar" || k === "inferno" || k === "overdrive" || (k === "flight")) { const u = g.ents.get(ev[1]); if (u && u.owner >= 0 && u.owner < np) add(st[u.owner].casts, u.kind + ":" + k, 1); }
+      else if (k === "roar" || k === "inferno" || k === "overdrive" || k === "flight" || k === "flare") { const u = g.ents.get(ev[1]); if (u && u.owner >= 0 && u.owner < np) add(st[u.owner].casts, u.kind + ":" + k, 1); }
     }
     g.events = [];
     healTick();

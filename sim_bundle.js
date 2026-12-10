@@ -1364,6 +1364,7 @@ class Ent {
     // a Landship's Boiler Overdrive on nearby allies (tick until, attack-speed and move-speed multipliers);
     // fom_t: seconds left during which a fire-on-the-move unit (Steam Walker) keeps its guns turned to tface
     this.od_until = 0; this.od_m = 1; this.od_s = 1; this.fom_t = 0;
+    this.flare_cd = 0;                 // a Town Hall's Signal Flare: seconds until the next one
     // non-None defaults
     this.path = [];
     this.queue = [];
@@ -1494,6 +1495,7 @@ class Game {
     this.bloom_s = new Uint8Array(W * H);      // Bloom strength; uncovered Bloom withers as this runs down
     this.bloom_tiles = new Set();
     this.clouds = [];                          // lingering area effects (Thornweaver's Blight)
+    this.flares = [];                          // Signal Flares burning: {owner, x, y, t (s left), r (px)}
     this.zones = [];                           // Healing Bloom patches (Lumen Oracle): heal and grow Bloom while they last
     this.bloom_dirty = true;
     for (const [k, ox, oy, w, h] of resources) {
@@ -2763,6 +2765,26 @@ Object.assign(Game.prototype, {
           u.abil_cd = u.data.veil.cooldown;
         }
       }
+    } else if (c === "flare") {
+      // Signal Flare (a Town Hall's): a few seconds of sight and cloak detection anywhere on the map. Of the selected
+      // halls, the one that is ready (each has its own cooldown)
+      const b = first(blds, b => b.done && truthy(b.data.flare) && b.flare_cd <= 0);
+      if (!b || !("x" in m) || !("y" in m)) {
+        if (blds.some(b => truthy(b.data.flare))) this.msg(pidx, "The Signal Flare is not ready yet.");
+        return;
+      }
+      const fd = b.data.flare;
+      if (p.coal < fd.cost[0] || p.aether < fd.cost[1]) {
+        this.msg(pidx, p.coal < fd.cost[0] ? "Not enough coal." : "Not enough aether.");
+        return;
+      }
+      p.coal -= fd.cost[0];
+      p.aether -= fd.cost[1];
+      b.flare_cd = fd.cooldown;
+      const x = num(m.x), y = num(m.y);
+      this.flares.push({ owner: pidx, x: x, y: y, t: fd.duration, r: fd.radius * T });
+      this.events.push(["flare", b.id, Math.round(x), Math.round(y), fd.radius, fd.duration, pidx]);
+      this.update_vision();            // (lit at once, not at the next vision pass)
     } else if (c === "addon") {
       // a building's own one-off upgrade (Coal Roots on a Heart Grove)
       const b = first(blds, b => b.done && truthy(b.data.addon) && !b.addon && !b.queue.some(q_ => q_.addon));
@@ -3189,6 +3211,7 @@ Object.assign(Game.prototype, {
     this.orca_yield();                 // idle units step aside for friends walking through
     this.update_projectiles();
     this.update_clouds();
+    if (this.flares.length) { for (const f of this.flares) f.t -= DT; this.flares = this.flares.filter(f => f.t > 0); }
     if (this.coop) this.coop.step();   // co-op mission: trains, waves, objectives (coop.js)
     this.separate();
     this.cleanup();
@@ -3321,6 +3344,7 @@ Object.assign(Game.prototype, {
       return;
     }
     if (b.camo_cd > 0) b.camo_cd -= DT;
+    if (b.flare_cd > 0) b.flare_cd -= DT;
     const br = b.data.brood;
     if (br) {
       b.charges = Math.min(br.max, b.charges + DT * this.speed / br.regen);
@@ -3746,6 +3770,17 @@ Object.assign(Game.prototype, {
           const x = tx + c[k], y = ty + c[k + 1];
           if (0 <= x && x < W && 0 <= y && y < H) { g[y * W + x] = 1; ga[y * W + x] = 1; }
         }
+      }
+    }
+    // Signal Flares: seen from above (no height or woodland rule), and what hides under one is revealed
+    for (const f of this.flares) {
+      if (f.owner >= np) continue;
+      const tx = Math.floor(f.x / T), ty = Math.floor(f.y / T);
+      const c = this.circle(f.r / T);
+      const g = grids[f.owner], ga = agrids[f.owner], dg = dgrids[f.owner];
+      for (let k = 0; k < c.length; k += 2) {
+        const x = tx + c[k], y = ty + c[k + 1];
+        if (0 <= x && x < W && 0 <= y && y < H) { const i = y * W + x; g[i] = 1; ga[i] = 1; dg[i] = 1; }
       }
     }
     // Wisp Mark: the marking player sees around the marked unit
@@ -5572,6 +5607,9 @@ Object.assign(Game.prototype, {
     if (truthy(d.charge)) {
       ab.charge = [rnd(Math.max(0, e.charge_cd), 1), d.charge.cooldown];
     }
+    if (truthy(d.flare) && e.owner >= 0) {
+      ab.flare = [rnd(Math.max(0, e.flare_cd), 1), d.flare.cooldown];
+    }
     if (e.cargo.length) {
       const cg = [];
       for (const i of e.cargo) {
@@ -7125,6 +7163,7 @@ class AI {
     // (except what anti-air and detectors need: an army can do nothing about aircraft or cloaked units without them)
     reserve = this.air_defence(mine, home, counts, reserve);
     reserve = this.detection(mine, army, home, "watchtower", "engineer", reserve);
+    this.flare_think(halls, home);
 
     // --- production
     if (this.sk.adapt) {
@@ -7197,12 +7236,49 @@ class AI {
     return this._cloak || g.tick - (this.seen_cloak ?? -99999) < TICKS(240);
   }
 
+  // Signal Flares from the Town Halls: first against cloaked killers shimmering by our engineers, buildings or army
+  // where no detector sees them (until an Observation Tower stands there; the defenders can shoot while it burns), then
+  // a look at the enemy's main for its tech now and then (a Nightbower seen makes the AI expect cloak and put up its
+  // detectors before the first raid: cloak_expected)
+  flare_think(halls, home) {
+    const g = this.g, p = g.players[this.pidx], now = g.tick, fd = BLDS.hall.flare;
+    if (!fd || this.level === "easy" || !this.sk) return;
+    const ready = halls.filter(h => h.done && h.flare_cd <= 0 && h.data.flare);
+    // (the coal an Observation Tower needs comes first: it is the lasting answer, the flare the stopgap)
+    if (!ready.length || p.coal < fd.cost[0] + (this._det_need ? BLDS.watchtower.cost[0] : 0) || now < (this.flare_t ?? 0)) return;
+    const fire = (x, y, why) => {
+      this.cmd({c: "flare", ids: [minBy(ready, h => Math.hypot(h.x - x, h.y - y)).id], x, y});
+      this.flare_t = now + TICKS(fd.duration);                  // (one at a time)
+      this.stat["flare_" + why] = (this.stat["flare_" + why] ?? 0) + 1;
+    };
+    const mark = [];
+    for (const e of g.ents.values()) if (e.owner === this.pidx && !e.hidden && !e.dead && (e.is_bld || g.is_worker(e) || (e.data.dmg ?? 0) > 0)) mark.push(e);
+    const ghosts = (this.shimmer || []).filter(e => !e.dead && g.ents.has(e.id) && !g.detected_by(this.pidx, e) && ((e.data.dmg ?? 0) > 0 || e.data.lightning)
+                                                     && mark.some(m => Math.hypot(e.x - m.x, e.y - m.y) < 8 * T));
+    if (ghosts.length) {
+      // (over the thickest knot of them)
+      const c = maxBy(ghosts, e => count(ghosts, o => Math.hypot(o.x - e.x, o.y - e.y) < 6 * T));
+      const knot = ghosts.filter(o => Math.hypot(o.x - c.x, o.y - c.y) < 6 * T);
+      fire(sum(knot, o => o.x) / knot.length, sum(knot, o => o.y) / knot.length, "cloak");
+      return;
+    }
+    // a look at their tech: from 3:30, every three minutes, when nothing presses and the coal is there
+    if (now < TICKS(210) || now < (this.flare_scout_t ?? 0) || this._pressed || this._behind || p.coal < 150 + fd.cost[0]) return;
+    const th = [...this.known.values()].filter(k => k.th && this.hostile(k.owner));
+    const tgt = th.length ? maxBy(th, k => Math.hypot(k.x - home.x, k.y - home.y)) : minBy(this.starts.filter(st => !st.seen), st => Math.hypot(st.x - home.x, st.y - home.y));
+    if (!tgt) return;
+    this.flare_scout_t = now + TICKS(180);
+    // (a little past the hall, away from us: the tech goes up behind it more often than in front)
+    const d = Math.hypot(tgt.x - home.x, tgt.y - home.y) || 1;
+    fire(tgt.x + (tgt.x - home.x) / d * 3 * T, tgt.y + (tgt.y - home.y) / d * 3 * T, "scout");
+  }
+
   cloak_expected() {
     // no shimmer yet, but invisible units could be on the way: we saw a Veilblade (or Camouflage), or the tech for
     // them (a Court Sanctum, a Concord Marksman Lodge); or, mid-game with resources to spare, just in case
     const g = this.g, p = g.players[this.pidx], now = g.tick, kt = this.kinds_t || {};
     const recent = (k) => kt[k] != null && now - kt[k] < TICKS(300);
-    if (recent("veilblade") || (recent("sanctum") && now > TICKS(300)) || (recent("lodge") && now > TICKS(480))) return true;
+    if (recent("veilblade") || recent("nightbower") || (recent("sanctum") && now > TICKS(300)) || (recent("lodge") && now > TICKS(480))) return true;
     const main = FACTIONS[p.faction].main === "coal" ? p.coal : p.aether;
     return this.level !== "easy" && now > TICKS(540) && main > 600;
   }

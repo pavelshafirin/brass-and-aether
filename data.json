@@ -1439,12 +1439,22 @@
    ],
    "dropoff": true,
    "hotkey": "H",
-   "desc": "The civic heart of your settlement. Trains Engineers, receives resources and researches Pressure Mines. Must stand 3 tiles clear of coal and vents.",
+   "desc": "The civic heart of your settlement. Trains Engineers, receives resources and researches Pressure Mines. Fires a Signal Flare (F) anywhere: 8 s of sight and cloak detection in 7 tiles. Must stand 3 tiles clear of coal and vents.",
    "research": [
     "mines"
    ],
    "faction": "concord",
-   "townhall": true
+   "townhall": true,
+   "flare": {
+    "cost": [
+     50,
+     0
+    ],
+    "cooldown": 75,
+    "duration": 8,
+    "radius": 7,
+    "hotkey": "F"
+   }
   },
   "tenement": {
    "name": "Tenement",

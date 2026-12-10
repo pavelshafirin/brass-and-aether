@@ -1166,6 +1166,13 @@ function handleEvent(ev) {
   } else if (ev[0] === "drop") {
     const [, x, y] = ev;
     if (isVisible(x, y)) { for (let i = 0; i < 4; i++) smoke(x, y, 4, false); sfxAt("mitedrop", x, y); }
+  } else if (ev[0] === "flare") {
+    // Signal Flare: a star climbs from the hall, bursts over the spot and drifts down, lighting a circle (the sim
+    // lights the same circle for its owner: sight and cloak detection for flare.duration seconds)
+    const [, hid, x, y, r, dur, owner] = ev, h = G.ents.get(hid), now = performance.now();
+    if (owner !== G.me && !isVisible(x, y)) return;
+    G.decals.push({ kind: "flare", x, y, r: r * T, t: now, life: dur * 1000, hx: h ? h.x : x, hy: h ? h.y - 30 : y, rise: 600 });
+    sfxAt("rocket", x, y);
   } else if (["roar", "touch", "flight", "sacrifice", "emerge", "inferno", "overdrive"].includes(ev[0])) {
     bossEvent(ev);                                             // boss units (Dragon, Landship)
   } else if (ev[0] === "ward" || ev[0] === "wardbreak") {
@@ -1453,8 +1460,8 @@ function targetCommand(c, wx, wy, t, shift) {
     else { SFX.play("error"); showMsg("Wisp Mark needs an enemy unit as its target.", "bad"); }
     return;
   }
-  if (["entangle", "mirror", "lightning", "roots", "blight", "bloomheal", "thornwall", "inferno"].includes(c)) {
-    cmd({ c, ids, x: wx, y: wy, q }); marker(wx, wy, { entangle: "#8fe07a", mirror: "#b46cff", lightning: "#9fc4ff", roots: "#8fe07a", blight: "#b8d860", bloomheal: "#9ee07a", thornwall: "#c8a060", inferno: "#ff8040" }[c]); return;
+  if (["entangle", "mirror", "lightning", "roots", "blight", "bloomheal", "thornwall", "inferno", "flare"].includes(c)) {
+    cmd({ c, ids, x: wx, y: wy, q }); marker(wx, wy, { entangle: "#8fe07a", mirror: "#b46cff", lightning: "#9fc4ff", roots: "#8fe07a", blight: "#b8d860", bloomheal: "#9ee07a", thornwall: "#c8a060", inferno: "#ff8040", flare: "#ffd27a" }[c]); return;
   }
   if (c === "sacrifice") {
     if (t && t.owner === G.me && t.isBld && D.buildings[t.kind].hatch) { cmd({ c: "sacrifice", ids, tid: t.id, q }); markerEnt(t, "#b46cff"); }
@@ -1974,6 +1981,26 @@ function overdriveAuras(units, t) {
     if (Math.random() < 0.25 && isVisible(ls.x, ls.y)) { const a = Math.random() * R.TAU; steam(ls.x + Math.cos(a) * r * Math.random(), ls.y + Math.sin(a) * r * Math.random()); }
   }
 }
+// Signal Flare: the star's climb from the hall (d.rise ms), then its burst and slow fall over the spot, lighting a
+// soft circle the size of what it reveals, which dims as the flare burns down
+function flareDecal(d, now) {
+  const age = now - d.t;
+  if (age < d.rise) {
+    const f = age / d.rise, x = d.hx + (d.x - d.hx) * f, y = d.hy + (d.y - 90 - d.hy) * f - Math.sin(f * Math.PI) * 120;
+    R.circle(ctx, x, y, 3, "#fff4d0");
+    R.circle(ctx, x, y, 7, "rgba(255,210,120,.35)");
+    return;
+  }
+  const f = Math.min(1, (age - d.rise) / Math.max(1, d.life - d.rise)), glow = (1 - f) * (0.85 + 0.15 * Math.sin(now / 70));
+  const g = ctx.createRadialGradient(d.x, d.y, 0, d.x, d.y, d.r);
+  g.addColorStop(0, `rgba(255,236,180,${0.22 * glow})`); g.addColorStop(0.7, `rgba(255,210,130,${0.1 * glow})`); g.addColorStop(1, "rgba(255,200,120,0)");
+  ctx.fillStyle = g; ctx.beginPath(); ctx.arc(d.x, d.y, d.r, 0, Math.PI * 2); ctx.fill();
+  R.circle(ctx, d.x, d.y, d.r, null, `rgba(255,220,150,${0.35 * glow})`, 1.2);
+  const sy = d.y - 90 * (1 - f) - 6;            // the star itself drifts down as it burns
+  R.line(ctx, d.x, sy - 10, d.x, sy, `rgba(220,220,220,${0.4 * glow})`, 1);
+  R.circle(ctx, d.x, sy, 9, `rgba(255,220,140,${0.4 * glow})`);
+  R.circle(ctx, d.x, sy, 3.5, `rgba(255,250,225,${glow})`);
+}
 function bossEvent(ev) {
   const k = ev[0];
   if (k === "roar") {
@@ -2187,6 +2214,13 @@ function currentButtons() {
     slots[d.addon.slot || 10] = { kind: "addonCmd", icon: R.icon("addonCmd"), hotkey: d.addon.hotkey, name: d.addon.name, cost: d.addon.cost, time: d.addon.time, desc: d.addon.desc,
       poor: !costOk(d.addon.cost), act: "addon" };
   }
+  if (d.flare) {
+    // Signal Flare: each Town Hall has its own cooldown; the button is ready while any selected hall is
+    const fl = d.flare, cd = abilCd(sel.filter((e) => e.kind === b.kind && !(e.extra && e.extra.p !== undefined)), "flare");
+    slots[10] = { kind: "flareCmd", icon: R.icon("flareCmd"), hotkey: fl.hotkey, name: "Signal Flare", cost: fl.cost, act: "target", cmd: "flare", cd,
+      desc: `Fire a flare over any spot on the map: for ${fl.duration}s you see ${fl.radius} tiles round it, cloaked units and mines included. ${fl.cooldown}s cooldown (each Town Hall has its own).`,
+      poor: !costOk(fl.cost), locked: !(cd && cd[0] <= 0) };
+  }
   // refit: offered while any selected member of the family can still be refitted (and isn't busy)
   const refitter = sel.find((e) => e.isBld && famKind(e) === famKind(b) && D.buildings[e.kind].convert && !(e.extra && (e.extra.q || e.extra.p !== undefined)));
   if (refitter) {
@@ -2208,6 +2242,7 @@ function pressButton(b, shift = false) {
   if (b.act === "target") {
     if (b.needRes) { SFX.play("error"); showMsg("Requires " + b.needRes + ".", "bad"); return; }
     if (b.poor && ["entangle", "lightning", "roots", "blight", "bloomheal", "wispmark", "thornwall"].includes(b.cmd)) { SFX.play("error"); showMsg("Not enough energy.", "bad"); return; }
+    if (b.poor && b.cmd === "flare") { SFX.play("error"); showMsg("Not enough coal.", "bad"); return; }
     if (b.locked) { SFX.play("error"); showMsg(b.cd ? "Not ready yet." : "Nothing to unload.", "bad"); return; }
     G.mode = { type: "target", cmd: b.cmd };
   }
@@ -2854,6 +2889,7 @@ function frame(now) {
     const a = Math.max(0, 1 - (now - d.t) / (d.life || 30000));
     ctx.globalAlpha = a;
     if (d.kind === "fireground" || d.kind === "inferno" || d.kind === "overdrive") { bossDecal(d, now, dt); ctx.globalAlpha = 1; continue; }
+    if (d.kind === "flare") { ctx.globalAlpha = 1; flareDecal(d, now); continue; }
     if (d.kind === "scorch") {
       ctx.globalAlpha = Math.min(1, a * 1.6) * 0.85;
       const sp = R.scorchSprite(d.seed);
