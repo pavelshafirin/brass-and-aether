@@ -243,7 +243,10 @@
     // aether crystals, cyan and violet, grown from the crust
     if (cr) for (const [x, y, h, c] of [[cx - 30, cy - 12, 18, "#8ae8ff"], [cx + 27, cy - 18, 22, "#b8a0ff"], [cx + 32, cy + 12, 14, "#8ae8ff"], [cx - 25, cy + 18, 15, "#c8b0ff"], [cx + 4, cy - 30, 12, "#a8f0ff"], [cx - 6, cy + 30, 11, "#b8a0ff"]]) {
       for (let k = 0; k < 3; k++) cr(p, x + (k - 1) * 2.4, y + (k % 2) * 1.6, 0.5, h * (1 - k * 0.25) + R() * 2, 1.8 + (2 - k) * 0.4, c, { lean: (k - 1) * 0.35, a0: R() * 3, glint: k === 0 });
+      if (p.light) p.light(x, y, h * 0.5, 26, c, 0.4);
     }
+    // its light at dusk and night (baked with the sprite): the fissure's cold blaze over the crust and whatever stands near
+    if (p.light) { p.light(cx, cy, 4, 90, "#8fd0ff", 0.85); p.light(cx, cy, 2, 30, "#f0fcff", 0.6, { glow: false }); }
   }
   function ventLive(p, st) {
     const t = st.t, { cx, cy } = VT, pu = 0.55 + 0.45 * Math.sin(t * 1.8);
