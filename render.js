@@ -7063,6 +7063,14 @@ const R = (() => {
     else if (kind === "markCmd") { circle(ctx, 0, 0, 13, "rgba(140,200,255,.25)"); ellipse(ctx, 0, 0, 12, 7, "#e8f4ff", "#3a5a8a", 1.5); circle(ctx, 0, 0, 4.5, "#4a8ad0"); circle(ctx, 0, 0, 2, "#0a1420"); for (let i = 0; i < 4; i++) { const a = i / 4 * TAU + 0.4; circle(ctx, Math.cos(a) * 16, Math.sin(a) * 16, 1.6, "#bfe2ff"); } }
     else if (kind === "wallCmd") { for (let i = 0; i < 5; i++) { const x = -14 + i * 7; ctx.beginPath(); ctx.moveTo(x, 12); ctx.quadraticCurveTo(x + 6, -2, x + 2, -14); ctx.strokeStyle = "#5a3a1e"; ctx.lineWidth = 3; ctx.stroke(); for (let k = 0; k < 3; k++) line(ctx, x + 2, 6 - k * 7, x + 6, 3 - k * 7, "#c8b070", 1.2); } line(ctx, -15, 12, 15, 12, "#3a2a14", 2); }
     else if (kind === "veilCmd") { ctx.globalAlpha = 0.35; ellipse(ctx, 6, 2, 12, 6, "#c8c0e8"); ctx.globalAlpha = 1; ctx.beginPath(); ctx.moveTo(-14, 4); ctx.quadraticCurveTo(-4, -14, 12, -6); ctx.quadraticCurveTo(0, -2, -14, 4); ctx.fillStyle = "#7a6a8a"; ctx.fill(); ctx.setLineDash([2, 3]); circle(ctx, 0, 0, 16, null, "#d8d0ff", 1.5); ctx.setLineDash([]); }
+    // Signal Flare: a brass flare pistol's star bursting high, with its trail
+    else if (kind === "flareCmd") {
+      circle(ctx, 4, -8, 11, "rgba(255,210,120,.22)");
+      ctx.beginPath(); ctx.moveTo(-12, 14); ctx.quadraticCurveTo(-8, 0, 3, -7); ctx.strokeStyle = "rgba(255,240,200,.55)"; ctx.lineWidth = 2; ctx.setLineDash([3, 2]); ctx.stroke(); ctx.setLineDash([]);
+      for (let i = 0; i < 8; i++) { const a = i / 8 * TAU; line(ctx, 4 + Math.cos(a) * 3, -8 + Math.sin(a) * 3, 4 + Math.cos(a) * 9, -8 + Math.sin(a) * 9, "#ffd27a", 1.6); }
+      circle(ctx, 4, -8, 3.5, "#fff4d0", "#e08a20", 1);
+      rrect(ctx, -15, 10, 10, 5, 1.5, C.brass, "#3a2a14", 1); rrect(ctx, -12, 14, 4, 6, 1, "#6e4c2c");
+    }
     else if (kind === "addonCmd") { for (let i = 0; i < 6; i++) { const a = Math.PI * 0.1 + i / 5 * Math.PI * 0.8; ctx.beginPath(); ctx.moveTo(0, -2); ctx.quadraticCurveTo(Math.cos(a) * 8, -2 + Math.sin(a) * 6, Math.cos(a) * 15, 4 + Math.sin(a) * 10); ctx.strokeStyle = "#1c1814"; ctx.lineWidth = 3; ctx.stroke(); } circle(ctx, 0, -6, 7, "#2a2622", "#5a5048", 1.2); circle(ctx, -2, -8, 2, "#6a6058"); }
   }
 

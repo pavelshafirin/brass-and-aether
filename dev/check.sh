@@ -1,6 +1,7 @@
 #!/bin/sh
 # One command to check a checkout before committing or after a merge: syntax, data files in step, every fixed map
-# builds, and a short AI game on each map (no exception, no NaN positions). Needs node and python3 on PATH.
+# builds, a short AI game on each map (no exception, no NaN positions) and a quick sustain bench (dev/r2_sustain.js).
+# Needs node and python3 on PATH.
 #   sh dev/check.sh [minutes per soak game, default 6]
 cd "$(dirname "$0")/.." || exit 1
 M="${1:-6}"; fail=0
@@ -19,5 +20,7 @@ for spec in "CF 2" "IE 2" "RG 2" "TS 3" "FB 4" "TF 4" "HX 4"; do
   out=$(node dev/soak.js . "$1" "$2" "$M" 5 2>&1 | tail -3); echo "$out" | tail -1
   echo "$out" | grep -q '"nan":0' || { echo "SOAK FAILED on $1"; echo "$out"; fail=1; }
 done
+# healing across several fights (a measurement, not a pass/fail check: compare it with the previous commit)
+node dev/r2_sustain.js . --reps 1 --pauses 0,20 --case surgeon || fail=1
 [ $fail = 0 ] && echo "ALL CHECKS PASSED" || echo "SOME CHECKS FAILED"
 exit $fail

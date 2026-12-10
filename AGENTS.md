@@ -166,9 +166,11 @@ Small arms (rifles, arrows, gatlings, bites) are held off by armour; `ap` and ta
 
 Static defence beats its own cost in basic troops (about three quarters of it survive) and loses to twice its cost;
 Mortars and Marksmen out-range it, Glimmerwings and Behemoths break it. Gatling Tower: air and light ground; Cannon
-Tower: machines and heavy beasts; Thornspitter: ground; Quillspire: air and detection. Known soft spots: Riflemen
-and Archers with all their researches outgrow Walkers, Boars and (just) Behemoths, and a lone caster army proves
-little in an attack-move test (Thornweaver, Stormcaller, Marksman).
+Tower: machines and heavy beasts; Thornspitter: ground; Quillspire: air and detection. Known soft spots (99 of 105
+`roles` rows hold): Boars lose to massed Archers, Spitters to the Dreadnought, Rocketeers trade only evenly with
+unresearched Behemoths, and a lone caster army proves little in an attack-move test (Thornweaver, Stormcaller,
+Marksman). Research is flat on purpose (three weapon tiers; armour research counts double on units with 3 or more
+armour), so fully researched Riflemen no longer outgrow Walkers and plate.
 
 ## Recipes
 
@@ -196,9 +198,13 @@ little in an attack-move test (Thornweaver, Stormcaller, Marksman).
   in online games send the same messages.
 * **New order behaviour:** `update_unit` in the `game_c.js` section dispatches on `u.order.t`.
 * **AI behaviour:** the `ai.js` section. The AI only acts through `this.cmd({...})`, the same commands as a player.
-  `think()` runs economy, build order, production, then `detection`, `worker_safety`, `army_control`, `harass_think`
-  and `micro`. What each level does is in `LEVELS` and `SKILL`. Units with an entry in `ai.role` (scout, raid, flee,
-  wounded, or any tag of your own such as `"script"`) are left alone by the army orders. A subclass can override
+  `think()` runs economy, build order, production (with `caster_need`: a minimum of the plan's `casters`), then
+  `detection` and `flare_think` (the Concord's Signal Flare: over shown cloak at home, and every 3 minutes at the enemy's
+  tech), `worker_safety` (workers run from raids, and fight Veilblades a detector shows), `army_control` (which calls
+  `regroup_think`: an attacking army stops to mend after a costly fight), `harass_think`, `drop_think` (Dropship raids
+  for plans with `drops`) and `micro`. What each level does is in `LEVELS` and `SKILL`. Units with an entry in
+  `ai.role` (scout, raid, flee, wounded, det, drop, or any tag of your own such as `"script"`) are left alone by the
+  army orders. A subclass can override
   `attack_target(cx, cy)` (where the army goes: returns `{x, y}`) and `defend_point(thr, able)` (where it defends:
   returns `[x, y]`). Check a change with `node dev/aiwatch.js suite` and `node dev/aiwatch.js scen` (see below).
 
@@ -212,7 +218,12 @@ little in an attack-move test (Thornweaver, Stormcaller, Marksman).
 4. `node dev/bench.js`: movement scenarios (crossing groups, blobs, hold lines, enemy lines, following, ...).
    Run it on the previous commit too (`git worktree add /tmp/prev HEAD~1 && node dev/bench.js /tmp/prev`) and
    compare.
-5. In a browser: `python3 -m http.server 8000` in the repo root, open `http://localhost:8000/`, Connect → Create
+5. For a change to healing, repair, sustain or the AI's regrouping: `node dev/r2_sustain.js` (an army meets four waves
+   with pauses between them, with and without its healers; compare with the previous commit). `dev/check.sh` runs a
+   short version.
+6. For a change to the computer players or unit balance: whole games with `dev/r2_match.js` and `dev/r2_report.js`
+   (see Dev tools), compared with the same jobs on the previous commit.
+7. In a browser: `python3 -m http.server 8000` in the repo root, open `http://localhost:8000/`, Connect → Create
    room → Add AI → Start. Watch the console. (Opening `index.html` from disk also works, through `data.js` and the
    on-page fallback.) The dev tools load `sim_bundle.js` with `vm.runInThisContext` after setting
    `globalThis.GAME_DATA`, and you can do the same in your own scratch scripts.
@@ -236,6 +247,12 @@ little in an attack-move test (Thornweaver, Stormcaller, Marksman).
 * `node dev/match.js . --games 24 --maps CF,IE,FB --matchups CF --minutes 20 --json out.json`: whole AI-vs-AI games
   in parallel: win rates by faction, map and strategy, game length, economy and army over time, tech timings, and
   per unit kind what was made, lost and dealt. `--report out.json` reprints a saved (even unfinished) run.
+* `node dev/r2_match.js . --jobs-file jobs.json --out out.json --jobs 6`: whole AI games (or a scripted plan from
+  `dev/r2_scripts.js` in a seat) with a 10 s timeline, who hurt whom, worker and building losses, tech and scouting
+  timings, casts, and the sustain and utility measures (healing by source and value saved, damage soaked, enemy fire
+  denied, attacks on bases, fights, Relics, cloak and detection). `node dev/r2_report.js out.json [--brief 1]` prints
+  the report and the summary of `docs/faction_design_v2.md` section 6. `node dev/r2_sustain.js`: healing across
+  several fights; `node dev/lab.js`: the composition battle lab.
 * `node dev/econ.js . CF`: income per minute of N workers on a main base, both factions.
 * `node dev/ffx.js <url> --wait 2000 --eval "js" --shot out.png --console`: headless Firefox (no packages: WebDriver
   BiDi over Node's WebSocket). Opens a page, evaluates JavaScript in it, takes PNG screenshots, prints the console.

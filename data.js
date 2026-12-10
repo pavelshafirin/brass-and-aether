@@ -568,13 +568,12 @@ window.GAME_DATA = {
    "weapon": "thorn",
    "targets": "both",
    "hotkey": "R",
-   "desc": "Elf archer with briar-thorn arrows. Quick, light shots at ground and air. Faster than Riflemen (more so on your Bloom) but a little shorter-ranged: pick the fights, don't trade evenly. With Patient Hunter (Glade Court), an archer that holds its fire for two shots' worth of time looses an empowered arrow for 1.5x damage that pierces light armour: hit, step back, hit again.",
+   "desc": "Elf archer with briar-thorn arrows. Quick, light shots at ground and air. Faster than Riflemen (more so on your Bloom) but a little shorter-ranged: pick the fights, don't trade evenly. With Patient Hunter (Glade Court), an archer that holds its fire for two shots' worth of time looses an empowered arrow for 1.5x damage: hit, step back, hit again.",
    "faction": "court",
    "empower": {
     "idleCd": 2,
     "mult": 1.5,
-    "research": "patientHunter",
-    "ap": "light"
+    "research": "patientHunter"
    }
   },
   "sentinel": {
@@ -1602,12 +1601,22 @@ window.GAME_DATA = {
    ],
    "dropoff": true,
    "hotkey": "H",
-   "desc": "The civic heart of your settlement. Trains Engineers, receives resources and researches Pressure Mines. Must stand 3 tiles clear of coal and vents.",
+   "desc": "The civic heart of your settlement. Trains Engineers, receives resources and researches Pressure Mines. Fires a Signal Flare (F) anywhere: 8 s of sight and cloak detection in 7 tiles. Must stand 3 tiles clear of coal and vents.",
    "research": [
     "mines"
    ],
    "faction": "concord",
-   "townhall": true
+   "townhall": true,
+   "flare": {
+    "cost": [
+     50,
+     0
+    ],
+    "cooldown": 75,
+    "duration": 8,
+    "radius": 7,
+    "hotkey": "F"
+   }
   },
   "tenement": {
    "name": "Tenement",
@@ -1687,9 +1696,7 @@ window.GAME_DATA = {
     "infArmor",
     "tonic",
     "longRifles",
-    "breechLoaders",
     "greekFire",
-    "veteranDrill",
     "proxFuses",
     "shapedCharges"
    ],
@@ -1791,10 +1798,10 @@ window.GAME_DATA = {
   "tower": {
    "name": "Gatling Tower",
    "cost": [
-    125,
-    0
+    150,
+    25
    ],
-   "time": 31,
+   "time": 40,
    "hp": 300,
    "armor": 3,
    "size": 2,
@@ -2029,10 +2036,9 @@ window.GAME_DATA = {
     "archer",
     "sentinel"
    ],
-   "desc": "A small forest palace where the fey warriors gather: trains Briar Archers and Thornspears, and researches their upgrades (Patient Hunter and Heartwood Hafts with a Starlit Sanctum, Moonsilver Arrows with a Heartwood Shrine). Veilblades come from a Nightshade Bower.",
+   "desc": "A small forest palace where the fey warriors gather: trains Briar Archers and Thornspears, and researches their upgrades (Patient Hunter and Heartwood Hafts with a Starlit Sanctum). Veilblades come from a Nightshade Bower.",
    "faction": "court",
    "research": [
-    "moonsilverArrows",
     "heartwoodBark",
     "patientHunter"
    ]
@@ -2061,9 +2067,10 @@ window.GAME_DATA = {
    ],
    "research": [
     "wispLanterns",
-    "bloomsong"
+    "bloomsong",
+    "feyArmor"
    ],
-   "desc": "A pool of moonlight where fey casters are called: Lumen Oracles, Stormcallers and Thornweavers. Researches the Oracles' Wisp Mark and, after it, Healing Bloom."
+   "desc": "A pool of moonlight where fey casters are called: Lumen Oracles, Stormcallers and Thornweavers. Researches the Oracles' Wisp Mark and, after it, Healing Bloom, and Barkskin Charms, the armour of every Court unit."
   },
   "sanctum": {
    "name": "Starlit Sanctum",
@@ -2083,10 +2090,9 @@ window.GAME_DATA = {
    ],
    "research": [
     "feyWeapons",
-    "feyArmor",
     "farsight"
    ],
-   "desc": "Crystal shrine of the old stars. Unlocks the Oracle, Stormcaller and Glimmerwing, fey research, and the Glade's and Nightshade Bower's upgrades.",
+   "desc": "Crystal shrine of the old stars. Unlocks the Oracle, Stormcaller and Glimmerwing, fey weapon research, and the Glade's and Nightshade Bower's upgrades.",
    "faction": "court"
   },
   "hollow": {
@@ -2130,11 +2136,10 @@ window.GAME_DATA = {
    ],
    "research": [
     "beastWeapons",
-    "beastArmor",
     "packInstinct",
     "venomGlands"
    ],
-   "desc": "Bone-strewn lair of the alpha. Unlocks the Bog Spitter, Stinger Swarm, Roc and Mossback Behemoth, and beast research.",
+   "desc": "Bone-strewn lair of the alpha. Unlocks the Bog Spitter, Stinger Swarm, Roc and Mossback Behemoth, and beast weapon research.",
    "faction": "court"
   },
   "eyrie": {
@@ -2546,18 +2551,18 @@ window.GAME_DATA = {
   "infWeapons": {
    "name": "Rifled Barrels",
    "cost": [
-    75,
-    75
+    100,
+    100
    ],
-   "time": 54,
+   "time": 75,
    "hotkey": "W",
    "effect": {
     "tag": "infantry",
     "exclude": "worker",
     "dmgPct": 10
    },
-   "desc": "+10% damage per tier (5 tiers).",
-   "tiers": 5
+   "desc": "+10% damage per tier (3 tiers).",
+   "tiers": 3
   },
   "infArmor": {
    "name": "Brigandine Plate",
@@ -2565,23 +2570,24 @@ window.GAME_DATA = {
     100,
     100
    ],
-   "time": 60,
+   "time": 80,
    "hotkey": "A",
    "effect": {
     "tag": "infantry",
     "exclude": "worker",
-    "armor": 1
+    "armor": 1,
+    "plate": true
    },
-   "desc": "+1 armour per tier (3 tiers). Each armour point adds 10% to effective health (5 armour: a third less damage, 10 armour: half).",
+   "desc": "+1 armour per tier (3 tiers), +2 per tier on units whose own armour is 3 or more. Each armour point adds 10% to effective health (5 armour: a third less damage, 10 armour: half).",
    "tiers": 3
   },
   "tonic": {
    "name": "Laudanum Tonic",
    "cost": [
-    100,
-    100
+    150,
+    150
    ],
-   "time": 84,
+   "time": 110,
    "hotkey": "T",
    "effect": {
     "ability": "tonic"
@@ -2591,8 +2597,8 @@ window.GAME_DATA = {
   "longRifles": {
    "name": "Whitworth Sights",
    "cost": [
-    100,
-    75
+    150,
+    150
    ],
    "time": 60,
    "hotkey": "L",
@@ -2604,22 +2610,25 @@ window.GAME_DATA = {
     ],
     "range": 1
    },
-   "desc": "+1 range for Riflemen, Rocketeers and Marksmen."
+   "desc": "+1 range for Riflemen, Rocketeers and Marksmen.",
+   "requires": [
+    "lodge"
+   ]
   },
   "mechWeapons": {
    "name": "High-Pressure Boilers",
    "cost": [
-    75,
-    75
+    100,
+    100
    ],
-   "time": 54,
+   "time": 75,
    "hotkey": "W",
    "effect": {
     "tag": "mech",
     "dmgPct": 10
    },
-   "desc": "+10% damage per tier (5 tiers).",
-   "tiers": 5
+   "desc": "+10% damage per tier (3 tiers).",
+   "tiers": 3
   },
   "mechArmor": {
    "name": "Riveted Plating",
@@ -2627,13 +2636,14 @@ window.GAME_DATA = {
     100,
     100
    ],
-   "time": 60,
+   "time": 80,
    "hotkey": "A",
    "effect": {
     "tag": "mech",
-    "armor": 1
+    "armor": 1,
+    "plate": true
    },
-   "desc": "+1 armour per tier (3 tiers). Each armour point adds 10% to effective health (5 armour: a third less damage, 10 armour: half).",
+   "desc": "+1 armour per tier (3 tiers), +2 per tier on units whose own armour is 3 or more. Each armour point adds 10% to effective health (5 armour: a third less damage, 10 armour: half).",
    "tiers": 3
   },
   "governors": {
@@ -2689,17 +2699,17 @@ window.GAME_DATA = {
   "feyWeapons": {
    "name": "Silverthorn Tips",
    "cost": [
-    75,
-    75
+    100,
+    100
    ],
-   "time": 54,
+   "time": 75,
    "hotkey": "W",
    "effect": {
     "tag": "fey",
     "dmgPct": 10
    },
-   "desc": "+10% damage per tier (5 tiers).",
-   "tiers": 5
+   "desc": "+10% damage per tier (3 tiers).",
+   "tiers": 3
   },
   "feyArmor": {
    "name": "Barkskin Charms",
@@ -2707,13 +2717,15 @@ window.GAME_DATA = {
     100,
     100
    ],
-   "time": 60,
+   "time": 80,
    "hotkey": "A",
    "effect": {
-    "tag": "fey",
-    "armor": 1
+    "faction": "court",
+    "exclude": "worker",
+    "armor": 1,
+    "plate": true
    },
-   "desc": "+1 armour per tier (3 tiers). Each armour point adds 10% to effective health (5 armour: a third less damage, 10 armour: half).",
+   "desc": "Every Court unit, fey and beast: +1 armour per tier (3 tiers), +2 per tier on units whose own armour is 3 or more. Each armour point adds 10% to effective health (5 armour: a third less damage, 10 armour: half).",
    "tiers": 3
   },
   "farsight": {
@@ -2731,36 +2743,24 @@ window.GAME_DATA = {
     ],
     "range": 1
    },
-   "desc": "+1 range for Briar Archers and Stormcallers."
+   "desc": "+1 range for Briar Archers and Stormcallers.",
+   "requires": [
+    "shrine"
+   ]
   },
   "beastWeapons": {
    "name": "Feral Fury",
    "cost": [
-    75,
-    75
+    100,
+    100
    ],
-   "time": 54,
+   "time": 75,
    "hotkey": "W",
    "effect": {
     "tag": "beast",
     "dmgPct": 10
    },
-   "desc": "+10% damage per tier (5 tiers).",
-   "tiers": 5
-  },
-  "beastArmor": {
-   "name": "Thick Hide",
-   "cost": [
-    100,
-    100
-   ],
-   "time": 60,
-   "hotkey": "A",
-   "effect": {
-    "tag": "beast",
-    "armor": 1
-   },
-   "desc": "+1 armour per tier (3 tiers). Each armour point adds 10% to effective health (5 armour: a third less damage, 10 armour: half).",
+   "desc": "+10% damage per tier (3 tiers).",
    "tiers": 3
   },
   "packInstinct": {
@@ -2896,7 +2896,7 @@ window.GAME_DATA = {
     "sanctum"
    ],
    "effect": {},
-   "desc": "Briar Archers: an archer that holds its fire for two shots' worth of time (twice its reload) looses an empowered arrow for 1.5x damage that pierces light armour (a glowing arrow shows it is ready). The answer to machines: hit, step back out of reach, hit again."
+   "desc": "Briar Archers: an archer that holds its fire for two shots' worth of time (twice its reload) looses an empowered arrow for 1.5x damage (a glowing arrow shows it is ready). The answer to machines: hit, step back out of reach, hit again."
   },
   "venomGlands": {
    "name": "Venom Glands",
@@ -2917,10 +2917,10 @@ window.GAME_DATA = {
   "boarCharge": {
    "name": "Thundering Charge",
    "cost": [
-    100,
-    100
+    150,
+    150
    ],
-   "time": 60,
+   "time": 90,
    "hotkey": "C",
    "requires": [
     "den"
@@ -2959,25 +2959,6 @@ window.GAME_DATA = {
    "effect": {},
    "desc": "Rocketeers can fire at aircraft."
   },
-  "breechLoaders": {
-   "name": "Breech-Loading Rifles",
-   "cost": [
-    150,
-    150
-   ],
-   "time": 90,
-   "hotkey": "B",
-   "requires": [
-    "lodge"
-   ],
-   "effect": {
-    "units": [
-     "rifleman"
-    ],
-    "cdPct": -20
-   },
-   "desc": "Riflemen fire 25% faster."
-  },
   "greekFire": {
    "name": "Greek Fire",
    "cost": [
@@ -2998,24 +2979,6 @@ window.GAME_DATA = {
    },
    "desc": "Flame Troopers: +20% damage and 30% wider splash."
   },
-  "veteranDrill": {
-   "name": "Veteran Drill",
-   "cost": [
-    200,
-    200
-   ],
-   "time": 100,
-   "hotkey": "V",
-   "requires": [
-    "lodge"
-   ],
-   "effect": {
-    "tag": "infantry",
-    "exclude": "worker",
-    "hp": 10
-   },
-   "desc": "All infantry: +10 maximum health."
-  },
   "heartwoodBark": {
    "name": "Heartwood Hafts",
    "cost": [
@@ -3035,25 +2998,6 @@ window.GAME_DATA = {
     "armor": 1
    },
    "desc": "Thornspears: +15 maximum health and +1 armour."
-  },
-  "moonsilverArrows": {
-   "name": "Moonsilver Arrows",
-   "cost": [
-    150,
-    150
-   ],
-   "time": 80,
-   "hotkey": "M",
-   "requires": [
-    "shrine"
-   ],
-   "effect": {
-    "units": [
-     "archer"
-    ],
-    "dmgPct": 15
-   },
-   "desc": "Briar Archers: +15% damage."
   },
   "shadowdance": {
    "name": "Shadowdance",
