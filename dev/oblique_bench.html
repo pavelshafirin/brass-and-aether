@@ -49,7 +49,9 @@ function poseList(d) {
 function st(d, pose, i) { const P = Object.assign({ n: 4, dur: 1 }, { idle: { n: 4, dur: 2.4, loop: true }, walk: { n: 8, loop: true }, attack: { n: 4, dur: 0.3 }, death: { n: 6, dur: 0.9 } }[pose] || {}, d.poses && d.poses[pose]); return { pose, i, f: P.loop ? i / P.n : P.n > 1 ? i / (P.n - 1) : 0, n: P.n, dur: P.dur || 1 }; }
 // draw a baked unit frame with its ground point at (x, y), its marks as dots; returns the sprite
 function unitAt(g, kind, col, dir, s, x, y, v) {
-  const d = OB.UNITS[kind], sp = OV.unitSprite(kind, col, dir, s, v || "", true), sh = OV.unitShadow(kind, dir, s, v || "", true);
+  const d = OB.UNITS[kind];
+  if (v == null || v === "") v = d.variant ? String(d.variant({ face: 0, turret: 0, fl: 0 })) : "";   // (a turret straight ahead, not charging)
+  const sp = OV.unitSprite(kind, col, dir, s, v, true), sh = OV.unitShadow(kind, dir, s, v, true);
   g.globalAlpha = 0.26; g.drawImage(sh.cv, x - sh.ax / sh.k, y - sh.ay / sh.k, sh.cv.width / sh.k, sh.cv.height / sh.k); g.globalAlpha = 1;
   g.drawImage(sp.cv, x - sp.ax / sp.k, y - sp.ay / sp.k, sp.cv.width / sp.k, sp.cv.height / sp.k);
   for (const [name, m] of Object.entries(sp.marks)) {
