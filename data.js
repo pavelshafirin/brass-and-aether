@@ -1638,10 +1638,10 @@ window.GAME_DATA = {
   "tower": {
    "name": "Gatling Tower",
    "cost": [
-    125,
-    0
+    150,
+    25
    ],
-   "time": 31,
+   "time": 40,
    "hp": 300,
    "armor": 3,
    "size": 2,
