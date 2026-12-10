@@ -2171,16 +2171,30 @@ const R = (() => {
   }
 
   // ---------- infantry (drawn facing +x, centred at origin)
+  // WW: the legs' pace (radians per second at the unit's own speed; t is its walk clock, game.js walked()), set per
+  // kind in unit() to the cadence of its oblique gait (speed / stride: long running strides, about one and a half a
+  // second for infantry) where that is calmer than the art's own: both views step alike
+  let WW = 13;
+  const wwCache = {};
+  function stepW(kind, fl) {
+    const chg = kind === "boar" && fl & (1 << 18), key = chg ? "boar|c" : kind;
+    let w = wwCache[key];
+    if (w != null) return w;
+    const d = typeof OB !== "undefined" && OB.UNITS && OB.UNITS[kind], u = window.GAME_DATA.units[kind];
+    if (!d || !u || !d.stride) return 13;
+    const st = typeof d.stride === "function" ? d.stride({ fl: chg ? 1 << 18 : 0 }) : d.stride;
+    return (wwCache[key] = TAU * u.speed * 32 / st);
+  }
   function legs(ctx, t, moving, spread, col) {
-    const s = moving ? Math.sin(t * 13) * 3.2 : 0;
+    const s = moving ? Math.sin(t * WW) * 4.2 : 0;
     ellipse(ctx, s, -spread, 3, 1.8, col || "#2a241d");
     ellipse(ctx, -s, spread, 3, 1.8, col || "#2a241d");
     return s;
   }
   function gait(ctx, t, moving) {          // marching: the shoulders counter-swing against the stride and the body bobs
     if (!moving) return;
-    const c = Math.cos(t * 13), b = 1 + c * c * 0.05;
-    ctx.rotate(-Math.sin(t * 13) * 0.1); ctx.scale(b, b);
+    const c = Math.cos(t * WW), b = 1 + c * c * 0.05;
+    ctx.rotate(-Math.sin(t * WW) * 0.1); ctx.scale(b, b);
   }
   function infantry(ctx, kind, col, t, fl, anim) {
     const moving = fl & 1, firing = fl & 2;
@@ -2214,7 +2228,7 @@ const R = (() => {
       ellipse(ctx, 0, 0, 4.5, 6.2, mix("#6b4a2b", col, 0.5), "#2b1d10", 0.8);         // coveralls in the owner's colour
       line(ctx, -3, -5.5, 2, -5.5, col, 2.2);
       // wrench: hauled back over the shoulder, then brought down on the blow; tinkering jiggle while repairing
-      const w = (h > 0 || wd > 0) ? wd * 1.2 - h * 1.1 : (fl & 64) ? Math.sin(anim * 16) * 0.6 : moving ? Math.sin(t * 13) * 0.35 : 0;
+      const w = (h > 0 || wd > 0) ? wd * 1.2 - h * 1.1 : (fl & 64) ? Math.sin(anim * 16) * 0.6 : moving ? Math.sin(t * WW) * 0.35 : 0;
       if (h > 0) swoosh(ctx, 3, 4.5, 8, 1.2, w, h, 1.6);
       ctx.save(); ctx.translate(3, 4.5); ctx.rotate(w);
       line(ctx, 0, 0, 7, 0, "#9ea0a6", 1.6); circle(ctx, 7.5, 0, 1.6, null, "#9ea0a6", 1.2);
@@ -2254,7 +2268,7 @@ const R = (() => {
       rrect(ctx, -2, -5, 5, 10, 2, "#4b3621", "#22170c", 0.6);     // leather apron
       // flame lance
       line(ctx, -5, 4, 3, 4.5, "#3a3a3a", 1.2);                   // hose
-      ctx.save(); ctx.translate(2, 4.5); ctx.rotate(burn ? Math.sin(anim * 5) * 0.12 : moving ? -0.3 + Math.sin(t * 13) * 0.08 : 0); ctx.translate(-2, -4.5);   // the lance sweeps the jet across the target
+      ctx.save(); ctx.translate(2, 4.5); ctx.rotate(burn ? Math.sin(anim * 5) * 0.12 : moving ? -0.3 + Math.sin(t * WW) * 0.08 : 0); ctx.translate(-2, -4.5);   // the lance sweeps the jet across the target
       line(ctx, 2, 4.5, 14, 2.5, "#2b2b30", 2.6); rrect(ctx, 12, 1, 4, 3, 1, C.brass); mark(ctx, 16.5, 2.5);
       if (burn) {
         for (let i = 0; i < 7; i++) {
@@ -2325,7 +2339,7 @@ const R = (() => {
       ctx.save(); gait(ctx, t, moving);
       ellipse(ctx, 0, 0, 4.8, 6.6, "#e8e2cf", "rgba(0,0,0,.4)", 0.8);
       ctx.save(); ctx.beginPath(); ctx.ellipse(0, 0, 4.8, 6.6, 0, 0, TAU); ctx.clip(); ctx.fillStyle = col; ctx.fillRect(-1.2, -7, 3, 14); ctx.restore();   // team tabard
-      const bag = moving ? Math.sin(t * 13) * 1.2 : 0;
+      const bag = moving ? Math.sin(t * WW) * 1.2 : 0;
       rrect(ctx, -2 + bag, 5, 6, 4, 1, "#3d2a18", C.brass, 0.7);
       if (healing) {
         const r = Math.sin(anim * 6) * 0.8;
@@ -2726,14 +2740,14 @@ const R = (() => {
       const pulse = 0.6 + 0.4 * Math.sin(anim * 3), cast = Math.max(hit(0.9), firing ? 0.7 : 0);
       legs(ctx, t, moving, 2.6, "#7a7262");
       ctx.save(); gait(ctx, t, moving);
-      const hem = Math.sin(anim * 2) * 0.6 + (moving ? Math.sin(t * 13) * 1.2 : 0), hx = moving ? -10.5 : -9;
+      const hem = Math.sin(anim * 2) * 0.6 + (moving ? Math.sin(t * WW) * 1.2 : 0), hx = moving ? -10.5 : -9;
       ctx.beginPath(); ctx.moveTo(2, -4.5); ctx.quadraticCurveTo(-6, -7.5, hx, hem); ctx.quadraticCurveTo(-6, 7.5, 2, 4.5); ctx.closePath();
       ctx.fillStyle = org(ctx, -3, 0, 8, "#cdc3a8"); ctx.fill(); ctx.strokeStyle = "#6a624e"; ctx.lineWidth = 0.7; ctx.stroke();   // trailing robe
       ctx.fillStyle = org(ctx, 0, 0, 6, cloak); ctx.beginPath(); ctx.moveTo(2.4, -4.4); ctx.lineTo(-4, -2.2 + hem * 0.3); ctx.lineTo(-4, 2.2 + hem * 0.3); ctx.lineTo(2.4, 4.4); ctx.lineTo(0.5, 0); ctx.closePath(); ctx.fill();   // stole
       // staff thrust up and forward while casting; the lantern swings on its cord and flares
       const sx = 12 + cast * 3, sy = 5 - cast * 4.5;
       line(ctx, -1, 5, sx, sy, "#5a4028", 1.3);
-      const lx = sx + Math.sin(anim * 2.1) * 0.8 + (moving ? Math.sin(t * 13 + 1) * 1.6 : 0), ly = sy + 2.5 - cast * 1.5;
+      const lx = sx + Math.sin(anim * 2.1) * 0.8 + (moving ? Math.sin(t * WW + 1) * 1.6 : 0), ly = sy + 2.5 - cast * 1.5;
       line(ctx, sx, sy, lx, ly, "#3a2a1a", 0.7);
       const glow = Math.min(1, 0.7 + 0.3 * pulse + cast * 0.3);
       rrect(ctx, lx - 1.4, ly - 0.2, 2.8, 3.4, 0.8, `rgba(255,236,170,${glow})`, "#7a6030", 0.6);
@@ -2781,7 +2795,7 @@ const R = (() => {
       legs(ctx, t, moving, 3, "#1c1e24");
       const h = hit(0.45);
       ctx.save(); gait(ctx, t, moving); ctx.translate(h * 1.2, 0);
-      const hem = Math.sin(anim * 2.4) * 0.6 + (moving ? Math.sin(t * 13) * 1.3 : 0) + h * Math.sin(anim * 30) * 0.8;   // robe whips in the static
+      const hem = Math.sin(anim * 2.4) * 0.6 + (moving ? Math.sin(t * WW) * 1.3 : 0) + h * Math.sin(anim * 30) * 0.8;   // robe whips in the static
       ctx.beginPath(); ctx.moveTo(2, -4.6); ctx.quadraticCurveTo(-6, -7, moving ? -10 : -8.5, hem); ctx.quadraticCurveTo(-6, 7, 2, 4.6); ctx.closePath();
       ctx.fillStyle = org(ctx, -3, 0, 8, shade(col, -0.3)); ctx.fill(); ctx.strokeStyle = cloakDk; ctx.lineWidth = 0.7; ctx.stroke();
       circle(ctx, 0, 0, 4.2, org(ctx, 0, 0, 4.2, "#6e6a62"));                                             // fur mantle
@@ -3091,7 +3105,7 @@ const R = (() => {
     }
     if (kind === "boar") {
       // a heavy wild boar: bristling black mane set with thorn-quills, curved tusks, a fringed saddle-cloth in the owner's colour
-      const charge = fl & (1 << 18), g = t * (charge ? 17 : 11), sw = moving || charge ? Math.sin(g) : 0;
+      const charge = fl & (1 << 18), g = t * (charge ? Math.min(17, stepW("boar", fl)) : 11), sw = moving || charge ? Math.sin(g) : 0;
       const cd = cdOf("boar"), h = hit(0.32), wd = wind(cd, 0.45), side = (Math.floor((anim - shotAge) / cd + 0.5) & 1) ? 1 : -1;
       for (const [x, sd, ph] of [[7, -1, sw], [7, 1, -sw], [-7, -1, -sw], [-7, 1, sw]]) { line(ctx, x, sd * 5.5, x + ph * (charge ? 4 : 3), sd * 8.6, "#24180e", 3); ellipse(ctx, x + ph * (charge ? 4 : 3), sd * 9, 1.6, 1.2, "#140c06"); }
       ctx.save(); if (sw) ctx.rotate(Math.sin(g * 2) * 0.03); ctx.translate(-wd * 1.2 + h * 1.5, 0);      // a rolling trot; rocks back, then drives in
@@ -4292,6 +4306,7 @@ const R = (() => {
 
   function unit(ctx, kind, col, t, fl, anim, trel) {
     lightFrom(ctx);
+    WW = Math.min(13, stepW(kind, fl));
     unitBody(ctx, kind, col, t, fl, anim, trel);
     LX = LY = -0.35; LQ = 0;
   }
