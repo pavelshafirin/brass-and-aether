@@ -1080,6 +1080,164 @@
   }
   OB.building("works", { h: 55, body: bodyOf(wkYard, wkParts), live: wkLive, hit: 24, cons: cons([6, 26, 92, 96, 30]) });
 
+  // ================================================================== Steam Foundry and Heavy Foundry (4x4)
+  // A casting hall of brick under a sawtooth roof: slate in the owner's colour, each tooth's glazing turned to the
+  // light (so it shows from the south), ventilator cowls on the ridges; three banded stacks behind; at the west end
+  // the riveted iron cupola furnace with its charging bridge, the tap and a ladle of molten iron; on the south face a
+  // great arched furnace door glowing, banners, gauges. The Steam Foundry's east bay is an iron-ribbed barrel-vault
+  // hangar with a glazed fan over its roller shutter and rails running in; the Heavy Foundry's is an armour-plated
+  // bay in the owner's colour with hazard-striped doors under a lattice gantry crane carrying a hull plate, and a
+  // fourth, taller stack. live: the furnace's glow and sparks, the pour, smoke, the crane.
+  const FD = { x0: 34, x1: 92, y0: 54, y1: 128, zW: 32, rise: 10, fx: 19, fy: 98, fz: 58 };
+  function fdYard(p, st) { yard(p, st, { drains: [[10, 158]], ruts: [109], rutY: 134, extra: (q) => {
+    for (const x of [102, 116]) q.cap(x, 134, 0.5, x, 165, 0.5, 0.6, "#8a8a90", { spec: true, ol: "#2a2a2e" });
+  } }); }
+  // the sawtooth roof over x0..x1, y0..y1: n teeth, each a slate slope rising south to a glazed face
+  function sawtooth(p, col, x0, x1, y0, y1, n, z0, rise) {
+    const d = (y1 - y0) / n;
+    for (let k = 0; k < n; k++) {
+      const ya = y0 + d * k, yb = ya + d, w = x1 - x0;
+      spoly(p, [[x0, ya, z0], [x1, ya, z0], [x1, yb - 0.01, z0 + rise], [x0, yb - 0.01, z0 + rise]], col, { mat: slate(col), cull: true, frame: [[x0, yb, z0 + rise], [1, 0, 0], [0, -d, -rise]], w, h: Math.hypot(d, rise), decor: (ctx, pass) => { if (!pass) { ctx.fillStyle = BRASS; ctx.fillRect(0, 0, w, 0.7); } } });
+      p.poly([[x0, yb, z0 + rise], [x1, yb, z0 + rise], [x1, yb, z0], [x0, yb, z0]], "#8ab0b8", { frame: [[x0, yb, z0 + rise], [1, 0, 0], [0, 0, -1]], w, h: rise, dp: [(x0 + x1) / 2, yb, z0], decor: (ctx, pass) => {
+        if (pass === 0) {
+          const g = ctx.createLinearGradient(0, 0, 0, rise); g.addColorStop(0, "#c8e4ec"); g.addColorStop(1, "#5a7a84"); ctx.fillStyle = g; ctx.fillRect(0, 0, w, rise);
+          ctx.fillStyle = IRONDK; for (let x = 0; x <= w; x += 3.2) ctx.fillRect(x - 0.25, 0, 0.5, rise); ctx.fillRect(0, rise / 2 - 0.2, w, 0.4); ctx.fillRect(0, 0, w, 0.6);
+        } else { ctx.fillStyle = "rgba(255,150,60,.28)"; ctx.fillRect(0, rise * 0.55, w, rise * 0.45); }
+      } });
+      for (const x of [x0 + w * 0.3, x0 + w * 0.7]) { p.vcyl(x, ya + d * 0.55, z0 + rise * 0.6, z0 + rise * 0.6 + 4, 1.4, IRON, { top: false }); p.dome(x, ya + d * 0.55, z0 + rise * 0.6 + 4, 2.2, 1.6, IRONDK); }
+      layer(p);
+    }
+  }
+  function fdParts(p, st, heavy) {
+    const col = st.col, { x0, x1, y0, y1, zW, rise, fx, fy, fz } = FD;
+    for (const x of [48, 63, 78]) stack(p, x, 46, 0, 84, 3.8, { band: 11 });
+    if (heavy) stack(p, 110, 50, 0, 92, 4.8, { band: 10 });
+    layer(p);
+    // the casting hall
+    const plan = rect(x0, y0, x1, y1);
+    walls(p, plan, 0, zW, BRICK, (ctx, w, h, i, pass) => {
+      if (pass === 0) dress(ctx, w, h, { courses: [], soot: true });
+      if (i !== 2) return;
+      for (const x of [5, w - 11]) DECO.win(ctx, x, 6, 6, 18, pass);
+      if (pass === 0) {
+        DECO.banner(ctx, 13, 4, 4, 15, col); DECO.banner(ctx, w - 17, 4, 4, 15, col);
+        ctx.fillStyle = STONE; ctx.beginPath(); ctx.moveTo(w / 2 - 11, h); ctx.lineTo(w / 2 - 11, h - 15); ctx.arc(w / 2, h - 15, 11, Math.PI, 0); ctx.lineTo(w / 2 + 11, h); ctx.fill();
+        ctx.fillStyle = "#2a1408"; ctx.beginPath(); ctx.moveTo(w / 2 - 9.5, h); ctx.lineTo(w / 2 - 9.5, h - 15); ctx.arc(w / 2, h - 15, 9.5, Math.PI, 0); ctx.lineTo(w / 2 + 9.5, h); ctx.fill();
+        ctx.fillStyle = BRASS; ctx.fillRect(w / 2 - 10, 1.6, 20, 1.6); ctx.fillStyle = BRASSDK; for (let x = w / 2 - 9; x < w / 2 + 9; x += 1.6) ctx.fillRect(x, 1.9, 0.8, 1);
+        ctx.save(); ctx.translate(w / 2, h - 27.5); ctx.fillStyle = col; DECO.gear(ctx, 2.2, 8, 0.6); ctx.fill(); ctx.restore();
+      } else {
+        const g = ctx.createLinearGradient(0, h - 25, 0, h); g.addColorStop(0, "rgba(255,150,60,.7)"); g.addColorStop(1, "rgba(255,210,120,.95)"); ctx.fillStyle = g;
+        ctx.beginPath(); ctx.moveTo(w / 2 - 9.5, h); ctx.lineTo(w / 2 - 9.5, h - 15); ctx.arc(w / 2, h - 15, 9.5, Math.PI, 0); ctx.lineTo(w / 2 + 9.5, h); ctx.fill();
+        ctx.fillStyle = "rgba(40,20,8,.7)"; ctx.fillRect(w / 2 - 3, h - 8, 6, 8);
+      }
+    }, { mat: brick, ao: 0.4 });
+    layer(p);
+    sawtooth(p, col, x0, x1, y0, y1, 4, zW, rise);
+    // gauges and a pipe along the front
+    pipe(p, [[x0 + 2, y1 + 1, zW - 4], [x1 - 2, y1 + 1, zW - 4]], 0.7, COP);
+    gauge(p, x0 + 20, y1 + 1.6, 14, 1.4); gauge(p, x1 - 20, y1 + 1.6, 14, 1.4);
+    layer(p);
+    // the cupola furnace and its charging bridge
+    p.vcyl(fx, fy, 0, 8, 13, BRICK, { mat: brick, top: STONED });
+    p.vcyl(fx, fy, 8, fz, 10.5, IRON, { r1: 9.5, mat: ironM, spec: true, top: false, decor: (ctx, at) => { for (let z = 14; z < fz; z += 8) for (let a = -1.45; a <= 1.46; a += 0.2) at(a, z, (c) => { c.fillStyle = "#8a8a90"; c.fillRect(-0.3, -0.3, 0.6, 0.6); }); } });
+    for (const z of [18, 34]) p.vcyl(fx, fy, z, z + 2, 10.3 - (z - 8) / (fz - 8) + 0.3, BRASS, { top: false, spec: true });
+    p.vcyl(fx, fy, 26, 28.5, 10.2, col, { top: false, mat: ironT(col, 0.5) });
+    p.cone(fx, fy, fz, fz + 6, 11.5, IRONDK, { r1: 4, mat: ironM });
+    p.vcyl(fx, fy, fz + 6, fz + 9, 3.6, IRONDK, { top: "#0c0a09" });
+    gauge(p, fx + 4, fy + 10.2, 22, 1.6);
+    p.cap(fx + 8, fy, 44, x0, fy - 6, zW + 4, 1.6, IRON, { db: 2 });
+    for (const dy of [-2.6, 2.6]) p.seg(fx + 8, fy + dy, 47.5, x0, fy - 6 + dy, zW + 7.5, "#2a2a2e", 0.5);
+    // the tap spout, the ladle on its stand, coal and pig iron
+    p.cap(fx + 2, fy + 10, 9, fx + 6, fy + 16, 6, 1.4, IRONDK);
+    p.vcyl(fx + 8, fy + 22, 0, 2, 4, IRONDK, { top: IRON });
+    p.vcyl(fx + 8, fy + 22, 2, 8, 4.4, "#3a3a40", { r1: 5, top: false, mat: ironM });
+    p.ell(fx + 8, fy + 22, 7.9, 4.6, 4.6, 0.01, "#ff9a30", { emit: true, ol: "#2a1a10" });
+    coal(p, 12, 140, 6.5);
+    for (let i = 0; i < 4; i++) p.box(32 + i * 1.6, 146 + i * 0.4, 0.9 + i * 1.6, 5, 1.6, 0.8, "#4a4a50", { bevel: true });
+    lamp(p, 93, 140, 16);
+  }
+  function hangar(p, st) {
+    const col = st.col, x0 = 94, x1 = 124, y0 = 50, y1 = 132, zw = 18, cx = (x0 + x1) / 2, r = (x1 - x0) / 2, N = 8;
+    walls(p, rect(x0, y0, x1, y1), 0, zw, BRICK, (ctx, w, h, i, pass) => { if (pass === 0) dress(ctx, w, h, { courses: [], soot: true }); }, { mat: brick, ao: 0.4 });
+    layer(p);
+    // the iron-ribbed vault, its crown glazed
+    for (let k = 0; k < N; k++) {
+      const a0 = Math.PI - k / N * Math.PI, a1 = Math.PI - (k + 1) / N * Math.PI, P0 = [cx + Math.cos(a0) * r, zw + Math.sin(a0) * r * 0.9], P1 = [cx + Math.cos(a1) * r, zw + Math.sin(a1) * r * 0.9];
+      const glass = k === 3 || k === 4, w = y1 - y0, hh = Math.hypot(P1[0] - P0[0], P1[1] - P0[1]);
+      spoly(p, [[P0[0], y0, P0[1]], [P1[0], y0, P1[1]], [P1[0], y1, P1[1]], [P0[0], y1, P0[1]]], glass ? "#a8d0d8" : col, { mat: glass ? null : ironT(col, 0.5), cull: true, w, h: hh, frame: [[P0[0], y1, P0[1]], [0, -1, 0], [P1[0] - P0[0], 0, P1[1] - P0[1]]], decor: (ctx, pass) => { if (pass) return; ctx.fillStyle = glass ? IRONDK : "rgba(20,20,24,.5)"; for (let y = 0; y <= w; y += glass ? 3 : 9.5) ctx.fillRect(y - 0.3, 0, 0.6, hh); if (glass) { ctx.fillStyle = "rgba(255,255,255,.25)"; ctx.fillRect(0, 0, w, hh * 0.4); } } });
+    }
+    layer(p);
+    // the south end: a brick gable round the arch, the glazed fan and the roller shutter
+    const arc = (rr, n) => Array.from({ length: n + 1 }, (_, i) => { const a = Math.PI - i / n * Math.PI; return [cx + Math.cos(a) * rr, y1, zw + Math.sin(a) * rr * 0.9]; });
+    p.poly([[x0, y1, 0], [x0, y1, zw]].concat(arc(r, 16)).concat([[x1, y1, zw], [x1, y1, 0]]), BRICK, { mat: brick, frame: [[x0, y1, zw + r], [1, 0, 0], [0, 0, -1]], w: x1 - x0, h: zw + r, dp: [cx, y1, 0], decor: (ctx, pass) => {
+      const W = x1 - x0, H = zw + r, ox = W / 2, oy = H - zw;
+      if (pass === 0) {
+        ctx.fillStyle = OB.tintOf(softLam([0, 1, 0])); ctx.fillRect(0, 0, W, H);
+        ctx.fillStyle = STONE; ctx.beginPath(); ctx.arc(ox, oy, r - 1, Math.PI, 0); ctx.arc(ox, oy, r - 3, 0, Math.PI, true); ctx.fill();
+        ctx.fillStyle = "#9ac4cc"; ctx.beginPath(); ctx.arc(ox, oy, r - 3, Math.PI, 0); ctx.fill();
+        ctx.strokeStyle = IRONDK; ctx.lineWidth = 0.5; for (let i = 1; i < 8; i++) { const a = Math.PI + i / 8 * Math.PI; ctx.beginPath(); ctx.moveTo(ox, oy); ctx.lineTo(ox + Math.cos(a) * (r - 3), oy + Math.sin(a) * (r - 3)); ctx.stroke(); }
+        ctx.beginPath(); ctx.arc(ox, oy, (r - 3) * 0.45, Math.PI, 0); ctx.stroke();
+        ctx.fillStyle = "#5a5a62"; ctx.fillRect(ox - r + 4, oy, 2 * r - 8, zw); ctx.fillStyle = "#3a3a40"; for (let y = oy + 1; y < H; y += 1.5) ctx.fillRect(ox - r + 4, y, 2 * r - 8, 0.5);
+        ctx.fillStyle = col; ctx.fillRect(ox - r + 3, oy - 0.8, 2 * r - 6, 1.6);
+      } else { ctx.fillStyle = "rgba(255,180,90,.35)"; ctx.beginPath(); ctx.arc(ox, oy, r - 3, Math.PI, 0); ctx.fill(); }
+    } });
+    layer(p);
+    gearAt(p, x1 - 3, y1 + 2, 4, 3.6, 10, 0.3, IRON, { spokes: 4 });
+  }
+  function heavyBay(p, st) {
+    const col = st.col, x0 = 96, x1 = 124, y0 = 56, y1 = 134, zw = 26;
+    const plan = rect(x0, y0, x1, y1);
+    walls(p, plan, 0, zw, col, (ctx, w, h, i, pass) => {
+      if (pass) return;
+      for (let x = 0; x < w; x += 7) { ctx.fillStyle = "rgba(0,0,0,.35)"; ctx.fillRect(x, 0, 0.5, h); DECO.rivets(ctx, x + 1, 1.2, x + 1, 1); }
+      for (let y = 6; y < h; y += 6.5) { ctx.fillStyle = "rgba(0,0,0,.3)"; ctx.fillRect(0, y, w, 0.5); DECO.rivets(ctx, 1, y + 1.1, w - 1, 2.2); }
+      if (i === 2) {
+        ctx.fillStyle = "#2a2a2e"; ctx.fillRect(3, h - 20, w - 6, 20); ctx.fillStyle = "#4a4a50"; ctx.fillRect(4, h - 19, w / 2 - 4.5, 19); ctx.fillRect(w / 2 + 0.5, h - 19, w / 2 - 4.5, 19);
+        for (let x = 4; x < w - 4; x += 3) { ctx.fillStyle = ((x - 4) / 3) % 2 ? "#1a1a1a" : "#e8c030"; ctx.beginPath(); ctx.moveTo(x, h); ctx.lineTo(x + 3, h); ctx.lineTo(x + 5, h - 3); ctx.lineTo(x + 2, h - 3); ctx.fill(); }
+        DECO.rivets(ctx, 5, h - 17, w - 5, 2.4);
+      }
+    }, { mat: ironT(col, 0.55), ao: 0.35 });
+    layer(p);
+    roof(p, plan, 6, zw, zw + 5, IRONDK, null, { mat: ironM, topCol: col, topMat: ironT(col, 0.5) });
+    layer(p);
+    // the gantry: four lattice legs and two girders the crane bridge runs on
+    const gx0 = 93, gx1 = 127, gy0 = 52, gy1 = 142, gz = 40;
+    for (const x of [gx0, gx1]) for (const y of [gy0, gy1]) {
+      p.box(x, y, gz / 2, 1.2, 1.2, gz / 2, IRONDK, { hard: true, dp: [x, y + 1.2, 0] });
+      for (let z = 0; z < gz - 4; z += 5) p.seg(x - 1.2, y + 1.3, z, x + 1.2, y + 1.3, z + 5, "#5a5a62", 0.35);
+    }
+    for (const x of [gx0, gx1]) { p.cap(x, gy0, gz, x, gy1, gz, 1.3, "#e8c030", { flat: true, db: 2 }); for (let y = gy0 + 4; y < gy1; y += 8) p.seg(x, y, gz - 1, x, y + 4, gz + 1, IRONDK, 0.35, { db: 3 }); }
+  }
+  function fdLive(p, st, heavy) {
+    const col = st.col, t = st.t, wk = work(st), { fx, fy, fz, y1 } = FD;
+    for (const x of [48, 63, 78]) p.emit("smoke", x, 46, 88, wk ? 1 : 0.5);
+    if (heavy) p.emit("darksmoke", 110, 50, 96, wk ? 1 : 0.4);
+    p.emit(wk ? "darksmoke" : "smoke", fx, fy, fz + 10, wk ? 1.2 : 0.4);
+    const k = 0.7 + 0.3 * Math.sin(t * 5) * Math.sin(t * 1.7);
+    p.glow(63, y1 + 0.5, 7, 16, "#ff9a40", (wk ? 0.55 : 0.3) * k);
+    p.glow(fx + 8, fy + 22, 8, 7, "#ffa040", 0.5 * k);
+    if (wk) {
+      // the tap running: a stream of iron from the spout into the ladle, sparks
+      p.cap(fx + 6, fy + 16, 6, fx + 7.5, fy + 20, 8, 0.6, "#ffd080", { emit: true, ol: false });
+      p.emit("spark", fx + 7, fy + 19, 8, 0.6);
+    }
+    lampGlow(p, 93, 140, 16, t);
+    if (heavy) {
+      // the crane bridge running along the gantry with a hull plate on its hook
+      const by = 97 + Math.sin(t * 0.3) * 36, gz = 40;
+      p.cap(93, by, gz + 2, 127, by, gz + 2, 1.5, "#e8c030", { flat: true, db: 4 });
+      p.box(110 + Math.sin(t * 0.5) * 8, by, gz + 3.5, 3, 2.6, 1.6, IRONDK, { db: 5 });
+      const hx = 110 + Math.sin(t * 0.5) * 8, hz = 26 + Math.sin(t * 0.7) * 2;
+      for (const dx of [-1, 1]) p.seg(hx + dx, by, gz + 2, hx + dx * 3, by, hz + 2.5, "#2a2a2e", 0.35, { db: 5 });
+      p.box(hx, by, hz, 7, 3, 1.4, col, { mat: ironT(col, 0.5), bevel: true, db: 6, decor: { t: (c, w, h) => DECO.rivets(c, 1, 1, w - 1, 2) } });
+    } else {
+      p.glow(109, 132.5, 14, 9, "#ffb060", wk ? 0.35 : 0.15);
+    }
+    damage(p, st, [flatHole(56, 76, 30, 6), flatHole(80, 104, 30, 6)]);
+  }
+  OB.building("foundry", { h: 70, body: bodyOf(fdYard, (p, st) => { fdParts(p, st, false); hangar(p, st); }), live: (p, st) => fdLive(p, st, false), hit: 30, cons: cons([10, 54, 124, 132, 30]) });
+  OB.building("heavyfoundry", { h: 75, body: bodyOf(fdYard, (p, st) => { fdParts(p, st, true); heavyBay(p, st); }), live: (p, st) => fdLive(p, st, true), hit: 30, cons: cons([10, 54, 124, 134, 30]) });
+
   // ================================================================== Landmine (1x1)
   // A pressure mine in a patch of turned earth: a brass ring and a pressure cap with three prongs, an arming lamp
   // blinking. Small and nearly invisible, as it should be.
