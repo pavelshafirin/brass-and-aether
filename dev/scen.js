@@ -58,46 +58,8 @@ const avg = (a) => a.reduce((x, y) => x + y, 0) / a.length;
 const out = (s) => console.log(s);
 
 // ============================================================================================== kite
-// The kiter's script, every 3 ticks for each of its units: with the weapon ready, attack the nearest enemy (walking
-// into range if need be); while reloading, if an enemy is closer than its own reach plus a margin, step away from the
-// nearby enemies (sliding along the field's edge); otherwise stand. Units that fire on the move (Walkers) simply walk
-// away while any enemy is closer than their own range minus a tile.
-function kiteScript(g, pidx, mine, foes) {
-  const W = g.W;
-  for (const u of S.alive(mine)) {
-    if (u.is_bld) continue;
-    const fs = S.alive(foes).filter((e) => g.visible_to(pidx, e) && g.can_hit(e, u) !== false);
-    if (!fs.length) continue;
-    let near = null, nd = 1e9;
-    for (const e of fs) { const d = g.edge_dist(u, e); if (d < nd) { nd = d; near = e; } }
-    const rng = g.stat_range(u);
-    const threat = Math.max(...fs.filter((e) => g.edge_dist(u, e) < 12 * T).map((e) => (e.data.range || 0.5) * T), 0.5 * T);
-    const run = () => {
-      // away from the enemies within 8 tiles (weighted by nearness)
-      let vx = 0, vy = 0;
-      for (const e of fs) { const d = Math.hypot(u.x - e.x, u.y - e.y); if (d < 8 * T && d > 1) { vx += (u.x - e.x) / d / d; vy += (u.y - e.y) / d / d; } }
-      const m = Math.hypot(vx, vy) || 1; vx /= m; vy /= m;
-      let tx = u.x + vx * 2.5 * T, ty = u.y + vy * 2.5 * T;
-      const inb = (x, y) => x > 3 * T && y > 3 * T && x < (W - 3) * T && y < (W - 3) * T;
-      if (!inb(tx, ty)) {       // at the edge: slide along it (whichever way turns least toward the enemy)
-        const c1 = [u.x - vy * 2.5 * T, u.y + vx * 2.5 * T], c2 = [u.x + vy * 2.5 * T, u.y - vx * 2.5 * T];
-        [tx, ty] = inb(...c1) ? c1 : c2;
-      }
-      g.handle_cmd(pidx, { c: "move", ids: [u.id], x: tx, y: ty });
-    };
-    if (u.data.fireOnMove) {
-      if (nd < rng - T || nd < threat + 1.5 * T) run();
-      else if (nd > rng) g.handle_cmd(pidx, { c: "amove", ids: [u.id], x: near.x, y: near.y });
-      else if (u.order && u.order.t === "move") g.handle_cmd(pidx, { c: "stop", ids: [u.id] });
-      continue;
-    }
-    const ready = u.cd <= 3 / 30;
-    if (ready) {
-      if (!(u.order && u.order.t === "attack" && u.order.id === near.id)) g.handle_cmd(pidx, { c: "attack", ids: [u.id], tid: near.id });
-    } else if (nd < Math.max(threat + 2 * T, rng * 0.8)) run();
-    else if (u.order && u.order.t === "move") g.handle_cmd(pidx, { c: "stop", ids: [u.id] });
-  }
-}
+// (the kiter's script, S.kiteScript, lives in dev/scen_lib.js so dev/lab.js can use it too)
+const kiteScript = S.kiteScript;
 function kiteOne(A, B, micro, rep) {
   S.reseed(rep + 1);
   const g = setup(A, B);

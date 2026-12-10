@@ -6,8 +6,19 @@ const fs = require("fs"), path = require("path"), vm = require("vm");
 
 let seed = 12345;
 function reseed(s) { seed = (s >>> 0) * 7919 + 13; }
-function load(dir) {
+// a patch (an object shaped like data.json, e.g. {units: {ironclad: {aa: {...}}}}) is merged into the data before the
+// simulation reads it: prototypes of stat changes without touching the files (a null value deletes the key)
+function merge(dst, src) {
+  for (const [k, v] of Object.entries(src)) {
+    if (v === null) delete dst[k];
+    else if (v && typeof v === "object" && !Array.isArray(v) && dst[k] && typeof dst[k] === "object" && !Array.isArray(dst[k])) merge(dst[k], v);
+    else dst[k] = v;
+  }
+  return dst;
+}
+function load(dir, patch) {
   globalThis.GAME_DATA = JSON.parse(fs.readFileSync(path.join(dir, "data.json"), "utf8"));
+  if (patch) merge(globalThis.GAME_DATA, patch);
   globalThis.self = globalThis;
   Math.random = () => { seed = (seed * 1664525 + 1013904223) >>> 0; return seed / 4294967296; };
   vm.runInThisContext(fs.readFileSync(path.join(dir, "sim_bundle.js"), "utf8"), { filename: "sim_bundle.js" });
@@ -15,8 +26,8 @@ function load(dir) {
 }
 
 const L = {};                 // filled by init(): Game, U, B, UP, T
-function init(dir) {
-  const SIM = load(dir);
+function init(dir, patch) {
+  const SIM = load(dir, patch);
   Object.assign(L, { SIM, Game: SIM.Game, U: GAME_DATA.units, B: GAME_DATA.buildings, UP: GAME_DATA.upgrades, T: GAME_DATA.tile });
   return L;
 }
@@ -80,6 +91,20 @@ function plateau(g, x0, x1, rw) {
     const i = y * W + x0, ramp = Math.abs(y - mid) < rw / 2;
     g.terrain[i] = ramp ? RAMP : CLIFF; g.block[i] = ramp ? 0 : 1; g.base_block[i] = g.block[i];
     if (ramp) { g.terrain[i - 1] = RAMP; }
+  }
+  g.fit_dirty = true;
+}
+
+// a river of water over x0..x1 (full height of the map) with bridges: [[y0, y1], ...] tile rows that are deck
+const WATER = 2, BRIDGE = 6;
+function river(g, x0, x1, bridges) {
+  const W = g.W;
+  for (let y = 1; y < W - 1; y++) {
+    const deck = bridges.some(([a, b]) => y >= a && y <= b);
+    for (let x = x0; x <= x1; x++) {
+      const i = y * W + x;
+      g.terrain[i] = deck ? BRIDGE : WATER; g.block[i] = deck ? 0 : 1; g.base_block[i] = g.block[i];
+    }
   }
   g.fit_dirty = true;
 }
@@ -284,7 +309,49 @@ function fight(g, sides, opt = {}) {
   else if (na && nb) { if (left[0] > left[1] + 0.25) win = 0; else if (left[1] > left[0] + 0.25) win = 1; }
   return { win, left, score: left[0] - left[1], secs: t / TICK, value: v0 };
 }
+// ---------------------------------------------------------------------------------------------- kiting
+// The kiter's script, every 3 ticks for each of its units: with the weapon ready, attack the nearest enemy (walking
+// into range if need be); while reloading, if an enemy is closer than its own reach plus a margin, step away from the
+// nearby enemies (sliding along the field's edge); otherwise stand. Units that fire on the move (Walkers) simply walk
+// away while any enemy is closer than their own range minus a tile. `only(u)`: script just the units it accepts.
+function kiteScript(g, pidx, mine, foes, only) {
+  const W = g.W, T = L.T;
+  for (const u of alive(mine)) {
+    if (u.is_bld || (only && !only(u))) continue;
+    const fs = alive(foes).filter((e) => g.visible_to(pidx, e) && g.can_hit(e, u) !== false);
+    if (!fs.length) continue;
+    let near = null, nd = 1e9;
+    for (const e of fs) { const d = g.edge_dist(u, e); if (d < nd) { nd = d; near = e; } }
+    const rng = g.stat_range(u);
+    const threat = Math.max(...fs.filter((e) => g.edge_dist(u, e) < 12 * T).map((e) => (e.data.range || 0.5) * T), 0.5 * T);
+    const run = () => {
+      // away from the enemies within 8 tiles (weighted by nearness)
+      let vx = 0, vy = 0;
+      for (const e of fs) { const d = Math.hypot(u.x - e.x, u.y - e.y); if (d < 8 * T && d > 1) { vx += (u.x - e.x) / d / d; vy += (u.y - e.y) / d / d; } }
+      const m = Math.hypot(vx, vy) || 1; vx /= m; vy /= m;
+      let tx = u.x + vx * 2.5 * T, ty = u.y + vy * 2.5 * T;
+      const inb = (x, y) => x > 3 * T && y > 3 * T && x < (W - 3) * T && y < (W - 3) * T;
+      if (!inb(tx, ty)) {       // at the edge: slide along it (whichever way turns least toward the enemy)
+        const c1 = [u.x - vy * 2.5 * T, u.y + vx * 2.5 * T], c2 = [u.x + vy * 2.5 * T, u.y - vx * 2.5 * T];
+        [tx, ty] = inb(...c1) ? c1 : c2;
+      }
+      g.handle_cmd(pidx, { c: "move", ids: [u.id], x: tx, y: ty });
+    };
+    if (u.data.fireOnMove) {
+      if (nd < rng - T || nd < threat + 1.5 * T) run();
+      else if (nd > rng) g.handle_cmd(pidx, { c: "amove", ids: [u.id], x: near.x, y: near.y });
+      else if (u.order && u.order.t === "move") g.handle_cmd(pidx, { c: "stop", ids: [u.id] });
+      continue;
+    }
+    const ready = u.cd <= 3 / 30;
+    if (ready) {
+      if (!(u.order && u.order.t === "attack" && u.order.id === near.id)) g.handle_cmd(pidx, { c: "attack", ids: [u.id], tid: near.id });
+    } else if (nd < Math.max(threat + 2 * T, rng * 0.8)) run();
+    else if (u.order && u.order.t === "move") g.handle_cmd(pidx, { c: "stop", ids: [u.id] });
+  }
+}
+
 const pct = (v) => ((v >= 0 ? "+" : "-") + String(Math.round(Math.abs(v) * 100)).padStart(2, "0")).padStart(4);
 
-module.exports = { init, L, reseed, unitCost, bldCost, val, facOf, arena, rock, plateau, giveUps, research, parseArmy, fill, armyValue,
+module.exports = { kiteScript, init, merge, river, WATER, BRIDGE, L, reseed, unitCost, bldCost, val, facOf, arena, rock, plateau, giveUps, research, parseArmy, fill, armyValue,
   fmtArmy, place, abilities, clump, alive, centre, amoveBoth, fight, pct, GROUND, ROCK, CLIFF, RAMP };
