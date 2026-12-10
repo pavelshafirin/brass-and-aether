@@ -1096,14 +1096,16 @@ function drawWard(e, t, now) {
   ctx.beginPath(); ctx.ellipse(cx, cy, rx, ry, 0, 0, R.TAU); ctx.stroke();
   ctx.restore();
 }
-// The oblique view's ends of a shot: o, the muzzle as drawn (the art's marked point in 3D, or for top-down art a
-// little out along the aim at about chest height, or under an aircraft lifted to its flying height); t, the point
+// The oblique view's ends of a shot: o, the muzzle as drawn (the art's marked point in 3D; for top-down art its
+// marked muzzle, else a little out along the aim at about chest height; lifted with an aircraft); t, the point
 // it hits (the target's body, raised by its height); hz, that raise (kept by a homing shot as its target moves).
 function obShot(shooter, w, x1, y1, x2, y2, tid) {
   const ang = Math.atan2(y2 - y1, x2 - x1);
   let o = null;
   const m = shooter && OV.muzzle(shooter, w, myColor(shooter.owner));
+  const td = !m && tdMuzzle(shooter, w);                 // top-down art lies flat: its own marked muzzle, lifted with an aircraft
   if (m) o = [m[0], m[1] - m[2] * OB.C];
+  else if (td) o = [td[0], td[1] - OV.lift(shooter)];
   else {
     const z = shooter ? (shooter.isBld ? shooter.w * T * 0.5 : Math.max(6, (shooter.r || 8) * 0.7)) + OV.lift(shooter) / OB.C : 8;
     o = [x1 + Math.cos(ang) * 12, y1 + Math.sin(ang) * 12 - z * OB.C];
@@ -1112,6 +1114,17 @@ function obShot(shooter, w, x1, y1, x2, y2, tid) {
   if (!te) for (const e of G.ents.values()) if (!e.isRes && Math.abs(e.x - x2) < 3 && Math.abs(e.y - y2) < 3) { te = e; break; }
   const hz = te ? OV.hitZ(te) * OB.C : 0;
   return { o, t: [x2, y2 - hz], hz };
+}
+// The top-down view's muzzle: the point the unit's art marks at its weapon's tip (R.muzzleOf, in the unit's frame),
+// turned and slanted as the unit is drawn (scale, facing, the turret's angle to the hull, R.TILT). Null for a weapon
+// the art doesn't mark (melee, a secondary turret, a building): the caller falls back to a point out along the aim.
+function tdMuzzle(e, w) {
+  const d = e && D.units[e.kind];
+  if (!d || w !== d.weapon || !R.muzzleOf) return null;
+  const p = R.muzzleOf(e.kind, e.turret != null ? e.turret - e.face : 0);
+  if (!p) return null;
+  const sc = R.unitScale(e.kind), c = Math.cos(e.face), s = Math.sin(e.face), x = p[0] * sc, y = p[1] * sc;
+  return [e.x + c * x - s * y, e.y + (s * x + c * y) * R.TILT];
 }
 function handleEvent(ev) {
   if (ev[0] === "coop") return coopEvent(ev);
@@ -1135,17 +1148,19 @@ function handleEvent(ev) {
     if (w === "lightning") return;
     if (w === "dragonfire" || w === "breath") { bossBreath(aid, w, x1, y1, x2, y2); return; }
     const ang = Math.atan2(y2 - y1, x2 - x1);
-    // where the shot leaves and lands as drawn: at(d) is the muzzle (top-down: d px out along the aim; the oblique
+    // where the shot leaves and lands as drawn: at(d) is the muzzle (top-down: the art's marked muzzle, effects a
+    // little beyond it, or d px out along the aim for unmarked art; the oblique
     // view: the art's marked muzzle in 3D, or a fallback height), hit is the target point (the oblique view: raised
     // to the middle of the target's body, so tracers meet what they hit)
     const ob = OV.on ? obShot(shooter, w, x1, y1, x2, y2, ev[7]) : null;
-    const at = (d) => ob ? ob.o : [x1 + Math.cos(ang) * d, y1 + Math.sin(ang) * d];
+    const td = ob ? null : tdMuzzle(shooter, w);
+    const at = (d) => ob ? ob.o : td ? [td[0] + Math.cos(ang) * (d - 12) * 0.25, td[1] + Math.sin(ang) * (d - 12) * 0.25] : [x1 + Math.cos(ang) * d, y1 + Math.sin(ang) * d];
     const hx = ob ? ob.t[0] : x2, hy = ob ? ob.t[1] : y2;
     const dist = Math.hypot(x2 - x1, y2 - y1);
     const speeds = { grenade: 9, mortar: 6, rocket: 13, cannon: 18, glimmer: 7 };
     if (speeds[w]) {
       const dur = Math.max(0.15, dist / (speeds[w] * T));
-      const [ox, oy] = ob ? ob.o : [x1, y1], arc = w === "mortar" || w === "grenade" || w === "glimmer";   // (lobbed shots land on the ground)
+      const [ox, oy] = ob ? ob.o : td || [x1, y1], arc = w === "mortar" || w === "grenade" || w === "glimmer";   // (lobbed shots land on the ground)
       G.shots.push({ w, x1: ox, y1: oy, x2: arc ? x2 : hx, y2: arc ? y2 : hy, t0: now, dur: dur * 1000, ang, tid: ev[7], hz: ob && !arc ? ob.hz : 0 });      // tid: a homing orb follows it
       if (w === "mortar" || w === "cannon") { const [mx, my] = at(16); for (let i = 0; i < 4; i++) smoke(mx, my, 5, false); }
     } else if (w === "flame") {
