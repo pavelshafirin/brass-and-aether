@@ -1136,6 +1136,13 @@ function smoke(x, y, size, dark, vx, vy) {
   addP({ type: "smoke", x, y, vx: (vx || 0) + (Math.random() - 0.5) * 8, vy: (vy || -10) + (Math.random() - 0.5) * 6, life: 0, max: 1.8 + Math.random() * 1.5,
     r: size * (0.6 + Math.random() * 0.5), gr: size * 1.2, col: dark ? [45, 40, 38] : [150, 145, 140] });
 }
+// a damaged building's smoke (both views): a thin, faint thread, a little darker and fuller the worse the damage
+// (k 0..0.6), kept light so a burning base still reads but doesn't drown a fight
+function hurtSmoke(x, y, k) {
+  const g = 150 - k * 160;
+  addP({ type: "smoke", x: x + (Math.random() - 0.5) * 3, y, vx: (Math.random() - 0.5) * 5 + 2, vy: -12 + (Math.random() - 0.5) * 4, life: 0, max: 1.6 + Math.random() * 1.0,
+    r: 2 + k * 4, gr: 4 + k * 9, col: [g, g - 4, g - 8], a: 0.24 + k * 0.4 });
+}
 function steam(x, y) {
   addP({ type: "smoke", x, y, vx: (Math.random() - 0.5) * 10, vy: -14, life: 0, max: 1.2, r: 3, gr: 8, col: [200, 245, 240] });
 }
@@ -3130,6 +3137,7 @@ function drawBld(e, now, t, dt) {
     ctx.globalAlpha = 1;
     for (const [px, py, inten, kind] of em) {
       if (kind === "spark" || kind === "ember") { if (Math.random() < inten * dt * 5) sparks(e.ox * T + px, e.oy * T + py, kind === "ember" ? 1 : 2, kind === "ember" ? "255,140,60" : "255,225,170"); }
+      else if (kind === "hurtsmoke") { if (Math.random() < inten * dt * 5) hurtSmoke(e.ox * T + px, e.oy * T + py, inten); }
       else if (inten < 0) { if (Math.random() < -inten * dt * 30) steam(e.ox * T + px, e.oy * T + py); }
       else if (Math.random() < inten * dt * 5) smoke(e.ox * T + px, e.oy * T + py, 5 * inten + 2, inten > 0.9, 4, -14);
     }
@@ -3195,9 +3203,10 @@ function bldDamage(e, s, dt) {
     ctx.globalAlpha = 1;
     for (let i = 0; i < n; i++) {
       const fx = e.ox * T + s * (0.25 + 0.5 * ((e.id * 0.37 + i * 0.41) % 1)), fy = e.oy * T + s * (0.35 + 0.4 * ((e.id * 0.61 + i * 0.29) % 1)) - (OV.on ? bldOver(e) * 0.5 : 0);
-      if (Math.random() < dt * (hf < 0.5 ? 4 : 1.5)) smoke(fx, fy - 6, 5 + (0.66 - hf) * 8, hf < 0.5, 3, -16);
-      if (hf < 0.5 && Math.random() < dt * (hf < 0.25 ? 14 : 6)) addP({ type: "fire", x: fx + (Math.random() - 0.5) * 6, y: fy - 4, vx: (Math.random() - 0.5) * 6, vy: -24, life: 0, max: 0.45 + Math.random() * 0.3, r: hf < 0.25 ? 5 : 3.5 });
-      if (hf < 0.5) LIGHT.add(fx, fy - 6, fy + 6, hf < 0.25 ? 60 : 44, "#ff9a40", (hf < 0.25 ? 0.9 : 0.65) * (0.85 + 0.15 * Math.sin(performance.now() / 70 + i * 2)));   // (dusk and night: the fire lights the walls round it)
+      // (kept light: a thin thread of smoke and a small fire, more of them the worse it is, not a pall over the base)
+      if (Math.random() < dt * (hf < 0.25 ? 2.6 : hf < 0.5 ? 2 : 1.1)) hurtSmoke(fx, fy - 6, hf < 0.25 ? 0.55 : hf < 0.5 ? 0.4 : 0.25);
+      if (hf < 0.5 && Math.random() < dt * (hf < 0.25 ? 4.5 : 2)) addP({ type: "fire", x: fx + (Math.random() - 0.5) * 4, y: fy - 4, vx: (Math.random() - 0.5) * 5, vy: -18, life: 0, max: 0.3 + Math.random() * 0.2, r: hf < 0.25 ? 2.4 : 1.8 });
+      if (hf < 0.5) LIGHT.add(fx, fy - 6, fy + 6, hf < 0.25 ? 46 : 34, "#ff9a40", (hf < 0.25 ? 0.7 : 0.5) * (0.85 + 0.15 * Math.sin(performance.now() / 70 + i * 2)));   // (dusk and night: the fire lights the walls round it)
     }
   }
 }
@@ -3567,7 +3576,7 @@ function drawParticles(dt, vis, pass) {
     const f = p.life / p.max;
     if (p.type === "smoke") {
       p.vx *= 0.98;
-      R.circle(ctx, p.x, p.y, p.r + p.gr * f, `rgba(${p.col[0]},${p.col[1]},${p.col[2]},${0.45 * (1 - f)})`);
+      R.circle(ctx, p.x, p.y, p.r + p.gr * f, `rgba(${p.col[0]},${p.col[1]},${p.col[2]},${(p.a || 0.45) * (1 - f)})`);
     } else if (p.type === "fire") {
       p.vx *= 0.9; p.vy *= 0.9;
       R.circle(ctx, p.x, p.y, p.r * (1 - f * 0.5), `rgba(255,${150 + 100 * (1 - f) | 0},${60 * (1 - f) | 0},${0.85 * (1 - f)})`);

@@ -1015,18 +1015,20 @@
       }
     };
   }
-  // damage drawn live over the baked body: smoke from the holes in the roof (or the spec's own points), small fires
-  // in them at levels 3 and 4
+  // damage drawn live over the baked body: a thin thread of smoke from a hole in the roof (or the spec's own points),
+  // more of them and darker as it is broken (one at level 2, two at 3, three at 4), small fires in them at levels 3
+  // and 4 with an ember now and then. Kept light on purpose: a damaged building should read at a glance without its
+  // smoke and sparks covering a base fight ("hurtsmoke": game.js draws it thinner and fainter than chimney smoke)
   const dmgLevel = (st) => st.dmg != null ? st.dmg : st.hp == null || st.hp >= 0.8 ? 0 : st.hp >= 0.6 ? 1 : st.hp >= 0.4 ? 2 : st.hp >= 0.2 ? 3 : 4;
   function hurt(p, st, spec) {
     const lv = dmgLevel(st); if (lv < 2) return;
-    const H = HOLES.get(spec.kind + "|" + st.n + "|" + lv), pts = H && H.length ? H : (spec.smoke || []).slice(0, lv - 1), t = st.t;
+    const H = HOLES.get(spec.kind + "|" + st.n + "|" + lv), pts = (H && H.length ? H : spec.smoke || []).slice(0, lv - 1), t = st.t;
     pts.forEach((q, i) => {
-      p.emit(lv >= 3 ? "darksmoke" : "smoke", q[0], q[1], q[2] + 1, 0.3 + 0.2 * lv);
+      p.emit("hurtsmoke", q[0], q[1], q[2] + 1, [0, 0, 0.25, 0.45, 0.7][lv]);
       if (lv >= 3) {
         const f = 0.6 + 0.4 * Math.sin(t * 9 + i * 2.1) * Math.sin(t * 3.7 + i);
-        p.glow(q[0], q[1], q[2] + 1.2, 3.2 + lv * 0.8, "#ff8a30", 0.28 * f + 0.1, { db: 6 });
-        p.emit("ember", q[0], q[1], q[2] + 1.5, 0.5 + 0.3 * lv);
+        p.glow(q[0], q[1], q[2] + 1.2, 2.4 + lv * 0.5, "#ff8a30", 0.22 * f + 0.08, { db: 6 });
+        p.emit("ember", q[0], q[1], q[2] + 1.5, lv >= 4 ? 0.12 : 0.06);
       }
     });
   }
@@ -1057,7 +1059,7 @@
       for (const l of fn(st, !!st.work)) if (l.dyn || l.cone) out.push(outL(l));
       if (lv >= 3) {
         const H = HOLES.get(spec.kind + "|" + st.n + "|" + lv) || spec.smoke || [];
-        H.forEach((q, i) => out.push(outL(LT(q[0], q[1], q[2] + 2, 22 + lv * 5, "#ff8a3a", 0.35 + 0.15 * Math.sin((st.t || 0) * 8 + i), false))));
+        H.slice(0, lv - 1).forEach((q, i) => out.push(outL(LT(q[0], q[1], q[2] + 2, 18 + lv * 4, "#ff8a3a", 0.26 + 0.1 * Math.sin((st.t || 0) * 8 + i), false))));
       }
       return out;
     };
