@@ -211,7 +211,15 @@ const LIGHT = (() => {
       const sw = Math.min(o.mapW, x0 + w) - sx, sh = Math.min(o.mapH, y0 + h) - sy;
       if (sw > 0 && sh > 0) { lg.globalAlpha = 1; for (let k = 0; k < 2; k++) lg.drawImage(gl, sx * gs, sy * gs, sw * gs, sh * gs, sx, sy, sw, sh); }
     }
-    for (const l of L) paint(lg, l, gr.pool);
+    // (lights whose pool and glow lie wholly off the screen are skipped: muzzle flashes and blasts out of view)
+    const vw = o.view, vx0 = vw ? vw[0] : -1e9, vy0 = vw ? vw[1] : -1e9, vx1 = vw ? vw[0] + vw[2] : 1e9, vy1 = vw ? vw[1] + vw[3] : 1e9;
+    let painted = 0;
+    for (const l of L) {
+      const reach = l.cone ? l.cone.len + l.r : l.r;
+      l.off = l.x + reach < vx0 || l.x - reach > vx1 || Math.max(l.gy, l.y) + reach < vy0 || Math.min(l.gy, l.y) - reach > vy1;
+      if (l.off) continue;
+      paint(lg, l, gr.pool); painted++;
+    }
     lg.globalAlpha = 1;
     const t1 = performance.now();
     ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.globalCompositeOperation = "multiply"; ctx.globalAlpha = 1; ctx.imageSmoothingEnabled = true;
@@ -227,7 +235,7 @@ const LIGHT = (() => {
     // the sources themselves glow (lamps, windows, furnaces): small, added over the lit world
     ctx.save(); ctx.globalCompositeOperation = "lighter";
     for (const l of L) {
-      if (!l.glow || l.dyn) continue;
+      if (!l.glow || l.dyn || l.off) continue;
       const s = Math.max(2, Math.min(11, l.r * 0.2));
       ctx.globalAlpha = Math.min(1, l.i * 0.85); ctx.drawImage(lightSprite(l.col), l.x - s, l.y - s, s * 2, s * 2);
       // a spotlight high above the ground: its beam through the air, faint
@@ -238,7 +246,7 @@ const LIGHT = (() => {
     if (quality !== "low") rims(ctx);
     const t4 = performance.now(), dt = t4 - t0, pt = stats.part;
     pt[0] += t1 - t0; pt[1] += t2 - t1; pt[2] += t3 - t2; pt[3] += t4 - t3;
-    stats.n++; stats.sum += dt; stats.max = Math.max(stats.max, dt); stats.lights += L.length; stats.rims += U.length;
+    stats.n++; stats.sum += dt; stats.max = Math.max(stats.max, dt); stats.lights += painted; stats.rims += U.length;
   }
   // a spotlight's beam: a faint wedge from the lamp down to its pool
   function beam(ctx, l) {
