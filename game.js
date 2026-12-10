@@ -810,7 +810,11 @@ function onSnap(m) {
       if (!e.isRes || isVisible(e.x, e.y)) e.hp = hp;     // remembered amount until scouted again
       e.fl = fl; e.extra = extra; e.owner = owner; e.det = det || 0;
       e.ab = ab || null;
-      if (e.kind !== kind) { e.kind = kind; const ni = entInfo(kind); if (ni) e.maxhp = e.isBld ? ni.hp : Math.max(1, Math.round(ni.hp * hpMul(owner))); }
+      if (e.kind !== kind) {
+        const was = e.kind;
+        e.kind = kind; const ni = entInfo(kind); if (ni) e.maxhp = e.isBld ? ni.hp : Math.max(1, Math.round(ni.hp * hpMul(owner)));
+        if (e.isBld && D.buildings[was] && D.buildings[was].convert && D.buildings[was].convert.to === kind) { e.refitT = now; refitDone(e); }   // a refit finished
+      }
     }
     if (e.isBld || e.isRes) { e.x = x; e.y = y; e.ox = Math.round(x / T - e.w / 2); e.oy = Math.round(y / T - e.h / 2); }
     else { const inf = entInfo(e.kind); e.air = inf.tags.includes("air") && !(e.fl & (1 << 29)); }
@@ -977,18 +981,29 @@ function computeFog() {
     const a = vis[i] ? 0 : explored[i] ? 120 : unseen;
     px[i * 4 + 3] = a; sum = (sum * 31 + a + i) | 0;
   }
-  // the soft fog the view draws: the tile mask at 4 px per tile, blurred so the edge of sight is a smooth
-  // gradient rather than tile steps (redone only when what you see has changed)
+  // the soft fog the view draws: the tile mask softened by a [1 2 1] blur across tiles, which the view stretches
+  // with smoothing, so the edge of sight is a smooth gradient rather than tile steps (redone only when what you see
+  // has changed). (It was a canvas blur filter on a copy at 4 px per tile: 10-25 ms on the page's thread every
+  // snapshot while anything moved, as much as drawing the frame.)
   if (sum !== G.fogSum) {
     G.fogSum = sum;
     G.fogCtx.putImageData(G.fogImg, 0, 0);
-    if (!G.fogSoft) { G.fogSoft = document.createElement("canvas"); G.fogSoft.width = w * 4; G.fogSoft.height = h * 4; G.fogSoftCtx = G.fogSoft.getContext("2d"); }
-    const sc = G.fogSoftCtx;
-    sc.clearRect(0, 0, w * 4, h * 4);
-    sc.imageSmoothingEnabled = true;
-    sc.filter = "blur(3px)";
-    sc.drawImage(G.fogCanvas, 0, 0, w * 4, h * 4);
-    sc.filter = "none";
+    if (!G.fogSoft) {
+      G.fogBlurCv = document.createElement("canvas"); G.fogBlurCv.width = w; G.fogBlurCv.height = h;
+      G.fogBlurImg = G.fogBlurCv.getContext("2d").createImageData(w, h); G.fogTmp = new Float32Array(w * h);
+    }
+    const bp = G.fogBlurImg.data, tmp = G.fogTmp;
+    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+      const i = y * w + x;
+      tmp[i] = (px[(i - (x > 0 ? 1 : 0)) * 4 + 3] + 2 * px[i * 4 + 3] + px[(i + (x < w - 1 ? 1 : 0)) * 4 + 3]) * 0.25;
+    }
+    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+      const i = y * w + x;
+      bp[i * 4] = 10; bp[i * 4 + 1] = 10; bp[i * 4 + 2] = 16;
+      bp[i * 4 + 3] = (tmp[i - (y > 0 ? w : 0)] + 2 * tmp[i] + tmp[i + (y < h - 1 ? w : 0)]) * 0.25;
+    }
+    G.fogBlurCv.getContext("2d").putImageData(G.fogBlurImg, 0, 0);
+    G.fogSoft = G.fogBlurCv;
   }
   // minimap masks: where we currently see (colour), and where we've never been (darkened)
   const vp = G.visImg.data, up = G.unexImg.data;
@@ -3015,30 +3030,68 @@ function drawBld(e, now, t, dt) {
     R.setShotAge(e.fireT ? (performance.now() - e.fireT) / 1000 : 99); bossDraw(e);
     // fl 64 = producing / researching (not while paused for supply): each building shows its own working cue;
     // qk / qp: what it is making and how far along; wl: a temporary building's remaining life (Thornwall grows / withers)
-    const wq = e.extra && e.extra.q && !e.extra.qw ? e.extra.q[0] : null;
+    let wq = e.extra && e.extra.q && !e.extra.qw ? e.extra.q[0] : null;
+    // a refit in progress (the conversion at the front of its queue: a Foundry into a Heavy Foundry): drawn as the
+    // new building going up in the old one's place (refitTopDown here, OV's drawRefit in the oblique view)
+    const cvt = D.buildings[e.kind] && D.buildings[e.kind].convert, rf = wq && cvt && wq[0] === cvt.to ? { to: cvt.to, p: wq[1] / 100 } : null;
+    if (rf) wq = null;                                  // (not a unit on the assembly floor)
     if (OV.on && !obArt) e._box = [e.ox * T - s * 0.32, e.oy * T - s * 0.9, (e.ox + e.w) * T + s * 0.55, (e.oy + e.h) * T + s * 0.22];   // (top-down art: buildings/kit.js PAD)
-    const em = obArt ? obBuilding(e, col, now, wq) : R.building(ctx, e.kind, col, s, t + e.id, { face: e.face, fl: e.fl | (wq ? 64 : 0), ch: e.extra && e.extra.ch, cc: e.extra && e.extra.cc, dry: e.extra && e.extra.dry,
+    const em = obArt ? obBuilding(e, col, now, wq, rf) : R.building(ctx, e.kind, col, s, t + e.id, { face: e.face, fl: (e.fl & ~(rf ? 64 : 0)) | (wq ? 64 : 0), ch: e.extra && e.extra.ch, cc: e.extra && e.extra.cc, dry: e.extra && e.extra.dry,
       cp: e.extra && e.extra.cp, cc2: e.extra && e.extra.cpp != null ? myColor(e.extra.cpp) : undefined, qk: wq ? wq[0] : undefined, qp: wq ? wq[1] : 0, wl: e.extra && e.extra.wl,
       sa: e.fireT ? (performance.now() - e.fireT) / 1000 : 99, boss: e.extra,
         pg: e.kind === "gantry" && G.coop && G.coop.st ? (G.coop.st.col != null ? 2 : G.coop.st.pg / 1000) : undefined });
     R.setShotAge(99);
+    if (rf && !obArt) refitTopDown(e, col, s, t, dt, rf);
+    if (rf) refitWork(e, rf, now);
     ctx.globalAlpha = 1;
-    for (const [px, py, inten] of em) {
-      if (inten < 0) { if (Math.random() < -inten * dt * 30) steam(e.ox * T + px, e.oy * T + py); }
+    for (const [px, py, inten, kind] of em) {
+      if (kind === "spark" || kind === "ember") { if (Math.random() < inten * dt * 5) sparks(e.ox * T + px, e.oy * T + py, kind === "ember" ? 1 : 2, kind === "ember" ? "255,140,60" : "255,225,170"); }
+      else if (inten < 0) { if (Math.random() < -inten * dt * 30) steam(e.ox * T + px, e.oy * T + py); }
       else if (Math.random() < inten * dt * 5) smoke(e.ox * T + px, e.oy * T + py, 5 * inten + 2, inten > 0.9, 4, -14);
     }
     if (!(obArt && OB.BUILDINGS[e.kind].dmgArt)) bldDamage(e, s, dt);      // (oblique art that draws its own damage: README)
   }
   ctx.restore();
 }
+// a refit, top-down (ctx at the building's corner): the new building rises inside the old from the ground up, as a
+// building does while it is built, inside a timber scaffold (Concord) or a ring of motes (Court) that goes at the
+// end, with welding flashes and sparks at the rising edge
+function refitTopDown(e, col, s, t, dt, rf) {
+  const p = Math.max(0, Math.min(1, rf.p)), h = s * 2.2 * Math.max(0.03, p), court = D.buildings[rf.to].faction === "court";
+  ctx.save(); ctx.beginPath(); ctx.rect(-60, s - h, s + 120, h + 10); ctx.clip();
+  R.building(ctx, rf.to, col, s, t + e.id, { face: e.face, fl: 0 });
+  ctx.restore();
+  if (court) { for (let i = 0; i < 4; i++) R.circle(ctx, s * (0.15 + 0.23 * i), s - h * 0.4 - Math.sin(t * 3 + i) * 3, 3, "rgba(170,240,150,.7)"); return; }
+  if (p < 0.95) { ctx.globalAlpha = Math.min(1, (0.95 - p) * 12); R.scaffold(ctx, s, Math.min(1, p * 1.2 + 0.15)); ctx.globalAlpha = 1; }
+  if (p < 0.95 && Math.random() < dt * 6 && entVisible(e)) {
+    const x = e.ox * T + s * (0.15 + Math.random() * 0.7), y = e.oy * T + s - Math.min(h, s * 0.95) * (0.3 + Math.random() * 0.7);
+    sparks(x, y, 3, "200,225,255"); LIGHT.add(x, y, y + 8, 30, "#b0d0ff", 0.6);
+  }
+}
+// a refit's work sounds while it goes on (both views), as a building's hammering while it is built
+function refitWork(e, rf, now) {
+  if (now > (e.hamT || 0) && entVisible(e)) { e.hamT = now + 500 + Math.random() * 1100; sfxAt(D.buildings[rf.to].faction === "court" ? "build_court" : "build_concord", e.x, e.y); }
+}
+// its last moment, in both views: the kind has changed (onSnap) and the new part stands, with a burst of steam,
+// sparks and dust round it and a flash of light
+function refitDone(e) {
+  if (!entVisible(e)) return;
+  const s = e.w * T, x0 = e.ox * T, y0 = e.oy * T - (OV.on ? s * 0.25 : 0);
+  for (let i = 0; i < 14; i++) steam(x0 + s * (0.2 + Math.random() * 0.75), y0 + s * (0.2 + Math.random() * 0.7));
+  for (let i = 0; i < 4; i++) sparks(x0 + s * (0.3 + Math.random() * 0.6), y0 + s * (0.3 + Math.random() * 0.6), 6, "255,220,150");
+  for (let i = 0; i < 5; i++) smoke(x0 + s * Math.random(), e.oy * T + s * (0.6 + Math.random() * 0.4), 7, false, (Math.random() - 0.5) * 20, -10);
+  LIGHT.flash(e.x, e.y, e.y + s / 2, s * 1.2, "#ffd8a0", 0.8, 600);
+  sfxAt(D.buildings[e.kind].faction === "court" ? "morph" : "build_concord", e.x, e.y);
+}
 // an oblique building drawn by OV: its live overlays' emitters come back as [x, y, intensity] relative to its corner
-function obBuilding(e, col, now, wq) {
+function obBuilding(e, col, now, wq, rf) {
   ctx.restore();
   if (e.fl & (1 << 16)) ctx.globalAlpha = e.owner === G.me ? 0.5 : 0.35 + 0.2 * Math.sin(now / 1000 * 8);
-  const [box, em] = OV.drawBuilding(ctx, e, col, now, { work: !!wq || !!(e.fl & 64) });
+  const [box, em] = OV.drawBuilding(ctx, e, col, now, { work: !!wq || !!(e.fl & 64), refit: rf });
   e._box = box;
   ctx.save(); ctx.translate(e.ox * T, e.oy * T);
-  return em.map(([x, y, kind, n]) => [x - e.ox * T, y - e.oy * T, kind === "steam" ? -(n || 0.6) : (n || 0.6)]);
+  // (sparks and embers fly as sparks, not puffs of smoke: [x, y, intensity, kind])
+  return em.map(([x, y, kind, n]) => [x - e.ox * T, y - e.oy * T, kind === "steam" ? -(n || 0.6) : (n || 0.6), kind]);
 }
 // damage: soot on the walls below two-thirds health, a smoking fire below half, a blaze below a quarter (in the
 // oblique view the fires sit on the front wall, which is where the eye looks for them)
@@ -3172,7 +3225,6 @@ function obliquePass(blds, ground, now, t, dt, vis) {
   for (const e of blds) items.push([(e.oy + e.h) * T - 0.5, 0, e]);
   for (const e of ground) {
     const col = myColor(e.owner);
-    if (e.fl & 1) e.anim += dt;
     // on the ground first, under every body: shadow, owner ring, selection / hover ring
     R.unitDecor(ctx, e, col, { sel: G.sel.has(e.id) ? selCol(e) : null, hover: G.hover === e, ring: !(e.fl & (1 << 16)) || e.owner === G.me });
     if (OV.hasUnit(e.kind)) { ctx.globalAlpha = e.fl & (1 << 16) ? 0.1 : 0.28; OV.drawUnitShadow(ctx, e, now); ctx.globalAlpha = 1; }   // (the sprite is solid black)
@@ -3182,16 +3234,26 @@ function obliquePass(blds, ground, now, t, dt, vis) {
   // the fallen, playing their death poses (then gone; the ground keeps its usual mark)
   G.dying = G.dying.filter((e) => now - e.deathT < 1600);
   for (const e of G.dying) if (vis(e.x, e.y, 60)) items.push([e.y, 4, e]);
-  // trees: the terrain already shows them; one that stands in front of something drawn here (south of it, within
-  // reach of its sprite) is drawn again over it
+  // trees: the terrain already shows them; one that stands in front of something drawn here (south of it, its
+  // sprite over that thing's box) is drawn again over it: only the part over those boxes (tr.cl), unless zoomed in
+  // far enough that the crisper redrawn part would show its edge against the terrain's copy. (A fight at a forest's
+  // edge has hundreds of such trees: drawn whole, they cost more than the units.)
   if (G.treeAt) {
-    const seen = new Set();
+    const seen = new Set(), part = G.cam.z * devicePixelRatio <= 1.3;
     for (const [y, k, e] of items) {
       const x0 = Math.floor((e.isBld || e.isRes ? e.ox * T : e.x - 20) / T) - 1, x1 = Math.floor((e.isBld || e.isRes ? (e.ox + e.w) * T : e.x + 20) / T) + 1;
       const y0 = Math.floor(y / T), y1 = y0 + 2;
+      const b = e.isBld || e.isRes ? [e.ox * T - 2, (e.oy - (e.isBld ? 2 : 1.5)) * T, (e.ox + e.w) * T + 2, (e.oy + e.h) * T] : OV.unitBox(e, e.x, e.y);
       for (let ty = y0; ty <= y1; ty++) for (let tx = x0; tx <= x1; tx++) {
         const l = G.treeAt.get(ty * G.w + tx); if (!l) continue;
-        for (const tr of l) if (tr.y > y && !seen.has(tr)) { seen.add(tr); items.push([tr.y, 3, tr]); }
+        for (const tr of l) {
+          if (tr.y <= y) continue;
+          const tb = OV.treeBox(tr);
+          if (tb && (tb[0] > b[2] + 4 || tb[2] < b[0] - 4 || tb[1] > b[3] + 4 || tb[3] < b[1] - 4)) continue;      // (not over it)
+          const cl = tb && part ? [b[0] - 4, b[1] - 4, b[2] + 4, b[3] + 4] : null;
+          if (!seen.has(tr)) { seen.add(tr); tr.cl = cl; items.push([tr.y, 3, tr]); }
+          else if (tr.cl) { if (cl) { tr.cl[0] = Math.min(tr.cl[0], cl[0]); tr.cl[1] = Math.min(tr.cl[1], cl[1]); tr.cl[2] = Math.max(tr.cl[2], cl[2]); tr.cl[3] = Math.max(tr.cl[3], cl[3]); } else tr.cl = null; }
+        }
       }
     }
   }
@@ -3219,7 +3281,7 @@ function obliquePass(blds, ground, now, t, dt, vis) {
       if (e.air) obAirShadow(e, now);
       OV.drawUnit(ctx, e, myColor(e.owner), now);
       ctx.globalAlpha = 1;
-    } else OV.drawTree(ctx, e);
+    } else OV.drawTree(ctx, e, e.cl);
   }
   // what is drawn over the scene after it (and after the light, which must not dim it): the worker counts over your
   // halls, and units hidden behind a building drawn after them as a flat silhouette in the owner's colour where the
@@ -3441,6 +3503,21 @@ function drawParticles(dt, vis, pass) {
   }
   if (upd) parts.length = w;
 }
+// The walk clock of a ground unit, from the ground it is drawn covering (not from time or its nominal speed), so its
+// legs, treads and wheels keep pace with it whatever slows or speeds it: a crowd, a slow, an attack-move halt,
+// the Bloom, Stim, a late snapshot. e.walk: ground covered in the oblique art's real px (a tile north-south is 1 / S
+// real px per map px), the oblique walk phase is e.walk / stride; e.anim: the top-down art's clock, seconds at its
+// nominal speed; e.wv: the drawn speed (real px/s), smoothed over a tenth of a second.
+function walked(e, dt) {
+  const dx = e.x - (e.wx ?? e.x), dy = e.y - (e.wy ?? e.y);
+  e.wx = e.x; e.wy = e.y;
+  let d = Math.hypot(dx, dy), dr = Math.hypot(dx, dy / OB.S);
+  if (d > 2 * T) d = dr = 0;                             // a jump (blink, unload, seen again): not walked
+  e.walk = (e.walk || 0) + dr;
+  const sp = ((D.units[e.kind] && D.units[e.kind].speed) || 2) * T;
+  e.anim += d / sp;
+  if (dt > 0) e.wv = (e.wv || 0) + (dr / dt - (e.wv || 0)) * Math.min(1, dt / 0.1);
+}
 function frame(now) {
   requestAnimationFrame(frame);
   if (!G) return;
@@ -3486,6 +3563,7 @@ function frame(now) {
     const px = e.tx + (e.vx || 0) * ahead, py = e.ty + (e.vy || 0) * ahead;
     e.x = e.bx = px + (e.cx || 0) * (1 - ease);
     e.y = e.by = py + (e.cy || 0) * (1 - ease);
+    if (!e.air) walked(e, dt);
     if (e.ttf != null) {
       let dt2 = e.ttf - e.tsf; while (dt2 > Math.PI) dt2 -= R.TAU; while (dt2 < -Math.PI) dt2 += R.TAU;
       e.turret = e.tsf + dt2 * k;
@@ -3676,7 +3754,6 @@ function frame(now) {
   }
   if (!OV.on) for (const e of allUnits.filter((e) => !e.air)) {
     const col = myColor(e.owner);
-    if (e.fl & 1) e.anim += dt;
     // shadow, owner ring (not round an enemy's cloaked unit), selection / hover ring
     R.unitDecor(ctx, e, col, { sel: G.sel.has(e.id) ? selCol(e) : null, hover: G.hover === e, ring: !(e.fl & (1 << 16)) || e.owner === G.me });
     drawUnitBody(ctx, e, col, now, t, true);
@@ -3826,8 +3903,7 @@ function frame(now) {
     const fx = Math.max(0, Math.floor(vx0 / T) - 1), fy = Math.max(0, Math.floor(vy0 / T) - 1);
     const fw = Math.min(G.w, Math.ceil((vx0 + vw) / T) + 1) - fx, fh = Math.min(G.h, Math.ceil((vy0 + vh) / T) + 1) - fy;
     if (fw > 0 && fh > 0) {
-      if (G.fogSoft) ctx.drawImage(G.fogSoft, fx * 4, fy * 4, fw * 4, fh * 4, fx * T, fy * T, fw * T, fh * T);
-      else ctx.drawImage(G.fogCanvas, fx, fy, fw, fh, fx * T, fy * T, fw * T, fh * T);
+      ctx.drawImage(G.fogSoft || G.fogCanvas, fx, fy, fw, fh, fx * T, fy * T, fw * T, fh * T);
     }
   }
   // map edge

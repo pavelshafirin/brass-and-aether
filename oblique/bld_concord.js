@@ -946,6 +946,73 @@
       }
     };
   }
+  // A refit (README: Refits; the Steam Foundry's into a Heavy Foundry: the sim's conversion, 45 s in its queue,
+  // then the kind changes): the building stands and works on while the part that changes is taken down and the new
+  // one goes up in its place inside a scaffold, through the same stage pen as construction (pieces cut at the
+  // height their stage has reached). st.p: the refit's progress, baked in steps. R: { kind, keep(p, st) (the parts
+  // that stay), from(p, st) (the old part: taken down, last piece first, over the first `down` of the work),
+  // to(p, st) (the new part: raised from its footings over the rest; its scaffold comes down at the end), scaf:
+  // { B, top, o } (round the new part), seed }. At p 1 it is the new building's body exactly.
+  function refitOf(ground, R) {
+    const down = R.down || 0.3;
+    return (p, st) => {
+      const prev = CUR, P = st.p == null ? 0.5 : st.p;
+      const Sf = survey(R.kind + "|from|" + st.n, R.from, st), St = survey(R.kind + "|to|" + st.n, R.to, st);
+      const Kf = clockOf(Sf, 1 - 0.92 * sstep(0, down, P)), Kt = clockOf(St, 0.08 + 0.92 * sstep(down, 1, P));
+      const sc = R.scaf, h = refitScaf(R, P);
+      try {
+        CUR = { K: null, dmg: 0, seed: R.seed || 1, foot: [] };
+        ground(p, st); layer(p);
+        scaffold(p, sc.B, h, "back", sc.o);
+        layer(p);
+        if (!st.shadow) shade(p, st, (sp, s2) => R.keep(sp, s2));
+        R.keep(p, st); layer(p);
+        CUR = { K: Kf, dmg: 0, seed: R.seed || 1, foot: [] };
+        if (Kf.P > 0.09) { R.from(xpen(p, Kf, 0), st); layer(p); }
+        CUR = { K: Kt, dmg: 0, seed: R.seed || 1, foot: [] };
+        if (P > down) { R.to(xpen(p, Kt, 0), st); layer(p); }
+        CUR = { K: null, dmg: 0, seed: R.seed || 1, foot: [] };
+        scaffold(p, sc.B, h, "front", Object.assign({ wheel: [sc.B[2] - 6, Math.floor((h - 2) / 10) * 10 + 6] }, sc.o));
+        // a fitter on the top deck while it goes up
+        if (P > 0.04 && P < 0.9 && !st.shadow && h >= 10) worker(p, (sc.B[0] + sc.B[2]) / 2, sc.B[3] + 1.8, Math.floor((h - 1) / 10) * 10 + 0.8, "#3a3a40", "lay");
+        layer(p);
+      } finally { CUR = prev; }
+    };
+  }
+  // the refit scaffold's height: put up in the first moments, standing while the old part comes down and the new one
+  // goes up, taken down lift by lift at the end
+  function refitScaf(R, P) {
+    const down = R.down || 0.3, Pt = 0.08 + 0.92 * sstep(down, 1, P);
+    return (R.scaf.top + 4) * Math.min(1, P / 0.05) * (1 - sstep(DOWN[0], DOWN[1], Pt));
+  }
+  // the refit's live drawing over its baked step: the hoist working, welding flashes and sparks where the new part is
+  // going up, steam from the riveters; then, as it is finished, a last burst
+  function refitLiveOf(R) {
+    return (p, st) => {
+      const P = st.p || 0, t = st.t, sc = R.scaf, [x0, y0, x1, y1] = sc.B, fy1 = y1 + 3.5;
+      const h = refitScaf(R, P);
+      if (h > 12 && P < 0.9) {
+        const wx = x1 - 6, wz = Math.floor((h - 2) / 10) * 10 + 6 - 1.2, k = 0.5 - 0.5 * Math.cos(t * 0.8), bz = 1.5 + (wz - 7) * k;
+        p.seg(wx, fy1 + 4.6, wz, wx, fy1 + 4.6, bz + 2.4, "#2a2018", 0.3);
+        p.box(wx, fy1 + 4.6, bz + 1.2, 2.6, 1.4, 1.2, IRONDK, { ol: "#141414" });           // a plate on the hook
+      }
+      if (P > 0.02 && P < 0.95) {
+        // a work lamp hung on the scaffold (the site's light after dark) and the glow of a brazier in the bay
+        const lz = Math.max(6, Math.floor((h - 1) / 10) * 10 - 2);
+        p.box(x0 + 3, fy1 + 0.2, lz, 0.6, 0.6, 0.9, "#ffd890", { emit: true, ol: "#2a2018" });
+        if (p.light) { p.light(x0 + 3, fy1 + 0.2, lz, 30, "#ffc060", 0.55, { night: true }); p.light((x0 + x1) / 2, (y0 + y1) / 2, 4, 34, "#ff9a40", 0.45 + 0.1 * Math.sin(t * 7), { night: true }); }
+        // welding: a blue-white flash somewhere on the new part, a shower of sparks falling from it
+        const ph = Math.floor(t * 5), on = (t * 5) % 1 < 0.45 && OB.hash(ph, 7, 3) < 0.8;
+        if (on) {
+          const x = x0 + 3 + OB.hash(ph, 1, 3) * (x1 - x0 - 6), y = OB.hash(ph, 4, 3) < 0.6 ? y1 + 0.5 : y0 + OB.hash(ph, 5, 3) * (y1 - y0), z = 4 + OB.hash(ph, 2, 3) * Math.max(4, Math.min(h, sc.top) - 6);
+          p.glow(x, y, z, 7, "#c8e0ff", 0.9); p.glow(x, y, z, 2.2, "#ffffff", 1);
+          p.emit("spark", x, y, z, 3);
+          if (p.light) p.light(x, y, z, 40, "#b0d0ff", 0.7, { night: false });
+        }
+        if (OB.hash(Math.floor(t * 1.3), 9, 3) < 0.5) p.emit("steam", x0 + (x1 - x0) * OB.hash(Math.floor(t * 1.3), 8, 3), y1, Math.min(h, sc.top) + 2, 0.5);
+      }
+    };
+  }
   // damage drawn live over the baked body: smoke from the holes in the roof (or the spec's own points), small fires
   // in them at levels 3 and 4
   const dmgLevel = (st) => st.dmg != null ? st.dmg : st.hp == null || st.hp >= 0.8 ? 0 : st.hp >= 0.6 ? 1 : st.hp >= 0.4 ? 2 : st.hp >= 0.2 ? 3 : 4;
@@ -2119,8 +2186,15 @@
   const FD_SCAF = [{ B: [FD.x0, FD.y0, FD.x1, FD.y1], top: FD.zW }, { B: [FD.fx - 13, FD.fy - 13, FD.fx + 13, FD.fy + 13], top: 40, o: { r: false } }];
   bld("foundry", { h: 70, hit: 30, ground: fdYard, parts: (p, st) => { fdParts(p, st, false); hangar(p, st); }, live: (p, st, lv) => fdLive(p, st, false, lv), lights: fdLights(false), own: FD_ST, seed: 19,
     scaf: FD_SCAF.concat([{ B: [94, 50, 124, 132], top: 18, o: { l: false } }]), smoke: [[50, 80, 38], [76, 104, 38], [109, 90, 30]] });
+  // the refit from a Steam Foundry: the hall stays and works on; the hangar's vault and walls come down and the
+  // armoured bay, its gantry and the fourth stack go up in their place
+  const FD_REFIT = { kind: "heavyfoundry", seed: 21, down: 0.28, own: FD_ST,
+    keep: (p, st) => fdParts(p, st, false), from: (p, st) => hangar(p, st),
+    to: (p, st) => { stack(p, 110, 50, 0, 92, 4.8, { band: 10 }); layer(p); heavyBay(p, st); },
+    scaf: { B: [96, 56, 124, 134], top: 30, o: { l: false } } };
   bld("heavyfoundry", { h: 75, hit: 30, ground: fdYard, parts: (p, st) => { fdParts(p, st, true); heavyBay(p, st); }, live: (p, st, lv) => fdLive(p, st, true, lv), lights: fdLights(true), own: FD_ST, seed: 21,
-    scaf: FD_SCAF.concat([{ B: [96, 56, 124, 134], top: 26, o: { l: false } }]), smoke: [[50, 80, 38], [76, 104, 38], [110, 96, 30]] });
+    scaf: FD_SCAF.concat([{ B: [96, 56, 124, 134], top: 26, o: { l: false } }]), smoke: [[50, 80, 38], [76, 104, 38], [110, 96, 30]],
+    def: { refitBody: refitOf(fdYard, FD_REFIT), refit: refitLiveOf(FD_REFIT) } });
 
   // ================================================================== Marksman Lodge (3x3)
   // A hunting lodge: a brick ground floor and a timber-framed storey under a steep slate roof in the owner's colour,
