@@ -6987,13 +6987,23 @@ class AI {
 
     // engineers grow with the army that guards them: past one base's worth (its coal and two pumps) a bigger
     // workforce waits for soldiers. (Capped at 14 before, a machine doctrine starved for coal with aether piling up.)
-    let want = Math.min(this.cfg["workers"] * halls.length + 3 * pumps.length, this.sk.fog ? 52 : 38, Math.max(this.cfg["workers"] + 3 * Math.min(2, pumps.length), 14 + 2 * sum(army, u => u.data["supply"])));
+    // How many the work takes, as the Court counts its vents: two on every coal patch left at our finished halls (a
+    // third only queues), the pump crews, a few builders, and a crew for each hall going up. (A fixed sixteen a hall
+    // put forty engineers on six patches as the main ran dry: income per engineer fell by a third, and the army with it.)
+    const live = this.live_patches(halls);
+    const rising = count(mine, e => e.kind === "hall" && !e.done);
+    const work = 2 * live + staff * pumps.length + 3 + 8 * rising;
+    this._work = 2 * live + staff * pumps.length;
+    let want = Math.min(this.sk.fog ? work : this.cfg["workers"] * halls.length + 3 * pumps.length, this.sk.fog ? 46 : 38, Math.max(this.cfg["workers"] + 3 * Math.min(2, pumps.length), 14 + 2 * sum(army, u => u.data["supply"])));
     // (one base's coal is fully worked by about a dozen: until a second hall is started, further engineers would
     // only cost the soldiers the first enemy push has to meet)
     if (count(mine, e => e.kind === "hall") < 2) want = Math.min(want, 12 + 3 * Math.min(2, pumps.length));
     else if (lag) want = Math.min(want, 20 + 3 * Math.min(2, pumps.length));
     for (const h of halls) {
-      if (h.done && h.queue.length < this.cfg["queue"] && engs.length + sum(halls, x => x.queue.length) < (pressed ? Math.min(want, 12) : want) && p.coal >= 50 && p.used < p.cap) {
+      // (while cloaked killers are among the engineers and no detector is up or going up, the coal goes to the
+      // detector first: replacing the dead ate every coin, and one game never got its Observation Tower at all)
+      if (h.done && h.queue.length < this.cfg["queue"] && engs.length + sum(halls, x => x.queue.length) < (pressed ? Math.min(want, 12) : want)
+          && p.coal >= 50 + (this._det_need ? BLDS.watchtower.cost[0] : 0) && p.used < p.cap) {
         this.cmd({c: "train", ids: [h.id], kind: "engineer"});
       }
     }
@@ -7483,6 +7493,17 @@ class AI {
     return g.nearest_res(e.x, e.y, "coal", 60 * T);
   }
 
+  live_patches(halls) {
+    // coal patches with coal left at our finished town halls
+    const g = this.g;
+    let n = 0;
+    for (const h of halls) {
+      if (!h.done) continue;
+      for (const r of this.res_near(h)) if (r.kind === "coal" && r.amount > 0 && !r.dead && g.ents.has(r.id)) n++;
+    }
+    return n;
+  }
+
   balance_miners(coal_workers) {
     // move engineers from an over-crowded base's coal to a base with free patches (e.g. a new expansion)
     const g = this.g;
@@ -7534,10 +7555,16 @@ class AI {
       const fac = FACTIONS[g.players[this.pidx].faction];
       const workers = count(g.ents.values(), e => e.owner === this.pidx && e.kind === fac.worker);
       const done = count(halls, h => h.done);
-      if (n === done && workers >= (fac.main === "coal" ? 0.8 * this.cfg["workers"] * done : 5 * done + 3)) return true;
+      // (the Concord: once the engineers fill most of the work its halls have; see think)
+      const full = fac.main === "coal" ? (this.sk && this.sk.fog && this._work != null ? 0.8 * this._work : 0.8 * this.cfg["workers"] * done) : 5 * done + 3;
+      if (n === done && workers >= full) return true;
     }
     const start = ex ? ex * 0.45 : 420;
-    return g.tick > TICKS(start) && n < (ex ? 5 : 3) && this.main_left(halls) < 2600;
+    if (g.tick > TICKS(start) && n < (ex ? 5 : 3) && this.main_left(halls) < 2600) return true;
+    // (the Concord's coal lies in patches that run dry one by one: with two bases or more, fewer than eight patches
+    // left at its finished halls and none going up, the next base is due, whatever the clock says)
+    if (ex && n >= 2 && g.players[this.pidx].faction === "concord" && n === count(halls, h => h.done) && this.live_patches(halls) < 8) return true;
+    return false;
   }
 
   ground_dist(home) {
