@@ -9186,6 +9186,7 @@ class AI {
       }
       return;
     }
+    if (sk.regroup && this.regroup_think(field, c, lf, home, go)) return;
     const air = field.every(u => u.air);
     const d = Math.hypot(tgt.x - c[0], tgt.y - c[1]);
     const need = air ? 0 : this.need_width(core.length ? core : field);
@@ -9198,6 +9199,66 @@ class AI {
     const at_rally = stragglers.filter(u => Math.hypot(u.x - rx, u.y - ry) < 12 * T);
     if (sum(at_rally, u => u.data.supply) >= 6 || core.length < field.length * 0.3) go(at_rally, c[0], c[1]);
     go(stragglers.filter(u => !at_rally.includes(u)), c[0], c[1]);
+  }
+
+  // Regroup to mend (an attacking army, hard Automatons): after a fight that cost it more than a third of its value,
+  // or worn below 60% health, the army stops where its healers can work (Surgeons for infantry, an Oracle's Healing
+  // Bloom for the fey) a few tiles back from the fight, or goes home when it is mostly machines the Engineers patch
+  // up there, and waits until it is mended to 85% or 30 s pass (45 s at home); a fight that comes to it ends the
+  // wait. Not when nothing would mend it, nor when the enemy it saw lately is beaten (it presses on). Returns true
+  // while it is regrouping (the caller gives no other orders).
+  regroup_think(field, c, lf, home, go) {
+    const g = this.g, now = g.tick;
+    const fighting = lf.length > 0 || field.some(u => u.target != null);
+    const hp = sum(field, u => u.hp), mx = sum(field, u => u.maxhp);
+    const val = sum(field, u => this.value(u) * u.hp / u.maxhp);
+    if (this.regroup && this.regroup.wave !== this.wave) this.regroup = null;      // (a stale one from a past wave)
+    const rg = this.regroup;
+    if (rg) {
+      if (hp >= 0.85 * mx || now - rg.t0 > TICKS(rg.home ? 45 : 30) || lf.length) {
+        this.regroup = null; this.eng_v0 = null; this.regroup_end = now;
+        this.stat.regroup_s = (this.stat.regroup_s ?? 0) + Math.round((now - rg.t0) / TICK);
+        if (rg.home) this.attack_t = now;             // (out again from home: the wave counts from here)
+        return false;
+      }
+      go(field.filter(u => u.target == null && !(u.order && ["attack", "cast", "snipe", "ground", "board"].includes(u.order.t))
+                           && now - (this.touched.get(u.id) ?? -1e9) >= TICKS(2) && Math.hypot(u.x - rg.x, u.y - rg.y) > 3 * T), rg.x, rg.y);
+      return true;
+    }
+    if (fighting) {
+      if (this.eng_v0 == null) this.eng_v0 = val;
+      this.eng_t = now;
+      return false;
+    }
+    if (now - (this.eng_t ?? -1e9) < TICKS(4)) return false;         // (a lull, not the end of the fight yet)
+    const costly = this.eng_v0 != null && val < this.eng_v0 * 0.67;
+    this.eng_v0 = null;
+    if (!costly && hp >= 0.6 * mx) return false;
+    // (worn but not freshly hurt, and just back from mending: on with the attack, or it would stand there for good)
+    if (!costly && now - (this.regroup_end ?? -1e9) < TICKS(90)) return false;
+    // what could mend it: Surgeons for hurt infantry, a ready Oracle with Healing Bloom for the fey, Engineers at
+    // home for machines
+    const lost = (l) => sum(l.filter(u => u.hp < u.maxhp * 0.8), u => this.value(u) * (1 - u.hp / u.maxhp));
+    const inf = field.filter(u => (u.data.tags ?? []).includes("infantry") && u.data.faction === "concord" && u.kind !== "surgeon");
+    const mech = field.filter(u => (u.data.tags ?? []).includes("mech") && !u.air && u.data.faction === "concord");
+    const fey = field.filter(u => u.data.faction === "court" && !u.air);
+    const surg = count(field, u => u.kind === "surgeon");
+    const oracles = this.has_up("bloomsong") && count(field, u => u.kind === "oracle" && (u.energy ?? 0) >= 75);
+    const all = lost(field);
+    let mode = null;
+    if (surg && lost(inf) >= 0.4 * all) mode = "here";
+    else if (oracles && lost(fey) >= 0.5 * all) mode = "here";
+    else if (mech.length && lost(mech) >= 0.5 * all && all >= 300) mode = "home";
+    if (!mode) return false;
+    // (the enemy we saw lately is beaten: press on instead)
+    const ea = this.enemy_army(45);
+    if (!costly && ea.sup > 0 && this.power(field) > 2.5 * this.est_power(ea.kinds)) return false;
+    const [rx, ry] = this.rally_point(home);
+    const [x, y] = mode === "home" ? [rx, ry] : this.advance_point(c[0], c[1], rx, ry, 6, field.every(u => u.air), 0);
+    this.regroup = { t0: now, x, y, home: mode === "home", wave: this.wave };
+    this.stat.regroups = (this.stat.regroups ?? 0) + 1;
+    go(field, x, y, mode === "home" ? "move" : "amove");
+    return true;
   }
 
   // A unit that holds a move or attack-move order and has stood on one spot for 8 s without a target (its goal is
@@ -9583,7 +9644,8 @@ class AI {
     if (now < (this.repair_t ?? 0) || !this.sk.wounded) return;
     this.repair_t = now + TICKS(3);
     const repairing = workers.filter(w => w.order && w.order.t === "repair");
-    if (repairing.length >= 2 || p.coal < 100) return;
+    // (four while the army has come home to be mended)
+    if (repairing.length >= (this.regroup && this.regroup.home ? 4 : 2) || p.coal < 100) return;
     const halls = this.halls();
     const hurt = mine.filter(e => e.hp < e.maxhp * (e.is_bld ? 0.6 : 0.75) && (e.is_bld ? e.done && e.kind !== "thornwall" : (e.data.tags ?? []).includes("mech") && !e.air)
                                   && halls.some(h => Math.hypot(e.x - h.x, e.y - h.y) < 22 * T)
@@ -9624,10 +9686,11 @@ class AI {
 // guard: when the enemy army it saw (or early on, could expect) outweighs its own, army and a defence come first.
 // flee: workers leave a mining line under attack (1: those being hit, 2: all within reach). harass: it raids
 // unguarded mining lines with a few fast units. mines: the Concord lays Pressure Mines and refits towers with cannon.
+// regroup: an attacking army stops to mend after a costly fight (see regroup_think).
 const SKILL = {
   "easy":    { "apm": 0.4, "burst": 1, "fog": false, "scout": false, "adapt": 0,   "kite": false, "focus": false, "wounded": false, "relics": 1, "spires": 0, "timing": false, "retreat": 0,    "guard": false, "flee": 0, "harass": false, "mines": false },
   "normal":  { "apm": 0.8, "burst": 1, "fog": true,  "scout": true,  "adapt": 0.4, "kite": false, "focus": false, "wounded": true,  "relics": 2, "spires": 0, "timing": true,  "retreat": 0.4,  "guard": false, "flee": 1, "harass": false, "mines": false },
-  "hard":    { "apm": 3.5, "burst": 4, "fog": true,  "scout": true,  "adapt": 1.0, "kite": true,  "focus": true,  "wounded": true,  "relics": 3, "spires": 1, "timing": true,  "retreat": 0.5,  "guard": true,  "flee": 2, "harass": true,  "mines": true },
+  "hard":    { "apm": 3.5, "burst": 4, "fog": true,  "scout": true,  "adapt": 1.0, "kite": true,  "focus": true,  "wounded": true,  "relics": 3, "spires": 1, "timing": true,  "retreat": 0.5,  "guard": true,  "flee": 2, "harass": true,  "mines": true, "regroup": true },
 };
 SKILL["cheater"] = SKILL["hard"];
 
