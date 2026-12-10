@@ -325,10 +325,16 @@ on the ground, raises health bars, glyphs and production bubbles to the drawn to
 `entAt` and box selection pick what is drawn (front to back, aircraft first). `handleEvent` takes each shot's origin
 from the shooter's muzzle (`OV.muzzle`) and its end at the target's `hit` height. `paintTerrain()` repaints the
 ground for the view (`R.terrain(..., { oblique: true, tree })`). Sprites are baked at a scale that is a power of √2 at
-or above the screen's and kept in a least-recently-used cache. Unit sprites and shadows are baked off the page's thread
-by `bake_worker.js` (the same art files in a Web Worker with OffscreenCanvas, results as ImageBitmaps; `?bakeworker=0`
-turns it off, and it is off where Worker or OffscreenCanvas is missing); buildings, props and the rest are baked on
-the page, lazily, a few milliseconds' worth per frame. A sprite
+or above the screen's and kept in a least-recently-used cache. Unit sprites and shadows, and buildings' bodies,
+construction and refit steps, are baked off the page's thread by `bake_worker.js` (the same art files in a Web Worker
+with OffscreenCanvas, results as ImageBitmaps; `?bakeworker=0` turns it off, and it is off where Worker or
+OffscreenCanvas is missing; a building's roof holes and opaque top come back with it, and a construction site's
+survey is redone on the page, which only records). A building with nothing of it baked yet is drawn with its
+top-down art for the moment (`OV.drawBuilding` returns null). Turrets, props and the rest are baked on the page,
+lazily, a few milliseconds' worth per frame. The ground itself is painted by `terrain_worker.js` whenever it changes
+in play (a switch of view, the lighting setting, the time of day: 2-4 s of painting), while the page goes on drawing
+the ground it had; the last two grounds are kept, so switching back is instant (`?terrainworker=0` paints on the
+page). A sprite
 not baked yet is stood in for by one that is (frame 0 of the pose, idle, the next facing, the plain variant, a
 lighter damage bucket, an earlier construction step, the same sprite from before the last zoom step, or what the unit
 was drawn as a moment ago); with the worker on, a unit with nothing at all to stand in is drawn with its top-down art
