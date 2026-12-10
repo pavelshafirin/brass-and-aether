@@ -109,7 +109,11 @@ const POWER_COST = [1, 1, 1.2, 1.4, 1.6, 1.8, 2.0];
 function P20(n) { return Math.max(1, Math.round(n * TICK / 20)); }
 const COLORS = ["#c0392b", "#2e6fd8", "#3f9d4b", "#d9a21b", "#8e4fc2", "#1fa3a0"];
 const COAL_AMOUNT = 900, MAIN_COAL_AMOUNT = 1200, VENT_AMOUNT = 2250;
-const COAL_TRIP = 5, AETHER_TRIP = 5;
+// (an Engineer pumps 7 aether a trip: at 5 the Concord, whose pumps gave 56 a minute per worker against about 80
+// from a Court vent and whose Engineers spend three quarters of a coal trip walking, earned three quarters of the
+// Court's income at 8 minutes. 6 coal a trip for everyone brought income level and the Concord won 72% of AI games;
+// 7 aether a trip gives 85% at 12 minutes and an even 49%)
+const COAL_TRIP = 5, AETHER_TRIP = 7;
 const MINE_TIME = 1.3, PUMP_TIME = 2.1;
 const COURT_TRIP = 9;         // Aetherium a Sprig carries per drink (it's the Court's main resource)
 const COURT_DRINK = 3.5;      // seconds per drink; up to 3 Sprigs drink from a vent at once
