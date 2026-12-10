@@ -2833,12 +2833,11 @@ function frame(now) {
   }
   const vis = (x, y, pad) => x + pad > vx0 && x - pad < vx0 + vw && y + pad > vy0 && y - pad < vy0 + vh;
 
-  // Bloom: a soft, glowing moss layer (drawn under buildings and units)
+  // Bloom: a translucent, luminous living net laid over the ground, with rising spore motes (drawn under buildings
+  // and units; only the part on screen, as the layer is as big as the map)
   if (G.bloomVer) {
-    if (G.bloomDrawn !== G.bloomVer) { G.bloomDrawn = G.bloomVer; G.bloomLayer = R.bloomLayer(G.bloomCanvas, G.w, G.h, T, G.seed); }
-    // only the part on screen (the layer is as big as the map)
-    const bs = G.bloomLayer.width / (G.w * T);
-    if (sw > 0 && sh > 0) ctx.drawImage(G.bloomLayer, sx * bs, sy * bs, sw * bs, sh * bs, sx, sy, sw, sh);
+    if (G.bloomDrawn !== G.bloomVer) { G.bloomDrawn = G.bloomVer; G.bloomLayer = R.bloomLayer(G.bloomCanvas, G.w, G.h, T, G.seed, G.terrainCanvas); }
+    if (sw > 0 && sh > 0) R.bloomDraw(ctx, G.bloomLayer, T, sx, sy, sw, sh, now);
   }
   // incoming mortar shells: a glowing ring on the ground that tightens as the shell falls
   G.targets = G.targets.filter((m) => now - m.t0 < m.dur);

@@ -1780,69 +1780,281 @@ const R = (() => {
   }
 
   // ---------- Bloom (living ground of the Verdant Court)
-  // A moss texture (rendered once) is cut out by the smoothed Bloom mask, then lightly tinted by owner colour.
-  let bloomTex = null;
-  function bloomTexture(W2, H2, seed) {
-    const cv = document.createElement("canvas"); cv.width = W2; cv.height = H2;
-    const ctx = cv.getContext("2d");
-    const rnd = (() => { let s0 = (seed ^ 0x5bd1) >>> 0 || 7; return () => (s0 = (s0 * 1664525 + 1013904223) >>> 0) / 4294967296; })();
-    // smooth moss colour: noise evaluated on a coarse grid, then scaled up with smoothing (no visible blocks)
-    const cw = Math.ceil(W2 / 4), ch = Math.ceil(H2 / 4);
-    const small = document.createElement("canvas"); small.width = cw; small.height = ch;
-    const sctx = small.getContext("2d"), img = sctx.createImageData(cw, ch);
-    for (let y = 0; y < ch; y++) for (let x = 0; x < cw; x++) {
-      const px = x * 4, py = y * 4;
-      const n = fbm(px / 70, py / 70, 77), v = fbm(px / 26 + 9, py / 26, 78);
-      let r = 46 + n * 30, g = 84 + n * 40, b = 52 + n * 22;
-      if (v > 0.62) { const k = (v - 0.62) * 2.4; r += 50 * k; g -= 10 * k; b += 70 * k; }      // violet patches
-      const i = (y * cw + x) * 4; img.data[i] = r; img.data[i + 1] = g; img.data[i + 2] = b; img.data[i + 3] = 255;
-    }
-    sctx.putImageData(img, 0, 0);
-    ctx.imageSmoothingEnabled = true; ctx.imageSmoothingQuality = "high";
-    ctx.drawImage(small, 0, 0, cw * 4, ch * 4);
-    for (let i = 0; i < W2 * H2 / 90; i++) {                     // fine grain: little moss tufts
-      const x = rnd() * W2, y = rnd() * H2;
-      ctx.fillStyle = rnd() < 0.5 ? "rgba(20,50,25,.35)" : "rgba(120,170,90,.25)"; ctx.fillRect(x, y, 1.5, 1.5);
-    }
-    for (let i = 0; i < W2 * H2 / 260; i++) {
-      const x = rnd() * W2, y = rnd() * H2, q = rnd();
-      if (q < 0.45) circle(ctx, x, y, 0.8 + rnd() * 1.4, `rgba(${30 + rnd() * 30 | 0},${70 + rnd() * 40 | 0},40,.7)`);
-      else if (q < 0.6) { ctx.strokeStyle = "rgba(120,60,150,.35)"; ctx.lineWidth = 1; ctx.beginPath(); ctx.moveTo(x, y); ctx.quadraticCurveTo(x + (rnd() - .5) * 14, y + (rnd() - .5) * 14, x + (rnd() - .5) * 20, y + (rnd() - .5) * 20); ctx.stroke(); }
-      else if (q < 0.7) { circle(ctx, x, y, 1.1, "rgba(170,230,200,.45)"); circle(ctx, x, y, 2.6, "rgba(160,230,200,.08)"); }   // faint glow motes
-      else if (q < 0.76) circle(ctx, x, y, 1, "rgba(200,170,190,.45)");
-      else if (q < 0.8) { for (let k = 0; k < 4; k++) { const a = k / 4 * TAU + rnd(); circle(ctx, x + Math.cos(a) * 1.3, y + Math.sin(a) * 1.3, 0.8, "rgba(220,215,200,.55)"); } circle(ctx, x, y, 0.6, "#c8a840"); }
-      else { ctx.strokeStyle = "rgba(30,50,25,.4)"; ctx.lineWidth = 0.8; ctx.beginPath(); ctx.moveTo(x, y); ctx.lineTo(x + (rnd() - 0.5) * 4, y - 3); ctx.stroke(); }   // grass blades
-    }
-    return cv;
+  // The Bloom is a layer laid over the ground, not the main subject: a faint iridescent wash, a mycelial net (veins
+  // and fine hyphae, each started in its own cell of a grid so they cover the ground evenly), a few spore lights and
+  // tiny flowers, and tendrils curling on past its edge. The ground and the units on it must read first, so the net's
+  // colour and strength follow the ground under each tile (sampled once from the terrain picture): pale and faintly
+  // glowing on dark grass and ash, a deep teal ink on snow and sand, always about the same small step of contrast.
+  // The edge is no rim of its own: the net and the wash fade out over the last two or three tiles, a little unevenly,
+  // and the tendrils (in the same colours) reach on beyond, so the net thins out into the ground.
+  // The net is a white mask pattern (made once), cut out by a per-tile strength map and coloured by the per-tile
+  // ground tint. The layer is kept between calls and only the chunks round changed tiles are repainted; on screen
+  // (bloomDraw) it costs one drawImage, clipped to the Bloom's extent, plus a few rising spore motes.
+  const BP = 512;                                            // pattern tile, in layer pixels (two world pixels each)
+  let bloomPats = null, BL = null;
+  function bloomPatterns() {
+    let s0 = 0x5bd1;
+    const rnd = () => (s0 = (s0 * 1664525 + 1013904223) >>> 0) / 4294967296;
+    const mk = () => { const c = document.createElement("canvas"); c.width = c.height = BP; return c; };
+    const net = mk(), spark = mk(), nx = net.getContext("2d"), px = spark.getContext("2d");
+    // wandering threads whose bend persists a while (they meander, not zigzag), now and then forking
+    const knots = [];
+    const walk = (out, x, y, a, len, depth, maxD, pb, step) => {
+      const pts = [x, y];
+      let turn = 0;
+      for (let i = 0; i < len; i++) {
+        turn = turn * 0.85 + (rnd() - 0.5) * 0.11; a += turn;
+        x += Math.cos(a) * step; y += Math.sin(a) * step; pts.push(x, y);
+        if (depth < maxD && rnd() < pb) {
+          if (out === veins) knots.push(x, y);
+          walk(out, x, y, a + (rnd() < 0.5 ? 1 : -1) * (0.6 + rnd() * 0.6), Math.max(5, len * 0.45 | 0), depth + 1, maxD, pb, step);
+        }
+      }
+      out.push({ pts, depth });
+    };
+    // every thread starts in its own cell of a jittered grid, so the net covers the ground evenly instead of in clumps
+    const veins = [], hyph = [], grid = (n, f) => { for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) f((i + 0.15 + rnd() * 0.7) * BP / n, (j + 0.15 + rnd() * 0.7) * BP / n); };
+    grid(6, (x, y) => walk(veins, x, y, rnd() * TAU, 30 + rnd() * 14 | 0, 0, 1, 0.04, 2.5));
+    grid(11, (x, y) => walk(hyph, x, y, rnd() * TAU, 7 + rnd() * 9 | 0, 0, 1, 0.08, 2.2));
+    const OFF = [-BP, 0, BP];
+    const stroke = (ctx, paths, w0, col) => {                  // every path at the 9 wrap offsets, so the tile repeats seamlessly
+      ctx.strokeStyle = col; ctx.lineCap = ctx.lineJoin = "round";
+      for (const { pts, depth } of paths) {
+        ctx.lineWidth = w0 * (1 - depth * 0.3);
+        for (const ox of OFF) for (const oy of OFF) {
+          ctx.beginPath(); ctx.moveTo(pts[0] + ox, pts[1] + oy);
+          for (let i = 2; i < pts.length; i += 2) ctx.lineTo(pts[i] + ox, pts[i + 1] + oy);
+          ctx.stroke();
+        }
+      }
+    };
+    const dot = (ctx, x, y, r, col) => { for (const ox of OFF) for (const oy of OFF) circle(ctx, x + ox, y + oy, r, col); };
+    // all white: the net is a mask, coloured later by the ground under it. A soft halo round the veins reads as a
+    // faint glow where the net is pale (on dark ground)
+    const halo = mk(), hx = halo.getContext("2d");
+    stroke(hx, veins, 3.4, "rgba(255,255,255,.22)"); nx.filter = "blur(2px)"; nx.drawImage(halo, 0, 0); nx.filter = "none";
+    stroke(nx, hyph, 0.75, "rgba(255,255,255,.7)");
+    stroke(nx, veins, 1.05, "#fff");
+    for (let k = 0; k < knots.length; k += 2) dot(nx, knots[k], knots[k + 1], 1.3, "#fff");   // a little swelling where a vein forks
+    // spore lights and tiny five-petalled flowers keep their own colours (not tinted by the ground): a faint dark
+    // ring lets them read on snow
+    const SP = ["rgba(170,255,230,.9)", "rgba(255,190,240,.9)", "rgba(255,226,140,.9)", "rgba(200,180,255,.9)"];
+    grid(8, (x, y) => {
+      const c = SP[rnd() * SP.length | 0], r = 0.6 + rnd() * 0.5;
+      dot(px, x, y, r + 0.8, "rgba(30,12,48,.18)"); dot(px, x, y, r, c);
+    });
+    const FL = [["#ffd6f2", "#ffe680"], ["#f4f0ff", "#ffcf60"], ["#c8b4ff", "#fff2b0"]];
+    grid(3, (x0, y0) => {
+      for (let i = 0; i < 3; i++) {                           // in little clusters of three, so they read at play distance
+        const x = x0 + (rnd() - 0.5) * 12, y = y0 + (rnd() - 0.5) * 12, [pc, cc] = FL[rnd() * FL.length | 0], a0 = rnd() * TAU;
+        dot(px, x, y + 0.6, 2.6, "rgba(30,12,48,.18)");
+        for (let k = 0; k < 5; k++) { const a = a0 + k / 5 * TAU; dot(px, x + Math.cos(a) * 1.3, y + Math.sin(a) * 1.3, 1.05, pc); }
+        dot(px, x, y, 0.7, cc);
+      }
+    });
+    return { net, spark };
   }
-  function bloomLayer(mask, w, h, T, seed) {
-    const sc = T / 2, W2 = w * sc, H2 = h * sc;
-    if (!bloomTex || bloomTex.width !== W2) bloomTex = bloomTexture(W2, H2, seed);
-    const md = mask.getContext("2d").getImageData(0, 0, w, h).data;
-    const shape = document.createElement("canvas"); shape.width = W2; shape.height = H2;
-    const rim = document.createElement("canvas"); rim.width = W2; rim.height = H2;
-    const sx = shape.getContext("2d"), rx = rim.getContext("2d");
+  // The ground's lightness per tile (0..1), from the terrain picture shrunk to two pixels a tile, then softened over
+  // the neighbours so the net's colour changes gradually where the ground does.
+  let lightOf = null;
+  function groundLight(ground, w, h, T) {
+    if (lightOf && lightOf.ground === ground && lightOf.L.length === w * h) return lightOf.L;
+    const L = new Float32Array(w * h);
+    if (!ground) { L.fill(0.35); return L; }
+    lightOf = { ground, L };
+    const c = document.createElement("canvas"); c.width = w * 2; c.height = h * 2;
+    const g = c.getContext("2d"); g.imageSmoothingEnabled = true; g.imageSmoothingQuality = "high";
+    g.drawImage(ground, 0, 0, ground.width, ground.height, 0, 0, w * 2, h * 2);
+    const d = g.getImageData(0, 0, w * 2, h * 2).data, raw = new Float32Array(w * h);
     for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
-      const i = (y * w + x) * 4, a = md[i + 3];
-      if (!a) continue;
-      const f = Math.min(1, a / 200), cx = (x + 0.5) * sc, cy = (y + 0.5) * sc;
-      const full = f >= 0.99 && md[i + 7] && md[i - 1] && md[i + w * 4 + 3] && md[i - w * 4 + 3];
-      const colr = `rgb(${md[i]},${md[i + 1]},${md[i + 2]})`;
-      sx.fillStyle = colr; rx.fillStyle = "#1c2a14";
-      if (full) { sx.fillRect(cx - sc * 0.75, cy - sc * 0.75, sc * 1.5, sc * 1.5); rx.fillRect(cx - sc * 0.9, cy - sc * 0.9, sc * 1.8, sc * 1.8); continue; }
-      const r = sc * (0.45 + 0.35 * f) * (0.85 + 0.3 * hash(x, y, 31));
-      const jx = (hash(x, y, 32) - 0.5) * sc * 0.3, jy = (hash(x, y, 33) - 0.5) * sc * 0.3;
-      sx.beginPath(); sx.arc(cx + jx, cy + jy, r, 0, TAU); sx.fill();
-      rx.beginPath(); rx.arc(cx + jx, cy + jy, r + 1.6, 0, TAU); rx.fill();
+      let s = 0;
+      for (let k = 0; k < 4; k++) { const i = ((y * 2 + (k >> 1)) * w * 2 + x * 2 + (k & 1)) * 4; s += d[i] * 0.299 + d[i + 1] * 0.587 + d[i + 2] * 0.114; }
+      raw[y * w + x] = s / 1020;
     }
-    const cv = document.createElement("canvas"); cv.width = W2; cv.height = H2;
-    const ctx = cv.getContext("2d");
-    ctx.drawImage(shape, 0, 0);
-    ctx.globalCompositeOperation = "source-in"; ctx.drawImage(bloomTex, 0, 0);
-    ctx.globalCompositeOperation = "soft-light"; ctx.globalAlpha = 0.45; ctx.drawImage(shape, 0, 0);
-    ctx.globalAlpha = 0.75; ctx.globalCompositeOperation = "destination-over"; ctx.drawImage(rim, 0, 0);
+    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+      let s = 0, n = 0;
+      for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) { const X = x + dx, Y = y + dy; if (X >= 0 && Y >= 0 && X < w && Y < h) { s += raw[Y * w + X]; n++; } }
+      L[y * w + x] = s / n;
+    }
+    return L;
+  }
+  function bloomLayer(mask, w, h, T, seed, ground) {
+    const sc = T / 2, W2 = w * sc, H2 = h * sc, CH = 8, M = 4;   // CH: repaint chunk, in tiles; M: map pixels per tile
+    if (!bloomPats) bloomPats = bloomPatterns();
+    const md = mask.getContext("2d").getImageData(0, 0, w, h).data;
+    const ncx = Math.ceil(w / CH), ncy = Math.ceil(h / CH), dirty = new Uint8Array(ncx * ncy);
+    const mk = (cw, ch) => { const c = document.createElement("canvas"); c.width = cw; c.height = ch; return c; };
+    if (!BL || BL.mask !== mask || BL.w !== w || BL.h !== h) {
+      BL = { mask, w, h, CH, prev: new Uint8ClampedArray(md.length), cv: mk(W2, H2), tmp: mk(W2, H2), box: null,
+             tile: mk(w, h), fineM: mk(w * M, h * M), washM: mk(w * M, h * M), lineT: mk(w * M, h * M),
+             hue: new Float32Array(w * h), patch: new Float32Array(w * h), dist: new Uint8Array(w * h) };
+      for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {       // slow iridescent drift of the wash, and where it is thicker
+        BL.hue[y * w + x] = fbm(x / 9, y / 9, (seed | 0) % 997 + 41); BL.patch[y * w + x] = fbm(x / 4 + 30, y / 4, (seed | 0) % 997 + 43);
+      }
+      // the tint map, from the ground: the net's colour and strength
+      const L = BL.light = groundLight(ground, w, h, T), tx = BL.tile.getContext("2d");
+      const tint = (f) => {
+        const img = tx.createImageData(w, h), d = img.data;
+        for (let j = 0; j < w * h; j++) f(L[j], d, j * 4);
+        tx.putImageData(img, 0, 0);
+      };
+      const up = (cv, blur) => { const c = cv.getContext("2d"); c.clearRect(0, 0, w * M, h * M); c.imageSmoothingEnabled = true; if (blur) c.filter = `blur(${blur}px)`; c.drawImage(BL.tile, 0, 0, w * M, h * M); c.filter = "none"; };
+      const PALE = [196, 255, 238], DEEP = [18, 92, 104], lum = (c) => (c[0] * 0.299 + c[1] * 0.587 + c[2] * 0.114) / 255;
+      tint((l, d, i) => {
+        // pale threads on dark ground, deep ink on light ground; the strength gives about the same step of contrast
+        const t = Math.min(1, Math.max(0, (l - 0.57) / 0.06)), s = t * t * (3 - 2 * t);
+        const c = PALE.map((v, k) => v + (DEEP[k] - v) * s), step = Math.abs(lum(c) - l);
+        // (deep teal ink reads stronger than pale light at the same step, by its colour, so it is held back a little)
+        d[i] = c[0]; d[i + 1] = c[1]; d[i + 2] = c[2]; d[i + 3] = 255 * (1 - 0.2 * s) * Math.min(0.75, Math.max(0.16, 0.17 / Math.max(0.12, step)));
+      });
+      up(BL.lineT, 0);
+      dirty.fill(1);
+    } else {
+      // a changed tile alters the fade of its neighbours up to three tiles away (and the softening a little further)
+      const pv = BL.prev, R0 = 4;
+      for (let j = 0; j < w * h; j++) {
+        const i = j * 4;
+        if (pv[i + 3] === md[i + 3] && pv[i] === md[i] && pv[i + 1] === md[i + 1]) continue;
+        const x = j % w, y = (j / w) | 0;
+        for (let cy = Math.max(0, (y - R0) / CH | 0); cy <= Math.min(ncy - 1, (y + R0) / CH | 0); cy++)
+          for (let cx = Math.max(0, (x - R0) / CH | 0); cx <= Math.min(ncx - 1, (x + R0) / CH | 0); cx++) dirty[cy * ncx + cx] = 1;
+      }
+    }
+    BL.prev.set(md);
+    if (!dirty.includes(1)) return BL.cv;
+    // the Bloom's extent in tiles (with room for the edge's tendrils), so drawing can skip the empty rest of the map
+    let bx0 = w, by0 = h, bx1 = -1, by1 = -1;
+    for (let j = 0; j < w * h; j++) if (md[j * 4 + 3]) { const x = j % w, y = (j / w) | 0; if (x < bx0) bx0 = x; if (x > bx1) bx1 = x; if (y < by0) by0 = y; if (y > by1) by1 = y; }
+    BL.box = bx1 < 0 ? null : [Math.max(0, bx0 - 2), Math.max(0, by0 - 2), Math.min(w, bx1 + 3), Math.min(h, by1 + 3)];
+    // how deep each tile lies inside the Bloom (1 at the edge, up to 3), by two sweeps over the map; off the map
+    // counts as inside, so the Bloom doesn't fade at the map's border
+    const on = (x, y) => x < 0 || y < 0 || x >= w || y >= h || md[(y * w + x) * 4 + 3] > 0;
+    const dist = BL.dist;
+    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+      const j = y * w + x;
+      if (!md[j * 4 + 3]) { dist[j] = 0; continue; }
+      let v = 3;
+      if (x > 0) v = Math.min(v, dist[j - 1] + 1);
+      if (y > 0) { v = Math.min(v, dist[j - w] + 1); if (x > 0) v = Math.min(v, dist[j - w - 1] + 1); if (x < w - 1) v = Math.min(v, dist[j - w + 1] + 1); }
+      dist[j] = v;
+    }
+    for (let y = h - 1; y >= 0; y--) for (let x = w - 1; x >= 0; x--) {
+      const j = y * w + x;
+      if (!dist[j]) continue;
+      let v = dist[j];
+      if (x < w - 1) v = Math.min(v, dist[j + 1] + 1);
+      if (y < h - 1) { v = Math.min(v, dist[j + w] + 1); if (x < w - 1) v = Math.min(v, dist[j + w + 1] + 1); if (x > 0) v = Math.min(v, dist[j + w - 1] + 1); }
+      dist[j] = v;
+    }
+    // chunks with any Bloom within reach (its fade and tendrils reach about two tiles); the rest are only cleared
+    const live = new Uint8Array(ncx * ncy);
+    for (let cy = 0; cy < ncy; cy++) for (let cx = 0; cx < ncx; cx++) {
+      if (!dirty[cy * ncx + cx]) continue;
+      const tx0 = cx * CH, ty0 = cy * CH;
+      for (let y = Math.max(0, ty0 - 3); y < Math.min(h, ty0 + CH + 3) && !live[cy * ncx + cx]; y++)
+        for (let x = Math.max(0, tx0 - 3); x < Math.min(w, tx0 + CH + 3); x++) if (dist[y * w + x]) { live[cy * ncx + cx] = 1; break; }
+    }
+    // per-tile strength maps, softened up to four pixels a tile: the net and the wash fade out over the last two
+    // tiles and the softening (a little unevenly, so the edge isn't a drawn line)
+    const tx = BL.tile.getContext("2d");
+    const FINE = [0, 0.25, 0.62, 1];
+    const paint = (cv, f) => {
+      const img = tx.createImageData(w, h), d = img.data;
+      for (let j = 0; j < w * h; j++) { if (dist[j]) f(j, d, j * 4, dist[j]); }
+      tx.putImageData(img, 0, 0);
+      // only the dirty chunks are redrawn, each from a source two tiles wider so the blur is right at its sides
+      const c = cv.getContext("2d"); c.imageSmoothingEnabled = true;
+      for (let cy = 0; cy < ncy; cy++) for (let cx = 0; cx < ncx; cx++) {
+        if (!dirty[cy * ncx + cx]) continue;
+        const x0 = cx * CH, y0 = cy * CH, x1 = Math.min(w, x0 + CH), y1 = Math.min(h, y0 + CH);
+        const sx0 = Math.max(0, x0 - 2), sy0 = Math.max(0, y0 - 2), sx1 = Math.min(w, x1 + 2), sy1 = Math.min(h, y1 + 2);
+        c.save(); c.beginPath(); c.rect(x0 * M, y0 * M, (x1 - x0) * M, (y1 - y0) * M); c.clip(); c.clearRect(x0 * M, y0 * M, (x1 - x0) * M, (y1 - y0) * M);
+        if (live[cy * ncx + cx]) { c.filter = "blur(2px)"; c.drawImage(BL.tile, sx0, sy0, sx1 - sx0, sy1 - sy0, sx0 * M, sy0 * M, (sx1 - sx0) * M, (sy1 - sy0) * M); }
+        c.restore();
+      }
+    };
+    const rag = (j, k) => k < 3 ? 0.65 + 0.7 * hash(j % w, (j / w) | 0, 30 + k) : 1;
+    paint(BL.fineM, (j, d, i, k) => { d[i] = d[i + 1] = d[i + 2] = 255; d[i + 3] = 255 * Math.min(1, FINE[k] * rag(j, k)); });
+    // the wash: a faint iridescent drift between teal and violet, tinted faintly toward the owner by the mask's colour.
+    // On dark ground (grass, ash) it is a little paler and thicker, a mist that lifts the ground just enough for the
+    // Bloom's extent to read; on snow and sand the tint, a little thicker, shows it
+    paint(BL.washM, (j, d, i, k) => {
+      const v = Math.min(1, Math.max(0, (BL.hue[j] - 0.3) * 2.5)), pa = Math.min(1, Math.max(0, (BL.patch[j] - 0.35) * 3));
+      const l = BL.light[j], lift = Math.min(0.35, Math.max(0, (0.5 - l) * 1.2)), mist = lift * 0.7, tint = Math.min(1, Math.max(0, (l - 0.55) / 0.3));
+      const r = (40 + 100 * v) * 0.85 + md[i] * 0.15, g = (190 - 125 * v) * 0.85 + md[i + 1] * 0.15, b = (175 + 40 * v) * 0.85 + md[i + 2] * 0.15;
+      d[i] = r + (225 - r) * mist; d[i + 1] = g + (240 - g) * mist; d[i + 2] = b + (255 - b) * mist;
+      d[i + 3] = (20 + 16 * pa + 40 * lift + 14 * tint) * FINE[k] * rag(j, k);
+    });
+    const ctx = BL.cv.getContext("2d"), sx = BL.tmp.getContext("2d");
+    const netPat = ctx.createPattern(bloomPats.net, "repeat"), sparkPat = sx.createPattern(bloomPats.spark, "repeat");
+    const k4 = M / sc;                                       // map pixels per layer pixel
+    for (let cy = 0; cy < ncy; cy++) for (let cx = 0; cx < ncx; cx++) {
+      if (!dirty[cy * ncx + cx]) continue;
+      const tx0 = cx * CH, ty0 = cy * CH, tx1 = Math.min(w, tx0 + CH), ty1 = Math.min(h, ty0 + CH);
+      const X = tx0 * sc, Y = ty0 * sc, RW = (tx1 - tx0) * sc, RH = (ty1 - ty0) * sc;
+      const map = (c, cv, op) => { c.globalCompositeOperation = op; c.drawImage(cv, X * k4, Y * k4, RW * k4, RH * k4, X, Y, RW, RH); };
+      const fill = (c, pat, op) => { c.globalCompositeOperation = op; c.fillStyle = pat; c.fillRect(X, Y, RW, RH); };
+      ctx.clearRect(X, Y, RW, RH);
+      if (!live[cy * ncx + cx]) continue;
+      for (const c of [ctx, sx]) { c.save(); c.beginPath(); c.rect(X, Y, RW, RH); c.clip(); c.imageSmoothingEnabled = true; }
+      // the net, as a white mask cut out by the strength map
+      map(ctx, BL.fineM, "source-over"); fill(ctx, netPat, "source-in");
+      // tendrils curling on past the edge: a few short steps whose bend tightens, so the tip curls like a vine's
+      ctx.globalCompositeOperation = "source-over"; ctx.strokeStyle = "#fff"; ctx.lineCap = ctx.lineJoin = "round";
+      for (let y = Math.max(0, ty0 - 2); y < Math.min(h, ty1 + 2); y++) for (let x = Math.max(0, tx0 - 2); x < Math.min(w, tx1 + 2); x++) {
+        if (dist[y * w + x] !== 1 || hash(x, y, 34) > 0.4) continue;
+        const dx = (on(x - 1, y) ? 0 : -1) + (on(x + 1, y) ? 0 : 1), dy = (on(x, y - 1) ? 0 : -1) + (on(x, y + 1) ? 0 : 1);
+        if (!dx && !dy) continue;
+        const side = hash(x, y, 37) < 0.5 ? -1 : 1, n = 5 + (hash(x, y, 36) * 4 | 0);
+        let a = Math.atan2(dy, dx) + (hash(x, y, 35) - 0.5) * 1.2, px = (x + 0.5 + (hash(x, y, 32) - 0.5) * 0.4) * sc, py = (y + 0.5 + (hash(x, y, 33) - 0.5) * 0.4) * sc, bend = 0.05;
+        const st = sc * 0.22;
+        ctx.lineWidth = 0.9; ctx.beginPath(); ctx.moveTo(px, py);
+        for (let m = 0; m < n; m++) { a += side * bend; bend *= 1.55; px += Math.cos(a) * st; py += Math.sin(a) * st; ctx.lineTo(px, py); }
+        ctx.stroke();
+      }
+      // coloured by the ground under it
+      map(ctx, BL.lineT, "source-in");
+      // spore lights and flowers in their own colours, then the wash under everything
+      sx.globalCompositeOperation = "copy"; sx.drawImage(BL.fineM, X * k4, Y * k4, RW * k4, RH * k4, X, Y, RW, RH);
+      fill(sx, sparkPat, "source-in");
+      ctx.globalCompositeOperation = "source-over"; ctx.drawImage(BL.tmp, X, Y, RW, RH, X, Y, RW, RH);
+      map(ctx, BL.washM, "destination-over");
+      for (const c of [ctx, sx]) { c.globalCompositeOperation = "source-over"; c.restore(); }
+    }
+    return BL.cv;
+  }
+  // Draws the visible part of the Bloom layer (world rectangle vx, vy, vw, vh): one drawImage clipped to the Bloom's
+  // extent, then spore motes that rise a little from the net and fade, each on its own slow cycle (additive, so
+  // they read as light on dark ground and stay quiet on snow).
+  let moteSpr = null;
+  function bloomDraw(ctx, cv, T, vx, vy, vw, vh, now) {
+    if (!BL || BL.cv !== cv || !BL.box) return;
+    const k = cv.width / (BL.w * T);
+    const [bx0, by0, bx1, by1] = BL.box;
+    const x0 = Math.max(vx, bx0 * T), y0 = Math.max(vy, by0 * T), x1 = Math.min(vx + vw, bx1 * T), y1 = Math.min(vy + vh, by1 * T);
+    if (x1 <= x0 || y1 <= y0) return;
+    ctx.drawImage(cv, x0 * k, y0 * k, (x1 - x0) * k, (y1 - y0) * k, x0, y0, x1 - x0, y1 - y0);
+    if (!moteSpr) {
+      moteSpr = ["rgba(170,255,225,", "rgba(255,200,240,"].map((c) => {
+        const m = document.createElement("canvas"); m.width = m.height = 16;
+        const g = m.getContext("2d"), rg = g.createRadialGradient(8, 8, 0, 8, 8, 8);
+        rg.addColorStop(0, c + "1)"); rg.addColorStop(0.25, c + ".7)"); rg.addColorStop(1, c + "0)");
+        g.fillStyle = rg; g.fillRect(0, 0, 16, 16); return m;
+      });
+    }
+    const md = BL.prev, w = BL.w;
+    const tx0 = Math.floor(x0 / T), ty0 = Math.floor(y0 / T), tx1 = Math.ceil(x1 / T), ty1 = Math.ceil(y1 / T);
+    ctx.globalCompositeOperation = "lighter";
+    for (let y = ty0; y < ty1; y++) for (let x = tx0; x < tx1; x++) {
+      if (!md[(y * w + x) * 4 + 3] || hash(x, y, 61) > 0.04) continue;
+      const f = (now / 4800 + hash(x, y, 62)) % 1;
+      if (f > 0.65) continue;                                 // resting between rises
+      const u = f / 0.65, a = Math.sin(u * Math.PI);
+      ctx.globalAlpha = a * 0.55;
+      const px = (x + 0.2 + 0.6 * hash(x, y, 63)) * T + Math.sin(u * 5 + x) * 2, py = (y + 0.3 + 0.5 * hash(x, y, 64)) * T - u * 16;
+      ctx.drawImage(moteSpr[hash(x, y, 65) < 0.7 ? 0 : 1], px - 4, py - 4, 8, 8);
+    }
     ctx.globalAlpha = 1; ctx.globalCompositeOperation = "source-over";
-    return cv;
   }
 
   // ---------- resources
@@ -6814,7 +7026,7 @@ const R = (() => {
   // squat; rings and shadows on the ground are ellipses), so the client flattens each unit by this much before turning
   // it to its facing: a tank facing the camera looks shorter than one crossing the screen, like its ring.
   const TILT = 0.86;
-  return { TILT, setBoss: bossSet, setRiderAge: (a) => { riderAge = a; }, setShotAge: (a) => { shotAge = a; }, setAim: (rel, age) => { aimRel = rel; aimAge = age; }, bloomLayer, terrain, mapPreview, minimap, coal, vent, unit, unitScale, unitDecor, airShadow, hpBar, scorchSprite, building, scaffold, icon, resIcon, circle, ellipse, line, rrect, gear, shade, C, TAU };
+  return { TILT, setBoss: bossSet, setRiderAge: (a) => { riderAge = a; }, setShotAge: (a) => { shotAge = a; }, setAim: (rel, age) => { aimRel = rel; aimAge = age; }, bloomLayer, bloomDraw, terrain, mapPreview, minimap, coal, vent, unit, unitScale, unitDecor, airShadow, hpBar, scorchSprite, building, scaffold, icon, resIcon, circle, ellipse, line, rrect, gear, shade, C, TAU };
 })();
 
 // ---------- co-op missions: the rail lines, painted as their own layer onto a finished terrain canvas (game.js
