@@ -870,7 +870,7 @@
       p.puffs(cx, 0, 1, k, 4, { rise: 5, size: 2.2, drift: 0, rate: 1 });
     }
   }
-  OB.unit("behemoth", { draw: behemoth, sc: 1.0, top: 44, hit: 24, stride: 26, w: 92, casts: { stomp: "stomp" },
+  OB.unit("behemoth", { draw: behemoth, sc: 1.0, top: 44, hit: 24, stride: 26, w: 92, casts: { stomp: "stomp" }, castPose: "idle",
     variant: (e) => { const n = Math.min(2, (e.fl >> 9) & 15), now = performance.now(); return n + (n && e.riderT && now - e.riderT < 220 ? "s" : ""); },
     poses: { idle: { n: 4, dur: 3.2, loop: true }, walk: { n: 8, loop: true }, attack: { n: 6, dur: 1.4 }, stomp: { n: 6, dur: 0.9 }, death: { n: 6, dur: 1.4 } } });
 
@@ -1248,7 +1248,7 @@
     p.pop();
     p.pop();
   }
-  OB.unit("dragon", { draw: dragon, sc: 1.05, top: 30, hit: 10, w: 120, stride: 34, weapons: { dragonfire: "muzzle", breath: "muzzle" },
+  OB.unit("dragon", { draw: dragon, sc: 1.05, top: 30, hit: 10, w: 120, stride: 34, castPose: "idle", weapons: { dragonfire: "muzzle", breath: "muzzle" },
     variant: (e) => e.fl & (1 << 23) ? "l" : "",
     state: (e, now) => {
       const ab = e.ab || {};
