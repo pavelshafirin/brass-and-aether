@@ -30,6 +30,7 @@
 <script src="../oblique/bld_court.js"></script>
 <script src="../oblique/props.js"></script>
 <script src="../oblique/view.js"></script>
+<script src="../oblique/lighting.js"></script>
 <script>
 "use strict";
 const Q = new URLSearchParams(location.search), D = GAME_DATA, T = 32;
@@ -38,6 +39,17 @@ const ONLY = Q.get("kind") ? Q.get("kind").split(",") : null;
 const BENCH = window.BENCH = { show: SHOW };
 OV.setScale(Z);
 const FONT = "bold 11px sans-serif";
+// the hour (?tod=day|dusk|night, read by OV): a switch at the top; at dusk and night each picture is lit by
+// oblique/lighting.js the way the game lights it (light map, the art's lights, rims)
+{
+  const bar = document.createElement("div"); bar.style.cssText = "padding:6px 10px;background:#1a1714";
+  bar.innerHTML = "Time of day: " + OV.TODS.map((t) => { const q = new URLSearchParams(location.search); q.set("tod", t); return t === OV.tod ? `<b>[${t}]</b>` : `<a style="color:#ecd08a" href="?${q}">${t}</a>`; }).join(" · ");
+  document.body.appendChild(bar);
+}
+const LIT = OV.tod !== "day";
+// light one bench picture: begin before its first building or unit, light after the last
+function litBegin(g) { if (!LIT) return; LIGHT.begin(4000, true); LIGHT.ground(g); }
+function litApply(g) { if (LIT) LIGHT.apply(g); }
 function canvas(w, h) { const c = document.createElement("canvas"); c.width = w * Z; c.height = h * Z; c.style.width = w + "px"; document.body.appendChild(c); const g = c.getContext("2d"); g.setTransform(Z, 0, 0, Z, 0, 0); return g; }
 function label(g, x, y, s, col) { g.font = FONT; g.fillStyle = col || "#e8dcc0"; g.fillText(s, x, y); }
 function poseList(d) {
@@ -54,6 +66,10 @@ function unitAt(g, kind, col, dir, s, x, y, v) {
   const sp = OV.unitSprite(kind, col, dir, s, v, true), sh = OV.unitShadow(kind, dir, s, v, true);
   g.globalAlpha = 0.26; g.drawImage(sh.cv, x - sh.ax / sh.k, y - sh.ay / sh.k, sh.cv.width / sh.k, sh.cv.height / sh.k); g.globalAlpha = 1;
   g.drawImage(sp.cv, x - sp.ax / sp.k, y - sp.ay / sp.k, sp.cv.width / sp.k, sp.cv.height / sp.k);
+  if (LIT && LIGHT.active()) {                     // its lights and its rim, as the game gives them
+    if (d.lights) LIGHT.addLocal(d.lights(Object.assign(OV.drawState(d, col, dir, s, v), { now: 4, e: { id: 0, fl: 0, face: dir * Math.PI / 8, kind } })), { x, y, yaw: OV.yawOfDir(dir), sc: d.sc || 1, z0: d.alt || 0 });
+    LIGHT.unit(sp, x - sp.ax / sp.k, y - sp.ay / sp.k, sp.cv.width / sp.k, sp.cv.height / sp.k, x, y - (d.top || 24) * (d.sc || 1) * OB.C * 0.5 - (d.alt || 0) * OB.C, null);
+  }
   for (const [name, m] of Object.entries(sp.marks)) {
     const px = x - sp.ax / sp.k + m.s[0] / sp.k, py = y - sp.ay / sp.k + m.s[1] / sp.k;
     g.fillStyle = name === "muzzle" ? "#ff2a2a" : "#2af0ff"; g.beginPath(); g.arc(px, py, 1.4, 0, Math.PI * 2); g.fill();
@@ -74,6 +90,7 @@ function showUnits() {
     const d = OB.UNITS[kind], poses = poseList(d), rows = 1 + poses.length, a = d.alt || 0, RH = 60 + a * 0.65 + (d.top || 24) * 0.4;
     const g = canvas(CW * 17 + 40, rows * RH + 24);
     ground(g, CW * 17 + 40, rows * RH + 24);
+    litBegin(g);
     label(g, 6, 14, kind + "  (" + (D.units[kind] ? D.units[kind].name : "?") + ")  poses: " + poses.join(", "), "#fff4c8");
     // row 0: the top-down art, then the 16 facings of idle frame 0
     topdownUnit(g, kind, COL, CW / 2, RH * 0.75 + 18, 0);
@@ -86,6 +103,7 @@ function showUnits() {
       for (let i = 0; i < P && i < 8; i++) unitAt(g, kind, COL, 2, st(d, pose, i), CW * (i + 1.5), y);
       for (let i = 0; i < P && i < 8; i++) unitAt(g, kind, COL2, 10, st(d, pose, i), CW * (i + 9.5), y);
     });
+    litApply(g);
     const sp = OV.unitSprite(kind, COL, 0, st(d, "attack", 0), "", true);
     out[kind] = { poses, muzzle: sp.marks.muzzle ? sp.marks.muzzle.w.map((v) => +v.toFixed(1)) : null };
   }
@@ -120,6 +138,7 @@ function showBuildings() {
     out[kind] = m;
     label(g, 6, 14, `${kind} (${b.name}) ${s}x${s}: rises ${m.over} tiles above its back edge (outside the middle: ${m.overSide}); limit ${m.limit}${m.tall ? " (tall)" : ""}`, m.ok ? "#c8ffb0" : "#ff8a7a");
     const oy = 3;
+    litBegin(g);
     // top-down art, the oblique body (with live overlays), the turret in three directions
     g.save(); g.translate(1 * T, oy * T); R.building(g, kind, COL, s * T, 3, { face: 0.6, fl: 0 }); g.restore();
     label(g, T, (oy + s) * T + 26, "top-down");
@@ -127,7 +146,8 @@ function showBuildings() {
     bldAt(g, kind, COL, x + 1, oy, { now: 4000, work: true }); budgetLines(g, kind, x + 1, oy); label(g, (x + 1) * T, (oy + s) * T + 26, "oblique + budget"); x += cell;
     bldAt(g, kind, COL2, x + 1, oy, { now: 9000 }, 2.4); label(g, (x + 1) * T, (oy + s) * T + 26, "owner 2, turned"); x += cell;
     for (const c of [0.25, 0.5, 0.75]) { bldAt(g, kind, COL, x + 1, oy, { cons: c, now: 4000 + c * 3000 }); label(g, (x + 1) * T, (oy + s) * T + 26, "built " + c * 100 + "%"); x += cell; }
-    for (const hf of [0.5, 0.2]) { bldAt(g, kind, COL, x + 1, oy, { now: 4000, hp: hf }); scorch(g, kind, x + 1, oy, hf); label(g, (x + 1) * T, (oy + s) * T + 26, "health " + hf * 100 + "%"); x += cell; }
+    for (const hf of [0.5, 0.2]) { bldAt(g, kind, COL, x + 1, oy, { now: 4000, hp: hf }); if (!(OB.BUILDINGS[kind] && OB.BUILDINGS[kind].dmgArt)) scorch(g, kind, x + 1, oy, hf); label(g, (x + 1) * T, (oy + s) * T + 26, "health " + hf * 100 + "%"); x += cell; }
+    litApply(g);
   }
 }
 
@@ -163,7 +183,11 @@ function showBattle() {
   [["archer", 600, 390], ["archer", 620, 430], ["archer", 590, 470], ["wolf", 540, 450], ["boar", 560, 520], ["glimmerwing", 640, 300]].forEach(([k, x, y], i) => U(k, x, y, COL2, west + (i - 2) * 0.12));
   U("rifleman", 200, 260, COL, 1.2, "walk"); U("archer", 700, 260, COL2, 2.4, "idle"); U("engineer", 160, 300, COL, 0.4); U("sprig", 780, 240, COL2, 3);
   items.sort((a, b) => a[0] - b[0]);
+  litBegin(g);
   for (const [, f] of items) f();
+  // (the muzzles' flashes light the field as in the game)
+  if (LIT) for (const [x, y, k] of shots) LIGHT.add(x, y, y + 14, 30, x < 470 ? "#ffc070" : "#b8ff70", 0.7, { glow: false });
+  litApply(g);
   // shots from the muzzles: tracers for the Concord, thorns for the Court
   for (const [x, y, k] of shots) {
     const tx = x < 470 ? x + 180 : x - 180, ty = y + 10;

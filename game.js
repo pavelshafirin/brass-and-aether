@@ -524,6 +524,7 @@ function startGame(m) {
   };
   G.hz = m.hz || 20; window.BA_STEP = 1000 / G.hz;      // game ticks per second (the transports pace snapshots by it)
   G.theme = m.map && m.map.theme;
+  OV.setMapTod(G.theme, m.map && m.map.id);   // the oblique view's hour: dusk and night are lit (oblique/lighting.js)
   paintTerrain();
   coopStart(m);                            // a co-op mission: its rails onto the ground, its objective panel
   // minimap layers: full-colour terrain (inside vision) over a greyed-out copy (outside vision)
@@ -582,6 +583,9 @@ function paintTerrain() {
     }
   }
   if (G.coop) R.rails(G.terrainCanvas, G.coop.info.tracks, T, G.terrain, G.w);
+  // the oblique view at dusk or night: the ground (and its trees) lit a little darker than what stands on it, graded
+  // once here rather than every frame (oblique/lighting.js)
+  if (ob) LIGHT.gradeCanvas(G.terrainCanvas);
 }
 // switching the view mid-game: repaint the ground, drop the baked sprites
 OV.onChange((on) => {
@@ -1646,6 +1650,9 @@ addEventListener("keydown", (ev) => {
   if (k === "Shift") G.keys.Shift = true;                                      // held: queued orders show
   if (k === "F10" || (k === "Escape" && !$("menu").classList.contains("hidden"))) { ev.preventDefault(); toggleMenu(); return; }
   if (k === "F9") { ev.preventDefault(); G.netInfo = !G.netInfo; return; }
+  if (code === "Backslash" && !ctrl && !ev.altKey && ev.shiftKey) {     // (testing) the oblique view's hour: day, dusk, night, the map's own
+    ev.preventDefault(); const f = OV.cycleTod(); paintTerrain(); showMsg("Time of day: " + OV.tod + (f ? " (forced; Shift+\\ again to change)" : " (the map's own)"), ""); return;
+  }
   if (code === "Backslash" && !ctrl && !ev.altKey) { ev.preventDefault(); OV.toggle(); return; }     // top-down / oblique view
   if (k === "Pause") { send({ t: "pause" }); return; }
   // camera locations: Ctrl+F1..F8 (or Shift+F1..F8) saves, F1..F8 jumps
@@ -2889,7 +2896,7 @@ function drawBld(e, now, t, dt) {
       if (inten < 0) { if (Math.random() < -inten * dt * 30) steam(e.ox * T + px, e.oy * T + py); }
       else if (Math.random() < inten * dt * 5) smoke(e.ox * T + px, e.oy * T + py, 5 * inten + 2, inten > 0.9, 4, -14);
     }
-    bldDamage(e, s, dt);
+    if (!(obArt && OB.BUILDINGS[e.kind].dmgArt)) bldDamage(e, s, dt);      // (oblique art that draws its own damage: README)
   }
   ctx.restore();
 }
@@ -2920,6 +2927,7 @@ function bldDamage(e, s, dt) {
       const fx = e.ox * T + s * (0.25 + 0.5 * ((e.id * 0.37 + i * 0.41) % 1)), fy = e.oy * T + s * (0.35 + 0.4 * ((e.id * 0.61 + i * 0.29) % 1)) - (OV.on ? bldOver(e) * 0.5 : 0);
       if (Math.random() < dt * (hf < 0.5 ? 4 : 1.5)) smoke(fx, fy - 6, 5 + (0.66 - hf) * 8, hf < 0.5, 3, -16);
       if (hf < 0.5 && Math.random() < dt * (hf < 0.25 ? 14 : 6)) addP({ type: "fire", x: fx + (Math.random() - 0.5) * 6, y: fy - 4, vx: (Math.random() - 0.5) * 6, vy: -24, life: 0, max: 0.45 + Math.random() * 0.3, r: hf < 0.25 ? 5 : 3.5 });
+      if (hf < 0.5) LIGHT.add(fx, fy - 6, fy + 6, hf < 0.25 ? 60 : 44, "#ff9a40", (hf < 0.25 ? 0.9 : 0.65) * (0.85 + 0.15 * Math.sin(performance.now() / 70 + i * 2)));   // (dusk and night: the fire lights the walls round it)
     }
   }
 }
@@ -3078,9 +3086,13 @@ function obliquePass(blds, ground, now, t, dt, vis) {
       ctx.globalAlpha = 1;
     } else OV.drawTree(ctx, e);
   }
+  // what is drawn over the scene after it (and after the light, which must not dim it): the worker counts over your
+  // halls, and units hidden behind a building drawn after them as a flat silhouette in the owner's colour where the
+  // building covers them (a budget per frame: a crowd behind a wall needs only a few to be read)
+  return () => obSilhouettes(blds, drawn, now, t);
+}
+function obSilhouettes(blds, drawn, now, t) {
   satLabels(blds);
-  // units hidden behind a building drawn after them: a flat silhouette in the owner's colour where the building
-  // covers them (a budget per frame: a crowd behind a wall needs only a few to be read)
   let n = 0;
   const m = ctx.getTransform();
   for (let i = 0; i < drawn.length && n < 40; i++) {
@@ -3096,6 +3108,182 @@ function obliquePass(blds, ground, now, t, dt, vis) {
       if (OV.silhouette(ctx, m, ub, bb, col, (c) => drawUnitBody(c, u, col, now, t, false), (c) => bldMask(c, b, now), 0.6)) { n++; break; }
     }
   }
+}
+// ---- shots, aircraft, beams, particles (frame() calls them in an order that depends on the light, see there)
+// the shots and projectiles in flight. (Their light on the ground comes from lighting.js; the tracers themselves are
+// kept faint, the owner's wish: the flash and the light they throw should read, not a bright line.)
+function drawShots(now) {
+  G.shots = G.shots.filter((s) => now - s.t0 < s.dur);
+  for (const s of G.shots) {
+    const p = (now - s.t0) / s.dur;
+    if (s.tid != null) { const te = G.ents.get(s.tid); if (te) { s.x2 = te.x; s.y2 = te.y - (s.hz || 0); } }     // homing: follows its target (at its height)
+    if (s.w === "glimmer") {
+      // Glimmerwing witchfire: a lobbed, flickering orb with a sparkling trail
+      const x = s.x1 + (s.x2 - s.x1) * p, y = s.y1 + (s.y2 - s.y1) * p, hh = Math.sin(p * Math.PI) * 40;
+      R.ellipse(ctx, x, y, 4, 2.5, "rgba(0,0,0,.25)");
+      const g = ctx.createRadialGradient(x, y - hh, 1, x, y - hh, 11);
+      g.addColorStop(0, "rgba(255,255,230,1)"); g.addColorStop(0.35, "rgba(190,255,150,.9)"); g.addColorStop(1, "rgba(120,60,200,0)");
+      R.circle(ctx, x, y - hh, 11, g);
+      if (Math.random() < 0.8) addP({ type: "smoke", x: x + (Math.random() - 0.5) * 6, y: y - hh, vx: 0, vy: -6, life: 0, max: 0.6, r: 1.5, gr: 3, col: [200, 255, 170] });
+    } else if (s.w === "chainArc") {
+      const a = 1 - p; ctx.beginPath(); ctx.moveTo(s.x1, s.y1);
+      for (let k = 1; k < 6; k++) { const f = k / 6; ctx.lineTo(s.x1 + (s.x2 - s.x1) * f + (Math.random() - 0.5) * 10, s.y1 + (s.y2 - s.y1) * f + (Math.random() - 0.5) * 10); }
+      ctx.lineTo(s.x2, s.y2); ctx.strokeStyle = `rgba(230,170,255,${a})`; ctx.lineWidth = 2.2; ctx.stroke();
+    } else if (["thorn", "acid", "chain", "spore"].includes(s.w)) {
+      const a = 1 - p, col = { thorn: "150,230,90", acid: "170,255,80", chain: "230,170,255", spore: "255,230,160" }[s.w];
+      const hx = s.x1 + (s.x2 - s.x1) * Math.min(1, p * 1.3), hy = s.y1 + (s.y2 - s.y1) * Math.min(1, p * 1.3);
+      R.line(ctx, s.x1 + (s.x2 - s.x1) * Math.max(0, p * 1.3 - 0.25), s.y1 + (s.y2 - s.y1) * Math.max(0, p * 1.3 - 0.25), hx, hy, `rgba(${col},${a})`, s.w === "acid" ? 3 : 1.8);
+    } else if (s.w === "snipe" || s.w === "sniper") {
+      const a = 1 - p;
+      R.line(ctx, s.x1, s.y1, s.x2, s.y2, s.w === "snipe" ? `rgba(255,255,255,${a})` : `rgba(255,240,180,${a * 0.8})`, s.w === "snipe" ? 2.5 : 1.6);
+    } else if (s.w === "rifle" || s.w === "gatling" || s.w === "autocannon" || s.w === "mg") {
+      const a = 1 - p;
+      R.line(ctx, s.x1 + (s.x2 - s.x1) * Math.max(0, p - 0.3), s.y1 + (s.y2 - s.y1) * Math.max(0, p - 0.3), s.x1 + (s.x2 - s.x1) * Math.min(1, p + 0.4), s.y1 + (s.y2 - s.y1) * Math.min(1, p + 0.4),
+        `rgba(255,${s.w === "autocannon" ? 180 : 230},120,${a})`, s.w === "autocannon" ? 2.2 : 1.2);
+    } else {
+      const x = s.x1 + (s.x2 - s.x1) * p, y = s.y1 + (s.y2 - s.y1) * p;
+      const arc = s.w === "mortar" ? 90 : s.w === "grenade" ? 22 : 0;
+      const hgt = Math.sin(p * Math.PI) * arc;
+      if (arc) R.ellipse(ctx, x, y, 3, 2, "rgba(0,0,0,.35)");
+      if (s.w === "rocket") {
+        const wob = Math.sin(p * 30) * 2;
+        ctx.save(); ctx.translate(x, y + wob); ctx.rotate(s.ang);
+        R.rrect(ctx, -6, -1.5, 10, 3, 1, "#8a6a2a"); R.circle(ctx, -7, 0, 2.5, "rgba(255,180,80,.9)");
+        ctx.restore();
+        if (Math.random() < 0.7) addP({ type: "smoke", x: x - Math.cos(s.ang) * 8, y: y - Math.sin(s.ang) * 8, vx: 0, vy: -4, life: 0, max: 0.8, r: 2, gr: 6, col: [190, 185, 175] });
+      } else if (s.w === "seed") {
+        const hh = Math.sin(p * Math.PI) * 70;
+        R.ellipse(ctx, x, y, 3, 2, "rgba(0,0,0,.3)");
+        R.circle(ctx, x, y - hh, 4, "#7a4bb8", "rgba(220,180,255,.9)", 1.2);
+      } else if (s.w === "cannon") {
+        // a glowing shot with a hot streak behind it and a wisp of smoke
+        const bx = x - Math.cos(s.ang) * 16, by = y - Math.sin(s.ang) * 16;
+        R.line(ctx, bx, by, x, y, "rgba(255,190,90,.35)", 4); R.line(ctx, x - Math.cos(s.ang) * 8, y - Math.sin(s.ang) * 8, x, y, "rgba(255,235,170,.8)", 1.8);
+        R.circle(ctx, x, y, 3.2, "#2a2420", "#ffb347", 1.2);
+        if (Math.random() < 0.35) addP({ type: "smoke", x: bx, y: by, vx: 0, vy: -4, life: 0, max: 0.6, r: 1.5, gr: 4, col: [170, 165, 160] });
+      } else {
+        R.circle(ctx, x, y - hgt, s.w === "mortar" ? 4.5 : 2.6, "#1a1a1a", "#555", 1);
+        if (s.w === "grenade" || s.w === "mortar") R.circle(ctx, x + 1, y - hgt - 2, 1.2, "#ffcc55");
+      }
+    }
+  }
+}
+// aircraft fly above everything on the ground
+function drawAir(air, now, t, dt) {
+  for (const e of air) {
+    const col = myColor(e.owner);
+    e.anim += dt;
+    let bob = Math.sin(t * 1.6 + e.id) * 1.5, jx = 0;
+    const fuse = e.ab && e.ab.fuse, sd = fuse && D.units[e.kind].selfDestruct;
+    if (sd) {
+      // self-destruct countdown: a pulsing blast ring on the ground, a shaking hull, klaxons, fire and smoke
+      const left = Math.max(0, fuse[0]), k = 1 - left / fuse[1], pulse = 0.5 + 0.5 * Math.sin(t * (8 + k * 22));
+      const rr = sd.radius * T;
+      ctx.save();
+      ctx.fillStyle = `rgba(255,40,20,${0.08 + 0.18 * k * pulse})`; ctx.beginPath(); ctx.arc(e.x, e.y, rr, 0, R.TAU); ctx.fill();
+      ctx.setLineDash([10, 7]); ctx.lineDashOffset = -t * 40;
+      ctx.strokeStyle = `rgba(255,70,40,${0.55 + 0.45 * pulse})`; ctx.lineWidth = 3; ctx.beginPath(); ctx.arc(e.x, e.y, rr, 0, R.TAU); ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.strokeStyle = `rgba(255,200,80,${0.8 * pulse})`; ctx.lineWidth = 2; ctx.beginPath(); ctx.arc(e.x, e.y, rr * (1 - k) + 6, 0, R.TAU); ctx.stroke();
+      ctx.font = "bold 18px Cinzel, serif"; ctx.textAlign = "center"; ctx.lineWidth = 4; ctx.strokeStyle = "#000"; ctx.fillStyle = pulse > 0.5 ? "#ff5a3a" : "#ffd27a";
+      ctx.strokeText(left.toFixed(1), e.x, e.y - e.r - 30); ctx.fillText(left.toFixed(1), e.x, e.y - e.r - 30);
+      ctx.restore();
+      bob += (Math.random() - 0.5) * 5 * k; jx = (Math.random() - 0.5) * 5 * k;
+      if (Math.random() < dt * (6 + 20 * k)) smoke(e.x + (Math.random() - 0.5) * e.r * 1.6, e.y + (Math.random() - 0.5) * e.r, 5, true, 0, -10);
+      if (Math.random() < dt * (4 + 16 * k)) sparks(e.x + (Math.random() - 0.5) * e.r * 1.6, e.y + (Math.random() - 0.5) * e.r, 3);
+      if (!e.klaxT || now - e.klaxT > 900 - 600 * k) { e.klaxT = now; sfxAt("klaxon", e.x, e.y); }
+    }
+    // an aircraft's selection ring sits round it at its own height (over the ground units it flies above)
+    const asel = G.sel.has(e.id) ? selCol(e) : G.hover === e ? "rgba(255,255,255,.55)" : null;
+    // (the oblique view: drawn at its flying height over its ground point, picked where it is drawn)
+    const ly = OV.lift(e);
+    if (asel) { R.ellipse(ctx, e.x, e.y - ly + bob + 2, e.r + 3, (e.r + 3) * 0.75, null, "rgba(0,0,0,.5)", 3.4); R.ellipse(ctx, e.x, e.y - ly + bob + 2, e.r + 3, (e.r + 3) * 0.75, null, asel, 1.8); }
+    if (OV.on) { const b = OV.unitBox(e, e.x, e.y); OV.addBox(e, b[0], b[1], b[2], b[3]); }
+    if (OV.on && OV.hasUnit(e.kind)) {
+      drawUnitBody(ctx, e, col, now, t, true);
+      if (e.markUntil > now) markGlyph(e, t);
+      continue;
+    }
+    ctx.save(); ctx.translate(e.x + jx, e.y - ly + bob); ctx.scale(1, R.TILT); ctx.rotate(e.face);
+    if (e.kind === "roc" && (e.fl & (1 << 18))) ctx.scale(0.86, 0.86);
+    R.setShotAge(e.fireT ? (performance.now() - e.fireT) / 1000 : 99); bossDraw(e);
+    if (e.aaT) {
+      // the anti-air turret turns quickly toward its mark (angle kept relative to the hull), back to the bow when idle
+      const goal = now - e.aaT < 4000 ? e.aaA - e.face : 0; if (e.aaRel == null) e.aaRel = 0;
+      const da = Math.atan2(Math.sin(goal - e.aaRel), Math.cos(goal - e.aaRel));
+      e.aaRel += Math.max(-dt * 9, Math.min(dt * 9, da));
+      R.setAim(e.aaRel, (now - e.aaT) / 1000);
+    }
+    R.unit(ctx, e.kind, col, e.anim + e.id, e.fl, t + e.id * 0.37, e.turret != null ? e.turret - e.face : 0);
+    hitFlash(e, col, now, t);
+    R.setShotAge(99); if (e.aaT) R.setAim(0, 99);
+    if (sd && Math.sin(t * 18) > 0) {                         // flashing red warning lamps along the hull
+      for (const lx of [-e.r * 0.8, 0, e.r * 0.8]) { R.circle(ctx, lx, 0, 7, "rgba(255,40,20,.35)"); R.circle(ctx, lx, 0, 3, "#ff3a1a", "#fff", 0.8); }
+    }
+    ctx.restore();
+    if (e.markUntil > now) markGlyph(e, t);
+    if (e.kind !== "gyro" && D.units[e.kind].tags.includes("mech") && Math.random() < dt * 2) smoke(e.x - Math.cos(e.face) * e.r * 1.2, e.y - Math.sin(e.face) * e.r * 1.2, 3, false, -Math.cos(e.face) * 8, -6);
+  }
+}
+// heal beams and lightning bolts
+function drawBeams(now) {
+  G.beams = G.beams.filter((b) => now - b.t0 < 450);
+  for (const b of G.beams) {
+    const ea = G.ents.get(b.a), eb = G.ents.get(b.b); if (!ea || !eb) continue;
+    const a = 1 - (now - b.t0) / 450;
+    R.line(ctx, ea.x, ea.y, eb.x, eb.y, `rgba(${b.col},${0.55 * a})`, 3); R.line(ctx, ea.x, ea.y, eb.x, eb.y, `rgba(230,255,230,${0.8 * a})`, 1);
+    R.circle(ctx, eb.x, eb.y, eb.r + 4, `rgba(${b.col},${0.18 * a})`, `rgba(${b.col},${0.7 * a})`, 1.2);
+  }
+  G.bolts = G.bolts.filter((b) => now - b.t0 < 350);
+  for (const b of G.bolts) {
+    const a = 1 - (now - b.t0) / 350;
+    ctx.beginPath(); let px = b.x + Math.sin(b.seed) * 30, py = b.y - 260; ctx.moveTo(px, py);
+    for (let k = 1; k <= 8; k++) { px = b.x + (Math.sin(b.seed + k * 7.3) * 18) * (1 - k / 8); py = b.y - 260 + k * 32.5; ctx.lineTo(px, py); }
+    ctx.strokeStyle = `rgba(200,220,255,${a})`; ctx.lineWidth = 3; ctx.stroke(); ctx.strokeStyle = `rgba(255,255,255,${a})`; ctx.lineWidth = 1.2; ctx.stroke();
+  }
+}
+// particles: pass 0 moves and draws them all; pass 1 moves them all and draws those the light map lights (smoke,
+// debris); pass 2 draws the ones that make their own light (fire, sparks, flashes, rings, impacts) over the light map
+const LIT_PARTS = new Set(["smoke", "debris"]);
+function debrisFall(p, dt) { p.vz -= 260 * dt; p.z += p.vz * dt; if (p.z <= 0) { p.z = 0; p.vz = -p.vz * 0.3; p.vx *= 0.5; p.vy *= 0.5; } }
+function drawParticles(dt, vis, pass) {
+  const parts = G.particles, upd = pass !== 2;
+  let w = 0;
+  for (let i = 0; i < parts.length; i++) {
+    const p = parts[i];
+    if (upd) {
+      p.life += dt;
+      if (p.life >= p.max) continue;
+      parts[w++] = p;
+    }
+    if (p.life < 0) continue;                                  // (a delayed one: a bullet's impact waits for the tracer)
+    if (upd) { p.x += (p.vx || 0) * dt; p.y += (p.vy || 0) * dt; }
+    if (!vis(p.x, p.y, 30)) continue;
+    if (pass && (pass === 1) !== LIT_PARTS.has(p.type)) continue;
+    const f = p.life / p.max;
+    if (p.type === "smoke") {
+      p.vx *= 0.98;
+      R.circle(ctx, p.x, p.y, p.r + p.gr * f, `rgba(${p.col[0]},${p.col[1]},${p.col[2]},${0.45 * (1 - f)})`);
+    } else if (p.type === "fire") {
+      p.vx *= 0.9; p.vy *= 0.9;
+      R.circle(ctx, p.x, p.y, p.r * (1 - f * 0.5), `rgba(255,${150 + 100 * (1 - f) | 0},${60 * (1 - f) | 0},${0.85 * (1 - f)})`);
+    } else if (p.type === "spark") {
+      R.line(ctx, p.x, p.y, p.x - p.vx * 0.03, p.y - p.vy * 0.03, `rgba(${p.col},${1 - f})`, 1.3);
+    } else if (p.type === "flash") {
+      R.circle(ctx, p.x, p.y, p.r * (0.6 + f), `rgba(255,240,200,${0.7 * (1 - f)})`);
+    } else if (p.type === "ring") {                          // a blast's shock ring racing out along the ground
+      R.ellipse(ctx, p.x, p.y, p.r * (0.3 + f), p.r * (0.3 + f) * 0.8, null, `rgba(255,230,180,${0.5 * (1 - f)})`, 2.5 * (1 - f) + 0.5);
+    } else if (p.type === "debris") {
+      if (upd) debrisFall(p, dt);
+      const a = 1 - Math.max(0, f - 0.7) / 0.3;
+      ctx.globalAlpha = a; ctx.fillStyle = p.col;
+      ctx.fillRect(p.x - p.r, p.y - p.z - p.r * 0.6, p.r * 2, p.r * 1.2);
+      ctx.globalAlpha = 1;
+    } else if (p.type === "impact") {                        // a bullet hitting: a hot pin-prick and a short flare
+      R.circle(ctx, p.x, p.y, p.r * (1 - f * 0.5), `rgba(255,${230 - 80 * f | 0},150,${0.9 * (1 - f)})`);
+    }
+  }
+  if (upd) parts.length = w;
 }
 function frame(now) {
   requestAnimationFrame(frame);
@@ -3153,6 +3341,8 @@ function frame(now) {
 
   const dpr = devicePixelRatio, z = G.cam.z, ft0 = performance.now();
   if (OV.on) { OV.beginFrame(z * dpr); OV.beginBoxes(); }
+  const lit = LIGHT.begin(now);           // the oblique view lit by the hour (lighting.js): not by day, not top-down
+  let obAfter = null;
   ctx.setTransform(1, 0, 0, 1, 0, 0);
   ctx.fillStyle = "#0b0806"; ctx.fillRect(0, 0, canvas.width, canvas.height);
   // camera shake from a big blast nearby: a quick decaying jitter of the whole world layer (screen pixels)
@@ -3178,17 +3368,6 @@ function frame(now) {
     // only the part on screen (the layer is as big as the map)
     const bs = G.bloomLayer.width / (G.w * T);
     if (sw > 0 && sh > 0) ctx.drawImage(G.bloomLayer, sx * bs, sy * bs, sw * bs, sh * bs, sx, sy, sw, sh);
-  }
-  // incoming mortar shells: a glowing ring on the ground that tightens as the shell falls
-  G.targets = G.targets.filter((m) => now - m.t0 < m.dur);
-  for (const m of G.targets) {
-    if (!vis(m.x, m.y, 60)) continue;
-    const f = (now - m.t0) / m.dur, R0 = 1.4 * T;
-    const pulse = 0.5 + 0.5 * Math.sin(now / 90);
-    const lc = m.col === "lightning";
-    R.circle(ctx, m.x, m.y, m.r || R0, lc ? `rgba(120,160,255,${0.12 + 0.08 * pulse})` : `rgba(255,120,60,${0.1 + 0.08 * pulse})`, lc ? `rgba(170,200,255,${0.6 + 0.3 * pulse})` : `rgba(255,170,90,${0.55 + 0.3 * pulse})`, 1.6);
-    R.circle(ctx, m.x, m.y, (m.r || R0) * (1 - f) + 3, null, lc ? "rgba(220,235,255,.85)" : "rgba(255,230,160,.8)", 1.4);
-    R.line(ctx, m.x - 7, m.y, m.x + 7, m.y, "rgba(255,200,120,.8)", 1.2); R.line(ctx, m.x, m.y - 7, m.x, m.y + 7, "rgba(255,200,120,.8)", 1.2);
   }
   // decals
   G.decals = G.decals.filter((d) => now - d.t < (d.life || 30000));
@@ -3267,6 +3446,17 @@ function frame(now) {
     ctx.globalAlpha = 1;
   }
 
+  // incoming mortar shells: a glowing ring on the ground that tightens as the shell falls
+  G.targets = G.targets.filter((m) => now - m.t0 < m.dur);
+  for (const m of G.targets) {
+    if (!vis(m.x, m.y, 60)) continue;
+    const f = (now - m.t0) / m.dur, R0 = 1.4 * T;
+    const pulse = 0.5 + 0.5 * Math.sin(now / 90);
+    const lc = m.col === "lightning";
+    R.circle(ctx, m.x, m.y, m.r || R0, lc ? `rgba(120,160,255,${0.12 + 0.08 * pulse})` : `rgba(255,120,60,${0.1 + 0.08 * pulse})`, lc ? `rgba(170,200,255,${0.6 + 0.3 * pulse})` : `rgba(255,170,90,${0.55 + 0.3 * pulse})`, 1.6);
+    R.circle(ctx, m.x, m.y, (m.r || R0) * (1 - f) + 3, null, lc ? "rgba(220,235,255,.85)" : "rgba(255,230,160,.8)", 1.4);
+    R.line(ctx, m.x - 7, m.y, m.x + 7, m.y, "rgba(255,200,120,.8)", 1.2); R.line(ctx, m.x, m.y - 7, m.x, m.y + 7, "rgba(255,200,120,.8)", 1.2);
+  }
   // resources
   for (const e of G.ents.values()) {
     if (!e.isRes || !vis(e.x, e.y, 60) || (OV.on && OV.hasProp(e.kind))) continue;     // (oblique art: in the depth-sorted pass)
@@ -3330,168 +3520,25 @@ function frame(now) {
     drawUnitBody(ctx, e, col, now, t, true);
     unitAfter(e, t, now, dt);
   }
-  else obliquePass(blds, allUnits.filter((e) => !e.air), now, t, dt, vis);
-  // shots & projectiles
-  G.shots = G.shots.filter((s) => now - s.t0 < s.dur);
-  for (const s of G.shots) {
-    const p = (now - s.t0) / s.dur;
-    if (s.tid != null) { const te = G.ents.get(s.tid); if (te) { s.x2 = te.x; s.y2 = te.y - (s.hz || 0); } }     // homing: follows its target (at its height)
-    if (s.w === "glimmer") {
-      // Glimmerwing witchfire: a lobbed, flickering orb with a sparkling trail
-      const x = s.x1 + (s.x2 - s.x1) * p, y = s.y1 + (s.y2 - s.y1) * p, hh = Math.sin(p * Math.PI) * 40;
-      R.ellipse(ctx, x, y, 4, 2.5, "rgba(0,0,0,.25)");
-      const g = ctx.createRadialGradient(x, y - hh, 1, x, y - hh, 11);
-      g.addColorStop(0, "rgba(255,255,230,1)"); g.addColorStop(0.35, "rgba(190,255,150,.9)"); g.addColorStop(1, "rgba(120,60,200,0)");
-      R.circle(ctx, x, y - hh, 11, g);
-      if (Math.random() < 0.8) addP({ type: "smoke", x: x + (Math.random() - 0.5) * 6, y: y - hh, vx: 0, vy: -6, life: 0, max: 0.6, r: 1.5, gr: 3, col: [200, 255, 170] });
-    } else if (s.w === "chainArc") {
-      const a = 1 - p; ctx.beginPath(); ctx.moveTo(s.x1, s.y1);
-      for (let k = 1; k < 6; k++) { const f = k / 6; ctx.lineTo(s.x1 + (s.x2 - s.x1) * f + (Math.random() - 0.5) * 10, s.y1 + (s.y2 - s.y1) * f + (Math.random() - 0.5) * 10); }
-      ctx.lineTo(s.x2, s.y2); ctx.strokeStyle = `rgba(230,170,255,${a})`; ctx.lineWidth = 2.2; ctx.stroke();
-    } else if (["thorn", "acid", "chain", "spore"].includes(s.w)) {
-      const a = 1 - p, col = { thorn: "150,230,90", acid: "170,255,80", chain: "230,170,255", spore: "255,230,160" }[s.w];
-      const hx = s.x1 + (s.x2 - s.x1) * Math.min(1, p * 1.3), hy = s.y1 + (s.y2 - s.y1) * Math.min(1, p * 1.3);
-      R.line(ctx, s.x1 + (s.x2 - s.x1) * Math.max(0, p * 1.3 - 0.25), s.y1 + (s.y2 - s.y1) * Math.max(0, p * 1.3 - 0.25), hx, hy, `rgba(${col},${a})`, s.w === "acid" ? 3 : 1.8);
-    } else if (s.w === "snipe" || s.w === "sniper") {
-      const a = 1 - p;
-      R.line(ctx, s.x1, s.y1, s.x2, s.y2, s.w === "snipe" ? `rgba(255,255,255,${a})` : `rgba(255,240,180,${a * 0.8})`, s.w === "snipe" ? 2.5 : 1.6);
-    } else if (s.w === "rifle" || s.w === "gatling" || s.w === "autocannon" || s.w === "mg") {
-      const a = 1 - p;
-      R.line(ctx, s.x1 + (s.x2 - s.x1) * Math.max(0, p - 0.3), s.y1 + (s.y2 - s.y1) * Math.max(0, p - 0.3), s.x1 + (s.x2 - s.x1) * Math.min(1, p + 0.4), s.y1 + (s.y2 - s.y1) * Math.min(1, p + 0.4),
-        `rgba(255,${s.w === "autocannon" ? 180 : 230},120,${a})`, s.w === "autocannon" ? 2.2 : 1.2);
-    } else {
-      const x = s.x1 + (s.x2 - s.x1) * p, y = s.y1 + (s.y2 - s.y1) * p;
-      const arc = s.w === "mortar" ? 90 : s.w === "grenade" ? 22 : 0;
-      const hgt = Math.sin(p * Math.PI) * arc;
-      if (arc) R.ellipse(ctx, x, y, 3, 2, "rgba(0,0,0,.35)");
-      if (s.w === "rocket") {
-        const wob = Math.sin(p * 30) * 2;
-        ctx.save(); ctx.translate(x, y + wob); ctx.rotate(s.ang);
-        R.rrect(ctx, -6, -1.5, 10, 3, 1, "#8a6a2a"); R.circle(ctx, -7, 0, 2.5, "rgba(255,180,80,.9)");
-        ctx.restore();
-        if (Math.random() < 0.7) addP({ type: "smoke", x: x - Math.cos(s.ang) * 8, y: y - Math.sin(s.ang) * 8, vx: 0, vy: -4, life: 0, max: 0.8, r: 2, gr: 6, col: [190, 185, 175] });
-      } else if (s.w === "seed") {
-        const hh = Math.sin(p * Math.PI) * 70;
-        R.ellipse(ctx, x, y, 3, 2, "rgba(0,0,0,.3)");
-        R.circle(ctx, x, y - hh, 4, "#7a4bb8", "rgba(220,180,255,.9)", 1.2);
-      } else if (s.w === "cannon") {
-        // a glowing shot with a hot streak behind it and a wisp of smoke
-        const bx = x - Math.cos(s.ang) * 16, by = y - Math.sin(s.ang) * 16;
-        R.line(ctx, bx, by, x, y, "rgba(255,190,90,.35)", 4); R.line(ctx, x - Math.cos(s.ang) * 8, y - Math.sin(s.ang) * 8, x, y, "rgba(255,235,170,.8)", 1.8);
-        R.circle(ctx, x, y, 3.2, "#2a2420", "#ffb347", 1.2);
-        if (Math.random() < 0.35) addP({ type: "smoke", x: bx, y: by, vx: 0, vy: -4, life: 0, max: 0.6, r: 1.5, gr: 4, col: [170, 165, 160] });
-      } else {
-        R.circle(ctx, x, y - hgt, s.w === "mortar" ? 4.5 : 2.6, "#1a1a1a", "#555", 1);
-        if (s.w === "grenade" || s.w === "mortar") R.circle(ctx, x + 1, y - hgt - 2, 1.2, "#ffcc55");
-      }
-    }
+  else obAfter = obliquePass(blds, allUnits.filter((e) => !e.air), now, t, dt, vis);
+  // shots, aircraft, beams and bolts, particles. In the oblique view at dusk and at night (lighting.js) the light map
+  // goes over what is lit (the sorted pass, aircraft, smoke and debris) and what makes its own light is drawn after it
+  // (tracers and shells, beams, bolts, fire, sparks, flashes); otherwise in the usual order
+  if (!lit) {
+    drawShots(now);
+    drawAir(air, now, t, dt);
+    drawBeams(now);
+    drawParticles(dt, vis, 0);
+    obAfter && obAfter();
+  } else {
+    drawAir(air, now, t, dt);
+    drawParticles(dt, vis, 1);
+    LIGHT.apply(ctx, { glow: G.terrainCanvas.glow, mapW: G.w * T, mapH: G.h * T, view: [vx0, vy0, vw, vh] });
+    drawShots(now);
+    drawBeams(now);
+    drawParticles(dt, vis, 2);
+    obAfter && obAfter();
   }
-  // aircraft fly above everything on the ground
-  for (const e of air) {
-    const col = myColor(e.owner);
-    e.anim += dt;
-    let bob = Math.sin(t * 1.6 + e.id) * 1.5, jx = 0;
-    const fuse = e.ab && e.ab.fuse, sd = fuse && D.units[e.kind].selfDestruct;
-    if (sd) {
-      // self-destruct countdown: a pulsing blast ring on the ground, a shaking hull, klaxons, fire and smoke
-      const left = Math.max(0, fuse[0]), k = 1 - left / fuse[1], pulse = 0.5 + 0.5 * Math.sin(t * (8 + k * 22));
-      const rr = sd.radius * T;
-      ctx.save();
-      ctx.fillStyle = `rgba(255,40,20,${0.08 + 0.18 * k * pulse})`; ctx.beginPath(); ctx.arc(e.x, e.y, rr, 0, R.TAU); ctx.fill();
-      ctx.setLineDash([10, 7]); ctx.lineDashOffset = -t * 40;
-      ctx.strokeStyle = `rgba(255,70,40,${0.55 + 0.45 * pulse})`; ctx.lineWidth = 3; ctx.beginPath(); ctx.arc(e.x, e.y, rr, 0, R.TAU); ctx.stroke();
-      ctx.setLineDash([]);
-      ctx.strokeStyle = `rgba(255,200,80,${0.8 * pulse})`; ctx.lineWidth = 2; ctx.beginPath(); ctx.arc(e.x, e.y, rr * (1 - k) + 6, 0, R.TAU); ctx.stroke();
-      ctx.font = "bold 18px Cinzel, serif"; ctx.textAlign = "center"; ctx.lineWidth = 4; ctx.strokeStyle = "#000"; ctx.fillStyle = pulse > 0.5 ? "#ff5a3a" : "#ffd27a";
-      ctx.strokeText(left.toFixed(1), e.x, e.y - e.r - 30); ctx.fillText(left.toFixed(1), e.x, e.y - e.r - 30);
-      ctx.restore();
-      bob += (Math.random() - 0.5) * 5 * k; jx = (Math.random() - 0.5) * 5 * k;
-      if (Math.random() < dt * (6 + 20 * k)) smoke(e.x + (Math.random() - 0.5) * e.r * 1.6, e.y + (Math.random() - 0.5) * e.r, 5, true, 0, -10);
-      if (Math.random() < dt * (4 + 16 * k)) sparks(e.x + (Math.random() - 0.5) * e.r * 1.6, e.y + (Math.random() - 0.5) * e.r, 3);
-      if (!e.klaxT || now - e.klaxT > 900 - 600 * k) { e.klaxT = now; sfxAt("klaxon", e.x, e.y); }
-    }
-    // an aircraft's selection ring sits round it at its own height (over the ground units it flies above)
-    const asel = G.sel.has(e.id) ? selCol(e) : G.hover === e ? "rgba(255,255,255,.55)" : null;
-    // (the oblique view: drawn at its flying height over its ground point, picked where it is drawn)
-    const ly = OV.lift(e);
-    if (asel) { R.ellipse(ctx, e.x, e.y - ly + bob + 2, e.r + 3, (e.r + 3) * 0.75, null, "rgba(0,0,0,.5)", 3.4); R.ellipse(ctx, e.x, e.y - ly + bob + 2, e.r + 3, (e.r + 3) * 0.75, null, asel, 1.8); }
-    if (OV.on) { const b = OV.unitBox(e, e.x, e.y); OV.addBox(e, b[0], b[1], b[2], b[3]); }
-    if (OV.on && OV.hasUnit(e.kind)) {
-      drawUnitBody(ctx, e, col, now, t, true);
-      if (e.markUntil > now) markGlyph(e, t);
-      continue;
-    }
-    ctx.save(); ctx.translate(e.x + jx, e.y - ly + bob); ctx.scale(1, R.TILT); ctx.rotate(e.face);
-    if (e.kind === "roc" && (e.fl & (1 << 18))) ctx.scale(0.86, 0.86);
-    R.setShotAge(e.fireT ? (performance.now() - e.fireT) / 1000 : 99); bossDraw(e);
-    if (e.aaT) {
-      // the anti-air turret turns quickly toward its mark (angle kept relative to the hull), back to the bow when idle
-      const goal = now - e.aaT < 4000 ? e.aaA - e.face : 0; if (e.aaRel == null) e.aaRel = 0;
-      const da = Math.atan2(Math.sin(goal - e.aaRel), Math.cos(goal - e.aaRel));
-      e.aaRel += Math.max(-dt * 9, Math.min(dt * 9, da));
-      R.setAim(e.aaRel, (now - e.aaT) / 1000);
-    }
-    R.unit(ctx, e.kind, col, e.anim + e.id, e.fl, t + e.id * 0.37, e.turret != null ? e.turret - e.face : 0);
-    hitFlash(e, col, now, t);
-    R.setShotAge(99); if (e.aaT) R.setAim(0, 99);
-    if (sd && Math.sin(t * 18) > 0) {                         // flashing red warning lamps along the hull
-      for (const lx of [-e.r * 0.8, 0, e.r * 0.8]) { R.circle(ctx, lx, 0, 7, "rgba(255,40,20,.35)"); R.circle(ctx, lx, 0, 3, "#ff3a1a", "#fff", 0.8); }
-    }
-    ctx.restore();
-    if (e.markUntil > now) markGlyph(e, t);
-    if (e.kind !== "gyro" && D.units[e.kind].tags.includes("mech") && Math.random() < dt * 2) smoke(e.x - Math.cos(e.face) * e.r * 1.2, e.y - Math.sin(e.face) * e.r * 1.2, 3, false, -Math.cos(e.face) * 8, -6);
-  }
-  // heal beams and lightning bolts
-  G.beams = G.beams.filter((b) => now - b.t0 < 450);
-  for (const b of G.beams) {
-    const ea = G.ents.get(b.a), eb = G.ents.get(b.b); if (!ea || !eb) continue;
-    const a = 1 - (now - b.t0) / 450;
-    R.line(ctx, ea.x, ea.y, eb.x, eb.y, `rgba(${b.col},${0.55 * a})`, 3); R.line(ctx, ea.x, ea.y, eb.x, eb.y, `rgba(230,255,230,${0.8 * a})`, 1);
-    R.circle(ctx, eb.x, eb.y, eb.r + 4, `rgba(${b.col},${0.18 * a})`, `rgba(${b.col},${0.7 * a})`, 1.2);
-  }
-  G.bolts = G.bolts.filter((b) => now - b.t0 < 350);
-  for (const b of G.bolts) {
-    const a = 1 - (now - b.t0) / 350;
-    ctx.beginPath(); let px = b.x + Math.sin(b.seed) * 30, py = b.y - 260; ctx.moveTo(px, py);
-    for (let k = 1; k <= 8; k++) { px = b.x + (Math.sin(b.seed + k * 7.3) * 18) * (1 - k / 8); py = b.y - 260 + k * 32.5; ctx.lineTo(px, py); }
-    ctx.strokeStyle = `rgba(200,220,255,${a})`; ctx.lineWidth = 3; ctx.stroke(); ctx.strokeStyle = `rgba(255,255,255,${a})`; ctx.lineWidth = 1.2; ctx.stroke();
-  }
-  // particles
-  const parts = G.particles;
-  let w = 0;
-  for (let i = 0; i < parts.length; i++) {
-    const p = parts[i];
-    p.life += dt;
-    if (p.life >= p.max) continue;
-    parts[w++] = p;
-    if (p.life < 0) continue;                                  // (a delayed one: a bullet's impact waits for the tracer)
-    p.x += (p.vx || 0) * dt; p.y += (p.vy || 0) * dt;
-    if (!vis(p.x, p.y, 30)) continue;
-    const f = p.life / p.max;
-    if (p.type === "smoke") {
-      p.vx *= 0.98;
-      R.circle(ctx, p.x, p.y, p.r + p.gr * f, `rgba(${p.col[0]},${p.col[1]},${p.col[2]},${0.45 * (1 - f)})`);
-    } else if (p.type === "fire") {
-      p.vx *= 0.9; p.vy *= 0.9;
-      R.circle(ctx, p.x, p.y, p.r * (1 - f * 0.5), `rgba(255,${150 + 100 * (1 - f) | 0},${60 * (1 - f) | 0},${0.85 * (1 - f)})`);
-    } else if (p.type === "spark") {
-      R.line(ctx, p.x, p.y, p.x - p.vx * 0.03, p.y - p.vy * 0.03, `rgba(${p.col},${1 - f})`, 1.3);
-    } else if (p.type === "flash") {
-      R.circle(ctx, p.x, p.y, p.r * (0.6 + f), `rgba(255,240,200,${0.7 * (1 - f)})`);
-    } else if (p.type === "ring") {                          // a blast's shock ring racing out along the ground
-      R.ellipse(ctx, p.x, p.y, p.r * (0.3 + f), p.r * (0.3 + f) * 0.8, null, `rgba(255,230,180,${0.5 * (1 - f)})`, 2.5 * (1 - f) + 0.5);
-    } else if (p.type === "debris") {
-      p.vz -= 260 * dt; p.z += p.vz * dt;
-      if (p.z <= 0) { p.z = 0; p.vz = -p.vz * 0.3; p.vx *= 0.5; p.vy *= 0.5; }
-      const a = 1 - Math.max(0, f - 0.7) / 0.3;
-      ctx.globalAlpha = a; ctx.fillStyle = p.col;
-      ctx.fillRect(p.x - p.r, p.y - p.z - p.r * 0.6, p.r * 2, p.r * 1.2);
-      ctx.globalAlpha = 1;
-    } else if (p.type === "impact") {                        // a bullet hitting: a hot pin-prick and a short flare
-      R.circle(ctx, p.x, p.y, p.r * (1 - f * 0.5), `rgba(255,${230 - 80 * f | 0},150,${0.9 * (1 - f)})`);
-    }
-  }
-  parts.length = w;
 
   // production bubbles over your own working buildings
   for (const e of blds) {

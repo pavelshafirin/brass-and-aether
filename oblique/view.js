@@ -24,6 +24,23 @@ const OV = (() => {
     for (const f of listeners) f(on);
   }
 
+  // ---------------------------------------------------------------- time of day
+  // A map's hour comes from its theme (snowy maps are moonlit, autumn and volcanic ones at dusk, the rest by day), or
+  // from TOD_MAP by map id; lighting.js lights the world by it. A debug override: ?tod=day|dusk|night in the URL, or
+  // Shift+\ in the game (OV.cycleTod: day, dusk, night, back to the map's own).
+  const TODS = ["day", "dusk", "night"];
+  const TOD_THEME = { temperate: "day", desert: "day", autumn: "dusk", volcanic: "dusk", snow: "night" };
+  const TOD_MAP = { CX: "night" };
+  let todMap = "day", todForce = null;
+  try { const q = new URLSearchParams(location.search).get("tod"); if (TODS.includes(q)) todForce = q; } catch (e) { /* no URL */ }
+  function setMapTod(theme, id) { todMap = TOD_MAP[id] || TOD_THEME[theme] || "day"; return todMap; }
+  function cycleTod() { const i = todForce ? TODS.indexOf(todForce) + 1 : 0; todForce = i < TODS.length ? TODS[i] : null; return todForce; }
+  function setTod(t) { todForce = TODS.includes(t) ? t : null; }
+
+  // an art def's optional hook that threw: logged once per kind and hook, the frame goes on without it
+  const artErrs = new Set();
+  function artError(kind, hook, err) { const k = kind + "." + hook; if (artErrs.has(k)) return; artErrs.add(k); console.error("oblique art " + k + ":", err); }
+
   // ---------------------------------------------------------------- data helpers
   const D = () => window.GAME_DATA;
   const udata = (k) => D().units[k];
@@ -189,11 +206,25 @@ const OV = (() => {
     const bob = e.air ? Math.sin(now / 1000 * 1.6 + e.id) * 1.5 : 0;
     const X = x == null ? e.x : x, Y = (y == null ? e.y : y) - (e.air ? ly : 0) + bob;
     ctx.drawImage(sp.cv, X - sp.ax / sp.k, Y - sp.ay / sp.k, sp.cv.width / sp.k, sp.cv.height / sp.k);
+    let ls = null;
+    const lstate = () => ls || (ls = Object.assign(drawState(d, col, dirOf(e.face || 0), st, variantOf(d, e)), { now: now / 1000, e }));
     if (d.live) {
       const p = new OB.Pen(ctx, 1, X, Y - (d.alt ? d.alt * C : 0), "lit");
       p.rz(yawOfDir(dirOf(e.face || 0))); if (d.sc) p.sc(d.sc);
-      d.live(p, Object.assign(drawState(d, col, dirOf(e.face || 0), st, variantOf(d, e)), { now: now / 1000, e }));
+      d.live(p, lstate());
       p.flush();
+    }
+    // its light (lighting.js): the art's own lights, and its sprite for a rim; once a frame (not again for a hit
+    // flash or a silhouette), not for a cloaked unit (a rim would give it away)
+    if (typeof LIGHT !== "undefined" && LIGHT.active() && LIGHT.once(e)) {
+      const cloaked = e.fl & (1 << 16);
+      if (d.lights) {
+        let list = null;
+        try { list = d.lights(lstate()); } catch (err) { artError(e.kind, "lights", err); }
+        if (list) LIGHT.addLocal(cloaked ? list.map((l) => Object.assign({}, l, { a: (l.a == null ? 1 : l.a) * 0.3 })) : list,
+          { x: X, y: Y - bob, yaw: yawOfDir(dirOf(e.face || 0)), sc: d.sc || 1, z0: d.alt || 0, own: e.id, bob });
+      }
+      if (!cloaked) LIGHT.unit(sp, X - sp.ax / sp.k, Y - sp.ay / sp.k, sp.cv.width / sp.k, sp.cv.height / sp.k, X, Y - (topOf(e) - lift(e)) * 0.5 - (d.alt ? d.alt * C : 0), e.id);
     }
     e._ov = { sp, st };
     return [X - sp.ax / sp.k, Y - sp.ay / sp.k, X - sp.ax / sp.k + sp.cv.width / sp.k, Y - sp.ay / sp.k + sp.cv.height / sp.k];
@@ -230,23 +261,44 @@ const OV = (() => {
   // A building's local frame: origin at the footprint's north-west corner on the ground, x east (0..n), y south
   // (0..D, D = n / S real px: the footprint is n map px deep), z up. Its sprite is anchored at that corner.
   function bldBox(d, n) { const D = n / S; return { pl: 14 + (d.pad && d.pad.l || 0), pr: 14 + Math.max(16, (d.h || 60) * OB.SHX * 0.6) + (d.pad && d.pad.r || 0), up: (d.h || 60) * C + 20, dn: 10, D }; }
-  function bldState(d, e, col, n) { return { col, n, s: n / T, D: n / S, t: 0, stage: "done", p: 1, v: "", e }; }
-  function bldSprite(kind, col, n, v, force) {
-    const key = "b|" + kind + "|" + col + "|" + n + "|" + v;
-    let sp = get(key);
-    if (sp || (!force && !canBake())) return sp || null;
-    const d = OB.BUILDINGS[kind], B = bldBox(d, n);
-    sp = bake(n + B.pl + B.pr, n + B.up + B.dn, B.pl, B.up, Math.min(K, 3), (p, g) => {
-      // the shadow first, flattened onto the ground at the building's own alpha, then the body over it
-      const sh = new OB.Pen(g, p.k, p.ox, p.oy, "shadow");
+  function bldState(d, e, col, n) { return { col, n, s: n / T, D: n / S, t: 0, stage: "done", p: 1, v: "", dmg: 0, e }; }
+  // damage, baked in buckets (README: Damage): 0 at 80 % health or more, 1 from 60 %, 2 from 40 %, 3 from 20 %, 4 below
+  const dmgOf = (hp) => hp >= 0.8 ? 0 : hp >= 0.6 ? 1 : hp >= 0.4 ? 2 : hp >= 0.2 ? 3 : 4;
+  // bake a building drawing (body, or consBody at a step) with its shadow under it: the shadow first, flattened onto
+  // the ground at the building's own alpha, then the drawing over it
+  function bakeBld(d, n, st, fn) {
+    const B = bldBox(d, n);
+    return bake(n + B.pl + B.pr, n + B.up + B.dn, B.pl, B.up, Math.min(K, 3), (p, g) => {
       g.save(); g.globalAlpha = 1;
       const sc = canvas(g.canvas.width, g.canvas.height), sg = sc.getContext("2d");
-      const sp2 = new OB.Pen(sg, p.k, p.ox, p.oy, "shadow");
-      d.body(sp2, Object.assign(bldState(d, null, col, n), { v, shadow: true }));
+      fn(new OB.Pen(sg, p.k, p.ox, p.oy, "shadow"), Object.assign({}, st, { shadow: true }));
       g.globalAlpha = d.shadowA == null ? 0.3 : d.shadowA; g.drawImage(sc, 0, 0); g.restore();
-      void sh;
-      d.body(p, Object.assign(bldState(d, null, col, n), { v }));
+      fn(p, st);
     });
+  }
+  function bldSprite(kind, col, n, v, force, dmg) {
+    dmg = dmg || 0;
+    const key = "b|" + kind + "|" + col + "|" + n + "|" + v + "|" + dmg;
+    let sp = get(key);
+    if (sp || (!force && !canBake())) return sp || null;
+    const d = OB.BUILDINGS[kind];
+    sp = bakeBld(d, n, Object.assign(bldState(d, null, col, n), { v, dmg, hp: [1, 0.7, 0.5, 0.3, 0.1][dmg] }), (p, st) => d.body(p, st));
+    return put(key, sp);
+  }
+  // a damaged body: this bucket's sprite, else (out of bake budget) a lighter bucket already baked, else baked now
+  function bldSpriteDmg(kind, col, n, v, dmg) {
+    let sp = bldSprite(kind, col, n, v, false, dmg);
+    for (let k = dmg - 1; !sp && k >= 0; k--) sp = get("b|" + kind + "|" + col + "|" + n + "|" + v + "|" + k);
+    return sp || bldSprite(kind, col, n, v, true, dmg);
+  }
+  // construction, baked in steps (README: Construction): consBody(p, st) at st.p rounded to the nearest 1/20
+  const CONS_STEPS = 20;
+  function consSprite(kind, col, n, step, force) {
+    const key = "bc|" + kind + "|" + col + "|" + n + "|" + step;
+    let sp = get(key);
+    if (sp || (!force && !canBake())) return sp || null;
+    const d = OB.BUILDINGS[kind], hz = Math.min((d.h || 60) * step / CONS_STEPS, (BUDGET.hall * T + 6 * S) / C - 6);
+    sp = bakeBld(d, n, Object.assign(bldState(d, null, col, n), { stage: "cons", p: step / CONS_STEPS, hz }), (p, st) => d.consBody(p, st));
     return put(key, sp);
   }
   function bldTurret(kind, col, dir, st, force) {
@@ -277,27 +329,42 @@ const OV = (() => {
     return null;
   }
   // draw a building's oblique art at its footprint (ctx in the world transform). o: { cons: 0..1 progress while it is
-  // built, t: seconds, work: producing, ghost: placement preview }. Returns [box, emitters (map points)].
+  // built, t: seconds, work: producing, ghost: placement preview or a building remembered in the fog }. Returns
+  // [box, emitters (map points)].
   function drawBuilding(ctx, e, col, now, o) {
     o = o || {};
     const d = OB.BUILDINGS[e.kind], n = (e.w || bdata(e.kind).size) * T, v = variantOf(d, e);
-    const sp = bldSprite(e.kind, col, n, v, false) || bldSprite(e.kind, col, n, v, true);
-    const X = e.ox * T, Y = e.oy * T, w = sp.cv.width / sp.k, h = sp.cv.height / sp.k, x0 = X - sp.ax / sp.k, y0 = Y - sp.ay / sp.k;
+    const hp = e.maxhp ? Math.max(0, Math.min(1, e.hp / e.maxhp)) : 1, dmg = o.ghost ? 0 : dmgOf(hp);
+    const X = e.ox * T, Y = e.oy * T;
     const cons = o.cons;
     if (cons != null) {
-      // being built: the finished body shown from the ground up to the progress, a faint whole ghost, and the
-      // faction's scaffold (Concord) or growth (Court) drawn live round the footprint
+      // being built: the art's consBody baked at this step, its live cons() over it; or (no consBody) the finished body
+      // shown from the ground up to the progress over a faint ghost of it, and the faction's scaffold or growth
+      const hz = Math.min((d.h || 60) * cons, (BUDGET.hall * T + 6 * S) / C - 6);
+      const st = Object.assign(bldState(d, e, col, n), { stage: "cons", p: cons, t: now / 1000, hz, hp, dmg });
+      if (d.consBody) {
+        const step = Math.round(Math.max(0, Math.min(1, cons)) * CONS_STEPS);
+        let sp = consSprite(e.kind, col, n, step, false);
+        for (let k = step - 1; !sp && k >= Math.max(0, step - 3); k--) sp = get("bc|" + e.kind + "|" + col + "|" + n + "|" + k);
+        if (!sp) sp = consSprite(e.kind, col, n, step, true);
+        const w = sp.cv.width / sp.k, h = sp.cv.height / sp.k, x0 = X - sp.ax / sp.k, y0 = Y - sp.ay / sp.k;
+        ctx.drawImage(sp.cv, x0, y0, w, h);
+        if (d.cons) { const p = new OB.Pen(ctx, 1, X, Y, "lit"); try { d.cons(p, st); } catch (err) { artError(e.kind, "cons", err); } p.flush(); }
+        return [[x0, y0, x0 + w, y0 + h], []];
+      }
+      const sp = bldSprite(e.kind, col, n, v, false) || bldSprite(e.kind, col, n, v, true);
+      const w = sp.cv.width / sp.k, h = sp.cv.height / sp.k, x0 = X - sp.ax / sp.k, y0 = Y - sp.ay / sp.k;
       const footY = Y + n, topY = y0, cut = footY - (footY - topY) * Math.max(0.08, cons);
       ctx.save(); ctx.globalAlpha *= 0.22; ctx.drawImage(sp.cv, x0, y0, w, h); ctx.restore();
       ctx.save(); ctx.beginPath(); ctx.rect(x0 - 2, cut, w + 4, h); ctx.clip(); ctx.drawImage(sp.cv, x0, y0, w, h); ctx.restore();
       const p = new OB.Pen(ctx, 1, X, Y, "lit");
-      const st = Object.assign(bldState(d, e, col, n), { stage: "cons", p: cons, t: now / 1000 });
       // (the scaffold rises with the work, never above the height budget at its back)
-      const hz = Math.min((d.h || 60) * cons, (BUDGET.hall * T + 6 * S) / C - 6);
-      if (d.cons) d.cons(p, Object.assign(st, { hz })); else consDefault(p, st, hz, bdata(e.kind) && bdata(e.kind).faction);
+      if (d.cons) d.cons(p, st); else consDefault(p, st, hz, bdata(e.kind) && bdata(e.kind).faction);
       p.flush();
       return [[x0, y0, x0 + w, y0 + h], []];
     }
+    const sp = o.ghost ? (bldSprite(e.kind, col, n, v, false) || bldSprite(e.kind, col, n, v, true)) : bldSpriteDmg(e.kind, col, n, v, dmg);
+    const w = sp.cv.width / sp.k, h = sp.cv.height / sp.k, x0 = X - sp.ax / sp.k, y0 = Y - sp.ay / sp.k;
     ctx.drawImage(sp.cv, x0, y0, w, h);
     const emits = [];
     if (d.turret) {
@@ -306,12 +373,23 @@ const OV = (() => {
       const [tx, ty] = turretAt(e, d.turret);
       ctx.drawImage(ts.cv, tx - ts.ax / ts.k, ty - ts.ay / ts.k, ts.cv.width / ts.k, ts.cv.height / ts.k);
     }
-    if (d.live && !o.ghost) {
-      const p = new OB.Pen(ctx, 1, X, Y, "lit");
-      d.live(p, Object.assign(bldState(d, e, col, n), { t: now / 1000 + (e.id || 0), work: !!o.work, fl: e.fl || 0, face: e.face || 0,
-        since: e.fireT ? (now - e.fireT) / 1000 : 99, extra: e.extra, hp: e.maxhp ? e.hp / e.maxhp : 1 }));
-      p.flush();
-      for (const m of p.emits) emits.push([X + m.w[0], Y + m.w[1] * S - m.w[2] * C, m.kind, m.n]);
+    const lit = !o.ghost && d.lights && typeof LIGHT !== "undefined" && LIGHT.active() && LIGHT.once(e);
+    if ((d.live || lit) && !o.ghost) {
+      // the state live() and lights() see: aim, the turret's facing as a yaw in the building's frame (real radians,
+      // the frame its turret is drawn in), whether or not it has a turret
+      const st = Object.assign(bldState(d, e, col, n), { t: now / 1000 + (e.id || 0), work: !!o.work, fl: e.fl || 0, face: e.face || 0,
+        aim: OB.yawOf(e.face || 0), since: e.fireT ? (now - e.fireT) / 1000 : 99, extra: e.extra, hp, dmg });
+      if (d.live) {
+        const p = new OB.Pen(ctx, 1, X, Y, "lit");
+        d.live(p, st);
+        p.flush();
+        for (const m of p.emits) emits.push([X + m.w[0], Y + m.w[1] * S - m.w[2] * C, m.kind, m.n]);
+      }
+      if (lit) {
+        let list = null;
+        try { list = d.lights(st); } catch (err) { artError(e.kind, "lights", err); }
+        if (list) LIGHT.addLocal(list, { x: X, y: Y, yaw: 0, sc: 1, own: e.id });
+      }
     }
     return [[x0, y0, x0 + w, y0 + h], emits];
   }
@@ -365,6 +443,12 @@ const OV = (() => {
     // a prop's moving parts (an aether vent's pulse and vapour), drawn every frame over its sprite
     const d = OB.PROPS[kind];
     if (d && d.live) { const p = new OB.Pen(ctx, s, x, y, "lit"); d.live(p, { v, t: performance.now() / 1000 }); p.flush(); }
+    // and its light (a vent's glow), if the art gives one
+    if (d && d.lights && typeof LIGHT !== "undefined" && LIGHT.active()) {
+      let list = null;
+      try { list = d.lights({ v, t: performance.now() / 1000 }); } catch (err) { artError(kind, "lights", err); }
+      if (list) LIGHT.addLocal(list, { x, y, yaw: 0, sc: s });
+    }
     return [x - sp.ax / sp.k * s, y - sp.ay / sp.k * s, x + (sp.cv.width - sp.ax) / sp.k * s, y + (sp.cv.height - sp.ay) / sp.k * s];
   }
   // the terrain painter's tree in the oblique view (R.terrain calls it through opts.tree): species sp, variant v,
@@ -382,7 +466,9 @@ const OV = (() => {
   function drawTree(ctx, tr) {
     if (tr.s == null) { R.obTree(ctx, tr, false); return; }
     const sprite = propSprite("tree", tr.sp + ":" + tr.v, 2, true), s = tr.s;
-    ctx.drawImage(sprite.cv, tr.x - sprite.ax / 2 * s, tr.y - sprite.ay / 2 * s, sprite.cv.width / 2 * s, sprite.cv.height / 2 * s);
+    // (at dusk and night graded like the terrain it was painted into, so it doesn't brighten when drawn again)
+    const cv = typeof LIGHT !== "undefined" && LIGHT.active() ? LIGHT.gradeSprite(sprite.cv) : sprite.cv;
+    ctx.drawImage(cv, tr.x - sprite.ax / 2 * s, tr.y - sprite.ay / 2 * s, sprite.cv.width / 2 * s, sprite.cv.height / 2 * s);
   }
   const treeH = {};
   // a tree variant's height above its ground point (screen px at zoom 1), measured from its sprite's opaque pixels
@@ -515,6 +601,8 @@ const OV = (() => {
 
   return {
     get on() { return on; }, set on(v) { setOn(v); }, toggle() { setOn(!on); return on; }, onChange(f) { listeners.push(f); },
+    get tod() { return todForce || todMap; }, get todForced() { return todForce; }, setMapTod, cycleTod, setTod, TODS, TOD_THEME, TOD_MAP,
+    dmgOf, CONS_STEPS, consSprite, artError, drawState,
     S, C, DIRS, BUDGET, AIR_ALT,
     hasUnit, hasBld, hasProp, alt, lift, topOf, hitZ, dirOf, yawOfDir,
     beginFrame, get K() { return K; }, setScale, unitSprite, unitShadow, unitState, spriteFor, drawUnit, drawUnitShadow, muzzle,

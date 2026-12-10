@@ -11,7 +11,8 @@ at a time. This file is for the agents and people who draw that art.
 | File | What goes there |
 |---|---|
 | `core.js` | `OB`: the pen (3D primitives that project, shade, outline, depth-sort, texture), colours, palette, materials, decoration helpers, foliage, the registry. Read its comments for every option. |
-| `view.js` | `OV`: the game side. Baking and caching sprites, poses from snapshot state, muzzles, picking, silhouettes, the height budget, timing. Art files never need it. |
+| `view.js` | `OV`: the game side. Baking and caching sprites, poses from snapshot state, muzzles, picking, silhouettes, the height budget, the time of day (`OV.tod`), timing. Art files never need it. |
+| `lighting.js` | `LIGHT`: dusk and night. The light map, the art's `lights(st)`, the game's flashes, rims on units (see Light) |
 | `units_concord.js` | Brass Concord units |
 | `units_court.js` | Verdant Court units, the bosses (Dragon, Landship) and the co-op Syndicate kinds |
 | `bld_concord.js` | Brass Concord buildings |
@@ -19,7 +20,7 @@ at a time. This file is for the agents and people who draw that art.
 | `props.js` | Trees, coal seams, aether vents |
 
 Load order (`index.html`, `dev/oblique_bench.html`): `buildings/*.js` (its textures are reused), `core.js`, the art
-files, `props.js`, `view.js`, then `game.js`.
+files, `props.js`, `view.js`, `lighting.js`, then `game.js`.
 
 ## The projection
 
@@ -96,6 +97,7 @@ zoom steps), never per game frame, so detail is cheap at run time; keep frame co
 | `state(e, now)` | optional: `{ pose, f }` or null, the art's own choice of pose from the entity's state, tried first (bosses: a roar, a take-off, which of several guns fired) |
 | `muzzleAt(e, weapon, x1, y1, x2, y2)` | optional: `[x, y, z]` (map point and height) or null, for art with several guns that turn on their own (the shot's ends say which fired) |
 | `live(p, s)` | optional per-frame drawing over the sprite (`s.now`, `s.e`); use sparingly |
+| `lights(s)` | optional: the unit's lights at dusk and night (see Light), in its local frame; `s` as for `live` (pose, `f`, `t`, `col`, `dir`, `v`, `now`, `e`) |
 
 **Poses and timing** (view.js `unitState`):
 * `idle`: a slow loop (breathing, a flag, a rotor).
@@ -125,14 +127,71 @@ z up**; n = size × 32. `st = { col, n, s (tiles), D, t, work, fl, face, since, 
 | `body(p, st)` | the static building, baked once per owner colour (and zoom step), with its shadow |
 | `live(p, st)` | drawn every frame over the body: flags, clock hands, glows, things in front of the turret; `p.emit("smoke" | "steam", x, y, z, n)` for chimney smoke |
 | `turret: { at: [x, y, z], r, h, draw(p, ts), attack: { n, dur } }` | a part that turns (`e.face`) baked per direction and drawn between body and live; its frame: x toward the target; `ts = { pose: "idle" | "attack", f, col }`; mark its `"muzzle"` |
-| `cons(p, st)` | optional construction drawing (`st.p` 0..1, `st.hz` the height reached); default: Concord scaffolding with a hoist, Court vines and lights, over the body revealed from the ground up |
+| `consBody(p, st)` | optional: the building under construction at progress `st.p` (0..1, rounded to the nearest 1/20), baked per step with its shadow and drawn in place of the body while it is built (see Construction) |
+| `cons(p, st)` | optional construction drawing, live every frame (`st.p` 0..1 exact, `st.hz` the height reached): over the `consBody` sprite if there is one (the scaffold's moving parts, sparks, dust, motes); without `consBody`, the whole construction look; default (neither): Concord scaffolding with a hoist, Court vines and lights, over the body revealed from the ground up |
+| `lights(st)` | optional: the building's lights (see Light); `st` as for `live`, plus `dmg` and `aim` |
+| `dmgArt` | `true` if `body` / `live` draw the damage themselves (`st.dmg`): the game then lays no soot, fire or smoke of its own over the building |
 | `h` | rough height (real px) for the construction reveal and the sprite size |
 | `tall` | a slim tower held to the tower budget |
 | `hit` | where shots aimed at it land (real px) |
 | `muzzle: [x, y, z]` | a fixed muzzle for a building without a turret |
 
-Damage (soot, fire and smoke at < 66 / 50 / 25 % health) is laid over by the game; the selection footprint, range
+**The building's state** `st`: `col` (owner), `n` (footprint px), `s` (tiles), `D` (depth, real px), `stage` (`"done"` or
+`"cons"`), `p` (construction 0..1), `hz` (construction: the height cap now), `dmg` (0..4, see Damage), `hp` (0..1 exact),
+`e` (the entity, null while baking); in `live` / `lights` also `t` (seconds, offset per building), `work` (producing),
+`fl`, `face` (the turret's map facing), **`aim`** (the turret's facing as a yaw in the building's local frame, real
+radians: `OB.yawOf(face)`, the angle its turret is drawn at), `since` (seconds since its last shot), `extra`.
+
+**Construction.** With `consBody`, the view bakes `consBody(p, st)` at each of 21 steps (`st.p` = 0, 0.05, ... 1, the
+key includes the step; `st.stage === "cons"`, `st.hz` the height cap for that step), lazily, and draws the step's
+sprite while the building goes up; `cons(p, st)` (if any) is drawn live over it with the exact progress. A step not yet
+baked shows the nearest baked step below it for a frame or two.
+
+**Damage.** `body(p, st)` is baked once per damage bucket reached (lazily): `st.dmg` = 0 at 80 % health or more, 1 from
+60 %, 2 from 40 %, 3 from 20 %, 4 below 20 % (`st.hp` is a representative fraction while baking). `live` and `lights`
+get the same `st.dmg` and the exact `st.hp`. Set `dmgArt: true` once the art draws its damage: until then the game lays
+its old overlay (soot, fire and smoke at < 66 / 50 / 25 % health) over it. Buildings remembered in the fog are drawn at
+`dmg` 0. The selection footprint, range
 rings, health bar and production bubble too.
+
+## Light (dusk and night: `lighting.js`)
+
+**Time of day.** `OV.tod` is `"day"`, `"dusk"` or `"night"`, from the map's theme (`OV.TOD_THEME`: temperate and desert by
+day, autumn and volcanic at dusk, snow at night; `OV.TOD_MAP` by map id: the co-op Nightrail Junction at night). For
+testing: `?tod=night` in the URL (game or bench), or **Shift+\\** in the game (day, dusk, night, back to the map's own).
+By day nothing is lit and nothing costs anything; the art must read in daylight as it is.
+
+**At dusk and at night** a light map (a buffer at a quarter of the screen) holds the hour's ambient light plus every
+light: a pool on the ground under it and a smaller glow at its own height, so a lamp lights the wall it hangs on and the
+units beside it. It is multiplied over the world; then each source glows (a small additive spot at the light's point)
+and every unit gets a rim of light on its edge toward the strongest light near it (or the low sun at dusk, the moon at
+night). The ground is lit a little darker than buildings and units, so the whole model keeps a moonlit fill at night.
+Emissive paint in the sprite (lit windows, glowing orbs, a furnace mouth) stays the art's job: draw it bright, the light
+map dims it with everything else and the light you give it brings it back.
+
+**`lights(st)`** (buildings, units; props too: `lights({ v, t })`) returns an array of lights in the def's local frame,
+real px, like the body (units: x forward, y right, z up, before `sc`; an aircraft's `alt` is added for you):
+
+| Field | Meaning |
+|---|---|
+| `x, y, z` | where the light is |
+| `r` | radius, real px (a window 20-30, a door or lamp 30-50, a furnace 50-80) |
+| `col` | colour, `"#rrggbb"` |
+| `a` | strength 0..1 (more than 1 saturates the pool) |
+| `night` | `true`: shows only after dark (windows, small lamps; half strength at dusk); `false`: always (furnaces, aether, magic) |
+| `cone` | optional spotlight `{ yaw, spread, len }`: yaw in the def's local frame (radians; a building's turret: `st.aim`), half-angle `spread` (radians), `len` (real px): a wedge of light on the ground from under the lamp |
+| `glow` | `false`: no source glow drawn at the point (the light only lights) |
+
+Called every frame for what is drawn (only what is in sight: nothing behind the fog lights anything), so keep it cheap:
+a few lights, no allocation beyond the array. Flicker with `st.t`. A light under a roof or behind a wall still lights
+what is round it, so put lamps where they can be seen.
+
+**What the game lights** (`game.js`): muzzle flashes, shells and orbs in flight, blasts, burning buildings and wrecks,
+lightning, lava (`LIGHT.add(x, y, groundY, r, col, a)` for this frame, `LIGHT.flash(...)` for one that fades). Tracers,
+fire, sparks and flashes are drawn after the light map, so they stay bright; the projectiles themselves are kept faint.
+
+**Cost and quality.** `LIGHT.timing()` in the console (ms per frame, lights, rims); `localStorage["ba.light"]` =
+`"high"` | `"normal"` | `"low"` (no rims) | `"off"`.
 
 ## The height budget
 
@@ -155,7 +214,8 @@ an oblique building is over.
 * `dev/oblique_bench.html?show=units&kind=rifleman`: the top-down art, 16 facings, every pose's frames (two owners,
   two facings), muzzles as red dots. `?show=buildings`, `?show=battle` (a little battlefield with cliff, ramp, water,
   forest and both factions shooting from their muzzles), `?show=budget`, `?show=fallback` (what is still top-down).
-  `?z=2` scale. Screenshot with `node dev/ffx.js "<url>" --size 1600x1200 --wait 3000 --shot out.png`.
+  `?z=2` scale, `?tod=dusk` / `?tod=night` (the switch at the top): every picture lit as the game lights it (the art's
+  `lights`, rims, damage buckets and construction steps included). Screenshot with `node dev/ffx.js "<url>" --size 1600x1200 --wait 3000 --shot out.png`.
 * `node dev/oblique_play.js --base http://localhost:8000/ --map CF --ais 3 --secs 300 --out /tmp/ob`: a real game,
   screenshots of the same moment in both views, frame times (`OV.timing()`: top-down, oblique, top-down again),
   console errors; `--coop normal` plays the co-op mission instead.
