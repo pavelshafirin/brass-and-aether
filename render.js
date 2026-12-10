@@ -6490,11 +6490,20 @@ const R = (() => {
     return smoke;
   }
 
+  // a Concord building's scaffold while it is built (ctx at its corner, p 0..1): standards, ledgers and braces rising
+  // with the work, and plank decks on alternate lifts once it is under way; it stands to the end and goes all at once
+  // when the building is finished (game.js consDone: dust and falling planks)
   function scaffold(ctx, s, p) {
     ctx.save();
     ctx.globalAlpha = 0.9;
-    ctx.strokeStyle = "#9a7146"; ctx.lineWidth = 2;
     const top = s - (s * 0.9) * Math.max(0.25, p);
+    if (p > 0.25) for (let y = s - 14, i = 0; y >= top + 2; y -= 12, i++) {
+      if (i % 2) continue;
+      ctx.fillStyle = "rgba(40,26,12,.35)"; ctx.fillRect(4, y + 1.5, s - 8, 3.4);
+      ctx.fillStyle = "#c09860"; ctx.fillRect(4, y - 1.5, s - 8, 3.4);
+      ctx.fillStyle = "rgba(90,60,30,.5)"; for (let x = 10; x < s - 6; x += 9) ctx.fillRect(x, y - 1.5, 0.7, 3.4);
+    }
+    ctx.strokeStyle = "#9a7146"; ctx.lineWidth = 2;
     for (let x = 4; x <= s - 4; x += 16) { ctx.beginPath(); ctx.moveTo(x, top); ctx.lineTo(x, s - 2); ctx.stroke(); }
     for (let y = s - 2; y >= top; y -= 12) { ctx.beginPath(); ctx.moveTo(4, y); ctx.lineTo(s - 4, y); ctx.stroke(); }
     ctx.strokeStyle = "#6e4c2c"; ctx.lineWidth = 1;

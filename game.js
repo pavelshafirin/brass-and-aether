@@ -882,7 +882,9 @@ function onSnap(m) {
       if (owner === G.me && hp < e.hp && !e.isRes) underAttack(e);
       if (hp < e.hp && !e.isRes) { if (e.isBld && hp < e.hp - 8 && Math.random() < 0.5) debris(x + (Math.random() - 0.5) * e.w * T * 0.6, y + (Math.random() - 0.5) * e.h * T * 0.4, 3); }
       if (!e.isRes || isVisible(e.x, e.y)) e.hp = hp;     // remembered amount until scouted again
+      const built = e.isBld && e.extra && e.extra.p !== undefined && !(extra && extra.p !== undefined) && e.kind === kind;
       e.fl = fl; e.extra = extra; e.owner = owner; e.det = det || 0;
+      if (built) consDone(e);
       e.ab = ab || null;
       if (e.kind !== kind) {
         const was = e.kind;
@@ -3163,6 +3165,21 @@ function refitTopDown(e, col, s, t, dt, rf) {
 // a refit's work sounds while it goes on (both views), as a building's hammering while it is built
 function refitWork(e, rf, now) {
   if (now > (e.hamT || 0) && entVisible(e)) { e.hamT = now + 500 + Math.random() * 1100; sfxAt(D.buildings[rf.to].faction === "court" ? "build_court" : "build_concord", e.x, e.y); }
+}
+// a building finished (onSnap: its construction progress gone), in both views: a Concord building's scaffold is struck
+// all at once, so a puff of dust round its foot and planks and poles dropping off where the scaffold stood
+function consDone(e) {
+  if (!D.buildings[e.kind] || D.buildings[e.kind].faction !== "concord" || e.kind === "mine" || !entVisible(e)) return;
+  const s = e.w * T, x0 = e.ox * T, y1 = (e.oy + e.h) * T, up = OV.on ? s * 0.75 : s * 0.35;
+  for (let i = 0; i < 12; i++) {
+    const a = i / 12 * R.TAU, x = e.x + Math.cos(a) * s * 0.55, y = e.y + Math.sin(a) * s * 0.42 + (OV.on ? s * 0.1 : 0);
+    addP({ type: "smoke", x, y, vx: Math.cos(a) * 22, vy: Math.sin(a) * 14 - 4, life: 0, max: 1.1 + Math.random() * 0.6, r: 3.5 + Math.random() * 2.5, gr: 12, col: [176, 156, 122], a: 0.5 });
+  }
+  for (let i = 0; i < 14; i++) {
+    const x = x0 + s * (0.05 + Math.random() * 0.9), y = y1 - Math.random() * 4;
+    addP({ type: "debris", x, y, vx: (Math.random() - 0.5) * 30, vy: Math.random() * 10, z: up * (0.3 + Math.random() * 0.7), vz: 10 + Math.random() * 30, life: 0, max: 1.3,
+      r: 1.4 + Math.random() * 1.2, col: Math.random() < 0.6 ? "#a07a48" : "#5a3e22", spin: Math.random() * 6 });
+  }
 }
 // its last moment, in both views: the kind has changed (onSnap) and the new part stands, with a burst of steam,
 // sparks and dust round it and a flash of light

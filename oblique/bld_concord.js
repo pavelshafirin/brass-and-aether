@@ -396,6 +396,8 @@
     roof: { a: 0.6, b: 0.82, mode: "clip", timber: 0.5 },
     trim: { a: 0.8, b: 0.95, mode: "place" },
   };
+  // (DOWN: when a refit's scaffold is struck. A building put up keeps its whole scaffold to the last step, so it
+  // comes away all at once as the building is finished and the finished building stands out: game.js consDone)
   const GLAZE = 0.84, FLAGS = 0.9, PAVE = 0.9, DOWN = [0.85, 0.97];
   const building = () => !!(CUR && CUR.K);
   const built = (at) => !CUR || !CUR.K || CUR.K.P >= at;
@@ -812,8 +814,8 @@
 
   // The scaffold: timber standards round the walls (front, sides and back), ledgers and plank decks every lift,
   // braces, putlogs into the wall, a ladder up the front, and a gin wheel at the top for the hoist; it climbs with the
-  // walls, stays for the roof, and comes down lift by lift at the end. B = [x0, y0, x1, y1]: the walls' plan; h: its
-  // height (real px); side: "back" (drawn behind the work) or "front"
+  // walls, stays for the roof and the trim, and is struck all at once when the building is finished. B = [x0, y0, x1,
+  // y1]: the walls' plan; h: its height (real px); side: "back" (drawn behind the work) or "front"
   const WOOD = "#a07a48", WOODD = "#5a3e22", PLANK = "#c09860";
   // (cap: the screen rise above the footprint's back edge the scaffold may reach: the one-tile budget, less a px;
   // a slim tower's own scaffold climbs within the tower budget: o.cap)
@@ -885,7 +887,7 @@
     const n = sc.n || "wall", r = S.S[n], s = Object.assign({ n }, ST[n] || ST.wall, (own && own[n]) || {}), base = sc.base || 0;
     if (!r || K.P < s.a) return 0;
     const zc = Math.min(r.hi, sc.top || Infinity, K.zc(s));
-    return Math.max(0, Math.min((sc.top || r.hi) - base, zc - base) + 4) * (1 - sstep(DOWN[0], DOWN[1], K.P));
+    return Math.max(0, Math.min((sc.top || r.hi) - base, zc - base) + 4);
   }
   const scafB = (spec) => spec.scaf[0].B;
   const wheelOf = (spec, h) => { const sc = spec.scaf[0]; return [sc.B[2] - 8, (sc.base || 0) + Math.floor((h - 2) / 10) * 10 + 6]; };
@@ -908,7 +910,7 @@
         spec.scaf.forEach((sc, i) => scaffold(p, sc.B, hs[i] + (sc.base || 0), "front", Object.assign({ z0: sc.base || 0, wheel: i === 0 ? wheelOf(spec, hs[0]) : null }, sc.o)));
         materials(p, st, P, B);
         // the gang: a bricklayer on the top deck while the walls rise, a foreman in the yard
-        if (P > 0.02 && P < 0.95 && !st.shadow) {
+        if (P > 0.02 && !st.shadow) {
           const base = spec.scaf[0].base || 0, top = base + Math.floor((hs[0] - 1) / 10) * 10, fy = B[3] + 1.8, mx = (B[0] + B[2]) / 2;
           // (two figures at most: more read as clutter at this size)
           if (top >= base + 10) worker(p, mx - 9, fy, top + 0.8, "#5a4a3a", "lay");
@@ -935,13 +937,13 @@
       const S = survey(spec.kind + "|" + st.n + "|" + (st.v || ""), spec.parts, st);
       const P = st.pq != null ? st.pq : Math.floor((st.p || 0) * 20) / 20, K = clockOf(S, P), t = st.t, B = scafB(spec);
       const h = scafHeight(S, K, spec.scaf[0], spec.own), fy1 = B[3] + 3.5, base = spec.scaf[0].base || 0;
-      if (h > 12 && P < DOWN[0]) {
+      if (h > 12) {
         const [wx, wz0] = wheelOf(spec, h), wz = wz0 - 1.2, k = 0.5 - 0.5 * Math.cos(t * 0.9), bz = base + 1.5 + (wz - base - 6) * k;
         p.seg(wx, fy1 + 4.6, wz, wx, fy1 + 4.6, bz + 2.6, "#2a2018", 0.3);
         p.seg(wx + 0.9, fy1 + 4.6, wz, wx + 0.9, fy1 + 4.6, base, "#2a2018", 0.3);
         p.vcyl(wx, fy1 + 4.6, bz, bz + 2.4, 1.5, "#5a4a3a", { r1: 1.8, top: "#8a4a34" });
       }
-      if (P > 0.02 && P < 0.92) {
+      if (P > 0.02) {
         const top = base + Math.floor((h - 1) / 10) * 10, up = top >= base + 10, mx = (B[0] + B[2]) / 2 - 9, z = up ? top + 0.8 : 0, y = up ? B[3] + 1.8 : B[3] + 6;
         if ((t * 2.3) % 1 < 0.12) { p.glow(mx + 2.2, y - 1.5, z + 4.5, 2.4, "#ffe8b0", 0.7); p.emit("spark", mx + 2.2, y - 1.5, z + 4.5, 0.8); }
         p.emit("smoke", B[2] - 4, Math.min(st.D - 6, B[3] + 13), 1.5, 0.15);
