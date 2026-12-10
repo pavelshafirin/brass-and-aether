@@ -159,7 +159,7 @@
           }
           ctx.restore();
         }
-        if (o.flowers) for (let k = 0; k < lr * 0.6; k++) { const a = R() * TAU, d = Math.sqrt(R()) * lr * 0.85; ctx.fillStyle = o.flowers[k % o.flowers.length]; ctx.beginPath(); ctx.arc(cx + Math.cos(a) * d, cy + Math.sin(a) * d, 0.5 + R() * 0.45, 0, TAU); ctx.fill(); }
+        if (o.flowers) for (let k = 0; k < lr * 0.6; k++) { const a = R() * TAU, d = Math.sqrt(R()) * lr * 0.85; ctx.fillStyle = o.flowers[k % o.flowers.length]; ctx.beginPath(); ctx.arc(cx + Math.cos(a) * d, cy + Math.sin(a) * d, (0.5 + R() * 0.45) * (o.fsz || 1), 0, TAU); ctx.fill(); }
         if (o.snow) {                                                   // snow lying on the cushion's top
           const sg = ctx.createLinearGradient(0, cy - lr, 0, cy); sg.addColorStop(0, "rgba(250,252,255,.95)"); sg.addColorStop(0.55, "rgba(230,240,252,.75)"); sg.addColorStop(1, "rgba(230,240,252,0)");
           ctx.fillStyle = sg; ctx.beginPath(); ctx.ellipse(cx - lr * 0.1, cy - lr * 0.35, lr * 0.85, lr * 0.55, 0, 0, TAU); ctx.fill();
