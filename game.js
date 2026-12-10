@@ -250,7 +250,7 @@ function onMsg(m) {
         NET.advertise({ id: m.id, name: m.name, host: me.name, n: m.slots.length, started: !!m.started }, ws);
       break;
     case "start": startGame(m); if (typeof NET !== "undefined" && NET.hosting) NET.update({ started: true }); break;
-    case "s": if (G) onSnap(m); break;
+    case "s": if (G) snapIn(m); break;
     case "msg":
       if (G) {
         showMsg(m.text, m.good ? "good" : "bad");
@@ -941,6 +941,47 @@ function isAlly(o) {
 }
 function isFriend(o) { return o !== G.me && isAlly(o); }        // an ally, not ourselves
 
+// Smooth motion: the page shows the game a moment behind the simulation, on the simulation's own clock. Snapshots
+// (15 a second alone, 30 online) wait in G.sq until the drawing clock G.kR (in game ticks) reaches their tick, and
+// are applied then (positions, flags, health, events, removals, fog, all at once, so what is drawn agrees with
+// itself); between the last applied snapshot and the next waiting one every unit is drawn at the point on the line
+// between them that the clock has reached, and turned likewise. The clock runs at the game's speed, just far enough
+// behind the newest snapshot that the next one has nearly always arrived when it is needed (clockStep: the least
+// lead seen over the last two seconds, so the uneven arrival of snapshots and the page's own long frames never show
+// as a unit stopping and lurching). It only eases (8% faster, up to 25% slower) toward where it should be, and only
+// jumps after a pause or a long stall. When a snapshot is late after all, units carry on along their last velocity
+// for up to two ticks. The lead this costs, about two snapshot intervals plus the page's longest frames, is what
+// G.lead reports (ms).
+function snapIn(m) {
+  const q = G.sq || (G.sq = []);
+  G.newK = Math.max(G.newK ?? m.k, m.k);
+  // before the first frame, or with no frames drawn (a hidden tab), or a backlog: straight in
+  if (!G.loop || q.length > 24) { while (q.length) onSnap(q.shift()); onSnap(m); G.pOff = null; return; }
+  q.push(m);
+}
+// next waiting snapshot's entities by id: [x, y, face, tface]
+function snapIndex(m) {
+  if (m.idx) return m.idx;
+  const ix = new Map();
+  for (const a of m.e) ix.set(a[0], a);
+  return (m.idx = ix);
+}
+function clockStep(now, rdt) {
+  const hz = G.hz || 30, wall = now * hz / 1000, q = G.sq || [];
+  if (G.newK == null) return G.tick || 0;
+  const lead = G.newK - wall, win = G.leadWin || (G.leadWin = []);
+  win.push(now, lead);
+  while (win.length > 2 && win[0] < now - 2000) win.splice(0, 2);
+  let least = Infinity; for (let i = 1; i < win.length; i += 2) if (win[i] < least) least = win[i];
+  const want = least - 0.25;
+  if (G.pOff == null || Math.abs(want - G.pOff) > 8) G.pOff = want;
+  else { const d = rdt * hz / 1000, err = want - G.pOff; G.pOff += Math.max(-0.25 * d, Math.min(0.08 * d, err)); }
+  const kR = wall + G.pOff;
+  // apply what the clock has reached (and at once anything at a tick already shown: a pause, the countdown)
+  while (q.length && (G.lastK == null || q[0].k <= kR || q[0].k <= G.lastK)) onSnap(q.shift());
+  G.lead = Math.round((G.newK - kR) * 1000 / hz);
+  return kR;
+}
 function onSnap(m) {
   const now = performance.now();
   G.tick = m.k; G.pl = m.p; G.me = m.you;
@@ -971,8 +1012,8 @@ function onSnap(m) {
     let e = G.ents.get(id);
     if (!e) {
       const info = entInfo(kind);
-      e = { id, kind, owner, x, y, sx: x, sy: y, tx: x, ty: y, face, sf: face, tf: face, hp, fl, extra, det: det || 0, ab: ab || null, anim: Math.random() * 5 };
-      e.turret = tface == null ? null : tface; e.tsf = e.turret; e.ttf = e.turret;
+      e = { id, kind, owner, x, y, tx: x, ty: y, tk: m.k, face, tf: face, hp, fl, extra, det: det || 0, ab: ab || null, anim: Math.random() * 5 };
+      e.turret = tface == null ? null : tface; e.ttf = e.turret;
       e.isRes = kind === "coal" || kind === "vent";
       e.isBld = !!D.buildings[kind];
       e.neutral = !!(D.buildings[kind] && D.buildings[kind].neutral);
@@ -981,23 +1022,16 @@ function onSnap(m) {
       else { e.r = info.radius * T; e.maxhp = Math.max(1, Math.round(info.hp * hpMul(owner))); e.air = info.tags.includes("air"); }
       G.ents.set(id, e);
     } else {
-      if (!e.isBld && !e.isRes && G.snapT) {
-        // the host's velocity (px/s), smoothed; jumps (blink, unload) don't count
-        const ddt = Math.max(1, m.k - (G.lastK ?? m.k - 1)) / (G.hz || 30), cap = (entInfo(e.kind).speed || 0) * T * 1.6;
+      if (!e.isBld && !e.isRes && m.k > e.tk) {
+        // its velocity between the last two snapshots (px/s), carried on only while the next snapshot is late;
+        // jumps (blink, unload) don't count
+        const cap = (entInfo(e.kind).speed || 0) * T * 1.6, ddt = (m.k - e.tk) / (G.hz || 30);
         let vx = (x - e.tx) / ddt, vy = (y - e.ty) / ddt;
         if (Math.hypot(vx, vy) > cap) vx = vy = 0;
         e.vx = vx; e.vy = vy;
       }
-      if (!e.isBld && !e.isRes) {
-        // the jump this snapshot makes (drawn position vs where it now says the unit is, carried on to this moment);
-        // it fades out over a few frames while the unit keeps moving, so a correction never freezes it
-        const hz = G.hz || 30, kArr = now * hz / 1000 + (G.kOff ?? (m.k - now * hz / 1000));
-        const aA = Math.max(-0.5, Math.min(3, kArr - m.k)) / hz;
-        e.cx = (e.bx ?? e.x) - (x + (e.vx || 0) * aA); e.cy = (e.by ?? e.y) - (y + (e.vy || 0) * aA);
-        if (Math.hypot(e.cx, e.cy) > 3 * T) e.cx = e.cy = 0;              // a jump (blink, unload): just go there
-      }
-      e.sx = e.bx ?? e.x; e.sy = e.by ?? e.y; e.tx = x; e.ty = y; e.sf = e.face; e.tf = face;
-      if (tface != null) { e.tsf = e.turret == null ? tface : e.turret; e.ttf = tface; }
+      e.tx = x; e.ty = y; e.tk = m.k; e.tf = face;
+      if (tface != null) e.ttf = tface;
       if (owner === G.me && hp < e.hp && !e.isRes) underAttack(e);
       if (hp < e.hp && !e.isRes) { if (e.isBld && hp < e.hp - 8 && Math.random() < 0.5) debris(x + (Math.random() - 0.5) * e.w * T * 0.6, y + (Math.random() - 0.5) * e.h * T * 0.4, 3); }
       if (!e.isRes || isVisible(e.x, e.y)) e.hp = hp;     // remembered amount until scouted again
@@ -1019,14 +1053,7 @@ function onSnap(m) {
     G.ents.delete(id); G.sel.delete(id);
     gone.set(id, e);                                      // (for this snapshot's "die" events: the oblique view's death poses)
   }
-  // online snapshots come less regularly: interpolate over the measured interval
-  if (G.snapT) G.snapIv = Math.max(25, Math.min(400, (G.snapIv || 100) * 0.8 + (now - G.snapT) * 0.2));
   G.snapT = now; G.lastK = m.k;
-  // a steady clock in game ticks: where "now" is in the game, smoothed over many snapshots so arrival jitter doesn't
-  // show (it follows quickly when snapshots run ahead of it, slowly when they come late)
-  const kOff = m.k - now * (G.hz || 30) / 1000;
-  if (G.kOff == null || Math.abs(kOff - G.kOff) > 10) G.kOff = kOff;
-  else G.kOff += (kOff - G.kOff) * (kOff > G.kOff ? 0.3 : 0.05);
   if (m.co) coopSnap(m.co);
   for (const ev of m.ev) handleEvent(ev);
   computeFog();
@@ -3733,7 +3760,7 @@ function frame(now) {
   requestAnimationFrame(frame);
   if (!G) return;
   G.loop = true;
-  const dt = Math.min(0.05, (now - lastFrame) / 1000);
+  const rdt = Math.max(0, Math.min(1000, now - lastFrame)), dt = Math.min(0.05, rdt / 1000);
   lastFrame = now;
   G.flashN = 0;
   const t = now / 1000;
@@ -3757,28 +3784,28 @@ function frame(now) {
     G.cam.z = UIK * G.zoom; G.cam.x = wx0 - ax / G.cam.z; G.cam.y = wy0 - ay / G.cam.z;
   }
   clampCam();
-  // interpolation
-  const k = Math.max(0, Math.min(1, (now - G.snapT) / (G.snapIv || 100)));
-  // units are drawn at the newest snapshot carried forward along their velocity (no trailing a step behind); the jump
-  // a new snapshot would cause is eased out within a third of an interval
-  const hz = G.hz || 30, kNow = now * hz / 1000 + (G.kOff ?? 0);
-  // carried on for up to ~1.6 snapshot intervals (a late one doesn't freeze motion), never far
-  const ahead = Math.max(-0.5, Math.min(1.6 * (G.snapIv || 50) * hz / 1000 + 0.5, kNow - (G.lastK ?? 0))) / hz;
-  // (a snapshot can land after this frame's timestamp: never ease backwards)
-  const ease = Math.max(0, Math.min(1, (now - G.snapT) / ((G.snapIv || 50) / 3)));
+  // the game as of the drawing clock (clockStep): snapshots applied up to it, then every unit placed between the last
+  // applied snapshot and the next waiting one (or carried on along its velocity for up to two ticks if that is late)
+  const hz = G.hz || 30, kR = clockStep(now, rdt), nq = G.sq && G.sq[0], nx = nq ? snapIndex(nq) : null, kB = nq ? nq.k : 0;
+  const turn = (a, b, f) => { let da = b - a; while (da > Math.PI) da -= R.TAU; while (da < -Math.PI) da += R.TAU; return a + da * f; };
   for (const e of G.ents.values()) {
     if (e.isRes) continue;
-    let da = e.tf - e.sf; while (da > Math.PI) da -= R.TAU; while (da < -Math.PI) da += R.TAU;
-    e.face = e.sf + da * k;                                     // tower turrets turn smoothly too
-    if (e.isBld) continue;
-    const px = e.tx + (e.vx || 0) * ahead, py = e.ty + (e.vy || 0) * ahead;
-    e.x = e.bx = px + (e.cx || 0) * (1 - ease);
-    e.y = e.by = py + (e.cy || 0) * (1 - ease);
-    if (!e.air) walked(e, dt);
-    if (e.ttf != null) {
-      let dt2 = e.ttf - e.tsf; while (dt2 > Math.PI) dt2 -= R.TAU; while (dt2 < -Math.PI) dt2 += R.TAU;
-      e.turret = e.tsf + dt2 * k;
+    const b = nx && kB > e.tk ? nx.get(e.id) : null;
+    if (b) {
+      const f = Math.max(0, Math.min(1, (kR - e.tk) / (kB - e.tk)));
+      e.face = turn(e.tf, b[6], f);                               // tower turrets turn smoothly too
+      if (e.ttf != null && b[10] != null) e.turret = turn(e.ttf, b[10], f);
+      else if (e.ttf != null) e.turret = e.ttf;
+      if (e.isBld) continue;
+      if (Math.abs(b[3] - e.tx) > 3 * T || Math.abs(b[4] - e.ty) > 3 * T) { e.x = f < 1 ? e.tx : b[3]; e.y = f < 1 ? e.ty : b[4]; }   // a jump (blink, unload)
+      else { e.x = e.tx + (b[3] - e.tx) * f; e.y = e.ty + (b[4] - e.ty) * f; }
+    } else {
+      e.face = e.tf; if (e.ttf != null) e.turret = e.ttf;
+      if (e.isBld) continue;
+      const ahead = Math.max(0, Math.min(2, kR - e.tk)) / hz;
+      e.x = e.tx + (e.vx || 0) * ahead; e.y = e.ty + (e.vy || 0) * ahead;
     }
+    if (!e.air) walked(e, Math.min(0.25, rdt / 1000));
     if (e.pred) predict(e, now);
   }
   const [mwx, mwy] = toWorld(m.x, m.y);
