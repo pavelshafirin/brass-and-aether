@@ -6772,7 +6772,7 @@ const PLANS = {
   "bio": {
     // (production and a tower before the Academy: the first enemy push meets soldiers, not half-paid tech; the
     // Foundry and the Works follow for Walkers and Ironclads, the infantry's answer to armoured beasts)
-    "build": [["barracks", 9], ["barracks", 12], ["pump", 13], ["tower", 17], ["academy", 19],
+    "build": [["barracks", 9], ["barracks", 12], ["pump", 13], ["academy", 19],
               ["foundry", 24], ["barracks", 28], ["works", 34], ["lodge", 48]],
     // Shaped Charges (rocketeers pierce fully) waits for Brigandine Plate II and the Lodge
     "research": ["infWeapons", "tonic", "infArmor", "shapedCharges", "longRifles", "breechLoaders", "veteranDrill", "greekFire", "proxFuses", "steelcore"],
@@ -6780,10 +6780,11 @@ const PLANS = {
     "mix": {"barracks": [["rifleman", 5], ["flamer", 1.5], ["rocketeer", 3], ["surgeon", 1], ["sniper", 0.6]],
             "foundry": [["walker", 2], ["ironclad", 2]]},
   },
-  // machines behind a screen of riflemen and rocketeers. (Every doctrine opens alike, with two Barracks, one pump and
-  // a tower: a Foundry, a Works and three pumps by four minutes left four riflemen to meet the Court's first beasts.)
+  // machines behind a screen of riflemen and rocketeers. (Every doctrine opens alike, with two Barracks and one pump:
+  // a Foundry, a Works and three pumps by four minutes left four riflemen to meet the Court's first beasts. No tower
+  // by default: one goes up when an enemy army is seen outweighing ours early on, or after a raid; see defend_build.)
   "mech": {
-    "build": [["barracks", 9], ["barracks", 12], ["pump", 13], ["tower", 17], ["foundry", 19], ["academy", 24],
+    "build": [["barracks", 9], ["barracks", 12], ["pump", 13], ["foundry", 19], ["academy", 24],
               ["works", 28], ["foundry", 34]],
     "research": ["mechWeapons", "mechArmor", "governors", "shrapnel", "infWeapons"],
     "expand": 0.8,
@@ -7206,6 +7207,7 @@ class AI {
   // units are only expected, one detector per base.
   detection(mine, army, home, tower_kind, worker_kind, reserve = [0, 0]) {
     const threat = this.cloak_threat(mine);
+    this._det_need = false;
     if (!threat && !(this.sk && this.sk.fog && this.cloak_expected())) {
       return reserve;
     }
@@ -7227,15 +7229,31 @@ class AI {
         const b0 = uncovered.length ? uncovered[0] : home, rs = this.res_near(b0);
         let spot = null;
         if (uncovered.length && rs.length) {
-          const a = Math.atan2(sum(rs, r => r.y) / rs.length - b0.y, sum(rs, r => r.x) / rs.length - b0.x) - 0.8;
-          spot = this.spot_near(tower_kind, b0.x / T + Math.cos(a) * 4.5, b0.y / T + Math.sin(a) * 4.5, 5);
+          // (beside the line on one side, then the other, then anywhere round its middle: with the first spot taken,
+          // one game waited three minutes for a detector while its engineers died)
+          const a0 = Math.atan2(sum(rs, r => r.y) / rs.length - b0.y, sum(rs, r => r.x) / rs.length - b0.x);
+          for (const [da, dist, rad] of [[-0.8, 4.5, 5], [0.8, 4.5, 5], [0, 5, 7]]) {
+            spot = this.spot_near(tower_kind, b0.x / T + Math.cos(a0 + da) * dist, b0.y / T + Math.sin(a0 + da) * dist, rad);
+            if (spot) break;
+          }
         }
         if (spot) this.build_on(tower_kind, spot);
-        else if (!uncovered.length || pmod(g.tick, TICKS(20)) < this.period) this.build(tower_kind, b0);   // (no room there: now and then, anywhere near)
+        else if (!uncovered.length || threat || pmod(g.tick, TICKS(20)) < this.period) this.build(tower_kind, b0);   // (no room there: anywhere near)
       }
     }
     // (cloaked enemies are here and a base has no detector yet: the coal for one is kept back, even under attack,
     // since nothing can be done about attackers nobody sees)
+    // (a detector left half-built, its builder fled or killed: an engineer finishes it)
+    if (threat && worker_kind === "engineer" && pmod(g.tick, TICKS(5)) < this.period) {
+      for (const t of towers) {
+        if (t.done || mine.some(e => e.order && ((e.order.t === "repair" && e.order.id === t.id) || (e.order.t === "build" && e.order.bid === t.id)))) continue;
+        const w = minBy(mine.filter(e => e.kind === worker_kind && e.order && e.order.t === "gather" && !this.role.has(e.id)), e => Math.hypot(e.x - t.x, e.y - t.y));
+        if (w) this.cmd({c: "repair", ids: [w.id], tid: t.id});
+        break;
+      }
+    }
+    // (a scaffold whose builder fled does not count: it was how one game never got a detector at all)
+    this._det_need = !!(threat && uncovered.length && !pending && g.reqs_met(this.pidx, d.requires ?? null));
     if (threat && uncovered.length && !pending && g.reqs_met(this.pidx, d.requires ?? null) && (p.coal < d["cost"][0] || p.aether < d["cost"][1])) {
       reserve = [Math.max(reserve[0], d["cost"][0]), Math.max(reserve[1], d["cost"][1])];
     }
@@ -7244,7 +7262,12 @@ class AI {
     this.det_units = count(mine, e => !e.is_bld && truthy(e.data.detect));
     if (p.faction === "court") {
       const owls = mine.filter(e => e.kind === "duskowl");
-      const hol = mine.filter(b => b.is_bld && b.done && truthy(b.data.brood) && b.charges >= 1);
+      // (an Owl shot down twice is not hatched a third time: Quillspires by the mining lines see the cloaked instead.
+      // Re-hatched Owls cost the fey 500-700 a game, mostly lost)
+      this.owl_ids = this.owl_ids || new Set();
+      for (const id of this.owl_ids) if (!g.ents.has(id)) { this.owl_ids.delete(id); this.owls_lost = (this.owls_lost ?? 0) + 1; }
+      for (const o of owls) this.owl_ids.add(o.id);
+      const hol = (this.owls_lost ?? 0) >= 2 ? [] : mine.filter(b => b.is_bld && b.done && truthy(b.data.brood) && b.charges >= 1);
       if (!owls.length && hol.length && g.reqs_met(this.pidx, UNITS.duskowl.requires ?? null) && p.coal >= UNITS.duskowl.cost[0]
           && p.aether >= UNITS.duskowl.cost[1] && p.cap - p.used >= UNITS.duskowl.supply) {
         this.cmd({c: "hatch", ids: hol.map(b => b.id), kind: "duskowl"});
@@ -7256,6 +7279,7 @@ class AI {
         const f = this.mode === "attack" && this.army_c ? { x: this.army_c[0], y: this.army_c[1] } : this.fight;
         const lead = f ? minBy(fighters, u => Math.hypot(u.x - f.x, u.y - f.y)) : maxBy(fighters, u => u.data["hp"]);
         for (const o of owls) {
+          if (this.role.has(o.id)) continue;
           if (!(truthy(o.order) && o.order.t === "follow" && o.order.id === lead.id)) this.cmd({c: "move", ids: [o.id], x: lead.x, y: lead.y, tid: lead.id});
         }
       }
@@ -7263,19 +7287,25 @@ class AI {
     if (p.faction === "concord") {
       const ships = mine.filter(e => e.kind === "balloon");
       const dromes = mine.filter(e => e.kind === "aerodrome" && e.done && e.queue.length < 2);
-      if (ships.length < 1 + fdiv(army.length, 25) && dromes.length && p.coal >= 75 && p.aether >= 100 && p.used + 2 <= p.cap &&
+      // (one Aerostat with the army, a second for a big one; never more: six of them and their mites were a sink of
+      // 1500 a game)
+      if (ships.length < Math.min(2, 1 + fdiv(army.length, 30)) && dromes.length && p.coal >= 75 && p.aether >= 100 && p.used + 2 <= p.cap &&
           !any(mine, e => e.kind === "aerodrome" && e.queue.some(q => q["k"] === "balloon"))) {
         this.cmd({c: "train", ids: [dromes[0].id], kind: "balloon"});
       }
       if (!ships.length && dromes.length && !this._pressed && teq(reserve, [0, 0]) && (p.coal < 75 || p.aether < 100)) reserve = [75, 100];
       const fighters = army.filter(u => u.kind !== "balloon" && truthy(u.data.dmg) && !u.air && !(this.role && this.role.has(u.id)));
       if (fighters.length) {
-        // (with the army that is out: the unit nearest its middle; at home the sturdiest)
+        // (with the army that is out: the unit nearest its middle; defending against the cloaked at home, the one
+        // nearest them, so the defenders can see what they shoot at; otherwise the sturdiest)
         const ac = this.mode === "attack" ? this.army_c : null;
-        const lead = ac ? minBy(fighters, u => Math.hypot(u.x - ac[0], u.y - ac[1])) : maxBy(fighters, u => u.data["hp"]);
+        const th = this.mode === "defend" && this._thr && (this.shimmer || []).some(e => Math.hypot(e.x - this._thr.x, e.y - this._thr.y) < 14 * T) ? this._thr : null;
+        const lead = ac ? minBy(fighters, u => Math.hypot(u.x - ac[0], u.y - ac[1]))
+                   : th ? minBy(fighters, u => Math.hypot(u.x - th.x, u.y - th.y)) : maxBy(fighters, u => u.data["hp"]);
         for (const sh of ships) {
+          if (this.role.has(sh.id)) continue;            // (gone with a detachment)
           const cur = truthy(sh.order) && sh.order.t === "follow" ? g.ents.get(sh.order.id) : null;
-          if (!cur || (ac && Math.hypot(cur.x - ac[0], cur.y - ac[1]) > 12 * T)) {
+          if (!cur || (ac && Math.hypot(cur.x - ac[0], cur.y - ac[1]) > 12 * T) || (th && cur !== lead && Math.hypot(cur.x - th.x, cur.y - th.y) > 8 * T)) {
             this.cmd({c: "move", ids: [sh.id], x: lead.x, y: lead.y, tid: lead.id});
           }
         }
@@ -8049,10 +8079,10 @@ class AI {
   // force). Returns the resources to keep back for it.
   air_defence(mine, home, counts, reserve) {
     const g = this.g, me = this.pidx, p = g.players[me], fac = p.faction;
-    // (a hard Automaton also puts one by each mining line from the fifth minute, raid or no raid, and a normal one
-    // once its workers have had to run: raiders, flying or not, then meet a tower)
+    // (and once its workers have had to run from raiders, flying or not: the next raid meets a tower. Not by default:
+    // a tower by every mining line from the fifth minute cost the Concord its early tech for raids that seldom came)
     const flying = this.e_air >= 3;
-    const wary = (this.sk.flee >= 2 && g.tick > TICKS(270)) || (this.stat.flees ?? 0) > 0;
+    const wary = (this.stat.flees ?? 0) > 0 && g.tick > TICKS(150);
     if (!flying && !(wary && !this._pressed && !this._behind && (FACTIONS[fac].main === "coal" ? p.coal : p.aether) >= 250)) return reserve;
     if (this._aa_tower === undefined) {
       // the cheapest tower of ours that shoots at aircraft
@@ -9020,6 +9050,7 @@ class AI {
       if (ids.length) this.cmd({ c, ids, x, y });
     };
     const thr = this.home_threat(mine);
+    this._thr = thr;
     if (thr) this.aggr = Math.min(200, this.aggr + thr.sup * this.period / TICK);
     else this.aggr = Math.max(0, this.aggr - this.period / TICK * 0.5);
     // a scout or a lone raider: a couple of units see to it
@@ -9035,6 +9066,27 @@ class AI {
       const tgt = this.wave_tgt;
       const near_goal = tgt && Math.hypot(c[0] - tgt.x, c[1] - tgt.y) < 15 * T;
       if (thr.pow > 0.6 * this.power(field) || (thr.pow > 0.3 * this.power(field) && !near_goal)) this.mode = "defend";
+    }
+    if (thr && thr.sup >= 2 && this.mode === "attack" && sk.fog && ![...this.role.values()].some(r => r.r === "det" && r.raid)) {
+      // a raid at home while the army is out: the nearest units worth half again the raid go back for it and the rest
+      // carry on (the defences alone lost a dozen workers a game to wolves and Veilblades). Against the cloaked, a
+      // detector goes with them.
+      const pick = [];
+      let pw = 0;
+      const need = 1.5 * Math.max(thr.pow, 1);
+      for (const u of sortedBy(field.filter(u => !busy(u) && thr.units.some(e => g.can_engage(u, e))), u => Math.hypot(u.x - thr.x, u.y - thr.y))) {
+        if (pw >= need) break;
+        pick.push(u); pw += this.power([u]);
+      }
+      if (pick.length && pw >= need && sum(pick, u => u.data.supply) <= 0.5 * fsup) {
+        if ((this.shimmer || []).some(e => Math.hypot(e.x - thr.x, e.y - thr.y) < 14 * T)) {
+          const dt = minBy(army.filter(u => truthy(u.data.detect) && !this.role.has(u.id)), u => Math.hypot(u.x - thr.x, u.y - thr.y));
+          if (dt) pick.push(dt);
+        }
+        for (const u of pick) this.role.set(u.id, { r: "det", t: now, raid: true });
+        this.cmd({ c: "amove", ids: pick.map(u => u.id), x: thr.x, y: thr.y });
+        this.stat.answers = (this.stat.answers ?? 0) + 1;
+      }
     }
     if (big && this.mode !== "attack") {
       this.mode = "defend";
@@ -9226,7 +9278,9 @@ class AI {
     }
     if (now < (this.next_raid ?? TICKS(270)) || this.mode === "defend" || this._pressed) return;
     this.next_raid = now + TICKS(20);
-    const fast = army.filter(u => !this.role.has(u.id) && !u.inside && (u.data.dmg ?? 0) > 0 && (u.data.speed ?? 0) >= 3.8 && !u.data.boss
+    // (fast units, and Veilblades: unseen, they need no speed. With ten supply of other army at home, not fourteen:
+    // the Concord raided 0.2 times a game)
+    const fast = army.filter(u => !this.role.has(u.id) && !u.inside && (u.data.dmg ?? 0) > 0 && ((u.data.speed ?? 0) >= 3.8 || u.kind === "veilblade") && !u.data.boss
                                   && u.hp > u.maxhp * 0.7 && (u.data.targets ?? "both") !== "air");
     const air = fast.filter(u => u.air), gnd = fast.filter(u => !u.air);
     let pool = sum(air, u => u.data.supply) >= 4 ? air : gnd;
@@ -9236,7 +9290,7 @@ class AI {
       if (sup >= 8) break;
       squad.push(u); sup += u.data.supply;
     }
-    if (sup < 4 || sum(army, u => (u.data.dmg ?? 0) > 0 ? u.data.supply : 0) - sup < 14) return;
+    if (sup < 4 || sum(army, u => (u.data.dmg ?? 0) > 0 ? u.data.supply : 0) - sup < 10) return;
     // where: an enemy town hall with no defences by it and no soldiers seen near it for a minute; the one furthest
     // from where their army was last seen
     const lim = now - TICKS(60);
@@ -9457,8 +9511,11 @@ class AI {
                  && !this.detector_near(u)) {
         if (this.spend()) { this.cmd({ c: "camo", ids: [u.id] }); this.stat.casts++; }
       } else if (u.kind === "balloon") {
-        if (!u.auto) this.cmd({ c: "miteauto", ids: [u.id] });             // a one-off setting, not a click in the fight
-        if (u.mites >= 3 && foes.some(e => !e.air && Math.hypot(e.x - u.x, e.y - u.y) < 6 * T) && this.spend()) { this.cmd({ c: "drop", ids: [u.id] }); this.stat.casts++; }
+        // (no automatic mites: 18 a game at 25 coal each did a fifth of their price. Two are assembled for a fight the
+        // Aerostat is in, and dropped on ground troops below it)
+        if (u.auto) this.cmd({ c: "miteauto", ids: [u.id] });
+        if ((u.mites ?? 0) + (u.mite_q ?? 0) < 2 && p.coal >= 150 && foes.some(e => !e.air && Math.hypot(e.x - u.x, e.y - u.y) < 8 * T)) this.cmd({ c: "mite", ids: [u.id] });
+        if (u.mites >= 2 && foes.some(e => !e.air && Math.hypot(e.x - u.x, e.y - u.y) < 6 * T) && this.spend()) { this.cmd({ c: "drop", ids: [u.id] }); this.stat.casts++; }
       }
     }
     // Laudanum Tonic for the infantry in the thick of it
