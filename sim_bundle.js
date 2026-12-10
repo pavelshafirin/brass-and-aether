@@ -7198,7 +7198,7 @@ class AI {
       // (while cloaked killers are among the engineers and no detector is up or going up, the coal goes to the
       // detector first: replacing the dead ate every coin, and one game never got its Observation Tower at all)
       if (h.done && h.queue.length < this.cfg["queue"] && engs.length + sum(halls, x => x.queue.length) < (pressed ? Math.min(want, 12) : want)
-          && p.coal >= 50 + (this._det_need ? BLDS.watchtower.cost[0] : 0) && p.used < p.cap) {
+          && p.coal >= 50 + (this._det_need ? BLDS.watchtower.cost[0] : 0) + (this._gun_need ?? 0) && p.used < p.cap) {
         this.cmd({c: "train", ids: [h.id], kind: "engineer"});
       }
     }
@@ -7240,6 +7240,7 @@ class AI {
         // later than the Court's second Heartgrove)
         if (exp_first && kind !== "tower" && kind !== "pump" && !(kind === "barracks" && (counts["barracks"] ?? 0) < 2)) break;
         if (lag && !truthy(d.trains) && !["tower", "pump", "academy"].includes(kind)) break;
+        if (this._gun_need && p.coal < d.cost[0] + this._gun_need) break;          // (a gun by a mining line first; see line_guard)
         if (g.reqs_met(me, d.requires ?? null)) {
           reserve = d["cost"];
         }
@@ -7284,7 +7285,7 @@ class AI {
     if (g.tick >= (this.bal_t ?? 0)) { this.bal_t = g.tick + TICKS(3); this.balance_miners(engs); }
 
     // --- research (saved for, like buildings; not while the enemy army outweighs ours, unless aether piles up)
-    for (const b of (this.cfg["research"] && (!(behind || lag) || p.aether > 300) ? mine : [])) {
+    for (const b of (this.cfg["research"] && (!(behind || lag) || p.aether > 300) && !(this._gun_need && p.coal < 300) ? mine : [])) {
       if (b.is_bld && b.done && truthy(b.data.research) && !b.queue.length && b.kind !== "hall") {
         for (const r of this.research_list(mine)) {
           if (b.data["research"].includes(r) && this.can_research(r)) {
@@ -7319,6 +7320,8 @@ class AI {
     // (except what anti-air and detectors need: an army can do nothing about aircraft or cloaked units without them)
     reserve = this.air_defence(mine, home, counts, reserve);
     reserve = this.detection(mine, army, home, "watchtower", "engineer", reserve);
+    reserve = this.line_guard(mine, reserve);
+    this.line_guards(mine, army);
     this.flare_think(halls, home);
 
     // --- production
@@ -7423,10 +7426,14 @@ class AI {
     const th = [...this.known.values()].filter(k => k.th && this.hostile(k.owner));
     const tgt = th.length ? maxBy(th, k => Math.hypot(k.x - home.x, k.y - home.y)) : minBy(this.starts.filter(st => !st.seen), st => Math.hypot(st.x - home.x, st.y - home.y));
     if (!tgt) return;
-    this.flare_scout_t = now + TICKS(180);
+    // (against a Court whose Bower we have not found, every two minutes and each time on another side of its hall:
+    // one flare a little behind it saw the Bower in a third of the games, and the Veilblades came unannounced)
+    const hunt = this.veil_foe() && !this.veil_seen();
+    this.flare_scout_t = now + TICKS(hunt ? 120 : 180);
+    const k = this.flare_k = (this.flare_k ?? -1) + 1;
     // (a little past the hall, away from us: the tech goes up behind it more often than in front)
-    const d = Math.hypot(tgt.x - home.x, tgt.y - home.y) || 1;
-    fire(tgt.x + (tgt.x - home.x) / d * 3 * T, tgt.y + (tgt.y - home.y) / d * 3 * T, "scout");
+    const a = Math.atan2(tgt.y - home.y, tgt.x - home.x) + (hunt ? [0, 1.7, -1.7, 3.14][k % 4] : 0), r = hunt && k % 4 ? 8 : 3;
+    fire(tgt.x + Math.cos(a) * r * T, tgt.y + Math.sin(a) * r * T, "scout");
   }
 
   cloak_expected() {
@@ -7435,8 +7442,24 @@ class AI {
     const g = this.g, p = g.players[this.pidx], now = g.tick, kt = this.kinds_t || {};
     const recent = (k) => kt[k] != null && now - kt[k] < TICKS(300);
     if (recent("veilblade") || recent("nightbower") || (recent("sanctum") && now > TICKS(300)) || (recent("lodge") && now > TICKS(480))) return true;
+    // (the Concord against a Court: a Bower or a Veilblade seen once is enough, however long ago, and from ten minutes
+    // on it expects them anyway. Veilblades on the engineers of a player who never looked is the Court's game; one who
+    // scouted the Bower, or has had ten minutes, should have a detector and a gun by every mining line)
+    if (this.veil_foe() && (this.veil_seen() || now > TICKS(600))) return true;
     const main = FACTIONS[p.faction].main === "coal" ? p.coal : p.aether;
     return this.level !== "easy" && now > TICKS(540) && main > 600;
+  }
+
+  veil_foe() {
+    // a Concord Automaton with a Court among its enemies (the Concord's own cloak is the Marksman's short Ghillie Suits)
+    const g = this.g;
+    return g.players[this.pidx].faction === "concord" && g.players.some((q, i) => q.faction === "court" && this.hostile(i));
+  }
+
+  veil_seen() {
+    // a Nightshade Bower (which trains the Veilblades) or a Veilblade seen, at any time
+    const kt = this.kinds_t || {};
+    return kt.nightbower != null || kt["nightbower*"] != null || kt.veilblade != null;
   }
 
   // Answer cloaked threats: a detector building at every base (and by the choke), and for the Concord a
@@ -7492,6 +7515,10 @@ class AI {
     // (a scaffold whose builder fled does not count: it was how one game never got a detector at all)
     this._det_need = !!(threat && uncovered.length && !pending && g.reqs_met(this.pidx, d.requires ?? null));
     if (threat && uncovered.length && !pending && g.reqs_met(this.pidx, d.requires ?? null) && (p.coal < d["cost"][0] || p.aether < d["cost"][1])) {
+      reserve = [Math.max(reserve[0], d["cost"][0]), Math.max(reserve[1], d["cost"][1])];
+    } else if (!threat && uncovered.length && !pending && this.veil_foe() && this.veil_seen() && !this._pressed
+               && g.reqs_met(this.pidx, d.requires ?? null) && (p.coal < d["cost"][0] || p.aether < d["cost"][1])) {
+      // (their Bower seen: the detectors are saved for before the raid, not after)
       reserve = [Math.max(reserve[0], d["cost"][0]), Math.max(reserve[1], d["cost"][1])];
     }
     if (!threat) return reserve;
@@ -7549,6 +7576,111 @@ class AI {
       }
     }
     return reserve;
+  }
+
+  line_guard(mine, reserve) {
+    // Veilblades expected (their Bower or one of them seen, or ten minutes gone; see cloak_expected): beside the
+    // detector at each mining base, a Gatling Tower by its worker line, so a raid that is seen is also shot at once.
+    // (With only a detector, the engineers died while the army walked home: 11 lost in a game whose Observation Tower
+    // stood a minute and a half before the first Veilblade came.) One at a time, newly taken bases too.
+    const g = this.g, p = g.players[this.pidx], now = g.tick, d = BLDS.tower;
+    if (now < (this.guard_t ?? 0)) return reserve;
+    this._gun_need = 0;
+    if (!d || !this.sk || !this.sk.fog || !this.veil_foe() || !this.cloak_expected()) return reserve;
+    if (!g.reqs_met(this.pidx, d.requires ?? null)) return reserve;
+    if (mine.some(e => !e.is_bld && e.order && e.order.t === "build" && !("bid" in e.order) && e.order.kind === "tower")) return reserve;
+    this.guard_tries = this.guard_tries || new Map();
+    const guns = mine.filter(e => e.is_bld && (e.kind === "tower" || e.kind === "cannontower"));
+    // (the spot: three and a half tiles from the hall towards its resources, where the engineers crowd at the drop-off
+    // and the line begins; its guns reach the hall's far side and most of the patches)
+    const mid = (b) => { const rs = this.res_near(b).filter(r => r.amount > 0); if (!rs.length) return [b.x, b.y];
+                         const a = Math.atan2(sum(rs, r => r.y) / rs.length - b.y, sum(rs, r => r.x) / rs.length - b.x);
+                         return [b.x + Math.cos(a) * 3.5 * T, b.y + Math.sin(a) * 3.5 * T]; };
+    const bare = mine.filter(b => b.is_bld && b.done && truthy(b.data.townhall) && (this.guard_tries.get(b.id) ?? 0) < 3
+                                  && this.res_near(b).some(r => r.kind === "coal" && r.amount > 0)
+                                  && !guns.some(t => { const m = mid(b); return Math.hypot(t.x - m[0], t.y - m[1]) < 4 * T || Math.hypot(t.x - b.x, t.y - b.y) < 6.5 * T; }));
+    if (!bare.length) return reserve;
+    if (p.coal < d.cost[0] || p.aether < d.cost[1]) {
+      // (saved for once their cloak has been seen, before engineers, buildings and research too, and even with the
+      // base pressed, which is what the Veilblades shown do; the late game's insurance waits for spare coal. Saved
+      // for by the army alone, the coal went to everything else first and two bases in three never got a gun)
+      if (this.veil_seen()) {
+        reserve = [Math.max(reserve[0], d.cost[0]), Math.max(reserve[1], d.cost[1])];
+        this._gun_need = d.cost[0];
+      }
+      return reserve;
+    }
+    const b0 = bare[0], m = mid(b0), rs = this.res_near(b0).filter(r => r.amount > 0);
+    let spot = this.spot_near("tower", m[0] / T, m[1] / T, 2.5);
+    if (!spot && rs.length) {
+      // (or to either side of the line, as the detector)
+      const a0 = Math.atan2(sum(rs, r => r.y) / rs.length - b0.y, sum(rs, r => r.x) / rs.length - b0.x);
+      for (const da of [-0.9, 0.9]) {
+        spot = this.spot_near("tower", b0.x / T + Math.cos(a0 + da) * 3.5, b0.y / T + Math.sin(a0 + da) * 3.5, 2.5);
+        if (spot) break;
+      }
+    }
+    // (no room by the line, where the lanes are kept free: anywhere close round the hall; it was the case at two
+    // bases in three, which stood without a gun)
+    if (!spot) spot = this.spot_near("tower", b0.x / T, b0.y / T, 6);
+    this.guard_t = now + TICKS(4);
+    if (spot && this.build_on("tower", spot)) {
+      this.guard_tries.set(b0.id, (this.guard_tries.get(b0.id) ?? 0) + 1);
+      this.stat.line_guns = (this.stat.line_guns ?? 0) + 1;
+    }
+    return reserve;
+  }
+
+  line_guards(mine, army) {
+    // Veilblades expected: two soldiers stand by each mining line, Flame Troopers first, then Riflemen and the like. (A detector and
+    // a Gatling Tower see a raid and shoot at it, but a tower kills a Veilblade in eight seconds while two of them kill
+    // an Engineer every two: the workers died with the tower firing beside them and the army across the map.)
+    const g = this.g, now = g.tick;
+    // (kept when the base is pressed: Veilblades shown by the detector are what presses it, and guards released then
+    // left the engineers alone in every raid)
+    const on = this.veil_foe() && this.sk && this.sk.fog && this.cloak_expected();
+    const posts = new Map();
+    if (on) {
+      for (const b of mine) {
+        if (!b.is_bld || !b.done || !truthy(b.data.townhall) || !this.res_near(b).some(r => r.kind === "coal" && r.amount > 0)) continue;
+        const rs = this.res_near(b).filter(r => r.amount > 0);
+        const mx = (b.x + sum(rs, r => r.x) / rs.length) / 2, my = (b.y + sum(rs, r => r.y) / rs.length) / 2;
+        const [tx, ty] = g.nearest_free(Math.floor(mx / T), Math.floor(my / T));
+        posts.set(b.id, [(tx + 0.5) * T, (ty + 0.5) * T]);
+      }
+    }
+    const have = new Map();
+    for (const [id, r] of this.role) {
+      if (r.r !== "lguard") continue;
+      const u = g.ents.get(id);
+      if (!u || u.dead || !posts.has(r.id)) { this.role.delete(id); continue; }
+      have.set(r.id, (have.get(r.id) ?? 0) + 1);
+      const [x, y] = posts.get(r.id);
+      r.x = x; r.y = y;
+      // (a raider shown anywhere about the base: at it, the nearest first; else back to the post when idle)
+      const foe = minBy(this.foes.filter(e => !e.is_bld && !e.air && !g.is_worker(e) && ((e.data.dmg ?? 0) > 0) && g.can_engage(u, e)
+                                              && Math.hypot(e.x - x, e.y - y) < 12 * T), e => Math.hypot(e.x - u.x, e.y - u.y));
+      if (foe) {
+        if (!(u.order && u.order.t === "attack" && u.order.id === foe.id)) this.cmd({ c: "attack", ids: [id], tid: foe.id });
+      } else if (!u.target && !(u.order && ["move", "amove"].includes(u.order.t)) && Math.hypot(u.x - x, u.y - y) > 2 * T) {
+        this.cmd({ c: "amove", ids: [id], x, y });
+      }
+    }
+    if (!posts.size) return;
+    const pref = { flamer: 0, rifleman: 1, spider: 1, walker: 2 };
+    const field = army.filter(u => !this.role.has(u.id) && !u.air && !u.inside && !u.rooted && (u.data.dmg ?? 0) > 0 && !g.is_worker(u)
+                                   && !u.data.boss && (u.data.range ?? 0) < 8 && this.value(u) <= 175);
+    // (not while the army is small: a guard is a soldier fewer at the front)
+    if (sum(army, u => u.data.supply ?? 0) < 8) return;
+    for (const [bid, [x, y]] of posts) {
+      for (let k = have.get(bid) ?? 0; k < 2 && field.length; k++) {
+        const u = minBy(field, u => (pref[u.kind] ?? 3) * 15 * T + Math.hypot(u.x - x, u.y - y));
+        field.splice(field.indexOf(u), 1);
+        this.role.set(u.id, { r: "lguard", t: now, id: bid, x, y });
+        this.cmd({ c: "amove", ids: [u.id], x, y });
+        this.stat.line_guards = (this.stat.line_guards ?? 0) + 1;
+      }
+    }
   }
 
   // Where to stand guard: the outermost ramp of our territory (the main's ramp, or the natural's once
@@ -8071,7 +8203,7 @@ class AI {
     this.known = new Map();          // enemy buildings seen: id -> {id, kind, owner, x, y, th, def, det, t}
     this.seen = new Map();           // enemy units seen: id -> {kind, owner, x, y, t}
     this.kinds_t = {};               // when each enemy unit / building kind was last seen
-    this.role = new Map();           // units with a job of their own: id -> {r: scout|det|rguard|spire|wounded, t, x, y}
+    this.role = new Map();           // units with a job of their own: id -> {r: scout|det|rguard|lguard|spire|wounded, t, x, y}
     this.touched = new Map();        // id -> tick of the last micro order (the army orders leave it alone a moment)
     this.ugoal = new Map();          // id -> [x, y] of the last army order, so it isn't repeated every think
     this.mode = "home";              // home | gather | attack | defend
