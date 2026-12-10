@@ -642,6 +642,177 @@
   }
   OB.building("cannontower", { h: 70, tall: true, body: bodyOf(cannonGround, cannonParts), live: cannonLive, hit: 28, cons: cons([10, 23, 54, 65, 28]),
     turret: { at: [CT.cx, CT.cy, CT.top], r: 46, h: 22, draw: cannonTurret, attack: { n: 4, dur: 0.6 } } });
+  // ================================================================== Tenement (2x2)
+  // Workers' housing: a narrow three-storey block of sooty brick with stone sills, a mansard slated in the owner's
+  // colour with dormers, chimney pots, a timber water tank on an iron trestle on the roof, an iron fire escape down the
+  // front, washing strung across the yard, a fire bell on a post and a hose reel by the door. live: chimney smoke, the
+  // washing, the lamp.
+  const TN = { x0: 7, x1: 53, y0: 20, y1: 62, zW: 31, zR: 46 };
+  function tenYard(p, st) { yard(p, st, { drains: [[12, 76]], ruts: [] }); }
+  function tenParts(p, st) {
+    const col = st.col, { x0, x1, y0, y1, zW, zR } = TN;
+    const plan = rect(x0, y0, x1, y1);
+    walls(p, plan, 0, zW, BRICK, (ctx, w, h, i, pass) => {
+      if (pass === 0) dress(ctx, w, h, { courses: [10.5, 20.5], soot: true });
+      winRow(ctx, w, 2.5, 6, 4, pass, { m: 3, skip: [[w / 2 - 6, w / 2 + 6]] });
+      winRow(ctx, w, 12.5, 6, 4, pass, { m: 3 });
+      winRow(ctx, w, 22, 5.5, 4, pass, { m: 3 });
+      if (pass === 0) { ctx.fillStyle = STONED; ctx.fillRect(w / 2 - 4, h - 10, 8, 10); ctx.fillStyle = col; ctx.fillRect(w / 2 - 5, h - 11.5, 10, 1.6); }
+      else { ctx.fillStyle = "rgba(255,190,100,.95)"; ctx.fillRect(w / 2 - 2.6, h - 8.6, 5.2, 8.6); ctx.fillStyle = "rgba(60,30,10,.6)"; ctx.fillRect(w / 2 - 0.25, h - 8.6, 0.5, 8.6); }
+    }, { mat: brick, ao: 0.4 });
+    layer(p);
+    roof(p, plan, 11, zW, zR, col, (ctx, w, sl, i, pass) => { if (!pass) { ctx.fillStyle = BRASS; ctx.fillRect(0, sl - 1, w, 0.7); } }, { mat: slate(col), topCol: "#7a7c80", topMat: { name: "iron", a: 0.35 } });
+    layer(p);
+    for (const x of [18, 30, 42]) {
+      block(p, x - 3, y1 - 6.5, x + 3, y1 - 2.5, zW + 1.5, zW + 7.5, CREAM, { mat: ashlar, decor: { f: (ctx, w, h, pass) => DECO.win(ctx, 1.4, 1.3, w - 2.8, h - 2, pass, { dark: x === 30 }) } });
+      p.gable(x - 3.8, y1 - 7.4, x + 3.8, y1 - 2, zW + 7.5, 3.2, col, { alongY: true, mat: slate(col), endCol: CREAM });
+    }
+    // chimney stacks with pots along the back
+    for (const x of [14, 46]) {
+      block(p, x - 4, y0 + 2, x + 4, y0 + 7, zW, zR + 9, BRICK, { mat: brick, cols: { t: STONED } });
+      for (const k of [-2, 0, 2]) p.vcyl(x + k, y0 + 4.5, zR + 9, zR + 12, 0.9, "#b8683c", { top: "#1a1210" });
+    }
+    // the water tank on its trestle
+    const wx = 33, wy = y0 + 12, wz = zR;
+    for (const [dx, dy] of [[-4, -3], [4, -3], [-4, 3], [4, 3]]) p.cap(wx + dx, wy + dy, wz, wx + dx * 0.8, wy + dy * 0.8, wz + 6, 0.5, IRONDK);
+    p.vcyl(wx, wy, wz + 6, wz + 14, 5.5, "#8a6a3e", { mat: "planks", top: false, decor: (ctx, at) => { for (const z of [wz + 8, wz + 12]) for (let a = -1.4; a <= 1.45; a += 0.35) at(a, z, (c) => { c.fillStyle = "#2a2a2e"; c.fillRect(-0.8, -0.4, 1.6, 0.8); }); } });
+    p.cone(wx, wy, wz + 14, wz + 17.5, 6.2, col, { mat: slate(col) });
+    p.ball(wx, wy, wz + 18, 0.8, BRASS, { spec: true });
+    layer(p);
+    // the fire escape: two iron landings and a stair down the front
+    const fy = y1 + 2.4;
+    for (const z of [10.5, 20.5]) {
+      p.box(17, fy - 0.6, z, 8, 1.6, 0.3, IRON, { cols: { t: "#5a5a62" } });
+      p.seg(9, fy + 1, z + 3.5, 25, fy + 1, z + 3.5, "#2a2a2e", 0.4);
+      for (let x = 9; x <= 25.1; x += 2) p.seg(x, fy + 1, z, x, fy + 1, z + 3.5, "#2a2a2e", 0.22);
+    }
+    p.cap(23, fy, 10.5, 12, fy, 20.5, 0.8, "#2a2a2e"); p.cap(12, fy + 1, 0, 23, fy + 1, 10.5, 0.8, "#2a2a2e");
+    // the steam main along the foot, a hose reel, the fire bell, a lamp, the washing pole
+    pipe(p, [[x0, y1 + 1, 2.5], [x1 + 2, y1 + 1, 2.5], [x1 + 2, y1 + 1, 0]], 0.9, COP);
+    gauge(p, x1 - 4, y1 + 1.6, 4.6, 1.1);
+    p.vcyl(56, 70, 0, 6, 2.6, "#b8322a", { top: "#8a2018" }); gearAt(p, 56, 72.7, 3.2, 2.4, 10, 0.3, BRASS, { spokes: 4 });
+    p.cap(4, 72, 0, 4, 72, 14, 0.5, IRONDK); p.dome(4, 72, 14, 1.8, 2.2, BRASS, { spec: true });
+    lamp(p, 30, 74, 12);
+    for (const x of [6, 40]) p.cap(x, 70, 0, x, 70, 12, 0.4, "#5a4028");
+    crate(p, 46, 76, 2.4); barrel(p, 52, 78);
+  }
+  function tenLive(p, st) {
+    const col = st.col, t = st.t, { y0, y1, zR } = TN;
+    for (const x of [14, 46]) p.emit("smoke", x, y0 + 4.5, zR + 13, 0.45);
+    lampGlow(p, 30, 74, 12, t);
+    // washing strung from the fire escape to the pole, flapping
+    const ax = 6, ay = 70, az = 11.6, bx = 40, by = 70, bz = 11.6;
+    p.seg(ax, ay, az, bx, by, bz, "#d8d0c0", 0.25);
+    const cl = ["#e8e0d0", col, "#c8b898", "#e8e0d0", "#8a9ab0"];
+    for (let i = 0; i < 5; i++) {
+      const u = (i + 0.6) / 5.4, x = ax + (bx - ax) * u, y = ay + (by - ay) * u, z = az + (bz - az) * u - Math.sin(u * Math.PI) * 2, w = Math.sin(t * 3 + i * 1.3) * 0.9;
+      p.poly([[x - 1.6, y, z], [x + 1.6, y, z], [x + 1.6, y + w, z - 3.6], [x - 1.6, y + w, z - 3.6]], cl[i], { back: sh(cl[i], -0.3), ol: "rgba(40,30,20,.5)", lw: 0.3 });
+    }
+    damage(p, st, [slopeHole(24, y1, 31, 11, 15, 0.5, 5)]);
+  }
+  OB.building("tenement", { h: 60, body: bodyOf(tenYard, tenParts), live: tenLive, hit: 22, cons: cons([7, 20, 53, 62, 31]) });
+
+  // ================================================================== Aether Pump (3x3, on a vent)
+  // A walking-beam pump over an aether vent: the iron A-frame carries the rocking beam, its pump rod plunging into
+  // a riveted brass well-head capped over the vent (the owner's band round it, a glowing sight-glass, gauges), a
+  // flywheel and crank in front of a little brick engine house with its stack; the drawn aether glows in a great
+  // glass receiver globe on a brass stand, and filled canisters wait on a handcart. variant "d": the vent is dry
+  // (dark vent, empty globe and canisters, the beam at rest).
+  const PU = { wx: 64, wy: 86, px: 42, pz: 44, fx: 18, fy: 92, fz: 13 };
+  const AE = "#7ff0e0";
+  const dryOf = (st) => st.v === "d" || !!(st.extra && st.extra.dry);
+  function pumpYard(p, st) {
+    const dry = dryOf(st), { wx, wy } = PU;
+    yard(p, st, { drains: [[86, 116]], extra: (q) => {
+      q.poly(Array.from({ length: 24 }, (_, i) => { const a = i / 24 * TAU; return [wx + Math.cos(a) * 19, wy + Math.sin(a) * 17, 0.3]; }), "#8a8070", { mat: ashlar, ol: "rgba(40,36,30,.6)" });
+      q.poly(Array.from({ length: 24 }, (_, i) => { const a = i / 24 * TAU; return [wx + Math.cos(a) * 16, wy + Math.sin(a) * 14, 0.4]; }), dry ? "#3a3632" : "#2a6a6a", { emit: !dry, ol: dry ? "#2a2622" : "#a0fff0", lw: 0.6, decor: (ctx, pass) => {
+        if (pass || dry) return;
+        const g = ctx.createRadialGradient(wx, wy, 2, wx, wy, 16); g.addColorStop(0, "rgba(220,255,250,.9)"); g.addColorStop(0.6, "rgba(90,220,210,.5)"); g.addColorStop(1, "rgba(20,80,90,.2)"); ctx.fillStyle = g; ctx.fillRect(wx - 20, wy - 20, 40, 40);
+      }, frame: [[0, 0, 0.4], [1, 0, 0], [0, 1, 0]], w: 96, h: 125 });
+    } });
+  }
+  function pumpParts(p, st) {
+    const col = st.col, dry = dryOf(st), { wx, wy, px, pz, fx, fy, fz } = PU;
+    stack(p, 12, 26, 0, 58, 3.6, { band: 12 });
+    layer(p);
+    // the engine house at the back-left
+    const plan = rect(6, 28, 40, 60);
+    walls(p, plan, 0, 20, BRICK, (ctx, w, h, i, pass) => {
+      if (pass === 0) dress(ctx, w, h, { courses: [], soot: true });
+      if (i === 2) { DECO.win(ctx, 4, 4, 6, 10, pass); DECO.win(ctx, w - 10, 4, 6, 10, pass); if (pass === 0) { ctx.fillStyle = "#3a2416"; ctx.fillRect(w / 2 - 4, h - 12, 8, 12); ctx.fillStyle = "#5a3a20"; for (let x = -3; x <= 3; x += 2) ctx.fillRect(w / 2 + x - 0.2, h - 12, 0.4, 12); } }
+    }, { mat: brick, ao: 0.4 });
+    layer(p);
+    roof(p, plan, 8, 20, 29, col, null, { mat: slate(col), topCol: "#7a7c80", topMat: { name: "iron", a: 0.35 } });
+    p.vcyl(23, 44, 29, 33, 2.5, IRONDK, { top: "#2a2a2e" });
+    layer(p);
+    // the receiver globe on its brass stand (back-right), piped from the well-head
+    const gx = 80, gy = 48;
+    p.vcyl(gx, gy, 0, 3, 7, STONED, { top: STONE, mat: ashlar });
+    for (let k = 0; k < 3; k++) { const a = k / 3 * TAU + 0.5; p.cap(gx + Math.cos(a) * 5, gy + Math.sin(a) * 5, 3, gx + Math.cos(a) * 2, gy + Math.sin(a) * 2, 20, 0.7, BRASS, { spec: true }); }
+    p.vcyl(gx, gy, 19, 21, 4, BRASSDK, { top: BRASS });
+    p.ball(gx, gy, 29, 9, dry ? "#8a9a9c" : "#9ff8ec", { emit: !dry, a: dry ? 0.55 : 0.85, spec: true, ol: "#2a4a4a" });
+    p.band(gx, gy, 29, 9.3, 9.3, 9.3, 2, -0.7, 0.7, BRASSDK, { spec: true });
+    p.vcyl(gx, gy, 37.5, 40, 2, BRASS, { top: BRASSLT, spec: true });
+    pipe(p, [[wx + 8, wy - 6, 16], [gx, wy - 6, 16], [gx, gy + 4, 16], [gx, gy + 4, 20]], 1, BRASS);
+    layer(p);
+    // the A-frame: four iron legs meeting at the beam's bearing
+    for (const [dx, dy] of [[-10, -9], [10, -9], [-10, 9], [10, 9]]) p.cap(px + dx, wy + dy, 0, px + dx * 0.12, wy + dy * 0.12, pz - 1.5, 1.1, IRON, { spec: true });
+    for (const dy of [-9, 9]) p.cap(px - 7, wy + dy * 0.75, 10, px + 7, wy + dy * 0.75, 10, 0.6, IRONDK);
+    p.box(px, wy, pz - 1.2, 2, 2.4, 1.6, BRASSDK, { cols: { t: BRASS } });
+    // the flywheel's crank pit and bearings, the well-head over the vent
+    block(p, fx - 8, fy - 5, fx + 8, fy + 3, 0, 4, STONED, { mat: ashlar, bevel: true });
+    for (const dy of [-3, 1.5]) p.cap(fx, fy + dy, 4, fx, fy + dy, fz, 0.9, IRONDK);
+    p.vcyl(wx, wy, 0, 3, 13, STONED, { top: STONE, mat: ashlar });
+    tank(p, wx, wy, 3, 21, 10, BRASS, { dome: 5, bands: 2 });
+    p.vcyl(wx, wy, 10.5, 13.5, 10.4, col, { top: false, mat: ironT(col, 0.5), dp: [wx, wy + 11, 3.1] });
+    p.vcyl(wx, wy, 25.5, 28, 2.4, IRONDK, { top: "#1a1a1e" });
+    // the sight glass, gauges and a valve wheel on the well-head's front
+    p.cap(wx - 5, wy + 9.2, 5, wx - 5, wy + 9.2, 18, 1.1, dry ? "#7a8a8c" : AE, { emit: !dry, spec: true, ol: "#2a2a2e" });
+    gauge(p, wx + 3, wy + 10.5, 15, 1.6); gauge(p, wx + 6.5, wy + 9.2, 10, 1.2);
+    valve(p, wx + 11, wy + 2, 18, 1.6);
+    pipe(p, [[wx - 10, wy + 4, 6], [fx + 9, wy + 4, 6]], 0.9, COP);
+    layer(p);
+    // canisters on a handcart, a lamp, coal for the engine
+    const cx = 22, cy = 112;
+    p.box(cx, cy, 4, 11, 4, 0.8, "#6e4c2c", { mat: "planks", bevel: true });
+    for (const dx of [-8, 8]) gearAt(p, cx + dx, cy + 4.4, 3, 3, 8, 0.4, "#4a3420", { spokes: 4, back: "#2a1a10" });
+    for (let i = 0; i < 5; i++) { const x = cx - 8 + i * 4; p.vcyl(x, cy, 4.8, 10, 1.6, dry ? "#8a9a9c" : AE, { emit: !dry, top: BRASS, spec: true, ol: "#2a3a3a" }); p.vcyl(x, cy, 10, 11, 1.7, BRASS, { top: BRASSLT }); }
+    lamp(p, 44, 114, 14);
+    coal(p, 8, 74, 5.5);
+  }
+  function pumpLive(p, st) {
+    const col = st.col, t = st.t, dry = dryOf(st), { wx, wy, px, pz, fx, fy, fz } = PU;
+    // the beam rocks on its bearing; its west end turns the crank, its east end works the pump rod
+    const ph = dry ? 0.9 : t * 1.6, a = Math.sin(ph) * 0.16, L = 26, R = 24;
+    const ex = px + Math.cos(a) * R, ez = pz + Math.sin(a) * R, wxE = px - Math.cos(a) * L, wzE = pz - Math.sin(a) * L;
+    const cr = Math.sin(ph) * 6;                                   // the crank pin's height about the shaft
+    gearAt(p, fx, fy + 4.2, fz, 11, 24, ph, BRASS, { spokes: 6 });
+    const cpx = fx + Math.cos(ph) * 6, cpz = fz + cr;
+    p.ball(cpx, fy + 5.2, cpz, 1, IRONDK);
+    p.cap(wxE, wy + 3, wzE, cpx, fy + 5, cpz, 0.9, IRON, { spec: true, db: 3 });
+    p.cap(wxE, wy, wzE, ex, wy, ez, 1.8, col, { mat: ironT(col, 0.5), spec: true, db: 2 });
+    p.cap(wxE + 6, wy, wzE + 0.5, ex - 4, wy, ez + 0.5, 1.95, IRONDK, { butt: true, db: 1.5 });
+    p.ball(px, wy, pz, 1.4, BRASS, { spec: true, db: 3 });
+    // the horse-head and the pump rod into the well-head
+    const hx = ex + 1, hz = ez;
+    p.cap(hx, wy, hz + 3, hx + 2, wy, hz - 3, 2.2, IRONDK, { db: 2.5 });
+    p.cap(wx, wy, hz - 3, wx, wy, 27, 0.7, "#c8ccd0", { spec: true, db: 2 });
+    p.box(wx, wy, hz - 4, 1.3, 1.3, 1, BRASS);
+    if (!dry) {
+      // aether rising in the sight glass, the globe pulsing, a shimmer over the vent
+      const k = 0.5 + 0.5 * Math.sin(t * 3.2);
+      p.glow(80, 48, 29, 14 + k * 3, "#7ff0e0", 0.35 + 0.15 * k);
+      p.glow(wx, wy, 2, 22, "#7ff0e0", 0.3 + 0.1 * Math.sin(t * 2));
+      for (let i = 0; i < 5; i++) { const u = (t * 0.45 + i / 5) % 1, a2 = i * 2.4; p.ball(wx + Math.cos(a2) * 13, wy + Math.sin(a2) * 11, u * 18, 0.9 * (1 - u), "#c8fff8", { emit: true, ol: false, a: 1 - u }); }
+      p.emit("steam", 23, 44, 34, work(st) ? 0.6 : 0.3);
+    }
+    p.emit("smoke", 12, 26, 61, dry ? 0.15 : 0.5);
+    lampGlow(p, 44, 114, 14, t);
+    damage(p, st, [slopeHole(23, 60, 20, 8, 9, 0.5, 5)]);
+  }
+  OB.building("pump", { h: 60, body: bodyOf(pumpYard, pumpParts), live: pumpLive, hit: 22, cons: cons([6, 28, 90, 100, 30]),
+    variant: (e) => e.extra && e.extra.dry ? "d" : "" });
+
   // ================================================================== Landmine (1x1)
   // A pressure mine in a patch of turned earth: a brass ring and a pressure cap with three prongs, an arming lamp
   // blinking. Small and nearly invisible, as it should be.
