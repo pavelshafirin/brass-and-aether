@@ -3889,8 +3889,16 @@ Object.assign(Game.prototype, {
   // lower is better: armed enemies before workers and buildings, then whatever is already within reach (the wounded
   // first, so shots finish kills instead of spreading out), then the nearest
   target_score(u, e, d, rng) {
-    const threat = (!e.is_bld && (e.data.dmg ?? 0) > 0) || (e.is_bld && e.data.dmg && e.done);
-    const base = threat ? 0 : (!e.is_bld ? 300 : 900);
+    // Threat first: what can hurt this unit (and casters and healers); then other armed units; then unarmed ones;
+    // then workers; then buildings, except defences that can hit it. (Attack-move used to shoot workers as readily
+    // as soldiers, since a worker's wrench counts as a weapon: a defended line was farmed, not fought over. An
+    // aircraft now passes over ground-only units until nothing else is left.) Within a class: wounded and near first.
+    let base;
+    if (e.is_bld) base = e.data.dmg && e.done && this.can_engage(e, u) ? 0 : 900;
+    else if (this.is_worker(e)) base = 600;
+    else if (e.data.energy || e.data.heal) base = 0;
+    else if ((e.data.dmg ?? 0) > 0 || e.data.lightning) base = this.can_engage(e, u) ? 0 : 150;
+    else base = 300;
     return base + (d <= rng ? (e.hp / (e.maxhp || 1)) * 2 * T : rng + d);
   },
 
