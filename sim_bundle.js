@@ -8496,6 +8496,24 @@ class AI {
     const shown = new Set(this.foes.map(e => e.id));
     const defenders = soldiers.concat(towers).filter(u => hot.some(e => shown.has(e.id) && g.can_engage(u, e)) && Math.hypot(u.x - cx, u.y - cy) < 9 * T);
     if (this.power(defenders) >= 1.2 * this.power(hot)) return;        // the defence has it in hand: keep working
+    // (cloaked raiders shown by a detector or a flare, a few of them and no soldiers to meet them: the workers in
+    // reach fight them, as the pests above. Running only helped where a safe hall was near, Veilblades outrun
+    // Engineers, and they killed 12 workers a game with a detector standing by)
+    const shown_cloak = hot.filter(e => e.data.cloaked && shown.has(e.id) && !e.air);
+    // (up to six Veilblades; while some are still unseen, the workers not called up run as below)
+    if (sk.flee >= 2 && shown_cloak.length && hot.every(e => e.data.cloaked) && sum(hot, e => e.data.supply ?? 0) <= 12) {
+      let n = 0;
+      for (const e of shown_cloak) {
+        const want = Math.min(8, Math.ceil(e.hp / 13)) - count(this.role.values(), r => r.r === "militia" && r.id === e.id);
+        if (want <= 0) continue;
+        const pick = sortedBy(workers.filter(w => !this.role.has(w.id) && !w.hidden && w.hp > w.maxhp * 0.5 && Math.hypot(w.x - e.x, w.y - e.y) < 8 * T),
+                              w => Math.hypot(w.x - e.x, w.y - e.y)).slice(0, want);
+        for (const w of pick) this.role.set(w.id, { r: "militia", t: now, id: e.id });
+        if (pick.length) { this.cmd({c: "attack", ids: pick.map(w => w.id), tid: e.id}); n += pick.length; }
+      }
+      if (n) this.stat.militia = (this.stat.militia ?? 0) + n;
+      if (shown_cloak.length === hot.length) return;
+    }
     const safe_halls = halls.filter(h => !fighters.some(e => Math.hypot(e.x - h.x, e.y - h.y) < 22 * T));
     const safe_towers = towers.filter(b => hot.some(e => shown.has(e.id) && g.can_engage(b, e)) && !hot.some(e => Math.hypot(e.x - b.x, e.y - b.y) < 2 * T));
     // soldiers who can deal with the raid and are not far: the workers run to them (they are on their way here too)
