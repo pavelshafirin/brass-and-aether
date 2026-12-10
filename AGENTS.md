@@ -197,7 +197,12 @@ little in an attack-move test (Thornweaver, Stormcaller, Marksman).
 4. `node dev/bench.js`: movement scenarios (crossing groups, blobs, hold lines, enemy lines, following, ...).
    Run it on the previous commit too (`git worktree add /tmp/prev HEAD~1 && node dev/bench.js /tmp/prev`) and
    compare.
-5. In a browser: `python3 -m http.server 8000` in the repo root, open `http://localhost:8000/`, Connect → Create
+5. For a change to healing, repair, sustain or the AI's regrouping: `node dev/r2_sustain.js` (an army meets four waves
+   with pauses between them, with and without its healers; compare with the previous commit). `dev/check.sh` runs a
+   short version.
+6. For a change to the computer players or unit balance: whole games with `dev/r2_match.js` and `dev/r2_report.js`
+   (see Dev tools), compared with the same jobs on the previous commit.
+7. In a browser: `python3 -m http.server 8000` in the repo root, open `http://localhost:8000/`, Connect → Create
    room → Add AI → Start. Watch the console. (Opening `index.html` from disk also works, through `data.js` and the
    on-page fallback.) The dev tools load `sim_bundle.js` with `vm.runInThisContext` after setting
    `globalThis.GAME_DATA`, and you can do the same in your own scratch scripts.
@@ -221,6 +226,12 @@ little in an attack-move test (Thornweaver, Stormcaller, Marksman).
 * `node dev/match.js . --games 24 --maps CF,IE,FB --matchups CF --minutes 20 --json out.json`: whole AI-vs-AI games
   in parallel: win rates by faction, map and strategy, game length, economy and army over time, tech timings, and
   per unit kind what was made, lost and dealt. `--report out.json` reprints a saved (even unfinished) run.
+* `node dev/r2_match.js . --jobs-file jobs.json --out out.json --jobs 6`: whole AI games (or a scripted plan from
+  `dev/r2_scripts.js` in a seat) with a 10 s timeline, who hurt whom, worker and building losses, tech and scouting
+  timings, casts, and the sustain and utility measures (healing by source and value saved, damage soaked, enemy fire
+  denied, attacks on bases, fights, Relics, cloak and detection). `node dev/r2_report.js out.json [--brief 1]` prints
+  the report and the summary of `docs/faction_design_v2.md` section 6. `node dev/r2_sustain.js`: healing across
+  several fights; `node dev/lab.js`: the composition battle lab.
 * `node dev/econ.js . CF`: income per minute of N workers on a main base, both factions.
 * `node dev/ffx.js <url> --wait 2000 --eval "js" --shot out.png --console`: headless Firefox (no packages: WebDriver
   BiDi over Node's WebSocket). Opens a page, evaluates JavaScript in it, takes PNG screenshots, prints the console.
