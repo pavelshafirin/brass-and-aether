@@ -197,8 +197,12 @@ what is round it, so put lamps where they can be seen.
 lightning, lava (`LIGHT.add(x, y, groundY, r, col, a)` for this frame, `LIGHT.flash(...)` for one that fades). Tracers,
 fire, sparks and flashes are drawn after the light map, so they stay bright; the projectiles themselves are kept faint.
 
-**Cost and quality.** `LIGHT.timing()` in the console (ms per frame, lights, rims); `localStorage["ba.light"]` =
-`"high"` | `"normal"` | `"low"` (no rims) | `"off"`.
+**Cost and quality.** `LIGHT.timing()` in the console (ms per frame, lights painted, rims, and `part`: ms in the
+light map, the multiply over the screen, the source glows, the rims); `localStorage["ba.light"]` = `"high"` |
+`"normal"` | `"low"` (no rims) | `"off"`. Measured in headless (software-rendered) Firefox at 1440×900 on a busy
+4-player game, about 230 lights and 29 rims a frame: the light costs about a fifth of the frame, and its largest part
+is the one full-screen multiply (a cost that a GPU-composited browser mostly does not pay). Lights off the screen are
+skipped; the ground's darkening is baked into the terrain once, not drawn every frame.
 
 ## The height budget
 
