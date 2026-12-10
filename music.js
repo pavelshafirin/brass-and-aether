@@ -13,7 +13,8 @@
 //
 // How it is cheap: most instruments are short buffers synthesized once (string-ensemble loops, piano notes, plucks,
 // drums) and played back, so a note is a buffer source and a gain. Only brass, organ, the fiddle and the sub bass are
-// live oscillators. Notes are scheduled a beat at a time, half a second ahead, from a timer.
+// live oscillators. Notes are scheduled a beat at a time from a timer, far enough ahead that a stall of the page's
+// thread never makes them late (see tick).
 "use strict";
 const MUSIC = (() => {
   const BPM = 100, SPB = 60 / BPM, BAR = 4 * SPB, STEP = SPB / 4;
@@ -300,6 +301,8 @@ const MUSIC = (() => {
     src.start(t, off || 0); src.stop(end);
     m.started++;
     if (m.spans) { m.spans.push(t, end); return; }
+    if (t < m.ctx.currentTime) { S.lateN++; S.lateMax = Math.max(S.lateMax, m.ctx.currentTime - t); }   // (it sounds late)
+    m.queued.push(src, t);         // (notes not yet begun, so a change of arrangement can call them off: letGo)
     m.live++; if (m.live > m.peak) m.peak = m.live;
     src.onended = () => { m.live--; };
   }
@@ -417,7 +420,7 @@ const MUSIC = (() => {
 
   // ---- the music's own part of a rig: the layers, the hall, the faders ----
   function build(rig) {
-    const ctx = rig.ctx, m = { rig, ctx, layers: {}, live: 0, peak: 0, started: 0, held: [] };
+    const ctx = rig.ctx, m = { rig, ctx, layers: {}, live: 0, peak: 0, started: 0, held: [], queued: [] };
     m.post = ctx.createGain(); m.post.connect(rig.bus.music);
     m.fade = ctx.createGain(); m.fade.connect(m.post);                 // the loop's fader (and its twin on the way to the hall)
     m.fadeW = ctx.createGain();
@@ -589,9 +592,12 @@ const MUSIC = (() => {
   function step(q, silent) {
     const m = q.m, sec = q.form[q.si], prog = PROG[sec.prog], bars = prog.length, t = q.t0 + q.n * SPB;
     if (!silent) {
-      const i = q.game ? q.inten() : 0, lv = levels(sec, i, q.game);
+      const i = q.game ? q.inten(t) : 0, lv = levels(sec, i, q.game);
       const sw = sec.swell ? sec.swell[0] + (sec.swell[1] - sec.swell[0]) * (q.bar * 4 + q.beat) / (bars * 4) : 1;
-      for (const L of LOOP_LAYERS) {
+      // (the live game arrangement's layer levels follow the intensity as it is now, set by tick, not ahead with the
+      // notes: what is played ahead is only the notes)
+      if (q.live) { q.hist.push(t, q.si, sw); if (q.hist.length > 60) q.hist.splice(0, q.hist.length - 60); }
+      if (!q.live) for (const L of LOOP_LAYERS) {
         const g = (lv[L] || 0) * LAYER[L].trim * sw * (q.game ? boost[L] : 1) * (q.solo && q.solo !== L ? 0 : 1), was = q.lg[L];
         if (was !== undefined && Math.abs(g - was) < 0.003) continue;
         // a layer coming in at a section's first beat must be up before its first note; everything else eases
@@ -646,11 +652,52 @@ const MUSIC = (() => {
   // =====================================================================================
   // Live control
   // =====================================================================================
-  const S = { m: null, seq: null, state: "off", want: "title", on: true, heat: 0, inten: 0, lastEx: -99, lastTick: 0, cueUntil: 0, hurtT: -99, cpu: 0, ticks: 0, maxMs: 0, warm: [] };
+  const AHEAD_MIN = 1.0, AHEAD_MAX = 2.2;          // (see makeLive)
+  const S = { m: null, seq: null, state: "off", want: "title", on: true, heat: 0, inten: 0, lastEx: -99, lastTick: 0, cueUntil: 0, hurtT: -99, cpu: 0, ticks: 0, maxMs: 0, warm: [],
+    gap: 0, ahead: AHEAD_MIN, dropped: 0, lateN: 0, lateMax: 0, minLead: 9 };
   try { if (localStorage.getItem("ba_music") === "0") S.on = false; } catch (e) { }
 
+  // How far ahead notes are scheduled. The timer runs on the page's thread, so a long frame or a collection holds it
+  // up: a beat not yet scheduled when it is due is lost (it used to be, at half a second ahead, in the heaviest
+  // battles). So the lookahead follows the longest hold-up seen lately (S.gap, which fades over half a minute):
+  // AHEAD_MIN on a page that keeps up, up to AHEAD_MAX on one that stalls. Only the notes go ahead: the calm and
+  // battle layers' levels follow the intensity as it is now (tick), and the notes chosen ahead are chosen for the
+  // intensity foreseen at their beat.
+  function makeLive(m, form, t0) {
+    const q = makeSeq(m, form, t0, { seed: (Date.now() & 0xffff) | 1, inten: (t) => foresee(t) });
+    if (q.game) { q.live = true; q.hist = []; }
+    return q;
+  }
+  // the intensity expected at time t if nothing new happens: the heat holds for 3 s after the last shot and then
+  // fades, and the intensity follows it as tick does
+  function foresee(t) {
+    const m = S.m; if (!m) return S.inten;
+    const now = m.ctx.currentTime, dt = Math.max(0, t - now);
+    const hold = Math.max(0, S.lastEx + 3 - now), h = S.heat * (dt > hold ? Math.exp(-(dt - hold) / 6) : 1);
+    return h + (S.inten - h) * Math.exp(-dt / (h > S.inten ? 1.2 : 3));
+  }
+  // the live game arrangement's layer levels, for the intensity now and the section sounding now
+  function liveLevels(q, now) {
+    const h = q.hist;
+    let k = 0; while (k + 3 < h.length && h[k + 3] <= now) k += 3;
+    if (!h.length) return;
+    const sec = q.form[h[k + 1]], sw = h[k + 2], lv = levels(sec, S.inten, true);
+    for (const L of LOOP_LAYERS) {
+      const g = (lv[L] || 0) * LAYER[L].trim * sw * boost[L], was = q.lg[L];
+      if (was !== undefined && Math.abs(g - was) < 0.003) continue;
+      q.m.layers[L].in.gain.setTargetAtTime(g, now, was === undefined ? 0.05 : 0.6);
+      q.lg[L] = g;
+    }
+  }
   function fadeTo(v, at, tau) { for (const g of [S.m.fade, S.m.fadeW]) { g.gain.cancelScheduledValues(at); g.gain.setTargetAtTime(v, at, tau); } }
-  function letGo(at) { for (const h of S.m.held) if (h.end > at) { h.g.gain.cancelScheduledValues(at); h.g.gain.setTargetAtTime(0, at, 0.3); } S.m.held = []; }
+  // let what sounds die away from time at, and call off the notes scheduled (ahead, see tick) to begin after it
+  function letGo(at) {
+    for (const h of S.m.held) if (h.end > at) { h.g.gain.cancelScheduledValues(at); h.g.gain.setTargetAtTime(0, at, 0.3); }
+    S.m.held = [];
+    const qd = S.m.queued;
+    for (let i = 0; i < qd.length; i += 2) if (qd[i + 1] > at) try { qd[i].stop(at); } catch (e) { }
+    S.m.queued = [];
+  }
   // start, stop or change the arrangement to match what is wanted, the off switch and the volume
   function apply() {
     const m = S.m;
@@ -662,15 +709,18 @@ const MUSIC = (() => {
     S.state = want; S.seq = null; S.heat = S.inten = 0;
     if (want === "off") return;
     const t0 = now + (wasOff ? 0.2 : 1.6);
-    S.seq = makeSeq(m, want, t0, { seed: (Date.now() & 0xffff) | 1, inten: () => S.inten });
+    S.seq = makeLive(m, want, t0);
     m.post.gain.setTargetAtTime(want === "title" ? TITLE_GAIN : 1, t0 - 0.15, 0.05);
     fadeTo(1, t0 - 0.15, 0.05);
   }
   function tick() {
     const m = S.m;
     if (!m) return;
-    const now = m.ctx.currentTime, dt = Math.min(1, Math.max(0, now - S.lastTick));
+    const now = m.ctx.currentTime, gap = Math.max(0, now - S.lastTick), dt = Math.min(1, gap);
     S.lastTick = now;
+    // the longest hold-up of this timer lately (a 50 ms timer that came gap s after the last), fading over ~30 s
+    S.gap = Math.max(gap > 5 ? S.gap : gap, S.gap * Math.exp(-dt / 30));
+    S.ahead = Math.min(AHEAD_MAX, Math.max(AHEAD_MIN, 0.3 + 1.5 * S.gap));
     // the heat holds for a few seconds after the last shot, then dies away; the music follows it up quickly, down slowly
     if (now - S.lastEx > 3) S.heat *= Math.exp(-dt / 6);
     S.inten += (S.heat - S.inten) * (1 - Math.exp(-dt / (S.heat > S.inten ? 1.2 : 3)));
@@ -678,9 +728,14 @@ const MUSIC = (() => {
     const q = S.seq;
     if (!q || m.ctx.state !== "running") return;
     const t0 = performance.now();
-    // if the timer was held up (a sleeping tab), skip to the beat that is about to start instead of playing catch-up
-    for (let late = Math.ceil((now + 0.03 - (q.t0 + q.n * SPB)) / SPB); late > 0; late--) step(q, true);
-    q.advance(now + (typeof document !== "undefined" && document.hidden ? 1.6 : 0.5));
+    // if the timer was held up past what was scheduled (a sleeping tab), skip to the beat that is about to start
+    // instead of playing catch-up
+    for (let late = Math.ceil((now + 0.03 - (q.t0 + q.n * SPB)) / SPB); late > 0; late--) { step(q, true); S.dropped++; }
+    if (q.live) liveLevels(q, now);
+    if (m.queued.length > 600) m.queued = m.queued.filter((v, i, a) => (i & 1 ? v : a[i + 1]) > now);
+    const until = now + Math.max(S.ahead, typeof document !== "undefined" && document.hidden ? 1.6 : 0);
+    if (q.t0 + q.n * SPB < until) S.minLead = Math.min(S.minLead, q.t0 + q.n * SPB - now);
+    q.advance(until);
     // make the instruments' buffers ahead of need, one per tick, so a first note never stalls a frame
     if (S.warm.length) S.warm.shift()();
     const ms = performance.now() - t0;
@@ -724,7 +779,7 @@ const MUSIC = (() => {
     const len = playCue(m, kind, now + 0.25);
     S.heat = S.inten = 0; S.cueUntil = now + len;
     // afterwards the calm arrangement comes back, quieter, from a section without the tune
-    S.seq = makeSeq(m, "game", now + len, { seed: (Date.now() & 0xffff) | 1, inten: () => S.inten });
+    S.seq = makeLive(m, "game", now + len);
     S.state = S.want = "game";
     fadeTo(0.7, now + len - 0.2, 1.5);
     return true;
@@ -761,5 +816,6 @@ const MUSIC = (() => {
   return { attach, setState, excite, cue, setEnabled, render, FORMS, PROG, SPB, BAR, LAYER, LOOP_LAYERS,
     get enabled() { return S.on; }, get intensity() { return S.inten; }, get state() { return S.state; },
     stats: () => ({ state: S.state, live: S.m ? S.m.live : 0, peak: S.m ? S.m.peak : 0, started: S.m ? S.m.started : 0, cpuMs: S.cpu, ticks: S.ticks, maxTickMs: S.maxMs, heat: S.heat, inten: S.inten, warm: S.warm.length,
-      beat: S.seq ? S.seq.n : 0, beatTime: S.seq ? S.seq.t0 + S.seq.n * SPB : 0, now: S.m ? S.m.ctx.currentTime : 0, section: S.seq ? S.seq.form[S.seq.si].name : "" }) };
+      beat: S.seq ? S.seq.n : 0, beatTime: S.seq ? S.seq.t0 + S.seq.n * SPB : 0, now: S.m ? S.m.ctx.currentTime : 0, section: S.seq ? S.seq.form[S.seq.si].name : "",
+      ahead: S.ahead, gap: S.gap, dropped: S.dropped, lateNotes: S.lateN, lateMax: S.lateMax, minLead: S.minLead }) };
 })();

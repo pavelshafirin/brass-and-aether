@@ -366,6 +366,9 @@ html.menu-ready #cine .menu { opacity: 1; }
 <!-- ============ GAME ============ -->
 <div id="game" class="hidden">
   <canvas id="view"></canvas>
+  <!-- the fog of war, stretched over the view by the compositor (game.js), and what is drawn over the fog -->
+  <canvas id="fogLayer" width="1" height="1"></canvas>
+  <canvas id="overLayer"></canvas>
   <!-- everything in #ui is laid out for a 1000px-tall screen and scaled to fit the display -->
   <div id="ui">
     <div id="topbar">
