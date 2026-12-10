@@ -7148,9 +7148,14 @@ class AI {
         }
       }
     }
+    // the coal places at our finished halls: while some stand empty, a pump gets two (a third Engineer on a pump adds
+    // 44 a minute, a second on a coal patch 78; dev/econ.js), and its third once the coal is fully worked
+    const bw = this._bw = this.base_work(halls, engs);
+    const slots = sum(bw, b => b.slots);
+    const pstaff = coal_workers.length >= slots ? staff : Math.min(staff, 2);
     for (const e of engs) {
       if (e.order == null && !this.role.has(e.id)) {
-        const need = first(pumps, pp => on_pump.get(pp.id) < staff);
+        const need = first(pumps, pp => on_pump.get(pp.id) < pstaff);
         const tgt = need || this.coal_near(e);
         if (tgt) {
           this.cmd({c: "gather", ids: [e.id], tid: tgt.id});
@@ -7161,7 +7166,7 @@ class AI {
       }
     }
     for (const pp of pumps) {
-      while (on_pump.get(pp.id) < staff && coal_workers.length) {
+      while (on_pump.get(pp.id) < pstaff && coal_workers.length) {
         const w = coal_workers.pop();
         this.cmd({c: "gather", ids: [w.id], tid: pp.id});
         on_pump.set(pp.id, on_pump.get(pp.id) + 1);
@@ -7170,19 +7175,26 @@ class AI {
 
     // engineers grow with the army that guards them: past one base's worth (its coal and two pumps) a bigger
     // workforce waits for soldiers. (Capped at 14 before, a machine doctrine starved for coal with aether piling up.)
-    // How many the work takes, as the Court counts its vents: two on every coal patch left at our finished halls (a
-    // third only queues), the pump crews, a few builders, and a crew for each hall going up. (A fixed sixteen a hall
-    // put forty engineers on six patches as the main ran dry: income per engineer fell by a third, and the army with it.)
-    const live = this.live_patches(halls);
-    const rising = count(mine, e => e.kind === "hall" && !e.done);
-    const work = 2 * live + staff * pumps.length + 3 + 8 * rising;
-    this._work = 2 * live + staff * pumps.length;
+    // How many the work takes, as the Court counts its vents: the coal places at our finished halls (two on a patch, a
+    // third only queues; see base_work), the pump crews, a few builders, and a crew for each hall going up or on its
+    // way. (A fixed sixteen a hall put forty engineers on six patches as the main ran dry: income per engineer fell by
+    // a third, and the army with it. Engineers for a full base wait for the next hall: the crew is trained while it
+    // goes up, and moved over when it is done; see balance_miners.)
+    const rising = count(mine, e => e.kind === "hall" && !e.done) + (this.expanding() ? 1 : 0);
+    const work = slots + staff * pumps.length + 3 + 8 * rising;
+    this._work = slots + staff * pumps.length;
     let want = Math.min(this.sk.fog ? work : this.cfg["workers"] * halls.length + 3 * pumps.length, this.sk.fog ? 46 : 38, Math.max(this.cfg["workers"] + 3 * Math.min(2, pumps.length), 14 + 2 * sum(army, u => u.data["supply"])));
     // (one base's coal is fully worked by about a dozen: until a second hall is started, further engineers would
     // only cost the soldiers the first enemy push has to meet)
-    if (count(mine, e => e.kind === "hall") < 2) want = Math.min(want, 12 + 3 * Math.min(2, pumps.length));
-    else if (lag) want = Math.min(want, 20 + 3 * Math.min(2, pumps.length));
-    for (const h of halls) {
+    if (count(mine, e => e.kind === "hall") + (this.expanding() ? 1 : 0) < 2) want = Math.min(want, 12 + 3 * Math.min(2, pumps.length));
+    // (an army lagging the clock holds the workforce back, but not below the places the bases we hold have: a fixed
+    // twenty-six left a new base half worked from six to ten minutes)
+    else if (lag) want = Math.min(want, Math.max(20 + 3 * Math.min(2, pumps.length), this._work));
+    // (each engineer from the hall whose base has the most free places, so it does not walk across the map to them)
+    const room = (h) => { const b = first(bw, x => x.h === h); return b ? b.slots - b.miners.length - h.queue.length : -99; };
+    const hroom = new Map(halls.map(h => [h.id, room(h)]));
+    for (const h of sortedBy(halls, h => -hroom.get(h.id))) {
+      if (halls.length > 1 && hroom.get(h.id) <= 0 && any(halls, x => hroom.get(x.id) > 0)) continue;
       // (while cloaked killers are among the engineers and no detector is up or going up, the coal goes to the
       // detector first: replacing the dead ate every coin, and one game never got its Observation Tower at all)
       if (h.done && h.queue.length < this.cfg["queue"] && engs.length + sum(halls, x => x.queue.length) < (pressed ? Math.min(want, 12) : want)
@@ -7224,7 +7236,9 @@ class AI {
       if ((counts[kind] ?? 0) < planned[kind] && this.due(at, supply)) {
         const d = BLDS[kind];
         if (behind && !truthy(d.trains)) break;
-        if (exp_first && !truthy(d.trains) && kind !== "tower" && kind !== "pump") break;
+        // (the second hall before more than two Barracks: a Foundry or an Aerodrome put up first kept it a minute
+        // later than the Court's second Heartgrove)
+        if (exp_first && kind !== "tower" && kind !== "pump" && !(kind === "barracks" && (counts["barracks"] ?? 0) < 2)) break;
         if (lag && !truthy(d.trains) && !["tower", "pump", "academy"].includes(kind)) break;
         if (g.reqs_met(me, d.requires ?? null)) {
           reserve = d["cost"];
@@ -7265,7 +7279,9 @@ class AI {
         reserve = [400, reserve[1]];        // save up, once there is an army to hold the line (or the coal runs out)
       }
     }
-    if ((g.tick + me * 13) % P20(200) === 0) this.balance_miners(coal_workers);
+    // (every few seconds: on a tick count shared with think's own period it ran once in twenty seconds for the first
+    // seat and never for the second)
+    if (g.tick >= (this.bal_t ?? 0)) { this.bal_t = g.tick + TICKS(3); this.balance_miners(engs); }
 
     // --- research (saved for, like buildings; not while the enemy army outweighs ours, unless aether piles up)
     for (const b of (this.cfg["research"] && (!(behind || lag) || p.aether > 300) ? mine : [])) {
@@ -7758,25 +7774,44 @@ class AI {
     return n;
   }
 
-  balance_miners(coal_workers) {
-    // move engineers from an over-crowded base's coal to a base with free patches (e.g. a new expansion)
+  base_work(halls, engs) {
+    // Each finished town hall's coal: its patches with coal left, the engineers mining them, and its places. One
+    // Engineer mines a patch at a time, so a patch has two places (a third only queues: dev/econ.js gives 937 a minute
+    // for twelve on a main's six patches, 1058 for twenty), and one when nearly mined out. `lasting`: the places on
+    // patches with a few minutes' coal left, what the next base is planned by.
     const g = this.g;
-    const halls = this.halls().filter(h => h.done);
-    if (halls.length < 2) return;
-    const info = halls.map(h => {
-      const patches = [];
-      for (const c of g.ents.values()) if (c.kind === "coal" && c.amount > 0 && Math.hypot(c.x - h.x, c.y - h.y) < 12 * T) patches.push(c);
-      const ids = new Set(patches.map(c => c.id));
-      return { h, patches, miners: coal_workers.filter(w => ids.has(w.gres)) };
-    });
-    const src = maxBy(info, b => b.miners.length - 2 * b.patches.length);
-    const dst = minBy(info, b => b.miners.length - 2 * b.patches.length);
-    const surplus = src.miners.length - 2 * src.patches.length, room = 2 * dst.patches.length - dst.miners.length;
-    const n = Math.min(surplus, room, 6);
-    if (src === dst || n <= 0 || !dst.patches.length) return;
-    const movers = src.miners.filter(w => !w.carry).slice(0, n);
-    const tgt = minBy(dst.patches, c => mapGet(g.gcount, c.id, 0));
-    if (movers.length) this.cmd({c: "gather", ids: movers.map(w => w.id), tid: tgt.id});
+    const info = [], where = new Map();
+    for (const h of halls) {
+      if (!h.done) continue;
+      const patches = this.res_near(h).filter(r => r.kind === "coal" && r.amount > 0 && !r.dead && g.ents.has(r.id) && !where.has(r.id));
+      const b = { h, patches, miners: [], slots: sum(patches, c => c.amount > 150 ? 2 : 1), lasting: 2 * count(patches, c => c.amount > 450) };
+      for (const c of patches) where.set(c.id, b);
+      info.push(b);
+    }
+    for (const e of engs) if (e.order && e.order.t === "gather" && where.has(e.gres)) where.get(e.gres).miners.push(e);
+    return info;
+  }
+
+  balance_miners(engs) {
+    // Engineers from a base whose coal is over-worked (more miners than places, as when its patches run dry) to a base
+    // with places free, such as a new expansion: as many as there is room for, spread over the patches there. Those on
+    // a crowded patch go first, then the nearest. (Six at most every twenty seconds left a main with sixteen on its
+    // twelve places while the new base stood half worked, and its engineers queueing at the last patches as it ran dry.)
+    const g = this.g;
+    const info = this.base_work(this.halls(), engs.filter(e => !this.role.has(e.id)));
+    if (info.length < 2) return;
+    for (let k = 0; k < 4; k++) {
+      const src = maxBy(info, b => b.miners.length - b.slots), dst = minBy(info, b => b.miners.length - b.slots);
+      const n = Math.min(src.miners.length - src.slots, dst.slots - dst.miners.length);
+      if (src === dst || n <= 0 || !dst.patches.length) return;
+      const movers = sortedBy(src.miners, w => (mapGet(g.gcount, w.gres, 0) > 2 ? 0 : 20 * T) + (w.carry ? 10 * T : 0) + Math.hypot(w.x - dst.h.x, w.y - dst.h.y)).slice(0, n);
+      for (const w of movers) {
+        const tgt = minBy(dst.patches, c => mapGet(g.gcount, c.id, 0) * 8 * T + Math.hypot(c.x - dst.h.x, c.y - dst.h.y));
+        this.cmd({c: "gather", ids: [w.id], tid: tgt.id});
+        src.miners.splice(src.miners.indexOf(w), 1);
+        dst.miners.push(w);
+      }
+    }
   }
 
   // --- expansions
@@ -7803,7 +7838,10 @@ class AI {
     const g = this.g, n = halls.length;
     if (n >= 5 || this.expanding()) return false;
     const ex = this.cfg["expand"] && this.cfg["expand"] * (this.plan.expand ?? 1.0);
-    if (ex && g.tick > TICKS(ex * (1 + 1.2 * (n - 1)))) {
+    // (a Concord Automaton's second hall a little sooner: its first stood a minute later than the Court's second
+    // Heartgrove, while the main's coal, worked by more engineers than the Court's vents, runs dry as soon)
+    const concord = g.players[this.pidx].faction === "concord" && !!(this.sk && this.sk.fog);
+    if (ex && g.tick > TICKS(ex * (1 + 1.2 * (n - 1)) * (concord && n === 1 ? 0.85 : 1))) {
       // (on the clock, once the bases we hold are nearly fully worked: a fourth base at eight minutes with a
       // handful of soldiers was an invitation)
       const fac = FACTIONS[g.players[this.pidx].faction];
@@ -7818,6 +7856,11 @@ class AI {
     // (the Concord's coal lies in patches that run dry one by one: with two bases or more, fewer than eight patches
     // left at its finished halls and none going up, the next base is due, whatever the clock says)
     if (ex && n >= 2 && g.players[this.pidx].faction === "concord" && n === count(halls, h => h.done) && this.live_patches(halls) < 8) return true;
+    // (and once the coal places that will last a few minutes more barely hold the miners we have: a main's patches
+    // run dry within a minute of each other at about eight minutes, and a third hall started only then left thirty
+    // engineers queueing on the last of them while it went up)
+    if (ex && n >= 2 && this._bw && this.sk && this.sk.fog && g.players[this.pidx].faction === "concord" && n === count(halls, h => h.done)
+        && g.tick > TICKS(ex * (1 + 0.6 * (n - 1))) && sum(this._bw, b => b.miners.length) + 2 >= sum(this._bw, b => b.lasting)) return true;
     return false;
   }
 
@@ -7893,7 +7936,14 @@ class AI {
   }
 
   builder(near) {
+    // The Engineer who loses least by building: one standing idle, or queueing at a crowded patch or at a base with more
+    // miners than places, before a miner whose patch would stand empty; near the site, and not carrying. (It is back
+    // at work as soon as the building stands: idle engineers are sent to the least crowded patch; see think.)
     const g = this.g;
+    const spare = new Set();
+    for (const b of this._bw || []) {
+      if (b.miners.length > b.slots) for (const w of b.miners) spare.add(w.id);
+    }
     let best = null, bd = 1e18;
     for (const e of g.ents.values()) {
       if (e.owner === this.pidx && e.kind === "engineer" && !e.hidden && !(this.role && this.role.has(e.id))) {
@@ -7901,7 +7951,8 @@ class AI {
         if (truthy(o) && ["build", "repair"].includes(o.t)) {
           continue;
         }
-        const d = Math.hypot(e.x - near[0], e.y - near[1]) + (e.carry * 40);
+        const busy = truthy(o) && o.t === "gather" && !spare.has(e.id) && !(mapGet(g.gcount, e.gres, 0) > 2);
+        const d = Math.hypot(e.x - near[0], e.y - near[1]) + (e.carry * 40) + (busy ? 8 * T : 0);
         if (d < bd) {
           best = e; bd = d;
         }
