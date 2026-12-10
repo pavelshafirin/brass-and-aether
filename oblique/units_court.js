@@ -1286,11 +1286,7 @@
     p.poly(pts.map(([x, y]) => [x, y, z1]), o.top || col, { mat: o.mat, dp: [cx, cy, z1 + 0.01], db: o.db });
   }
   const rivets = (ctx, w, h, c) => { ctx.fillStyle = c || "#b8bac0"; for (let x = 3; x < w - 1; x += 4) for (const y of [1.4, h - 1.4]) { ctx.beginPath(); ctx.arc(x, y, 0.45, 0, TAU); ctx.fill(); } };
-  function treads(ctx, w, h, off) {
-    ctx.fillStyle = "#1c1c20"; ctx.fillRect(0, 0, w, h);
-    ctx.fillStyle = "#44444c"; for (let x = off % 6 - 6; x < w + 6; x += 6) { ctx.fillRect(x, 0, 2.6, 2); ctx.fillRect(x, h - 2, 2.6, 2); }
-    for (let i = 0; i < 7; i++) { const x = 7 + i * (w - 14) / 6; ctx.fillStyle = "#4a4a52"; ctx.beginPath(); ctx.arc(x, h * 0.55, 4.2, 0, TAU); ctx.fill(); ctx.fillStyle = PAL.brassDk; ctx.beginPath(); ctx.arc(x, h * 0.55, 1.6, 0, TAU); ctx.fill(); }
-  }
+
   // a machine's death: a flash and fire, black smoke, flung debris, the wreck sooted dark and settling
   function wreck(p, f, r, h) {
     const k = ramp(f, 0, 0.5);
@@ -1314,114 +1310,666 @@
   function toMap(e, l, sc) { const y = hullDir(e), c = Math.cos(y), s = Math.sin(y); return [e.x + (c * l[0] - s * l[1]) * sc, e.y + (s * l[0] + c * l[1]) * sc * OB.S, l[2] * sc]; }
   // a map direction (angle) in the art's local frame of e
   const localAng = (e, a) => OB.yawOf(a) - hullDir(e);
+  // a turn relative to the hull in map angles (a mount's rest angle) as the model's yaw for the facing being baked
+  const relYaw = (s, rel) => { const f = s.dir * TAU / 16; return OB.yawOf(f + rel) - OB.yawOf(f); };
 
   // ------------------------------------------------------------------ Landship: the Concord's boss (cannon + four mounts)
-  // a land ironclad: two great track belts under riveted guards, a long hull banded in the owner's colour with a
-  // wedge bow, a bridge with lit ports, a painted roundel, twin funnels and a mast with the owner's pennant. Its five
-  // guns each fire and turn on their own: the bow casemate cannon (baked: it recoils in the attack pose, which the
-  // art plays only when that gun fired), the port and starboard flamethrower sponsons (heads drawn live on the near
-  // side, swung by the sim's mount angles, a blue pilot flame, a roar of fire when they fire) and two twin-barrelled
-  // brass anti-air turrets aft (live, turning freely, kicking as they fire). Boiler Overdrive: the funnels roar,
-  // vents glow red-hot and steam bursts from its flanks. Death: explodes and burns out.
-  const LS = { flame: [[3.2, -30.4, 17], [3.2, 30.4, 17]], aa: [[-25.6, -14.4, 24.5], [-25.6, 14.4, 24.5]] };
-  function landship(p, s) {
-    const q = pose(s), mv = q.mv, col = s.col, aim = q.aim, f = q.fire, dead = q.dead >= 0, od = s.pose === "overdrive", of = od ? s.f : 0;
-    const steel = hex(mix("#5b5c61", col, 0.16)), off = mv ? q.ph * 6 * 4 : 0;
-    p.push();
-    if (dead) { const k = ramp(q.dead, 0.1, 0.8); p.tr(0, 0, -3 * k); p.rx(0.06 * k); p.ry(0.04 * k); }
-    // tracks and their guards
-    for (const sd of [-1, 1]) {
-      p.box(-1, sd * 26.5, 7.2, 57, 7.5, 7.2, "#26262a", { decor: { f: sd > 0 ? (ctx, w, h) => treads(ctx, w, h, off) : null, b: sd < 0 ? (ctx, w, h) => treads(ctx, w, h, -off) : null, t: (ctx, w, h) => { ctx.fillStyle = "#3e3e46"; for (let x = (off % 6) - 6; x < w; x += 6) ctx.fillRect(x, 0, 2.6, h); } }, bevel: true });
-      p.box(0, sd * 25.5, 15.6, 50, 5.2, 1.2, steel, { mat: { name: "iron", a: 0.5 }, decor: { t: (ctx, w, h) => { rivets(ctx, w, h, "#9fa1a8"); ctx.fillStyle = col; ctx.fillRect(0, sd > 0 ? h - 2.4 : 0, w, 2.4); }, f: (ctx, w, h) => { ctx.fillStyle = col; ctx.fillRect(0, 0, w, h); }, b: (ctx, w, h) => { ctx.fillStyle = col; ctx.fillRect(0, 0, w, h); } } });
-      p.vcyl(3.2, sd * 30.4, 16.8, 20.5, 7.2, steel, { top: IRON_DK, mat: { name: "iron", a: 0.4 } });   // the sponson drum
-    }
-    // the hull with its wedge bow and the owner's bands
-    const hull = [[-53, -19], [38, -19], [54, -9], [57, 0], [54, 9], [38, 19], [-53, 19]];
-    prism(p, hull, 8, 22, steel, { mat: { name: "iron", a: 0.5 }, sideDecor: (ctx, pass, w, h) => { if (pass) return; rivets(ctx, w, h, "#a8aab1"); ctx.fillStyle = "rgba(0,0,0,.25)"; for (let x = 16; x < w - 4; x += 16) ctx.fillRect(x, 0, 0.8, h); } });
-    for (const x0 of [-47, 23]) prism(p, [[x0, -19.25], [x0 + 6, -19.25], [x0 + 6, 19.25], [x0, 19.25]], 8, 22.15, col, { db: 0.1 });
-    for (let x = -50; x < 34; x += 8) for (const sd of [-1, 1]) p.ball(x, sd * 16, 22.2, 0.5, "#a8aab1", { ol: false, flat: true });
-    p.box(-46, 0, 22.6, 4, 6, 0.7, IRON_DK, { dp: [-46, 0, 23] });                  // an engine hatch aft
-    // the bridge: lit ports along its front, a painted roundel, twin funnels, the mast and pennant
-    p.box(-7, -2, 29, 14, 11, 7, hex(mix(steel, "#ffffff", 0.06)), { mat: { name: "iron", a: 0.5 }, bevel: true, decor: {
-      e: (ctx, w, h) => { ctx.fillStyle = "#1a1a1c"; ctx.fillRect(0, h * 0.25, w, h * 0.3); ctx.fillStyle = "rgba(255,210,120,.9)"; for (let i = 0; i < 4; i++) ctx.fillRect(2 + i * (w - 4) / 4, h * 0.3, (w - 4) / 4 - 1.6, h * 0.2); },
-      f: (ctx, w, h) => rivets(ctx, w, h), b: (ctx, w, h) => rivets(ctx, w, h),
-      t: (ctx, w, h) => { ctx.fillStyle = col; ctx.beginPath(); ctx.arc(w * 0.55, h * 0.5, 4.6, 0, TAU); ctx.fill(); ctx.strokeStyle = sh(col, -0.5); ctx.lineWidth = 0.8; ctx.stroke(); ctx.fillStyle = PAL.brassLt; ctx.beginPath(); ctx.arc(w * 0.55, h * 0.5, 1.4, 0, TAU); ctx.fill(); } } });
-    const odk = od ? bump(of, 0, 1) : 0;
-    // the furnace's glow up the funnels, the bridge's lit ports (dusk and night)
-    p.light(-14, 0, 52, 40 + odk * 20, "#ff9040", 0.45 + odk * 0.35, { glow: false });
-    p.light(8, -2, 30, 44, "#ffd890", 0.6, { night: true });
-    for (const sd of [-1, 1]) {
-      p.vcyl(-14, sd * 5, 36, 49 + odk * 1.5, 4.2, "#2b2420", { top: "#0b0908", mat: { name: "iron", a: 0.4 } });
-      p.vcyl(-14, sd * 5, 47, 49.5 + odk * 1.5, 4.7, BRASS, { top: "#0b0908", spec: true });
-      if (od) p.glow(-14, sd * 5, 50, 4 + odk * 4, "#ff9040", 0.7 * odk, { db: 20 });
-    }
-    p.vcyl(5, 0, 36, 54, 0.5, "#222");
-    const wv = Math.sin(q.t * 5) * 1.2;
-    p.poly([[5, 0, 54], [-3, wv * 0.5, 52.6 + wv * 0.3], [5, 0, 50.5]], col, { back: sh(col, -0.3) });
-    p.ball(5, 0, 54.2, 0.8, BRASS, { spec: true });
-    // the bow casemate and its gun, recoiling when it fires (f 0)
-    prism(p, [[30, -12], [44, -9], [48, 0], [44, 9], [30, 12]], 22, 29, hex(mix(steel, "#ffffff", 0.08)), { mat: { name: "iron", a: 0.5 }, sideDecor: (ctx, pass, w, h) => { if (!pass) rivets(ctx, w, h); } });
-    const rec = aim ? -9 * (f < 0.03 ? 1 : 1 - ramp(f, 0.03, 0.6)) : 0;
-    p.cap(42 + rec, 0, 25.6, 71 + rec, 0, 25.6, 2.6, "#3a3b40", { spec: true, dp: [56, 0, 26] });
-    p.box(69.5 + rec, 0, 25.6, 3.5, 3.4, 3.4, "#2a2b2f", { dp: [70, 0, 26], decor: { e: (ctx, w, h) => { ctx.fillStyle = "#050505"; ctx.beginPath(); ctx.arc(w / 2, h / 2, 1.6, 0, TAU); ctx.fill(); } } });
-    p.mark("muzzle", 74, 0, 25.6);
-    if (aim && f < 0.3) { const k = 1 - f / 0.3; p.flash(73 + rec, 0, 25.6, 1, 0, 0, 7, k); p.glow(74, 0, 26, 18, "#ffb347", 0.6 * k, { db: 80 }); }
-    if (aim) p.puffs(73, 0, 26, f * 2, 4, { rise: 10, size: 4 * (1 - f), drift: 6, rate: 0.5 });
-    // the AA turret rings (the guns themselves are drawn live)
-    for (const [x, y] of LS.aa) p.vcyl(x, y, 22, 24, 7.4, BRASS, { top: PAL.brassDk, spec: true, mat: { name: "brass", a: 0.4 } });
-    // overdrive: steam bursting from the flanks, vents glowing
-    if (od) for (const sd of [-1, 1]) { for (const x of [-30, -10, 10]) p.glow(x, sd * 19.3, 15, 3 + odk * 2, "#ff7a30", 0.8 * odk, { db: 10 }); p.puffs(-10, sd * 22, 14, of * 2, 3, { rise: 16, size: 2.4, drift: -10, rate: 1 }); }
-    p.pop();
-    if (dead) wreck(p, q.dead, 60, 30);
+  // The Concord's land battleship, a warship's hull on tracks. Four great track units (two a side, each with a drive
+  // sprocket, an idler and spoked road wheels, the links running and the wheels turning as it moves) under riveted
+  // fenders and skirt armour in the owner's colour, a ram plough striped in the owner's colour at the bow. A flared,
+  // plated hull with the owner's sheer strake round it, portholes, hawse anchors, a planked deck with iron margins and
+  // railings. On the foredeck the gunhouse (the owner's roundel on its roof, rangefinder ears, a commander's cupola,
+  // a brass mantlet) carries the bow cannon, aimed by turning the hull. Amidships the bridge (lit windows, port and
+  // starboard running lights, a searchlight that sweeps the ground at night, an officer on the wing), the mast with a
+  // crow's nest, a wireless aerial and the owner's pennant; the boiler casing with its furnace ports glowing through
+  // their grates, brass cowl vents and safety valves, two funnels banded in the owner's colour. Aft: the two anti-air
+  // turrets, a lifeboat either side, the ensign. The four mounts (flamethrower sponsons on the flanks, anti-air turrets
+  // aft) are baked at rest; while any of them is in use (variant "m") they are drawn live instead, each at the sim's
+  // angle (ab.wa) and firing (ab.wf ages). attack (the bow cannon; f 0 the shell leaves the marked muzzle): the barrel
+  // slams back, the gunhouse kicks on its ring, the hull rocks back on its tracks and settles; a flash, a smoke ring
+  // and a blast of dust off the ground ahead. Boiler Overdrive: the safety valves blow, the furnace ports and grates
+  // go white-hot, steam bursts from the funnels' tops and the flanks. death: the boilers burst, the gunhouse is blown
+  // off and crashes down askew on a fender, the funnels topple and the hull breaks its back, burning.
+  const LS = {
+    flame: [[3.2, -30.4, 24.2], [3.2, 30.4, 24.2]],       // the flamethrower heads' pivots (the sim's mounts), port, starboard
+    aa: [[-25.6, -14.4, 29.8], [-25.6, 14.4, 29.8]],      // the anti-air turrets' pivots on the aft deck
+    rest: [-Math.PI / 2, Math.PI / 2, Math.PI, Math.PI],  // each mount's rest angle to the hull (map radians, like ab.wa)
+    flameL: 14.6, flameZ: 1.4, aaL: 15.8, aaZ: 4.9,       // the muzzles in each mount's frame: reach and height
+  };
+  const DECK = 27, BRK = -8, GUN = 38, CZ = DECK + 6.5;   // the deck's height, where the hull breaks, the gunhouse's pivot,
+                                                          // the boiler casing's top (the funnels' foot)
+  const LINK = 9, LS_STRIDE = 18;                          // a track link's pitch; ground per walk cycle (a third of a link a frame)
+  const md = (a, b) => ((a % b) + b) % b;
+  const tabL = (T, f) => { const x = clamp(f, 0, 1) * (T.length - 1), i = Math.min(T.length - 2, Math.floor(x)); return T[i] + (T[i + 1] - T[i]) * (x - i); };
+  // the recoil of the bow cannon through the attack pose (f 0 the shot): the barrel, the gunhouse's kick on its ring,
+  // the hull rocking back on its rear track ends (nose up), then forward, and sliding back a little
+  const LS_BARREL = [-3, -10, -6.5, -3, -1, 0], LS_KICK = [-0.6, -1.8, -0.9, -0.3, 0, 0];
+  const LS_ROCK = [0.012, 0.03, -0.012, 0.005, -0.002, 0], LS_SLIDE = [-0.5, -1.6, -1.3, -0.7, -0.2, 0];
+  // the hull's plan at three heights (starboard half, bow to stern; mirrored to port): [z, [[x, y], ...]]; point 6 is
+  // the break (x = BRK, under the boiler room). Its sides lean in above the fenders (tumblehome, as on the old
+  // ironclads), so the plating and the owner's strake face the camera from most sides.
+  const LS_HULL = [
+    [8, [[55, 0], [51, 4], [43, 9.5], [33, 15], [20, 19.5], [8, 21], [BRK, 21], [-46, 21], [-51, 19], [-55, 14], [-57, 6.5], [-57.5, 0]]],
+    [17, [[64, 0], [59, 5.5], [49, 12.5], [37, 19.5], [23, 25.5], [11, 27.5], [BRK, 27.5], [-47, 27.5], [-54, 25], [-59, 18], [-61.5, 9], [-62, 0]]],
+    [DECK, [[62, 0], [57, 5], [47.5, 11.5], [36, 18], [23, 23.5], [11, 25.2], [BRK, 25.2], [-46, 25.2], [-52.5, 22.8], [-57, 16.5], [-59.5, 8], [-60, 0]]],
+  ];
+  // one half of the hull's outline, clockwise from above: fore (port break, bow, starboard break) or aft (starboard
+  // break, stern, port break)
+  function hullChain(ring, fore) {
+    const pt = (i) => [ring[i][0], -ring[i][1]], out = [], b = 6, n = ring.length;
+    if (fore) { for (let i = b; i >= 1; i--) out.push(pt(i)); out.push(ring[0]); for (let i = 1; i <= b; i++) out.push(ring[i]); }
+    else { for (let i = b; i < n - 1; i++) out.push(ring[i]); out.push(ring[n - 1]); for (let i = n - 2; i >= b; i--) out.push(pt(i)); }
+    return out;
   }
-  // live: the turning guns, with their own aim (ab.wa, relative to the hull) and fire (ab.wf ages)
+  // the walls between outlines at several heights (rings [z, [[x, y], ...]], clockwise from above, the same count),
+  // each face lit on its own: o.decor(ctx, pass, w, h, level, j) in face coordinates (u along, v down the face)
+  function loft(p, rings, closed, col, o) {
+    o = o || {};
+    const n = rings[0][1].length, m = closed ? n : n - 1;
+    for (let L = 0; L < rings.length - 1; L++) {
+      const [z0, lo] = rings[L], [z1, hi] = rings[L + 1];
+      for (let j = 0; j < m; j++) {
+        const k = (j + 1) % n, a0 = [lo[j][0], lo[j][1], z0], b0 = [lo[k][0], lo[k][1], z0], a1 = [hi[j][0], hi[j][1], z1], b1 = [hi[k][0], hi[k][1], z1];
+        const w = Math.hypot(a1[0] - b1[0], a1[1] - b1[1]), h = Math.hypot(b0[0] - b1[0], b0[1] - b1[1], z1 - z0);
+        p.poly([b1, a1, a0, b0], col, { cull: true, mat: o.mat, ao: o.ao, bevel: o.bevel, spec: o.spec, w, h, db: o.db,
+          frame: [b1, [a1[0] - b1[0], a1[1] - b1[1], 0], [b0[0] - b1[0], b0[1] - b1[1], z0 - z1]],
+          decor: o.decor ? (ctx, pass) => o.decor(ctx, pass, w, h, L, j) : null });
+      }
+    }
+  }
+  // painted details, in face coordinates (real px)
+  function rivRow(ctx, x0, x1, y, step, c) { ctx.fillStyle = c || "#b4b6bc"; ctx.beginPath(); for (let x = x0; x <= x1; x += step) { ctx.moveTo(x + 0.42, y); ctx.arc(x, y, 0.42, 0, TAU); } ctx.fill(); }
+  // a porthole: pass 0 its brass ring and dark glass, pass 1 the lamplight behind it (lit)
+  function porthole(ctx, x, y, r, pass, lit) {
+    if (!pass) { ctx.fillStyle = PAL.brass; ctx.beginPath(); ctx.arc(x, y, r, 0, TAU); ctx.fill(); ctx.fillStyle = "#1a1c22"; ctx.beginPath(); ctx.arc(x, y, r * 0.66, 0, TAU); ctx.fill(); ctx.fillStyle = "rgba(200,225,255,.35)"; ctx.beginPath(); ctx.arc(x - r * 0.2, y - r * 0.2, r * 0.25, 0, TAU); ctx.fill(); return; }
+    if (lit) { ctx.fillStyle = "rgba(255,206,130,.9)"; ctx.beginPath(); ctx.arc(x, y, r * 0.6, 0, TAU); ctx.fill(); }
+  }
+  // the hull's side plating: the owner's sheer strake under the deck edge, a brass beading, plate seams, rivets,
+  // portholes (some lit) along the long faces
+  function hullSide(ctx, pass, w, h, L, j, col, seed) {
+    if (L === 0) { if (!pass) rivRow(ctx, 2, w - 1, 1.4, 3.5, "#8e9096"); return; }
+    const ports = w > 14 ? Math.floor((w - 6) / 7.5) : 0;
+    if (pass) { for (let i = 0; i < ports; i++) porthole(ctx, 5 + i * 7.5, 7.2, 1.25, 1, OB.hash(j, i, seed) > 0.4); return; }
+    ctx.fillStyle = col; ctx.fillRect(0, 0, w, 2.8);
+    ctx.fillStyle = "rgba(0,0,0,.25)"; ctx.fillRect(0, 2.2, w, 0.6);
+    ctx.fillStyle = PAL.brass; ctx.fillRect(0, 2.8, w, 0.55);
+    ctx.fillStyle = "rgba(0,0,0,.3)"; for (let x = 9.5; x < w - 1; x += 9.5) ctx.fillRect(x, 3.35, 0.55, h - 3.35);
+    ctx.fillStyle = "rgba(255,255,255,.08)"; ctx.fillRect(0, 3.35, w, 0.7);
+    rivRow(ctx, 1.5, w - 1, 4.3, 3.2); rivRow(ctx, 1.5, w - 1, h - 1.1, 3.2);
+    for (let i = 0; i < ports; i++) porthole(ctx, 5 + i * 7.5, 7.2, 1.25, 0);
+  }
+  // a track unit's side outline (clockwise seen from starboard, x forward, z up): the idler and the front slope, the
+  // ground run, the drive sprocket at the back, the top run
+  function trackProf(xa, xb) {
+    const pts = [], arc = (cx, cz, r, a0, a1, n) => { for (let i = 0; i <= n; i++) { const a = a0 + (a1 - a0) * i / n; pts.push([cx + Math.cos(a) * r, cz + Math.sin(a) * r]); } };
+    arc(xb - 7, 8.5, 6.5, Math.PI / 2, -0.8, 3);
+    pts.push([xb - 15, 0], [xa + 13, 0]);
+    arc(xa + 7.5, 8, 7.8, -Math.PI * 0.6, -Math.PI * 1.5, 4);
+    return pts;
+  }
+  // the outer face of a track unit: the belt of links round its rim (running by off), the drive sprocket with its
+  // teeth, the idler, five spoked road wheels and two return rollers, turning with it
+  function trackFace(ctx, pass, prof, xa, xb, Z, off) {
+    if (pass) return;
+    const P = (x, z) => [x - xa, Z - z];
+    ctx.beginPath(); prof.forEach(([x, z], i) => { const q = P(x, z); i ? ctx.lineTo(q[0], q[1]) : ctx.moveTo(q[0], q[1]); }); ctx.closePath();
+    ctx.fillStyle = "#121215"; ctx.fill();
+    ctx.lineJoin = "round"; ctx.lineWidth = 3.4; ctx.strokeStyle = "#2a2a30"; ctx.stroke();
+    ctx.setLineDash([LINK * 0.56, LINK * 0.44]); ctx.lineDashOffset = -off; ctx.lineWidth = 3.4; ctx.strokeStyle = "#4e4e57"; ctx.stroke();
+    ctx.setLineDash([0.9, LINK - 0.9]); ctx.lineDashOffset = -off + LINK * 0.2; ctx.lineWidth = 3.6; ctx.strokeStyle = "#76767e"; ctx.stroke();
+    ctx.setLineDash([]);
+    const wheel = (x, z, r, n, hub) => {
+      const [cx, cy] = P(x, z), a0 = off / r;
+      ctx.fillStyle = "#1c1c20"; ctx.beginPath(); ctx.arc(cx, cy, r, 0, TAU); ctx.fill();
+      ctx.fillStyle = "#5e6068"; ctx.beginPath(); ctx.arc(cx, cy, r * 0.8, 0, TAU); ctx.fill();
+      ctx.fillStyle = "rgba(255,255,255,.16)"; ctx.beginPath(); ctx.arc(cx - r * 0.12, cy - r * 0.12, r * 0.58, 0, TAU); ctx.fill();
+      ctx.fillStyle = "#24252a"; for (let i = 0; i < n; i++) { const a = a0 + i / n * TAU; ctx.beginPath(); ctx.arc(cx + Math.cos(a) * r * 0.52, cy + Math.sin(a) * r * 0.52, r * 0.16, 0, TAU); ctx.fill(); }
+      ctx.fillStyle = hub; ctx.beginPath(); ctx.arc(cx, cy, r * 0.3, 0, TAU); ctx.fill();
+      ctx.fillStyle = "#3a2a10"; ctx.beginPath(); ctx.arc(cx, cy, r * 0.11, 0, TAU); ctx.fill();
+    };
+    // the drive sprocket: a toothed wheel
+    { const [cx, cy] = P(xa + 7.5, 8); ctx.save(); ctx.translate(cx, cy); ctx.rotate(off / 6.4); OB.DECO.gear(ctx, 6.6, 11, 0.84); ctx.fillStyle = "#3e3f46"; ctx.fill(); ctx.restore(); }
+    wheel(xa + 7.5, 8, 5.2, 6, PAL.brass);
+    wheel(xb - 7, 8.5, 4.8, 5, PAL.brassDk);
+    const n = 5, x0 = xa + 16, x1 = xb - 17;
+    for (let i = 0; i < n; i++) wheel(x0 + (x1 - x0) * i / (n - 1), 6.1, 4.5, 5, i % 2 ? PAL.brassDk : PAL.brass);
+    for (const x of [xa + 18, xb - 20]) wheel(x, 13.4, 1.5, 3, "#888");
+  }
+  function trackUnit(p, xa, xb, sd, off) {
+    const prof = trackProf(xa, xb), n = prof.length, yi = sd * 21.5, yo = sd * 33.5, lo = Math.min(yi, yo), hi = Math.max(yi, yo), Z = 16.2;
+    const P3 = (q, y) => [q[0], y, q[1]];
+    const outer = prof.map((q) => P3(q, yo)), inner = prof.map((q) => P3(q, yi));
+    if (sd < 0) outer.reverse(); else inner.reverse();
+    p.poly(outer, "#1b1b1f", { cull: true, frame: [[xa, yo, Z], [1, 0, 0], [0, 0, -1]], w: xb - xa, h: Z, decor: (ctx, pass) => trackFace(ctx, pass, prof, xa, xb, Z, off), dp: [(xa + xb) / 2, yo, 7] });
+    p.poly(inner, "#141417", { cull: true });
+    let s0 = 0;
+    for (let i = 0; i < n; i++) {
+      const a = prof[i], b = prof[(i + 1) % n], len = Math.hypot(b[0] - a[0], b[1] - a[1]), s = s0;
+      p.poly([P3(a, lo), P3(b, lo), P3(b, hi), P3(a, hi)], "#202024", { cull: true, frame: [P3(a, lo), [b[0] - a[0], 0, b[1] - a[1]], [0, 1, 0]], w: len, h: hi - lo,
+        decor: (ctx, pass) => {
+          if (pass) return;
+          for (let X = md(off - s, LINK) - LINK; X < len + LINK; X += LINK) {
+            ctx.fillStyle = "#43434b"; ctx.fillRect(X, 0.5, LINK * 0.5, hi - lo - 1);
+            ctx.fillStyle = "#6a6a72"; ctx.fillRect(X + LINK * 0.18, (hi - lo) * 0.42, 0.9, (hi - lo) * 0.16);
+          }
+        } });
+      s0 += len;
+    }
+  }
+  // the fender over a side's tracks from x0 to x1, its tread plate with the owner's stripe along the outer edge, and a
+  // mudguard at the bow (fwd) or stern end
+  function fender(p, x0, x1, sd, col, steel, end) {
+    p.box((x0 + x1) / 2, sd * 28.6, 17.2, (x1 - x0) / 2, 6.1, 0.65, steel, { bevel: true,
+      decor: {
+        t: (ctx, w, h, pass) => {
+          if (pass) return;
+          ctx.fillStyle = "rgba(255,255,255,.13)"; ctx.beginPath(); for (let x = 1; x < w; x += 2.4) for (let y = 3 + (x % 4.8 < 2.4 ? 0 : 1.2); y < h - 3; y += 2.4) ctx.rect(x, y, 0.9, 0.35); ctx.fill();   // tread plate
+          ctx.fillStyle = col; ctx.fillRect(0, sd > 0 ? h - 2.4 : 0, w, 2.4);
+          rivRow(ctx, 1.5, w - 1, sd > 0 ? h - 3.2 : 3.2, 3.6, "#c0c2c8"); rivRow(ctx, 1.5, w - 1, sd > 0 ? 1.2 : h - 1.2, 3.6, "#9a9ca2");
+        },
+        f: sd > 0 ? (ctx, w, h) => { ctx.fillStyle = col; ctx.fillRect(0, 0, w, h); } : null,
+        b: sd < 0 ? (ctx, w, h) => { ctx.fillStyle = col; ctx.fillRect(0, 0, w, h); } : null,
+      } });
+    if (!end) return;
+    const xe = end > 0 ? x1 : x0, xd = xe + end * 5.5, q = [[xe, sd * 22.5, 17.85], [xe, sd * 34.7, 17.85], [xd, sd * 34.7, 12.2], [xd, sd * 22.5, 12.2]];
+    p.poly(q, steel, { frame: [q[0], [0, sd, 0], [end, 0, -1]], w: 12.2, h: 7.8, decor: (ctx, pass) => { if (!pass) { ctx.fillStyle = col; ctx.fillRect(9.8, 0, 2.4, 8); rivRow(ctx, 1.5, 11, 1.2, 3.4, "#c0c2c8"); } } });
+  }
+  // skirt armour hanging off the fenders, in the owner's colour: bolted plates with a steel lip (the far side's seen only
+  // by its top edge, so it goes plain)
+  const LS_SKIRT = [[-59, -41], [-40, -22], [-21, -7], [12, 28], [29, 44], [45, 57]];
+  function skirt(p, a, b, sd, skc, near) {
+    const dec = (ctx, w, h, pass) => {
+      if (pass) return;
+      ctx.fillStyle = "rgba(255,255,255,.2)"; ctx.fillRect(0, 0, w, 1.0);
+      ctx.fillStyle = "rgba(0,0,0,.3)"; ctx.fillRect(0, h - 0.9, w, 0.9);
+      ctx.fillStyle = "rgba(20,14,10,.25)"; for (let i = 0; i < 4; i++) ctx.fillRect(OB.hash(i, a | 0, 7) * w, h - 2.2, 1.6 + OB.hash(i, 3, a | 0) * 3, 1.3);    // scuffs
+      rivRow(ctx, 1.6, w - 1, 1.7, 3.3, "#e0d2b0"); rivRow(ctx, 1.6, w - 1, h - 1.7, 3.3, "#d0c2a0");
+    };
+    p.box((a + b) / 2, sd * 34.8, 14.4, (b - a) / 2, 0.55, 2.9, skc, { bevel: true, decor: near ? { f: sd > 0 ? dec : null, b: sd < 0 ? dec : null } : null });
+  }
+  // a funnel rising from the boiler casing's top (z0) at x, h tall: dark riveted steel with a ladder up its side, the
+  // owner's band, a soot-black top under a brass rim; tilt: { rx, ry } toppling (the death) about its foot
+  function funnel(p, x, z0, h, col, tilt) {
+    p.push(); p.tr(x, 0, z0);
+    if (tilt) {
+      p.rx(tilt.rx || 0); p.ry(tilt.ry || 0);
+      p.cap(0, 0, 0, 0, 0, h - 10, 5.3, "#57534c", { butt: true,  });
+      p.cap(0, 0, h - 10, 0, 0, h - 5.5, 5.2, col, { butt: true });
+      p.cap(0, 0, h - 5.5, 0, 0, h, 5.1, "#1a1816", { butt: true });
+      p.ell(0, 0, h + 0.1, 4.6, 4.6, 0.3, "#060505", { dp: [0, 0, h + 1] });
+      p.pop(); return;
+    }
+    p.vcyl(0, 0, -0.3, h - 10, 5.4, "#57534c", { r1: 5.25, top: false, ao: 0.5, mat: { name: "iron", a: 0.45 },
+      decor: (ctx, at, pass) => {
+        if (pass) return;
+        for (let z = 2; z < h - 11; z += 4) for (let a = -1.4; a <= 1.4; a += 0.35) at(a, z, (c) => { c.fillStyle = "rgba(190,190,196,.55)"; c.beginPath(); c.arc(0, 0, 0.36, 0, TAU); c.fill(); });
+        for (let z = 3; z < h - 11; z += 2.2) at(0.75, z, (c) => { c.fillStyle = "#1e1e22"; c.fillRect(-1.1, -0.2, 2.2, 0.45); });   // ladder rungs
+        for (const da of [-0.16, 0.16]) at(0.75 + da, (h - 9.5) / 2, (c) => { c.fillStyle = "#1e1e22"; c.fillRect(-0.2, -(h - 12.5) / 2, 0.4, h - 12.5); });
+      } });
+    p.vcyl(0, 0, h - 10, h - 5.5, 5.25, col, { r1: 5.2, top: false });
+    p.vcyl(0, 0, h - 10.3, h - 9.7, 5.5, BRASS, { top: false, spec: true });
+    p.vcyl(0, 0, h - 5.5, h - 0.6, 5.2, "#1d1a18", { r1: 5.1, top: false });
+    p.vcyl(0, 0, h - 0.6, h + 0.3, 5.6, BRASS, { top: "#070606", spec: true });
+    p.ell(0, 0, h + 0.32, 3.6, 3.6, 0.05, "#6a2408", { emit: true, ol: false, dp: [0, 0, h + 0.5] });     // the furnace's glow down its throat
+    // a steam pipe up its back to a brass whistle
+    p.cap(-5.9, 0, 0, -5.9, 0, h - 6, 0.6, PAL.copper, { spec: true });
+    p.vcyl(-5.9, 0, h - 6, h - 3.6, 0.85, BRASS, { top: PAL.brassDk, spec: true });
+    p.pop();
+  }
+  // a brass cowl ventilator: a pipe from the deck turned into a bell mouth facing fore (dir 1) or aft (-1)
+  function cowl(p, x, y, dir, hh) {
+    p.vcyl(x, y, DECK - 0.2, DECK + hh, 1.05, PAL.brassDk, { top: false, spec: true });
+    p.ell(x + dir * 0.6, y, DECK + hh + 1.4, 1.75, 1.85, 1.9, BRASS, { spec: true,  });
+    p.ell(x + dir * 2.15, y, DECK + hh + 1.6, 0.25, 1.3, 1.35, "#1c1208", { ol: false, dp: [x + dir * 4, y, DECK + hh + 1.6] });
+  }
+  // a short run of railing between deck-edge points (stanchions and two rails)
+  function railing(p, pts, z, step) {
+    for (let i = 0; i < pts.length - 1; i++) {
+      const [ax, ay] = pts[i], [bx, by] = pts[i + 1], len = Math.hypot(bx - ax, by - ay), n = Math.max(1, Math.round(len / step));
+      for (let k = 0; k < n; k++) { const t = k / n, x = ax + (bx - ax) * t, y = ay + (by - ay) * t; p.seg(x, y, z, x, y, z + 3.4, "#2c2c31", 0.32, { noShadow: true }); }
+      for (const dz of [1.8, 3.4]) p.seg(ax, ay, z + dz, bx, by, z + dz, dz > 3 ? "#5a5c62" : "#3c3d42", 0.3, { noShadow: true });
+    }
+    const [lx, ly] = pts[pts.length - 1]; p.seg(lx, ly, z, lx, ly, z + 3.4, "#2c2c31", 0.32, { noShadow: true });
+  }
+  // a figure in a navy coat and peaked cap (an officer, a lookout): tiny, but they say the ship is crewed
+  function sailor(p, x, y, z, hat) {
+    p.cap(x, y, z, x, y, z + 2.6, 0.7, "#1f2233", { ol: false });
+    p.ball(x + 0.15, y, z + 3.3, 0.62, PAL.skin, { ol: false });
+    p.ell(x + 0.15, y, z + 3.85, 0.72, 0.72, 0.26, hat || "#1f2233", { ol: false });
+  }
+  // the flamethrower head on its sponson, pointing a (local yaw): a domed mount, the fuel-fed gun, a copper nozzle
+  // with its blue pilot flame; age: seconds since it fired (a roar of fire for a moment after)
+  function flameHead(p, m, a, age, t, steel) {
+    p.push(); p.tr(m[0], m[1], m[2]); p.rz(a);
+    p.dome(0, 0, 0, 4.4, 3.2, steel);
+    p.box(5.2, 0, 1.4, 5.2, 1.9, 1.8, "#2a2a2e", { bevel: true });
+    p.cap(9.8, 0, 1.4, 13.8, 0, 1.4, 1.55, PAL.copper, { spec: true, r1: 1.15 });
+    p.cap(5, 0, 3.4, 12.8, 0, 2.5, 0.45, PAL.brass, { spec: true });
+    p.cap(-1.5, -2.6, 1.2, 4, -2.4, 1.6, 0.9, PAL.copperDk, { spec: true });           // the fuel hose
+    p.glow(14.4, 0, 1.4, 1.9 + Math.sin(t * 17) * 0.4, "#78beff", 0.9, { db: 5 });
+    if (age < 0.42) { const k = 1 - age / 0.42; p.flash(14.4, 0, 1.4, 1, 0, 0, 5, k); streak(p, [[14.4, 0, 1.4], [26, 0, 2.4], [38, 0, 3.4]], "255,170,70", 6 * k, 0.8 * k, { db: 10 }); }
+    p.pop();
+  }
+  // an anti-air turret aft: a brass dome on its ring with the owner's band, twin barrels on a cradle; kick: their
+  // recoil (real px), fire: the flash (0..1)
+  function aaTurret(p, m, a, kick, fire, col) {
+    p.push(); p.tr(m[0], m[1], m[2]); p.rz(a);
+    p.vcyl(0, 0, -0.2, 1.3, 6.0, PAL.brassDk, { top: false, spec: true });
+    p.dome(0, 0, 1.2, 5.4, 4.2, BRASS, { spec: true });
+    p.band(0, 0, 1.2, 5.45, 5.45, 4.25, 2, 0.9, 2.1, col, { ol: false });
+    p.box(3.2, 0, 3.4, 2.0, 3.0, 1.5, PAL.ironDk, { bevel: true });
+    for (const by of [-1.7, 1.7]) {
+      p.cap(3.5 + kick, by, 3.4, 14.4 + kick, by, 4.8, 0.72, "#1e1e21", { spec: true });
+      p.cap(13 + kick, by, 4.62, 15.6 + kick, by, 4.88, 1.0, PAL.ironDk, { butt: true });
+    }
+    p.ell(-1.6, -2.4, 4.6, 1.0, 1.0, 0.45, PAL.ironDk, { ol: false });                 // the gunner's hatch
+    if (fire > 0) for (const by of [-1.7, 1.7]) p.flash(15.8, by, 4.9, 1, 0, 0.1, 2.2, fire);
+    p.pop();
+  }
+  // flung plates and gears for the death (f 0..1)
+  function lsDebris(p, f, n, cx, r, z, cols, seed) {
+    const R = rng(seed);
+    for (let i = 0; i < n; i++) {
+      const a = R() * TAU, d = r * (0.3 + f * (0.7 + R() * 0.8)), h = z + Math.sin(Math.min(1, f * 1.25) * Math.PI) * (14 + R() * 26) - f * z * 0.85;
+      p.push(); p.tr(cx + Math.cos(a) * d, Math.sin(a) * d, Math.max(0.6, h)); p.rz(a + f * 7); p.ry(f * 6 + i);
+      p.box(0, 0, 0, 1.6 + R() * 1.6, 1.1 + R(), 0.32, cols[i % cols.length], { spec: true });
+      p.pop();
+    }
+  }
+  // the mounts' state: "m" while any of them is in use (fired lately, or swung off its rest), so they are drawn live
+  function lsVar(e) {
+    const ab = e && e.ab;
+    if (!ab) return "";
+    const wf = ab.wf || [], wa = ab.wa || [];
+    for (let i = 0; i < 4; i++) {
+      if (wf[i + 1] != null && wf[i + 1] < 2.5) return "m";
+      if (wa[i] != null && Math.abs(md(wa[i] - LS.rest[i] + Math.PI, TAU) - Math.PI) > 0.12) return "m";
+    }
+    return "";
+  }
+  // the gunhouse in its own frame (origin on the barbette, x along the gun): rc the barrel's recoil, fk the attack
+  // (f, or -1)
+  const GH_LO = [[12, -6.5], [12, 6.5], [9, 10.5], [-6, 11], [-10, 9.2], [-12, 4.2], [-12, -4.2], [-10, -9.2], [-6, -11], [9, -10.5]];
+  const GH_HI = [[9.2, -5.2], [9.2, 5.2], [7, 9], [-6, 9.6], [-9, 8], [-10.6, 3.6], [-10.6, -3.6], [-9, -8], [-6, -9.6], [7, -9]];
+  const GH_H = 8.4, GZ = 3.8;                             // the gunhouse's height; the gun's axis above its floor
+  function gunhouse(p, col, rc, fk, dead) {
+    const gh = "#686a71";
+    if (dead) p.poly(GH_LO.map(([x, y]) => [x, y, 0]).reverse(), "#2a2420", { cull: true });   // its floor, torn from the ring
+    loft(p, [[0, GH_LO], [GH_H, GH_HI]], true, gh, { mat: { name: "iron", a: 0.5 }, ao: 0.25, decor: (ctx, pass, w, h, L, j) => {
+      if (pass) return;
+      ctx.fillStyle = "rgba(255,255,255,.12)"; ctx.fillRect(0, 0, w, 0.7);
+      ctx.fillStyle = col; ctx.fillRect(0, h * 0.5, w, 1.7);
+      ctx.fillStyle = "rgba(0,0,0,.25)"; ctx.fillRect(0, h * 0.5 + 1.7, w, 0.4);
+      rivRow(ctx, 1.2, w - 0.8, 1.3, 2.6); rivRow(ctx, 1.2, w - 0.8, h - 1.0, 2.6);
+      if (j === 0) { ctx.fillStyle = "#121216"; ctx.fillRect(w / 2 - 3.6, h * 0.18, 7.2, h * 0.62); }
+    } });
+    p.poly(GH_HI.map(([x, y]) => [x, y, GH_H]), gh, { mat: { name: "iron", a: 0.5 }, bevel: true, frame: [[-11, -11, GH_H], [1, 0, 0], [0, 1, 0]], w: 22, h: 22,
+      decor: (ctx, pass) => {
+        if (pass) return;
+        ctx.save(); ctx.translate(13, 11);                                            // the owner's roundel, a brass ring and cog
+        ctx.fillStyle = PAL.brass; ctx.beginPath(); ctx.arc(0, 0, 4.6, 0, TAU); ctx.fill();
+        ctx.fillStyle = col; ctx.beginPath(); ctx.arc(0, 0, 3.9, 0, TAU); ctx.fill();
+        OB.DECO.gear(ctx, 2.1, 8, 0.75); ctx.fillStyle = PAL.brassLt; ctx.fill();
+        ctx.fillStyle = col; ctx.beginPath(); ctx.arc(0, 0, 0.8, 0, TAU); ctx.fill();
+        ctx.restore();
+        ctx.strokeStyle = "rgba(0,0,0,.35)"; ctx.lineWidth = 0.4; ctx.strokeRect(2.5, 15.5, 4.5, 3.6);              // a hatch
+        rivRow(ctx, 3, 19, 2.2, 2.4, "#c0c2c8"); rivRow(ctx, 3, 19, 19.8, 2.4, "#c0c2c8");
+      } });
+    // the commander's cupola with its vision slits, a periscope, a vent; rangefinder ears either side
+    p.vcyl(-5, -4.6, GH_H - 0.2, GH_H + 1.6, 2.3, "#5c5e65", { top: false, decor: (ctx, at, pass) => { if (!pass) for (let a = -1.2; a <= 1.2; a += 0.6) at(a, GH_H + 1.0, (c) => { c.fillStyle = "#0c0c0e"; c.fillRect(-0.6, -0.2, 1.2, 0.4); }); } });
+    p.dome(-5, -4.6, GH_H + 1.6, 2.3, 1.2, "#5c5e65", { spec: true });
+    if (!dead) sailor(p, -5, -4.6, GH_H + 1.9, "#1f2233");
+    p.cap(-1.5, -5.5, GH_H, -1.5, -5.5, GH_H + 2.4, 0.4, "#2a2a2e");
+    p.vcyl(-7.5, 4.5, GH_H - 0.1, GH_H + 1.0, 0.6, PAL.brassDk, { top: false });
+    p.dome(-7.5, 4.5, GH_H + 1.0, 1.4, 0.8, BRASS, { spec: true });
+    p.cap(-5, -13.6, 6.0, -5, 13.6, 6.0, 1.05, PAL.ironDk, { spec: true, dp: [-5, 0, 6.5] });
+    for (const sd of [-1, 1]) p.box(-5, sd * 13.4, 6.0, 1.3, 0.35, 1.3, PAL.brassDk, { spec: true, dp: [-5, sd * 14, 6] });
+    // the brass mantlet and the gun: recoil sleeve, a long tube banded in brass, a slotted muzzle brake
+    p.ell(11.4, 0, GZ, 3.2, 5.6, 4.0, BRASS, { clip: [0, 0, 3.2], spec: true, dp: [13, 0, GZ] });
+    p.cap(13 + rc, 0, GZ, 22 + rc, 0, GZ, 3.1, "#3c3d43", { spec: true, butt: true, dp: [17, 0, GZ] });
+    p.cap(14 + rc, 0, GZ, 44.5 + rc, 0, GZ, 2.5, "#2e2f35", { spec: true, r1: 2.1, dp: [29, 0, GZ] });
+    for (const x of [22.5, 30, 37.5]) p.cap(x + rc, 0, GZ, x + 1.2 + rc, 0, GZ, 2.7 - (x - 22) * 0.02, PAL.brassDk, { ol: false, butt: true, dp: [x, 0, GZ + 0.1] });
+    p.box(45.6 + rc, 0, GZ, 2.3, 2.9, 2.7, PAL.ironDk, { spec: true, bevel: true, dp: [46, 0, GZ],
+      decor: { t: (ctx, w, h) => { ctx.fillStyle = "#050505"; ctx.fillRect(1.3, 0, 0.8, h); ctx.fillRect(2.9, 0, 0.8, h); }, f: (ctx, w, h) => { ctx.fillStyle = "#050505"; ctx.fillRect(1.3, 0, 0.8, h); ctx.fillRect(2.9, 0, 0.8, h); }, b: (ctx, w, h) => { ctx.fillStyle = "#050505"; ctx.fillRect(1.3, 0, 0.8, h); ctx.fillRect(2.9, 0, 0.8, h); },
+        e: (ctx, w, h) => { ctx.fillStyle = "#050505"; ctx.beginPath(); ctx.arc(w / 2, h / 2, 1.7, 0, TAU); ctx.fill(); } } });
+    if (!dead) p.mark("muzzle", 48.2 + rc, 0, GZ);
+    if (fk >= 0 && fk < 0.3) {
+      const k = 1 - fk / 0.3;
+      p.flash(48.2 + rc, 0, GZ, 1, 0, 0, 7.5, k); p.glow(50, 0, GZ, 26, "#ffb347", 0.65 * k, { db: 80 });
+      for (const sd of [-1, 1]) p.flash(46 + rc, sd * 2.6, GZ, 0.15, sd, 0, 3.4, k);   // the brake's side jets
+      p.light(52, 0, GZ, 110, "#ffc070", 0.9 * k);
+    }
+    if (fk >= 0) for (let i = 0; i < 8; i++) {                                         // a ring of smoke rolling out
+      const a = i / 8 * TAU, r = 2.5 + fk * 9, c = [50 + fk * 14, Math.cos(a) * r, GZ + Math.sin(a) * r * 0.8 + fk * 5];
+      p.at(...c, (ctx) => { ctx.fillStyle = `rgba(214,208,198,${0.5 * (1 - fk)})`; ctx.beginPath(); ctx.arc(0, 0, 2.4 + fk * 3.6, 0, TAU); ctx.fill(); }, { db: 70 });
+    }
+  }
+  // stowage on a fender (x the middle of the piece): a tool chest, oil drums, spare track links, a cable reel
+  function stowage(p, x, sd, kind) {
+    const y = sd * 29.6, z = 17.85;
+    if (kind === 0) {
+      p.box(x, y, z + 1.4, 3.6, 2.2, 1.4, "#4a3a26", { bevel: true, decor: { t: (ctx, w, h, pass) => { if (!pass) { ctx.fillStyle = PAL.ironDk; ctx.fillRect(1.6, 0, 0.6, h); ctx.fillRect(w - 2.2, 0, 0.6, h); } } } });
+    } else if (kind === 1) {
+      for (const dx of [-1.7, 1.7]) p.vcyl(x + dx, y, z, z + 3.6, 1.55, "#3d4a3a", { top: "#2c3529", spec: true });
+    } else if (kind === 2) {
+      p.box(x, y, z + 0.4, 4.6, 2.6, 0.4, "#3a2c1c");            // a rack of brass shells for the bow gun
+      for (let i = 0; i < 3; i++) { const yy = y + (i - 1) * 1.6; p.cap(x - 3.6, yy, z + 1.5, x + 3.6, yy, z + 1.5, 0.75, BRASS, { r1: 0.3, spec: true }); }
+    } else {
+      p.cap(x, y - 2.4, z + 2.1, x, y + 2.4, z + 2.1, 2.1, "#6a4a2c", { butt: true });
+      p.cap(x, y - 1.9, z + 2.1, x, y + 1.9, z + 2.1, 2.3, "#5a5246", { butt: true, ol: false });
+    }
+  }
+  function landship(p, s) {
+    const q = pose(s), col = s.col, dk = q.dead, dead = dk >= 0, liveM = s.v === "m" && !dead;
+    const steel = hex(mix("#5f6168", col, 0.08)), steelLt = hex(mix("#73767d", col, 0.05)), skc = hex(mix(col, "#34353a", 0.3));
+    const off = q.mv ? q.ph * LS_STRIDE : 0, fk = q.fire >= 0 && !dead ? q.fire : -1;
+    const od = s.pose === "overdrive", odk = od ? Math.max(0.3, Math.sin(Math.PI * (0.15 + 0.85 * s.f))) : 0, ph = s.f * TAU;
+    const brk = dead ? ramp(dk, 0.1, 0.6) : 0, burst = dead ? 1 - ramp(dk, 0, 0.35) : 0;
+    const bob = q.mv ? Math.sin(q.ph * TAU * 2) * 0.35 : 0, pitch = q.mv ? Math.sin(q.ph * TAU) * 0.006 : 0;
+    // which way a local direction faces the viewer for this facing (pieces on the far flank, the far end of the
+    // hull, are drawn before the hull so it hides them; on the near flank, after it)
+    const sy = Math.sin(s.yaw || 0), cy = Math.cos(s.yaw || 0), vis = (nx, ny, nz) => (nx * sy + ny * cy) * OB.C + nz * OB.S > 0;
+    const nearY = (sd) => vis(0, sd, 0.25), bowVis = vis(1, 0, 0.35);
+    // The model is drawn in layers, each sorted on its own and flushed before the next, from the back out: the far
+    // skirts, the tracks, the fenders, the near skirts and the far flank's fittings, the hull and its deck, then all
+    // that stands on the deck and the near flank's fittings. (Its long faces sorted together by their centres would
+    // cross: the deck over the bridge, a track's top run over its fender.)
+    p.push();
+    if (fk >= 0) {                                                               // the hull rocks back on the shot, then forward
+      const rock = tabL(LS_ROCK, fk), piv = rock > 0 ? -60 : 60;
+      p.tr(tabL(LS_SLIDE, fk), 0, 0); p.tr(piv, 0, 0); p.ry(-rock); p.tr(-piv, 0, 0);
+    }
+    if (dead) p.tr(0, 0, -1.5 * brk);
+    // each half of the ship in its frame: in the death they break apart at BRK, the middle sinking, the ends rising;
+    // upper: the hull's own sway on its suspension (all but the running gear)
+    const half = (fore, upper, fn) => {
+      p.push();
+      if (brk) { p.tr(BRK, 0, -4.5 * brk); p.ry((fore ? -0.1 : 0.09) * brk); p.rx((fore ? 0.05 : 0.08) * brk); p.tr(-BRK, 0, 0); }
+      if (upper) { p.tr(0, 0, bob); p.ry(pitch); }
+      fn();
+      p.pop();
+    };
+    const both = (upper, fn) => { half(false, upper, () => fn(false)); half(true, upper, () => fn(true)); };
+    const skirts = (near) => both(false, (fore) => { for (const sd of [-1, 1]) if (nearY(sd) === near) for (const [a, b] of LS_SKIRT) if ((a >= BRK) === fore) skirt(p, a, b, sd, skc, near); });
+    // the far skirts; the tracks; the fenders
+    skirts(false); p.flush();
+    both(false, (fore) => { for (const sd of [-1, 1]) if (fore) trackUnit(p, 9, 60, sd, off); else trackUnit(p, -60, -7, sd, off); });
+    p.flush();
+    both(false, (fore) => { for (const sd of [-1, 1]) if (fore) fender(p, BRK, 58, sd, col, steel, 1); else fender(p, -60, BRK, sd, col, steel, -1); });
+    p.flush();
+    // the near skirts and the far flank's fittings; then the hull; then the near flank's and the deck's
+    skirts(true);
+    both(true, (fore) => flank(fore, false));
+    p.flush();
+    both(true, (fore) => {
+      const R = LS_HULL.map(([z, ring]) => [z, hullChain(ring, fore)]), deck = R[2][1];
+      loft(p, R, false, steel, { mat: { name: "iron", a: 0.5 }, decor: (ctx, pass, w, h, L, j) => hullSide(ctx, pass, w, h, L, j, col, fore ? 11 : 12) });
+      p.poly(deck.map(([x, y]) => [x, y, DECK]), "#7a5c3e", { mat: { name: "planks", scale: 0.55, a: 0.85 }, frame: [[-62, -29, DECK], [1, 0, 0], [0, 1, 0]], w: 130, h: 58, dp: [0, 0, DECK - 20],
+        decor: (ctx, pass) => {
+          if (pass) return;
+          ctx.beginPath(); deck.forEach(([x, y], i) => i ? ctx.lineTo(x + 62, y + 29) : ctx.moveTo(x + 62, y + 29)); ctx.closePath();
+          ctx.lineJoin = "round"; ctx.lineWidth = 5.7; ctx.strokeStyle = "rgba(20,16,12,.6)"; ctx.stroke();
+          ctx.lineWidth = 5; ctx.strokeStyle = "#5a5c62"; ctx.stroke();
+        } });
+      if (brk) {                                                                 // the torn bulkhead where it broke
+        const sec = LS_HULL.map(([z, r]) => [BRK + (fore ? 0.4 : -0.4), r[6][1], z]);
+        p.poly(sec.concat(sec.slice().reverse().map(([x, y, z]) => [x, -y, z])), "#2a221c", { dp: [BRK, 0, 16] });
+      }
+    });
+    p.flush();
+    both(true, (fore) => {
+      flank(fore, true);
+      if (fore) foreWorks(); else aftWorks();
+      railing(p, hullChain(LS_HULL[2][1], fore).map(([x, y]) => [x - Math.sign(x) * 0.6, y - Math.sign(y) * 0.8]), DECK, 7);
+      if (brk) p.glow(BRK, 0, 22, 18, "#ff7a2a", 0.7 * brk, { db: 6e6 });
+    });
+    function flank(fore, near) {
+      for (let i = 0; i < 2; i++) {
+        const sd = i ? 1 : -1;
+        if (nearY(sd) !== near) continue;
+        // stowage on the fenders between the skirts' bolts
+        const st = fore ? [[22, 0], [36, 1], [50, 2]] : [[-20, 3], [-34, 0], [-50, 1]];
+        for (const [x, k] of st) stowage(p, x + (sd > 0 ? 0 : 3), sd, (k + (sd > 0 ? 0 : 2)) % 4);
+        if (!fore) continue;
+        // the flamethrower sponsons on the flanks (the heads are live while the mounts are in use)
+        const m = LS.flame[i];
+        p.vcyl(m[0], m[1], 17.8, 23.2, 6.6, steel, { top: IRON_DK, ao: 0.3 });
+        p.vcyl(m[0], m[1], 19.4, 21.0, 6.68, col, { top: false });
+        p.vcyl(m[0], m[1], 23.0, 23.8, 5.4, BRASS, { top: PAL.brassDk, spec: true });
+        if (!liveM) flameHead(p, m, relYaw(s, LS.rest[i]), 9, q.t, steel);
+        // a hawse anchor on the bow
+        const x = 50, y = sd * 12.3, z = 21.5;
+        p.cap(x, y, z + 3.6, x, y, z - 3.4, 0.55, IRON_DK, { dp: [x, y * 1.3, z] });
+        p.cap(x - 2.3, y, z + 3.1, x + 2.3, y, z + 3.1, 0.45, IRON_DK, { dp: [x, y * 1.3, z + 3] });
+        p.chain([[x - 3.1, y, z - 1.3], [x - 2, y, z - 3.5], [x, y, z - 4.1], [x + 2, y, z - 3.5], [x + 3.1, y, z - 1.3]], 0.5, 0.5, IRON_DK, { dp: [x, y * 1.3, z - 3] });
+        p.ell(x, y, z + 4.6, 0.8, 0.3, 0.8, IRON_DK, { dp: [x, y * 1.3, z + 4.6] });
+      }
+      if (fore && bowVis === near) {
+        // the ram plough between the front tracks: hazard stripes in the owner's colour, teeth along its edge
+        for (const sd of [-1, 1]) {
+          const qq = [[57, sd * 21, 13.5], [64.5, 0, 13.5], [70, 0, 0.8], [57, sd * 21, 0.8]];
+          p.poly(qq, IRON, { mat: { name: "iron", a: 0.5 }, bevel: true, dp: [66, sd * 9, 7], frame: [qq[0], [7.5, -sd * 21, 0], [0, 0, -1]], w: 22.3, h: 12.7,
+            decor: (ctx, pass) => { if (pass) return; ctx.save(); ctx.beginPath(); ctx.rect(0, 1.5, 23, 7.5); ctx.clip(); ctx.fillStyle = col; for (let x = -12; x < 26; x += 5) { ctx.beginPath(); ctx.moveTo(x, 9); ctx.lineTo(x + 2.5, 9); ctx.lineTo(x + 9, 1.5); ctx.lineTo(x + 6.5, 1.5); ctx.closePath(); ctx.fill(); } ctx.restore(); rivRow(ctx, 1, 22, 0.9, 2.6, "#c0c2c8"); rivRow(ctx, 1, 22, 10.6, 2.6, "#c0c2c8"); } });
+          for (let i = 0; i < 4; i++) { const t = (i + 0.5) / 4, x = 70 - 13 * t, y = sd * 21 * t; p.cap(x, y, 1.0, x + 2.6, y + sd * 0.8, 0.6, 0.7, PAL.ironLt, { spec: true, r1: 0.2, dp: [x + 4, y, 1] }); }
+        }
+        p.poly([[57, -21, 13.5], [64.5, 0, 13.5], [57, 21, 13.5]], IRON, { dp: [60, 0, 13.6],  });
+        p.seg(64.5, 0, 13.5, 70, 0, 0.8, BRASS, 0.9, { dp: [72, 0, 7] });
+      }
+    }
+    // the bow's fittings, the gunhouse's barbette, the bridge and mast, the fore funnel
+    function foreWorks() {
+      for (const sd of [-1, 1]) {
+        p.vcyl(57.5, sd * 2.6, DECK - 0.1, DECK + 0.4, 1.1, "#1a1a1d", { top: "#050505" });   // hawse pipes, chains to the capstan, bollards
+        p.chain([[55.4, sd * 0.9, DECK + 1.6], [56.6, sd * 1.8, DECK + 0.6], [57.5, sd * 2.6, DECK + 0.4]], 0.35, 0.35, "#3a3b40", { ol: false });
+        for (const dx of [0, 2.4]) p.vcyl(51 + dx, sd * 7, DECK - 0.1, DECK + 1.9, 0.8, IRON_DK, { top: IRON });
+      }
+      p.vcyl(55, 0, DECK - 0.1, DECK + 2.2, 2.0, PAL.ironDk, { top: PAL.brassDk, spec: true,  });
+      // the gunhouse's barbette (the gunhouse itself is drawn with the hull's motion, or flung in the death)
+      p.vcyl(GUN, 0, DECK - 0.3, DECK + 2.6, 12.2, IRON, { top: dead ? "#120c08" : IRON_DK, mat: { name: "iron", a: 0.4 }, ao: 0.3 });
+      p.vcyl(GUN, 0, DECK + 2.3, DECK + 2.8, 12.5, BRASS, { top: false, spec: true });
+      if (dead) { p.ell(GUN, 0, DECK + 2.7, 9.5, 9.5, 0.4, "#1a0e06", { flat: "#1a0e06", ol: false, dp: [GUN, 0, DECK + 2.9] }); p.glow(GUN, 0, DECK + 4, 14, "#ff8a30", 0.7 * (0.6 + 0.4 * Math.sin(dk * 30)), { db: 6e6 }); p.light(GUN, 0, DECK + 6, 70, "#ff8a3a", 0.7); }
+      // the forward deckhouse and the bridge over it, its wings to either side
+      const wins = (n, x0, gap, ww, hh, y) => (ctx, w, h, pass) => {
+        for (let i = 0; i < n; i++) OB.DECO.win(ctx, x0 + i * gap, y, ww, hh, dead ? 0 : pass, { square: true, frame: PAL.brass, dark: dead });
+        if (!pass) { ctx.fillStyle = "rgba(255,255,255,.14)"; ctx.fillRect(0, 0, w, 0.7); rivRow(ctx, 1.2, w - 1, h - 1.0, 2.8); }
+      };
+      const dhSide = (ctx, w, h, pass) => {
+        for (let i = 0; i < 4; i++) porthole(ctx, 2.8 + i * 4.2, h * 0.45, 1.05, pass, !dead && i !== 2);
+        if (pass) return;
+        ctx.fillStyle = col; ctx.fillRect(0, 0, w, 1.3);
+        rivRow(ctx, 1.2, w - 1, 2.1, 2.8); rivRow(ctx, 1.2, w - 1, h - 1.0, 2.8);
+        ctx.fillStyle = "#26272c"; ctx.fillRect(w - 4.2, h * 0.2, 2.6, h * 0.8);       // a door
+        ctx.fillStyle = PAL.brass; ctx.fillRect(w - 2.3, h * 0.6, 0.5, 0.5);
+      };
+      p.box(12, 0, DECK + 4, 9.5, 11, 4, steelLt, { mat: { name: "iron", a: 0.45 }, bevel: true, ao: 0.3, decor: { f: dhSide, b: dhSide, e: wins(3, 3.5, 6, 2.4, 3, 2.2), w: wins(2, 6, 7, 2.4, 3, 2.2) } });
+      p.box(14.5, 0, DECK + 11.6, 5.6, 13.6, 3.6, steelLt, { mat: { name: "iron", a: 0.45 }, bevel: true, ao: 0.2,
+        decor: { e: wins(7, 1.3, 3.75, 2.5, 3.2, 1.3), f: wins(3, 1.2, 3.6, 2.2, 3.2, 1.3), b: wins(3, 1.2, 3.6, 2.2, 3.2, 1.3), w: wins(4, 6, 4.6, 2.2, 3, 1.3),
+          t: (ctx, w, h, pass) => { if (!pass) { ctx.strokeStyle = "rgba(0,0,0,.3)"; ctx.lineWidth = 0.4; ctx.strokeRect(1, 1, w - 2, h - 2); rivRow(ctx, 1.5, w - 1, 0.6, 2.5, "#c0c2c8"); } } } });
+      const bt = DECK + 15.2;
+      railing(p, [[9.4, -13], [19.6, -13], [19.6, 13], [9.4, 13]], bt, 3.4);
+      // running lights on the bridge wings (port red, starboard green), the searchlight, a rangefinder, the officer
+      for (const sd of [-1, 1]) {
+        const c = sd < 0 ? "#ff3a2a" : "#3aff7a";
+        p.box(16, sd * 13.9, DECK + 12.6, 1.0, 0.5, 0.8, "#1a1a1c", { dp: [16, sd * 14.5, DECK + 12.6] });
+        p.ell(16.9, sd * 14.0, DECK + 12.6, 0.45, 0.55, 0.6, dead ? "#333" : c, { emit: !dead, ol: false, dp: [17.5, sd * 14.6, DECK + 12.6] });
+        if (!dead) p.light(17, sd * 14.2, DECK + 12.6, 16, c, 0.75, { night: true });
+      }
+      p.vcyl(17.4, 0, bt - 0.1, bt + 1.6, 1.0, PAL.ironDk, { top: false });
+      p.cap(15.8, 0, bt + 2.8, 19.2, 0, bt + 2.8, 2.0, BRASS, { spec: true, butt: true,  });
+      p.ell(19.3, 0, bt + 2.8, 0.25, 1.75, 1.75, dead ? "#444" : "#fff4d8", { emit: !dead, ol: false, dp: [20.5, 0, bt + 2.8] });
+      p.vcyl(11.5, 0, bt - 0.1, bt + 1.2, 0.5, PAL.ironDk, { top: false });
+      p.cap(11.5, -5.5, bt + 1.6, 11.5, 5.5, bt + 1.6, 0.75, PAL.ironDk, { spec: true });
+      if (!dead) sailor(p, 17.5, 10.8, bt, "#ece6d4");
+      // the mast: a crow's nest with a lookout, a yard with halyards, a wireless aerial aft, the owner's long pennant
+      const mx = 6.5, mTop = DECK + 44;
+      p.cap(mx, 0, DECK + 8, mx, 0, mTop, 0.85, "#2c2c31", { r1: 0.45, spec: true });
+      p.vcyl(mx, 0, DECK + 30, DECK + 32.2, 2.5, steelLt, { top: IRON_DK,  });
+      p.vcyl(mx, 0, DECK + 32, DECK + 32.5, 2.7, BRASS, { top: false });
+      if (!dead) sailor(p, mx, 0.6, DECK + 31.6);
+      p.cap(mx, -7.5, DECK + 37, mx, 7.5, DECK + 37, 0.35, "#2c2c31");
+      for (const sd of [-1, 1]) p.seg(mx, sd * 7.5, DECK + 37, 12, sd * 11, DECK + 8, "#3a3a3e", 0.22, { noShadow: true });
+      p.seg(mx, 0, mTop - 1, -55, 0, DECK + 20, "#2c2c31", 0.22, { noShadow: true });
+      if (!dead) {
+        const wv = (i) => Math.sin(ph + i * 0.9) * (0.5 + i * 0.35), N = 6, top = [], bot = [];
+        for (let i = 0; i <= N; i++) { const x = mx - i * 3.0; top.push([x, wv(i), mTop - 0.3 - i * 0.05]); bot.push([x, wv(i), mTop - 2.8 + i * 0.36]); }
+        for (let i = 0; i < N; i++) p.poly([top[i], top[i + 1], bot[i + 1], bot[i]], col, { back: sh(col, -0.3), dp: [top[i][0], 0, mTop - 1] });
+      }
+      // the fore half of the boiler casing, the fore funnel, cowl vents
+      casing(BRK, 1.5);
+      if (!dead) funnel(p, -4, CZ, 24, col, null); else funnel(p, -4, CZ, 24, col, { rx: -1.35 * ramp(dk, 0.08, 0.45), ry: 0.15 * ramp(dk, 0.08, 0.45) });
+      for (const sd of [-1, 1]) cowl(p, 0, sd * 13.4, 1, 5.5);
+    }
+    // the boiler casing from x0 to x1: furnace ports glowing through grates, a grated skylight on top
+    function casing(x0, x1) {
+      const hot = dead ? Math.max(0, 1 - dk * 1.5) : 0.6 + odk * 0.4;
+      const side = (ctx, w, h, pass) => {
+        const n = Math.max(1, Math.round(w / 6.5));
+        for (let i = 0; i < n; i++) {
+          const x = (i + 0.5) * w / n, y = h * 0.52;
+          if (!pass) { ctx.fillStyle = "#1c1c20"; ctx.beginPath(); ctx.arc(x, y, 1.6, 0, TAU); ctx.fill(); ctx.strokeStyle = PAL.brassDk; ctx.lineWidth = 0.5; ctx.stroke(); continue; }
+          if (hot > 0) { ctx.fillStyle = `rgba(255,${150 + 80 * odk | 0},${60 + 120 * odk | 0},${0.9 * hot})`; ctx.beginPath(); ctx.arc(x, y, 1.15, 0, TAU); ctx.fill(); ctx.fillStyle = "rgba(30,14,6,.85)"; for (let k = -1; k <= 1; k++) ctx.fillRect(x - 1.2, y + k * 0.6 - 0.12, 2.4, 0.24); }
+        }
+        if (!pass) { ctx.fillStyle = "rgba(255,255,255,.12)"; ctx.fillRect(0, 0, w, 0.6); rivRow(ctx, 1, w - 1, 1.2, 2.6); rivRow(ctx, 1, w - 1, h - 0.9, 2.6); }
+      };
+      const top = (ctx, w, h, pass) => {
+        const gx = w * 0.15, gw = w * 0.7;
+        if (!pass) { ctx.fillStyle = "#1a1612"; ctx.fillRect(gx, h * 0.3, gw, h * 0.4); ctx.fillStyle = "#4a4c52"; for (let x = gx; x < gx + gw; x += 1.2) ctx.fillRect(x, h * 0.3, 0.45, h * 0.4); rivRow(ctx, 1, w - 1, 0.8, 2.6, "#c0c2c8"); rivRow(ctx, 1, w - 1, h - 0.8, 2.6, "#c0c2c8"); return; }
+        if (hot > 0) { ctx.fillStyle = `rgba(255,${120 + 90 * odk | 0},40,${0.45 * hot})`; for (let x = gx + 0.5; x < gx + gw; x += 1.2) ctx.fillRect(x, h * 0.32, 0.7, h * 0.36); }
+      };
+      p.box((x0 + x1) / 2, 0, DECK + 3.25, (x1 - x0) / 2, 7, 3.25, steel, { mat: { name: "iron", a: 0.45 }, bevel: true, ao: 0.35, decor: { f: side, b: side, t: top } });
+      if (hot > 0) for (const sd of [-1, 1]) p.light((x0 + x1) / 2, sd * 8, DECK + 3, 50, "#ff9040", (0.55 + odk * 0.45) * hot);
+      if (odk > 0) for (const sd of [-1, 1]) p.glow((x0 + x1) / 2, sd * 7.3, DECK + 3.4, 6 + odk * 6, "#ff8a30", 0.6 * odk, { db: 20 });
+    }
+    // aft: the rest of the casing and the aft funnel, safety valves, the anti-air turrets' barbettes, the aft
+    // deckhouse with its engine-room skylight, lifeboats, the ensign and the stern lamp
+    function aftWorks() {
+      casing(-27, BRK);
+      if (!dead) funnel(p, -18, CZ, 25, col, null); else funnel(p, -18, CZ, 25, col, { rx: 0.6 * ramp(dk, 0.12, 0.5), ry: -1.0 * ramp(dk, 0.12, 0.5) });
+      for (const sd of [-1, 1]) {
+        p.vcyl(-11, sd * 3.2, DECK + 6.4, DECK + 10, 0.75, BRASS, { top: PAL.brassDk, spec: true });             // safety valves
+        p.ball(-11, sd * 3.2, DECK + 10.3, 0.75, BRASS, { spec: true });
+        if (odk > 0) p.puffs(-11, sd * 3.2, DECK + 10.5, s.f * 1.2 + (sd > 0 ? 0.5 : 0), 5, { rise: 34, size: 2.6, drift: -8, rate: 1.6 });
+        cowl(p, -12, sd * 10.6, 1, 5);
+        cowl(p, -39, sd * 9.5, -1, 3.5);
+        const m = LS.aa[sd > 0 ? 1 : 0];
+        p.vcyl(m[0], m[1], DECK - 0.3, m[2], 7, IRON, { top: IRON_DK, ao: 0.3 });
+        p.vcyl(m[0], m[1], m[2] - 0.4, m[2] + 0.1, 7.2, BRASS, { top: false, spec: true });
+        if (!liveM) aaTurret(p, m, relYaw(s, LS.rest[sd > 0 ? 3 : 2]), 0, 0, col);
+        // a lifeboat under its canvas cover in chocks, on davits
+        const ly = sd * 19.5;
+        p.ell(-49, ly, DECK + 1.9, 5.8, 1.9, 1.5, "#6e4a2a");
+        p.ell(-49, ly, DECK + 2.7, 4.6, 1.5, 0.55, "#8c8468", { db: 0.5, ol: false });
+        p.box(-49, ly, DECK + 3.0, 4.2, 0.15, 0.15, "#5a5444", { db: 0.6, ol: false });
+        for (const dx of [-4, 4]) p.chain([[-49 + dx, sd * 23, DECK], [-49 + dx, sd * 23, DECK + 5], [-49 + dx, sd * 20.8, DECK + 6]], 0.35, 0.3, "#2c2c31");
+      }
+      const dhs = (ctx, w, h, pass) => { for (let i = 0; i < 2; i++) porthole(ctx, 3 + i * 4.5, h * 0.45, 1.0, pass, !dead); if (!pass) { ctx.fillStyle = col; ctx.fillRect(0, 0, w, 1.2); rivRow(ctx, 1, w - 1, h - 0.9, 2.6); } };
+      p.box(-40.5, 0, DECK + 3, 5.5, 7, 3, steelLt, { bevel: true, ao: 0.3,
+        decor: { f: dhs, b: dhs, w: (ctx, w, h, pass) => { if (!pass) { ctx.fillStyle = "#26272c"; ctx.fillRect(w / 2 - 1.4, h * 0.2, 2.8, h * 0.8); ctx.fillStyle = PAL.brass; ctx.fillRect(w / 2 + 0.8, h * 0.6, 0.5, 0.5); } },
+          t: (ctx, w, h, pass) => { const gx = 2.5, gy = 3, gw = w - 5, gh = h - 6; if (!pass) { ctx.fillStyle = PAL.brassDk; ctx.fillRect(gx - 0.6, gy - 0.6, gw + 1.2, gh + 1.2); ctx.fillStyle = "#1a2028"; ctx.fillRect(gx, gy, gw, gh); ctx.fillStyle = "rgba(200,225,255,.3)"; ctx.fillRect(gx, gy, gw, 0.6); return; } if (!dead) { ctx.fillStyle = "rgba(255,206,130,.55)"; ctx.fillRect(gx + 0.3, gy + 0.8, gw - 0.6, gh - 1.1); } ctx.fillStyle = PAL.brassDk; for (let x = gx; x < gx + gw; x += 2) ctx.fillRect(x, gy, 0.35, gh); } } });
+      // the ensign on its staff at the stern, in the owner's colour with a brass cog
+      const ex = -58.5, ez = DECK + 19;
+      p.cap(-57.5, 0, DECK, ex, 0, ez + 0.5, 0.42, "#2c2c31");
+      p.ball(ex, 0, ez + 0.9, 0.55, BRASS, { spec: true });
+      if (!dead) {
+        const a1 = Math.sin(ph) * 0.35, a2 = a1 + Math.sin(ph + 1.2) * 0.45, L1 = 4.6, L2 = 4.4;
+        const p1 = [ex - Math.cos(a1) * L1, Math.sin(a1) * L1], p2 = [p1[0] - Math.cos(a2) * L2, p1[1] + Math.sin(a2) * L2];
+        const f1 = [[ex, 0, ez], [p1[0], p1[1], ez - 0.2], [p1[0], p1[1], ez - 5.8], [ex, 0, ez - 6]];
+        p.poly(f1, col, { back: sh(col, -0.3), frame: [f1[0], [p1[0] - ex, p1[1], 0], [0, 0, -1]], w: L1, h: 6, decor: (ctx, pass) => { if (!pass) { ctx.fillStyle = PAL.brassLt; ctx.save(); ctx.translate(L1 - 0.6, 3); OB.DECO.gear(ctx, 1.7, 7, 0.72); ctx.fill(); ctx.restore(); } } });
+        p.poly([[p1[0], p1[1], ez - 0.2], [p2[0], p2[1], ez - 0.5], [p2[0], p2[1], ez - 5.5], [p1[0], p1[1], ez - 5.8]], col, { back: sh(col, -0.3) });
+      }
+      p.ball(-61.3, 0, DECK + 1.4, 0.6, dead ? "#444" : "#fff0c0", { emit: !dead, ol: false, dp: [-62, 0, DECK + 1.4] });
+      if (!dead) p.light(-62, 0, DECK + 1.5, 22, "#fff0c0", 0.6, { night: true });
+      for (const sd of [-1, 1]) for (const dx of [0, 2.4]) p.vcyl(-54 + dx, sd * 9.5, DECK - 0.1, DECK + 1.9, 0.8, IRON_DK, { top: IRON });
+    }
+    // the gunhouse: with the hull, kicking on its ring as the gun fires; in the death blown off, crashing down
+    // askew on the fender nearer the viewer (kept inside the sprite's box)
+    p.push();
+    if (dead) {
+      const t = clamp((dk - 0.03) / 0.72, 0, 1), sm2 = sm(t), side = cy >= 0 ? 1 : -1;
+      p.tr(GUN + 4 * t, side * 33 * t, DECK + 2.6 + 140 * t - 152 * t * t + 2 * sm2); p.rx(-side * 1.05 * sm2); p.rz(0.5 * t); p.ry(-0.35 * t);
+    } else {
+      p.tr(0, 0, bob); p.ry(pitch);
+      p.tr(GUN, 0, DECK + 2.6);
+      if (fk >= 0) p.tr(tabL(LS_KICK, fk), 0, 0);
+    }
+    gunhouse(p, col, fk >= 0 ? tabL(LS_BARREL, fk) : 0, fk, dead);
+    if (dead) p.glow(0, 0, 4, 9, "#ff8a30", 0.6 * ramp(dk, 0.7, 1), { db: 6e6 });
+    p.pop();
+    // the blast of the bow cannon: dust thrown off the ground ahead
+    if (fk >= 0 && fk < 0.9) for (let i = 0; i < 16; i++) {
+      const a = (OB.hash(i, 1, 77) - 0.5) * 2.4, d = 6 + OB.hash(i, 2, 77) * 22, r = d * (0.6 + fk * 1.1), k = 1 - fk / 0.9;
+      p.at(80 + Math.cos(a) * r * 0.7 + fk * 10, Math.sin(a) * r, 1 + fk * (3 + OB.hash(i, 3, 77) * 6), (ctx) => { ctx.fillStyle = `rgba(${186 + i % 3 * 10},${168 + i % 3 * 8},132,${0.42 * k})`; ctx.beginPath(); ctx.arc(0, 0, 2.2 + fk * 6 + OB.hash(i, 4, 77) * 2, 0, TAU); ctx.fill(); }, { db: 60 });
+    }
+    // the light of the furnaces up the funnels and of the ports along the hull (dusk and night)
+    if (!dead) {
+      p.light(-11, 0, DECK + 30, 38, "#ff9040", 0.3 + odk * 0.4, { glow: false });
+      p.light(16, 0, DECK + 10, 50, "#ffd890", 0.6, { night: true });
+      p.light(0, 0, 22, 85, "#ffc878", 0.3, { night: true, glow: false });
+    }
+    p.pop();
+    // overdrive: steam bursting from the flanks
+    if (odk > 0) {
+      for (const sd of [-1, 1]) for (const x of [-30, -2, 30]) for (let i = 0; i < 4; i++) {
+        const k = (s.f * 1.4 + i / 4 + x * 0.013) % 1;
+        p.at(x - k * 6, sd * (35 + k * 12), 14 + k * 10, (ctx) => { ctx.fillStyle = `rgba(238,238,234,${0.55 * (1 - k) * odk})`; ctx.beginPath(); ctx.arc(0, 0, 2.2 + k * 5, 0, TAU); ctx.fill(); }, { db: 200 });
+      }
+      for (const [x, h] of [[-4, 24], [-18, 25]]) { p.glow(x, 0, CZ + h + 1, 6 + odk * 5, "#ff9a40", 0.7 * odk, { db: 300 }); p.light(x, 0, CZ + h, 40, "#ff9040", 0.6 * odk, { glow: false }); }
+    }
+    if (dead) {
+      // the burst: a white flash from the boilers, then fire at the break and smoke climbing; debris flung out; soot
+      const k = ramp(dk, 0.05, 0.6);
+      if (!p.shadow) p.add(5e6, () => { const c = p.ctx; c.save(); c.setTransform(1, 0, 0, 1, 0, 0); c.globalCompositeOperation = "source-atop"; c.fillStyle = `rgba(24,18,14,${0.55 * k})`; c.fillRect(0, 0, c.canvas.width, c.canvas.height); c.restore(); });
+      if (burst > 0) { p.glow(-12, 0, 34, 40 + (1 - burst) * 60, "#fff0c0", 0.95 * burst, { db: 6e6 }); p.glow(-12, 0, 30, 70, "#ff8a30", 0.7 * burst, { db: 6e6 }); }
+      for (const [x, y, z, r] of [[BRK, 0, 24, 18], [-18, 6, 30, 12], [20, -8, 28, 10], [-40, -10, 26, 9]]) {
+        const a = ramp(dk, 0.1, 0.35) * (1 - dk * 0.35);
+        for (let i = 0; i < 3; i++) p.glow(x + Math.sin(i * 2.3) * r * 0.4, y + Math.cos(i * 1.7) * r * 0.3, z + i * 2, r * (0.7 + 0.15 * i), i % 2 ? "#ffb347" : "#ff6a20", 0.75 * a, { db: 6e6 + i });
+        p.puffs(x, y, z + 4, dk * 2.4 + x * 0.01, 4, { dark: true, rise: 70, size: r * 0.32, drift: 16, rate: 0.6 });
+      }
+      p.light(BRK, 0, 26, 140, "#ff8a3a", 0.95 * (1 - dk * 0.3));
+      lsDebris(p, dk, 14, -10, 40, 30, [col, steel, PAL.brass, IRON_DK, "#7a5c3e"], 41);
+    }
+  }
+  // live: the mounts while they are in use (variant "m": the flamethrower heads on the near side, both anti-air
+  // turrets, each at the sim's angle and firing), funnel smoke (thicker on the move, after a shot and under overdrive)
   function landshipLive(p, s) {
     const e = s.e, ab = (e && e.ab) || {}, wa = ab.wa || [], wf = ab.wf || [], col = s.col, t = s.now;
     if (s.pose === "death") return;
-    const yaw = s.yaw;
-    for (let i = 0; i < 2; i++) {                                                     // the flamer heads, near side only
-      const sd = i ? 1 : -1, m = LS.flame[i];
-      if (sd * Math.cos(yaw) < -0.15) continue;
-      const a = e ? localAng(e, (e.face || 0) + (wa[i] != null ? wa[i] : sd * Math.PI / 2)) : sd * Math.PI / 2, age = wf[i + 1] != null ? wf[i + 1] : 9;
-      p.push(); p.tr(m[0], m[1], m[2] + 3.5); p.rz(a);
-      p.box(5, 0, 0, 6, 2.2, 2.2, "#2a2a2e", { mat: { name: "iron", a: 0.4 } });
-      p.cap(10, 0, 0, 13.5, 0, 0, 2.6, PAL.copper, { spec: true });
-      p.dome(0, 0, -1, 4.4, 3.6, hex(mix("#5b5c61", col, 0.16)));
-      p.glow(15, 0, 0, 2 + Math.sin(t * 17 + i) * 0.5, "#78beff", 0.9, { db: 5 });
-      if (age < 0.42) { const k = 1 - age / 0.42; p.flash(15, 0, 0, 1, 0, 0, 5, k); streak(p, [[15, 0, 0], [26, 0, 1], [38, 0, 2]], "255,170,70", 6 * k, 0.8 * k, { db: 10 }); }
-      p.pop();
+    if (s.v === "m") {
+      const steel = hex(mix("#5f6168", col, 0.08));
+      for (let i = 0; i < 2; i++) {
+        const sd = i ? 1 : -1;
+        if (sd * Math.cos(s.yaw) < -0.15) continue;
+        const a = e ? localAng(e, (e.face || 0) + (wa[i] != null ? wa[i] : LS.rest[i])) : LS.rest[i];
+        flameHead(p, LS.flame[i], a, wf[i + 1] != null ? wf[i + 1] : 9, t + i, steel);
+      }
+      for (let j = 0; j < 2; j++) {
+        const a = e ? localAng(e, (e.face || 0) + (wa[j + 2] != null ? wa[j + 2] : Math.PI)) : Math.PI, age = wf[j + 3] != null ? wf[j + 3] : 9;
+        aaTurret(p, LS.aa[j], a, age < 0.15 ? -2 * (1 - age / 0.15) : 0, age < 0.08 ? 1 - age / 0.08 : 0, col);
+      }
     }
-    for (let j = 0; j < 2; j++) {                                                     // the AA turrets
-      const m = LS.aa[j], a = e ? localAng(e, (e.face || 0) + (wa[j + 2] != null ? wa[j + 2] : Math.PI)) : Math.PI, age = wf[j + 3] != null ? wf[j + 3] : 9;
-      const kick = age < 0.15 ? -2 * (1 - age / 0.15) : 0;
-      p.push(); p.tr(m[0], m[1], m[2]); p.rz(a);
-      p.dome(0, 0, 0, 5.6, 4.2, BRASS, { spec: true });
-      for (const by of [-1.8, 1.8]) p.cap(3 + kick, by, 2.2, 16 + kick, by, 4.4, 1.0, "#1e1e21", { spec: true });
-      p.ell(0, 0, 4.4, 2.2, 2.2, 0.8, col, { ol: false });
-      if (age < 0.08) for (const by of [-1.8, 1.8]) p.glow(17, by, 4.6, 3, "#ffdc78", 0.9, { db: 5 });
-      p.pop();
-    }
-    // funnel smoke, thicker on the move and roaring under overdrive
-    const odOn = ab.overdrive && ab.overdrive[0] > 0, mv = e && (e.fl & 1);
-    for (const sd of [-1, 1]) p.puffs(-14, sd * 5, 50, t + sd, odOn ? 5 : 3, { dark: true, rise: odOn ? 40 : 26, size: odOn ? 4.2 : 3, drift: 12, rate: odOn ? 1.2 : mv ? 0.7 : 0.35 });
-    if (odOn) { p.glow(-14, 0, 48, 14, "#ff8a40", 0.25 + 0.1 * Math.sin(t * 9), { db: 5 }); p.light(-14, 0, 40, 90, "#ff8a40", 0.55 + 0.15 * Math.sin(t * 9)); }
+    const odOn = ab.overdrive && ab.overdrive[0] > 0, mv = e && (e.fl & 1), shot = wf[0] != null && wf[0] < 1.6;
+    for (const [x, h] of [[-4, 24], [-18, 25]]) p.puffs(x + 0.6, 0, CZ + h + 1, t + x * 0.1, odOn || shot ? 5 : 4, { dark: true, rise: odOn ? 46 : 34, size: odOn || shot ? 4.4 : 3.2, drift: 14, rate: odOn ? 1.2 : shot ? 1.0 : mv ? 0.7 : 0.35 });
+    if (odOn) { p.glow(-11, 0, DECK + 28, 14, "#ff8a40", 0.25 + 0.1 * Math.sin(t * 9), { db: 5 }); p.light(-11, 0, DECK + 14, 90, "#ff8a40", 0.55 + 0.15 * Math.sin(t * 9)); }
   }
-  OB.unit("landship", { draw: landship, live: landshipLive, sc: 1.0, top: 56, hit: 18, w: 86, box: { up: 46 }, stride: 28, weapons: { cannon: "muzzle" },
+  OB.unit("landship", { draw: landship, live: landshipLive, sc: 1.0, top: 58, hit: 20, w: 94, box: { up: 36 }, stride: LS_STRIDE, weapons: { cannon: "muzzle" },
+    variant: lsVar,
+    // the searchlight on the bridge roof sweeping the ground ahead (dusk and night)
+    lights: (s) => s.pose === "death" ? null : [{ x: 19.6, y: 0, z: DECK + 18, r: 26, col: "#fff4d8", a: 0.85, night: true, cone: { yaw: Math.sin((s.now || 0) * 0.35 + ((s.e && s.e.id) || 0) * 1.7) * 0.7, spread: 0.2, len: 190 } }],
     state: (e, now) => {
       const ab = e.ab || {}, wf = ab.wf;
       if (wf && wf[0] != null) { if (e._wf0 != null && wf[0] + 0.05 < e._wf0) e._mainT = now - wf[0] * 1000; e._wf0 = wf[0]; }
       if (e._mainT && now - e._mainT < 1200) return { pose: "attack", f: (now - e._mainT) / 1200 };
       if (e.odT && now - e.odT < 1200) return { pose: "overdrive", f: (now - e.odT) / 1200 };
-      if (e.fl & 1) return { pose: "walk", f: ((e.anim || 0) * 1.15 * 32 / 28 + e.id * 0.13) % 1 };
-      return { pose: "idle", f: ((now / 1000 + e.id * 0.61) / 2) % 1 };
+      if (e.fl & 1) return { pose: "walk", f: ((e.anim || 0) * 1.15 * 32 / LS_STRIDE + e.id * 0.13) % 1 };
+      return { pose: "idle", f: ((now / 1000 + e.id * 0.61) / 2.4) % 1 };
     },
     muzzleAt: (e, w, x1, y1, x2, y2) => {
       if (w !== "flame" && w !== "autocannon") return null;
-      const c = Math.cos(e.face || 0), sn = Math.sin(e.face || 0), side = -sn * (x1 - e.x) + c * (y1 - e.y) > 0 ? 1 : 0;
-      const m = (w === "flame" ? LS.flame : LS.aa)[side], a = localAng(e, Math.atan2(y2 - y1, x2 - x1)), L = w === "flame" ? 15 : 16.5, z = w === "flame" ? m[2] + 3.5 : m[2] + 4.4;
-      return toMap(e, [m[0] + Math.cos(a) * L, m[1] + Math.sin(a) * L, z], 1.0);
+      const c = Math.cos(e.face || 0), sn = Math.sin(e.face || 0), side = -sn * (x1 - e.x) + c * (y1 - e.y) > 0 ? 1 : 0, fl = w === "flame";
+      const m = (fl ? LS.flame : LS.aa)[side], a = localAng(e, Math.atan2(y2 - y1, x2 - x1)), L = fl ? LS.flameL : LS.aaL;
+      return toMap(e, [m[0] + Math.cos(a) * L, m[1] + Math.sin(a) * L, m[2] + (fl ? LS.flameZ : LS.aaZ)], 1.0);
     },
-    poses: { idle: { n: 2, dur: 2, loop: true }, walk: { n: 6, loop: true }, attack: { n: 5, dur: 1.2 }, overdrive: { n: 4, dur: 1.2 }, death: { n: 6, dur: 1.6 } } });
+    poses: { idle: { n: 4, dur: 2.4, loop: true }, walk: { n: 6, loop: true }, attack: { n: 6, dur: 1.2 }, overdrive: { n: 4, dur: 1.2 }, death: { n: 8, dur: 1.6 } } });
 
   // ------------------------------------------------------------------ co-op: the Nightrail Syndicate's train
   // (drawn a quarter larger than the top-down figures' px, like them: a train should loom over a Steam Walker)
