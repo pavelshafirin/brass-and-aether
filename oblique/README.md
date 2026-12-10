@@ -153,7 +153,8 @@ an oblique building is over.
   forest and both factions shooting from their muzzles), `?show=budget`, `?show=fallback` (what is still top-down).
   `?z=2` scale. Screenshot with `node dev/ffx.js "<url>" --size 1600x1200 --wait 3000 --shot out.png`.
 * `node dev/oblique_play.js --base http://localhost:8000/ --map CF --ais 3 --secs 300 --out /tmp/ob`: a real game,
-  screenshots of the same moment in both views, frame times (`OV.timing()`), console errors.
+  screenshots of the same moment in both views, frame times (`OV.timing()`: top-down, oblique, top-down again),
+  console errors; `--coop normal` plays the co-op mission instead.
 * In the game: `OV.timing()` in the console (world-layer ms per frame, sprites, bakes).
 
 ## Checklist per kind

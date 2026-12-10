@@ -42,7 +42,7 @@ async function coopGame(o) {
     await b.wait(secs * 1000);
     // the busiest spot (or the one asked for), zoomed as asked
     const at = o.at ? o.at.split(",").map(Number) : await b.eval(`(() => {
-      const us = [...G.ents.values()].filter((e) => !e.isBld && !e.isRes);
+      const us = [...G.ents.values()].filter((e) => !e.isBld && !e.isRes && entVisible(e));      // (what you can see, not the fog)
       let best = null, bn = -1;
       for (const u of us) { let n = 0; for (const v of us) if (Math.hypot(u.x - v.x, u.y - v.y) < 320) n++; if (n > bn) { bn = n; best = u; } }
       return best ? [best.x, best.y] : [G.w * 16, G.h * 16];
