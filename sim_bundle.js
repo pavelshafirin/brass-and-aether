@@ -6793,16 +6793,17 @@ const PLANS = {
   },
   // sky fleet: gyrocopters early, Dreadnoughts once the Dock is up, over a ground core
   "air": {
-    "build": [["barracks", 9], ["barracks", 12], ["pump", 13], ["tower", 17], ["foundry", 19], ["aerodrome", 23],
+    "build": [["barracks", 9], ["barracks", 12], ["pump", 13], ["foundry", 19], ["aerodrome", 23],
               ["academy", 28], ["works", 32], ["aerodrome", 36], ["dock", 40]],
     "research": ["mechWeapons", "skyRockets", "flakTurret", "mechArmor", "infWeapons"],
     "expand": 0.8,
-    "mix": {"barracks": [["rifleman", 5], ["rocketeer", 2]], "foundry": [["walker", 1]],
-            "aerodrome": [["gyro", 3], ["dreadnought", 2], ["balloon", 0.3]]},
+    "mix": {"barracks": [["rifleman", 5], ["rocketeer", 2], ["flamer", 1]], "foundry": [["walker", 1]],
+            "aerodrome": [["gyro", 3], ["dreadnought", 2]]},
+    "drops": true,
   },
   // early pressure: three barracks and an early first wave
   "rush": {
-    "build": [["barracks", 8], ["barracks", 10], ["barracks", 13], ["pump", 16], ["tower", 19], ["academy", 21], ["foundry", 26],
+    "build": [["barracks", 8], ["barracks", 10], ["barracks", 13], ["pump", 16], ["academy", 21], ["foundry", 26],
               ["works", 36], ["lodge", 50]],
     "research": ["infWeapons", "tonic"],
     "expand": 1.0,
@@ -7155,6 +7156,7 @@ class AI {
     this.relics_think(army, engs, home);
     this.army_control(mine, army, home);
     this.harass_think(army, home);
+    this.drop_think(mine, army, home);
     this.micro(army, home);                // abilities, Tonic, the wounded, focus fire, kiting: in the one fight it watches
     this.upkeep(mine, engs);
     this.works_think(mine, engs, home);
@@ -7393,8 +7395,11 @@ class AI {
       this.boss_abilities(boss);
       return reserve;
     }
-    // (the Court starts sooner: its road to the Dragon is longer, and the hatching itself takes minutes)
-    if (this.level === "easy" || g.tick < TICKS(court ? 480 : 600) || p.used < (court ? 50 : 60)) return reserve;
+    // (the Court starts sooner: its road to the Dragon is longer, and the hatching itself takes minutes. Not at a
+    // fixed ten minutes and sixty supply but once it can afford it: two bases working, fifty supply, and not
+    // under pressure; the bosses came out after most games were decided)
+    if (this.level === "easy" || g.tick < TICKS(court ? 420 : 480) || p.used < 50 || this._pressed || this._behind
+        || count(mine, e => e.is_bld && e.done && truthy(e.data.townhall)) < 2) return reserve;
     const save = (c) => (teq(reserve, [0, 0]) ? c.slice() : reserve);
     const site = mine.find(e => e.is_bld && e.kind === bk);
     if (site) {
@@ -9386,6 +9391,103 @@ class AI {
     this.stat.raids = (this.stat.raids ?? 0) + 1;
   }
 
+  // Dropship raids (Concord plans with "drops"): one Dropship takes eight supply of Riflemen and Flame Troopers
+  // round the side of the map onto an enemy mining line no defence or army has been seen near, puts them down, and
+  // they hunt workers there for a minute before rejoining the army. At most three a game, the first from 6:00.
+  drop_think(mine, army, home) {
+    const g = this.g, now = g.tick, p = g.players[this.pidx], plan = this.plan;
+    if (!plan || !plan["drops"] || !this.sk.harass || now < TICKS(360) || now < (this.drop_t ?? 0)) return;
+    this.drop_t = now + TICKS(2);
+    const D = this.drop || (this.drop = { n: 0, phase: "ship", cargo: [], hunt: null });
+    const [rx, ry] = this.rally_point(home);
+    // the party on the ground
+    if (D.hunt) {
+      const party = D.hunt.map(id => g.ents.get(id)).filter(u => u && !u.dead);
+      if (!party.length || now - D.hunt_t > TICKS(60)) {
+        for (const u of party) this.role.delete(u.id);
+        D.hunt = null;
+      } else {
+        const c = this.centroid(party);
+        const prey = this.foes.filter(e => g.is_worker(e) && !e.hidden && Math.hypot(e.x - c[0], e.y - c[1]) < 12 * T);
+        if (prey.length && party.some(u => u.order == null || u.order.t !== "attack")) {
+          const t = minBy(prey, e => Math.hypot(e.x - c[0], e.y - c[1]));
+          this.cmd({ c: "attack", ids: party.map(u => u.id), tid: t.id });
+        } else if (!prey.length && party.some(u => u.order == null)) this.cmd({ c: "amove", ids: party.map(u => u.id), x: D.x, y: D.y });
+      }
+    }
+    let ship = D.ship != null ? g.ents.get(D.ship) : null;
+    if (ship && (ship.dead || ship.owner !== this.pidx)) ship = null;
+    if (!ship) {
+      if (D.ship != null) { this.role.delete(D.ship); D.ship = null; D.phase = "ship"; for (const id of D.cargo) this.role.delete(id); D.cargo = []; }
+      if (D.n >= 3 || this._pressed || this._behind) return;
+      const s = mine.find(e => e.kind === "dropship" && !this.role.has(e.id));
+      if (s) { D.ship = s.id; this.role.set(s.id, { r: "drop", t: now }); return; }
+      const b = mine.find(e => e.is_bld && e.done && (e.data.trains ?? []).includes("dropship") && e.queue.length < 2);
+      const sc = UNITS.dropship.cost;
+      if (b && !mine.some(e => e.is_bld && e.queue.some(q => q.k === "dropship")) && p.coal >= sc[0] + 100 && p.aether >= sc[1]
+          && p.cap - p.used >= UNITS.dropship.supply) this.cmd({ c: "train", ids: [b.id], kind: "dropship" });
+      return;
+    }
+    if (D.phase === "ship") {
+      if (D.n >= 3 || this.mode === "defend") return;
+      D.cargo = D.cargo.filter(id => { const u = g.ents.get(id); return u && !u.dead; });
+      let have = sum(D.cargo, id => g.ents.get(id).data.supply);
+      const cap = ship.data.capacity ?? 8;
+      for (const u of sortedBy(army.filter(u => ["rifleman", "flamer"].includes(u.kind) && !this.role.has(u.id) && !u.inside && u.target == null
+                                                  && u.hp > u.maxhp * 0.8 && Math.hypot(u.x - rx, u.y - ry) < 16 * T), u => Math.hypot(u.x - ship.x, u.y - ship.y))) {
+        if (have + u.data.supply > cap) continue;
+        D.cargo.push(u.id); this.role.set(u.id, { r: "drop", t: now }); have += u.data.supply;
+      }
+      if (have < cap - 1) return;
+      const out = D.cargo.map(id => g.ents.get(id)).filter(u => !u.inside);
+      if (out.length) {
+        if (out.some(u => !(u.order && u.order.t === "board"))) this.cmd({ c: "board", ids: out.map(u => u.id), tid: ship.id });
+        return;
+      }
+      // where: a known enemy town hall with no defences or soldiers seen near it lately, furthest from their army
+      const lim = now - TICKS(60);
+      const seen = [...this.seen.values()].filter(s0 => s0.t >= lim && UNITS[s0.kind] && (UNITS[s0.kind].dmg ?? 0) > 0 && !(UNITS[s0.kind].tags ?? []).includes("worker"));
+      const defs = [...this.known.values()].filter(k => k.def);
+      const halls = [...this.known.values()].filter(k => k.th && this.hostile(k.owner) && !defs.some(d => Math.hypot(d.x - k.x, d.y - k.y) < 9 * T)
+                                                      && !seen.some(s0 => Math.hypot(s0.x - k.x, s0.y - k.y) < 12 * T));
+      if (!halls.length) return;
+      const ec = seen.length ? this.centroid(seen) : [rx, ry];
+      const tg = maxBy(halls, k => Math.hypot(k.x - ec[0], k.y - ec[1]));
+      let n = 0, sx = 0, sy = 0;
+      for (const e of g.ents.values()) if (e.is_res && Math.hypot(e.x - tg.x, e.y - tg.y) < 12 * T) { sx += e.x; sy += e.y; n += 1; }
+      const [tx, ty] = n ? [(tg.x + sx / n) / 2, (tg.y + sy / n) / 2] : [tg.x, tg.y];
+      // (round the side: a waypoint off the straight line, so it doesn't fly over their army)
+      const dx = tx - rx, dy = ty - ry, L = Math.hypot(dx, dy) || 1, side = D.n % 2 ? 1 : -1;
+      const wx = Math.max(T, Math.min((W - 1) * T, rx + dx * 0.5 - dy / L * side * L * 0.35));
+      const wy = Math.max(T, Math.min((H - 1) * T, ry + dy * 0.5 + dx / L * side * L * 0.35));
+      this.cmd({ c: "move", ids: [ship.id], x: wx, y: wy });
+      this.cmd({ c: "unload", ids: [ship.id], x: tx, y: ty, q: true });
+      Object.assign(D, { phase: "fly", t0: now, x: tx, y: ty });
+      D.n += 1;
+      this.stat.drops = (this.stat.drops ?? 0) + 1;
+      return;
+    }
+    if (D.phase === "fly" || D.phase === "home") {
+      // (Afterburners when it is being shot at: out of the guns' reach the sooner)
+      if (ship.boost_t <= 0 && ship.abil_cd <= 0 && ship.data.boost && ship.hp < ship.maxhp * 0.9 && ship.last_by != null && this.hostile(ship.last_by)
+          && this.foes.some(e => g.can_engage(e, ship) && Math.hypot(e.x - ship.x, e.y - ship.y) < g.stat_range(e) + 2 * T)) this.cmd({ c: "boost", ids: [ship.id] });
+    }
+    if (D.phase === "fly") {
+      if (!ship.cargo.length) {
+        D.hunt = D.cargo.slice(); D.hunt_t = now; D.cargo = []; D.phase = "ship";
+        this.cmd({ c: "move", ids: [ship.id], x: rx, y: ry });
+      } else if (now - D.t0 > TICKS(100) || ship.hp < ship.maxhp * 0.5) {
+        // (shot up on the way, or it took too long: put them down at home)
+        D.phase = "home";
+        this.cmd({ c: "unload", ids: [ship.id], x: rx, y: ry });
+      }
+    }
+    if (D.phase === "home" && !ship.cargo.length) {
+      for (const id of D.cargo) this.role.delete(id);
+      D.cargo = []; D.phase = "ship";
+    }
+  }
+
   centroid(units) {
     return [sum(units, u => u.x) / units.length, sum(units, u => u.y) / units.length];
   }
@@ -9726,8 +9828,8 @@ const TIMINGS = {
 
 // Units an adapting Automaton may add to a building's plan mix as counters ("hatch": the Brood Hollows).
 const POOL = {
-  // (no Clockwork Spiders: as a counter pick they dealt a third of their price in whole games)
-  "concord": { "barracks": ["rifleman", "flamer", "rocketeer", "sniper"], "foundry": ["walker", "ironclad", "mortar"],
+  // (Clockwork Spiders back in: they are the Concord's answer to casters and flamers, picked only against those)
+  "concord": { "barracks": ["rifleman", "flamer", "rocketeer", "sniper"], "foundry": ["walker", "ironclad", "mortar", "spider"],
                "aerodrome": ["gyro", "dreadnought"] },
   "court":   { "glade": ["archer", "sentinel", "veilblade"], "moonwell": ["stormcaller", "thornweaver"],
                "hatch": ["wolf", "boar", "spitter", "swarm", "roc", "behemoth", "glimmerwing"] },
