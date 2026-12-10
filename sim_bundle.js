@@ -6779,6 +6779,7 @@ const PLANS = {
     "expand": 0.8,
     "mix": {"barracks": [["rifleman", 5], ["flamer", 1.5], ["rocketeer", 3], ["surgeon", 1], ["sniper", 0.6]],
             "foundry": [["walker", 2], ["ironclad", 2]]},
+    "casters": {"sniper": 2},
   },
   // machines behind a screen of riflemen and rocketeers. (Every doctrine opens alike, with two Barracks and one pump:
   // a Foundry, a Works and three pumps by four minutes left four riflemen to meet the Court's first beasts. No tower
@@ -6821,6 +6822,7 @@ const COURT_PLANS = {
                  "heartwoodSap", "heartwoodBark", "graspingRoots", "farsight", "shadowdance"],
     "mix": {"glade": [["archer", 4], ["sentinel", 2], ["veilblade", 1]],
             "moonwell": [["oracle", 2], ["stormcaller", 2], ["thornweaver", 1]]},
+    "casters": {"oracle": 1, "stormcaller": 2, "thornweaver": 2},
     "expand": 0.8,
     "hatch": [],
   },
@@ -6839,6 +6841,7 @@ const COURT_PLANS = {
     "research": ["feyWeapons", "boarCharge", "beastWeapons", "patientHunter", "wispLanterns", "feyArmor", "venomGlands", "beastArmor", "bloomsong"],
     "expand": 0.8,
     "mix": {"glade": [["archer", 3], ["sentinel", 2]], "moonwell": [["oracle", 1], ["stormcaller", 1]]},
+    "casters": {"oracle": 1, "stormcaller": 1},
     "hatch": [["wolf", 2], ["boar", 3], ["spitter", 2], ["behemoth", 1], ["roc", 1]],
   },
 };
@@ -8515,6 +8518,9 @@ class AI {
     if (opts.has("surgeon") && count(army, u => u.kind === "surgeon") * 6 >= inf + 3) opts.delete("surgeon");
     if (!opts.size) return;
     for (let n = 0; n < 4; n++) {
+      this._cc = null;
+      const cast = this.caster_need([...opts.keys()]);
+      if (cast) this.next_unit.set("all", cast);
       let k = this.next_unit.get("all");
       if (!opts.has(k)) {
         k = random.choices([...opts.keys()], [...opts.values()])[0];
@@ -8536,6 +8542,25 @@ class AI {
       if (!b) return;
       this.cmd({c: "train", ids: [b.id], kind: k});
     }
+  }
+
+  // The plan's casters (plan.casters: kind -> how many): the first of these kinds, among those this building could
+  // make now, that we have fewer of (alive or queued) than the plan wants, once a small army stands and nothing presses.
+  // (In the random draw a caster rarely beat the line units: 0.1 Thornweavers a game, and Blight and Roots never cast.)
+  caster_need(kinds) {
+    const want = this.plan.casters, g = this.g;
+    if (!want || this._pressed || !kinds.some(k => want[k])) return null;
+    if (!this._cc || this._cc.t !== g.tick) {
+      const n = {}; let sup = 0;
+      for (const e of g.ents.values()) {
+        if (e.owner !== this.pidx) continue;
+        if (e.is_bld) { for (const q of e.queue) if (!q.res && !q.conv && !q.addon && want[q.k]) n[q.k] = (n[q.k] ?? 0) + 1; }
+        else if (!e.illusion) { if (want[e.kind]) n[e.kind] = (n[e.kind] ?? 0) + 1; if (!g.is_worker(e)) sup += e.data.supply ?? 0; }
+      }
+      this._cc = { t: g.tick, n, sup };
+    }
+    if (this._cc.sup < 10) return null;
+    return first(Object.keys(want), k => kinds.includes(k) && (this._cc.n[k] ?? 0) < want[k]) ?? null;
   }
 
   next_building_for(k, counts) {
@@ -10126,7 +10151,13 @@ class CourtAI extends AI {
 
   produce_from(b, mix, reserve, home) {
     const g = this.g, p = this.g.players[this.pidx];
-    const opts = mix.filter(([k, w]) => UNITS[k] && g.reqs_met(this.pidx, UNITS[k].requires ?? null) && (b.data.trains ?? []).includes(k));
+    let opts = mix.filter(([k, w]) => UNITS[k] && g.reqs_met(this.pidx, UNITS[k].requires ?? null) && (b.data.trains ?? []).includes(k));
+    // (a caster the plan wants and lacks comes first, even one the counter weights left out of the mix)
+    const cast = this.caster_need((b.data.trains ?? []).filter(k => UNITS[k] && g.reqs_met(this.pidx, UNITS[k].requires ?? null)));
+    if (cast) {
+      if (!opts.some(o => o[0] === cast)) opts = opts.concat([[cast, 1]]);
+      this.next_unit.set(b.id, cast);
+    }
     if (!opts.length) {
       return;
     }
