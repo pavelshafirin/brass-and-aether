@@ -94,7 +94,7 @@ function showUnits() {
 // ------------------------------------------------------------------ buildings
 function bldAt(g, kind, col, ox, oy, o, face) {
   const b = D.buildings[kind];
-  return OV.drawBuilding(g, { kind, ox, oy, w: b.size, id: 1, face: face || 0.6, fl: 0, hp: 1, maxhp: 1 }, col, o && o.now || 4000, o || {});
+  return OV.drawBuilding(g, { kind, ox, oy, w: b.size, id: 1, face: face || 0.6, fl: 0, hp: o && o.hp || 1, maxhp: 1, extra: o && o.extra }, col, o && o.now || 4000, o || {});
 }
 function budgetLines(g, kind, ox, oy) {
   const b = D.buildings[kind], n = b.size * T, x0 = ox * T, y0 = oy * T, d = OB.BUILDINGS[kind];
@@ -127,7 +127,7 @@ function showBuildings() {
     bldAt(g, kind, COL, x + 1, oy, { now: 4000, work: true }); budgetLines(g, kind, x + 1, oy); label(g, (x + 1) * T, (oy + s) * T + 26, "oblique + budget"); x += cell;
     bldAt(g, kind, COL2, x + 1, oy, { now: 9000 }, 2.4); label(g, (x + 1) * T, (oy + s) * T + 26, "owner 2, turned"); x += cell;
     for (const c of [0.25, 0.5, 0.75]) { bldAt(g, kind, COL, x + 1, oy, { cons: c, now: 4000 + c * 3000 }); label(g, (x + 1) * T, (oy + s) * T + 26, "built " + c * 100 + "%"); x += cell; }
-    for (const hf of [0.5, 0.2]) { bldAt(g, kind, COL, x + 1, oy, { now: 4000 }); scorch(g, kind, x + 1, oy, hf); label(g, (x + 1) * T, (oy + s) * T + 26, "health " + hf * 100 + "%"); x += cell; }
+    for (const hf of [0.5, 0.2]) { bldAt(g, kind, COL, x + 1, oy, { now: 4000, hp: hf }); scorch(g, kind, x + 1, oy, hf); label(g, (x + 1) * T, (oy + s) * T + 26, "health " + hf * 100 + "%"); x += cell; }
   }
 }
 
