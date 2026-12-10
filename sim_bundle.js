@@ -8097,10 +8097,11 @@ class AI {
   // force). Returns the resources to keep back for it.
   air_defence(mine, home, counts, reserve) {
     const g = this.g, me = this.pidx, p = g.players[me], fac = p.faction;
-    // (and once its workers have had to run from raiders, flying or not: the next raid meets a tower. Not by default:
-    // a tower by every mining line from the fifth minute cost the Concord its early tech for raids that seldom came)
+    // (a hard Automaton also puts one by each mining line from the fifth minute, raid or no raid, and a normal one
+    // once its workers have had to run: raiders, flying or not, then meet a tower. These are what shoot down a boss
+    // or massed fliers at home while the army is out: without them the Automaton lost its base to the Dragon)
     const flying = this.e_air >= 3;
-    const wary = (this.stat.flees ?? 0) > 0 && g.tick > TICKS(150);
+    const wary = (this.sk.flee >= 2 && g.tick > TICKS(270)) || (this.stat.flees ?? 0) > 0;
     if (!flying && !(wary && !this._pressed && !this._behind && (FACTIONS[fac].main === "coal" ? p.coal : p.aether) >= 250)) return reserve;
     if (this._aa_tower === undefined) {
       // the cheapest tower of ours that shoots at aircraft
