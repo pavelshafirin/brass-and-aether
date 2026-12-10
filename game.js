@@ -122,6 +122,7 @@ function initLobby() {
   $("mFull").onclick = () => { goFullscreen(); toggleMenu(false); };
   $("mLock").onclick = () => { LOCK.setPref(!LOCK.pref); toggleMenu(true); };
   $("mView").onclick = () => { OV.toggle(); toggleMenu(true); };
+  $("mLight").onclick = () => { LIGHT.cycleQuality(); toggleMenu(true); };
   $("mBars").onclick = () => { BARS.all = !BARS.all; try { localStorage.setItem("ba.bars", BARS.all ? "all" : "hurt"); } catch (e) {} toggleMenu(true); };
   $("mVol").value = SFX.volume;
   $("mVol").oninput = (e) => { SFX.setVolume(+e.target.value); };
@@ -502,6 +503,7 @@ function hudTheme(fac) {
   $("game").style.setProperty("--hud-tex", `url(${hudTex[fac]})`);
 }
 function startGame(m) {
+  LIGHT.reset();           // (the lighting setting "auto" starts at full again)
   if (mapBig) mapBig.remove();
   $("lobby").classList.add("hidden");
   $("game").classList.remove("hidden");
@@ -604,6 +606,8 @@ OV.onChange((on) => {
   paintTerrain();
   showMsg(on ? "Oblique view (\\ to switch back). Kinds without oblique art yet keep their top-down look." : "Top-down view.", "");
 });
+// the lighting setting changing between full and the lighter modes grades the ground differently: repaint it once
+LIGHT.onGradeChange(() => { if (G && OV.on) paintTerrain(); });
 function prewarmBuildings() {
   // Each building's detailed body is baked the first time it is drawn (10-30 ms for the big ones), which would hitch
   // the frame where a new kind first goes up. Bake every player's faction buildings in their colour now, one per
@@ -697,6 +701,7 @@ function toggleMenu(show, keepPaused) {
     $("mFull").textContent = document.fullscreenElement ? "Exit Fullscreen" : "Fullscreen (unlocks all hotkeys)";
     $("mLock").textContent = "Keep cursor inside the game: " + (LOCK.pref ? "On" : "Off");
     $("mView").textContent = "View: " + (OV.on ? "Oblique" : "Top-down") + " (\\)";
+    $("mLight").textContent = LIGHT.label();
     $("mBars").textContent = "Health bars: " + (BARS.all ? "Always" : "When hurt or selected");
     LOCK.release();   // use the real cursor inside menus (sliders etc.)
   }
@@ -3735,7 +3740,7 @@ function frame(now) {
   TUT.drawWorld(ctx, now);                // the tutorial's rings round what a lesson is about
   coopDrawWorld(ctx, now);                // a co-op mission's markers
   if (OV.on) OV.endBoxes();
-  OV.frameTime(performance.now() - ft0);
+  { const fms = performance.now() - ft0, st = OV.frameTime(fms); if (lit) LIGHT.watch(st, OV.baking, performance.now()); }
   if (OV.on) OV.bakeAhead();                // (what the frame left of its bake budget goes to baking ahead)  // (the world layer's cost, both views: OV.timing() in the console)
 
   // screen space

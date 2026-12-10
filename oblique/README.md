@@ -203,12 +203,26 @@ what is round it, so put lamps where they can be seen.
 lightning, lava (`LIGHT.add(x, y, groundY, r, col, a)` for this frame, `LIGHT.flash(...)` for one that fades). Tracers,
 fire, sparks and flashes are drawn after the light map, so they stay bright; the projectiles themselves are kept faint.
 
-**Cost and quality.** `LIGHT.timing()` in the console (ms per frame, lights painted, rims, and `part`: ms in the
-light map, the multiply over the screen, the source glows, the rims); `localStorage["ba.light"]` = `"high"` |
-`"normal"` | `"low"` (no rims) | `"off"`. Measured in headless (software-rendered) Firefox at 1440×900 on a busy
-4-player game, about 230 lights and 29 rims a frame: the light costs about a fifth of the frame, and its largest part
-is the one full-screen multiply (a cost that a GPU-composited browser mostly does not pay). Lights off the screen are
-skipped; the ground's darkening is baked into the terrain once, not drawn every frame.
+**Cost and quality.** `LIGHT.timing()` in the console (ms per frame, lights painted, rims, `quality` and `level`, and `part`: ms
+in the light map, the multiply over the screen, the source glows, the rims). The menu's **Lighting** button cycles
+Auto, Full, Simple and Off (`localStorage["ba.light"]`; in code `LIGHT.setQuality(...)`); it matters only at dusk and
+night in the oblique view, by day nothing runs:
+
+* **Full**: the light map and its full-screen multiply, as above.
+* **Simple**: no light map and no multiply. The ground is graded once into the terrain (as in Full), buildings, units
+  and props are drawn from copies of their sprites graded by the hour's ambient colour (`LIGHT.sprite`, made once per
+  sprite), and over them go small additive pools under the stronger lights, the source glows (lamps, windows,
+  searchlight beams), flashes (muzzle, blast, bolt) and the unit rims. Fog rules are unchanged (only what is drawn
+  gives light). Not drawn: cone pools on the ground and the lava's own light.
+* **Off**: the same grading and nothing drawn per frame; no lights are gathered. Day is unchanged.
+* **Auto** (the default): Full, and when the steady frame time (frames that baked nothing, as `OV.timing()` keeps it)
+  stays above 40 ms for 5 s it drops to Simple, and later to Off if it stays slow. It never climbs back within a game
+  (`LIGHT.reset()` at the start of the next). The button shows the level in use: "Lighting: Auto (Simple)".
+
+Measured in headless (software-rendered) Firefox at 1440x900 on a busy 4-player night game: Full spends about 6.5-9 ms
+a frame in the light, its largest part the one full-screen multiply (a cost a GPU-composited browser mostly does not
+pay); Simple about 3 ms; Off none. Lights off the screen are skipped; the ground's darkening is baked into the terrain
+once, not drawn every frame.
 
 ## The height budget
 

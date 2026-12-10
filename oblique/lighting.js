@@ -18,8 +18,12 @@
 // light (tracers, fire, sparks, flashes) are drawn after LIGHT.apply, so they stay bright.
 //
 // Cost (README: Light): two full-screen composites per frame, a few small draws per light into the buffer, one draw
-// per unit for its rim (rims are baked per sprite, light direction and colour, and cached). Quality: localStorage
-// "ba.light" = "high" (buffer at 1/3 of the screen), "normal" (1/4), "low" (1/6, no rims) or "off".
+// per unit for its rim (rims are baked per sprite, light direction and colour, and cached). Quality (the menu's
+// "Lighting", localStorage "ba.light"): "auto" (full, falling to simple and then off when frames stay slow), "full"
+// (all of the above), "simple" (no light map and no full-screen multiply: the ground is graded once into the terrain,
+// buildings and units are drawn from copies of their sprites graded by the hour's ambient colour (LIGHT.sprite), and
+// over them go small additive pools, the source glows, flashes and the rims) and "off" (the same grading, nothing
+// drawn per frame, no lights gathered). By day none of it runs.
 "use strict";
 const LIGHT = (() => {
   const { S, C, TAU } = OB;
@@ -32,10 +36,16 @@ const LIGHT = (() => {
     dusk: { obj: [240, 202, 178], gnd: [218, 168, 150], lamp: 0.55, rim: { dx: -0.96, dy: -0.28, col: "#ffb070", a: 0.42 }, sky: 0.16, pool: 1.25 },
     night: { obj: [142, 152, 192], gnd: [92, 104, 150], lamp: 1, rim: { dx: -0.6, dy: -0.8, col: "#a8c0ff", a: 0.3 }, sky: 0, pool: 1.5 },
   };
-  const DIV = { high: 3, normal: 4, low: 6 };
-  let quality = "normal";
-  try { quality = localStorage.getItem("ba.light") || "normal"; } catch (e) { /* storage blocked */ }
-  if (!DIV[quality] && quality !== "off") quality = "normal";
+  const DIV = 4;                // the light map's size: a quarter of the screen
+  const LEVELS = ["full", "simple", "off"], SETTINGS = ["auto", "full", "simple", "off"];
+  let setting = "auto";
+  try { setting = localStorage.getItem("ba.light") || "auto"; } catch (e) { /* storage blocked */ }
+  if (!SETTINGS.includes(setting)) setting = "auto";     // (older values, "high" and the like, mean auto now)
+  let autoLevel = 0;            // auto: index into LEVELS; only ever goes up within a game (no flicker)
+  let slowSince = 0, slowAvg = -1;
+  const level = () => setting === "auto" ? LEVELS[autoLevel] : setting;
+  let gradeFor = null, onGrade = null;   // which ground grade the terrain was painted for (see begin)
+  let collect = false;          // whether this frame gathers lights, glows and rims (not when off)
 
   let gr = null, frameNo = 0, nowMs = 0;
   const L = [];                 // this frame's lights: { x, y (screen, map px), gy (the ground under it), r, col, i, cone, own }
@@ -48,7 +58,12 @@ const LIGHT = (() => {
   // (force: light even with the view top-down, for the bench's pictures)
   function begin(now, force) {
     frameNo++; nowMs = now || performance.now();
-    gr = (OV.on || force) && quality !== "off" ? GRADE[OV.tod] || null : null;
+    gr = (OV.on || force) ? GRADE[OV.tod] || null : null;
+    collect = !!gr && level() !== "off";
+    // the ground is graded differently in full and in the lighter modes (groundRatio): the game repaints it when
+    // that changes (the sprites that carry a grade are keyed by it)
+    const gl = gr ? (level() === "full" ? "full" : "lite") : "";
+    if (gr && gl !== gradeFor) { const first = gradeFor === null; gradeFor = gl; if (!first && onGrade) onGrade(); }
     L.length = 0; U.length = 0;
     return !!gr;
   }
@@ -59,7 +74,9 @@ const LIGHT = (() => {
   // it over a whole canvas at once (the bench).
   function groundRatio(tod) {
     const g = GRADE[tod || OV.tod];
-    return g && quality !== "off" ? g.gnd.map((v, i) => Math.min(255, 255 * v / g.obj[i])) : null;
+    // (full: the light map's multiply brings it down by obj later; the lighter modes have no such multiply, so the
+    // ground takes its whole colour here)
+    return g ? g.gnd.map((v, i) => level() === "full" ? Math.min(255, 255 * v / g.obj[i]) : v) : null;
   }
   function ground(ctx) {
     const c = gr && groundRatio();
@@ -90,12 +107,27 @@ const LIGHT = (() => {
     return out;
   }
 
+  // a sprite as drawn in the lighter modes (simple, off), where there is no light map to dim it: a copy graded by the
+  // hour's ambient colour on what stands up, made once and kept with the sprite; the full light gets the sprite itself
+  const dimmed = new WeakMap();
+  function sprite(cv) {
+    if (!gr || level() === "full") return cv;
+    const key = gr.obj.join(",");
+    let m = dimmed.get(cv);
+    if (m && m.key === key) return m.cv;
+    const out = cvs(cv.width, cv.height), g = out.getContext("2d");
+    g.drawImage(cv, 0, 0); g.globalCompositeOperation = "multiply"; g.fillStyle = OB.css(gr.obj); g.fillRect(0, 0, cv.width, cv.height);
+    g.globalCompositeOperation = "destination-in"; g.drawImage(cv, 0, 0);
+    dimmed.set(cv, { key, cv: out });
+    return out;
+  }
+
   // ---------------------------------------------------------------- adding light
   // a light for this frame at map (x, y) on screen with gy the ground under it (map px), radius r (map px), colour,
   // strength i (0..1, more saturates); o: { cone: { yaw (real, world frame), spread, len }, own: an entity id (its own
   // rim ignores it), glow: false (no source glow) }
   function add(x, y, gy, r, col, i, o) {
-    if (!gr || !(i > 0.02) || !(r > 0)) return;
+    if (!collect || !(i > 0.02) || !(r > 0)) return;
     L.push({ x, y, gy: gy == null ? y : gy, r, col, i, cone: o && o.cone || null, own: o ? o.own : null, glow: !(o && o.glow === false), dyn: !!(o && o.dyn) });
   }
   // a light that fades out over dur ms (a muzzle flash, a blast); fades fast at first. Kept even by day (cheap), so a
@@ -107,7 +139,7 @@ const LIGHT = (() => {
   // the lights an art def returns (in its local frame: x, y, z real px) put on the map. tf: { x, y (map px of the
   // local origin), yaw (real, the def's rotation), sc (scale), z0 (height added: an aircraft's altitude), own, bob }
   function addLocal(list, tf) {
-    if (!gr || !list || !list.length) return;
+    if (!collect || !list || !list.length) return;
     const c = Math.cos(tf.yaw || 0), s = Math.sin(tf.yaw || 0), k = tf.sc || 1;
     for (const l of list) {
       if (!l) continue;
@@ -121,9 +153,9 @@ const LIGHT = (() => {
     }
   }
   // a unit as drawn this frame (its sprite and box), for its rim
-  function unit(sp, x0, y0, w, h, cx, cy, own) { if (gr && sp && U.length < 400) U.push({ sp, x0, y0, w, h, cx, cy, own }); }
+  function unit(sp, x0, y0, w, h, cx, cy, own) { if (collect && sp && U.length < 400) U.push({ sp, x0, y0, w, h, cx, cy, own }); }
   // a guard so a thing drawn twice in a frame (a hit flash, a silhouette) gives its light once
-  function once(o) { if (!o || o._lf === frameNo) return false; o._lf = frameNo; return true; }
+  function once(o) { if (!collect || !o || o._lf === frameNo) return false; o._lf = frameNo; return true; }
 
   // ---------------------------------------------------------------- sprites
   const cvs = (w, h) => { const c = document.createElement("canvas"); c.width = Math.max(1, Math.ceil(w)); c.height = Math.max(1, Math.ceil(h)); return c; };
@@ -207,7 +239,11 @@ const LIGHT = (() => {
     if (!gr) return;
     const t0 = performance.now();
     o = o || {};
-    const cv = ctx.canvas, div = DIV[quality] || 4, W = Math.ceil(cv.width / div), H = Math.ceil(cv.height / div);
+    if (!collect) return;
+    const lv = level(), full = lv === "full";
+    const cv = ctx.canvas, div = DIV, W = Math.ceil(cv.width / div), H = Math.ceil(cv.height / div);
+    let painted = 0, t1 = t0, t2 = t0;
+    if (full) {
     if (!lb) { lb = cvs(W, H); lg = lb.getContext("2d"); }
     if (lb.width !== W || lb.height !== H) { lb.width = W; lb.height = H; }
     lg.setTransform(1, 0, 0, 1, 0, 0); lg.globalCompositeOperation = "source-over"; lg.globalAlpha = 1;
@@ -223,7 +259,6 @@ const LIGHT = (() => {
     }
     // (lights whose pool and glow lie wholly off the screen are skipped: muzzle flashes and blasts out of view)
     const vw = o.view, vx0 = vw ? vw[0] : -1e9, vy0 = vw ? vw[1] : -1e9, vx1 = vw ? vw[0] + vw[2] : 1e9, vy1 = vw ? vw[1] + vw[3] : 1e9;
-    let painted = 0;
     for (const l of L) {
       const reach = l.cone ? l.cone.len + l.r : l.r;
       l.off = l.x + reach < vx0 || l.x - reach > vx1 || Math.max(l.gy, l.y) + reach < vy0 || Math.min(l.gy, l.y) - reach > vy1;
@@ -231,7 +266,7 @@ const LIGHT = (() => {
       paint(lg, l, gr.pool); painted++;
     }
     lg.globalAlpha = 1;
-    const t1 = performance.now();
+    t1 = performance.now();
     ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.globalCompositeOperation = "multiply"; ctx.globalAlpha = 1; ctx.imageSmoothingEnabled = true;
     ctx.drawImage(lb, 0, 0, W, H, 0, 0, W * div, H * div);
     // dusk: a warm haze over the top of the screen, toward the low sun
@@ -241,7 +276,22 @@ const LIGHT = (() => {
       ctx.fillStyle = q; ctx.fillRect(0, 0, cv.width, Math.ceil(cv.height * 0.5));
     }
     ctx.restore();
-    const t2 = performance.now();
+    t2 = performance.now();
+    } else {
+      // simple: no map, no multiply. Each light is a small additive pool on the ground under it, and the flashes
+      // (muzzle, blast, bolt) a spot; both only where they are bright enough to matter
+      const vw = o.view, vx0 = vw ? vw[0] : -1e9, vy0 = vw ? vw[1] : -1e9, vx1 = vw ? vw[0] + vw[2] : 1e9, vy1 = vw ? vw[1] + vw[3] : 1e9;
+      ctx.save(); ctx.globalCompositeOperation = "lighter"; ctx.imageSmoothingEnabled = true;
+      for (const l of L) {
+        const reach = l.cone ? l.cone.len + l.r : l.r;
+        l.off = l.x + reach < vx0 || l.x - reach > vx1 || Math.max(l.gy, l.y) + reach < vy0 || Math.min(l.gy, l.y) - reach > vy1;
+        if (l.off || l.i < 0.12) continue;
+        if (l.dyn) { const s = Math.max(6, Math.min(34, l.r * 0.4)); ctx.globalAlpha = Math.min(1, l.i * 0.7); ctx.drawImage(lightSprite(l.col), l.x - s, l.y - s, s * 2, s * 2); painted++; }
+        else if (!l.cone && l.r >= 28) { const r = l.r * 0.8, ry = r * 0.72; ctx.globalAlpha = Math.min(0.5, l.i * 0.35); ctx.drawImage(lightSprite(l.col), l.x - r, l.gy - ry, r * 2, ry * 2); painted++; }
+      }
+      ctx.restore();
+      t1 = t2 = performance.now();
+    }
     // the sources themselves glow (lamps, windows, furnaces): small, added over the lit world
     ctx.save(); ctx.globalCompositeOperation = "lighter";
     for (const l of L) {
@@ -253,7 +303,7 @@ const LIGHT = (() => {
     }
     ctx.restore();
     const t3 = performance.now();
-    if (quality !== "low") rims(ctx);
+    rims(ctx);
     const t4 = performance.now(), dt = t4 - t0, pt = stats.part;
     pt[0] += t1 - t0; pt[1] += t2 - t1; pt[2] += t3 - t2; pt[3] += t4 - t3;
     stats.n++; stats.sum += dt; stats.max = Math.max(stats.max, dt); stats.lights += painted; stats.rims += U.length;
@@ -315,16 +365,36 @@ const LIGHT = (() => {
   }
 
   // ---------------------------------------------------------------- settings and numbers
-  function setQuality(q) { quality = DIV[q] || q === "off" ? q : "normal"; try { localStorage.setItem("ba.light", quality); } catch (e) { /* not kept */ } return quality; }
+  // the menu's setting: auto, full, simple or off
+  function setQuality(q) {
+    setting = SETTINGS.includes(q) ? q : "auto"; autoLevel = 0; slowSince = 0; slowAvg = -1;
+    try { localStorage.setItem("ba.light", setting); } catch (e) { /* not kept */ }
+    return setting;
+  }
+  const cycleQuality = () => setQuality(SETTINGS[(SETTINGS.indexOf(setting) + 1) % SETTINGS.length]);
+  // the button's text
+  const label = () => "Lighting: " + setting[0].toUpperCase() + setting.slice(1) + (setting === "auto" ? " (" + level()[0].toUpperCase() + level().slice(1) + ")" : "");
+  // a new game starts auto at full again
+  function reset() { autoLevel = 0; slowSince = 0; slowAvg = -1; }
+  // auto: called after every frame with its steady time (less what it spent baking). Steady means a smoothed time
+  // above 40 ms for 5 s on frames that lit anything and baked nothing: then one level down (full, simple, off), and
+  // never back up within the game
+  function watch(ms, bakeFrame, now) {
+    if (setting !== "auto" || !gr || bakeFrame || autoLevel >= LEVELS.length - 1 || ms > 1000) return;
+    slowAvg = slowAvg < 0 ? ms : slowAvg * 0.9 + ms * 0.1;
+    if (slowAvg <= 40) { slowSince = 0; return; }
+    if (!slowSince) { slowSince = now; return; }
+    if (now - slowSince >= 5000) { autoLevel++; slowSince = 0; slowAvg = -1; if (typeof console !== "undefined") console.info("lighting: slow frames, now " + level()); }
+  }
   function timing(reset) {
-    const out = { tod: OV.tod, quality, frames: stats.n, avgMs: stats.n ? +(stats.sum / stats.n).toFixed(2) : 0, maxMs: +stats.max.toFixed(2),
+    const out = { tod: OV.tod, quality: setting, level: level(), frames: stats.n, avgMs: stats.n ? +(stats.sum / stats.n).toFixed(2) : 0, maxMs: +stats.max.toFixed(2),
       lights: stats.n ? Math.round(stats.lights / stats.n) : 0, rims: stats.n ? Math.round(stats.rims / stats.n) : 0, rimBakes: stats.rimBakes,
       part: stats.part.map((v) => stats.n ? +(v / stats.n).toFixed(2) : 0) };
     if (reset) { stats.part = [0, 0, 0, 0]; stats.n = 0; stats.sum = 0; stats.max = 0; stats.lights = 0; stats.rims = 0; stats.rimBakes = 0; }
     return out;
   }
   return {
-    GRADE, begin, active, ground, groundRatio, gradeCanvas, gradeSprite, add, flash, addLocal, unit, once, apply, lightSprite, setQuality, timing,
-    get quality() { return quality; }, get frame() { return frameNo; }, get lights() { return L; },
+    GRADE, begin, onGradeChange(f) { onGrade = f; }, gradeKey: () => level() === "full" ? "full" : "lite", active, sprite, setQuality, cycleQuality, label, reset, watch, collecting: () => collect, ground, groundRatio, gradeCanvas, gradeSprite, add, flash, addLocal, unit, once, apply, lightSprite, timing,
+    get quality() { return setting; }, get level() { return level(); }, get frame() { return frameNo; }, get lights() { return L; },
   };
 })();

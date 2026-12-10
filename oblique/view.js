@@ -331,7 +331,7 @@ const OV = (() => {
     const bob = e.air ? Math.sin(now / 1000 * 1.6 + e.id) * 1.5 : 0;
     const X = x == null ? e.x : x, Y = (y == null ? e.y : y) - (e.air ? ly : 0) + bob;
     if (ov) drawOver(ctx, d, e.kind, col, dir, st, ov, 0, X, Y);
-    ctx.drawImage(sp.cv, X - sp.ax / sp.k, Y - sp.ay / sp.k, sp.cv.width / sp.k, sp.cv.height / sp.k);
+    ctx.drawImage(lightSprite(sp.cv), X - sp.ax / sp.k, Y - sp.ay / sp.k, sp.cv.width / sp.k, sp.cv.height / sp.k);
     if (ov) drawOver(ctx, d, e.kind, col, dir, st, ov, 1, X, Y);
     let ls = null;
     const lstate = () => ls || (ls = Object.assign(drawState(d, col, dir, st, variantOf(d, e)), { now: now / 1000, e }));
@@ -395,6 +395,7 @@ const OV = (() => {
   function bldBox(d, n) { const D = n / S; return { pl: 14 + (d.pad && d.pad.l || 0), pr: 14 + Math.max(16, (d.h || 60) * OB.SHX * 0.6) + (d.pad && d.pad.r || 0), up: (d.h || 60) * C + 20, dn: 10, D }; }
   function bldState(d, e, col, n) { return { col, n, s: n / T, D: n / S, t: 0, stage: "done", p: 1, v: "", dmg: 0, e }; }
   // damage, baked in buckets (README: Damage): 0 at 80 % health or more, 1 from 60 %, 2 from 40 %, 3 from 20 %, 4 below
+  const lightSprite = (cv) => typeof LIGHT !== "undefined" ? LIGHT.sprite(cv) : cv;      // (lighting.js: graded for the lighter modes)
   const dmgOf = (hp) => hp >= 0.8 ? 0 : hp >= 0.6 ? 1 : hp >= 0.4 ? 2 : hp >= 0.2 ? 3 : 4;
   // bake a building drawing (body, or consBody at a step) with its shadow under it: the shadow first, flattened onto
   // the ground at the building's own alpha, then the drawing over it
@@ -404,7 +405,7 @@ const OV = (() => {
   const gradeNow = () => typeof LIGHT !== "undefined" && LIGHT.groundRatio() || null;
   let gkFor = null, gkMemo = "";
   function gradeKey() {
-    const f = (typeof LIGHT !== "undefined" ? LIGHT.quality : "") + (todForce || todMap);
+    const f = (typeof LIGHT !== "undefined" ? LIGHT.gradeKey() : "") + (todForce || todMap);
     if (f !== gkFor) { gkFor = f; const c = gradeNow(); gkMemo = c ? "|g" + c.map(Math.round).join(",") : ""; }
     return gkMemo;
   }
@@ -507,7 +508,7 @@ const OV = (() => {
         if (!sp) { sp = consSprite(e.kind, col, n, step, true); used = step; }
         st.pq = used / CONS_STEPS;                                                        // the step the body shown was baked at
         const w = sp.cv.width / sp.k, h = sp.cv.height / sp.k, x0 = X - sp.ax / sp.k, y0 = Y - sp.ay / sp.k;
-        ctx.drawImage(sp.cv, x0, y0, w, h);
+        ctx.drawImage(lightSprite(sp.cv), x0, y0, w, h);
         if (!o.mask) e._obT = [sp, y0, null, 0];
         const lit = typeof LIGHT !== "undefined" && LIGHT.active() && LIGHT.once(e);
         if (lit && sp.lights) LIGHT.addLocal(sp.lights, { x: X, y: Y, own: e.id });
@@ -530,7 +531,7 @@ const OV = (() => {
     }
     const sp = o.ghost ? (bldSprite(e.kind, col, n, v, false) || bldSprite(e.kind, col, n, v, true)) : bldSpriteDmg(e.kind, col, n, v, dmg);
     const w = sp.cv.width / sp.k, h = sp.cv.height / sp.k, x0 = X - sp.ax / sp.k, y0 = Y - sp.ay / sp.k;
-    ctx.drawImage(sp.cv, x0, y0, w, h);
+    ctx.drawImage(lightSprite(sp.cv), x0, y0, w, h);
     const emits = [];
     if (!o.mask) e._obT = [sp, y0, null, 0];
     if (o.mask) {                                                   // (a silhouette's mask: the body and turret only)
@@ -547,7 +548,7 @@ const OV = (() => {
       const st = turretState(e, d, now), dir = dirOf(e.face || 0);
       const ts = bldTurret(e.kind, col, dir, st, false) || bldTurret(e.kind, col, dir, { pose: "idle", i: 0, f: 0, n: 1 }, true);
       const [tx, ty] = turretAt(e, d.turret);
-      ctx.drawImage(ts.cv, tx - ts.ax / ts.k, ty - ts.ay / ts.k, ts.cv.width / ts.k, ts.cv.height / ts.k);
+      ctx.drawImage(lightSprite(ts.cv), tx - ts.ax / ts.k, ty - ts.ay / ts.k, ts.cv.width / ts.k, ts.cv.height / ts.k);
       e._obT[2] = ts; e._obT[3] = ty - ts.ay / ts.k;
       if (lit && ts.lights) LIGHT.addLocal(ts.lights, { x: X + d.turret.at[0], y: Y + d.turret.at[1] * S, z0: d.turret.at[2], own: e.id });
     }
@@ -636,11 +637,11 @@ const OV = (() => {
     // loop (live(p, { v, t, layer }) draws layer "add", the glows, and "over", the rest), else drawn every frame
     const d = OB.PROPS[kind];
     const sp = d && d.liveBake && base.k === K ? propFrame(kind, v, Math.floor((performance.now() / 1000 % d.liveBake.period) / d.liveBake.period * d.liveBake.n) % d.liveBake.n, base) || base : base;
-    ctx.drawImage(sp.cv, x - sp.ax / sp.k * s, y - sp.ay / sp.k * s, sp.cv.width / sp.k * s, sp.cv.height / sp.k * s);
+    ctx.drawImage(lightSprite(sp.cv), x - sp.ax / sp.k * s, y - sp.ay / sp.k * s, sp.cv.width / sp.k * s, sp.cv.height / sp.k * s);
     if (d && d.live && !d.liveBake) { const p = new OB.Pen(ctx, s, x, y, "lit"); d.live(p, { v, t: performance.now() / 1000 }); p.flush(); }
     // and its light (a vent's glow), if the art gives one (p.light in its drawing, or lights({ v, t }))
-    if (d && sp.lights && typeof LIGHT !== "undefined" && LIGHT.active()) LIGHT.addLocal(sp.lights, { x, y, yaw: 0, sc: s });
-    if (d && d.lights && typeof LIGHT !== "undefined" && LIGHT.active()) {
+    if (d && sp.lights && typeof LIGHT !== "undefined" && LIGHT.collecting()) LIGHT.addLocal(sp.lights, { x, y, yaw: 0, sc: s });
+    if (d && d.lights && typeof LIGHT !== "undefined" && LIGHT.collecting()) {
       let list = null;
       try { list = d.lights({ v, t: performance.now() / 1000 }); } catch (err) { artError(kind, "lights", err); }
       if (list) LIGHT.addLocal(list, { x, y, yaw: 0, sc: s });
@@ -799,7 +800,9 @@ const OV = (() => {
   const ft = { n: 0, sum: 0, max: 0, hist: [], st: [], bakeF: 0 };
   function frameTime(ms) {
     ft.n++; ft.sum += ms; ft.max = Math.max(ft.max, ms); ft.hist.push(ms); if (ft.hist.length > 600) ft.hist.shift();
-    ft.st.push(Math.max(0, ms - spent)); if (ft.st.length > 600) ft.st.shift(); if (baked) ft.bakeF++;
+    const st = Math.max(0, ms - spent);
+    ft.st.push(st); if (ft.st.length > 600) ft.st.shift(); if (baked) ft.bakeF++;
+    return st;
   }
   function timing(reset) {
     const qs = (a) => { const h = a.slice().sort((x, y) => x - y); return (p) => h.length ? +h[Math.min(h.length - 1, Math.floor(h.length * p))].toFixed(2) : 0; };
@@ -822,7 +825,7 @@ const OV = (() => {
     beginFrame, get K() { return K; }, setScale, unitSprite, unitShadow, unitState, spriteFor, drawUnit, drawUnitShadow, muzzle,
     bldSprite, bldTurret, drawBuilding, bldTop, consDefault, propSprite, drawProp, terrainTree, drawTree, treeHeight, opaqueTop,
     beginBoxes, addBox, endBoxes, unitBox, pick, center, silhouette,
-    measure, measureFallback, frameTime, timing, clear() { cache.clear(); old = null; pixels = 0; seen.clear(); preHi.length = 0; preLo.length = 0; preBg.length = 0; },
+    measure, measureFallback, frameTime, get baking() { return baked > 0; }, timing, clear() { cache.clear(); old = null; pixels = 0; seen.clear(); preHi.length = 0; preLo.length = 0; preBg.length = 0; },
     prebakeKinds, bakeAhead,
     get boxes() { return boxes; },
   };
