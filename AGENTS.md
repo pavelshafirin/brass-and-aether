@@ -181,7 +181,9 @@ little in an attack-move test (Thornweaver, Stormcaller, Marksman).
   in online games send the same messages.
 * **New order behaviour:** `update_unit` in the `game_c.js` section dispatches on `u.order.t`.
 * **AI behaviour:** the `ai.js` section. The AI only acts through `this.cmd({...})`, the same commands as a player.
-  `think()` runs economy, build order, production, then `detection`, `worker_safety`, `army_control` (which calls
+  `think()` runs economy, build order, production (with `caster_need`: a minimum of the plan's `casters`), then
+  `detection` and `flare_think` (the Concord's Signal Flare: over shown cloak at home, and every 3 minutes at the enemy's
+  tech), `worker_safety` (workers run from raids, and fight Veilblades a detector shows), `army_control` (which calls
   `regroup_think`: an attacking army stops to mend after a costly fight), `harass_think`, `drop_think` (Dropship raids
   for plans with `drops`) and `micro`. What each level does is in `LEVELS` and `SKILL`. Units with an entry in
   `ai.role` (scout, raid, flee, wounded, det, drop, or any tag of your own such as `"script"`) are left alone by the
