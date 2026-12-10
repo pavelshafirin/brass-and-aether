@@ -847,6 +847,9 @@ function onSnap(m) {
   }
   if (!G.defeated && !G.defeatPending && !G.over && m.p[G.me] && !m.p[G.me].alive) { G.defeatPending = true; setTimeout(() => G && !G.over && showDefeat(), 600); }
   const seen = new Set(), gone = G.gone = new Map();
+  // entities hit by their own side since the last snapshot (you attacking your own building): no alert for those
+  const ownHit = new Set();
+  for (const ev of m.ev) if (ev[0] === "ff") ownHit.add(ev[1]);
   for (const a of m.e) {
     const [id, kind, owner, x, y, hp, face, fl, extra, det, tface, ab] = a;
     let e = G.ents.get(id);
@@ -879,7 +882,7 @@ function onSnap(m) {
       }
       e.sx = e.bx ?? e.x; e.sy = e.by ?? e.y; e.tx = x; e.ty = y; e.sf = e.face; e.tf = face;
       if (tface != null) { e.tsf = e.turret == null ? tface : e.turret; e.ttf = tface; }
-      if (owner === G.me && hp < e.hp && !e.isRes) underAttack(e);
+      if (owner === G.me && hp < e.hp && !e.isRes && !ownHit.has(id)) underAttack(e);
       if (hp < e.hp && !e.isRes) { if (e.isBld && hp < e.hp - 8 && Math.random() < 0.5) debris(x + (Math.random() - 0.5) * e.w * T * 0.6, y + (Math.random() - 0.5) * e.h * T * 0.4, 3); }
       if (!e.isRes || isVisible(e.x, e.y)) e.hp = hp;     // remembered amount until scouted again
       e.fl = fl; e.extra = extra; e.owner = owner; e.det = det || 0;
@@ -2461,7 +2464,10 @@ function currentButtons() {
     slots[14] = { kind: "cancel", icon: R.icon("cancel"), hotkey: "Escape", name: "Cancel Construction", desc: "Demolish and refund 75%.", act: "cancelBuild" };
     return slots;
   }
-  if (d.dmg && d.range) slots[3] = { kind: "attack", icon: R.icon("attack"), hotkey: "A", name: "Attack", desc: "Pick a target for this defence to focus.", act: "target", cmd: "amove" };
+  if (d.dmg && d.range) {
+    slots[1] = { kind: "stop", icon: R.icon("stop"), hotkey: "S", name: "Stop", desc: "Stop shooting the current target. The defence goes back to firing at whatever enemy comes near.", act: "stop" };
+    slots[3] = { kind: "attack", icon: R.icon("attack"), hotkey: "A", name: "Attack", desc: "Pick a target for this defence to focus.", act: "target", cmd: "amove" };
+  }
   if (d.brood) {
     const hol = sel.filter((e) => e.kind === b.kind && !(e.extra && e.extra.p !== undefined));
     const best = Math.max(0, ...hol.map((e) => (e.extra && e.extra.ch) || 0));
