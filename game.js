@@ -453,6 +453,13 @@ function esc(s) { return String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<
 // =====================================================================================
 const canvas = $("view");
 const ctx = canvas.getContext("2d");
+// The fog of war is its own layer over the view (#fogLayer: one pixel per tile, which the browser's compositor
+// stretches and smooths, placed with the camera every frame), and what goes over the fog (the tutorial's and a
+// co-op mission's markers, the selection box, the order's label) is drawn on #overLayer. Stretching the fog over the
+// whole view on the page's own canvas cost as much as drawing the ground. ?foglayer=0 draws it on the canvas.
+const fogLayer = $("fogLayer"), overLayer = $("overLayer"), octx = overLayer.getContext("2d");
+const FOG_DOM = !/[?&]foglayer=0\b/.test(location.search);
+if (!FOG_DOM) { fogLayer.style.display = "none"; overLayer.style.display = "none"; }
 const mm = $("minimap");
 const mctx = mm.getContext("2d");
 
@@ -562,6 +569,10 @@ function startGame(m) {
   G.fogCanvas = document.createElement("canvas"); G.fogCanvas.width = w; G.fogCanvas.height = h;
   G.fogCtx = G.fogCanvas.getContext("2d");
   G.fogImg = G.fogCtx.createImageData(w, h);
+  if (FOG_DOM) {
+    fogLayer.width = w; fogLayer.height = h; fogLayer.style.width = w + "px"; fogLayer.style.height = h + "px";
+    fogLayer.style.visibility = "hidden"; fogLayer.at = "";            // (shown once the first fog is in it)
+  }
   // the Court's main resource is Aetherium, so it goes first in the top bar
   const resC = $("rCoal").parentElement, resA = $("rAether").parentElement;
   if (G.faction === "court") { resC.parentElement.insertBefore(resA, resC); resA.title = "Aetherium (main resource)"; resC.title = "Coal (tech resource)"; }
@@ -671,12 +682,119 @@ function terrainDone(m) {
   TW.pending = null;
   if (m.err) { console.warn("terrain worker:", m.err); terrainFail(m.err); return; }
   const cv = m.bm;
-  if (m.glow) cv.glow = m.glow;
+  if (m.glow) { cv.glow = m.glow; if (m.cells) m.glow.cells = m.cells; }
   cv.trees = m.trees;
   OV.seedTrees(m.trees2);
   const t = { cv, treeAt: p.key[0] === "o" ? treeIndex(m.trees) : null };
   if (p.key === terrainKey()) useTerrain(p.key, t);
   else { G.terrainKeep.set(p.key, t); paintTerrain(); }      // (the view moved on meanwhile: paint what it wants now)
+}
+// The ground on screen, kept at the view's own scale. Drawing the whole ground scaled to the view every frame was a
+// third of a frame on a software renderer (a scaled or sub-pixel blit filters every pixel it writes), the lava's
+// pulsing glow over it another third. So the ground is cut into tiles of GTILE device pixels, each painted once at
+// the view's scale, glow included, and drawn at whole pixels (a plain copy). The glow pulses between GLOW_LO and
+// GLOW_HI: a tile with glow in it is kept twice, with the glow added at each, and the bright copy is laid over the
+// dim one at the pulse's strength (a mix of the two is the glow added at that strength). The tiles are the same
+// pixels the direct drawing gave. They are dropped when the ground, the zoom or the pixel ratio changes; while the
+// zoom eases, and for a tile not made yet (a few are made a frame, the ones round the view in spare time), that part
+// is drawn directly as before. ?groundcache=0 turns it off.
+const GTILE = 512, GLOW_LO = 0.45, GLOW_HI = 0.7, GTILE_MAX = 64;          // (64 tiles: 64 MB)
+const GC = { src: null, ver: -1, K: 0, tiles: new Map(), cells: null, made: 0, direct: 0, off: /[?&]groundcache=0\b/.test(location.search) };
+const glowAt = (now) => 0.575 + 0.125 * Math.sin(now / 1400);
+// which 64 px cells of the map have any glow in them (tiles without any keep one copy): sent by the terrain worker
+// with the ground, or worked out here once
+function glowCells(gl) {
+  if (gl.cells) return gl.cells;
+  try {
+    const c = document.createElement("canvas"); c.width = gl.width; c.height = gl.height;
+    const g = c.getContext("2d"); g.drawImage(gl, 0, 0);
+    return (gl.cells = R.glowCellsOf(g.getImageData(0, 0, gl.width, gl.height).data, gl.width, gl.height, gl.width / (G.w * T)));
+  } catch (e) { return null; }
+}
+function groundTile(i, j, K, MW, MH) {
+  const src = G.terrainCanvas, gl = src.glow, w = Math.min(GTILE, MW - i * GTILE), h = Math.min(GTILE, MH - j * GTILE);
+  const mw = G.w * T, mh = G.h * T;
+  // the tile's map rect, 2 px wider so the filtering at its edge sees the same neighbours as a whole-view draw
+  const x0 = Math.max(0, i * GTILE / K - 2), y0 = Math.max(0, j * GTILE / K - 2);
+  const x1 = Math.min(mw, (i * GTILE + w) / K + 2), y1 = Math.min(mh, (j * GTILE + h) / K + 2);
+  const mk = () => {
+    const c = document.createElement("canvas"); c.width = w; c.height = h;
+    const g = c.getContext("2d"); g.setTransform(K, 0, 0, K, -i * GTILE, -j * GTILE);
+    g.drawImage(src, x0, y0, x1 - x0, y1 - y0, x0, y0, x1 - x0, y1 - y0);
+    return [c, g];
+  };
+  const [cv, g] = mk();
+  let hi = null;
+  if (gl) {
+    const cells = GC.cells, gs = gl.width / mw;
+    let any = !cells;
+    if (cells) for (let cy = Math.max(0, Math.floor(y0 / 64) - 1); !any && cy <= Math.min(cells.h - 1, Math.floor(y1 / 64) + 1); cy++)
+      for (let cx = Math.max(0, Math.floor(x0 / 64) - 1); cx <= Math.min(cells.w - 1, Math.floor(x1 / 64) + 1); cx++) if (cells.bits[cy * cells.w + cx]) { any = true; break; }
+    if (any) {
+      const hg = mk()[1];
+      for (const [c2, a] of [[g, GLOW_LO], [hg, GLOW_HI]]) {
+        c2.globalCompositeOperation = "lighter"; c2.globalAlpha = a;
+        c2.drawImage(gl, x0 * gs, y0 * gs, (x1 - x0) * gs, (y1 - y0) * gs, x0, y0, x1 - x0, y1 - y0);
+      }
+      hi = hg.canvas;
+    }
+  }
+  return { cv, hi, used: 0 };
+}
+// draw the ground in view. ctx is in the world transform: scale K, translated by whole device pixels (tx, ty).
+// Returns false when the caller is to draw it directly instead (while the zoom eases).
+function drawGround(ctx, K, tx, ty, now) {
+  const src = G.terrainCanvas;
+  if (G.zoomT != null || GC.off) return false;
+  if (GC.src !== src || GC.ver !== (G.terrainVer || 0) || GC.K !== K) {
+    GC.tiles.clear(); GC.src = src; GC.ver = G.terrainVer || 0; GC.K = K;
+    GC.cells = src.glow ? glowCells(src.glow) : null;
+  }
+  const MW = Math.ceil(G.w * T * K), MH = Math.ceil(G.h * T * K), NI = Math.ceil(MW / GTILE), NJ = Math.ceil(MH / GTILE);
+  const i0 = Math.max(0, Math.floor(-tx / GTILE)), j0 = Math.max(0, Math.floor(-ty / GTILE));
+  const i1 = Math.min(NI - 1, Math.floor((canvas.width - tx - 1) / GTILE)), j1 = Math.min(NJ - 1, Math.floor((canvas.height - ty - 1) / GTILE));
+  const t0 = performance.now(), glowA = src.glow ? (glowAt(now) - GLOW_LO) / (GLOW_HI - GLOW_LO) : 0;
+  let made = 0;
+  ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0);
+  for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) {
+    const key = j * 4096 + i;
+    let t = GC.tiles.get(key);
+    // (made a few a frame: at least one, more while it is quick)
+    if (!t && (made === 0 || performance.now() - t0 < 4)) { t = groundTile(i, j, K, MW, MH); GC.tiles.set(key, t); made++; GC.made++; }
+    if (t) {
+      t.used = now;
+      ctx.drawImage(t.cv, tx + i * GTILE, ty + j * GTILE);
+      if (t.hi && glowA > 0.002) { ctx.globalAlpha = Math.min(1, glowA); ctx.drawImage(t.hi, tx + i * GTILE, ty + j * GTILE); ctx.globalAlpha = 1; }
+    } else {
+      // not made yet: this part directly, as the whole view used to be drawn
+      GC.direct++;
+      ctx.setTransform(K, 0, 0, K, tx, ty);
+      const x0 = i * GTILE / K, y0 = j * GTILE / K, x1 = Math.min(G.w * T, (i + 1) * GTILE / K), y1 = Math.min(G.h * T, (j + 1) * GTILE / K);
+      ctx.drawImage(src, x0, y0, x1 - x0, y1 - y0, x0, y0, x1 - x0, y1 - y0);
+      if (src.glow) {
+        const gl = src.glow, gs = gl.width / (G.w * T);
+        ctx.globalCompositeOperation = "lighter"; ctx.globalAlpha = glowAt(now);
+        ctx.drawImage(gl, x0 * gs, y0 * gs, (x1 - x0) * gs, (y1 - y0) * gs, x0, y0, x1 - x0, y1 - y0);
+        ctx.globalAlpha = 1; ctx.globalCompositeOperation = "source-over";
+      }
+      ctx.setTransform(1, 0, 0, 1, 0, 0);
+    }
+  }
+  ctx.restore();
+  // spare time: the ring round the view, so a pan doesn't wait for its tiles; and never more than GTILE_MAX kept
+  if (!made && performance.now() - t0 < 3) {
+    ring: for (let j = Math.max(0, j0 - 1); j <= Math.min(NJ - 1, j1 + 1); j++) for (let i = Math.max(0, i0 - 1); i <= Math.min(NI - 1, i1 + 1); i++) {
+      const key = j * 4096 + i;
+      if (!GC.tiles.has(key)) { const t = groundTile(i, j, K, MW, MH); t.used = now; GC.tiles.set(key, t); GC.made++; break ring; }
+    }
+  }
+  // (a tile with glow counts twice: it is kept twice)
+  let held = 0; for (const t of GC.tiles.values()) held += t.hi ? 2 : 1;
+  if (held > GTILE_MAX) {
+    const old = [...GC.tiles].sort((a, b) => a[1].used - b[1].used);
+    for (let k = 0; k < old.length && held > GTILE_MAX; k++) { held -= old[k][1].hi ? 2 : 1; GC.tiles.delete(old[k][0]); }
+  }
+  return true;
 }
 // switching the view mid-game: repaint the ground (the baked sprites are kept: switching back is then instant, not a
 // minute of re-baking; they are the same at the same zoom)
@@ -801,6 +919,7 @@ function resize() {
   document.documentElement.style.setProperty("--k", UIK);
   canvas.width = innerWidth * devicePixelRatio;
   canvas.height = innerHeight * devicePixelRatio;
+  if (FOG_DOM) { overLayer.width = canvas.width; overLayer.height = canvas.height; overLayer.dirty = false; }
   if (G) { G.cam.z = UIK * G.zoom; clampCam(); }
 }
 function hudPx() { return 200 * UIK; }
@@ -1063,7 +1182,7 @@ function computeFog() {
     G.fogSum = sum;
     G.fogCtx.putImageData(G.fogImg, 0, 0);
     if (!G.fogSoft) {
-      G.fogBlurCv = document.createElement("canvas"); G.fogBlurCv.width = w; G.fogBlurCv.height = h;
+      G.fogBlurCv = FOG_DOM ? fogLayer : document.createElement("canvas"); G.fogBlurCv.width = w; G.fogBlurCv.height = h;
       G.fogBlurImg = G.fogBlurCv.getContext("2d").createImageData(w, h); G.fogTmp = new Float32Array(w * h);
     }
     const bp = G.fogBlurImg.data, tmp = G.fogTmp;
@@ -1078,6 +1197,7 @@ function computeFog() {
     }
     G.fogBlurCv.getContext("2d").putImageData(G.fogBlurImg, 0, 0);
     G.fogSoft = G.fogBlurCv;
+    if (FOG_DOM) fogLayer.style.visibility = "visible";
   }
   // minimap masks: where we currently see (colour), and where we've never been (darkened)
   const vp = G.visImg.data, up = G.unexImg.data;
@@ -3018,27 +3138,32 @@ function auraHighlight() {
   for (const id of G.sel) { const e = G.ents.get(id); if (e && e.isBld && e.owner === G.me && trains(e.kind) && !(e.extra && e.extra.p !== undefined)) return true; }
   return false;
 }
-// the soft fill is a radial gradient cached per radius / look and drawn translated, so no gradient is made per frame
+// a Tenement's reach: a soft ring round it (brighter, with a pulsing edge, while it matters: auraHighlight)
 const auraGrads = new Map();
 function auraRing(x, y, rr, hl, t) {
-  const key = rr + (hl ? "h" : "");
-  let g = auraGrads.get(key);
-  if (!g) {
-    g = ctx.createRadialGradient(0, 0, rr * (hl ? 0.35 : 0.55), 0, 0, rr);
-    if (hl) { g.addColorStop(0, "rgba(236,208,138,0)"); g.addColorStop(0.8, "rgba(236,208,138,.13)"); g.addColorStop(1, "rgba(236,208,138,.24)"); }
-    else { g.addColorStop(0, "rgba(236,208,138,0)"); g.addColorStop(0.85, "rgba(236,208,138,.07)"); g.addColorStop(1, "rgba(236,208,138,0)"); }
-    auraGrads.set(key, g);
+  // the soft fill (and the faint dashed ring) is a sprite made once per radius, look and scale, drawn at whole device
+  // pixels: filling a gradient disc this size cost a millisecond or two a frame per Tenement
+  const K = ctx.getTransform().a, key = rr + (hl ? "h" : "") + K;
+  let sp = auraGrads.get(key);
+  if (!sp) {
+    const n = Math.ceil(rr * K) + 2, cv = document.createElement("canvas"); cv.width = cv.height = 2 * n;
+    const g = cv.getContext("2d"); g.setTransform(K, 0, 0, K, n, n);
+    const gr = g.createRadialGradient(0, 0, rr * (hl ? 0.35 : 0.55), 0, 0, rr);
+    if (hl) { gr.addColorStop(0, "rgba(236,208,138,0)"); gr.addColorStop(0.8, "rgba(236,208,138,.13)"); gr.addColorStop(1, "rgba(236,208,138,.24)"); }
+    else { gr.addColorStop(0, "rgba(236,208,138,0)"); gr.addColorStop(0.85, "rgba(236,208,138,.07)"); gr.addColorStop(1, "rgba(236,208,138,0)"); }
+    g.fillStyle = gr; g.beginPath(); g.arc(0, 0, rr, 0, R.TAU); g.fill();
+    if (!hl) { g.setLineDash([3, 9]); g.strokeStyle = "rgba(236,208,138,.22)"; g.lineWidth = 1.5; g.beginPath(); g.arc(0, 0, rr, 0, R.TAU); g.stroke(); }
+    if (auraGrads.size > 24) auraGrads.clear();
+    auraGrads.set(key, sp = { cv, n });
   }
-  ctx.save(); ctx.translate(x, y);
-  ctx.fillStyle = g; ctx.beginPath(); ctx.arc(0, 0, rr, 0, R.TAU); ctx.fill();
+  const m = ctx.getTransform();
+  ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0);
+  ctx.drawImage(sp.cv, Math.round(x * m.a + m.e) - sp.n, Math.round(y * m.d + m.f) - sp.n);
+  ctx.restore();
   if (hl) {
     ctx.strokeStyle = `rgba(250,222,150,${0.62 + 0.18 * Math.sin(t * 3)})`; ctx.lineWidth = 2;
-    ctx.beginPath(); ctx.arc(0, 0, rr, 0, R.TAU); ctx.stroke();
-  } else {
-    ctx.setLineDash([3, 9]); ctx.strokeStyle = "rgba(236,208,138,.22)"; ctx.lineWidth = 1.5;
-    ctx.beginPath(); ctx.arc(0, 0, rr, 0, R.TAU); ctx.stroke(); ctx.setLineDash([]);
+    ctx.beginPath(); ctx.arc(x, y, rr, 0, R.TAU); ctx.stroke();
   }
-  ctx.restore();
 }
 // selection colours: your own green, an ally's blue, everyone else's red
 function selCol(e) { return e.owner === G.me ? "#7dff6a" : isFriend(e.owner) ? "#6cf" : "#ff5a4a"; }
@@ -3663,22 +3788,28 @@ function frame(now) {
   if (OV.on) { OV.beginFrame(z * dpr); OV.beginBoxes(); }
   const lit = LIGHT.begin(now);           // the oblique view lit by the hour (lighting.js): not by day, not top-down
   let obAfter = null;
-  ctx.setTransform(1, 0, 0, 1, 0, 0);
-  ctx.fillStyle = "#0b0806"; ctx.fillRect(0, 0, canvas.width, canvas.height);
   // camera shake from a big blast nearby: a quick decaying jitter of the whole world layer (screen pixels)
   let shx = 0, shy = 0;
   if (G.shake > 0.05) { shx = (Math.random() - 0.5) * G.shake * 2; shy = (Math.random() - 0.5) * G.shake * 2; G.shake *= Math.exp(-dt * 9); } else G.shake = 0;
-  ctx.setTransform(z * dpr, 0, 0, z * dpr, (-G.cam.x * z + shx) * dpr, (-G.cam.y * z + shy) * dpr);
+  // the world layer is moved by whole device pixels (at most half a pixel off the camera): the ground's tiles are
+  // then plain copies (drawGround), and the fog layer goes exactly with it
+  const K = z * dpr, wtx = Math.round((-G.cam.x * z + shx) * dpr), wty = Math.round((-G.cam.y * z + shy) * dpr);
   const vx0 = G.cam.x, vy0 = G.cam.y, vw = viewW(), vh = viewH();
   const sx = Math.max(0, vx0), sy = Math.max(0, vy0);
   const sw = Math.min(G.w * T, vx0 + vw) - sx, sh = Math.min(G.h * T, vy0 + vh) - sy;
-  if (sw > 0 && sh > 0) ctx.drawImage(G.terrainCanvas, sx, sy, sw, sh, sx, sy, sw, sh);
-  // volcanic maps: the terrain's glow layer (lava, embers, hot cracks) laid over it additively, slowly pulsing
-  if (sw > 0 && sh > 0 && G.terrainCanvas.glow) {
-    const gl = G.terrainCanvas.glow, gs = gl.width / (G.w * T);
-    ctx.globalCompositeOperation = "lighter"; ctx.globalAlpha = 0.575 + 0.125 * Math.sin(now / 1400);
-    ctx.drawImage(gl, sx * gs, sy * gs, sw * gs, sh * gs, sx, sy, sw, sh);
-    ctx.globalAlpha = 1; ctx.globalCompositeOperation = "source-over";
+  // the dark beyond the map's edge (only when the view reaches past it: the ground covers the rest)
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  if (wtx > 0 || wty > 0 || wtx + G.w * T * K < canvas.width + 1 || wty + G.h * T * K < canvas.height + 1) { ctx.fillStyle = "#0b0806"; ctx.fillRect(0, 0, canvas.width, canvas.height); }
+  ctx.setTransform(K, 0, 0, K, wtx, wty);
+  if (sw > 0 && sh > 0 && !drawGround(ctx, K, wtx, wty, now)) {
+    ctx.drawImage(G.terrainCanvas, sx, sy, sw, sh, sx, sy, sw, sh);
+    // volcanic maps: the terrain's glow layer (lava, embers, hot cracks) laid over it additively, slowly pulsing
+    if (G.terrainCanvas.glow) {
+      const gl = G.terrainCanvas.glow, gs = gl.width / (G.w * T);
+      ctx.globalCompositeOperation = "lighter"; ctx.globalAlpha = glowAt(now);
+      ctx.drawImage(gl, sx * gs, sy * gs, sw * gs, sh * gs, sx, sy, sw, sh);
+      ctx.globalAlpha = 1; ctx.globalCompositeOperation = "source-over";
+    }
   }
   const vis = (x, y, pad) => x + pad > vx0 && x - pad < vx0 + vw && y + pad > vy0 && y - pad < vy0 + vh;
 
@@ -3982,34 +4113,51 @@ function frame(now) {
     }
     if (D.buildings[kind].range) rangeRing((tx + s / 2) * T, (ty + s / 2) * T, D.buildings[kind].range * T, "255,220,120", 1);
   }
-  // fog
-  ctx.imageSmoothingEnabled = true;
-  {
+  // map edge
+  ctx.strokeStyle = "#000"; ctx.lineWidth = 6; ctx.strokeRect(-3, -3, G.w * T + 6, G.h * T + 6);
+  // fog: its layer placed with the world (whole device pixels, as the canvas), or drawn here (?foglayer=0)
+  if (FOG_DOM) {
+    const at = `matrix(${T * z},0,0,${T * z},${wtx / dpr},${wty / dpr})`;
+    if (fogLayer.at !== at) { fogLayer.at = at; fogLayer.style.transform = at; }
+  } else {
+    ctx.imageSmoothingEnabled = true;
     // only the tiles on screen (plus a margin so the smoothed edge stays right)
     const fx = Math.max(0, Math.floor(vx0 / T) - 1), fy = Math.max(0, Math.floor(vy0 / T) - 1);
     const fw = Math.min(G.w, Math.ceil((vx0 + vw) / T) + 1) - fx, fh = Math.min(G.h, Math.ceil((vy0 + vh) / T) + 1) - fy;
-    if (fw > 0 && fh > 0) {
-      ctx.drawImage(G.fogSoft || G.fogCanvas, fx, fy, fw, fh, fx * T, fy * T, fw * T, fh * T);
-    }
+    if (fw > 0 && fh > 0) ctx.drawImage(G.fogSoft || G.fogCanvas, fx, fy, fw, fh, fx * T, fy * T, fw * T, fh * T);
   }
-  // map edge
-  ctx.strokeStyle = "#000"; ctx.lineWidth = 6; ctx.strokeRect(-3, -3, G.w * T + 6, G.h * T + 6);
-  TUT.drawWorld(ctx, now);                // the tutorial's rings round what a lesson is about
-  coopDrawWorld(ctx, now);                // a co-op mission's markers
+  // over the fog: on the canvas over the fog layer (cleared when anything was drawn on it), or on this one
+  const dragBox = G.drag && (Math.abs(G.drag.x1 - G.drag.x0) > 4 || Math.abs(G.drag.y1 - G.drag.y0) > 4);
+  const topNeed = TUT.active() || !!G.coop || dragBox || (G.mode && G.mode.type === "target");
+  let top = ctx;
+  if (FOG_DOM) {
+    top = octx;
+    if (topNeed || overLayer.dirty) { octx.setTransform(1, 0, 0, 1, 0, 0); octx.clearRect(0, 0, overLayer.width, overLayer.height); overLayer.dirty = topNeed; }
+    // (an empty layer is hidden: the compositor would still blend all of it over the screen every frame)
+    if (overLayer.shown !== topNeed) { overLayer.shown = topNeed; overLayer.style.visibility = topNeed ? "visible" : "hidden"; }
+    octx.setTransform(K, 0, 0, K, wtx, wty);
+  }
+  if (topNeed) {
+    TUT.drawWorld(top, now);                // the tutorial's rings round what a lesson is about
+    coopDrawWorld(top, now);                // a co-op mission's markers
+  }
   if (OV.on) OV.endBoxes();
   { const fms = performance.now() - ft0, st = OV.frameTime(fms); if (lit) LIGHT.watch(st, OV.baking, performance.now()); }
   if (OV.on) OV.bakeAhead();                // (what the frame left of its bake budget goes to baking ahead)  // (the world layer's cost, both views: OV.timing() in the console)
 
   // screen space
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-  if (G.drag && (Math.abs(G.drag.x1 - G.drag.x0) > 4 || Math.abs(G.drag.y1 - G.drag.y0) > 4)) {
+  top.setTransform(dpr, 0, 0, dpr, 0, 0);
+  if (dragBox) {
     const d = G.drag;
-    ctx.fillStyle = "rgba(120,255,120,.08)"; ctx.strokeStyle = "#7f7"; ctx.lineWidth = 1;
-    ctx.fillRect(Math.min(d.x0, d.x1), Math.min(d.y0, d.y1), Math.abs(d.x1 - d.x0), Math.abs(d.y1 - d.y0));
-    ctx.strokeRect(Math.min(d.x0, d.x1) + 0.5, Math.min(d.y0, d.y1) + 0.5, Math.abs(d.x1 - d.x0), Math.abs(d.y1 - d.y0));
+    top.fillStyle = "rgba(120,255,120,.08)"; top.strokeStyle = "#7f7"; top.lineWidth = 1;
+    top.fillRect(Math.min(d.x0, d.x1), Math.min(d.y0, d.y1), Math.abs(d.x1 - d.x0), Math.abs(d.y1 - d.y0));
+    top.strokeRect(Math.min(d.x0, d.x1) + 0.5, Math.min(d.y0, d.y1) + 0.5, Math.abs(d.x1 - d.x0), Math.abs(d.y1 - d.y0));
   }
-  TUT.drawScreen(ctx, now);               // and its arrows
-  coopDrawScreen(ctx, now);               // a co-op mission's pointers and objective panel
+  if (topNeed) {
+    TUT.drawScreen(top, now);               // and its arrows
+    coopDrawScreen(top, now);               // a co-op mission's pointers and objective panel
+  }
   // cursor
   // cursor: red reticle to attack (an enemy under it with units selected, or attack-move), green for move-type
   // orders, blue for an ability's target, a gold hand over things you can select (style.css: #view.c-*)
@@ -4024,9 +4172,9 @@ function frame(now) {
   if (canvas.className !== cls) canvas.className = cls;
   LOCK.setTarget(cur);
   if (G.mode && G.mode.type === "target") {
-    ctx.font = "bold 13px Cinzel, serif"; ctx.fillStyle = "#ffe9a8"; ctx.strokeStyle = "#000"; ctx.lineWidth = 3;
+    top.font = "bold 13px Cinzel, serif"; top.fillStyle = "#ffe9a8"; top.strokeStyle = "#000"; top.lineWidth = 3;
     const label = { move: "Move", amove: "Attack", patrol: "Patrol", gather: "Gather", repair: "Repair", rally: "Rally", snipe: "Snipe", unload: "Unload", ground: "Attack Ground", entangle: "Entangle", mirror: "Mirror Step", lightning: "Call Lightning", roots: "Grasping Roots", blight: "Blight", sacrifice: "Sacrifice to the Roost", inferno: "Inferno Sweep" }[G.mode.cmd];
-    ctx.strokeText(label, m.x + 14, m.y + 22); ctx.fillText(label, m.x + 14, m.y + 22);
+    top.strokeText(label, m.x + 14, m.y + 22); top.fillText(label, m.x + 14, m.y + 22);
   }
 
   drawMinimap(now);
@@ -4035,9 +4183,24 @@ function frame(now) {
   renderCard();
 }
 
+// The minimap: the map, vision, resources, remembered buildings and every dot change only with a snapshot, so they
+// are drawn into G.mmBase when one is applied (or the selection changed), and each frame copies that and adds what
+// moves on its own (blinking hit marks, pings, a mission's marks, the camera's frame).
 function drawMinimap(now) {
   const s = 200 / (G.w * T);
+  const selK = G.sel.size + ":" + (G.sel.size ? G.sel.values().next().value : 0);
+  if (!G.mmBase || G.mmK !== G.lastK || G.mmSel !== selK || G.mmBloom !== G.bloomVer) {
+    G.mmK = G.lastK; G.mmSel = selK; G.mmBloom = G.bloomVer;
+    if (!G.mmBase) { G.mmBase = document.createElement("canvas"); G.mmBase.width = G.mmBase.height = 200; }
+    minimapBase(G.mmBase.getContext("2d"), s);
+  }
   mctx.setTransform(1, 0, 0, 1, 0, 0);
+  mctx.drawImage(G.mmBase, 0, 0);
+  minimapLive(now, s);
+}
+function minimapBase(mctx, s) {
+  mctx.setTransform(1, 0, 0, 1, 0, 0);
+  mctx.clearRect(0, 0, 200, 200);
   mctx.imageSmoothingEnabled = true;
   // greyed map everywhere, full colour only where we currently have vision
   mctx.drawImage(G.mmGray, 0, 0);
@@ -4080,6 +4243,8 @@ function drawMinimap(now) {
       if (G.sel.has(e.id)) { mctx.fillStyle = "rgba(255,255,255,.85)"; mctx.fillRect(e.x * s - 0.6, e.y * s - 0.6, 1.2, 1.2); }
     }
   }
+}
+function minimapLive(now, s) {
   // where you are being hit off screen: a red square blinking for two seconds
   if (G.hitMarks) {
     G.hitMarks = G.hitMarks.filter((h) => now - h.t < 2000);
@@ -4192,6 +4357,7 @@ function coopStart(m) {
     }
   }
   R.rails(G.terrainCanvas, co.tracks, T, G.terrain, G.w);         // (paintTerrain repaints them after a view change)
+  G.terrainVer = (G.terrainVer || 0) + 1;                         // (the ground's cached tiles are stale)
   coopHud();
 }
 function coopBlocked(b) { const r = G.coop.rail; for (let i = 0; i < r.length; i++) if (r[i]) b[i] = 3; }
@@ -4389,6 +4555,7 @@ function siegeStart(co) {
     }
   }
   R.roads(G.terrainCanvas, co.roads, T);
+  G.terrainVer = (G.terrainVer || 0) + 1;
   const v = $("coopVoice");
   v.classList.remove("hidden", "on");
   v.querySelector(".nm").textContent = co.speaker;
