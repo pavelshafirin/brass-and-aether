@@ -1,0 +1,515 @@
+// Brass & Aether, oblique view: the part that knows the game. It decides whether the oblique view is on, bakes what
+// the art files registered (OB.unit / OB.building / OB.prop, see oblique/core.js and README.md) into sprites at the
+// screen's scale, picks each unit's pose and frame from its snapshot state, gives the game the 3D muzzle point of
+// every shot, records where everything was drawn so clicks and box selection hit what you see (front to back), draws
+// the player-coloured silhouettes of units hidden behind buildings, and measures how far each building, tree and
+// cliff rises above what stands behind it (the height budget). game.js calls it; nothing here changes the game.
+//
+// The map is drawn exactly as in the top-down view (ground 1:1, same camera); only things with height differ: they
+// rise from their ground point by z * C (OB.C) screen px per real px of height. Kinds with no oblique art yet are
+// drawn with the top-down art (render.js / buildings/*.js), so the game always works in both views.
+"use strict";
+const OV = (() => {
+  const { S, C, TAU } = OB;
+  const T = 32, DIRS = 16;
+  const KEY = "ba.view";
+  let on = false;
+  try { on = localStorage.getItem(KEY) === "oblique"; } catch (e) { /* storage blocked: top-down */ }
+  const listeners = [];
+  function setOn(v) {
+    v = !!v;
+    if (v === on) return;
+    on = v;
+    try { localStorage.setItem(KEY, on ? "oblique" : "topdown"); } catch (e) { /* not remembered */ }
+    for (const f of listeners) f(on);
+  }
+
+  // ---------------------------------------------------------------- data helpers
+  const D = () => window.GAME_DATA;
+  const udata = (k) => D().units[k];
+  const bdata = (k) => D().buildings[k];
+  const hasUnit = (k) => !!OB.UNITS[k];
+  const hasBld = (k) => !!OB.BUILDINGS[k];
+  const hasProp = (k) => !!OB.PROPS[k];
+  // flying height of an aircraft (real px): its art's `alt`, else one shared height so top-down art flies too
+  const AIR_ALT = 46;
+  function alt(e) {
+    const d = OB.UNITS[e.kind];
+    let a = d && d.alt != null ? d.alt : AIR_ALT;
+    if (e.alt != null) a *= e.alt;                     // a landing dragon (the client eases e.alt toward 0)
+    if (e.kind === "roc" && (e.fl & (1 << 18))) a *= 0.45;      // a diving roc swoops low
+    return a;
+  }
+  // how far above its ground point (screen px at zoom 1) an aircraft is drawn (0 for ground units or top-down view)
+  const lift = (e) => on && e && e.air ? alt(e) * C : 0;
+  // the screen height of a unit's model (top of the head / turret / sail) above its ground point, at zoom 1
+  function topOf(e) {
+    const d = OB.UNITS[e.kind];
+    if (d && on) return (d.top || 24) * (d.sc || 1) * C + lift(e);
+    return e.r * (e.air ? 1.25 : 1.05) + lift(e);
+  }
+  // the height (real px) a shot aimed at e should hit: about the middle of its body
+  function hitZ(e) {
+    if (!e) return 0;
+    if (e.isBld) { const d = OB.BUILDINGS[e.kind]; return d && d.hit != null ? d.hit : 14; }
+    const d = OB.UNITS[e.kind];
+    const body = d ? (d.hit != null ? d.hit : (d.top || 24) * 0.55) * (d.sc || 1) : Math.max(8, e.r * 0.9);
+    return body + (e.air ? alt(e) : 0);
+  }
+
+  // ---------------------------------------------------------------- baking
+  // Sprites are baked at a scale K (canvas px per map px) that is a power of sqrt(2) at or above the screen's scale
+  // (devicePixelRatio x zoom): zooming within a step never re-bakes, crossing one drops the cache and the kinds on
+  // screen re-bake lazily, a few per frame (BAKE_MS), the rest drawn from the nearest frame already baked.
+  let K = 0;
+  const cache = new Map();                 // key -> sprite { cv, ax, ay (anchor, canvas px), k, marks, emits, px (pixels) }
+  let pixels = 0;
+  const MAX_PIXELS = 24e6;                 // ~96 MB of sprite canvases at most; the least recently used go first
+  const BAKE_MS = 6;                       // ms of baking per frame before falling back to frames already baked
+  let spent = 0, baked = 0;
+  const stats = { bakes: 0, bakeMs: 0, frames: 0, drawMs: 0 };
+  function setScale(z) {
+    const want = Math.pow(2, Math.ceil(Math.log2(Math.max(0.25, z)) * 2 - 0.05) / 2);
+    if (want !== K) { K = want; cache.clear(); pixels = 0; }
+  }
+  function beginFrame(z) { setScale(z); spent = 0; baked = 0; }
+  function canBake() { return spent < BAKE_MS; }
+  function put(key, sp) {
+    cache.set(key, sp); pixels += sp.cv.width * sp.cv.height;
+    if (pixels > MAX_PIXELS) for (const [k, v] of cache) { if (pixels <= MAX_PIXELS * 0.8) break; cache.delete(k); pixels -= v.cv.width * v.cv.height; }
+    return sp;
+  }
+  function get(key) { const sp = cache.get(key); if (sp) { cache.delete(key); cache.set(key, sp); } return sp; }
+  function canvas(w, h) { const c = document.createElement("canvas"); c.width = Math.max(1, Math.ceil(w)); c.height = Math.max(1, Math.ceil(h)); return c; }
+  // run a drawing into a fresh canvas of w x h map px around the anchor (ax, ay map px from its top-left) at scale k
+  function bake(w, h, ax, ay, k, draw, mode) {
+    const t0 = performance.now();
+    const cv = canvas(w * k, h * k), g = cv.getContext("2d");
+    g.lineJoin = "round";
+    const p = new OB.Pen(g, k, ax * k, ay * k, mode);
+    draw(p, g);
+    if (mode !== "shadow") p.flush();
+    const dt = performance.now() - t0;
+    spent += dt; baked++; stats.bakes++; stats.bakeMs += dt;
+    return { cv, ax: ax * k, ay: ay * k, k, marks: p.marks, emits: p.emits };
+  }
+
+  // ---------------------------------------------------------------- units
+  // quantise a map facing to one of 16 screen directions; returns [dir, yaw (real)]
+  function dirOf(face) { const d = ((Math.round(face / (TAU / DIRS)) % DIRS) + DIRS) % DIRS; return d; }
+  const yawOfDir = (d) => OB.yawOf(d * TAU / DIRS);
+  // the size of a unit's sprite canvas around its ground point (map px at zoom 1): [half width, up, down]
+  function ubox(d) {
+    const u = udata(d.kind) || { radius: 0.5 }, sc = d.sc || 1, r = d.w != null ? d.w : Math.max(16, u.radius * T * 1.9) * sc;
+    const up = (d.top || 30) * sc * C + 18 + (d.box && d.box.up || 0);
+    return [r + 10, up, r * S + 10];
+  }
+  const POSE_DEF = { idle: { n: 4, dur: 2.4, loop: true }, walk: { n: 8, loop: true }, attack: { n: 4, dur: 0.3 }, death: { n: 6, dur: 0.9 }, cast: { n: 4, dur: 0.6 } };
+  function poseOf(d, name) { const p = d.poses && d.poses[name]; return Object.assign({}, POSE_DEF[name] || POSE_DEF.cast, p); }
+  // which pose and frame a unit shows now: attacking (for `dur` after a shot), casting (after a cast event), walking
+  // (phase from the distance it has walked), or idle (a slow loop). Returns { pose, i (frame), f (0..1), n }
+  const STD = { idle: 1, walk: 1, attack: 1, death: 1, fly: 1 };
+  // the pose a cast (an ability) plays: def.castPose, or "cast", or the first pose that is none of the standard ones
+  function castPose(d) {
+    if (d._cast !== undefined) return d._cast;
+    let c = d.castPose || (d.poses && d.poses.cast ? "cast" : null);
+    if (!c && d.poses) for (const k in d.poses) if (!STD[k]) { c = k; break; }
+    return (d._cast = c);
+  }
+  // which pose and frame a unit shows now: dying (e.deathT, a corpse the game keeps for the length of the pose),
+  // casting (after a cast event), attacking (for the pose's `dur` after a shot, then holding the aim until the
+  // weapon's cooldown has passed), walking (phase from the distance walked), flying (a loop) or idle (a slow loop).
+  // Returns { pose, i (frame), f (0..1), n, dur }
+  function unitState(e, d, now) {
+    if (e.deathT) { const P = poseOf(d, "death"); return frameOf("death", P, Math.min(0.999, (now - e.deathT) / 1000 / P.dur)); }
+    const sinceShot = e.fireT ? (now - e.fireT) / 1000 : 99;
+    const cname = e.castT && d.poses ? castPose(d) : null;
+    if (cname) { const P = poseOf(d, cname), f = (now - e.castT) / 1000 / P.dur; if (f < 1) return frameOf(cname, P, f); }
+    const A = poseOf(d, "attack"), moving = e.fl & 1;
+    if (sinceShot < A.dur) return frameOf("attack", A, sinceShot / A.dur);
+    const u = udata(e.kind);
+    if (!moving && sinceShot < (u && u.cd || 1) + 0.4) return frameOf("attack", A, 0.999);      // holding the aim
+    if (moving || (e.air && d.poses && d.poses.fly)) {
+      const name = e.air && d.poses && d.poses.fly ? "fly" : "walk", P = poseOf(d, name);
+      const speed = (u ? u.speed : 2) * T, stride = d.stride || 24;
+      const f = name === "fly" ? ((now / 1000 + e.id * 0.37) / (P.dur || 0.8)) % 1 : ((e.anim || 0) * speed / stride + e.id * 0.13) % 1;
+      return frameOf(name, P, f);
+    }
+    const I = poseOf(d, "idle");
+    return frameOf("idle", I, ((now / 1000 + e.id * 0.61) / I.dur) % 1);
+  }
+  function frameOf(pose, P, f) { const i = P.loop ? Math.floor(f * P.n) % P.n : Math.min(P.n - 1, Math.floor(f * P.n)); return { pose, i, f: P.n > 1 ? (P.loop ? i / P.n : i / (P.n - 1)) : 0, n: P.n, dur: P.dur || 1 }; }
+  function variantOf(d, e) { return d.variant && e ? String(d.variant(e)) : ""; }
+  // the state handed to a unit's draw(p, s): which pose, how far through it, its owner's colour, the facing
+  function drawState(d, col, dir, st, v) {
+    return { pose: st.pose, f: st.f, i: st.i, n: st.n, t: st.f * (st.dur || 1), col, dir, yaw: yawOfDir(dir), v, air: !!d.alt };
+  }
+  function unitSprite(kind, col, dir, st, v, force) {
+    const key = "u|" + kind + "|" + col + "|" + dir + "|" + st.pose + "|" + st.i + "|" + v;
+    let sp = get(key);
+    if (sp || (!force && !canBake())) return sp || null;
+    const d = OB.UNITS[kind], [hw, up, dn] = ubox(d), a = d.alt || 0;
+    sp = bake(hw * 2, up + dn + a * C, hw, up + a * C, K, (p) => {
+      p.tr(0, 0, a); p.rz(yawOfDir(dir)); if (d.sc) p.sc(d.sc);
+      d.draw(p, drawState(d, col, dir, st, v));
+    });
+    return put(key, sp);
+  }
+  // a unit's shadow (colour-blind), thrown from its flying height onto the ground under it
+  function unitShadow(kind, dir, st, v, force) {
+    const key = "us|" + kind + "|" + dir + "|" + st.pose + "|" + st.i + "|" + v;
+    let sp = get(key);
+    if (sp || (!force && !canBake())) return sp || null;
+    const d = OB.UNITS[kind], [hw, up, dn] = ubox(d), a = d.alt || 0, sx = (up / C + a) * OB.SHX;
+    sp = bake(hw * 2 + sx, dn + hw + (up / C + a) * OB.SHY * S, hw, hw, K, (p) => {
+      p.tr(0, 0, a); p.rz(yawOfDir(dir)); if (d.sc) p.sc(d.sc);
+      d.draw(p, drawState(d, "#000", dir, st, v));
+    }, "shadow");
+    return put(key, sp);
+  }
+  // the sprite to show for e now, falling back to frame 0 of the pose, then to idle, when the bake budget is spent
+  function spriteFor(e, col, now, shadow) {
+    const d = OB.UNITS[e.kind], dir = dirOf(e.face || 0), v = variantOf(d, e);
+    const st = unitState(e, d, now);
+    const f = shadow ? unitShadow : unitSprite;
+    let sp = f(e.kind, col, dir, st, v, false);
+    if (!sp && st.i) sp = f(e.kind, col, dir, Object.assign({}, st, { i: 0, f: 0 }), v, false);
+    if (!sp) sp = f(e.kind, col, dir, st, v, true);
+    return { sp, st, dir, d };
+  }
+  // draw a unit's oblique sprite with its ground point at (x, y) map px (the ctx is in the world transform). The
+  // shadow goes in drawUnitShadow, before every body (so no shadow falls across a unit in front).
+  function drawUnit(ctx, e, col, now, x, y) {
+    const { sp, st, d } = spriteFor(e, col, now, false);
+    const ly = lift(e) - alt(e) * C * (d.alt ? 1 : 0);     // art with its own `alt` is baked at that height
+    const bob = e.air ? Math.sin(now / 1000 * 1.6 + e.id) * 1.5 : 0;
+    const X = x == null ? e.x : x, Y = (y == null ? e.y : y) - (e.air ? ly : 0) + bob;
+    ctx.drawImage(sp.cv, X - sp.ax / sp.k, Y - sp.ay / sp.k, sp.cv.width / sp.k, sp.cv.height / sp.k);
+    if (d.live) {
+      const p = new OB.Pen(ctx, 1, X, Y - (d.alt ? d.alt * C : 0), "lit");
+      p.rz(yawOfDir(dirOf(e.face || 0))); if (d.sc) p.sc(d.sc);
+      d.live(p, Object.assign(drawState(d, col, dirOf(e.face || 0), st, variantOf(d, e)), { now: now / 1000, e }));
+      p.flush();
+    }
+    e._ov = { sp, st };
+    return [X - sp.ax / sp.k, Y - sp.ay / sp.k, X - sp.ax / sp.k + sp.cv.width / sp.k, Y - sp.ay / sp.k + sp.cv.height / sp.k];
+  }
+  function drawUnitShadow(ctx, e, now) {
+    const { sp, d } = spriteFor(e, "#000", now, true);
+    const ly = e.air && !d.alt ? alt(e) : 0;              // top-down-height fallback: shift by the shared altitude
+    const X = e.x + ly * OB.SHX, Y = e.y + ly * OB.SHY * S;
+    ctx.drawImage(sp.cv, X - sp.ax / sp.k, Y - sp.ay / sp.k, sp.cv.width / sp.k, sp.cv.height / sp.k);
+  }
+
+  // ---------------------------------------------------------------- muzzles
+  // Where a shot leaves: the art marks a named point (p.mark("muzzle", x, y, z)) in the frame its attack starts
+  // from; `weapons` maps a weapon name to a mark name ("muzzle" by default). Returns [x, y, z]: the map point under
+  // the muzzle and its height (real px), or null (no oblique art: the caller uses the top-down muzzle).
+  function muzzle(e, weapon, col) {
+    if (!on || !e) return null;
+    if (e.isBld) return bldMuzzle(e, weapon);
+    const d = OB.UNITS[e.kind]; if (!d) return null;
+    const name = (d.weapons && d.weapons[weapon]) || "muzzle", dir = dirOf(e.face || 0), v = variantOf(d, e);
+    const P = poseOf(d, "attack"), st = frameOf("attack", P, 0);
+    const sp = unitSprite(e.kind, col || "#888", dir, st, v, true);
+    let m = sp.marks[name] || sp.marks.muzzle;
+    if (!m) return null;
+    const w = m.w, a = d.alt || 0, ex = e.air && !d.alt ? alt(e) : 0;
+    return [e.x + w[0], e.y + w[1] * S, w[2] + ex + (a ? 0 : 0)];
+  }
+
+  // ---------------------------------------------------------------- buildings
+  // A building's local frame: origin at the footprint's north-west corner on the ground, x east (0..n), y south
+  // (0..D, D = n / S real px: the footprint is n map px deep), z up. Its sprite is anchored at that corner.
+  function bldBox(d, n) { const D = n / S; return { pl: 14 + (d.pad && d.pad.l || 0), pr: 14 + Math.max(16, (d.h || 60) * OB.SHX * 0.6) + (d.pad && d.pad.r || 0), up: (d.h || 60) * C + 20, dn: 10, D }; }
+  function bldState(d, e, col, n) { return { col, n, s: n / T, D: n / S, t: 0, stage: "done", p: 1, v: "", e }; }
+  function bldSprite(kind, col, n, v, force) {
+    const key = "b|" + kind + "|" + col + "|" + n + "|" + v;
+    let sp = get(key);
+    if (sp || (!force && !canBake())) return sp || null;
+    const d = OB.BUILDINGS[kind], B = bldBox(d, n);
+    sp = bake(n + B.pl + B.pr, n + B.up + B.dn, B.pl, B.up, Math.min(K, 3), (p, g) => {
+      // the shadow first, flattened onto the ground at the building's own alpha, then the body over it
+      const sh = new OB.Pen(g, p.k, p.ox, p.oy, "shadow");
+      g.save(); g.globalAlpha = 1;
+      const sc = canvas(g.canvas.width, g.canvas.height), sg = sc.getContext("2d");
+      const sp2 = new OB.Pen(sg, p.k, p.ox, p.oy, "shadow");
+      d.body(sp2, Object.assign(bldState(d, null, col, n), { v, shadow: true }));
+      g.globalAlpha = d.shadowA == null ? 0.3 : d.shadowA; g.drawImage(sc, 0, 0); g.restore();
+      void sh;
+      d.body(p, Object.assign(bldState(d, null, col, n), { v }));
+    });
+    return put(key, sp);
+  }
+  function bldTurret(kind, col, dir, st, force) {
+    const key = "bt|" + kind + "|" + col + "|" + dir + "|" + st.pose + "|" + st.i;
+    let sp = get(key);
+    if (sp || (!force && !canBake())) return sp || null;
+    const d = OB.BUILDINGS[kind], tu = d.turret, r = tu.r || 24, up = (tu.h || 30) * C + 14;
+    sp = bake(r * 2 + 8, up + r * S + 8, r + 4, up, Math.min(K, 3), (p) => {
+      p.rz(yawOfDir(dir));
+      tu.draw(p, { pose: st.pose, f: st.f, i: st.i, col, dir, yaw: yawOfDir(dir) });
+    });
+    return put(key, sp);
+  }
+  // where a building's turret sits on screen (map px), from its local [x, y, z]
+  const turretAt = (e, tu) => [e.ox * T + tu.at[0], e.oy * T + tu.at[1] * S - tu.at[2] * C];
+  function turretState(e, d, now) {
+    const P = Object.assign({ n: 3, dur: 0.25 }, d.turret.attack), since = e.fireT ? (now - e.fireT) / 1000 : 99;
+    return since < P.dur ? frameOf("attack", P, since / P.dur) : { pose: "idle", i: 0, f: 0, n: 1 };
+  }
+  function bldMuzzle(e, weapon) {
+    const d = OB.BUILDINGS[e.kind]; if (!d) return null;
+    if (d.turret) {
+      const dir = dirOf(e.face || 0), sp = bldTurret(e.kind, "#888", dir, frameOf("attack", Object.assign({ n: 3, dur: 0.25 }, d.turret.attack), 0), true);
+      const m = sp.marks.muzzle; if (!m) return null;
+      return [e.ox * T + d.turret.at[0] + m.w[0], e.oy * T + (d.turret.at[1] + m.w[1]) * S, d.turret.at[2] + m.w[2]];
+    }
+    if (d.muzzle) return [e.ox * T + d.muzzle[0], e.oy * T + d.muzzle[1] * S, d.muzzle[2]];
+    return null;
+  }
+  // draw a building's oblique art at its footprint (ctx in the world transform). o: { cons: 0..1 progress while it is
+  // built, t: seconds, work: producing, ghost: placement preview }. Returns [box, emitters (map points)].
+  function drawBuilding(ctx, e, col, now, o) {
+    o = o || {};
+    const d = OB.BUILDINGS[e.kind], n = (e.w || bdata(e.kind).size) * T, v = variantOf(d, e);
+    const sp = bldSprite(e.kind, col, n, v, false) || bldSprite(e.kind, col, n, v, true);
+    const X = e.ox * T, Y = e.oy * T, w = sp.cv.width / sp.k, h = sp.cv.height / sp.k, x0 = X - sp.ax / sp.k, y0 = Y - sp.ay / sp.k;
+    const cons = o.cons;
+    if (cons != null) {
+      // being built: the finished body shown from the ground up to the progress, a faint whole ghost, and the
+      // faction's scaffold (Concord) or growth (Court) drawn live round the footprint
+      const footY = Y + n, topY = y0, cut = footY - (footY - topY) * Math.max(0.08, cons);
+      ctx.save(); ctx.globalAlpha *= 0.22; ctx.drawImage(sp.cv, x0, y0, w, h); ctx.restore();
+      ctx.save(); ctx.beginPath(); ctx.rect(x0 - 2, cut, w + 4, h); ctx.clip(); ctx.drawImage(sp.cv, x0, y0, w, h); ctx.restore();
+      const p = new OB.Pen(ctx, 1, X, Y, "lit");
+      const st = Object.assign(bldState(d, e, col, n), { stage: "cons", p: cons, t: now / 1000 });
+      // (the scaffold rises with the work, never above the height budget at its back)
+      const hz = Math.min((d.h || 60) * cons, (BUDGET.hall * T + 6 * S) / C - 6);
+      if (d.cons) d.cons(p, Object.assign(st, { hz })); else consDefault(p, st, hz, bdata(e.kind) && bdata(e.kind).faction);
+      p.flush();
+      return [[x0, y0, x0 + w, y0 + h], []];
+    }
+    ctx.drawImage(sp.cv, x0, y0, w, h);
+    const emits = [];
+    if (d.turret) {
+      const st = turretState(e, d, now), dir = dirOf(e.face || 0);
+      const ts = bldTurret(e.kind, col, dir, st, false) || bldTurret(e.kind, col, dir, { pose: "idle", i: 0, f: 0, n: 1 }, true);
+      const [tx, ty] = turretAt(e, d.turret);
+      ctx.drawImage(ts.cv, tx - ts.ax / ts.k, ty - ts.ay / ts.k, ts.cv.width / ts.k, ts.cv.height / ts.k);
+    }
+    if (d.live && !o.ghost) {
+      const p = new OB.Pen(ctx, 1, X, Y, "lit");
+      d.live(p, Object.assign(bldState(d, e, col, n), { t: now / 1000 + (e.id || 0), work: !!o.work, fl: e.fl || 0, face: e.face || 0,
+        since: e.fireT ? (now - e.fireT) / 1000 : 99, extra: e.extra, hp: e.maxhp ? e.hp / e.maxhp : 1 }));
+      p.flush();
+      for (const m of p.emits) emits.push([X + m.w[0], Y + m.w[1] * S - m.w[2] * C, m.kind, m.n]);
+    }
+    return [[x0, y0, x0 + w, y0 + h], emits];
+  }
+  // generic construction: Concord timber scaffolding with planks and a hoist, Court roots and vines climbing a
+  // trellis of light; hp: the height (real px) built so far
+  function consDefault(p, st, hp, fac) {
+    const n = st.n, D = st.D, t = st.t, x0 = 3, x1 = n - 3, y0 = 6, y1 = D - 3, top = Math.max(8, hp + 4);
+    if (fac === "court") {
+      for (let i = 0; i < 7; i++) {
+        const u = (i + 0.5) / 7, x = x0 + (x1 - x0) * u, h = top * (0.6 + 0.4 * Math.sin(i * 2.1 + t * 0.8) ** 2);
+        p.chain([[x, y1, 0], [x + Math.sin(i) * 4, y1 - 3, h * 0.5], [x + Math.sin(i * 1.7) * 3, y1 - 6, h]], 1.6, 0.4, OB.PAL.bark);
+        p.glow(x, y1 - 6, h, 6, "#a8f0a0", 0.35 + 0.2 * Math.sin(t * 3 + i));
+      }
+      return;
+    }
+    const wood = "#8a6a3e";
+    for (const x of [x0, (x0 + x1) / 2, x1]) for (const y of [y0, y1]) p.cap(x, y, 0, x, y, top, 0.9, wood);
+    for (let z = 10; z < top; z += 12) {
+      p.cap(x0, y1, z, x1, y1, z, 0.7, wood); p.cap(x0, y0, z, x1, y0, z, 0.6, wood);
+      p.box((x0 + x1) / 2, y1 + 2, z + 0.5, (x1 - x0) / 2, 2.2, 0.5, "#b08a56", { ol: "rgba(40,28,14,.6)" });
+    }
+    p.cap(x0, y1, 0, x1, y1, Math.min(top, 30), 0.5, wood);                       // a brace
+    const hx = x1 - 6, hz = top + 4;
+    p.cap(hx, y1 - 4, top, hx, y1 - 4, hz + 6, 0.8, wood); p.cap(hx, y1 - 4, hz + 6, hx - 10, y1 - 4, hz + 6, 0.7, wood);
+    const sw = Math.sin(t * 1.3) * 2;
+    p.seg(hx - 10, y1 - 4, hz + 6, hx - 10 + sw, y1 - 4, hz - 6, "#2a2018", 0.4);
+    p.box(hx - 10 + sw, y1 - 4, hz - 8, 2.5, 2.5, 2, OB.PAL.brick);
+  }
+
+  // ---------------------------------------------------------------- props (resources, trees)
+  function propSprite(kind, v, k, force) {
+    const key = "p|" + kind + "|" + v + "|" + k;
+    let sp = get(key);
+    if (sp || (!force && !canBake())) return sp || null;
+    const d = OB.PROPS[kind], b = d.box || [40, 60, 20];
+    sp = bake(b[0] * 2, b[1] + b[2], b[0], b[1], k, (p, g) => {
+      if (!d.noShadow) {
+        const sc = canvas(g.canvas.width, g.canvas.height), sg = sc.getContext("2d");
+        d.draw(new OB.Pen(sg, p.k, p.ox, p.oy, "shadow"), { v, shadow: true });
+        g.save(); g.globalAlpha = d.shadowA == null ? 0.28 : d.shadowA; g.drawImage(sc, 0, 0); g.restore();
+      }
+      d.draw(p, { v });
+    });
+    return put(key, sp);
+  }
+  // a prop's sprite drawn with its ground point at (x, y), scaled by s
+  function drawProp(ctx, kind, v, x, y, s) {
+    const sp = propSprite(kind, v, K, false) || propSprite(kind, v, K, true);
+    s = s || 1;
+    ctx.drawImage(sp.cv, x - sp.ax / sp.k * s, y - sp.ay / sp.k * s, sp.cv.width / sp.k * s, sp.cv.height / sp.k * s);
+    return [x - sp.ax / sp.k * s, y - sp.ay / sp.k * s, x + (sp.cv.width - sp.ax) / sp.k * s, y + (sp.cv.height - sp.ay) / sp.k * s];
+  }
+  // the terrain painter's tree in the oblique view (R.terrain calls it through opts.tree): species sp, variant v,
+  // drawn into the terrain canvas at 1 px per map px; cap: the most screen px it may rise above its ground point
+  function terrainTree(g, px, py, r0, sp, v, cap) {
+    const kind = "tree";
+    if (!OB.PROPS[kind]) return null;
+    const vv = sp + ":" + v;
+    const s = Math.min(r0 / 11, cap ? cap / treeHeight(vv) : 9);
+    const sprite = propSprite(kind, vv, 2, true);
+    g.drawImage(sprite.cv, px - sprite.ax / 2 * s, py - sprite.ay / 2 * s, sprite.cv.width / 2 * s, sprite.cv.height / 2 * s);
+    return s;
+  }
+  // a tree the terrain painted, drawn again over something behind it (game.js: obliquePass)
+  function drawTree(ctx, tr) {
+    if (tr.s == null) { R.obTree(ctx, tr, false); return; }
+    const sprite = propSprite("tree", tr.sp + ":" + tr.v, 2, true), s = tr.s;
+    ctx.drawImage(sprite.cv, tr.x - sprite.ax / 2 * s, tr.y - sprite.ay / 2 * s, sprite.cv.width / 2 * s, sprite.cv.height / 2 * s);
+  }
+  const treeH = {};
+  // a tree variant's height above its ground point (screen px at zoom 1), measured from its sprite's opaque pixels
+  function treeHeight(vv) {
+    if (treeH[vv] != null) return treeH[vv];
+    const sp = propSprite("tree", vv, 2, true), top = opaqueTop(sp.cv, 0, sp.cv.width);
+    return (treeH[vv] = (sp.ay - top) / 2);
+  }
+  // the first row from the top with an opaque pixel in columns x0..x1 of a canvas
+  function opaqueTop(cv, x0, x1) {
+    const g = cv.getContext("2d"), w = Math.max(1, Math.floor(x1 - x0)), d = g.getImageData(Math.floor(x0), 0, w, cv.height).data;
+    for (let y = 0; y < cv.height; y++) for (let x = 0; x < w; x++) if (d[(y * w + x) * 4 + 3] > 40) return y;
+    return cv.height;
+  }
+
+  // ---------------------------------------------------------------- picking
+  // Every frame the game records where it drew each entity (a screen-space box in map px, in drawing order); a click
+  // goes to the front-most box under it, aircraft first (they are drawn last). Boxes are trimmed to the body: a
+  // unit's box is its model's width and height, a building's its footprint plus what rises above its back edge.
+  let boxes = [], next = [];
+  function beginBoxes() { next = []; }
+  function addBox(e, x0, y0, x1, y1) { next.push([e, x0, y0, x1, y1]); }
+  function endBoxes() { boxes = next; }
+  // a unit's pick box from its ground point and model size
+  function unitBox(e, x, y) {
+    const d = OB.UNITS[e.kind], hw = Math.max(e.r + 3, d && d.w ? d.w * 0.6 : 0), top = topOf(e) + 2, ly = lift(e);
+    return [x - hw, y - top, x + hw, y - ly + Math.max(4, e.r * 0.6)];
+  }
+  function pick(wx, wy, filter) {
+    for (let i = boxes.length - 1; i >= 0; i--) {
+      const [e, x0, y0, x1, y1] = boxes[i];
+      if (wx >= x0 && wx <= x1 && wy >= y0 && wy <= y1 && (!filter || filter(e))) return e;
+    }
+    return null;
+  }
+  // where an entity was last drawn: the centre of its box (for box selection), or null
+  function center(e) {
+    for (let i = boxes.length - 1; i >= 0; i--) if (boxes[i][0] === e) { const b = boxes[i]; return [(b[1] + b[3]) / 2, (b[2] + b[4]) / 2, b]; }
+    return null;
+  }
+
+  // ---------------------------------------------------------------- occlusion: silhouettes of hidden units
+  // A unit drawn before (behind) a building whose drawn box overlaps it shows through as a flat silhouette in its
+  // owner's colour, only where the building covers it (StarCraft II style). drawFn(c) draws the unit into context c
+  // in the world transform; bldFn(c) draws the building's body the same way.
+  let scratch = null;
+  function silhouette(ctx, m, ub, bb, col, drawFn, bldFn, a) {
+    const x0 = Math.max(ub[0], bb[0]), y0 = Math.max(ub[1], bb[1]), x1 = Math.min(ub[2], bb[2]), y1 = Math.min(ub[3], bb[3]);
+    if (x1 <= x0 || y1 <= y0) return false;
+    const sx = m.a, W = Math.ceil((x1 - x0) * sx) + 2, H = Math.ceil((y1 - y0) * sx) + 2;
+    if (W > 600 || H > 600) return false;
+    if (!scratch) scratch = canvas(64, 64);
+    if (scratch.width < W || scratch.height < H) { scratch.width = Math.max(W, scratch.width); scratch.height = Math.max(H, scratch.height); }
+    const c = scratch.getContext("2d");
+    c.setTransform(1, 0, 0, 1, 0, 0); c.clearRect(0, 0, W, H);
+    c.setTransform(sx, 0, 0, sx, -x0 * sx, -y0 * sx);
+    drawFn(c);
+    c.globalCompositeOperation = "source-in"; c.fillStyle = col; c.fillRect(x0 - 1, y0 - 1, x1 - x0 + 2, y1 - y0 + 2);
+    c.globalCompositeOperation = "destination-in"; bldFn(c);
+    c.globalCompositeOperation = "source-over";
+    ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.globalAlpha = a == null ? 0.55 : a;
+    ctx.drawImage(scratch, 0, 0, W, H, x0 * sx + m.e, y0 * sx + m.f, W, H);
+    ctx.restore();
+    return true;
+  }
+
+  // ---------------------------------------------------------------- the height budget
+  // No building may rise more than BUDGET.hall tiles above its footprint's back (north) edge, so what stands behind
+  // it stays in sight; a slim tower may reach BUDGET.tower tiles, but only within the middle BUDGET.towerW of its
+  // width. A tree may rise at most BUDGET.tree tiles above the north edge of its forest's last tile (trees inside a
+  // wood, over other forest tiles, may be taller). A cliff's face stays on its cliff tiles (they are unwalkable).
+  const BUDGET = { hall: 1.0, tower: 1.75, towerW: 0.5, tree: 1.0 };
+  // measure a building kind's sprite (static body + turret in every direction): returns { over (tiles, worst column
+  // anywhere), overSide (tiles, worst column outside the middle), area (screen area above the back edge, in
+  // footprint areas), limit, ok }
+  function measure(kind, col) {
+    const d = OB.BUILDINGS[kind], b = bdata(kind); if (!d || !b) return null;
+    const n = b.size * T, k = 2, sp = bldSprite(kind, col || "#c0392b", n, "", true), cv = sp.cv;
+    const g = cv.getContext("2d"), data = g.getImageData(0, 0, cv.width, cv.height).data;
+    const back = sp.ay, x0 = Math.round(sp.ax), x1 = Math.round(sp.ax + n * sp.k), tall = !!d.tall;
+    const tops = [];
+    for (let x = x0; x < x1; x++) { let y = 0; while (y < back && data[(y * cv.width + x) * 4 + 3] <= 40) y++; tops.push(y); }
+    if (d.turret) {
+      for (let dir = 0; dir < DIRS; dir++) {
+        const ts = bldTurret(kind, col || "#c0392b", dir, { pose: "idle", i: 0, f: 0, n: 1 }, true);
+        const tg = ts.cv.getContext("2d").getImageData(0, 0, ts.cv.width, ts.cv.height).data;
+        const tx = (d.turret.at[0]) * sp.k / sp.k, ty = d.turret.at[1] * S - d.turret.at[2] * C;     // map px from the corner
+        for (let cx = 0; cx < ts.cv.width; cx++) for (let cy = 0; cy < ts.cv.height; cy++) {
+          if (tg[(cy * ts.cv.width + cx) * 4 + 3] <= 40) continue;
+          const mx = tx + (cx - ts.ax) / ts.k, my = ty + (cy - ts.ay) / ts.k, col2 = Math.round(mx * sp.k);
+          if (col2 >= 0 && col2 < tops.length) { const yy = Math.round(sp.ay + my * sp.k); if (yy < tops[col2]) tops[col2] = yy; }
+          break;
+        }
+      }
+    }
+    const sk = sp.k;
+    let over = 0, overSide = 0, area = 0;
+    tops.forEach((y, i) => {
+      const o = Math.max(0, back - y) / sk / T, u = (i + 0.5) / tops.length;
+      over = Math.max(over, o); area += Math.max(0, back - y) / sk;
+      if (Math.abs(u - 0.5) > BUDGET.towerW / 2) overSide = Math.max(overSide, o);
+    });
+    area = area / sk / (n * n) * sk;
+    const ok = tall ? over <= BUDGET.tower + 1e-6 && overSide <= BUDGET.hall + 1e-6 : over <= BUDGET.hall + 1e-6;
+    return { kind, over: +over.toFixed(2), overSide: +overSide.toFixed(2), area: +area.toFixed(2), limit: tall ? BUDGET.tower : BUDGET.hall, tall, ok };
+  }
+  // the same for a fallback (top-down art) building, drawn the way the oblique view draws it, for comparison
+  function measureFallback(kind) {
+    const b = bdata(kind); if (!b || typeof R === "undefined") return null;
+    const n = b.size * T, k = 2, cv = canvas(n * 2.4 * k, n * 2.6 * k), g = cv.getContext("2d");
+    const ox = n * 0.7, oy = n * 1.4;
+    g.setTransform(k, 0, 0, k, ox * k, oy * k);
+    try { R.building(g, kind, "#c0392b", n, 0, { face: 0, fl: 0 }); } catch (e) { return null; }
+    const top = [];
+    const data = g.getImageData(0, 0, cv.width, cv.height).data;
+    let over = 0;
+    for (let x = Math.round(ox * k); x < Math.round((ox + n) * k); x++) { let y = 0; while (y < oy * k && data[(y * cv.width + x) * 4 + 3] <= 40) y++; over = Math.max(over, (oy * k - y) / k / T); top.push(y); }
+    return { kind, over: +over.toFixed(2), fallback: true };
+  }
+
+  // ---------------------------------------------------------------- frame timing (an in-page timer for checks)
+  const ft = { n: 0, sum: 0, max: 0, hist: [] };
+  function frameTime(ms) { ft.n++; ft.sum += ms; ft.max = Math.max(ft.max, ms); ft.hist.push(ms); if (ft.hist.length > 600) ft.hist.shift(); }
+  function timing(reset) {
+    const h = ft.hist.slice().sort((a, b) => a - b), q = (p) => h.length ? +h[Math.min(h.length - 1, Math.floor(h.length * p))].toFixed(2) : 0;
+    const out = { frames: ft.n, avg: ft.n ? +(ft.sum / ft.n).toFixed(2) : 0, p50: q(0.5), p95: q(0.95), max: +ft.max.toFixed(2), bakes: stats.bakes, bakeMs: +stats.bakeMs.toFixed(1), sprites: cache.size, mpx: +(pixels / 1e6).toFixed(1), K };
+    if (reset) { ft.n = 0; ft.sum = 0; ft.max = 0; ft.hist = []; stats.bakes = 0; stats.bakeMs = 0; }
+    return out;
+  }
+
+  return {
+    get on() { return on; }, set on(v) { setOn(v); }, toggle() { setOn(!on); return on; }, onChange(f) { listeners.push(f); },
+    S, C, DIRS, BUDGET, AIR_ALT,
+    hasUnit, hasBld, hasProp, alt, lift, topOf, hitZ, dirOf, yawOfDir,
+    beginFrame, get K() { return K; }, setScale, unitSprite, unitShadow, unitState, spriteFor, drawUnit, drawUnitShadow, muzzle,
+    bldSprite, bldTurret, drawBuilding, consDefault, propSprite, drawProp, terrainTree, drawTree, treeHeight, opaqueTop,
+    beginBoxes, addBox, endBoxes, unitBox, pick, center, silhouette,
+    measure, measureFallback, frameTime, timing, clear() { cache.clear(); pixels = 0; },
+    get boxes() { return boxes; },
+  };
+})();

@@ -1,0 +1,213 @@
+# The oblique view: art API
+
+A second way to draw the game, in the 3/4 "side view" of StarCraft I: the camera looks down at 50 degrees from the
+south, so walls facing south are seen, roofs are foreshortened, units and buildings stand up. It is a view only: the
+simulation, the map and the camera are the same as top-down. Switch with **`\`** or Menu → *View* (remembered in
+`localStorage["ba.view"]`); top-down stays the default.
+
+Every kind without oblique art is drawn with its top-down art, so the view always works and art can be added one kind
+at a time. This file is for the agents and people who draw that art.
+
+| File | What goes there |
+|---|---|
+| `core.js` | `OB`: the pen (3D primitives that project, shade, outline, depth-sort, texture), colours, palette, materials, decoration helpers, foliage, the registry. Read its comments for every option. |
+| `view.js` | `OV`: the game side. Baking and caching sprites, poses from snapshot state, muzzles, picking, silhouettes, the height budget, timing. Art files never need it. |
+| `units_concord.js` | Brass Concord units |
+| `units_court.js` | Verdant Court units, the bosses (Dragon, Landship) and the co-op Syndicate kinds |
+| `bld_concord.js` | Brass Concord buildings |
+| `bld_court.js` | Verdant Court buildings, the neutral and Syndicate buildings |
+| `props.js` | Trees, coal seams, aether vents |
+
+Load order (`index.html`, `dev/oblique_bench.html`): `buildings/*.js` (its textures are reused), `core.js`, the art
+files, `props.js`, `view.js`, then `game.js`.
+
+## The projection
+
+* **Ground is drawn 1:1 with the map.** A point on the ground at map (x, y) is on screen where it is top-down; that is
+  why the terrain, fog, Bloom, decals, rings, range circles, the minimap and the camera are unchanged.
+* **Height rises up the screen.** The "real" world behind the art is the map with its y axis stretched by 1 / S: a
+  point (x, y_real, z) is drawn at map (x, y_real · S − z · C), with S = sin 50° ≈ 0.766 and C = cos 50° ≈ 0.643
+  (`OB.S`, `OB.C`). One tile across is 32 real px; one tile deep is 32 / S ≈ 41.8 real px; 1 real px of height is
+  0.643 screen px.
+* **Facing.** A map facing `face` (radians, 0 = east, the game's `e.face`) is the real yaw `OB.yawOf(face)`. Units
+  are baked in 16 map directions; `s.dir` 0..15 (0 = east, 4 = south toward the viewer, 8 = west, 12 = north).
+* **Light** comes from the upper left, high: `OB.L` = (−0.62, −0.34, 0.71) normalised. West faces are lit, south faces a
+  little darker, east faces dark. Shadows fall right and slightly down (`OB.SHX`, `OB.SHY` per unit of height). Every
+  primitive is lit for you (`OB.lit(colour, n·L)`); don't paint your own light direction.
+* **Outlines**: every primitive gets a thin dark outline of its own colour (`o.ol` to change, `false` for none), as
+  the top-down art does.
+
+## The pen (`OB.Pen`, core.js)
+
+You draw with `p`, already set up: its transform is a stack (`p.push()`, `p.pop()`, `p.tr(x, y, z)`, `p.rz(yaw)`,
+`p.ry(pitch)`, `p.rx(roll)`, `p.sc(k)`); primitives are queued and drawn back to front when the frame is flushed.
+
+| Primitive | Use |
+|---|---|
+| `ell(x, y, z, rx, ry, rz, col, o)`, `ball(...)` | bodies, heads, boilers, domes of foliage; `o.clip` a slab, `o.mat` a texture, `o.spec` metal/glass, `o.emit` unlit |
+| `band(...)` | a stripe round an ellipsoid (belts, saddle-cloths, seams) |
+| `cap(x0, y0, z0, x1, y1, z1, r, col, o)` | limbs, barrels, poles, trunks; `o.r1` taper |
+| `chain(pts, r0, r1, col, o)` | tails, roots, bows, vines |
+| `seg(...)` | strings, wires, struts (a line of width w) |
+| `box(x, y, z, hx, hy, hz, col, o)` | anything boxy; `o.decor` per face `{f, b, e, w, t}` drawn in face coordinates; `o.mat`, `o.ao`, `o.bevel`, `o.spec`, `o.cols` |
+| `poly(pts, col, o)` | any flat face; `o.frame` + `o.decor(ctx, pass, facing)` paint on it |
+| `vcyl(x, y, z0, z1, r, col, o)`, `cone`, `dome` | towers, chimneys, tanks; `o.decor(ctx, at, pass)` paints round the wall |
+| `walls(plan, z0, z1, col, decor, o)` | the walls of a building round a plan (clockwise from above) |
+| `hip(plan, ins, z0, z1, col, decor, o)`, `gable(...)` | roofs |
+| `glow`, `flash`, `puffs`, `at(x, y, z, fn)` | light, muzzle flashes, smoke and steam, any 2D drawing at a 3D point |
+| `mark(name, x, y, z)` | a named point (muzzles, launch points): see Muzzles |
+| `emit(kind, x, y, z, n)` | (buildings' `live`) ask the game for lasting smoke (`"smoke"`) or steam (`"steam"`) particles there |
+
+`o.dp` / `o.db` adjust the depth sort when two pieces overlap wrongly. Decoration is painted in two passes: `pass 0`
+under the light (paint, texture, windows' frames), `pass 1` over it (lamplight, glowing runes).
+
+**Materials** (`o.mat`): `"brick"`, `"ashlar"`, `"fieldstone"`, `"slate"`, `"copper"`, `"iron"`, `"planks"`,
+`"cobbles"`, `"thatch"`, `"bark"`, `"moss"`, `"earth"`, `"wicker"`, `"grain"`, `"fibre"`, `"leaf"`, `"brass"`, `"scales"`
+(most are the top-down buildings' own textures from `buildings/kit.js`, so both views share one look), or
+`{ name, scale, rot, a, tint, ta, mode }` (e.g. `{ name: "slate", tint: col }` for a roof in the owner's colour).
+**Palette**: `OB.PAL` (brass, copper, iron, brick, stone, slate, wood, leaf, bark, moss, aether, ...), the same names as
+the top-down art; `OB.sh(c, k)` lighter / darker; `OB.mix`. **Decoration**: `OB.DECO.win`, `banner`, `rivets`, `plate`,
+`louvres`, `rune`, `gear`. **Foliage**: `OB.foliage(p, x, y, z, r, palette, seed)` with `OB.LEAF` palettes.
+
+**Player colour**: `s.col` / `st.col`. Use it as the top-down art does: coats and cloaks, armour plates, roofs, banners,
+saddle-cloths, pennants. A unit must read as its owner's from any facing.
+
+## Units: `OB.unit(kind, def)`
+
+Local frame: **x forward, y to the unit's right, z up**, real px, origin on the ground under the unit (the sim's
+position). `draw(p, s)` is called once per baked frame (16 facings × every frame of every pose × owner colours ×
+zoom steps), never per game frame, so detail is cheap at run time; keep frame counts modest (bake time).
+
+| Field | Meaning |
+|---|---|
+| `draw(p, s)` | the art. `s = { pose, f (0..1 through the pose), i, n, t (seconds into the pose), col, dir, yaw, v (variant) }`; `OB.pose(s)` turns it into `{ mv, ph, fire, aim, cast, dead, fly, t }` |
+| `sc` | scale applied before drawing (the sample units are modelled ~20 px tall and scaled 1.1–1.3) |
+| `top` | the model's height (real px, before `sc`): health bars, glyphs, the pick box |
+| `hit` | where shots aimed at it land (real px above its ground point, before `sc`; default 0.55 × top) |
+| `w` | half width of the sprite (map px; default from the unit's radius) |
+| `alt` | aircraft: flying height (real px). The view lifts it, throws its shadow and puts its pick box there. 46 is the shared default. |
+| `stride` | ground covered per walk cycle (map px): the walk phase follows the distance walked, so feet don't slide |
+| `poses` | `{ name: { n: frames, dur: seconds, loop } }` (defaults: idle 4 × 2.4 s loop, walk 8 loop, attack 4 × 0.3 s, death 6 × 0.9 s, any other name: a cast) |
+| `weapons` | `{ weaponName: markName }`: which mark each weapon fires from (default `"muzzle"`) |
+| `variant(e)` | extra state baked as separate sprites: a turret's angle to the hull (`ironclad`), a mode (`boar` charging) |
+| `castPose` | the pose a cast plays (default `"cast"` or the first non-standard pose) |
+| `live(p, s)` | optional per-frame drawing over the sprite (`s.now`, `s.e`); use sparingly |
+
+**Poses and timing** (view.js `unitState`):
+* `idle`: a slow loop (breathing, a flag, a rotor).
+* `walk`: while the unit moves (`fl & 1`); the phase is the distance walked / `stride`. Aircraft use `fly` if defined.
+* `attack`: **f = 0 is the moment the shot leaves** (the sim's `shot` event sets `e.fireT`): draw the flash, the kick,
+  the bowstring released, the jaws closing there, then recover over `dur`. Until the weapon's cooldown has passed the
+  unit holds the attack pose's last frame (aiming), so draw that as the ready stance.
+* casts: the `cast` event sets `e.castT`; the cast pose plays once.
+* `death`: plays where the unit fell (the client keeps the corpse 1.6 s, fading), then the ground keeps the usual mark.
+
+**Muzzles**: in the attack pose call `p.mark("muzzle", x, y, z)` at the weapon's tip (and another name per extra weapon,
+mapped in `weapons`). The game draws every tracer, rocket, thorn and flash from that 3D point, in every facing, so
+shots line up with the art by construction. Shots aimed at a unit land at its `hit` height. The bench shows marks as
+red dots.
+
+**State flags** the art can show (as a `variant`): `fl & (1 << 18)` charging (boar) / diving (roc) / burrowed,
+`fl & 32` stimmed, `fl & (1 << 24)` rooted, `fl & (1 << 25)` slowed, `e.turret - e.face` a turret's angle. Cloaked
+units are drawn translucent by the view; hit flashes, selection rings, health bars and status glyphs are the game's.
+
+## Buildings: `OB.building(kind, def)`
+
+Local frame: **origin at the footprint's north-west corner on the ground, x east (0..n), y south (0..D = n / S real px),
+z up**; n = size × 32. `st = { col, n, s (tiles), D, t, work, fl, face, since, hp, e }`.
+
+| Field | Meaning |
+|---|---|
+| `body(p, st)` | the static building, baked once per owner colour (and zoom step), with its shadow |
+| `live(p, st)` | drawn every frame over the body: flags, clock hands, glows, things in front of the turret; `p.emit("smoke" | "steam", x, y, z, n)` for chimney smoke |
+| `turret: { at: [x, y, z], r, h, draw(p, ts), attack: { n, dur } }` | a part that turns (`e.face`) baked per direction and drawn between body and live; its frame: x toward the target; `ts = { pose: "idle" | "attack", f, col }`; mark its `"muzzle"` |
+| `cons(p, st)` | optional construction drawing (`st.p` 0..1, `st.hz` the height reached); default: Concord scaffolding with a hoist, Court vines and lights, over the body revealed from the ground up |
+| `h` | rough height (real px) for the construction reveal and the sprite size |
+| `tall` | a slim tower held to the tower budget |
+| `hit` | where shots aimed at it land (real px) |
+| `muzzle: [x, y, z]` | a fixed muzzle for a building without a turret |
+
+Damage (soot, fire and smoke at < 66 / 50 / 25 % health) is laid over by the game; the selection footprint, range
+rings, health bar and production bubble too.
+
+## The height budget
+
+The owner's rule: buildings must not hide what stands behind them. **Nothing may rise more than 1 tile (32 screen px)
+above its footprint's back (north) edge**; a slim 2×2 tower (`tall`) may reach **1.75 tiles, within the middle half of
+its width** (the rest still 1 tile). In real px at the back edge that is 49.8 px of height (87 px for a tower);
+further forward a part may be taller by its depth: screen rise = z · C − y · S. **Trees** rise at most 1 tile above the
+north edge of their forest tile (the terrain painter caps them). **Cliff faces** stay on their cliff tiles (which are
+unwalkable): a face toward the camera is a wall painted inside the band, a face away from it is hidden by its rim.
+Units are never hidden for long anyway: a unit behind a building shows through it as a silhouette in its owner's
+colour, and clicks pick what is drawn in front.
+
+Check: `dev/oblique_bench.html?show=buildings` draws the budget lines over each building (yellow: back edge, red: the
+limit) and prints the measured rise; `node dev/oblique_budget.js --base http://localhost:8000/` measures every
+building (baked body + turret in all 16 directions, column by column), the trees, and the cliff check, and exits 1 if
+an oblique building is over.
+
+## Checking art
+
+* `dev/oblique_bench.html?show=units&kind=rifleman`: the top-down art, 16 facings, every pose's frames (two owners,
+  two facings), muzzles as red dots. `?show=buildings`, `?show=battle` (a little battlefield with cliff, ramp, water,
+  forest and both factions shooting from their muzzles), `?show=budget`, `?show=fallback` (what is still top-down).
+  `?z=2` scale. Screenshot with `node dev/ffx.js "<url>" --size 1600x1200 --wait 3000 --shot out.png`.
+* `node dev/oblique_play.js --base http://localhost:8000/ --map CF --ais 3 --secs 300 --out /tmp/ob`: a real game,
+  screenshots of the same moment in both views, frame times (`OV.timing()`), console errors.
+* In the game: `OV.timing()` in the console (world-layer ms per frame, sprites, bakes).
+
+## Checklist per kind
+
+1. Recognisable as the same unit / building as its top-down art (silhouette, materials, colours, details), in all 16
+   facings; the owner's colour readable from every side.
+2. Detail on a par with the top-down buildings (`buildings/*.js`): textures (`o.mat`), bevels, rivets, windows,
+   lamplight, glints; not flat-shaded blobs.
+3. Poses: `idle`, `walk` (or `fly`), `attack` with f 0 = the shot and a held aim, each ability the kind casts, `death`.
+   The attack and cast poses must show what the sim does (below): a volley, a lunge, a spit, a raised staff, a stomp.
+4. `p.mark("muzzle", ...)` at the weapon's tip in the attack pose (one per weapon); check the red dots in the bench.
+5. `top`, `hit`, `sc`, `stride` (feet must not slide), `alt` for aircraft.
+6. Buildings: within the height budget (`dev/oblique_budget.js`); live overlays for what moves; a turret marks its
+   muzzle; construction reads from the ground up.
+7. Bake cost: `OV.timing().bakeMs` after a minute of play; frames × 16 × colours add up (an 8-frame walk is plenty).
+
+## Who draws what (kinds, weapons, abilities)
+
+Worked examples already in: units `rifleman`, `walker`, `ironclad`, `gyro`, `archer`, `wolf`, `boar`, `glimmerwing`;
+buildings `hall`, `tower`, `heartgrove`, `thornspitter`; props `tree`, `coal`, `vent`. Raise them to the final level
+of detail as you go; everything else is still top-down.
+
+**1. Concord units** (`units_concord.js`):
+engineer (wrench; mines, builds, repairs: a working pose with sparks), rifleman, flamer (flame: a spray from the
+nozzle), rocketeer (rocket, also at aircraft), surgeon (heals infantry nearby: a heal pose), sniper (sniper; Snipe:
+a long aimed shot, Camouflage: still and hidden), spider (melee), walker, ironclad (turret), mortar (mortar: lobbed,
+range 11), gyro (mg; Sky Rockets research), dropship (Boost: speed burst; carries units), dreadnought (bow cannon +
+flak turret `aa` weapon `mg`; Self-Destruct: klaxons and fire), balloon (detector; drops Clockwork Mites), mite.
+
+**2. Court units, bosses and co-op kinds** (`units_court.js`):
+sprig (melee; gathers; Bloomseed: gives itself to the Bloom), archer (Empower), sentinel (melee spear thrusts),
+oracle (Bloom Heal, Wisp Mark, Thornwall: three casts), veilblade (melee, always cloaked; Mirror: decoys), stormcaller
+(Call Lightning after a warning), glimmerwing, wolf, boar (Charge), spitter (acid at ground and air), swarm (sting, air,
+melee), roc (talon; dives through ground targets: `fl & (1 << 18)`), behemoth (stomp splash; Howdah: archers riding
+it shoot; Barrier), thornweaver (thorn; Grasping Roots, Blight), duskowl (transport, detector; Veil), dragon (boss:
+dragonfire, flies with momentum, Flight / landing, Roar, Inferno, breath when landed), landship (boss: cannon,
+Boiler Overdrive aura); Syndicate trains: engine (gatling), wagon, gunwagon (turret cannon + flak), courier (airship).
+
+**3. Concord buildings** (`bld_concord.js`): hall, tenement, pump (sits on a vent), barracks, academy, foundry,
+heavyfoundry, works, tower, lodge, aerodrome, watchtower, mine (1×1, hidden from enemies), cannontower, dock, slipway.
+
+**4. Court buildings, neutral and Syndicate buildings, props** (`bld_court.js`, `props.js`): heartgrove,
+lanternshroom, bulb (1×1), glade, moonwell, sanctum, hollow, den, eyrie, mooneyrie, thornspitter, watcher (Quillspire,
+spore), shrine, nightbower, thornwall (temporary, grows and withers: `extra.wl`), roost; neutral spire, relic;
+Syndicate blockhouse (cannon); props tree (13 species, see `props.js`), coal, vent, and anything else that stands on
+the map.
+
+## How the game uses it (for reference)
+
+`game.js` calls `OV` only where something has height: `frame()` merges buildings, ground units, resources with
+oblique art and the trees in front of them into one pass sorted by the ground y of their front edge
+(`obliquePass`), draws silhouettes of units hidden behind buildings, lifts aircraft by `alt · C` with their shadow
+on the ground, raises health bars, glyphs and production bubbles to the drawn top, and records every drawn box so
+`entAt` and box selection pick what is drawn (front to back, aircraft first). `handleEvent` takes each shot's origin
+from the shooter's muzzle (`OV.muzzle`) and its end at the target's `hit` height. `paintTerrain()` repaints the
+ground for the view (`R.terrain(..., { oblique: true, tree })`). Sprites are baked at a scale that is a power of √2 at
+or above the screen's, lazily, a few milliseconds' worth per frame, and kept in a least-recently-used cache.
