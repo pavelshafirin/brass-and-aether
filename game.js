@@ -1055,7 +1055,7 @@ function shake(x, y, amount) {
 }
 function explosion(x, y, r) {
   addP({ type: "flash", x, y, life: 0, max: 0.25, r: r * 1.3 });
-  LIGHT.flash(x, y - 6, y, 26 + r * 2.6, "#ffa050", r >= 20 ? 1.4 : 0.6, r >= 20 ? 380 : 160);
+  if (isVisible(x, y)) LIGHT.flash(x, y - 6, y, 26 + r * 2.6, "#ffa050", r >= 20 ? 1.4 : 0.6, r >= 20 ? 380 : 160);   // (none under fog)
   addP({ type: "ring", x, y, life: 0, max: 0.35, r: r * 1.6 });
   if (r >= 12) { scorch(x, y, Math.min(60, r * 0.9)); debris(x, y, Math.min(8, 2 + r / 8)); }
   if (r >= 30) shake(x, y, r / 12);
@@ -2019,11 +2019,11 @@ function bossBreath(aid, w, x1, y1, x2, y2) {
     const sp = dist / tt * (0.75 + Math.random() * 0.35);
     addP({ type: "fire", x: mx, y: my, vx: Math.cos(ang + spr) * sp, vy: Math.sin(ang + spr) * sp, life: 0, max: tt + 0.2 + f * 0.2, r: (big ? 5 : 3.5) + f * (big ? 7 : 4) });
   }
-  LIGHT.flash(mx, my, y1, big ? 110 : 70, "#ff9040", 1.2, 420);
+  if (isVisible(x1, y1)) LIGHT.flash(mx, my, y1, big ? 110 : 70, "#ff9040", 1.2, 420);
   setTimeout(() => {
     if (!G) return;
     addP({ type: "flash", x: x2, y: y2, life: 0, max: 0.2, r: big ? 36 : 20 });
-    bigHit(x2, y2, big ? 40 : 24); LIGHT.flash(x2, y2 - 8, y2, big ? 150 : 90, "#ff9040", 1.4, 450);
+    bigHit(x2, y2, big ? 40 : 24); if (isVisible(x2, y2)) LIGHT.flash(x2, y2 - 8, y2, big ? 150 : 90, "#ff9040", 1.4, 450);
     for (let i = 0; i < (big ? 4 : 2); i++) smoke(x2 + (Math.random() - 0.5) * 20, y2 + (Math.random() - 0.5) * 16, big ? 7 : 4, true);
   }, 260);
   sfxAt("flame", x1, y1); if (big) sfxAt("stomp", x2, y2);

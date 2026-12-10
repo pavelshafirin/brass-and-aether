@@ -30,7 +30,7 @@ const LIGHT = (() => {
   // (the ground is lit darker, see above)
   const GRADE = {
     dusk: { obj: [240, 202, 178], gnd: [218, 168, 150], lamp: 0.55, rim: { dx: -0.96, dy: -0.28, col: "#ffb070", a: 0.42 }, sky: 0.16, pool: 1.25 },
-    night: { obj: [142, 152, 192], gnd: [92, 104, 150], lamp: 1, rim: { dx: -0.6, dy: -0.8, col: "#a8c0ff", a: 0.22 }, sky: 0, pool: 1.5 },
+    night: { obj: [142, 152, 192], gnd: [92, 104, 150], lamp: 1, rim: { dx: -0.6, dy: -0.8, col: "#a8c0ff", a: 0.3 }, sky: 0, pool: 1.5 },
   };
   const DIV = { high: 3, normal: 4, low: 6 };
   let quality = "normal";
@@ -41,7 +41,7 @@ const LIGHT = (() => {
   const L = [];                 // this frame's lights: { x, y (screen, map px), gy (the ground under it), r, col, i, cone, own }
   const U = [];                 // units drawn this frame, for rims: { sp, x0, y0, w, h, cx, cy, own }
   const timed = [];             // lights that fade by themselves: { x, y, gy, r, col, i, t0, dur }
-  const stats = { n: 0, ms: 0, lights: 0, rims: 0, rimBakes: 0, sum: 0, max: 0 };
+  const stats = { n: 0, ms: 0, lights: 0, rims: 0, rimBakes: 0, sum: 0, max: 0, part: [0, 0, 0, 0] };   // part: ms in map, multiply, glows, rims
 
   // ---------------------------------------------------------------- frame protocol (game.js)
   // begin(): at the start of a frame; whether the light runs this frame (the oblique view, not by day, not off)
@@ -213,6 +213,7 @@ const LIGHT = (() => {
     }
     for (const l of L) paint(lg, l, gr.pool);
     lg.globalAlpha = 1;
+    const t1 = performance.now();
     ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.globalCompositeOperation = "multiply"; ctx.globalAlpha = 1; ctx.imageSmoothingEnabled = true;
     ctx.drawImage(lb, 0, 0, W, H, 0, 0, W * div, H * div);
     // dusk: a warm haze over the top of the screen, toward the low sun
@@ -222,6 +223,7 @@ const LIGHT = (() => {
       ctx.fillStyle = q; ctx.fillRect(0, 0, cv.width, Math.ceil(cv.height * 0.5));
     }
     ctx.restore();
+    const t2 = performance.now();
     // the sources themselves glow (lamps, windows, furnaces): small, added over the lit world
     ctx.save(); ctx.globalCompositeOperation = "lighter";
     for (const l of L) {
@@ -232,8 +234,10 @@ const LIGHT = (() => {
       if (l.cone && l.cone.h > 24) beam(ctx, l);
     }
     ctx.restore();
+    const t3 = performance.now();
     if (quality !== "low") rims(ctx);
-    const dt = performance.now() - t0;
+    const t4 = performance.now(), dt = t4 - t0, pt = stats.part;
+    pt[0] += t1 - t0; pt[1] += t2 - t1; pt[2] += t3 - t2; pt[3] += t4 - t3;
     stats.n++; stats.sum += dt; stats.max = Math.max(stats.max, dt); stats.lights += L.length; stats.rims += U.length;
   }
   // a spotlight's beam: a faint wedge from the lamp down to its pool
@@ -296,8 +300,9 @@ const LIGHT = (() => {
   function setQuality(q) { quality = DIV[q] || q === "off" ? q : "normal"; try { localStorage.setItem("ba.light", quality); } catch (e) { /* not kept */ } return quality; }
   function timing(reset) {
     const out = { tod: OV.tod, quality, frames: stats.n, avgMs: stats.n ? +(stats.sum / stats.n).toFixed(2) : 0, maxMs: +stats.max.toFixed(2),
-      lights: stats.n ? Math.round(stats.lights / stats.n) : 0, rims: stats.n ? Math.round(stats.rims / stats.n) : 0, rimBakes: stats.rimBakes };
-    if (reset) { stats.n = 0; stats.sum = 0; stats.max = 0; stats.lights = 0; stats.rims = 0; stats.rimBakes = 0; }
+      lights: stats.n ? Math.round(stats.lights / stats.n) : 0, rims: stats.n ? Math.round(stats.rims / stats.n) : 0, rimBakes: stats.rimBakes,
+      part: stats.part.map((v) => stats.n ? +(v / stats.n).toFixed(2) : 0) };
+    if (reset) { stats.part = [0, 0, 0, 0]; stats.n = 0; stats.sum = 0; stats.max = 0; stats.lights = 0; stats.rims = 0; stats.rimBakes = 0; }
     return out;
   }
   return {
