@@ -2952,6 +2952,14 @@ Object.assign(Game.prototype, {
       for (const u of units) {
         this.set_order(u, null);
       }
+      // a tower told to stop drops the target it was given (or had picked) and goes back to picking its own: it
+      // still shoots whatever comes near, but passes over the dropped target for a few seconds while anything else
+      // is in range (otherwise it would often pick the same enemy straight back)
+      for (const b of blds) {
+        if (!b.data.dmg) continue;
+        if (b.target) { b.stop_id = b.target; b.stop_t = this.tick + TICKS(6); }
+        b.target = null; b.forced = false;
+      }
     } else if (c === "hold") {
       for (const u of units) {
         this.give(u, { t: "hold" }, q);
@@ -3496,7 +3504,7 @@ Object.assign(Game.prototype, {
         }
       }
       if (!b.target && (this.tick + b.id) % P20(4) === 0) {
-        const t = this.acquire(b, this.stat_range(b));
+        const t = this.acquire(b, this.stat_range(b), false, b.stop_t > this.tick ? b.stop_id : null);
         b.target = t ? t.id : null;
       }
       if (b.target) {
@@ -3876,7 +3884,7 @@ Object.assign(Game.prototype, {
     return this.can_hit(u, t) || (t.air && this.aa_weapon(u) != null && !u.burrowed);
   },
 
-  acquire(u, rad, only_air = false) {
+  acquire(u, rad, only_air = false, avoid = null) {
     let best = null, bscore = 1e18;
     const rng = only_air ? (this.aa_weapon(u)?.range ?? 0) * T : this.stat_range(u);
     for (const e of this.query(u.x, u.y, rad + 2 * T)) {
@@ -3889,7 +3897,7 @@ Object.assign(Game.prototype, {
       if (!this.visible_to(u.owner, e)) continue;
       const d = this.edge_dist(u, e);
       if (d > rad) continue;
-      const score = this.target_score(u, e, d, rng);
+      const score = this.target_score(u, e, d, rng) + (e.id === avoid ? 1e9 : 0);   // avoid: only if nothing else
       if (score < bscore) { best = e; bscore = score; }
     }
     return best;
@@ -4863,6 +4871,9 @@ Object.assign(Game.prototype, {
     }
     t.hp -= dmg;
     t.last_by = src_owner;
+    // hit by its own player or an ally (attacking your own building, your own splash): the page leaves out the
+    // "under attack" alert for it; once per entity a tick
+    if (this.allied(src_owner, t.owner) && t.ff_k !== this.tick) { t.ff_k = this.tick; this.events.push(["ff", t.id]); }
     if (attacker && !t.is_bld && t.hp > 0) this.alarm(t, attacker);
     if (t.snipe_t != null && !t.is_bld) {
       t.snipe_t = null;          // taking a hit spoils the marksman's aim
