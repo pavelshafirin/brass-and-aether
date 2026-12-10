@@ -452,7 +452,7 @@
     const at = (u, v) => [o[0] + ax.u[0] * u + ax.d[0] * v, o[1] + ax.u[1] * u + ax.d[1] * v, o[2] + ax.u[2] * u + ax.d[2] * v];
     return { lines: out, at };
   }
-  const TIMBER = "#9a7048", TIMBERD = "#4a3018";
+  const TIMBER = "#9a7048", TIMBERS = "#6a4a2c";
 
   // The stage pen: a proxy of the real pen that shows each piece as far as its stage has gone (K, the construction
   // clock; null when finished) and breaks the building at damage level D (0..4). In K's survey it only records.
@@ -576,19 +576,23 @@
   // roof timbers over a roof face (pts), shown above the covering's height zc: rafters up the slope (joists on a
   // flat), set up one after another as the work goes on
   function timbers(p, pts, K, s, zc) {
-    const ax = planeAxes(pts), flatF = Math.abs(ax.n[2]) > 0.97, sp = spans(pts, ax, flatF ? 7 : 5.5);
+    // (sparse and few: the faces turned east or west, a hipped roof's ends, get none, since their rafters of every
+    // length read as loose sticks strewn inside the walls; a site at this stage should read calm)
+    const ax = planeAxes(pts), flatF = Math.abs(ax.n[2]) > 0.97;
+    if (!flatF && Math.abs(ax.n[0]) > Math.abs(ax.n[1]) * 0.8) return;
+    const sp = spans(pts, ax, flatF ? 11 : 8.5);
     const N = sp.lines.length, lift = 0.35;
     sp.lines.forEach(([u, v0, v1], j) => {
       if (K.P < s.timber + 0.08 * j / Math.max(1, N)) return;
       const a = sp.at(u, v0), b = sp.at(u, v1);
       a[0] += ax.n[0] * lift; a[1] += ax.n[1] * lift; a[2] += ax.n[2] * lift; b[0] += ax.n[0] * lift; b[1] += ax.n[1] * lift; b[2] += ax.n[2] * lift;
       const sg = flatF ? (zc < a[2] - 0.2 ? [a, b] : null) : clipSeg(a, b, zc + 0.15, true);
-      if (sg) p.cap(...sg[0], ...sg[1], 0.5, TIMBER, { ol: TIMBERD, lw: 0.35 });
+      if (sg) p.cap(...sg[0], ...sg[1], 0.5, TIMBER, { ol: TIMBERS, lw: 0.3 });
     });
-    // the wall plate and the purlin across the rafters
-    if (!flatF && N > 1) for (const f of [0.08, 0.55]) {
-      const pts2 = sp.lines.map(([u, v0, v1]) => sp.at(u, v0 + (v1 - v0) * f)), a = pts2[0], b = pts2[pts2.length - 1];
-      const sg = clipSeg(a, b, zc + 0.15, true); if (sg && K.P >= s.timber + 0.06) p.cap(...sg[0], ...sg[1], 0.45, TIMBER, { ol: TIMBERD, lw: 0.35 });
+    // the purlin across the rafters
+    if (!flatF && N > 1) {
+      const pts2 = sp.lines.map(([u, v0, v1]) => sp.at(u, v0 + (v1 - v0) * 0.55)), a = pts2[0], b = pts2[pts2.length - 1];
+      const sg = clipSeg(a, b, zc + 0.15, true); if (sg && K.P >= s.timber + 0.06) p.cap(...sg[0], ...sg[1], 0.45, TIMBER, { ol: TIMBERS, lw: 0.3 });
     }
   }
   // a roof face of a damaged building: slates gone in patches (all levels), then holes punched through it with
@@ -705,7 +709,7 @@
     if (CUR && CUR.K && CUR.K.P < GLAZE) {
       if (pass) return;
       ctx.fillStyle = o.frame || "#e8e0cc"; ctx.fillRect(x - 1.2, y + h, w + 2.4, 1.2);
-      ctx.fillStyle = "#120c08"; ctx.beginPath(); ctx.moveTo(x, y + h); ctx.lineTo(x, y + (o.square ? 0 : w / 2)); if (!o.square) ctx.arc(x + w / 2, y + w / 2, w / 2, Math.PI, 0); else ctx.lineTo(x + w, y); ctx.lineTo(x + w, y + h); ctx.closePath(); ctx.fill();
+      ctx.fillStyle = "rgba(34,24,16,.78)"; ctx.beginPath(); ctx.moveTo(x, y + h); ctx.lineTo(x, y + (o.square ? 0 : w / 2)); if (!o.square) ctx.arc(x + w / 2, y + w / 2, w / 2, Math.PI, 0); else ctx.lineTo(x + w, y); ctx.lineTo(x + w, y + h); ctx.closePath(); ctx.fill();
       return;
     }
     const lv = dmgOf();
@@ -793,8 +797,8 @@
     if (spoil > 0) for (const [x, y] of [[B[0] - 1, B[3] + 9], [B[2] - 10, B[3] + 11]]) if (y < D - 6) p.ell(x + 5, y, 0, 6 * spoil + 1, 4 * spoil + 1, 3 * spoil, "#5a4430", { mat: { name: "earth", scale: 0.6 }, lw: 0.5 });
     footings(p, foot, P);
   }
-  // building materials stacked at the front of the plot while the work goes on: a pallet of bricks, sawn timber,
-  // a mortar tub and a sand heap (gone before the yard is laid)
+  // building materials stacked at the front of the plot while the work goes on: a pallet of bricks and a mortar tub
+  // (gone before the yard is laid; only two, so the front of the site stays calm)
   function materials(p, st, P, B) {
     if (P < 0.04 || P >= 0.86) return;
     const D = st.D, y = Math.min(D - 8, B[3] + 9), xs = [B[0] + 2, (B[0] + B[2]) / 2 + 4, B[2] - 12];
@@ -802,11 +806,7 @@
     block(p, xs[0], y - 3, xs[0] + 9, y + 3, 0, 0.8, "#8a6a3e", { mat: "planks" });
     const rows = Math.max(1, Math.round(4 * (1 - used)));
     block(p, xs[0] + 0.5, y - 2.5, xs[0] + 8.5, y + 2.5, 0.8, 0.8 + rows * 1.2, BRICK, { mat: brick });
-    if (B[2] - B[0] > 50) {
-      for (let i = 0; i < Math.max(1, Math.round(4 * (1 - used * 0.7))); i++) p.cap(xs[1], y - 2 + i * 1.3, 0.7 + (i % 2) * 1.1, xs[1] + 16, y - 2 + i * 1.3, 0.7 + (i % 2) * 1.1, 0.65, "#b08a56", { ol: "#5a4028" });
-    }
     p.vcyl(xs[2], y, 0, 2.4, 3, "#6a4c2c", { mat: "planks", top: "#d8d0c0", topDecor: (c, r) => { c.fillStyle = "#c8c0b0"; c.beginPath(); c.arc(0, 0, r * 0.8, 0, TAU); c.fill(); } });
-    p.ell(xs[2] + 7, y + 1, 0, 4, 3, 2.6 * (1 - used * 0.6), "#c8a868", { lw: 0.4 });
   }
 
   // The scaffold: timber standards round the walls (front, sides and back), ledgers and plank decks every lift,
@@ -844,17 +844,18 @@
       }
     }
     if (o.f === false) return;
-    // the front: standards, ledgers, a plank deck on each lift with a guard rail on top, putlogs into the wall
+    // the front: standards, ledgers, a plank deck on each lift with a guard rail on top, putlogs into the wall at the ends
     for (const x of xs) pole(x, fy1, top);
     const L = lifts(top);
     for (const z of L) {
       p.cap(fx0, fy1, z, fx1, fy1, z, 0.42, WOOD, { ol: WOODD, lw: 0.3 });
       p.box((fx0 + fx1) / 2, fy1 - 1.7, z + 0.45, (fx1 - fx0) / 2, 1.8, 0.35, PLANK, { mat: { name: "planks", rot: 90, scale: 0.5 }, ol: "rgba(50,34,16,.6)", lw: 0.3, dp: [(fx0 + fx1) / 2, fy1, z] });
-      for (const x of xs) p.cap(x, fy1, z + 0.2, x, y1 - 0.5, z + 0.2, 0.3, WOODD, { ol: false, dp: [x, fy1, z] });
+      for (const x of [xs[0], xs[xs.length - 1]]) p.cap(x, fy1, z + 0.2, x, y1 - 0.5, z + 0.2, 0.3, WOODD, { ol: false, dp: [x, fy1, z] });
     }
     if (L.length) { const zr = L[L.length - 1] + 4; if (zr <= top + 1) p.cap(fx0, fy1 + 0.2, zr, fx1, fy1 + 0.2, zr, 0.3, WOOD, { ol: WOODD, lw: 0.3 }); }
-    // braces across every other bay
-    for (let i = 0; i + 1 < xs.length; i += 2) p.seg(xs[i], fy1 + 0.4, z0 + 0.5, xs[i + 1], fy1 + 0.4, z0 + Math.min(top - z0, lift * 2.2), WOODD, 0.45);
+    // braces across every other bay (a long front: only the second bay, the rest stays open to show the work)
+    const braces = xs.length > 3 ? [1] : xs.map((x, i) => i).filter((i) => i % 2 === 0 && i + 1 < xs.length);
+    for (const i of braces) p.seg(xs[i], fy1 + 0.4, z0 + 0.5, xs[i + 1], fy1 + 0.4, z0 + Math.min(top - z0, lift * 2.2), WOODD, 0.45);
     // a ladder up the first bay, lift to lift
     const lx = xs[0] + Math.min(6, (xs[1] - xs[0]) * 0.35), lh = L.length ? L[L.length - 1] + 3 : 0;
     if (lh > z0 + 4) { for (const dx of [-1.3, 1.3]) p.cap(lx + dx, fy1 + 1.4, z0, lx + dx, fy1 + 0.4, lh, 0.28, "#7a5a34", { ol: WOODD, lw: 0.25 }); for (let z = z0 + 1.6; z < lh; z += 2.2) p.seg(lx - 1.3, fy1 + 1.4 - (z - z0) / (lh - z0), z, lx + 1.3, fy1 + 1.4 - (z - z0) / (lh - z0), z, WOODD, 0.3); }
@@ -902,11 +903,12 @@
         layer(p);
         spec.scaf.forEach((sc, i) => scaffold(p, sc.B, hs[i] + (sc.base || 0), "front", Object.assign({ z0: sc.base || 0, wheel: i === 0 ? wheelOf(spec, hs[0]) : null }, sc.o)));
         materials(p, st, P, B);
-        // the gang: bricklayers on the top deck while the walls rise, a labourer with a hod, a foreman in the yard
+        // the gang: a bricklayer on the top deck while the walls rise, a foreman in the yard
         if (P > 0.02 && P < 0.95 && !st.shadow) {
           const base = spec.scaf[0].base || 0, top = base + Math.floor((hs[0] - 1) / 10) * 10, fy = B[3] + 1.8, mx = (B[0] + B[2]) / 2;
-          if (top >= base + 10) { worker(p, mx - 9, fy, top + 0.8, "#5a4a3a", "lay"); if (top >= base + 20) worker(p, B[0] + 9, fy, top - 9.2, "#4a3e30", "carry"); }
-          else if (P > 0.04) { worker(p, mx - 6, B[3] + 6, 0, "#5a4a3a", "lay"); worker(p, mx + 8, B[3] + 7, 0, "#4a4038", "carry"); }
+          // (two figures at most: more read as clutter at this size)
+          if (top >= base + 10) worker(p, mx - 9, fy, top + 0.8, "#5a4a3a", "lay");
+          else if (P > 0.04) worker(p, mx - 6, B[3] + 6, 0, "#5a4a3a", "lay");
           worker(p, B[2] - 2, Math.min(st.D - 6, B[3] + 13), 0, "#2e3440", "stand");
           // the foreman's brazier and a lantern hung on the scaffold: the site's light after dark
           const bx = B[2] - 4, by = Math.min(st.D - 6, B[3] + 13);
@@ -1265,9 +1267,13 @@
   function towerLights(st) {
     const { cx, cy, top, r } = GT, L = [LT(cx + 8.5, cy + r + 2, top - 5.6, 14, "#ffc060", 0.65), LT(cx, cy + r + 1, 8, 12, Lw, 0.4)];
     for (const a of [-1, 1]) L.push(LT(cx + Math.sin(a) * r, cy + Math.cos(a) * r, top - 3, 7, Lw, 0.3));
-    // the gun's lamp: a small searchlight on the gun shield, shining where the gun points
+    // the gun's lamp: a small searchlight on the gun shield, shining where the gun points. Dimmed and short while the
+    // tower stands idle (a long beam from every tower across a base at night is noise); full and long while it fires,
+    // so it picks out what the gun is shooting at through the muzzle flashes (seen in a real night fight: at idle
+    // strength it was lost in them)
     const y = aimOf(st), k = GT.gun, lx = cx + (8 * Math.cos(y) - 3.6 * Math.sin(y)) * k, ly = cy + (8 * Math.sin(y) + 3.6 * Math.cos(y)) * k, lz = top + 12.6 * k;
-    L.push(DY(LT(lx, ly, lz, 4, "#fff2c8", 0.55)), DY(LT(lx, ly, lz, 14, "#fff0c0", 0.5, true, { yaw: y, spread: 0.22, len: 130 })));
+    const hot = (st.since != null ? st.since : 99) < 1.5;
+    L.push(DY(LT(lx, ly, lz, 4, "#fff2c8", hot ? 0.6 : 0.4)), DY(LT(lx, ly, lz, 14, "#fff0c0", hot ? 0.85 : 0.32, true, { yaw: y, spread: hot ? 0.2 : 0.24, len: hot ? 140 : 90 })));
     return L;
   }
   // the turret, in its own frame (x toward the target), drawn GT.gun times its modelled size: f 0 of attack is the shot
@@ -1862,15 +1868,12 @@
     p.gable(19, 41, 51, 55, zR + 4, 3.5, "#b8dce4", { endCol: IRONDK, decor: (c, w, h) => { c.fillStyle = IRONDK; for (let x = 0; x <= w; x += 3) c.fillRect(x - 0.2, 0, 0.4, h); c.fillStyle = "rgba(255,255,255,.3)"; c.fillRect(0, 0, w, h * 0.4); } });
     for (let i = 0; i < 5; i++) { const x = 24 + i * 5; p.vcyl(x, y1 - 7, zW + 2, zW + 7, 1.6, "#7ff0e0", { emit: true, top: BRASS, spec: true, ol: "#2a3a3a" }); }
     layer(p);
-    // the boiler shed behind the coil: brick under a riveted iron roof, a copper boiler's dome through it
+    // the low shed behind the coil: plain brick under a riveted iron roof (kept quiet, so the coil reads against it)
     ph(p, "wall");
     const sp = rect(68, 34, 92, 64);
-    walls(p, sp, 0, 16, BRICK, (ctx, w, h, i, pass) => { if (pass === 0) dress(ctx, w, h, { courses: [], soot: true, quoins: false }); if (i === 2) winRow(ctx, w, 4, 6, 3, pass, { m: 2, square: true }); }, { mat: brick, ao: 0.4 });
+    walls(p, sp, 0, 13, BRICK, (ctx, w, h, i, pass) => { if (pass === 0) dress(ctx, w, h, { courses: [], soot: true, quoins: false }); }, { mat: brick, ao: 0.4 });
     layer(p);
-    roof(p, sp, 6, 16, 22, IRON, null, { mat: ironM, topCol: IRONDK });
-    ph(p, "frame");
-    p.vcyl(80, 46, 22, 25, 4, COP, { top: false, mat: copM }); p.dome(80, 46, 25, 4, 3, COP, { spec: true });
-    pipe(p, [[80, 50, 24], [80, 66, 24], [80, 74, 16]], 1, COP);
+    roof(p, sp, 6, 13, 18, IRON, null, { mat: ironM, topCol: IRONDK });
     layer(p);
     // the Tesla coil on its dynamo house
     ph(p, "wall");
@@ -1890,7 +1893,7 @@
     for (const x of [6, 30]) p.cap(x, 100, 0, x, 100, 26, 0.8, IRONDK);
     p.cap(5, 100, 26, 31, 100, 26, 1, IRONDK);
     ph(p, "trim");
-    crate(p, 40, 106, 3); barrel(p, 46, 112); coal(p, 86, 110, 5);
+    crate(p, 40, 106, 3); barrel(p, 46, 112);
   }
   function wkLive(p, st, lv) {
     const col = st.col, t = st.t, wk = work(st), { y1, cx, cy } = WK, sp = wk ? 1.4 : 0.35;
@@ -1922,7 +1925,7 @@
   }
   function wkLights(st, wk) {
     const { y1, zW, cx, cy } = WK, L = [...winL(36, 62, y1, zW - 7, 4, 8, 0.4), LT(16, y1 + 1, 6, 16, "#ffaa50", 0.55, false), LT(35, 48, WK.zR + 4, 14, "#ffd8a0", 0.4)];
-    L.push(...winL(70, 90, 64, 10, 2, 7, 0.35), LT(28, y1 - 4, WK.zW + 4, 6, AE, 0.35, false));
+    L.push(LT(28, y1 - 4, WK.zW + 4, 6, AE, 0.35, false));
     if (wk) L.push(DY(LT(cx, cy - 2, 52, 18, "#a8d8ff", 0.4 + 0.3 * Math.abs(Math.sin((st.t || 0) * 17)), false)), DY(LT(16, y1 + 2, 4, 16, "#ffb060", 0.3, false)));
     return L;
   }
@@ -2233,7 +2236,7 @@
     void cx; void cy;
   }
   function wtParts(p, st) {
-    const col = st.col, { cx, cy, r, top } = WT;
+    const col = st.col, { cx, cy, r, top } = WT, lv = dmgOf();
     // the keeper's hut at the back-right
     walls(p, rect(42, 14, 60, 32), 0, 10, BRICK, (ctx, w, h, i, pass) => { if (pass === 0) dress(ctx, w, h, { courses: [], quoins: false }); if (i === 2) win(ctx, w / 2 - 2.5, 2.5, 5, 5, pass); }, { mat: brick });
     layer(p);
@@ -2246,22 +2249,50 @@
       if (pass) return;
       at(0.15, top - 4, (c) => { c.fillStyle = STONED; c.beginPath(); c.moveTo(-3.4, 16); c.lineTo(-3.4, 4); c.arc(0, 4, 3.4, Math.PI, 0); c.lineTo(3.4, 16); c.fill(); c.fillStyle = "#3a2416"; c.beginPath(); c.moveTo(-2.4, 16); c.lineTo(-2.4, 4.2); c.arc(0, 4.2, 2.4, Math.PI, 0); c.lineTo(2.4, 16); c.fill(); });
       for (const a of [-0.9, 0.9]) at(a, top - 6, (c) => { c.fillStyle = STONED; c.fillRect(-1.4, -0.5, 2.8, 6); c.fillStyle = "#140c08"; c.fillRect(-0.5, 0.3, 1, 4.6); });
+      // broken: soot streaming up from the door and the slits, then a shell's breach torn out of the drum's top
+      if (lv >= 2) for (const a of lv >= 3 ? [0.15, -0.9, 0.9] : [0.9]) at(a, top - (a === 0.15 ? 4 : 6) + 6, (c) => soot(c, 0, 0, 4 + lv, 7 + lv * 2.5));
+      if (lv >= 3) at(-0.55, top - 4.6, (c) => {
+        const w = lv >= 4 ? 8.5 : 6, h = lv >= 4 ? 10 : 7, R = OB.rng(41 + lv);
+        c.fillStyle = "#140c08"; c.beginPath(); c.moveTo(-w, -0.2);
+        for (let k = 0; k <= 9; k++) { const b = k / 9 * Math.PI; c.lineTo(-Math.cos(b) * w * (0.65 + 0.35 * R()), Math.sin(b) * h * (0.7 + 0.3 * R())); }
+        c.lineTo(w, -0.2); c.closePath(); c.fill();
+        c.fillStyle = "rgba(200,190,170,.55)"; for (let k = 0; k < 5; k++) c.fillRect(-w + R() * w * 2, h * (0.2 + 0.7 * R()), 1.6, 0.6);
+      });
     } });
     p.vcyl(cx, cy, top - 6.5, top - 4.5, r - 0.1, col, { top: false, mat: ironT(col, 0.5) });
-    p.vcyl(cx, cy, top - 1, top, r + 1.5, STONED, { top: "#a8a090", mat: ashlar, topDecor: (c) => { c.fillStyle = BRASSDK; c.beginPath(); c.arc(0, 0, 6.5, 0, TAU); c.arc(0, 0, 5.4, 0, TAU, true); c.fill(); } });
+    // the deck: scorched round a shell's hit, then littered with fallen stone (damage)
+    p.vcyl(cx, cy, top - 1, top, r + 1.5, STONED, { top: "#a8a090", mat: ashlar, topDecor: (c) => {
+      c.fillStyle = BRASSDK; c.beginPath(); c.arc(0, 0, 6.5, 0, TAU); c.arc(0, 0, 5.4, 0, TAU, true); c.fill();
+      if (lv >= 2) { const g = c.createRadialGradient(-5, 6, 1, -5, 6, 6 + lv * 2.5); g.addColorStop(0, "rgba(16,10,6,.85)"); g.addColorStop(1, "rgba(16,10,6,0)"); c.fillStyle = g; c.beginPath(); c.arc(-5, 6, 6 + lv * 2.5, 0, TAU); c.fill(); }
+    } });
+    if (lv >= 3) { const R = OB.rng(77 + lv); for (let k = 0; k < lv * 3; k++) { const a = R() * TAU, d = 4 + R() * (r - 5); p.box(cx + Math.cos(a) * d, cy + Math.sin(a) * d, top + 0.6, 0.9 + R() * 0.7, 0.7 + R() * 0.5, 0.6, k % 2 ? STONE : STONED, { ol: "rgba(20,14,10,.6)", lw: 0.3 }); } }
     layer(p);
-    // the brass railing round the deck
+    // the brass railing round the deck (posts gone and rails hanging, more of them the worse it is hit)
     ph(p, "trim");
-    for (let i = 0; i < 16; i++) { const a = i / 16 * TAU; p.cap(cx + Math.cos(a) * (r + 0.6), cy + Math.sin(a) * (r + 0.6), top, cx + Math.cos(a) * (r + 0.6), cy + Math.sin(a) * (r + 0.6), top + 4, 0.3, BRASS, { ol: false }); }
-    for (let i = 0; i < 32; i++) { const a = i / 32 * TAU, b = (i + 1) / 32 * TAU; p.cap(cx + Math.cos(a) * (r + 0.6), cy + Math.sin(a) * (r + 0.6), top + 4, cx + Math.cos(b) * (r + 0.6), cy + Math.sin(b) * (r + 0.6), top + 4, 0.35, BRASS, { ol: false, spec: true }); }
-    // the telescope's pivot column
+    const gone = [0, 0.1, 0.3, 0.55, 0.8][lv], rr = r + 0.6, ra = (a) => [cx + Math.cos(a) * rr, cy + Math.sin(a) * rr];
+    for (let i = 0; i < 16; i++) { if (OB.hash(i, lv, 31) < gone) continue; const [x, y] = ra(i / 16 * TAU); p.cap(x, y, top, x, y, top + 4, 0.3, BRASS, { ol: false }); }
+    for (let i = 0; i < 32; i++) {
+      const h = OB.hash(i, lv, 37); if (h < gone) continue;
+      const [x0, y0] = ra(i / 32 * TAU), [x1, y1] = ra((i + 1) / 32 * TAU), sag = lv >= 2 && h < gone + 0.15 ? 2.6 : 0;
+      p.cap(x0, y0, top + 4, x1, y1, top + 4 - sag, 0.35, sag ? BRASSDK : BRASS, { ol: false, spec: !sag });
+    }
+    // the telescope's pivot column (bent over when the tower is wrecked)
     p.vcyl(cx, cy, top, top + 3, 4.2, IRONDK, { top: IRON });
-    p.cap(cx, cy, top + 3, cx, cy, top + 9, 1.6, BRASS, { spec: true });
+    if (lv >= 4) p.cap(cx, cy, top + 3, cx + 3.5, cy + 1.5, top + 7, 1.6, BRASSDK, { spec: true });
+    else p.cap(cx, cy, top + 3, cx, cy, top + 9, 1.6, BRASS, { spec: true });
     sandbags(p, 6, 74, 3, 2); crate(p, 54, 70, 2.6);
   }
   function wtLive(p, st, lv) {
     const col = st.col, { cx, cy, top } = WT, t = lv >= 3 ? 5 : st.t;      // (jammed when the tower is badly hit)
-    const a = t * 0.18 + Math.sin(t * 0.5) * 0.6, el = 0.22 + Math.sin(t * 0.31) * 0.08, ca = Math.cos(a), sa = Math.sin(a), ce = Math.cos(el), se = Math.sin(el);
+    // a fire on the scorched deck and smoke from the breach when it is badly hit
+    if (lv >= 3) {
+      const f = 0.6 + 0.4 * Math.sin(st.t * 9) * Math.sin(st.t * 3.3);
+      p.glow(cx - 5, cy + 6, top + 2, 4 + lv, "#ff8a30", 0.3 * f + 0.15, { db: 9 });
+      p.emit("ember", cx - 5, cy + 6, top + 2, 0.4 * lv); p.emit("darksmoke", cx - 5, cy + 6, top + 2, 0.35);
+    }
+    if (lv >= 4) return wtFallen(p, st);
+    // (badly hit: jammed, slewed west with its nose dropped toward the ground)
+    const a = lv >= 3 ? 2.75 : t * 0.18 + Math.sin(t * 0.5) * 0.6, el = lv >= 3 ? -0.42 : 0.22 + Math.sin(t * 0.31) * 0.08, ca = Math.cos(a), sa = Math.sin(a), ce = Math.cos(el), se = Math.sin(el);
     const pz = top + 10, F = 19, B = 12;
     const px = (u) => [cx + ca * ce * u, cy + sa * ce * u, pz + se * u];
     p.cap(cx - sa * 2.4, cy + ca * 2.4, top + 9, cx + sa * 2.4, cy - ca * 2.4, top + 9, 0.6, BRASSDK, { db: 10 });
@@ -2269,15 +2300,29 @@
     p.cap(bx, by, bz, fx, fy, fz, 3, BRASS, { r1: 4, spec: true, butt: true, db: 11 });
     for (const u of [-B + 1.5, 2, F - 1.5]) { const [x, y, z] = px(u); const [x2, y2, z2] = px(u + 1); p.cap(x, y, z, x2, y2, z2, 3.2 + (u + B) / (F + B) * 1.1, u > 0 ? col : BRASSDK, { butt: true, db: 12 }); }
     const [ex, ey, ez] = px(F + 0.6);
-    p.ball(ex, ey, ez, 3.3, "#a8d8f0", { spec: true, db: 13, emit: true, ol: BRASSDK });
-    p.glow(ex, ey, ez, 5, "#c8f0ff", 0.25 + 0.25 * Math.max(0, Math.sin(a * 2 + t)), { db: 14 });
+    if (lv >= 3) p.ball(ex, ey, ez, 3.3, "#2a3a44", { db: 13, ol: BRASSDK });                     // (the lens shattered)
+    else {
+      p.ball(ex, ey, ez, 3.3, "#a8d8f0", { spec: true, db: 13, emit: true, ol: BRASSDK });
+      p.glow(ex, ey, ez, 5, "#c8f0ff", 0.25 + 0.25 * Math.max(0, Math.sin(a * 2 + t)), { db: 14 });
+    }
     p.cap(mx, my, mz + 2.8, mx + ca * 5, my + sa * 5, mz + 3.2, 0.8, BRASS, { db: 13 });              // the finder scope
     const [ix, iy, iz] = px(-B - 1); p.cap(bx, by, bz, ix, iy, iz, 0.9, "#2a2a2e", { db: 12 });       // the eyepiece
     if (lv < 3) fig(p, cx - 6, cy - 4, "#3a3a44", { z: top, s: 0.9, hat: col });
     stackSmoke(p, 56, 18, 10, 24, 0.3, lv);
   }
+  // wrecked: the telescope torn off its pivot, lying across the deck with its nose over the edge, the lens gone
+  function wtFallen(p, st) {
+    const { cx, cy, top } = WT, col = st.col;
+    const a0 = [cx - 9, cy - 3, top + 3.2], a1 = [cx + 12, cy + 10, top + 0.2];
+    p.cap(...a0, ...a1, 3, BRASSDK, { r1: 3.8, butt: true, db: 11 });
+    const at = (u) => a0.map((v, i) => v + (a1[i] - v) * u);
+    for (const u of [0.1, 0.55]) p.cap(...at(u), ...at(u + 0.05), 3.4 + u, u > 0.3 ? col : BRASSDK, { butt: true, db: 12 });
+    p.ball(...at(1.02), 3.2, "#1e2a30", { db: 13, ol: BRASSDK });
+    p.cap(...at(0.6), ...at(0.6).map((v, i) => v + [1.5, -3, 0.5][i]), 0.8, BRASS, { db: 13 });           // the finder scope, snapped
+  }
   function wtLights(st) {
     const { cx, cy, r, top } = WT;
+    if ((st.dmg || 0) >= 3) return [LT(51, 33, 6, 8, Lw, 0.4), LT(cx + 2.2, cy + r + 1, 6, 10, "#ffb050", 0.4)];
     return [LT(51, 33, 6, 8, Lw, 0.4), LT(cx + 2.2, cy + r + 1, 6, 10, "#ffb050", 0.4), LT(cx - 11, cy + 10, top - 3, 6, Lw, 0.35), LT(cx + 11, cy + 10, top - 3, 6, Lw, 0.35), LT(cx, cy, top + 5, 10, "#ffd8a0", 0.35)];
   }
   bld("watchtower", { h: 45, hit: 20, ground: wtGround, parts: wtParts, live: wtLive, lights: wtLights, own: WT_ST, seed: 25,
