@@ -908,6 +908,14 @@
           if (top >= base + 10) { worker(p, mx - 9, fy, top + 0.8, "#5a4a3a", "lay"); if (top >= base + 20) worker(p, B[0] + 9, fy, top - 9.2, "#4a3e30", "carry"); }
           else if (P > 0.04) { worker(p, mx - 6, B[3] + 6, 0, "#5a4a3a", "lay"); worker(p, mx + 8, B[3] + 7, 0, "#4a4038", "carry"); }
           worker(p, B[2] - 2, Math.min(st.D - 6, B[3] + 13), 0, "#2e3440", "stand");
+          // the foreman's brazier and a lantern hung on the scaffold: the site's light after dark
+          const bx = B[2] - 4, by = Math.min(st.D - 6, B[3] + 13);
+          for (const a of [0.4, 2.5, 4.6]) p.cap(bx + Math.cos(a) * 1.6, by + Math.sin(a) * 1.6, 0, bx + Math.cos(a) * 1, by + Math.sin(a) * 1, 1.6, 0.2, IRONDK);
+          p.vcyl(bx, by, 1.4, 2.6, 1.3, IRONDK, { r1: 1.6, top: "#ff8a30", topDecor: (c, r) => { c.fillStyle = "#ffd070"; c.beginPath(); c.arc(0, 0, r * 0.5, 0, TAU); c.fill(); } });
+          if (p.light) p.light(bx, by, 3, 30, "#ff9a40", 0.55, { night: false });
+          const lz = Math.max(8, base + Math.floor((hs[0] - 1) / 10) * 10 - 2), lx = B[0] + 3;
+          p.seg(lx, B[3] + 3.6, lz + 2.5, lx, B[3] + 3.6, lz + 1.2, "#2a2018", 0.2); p.box(lx, B[3] + 3.6, lz, 0.6, 0.6, 0.9, LAMP, { emit: true, ol: "#2a2018" });
+          if (p.light) p.light(lx, B[3] + 3.6, lz, 26, "#ffc060", 0.5, { night: true });
         }
         layer(p);
       } finally { CUR = prev; }
@@ -1382,7 +1390,7 @@
   // colour with dormers, chimney pots, a timber water tank on an iron trestle on the roof, an iron fire escape down the
   // front, washing strung across the yard, a fire bell on a post and a hose reel by the door. live: chimney smoke, the
   // washing, the lamp.
-  const TN = { x0: 7, x1: 53, y0: 20, y1: 62, zW: 31, zR: 46 };
+  const TN = { x0: 7, x1: 53, y0: 20, y1: 62, zW: 40, zR: 55 };
   // chimneys go up once the walls are, the fire escape is bolted on as they finish, the tank is hoisted last
   const TEN_ST = { chim: { a: 0.48, b: 0.74, mode: "clip" }, escape: { a: 0.5, b: 0.66, mode: "place" }, roofgear: { a: 0.8, b: 0.9, mode: "place" } };
   function tenYard(p, st) { yard(p, st, { drains: [[12, 76]], ruts: [] }); }
@@ -1390,10 +1398,11 @@
     const col = st.col, { x0, x1, y0, y1, zW, zR } = TN;
     const plan = rect(x0, y0, x1, y1);
     walls(p, plan, 0, zW, BRICK, (ctx, w, h, i, pass) => {
-      if (pass === 0) dress(ctx, w, h, { courses: [10.5, 20.5], soot: true });
+      if (pass === 0) dress(ctx, w, h, { courses: [10.5, 20.5, 30.5], soot: true });
       winRow(ctx, w, 2.5, 6, 4, pass, { m: 3, skip: [[w / 2 - 6, w / 2 + 6]] });
       winRow(ctx, w, 12.5, 6, 4, pass, { m: 3 });
-      winRow(ctx, w, 22, 5.5, 4, pass, { m: 3 });
+      winRow(ctx, w, 22.5, 6, 4, pass, { m: 3 });
+      winRow(ctx, w, 32, 5.5, 4, pass, { m: 3 });
       if (pass === 0) { ctx.fillStyle = STONED; ctx.fillRect(w / 2 - 4, h - 10, 8, 10); ctx.fillStyle = col; ctx.fillRect(w / 2 - 5, h - 11.5, 10, 1.6); }
       else { ctx.fillStyle = "rgba(255,190,100,.95)"; ctx.fillRect(w / 2 - 2.6, h - 8.6, 5.2, 8.6); ctx.fillStyle = "rgba(60,30,10,.6)"; ctx.fillRect(w / 2 - 0.25, h - 8.6, 0.5, 8.6); }
     }, { mat: brick, ao: 0.4 });
@@ -1421,12 +1430,12 @@
     // the fire escape: two iron landings and a stair down the front
     ph(p, "escape", TEN_ST.escape);
     const fy = y1 + 2.4;
-    for (const z of [10.5, 20.5]) {
+    for (const z of [10.5, 20.5, 30.5]) {
       p.box(17, fy - 0.6, z, 8, 1.6, 0.3, IRON, { cols: { t: "#5a5a62" } });
       p.seg(9, fy + 1, z + 3.5, 25, fy + 1, z + 3.5, "#2a2a2e", 0.4);
       for (let x = 9; x <= 25.1; x += 2) p.seg(x, fy + 1, z, x, fy + 1, z + 3.5, "#2a2a2e", 0.22);
     }
-    p.cap(23, fy, 10.5, 12, fy, 20.5, 0.8, "#2a2a2e"); p.cap(12, fy + 1, 0, 23, fy + 1, 10.5, 0.8, "#2a2a2e");
+    p.cap(23, fy, 10.5, 12, fy, 20.5, 0.8, "#2a2a2e"); p.cap(12, fy, 20.5, 23, fy, 30.5, 0.8, "#2a2a2e"); p.cap(12, fy + 1, 0, 23, fy + 1, 10.5, 0.8, "#2a2a2e");
     // the steam main along the foot, a hose reel, the fire bell, a lamp, the washing pole
     ph(p, "wall");
     pipe(p, [[x0, y1 + 1, 2.5], [x1 + 2, y1 + 1, 2.5], [x1 + 2, y1 + 1, 0]], 0.9, COP);
@@ -1454,12 +1463,12 @@
   }
   function tenLights(st) {
     const { x0, x1, y1, zW } = TN, L = [];
-    for (const z of [25.5, 15.5, 6.5]) L.push(...winL(x0 + 3, x1 - 3, y1, z, 4, 8, 0.38));
+    for (const z of [35, 25.5, 15.5, 6.5]) L.push(...winL(x0 + 3, x1 - 3, y1, z, 4, 8, 0.38));
     for (const x of [18, 30, 42]) L.push(LT(x, y1 - 2, zW + 4.5, 7, Lw, 0.35));
     L.push(LT(30, y1 + 1, 4, 14, "#ffbe64", 0.5), LT(30, 74, 13.8, 14, "#ffc060", 0.65));
     return L;
   }
-  bld("tenement", { h: 60, hit: 22, ground: tenYard, parts: tenParts, live: tenLive, lights: tenLights, own: TEN_ST, seed: 9,
+  bld("tenement", { h: 66, hit: 22, ground: tenYard, parts: tenParts, live: tenLive, lights: tenLights, own: TEN_ST, seed: 9,
     scaf: [{ B: [TN.x0, TN.y0, TN.x1, TN.y1], top: TN.zW }], smoke: [[24, 48, 38]] });
 
   // ================================================================== Aether Pump (3x3, on a vent)
@@ -1649,13 +1658,18 @@
     layer(p);
     ph(p, "leads", BAR_ST.leads);
     flat(p, gp, gz, "#9a9080", { mat: ashlar });
+    roof(p, rect(gx0 + 2.5, 42.5, gx1 - 2.5, gy1 - 2.5), 7, gz, gz + 8, col, (ctx, w, sl, i, pass) => { if (!pass) { ctx.fillStyle = BRASS; ctx.fillRect(0, sl - 0.8, w, 0.6); } }, { mat: slate(col), topCol: "#6a6c70", topMat: { name: "iron", a: 0.35 } });
     ph(p, "wall");
-    walls(p, gp, gz, gz + 2.5, STONE, (ctx, w, h) => { for (let x = 2; x < w; x += 4.5) { ctx.fillStyle = "rgba(0,0,0,.35)"; ctx.fillRect(x, 0, 1.6, 1.5); } }, { mat: ashlar });
-    // the siren on its post
+    // the parapet with its merlons and the corner bartizans' caps
+    walls(p, gp, gz, gz + 2, STONE, null, { mat: ashlar });
+    for (let x = gx0 + 1.5; x < gx1 - 1; x += 4) p.box(x + 1, gy1 - 0.9, gz + 3, 1.1, 0.9, 1, STONE, { mat: ashlar, cols: { t: "#d8ceb4" } });
+    for (const x of [gx0, gx1]) for (let y = 44; y < gy1 - 2; y += 5) p.box(x + (x === gx0 ? 0.9 : -0.9), y, gz + 3, 0.9, 1.1, 1, STONE, { mat: ashlar, cols: { t: "#d8ceb4" } });
+    for (const x of [gx0, gx1]) { p.vcyl(x, gy1, gz - 4, gz + 3.5, 2.4, STONE, { mat: ashlar, top: "#d8ceb4" }); p.cone(x, gy1, gz + 3.5, gz + 7, 2.8, col, { mat: slate(col) }); }
+    // the siren on its post on the roof's ridge
     ph(p, "trim");
-    p.cap(48, 52, gz, 48, 52, gz + 7, 0.5, IRONDK);
-    p.cone(48, 54, gz + 7, gz + 7.1, 2.6, "#c8382c", { r1: 1.2 });
-    p.vcyl(48, 52, gz + 6, gz + 9, 1.8, "#c8382c", { top: "#a02820" });
+    p.cap(48, 52, gz + 8, 48, 52, gz + 12, 0.5, IRONDK);
+    p.cone(48, 54, gz + 12, gz + 12.1, 2.6, "#c8382c", { r1: 1.2 });
+    p.vcyl(48, 52, gz + 11, gz + 14, 1.8, "#c8382c", { top: "#a02820" });
     layer(p);
     // an armoury door with crossed rifles on the west wing, crates; the field gun and sandbags
     p.at(28, y1 + 0.2, 8, (ctx) => { ctx.scale(1, C); ctx.strokeStyle = "#3a2a18"; ctx.lineWidth = 0.8; ctx.beginPath(); ctx.moveTo(-3, -3); ctx.lineTo(3, 3); ctx.moveTo(3, -3); ctx.lineTo(-3, 3); ctx.stroke(); });
@@ -1730,7 +1744,13 @@
     layer(p);
     // the observatory: a stone drum and the verdigris dome, its shutter slit open to the south
     ph(p, "obs", AC_ST.obs);
-    p.vcyl(ox, oy, zR, zR + 5, or + 1, STONE, { mat: ashlar, top: STONED });
+    p.vcyl(ox, oy, zR, zR + 5, or + 1, STONE, { mat: ashlar, top: STONED, decor: (ctx, at, pass) => {
+      for (let a = -1.25; a <= 1.26; a += 0.5) at(a, zR + 3.6, (c) => {
+        if (!pass) { c.fillStyle = STONED; c.beginPath(); c.arc(0, 0, 1.5, 0, TAU); c.fill(); }
+        c.fillStyle = pass ? "rgba(255,200,120,.85)" : "#3a2a1a"; c.beginPath(); c.arc(0, 0, 1, 0, TAU); c.fill();
+      });
+    } });
+    p.cap(ox - or - 1, oy, zR + 5, ox + or + 1, oy, zR + 5, 0.01, STONED);
     p.dome(ox, oy, zR + 5, or, 12, VERD, { mat: { name: "copper", tint: VERD, ta: 0.5 }, spec: true });
     for (let i = 0; i < 9; i++) {
       const b = (i - 4) * 0.36, pts = [];
@@ -1738,7 +1758,12 @@
       for (let k = 0; k < 6; k++) p.cap(...pts[k], ...pts[k + 1], i === 3 || i === 5 ? 0.6 : 0.28, i === 3 || i === 5 ? BRASSDK : sh(VERD, -0.35), { ol: false, db: 30 });
     }
     { const pts = []; for (let k = 0; k <= 8; k++) { const e = k / 8 * Math.PI / 2; for (const s of [-1, 1]) pts.push([ox + s * 2.2 * Math.cos(e) * 0.9, oy + (or + 0.2) * Math.cos(e), zR + 5 + 12.2 * Math.sin(e)]); }
-      const L = pts.filter((_, i) => i % 2 === 0), R = pts.filter((_, i) => i % 2 === 1).reverse(); p.poly(L.concat(R), "#14101a", { emit: true, ol: false, db: 31 }); }
+      const L = pts.filter((_, i) => i % 2 === 0), R = pts.filter((_, i) => i % 2 === 1).reverse(); p.poly(L.concat(R), "#14101a", { emit: true, ol: false, db: 31 });
+      // lamplight inside the slit, warm at its foot and fading up into the dark; the two shutter leaves slid aside
+      const lo = (k) => { const e = k / 8 * Math.PI / 2; return [[ox - 2 * Math.cos(e) * 0.9, oy + (or + 0.25) * Math.cos(e), zR + 5 + 12.2 * Math.sin(e)], [ox + 2 * Math.cos(e) * 0.9, oy + (or + 0.25) * Math.cos(e), zR + 5 + 12.2 * Math.sin(e)]]; };
+      for (let k = 0; k < 4; k++) { const [a, b] = lo(k), [c2, d2] = lo(k + 1); p.poly([a, b, d2, c2], "#ffb860", { emit: true, ol: false, a: 0.75 - k * 0.18, db: 32 }); }
+      for (const s of [-1, 1]) { const q = []; for (let k = 0; k <= 8; k++) { const e = k / 8 * Math.PI / 2, ww = s * (2.4 + 2.6 * (1 - k / 8 * 0.4)); for (const u of [2.3, 2.3 + Math.abs(ww) - 2.3]) q.push([ox + s * Math.abs(u) * Math.cos(e) * 0.9, oy + (or + 0.45) * Math.cos(e), zR + 5 + 12.4 * Math.sin(e)]); }
+        const A = q.filter((_, i) => i % 2 === 0), B = q.filter((_, i) => i % 2 === 1).reverse(); p.poly(A.concat(B), sh(VERD, 0.12), { ol: BRASSDK, lw: 0.35, db: 31.5 }); } }
     // the orrery on the west roof, the glazed lantern on the east
     p.vcyl(24, 50, zR, zR + 2, 4, BRASSDK, { top: BRASS });
     p.cap(24, 50, zR + 2, 24, 50, zR + 7, 0.5, BRASS);
@@ -1912,7 +1937,7 @@
   // hangar with a glazed fan over its roller shutter and rails running in; the Heavy Foundry's is an armour-plated
   // bay in the owner's colour with hazard-striped doors under a lattice gantry crane carrying a hull plate, and a
   // fourth, taller stack. live: the furnace's glow and sparks, the pour, smoke, the crane.
-  const FD = { x0: 34, x1: 92, y0: 54, y1: 128, zW: 32, rise: 10, fx: 19, fy: 98, fz: 58 };
+  const FD = { x0: 34, x1: 92, y0: 54, y1: 128, zW: 38, rise: 10, fx: 19, fy: 98, fz: 58 };
   // the cupola goes up as an iron drum on its brick hearth while the hall's walls rise; the charging bridge is hung
   // when both stand; the bay's vault ribs, glazing and the Heavy Foundry's gantry follow the hall's roof
   const FD_ST = { cupola: { a: 0.22, b: 0.66, mode: "clip" }, bridge: { a: 0.64, b: 0.74, mode: "place" }, bay: { a: 0.62, b: 0.84, mode: "clip", timber: 0.54, roofy: true }, gantry: { a: 0.66, b: 0.86, mode: "clip" } };
@@ -2076,7 +2101,7 @@
       const { x0, x1, y0, y1, zW, rise, fx, fy } = FD, d = (y1 - y0) / 4, L = [];
       // the furnace door and the ladle (always), the hall's windows and the glow through the sawtooth glazing
       L.push(LT(63, y1 + 1, 7, 22, "#ff9a40", 0.55, false), LT(fx + 8, fy + 22, 8, 12, "#ffa040", 0.5, false));
-      L.push(LT(x0 + 8, y1 + 1, 16, 8, Lw, 0.4), LT(x1 - 8, y1 + 1, 16, 8, Lw, 0.4), LT(93, 140, 17.8, 14, "#ffc060", 0.6));
+      L.push(LT(x0 + 8, y1 + 1, zW - 15, 8, Lw, 0.4), LT(x1 - 8, y1 + 1, zW - 15, 8, Lw, 0.4), LT(93, 140, 17.8, 14, "#ffc060", 0.6));
       for (let k = 1; k <= 4; k++) L.push(LT((x0 + x1) / 2, y0 + d * k, zW + rise * 0.4, 13, "#ffb070", 0.35));
       L.push(LT(fx + 10, fy + 2, 28, 8, Lw, 0.3));
       if (heavy) L.push(LT(110, 134, 18, 10, Lw, 0.35), LT(127, 142, 40, 8, "#ffe0a0", 0.35));
@@ -2448,8 +2473,22 @@
     pipe(p, [[gx, gy + gr, 3], [gx, 104, 3], [86, 104, 3]], 1.2, COP);
     for (const x of [30, 52, 74]) { p.cap(x, 104, 3, x, 104, 8, 0.6, BRASS); valve(p, x, 104, 8.5, 1.8); }
     gauge(p, 40, 105.4, 6, 1.4); gauge(p, 64, 105.4, 6, 1.4);
+    // gas hoses from the main up into the stern's cells, slung in loops
+    for (const [x, hx2] of [[52, 56], [74, 70]]) p.chain([[x, 104, 8], [x + 1, 100, 6], [hx2, hy + ry - 1, hz - 6]], 0.5, 0.45, "#3a3028");
+    // the walkway truss across the gantries' heads at the back, a ladder up the west gantry
+    p.cap(6, 50, gz + 0.5, 90, 50, gz + 0.5, 1, "#4a4a52", { flat: true });
+    for (let x = 9; x < 88; x += 6) p.seg(x, 50, gz - 2.5, x + 3, 50, gz, "#2a2a2e", 0.35);
+    p.seg(6, 51.5, gz + 3, 90, 51.5, gz + 3, "#2a2a2e", 0.3);
+    for (const dx of [-1.2, 1.2]) p.cap(8.5 + dx, 110, 0, 8.5 + dx, 110, gz, 0.25, "#6a4c2c");
+    for (let z = 2; z < gz; z += 2.6) p.seg(7.3, 110, z, 9.7, 110, z, "#6a4c2c", 0.22);
+    // the riggers' stores: rolls of doped canvas on a rack, a stack of spare girders, a gas cylinder cart
+    for (const z of [0.4, 2.6]) p.box(30, 118, z + 0.4, 6, 2.4, 0.4, "#6e4c2c", { mat: "planks" });
+    for (let i = 0; i < 3; i++) p.cap(25, 117 + (i % 2) * 2.2, 1.8 + Math.floor(i / 2) * 2.2, 35, 117 + (i % 2) * 2.2, 1.8 + Math.floor(i / 2) * 2.2, 1.05, i === 1 ? "#c8ccd0" : "#d8d0b8", { spec: true, butt: true });
+    for (let i = 0; i < 4; i++) p.box(76, 120 - i * 0.3, 0.5 + i * 1, 7, 0.9, 0.45, "#b8a080", { bevel: true, decor: { f: (c, w, h) => { c.fillStyle = "rgba(40,30,20,.5)"; for (let x = 1; x < w; x += 2.2) c.fillRect(x, 0, 0.4, h); } } });
+    p.box(46, 120, 1.6, 4, 2.2, 0.4, IRONDK); for (const dx of [-3, 3]) gearAt(p, 46 + dx, 122.3, 1.4, 1.4, 6, 0, IRON, { spokes: 4 });
+    for (let i = 0; i < 3; i++) p.cap(43.5 + i * 2.5, 120, 2, 43.5 + i * 2.5, 120, 7, 1, i === 1 ? col : "#5a7a5a", { spec: true });
     for (const x of [8, 88]) lamp(p, x, 116, 13);
-    barrel(p, 20, 114); crate(p, 64, 116, 2.6);
+    barrel(p, 20, 114); crate(p, 64, 116, 2.6); crate(p, 60, 119, 2);
   }
   function dkLive(p, st, lv) {
     const t = st.t, { hx, hy, hz } = DK, wk = work(st), gz = 40, tc = lv >= 3 ? 3 : t;
@@ -2461,6 +2500,11 @@
     p.seg(tx, cy, gz + 2, tx, cy, hz2 + 1, "#2a2a2e", 0.35, { db: 5 });
     p.cap(tx - 7, cy, hz2, tx + 7, cy, hz2, 0.8, "#8a7a62", { db: 6 });
     // a welder at the bow frame
+    // riggers: one on the walkway, two at the hoses (gone when the dock is under heavy fire)
+    if (lv < 3) {
+      fig(p, 20 + ((t * 3) % 60), 50, "#4a4a52", { z: gz + 1, s: 0.85, hat: "#2a2a2e", step: Math.sin(t * 6) * 0.8 });
+      fig(p, 54, 108, "#5a4a3a", { s: 0.9, hat: "#2a2a2e" }); fig(p, 71, 109, "#4a4a52", { s: 0.9, hat: st.col });
+    }
     if (lv < 3 && (wk || (t * 0.8) % 2 < 1)) {
       const wx = hx - 12, wy = hy + 11, wz = hz - 2;
       p.glow(wx, wy, wz, 5, "#c8e8ff", 0.6 + 0.3 * Math.sin(t * 40));
