@@ -6816,7 +6816,7 @@ const COURT_PLANS = {
   "fey": {
     "build": [["glade", 9], ["glade", 13], ["thornspitter", 18], ["sanctum", 21], ["moonwell", 23], ["glade", 26], ["watcher", 28], ["nightbower", 32],
               ["shrine", 40]],      // (the Nightbower trains the Veilblades)
-    "research": ["feyWeapons", "patientHunter", "wispLanterns", "feyArmor", "bloomsong", "blightbloom", "moonsilverArrows",
+    "research": ["feyWeapons", "patientHunter", "bloomsong", "wispLanterns", "blightbloom", "feyArmor", "moonsilverArrows",
                  "heartwoodSap", "heartwoodBark", "graspingRoots", "farsight", "shadowdance"],
     "mix": {"glade": [["archer", 4], ["sentinel", 2], ["veilblade", 1]],
             "moonwell": [["oracle", 2], ["stormcaller", 2], ["thornweaver", 1]]},
@@ -8063,7 +8063,20 @@ class AI {
 
   research_list(mine) {
     // the plan's research; ahead of it, while the enemy flies, whatever gives units we already have an anti-air gun
-    const plan = this.plan["research"];
+    let plan = this.plan["research"];
+    {
+      // (a tiered research, once it has its first tier, waits behind the plain one right after it: the five tiers
+      // of Infantry Weapons kept Laudanum Tonic waiting until 12:38, and most games never saw it)
+      const lv = this.g.players[this.pidx].lvl;
+      const out = plan.slice();
+      for (const r of plan) {
+        if (!UPS[r] || !UPS[r].tiers || !((lv[r] ?? 0) >= 1)) continue;
+        const i = out.indexOf(r);
+        const j = out.findIndex((q, k) => k > i && UPS[q] && this.can_research(q));
+        if (j > i && !UPS[out[j]].tiers) { out.splice(i, 1); out.splice(j, 0, r); }
+      }
+      plan = out;
+    }
     if (!(this.e_air >= 3)) return plan;
     const first = [];
     for (const e of mine) {
@@ -10059,13 +10072,24 @@ class CourtAI extends AI {
       if (this.tok < 1) return;
       if (u.kind === "oracle" && u.abil_cd <= 0 && !(truthy(u.order) && u.order.t === "cast")) {
         // Healing Bloom under a hurt group, or under a wounded unit we pulled back to it (once researched)
-        const hurt = army.filter(f => !f.air && f.hp < f.maxhp * 0.7 && Math.hypot(f.x - u.x, f.y - u.y) < 7 * T);
+        const hurt = army.filter(f => !f.air && f.hp < f.maxhp * 0.8 && Math.hypot(f.x - u.x, f.y - u.y) < 7 * T);
         const pulled = hurt.filter(f => this.role.has(f.id) && Math.hypot(f.x - u.x, f.y - u.y) < 3 * T && this.value(f) >= 150);
         if (has_res(u.data.bloomheal) && (hurt.length >= 3 || pulled.length) && (u.energy || 0) >= u.data.bloomheal.energy) {
           const grp = hurt.length >= 3 ? hurt : pulled;
           const cx = sum(grp, f => f.x) / grp.length, cy = sum(grp, f => f.y) / grp.length;
           this.cmd({c: "bloomheal", ids: [u.id], x: cx, y: cy});
           continue;
+        }
+        // Thornwall across the way behind us when the army falls back: the chasers walk round it
+        if ((u.energy || 0) >= u.data.thornwall.energy && this.retreat_t != null && g.tick - this.retreat_t < TICKS(8)) {
+          const ch = foes.filter(e => !e.air && (e.data.dmg ?? 0) > 0 && Math.hypot(e.x - u.x, e.y - u.y) < 9 * T);
+          if (ch.length >= 2) {
+            const [ex, ey] = this.centroid(ch), d = Math.hypot(ex - u.x, ey - u.y);
+            if (d > 2.5 * T) {
+              this.cmd({c: "thornwall", ids: [u.id], x: u.x + (ex - u.x) * 2 * T / d, y: u.y + (ey - u.y) * 2 * T / d});
+              continue;
+            }
+          }
         }
         // Thornwall in the path of melee attackers closing on our archers and casters
         if ((u.energy || 0) >= u.data.thornwall.energy && random.random() < 0.5) {
@@ -10130,14 +10154,21 @@ class CourtAI extends AI {
         } else if (u.kind === "thornweaver") {
           const rt = u.data.roots, bl = u.data.blight;
           const air_ok = ups.has(rt.airResearch);
-          if (u.energy >= rt.energy) {
-            // Grasping Roots: pin a valuable group in place (aircraft too, with Deep Roots)
-            const best = this.clump(foes, u.x, u.y, rt.range * T, rt.radius * T, null, { ground: !air_ok });
-            if (best && best[0] >= 400 && best[3] >= 3) { this.cmd({c: "roots", ids: [u.id], x: best[1], y: best[2]}); continue; }
-          }
+          // (Roots cost 125 and Blight 100: casting Roots whenever there was energy for them kept the energy under
+          // Blight's price for good, and Blight was never cast. Roots go first only on plate, heavy beasts, kiters
+          // or aircraft, or with energy for both; otherwise Blight first)
+          const plate = foes.filter(e => (e.data.tags ?? []).some(t => t === "mech" || t === "heavy") || (e.air && air_ok)
+                                        || g.stat_speed(e) >= 3.8 * T);
+          const pin = u.energy >= rt.energy ? this.clump(plate, u.x, u.y, rt.range * T, rt.radius * T, null, { ground: !air_ok }) : null;
+          if (pin && pin[0] >= 300 && pin[3] >= 2) { this.cmd({c: "roots", ids: [u.id], x: pin[1], y: pin[2]}); continue; }
           if (has_res(bl) && u.energy >= bl.energy) {
             const best = this.clump(foes, u.x, u.y, bl.range * T, bl.radius * T, null, { ground: true });
-            if (best && best[0] >= 300 && best[3] >= 3) this.cmd({c: "blight", ids: [u.id], x: best[1], y: best[2]});
+            if (best && best[0] >= 200 && best[3] >= 2) { this.cmd({c: "blight", ids: [u.id], x: best[1], y: best[2]}); continue; }
+          }
+          if (u.energy >= rt.energy + (has_res(bl) ? bl.energy : 0) || (!has_res(bl) && u.energy >= rt.energy)) {
+            // Grasping Roots: pin a valuable group in place (aircraft too, with Deep Roots)
+            const best = this.clump(foes, u.x, u.y, rt.range * T, rt.radius * T, null, { ground: !air_ok });
+            if (best && best[0] >= 350 && best[3] >= 3) this.cmd({c: "roots", ids: [u.id], x: best[1], y: best[2]});
           }
         }
       }
