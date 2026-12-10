@@ -6157,14 +6157,16 @@ const R = (() => {
       // a stone garrison: crenellated walls, squat corner turrets, an iron-gated arch and a drill yard
       const x = 8, w = s - 16, top = 18, d = 48, h = 26, front = top + d - h;
       rrect(ctx, 6, top + d + 2, s - 12, s - top - d - 6, 3, "#a89470", "#6d5a34", 1);   // drill yard
-      // recruits on the drill yard: standing easy while idle, marching up and down in step while it trains
-      const mx = work ? Math.sin(t * 0.9) * 9 : 0;
-      for (let i = 0; i < 4; i++) for (let j = 0; j < 2; j++) {
-        const px = 22 + i * 10 + mx, py = top + d + 10 + j * 8 - (work ? Math.abs(Math.sin(t * 6 + j)) * 1.2 : 0);
-        circle(ctx, px, py, 2.2, col, "#000", 0.5); circle(ctx, px + 0.4, py - 0.6, 1.2, "#1f2233");
-        if (work) line(ctx, px + 1.6, py - 0.5, px + 3.2, py - 3.4, "#3a2a18", 0.8);                  // shouldered rifles
+      // the drill yard's kit (no little men: they looked silly beside the units): two straw butts with painted rings
+      // and three practice dummies that rock on their posts while it trains
+      for (const bx of [20, 30]) { circle(ctx, bx, top + d + 9, 3.4, "#c8a860", "#3a2a18", 0.6); circle(ctx, bx, top + d + 9, 2.2, "#b8302a"); circle(ctx, bx, top + d + 9, 1, "#efe6cc"); }
+      for (let i = 0; i < 3; i++) {
+        const px = 42 + i * 9, py = top + d + 18, ph = (t * 0.9 + i / 3) % 1, k = work ? Math.exp(-ph * 6) * Math.sin(ph * 34) * 0.3 : 0;
+        ctx.save(); ctx.translate(px, py); ctx.rotate(k);
+        line(ctx, -3.4, -7, 3.4, -7, "#4a3420", 1); line(ctx, 0, 0, 0, -9, "#4a3420", 1.2);
+        ellipse(ctx, 0, -5, 2.4, 3, "#b8a070", "#3a2a18", 0.6); circle(ctx, 0, -9.2, 1.3, "#c0a878", "#3a2a18", 0.5); circle(ctx, 0, -5, 1.1, "#b8302a");
+        ctx.restore();
       }
-      if (work) { const sx = 16 + mx * 0.6; circle(ctx, sx, top + d + 14, 2.4, mix(col, "#000", 0.3), "#000", 0.5); circle(ctx, sx, top + d + 13.4, 1.3, "#5a1a10"); }   // the drill sergeant
       shadow3(ctx, x, top, w, d, 34);
       // the walls run all the way round: rear wall with its own turrets, side wall-walks, and a slate-roofed
       // barrack hall standing inside the courtyard, so the back reads as more of the same fortress
