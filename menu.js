@@ -1388,14 +1388,17 @@
       part(plain, new T.BoxGeometry(0.62, 0.1, 0.62), brassL, 0, 5.35, 0);
       part(plain, new T.BoxGeometry(0.52, 0.8, 0.52), glass, 0, 5.85, 0);
       part(plain, new T.ConeGeometry(0.52, 0.45, 4), ironL, 0, 6.45, 0, 0, Math.PI / 4);
-      // far: one instanced post and box
+      // far: the plain lamp's own shape (shaft, brass collar, lit glass, cap), instanced in two draws: the metal, and
+      // the glass with the same glow as the nearer lamps (an unlit brown box here read as a lamp left half-built)
       const far = posts.filter((p) => p[2] >= 200);
-      const pg = bake([[new T.CylinderGeometry(0.11, 0.16, 5.6, 6).translate(0, 2.8, 0), "#2a2622"], [new T.BoxGeometry(0.62, 0.8, 0.62).translate(0, 5.9, 0), "#8a6a3a"], [new T.ConeGeometry(0.5, 0.5, 4).rotateY(Math.PI / 4).translate(0, 6.55, 0), "#2a2622"]]);
+      const pg = bake([[new T.CylinderGeometry(0.11, 0.17, 5.2, 8).translate(0, 2.6, 0), "#2a2622"], [new T.BoxGeometry(0.62, 0.1, 0.62).translate(0, 5.35, 0), "#b89458"],
+        [new T.ConeGeometry(0.52, 0.45, 4).rotateY(Math.PI / 4).translate(0, 6.45, 0), "#2a2622"]]);
       const lamps = new T.InstancedMesh(pg, new T.MeshStandardMaterial({ vertexColors: true, roughness: 0.6, metalness: 0.5 }), Math.max(1, far.length));
-      lamps.count = far.length; lamps.castShadow = true; lamps.material.userData.lamps = true;
+      const panes = new T.InstancedMesh(new T.BoxGeometry(0.52, 0.8, 0.52).translate(0, 5.85, 0), glass, Math.max(1, far.length));
+      lamps.count = panes.count = far.length; lamps.castShadow = true; lamps.material.userData.lamps = true;
       const o = new T.Object3D();
-      far.forEach(([x, z], i) => { o.position.set(x, 0, z); o.updateMatrix(); lamps.setMatrixAt(i, o.matrix); });
-      scene.add(lamps);
+      far.forEach(([x, z], i) => { o.position.set(x, 0, z); o.rotation.y = Math.atan2(CAM0.x - x, CAM0.z - z); o.updateMatrix(); lamps.setMatrixAt(i, o.matrix); panes.setMatrixAt(i, o.matrix); });
+      scene.add(lamps, panes);
       for (const [x, z, d] of posts) {
         if (d < 200) { const g = (d < 110 ? ornate : plain).clone(); g.position.set(x, 0, z); g.rotation.y = Math.atan2(CAM0.x - x, CAM0.z - z); props.add(g); }
         glow(x, 5.9, z, d < 110 ? 2.6 : 3.2, new T.Color("#ffb060").multiplyScalar(2.2), 0.95, 0.35);
@@ -1486,10 +1489,16 @@
     const poleGeo = bake([[new T.CylinderGeometry(0.035, 0.04, 3.8, 6).translate(0.38, 1.95, 0.12), C.wood], [new T.BoxGeometry(1.5, 0.05, 0.05).translate(0.38, 3.55, 0.12), C.brass], [new T.SphereGeometry(0.12, 8, 6).translate(0.38, 3.95, 0.12), C.brass],
       [new T.CylinderGeometry(0.1, 0.12, 0.26, 6).translate(-0.42, 1.25, 0.3), "#8a6a3a"], [new T.ConeGeometry(0.13, 0.12, 6).translate(-0.42, 1.44, 0.3), C.iron], [new T.BoxGeometry(0.02, 0.25, 0.02).translate(-0.42, 1.6, 0.3), C.iron]]);
 
-    // walkers: the column (6 abreast, companies of 14 ranks, a standard-bearer at each company's head) and four
-    // regiments drawn up beside the road
+    // walkers: the column (6 abreast, companies of 14 ranks, a standard-bearer at each company's head) and the men
+    // standing about the camp beside the road
     const walkers = [];           // {s, lat} marching; {x, z, h} standing; bearer flag
     const SPEED = 1.25, RANK = 1.7, FILES = 6, COMPANY = 14, GAPC = 6.5;
+    // The column is a loop longer than the road: the stretch past the road's end (LOOP - L) is out of sight, inside
+    // the city. A troop of ironclads rides in that stretch, so they roll out of the gate IRON_WAIT seconds after the
+    // title opens, behind the last company, and the companies come out again behind them. D0 sets the loop so the road
+    // is full of men on the first frame shown (t is T_OPEN then: 40, after 8 s of warm-up).
+    const T_OPEN = 48, IRON_N = 4, IRON_GAP = 13, IRON_WAIT = 22;
+    const LOOP = L + SPEED * IRON_WAIT + IRON_N * IRON_GAP + 14, D0 = SPEED * T_OPEN;
     {
       let s = 0;
       while (s < L - 4) {
@@ -1500,20 +1509,18 @@
       }
     }
     const marching = walkers.length;
-    const REG = [];
-    for (const [s, side, cols, rows] of [[95, 1, 10, 7], [140, -1, 12, 6], [190, 1, 10, 7], [228, -1, 9, 6]]) {
-      const p = at(s), nx = p.tz * side, nz = -p.tx * side, h = Math.atan2(-nx, -nz) + side * 0.35;
-      const cx = p.x + nx * 22, cz = p.z + nz * 22, c = Math.cos(h), sn = Math.sin(h);
-      REG.push([cx + Math.sin(h) * -rows * 0.8, cz + Math.cos(h) * -rows * 0.8, Math.max(cols * 1.5, rows * 1.7) * 0.7 + 4]);
-      for (let r = 0; r < rows; r++) for (let f = 0; f < cols; f++) {
-        const lx = (f - (cols - 1) / 2) * 1.5, lz = -r * 1.7;
-        walkers.push({ x: cx + c * lx + sn * lz, z: cz - sn * lx + c * lz, h: h + rand(-0.04, 0.04) });
-      }
-      for (const lx of [-cols * 0.45, cols * 0.45]) walkers.push({ x: cx + c * lx + sn * 2.6, z: cz - sn * lx + c * 2.6, h, bearer: true });
-    }
-    // three steam trebuchets on the right of the road, a crew of four round each
+    // beside the road, where four regiments used to stand: the camp (built further down). CAMP holds where each group
+    // stands, REG keeps the sunny meadow's flowers off them, and a few men stand about each one.
+    const spot = (s, lat) => { const p = at(s); return { x: p.x + p.tz * lat, z: p.z - p.tx * lat, h: Math.atan2(p.tx, p.tz) }; };
+    const CAMP = { depot: spot(94, 26), ammo: spot(190, 23), gyroA: spot(136, -24), gyroB: spot(150, -32), balloon: spot(182, -28), walkA: spot(224, -21), walkB: spot(233, -28) };
+    const REG = Object.values(CAMP).map((c) => [c.x, c.z, 9]);
+    const stand = (c, lx, lz, lh, bearer) => { const cs = Math.cos(c.h), sn = Math.sin(c.h); walkers.push({ x: c.x + cs * lx + sn * lz, z: c.z - sn * lx + cs * lz, h: c.h + lh, bearer }); };
+    for (const [c, lx, lz, lh, b] of [[CAMP.depot, -4.5, 7, 0.3], [CAMP.depot, 1.5, -1.5, 2.5], [CAMP.depot, 2.4, 6.5, -0.6], [CAMP.depot, 3.2, -0.8, 1.6, true],
+      [CAMP.ammo, -3.5, 0.5, 1.2], [CAMP.ammo, 2.2, -3.6, 3.6], [CAMP.gyroA, 3.2, 2.4, -1.2], [CAMP.gyroA, -2.6, 3.8, 2.0], [CAMP.gyroB, 3.4, -1.5, -2.0],
+      [CAMP.balloon, 3.0, -3.0, 0.4], [CAMP.balloon, -3.2, -2.5, -0.6], [CAMP.balloon, 0.2, 4.4, 3.1], [CAMP.walkA, -3.0, 3.0, 1.8], [CAMP.walkA, 1.6, 3.2, -1.5, true], [CAMP.walkB, -2.4, -4.2, 0.3]]) stand(c, lx, lz, lh, b);
+    // three siege mortars on the right of the road, a crew of four round each
     const ENGINES = [[118, 27], [165, 24], [214, 20]].map(([s, lat]) => { const p = at(s); return { x: p.x + p.tz * lat, z: p.z - p.tx * lat, h: Math.atan2(0.92, 0.4) }; });       // aimed out over the plain, away from the walls
-    for (const E of ENGINES) for (const [lx, lz, lh] of [[-3, -2.5, 0.9], [3.1, -1, -1.4], [2.6, 4.6, 3.6], [-2.8, 3.8, 2.4]]) {
+    for (const E of ENGINES) for (const [lx, lz, lh] of [[-3.3, -2.4, 0.9], [3.4, -1.6, -1.4], [3.0, 3.6, 3.6], [-3.0, 3.2, 2.4]]) {
       const c = Math.cos(E.h), sn = Math.sin(E.h); walkers.push({ x: E.x + c * lx + sn * lz, z: E.z - sn * lx + c * lz, h: E.h + lh });
     }
     const NW = walkers.length;
@@ -1588,7 +1595,7 @@
       arr[o + 12] = x; arr[o + 13] = y; arr[o + 14] = z; arr[o + 15] = 1;
     }
     const WX = new Float32Array(NW), WZ = new Float32Array(NW), WC = new Float32Array(NW), WS = new Float32Array(NW), WB = new Float32Array(NW);
-    const SLOT = new Int32Array(NW);                      // slot in HI (>= 0) or LO (-1 - slot)
+    const SLOT = new Int32Array(NW), HID = new Uint8Array(NW);                      // slot in HI (>= 0) or LO (-1 - slot)
     function pose(M, j, i, x, z, c, s, phase, moving) {
       const sw = moving ? Math.sin(phase) * 0.48 : 0, bob = moving ? Math.abs(Math.cos(phase)) * 0.045 : 0;
       setM(M.BA, j, x, bob, z, c, s, moving ? 0.04 : 0);
@@ -1599,13 +1606,33 @@
       WX[i] = x; WZ[i] = z; WC[i] = c; WS[i] = s; WB[i] = bob;
       SLOT[i] = M === HI ? j : -1 - j;
     }
-    for (let i = marching; i < NW; i++) { const w = walkers[i]; pose(LO, i - marching, i, w.x, w.z, Math.cos(w.h), Math.sin(w.h), 0, false); }
+    // the men standing about the camp and the guns are not statues: every so often each turns, walks a pace or two off
+    // his spot, stands there looking about, and later walks back. All of it is worked out from the time, so seeking works.
+    const hash = (i, k) => { const v = Math.sin(i * 127.1 + k * 311.7) * 43758.5453; return v - Math.floor(v); };
+    const wrapA = (a) => Math.atan2(Math.sin(a), Math.cos(a));
+    const ROAM = walkers.map((w, i) => (i < marching ? 0 : i >= NW - ENGINES.length * 4 ? 0.9 : 1.3));       // the gun crews keep closer to their pieces
+    function standAt(i, t) {
+      const w = walkers[i], P = 9 + 7 * hash(i, 0), u = (t + P * hash(i, 1) * 3) / P, k = Math.floor(u), f = (u - k) * P;
+      const spotK = (k) => { if (k % 2 === 0) return [w.x, w.z]; const a = hash(i, k + 2) * Math.PI * 2, r = ROAM[i] * (0.5 + 0.5 * hash(i, k + 3)); return [w.x + Math.cos(a) * r, w.z + Math.sin(a) * r]; };
+      const look = (k) => w.h + (hash(i, k + 4) - 0.5) * 1.6;
+      const [x0, z0] = spotK(k - 1), [x1, z1] = spotK(k), dx = x1 - x0, dz = z1 - z0, dist = Math.hypot(dx, dz), walk = dist / 0.7, go = Math.atan2(dx, dz);
+      let x = x1, z = z1, h, moving = false, ph = 0;
+      if (f < 0.8) { x = x0; z = z0; h = look(k - 1) + wrapA(go - look(k - 1)) * (f / 0.8); }               // turn to face the way he'll go
+      else if (f < 0.8 + walk) { const q = (f - 0.8) / walk; x = x0 + dx * q; z = z0 + dz * q; h = go; moving = true; ph = ((q * dist) / 0.8) * Math.PI; }
+      else { const q = Math.min(1, (f - 0.8 - walk) / 0.9); h = go + wrapA(look(k) - go) * q; }              // then look about
+      pose(LO, i - marching, i, x, z, Math.cos(h), Math.sin(h), ph, moving);
+    }
+    for (let i = marching; i < NW; i++) standAt(i, 0);
     function marchTo(t) {
       const d = SPEED * t, phase = (d / 0.8) * Math.PI;           // in step: one stride per 0.8 m
       const cx = cam.position.x, cz = cam.position.z;
+      if (!reduce) for (let i = marching; i < NW; i++) standAt(i, t);
       let nh = 0, nl = STANDING;
       for (let i = 0; i < marching; i++) {
-        const w = walkers[i], s = (w.s + d) % L, p = at(s), x = p.x + p.tz * w.lat, z = p.z - p.tx * w.lat;
+        const w = walkers[i], s = (((w.s + d - D0) % LOOP) + LOOP) % LOOP;
+        if (s > L) { HID[i] = 1; WX[i] = 0; WZ[i] = -3000; WB[i] = -100; continue; }   // in the hidden stretch, inside the city
+        HID[i] = 0;
+        const p = at(s), x = p.x + p.tz * w.lat, z = p.z - p.tx * w.lat;
         const near = (x - cx) * (x - cx) + (z - cz) * (z - cz) < HI_D * HI_D;
         if (near) pose(HI, nh++, i, x, z, p.tz, p.tx, phase, true); else pose(LO, nl++, i, x, z, p.tz, p.tx, phase, true);
       }
@@ -1613,7 +1640,7 @@
         M.body.count = M.arms.count = M.eyes.count = n; M.legs.count = n * 2;
         M.body.instanceMatrix.needsUpdate = M.legs.instanceMatrix.needsUpdate = M.arms.instanceMatrix.needsUpdate = M.body.instanceColor.needsUpdate = true;
       }
-      bearers.forEach((wi, k) => { const sl = SLOT[wi], src = sl >= 0 ? HI.BA : LO.BA, o = (sl >= 0 ? sl : -1 - sl) * 16; for (let q = 0; q < 16; q++) { PA[k * 16 + q] = src[o + q]; FA[k * 16 + q] = src[o + q]; } });
+      bearers.forEach((wi, k) => { if (HID[wi]) { PA.fill(0, k * 16, k * 16 + 16); FA.fill(0, k * 16, k * 16 + 16); return; } const sl = SLOT[wi], src = sl >= 0 ? HI.BA : LO.BA, o = (sl >= 0 ? sl : -1 - sl) * 16; for (let q = 0; q < 16; q++) { PA[k * 16 + q] = src[o + q]; FA[k * 16 + q] = src[o + q]; } });
       poles.instanceMatrix.needsUpdate = bFlags.instanceMatrix.needsUpdate = true;
     }
     // lanterns carried by the standard-bearers: a moving glow, and (for the nearest) a moving light
@@ -1622,108 +1649,591 @@
     scene.add(lanternPts);
     function lanternAt(i, out) { const c = WC[i], s = WS[i]; out[0] = WX[i] + c * LANT[0] + s * LANT[2]; out[1] = LANT[1] + WB[i]; out[2] = WZ[i] - s * LANT[0] + c * LANT[2]; return out; }
 
-    // ================= siege engines: steam trebuchets beside the column =================
-    // Timber frame on iron wheels, a boiler and chimney at the front, brass drive gears on both flanks that wind the
-    // arm back down; now and then one looses an aether shot into the night.
-    const engines = [];
+    // (in a block of their own, so their helpers keep short names)
+    let engineCycle, campMove; const irons = [];
     {
-      const wood = surf("timber", 1, 1, { envMapIntensity: 0.15 }), gearM = metal(0.35, 0.35, "#f2d6a0"), ironE = surf("iron", 0.5, 0.5);
-      for (const m of [wood, gearM, ironE]) m.userData.lamps = true;
-      function gearGeo(r, n, thick, spokes) {
-        const sh = new T.Shape(), t = r * 0.13, ri = r - t, st = (Math.PI * 2) / n;
-        for (let i = 0; i < n; i++) {
-          const a = i * st;
-          for (const [aa, rr] of [[a, ri], [a + st * 0.12, r], [a + st * 0.42, r], [a + st * 0.54, ri]]) (i === 0 && aa === a ? sh.moveTo : sh.lineTo).call(sh, Math.cos(aa) * rr, Math.sin(aa) * rr);
-        }
-        const sw = (Math.PI * 2) / spokes;
-        for (let k = 0; k < spokes; k++) { const a0 = k * sw + 0.22, a1 = (k + 1) * sw - 0.22, h = new T.Path(); h.absarc(0, 0, ri * 0.78, a0, a1, false); h.absarc(0, 0, ri * 0.34, a1, a0, true); sh.holes.push(h); }
-        const ax = new T.Path(); ax.absarc(0, 0, r * 0.09, 0, Math.PI * 2, true); sh.holes.push(ax);
-        return new T.ExtrudeGeometry(sh, { depth: thick, bevelEnabled: true, bevelThickness: thick * 0.15, bevelSize: thick * 0.1, bevelSegments: 2, curveSegments: 6 }).translate(0, 0, -thick / 2);
+    // ================= the Concord's machines: siege mortars, the ironclad troop and the camp beside the road =================
+    // Shared parts first. Every model is built from primitives under a group and then flattened (one mesh per material);
+    // whatever moves is kept apart under a group marked userData.dyn, or drawn as an InstancedMesh (tracks, wheels).
+    const woodM = surf("timber", 1, 1, { envMapIntensity: 0.15 }), woodD = surf("timber", 1, 1, { color: "#6a5240", envMapIntensity: 0.1 });
+    const brassM = metal(0.35, 0.35, "#f2d6a0"), ironE = surf("iron", 0.5, 0.5), darkM = surf("iron", 0.6, 0.6, { color: "#6a6660" });
+    const plateM = metal(0.6, 0.6, "#b4503e"), hullM = metal(0.8, 0.8, "#8e8a86"), copperM = metal(0.6, 0.6, "#d88a58");
+    const canvasM = new T.MeshStandardMaterial({ color: "#8a7c5c", roughness: 0.95, metalness: 0 }), sackM = new T.MeshStandardMaterial({ color: "#9a8a66", roughness: 1, metalness: 0 });
+    const blackM = new T.MeshStandardMaterial({ color: "#0d0c0b", roughness: 0.7, metalness: 0.4 }), glassM = new T.MeshStandardMaterial({ color: "#5d8a90", roughness: 0.08, metalness: 0.6, envMapIntensity: 1.2 });
+    for (const m of [woodM, woodD, brassM, ironE, darkM, plateM, hullM, copperM, canvasM, sackM, blackM, glassM]) m.userData.lamps = true;
+    const slitM = glowMat("#ffb347", 2.6), fireM = glowMat("#ff7a30", 2.4), gaugeM = glowMat("#ffcf80", 1.6);
+    const UP = new T.Vector3(0, 1, 0), V = new T.Vector3();
+    const part = (g, geo, m, x, y, z, rx = 0, ry = 0, rz = 0) => { const o = shadowed(new T.Mesh(geo, m)); o.position.set(x, y, z); o.rotation.set(rx, ry, rz); g.add(o); return o; };
+    const box = (g, w, h, d, m, x, y, z, rx, ry, rz) => part(g, new T.BoxGeometry(w, h, d), m, x, y, z, rx, ry, rz);
+    const cyl = (g, rt, rb, h, m, x, y, z, rx, ry, rz, seg = 16) => part(g, new T.CylinderGeometry(rt, rb, h, seg), m, x, y, z, rx, ry, rz);
+    const ball = (g, r, m, x, y, z, sx = 1, sy = 1, sz = 1, seg = 12) => { const o = part(g, new T.SphereGeometry(r, seg, Math.max(4, seg >> 1)), m, x, y, z); o.scale.set(sx, sy, sz); return o; };
+    // a member from point a to point b: a box w (across, along x where it can) by d, or a round rod of radius w
+    const orient = (o, a, b) => { V.set(b[0] - a[0], b[1] - a[1], b[2] - a[2]); const len = V.length(); o.position.set((a[0] + b[0]) / 2, (a[1] + b[1]) / 2, (a[2] + b[2]) / 2); o.quaternion.setFromUnitVectors(UP, V.divideScalar(len)); return o; };
+    const beam = (g, a, b, w, d, m) => { const len = Math.hypot(b[0] - a[0], b[1] - a[1], b[2] - a[2]); const o = orient(shadowed(new T.Mesh(new T.BoxGeometry(w, len, d), m)), a, b); g.add(o); return o; };
+    const rod = (g, a, b, r, m, seg = 8) => { const len = Math.hypot(b[0] - a[0], b[1] - a[1], b[2] - a[2]); const o = orient(shadowed(new T.Mesh(new T.CylinderGeometry(r, r, len, seg), m)), a, b); g.add(o); return o; };
+    const ring = (g, r, tube, m, x, y, z, rx = 0, ry = 0, seg = 28) => part(g, new T.TorusGeometry(r, tube, 6, seg), m, x, y, z, rx, ry, 0);
+    const rivetGeo = new T.SphereGeometry(0.045, 6, 4);
+    const rivets = (g, pts, m = brassM) => { for (const [x, y, z] of pts) part(g, rivetGeo, m, x, y, z); };
+    const row = (n, f) => Array.from({ length: n }, (_, i) => f(n > 1 ? i / (n - 1) : 0.5, i));
+    // a flat polygon (in the z-y plane) extruded across x: side cheeks, fins, tent gables
+    const slab = (g, pts, depth, m, x, y, z, ry = 0) => {
+      const sh = new T.Shape(); pts.forEach(([a, b], i) => (i ? sh.lineTo(a, b) : sh.moveTo(a, b)));
+      const geo = new T.ExtrudeGeometry(sh, { depth, bevelEnabled: false }).translate(0, 0, -depth / 2).rotateY(-Math.PI / 2);
+      return part(g, geo, m, x, y, z, 0, ry);
+    };
+    const lathe = (g, prof, m, x, y, z, seg = 16) => part(g, new T.LatheGeometry(prof.map(([r, h]) => new T.Vector2(r, h)), seg), m, x, y, z);
+    function gearGeo(r, n, thick, spokes) {
+      const sh = new T.Shape(), t = r * 0.13, ri = r - t, st = (Math.PI * 2) / n;
+      for (let i = 0; i < n; i++) {
+        const a = i * st;
+        for (const [aa, rr] of [[a, ri], [a + st * 0.12, r], [a + st * 0.42, r], [a + st * 0.54, ri]]) (i === 0 && aa === a ? sh.moveTo : sh.lineTo).call(sh, Math.cos(aa) * rr, Math.sin(aa) * rr);
       }
-      const bigGear = gearGeo(1.75, 30, 0.3, 6), pinion = gearGeo(0.62, 11, 0.34, 4), midGear = gearGeo(1.05, 18, 0.26, 5);
-      const box = (g, w, h, d, m, x, y, z, rx = 0, ry = 0, rz = 0) => { const o = shadowed(new T.Mesh(new T.BoxGeometry(w, h, d), m)); o.position.set(x, y, z); o.rotation.set(rx, ry, rz); g.add(o); return o; };
-      const cyl = (g, rt, rb, h, m, x, y, z, rx = 0, ry = 0, rz = 0, seg = 16) => { const o = shadowed(new T.Mesh(new T.CylinderGeometry(rt, rb, h, seg), m)); o.position.set(x, y, z); o.rotation.set(rx, ry, rz); g.add(o); return o; };
-      function wheel(g, x, z) {
-        const w = new T.Group(); w.position.set(x, 1.15, z); g.add(w);
-        const rim = shadowed(new T.Mesh(new T.TorusGeometry(1.05, 0.13, 8, 28), ironE)); rim.rotation.y = Math.PI / 2; w.add(rim);
-        cyl(w, 0.24, 0.24, 0.55, gearM, 0, 0, 0, 0, 0, Math.PI / 2, 12);
-        for (let k = 0; k < 8; k++) box(w, 0.08, 2.0, 0.1, wood, 0, 0, 0, (k / 8) * Math.PI, 0, 0);
-        return w;
-      }
-      ENGINES.forEach((E, n) => {
-        const g = new T.Group(); g.position.set(E.x, 0, E.z); g.rotation.y = E.h; scene.add(g);
-        // chassis
-        for (const x of [-1.6, 1.6]) box(g, 0.5, 0.5, 8.2, wood, x, 1.35, 0);
-        for (const z of [-3.4, -1.1, 1.3, 3.4]) box(g, 3.7, 0.4, 0.42, wood, 0, 1.35, z);
-        for (const x of [-1.6, 1.6]) for (const z of [-3.6, 3.6]) box(g, 0.56, 0.12, 0.56, ironE, x, 1.62, z);
-        const wheels = [wheel(g, -2.05, -2.8), wheel(g, 2.05, -2.8), wheel(g, -2.05, 2.8), wheel(g, 2.05, 2.8)];
-        // A-frames and the cross axle
-        for (const x of [-1.1, 1.1]) { box(g, 0.36, 4.8, 0.36, wood, x, 3.45, -0.85, 0.34); box(g, 0.36, 4.8, 0.36, wood, x, 3.45, 0.85, -0.34); box(g, 0.3, 0.3, 2.4, wood, x, 3.0, 0); }
-        cyl(g, 0.17, 0.17, 3.9, ironE, 0, 5.6, 0, 0, 0, Math.PI / 2, 12);
-        // brass drive gears on both flanks, pinions meshing below them, a third gear by the boiler
-        const gears = [];
-        for (const x of [-1.85, 1.85]) {
-          const G = shadowed(new T.Mesh(bigGear, gearM)); G.position.set(x, 5.6, 0); G.rotation.y = Math.PI / 2; G.userData.dyn = true; g.add(G);
-          const p = shadowed(new T.Mesh(pinion, gearM)); p.position.set(x * 1.03, 5.6 - 1.62, -1.62); p.rotation.y = Math.PI / 2; p.userData.dyn = true; g.add(p);
-          gears.push([G, 1], [p, -30 / 11]);
-          cyl(g, 0.09, 0.09, 0.5, ironE, x * 1.1, 5.6 - 1.62, -1.62, 0, 0, Math.PI / 2, 8);
-        }
-        const m3 = shadowed(new T.Mesh(midGear, gearM)); m3.position.set(1.95, 2.55, 2.45); m3.rotation.y = Math.PI / 2; m3.userData.dyn = true; g.add(m3); gears.push([m3, -1.7]);
-        // the arm: a long beam with the sling-bucket, a riveted counterweight on the short end
-        const arm = new T.Group(); arm.position.set(0, 5.6, 0); arm.userData.dyn = true; g.add(arm);
-        box(arm, 0.42, 0.5, 10, wood, 0, 0, -3.3);
-        for (const z of [-7.6, -5, -2.4, 0.2, 1.4]) box(arm, 0.5, 0.58, 0.14, ironE, 0, 0, z);
-        cyl(arm, 0.55, 0.38, 0.55, ironE, 0, 0.3, -8.05, 0, 0, 0, 12);
-        const cw = box(arm, 1.7, 1.9, 1.5, metal(0.5, 0.5, "#cbb9a6"), 0, -1.1, 1.75); cw.material.userData.lamps = true;
-        const shot = new T.Mesh(new T.SphereGeometry(0.34, 14, 10), glowMat("#9fdcff", 3)); shot.position.set(0, 0.62, -8.05); arm.add(shot);
-        // boiler, firebox, chimney, pipes to the gear train
-        const boiler = cyl(g, 0.85, 0.85, 2.4, metal(1, 0.6, "#e0cdb8"), 0, 2.45, 2.55, Math.PI / 2, 0, 0, 20); boiler.material.userData.lamps = true;
-        for (const z of [1.5, 2.55, 3.6]) { const b = new T.Mesh(new T.TorusGeometry(0.87, 0.06, 6, 24), ironE); b.position.set(0, 2.45, z); g.add(b); }
-        cyl(g, 0.2, 0.26, 2.8, ironE, 0.45, 4.5, 3.3, 0, 0, 0, 10);
-        cyl(g, 0.3, 0.2, 0.3, ironE, 0.45, 6.0, 3.3, 0, 0, 0, 10);
-        cyl(g, 0.07, 0.07, 3.2, ironE, 1.3, 3.9, 1.6, 0.6, 0, 0, 6);
-        const gauge = new T.Mesh(new T.CircleGeometry(0.16, 16), glowMat("#ffcf80", 1.6)); gauge.position.set(0, 3.32, 3.0); gauge.rotation.x = -0.9; g.add(gauge);
-        g.updateMatrixWorld(true);
-        const W = (x, y, z) => new T.Vector3(x, y, z).applyMatrix4(g.matrixWorld);
-        const fb = W(0, 1.75, 3.8); glow(fb.x, fb.y, fb.z, 1.6, new T.Color("#ff7a30").multiplyScalar(2.4), 0.9, 0.5); LAMPS.push([fb.x, fb.y, fb.z, 3, R()]);
-        // a lantern hung on the frame for the crew
-        box(g, 0.05, 0.9, 0.05, ironE, -1.6, 4.9, -2.2); box(g, 0.28, 0.36, 0.28, gearM, -1.6, 4.3, -2.2);
-        const ln = W(-1.6, 4.3, -2.2); glow(ln.x, ln.y, ln.z, 1.7, new T.Color("#ffb060").multiplyScalar(2.4), 0.95, 0.35); LAMPS.push([ln.x, ln.y, ln.z, 2.6, R()]);
-        const ch = W(0.45, 6.2, 3.3); emitters.push([ch.x, ch.y, ch.z, 2.6, (px, py, pz) => smoke.emit(px, py, pz, rand(-0.2, 0.2), rand(2.2, 3.2), rand(-0.2, 0.2), rand(8, 12), 0.8, 9, 0.55, new T.Color("#221d19"), 0.15)]);
-        const halo = new T.Sprite(new T.SpriteMaterial({ map: glowTex, color: new T.Color("#6fb8ff").multiplyScalar(2.5), transparent: true, blending: T.AdditiveBlending, depthWrite: false }));
-        halo.scale.setScalar(3); scene.add(halo);
-        flatten(g);
-        engines.push({ g, arm, gears, wheels, shot, halo, period: 26 + n * 5, phase: n * 9.5, fired: -99, fly: null });
-      });
+      const sw = (Math.PI * 2) / spokes;
+      for (let k = 0; k < spokes; k++) { const a0 = k * sw + 0.22, a1 = (k + 1) * sw - 0.22, h = new T.Path(); h.absarc(0, 0, ri * 0.78, a0, a1, false); h.absarc(0, 0, ri * 0.34, a1, a0, true); sh.holes.push(h); }
+      const ax = new T.Path(); ax.absarc(0, 0, r * 0.09, 0, Math.PI * 2, true); sh.holes.push(ax);
+      return new T.ExtrudeGeometry(sh, { depth: thick, bevelEnabled: true, bevelThickness: thick * 0.15, bevelSize: thick * 0.1, bevelSegments: 2, curveSegments: 6 }).translate(0, 0, -thick / 2);
     }
-    // the firing cycle: loose (half a second), hold, wind back down over nine seconds with the gears turning
-    const COCK = -0.42, LOOSE = 1.72, tmpV = new T.Vector3(), fwd = new T.Vector3();
-    function engineCycle(t, dt) {
+    const emblem = gearGeo(0.34, 12, 0.05, 4);
+    const placed = (c, parent = scene) => { const g = new T.Group(); g.position.set(c.x, 0, c.z); g.rotation.y = c.h; parent.add(g); return g; };
+    const toWorld = (g, x, y, z) => new T.Vector3(x, y, z).applyMatrix4(g.matrixWorld);
+    // a lamp hung on a part: its glow, and a light that reaches the men and machines round it
+    const lampAt = (g, x, y, z, size = 1.7, I = 2.6) => { g.updateMatrixWorld(true); const p = toWorld(g, x, y, z); glow(p.x, p.y, p.z, size, new T.Color("#ffb060").multiplyScalar(2.4), 0.95, 0.35); LAMPS.push([p.x, p.y, p.z, I, R()]); };
+    const halo = (color, size, parent) => { const s = new T.Sprite(new T.SpriteMaterial({ map: glowTex, color, transparent: true, blending: T.AdditiveBlending, depthWrite: false, opacity: 0 })); s.scale.setScalar(size); (parent || scene).add(s); return s; };
+
+    // ---- supplies: crates, barrels, sacks and shells ----
+    function crate(g, x, y, z, w, h, d, ry = 0) {
+      const c = new T.Group(); c.position.set(x, y, z); c.rotation.y = ry; g.add(c);
+      box(c, w, h, d, woodM, 0, h / 2, 0);
+      for (const yy of [0.07, h - 0.07]) box(c, w + 0.05, 0.1, d + 0.05, woodD, 0, yy, 0);                     // battens round top and bottom
+      for (const sx of [-1, 1]) for (const sz of [-1, 1]) box(c, 0.08, h, 0.08, woodD, sx * (w / 2 - 0.02), h / 2, sz * (d / 2 - 0.02));
+      beam(c, [-w / 2 + 0.1, 0.12, d / 2 + 0.03], [w / 2 - 0.1, h - 0.12, d / 2 + 0.03], 0.09, 0.03, woodD);      // a diagonal brace
+      box(c, w * 0.32, h * 0.22, 0.01, plateM, w * 0.12, h * 0.6, -d / 2 - 0.02);                              // a stencilled red tag
+      return c;
+    }
+    function barrel(g, x, y, z, lying = 0, ry = 0, m = woodM) {
+      const b = new T.Group(); b.position.set(x, y, z); b.rotation.set(0, ry, lying ? Math.PI / 2 : 0); g.add(b);
+      const H = 0.95;
+      lathe(b, [[0, 0]].concat(row(9, (k) => [0.27 + 0.05 * Math.sin(k * Math.PI), k * H]), [[0, H]]), m, 0, lying ? -H / 2 : 0, 0, 18);
+      for (const k of [0.1, 0.32, 0.68, 0.9]) ring(b, 0.27 + 0.05 * Math.sin(k * Math.PI) + 0.008, 0.018, ironE, 0, (lying ? -H / 2 : 0) + k * H, 0, Math.PI / 2, 0, 20);
+      return b;
+    }
+    function sacks(g, x, z, n, ry = 0) {
+      const s = new T.Group(); s.position.set(x, 0, z); s.rotation.y = ry; g.add(s);
+      for (let i = 0; i < n; i++) { const lay = i < 3 ? 0 : 1, k = lay ? i - 3 : i; ball(s, 0.5, sackM, (k - (lay ? 0.5 : 1)) * 0.82, 0.22 + lay * 0.4, rand(-0.06, 0.06), 0.85, 0.5, 0.58, 10); }
+    }
+    const shellProf = [[0, 0], [0.15, 0], [0.155, 0.04], [0.15, 0.06], [0.15, 0.42], [0.16, 0.45], [0.16, 0.5], [0.14, 0.62], [0.1, 0.78], [0.05, 0.88], [0.02, 0.92], [0, 0.93]];
+    function shells(g, x, z, cols, rows, ry = 0) {
+      const r = new T.Group(); r.position.set(x, 0, z); r.rotation.y = ry; g.add(r);
+      const W = cols * 0.36 + 0.2, D = rows * 0.36 + 0.2;
+      box(r, W, 0.12, D, woodD, 0, 0.06, 0);                                                                 // the rack: a pallet and a rail to lean on
+      for (const sx of [-1, 1]) box(r, 0.08, 0.7, 0.08, woodD, sx * W / 2, 0.45, -D / 2);
+      box(r, W + 0.08, 0.08, 0.08, woodD, 0, 0.78, -D / 2);
+      for (let i = 0; i < cols; i++) for (let j = 0; j < rows; j++) {
+        const sx = (i - (cols - 1) / 2) * 0.36, sz = (j - (rows - 1) / 2) * 0.36;
+        const s = new T.Group(); s.position.set(sx, 0.12, sz); r.add(s);
+        lathe(s, shellProf.slice(0, 7), brassM, 0, 0, 0, 12);
+        lathe(s, [[0, 0.5]].concat(shellProf.slice(6)), darkM, 0, 0, 0, 12);
+        ring(s, 0.162, 0.012, plateM, 0, 0.52, 0, Math.PI / 2, 0, 12);                                         // the red driving band
+      }
+    }
+    function lampPost(g, x, z) {
+      cyl(g, 0.06, 0.08, 3.2, ironE, x, 1.6, z, 0, 0, 0, 8); box(g, 0.7, 0.05, 0.05, ironE, x + 0.3, 3.15, z);
+      box(g, 0.24, 0.32, 0.24, brassM, x + 0.6, 2.85, z); lampAt(g, x + 0.6, 2.85, z, 1.8, 2.8);
+    }
+
+    // ================= siege mortars beside the column =================
+    // As in the game: a tall two-legged artillery walker, copper boiler and smokestack at the back, the Concord's red
+    // armour plates on the flanks and one long-barrelled siege gun along its spine. Each stands braced with the gun raised
+    // over the plain; now and then one fires: the barrel slams back and eases forward, the hull rocks on its hips, flame
+    // vents sideways through the muzzle brake, the safety valve lifts, and the shell's burning fuse arcs into the dark.
+    const engines = [];
+    const ELEV = 0.72, HIP = 4.25;
+    ENGINES.forEach((E, n) => {
+      const g = placed(E);
+      for (const sx of [-1, 1]) {
+        // a leg: thigh back and down to the knee, shin forward to the ankle, a splayed foot; a brass ram drives the shin
+        const x = sx * 1.6, hip = [x, HIP, 0.15], knee = [x * 1.06, 2.45, -1.2], ankle = [x * 1.1, 0.62, 0.45];
+        cyl(g, 0.46, 0.46, 0.62, brassM, x, HIP, 0.15, 0, 0, Math.PI / 2, 20); cyl(g, 0.2, 0.2, 0.9, ironE, x, HIP, 0.15, 0, 0, Math.PI / 2, 10);
+        beam(g, hip, knee, 0.5, 0.66, darkM); beam(g, [x + sx * 0.27, HIP - 0.2, 0.05], [knee[0] + sx * 0.27, 2.6, -1.1], 0.06, 0.5, plateM);
+        cyl(g, 0.36, 0.36, 0.72, brassM, knee[0], knee[1], knee[2], 0, 0, Math.PI / 2, 18); cyl(g, 0.14, 0.14, 0.85, ironE, knee[0], knee[1], knee[2], 0, 0, Math.PI / 2, 8);
+        beam(g, knee, ankle, 0.4, 0.52, darkM);
+        rivets(g, row(4, (k) => [x + sx * 0.21, knee[1] + (ankle[1] - knee[1]) * (0.2 + k * 0.6), knee[2] + (ankle[2] - knee[2]) * (0.2 + k * 0.6)]));
+        const r0 = [x * 0.84, HIP - 0.55, 1.15], r1 = [knee[0] + (ankle[0] - knee[0]) * 0.45, knee[1] + (ankle[1] - knee[1]) * 0.45, knee[2] + (ankle[2] - knee[2]) * 0.45 + 0.28];
+        rod(g, r0, [r0[0] + (r1[0] - r0[0]) * 0.55, r0[1] + (r1[1] - r0[1]) * 0.55, r0[2] + (r1[2] - r0[2]) * 0.55], 0.14, ironE, 10); rod(g, r0, r1, 0.065, brassM, 8);
+        cyl(g, 0.26, 0.26, 0.55, brassM, ankle[0], ankle[1], ankle[2], 0, 0, Math.PI / 2, 14);
+        box(g, 1.1, 0.34, 1.55, darkM, ankle[0], 0.24, 0.55); box(g, 0.78, 0.12, 1.05, plateM, ankle[0], 0.46, 0.5);
+        for (const k of [-1, 0, 1]) beam(g, [ankle[0] + k * 0.32, 0.26, 1.2], [ankle[0] + k * 0.5, 0.07, 2.05], 0.2, 0.16, ironE);
+        beam(g, [ankle[0], 0.26, -0.15], [ankle[0], 0.06, -0.95], 0.22, 0.16, ironE);
+      }
+      // the hull rocks about the hip axis, so it lives in its own group with the gun on top of it
+      const body = new T.Group(); body.position.set(0, HIP, 0.15); body.userData.dyn = true; g.add(body);
+      box(body, 2.5, 1.75, 3.5, hullM, 0, 0.75, 0.15);
+      beam(body, [0, 1.62, 1.55], [0, 1.0, 2.15], 2.5, 0.14, hullM);                                         // the brow, sloping down to the front plate
+      box(body, 2.3, 1.0, 0.16, plateM, 0, 0.42, 1.95);
+      box(body, 1.2, 0.1, 0.05, slitM, 0, 0.72, 2.04); box(body, 1.36, 0.06, 0.12, brassM, 0, 0.8, 2.04);
+      for (const sx of [-1, 1]) {
+        box(body, 0.12, 1.05, 3.1, plateM, sx * 1.3, 0.7, 0.15);
+        rivets(body, row(7, (k) => [sx * 1.37, 0.28, -1.25 + k * 2.8]).concat(row(7, (k) => [sx * 1.37, 1.14, -1.25 + k * 2.8])));
+        part(body, emblem, brassM, sx * 1.38, 0.72, 0.2, 0, sx * Math.PI / 2, 0);
+      }
+      rivets(body, row(8, (k) => [-1.0 + k * 2.0, 0.88, 2.04]));
+      // the boiler at the back: a banded copper drum with domed ends, the firebox under it, stack and safety valve on top
+      cyl(body, 0.98, 0.98, 2.3, copperM, 0, 0.95, -2.05, 0, 0, Math.PI / 2, 26);
+      for (const sx of [-1, 1]) ball(body, 0.98, copperM, sx * 1.15, 0.95, -2.05, 0.25, 1, 1, 20);
+      for (const xx of [-0.7, 0, 0.7]) ring(body, 1.0, 0.055, ironE, xx, 0.95, -2.05, 0, Math.PI / 2, 30);
+      box(body, 1.3, 0.62, 0.9, darkM, 0, -0.12, -2.0); box(body, 0.8, 0.26, 0.04, fireM, 0, -0.1, -2.47);
+      cyl(body, 0.21, 0.27, 2.7, ironE, -0.7, 2.6, -2.35, 0, 0, 0, 12); cyl(body, 0.36, 0.23, 0.36, darkM, -0.7, 4.05, -2.35, 0, 0, 0, 12);
+      ring(body, 0.25, 0.04, brassM, -0.7, 2.0, -2.35, Math.PI / 2, 0, 14);
+      cyl(body, 0.08, 0.08, 0.42, brassM, 0.55, 2.05, -2.0, 0, 0, 0, 8); ball(body, 0.12, brassM, 0.55, 2.3, -2.0);
+      rod(body, [0.6, 1.6, -1.2], [0.7, 1.75, 0.2], 0.07, brassM); rod(body, [-0.5, 1.7, -1.3], [-0.5, 1.9, -0.2], 0.06, ironE);
+      part(body, new T.CircleGeometry(0.16, 16), gaugeM, 0.95, 1.4, -1.4, 0, Math.PI / 2, 0);
+      // the gun cradle: trunnion cheeks and recoil cylinders; the barrel slides back in it when it fires
+      box(body, 1.5, 0.45, 2.2, darkM, 0, 1.82, 0.25);
+      for (const sx of [-1, 1]) { box(body, 0.22, 1.2, 1.1, hullM, sx * 0.66, 2.3, 0.6); cyl(body, 0.24, 0.24, 0.12, brassM, sx * 0.79, 2.7, 0.6, 0, 0, Math.PI / 2, 14); }
+      const gun = new T.Group(); gun.position.set(0, 2.7, 0.6); gun.rotation.x = -ELEV; gun.userData.dyn = true; body.add(gun);
+      for (const sx of [-1, 1]) { cyl(gun, 0.15, 0.15, 2.6, ironE, sx * 0.33, -0.48, 0.9, Math.PI / 2, 0, 0, 12); ring(gun, 0.17, 0.03, brassM, sx * 0.33, -0.48, 2.15, 0, 0, 12); }
+      cyl(gun, 0.2, 0.2, 1.12, ironE, 0, 0, 0, 0, 0, Math.PI / 2, 12);
+      const slide = new T.Group(); slide.userData.dyn = true; gun.add(slide);
+      box(slide, 1.05, 1.0, 1.7, brassM, 0, 0, -0.55); box(slide, 0.6, 0.6, 0.12, darkM, 0, 0, -1.43); cyl(slide, 0.08, 0.08, 0.5, ironE, 0.25, 0.1, -1.6, Math.PI / 2, 0, 0, 8);
+      rivets(slide, [[-0.4, 0.51, -1.1], [0.4, 0.51, -1.1], [-0.4, 0.51, 0.0], [0.4, 0.51, 0.0]], darkM);
+      cyl(slide, 0.42, 0.46, 1.7, ironE, 0, 0, 1.0, Math.PI / 2, 0, 0, 22);                                     // the jacket over the chamber
+      cyl(slide, 0.27, 0.34, 6.2, ironE, 0, 0, 3.6, Math.PI / 2, 0, 0, 22);                                     // the long barrel
+      for (const [z, r] of [[1.9, 0.36], [3.1, 0.33], [4.4, 0.31], [5.6, 0.295]]) ring(slide, r, 0.045, brassM, 0, 0, z, 0, 0, 24);
+      box(slide, 0.8, 0.72, 0.95, darkM, 0, 0, 7.05);
+      for (const z of [6.85, 7.25]) box(slide, 0.84, 0.5, 0.12, blackM, 0, 0, z);                             // the brake's side ports
+      part(slide, new T.CircleGeometry(0.22, 16), blackM, 0, 0, 7.53);
+      g.updateMatrixWorld(true);
+      lampAt(g, -1.5, 5.6, -1.6, 1.7, 2.6);
+      box(body, 0.05, 0.6, 0.05, ironE, -1.5, 1.55, -1.75); box(body, 0.26, 0.34, 0.26, brassM, -1.5, 1.3, -1.75);
+      const fb = toWorld(g, 0, HIP - 0.1, -2.5); glow(fb.x, fb.y, fb.z, 1.5, new T.Color("#ff7a30").multiplyScalar(2.4), 0.9, 0.5); LAMPS.push([fb.x, fb.y, fb.z, 2.6, R()]);
+      const ch = toWorld(g, -0.7, HIP + 4.3, -2.2); emitters.push([ch.x, ch.y, ch.z, 2.4, (px, py, pz) => smoke.emit(px, py, pz, rand(-0.2, 0.2), rand(2, 3), rand(-0.2, 0.2), rand(8, 12), 0.8, 8, 0.5, new T.Color("#221d19"), 0.15)]);
+      // its ammunition: a rack of shells and a couple of crates beside it
+      shells(g, -3.6, -4.2, 4, 2, 0.3); crate(g, -1.4, 0, -5.0, 1.1, 0.7, 0.8, 0.2); crate(g, -1.5, 0.7, -5.0, 0.9, 0.55, 0.7, -0.1);
+      flatten(body); flatten(slide); flatten(g);
+      // the muzzle flash, the shell in flight and the flash's light
+      const flash = halo(new T.Color("#ffb060").multiplyScalar(3), 6), fuse = halo(new T.Color("#ffa040").multiplyScalar(3), 1.6);
+      const shell = new T.Mesh(new T.SphereGeometry(0.2, 10, 8), blackM); shell.visible = false; scene.add(shell);
+      const light = [0, -50, 0, 0, 0]; LAMPS.unshift(light);
+      const period = 24 + n * 4;
+      engines.push({ n, g, body, gun, slide, flash, fuse, shell, light, period, phase: period - ((T_OPEN + 4 + n * 7) % period), last: 1e9, fly: null });
+    });
+    // the firing cycle: a crack at u = 0, the barrel thrown back in a twentieth of a second and run out again over a
+    // second and a half, the hull rocking on its hips as the shock dies away, then a long quiet while the crew reloads
+    const tmpV = new T.Vector3(), fwd = new T.Vector3(), side = new T.Vector3();
+    engineCycle = function (t, dt) {
       for (const E of engines) {
         const u = (t + E.phase) % E.period;
-        let a, wind = 0;
-        if (u < 0.5) { const k = u / 0.5; a = COCK + (LOOSE - COCK) * k * k; }
-        else if (u < 2.5) a = LOOSE;
-        else if (u < 11.5) { const k = (u - 2.5) / 9; a = LOOSE + (COCK - LOOSE) * (k * k * (3 - 2 * k)); wind = 1; }
-        else a = COCK;
-        E.arm.rotation.x = a;
-        if (wind && dt) for (const [m, ratio] of E.gears) m.rotation.z += dt * 0.55 * ratio;
-        // the shot: in the bucket while cocked, flying after release, back in the bucket once the arm is down again
-        const loaded = u > 11.5 || u < 0.42;
-        E.shot.visible = loaded;
-        if (!loaded && !E.fly && dt && !reduce) {
-          E.shot.getWorldPosition(tmpV);
-          fwd.set(0, 0, 1).applyQuaternion(E.g.quaternion);
-          E.fly = { p: tmpV.clone(), v: new T.Vector3(fwd.x * 26, 27, fwd.z * 26), age: 0 };
+        const fired = u < E.last && u < 0.5 && dt > 0; E.last = u;
+        const rec = u < 0.05 ? u / 0.05 : Math.max(0, 1 - (u - 0.05) / 1.5) ** 2;
+        E.slide.position.z = -0.7 * rec;
+        E.body.rotation.x = u < 4 ? -0.07 * Math.exp(-u * 1.6) * Math.sin(u * 6.5 + 0.25) : 0;
+        // between shots the crew lays the gun: the hull twists a little on its hips, the barrel trims, the boiler breathes
+        E.body.rotation.y = 0.07 * Math.sin(t * 0.05 + E.n * 2.1); E.gun.rotation.x = -(ELEV + 0.05 * Math.sin(t * 0.08 + E.n)); E.body.position.y = HIP + 0.025 * Math.sin(t * 0.9 + E.n);
+        E.slide.updateMatrixWorld(true);
+        const muzzle = E.slide.localToWorld(tmpV.set(0, 0, 7.7));
+        fwd.set(0, 0, 1).transformDirection(E.slide.matrixWorld); side.set(1, 0, 0).transformDirection(E.slide.matrixWorld);
+        const f = u < 0.22 ? 1 - u / 0.22 : 0;
+        E.flash.position.copy(muzzle).addScaledVector(fwd, 1.2); E.flash.material.opacity = f; E.flash.scale.setScalar(7 + 9 * f);
+        E.light[0] = muzzle.x; E.light[1] = muzzle.y; E.light[2] = muzzle.z; E.light[3] = 60 * f * f;
+        if (fired && !reduce) {
+          // flame and smoke out of the muzzle and sideways through the brake's ports, and the shell on its way
+          for (let i = 0; i < 16; i++) { const k = rand(2, 9); smoke.emit(muzzle.x + fwd.x, muzzle.y + fwd.y, muzzle.z + fwd.z, fwd.x * k + rand(-1, 1), fwd.y * k + rand(-0.5, 1.5), fwd.z * k + rand(-1, 1), rand(3, 6), 1.5, rand(6, 10), 0.5, new T.Color("#8e877e"), 0.5); }
+          for (const sd of [-1, 1]) for (let i = 0; i < 6; i++) { const k = rand(6, 12); sparks.emit(muzzle.x - fwd.x * 0.5, muzzle.y - fwd.y * 0.5, muzzle.z - fwd.z * 0.5, side.x * sd * k, side.y * sd * k + rand(0, 2), side.z * sd * k, rand(0.25, 0.5), 1.4, 0.4, 1, AMBER); smoke.emit(muzzle.x, muzzle.y, muzzle.z, side.x * sd * k * 0.4, 1, side.z * sd * k * 0.4, rand(3, 5), 1, 5, 0.45, new T.Color("#9a938a"), 0.4); }
+          E.fly = { p: muzzle.clone(), v: fwd.clone().multiplyScalar(48), age: 0 };
         }
+        // the safety valve lifts after the shot
+        if (u > 0.3 && u < 2.6 && dt > 0 && R() < dt * 12) { E.body.localToWorld(tmpV.set(0.55, 2.4, -2.0)); smoke.emit(tmpV.x, tmpV.y, tmpV.z, rand(-0.3, 0.3), rand(2.5, 4), rand(-0.3, 0.3), rand(1.5, 2.5), 0.5, 3, 0.45, new T.Color("#d8d4cc"), 0.6); }
         if (E.fly && dt) {
-          const f = E.fly; f.age += dt; f.v.y -= 9.8 * dt; f.p.addScaledVector(f.v, dt);
-          E.halo.position.copy(f.p); E.halo.material.opacity = Math.max(0, 1 - f.age / 5.5);
-          if (R() < 0.8) sparks.emit(f.p.x, f.p.y, f.p.z, rand(-0.4, 0.4), rand(-0.4, 0.4), rand(-0.4, 0.4), rand(0.8, 1.6), 0.6, 0.1, 0.9, AETHER);
-          if (f.age > 5.5) { E.fly = null; E.halo.material.opacity = 0; }
+          const F = E.fly; F.age += dt; F.v.y -= 9.8 * dt; F.p.addScaledVector(F.v, dt);
+          E.shell.visible = true; E.shell.position.copy(F.p); E.fuse.position.copy(F.p); E.fuse.material.opacity = Math.max(0, 1 - F.age / 7);
+          if (R() < 0.7) sparks.emit(F.p.x, F.p.y, F.p.z, rand(-0.4, 0.4), rand(-0.4, 0.4), rand(-0.4, 0.4), rand(0.6, 1.2), 0.5, 0.1, 0.8, AMBER);
+          if (F.age > 7) { E.fly = null; E.shell.visible = false; E.fuse.material.opacity = 0; }
         }
-        if (!E.fly) { E.shot.getWorldPosition(tmpV); E.halo.position.copy(tmpV); E.halo.material.opacity = E.shot.visible ? 0.55 : 0; }
       }
+    }
+
+    // ================= ironclads: a troop of tanks rolling out of the gate behind the column =================
+    // As in the game: tracked, a riveted iron hull with the Concord's red striping, twin exhaust stacks at the back and
+    // a brass turret with a long gun and a slotted muzzle brake. They ride in the hidden stretch of the column's loop
+    // (see the legion above), so they come out of the gate after the last company and the march carries on behind them.
+    {
+      const TX = 1.72, TW = 0.82, ZF = 3.05, ZR = -3.15, YC = 0.68, TR = 0.6, LS = ZF - ZR, PER = 2 * LS + 2 * Math.PI * TR;
+      const NL = Math.round(PER / 0.3), STEP = PER / NL;
+      const linkGeo = bake([[new T.BoxGeometry(TW, 0.07, 0.27), "#3a3936"], [new T.BoxGeometry(TW, 0.06, 0.06).translate(0, 0.06, 0.04), "#4a4844"], [new T.BoxGeometry(0.12, 0.1, 0.2).translate(0, -0.06, 0), "#2a2927"]]);
+      const wheelGeo = bake([[new T.CylinderGeometry(0.43, 0.43, 0.3, 22).rotateZ(Math.PI / 2), "#4a4743"], [new T.CylinderGeometry(0.33, 0.33, 0.34, 18).rotateZ(Math.PI / 2), "#2c2b29"],
+        [new T.CylinderGeometry(0.13, 0.13, 0.42, 12).rotateZ(Math.PI / 2), "#b48c46"], ...row(6, (_, k) => [new T.BoxGeometry(0.36, 0.05, 0.05).translate(0, 0.22, 0).rotateX(k * Math.PI / 3), "#5a5650"])]);
+      const sprGeo = bake([[new T.CylinderGeometry(0.46, 0.46, 0.28, 20).rotateZ(Math.PI / 2), "#3e3c39"], [new T.CylinderGeometry(0.16, 0.16, 0.4, 12).rotateZ(Math.PI / 2), "#b48c46"],
+        ...row(10, (_, k) => [new T.BoxGeometry(0.2, 0.12, 0.14).translate(0, 0.52, 0).rotateX(k * Math.PI / 5), "#3e3c39"])]);
+      const trackMat = new T.MeshStandardMaterial({ vertexColors: true, roughness: 0.75, metalness: 0.5 }); trackMat.userData.lamps = true;
+      const IM = (geo, n, g) => { const m = new T.InstancedMesh(geo, trackMat, n); m.castShadow = m.receiveShadow = true; m.frustumCulled = false; m.instanceMatrix.setUsage(T.DynamicDrawUsage); g.add(m); return m; };
+      const ROAD = [-2.3, -1.15, 0, 1.15, 2.3];
+      for (let k = 0; k < IRON_N; k++) {
+        const g = new T.Group(); g.visible = false; scene.add(g);
+        const H = new T.Group(); g.add(H);
+        // hull: the lower hull between the tracks, the sloped nose, fenders over the tracks and the casemate on top
+        box(H, 2.5, 0.92, 6.2, hullM, 0, 1.0, -0.05);
+        beam(H, [0, 0.62, 3.0], [0, 1.47, 3.72], 2.5, 0.14, hullM);
+        for (const sx of [-1, 1]) {
+          box(H, TW + 0.24, 0.07, 7.5, hullM, sx * TX, 1.43, 0.05);
+          box(H, 0.06, 0.42, 6.3, hullM, sx * (TX + TW / 2 + 0.14), 1.2, 0.0);                                // skirt over the upper track
+          rivets(H, row(13, (q) => [sx * (TX + TW / 2 + 0.18), 1.3, -3.0 + q * 6.0]), darkM);
+          box(H, 0.05, 0.27, 4.4, plateM, sx * 1.86, 1.95, -0.5);                                             // the red stripe
+          rivets(H, row(10, (q) => [sx * 1.87, 1.58, -2.65 + q * 4.3]).concat(row(10, (q) => [sx * 1.87, 2.18, -2.65 + q * 4.3])), brassM);
+          slab(H, [[3.72, 0], [1.8, 0], [1.8, 0.8]], 0.08, hullM, sx * 1.81, 1.46, 0);                          // the cheeks under the glacis
+        }
+        box(H, 3.7, 0.8, 4.6, hullM, 0, 1.85, -0.5);
+        beam(H, [0, 1.46, 3.72], [0, 2.25, 1.8], 3.62, 0.14, hullM);
+        rivets(H, row(9, (q) => [-1.6 + q * 3.2, 1.6, 3.42]).concat(row(9, (q) => [-1.6 + q * 3.2, 2.12, 2.1])), brassM);
+        box(H, 1.0, 0.3, 0.42, darkM, -0.62, 2.16, 2.0); box(H, 0.72, 0.07, 0.04, slitM, -0.62, 2.18, 2.22);   // the driver's visor
+        box(H, 0.9, 0.06, 0.3, darkM, 0.7, 1.9, 2.75, 0.4); box(H, 0.9, 0.06, 0.3, darkM, 0.7, 1.75, 3.1, 0.4);    // spare track links on the glacis
+        for (const sx of [-1, 1]) {
+          cyl(H, 0.17, 0.21, 0.32, brassM, sx * 1.5, 1.68, 3.35, Math.PI / 2, 0, 0, 14);                      // headlamps
+          part(H, new T.CircleGeometry(0.15, 14), slitM, sx * 1.5, 1.68, 3.52);
+          cyl(H, 0.07, 0.07, 0.35, ironE, sx * 0.8, 0.72, 3.62, Math.PI / 2, 0, 0, 8);                         // tow hooks
+          cyl(H, 0.17, 0.2, 1.35, ironE, sx * 1.15, 2.88, -2.5, 0, 0, 0, 12); ring(H, 0.2, 0.035, brassM, sx * 1.15, 2.6, -2.5, Math.PI / 2, 0, 14);
+          cyl(H, 0.27, 0.18, 0.2, darkM, sx * 1.15, 3.6, -2.5, 0, 0, 0, 12);
+        }
+        box(H, 3.0, 0.3, 0.9, darkM, 0, 1.6, -3.3); for (let q = 0; q < 6; q++) box(H, 2.6, 0.04, 0.06, blackM, 0, 1.77, -3.62 + q * 0.13);   // engine deck and its grille
+        crate(H, 0.2, 2.25, -2.3, 0.9, 0.45, 0.5); barrel(H, -0.5, 2.25, -2.35, 0, 0, darkM);
+        part(H, emblem, plateM, 0, 2.2, -2.82, 0, Math.PI, 0);
+        for (const sx of [-1, 1]) { box(H, 0.1, 0.22, 1.2, darkM, sx * TX, 0.7, ZF - 0.2); box(H, 0.1, 0.22, 1.2, darkM, sx * TX, 0.7, ZR + 0.2); }
+        // the turret: brass drum and dome on a race ring, riveted, a red band, the gun in its mantlet
+        const tur = new T.Group(); tur.position.set(0, 2.25, 0.25); tur.userData.dyn = true; g.add(tur);
+        cyl(tur, 1.38, 1.42, 0.14, darkM, 0, 0.07, 0, 0, 0, 0, 30);
+        cyl(tur, 1.16, 1.3, 0.78, brassM, 0, 0.53, 0, 0, 0, 0, 30);
+        ball(tur, 1.16, brassM, 0, 0.92, 0, 1, 0.48, 1, 26).geometry = new T.SphereGeometry(1.16, 26, 10, 0, Math.PI * 2, 0, Math.PI / 2);
+        cyl(tur, 1.265, 1.275, 0.16, plateM, 0, 0.4, 0, 0, 0, 0, 30);
+        rivets(tur, row(18, (_, q) => [Math.cos(q * Math.PI / 9) * 1.3, 0.16, Math.sin(q * Math.PI / 9) * 1.3]).concat(row(18, (_, q) => [Math.cos(q * Math.PI / 9 + 0.17) * 1.17, 0.86, Math.sin(q * Math.PI / 9 + 0.17) * 1.17])), darkM);
+        for (const sx of [-1, 1]) { part(tur, emblem, plateM, sx * 1.29, 0.62, -0.1, 0, sx * Math.PI / 2, 0); box(tur, 0.04, 0.06, 0.4, slitM, sx * 0.9, 0.78, 0.82, 0, sx * -0.75, 0); }
+        box(tur, 1.0, 0.64, 0.5, darkM, 0, 0.55, 1.18);
+        cyl(tur, 0.22, 0.22, 1.0, ironE, 0, 0.55, 1.8, Math.PI / 2, 0, 0, 16);
+        cyl(tur, 0.13, 0.16, 3.4, ironE, 0, 0.55, 3.4, Math.PI / 2, 0, 0, 16);
+        for (const z of [2.6, 3.7]) ring(tur, 0.165, 0.03, brassM, 0, 0.55, z, 0, 0, 16);
+        box(tur, 0.42, 0.38, 0.62, darkM, 0, 0.55, 5.35); box(tur, 0.46, 0.24, 0.1, blackM, 0, 0.55, 5.3);
+        cyl(tur, 0.42, 0.45, 0.14, darkM, -0.4, 1.42, -0.35, 0, 0, 0, 18); ball(tur, 0.08, brassM, -0.4, 1.52, -0.1);
+        box(tur, 0.16, 0.34, 0.16, darkM, 0.5, 1.5, 0.3); box(tur, 0.12, 0.06, 0.02, slitM, 0.5, 1.6, 0.39);
+        flatten(H); flatten(tur);
+        // tracks and wheels move, drawn instanced
+        const links = IM(linkGeo, NL * 2, g), wheels = IM(wheelGeo, ROAD.length * 2, g), sprs = IM(sprGeo, 4, g);
+        const lamps = [-1, 1].map((sx) => { const s = halo(new T.Color("#ffc070").multiplyScalar(2.6), 2.6, H); s.position.set(sx * 1.5, 1.68, 3.75); s.material.opacity = 0.9; return s; });
+        irons.push({ g, H, tur, links, wheels, sprs, lamps, c: LOOP - SPEED * IRON_WAIT - k * IRON_GAP, k, smoke: 0 });
+      }
+      const O = new T.Object3D(), lp = new Float32Array(3);
+      // a point on the track loop, distance u round it from the rear end of the top run (top runs forward, the bottom back)
+      function loopAt(u) {
+        u = ((u % PER) + PER) % PER;
+        if (u < LS) { lp[0] = ZR + u; lp[1] = YC + TR; lp[2] = 0; return lp; }
+        u -= LS; if (u < Math.PI * TR) { const a = u / TR; lp[0] = ZF + TR * Math.sin(a); lp[1] = YC + TR * Math.cos(a); lp[2] = a; return lp; }
+        u -= Math.PI * TR; if (u < LS) { lp[0] = ZF - u; lp[1] = YC - TR; lp[2] = Math.PI; return lp; }
+        u -= LS; const a = u / TR; lp[0] = ZR - TR * Math.sin(a); lp[1] = YC - TR * Math.cos(a); lp[2] = Math.PI + a; return lp;
+      }
+      var ironsMove = (t, d, dt) => {
+        for (const I of irons) {
+          const s = (((I.c + d - D0) % LOOP) + LOOP) % LOOP;
+          I.g.visible = s < L - 2;
+          if (!I.g.visible) continue;
+          const p = at(s); I.g.position.set(p.x, 0, p.z); I.g.rotation.y = Math.atan2(p.tx, p.tz);
+          I.H.position.y = 0.012 * Math.sin(t * 31 + I.k);                                                   // the engine's shudder
+          I.tur.position.y = 2.25 + I.H.position.y; I.tur.rotation.y = 0.28 * Math.sin(t * 0.11 + I.k * 1.9);
+          let n = 0;
+          for (const sx of [-1, 1]) for (let q = 0; q < NL; q++) {
+            const P3 = loopAt(q * STEP + d); O.position.set(sx * TX, P3[1], P3[0]); O.rotation.set(P3[2], 0, 0); O.updateMatrix(); I.links.setMatrixAt(n++, O.matrix);
+          }
+          n = 0; for (const sx of [-1, 1]) for (const z of ROAD) { O.position.set(sx * TX, 0.56, z); O.rotation.set(d / 0.43, 0, 0); O.updateMatrix(); I.wheels.setMatrixAt(n++, O.matrix); }
+          n = 0; for (const sx of [-1, 1]) for (const z of [ZF, ZR]) { O.position.set(sx * TX, YC, z); O.rotation.set(d / 0.5, 0, 0); O.updateMatrix(); I.sprs.setMatrixAt(n++, O.matrix); }
+          I.links.instanceMatrix.needsUpdate = I.wheels.instanceMatrix.needsUpdate = I.sprs.instanceMatrix.needsUpdate = true;
+          // coal smoke from the twin stacks
+          if (dt > 0 && !reduce) for (I.smoke += dt * 3; I.smoke >= 1; I.smoke--) {
+            const sx = R() < 0.5 ? -1 : 1; I.g.updateMatrixWorld(); const q = I.g.localToWorld(tmpV.set(sx * 1.15, 3.75, -2.5));
+            smoke.emit(q.x, q.y, q.z, rand(-0.3, 0.3), rand(1.5, 2.4), rand(-0.3, 0.3), rand(5, 8), 0.5, 4.5, 0.45, new T.Color("#2a2622"), 0.2);
+          }
+        }
+      };
+      irons.move = ironsMove;
+    }
+
+    // ================= the camp beside the road =================
+    // Small groups where the regiments stood: a supply depot, the mortars' ammunition, two gyrocopters down on the grass,
+    // an observation aerostat on its tether and a pair of parked steam walkers, a few men standing about each (CAMP and
+    // their posts are set with the legion above).
+    canvasM.side = T.DoubleSide;
+    const campDyn = [];
+    function spokeWheel(g, x, y, z, r, n = 10) {
+      const w = new T.Group(); w.position.set(x, y, z); g.add(w);
+      ring(w, r, r * 0.09, ironE, 0, 0, 0, 0, Math.PI / 2, 30); ring(w, r * 0.9, r * 0.05, woodD, 0, 0, 0, 0, Math.PI / 2, 26);
+      cyl(w, r * 0.2, r * 0.2, r * 0.45, brassM, 0, 0, 0, 0, 0, Math.PI / 2, 12);
+      for (let i = 0; i < n; i++) box(w, 0.07, r * 1.8, 0.07, woodD, 0, 0, 0, (i / n) * Math.PI, 0, 0);
+      return w;
+    }
+    function gyrocopter(c, spin) {
+      const g = placed(c);
+      for (const sx of [-1, 1]) {                                                                              // skids and struts
+        rod(g, [sx * 0.95, 0.1, -1.6], [sx * 0.95, 0.1, 1.6], 0.06, ironE); rod(g, [sx * 0.95, 0.1, 1.6], [sx * 0.95, 0.32, 2.0], 0.06, ironE);
+        for (const z of [-0.9, 0.9]) rod(g, [sx * 0.95, 0.1, z], [sx * 0.42, 0.95, z * 0.8], 0.045, ironE);
+      }
+      ball(g, 1.0, brassM, 0, 1.55, 0.2, 0.95, 0.88, 1.7, 24);                                                 // the brass fuselage, a red band round it
+      ball(g, 1.0, plateM, 0, 1.55, 0.2, 0.965, 0.895, 0.45, 24);
+      ball(g, 0.72, glassM, 0, 1.72, 1.25, 1, 0.86, 1, 18);                                                   // the glazed nose and its frame
+      ring(g, 0.72, 0.03, brassM, 0, 1.72, 1.25, 0, 0, 24); ring(g, 0.72, 0.03, brassM, 0, 1.72, 1.25, 0, Math.PI / 2, 24);
+      g.updateMatrixWorld(true); { const p = toWorld(g, 0, 1.55, 1.2); glow(p.x, p.y, p.z, 0.6, new T.Color("#ffb060").multiplyScalar(1.6), 0.6, 0.2); }
+      cyl(g, 0.11, 0.3, 3.7, brassM, 0, 1.75, -2.95, -Math.PI / 2, 0, 0, 14); cyl(g, 0.21, 0.24, 0.5, plateM, 0, 1.75, -2.3, -Math.PI / 2, 0, 0, 14);
+      slab(g, [[0, 0], [-0.8, 0], [-1.25, 1.15], [-0.85, 1.15]], 0.07, plateM, 0, 1.78, -4.3);                   // tail fin
+      slab(g, [[0, 0], [-0.7, 0], [-0.9, 0.06], [-0.2, 0.06]], 1.6, brassM, 0, 1.72, -4.2);                       // tailplane
+      cyl(g, 0.08, 0.08, 0.3, ironE, 0.18, 2.25, -4.75, 0, 0, Math.PI / 2, 8);
+      for (const a of [0, Math.PI]) box(g, 0.03, 1.1, 0.12, woodD, 0.33, 2.25, -4.75, a + 0.4, 0, 0);
+      cyl(g, 0.36, 0.36, 1.15, copperM, 0, 2.3, -0.85, Math.PI / 2, 0, 0, 16);                                 // the engine behind the cabin
+      for (const z of [-1.2, -0.85, -0.5]) ring(g, 0.37, 0.03, ironE, 0, 2.3, z, 0, 0, 16);
+      rod(g, [0.3, 2.4, -1.4], [0.45, 2.9, -1.7], 0.06, ironE);
+      cyl(g, 0.09, 0.14, 0.95, ironE, 0, 2.75, 0.05, 0, 0, 0, 10);                                              // the rotor mast
+      for (const sx of [-0.12, 0, 0.12]) cyl(g, 0.04, 0.04, 0.9, darkM, sx, 0.95, 1.55, Math.PI / 2, 0, 0, 6); // a gatling under the nose
+      const rot = new T.Group(); rot.position.set(0, 3.25, 0.05); rot.userData.dyn = true; g.add(rot);
+      cyl(rot, 0.26, 0.26, 0.2, brassM, 0, 0, 0, 0, 0, 0, 14);
+      for (let i = 0; i < 3; i++) {                                                                            // three long blades, drooping at rest
+        const a = (i / 3) * Math.PI * 2 + 0.3, ca = Math.cos(a), sa = Math.sin(a);
+        beam(rot, [ca * 0.2, 0, sa * 0.2], [ca * 4.6, -0.42, sa * 4.6], 0.32, 0.04, woodD).rotateY(0);
+        box(rot, 0.34, 0.05, 0.3, brassM, ca * 4.5, -0.41, sa * 4.5, 0, -a, 0);
+      }
+      flatten(rot); flatten(g);
+      if (spin) campDyn.push((t) => { rot.rotation.y = t * spin; });
+      return g;
+    }
+    function steamWalker(c, seed) {
+      // hull and legs are kept apart (each a dyn group) so the walker can idle: the hull scans and breathes on its hips,
+      // and now and then it turns where it stands, lifting one foot and then the other
+      const g = placed(c), hull = new T.Group(); hull.userData.dyn = true; g.add(hull);
+      const legs = [];
+      for (const sx of [-1, 1]) {
+        const x = sx * 0.85, H = [x, 2.25, 0], rel = (p) => [p[0] - H[0], p[1] - H[1], p[2] - H[2]];
+        const leg = new T.Group(); leg.userData.dyn = true; leg.position.set(...H); g.add(leg); legs.push(leg);
+        const knee = rel([x * 1.12, 1.25, 0.5]), ank = rel([x * 1.18, 0.38, -0.05]), a = ank;
+        cyl(hull, 0.3, 0.3, 0.45, brassM, x, 2.25, 0, 0, 0, Math.PI / 2, 14);
+        beam(leg, [0, 0, 0], knee, 0.34, 0.42, darkM); cyl(leg, 0.24, 0.24, 0.5, brassM, ...knee, 0, 0, Math.PI / 2, 12); beam(leg, knee, ank, 0.28, 0.36, darkM);
+        rod(leg, rel([x * 0.7, 2.0, 0.4]), [knee[0], knee[1] - 0.3, knee[2] - 0.12], 0.05, brassM);
+        box(leg, 0.7, 0.24, 1.15, darkM, a[0], a[1] - 0.24, a[2] + 0.2); box(leg, 0.5, 0.08, 0.7, plateM, a[0], a[1] - 0.08, a[2] + 0.17);
+        for (const k of [-1, 1]) beam(leg, [a[0] + k * 0.2, a[1] - 0.22, a[2] + 0.65], [a[0] + k * 0.3, a[1] - 0.33, a[2] + 1.1], 0.14, 0.1, ironE);
+        flatten(leg);
+      }
+      ball(hull, 1.15, copperM, 0, 3.0, 0, 1, 0.95, 1, 26);                                                      // the copper hull, a red band and rivets round it
+      ring(hull, 1.13, 0.13, plateM, 0, 3.0, 0, Math.PI / 2, 0, 32);
+      rivets(hull, row(16, (_, i) => [Math.cos(i * Math.PI / 8) * 1.22, 3.2, Math.sin(i * Math.PI / 8) * 1.22]));
+      ball(hull, 0.42, glassM, 0, 3.2, 0.92, 1, 0.8, 0.55, 16); ring(hull, 0.42, 0.05, brassM, 0, 3.2, 1.08, 0, 0, 18);
+      part(hull, new T.CircleGeometry(0.12, 10), slitM, 0, 3.05, 1.13);
+      for (const sx of [-1, 1]) {                                                                              // twin autocannons
+        box(hull, 0.42, 0.5, 0.8, copperM, sx * 1.2, 2.9, 0.25); cyl(hull, 0.09, 0.11, 1.9, ironE, sx * 1.2, 2.9, 1.5, Math.PI / 2, 0, 0, 10);
+        cyl(hull, 0.14, 0.14, 0.3, darkM, sx * 1.2, 2.9, 2.45, Math.PI / 2, 0, 0, 10); box(hull, 0.12, 0.25, 0.2, brassM, sx * 1.2, 2.55, 0.1);
+      }
+      cyl(hull, 0.16, 0.2, 1.3, ironE, -0.3, 4.15, -0.75, -0.25, 0, 0, 10); cyl(hull, 0.27, 0.17, 0.2, darkM, -0.3, 4.8, -0.92, -0.25, 0, 0, 10);
+      cyl(hull, 0.32, 0.35, 0.12, darkM, 0.25, 4.07, -0.1, 0, 0, 0, 14);
+      flatten(hull); flatten(g);
+      // one turn every P seconds: two steps of STEP seconds, the yaw walking round a short list of headings
+      const h0 = c.h, P = 13 + seed * 5, STEP = 1.1, YAW = [0, 0.45, 0.15, -0.35], ph = seed * 7;
+      let lastStep = -1;
+      campDyn.push((t) => {
+        const u = (t + ph) / P, k = Math.floor(u), f = (u - k) * P, from = YAW[(k + 3) % 4], to = YAW[k % 4];
+        let yaw = to, lift = 0, side = 0;
+        if (f < 2 * STEP) { side = f < STEP ? 0 : 1; const q = (f % STEP) / STEP; lift = Math.sin(Math.PI * q); yaw = from + (to - from) * ((side + q * q * (3 - 2 * q)) / 2); }
+        g.rotation.y = h0 + yaw;
+        legs.forEach((L, n) => { const up = n === side ? lift : 0; L.position.y = 2.25 + 0.32 * up; L.rotation.x = -0.3 * up; });
+        // the hull leans over the planted foot as the other lifts, and scans slowly from side to side between turns
+        hull.rotation.z = (side ? 0.045 : -0.045) * lift; hull.position.y = -0.07 * lift + 0.02 * Math.sin(t * 1.3 + ph);
+        hull.rotation.y = 0.28 * Math.sin(t * 0.21 + ph) * Math.min(1, Math.abs(f - STEP * 2) / 2);
+        const stepN = k * 2 + side;
+        if (lift > 0.9 && stepN !== lastStep && !reduce) { lastStep = stepN; g.updateMatrixWorld(true); const pp = toWorld(hull, -0.3, 4.95, -1.0); for (let n = 0; n < 3; n++) smoke.emit(pp.x, pp.y, pp.z, rand(-0.3, 0.3), rand(1.2, 2), rand(-0.3, 0.3), rand(2, 3), 0.4, 1.6, 0.35, new T.Color("#d8d4cc"), 0.6); }
+      });
+      return g;
+    }
+    function lorry(c) {
+      // a steam traction lorry: boiler and stack in front, the driver's open cab, a bed of crates under a tarp
+      const g = placed(c);
+      box(g, 1.7, 0.25, 6.0, darkM, 0, 0.95, 0);
+      for (const sx of [-1, 1]) { spokeWheel(g, sx * 1.05, 0.58, 2.1, 0.58, 8); spokeWheel(g, sx * 1.2, 0.88, -1.7, 0.88, 12); }
+      cyl(g, 0.16, 0.16, 2.6, ironE, 0, 0.88, -1.7, 0, 0, Math.PI / 2, 8);
+      cyl(g, 0.62, 0.62, 2.3, hullM, 0, 1.75, 1.8, Math.PI / 2, 0, 0, 22); cyl(g, 0.66, 0.66, 0.5, darkM, 0, 1.75, 3.0, Math.PI / 2, 0, 0, 22);
+      for (const z of [1.1, 1.8, 2.5]) ring(g, 0.64, 0.035, brassM, 0, 1.75, z, 0, 0, 24);
+      cyl(g, 0.16, 0.2, 1.6, ironE, 0, 3.0, 2.85, 0, 0, 0, 12); cyl(g, 0.3, 0.17, 0.3, darkM, 0, 3.9, 2.85, 0, 0, 0, 12);
+      cyl(g, 0.08, 0.08, 0.35, brassM, 0, 2.5, 1.5, 0, 0, 0, 8); part(g, new T.CircleGeometry(0.11, 12), gaugeM, 0, 2.0, 0.55, 0, 0, 0);
+      box(g, 0.5, 0.25, 0.12, fireM, 0, 1.25, 0.52);
+      box(g, 2.0, 0.08, 1.5, darkM, 0, 3.05, 0.2); for (const sx of [-1, 1]) for (const z of [-0.45, 0.85]) cyl(g, 0.04, 0.04, 1.95, ironE, sx * 0.9, 2.05, z, 0, 0, 0, 6);
+      box(g, 1.0, 0.12, 0.5, woodD, 0, 1.55, -0.1); box(g, 1.0, 0.6, 0.08, woodD, 0, 1.85, -0.35); cyl(g, 0.22, 0.22, 0.04, brassM, 0, 2.0, 0.45, 0.9, 0, 0, 14);
+      box(g, 2.3, 0.14, 3.1, woodM, 0, 1.15, -1.65); for (const sx of [-1, 1]) box(g, 0.08, 0.45, 3.1, woodD, sx * 1.12, 1.42, -1.65);
+      box(g, 2.3, 0.45, 0.08, woodD, 0, 1.42, -3.2);
+      crate(g, 0, 1.22, -1.0, 1.9, 0.8, 1.0); crate(g, 0, 1.22, -2.35, 1.9, 0.8, 1.1, 0.04);
+      part(g, new T.CylinderGeometry(1.08, 1.08, 2.9, 18, 1, true, -Math.PI / 2, Math.PI), canvasM, 0, 1.4, -1.65, -Math.PI / 2, 0, 0);
+      for (const z of [-2.9, -1.65, -0.4]) ring(g, 1.1, 0.03, woodD, 0, 1.4, z, 0, 0, 24).scale.set(1, 1, 1);
+      lampAt(g, -0.95, 2.6, 0.9, 1.4, 2.2); box(g, 0.2, 0.28, 0.2, brassM, -0.95, 2.6, 0.9);
+      flatten(g);
+      return g;
+    }
+    function tent(g, x, z, ry) {
+      const t = new T.Group(); t.position.set(x, 0, z); t.rotation.y = ry; g.add(t);
+      slab(t, [[-1.8, 0], [1.8, 0], [0.05, 2.3], [-0.05, 2.3]], 3.6, canvasM, 0, 0, 0);
+      slab(t, [[-0.6, 0], [0.6, 0], [0, 1.6]], 0.04, blackM, 1.81, 0, 0);
+      for (const sx of [-1, 1]) cyl(t, 0.04, 0.04, 2.5, woodD, sx * 1.86, 1.25, 0, 0, 0, 0, 6);
+      box(t, 3.9, 0.06, 0.06, woodD, 0, 2.32, 0);
+      for (const sx of [-1, 1]) for (const sz of [-1, 1]) rod(t, [sx * 1.86, 2.3, 0], [sx * 3.0, 0, sz * 1.2], 0.012, woodD, 4);
+      lampAt(t, 2.0, 1.2, 0.5, 1.3, 1.8);
+      return t;
+    }
+    function aerostat(c) {
+      // the winch wagon on the ground, the balloon riding its tether sixteen metres up and swaying
+      const g = placed(c);
+      box(g, 2.2, 0.2, 3.4, woodM, 0, 0.95, 0); for (const sx of [-1, 1]) for (const z of [-1.1, 1.1]) spokeWheel(g, sx * 1.25, 0.62, z, 0.62, 10);
+      cyl(g, 0.5, 0.5, 1.4, ironE, 0, 1.6, 0.6, 0, 0, Math.PI / 2, 18); for (const sx of [-1, 1]) cyl(g, 0.7, 0.7, 0.08, darkM, sx * 0.72, 1.6, 0.6, 0, 0, Math.PI / 2, 18);
+      for (const sx of [-1, 1]) box(g, 0.12, 0.9, 0.5, darkM, sx * 0.85, 1.5, 0.6);
+      cyl(g, 0.45, 0.45, 1.2, copperM, 0.3, 1.7, -0.9, 0, 0, 0, 16); cyl(g, 0.1, 0.12, 1.3, ironE, 0.3, 2.9, -0.9, 0, 0, 0, 8);
+      rod(g, [0.85, 1.6, 0.6], [1.15, 1.95, 0.6], 0.04, brassM);
+      g.updateMatrixWorld(true);
+      const ch = toWorld(g, 0.3, 3.6, -0.9); emitters.push([ch.x, ch.y, ch.z, 1.2, (px, py, pz) => smoke.emit(px, py, pz, rand(-0.2, 0.2), rand(1.2, 1.8), rand(-0.2, 0.2), rand(4, 6), 0.4, 3.5, 0.45, new T.Color("#2c2723"), 0.2)]);
+      const B = new T.Group(); B.position.set(0, 1.6, 0.6); B.userData.dyn = true; g.add(B);
+      const gores = tex(512, 64, null, (x2) => {
+        x2.fillStyle = "#cbb894"; x2.fillRect(0, 0, 512, 64);
+        for (let i = 0; i < 12; i++) { if (i % 3 === 0) { x2.fillStyle = "#8a2a20"; x2.fillRect(i * 512 / 12, 0, 512 / 12, 64); } x2.fillStyle = "rgba(40,28,16,.35)"; x2.fillRect(i * 512 / 12, 0, 2, 64); }
+      });
+      const envM = new T.MeshStandardMaterial({ map: gores, roughness: 0.85, metalness: 0 }); envM.userData.lamps = true;
+      const env = shadowed(new T.Mesh(new T.SphereGeometry(1, 32, 18).rotateX(Math.PI / 2), envM)); env.scale.set(3.3, 3.3, 6.8); env.position.set(0, 15.5, 0); B.add(env);
+      for (const z of [-4.5, -1.5, 1.5, 4.5]) { const r = 3.32 * Math.sqrt(1 - (z / 6.8) ** 2); ring(B, r, 0.03, woodD, 0, 15.5, z, 0, 0, 32); }
+      for (let i = 0; i < 4; i++) { const a = (i * Math.PI) / 2 + Math.PI / 4, f = slab(B, [[0, 0], [-2.4, 0], [-2.9, 2.0], [-1.4, 2.0]], 0.08, envM, 0, 0, 0); f.position.set(0, 15.5, -5.4); f.rotation.set(0, 0, a); f.geometry.translate(0, 1.2, 0); }
+      box(B, 1.3, 0.8, 1.3, woodM, 0, 9.6, 0.3); box(B, 1.4, 0.08, 1.4, woodD, 0, 10.02, 0.3);
+      for (const sx of [-1, 1]) for (const sz of [-1, 1]) rod(B, [sx * 0.65, 10.0, 0.3 + sz * 0.65], [sx * 1.6, 13.0, sz * 2.2], 0.015, woodD, 4);
+      rod(B, [0, 0, 0], [0, 9.2, 0.3], 0.03, ironE, 4);
+      const red = halo(new T.Color("#ff4a2a").multiplyScalar(2.4), 1.6, B); red.position.set(0, 9.2, 0.3); red.material.opacity = 0.9;
+      const amb = halo(new T.Color("#ffb060").multiplyScalar(2.4), 1.4, B); amb.position.set(0.7, 9.9, 0.3); amb.material.opacity = 0.8;
+      flatten(B); flatten(g);
+      campDyn.push((t) => { B.rotation.z = 0.06 * Math.sin(t * 0.31) + 0.02 * Math.sin(t * 0.93); B.rotation.x = 0.05 * Math.sin(t * 0.23 + 1) + 0.015 * Math.sin(t * 0.71); B.rotation.y = 0.3 * Math.sin(t * 0.045); B.position.y = 1.6 + 0.04 * Math.sin(t * 0.4); });
+      return g;
+    }
+    const off = (c, lx, lz, dh = 0) => { const cs = Math.cos(c.h), sn = Math.sin(c.h); return { x: c.x + cs * lx + sn * lz, z: c.z - sn * lx + cs * lz, h: c.h + dh }; };
+    {
+      // the supply depot, right of the road near the gate
+      const D = placed(CAMP.depot);
+      tent(D, 5.5, -3.5, 0.15); lorry(off(CAMP.depot, -1.2, 5.5, 0.08));
+      crate(D, -2.6, 0, -3.0, 1.2, 0.9, 1.0, 0.1); crate(D, -1.3, 0, -3.2, 1.1, 0.9, 1.0, -0.05); crate(D, -2.0, 0.9, -3.1, 1.1, 0.8, 0.9, 0.3);
+      crate(D, -2.4, 0, -4.6, 1.0, 0.7, 0.8, 0.5); sacks(D, 1.4, -6.2, 5, 0.3); sacks(D, 2.6, -5.0, 3, 1.2);
+      for (const [x, z] of [[3.0, 3.6], [3.7, 4.2], [3.2, 4.8], [2.5, 4.2]]) barrel(D, x, 0, z, 0, R() * 3);
+      barrel(D, 4.2, 0.3, 2.6, 1, 0.4); barrel(D, 3.2, 0.95, 4.2, 0, 1);
+      lampPost(D, -3.4, 1.0);
+      flatten(D);
+      // the mortars' ammunition, between the second and third gun
+      const A = placed(CAMP.ammo);
+      shells(A, -1.5, -1.5, 5, 3, 0.1); shells(A, 1.2, -2.2, 4, 3, -0.2); shells(A, 0.0, 1.6, 5, 2, 0.05);
+      crate(A, 2.6, 0, 1.0, 1.2, 0.8, 0.9, 0.3); crate(A, 2.5, 0.8, 1.0, 1.0, 0.7, 0.8, 0.1); crate(A, 3.4, 0, -0.4, 1.0, 0.8, 0.9, -0.2);
+      box(A, 2.4, 1.0, 1.4, canvasM, -2.6, 0.5, 2.4, 0, 0.2, 0);
+      lampPost(A, -0.6, 3.8);
+      flatten(A);
+      // two gyrocopters down on the grass left of the road, one turning its rotor over, fuel and tools beside them
+      gyrocopter(off(CAMP.gyroA, 0, 0, 0.9)); gyrocopter(off(CAMP.gyroB, 0, 0, 0.5), 1.4);
+      const G = placed(CAMP.gyroA);
+      for (const [x, z] of [[-3.6, -2.6], [-4.2, -2.0], [-3.9, -3.3]]) barrel(G, x, 0, z, 0, R() * 3, darkM);
+      barrel(G, -4.6, 0.3, -0.8, 1, 0.2, darkM); crate(G, 2.8, 0, -3.6, 1.0, 0.6, 0.7, 0.4);
+      flatten(G);
+      const G2 = placed(CAMP.gyroB); crate(G2, 3.8, 0, 2.0, 1.1, 0.7, 0.8, -0.3); barrel(G2, 3.5, 0, 3.2, 0, 0, darkM); barrel(G2, 4.2, 0, 3.4, 0, 1, darkM); flatten(G2);
+      // the observation aerostat
+      aerostat(off(CAMP.balloon, 0, 0, 1.3));
+      // two steam walkers parked on the grass, nearest the camera, crates of autocannon rounds by them
+      steamWalker(off(CAMP.walkA, 0, 0, -0.5), 0.2); steamWalker(off(CAMP.walkB, 0.5, -1.0, -0.15), 0.75);
+      const W2 = placed(CAMP.walkA);
+      crate(W2, 2.6, 0, -2.2, 1.0, 0.6, 0.7, 0.2); crate(W2, 2.7, 0.6, -2.2, 0.9, 0.5, 0.6, -0.1); crate(W2, 3.4, 0, -1.1, 0.9, 0.6, 0.7, 0.6);
+      sacks(W2, -2.8, 3.4, 4, 0.8); lampPost(W2, 3.6, 1.8);
+      flatten(W2);
+    }
+
+    // ================= the works behind the city: war machines being built round the foot of the mountain =================
+    // Seen through the fog and kept plain: factory chimneys with fire at the top, long sheds with lit windows, gantry
+    // cranes slowly swinging, a Landship hull half-plated in its slipway with welders' sparks, and an airship's ribs in a
+    // mooring frame. Lights carry the impression; the shapes are only silhouettes at this distance.
+    {
+      const sootM = new T.MeshStandardMaterial({ color: "#2a231e", roughness: 0.95, metalness: 0.1 }), frameM = new T.MeshStandardMaterial({ color: "#1d1a17", roughness: 0.8, metalness: 0.5 });
+      const brickM = new T.MeshStandardMaterial({ color: "#3a2820", roughness: 1, metalness: 0 });
+      const FIRE = new T.Color("#ff6a20").multiplyScalar(2.2), WIN = new T.Color("#ffb060").multiplyScalar(1.8), ARC = new T.Color("#bfe4ff").multiplyScalar(3);
+      const W = (g, x, y, z) => toWorld(g, x, y, z);
+      const chimney = (x, z, h, r) => {
+        const g = new T.Group(); g.position.set(x, 0, z); scene.add(g);
+        cyl(g, r * 0.7, r, h, brickM, 0, h / 2, 0, 0, 0, 0, 12);
+        for (const k of [0.3, 0.6, 0.9]) cyl(g, r * (1 - 0.3 * k) + 0.25, r * (1 - 0.3 * k) + 0.25, 1.2, frameM, 0, h * k, 0, 0, 0, 0, 12);
+        cyl(g, r * 0.85, r * 0.75, 2.5, frameM, 0, h + 1, 0, 0, 0, 0, 12);
+        flatten(g);
+        glow(x, h + 2.5, z, r * 4, FIRE, 0.7, 0.35);
+        emitters.push([x, h + 3, z, 1.1, (px, py, pz) => smoke.emit(px + rand(-1, 1), py, pz + rand(-1, 1), rand(1, 2.5), rand(3, 5), rand(-0.5, 0.5), rand(12, 18), r * 2, r * 9, 0.5, new T.Color("#1e1a17"), 0.3)]);
+      };
+      const shed = (x, z, w, d, h, ry) => {
+        const g = new T.Group(); g.position.set(x, 0, z); g.rotation.y = ry; scene.add(g);
+        box(g, w, h, d, sootM, 0, h / 2, 0);
+        for (let k = 0; k < Math.floor(w / 8); k++) slab(g, [[-3.8, 0], [3.8, 0], [3.8, 5]], d, sootM, -w / 2 + 4 + k * 8, h, 0, Math.PI / 2);   // sawtooth roof
+        g.updateMatrixWorld(true);
+        for (let k = 0; k < w / 5 - 1; k++) { const p = W(g, -w / 2 + 5 + k * 5, h * 0.6, d / 2 + 0.3); glow(p.x, p.y, p.z, 2.2, WIN, 0.55, 0.2); }
+        const door = W(g, w * 0.25, h * 0.3, d / 2 + 0.5); glow(door.x, door.y, door.z, h * 0.9, FIRE, 0.6, 0.4);
+        flatten(g);
+      };
+      const cranes = [];
+      const crane = (x, z, h, jib, a0) => {
+        const g = new T.Group(); g.position.set(x, 0, z); scene.add(g);
+        for (const [sx, sz] of [[-1, -1], [1, -1], [1, 1], [-1, 1]]) box(g, 0.5, h, 0.5, frameM, sx * 1.4, h / 2, sz * 1.4);
+        for (let y = 5; y < h; y += 5) { for (const [a, b] of [[[-1.4, -1.4], [1.4, -1.4]], [[1.4, -1.4], [1.4, 1.4]], [[1.4, 1.4], [-1.4, 1.4]], [[-1.4, 1.4], [-1.4, -1.4]]]) beam(g, [a[0], y - 5, a[1]], [b[0], y, b[1]], 0.25, 0.25, frameM); }
+        flatten(g);
+        const J = new T.Group(); J.userData.dyn = true; J.position.set(0, h, 0); J.rotation.y = a0; g.add(J);
+        box(J, 2.2, 2.0, jib, frameM, 0, 1, jib / 2 - 6); box(J, 2.6, 2.4, 3, sootM, 0, 1.2, -7);
+        const hook = new T.Group(); hook.position.set(0, 0, jib * 0.7); J.add(hook);
+        const cable = cyl(hook, 0.08, 0.08, 1, frameM, 0, -0.5, 0, 0, 0, 0, 4); box(hook, 1.6, 1.0, 1.6, frameM, 0, -1, 0);
+        const lamp = halo(RED.clone(), 5, J); lamp.position.set(0, 2.5, jib - 6); lamp.material.opacity = 0.9;
+        glow(x, h + 3, z, 4, RED, 0.9, 0.5);
+        cranes.push({ J, hook, cable, a0, h, ph: R() * 9 });
+      };
+      const sparkAt = [];
+      const hull = (x, z, ry) => {
+        // a Landship on its slipway: the lower hull plated, the upper frames still bare ribs, scaffold towers each side
+        const g = new T.Group(); g.position.set(x, 0, z); g.rotation.y = ry; scene.add(g);
+        box(g, 60, 2, 26, frameM, 0, 1, 0);                                                     // the slipway bed
+        box(g, 46, 9, 18, sootM, 0, 6.5, 0);                                                    // plated lower hull
+        beam(g, [23, 2, 0], [31, 11, 0], 18, 1.2, sootM);                                        // the bow, raked
+        for (let k = 0; k < 9; k++) { const xx = -20 + k * 5; for (const sz of [-1, 1]) beam(g, [xx, 11, sz * 8.5], [xx, 17, sz * 6], 0.6, 0.6, frameM); box(g, 0.6, 0.6, 12.6, frameM, xx, 17, 0); }
+        box(g, 42, 0.6, 0.6, frameM, 0, 17, 6); box(g, 42, 0.6, 0.6, frameM, 0, 17, -6);
+        for (const sz of [-1, 1]) for (let k = 0; k < 5; k++) { const xx = -20 + k * 10; for (const sx of [-1, 1]) box(g, 0.5, 22, 0.5, frameM, xx + sx * 2, 11, sz * 12); for (let y = 6; y < 22; y += 5) box(g, 4.6, 0.3, 2.2, frameM, xx, y, sz * 12); }
+        flatten(g);
+        g.updateMatrixWorld(true);
+        for (let k = 0; k < 6; k++) { const p = W(g, -18 + k * 7.5, 11 + (k % 3) * 2, (k % 2 ? 1 : -1) * 8); sparkAt.push(p); }
+        for (const [xx, zz] of [[-24, 13], [24, -13], [0, 14]]) { const p = W(g, xx, 20, zz); glow(p.x, p.y, p.z, 4, WIN, 0.8, 0.3); }
+      };
+      const skeleton = (x, z, ry) => {
+        // an airship's ribs in a mooring frame, the first third skinned
+        const g = new T.Group(); g.position.set(x, 0, z); g.rotation.y = ry; scene.add(g);
+        const Y = 34, L2 = 40, RR = 12;
+        for (let k = -8; k <= 8; k++) { const zz = (k / 8) * L2, r = RR * Math.sqrt(Math.max(0.02, 1 - (zz / (L2 + 2)) ** 2)); ring(g, r, 0.35, frameM, 0, Y, zz, 0, 0, 24); }
+        for (let a = 0; a < 8; a++) { const ca = Math.cos((a / 8) * Math.PI * 2), sa = Math.sin((a / 8) * Math.PI * 2); for (let k = -8; k < 8; k++) { const z0 = (k / 8) * L2, z1 = ((k + 1) / 8) * L2, r0 = RR * Math.sqrt(Math.max(0.02, 1 - (z0 / (L2 + 2)) ** 2)), r1 = RR * Math.sqrt(Math.max(0.02, 1 - (z1 / (L2 + 2)) ** 2)); beam(g, [ca * r0, Y + sa * r0, z0], [ca * r1, Y + sa * r1, z1], 0.3, 0.3, frameM); } }
+        const skin = new T.Mesh(new T.SphereGeometry(1, 24, 12, 0, Math.PI * 2, 0, Math.PI * 0.35).rotateX(Math.PI / 2), new T.MeshStandardMaterial({ color: "#6e6352", roughness: 0.9, side: T.DoubleSide }));
+        skin.scale.set(RR + 0.3, RR + 0.3, L2 + 2.3); skin.position.set(0, Y, 0); shadowed(skin); g.add(skin);
+        for (const zz of [-L2 * 0.75, 0, L2 * 0.75]) { for (const sx of [-1, 1]) box(g, 1.2, Y + 16, 1.2, frameM, sx * (RR + 5), (Y + 16) / 2, zz); box(g, 2 * RR + 12, 1.4, 1.4, frameM, 0, Y + 16, zz); rod(g, [0, Y + 16, zz], [0, Y + RR, zz], 0.15, frameM, 4); }
+        flatten(g);
+        g.updateMatrixWorld(true);
+        for (const zz of [-L2 * 0.75, 0, L2 * 0.75]) { const p = W(g, 0, Y + 16, zz); glow(p.x, p.y, p.z, 3.5, WIN, 0.8, 0.3); }
+        const q = W(g, RR + 5, 6, 0); glow(q.x, q.y, q.z, 6, FIRE, 0.5, 0.4);
+      };
+      // left of the citadel: sheds, chimneys, the airship frame, cranes
+      for (const [x, z, h, r] of [[-232, -300, 82, 3.6], [-205, -322, 70, 3.2], [-286, -280, 92, 4], [-95, -240, 96, 4], [-360, -330, 74, 3.4]]) chimney(x, z, h, r);
+      shed(-250, -228, 72, 20, 14, 0.12); shed(-190, -268, 48, 18, 12, -0.08); shed(-330, -290, 56, 18, 13, 0.2);
+      skeleton(-300, -175, 1.45);
+      crane(-168, -240, 58, 34, 0.6); crane(-232, -185, 64, 38, 2.4);
+      // right of it: the Landship slipway, more chimneys, sheds and cranes
+      for (const [x, z, h, r] of [[232, -332, 86, 3.8], [262, -312, 72, 3.2], [306, -352, 94, 4.2], [112, -228, 90, 3.8], [356, -300, 70, 3.2]]) chimney(x, z, h, r);
+      hull(220, -236, -0.18);
+      shed(312, -196, 60, 20, 14, -0.15); shed(170, -305, 52, 18, 12, 0.05);
+      crane(182, -268, 60, 36, -0.8); crane(262, -206, 66, 40, 2.0); crane(296, -258, 56, 32, 3.6);
+      // welders on the hull: bursts of sparks and a blue-white arc flicker, now at one seam, now at another
+      const arc = halo(ARC.clone(), 7); const arcL = [0, -50, 0, 0, 0]; let arcAt = 0, arcT = 0;
+      campDyn.push((t, dt) => {
+        for (const C of cranes) {
+          const u = (t * 0.035 + C.ph) % 2, sw = u < 1 ? u : 2 - u;                       // swing out and back, slowly
+          C.J.rotation.y = C.a0 + (sw * sw * (3 - 2 * sw) - 0.5) * 1.6;
+          const L3 = 10 + 18 * (0.5 + 0.5 * Math.sin(t * 0.07 + C.ph * 2)); C.hook.position.y = -L3 + 1; C.cable.scale.y = L3; C.cable.position.y = L3 / 2 - 1;
+        }
+        if (!dt || reduce) return;
+        arcT -= dt;
+        if (arcT <= 0) { arcAt = Math.floor(R() * sparkAt.length); arcT = rand(0.6, 2.4); }
+        const p = sparkAt[arcAt], on = Math.sin(t * 37) * Math.sin(t * 23) > -0.2 && arcT > 0.3;
+        arc.position.copy(p); arc.material.opacity = on ? rand(0.5, 1) : 0;
+        if (on && R() < dt * 30) for (let i = 0; i < 4; i++) sparks.emit(p.x, p.y, p.z, rand(-3, 3), rand(-1, 4), rand(-3, 3), rand(0.4, 0.9), 0.9, 0.2, 1, i % 2 ? AMBER : ARC);
+      });
+    }
+    campMove = (t, dt) => { for (const f of campDyn) f(t, dt); };
     }
 
     // ================= airships and birds =================
@@ -2240,7 +2750,7 @@
       sky.position.copy(cam.position);
       skyU.uBeacon.value.copy(ORB).sub(cam.position).normalize();
       marchTo(t);
-      engineCycle(t, dt);
+      engineCycle(t, dt); irons.move(t, SPEED * t, dt); campMove(t, dt);
       updateLamps(t);
       // beacon pulse
       const pulse = 1 + 0.08 * Math.sin(t * 2.1) + 0.04 * Math.sin(t * 5.3);

@@ -87,11 +87,12 @@ function initLobby() {
   $("nameInput").value = saved;
   $("connectBtn").onclick = () => connect();
   $("tutorialBtn").onclick = () => startTutorial();
+  $("coopBtn").onclick = () => startCoopRoom();
   $("nameInput").onkeydown = (e) => { if (e.key === "Enter") connect(); };
   $("createBtn").onclick = () => send({ t: "create", name: $("roomName").value.trim() });
   $("addAIBtn").onclick = () => send({ t: "addAI" });
   $("startBtn").onclick = (ev) => {
-    if (roomState && roomState.slots.length < 2) {
+    if (roomState && roomState.slots.length < 2 && !roomState.coop) {
       // no opponent: warn once, second click starts a sandbox game
       const b = ev.currentTarget;
       if (!b.dataset.armed) {
@@ -116,9 +117,13 @@ function initLobby() {
   $("watchBtn").onclick = () => { $("over").classList.add("hidden"); };
   $("menuBtn").onclick = () => toggleMenu();
   $("mResume").onclick = () => toggleMenu(false);
+  $("mManual").onclick = () => { toggleMenu(false); MANUAL.open(); };
   $("mPause").onclick = () => { if (soloGame()) toggleMenu(false, true); else { send({ t: "pause" }); toggleMenu(false); } };
   $("mFull").onclick = () => { goFullscreen(); toggleMenu(false); };
   $("mLock").onclick = () => { LOCK.setPref(!LOCK.pref); toggleMenu(true); };
+  $("mView").onclick = () => { OV.toggle(); toggleMenu(true); };
+  $("mLight").onclick = () => { LIGHT.cycleQuality(); toggleMenu(true); };
+  $("mBars").onclick = () => { BARS.all = !BARS.all; try { localStorage.setItem("ba.bars", BARS.all ? "all" : "hurt"); } catch (e) {} toggleMenu(true); };
   $("mVol").value = SFX.volume;
   $("mVol").oninput = (e) => { SFX.setVolume(+e.target.value); };
   // two-step confirmation inside the menu (native confirm() popups are blocked in some browsers)
@@ -231,6 +236,7 @@ function onMsg(m) {
     case "welcome":
       me.id = m.id; me.name = m.name; showPanel("browser");
       if (tutPending && !ws.remote) { tutPending = false; send({ t: "tutorial" }); break; }
+      if (coopPending && !ws.remote) { coopPending = false; send({ t: "coop" }); break; }
       // opened from an invite link: join that game once we're in our own lobby
       if (typeof NET !== "undefined" && NET.pendingJoin && !ws.remote) { const c = NET.pendingJoin; NET.pendingJoin = null; setTimeout(() => connect({ code: c, host: "BA-" + c }), 200); }
       break;
@@ -248,17 +254,15 @@ function onMsg(m) {
     case "msg":
       if (G) {
         showMsg(m.text, m.good ? "good" : "bad");
-        if (m.alert) SFX.play("alert", 0.8);                  // a boss is coming / has arrived
-        if (m.bk) { SFX.play("b_" + m.bk, 0.6); SFX.play("complete"); }
-        else if (m.good) SFX.play(/researched/.test(m.text) ? "research" : "complete");
-        else if (/^(Not enough|Cannot|Requires|Queue|Build an)/.test(m.text)) SFX.play("error");
+        SFX.message(m, G.faction);                            // a boss is coming, a building done, research, a refusal...
       } else alertLobby(m.text);
       break;
-    case "snd": if (G && m.k === "ready") SFX.play("ready"); break;
+    case "snd": if (G && m.k === "ready") SFX.ready(m.kind, G.faction); break;
     case "tut": TUT.event(m); break;
-    case "chat": addChat(m); break;
+    case "chat": addChat(m); SFX.play("chat"); break;
     case "over": if (G) {
       gameOver(m.winners ? (m.winners.includes(G.me) ? G.me : (m.winners.length ? m.winners[0] : -1)) : m.winner); showStats(m);
+      if (m.coop) coopOver(m);
       if (TUT.active()) TUT.over(m.winners ? m.winners.includes(G.me) : m.winner === G.me);
     } break;
   }
@@ -321,8 +325,11 @@ function renderRoom(r) {
     who.innerHTML = `<span class="nm" title="${esc(s.name)}">${esc(s.name)}</span>` + (s.cid === r.host ? '<span class="tag role">HOST</span>' : "") +
       (s.ai ? '<span class="tag role">AI</span>' : "") + (mine ? '<span class="tag role">YOU</span>' : "");
     d.appendChild(who);
-    d.appendChild(mayEdit ? optSelect("Faction", Object.entries(FA_NAMES), s.faction || "concord", (v) => send({ t: "faction", i, faction: v }))
+    // the faction, with its crest beside it (logos.js)
+    const fa = document.createElement("span"); fa.className = "faPick"; fa.innerHTML = typeof LOGO === "function" ? LOGO(s.faction || "concord", 26) : "";
+    fa.appendChild(mayEdit ? optSelect("Faction", Object.entries(FA_NAMES), s.faction || "concord", (v) => send({ t: "faction", i, faction: v }))
       : tagEl(FA_NAMES[s.faction || "concord"]));
+    d.appendChild(fa);
     // teams: fixed by seat on a team map; otherwise as many as the map has starts (3+ seats; no team = free for all)
     if (r.mapTeams) d.appendChild(tagEl(`Team ${r.mapTeams[i] + 1}`, `team${r.mapTeams[i]}`));
     else if (r.slots.length > 2 && mayEdit) {
@@ -376,34 +383,60 @@ function renderRoom(r) {
   $("addAIBtn").style.display = host ? "" : "none";
   $("startBtn").style.display = host ? "" : "none";
   $("addAIBtn").disabled = r.slots.length >= MAX_SEATS;      // (a seat past the map's starts moves the room to a bigger map)
+  coopRoom(r);                             // the Versus / Co-op control, and a co-op room's briefing
   titleMood(r);
 }
-// The room's map picture (from the server's preview: one cell per 2x2 tiles), with each seat's start in its colour.
-// The Uncharted Wilds have none: unexplored until played.
-const MAP_CELL = { 0: "#5c5038", 1: "#7a6a48", 2: "#9a8758", w: "#2c4f78", r: "#3a332c", f: "#2f5a2a" };
+// The room's map picture: a miniature painting of the map in its theme (R.mapPreview, from the server's preview) with
+// each seat's start in its colour. A click opens a large view with a legend. The Uncharted Wilds have none: unexplored
+// until played.
+function mapOwners(r) {
+  // starts: whose is whose by the map's seating for this many seats (lobby teams may move allies next to each other)
+  const pv = r.preview, seats = pv.seats && (pv.seats[r.slots.length] || (r.slots.length === 1 ? [0] : null)), owner = new Map();
+  if (seats) seats.forEach((st, p) => owner.set(st, p));
+  return owner;
+}
 function drawMapPreview(r) {
   const cv = $("mapPreview"), blank = $("mapBlank"), pv = r.preview;
   blank.hidden = !!pv;
-  const g = cv.getContext("2d");
-  g.clearRect(0, 0, cv.width, cv.height);
-  if (!pv) { cv.setAttribute("aria-label", "No preview: the map is unexplored"); return; }
-  const n = pv.n, k = cv.width / n;
-  for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) { g.fillStyle = MAP_CELL[pv.cells[y * n + x]] || "#000"; g.fillRect(x * k, y * k, k + 0.5, k + 0.5); }
-  const px = (t) => t / pv.size * cv.width;
-  const dot = (x, y, rad, fill, stroke) => { g.beginPath(); g.arc(px(x), px(y), rad, 0, Math.PI * 2); if (fill) { g.fillStyle = fill; g.fill(); } if (stroke) { g.strokeStyle = stroke; g.lineWidth = 1.5; g.stroke(); } };
-  for (const [x, y] of pv.bases) dot(x, y, 3, "#e8c46a", "#000");
-  for (const [x, y] of pv.spires) dot(x, y, 2.5, "#dfe6ff", "#000");
-  for (const [x, y] of pv.relics) dot(x, y, 3.5, "#c070ff", "#000");
-  // starts: whose is whose by the map's seating for this many seats (lobby teams may move allies next to each other)
-  const seats = pv.seats && (pv.seats[r.slots.length] || (r.slots.length === 1 ? [0] : null)), owner = new Map();
-  if (seats) seats.forEach((st, p) => owner.set(st, p));
-  pv.starts.forEach(([x, y], st) => {
-    const p = owner.get(st);
-    dot(x, y, 7, p != null ? COLORS[p] : "#0008", "#fff");
-    g.fillStyle = "#fff"; g.font = "bold 9px sans-serif"; g.textAlign = "center"; g.textBaseline = "middle";
-    if (p != null) g.fillText(String(p + 1), px(x), px(y) + 0.5);
-  });
+  cv.style.imageRendering = "auto";        // (no zoom cursor or tooltip: the large view is there for a click, unadvertised)
+  cv.onclick = pv ? () => showMapBig(roomState || r) : null;
+  if (!pv) { cv.getContext("2d").clearRect(0, 0, cv.width, cv.height); cv.setAttribute("aria-label", "No preview: the map is unexplored"); if (mapBig) mapBig.remove(); return; }
+  // sharp on any screen: one canvas pixel per device pixel of its box
+  const px = Math.round((cv.clientWidth || 264) * (window.devicePixelRatio || 1));
+  if (cv.width !== px || cv.height !== px) cv.width = cv.height = px;
+  R.mapPreview(cv, pv, { colors: COLORS, owner: mapOwners(r), tracks: r.coop && r.coop.tracks, roads: r.coop && r.coop.roads, marks: r.coop && r.coop.marks });
   cv.setAttribute("aria-label", `Map preview: ${pv.starts.length} starts`);
+  if (mapBig && mapBig.isConnected) showMapBig(r);       // the large view follows the room
+}
+// the large view: the same painting as big as the window allows, with the map's name and what the markers mean
+let mapBig = null;
+function showMapBig(r) {
+  if (!r || !r.preview) return;
+  if (!mapBig) {
+    mapBig = document.createElement("div");
+    mapBig.style.cssText = "position:fixed;inset:0;z-index:900;display:grid;place-content:center;justify-items:center;gap:10px;background:rgba(6,4,2,.88);cursor:zoom-out";
+    mapBig.innerHTML = '<canvas role="img" style="display:block;border:1px solid #000;box-shadow:0 0 0 1px #c39a45aa,0 8px 40px #000"></canvas><div style="font:15px var(--f-body,serif);color:#cdbb96;display:flex;gap:6px 20px;flex-wrap:wrap;justify-content:center;align-items:center;max-width:92vw"></div>';
+    mapBig.onclick = () => mapBig.remove();
+    document.addEventListener("keydown", (ev) => { if (ev.key === "Escape" && mapBig.isConnected) mapBig.remove(); });
+  }
+  const cur = r.maps && r.maps.find((mp) => mp.id === r.map), cv = mapBig.firstChild;
+  const css = Math.max(264, Math.min(innerWidth - 40, innerHeight - 110, 880)), px = Math.round(css * (window.devicePixelRatio || 1));
+  cv.style.width = cv.style.height = css + "px";
+  if (cv.width !== px) cv.width = cv.height = px;
+  R.mapPreview(cv, r.preview, { colors: COLORS, owner: mapOwners(r), tracks: r.coop && r.coop.tracks, roads: r.coop && r.coop.roads, marks: r.coop && r.coop.marks });
+  cv.setAttribute("aria-label", `Map: ${cur ? cur.name : r.map}`);
+  const key = (mark, text) => `<span style="white-space:nowrap">${mark} ${text}</span>`;
+  mapBig.lastChild.innerHTML = `<b style="font:700 17px var(--f-display,serif);letter-spacing:.06em;color:#e8c46a">${esc(cur ? cur.name : "")}</b>`
+    + key('<span style="display:inline-block;width:13px;height:13px;border-radius:50%;background:#c0392b;border:2px solid #fff;vertical-align:-3px"></span>', "start")
+    + key('<span style="display:inline-block;width:14px;height:9px;border-radius:50%;background:#24232a;border:1px solid #a9a6b4;vertical-align:-1px"></span>', "coal")
+    + key('<span style="display:inline-block;width:11px;height:11px;border-radius:50%;background:#7fd4ff;box-shadow:0 0 6px #7fd4ff;vertical-align:-1px"></span>', "aether vent")
+    + key('<span style="color:#e4ebff">&#9650;</span>', "Ancient Spire")
+    + key('<span style="color:#c070ff">&#11042;</span>', "Relic Engine")
+    // (a siege mission's places, drawn by R.mapPreview from room.coop.marks)
+    + (r.coop && r.coop.marks && r.coop.marks.length ? key('<span style="display:inline-block;width:12px;height:12px;border-radius:50%;background:#1fa3a0;border:1px solid #e9fffc;vertical-align:-2px"></span>', "the Keep")
+      + key('<span style="display:inline-block;width:14px;height:10px;background:#7a3a12;border:1px solid #ffe2b0;vertical-align:-1px"></span>', "the Cinderworks")
+      + key('<span style="color:#ef7d1a">&#9650;</span>', "errand sites") : "");
+  if (!mapBig.isConnected) document.body.appendChild(mapBig);
 }
 function addChat(m) {
   const target = G ? $("chatlog") : (roomState ? $("roomChat") : $("lobbyChat"));
@@ -474,6 +507,8 @@ function hudTheme(fac) {
   $("game").style.setProperty("--hud-tex", `url(${hudTex[fac]})`);
 }
 function startGame(m) {
+  LIGHT.reset();           // (the lighting setting "auto" starts at full again)
+  if (mapBig) mapBig.remove();
   $("lobby").classList.add("hidden");
   $("game").classList.remove("hidden");
   $("over").classList.add("hidden");
@@ -482,22 +517,37 @@ function startGame(m) {
   const terrain = new Uint8Array(w * h), levels = new Uint8Array(w * h);
   for (let i = 0; i < w * h; i++) { terrain[i] = m.terrain.charCodeAt(i) - 48; levels[i] = m.levels.charCodeAt(i) - 48; }
   G = {
-    w, h, terrain, levels, players: m.players, me: m.you, seed: m.seed, zoom: 1, cams: {}, defeated: false, paused: null,
+    w, h, terrain, levels, players: m.players, me: m.you, seed: m.seed, zoom: 1.12, cams: {}, defeated: false, paused: null,
     blind: !!(m.map && m.map.blind), mapInfo: m.map || null,
     faction: (m.players[m.you] && m.players[m.you].faction) || "concord", bloom: new Uint8Array(w * h), bloomTrue: new Uint8Array(w * h), bloomVer: 0,
     ents: new Map(), sel: new Set(), groups: {}, lastGroup: { d: -1, t: 0 },
     cam: { x: 0, y: 0, z: 1 }, camInit: false,
     vis: new Uint8Array(w * h), visAir: new Uint8Array(w * h), explored: new Uint8Array(w * h), blocked: new Uint8Array(w * h),
-    ghosts: new Map(), particles: [], shots: [], decals: [], markers: [], pings: [], targets: [], beams: [], bolts: [], subIdx: 0,
+    ghosts: new Map(), particles: [], shots: [], decals: [], dying: [], markers: [], pings: [], targets: [], beams: [], bolts: [], subIdx: 0,
     mode: null, menu: "main", pl: null, tick: 0, snapT: 0, over: false,
     keys: {}, mouse: { x: innerWidth / 2, y: innerHeight / 2, in: false, canvas: false }, drag: null, pan: null, lastClick: { t: 0, id: 0 },
     lastAttackAlert: -99999, hover: null, cardSig: "", idleIdx: 0, hallIdx: 0,
   };
   G.hz = m.hz || 20; window.BA_STEP = 1000 / G.hz;      // game ticks per second (the transports pace snapshots by it)
-  G.terrainCanvas = R.terrain(w, h, T, terrain, levels, m.seed);
+  G.theme = m.map && m.map.theme;
+  OV.setMapTod(G.theme, m.map && m.map.id);   // the oblique view's hour: dusk and night are lit (oblique/lighting.js)
+  TRACKS.reset(G);                          // tracks in the snow (tracks.js): snow maps only
+  // the oblique view bakes ahead what each player can field (in spare frame time): your own units first, then the
+  // others' units, then your buildings, so the first sight of a kind does not stall a frame
+  {
+    const list = [], seats = G.players.map((p, i) => [p, i]).filter(([p]) => p && p.faction);
+    seats.sort((a, b) => (b[1] === G.me) - (a[1] === G.me));
+    for (const [p, i] of seats) for (const k in D.units) if (D.units[k].faction === p.faction) list.push([k, myColor(i), false]);
+    const mine = G.players[G.me];
+    if (mine) for (const k in D.buildings) if (D.buildings[k].faction === mine.faction) list.push([k, myColor(G.me), true, (D.buildings[k].size || 2) * T]);
+    OV.prebakeKinds(list);
+  }
+  paintTerrain();
+  coopStart(m);                            // a co-op mission: its rails onto the ground, its objective panel
   // minimap layers: full-colour terrain (inside vision) over a greyed-out copy (outside vision)
   const mk = () => { const c = document.createElement("canvas"); c.width = c.height = 200; return c; };
-  G.mmColor = mk(); G.mmColor.getContext("2d").drawImage(G.terrainCanvas, 0, 0, 200, 200);
+  // (painted like the lobby's map picture: scaling the big terrain canvas down to 200 px comes out speckled and flat)
+  G.mmColor = mk(); G.mmColor.getContext("2d").drawImage(w === h ? R.minimap(200, w, terrain, levels, m.map && m.map.theme) : G.terrainCanvas, 0, 0, 200, 200);
   G.mmGray = mk();
   { const gc = G.mmGray.getContext("2d"); gc.drawImage(G.mmColor, 0, 0);
     const id = gc.getImageData(0, 0, 200, 200), d = id.data;
@@ -528,12 +578,64 @@ function startGame(m) {
   G.countdown = "wait";
   showCountdown("Preparing the battlefield…", true);
   if (m.tutorial) TUT.start(); else TUT.stop();
+  MUSIC.setState("game");
   send({ t: "ready" });
   if (!loopRunning) { loopRunning = true; requestAnimationFrame(frame); }
+  prewarmBuildings();
+}
+// The ground: painted once per game, and again when the view changes (the oblique view paints the faces of cliffs
+// that face the camera as walls and stands its trees up; oblique/view.js lends the painter the trees). In the
+// oblique view the trees are also listed by tile, so the ones standing in front of a unit or a building can be drawn
+// again over it (G.treeAt). A co-op mission's rails go onto whichever ground is painted.
+function paintTerrain() {
+  const ob = OV.on;
+  G.terrainCanvas = R.terrain(G.w, G.h, T, G.terrain, G.levels, G.seed, G.theme, ob ? { oblique: true, tree: OV.terrainTree, C: OB.C } : null);
+  G.terrainView = ob;
+  G.treeAt = null;
+  if (ob && G.terrainCanvas.trees) {
+    G.treeAt = new Map();
+    for (const tr of G.terrainCanvas.trees) {
+      const k = Math.floor(tr.y / T) * G.w + Math.floor(tr.x / T);
+      let l = G.treeAt.get(k); if (!l) G.treeAt.set(k, l = []); l.push(tr);
+    }
+  }
+  if (G.coop) R.rails(G.terrainCanvas, G.coop.info.tracks, T, G.terrain, G.w);
+  // the oblique view at dusk or night: the ground (and its trees) lit a little darker than what stands on it, graded
+  // once here rather than every frame (oblique/lighting.js)
+  if (ob) LIGHT.gradeCanvas(G.terrainCanvas);
+}
+// switching the view mid-game: repaint the ground (the baked sprites are kept: switching back is then instant, not a
+// minute of re-baking; they are the same at the same zoom)
+OV.onChange((on) => {
+  if (!G) return;
+  paintTerrain();
+  showMsg(on ? "Oblique view (\\ to switch back). Kinds without oblique art yet keep their top-down look." : "Top-down view.", "");
+});
+// the lighting setting changing between full and the lighter modes grades the ground differently: repaint it once
+LIGHT.onGradeChange(() => { if (G && OV.on) paintTerrain(); });
+function prewarmBuildings() {
+  // Each building's detailed body is baked the first time it is drawn (10-30 ms for the big ones), which would hitch
+  // the frame where a new kind first goes up. Bake every player's faction buildings in their colour now, one per
+  // timer slice while the countdown runs, at the screen's own scale so the bakes are the ones play will use.
+  if (typeof B2 === "undefined") return;
+  const g = document.createElement("canvas").getContext("2d"), z = devicePixelRatio * ((G.cam && G.cam.z) || 1);
+  const jobs = [], game = G;
+  for (const p of G.players) {
+    if (!p || !p.faction) continue;
+    for (const [k, b] of Object.entries(D.buildings)) if (b.faction === p.faction && B2.has(k)) jobs.push([k, p.color, b.size * T]);
+  }
+  const step = () => {
+    if (G !== game || !jobs.length) return;
+    const [k, col, s] = jobs.shift();
+    g.setTransform(z, 0, 0, z, 0, 0); R.building(g, k, col, s, 0, { face: 0, fl: 0 });
+    setTimeout(step, 0);
+  };
+  setTimeout(step, 0);
 }
 
 function endGame() {
   TUT.stop();
+  MUSIC.setState("title");
   showCountdown("", false);
   LOCK.release();
   G = null;
@@ -557,6 +659,7 @@ function showStats(m) {
 function gameOver(winner) {
   G.over = true;
   const won = winner === G.me;
+  if (!G.defeated) SFX.stinger(won ? "victory" : winner < 0 ? null : "defeat");
   $("overText").textContent = won ? "Victory!" : (winner < 0 ? "Stalemate" : "Defeat");
   $("overText").style.color = won ? "#ecd08a" : "#ff8a6a";
   $("overBtn").textContent = "Return to the Club";
@@ -566,6 +669,7 @@ function gameOver(winner) {
 }
 function showDefeat() {
   G.defeated = true;
+  SFX.stinger("defeat");
   $("overText").textContent = "Defeat";
   $("overText").style.color = "#ff8a6a";
   $("overBtn").textContent = "Leave Battle";
@@ -601,6 +705,9 @@ function toggleMenu(show, keepPaused) {
     $("mSurrender").disabled = G.defeated || G.over;
     $("mFull").textContent = document.fullscreenElement ? "Exit Fullscreen" : "Fullscreen (unlocks all hotkeys)";
     $("mLock").textContent = "Keep cursor inside the game: " + (LOCK.pref ? "On" : "Off");
+    $("mView").textContent = "View: " + (OV.on ? "Oblique" : "Top-down") + " (\\)";
+    $("mLight").textContent = LIGHT.label();
+    $("mBars").textContent = "Health bars: " + (BARS.all ? "Always" : "When hurt or selected");
     LOCK.release();   // use the real cursor inside menus (sliders etc.)
   }
 }
@@ -649,10 +756,10 @@ function onSnap(m) {
     const was = G.countdown;
     G.countdown = cd;
     if (cd === "wait") showCountdown("Waiting for " + m.wait.map(esc).join(", ") + " to load…", true);
-    else if (cd) { showCountdown(String(cd), false); SFX.play("click", 0.8); }
+    else if (cd) { showCountdown(String(cd), false); SFX.play("count"); }
     else if (was) {
       showCountdown("", false);
-      SFX.play("ready");
+      SFX.play("go");
       showMsg(G.faction === "court" ? "The battle begins. Drink Aetherium, grow Coal Roots and raise your host!" : "The battle begins. Mine coal, pump aether and choose your doctrine!", "good");
       if (!document.fullscreenElement) setTimeout(() => G && showMsg("Tip: Menu → Fullscreen lets Ctrl+number group hotkeys work in every browser.", ""), 2500);
     }
@@ -665,7 +772,7 @@ function onSnap(m) {
     pb.innerHTML = G.paused ? "Paused<small>by " + esc(G.paused) + " · Menu (F10) to resume</small>" : "";
   }
   if (!G.defeated && !G.defeatPending && !G.over && m.p[G.me] && !m.p[G.me].alive) { G.defeatPending = true; setTimeout(() => G && !G.over && showDefeat(), 600); }
-  const seen = new Set();
+  const seen = new Set(), gone = G.gone = new Map();
   for (const a of m.e) {
     const [id, kind, owner, x, y, hp, face, fl, extra, det, tface, ab] = a;
     let e = G.ents.get(id);
@@ -699,6 +806,7 @@ function onSnap(m) {
       e.sx = e.bx ?? e.x; e.sy = e.by ?? e.y; e.tx = x; e.ty = y; e.sf = e.face; e.tf = face;
       if (tface != null) { e.tsf = e.turret == null ? tface : e.turret; e.ttf = tface; }
       if (owner === G.me && hp < e.hp && !e.isRes) underAttack(e);
+      if (hp < e.hp && !e.isRes) { if (e.isBld && hp < e.hp - 8 && Math.random() < 0.5) debris(x + (Math.random() - 0.5) * e.w * T * 0.6, y + (Math.random() - 0.5) * e.h * T * 0.4, 3); }
       if (!e.isRes || isVisible(e.x, e.y)) e.hp = hp;     // remembered amount until scouted again
       e.fl = fl; e.extra = extra; e.owner = owner; e.det = det || 0;
       e.ab = ab || null;
@@ -712,6 +820,7 @@ function onSnap(m) {
     if (seen.has(id)) continue;
     if (e.isRes && !isVisible(e.x, e.y)) continue;        // a mined-out patch stays on your map until you look again
     G.ents.delete(id); G.sel.delete(id);
+    gone.set(id, e);                                      // (for this snapshot's "die" events: the oblique view's death poses)
   }
   // online snapshots come less regularly: interpolate over the measured interval
   if (G.snapT) G.snapIv = Math.max(25, Math.min(400, (G.snapIv || 100) * 0.8 + (now - G.snapT) * 0.2));
@@ -721,8 +830,10 @@ function onSnap(m) {
   const kOff = m.k - now * (G.hz || 30) / 1000;
   if (G.kOff == null || Math.abs(kOff - G.kOff) > 10) G.kOff = kOff;
   else G.kOff += (kOff - G.kOff) * (kOff > G.kOff ? 0.3 : 0.05);
+  if (m.co) coopSnap(m.co);
   for (const ev of m.ev) handleEvent(ev);
   computeFog();
+  TRACKS.fromSnap(m, G, isAlly);            // tracks in the snow: ours from our units, the enemy's from m.tr (tracks.js)
   computeBlocked();
   if (!G.camInit) {
     const hall = [...G.ents.values()].find((e) => isTownHall(e) && e.owner === G.me);
@@ -772,6 +883,7 @@ function computeBlocked() {
     mark(e.ox, e.oy, e.w, e.h);
   }
   for (const g of G.ghosts.values()) if (g.kind !== "pump") mark(g.ox, g.oy, g.w, g.w);
+  if (G.coop) coopBlocked(b);              // co-op: the rails
 }
 
 // the server's line-of-sight circles (sim los_circle): offsets nearest first, each with the offset one step back
@@ -858,12 +970,26 @@ function computeFog() {
   refreshBloom(false);
   const px = G.fogImg.data;
   const unseen = G.blind ? 255 : 175;               // blind maps: unexplored ground is pitch black
+  let sum = 0;
   for (let i = 0; i < w * h; i++) {
     if (vis[i]) explored[i] = 1;
-    px[i * 4] = 8; px[i * 4 + 1] = 6; px[i * 4 + 2] = 4;
-    px[i * 4 + 3] = vis[i] ? 0 : explored[i] ? 110 : unseen;
+    px[i * 4] = 10; px[i * 4 + 1] = 10; px[i * 4 + 2] = 16;     // a cool, slightly blue dark: night over what you can't see
+    const a = vis[i] ? 0 : explored[i] ? 120 : unseen;
+    px[i * 4 + 3] = a; sum = (sum * 31 + a + i) | 0;
   }
-  G.fogCtx.putImageData(G.fogImg, 0, 0);
+  // the soft fog the view draws: the tile mask at 4 px per tile, blurred so the edge of sight is a smooth
+  // gradient rather than tile steps (redone only when what you see has changed)
+  if (sum !== G.fogSum) {
+    G.fogSum = sum;
+    G.fogCtx.putImageData(G.fogImg, 0, 0);
+    if (!G.fogSoft) { G.fogSoft = document.createElement("canvas"); G.fogSoft.width = w * 4; G.fogSoft.height = h * 4; G.fogSoftCtx = G.fogSoft.getContext("2d"); }
+    const sc = G.fogSoftCtx;
+    sc.clearRect(0, 0, w * 4, h * 4);
+    sc.imageSmoothingEnabled = true;
+    sc.filter = "blur(3px)";
+    sc.drawImage(G.fogCanvas, 0, 0, w * 4, h * 4);
+    sc.filter = "none";
+  }
   // minimap masks: where we currently see (colour), and where we've never been (darkened)
   const vp = G.visImg.data, up = G.unexImg.data;
   for (let i = 0; i < w * h; i++) {
@@ -896,13 +1022,20 @@ function entVisible(e) {
 
 function underAttack(e) {
   const now = performance.now();
+  MUSIC.excite(0.1, "hurt");
   const sx = (e.x - G.cam.x) * G.cam.z, sy = (e.y - G.cam.y) * G.cam.z;
   const onScreen = sx > 0 && sy > 0 && sx < innerWidth && sy < innerHeight - hudPx();
   if (!onScreen && now - G.lastAttackAlert > 9000) {
     G.lastAttackAlert = now;
-    SFX.play("alert");
-    showMsg(isWorker(e) ? "Your workers are under attack!" : (e.isBld ? "Your base is under attack!" : "Your forces are under attack!"), "bad");
+    SFX.play(e.isBld || isWorker(e) ? "alarm_base" : "alarm_army");
+    showMsg((isWorker(e) ? "Your workers are under attack!" : (e.isBld ? "Your base is under attack!" : "Your forces are under attack!")) + " (Space to look)", "bad");
     G.pings.push({ x: e.x, y: e.y, t: now });
+  }
+  // the newest place you were hit off screen, for Space; a red flash on the minimap where it happened
+  if (!onScreen) {
+    if (!G.alert || now - G.alert.t > 3000 || Math.hypot(G.alert.x - e.x, G.alert.y - e.y) > 6 * T) G.alert = { x: e.x, y: e.y, t: now };
+    if (!G.hitMarks) G.hitMarks = [];
+    if (!G.hitMarks.some((h) => now - h.t < 900 && Math.abs(h.x - e.x) < 3 * T && Math.abs(h.y - e.y) < 3 * T)) G.hitMarks.push({ x: e.x, y: e.y, t: now });
   }
 }
 
@@ -923,8 +1056,30 @@ function sparks(x, y, n, col) {
     addP({ type: "spark", x, y, vx: Math.cos(a) * s, vy: Math.sin(a) * s, life: 0, max: 0.2 + Math.random() * 0.3, col: col || "255,210,120" });
   }
 }
+// chunks thrown up by a hit or a blast, falling back under gravity (z is the height above the ground)
+function debris(x, y, n, col) {
+  if (!isVisible(x, y)) return;
+  for (let i = 0; i < n; i++) {
+    const a = Math.random() * R.TAU, s = 20 + Math.random() * 50;
+    addP({ type: "debris", x, y, vx: Math.cos(a) * s, vy: Math.sin(a) * s * 0.6, z: 2, vz: 60 + Math.random() * 90, life: 0, max: 1.2,
+      r: 1 + Math.random() * 1.6, col: col || (Math.random() < 0.5 ? "#4a3a2a" : "#7a6a55"), spin: Math.random() * 6 });
+  }
+}
+// a scorch mark on the ground that fades over half a minute
+function scorch(x, y, r) { if (G.decals.length < 220) G.decals.push({ x, y, r, t: performance.now(), life: 26000, kind: "scorch", seed: Math.random() * 100 }); }
+// a little camera shake for big blasts close to the view (stronger the bigger and closer)
+function shake(x, y, amount) {
+  const cx = G.cam.x + viewW() / 2, cy = G.cam.y + viewH() / 2;
+  const d = Math.hypot(x - cx, y - cy) / Math.max(viewW(), viewH());
+  if (d > 0.9) return;
+  G.shake = Math.min(9, Math.max(G.shake || 0, amount * (1 - d)));
+}
 function explosion(x, y, r) {
   addP({ type: "flash", x, y, life: 0, max: 0.25, r: r * 1.3 });
+  if (isVisible(x, y)) LIGHT.flash(x, y - 6, y, 26 + r * 2.6, "#ffa050", r >= 20 ? 1.4 : 0.6, r >= 20 ? 380 : 160);   // (none under fog)
+  addP({ type: "ring", x, y, life: 0, max: 0.35, r: r * 1.6 });
+  if (r >= 12) { scorch(x, y, Math.min(60, r * 0.9)); debris(x, y, Math.min(8, 2 + r / 8)); }
+  if (r >= 30) shake(x, y, r / 12);
   for (let i = 0; i < Math.min(18, 4 + r / 4); i++) {
     const a = Math.random() * R.TAU, s = Math.random() * r * 2;
     addP({ type: "fire", x: x + Math.cos(a) * r * 0.3, y: y + Math.sin(a) * r * 0.3, vx: Math.cos(a) * s, vy: Math.sin(a) * s, life: 0, max: 0.4 + Math.random() * 0.4, r: 3 + Math.random() * r * 0.3 });
@@ -938,7 +1093,7 @@ function spatial(x, y) {
   const d = Math.hypot(x - cx, y - cy) / Math.max(viewW(), viewH());
   return d > 1.4 ? 0 : Math.max(0.12, 1 - d * 0.75);
 }
-function sfxAt(name, x, y, size) { const g = spatial(x, y); if (g > 0) SFX.play(name, g, size); }
+function sfxAt(name, x, y, size) { SFX.at(name, (x - G.cam.x) / viewW(), (y - G.cam.y) / viewH(), size); }
 // The Behemoth's Bark Ward while it is up: a shell of glowing bark plates and leaves round the beast, brighter when a
 // hit lands on it (its strength drops), thinning as it is worn down, sealing in when raised.
 function drawWard(e, t, now) {
@@ -969,7 +1124,57 @@ function drawWard(e, t, now) {
   ctx.beginPath(); ctx.ellipse(cx, cy, rx, ry, 0, 0, R.TAU); ctx.stroke();
   ctx.restore();
 }
+// The oblique view's ends of a shot: o, the muzzle as drawn (the art's marked point in 3D; for top-down art its
+// marked muzzle, else a little out along the aim at about chest height; lifted with an aircraft); t, the point
+// it hits (the target's body, raised by its height); hz, that raise (kept by a homing shot as its target moves).
+function obShot(shooter, w, x1, y1, x2, y2, tid) {
+  const ang = Math.atan2(y2 - y1, x2 - x1);
+  let o = null;
+  const m = shooter && OV.muzzle(shooter, w, myColor(shooter.owner), x1, y1, x2, y2);
+  const td = !m && tdMuzzle(shooter, w);                 // top-down art lies flat: its own marked muzzle, lifted with an aircraft
+  if (m) o = [m[0], m[1] - m[2] * OB.C];
+  else if (td) o = [td[0], td[1] - OV.lift(shooter)];
+  else {
+    const z = shooter ? (shooter.isBld ? shooter.w * T * 0.5 : Math.max(6, (shooter.r || 8) * 0.7)) + OV.lift(shooter) / OB.C : 8;
+    o = [x1 + Math.cos(ang) * 12, y1 + Math.sin(ang) * 12 - z * OB.C];
+  }
+  let te = tid != null ? G.ents.get(tid) : null;
+  if (!te) for (const e of G.ents.values()) if (!e.isRes && Math.abs(e.x - x2) < 3 && Math.abs(e.y - y2) < 3) { te = e; break; }
+  const hz = te ? OV.hitZ(te) * OB.C : 0;
+  return { o, t: [x2, y2 - hz], hz };
+}
+// The top-down view's muzzle: the point the unit's art marks at its weapon's tip (R.muzzleOf, in the unit's frame),
+// turned and slanted as the unit is drawn (scale, facing, the turret's angle to the hull, R.TILT). Null for a weapon
+// the art doesn't mark (melee, a secondary turret, a building): the caller falls back to a point out along the aim.
+function tdMuzzle(e, w) {
+  const d = e && D.units[e.kind];
+  if (!d || w !== d.weapon || !R.muzzleOf) return null;
+  const p = R.muzzleOf(e.kind, e.turret != null ? e.turret - e.face : 0);
+  if (!p) return null;
+  const sc = R.unitScale(e.kind), c = Math.cos(e.face), s = Math.sin(e.face), x = p[0] * sc, y = p[1] * sc;
+  return [e.x + c * x - s * y, e.y + (s * x + c * y) * R.TILT];
+}
+// a weapon's muzzle light: radius (map px), colour, strength, how long it lasts (ms)
+const MUZZLE_LIGHT = {
+  rifle: [38, "#ffc070", 0.85, 90], gatling: [32, "#ffc878", 0.6, 70], mg: [30, "#ffc878", 0.55, 70], autocannon: [44, "#ffb860", 0.9, 100],
+  cannon: [80, "#ffb050", 1.3, 170], mortar: [60, "#ffb050", 1.1, 160], rocket: [44, "#ffb060", 0.8, 140], grenade: [30, "#ffb060", 0.6, 100],
+  sniper: [40, "#ffd890", 0.8, 100], snipe: [64, "#fff0c8", 1.1, 160], flame: [70, "#ff9040", 1.1, 220],
+  thorn: [24, "#b8ff70", 0.45, 110], acid: [28, "#b0ff60", 0.55, 120], spore: [24, "#ffe0a0", 0.45, 110], chain: [36, "#d8a8ff", 0.7, 140],
+  glimmer: [40, "#d0a8ff", 0.8, 180],
+};
+// a big hit (cannon and mortar shells, a bow gun, dragon fire, lightning, a stomp, a blast): what it hits flashes bright
+// for an instant (e.hitT: hitFlash, drawUnitBody). Small arms don't light their target up (the owner's call).
+function bigHit(x, y, r, tid) {
+  const now = performance.now();
+  if (tid != null) { const t = G.ents.get(tid); if (t && !t.isRes) t.hitT = now; }
+  for (const e of G.ents.values()) {
+    if (e.isRes || e.isBld && !e.w) continue;
+    const rr = r + (e.isBld ? e.w * T * 0.5 : e.r || 8);
+    if (Math.abs(e.x - x) < rr && Math.abs(e.y - y) < rr && Math.hypot(e.x - x, e.y - y) < rr && entVisible(e)) e.hitT = now;
+  }
+}
 function handleEvent(ev) {
+  if (ev[0] === "coop") return coopEvent(ev);
   const now = performance.now();
   if (ev[0] === "shot") {
     const [, aid, w, x1, y1, x2, y2] = ev;
@@ -989,60 +1194,81 @@ function handleEvent(ev) {
     sfxAt(own || (shooter && shooter.kind === "engineer" ? "wrench" : shooter && shooter.kind === "veilblade" ? "blade" : w), x1, y1);
     if (w === "lightning") return;
     if (w === "dragonfire" || w === "breath") { bossBreath(aid, w, x1, y1, x2, y2); return; }
-    const dist = Math.hypot(x2 - x1, y2 - y1);
-    const speeds = { grenade: 9, mortar: 6, rocket: 13, cannon: 18, glimmer: 7 };
     const ang = Math.atan2(y2 - y1, x2 - x1);
+    // where the shot leaves and lands as drawn: at(d) is the muzzle (top-down: the art's marked muzzle, effects a
+    // little beyond it, or d px out along the aim for unmarked art; the oblique
+    // view: the art's marked muzzle in 3D, or a fallback height), hit is the target point (the oblique view: raised
+    // to the middle of the target's body, so tracers meet what they hit)
+    const ob = OV.on ? obShot(shooter, w, x1, y1, x2, y2, ev[7]) : null;
+    const td = ob ? null : tdMuzzle(shooter, w);
+    const at = (d) => ob ? ob.o : td ? [td[0] + Math.cos(ang) * (d - 12) * 0.25, td[1] + Math.sin(ang) * (d - 12) * 0.25] : [x1 + Math.cos(ang) * d, y1 + Math.sin(ang) * d];
+    const hx = ob ? ob.t[0] : x2, hy = ob ? ob.t[1] : y2;
+    const dist = Math.hypot(x2 - x1, y2 - y1);
+    // the muzzle's flash lights its surroundings for an instant (dusk and night, oblique view: lighting.js); not from
+    // a shooter hidden in the fog
+    const ml = MUZZLE_LIGHT[w];
+    if (ml && isVisible(x1, y1)) { const [mx, my] = at(14); LIGHT.flash(mx, my, y1 + 4, ml[0], ml[1], ml[2], ml[3]); }
+    const speeds = { grenade: 9, mortar: 6, rocket: 13, cannon: 18, glimmer: 7 };
     if (speeds[w]) {
       const dur = Math.max(0.15, dist / (speeds[w] * T));
-      G.shots.push({ w, x1, y1, x2, y2, t0: now, dur: dur * 1000, ang, tid: ev[7] });      // tid: a homing orb follows it
-      if (w === "mortar" || w === "cannon") { for (let i = 0; i < 4; i++) smoke(x1 + Math.cos(ang) * 16, y1 + Math.sin(ang) * 16, 5, false); }
+      const [ox, oy] = ob ? ob.o : td || [x1, y1], arc = w === "mortar" || w === "grenade" || w === "glimmer";   // (lobbed shots land on the ground)
+      G.shots.push({ w, x1: ox, y1: oy, x2: arc ? x2 : hx, y2: arc ? y2 : hy, t0: now, dur: dur * 1000, ang, tid: ev[7], hz: ob && !arc ? ob.hz : 0 });      // tid: a homing orb follows it
+      if (w === "mortar" || w === "cannon") { const [mx, my] = at(16); for (let i = 0; i < 4; i++) smoke(mx, my, 5, false); }
     } else if (w === "flame") {
       for (let i = 0; i < 7; i++) {
         const f = 0.2 + Math.random() * 0.9, sp = 60 + Math.random() * 60;
-        addP({ type: "fire", x: x1 + Math.cos(ang) * 14, y: y1 + Math.sin(ang) * 14, vx: Math.cos(ang + (Math.random() - 0.5) * 0.4) * sp * 1.6, vy: Math.sin(ang + (Math.random() - 0.5) * 0.4) * sp * 1.6, life: 0, max: 0.35 + f * 0.25, r: 3 + f * 4 });
+        addP({ type: "fire", x: at(14)[0], y: at(14)[1], vx: Math.cos(ang + (Math.random() - 0.5) * 0.4) * sp * 1.6, vy: Math.sin(ang + (Math.random() - 0.5) * 0.4) * sp * 1.6, life: 0, max: 0.35 + f * 0.25, r: 3 + f * 4 });
       }
       if (Math.random() < 0.4) smoke(x2, y2, 4, true);
     } else if (["melee", "wrench", "bite", "gore", "sting", "talon", "stomp"].includes(w)) {
-      if (w === "stomp") explosion(x2, y2, 14);
-      sparks(x2 + (Math.random() - 0.5) * 6, y2 + (Math.random() - 0.5) * 6, 3);
+      if (w === "stomp") { explosion(x2, y2, 14); bigHit(x2, y2, T, ev[7]); }
+      sparks(hx + (Math.random() - 0.5) * 6, hy + (Math.random() - 0.5) * 6, 3);
     } else {
       const dur = w === "snipe" ? 450 : w === "sniper" ? 220 : w === "autocannon" ? 110 : ["thorn", "acid", "chain", "spore"].includes(w) ? 160 : 70;
-      G.shots.push({ w, x1: x1 + Math.cos(ang) * 12, y1: y1 + Math.sin(ang) * 12, x2: x2 + (Math.random() - 0.5) * (w.startsWith("snipe") ? 0 : 8), y2: y2 + (Math.random() - 0.5) * (w.startsWith("snipe") ? 0 : 8), t0: now, dur, ang });
-      if (w === "snipe" || w === "sniper") { for (let i = 0; i < 4; i++) smoke(x1 + Math.cos(ang) * 22, y1 + Math.sin(ang) * 22, 4, false, Math.cos(ang) * 20, Math.sin(ang) * 20); sparks(x2, y2, w === "snipe" ? 10 : 4, "255,255,255"); }
-      if (w === "autocannon") sparks(x2, y2, 2);
+      const [ox, oy] = at(12);
+      G.shots.push({ w, x1: ox, y1: oy, x2: hx + (Math.random() - 0.5) * (w.startsWith("snipe") ? 0 : 8), y2: hy + (Math.random() - 0.5) * (w.startsWith("snipe") ? 0 : 8), t0: now, dur, ang });
+      if (w === "snipe" || w === "sniper") { const [mx, my] = at(22); for (let i = 0; i < 4; i++) smoke(mx, my, 4, false, Math.cos(ang) * 20, Math.sin(ang) * 20); sparks(hx, hy, w === "snipe" ? 10 : 4, "255,255,255"); }
+      if (w === "autocannon") sparks(hx, hy, 2);
+      // every bullet: a muzzle flare where it leaves and a hot flick where it lands (thorns and spit: a green splash)
+      const fey = ["thorn", "acid", "chain", "spore"].includes(w);
+      if (!fey && w !== "rifle") addP({ type: "flash", x: at(14)[0], y: at(14)[1], life: 0, max: 0.06, r: w === "autocannon" ? 6 : 4 });
+      addP({ type: "impact", x: hx + (Math.random() - 0.5) * 6, y: hy + (Math.random() - 0.5) * 6, life: -dur / 1000 * 0.8, max: 0.12, r: w === "autocannon" || w === "sniper" ? 4 : 2.5 });
+      if (fey) { const c = w === "acid" ? "170,255,80" : w === "chain" ? "230,170,255" : "170,230,110"; sparks(hx, hy, 2, c); }
       if (w === "rifle") {
         // black-powder puff: a proper rifle volley
-        for (let i = 0; i < 3; i++) smoke(x1 + Math.cos(ang) * 16, y1 + Math.sin(ang) * 16, 3.5, false, Math.cos(ang) * 18, Math.sin(ang) * 18 - 6);
-        addP({ type: "flash", x: x1 + Math.cos(ang) * 16, y: y1 + Math.sin(ang) * 16, life: 0, max: 0.08, r: 6 });
+        const [mx, my] = at(16);
+        for (let i = 0; i < 3; i++) smoke(mx, my, 3.5, false, Math.cos(ang) * 18, Math.sin(ang) * 18 - 6);
+        addP({ type: "flash", x: mx, y: my, life: 0, max: 0.08, r: 6 });
       }
     }
   } else if (ev[0] === "boom") {
     const [, x, y, r] = ev;
-    if (isVisible(x, y)) { explosion(x, y, r); sfxAt("boom", x, y, r); }
+    if (isVisible(x, y)) { explosion(x, y, r); sfxAt("boom", x, y, r); if (r >= 20) bigHit(x, y, r); }
   } else if (ev[0] === "blight") {
     const [, x, y, r, dur] = ev;
     G.decals.push({ x, y, r, t: now, life: dur, kind: "blight" });
+    if (isVisible(x, y)) sfxAt("blight", x, y);
   } else if (ev[0] === "bloomheal") {
     const [, x, y, r, dur] = ev;
     G.decals.push({ x, y, r, t: now, life: dur, kind: "bloomheal" });
-    if (isVisible(x, y)) sfxAt("research", x, y);
+    if (isVisible(x, y)) sfxAt("bloomheal", x, y);
   } else if (ev[0] === "cast") {
     const e = G.ents.get(ev[1]);
-    if (e) e.fireT = now;                                      // casting flourish on the caster
+    if (e) { e.fireT = now; e.castT = now; e.castAb = ev[2] || null; }   // casting flourish on the caster (castT, castAb: the oblique art's pose for that cast)
   } else if (ev[0] === "mark") {
     const [, id, dur, by] = ev;
     const e = G.ents.get(id);
-    if (e) { e.markUntil = now + dur; e.markBy = by; }
+    if (e) { e.markUntil = now + dur; e.markBy = by; if (entVisible(e)) sfxAt("mark", e.x, e.y); }
   } else if (ev[0] === "warn") {
     const [, x, y, r, dur] = ev;
     G.targets.push({ x, y, t0: now, dur, r, col: "lightning" });
   } else if (ev[0] === "bolt") {
     const [, x, y] = ev;
-    if (isVisible(x, y)) { G.bolts.push({ x, y, t0: now, seed: Math.random() * 1000 }); sfxAt("bolt", x, y); addP({ type: "flash", x, y, life: 0, max: 0.3, r: 40 }); }
+    if (isVisible(x, y)) { G.bolts.push({ x, y, t0: now, seed: Math.random() * 1000 }); sfxAt("bolt", x, y); addP({ type: "flash", x, y, life: 0, max: 0.3, r: 40 }); bigHit(x, y, 30); LIGHT.flash(x, y - 60, y, 190, "#c8d8ff", 1.6, 320); }
   } else if (ev[0] === "heal") {
     const [, a, b] = ev;
     const ea = G.ents.get(a), eb = G.ents.get(b);
-    if (ea && eb && entVisible(ea)) G.beams.push({ a, b, t0: now, col: "120,255,150" });
+    if (ea && eb && entVisible(ea)) { G.beams.push({ a, b, t0: now, col: "120,255,150" }); sfxAt("heal", eb.x, eb.y); }
   } else if (ev[0] === "chain") {
     const [, x1, y1, x2, y2] = ev;
     if (isVisible(x1, y1) || isVisible(x2, y2)) { G.shots.push({ w: "chainArc", x1, y1, x2, y2, t0: now, dur: 220 }); sfxAt("chain", x2, y2); }
@@ -1051,16 +1277,29 @@ function handleEvent(ev) {
     if (isVisible(x, y)) { G.decals.push({ x, y, r, t: now, life: 4000, kind: "vines" }); sfxAt("entangle", x, y); }
   } else if (ev[0] === "blink") {
     const [, x1, y1, x2, y2] = ev;
-    for (const [x, y] of [[x1, y1], [x2, y2]]) if (isVisible(x, y)) { for (let i = 0; i < 10; i++) { const a = Math.random() * R.TAU; addP({ type: "spark", x, y, vx: Math.cos(a) * 80, vy: Math.sin(a) * 80, life: 0, max: 0.4, col: "200,160,255" }); } }
+    for (const [x, y] of [[x1, y1], [x2, y2]]) if (isVisible(x, y)) { for (let i = 0; i < 10; i++) { const a = Math.random() * R.TAU; addP({ type: "spark", x, y, vx: Math.cos(a) * 80, vy: Math.sin(a) * 80, life: 0, max: 0.4, col: "200,160,255" }); } sfxAt("blink", x, y); }
   } else if (ev[0] === "morph") {
     const [, x, y] = ev;
+    // the oblique view: the Sprig that just gave itself (to a building or to the Bloom) sinks into the ground there
+    if (OV.on && G.gone) {
+      let best = null, bd = 3.5 * T;
+      for (const g of G.gone.values()) if (g.kind === "sprig" && Math.hypot(g.x - x, g.y - y) < bd) { best = g; bd = Math.hypot(g.x - x, g.y - y); }
+      if (best && OV.hasUnit("sprig")) G.dying.push(Object.assign({}, best, { deathT: now, morph: true, fl: 0 }));
+    }
     if (isVisible(x, y)) {
       for (let i = 0; i < 14; i++) { const a = Math.random() * R.TAU, sp = 30 + Math.random() * 60; addP({ type: "spark", x, y, vx: Math.cos(a) * sp, vy: Math.sin(a) * sp, life: 0, max: 0.6, col: Math.random() < 0.5 ? "140,230,120" : "200,150,255" }); }
-      sfxAt("b_mine", x, y);
+      sfxAt("morph", x, y);
     }
   } else if (ev[0] === "drop") {
     const [, x, y] = ev;
-    if (isVisible(x, y)) { for (let i = 0; i < 4; i++) smoke(x, y, 4, false); sfxAt("wrench", x, y); }
+    if (isVisible(x, y)) { for (let i = 0; i < 4; i++) smoke(x, y, 4, false); sfxAt("mitedrop", x, y); }
+  } else if (ev[0] === "flare") {
+    // Signal Flare: a star climbs from the hall, bursts over the spot and drifts down, lighting a circle (the sim
+    // lights the same circle for its owner: sight and cloak detection for flare.duration seconds)
+    const [, hid, x, y, r, dur, owner] = ev, h = G.ents.get(hid), now = performance.now();
+    if (owner !== G.me && !isVisible(x, y)) return;
+    G.decals.push({ kind: "flare", x, y, r: r * T, t: now, life: dur * 1000, hx: h ? h.x : x, hy: h ? h.y - 30 : y, rise: 600 });
+    sfxAt("rocket", x, y);
   } else if (["roar", "touch", "flight", "sacrifice", "emerge", "inferno", "overdrive"].includes(ev[0])) {
     bossEvent(ev);                                             // boss units (Dragon, Landship)
   } else if (ev[0] === "ward" || ev[0] === "wardbreak") {
@@ -1079,7 +1318,11 @@ function handleEvent(ev) {
     const [, id, kind, x, y, owner] = ev;
     if (D.units[kind] && D.units[kind].boss) bossDied(kind, owner);
     if (!isVisible(x, y) && owner !== G.me) return;
+    // the oblique view: a unit with oblique art plays its death pose where it fell (drawn in the depth-sorted pass)
+    const was = G.gone && G.gone.get(id);
+    if (OV.on && was && !was.isBld && !was.isRes && OV.hasUnit(kind)) G.dying.push(Object.assign({}, was, { deathT: now, fl: 0, x, y }));
     const info = entInfo(kind);
+    sfxAt(SFX.death(kind), x, y, info && (info.size || info.radius));
     if (kind === "thornwall") {
       // the briar has already withered into the ground: only a little dust and a few dry leaves
       const s = info.size * T;
@@ -1087,14 +1330,21 @@ function handleEvent(ev) {
       for (let i = 0; i < 8; i++) { const a = Math.random() * R.TAU, sp = 10 + Math.random() * 25; addP({ type: "spark", x: x + (Math.random() - 0.5) * s * 0.7, y: y + (Math.random() - 0.3) * s * 0.4, vx: Math.cos(a) * sp, vy: Math.sin(a) * sp - 10, life: 0, max: 0.7, col: Math.random() < 0.5 ? "120,96,50" : "90,110,50" }); }
       G.ghosts.delete(id);
     } else if (D.buildings[kind]) {
-      sfxAt("boom", x, y, 60);
       const s = info.size * T;
+      shake(x, y, 3 + info.size * 1.3);
+      scorch(x, y, s * 0.75);
+      for (let i = 0; i < 3; i++) debris(x + (Math.random() - 0.5) * s * 0.5, y + (Math.random() - 0.5) * s * 0.4, 4, i % 2 ? "#6a5a48" : "#3a3028");
       for (let i = 0; i < 6; i++) setTimeout(() => G && explosion(x + (Math.random() - 0.5) * s * 0.7, y + (Math.random() - 0.5) * s * 0.7, 26), i * 120);
       G.decals.push({ x, y, r: s * 0.55, t: now, kind: "rubble", s });
       G.ghosts.delete(id);
+    } else if (kind === "landship" || kind === "dragon") {
+      // a boss leaves a proper wreck that smoulders and fades over about 80 s (the decal "wreck", drawn in the decals
+      // pass of the frame); the oblique view keeps showing the last frame of the death pose it has just played
+      if (kind === "landship") explosion(x, y, 18 + info.radius * 20); else for (let i = 0; i < 3; i++) smoke(x, y, 3, false);
+      const ent = OV.on && OV.hasUnit(kind) ? Object.assign({}, was || { id, kind, owner }, { x, y, deathT: 1, fl: kind === "dragon" ? 1 << 23 : 0, air: false, alt: 0, lightK: 0.35 }) : null;
+      G.decals.push({ x, y, r: 70, t: now, kind: "wreck", wk: kind, life: WRECK_LIFE, face: was ? was.face || 0 : 0, col: myColor(owner), seed: Math.random() * 100, ent });
     } else if (info && info.tags.includes("mech")) {
       explosion(x, y, 18 + info.radius * 20);
-      sfxAt("boom", x, y, 30);
       G.decals.push({ x, y, r: info.radius * T * 1.2, t: now, kind: "scrap" });
     } else {
       for (let i = 0; i < 3; i++) smoke(x, y, 3, false);
@@ -1119,6 +1369,14 @@ function toWorld(mx, my) { return [G.cam.x + mx / G.cam.z, G.cam.y + my / G.cam.
 
 function entAt(wx, wy) {
   let best = null, bd = 1e9;
+  // the oblique view: whatever was drawn under the cursor, front-most first (aircraft where they fly, a unit by its
+  // body, a building by its walls and roof); a pump sits on its vent, so the pump wins. Nothing drawn there: the
+  // ground rules below (a resource's or building's footprint).
+  if (OV.on) {
+    const e = OV.pick(wx, wy, (o) => G.ents.get(o.id) === o && (o.isRes || entVisible(o)));
+    if (e && e.kind === "vent") { const p = [...G.ents.values()].find((o) => o.kind === "pump" && o.ox === e.ox && o.oy === e.oy && entVisible(o)); if (p) return p; }
+    if (e) return e;
+  }
   for (const e of G.ents.values()) {
     if (!e.air || !entVisible(e)) continue;
     const d = Math.hypot(e.x - wx, e.y - wy);
@@ -1149,6 +1407,7 @@ canvas.addEventListener("contextmenu", (e) => e.preventDefault());
 document.addEventListener("contextmenu", (e) => { if (G && !(e.target && e.target.tagName === "INPUT")) e.preventDefault(); }, true);
 // track the pointer over the whole window (also over the HUD) so edge scrolling works on every edge
 function onMouseMove(ev) {
+  if (MANUAL.isOpen()) return;                       // reading the Field Manual: no edge scrolling under it
   if (!G) return;
   G.mouse.x = ev.clientX; G.mouse.y = ev.clientY; G.mouse.in = true; G.mouse.out = null;
   G.mouse.canvas = ev.target === canvas;
@@ -1203,11 +1462,9 @@ addEventListener("mouseup", onMouseUp);
 function onWheel(ev) {
   if (!G) return;
   ev.preventDefault();
-  const [wx, wy] = toWorld(ev.clientX, ev.clientY);
-  G.zoom = Math.max(0.55, Math.min(1.7, G.zoom * (ev.deltaY > 0 ? 0.9 : 1.1)));
-  G.cam.z = UIK * G.zoom;
-  G.cam.x = wx - ev.clientX / G.cam.z; G.cam.y = wy - ev.clientY / G.cam.z;
-  clampCam();
+  // the frame loop eases the zoom toward this, keeping the point under the cursor in place
+  G.zoomT = Math.max(0.55, Math.min(1.7, (G.zoomT ?? G.zoom) * (ev.deltaY > 0 ? 0.88 : 1.13)));
+  G.zoomAt = [ev.clientX, ev.clientY];
 }
 canvas.addEventListener("wheel", onWheel, { passive: false });
 
@@ -1235,7 +1492,12 @@ function onScreen(e) {
 function boxSelect(d, add) {
   const [ax, ay] = toWorld(Math.min(d.x0, d.x1), Math.min(d.y0, d.y1));
   const [bx, by] = toWorld(Math.max(d.x0, d.x1), Math.max(d.y0, d.y1));
-  const inBox = (e, pad) => e.x + pad >= ax && e.x - pad <= bx && e.y + pad >= ay && e.y - pad <= by;
+  // (the oblique view: by where each was drawn, so a tall unit or an aircraft is caught where you see it)
+  const inBox = (e, pad) => {
+    const c = OV.on && OV.center(e);
+    if (c) return c[0] + pad * 0.5 >= ax && c[0] - pad * 0.5 <= bx && c[1] + pad * 0.5 >= ay && c[1] - pad * 0.5 <= by;
+    return e.x + pad >= ax && e.x - pad <= bx && e.y + pad >= ay && e.y - pad <= by;
+  };
   let list = [...G.ents.values()].filter((e) => e.owner === G.me && !e.isBld && !(e.fl & 16) && inBox(e, e.r));
   if (!list.length) list = [...G.ents.values()].filter((e) => e.owner === G.me && e.isBld && inBox(e, e.w * T / 2));
   if (!list.length && !add) list = [...G.ents.values()].filter((e) => !e.isRes && entVisible(e) && inBox(e, 8)).slice(0, 1);
@@ -1263,8 +1525,13 @@ function selSound() {
 function selected() { return [...G.sel].map((id) => G.ents.get(id)).filter(Boolean); }
 function mySelected() { return selected().filter((e) => e.owner === G.me); }
 
-function marker(x, y, col, silent) { G.markers.push({ x, y, col, t: performance.now() }); if (!silent) SFX.play("command", 0.6); }
-function markerEnt(e, col) { G.markers.push({ ent: e.id, col, t: performance.now() }); SFX.play("command", 0.6); }
+function marker(x, y, col, silent) { G.markers.push({ x, y, col, t: performance.now() }); if (!silent) orderSound(col); }
+function markerEnt(e, col) { G.markers.push({ ent: e.id, col, t: performance.now() }); orderSound(col); }
+// the answer to an order from the top unit of the selection: "attack!" for a red marker, "yes" for the rest, a flag for a rally point
+function orderSound(col) {
+  const mine = mySelected(), units = mine.filter((e) => !e.isBld), k = units.length ? activeKind(units) : null, info = k && entInfo(k);
+  SFX.order(k, info && info.tags, col === "#ff5040" ? "atk" : "mov", !units.length);
+}
 function cmd(m) { send(Object.assign({ t: "cmd" }, m)); }
 
 function smartCommand(wx, wy, t, shift) {
@@ -1342,8 +1609,8 @@ function targetCommand(c, wx, wy, t, shift) {
     else { SFX.play("error"); showMsg("Wisp Mark needs an enemy unit as its target.", "bad"); }
     return;
   }
-  if (["entangle", "mirror", "lightning", "roots", "blight", "bloomheal", "thornwall", "inferno"].includes(c)) {
-    cmd({ c, ids, x: wx, y: wy, q }); marker(wx, wy, { entangle: "#8fe07a", mirror: "#b46cff", lightning: "#9fc4ff", roots: "#8fe07a", blight: "#b8d860", bloomheal: "#9ee07a", thornwall: "#c8a060", inferno: "#ff8040" }[c]); return;
+  if (["entangle", "mirror", "lightning", "roots", "blight", "bloomheal", "thornwall", "inferno", "flare"].includes(c)) {
+    cmd({ c, ids, x: wx, y: wy, q }); marker(wx, wy, { entangle: "#8fe07a", mirror: "#b46cff", lightning: "#9fc4ff", roots: "#8fe07a", blight: "#b8d860", bloomheal: "#9ee07a", thornwall: "#c8a060", inferno: "#ff8040", flare: "#ffd27a" }[c]); return;
   }
   if (c === "sacrifice") {
     if (t && t.owner === G.me && t.isBld && D.buildings[t.kind].hatch) { cmd({ c: "sacrifice", ids, tid: t.id, q }); markerEnt(t, "#b46cff"); }
@@ -1416,6 +1683,7 @@ function placeBuilding(wx, wy, keep) {
     eng = (G.mode.eng && G.ents.get(G.mode.eng)) || engs.find((e) => !(e.fl & 64)) || engs[0];
   }
   cmd({ c: "build", ids: [eng.id], kind, tx, ty, q: keep });
+  SFX.play("place_" + (G.faction === "court" ? "court" : "concord"));
   if (keep) { G.mode.eng = engs.length > 1 ? null : eng.id; G.mode.placed = true; }
   marker(cx, cy, "#ecd08a", true);
   if (!keep) { G.mode = null; G.menu = "main"; }
@@ -1424,6 +1692,9 @@ function placeBuilding(wx, wy, keep) {
 // keyboard
 addEventListener("keydown", (ev) => {
   if (!G) return;
+  // the Field Manual over the battle takes the keyboard while it is open (Escape closes it: menu.js); ? opens and closes it
+  if (ev.key === "?" && !(document.activeElement && document.activeElement.tagName === "INPUT")) { ev.preventDefault(); MANUAL.toggle(); return; }
+  if (MANUAL.isOpen()) return;
   const chat = $("chatIn");
   if (document.activeElement === chat) {
     if (ev.key === "Enter") { if (chat.value.trim()) send({ t: "chat", text: chat.value.trim() }); chat.value = ""; chat.classList.add("hidden"); chat.blur(); }
@@ -1433,8 +1704,14 @@ addEventListener("keydown", (ev) => {
   if (document.activeElement && document.activeElement.tagName === "INPUT" && document.activeElement.type !== "range") return;
   const k = ev.key, code = ev.code;
   const ctrl = ev.ctrlKey || ev.metaKey;
+  if (k === "Alt") { G.keys.Alt = true; ev.preventDefault(); return; }        // held: every health bar shows
+  if (k === "Shift") G.keys.Shift = true;                                      // held: queued orders show
   if (k === "F10" || (k === "Escape" && !$("menu").classList.contains("hidden"))) { ev.preventDefault(); toggleMenu(); return; }
   if (k === "F9") { ev.preventDefault(); G.netInfo = !G.netInfo; return; }
+  if (code === "Backslash" && !ctrl && !ev.altKey && ev.shiftKey) {     // (testing) the oblique view's hour: day, dusk, night, the map's own
+    ev.preventDefault(); const f = OV.cycleTod(); paintTerrain(); showMsg("Time of day: " + OV.tod + (f ? " (forced; Shift+\\ again to change)" : " (the map's own)"), ""); return;
+  }
+  if (code === "Backslash" && !ctrl && !ev.altKey) { ev.preventDefault(); OV.toggle(); return; }     // top-down / oblique view
   if (k === "Pause") { send({ t: "pause" }); return; }
   // camera locations: Ctrl+F1..F8 (or Shift+F1..F8) saves, F1..F8 jumps
   const fk = /^F([1-8])$/.exec(k);
@@ -1450,16 +1727,19 @@ addEventListener("keydown", (ev) => {
   if (k === "Enter") { chat.classList.remove("hidden"); chat.focus(); ev.preventDefault(); return; }
   if (k.startsWith("Arrow")) { G.keys[k] = true; ev.preventDefault(); return; }
   if (k === "Escape") { if (G.mode) G.mode = null; else if (G.menu !== "main") G.menu = "main"; return; }
-  if (code === "Backquote") { ev.preventDefault(); selectIdleEngineer(); return; }
+  if (code === "Backquote") { ev.preventDefault(); selectIdleEngineer(ctrl); return; }
   if (k === "Tab") { ev.preventDefault(); G.subIdx = (G.subIdx || 0) + 1; G.cardSig = ""; selSound(); return; }
   const cardHas = (key) => currentButtons().some((b) => b && b.hotkey === key);
   if ((k === "q" || k === "Q") && !ctrl && !cardHas("Q")) {
     const kinds = new Set(mySelected().map(famKind));
     if (kinds.size) { setSel([...G.ents.values()].filter((e) => e.owner === G.me && kinds.has(famKind(e)) && !(e.fl & 16)).map((e) => e.id)); return; }
   }
-  if ((k === "z" || k === "Z") && !ctrl && !cardHas("Z")) { setSel([...G.ents.values()].filter((e) => e.owner === G.me && !e.isBld && !isWorker(e) && !(e.fl & 16)).map((e) => e.id)); return; }
+  if ((k === "z" || k === "Z") && !ctrl && !cardHas("Z")) { setSel(myArmy().map((e) => e.id)); return; }
   if (k === " " || k === "Backspace") {
     ev.preventDefault();
+    // Space jumps to the latest attack alert (again: the one before), Backspace (or Space with none) to your halls
+    const al = k === " " && G.alert && performance.now() - G.alert.t < 15000 ? G.alert : null;
+    if (al) { centerOn(al.x, al.y); G.alert = null; G.pings.push({ x: al.x, y: al.y, t: performance.now(), col: "255,220,120" }); return; }
     const halls = [...G.ents.values()].filter((e) => e.owner === G.me && isTownHall(e));
     if (halls.length) { const h = halls[G.hallIdx++ % halls.length]; centerOn(h.x, h.y); }
     return;
@@ -1507,12 +1787,32 @@ addEventListener("keyup", (ev) => {
 });
 addEventListener("blur", () => { if (G) G.keys = {}; });
 
-function selectIdleEngineer() {
-  const idle = [...G.ents.values()].filter((e) => e.owner === G.me && isWorker(e) && !(e.fl & (1 | 16 | 64 | 4 | 8)));
-  if (!idle.length) { showMsg("No idle Engineers.", ""); return; }
+function idleWorkers() { return [...G.ents.values()].filter((e) => e.owner === G.me && isWorker(e) && !(e.fl & (1 | 16 | 64 | 4 | 8))); }
+function myArmy() { return [...G.ents.values()].filter((e) => e.owner === G.me && !e.isBld && !isWorker(e) && !(e.fl & 16)); }
+function selectIdleEngineer(all) {
+  const idle = idleWorkers();
+  if (!idle.length) { showMsg(G.faction === "court" ? "No idle Sprigs." : "No idle Engineers.", ""); return; }
+  if (all) { setSel(idle.map((e) => e.id)); return; }
   const e = idle[G.idleIdx++ % idle.length];
   setSel([e.id]); centerOn(e.x, e.y);
 }
+// the idle-worker and army buttons over the minimap, with their counts (the idle one glows while anyone idles)
+function renderQuick() {
+  const idle = idleWorkers().length, army = myArmy().length;
+  const sig = idle + "," + army + G.faction;
+  const q = $("quick");
+  if (q.dataset.sig === sig) return;
+  q.dataset.sig = sig;
+  for (const [id, n, kind] of [["idleBtn", idle, G.faction === "court" ? "sprig" : "engineer"], ["armyBtn", army, G.faction === "court" ? "sentinel" : "rifleman"]]) {
+    const b = $(id), c = b.querySelector("canvas");
+    if (c.dataset.k !== kind) { c.dataset.k = kind; const x = c.getContext("2d"); x.clearRect(0, 0, 48, 48); x.drawImage(R.icon(kind, myColor(G.me), 48), 0, 0); }
+    b.querySelector("b").textContent = n;
+    b.classList.toggle("none", !n);
+  }
+  $("idleBtn").classList.toggle("alert", idle > 0);
+}
+$("idleBtn").onclick = (ev) => { if (G) selectIdleEngineer(ev.ctrlKey || ev.metaKey); };
+$("armyBtn").onclick = () => { if (G) setSel(myArmy().map((e) => e.id)); };
 
 // =====================================================================================
 // Cursor lock: keeps the mouse inside the game window so screen-edge scrolling works when windowed.
@@ -1602,7 +1902,8 @@ const LOCK = (() => {
       else if (type === "contextmenu") { const g = el.closest && el.closest(".grp, .cbtn"); if (g && g.oncontextmenu) g.oncontextmenu(f); }
     }, { capture: true, passive: false });
   }
-  return { request, release, setPref, get pref() { return pref; }, get locked() { return locked; }, setTarget(t) { cur.classList.toggle("target", t); } };
+  return { request, release, setPref, get pref() { return pref; }, get locked() { return locked; },
+    setTarget(t) { cur.classList.toggle("target", t === "attack"); cur.classList.toggle("tmove", t === "move"); cur.classList.toggle("tability", t === "ability"); } };
 })();
 
 // minimap
@@ -1625,7 +1926,9 @@ function mmWorld(ev) {
 // =====================================================================================
 function costOk(cost) { const p = G.pl && G.pl[G.me]; return p && p.coal >= cost[0] && p.aether >= cost[1]; }
 function hasBuilding(kind) { return [...G.ents.values()].some((e) => e.owner === G.me && (e.kind === kind || (D.buildings[e.kind] && D.buildings[e.kind].counts === kind)) && !(e.extra && e.extra.p !== undefined)); }
-function reqsMet(reqs) { return (reqs || []).every(hasBuilding); }
+// a requirement entry that is a list is met by any one of its buildings (either-or)
+function reqsMet(reqs) { return (reqs || []).every((r) => (Array.isArray(r) ? r.some(hasBuilding) : hasBuilding(r))); }
+function reqsText(reqs) { return (reqs || []).map((r) => (Array.isArray(r) ? r.map((x) => D.buildings[x].name).join(" or ") : D.buildings[r].name)).join(", "); }
 
 // Subgroups: with mixed selections the command card shows one unit type's abilities at a time; Tab cycles.
 function subKinds(units) {
@@ -1732,6 +2035,7 @@ function bossDraw(e) {
   const now = performance.now(), dt = Math.min(0.1, (now - (e.bossT || now)) / 1000);
   e.bossT = now;
   R.setBoss(e, (now - (G.snapT || now)) / 1000);
+  if (OV.on && OV.hasUnit(e.kind)) return;                     // (oblique art draws its own funnel smoke and nostril embers at their height)
   if (e.kind === "landship" && Math.random() < dt * ((e.fl & 1) ? 9 : 3)) {
     const cs = Math.cos(e.face), sn = Math.sin(e.face);
     for (const sy of [-5, 5]) smoke(e.x - 14 * cs - sy * sn, e.y - 14 * sn + sy * cs - 3, 4.5, true, -cs * 8, -16);     // the two funnels
@@ -1742,16 +2046,20 @@ function bossDraw(e) {
 }
 function bossBreath(aid, w, x1, y1, x2, y2) {
   const big = w === "breath", ang = Math.atan2(y2 - y1, x2 - x1), sh = G.ents.get(aid);
-  const mx = x1 + Math.cos(ang) * (sh && sh.r ? sh.r * 0.95 : 30), my = y1 + Math.sin(ang) * (sh && sh.r ? sh.r * 0.95 : 30) - (sh && sh.air ? 6 : 0);
+  let mx = x1 + Math.cos(ang) * (sh && sh.r ? sh.r * 0.95 : 30), my = y1 + Math.sin(ang) * (sh && sh.r ? sh.r * 0.95 : 30) - (sh && sh.air ? 6 : 0);
+  const om = OV.on && sh && OV.muzzle(sh, w, myColor(sh.owner), x1, y1, x2, y2);       // the oblique view: from the jaws as drawn
+  if (om) { mx = om[0]; my = om[1] - om[2] * OB.C; }
   const dist = Math.hypot(x2 - mx, y2 - my), n = big ? 22 : 11;
   for (let i = 0; i < n; i++) {
     const f = Math.random(), tt = 0.28 + Math.random() * 0.18, spr = (Math.random() - 0.5) * (big ? 0.5 : 0.3);
     const sp = dist / tt * (0.75 + Math.random() * 0.35);
     addP({ type: "fire", x: mx, y: my, vx: Math.cos(ang + spr) * sp, vy: Math.sin(ang + spr) * sp, life: 0, max: tt + 0.2 + f * 0.2, r: (big ? 5 : 3.5) + f * (big ? 7 : 4) });
   }
+  if (isVisible(x1, y1)) LIGHT.flash(mx, my, y1, big ? 110 : 70, "#ff9040", 1.2, 420);
   setTimeout(() => {
     if (!G) return;
     addP({ type: "flash", x: x2, y: y2, life: 0, max: 0.2, r: big ? 36 : 20 });
+    bigHit(x2, y2, big ? 40 : 24); if (isVisible(x2, y2)) LIGHT.flash(x2, y2 - 8, y2, big ? 150 : 90, "#ff9040", 1.4, 450);
     for (let i = 0; i < (big ? 4 : 2); i++) smoke(x2 + (Math.random() - 0.5) * 20, y2 + (Math.random() - 0.5) * 16, big ? 7 : 4, true);
   }, 260);
   sfxAt("flame", x1, y1); if (big) sfxAt("stomp", x2, y2);
@@ -1833,12 +2141,34 @@ function overdriveAuras(units, t) {
     if (Math.random() < 0.25 && isVisible(ls.x, ls.y)) { const a = Math.random() * R.TAU; steam(ls.x + Math.cos(a) * r * Math.random(), ls.y + Math.sin(a) * r * Math.random()); }
   }
 }
+// Signal Flare: the star's climb from the hall (d.rise ms), then its burst and slow fall over the spot, lighting a
+// soft circle the size of what it reveals, which dims as the flare burns down
+function flareDecal(d, now) {
+  const age = now - d.t;
+  if (age < d.rise) {
+    const f = age / d.rise, x = d.hx + (d.x - d.hx) * f, y = d.hy + (d.y - 90 - d.hy) * f - Math.sin(f * Math.PI) * 120;
+    R.circle(ctx, x, y, 3, "#fff4d0");
+    R.circle(ctx, x, y, 7, "rgba(255,210,120,.35)");
+    return;
+  }
+  const f = Math.min(1, (age - d.rise) / Math.max(1, d.life - d.rise)), glow = (1 - f) * (0.85 + 0.15 * Math.sin(now / 70));
+  const g = ctx.createRadialGradient(d.x, d.y, 0, d.x, d.y, d.r);
+  g.addColorStop(0, `rgba(255,236,180,${0.22 * glow})`); g.addColorStop(0.7, `rgba(255,210,130,${0.1 * glow})`); g.addColorStop(1, "rgba(255,200,120,0)");
+  ctx.fillStyle = g; ctx.beginPath(); ctx.arc(d.x, d.y, d.r, 0, Math.PI * 2); ctx.fill();
+  R.circle(ctx, d.x, d.y, d.r, null, `rgba(255,220,150,${0.35 * glow})`, 1.2);
+  const sy = d.y - 90 * (1 - f) - 6;            // the star itself drifts down as it burns
+  // at dusk and night (the oblique view's light map) the star lights the ground it reveals
+  if (typeof LIGHT !== "undefined" && LIGHT.active && LIGHT.active()) LIGHT.add(d.x, sy, d.y, d.r * 1.1, "#ffe6b0", 0.75 * glow, { dyn: true });
+  R.line(ctx, d.x, sy - 10, d.x, sy, `rgba(220,220,220,${0.4 * glow})`, 1);
+  R.circle(ctx, d.x, sy, 9, `rgba(255,220,140,${0.4 * glow})`);
+  R.circle(ctx, d.x, sy, 3.5, `rgba(255,250,225,${glow})`);
+}
 function bossEvent(ev) {
   const k = ev[0];
   if (k === "roar") {
     const [, id, x, y, r] = ev, e = G.ents.get(id);
     if (e) e.roarT = performance.now();
-    if (isVisible(x, y)) { sfxAt("b_den", x, y); sfxAt("stomp", x, y); for (let i = 0; i < 18; i++) { const a = i / 18 * R.TAU; addP({ type: "spark", x: x + Math.cos(a) * 20, y: y + Math.sin(a) * 16, vx: Math.cos(a) * r * 1.6, vy: Math.sin(a) * r * 1.3, life: 0, max: 0.6, col: "255,150,90" }); } }
+    if (isVisible(x, y)) { sfxAt("roar", x, y); for (let i = 0; i < 18; i++) { const a = i / 18 * R.TAU; addP({ type: "spark", x: x + Math.cos(a) * 20, y: y + Math.sin(a) * 16, vx: Math.cos(a) * r * 1.6, vy: Math.sin(a) * r * 1.3, life: 0, max: 0.6, col: "255,150,90" }); } }
   } else if (k === "inferno") {
     // Inferno Sweep: a streak of fire races along the dragon's swoop and leaves burning ground behind it. The sim's fire
     // clouds lie along that line (data inferno.spacing apart, inferno.radius across, inferno.duration long), so the
@@ -1862,27 +2192,63 @@ function bossEvent(ev) {
       for (let i = 0; i < 22; i++) { const a = i / 22 * R.TAU + Math.random() * 0.2, sp = 50 + Math.random() * 40; addP({ type: "smoke", x: x + Math.cos(a) * 18, y: y + Math.sin(a) * 14, vx: Math.cos(a) * sp, vy: Math.sin(a) * sp * 0.8 - 8, life: 0, max: 0.9 + Math.random() * 0.6, r: 5, gr: 14, col: [215, 235, 235] }); }
       addP({ type: "flash", x, y, life: 0, max: 0.2, r: 30 });
       sparks(x, y, 10, "255,190,110");
-      sfxAt("b_foundry", x, y); sfxAt("boom", x, y, 6);
+      sfxAt("overdrive", x, y);
     }
   } else if (k === "touch") {
     const [, id, x, y, r] = ev;
-    if (isVisible(x, y)) { for (let i = 0; i < 10; i++) { const a = i / 10 * R.TAU; smoke(x + Math.cos(a) * r * 0.6, y + Math.sin(a) * r * 0.45, 5, false, Math.cos(a) * 30, Math.sin(a) * 22 - 4); } sfxAt("stomp", x, y); }
+    if (isVisible(x, y)) { for (let i = 0; i < 10; i++) { const a = i / 10 * R.TAU; smoke(x + Math.cos(a) * r * 0.6, y + Math.sin(a) * r * 0.45, 5, false, Math.cos(a) * 30, Math.sin(a) * 22 - 4); } sfxAt("touchdown", x, y); }
   } else if (k === "flight") {
     const e = G.ents.get(ev[1]);
-    if (e && entVisible(e)) sfxAt("b_aerodrome", e.x, e.y);
+    if (e && entVisible(e)) sfxAt("takeoff", e.x, e.y);
   } else if (k === "sacrifice") {
     const [, bid, x, y] = ev, b = G.ents.get(bid);
     if (b && isVisible(x, y)) {
       for (let i = 0; i < 12; i++) { const f = Math.random(); addP({ type: "spark", x, y, vx: (b.x - x) * (1.2 + f) + (Math.random() - 0.5) * 50, vy: (b.y - y) * (1.2 + f) - 30 * f, life: 0, max: 0.7, col: Math.random() < 0.5 ? "150,240,120" : "220,160,255" }); }
-      sfxAt("b_bulb", x, y);
+      sfxAt("sacrifice", x, y);
     }
   } else if (k === "emerge") {
     const [, id, kind, x, y] = ev;
     if (isVisible(x, y)) {
-      explosion(x, y, 30); sfxAt(kind === "dragon" ? "b_den" : "cannon", x, y);
+      explosion(x, y, 30); sfxAt(kind === "dragon" ? "emerge_dragon" : "emerge_landship", x, y);
       for (let i = 0; i < 24; i++) { const a = Math.random() * R.TAU, s = 60 + Math.random() * 120; addP({ type: "spark", x, y, vx: Math.cos(a) * s, vy: Math.sin(a) * s, life: 0, max: 0.8, col: kind === "dragon" ? "235,225,190" : "255,200,120" }); }
       for (let i = 0; i < 10; i++) smoke(x + (Math.random() - 0.5) * 60, y + (Math.random() - 0.5) * 50, 8, kind !== "dragon");
     }
+  }
+}
+// How long a boss's wreck lasts: it lies there at full strength for the first WRECK_HOLD ms, then fades to nothing
+// (smoke thinning and the fires dying down with it). The oblique view plays the death pose for the first 1.6 s.
+const WRECK_LIFE = 82000, WRECK_HOLD = 24000, WRECK_DELAY = 1500;
+function drawWreck(d, now, dt) {
+  const age = now - d.t, fade = age < WRECK_HOLD ? 0 : (age - WRECK_HOLD) / (WRECK_LIFE - WRECK_HOLD), sec = age / 1000;
+  const heat = Math.max(0, 1 - sec / 55) * (1 - fade), obl = !!d.ent && OV.on;
+  // the ground it fell on: scorched earth round it, wider than the hull
+  ctx.globalAlpha = Math.min(1, age / 700) * (1 - fade) * 0.85;
+  const sp = R.scorchSprite(d.seed), sr = d.r * 1.7;
+  ctx.drawImage(sp, d.x - sr, d.y - sr * 0.8, sr * 2, sr * 1.6);
+  ctx.globalAlpha = (obl ? Math.min(1, Math.max(0, (age - WRECK_DELAY + 300) / 500)) : Math.min(1, age / 500)) * (1 - fade);
+  if (obl) {
+    // the last frame of the death pose, laid on the ground under the units: never picked, selected or boxed
+    d.ent.lightK = 0.35 * (1 - fade);
+    ctx.save(); ctx.translate(d.x, d.y);
+    R.wreck(ctx, d.wk, d.col, d.face, d.seed, Math.min(1, Math.max(0, (sec - 12) / 60)), heat, now / 1000, true);     // what lies round it on the ground
+    ctx.restore();
+    const al = ctx.globalAlpha;
+    ctx.globalAlpha = al * 0.28; OV.drawUnitShadow(ctx, d.ent, now); ctx.globalAlpha = al;
+    OV.drawUnit(ctx, d.ent, d.col, now);
+  } else {
+    ctx.save(); ctx.translate(d.x, d.y);
+    R.wreck(ctx, d.wk, d.col, d.face, d.seed, Math.min(1, Math.max(0, (sec - 12) / 60)), heat, now / 1000);
+    ctx.restore();
+  }
+  ctx.globalAlpha = 1;
+  if (!isVisible(d.x, d.y)) return;
+  // thin smoke from the hull or carcass (higher on the screen in the oblique view: it rises from the wreck, not the ground)
+  const k = (1 - fade) * (0.35 + 0.65 * heat), lift = obl ? 16 : 0, rr = d.wk === "dragon" ? 34 : 44;
+  if (age > 600 && Math.random() < dt * 3.2 * k) smoke(d.x + (Math.random() - 0.5) * rr, d.y - lift + (Math.random() - 0.5) * rr * 0.4, 4 + Math.random() * 3, true, 3, -9);
+  // embers at dusk and night (the day hides them), and the glow of the fires on the ground round it
+  if (typeof LIGHT !== "undefined" && LIGHT.active() && heat > 0.03) {
+    if (Math.random() < dt * 5 * heat) addP({ type: "spark", x: d.x + (Math.random() - 0.5) * rr * 1.4, y: d.y - lift * 0.5 + (Math.random() - 0.5) * rr * 0.5, vx: (Math.random() - 0.5) * 14, vy: -14 - Math.random() * 18, life: 0, max: 0.9 + Math.random() * 0.8, col: Math.random() < 0.5 ? "255,150,60" : "255,200,110" });
+    LIGHT.add(d.x, d.y - 3, d.y - 2, 70, "#ff7a30", 0.5 * heat * (0.85 + 0.15 * Math.sin(now / 90 + d.x)), { glow: false });
   }
 }
 function bossDied(kind, owner) {
@@ -2046,6 +2412,13 @@ function currentButtons() {
     slots[d.addon.slot || 10] = { kind: "addonCmd", icon: R.icon("addonCmd"), hotkey: d.addon.hotkey, name: d.addon.name, cost: d.addon.cost, time: d.addon.time, desc: d.addon.desc,
       poor: !costOk(d.addon.cost), act: "addon" };
   }
+  if (d.flare) {
+    // Signal Flare: each Town Hall has its own cooldown; the button is ready while any selected hall is
+    const fl = d.flare, cd = abilCd(sel.filter((e) => e.kind === b.kind && !(e.extra && e.extra.p !== undefined)), "flare");
+    slots[10] = { kind: "flareCmd", icon: R.icon("flareCmd"), hotkey: fl.hotkey, name: "Signal Flare", cost: fl.cost, act: "target", cmd: "flare", cd,
+      desc: `Fire a flare over any spot on the map: for ${fl.duration}s you see ${fl.radius} tiles round it, cloaked units and mines included. ${fl.cooldown}s cooldown (each Town Hall has its own).`,
+      poor: !costOk(fl.cost), locked: !(cd && cd[0] <= 0) };
+  }
   // refit: offered while any selected member of the family can still be refitted (and isn't busy)
   const refitter = sel.find((e) => e.isBld && famKind(e) === famKind(b) && D.buildings[e.kind].convert && !(e.extra && (e.extra.q || e.extra.p !== undefined)));
   if (refitter) {
@@ -2061,11 +2434,13 @@ function currentButtons() {
 
 // shift: queue the order after the ones already given (as with shift-clicks on the map)
 function pressButton(b, shift = false) {
+  SFX.play("click", 0.7);
   const sel = mySelected();
   const ids = sel.map((e) => e.id), q = !!shift;
   if (b.act === "target") {
     if (b.needRes) { SFX.play("error"); showMsg("Requires " + b.needRes + ".", "bad"); return; }
     if (b.poor && ["entangle", "lightning", "roots", "blight", "bloomheal", "wispmark", "thornwall"].includes(b.cmd)) { SFX.play("error"); showMsg("Not enough energy.", "bad"); return; }
+    if (b.poor && b.cmd === "flare") { SFX.play("error"); showMsg("Not enough coal.", "bad"); return; }
     if (b.locked) { SFX.play("error"); showMsg(b.cd ? "Not ready yet." : "Nothing to unload.", "bad"); return; }
     G.mode = { type: "target", cmd: b.cmd };
   }
@@ -2083,14 +2458,14 @@ function pressButton(b, shift = false) {
   else if (b.act === "back") { G.menu = "main"; G.mode = null; }
   else if (b.act === "place") {
     const d = D.buildings[b.kind];
-    if (!reqsMet(d.requires)) { SFX.play("error"); showMsg("Requires " + d.requires.map((r) => D.buildings[r].name).join(", ") + ".", "bad"); return; }
+    if (!reqsMet(d.requires)) { SFX.play("error"); showMsg("Requires " + reqsText(d.requires) + ".", "bad"); return; }
     if (b.taken) { SFX.play("error"); showMsg(`Only one ${D.units[d.boss].name} at a time (counting one on the way).`, "bad"); return; }
     if (b.needRes) { SFX.play("error"); showMsg("Requires " + b.needRes + " research.", "bad"); return; }
     if (!costOk(d.cost)) { SFX.play("error"); showMsg(G.pl[G.me].coal < d.cost[0] ? "Not enough coal." : "Not enough aether.", "bad"); return; }
     G.mode = { type: "build", kind: b.kind };
   } else if (b.act === "train") {
     const u = D.units[b.kind];
-    if (!reqsMet(u.requires)) { showMsg("Requires " + u.requires.map((r) => D.buildings[r].name).join(", ") + ".", "bad"); return; }
+    if (!reqsMet(u.requires)) { showMsg("Requires " + reqsText(u.requires) + ".", "bad"); return; }
     const bl = sel.filter((e) => e.isBld && (D.buildings[e.kind].trains || []).includes(b.kind));
     cmd({ c: "train", ids: bl.map((e) => e.id), kind: b.kind });
   } else if (b.act === "research") {
@@ -2105,7 +2480,7 @@ function pressButton(b, shift = false) {
     if (pick) cmd({ c: "bloomseed", ids: [pick.id], x: pick.x, y: pick.y });
   }
   else if (b.act === "hatch") {
-    if (b.locked) { SFX.play("error"); showMsg("Requires " + b.reqs.map((r) => D.buildings[r].name).join(", ") + ".", "bad"); return; }
+    if (b.locked) { SFX.play("error"); showMsg("Requires " + reqsText(b.reqs) + ".", "bad"); return; }
     cmd({ c: "hatch", ids: sel.filter((e) => D.buildings[e.kind] && D.buildings[e.kind].brood).map((e) => e.id), kind: b.kind });
   }
   else if (b.act === "complete") { const ab = activeBld(sel); if (ab) cmd({ c: "complete", ids: [ab.id] }); }
@@ -2141,7 +2516,7 @@ function renderCard() {
     if (b.hotkey && b.hotkey.length === 1) { const h = document.createElement("span"); h.className = "hk"; h.textContent = b.hotkey; d.appendChild(h); }
     const bt = b.time != null ? b.time : (b.act === "train" || b.act === "hatch") && D.units[b.kind] ? D.units[b.kind].time : b.act === "place" && D.buildings[b.kind] ? D.buildings[b.kind].time : b.act === "research" && D.upgrades[b.kind] ? D.upgrades[b.kind].time : null;
     if (bt) { const s = document.createElement("span"); s.className = "bt"; s.textContent = Math.round(bt) + "s"; d.appendChild(s); }
-    if (b.locked) { const l = document.createElement("span"); l.className = "lock"; l.textContent = b.busy ? "…" : "🔒"; d.appendChild(l); }
+    if (b.locked) { const l = document.createElement("span"); l.className = b.busy ? "lock busy" : "lock"; l.textContent = b.busy ? "…" : ""; d.appendChild(l); }   // (style.css draws the padlock)
     if (b.cd && b.cd[0] > 0) {
       // clock-style sweep showing how much of the cooldown is left, plus the seconds remaining
       const f = Math.min(1, b.cd[0] / b.cd[1]);
@@ -2184,7 +2559,7 @@ function showTip(el, b) {
   if (b.desc) h += `<div>${esc(b.desc)}</div>`;
   if (b.needRes) h += `<div style="color:#ff8a6a">Requires research: ${esc(b.needRes)}</div>`;
   if (b.needAny) h += `<div style="color:#ff8a6a">Requires: ${b.needAny.map((r) => D.buildings[r].name).join(" or ")}</div>`;
-  if (b.reqs && !reqsMet(b.reqs)) h += `<div style="color:#ff8a6a">Requires: ${b.reqs.map((r) => D.buildings[r].name).join(", ")}</div>`;
+  if (b.reqs && !reqsMet(b.reqs)) h += `<div style="color:#ff8a6a">Requires: ${reqsText(b.reqs)}</div>`;
   if (b.cd) h += `<div class="muted">Cooldown ${b.cd[1]}s${b.cd[0] > 0 ? " · ready in " + Math.ceil(b.cd[0]) + "s" : " · ready"}</div>`;
   if (b.autoAct) h += `<div class="muted">Right-click: auto-assemble ${b.auto ? "ON" : "off"}</div>`;
   if (b.busy && !b.cd) h += `<div class="muted">Researching…</div>`;
@@ -2209,7 +2584,8 @@ function panelEffects(e, info) {
     const up = D.upgrades[u], f = up.effect || {}, o = { _n: up.name + (up.tiers ? " " + ROMAN[lv] : "") };
     for (const k in f) o[k] = typeof f[k] === "number" ? f[k] * lv : f[k];
     return o;
-  }).filter((f) => (f.units && f.units.includes(e.kind)) || (f.tag && tags.includes(f.tag) && !tags.includes(f.exclude)));
+  }).filter((f) => (f.units && f.units.includes(e.kind)) || (f.tag && tags.includes(f.tag) && !tags.includes(f.exclude))
+    || (f.faction && !e.isBld && info.faction === f.faction && !tags.includes(f.exclude)));
 }
 // a friendly entity of one of these kinds within r pixels (auras the snapshot doesn't flag: Tenements, a flying dragon)
 function friendNear(e, test, r) {
@@ -2237,7 +2613,8 @@ function unitStats(e, info) {
   // armour: research, a Tenement next door (buildings); acid shred takes it away (amount not sent: flagged only)
   const ten = e.isBld && friendNear(e, (o) => o.isBld && D.buildings[o.kind] && D.buildings[o.kind].aura && !(o.extra && o.extra.p !== undefined), 4 * T + T);
   const tenA = ten ? D.buildings[ten.kind].aura.armor : 0;
-  row("Armour", base.armor || 0, (base.armor || 0) + sum("armor") + tenA, (base.armor || 0) + sum("armor") + tenA, from("armor").concat(ten ? ["Tenement"] : []), fl & (1 << 26) ? ["Shredded by acid"] : []);
+  const armR = effs.reduce((a, f) => a + (f.armor || 0) * (f.plate && (base.armor || 0) >= 3 ? 2 : 1), 0);   // (plate: twice)
+  row("Armour", base.armor || 0, (base.armor || 0) + armR + tenA, (base.armor || 0) + armR + tenA, from("armor").concat(ten ? ["Tenement"] : []), fl & (1 << 26) ? ["Shredded by acid"] : []);
   if (base.dmg) {
     const roar = Object.values(D.units).find((u) => u.roar), rm = (fl & (1 << 30)) && roar ? roar.roar.mult : 1;
     const buf = base.dmg * (1 + sum("dmgPct") / 100);
@@ -2538,7 +2915,7 @@ let lastFrame = performance.now(), uiTimer = 0;
 let loopRunning = false;
 // Wisp Mark: a pale blue eye hovering over a marked unit, seen by everyone who can see the unit
 function markGlyph(e, t) {
-  const y = e.y - e.r - 16 + Math.sin(t * 3 + e.id) * 2;
+  const y = e.y - unitTop(e) - 12 + Math.sin(t * 3 + e.id) * 2;
   R.circle(ctx, e.x, y, 9, "rgba(140,200,255,.18)");
   R.ellipse(ctx, e.x, y, 7, 4, "rgba(225,240,255,.85)", "rgba(80,130,200,.9)", 1);
   R.circle(ctx, e.x, y, 2.4, "#3a7ad0");
@@ -2574,22 +2951,523 @@ function auraRing(x, y, rr, hl, t) {
   }
   ctx.restore();
 }
+// selection colours: your own green, an ally's blue, everyone else's red
+function selCol(e) { return e.owner === G.me ? "#7dff6a" : isFriend(e.owner) ? "#6cf" : "#ff5a4a"; }
+// a selected building: bright corner brackets round its footprint on the ground, over a soft dark edge
+function selFootprint(e, col, t) {
+  const x0 = e.ox * T - 3, y0 = e.oy * T - 3, w = e.w * T + 6, h = e.h * T + 6, L = Math.min(18, w * 0.28);
+  ctx.save();
+  ctx.lineCap = "round";
+  for (const [lw, c] of [[4, "rgba(0,0,0,.5)"], [2, col]]) {
+    ctx.strokeStyle = c; ctx.lineWidth = lw; ctx.beginPath();
+    for (const [cx, cy, dx, dy] of [[x0, y0, 1, 1], [x0 + w, y0, -1, 1], [x0, y0 + h, 1, -1], [x0 + w, y0 + h, -1, -1]]) {
+      ctx.moveTo(cx + dx * L, cy); ctx.lineTo(cx, cy); ctx.lineTo(cx, cy + dy * L);
+    }
+    ctx.stroke();
+  }
+  ctx.globalAlpha = 0.35; ctx.strokeStyle = col; ctx.lineWidth = 1; ctx.strokeRect(x0, y0, w, h);
+  ctx.restore();
+}
+// a unit that just lost health flashes bright for a moment: the same drawing again, added on top of itself
+// (only while the flash lasts, so a big fight costs a few extra draws, not double)
+function hitFlash(e, col, now, t) {
+  const f = e.hitT ? (now - e.hitT) / 130 : 1;
+  if (f >= 1 || f < 0 || D.units[e.kind].boss) return;          // (a boss's art needs its state handed over again)
+  if ((G.flashN = (G.flashN || 0) + 1) > 24) return;              // a budget per frame for huge battles
+  const a = ctx.globalAlpha, op = ctx.globalCompositeOperation;
+  ctx.globalCompositeOperation = "lighter"; ctx.globalAlpha = a * 0.55 * (1 - f);
+  R.unit(ctx, e.kind, col, e.anim + e.id, e.fl, t + e.id * 0.37, e.turret != null ? e.turret - e.face : 0);
+  ctx.globalCompositeOperation = op; ctx.globalAlpha = a;
+}
+// health bars show on everything by default (the owner's choice); the menu can switch them to "when hurt or selected",
+// where a bar shows while the thing is hurt, selected or under the cursor, or for everything while Alt is held
+// (a selection of more than 20 then shows only the hurt ones' bars, or a big army is a carpet of bars)
+const BARS = { all: (() => { try { return localStorage.getItem("ba.bars") !== "hurt"; } catch (e) { return true; } })() };
+function showBar(e) { return BARS.all || e.hp < e.maxhp || (G.sel.has(e.id) && G.sel.size <= 20) || G.hover === e || G.keys.Alt || (e.isBld && e.extra && e.extra.p !== undefined); }
+// a range ring on the ground: a soft fill fading to a dashed rim
+function rangeRing(x, y, r, rgb, a) {
+  ctx.save();
+  ctx.fillStyle = `rgba(${rgb},${0.05 * a})`; ctx.beginPath(); ctx.arc(x, y, r, 0, R.TAU); ctx.fill();
+  ctx.setLineDash([7, 5]); ctx.lineDashOffset = -performance.now() / 120;
+  ctx.strokeStyle = `rgba(${rgb},${0.6 * a})`; ctx.lineWidth = 1.5; ctx.stroke();
+  ctx.restore();
+}
+// ---- the bodies of buildings and units, shared by the top-down drawing and the oblique view's depth-sorted pass
+// (oblique/view.js). A kind with oblique art is drawn by OV in the oblique view; every other kind keeps its top-down
+// art (render.js, buildings/*.js), so the oblique view works before all the art is there.
+function drawBld(e, now, t, dt) {
+  const obArt = OV.on && OV.hasBld(e.kind);
+  const s = e.w * T, col = e.neutral ? (e.extra && e.extra.ctrl != null ? myColor(e.extra.ctrl) : "#8a8a8a") : myColor(e.owner);
+  ctx.save(); ctx.translate(e.ox * T, e.oy * T);
+  const cons = e.extra && e.extra.p !== undefined;
+  if (cons && now > (e.hamT || 0) && entVisible(e)) { e.hamT = now + 350 + Math.random() * 900; sfxAt(D.buildings[e.kind].faction === "court" ? "build_court" : "build_concord", e.x, e.y); }   // hammering / growing
+  if (cons && obArt) { ctx.restore(); e._box = OV.drawBuilding(ctx, e, col, now, { cons: e.extra.p / 100 })[0]; return; }
+  if (cons) {
+    const p = e.extra.p / 100;
+    ctx.save(); ctx.beginPath(); ctx.rect(-60, s - (s * 2.2) * p, s + 120, (s * 2.2) * p + 10); ctx.clip();
+    R.building(ctx, e.kind, col, s, t, { face: e.face, fl: e.fl });
+    ctx.restore();
+    ctx.globalAlpha = 0.25; R.building(ctx, e.kind, col, s, 0, { face: 0, fl: 0 }); ctx.globalAlpha = 1;
+    if (D.buildings[e.kind].faction !== "court") R.scaffold(ctx, s, p);
+    else for (let i = 0; i < 3; i++) R.circle(ctx, s * (0.2 + 0.3 * i), s - 6 - Math.sin(t * 3 + i) * 3, 3, "rgba(170,240,150,.7)");
+  } else {
+    if (e.fl & (1 << 16)) ctx.globalAlpha = e.owner === G.me ? 0.5 : 0.35 + 0.2 * Math.sin(t * 8);
+    R.setShotAge(e.fireT ? (performance.now() - e.fireT) / 1000 : 99); bossDraw(e);
+    // fl 64 = producing / researching (not while paused for supply): each building shows its own working cue;
+    // qk / qp: what it is making and how far along; wl: a temporary building's remaining life (Thornwall grows / withers)
+    const wq = e.extra && e.extra.q && !e.extra.qw ? e.extra.q[0] : null;
+    if (OV.on && !obArt) e._box = [e.ox * T - s * 0.32, e.oy * T - s * 0.9, (e.ox + e.w) * T + s * 0.55, (e.oy + e.h) * T + s * 0.22];   // (top-down art: buildings/kit.js PAD)
+    const em = obArt ? obBuilding(e, col, now, wq) : R.building(ctx, e.kind, col, s, t + e.id, { face: e.face, fl: e.fl | (wq ? 64 : 0), ch: e.extra && e.extra.ch, cc: e.extra && e.extra.cc, dry: e.extra && e.extra.dry,
+      cp: e.extra && e.extra.cp, cc2: e.extra && e.extra.cpp != null ? myColor(e.extra.cpp) : undefined, qk: wq ? wq[0] : undefined, qp: wq ? wq[1] : 0, wl: e.extra && e.extra.wl,
+      sa: e.fireT ? (performance.now() - e.fireT) / 1000 : 99, boss: e.extra,
+        pg: e.kind === "gantry" && G.coop && G.coop.st ? (G.coop.st.col != null ? 2 : G.coop.st.pg / 1000) : undefined });
+    R.setShotAge(99);
+    ctx.globalAlpha = 1;
+    for (const [px, py, inten] of em) {
+      if (inten < 0) { if (Math.random() < -inten * dt * 30) steam(e.ox * T + px, e.oy * T + py); }
+      else if (Math.random() < inten * dt * 5) smoke(e.ox * T + px, e.oy * T + py, 5 * inten + 2, inten > 0.9, 4, -14);
+    }
+    if (!(obArt && OB.BUILDINGS[e.kind].dmgArt)) bldDamage(e, s, dt);      // (oblique art that draws its own damage: README)
+  }
+  ctx.restore();
+}
+// an oblique building drawn by OV: its live overlays' emitters come back as [x, y, intensity] relative to its corner
+function obBuilding(e, col, now, wq) {
+  ctx.restore();
+  if (e.fl & (1 << 16)) ctx.globalAlpha = e.owner === G.me ? 0.5 : 0.35 + 0.2 * Math.sin(now / 1000 * 8);
+  const [box, em] = OV.drawBuilding(ctx, e, col, now, { work: !!wq || !!(e.fl & 64) });
+  e._box = box;
+  ctx.save(); ctx.translate(e.ox * T, e.oy * T);
+  return em.map(([x, y, kind, n]) => [x - e.ox * T, y - e.oy * T, kind === "steam" ? -(n || 0.6) : (n || 0.6)]);
+}
+// damage: soot on the walls below two-thirds health, a smoking fire below half, a blaze below a quarter (in the
+// oblique view the fires sit on the front wall, which is where the eye looks for them)
+function bldDamage(e, s, dt) {
+  // damage: soot on the walls below two-thirds health, a smoking fire below half, a blaze below a quarter;
+  // the burning spots are fixed per building so the fire sits somewhere instead of wandering over it
+  const hf = e.hp / e.maxhp;
+  if (hf < 0.66 && !e.neutral && e.kind !== "mine") {
+    const n = hf < 0.25 ? 3 : hf < 0.45 ? 2 : 1, sp = R.scorchSprite(e.id);
+    ctx.globalAlpha = Math.min(0.85, (0.66 - hf) * 2.2);
+    for (let i = 0; i < n; i++) {
+      const fx = s * (0.25 + 0.5 * ((e.id * 0.37 + i * 0.41) % 1)), fy = s * (0.35 + 0.4 * ((e.id * 0.61 + i * 0.29) % 1)), rr = s * 0.22;
+      ctx.drawImage(sp, fx - rr, fy - rr, rr * 2, rr * 1.6);
+    }
+    ctx.globalAlpha = 1;
+    for (let i = 0; i < n; i++) {
+      const fx = e.ox * T + s * (0.25 + 0.5 * ((e.id * 0.37 + i * 0.41) % 1)), fy = e.oy * T + s * (0.35 + 0.4 * ((e.id * 0.61 + i * 0.29) % 1)) - (OV.on ? bldOver(e) * 0.5 : 0);
+      if (Math.random() < dt * (hf < 0.5 ? 4 : 1.5)) smoke(fx, fy - 6, 5 + (0.66 - hf) * 8, hf < 0.5, 3, -16);
+      if (hf < 0.5 && Math.random() < dt * (hf < 0.25 ? 14 : 6)) addP({ type: "fire", x: fx + (Math.random() - 0.5) * 6, y: fy - 4, vx: (Math.random() - 0.5) * 6, vy: -24, life: 0, max: 0.45 + Math.random() * 0.3, r: hf < 0.25 ? 5 : 3.5 });
+      if (hf < 0.5) LIGHT.add(fx, fy - 6, fy + 6, hf < 0.25 ? 60 : 44, "#ff9a40", (hf < 0.25 ? 0.9 : 0.65) * (0.85 + 0.15 * Math.sin(performance.now() / 70 + i * 2)));   // (dusk and night: the fire lights the walls round it)
+    }
+  }
+}
+// how far a building rises above its footprint's back edge on screen (map px at zoom 1): what its labels, bars and
+// pick box clear in the oblique view
+function bldOver(e) {
+  if (!OV.on) return 0;
+  // (oblique art: from the top of what it drew, its opaque pixels, so a bar sits just clear of every roof; the sprite's
+  // box has room above the art and differs from kind to kind)
+  const top = OV.hasBld(e.kind) && e._obT ? OV.bldTop(e) : null;
+  if (top != null) return Math.max(0, e.oy * T - top);
+  if (e._box) return Math.max(0, e.oy * T - e._box[1] - 8);
+  return e.w * T * (OV.hasBld(e.kind) ? 0.9 : 0.75);
+}
+function satLabels(blds) {
+  for (const e of blds) {
+  const sat = e.owner === G.me && e.extra && e.extra.sat;
+  if (!sat || (!sat[1] && !sat[3])) continue;
+  const parts = [];
+  if (sat[1]) parts.push(["⬢", sat[0], sat[1], "#e6e0d4"]);
+  if (sat[3]) parts.push(["◆", sat[2], sat[3], "#8ff"]);
+  ctx.save();
+  ctx.font = "bold 12px Cinzel, serif"; ctx.textBaseline = "middle";
+  const items = parts.map(([ic, n, full, c]) => ({ txt: `${ic} ${n}/${full}`, c, st: n > full ? "#ffb060" : n === full ? "#9f9" : "#fff" }));
+  const w = items.reduce((a, it) => a + ctx.measureText(it.txt).width + 12, 0);
+  let x = e.x - w / 2, y = e.oy * T - (OV.on ? bldOver(e) + 24 : 34);           // (clear of the health bar over the roof)
+  R.rrect(ctx, x - 4, y - 9, w + 4, 18, 5, "rgba(15,12,8,.72)", "rgba(236,208,138,.5)", 1);
+  for (const it of items) {
+    ctx.fillStyle = it.c; ctx.fillText(it.txt.slice(0, 1), x + 2, y);
+    const iw = ctx.measureText(it.txt.slice(0, 1) + " ").width;
+    ctx.fillStyle = it.st; ctx.fillText(it.txt.slice(2), x + 2 + iw, y);
+    x += ctx.measureText(it.txt).width + 12;
+  }
+  ctx.restore();
+}
+}
+// a unit's body (top-down art, or the oblique sprite), with its cloak shimmer and hit flash; to: the context (the
+// oblique view's silhouettes draw it into a scratch canvas)
+function drawUnitBody(ctx, e, col, now, t, flash) {
+  if (OV.on && OV.hasUnit(e.kind)) {
+    if (e.ab) { bossDraw(e); if (R.setBoss) R.setBoss(null); }   // (a boss's flight phase: e.alt, its height)
+    if (e.fl & (1 << 16)) ctx.globalAlpha = e.owner === G.me ? 0.4 : 0.3 + 0.2 * Math.sin(t * 9 + e.id);
+    if ((e.fl & (1 << 19)) && e.owner === G.me && !D.units[e.kind].mites) ctx.globalAlpha = 0.55;
+    const b = OV.drawUnit(ctx, e, col, now);
+    if (flash && e.hitT && now - e.hitT < 130 && (G.flashN = (G.flashN || 0) + 1) <= 24) {
+      const op = ctx.globalCompositeOperation; ctx.globalCompositeOperation = "lighter"; ctx.globalAlpha *= 0.4 * (1 - (now - e.hitT) / 130);
+      OV.drawUnit(ctx, e, col, now); ctx.globalCompositeOperation = op;
+    }
+    ctx.globalAlpha = 1;
+    return b;
+  }
+  const ly = OV.lift(e);
+  if (ly) { ctx.save(); ctx.translate(0, -ly); }
+  ctx.save(); ctx.translate(e.x, e.y); ctx.scale(1, R.TILT); ctx.rotate(e.face);      // (seen at the same slant as the buildings)
+  const sc = R.unitScale(e.kind);
+  ctx.scale(sc, sc);
+  if (e.fl & (1 << 16)) {
+    ctx.globalAlpha = e.owner === G.me ? 0.4 : 0.3 + 0.2 * Math.sin(t * 9 + e.id);
+    ctx.translate(Math.sin(t * 13 + e.id) * 0.8, 0);
+  }
+  if ((e.fl & (1 << 19)) && e.owner === G.me && !D.units[e.kind].mites) ctx.globalAlpha = 0.55;      // your own decoys look ghostly (only to you)
+  R.setShotAge(e.fireT ? (performance.now() - e.fireT) / 1000 : 99); bossDraw(e);
+  if (e.kind === "behemoth") R.setRiderAge(e.riderT ? (performance.now() - e.riderT) / 1000 : 99);
+  R.unit(ctx, e.kind, col, e.anim + e.id, e.fl, t + e.id * 0.37, e.turret != null ? e.turret - e.face : 0);
+  if (flash) hitFlash(e, col, now, t);
+  R.setShotAge(99);
+  ctx.restore();
+  if (ly) ctx.restore();
+  ctx.globalAlpha = 1;
+  return null;
+}
+// what is drawn over a ground unit after its body: marks, status glyphs, its ward, exhaust and sparks
+function unitAfter(e, t, now, dt) {
+  if (e.markUntil > now) markGlyph(e, t);
+  if (e.fl & (1 << 16)) R.ellipse(ctx, e.x, e.y, e.r * 1.4, e.r * 1.1, null, `rgba(170,220,255,${0.25 + 0.15 * Math.sin(t * 6)})`, 1);
+  if (e.fl & (1 << 24)) for (let k = 0; k < 6; k++) { const a = k / 6 * R.TAU + t; R.line(ctx, e.x + Math.cos(a) * e.r * 0.4, e.y + Math.sin(a) * e.r * 0.4, e.x + Math.cos(a + 0.6) * (e.r + 5), e.y + Math.sin(a + 0.6) * (e.r + 5), "rgba(90,170,60,.9)", 2); }
+  if (e.fl & (1 << 25)) R.ellipse(ctx, e.x, e.y + 3, e.r + 3, (e.r + 3) * 0.5, null, "rgba(120,200,255,.6)", 1.2);
+  if (e.fl & (1 << 26)) R.circle(ctx, e.x + e.r * 0.6, e.y - e.r * 0.6, 2.5, "rgba(170,255,80,.9)");
+  if (e.fl & (1 << 30)) bossWeakGlyph(e, t);
+  if (e.ab && e.ab.ward && e.ab.ward[0] > 0) drawWard(e, t, now);
+  // exhaust
+  if ((e.kind === "walker" || e.kind === "ironclad" || e.kind === "mortar") && Math.random() < dt * ((e.fl & 1) ? 7 : 1.5)) {
+    const back = e.kind === "walker" ? -5 : e.kind === "mortar" ? -14 : -16;
+    smoke(e.x + Math.cos(e.face) * back, e.y + Math.sin(e.face) * back, 3.5, e.kind === "ironclad", -Math.cos(e.face) * 10, -14);
+  }
+  if (isWorker(e) && (e.fl & 64) && Math.random() < dt * 5) sparks(e.x + Math.cos(e.face) * 10, e.y + Math.sin(e.face) * 10, 1);
+}
+// a unit's top on screen above its ground point (map px at zoom 1): where its health bar and glyphs go
+function unitTop(e) { return OV.on ? OV.topOf(e) : e.r * (e.air ? 1.25 : 1.05); }
+
+// ---- the oblique view's ground layer: buildings, ground units, resources with oblique art and the trees standing
+// in front of any of them, drawn back to front by the ground y of their front edge (a building's footprint front, a
+// unit's feet). Units a building hides show through it as a silhouette in their owner's colour. Every drawn thing
+// leaves a screen box for picking (OV.pick) in drawing order.
+// an aircraft's shadow in the oblique view: thrown from its flying height along the light (OB.SHX / SHY), its own
+// shape for oblique art, else an oval of its size ringed faintly in its owner's colour
+function obAirShadow(e, now) {
+  if (OV.hasUnit(e.kind)) { ctx.globalAlpha = 0.26; OV.drawUnitShadow(ctx, e, now); ctx.globalAlpha = 1; return; }
+  const a = OV.alt(e), x = e.x + a * OB.SHX, y = e.y + a * OB.SHY * OB.S;
+  ctx.save(); ctx.translate(x, y); ctx.scale(1, OB.S); ctx.rotate(e.face);
+  R.ellipse(ctx, 0, 0, e.r * 0.95, e.r * 0.8, "rgba(0,0,0,.24)", myColor(e.owner) + "80", 1.2);
+  ctx.restore();
+}
+function bldMask(c, b, now) {
+  const col = myColor(b.owner);
+  if (OV.hasBld(b.kind)) { OV.drawBuilding(c, b, col, now, { mask: true }); return; }
+  c.save(); c.translate(b.ox * T, b.oy * T); R.building(c, b.kind, col, b.w * T, 0, { face: b.face, fl: 0 }); c.restore();
+}
+function obliquePass(blds, ground, now, t, dt, vis) {
+  const items = [];
+  for (const e of blds) items.push([(e.oy + e.h) * T - 0.5, 0, e]);
+  for (const e of ground) {
+    const col = myColor(e.owner);
+    if (e.fl & 1) e.anim += dt;
+    // on the ground first, under every body: shadow, owner ring, selection / hover ring
+    R.unitDecor(ctx, e, col, { sel: G.sel.has(e.id) ? selCol(e) : null, hover: G.hover === e, ring: !(e.fl & (1 << 16)) || e.owner === G.me });
+    if (OV.hasUnit(e.kind)) { ctx.globalAlpha = e.fl & (1 << 16) ? 0.1 : 0.28; OV.drawUnitShadow(ctx, e, now); ctx.globalAlpha = 1; }   // (the sprite is solid black)
+    items.push([e.y, 1, e]);
+  }
+  for (const e of G.ents.values()) if (e.isRes && OV.hasProp(e.kind) && vis(e.x, e.y, 60)) items.push([(e.oy + e.h) * T - 1, 2, e]);
+  // the fallen, playing their death poses (then gone; the ground keeps its usual mark)
+  G.dying = G.dying.filter((e) => now - e.deathT < 1600);
+  for (const e of G.dying) if (vis(e.x, e.y, 60)) items.push([e.y, 4, e]);
+  // trees: the terrain already shows them; one that stands in front of something drawn here (south of it, within
+  // reach of its sprite) is drawn again over it
+  if (G.treeAt) {
+    const seen = new Set();
+    for (const [y, k, e] of items) {
+      const x0 = Math.floor((e.isBld || e.isRes ? e.ox * T : e.x - 20) / T) - 1, x1 = Math.floor((e.isBld || e.isRes ? (e.ox + e.w) * T : e.x + 20) / T) + 1;
+      const y0 = Math.floor(y / T), y1 = y0 + 2;
+      for (let ty = y0; ty <= y1; ty++) for (let tx = x0; tx <= x1; tx++) {
+        const l = G.treeAt.get(ty * G.w + tx); if (!l) continue;
+        for (const tr of l) if (tr.y > y && !seen.has(tr)) { seen.add(tr); items.push([tr.y, 3, tr]); }
+      }
+    }
+  }
+  items.sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+  const drawn = [];
+  for (const it of items) {
+    const [, k, e] = it;
+    if (k === 0) {
+      drawBld(e, now, t, dt);
+      const top = e._box ? Math.min(e._box[1], e.oy * T) : e.oy * T - bldOver(e);
+      OV.addBox(e, e.ox * T, top, (e.ox + e.w) * T, (e.oy + e.h) * T);
+      drawn.push(it);
+    } else if (k === 1) {
+      const col = myColor(e.owner);
+      drawUnitBody(ctx, e, col, now, t, true);
+      unitAfter(e, t, now, dt);
+      const b = OV.unitBox(e, e.x, e.y);
+      OV.addBox(e, b[0], b[1], b[2], b[3]);
+      drawn.push(it);
+    } else if (k === 2) {
+      const b = OV.drawProp(ctx, e.kind, e.kind === "coal" ? Math.max(1, Math.ceil(3 * e.hp / e.maxhp)) : 0, e.x, (e.oy + e.h) * T - 2, 1);
+      OV.addBox(e, e.ox * T, Math.min(b[1], e.oy * T), (e.ox + e.w) * T, (e.oy + e.h) * T);
+    } else if (k === 4) {
+      ctx.globalAlpha = Math.max(0, Math.min(1, (1600 - (now - e.deathT)) / 400));
+      if (e.air) obAirShadow(e, now);
+      OV.drawUnit(ctx, e, myColor(e.owner), now);
+      ctx.globalAlpha = 1;
+    } else OV.drawTree(ctx, e);
+  }
+  // what is drawn over the scene after it (and after the light, which must not dim it): the worker counts over your
+  // halls, and units hidden behind a building drawn after them as a flat silhouette in the owner's colour where the
+  // building covers them (a budget per frame: a crowd behind a wall needs only a few to be read)
+  return () => obSilhouettes(blds, drawn, now, t);
+}
+function obSilhouettes(blds, drawn, now, t) {
+  satLabels(blds);
+  let n = 0;
+  const m = ctx.getTransform();
+  for (let i = 0; i < drawn.length && n < 40; i++) {
+    const [y, k, u] = drawn[i];
+    if (k !== 1 || (u.fl & (1 << 16) && u.owner !== G.me)) continue;
+    const ub = OV.unitBox(u, u.x, u.y);
+    for (let j = i + 1; j < drawn.length; j++) {
+      const [, k2, b] = drawn[j];
+      if (k2 !== 0 || !b._box || b.ox * T > ub[2] || (b.ox + b.w) * T < ub[0]) continue;
+      if (!OV.hasBld(b.kind) && !(b._box)) continue;
+      const bb = [b.ox * T - 2, b._box[1], (b.ox + b.w) * T + 2, (b.oy + b.h) * T];
+      const col = myColor(u.owner);
+      if (OV.silhouette(ctx, m, ub, bb, col, (c) => drawUnitBody(c, u, col, now, t, false), (c) => bldMask(c, b, now), 0.6)) { n++; break; }
+    }
+  }
+}
+// ---- shots, aircraft, beams, particles (frame() calls them in an order that depends on the light, see there)
+// the shots and projectiles in flight. (Their light on the ground comes from lighting.js; the tracers themselves are
+// kept faint, the owner's wish: the flash and the light they throw should read, not a bright line.)
+function drawShots(now) {
+  // a cannon shell landing flashes what it hits, and lights it (a shell with splash also gets the sim's blast)
+  G.shots = G.shots.filter((s) => {
+    if (now - s.t0 < s.dur) return true;
+    if (s.w === "cannon" && isVisible(s.x2, s.y2 + (s.hz || 0))) { bigHit(s.x2, s.y2 + (s.hz || 0), 10, s.tid); LIGHT.flash(s.x2, s.y2, s.y2 + (s.hz || 0), 64, "#ffa050", 1.1, 240); }
+    return false;
+  });
+  for (const s of G.shots) {
+    const p = (now - s.t0) / s.dur;
+    if (s.tid != null) { const te = G.ents.get(s.tid); if (te) { s.x2 = te.x; s.y2 = te.y - (s.hz || 0); } }     // homing: follows its target (at its height)
+    if (s.w === "glimmer") {
+      // Glimmerwing witchfire: a lobbed, flickering orb with a sparkling trail
+      const x = s.x1 + (s.x2 - s.x1) * p, y = s.y1 + (s.y2 - s.y1) * p, hh = Math.sin(p * Math.PI) * 40;
+      R.ellipse(ctx, x, y, 4, 2.5, "rgba(0,0,0,.25)");
+      const g = ctx.createRadialGradient(x, y - hh, 1, x, y - hh, 8);
+      g.addColorStop(0, "rgba(255,255,230,.8)"); g.addColorStop(0.35, "rgba(190,255,150,.6)"); g.addColorStop(1, "rgba(120,60,200,0)");
+      R.circle(ctx, x, y - hh, 8, g);
+      if (Math.random() < 0.8) addP({ type: "smoke", x: x + (Math.random() - 0.5) * 6, y: y - hh, vx: 0, vy: -6, life: 0, max: 0.6, r: 1.5, gr: 3, col: [200, 255, 170] });
+    } else if (s.w === "chainArc") {
+      const a = 1 - p; ctx.beginPath(); ctx.moveTo(s.x1, s.y1);
+      for (let k = 1; k < 6; k++) { const f = k / 6; ctx.lineTo(s.x1 + (s.x2 - s.x1) * f + (Math.random() - 0.5) * 10, s.y1 + (s.y2 - s.y1) * f + (Math.random() - 0.5) * 10); }
+      ctx.lineTo(s.x2, s.y2); ctx.strokeStyle = `rgba(230,170,255,${a * 0.75})`; ctx.lineWidth = 1.8; ctx.stroke();
+    } else if (["thorn", "acid", "chain", "spore"].includes(s.w)) {
+      const a = (1 - p) * 0.6, col = { thorn: "150,230,90", acid: "170,255,80", chain: "230,170,255", spore: "255,230,160" }[s.w];
+      const hx = s.x1 + (s.x2 - s.x1) * Math.min(1, p * 1.3), hy = s.y1 + (s.y2 - s.y1) * Math.min(1, p * 1.3);
+      R.line(ctx, s.x1 + (s.x2 - s.x1) * Math.max(0, p * 1.3 - 0.25), s.y1 + (s.y2 - s.y1) * Math.max(0, p * 1.3 - 0.25), hx, hy, `rgba(${col},${a})`, s.w === "acid" ? 2.4 : 1.4);
+    } else if (s.w === "snipe" || s.w === "sniper") {
+      const a = (1 - p) * 0.6;
+      R.line(ctx, s.x1, s.y1, s.x2, s.y2, s.w === "snipe" ? `rgba(255,255,255,${a})` : `rgba(255,240,180,${a * 0.8})`, s.w === "snipe" ? 2 : 1.2);
+    } else if (s.w === "rifle" || s.w === "gatling" || s.w === "autocannon" || s.w === "mg") {
+      const a = (1 - p) * 0.5;
+      R.line(ctx, s.x1 + (s.x2 - s.x1) * Math.max(0, p - 0.3), s.y1 + (s.y2 - s.y1) * Math.max(0, p - 0.3), s.x1 + (s.x2 - s.x1) * Math.min(1, p + 0.4), s.y1 + (s.y2 - s.y1) * Math.min(1, p + 0.4),
+        `rgba(255,${s.w === "autocannon" ? 190 : 230},140,${a})`, s.w === "autocannon" ? 1.6 : 1);
+    } else {
+      const x = s.x1 + (s.x2 - s.x1) * p, y = s.y1 + (s.y2 - s.y1) * p;
+      const arc = s.w === "mortar" ? 90 : s.w === "grenade" ? 22 : 0;
+      const hgt = Math.sin(p * Math.PI) * arc;
+      if (arc) R.ellipse(ctx, x, y, 3, 2, "rgba(0,0,0,.35)");
+      if (s.w === "rocket") {
+        const wob = Math.sin(p * 30) * 2;
+        ctx.save(); ctx.translate(x, y + wob); ctx.rotate(s.ang);
+        R.rrect(ctx, -6, -1.5, 10, 3, 1, "#8a6a2a"); R.circle(ctx, -7, 0, 2, "rgba(255,180,80,.6)");
+        ctx.restore();
+        if (Math.random() < 0.7) addP({ type: "smoke", x: x - Math.cos(s.ang) * 8, y: y - Math.sin(s.ang) * 8, vx: 0, vy: -4, life: 0, max: 0.8, r: 2, gr: 6, col: [190, 185, 175] });
+      } else if (s.w === "seed") {
+        const hh = Math.sin(p * Math.PI) * 70;
+        R.ellipse(ctx, x, y, 3, 2, "rgba(0,0,0,.3)");
+        R.circle(ctx, x, y - hh, 4, "#7a4bb8", "rgba(220,180,255,.9)", 1.2);
+      } else if (s.w === "cannon") {
+        // a glowing shot with a hot streak behind it and a wisp of smoke
+        const bx = x - Math.cos(s.ang) * 16, by = y - Math.sin(s.ang) * 16;
+        R.line(ctx, bx, by, x, y, "rgba(255,190,90,.18)", 3); R.line(ctx, x - Math.cos(s.ang) * 8, y - Math.sin(s.ang) * 8, x, y, "rgba(255,235,170,.45)", 1.3);
+        R.circle(ctx, x, y, 3, "#2a2420", "rgba(255,179,71,.6)", 1);
+        if (Math.random() < 0.35) addP({ type: "smoke", x: bx, y: by, vx: 0, vy: -4, life: 0, max: 0.6, r: 1.5, gr: 4, col: [170, 165, 160] });
+      } else {
+        R.circle(ctx, x, y - hgt, s.w === "mortar" ? 4.5 : 2.6, "#1a1a1a", "#555", 1);
+        if (s.w === "grenade" || s.w === "mortar") R.circle(ctx, x + 1, y - hgt - 2, 1.2, "#ffcc55");
+      }
+    }
+  }
+}
+// aircraft fly above everything on the ground
+function drawAir(air, now, t, dt) {
+  for (const e of air) {
+    const col = myColor(e.owner);
+    e.anim += dt;
+    let bob = Math.sin(t * 1.6 + e.id) * 1.5, jx = 0;
+    const fuse = e.ab && e.ab.fuse, sd = fuse && D.units[e.kind].selfDestruct;
+    if (sd) {
+      // self-destruct countdown: a pulsing blast ring on the ground, a shaking hull, klaxons, fire and smoke
+      const left = Math.max(0, fuse[0]), k = 1 - left / fuse[1], pulse = 0.5 + 0.5 * Math.sin(t * (8 + k * 22));
+      const rr = sd.radius * T;
+      ctx.save();
+      ctx.fillStyle = `rgba(255,40,20,${0.08 + 0.18 * k * pulse})`; ctx.beginPath(); ctx.arc(e.x, e.y, rr, 0, R.TAU); ctx.fill();
+      ctx.setLineDash([10, 7]); ctx.lineDashOffset = -t * 40;
+      ctx.strokeStyle = `rgba(255,70,40,${0.55 + 0.45 * pulse})`; ctx.lineWidth = 3; ctx.beginPath(); ctx.arc(e.x, e.y, rr, 0, R.TAU); ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.strokeStyle = `rgba(255,200,80,${0.8 * pulse})`; ctx.lineWidth = 2; ctx.beginPath(); ctx.arc(e.x, e.y, rr * (1 - k) + 6, 0, R.TAU); ctx.stroke();
+      ctx.font = "bold 18px Cinzel, serif"; ctx.textAlign = "center"; ctx.lineWidth = 4; ctx.strokeStyle = "#000"; ctx.fillStyle = pulse > 0.5 ? "#ff5a3a" : "#ffd27a";
+      ctx.strokeText(left.toFixed(1), e.x, e.y - e.r - 30); ctx.fillText(left.toFixed(1), e.x, e.y - e.r - 30);
+      ctx.restore();
+      bob += (Math.random() - 0.5) * 5 * k; jx = (Math.random() - 0.5) * 5 * k;
+      if (Math.random() < dt * (6 + 20 * k)) smoke(e.x + (Math.random() - 0.5) * e.r * 1.6, e.y + (Math.random() - 0.5) * e.r, 5, true, 0, -10);
+      if (Math.random() < dt * (4 + 16 * k)) sparks(e.x + (Math.random() - 0.5) * e.r * 1.6, e.y + (Math.random() - 0.5) * e.r, 3);
+      if (!e.klaxT || now - e.klaxT > 900 - 600 * k) { e.klaxT = now; sfxAt("klaxon", e.x, e.y); }
+    }
+    // an aircraft's selection ring sits round it at its own height (over the ground units it flies above)
+    const asel = G.sel.has(e.id) ? selCol(e) : G.hover === e ? "rgba(255,255,255,.55)" : null;
+    // (the oblique view: drawn at its flying height over its ground point, picked where it is drawn)
+    const ly = OV.lift(e);
+    if (asel) { R.ellipse(ctx, e.x, e.y - ly + bob + 2, e.r + 3, (e.r + 3) * 0.75, null, "rgba(0,0,0,.5)", 3.4); R.ellipse(ctx, e.x, e.y - ly + bob + 2, e.r + 3, (e.r + 3) * 0.75, null, asel, 1.8); }
+    if (OV.on) { const b = OV.unitBox(e, e.x, e.y); OV.addBox(e, b[0], b[1], b[2], b[3]); }
+    if (OV.on && OV.hasUnit(e.kind)) {
+      drawUnitBody(ctx, e, col, now, t, true);
+      if (e.markUntil > now) markGlyph(e, t);
+      continue;
+    }
+    ctx.save(); ctx.translate(e.x + jx, e.y - ly + bob); ctx.scale(1, R.TILT); ctx.rotate(e.face);
+    if (e.kind === "roc" && (e.fl & (1 << 18))) ctx.scale(0.86, 0.86);
+    R.setShotAge(e.fireT ? (performance.now() - e.fireT) / 1000 : 99); bossDraw(e);
+    if (e.aaT) {
+      // the anti-air turret turns quickly toward its mark (angle kept relative to the hull), back to the bow when idle
+      const goal = now - e.aaT < 4000 ? e.aaA - e.face : 0; if (e.aaRel == null) e.aaRel = 0;
+      const da = Math.atan2(Math.sin(goal - e.aaRel), Math.cos(goal - e.aaRel));
+      e.aaRel += Math.max(-dt * 9, Math.min(dt * 9, da));
+      R.setAim(e.aaRel, (now - e.aaT) / 1000);
+    }
+    R.unit(ctx, e.kind, col, e.anim + e.id, e.fl, t + e.id * 0.37, e.turret != null ? e.turret - e.face : 0);
+    hitFlash(e, col, now, t);
+    R.setShotAge(99); if (e.aaT) R.setAim(0, 99);
+    if (sd && Math.sin(t * 18) > 0) {                         // flashing red warning lamps along the hull
+      for (const lx of [-e.r * 0.8, 0, e.r * 0.8]) { R.circle(ctx, lx, 0, 7, "rgba(255,40,20,.35)"); R.circle(ctx, lx, 0, 3, "#ff3a1a", "#fff", 0.8); }
+    }
+    ctx.restore();
+    if (e.markUntil > now) markGlyph(e, t);
+    if (e.kind !== "gyro" && D.units[e.kind].tags.includes("mech") && Math.random() < dt * 2) smoke(e.x - Math.cos(e.face) * e.r * 1.2, e.y - Math.sin(e.face) * e.r * 1.2, 3, false, -Math.cos(e.face) * 8, -6);
+  }
+}
+// what the shots in flight, the heal beams and the arcs light this frame (dusk and night): shells, rockets and orbs
+// light the ground under them as they go; nothing in the fog
+function effectLights(now) {
+  for (const s of G.shots) {
+    const p = (now - s.t0) / s.dur;
+    if (p < 0 || p >= 1) continue;
+    const x = s.x1 + (s.x2 - s.x1) * p, y = s.y1 + (s.y2 - s.y1) * p;
+    if (s.w === "glimmer") { const hh = Math.sin(p * Math.PI) * 40; if (isVisible(x, y)) LIGHT.add(x, y - hh, y, 52, "#c8ffa8", 0.75); }
+    else if (s.w === "cannon" || s.w === "rocket") { const gy = y + (s.hz || 12); if (isVisible(x, gy)) LIGHT.add(x, y, gy, s.w === "cannon" ? 34 : 28, "#ffb050", 0.55, { glow: false }); }
+    else if (s.w === "chainArc" && isVisible(s.x2, s.y2)) LIGHT.add(s.x2, s.y2 - 8, s.y2, 44, "#d8a8ff", 0.7 * (1 - p));
+  }
+  for (const b of G.beams) {
+    const eb = G.ents.get(b.b), a = 1 - (now - b.t0) / 450;
+    if (eb && a > 0 && entVisible(eb)) LIGHT.add(eb.x, eb.y - 10, eb.y, 36, "#a0ffb0", 0.55 * a, { glow: false });
+  }
+}
+// heal beams and lightning bolts
+function drawBeams(now) {
+  G.beams = G.beams.filter((b) => now - b.t0 < 450);
+  for (const b of G.beams) {
+    const ea = G.ents.get(b.a), eb = G.ents.get(b.b); if (!ea || !eb) continue;
+    const a = 1 - (now - b.t0) / 450;
+    R.line(ctx, ea.x, ea.y, eb.x, eb.y, `rgba(${b.col},${0.55 * a})`, 3); R.line(ctx, ea.x, ea.y, eb.x, eb.y, `rgba(230,255,230,${0.8 * a})`, 1);
+    R.circle(ctx, eb.x, eb.y, eb.r + 4, `rgba(${b.col},${0.18 * a})`, `rgba(${b.col},${0.7 * a})`, 1.2);
+  }
+  G.bolts = G.bolts.filter((b) => now - b.t0 < 350);
+  for (const b of G.bolts) {
+    const a = 1 - (now - b.t0) / 350;
+    ctx.beginPath(); let px = b.x + Math.sin(b.seed) * 30, py = b.y - 260; ctx.moveTo(px, py);
+    for (let k = 1; k <= 8; k++) { px = b.x + (Math.sin(b.seed + k * 7.3) * 18) * (1 - k / 8); py = b.y - 260 + k * 32.5; ctx.lineTo(px, py); }
+    ctx.strokeStyle = `rgba(200,220,255,${a})`; ctx.lineWidth = 3; ctx.stroke(); ctx.strokeStyle = `rgba(255,255,255,${a})`; ctx.lineWidth = 1.2; ctx.stroke();
+  }
+}
+// particles: pass 0 moves and draws them all; pass 1 moves them all and draws those the light map lights (smoke,
+// debris); pass 2 draws the ones that make their own light (fire, sparks, flashes, rings, impacts) over the light map
+const LIT_PARTS = new Set(["smoke", "debris"]);
+function debrisFall(p, dt) { p.vz -= 260 * dt; p.z += p.vz * dt; if (p.z <= 0) { p.z = 0; p.vz = -p.vz * 0.3; p.vx *= 0.5; p.vy *= 0.5; } }
+function drawParticles(dt, vis, pass) {
+  const parts = G.particles, upd = pass !== 2;
+  let w = 0;
+  for (let i = 0; i < parts.length; i++) {
+    const p = parts[i];
+    if (upd) {
+      p.life += dt;
+      if (p.life >= p.max) continue;
+      parts[w++] = p;
+    }
+    if (p.life < 0) continue;                                  // (a delayed one: a bullet's impact waits for the tracer)
+    if (upd) { p.x += (p.vx || 0) * dt; p.y += (p.vy || 0) * dt; }
+    if (!vis(p.x, p.y, 30)) continue;
+    if (pass && (pass === 1) !== LIT_PARTS.has(p.type)) continue;
+    const f = p.life / p.max;
+    if (p.type === "smoke") {
+      p.vx *= 0.98;
+      R.circle(ctx, p.x, p.y, p.r + p.gr * f, `rgba(${p.col[0]},${p.col[1]},${p.col[2]},${0.45 * (1 - f)})`);
+    } else if (p.type === "fire") {
+      p.vx *= 0.9; p.vy *= 0.9;
+      R.circle(ctx, p.x, p.y, p.r * (1 - f * 0.5), `rgba(255,${150 + 100 * (1 - f) | 0},${60 * (1 - f) | 0},${0.85 * (1 - f)})`);
+    } else if (p.type === "spark") {
+      R.line(ctx, p.x, p.y, p.x - p.vx * 0.03, p.y - p.vy * 0.03, `rgba(${p.col},${1 - f})`, 1.3);
+    } else if (p.type === "flash") {
+      R.circle(ctx, p.x, p.y, p.r * (0.6 + f), `rgba(255,240,200,${0.7 * (1 - f)})`);
+    } else if (p.type === "ring") {                          // a blast's shock ring racing out along the ground
+      R.ellipse(ctx, p.x, p.y, p.r * (0.3 + f), p.r * (0.3 + f) * 0.8, null, `rgba(255,230,180,${0.5 * (1 - f)})`, 2.5 * (1 - f) + 0.5);
+    } else if (p.type === "debris") {
+      if (upd) debrisFall(p, dt);
+      const a = 1 - Math.max(0, f - 0.7) / 0.3;
+      ctx.globalAlpha = a; ctx.fillStyle = p.col;
+      ctx.fillRect(p.x - p.r, p.y - p.z - p.r * 0.6, p.r * 2, p.r * 1.2);
+      ctx.globalAlpha = 1;
+    } else if (p.type === "impact") {                        // a bullet hitting: a hot pin-prick and a short flare
+      R.circle(ctx, p.x, p.y, p.r * (0.7 - f * 0.35), `rgba(255,${230 - 80 * f | 0},150,${0.5 * (1 - f)})`);
+    }
+  }
+  if (upd) parts.length = w;
+}
 function frame(now) {
   requestAnimationFrame(frame);
   if (!G) return;
   G.loop = true;
   const dt = Math.min(0.05, (now - lastFrame) / 1000);
   lastFrame = now;
+  G.flashN = 0;
   const t = now / 1000;
-  // camera scroll
-  const sp = 1000 * dt / G.zoom;
+  // camera scroll: eases in over a quarter of a second (a nudge to the edge moves the view a little, holding it
+  // there pans at full speed) and eases out when released
   const m = G.mouse;
   const edge = (m.in || LOCK.locked) && !mmDrag && !G.drag && document.hasFocus();
   const out = !LOCK.locked && m.out && document.hasFocus() ? m.out : null;
-  if (G.keys.ArrowLeft || (edge && m.x <= 4) || (out && out.dx < 0)) G.cam.x -= sp;
-  if (G.keys.ArrowRight || (edge && m.x >= innerWidth - 5) || (out && out.dx > 0)) G.cam.x += sp;
-  if (G.keys.ArrowUp || (edge && m.y <= 4) || (out && out.dy < 0)) G.cam.y -= sp;
-  if (G.keys.ArrowDown || (edge && m.y >= innerHeight - 5) || (out && out.dy > 0)) G.cam.y += sp;
+  const px = (G.keys.ArrowRight || (edge && m.x >= innerWidth - 5) || (out && out.dx > 0) ? 1 : 0) - (G.keys.ArrowLeft || (edge && m.x <= 4) || (out && out.dx < 0) ? 1 : 0);
+  const py = (G.keys.ArrowDown || (edge && m.y >= innerHeight - 5) || (out && out.dy > 0) ? 1 : 0) - (G.keys.ArrowUp || (edge && m.y <= 4) || (out && out.dy < 0) ? 1 : 0);
+  const pv = G.panV || (G.panV = [0, 0]), acc = Math.min(1, dt * 7);
+  pv[0] += (px - pv[0]) * (px ? acc : Math.min(1, dt * 14)); pv[1] += (py - pv[1]) * (py ? acc : Math.min(1, dt * 14));
+  if (Math.abs(pv[0]) < 0.01 && !px) pv[0] = 0;
+  if (Math.abs(pv[1]) < 0.01 && !py) pv[1] = 0;
+  if (pv[0] || pv[1]) { const sp = 1100 * dt / G.zoom; G.cam.x += pv[0] * sp; G.cam.y += pv[1] * sp; }
+  // smooth zoom toward the wheel's target, about the point under the cursor
+  if (G.zoomT != null) {
+    const [ax, ay] = G.zoomAt || [innerWidth / 2, innerHeight / 2], [wx0, wy0] = toWorld(ax, ay);
+    G.zoom += (G.zoomT - G.zoom) * Math.min(1, dt * 16);
+    if (Math.abs(G.zoomT - G.zoom) < 0.002) { G.zoom = G.zoomT; G.zoomT = null; }
+    G.cam.z = UIK * G.zoom; G.cam.x = wx0 - ax / G.cam.z; G.cam.y = wy0 - ay / G.cam.z;
+  }
   clampCam();
   // interpolation
   const k = Math.max(0, Math.min(1, (now - G.snapT) / (G.snapIv || 100)));
@@ -2617,34 +3495,37 @@ function frame(now) {
   const [mwx, mwy] = toWorld(m.x, m.y);
   G.hover = m.in && m.canvas ? entAt(mwx, mwy) : null;
 
-  const dpr = devicePixelRatio, z = G.cam.z;
+  const dpr = devicePixelRatio, z = G.cam.z, ft0 = performance.now();
+  if (OV.on) { OV.beginFrame(z * dpr); OV.beginBoxes(); }
+  const lit = LIGHT.begin(now);           // the oblique view lit by the hour (lighting.js): not by day, not top-down
+  let obAfter = null;
   ctx.setTransform(1, 0, 0, 1, 0, 0);
   ctx.fillStyle = "#0b0806"; ctx.fillRect(0, 0, canvas.width, canvas.height);
-  ctx.setTransform(z * dpr, 0, 0, z * dpr, -G.cam.x * z * dpr, -G.cam.y * z * dpr);
+  // camera shake from a big blast nearby: a quick decaying jitter of the whole world layer (screen pixels)
+  let shx = 0, shy = 0;
+  if (G.shake > 0.05) { shx = (Math.random() - 0.5) * G.shake * 2; shy = (Math.random() - 0.5) * G.shake * 2; G.shake *= Math.exp(-dt * 9); } else G.shake = 0;
+  ctx.setTransform(z * dpr, 0, 0, z * dpr, (-G.cam.x * z + shx) * dpr, (-G.cam.y * z + shy) * dpr);
   const vx0 = G.cam.x, vy0 = G.cam.y, vw = viewW(), vh = viewH();
   const sx = Math.max(0, vx0), sy = Math.max(0, vy0);
   const sw = Math.min(G.w * T, vx0 + vw) - sx, sh = Math.min(G.h * T, vy0 + vh) - sy;
   if (sw > 0 && sh > 0) ctx.drawImage(G.terrainCanvas, sx, sy, sw, sh, sx, sy, sw, sh);
+  // volcanic maps: the terrain's glow layer (lava, embers, hot cracks) laid over it additively, slowly pulsing
+  if (sw > 0 && sh > 0 && G.terrainCanvas.glow) {
+    const gl = G.terrainCanvas.glow, gs = gl.width / (G.w * T);
+    ctx.globalCompositeOperation = "lighter"; ctx.globalAlpha = 0.575 + 0.125 * Math.sin(now / 1400);
+    ctx.drawImage(gl, sx * gs, sy * gs, sw * gs, sh * gs, sx, sy, sw, sh);
+    ctx.globalAlpha = 1; ctx.globalCompositeOperation = "source-over";
+  }
   const vis = (x, y, pad) => x + pad > vx0 && x - pad < vx0 + vw && y + pad > vy0 && y - pad < vy0 + vh;
 
-  // Bloom: a soft, glowing moss layer (drawn under buildings and units)
+  // Bloom: a translucent, luminous living net laid over the ground, with rising spore motes (drawn under buildings
+  // and units; only the part on screen, as the layer is as big as the map)
   if (G.bloomVer) {
-    if (G.bloomDrawn !== G.bloomVer) { G.bloomDrawn = G.bloomVer; G.bloomLayer = R.bloomLayer(G.bloomCanvas, G.w, G.h, T, G.seed); }
-    // only the part on screen (the layer is as big as the map)
-    const bs = G.bloomLayer.width / (G.w * T);
-    if (sw > 0 && sh > 0) ctx.drawImage(G.bloomLayer, sx * bs, sy * bs, sw * bs, sh * bs, sx, sy, sw, sh);
+    if (G.bloomDrawn !== G.bloomVer) { G.bloomDrawn = G.bloomVer; G.bloomLayer = R.bloomLayer(G.bloomCanvas, G.w, G.h, T, G.seed, G.terrainCanvas); }
+    if (sw > 0 && sh > 0) R.bloomDraw(ctx, G.bloomLayer, T, sx, sy, sw, sh, now);
   }
-  // incoming mortar shells: a glowing ring on the ground that tightens as the shell falls
-  G.targets = G.targets.filter((m) => now - m.t0 < m.dur);
-  for (const m of G.targets) {
-    if (!vis(m.x, m.y, 60)) continue;
-    const f = (now - m.t0) / m.dur, R0 = 1.4 * T;
-    const pulse = 0.5 + 0.5 * Math.sin(now / 90);
-    const lc = m.col === "lightning";
-    R.circle(ctx, m.x, m.y, m.r || R0, lc ? `rgba(120,160,255,${0.12 + 0.08 * pulse})` : `rgba(255,120,60,${0.1 + 0.08 * pulse})`, lc ? `rgba(170,200,255,${0.6 + 0.3 * pulse})` : `rgba(255,170,90,${0.55 + 0.3 * pulse})`, 1.6);
-    R.circle(ctx, m.x, m.y, (m.r || R0) * (1 - f) + 3, null, lc ? "rgba(220,235,255,.85)" : "rgba(255,230,160,.8)", 1.4);
-    R.line(ctx, m.x - 7, m.y, m.x + 7, m.y, "rgba(255,200,120,.8)", 1.2); R.line(ctx, m.x, m.y - 7, m.x, m.y + 7, "rgba(255,200,120,.8)", 1.2);
-  }
+  // tracks in the snow: on the ground, under the decals, units and their shadows (tracks.js)
+  TRACKS.draw(ctx, [vx0, vy0, vw, vh], { now: (G.tick || 0) * 1000 / (G.hz || 30), lit, trees: OV.on ? G.treeAt : null });
   // decals
   G.decals = G.decals.filter((d) => now - d.t < (d.life || 30000));
   for (const d of G.decals) {
@@ -2652,7 +3533,12 @@ function frame(now) {
     const a = Math.max(0, 1 - (now - d.t) / (d.life || 30000));
     ctx.globalAlpha = a;
     if (d.kind === "fireground" || d.kind === "inferno" || d.kind === "overdrive") { bossDecal(d, now, dt); ctx.globalAlpha = 1; continue; }
-    if (d.kind === "rubble") {
+    if (d.kind === "flare") { ctx.globalAlpha = 1; flareDecal(d, now); continue; }
+    if (d.kind === "scorch") {
+      ctx.globalAlpha = Math.min(1, a * 1.6) * 0.85;
+      const sp = R.scorchSprite(d.seed);
+      ctx.drawImage(sp, d.x - d.r, d.y - d.r * 0.8, d.r * 2, d.r * 1.6);
+    } else if (d.kind === "rubble") {
       R.ellipse(ctx, d.x, d.y, d.r, d.r * 0.85, "rgba(30,24,18,.7)");
       for (let i = 0; i < 14; i++) { const hx = Math.sin(i * 12.9 + d.x) * d.r * 0.7, hy = Math.cos(i * 7.3 + d.y) * d.r * 0.6; R.rrect(ctx, d.x + hx, d.y + hy, 6 + (i % 3) * 3, 4 + (i % 2) * 3, 1, i % 3 ? "#5b2619" : "#4a4a4f"); }
     } else if (d.kind === "bloomheal") {
@@ -2695,20 +3581,47 @@ function frame(now) {
       for (let k = 0; k < 6; k++) { const life = ((now / 1600) + k / 6) % 1; R.circle(ctx, d.x + Math.sin(k * 3.7) * d.r * 0.6, d.y + Math.cos(k * 2.1) * d.r * 0.5 - life * 14, 1.8, `rgba(200,220,110,${0.7 * (1 - life)})`); }
     } else if (d.kind === "vines") {
       for (let k = 0; k < 14; k++) { const a = k / 14 * R.TAU, r1 = d.r * (0.3 + (k % 3) * 0.25); ctx.beginPath(); ctx.moveTo(d.x, d.y); ctx.quadraticCurveTo(d.x + Math.cos(a + 0.5) * r1 * 0.6, d.y + Math.sin(a + 0.5) * r1 * 0.6, d.x + Math.cos(a) * r1, d.y + Math.sin(a) * r1); ctx.strokeStyle = "rgba(80,160,50,.8)"; ctx.lineWidth = 2; ctx.stroke(); }
+    } else if (d.kind === "wreck") {
+      drawWreck(d, now, dt);
+      ctx.globalAlpha = 1; continue;
     } else if (d.kind === "scrap") {
+      // a machine's wreck: a charred hulk with buckled plates, embers and a thread of smoke for its first seconds
+      const age = (now - d.t) / 1000;
       R.ellipse(ctx, d.x, d.y, d.r, d.r * 0.8, "rgba(20,16,12,.6)");
-      for (let i = 0; i < 6; i++) R.line(ctx, d.x + Math.sin(i * 3.1) * d.r * 0.6, d.y + Math.cos(i * 2.3) * d.r * 0.5, d.x + Math.sin(i * 3.1 + 1) * d.r * 0.6, d.y + Math.cos(i * 2.3 + 1) * d.r * 0.5, "#6e5a3a", 2);
+      R.rrect(ctx, d.x - d.r * 0.55, d.y - d.r * 0.35, d.r * 1.1, d.r * 0.7, 3, "#2a2622", "#0e0c0a", 1);
+      for (let i = 0; i < 6; i++) R.line(ctx, d.x + Math.sin(i * 3.1) * d.r * 0.6, d.y + Math.cos(i * 2.3) * d.r * 0.5, d.x + Math.sin(i * 3.1 + 1) * d.r * 0.6, d.y + Math.cos(i * 2.3 + 1) * d.r * 0.5, i % 2 ? "#6e5a3a" : "#4a4a50", 2);
+      if (age < 6) {
+        const k = 1 - age / 6;
+        for (let i = 0; i < 3; i++) R.circle(ctx, d.x + Math.sin(i * 2.7) * d.r * 0.3, d.y + Math.cos(i * 1.9) * d.r * 0.2, 1.6, `rgba(255,${120 + 60 * Math.sin(now / 90 + i) | 0},40,${0.8 * k})`);
+        if (Math.random() < dt * 5 * k) smoke(d.x, d.y - 3, 3 + d.r * 0.15, true, 2, -14);
+        if (isVisible(d.x, d.y)) LIGHT.add(d.x, d.y - 4, d.y, 30 + d.r, "#ff8a3a", 0.55 * k * (0.85 + 0.15 * Math.sin(now / 80 + d.x)), { glow: false });
+      }
     } else {
+      // a fallen soldier or beast: a dark stain, a sprawled body in its owner's colour, a dropped weapon
       ctx.save(); ctx.translate(d.x, d.y); ctx.rotate(d.face);
-      R.ellipse(ctx, 0, 0, 7, 4, "rgba(60,20,15,.55)"); R.ellipse(ctx, 0, 0, 5, 3, d.col); R.circle(ctx, 5, 0, 2.5, "#222");
+      R.ellipse(ctx, 1, 1, 9, 6, "rgba(50,16,12,.45)");
+      R.ellipse(ctx, 0, 0, 5.5, 3.4, d.col, "rgba(0,0,0,.55)", 0.8);
+      R.circle(ctx, 5.5, 0.5, 2.4, "#3a2a1e", "rgba(0,0,0,.5)", 0.6);
+      R.line(ctx, -5, 2.5, 2, 6, "#4a3826", 1.4);
       ctx.restore();
     }
     ctx.globalAlpha = 1;
   }
 
+  // incoming mortar shells: a glowing ring on the ground that tightens as the shell falls
+  G.targets = G.targets.filter((m) => now - m.t0 < m.dur);
+  for (const m of G.targets) {
+    if (!vis(m.x, m.y, 60)) continue;
+    const f = (now - m.t0) / m.dur, R0 = 1.4 * T;
+    const pulse = 0.5 + 0.5 * Math.sin(now / 90);
+    const lc = m.col === "lightning";
+    R.circle(ctx, m.x, m.y, m.r || R0, lc ? `rgba(120,160,255,${0.12 + 0.08 * pulse})` : `rgba(255,120,60,${0.1 + 0.08 * pulse})`, lc ? `rgba(170,200,255,${0.6 + 0.3 * pulse})` : `rgba(255,170,90,${0.55 + 0.3 * pulse})`, 1.6);
+    R.circle(ctx, m.x, m.y, (m.r || R0) * (1 - f) + 3, null, lc ? "rgba(220,235,255,.85)" : "rgba(255,230,160,.8)", 1.4);
+    R.line(ctx, m.x - 7, m.y, m.x + 7, m.y, "rgba(255,200,120,.8)", 1.2); R.line(ctx, m.x, m.y - 7, m.x, m.y + 7, "rgba(255,200,120,.8)", 1.2);
+  }
   // resources
   for (const e of G.ents.values()) {
-    if (!e.isRes || !vis(e.x, e.y, 60)) continue;
+    if (!e.isRes || !vis(e.x, e.y, 60) || (OV.on && OV.hasProp(e.kind))) continue;     // (oblique art: in the depth-sorted pass)
     if (e.kind === "coal") R.coal(ctx, e.x, e.y, Math.min(1, e.hp / e.maxhp), t, e.id);
     else R.vent(ctx, e.x, e.y, Math.min(1, e.hp / e.maxhp), t);
   }
@@ -2718,18 +3631,24 @@ function frame(now) {
     const live = G.ents.get(id);
     if (live && entVisible(live)) continue;
     if (!vis(g.x, g.y, g.w * T)) continue;
+    if (OV.on && OV.hasBld(g.kind)) { OV.drawBuilding(ctx, { kind: g.kind, ox: g.ox, oy: g.oy, w: g.w, id: id, face: 0 }, myColor(g.owner), now, { ghost: true }); continue; }
     ctx.save(); ctx.translate(g.ox * T, g.oy * T);
     R.building(ctx, g.kind, myColor(g.owner), g.w * T, 0, { face: 0, fl: 0 });
     ctx.restore();
   }
   ctx.globalAlpha = 1;
-  // selection circles (under)
+  // selection marks under buildings (a unit's ring is drawn with its shadow, R.unitDecor)
   for (const id of G.sel) {
     const e = G.ents.get(id);
-    if (!e || e.isRes || !entVisible(e)) continue;
-    const col = e.owner === G.me ? "#6f6" : isFriend(e.owner) ? "#6cf" : "#f55";      // own / ally / everyone else
-    if (e.isBld) { ctx.strokeStyle = col; ctx.lineWidth = 2; ctx.strokeRect(e.ox * T - 2, e.oy * T - 2, e.w * T + 4, e.h * T + 4); }
-    else R.ellipse(ctx, e.x, e.y + 2, e.r + 3, (e.r + 3) * 0.8, null, col, 1.6);
+    if (!e || !e.isBld || !entVisible(e)) continue;
+    selFootprint(e, selCol(e), t);
+  }
+  if (G.hover && G.hover.isBld && !G.sel.has(G.hover.id) && entVisible(G.hover)) selFootprint(G.hover, "rgba(255,255,255,.5)", t);
+  // the reach of a selected or hovered defence (yours gold, anyone else's red)
+  for (const e of new Set([...selected(), G.hover])) {
+    if (!e || !e.isBld || !entVisible(e) || (e.extra && e.extra.p !== undefined)) continue;
+    const rg = D.buildings[e.kind] && D.buildings[e.kind].range;
+    if (rg) rangeRing(e.x, e.y, rg * T, isAlly(e.owner) ? "255,220,120" : "255,90,70", G.sel.has(e.id) ? 1 : 0.6);
   }
   // buildings
   const blds = [...G.ents.values()].filter((e) => e.isBld && vis(e.x, e.y, e.w * T) && entVisible(e)).sort((a, b) => a.y - b.y);
@@ -2741,60 +3660,9 @@ function frame(now) {
     if (!au || e.owner !== G.me || (e.extra && e.extra.p !== undefined)) continue;
     auraRing(e.x, e.y, au.radius * T, auraHL, t);
   }
-  for (const e of blds) {
-    const s = e.w * T, col = e.neutral ? (e.extra && e.extra.ctrl != null ? myColor(e.extra.ctrl) : "#8a8a8a") : myColor(e.owner);
-    ctx.save(); ctx.translate(e.ox * T, e.oy * T);
-    const cons = e.extra && e.extra.p !== undefined;
-    if (cons) {
-      const p = e.extra.p / 100;
-      ctx.save(); ctx.beginPath(); ctx.rect(-60, s - (s * 2.2) * p, s + 120, (s * 2.2) * p + 10); ctx.clip();
-      R.building(ctx, e.kind, col, s, t, { face: e.face, fl: e.fl });
-      ctx.restore();
-      ctx.globalAlpha = 0.25; R.building(ctx, e.kind, col, s, 0, { face: 0, fl: 0 }); ctx.globalAlpha = 1;
-      if (D.buildings[e.kind].faction !== "court") R.scaffold(ctx, s, p);
-      else for (let i = 0; i < 3; i++) R.circle(ctx, s * (0.2 + 0.3 * i), s - 6 - Math.sin(t * 3 + i) * 3, 3, "rgba(170,240,150,.7)");
-    } else {
-      if (e.fl & (1 << 16)) ctx.globalAlpha = e.owner === G.me ? 0.5 : 0.35 + 0.2 * Math.sin(t * 8);
-      R.setShotAge(e.fireT ? (performance.now() - e.fireT) / 1000 : 99); bossDraw(e);
-      // fl 64 = producing / researching (not while paused for supply): each building shows its own working cue;
-      // qk / qp: what it is making and how far along; wl: a temporary building's remaining life (Thornwall grows / withers)
-      const wq = e.extra && e.extra.q && !e.extra.qw ? e.extra.q[0] : null;
-      const em = R.building(ctx, e.kind, col, s, t + e.id, { face: e.face, fl: e.fl | (wq ? 64 : 0), ch: e.extra && e.extra.ch, cc: e.extra && e.extra.cc, dry: e.extra && e.extra.dry,
-        cp: e.extra && e.extra.cp, cc2: e.extra && e.extra.cpp != null ? myColor(e.extra.cpp) : undefined, qk: wq ? wq[0] : undefined, qp: wq ? wq[1] : 0, wl: e.extra && e.extra.wl });
-      R.setShotAge(99);
-      ctx.globalAlpha = 1;
-      for (const [px, py, inten] of em) {
-        if (inten < 0) { if (Math.random() < -inten * dt * 30) steam(e.ox * T + px, e.oy * T + py); }
-        else if (Math.random() < inten * dt * 5) smoke(e.ox * T + px, e.oy * T + py, 5 * inten + 2, inten > 0.9, 4, -14);
-      }
-      if (e.hp < e.maxhp * 0.5 && Math.random() < dt * 6) {
-        const fx = e.ox * T + s * (0.2 + Math.random() * 0.6), fy = e.oy * T + s * (0.2 + Math.random() * 0.6);
-        addP({ type: "fire", x: fx, y: fy, vx: 0, vy: -20, life: 0, max: 0.5, r: 4 }); smoke(fx, fy, 6, true);
-      }
-    }
-    ctx.restore();
-  }
+  if (!OV.on) for (const e of blds) drawBld(e, now, t, dt);
   // over your town halls: workers on each resource / how many saturate it
-  for (const e of blds) {
-    const sat = e.owner === G.me && e.extra && e.extra.sat;
-    if (!sat || (!sat[1] && !sat[3])) continue;
-    const parts = [];
-    if (sat[1]) parts.push(["⬢", sat[0], sat[1], "#e6e0d4"]);
-    if (sat[3]) parts.push(["◆", sat[2], sat[3], "#8ff"]);
-    ctx.save();
-    ctx.font = "bold 12px Cinzel, serif"; ctx.textBaseline = "middle";
-    const items = parts.map(([ic, n, full, c]) => ({ txt: `${ic} ${n}/${full}`, c, st: n > full ? "#ffb060" : n === full ? "#9f9" : "#fff" }));
-    const w = items.reduce((a, it) => a + ctx.measureText(it.txt).width + 12, 0);
-    let x = e.x - w / 2, y = e.oy * T - 34;
-    R.rrect(ctx, x - 4, y - 9, w + 4, 18, 5, "rgba(15,12,8,.72)", "rgba(236,208,138,.5)", 1);
-    for (const it of items) {
-      ctx.fillStyle = it.c; ctx.fillText(it.txt.slice(0, 1), x + 2, y);
-      const iw = ctx.measureText(it.txt.slice(0, 1) + " ").width;
-      ctx.fillStyle = it.st; ctx.fillText(it.txt.slice(2), x + 2 + iw, y);
-      x += ctx.measureText(it.txt).width + 12;
-    }
-    ctx.restore();
-  }
+  if (!OV.on) satLabels(blds);
   // units
   const allUnits = [...G.ents.values()].filter((e) => !e.isBld && !e.isRes && vis(e.x, e.y, 60) && entVisible(e)).sort((a, b) => a.y - b.y);
   const units = allUnits;
@@ -2803,179 +3671,44 @@ function frame(now) {
   // aircraft shadows are drawn on the ground before ground units
   for (const e of air) {
     const low = (e.kind === "roc" && (e.fl & (1 << 18)) ? 0.35 : 1) * (e.alt ?? 1);   // diving / a dragon landing: shadow closes in under it
-    R.circle(ctx, e.x + 18 * low, e.y + 26 * low, e.r * 0.85, "rgba(0,0,0,.25)", myColor(e.owner) + "99", 1.4);       // a round shadow ringed in the owner's colour
+    if (OV.on) obAirShadow(e, now);
+    else R.airShadow(ctx, e, myColor(e.owner), low);            // its shape on the ground, ringed in the owner's colour
   }
-  for (const e of allUnits.filter((e) => !e.air)) {
+  if (!OV.on) for (const e of allUnits.filter((e) => !e.air)) {
     const col = myColor(e.owner);
     if (e.fl & 1) e.anim += dt;
-    R.ellipse(ctx, e.x + 2, e.y + 3, e.r * 0.95, e.r * 0.7, "rgba(0,0,0,.28)");
-    if (!(e.fl & (1 << 16)) || e.owner === G.me) R.ellipse(ctx, e.x, e.y + 2, e.r + 2, (e.r + 2) * 0.72, null, myColor(e.owner) + "8c", 1.5);   // owner ring
-    ctx.save(); ctx.translate(e.x, e.y); ctx.rotate(e.face);
-    const sc = D.units[e.kind].tags.includes("infantry") ? 1.3 : 1;
-    ctx.scale(sc, sc);
-    if (e.fl & (1 << 16)) {
-      ctx.globalAlpha = e.owner === G.me ? 0.4 : 0.3 + 0.2 * Math.sin(t * 9 + e.id);
-      ctx.translate(Math.sin(t * 13 + e.id) * 0.8, 0);
-    }
-    if ((e.fl & (1 << 19)) && e.owner === G.me && !D.units[e.kind].mites) ctx.globalAlpha = 0.55;      // your own decoys look ghostly (only to you)
-    R.setShotAge(e.fireT ? (performance.now() - e.fireT) / 1000 : 99); bossDraw(e);
-    if (e.kind === "behemoth") R.setRiderAge(e.riderT ? (performance.now() - e.riderT) / 1000 : 99);
-    R.unit(ctx, e.kind, col, e.anim + e.id, e.fl, t + e.id * 0.37, e.turret != null ? e.turret - e.face : 0);
-    R.setShotAge(99);
-    ctx.restore();
-    if (e.markUntil > now) markGlyph(e, t);
-    if (e.fl & (1 << 16)) R.ellipse(ctx, e.x, e.y, e.r * 1.4, e.r * 1.1, null, `rgba(170,220,255,${0.25 + 0.15 * Math.sin(t * 6)})`, 1);
-    if (e.fl & (1 << 24)) for (let k = 0; k < 6; k++) { const a = k / 6 * R.TAU + t; R.line(ctx, e.x + Math.cos(a) * e.r * 0.4, e.y + Math.sin(a) * e.r * 0.4, e.x + Math.cos(a + 0.6) * (e.r + 5), e.y + Math.sin(a + 0.6) * (e.r + 5), "rgba(90,170,60,.9)", 2); }
-    if (e.fl & (1 << 25)) R.ellipse(ctx, e.x, e.y + 3, e.r + 3, (e.r + 3) * 0.5, null, "rgba(120,200,255,.6)", 1.2);
-    if (e.fl & (1 << 26)) R.circle(ctx, e.x + e.r * 0.6, e.y - e.r * 0.6, 2.5, "rgba(170,255,80,.9)");
-    if (e.fl & (1 << 30)) bossWeakGlyph(e, t);
-    if (e.ab && e.ab.ward && e.ab.ward[0] > 0) drawWard(e, t, now);
-    // exhaust
-    if ((e.kind === "walker" || e.kind === "ironclad" || e.kind === "mortar") && Math.random() < dt * ((e.fl & 1) ? 7 : 1.5)) {
-      const back = e.kind === "walker" ? -5 : e.kind === "mortar" ? -14 : -16;
-      smoke(e.x + Math.cos(e.face) * back, e.y + Math.sin(e.face) * back, 3.5, e.kind === "ironclad", -Math.cos(e.face) * 10, -14);
-    }
-    if (isWorker(e) && (e.fl & 64) && Math.random() < dt * 5) sparks(e.x + Math.cos(e.face) * 10, e.y + Math.sin(e.face) * 10, 1);
+    // shadow, owner ring (not round an enemy's cloaked unit), selection / hover ring
+    R.unitDecor(ctx, e, col, { sel: G.sel.has(e.id) ? selCol(e) : null, hover: G.hover === e, ring: !(e.fl & (1 << 16)) || e.owner === G.me });
+    drawUnitBody(ctx, e, col, now, t, true);
+    unitAfter(e, t, now, dt);
   }
-  // shots & projectiles
-  G.shots = G.shots.filter((s) => now - s.t0 < s.dur);
-  for (const s of G.shots) {
-    const p = (now - s.t0) / s.dur;
-    if (s.tid != null) { const te = G.ents.get(s.tid); if (te) { s.x2 = te.x; s.y2 = te.y; } }     // homing: follows its target
-    if (s.w === "glimmer") {
-      // Glimmerwing witchfire: a lobbed, flickering orb with a sparkling trail
-      const x = s.x1 + (s.x2 - s.x1) * p, y = s.y1 + (s.y2 - s.y1) * p, hh = Math.sin(p * Math.PI) * 40;
-      R.ellipse(ctx, x, y, 4, 2.5, "rgba(0,0,0,.25)");
-      const g = ctx.createRadialGradient(x, y - hh, 1, x, y - hh, 11);
-      g.addColorStop(0, "rgba(255,255,230,1)"); g.addColorStop(0.35, "rgba(190,255,150,.9)"); g.addColorStop(1, "rgba(120,60,200,0)");
-      R.circle(ctx, x, y - hh, 11, g);
-      if (Math.random() < 0.8) addP({ type: "smoke", x: x + (Math.random() - 0.5) * 6, y: y - hh, vx: 0, vy: -6, life: 0, max: 0.6, r: 1.5, gr: 3, col: [200, 255, 170] });
-    } else if (s.w === "chainArc") {
-      const a = 1 - p; ctx.beginPath(); ctx.moveTo(s.x1, s.y1);
-      for (let k = 1; k < 6; k++) { const f = k / 6; ctx.lineTo(s.x1 + (s.x2 - s.x1) * f + (Math.random() - 0.5) * 10, s.y1 + (s.y2 - s.y1) * f + (Math.random() - 0.5) * 10); }
-      ctx.lineTo(s.x2, s.y2); ctx.strokeStyle = `rgba(230,170,255,${a})`; ctx.lineWidth = 2.2; ctx.stroke();
-    } else if (["thorn", "acid", "chain", "spore"].includes(s.w)) {
-      const a = 1 - p, col = { thorn: "150,230,90", acid: "170,255,80", chain: "230,170,255", spore: "255,230,160" }[s.w];
-      const hx = s.x1 + (s.x2 - s.x1) * Math.min(1, p * 1.3), hy = s.y1 + (s.y2 - s.y1) * Math.min(1, p * 1.3);
-      R.line(ctx, s.x1 + (s.x2 - s.x1) * Math.max(0, p * 1.3 - 0.25), s.y1 + (s.y2 - s.y1) * Math.max(0, p * 1.3 - 0.25), hx, hy, `rgba(${col},${a})`, s.w === "acid" ? 3 : 1.8);
-    } else if (s.w === "snipe" || s.w === "sniper") {
-      const a = 1 - p;
-      R.line(ctx, s.x1, s.y1, s.x2, s.y2, s.w === "snipe" ? `rgba(255,255,255,${a})` : `rgba(255,240,180,${a * 0.8})`, s.w === "snipe" ? 2.5 : 1.6);
-    } else if (s.w === "rifle" || s.w === "gatling" || s.w === "autocannon" || s.w === "mg") {
-      const a = 1 - p;
-      R.line(ctx, s.x1 + (s.x2 - s.x1) * Math.max(0, p - 0.3), s.y1 + (s.y2 - s.y1) * Math.max(0, p - 0.3), s.x1 + (s.x2 - s.x1) * Math.min(1, p + 0.4), s.y1 + (s.y2 - s.y1) * Math.min(1, p + 0.4),
-        `rgba(255,${s.w === "autocannon" ? 180 : 230},120,${a})`, s.w === "autocannon" ? 2.2 : 1.2);
-    } else {
-      const x = s.x1 + (s.x2 - s.x1) * p, y = s.y1 + (s.y2 - s.y1) * p;
-      const arc = s.w === "mortar" ? 90 : s.w === "grenade" ? 22 : 0;
-      const hgt = Math.sin(p * Math.PI) * arc;
-      if (arc) R.ellipse(ctx, x, y, 3, 2, "rgba(0,0,0,.35)");
-      if (s.w === "rocket") {
-        const wob = Math.sin(p * 30) * 2;
-        ctx.save(); ctx.translate(x, y + wob); ctx.rotate(s.ang);
-        R.rrect(ctx, -6, -1.5, 10, 3, 1, "#8a6a2a"); R.circle(ctx, -7, 0, 2.5, "rgba(255,180,80,.9)");
-        ctx.restore();
-        if (Math.random() < 0.7) addP({ type: "smoke", x: x - Math.cos(s.ang) * 8, y: y - Math.sin(s.ang) * 8, vx: 0, vy: -4, life: 0, max: 0.8, r: 2, gr: 6, col: [190, 185, 175] });
-      } else if (s.w === "seed") {
-        const hh = Math.sin(p * Math.PI) * 70;
-        R.ellipse(ctx, x, y, 3, 2, "rgba(0,0,0,.3)");
-        R.circle(ctx, x, y - hh, 4, "#7a4bb8", "rgba(220,180,255,.9)", 1.2);
-      } else if (s.w === "cannon") {
-        R.circle(ctx, x, y, 3, "#222", "#ffb347", 1);
-      } else {
-        R.circle(ctx, x, y - hgt, s.w === "mortar" ? 4.5 : 2.6, "#1a1a1a", "#555", 1);
-        if (s.w === "grenade" || s.w === "mortar") R.circle(ctx, x + 1, y - hgt - 2, 1.2, "#ffcc55");
-      }
-    }
+  else obAfter = obliquePass(blds, allUnits.filter((e) => !e.air), now, t, dt, vis);
+  // shots, aircraft, beams and bolts, particles. In the oblique view at dusk and at night (lighting.js) the light map
+  // goes over what is lit (the sorted pass, aircraft, smoke and debris) and what makes its own light is drawn after it
+  // (tracers and shells, beams, bolts, fire, sparks, flashes); otherwise in the usual order
+  if (!lit) {
+    drawShots(now);
+    drawAir(air, now, t, dt);
+    drawBeams(now);
+    drawParticles(dt, vis, 0);
+    obAfter && obAfter();
+  } else {
+    drawAir(air, now, t, dt);
+    drawParticles(dt, vis, 1);
+    effectLights(now);
+    LIGHT.apply(ctx, { glow: G.terrainCanvas.glow, mapW: G.w * T, mapH: G.h * T, view: [vx0, vy0, vw, vh] });
+    drawShots(now);
+    drawBeams(now);
+    drawParticles(dt, vis, 2);
+    obAfter && obAfter();
   }
-  // aircraft fly above everything on the ground
-  for (const e of air) {
-    const col = myColor(e.owner);
-    e.anim += dt;
-    let bob = Math.sin(t * 1.6 + e.id) * 1.5, jx = 0;
-    const fuse = e.ab && e.ab.fuse, sd = fuse && D.units[e.kind].selfDestruct;
-    if (sd) {
-      // self-destruct countdown: a pulsing blast ring on the ground, a shaking hull, klaxons, fire and smoke
-      const left = Math.max(0, fuse[0]), k = 1 - left / fuse[1], pulse = 0.5 + 0.5 * Math.sin(t * (8 + k * 22));
-      const rr = sd.radius * T;
-      ctx.save();
-      ctx.fillStyle = `rgba(255,40,20,${0.08 + 0.18 * k * pulse})`; ctx.beginPath(); ctx.arc(e.x, e.y, rr, 0, R.TAU); ctx.fill();
-      ctx.setLineDash([10, 7]); ctx.lineDashOffset = -t * 40;
-      ctx.strokeStyle = `rgba(255,70,40,${0.55 + 0.45 * pulse})`; ctx.lineWidth = 3; ctx.beginPath(); ctx.arc(e.x, e.y, rr, 0, R.TAU); ctx.stroke();
-      ctx.setLineDash([]);
-      ctx.strokeStyle = `rgba(255,200,80,${0.8 * pulse})`; ctx.lineWidth = 2; ctx.beginPath(); ctx.arc(e.x, e.y, rr * (1 - k) + 6, 0, R.TAU); ctx.stroke();
-      ctx.font = "bold 18px Cinzel, serif"; ctx.textAlign = "center"; ctx.lineWidth = 4; ctx.strokeStyle = "#000"; ctx.fillStyle = pulse > 0.5 ? "#ff5a3a" : "#ffd27a";
-      ctx.strokeText(left.toFixed(1), e.x, e.y - e.r - 30); ctx.fillText(left.toFixed(1), e.x, e.y - e.r - 30);
-      ctx.restore();
-      bob += (Math.random() - 0.5) * 5 * k; jx = (Math.random() - 0.5) * 5 * k;
-      if (Math.random() < dt * (6 + 20 * k)) smoke(e.x + (Math.random() - 0.5) * e.r * 1.6, e.y + (Math.random() - 0.5) * e.r, 5, true, 0, -10);
-      if (Math.random() < dt * (4 + 16 * k)) sparks(e.x + (Math.random() - 0.5) * e.r * 1.6, e.y + (Math.random() - 0.5) * e.r, 3);
-      if (!e.klaxT || now - e.klaxT > 900 - 600 * k) { e.klaxT = now; sfxAt("klaxon", e.x, e.y); }
-    }
-    ctx.save(); ctx.translate(e.x + jx, e.y + bob); ctx.rotate(e.face);
-    if (e.kind === "roc" && (e.fl & (1 << 18))) ctx.scale(0.86, 0.86);
-    R.setShotAge(e.fireT ? (performance.now() - e.fireT) / 1000 : 99); bossDraw(e);
-    if (e.aaT) {
-      // the anti-air turret turns quickly toward its mark (angle kept relative to the hull), back to the bow when idle
-      const goal = now - e.aaT < 4000 ? e.aaA - e.face : 0; if (e.aaRel == null) e.aaRel = 0;
-      const da = Math.atan2(Math.sin(goal - e.aaRel), Math.cos(goal - e.aaRel));
-      e.aaRel += Math.max(-dt * 9, Math.min(dt * 9, da));
-      R.setAim(e.aaRel, (now - e.aaT) / 1000);
-    }
-    R.unit(ctx, e.kind, col, e.anim + e.id, e.fl, t + e.id * 0.37, e.turret != null ? e.turret - e.face : 0);
-    R.setShotAge(99); if (e.aaT) R.setAim(0, 99);
-    if (sd && Math.sin(t * 18) > 0) {                         // flashing red warning lamps along the hull
-      for (const lx of [-e.r * 0.8, 0, e.r * 0.8]) { R.circle(ctx, lx, 0, 7, "rgba(255,40,20,.35)"); R.circle(ctx, lx, 0, 3, "#ff3a1a", "#fff", 0.8); }
-    }
-    ctx.restore();
-    if (e.markUntil > now) markGlyph(e, t);
-    if (e.kind !== "gyro" && D.units[e.kind].tags.includes("mech") && Math.random() < dt * 2) smoke(e.x - Math.cos(e.face) * e.r * 1.2, e.y - Math.sin(e.face) * e.r * 1.2, 3, false, -Math.cos(e.face) * 8, -6);
-  }
-  // heal beams and lightning bolts
-  G.beams = G.beams.filter((b) => now - b.t0 < 450);
-  for (const b of G.beams) {
-    const ea = G.ents.get(b.a), eb = G.ents.get(b.b); if (!ea || !eb) continue;
-    const a = 1 - (now - b.t0) / 450;
-    R.line(ctx, ea.x, ea.y, eb.x, eb.y, `rgba(${b.col},${0.55 * a})`, 3); R.line(ctx, ea.x, ea.y, eb.x, eb.y, `rgba(230,255,230,${0.8 * a})`, 1);
-    R.circle(ctx, eb.x, eb.y, eb.r + 4, `rgba(${b.col},${0.18 * a})`, `rgba(${b.col},${0.7 * a})`, 1.2);
-  }
-  G.bolts = G.bolts.filter((b) => now - b.t0 < 350);
-  for (const b of G.bolts) {
-    const a = 1 - (now - b.t0) / 350;
-    ctx.beginPath(); let px = b.x + Math.sin(b.seed) * 30, py = b.y - 260; ctx.moveTo(px, py);
-    for (let k = 1; k <= 8; k++) { px = b.x + (Math.sin(b.seed + k * 7.3) * 18) * (1 - k / 8); py = b.y - 260 + k * 32.5; ctx.lineTo(px, py); }
-    ctx.strokeStyle = `rgba(200,220,255,${a})`; ctx.lineWidth = 3; ctx.stroke(); ctx.strokeStyle = `rgba(255,255,255,${a})`; ctx.lineWidth = 1.2; ctx.stroke();
-  }
-  // particles
-  const parts = G.particles;
-  let w = 0;
-  for (let i = 0; i < parts.length; i++) {
-    const p = parts[i];
-    p.life += dt;
-    if (p.life >= p.max) continue;
-    parts[w++] = p;
-    p.x += (p.vx || 0) * dt; p.y += (p.vy || 0) * dt;
-    if (!vis(p.x, p.y, 30)) continue;
-    const f = p.life / p.max;
-    if (p.type === "smoke") {
-      p.vx *= 0.98;
-      R.circle(ctx, p.x, p.y, p.r + p.gr * f, `rgba(${p.col[0]},${p.col[1]},${p.col[2]},${0.45 * (1 - f)})`);
-    } else if (p.type === "fire") {
-      p.vx *= 0.9; p.vy *= 0.9;
-      R.circle(ctx, p.x, p.y, p.r * (1 - f * 0.5), `rgba(255,${150 + 100 * (1 - f) | 0},${60 * (1 - f) | 0},${0.85 * (1 - f)})`);
-    } else if (p.type === "spark") {
-      R.line(ctx, p.x, p.y, p.x - p.vx * 0.03, p.y - p.vy * 0.03, `rgba(${p.col},${1 - f})`, 1.3);
-    } else if (p.type === "flash") {
-      R.circle(ctx, p.x, p.y, p.r * (0.6 + f), `rgba(255,240,200,${0.7 * (1 - f)})`);
-    }
-  }
-  parts.length = w;
 
   // production bubbles over your own working buildings
   for (const e of blds) {
     if (e.owner !== G.me || !e.extra || !e.extra.q || !e.extra.q.length) continue;
     const [k, pct] = e.extra.q[0];
-    const bx = e.x, by = e.oy * T - 26;
+    // on the building's top-right corner (clear of the worker count over halls and of the health bar)
+    const bx = (e.ox + e.w) * T - 8, by = e.oy * T + 16 - (OV.on ? bldOver(e) : 0);
     R.circle(ctx, bx, by, 13, "rgba(20,14,8,.85)", "rgba(236,208,138,.5)", 1.2);
     ctx.beginPath(); ctx.arc(bx, by, 13, -Math.PI / 2, -Math.PI / 2 + R.TAU * pct / 100);
     ctx.strokeStyle = "#8fe07a"; ctx.lineWidth = 3; ctx.stroke();
@@ -2986,16 +3719,15 @@ function frame(now) {
     }
   }
   // health bars
+  // (on everything, or only while hurt, selected or hovered: see showBar)
   for (const e of [...blds, ...units]) {
-    if (e.isBld && !G.sel.has(e.id) && G.hover !== e && e.hp >= e.maxhp && !(e.extra && e.extra.p !== undefined)) continue;
-    const f = e.hp / e.maxhp;
-    const bw = e.isBld ? e.w * T * 0.7 : Math.max(18, e.r * 2.2);
-    const bx = e.x - bw / 2, by = e.isBld ? e.oy * T - 8 : e.y - e.r - 9;
-    ctx.fillStyle = "rgba(0,0,0,.75)"; ctx.fillRect(bx - 1, by - 1, bw + 2, 5);
-    ctx.fillStyle = f > 0.6 ? "#5fd35f" : f > 0.3 ? "#e3c94a" : "#e0503a";
-    ctx.fillRect(bx, by, bw * f, 3);
-    if (e.isBld && e.extra && e.extra.p !== undefined) { ctx.fillStyle = "#ecd08a"; ctx.fillRect(bx, by + 4, bw * e.extra.p / 100, 2); }
-    if (e.ab && e.ab.energy && e.owner === G.me) { ctx.fillStyle = "rgba(0,0,0,.75)"; ctx.fillRect(bx - 1, by + 4, bw + 2, 3); ctx.fillStyle = "#6f9fff"; ctx.fillRect(bx, by + 4.5, bw * e.ab.energy[0] / e.ab.energy[1], 2); }
+    if (!showBar(e)) continue;
+    const f = e.hp / e.maxhp, cons = e.isBld && e.extra && e.extra.p !== undefined;
+    const bw = e.isBld ? Math.round(e.w * T * 0.62) : Math.round(Math.max(18, Math.min(60, e.r * 2.3)));
+    const top = e.isBld ? e.oy * T - 10 - bldOver(e) : e.y - unitTop(e) - 10 + (e.air ? Math.sin(t * 1.6 + e.id) * 1.5 : 0);
+    const en = e.ab && e.ab.energy && e.owner === G.me ? e.ab.energy[0] / e.ab.energy[1] : 0;
+    R.hpBar(ctx, e.x, top, bw, f, e.maxhp, en, e.isBld || e.r > 0.65 * T ? 4 : 3);
+    if (cons) { ctx.fillStyle = "rgba(10,8,6,.8)"; ctx.fillRect(e.x - bw / 2 - 1, top + 5, bw + 2, 4); ctx.fillStyle = "#ecd08a"; ctx.fillRect(e.x - bw / 2, top + 6, bw * e.extra.p / 100, 2); }
   }
   for (const e of G.ents.values()) {
     if (e.owner !== G.me || !isWorker(e) || G.sel.has(e.id) || !Array.isArray(e.extra)) continue;
@@ -3008,15 +3740,17 @@ function frame(now) {
   }
   // queued orders of selected units: green = move, red = attack, cyan = gather, gold = repair/build
   const ORDER_COL = { m: "rgba(110,255,110,.75)", a: "rgba(255,80,60,.8)", g: "rgba(95,243,224,.7)", r: "rgba(236,208,138,.8)", b: "rgba(236,208,138,.8)" };
-  for (const e of mySelected()) {
+  // (for a big selection only while Shift is held, as when queueing more orders: dozens of lines are just noise)
+  const showOrders = G.keys.Shift || G.sel.size <= 12;
+  for (const e of showOrders ? mySelected() : []) {
     if (e.isBld || !Array.isArray(e.extra) || !e.extra.length) continue;
     let px = e.x, py = e.y;
-    ctx.setLineDash([5, 4]);
+    ctx.setLineDash([5, 4]); ctx.lineDashOffset = -now / 70;          // the dashes march toward the next waypoint
     for (const [c, x, y, kind] of e.extra) {
       R.line(ctx, px, py, x, y, ORDER_COL[c] || "#fff", 1.4);
       px = x; py = y;
     }
-    ctx.setLineDash([]);
+    ctx.setLineDash([]); ctx.lineDashOffset = 0;
     for (const [c, x, y, kind] of e.extra) {
       if (c === "b" && kind) {
         const sz = D.buildings[kind].size * T;
@@ -3029,9 +3763,16 @@ function frame(now) {
   for (const e of mySelected()) {
     if (e.isBld && e.extra && e.extra.r) {
       const [rx, ry] = e.extra.r;
-      ctx.setLineDash([6, 6]); R.line(ctx, e.x, e.y, rx, ry, "rgba(236,208,138,.7)", 1.5); ctx.setLineDash([]);
-      R.line(ctx, rx, ry, rx, ry - 16, "#ccc", 1.5);
-      ctx.beginPath(); ctx.moveTo(rx, ry - 16); ctx.lineTo(rx + 10, ry - 12); ctx.lineTo(rx, ry - 8); ctx.fillStyle = myColor(G.me); ctx.fill();
+      // a marching dashed line from the building to a flag in your colour planted at the rally point
+      ctx.setLineDash([6, 6]); ctx.lineDashOffset = -now / 60;
+      R.line(ctx, e.x, e.y, rx, ry, "rgba(0,0,0,.45)", 3); R.line(ctx, e.x, e.y, rx, ry, "rgba(236,208,138,.85)", 1.5);
+      ctx.setLineDash([]); ctx.lineDashOffset = 0;
+      R.ellipse(ctx, rx, ry, 7, 4, "rgba(0,0,0,.3)", "rgba(236,208,138,.8)", 1.2);
+      R.line(ctx, rx, ry, rx, ry - 20, "#2a2018", 2.2); R.line(ctx, rx, ry, rx, ry - 20, "#d8c8a0", 1);
+      const wv = Math.sin(now / 180) * 1.5;
+      ctx.beginPath(); ctx.moveTo(rx, ry - 20); ctx.quadraticCurveTo(rx + 6, ry - 21 + wv, rx + 12, ry - 17 + wv); ctx.lineTo(rx + 12, ry - 11 + wv);
+      ctx.quadraticCurveTo(rx + 6, ry - 15 + wv, rx, ry - 12); ctx.closePath();
+      ctx.fillStyle = myColor(G.me); ctx.fill(); ctx.strokeStyle = "rgba(0,0,0,.6)"; ctx.lineWidth = 1; ctx.stroke();
     }
   }
   // command markers
@@ -3042,10 +3783,20 @@ function frame(now) {
     const f = (now - mk.t) / 700, rr = (e.isBld ? e.w * T * 0.62 : e.r + 6) * (1.25 - f * 0.25);
     R.ellipse(ctx, e.x, e.isBld ? e.y : e.y + 2, rr, rr * 0.8, null, mk.col, 2.5 * (1 - f) + 0.5);
   }
+  // a ground order: a ring closing in with four chevrons pointing at the spot (an attack order adds a cross)
   for (const mk of G.markers) {
     if (mk.ent) continue;
-    const f = (now - mk.t) / 500;
-    R.ellipse(ctx, mk.x, mk.y, 14 * (1 - f) + 3, (14 * (1 - f) + 3) * 0.7, null, mk.col, 2);
+    const f = (now - mk.t) / 500, rr = 14 * (1 - f) + 4, a = 1 - f * f;
+    ctx.globalAlpha = a;
+    R.ellipse(ctx, mk.x, mk.y, rr, rr * 0.7, null, "rgba(0,0,0,.45)", 3.5);
+    R.ellipse(ctx, mk.x, mk.y, rr, rr * 0.7, null, mk.col, 1.8);
+    for (let k = 0; k < 4; k++) {
+      const an = k * Math.PI / 2 + Math.PI / 4, cx = mk.x + Math.cos(an) * (rr + 5), cy = mk.y + Math.sin(an) * (rr + 5) * 0.7;
+      ctx.beginPath(); ctx.moveTo(cx + Math.cos(an + 0.7) * 4, cy + Math.sin(an + 0.7) * 3); ctx.lineTo(cx - Math.cos(an) * 3, cy - Math.sin(an) * 2.1); ctx.lineTo(cx + Math.cos(an - 0.7) * 4, cy + Math.sin(an - 0.7) * 3);
+      ctx.strokeStyle = mk.col; ctx.lineWidth = 1.8; ctx.stroke();
+    }
+    if (mk.col === "#ff5040") { R.line(ctx, mk.x - 4, mk.y - 3, mk.x + 4, mk.y + 3, mk.col, 2); R.line(ctx, mk.x + 4, mk.y - 3, mk.x - 4, mk.y + 3, mk.col, 2); }
+    ctx.globalAlpha = 1;
   }
   // placement ghost
   if (G.mode && G.mode.type === "build" && m.in && m.canvas) {
@@ -3054,7 +3805,8 @@ function frame(now) {
     const ok = canPlace(kind, tx, ty);
     if (D.buildings[kind].aura) auraRing((tx + s / 2) * T, (ty + s / 2) * T, D.buildings[kind].aura.radius * T, true, t);   // where the new Tenement's bonus will reach
     ctx.globalAlpha = 0.55;
-    ctx.save(); ctx.translate(tx * T, ty * T); R.building(ctx, kind, myColor(G.me), s * T, t, { face: 0, fl: 0 }); ctx.restore();
+    if (OV.on && OV.hasBld(kind)) OV.drawBuilding(ctx, { kind, ox: tx, oy: ty, w: s, id: 0, face: 0 }, myColor(G.me), now, { ghost: true });
+    else { ctx.save(); ctx.translate(tx * T, ty * T); R.building(ctx, kind, myColor(G.me), s * T, t, { face: 0, fl: 0 }); ctx.restore(); }
     ctx.globalAlpha = 1;
     for (let y = ty; y < ty + s; y++) for (let x = tx; x < tx + s; x++) {
       let free = kind === "pump" ? ok : (x >= 0 && y >= 0 && x < G.w && y < G.h && !G.blocked[y * G.w + x]);
@@ -3065,7 +3817,7 @@ function frame(now) {
       ctx.fillStyle = free ? "rgba(80,255,80,.22)" : "rgba(255,60,40,.35)";
       ctx.fillRect(x * T + 1, y * T + 1, T - 2, T - 2);
     }
-    if (D.buildings[kind].range) R.circle(ctx, (tx + s / 2) * T, (ty + s / 2) * T, D.buildings[kind].range * T, null, "rgba(255,220,120,.4)", 1);
+    if (D.buildings[kind].range) rangeRing((tx + s / 2) * T, (ty + s / 2) * T, D.buildings[kind].range * T, "255,220,120", 1);
   }
   // fog
   ctx.imageSmoothingEnabled = true;
@@ -3073,11 +3825,18 @@ function frame(now) {
     // only the tiles on screen (plus a margin so the smoothed edge stays right)
     const fx = Math.max(0, Math.floor(vx0 / T) - 1), fy = Math.max(0, Math.floor(vy0 / T) - 1);
     const fw = Math.min(G.w, Math.ceil((vx0 + vw) / T) + 1) - fx, fh = Math.min(G.h, Math.ceil((vy0 + vh) / T) + 1) - fy;
-    if (fw > 0 && fh > 0) ctx.drawImage(G.fogCanvas, fx, fy, fw, fh, fx * T, fy * T, fw * T, fh * T);
+    if (fw > 0 && fh > 0) {
+      if (G.fogSoft) ctx.drawImage(G.fogSoft, fx * 4, fy * 4, fw * 4, fh * 4, fx * T, fy * T, fw * T, fh * T);
+      else ctx.drawImage(G.fogCanvas, fx, fy, fw, fh, fx * T, fy * T, fw * T, fh * T);
+    }
   }
   // map edge
   ctx.strokeStyle = "#000"; ctx.lineWidth = 6; ctx.strokeRect(-3, -3, G.w * T + 6, G.h * T + 6);
   TUT.drawWorld(ctx, now);                // the tutorial's rings round what a lesson is about
+  coopDrawWorld(ctx, now);                // a co-op mission's markers
+  if (OV.on) OV.endBoxes();
+  { const fms = performance.now() - ft0, st = OV.frameTime(fms); if (lit) LIGHT.watch(st, OV.baking, performance.now()); }
+  if (OV.on) OV.bakeAhead();                // (what the frame left of its bake budget goes to baking ahead)  // (the world layer's cost, both views: OV.timing() in the console)
 
   // screen space
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
@@ -3088,13 +3847,20 @@ function frame(now) {
     ctx.strokeRect(Math.min(d.x0, d.x1) + 0.5, Math.min(d.y0, d.y1) + 0.5, Math.abs(d.x1 - d.x0), Math.abs(d.y1 - d.y0));
   }
   TUT.drawScreen(ctx, now);               // and its arrows
+  coopDrawScreen(ctx, now);               // a co-op mission's pointers and objective panel
   // cursor
-  let cur = "default";
-  if (G.mode && G.mode.type === "target") cur = "crosshair";
-  else if (G.hover && !G.hover.isRes && !isAlly(G.hover.owner) && G.hover.owner >= 0 && mySelected().some((e) => !e.isBld)) cur = "crosshair";
-  else if (G.hover) cur = "pointer";
-  if (canvas.style.cursor !== cur) canvas.style.cursor = cur;
-  LOCK.setTarget(cur === "crosshair");
+  // cursor: red reticle to attack (an enemy under it with units selected, or attack-move), green for move-type
+  // orders, blue for an ability's target, a gold hand over things you can select (style.css: #view.c-*)
+  let cur = "";
+  const tc = G.mode && G.mode.type === "target" ? G.mode.cmd : null;
+  if (tc === "amove" || tc === "snipe" || tc === "ground") cur = "attack";
+  else if (tc === "move" || tc === "patrol" || tc === "rally" || tc === "unload" || tc === "gather" || tc === "repair") cur = "move";
+  else if (tc) cur = "ability";
+  else if (G.hover && !G.hover.isRes && !isAlly(G.hover.owner) && G.hover.owner >= 0 && mySelected().some((e) => !e.isBld)) cur = "attack";
+  else if (G.hover) cur = "select";
+  const cls = cur ? "c-" + cur : "";
+  if (canvas.className !== cls) canvas.className = cls;
+  LOCK.setTarget(cur);
   if (G.mode && G.mode.type === "target") {
     ctx.font = "bold 13px Cinzel, serif"; ctx.fillStyle = "#ffe9a8"; ctx.strokeStyle = "#000"; ctx.lineWidth = 3;
     const label = { move: "Move", amove: "Attack", patrol: "Patrol", gather: "Gather", repair: "Repair", rally: "Rally", snipe: "Snipe", unload: "Unload", ground: "Attack Ground", entangle: "Entangle", mirror: "Mirror Step", lightning: "Call Lightning", roots: "Grasping Roots", blight: "Blight", sacrifice: "Sacrifice to the Roost", inferno: "Inferno Sweep" }[G.mode.cmd];
@@ -3103,7 +3869,7 @@ function frame(now) {
 
   drawMinimap(now);
   uiTimer += dt;
-  if (uiTimer > 0.15) { uiTimer = 0; renderTop(); renderPanel(); renderGroups(); TUT.update(); }
+  if (uiTimer > 0.15) { uiTimer = 0; renderTop(); renderPanel(); renderGroups(); renderQuick(); TUT.update(); }
   renderCard();
 }
 
@@ -3144,16 +3910,499 @@ function drawMinimap(now) {
       mctx.fillRect(e.ox * T * s, e.oy * T * s, e.w * T * s, e.h * T * s);
       mctx.strokeStyle = isFriend(e.owner) ? "#d8f0ff" : "#000"; mctx.lineWidth = 0.6; mctx.strokeRect(e.ox * T * s, e.oy * T * s, e.w * T * s, e.h * T * s);   // allies' outlined light
     } else {
-      const r = Math.max(1.8, e.r * s * 1.3);
-      mctx.fillRect(e.x * s - r / 2, e.y * s - r / 2, r, r);
+      // a unit: a dot in its owner's colour on a dark backing so it reads on any ground (aircraft a little larger)
+      const r = Math.max(2.2, e.r * s * 1.4) + (e.air ? 0.8 : 0);
+      const c = mctx.fillStyle;
+      mctx.fillStyle = "rgba(0,0,0,.7)"; mctx.fillRect(e.x * s - r / 2 - 0.6, e.y * s - r / 2 - 0.6, r + 1.2, r + 1.2);
+      mctx.fillStyle = c; mctx.fillRect(e.x * s - r / 2, e.y * s - r / 2, r, r);
+      if (G.sel.has(e.id)) { mctx.fillStyle = "rgba(255,255,255,.85)"; mctx.fillRect(e.x * s - 0.6, e.y * s - 0.6, 1.2, 1.2); }
+    }
+  }
+  // where you are being hit off screen: a red square blinking for two seconds
+  if (G.hitMarks) {
+    G.hitMarks = G.hitMarks.filter((h) => now - h.t < 2000);
+    for (const h of G.hitMarks) {
+      if (Math.floor((now - h.t) / 160) % 2) continue;
+      mctx.fillStyle = "rgba(255,60,40,.9)"; mctx.fillRect(h.x * s - 3.5, h.y * s - 3.5, 7, 7);
+      mctx.strokeStyle = "#fff"; mctx.lineWidth = 1; mctx.strokeRect(h.x * s - 4, h.y * s - 4, 8, 8);
     }
   }
   G.pings = G.pings.filter((p) => now - p.t < 3000);
   for (const p of G.pings) {
     const f = ((now - p.t) % 1000) / 1000;
     mctx.beginPath(); mctx.arc(p.x * s, p.y * s, 4 + f * 14, 0, Math.PI * 2);
-    mctx.strokeStyle = `rgba(255,70,50,${1 - f})`; mctx.lineWidth = 2; mctx.stroke();
+    mctx.strokeStyle = `rgba(${p.col || "255,70,50"},${1 - f})`; mctx.lineWidth = 2; mctx.stroke();
   }
+  if (G.coop) coopMinimap(now, s);
   mctx.strokeStyle = "#fff"; mctx.lineWidth = 1;
   mctx.strokeRect(G.cam.x * s, G.cam.y * s, viewW() * s, (innerHeight - hudPx() + 10) / G.cam.z * s);
+}
+
+// =====================================================================================
+// Co-op missions (the sim's coop.js section): the room's mode control and briefing, then in the game the objective
+// panel, announcements, minimap pings, the pointer toward the current event, the rails, and the mission result.
+// The sim sends: start.coop (title, level, rail lines), snapshot.co (counters and timers, when they change),
+// events ["coop", "say" | "ping", ...] and over.coop (the result). Nothing here decides anything.
+// =====================================================================================
+// ping colours by kind: a run, a raid leaving a fortress, the courier, a patrol setting out, a post the Syndicate's
+// engineers are on their way to fortify, and results
+const CO_COL = { train: "255,196,84", wave: "255,84,60", bonus: "120,222,255", patrol: "255,150,90", post: "200,150,255", bad: "255,84,60", good: "150,240,130",
+  obj: "255,170,60", soon: "255,224,130", colossus: "255,110,40" };      // (the last three: the siege's errands and its machine)
+const coClock = (ticks) => { const s = Math.max(0, Math.ceil(ticks / ((G && G.hz) || 30))); return Math.floor(s / 60) + ":" + String(s % 60).padStart(2, "0"); };
+
+// ---- lobby: the title menu's entry, and the room panel in co-op mode
+let coopPending = false;
+function startCoopRoom() {
+  if (roomState) { if (roomState.host === roomState.you) send({ t: "mode", mode: "coop" }); return; }
+  if (ws && !ws.remote && ws.readyState === 1 && me.id != null) { send({ t: "coop" }); return; }
+  coopPending = true;
+  connect();
+}
+function coopRoom(r) {
+  const host = r.host === r.you, co = r.coop || null;
+  // Versus / Co-op: the host's choice, shown to everyone
+  const row = $("modeRow"); row.innerHTML = "";
+  for (const [mode, label, title] of [["versus", "Versus", "Commanders fight each other, alone or in teams"], ["coop", "Co-op Mission", "Two allied commanders against a scripted enemy, with objectives to complete together"]]) {
+    const b = document.createElement("button"); b.type = "button";
+    const on = (co ? "coop" : "versus") === mode;
+    b.className = "modebtn" + (on ? " on" : ""); b.textContent = label; b.title = title; b.setAttribute("aria-pressed", String(on));
+    b.disabled = !host && !on;
+    if (host) b.onclick = () => { if (!on) send({ t: "mode", mode }); };
+    row.appendChild(b);
+  }
+  $("roomPanel").classList.toggle("coop", !!co);
+  const brief = $("coopBrief"), notes = $("coopNotes"), start = $("startBtn");
+  brief.classList.toggle("hidden", !co); notes.classList.toggle("hidden", !co);
+  if (!co) { brief.innerHTML = notes.innerHTML = ""; if (!start.dataset.armed) start.textContent = "Commence Battle"; return; }
+  start.textContent = "Begin Mission";
+  $("soloWarn").classList.add("hidden");
+  $("roomCount").textContent = `${r.slots.length} of ${co.seats} commanders`;
+  $("addAIBtn").disabled = r.slots.length >= co.seats;
+  // the second seat while it is empty
+  if (r.slots.length < co.seats) {
+    const d = document.createElement("div"); d.className = "slot open"; d.setAttribute("role", "listitem"); d.style.borderColor = COLORS[r.slots.length];
+    d.innerHTML = `<div class="who"><span class="nm">Open seat</span></div><span class="muted opennote">a friend can join it, or an Automaton takes it${host ? " (+ Automaton, or just begin)" : ""}</span>`;
+    $("slots").appendChild(d);
+  }
+  $("mapRow").innerHTML = `<span class="mapname">${esc(co.map)} <small class="muted">(co-op)</small></span>`;
+  // beside the map: the mission, its difficulty and the objective in a line; under the seats: the briefing
+  brief.innerHTML = `<h3>${esc(co.title)}</h3>`;
+  // which mission (when there is more than one): the host's choice
+  if (co.missions && co.missions.length > 1) {
+    const mr = document.createElement("div"); mr.className = "codiff";
+    mr.insertAdjacentHTML("beforeend", "<span>Mission</span>");
+    mr.appendChild(host ? optSelect("Mission", co.missions.map(([id, title]) => [id, title]), co.mission, (v) => send({ t: "mission", id: v }))
+      : tagEl(co.title));
+    brief.appendChild(mr);
+  }
+  const dr = document.createElement("div"); dr.className = "codiff";
+  dr.insertAdjacentHTML("beforeend", "<span>Difficulty</span>");
+  dr.appendChild(host ? optSelect("Mission difficulty", co.levels, co.diff, (v) => send({ t: "difficulty", level: v }))
+    : tagEl((co.levels.find((l) => l[0] === co.diff) || ["", co.diff])[1]));
+  brief.appendChild(dr);
+  const [goal, figs] = co.goal || ["Destroy {0} trains. The mission fails if {1} get through.", [co.need, co.lose]];
+  brief.insertAdjacentHTML("beforeend", `<p class="coobj">${esc(goal).replace(/\{(\d+)\}/g, (m, i) => `<b>${esc(String(figs[i]))}</b>`)}</p>` +
+    `<p class="small foe"><span class="swatch" style="background:${esc(co.color)}"></span>Against the ${esc(co.enemy)}</p>`);
+  notes.innerHTML = `<h3>Briefing</h3><ul>` + co.brief.map((t) => `<li>${esc(t)}</li>`).join("") + `</ul>`;
+  // (the rail lines are painted into the map picture itself: R.mapPreview with tracks, so the large view has them too)
+  if (r.preview) $("mapPreview").setAttribute("aria-label", co.roads && co.roads.length
+    ? "Mission map: Bellwether Keep at the south end of the pass, the Cinderworks at the north end, the Causeway between them; the commanders' bases on the plateaus either side"
+    : "Mission map: the two commanders share a plateau in the middle; rail lines run past it to the north and south, each watched by a Syndicate fortress at the map's edge");
+}
+
+// ---- the game
+function coopStart(m) {
+  const co = m.coop || null;
+  $("coopPanel").classList.toggle("hidden", !co);
+  $("coopSay").innerHTML = "";
+  $("coopVoice").classList.add("hidden");
+  if (!co) return;
+  G.coop = { info: co, st: null, pings: [], hudT: 0, rail: new Uint8Array(G.w * G.h) };
+  if (co.kind === "siege") { siegeStart(co); siegeHud(); return; }
+  // no building on or beside the rails (the sim's rule, CoopDirector.rail)
+  for (const tk of co.tracks) for (let i = 0; i + 1 < tk.pts.length; i++) {
+    const [x0, y0] = tk.pts[i], [x1, y1] = tk.pts[i + 1], n = Math.ceil(Math.hypot(x1 - x0, y1 - y0) / 10);
+    for (let k = 0; k <= n; k++) {
+      const x = x0 + (x1 - x0) * k / n, y = y0 + (y1 - y0) * k / n;
+      for (let ty = Math.floor(y / T - 1.4); ty <= Math.floor(y / T + 1.4); ty++) for (let tx = Math.floor(x / T - 1.4); tx <= Math.floor(x / T + 1.4); tx++) {
+        if (tx >= 0 && ty >= 0 && tx < G.w && ty < G.h && Math.hypot((tx + 0.5) * T - x, (ty + 0.5) * T - y) <= 1.5 * T) G.coop.rail[ty * G.w + tx] = 1;
+      }
+    }
+  }
+  R.rails(G.terrainCanvas, co.tracks, T, G.terrain, G.w);         // (paintTerrain repaints them after a view change)
+  coopHud();
+}
+function coopBlocked(b) { const r = G.coop.rail; for (let i = 0; i < r.length; i++) if (r[i]) b[i] = 3; }
+function coopSnap(co) {
+  const c = G.coop; if (!c) return;
+  c.st = co;
+  // trains and the courier are tougher than their kind's data says: the sim tells their real full health
+  for (const [id, hp] of co.hp) { const e = G.ents.get(id); if (e) e.maxhp = hp; }
+}
+function coopEvent(ev) {
+  const c = G.coop; if (!c) return;
+  if (ev[1] === "voice") return siegeVoice(ev[2], ev[3]);
+  if (ev[1] === "say") {
+    const [, , text, cls] = ev, box = $("coopSay");
+    const d = document.createElement("div"); d.className = cls || "info"; d.textContent = text;
+    box.appendChild(d);
+    while (box.children.length > 3) box.firstChild.remove();
+    setTimeout(() => { d.classList.add("out"); setTimeout(() => d.remove(), 800); }, cls === "info" ? 7000 : 5500);
+    SFX.play(cls === "warn" ? "alert" : cls === "good" ? "complete" : cls === "bad" ? "error" : "click", cls === "warn" ? 0.7 : 0.6);
+  } else if (ev[1] === "ping") {
+    c.pings.push({ x: ev[2], y: ev[3], kind: ev[4], t: performance.now(), dur: (ev[5] || 6) * 1000 });
+  }
+}
+// the things the mission wants looked at right now: [x, y, kind, label, entity or null, direction]
+function coopTargets() {
+  if (G.coop && G.coop.info.kind === "siege") return siegeTargets();
+  const c = G.coop, st = c && c.st, out = [];
+  if (!st || G.over) return out;
+  for (const [id, , , no] of st.tr) { const e = G.ents.get(id); if (e) out.push([e.x, e.y, "train", "Train " + no, e]); }
+  if (st.w) for (const [ti, dir] of st.w) {
+    const p = c.info.tracks[ti].pts, q = dir > 0 ? p[0] : p[p.length - 1];
+    out.push([q[0], q[1], "train", coClock(st.nt - G.tick), null, dir]);
+  }
+  if (st.b[2] != null) { const e = G.ents.get(st.b[2]); if (e) out.push([e.x, e.y, "bonus", "Courier", e]); }
+  return out;
+}
+function coopHud() {
+  if (G.coop.info.kind === "siege") { siegeHud(); coopHudMenu(G.coop.info); return; }
+  const c = G.coop, co = c.info, st = c.st, el = $("coopPanel");
+  const pips = (n, of, cls) => `<span class="pips ${cls}">` + Array.from({ length: of }, (_, i) => `<i class="${i < n ? "on" : ""}"></i>`).join("") + "</span>";
+  let h = `<div class="cotitle">${esc(co.title)}<span>${esc(co.levelName)}</span></div>`;
+  const d = st ? st.d : 0, x = st ? st.x : 0, b = st ? st.b : [0, 0, null, 0, 0];
+  h += `<div class="coobj main${d >= co.need ? " done" : ""}"><b>Destroy the Nightrail trains</b><em>${d} / ${co.need}</em>${pips(d, co.need, "good")}</div>`;
+  h += `<div class="coobj esc${x ? " hot" : ""}"><b>Trains that got through</b><em>${x} / ${co.lose}</em>${pips(x, co.lose, "bad")}</div>`;
+  h += `<div class="coobj bonus${b[2] != null ? " live" : ""}"><b>Bonus: bring down the courier airship</b><em>${b[0]} / ${co.bonusOf}</em>` +
+    (b[2] != null ? `<small>crossing now: ${coClock(b[3] - G.tick)} left</small>` : b[4] ? "<small>approaching…</small>" : b[1] >= co.bonusOf ? "" : "<small>watch for it</small>") + "</div>";
+  if (st) {
+    for (const [id, ti, dir, no] of st.tr) {
+      const e = G.ents.get(id), f = e ? Math.max(0, Math.min(1, e.hp / (e.maxhp || 1))) : 0;
+      h += `<div class="cotrain"><b>Train ${no}</b> ${esc(co.tracks[ti].name)}, ${dir > 0 ? "eastbound" : "westbound"}<span class="bar"><i style="width:${Math.round(f * 100)}%"></i></span></div>`;
+    }
+    const where = st.w ? st.w.map(([ti, dir]) => `${esc(co.tracks[ti].name)} from the ${dir > 0 ? "west" : "east"}`).join(" · ") : "";
+    if (!G.over) h += `<div class="conext${st.w ? " warn" : ""}">${st.w ? (st.w.length > 1 ? "Trains" : "Train") + " in" : "Next train in"} <b>${coClock(st.nt - G.tick)}</b>${where ? `<small>${where}</small>` : ""}</div>`;
+  }
+  if (h !== c.hudHtml) { c.hudHtml = h; el.innerHTML = h; }
+  coopHudMenu(co);
+}
+function coopHudMenu(co) {
+  // a commander whose base has fallen sees "Defeat" from the ordinary rules: in a mission it isn't over
+  if (G.defeated && !G.over && $("overText").textContent === "Defeat") { $("overText").textContent = "Your base has fallen"; $("watchBtn").textContent = "Watch the Mission"; }
+  // (and the menu's map line would call the two-commander map a duel)
+  const mi = $("mapInfo"); if (mi.textContent.includes("(1v1)")) mi.textContent = mi.textContent.replace("(1v1)", `(co-op mission, ${co.levelName})`);
+}
+function coopMinimap(now, s) {
+  if (G.coop.info.kind === "siege") return siegeMinimap(now, s);
+  const c = G.coop;
+  // the rail lines, always (they are on the map before anything is explored)
+  for (const tk of c.info.tracks) {
+    for (const [w, col, dash] of [[2.6, "rgba(0,0,0,.55)", []], [1.2, "rgba(240,224,180,.9)", [3, 3]]]) {
+      mctx.beginPath(); tk.pts.forEach(([x, y], i) => (i ? mctx.lineTo(x * s, y * s) : mctx.moveTo(x * s, y * s)));
+      mctx.lineWidth = w; mctx.strokeStyle = col; mctx.setLineDash(dash); mctx.stroke();
+    }
+    mctx.setLineDash([]);
+  }
+  c.pings = c.pings.filter((p) => now - p.t < p.dur);
+  for (const p of c.pings) {
+    const f = ((now - p.t) % 1200) / 1200, col = CO_COL[p.kind] || CO_COL.train;
+    mctx.beginPath(); mctx.arc(p.x * s, p.y * s, 3 + f * 13, 0, Math.PI * 2);
+    mctx.strokeStyle = `rgba(${col},${1 - f})`; mctx.lineWidth = 2; mctx.stroke();
+  }
+  for (const [x, y, kind, , e, dir] of coopTargets()) {
+    const col = CO_COL[kind], bl = 0.65 + 0.35 * Math.sin(now / 160);
+    mctx.save(); mctx.translate(x * s, y * s);
+    if (e) { mctx.rotate(Math.PI / 4); mctx.fillStyle = `rgba(${col},${bl})`; mctx.strokeStyle = "#000"; mctx.lineWidth = 1; mctx.fillRect(-3.5, -3.5, 7, 7); mctx.strokeRect(-3.5, -3.5, 7, 7); }
+    else {
+      // a tunnel the next train comes out of: an arrow pointing the way it will run
+      mctx.scale(dir, 1); mctx.fillStyle = `rgba(${col},${bl})`; mctx.strokeStyle = "#000"; mctx.lineWidth = 1;
+      mctx.beginPath(); mctx.moveTo(-2, -6); mctx.lineTo(9, 0); mctx.lineTo(-2, 6); mctx.closePath(); mctx.fill(); mctx.stroke();
+    }
+    mctx.restore();
+  }
+}
+function coopDrawWorld(ctx, now) {
+  const c = G.coop; if (!c) return;
+  if (c.info.kind === "siege") return siegeDrawWorld(ctx, now);
+  const st = c.st;
+  // an announced run: chevrons running out of the tunnel along the line, and the countdown over it
+  if (st && st.w && !G.over) for (const [ti, dir] of st.w) {
+    const p = c.info.tracks[ti].pts, n = p.length;
+    for (let k = 0; k < 7; k++) {
+      const i = Math.min(n - 2, 1 + k * 2), a = dir > 0 ? p[i] : p[n - 1 - i], b = dir > 0 ? p[i + 1] : p[n - 2 - i];
+      const ang = Math.atan2(b[1] - a[1], b[0] - a[0]), ph = ((now / 140 - k) % 7 + 7) % 7, al = ph < 2 ? 1 - ph / 2 : 0.15;
+      ctx.save(); ctx.translate(a[0], a[1]); ctx.rotate(ang);
+      ctx.beginPath(); ctx.moveTo(-9, -15); ctx.lineTo(7, 0); ctx.lineTo(-9, 15);
+      ctx.strokeStyle = `rgba(${CO_COL.train},${0.25 + 0.75 * al})`; ctx.lineWidth = 5; ctx.lineCap = "round"; ctx.lineJoin = "round"; ctx.stroke();
+      ctx.restore();
+    }
+    const q = dir > 0 ? p[0] : p[n - 1];
+    ctx.font = "bold 22px Cinzel, serif"; ctx.textAlign = "center"; ctx.lineWidth = 4; ctx.strokeStyle = "#000"; ctx.fillStyle = `rgb(${CO_COL.train})`;
+    const txt = coClock(st.nt - G.tick);
+    ctx.strokeText(txt, q[0] + dir * 40, q[1] - 46); ctx.fillText(txt, q[0] + dir * 40, q[1] - 46);
+    ctx.textAlign = "left";
+  }
+  for (const p of c.pings) {
+    const f = ((now - p.t) % 1200) / 1200, col = CO_COL[p.kind] || CO_COL.train;
+    R.ellipse(ctx, p.x, p.y, 20 + f * 60, (20 + f * 60) * 0.7, null, `rgba(${col},${0.9 * (1 - f)})`, 3);
+  }
+  // the objective itself: a gold bracket round a live engine and the courier
+  // (unseen in the fog, its place is still marked: scouts report where it is, not what guards it)
+  for (const [x, y, kind, label, e] of coopTargets()) {
+    if (!e) continue;
+    const seen = entVisible(e), r = e.r + 10 + 2 * Math.sin(now / 200), col = `rgba(${CO_COL[kind]},${seen ? 0.9 : 0.75})`, cy = y - (e.air ? 26 : 0);
+    ctx.strokeStyle = col; ctx.lineWidth = 2.5;
+    for (let k = 0; k < 4; k++) { ctx.beginPath(); ctx.arc(x, cy, r, k * Math.PI / 2 + 0.35, k * Math.PI / 2 + 1.22); ctx.stroke(); }
+    if (!seen) {
+      ctx.beginPath(); ctx.moveTo(x, cy - 9); ctx.lineTo(x + 9, cy); ctx.lineTo(x, cy + 9); ctx.lineTo(x - 9, cy); ctx.closePath(); ctx.fillStyle = col; ctx.fill(); ctx.strokeStyle = "#000"; ctx.lineWidth = 1.5; ctx.stroke();
+      ctx.font = "bold 14px Cinzel, serif"; ctx.textAlign = "center"; ctx.lineWidth = 3; ctx.strokeStyle = "#000"; ctx.fillStyle = col;
+      ctx.strokeText(label, x, cy - r - 8); ctx.fillText(label, x, cy - r - 8); ctx.textAlign = "left";
+    }
+  }
+}
+function coopDrawScreen(ctx, now) {
+  const c = G.coop; if (!c) return;
+  if (now - c.hudT > 200) { c.hudT = now; coopHud(); }
+  if (c.voice) siegeVoiceStep(now);
+  // an arrow at the edge of the view toward each thing that is off screen
+  const vw = innerWidth, vh = innerHeight - hudPx(), cx0 = vw / 2, cy0 = vh / 2 + 16, z = G.cam.z;
+  for (const [x, y, kind, label] of coopTargets()) {
+    const sx = (x - G.cam.x) * z, sy = (y - G.cam.y) * z;
+    if (sx > 30 && sx < vw - 30 && sy > 50 && sy < vh - 20) continue;
+    const dx = sx - cx0, dy = sy - cy0, k = Math.min((vw / 2 - 54) / Math.max(1, Math.abs(dx)), (vh / 2 - 70) / Math.max(1, Math.abs(dy)));
+    const px = cx0 + dx * k, py = cy0 + dy * k, ang = Math.atan2(dy, dx), col = CO_COL[kind], pul = 1 + 0.08 * Math.sin(now / 150);
+    ctx.save(); ctx.translate(px, py);
+    ctx.save(); ctx.rotate(ang); ctx.scale(pul, pul);
+    ctx.beginPath(); ctx.moveTo(20, 0); ctx.lineTo(-10, -13); ctx.lineTo(-4, 0); ctx.lineTo(-10, 13); ctx.closePath();
+    ctx.fillStyle = `rgba(${col},.95)`; ctx.strokeStyle = "#000"; ctx.lineWidth = 2; ctx.fill(); ctx.stroke();
+    ctx.restore();
+    ctx.font = "bold 13px Cinzel, serif"; ctx.textAlign = "center"; ctx.lineWidth = 3; ctx.strokeStyle = "#000"; ctx.fillStyle = `rgb(${col})`;
+    const ty = Math.sin(ang) > 0.5 ? -22 : 30, hw = ctx.measureText(label).width / 2 + 6;
+    const tx = Math.min(vw - hw - px, Math.max(hw - px, 0));                 // (a long label kept inside the view)
+    ctx.strokeText(label, tx, ty); ctx.fillText(label, tx, ty);
+    ctx.restore();
+  }
+  ctx.textAlign = "left";
+}
+// the end of the mission: the banner, then what happened and what each commander did
+function coopOver(m) {
+  if (m.coop.kind === "siege") { siegeOver(m); if (G.coop) coopHud(); return; }
+  const c = m.coop, el = $("overStats");
+  $("overText").textContent = c.won ? "Mission Complete" : "Mission Failed";
+  $("overText").style.color = c.won ? "#ecd08a" : "#ff8a6a";
+  const mm = Math.floor(m.secs / 60), ss = String(m.secs % 60).padStart(2, "0");
+  const cell = (label, val, cls) => `<div class="cocell${cls ? " " + cls : ""}"><b>${val}</b><span>${label}</span></div>`;
+  el.innerHTML = `<p class="cowhy">${esc(c.why)}</p><p class="muted">${esc(c.title)} · ${esc(c.level)} · ${mm}:${ss}</p>` +
+    `<div class="cogrid">` + cell("trains destroyed", `${c.destroyed} / ${c.need}`, c.won ? "good" : "") + cell("got through", `${c.escaped} / ${c.lose}`, c.escaped ? "bad" : "") +
+    cell("courier airships", `${c.bonus} / ${c.bonusOf}`, c.bonus ? "good" : "") + cell("outposts destroyed", `${c.outposts} / ${c.outpostsOf}`) +
+    cell("posts razed", c.posts || 0) + (c.forts ? cell("fortresses broken", `${c.forts} / ${c.fortsOf}`, "good") : "") +
+    cell("wagons salvaged", c.wagons) + cell("raids faced", c.waves) + cell("hostiles destroyed", c.foes) + `</div>` +
+    `<table><tr><th></th><th>Trains wrecked</th><th>Coal mined</th><th>Aether mined</th><th>Units built</th><th>Destroyed</th><th>Lost</th></tr>` +
+    m.stats.map((p, i) => `<tr><td><span class="swatch" style="background:${p.color}"></span>${esc(p.name)} <span class="muted">${p.faction === "court" ? "Verdant Court" : "Brass Concord"}</span></td>` +
+      `<td>${c.trains[i] || 0}</td><td>${p.mined[0]}</td><td>${p.mined[1]}</td><td>${p.made}</td><td>${p.killed}</td><td>${p.lost}</td></tr>`).join("") + `</table>`;
+  $("coopSay").innerHTML = "";
+  coopHud();
+}
+
+// ---- the Siege of Bellwether (the sim's SiegeDirector): start.coop.kind is "siege". Its panel (the Colossus's
+// progress, the Combine's errands with their timers and what each adds, the final attack as it stands), the Castellan's
+// voice (a portrait panel with her lines in turn), the roads, and the result. snapshot.co here: pg (built, per mille),
+// ta (the tick it marches), ob (an errand each: [state 0 wait / 1 live / 2 spoiled / 3 carried out, start tick, end
+// tick, n1, n2, n3, lead]), fa (the final attack: hull, armour, ward, shell damage %, extra range, war band, escort
+// supply), col ([id, % of the Causeway walked, halted, ward left] once it marches), keep ([id, hp, max]).
+const coHz = () => (G && G.hz) || 30;
+const SG_ICON = { hold: "▲", convoy: "■", camp: "⚑" };
+function siegeStart(co) {
+  const c = G.coop;
+  c.voice = { q: [], cur: null };
+  // no building on or beside the roads (the sim's rule: SiegeDirector.set_level marks w + 0.5 tiles either side)
+  for (const rd of co.roads) for (let i = 0; i + 1 < rd.pts.length; i++) {
+    const [x0, y0] = rd.pts[i], [x1, y1] = rd.pts[i + 1], n = Math.ceil(Math.hypot(x1 - x0, y1 - y0) / 8), r = rd.w + 0.5;
+    for (let k = 0; k <= n; k++) {
+      const x = x0 + (x1 - x0) * k / n, y = y0 + (y1 - y0) * k / n;
+      for (let ty = Math.floor(y / T - r); ty <= Math.floor(y / T + r); ty++) for (let tx = Math.floor(x / T - r); tx <= Math.floor(x / T + r); tx++) {
+        if (tx >= 0 && ty >= 0 && tx < G.w && ty < G.h && Math.hypot((tx + 0.5) * T - x, (ty + 0.5) * T - y) <= r * T) c.rail[ty * G.w + tx] = 1;
+      }
+    }
+  }
+  R.roads(G.terrainCanvas, co.roads, T);
+  const v = $("coopVoice");
+  v.classList.remove("hidden", "on");
+  v.querySelector(".nm").textContent = co.speaker;
+  v.querySelector(".ti").textContent = co.speakerTitle;
+  v.querySelector(".ln").textContent = "";
+}
+// the Castellan speaks: one line at a time, each held long enough to read (shorter while others wait)
+function siegeVoice(text, mood) {
+  const v = G.coop.voice;
+  v.q.push({ text, mood: mood || "calm", tick: G.tick });
+  if (v.q.length > 4) v.q.splice(0, v.q.length - 4);
+}
+function siegeVoiceStep(now) {
+  const v = G.coop.voice, el = $("coopVoice");
+  if (v.cur && now > v.cur.end) { v.cur = null; if (!v.q.length) el.classList.remove("on"); }
+  while (v.q.length && G.tick - v.q[0].tick > 25 * coHz()) v.q.shift();      // (news that has gone stale)
+  if (!v.cur && v.q.length) {
+    const ln = v.q.shift(), hold = Math.max(4500, ln.text.length * 62) * (v.q.length ? 0.7 : 1);
+    v.cur = { ...ln, t0: now, end: now + hold };
+    el.classList.add("on");
+    el.dataset.mood = ln.mood;
+    el.querySelector(".ln").textContent = "";
+    SFX.play(ln.mood === "alarm" ? "alert" : "click", 0.35);
+  }
+  const cur = v.cur, cv = el.querySelector("canvas");
+  if (!cur && !el.classList.contains("on")) return;
+  const shown = cur ? Math.min(cur.text.length, Math.floor((now - cur.t0) / 22)) : 0, ln = el.querySelector(".ln");
+  if (cur && ln.textContent.length !== shown) ln.textContent = cur.text.slice(0, shown);
+  // the portrait, a little under 20 times a second (her mouth moves while the line is still being written out)
+  if (!v.drawT || now - v.drawT > 50) {
+    v.drawT = now;
+    const px = Math.round(cv.clientWidth * (window.devicePixelRatio || 1)) || 92;
+    if (cv.width !== px) cv.width = cv.height = px;
+    const talking = cur && shown < cur.text.length;
+    R.portrait(cv.getContext("2d"), px, now / 1000, cur ? cur.mood : "calm", talking ? Math.abs(Math.sin(now / 75)) : 0);
+  }
+}
+// the things the mission wants looked at right now: the Colossus, an errand under way, an errand about to begin
+function siegeTargets() {
+  const c = G.coop, st = c && c.st, co = c && c.info, out = [];
+  if (!st || G.over) return out;
+  if (st.col && st.col !== -1) { const e = G.ents.get(st.col[0]); if (e) out.push([e.x, e.y, "colossus", "The Colossus", e]); }
+  st.ob.forEach((r, i) => {
+    const o = co.objs[i];
+    if (r[0] === 1) {
+      let e = null;
+      if (o.kind === "hold") e = G.ents.get(r[4]);
+      else if (o.kind === "convoy") e = G.ents.get(r[6]);
+      else if (o.kind === "camp" && r[5] >= 0) e = G.ents.get(r[5]);
+      if (e) out.push([e.x, e.y, "obj", o.name, e]);
+      else out.push([o.x, o.y, "obj", o.name, null]);
+    } else if (r[0] === 0 && r[1] - G.tick <= co.warn * coHz()) out.push([o.x, o.y, "soon", `${o.name} ${coClock(r[1] - G.tick)}`, null]);
+  });
+  return out;
+}
+function siegeHud() {
+  const c = G.coop, co = c.info, st = c.st, el = $("coopPanel");
+  const bar = (f, cls) => `<span class="bar ${cls || ""}"><i style="width:${Math.round(Math.max(0, Math.min(1, f)) * 100)}%"></i></span>`;
+  let h = `<div class="cotitle">${esc(co.title)}<span>${esc(co.levelName)}</span></div>`;
+  if (!st) { if (h !== c.hudHtml) { c.hudHtml = h; el.innerHTML = h; } return; }
+  // the machine: how far it is built and when it marches; then, once out, its hull and how far it has walked
+  const col = st.col && st.col !== -1 ? G.ents.get(st.col[0]) : null;
+  if (st.col == null) {
+    const left = st.ta - G.tick, soon = left < 60 * coHz();
+    h += `<div class="sgcol${soon ? " warn" : ""}"><b>The Colossus</b><em>${Math.round(st.pg / 10)}% built</em>${bar(st.pg / 1000, "build")}` +
+      `<small>marches on the Keep in <b>${coClock(left)}</b></small></div>`;
+  } else if (col) {
+    const f = col.hp / (col.maxhp || 1);
+    h += `<div class="sgcol live"><b>Destroy the Colossus</b><em>${Math.round(f * 100)}%</em>${bar(f, "hull")}` +
+      (st.col[3] > 0 ? `<small class="ward">Aether Ward up: ${st.col[3]} to break</small>` : "") +
+      `<small>${st.col[2] ? "<b>in range of the Keep: shelling it</b>" : `on the Causeway, ${st.col[1]}% of the way`}</small></div>`;
+  }
+  if (st.keep) {
+    const f = st.keep[1] / st.keep[2];
+    h += `<div class="sgkeep${f < 0.5 ? " hot" : ""}"><b>${esc(co.keepName)}</b><em>${Math.round(f * 100)}%</em>${bar(f, "keep")}</div>`;
+  }
+  // the errands: what each one is, when, how it stands, and what it adds to the attack (or what spoiling it denied)
+  h += `<div class="sghead">The Combine's errands</div>`;
+  st.ob.forEach((r, i) => {
+    const o = co.objs[i], [s, t0, t1, n1, n2, n3] = r;
+    let stat = "", note = "", cls = ["wait", "live", "won", "lost"][s];
+    if (s === 0) {
+      const left = t0 - G.tick;
+      stat = left <= co.warn * coHz() ? `in ${coClock(left)}` : coClock(t0);
+      if (left <= co.warn * coHz()) cls += " soon";
+      note = `<small>adds: ${esc(o.gives)}</small>`;
+    } else if (s === 1) {
+      if (o.kind === "hold") { stat = coClock(t1 - G.tick); note = `<small>raze it before the timer runs out${n1 >= 0 ? `: ${n1}% left` : ""}</small>`; }
+      else if (o.kind === "convoy") { stat = `${n1} on the road`; note = `<small>${n2} wrecked, ${n3} through</small>`; }
+      else { stat = n1 === 2 ? `band ${n2}` : n1 === 1 ? "building" : "marching"; note = `<small>${n1 ? "raze the camp" : "stop the engineers"}${n1 === 2 ? ": it is mustering a war band" : ""}</small>`; }
+    } else if (s === 2) { stat = "spoiled"; note = `<small>${esc(o.denied)}</small>`; }
+    else {
+      stat = o.kind === "convoy" ? `${n3} of ${n1 + n2 + n3} through` : "carried out";
+      note = `<small>${esc(o.gives)}</small>`;
+    }
+    h += `<div class="sgobj ${cls}"><i>${SG_ICON[o.kind] || ""}</i><b>${esc(o.name)} <span>${esc(o.where)}</span></b><em>${stat}</em>${note}</div>`;
+  });
+  // the final attack as it stands
+  const [hp, armor, ward, dmg, range, bands, escort] = st.fa, [hp0, armor0, range0] = co.base;
+  const row = (label, val, up) => `<span class="${up ? "up" : ""}"><b>${val}</b>${label}</span>`;
+  h += `<div class="sghead">The final attack</div><div class="sgfa">` +
+    row("hull", hp.toLocaleString("en"), hp > hp0) + row("armour", armor, armor > armor0) + row("Bombard range", range0 + range, range > 0) +
+    row("shells", dmg > 100 ? `+${dmg - 100}%` : "plain", dmg > 100) + row("Aether Ward", ward ? ward.toLocaleString("en") : "none", ward > 0) +
+    row("war band", bands || "none", bands > 0) + row("escort", `${escort} supply`, false) + `</div>`;
+  if (h !== c.hudHtml) { c.hudHtml = h; el.innerHTML = h; }
+}
+function siegeMinimap(now, s) {
+  const c = G.coop;
+  c.info.roads.forEach((rd, i) => {
+    for (const [w, col] of i ? [[2.4, "rgba(0,0,0,.45)"], [1.1, "rgba(200,160,110,.85)"]] : [[3.6, "rgba(0,0,0,.55)"], [2, "rgba(236,226,196,.95)"]]) {
+      mctx.beginPath(); rd.pts.forEach(([x, y], j) => (j ? mctx.lineTo(x * s, y * s) : mctx.moveTo(x * s, y * s)));
+      mctx.lineWidth = w; mctx.strokeStyle = col; mctx.stroke();
+    }
+  });
+  c.pings = c.pings.filter((p) => now - p.t < p.dur);
+  for (const p of c.pings) {
+    const f = ((now - p.t) % 1200) / 1200, col = CO_COL[p.kind] || CO_COL.train;
+    mctx.beginPath(); mctx.arc(p.x * s, p.y * s, 3 + f * 13, 0, Math.PI * 2);
+    mctx.strokeStyle = `rgba(${col},${1 - f})`; mctx.lineWidth = 2; mctx.stroke();
+  }
+  for (const [x, y, kind, , e] of siegeTargets()) {
+    const col = CO_COL[kind], bl = 0.65 + 0.35 * Math.sin(now / 160);
+    mctx.save(); mctx.translate(x * s, y * s); mctx.fillStyle = `rgba(${col},${bl})`; mctx.strokeStyle = "#000"; mctx.lineWidth = 1;
+    if (kind === "colossus") { mctx.beginPath(); mctx.arc(0, 0, 5.5, 0, Math.PI * 2); mctx.fill(); mctx.stroke(); }
+    else if (e) { mctx.rotate(Math.PI / 4); mctx.fillRect(-3.5, -3.5, 7, 7); mctx.strokeRect(-3.5, -3.5, 7, 7); }
+    else { mctx.beginPath(); mctx.arc(0, 0, 4, 0, Math.PI * 2); mctx.stroke(); mctx.strokeStyle = `rgba(${col},${bl})`; mctx.lineWidth = 2; mctx.stroke(); }
+    mctx.restore();
+  }
+}
+function siegeDrawWorld(ctx, now) {
+  const c = G.coop, st = c.st;
+  for (const p of c.pings) {
+    const f = ((now - p.t) % 1200) / 1200, col = CO_COL[p.kind] || CO_COL.train;
+    R.ellipse(ctx, p.x, p.y, 20 + f * 60, (20 + f * 60) * 0.7, null, `rgba(${col},${0.9 * (1 - f)})`, 3);
+  }
+  // the minute before it marches: chevrons running out of the gantry down the Causeway
+  if (st && st.col == null && st.ta - G.tick < 60 * coHz() && !G.over) {
+    const p = c.info.roads[0].pts;
+    for (let k = 0; k < 9; k++) {
+      const i = Math.min(p.length - 2, 1 + k * 2), a = p[i], b = p[i + 1];
+      const ang = Math.atan2(b[1] - a[1], b[0] - a[0]), ph = ((now / 140 - k) % 9 + 9) % 9, al = ph < 2 ? 1 - ph / 2 : 0.15;
+      ctx.save(); ctx.translate(a[0], a[1]); ctx.rotate(ang);
+      ctx.beginPath(); ctx.moveTo(-12, -22); ctx.lineTo(9, 0); ctx.lineTo(-12, 22);
+      ctx.strokeStyle = `rgba(${CO_COL.colossus},${0.25 + 0.75 * al})`; ctx.lineWidth = 6; ctx.lineCap = "round"; ctx.lineJoin = "round"; ctx.stroke();
+      ctx.restore();
+    }
+  }
+  for (const [x, y, kind, label, e] of siegeTargets()) {
+    const col = `rgba(${CO_COL[kind]},.9)`;
+    if (e) {
+      const seen = entVisible(e), r = e.r + 10 + 2 * Math.sin(now / 200);
+      ctx.strokeStyle = col; ctx.lineWidth = 2.5;
+      for (let k = 0; k < 4; k++) { ctx.beginPath(); ctx.arc(x, y, r, k * Math.PI / 2 + 0.35, k * Math.PI / 2 + 1.22); ctx.stroke(); }
+      if (seen) continue;
+    } else {
+      // a site where an errand is about to begin (or one whose crew is still unseen): a dashed ring and its name
+      ctx.setLineDash([10, 8]); R.ellipse(ctx, x, y, 70, 49, null, col, 2.5); ctx.setLineDash([]);
+    }
+    ctx.font = "bold 15px Cinzel, serif"; ctx.textAlign = "center"; ctx.lineWidth = 3; ctx.strokeStyle = "#000"; ctx.fillStyle = col;
+    ctx.strokeText(label, x, y - 62); ctx.fillText(label, x, y - 62); ctx.textAlign = "left";
+  }
+}
+function siegeOver(m) {
+  const c = m.coop, el = $("overStats");
+  $("overText").textContent = c.won ? "Mission Complete" : "Mission Failed";
+  $("overText").style.color = c.won ? "#ecd08a" : "#ff8a6a";
+  const mm = Math.floor(m.secs / 60), ss = String(m.secs % 60).padStart(2, "0");
+  const cell = (label, val, cls) => `<div class="cocell${cls ? " " + cls : ""}"><b>${val}</b><span>${label}</span></div>`;
+  const spoiled = c.objs.filter((o) => o[2] === "won").length;
+  el.innerHTML = `<p class="cowhy">${esc(c.why)}</p><p class="muted">${esc(c.title)} · ${esc(c.level)} · ${mm}:${ss}</p>` +
+    `<div class="cogrid">` + cell("errands spoiled", `${spoiled} / ${c.objs.length}`, spoiled ? "good" : "") +
+    cell("Bellwether Keep", c.keep + "%", c.keep ? "good" : "bad") + (c.col >= 0 ? cell(c.col ? "Colossus hull left" : "the Colossus", c.col ? c.col + "%" : "destroyed", c.col ? "bad" : "good") : "") +
+    cell("raids faced", c.waves) + cell("hostiles destroyed", c.foes) + `</div>` +
+    `<p class="sgerr">` + c.objs.map(([name, where, st, frac]) => `<span class="${st}">${esc(name)} ${esc(where)}: ${st === "won" ? "spoiled" : st === "lost" ? (frac < 100 ? `${frac}% got through` : "carried out") : "never begun"}</span>`).join("") + `</p>` +
+    `<table><tr><th></th><th>Coal mined</th><th>Aether mined</th><th>Units built</th><th>Destroyed</th><th>Lost</th></tr>` +
+    m.stats.map((p) => `<tr><td><span class="swatch" style="background:${p.color}"></span>${esc(p.name)} <span class="muted">${p.faction === "court" ? "Verdant Court" : "Brass Concord"}</span></td>` +
+      `<td>${p.mined[0]}</td><td>${p.mined[1]}</td><td>${p.made}</td><td>${p.killed}</td><td>${p.lost}</td></tr>`).join("") + `</table>`;
+  $("coopSay").innerHTML = "";
 }

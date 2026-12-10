@@ -9,7 +9,7 @@ or `grep` for a method name.
 ## How it fits together
 
 ```
-index.html ── config.js, data.js, local.js, p2p.js, audio.js, render.js, game.js, tutorial.js   (the page / client)
+index.html ── config.js, data.js, local.js, p2p.js, audio.js, music.js, render.js, game.js, tutorial.js   (the page / client)
                  │  JSON messages, as if over a WebSocket (LocalSocket in local.js)
                  ▼
 worker.js ── data.json + sim_bundle.js                                                          (the server, in a Web Worker)
@@ -24,7 +24,8 @@ worker.js ── data.json + sim_bundle.js                                      
   events `ev`), plus `msg`, `snd`, `start`, `over`, `lobby`, `room`, `chat`, `tut`. They are dispatched in
   `game.js` (`switch (m.t)` near the top, about line 215). Visual and sound effects come from the snapshot's events:
   `["shot", shooterId, weapon, x1, y1, x2, y2]`, `["boom", ...]`, `["die", ...]` and so on, handled in
-  `handleEvent` in `game.js`.
+  `handleEvent` in `game.js`. One field differs per player: `tr`, the enemy's tracks in the snow that player sees
+  (below).
 * **Online play** (`p2p.js`): the host's browser runs the simulation and guests connect over WebRTC. Guests send
   the same commands, and the host's checks apply to them.
 
@@ -37,7 +38,9 @@ worker.js ── data.json + sim_bundle.js                                      
 | `data.js` | **The same data** as `window.GAME_DATA = {...}` for the page. **Keep the two identical** (see Gotchas). |
 | `game.js` | Client: lobby, game setup, snapshot handling, effects, camera and input, command card (the buttons), selection panel, rendering loop. Sections are marked with `// ====` banners. |
 | `render.js` | `R`: procedural canvas art for terrain, units, buildings, icons. `R.unit(...)`, `R.building(...)`, `R.icon(...)`. One drawing function per unit or building kind. |
-| `audio.js` | `SFX`: synthesized Web Audio sounds, no sound files. See "Sounds". |
+| `audio.js` | `SFX`: synthesized Web Audio sounds, no sound files, and the mix (effects / interface / music buses, limiter, reverb). See "New or changed sound". |
+| `music.js` | `MUSIC`: the score, written as data (theme, chords, sections, orchestration) and synthesized live. Title, calm and battle arrangements, victory and defeat cues. See "Music". |
+| `tracks.js` | `TRACKS`: tracks in the snow on the page: ours from our units' positions, the enemy's from the snapshot's `tr`, drawn into small chunk canvases under everything (both views). |
 | `tutorial.js` | Page side of the tutorial lessons (`TUT`). Its scripted opponent is the `tutorial.js` section of `sim_bundle.js`. |
 | `local.js` | `LocalSocket`: starts `worker.js` (or runs the sim on the page if workers are unavailable). |
 | `worker.js` | Hosts `LocalServer` instances from `sim_bundle.js` for the page and for remote players. |
@@ -62,9 +65,12 @@ method may be defined far from `class Game`. Find one with `grep -n "  method_na
 | `game_c.js` | `step` (the per-tick loop), `update_supply`, `update_building` (production queues), vision and fog, `update_unit` (the order state machine), targeting, abilities (`cast`, `stomp`, `snipe`), transports |
 | `game_d.js` | `fire`, projectiles, splash, `damage`, armor, gathering, building and repair, `separate` (hard body collision), `cleanup`, `check_end`, `snapshot` |
 | `game_e.js` | Boss units (Court Dragon, Concord Landship) and their buildings |
+| `tracks.js` | Tracks in the snow: a coarse per-tile record of who walked where, and `track_cells(pidx)`, the enemy cells a player sees now (snapshot field `tr`) |
 | `orca.js` | Local avoidance for ground units (ORCA, after RVO2), who gives way to whom, arrival-by-contact for group moves, following, routing round walls of units |
 | `ai.js` | `AI` (Concord) and `CourtAI`: computer players that play through `handle_cmd` like humans |
 | `tutorial.js` | The tutorial's scripted enemy |
+| `coop.js` | Co-op missions: the mission map (`CX`), `COOP_MISSIONS` / `COOP_LEVELS`, the `CoopDirector` (trains, waves, bonus target, objective, win and loss) and the allied computer players (`CoopAI`, `CoopCourtAI`) |
+| `coop_siege.js` | The second mission, the Siege of Bellwether: its map (`CS`), `SIEGE_LEVELS` / `SIEGE_FX` / `SIEGE_LINES`, and `SiegeDirector extends CoopDirector` (the Colossus, the errands, the Keep, the Castellan's lines) |
 | `server.js` | `LocalServer`: lobby and rooms, starts `Game` and the AIs, runs the tick loop, sends snapshots |
 
 ### Movement in one paragraph
@@ -81,25 +87,110 @@ round from the start; enemies join in once a unit has run into them (`avoid_t`).
 walks back to it once the traffic has passed (`idle_home`). Tune with the constants at the top of the `orca.js`
 section, then check with `dev/bench.js` (`holdwall`, `holdgap` and `pushreturn` cover these).
 
+### Co-op missions in one paragraph
+
+A map flagged `coop` in `MAPS` (registered from the `coop.js` section, hidden from the versus list) makes the `Game`
+constructor append a hostile third seat with no base and create `game.coop`, a `CoopDirector`. The director is
+called from `Game.step`, `check_end`, `snapshot`, `start_msg` and `can_place` (one line each, all marked `coop.js`).
+It moves the trains itself along the rail lines (units of the kinds `engine`, `wagon`, `gunwagon`, on Hold Position,
+placed by distance each tick), runs the Syndicate from two fortresses at the map's edges (raids, patrols along the lines, builder
+parties that put up and rebuild tower posts; only each fortress's own garrison reacts to attacks), guards the far
+bases with small outposts, orders everything as ordinary units of the hostile player through `handle_cmd`, and
+decides the end by the objective. The page gets `start.coop`, `snapshot.co` (only when it
+changes), events `["coop", "say" | "ping", ...]` and `over.coop`; its side is the "Co-op missions" section at the
+end of `game.js` (lobby mode control, objective panel, pings, pointer, result) plus `R.rails` and the train art in
+`render.js`. A room is put in co-op mode with `{t: "mode", mode: "coop"}` and `{t: "difficulty", level}` (host only,
+`coop_lobby` in the `server.js` section; `{t: "mission", id}` picks among the missions). The mission's own kinds are appended to the data files by
+`python3 dev/coop_data.py` (edit them there). Tune with `COOP_LEVELS` (which also scales fortresses, patrols and
+builder parties), `coop_run` and `coop_wave`, then `node dev/coop.js`.
+
+Each mission is an entry in `COOP_MISSIONS` keyed by its map; `director` (a `CoopDirector` subclass) and `levels`
+replace the defaults. The Siege of Bellwether (`CS`, `SiegeDirector`): the Combine builds a Colossus (a boss unit)
+for `assault` seconds and meanwhile runs `objectives` (hold a structure for a time, convoys of haulers along the
+supply roads, forward camps); each one carried out adds to the final attack through `plan()` (`SIEGE_FX`), then the
+Colossus walks the Causeway and shells Bellwether Keep (a fourth seat, the garrison). The page's side is the
+"Siege of Bellwether" part of the co-op section in `game.js` (`siege*`: panel, voice, targets, result), `R.roads`,
+`R.portrait` and the siege kinds' art in `render.js` (see `dev/siege_art.html`); `start.coop.kind` is `"siege"`, the
+Castellan speaks through `["coop", "voice", text, mood]` events. Tune with `SIEGE_LEVELS` and `SIEGE_FX`, then
+`node dev/coop.js --mission CS` with `--force all|half|none|110000` (errands spoiled or carried out without a fight;
+a mask gives 1 for each errand spoiled, in order; a camp carried out sends its full band with the Colossus).
+
 ## Units and data
 
 * Distances in data are **tiles**, in the sim **pixels** (`T` = 32 px per tile). `speed` is tiles/s (`stat_speed`
   returns px/s), `radius` and `range` are tiles, `cd` is seconds between shots, `time` is build seconds.
-* Damage: `dmg` per shot, `bonus` per tag, `splash` radius in tiles, armor reduces damage by a percentage
-  (`armor_mult`). Upgrades are mostly `dmgPct` / percentage effects (`_effects`).
+* Damage: `dmg` per shot, `bonus` per tag of whatever is hit (each splash victim by its own tags, scaled by damage
+  research like `dmg`), `splash` radius in tiles. Armour: damage taken = 1 / (1 + 0.1 × armour) (`armor_mult`), so
+  every point is +10% effective health; `ap: "light"` halves the armour that counts, `"full"` ignores it, and
+  `antiBuilding` ignores the armour of buildings. Upgrades are mostly `dmgPct` / percentage effects (`_effects`).
 * `weapon` names the projectile or visual type and the default sound (`rifle`, `flame`, `autocannon`, `cannon`,
   `thorn`, ...). Visuals by weapon are in `handleEvent` (`game.js`) and the shot drawing in its rendering section.
 * A unit's id (`"walker"`, `"sentinel"`, ...) can differ from its display `name` ("Steam Walker", "Thornspear").
   `grep '"name"'` in `data.json` to map one to the other.
 
+## Unit roles and counters
+
+What each unit is for, at equal cost (checked by `node dev/duel.js . roles`; keep its `ROLES` table in step).
+Small arms (rifles, arrows, gatlings, bites) are held off by armour; `ap` and tag bonuses are the anti-armour tools.
+
+| Unit (id) | Role | Beats | Loses to |
+|---|---|---|---|
+| Rifleman | core ranged, anti-air | rocketeer, marksman, all aircraft but the Dragon, wolf, casters | flamer, ironclad, walker, behemoth, splash (even with the boar) |
+| Flame Trooper (flamer) | anti-infantry splash | rifleman, archer, thornspear, wolf (just) | spider, walker, ironclad, boar, spitter, lightning, air |
+| Rocketeer | anti-armour, anti-building | walker, ironclad, behemoth, landship, towers | any cheap infantry, wolf, spider, boar |
+| Field Surgeon | heals infantry (8 a second) | | |
+| Marksman (sniper) | range 11 caster killer (Snipe) | stormcaller, oracle, thornweaver, veilblade, glimmerwing | anything that reaches it |
+| Clockwork Spider | fast raider, anti-infantry melee | flamer, rocketeer, marksman, mortar, casters, workers | walker, thornspear, boar, ironclad |
+| Steam Walker | armoured skirmisher, mobile anti-air | rifleman, archer, flamer, spider, wolf, all aircraft | rocketeer, ironclad, thornspear, lightning, venom (even with the boar) |
+| Ironclad | main battle tank, splash | all light ground, walker | rocketeer, behemoth, venom spitter, every aircraft |
+| Siege Mortar | siege, range 11 | towers and buildings (untouched), standing clumps | everything that gets close, air |
+| Gyrocopter | air raider; Sky Rockets against aircraft | ground-only units, swarm, glimmerwing, workers | rifleman, walker, archer, spitter, roc, towers |
+| Dreadnought | capital airship (Flak Turret for AA) | all ground-only units | roc, gyro, walker and spitter masses |
+| Aerostat (balloon), Observation Tower | detectors | | |
+| Landship | boss: siege and tank | every ground army, the Dragon | rocketeer, stinger swarm; slow enough to walk away from |
+| Briar Archer | core ranged, fast, anti-air | rocketeer, aircraft but the Dragon, wolf, spitter | flamer, ironclad, walker, thornspear, boar, behemoth |
+| Thornspear (sentinel) | line holder, bonus vs machines and beasts | spider, walker, wolf, boar, spitter, rocketeer | flamer, ironclad, lightning, behemoth, air |
+| Lumen Oracle | support: wall, heal, mark | | marksman, raiders |
+| Stormcaller | area burst (lightning, light piercing) | thornspear, flamer, walker, clumps behind a front line | wolf, spider, marksman, air |
+| Thornweaver | crowd control (roots, blight) | supports; roots pin aircraft with Deep Roots | everything alone |
+| Veilblade | cloaked assassin | workers, casters, anything without a detector | everything once detected |
+| Dire Wolf | fast swarm raider | rocketeer, marksman, mortar, stormcaller, spider | flamer, rifleman, archer, thornspear, walker, boar |
+| Thornback Boar | armoured charger | flamer, spider, rocketeer, wolf (even with rifleman and walker) | thornspear, massed archers, ironclad, spitter, behemoth, air |
+| Bog Spitter | ranged anti-air and anti-armour | all aircraft, flamer, boar; walker, ironclad, behemoth with Venom | rifleman, archer, thornspear, lightning |
+| Stinger Swarm | air melee, pierces all armour, ground only | ironclad, mortar, behemoth, landship | anything that shoots up |
+| Roc | air superiority, diving raider | gyro, dreadnought, glimmerwing, swarm | rifleman, archer, walker, spitter |
+| Glimmerwing | air siege, range 9 | buildings, towers, ground-only units | all anti-air |
+| Mossback Behemoth | capital beast: splash, siege, tank | all light ground, walker, ironclad, boar, towers | rocketeer, stinger swarm, every aircraft, landship |
+| Dusk Owl, Quillspire | detectors (owl: transport) | | |
+| Elder Dragon | boss: flying splash | everything at equal cost but the Landship | narrowly: walker, spitter, upgraded rifleman or rocketeer masses |
+
+Static defence beats its own cost in basic troops (about three quarters of it survive) and loses to twice its cost;
+Mortars and Marksmen out-range it, Glimmerwings and Behemoths break it. Gatling Tower: air and light ground; Cannon
+Tower: machines and heavy beasts; Thornspitter: ground; Quillspire: air and detection. Known soft spots (99 of 105
+`roles` rows hold): Boars lose to massed Archers, Spitters to the Dreadnought, Rocketeers trade only evenly with
+unresearched Behemoths, and a lone caster army proves little in an attack-move test (Thornweaver, Stormcaller,
+Marksman). Research is flat on purpose (three weapon tiers; armour research counts double on units with 3 or more
+armour), so fully researched Riflemen no longer outgrow Walkers and plate.
+
 ## Recipes
 
 * **Change a unit's stats:** edit it in `data.json` **and** `data.js` the same way, then check they still match
   (see Gotchas). Description text (`desc`, `traits`) lives there too.
-* **New or changed sound:** add a function to `defs` in `audio.js` (helpers: `noise`, `tone`, `bell`, `voice`,
-  `clank`, `hiss`, ...; `noise(t, dur, filterType, f0, f1, gain, q, attack)`). A unit's own attack sound is
-  `atk_<unitId>` and is used automatically for its main weapon. Otherwise the weapon's name is played. Selection
-  sounds are `sel_<unitId>`, building sounds `b_<buildingId>`. Add a `MIN_GAP` entry for anything that fires fast.
+* **New or changed sound:** add a function to `defs` in `audio.js` (helpers: `noise`, `tone`, `bell`, `metal`, `wood`,
+  `pluck`, `voice`, `horn`, `flute`, `whistle`, `clank`, `hiss`, ...; `noise(t, dur, filterType, f0, f1, gain, q, attack)`).
+  A unit's own attack sound is `atk_<unitId>` and is used automatically for its main weapon. Otherwise the weapon's
+  name is played. A unit's voice is one function in `voices` with three moods (selected, move order, attack order),
+  which become `sel_<unitId>`, `mov_<unitId>` and `chg_<unitId>`. Building sounds are `b_<buildingId>`, deaths
+  `die_<family or unitId>` (`SFX.death` picks). Battlefield sounds go through `sfxAt(name, x, y)` in `game.js`
+  (`SFX.at`: pan, distance, and they heat up the music); interface sounds through `SFX.play`. Add a `MIN_GAP` entry
+  for anything that fires fast and a `POLY` entry for anything long. Then run `node dev/audio.js levels` and paste
+  the `LEVEL` table it prints into `audio.js`: loudness is set by that measured table, not by the numbers in the recipe.
+* **Music:** everything musical in `music.js` is data at the top: `TH` (the theme's phrases), `PROG` (chord
+  progressions), `PAT` / `CELL` (plucked patterns and string ostinato cells), `LAYER` (the instrument groups and
+  their loudness) and `FORMS` (the sections of the title and in-game arrangements with their orchestration). The
+  in-game arrangement cross-fades each layer between its calm and battle level by `MUSIC.intensity`, which
+  `MUSIC.excite()` raises (called from `SFX.at` for combat sounds and from `underAttack` in `game.js`). Listen and
+  measure with `dev/audio.html`.
 * **Unit or building look:** its drawing function in `render.js` (search for the kind id). Animations read
   timestamps the client sets from events (for example `fireT` on a shot).
 * **New command:** a button in the command card (`game.js`, section "Command card", `slots[...]`, sent with
@@ -107,6 +198,15 @@ section, then check with `dev/bench.js` (`holdwall`, `holdgap` and `pushreturn` 
   in online games send the same messages.
 * **New order behaviour:** `update_unit` in the `game_c.js` section dispatches on `u.order.t`.
 * **AI behaviour:** the `ai.js` section. The AI only acts through `this.cmd({...})`, the same commands as a player.
+  `think()` runs economy, build order, production (with `caster_need`: a minimum of the plan's `casters`), then
+  `detection` and `flare_think` (the Concord's Signal Flare: over shown cloak at home, and every 3 minutes at the enemy's
+  tech), `worker_safety` (workers run from raids, and fight Veilblades a detector shows), `army_control` (which calls
+  `regroup_think`: an attacking army stops to mend after a costly fight), `harass_think`, `drop_think` (Dropship raids
+  for plans with `drops`) and `micro`. What each level does is in `LEVELS` and `SKILL`. Units with an entry in
+  `ai.role` (scout, raid, flee, wounded, det, drop, or any tag of your own such as `"script"`) are left alone by the
+  army orders. A subclass can override
+  `attack_target(cx, cy)` (where the army goes: returns `{x, y}`) and `defend_point(thr, able)` (where it defends:
+  returns `[x, y]`). Check a change with `node dev/aiwatch.js suite` and `node dev/aiwatch.js scen` (see below).
 
 ## Checking your work
 
@@ -118,10 +218,67 @@ section, then check with `dev/bench.js` (`holdwall`, `holdgap` and `pushreturn` 
 4. `node dev/bench.js`: movement scenarios (crossing groups, blobs, hold lines, enemy lines, following, ...).
    Run it on the previous commit too (`git worktree add /tmp/prev HEAD~1 && node dev/bench.js /tmp/prev`) and
    compare.
-5. In a browser: `python3 -m http.server 8000` in the repo root, open `http://localhost:8000/`, Connect → Create
+5. For a change to healing, repair, sustain or the AI's regrouping: `node dev/r2_sustain.js` (an army meets four waves
+   with pauses between them, with and without its healers; compare with the previous commit). `dev/check.sh` runs a
+   short version.
+6. For a change to the computer players or unit balance: whole games with `dev/r2_match.js` and `dev/r2_report.js`
+   (see Dev tools), compared with the same jobs on the previous commit.
+7. In a browser: `python3 -m http.server 8000` in the repo root, open `http://localhost:8000/`, Connect → Create
    room → Add AI → Start. Watch the console. (Opening `index.html` from disk also works, through `data.js` and the
    on-page fallback.) The dev tools load `sim_bundle.js` with `vm.runInThisContext` after setting
    `globalThis.GAME_DATA`, and you can do the same in your own scratch scripts.
+
+## Dev tools (in `dev/`, need Node 20+; nothing to install)
+
+* `node dev/soak.js . TF 4 10 [seed]`: a headless AI game (about 2 s per game minute for two players).
+* `node dev/bench.js`: movement scenarios.
+* `node dev/aiwatch.js suite|scen|ladder|run ...`: the computer players under watch. `suite` plays AI games on every
+  map and ranks what went wrong (stuck units and where, idle armies, damage from aircraft or cloaked units never
+  answered, time to anti-air and detectors, idle workers, supply blocks, float, bad building spots, stalemates);
+  `scen` scripts an opponent (air raid, cloaked raid, mines, a massed unit, a turtle, a drop, a boss) against the AI
+  in seat 0 and prints pass / fail with numbers; `ladder` gives win rates between levels; `run --verbose` traces one
+  game. Its header lists the options. Tick cost there is CPU time, so it holds on a busy machine.
+* `node dev/duel.js . table | duel A B | matrix | roles | static`: unit balance. Equal-cost (or `--supply`) armies
+  attack-moved into each other on a flat field with a simple ability script, with `--ups 0|1|2` research. `matrix`
+  is every combat unit against every other (`--json` / `--diff` to compare runs), `roles` checks the intended
+  counters (the `ROLES` table in the tool, the same as "Unit roles and counters" above), `static` is armies against
+  towers and time to raze buildings, `table` is cost efficiency. Results near ±20 are close fights that flip with
+  army size; read them as even.
+* `node dev/match.js . --games 24 --maps CF,IE,FB --matchups CF --minutes 20 --json out.json`: whole AI-vs-AI games
+  in parallel: win rates by faction, map and strategy, game length, economy and army over time, tech timings, and
+  per unit kind what was made, lost and dealt. `--report out.json` reprints a saved (even unfinished) run.
+* `node dev/r2_match.js . --jobs-file jobs.json --out out.json --jobs 6`: whole AI games (or a scripted plan from
+  `dev/r2_scripts.js` in a seat) with a 10 s timeline, who hurt whom, worker and building losses, tech and scouting
+  timings, casts, and the sustain and utility measures (healing by source and value saved, damage soaked, enemy fire
+  denied, attacks on bases, fights, Relics, cloak and detection). `node dev/r2_report.js out.json [--brief 1]` prints
+  the report and the summary of `docs/faction_design_v2.md` section 6. `node dev/r2_sustain.js`: healing across
+  several fights; `node dev/lab.js`: the composition battle lab.
+* `node dev/econ.js . CF`: income per minute of N workers on a main base, both factions.
+* `node dev/ffx.js <url> --wait 2000 --eval "js" --shot out.png --console`: headless Firefox (no packages: WebDriver
+  BiDi over Node's WebSocket). Opens a page, evaluates JavaScript in it, takes PNG screenshots, prints the console.
+  Also a module (`launch()` → `goto`, `eval`, `shot`, `click`, `drag`, `key`). Each concurrent user needs its own
+  `--port`.
+* `node dev/play.js --base http://localhost:8000/ --map CF --ais 1 --auto --secs 120 --shot out.png`: starts a real
+  game in headless Firefox and screenshots it. `--auto` makes a hard computer player drive your own seat too (the
+  server's `start` message takes `auto: true`), so the page shows a real battle. `--eval` runs in the page first
+  (`G` is the client's game state, `G.cam` the camera, `send()` / `cmd()` talk to the sim).
+* `node dev/maps.js [dir] [ids] [--out dir]`: builds every fixed map (or `WL --seed n`), prints its errors and
+  design numbers (open ground, bases, rush distance, distance to each expansion, distinct attack routes and their
+  narrowest width, bridge levels) and writes a PNG of each layout to look at. `dev/mapview.html?id=CF` paints a
+  whole map with the real terrain painter (screenshot it with `dev/ffx.js`). `node dev/bridges.js` walks a mixed
+  group with a Landship over every bridge of every fixed map and back.
+* `node dev/coop.js --seeds 4 [--mission CS]`: the co-op mission headless with two allied computer players at each difficulty
+  (win or loss, trains destroyed and escaped, bonus, time, tick cost); `--one normal 3 --log` prints one game's
+  announcements and a line per train. `node dev/coop_room.js`: the co-op lobby rules with two clients and a third
+  knocking. `node dev/coop_map.js [. CS]`: the mission map as text, with its checks. `node dev/coop_shots.js --port 9315
+  --base http://localhost:8105/ --out /tmp/coop --level casual`: plays it in headless Firefox and takes screenshots.
+* `node dev/audio.js --base http://localhost:8000/ sfx sizes music layers seam drift mix live`: measures the sounds
+  and the music without ears (offline renders in headless Firefox: peak, loudness, spectrum, clipping, loop seams,
+  tempo drift, node counts); `levels` prints the `LEVEL` table for `audio.js`; `wav <dir>` writes the music and
+  contact sheets of the effects as WAV files. `dev/audio.html` opened in a browser is a sound board: every sound
+  on a button, the music's arrangements and an intensity slider.
+* `globalThis.SIM` also exports `Tutorial, MAPS, FIXED_MAPS, build_fixed_map, gen_map, map_theme, map_code` for
+  tools that load `sim_bundle.js` with `vm.runInThisContext` (see the top of `dev/soak.js`).
 
 ## Gotchas
 
@@ -133,13 +290,24 @@ section, then check with `dev/bench.js` (`holdwall`, `holdgap` and `pushreturn` 
   when you change what it describes.
 * Snapshots are compact on purpose: flags are bits in `fl`, coordinates rounded. If the page needs new state,
   add it to `snapshot()` sparingly (it is sent 30 times a second to every player).
+* **Tracks in the snow** (snow maps only). The sim keeps, per tile, the last mark of a ground unit (tick, owner,
+  heading, style, size, wear, where in the tile). The server adds `snap.tr = g.track_cells(i)` to each player's own
+  snapshot: at most every `TRACK_SEND` ticks, only cells an enemy marked, only where that player sees the ground now,
+  only when new or changed (`[tile, packed, ...]`, packing in the section's header; usually absent, ~60 bytes a second
+  per player). The page draws its own and its allies' tracks from their positions, so never send those. They fade over
+  `TRACK_LIFE` (24 s; `LIFE` in `tracks.js`, keep the two equal). Cloaked units, aircraft and rail cars leave none.
+  `node dev/tracks.js . FB 4 8` checks that no player is ever sent a cell outside its vision; `node dev/soak.js . FB
+  4 10 99 --snap` measures snapshot sizes.
 * `Math.random` drives some sim randomness. The game is host-authoritative, not lockstep, so determinism across
   machines doesn't matter.
 * Up to six players: `MAX_SLOTS` (server.js section), `COLORS` in both `sim_bundle.js` and `game.js`, and each map's
   `seats` by player count. A fixed map is checked by `build_fixed_map` (unreachable bases, narrow main roads,
   resources off open ground): `gen_map` throws on any of its `errors`, so build a new or changed map once (load
-  `sim_bundle.js` with `build_fixed_map` added to the `SIM` export) and fix every error. `rot6` maps are drawn for
-  one 60-degree wedge; turned tiles round unevenly, so leave gaps a tile or two wider than on mirrored maps.
+  `sim_bundle.js` with `build_fixed_map` added to the `SIM` export) and fix every error. `rot6` (`rot3`) maps are drawn
+  for one 60 (120) degree wedge; turned tiles round unevenly, so leave gaps a tile or two wider than on mirrored
+  maps. Rivers are `water` polylines with `bridges` laid across them (a bridge at least 5 tiles wide, 6-7 where it
+  crosses on a slant); water is never painted inside a base's, ramp's or structure's keep circle, so keep rivers
+  clear of those or they get an unplanned ford.
 * `config.js` holds the TURN relay settings used for online play. Leave it alone unless asked.
-* Commits often go straight to `main` (the owner tests from GitHub). Keep one commit per coherent change, with a
-  message that says what changed in the game.
+* The rework lives on the `rework` branch; `main` is what GitHub Pages serves, so don't push to it unless the owner
+  asks. Keep one commit per coherent change, with a message that says what changed in the game.

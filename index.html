@@ -4,6 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Brass &amp; Aether</title>
+<link rel="icon" type="image/svg+xml" href="favicon.svg">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Cinzel:wght@500;700;900&family=IM+Fell+English:ital@0;1&family=Alegreya+Sans:wght@400;500;700;800&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="style.css">
@@ -32,14 +33,24 @@ html, body { background: var(--night); }
 #lobby.screen { padding: 0; gap: 0; background: var(--night); display: block; overflow-x: hidden; overflow-y: auto; }
 #cine { min-height: 100%; display: flex; flex-direction: column; align-items: center; }
 #cine .bar { flex: 1 0 var(--bar); width: var(--frame-w); max-width: 100%; display: flex; align-items: center; justify-content: space-between; gap: 16px; }
-#cine .bar.bottom { align-items: flex-start; justify-content: flex-end; gap: 22px; padding-top: 12px; }
+/* the bottom bar's controls stay above the menu, and its caption sits on the controls' centre line: wrapping makes the
+   line only as tall as its tallest control, so align-items centres within that line, not the whole bar */
+#cine .bar.bottom { position: relative; z-index: 4; flex-wrap: wrap; align-content: flex-start; align-items: center; justify-content: flex-end; gap: 10px 22px; padding-top: 12px; }
+/* the bar is drawn over the foot of the menu when the window is short: only its own controls take clicks, so the menu's last buttons stay clickable */
+#cine .bar.bottom { pointer-events: none; }
+#cine .bar.bottom > * { pointer-events: auto; }
 #cine .stage { position: relative; width: var(--frame-w); max-width: 100%; flex: none; }
 #cine .frame { position: relative; width: 100%; aspect-ratio: 2.39 / 1; overflow: hidden;
   background: radial-gradient(ellipse at 38% 22%, #3a352e 0%, #1a1714 38%, #080706 75%); }
 #cineCanvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; opacity: 0; transition: opacity 2.4s ease; }
 #cine.live #cineCanvas { opacity: 1; }
-#cine .shade { position: absolute; inset: 0; pointer-events: none; background: linear-gradient(90deg, #000b 0%, #0007 22%, #0000 46%); }
-#cine.nogl .shade { background: linear-gradient(90deg, #000b 0%, #0007 22%, #0000 46%), radial-gradient(ellipse at 55% 45%, #0000 55%, #000a 100%); }
+#cine .shade { position: absolute; inset: 0; pointer-events: none; background: linear-gradient(90deg, #000c 0%, #0009 20%, #0004 34%, #0000 48%); }
+#cine.nogl .shade { background: linear-gradient(90deg, #000c 0%, #0009 20%, #0004 34%, #0000 48%), radial-gradient(ellipse at 55% 45%, #0000 55%, #000a 100%); }
+/* the menu has no plate of its own, so the shade reaches as far as the menu does: a little further for the engagement
+   list, most of the way under a room's seats (the scene stays clear to their right) */
+#cine .shade::after { content: ""; position: absolute; inset: 0; opacity: 0; transition: opacity .6s ease; }
+#cine:has(#browser:not(.hidden)) .shade::after { opacity: 1; background: linear-gradient(90deg, #0008 0%, #0006 30%, #0003 42%, #0000 54%); }
+#cine:has(#roomPanel:not(.hidden)) .shade::after { opacity: 1; background: linear-gradient(90deg, #0009 0%, #0008 30%, #0004 44%, #0000 56%); }
 #cine .perf { position: absolute; right: 10px; top: 8px; font: 600 11px/1 var(--f-ui); letter-spacing: .06em; color: #cfe8ff; background: #000a; padding: 5px 8px; border-radius: 2px; font-variant-numeric: tabular-nums; }
 
 /* ---- menu over the frame ---- */
@@ -53,22 +64,22 @@ html.menu-ready #cine .menu { opacity: 1; }
 @supports (height: 100dvh) { #cine .menu { bottom: calc(18px - (100dvh - var(--frame-w) / 2.39) / 2); } }
 #cine .menu > .title { margin-bottom: auto; }
 #cine .menu:has(#browser:not(.hidden)) { width: min(520px, 42%); }
-/* ---- a room: seats, actions and chat on the left, the map beside them ---- */
-#cine .menu:has(#roomPanel:not(.hidden)) { width: min(1100px, 94%); gap: 10px; padding-top: clamp(12px, 2.4%, 28px);
+/* ---- a room: seats, actions and chat down the left, the map in the frame's bottom right corner ----
+   (the menu spans the frame here so the map can sit in its corner; the rest of the frame stays open to the scene) */
+#cine .menu:has(#roomPanel:not(.hidden)) { width: 100%; gap: 10px;
   scrollbar-width: thin; scrollbar-color: #8a6a2a #0008; padding-right: 6px; }
 #cine .menu:has(#roomPanel:not(.hidden))::-webkit-scrollbar { display: block; width: 8px; }
 #cine .menu:has(#roomPanel:not(.hidden))::-webkit-scrollbar-thumb { background: #8a6a2a; border-radius: 4px; }
-/* in a room the title steps back to one small line and the tutorial / manual links go */
+/* in a room the tutorial / manual links and the subtitle go; the logo (and the line above it) stays exactly as and
+   where it is on the other tabs, so the game's name reads the same everywhere */
 #cine .menu:has(#roomPanel:not(.hidden)) .entries,
-#cine .menu:has(#roomPanel:not(.hidden)) .title .eyebrow,
 #cine .menu:has(#roomPanel:not(.hidden)) .title .subtitle { display: none; }
-#cine .menu:has(#roomPanel:not(.hidden)) .title h1 { font-size: clamp(22px, 2vw, 32px); }
-#cine .menu:has(#roomPanel:not(.hidden)) .title h1 br { display: none; }
-#cine .menu:has(#roomPanel:not(.hidden)) .title h1 span { margin-right: .3em; }
 #roomPanel .roomHead { display: flex; align-items: baseline; gap: 12px; border-bottom: 1px solid #0009; box-shadow: 0 1px 0 #ffc89a22; margin-bottom: 10px; }
 #roomPanel .roomHead h2 { border: 0; box-shadow: none; margin: 0; padding-bottom: 6px; flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 #roomCount { font: 600 12px var(--f-ui); letter-spacing: .14em; text-transform: uppercase; color: var(--dim); white-space: nowrap; }
-#roomPanel .roomGrid { display: grid; grid-template-columns: minmax(0, 1fr) clamp(200px, 25%, 260px); gap: 16px; align-items: start; }
+#cine { --mapW: clamp(168px, 16vw, 460px); }      /* (grows with big screens: a fixed cap left a postage stamp at 2560 px) */
+#cine .menu #roomPanel { position: static; width: min(820px, calc(100% - var(--mapW) - 64px)); }
+#roomPanel .roomGrid { display: block; }
 #roomPanel .roomSeats { container-type: inline-size; min-width: 0; }
 /* a seat: one row of columns that line up down the list; each setting fills its column, so nothing runs out of the panel */
 #roomPanel .seatHead, #roomPanel .slot { display: grid; grid-template-columns: minmax(0, 1.3fr) minmax(0, 1.1fr) minmax(0, .8fr) minmax(0, 1fr) 30px; gap: 8px; align-items: center; }
@@ -94,7 +105,12 @@ html.menu-ready #cine .menu { opacity: 1; }
 #roomPanel .roomActions #startBtn { margin-left: auto; }
 #roomPanel .chatlog { max-height: 84px; }
 /* the map: its picture, the choice (host) and what it is */
-#roomPanel .roomMap { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+/* the map: in the frame's bottom right corner, just above the letterbox bar. The menu runs on into that bar (to 18px
+   above the window's foot), so the corner sits a bar's height less 18px above the menu's own foot */
+#roomPanel .roomMap { position: absolute; z-index: 1; right: clamp(14px, 2.2%, 32px); width: var(--mapW);
+  bottom: calc((100vh - var(--frame-w) / 2.39) / 2 - 18px + clamp(12px, 1.4vw, 24px));
+  display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+@supports (height: 100dvh) { #roomPanel .roomMap { bottom: calc((100dvh - var(--frame-w) / 2.39) / 2 - 18px + clamp(12px, 1.4vw, 24px)); } }
 #roomPanel .mapFrame { position: relative; aspect-ratio: 1; border: 1px solid #000; box-shadow: 0 0 0 1px #c39a4555, inset 0 0 12px #000; background: #120b07; }
 #mapPreview { width: 100%; height: 100%; display: block; image-rendering: pixelated; }
 #mapBlank { position: absolute; inset: 0; display: grid; place-content: center; text-align: center; font: 700 15px var(--f-display); letter-spacing: .2em; text-transform: uppercase; color: #8a7a62;
@@ -103,9 +119,21 @@ html.menu-ready #cine .menu { opacity: 1; }
 #mapBlank small { font: italic 13px var(--f-body); letter-spacing: 0; text-transform: none; }
 #roomPanel .maprow { display: flex; flex-direction: column; gap: 6px; }
 #roomPanel .maprow .mapname { font: 700 15px var(--f-display); color: var(--brass-hi); }
-#roomPanel .maprow .small, #roomPanel .roomNote { font-size: 12.5px; line-height: 1.3; margin: 0; }
+#roomPanel .maprow .small { font-size: 12px; line-height: 1.3; margin: 0; }
+#roomPanel .roomNote { font-size: 13px; line-height: 1.35; margin: 4px 0 0; }
 #roomPanel .p2pcode { margin: 0; font-size: 14px; }
-@media (max-width: 760px) { #roomPanel .roomGrid { grid-template-columns: minmax(0, 1fr); } #roomPanel .mapFrame { max-width: 320px; } }
+@media (max-width: 760px) { #roomPanel .mapFrame { max-width: 320px; } }
+/* short screens: the full-size logo stays, so the room tightens its own spacing instead */
+@media (max-height: 920px) {
+  #cine .menu:has(#roomPanel:not(.hidden)) { gap: 6px; }
+  #roomPanel .roomHead { margin-bottom: 6px; }
+  #roomPanel .moderow { margin-bottom: 8px; }
+  #roomPanel .slot { min-height: 34px; padding-top: 3px; padding-bottom: 3px; margin-bottom: 4px; }
+  #roomPanel .roomActions { margin: 6px 0; }
+  #roomPanel .chatbox { margin-top: 6px; }
+  #roomPanel .chatlog { max-height: 58px; }
+  #roomPanel .roomNote { margin-top: 2px; }
+}
 #lobby .title { text-align: left; margin: 0; }
 #lobby .title .gears { display: none; }
 #lobby .title h1 { font-family: var(--f-display); font-weight: 900; font-size: clamp(30px, 3.4vw, 60px); line-height: .95; letter-spacing: .04em; text-wrap: balance;
@@ -154,11 +182,46 @@ html.menu-ready #cine .menu { opacity: 1; }
 #tutorialBox { all: unset; display: block; }
 #tutorialBox h2, #tutorialBox p { display: none; }
 
+/* ---- no plate behind the menu: it stands on the scene itself ----
+   The rusted panel hid half the cinematic (most of it in a room). Now the shade darkens the frame's left side (further
+   while the engagement list or a room is open), every word carries a dark halo, and only the things you touch (fields,
+   selects, seats, chat, the room list) are small panes of smoked glass that blur what is behind them. The Field Manual
+   is a sheet you open on purpose, so it keeps its plate. */
+#cine .menu .panel, .dressed #cine .menu .panel { background: none; border: 0; border-image: none; border-radius: 0; padding: 0; box-shadow: none;
+  text-shadow: 0 0 2px #000, 0 1px 3px #000, 0 0 12px #000c; }
+#cine .menu .panel h2 { position: relative; margin: 0 0 14px; padding: 0 0 8px 20px; border: 0; box-shadow: none; font-size: 16px; color: #e2c07a;
+  background: linear-gradient(90deg, #c39a45d0, #c39a4540 55%, #c39a4500) left bottom / 100% 1px no-repeat;
+  text-shadow: 0 1px 0 #000, 0 0 3px #000, 0 0 14px #000; }
+#cine .menu .panel h2::before { content: ""; position: absolute; left: 3px; top: .32em; width: 7px; height: 7px; transform: rotate(45deg);
+  background: var(--amber); box-shadow: 0 0 8px var(--amber), 0 0 0 1px #000a; }
+#cine .menu .panel label { color: #cbb48e; }
+#cine .menu .muted, #cine .menu .panel p { color: #d2c09b; }
+#cine .menu .netstatus { color: #f0d898; }
+/* the glass: dark enough to read on the brightest lamp, thin enough to see the scene move behind it */
+#cine .menu input, #cine .menu select, #roomPanel .slot, #cine .menu .chatbox .chatlog, #cine .menu .roomItem, #cine .menu .moderow,
+#roomPanel .coopnotes, #roomPanel .coopbrief .coobj {
+  background: #0d0906b8; -webkit-backdrop-filter: blur(9px) saturate(1.15); backdrop-filter: blur(9px) saturate(1.15); }
+#cine .menu input, #cine .menu select { border: 1px solid #c39a4538; box-shadow: inset 0 1px 4px #000c, 0 1px 0 #ffc89a14; text-shadow: none; }
+#cine .menu input:focus, #cine .menu select:focus-visible { border-color: #c39a45aa; box-shadow: inset 0 1px 4px #000c, 0 0 0 1px #ffb05455, 0 0 14px #ff9a3a33; outline: none; }
+#cine .menu select { color: #e0cda6; }
+#cine .menu select option { background: #140c07; color: #e0cda6; }
+#cine .menu .chatbox .chatlog { border: 1px solid #c39a4522; border-radius: 3px; }
+#cine .menu .chatbox .chatlog:empty { display: none; }
+#cine .menu .roomItem { border: 1px solid #c39a4533; border-radius: 3px; }
+#roomPanel .slot { background: #0d0906b8; box-shadow: inset 0 0 0 1px #c39a451f; }
+#roomPanel .mapFrame { box-shadow: 0 0 0 1px #c39a4566, 0 10px 30px #000c; }
+/* the map stands alone in the lit corner of the scene, so it and its words sit on one pane of glass */
+#roomPanel .roomMap select { font-size: clamp(13px, .7vw, 17px); padding: 4px 3px; }
+#roomPanel .roomMap .small { font-size: clamp(13px, .68vw, 16px); }
+/* the scene's caption shares the bottom bar's line with a room's chat when the frame is not wide enough for both */
+@media (max-width: 1680px) { #cine:has(#roomPanel:not(.hidden)) .caption { display: none; } }
+#roomPanel .roomMap { padding: 8px; border-radius: 3px; background: #0d0906b8; box-shadow: inset 0 0 0 1px #c39a451f;
+  -webkit-backdrop-filter: blur(9px) saturate(1.15); backdrop-filter: blur(9px) saturate(1.15); }
+/* buttons that sat on the plate need their own edge against the night */
+#cine .menu button.dark { background: linear-gradient(180deg, #3a2a1ce6, #1a120ce6); border-color: #8a6a2a; text-shadow: 0 1px 2px #000; }
+
 
 /* ---- Field Manual sheet ---- */
-#lobby #howto { display: none; position: absolute; z-index: 5; left: 50%; top: 50%; transform: translate(-50%, -50%); width: min(760px, 94%); max-height: 90%; overflow-y: auto; padding: 18px 24px; }
-#lobby #howto.open { display: block; }
-#howto .close { position: absolute; top: 12px; right: 12px; }
 #howto ul { font-family: var(--f-ui); font-size: 15px; line-height: 1.7; }
 #howto .factions { font-family: var(--f-body); font-size: 15px; line-height: 1.5; }
 
@@ -169,6 +232,9 @@ html.menu-ready #cine .menu { opacity: 1; }
 #cine .scenePick[hidden], #cine.nogl .scenePick { display: none; }
 #scenePick { font: 600 12px var(--f-ui); letter-spacing: .04em; color: #d6c3a0; background: #0c0805; border: 1px solid #c39a4544; border-radius: 2px; padding: 5px 6px; }
 #scenePick:hover, #scenePick:focus-visible { border-color: #c39a45aa; outline: none; }
+#cine .musPick { display: flex; flex-direction: row; align-items: center; gap: 8px; margin: 0; font: 700 11px var(--f-ui); letter-spacing: .22em; text-transform: uppercase; color: #8a7e6c; }
+#cine .musPick input { width: 96px; padding: 0; margin: 0; accent-color: #c39a45; }
+#cine .musPick button { font: 600 12px var(--f-ui); letter-spacing: .04em; min-width: 40px; color: #d6c3a0; background: #0c0805; border: 1px solid #c39a4544; border-radius: 2px; padding: 5px 6px; cursor: pointer; }
 
 /* ---- narrow or short screens: the frame on top, the menu beneath it ---- */
 @media (max-width: 880px), (max-height: 560px) {
@@ -178,11 +244,13 @@ html.menu-ready #cine .menu { opacity: 1; }
   #cine .bar.bottom { justify-content: space-between; }
   #cine .menu:has(#browser:not(.hidden)), #cine .menu:has(#roomPanel:not(.hidden)) { width: 100%; }
   #cine .shade { background: radial-gradient(ellipse at 55% 45%, #0000 55%, #000a 100%); }
+  #cine .shade::after { display: none; }
+  #cine .menu #roomPanel { width: 100%; }
+  #roomPanel .roomMap { position: static; width: auto; max-width: 340px; margin-top: 12px; }
   #lobby .title { position: absolute; left: 16px; top: 0; height: calc(100vw / 2.39); display: flex; flex-direction: column; justify-content: center; max-width: 60%; }
   #lobby .title h1 { font-size: clamp(22px, 6.4vw, 44px); }
   #lobby .subtitle { font-size: 13px; }
   #lobby .eyebrow { display: none; }
-  #lobby #howto { position: fixed; top: 50%; max-height: 86vh; }
   #cine .bar.bottom { flex: 0 0 auto; padding: 8px 16px 24px; flex-wrap: wrap; }
 }
 @media (prefers-reduced-motion: reduce) { #cineCanvas, #cine .menu { transition: none; } }
@@ -228,6 +296,7 @@ html.menu-ready #cine .menu { opacity: 1; }
         </div>
         <div id="roomPanel" class="panel hidden">
           <div class="roomHead"><h2 id="roomTitle">Engagement</h2><span id="roomCount"></span></div>
+          <div id="modeRow" class="moderow" role="group" aria-label="Game mode"></div>
           <div class="roomGrid">
             <section class="roomSeats" aria-label="Commanders">
               <div class="seatHead" aria-hidden="true"><span>Commander</span><span>Faction</span><span>Team</span><span>Handicap · skill</span><span></span></div>
@@ -237,14 +306,16 @@ html.menu-ready #cine .menu { opacity: 1; }
                 <button id="leaveBtn" class="dark">Leave</button>
                 <button id="startBtn" class="brass big">Commence Battle</button>
               </div>
+              <div id="coopNotes" class="coopnotes hidden"></div>
+              <div id="p2pCode" class="p2pcode hidden"></div>
+              <p class="muted roomNote"></p>
               <p id="soloWarn" class="warn hidden">You have no opponent: nothing will attack you and the game won't end until you leave. Add an Automaton for a real battle.</p>
               <div class="chatbox"><div id="roomChat" class="chatlog"></div><input id="roomChatIn" placeholder="Speak to the room…" maxlength="200"></div>
             </section>
             <aside class="roomMap" aria-label="Map">
               <div class="mapFrame"><canvas id="mapPreview" width="264" height="264" role="img" aria-label="Map preview"></canvas><span id="mapBlank" hidden>Uncharted<br><small>the land is unknown until scouted</small></span></div>
               <div id="mapRow" class="maprow"></div>
-              <div id="p2pCode" class="p2pcode hidden"></div>
-              <p class="muted roomNote"></p>
+              <div id="coopBrief" class="coopbrief hidden"></div>
             </aside>
           </div>
         </div>
@@ -254,7 +325,8 @@ html.menu-ready #cine .menu { opacity: 1; }
             <p>Learn the basics in a guided battle.</p>
             <button id="tutorialBtn" class="brass">Tutorial <small>a guided first battle</small></button>
           </li>
-          <li><button id="howtoBtn" type="button" aria-expanded="false" aria-controls="howto">Field Manual <small>controls &amp; factions</small></button></li>
+          <li><button id="coopBtn" type="button">Co-op Mission <small>two commanders against the Nightrail Syndicate</small></button></li>
+          <li><button id="howtoBtn" type="button" aria-expanded="false" aria-controls="howto">Field Manual <small>factions, units &amp; tech</small></button></li>
         </ul>
       </div>
       <div id="howto" class="panel" role="dialog" aria-label="Field Manual">
@@ -278,6 +350,7 @@ html.menu-ready #cine .menu { opacity: 1; }
     </div>
     <div class="bar bottom">
       <span class="caption"><b>Aetherholm</b> · the Concord legions march</span>
+      <label class="musPick">Music <input id="tVolM" data-vol="music" type="range" min="0" max="1" step="0.05" aria-label="Music volume"> <button id="tMusic" type="button" aria-label="Music on or off">On</button></label>
       <label class="scenePick" hidden>Scene
         <select id="scenePick">
           <option value="auto">Follows the room</option>
@@ -306,8 +379,15 @@ html.menu-ready #cine .menu { opacity: 1; }
     <div id="countdown" class="hidden"></div>
     <div id="netInfo" class="hidden"></div>
     <div id="msgs"></div>
+    <div id="coopSay" aria-live="polite"></div>
+    <div id="coopPanel" class="hidden"></div>
+    <div id="coopVoice" class="hidden" aria-live="polite"><canvas width="92" height="92" aria-hidden="true"></canvas><div><div class="who"><span class="nm"></span><span class="ti"></span></div><p class="ln"></p></div></div>
     <div id="chatlog" class="chatlog ingame"></div>
     <input id="chatIn" class="hidden" maxlength="200" placeholder="Say something… (Enter to send, Esc to cancel)">
+    <div id="quick">
+      <div id="idleBtn" class="qbtn" title="Idle workers: click (or `) to select the next one, Ctrl-click for all of them"><canvas width="48" height="48"></canvas><b>0</b></div>
+      <div id="armyBtn" class="qbtn" title="Select your whole army (Z)"><canvas width="48" height="48"></canvas><b>0</b></div>
+    </div>
     <div id="hud">
       <div id="mmWrap"><canvas id="minimap" width="200" height="200"></canvas></div>
       <div id="centre">
@@ -322,14 +402,21 @@ html.menu-ready #cine .menu { opacity: 1; }
         <h2>Field Office</h2>
         <button id="mResume" class="brass">Return to Battle</button>
         <button id="mPause" class="brass">Pause Game</button>
+        <button id="mManual" class="brass">Field Manual (?)</button>
         <button id="mFull" class="brass">Fullscreen (unlocks all hotkeys)</button>
         <button id="mLock" class="brass">Keep cursor inside the game: On</button>
+        <button id="mView" class="brass">View: Top-down (\)</button>
+        <button id="mLight" class="brass">Lighting: Auto</button>
+        <button id="mBars" class="brass">Health bars: Always</button>
         <label class="vol">Sound volume <input id="mVol" type="range" min="0" max="1" step="0.05"></label>
+        <label class="vol">Voices &amp; alerts <input id="mVolU" data-vol="ui" type="range" min="0" max="1" step="0.05"></label>
+        <label class="vol">Music volume <input id="mVolM" data-vol="music" type="range" min="0" max="1" step="0.05"> <button id="mMusic" class="dark small" type="button">On</button></label>
         <p id="mapInfo" class="muted small"></p>
         <button id="mSurrender" class="dark">Surrender</button>
         <button id="mLeave" class="dark">Leave Game</button>
         <p class="muted small">Hotkeys: Ctrl+1–9 set group, 1–9 select, Shift+1–9 add ·
-          Ctrl+F1–F8 save camera, F1–F8 jump · <b>`</b> idle worker · <b>Z</b> army · <b>Tab</b> next unit type · <b>Q</b> same types · Space home.
+          Ctrl+F1–F8 save camera, F1–F8 jump · <b>`</b> idle worker (Ctrl+` all) · <b>Z</b> army · <b>Tab</b> next unit type · <b>Q</b> same types ·
+          <b>Space</b> last attack alert · <b>Backspace</b> home · <b>\</b> top-down / oblique view · hold <b>Alt</b> for every health bar (when they show only on hurt or selected units).
           Browsers reserve some Ctrl shortcuts; fullscreen lets the game use them.</p>
       </div>
     </div>
@@ -353,9 +440,28 @@ html.menu-ready #cine .menu { opacity: 1; }
 <script src="https://cdn.jsdelivr.net/npm/peerjs@1.5.4/dist/peerjs.min.js"></script>
 <script src="p2p.js"></script>
 <script src="audio.js"></script>
+<script src="music.js"></script>
 <script src="render.js"></script>
+<script src="buildings/kit.js"></script>
+<script src="buildings/exemplars.js"></script>
+<script src="buildings/concord_a.js"></script>
+<script src="buildings/concord_b.js"></script>
+<script src="buildings/court_a.js"></script>
+<script src="buildings/court_b.js"></script>
+<script src="buildings/resources.js"></script>
+<script src="oblique/core.js"></script>
+<script src="oblique/units_concord.js"></script>
+<script src="oblique/units_court.js"></script>
+<script src="oblique/bld_concord.js"></script>
+<script src="oblique/bld_court.js"></script>
+<script src="oblique/props.js"></script>
+<script src="oblique/view.js"></script>
+<script src="oblique/lighting.js"></script>
+<script src="tracks.js"></script>
 <script src="game.js"></script>
 <script src="tutorial.js"></script>
+<script src="logos.js"></script>
+<script src="manual.js"></script>
 <!-- title screen: the three.js cinematic behind the menu and the menu's painted metal (menu.js) -->
 <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/0.159.0/three.min.js"></script>
 <script src="menu.js"></script>
