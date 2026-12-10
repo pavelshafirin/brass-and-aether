@@ -243,7 +243,7 @@
     const silver = "rgba(196,212,244,.45)";
     for (const [x0, y0, x1, y1, w, b] of [[41, 70, 17, 89, 8, -6], [55, 70, 77, 90, 8, 6], [44, 73, 32, 94, 6, -3], [52, 73, 60, 95, 6, 3]]) K.limb(g, x0, y0, x1, y1, w, 1.6, b, { tint: silver, scale: 0.55 });
     // moonstone bursting from the rock
-    for (const [x, y, h, c, sd] of EY.crystals) cluster(g, x, y, h, c, sd);
+    for (const [x, y, h, c, sd] of EY.crystals) cluster(g, x, y, h, K.mix(c, col, 0.55), sd);
     // ---- the bole: silver bark twisted like a rope, glowing veins, owl holes, a sash in the owner's colour ----
     K.trunk(g, 48, 75, 20, 71, { top: 12, scale: 0.6, tint: silver });
     const tw = (y) => 6.2 + (y - 4) / 71 * 4.6;
@@ -257,9 +257,9 @@
     for (let i = 0; i < 14; i++) K.circle(g, 40 + K.hash(i, 1, 9) * 14, 12 + K.hash(i, 2, 9) * 58, 0.6 + K.hash(i, 3, 9) * 0.7, "rgba(190,240,230,.6)");   // glowing lichen
     g.restore();
     for (const [x, y, r] of EY.owls) { K.ellipse(g, x, y, r + 0.8, r * 1.2 + 0.8, "#4a5066"); K.ellipse(g, x + 0.3, y + 0.4, r * 0.8, r * 1.0, "#06070e"); g.beginPath(); g.ellipse(x, y, r + 0.6, r * 1.2 + 0.6, 0, Math.PI * 0.95, Math.PI * 2.05); g.strokeStyle = "rgba(220,230,250,.5)"; g.lineWidth = 0.8; g.stroke(); }
-    g.beginPath(); g.ellipse(48, 56, 9.4, 3, 0, 0.1, Math.PI - 0.1); g.strokeStyle = K.shade(col, -0.5); g.lineWidth = 3.4; g.stroke(); g.strokeStyle = col; g.lineWidth = 2.2; g.stroke();
+    g.beginPath(); g.ellipse(48, 56, 9.4, 3, 0, 0.1, Math.PI - 0.1); g.strokeStyle = K.shade(col, -0.5); g.lineWidth = 5; g.stroke(); g.strokeStyle = col; g.lineWidth = 3.6; g.stroke();
     g.beginPath(); g.ellipse(48, 55.4, 9.4, 3, 0, 0.5, Math.PI - 0.6); g.strokeStyle = "rgba(255,255,255,.3)"; g.lineWidth = 0.5; g.stroke();
-    K.poly(g, [[41, 58], [43.5, 58.6], [42.5, 68], [40.6, 66], [39, 68.5]], col, K.shade(col, -0.6), 0.5);
+    K.poly(g, [[40, 58], [44.5, 58.6], [43.5, 74], [41, 71], [38.5, 75]], col, K.shade(col, -0.6), 0.5);
     K.circle(g, 42, 58.4, 1.3, "#e8f0ff", OUT, 0.4);
     // ---- limbs, with twigs ----
     const limbs = [[44, 14, 8, -12, 8, 2.6, -8], [52, 12, 88, -18, 8, 2.6, 8], [46, 8, 30, -38, 7, 2.2, -5], [50, 8, 66, -40, 7, 2.2, 5], [42, 40, 11, 30, 5, 1.6, -4], [54, 36, 85, 24, 5, 1.6, 4]];
@@ -286,8 +286,9 @@
     nest(g, 87, -28, 8, 3, { seed: 12, tw: twM, inner: (g) => K.ellipse(g, 87, -28.4, 1.7, 2.1, "#e6ecff", OUT, 0.4) });
     nest(g, 48, -30, 15, 5.4, { seed: 13, tw: twM, depth: 1.5, inner: (g) => { for (const [dx, dy] of [[-4.5, 0], [4.5, 0.4], [0, -1]]) { const eg = g.createRadialGradient(48 + dx - 0.8, -32 + dy, 0, 48 + dx, -31 + dy, 3); eg.addColorStop(0, "#ffffff"); eg.addColorStop(1, "#b8c8e8"); K.ellipse(g, 48 + dx, -31 + dy, 2.4, 3, eg, OUT, 0.5); } } });
     // streamers in the owner's colour from the side nests, cloths on the great nest
-    for (const [x, y] of [[2, -23], [94, -27]]) { g.beginPath(); g.moveTo(x, y); g.quadraticCurveTo(x + 2, y + 6, x - 1, y + 13); g.strokeStyle = K.shade(col, -0.5); g.lineWidth = 2.2; g.stroke(); g.strokeStyle = col; g.lineWidth = 1.4; g.stroke(); }
-    K.banner(g, 39, -22, 4.4, 10, col, "leaf"); K.banner(g, 52.6, -22, 4.4, 10, col, "leaf");
+    for (const [x, y] of [[2, -23], [94, -27]]) { g.beginPath(); g.moveTo(x, y); g.quadraticCurveTo(x + 2, y + 6, x - 1, y + 13); g.strokeStyle = K.shade(col, -0.5); g.lineWidth = 3.8; g.stroke(); g.strokeStyle = col; g.lineWidth = 2.6; g.stroke(); }
+    K.banner(g, 34, -23, 7, 22, col, "leaf"); K.banner(g, 55, -23, 7, 22, col, "leaf");
+    for (const [x, y] of [[8, -20], [88, -24]]) K.banner(g, x - 3, y, 6, 17, col, "leaf");
     // cocoons on silk
     for (const [x, y, L] of EY.cocoons) { K.line(g, x, y, x, y + L, "rgba(230,236,255,.6)", 0.4); const cg = g.createLinearGradient(x - 2, 0, x + 2, 0); cg.addColorStop(0, "#f4f8ff"); cg.addColorStop(1, "#8a9cc8"); K.ellipse(g, x, y + L + 3.6, 2.2, 4, cg, "rgba(50,60,100,.8)", 0.5); for (let k = -2; k <= 2; k++) K.line(g, x - 2, y + L + 3.6 + k * 1.3, x + 2, y + L + 3.6 + k * 1.3 + 0.6, "rgba(90,100,150,.35)", 0.3); }
     // front: silver toadstools, ferns, feathers on the ground
@@ -305,7 +306,7 @@
     g.fillStyle = mg; g.beginPath(); g.moveTo(56, -48); g.lineTo(70, -48); g.lineTo(84, 92); g.lineTo(30, 92); g.closePath(); g.fill();
     g.globalCompositeOperation = op;
     const [mx, my, mr] = EY.moon; addGlow(g, mx, my, mr * 2.6 + pulse * 2, "#c8dcff", 0.38);
-    for (const [cx, cy, h] of EY.crystals) addGlow(g, cx, cy - h * 0.5, h * 1.4, "#b8d0ff", 0.3 + 0.2 * Math.sin(t * 2 + cx));
+    for (const [cx, cy, h] of EY.crystals) addGlow(g, cx, cy - h * 0.5, h * 1.5, K.mix("#b8d0ff", col, 0.65), 0.4 + 0.2 * Math.sin(t * 2 + cx));
     for (const [cx, cy, L] of EY.cocoons) addGlow(g, cx, cy + L + 3.6, 7, "#a8c8ff", 0.35 + 0.25 * Math.sin(t * 1.7 + cx));
     addGlow(g, 82, 89, 10, "#c8dcff", 0.25 + 0.1 * pulse);
     // owl eyes in the holes, blinking
@@ -313,7 +314,7 @@
     // runes drifting round the bole in the moonlight
     for (let i = 0; i < 4; i++) {
       const a = t * 0.5 + i * TAU / 4, rx = 48 + Math.cos(a) * 22, ry = 44 + Math.sin(a) * 6 - i * 7 + Math.sin(t * 1.3 + i) * 2, front = Math.sin(a) > 0, al = (front ? 0.85 : 0.35) * (0.6 + 0.4 * Math.sin(t * 1.7 + i));
-      addGlow(g, rx, ry, 5, "#b8d0ff", 0.35 * al); K.rune(g, rx, ry, 2.2, `rgba(225,236,255,${al})`, i + 3);
+      addGlow(g, rx, ry, 7, K.mix("#b8d0ff", col, 0.75), 0.55 * al); K.rune(g, rx, ry, 2.4, K.alpha(K.mix("#e1ecff", col, 0.45), al), i + 3);
     }
     // moths and drifting feathers
     for (let i = 0; i < 4; i++) { const a = t * (0.6 + i * 0.1) + i * 1.7; moth(g, 48 + Math.cos(a) * (28 + i * 4), 10 - i * 12 + Math.sin(a * 1.3) * 8, t + i); }
@@ -384,13 +385,13 @@
     K.trunk(g, 32, 52, 14, 32, { top: 10, scale: 0.5, tint: "rgba(60,40,20,.2)" });
     for (const [kx, ky] of [[-3, 42], [3, 33], [-2, 26]]) { K.ellipse(g, 32 + kx, ky, 1.5, 2.2, "#24160a"); K.ellipse(g, 32 + kx - 0.4, ky - 0.5, 0.8, 1.1, "rgba(255,220,170,.18)"); }
     const vc = K.mix(col, "#ffffff", 0.35);
-    for (const k of [-2.2, 1.8]) { g.beginPath(); g.moveTo(32 + k, 50); g.bezierCurveTo(32 + k * 1.6, 40, 32 - k * 0.6, 30, 32 + k * 0.5, 20); g.strokeStyle = K.alpha(vc, 0.3); g.lineWidth = 0.5; g.stroke(); }
+    for (const k of [-2.2, 1.8]) { g.beginPath(); g.moveTo(32 + k, 50); g.bezierCurveTo(32 + k * 1.6, 40, 32 - k * 0.6, 30, 32 + k * 0.5, 20); g.strokeStyle = K.alpha(vc, 0.85); g.lineWidth = 1.3; g.stroke(); }
     g.beginPath(); for (let k = 0; k <= 14; k++) { const y = 50 - k * 30 / 14, x = 32 + Math.sin(k * 0.85) * 6.5; k ? g.lineTo(x, y) : g.moveTo(x, y); }
     g.strokeStyle = "#16200c"; g.lineWidth = 2.2; g.stroke(); g.strokeStyle = "#4e6a2c"; g.lineWidth = 1; g.stroke();
     for (let k = 1; k <= 13; k += 2) { const y = 50 - k * 30 / 14, a = k * 0.85, x = 32 + Math.sin(a) * 6.5; thorn(g, x, y, Math.cos(a) > 0 ? -0.5 : Math.PI + 0.5, 2.8, "#d4c48e"); }
     // a short bough with the owner's cloth hanging from it
     K.limb(g, 28, 34, 13, 29, 3, 1.4, -1.5, { scale: 0.4 });
-    K.banner(g, 10.5, 30, 4.6, 11, col, "leaf");
+    K.banner(g, 8, 29, 7, 19, col, "leaf"); K.banner(g, 41, 38, 5.6, 14, col, "leaf");
     // front leaves of the rosette
     blade(g, 30, 51, 6, 56, 16, 58, 3.4, "#2e5420", "#6a9a3c", 7);
     blade(g, 34, 51, 58, 55, 48, 59, 3.4, "#284a1c", "#5a8a34", 8);
@@ -399,12 +400,12 @@
     const R = K.rnd(19);
     for (let i = 0; i < 5; i++) { const x = 8 + R() * 48, y = 57 + R() * 5; K.line(g, x, y, x + (R() - 0.5) * 6, y + (R() - 0.5) * 1.6, "#d8cc9a", 0.9); }
     // sap nodes swelling on the stalk (they glow in anim), and a budding pod on a side shoot
-    for (const [nx, ny] of TS.nodes) { K.ellipse(g, nx, ny, 1.7, 2.3, K.mix(col, "#ffffff", 0.25), K.shade(col, -0.6), 0.5); K.circle(g, nx - 0.5, ny - 0.8, 0.5, "rgba(255,255,255,.7)"); }
+    for (const [nx, ny] of TS.nodes) { K.glow(g, nx, ny, 5, col, 0.6); K.ellipse(g, nx, ny, 2.1, 2.8, K.mix(col, "#ffffff", 0.25), K.shade(col, -0.6), 0.5); K.circle(g, nx - 0.5, ny - 0.8, 0.5, "rgba(255,255,255,.7)"); }
     K.limb(g, 35, 36, 47, 27, 2.6, 1.4, -2, { scale: 0.4 });
     scales(g, () => { g.beginPath(); g.ellipse(48, 25, 4, 4.4, 0.3, 0, TAU); }, 43, 20, 53, 30, ["#121a08", "#263614", "#3e5424", "#5e7c34", "#8aa650"], { shape: "plate", size: 1.8, seed: 29, rot: 0.2, detail: { mat: "mottle", scale: 0.25, a: 0.55 } });
     for (let i = 0; i < 4; i++) thorn(g, 46 + i * 1.6, 21.4 + Math.abs(i - 1.5) * 0.6, -Math.PI / 2 + (i - 1.5) * 0.4, 1.8, "#e6dcae");
     K.line(g, 52, 50, 52, 44, "#3a5a24", 0.9); K.circle(g, 52, 43, 2, "#5a7a34", OUT, 0.5); K.circle(g, 51.4, 42.4, 0.8, "rgba(255,255,220,.35)");
-    K.mushroom(g, 10, 52, 1.8, 2.4, "#c8a0d8");
+    K.mushroom(g, 10, 52, 2.2, 2.8, col, K.alpha(col, 0.7)); K.mushroom(g, 14, 55, 1.5, 2, K.shade(col, 0.3));
     g.restore();
   }
   function spitterHead(g, col) {
@@ -490,7 +491,7 @@
     // back roots
     for (const [x1, y1, b] of [[8, 52, 3], [56, 51, -3]]) K.limb(g, 32 + (x1 < 32 ? -9 : 9), 50, x1, y1, 5, 1.4, b, { scale: 0.45 });
     // the body of bark scales
-    scales(g, () => spirePath(g), 12, -4, 52, 60, ["#16120a", "#2e2614", "#4a3e22", "#6e5e34", "#988254", "#c0aa76"], { shape: "plate", size: 4, seed: 31, rot: 0.12, tip: K.mix(col, "#fff0c0", 0.45), rowK: 0.66, edge: "rgba(14,8,2,.8)", base: 1.1, shadeOver: false,
+    scales(g, () => spirePath(g), 12, -4, 52, 60, ["#16120a", "#2e2614", "#4a3e22", "#6e5e34", "#988254", "#c0aa76"], { shape: "plate", size: 4, seed: 31, rot: 0.12, tip: K.mix(col, "#fff0c0", 0.12), rowK: 0.66, edge: "rgba(14,8,2,.8)", base: 1.1, shadeOver: false,
       detail: [{ mat: "fibre", scale: 0.35, a: 1 }, { mat: "fibre", scale: 0.5, a: 0.7 }, { mat: "grain", scale: 0.3, a: 0.5 }],
       light: (x, y, lk) => lk + (32 - x) / spireHW(y) * 0.22 + 0.1 });
     // light across the cone: lit left, shadowed right, darker at the foot
@@ -513,17 +514,18 @@
     // front roots, moss and the owner's banner on a stake
     for (const [x1, y1, b] of [[12, 60, 2], [52, 61, -2], [26, 63, 1], [40, 63, -1]]) K.limb(g, 32 + (x1 < 32 ? -6 : 6), 54, x1, y1, 4.4, 1.2, b, { scale: 0.45 });
     g.fillStyle = K.pat(g, "moss", 0.5); for (const [mx, my] of [[24, 57], [33, 59], [41, 57]]) { g.beginPath(); g.ellipse(mx, my, 4, 1.6, 0, 0, TAU); g.fill(); }
-    K.line(g, 7, 62, 7, 42, "#3a2614", 1.4); K.banner(g, 7.6, 43, 4.6, 11, col, "leaf");
-    K.mushroom(g, 52, 57, 1.6, 2.2, "#d8b0e8"); K.mushroom(g, 55, 58.5, 1.1, 1.6, "#e8c8f0");
+    K.line(g, 7, 62, 7, 34, "#3a2614", 1.4); K.banner(g, 3.6, 35, 7.6, 22, col, "leaf");
+    K.line(g, 57, 62, 57, 36, "#3a2614", 1.4); K.banner(g, 53.4, 37, 7.2, 20, col, "leaf");
+    K.mushroom(g, 46, 58, 2, 2.6, col, K.alpha(col, 0.7)); K.mushroom(g, 49, 59.5, 1.4, 1.8, K.shade(col, 0.3));
     for (let i = 0; i < 5; i++) { const x = 46 + R() * 14, y = 58 + R() * 4; K.line(g, x, y, x + 4, y - 0.6, "#d8cca0", 0.7); }
     g.restore();
   }
   function spireAnim(g, col, s, t, x) {
     const N = QS.N; g.scale(s / N, s / N);
     const f = x.face || 0, cd = 0.8, sa = shotAge(x, t, cd), fire = sa < 0.18 ? 1 - sa / 0.18 : 0, regrow = Math.min(1, sa / (cd * 0.8));
-    const ic = K.mix(col, "#ffb840", 0.78), seam = K.mix(col, "#ffffff", 0.35);
+    const ic = K.mix(col, "#ffb840", 0.4), seam = K.mix(col, "#ffffff", 0.2);
     // the seams breathe light
-    for (let k = 0; k < 4; k++) { const y = 54 - ((t * 7 + k * 13) % 52), xx = 32 + Math.sin(y * 0.3 + k * 2.1) * spireHW(y) * 0.7; addGlow(g, xx, y, 5, seam, 0.3 * Math.sin(((t * 7 + k * 13) % 52) / 52 * Math.PI)); }
+    for (let k = 0; k < 4; k++) { const y = 54 - ((t * 7 + k * 13) % 52), xx = 32 + Math.sin(y * 0.3 + k * 2.1) * spireHW(y) * 0.7; addGlow(g, xx, y, 6, seam, 0.55 * Math.sin(((t * 7 + k * 13) % 52) / 52 * Math.PI)); }
     // eyes: irises glowing, slit pupils scanning, blinking out of step
     QS.eyes.forEach(([ex, ey, rx, ry], i) => {
       if ((t * 0.23 + i * 0.37) % 1 < 0.05) { K.line(g, ex - rx, ey, ex + rx, ey, "#3a2210", 0.8); return; }
@@ -609,13 +611,13 @@
     for (const [x0, y0, x1, y1, b] of [[32, 42, 4, 36, -3], [64, 40, 92, 32, 3]]) K.limb(g, x0, y0, x1, y1, 6, 2, b, { scale: 0.5 });
     const R = K.rnd(81);
     for (const [x0, y0, x1, y1] of [[8, 37, 28, 41], [68, 39, 88, 33]]) for (let i = 0; i < 5; i++) {
-      const u = (i + 0.5) / 5, x = x0 + (x1 - x0) * u, y = y0 + (y1 - y0) * u + 1, L = 7 + R() * 6, c = i % 2 ? col : (i % 4 ? "#f2ead6" : K.mix(col, "#ffffff", 0.5));
-      g.beginPath(); g.moveTo(x - 0.8, y); g.lineTo(x + 0.8, y); g.lineTo(x + 1 + (R() - 0.5), y + L); g.lineTo(x - 0.6, y + L - 1.2); g.closePath(); g.fillStyle = c; g.fill(); g.strokeStyle = "rgba(20,10,4,.6)"; g.lineWidth = 0.4; g.stroke();
+      const u = (i + 0.5) / 5, x = x0 + (x1 - x0) * u, y = y0 + (y1 - y0) * u + 1, L = 10 + R() * 7, c = i % 4 ? col : K.mix(col, "#ffffff", 0.45);
+      g.beginPath(); g.moveTo(x - 1.4, y); g.lineTo(x + 1.4, y); g.lineTo(x + 1.6 + (R() - 0.5), y + L); g.lineTo(x - 0.4, y + L - 2); g.closePath(); g.fillStyle = c; g.fill(); g.strokeStyle = "rgba(20,10,4,.6)"; g.lineWidth = 0.4; g.stroke();
     }
     // ---- the crown: old gold, with bare stag-headed limbs ----
     for (const [x0, y0, x1, y1, w0, b] of [[40, 18, 14, -4, 7, -4], [56, 18, 82, -6, 7, 4], [46, 16, 40, -20, 6, -2]]) K.limb(g, x0, y0, x1, y1, w0, 2.2, b, { scale: 0.55 });
     for (const [x, y, rx, ry, sd] of [[30, -14, 14, 9, 1], [66, -18, 15, 9, 2], [48, -24, 13, 8, 3], [14, -2, 13, 9, 4], [82, -6, 14, 9, 5], [36, 0, 15, 9, 6], [62, -2, 15, 9, 7], [6, 14, 9, 7, 8], [90, 10, 9, 7, 9], [24, 14, 13, 7, 10], [72, 13, 13, 7, 11], [48, 8, 16, 8, 12]]) {
-      K.foliage(g, x, y, rx, ry, { seed: sd * 71, pal: GOLD, leaf: 1.9, blossom: sd % 3 ? null : "rgba(255,244,210,.95)" });
+      K.foliage(g, x, y, rx, ry, { seed: sd * 71, pal: GOLD, leaf: 1.9, blossom: sd % 3 ? null : K.alpha(K.mix(col, "#fff4d2", 0.2), 0.97) });
     }
     // stag-headed limbs: bare, silvered by age, forking above the crown
     const stag = (x0, y0, a, L, w, d) => { if (d > 3 || L < 2.5) return; const x1 = x0 + Math.cos(a) * L, y1 = y0 + Math.sin(a) * L; K.line(g, x0, y0, x1, y1, "#2a2420", w + 0.9); K.line(g, x0, y0, x1, y1, "#8e8678", w); K.line(g, x0 - 0.3, y0, x1 - 0.3, y1, "rgba(255,250,235,.4)", w * 0.35); stag(x1, y1, a - 0.45, L * 0.66, w * 0.66, d + 1); stag(x1, y1, a + 0.4, L * 0.6, w * 0.66, d + 1); };
@@ -625,13 +627,14 @@
     // ---- front: cairn lanterns, ferns, toadstools ----
     for (const [x, y] of SH.lanterns) cairnLantern(g, x, y);
     fern(g, 24, 92, 8, -2.4); fern(g, 72, 92, 8, -0.7); fern(g, 6, 78, 7, -1.9);
-    K.mushroom(g, 30, 88, 1.8, 2.4, "#e8b0a0"); K.mushroom(g, 66, 89, 1.5, 2, "#e8c0a8");
+    K.mushroom(g, 30, 88, 2.2, 2.8, col, K.alpha(col, 0.7)); K.mushroom(g, 34, 90, 1.5, 2, K.shade(col, 0.3)); K.mushroom(g, 66, 89, 2.2, 2.8, col, K.alpha(col, 0.7));
+    for (const bx of [28.5, 61]) K.banner(g, bx, 50, 7.5, 24, col, "leaf");
     g.restore();
   }
   function shrineAnim(g, col, s, t, x) {
     const N = SH.N; g.scale(s / N, s / N);
     const work = (x.fl || 0) & 64, pulse = 0.6 + 0.4 * Math.sin(t * 1.5), [sx, sy] = SH.seed, bob = Math.sin(t * 1.2) * 1.2;
-    addGlow(g, 48, 66, 20 + pulse * 2, "#ffc860", work ? 0.5 : 0.32);
+    addGlow(g, 48, 66, 20 + pulse * 2, "#ffc860", work ? 0.5 : 0.32); addGlow(g, 48, 80, 34, col, 0.22);
     // the heart-seed floating over the altar: a faceted amber acorn wrapped in a thread of the owner's colour
     addGlow(g, sx, sy + bob, 8, "#fff0a0", 0.5 + 0.2 * pulse);
     const sg = g.createRadialGradient(sx - 1, sy + bob - 1.5, 0, sx, sy + bob, 4.5); sg.addColorStop(0, "#fffbe0"); sg.addColorStop(0.5, "#ffc850"); sg.addColorStop(1, "#b86a18");
@@ -648,7 +651,7 @@
     // runes: a slow glow idling; kindling one after another up the heartwood while researching
     SHRUNES.forEach(([rx, ry], i) => {
       const u = i / 7, on = work ? (t * 0.9 - u) % 1.4 : -1, k = on > 0 && on < 1 ? 0.45 + 0.55 * Math.sin(on * Math.PI) : (work ? 0.3 : 0.22 + 0.12 * Math.sin(t + i));
-      addGlow(g, rx, ry, 5, "#c8ffb0", 0.45 * k); K.rune(g, rx, ry, 1.8, `rgba(210,255,190,${k})`, 60 + i);
+      addGlow(g, rx, ry, 6, K.mix("#c8ffb0", col, 0.7), 0.6 * k); K.rune(g, rx, ry, 1.9, K.alpha(K.mix("#d2ffbe", col, 0.55), k), 60 + i);
     });
     if (work) {
       // green-gold light leaking through cracks in the bark, motes rising from the seed
@@ -694,7 +697,7 @@
     const R = K.rnd(67);
     for (let i = 0; i < 18; i++) { const k = [-0.78, -0.42, 0.42, 0.78][i % 4], u = 0.15 + R() * 0.7, x0 = 48 + k * 36, cx = 48 + k * 40, px = (1 - u) * (1 - u) * x0 + 2 * u * (1 - u) * cx + u * u * 48, py = (1 - u) * (1 - u) * 88 + 2 * u * (1 - u) * 20 + u * u * 9; if (Math.abs(px - 48) < 13 && py > 50) continue; if (i % 3) starFlower(g, px + (R() - 0.5) * 3, py, 1.8, i % 2 ? "#9a6ad0" : "#7a4ab8"); else for (let b = 0; b < 3; b++) K.circle(g, px + b * 1.4 - 1.4, py + 1 + (b % 2), 1, "#120a1a", "rgba(200,180,255,.4)", 0.3); }
     // moonflowers (open wide while it works; they glow in anim)
-    for (const [fx, fy, r] of NB.flowers) starFlower(g, fx, fy, r * (work ? 1.25 : 1), "#efe8ff", K.mix(col, "#e0c8ff", 0.4));
+    for (const [fx, fy, r] of NB.flowers) starFlower(g, fx, fy, r * (work ? 1.25 : 1), K.mix("#efe8ff", col, 0.35), K.mix(col, "#e0c8ff", 0.2));
     // ---- the doorway: moonless shadow ----
     const [dx, dy, dw, dh] = NB.door;
     doorPath(g); g.fillStyle = "#040208"; g.fill();
@@ -705,8 +708,9 @@
       g.save(); doorPath(g); g.clip();
       g.beginPath(); g.moveTo(dx - dw - 1, dy - dh - 2); g.lineTo(dx + dw + 1, dy - dh - 2); g.lineTo(dx + dw, dy - 1);
       for (let k = 0; k <= 6; k++) g.lineTo(dx + dw - k * dw / 3, dy - 1 - (k % 2) * 3);
-      g.closePath(); g.fillStyle = K.alpha(col, 0.42); g.fill();
-      for (let k = -2; k <= 2; k++) K.line(g, dx + k * 4.4, dy - dh + 4, dx + k * 4.4 + 0.6, dy - 3, K.alpha(K.mix(col, "#ffffff", 0.35), 0.35), 0.8);
+      g.closePath(); g.fillStyle = K.alpha(col, 0.9); g.fill();
+      for (let k = -2; k <= 2; k++) K.line(g, dx + k * 4.4, dy - dh + 4, dx + k * 4.4 + 0.6, dy - 3, K.alpha(K.mix(col, "#ffffff", 0.35), 0.5), 0.9);
+      K.line(g, dx - dw, dy - dh + 2, dx + dw, dy - dh + 2, K.shade(col, 0.35), 1.4);
       g.restore();
     } else for (const sd of [-1, 1]) {
       g.beginPath(); g.moveTo(dx + sd * (dw - 1), dy - dh * 0.72); g.quadraticCurveTo(dx + sd * (dw - 4), dy - 12, dx + sd * (dw - 0.5), dy); g.lineTo(dx + sd * (dw + 1.6), dy); g.lineTo(dx + sd * (dw + 1), dy - dh * 0.72); g.closePath();
@@ -716,12 +720,12 @@
     for (let i = 0; i < 7; i++) {
       const u = (i + 0.5) / 7, ax = dx - dw - 1 + u * (dw * 2 + 2), ay = dy - dh + 1 + Math.abs(u - 0.5) * 16, L = 4 + K.hash(i, 4, 77) * 5;
       K.line(g, ax, ay, ax + 0.4, ay + L, "#1a2418", 0.6);
-      g.beginPath(); g.moveTo(ax - 1.3, ay + L + 2.4); g.quadraticCurveTo(ax - 1.2, ay + L - 0.2, ax + 0.4, ay + L - 0.2); g.quadraticCurveTo(ax + 1.8, ay + L - 0.2, ax + 1.9, ay + L + 2.4); g.closePath(); g.fillStyle = i % 2 ? "#6a3a96" : "#8a58b8"; g.fill(); g.strokeStyle = "rgba(10,4,16,.7)"; g.lineWidth = 0.4; g.stroke();
+      g.beginPath(); g.moveTo(ax - 1.3, ay + L + 2.4); g.quadraticCurveTo(ax - 1.2, ay + L - 0.2, ax + 0.4, ay + L - 0.2); g.quadraticCurveTo(ax + 1.8, ay + L - 0.2, ax + 1.9, ay + L + 2.4); g.closePath(); g.fillStyle = i % 2 ? K.mix("#6a3a96", col, 0.6) : K.mix("#8a58b8", col, 0.75); g.fill(); g.strokeStyle = "rgba(10,4,16,.7)"; g.lineWidth = 0.4; g.stroke();
     }
     // the silver crescent finial and a gem in the owner's colour
     K.line(g, 48, 9, 48, -2, "#1a1422", 1.6); K.line(g, 47.6, 9, 47.6, -2, "rgba(200,190,230,.4)", 0.4);
     crescent(g, 48, -8, 5.6, "#c0c8e0");
-    K.circle(g, 48, -1.8, 1.7, K.mix(col, "#ffffff", 0.15), K.shade(col, -0.6), 0.5);
+    K.glow(g, 48, -1.8, 7, col, 0.8); K.circle(g, 48, -1.8, 2.4, K.mix(col, "#ffffff", 0.15), K.shade(col, -0.6), 0.5);
     // nightshade shrubs either side of the door, a pale step, violet toadstools
     for (const [bx, sd] of [[24, 76], [72, 77]]) {
       K.foliage(g, bx, 84, 8, 5, { seed: sd * 7, pal: ["#0c100e", "#1a2620", "#2a3a30", "#3e5444", "#5a7058"], leaf: 1.8 });
@@ -730,13 +734,14 @@
     }
     K.rrect(g, dx - 10, dy - 0.5, 20, 3.6, 1.4, "#7a7488"); g.save(); g.clip(); K.detail(g, dx - 10, dy - 0.5, 20, 3.6, "grain", { scale: 0.3, a: 0.95 }); g.globalAlpha = 0.4; g.fillStyle = K.pat(g, "lichen", 0.3, dx, dy); g.fillRect(dx - 10, dy - 0.5, 20, 3.6); g.globalAlpha = 1; g.restore();
     K.rrect(g, dx - 10, dy - 0.5, 20, 3.6, 1.4, null, OUT, 0.6); K.line(g, dx - 9, dy + 0.4, dx + 9, dy + 0.4, "rgba(230,220,255,.3)", 0.6);
-    K.mushroom(g, 16, 90, 2, 2.6, "#8a5ac8"); K.mushroom(g, 20, 92, 1.3, 1.8, "#a87ae0"); K.mushroom(g, 80, 91, 1.8, 2.4, "#8a5ac8");
+    K.mushroom(g, 16, 90, 2.2, 2.8, col); K.mushroom(g, 20, 92, 1.5, 2, K.shade(col, 0.3)); K.mushroom(g, 80, 91, 2, 2.6, col);
     // witch-light lanterns on black thorn posts
     for (const [lx, ly] of NB.lamps) {
       K.line(g, lx, ly + 18, lx, ly - 4, "#0c0810", 2); g.globalAlpha = 0.4; K.line(g, lx, ly + 18, lx, ly - 4, K.pat(g, "bark", 0.3, lx, ly), 1.6); g.globalAlpha = 1; K.line(g, lx - 0.4, ly + 18, lx - 0.4, ly - 4, "rgba(170,150,200,.3)", 0.5);
       K.line(g, lx, ly - 3, lx + (lx < 48 ? 4 : -4), ly - 5, "#0c0810", 1.2);
       const hx = lx + (lx < 48 ? 4 : -4); K.line(g, hx, ly - 5, hx, ly - 2, "#2a2232", 0.5);
-      K.poly(g, [[hx - 1.8, ly - 1.6], [hx, ly - 3], [hx + 1.8, ly - 1.6]], "#1a1422", OUT, 0.4); K.ellipse(g, hx, ly + 0.6, 1.8, 2.3, "#d8b8ff", OUT, 0.5);
+      K.poly(g, [[hx - 1.8, ly - 1.6], [hx, ly - 3], [hx + 1.8, ly - 1.6]], "#1a1422", OUT, 0.4); K.ellipse(g, hx, ly + 0.6, 1.9, 2.4, K.mix("#d8b8ff", col, 0.7), OUT, 0.5);
+      K.banner(g, lx - 3.4, ly + 3, 6.8, 20, col, "leaf");
       thorn(g, lx, ly + 6, lx < 48 ? Math.PI : 0, 2, "#5a4a6a"); thorn(g, lx, ly + 11, lx < 48 ? 0 : Math.PI, 2, "#5a4a6a");
     }
     g.restore();
@@ -748,7 +753,8 @@
     for (let i = 0; i < 4; i++) { const ph = t * 0.15 + i * 1.6, mx = 48 + Math.sin(ph) * 30, my = 86 + Math.cos(ph * 1.3) * 4; const gg = g.createRadialGradient(mx, my, 0, mx, my, 16); gg.addColorStop(0, "rgba(150,110,210,.16)"); gg.addColorStop(1, "rgba(150,110,210,0)"); g.fillStyle = gg; g.beginPath(); g.ellipse(mx, my, 16, 5, 0, 0, TAU); g.fill(); }
     for (const [fx, fy, r] of NB.flowers) addGlow(g, fx, fy, r * 3.4, "#d8c8ff", (work ? 0.5 : 0.3) * (0.7 + 0.3 * Math.sin(t * 1.7 + fx)));
     addGlow(g, 48, -8, 12, "#c8d0ff", 0.3 + 0.2 * pulse);
-    for (const [lx, ly] of NB.lamps) { const hx = lx + (lx < 48 ? 4 : -4); addGlow(g, hx, ly + 0.6, 8 + Math.sin(t * 3 + lx) * 0.8, "#b080ff", 0.6); }
+    for (const [lx, ly] of NB.lamps) { const hx = lx + (lx < 48 ? 4 : -4); addGlow(g, hx, ly + 0.6, 9 + Math.sin(t * 3 + lx) * 0.8, K.mix("#b080ff", col, 0.7), 0.7); }
+    addGlow(g, 48, 84, 36, col, 0.22);
     if (work) {
       g.save(); doorPath(g); g.clip();
       addGlow(g, dx, dy - 12, 20, "#9a70e6", 0.45 + 0.15 * Math.sin(t * 3));
@@ -844,12 +850,12 @@
     }
     for (let k = 7; k < 13; k++) {
       const pts = arch(k, true);
-      if (k % 2 && live > 0.05) { const p = pts(0.45 + K.hash(k, 6, 89) * 0.15); K.ellipse(g, p[0], p[1], 1.5, 2.1, sg, K.shade(col, -0.5), 0.5); }
+      if (k % 2 && live > 0.05) { const p = pts(0.45 + K.hash(k, 6, 89) * 0.15); K.ellipse(g, p[0], p[1], 2, 2.8, sg, K.shade(col, -0.5), 0.5); }
     }
     for (const [fx, fy, k] of [[16, gy - 22, 0], [47, gy - 27, 1], [31, gy - 36, 2], [26, gy - 11, 3], [54, gy - 12, 4]]) {
       if (K.hash(k, 9, 93) < brown * 0.9) continue;
-      const r = 2.2 * (1 - brown * 0.6);
-      for (let j = 0; j < 5; j++) { const a = j / 5 * TAU + k; K.ellipse(g, fx + Math.cos(a) * r, fy + Math.sin(a) * r * 0.8, r * 0.85, r * 0.65, K.mix("#f4dce6", "#a07a58", brown), "rgba(120,60,80,.4)", 0.4); }
+      const r = 2.8 * (1 - brown * 0.6);
+      for (let j = 0; j < 5; j++) { const a = j / 5 * TAU + k; K.ellipse(g, fx + Math.cos(a) * r, fy + Math.sin(a) * r * 0.8, r * 0.95, r * 0.72, K.mix(K.mix("#f4dce6", col, 0.8), "#a07a58", brown), K.alpha(K.shade(col, -0.5), 0.7), 0.4); }
       K.circle(g, fx, fy, 1.1, K.mix("#f0d060", "#6a5030", brown));
     }
   }
@@ -864,7 +870,7 @@
     blit(g, spr);
     // sap buds pulsing in the owner's colour while it lives
     const live = 1 - st.wither, sg = K.mix(col, "#ffffff", 0.3);
-    if (live > 0.05) for (let i = 0; i < 4; i++) { const bx = 8 + i * (N - 16) / 3, by = gy - 18 - (i % 2) * 12; addGlow(g, bx, by, 5, sg, (0.3 + 0.25 * Math.sin(t * 2.4 + i * 1.7)) * live); }
+    if (live > 0.05) for (let i = 0; i < 4; i++) { const bx = 8 + i * (N - 16) / 3, by = gy - 18 - (i % 2) * 12; addGlow(g, bx, by, 7, sg, (0.45 + 0.25 * Math.sin(t * 2.4 + i * 1.7)) * live); }
     g.restore();
     if (st.grow < 1) for (let i = 0; i < 6; i++) { const a = i / 6 * TAU + t, r = 26 * st.grow; K.circle(g, 32 + Math.cos(a) * r, gy + Math.sin(a) * 6, 1.4, `rgba(110,80,50,${0.7 * (1 - st.grow)})`); }   // earth thrown up as it breaks through
   }
@@ -888,7 +894,7 @@
     thorn(g, st.x + st.w * 0.1, st.y - st.h * 0.35, -0.4, 1.8); thorn(g, st.x - st.w * 0.25, st.y - st.h * 0.16, Math.PI + 0.4, 1.6);
     // the rune's carved socket
     K.ellipse(g, st.x + lean * 0.5, st.y - st.h * 0.58, 2.6, 3.4, "rgba(20,16,10,.35)");
-    if (st.i % 3 === 1) {                                                                // a cloth in the owner's colour tied round it
+    if (true) {                                                                          // a cloth in the owner's colour tied round every stone
       const yy = st.y - st.h + 6; K.line(g, st.x - st.w * 0.45 + lean, yy, st.x + st.w * 0.45 + lean, yy + 1.6, K.shade(col, -0.5), 2.4); K.line(g, st.x - st.w * 0.45 + lean, yy, st.x + st.w * 0.45 + lean, yy + 1.6, col, 1.6);
       K.poly(g, [[st.x + st.w * 0.3 + lean, yy + 1], [st.x + st.w * 0.45 + lean, yy + 1.4], [st.x + st.w * 0.55 + lean, yy + 9], [st.x + st.w * 0.38 + lean, yy + 7.6]], col, K.shade(col, -0.6), 0.4);
     }
@@ -938,7 +944,7 @@
   function roostEggSprite(g, col) {
     const [cx, cy] = RO.egg, ey = cy - 18;
     const ep = new Path2D(); ep.ellipse(cx, ey, 13.5, 18.5, 0, 0, TAU);
-    const gr = g.createRadialGradient(cx - 4, ey - 7, 1, cx, ey, 20); gr.addColorStop(0, K.mix(K.mix("#5a5060", col, 0.3), "#ffffff", 0.15)); gr.addColorStop(0.5, K.mix("#2c2632", col, 0.22)); gr.addColorStop(1, "#0c0a10");
+    const gr = g.createRadialGradient(cx - 4, ey - 7, 1, cx, ey, 20); gr.addColorStop(0, K.mix(K.mix("#5a5060", col, 0.65), "#ffffff", 0.15)); gr.addColorStop(0.5, K.mix("#2c2632", col, 0.5)); gr.addColorStop(1, "#0c0a10");
     g.fillStyle = gr; g.fill(ep);
     g.save(); g.clip(ep);
     // scales, row by row, each lit at its top edge
@@ -973,13 +979,13 @@
   }
   function roostAnim(g, col, s, t, x, smoke) {
     const N = RO.N, k = s / N; g.scale(k, k);
-    const { sp, p, hatching } = roostState(x), [cx, cy] = RO.egg, glowCol = K.mix(col, "#b8ff9a", 0.45);
+    const { sp, p, hatching } = roostState(x), [cx, cy] = RO.egg, glowCol = K.mix(col, "#b8ff9a", 0.2);
     // wisps (Sprigs past the eighth) circling the egg: the back ones first
     const extraW = Math.max(0, sp - 8);
     const wisp = (i, front) => { const a = t * 0.9 + i / Math.max(1, extraW) * TAU, wy = Math.sin(a); if ((wy > 0) !== front) return; const wx = cx + Math.cos(a) * 26, wyy = cy - 22 + wy * 8 + Math.sin(t * 3 + i) * 2; mote(g, wx, wyy, 1.8, i % 2 ? "#aaff8c" : "#dcaaff", 1); };
     for (let i = 0; i < extraW; i++) wisp(i, false);
     // the egg's warmth
-    const pulse = 0.6 + 0.4 * Math.sin(t * (1.5 + 4 * p)), ec = K.mix(col, "#ffb050", 0.45);
+    const pulse = 0.6 + 0.4 * Math.sin(t * (1.5 + 4 * p)), ec = K.mix(col, "#ffb050", 0.2);
     addGlow(g, cx, cy - 16, 34, ec, (hatching ? 0.3 + 0.45 * p : 0.12 + 0.015 * Math.min(8, sp)) * (0.85 + 0.15 * Math.sin(t * 2.4)));
     const wob = hatching ? Math.sin(t * (3 + 10 * p)) * 0.05 * (0.25 + p) : Math.sin(t * 0.8) * 0.01;
     g.save(); g.translate(cx, cy); g.rotate(wob); g.translate(-cx, -cy);

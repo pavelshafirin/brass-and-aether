@@ -585,20 +585,36 @@ const B2 = (() => {
     for (let i = 0; i < s * 0.12; i++) { const x = m + 4 + R() * (s - 2 * m - 8), y = m + 4 + R() * (s - 2 * m - 8); ellipse(g, x, y, 1 + R() * 1.4, 0.8 + R(), "#8e8676", OUT, 0.4); }
     for (let i = 0; i < s * 0.1; i++) { const a = R() * TAU, r = s * 0.42 * R() + s * 0.06, x = cx + Math.cos(a) * r, y = cy + Math.sin(a) * r * 0.9; flower(g, x, y, R() < 0.5 ? "#f2e6f0" : R() < 0.5 ? "#e9d870" : alpha(col, 0.95), 0.9 + R() * 0.6); }
     // The owner's fairy ring. Grown buildings carry little paint, so without it a blue, a purple and a teal Court
-    // looked alike: a band of team-coloured moss round the yard's rim and a ring of toadstools capped in the colour.
-    // The building hides the back of the ring; the sides and front, where the eye looks, stay clear.
+    // looked alike: the plot's ground is soaked in the colour toward its rim, a wide band of team-coloured moss runs
+    // round it with a glowing inner edge, and standing lights (colour-capped toadstools and glowing rune-gems) ring
+    // the sides and front. It is drawn with the plot, so it also shows while the building is still growing.
     const rim = (k) => { g.beginPath(); for (let i = 0; i <= 56; i++) { const a = i / 56 * TAU, r = s * (0.5 - m / s) * k; g.lineTo(cx + Math.cos(a) * r * 1.02, cy + Math.sin(a) * r); } };
+    g.save(); rim(0.97); g.clip();
+    const wash = g.createRadialGradient(cx, cy, s * 0.18, cx, cy, s * 0.5); wash.addColorStop(0, alpha(col, 0)); wash.addColorStop(0.7, alpha(col, 0.2)); wash.addColorStop(1, alpha(col, 0.5));
+    g.fillStyle = wash; g.fillRect(0, 0, s, s); g.restore();
     g.save(); g.lineJoin = "round";
-    rim(0.95); g.strokeStyle = alpha(shade(col, -0.55), 0.8); g.lineWidth = Math.max(2.6, s * 0.05); g.stroke();
-    rim(0.95); g.strokeStyle = alpha(col, 0.9); g.lineWidth = Math.max(1.6, s * 0.032); g.stroke();
-    rim(0.95); g.strokeStyle = alpha(shade(col, 0.5), 0.55); g.lineWidth = Math.max(0.6, s * 0.009); g.stroke();
+    rim(0.95); g.strokeStyle = alpha(shade(col, -0.6), 0.9); g.lineWidth = Math.max(3.4, s * 0.07); g.stroke();
+    rim(0.95); g.strokeStyle = col; g.lineWidth = Math.max(2.4, s * 0.05); g.stroke();
+    rim(0.9); g.strokeStyle = alpha(shade(col, 0.45), 0.6); g.lineWidth = Math.max(0.8, s * 0.014); g.stroke();
+    rim(0.86); g.strokeStyle = alpha(col, 0.35); g.lineWidth = Math.max(1.4, s * 0.03); g.stroke();
     g.restore();
     const nShroom = Math.max(6, Math.round(s / 7)), RS = rnd(s * 13 + 5);
     for (let i = 0; i < nShroom; i++) {
       const a = (i + 0.3 * RS()) / nShroom * TAU;
       if (Math.sin(a) < -0.35) continue;                 // the back of the ring is under the building anyway
-      const r = s * (0.5 - m / s) * 0.95, x = cx + Math.cos(a) * r * 1.02, y = cy + Math.sin(a) * r, sz = Math.max(1.6, s * 0.022) * (0.8 + 0.5 * RS());
+      const r = s * (0.5 - m / s) * 0.95, x = cx + Math.cos(a) * r * 1.02, y = cy + Math.sin(a) * r, sz = Math.max(1.8, s * 0.026) * (0.8 + 0.5 * RS());
       mushroom(g, x, y, sz, sz * 1.1, col, null);
+    }
+    // rune-gems on little stone plinths, eight round the ring (the back ones hide behind the building)
+    const nG = 8;
+    for (let i = 0; i < nG; i++) {
+      const a = (i + 0.5) / nG * TAU;
+      if (Math.sin(a) < -0.5) continue;
+      const r = s * (0.5 - m / s) * 0.95, x = cx + Math.cos(a) * r * 1.02, y = cy + Math.sin(a) * r, h = Math.max(3.2, s * 0.05);
+      ellipse(g, x, y + 0.6, h * 0.55, h * 0.22, "rgba(0,0,0,.4)");
+      poly(g, [[x - h * 0.34, y], [x - h * 0.26, y - h * 0.5], [x + h * 0.26, y - h * 0.5], [x + h * 0.34, y]], "#8a8476", OUT, 0.5);
+      glow(g, x, y - h * 0.9, h * 1.9, col, 0.7);
+      crystal(g, x, y - h * 0.45, h * 0.95, h * 0.5, col);
     }
   }
   function tuft(g, x, y, h, R) {
