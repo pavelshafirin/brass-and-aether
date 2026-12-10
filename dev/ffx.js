@@ -30,6 +30,10 @@ async function launch(opt = {}) {
     'user_pref("browser.aboutwelcome.enabled", false);',
     'user_pref("media.autoplay.default", 0);',
     'user_pref("media.autoplay.blocking_policy", 0);',
+    // test browsers stay silent: the sound still runs (Web Audio clocks, analysers and offline renders are untouched,
+    // so dev/audio.js measures the same), only the output to the speakers is scaled to nothing. FFX_SOUND=1 to listen.
+    // (written either way: a pref set once stays in the profile)
+    'user_pref("media.volume_scale", "' + (process.env.FFX_SOUND === "1" ? "1.0" : "0.0") + '");',
     'user_pref("dom.min_background_timeout_value", 4);',
     'user_pref("layout.css.devPixelsPerPx", "1");',
     'user_pref("browser.cache.disk.enable", false);',                // (pages and scripts under work change between runs:
