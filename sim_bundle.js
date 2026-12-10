@@ -1369,6 +1369,7 @@ class Ent {
     // fom_t: seconds left during which a fire-on-the-move unit (Steam Walker) keeps its guns turned to tface
     this.od_until = 0; this.od_m = 1; this.od_s = 1; this.fom_t = 0;
     this.flare_cd = 0;                 // a Town Hall's Signal Flare: seconds until the next one
+    this.alarm_t = -1e9;               // tick of the last Alarm that moved this unit
     // non-None defaults
     this.path = [];
     this.queue = [];
@@ -4854,9 +4855,27 @@ Object.assign(Game.prototype, {
     }
     t.hp -= dmg;
     t.last_by = src_owner;
+    if (attacker && !t.is_bld && t.hp > 0) this.alarm(t, attacker);
     if (t.snipe_t != null && !t.is_bld) {
       t.snipe_t = null;          // taking a hit spoils the marksman's aim
       this.finish(t);
+    }
+  },
+
+  alarm(t, a) {
+    // Alarm: an idle unit (no order, no target: Hold Position is an order, so it overrides this) hit by something it
+    // cannot see, cannot hit back or that stands beyond its sight walks 5 tiles away from the shot, and idle friends
+    // within 4 tiles go with it. Long-range pokes (Marksman, Mortar, Glimmerwing) move an idle army instead of
+    // deleting it (4 Marksmen killed 19 of 20 idle Archers). Once in 10 s a unit, so a poke can't herd an army about.
+    if (t.order || t.target != null || t.inside || !((t.data.speed ?? 0) > 0) || t.rooted || t.root_t > 0 || a.owner === t.owner
+        || this.tick - (t.alarm_t ?? -1e9) < TICKS(10)) return;
+    if (this.visible_to(t.owner, a) && this.can_engage(t, a) && this.edge_dist(t, a) <= this.stat_sight(t)) return;
+    const d = Math.hypot(t.x - a.x, t.y - a.y) || 1, ux = (t.x - a.x) / d, uy = (t.y - a.y) / d;
+    for (const f of [t].concat(this.query(t.x, t.y, 4 * T))) {
+      if (f !== t && (f.owner !== t.owner || f.is_bld || f.dead || f.order || f.target != null || f.inside || !((f.data.speed ?? 0) > 0)
+                      || f.rooted || f.root_t > 0 || this.is_worker(f) !== this.is_worker(t) || Math.hypot(f.x - t.x, f.y - t.y) > 4 * T)) continue;
+      f.alarm_t = this.tick;
+      this.set_order(f, { t: "move", x: Math.max(2 * T, Math.min((W - 2) * T, f.x + ux * 5 * T)), y: Math.max(2 * T, Math.min((H - 2) * T, f.y + uy * 5 * T)) });
     }
   },
 
