@@ -945,8 +945,8 @@
     for (const sd of [-1, 1]) {
       p.poly([[15.5, sd * 7.2, 15], [21, sd * 6.6, 9.2], [15.5, sd * 7.2, 8.2]], hullC);
       // headlamps on the glacis
-      p.cap(19.4, sd * 5.2, 11.2, 20.4, sd * 5.2, 11.0, 1.05, PAL.brass, { spec: true, dp: [22, sd * 5.2, 11] });
-      p.ell(20.5, sd * 5.2, 11.0, 0.25, 0.85, 0.85, "#fff2c8", { emit: true, ol: false, dp: [22.5, sd * 5.2, 11] });
+      p.cap(19.6, sd * 5.2, 11.2, 20.4, sd * 5.2, 11.0, 0.8, PAL.brass, { spec: true, dp: [22, sd * 5.2, 11] });
+      p.ell(20.5, sd * 5.2, 11.0, 0.22, 0.62, 0.62, "#fff2c8", { emit: true, ol: false, dp: [22.5, sd * 5.2, 11] });
       // twin exhausts behind
       p.cap(-18, sd * 4, 13.5, -20.5, sd * 4, 19, 1.3, PAL.ironDk, { spec: true });
       p.vcyl(-20.5, sd * 4, 18.4, 19.4, 1.5, PAL.brassDk, { top: "#111" });
@@ -963,7 +963,8 @@
     p.box(-18.6, 0, 10.6, 0.15, 3.0, 1.3, "#ff8a3a", { emit: true, ol: "#2a1208", decor: { w: (ctx, w, h) => { ctx.fillStyle = "#1a0c06"; for (let x = 0.8; x < w; x += 1.4) ctx.fillRect(x, 0, 0.5, h); } } });
     if (dead < 0) {
       p.light(-20, 0, 10.6, 30, "#ff8a3a", 0.6);
-      p.light(21.5, 0, 11, 22, "#fff0c8", 0.75, { night: true, cone: { yaw: 0, spread: 0.3, len: 74 } });
+      // two small headlamps, each its own narrow beam
+      for (const sd of [-1, 1]) p.light(21, sd * 5.2, 11, 11, "#fff0c8", 0.55, { night: true, cone: { yaw: 0, spread: 0.16, len: 52 } });
     } else p.light(0, 0, 16, 56, "#ff8a3a", 0.9 * (1 - dead * 0.4));
     // the turret (blown off in the death)
     p.push(); p.tr(2, 0, 15);
