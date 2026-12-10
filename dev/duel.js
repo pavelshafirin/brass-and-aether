@@ -119,6 +119,7 @@ function giveUps(g, pidx, kinds, level) {
       const d = U[k]; if (!d) continue;
       if (eff.units && eff.units.includes(k)) rel = true;
       if (eff.tag && d.tags.includes(eff.tag) && !d.tags.includes(eff.exclude)) rel = true;
+      if (eff.faction && d.faction === eff.faction) rel = true;
       for (const v of Object.values(d)) {
         if (v && typeof v === "object" && !Array.isArray(v)) {
           if (v.research === key || v.upgrade === key || v.airResearch === key || (v.apUp && v.apUp.upgrade === key)) rel = true;

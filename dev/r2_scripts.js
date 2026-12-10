@@ -320,12 +320,12 @@ const F_DROP = {
 };
 const F_AIR = {
   build: [["hollow", 9], ["den", 11], ["glade", 13], ["eyrie", 15], ["hollow", 18], ["thornspitter", 20], ["hollow", 24], ["watcher", 26], ["sanctum", 30]],
-  research: ["beastWeapons", "beastArmor", "feyWeapons"],
+  research: ["beastWeapons", "feyArmor", "feyWeapons"],
   expand: 0.8, mix: { glade: [["archer", 3]] }, hatch: [["roc", 3], ["swarm", 3], ["wolf", 0.5]],
 };
 const F_BEHEMOTH = {
   build: [["glade", 9], ["hollow", 11], ["thornspitter", 14], ["sanctum", 15], ["den", 17], ["shrine", 20], ["hollow", 26], ["glade", 30], ["watcher", 32]],
-  research: ["beastWeapons", "feyWeapons", "beastArmor"],
+  research: ["beastWeapons", "feyWeapons", "feyArmor"],
   expand: 0.8, mix: { glade: [["archer", 4], ["sentinel", 1]] }, hatch: [["behemoth", 4], ["spitter", 1]],
 };
 const F_DRAGON = {
@@ -409,7 +409,7 @@ reg({ name: "c_turtle", fac: "concord", plan: C_TURTLE, tick(ctx, i) {
 } });
 reg({ name: "f_turtle", fac: "court", plan: F_TURTLE, tick(ctx, i) { const ai = AIof(ctx, i); if (!ai._t) { ai._t = 1; ai.timing = null; ai.threshold = 150; ai.sk = Object.assign({}, ai.sk, { harass: false }); } } });
 reg(containPlan("c_contain", "concord", { build: [["barracks", 9], ["barracks", 12], ["pump", 13], ["tower", 17], ["academy", 19], ["foundry", 24], ["barracks", 28], ["works", 34], ["lodge", 48]],
-  research: ["infWeapons", "tonic", "infArmor", "shapedCharges", "longRifles", "breechLoaders"], expand: 0.6,
+  research: ["infWeapons", "tonic", "infArmor", "shapedCharges", "longRifles"], expand: 0.6,
   mix: { barracks: [["rifleman", 5], ["flamer", 1.5], ["rocketeer", 2], ["sniper", 0.6]], foundry: [["walker", 2], ["ironclad", 1], ["mortar", 1]] } }, 26, 28));
 reg(containPlan("f_contain", "court", { build: [["glade", 9], ["glade", 13], ["thornspitter", 18], ["sanctum", 21], ["moonwell", 23], ["glade", 26], ["watcher", 28], ["hollow", 32], ["den", 34]],
   research: ["feyWeapons", "patientHunter", "wispLanterns", "feyArmor", "bloomsong"], expand: 0.6,

@@ -1719,6 +1719,8 @@ class Game {
         out.push(eff);
       } else if (("tag" in eff) && tags.includes(eff["tag"]) && !tags.includes(eff["exclude"] ?? null)) {
         out.push(eff);
+      } else if (("faction" in eff) && !e.is_bld && e.data.faction === eff["faction"] && !tags.includes(eff["exclude"] ?? null)) {
+        out.push(eff);              // every unit of a faction (the Court's one armour line, Barkskin Charms)
       }
     }
     return out;
@@ -1731,7 +1733,10 @@ class Game {
   }
 
   stat_armor(e) {
-    let a = (e.data["armor"] ?? 0) + sum(this._effects(e), (f) => f["armor"] ?? 0);
+    // (armour research, marked "plate", gives twice its armour to units whose own armour is 3 or more: a tier was
+    // worth +33% effective health to a Rifleman and +6% to an Ironclad, so fully researched rifles out-grew plate)
+    const base = e.data["armor"] ?? 0;
+    let a = base + sum(this._effects(e), (f) => (f["armor"] ?? 0) * (f["plate"] && base >= 3 ? 2 : 1));
     if (e.aura) a += e.aura.armor;              // a Tenement's fire wardens next door
     return Math.max(0, a - e.shred);
   }
@@ -1784,7 +1789,7 @@ class Game {
   }
 
   hp_bonus(e) {
-    // flat maximum-health research bonus (Veteran Drill, Heartwood Bark)
+    // flat maximum-health research bonus (Heartwood Hafts)
     return sum(this._effects(e), (f) => f["hp"] ?? 0);
   }
 
@@ -4662,7 +4667,7 @@ Object.assign(Game.prototype, {
     let ap = this.stat_ap(a, w);
     if (w == null && this.empower_ready(a)) {
       dmg *= a.data.empower.mult;              // Patient Hunter: the first arrow after a pause hits twice as hard
-      if (a.data.empower.ap && ap === "none") ap = a.data.empower.ap;      // ... and pierces light armour
+      if (a.data.empower.ap && ap === "none") ap = a.data.empower.ap;      // ... and pierces armour, if the data says so
     }
     a.shot_tick = this.tick;
     // bonus damage by the target's tags; damage research (and a Roar) scale it like the base damage. Everything
@@ -6850,7 +6855,7 @@ const PLANS = {
     "build": [["barracks", 9], ["barracks", 12], ["pump", 13], ["academy", 19],
               ["foundry", 24], ["barracks", 28], ["works", 34], ["lodge", 48]],
     // Shaped Charges (rocketeers pierce fully) waits for Brigandine Plate II and the Lodge
-    "research": ["infWeapons", "tonic", "infArmor", "shapedCharges", "longRifles", "breechLoaders", "veteranDrill", "greekFire", "proxFuses", "steelcore"],
+    "research": ["infWeapons", "tonic", "infArmor", "shapedCharges", "longRifles", "greekFire", "proxFuses", "steelcore"],
     "expand": 0.8,
     "mix": {"barracks": [["rifleman", 5], ["flamer", 1.5], ["rocketeer", 3], ["surgeon", 1], ["sniper", 0.6]],
             "foundry": [["walker", 2], ["ironclad", 2]]},
@@ -6893,7 +6898,7 @@ const COURT_PLANS = {
   "fey": {
     "build": [["glade", 9], ["glade", 13], ["thornspitter", 18], ["sanctum", 21], ["moonwell", 23], ["glade", 26], ["watcher", 28], ["nightbower", 32],
               ["shrine", 40]],      // (the Nightbower trains the Veilblades)
-    "research": ["feyWeapons", "patientHunter", "bloomsong", "wispLanterns", "blightbloom", "feyArmor", "moonsilverArrows",
+    "research": ["feyWeapons", "patientHunter", "bloomsong", "wispLanterns", "blightbloom", "feyArmor",
                  "heartwoodSap", "heartwoodBark", "graspingRoots", "farsight", "shadowdance"],
     "mix": {"glade": [["archer", 4], ["sentinel", 2], ["veilblade", 1]],
             "moonwell": [["oracle", 2], ["stormcaller", 2], ["thornweaver", 1]]},
@@ -6903,9 +6908,10 @@ const COURT_PLANS = {
   },
   // the beast tide: hatched in bursts from a cluster of Brood Hollows (the Eyrie only unlocks the flyers there)
   "beast": {
+    // (the Glade and the Moonwell late: the Moonwell researches Barkskin Charms, the armour of every Court unit)
     "build": [["hollow", 9], ["hollow", 13], ["thornspitter", 19], ["den", 22], ["watcher", 28], ["eyrie", 32],
-              ["glade", 46], ["sanctum", 52], ["shrine", 60]],      // late: the Shrine unlocks the Mossback Behemoth
-    "research": ["boarCharge", "beastWeapons", "venomGlands", "packInstinct", "beastArmor"],
+              ["glade", 40], ["moonwell", 44], ["sanctum", 52], ["shrine", 60]],      // late: the Shrine unlocks the Mossback Behemoth
+    "research": ["boarCharge", "beastWeapons", "venomGlands", "packInstinct", "feyArmor"],
     "expand": 0.85,
     "mix": {},
     "hatch": [["wolf", 3], ["boar", 3], ["spitter", 2], ["swarm", 1], ["behemoth", 1], ["roc", 1]],
@@ -6913,7 +6919,7 @@ const COURT_PLANS = {
   "mixed": {
     "build": [["glade", 9], ["hollow", 12], ["thornspitter", 19], ["den", 22], ["sanctum", 24], ["moonwell", 26], ["watcher", 28], ["eyrie", 34],
               ["shrine", 48]],
-    "research": ["feyWeapons", "boarCharge", "beastWeapons", "patientHunter", "wispLanterns", "feyArmor", "venomGlands", "beastArmor", "bloomsong"],
+    "research": ["feyWeapons", "boarCharge", "beastWeapons", "patientHunter", "wispLanterns", "feyArmor", "venomGlands", "bloomsong"],
     "expand": 0.8,
     "mix": {"glade": [["archer", 3], ["sentinel", 2]], "moonwell": [["oracle", 1], ["stormcaller", 1]]},
     "casters": {"oracle": 1, "stormcaller": 1},
@@ -11340,7 +11346,7 @@ class CoopDirector {
     if (L.ups && now % (60 * TICK) === 0) {
       const tier = Math.min(3, Math.floor(now / TICK / 60 / (L.ups > 1 ? 6 : 9)));
       for (const u of ["infWeapons", "mechWeapons", "feyWeapons", "beastWeapons"]) if (tier) g.players[this.foe].lvl[u] = tier;
-      if (L.ups > 1 && tier > 1) for (const u of ["infArmor", "feyArmor", "beastArmor"]) g.players[this.foe].lvl[u] = tier - 1;
+      if (L.ups > 1 && tier > 1) for (const u of ["infArmor", "feyArmor"]) g.players[this.foe].lvl[u] = tier - 1;
     }
     this.tally();
   }

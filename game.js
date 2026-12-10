@@ -2388,7 +2388,8 @@ function panelEffects(e, info) {
     const up = D.upgrades[u], f = up.effect || {}, o = { _n: up.name + (up.tiers ? " " + ROMAN[lv] : "") };
     for (const k in f) o[k] = typeof f[k] === "number" ? f[k] * lv : f[k];
     return o;
-  }).filter((f) => (f.units && f.units.includes(e.kind)) || (f.tag && tags.includes(f.tag) && !tags.includes(f.exclude)));
+  }).filter((f) => (f.units && f.units.includes(e.kind)) || (f.tag && tags.includes(f.tag) && !tags.includes(f.exclude))
+    || (f.faction && !e.isBld && info.faction === f.faction && !tags.includes(f.exclude)));
 }
 // a friendly entity of one of these kinds within r pixels (auras the snapshot doesn't flag: Tenements, a flying dragon)
 function friendNear(e, test, r) {
@@ -2416,7 +2417,8 @@ function unitStats(e, info) {
   // armour: research, a Tenement next door (buildings); acid shred takes it away (amount not sent: flagged only)
   const ten = e.isBld && friendNear(e, (o) => o.isBld && D.buildings[o.kind] && D.buildings[o.kind].aura && !(o.extra && o.extra.p !== undefined), 4 * T + T);
   const tenA = ten ? D.buildings[ten.kind].aura.armor : 0;
-  row("Armour", base.armor || 0, (base.armor || 0) + sum("armor") + tenA, (base.armor || 0) + sum("armor") + tenA, from("armor").concat(ten ? ["Tenement"] : []), fl & (1 << 26) ? ["Shredded by acid"] : []);
+  const armR = effs.reduce((a, f) => a + (f.armor || 0) * (f.plate && (base.armor || 0) >= 3 ? 2 : 1), 0);   // (plate: twice)
+  row("Armour", base.armor || 0, (base.armor || 0) + armR + tenA, (base.armor || 0) + armR + tenA, from("armor").concat(ten ? ["Tenement"] : []), fl & (1 << 26) ? ["Shredded by acid"] : []);
   if (base.dmg) {
     const roar = Object.values(D.units).find((u) => u.roar), rm = (fl & (1 << 30)) && roar ? roar.roar.mult : 1;
     const buf = base.dmg * (1 + sum("dmgPct") / 100);

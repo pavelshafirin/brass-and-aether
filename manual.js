@@ -134,9 +134,9 @@ const MANUAL = (() => {
     for (const [rk, r] of Object.entries(d.upgrades)) {
       if (upFaction()[rk] !== u.faction) continue;
       const e = r.effect || {};
-      const byTag = e.tag && (u.tags || []).includes(e.tag) && !(e.exclude && (u.tags || []).includes(e.exclude));
+      const byTag = (e.tag && (u.tags || []).includes(e.tag) && !(e.exclude && (u.tags || []).includes(e.exclude))) || (e.faction && e.faction === u.faction);
       const byList = (e.units || []).includes(k);
-      const byText = !e.tag && !e.units && new RegExp(`\\b${u.name.replace(/s$/, "")}`, "i").test(r.desc || "");
+      const byText = !e.tag && !e.units && !e.faction && new RegExp(`\\b${u.name.replace(/s$/, "")}`, "i").test(r.desc || "");
       if (byTag || byList || byText || (rk === "proxFuses" && k === "rocketeer") || (rk === "skyRockets" && k === "gyro") || (rk === "flakTurret" && k === "dreadnought")) out.push(rk);
     }
     return out;
@@ -147,7 +147,8 @@ const MANUAL = (() => {
     const e = r.effect || {}, n = r.tiers || 1, out = [], num = (x) => +(+x).toFixed(2);
     const per = n > 1 ? " a tier" : "";
     if (e.dmgPct && u.dmg) out.push(`damage ${u.dmg} → <b>${num(u.dmg * (1 + (e.dmgPct * n) / 100))}</b> <small>(+${e.dmgPct}%${per})</small>`);
-    if (e.armor) out.push(`armour ${u.armor} → <b>${u.armor + e.armor * n}</b> <small>(+${e.armor}${per})</small>`);
+    const pl = e.plate && u.armor >= 3 ? 2 : 1;          // (armour research gives plate twice as much)
+    if (e.armor) out.push(`armour ${u.armor} → <b>${u.armor + e.armor * pl * n}</b> <small>(+${e.armor * pl}${per})</small>`);
     if (e.hp) out.push(`health ${u.hp} → <b>${u.hp + e.hp}</b>`);
     if (e.speedPct) out.push(`speed ${u.speed} → <b>${num(u.speed * (1 + e.speedPct / 100))}</b> tiles/s`);
     if (e.range && u.range) out.push(`range ${u.range} → <b>${u.range + e.range}</b>`);
@@ -186,7 +187,7 @@ const MANUAL = (() => {
       <div><h4>Air, detection, abilities</h4><p>Many units hit only the ground: check <b>Targets</b> on a unit's page. Aircraft fly over cliffs
         and water. <b>Cloaked</b> units (Veilblades, Marksmen in camouflage, landmines) can only be hit where a <b>detector</b> sees them:
         Observation Towers, Aerostats, Quillspires, Dusk Owls. Casters spend <b>energy</b>, which refills slowly. Research makes units hit
-        harder (5 tiers), wear more armour (3 tiers) and learn abilities.</p>
+        harder (3 tiers), wear more armour (3 tiers; twice as much on units whose own armour is 3 or more) and learn abilities.</p>
         <h4>Bosses</h4><p>Each side has one: the Concord's <b>Landship</b> and the Court's <b>Elder Dragon</b>. One at a time, and every player
         is warned while it is being made.</p></div>
     </div>`;
