@@ -3716,13 +3716,14 @@ const R = (() => {
   }
   // how much bigger than its body radius a unit is drawn: infantry figures are drawn small for their footprint and
   // read as specks beside the buildings, so they are scaled up (a soldier stands about a third of a Barracks' door
-  // row tall); small machines and beasts a little
-  const scaleCache = {};
+  // row tall); small machines and beasts a little. ART_R: the body radius a kind's art was drawn for, where its
+  // radius has grown since (the Ironclad and the Dreadnought were made bigger): the art grows with it
+  const scaleCache = {}, ART_R = { ironclad: 0.85, dreadnought: 1.0 };
   function unitScale(kind) {
     let s = scaleCache[kind];
     if (s == null) {
       const u = window.GAME_DATA.units[kind];
-      s = scaleCache[kind] = !u ? 1 : u.tags.includes("infantry") ? 1.45 : u.radius < 0.5 && !u.tags.includes("air") ? 1.12 : 1;
+      s = scaleCache[kind] = !u ? 1 : ART_R[kind] ? u.radius / ART_R[kind] : u.tags.includes("infantry") ? 1.45 : u.radius < 0.5 && !u.tags.includes("air") ? 1.12 : 1;
     }
     return s;
   }
