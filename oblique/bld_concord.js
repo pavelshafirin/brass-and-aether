@@ -1382,6 +1382,267 @@
   }
   OB.building("watchtower", { h: 45, body: bodyOf(wtGround, wtParts), live: wtLive, hit: 20, cons: cons([12, 30, 50, 64, 24]) });
 
+  // a riveted barrel vault along y over x0..x1, y0..y1 on walls zw high (rise k of its half width), its crown glazed;
+  // shared by the Aerodrome's hangar
+  function vaultY(p, col, x0, x1, y0, y1, zw, k) {
+    const cx = (x0 + x1) / 2, r = (x1 - x0) / 2, N = 10;
+    for (let i = 0; i < N; i++) {
+      const a0 = Math.PI - i / N * Math.PI, a1 = Math.PI - (i + 1) / N * Math.PI, P0 = [cx + Math.cos(a0) * r, zw + Math.sin(a0) * r * k], P1 = [cx + Math.cos(a1) * r, zw + Math.sin(a1) * r * k];
+      const glass = i === 4 || i === 5, w = y1 - y0, hh = Math.hypot(P1[0] - P0[0], P1[1] - P0[1]);
+      spoly(p, [[P0[0], y0, P0[1]], [P1[0], y0, P1[1]], [P1[0], y1, P1[1]], [P0[0], y1, P0[1]]], glass ? "#a8d0d8" : col, { mat: glass ? null : ironT(col, 0.5), cull: true, w, h: hh, frame: [[P0[0], y1, P0[1]], [0, -1, 0], [P1[0] - P0[0], 0, P1[1] - P0[1]]], decor: (ctx, pass) => {
+        if (pass) return; ctx.fillStyle = glass ? IRONDK : "rgba(20,20,24,.5)"; for (let y = 0; y <= w; y += glass ? 3 : 10) ctx.fillRect(y - 0.3, 0, 0.6, hh);
+        if (glass) { ctx.fillStyle = "rgba(255,255,255,.25)"; ctx.fillRect(0, 0, w, hh * 0.4); } else DECO.rivets(ctx, 1, hh / 2, w - 1, 2.5, "rgba(230,220,200,.5)");
+      } });
+    }
+    layer(p);
+    return { cx, r };
+  }
+
+  // ================================================================== Aerodrome (4x4)
+  // A riveted barrel-vault hangar slated in the owner's colour with a glazed crown, its brick front framing a
+  // sunburst fanlight over the great doors; the lattice mooring mast at the east side with its winch, a cream
+  // dirigible striped in the owner's colour moored to it; hydrogen tanks with gauges, a brick office, the flagged
+  // apron with the landing ring. live: the dirigible riding at its mast (propellers turning), a windsock, a
+  // gyrocopter warming its rotor on the apron while one is built, lamps.
+  const AD = { x0: 8, x1: 88, y0: 30, y1: 122, zw: 6, k: 0.78, mx: 110, my: 40, mz: 54 };
+  function adYard(p, st) {
+    yard(p, st, { drains: [[10, 160]], extra: (q) => {
+      q.poly(rect(6, 124, 92, 162).map(([x, y]) => [x, y, 0.3]), "#a09888", { mat: { name: "ashlar", scale: 1.4 }, ol: "rgba(40,36,30,.5)", frame: [[0, 0, 0.3], [1, 0, 0], [0, 1, 0]], w: 128, h: 167, decor: (ctx, pass) => {
+        if (pass) return; ctx.strokeStyle = st.col; ctx.lineWidth = 1.6; ctx.beginPath(); ctx.ellipse(48, 144, 14, 12, 0, 0, TAU); ctx.stroke();
+        ctx.strokeStyle = "rgba(255,250,230,.8)"; ctx.lineWidth = 0.8; ctx.beginPath(); ctx.ellipse(48, 144, 10.5, 9, 0, 0, TAU); ctx.stroke();
+        ctx.fillStyle = "rgba(255,250,230,.8)"; ctx.fillRect(46.6, 139, 2.8, 10);
+      } });
+    } });
+  }
+  function adParts(p, st) {
+    const col = st.col, { x0, x1, y0, y1, zw, k, mx, my, mz } = AD;
+    walls(p, rect(x0, y0, x1, y1), 0, zw, BRICK, (ctx, w, h, i, pass) => { if (pass === 0) dress(ctx, w, h, { courses: [], cornice: false, quoins: false }); }, { mat: brick });
+    layer(p);
+    const { cx, r } = vaultY(p, col, x0, x1, y0, y1, zw, k);
+    // the brick front: piers, the sunburst fanlight, the doors with the owner's stripe
+    const arcPts = (rr, n) => Array.from({ length: n + 1 }, (_, i) => { const a = Math.PI - i / n * Math.PI; return [cx + Math.cos(a) * rr, y1, zw + Math.sin(a) * rr * k]; });
+    const H = zw + r * k;
+    p.poly([[x0, y1, 0], [x0, y1, zw]].concat(arcPts(r, 20)).concat([[x1, y1, zw], [x1, y1, 0]]), BRICK, { mat: brick, frame: [[x0, y1, H], [1, 0, 0], [0, 0, -1]], w: x1 - x0, h: H, dp: [cx, y1, 0], decor: (ctx, pass) => {
+      const W = x1 - x0, ox = W / 2, oy = H - zw - 8, R = r - 7;
+      if (pass === 0) {
+        ctx.fillStyle = OB.tintOf(softLam([0, 1, 0])); ctx.fillRect(0, 0, W, H);
+        ctx.fillStyle = STONE; ctx.beginPath(); ctx.ellipse(ox, oy, R + 2.4, (R + 2.4) * k, 0, Math.PI, 0); ctx.ellipse(ox, oy, R, R * k, 0, 0, Math.PI, true); ctx.fill();
+        for (let i = 0; i <= 12; i++) { const a = Math.PI + i / 12 * Math.PI; ctx.fillStyle = i % 2 ? STONED : STONE; ctx.fillRect(ox + Math.cos(a) * (R + 1.2) - 0.8, oy + Math.sin(a) * (R + 1.2) * k - 0.8, 1.6, 1.6); }
+        ctx.fillStyle = "#9ac4cc"; ctx.beginPath(); ctx.ellipse(ox, oy, R, R * k, 0, Math.PI, 0); ctx.fill();
+        ctx.strokeStyle = IRONDK; ctx.lineWidth = 0.6; for (let i = 1; i < 12; i++) { const a = Math.PI + i / 12 * Math.PI; ctx.beginPath(); ctx.moveTo(ox, oy); ctx.lineTo(ox + Math.cos(a) * R, oy + Math.sin(a) * R * k); ctx.stroke(); }
+        for (const f of [0.35, 0.7]) { ctx.beginPath(); ctx.ellipse(ox, oy, R * f, R * f * k, 0, Math.PI, 0); ctx.stroke(); }
+        ctx.fillStyle = BRASS; ctx.beginPath(); ctx.ellipse(ox, oy, R * 0.18, R * 0.18 * k, 0, Math.PI, 0); ctx.fill();
+        // the doors under the fan
+        ctx.fillStyle = "#4a4a50"; ctx.fillRect(ox - R, oy, 2 * R, H - oy); ctx.fillStyle = "#2a2a2e"; ctx.fillRect(ox - 0.4, oy, 0.8, H - oy);
+        ctx.strokeStyle = "#2a2a2e"; ctx.lineWidth = 0.5; for (const s of [-1, 1]) { ctx.beginPath(); ctx.moveTo(ox + s * 1, oy + 2); ctx.lineTo(ox + s * (R - 1), H - 1); ctx.moveTo(ox + s * (R - 1), oy + 2); ctx.lineTo(ox + s * 1, H - 1); ctx.stroke(); }
+        ctx.fillStyle = col; ctx.fillRect(ox - R - 1, oy - 0.6, 2 * R + 2, 2.2); DECO.rivets(ctx, ox - R, oy + 0.5, ox + R, 2.4);
+        for (const x of [3, W - 6]) { ctx.fillStyle = STONE; ctx.fillRect(x, H - 24, 3, 24); }
+      } else { ctx.fillStyle = "rgba(255,190,100,.3)"; ctx.beginPath(); ctx.ellipse(ox, oy, R, R * k, 0, Math.PI, 0); ctx.fill(); }
+    } });
+    for (const x of [x0 + 4.5, x1 - 4.5]) { p.cone(x, y1 + 1, 24, 30, 1.8, VERD); p.ball(x, y1 + 1, 30.5, 0.7, BRASS); }
+    layer(p);
+    // the mooring mast: four lattice legs tapering to the mooring head, the winch at its foot
+    const L = [[-7, -7], [7, -7], [-7, 7], [7, 7]];
+    for (const [dx, dy] of L) p.cap(mx + dx, my + dy, 0, mx + dx * 0.25, my + dy * 0.25, mz, 0.7, IRONDK);
+    for (let z = 6; z < mz - 4; z += 8) { const f = 1 - z / mz * 0.75, g = 1 - (z + 8) / mz * 0.75; p.seg(mx - 7 * f, my + 7 * f, z, mx + 7 * g, my + 7 * g, z + 8, "#4a4a50", 0.4); p.seg(mx + 7 * f, my + 7 * f, z, mx - 7 * g, my + 7 * g, z + 8, "#4a4a50", 0.4); p.seg(mx - 7 * f, my + 7 * f, z, mx + 7 * f, my + 7 * f, z, "#4a4a50", 0.4); }
+    p.vcyl(mx, my, mz, mz + 3, 2.6, BRASS, { top: BRASSLT, spec: true });
+    p.cone(mx, my, mz + 3, mz + 6, 1.6, IRONDK);
+    block(p, mx - 4, my + 9, mx + 4, my + 14, 0, 4, IRON, { mat: ironM });
+    gearAt(p, mx, my + 14.2, 5, 3.2, 10, 0.2, BRASS, { spokes: 4 });
+    // the hydrogen tanks and the office
+    for (const [x, y] of [[100, 140], [110, 142], [120, 140]]) { tank(p, x, y, 0, 13, 4, IRONDK, { dome: 2.5, bands: 1 }); gauge(p, x, y + 4.2, 8, 1.1); }
+    pipe(p, [[100, 136, 10], [120, 136, 10], [120, 128, 10], [110, 128, 3]], 0.7, COP);
+    walls(p, rect(94, 104, 124, 124), 0, 12, BRICK, (ctx, w, h, i, pass) => { if (pass === 0) dress(ctx, w, h, { courses: [], quoins: false }); if (i === 2) { DECO.win(ctx, 4, 3, 6, 6, pass); DECO.win(ctx, w - 10, 3, 6, 6, pass); } }, { mat: brick });
+    layer(p);
+    roof(p, rect(94, 104, 124, 124), 5, 12, 18, col, null, { mat: slate(col), topCol: "#7a7c80" });
+    for (const x of [14, 82]) lamp(p, x, 128, 14);
+  }
+  function adLive(p, st) {
+    const col = st.col, t = st.t, { mx, my, mz } = AD;
+    // the dirigible riding at the mast: nose at the mooring head, the envelope lying south along the east side
+    const bob = Math.sin(t * 0.8) * 1.2, sw = Math.sin(t * 0.33) * 1.5, ex = mx + sw, ey = my + 42, ez = mz - 12 + bob;
+    p.push().tr(ex, ey, ez);
+    p.ell(0, 0, 0, 15, 36, 13, "#e8dcc0", { mat: { name: "canvas", a: 0.5 }, spec: true, db: 20 });
+    for (const [a, b, c] of [[-3, 3, col], [-31, -29, BRASS], [20, 23, col]]) p.band(0, 0, 0, 15.3, 36.3, 13.3, 1, a, b, c, { db: 21 });
+    for (const pts of [[[0, 25, 9], [0, 33, 15], [0, 37, 15], [0, 35, 6]], [[9, 25, 0], [16, 33, 0], [16, 37, 0], [6, 35, 0]], [[-9, 25, 0], [-16, 33, 0], [-16, 37, 0], [-6, 35, 0]]]) p.poly(pts, col, { back: sh(col, -0.3), db: 22 });
+    p.box(0, 4, -15.5, 3, 9, 1.8, "#6e4c2c", { mat: "planks", cols: { t: BRASS }, db: 22, decor: { f: (c, w, h) => { c.fillStyle = "#ffe0a0"; for (let x = 1; x < w - 1; x += 2) c.fillRect(x, 0.6, 1, 1.2); } } });
+    for (const s of [-1, 1]) { p.seg(s * 3, -2, -14, s * 7, -6, -10, "#2a2a2e", 0.3, { db: 21 }); p.seg(s * 3, 10, -14, s * 7, 14, -10, "#2a2a2e", 0.3, { db: 21 }); }
+    for (const s of [-1, 1]) { const a = t * 18; p.cap(s * 5, 14, -15, s * 5, 15.5, -15, 0.9, BRASS, { db: 23 }); p.at(s * 5, 16, -15, (ctx) => { ctx.scale(1, C); ctx.fillStyle = "rgba(60,50,40,.45)"; ctx.beginPath(); ctx.ellipse(0, 0, 3.6, 3.6 * Math.abs(Math.sin(a)) + 0.4, 0, 0, TAU); ctx.fill(); }, { db: 24 }); }
+    p.pop();
+    p.seg(mx, my, mz + 1, ex, ey - 35, ez, "#2a2a2e", 0.45);
+    // the windsock on the office
+    const wa = Math.sin(t * 0.7) * 0.5;
+    p.cap(122, 106, 18, 122, 106, 28, 0.3, IRONDK);
+    p.cap(122, 106, 27.5, 122 + Math.cos(wa) * 7, 106 + Math.sin(wa) * 3, 26 - Math.abs(wa) * 2, 1.2, "#e87030", { r1: 0.6, db: 2 });
+    // a gyrocopter on the apron while one is built
+    if (work(st)) {
+      p.ell(48, 144, 3.4, 4, 2.6, 2.6, BRASS, { spec: true });
+      p.ball(51.5, 144, 4.4, 1.4, "#a8d8f0", { spec: true });
+      p.cap(44.5, 144, 4, 39, 144, 5, 0.7, BRASSDK);
+      p.cap(48, 144, 6, 48, 144, 8.5, 0.4, IRONDK);
+      const ra = t * 30;
+      p.at(48, 144, 8.6, (ctx) => { ctx.scale(1, S); ctx.fillStyle = "rgba(60,50,40,.35)"; ctx.beginPath(); ctx.arc(0, 0, 10, 0, TAU); ctx.fill(); ctx.strokeStyle = "#2a2a2e"; ctx.lineWidth = 0.9; ctx.beginPath(); ctx.moveTo(Math.cos(ra) * 10, Math.sin(ra) * 10); ctx.lineTo(-Math.cos(ra) * 10, -Math.sin(ra) * 10); ctx.stroke(); });
+      p.emit("steam", 40, 144, 6, 0.4);
+    }
+    for (const x of [14, 82]) lampGlow(p, x, 128, 14, t);
+    p.glow(48, 122.5, 10, 18, "#ffc070", work(st) ? 0.3 : 0.12);
+    damage(p, st, [flatHole(30, 80, 30, 7), flatHole(64, 60, 30, 6)]);
+  }
+  OB.building("aerodrome", { h: 60, body: bodyOf(adYard, adParts), live: adLive, hit: 28, cons: cons([8, 30, 88, 122, 30]) });
+
+  // ================================================================== Airship Dock (3x3)
+  // A gasholder in its lattice guide frame at the back-left, a brick office under owner slate at the back-right,
+  // and between two lattice gantries with a walkway truss an airship in its cradle, the stern half skinned in
+  // silver doped canvas with the owner's band, the bow still bare girders; the gas main with red valve wheels runs
+  // along the front. live: the travelling crane, a welder's sparks on the frame, lamps.
+  const DK = { hx: 48, hy: 78, hz: 24, rx: 38, ry: 14, rz: 13 };
+  function dkYard(p, st) { yard(p, st, { drains: [[86, 118]] }); }
+  function dkParts(p, st) {
+    const col = st.col, { hx, hy, hz, rx, ry, rz } = DK;
+    // the gasholder and its guide frame
+    const gx = 22, gy = 30, gr = 13;
+    p.vcyl(gx, gy, 0, 20, gr, "#5a6064", { mat: ironM, top: false, ao: 0.3, decor: (ctx, at) => { for (const z of [7, 14]) for (let a = -1.45; a <= 1.46; a += 0.15) at(a, z, (c) => { c.fillStyle = "rgba(0,0,0,.4)"; c.fillRect(-1, -0.3, 2, 0.6); }); } });
+    p.dome(gx, gy, 20, gr, 4, "#6a7074", { mat: ironM });
+    for (let i = 0; i < 6; i++) { const a = i / 6 * TAU + 0.3, x = gx + Math.cos(a) * (gr + 2.5), y = gy + Math.sin(a) * (gr + 2.5); p.cap(x, y, 0, x, y, 30, 0.7, IRONDK, { dp: [x, y, 0] }); }
+    for (const z of [15, 30]) for (let i = 0; i < 6; i++) { const a = i / 6 * TAU + 0.3, b = (i + 1) / 6 * TAU + 0.3; p.seg(gx + Math.cos(a) * (gr + 2.5), gy + Math.sin(a) * (gr + 2.5), z, gx + Math.cos(b) * (gr + 2.5), gy + Math.sin(b) * (gr + 2.5), z, "#3a3a40", 0.6); }
+    // the office
+    const op = rect(56, 16, 90, 40);
+    walls(p, op, 0, 14, BRICK, (ctx, w, h, i, pass) => { if (pass === 0) dress(ctx, w, h, { courses: [] }); if (i === 2) winRow(ctx, w, 3, 6.5, 3, pass, { m: 3 }); }, { mat: brick });
+    layer(p);
+    roof(p, op, 6, 14, 22, col, null, { mat: slate(col), topCol: "#7a7c80" });
+    stack(p, 84, 20, 22, 34, 1.8, { band: 6, first: 4 });
+    layer(p);
+    // the gantries along the slip, the walkway truss between their heads
+    const gz = 40;
+    for (const x of [6, 90]) {
+      for (const y of [50, 108]) { p.box(x, y, gz / 2, 1.3, 1.3, gz / 2, IRONDK, { hard: true, dp: [x, y + 1.3, 0] }); for (let z = 0; z < gz - 5; z += 5) p.seg(x - 1.3, y + 1.4, z, x + 1.3, y + 1.4, z + 5, "#5a5a62", 0.35); }
+      p.cap(x, 50, gz, x, 108, gz, 1.2, "#4a4a52", { flat: true });
+      for (let y = 53; y < 106; y += 7) p.seg(x, y, gz - 1, x, y + 3.5, gz + 1, "#2a2a2e", 0.35);
+    }
+    // the cradle's timber trestles, then the airship
+    for (const x of [hx - 22, hx - 6, hx + 10, hx + 24]) { block(p, x - 2, hy - 8, x + 2, hy + 8, 0, hz - rz * 0.8, "#8a6a3e", { mat: "planks" }); }
+    layer(p);
+    // the skinned stern (east), silver with the owner's band; the bare bow: ring frames and stringers
+    p.ell(hx, hy, hz, rx, ry, rz, "#c8ccd0", { clip: [0, -2, rx + 1], mat: { name: "canvas", a: 0.4 }, spec: true });
+    p.band(hx, hy, hz, rx + 0.3, ry + 0.3, rz + 0.3, 0, 18, 23, col, { db: 1 });
+    const ring = (x, th) => { const f = Math.sqrt(Math.max(0, 1 - (x / rx) ** 2)); return [hx + x, hy + Math.cos(th) * ry * f, hz + Math.sin(th) * rz * f]; };
+    for (let x = -34; x < -1; x += 5) for (let k = 0; k < 14; k++) p.cap(...ring(x, k / 14 * TAU), ...ring(x, (k + 1) / 14 * TAU), 0.8, "#b8a080", { ol: "#3a2e20" });
+    for (let k = 0; k < 10; k++) { const th = k / 10 * TAU; for (let x = -rx + 3; x < -1; x += 5) p.cap(...ring(x, th), ...ring(Math.min(-1, x + 5), th), 0.5, "#a89070", { ol: "#3a2e20" }); }
+    p.cap(hx - 2, hy - ry - 1, hz, hx - 2, hy + ry + 1, hz, 0.6, IRONDK);
+    p.cap(hx - rx + 1, hy, hz, hx - rx - 3, hy, hz, 0.8, BRASS, { spec: true });
+    // the gas main along the front with its valves
+    pipe(p, [[gx, gy + gr, 3], [gx, 104, 3], [86, 104, 3]], 1.2, COP);
+    for (const x of [30, 52, 74]) { p.cap(x, 104, 3, x, 104, 8, 0.6, BRASS); valve(p, x, 104, 8.5, 1.8); }
+    gauge(p, 40, 105.4, 6, 1.4); gauge(p, 64, 105.4, 6, 1.4);
+    for (const x of [8, 88]) lamp(p, x, 116, 13);
+    barrel(p, 20, 114); crate(p, 64, 116, 2.6);
+  }
+  function dkLive(p, st) {
+    const t = st.t, { hx, hy, hz } = DK, wk = work(st), gz = 40;
+    // the travelling crane across the gantries, a girder on its hook
+    const cy = 79 + Math.sin(t * 0.25) * 22, tx = 48 + Math.sin(t * 0.4) * 18;
+    p.cap(6, cy, gz + 2, 90, cy, gz + 2, 1.4, "#e8c030", { flat: true, db: 4 });
+    p.box(tx, cy, gz + 3.4, 2.6, 2.2, 1.4, IRONDK, { db: 5 });
+    const hz2 = hz + 14 + Math.sin(t * 0.6) * 2;
+    p.seg(tx, cy, gz + 2, tx, cy, hz2 + 1, "#2a2a2e", 0.35, { db: 5 });
+    p.cap(tx - 7, cy, hz2, tx + 7, cy, hz2, 0.8, "#8a7a62", { db: 6 });
+    // a welder at the bow frame
+    if (wk || (t * 0.8) % 2 < 1) {
+      const wx = hx - 12, wy = hy + 11, wz = hz - 2;
+      p.glow(wx, wy, wz, 5, "#c8e8ff", 0.6 + 0.3 * Math.sin(t * 40));
+      p.emit("spark", wx, wy, wz, wk ? 0.8 : 0.3);
+    }
+    for (const x of [8, 88]) lampGlow(p, x, 116, 13, t);
+    p.emit("smoke", 84, 20, 37, 0.3);
+    damage(p, st, [slopeHole(72, 40, 14, 6, 8, 0.5, 5)]);
+  }
+  OB.building("dock", { h: 55, body: bodyOf(dkYard, dkParts), live: dkLive, hit: 24, cons: cons([6, 16, 90, 108, 30]) });
+
+  // ================================================================== Landship Slipway (4x4)
+  // A long granite way between two lattice gantries, a brick erecting shop with its forge glowing along the back, a
+  // bridge crane on the gantries, a donkey engine and a forge at the front corner; on the way the Landship grows as
+  // it is built (variant "1".."5" from the production queue: tracks laid, ribs raised, the hull plated, the
+  // superstructure on, the turret and stacks). live: the crane, sparks, the forge's glow.
+  const SW = { sx0: 30, sx1: 98, sy0: 58, sy1: 154, cx: 64, ly0: 66, ly1: 146, hw: 19 };
+  function swStage(e) { const q = e && e.extra && e.extra.q; return q && q[0] && q[0][0] === "landship" ? String(1 + Math.min(4, Math.floor(q[0][1] / 20))) : ""; }
+  function swYard(p, st) { yard(p, st, { drains: [[10, 160], [118, 160]] }); }
+  function swParts(p, st) {
+    const col = st.col, { sx0, sx1, sy0, sy1, cx, ly0, ly1, hw } = SW, stage = Number(st.v || 0);
+    // the erecting shop along the back
+    stack(p, 104, 30, 0, 66, 3.4, { band: 10 });
+    layer(p);
+    const sp = rect(12, 26, 116, 50);
+    walls(p, sp, 0, 22, BRICK, (ctx, w, h, i, pass) => {
+      if (pass === 0) dress(ctx, w, h, { courses: [], soot: true });
+      if (i !== 2) return;
+      winRow(ctx, w, 4, 9, 9, pass, { m: 3, skip: [[w / 2 - 9, w / 2 + 9]] });
+      if (pass === 0) { ctx.fillStyle = STONE; ctx.beginPath(); ctx.moveTo(w / 2 - 8, h); ctx.lineTo(w / 2 - 8, h - 12); ctx.arc(w / 2, h - 12, 8, Math.PI, 0); ctx.lineTo(w / 2 + 8, h); ctx.fill(); ctx.fillStyle = "#2a1408"; ctx.beginPath(); ctx.moveTo(w / 2 - 6.6, h); ctx.lineTo(w / 2 - 6.6, h - 12); ctx.arc(w / 2, h - 12, 6.6, Math.PI, 0); ctx.lineTo(w / 2 + 6.6, h); ctx.fill(); }
+      else { const g = ctx.createLinearGradient(0, h - 18, 0, h); g.addColorStop(0, "rgba(255,150,60,.6)"); g.addColorStop(1, "rgba(255,220,130,.95)"); ctx.fillStyle = g; ctx.beginPath(); ctx.moveTo(w / 2 - 6.6, h); ctx.lineTo(w / 2 - 6.6, h - 12); ctx.arc(w / 2, h - 12, 6.6, Math.PI, 0); ctx.lineTo(w / 2 + 6.6, h); ctx.fill(); }
+    }, { mat: brick, ao: 0.4 });
+    layer(p);
+    roof(p, sp, 7, 22, 30, col, (ctx, w, sl, i, pass) => { if (!pass) { ctx.fillStyle = BRASS; ctx.fillRect(0, sl - 1, w, 0.7); } }, { mat: slate(col), topCol: "#7a7c80", topMat: { name: "iron", a: 0.35 } });
+    layer(p);
+    // the way: granite kerbs, a planked floor, keel blocks
+    block(p, sx0, sy0, sx1, sy1, 0, 1.2, "#8a7a62", { mat: { name: "planks", rot: 90 } });
+    for (const x of [sx0 - 3, sx1]) block(p, x, sy0, x + 3, sy1, 0, 2.2, STONED, { mat: ashlar });
+    for (let y = ly0 + 4; y < ly1; y += 12) block(p, cx - 4, y, cx + 4, y + 3, 1.2, 3.4, "#6e4c2c", { mat: "planks" });
+    layer(p);
+    // the gantries
+    const gz = 46;
+    for (const x of [16, 112]) {
+      for (const y of [58, 152]) { p.box(x, y, gz / 2, 1.5, 1.5, gz / 2, IRONDK, { hard: true, dp: [x, y + 1.5, 0] }); for (let z = 0; z < gz - 5; z += 5) p.seg(x - 1.5, y + 1.6, z, x + 1.5, y + 1.6, z + 5, "#5a5a62", 0.35); }
+      p.cap(x, 58, gz, x, 152, gz, 1.4, "#4a4a52", { flat: true });
+      for (let y = 61; y < 150; y += 7) p.seg(x, y, gz - 1.2, x, y + 3.5, gz + 1.2, "#2a2a2e", 0.35);
+    }
+    layer(p);
+    // the landship, as far as it is built
+    if (stage >= 1) for (const s of [-1, 1]) {
+      const tx = cx + s * (hw - 4);
+      p.box(tx, (ly0 + ly1) / 2, 4.6, 5, (ly1 - ly0) / 2, 3.6, "#2a2a2e", { bevel: true, mat: ironM });
+      for (let y = ly0 + 5; y < ly1 - 3; y += 8) gearAt(p, tx + s * 5.1, y, 4.6, 3, 8, y, IRON, { spokes: 4, flat: false });
+    }
+    if (stage >= 2 && stage < 4) for (let y = ly0 + 8; y < ly1 - 4; y += 8) {
+      const pts = [[cx - hw + 2, y, 8.2], [cx - hw + 4, y, 22], [cx - 8, y, 27], [cx + 8, y, 27], [cx + hw - 4, y, 22], [cx + hw - 2, y, 8.2]];
+      for (let k = 0; k < 5; k++) p.cap(...pts[k], ...pts[k + 1], 0.8, "#b8502a", { ol: "#5a2010" });
+    }
+    if (stage === 2) for (const x of [cx - hw + 4, cx - 8, cx + 8, cx + hw - 4]) p.cap(x, ly0 + 8, x === cx - 8 || x === cx + 8 ? 27 : 22, x, ly1 - 6, x === cx - 8 || x === cx + 8 ? 27 : 22, 0.6, "#b8502a", { ol: "#5a2010" });
+    if (stage >= 3) block(p, cx - hw + 2, ly0 + 4, cx + hw - 2, ly1 - 2, 8.2, 18, col, { mat: ironT(col, 0.5), bevel: true, decor: { f: (c, w, h) => { DECO.rivets(c, 1, 1.2, w - 1, 2.2); DECO.rivets(c, 1, h - 1.2, w - 1, 2.2); }, t: (c, w, h) => { c.fillStyle = "rgba(0,0,0,.3)"; for (let y = 0; y < h; y += 9) c.fillRect(0, y, w, 0.5); } } });
+    if (stage === 3) for (let y = ly0 + 8; y < ly1 - 4; y += 8) for (const s of [-1, 1]) p.cap(cx + s * (hw - 3), y, 18, cx + s * 8, y, 27, 0.8, "#b8502a", { ol: "#5a2010" });
+    if (stage >= 4) {
+      block(p, cx - hw + 5, ly0 + 14, cx + hw - 5, ly1 - 10, 18, 25, IRON, { mat: ironM, bevel: true, decor: { f: (c, w, h, pass) => { for (let x = 3; x < w - 3; x += 6) DECO.win(c, x, 2, 2.4, 2.4, pass, { square: true }); } } });
+      p.box(cx, ly1 - 6, 13, hw - 2, 3, 5, "#3a3a40", { bevel: true });
+    }
+    layer(p);
+    if (stage >= 5) {
+      p.vcyl(cx, ly0 + 42, 25, 31, 9, col, { mat: ironT(col, 0.5), top: sh(col, -0.15), spec: true });
+      p.cap(cx, ly0 + 51, 28, cx, ly1 + 6, 28, 1.8, "#2a2a2e", { spec: true });
+      for (const s of [-1, 1]) stack(p, cx + s * 8, ly0 + 22, 25, 38, 2.4, { band: 5, first: 3, col: IRONDK, mat: ironM });
+    }
+    // the donkey engine and the forge at the front-left, a lamp
+    tank(p, 14, 150, 0, 10, 3.6, IRON, { dome: 2 }); p.cap(14, 150, 12, 14, 150, 18, 0.7, IRONDK);
+    block(p, 6, 156, 22, 164, 0, 5, BRICK, { mat: brick, cols: { t: "#3a2a20" } });
+    for (const x of [114]) lamp(p, x, 160, 14);
+  }
+  function swLive(p, st) {
+    const t = st.t, wk = work(st), { cx, ly0, ly1 } = SW, gz = 46, stage = swStage(st.e) || st.v || "";
+    // the bridge crane, its trolley and a plate on the hook
+    const by = 105 + Math.sin(t * 0.2) * 40, tx = cx + Math.sin(t * 0.35) * 26;
+    p.cap(16, by, gz + 2.4, 112, by, gz + 2.4, 1.7, "#e8c030", { flat: true, db: 4 });
+    p.box(tx, by, gz + 4, 3, 2.6, 1.6, IRONDK, { db: 5 });
+    const hz = 34 + Math.sin(t * 0.5) * 3;
+    p.seg(tx, by, gz + 2.4, tx, by, hz + 1, "#2a2a2e", 0.4, { db: 5 });
+    p.box(tx, by, hz, 6, 2, 0.8, st.col, { mat: ironT(st.col, 0.5), db: 6 });
+    // riveting sparks on the hull while it works
+    if (wk && stage) { const R = OB.rng(Math.floor(t * 3)); const y = ly0 + 10 + R() * (ly1 - ly0 - 20); p.glow(cx - 15, y, 14, 4, "#fff0b0", 0.7); p.emit("spark", cx - 15, y, 14, 0.6); }
+    p.glow(14, 160, 5, 6, "#ff9040", 0.4 + 0.15 * Math.sin(t * 6));
+    p.emit("steam", 14, 150, 18.5, wk ? 0.8 : 0.3);
+    p.emit("smoke", 104, 30, 69, wk ? 0.9 : 0.4);
+    lampGlow(p, 114, 160, 14, t);
+    p.glow(64, 50.5, 7, 12, "#ff9a40", wk ? 0.45 : 0.25);
+    damage(p, st, [slopeHole(40, 50, 22, 7, 8, 0.5, 5), slopeHole(90, 50, 22, 7, 8, 0.5, 5)]);
+  }
+  OB.building("slipway", { h: 55, body: bodyOf(swYard, swParts), live: swLive, hit: 28, cons: cons([12, 26, 116, 154, 22]), variant: swStage });
+
   // ================================================================== Landmine (1x1)
   // A pressure mine in a patch of turned earth: a brass ring and a pressure cap with three prongs, an arming lamp
   // blinking. Small and nearly invisible, as it should be.
