@@ -1102,7 +1102,7 @@ function drawWard(e, t, now) {
 function obShot(shooter, w, x1, y1, x2, y2, tid) {
   const ang = Math.atan2(y2 - y1, x2 - x1);
   let o = null;
-  const m = shooter && OV.muzzle(shooter, w, myColor(shooter.owner));
+  const m = shooter && OV.muzzle(shooter, w, myColor(shooter.owner), x1, y1, x2, y2);
   const td = !m && tdMuzzle(shooter, w);                 // top-down art lies flat: its own marked muzzle, lifted with an aircraft
   if (m) o = [m[0], m[1] - m[2] * OB.C];
   else if (td) o = [td[0], td[1] - OV.lift(shooter)];
@@ -1203,7 +1203,7 @@ function handleEvent(ev) {
     if (isVisible(x, y)) sfxAt("bloomheal", x, y);
   } else if (ev[0] === "cast") {
     const e = G.ents.get(ev[1]);
-    if (e) { e.fireT = now; e.castT = now; }                   // casting flourish on the caster (castT: the oblique art's cast pose)
+    if (e) { e.fireT = now; e.castT = now; e.castAb = ev[2] || null; }   // casting flourish on the caster (castT, castAb: the oblique art's pose for that cast)
   } else if (ev[0] === "mark") {
     const [, id, dur, by] = ev;
     const e = G.ents.get(id);
@@ -1229,6 +1229,12 @@ function handleEvent(ev) {
     for (const [x, y] of [[x1, y1], [x2, y2]]) if (isVisible(x, y)) { for (let i = 0; i < 10; i++) { const a = Math.random() * R.TAU; addP({ type: "spark", x, y, vx: Math.cos(a) * 80, vy: Math.sin(a) * 80, life: 0, max: 0.4, col: "200,160,255" }); } sfxAt("blink", x, y); }
   } else if (ev[0] === "morph") {
     const [, x, y] = ev;
+    // the oblique view: the Sprig that just gave itself (to a building or to the Bloom) sinks into the ground there
+    if (OV.on && G.gone) {
+      let best = null, bd = 3.5 * T;
+      for (const g of G.gone.values()) if (g.kind === "sprig" && Math.hypot(g.x - x, g.y - y) < bd) { best = g; bd = Math.hypot(g.x - x, g.y - y); }
+      if (best && OV.hasUnit("sprig")) G.dying.push(Object.assign({}, best, { deathT: now, morph: true, fl: 0 }));
+    }
     if (isVisible(x, y)) {
       for (let i = 0; i < 14; i++) { const a = Math.random() * R.TAU, sp = 30 + Math.random() * 60; addP({ type: "spark", x, y, vx: Math.cos(a) * sp, vy: Math.sin(a) * sp, life: 0, max: 0.6, col: Math.random() < 0.5 ? "140,230,120" : "200,150,255" }); }
       sfxAt("morph", x, y);
@@ -1960,6 +1966,7 @@ function bossDraw(e) {
   const now = performance.now(), dt = Math.min(0.1, (now - (e.bossT || now)) / 1000);
   e.bossT = now;
   R.setBoss(e, (now - (G.snapT || now)) / 1000);
+  if (OV.on && OV.hasUnit(e.kind)) return;                     // (oblique art draws its own funnel smoke and nostril embers at their height)
   if (e.kind === "landship" && Math.random() < dt * ((e.fl & 1) ? 9 : 3)) {
     const cs = Math.cos(e.face), sn = Math.sin(e.face);
     for (const sy of [-5, 5]) smoke(e.x - 14 * cs - sy * sn, e.y - 14 * sn + sy * cs - 3, 4.5, true, -cs * 8, -16);     // the two funnels
@@ -1970,7 +1977,9 @@ function bossDraw(e) {
 }
 function bossBreath(aid, w, x1, y1, x2, y2) {
   const big = w === "breath", ang = Math.atan2(y2 - y1, x2 - x1), sh = G.ents.get(aid);
-  const mx = x1 + Math.cos(ang) * (sh && sh.r ? sh.r * 0.95 : 30), my = y1 + Math.sin(ang) * (sh && sh.r ? sh.r * 0.95 : 30) - (sh && sh.air ? 6 : 0);
+  let mx = x1 + Math.cos(ang) * (sh && sh.r ? sh.r * 0.95 : 30), my = y1 + Math.sin(ang) * (sh && sh.r ? sh.r * 0.95 : 30) - (sh && sh.air ? 6 : 0);
+  const om = OV.on && sh && OV.muzzle(sh, w, myColor(sh.owner), x1, y1, x2, y2);       // the oblique view: from the jaws as drawn
+  if (om) { mx = om[0]; my = om[1] - om[2] * OB.C; }
   const dist = Math.hypot(x2 - mx, y2 - my), n = big ? 22 : 11;
   for (let i = 0; i < n; i++) {
     const f = Math.random(), tt = 0.28 + Math.random() * 0.18, spr = (Math.random() - 0.5) * (big ? 0.5 : 0.3);
@@ -2943,6 +2952,7 @@ function satLabels(blds) {
 // oblique view's silhouettes draw it into a scratch canvas)
 function drawUnitBody(ctx, e, col, now, t, flash) {
   if (OV.on && OV.hasUnit(e.kind)) {
+    if (e.ab) { bossDraw(e); if (R.setBoss) R.setBoss(null); }   // (a boss's flight phase: e.alt, its height)
     if (e.fl & (1 << 16)) ctx.globalAlpha = e.owner === G.me ? 0.4 : 0.3 + 0.2 * Math.sin(t * 9 + e.id);
     if ((e.fl & (1 << 19)) && e.owner === G.me && !D.units[e.kind].mites) ctx.globalAlpha = 0.55;
     const b = OV.drawUnit(ctx, e, col, now);
