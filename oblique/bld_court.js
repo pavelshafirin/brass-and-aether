@@ -582,19 +582,58 @@
   function yardLights(st, o) { return yardGems(st, o).map(([x, y, h]) => L(x, y, h * 1.05, 14 + h * 2, st.col, 0.32)); }
   // Register a Court building: its consBody (the growth form over the body's growing parts), cons (live motes),
   // the flourish and live damage over its own live overlay, its lights (dimmed by damage; the cocoon's light while
-  // it grows). F: where the cocoon stands (formDims).
+  // it grows). F: where the cocoon stands (formDims). def.keep: the object whose lists the body fills for its live
+  // overlay (the lanterns', pods' and windows' points): they are kept per damage bucket (and variant) from finished
+  // bakes only, so a building growing (a construction step baked) or one damaged elsewhere never takes the glows
+  // off the others of its kind.
+  // Over the last construction steps (from FADE_IN) the building's own live overlay and lights fade in over the
+  // grown body, so nothing pops in at once when it is finished.
+  const FADE_IN = 0.8;
   function court(kind, def, F) {
-    const body = def.body, live = def.live, lights = def.lights;
+    const body = def.body, live = def.live, lights = def.lights, keep = def.keep;
+    const snaps = new Map();
+    const snap = () => { const o = {}; for (const k in keep) if (Array.isArray(keep[k])) o[k] = keep[k]; return o; };
+    const vOf = (st) => def.variant && st.e ? String(def.variant(st.e)) : (st.v || "");
+    const keyOf = (st) => dmgOf(st) + "|" + vOf(st);
+    // the lists for this state: from its finished bake, else drawn once with a pen that only records (never painted)
+    function useState(st) {
+      if (!keep) return;
+      const key = keyOf(st);
+      let o = snaps.get(key);
+      if (!o) {
+        const saved = snap();
+        try { body(new OB.Pen(null, 1, 0, 0, "lit"), Object.assign({}, st, { stage: "done", p: 1, shadow: false, v: vOf(st) })); } catch (err) { /* (the lists stay as they were) */ }
+        o = snap(); snaps.set(key, o); Object.assign(keep, saved);
+      }
+      Object.assign(keep, o);
+    }
+    def.body = (p, st) => { body(p, st); if (keep && !st.shadow) snaps.set(keyOf(st), snap()); };
     def.consBody = (p, st) => {
+      const saved = keep && snap();
       body(p, st);
+      if (keep) Object.assign(keep, saved);
       // a turret (drawn apart from the body once built) grows on top late in the second half
       const tu = def.turret, k = tu ? grower(st).k(0.7, 0.98) : 0;
       if (k > 0.03) { p.push(); p.tr(tu.at[0], tu.at[1], tu.at[2]); p.sc(0.3 + 0.7 * k); tu.draw(p, { pose: "idle", i: 0, f: 0, n: 1, col: st.col, dir: 0, yaw: 0, grow: k }); p.pop(); }
       cocoon(p, st, F);
     };
-    def.cons = (p, st) => { if (st.e && st.e.id != null) growing.add(st.e.id); consLive(p, st, F); };
-    def.live = (p, st) => { if (live) live(p, st); p.sort = false; flourish(p, st); };
-    def.lights = (st) => dim(st, lights ? lights(st) : yardLights(st));
+    def.cons = (p, st) => {
+      if (st.e && st.e.id != null) growing.add(st.e.id);
+      consLive(p, st, F);
+      const q = st.pq == null ? st.p : st.pq, f = ez(cl01((q - FADE_IN) / (1 - FADE_IN)));
+      if (f < 0.02) return;
+      const s2 = Object.assign({}, st, { stage: "done", p: 1 });
+      useState(s2);
+      // (its glows and puffs through a pen whose 2D drawings are faded; a turret's overlay waits for the turret)
+      if (live && !def.turret) {
+        const w = Object.create(p);
+        w.at = (x, y, z, fn, o) => p.at.call(w, x, y, z, (c) => { c.globalAlpha *= f; fn(c); }, o);
+        try { live(w, s2); } catch (err) { /* (drawn once finished) */ }
+      }
+      if (lights && p.light) for (const l of dim(s2, lights(s2))) if (l) p.light(l.x, l.y, l.z, l.r, l.col, (l.a == null ? 1 : l.a) * f, { night: l.night, cone: l.cone, glow: l.glow });
+    };
+    def.live = (p, st) => { useState(st); if (live) live(p, st); p.sort = false; flourish(p, st); };
+    def.lights = (st) => { useState(st); return dim(st, lights ? lights(st) : yardLights(st)); };
     def.dmgArt = true;                                                  // (its art draws its own damage: no soot overlay)
     OB.building(kind, def);
   }
@@ -645,7 +684,7 @@
       for (let q = 0; q <= 4; q++) { const e = q / 4 * Math.PI / 2; pts.push([hx + Math.cos(a) * 16.8 * Math.cos(e), hy + Math.sin(a) * 16.8 * Math.cos(e), 8.5 + 15.3 * rk * Math.sin(e)]); }
       p.chain(pts, 0.7, 0.45, "#7a5a34", { ol: "rgba(30,20,10,.6)" });
     }
-    p.band(hx, hy, 8.5, 16.6, 16.6, 15.1 * rk, 2, 0.2, 2.4, col, { db: 0.05 });
+    if (rk > 0.4) p.band(hx, hy, 8.5, 16.6, 16.6, 15.1 * rk, 2, 0.2, 2.4, col, { db: 0.05 });       // (flat, early, it would be a disc)
     if (rk > 0.9) { p.cap(hx, hy, 23, hx, hy, 27, 0.6, "#7a5a34"); crystal(p, hx, hy, 26.5, 5, 1.2, sh(OB.hex(OB.mix(col, "#e8f4ff", 0.35)), 0.1), { glint: false, cracked: dm >= 3 }); }
   }
   // a buttress root: a fin of bark standing out from the trunk at angle a (from the front), z0 high where it leaves
@@ -681,17 +720,25 @@
     // the trunk: stems fused and twisting together (flutes standing out of the bark); the hollow, its glow and the
     // owner's drapes, round windows over the gallery, sap veins; split bark bleeding light with damage
     const CR = [[-0.95, 30, 14], [0.75, 52, 12], [-0.55, 62, 10], [1.25, 20, 16], [0.35, 14, 9]];
-    if (kT > 0.02) vcyl(p, cx, cy, 0, top * kT, r0 * (0.6 + 0.4 * kT), "#a27852", { r1: HG.r1 * (0.6 + 0.4 * kT), top: kT < 0.97 ? "#c8a070" : false, topDecor: (c, rr) => { c.strokeStyle = "rgba(90,60,30,.6)"; c.lineWidth = 0.6; for (let k = 1; k < 5; k++) { c.beginPath(); c.arc(0, 0, rr * k / 5, 0, TAU); c.stroke(); } }, mat: { name: "bark", a: 0.6 }, ao: 0.55, decor: (ctx, at, pass) => {
+    if (kT > 0.02) vcyl(p, cx, cy, 0, top * kT, r0 * (0.6 + 0.4 * kT), "#a27852", { r1: HG.r1 * (0.6 + 0.4 * kT), top: kT < 0.97 ? "#c8a070" : false, topDecor: (c, rr) => { c.strokeStyle = "rgba(90,60,30,.6)"; c.lineWidth = 0.6; for (let k = 1; k < 5; k++) { c.beginPath(); c.arc(0, 0, rr * k / 5, 0, TAU); c.stroke(); } }, mat: { name: "bark", a: 0.85, scale: 0.8 }, ao: 0.6, decor: (ctx, at, pass) => {
       const door = (c, w, hh) => { c.beginPath(); c.moveTo(-w, 0); c.lineTo(-w, -hh * 0.55); c.quadraticCurveTo(-w, -hh * 0.92, 0, -hh); c.quadraticCurveTo(w, -hh * 0.92, w, -hh * 0.55); c.lineTo(w, 0); c.closePath(); };
       if (!pass) {
         // bark fissures, moss at the foot on the shaded side, knots
         // deep fissures twisting up the bole with pale ridges beside them, the stems it grew from
         const Rf = rng(4);
-        for (let i = 0; i < 46; i++) {
-          const a = -1.55 + (i / 46) * 3.1 + (Rf() - 0.5) * 0.06, z0 = 2 + Rf() * 30, L = 16 + Rf() * 30, w = 0.9 + Rf() * 1.2;
+        for (let i = 0; i < 64; i++) {
+          const a = -1.55 + (i / 64) * 3.1 + (Rf() - 0.5) * 0.06, z0 = 2 + Rf() * 30, L = 16 + Rf() * 30, w = 1 + Rf() * 1.6;
           if (Math.abs(a) < 0.48 && z0 < 42) continue;
-          at(a, z0, (c) => { c.lineCap = "round"; c.strokeStyle = "rgba(26,14,6,.75)"; c.lineWidth = w; c.beginPath(); c.moveTo(0, 0); c.bezierCurveTo(2, -L * 0.3, -2, -L * 0.6, 1.2, -L); c.stroke();
-            c.strokeStyle = "rgba(220,190,140,.35)"; c.lineWidth = 0.5; c.beginPath(); c.moveTo(-w - 0.4, -1); c.bezierCurveTo(1.6 - w, -L * 0.3, -2.4 - w, -L * 0.6, 0.6 - w, -L + 1); c.stroke(); });
+          at(a, z0, (c) => { c.lineCap = "round"; c.strokeStyle = "rgba(20,10,4,.82)"; c.lineWidth = w; c.beginPath(); c.moveTo(0, 0); c.bezierCurveTo(2, -L * 0.3, -2, -L * 0.6, 1.2, -L); c.stroke();
+            c.strokeStyle = "rgba(60,36,18,.35)"; c.lineWidth = w * 2.4; c.stroke();
+            c.strokeStyle = "rgba(230,200,150,.42)"; c.lineWidth = 0.6; c.beginPath(); c.moveTo(-w - 0.4, -1); c.bezierCurveTo(1.6 - w, -L * 0.3, -2.4 - w, -L * 0.6, 0.6 - w, -L + 1); c.stroke(); });
+        }
+        // bark plates between the fissures: short cross-cracks, lit on their upper lip
+        const Rp = rng(23);
+        for (let i = 0; i < 100; i++) {
+          const a = -1.5 + Rp() * 3, z = 4 + Rp() * 70, w = 2.5 + Rp() * 3;
+          if (Math.abs(a) < 0.5 && z < 42) continue;
+          at(a, z, (c) => { c.strokeStyle = "rgba(24,12,6,.7)"; c.lineWidth = 0.7; c.beginPath(); c.moveTo(-w / 2, 0); c.quadraticCurveTo(0, 0.8, w / 2, 0.1); c.stroke(); c.strokeStyle = "rgba(235,205,160,.35)"; c.lineWidth = 0.45; c.beginPath(); c.moveTo(-w / 2, -0.7); c.quadraticCurveTo(0, 0.1, w / 2, -0.6); c.stroke(); });
         }
         for (const [a, z] of [[0.9, 40], [-1.2, 52], [0.55, 66]]) at(a, z, (c) => { c.fillStyle = "#4a3020"; c.beginPath(); c.ellipse(0, 0, 2.6, 3.4, 0, 0, TAU); c.fill(); c.strokeStyle = "rgba(200,170,120,.5)"; c.lineWidth = 0.5; c.beginPath(); c.ellipse(0, 0, 3.6, 4.6, 0, 0, TAU); c.stroke(); });
         for (const a of [0.7, 1.0, 1.3]) at(a, 12, (c) => { c.fillStyle = "rgba(70,100,40,.55)"; c.beginPath(); c.ellipse(0, 4, 6, 5, 0, 0, TAU); c.fill(); });
@@ -703,7 +750,7 @@
         if (dm) cracks(ctx, at, 0, CR, dm + (dm > 2 ? 1 : 0));
         return;
       }
-      lift(ctx, 0.5, "rgba(255,186,120,.6)");
+      lift(ctx, 0.24, "rgba(255,186,120,.45)");                         // (light: a stronger wash flattens the bark)
       if (kD > 0) at(0, 4, (c) => {
         c.save(); door(c, 10, 33); c.clip();
         const g = c.createLinearGradient(0, -33, 0, 0); g.addColorStop(0, "rgba(255,240,190,1)"); g.addColorStop(0.55, "rgba(255,196,100,1)"); g.addColorStop(1, "rgba(220,130,50,1)");
@@ -728,10 +775,12 @@
       if (dm) cracks(ctx, at, 1, CR, dm + (dm > 2 ? 1 : 0));
     } });
     // the fused stems: flutes twisting up the trunk, framing the hollow
-    for (const [a, r] of [[1.08, 2.6], [-1.08, 2.6], [1.5, 2.8], [-1.5, 2.8]]) {
+    for (const [a, r] of [[1.08, 2.6], [-1.08, 2.6], [1.5, 2.8], [-1.5, 2.8], [0.68, 1.9], [-0.7, 1.9], [0.86, 1.5], [-0.9, 1.6], [1.3, 1.8], [-1.28, 1.8]]) {
       const pts = []; for (let i = 0; i <= 5; i++) { const z = 8 + i / 5 * (gal - 10), b = a + Math.sin(i * 0.9 + a * 4) * 0.06 + i * 0.03 * Math.sign(a); pts.push(onTrunk(b, z, -r * 0.7)); }
       barkChain(p, pts, r * 1.3, r * 0.9, "#86643f", { ol: "rgba(30,20,10,.7)" }, kF * (kT > 0.9 ? 1 : kT));
     }
+    // burls swelling out of the bole, rough with bark
+    if (kT > 0.8) for (const [a, z, rr] of [[-0.95, 24, 4.2], [1.18, 38, 3.6], [-1.35, 44, 3.2], [0.72, 16, 3]]) { const q = onTrunk(a, z, -0.5); p.ell(q[0], q[1], q[2], rr, rr * 0.8, rr * 1.15, "#8a6440", { mat: { name: "bark", a: 0.8 }, ol: "rgba(30,20,12,.8)", lw: 0.4 }); }
     // the hollow's frame: braided root-pillars up its sides into a pointed arch, the keystone crystal
     if (kD > 0.05) {
       const arch = []; for (let i = 0; i <= 8; i++) { const u = i / 8, w = 12.5 * (u < 0.5 ? 1 : Math.cos((u - 0.5) * Math.PI * 0.95)), z = 4 + u * 33; arch.push([w, z]); }
@@ -781,10 +830,15 @@
     for (const [x, y, z, rx, ry, i] of crown) leafMass(p, x, y, z, rx, ry, GPAL, i * 37 + 5, { grow: G.k(0.5 + i * 0.03, 0.82 + i * 0.02), wilt, flowers: [bloom, "#f4e8fa", bloom, "#fff6d0"], fsz: 0.85, lights: ["#fff0b0", "#c8ffd8"] });
     // wisteria and pods in the owner's colour hanging from under the crown
     const RW = rng(17);
-    if (kW > 0.02) for (let i = 0; i < 22; i++) {
-      const [x0, y0, z0, rx0, ry0] = crown[[1, 2, 4, 5, 6, 7][i % 6]], a = Math.PI * (0.15 + RW() * 0.7), x = x0 + Math.cos(a) * rx0 * 0.7, y = y0 + Math.sin(a) * ry0 * 0.9 + 4, z = z0 - ry0 * 0.55, len = (7 + RW() * 10) * kW * (1 - wilt * 0.5);
+    // (racemes: a thread of stalk with florets tapering down it, in three soft tints, so they read as blossom, not
+    // as sticks)
+    const WIS = wilt > 0.3 ? ["#7a6080", "#8a7090", "#9a84a0"] : ["#8a68c8", "#a888e0", "#cab0f4"];
+    if (kW > 0.02) for (let i = 0; i < 44; i++) {
+      const [x0, y0, z0, rx0, ry0] = crown[[1, 2, 4, 5, 6, 7][i % 6]], a = Math.PI * (0.12 + RW() * 0.76), x = x0 + Math.cos(a) * rx0 * 0.72, y = y0 + Math.sin(a) * ry0 * 0.9 + 4, z = z0 - ry0 * 0.55, len = (8 + RW() * 10) * kW * (1 - wilt * 0.5), sw = (RW() - 0.5) * 1.4;
       if (dm >= 3 && i % 3 === 0) continue;
-      p.chain([[x, y, z], [x + 0.6, y, z - len * 0.5], [x, y, z - len]], 1.1, 0.45, wilt > 0.3 ? "#8a7090" : i % 3 ? "#9a78d0" : "#c0a0f0", { ol: "rgba(60,40,90,.5)" });
+      p.seg(x, y, z, x + sw, y, z - len, "rgba(70,50,60,.8)", 0.25);
+      const nF = Math.max(2, Math.round(len / 1.7));
+      for (let k = 0; k < nF; k++) { const u = (k + 0.5) / nF, rf = 0.9 * (1 - u * 0.6); p.ell(x + sw * u + (k % 2 ? 0.35 : -0.35), y + 0.2, z - len * u, rf, rf * 0.8, rf * 0.9, WIS[(k + i) % 3], { ol: k === 0 ? "rgba(60,40,90,.45)" : false, db: 0.1 * k }); }
     }
     HG.pods = [];
     if (kL > 0.3) for (const [i, [x, y, z, l]] of [[20, 106, 50, 6], [108, 106, 50, 7], [34, 96, 64, 9], [94, 96, 64, 8], [50, 100, 74, 12], [78, 100, 74, 11]].entries()) {
@@ -837,7 +891,7 @@
       L(HG.cx, 70, 84, 70, "#fff0b0", 0.4, true),                                               // fairy lights in the crown
       L(20, 134, 6, 22, "#ffc070", 0.5, true), L(108, 134, 6, 22, "#ffc070", 0.5, true)]);      // the huts' doors
   }
-  court("heartgrove", { h: 116, body: heartBody, live: heartLive, lights: heartLights, hit: 36 }, { cx: 64, cy: 100, rx: 38 });
+  court("heartgrove", { keep: HG, h: 116, body: heartBody, live: heartLive, lights: heartLights, hit: 36 }, { cx: 64, cy: 100, rx: 38 });
 
   // ================================================================ Glade Court (3x3)
   // A small forest palace: two great trunks rise and braid into a pointed gothic arch walled with living lattice, a
@@ -1019,7 +1073,7 @@
       L(GL.towers[0][0], GL.towers[0][1], 95, 16, tc, 0.45), L(GL.towers[1][0], GL.towers[1][1], 95, 16, tc, 0.45), L(X, (H.yf + H.yb) / 2 + 4, H.ha + 46, 16, "#fff0d0", 0.45),
       L(24, 56, 32, 22, "#ffcf70", 0.5, true), L(72, 56, 32, 22, "#ffcf70", 0.5, true)]);
   }
-  court("glade", { h: 100, body: gladeBody, live: gladeLive, lights: gladeLights, hit: 26 }, { cy: 66 });
+  court("glade", { keep: GL, h: 100, body: gladeBody, live: gladeLive, lights: gladeLights, hit: 26 }, { cy: 66 });
 
   // ================================================================ Lanternshroom (2x2)
   // One enormous mushroom grown into a dwelling: a pale fibrous stem with a round door and windows, the owner's sash
@@ -1086,7 +1140,7 @@
   }
   const shroomLights = (st) => yardLights(st, { m: 1 }).concat([L(LS.cx, LS.capY + LS.ry * 0.6, LS.capZ - 4, 46, "#6ae0f0", 0.7), L(LS.cx, LS.cy + 10, 8, 22, "#ffd890", 0.6, true),
     L(LS.cx, LS.capY, LS.capZ + LS.rz, 30, "#8ae8ff", 0.35), L(LS.cx - 20, LS.capY + 10, LS.capZ - 8, 14, "#ffcf90", 0.45, true), L(LS.cx + 20, LS.capY + 10, LS.capZ - 8, 14, st.col, 0.45, true)]);
-  court("lanternshroom", { h: 60, body: shroomBody, live: shroomLive, lights: shroomLights, hit: 22 });
+  court("lanternshroom", { keep: LS, h: 60, body: shroomBody, live: shroomLive, lights: shroomLights, hit: 22 });
 
   // ================================================================ Bloom Bulb (1x1)
   // A seed-bulb sown in a rosette of broad leaves: a translucent rose-violet onion whose light beats through the skin
@@ -1421,7 +1475,7 @@
     for (let i = 0; i < 2; i++) { const bl = Math.sin(t * 0.7 + i * 2) > 0.92 ? 0 : 1; if (bl) for (const sd of [-1, 1]) p.glow(BH.mouth[0] - 5 + i * 10 + sd * 1.2, BH.mouth[1] + 4, 6 + i * 3, 1.4, "#ffd040", 0.8); }
     hurt(p, st, [[30, 46, 34], [70, 40, 50], [18, 96, 20]]);
   }
-  court("hollow", { h: 80, body: hollowBody, live: hollowLive, lights: hollowLights, hit: 24 }, { cy: 56 });
+  court("hollow", { keep: BH, h: 80, body: hollowBody, live: hollowLive, lights: hollowLights, hit: 24 }, { cy: 56 });
 
   // ================================================================ Primal Den (3x3)
   // The alpha's lair: the skull of some colossal horned beast lies at the foot of a mossy crag, its gaping jaws the
@@ -1831,7 +1885,7 @@
     if (hatching) motes(p, t, 6, ex - 10, ex + 10, ey - 8, ey + 8, ez, 30, ["#ffe8a0", "#fff4d0"], 3);
     hurt(p, st, [[ex, ey, ez + 6]]);
   }
-  court("roost", { h: 46, body: roostBody, live: roostLive, lights: roostLights, variant: roostStage, hit: 22 }, { cy: 64 });
+  court("roost", { keep: RS, h: 46, body: roostBody, live: roostLive, lights: roostLights, variant: roostStage, hit: 22 }, { cy: 64 });
 
   // ================================================================ Skyroot Eyrie and Moonlit Eyrie (3x3)
   // Eyrie: a great nesting tree rooted in a knoll of rock, its trunk winding up into a broad, low crown (kept within
@@ -1918,8 +1972,8 @@
     motes(p, t, moon ? 7 : 4, 20, 80, 30, 80, 20, 50, moon ? ["#e0f0ff", "#c8e0ff"] : ["#fff4c0", "#e0ffb0"], 5);
     hurt(p, st, [[50, 40, 76], [24, 46, 60], [80, 44, 62]]);
   }
-  court("eyrie", { h: 100, body: (p, st) => eyrieBody(p, st, false), live: (p, st) => eyrieLive(p, st, false), lights: (st) => eyrieLights(st, false), hit: 30 }, { cy: 66 });
-  court("mooneyrie", { h: 100, body: (p, st) => eyrieBody(p, st, true), live: (p, st) => eyrieLive(p, st, true), lights: (st) => eyrieLights(st, true), hit: 30 }, { cy: 66 });
+  court("eyrie", { keep: EY, h: 100, body: (p, st) => eyrieBody(p, st, false), live: (p, st) => eyrieLive(p, st, false), lights: (st) => eyrieLights(st, false), hit: 30 }, { cy: 66 });
+  court("mooneyrie", { keep: EY, h: 100, body: (p, st) => eyrieBody(p, st, true), live: (p, st) => eyrieLive(p, st, true), lights: (st) => eyrieLights(st, true), hit: 30 }, { cy: 66 });
 
   // ================================================================ Heartwood Shrine (3x3)
   // An ancient oak split open at the heart: the bole parts in a tall vesica whose lips have rolled into thick bark, and
@@ -1972,8 +2026,13 @@
     // the main limbs, thick bark heaving up out of the bole's crown into the old gold, then the bare silver
     // stag-head limbs above it (a limb snapped with damage)
     const kC = G.k(0.5, 0.88);
-    for (const [i, [dx, dy, z]] of [[-24, -18, 70], [0, -22, 76], [24, -16, 70], [-12, -4, 66], [12, -6, 66]].entries())
-      barkChain(p, [[cx + dx * 0.2, cy + dy * 0.2, 52], [cx + dx * 0.5, cy + dy * 0.55, z - 8], [cx + dx * 0.72, cy + dy * 0.8, Math.min(z, zMax(cy + dy, 6) - 4)]], 5.5 - (i > 2 ? 1.5 : 0), 2.2, BARK, { ol: "rgba(30,20,12,.8)" }, dm >= 4 && i === 2 ? 0.45 : kLi);
+    // (the bole's crown: a gnarled cap of bark the limbs heave out of, so the crown sits on the trunk, not over it)
+    if (kT > 0.97) vcyl(p, cx, cy, 56, 63, r * 0.8, "#a07a50", { r1: r * 0.5, top: "#8a6844", mat: { name: "bark", a: 0.6 }, ao: 0.3 });
+    // the limbs: thick from the bole's rim, flaring up and out under every mass of the crown (the side masses too)
+    for (const [i, [a, dx, dy, z, r0]] of [[-2.2, -30, -14, 64, 7], [-1.6, -6, -20, 68, 6.5], [-1.0, 30, -16, 64, 7], [-2.6, -18, -6, 62, 5.5], [-0.5, 18, -8, 62, 5.5]].entries()) {
+      const bx = cx + Math.cos(a) * r * 0.62, by = cy + Math.sin(a) * r * 0.62, ex = cx + dx, ey = cy + dy, ez2 = Math.min(z, zMax(ey, 6) - 4);
+      barkChain(p, [[bx, by, 50], [bx + (ex - bx) * 0.35, by + (ey - by) * 0.35, 60], [bx + (ex - bx) * 0.75, by + (ey - by) * 0.75, ez2 - 3], [ex, ey, ez2]], r0, 2.4, BARK, { ol: "rgba(30,20,12,.8)" }, dm >= 4 && i === 2 ? 0.45 : kLi);
+    }
     if (kC > 0.6) for (const [i, [dx, dy, z]] of [[-20, -26, 98], [2, -30, 102], [20, -24, 96]].entries()) {
       if (dm >= 3 && i === 2) continue;
       const top = [cx + dx, cy + dy, Math.min(z, zMax(cy + dy, 0) - 3)];
@@ -1981,7 +2040,7 @@
       for (const sd of [-1, 1]) p.chain([[top[0] + (cx + dx * 0.7 - top[0]) * 0.3, top[1], top[2] - 6], [top[0] + sd * 5, top[1] + 1, top[2] - 1]], 0.8, 0.3, "#d8dad4", { ol: "rgba(60,60,60,.7)" });
     }
     const GOLD = ["#2a1a06", "#5a3a0c", "#94661a", "#c8962e", "#f0cc5a"], bloom = OB.hex(OB.mix(col, "#fff0d0", 0.3));
-    for (const [i, [x, y, z, rx, ry, sd]] of [[48, 44, 80, 30, 16, 1], [18, 56, 66, 18, 13, 2], [78, 54, 68, 19, 13, 3], [32, 60, 72, 16, 11, 4], [64, 60, 72, 16, 11, 5]].entries()) leafMass(p, x, y, Math.min(z, zMax(y, ry) - 2), rx, ry, GOLD, sd * 23 + 3, { sparse: sd > 3 ? 0.3 : 0, flowers: sd % 2 ? [bloom] : null, grow: G.k(0.55 + i * 0.04, 0.85 + i * 0.03), wilt });
+    for (const [i, [x, y, z, rx, ry, sd]] of [[48, 44, 80, 30, 16, 1], [18, 56, 64, 18, 13, 2], [78, 54, 66, 19, 13, 3], [32, 62, 68, 16, 11, 4], [64, 62, 68, 16, 11, 5], [48, 68, 62, 13, 8, 6]].entries()) leafMass(p, x, y, Math.min(z, zMax(y, ry) - 2), rx, ry, GOLD, sd * 23 + 3, { sparse: sd > 5 ? 0.15 : sd > 3 ? 0.3 : 0, flowers: sd % 2 ? [bloom] : null, grow: G.k(0.55 + i * 0.04, 0.85 + i * 0.02), wilt });
     // low boughs hung with prayer ribbons in the owner's colour (torn away with damage)
     const kRb = G.k(0.75, 0.95);
     for (const sd of [-1, 1]) {
@@ -2014,7 +2073,7 @@
     if (st.work) { const n = 7, lit = Math.floor(t * 3) % (n + 2); for (let i = 0; i < Math.min(n, lit); i++) for (const sd of [-1, 1]) { const u = i / 6; p.glow(cx + sd * (3 + 13.5 * Math.sin(Math.PI * (0.08 + u * 0.84))), cy + r + 1, SH.ves - 1.5 - (SH.ves - 4) * (0.08 + u * 0.84), 2.5, "#ffe090", 0.8); } motes(p, t, 6, cx - 6, cx + 6, cy + r - 2, cy + r + 4, 14, 40, ["#fff0b0", "#ffd870"], 2); }
     hurt(p, st, [[48, 44, 78], [18, 56, 62], [78, 54, 64]]);
   }
-  court("shrine", { h: 104, body: shrineBody, live: shrineLive, lights: shrineLights, hit: 30 }, { cy: 66 });
+  court("shrine", { keep: SH, h: 104, body: shrineBody, live: shrineLive, lights: shrineLights, hit: 30 }, { cy: 66 });
 
   // ================================================================ Nightshade Bower (3x3)
   // A hollow of nightshade grown into a tall pointed dome of violet-black leaves over bent black-thorn ribs, all of it
@@ -2048,15 +2107,27 @@
       cane(p, pts, 2.2, 1, "#241a26", { seed: i, every: 6, thorn: "#4a3a50" });
       if (G.k(0.8, 0.95) > 0.5) for (let k = 1; k < 5; k++) { const q = pts[k]; if ((i + k) % 2 && !(wilt > 0.3 && k > 2)) p.ell(q[0], q[1] + 0.8, q[2] - 2, 1.4, 1, 1.2, k % 2 ? star : "#f4f0ff", { ol: "rgba(40,20,60,.7)", lw: 0.3 }); }
     }
-    // round windows of witch-light peering out between the leaves either side of the door (dark when cracked)
+    // its windows of witch-light, set into the leaves on the dome's slope: one tall lancet over the door with a
+    // mullion and a transom, a round window with a lattice low on the left, a narrow slit high on the right (not a
+    // matched pair: a pair at one height read as eyes); dark when cracked
     NB.win = [];
-    if (kD > 0.95) for (const [a, z] of [[1.15, 30], [1.99, 30], [1.4, 48], [1.74, 48]]) {
-      const k = 0.86, rr = r * (POINTED[2][1] + (POINTED[3][1] - POINTED[2][1]) * ((z / h - 0.5) / 0.2)) * (z / h > 0.5 ? 1 : 0) + (z / h <= 0.5 ? r * (0.98 - 0.12 * (z / h - 0.25) / 0.25) : 0), x = cx + Math.cos(a) * rr * 1.01, y = cy + Math.sin(a) * rr * 1.01;
-      const dark = dm >= 3 && a > 1.5;
-      p.ell(x, y + 0.5, z, 3.2, 1.2, 3.6, "#140a1c", { ol: "rgba(10,4,16,.9)", db: 8 });
-      p.ell(x, y + 0.9, z, 2.2, 0.8, 2.6, dark ? "#3a2a4a" : "#c890ff", { emit: !dark, ol: false, db: 9 });
-      if (!dark) NB.win.push([x, y + 1, z]);
-      void k;
+    const kAt = (z) => { const u = Math.max(0, Math.min(1, z / h)); for (let j = 1; j < POINTED.length; j++) if (u <= POINTED[j][0]) { const [u0, k0] = POINTED[j - 1], [u1, k1] = POINTED[j]; return k0 + (k1 - k0) * (u - u0) / (u1 - u0); } return 0; };
+    const onDome = (a, z, d) => { const rr = r * kAt(z) + (d || 0); return [cx + Math.cos(a) * rr, cy + Math.sin(a) * rr, z]; };
+    if (kD > 0.95) {
+      const z0 = 40, front = (x, z, d) => { const q = onDome(Math.PI / 2, z, d); return [cx + x, q[1], z]; };
+      const lanc = archPts(3.6, 6.5, 13, 10), inner = archPts(2.6, 6, 11.6, 10), dark = dm >= 3;
+      p.poly(lanc.map(([x, z]) => front(x, z0 + z, 0.9)), "#140a1c", { ol: "rgba(10,4,16,.9)", db: 8 });
+      p.poly(inner.map(([x, z]) => front(x, z0 + 0.6 + z, 1.3)), dark ? "#3a2a4a" : "#c890ff", { emit: !dark, ol: false, db: 9 });
+      for (const [a0, b0] of [[[0, z0 + 0.6], [0, z0 + 11.4]], [[-2.6, z0 + 6.2], [2.6, z0 + 6.2]]]) { const A = front(a0[0], a0[1], 1.6), B = front(b0[0], b0[1], 1.6); p.seg(A[0], A[1], A[2], B[0], B[1], B[2], "#1c0e26", 0.6, { db: 16 }); }
+      if (!dark) NB.win.push(front(0, z0 + 6, 1.8));
+      const [lx, ly] = onDome(1.12, 25, 0.6), [sx, sy] = onDome(2.08, 37, 0.6), dk2 = dm >= 3;
+      p.ell(lx, ly + 0.5, 25, 3.6, 1.2, 3.8, "#140a1c", { ol: "rgba(10,4,16,.9)", db: 8 });
+      p.ell(lx, ly + 0.9, 25, 2.6, 0.8, 2.8, dk2 ? "#3a2a4a" : "#c890ff", { emit: !dk2, ol: false, db: 9 });
+      for (const [dx, dz, ex, ez2] of [[-2.6, 0, 2.6, 0], [0, -2.8, 0, 2.8], [-1.9, -1.9, 1.9, 1.9]]) p.seg(lx + dx * 0.98, ly + 1.4, 25 + dz, lx + ex * 0.98, ly + 1.4, 25 + ez2, "#1c0e26", dx && dz ? 0.3 : 0.45, { db: 10 });
+      if (!dk2) NB.win.push([lx, ly + 1, 25]);
+      p.ell(sx, sy + 0.5, 37, 1.7, 1, 4.6, "#140a1c", { ol: "rgba(10,4,16,.9)", db: 8 });
+      p.ell(sx, sy + 0.8, 37, 0.9, 0.7, 3.6, "#c890ff", { emit: true, ol: false, db: 9 });
+      NB.win.push([sx, sy + 1, 37]);
     }
     // the doorway: moonless shadow behind a veil in the owner's colour (torn with damage)
     const dy = cy + r * 0.98 + 0.5, dh = 26, dw = 9;
@@ -2101,7 +2172,7 @@
     if (st.work) { p.glow(cx, dy + 1, 12, 10, "#8040c0", 0.35 + 0.15 * Math.sin(t * 3)); motes(p, t, 8, cx - 12, cx + 12, dy - 2, dy + 8, 2, 30, ["#c080ff", "#e0c0ff"], 3); }
     hurt(p, st, [[cx, cy, h * 0.6], [cx - 14, cy + 10, 30], [cx + 14, cy + 10, 30]]);
   }
-  court("nightbower", { h: 86, body: bowerBody, live: bowerLive, lights: bowerLights, hit: 26 }, { cy: 62 });
+  court("nightbower", { keep: NB, h: 86, body: bowerBody, live: bowerLive, lights: bowerLights, hit: 26 }, { cy: 62 });
 
   // ================================================================ neutral ruins: Ancient Spire, Relic Engine (2x2)
   // Neither belongs to anyone until captured: unowned they stand grey and dark, held they burn in the holder's colour.
