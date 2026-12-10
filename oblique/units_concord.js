@@ -647,126 +647,399 @@
     },
     poses: { idle: { n: 4, dur: 3, loop: true }, walk: { n: 8, loop: true }, attack: { n: 6, dur: 1.4 }, death: { n: 5, dur: 0.85 } } });
 
-  // ------------------------------------------------------------------ Steam Walker: armoured skirmisher (autocannon)
-  // a round copper boiler-hull on two piston legs, armour plates in the owner's colour round its waist, twin
-  // autocannons at the sides that fire in turn (f 0: the right gun, f 0.5: the left), a glass viewport at the front
-  // and a smokestack behind; death: the boiler bursts and it slumps forward.
-  function plateRivets(ctx, w, h) { OB.DECO.plate(ctx, w, h); }
-  function walker(p, s) {
-    const q = pose(s), mv = q.mv, th = q.ph * TAU, col = s.col;
-    if (q.dead >= 0) { p.tr(0, 0, -6 * Math.min(1, q.dead * 2)); p.ry(Math.min(1, q.dead * 1.5) * 0.5); }
-    const bob = mv ? -Math.abs(Math.sin(th)) * 1.4 : Math.sin(q.t * 2) * 0.25, hz = 25 + bob, roll = mv ? Math.sin(th) * 0.05 : 0;
-    for (const sd of [-1, 1]) {
-      const a = th + (sd > 0 ? Math.PI : 0), fx = mv ? Math.sin(a) * 6.5 : 0, fz = mv ? Math.max(0, Math.cos(a)) * 3.4 : 0;
-      const hip = [0, sd * 8.5, hz - 7], foot = [fx + 1, sd * 10.5, fz + 1.6];
-      const knee = ik(hip, foot, 10.5, 11.5, [1, sd * 0.25, 0]);
-      p.cap(...hip, ...knee, 2.6, PAL.ironDk, { spec: true }); p.cap(...knee, ...foot, 2.0, PAL.iron, { spec: true });
-      p.cap(hip[0] - 1, hip[1] + sd * 1.6, hip[2] - 1, (knee[0] + foot[0]) / 2 - 1, foot[1] + sd * 1.5, (knee[2] + foot[2]) / 2, 0.75, PAL.brass, { spec: true });   // hydraulic ram
-      p.ball(...knee, 2.4, PAL.brass, { spec: true });
-      p.box(foot[0] + 1.2, foot[1], foot[2] - 0.6, 4.6, 2.7, 1.1, PAL.ironDk, { mat: "iron" });
-      p.box(foot[0] + 5.2, foot[1], foot[2] - 0.9, 1.2, 2.2, 0.8, PAL.iron);
-      if (mv && fz < 0.2 && Math.cos(a) > -0.3) p.glow(foot[0] - 3, foot[1], 2, 5, "#ffffff", 0.18);   // steam as the foot lands
+  // ---------------------------------------------------------------- machine kit
+  // a burst of fire and smoke where a machine dies (f 0..1): a hot flash, flames licking and dark smoke climbing
+  function wreckFire(p, f, x, y, z, size) {
+    const k = Math.min(1, f * 1.4);
+    if (f < 0.35) p.glow(x, y, z, size * (1.2 + f * 3), "#fff0c0", 0.9 * (1 - f / 0.35), { db: 150 });
+    p.glow(x, y, z, size * (1 + k), "#ff8c30", 0.65 * (1 - f * 0.6), { db: 140 });
+    for (let i = 0; i < 4; i++) p.glow(x + Math.sin(i * 2.3) * size * 0.6, y + Math.cos(i * 1.7) * size * 0.5, z + 1 + i * 1.5 * k, size * 0.45, i % 2 ? "#ffb347" : "#ff6a20", 0.7 * (1 - f * 0.5), { db: 141 + i });
+    p.puffs(x, y, z + 2, f * 2.2, 4, { dark: true, rise: size * 3, size: size * 0.32, drift: size * 0.8, rate: 0.6 });
+  }
+  // flying debris for a machine breaking apart: plates and gears thrown out and falling (f 0..1)
+  function debris(p, f, n, r, z, cols) {
+    for (let i = 0; i < n; i++) {
+      const a = i / n * TAU + i * 0.7, d = r * (0.3 + f * (0.8 + (i % 3) * 0.3)), h = z + Math.sin(Math.min(1, f * 1.3) * Math.PI) * (6 + (i % 4) * 3) - f * z * 0.8;
+      p.push(); p.tr(Math.cos(a) * d, Math.sin(a) * d, Math.max(0.6, h)); p.rz(a + f * 6); p.ry(f * 5 + i);
+      p.box(0, 0, 0, 1.4 + (i % 2), 1.0, 0.3, cols[i % cols.length], { spec: true });
+      p.pop();
     }
-    p.box(0, 0, hz - 8.5, 4.5, 8.2, 2.6, PAL.iron, { mat: "iron" });               // pelvis
-    p.push(); p.tr(0, 0, hz); p.rx(roll);
-    p.ball(0, 0, 0, 11.5, PAL.copper, { mat: { name: "copper", a: 0.45 }, spec: true });
+  }
+  // a turn relative to the hull given in map angles (a turret's e.turret - e.face), as the model's yaw relative to
+  // the hull for the facing being baked (map angles are squeezed by the view: yawOf)
+  const relYaw = (s, rel) => { const f = s.dir * TAU / 16; return OB.yawOf(f + rel) - OB.yawOf(f); };
+  const glass = (p, x, y, z, rx, ry, rz, o) => p.ell(x, y, z, rx, ry, rz, "#8fd8e0", Object.assign({ a: 0.82, spec: true }, o));
+
+  // ------------------------------------------------------------------ Clockwork Spider: fast raider (melee)
+  // A brass dome on six jointed iron legs, a band of armour in the owner's colour round its waist, a copper gear
+  // turning on its back, a wind-up key at the rear, two red eyes and snipping steel mandibles. walk: a tripod gait
+  // (alternate legs together, the lifted ones reaching), the key and gear spinning; attack (f 0 the bite lands): it
+  // springs forward off its hind legs with the front pair reared up and the jaws snapping shut, then settles back,
+  // jaws open, crouched for the next; death: the legs fold under, the gear springs off, sparks and smoke.
+  function spiderLeg(p, sd, k, q, attack, dead) {
+    const base = [0.95, 0.15, -0.75][k], a = Math.PI / 2 - base, hip = [Math.sin(base) * 6.5, sd * Math.cos(base) * 5.2, 7.2];
+    let rx = Math.sin(base) * 14.5 + [2.5, 0, -2.5][k], ry = sd * (Math.cos(base) * 12 + 2.5), lift = 0;
+    void a;
+    if (q.mv) { const grp = (k + (sd > 0 ? 1 : 0)) % 2, [dx, dz] = stepFoot(q.ph + grp * 0.5, 3.6, 3.2); rx += dx; lift = dz; }
+    if (attack >= 0) {
+      const sp = attack < 0.25 ? 1 : 1 - sst((attack - 0.25) / 0.6);           // 1: sprung (the bite), 0: crouched
+      if (k === 0) { rx += 3 * sp - 1; lift = 6 * sp + 1.0 * (1 - sp); ry -= sd * 2.5 * sp; }
+      else if (k === 2) rx -= 3.5 * sp;
+    }
+    if (dead >= 0) { const c = sst(dead * 1.6); rx = rx * (1 - c * 0.55); ry = ry * (1 - c * 0.45); lift = lift * (1 - c) + c * 1.5; }
+    const foot = [rx, ry, lift + 0.6], knee = ik(hip, foot, 8.6, 11.2, [0, sd * 0.35, 1]);
+    p.cap(...hip, ...knee, 1.25, PAL.brassDk, { spec: true });
+    p.cap(...knee, ...foot, 0.95, PAL.ironDk, { r1: 0.45, spec: true });
+    p.cap(...lerp3(hip, knee, 0.3), ...lerp3(knee, foot, 0.25), 0.35, PAL.brass, { ol: false });   // the tendon
+    p.ball(...knee, 1.2, PAL.brass, { spec: true });
+  }
+  function spider(p, s) {
+    const q = pose(s), col = s.col, dead = q.dead, at = q.aim ? q.fire : -1;
+    const sp = at >= 0 ? (at < 0.25 ? 1 : 1 - sst((at - 0.25) / 0.6)) : 0;     // the spring of the bite
+    const spin = q.mv ? q.ph * TAU * 2 : q.t * 1.2;
+    p.push();
+    if (dead >= 0) p.tr(0, 0, -sst(dead * 1.6) * 2.5);
+    for (const sd of [-1, 1]) for (let k = 0; k < 3; k++) spiderLeg(p, sd, k, q, at, dead);
+    const bob = q.mv ? Math.abs(Math.sin(q.ph * TAU * 2)) * 0.6 : Math.sin(q.t * 3) * 0.15;
+    p.tr(sp * 4.5 - (at >= 0 ? (1 - sp) * 1.0 : 0), 0, bob + sp * 3.2 - (at >= 0 ? (1 - sp) * 1.2 : 0));
+    p.ry(-sp * 0.28 + (at >= 0 ? (1 - sp) * 0.1 : 0));
+    if (dead >= 0) p.rx(dead * 0.3);
+    const BC = [0, 0, 8.6], BR = [8.6, 7.8, 4.8];
+    p.ell(-1.0, 0, 6.2, 8.0, 7.2, 2.4, PAL.ironDk, { spec: true });                // the belly plate
+    p.ell(...BC, ...BR, PAL.brass, { spec: true, mat: { name: "brass", a: 0.45 } });
+    p.band(...BC, BR[0] + 0.1, BR[1] + 0.1, BR[2] + 0.1, 2, 1.7, 3.9, col);       // the owner's armour ring round the dome
+    p.band(...BC, BR[0] + 0.15, BR[1] + 0.15, BR[2] + 0.12, 2, 1.3, 1.7, PAL.brassDk, { ol: false });
+    p.band(...BC, BR[0] + 0.1, BR[1] + 0.1, BR[2] + 0.1, 2, -1.2, 0.2, sh(col, -0.3), { ol: false });
+    for (let i = 0; i < 10; i++) { const a = i / 10 * TAU, b = [Math.cos(a) * 8.75, Math.sin(a) * 7.95, 8.9]; p.ball(...b, 0.35, PAL.brassLt, { ol: false, dp: out(BC, b, 1.3) }); }
+    // the copper gear on its back, turning, and the wind-up key behind
+    p.push(); p.tr(-0.8, 0, 13.0); p.rz(spin);
+    p.ell(0, 0, 0, 3.8, 3.8, 0.7, PAL.copper, { spec: true });
+    for (let i = 0; i < 10; i++) { const a = i / 10 * TAU; p.box(Math.cos(a) * 4.1, Math.sin(a) * 4.1, 0, 0.6, 0.55, 0.6, PAL.copperDk, { dp: [Math.cos(a) * 5, Math.sin(a) * 5, 0.5] }); }
+    p.ball(0, 0, 0.6, 1.1, PAL.brassLt, { spec: true });
+    p.pop();
+    p.push(); p.tr(-8.6, 0, 9.6); p.rx(spin * 1.5);
+    p.cap(0, 0, 0, -2.6, 0, 0, 0.45, PAL.brassDk);
+    p.ell(-3.4, 0, 0, 0.5, 2.4, 1.2, PAL.brass, { spec: true });
+    p.pop();
+    // the head: a riveted iron snout, red eyes (brighter on the bite) and the mandibles
+    const HC = [7.6, 0, 7.8];
+    p.ell(...HC, 3.0, 3.6, 2.6, PAL.iron, { spec: true, mat: { name: "iron", a: 0.4 } });
+    const eye = sp > 0.3 || (at >= 0 && at > 0.7) ? "#ffd0a0" : "#ff4a2a";
+    for (const sd of [-1, 1]) { const e = [9.9, sd * 1.5, 8.7]; p.ell(...e, 0.6, 0.75, 0.75, eye, { emit: true, dp: out(HC, e, 1.5) }); p.glow(...e, 2.2, "#ff5030", 0.5, { db: 30 }); }
+    const open = at >= 0 ? (sp > 0.5 ? 0.05 : 0.6) : 0.3 + (q.mv ? Math.sin(q.ph * TAU * 4) * 0.1 : 0);
+    for (const sd of [-1, 1]) {
+      const r0 = [10.0, sd * 1.4, 6.6], m = [12.6, sd * (1.0 + open * 2.4), 6.2], tip = [14.0, sd * (0.2 + open * 1.4), 6.0];
+      p.cap(...r0, ...m, 0.55, "#d4d8de", { spec: true }); p.cap(...m, ...tip, 0.45, "#e8ecf0", { r1: 0.1, spec: true });
+    }
+    if (q.aim) p.mark("muzzle", 14.2, 0, 6.0);
+    if (at >= 0 && at < 0.3) { const k = 1 - at / 0.3; for (let i = 0; i < 5; i++) p.glow(14.5 + Math.cos(i * 1.3) * 2 * (1.3 - k), Math.sin(i * 1.3) * 2.2, 6.5 + Math.sin(i * 2.1) * 1.5, 0.8, "#fff0b0", k, { db: 80 }); }
+    p.pop();
+    if (dead >= 0) {
+      wreckFire(p, dead, 0, 0, 9, 4);
+      const g = sst(dead * 1.3);                                                      // the gear springs off
+      p.push(); p.tr(-0.8 - g * 9, g * 5, 13 + Math.sin(g * Math.PI) * 9 - g * 12 + 1.0); p.rx(g * 4);
+      p.ell(0, 0, 0, 3.8, 3.8, 0.7, PAL.copper, { spec: true }); p.pop();
+      debris(p, dead, 5, 10, 8, [PAL.brass, col, PAL.ironDk]);
+    }
+  }
+  OB.unit("spider", { draw: spider, sc: 0.98, top: 16, hit: 8, stride: 14, w: 28, weapons: { melee: "muzzle" },
+    poses: { idle: { n: 4, dur: 2.4, loop: true }, walk: { n: 8, loop: true }, attack: { n: 4, dur: 0.45 }, death: { n: 6, dur: 0.9 } } });
+
+  // ------------------------------------------------------------------ Clockwork Mite: the aerostat's little biter
+  // A brass bug the size of a cat: a shell in the owner's colour, four skittering legs, a red eye, snipping pincers.
+  // attack (f 0 the nip): darts forward, pincers shut; death: pops in a puff of sparks.
+  function mite(p, s) {
+    const q = pose(s), col = s.col, dead = q.dead, at = q.aim ? q.fire : -1, sp = at >= 0 ? Math.max(0, 1 - at * 3) : 0;
+    p.push();
+    if (dead >= 0) { p.tr(0, 0, -dead * 1.5); p.rx(sst(dead * 2) * 2.6); }
+    for (const sd of [-1, 1]) for (let k = 0; k < 2; k++) {
+      const hip = [k ? -1.2 : 1.2, sd * 2.2, 3.6];
+      let fx = (k ? -4 : 4), fz = 0;
+      if (q.mv) { const [dx, dz] = stepFoot(q.ph + ((k + (sd > 0 ? 1 : 0)) % 2) * 0.5, 1.8, 1.6); fx += dx; fz = dz; }
+      const foot = [fx, sd * 6.2, fz + 0.4], kn = ik(hip, foot, 3.8, 4.6, [0, sd * 0.3, 1]);
+      p.cap(...hip, ...kn, 0.6, PAL.ironDk, { spec: true }); p.cap(...kn, ...foot, 0.45, PAL.iron, { r1: 0.2 });
+    }
+    p.tr(sp * 2.5, 0, (q.mv ? Math.abs(Math.sin(q.ph * TAU * 2)) * 0.4 : 0) + sp * 0.8);
+    p.ell(0, 0, 4.2, 4.4, 3.8, 2.4, PAL.brass, { spec: true });
+    p.ell(-0.5, 0, 5.0, 3.6, 3.2, 1.9, col, { spec: true });
+    p.band(-0.5, 0, 5.0, 3.65, 3.25, 1.95, 1, -0.25, 0.25, sh(col, -0.4), { ol: false });
+    p.ball(3.8, 0, 4.6, 0.75, "#ff4a2a", { emit: true }); p.glow(3.9, 0, 4.6, 1.8, "#ff5030", 0.5, { db: 20 });
+    const open = at >= 0 ? (sp > 0.4 ? 0.05 : 0.7) : 0.35;
+    for (const sd of [-1, 1]) p.cap(3.8, sd * 1.2, 3.6, 6.6, sd * (0.3 + open * 1.4), 3.4, 0.38, "#d8dce2", { r1: 0.1, spec: true });
+    p.cap(-3.6, 0, 5.0, -5.4, 0, 6.0, 0.3, PAL.brassDk); p.ell(-5.8, 0, 6.2, 0.3, 1.3, 0.7, PAL.brass, { spec: true });   // its wind-up key
+    if (q.aim) p.mark("muzzle", 6.8, 0, 3.4);
+    p.pop();
+    if (dead >= 0 && dead < 0.7) { const k = dead / 0.7; p.glow(0, 0, 4, 4 + k * 5, "#ffd890", 0.8 * (1 - k), { db: 80 }); debris(p, dead, 4, 5, 4, [PAL.brass, col]); }
+  }
+  OB.unit("mite", { draw: mite, sc: 1.0, top: 8, hit: 4, stride: 7.2, w: 16, weapons: { melee: "muzzle" },
+    poses: { idle: { n: 2, dur: 1.2, loop: true }, walk: { n: 6, loop: true }, attack: { n: 3, dur: 0.3 }, death: { n: 4, dur: 0.6 } } });
+
+  // ------------------------------------------------------------------ Steam Walker: armoured skirmisher (autocannon)
+  // A round copper boiler-hull riding two piston legs: armour plates in the owner's colour round its waist, a glass
+  // viewport with the goggled driver behind it, a smokestack and a pressure gauge, twin autocannons on side mounts
+  // with brass ammunition drums and perforated cooling jackets. It fires on the move: the hull turns on its hips
+  // toward the mark (e.turret) while the legs keep walking, and the guns fire in turn, one per shot (the variant says
+  // which gun fires, the hull's turn and, on the move, the stride: "R"/"L" + "a<0..7>" + "m<0..3>"); each kicks back,
+  // flashes and spits a spent case. death: the boiler bursts and the walker slumps forward onto its knees.
+  const WALKER_STRIDE = 28;
+  function walkerVar(e) {
+    if (!e || !e.fireT) return "";
+    const t = clock();
+    if (e.fireT !== e._wfT) { e._wfT = e.fireT; e._wg = e._wg ? 0 : 1; }
+    if (t - e.fireT > 900) return "";
+    let v = e._wg ? "L" : "R";
+    if (e.turret != null) { const a = ((Math.round((e.turret - e.face) / TAU * 8) % 8) + 8) % 8; if (a) v += "a" + a; }
+    if (e.fl & 1) {
+      const D = typeof GAME_DATA !== "undefined" ? GAME_DATA.units.walker : null, sp = (D ? D.speed : 1.6) * 32;
+      v += "m" + (Math.floor((((e.anim || 0) * sp / WALKER_STRIDE + (e.id || 0) * 0.13) % 1) * 4) % 4);
+    }
+    return v;
+  }
+  function walkerLeg(p, sd, hz, ph, mv) {
+    let fx = 0, fz = 0;
+    if (mv) [fx, fz] = stepFoot(ph + (sd > 0 ? 0.5 : 0), 6.5, 3.6);
+    const hip = [0, sd * 8.8, hz - 7], foot = [fx + 1, sd * 10.8, fz + 2.0];
+    const knee = ik(hip, foot, 10.5, 11.5, [1, sd * 0.2, 0]);
+    p.cap(...hip, ...knee, 2.7, PAL.ironDk, { spec: true });
+    p.box(...lerp3(hip, knee, 0.45).map((v, i) => v + [0, sd * 1.6, 0][i]), 2.4, 0.5, 3.6, PAL.iron, { mat: { name: "iron", a: 0.5 }, bevel: true, dp: lerp3(hip, knee, 0.45).map((v, i) => v + [0, sd * 4, 0][i]) });   // thigh plate
+    p.cap(...knee, ...foot, 2.0, PAL.iron, { spec: true });
+    p.cap(hip[0] - 1.2, hip[1] + sd * 1.9, hip[2] - 1.2, (knee[0] + foot[0]) / 2 - 1.3, foot[1] + sd * 1.7, (knee[2] + foot[2]) / 2, 0.8, PAL.brass, { spec: true });   // hydraulic ram
+    p.ball(...knee, 2.5, PAL.brass, { spec: true, mat: { name: "brass", a: 0.4 } });
+    p.ball(...hip, 2.2, PAL.ironDk, { spec: true });
+    // the foot: a heel and three splayed toes
+    p.push(); p.tr(...foot); if (mv && fz > 0.4) p.ry(-0.3);
+    p.box(-0.6, 0, -1.0, 3.0, 2.6, 1.0, PAL.ironDk, { mat: "iron", bevel: true });
+    for (const t of [-1, 0, 1]) p.cap(1.6, t * 1.6, -1.2, 5.6, t * 2.8, -1.4, 0.75, PAL.iron, { r1: 0.5, spec: true });
+    p.pop();
+    if (mv && fz < 0.15 && stepFoot(ph + (sd > 0 ? 0.5 : 0), 1, 1)[0] > 0.6) p.glow(foot[0] - 2, foot[1], 2, 6, "#ffffff", 0.25, { db: -10 });   // steam as the foot lands
+  }
+  function walker(p, s) {
+    const q = pose(s), col = s.col, v = s.v || "", dead = q.dead;
+    const gun = v[0] === "L" ? -1 : 1, am = v.match(/a(\d)/), mm = v.match(/m(\d)/);
+    const twist = am ? relYaw(s, +am[1] / 8 * TAU) : 0, mvA = q.aim && mm;                        // firing on the move
+    const ph = mvA ? (+mm[1] / 4 + q.fire * 0.7) % 1 : q.ph, mv = q.mv || !!mvA;
+    if (dead >= 0) { const k = sst(dead * 1.4); p.tr(2 * k, 0, -7 * k); p.ry(k * 0.42); }
+    const bob = mv ? -Math.abs(Math.sin(ph * TAU)) * 1.4 : Math.sin(q.t * 2) * 0.25, hz = 25 + bob, roll = mv ? Math.sin(ph * TAU) * 0.05 : 0;
+    for (const sd of [-1, 1]) walkerLeg(p, sd, hz, ph, mv);
+    p.box(0, 0, hz - 8.5, 4.6, 8.4, 2.6, PAL.iron, { mat: { name: "iron", a: 0.5 }, bevel: true });   // pelvis
+    p.vcyl(0, 0, hz - 6.2, hz - 4.8, 4.6, PAL.brassDk, { top: PAL.brass });          // the slewing ring
+    p.push(); p.tr(0, 0, hz); p.rz(twist); p.rx(roll);
+    const HC = [0, 0, 0], HR = 11.5;
+    p.ball(...HC, HR, PAL.copper, { mat: { name: "copper", a: 0.5 }, spec: true });
     for (let i = 0; i < 12; i++) {                                                  // the owner's armour plates
       const a = i / 12 * TAU;
       if (Math.cos(a) > 0.86) continue;                                             // the viewport goes there
-      p.push(); p.rz(a); p.tr(11.1, 0, -1.2); p.box(0, 0, 0, 0.9, 2.65, 3.1, col, { dp: [14, 0, 0], decor: { e: plateRivets }, bevel: true }); p.pop();
+      p.push(); p.rz(a); p.tr(11.15, 0, -1.4); p.ry(0.12);
+      p.box(0, 0, 0, 0.9, 2.7, 3.3, col, { dp: [14, 0, 0], decor: { e: (ctx, w, h) => OB.DECO.plate(ctx, w, h) }, bevel: true });
+      p.pop();
     }
-    p.band(0, 0, 0, 11.6, 11.6, 11.6, 2, 3.4, 4.2, PAL.copperDk, { ol: false });   // seams
-    p.band(0, 0, 0, 11.6, 11.6, 11.6, 2, 8.4, 9.0, PAL.copperDk, { ol: false });
-    p.ell(9.4, 0, 2.0, 2.5, 4.2, 3.4, "#8fe6e6", { a: 0.85, spec: true, dp: [16, 0, 2] });   // glass viewport
-    p.glow(10.5, 0, 2, 4, "#c8fff8", 0.25, { db: 2 });
-    for (const sd of [-1, 1]) {                                                    // twin autocannons, firing in turn
-      const ph = q.fire < 0 ? 9 : sd > 0 ? q.fire : (q.fire + 0.5) % 1;
-      const kick = ph < 0.3 ? (1 - ph / 0.3) * 2.2 : 0;
-      p.box(1.5, sd * 12.4, -1.5, 4.2, 2.3, 2.6, PAL.copper, { dp: [1.5, sd * 15, -1.5], mat: { name: "copper", a: 0.4 }, bevel: true });
-      p.cap(4 - kick, sd * 12.4, -1.5, 18 - kick, sd * 12.4, -1.5, 1.45, PAL.ironDk, { dp: [11, sd * 14, -1.5], spec: true });
-      p.cap(16.5 - kick, sd * 12.4, -1.5, 19 - kick, sd * 12.4, -1.5, 1.85, PAL.iron, { dp: [18, sd * 14, -1.5] });
-      if (q.aim) p.mark(sd > 0 ? "muzzle" : "muzzle2", 19.5, sd * 12.4, -1.5);
-      if (ph < 0.25) p.flash(19.5 - kick, sd * 12.4, -1.5, 1, 0, 0, 2.6, 1 - ph / 0.25);
+    p.band(...HC, HR + 0.1, HR + 0.1, HR + 0.1, 2, 3.5, 4.3, PAL.copperDk, { ol: false });
+    p.band(...HC, HR + 0.1, HR + 0.1, HR + 0.1, 2, 8.4, 9.1, PAL.copperDk, { ol: false });
+    for (let i = 0; i < 16; i++) { const a = i / 16 * TAU, b = [Math.cos(a) * HR * 0.93, Math.sin(a) * HR * 0.93, 3.9]; p.ball(...b, 0.4, PAL.brassLt, { ol: false, dp: out(HC, b, 1.25) }); }
+    // the viewport: a brass bezel, the goggled driver behind the glass
+    p.ell(8.6, 0, 2.4, 2.4, 4.6, 3.8, PAL.brassDk, { spec: true, dp: [12, 0, 2.4] });
+    p.ball(8.4, 0, 2.0, 1.7, PAL.skin, { dp: [12.5, 0, 2.2] });
+    p.ell(9.6, 0, 2.6, 0.5, 1.6, 0.6, PAL.brass, { dp: [12.6, 0, 2.4], flat: true });
+    glass(p, 9.6, 0, 2.3, 2.3, 4.1, 3.3, { a: 0.55, dp: [13, 0, 2.4] });
+    p.glow(10.8, -1.2, 3.4, 2.4, "#ffffff", 0.35, { db: 2 });
+    // twin autocannons, one fires per shot (f 0 the flash; the other gun stays still)
+    for (const sd of [-1, 1]) {
+      const firing = q.aim && sd === gun, ph2 = firing ? q.fire : 9, kick = ph2 < 0.35 ? (1 - ph2 / 0.35) * 2.4 : 0;
+      const y = sd * 12.6, z = -1.4;
+      p.box(1.5, y, z, 4.4, 2.4, 2.8, PAL.copper, { dp: [1.5, sd * 15, z], mat: { name: "copper", a: 0.4 }, bevel: true, decor: { t: (ctx, w, h) => OB.DECO.rivets(ctx, 1, 1, w - 1, 2.2), f: (ctx, w, h) => OB.DECO.plate(ctx, w, h) } });
+      p.cap(-1.0, y, z + 3.6, -1.0, y + sd * 1.2, z + 3.6, 2.2, PAL.brass, { spec: true, dp: [-1, sd * 15, z + 3] });   // the ammunition drum
+      p.cap(4 - kick, y, z, 13 - kick, y, z, 1.7, "#4a4c52", { dp: [9, sd * 14.5, z], spec: true });   // cooling jacket
+      for (let i = 0; i < 4; i++) p.cap(5.5 + i * 2 - kick, y, z, 5.9 + i * 2 - kick, y, z, 1.75, "#1a1b1e", { ol: false, dp: [9, sd * 14.6, z] });
+      p.cap(13 - kick, y, z, 18 - kick, y, z, 1.05, PAL.ironDk, { dp: [15, sd * 14, z], spec: true });
+      p.cap(17.5 - kick, y, z, 19.6 - kick, y, z, 1.6, PAL.iron, { dp: [18.5, sd * 14, z], butt: true });
+      if (firing) p.mark("muzzle", 19.8, y, z);
+      if (firing && ph2 < 0.3) { p.flash(19.8 - kick, y, z, 1, 0, 0, 2.8, 1 - ph2 / 0.3); p.flash(19.2 - kick, y, z, 0, sd, 0.3, 1.2, 1 - ph2 / 0.3); }
+      if (firing && ph2 < 0.5) { const k = ph2 / 0.5; p.cap(2 - k * 2, y + sd * (2.6 + k * 6), z + 2 + Math.sin(k * Math.PI) * 5, 2.6 - k * 2, y + sd * (2.6 + k * 6), z + 2.2 + Math.sin(k * Math.PI) * 5, 0.45, PAL.brassLt, { spec: true }); }   // a spent case
     }
-    p.vcyl(-7.5, 0, 6, 15, 2.3, PAL.ironDk, { top: "#111", spec: true });          // smokestack and pressure gauge
-    p.vcyl(-7.5, 0, 12.5, 13.5, 2.7, PAL.brass, { top: false, spec: true });
-    p.ell(-2, 4.5, 10.3, 1.8, 1.8, 0.5, "#e8e2cf", { db: 3 });
-    if (q.dead >= 0) for (let i = 0; i < 4; i++) p.glow(Math.sin(i * 2) * 6, Math.cos(i * 3) * 6, 4 + i, 8 + q.dead * 6, i % 2 ? "#ffb347" : "#ffffff", 0.5 * (1 - q.dead), { db: 40 });
+    // smokestack with a brass collar, the pressure gauge and a whistle
+    p.vcyl(-7.6, 0, 6, 15, 2.3, PAL.ironDk, { top: "#111", spec: true });
+    p.vcyl(-7.6, 0, 12.5, 13.6, 2.75, PAL.brass, { top: PAL.brassLt, spec: true });
+    p.vcyl(-7.6, 0, 14.6, 15.4, 2.6, PAL.ironDk, { top: "#0a0a0a" });
+    { const g = [-2.4, 5.0, 10.0]; p.ell(...g, 1.9, 0.4, 1.9, PAL.brass, { spec: true, dp: out(HC, g, 1.3) }); p.ell(g[0] + 0.1, g[1] + 0.35, g[2], 1.5, 0.12, 1.5, "#e8e2cf", { flat: true, ol: false, dp: out(HC, g, 1.4) }); }
+    p.cap(-4, -4.5, 9.4, -4, -4.5, 12.2, 0.5, PAL.brassLt, { spec: true });
+    if (dead >= 0) { wreckFire(p, dead, 0, 0, 4, 7); debris(p, dead, 6, 12, 2, [col, PAL.copper, PAL.brass]); }
     p.pop();
-    p.puffs(-7.5, 0, hz + 16, q.t, 3, { dark: true, rise: 14, size: 1.6, drift: 6, rate: mv ? 0.9 : 0.5 });   // coal smoke
+    p.puffs(-7.6, 0, hz + 16, q.t + (q.aim ? q.fire : 0), 3, { dark: true, rise: 14, size: 1.6, drift: 6, rate: mv ? 0.9 : 0.5 });   // coal smoke
   }
-  OB.unit("walker", { draw: walker, sc: 1.08, top: 40, hit: 24, stride: 28, weapons: { autocannon: "muzzle" },
-    poses: { idle: { n: 4, dur: 2.4, loop: true }, walk: { n: 8, loop: true }, attack: { n: 4, dur: 0.4 }, death: { n: 5, dur: 0.9 } } });
+  OB.unit("walker", { draw: walker, sc: 1.08, top: 40, hit: 24, stride: WALKER_STRIDE, w: 36, variant: walkerVar, weapons: { autocannon: "muzzle" },
+    poses: { idle: { n: 4, dur: 2.4, loop: true }, walk: { n: 8, loop: true }, attack: { n: 4, dur: 0.4 }, death: { n: 6, dur: 0.9 } } });
 
   // ------------------------------------------------------------------ Ironclad: main battle tank (cannon, turret)
-  // a riveted land-ironclad: two heavy tracks under iron fenders striped in the owner's colour, a sloped glacis,
-  // exhausts behind, a pennant on the aerial and a brass turret with a long gun. The turret turns on its own: its
-  // angle to the hull comes in s.v (variant: 16 steps), so it is baked per turret direction too.
+  // A riveted land-ironclad: two heavy tracks with road wheels under iron fenders striped in the owner's colour, a
+  // sloped glacis with headlamps and a driver's slit, a toolbox and spare track links, twin exhausts behind, a
+  // pennant on the aerial, and a domed brass turret with a commander in the hatch and a long gun with a muzzle brake.
+  // The turret turns on its own (its angle to the hull in s.v, 16 steps, each a baked variant); attack: the gun
+  // slams back on the shot with a flash and a smoke ring and runs out again; death: the ammunition goes up, the
+  // turret is blown into the air and the hull burns.
   function trackSide(ctx, w, h, off, fwd) {
     ctx.fillStyle = "#1c1c20"; ctx.fillRect(0, 0, w, h);
-    ctx.fillStyle = "#3e3e46"; for (let x = (fwd ? off : -off) - 5; x < w + 5; x += 5) { ctx.fillRect(x, 0, 2.2, 1.6); ctx.fillRect(x, h - 1.6, 2.2, 1.6); }
-    for (let i = 0; i < 5; i++) {
-      const x = 5 + i * (w - 10) / 4;
-      ctx.fillStyle = "#4a4a52"; ctx.beginPath(); ctx.arc(x, h * 0.55, 3.2, 0, TAU); ctx.fill();
-      ctx.fillStyle = PAL.brassDk; ctx.beginPath(); ctx.arc(x, h * 0.55, 1.3, 0, TAU); ctx.fill();
+    ctx.fillStyle = "#3e3e46"; for (let x = (fwd ? off : -off) - 5; x < w + 5; x += 4) { ctx.fillRect(x, 0, 2.2, 1.4); ctx.fillRect(x, h - 1.4, 2.2, 1.4); }
+    for (let i = 0; i < 6; i++) {
+      const x = 4.5 + i * (w - 9) / 5;
+      ctx.fillStyle = "#2a2a30"; ctx.beginPath(); ctx.arc(x, h * 0.55, 3.0, 0, TAU); ctx.fill();
+      ctx.fillStyle = "#56565e"; ctx.beginPath(); ctx.arc(x, h * 0.55, 2.3, 0, TAU); ctx.fill();
+      ctx.fillStyle = PAL.brassDk; ctx.beginPath(); ctx.arc(x, h * 0.55, 0.9, 0, TAU); ctx.fill();
     }
   }
   function hullTop(ctx, w, h) {
     ctx.fillStyle = "rgba(255,255,255,.08)"; ctx.fillRect(0, 0, w, 1.2);
     ctx.strokeStyle = "rgba(0,0,0,.3)"; ctx.lineWidth = 0.5; ctx.strokeRect(3, 3, w - 6, h - 6);
     ctx.fillStyle = "#c0c2c8"; for (let x = 4; x < w - 2; x += 4) for (const y of [1.6, h - 1.6]) { ctx.beginPath(); ctx.arc(x, y, 0.45, 0, TAU); ctx.fill(); }
-    ctx.fillStyle = "#1b1b1d"; for (const y of [h * 0.28, h * 0.72]) { ctx.beginPath(); ctx.arc(5, y, 2.2, 0, TAU); ctx.fill(); }
+    ctx.fillStyle = "#1b1b1d"; for (const y of [h * 0.28, h * 0.72]) { ctx.beginPath(); ctx.arc(5, y, 2.2, 0, TAU); ctx.fill(); }   // the engine grilles
+    ctx.strokeStyle = "rgba(200,200,210,.35)"; for (const y of [h * 0.28, h * 0.72]) for (let i = -1; i <= 1; i++) { ctx.beginPath(); ctx.moveTo(3.4, y + i * 0.8); ctx.lineTo(6.6, y + i * 0.8); ctx.stroke(); }
   }
   function rivetRow(ctx, w, h) { ctx.fillStyle = "#b8bac0"; for (let x = 3; x < w - 1; x += 4) { ctx.beginPath(); ctx.arc(x, 1.4, 0.45, 0, TAU); ctx.fill(); ctx.beginPath(); ctx.arc(x, h - 1.4, 0.45, 0, TAU); ctx.fill(); } }
   function ironclad(p, s) {
-    const q = pose(s), mv = q.mv, col = s.col, off = mv ? q.ph * 5 : 0, aim = (+s.v || 0) / 16 * TAU;
+    const q = pose(s), mv = q.mv, col = s.col, off = mv ? q.ph * 4 : 0, aim = relYaw(s, (+s.v || 0) / 16 * TAU), dead = q.dead;
     const hullC = hex(mix(PAL.iron, col, 0.07));
-    if (q.dead >= 0) p.tr(0, 0, -2 * q.dead);
+    if (dead >= 0) p.tr(0, 0, -1.5 * sst(dead));
     for (const sd of [-1, 1]) {
       p.box(0, sd * 11, 4.2, 20, 3.8, 4.2, "#2a2a2e", {
         decor: {
           f: sd > 0 ? (ctx, w, h) => trackSide(ctx, w, h, off, true) : null,
           b: sd < 0 ? (ctx, w, h) => trackSide(ctx, w, h, off, false) : null,
-          e: (ctx, w, h) => { ctx.fillStyle = "#1c1c20"; ctx.fillRect(0, 0, w, h); ctx.fillStyle = "#4a4a52"; ctx.beginPath(); ctx.arc(w / 2, h / 2, 2.4, 0, TAU); ctx.fill(); },
+          e: (ctx, w, h) => { ctx.fillStyle = "#1c1c20"; ctx.fillRect(0, 0, w, h); ctx.fillStyle = "#4a4a52"; ctx.beginPath(); ctx.arc(w / 2, h / 2, 2.6, 0, TAU); ctx.fill(); ctx.fillStyle = "#2a2a30"; for (let i = 0; i < 6; i++) { const a = i / 6 * TAU + off; ctx.fillRect(w / 2 + Math.cos(a) * 2 - 0.4, h / 2 + Math.sin(a) * 2 - 0.4, 0.8, 0.8); } },
+          w: (ctx, w, h) => { ctx.fillStyle = "#1c1c20"; ctx.fillRect(0, 0, w, h); ctx.fillStyle = "#4a4a52"; ctx.beginPath(); ctx.arc(w / 2, h / 2, 2.6, 0, TAU); ctx.fill(); },
           t: (ctx, w, h) => { ctx.fillStyle = "#3e3e46"; for (let x = -5 + off; x < w; x += 4) ctx.fillRect(x, 0, 2, h); },
         },
       });
-      p.box(0, sd * 11, 9.0, 19.6, 4.3, 0.55, hullC, {
-        decor: { t: (ctx, w, h) => { ctx.fillStyle = col; ctx.fillRect(0, sd > 0 ? h - 2.2 : 0, w, 2.2); ctx.fillStyle = "rgba(0,0,0,.25)"; for (let x = 5; x < w; x += 8) ctx.fillRect(x, 0, 0.6, h); },
+      // the fender: iron with the owner's stripe and rivets along it
+      p.box(0, sd * 11, 9.0, 20.4, 4.4, 0.6, hullC, { bevel: true,
+        decor: { t: (ctx, w, h) => { ctx.fillStyle = col; ctx.fillRect(0, sd > 0 ? h - 2.4 : 0, w, 2.4); ctx.fillStyle = "rgba(0,0,0,.25)"; for (let x = 5; x < w; x += 8) ctx.fillRect(x, 0, 0.6, h); OB.DECO.rivets(ctx, 2, sd > 0 ? 1.0 : h - 1.0, w - 2, 3, "#c0c2c8"); },
           f: (ctx, w, h) => { ctx.fillStyle = col; ctx.fillRect(0, 0, w, h); }, b: (ctx, w, h) => { ctx.fillStyle = col; ctx.fillRect(0, 0, w, h); } },
       });
     }
     p.box(-1.5, 0, 11.6, 17, 7.2, 3.4, hullC, { mat: { name: "iron", a: 0.5 }, decor: { t: hullTop, f: rivetRow, b: rivetRow, w: rivetRow }, bevel: true });
-    p.poly([[15.5, -7.2, 15], [15.5, 7.2, 15], [21, 6.6, 9.2], [21, -6.6, 9.2]], hullC, { mat: { name: "iron", a: 0.5 }, decor: (ctx, pass) => { if (pass) return; ctx.fillStyle = "rgba(0,0,0,.3)"; for (let x = 2; x < 14; x += 3) { ctx.beginPath(); ctx.arc(x, 1.3, 0.45, 0, TAU); ctx.fill(); } ctx.fillStyle = "#1b1b1d"; ctx.fillRect(4.5, 3.2, 5.4, 1.3); }, frame: [[15.5, -7.2, 15], [0, 1, 0], [1, 0, -1.05]], w: 15, h: 8 });
+    const glacis = { mat: { name: "iron", a: 0.5 }, decor: (ctx, pass) => { if (pass) { ctx.fillStyle = "rgba(255,220,150,.8)"; ctx.fillRect(4.5, 3.4, 5.4, 0.7); return; } ctx.fillStyle = "rgba(0,0,0,.3)"; for (let x = 2; x < 14; x += 3) { ctx.beginPath(); ctx.arc(x, 1.3, 0.45, 0, TAU); ctx.fill(); } ctx.fillStyle = "#1b1b1d"; ctx.fillRect(4.5, 3.0, 5.4, 1.5); }, frame: [[15.5, -7.2, 15], [0, 1, 0], [1, 0, -1.05]], w: 15, h: 8 };
+    p.poly([[15.5, -7.2, 15], [15.5, 7.2, 15], [21, 6.6, 9.2], [21, -6.6, 9.2]], hullC, glacis);
     for (const sd of [-1, 1]) {
       p.poly([[15.5, sd * 7.2, 15], [21, sd * 6.6, 9.2], [15.5, sd * 7.2, 8.2]], hullC);
-      p.cap(-18, sd * 4, 13.5, -20.5, sd * 4, 19, 1.3, PAL.ironDk);
+      // headlamps on the glacis
+      p.cap(19.4, sd * 5.2, 11.2, 20.4, sd * 5.2, 11.0, 1.05, PAL.brass, { spec: true, dp: [22, sd * 5.2, 11] });
+      p.ell(20.5, sd * 5.2, 11.0, 0.25, 0.85, 0.85, "#fff2c8", { emit: true, ol: false, dp: [22.5, sd * 5.2, 11] });
+      // twin exhausts behind
+      p.cap(-18, sd * 4, 13.5, -20.5, sd * 4, 19, 1.3, PAL.ironDk, { spec: true });
       p.vcyl(-20.5, sd * 4, 18.4, 19.4, 1.5, PAL.brassDk, { top: "#111" });
     }
+    // a toolbox and spare track links on the deck, a tow cable
+    p.box(-12, 5.6, 15.6, 3.0, 1.2, 0.9, "#4a3420", { mat: { name: "planks", a: 0.4 }, bevel: true });
+    for (let i = 0; i < 3; i++) p.box(8 + i * 2.4, -5.9, 15.4, 1.0, 1.0, 0.5, "#2a2a2e", { decor: { t: (ctx, w, h) => { ctx.fillStyle = "#4a4a52"; ctx.fillRect(0.3, 0.3, w - 0.6, 0.6); } } });
+    p.chain([[-17, -6.2, 15.1], [-12, -6.8, 15.3], [-7, -6.6, 15.2], [-2, -6.8, 15.3]], 0.4, 0.4, "#6a5a40", { ol: false });
     p.cap(-14, -5.5, 15, -16, -5.5, 30, 0.3, "#222", { flat: true, ol: false });  // aerial and pennant
     const wv = Math.sin(q.t * 5) * 1.2;
     p.poly([[-16, -5.5, 30], [-21.5, -5.5 + wv * 0.4, 29 + wv * 0.3], [-16, -5.5, 26.5]], col, { back: sh(col, -0.25) });
     p.puffs(-20.5, 0, 20, q.t, 2, { dark: true, rise: 10, size: 1.5, drift: 5, rate: mv ? 1.6 : 0.6 });
-    // turret
-    p.push(); p.tr(2, 0, 15); p.rz(aim);
+    // the turret (blown off in the death)
+    p.push(); p.tr(2, 0, 15);
+    if (dead >= 0) { const k = sst(dead * 1.2); p.tr(-k * 8, k * 4, Math.sin(k * Math.PI) * 22 + k * -2); p.rx(k * 1.4); p.ry(-k * 0.6); }
+    p.rz(aim);
     p.vcyl(0, 0, 0, 1.8, 8.6, PAL.brassDk, { top: false });
-    const rc = q.fire >= 0 ? -4 * Math.max(0, 1 - q.fire * 2.5) : 0;
-    p.dome(0, 0, 1.7, 8.2, 7.2, PAL.brass, { spec: true, mat: { name: "brass", a: 0.35 } });
-    for (let i = 0; i < 12; i++) { const a = i / 12 * TAU; p.ell(Math.cos(a) * 8.0, Math.sin(a) * 8.0, 2.6, 0.45, 0.45, 0.45, PAL.brassLt, { flat: true, ol: false, dp: [Math.cos(a) * 12, Math.sin(a) * 12, 2] }); }
-    p.box(8.5, 0, 4.2, 2.2, 3.0, 2.6, PAL.brassDk, { dp: [11, 0, 4.2] });
-    p.cap(9.5 + rc, 0, 4.4, 29 + rc, 0, 4.4, 1.45, "#2c2d32", { dp: [19, 0, 4.4], spec: true });
-    p.box(28.5 + rc, 0, 4.4, 2.2, 2.0, 2.0, PAL.ironDk, { dp: [29, 0, 4.4], decor: { t: (ctx, w, h) => { ctx.fillStyle = "#000"; ctx.fillRect(1.2, 0, 0.7, h); ctx.fillRect(2.6, 0, 0.7, h); } } });
-    p.mark("muzzle", 31, 0, 4.4);
-    if (q.fire >= 0 && q.fire < 0.3) { p.flash(31 + rc, 0, 4.4, 1, 0, 0, 4.2, 1 - q.fire / 0.3); p.glow(31, 0, 4.4, 10, "#ffb347", 0.6 * (1 - q.fire / 0.3), { db: 80 }); }
-    if (q.fire >= 0) p.puffs(30, 0, 4.4, q.fire * 2, 3, { rise: 6, size: 2.6 * (1 - q.fire), drift: 4, rate: 0.5 });
-    p.vcyl(-2.5, -2.5, 7.6, 9.2, 2.6, PAL.brassDk, { top: PAL.brass, db: 3 });  // commander's hatch
+    const rc = q.fire >= 0 ? -4.5 * Math.max(0, 1 - q.fire * 2.2) : 0;
+    dome(p, 0, 0, 1.7, 8.2, 7.2, PAL.brass, { spec: true, mat: { name: "brass", a: 0.4 } });
+    p.band(0, 0, 1.7, 8.25, 8.25, 7.25, 2, 0.6, 1.8, col, { ol: false });          // the owner's band
+    for (let i = 0; i < 14; i++) { const a = i / 14 * TAU; p.ell(Math.cos(a) * 7.9, Math.sin(a) * 7.9, 3.4, 0.45, 0.45, 0.45, PAL.brassLt, { flat: true, ol: false, dp: [Math.cos(a) * 12, Math.sin(a) * 12, 3.4] }); }
+    for (const sd of [-1, 1]) p.ell(1.5, sd * 6.0, 5.2, 1.8, 0.5, 0.7, "#1b1b1d", { flat: true, ol: false, dp: [1.5, sd * 9, 5.2] });   // vision slits
+    p.box(8.3, 0, 4.4, 2.4, 3.2, 2.7, PAL.brassDk, { dp: [11, 0, 4.4], bevel: true, spec: true });   // mantlet
+    p.cap(9.5 + rc, 0, 4.6, 29 + rc, 0, 4.6, 1.45, "#2c2d32", { dp: [19, 0, 4.6], spec: true });
+    p.cap(12 + rc, 0, 4.6, 16 + rc, 0, 4.6, 1.75, "#3a3b42", { dp: [14, 0, 4.6] });   // the recoil sleeve
+    p.box(28.5 + rc, 0, 4.6, 2.2, 2.0, 2.0, PAL.ironDk, { dp: [29, 0, 4.6], decor: { t: (ctx, w, h) => { ctx.fillStyle = "#000"; ctx.fillRect(1.2, 0, 0.7, h); ctx.fillRect(2.6, 0, 0.7, h); }, f: (ctx, w, h) => { ctx.fillStyle = "#000"; ctx.fillRect(1.2, 0, 0.7, h); ctx.fillRect(2.6, 0, 0.7, h); } } });
+    if (dead < 0) p.mark("muzzle", 31, 0, 4.6);
+    if (q.fire >= 0 && q.fire < 0.3) {
+      const k = 1 - q.fire / 0.3;
+      p.flash(31 + rc, 0, 4.6, 1, 0, 0, 4.4, k); p.glow(31, 0, 4.6, 11, "#ffb347", 0.6 * k, { db: 80 });
+      for (const sd of [-1, 1]) p.flash(29 + rc, sd * 1.5, 4.6, 0, sd, 0, 2.2, k);  // the muzzle brake's side jets
+    }
+    if (q.fire >= 0) for (let i = 0; i < 6; i++) {                                    // a ring of smoke rolling out
+      const a = i / 6 * TAU, r = 2 + q.fire * 6, c = [32 + q.fire * 6, Math.cos(a) * r, 4.6 + Math.sin(a) * r * 0.8 + q.fire * 3];
+      p.at(...c, (ctx) => { ctx.fillStyle = `rgba(210,206,198,${0.45 * (1 - q.fire)})`; ctx.beginPath(); ctx.arc(0, 0, 1.8 + q.fire * 2.5, 0, TAU); ctx.fill(); }, { db: 70 });
+    }
+    // the commander in the hatch, cap and goggles (down in a fight), the hatch lid
+    p.vcyl(-2.5, -2.5, 7.6, 9.2, 2.6, PAL.brassDk, { top: PAL.ironDk, db: 3 });
+    if (!q.aim && dead < 0) { p.ball(-2.5, -2.5, 10.4, 1.6, PAL.skin, { db: 4 }); dome(p, -2.5, -2.5, 10.8, 1.75, 1.3, "#5a3a22", { db: 5 }); p.ell(-1.2, -2.5, 10.9, 0.5, 1.2, 0.5, PAL.brass, { flat: true, db: 6 }); }
+    p.poly([[-5.0, -2.5, 9.2], [-5.0, -5.0, 9.6], [-6.2, -4.2, 12.0], [-6.2, -0.8, 11.6]], PAL.brassDk, { db: 2 });
     p.pop();
-    if (q.dead >= 0) for (let i = 0; i < 3; i++) p.glow(-6 + i * 6, 0, 16, 10 + 8 * q.dead, "#ff8c30", 0.6 * (1 - q.dead), { db: 90 });
+    if (dead >= 0) { wreckFire(p, dead, 0, 0, 16, 9); debris(p, dead, 7, 16, 12, [col, PAL.brass, PAL.ironDk]); }
   }
-  OB.unit("ironclad", { draw: ironclad, sc: 1.0, top: 30, hit: 12, stride: 1, w: 26,
+  OB.unit("ironclad", { draw: ironclad, sc: 1.0, top: 30, hit: 12, stride: 16, w: 30,
     // the turret's angle to the hull, quantised to 16 steps (each one a baked variant)
     variant: (e) => e.turret == null ? 0 : ((Math.round((e.turret - e.face) / TAU * 16) % 16) + 16) % 16,
-    poses: { idle: { n: 2, dur: 2, loop: true }, walk: { n: 4, loop: true }, attack: { n: 4, dur: 0.6 }, death: { n: 4, dur: 0.8 } } });
+    poses: { idle: { n: 2, dur: 2, loop: true }, walk: { n: 4, loop: true }, attack: { n: 5, dur: 0.8 }, death: { n: 6, dur: 1.0 } } });
+
+  // ------------------------------------------------------------------ Siege Mortar: siege, range 11 (mortar, lobbed)
+  // A squat artillery walker on two heavy piston legs: a riveted iron hull with armour plates in the owner's colour
+  // on its flanks, a copper boiler and smokestack behind, and a great banded siege gun on trunnions along its spine,
+  // a brass breech and a slotted muzzle brake. On the march the gun lies low; in a fight (and for Attack Ground) it
+  // is cranked up steeply for the high arc. attack (f 0 the shell leaves the marked muzzle; the game lobs it): the
+  // walker squats on the blast, the barrel slams back along its axis, fire and smoke burst from the brake and steam
+  // vents from the knees and the safety valve; it eases back and holds the elevation until the next shot.
+  // death: the legs buckle and the boiler bursts.
+  function mortar(p, s) {
+    const q = pose(s), mv = q.mv, col = s.col, dead = q.dead, fk = q.aim ? q.fire : -1;
+    const blast = fk >= 0 ? Math.max(0, 1 - fk * 3.2) : 0, squat = fk >= 0 ? Math.sin(Math.min(1, fk * 2.5) * Math.PI) * 2.2 + blast * 0.6 : 0;
+    if (dead >= 0) { const k = sst(dead * 1.3); p.tr(0, 0, -9 * k); p.ry(k * 0.3); p.rx(k * 0.12); }
+    const bob = mv ? -Math.abs(Math.sin(q.ph * TAU)) * 1.6 : Math.sin(q.t * 1.6) * 0.2, hz = 19 + bob - squat;
+    for (const sd of [-1, 1]) {                                                   // heavy legs, knees forward
+      let fx = 0, fz = 0;
+      if (mv) [fx, fz] = stepFoot(q.ph + (sd > 0 ? 0.5 : 0), 5.0, 3.0);
+      const hip = [-1, sd * 9.5, hz - 4], foot = [fx + 1.5, sd * 13.5, fz + 2.2], knee = ik(hip, foot, 9.0, 11.0, [1, sd * 0.3, 0.2]);
+      p.cap(...hip, ...knee, 3.3, PAL.ironDk, { spec: true });
+      p.cap(...knee, ...foot, 2.6, PAL.iron, { spec: true, mat: { name: "iron", a: 0.4 } });
+      p.cap(hip[0] + 1.5, hip[1] + sd * 2.2, hip[2] - 1, (knee[0] + foot[0]) / 2 + 1.0, foot[1] + sd * 2.0, (knee[2] + foot[2]) / 2, 0.9, PAL.brass, { spec: true });
+      p.ball(...knee, 3.0, PAL.brass, { spec: true, mat: { name: "brass", a: 0.4 } });
+      p.push(); p.tr(...foot); if (mv && fz > 0.4) p.ry(-0.25);
+      p.box(0.5, 0, -1.2, 5.8, 3.4, 1.2, PAL.ironDk, { mat: "iron", bevel: true, decor: { t: (ctx, w, h) => { ctx.fillStyle = col; ctx.fillRect(w * 0.25, h * 0.3, w * 0.5, h * 0.4); } } });
+      for (const t of [-1, 0, 1]) p.cap(5.5, t * 2.0, -1.4, 7.8, t * 2.6, -1.8, 0.8, PAL.iron, { r1: 0.5 });
+      p.pop();
+      // steam hisses from the knee as each foot plants, and on every shot
+      const plant = mv ? Math.max(0, stepFoot(q.ph + (sd > 0 ? 0.5 : 0), 1, 1)[0] - 0.6) * 2.5 : 0;
+      if (plant > 0 || blast > 0) { const a = Math.max(plant, blast); p.glow(knee[0] - 1, knee[1] + sd * 3, knee[2], 3 + a * 4, "#ffffff", 0.4 * a, { db: 60 }); }
+    }
+    p.push(); p.tr(0, 0, hz); if (mv) p.rx(Math.sin(q.ph * TAU) * 0.04);
+    // the hull, the owner's flank plates, the boiler and stack behind
+    p.box(0, 0, 0, 10, 9, 4.0, PAL.iron, { mat: { name: "iron", a: 0.5 }, bevel: true, ao: 0.3, decor: { t: (ctx, w, h) => { ctx.fillStyle = col; ctx.fillRect(0, 0, w, 2.6); ctx.fillRect(0, h - 2.6, w, 2.6); ctx.fillStyle = "rgba(0,0,0,.3)"; ctx.fillRect(0, 2.6, w, 0.4); ctx.fillRect(0, h - 3.0, w, 0.4); OB.DECO.rivets(ctx, 1.5, 1.2, w - 1.5, 3, "#e8d6a8"); OB.DECO.rivets(ctx, 1.5, h - 1.2, w - 1.5, 3, "#e8d6a8"); }, e: (ctx, w, h) => OB.DECO.plate(ctx, w, h) } });
+    for (const sd of [-1, 1]) p.box(-0.5, sd * 9.4, 0.2, 8.8, 0.7, 3.4, col, { bevel: true, mat: { name: "iron", a: 0.25 }, decor: { f: (ctx, w, h) => { OB.DECO.plate(ctx, w, h); OB.DECO.rivets(ctx, 2, h - 1.2, w - 2, 3, "#e8d6a8"); }, b: (ctx, w, h) => { OB.DECO.plate(ctx, w, h); OB.DECO.rivets(ctx, 2, h - 1.2, w - 2, 3, "#e8d6a8"); } } });
+    p.cap(-12.5, -6.5, 3.6, -12.5, 6.5, 3.6, 5.0, PAL.copper, { spec: true, mat: { name: "copper", a: 0.5 } });
+    for (const y of [-4, 0, 4]) p.cap(-12.5, y - 0.3, 3.6, -12.5, y + 0.3, 3.6, 5.25, PAL.copperDk, { ol: false });
+    p.vcyl(-13.5, -4.5, 7.5, 15.5, 1.9, PAL.ironDk, { top: "#0a0a0a", spec: true });
+    p.vcyl(-13.5, -4.5, 13.5, 14.4, 2.3, PAL.brass, { top: PAL.brassLt });
+    p.vcyl(-9.0, 4.5, 7.5, 9.0, 1.2, PAL.brass, { top: "#e8e2cf" });               // pressure gauge
+    if (blast > 0 || (fk >= 0 && fk < 0.6)) { const a = fk < 0 ? 0 : Math.max(0, 1 - fk / 0.6); p.glow(-9.5, -5, 12 + (1 - a) * 6, 4 + (1 - a) * 5, "#ffffff", 0.45 * a, { db: 70 }); }   // the safety valve lifts
+    // the gun: trunnions on two brackets, elevation e (low on the march, steep in a fight), recoiling along its bore
+    const elev = q.aim ? 0.95 : mv ? 0.12 : 0.22, rec = fk >= 0 ? -6.5 * blast - (fk < 0.5 ? 1.5 * (1 - fk * 2) : 0) : 0;
+    for (const sd of [-1, 1]) p.box(1.0, sd * 4.0, 5.6, 2.4, 0.8, 2.4, PAL.ironDk, { bevel: true, spec: true });
+    p.push(); p.tr(1.0, 0, 6.6); p.ry(-elev);
+    p.cap(0, -4.6, 0, 0, 4.6, 0, 1.2, PAL.brassDk, { spec: true });                 // trunnion axle
+    p.tr(rec, 0, 0);
+    p.box(-4.5, 0, 0, 5.5, 3.6, 3.2, PAL.brass, { spec: true, bevel: true, mat: { name: "brass", a: 0.45 }, decor: { t: (ctx, w, h) => OB.DECO.rivets(ctx, 1.5, 1.2, w - 1.5, 2.5, PAL.brassDk), f: (ctx, w, h) => OB.DECO.plate(ctx, w, h, PAL.brassDk), b: (ctx, w, h) => OB.DECO.plate(ctx, w, h, PAL.brassDk) } });
+    p.cap(-10.4, 0, 0, -9.6, 0, 0, 2.4, PAL.brassDk, { butt: true });               // the breech block
+    p.cap(0.5, 0, 0, 24, 0, 0, 2.8, "#3c3d43", { r1: 2.3, spec: true });
+    for (const x of [4, 10, 16, 21]) p.cap(x, 0, 0, x + 1.2, 0, 0, 3.0 - x * 0.025, PAL.brassDk, { ol: false });
+    p.cap(23.5, 0, 0, 28, 0, 0, 3.0, PAL.ironDk, { butt: true, spec: true });
+    for (const x of [24.8, 26.6]) p.cap(x, 0, 0, x + 0.6, 0, 0, 3.06, "#0b0b0c", { ol: false });   // the brake's slots
+    p.ell(28.05, 0, 0, 0.1, 2.0, 2.0, "#0a0806", { flat: "#0a0806", ol: false, dp: [30, 0, 0] });
+    if (q.aim && dead < 0) p.mark("muzzle", 28.4, 0, 0);
+    if (fk >= 0 && fk < 0.3) {                                                    // the blast: up the bore and out of the brake's slots
+      const k = 1 - fk / 0.3;
+      p.flash(28.4, 0, 0, 1, 0, 0, 5.0, k);
+      p.glow(30, 0, 0, 14 * k + 4, "#ffb050", 0.55 * k, { db: 120 });
+      for (const sd of [-1, 1]) for (const x of [25, 27]) p.flash(x, sd * 3, 0, 0, sd, 0.2, 2.6, k);
+    }
+    if (fk >= 0) for (let i = 0; i < 5; i++) {                                     // the cloud of gun smoke
+      const k = fk, c = [29 + i * 2.2 + k * 8, Math.sin(i * 2.1) * (2 + k * 5), Math.cos(i * 1.7) * 1.5 + k * 6];
+      p.at(...c, (ctx) => { ctx.fillStyle = `rgba(200,196,188,${0.5 * (1 - k)})`; ctx.beginPath(); ctx.arc(0, 0, 2.5 + k * 6 + i * 0.5, 0, TAU); ctx.fill(); }, { db: 110 });
+    }
+    p.pop();
+    if (dead >= 0) { wreckFire(p, dead, -10, 0, 4, 8); debris(p, dead, 7, 14, 4, [col, PAL.copper, PAL.ironDk]); }
+    p.pop();
+    p.puffs(-13.5, -4.5, hz + 16, q.t + (fk > 0 ? fk : 0), 2, { dark: true, rise: 14, size: 1.8, drift: 6, rate: 0.6 });
+  }
+  OB.unit("mortar", { draw: mortar, sc: 1.0, top: 38, hit: 18, stride: 20, w: 40, box: { up: 14 },
+    poses: { idle: { n: 4, dur: 2.6, loop: true }, walk: { n: 8, loop: true }, attack: { n: 6, dur: 1.2 }, death: { n: 6, dur: 1.0 } } });
 
   // ------------------------------------------------------------------ Gyrocopter: air raider (machine gun)
   // a brass gyrocopter: egg-shaped cab tinted with the owner's colour, a glass bubble with the goggled pilot, a long
