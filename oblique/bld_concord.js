@@ -33,7 +33,7 @@
   // ================================================================== the kit
   // the parts' shadow on the yard, clipped to the footprint (outside it the view's shadow pass already lies)
   function shade(p, st, parts) {
-    if (st.shadow) return;
+    if (st.shadow || !p.ctx) return;              // (a recording pen, as the demo page's, has no canvas: no yard shadow)
     layer(p);
     const g = p.ctx, cv = document.createElement("canvas"); cv.width = g.canvas.width; cv.height = g.canvas.height;
     const sp = new OB.Pen(cv.getContext("2d"), p.k, p.ox, p.oy, "shadow");
