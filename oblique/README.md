@@ -89,7 +89,7 @@ zoom steps), never per game frame, so detail is cheap at run time; keep frame co
 | `stride` | ground covered per walk cycle (map px): the walk phase follows the distance walked, so feet don't slide |
 | `poses` | `{ name: { n: frames, dur: seconds, loop } }` (defaults: idle 4 × 2.4 s loop, walk 8 loop, attack 4 × 0.3 s, death 6 × 0.9 s, any other name: a cast) |
 | `weapons` | `{ weaponName: markName }`: which mark each weapon fires from (default `"muzzle"`) |
-| `variant(e)` | extra state baked as separate sprites: a turret's angle to the hull (`ironclad`), a mode (`boar` charging) |
+| `variant(e)` | extra state baked as separate sprites: a turret's angle to the hull (`ironclad`), a mode (`boar` charging); `e.obW` is the weapon of the unit's latest shot (set when its muzzle is asked for) |
 | `castPose` | the pose a cast plays (default `"cast"` or the first non-standard pose) |
 | `live(p, s)` | optional per-frame drawing over the sprite (`s.now`, `s.e`); use sparingly |
 
