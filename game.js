@@ -2157,6 +2157,8 @@ function flareDecal(d, now) {
   ctx.fillStyle = g; ctx.beginPath(); ctx.arc(d.x, d.y, d.r, 0, Math.PI * 2); ctx.fill();
   R.circle(ctx, d.x, d.y, d.r, null, `rgba(255,220,150,${0.35 * glow})`, 1.2);
   const sy = d.y - 90 * (1 - f) - 6;            // the star itself drifts down as it burns
+  // at dusk and night (the oblique view's light map) the star lights the ground it reveals
+  if (typeof LIGHT !== "undefined" && LIGHT.active && LIGHT.active()) LIGHT.add(d.x, sy, d.y, d.r * 1.1, "#ffe6b0", 0.75 * glow, { dyn: true });
   R.line(ctx, d.x, sy - 10, d.x, sy, `rgba(220,220,220,${0.4 * glow})`, 1);
   R.circle(ctx, d.x, sy, 9, `rgba(255,220,140,${0.4 * glow})`);
   R.circle(ctx, d.x, sy, 3.5, `rgba(255,250,225,${glow})`);
