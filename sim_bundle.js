@@ -8658,7 +8658,8 @@ class AI {
       this._cc = { t: g.tick, n, sup };
     }
     if (this._cc.sup < 10) return null;
-    return first(Object.keys(want), k => kinds.includes(k) && (this._cc.n[k] ?? 0) < want[k]) ?? null;
+    // (the one furthest below its minimum, as a share of it: the mix's own Oracles kept the first in the list met)
+    return minBy(Object.keys(want).filter(k => kinds.includes(k) && (this._cc.n[k] ?? 0) < want[k]), k => (this._cc.n[k] ?? 0) / want[k]) ?? null;
   }
 
   next_building_for(k, counts) {
@@ -10186,12 +10187,16 @@ class CourtAI extends AI {
     // (except what anti-air and detectors need)
     reserve = this.air_defence(mine, home, counts, reserve);
     reserve = this.detection(mine, army, home, "watcher", "sprig", reserve);
-    // fey production
-    for (const b of mine) {
-      if (b.is_bld && b.done && truthy(b.data.trains) && b.kind !== "heartgrove" && b.queue.length < this.cfg["queue"]) {
-        const mix = this.mix_for(b.kind);
-        if (mix.length) this.produce_from(b, mix, reserve, home);
-      }
+    // fey production. (A building that owes the plan a caster goes first, and the others leave it the price: the
+    // Glades spent the aether as it came, and the fey host had its second Stormcaller at 12:00 if ever)
+    const owe = (b) => { this._cc = null; return this.caster_need((b.data.trains ?? []).filter(k => UNITS[k] && g.reqs_met(this.pidx, UNITS[k].requires ?? null))); };
+    const trainers = mine.filter(b => b.is_bld && b.done && truthy(b.data.trains) && b.kind !== "heartgrove" && b.queue.length < this.cfg["queue"]);
+    const owes = new Map(trainers.map(b => [b.id, owe(b)]));
+    trainers.sort((a, b) => (owes.get(b.id) ? 1 : 0) - (owes.get(a.id) ? 1 : 0));
+    for (const b of trainers) {
+      const mix = this.mix_for(b.kind), cast = owe(b), q0 = b.queue.length;
+      if (mix.length || cast) this.produce_from(b, mix, reserve, home);
+      if (cast && b.queue.length === q0 && !this._pressed) reserve = [reserve[0] + UNITS[cast].cost[0], reserve[1] + UNITS[cast].cost[1]];
     }
     // beast hatching: spend Brood charges as they come
     const hol = mine.filter(b => b.is_bld && b.done && truthy(b.data.brood));
