@@ -194,7 +194,7 @@
     }
     if (dead) motes(p, q.dead, col, 12, 12, 3, "#7aa04a");
   }
-  OB.unit("sprig", { draw: sprig, sc: 1.25, top: 11, hit: 6, stride: 15, variant: (e) => e.fl & 4 ? "c" : e.fl & 8 ? "a" : "", over: { c: "back", a: "back" },
+  OB.unit("sprig", { draw: sprig, sc: 1.25, top: 11, hit: 6, stride: 16, variant: (e) => e.fl & 4 ? "c" : e.fl & 8 ? "a" : "", over: { c: "back", a: "back" },
     state: (e, now) => (e.fl & 64) && !(e.fl & 1) && !(e.fireT && now - e.fireT < 1500) ? { pose: "work", f: (now / 1000 / 0.8 + e.id * 0.31) % 1 } : null,
     poses: { idle: { n: 4, dur: 2.2, loop: true }, walk: { n: 8, loop: true }, attack: { n: 4, dur: 0.6 }, work: { n: 4, dur: 0.8, loop: true }, death: { n: 5, dur: 1.0 }, morph: { n: 6, dur: 1.4 } } });
 
@@ -293,7 +293,7 @@
     p.pop();
     if (dead) motes(p, q.dead, col, 22, 16, 5);
   }
-  OB.unit("archer", { draw: archer, sc: 1.28, top: 26, hit: 13, stride: 18, weapons: { thorn: "muzzle" },
+  OB.unit("archer", { draw: archer, sc: 1.28, top: 26, hit: 13, stride: 23.5, weapons: { thorn: "muzzle" },
     variant: (e) => {
       const now = performance.now();
       if (e.fl & (1 << 21)) { e._empT = now; return "e"; }
@@ -364,7 +364,7 @@
     p.pop();
     if (dead) motes(p, q.dead, col, 22, 16, 9);
   }
-  OB.unit("sentinel", { draw: sentinel, sc: 1.28, top: 27, hit: 13, stride: 17,
+  OB.unit("sentinel", { draw: sentinel, sc: 1.28, top: 27, hit: 13, stride: 23,
     poses: { idle: { n: 4, dur: 2.6, loop: true }, walk: { n: 8, loop: true }, attack: { n: 5, dur: 0.72 }, death: { n: 6, dur: 1.1 } } });
 
   // ------------------------------------------------------------------ Lumen Oracle: support caster (no weapon)
@@ -518,7 +518,7 @@
     p.pop();
     if (dead) motes(p, q.dead, col, 20, 16, 13, "#b48cff");
   }
-  OB.unit("veilblade", { draw: veilblade, sc: 1.28, top: 24, hit: 11, stride: 19, casts: { mirror: "blink" },
+  OB.unit("veilblade", { draw: veilblade, sc: 1.28, top: 24, hit: 11, stride: 25.6, casts: { mirror: "blink" },
     poses: { idle: { n: 4, dur: 2.0, loop: true }, walk: { n: 8, loop: true }, attack: { n: 5, dur: 0.7 }, blink: { n: 4, dur: 0.5 }, death: { n: 6, dur: 1.1 } } });
 
   // ------------------------------------------------------------------ Stormcaller: caster (Call Lightning, no attack)
@@ -595,7 +595,7 @@
     p.pop();
     if (dead) motes(p, q.dead, col, 24, 16, 15, "#c0d8ff");
   }
-  OB.unit("stormcaller", { draw: stormcaller, sc: 1.25, top: 32, hit: 12, stride: 15, casts: { lightning: "call" },
+  OB.unit("stormcaller", { draw: stormcaller, sc: 1.25, top: 32, hit: 12, stride: 19, casts: { lightning: "call" },
     poses: { idle: { n: 4, dur: 2.4, loop: true }, walk: { n: 8, loop: true }, attack: { n: 1, dur: 0.3 }, call: { n: 8, dur: 1.63 }, death: { n: 6, dur: 1.1 } } });
   // ------------------------------------------------------------------ beasts: shared pieces
   // a four-legged gait: each leg's phase offset (0..1) per [front-left, front-right, hind-left, hind-right]; returns
@@ -664,7 +664,7 @@
     if (aim && f < 0.2) { const k = 1 - f / 0.2; streak(p, [[12, -3, 4], [16, -1, 3.6], [17, 1, 3.4], [15, 3, 3.6]], "255,248,230", 1.6, 0.8 * k, { db: 30 }); }
     p.pop();
   }
-  OB.unit("wolf", { draw: wolf, sc: 1.2, top: 22, hit: 12, stride: 30,
+  OB.unit("wolf", { draw: wolf, sc: 1.2, top: 22, hit: 12, stride: 26,
     poses: { idle: { n: 4, dur: 1.8, loop: true }, walk: { n: 8, loop: true }, attack: { n: 5, dur: 0.5 }, death: { n: 5, dur: 0.8 } } });
 
   // ------------------------------------------------------------------ Thornback Boar: armoured charger (gore)
@@ -676,9 +676,9 @@
     const q = pose(s), mv = q.mv, th = q.ph * TAU, col = s.col, hide = "#5c4636", hideD = "#3a2a1e", chg = s.v === "c", f = q.fire, aim = q.aim;
     if (q.dead >= 0) beastDie(p, q.dead, -1, 12);
     const bob = mv ? -Math.abs(Math.sin(th)) * (chg ? 1.8 : 0.9) : Math.sin(q.t * 1.8) * 0.2;
-    const reach = chg ? 1.5 : 1;
+    const reach = chg ? 1.5 : 1;                                   // (stride: 4 x 4.9 x reach x sc, see the def)
     for (const [x, y, ph] of [[7.5, -4, 0], [7.5, 4, chg ? 0.12 : 0.5], [-7.5, -4, chg ? 0.55 : 0.5], [-7.5, 4, chg ? 0.65 : 0]]) {
-      const [gx, gz] = gait(q, ph, 4.2 * reach, chg ? 3 : 2.2);
+      const [gx, gz] = gait(q, ph, 4.9 * reach, chg ? 3 : 2.2);
       const top = [x, y, 9 + bob], foot = [x + gx, y, gz + 0.9];
       const k = limb(p, top, foot, 4.8, 4.6, x > 0 ? [-1, 0, 0] : [1, 0, 0], 2.3, 1.4, hideD, "#24180e");
       if (x < 0) p.ell(...lerp3(top, k, 0.3), 3.0, 2.0, 3.0, hide, { ol: false, mat: { name: "fibre", a: 0.3 } });
@@ -721,7 +721,7 @@
       for (let i = 0; i < 3; i++) { const y = (i - 1) * 6; streak(p, [[-6, y, 6 + i], [-14, y, 6 + i], [-24, y, 6 + i]].reverse(), "240,235,220", 0.9, 0.45, { db: 30 }); }
     }
   }
-  OB.unit("boar", { draw: boar, sc: 1.12, top: 22, hit: 12, stride: 22, variant: (e) => e.fl & (1 << 18) ? "c" : "",
+  OB.unit("boar", { draw: boar, sc: 1.12, top: 22, hit: 12, stride: (e) => e && e.fl & (1 << 18) ? 33 : 22, variant: (e) => e.fl & (1 << 18) ? "c" : "",
     poses: { idle: { n: 4, dur: 2.2, loop: true }, walk: { n: 8, loop: true }, attack: { n: 5, dur: 0.75 }, death: { n: 5, dur: 0.9 } } });
 
   // ------------------------------------------------------------------ Bog Spitter: ranged anti-air, anti-armour (acid)
@@ -800,7 +800,7 @@
     p.tr(0, 0, 0); p.rx(sway);
     // pillar legs, a slow four-beat plod; the forelegs lift with the rear
     for (const [x, y, ph] of [[13, -15, 0], [13, 15, 0.5], [-13, -15, 0.75], [-13, 15, 0.25]]) {
-      const fr = x > 0, [gx, gz] = gait(q, ph, 4.0, 2.4), lift = fr ? rear * 9 : 0;
+      const fr = x > 0, [gx, gz] = gait(q, ph, 6.5, 2.6), lift = fr ? rear * 9 : 0;     // (stride 4 x 6.5)
       const top = [x - (fr ? rear * 2 : 0), y, 15 + (fr ? rear * 8 : rear * 1)], foot = [x + gx + (fr ? rear * 2 : 0), y * 1.04, gz + 1.6 + lift - (dead ? 3 * ramp(q.dead, 0, 0.6) : 0)];
       limb(p, top, foot, 8.4, 7.2, fr ? [1, 0, 0] : [-1, 0, 0], 5.2, 4.2, skin, skinD, { mat: { name: "mottle", a: 0.4 } });
       p.vcyl(foot[0], foot[1], foot[2] - 1.6, foot[2] + 0.6, 4.6, skinD, { top: skin, dp: [foot[0], foot[1], foot[2]] });
@@ -899,7 +899,7 @@
     // eight jointed legs, alternating sets of four
     const LEGS = [[4, 12, 15, 1.4], [1.5, 7, 19, 0.2], [-1, -4, 19, -0.6], [-3, -14, 15, -1.6]];
     for (const sd of [-1, 1]) LEGS.forEach(([ax, fx, fy, kz], i) => {
-      const ph = (i + (sd > 0 ? 1 : 0)) % 2 * 0.5, [gx, gz] = gait(q, ph, 3.0, 2.4);
+      const ph = (i + (sd > 0 ? 1 : 0)) % 2 * 0.5, [gx, gz] = gait(q, ph, 4.1, 2.4);     // (stride 4 x 4.1 x sc)
       const hip = [ax, sd * 3, 8 + rearUp * 2], foot = [fx * (1 - curl * 0.6) + gx, sd * fy * (1 - curl * 0.65), gz + curl * 3];
       if (i === 0 && !dead) { foot[0] += rearUp * 4 + gather * 1.5; foot[1] = sd * (7 + gather * 3 + rearUp * 2); foot[2] = 10 + rearUp * 8 + gather * 3; }
       const knee = lerp3(hip, foot, 0.45); knee[2] = Math.max(hip[2], foot[2]) + 6 + kz;
@@ -1260,7 +1260,7 @@
     p.pop();
     p.pop();
   }
-  OB.unit("dragon", { draw: dragon, sc: 1.05, top: 30, hit: 10, w: 120, stride: 34, castPose: "idle", weapons: { dragonfire: "muzzle", breath: "muzzle" },
+  OB.unit("dragon", { draw: dragon, sc: 1.05, top: 30, hit: 10, w: 120, stride: 21, castPose: "idle", weapons: { dragonfire: "muzzle", breath: "muzzle" },
     variant: (e) => e.fl & (1 << 23) ? "l" : "",
     state: (e, now) => {
       const ab = e.ab || {};
@@ -1960,7 +1960,7 @@
       if (wf && wf[0] != null) { if (e._wf0 != null && wf[0] + 0.05 < e._wf0) e._mainT = now - wf[0] * 1000; e._wf0 = wf[0]; }
       if (e._mainT && now - e._mainT < 1200) return { pose: "attack", f: (now - e._mainT) / 1200 };
       if (e.odT && now - e.odT < 1200) return { pose: "overdrive", f: (now - e.odT) / 1200 };
-      if (e.fl & 1) return { pose: "walk", f: ((e.anim || 0) * 1.15 * 32 / LS_STRIDE + e.id * 0.13) % 1 };
+      if (e.fl & 1) return { pose: "walk", f: ((e.walk || 0) / LS_STRIDE + e.id * 0.13) % 1 };     // (the ground covered: game.js walked())
       return { pose: "idle", f: ((now / 1000 + e.id * 0.61) / 2.4) % 1 };
     },
     muzzleAt: (e, w, x1, y1, x2, y2) => {

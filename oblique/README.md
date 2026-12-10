@@ -90,7 +90,7 @@ zoom steps), never per game frame, so detail is cheap at run time; keep frame co
 | `hit` | where shots aimed at it land (real px above its ground point, before `sc`; default 0.55 × top) |
 | `w` | half width of the sprite (map px; default from the unit's radius) |
 | `alt` | aircraft: flying height (real px). The view lifts it, throws its shadow and puts its pick box there. 46 is the shared default. |
-| `stride` | ground covered per walk cycle (map px): the walk phase follows the distance walked, so feet don't slide |
+| `stride` | ground covered per walk cycle, in real px at `sc` (a number, or `stride(e)` for a gait that changes, e.g. a charge): the walk phase is the ground the unit is drawn covering (`e.walk`, real px, foreshortening undone) over it, so feet don't slide at any speed. For a `stepFoot` gait it is 4 × the step's reach × `sc`; for a sinusoidal leg swing 4 × its amplitude × `sc` (check with the foot-tracking script in the review notes) |
 | `poses` | `{ name: { n: frames, dur: seconds, loop } }` (defaults: idle 4 × 2.4 s loop, walk 8 loop, attack 4 × 0.3 s, death 6 × 0.9 s, any other name: a cast) |
 | `weapons` | `{ weaponName: markName }`: which mark each weapon fires from (default `"muzzle"`) |
 | `variant(e)` | extra state baked as separate sprites: a turret's angle to the hull (`ironclad`), a mode (`boar` charging); `e.obW` is the weapon of the unit's latest shot (set when its muzzle is asked for) |
@@ -105,7 +105,9 @@ zoom steps), never per game frame, so detail is cheap at run time; keep frame co
 
 **Poses and timing** (view.js `unitState`):
 * `idle`: a slow loop (breathing, a flag, a rotor).
-* `walk`: while the unit moves (`fl & 1`); the phase is the distance walked / `stride`. Aircraft use `fly` if defined.
+* `walk`: while the unit moves (`fl & 1`) and is drawn moving faster than a crawl (`e.wv`, real px/s); the phase is
+  `e.walk / stride` (`OV.walkPhase`). `e.walk` and `e.wv` are kept by `walked()` in `game.js` from the drawn position,
+  so a unit slowed by a crowd, a slow or a turn walks slower and its legs with it. Aircraft use `fly` if defined.
 * `attack`: **f = 0 is the moment the shot leaves** (the sim's `shot` event sets `e.fireT`): draw the flash, the kick,
   the bowstring released, the jaws closing there, then recover over `dur`. Until the weapon's cooldown has passed the
   unit holds the attack pose's last frame (aiming), so draw that as the ready stance.
@@ -314,10 +316,15 @@ on the ground, raises health bars, glyphs and production bubbles to the drawn to
 `entAt` and box selection pick what is drawn (front to back, aircraft first). `handleEvent` takes each shot's origin
 from the shooter's muzzle (`OV.muzzle`) and its end at the target's `hit` height. `paintTerrain()` repaints the
 ground for the view (`R.terrain(..., { oblique: true, tree })`). Sprites are baked at a scale that is a power of √2 at
-or above the screen's, lazily, a few milliseconds' worth per frame, and kept in a least-recently-used cache. A sprite
+or above the screen's and kept in a least-recently-used cache. Unit sprites and shadows are baked off the page's thread
+by `bake_worker.js` (the same art files in a Web Worker with OffscreenCanvas, results as ImageBitmaps; `?bakeworker=0`
+turns it off, and it is off where Worker or OffscreenCanvas is missing); buildings, props and the rest are baked on
+the page, lazily, a few milliseconds' worth per frame. A sprite
 not baked yet is stood in for by one that is (frame 0 of the pose, idle, the next facing, the plain variant, a
-lighter damage bucket, an earlier construction step, or the same sprite from before the last zoom step), so a bake
-past the budget happens only when nothing at all can stand in. A queue bakes ahead with what a frame leaves (at most 3
+lighter damage bucket, an earlier construction step, the same sprite from before the last zoom step, or what the unit
+was drawn as a moment ago); with the worker on, a unit with nothing at all to stand in is drawn with its top-down art
+for the frame or two its sprite takes, never by a bake on the page's thread. Without the worker, a bake past the
+budget happens only when nothing at all can stand in. A queue bakes ahead with what a frame leaves (at most 3
 ms) and in idle time: every player's units (idle in 16 facings, then the walk) and your buildings, queued at the
 start; any unit kind and colour seen for the first time. Shadows are baked from fewer frames (one for idle and attack,
 every other one of a walk). Pen faces only a few pixels across skip their texture and decor, and a band takes as many

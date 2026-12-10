@@ -230,7 +230,7 @@
     p.pop();
     p.pop();
   }
-  OB.unit("rifleman", { draw: rifleman, sc: 1.3, top: 20, hit: 9, stride: 22, variant: tonicVar,
+  OB.unit("rifleman", { draw: rifleman, sc: 1.3, top: 20, hit: 9, stride: 22.4, variant: tonicVar,
     poses: { idle: { n: 4, dur: 2.8, loop: true }, walk: { n: 8, loop: true }, attack: { n: 5, dur: 0.9 }, death: { n: 5, dur: 0.8 } } });
 
   // ------------------------------------------------------------------ Engineer: worker (wrench; mines, builds, repairs)
@@ -799,10 +799,8 @@
     if (t - e.fireT > 900) return "";
     let v = e._wg ? "L" : "R";
     if (e.turret != null) { const a = ((Math.round((e.turret - e.face) / TAU * 8) % 8) + 8) % 8; if (a) v += "a" + a; }
-    if (e.fl & 1) {
-      const D = typeof GAME_DATA !== "undefined" ? GAME_DATA.units.walker : null, sp = (D ? D.speed : 1.6) * 32;
-      v += "m" + (Math.floor((((e.anim || 0) * sp / WALKER_STRIDE + (e.id || 0) * 0.13) % 1) * 4) % 4);
-    }
+    // (the stride from the ground it has been drawn covering, e.walk: the view's walk phase, in four steps)
+    if (e.fl & 1) v += "m" + (Math.floor(((((e.walk || 0) / WALKER_STRIDE + (e.id || 0) * 0.13) % 1 + 1) % 1) * 4) % 4);
     return v;
   }
   function walkerLeg(p, sd, hz, ph, mv) {

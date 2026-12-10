@@ -977,18 +977,29 @@ function computeFog() {
     const a = vis[i] ? 0 : explored[i] ? 120 : unseen;
     px[i * 4 + 3] = a; sum = (sum * 31 + a + i) | 0;
   }
-  // the soft fog the view draws: the tile mask at 4 px per tile, blurred so the edge of sight is a smooth
-  // gradient rather than tile steps (redone only when what you see has changed)
+  // the soft fog the view draws: the tile mask softened by a [1 2 1] blur across tiles, which the view stretches
+  // with smoothing, so the edge of sight is a smooth gradient rather than tile steps (redone only when what you see
+  // has changed). (It was a canvas blur filter on a copy at 4 px per tile: 10-25 ms on the page's thread every
+  // snapshot while anything moved, as much as drawing the frame.)
   if (sum !== G.fogSum) {
     G.fogSum = sum;
     G.fogCtx.putImageData(G.fogImg, 0, 0);
-    if (!G.fogSoft) { G.fogSoft = document.createElement("canvas"); G.fogSoft.width = w * 4; G.fogSoft.height = h * 4; G.fogSoftCtx = G.fogSoft.getContext("2d"); }
-    const sc = G.fogSoftCtx;
-    sc.clearRect(0, 0, w * 4, h * 4);
-    sc.imageSmoothingEnabled = true;
-    sc.filter = "blur(3px)";
-    sc.drawImage(G.fogCanvas, 0, 0, w * 4, h * 4);
-    sc.filter = "none";
+    if (!G.fogSoft) {
+      G.fogBlurCv = document.createElement("canvas"); G.fogBlurCv.width = w; G.fogBlurCv.height = h;
+      G.fogBlurImg = G.fogBlurCv.getContext("2d").createImageData(w, h); G.fogTmp = new Float32Array(w * h);
+    }
+    const bp = G.fogBlurImg.data, tmp = G.fogTmp;
+    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+      const i = y * w + x;
+      tmp[i] = (px[(i - (x > 0 ? 1 : 0)) * 4 + 3] + 2 * px[i * 4 + 3] + px[(i + (x < w - 1 ? 1 : 0)) * 4 + 3]) * 0.25;
+    }
+    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+      const i = y * w + x;
+      bp[i * 4] = 10; bp[i * 4 + 1] = 10; bp[i * 4 + 2] = 16;
+      bp[i * 4 + 3] = (tmp[i - (y > 0 ? w : 0)] + 2 * tmp[i] + tmp[i + (y < h - 1 ? w : 0)]) * 0.25;
+    }
+    G.fogBlurCv.getContext("2d").putImageData(G.fogBlurImg, 0, 0);
+    G.fogSoft = G.fogBlurCv;
   }
   // minimap masks: where we currently see (colour), and where we've never been (darkened)
   const vp = G.visImg.data, up = G.unexImg.data;
@@ -3172,7 +3183,6 @@ function obliquePass(blds, ground, now, t, dt, vis) {
   for (const e of blds) items.push([(e.oy + e.h) * T - 0.5, 0, e]);
   for (const e of ground) {
     const col = myColor(e.owner);
-    if (e.fl & 1) e.anim += dt;
     // on the ground first, under every body: shadow, owner ring, selection / hover ring
     R.unitDecor(ctx, e, col, { sel: G.sel.has(e.id) ? selCol(e) : null, hover: G.hover === e, ring: !(e.fl & (1 << 16)) || e.owner === G.me });
     if (OV.hasUnit(e.kind)) { ctx.globalAlpha = e.fl & (1 << 16) ? 0.1 : 0.28; OV.drawUnitShadow(ctx, e, now); ctx.globalAlpha = 1; }   // (the sprite is solid black)
@@ -3182,16 +3192,26 @@ function obliquePass(blds, ground, now, t, dt, vis) {
   // the fallen, playing their death poses (then gone; the ground keeps its usual mark)
   G.dying = G.dying.filter((e) => now - e.deathT < 1600);
   for (const e of G.dying) if (vis(e.x, e.y, 60)) items.push([e.y, 4, e]);
-  // trees: the terrain already shows them; one that stands in front of something drawn here (south of it, within
-  // reach of its sprite) is drawn again over it
+  // trees: the terrain already shows them; one that stands in front of something drawn here (south of it, its
+  // sprite over that thing's box) is drawn again over it: only the part over those boxes (tr.cl), unless zoomed in
+  // far enough that the crisper redrawn part would show its edge against the terrain's copy. (A fight at a forest's
+  // edge has hundreds of such trees: drawn whole, they cost more than the units.)
   if (G.treeAt) {
-    const seen = new Set();
+    const seen = new Set(), part = G.cam.z * devicePixelRatio <= 1.3;
     for (const [y, k, e] of items) {
       const x0 = Math.floor((e.isBld || e.isRes ? e.ox * T : e.x - 20) / T) - 1, x1 = Math.floor((e.isBld || e.isRes ? (e.ox + e.w) * T : e.x + 20) / T) + 1;
       const y0 = Math.floor(y / T), y1 = y0 + 2;
+      const b = e.isBld || e.isRes ? [e.ox * T - 2, (e.oy - (e.isBld ? 2 : 1.5)) * T, (e.ox + e.w) * T + 2, (e.oy + e.h) * T] : OV.unitBox(e, e.x, e.y);
       for (let ty = y0; ty <= y1; ty++) for (let tx = x0; tx <= x1; tx++) {
         const l = G.treeAt.get(ty * G.w + tx); if (!l) continue;
-        for (const tr of l) if (tr.y > y && !seen.has(tr)) { seen.add(tr); items.push([tr.y, 3, tr]); }
+        for (const tr of l) {
+          if (tr.y <= y) continue;
+          const tb = OV.treeBox(tr);
+          if (tb && (tb[0] > b[2] + 4 || tb[2] < b[0] - 4 || tb[1] > b[3] + 4 || tb[3] < b[1] - 4)) continue;      // (not over it)
+          const cl = tb && part ? [b[0] - 4, b[1] - 4, b[2] + 4, b[3] + 4] : null;
+          if (!seen.has(tr)) { seen.add(tr); tr.cl = cl; items.push([tr.y, 3, tr]); }
+          else if (tr.cl) { if (cl) { tr.cl[0] = Math.min(tr.cl[0], cl[0]); tr.cl[1] = Math.min(tr.cl[1], cl[1]); tr.cl[2] = Math.max(tr.cl[2], cl[2]); tr.cl[3] = Math.max(tr.cl[3], cl[3]); } else tr.cl = null; }
+        }
       }
     }
   }
@@ -3219,7 +3239,7 @@ function obliquePass(blds, ground, now, t, dt, vis) {
       if (e.air) obAirShadow(e, now);
       OV.drawUnit(ctx, e, myColor(e.owner), now);
       ctx.globalAlpha = 1;
-    } else OV.drawTree(ctx, e);
+    } else OV.drawTree(ctx, e, e.cl);
   }
   // what is drawn over the scene after it (and after the light, which must not dim it): the worker counts over your
   // halls, and units hidden behind a building drawn after them as a flat silhouette in the owner's colour where the
@@ -3441,6 +3461,21 @@ function drawParticles(dt, vis, pass) {
   }
   if (upd) parts.length = w;
 }
+// The walk clock of a ground unit, from the ground it is drawn covering (not from time or its nominal speed), so its
+// legs, treads and wheels keep pace with it whatever slows or speeds it: a crowd, a slow, an attack-move halt,
+// the Bloom, Stim, a late snapshot. e.walk: ground covered in the oblique art's real px (a tile north-south is 1 / S
+// real px per map px), the oblique walk phase is e.walk / stride; e.anim: the top-down art's clock, seconds at its
+// nominal speed; e.wv: the drawn speed (real px/s), smoothed over a tenth of a second.
+function walked(e, dt) {
+  const dx = e.x - (e.wx ?? e.x), dy = e.y - (e.wy ?? e.y);
+  e.wx = e.x; e.wy = e.y;
+  let d = Math.hypot(dx, dy), dr = Math.hypot(dx, dy / OB.S);
+  if (d > 2 * T) d = dr = 0;                             // a jump (blink, unload, seen again): not walked
+  e.walk = (e.walk || 0) + dr;
+  const sp = ((D.units[e.kind] && D.units[e.kind].speed) || 2) * T;
+  e.anim += d / sp;
+  if (dt > 0) e.wv = (e.wv || 0) + (dr / dt - (e.wv || 0)) * Math.min(1, dt / 0.1);
+}
 function frame(now) {
   requestAnimationFrame(frame);
   if (!G) return;
@@ -3486,6 +3521,7 @@ function frame(now) {
     const px = e.tx + (e.vx || 0) * ahead, py = e.ty + (e.vy || 0) * ahead;
     e.x = e.bx = px + (e.cx || 0) * (1 - ease);
     e.y = e.by = py + (e.cy || 0) * (1 - ease);
+    if (!e.air) walked(e, dt);
     if (e.ttf != null) {
       let dt2 = e.ttf - e.tsf; while (dt2 > Math.PI) dt2 -= R.TAU; while (dt2 < -Math.PI) dt2 += R.TAU;
       e.turret = e.tsf + dt2 * k;
@@ -3676,7 +3712,6 @@ function frame(now) {
   }
   if (!OV.on) for (const e of allUnits.filter((e) => !e.air)) {
     const col = myColor(e.owner);
-    if (e.fl & 1) e.anim += dt;
     // shadow, owner ring (not round an enemy's cloaked unit), selection / hover ring
     R.unitDecor(ctx, e, col, { sel: G.sel.has(e.id) ? selCol(e) : null, hover: G.hover === e, ring: !(e.fl & (1 << 16)) || e.owner === G.me });
     drawUnitBody(ctx, e, col, now, t, true);
@@ -3826,8 +3861,7 @@ function frame(now) {
     const fx = Math.max(0, Math.floor(vx0 / T) - 1), fy = Math.max(0, Math.floor(vy0 / T) - 1);
     const fw = Math.min(G.w, Math.ceil((vx0 + vw) / T) + 1) - fx, fh = Math.min(G.h, Math.ceil((vy0 + vh) / T) + 1) - fy;
     if (fw > 0 && fh > 0) {
-      if (G.fogSoft) ctx.drawImage(G.fogSoft, fx * 4, fy * 4, fw * 4, fh * 4, fx * T, fy * T, fw * T, fh * T);
-      else ctx.drawImage(G.fogCanvas, fx, fy, fw, fh, fx * T, fy * T, fw * T, fh * T);
+      ctx.drawImage(G.fogSoft || G.fogCanvas, fx, fy, fw, fh, fx * T, fy * T, fw * T, fh * T);
     }
   }
   // map edge
