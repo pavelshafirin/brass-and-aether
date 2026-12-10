@@ -1330,6 +1330,12 @@ function handleEvent(ev) {
       for (let i = 0; i < 6; i++) setTimeout(() => G && explosion(x + (Math.random() - 0.5) * s * 0.7, y + (Math.random() - 0.5) * s * 0.7, 26), i * 120);
       G.decals.push({ x, y, r: s * 0.55, t: now, kind: "rubble", s });
       G.ghosts.delete(id);
+    } else if (kind === "landship" || kind === "dragon") {
+      // a boss leaves a proper wreck that smoulders and fades over about 80 s (the decal "wreck", drawn in the decals
+      // pass of the frame); the oblique view keeps showing the last frame of the death pose it has just played
+      if (kind === "landship") explosion(x, y, 18 + info.radius * 20); else for (let i = 0; i < 3; i++) smoke(x, y, 3, false);
+      const ent = OV.on && OV.hasUnit(kind) ? Object.assign({}, was || { id, kind, owner }, { x, y, deathT: 1, fl: kind === "dragon" ? 1 << 23 : 0, air: false, alt: 0, lightK: 0.35 }) : null;
+      G.decals.push({ x, y, r: 70, t: now, kind: "wreck", wk: kind, life: WRECK_LIFE, face: was ? was.face || 0 : 0, col: myColor(owner), seed: Math.random() * 100, ent });
     } else if (info && info.tags.includes("mech")) {
       explosion(x, y, 18 + info.radius * 20);
       G.decals.push({ x, y, r: info.radius * T * 1.2, t: now, kind: "scrap" });
@@ -2176,6 +2182,42 @@ function bossEvent(ev) {
       for (let i = 0; i < 24; i++) { const a = Math.random() * R.TAU, s = 60 + Math.random() * 120; addP({ type: "spark", x, y, vx: Math.cos(a) * s, vy: Math.sin(a) * s, life: 0, max: 0.8, col: kind === "dragon" ? "235,225,190" : "255,200,120" }); }
       for (let i = 0; i < 10; i++) smoke(x + (Math.random() - 0.5) * 60, y + (Math.random() - 0.5) * 50, 8, kind !== "dragon");
     }
+  }
+}
+// How long a boss's wreck lasts: it lies there at full strength for the first WRECK_HOLD ms, then fades to nothing
+// (smoke thinning and the fires dying down with it). The oblique view plays the death pose for the first 1.6 s.
+const WRECK_LIFE = 82000, WRECK_HOLD = 24000, WRECK_DELAY = 1500;
+function drawWreck(d, now, dt) {
+  const age = now - d.t, fade = age < WRECK_HOLD ? 0 : (age - WRECK_HOLD) / (WRECK_LIFE - WRECK_HOLD), sec = age / 1000;
+  const heat = Math.max(0, 1 - sec / 55) * (1 - fade), obl = !!d.ent && OV.on;
+  // the ground it fell on: scorched earth round it, wider than the hull
+  ctx.globalAlpha = Math.min(1, age / 700) * (1 - fade) * 0.85;
+  const sp = R.scorchSprite(d.seed), sr = d.r * 1.7;
+  ctx.drawImage(sp, d.x - sr, d.y - sr * 0.8, sr * 2, sr * 1.6);
+  ctx.globalAlpha = (obl ? Math.min(1, Math.max(0, (age - WRECK_DELAY + 300) / 500)) : Math.min(1, age / 500)) * (1 - fade);
+  if (obl) {
+    // the last frame of the death pose, laid on the ground under the units: never picked, selected or boxed
+    d.ent.lightK = 0.35 * (1 - fade);
+    ctx.save(); ctx.translate(d.x, d.y);
+    R.wreck(ctx, d.wk, d.col, d.face, d.seed, Math.min(1, Math.max(0, (sec - 12) / 60)), heat, now / 1000, true);     // what lies round it on the ground
+    ctx.restore();
+    const al = ctx.globalAlpha;
+    ctx.globalAlpha = al * 0.28; OV.drawUnitShadow(ctx, d.ent, now); ctx.globalAlpha = al;
+    OV.drawUnit(ctx, d.ent, d.col, now);
+  } else {
+    ctx.save(); ctx.translate(d.x, d.y);
+    R.wreck(ctx, d.wk, d.col, d.face, d.seed, Math.min(1, Math.max(0, (sec - 12) / 60)), heat, now / 1000);
+    ctx.restore();
+  }
+  ctx.globalAlpha = 1;
+  if (!isVisible(d.x, d.y)) return;
+  // thin smoke from the hull or carcass (higher on the screen in the oblique view: it rises from the wreck, not the ground)
+  const k = (1 - fade) * (0.35 + 0.65 * heat), lift = obl ? 16 : 0, rr = d.wk === "dragon" ? 34 : 44;
+  if (age > 600 && Math.random() < dt * 3.2 * k) smoke(d.x + (Math.random() - 0.5) * rr, d.y - lift + (Math.random() - 0.5) * rr * 0.4, 4 + Math.random() * 3, true, 3, -9);
+  // embers at dusk and night (the day hides them), and the glow of the fires on the ground round it
+  if (typeof LIGHT !== "undefined" && LIGHT.active() && heat > 0.03) {
+    if (Math.random() < dt * 5 * heat) addP({ type: "spark", x: d.x + (Math.random() - 0.5) * rr * 1.4, y: d.y - lift * 0.5 + (Math.random() - 0.5) * rr * 0.5, vx: (Math.random() - 0.5) * 14, vy: -14 - Math.random() * 18, life: 0, max: 0.9 + Math.random() * 0.8, col: Math.random() < 0.5 ? "255,150,60" : "255,200,110" });
+    LIGHT.add(d.x, d.y - 3, d.y - 2, 70, "#ff7a30", 0.5 * heat * (0.85 + 0.15 * Math.sin(now / 90 + d.x)), { glow: false });
   }
 }
 function bossDied(kind, owner) {
@@ -3497,6 +3539,9 @@ function frame(now) {
       for (let k = 0; k < 6; k++) { const life = ((now / 1600) + k / 6) % 1; R.circle(ctx, d.x + Math.sin(k * 3.7) * d.r * 0.6, d.y + Math.cos(k * 2.1) * d.r * 0.5 - life * 14, 1.8, `rgba(200,220,110,${0.7 * (1 - life)})`); }
     } else if (d.kind === "vines") {
       for (let k = 0; k < 14; k++) { const a = k / 14 * R.TAU, r1 = d.r * (0.3 + (k % 3) * 0.25); ctx.beginPath(); ctx.moveTo(d.x, d.y); ctx.quadraticCurveTo(d.x + Math.cos(a + 0.5) * r1 * 0.6, d.y + Math.sin(a + 0.5) * r1 * 0.6, d.x + Math.cos(a) * r1, d.y + Math.sin(a) * r1); ctx.strokeStyle = "rgba(80,160,50,.8)"; ctx.lineWidth = 2; ctx.stroke(); }
+    } else if (d.kind === "wreck") {
+      drawWreck(d, now, dt);
+      ctx.globalAlpha = 1; continue;
     } else if (d.kind === "scrap") {
       // a machine's wreck: a charred hulk with buckled plates, embers and a thread of smoke for its first seconds
       const age = (now - d.t) / 1000;

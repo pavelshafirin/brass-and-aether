@@ -347,7 +347,7 @@ const OV = (() => {
     // and its sprite for a rim; once a frame (not again for a hit flash or a silhouette); a cloaked unit's lights are
     // faint and it gets no rim (that would give it away)
     if (typeof LIGHT !== "undefined" && LIGHT.active() && LIGHT.once(e)) {
-      const cloaked = e.fl & (1 << 16), dim = (list) => cloaked ? list.map((l) => Object.assign({}, l, { a: (l.a == null ? 1 : l.a) * 0.3 })) : list;
+      const cloaked = e.fl & (1 << 16), lk = e.lightK == null ? (cloaked ? 0.3 : 1) : e.lightK, dim = (list) => lk !== 1 ? list.map((l) => Object.assign({}, l, { a: (l.a == null ? 1 : l.a) * lk })) : list;
       const flat = { x: X, y: Y - bob, yaw: 0, sc: 1, z0: 0, own: e.id, bob };
       if (sp.lights) LIGHT.addLocal(dim(sp.lights), flat);
       if (liveLights) LIGHT.addLocal(dim(liveLights), Object.assign({}, flat, { z0: d.alt || 0 }));
@@ -356,7 +356,7 @@ const OV = (() => {
         try { list = lightsOf(e, now, () => d.lights(lstate())); } catch (err) { artError(e.kind, "lights", err); }
         if (list) LIGHT.addLocal(dim(list), { x: X, y: Y - bob, yaw: yawOfDir(dirOf(e.face || 0)), sc: d.sc || 1, z0: d.alt || 0, own: e.id, bob });
       }
-      if (!cloaked) LIGHT.unit(sp, X - sp.ax / sp.k, Y - sp.ay / sp.k, sp.cv.width / sp.k, sp.cv.height / sp.k, X, Y - (topOf(e) - lift(e)) * 0.5 - (d.alt ? d.alt * C : 0), e.id);
+      if (!cloaked && e.lightK == null) LIGHT.unit(sp, X - sp.ax / sp.k, Y - sp.ay / sp.k, sp.cv.width / sp.k, sp.cv.height / sp.k, X, Y - (topOf(e) - lift(e)) * 0.5 - (d.alt ? d.alt * C : 0), e.id);
     }
     e._ov = { sp, st };
     return [X - sp.ax / sp.k, Y - sp.ay / sp.k, X - sp.ax / sp.k + sp.cv.width / sp.k, Y - sp.ay / sp.k + sp.cv.height / sp.k];
