@@ -10783,7 +10783,10 @@ class CourtAI extends AI {
     // walks over and gives itself to the Bloom beside it, buying ~a minute, and a Lanternshroom is grown on that
     // Bloom to keep it for good.
     const g = this.g, me = this.pidx, p = g.players[me];
-    if ((g.tick + me * 11) % P20(40) !== 0) return;
+    // (every 2 s on a timer of its own: gated on a tick count, (tick + 11 * seat) % 60, it collided with think's own
+    // period and never ran for a normal Court in the second seat, nor for several other levels and seats)
+    if (g.tick < (this.bloom_t ?? 0)) return;
+    this.bloom_t = g.tick + P20(40);
     this.rescued = this.rescued || new Map();
     const pend = this.shroom_for;
     if (pend) {
