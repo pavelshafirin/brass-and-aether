@@ -814,8 +814,11 @@
   // walls, stays for the roof, and comes down lift by lift at the end. B = [x0, y0, x1, y1]: the walls' plan; h: its
   // height (real px); side: "back" (drawn behind the work) or "front"
   const WOOD = "#a07a48", WOODD = "#5a3e22", PLANK = "#c09860";
-  function scafTop(y, h) { return Math.max(0, Math.min(h, (31 + (y - 1) * S) / C)); }
-  // o.l, o.r: the sides (false: none, [ya, yb]: only that stretch), o.b: the back (false: none), o.wheel: [x, z]
+  // (cap: the screen rise above the footprint's back edge the scaffold may reach: the one-tile budget, less a px;
+  // a slim tower's own scaffold climbs within the tower budget: o.cap)
+  function scafTop(y, h, cap) { return Math.max(0, Math.min(h, ((cap || 31) + (y - 1) * S) / C)); }
+  // o.l, o.r: the sides (false: none, [ya, yb]: only that stretch), o.b: the back (false: none), o.wheel: [x, z],
+  // o.cap: the screen rise allowed (scafTop)
   function scaffold(p, B, h, side, o) {
     o = o || {};
     if (h < 4) return;
@@ -825,7 +828,7 @@
     const lifts = (top) => { const out = []; for (let z = z0 + lift; z <= top - 1; z += lift) out.push(z); return out; };
     if (side === "back") {
       if (o.b === false) return;
-      const hb = Math.min(h, scafTop(fy0, h));
+      const hb = Math.min(h, scafTop(fy0, h, o.cap));
       for (const x of xs) pole(x, fy0, hb);
       for (const z of lifts(hb)) p.cap(fx0, fy0, z, fx1, fy0, z, 0.4, WOOD, { ol: WOODD, lw: 0.3 });
       return;
@@ -836,9 +839,9 @@
       if (sd === false) continue;
       const ya = sd ? sd[0] + 1 : fy0, yb = sd ? Math.min(fy1, sd[1] + 3.5) : fy1, nd = Math.max(1, Math.round((yb - ya) / 22));
       const ys = Array.from({ length: nd + 1 }, (_, i) => ya + (yb - ya) * i / nd);
-      for (const y of ys) pole(x, y, Math.min(top, scafTop(y, top)));
+      for (const y of ys) pole(x, y, Math.min(top, scafTop(y, top, o.cap)));
       for (const z of lifts(top)) {
-        const yy = ys.find((y) => scafTop(y, top) >= z); if (yy == null) continue;
+        const yy = ys.find((y) => scafTop(y, top, o.cap) >= z); if (yy == null) continue;
         p.cap(x, yy, z, x, yb, z, 0.4, WOOD, { ol: WOODD, lw: 0.3, dp: [x, yb, z] });
         p.box(x + (x === fx0 ? 1.6 : -1.6), (yy + yb) / 2, z + 0.45, 1.7, (yb - yy) / 2, 0.35, PLANK, { mat: { name: "planks", scale: 0.5 }, ol: "rgba(50,34,16,.6)", lw: 0.3, dp: [x, yb, z] });
       }
@@ -2224,109 +2227,253 @@
   bld("lodge", { h: 50, hit: 22, ground: lgYard, parts: lgParts, live: lgLive, lights: lgLights, own: LG_ST, seed: 23,
     scaf: [{ B: [LG.x0, LG.y0, LG.x1, LG.y1], top: LG.zW }], smoke: [[24, 60, 34], [44, 50, 34]] });
 
-  // ================================================================== Observation Tower (2x2)
-  // A low round lookout of dressed stone on a fieldstone plinth, girdled in the owner's colour, with a brass-railed
-  // deck; the point of it is the great brass telescope on its pivot, sweeping the country, and the little keeper's
-  // hut with its chimney behind. live: the telescope sweeping, its lens glinting, the hut's smoke.
-  const WT = { cx: 30, cy: 48, r: 15, top: 24 };
-  const WT_ST = { drum: { a: 0.14, b: 0.62, mode: "clip" } };
+  // ================================================================== Observation Tower (2x2, tall)
+  // After the top-down tower (buildings/concord_b.js) and its proportions: a tall tapering lookout of cream ashlar on a
+  // fieldstone footing, belted with riveted iron bands and a stone string course, the owner's colour painted round its
+  // neck, arched windows climbing it (lit), slits on its flanks, a copper speaking tube up its east side, an oak door
+  // under a stone arch at the top of three steps with a lamp beside it and the owner's banner above. A corbelled
+  // iron gallery on brackets rings the top, a brass rail round it; on it the glazed observation room (brass mullions,
+  // warm light behind the glass), a brass drum and the verdigris dome on copper ribs with its open observatory slit,
+  // the finial and the anemometer's spindle; the flagpole, the keeper, and the point of it all: the great brass
+  // telescope on its pedestal at the rail, sweeping the country, its lens glinting (live). Behind, the little brick
+  // dynamo house under a slate lean-to in the owner's colour, its stack smoking; the dynamo and its flywheel on their
+  // bed in front of it, a coal heap, a flagged path. Slim and tall: it uses the tower budget (1.75 tiles in the middle
+  // half of its width).
+  // Built: the footing, the shaft course by course inside its scaffold, the brackets and the gallery deck, the
+  // room's frame, the dome's copper ribs and then its skin, the railing and the fittings; the telescope last.
+  // Broken: cracks and soot, panes out, the railing going, the deck scorched and burning, a breach torn in the shaft,
+  // the dome holed, the telescope jammed nose-down and at last torn off its pedestal; the anemometer stops.
+  const WT = { cx: 32, cy: 50, rb: 12, rt: 8.6, z0: 6, zs: 95, zg: 97.5, rg: 15.5, rr: 8.8, zr: 111, zd: 112.6, dr: 9.6, dh: 13.5, ta: 0.75, tr: 12.8 };
+  const WT_ST = { foot: { a: 0.08, b: 0.16, mode: "clip" }, shaft: { a: 0.15, b: 0.56, mode: "clip" }, gal: { a: 0.55, b: 0.63, mode: "clip" },
+    room: { a: 0.62, b: 0.71, mode: "clip" }, ribs: { a: 0.7, b: 0.77, mode: "clip" }, dome: { a: 0.77, b: 0.82, mode: "place" } };
+  // the shaft's radius at height z; a point on its face at angle a (0 toward the viewer, + east), height z, d out
+  const wtR = (z) => WT.rb + (WT.rt - WT.rb) * (Math.min(WT.zs, Math.max(WT.z0, z)) - WT.z0) / (WT.zs - WT.z0);
+  const wtAt = (a, z, d) => { const r = wtR(z) + (d || 0); return [WT.cx + Math.sin(a) * r, WT.cy + Math.cos(a) * r, z]; };
+  // the telescope's pedestal on the gallery, and the tube's pose: its yaw (local, from +x toward +y), elevation
+  const wtTel = () => [WT.cx + Math.sin(WT.ta) * WT.tr, WT.cy + Math.cos(WT.ta) * WT.tr, WT.zg + 5];
+  const wtAim = (t, lv) => lv >= 3 ? [2.55, -0.42] : [0.55 + Math.sin(t * 0.21) * 1.05 + Math.sin(t * 0.53 + 1) * 0.22, 0.16 + Math.sin(t * 0.31) * 0.08];
+  const wtWins = [[-0.42, 37], [0.38, 59], [-0.22, 80]];
   function wtGround(p) {
-    const { cx, cy } = WT;
-    p.poly(Array.from({ length: 24 }, (_, i) => { const a = i / 24 * TAU; return [32 + Math.cos(a) * 30.5, 42 + Math.sin(a) * 38, 0.1]; }), "#86807a", { mat: { name: "cobbles", scale: 0.85 }, frame: [[0, 0, 0.1], [1, 0, 0], [0, 1, 0]], w: 64, h: 84, ol: "rgba(40,36,30,.5)" });
-    void cx; void cy;
+    const { cx, cy } = WT, F = [[0, 0, 0.1], [1, 0, 0], [0, 1, 0]];
+    const ring = (rx, ry, ox, oy, n, wob) => Array.from({ length: n }, (_, i) => { const a = i / n * TAU, k = 1 + wob * Math.sin(a * 5 + 1.3); return [cx + ox + Math.cos(a) * rx * k, Math.min(82.5, cy + oy + Math.sin(a) * ry * k), 0.1]; });
+    // worn ground round a rough cobbled apron, a path of flags to the dynamo house
+    p.poly(ring(29.5, 33, 1, 1, 28, 0.05), "#6e6448", { ol: false, mat: { name: "earth", scale: 0.8 }, frame: F, w: 64, h: 84 });
+    p.poly(ring(23.5, 27.5, 1, 2.5, 28, 0.03), "#86807a", { mat: { name: "cobbles", scale: 0.85 }, frame: F, w: 64, h: 84, ol: "rgba(40,36,30,.5)" });
+    p.poly([[45, 35, 0.12], [53, 35, 0.12], [51, 42, 0.12], [43, 44, 0.12]], "#9a9284", { mat: { name: "ashlar", scale: 0.6 }, frame: F, w: 64, h: 84, ol: "rgba(40,36,30,.4)" });
   }
+  // a door's arch (half width w, h tall, from its top y 0 down), as the current path
+  const archPath = (c, w, h) => { c.beginPath(); c.moveTo(-w, h); c.lineTo(-w, w); c.arc(0, w, w, Math.PI, 0); c.lineTo(w, h); c.closePath(); };
   function wtParts(p, st) {
-    const col = st.col, { cx, cy, r, top } = WT, lv = dmgOf();
-    // the keeper's hut at the back-right
-    walls(p, rect(42, 14, 60, 32), 0, 10, BRICK, (ctx, w, h, i, pass) => { if (pass === 0) dress(ctx, w, h, { courses: [], quoins: false }); if (i === 2) win(ctx, w / 2 - 2.5, 2.5, 5, 5, pass); }, { mat: brick });
+    const col = st.col, { cx, cy, rb, rt, z0, zs, zg, rg, rr, zr, zd, dr, dh } = WT, lv = dmgOf();
+    // the dynamo house behind: brick under a lean-to of slate in the owner's colour, a window and a door, its stack
+    walls(p, rect(46, 21, 63, 34), 0, 12, BRICK, (ctx, w, h, i, pass) => {
+      if (pass === 0) dress(ctx, w, h, { courses: [], quoins: false });
+      if (i === 2) { win(ctx, 2.6, 3.4, 4, 5.2, pass); if (pass === 0) { ctx.fillStyle = "#d8ccb0"; ctx.fillRect(10.2, 2.4, 5.4, 9.6); ctx.fillStyle = "#3a2a1c"; ctx.fillRect(11, 3.2, 3.8, 8.8); ctx.fillStyle = "rgba(0,0,0,.3)"; for (const x of [11.9, 12.9, 13.9]) ctx.fillRect(x, 3.2, 0.25, 8.8); ctx.fillStyle = BRASS; ctx.fillRect(14.1, 7.4, 0.5, 0.5); } }
+    }, { mat: brick });
+    for (const x of [46, 63]) p.poly([[x, 21, 12], [x, 34, 12], [x, 21, 16]], BRICK, { mat: brick });
     layer(p);
-    p.gable(41, 13, 61, 33, 10, 7, col, { mat: slate(col), endCol: BRICK });
-    stack(p, 56, 18, 10, 24, 1.6, { band: 6, first: 5 });
+    ph(p, "roof");
+    p.poly([[45, 19.8, 16.8], [64, 19.8, 16.8], [64, 35.3, 11.3], [45, 35.3, 11.3]], col, { mat: slate(col), bevel: true, frame: [[45, 19.8, 16.8], [1, 0, 0], [0, 15.5, -5.5]], w: 19, h: 16.4, decor: (ctx, pass) => { if (pass) return; ctx.fillStyle = "#6a6e74"; ctx.fillRect(0, 0, 19, 1.0); ctx.fillStyle = "rgba(0,0,0,.3)"; ctx.fillRect(0, 15.2, 19, 1.2); } });
+    stack(p, 59.5, 24, 12, 31, 1.7, { band: 7, first: 4 });
     layer(p);
-    ph(p, "drum", WT_ST.drum);
-    p.vcyl(cx, cy, 0, 4, r + 5, STONED, { r1: r + 3, mat: fstone, top: "#a09888", matTop: ashlar });
-    p.vcyl(cx, cy, 4, top, r, STONE, { r1: r - 0.6, mat: ashlar, top: false, ao: 0.35, decor: (ctx, at, pass) => {
-      if (pass) return;
-      at(0.15, top - 4, (c) => { c.fillStyle = STONED; c.beginPath(); c.moveTo(-3.4, 16); c.lineTo(-3.4, 4); c.arc(0, 4, 3.4, Math.PI, 0); c.lineTo(3.4, 16); c.fill(); c.fillStyle = "#3a2416"; c.beginPath(); c.moveTo(-2.4, 16); c.lineTo(-2.4, 4.2); c.arc(0, 4.2, 2.4, Math.PI, 0); c.lineTo(2.4, 16); c.fill(); });
-      for (const a of [-0.9, 0.9]) at(a, top - 6, (c) => { c.fillStyle = STONED; c.fillRect(-1.4, -0.5, 2.8, 6); c.fillStyle = "#140c08"; c.fillRect(-0.5, 0.3, 1, 4.6); });
-      // broken: soot streaming up from the door and the slits, then a shell's breach torn out of the drum's top
-      if (lv >= 2) for (const a of lv >= 3 ? [0.15, -0.9, 0.9] : [0.9]) at(a, top - (a === 0.15 ? 4 : 6) + 6, (c) => soot(c, 0, 0, 4 + lv, 7 + lv * 2.5));
-      if (lv >= 3) at(-0.55, top - 4.6, (c) => {
-        const w = lv >= 4 ? 8.5 : 6, h = lv >= 4 ? 10 : 7, R = OB.rng(41 + lv);
+    // the dynamo on its bed before the house: copper field coils, a brass commutator, the flywheel (its spokes turn,
+    // live), a cable from the house to the tower
+    ph(p, "frame");
+    block(p, 47.5, 41.5, 60.5, 46.5, 0, 1.4, "#4a4640", { mat: ironM });
+    p.cap(50.6, 44, 4.0, 57, 44, 4.0, 2.5, COP, { spec: true, mat: copM, butt: true });
+    for (const x of [51.8, 53.6, 55.4]) p.cap(x, 44, 4.0, x + 0.5, 44, 4.0, 2.65, COPD, { ol: false, butt: true });
+    p.cap(57, 44, 4.0, 58.8, 44, 4.0, 1.5, BRASS, { spec: true, butt: true });
+    for (const x of [51.4, 56.2]) p.box(x, 44, 1.9, 0.6, 2.3, 0.6, IRONDK, { bevel: true });
+    p.cap(47.6, 44, 4.0, 50.6, 44, 4.0, 0.45, IRONDK, { spec: true });
+    p.ell(47.8, 44, 4.4, 0.55, 3.3, 3.3, BRASSDK, { spec: true });
+    p.ell(47.4, 44, 4.4, 0.25, 2.6, 2.6, "#3a3028", { flat: true, ol: false, dp: [46, 44, 4.4] });
+    p.seg(46, 26, 10, ...wtAt(2.3, 36, 0.3), "#1a1612", 0.35);
+    coal(p, 61, 52.5, 3.0);
+    layer(p);
+    // the footing, the steps up to the door
+    ph(p, "foot", WT_ST.foot);
+    p.vcyl(cx, cy, 0, z0, rb + 2.8, STONED, { r1: rb + 2, mat: fstone, top: "#8a8272", matTop: ashlar, ao: 0.4 });
+    for (let k = 0; k < 3; k++) p.box(cx, cy + rb + 2.2 + (2 - k) * 1.4, 1 + k * 2, 4.4 - k * 0.3, 1.6 + k * 0.2, 1, k % 2 ? "#a49c8c" : "#8e8676", { mat: ashlar, bevel: true, dp: [cx, cy + rb + 6 - k, k] });
+    layer(p);
+    // the shaft: the door, the windows, the flank slits (and, broken, soot and the breach), the bands, the tube
+    ph(p, "shaft", WT_ST.shaft);
+    p.vcyl(cx, cy, z0, zs, rb, "#f4dfb4", { r1: rt, mat: { name: "ashlar", a: 0.4 }, top: false, ao: 0.3, decor: (ctx, at, pass) => {
+      at(0, z0 + 13.5, (c) => {
+        if (pass) return;
+        c.fillStyle = "#d8ccb0"; archPath(c, 3.9, 13.5); c.fill();
+        c.fillStyle = "#4a3020"; archPath(c, 2.8, 13.6); c.fill();
+        c.fillStyle = "rgba(0,0,0,.35)"; for (const x of [-1.4, 0, 1.4]) c.fillRect(x - 0.12, 1.5, 0.24, 12);
+        c.fillStyle = "#2a2a2e"; c.fillRect(-2.8, 5, 5.6, 0.45); c.fillRect(-2.8, 10, 5.6, 0.45);
+        c.fillStyle = BRASS; c.beginPath(); c.arc(1.7, 8.2, 0.38, 0, TAU); c.fill();
+        c.fillStyle = "#e8dcc4"; c.fillRect(-0.8, -0.6, 1.6, 1.6);                          // the keystone
+      });
+      for (const [a, z] of wtWins) at(a, z, (c) => win(c, -1.7, 0, 3.4, 6.5, pass, { frame: "#d8ccb0" }));
+      for (const [a, z] of [[-1.15, 28], [1.15, 46], [-1.1, 66], [1.05, 84]]) at(a, z, (c) => win(c, -0.6, 0, 1.2, 4.4, pass, { square: true, frame: "#d8ccb0" }));
+      at(-0.75, 56, (c) => { if (!pass) banner(c, -1.8, 0, 3.6, 10, col); });
+      // broken: soot up from the windows, then a shell's breach torn in the shaft
+      if (!pass && lv >= 2) for (const [a, z] of wtWins.slice(0, lv >= 3 ? 3 : 1)) at(a, z - 6.5, (c) => soot(c, 0, 0, 3 + lv, 6 + lv * 2.5));
+      if (!pass && lv >= 3) at(-0.55, 74, (c) => {
+        const w = lv >= 4 ? 7.5 : 5, h = lv >= 4 ? 11 : 7.5, R = OB.rng(41 + lv);
         c.fillStyle = "#140c08"; c.beginPath(); c.moveTo(-w, -0.2);
         for (let k = 0; k <= 9; k++) { const b = k / 9 * Math.PI; c.lineTo(-Math.cos(b) * w * (0.65 + 0.35 * R()), Math.sin(b) * h * (0.7 + 0.3 * R())); }
         c.lineTo(w, -0.2); c.closePath(); c.fill();
         c.fillStyle = "rgba(200,190,170,.55)"; for (let k = 0; k < 5; k++) c.fillRect(-w + R() * w * 2, h * (0.2 + 0.7 * R()), 1.6, 0.6);
+        soot(c, 0, -0.5, w * 1.3, h * 1.2);
       });
     } });
-    p.vcyl(cx, cy, top - 6.5, top - 4.5, r - 0.1, col, { top: false, mat: ironT(col, 0.5) });
-    // the deck: scorched round a shell's hit, then littered with fallen stone (damage)
-    p.vcyl(cx, cy, top - 1, top, r + 1.5, STONED, { top: "#a8a090", mat: ashlar, topDecor: (c) => {
-      c.fillStyle = BRASSDK; c.beginPath(); c.arc(0, 0, 6.5, 0, TAU); c.arc(0, 0, 5.4, 0, TAU, true); c.fill();
-      if (lv >= 2) { const g = c.createRadialGradient(-5, 6, 1, -5, 6, 6 + lv * 2.5); g.addColorStop(0, "rgba(16,10,6,.85)"); g.addColorStop(1, "rgba(16,10,6,0)"); c.fillStyle = g; c.beginPath(); c.arc(-5, 6, 6 + lv * 2.5, 0, TAU); c.fill(); }
-    } });
-    if (lv >= 3) { const R = OB.rng(77 + lv); for (let k = 0; k < lv * 3; k++) { const a = R() * TAU, d = 4 + R() * (r - 5); p.box(cx + Math.cos(a) * d, cy + Math.sin(a) * d, top + 0.6, 0.9 + R() * 0.7, 0.7 + R() * 0.5, 0.6, k % 2 ? STONE : STONED, { ol: "rgba(20,14,10,.6)", lw: 0.3 }); } }
+    // iron bands with rivets, the stone string course, the owner's colour round the neck
+    for (const z of [19, 49]) p.vcyl(cx, cy, z, z + 2, wtR(z) + 0.35, IRONDK, { r1: wtR(z + 2) + 0.35, top: false, decor: (ctx, at, pass) => { if (pass) return; for (let a = -1.45; a <= 1.46; a += 0.26) at(a, z + 1.0, (c) => { c.fillStyle = "#a8a298"; c.fillRect(-0.28, -0.28, 0.56, 0.56); }); } });
+    p.vcyl(cx, cy, 34, 35.6, wtR(34) + 0.9, "#d8ccb0", { r1: wtR(35.6) + 0.9, top: "#e4dac4", mat: ashlar });
+    p.vcyl(cx, cy, 77, 80.6, wtR(77) + 0.25, col, { r1: wtR(80.6) + 0.25, top: false, mat: { name: "ashlar", tint: col, mode: "source-over", ta: 0.78 } });
+    // the copper speaking tube up the east side, its flanges and clips
+    const tb = wtAt(0.85, z0 + 1, 0.5), tt = wtAt(0.85, zs - 2, 0.5);
+    p.cap(...tb, ...tt, 0.45, COP, { spec: true, mat: copM });
+    for (const z of [22, 42, 62, 82]) { const q = wtAt(0.85, z, 0.5); p.cap(q[0], q[1], z - 0.4, q[0], q[1], z + 0.4, 0.7, COPD, { ol: false }); }
     layer(p);
-    // the brass railing round the deck (posts gone and rails hanging, more of them the worse it is hit)
-    ph(p, "trim");
-    const gone = [0, 0.1, 0.3, 0.55, 0.8][lv], rr = r + 0.6, ra = (a) => [cx + Math.cos(a) * rr, cy + Math.sin(a) * rr];
-    for (let i = 0; i < 16; i++) { if (OB.hash(i, lv, 31) < gone) continue; const [x, y] = ra(i / 16 * TAU); p.cap(x, y, top, x, y, top + 4, 0.3, BRASS, { ol: false }); }
-    for (let i = 0; i < 32; i++) {
-      const h = OB.hash(i, lv, 37); if (h < gone) continue;
-      const [x0, y0] = ra(i / 32 * TAU), [x1, y1] = ra((i + 1) / 32 * TAU), sag = lv >= 2 && h < gone + 0.15 ? 2.6 : 0;
-      p.cap(x0, y0, top + 4, x1, y1, top + 4 - sag, 0.35, sag ? BRASSDK : BRASS, { ol: false, spec: !sag });
+    // the gallery: iron brackets corbelled out from the shaft, the riveted deck ring, planked on top
+    ph(p, "gal", WT_ST.gal);
+    for (let i = 0; i < 14; i++) {
+      const a = i / 14 * TAU + 0.22; if (Math.cos(a) < -0.55) continue;
+      const [x0, y0] = wtAt(a, zs - 9, 0), x1 = cx + Math.sin(a) * (rg - 1.2), y1 = cy + Math.cos(a) * (rg - 1.2);
+      p.cap(x0, y0, zs - 9, x1, y1, zs - 0.4, 0.75, IRONDK, { spec: true });
+      p.cap(x0, y0, zs - 0.8, x1, y1, zs - 0.4, 0.5, IRONDK, { ol: false });
     }
-    // the telescope's pivot column (bent over when the tower is wrecked)
-    p.vcyl(cx, cy, top, top + 3, 4.2, IRONDK, { top: IRON });
-    if (lv >= 4) p.cap(cx, cy, top + 3, cx + 3.5, cy + 1.5, top + 7, 1.6, BRASSDK, { spec: true });
-    else p.cap(cx, cy, top + 3, cx, cy, top + 9, 1.6, BRASS, { spec: true });
-    sandbags(p, 6, 74, 3, 2); crate(p, 54, 70, 2.6);
+    p.vcyl(cx, cy, zs, zg, rg, IRONDK, { mat: ironM, top: "#7a6a52", matTop: { name: "planks", scale: 0.45 }, decor: (ctx, at, pass) => { if (pass) return; for (let a = -1.5; a <= 1.51; a += 0.18) at(a, zg - 1.2, (c) => { c.fillStyle = "#d8b870"; c.beginPath(); c.arc(0, 0, 0.3, 0, TAU); c.fill(); }); },
+      topDecor: (c, r) => {
+        c.strokeStyle = "rgba(30,22,14,.55)"; c.lineWidth = 0.4; c.beginPath(); c.arc(0, 0, r - 0.6, 0, TAU); c.stroke();
+        c.fillStyle = "rgba(20,14,8,.45)"; c.fillRect(-11.5, -3, 3, 4);                     // the trap to the stair
+        if (lv >= 2) { const g = c.createRadialGradient(-6, 8, 1, -6, 8, 5 + lv * 2.5); g.addColorStop(0, "rgba(16,10,6,.85)"); g.addColorStop(1, "rgba(16,10,6,0)"); c.fillStyle = g; c.beginPath(); c.arc(-6, 8, 5 + lv * 2.5, 0, TAU); c.fill(); }
+      } });
+    if (lv >= 3) { const R = OB.rng(77 + lv); for (let k = 0; k < lv * 3; k++) { const a = R() * TAU, d = rr + 1 + R() * (rg - rr - 2); p.box(cx + Math.cos(a) * d, cy + Math.sin(a) * d, zg + 0.6, 0.9 + R() * 0.7, 0.7 + R() * 0.5, 0.6, k % 2 ? STONE : STONED, { ol: "rgba(20,14,10,.6)", lw: 0.3 }); } }
+    layer(p);
+    // the observation room: brass-framed panes with warm light behind (dark openings until glazed; broken by damage),
+    // a brass drum over it
+    ph(p, "room", WT_ST.room);
+    const glazed = built(GLAZE), H = zr - zg;
+    p.vcyl(cx, cy, zg, zr, rr, "#f0d890", { top: false, emit: true, decor: (ctx, at, pass) => {
+      for (let i = -4; i <= 4; i++) {
+        const a = i * 0.36, out = !glazed || OB.hash(i + 9, lv, 53) < [0, 0.1, 0.3, 0.55, 0.85][lv];
+        at(a, zr, (c) => {
+          if (pass) { if (!out) { c.fillStyle = "rgba(255,206,120,.32)"; c.fillRect(-1.5, 1.2, 3.0, H - 2.6); } return; }
+          if (out) { c.fillStyle = "#24180e"; c.fillRect(-1.6, 0, 3.2, H); }
+          else {
+            const g = c.createLinearGradient(0, 0, 0, H); g.addColorStop(0, "#fff0c0"); g.addColorStop(1, "#d8903a"); c.fillStyle = g; c.fillRect(-1.6, 0, 3.2, H);
+            if ((i + 4) % 3 === 0) { c.fillStyle = "rgba(255,255,255,.35)"; c.beginPath(); c.moveTo(-1.2, 1.4); c.lineTo(0, 1.4); c.lineTo(-0.6, H - 2); c.lineTo(-1.4, H - 2); c.fill(); }
+          }
+          c.fillStyle = BRASSDK; c.fillRect(1.25, 0, 0.6, H); c.fillRect(-1.6, H * 0.42, 3.2, 0.45); c.fillRect(-1.6, 0, 3.2, 0.9); c.fillRect(-1.6, H - 1.3, 3.2, 1.3);
+        });
+      }
+    } });
+    p.vcyl(cx, cy, zr, zd, rr + 1.2, BRASS, { top: BRASSDK, spec: true, mat: "brass", decor: (ctx, at, pass) => { if (pass) return; for (let a = -1.5; a <= 1.51; a += 0.3) at(a, zd - 0.8, (c) => { c.fillStyle = BRASSDK; c.beginPath(); c.arc(0, 0, 0.3, 0, TAU); c.fill(); }); } });
+    layer(p);
+    // the dome: its copper ribs go up first, then the verdigris skin with the ribs proud of it, the observatory slit
+    // (lamplight inside), the finial and the anemometer's spindle; holed when the tower is badly hit
+    const mer = (a, k, d) => { const r = dr * Math.sqrt(Math.max(0, 1 - k * k)) + (d || 0); return [cx + Math.sin(a) * r, cy + Math.cos(a) * r, zd + dh * k + (d || 0) * k]; };
+    ph(p, "ribs", WT_ST.ribs);
+    for (let i = 0; i < 8; i++) { const a = i / 8 * TAU + 0.2; p.chain([0, 0.4, 0.7, 0.9, 0.99].map((k) => mer(a, k)), 0.5, 0.35, COPD); }
+    layer(p);
+    ph(p, "dome", WT_ST.dome);
+    p.dome(cx, cy, zd, dr + 0.1, dh, VERD, { spec: true, mat: { name: "copper", a: 0.3 } });
+    layer(p);
+    const vis = (a, k) => Math.cos(a) * Math.sqrt(1 - k * k) * S + k * C * 1.4 > 0.05;
+    for (let i = 0; i < 8; i++) { const a = i / 8 * TAU + 0.2; for (let j = 0; j < 4; j++) { const k0 = [0, 0.4, 0.7, 0.9][j], k1 = [0.4, 0.7, 0.9, 0.99][j]; if (!vis(a, (k0 + k1) / 2)) continue; p.cap(...mer(a, k0, 0.25), ...mer(a, k1, 0.25), 0.42, COP, { ol: COPD, lw: 0.3, spec: true }); } }
+    const sa = 0.42;                                                                  // the observatory slit
+    for (const [k0, k1] of [[0.03, 0.3], [0.3, 0.55], [0.55, 0.78]]) {
+      p.cap(...mer(sa, k0, 0.35), ...mer(sa, k1, 0.35), 1.15, "#22160c", { ol: false, dp: mer(sa, (k0 + k1) / 2, 4) });
+      for (const e of [-0.17, 0.17]) p.cap(...mer(sa + e, k0, 0.4), ...mer(sa + e, k1, 0.4), 0.28, BRASS, { ol: false, dp: mer(sa + e, (k0 + k1) / 2, 4.2) });
+    }
+    if (!lv) p.glow(...mer(sa, 0.3, 0.6), 4.5, "#ffc870", 0.45, { db: 4 });
+    if (lv >= 3) p.at(...mer(-0.35, 0.45, 0.3), (c) => {
+      const R = OB.rng(91 + lv), w = lv >= 4 ? 5 : 3.4;
+      c.scale(1, 0.8); c.fillStyle = "#120c08"; c.beginPath(); for (let k = 0; k < 10; k++) { const b = k / 10 * TAU, q = w * (0.6 + 0.4 * R()); c.lineTo(Math.cos(b) * q, Math.sin(b) * q); } c.closePath(); c.fill();
+      c.strokeStyle = COPD; c.lineWidth = 0.5; c.beginPath(); c.moveTo(-w * 0.8, -w * 0.2); c.lineTo(w * 0.7, w * 0.3); c.moveTo(-w * 0.1, -w * 0.9); c.lineTo(w * 0.2, w * 0.8); c.stroke();
+    }, { dp: mer(-0.35, 0.45, 5) });
+    p.ball(cx, cy, zd + dh + 0.7, 1.25, BRASSLT, { spec: true });
+    if (lv < 4) p.cap(cx, cy, zd + dh + 1.6, cx, cy, zd + dh + 10, 0.35, "#3a3028");
+    else p.cap(cx, cy, zd + dh + 1.6, cx + 3, cy + 1, zd + dh + 5, 0.35, "#3a3028");
+    layer(p);
+    // the railing round the gallery (posts gone and rails hanging, more of them the worse it is hit), the
+    // telescope's pedestal, the keeper, the lamp by the door
+    ph(p, "trim");
+    const gone = [0, 0.1, 0.3, 0.55, 0.8][lv], R0 = rg - 0.5, ra = (a) => [cx + Math.cos(a) * R0, cy + Math.sin(a) * R0];
+    for (let i = 0; i < 20; i++) { if (OB.hash(i, lv, 31) < gone) continue; const [x, y] = ra(i / 20 * TAU); p.cap(x, y, zg, x, y, zg + 4.4, 0.28, "#5a4a30", { ol: false }); }
+    for (const [zz, w] of [[zg + 4.4, 0.34], [zg + 2.3, 0.22]]) for (let i = 0; i < 40; i++) {
+      const h = OB.hash(i, lv, 37); if (h < gone) continue;
+      const [x0, y0] = ra(i / 40 * TAU), [x1, y1] = ra((i + 1) / 40 * TAU), sag = lv >= 2 && h < gone + 0.15 ? 2.4 : 0;
+      p.cap(x0, y0, zz, x1, y1, zz - sag, w, sag ? BRASSDK : BRASS, { ol: false, spec: !sag });
+    }
+    const [tx, ty, tz] = wtTel();
+    p.vcyl(tx, ty, zg, zg + 0.6, 2.2, IRONDK, { top: IRON });
+    for (let i = 0; i < 3; i++) { const a = i / 3 * TAU + 0.4; p.cap(tx + Math.cos(a) * 2.2, ty + Math.sin(a) * 2.2, zg + 0.5, tx, ty, tz - 2.2, 0.32, IRONDK); }
+    p.vcyl(tx, ty, tz - 2.8, tz - 1.2, 0.9, BRASSDK, { top: BRASS, spec: true });
+    if (lv < 3) fig(p, cx - 12.2, cy + 2.2, "#3a3a44", { z: zg, s: 0.95, hat: col });
+    const [lx, ly] = wtAt(0.5, 16, 0), [mx, my] = wtAt(0.5, 16, 2.4);
+    p.cap(lx, ly, 17, mx, my, 17, 0.3, IRONDK);
+    p.box(mx, my, 15.4, 0.85, 0.85, 1.3, LAMP, { emit: true, ol: "#2a2a2e", cols: { t: "#2a2a2e" } });
+    p.cone(mx, my, 16.7, 18, 1.2, "#26262a");
+    sandbags(p, 5, 75, 3, 2); crate(p, 55, 71, 2.4);
   }
+  // live: the flag, the telescope sweeping (its lens glinting), the anemometer's cups and the flywheel's spokes
+  // turning, smoke from the stack; fire and smoke when it is badly hit
   function wtLive(p, st, lv) {
-    const col = st.col, { cx, cy, top } = WT, t = lv >= 3 ? 5 : st.t;      // (jammed when the tower is badly hit)
-    // a fire on the scorched deck and smoke from the breach when it is badly hit
+    const col = st.col, { cx, cy, zg, zd, dh } = WT, t = lv >= 3 ? 5 : st.t;
+    flag(p, cx - 10.2, cy + 8.1, zg, 24, col, st.t, 9, lv);
+    stackSmoke(p, 59.5, 24, 12, 31, 0.3, lv);
+    const sp = lv >= 3 ? 0.6 : st.t * (st.work ? 5 : 2.2);
+    for (let i = 0; i < 4; i++) { const a = sp + i / 4 * TAU; p.cap(47.2, 44, 4.4, 47.2, 44 + Math.cos(a) * 2.6, 4.4 + Math.sin(a) * 2.6, 0.28, BRASSLT, { ol: false, db: 5 }); }
     if (lv >= 3) {
       const f = 0.6 + 0.4 * Math.sin(st.t * 9) * Math.sin(st.t * 3.3);
-      p.glow(cx - 5, cy + 6, top + 2, 4 + lv, "#ff8a30", 0.3 * f + 0.15, { db: 9 });
-      p.emit("ember", cx - 5, cy + 6, top + 2, 0.4 * lv); p.emit("darksmoke", cx - 5, cy + 6, top + 2, 0.35);
+      p.glow(cx - 6, cy + 8, zg + 2, 4 + lv, "#ff8a30", 0.3 * f + 0.15, { db: 9 });
+      p.emit("ember", cx - 6, cy + 8, zg + 2, 0.4 * lv); p.emit("darksmoke", cx - 6, cy + 8, zg + 2, 0.35);
+    }
+    if (lv < 4) {                                                                 // the anemometer's cups
+      const az = zd + dh + 9.4, s = lv >= 3 ? 1.1 : st.t * (st.work ? 6 : 3.5);
+      for (let i = 0; i < 3; i++) { const a = s + i / 3 * TAU, ex = cx + Math.cos(a) * 3.4, ey = cy + Math.sin(a) * 3.4; p.cap(cx, cy, az, ex, ey, az, 0.18, "#3a3028", { ol: false }); p.ball(ex, ey, az, 0.75, Math.sin(a) > 0 ? BRASSLT : BRASSDK, { ol: false }); }
     }
     if (lv >= 4) return wtFallen(p, st);
-    // (badly hit: jammed, slewed west with its nose dropped toward the ground)
-    const a = lv >= 3 ? 2.75 : t * 0.18 + Math.sin(t * 0.5) * 0.6, el = lv >= 3 ? -0.42 : 0.22 + Math.sin(t * 0.31) * 0.08, ca = Math.cos(a), sa = Math.sin(a), ce = Math.cos(el), se = Math.sin(el);
-    const pz = top + 10, F = 19, B = 12;
-    const px = (u) => [cx + ca * ce * u, cy + sa * ce * u, pz + se * u];
-    p.cap(cx - sa * 2.4, cy + ca * 2.4, top + 9, cx + sa * 2.4, cy - ca * 2.4, top + 9, 0.6, BRASSDK, { db: 10 });
-    const [bx, by, bz] = px(-B), [fx, fy, fz] = px(F), [mx, my, mz] = px(F * 0.4);
-    p.cap(bx, by, bz, fx, fy, fz, 3, BRASS, { r1: 4, spec: true, butt: true, db: 11 });
-    for (const u of [-B + 1.5, 2, F - 1.5]) { const [x, y, z] = px(u); const [x2, y2, z2] = px(u + 1); p.cap(x, y, z, x2, y2, z2, 3.2 + (u + B) / (F + B) * 1.1, u > 0 ? col : BRASSDK, { butt: true, db: 12 }); }
-    const [ex, ey, ez] = px(F + 0.6);
-    if (lv >= 3) p.ball(ex, ey, ez, 3.3, "#2a3a44", { db: 13, ol: BRASSDK });                     // (the lens shattered)
+    // the great telescope on its yoke: a brass tube tapering out to the objective, bands in brass and the owner's
+    // colour, a dew shield, a finder scope and the eyepiece; jammed nose-down when the tower is badly hit
+    const [px, py, pz] = wtTel(), [a, el] = wtAim(t, lv), ca = Math.cos(a), sa = Math.sin(a), ce = Math.cos(el), se = Math.sin(el), F = 16, B = 3.4;
+    const at = (u, v, w) => [px + ca * ce * u - sa * (v || 0) - ca * se * (w || 0), py + sa * ce * u + ca * (v || 0) - sa * se * (w || 0), pz + se * u + ce * (w || 0)];
+    for (const sd of [-1, 1]) p.cap(px, py, pz - 2.2, ...at(0, sd * 2.6, 0), 0.35, BRASSDK, { db: 10 });
+    p.cap(...at(0, -2.6), ...at(0, 2.6), 0.45, BRASSDK, { db: 10 });
+    p.cap(...at(-B), ...at(F), 1.7, BRASS, { r1: 2.6, spec: true, butt: true, db: 11 });
+    for (const [u, c2] of [[-B + 1.2, BRASSDK], [1.2, col], [F - 4, BRASSDK]]) p.cap(...at(u), ...at(u + 1), 1.85 + (u + B) / (F + B) * 0.95, c2, { butt: true, db: 12 });
+    p.cap(...at(F - 1.2), ...at(F + 1.4), 2.85, BRASSDK, { butt: true, db: 12 });
+    const [ex, ey, ez] = at(F + 1.5);
+    if (lv >= 3) p.ball(ex, ey, ez, 2.4, "#2a3a44", { db: 13, ol: BRASSDK });                    // (the lens shattered)
     else {
-      p.ball(ex, ey, ez, 3.3, "#a8d8f0", { spec: true, db: 13, emit: true, ol: BRASSDK });
-      p.glow(ex, ey, ez, 5, "#c8f0ff", 0.25 + 0.25 * Math.max(0, Math.sin(a * 2 + t)), { db: 14 });
+      p.ball(ex, ey, ez, 2.4, "#a8d8f0", { spec: true, db: 13, emit: true, ol: BRASSDK });
+      p.glow(ex, ey, ez, 5, "#c8f0ff", 0.25 + 0.3 * Math.max(0, Math.sin(a * 2 + t * 0.7)), { db: 14 });
     }
-    p.cap(mx, my, mz + 2.8, mx + ca * 5, my + sa * 5, mz + 3.2, 0.8, BRASS, { db: 13 });              // the finder scope
-    const [ix, iy, iz] = px(-B - 1); p.cap(bx, by, bz, ix, iy, iz, 0.9, "#2a2a2e", { db: 12 });       // the eyepiece
-    if (lv < 3) fig(p, cx - 6, cy - 4, "#3a3a44", { z: top, s: 0.9, hat: col });
-    stackSmoke(p, 56, 18, 10, 24, 0.3, lv);
+    p.cap(...at(1, 0, 2.8), ...at(7, 0, 2.8), 0.6, BRASS, { db: 13 });                              // the finder scope
+    p.cap(...at(2, 0, 1.6), ...at(2, 0, 2.6), 0.25, BRASSDK, { db: 13 });
+    p.cap(...at(-B), ...at(-B - 1.0), 0.7, "#2a2a2e", { db: 12 });                                   // the eyepiece
   }
-  // wrecked: the telescope torn off its pivot, lying across the deck with its nose over the edge, the lens gone
+  // wrecked: the telescope torn off its pedestal, lying across the gallery with its nose over the rail, the lens gone
   function wtFallen(p, st) {
-    const { cx, cy, top } = WT, col = st.col;
-    const a0 = [cx - 9, cy - 3, top + 3.2], a1 = [cx + 12, cy + 10, top + 0.2];
-    p.cap(...a0, ...a1, 3, BRASSDK, { r1: 3.8, butt: true, db: 11 });
+    const { zg } = WT, col = st.col, [tx, ty] = wtTel();
+    const a0 = [tx - 9, ty - 3, zg + 3.0], a1 = [tx + 8, ty + 7, zg + 0.4];
+    p.cap(...a0, ...a1, 1.7, BRASSDK, { r1: 2.6, butt: true, db: 11 });
     const at = (u) => a0.map((v, i) => v + (a1[i] - v) * u);
-    for (const u of [0.1, 0.55]) p.cap(...at(u), ...at(u + 0.05), 3.4 + u, u > 0.3 ? col : BRASSDK, { butt: true, db: 12 });
-    p.ball(...at(1.02), 3.2, "#1e2a30", { db: 13, ol: BRASSDK });
-    p.cap(...at(0.6), ...at(0.6).map((v, i) => v + [1.5, -3, 0.5][i]), 0.8, BRASS, { db: 13 });           // the finder scope, snapped
+    for (const u of [0.15, 0.55]) p.cap(...at(u), ...at(u + 0.05), 2.0 + u * 0.8, u > 0.3 ? col : BRASSDK, { butt: true, db: 12 });
+    p.ball(...at(1.03), 2.3, "#1e2a30", { db: 13, ol: BRASSDK });
+    p.cap(...at(0.6), ...at(0.6).map((v, i) => v + [1.5, -3, 0.5][i]), 0.6, BRASS, { db: 13 });           // the finder scope, snapped
   }
   function wtLights(st) {
-    const { cx, cy, r, top } = WT;
-    if ((st.dmg || 0) >= 3) return [LT(51, 33, 6, 8, Lw, 0.4), LT(cx + 2.2, cy + r + 1, 6, 10, "#ffb050", 0.4)];
-    return [LT(51, 33, 6, 8, Lw, 0.4), LT(cx + 2.2, cy + r + 1, 6, 10, "#ffb050", 0.4), LT(cx - 11, cy + 10, top - 3, 6, Lw, 0.35), LT(cx + 11, cy + 10, top - 3, 6, Lw, 0.35), LT(cx, cy, top + 5, 10, "#ffd8a0", 0.35)];
+    const { cx, cy, zg, zr } = WT, lv = st.dmg || 0;
+    const L = [LT(54.8, 34.6, 6, 8, Lw, 0.4), LT(...wtAt(0.5, 15.4, 2.6), 12, "#ffc060", 0.6)];
+    for (const [a, z] of wtWins) L.push(LT(...wtAt(a, z - 3, 0.8), 8, Lw, 0.35));
+    L.push(LT(cx, cy + 5, (zg + zr) / 2, 16, "#ffd8a0", 0.5));
+    // the lens's glint where the telescope points (it moves faster than the baked art: a live light)
+    if (lv < 3) {
+      const [px, py, pz] = wtTel(), [a, el] = wtAim(st.t || 0, lv), u = 17.5;
+      L.push(DY(LT(px + Math.cos(a) * Math.cos(el) * u, py + Math.sin(a) * Math.cos(el) * u, pz + Math.sin(el) * u, 4, "#c8f0ff", 0.45, false)));
+    }
+    return L;
   }
-  bld("watchtower", { h: 45, hit: 20, ground: wtGround, parts: wtParts, live: wtLive, lights: wtLights, own: WT_ST, seed: 25,
-    scaf: [{ B: [WT.cx - WT.r, WT.cy - WT.r, WT.cx + WT.r, WT.cy + WT.r], top: WT.top }], smoke: [[WT.cx - 4, WT.cy + 2, WT.top + 1]] });
+  bld("watchtower", { h: 140, tall: true, hit: 36, ground: wtGround, parts: wtParts, live: wtLive, lights: wtLights, own: WT_ST, seed: 25,
+    scaf: [{ B: [WT.cx - 12, WT.cy - 12, WT.cx + 12, WT.cy + 12], top: WT.zs, n: "shaft", o: { cap: 54 } }], smoke: [[WT.cx - 6, WT.cy + 8, WT.zg + 1], wtAt(-0.55, 70, 0.5)] });
 
   // a riveted barrel vault along y over x0..x1, y0..y1 on walls zw high (rise k of its half width), its crown glazed;
   // shared by the Aerodrome's hangar
