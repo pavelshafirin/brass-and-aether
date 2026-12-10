@@ -810,7 +810,11 @@ function onSnap(m) {
       if (!e.isRes || isVisible(e.x, e.y)) e.hp = hp;     // remembered amount until scouted again
       e.fl = fl; e.extra = extra; e.owner = owner; e.det = det || 0;
       e.ab = ab || null;
-      if (e.kind !== kind) { e.kind = kind; const ni = entInfo(kind); if (ni) e.maxhp = e.isBld ? ni.hp : Math.max(1, Math.round(ni.hp * hpMul(owner))); }
+      if (e.kind !== kind) {
+        const was = e.kind;
+        e.kind = kind; const ni = entInfo(kind); if (ni) e.maxhp = e.isBld ? ni.hp : Math.max(1, Math.round(ni.hp * hpMul(owner)));
+        if (e.isBld && D.buildings[was] && D.buildings[was].convert && D.buildings[was].convert.to === kind) { e.refitT = now; refitDone(e); }   // a refit finished
+      }
     }
     if (e.isBld || e.isRes) { e.x = x; e.y = y; e.ox = Math.round(x / T - e.w / 2); e.oy = Math.round(y / T - e.h / 2); }
     else { const inf = entInfo(e.kind); e.air = inf.tags.includes("air") && !(e.fl & (1 << 29)); }
@@ -3026,30 +3030,68 @@ function drawBld(e, now, t, dt) {
     R.setShotAge(e.fireT ? (performance.now() - e.fireT) / 1000 : 99); bossDraw(e);
     // fl 64 = producing / researching (not while paused for supply): each building shows its own working cue;
     // qk / qp: what it is making and how far along; wl: a temporary building's remaining life (Thornwall grows / withers)
-    const wq = e.extra && e.extra.q && !e.extra.qw ? e.extra.q[0] : null;
+    let wq = e.extra && e.extra.q && !e.extra.qw ? e.extra.q[0] : null;
+    // a refit in progress (the conversion at the front of its queue: a Foundry into a Heavy Foundry): drawn as the
+    // new building going up in the old one's place (refitTopDown here, OV's drawRefit in the oblique view)
+    const cvt = D.buildings[e.kind] && D.buildings[e.kind].convert, rf = wq && cvt && wq[0] === cvt.to ? { to: cvt.to, p: wq[1] / 100 } : null;
+    if (rf) wq = null;                                  // (not a unit on the assembly floor)
     if (OV.on && !obArt) e._box = [e.ox * T - s * 0.32, e.oy * T - s * 0.9, (e.ox + e.w) * T + s * 0.55, (e.oy + e.h) * T + s * 0.22];   // (top-down art: buildings/kit.js PAD)
-    const em = obArt ? obBuilding(e, col, now, wq) : R.building(ctx, e.kind, col, s, t + e.id, { face: e.face, fl: e.fl | (wq ? 64 : 0), ch: e.extra && e.extra.ch, cc: e.extra && e.extra.cc, dry: e.extra && e.extra.dry,
+    const em = obArt ? obBuilding(e, col, now, wq, rf) : R.building(ctx, e.kind, col, s, t + e.id, { face: e.face, fl: (e.fl & ~(rf ? 64 : 0)) | (wq ? 64 : 0), ch: e.extra && e.extra.ch, cc: e.extra && e.extra.cc, dry: e.extra && e.extra.dry,
       cp: e.extra && e.extra.cp, cc2: e.extra && e.extra.cpp != null ? myColor(e.extra.cpp) : undefined, qk: wq ? wq[0] : undefined, qp: wq ? wq[1] : 0, wl: e.extra && e.extra.wl,
       sa: e.fireT ? (performance.now() - e.fireT) / 1000 : 99, boss: e.extra,
         pg: e.kind === "gantry" && G.coop && G.coop.st ? (G.coop.st.col != null ? 2 : G.coop.st.pg / 1000) : undefined });
     R.setShotAge(99);
+    if (rf && !obArt) refitTopDown(e, col, s, t, dt, rf);
+    if (rf) refitWork(e, rf, now);
     ctx.globalAlpha = 1;
-    for (const [px, py, inten] of em) {
-      if (inten < 0) { if (Math.random() < -inten * dt * 30) steam(e.ox * T + px, e.oy * T + py); }
+    for (const [px, py, inten, kind] of em) {
+      if (kind === "spark" || kind === "ember") { if (Math.random() < inten * dt * 5) sparks(e.ox * T + px, e.oy * T + py, kind === "ember" ? 1 : 2, kind === "ember" ? "255,140,60" : "255,225,170"); }
+      else if (inten < 0) { if (Math.random() < -inten * dt * 30) steam(e.ox * T + px, e.oy * T + py); }
       else if (Math.random() < inten * dt * 5) smoke(e.ox * T + px, e.oy * T + py, 5 * inten + 2, inten > 0.9, 4, -14);
     }
     if (!(obArt && OB.BUILDINGS[e.kind].dmgArt)) bldDamage(e, s, dt);      // (oblique art that draws its own damage: README)
   }
   ctx.restore();
 }
+// a refit, top-down (ctx at the building's corner): the new building rises inside the old from the ground up, as a
+// building does while it is built, inside a timber scaffold (Concord) or a ring of motes (Court) that goes at the
+// end, with welding flashes and sparks at the rising edge
+function refitTopDown(e, col, s, t, dt, rf) {
+  const p = Math.max(0, Math.min(1, rf.p)), h = s * 2.2 * Math.max(0.03, p), court = D.buildings[rf.to].faction === "court";
+  ctx.save(); ctx.beginPath(); ctx.rect(-60, s - h, s + 120, h + 10); ctx.clip();
+  R.building(ctx, rf.to, col, s, t + e.id, { face: e.face, fl: 0 });
+  ctx.restore();
+  if (court) { for (let i = 0; i < 4; i++) R.circle(ctx, s * (0.15 + 0.23 * i), s - h * 0.4 - Math.sin(t * 3 + i) * 3, 3, "rgba(170,240,150,.7)"); return; }
+  if (p < 0.95) { ctx.globalAlpha = Math.min(1, (0.95 - p) * 12); R.scaffold(ctx, s, Math.min(1, p * 1.2 + 0.15)); ctx.globalAlpha = 1; }
+  if (p < 0.95 && Math.random() < dt * 6 && entVisible(e)) {
+    const x = e.ox * T + s * (0.15 + Math.random() * 0.7), y = e.oy * T + s - Math.min(h, s * 0.95) * (0.3 + Math.random() * 0.7);
+    sparks(x, y, 3, "200,225,255"); LIGHT.add(x, y, y + 8, 30, "#b0d0ff", 0.6);
+  }
+}
+// a refit's work sounds while it goes on (both views), as a building's hammering while it is built
+function refitWork(e, rf, now) {
+  if (now > (e.hamT || 0) && entVisible(e)) { e.hamT = now + 500 + Math.random() * 1100; sfxAt(D.buildings[rf.to].faction === "court" ? "build_court" : "build_concord", e.x, e.y); }
+}
+// its last moment, in both views: the kind has changed (onSnap) and the new part stands, with a burst of steam,
+// sparks and dust round it and a flash of light
+function refitDone(e) {
+  if (!entVisible(e)) return;
+  const s = e.w * T, x0 = e.ox * T, y0 = e.oy * T - (OV.on ? s * 0.25 : 0);
+  for (let i = 0; i < 14; i++) steam(x0 + s * (0.2 + Math.random() * 0.75), y0 + s * (0.2 + Math.random() * 0.7));
+  for (let i = 0; i < 4; i++) sparks(x0 + s * (0.3 + Math.random() * 0.6), y0 + s * (0.3 + Math.random() * 0.6), 6, "255,220,150");
+  for (let i = 0; i < 5; i++) smoke(x0 + s * Math.random(), e.oy * T + s * (0.6 + Math.random() * 0.4), 7, false, (Math.random() - 0.5) * 20, -10);
+  LIGHT.flash(e.x, e.y, e.y + s / 2, s * 1.2, "#ffd8a0", 0.8, 600);
+  sfxAt(D.buildings[e.kind].faction === "court" ? "morph" : "build_concord", e.x, e.y);
+}
 // an oblique building drawn by OV: its live overlays' emitters come back as [x, y, intensity] relative to its corner
-function obBuilding(e, col, now, wq) {
+function obBuilding(e, col, now, wq, rf) {
   ctx.restore();
   if (e.fl & (1 << 16)) ctx.globalAlpha = e.owner === G.me ? 0.5 : 0.35 + 0.2 * Math.sin(now / 1000 * 8);
-  const [box, em] = OV.drawBuilding(ctx, e, col, now, { work: !!wq || !!(e.fl & 64) });
+  const [box, em] = OV.drawBuilding(ctx, e, col, now, { work: !!wq || !!(e.fl & 64), refit: rf });
   e._box = box;
   ctx.save(); ctx.translate(e.ox * T, e.oy * T);
-  return em.map(([x, y, kind, n]) => [x - e.ox * T, y - e.oy * T, kind === "steam" ? -(n || 0.6) : (n || 0.6)]);
+  // (sparks and embers fly as sparks, not puffs of smoke: [x, y, intensity, kind])
+  return em.map(([x, y, kind, n]) => [x - e.ox * T, y - e.oy * T, kind === "steam" ? -(n || 0.6) : (n || 0.6), kind]);
 }
 // damage: soot on the walls below two-thirds health, a smoking fire below half, a blaze below a quarter (in the
 // oblique view the fires sit on the front wall, which is where the eye looks for them)

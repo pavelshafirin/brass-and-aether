@@ -590,6 +590,47 @@ const OV = (() => {
     sp = bakeBld(d, n, Object.assign(bldState(d, null, col, n), { stage: "cons", p: step / CONS_STEPS, hz }), (p, st) => d.consBody(p, st));
     return put(key, sp);
   }
+  // a refit, baked in steps like construction: the target kind's refitBody(p, st) at st.p (README: Refits)
+  function refitSprite(to, col, n, step, force) {
+    const key = "br|" + to + "|" + col + "|" + n + "|" + step + gradeKey();
+    let sp = lookup(key, force);
+    if (sp !== undefined) return sp;
+    const d = OB.BUILDINGS[to];
+    sp = bakeBld(d, n, Object.assign(bldState(d, null, col, n), { stage: "refit", p: step / CONS_STEPS }), (p, st) => d.refitBody(p, st));
+    return put(key, sp);
+  }
+  // A building being converted into another kind (the sim's conversion in its queue; o.refit = { to, p (0..1) }) whose
+  // target has a refitBody: that at this step, and its refit(p, st) live drawing over it. The old building's live
+  // overlay (its smoke, its furnace) and baked lamps go on meanwhile. Returns as drawBuilding. (A conversion into a
+  // kind without refitBody, a tower's, is drawn as the old building until the kind changes: its gun works on.)
+  function drawRefit(ctx, e, col, now, o, d, n, v, X, Y) {
+    const to = o.refit.to, dt = OB.BUILDINGS[to], r = Math.max(0, Math.min(1, o.refit.p)), emits = [];
+    const lit = typeof LIGHT !== "undefined" && LIGHT.active() && LIGHT.once(e);
+    const st = Object.assign(bldState(dt, e, col, n), { stage: "refit", p: r, t: now / 1000 + (e.id || 0), work: !!o.work, fl: e.fl || 0, face: e.face || 0,
+      aim: OB.yawOf(e.face || 0), since: 99, extra: e.extra, hp: 1, dmg: 0, from: e.kind });
+    const overlay = (fn, s2) => {
+      const p = new OB.Pen(ctx, 1, X, Y, "lit");
+      try { fn(p, s2); } catch (err) { artError(to, "refit", err); }
+      p.flush();
+      for (const m of p.emits) emits.push([X + m.w[0], Y + m.w[1] * S - m.w[2] * C, m.kind, m.n]);
+      if (lit && p.lights.length) LIGHT.addLocal(p.lights, { x: X, y: Y, own: e.id });
+    };
+    const step = Math.round(r * CONS_STEPS);
+    let sp = refitSprite(to, col, n, step, false), used = step;
+    for (let k = step - 1; !sp && k >= 0; k--) { sp = get("br|" + to + "|" + col + "|" + n + "|" + k + gradeKey()); used = k; }
+    if (!sp) { sp = refitSprite(to, col, n, step, true); used = step; }
+    st.pq = used / CONS_STEPS;
+    ctx.drawImage(lightSprite(sp.cv), X - sp.ax / sp.k, Y - sp.ay / sp.k, sp.cv.width / sp.k, sp.cv.height / sp.k);
+    const x0 = X - sp.ax / sp.k, y0 = Y - sp.ay / sp.k;
+    e._obT = [sp, y0, null, 0];
+    if (lit && sp.lights) LIGHT.addLocal(sp.lights, { x: X, y: Y, own: e.id });
+    // the part that stays keeps its lamps (the old body's baked lights, when that sprite is at hand)
+    const ob = get("b|" + e.kind + "|" + col + "|" + n + "|" + v + "|0" + gradeKey());
+    if (lit && ob && ob.lights) LIGHT.addLocal(ob.lights, { x: X, y: Y, own: e.id });
+    if (d.live) overlay((p, s2) => d.live(p, s2), Object.assign({}, st, { stage: "done", p: 1 }));
+    if (dt.refit) overlay((p, s2) => dt.refit(p, s2), st);
+    return [[x0, y0, x0 + sp.cv.width / sp.k, y0 + sp.cv.height / sp.k], emits];
+  }
   function bldTurret(kind, col, dir, st, force) {
     const key = "bt|" + kind + "|" + col + "|" + dir + "|" + st.pose + "|" + st.i;
     let sp = lookup(key, force);
@@ -665,6 +706,7 @@ const OV = (() => {
       p.flush();
       return [[x0, y0, x0 + w, y0 + h], []];
     }
+    if (o.refit && !o.ghost && !o.mask && OB.BUILDINGS[o.refit.to] && OB.BUILDINGS[o.refit.to].refitBody) return drawRefit(ctx, e, col, now, o, d, n, v, X, Y);
     const sp = o.ghost ? (bldSprite(e.kind, col, n, v, false) || bldSprite(e.kind, col, n, v, true)) : bldSpriteDmg(e.kind, col, n, v, dmg);
     const w = sp.cv.width / sp.k, h = sp.cv.height / sp.k, x0 = X - sp.ax / sp.k, y0 = Y - sp.ay / sp.k;
     ctx.drawImage(lightSprite(sp.cv), x0, y0, w, h);
@@ -969,7 +1011,7 @@ const OV = (() => {
   return {
     get on() { return on; }, set on(v) { setOn(v); }, toggle() { setOn(!on); return on; }, onChange(f) { listeners.push(f); },
     get tod() { return todForce || todMap; }, get todForced() { return todForce; }, setMapTod, cycleTod, setTod, TODS, TOD_THEME, TOD_MAP,
-    dmgOf, CONS_STEPS, consSprite, artError, drawState,
+    dmgOf, CONS_STEPS, consSprite, refitSprite, artError, drawState,
     S, C, DIRS, BUDGET, AIR_ALT,
     hasUnit, hasBld, hasProp, alt, lift, topOf, hitZ, dirOf, yawOfDir,
     beginFrame, get K() { return K; }, setScale, walkPhase, walking, strideOf, unitSprite, unitShadow, unitState, spriteFor, drawUnit, drawUnitShadow, muzzle,

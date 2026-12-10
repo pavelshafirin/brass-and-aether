@@ -155,6 +155,15 @@ key includes the step; `st.stage === "cons"`, `st.hz` the height cap for that st
 sprite while the building goes up; `cons(p, st)` (if any) is drawn live over it with the exact progress. A step not yet
 baked shows the latest baked step below it until the frame's bake budget reaches it.
 
+**Refits.** A building converted into another kind (data `convert`: the Steam Foundry into a Heavy Foundry; the sim
+keeps the conversion in the queue, then changes the kind with no event) is drawn by the *target* kind's
+`refitBody(p, st)` (`st.stage === "refit"`, `st.p` the refit's progress in 21 steps, baked like construction, key
+`br|`) with `refit(p, st)` live over it, and the old kind's `live` overlay meanwhile. `bld_concord.js` builds both
+with `refitOf` / `refitLiveOf` from `{ keep, from, to, scaf }`: the parts that stay, the old part taken down through the
+stage pen, the new part raised in a scaffold. A target without `refitBody` (a tower's) is drawn as the old building until
+the kind changes. When the kind changes, `game.js` (`refitDone`) gives a burst of steam
+and sparks. Top-down, `refitTopDown` in `game.js` does the same with the top-down art and `R.scaffold`.
+
 **Damage.** `body(p, st)` is baked once per damage bucket reached (lazily): `st.dmg` = 0 at 80 % health or more, 1 from
 60 %, 2 from 40 %, 3 from 20 %, 4 below 20 % (`st.hp` is a representative fraction while baking). `live` and `lights`
 get the same `st.dmg` and the exact `st.hp`. Set `dmgArt: true` once the art draws its damage: until then the game lays
