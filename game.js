@@ -3018,7 +3018,7 @@ function obliquePass(blds, ground, now, t, dt, vis) {
     if (e.fl & 1) e.anim += dt;
     // on the ground first, under every body: shadow, owner ring, selection / hover ring
     R.unitDecor(ctx, e, col, { sel: G.sel.has(e.id) ? selCol(e) : null, hover: G.hover === e, ring: !(e.fl & (1 << 16)) || e.owner === G.me });
-    if (OV.hasUnit(e.kind)) { ctx.globalAlpha = e.fl & (1 << 16) ? 0.3 : 1; OV.drawUnitShadow(ctx, e, now); ctx.globalAlpha = 1; }
+    if (OV.hasUnit(e.kind)) { ctx.globalAlpha = e.fl & (1 << 16) ? 0.1 : 0.28; OV.drawUnitShadow(ctx, e, now); ctx.globalAlpha = 1; }   // (the sprite is solid black)
     items.push([e.y, 1, e]);
   }
   for (const e of G.ents.values()) if (e.isRes && OV.hasProp(e.kind) && vis(e.x, e.y, 60)) items.push([(e.oy + e.h) * T - 1, 2, e]);
