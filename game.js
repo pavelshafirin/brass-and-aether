@@ -122,6 +122,7 @@ function initLobby() {
   $("mFull").onclick = () => { goFullscreen(); toggleMenu(false); };
   $("mLock").onclick = () => { LOCK.setPref(!LOCK.pref); toggleMenu(true); };
   $("mView").onclick = () => { OV.toggle(); toggleMenu(true); };
+  $("mBars").onclick = () => { BARS.all = !BARS.all; try { localStorage.setItem("ba.bars", BARS.all ? "all" : "hurt"); } catch (e) {} toggleMenu(true); };
   $("mVol").value = SFX.volume;
   $("mVol").oninput = (e) => { SFX.setVolume(+e.target.value); };
   // two-step confirmation inside the menu (native confirm() popups are blocked in some browsers)
@@ -682,6 +683,7 @@ function toggleMenu(show, keepPaused) {
     $("mFull").textContent = document.fullscreenElement ? "Exit Fullscreen" : "Fullscreen (unlocks all hotkeys)";
     $("mLock").textContent = "Keep cursor inside the game: " + (LOCK.pref ? "On" : "Off");
     $("mView").textContent = "View: " + (OV.on ? "Oblique" : "Top-down") + " (\\)";
+    $("mBars").textContent = "Health bars: " + (BARS.all ? "Always" : "When hurt or selected");
     LOCK.release();   // use the real cursor inside menus (sliders etc.)
   }
 }
@@ -2831,9 +2833,11 @@ function hitFlash(e, col, now, t) {
   R.unit(ctx, e.kind, col, e.anim + e.id, e.fl, t + e.id * 0.37, e.turret != null ? e.turret - e.face : 0);
   ctx.globalCompositeOperation = op; ctx.globalAlpha = a;
 }
-// a unit's health bar shows while it is hurt, selected or under the cursor, or for everything while Alt is held
-// (a selection of more than 20 shows only the hurt ones' bars, or a big army is a carpet of bars)
-function showBar(e) { return e.hp < e.maxhp || (G.sel.has(e.id) && G.sel.size <= 20) || G.hover === e || G.keys.Alt || (e.isBld && e.extra && e.extra.p !== undefined); }
+// health bars show on everything by default (the owner's choice); the menu can switch them to "when hurt or selected",
+// where a bar shows while the thing is hurt, selected or under the cursor, or for everything while Alt is held
+// (a selection of more than 20 then shows only the hurt ones' bars, or a big army is a carpet of bars)
+const BARS = { all: (() => { try { return localStorage.getItem("ba.bars") !== "hurt"; } catch (e) { return true; } })() };
+function showBar(e) { return BARS.all || e.hp < e.maxhp || (G.sel.has(e.id) && G.sel.size <= 20) || G.hover === e || G.keys.Alt || (e.isBld && e.extra && e.extra.p !== undefined); }
 // a range ring on the ground: a soft fill fading to a dashed rim
 function rangeRing(x, y, r, rgb, a) {
   ctx.save();
@@ -3495,7 +3499,7 @@ function frame(now) {
     }
   }
   // health bars
-  // (only while hurt, selected or hovered, or all of them while Alt is held, so a calm army isn't a sea of bars)
+  // (on everything, or only while hurt, selected or hovered: see showBar)
   for (const e of [...blds, ...units]) {
     if (!showBar(e)) continue;
     const f = e.hp / e.maxhp, cons = e.isBld && e.extra && e.extra.p !== undefined;
