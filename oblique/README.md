@@ -59,7 +59,10 @@ You draw with `p`, already set up: its transform is a stack (`p.push()`, `p.pop(
 | `mark(name, x, y, z)` | a named point (muzzles, launch points): see Muzzles |
 | `emit(kind, x, y, z, n)` | (buildings' `live`) ask the game for lasting smoke (`"smoke"`) or steam (`"steam"`) particles there |
 
-`o.dp` / `o.db` adjust the depth sort when two pieces overlap wrongly. Decoration is painted in two passes: `pass 0`
+`o.dp` / `o.db` adjust the depth sort when two pieces overlap wrongly. A building's flat ground (a `poly` with every point
+below z 0.8: a yard, a plot, a path) is baked into a ground layer under the rest, with the shadow, and graded like the
+terrain at dusk and night, so it is not lit brighter than the ground round it (`o.gnd: false` keeps a flat piece with
+the body). Decoration is painted in two passes: `pass 0`
 under the light (paint, texture, windows' frames), `pass 1` over it (lamplight, glowing runes).
 
 **Materials** (`o.mat`): `"brick"`, `"ashlar"`, `"fieldstone"`, `"slate"`, `"copper"`, `"iron"`, `"planks"`,
@@ -91,6 +94,7 @@ zoom steps), never per game frame, so detail is cheap at run time; keep frame co
 | `poses` | `{ name: { n: frames, dur: seconds, loop } }` (defaults: idle 4 × 2.4 s loop, walk 8 loop, attack 4 × 0.3 s, death 6 × 0.9 s, any other name: a cast) |
 | `weapons` | `{ weaponName: markName }`: which mark each weapon fires from (default `"muzzle"`) |
 | `variant(e)` | extra state baked as separate sprites: a turret's angle to the hull (`ironclad`), a mode (`boar` charging); `e.obW` is the weapon of the unit's latest shot (set when its muzzle is asked for) |
+| `over` | `{ variant: "back front top" }`: variants that are not baked as a whole new set of sprites but laid over the plain body (a worker's load). The art sets `p.part = "back"` (or `"front"`, `"top"`) round what only that variant draws and back to `null` after; the view bakes those parts alone (cheap) and draws "back" behind the body when the unit faces the viewer and over it when it faces away, "front" over it facing the viewer, "top" always over it. Lights given inside a part are not used. |
 | `castPose` | the pose a cast plays (default `"cast"` or the first non-standard pose) |
 | `casts` | `{ abilityName: poseName }`: a pose per ability (the sim's `cast` event names it: `e.castAb`), e.g. `{ thornwall: "wall", bloomheal: "bloom" }` |
 | `poses.morph` | played instead of `death` when a Sprig gives itself to a building or to the Bloom (`e.morph`) |
@@ -135,6 +139,8 @@ z up**; n = size × 32. `st = { col, n, s (tiles), D, t, work, fl, face, since, 
 | `tall` | a slim tower held to the tower budget |
 | `hit` | where shots aimed at it land (real px) |
 | `muzzle: [x, y, z]` | a fixed muzzle for a building without a turret |
+
+The game puts a building's health bar and production bubble just above the top of what it drew (its opaque pixels).
 
 **The building's state** `st`: `col` (owner), `n` (footprint px), `s` (tiles), `D` (depth, real px), `stage` (`"done"` or
 `"cons"`), `p` (construction 0..1), `hz` (construction: the height cap now), `dmg` (0..4, see Damage), `hp` (0..1 exact),
@@ -273,6 +279,11 @@ Boiler Overdrive aura); Syndicate trains: engine (gatling), wagon, gunwagon (tur
 
 **3. Concord buildings** (`bld_concord.js`): hall, tenement, pump (sits on a vent), barracks, academy, foundry,
 heavyfoundry, works, tower, lodge, aerodrome, watchtower, mine (1×1, hidden from enemies), cannontower, dock, slipway.
+
+Props (`OB.prop(kind, { draw, live, liveBake, box, shadowA })`): `live(p, st)` is drawn every frame over the sprite;
+with `liveBake: { n, period }` it is instead baked with the sprite into n frames of a loop of `period` seconds
+(`live(p, { v, t, layer })` is called for layer `"add"`, glows added onto the sprite, then `"over"`), so a prop's
+moving parts cost one drawImage a frame. The aether vent does this.
 
 **4. Court buildings, neutral and Syndicate buildings, props** (`bld_court.js`, `props.js`): heartgrove,
 lanternshroom, bulb (1×1), glade, moonwell, sanctum, hollow, den, eyrie, mooneyrie, thornspitter, watcher (Quillspire,
