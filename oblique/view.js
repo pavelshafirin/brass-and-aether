@@ -354,6 +354,9 @@ const OV = (() => {
     const sp = propSprite(kind, v, K, false) || propSprite(kind, v, K, true);
     s = s || 1;
     ctx.drawImage(sp.cv, x - sp.ax / sp.k * s, y - sp.ay / sp.k * s, sp.cv.width / sp.k * s, sp.cv.height / sp.k * s);
+    // a prop's moving parts (an aether vent's pulse and vapour), drawn every frame over its sprite
+    const d = OB.PROPS[kind];
+    if (d && d.live) { const p = new OB.Pen(ctx, s, x, y, "lit"); d.live(p, { v, t: performance.now() / 1000 }); p.flush(); }
     return [x - sp.ax / sp.k * s, y - sp.ay / sp.k * s, x + (sp.cv.width - sp.ax) / sp.k * s, y + (sp.cv.height - sp.ay) / sp.k * s];
   }
   // the terrain painter's tree in the oblique view (R.terrain calls it through opts.tree): species sp, variant v,
