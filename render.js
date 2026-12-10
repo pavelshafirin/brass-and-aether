@@ -6506,7 +6506,102 @@ const R = (() => {
   // squat; rings and shadows on the ground are ellipses), so the client flattens each unit by this much before turning
   // it to its facing: a tank facing the camera looks shorter than one crossing the screen, like its ring.
   const TILT = 0.86;
-  return { TILT, setBoss: bossSet, setRiderAge: (a) => { riderAge = a; }, setShotAge: (a) => { shotAge = a; }, setAim: (rel, age) => { aimRel = rel; aimAge = age; }, bloomLayer, terrain, obTree, mapPreview, minimap, coal, vent, unit, unitScale, muzzleOf, unitDecor, airShadow, hpBar, scorchSprite, building, scaffold, icon, resIcon, circle, ellipse, line, rrect, gear, shade, C, TAU };
+  // The wreck a boss leaves, seen from above (the ground mark of the Landship and the Elder Dragon once their death is
+  // over): drawn at the boss's place, turned to its facing. bone 0..1: how far it has rotted and burnt down (the
+  // dragon's flesh gives way to ribs and scales), heat 0..1: how much of the fire is left in it, t: seconds, for the
+  // flicker, extras: only what lies round the body (the oblique view draws the body itself). Everything is dark and scorched; the owner's colour survives only as charred paint.
+  function wreck(ctx, kind, col, face, seed, bone, heat, t, extras) {
+    let sd = Math.floor(seed * 1000) % 2147483647 || 7;
+    const rnd = () => { sd = (sd * 48271) % 2147483647; return sd / 2147483647; };
+    const char = mix("#26211e", col, 0.12), charDk = shade(char, -0.5), steel = "#4a4a50", brass = "#6e5a3a";
+    ctx.save(); ctx.rotate(face);
+    const soot = (rx, ry) => { ctx.save(); ctx.translate(0, 2); ctx.scale(1, ry / rx); const g = ctx.createRadialGradient(0, 0, rx * 0.3, 0, 0, rx); g.addColorStop(0, "rgba(14,10,8,.55)"); g.addColorStop(1, "rgba(14,10,8,0)"); circle(ctx, 0, 0, rx, g); ctx.restore(); };   // soot and oil spread round it, soft at the edge
+    const glow = (x, y, r, a) => { const g = ctx.createRadialGradient(x, y, 1, x, y, r); g.addColorStop(0, `rgba(255,${150 + 60 * Math.sin(t * 9 + x) | 0},50,${a})`); g.addColorStop(1, "rgba(255,90,20,0)"); circle(ctx, x, y, r, g); };
+    if (kind === "landship") {
+      soot(92, 58);                                 // soot and oil spread round it
+      // the stern half, still on its tracks, and the bow half slewed round and sunk on one side
+      if (!extras) for (const [ox, oy, rot, x0, x1] of [[-8, -4, -0.07, -58, 4], [14, 7, 0.14, 4, 58]]) {
+        ctx.save(); ctx.translate(ox, oy); ctx.rotate(rot);
+        for (const s2 of [-1, 1]) {
+          const y0 = s2 > 0 ? 19 : -34;
+          rrect(ctx, x0, y0, x1 - x0, 15, 6, "#161517", "#08080a", 1.1);
+          for (let x = x0 + 3; x < x1; x += 7) line(ctx, x, y0 + 1, x, y0 + 14, "#2c2b2f", 2, "butt");
+        }
+        rrect(ctx, x0, -20, x1 - x0, 40, 3, char, "#0a0807", 1.3);
+        rrect(ctx, x0 + 3, -16, x1 - x0 - 6, 32, 2, charDk);
+        for (let i = 0; i < 5; i++) line(ctx, x0 + 6 + rnd() * (x1 - x0 - 12), -14 + rnd() * 28, x0 + 6 + rnd() * (x1 - x0 - 12), -14 + rnd() * 28, i % 2 ? brass : steel, 1.6);
+        line(ctx, x0 + 2, 0, x1 - 2, 0, mix("#3a2c26", col, 0.3), 3, "butt");          // the owner's band, burnt
+        ctx.restore();
+      }
+      // the break: a jagged black rent with the last fire in it
+      if (!extras) { ctx.beginPath(); ctx.moveTo(-3, -24);
+      for (let i = 1; i <= 8; i++) ctx.lineTo(-3 + (i % 2 ? 7 : -3) + rnd() * 3, -24 + i * 6);
+      ctx.lineTo(10, 26); ctx.lineTo(14, -24); ctx.closePath(); ctx.fillStyle = "#0a0706"; ctx.fill(); }
+      if (heat > 0.02 && !extras) { glow(3, -8, 20, 0.55 * heat); glow(7, 12, 16, 0.45 * heat); }
+      // the funnels, toppled over the side, and the turret lying beside the hull
+      if (!extras) for (const [x, y, a, w] of [[-8, 44, 0.35, 34], [-34, -46, -0.5, 30]]) {
+        ctx.save(); ctx.translate(x, y); ctx.rotate(a);
+        rrect(ctx, -w / 2, -5, w, 10, 3, "#2a2623", "#0a0807", 1); line(ctx, -w / 2 + 2, -1.5, w / 2 - 2, -1.5, "#4a423a", 1.6);
+        ellipse(ctx, w / 2, 0, 3, 5, "#0a0807"); line(ctx, -w * 0.15, -5, -w * 0.15, 5, col, 2, "butt");
+        ctx.restore();
+      }
+      if (!extras) { ctx.save(); ctx.translate(44, 49); ctx.rotate(0.5);
+      circle(ctx, 0, 0, 14, steel, "#0a0807", 1.3); circle(ctx, 0, 0, 9, "#2a2826"); circle(ctx, 0, 0, 3.5, "#0c0b0a");
+      line(ctx, 8, 0, 34, -3, "#38383d", 4, "butt"); line(ctx, 8, 0, 34, -3, "#0a0a0c", 1.2, "butt");   // the barrel
+      ctx.restore(); }
+      for (let i = 0; i < 12; i++) {                                                    // plates and wreckage thrown out
+        const a = rnd() * 6.283, r = 52 + rnd() * 34, w = 4 + rnd() * 8, h = 3 + rnd() * 5;
+        ctx.save(); ctx.translate(Math.cos(a) * r * 1.2, Math.sin(a) * r * 0.8); ctx.rotate(rnd() * 6.28);
+        rrect(ctx, -w / 2, -h / 2, w, h, 1, i % 3 === 0 ? mix("#3a2c26", col, 0.3) : i % 3 === 1 ? steel : brass, "#0a0807", 0.8);
+        ctx.restore();
+      }
+    } else {
+      // the Elder Dragon, fallen: sprawled on its side, wings crumpled, neck curled, tail trailing. Flesh dims as bone grows.
+      const flesh = 1 - 0.55 * bone, boneA = 0.25 + 0.75 * bone, boneC = "#d8c8a0";
+      soot(78, 50);
+      const base = mix("#3d342c", col, 0.28), dark = shade(base, -0.55), mem = shade(col, -0.6);
+      if (extras) {                                                                     // torn membrane and a few ribs on the ground beside the carcass
+        ctx.save(); ctx.globalAlpha *= flesh;
+        for (let i = 0; i < 4; i++) { ctx.save(); ctx.translate((rnd() - 0.5) * 120, (rnd() - 0.5) * 70); ctx.rotate(rnd() * 6.28); ctx.beginPath(); ctx.moveTo(0, 0); ctx.lineTo(10 + rnd() * 8, -3); ctx.lineTo(7, 7 + rnd() * 4); ctx.closePath(); ctx.fillStyle = mem; ctx.fill(); ctx.strokeStyle = "#0a0706"; ctx.lineWidth = 0.8; ctx.stroke(); ctx.restore(); }
+        ctx.restore();
+        ctx.save(); ctx.globalAlpha *= boneA;
+        for (let i = 0; i < 5; i++) { ctx.save(); ctx.translate(-30 + rnd() * 60, -26 + rnd() * 52); ctx.rotate(rnd() * 6.28); ctx.beginPath(); ctx.moveTo(0, 0); ctx.quadraticCurveTo(4, -6, 12, -5); ctx.strokeStyle = boneC; ctx.lineWidth = 1.6; ctx.stroke(); ctx.restore(); }
+        ctx.restore();
+      }
+      if (!extras) { ctx.save(); ctx.globalAlpha *= flesh;
+      for (const s2 of [-1, 1]) {                                                       // wings: torn membrane over broken finger bones
+        const sx = 4, sy = s2 * 12, pts = [[sx, sy], [-6, s2 * 34], [-26, s2 * 46 + rnd() * 6], [-40, s2 * 30], [-34, s2 * 18], [-46, s2 * 12 + 4], [-20, s2 * 9]];
+        ctx.beginPath(); ctx.moveTo(pts[0][0], pts[0][1]); for (const p of pts.slice(1)) ctx.lineTo(p[0], p[1]); ctx.closePath();
+        ctx.fillStyle = mem; ctx.fill(); ctx.strokeStyle = "#0a0706"; ctx.lineWidth = 1.1; ctx.stroke();
+        for (const p of [pts[1], pts[2], pts[3]]) line(ctx, sx, sy, p[0], p[1], dark, 1.5);
+      }
+      for (const [x, y, a] of [[12, -15, -0.6], [12, 16, 0.9], [-12, -17, 0.5], [-12, 18, -0.8]]) { ctx.save(); ctx.translate(x, y); ctx.rotate(a); ellipse(ctx, 6, 0, 9, 3.4, base, "#0a0706", 0.9); for (const k of [-1, 0, 1]) line(ctx, 14, k * 2, 18, k * 3, "#1a1208", 1.2); ctx.restore(); }
+      ctx.beginPath(); ctx.moveTo(-26, -3);                                             // the tail, curled round
+      ctx.bezierCurveTo(-52, -4, -66, -22, -60, -34); ctx.lineTo(-56, -33); ctx.bezierCurveTo(-60, -20, -48, -7, -26, 6); ctx.closePath();
+      ctx.fillStyle = base; ctx.fill(); ctx.strokeStyle = "#0a0706"; ctx.lineWidth = 1; ctx.stroke();
+      ellipse(ctx, 0, 0, 33, 16, base, "#0a0706", 1.3);                                 // the body
+      ellipse(ctx, 2, 5, 26, 8, mix("#8a6a4a", "#2a2018", 0.6));
+      for (let i = 0; i < 7; i++) { const x = -22 + i * 6.5; ellipse(ctx, x, -9 + (i % 2) * 1.5, 2.4, 1.4, "#2a2018"); }   // scorched scales
+      ctx.beginPath(); ctx.moveTo(26, -3);                                              // the neck, curled to the side, and the head
+      ctx.bezierCurveTo(44, -8, 56, 4, 52, 20); ctx.lineTo(46, 18); ctx.bezierCurveTo(48, 6, 40, 4, 26, 6); ctx.closePath();
+      ctx.fillStyle = base; ctx.fill(); ctx.strokeStyle = "#0a0706"; ctx.lineWidth = 1; ctx.stroke();
+      ctx.save(); ctx.translate(49, 24); ctx.rotate(1.9);
+      ellipse(ctx, 0, 0, 8, 5, base, "#0a0706", 1); ellipse(ctx, 8, 0, 6, 3.2, shade(base, 0.05), "#0a0706", 0.8);
+      line(ctx, -3, -4, -11, -10, boneC, 2.2); line(ctx, -3, 4, -11, 8, boneC, 2.2); circle(ctx, 1.5, -2, 1.1, "#0c0806");
+      ctx.restore();
+      ctx.restore(); }
+      // the bones: ribs under the torn side, the spine, and loose scales, clearer as the flesh goes
+      ctx.save(); ctx.globalAlpha *= boneA;
+      if (!extras) for (let i = 0; i < 7; i++) { const x = -16 + i * 5.2; ctx.beginPath(); ctx.moveTo(x, -4); ctx.quadraticCurveTo(x + 2, -14, x - 3, -19); ctx.strokeStyle = boneC; ctx.lineWidth = 1.6; ctx.stroke(); }
+      if (!extras) for (let i = 0; i < 9; i++) circle(ctx, -22 + i * 6, 1, 1.6, boneC, "#4a4030", 0.5);
+      for (let i = 0; i < 14; i++) { const a = rnd() * 6.283, r = 30 + rnd() * 34; ellipse(ctx, Math.cos(a) * r, Math.sin(a) * r * 0.7, 2.6, 1.7, i % 2 ? "#4a3c2c" : "#6a5030", "#1a1208", 0.6); }
+      ctx.restore();
+      if (heat > 0.02 && !extras) { glow(-4, 4, 18, 0.4 * heat); glow(30, -2, 12, 0.3 * heat); }
+    }
+    ctx.restore();
+  }
+
+  return { TILT, setBoss: bossSet, setRiderAge: (a) => { riderAge = a; }, setShotAge: (a) => { shotAge = a; }, setAim: (rel, age) => { aimRel = rel; aimAge = age; }, bloomLayer, terrain, obTree, mapPreview, minimap, coal, vent, unit, unitScale, muzzleOf, unitDecor, airShadow, hpBar, scorchSprite, wreck, building, scaffold, icon, resIcon, circle, ellipse, line, rrect, gear, shade, C, TAU };
 })();
 
 // ---------- co-op missions: the rail lines, painted as their own layer onto a finished terrain canvas (game.js
