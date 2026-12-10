@@ -248,13 +248,18 @@
     // its light at dusk and night (baked with the sprite): the fissure's cold blaze over the crust and whatever stands near
     if (p.light) { p.light(cx, cy, 4, 90, "#8fd0ff", 0.85); p.light(cx, cy, 2, 30, "#f0fcff", 0.6, { glow: false }); }
   }
+  // (baked by the view into 24 frames of a loop with the sprite under them, the glows (layer "add") added onto it and
+  // the vapour (layer "over") over it; so everything here repeats every VENT_P seconds)
+  const VENT_P = 3.5, VW = TAU / VENT_P;
   function ventLive(p, st) {
-    const t = st.t, { cx, cy } = VT, pu = 0.55 + 0.45 * Math.sin(t * 1.8);
+    const t = st.t, { cx, cy } = VT, pu = 0.55 + 0.45 * Math.sin(t * VW);
     p.sort = false;
-    p.glow(cx, cy, 1, 30, "#8fd0ff", 0.3 + 0.2 * pu);
-    p.glow(cx, cy, 2, 12, "#f0fcff", 0.4 + 0.3 * pu);
-    for (const [x, y] of [[cx - 30, cy - 12], [cx + 27, cy - 18], [cx + 32, cy + 12], [cx - 25, cy + 18]]) p.glow(x, y, 8, 7, "#a8e0ff", 0.25 + 0.15 * Math.sin(t * 2.3 + x));
-    p.puffs(cx, cy, 2, t, 5, { rise: 46, size: 5, rate: 0.35, drift: 6 });
+    if (st.layer !== "over") {
+      p.glow(cx, cy, 1, 30, "#8fd0ff", 0.3 + 0.2 * pu);
+      p.glow(cx, cy, 2, 12, "#f0fcff", 0.4 + 0.3 * pu);
+      for (const [x, y] of [[cx - 30, cy - 12], [cx + 27, cy - 18], [cx + 32, cy + 12], [cx - 25, cy + 18]]) p.glow(x, y, 8, 7, "#a8e0ff", 0.25 + 0.15 * Math.sin(t * VW * 2 + x));
+    }
+    if (st.layer !== "add") p.puffs(cx, cy, 2, t * VW, 5, { rise: 46, size: 5, rate: 1 / TAU, drift: 6 });
   }
-  OB.prop("vent", { draw: vent, live: ventLive, box: [64, 124, 14], shadowA: 0.2 });
+  OB.prop("vent", { draw: vent, live: ventLive, liveBake: { n: 24, period: VENT_P }, box: [64, 124, 14], shadowA: 0.2 });
 })();

@@ -185,6 +185,36 @@ const OV = (() => {
   }
   function frameOf(pose, P, f) { const i = P.loop ? Math.floor(f * P.n) % P.n : Math.min(P.n - 1, Math.floor(f * P.n)); return { pose, i, f: P.n > 1 ? (P.loop ? i / P.n : i / (P.n - 1)) : 0, n: P.n, dur: P.dur || 1 }; }
   function variantOf(d, e) { return d.variant && e ? String(d.variant(e)) : ""; }
+  // Overlays (README: `over`): a variant listed in def.over is not baked as a whole new set of sprites; the plain body
+  // is drawn and the variant's own parts (what the art draws with p.part set: a carried load) are baked apart, small
+  // and cheap, and laid with it: "back" behind the body when it faces the viewer and over it when it faces away,
+  // "front" over it facing the viewer (hidden facing away), "top" always over it.
+  const overOf = (d, v) => v && d.over && d.over[v] ? d.over[v] : null;
+  const bodyVar = (d, v) => overOf(d, v) ? "" : v;
+  const facesViewer = (dir) => dir > 0 && dir < DIRS / 2;          // (1 .. 4 south, toward the viewer .. 7)
+  function overSprite(kind, col, dir, st, v, part) {
+    const key = "uo|" + kind + "|" + col + "|" + dir + "|" + st.pose + "|" + st.i + "|" + v + "|" + part;
+    let sp = lookup(key, false);
+    if (sp !== undefined) return sp;
+    const d = OB.UNITS[kind], [hw, up, dn] = ubox(d), a = d.alt || 0;
+    sp = bake(hw * 2, up + dn + a * C, hw, up + a * C, K, (p) => {
+      p.only = part;
+      p.tr(0, 0, a); p.rz(yawOfDir(dir)); if (d.sc) p.sc(d.sc);
+      d.draw(p, drawState(d, col, dir, st, v));
+    });
+    return put(key, sp);
+  }
+  // draw a unit's overlay parts that go before (when = 0) or after (1) its body
+  function drawOver(ctx, d, kind, col, dir, st, v, when, X, Y) {
+    const parts = overOf(d, v); if (!parts) return;
+    const fv = facesViewer(dir);
+    for (const part of parts.split(" ")) {
+      const w = part === "back" ? (fv ? 0 : 1) : part === "front" ? (fv ? 1 : -1) : 1;
+      if (w !== when) continue;
+      const sp = overSprite(kind, col, dir, st, v, part);
+      if (sp) ctx.drawImage(sp.cv, X - sp.ax / sp.k, Y - sp.ay / sp.k, sp.cv.width / sp.k, sp.cv.height / sp.k);
+    }
+  }
   // the state handed to a unit's draw(p, s): which pose, how far through it, its owner's colour, the facing
   function drawState(d, col, dir, st, v) {
     return { pose: st.pose, f: st.f, i: st.i, n: st.n, t: st.f * (st.dur || 1), col, dir, yaw: yawOfDir(dir), v, air: !!d.alt };
@@ -215,7 +245,7 @@ const OV = (() => {
   // the sprite to show for e now, falling back to frame 0 of the pose, then to idle, when the bake budget is spent
   // (fallbacks without baking: frame 0 of the pose, the idle pose, the next facings, the plain variant)
   function spriteFor(e, col, now, shadow) {
-    const d = OB.UNITS[e.kind], dir = dirOf(e.face || 0), v = variantOf(d, e);
+    const d = OB.UNITS[e.kind], dir = dirOf(e.face || 0), ov = variantOf(d, e), v = bodyVar(d, ov);
     let st = unitState(e, d, now);
     if (!shadow) noteSeen(e.kind, col);
     // a shadow changes little from frame to frame: one frame for idle and attack, every other one of a walk
@@ -231,7 +261,7 @@ const OV = (() => {
       for (const [dr, s2, vv] of tries) if ((sp = cached(shadow, e.kind, col, dr, s2, vv))) break;
     }
     if (!sp) sp = f(e.kind, col, dir, st, v, true);
-    return { sp, st, dir, d };
+    return { sp, st, dir, d, ov: ov !== v ? ov : "" };
   }
   function cached(shadow, kind, col, dir, st, v) {
     return get(shadow ? "us|" + kind + "|" + dir + "|" + st.pose + "|" + st.i + "|" + v : "u|" + kind + "|" + col + "|" + dir + "|" + st.pose + "|" + st.i + "|" + v);
@@ -296,13 +326,15 @@ const OV = (() => {
   // draw a unit's oblique sprite with its ground point at (x, y) map px (the ctx is in the world transform). The
   // shadow goes in drawUnitShadow, before every body (so no shadow falls across a unit in front).
   function drawUnit(ctx, e, col, now, x, y) {
-    const { sp, st, d } = spriteFor(e, col, now, false);
+    const { sp, st, d, dir, ov } = spriteFor(e, col, now, false);
     const ly = lift(e) - alt(e) * C * (d.alt ? 1 : 0);     // art with its own `alt` is baked at that height
     const bob = e.air ? Math.sin(now / 1000 * 1.6 + e.id) * 1.5 : 0;
     const X = x == null ? e.x : x, Y = (y == null ? e.y : y) - (e.air ? ly : 0) + bob;
+    if (ov) drawOver(ctx, d, e.kind, col, dir, st, ov, 0, X, Y);
     ctx.drawImage(sp.cv, X - sp.ax / sp.k, Y - sp.ay / sp.k, sp.cv.width / sp.k, sp.cv.height / sp.k);
+    if (ov) drawOver(ctx, d, e.kind, col, dir, st, ov, 1, X, Y);
     let ls = null;
-    const lstate = () => ls || (ls = Object.assign(drawState(d, col, dirOf(e.face || 0), st, variantOf(d, e)), { now: now / 1000, e }));
+    const lstate = () => ls || (ls = Object.assign(drawState(d, col, dir, st, variantOf(d, e)), { now: now / 1000, e }));
     let liveLights = null;
     if (d.live) {
       const p = new OB.Pen(ctx, 1, X, Y - (d.alt ? d.alt * C : 0), "lit");
@@ -348,7 +380,7 @@ const OV = (() => {
     const d = OB.UNITS[e.kind]; if (!d) return null;
     e.obW = weapon;                                    // the weapon of its latest shot, for art whose variant shows it
     if (d.muzzleAt) { const r = d.muzzleAt(e, weapon, x1, y1, x2, y2); if (r) return r; }
-    const name = (d.weapons && d.weapons[weapon]) || "muzzle", dir = dirOf(e.face || 0), v = variantOf(d, e);
+    const name = (d.weapons && d.weapons[weapon]) || "muzzle", dir = dirOf(e.face || 0), v = bodyVar(d, variantOf(d, e));
     const P = poseOf(d, "attack"), st = frameOf("attack", P, 0);
     const sp = unitSprite(e.kind, col || "#888", dir, st, v, true);
     let m = sp.marks[name] || sp.marks.muzzle;
@@ -366,19 +398,39 @@ const OV = (() => {
   const dmgOf = (hp) => hp >= 0.8 ? 0 : hp >= 0.6 ? 1 : hp >= 0.4 ? 2 : hp >= 0.2 ? 3 : 4;
   // bake a building drawing (body, or consBody at a step) with its shadow under it: the shadow first, flattened onto
   // the ground at the building's own alpha, then the drawing over it
+  // The ground the art lays flat (a yard, a plot: pen polys on the ground) is drawn into a layer of its own under the
+  // rest, with the shadow, and at dusk and night graded like the terrain (lighting.js: the ground is lit darker than
+  // what stands on it), so a yard is not brighter than the ground round it. The grade is part of the sprite's key.
+  const gradeNow = () => typeof LIGHT !== "undefined" && LIGHT.groundRatio() || null;
+  let gkFor = null, gkMemo = "";
+  function gradeKey() {
+    const f = (typeof LIGHT !== "undefined" ? LIGHT.quality : "") + (todForce || todMap);
+    if (f !== gkFor) { gkFor = f; const c = gradeNow(); gkMemo = c ? "|g" + c.map(Math.round).join(",") : ""; }
+    return gkMemo;
+  }
   function bakeBld(d, n, st, fn) {
     const B = bldBox(d, n);
     return bake(n + B.pl + B.pr, n + B.up + B.dn, B.pl, B.up, Math.min(K, 3), (p, g) => {
-      g.save(); g.globalAlpha = 1;
-      const sc = canvas(g.canvas.width, g.canvas.height), sg = sc.getContext("2d");
+      const W = g.canvas.width, H = g.canvas.height, gc = canvas(W, H), gg = gc.getContext("2d");
+      gg.lineJoin = "round";
+      const sc = canvas(W, H), sg = sc.getContext("2d");
       fn(new OB.Pen(sg, p.k, p.ox, p.oy, "shadow"), Object.assign({}, st, { shadow: true }));
-      g.globalAlpha = d.shadowA == null ? 0.3 : d.shadowA; g.drawImage(sc, 0, 0); g.restore();
+      gg.globalAlpha = d.shadowA == null ? 0.3 : d.shadowA; gg.drawImage(sc, 0, 0); gg.globalAlpha = 1;
+      p.gctx = gg;
       fn(p, st);
+      p.flush();
+      const c = gradeNow();
+      if (c) {
+        const out = canvas(W, H), og = out.getContext("2d");
+        og.drawImage(gc, 0, 0); og.globalCompositeOperation = "multiply"; og.fillStyle = OB.css(c); og.fillRect(0, 0, W, H);
+        og.globalCompositeOperation = "destination-in"; og.drawImage(gc, 0, 0);
+        g.save(); g.globalCompositeOperation = "destination-over"; g.drawImage(out, 0, 0); g.restore();
+      } else { g.save(); g.globalCompositeOperation = "destination-over"; g.drawImage(gc, 0, 0); g.restore(); }
     });
   }
   function bldSprite(kind, col, n, v, force, dmg) {
     dmg = dmg || 0;
-    const key = "b|" + kind + "|" + col + "|" + n + "|" + v + "|" + dmg;
+    const key = "b|" + kind + "|" + col + "|" + n + "|" + v + "|" + dmg + gradeKey();
     let sp = lookup(key, force);
     if (sp !== undefined) return sp;
     const d = OB.BUILDINGS[kind];
@@ -388,13 +440,13 @@ const OV = (() => {
   // a damaged body: this bucket's sprite, else (out of bake budget) a lighter bucket already baked, else baked now
   function bldSpriteDmg(kind, col, n, v, dmg) {
     let sp = bldSprite(kind, col, n, v, false, dmg);
-    for (let k = dmg - 1; !sp && k >= 0; k--) sp = get("b|" + kind + "|" + col + "|" + n + "|" + v + "|" + k);
+    for (let k = dmg - 1; !sp && k >= 0; k--) sp = get("b|" + kind + "|" + col + "|" + n + "|" + v + "|" + k + gradeKey());
     return sp || bldSprite(kind, col, n, v, true, dmg);
   }
   // construction, baked in steps (README: Construction): consBody(p, st) at st.p rounded to the nearest 1/20
   const CONS_STEPS = 20;
   function consSprite(kind, col, n, step, force) {
-    const key = "bc|" + kind + "|" + col + "|" + n + "|" + step;
+    const key = "bc|" + kind + "|" + col + "|" + n + "|" + step + gradeKey();
     let sp = lookup(key, force);
     if (sp !== undefined) return sp;
     const d = OB.BUILDINGS[kind], hz = Math.min((d.h || 60) * step / CONS_STEPS, (BUDGET.hall * T + 6 * S) / C - 6);
@@ -451,11 +503,12 @@ const OV = (() => {
       if (d.consBody) {
         const step = Math.round(Math.max(0, Math.min(1, cons)) * CONS_STEPS);
         let sp = consSprite(e.kind, col, n, step, false), used = step;
-        for (let k = step - 1; !sp && k >= 0; k--) { sp = get("bc|" + e.kind + "|" + col + "|" + n + "|" + k); used = k; }
+        for (let k = step - 1; !sp && k >= 0; k--) { sp = get("bc|" + e.kind + "|" + col + "|" + n + "|" + k + gradeKey()); used = k; }
         if (!sp) { sp = consSprite(e.kind, col, n, step, true); used = step; }
         st.pq = used / CONS_STEPS;                                                        // the step the body shown was baked at
         const w = sp.cv.width / sp.k, h = sp.cv.height / sp.k, x0 = X - sp.ax / sp.k, y0 = Y - sp.ay / sp.k;
         ctx.drawImage(sp.cv, x0, y0, w, h);
+        if (!o.mask) e._obT = [sp, y0, null, 0];
         const lit = typeof LIGHT !== "undefined" && LIGHT.active() && LIGHT.once(e);
         if (lit && sp.lights) LIGHT.addLocal(sp.lights, { x: X, y: Y, own: e.id });
         if (d.cons) {
@@ -479,6 +532,7 @@ const OV = (() => {
     const w = sp.cv.width / sp.k, h = sp.cv.height / sp.k, x0 = X - sp.ax / sp.k, y0 = Y - sp.ay / sp.k;
     ctx.drawImage(sp.cv, x0, y0, w, h);
     const emits = [];
+    if (!o.mask) e._obT = [sp, y0, null, 0];
     if (o.mask) {                                                   // (a silhouette's mask: the body and turret only)
       if (d.turret) {
         const dir = dirOf(e.face || 0), ts = bldTurret(e.kind, col, dir, turretState(e, d, now), false) || bldTurret(e.kind, col, dir, { pose: "idle", i: 0, f: 0, n: 1 }, false);
@@ -494,6 +548,7 @@ const OV = (() => {
       const ts = bldTurret(e.kind, col, dir, st, false) || bldTurret(e.kind, col, dir, { pose: "idle", i: 0, f: 0, n: 1 }, true);
       const [tx, ty] = turretAt(e, d.turret);
       ctx.drawImage(ts.cv, tx - ts.ax / ts.k, ty - ts.ay / ts.k, ts.cv.width / ts.k, ts.cv.height / ts.k);
+      e._obT[2] = ts; e._obT[3] = ty - ts.ay / ts.k;
       if (lit && ts.lights) LIGHT.addLocal(ts.lights, { x: X + d.turret.at[0], y: Y + d.turret.at[1] * S, z0: d.turret.at[2], own: e.id });
     }
     if ((d.live || (lit && d.lights)) && !o.ghost) {
@@ -558,14 +613,31 @@ const OV = (() => {
     });
     return put(key, sp);
   }
+  // a frame of a prop's baked live loop: its sprite with the live drawing over it at that moment (the "add" layer, its
+  // glows, added; then the "over" layer), or null (not baked yet and no budget left: the plain sprite this frame)
+  function propFrame(kind, v, i, base) {
+    const key = "pl|" + kind + "|" + v + "|" + i;
+    let sp = lookup(key, false);
+    if (sp !== undefined) return sp;
+    const d = OB.PROPS[kind], L = d.liveBake, t = i / L.n * L.period;
+    sp = bake(base.cv.width / base.k, base.cv.height / base.k, base.ax / base.k, base.ay / base.k, base.k, (p, g) => {
+      g.drawImage(base.cv, 0, 0);
+      p.sort = false;
+      for (const layer of ["add", "over"]) { d.live(p, { v, t, layer }); p.flush(); }
+    });
+    sp.lights = base.lights;
+    return put(key, sp);
+  }
   // a prop's sprite drawn with its ground point at (x, y), scaled by s
   function drawProp(ctx, kind, v, x, y, s) {
-    const sp = propSprite(kind, v, K, false) || propSprite(kind, v, K, true);
+    const base = propSprite(kind, v, K, false) || propSprite(kind, v, K, true);
     s = s || 1;
-    ctx.drawImage(sp.cv, x - sp.ax / sp.k * s, y - sp.ay / sp.k * s, sp.cv.width / sp.k * s, sp.cv.height / sp.k * s);
-    // a prop's moving parts (an aether vent's pulse and vapour), drawn every frame over its sprite
+    // a prop's moving parts (an aether vent's pulse and vapour): with liveBake { n, period } baked into n frames of a
+    // loop (live(p, { v, t, layer }) draws layer "add", the glows, and "over", the rest), else drawn every frame
     const d = OB.PROPS[kind];
-    if (d && d.live) { const p = new OB.Pen(ctx, s, x, y, "lit"); d.live(p, { v, t: performance.now() / 1000 }); p.flush(); }
+    const sp = d && d.liveBake && base.k === K ? propFrame(kind, v, Math.floor((performance.now() / 1000 % d.liveBake.period) / d.liveBake.period * d.liveBake.n) % d.liveBake.n, base) || base : base;
+    ctx.drawImage(sp.cv, x - sp.ax / sp.k * s, y - sp.ay / sp.k * s, sp.cv.width / sp.k * s, sp.cv.height / sp.k * s);
+    if (d && d.live && !d.liveBake) { const p = new OB.Pen(ctx, s, x, y, "lit"); d.live(p, { v, t: performance.now() / 1000 }); p.flush(); }
     // and its light (a vent's glow), if the art gives one (p.light in its drawing, or lights({ v, t }))
     if (d && sp.lights && typeof LIGHT !== "undefined" && LIGHT.active()) LIGHT.addLocal(sp.lights, { x, y, yaw: 0, sc: s });
     if (d && d.lights && typeof LIGHT !== "undefined" && LIGHT.active()) {
@@ -600,6 +672,15 @@ const OV = (() => {
     if (treeH[vv] != null) return treeH[vv];
     const sp = propSprite("tree", vv, 2, true), top = opaqueTop(sp.cv, 0, sp.cv.width);
     return (treeH[vv] = (sp.ay - top) / 2);
+  }
+  // the screen y (map px) of the top of what a building last drew (its body and turret, opaque pixels), or null: where
+  // the game puts its health bar and production bubble, just clear of the roof
+  const spTop = (sp) => sp.otop != null ? sp.otop : (sp.otop = opaqueTop(sp.cv, 0, sp.cv.width) / sp.k);
+  function bldTop(e) {
+    const b = e._obT; if (!b) return null;
+    let y = b[1] + spTop(b[0]);
+    if (b[2]) y = Math.min(y, b[3] + spTop(b[2]));
+    return y;
   }
   // the first row from the top with an opaque pixel in columns x0..x1 of a canvas
   function opaqueTop(cv, x0, x1) {
@@ -739,7 +820,7 @@ const OV = (() => {
     S, C, DIRS, BUDGET, AIR_ALT,
     hasUnit, hasBld, hasProp, alt, lift, topOf, hitZ, dirOf, yawOfDir,
     beginFrame, get K() { return K; }, setScale, unitSprite, unitShadow, unitState, spriteFor, drawUnit, drawUnitShadow, muzzle,
-    bldSprite, bldTurret, drawBuilding, consDefault, propSprite, drawProp, terrainTree, drawTree, treeHeight, opaqueTop,
+    bldSprite, bldTurret, drawBuilding, bldTop, consDefault, propSprite, drawProp, terrainTree, drawTree, treeHeight, opaqueTop,
     beginBoxes, addBox, endBoxes, unitBox, pick, center, silhouette,
     measure, measureFallback, frameTime, timing, clear() { cache.clear(); old = null; pixels = 0; seen.clear(); preHi.length = 0; preLo.length = 0; preBg.length = 0; },
     prebakeKinds, bakeAhead,

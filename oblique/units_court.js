@@ -150,8 +150,11 @@
     // the basket on its back, woven, with what it carries
     p.push(); p.tr(-2.9, 0, 4.0); p.ry(-0.2);
     p.vcyl(0, 0, -2.6, 2.4, 2.1, "#9a7a4a", { r1: 2.5, mat: { name: "wicker", a: 0.9 }, top: "#3a2812", ao: 0.5, dp: [-1, 0, 0] });
+    // (the load is an overlay part, baked apart and laid over the plain body: `over` below)
+    p.part = "back";
     if (s.v === "c") for (const [x, y, z] of [[0.3, -0.6, 2.7], [-0.5, 0.7, 2.8], [0.6, 0.8, 2.5]]) p.ell(x, y, z, 0.9, 0.9, 0.75, "#1c1a1e", { spec: true, dp: [0, 0, 6] });
     if (s.v === "a") { p.ell(0, 0, 2.5, 1.7, 1.7, 0.6, "#a0fff0", { emit: true, dp: [0, 0, 6] }); p.glow(0, 0, 3.2, 5.5, "#80f0e0", 0.55, { dp: [0, 0, 7] }); p.light(0, 0, 3.2, 18, "#80f0e0", 0.4); }
+    p.part = null;
     p.pop();
     p.cap(-1.0, -1.6, 4.8, -2.6, -1.9, 6.4, 0.3, "#3a2812", { flat: true, ol: false });   // basket strap
     p.ell(0.1, 0, 2.6, 2.2, 2.5, 3.1, bark, { mat: { name: "bark", a: 0.6 } });   // bark body
@@ -191,7 +194,7 @@
     }
     if (dead) motes(p, q.dead, col, 12, 12, 3, "#7aa04a");
   }
-  OB.unit("sprig", { draw: sprig, sc: 1.25, top: 11, hit: 6, stride: 15, variant: (e) => e.fl & 4 ? "c" : e.fl & 8 ? "a" : "",
+  OB.unit("sprig", { draw: sprig, sc: 1.25, top: 11, hit: 6, stride: 15, variant: (e) => e.fl & 4 ? "c" : e.fl & 8 ? "a" : "", over: { c: "back", a: "back" },
     state: (e, now) => (e.fl & 64) && !(e.fl & 1) && !(e.fireT && now - e.fireT < 1500) ? { pose: "work", f: (now / 1000 / 0.8 + e.id * 0.31) % 1 } : null,
     poses: { idle: { n: 4, dur: 2.2, loop: true }, walk: { n: 8, loop: true }, attack: { n: 4, dur: 0.6 }, work: { n: 4, dur: 0.8, loop: true }, death: { n: 5, dur: 1.0 }, morph: { n: 6, dur: 1.4 } } });
 

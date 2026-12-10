@@ -2971,6 +2971,10 @@ function bldDamage(e, s, dt) {
 // pick box clear in the oblique view
 function bldOver(e) {
   if (!OV.on) return 0;
+  // (oblique art: from the top of what it drew, its opaque pixels, so a bar sits just clear of every roof; the sprite's
+  // box has room above the art and differs from kind to kind)
+  const top = OV.hasBld(e.kind) && e._obT ? OV.bldTop(e) : null;
+  if (top != null) return Math.max(0, e.oy * T - top);
   if (e._box) return Math.max(0, e.oy * T - e._box[1] - 8);
   return e.w * T * (OV.hasBld(e.kind) ? 0.9 : 0.75);
 }
@@ -2985,7 +2989,7 @@ function satLabels(blds) {
   ctx.font = "bold 12px Cinzel, serif"; ctx.textBaseline = "middle";
   const items = parts.map(([ic, n, full, c]) => ({ txt: `${ic} ${n}/${full}`, c, st: n > full ? "#ffb060" : n === full ? "#9f9" : "#fff" }));
   const w = items.reduce((a, it) => a + ctx.measureText(it.txt).width + 12, 0);
-  let x = e.x - w / 2, y = e.oy * T - (OV.on ? bldOver(e) + 16 : 34);
+  let x = e.x - w / 2, y = e.oy * T - (OV.on ? bldOver(e) + 24 : 34);           // (clear of the health bar over the roof)
   R.rrect(ctx, x - 4, y - 9, w + 4, 18, 5, "rgba(15,12,8,.72)", "rgba(236,208,138,.5)", 1);
   for (const it of items) {
     ctx.fillStyle = it.c; ctx.fillText(it.txt.slice(0, 1), x + 2, y);

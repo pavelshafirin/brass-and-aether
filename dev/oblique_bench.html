@@ -112,6 +112,7 @@ function showUnits() {
 // ------------------------------------------------------------------ buildings
 function bldAt(g, kind, col, ox, oy, o, face) {
   const b = D.buildings[kind];
+  OV.beginFrame(Z);                       // (a fresh bake budget per picture, as each game frame has: no stand-ins)
   return OV.drawBuilding(g, { kind, ox, oy, w: b.size, id: 1, face: face || 0.6, fl: 0, hp: o && o.hp || 1, maxhp: 1, extra: o && o.extra }, col, o && o.now || 4000, o || {});
 }
 function budgetLines(g, kind, ox, oy) {

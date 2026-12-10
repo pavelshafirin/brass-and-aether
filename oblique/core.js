@@ -183,6 +183,20 @@ const OB = (() => {
     }
   }
 
+  // a soft additive glow of one colour, full strength (Pen.glow draws it scaled and at its alpha)
+  const GLOWS = new Map();
+  function glowSprite(col) {
+    let cv = GLOWS.get(col);
+    if (cv) return cv;
+    cv = document.createElement("canvas"); cv.width = cv.height = 64;
+    const g = cv.getContext("2d"), q = g.createRadialGradient(32, 32, 0, 32, 32, 32), c = rgb(col);
+    q.addColorStop(0, css(c, 1)); q.addColorStop(0.35, css(c, 0.45)); q.addColorStop(1, css(c, 0));
+    g.fillStyle = q; g.fillRect(0, 0, 64, 64);
+    if (GLOWS.size > 400) GLOWS.clear();
+    GLOWS.set(col, cv);
+    return cv;
+  }
+
   // ---------- the pen: a transform stack in real-world units and primitives that project, shade and depth-sort
   // mode "lit": drawn shaded and outlined, sorted back to front on flush() (or in call order with sort = false)
   // mode "shadow": drawn at once as flat black silhouettes thrown onto the ground (z = 0) along the light
@@ -193,7 +207,10 @@ const OB = (() => {
       this.ctx = ctx; this.k = k; this.ox = ox; this.oy = oy; this.shadow = mode === "shadow";
       this.M = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0]; this.st = []; this.items = []; this.sort = true; this.seq = 0;
       this.ol = Math.max(0.6, Math.min(1.4, k * 0.42));
-      this.marks = {}; this.emits = []; this.lights = [];
+      this.marks = {}; this.emits = []; this.lights = []; this.gctx = null;
+      // part: the name of the part being drawn now (art sets it round a carried load and the like); only: when set,
+      // only the primitives of that part are drawn (a unit's overlay, baked apart from its body: README, `over`)
+      this.part = null; this.only = undefined;
     }
     push() { this.st.push(this.M.slice()); return this; }
     pop() { this.M = this.st.pop(); return this; }
@@ -210,7 +227,13 @@ const OB = (() => {
     Pv(v) { const k = this.k; return this.shadow ? [k * (v[0] + SHX * v[2]), k * (v[1] + SHY * v[2]) * S] : [k * v[0], k * (v[1] * S - v[2] * C)]; }
     sp(x, y, z) { return this.P(this.w(x, y, z)); }                 // a local point on screen
     depth(p) { return p[1] * C + p[2] * S; }
-    add(d, f) { if (this.shadow || !this.sort) f(); else this.items.push({ d, s: this.seq++, f }); }
+    // g: a flat piece of ground (a yard, a plot), drawn into this.gctx when the view gives one (a building's ground
+    // layer, graded like the terrain at dusk and night, so a yard is not lit brighter than the ground round it)
+    add(d, f, g) {
+      if (this.only !== undefined && this.part !== this.only) return;      // (baking one part of a drawing: see OV's overlays)
+      if (g) { const ff = f; f = () => { const c = this.ctx; this.ctx = this.gctx; try { ff(); } finally { this.ctx = c; } }; }
+      if (this.shadow || !this.sort) f(); else this.items.push({ d, s: this.seq++, f });
+    }
     flush() { const it = this.items; this.items = []; it.sort((a, b) => a.d - b.d || a.s - b.s); for (const i of it) i.f(); }
     dOf(o, x, y, z) { return o && o.dp ? this.depth(this.w(o.dp[0], o.dp[1], o.dp[2])) + (o.db || 0) : this.depth(this.w(x, y, z)) + (o && o.db || 0); }
     // a named point of the model (local coordinates): a muzzle, a bow's nock, a caster's hand, a launch rail. The
@@ -417,6 +440,7 @@ const OB = (() => {
       if (o.cull && !facing) return;
       const textured = o.decor || o.mat || o.ao || o.bevel || o.spec;
       const fr = textured && this._frame(o.frame || [pts[0], sub(pts[1], pts[0]), null], pts, n);
+      const gnd = !!this.gctx && !this.shadow && o.gnd !== false && W.every((q) => q[2] < 0.8);    // (flat on the ground: o.gnd false keeps it with the body)
       this.add(this.dOf(o, c[0], c[1], c[2]), () => {
         const ctx = this.ctx;
         ctx.beginPath(); Sc.forEach((q, i) => i ? ctx.lineTo(q[0], q[1]) : ctx.moveTo(q[0], q[1])); ctx.closePath();
@@ -427,7 +451,7 @@ const OB = (() => {
         if (textured) this._decor(ctx, Sc, fr, o, lam, facing);
         ctx.globalAlpha = 1;
         if (o.ol !== false) { ctx.beginPath(); Sc.forEach((q, i) => i ? ctx.lineTo(q[0], q[1]) : ctx.moveTo(q[0], q[1])); ctx.closePath(); ctx.lineWidth = o.lw || this.ol; ctx.strokeStyle = o.ol || dark(base, 0.7); ctx.lineJoin = "round"; ctx.stroke(); }
-      });
+      }, gnd);
     }
     // the screen-affine frame of a face: local origin and unit directions u, v (v defaults to "down the face")
     _frame(fr, pts, n) {
@@ -677,12 +701,13 @@ const OB = (() => {
       this.add(this.dOf(o, x, y, z), () => { const ctx = this.ctx; ctx.save(); ctx.translate(p[0], p[1]); ctx.scale(this.k, this.k); fn(ctx); ctx.restore(); });
     }
     // an additive glow
+    // (a sprite per colour, drawn at the glow's strength: live overlays draw dozens a frame, and a gradient made per
+    // glow was most of their cost)
     glow(x, y, z, r, col, a, o) {
+      if (!(a > 0.003) || !(r > 0)) return;
       this.at(x, y, z, (ctx) => {
-        ctx.globalCompositeOperation = "lighter";
-        const g = ctx.createRadialGradient(0, 0, 0, 0, 0, r); const c = rgb(col);
-        g.addColorStop(0, css(c, a)); g.addColorStop(0.35, css(c, a * 0.45)); g.addColorStop(1, css(c, 0));
-        ctx.fillStyle = g; ctx.beginPath(); ctx.arc(0, 0, r, 0, TAU); ctx.fill();
+        ctx.globalCompositeOperation = "lighter"; ctx.globalAlpha *= Math.min(1, a);
+        ctx.drawImage(glowSprite(col), -r, -r, r * 2, r * 2);
       }, o);
     }
     // rising puffs at a local point for live overlays (t: seconds): n puffs cycling up `rise` real px, drifting east

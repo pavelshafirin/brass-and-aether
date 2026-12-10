@@ -239,7 +239,9 @@
   // "a" a glowing aether canister (fl & 8), "w" at work (fl & 64: mining, building or repairing): bent over, the
   // wrench hammered down on the work in front of him with sparks (the idle loop's frames). attack: a blow with the
   // wrench (f 0 the blow lands, sparks), wound back over the shoulder for the next; death: crumples onto his side.
-  function engVar(e) { const fl = e && e.fl || 0; return fl & 4 ? "c" : fl & 8 ? "a" : fl & 64 ? "w" : ""; }
+  // c: carrying coal, a: aether (both overlays over the plain body: `over`), w: at work (only shown standing: walking,
+  // the plain sprite is the same picture, so it is not baked again)
+  function engVar(e) { const fl = e && e.fl || 0; return fl & 4 ? "c" : fl & 8 ? "a" : fl & 64 && !(fl & 1) ? "w" : ""; }
   function engineer(p, s) {
     const q = pose(s), mv = q.mv, col = s.col, v = s.v || "", dead = q.dead, work = v === "w" && !mv && !q.aim && dead < 0;
     if (dead >= 0) fallOver(p, dead, 1);
@@ -265,17 +267,24 @@
     p.cap(-1.6, 3.4, 0.6, -1.0, 3.9, 3.4, 0.35, WOOD, { dp: [-1, 6, 2] }); p.box(-1.0, 3.9, 3.7, 0.9, 0.45, 0.4, GUN, { dp: [-1, 6, 3.7], spec: true });
     p.ell(-2.6, -2.6, 1.6, 0.9, 0.5, 0.9, "#b87333", { spec: true, dp: [-3, -5, 1.6] });
     // the load on his back: a sack of coal over the shoulders (lumps showing at its mouth, above his head)
+    // (a load is an overlay part, baked apart and laid over the plain body: see `over` below)
     if (v === "c") {
+      p.part = "back";
       p.ell(-4.2, 0.4, 8.6, 2.5, 3.4, 3.9, "#6a5a40", { mat: { name: "fibre", a: 0.7 }, dp: [-8, 0, 8] });
       p.band(-4.2, 0.4, 8.6, 2.55, 3.45, 3.95, 2, 2.4, 2.9, "#3a2a18", { ol: false });
       for (let i = 0; i < 6; i++) p.ell(-4.3 + (i % 2) * 0.7, -1.6 + i * 0.7, 12.0 + (i % 3) * 0.5, 0.95, 0.9, 0.75, i % 2 ? "#141316" : "#24222a", { spec: true, dp: [-7, 0, 13] });
+      p.part = "front";
       for (const sd of [-1, 1]) p.cap(-1.5, sd * 2.4, 9.0, 1.6, sd * 2.6, 2.8, 0.4, "#4a3420", { flat: true, dp: [4, sd * 3, 6] });
+      p.part = null;
     } else if (v === "a") {
+      p.part = "back";
       p.box(-4.0, 0, 5.8, 0.6, 2.5, 3.6, PAL.brassDk, { dp: [-8, 0, 5], bevel: true });
       cyl(p, dead < 0, -5.0, 0, 3.0, 9.4, 1.8, "#8fe8e0", { emit: true, top: "#c8fff8", a: 0.9 });
       for (const z of [3.0, 9.4]) cyl(p, dead < 0, -5.0, 0, z - 0.5, z + 0.6, 2.05, PAL.brass, { spec: true, top: PAL.brassLt });
       p.glow(-5.0, 0, 6.2, 7, "#8ff0e8", 0.5, { db: 20 });
-    } else {                                                                     // a small toolbox
+      p.part = null;
+    }
+    if (v !== "c" && v !== "a") {                                             // a small toolbox
       p.box(-3.7, 0, 5.6, 1.1, 2.4, 2.0, "#7a2a1a", { dp: [-7, 0, 5], bevel: true, decor: { w: (ctx, w, h) => { ctx.fillStyle = PAL.brass; ctx.fillRect(0, h * 0.35, w, 0.5); ctx.fillRect(w / 2 - 0.6, h * 0.25, 1.2, 1.2); } } });
     }
     // the wrench: idle at the side, swung in a fight (f 0 the blow lands; wound up behind the shoulder by f 1),
@@ -326,7 +335,7 @@
     p.pop();
     p.pop();
   }
-  OB.unit("engineer", { draw: engineer, sc: 1.25, top: 19, hit: 8.5, stride: 20, variant: engVar, weapons: { wrench: "muzzle" },
+  OB.unit("engineer", { draw: engineer, sc: 1.25, top: 19, hit: 8.5, stride: 20, variant: engVar, over: { c: "back front", a: "back" }, weapons: { wrench: "muzzle" },
     poses: { idle: { n: 6, dur: 1.8, loop: true }, walk: { n: 8, loop: true }, attack: { n: 5, dur: 0.75 }, death: { n: 5, dur: 0.8 } } });
 
   // ------------------------------------------------------------------ Flame Trooper: anti-infantry splash (flame)
