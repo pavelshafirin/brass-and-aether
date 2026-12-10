@@ -514,12 +514,15 @@ const OB = (() => {
           return;
         }
         // wall: left extreme down, along the front half of the bottom ellipse, up, back along the front of the top
-        ctx.beginPath();
-        ctx.moveTo(Tp[0] - r1 * k, Tp[1]); ctx.lineTo(B[0] - r0 * k, B[1]);
-        ctx.ellipse(B[0], B[1], r0 * k, r0 * k * S, 0, Math.PI, 0, true);
-        ctx.lineTo(Tp[0] + r1 * k, Tp[1]);
-        ctx.ellipse(Tp[0], Tp[1], Math.max(0.01, r1 * k), Math.max(0.01, r1 * k * S), 0, 0, Math.PI, false);
-        ctx.closePath();
+        const wallPath = () => {
+          ctx.beginPath();
+          ctx.moveTo(Tp[0] - r1 * k, Tp[1]); ctx.lineTo(B[0] - r0 * k, B[1]);
+          ctx.ellipse(B[0], B[1], r0 * k, r0 * k * S, 0, Math.PI, 0, true);
+          ctx.lineTo(Tp[0] + r1 * k, Tp[1]);
+          ctx.ellipse(Tp[0], Tp[1], Math.max(0.01, r1 * k), Math.max(0.01, r1 * k * S), 0, 0, Math.PI, false);
+          ctx.closePath();
+        };
+        wallPath();
         const rm = Math.max(r0, r1) * k, cx = (B[0] + Tp[0]) / 2, y0s = Math.min(Tp[1], B[1]) - rm, hs = Math.abs(B[1] - Tp[1]) + rm * 2;
         const cs = Math.cos(slope), sn = Math.sin(slope);
         const lightAt = (t) => { const tau = t * 2 - 1, sq = Math.sqrt(1 - tau * tau); return (tau * L[0] + sq * L[1]) * cs + sn * L[2]; };
@@ -574,7 +577,8 @@ const OB = (() => {
             ctx.restore();
           }
         }
-        if (o.ol !== false) { ctx.lineWidth = this.ol; ctx.strokeStyle = o.ol || dark(col, 0.75); ctx.stroke(); }
+        // (the texture's strips replaced the current path: outline the wall itself)
+        if (o.ol !== false) { wallPath(); ctx.lineWidth = this.ol; ctx.strokeStyle = o.ol || dark(col, 0.75); ctx.stroke(); }
         if (o.top !== false && !o.dome) {
           ctx.beginPath(); ctx.ellipse(Tp[0], Tp[1], Math.max(0.01, r1 * k), Math.max(0.01, r1 * k * S), 0, 0, TAU);
           ctx.fillStyle = o.emit ? css(rgb(o.top || col)) : lit(o.top || col, L[2]); ctx.fill();
