@@ -557,6 +557,7 @@
     p.pop();
   }
   OB.unit("surgeon", { draw: surgeon, sc: 1.28, top: 20, hit: 9, stride: 21, variant: (e) => (e && e.fl & 64 ? "h" : ""),
+    lights: (s) => s.v === "h" && s.pose !== "death" ? [{ x: 6, y: -1, z: 9, r: 30, col: "#a0ffb0", a: 0.45 + 0.1 * Math.sin((s.now || 0) * 6) }] : null,
     poses: { idle: { n: 6, dur: 1.8, loop: true }, walk: { n: 8, loop: true }, death: { n: 5, dur: 0.8 } } });
 
   // ------------------------------------------------------------------ Marksman: range 11 caster killer (sniper)
@@ -836,6 +837,10 @@
     p.band(...HC, HR + 0.1, HR + 0.1, HR + 0.1, 2, 3.5, 4.3, PAL.copperDk, { ol: false });
     p.band(...HC, HR + 0.1, HR + 0.1, HR + 0.1, 2, 8.4, 9.1, PAL.copperDk, { ol: false });
     for (let i = 0; i < 16; i++) { const a = i / 16 * TAU, b = [Math.cos(a) * HR * 0.93, Math.sin(a) * HR * 0.93, 3.9]; p.ball(...b, 0.4, PAL.brassLt, { ol: false, dp: out(HC, b, 1.25) }); }
+    // the boiler's firebox door at the back, glowing (and lighting round it at dusk and night)
+    p.ell(-10.9, 0, -3.6, 0.5, 2.2, 1.4, "#ff8a3a", { emit: true, ol: "#2a1208", dp: [-13, 0, -3.6] });
+    for (const y of [-1.1, 0, 1.1]) p.cap(-11.2, y, -4.8, -11.2, y, -2.4, 0.22, "#1a0c06", { ol: false, dp: [-13.2, y, -3.6] });
+    if (dead < 0) p.light(-12.6, 0, -3.6, 28, "#ff8a3a", 0.55); else p.light(0, 0, 0, 44, "#ff8a3a", 0.8 * (1 - dead * 0.5));
     // the viewport: a brass bezel, the goggled driver behind the glass
     p.ell(8.6, 0, 2.4, 2.4, 4.6, 3.8, PAL.brassDk, { spec: true, dp: [12, 0, 2.4] });
     p.ball(8.4, 0, 2.0, 1.7, PAL.skin, { dp: [12.5, 0, 2.2] });
@@ -894,10 +899,21 @@
     ctx.strokeStyle = "rgba(200,200,210,.35)"; for (const y of [h * 0.28, h * 0.72]) for (let i = -1; i <= 1; i++) { ctx.beginPath(); ctx.moveTo(3.4, y + i * 0.8); ctx.lineTo(6.6, y + i * 0.8); ctx.stroke(); }
   }
   function rivetRow(ctx, w, h) { ctx.fillStyle = "#b8bac0"; for (let x = 3; x < w - 1; x += 4) { ctx.beginPath(); ctx.arc(x, 1.4, 0.45, 0, TAU); ctx.fill(); ctx.beginPath(); ctx.arc(x, h - 1.4, 0.45, 0, TAU); ctx.fill(); } }
+  // the recoil through the attack pose (f 0 the shot, then the frames after it): the barrel slams back and runs out,
+  // the turret kicks back on its ring and noses up, the hull rocks back on its tracks away from the aim, dips forward
+  // and settles
+  const IC_BARREL = [-7, -4.6, -2.0, -0.5, 0, 0], IC_TURRET = [-1.8, -0.7, -0.2, 0, 0, 0], IC_LIFT = [0.13, 0.05, 0.012, 0, 0, 0];
+  const IC_ROCK = [0.075, -0.032, 0.012, -0.004, 0, 0], IC_SLIDE = [-1.2, -0.7, -0.25, -0.05, 0, 0];
+  const tab = (T, f) => { const x = Math.max(0, Math.min(1, f)) * (T.length - 1), i = Math.min(T.length - 2, Math.floor(x)); return T[i] + (T[i + 1] - T[i]) * (x - i); };
   function ironclad(p, s) {
     const q = pose(s), mv = q.mv, col = s.col, off = mv ? q.ph * 4 : 0, aim = relYaw(s, (+s.v || 0) / 16 * TAU), dead = q.dead;
     const hullC = hex(mix(PAL.iron, col, 0.07));
     if (dead >= 0) p.tr(0, 0, -1.5 * sst(dead));
+    const fk = q.fire >= 0 && dead < 0 ? q.fire : -1;
+    if (fk >= 0) {                                                                // the hull rocks about its rear track ends, along the aim
+      const rock = tab(IC_ROCK, fk), sl = tab(IC_SLIDE, fk), back = rock > 0 ? -16 : 16;
+      p.rz(aim); p.tr(sl, 0, 0); p.tr(back, 0, 0); p.ry(-rock); p.tr(-back, 0, 0); p.rz(-aim);
+    }
     for (const sd of [-1, 1]) {
       p.box(0, sd * 11, 4.2, 20, 3.8, 4.2, "#2a2a2e", {
         decor: {
@@ -934,12 +950,19 @@
     const wv = Math.sin(q.t * 5) * 1.2;
     p.poly([[-16, -5.5, 30], [-21.5, -5.5 + wv * 0.4, 29 + wv * 0.3], [-16, -5.5, 26.5]], col, { back: sh(col, -0.25) });
     p.puffs(-20.5, 0, 20, q.t, 2, { dark: true, rise: 10, size: 1.5, drift: 5, rate: mv ? 1.6 : 0.6 });
+    // the firebox glowing through its grate in the rear plate, the headlamps' beams ahead (dusk and night)
+    p.box(-18.6, 0, 10.6, 0.15, 3.0, 1.3, "#ff8a3a", { emit: true, ol: "#2a1208", decor: { w: (ctx, w, h) => { ctx.fillStyle = "#1a0c06"; for (let x = 0.8; x < w; x += 1.4) ctx.fillRect(x, 0, 0.5, h); } } });
+    if (dead < 0) {
+      p.light(-20, 0, 10.6, 30, "#ff8a3a", 0.6);
+      p.light(21.5, 0, 11, 22, "#fff0c8", 0.75, { night: true, cone: { yaw: 0, spread: 0.3, len: 74 } });
+    } else p.light(0, 0, 16, 56, "#ff8a3a", 0.9 * (1 - dead * 0.4));
     // the turret (blown off in the death)
     p.push(); p.tr(2, 0, 15);
     if (dead >= 0) { const k = sst(dead * 1.2); p.tr(-k * 8, k * 4, Math.sin(k * Math.PI) * 22 + k * -2); p.rx(k * 1.4); p.ry(-k * 0.6); }
     p.rz(aim);
+    if (fk >= 0) { p.tr(tab(IC_TURRET, fk), 0, 0); p.ry(-tab(IC_LIFT, fk)); }       // the turret's kick on its ring
     p.vcyl(0, 0, 0, 1.8, 8.6, PAL.brassDk, { top: false });
-    const rc = q.fire >= 0 ? -4.5 * Math.max(0, 1 - q.fire * 2.2) : 0;
+    const rc = fk >= 0 ? tab(IC_BARREL, fk) : 0;
     dome(p, 0, 0, 1.7, 8.2, 7.2, PAL.brass, { spec: true, mat: { name: "brass", a: 0.4 } });
     p.band(0, 0, 1.7, 8.25, 8.25, 7.25, 2, 0.6, 1.8, col, { ol: false });          // the owner's band
     for (let i = 0; i < 14; i++) { const a = i / 14 * TAU; p.ell(Math.cos(a) * 7.9, Math.sin(a) * 7.9, 3.4, 0.45, 0.45, 0.45, PAL.brassLt, { flat: true, ol: false, dp: [Math.cos(a) * 12, Math.sin(a) * 12, 3.4] }); }
@@ -968,7 +991,7 @@
   OB.unit("ironclad", { draw: ironclad, sc: 1.0, top: 30, hit: 12, stride: 16, w: 30,
     // the turret's angle to the hull, quantised to 16 steps (each one a baked variant)
     variant: (e) => e.turret == null ? 0 : ((Math.round((e.turret - e.face) / TAU * 16) % 16) + 16) % 16,
-    poses: { idle: { n: 2, dur: 2, loop: true }, walk: { n: 4, loop: true }, attack: { n: 5, dur: 0.8 }, death: { n: 6, dur: 1.0 } } });
+    poses: { idle: { n: 2, dur: 2, loop: true }, walk: { n: 4, loop: true }, attack: { n: 6, dur: 0.75 }, death: { n: 6, dur: 1.0 } } });
 
   // ------------------------------------------------------------------ Siege Mortar: siege, range 11 (mortar, lobbed)
   // A squat artillery walker on two heavy piston legs: a riveted iron hull with armour plates in the owner's colour
@@ -1181,6 +1204,9 @@
         b: (ctx, w, h, pass) => { for (let i = 0; i < 4; i++) OB.DECO.win(ctx, 1.6 + i * 4.1, 0.9, 2.4, 2.4, pass, { square: true, frame: PAL.brass }); if (!pass) { ctx.fillStyle = col; ctx.fillRect(0, h - 0.9, w, 0.9); } },
         t: (ctx, w, h) => { ctx.fillStyle = PAL.brassDk; ctx.fillRect(0, 0, w, 0.7); ctx.fillRect(0, h - 0.7, w, 0.7); } } });
     p.poly([[9, -4.6, 2.8], [9, 4.6, 2.8], [12.5, 2.8, 0.6], [12.5, -2.8, 0.6]], "#5a3a20", { mat: { name: "planks", a: 0.5 } });
+    p.cap(11.4, 0, -0.6, 12.6, 0, -1.2, 0.95, PAL.brass, { spec: true, dp: [14, 0, -1] });                 // the searchlight
+    p.ell(12.75, 0, -1.3, 0.2, 0.75, 0.75, "#fff4d8", { emit: true, ol: false, dp: [14.5, 0, -1.3] });
+    if (dead < 0) p.light(0, 0, 0, 30, "#ffd890", 0.5, { night: true, glow: false });                   // the windows' glow
     p.poly([[9, -4.6, -2.8], [9, 4.6, -2.8], [12.5, 2.8, 0.6], [12.5, -2.8, 0.6]], "#4a3018");
     for (let i = 0; i < heads; i++) for (const sd of [-1, 1]) p.ball(-5.0 + i * 4.1, sd * 4.4, 0.6, 1.0, PAL.skin, { dp: [-5 + i * 4.1, sd * 6, 0.6], db: 0.5 });
     if (hatch) {
@@ -1193,7 +1219,11 @@
     p.pop();
     if (dead >= 0) { wreckFire(p, dead, -4, 0, 16, 12); if (dead > 0.85) wreckFire(p, (dead - 0.85) / 0.15, 0, 0, 2, 10); }
   }
+  // a searchlight sweeping the ground ahead (dusk and night), from the lamp under the gondola's nose
+  const sweep = (s, rate, amp) => Math.sin((s.now || 0) * rate + ((s.e && s.e.id) || 0) * 1.7) * amp;
+  const alive = (s) => s.pose !== "death";
   OB.unit("dropship", { draw: dropship, sc: 1.0, top: 42, hit: 14, alt: 46, w: 42, variant: dropVar,
+    lights: (s) => alive(s) ? [{ x: 15, y: 0, z: -7.5, r: 30, col: "#fff4d8", a: 0.85, night: true, cone: { yaw: sweep(s, 0.7, 0.7), spread: 0.26, len: 120 } }] : null,
     poses: { fly: { n: 3, dur: 0.15, loop: true }, idle: { n: 3, dur: 0.15, loop: true }, death: { n: 6, dur: 1.2 } } });
 
   // ------------------------------------------------------------------ Dreadnought Zeppelin: capital airship
@@ -1249,7 +1279,7 @@
     if (sd0) for (const x of [-20, -6, 8, 22]) {
       const w = Math.sqrt(1 - (x / ER[0]) ** 2), on = (+sd0[1] + (x > 0 ? 1 : 0)) % 2;
       p.ball(x, 0, ER[2] * w + 0.8, 1.1, on ? "#ff3a1a" : "#5a1008", { emit: !!on });
-      if (on) p.glow(x, 0, ER[2] * w + 1, 7, "#ff3018", 0.6, { db: 80 });
+      if (on) { p.glow(x, 0, ER[2] * w + 1, 7, "#ff3018", 0.6, { db: 80 }); p.light(x, 0, ER[2] * w + 1, 40, "#ff3018", 0.7); }
     }
     if (sd0) for (let i = 0; i < 3; i++) { const x = -18 + i * 15; p.glow(x, (i - 1) * 6, 8, 5 + (+sd0[1]) * 1.5, "#ff9030", 0.55, { db: 70 }); p.glow(x, (i - 1) * 6, 10, 2.5, "#fff0b0", 0.6, { db: 71 }); }
     p.pop();
@@ -1269,6 +1299,9 @@
         b: (ctx, w, h, pass) => { for (let i = 0; i < 7; i++) OB.DECO.win(ctx, 1.5 + i * 4.0, 0.9, 2.2, 2.4, pass, { square: true, frame: PAL.brass }); if (!pass) { ctx.fillStyle = col; ctx.fillRect(0, h - 1.0, w, 1.0); } },
         t: (ctx, w, h) => { OB.DECO.rivets(ctx, 1, 0.8, w - 1, 2.5, "#c0c2c8"); OB.DECO.rivets(ctx, 1, h - 0.8, w - 1, 2.5, "#c0c2c8"); } } });
     p.poly([[15, -4.6, 3.0], [15, 4.6, 3.0], [18.5, 2.8, -0.4], [18.5, -2.8, -0.4]], "#5a5c62", { mat: { name: "iron", a: 0.5 } });
+    p.cap(17.0, 0, -1.6, 18.4, 0, -2.4, 1.15, PAL.brass, { spec: true, dp: [20, 0, -2] });                 // the searchlight
+    p.ell(18.55, 0, -2.5, 0.22, 0.9, 0.9, "#fff4d8", { emit: true, ol: false, dp: [20.5, 0, -2.5] });
+    if (dead < 0) p.light(0, 0, 0, 40, "#ffd890", 0.55, { night: true, glow: false });                  // the bridge windows' glow
     p.poly([[15, -4.6, -3.0], [15, 4.6, -3.0], [18.5, 2.8, -0.4], [18.5, -2.8, -0.4]], "#3a3c42");
     for (const x of [-10, 0, 10]) for (const sd of [-1, 1]) p.seg(x, sd * 3.8, 3.0, x * 1.1, sd * 8, 10, "#2c2d32", 0.45);
     p.pop();
@@ -1288,6 +1321,7 @@
     if (dead >= 0) { wreckFire(p, dead, -6, 0, 20, 14); debris(p, dead, 8, 26, 14, [col, PAL.iron, PAL.brass]); if (dead > 0.85) wreckFire(p, (dead - 0.85) / 0.15, 0, 0, 2, 14); }
   }
   OB.unit("dreadnought", { draw: dreadnought, sc: 1.0, top: 60, hit: 16, alt: 50, w: 56, variant: dreadVar, weapons: { cannon: "muzzle", mg: "flak" },
+    lights: (s) => alive(s) ? [{ x: 23, y: 0, z: 13, r: 36, col: "#fff4d8", a: 0.9, night: true, cone: { yaw: sweep(s, 0.45, 0.9), spread: 0.24, len: 150 } }] : null,
     poses: { fly: { n: 3, dur: 0.2, loop: true }, idle: { n: 3, dur: 0.2, loop: true }, attack: { n: 4, dur: 0.8 }, death: { n: 6, dur: 1.3 } } });
 
   // ------------------------------------------------------------------ Skywatch Aerostat: detector; drops Clockwork Mites
@@ -1315,6 +1349,8 @@
     p.cap(1.2, 0.6, 6.0, 1.2 + Math.cos(look) * 4.5, 0.6 + Math.sin(look) * 4.5, 6.8, 0.45, PAL.brass, { r1: 0.65, spec: true });
     p.cap(-4.6, 0, 1.2, -7.5, 0, 1.2, 0.5, PAL.brassDk);
     prop(p, -8.2, 0, 1.2, 4.6, spin, 3, { db: 2 });
+    p.cap(4.4, 0, 0.6, 5.6, 0, 0.0, 0.8, PAL.brass, { spec: true, dp: [7, 0, 0.3] });                    // the lamp on the basket's rail
+    p.ell(5.7, 0, -0.05, 0.18, 0.6, 0.6, "#fff4d8", { emit: true, ol: false, dp: [7.5, 0, 0] });
     // ropes up to the envelope's load ring
     for (const [x, y] of [[-4, -3.8], [4, -3.8], [4, 3.8], [-4, 3.8]]) p.seg(x, y, 2.8, x * 1.3, y * 1.4, 19.5, "#5a4630", 0.4);
     // the envelope: gores in the owner's colour, a brass load ring, the crown and the aether lens
@@ -1327,6 +1363,7 @@
       p.vcyl(0, 0, EC[2] + ER * 0.98, EC[2] + ER * 1.12, 4.0, PAL.brass, { top: PAL.brassDk, spec: true, mat: { name: "brass", a: 0.4 } });
       const pulse = 0.65 + 0.3 * Math.sin(q.t * 3 + s.f * TAU);
       dome(p, 0, 0, EC[2] + ER * 1.12, 2.8, 1.8, "#8fe8ff", { emit: true, spec: true });
+      p.light(0, 0, EC[2] + ER * 1.2, 30, "#9ff0ff", 0.5);
       p.glow(0, 0, EC[2] + ER * 1.18, 7, "#9ff0ff", 0.45 * pulse, { db: 60 });
     }
     // the mite racks along the basket's sides and the mites hanging from them (or falling away)
@@ -1346,5 +1383,6 @@
     if (dead >= 0) { p.glow(0, 0, 32, 10 + dead * 10, "#ff9030", 0.6 * (1 - dead), { db: 80 }); if (dead > 0.85) wreckFire(p, (dead - 0.85) / 0.15, 0, 0, 2, 8); }
   }
   OB.unit("balloon", { draw: balloon, sc: 1.0, top: 52, hit: 26, alt: 36, w: 26, variant: balloonVar, box: { up: 6 },
+    lights: (s) => alive(s) ? [{ x: 6, y: 0, z: 0, r: 26, col: "#fff4d8", a: 0.8, night: true, cone: { yaw: sweep(s, 0.9, 1.5), spread: 0.3, len: 96 } }] : null,
     poses: { fly: { n: 3, dur: 0.16, loop: true }, idle: { n: 3, dur: 0.16, loop: true }, death: { n: 6, dur: 1.2 } } });
 })();

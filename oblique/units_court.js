@@ -151,7 +151,7 @@
     p.push(); p.tr(-2.9, 0, 4.0); p.ry(-0.2);
     p.vcyl(0, 0, -2.6, 2.4, 2.1, "#9a7a4a", { r1: 2.5, mat: { name: "wicker", a: 0.9 }, top: "#3a2812", ao: 0.5, dp: [-1, 0, 0] });
     if (s.v === "c") for (const [x, y, z] of [[0.3, -0.6, 2.7], [-0.5, 0.7, 2.8], [0.6, 0.8, 2.5]]) p.ell(x, y, z, 0.9, 0.9, 0.75, "#1c1a1e", { spec: true, dp: [0, 0, 6] });
-    if (s.v === "a") { p.ell(0, 0, 2.5, 1.7, 1.7, 0.6, "#a0fff0", { emit: true, dp: [0, 0, 6] }); p.glow(0, 0, 3.2, 5.5, "#80f0e0", 0.55, { dp: [0, 0, 7] }); }
+    if (s.v === "a") { p.ell(0, 0, 2.5, 1.7, 1.7, 0.6, "#a0fff0", { emit: true, dp: [0, 0, 6] }); p.glow(0, 0, 3.2, 5.5, "#80f0e0", 0.55, { dp: [0, 0, 7] }); p.light(0, 0, 3.2, 18, "#80f0e0", 0.4); }
     p.pop();
     p.cap(-1.0, -1.6, 4.8, -2.6, -1.9, 6.4, 0.3, "#3a2812", { flat: true, ol: false });   // basket strap
     p.ell(0.1, 0, 2.6, 2.2, 2.5, 3.1, bark, { mat: { name: "bark", a: 0.6 } });   // bark body
@@ -266,7 +266,7 @@
       p.cap(...a, ...b, 0.24, shine ? "#e8f4ff" : "#7a5a34", { flat: true, ol: false, db: 3 });
       p.cap(...b, ...hd, 0.5, shine ? "#ffffff" : "#c4c8cc", { r1: 0.05, spec: true, ol: false, db: 3.1 });
       for (const sd of [-1, 1]) p.cap(...add3(a, dir, 0.3), ...add3(add3(a, dir, 2.0), [0, sd * 0.45, 0.35]), 0.22, shine ? "#9ae8ff" : sd < 0 ? "#b84030" : "#e8e0c8", { flat: true, ol: false, db: 3 });
-      if (shine) { p.glow(...add3(a, dir, 11.5), 4.5, "#c8f0ff", 0.8, { db: 40 }); p.glow(...add3(a, dir, 6), 6, "#a8e8ff", 0.35, { db: 40 }); }
+      if (shine) { p.glow(...add3(a, dir, 11.5), 4.5, "#c8f0ff", 0.8, { db: 40 }); p.glow(...add3(a, dir, 6), 6, "#a8e8ff", 0.35, { db: 40 }); p.light(...add3(a, dir, 9), 28, "#b8e8ff", 0.65); }
     };
     if (nock) arrow(nock, norm([bowC[0] + F[0] * 0.8 - nock[0], bowC[1] - nock[1], bowC[2] + F[2] * 0.8 - nock[2]]), emp);
     else if (carried) arrow(add3(hand, [-1.5, 0.2, -2.2]), norm([0.45, -0.25, 0.85]), emp);
@@ -413,6 +413,7 @@
     p.vcyl(lantern[0], lantern[1], lantern[2] - 1.5, lantern[2] + 1.4, 1.15, "#fff0b8", { emit: true, top: "#7a6030", dp: [lantern[0], lantern[1], lantern[2] + 2] });
     p.cone(lantern[0], lantern[1], lantern[2] + 1.4, lantern[2] + 2.6, 1.45, "#7a6030", { dp: [lantern[0], lantern[1], lantern[2] + 2.2] });
     p.glow(...lantern, 6 + lamp * 3, "#ffe8a0", 0.35 + 0.2 * lamp, { db: 40 });
+    if (!dead) p.light(...lantern, 34 + lamp * 14, "#ffe8a0", 0.55 + 0.25 * lamp);                           // the lumen lights round her
     if (cast === "wisp") {                                                        // the wisp let fly from the lantern
       const k = ramp(f, 0.25, 1), wp = add3(lantern, [k * 22, 0, 4 * Math.sin(k * Math.PI) + k * 2]);
       if (f > 0.2) { streak(p, [lantern, lerp3(lantern, wp, 0.4), lerp3(lantern, wp, 0.75), wp], "220,255,210", 1.6, 0.7, { db: 45 }); p.glow(...wp, 6, "#e0ffd8", 0.9, { db: 46 }); p.ball(...wp, 0.9, "#ffffff", { emit: true, db: 47 }); }
@@ -507,6 +508,7 @@
       const ph = (s.i || 0) * 1.7 + (mv ? q.ph * 9 : q.t * 3);
       for (let i = 0; i < 5; i++) { const z = 3 + ((ph * 3 + i * 4.3) % 20), sdv = i % 2 ? 1 : -1; p.glow(-0.5 + Math.sin(ph + i) * 1.4, sdv * (3 + Math.sin(i * 2.1 + ph) * 0.8), z, 2.0, "#d8ccff", 0.45, { db: 60 }); }
       p.glow(0, 0, 10, 10, "#9a80ff", 0.12, { db: 60 });
+      p.light(0, 0, 10, 16, "#9a80ff", 0.14, { glow: false });                                        // (a faint shimmer, no more)
     }
     if (blink) erase(p, 0.25 + 0.75 * ramp(bf, 0.2, 0.9));
     if (blink) for (let i = 0; i < 12; i++) { const a = i * 0.52 + bf * 6, r = (1 - bf) * 9 + 2, z = 2 + (i * 1.7) % 18; p.glow(Math.cos(a) * r, Math.sin(a) * r, z, 1.8, i % 2 ? "#c8a0ff" : "#f0e8ff", 0.85 * (1 - bf * 0.8), { db: 6e6 }); }
@@ -561,6 +563,7 @@
     p.ball(...head, 1.1, "#aac4ff", { spec: true, ol: "#4a5a8a" });
     const hot = 0.3 + charge * 0.7 + flare;
     p.glow(...head, 3 + charge * 6 + flare * 12, "#c0d8ff", 0.35 + 0.5 * Math.min(1, hot), { db: 40 });
+    p.light(...head, 18 + charge * 34 + flare * 50, "#c0d8ff", Math.min(1, 0.25 + 0.55 * hot));             // the staff's charge
     // arcs crawling round the staff head (and down the arms while the storm gathers)
     if (!p.shadow) {
       const R = rng(17 + (s.i || 0) * 7 + (call ? 100 : 0)), n = call ? 2 + Math.round(charge * 6) : (s.i || 0) % 2 ? 1 : 2;
@@ -750,6 +753,7 @@
     p.ell(-3.4, 0, 5.4, 3.6 * sac, 4.0 * sac, 2.6 * sac, "#a8c848", { spec: true, ol: "#5a6e1e", dp: [-3, 0, 9] });
     p.ell(-3.4, 0, 6.4, 2.2 * sac, 2.6 * sac, 1.4 * sac, "#d8f080", { emit: true, ol: false, dp: [-3, 0, 10] });
     p.glow(-3.4, 0, 6.6, 6 + swell * 4, "#b0f060", 0.3 + swell * 0.35, { db: 20 });
+    p.light(-3.4, 0, 6.6, 16 + swell * 10, "#b0f060", 0.25 + swell * 0.3);
     // the head: wide flat skull, the throat swelling below, eyes on top
     p.push(); p.tr(6.6, 0, 1.4); p.ry(-0.25 * heave + 0.1 * swell);
     p.ell(0, 0, -1.6 + -swell * 0.6, 4.2 + swell * 0.9, 5.6 + swell * 1.0, 3.2 + swell * 1.2, "#7a7448", { mat: { name: "mottle", a: 0.4 }, db: -0.1 });   // the throat
@@ -921,6 +925,7 @@
     for (const sd of [-1, 1]) p.chain([[7.6, sd * 1.4, 0.6], [9.6, sd * 1.8, -1.0], [9.8, sd * 0.6, -2.4]], 0.6, 0.2, "#1e140a");
     for (const [x, y, z, r] of [[7.3, -1.2, 3.2, 0.9], [7.3, 1.2, 3.2, 0.9], [6.1, -2.7, 3.8, 0.65], [6.1, 2.7, 3.8, 0.65], [5.2, -1.3, 4.6, 0.55], [5.2, 1.3, 4.6, 0.55], [4.4, -2.6, 4.6, 0.4], [4.4, 2.6, 4.6, 0.4]]) p.ball(x, y, z, r, glowC, { emit: true, ol: "#0e140a", dp: [x + 2, y, z + 2] });
     p.glow(6.6, 0, 3.8, 4 + gather * 2, glowC, 0.25 + gather * 0.3, { db: 5 });
+    p.light(6.6, 0, 3.8, 16 + gather * 24, glowC, 0.2 + gather * 0.45);
     p.pop();
     // the web between the forelegs' tips: its strands brighten as power gathers, flare as the thorns fly
     if (!dead) {
@@ -993,6 +998,7 @@
         p.ball(...c, r * 0.75, "#f0e6c0", { flat: true, ol: false, dp: add3(c, [0, 0, 2]), db: 0.2 });
         p.ball(...c, r * 0.42, "#6af0c8", { emit: true, ol: false, dp: add3(c, [0, 0, 2.5]), db: 0.3 });
         p.glow(...c, r * 1.8, "#8affd8", 0.35, { db: 2 });
+        if (r > 2.5 && !dead) p.light(...c, 18, "#8affd8", 0.35);                                    // the orbs light the night
       }
       for (let i = 1; i < fw.Tr.length; i += 2) p.ball(...fw.Tr[i], 0.55, "#e8e0c8", { ol: false, dp: fw.Tr[i], db: 0.1 });   // pale fringe
     }
@@ -1015,6 +1021,7 @@
     p.ball(...sc, sr, "#9aff6a", { emit: true, ol: "#3a6a1a" });
     p.ball(sc[0] - sr * 0.3, -sr * 0.3, sc[2] + sr * 0.35, sr * 0.35, "#f0ffd8", { emit: true, ol: false, db: 0.1 });
     p.glow(...sc, 5 + fill * 4 + burst * 12, "#a8ff70", 0.35 + 0.25 * fill + 0.4 * burst, { db: 5 });
+    if (!dead) p.light(...sc, 26 + fill * 12 + burst * 30, "#a8ff70", 0.4 + 0.25 * fill + 0.35 * burst);
     p.mark("muzzle", sc[0] + 1, 0, sc[2]);
     if (burst > 0) p.flash(sc[0] + 1, 0, sc[2], 0.8, 0, -0.4, 3.5, burst);
     p.pop();
@@ -1140,6 +1147,7 @@
       p.ell(4.6, sd * 2.0, 0.4, 0.9, 1.5, 1.5, veil ? "#e0f0ff" : "#f0a020", { emit: true, ol: "#1a1208", dp: [7, sd * 2, 0] });
       p.ell(5.2, sd * 2.0, 0.4, 0.3, 0.6, 0.6, "#140c06", { ol: false, dp: [8, sd * 2, 0] });
       p.glow(5, sd * 2, 0.4, 3, veil ? "#e0f0ff" : "#ffc060", 0.4, { db: 2 });
+      if (sd > 0) p.light(5.5, 0, 0.4, 16, veil ? "#e0f0ff" : "#ffc060", 0.3);
       p.cap(-1, sd * 3, 3.2, -2.4, sd * 4.4, 6.6, 0.9, pd, { r1: 0.2 });          // ear tufts
     }
     p.cap(4.6, 0, -0.6, 5.6, 0, -2.0, 0.6, "#3a3028", { r1: 0.15 });
@@ -1238,6 +1246,7 @@
     }
     if (ground && !aim && !p.shadow) p.puffs(9, 0, 0.5, fl * 2, 2, { rise: 14, size: 1.6, drift: 3, rate: 0.5, dark: true });   // smoke curling from the nostrils
     p.glow(8, 0, -1.6 - open * 2, 3 + open * 5, "#ff7a20", 0.25 + open * 0.5, { db: 3 });
+    p.light(8, 0, -1.6 - open * 2, 16 + open * 44, "#ff7a20", 0.25 + open * 0.65);                       // the fire in its maw, brighter as it opens
     p.mark("muzzle", 10.5, 0, -1.8 - open * 2.2);
     if (breath > 0) {                                                                 // fire pouring from the jaws
       const d = norm([1, 0, -0.35]);
@@ -1335,6 +1344,9 @@
       f: (ctx, w, h) => rivets(ctx, w, h), b: (ctx, w, h) => rivets(ctx, w, h),
       t: (ctx, w, h) => { ctx.fillStyle = col; ctx.beginPath(); ctx.arc(w * 0.55, h * 0.5, 4.6, 0, TAU); ctx.fill(); ctx.strokeStyle = sh(col, -0.5); ctx.lineWidth = 0.8; ctx.stroke(); ctx.fillStyle = PAL.brassLt; ctx.beginPath(); ctx.arc(w * 0.55, h * 0.5, 1.4, 0, TAU); ctx.fill(); } } });
     const odk = od ? bump(of, 0, 1) : 0;
+    // the furnace's glow up the funnels, the bridge's lit ports (dusk and night)
+    p.light(-14, 0, 52, 40 + odk * 20, "#ff9040", 0.45 + odk * 0.35, { glow: false });
+    p.light(8, -2, 30, 44, "#ffd890", 0.6, { night: true });
     for (const sd of [-1, 1]) {
       p.vcyl(-14, sd * 5, 36, 49 + odk * 1.5, 4.2, "#2b2420", { top: "#0b0908", mat: { name: "iron", a: 0.4 } });
       p.vcyl(-14, sd * 5, 47, 49.5 + odk * 1.5, 4.7, BRASS, { top: "#0b0908", spec: true });
@@ -1389,7 +1401,7 @@
     // funnel smoke, thicker on the move and roaring under overdrive
     const odOn = ab.overdrive && ab.overdrive[0] > 0, mv = e && (e.fl & 1);
     for (const sd of [-1, 1]) p.puffs(-14, sd * 5, 50, t + sd, odOn ? 5 : 3, { dark: true, rise: odOn ? 40 : 26, size: odOn ? 4.2 : 3, drift: 12, rate: odOn ? 1.2 : mv ? 0.7 : 0.35 });
-    if (odOn) p.glow(-14, 0, 48, 14, "#ff8a40", 0.25 + 0.1 * Math.sin(t * 9), { db: 5 });
+    if (odOn) { p.glow(-14, 0, 48, 14, "#ff8a40", 0.25 + 0.1 * Math.sin(t * 9), { db: 5 }); p.light(-14, 0, 40, 90, "#ff8a40", 0.55 + 0.15 * Math.sin(t * 9)); }
   }
   OB.unit("landship", { draw: landship, live: landshipLive, sc: 1.0, top: 56, hit: 18, w: 86, box: { up: 46 }, stride: 28, weapons: { cannon: "muzzle" },
     state: (e, now) => {
@@ -1457,6 +1469,7 @@
     p.ball(36, 0, 27, 2.6, "#fff2c0", { emit: true, ol: PAL.brassDk });                 // headlamp and its beam
     p.glow(48, 0, 14, 14, "#fff0be", 0.28, { db: -2 });
     p.glow(36, 0, 27, 5, "#fff2c0", 0.7, { db: 5 });
+    p.light(37, 0, 27, 36, "#fff2c0", 0.85, { night: true, cone: { yaw: 0, spread: 0.28, len: 120 } }); p.light(5, 0, 16, 30, "#5ff3e0", 0.35, { glow: false });
     p.vcyl(20, 0, 28, 37, 3.2, "#17171a", { top: "#050505" }); p.vcyl(20, 0, 37, 39, 3.4, "#2a2a2e", { r1: 4.4, top: "#050505" });
     p.dome(9, 0, 29, 4.4, 3.6, BRASS, { spec: true });
     for (const sd of [-1, 1]) p.vcyl(0, sd * 3, 29, 31.5, 1.2, PAL.brassLt, { spec: true });
@@ -1501,6 +1514,7 @@
       p.ell(x, sd * 8.9, 21.5, 2.6, 0.5, 2.6, PAL.brassDk, { dp: [x, sd * 12, 22] });
       p.ell(x, sd * 9.2, 21.5, 1.8, 0.4, 1.8, "#5ff3e0", { emit: true, ol: false, dp: [x, sd * 13, 22] });
       p.glow(x, sd * 9.5, 21.5, 4, "#5ff3e0", 0.35 * gl, { db: 5 });
+      if (sd > 0 && x < 0 && !dead) p.light(0, 0, 21.5, 40, "#5ff3e0", 0.35 * gl, { glow: false });
     }
     for (const x of [-25, 25]) { p.vcyl(x, 0, 29, 31.6, 2.6, BRASS, { spec: true }); p.ell(x, 0, 31.8, 2.6, 2.6, 0.6, PAL.brassLt, { ol: false }); }
     p.pop();
@@ -1578,6 +1592,7 @@
     p.box(7.5, 0, -17, 2, 2, 1.6, "#ffd76a", { emit: true });
     p.glow(7.5, 0, -17, 6, "#ffd65a", 0.35 + 0.15 * Math.sin(t * 4), { db: 5 });
     p.ball(30.5, 0, -2, 1.6, "#fff2c0", { emit: true }); p.glow(31, 0, -2, 5, "#fff2c0", 0.5, { db: 5 });
+    p.light(31, 0, -2, 28, "#fff2c0", 0.7, { night: true, cone: { yaw: 0, spread: 0.3, len: 90 } }); p.light(7.5, 0, -17, 26, "#ffd65a", 0.5);
     const pen = []; for (let i = 0; i <= 6; i++) pen.push([-36 - i * 3.2, Math.sin(t * 2 + i * 0.9) * 1.6 * (i / 6), 0]);
     drape(p, pen, pen.map((v, i) => [v[0], v[1], v[2] - 2.6 + i * 0.25]), col, { back: sh(col, -0.35) });
     p.pop();

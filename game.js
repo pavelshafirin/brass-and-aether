@@ -786,7 +786,7 @@ function onSnap(m) {
       e.sx = e.bx ?? e.x; e.sy = e.by ?? e.y; e.tx = x; e.ty = y; e.sf = e.face; e.tf = face;
       if (tface != null) { e.tsf = e.turret == null ? tface : e.turret; e.ttf = tface; }
       if (owner === G.me && hp < e.hp && !e.isRes) underAttack(e);
-      if (hp < e.hp && !e.isRes) { e.hitT = now; if (e.isBld && hp < e.hp - 8 && Math.random() < 0.5) debris(x + (Math.random() - 0.5) * e.w * T * 0.6, y + (Math.random() - 0.5) * e.h * T * 0.4, 3); }
+      if (hp < e.hp && !e.isRes) { if (e.isBld && hp < e.hp - 8 && Math.random() < 0.5) debris(x + (Math.random() - 0.5) * e.w * T * 0.6, y + (Math.random() - 0.5) * e.h * T * 0.4, 3); }
       if (!e.isRes || isVisible(e.x, e.y)) e.hp = hp;     // remembered amount until scouted again
       e.fl = fl; e.extra = extra; e.owner = owner; e.det = det || 0;
       e.ab = ab || null;
@@ -1055,6 +1055,7 @@ function shake(x, y, amount) {
 }
 function explosion(x, y, r) {
   addP({ type: "flash", x, y, life: 0, max: 0.25, r: r * 1.3 });
+  LIGHT.flash(x, y - 6, y, 26 + r * 2.6, "#ffa050", r >= 20 ? 1.4 : 0.6, r >= 20 ? 380 : 160);
   addP({ type: "ring", x, y, life: 0, max: 0.35, r: r * 1.6 });
   if (r >= 12) { scorch(x, y, Math.min(60, r * 0.9)); debris(x, y, Math.min(8, 2 + r / 8)); }
   if (r >= 30) shake(x, y, r / 12);
@@ -1132,6 +1133,25 @@ function tdMuzzle(e, w) {
   const sc = R.unitScale(e.kind), c = Math.cos(e.face), s = Math.sin(e.face), x = p[0] * sc, y = p[1] * sc;
   return [e.x + c * x - s * y, e.y + (s * x + c * y) * R.TILT];
 }
+// a weapon's muzzle light: radius (map px), colour, strength, how long it lasts (ms)
+const MUZZLE_LIGHT = {
+  rifle: [38, "#ffc070", 0.85, 90], gatling: [32, "#ffc878", 0.6, 70], mg: [30, "#ffc878", 0.55, 70], autocannon: [44, "#ffb860", 0.9, 100],
+  cannon: [80, "#ffb050", 1.3, 170], mortar: [60, "#ffb050", 1.1, 160], rocket: [44, "#ffb060", 0.8, 140], grenade: [30, "#ffb060", 0.6, 100],
+  sniper: [40, "#ffd890", 0.8, 100], snipe: [64, "#fff0c8", 1.1, 160], flame: [70, "#ff9040", 1.1, 220],
+  thorn: [24, "#b8ff70", 0.45, 110], acid: [28, "#b0ff60", 0.55, 120], spore: [24, "#ffe0a0", 0.45, 110], chain: [36, "#d8a8ff", 0.7, 140],
+  glimmer: [40, "#d0a8ff", 0.8, 180],
+};
+// a big hit (cannon and mortar shells, a bow gun, dragon fire, lightning, a stomp, a blast): what it hits flashes bright
+// for an instant (e.hitT: hitFlash, drawUnitBody). Small arms don't light their target up (the owner's call).
+function bigHit(x, y, r, tid) {
+  const now = performance.now();
+  if (tid != null) { const t = G.ents.get(tid); if (t && !t.isRes) t.hitT = now; }
+  for (const e of G.ents.values()) {
+    if (e.isRes || e.isBld && !e.w) continue;
+    const rr = r + (e.isBld ? e.w * T * 0.5 : e.r || 8);
+    if (Math.abs(e.x - x) < rr && Math.abs(e.y - y) < rr && Math.hypot(e.x - x, e.y - y) < rr && entVisible(e)) e.hitT = now;
+  }
+}
 function handleEvent(ev) {
   if (ev[0] === "coop") return coopEvent(ev);
   const now = performance.now();
@@ -1163,6 +1183,10 @@ function handleEvent(ev) {
     const at = (d) => ob ? ob.o : td ? [td[0] + Math.cos(ang) * (d - 12) * 0.25, td[1] + Math.sin(ang) * (d - 12) * 0.25] : [x1 + Math.cos(ang) * d, y1 + Math.sin(ang) * d];
     const hx = ob ? ob.t[0] : x2, hy = ob ? ob.t[1] : y2;
     const dist = Math.hypot(x2 - x1, y2 - y1);
+    // the muzzle's flash lights its surroundings for an instant (dusk and night, oblique view: lighting.js); not from
+    // a shooter hidden in the fog
+    const ml = MUZZLE_LIGHT[w];
+    if (ml && isVisible(x1, y1)) { const [mx, my] = at(14); LIGHT.flash(mx, my, y1 + 4, ml[0], ml[1], ml[2], ml[3]); }
     const speeds = { grenade: 9, mortar: 6, rocket: 13, cannon: 18, glimmer: 7 };
     if (speeds[w]) {
       const dur = Math.max(0.15, dist / (speeds[w] * T));
@@ -1176,7 +1200,7 @@ function handleEvent(ev) {
       }
       if (Math.random() < 0.4) smoke(x2, y2, 4, true);
     } else if (["melee", "wrench", "bite", "gore", "sting", "talon", "stomp"].includes(w)) {
-      if (w === "stomp") explosion(x2, y2, 14);
+      if (w === "stomp") { explosion(x2, y2, 14); bigHit(x2, y2, T, ev[7]); }
       sparks(hx + (Math.random() - 0.5) * 6, hy + (Math.random() - 0.5) * 6, 3);
     } else {
       const dur = w === "snipe" ? 450 : w === "sniper" ? 220 : w === "autocannon" ? 110 : ["thorn", "acid", "chain", "spore"].includes(w) ? 160 : 70;
@@ -1198,7 +1222,7 @@ function handleEvent(ev) {
     }
   } else if (ev[0] === "boom") {
     const [, x, y, r] = ev;
-    if (isVisible(x, y)) { explosion(x, y, r); sfxAt("boom", x, y, r); }
+    if (isVisible(x, y)) { explosion(x, y, r); sfxAt("boom", x, y, r); if (r >= 20) bigHit(x, y, r); }
   } else if (ev[0] === "blight") {
     const [, x, y, r, dur] = ev;
     G.decals.push({ x, y, r, t: now, life: dur, kind: "blight" });
@@ -1219,7 +1243,7 @@ function handleEvent(ev) {
     G.targets.push({ x, y, t0: now, dur, r, col: "lightning" });
   } else if (ev[0] === "bolt") {
     const [, x, y] = ev;
-    if (isVisible(x, y)) { G.bolts.push({ x, y, t0: now, seed: Math.random() * 1000 }); sfxAt("bolt", x, y); addP({ type: "flash", x, y, life: 0, max: 0.3, r: 40 }); }
+    if (isVisible(x, y)) { G.bolts.push({ x, y, t0: now, seed: Math.random() * 1000 }); sfxAt("bolt", x, y); addP({ type: "flash", x, y, life: 0, max: 0.3, r: 40 }); bigHit(x, y, 30); LIGHT.flash(x, y - 60, y, 190, "#c8d8ff", 1.6, 320); }
   } else if (ev[0] === "heal") {
     const [, a, b] = ev;
     const ea = G.ents.get(a), eb = G.ents.get(b);
@@ -1995,9 +2019,11 @@ function bossBreath(aid, w, x1, y1, x2, y2) {
     const sp = dist / tt * (0.75 + Math.random() * 0.35);
     addP({ type: "fire", x: mx, y: my, vx: Math.cos(ang + spr) * sp, vy: Math.sin(ang + spr) * sp, life: 0, max: tt + 0.2 + f * 0.2, r: (big ? 5 : 3.5) + f * (big ? 7 : 4) });
   }
+  LIGHT.flash(mx, my, y1, big ? 110 : 70, "#ff9040", 1.2, 420);
   setTimeout(() => {
     if (!G) return;
     addP({ type: "flash", x: x2, y: y2, life: 0, max: 0.2, r: big ? 36 : 20 });
+    bigHit(x2, y2, big ? 40 : 24); LIGHT.flash(x2, y2 - 8, y2, big ? 150 : 90, "#ff9040", 1.4, 450);
     for (let i = 0; i < (big ? 4 : 2); i++) smoke(x2 + (Math.random() - 0.5) * 20, y2 + (Math.random() - 0.5) * 16, big ? 7 : 4, true);
   }, 260);
   sfxAt("flame", x1, y1); if (big) sfxAt("stomp", x2, y2);
@@ -3113,7 +3139,12 @@ function obSilhouettes(blds, drawn, now, t) {
 // the shots and projectiles in flight. (Their light on the ground comes from lighting.js; the tracers themselves are
 // kept faint, the owner's wish: the flash and the light they throw should read, not a bright line.)
 function drawShots(now) {
-  G.shots = G.shots.filter((s) => now - s.t0 < s.dur);
+  // a cannon shell landing flashes what it hits, and lights it (a shell with splash also gets the sim's blast)
+  G.shots = G.shots.filter((s) => {
+    if (now - s.t0 < s.dur) return true;
+    if (s.w === "cannon" && isVisible(s.x2, s.y2 + (s.hz || 0))) { bigHit(s.x2, s.y2 + (s.hz || 0), 10, s.tid); LIGHT.flash(s.x2, s.y2, s.y2 + (s.hz || 0), 64, "#ffa050", 1.1, 240); }
+    return false;
+  });
   for (const s of G.shots) {
     const p = (now - s.t0) / s.dur;
     if (s.tid != null) { const te = G.ents.get(s.tid); if (te) { s.x2 = te.x; s.y2 = te.y - (s.hz || 0); } }     // homing: follows its target (at its height)
@@ -3121,25 +3152,25 @@ function drawShots(now) {
       // Glimmerwing witchfire: a lobbed, flickering orb with a sparkling trail
       const x = s.x1 + (s.x2 - s.x1) * p, y = s.y1 + (s.y2 - s.y1) * p, hh = Math.sin(p * Math.PI) * 40;
       R.ellipse(ctx, x, y, 4, 2.5, "rgba(0,0,0,.25)");
-      const g = ctx.createRadialGradient(x, y - hh, 1, x, y - hh, 11);
-      g.addColorStop(0, "rgba(255,255,230,1)"); g.addColorStop(0.35, "rgba(190,255,150,.9)"); g.addColorStop(1, "rgba(120,60,200,0)");
-      R.circle(ctx, x, y - hh, 11, g);
+      const g = ctx.createRadialGradient(x, y - hh, 1, x, y - hh, 8);
+      g.addColorStop(0, "rgba(255,255,230,.8)"); g.addColorStop(0.35, "rgba(190,255,150,.6)"); g.addColorStop(1, "rgba(120,60,200,0)");
+      R.circle(ctx, x, y - hh, 8, g);
       if (Math.random() < 0.8) addP({ type: "smoke", x: x + (Math.random() - 0.5) * 6, y: y - hh, vx: 0, vy: -6, life: 0, max: 0.6, r: 1.5, gr: 3, col: [200, 255, 170] });
     } else if (s.w === "chainArc") {
       const a = 1 - p; ctx.beginPath(); ctx.moveTo(s.x1, s.y1);
       for (let k = 1; k < 6; k++) { const f = k / 6; ctx.lineTo(s.x1 + (s.x2 - s.x1) * f + (Math.random() - 0.5) * 10, s.y1 + (s.y2 - s.y1) * f + (Math.random() - 0.5) * 10); }
-      ctx.lineTo(s.x2, s.y2); ctx.strokeStyle = `rgba(230,170,255,${a})`; ctx.lineWidth = 2.2; ctx.stroke();
+      ctx.lineTo(s.x2, s.y2); ctx.strokeStyle = `rgba(230,170,255,${a * 0.75})`; ctx.lineWidth = 1.8; ctx.stroke();
     } else if (["thorn", "acid", "chain", "spore"].includes(s.w)) {
-      const a = 1 - p, col = { thorn: "150,230,90", acid: "170,255,80", chain: "230,170,255", spore: "255,230,160" }[s.w];
+      const a = (1 - p) * 0.6, col = { thorn: "150,230,90", acid: "170,255,80", chain: "230,170,255", spore: "255,230,160" }[s.w];
       const hx = s.x1 + (s.x2 - s.x1) * Math.min(1, p * 1.3), hy = s.y1 + (s.y2 - s.y1) * Math.min(1, p * 1.3);
-      R.line(ctx, s.x1 + (s.x2 - s.x1) * Math.max(0, p * 1.3 - 0.25), s.y1 + (s.y2 - s.y1) * Math.max(0, p * 1.3 - 0.25), hx, hy, `rgba(${col},${a})`, s.w === "acid" ? 3 : 1.8);
+      R.line(ctx, s.x1 + (s.x2 - s.x1) * Math.max(0, p * 1.3 - 0.25), s.y1 + (s.y2 - s.y1) * Math.max(0, p * 1.3 - 0.25), hx, hy, `rgba(${col},${a})`, s.w === "acid" ? 2.4 : 1.4);
     } else if (s.w === "snipe" || s.w === "sniper") {
-      const a = 1 - p;
-      R.line(ctx, s.x1, s.y1, s.x2, s.y2, s.w === "snipe" ? `rgba(255,255,255,${a})` : `rgba(255,240,180,${a * 0.8})`, s.w === "snipe" ? 2.5 : 1.6);
+      const a = (1 - p) * 0.6;
+      R.line(ctx, s.x1, s.y1, s.x2, s.y2, s.w === "snipe" ? `rgba(255,255,255,${a})` : `rgba(255,240,180,${a * 0.8})`, s.w === "snipe" ? 2 : 1.2);
     } else if (s.w === "rifle" || s.w === "gatling" || s.w === "autocannon" || s.w === "mg") {
-      const a = 1 - p;
+      const a = (1 - p) * 0.5;
       R.line(ctx, s.x1 + (s.x2 - s.x1) * Math.max(0, p - 0.3), s.y1 + (s.y2 - s.y1) * Math.max(0, p - 0.3), s.x1 + (s.x2 - s.x1) * Math.min(1, p + 0.4), s.y1 + (s.y2 - s.y1) * Math.min(1, p + 0.4),
-        `rgba(255,${s.w === "autocannon" ? 180 : 230},120,${a})`, s.w === "autocannon" ? 2.2 : 1.2);
+        `rgba(255,${s.w === "autocannon" ? 190 : 230},140,${a})`, s.w === "autocannon" ? 1.6 : 1);
     } else {
       const x = s.x1 + (s.x2 - s.x1) * p, y = s.y1 + (s.y2 - s.y1) * p;
       const arc = s.w === "mortar" ? 90 : s.w === "grenade" ? 22 : 0;
@@ -3148,7 +3179,7 @@ function drawShots(now) {
       if (s.w === "rocket") {
         const wob = Math.sin(p * 30) * 2;
         ctx.save(); ctx.translate(x, y + wob); ctx.rotate(s.ang);
-        R.rrect(ctx, -6, -1.5, 10, 3, 1, "#8a6a2a"); R.circle(ctx, -7, 0, 2.5, "rgba(255,180,80,.9)");
+        R.rrect(ctx, -6, -1.5, 10, 3, 1, "#8a6a2a"); R.circle(ctx, -7, 0, 2, "rgba(255,180,80,.6)");
         ctx.restore();
         if (Math.random() < 0.7) addP({ type: "smoke", x: x - Math.cos(s.ang) * 8, y: y - Math.sin(s.ang) * 8, vx: 0, vy: -4, life: 0, max: 0.8, r: 2, gr: 6, col: [190, 185, 175] });
       } else if (s.w === "seed") {
@@ -3158,8 +3189,8 @@ function drawShots(now) {
       } else if (s.w === "cannon") {
         // a glowing shot with a hot streak behind it and a wisp of smoke
         const bx = x - Math.cos(s.ang) * 16, by = y - Math.sin(s.ang) * 16;
-        R.line(ctx, bx, by, x, y, "rgba(255,190,90,.35)", 4); R.line(ctx, x - Math.cos(s.ang) * 8, y - Math.sin(s.ang) * 8, x, y, "rgba(255,235,170,.8)", 1.8);
-        R.circle(ctx, x, y, 3.2, "#2a2420", "#ffb347", 1.2);
+        R.line(ctx, bx, by, x, y, "rgba(255,190,90,.18)", 3); R.line(ctx, x - Math.cos(s.ang) * 8, y - Math.sin(s.ang) * 8, x, y, "rgba(255,235,170,.45)", 1.3);
+        R.circle(ctx, x, y, 3, "#2a2420", "rgba(255,179,71,.6)", 1);
         if (Math.random() < 0.35) addP({ type: "smoke", x: bx, y: by, vx: 0, vy: -4, life: 0, max: 0.6, r: 1.5, gr: 4, col: [170, 165, 160] });
       } else {
         R.circle(ctx, x, y - hgt, s.w === "mortar" ? 4.5 : 2.6, "#1a1a1a", "#555", 1);
@@ -3225,6 +3256,22 @@ function drawAir(air, now, t, dt) {
     if (e.kind !== "gyro" && D.units[e.kind].tags.includes("mech") && Math.random() < dt * 2) smoke(e.x - Math.cos(e.face) * e.r * 1.2, e.y - Math.sin(e.face) * e.r * 1.2, 3, false, -Math.cos(e.face) * 8, -6);
   }
 }
+// what the shots in flight, the heal beams and the arcs light this frame (dusk and night): shells, rockets and orbs
+// light the ground under them as they go; nothing in the fog
+function effectLights(now) {
+  for (const s of G.shots) {
+    const p = (now - s.t0) / s.dur;
+    if (p < 0 || p >= 1) continue;
+    const x = s.x1 + (s.x2 - s.x1) * p, y = s.y1 + (s.y2 - s.y1) * p;
+    if (s.w === "glimmer") { const hh = Math.sin(p * Math.PI) * 40; if (isVisible(x, y)) LIGHT.add(x, y - hh, y, 52, "#c8ffa8", 0.75); }
+    else if (s.w === "cannon" || s.w === "rocket") { const gy = y + (s.hz || 12); if (isVisible(x, gy)) LIGHT.add(x, y, gy, s.w === "cannon" ? 34 : 28, "#ffb050", 0.55, { glow: false }); }
+    else if (s.w === "chainArc" && isVisible(s.x2, s.y2)) LIGHT.add(s.x2, s.y2 - 8, s.y2, 44, "#d8a8ff", 0.7 * (1 - p));
+  }
+  for (const b of G.beams) {
+    const eb = G.ents.get(b.b), a = 1 - (now - b.t0) / 450;
+    if (eb && a > 0 && entVisible(eb)) LIGHT.add(eb.x, eb.y - 10, eb.y, 36, "#a0ffb0", 0.55 * a, { glow: false });
+  }
+}
 // heal beams and lightning bolts
 function drawBeams(now) {
   G.beams = G.beams.filter((b) => now - b.t0 < 450);
@@ -3280,7 +3327,7 @@ function drawParticles(dt, vis, pass) {
       ctx.fillRect(p.x - p.r, p.y - p.z - p.r * 0.6, p.r * 2, p.r * 1.2);
       ctx.globalAlpha = 1;
     } else if (p.type === "impact") {                        // a bullet hitting: a hot pin-prick and a short flare
-      R.circle(ctx, p.x, p.y, p.r * (1 - f * 0.5), `rgba(255,${230 - 80 * f | 0},150,${0.9 * (1 - f)})`);
+      R.circle(ctx, p.x, p.y, p.r * (0.7 - f * 0.35), `rgba(255,${230 - 80 * f | 0},150,${0.5 * (1 - f)})`);
     }
   }
   if (upd) parts.length = w;
@@ -3433,6 +3480,7 @@ function frame(now) {
         const k = 1 - age / 6;
         for (let i = 0; i < 3; i++) R.circle(ctx, d.x + Math.sin(i * 2.7) * d.r * 0.3, d.y + Math.cos(i * 1.9) * d.r * 0.2, 1.6, `rgba(255,${120 + 60 * Math.sin(now / 90 + i) | 0},40,${0.8 * k})`);
         if (Math.random() < dt * 5 * k) smoke(d.x, d.y - 3, 3 + d.r * 0.15, true, 2, -14);
+        if (isVisible(d.x, d.y)) LIGHT.add(d.x, d.y - 4, d.y, 30 + d.r, "#ff8a3a", 0.55 * k * (0.85 + 0.15 * Math.sin(now / 80 + d.x)), { glow: false });
       }
     } else {
       // a fallen soldier or beast: a dark stain, a sprawled body in its owner's colour, a dropped weapon
@@ -3533,6 +3581,7 @@ function frame(now) {
   } else {
     drawAir(air, now, t, dt);
     drawParticles(dt, vis, 1);
+    effectLights(now);
     LIGHT.apply(ctx, { glow: G.terrainCanvas.glow, mapW: G.w * T, mapH: G.h * T, view: [vx0, vy0, vw, vh] });
     drawShots(now);
     drawBeams(now);
