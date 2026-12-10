@@ -171,7 +171,7 @@ const OV = (() => {
   function spriteFor(e, col, now, shadow) {
     const d = OB.UNITS[e.kind], dir = dirOf(e.face || 0), v = variantOf(d, e);
     const st = unitState(e, d, now);
-    const f = shadow ? unitShadow : unitSprite;
+    const f = shadow ? (k, c, dr, s, vv, force) => unitShadow(k, dr, s, vv, force) : unitSprite;
     let sp = f(e.kind, col, dir, st, v, false);
     if (!sp && st.i) sp = f(e.kind, col, dir, Object.assign({}, st, { i: 0, f: 0 }), v, false);
     if (!sp) sp = f(e.kind, col, dir, st, v, true);
