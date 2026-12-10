@@ -145,7 +145,7 @@ radians: `OB.yawOf(face)`, the angle its turret is drawn at), `since` (seconds s
 **Construction.** With `consBody`, the view bakes `consBody(p, st)` at each of 21 steps (`st.p` = 0, 0.05, ... 1, the
 key includes the step; `st.stage === "cons"`, `st.hz` the height cap for that step), lazily, and draws the step's
 sprite while the building goes up; `cons(p, st)` (if any) is drawn live over it with the exact progress. A step not yet
-baked shows the nearest baked step below it for a frame or two.
+baked shows the latest baked step below it until the frame's bake budget reaches it.
 
 **Damage.** `body(p, st)` is baked once per damage bucket reached (lazily): `st.dmg` = 0 at 80 % health or more, 1 from
 60 %, 2 from 40 %, 3 from 20 %, 4 below 20 % (`st.hp` is a representative fraction while baking). `live` and `lights`
@@ -230,7 +230,10 @@ an oblique building is over.
 * `node dev/oblique_play.js --base http://localhost:8000/ --map CF --ais 3 --secs 300 --out /tmp/ob`: a real game,
   screenshots of the same moment in both views, frame times (`OV.timing()`: top-down, oblique, top-down again),
   console errors; `--coop normal` plays the co-op mission instead.
-* In the game: `OV.timing()` in the console (world-layer ms per frame, sprites, bakes).
+* In the game: `OV.timing()` in the console: world-layer ms per frame (`avg`, `p95`), `steady` (the same less the
+  time spent baking in each frame: the drawing's own cost), `bakeFrames`, `bakes` / `bakeMs`, `forced` (bakes with
+  nothing to stand in, over the budget: should stay near 0), `ahead` / `queued` (baking ahead), `top` (bakes by kind),
+  sprites and megapixels held. Measure after a minute or two of play: the first minute is mostly baking.
 
 ## Checklist per kind
 
@@ -286,4 +289,12 @@ on the ground, raises health bars, glyphs and production bubbles to the drawn to
 `entAt` and box selection pick what is drawn (front to back, aircraft first). `handleEvent` takes each shot's origin
 from the shooter's muzzle (`OV.muzzle`) and its end at the target's `hit` height. `paintTerrain()` repaints the
 ground for the view (`R.terrain(..., { oblique: true, tree })`). Sprites are baked at a scale that is a power of √2 at
-or above the screen's, lazily, a few milliseconds' worth per frame, and kept in a least-recently-used cache.
+or above the screen's, lazily, a few milliseconds' worth per frame, and kept in a least-recently-used cache. A sprite
+not baked yet is stood in for by one that is (frame 0 of the pose, idle, the next facing, the plain variant, a
+lighter damage bucket, an earlier construction step, or the same sprite from before the last zoom step), so a bake
+past the budget happens only when nothing at all can stand in. A queue bakes ahead with what a frame leaves (at most 3
+ms) and in idle time: every player's units (idle in 16 facings, then the walk) and your buildings, queued at the
+start; any unit kind and colour seen for the first time. Shadows are baked from fewer frames (one for idle and attack,
+every other one of a walk). Pen faces only a few pixels across skip their texture and decor, and a band takes as many
+segments as its size needs: most of a small unit's bake is its finish. `lights(st)` is asked about ten times a second
+per entity, not every frame.

@@ -138,6 +138,16 @@ const LIGHT = (() => {
     spriteCache.set(col, cv);
     return cv;
   }
+  // the same doubled (added onto itself): a strong light's pool in one draw instead of two
+  const hotCache = new Map();
+  function hotSprite(col) {
+    let cv = hotCache.get(col);
+    if (cv) return cv;
+    const b = lightSprite(col); cv = cvs(64, 64); const g = cv.getContext("2d");
+    g.drawImage(b, 0, 0); g.globalCompositeOperation = "lighter"; g.drawImage(b, 0, 0);
+    hotCache.set(col, cv);
+    return cv;
+  }
   // a spotlight's patch on the ground: a wedge from its apex (left middle) out to the right edge, half-angle atan(0.5),
   // brightest about two-thirds out, soft at the sides and the far end
   const coneCache = new Map();
@@ -172,8 +182,8 @@ const LIGHT = (() => {
       return;
     }
     const s = lightSprite(l.col), r = l.r, ry = r * 0.72;
-    g.globalAlpha = Math.min(1, pool); g.drawImage(s, l.x - r, l.gy - ry, r * 2, ry * 2);
-    if (pool > 1) { g.globalAlpha = Math.min(1, pool - 1); g.drawImage(s, l.x - r, l.gy - ry, r * 2, ry * 2); }
+    if (pool > 1) { g.globalAlpha = pool / 2; g.drawImage(hotSprite(l.col), l.x - r, l.gy - ry, r * 2, ry * 2); }
+    else { g.globalAlpha = pool; g.drawImage(s, l.x - r, l.gy - ry, r * 2, ry * 2); }
     if (l.y < l.gy - 3) { const r2 = r * 0.55; g.globalAlpha = Math.min(1, l.i * 0.8); g.drawImage(s, l.x - r2, l.y - r2, r2 * 2, r2 * 2); }
   }
   // the timed lights still burning, into this frame's list
@@ -235,7 +245,7 @@ const LIGHT = (() => {
     // the sources themselves glow (lamps, windows, furnaces): small, added over the lit world
     ctx.save(); ctx.globalCompositeOperation = "lighter";
     for (const l of L) {
-      if (!l.glow || l.dyn || l.off) continue;
+      if (!l.glow || l.dyn || l.off || l.i < 0.12) continue;
       const s = Math.max(2, Math.min(11, l.r * 0.2));
       ctx.globalAlpha = Math.min(1, l.i * 0.85); ctx.drawImage(lightSprite(l.col), l.x - s, l.y - s, s * 2, s * 2);
       // a spotlight high above the ground: its beam through the air, faint

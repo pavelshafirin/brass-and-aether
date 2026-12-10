@@ -525,6 +525,16 @@ function startGame(m) {
   G.hz = m.hz || 20; window.BA_STEP = 1000 / G.hz;      // game ticks per second (the transports pace snapshots by it)
   G.theme = m.map && m.map.theme;
   OV.setMapTod(G.theme, m.map && m.map.id);   // the oblique view's hour: dusk and night are lit (oblique/lighting.js)
+  // the oblique view bakes ahead what each player can field (in spare frame time): your own units first, then the
+  // others' units, then your buildings, so the first sight of a kind does not stall a frame
+  {
+    const list = [], seats = G.players.map((p, i) => [p, i]).filter(([p]) => p && p.faction);
+    seats.sort((a, b) => (b[1] === G.me) - (a[1] === G.me));
+    for (const [p, i] of seats) for (const k in D.units) if (D.units[k].faction === p.faction) list.push([k, myColor(i), false]);
+    const mine = G.players[G.me];
+    if (mine) for (const k in D.buildings) if (D.buildings[k].faction === mine.faction) list.push([k, myColor(G.me), true, (D.buildings[k].size || 2) * T]);
+    OV.prebakeKinds(list);
+  }
   paintTerrain();
   coopStart(m);                            // a co-op mission: its rails onto the ground, its objective panel
   // minimap layers: full-colour terrain (inside vision) over a greyed-out copy (outside vision)
@@ -587,9 +597,9 @@ function paintTerrain() {
   // once here rather than every frame (oblique/lighting.js)
   if (ob) LIGHT.gradeCanvas(G.terrainCanvas);
 }
-// switching the view mid-game: repaint the ground, drop the baked sprites
+// switching the view mid-game: repaint the ground (the baked sprites are kept: switching back is then instant, not a
+// minute of re-baking; they are the same at the same zoom)
 OV.onChange((on) => {
-  OV.clear();
   if (!G) return;
   paintTerrain();
   showMsg(on ? "Oblique view (\\ to switch back). Kinds without oblique art yet keep their top-down look." : "Top-down view.", "");
@@ -3055,7 +3065,7 @@ function obAirShadow(e, now) {
 }
 function bldMask(c, b, now) {
   const col = myColor(b.owner);
-  if (OV.hasBld(b.kind)) { OV.drawBuilding(c, b, col, now, {}); return; }
+  if (OV.hasBld(b.kind)) { OV.drawBuilding(c, b, col, now, { mask: true }); return; }
   c.save(); c.translate(b.ox * T, b.oy * T); R.building(c, b.kind, col, b.w * T, 0, { face: b.face, fl: 0 }); c.restore();
 }
 function obliquePass(blds, ground, now, t, dt, vis) {
@@ -3721,7 +3731,8 @@ function frame(now) {
   TUT.drawWorld(ctx, now);                // the tutorial's rings round what a lesson is about
   coopDrawWorld(ctx, now);                // a co-op mission's markers
   if (OV.on) OV.endBoxes();
-  OV.frameTime(performance.now() - ft0);  // (the world layer's cost, both views: OV.timing() in the console)
+  OV.frameTime(performance.now() - ft0);
+  if (OV.on) OV.bakeAhead();                // (what the frame left of its bake budget goes to baking ahead)  // (the world layer's cost, both views: OV.timing() in the console)
 
   // screen space
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);

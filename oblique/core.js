@@ -297,7 +297,9 @@ const OB = (() => {
     band(x, y, z, rx, ry, rz, ax, a, b, col, o) {
       o = o || {};
       if (this.shadow) return;
-      const R = [rx, ry, rz], N = 40, ring = (t) => {
+      // (as many segments as its size on screen needs: a belt a few px across takes 10, a great dome 40)
+      const scr = this.k * Math.max(Math.hypot(...this.wv(rx, 0, 0)), Math.hypot(...this.wv(0, ry, 0)), Math.hypot(...this.wv(0, 0, rz)));
+      const R = [rx, ry, rz], N = Math.max(10, Math.min(40, Math.ceil(scr * TAU / 2.5) & ~1)), ring = (t) => {
         const f = Math.max(-1, Math.min(1, t / R[ax])), cr = Math.sqrt(1 - f * f), pts = [];
         for (let i = 0; i <= N; i++) {
           const th = i / N * TAU, q = [0, 0, 0];
@@ -476,7 +478,10 @@ const OB = (() => {
         if (!this.shadow && dot(n, V) <= 1e-4) continue;
         const Sc = q.map((p) => this.sp(...p));
         const O = Sc[0], U = this.Pv(norm(this.wv(...sub(q[1], q[0])))), Vv = this.Pv(norm(this.wv(...sub(q[3], q[0]))));
-        vis.push({ name, S: Sc, lam: dot(n, L), fr: [U[0], U[1], Vv[0], Vv[1], O[0], O[1]], fw, fh });
+        // (a face only a few px across on the canvas gets its shaded colour alone: its texture, decor and finish
+        // would be lost in it anyway, and they are most of the bake's cost)
+        const area = Math.abs((Sc[2][0] - Sc[0][0]) * (Sc[3][1] - Sc[1][1]) - (Sc[3][0] - Sc[1][0]) * (Sc[2][1] - Sc[0][1])) / 2;
+        vis.push({ name, S: Sc, lam: dot(n, L), fr: [U[0], U[1], Vv[0], Vv[1], O[0], O[1]], fw, fh, tiny: area < 30 });
       }
       this.add(this.dOf(o, x, y, z), () => {
         const ctx = this.ctx;
@@ -486,7 +491,7 @@ const OB = (() => {
           const c = (o.cols && o.cols[f.name]) || col, dec = o.decor && o.decor[f.name];
           const m = o.mat && (typeof o.mat === "string" || o.mat.name ? o.mat : o.mat[f.name]);
           const fin = f.name === "t" ? { bevel: o.bevel, spec: o.spec } : { ao: o.ao, bevel: o.bevel, spec: o.spec };
-          if (dec || m || fin.ao || fin.bevel || fin.spec) {
+          if (!f.tiny && (dec || m || fin.ao || fin.bevel || fin.spec)) {
             ctx.fillStyle = css(rgb(c)); ctx.fill();
             ctx.save(); ctx.clip();
             ctx.save(); ctx.transform(...f.fr); if (m) matFill(ctx, m, f.fw, f.fh); if (dec) dec(ctx, f.fw, f.fh, 0); ctx.restore();
