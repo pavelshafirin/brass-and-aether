@@ -44,6 +44,7 @@
   // the finished body, broken by st.dmg (0..4) through the stage pen (see "stages" below); spec.kind names the
   // cache of its roof holes (where the live overlay puts its smoke)
   const HOLES = new Map();
+  OB.CONCORD_HOLES = HOLES;            // (a body baked in view.js's worker sends its holes back to the page's copy)
   const bodyOf = (ground, parts, spec) => (p, st) => {
     const prev = CUR, lv = st.dmg || 0;
     CUR = { K: null, dmg: lv, seed: (spec && spec.seed) || 1, foot: [], holes: [] };
@@ -930,7 +931,8 @@
   // with a spark now and then, a little smoke from the foreman's brazier
   function consLiveOf(spec) {
     return (p, st) => {
-      const S = SURV.get(spec.kind + "|" + st.n + "|" + (st.v || "")); if (!S) return;
+      // (the survey: made here if the steps were baked in view.js's worker; it only records, it paints nothing)
+      const S = survey(spec.kind + "|" + st.n + "|" + (st.v || ""), spec.parts, st);
       const P = st.pq != null ? st.pq : Math.floor((st.p || 0) * 20) / 20, K = clockOf(S, P), t = st.t, B = scafB(spec);
       const h = scafHeight(S, K, spec.scaf[0], spec.own), fy1 = B[3] + 3.5, base = spec.scaf[0].base || 0;
       if (h > 12 && P < DOWN[0]) {

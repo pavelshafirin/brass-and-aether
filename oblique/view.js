@@ -92,10 +92,10 @@ const OV = (() => {
   const MAX_PIXELS = 24e6;                 // ~96 MB of sprite canvases at most; the least recently used go first
   const BAKE_MS = 6;                       // ms of baking per frame before falling back to frames already baked
   let spent = 0, baked = 0;
-  const stats = { bakes: 0, bakeMs: 0, wMs: 0, forced: 0, flat: 0, pre: 0, frames: 0, drawMs: 0, byKind: {} };
+  const stats = { bakes: 0, bakeMs: 0, wMs: 0, forced: 0, flat: 0, pre: 0, frames: 0, drawMs: 0, byKind: {}, slow: [] };
   function setScale(z) {
     const want = Math.pow(2, Math.ceil(Math.log2(Math.max(0.25, z)) * 2 - 0.05) / 2);
-    if (want !== K) { const had = K; K = want; if (had) old = cache; cache = new Map(); pixels = 0; seen.clear(); bakerClear(); }
+    if (want !== K) { const had = K; K = want; if (had) old = cache; cache = new Map(); pixels = 0; seen.clear(); lastBld.clear(); bakerClear(); }
   }
   function beginFrame(z) { setScale(z); spent = 0; baked = 0; bakerFlush(); }
   function canBake() { return spent < BAKE_MS; }
@@ -116,7 +116,9 @@ const OV = (() => {
   function put(key, sp) {
     const kk = key.slice(0, key.indexOf("|", key.indexOf("|") + 1)), bk = stats.byKind[kk] || (stats.byKind[kk] = { n: 0, ms: 0 });
     bk.n++; bk.ms += sp.ms || 0;
+    if (sp.ms > 50 && sp.cv.getContext && stats.slow.length < 30) stats.slow.push(key + " " + Math.round(sp.ms));   // (timing(): slow bakes on the page)
     cache.set(key, sp); pixels += sp.cv.width * sp.cv.height;
+    if (key[0] === "b" && key[1] === "|") lastBld.set(key.replace(GRADE_TAIL, ""), sp);
     if (old && pixels > MAX_PIXELS * 0.5) old = null;
     if (pixels > MAX_PIXELS) for (const [k, v] of cache) { if (pixels <= MAX_PIXELS * 0.8) break; cache.delete(k); pixels -= v.cv.width * v.cv.height; }
     return sp;
@@ -146,7 +148,7 @@ const OV = (() => {
   // and the bench's own bakes stay on the page. Without workers or OffscreenCanvas (or with ?bakeworker=0 in the
   // URL) everything is baked on the page, within the frame's budget, as before.
   const DIR = (() => { try { return document.currentScript.src.replace(/[^/]*$/, ""); } catch (e) { return "oblique/"; } })();
-  const BW = { w: null, ready: false, failed: null, gen: 0, out: [], pending: new Map(), bad: new Set(), sent: 0, got: 0, ms: 0, late: 0 };
+  const BW = { bld: false, w: null, ready: false, failed: null, gen: 0, out: [], pending: new Map(), bad: new Set(), sent: 0, got: 0, ms: 0, late: 0 };
   const BW_MAX = 600;                     // jobs in flight at most (bake-ahead stops feeding the worker past it)
   function startBaker() {
     if (BW.w || BW.failed) return;
@@ -163,7 +165,9 @@ const OV = (() => {
           if (r.err) { BW.bad.add(r.key); artError(r.key.split("|")[1], "draw", r.err); continue; }
           BW.got++; BW.ms += r.ms;
           const sp = { cv: r.bm, ax: r.ax, ay: r.ay, k: r.k, marks: r.marks, emits: r.emits, lights: r.lights, ms: r.ms, pose: r.key.split("|")[r.key[1] === "s" ? 3 : 4] };
+          if (r.otop != null) sp.otop = r.otop;                       // (a building's opaque top: bldTop)
           if (!cache.has(r.key)) put(r.key, sp);
+          if (r.holes && OB.CONCORD_HOLES) OB.CONCORD_HOLES.set(r.holes[0], r.holes[1]);   // (where a damaged roof smokes)
           stats.bakes++; stats.wMs += r.ms;
         }
       };
@@ -400,10 +404,18 @@ const OV = (() => {
     unitSprite(kind, col, dir, s, v, true); if (withShadow) unitShadow(kind, dir, s, v, true);
     return true;
   }
+  // a building's body baked ahead: by the worker when it is on (false: not yet started, or enough in hand: later)
+  function aheadBld(kind, col, n) {
+    if (BW.bld && !BW.ready && !BW.failed) return false;
+    const key = "b|" + kind + "|" + col + "|" + n + "||0" + gradeKey(), d = OB.BUILDINGS[kind];
+    if (bldAsync(key)) return cache.has(key) || bldLater(key, kind, "body", n, Object.assign(bldState(d, null, col, n), { v: "", dmg: 0, hp: 1 }), false);
+    bldSprite(kind, col, n, "", true, 0);
+    return true;
+  }
   // every unit and building a player could field (the game calls it at the start): [[kind, col, isBuilding, size]]
   function prebakeKinds(list) {
     for (const [kind, col, isBld, n] of list) {
-      if (isBld) { if (OB.BUILDINGS[kind]) preBg.push(() => bldSprite(kind, col, n, "", true, 0)); }
+      if (isBld) { if (OB.BUILDINGS[kind]) preBg.push(() => aheadBld(kind, col, n)); }
       else if (OB.UNITS[kind]) idleAhead(kind, col, preBg);         // (its walk once it is seen)
     }
   }
@@ -565,15 +577,41 @@ const OV = (() => {
       } else { g.save(); g.globalCompositeOperation = "destination-over"; g.drawImage(gc, 0, 0); g.restore(); }
     });
   }
+  // (force: bake it now if it must be; with the worker on, it is asked for and null comes back until it arrives, unless
+  // force is "sync": a measurement that needs the pixels now)
   function bldSprite(kind, col, n, v, force, dmg) {
     dmg = dmg || 0;
-    const key = "b|" + kind + "|" + col + "|" + n + "|" + v + "|" + dmg + gradeKey();
+    const key = "b|" + kind + "|" + col + "|" + n + "|" + v + "|" + dmg + gradeKey(), d = OB.BUILDINGS[kind];
+    const st = () => Object.assign(bldState(d, null, col, n), { v, dmg, hp: [1, 0.7, 0.5, 0.3, 0.1][dmg] });
+    if (bldAsync(key, force)) return bldAsk(key, kind, "body", n, st());
     let sp = lookup(key, force);
     if (sp !== undefined) return sp;
-    const d = OB.BUILDINGS[kind];
-    sp = bakeBld(d, n, Object.assign(bldState(d, null, col, n), { v, dmg, hp: [1, 0.7, 0.5, 0.3, 0.1][dmg] }), (p, st) => d.body(p, st));
+    sp = bakeBld(d, n, st(), (p, s2) => d.body(p, s2));
     return put(key, sp);
   }
+  // Buildings by the worker too (game.js sets OV.bldWorker; the art benches bake on the page): a big hall's body or a
+  // construction step takes 50-200 ms to bake, a whole frame or more, so on the page it hitched the game wherever a
+  // building was first seen, damaged or put up. Meanwhile drawBuilding shows the nearest step or bucket it has, and
+  // with none at all returns null and the game draws the building's top-down art for the moment.
+  const bldAsync = (key, force) => BW.bld && force !== "sync" && useBaker(key);
+  function bldLater(key, kind, fn, n, st, soon) {
+    const had = BW.pending.get(key);
+    if (had !== undefined && (had || !soon)) return true;
+    if (!soon && BW.pending.size >= BW_MAX) return false;
+    BW.pending.set(key, !!soon);
+    const d = OB.BUILDINGS[kind], B = bldBox(d, n), c = gradeNow(), s2 = Object.assign({}, st);
+    delete s2.e;
+    BW.out.push({ key, bld: fn, kind, w: n + B.pl + B.pr, h: n + B.up + B.dn, ax: B.pl, ay: B.up, k: Math.min(K, 3), st: s2, grade: c ? OB.css(c) : null, now: !!soon, gen: BW.gen });
+    return true;
+  }
+  function bldAsk(key, kind, fn, n, st) {
+    const sp = get(key);
+    if (sp) return sp;
+    bldLater(key, kind, fn, n, st, true);
+    // meanwhile the same from before the last zoom step, or (a body) the same in the grade before the light changed
+    return (old && old.get(key)) || (key[1] === "|" && lastBld.get(key.replace(GRADE_TAIL, ""))) || null;
+  }
+  const lastBld = new Map(), GRADE_TAIL = /\|g[\d,.-]+$/;
   // a damaged body: this bucket's sprite, else (out of bake budget) a lighter bucket already baked, else baked now
   function bldSpriteDmg(kind, col, n, v, dmg) {
     let sp = bldSprite(kind, col, n, v, false, dmg);
@@ -584,19 +622,22 @@ const OV = (() => {
   const CONS_STEPS = 20;
   function consSprite(kind, col, n, step, force) {
     const key = "bc|" + kind + "|" + col + "|" + n + "|" + step + gradeKey();
+    const d = OB.BUILDINGS[kind], hz = Math.min((d.h || 60) * step / CONS_STEPS, (BUDGET.hall * T + 6 * S) / C - 6);
+    const st = Object.assign(bldState(d, null, col, n), { stage: "cons", p: step / CONS_STEPS, hz });
+    if (bldAsync(key, force)) return bldAsk(key, kind, "consBody", n, st);
     let sp = lookup(key, force);
     if (sp !== undefined) return sp;
-    const d = OB.BUILDINGS[kind], hz = Math.min((d.h || 60) * step / CONS_STEPS, (BUDGET.hall * T + 6 * S) / C - 6);
-    sp = bakeBld(d, n, Object.assign(bldState(d, null, col, n), { stage: "cons", p: step / CONS_STEPS, hz }), (p, st) => d.consBody(p, st));
+    sp = bakeBld(d, n, st, (p, s2) => d.consBody(p, s2));
     return put(key, sp);
   }
   // a refit, baked in steps like construction: the target kind's refitBody(p, st) at st.p (README: Refits)
   function refitSprite(to, col, n, step, force) {
-    const key = "br|" + to + "|" + col + "|" + n + "|" + step + gradeKey();
+    const key = "br|" + to + "|" + col + "|" + n + "|" + step + gradeKey(), d = OB.BUILDINGS[to];
+    const st = Object.assign(bldState(d, null, col, n), { stage: "refit", p: step / CONS_STEPS });
+    if (bldAsync(key, force)) return bldAsk(key, to, "refitBody", n, st);
     let sp = lookup(key, force);
     if (sp !== undefined) return sp;
-    const d = OB.BUILDINGS[to];
-    sp = bakeBld(d, n, Object.assign(bldState(d, null, col, n), { stage: "refit", p: step / CONS_STEPS }), (p, st) => d.refitBody(p, st));
+    sp = bakeBld(d, n, st, (p, s2) => d.refitBody(p, s2));
     return put(key, sp);
   }
   // A building being converted into another kind (the sim's conversion in its queue; o.refit = { to, p (0..1) }) whose
@@ -619,6 +660,7 @@ const OV = (() => {
     let sp = refitSprite(to, col, n, step, false), used = step;
     for (let k = step - 1; !sp && k >= 0; k--) { sp = get("br|" + to + "|" + col + "|" + n + "|" + k + gradeKey()); used = k; }
     if (!sp) { sp = refitSprite(to, col, n, step, true); used = step; }
+    if (!sp) return null;
     st.pq = used / CONS_STEPS;
     ctx.drawImage(lightSprite(sp.cv), X - sp.ax / sp.k, Y - sp.ay / sp.k, sp.cv.width / sp.k, sp.cv.height / sp.k);
     const x0 = X - sp.ax / sp.k, y0 = Y - sp.ay / sp.k;
@@ -666,7 +708,8 @@ const OV = (() => {
   // draw a building's oblique art at its footprint (ctx in the world transform). o: { cons: 0..1 progress while it is
   // built, t: seconds, work: producing, ghost: placement preview or a building remembered in the fog, mask: its body
   // and turret only, no live overlay or light (a silhouette's mask) }. Returns
-  // [box, emitters (map points)].
+  // [box, emitters (map points)], or null when nothing of it is baked yet (the worker has it in hand: the game draws
+  // the top-down art meanwhile).
   function drawBuilding(ctx, e, col, now, o) {
     o = o || {};
     const d = OB.BUILDINGS[e.kind], n = (e.w || bdata(e.kind).size) * T, v = variantOf(d, e);
@@ -683,6 +726,7 @@ const OV = (() => {
         let sp = consSprite(e.kind, col, n, step, false), used = step;
         for (let k = step - 1; !sp && k >= 0; k--) { sp = get("bc|" + e.kind + "|" + col + "|" + n + "|" + k + gradeKey()); used = k; }
         if (!sp) { sp = consSprite(e.kind, col, n, step, true); used = step; }
+        if (!sp) return null;                                                             // (the worker has it in hand)
         st.pq = used / CONS_STEPS;                                                        // the step the body shown was baked at
         const w = sp.cv.width / sp.k, h = sp.cv.height / sp.k, x0 = X - sp.ax / sp.k, y0 = Y - sp.ay / sp.k;
         ctx.drawImage(lightSprite(sp.cv), x0, y0, w, h);
@@ -696,6 +740,7 @@ const OV = (() => {
         return [[x0, y0, x0 + w, y0 + h], []];
       }
       const sp = bldSprite(e.kind, col, n, v, false) || bldSprite(e.kind, col, n, v, true);
+      if (!sp) return null;
       const w = sp.cv.width / sp.k, h = sp.cv.height / sp.k, x0 = X - sp.ax / sp.k, y0 = Y - sp.ay / sp.k;
       const footY = Y + n, topY = y0, cut = footY - (footY - topY) * Math.max(0.08, cons);
       ctx.save(); ctx.globalAlpha *= 0.22; ctx.drawImage(sp.cv, x0, y0, w, h); ctx.restore();
@@ -706,8 +751,12 @@ const OV = (() => {
       p.flush();
       return [[x0, y0, x0 + w, y0 + h], []];
     }
-    if (o.refit && !o.ghost && !o.mask && OB.BUILDINGS[o.refit.to] && OB.BUILDINGS[o.refit.to].refitBody) return drawRefit(ctx, e, col, now, o, d, n, v, X, Y);
+    if (o.refit && !o.ghost && !o.mask && OB.BUILDINGS[o.refit.to] && OB.BUILDINGS[o.refit.to].refitBody) {
+      const r = drawRefit(ctx, e, col, now, o, d, n, v, X, Y);
+      if (r) return r;                                              // (else the old building until its steps arrive)
+    }
     const sp = o.ghost ? (bldSprite(e.kind, col, n, v, false) || bldSprite(e.kind, col, n, v, true)) : bldSpriteDmg(e.kind, col, n, v, dmg);
+    if (!sp) return null;
     const w = sp.cv.width / sp.k, h = sp.cv.height / sp.k, x0 = X - sp.ax / sp.k, y0 = Y - sp.ay / sp.k;
     ctx.drawImage(lightSprite(sp.cv), x0, y0, w, h);
     const emits = [];
@@ -859,6 +908,15 @@ const OV = (() => {
     return (tr.box = [x0, y0, x0 + sprite.cv.width / 2 * s, y0 + sprite.cv.height / 2 * s]);
   }
   const treeH = {};
+  // tree sprites the ground painter's worker baked (oblique/terrain_worker.js, as propSprite and treeHeight do): kept,
+  // so the trees drawn again over what stands behind them need not be baked on the page
+  function seedTrees(list) {
+    for (const t of list || []) {
+      const key = "p|tree|" + t.vv + "|" + t.k;
+      if (!cache.has(key)) put(key, { cv: t.bm, ax: t.ax, ay: t.ay, k: t.k, ms: 0 });
+      if (treeH[t.vv] == null) treeH[t.vv] = t.h;
+    }
+  }
   // a tree variant's height above its ground point (screen px at zoom 1), measured from its sprite's opaque pixels
   function treeHeight(vv) {
     if (treeH[vv] != null) return treeH[vv];
@@ -876,6 +934,7 @@ const OV = (() => {
   }
   // the first row from the top with an opaque pixel in columns x0..x1 of a canvas
   function opaqueTop(cv, x0, x1) {
+    if (!cv.getContext) { const c = canvas(cv.width, cv.height); c.getContext("2d").drawImage(cv, 0, 0); cv = c; }   // (an ImageBitmap)
     const g = cv.getContext("2d"), w = Math.max(1, Math.floor(x1 - x0)), d = g.getImageData(Math.floor(x0), 0, w, cv.height).data;
     for (let y = 0; y < cv.height; y++) for (let x = 0; x < w; x++) if (d[(y * w + x) * 4 + 3] > 40) return y;
     return cv.height;
@@ -943,7 +1002,9 @@ const OV = (() => {
   // footprint areas), limit, ok }
   function measure(kind, col) {
     const d = OB.BUILDINGS[kind], b = bdata(kind); if (!d || !b) return null;
-    const n = b.size * T, k = 2, sp = bldSprite(kind, col || "#c0392b", n, "", true), cv = sp.cv;
+    const n = b.size * T, k = 2, sp = bldSprite(kind, col || "#c0392b", n, "", "sync");
+    let cv = sp.cv;
+    if (!cv.getContext) { const c = canvas(cv.width, cv.height); c.getContext("2d").drawImage(cv, 0, 0); cv = c; }   // (from the worker)
     const g = cv.getContext("2d"), data = g.getImageData(0, 0, cv.width, cv.height).data;
     const back = sp.ay, x0 = Math.round(sp.ax), x1 = Math.round(sp.ax + n * sp.k), tall = !!d.tall;
     const tops = [];
@@ -1001,10 +1062,10 @@ const OV = (() => {
     const by = Object.entries(stats.byKind).sort((a, b) => b[1].ms - a[1].ms).slice(0, 8).map(([k, v]) => k + ":" + v.n + "/" + v.ms.toFixed(0) + "ms");
     const out = { frames: ft.n, avg: ft.n ? +(ft.sum / ft.n).toFixed(2) : 0, p50: q(0.5), p95: q(0.95), max: +ft.max.toFixed(2),
       steady: { avg: +avgS.toFixed(2), p50: qn(0.5), p95: qn(0.95) }, bakeFrames: ft.bakeF,
-      bakes: stats.bakes, bakeMs: +stats.bakeMs.toFixed(1), forced: stats.forced, flat: stats.flat, ahead: stats.pre,
+      bakes: stats.bakes, bakeMs: +stats.bakeMs.toFixed(1), forced: stats.forced, flat: stats.flat, ahead: stats.pre, slow: stats.slow.slice(),
       worker: BW.ready ? { sent: BW.sent, got: BW.got, ms: +BW.ms.toFixed(0), pending: BW.pending.size } : BW.failed || "starting", queued: preHi.length + preLo.length + preBg.length, top: by,
       sprites: cache.size, mpx: +(pixels / 1e6).toFixed(1), K };
-    if (reset) { ft.n = 0; ft.sum = 0; ft.max = 0; ft.hist = []; ft.st = []; ft.bakeF = 0; stats.bakes = 0; stats.bakeMs = 0; stats.wMs = 0; stats.forced = 0; stats.flat = 0; stats.pre = 0; stats.byKind = {}; BW.sent = 0; BW.got = 0; BW.ms = 0; }
+    if (reset) { ft.n = 0; ft.sum = 0; ft.max = 0; ft.hist = []; ft.st = []; ft.bakeF = 0; stats.bakes = 0; stats.bakeMs = 0; stats.wMs = 0; stats.forced = 0; stats.flat = 0; stats.pre = 0; stats.byKind = {}; stats.slow.length = 0; BW.sent = 0; BW.got = 0; BW.ms = 0; }
     return out;
   }
 
@@ -1015,10 +1076,10 @@ const OV = (() => {
     S, C, DIRS, BUDGET, AIR_ALT,
     hasUnit, hasBld, hasProp, alt, lift, topOf, hitZ, dirOf, yawOfDir,
     beginFrame, get K() { return K; }, setScale, walkPhase, walking, strideOf, unitSprite, unitShadow, unitState, spriteFor, drawUnit, drawUnitShadow, muzzle,
-    bldSprite, bldTurret, drawBuilding, bldTop, consDefault, propSprite, drawProp, terrainTree, drawTree, treeBox, treeHeight, opaqueTop,
+    bldSprite, bldTurret, drawBuilding, bldTop, consDefault, propSprite, drawProp, terrainTree, seedTrees, drawTree, treeBox, treeHeight, opaqueTop,
     beginBoxes, addBox, endBoxes, unitBox, pick, center, silhouette,
     measure, measureFallback, frameTime, get baking() { return baked > 0; }, timing, clear() { cache.clear(); old = null; pixels = 0; seen.clear(); preHi.length = 0; preLo.length = 0; preBg.length = 0; },
-    prebakeKinds, bakeAhead,
+    prebakeKinds, bakeAhead, set bldWorker(v) { BW.bld = !!v; },
     get boxes() { return boxes; },
   };
 })();

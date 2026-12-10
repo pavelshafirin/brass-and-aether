@@ -542,7 +542,8 @@ function startGame(m) {
     if (mine) for (const k in D.buildings) if (D.buildings[k].faction === mine.faction) list.push([k, myColor(G.me), true, (D.buildings[k].size || 2) * T]);
     OV.prebakeKinds(list);
   }
-  paintTerrain();
+  paintTerrain(true);
+  terrainWorker();                         // (started now: ready for the first switch of view)
   coopStart(m);                            // a co-op mission: its rails onto the ground, its objective panel
   // minimap layers: full-colour terrain (inside vision) over a greyed-out copy (outside vision)
   const mk = () => { const c = document.createElement("canvas"); c.width = c.height = 200; return c; };
@@ -584,25 +585,98 @@ function startGame(m) {
   prewarmBuildings();
 }
 // The ground: painted once per game, and again when the view changes (the oblique view paints the faces of cliffs
-// that face the camera as walls and stands its trees up; oblique/view.js lends the painter the trees). In the
-// oblique view the trees are also listed by tile, so the ones standing in front of a unit or a building can be drawn
-// again over it (G.treeAt). A co-op mission's rails go onto whichever ground is painted.
-function paintTerrain() {
-  const ob = OV.on;
-  G.terrainCanvas = R.terrain(G.w, G.h, T, G.terrain, G.levels, G.seed, G.theme, ob ? { oblique: true, tree: OV.terrainTree, C: OB.C } : null);
-  G.terrainView = ob;
-  G.treeAt = null;
-  if (ob && G.terrainCanvas.trees) {
-    G.treeAt = new Map();
-    for (const tr of G.terrainCanvas.trees) {
-      const k = Math.floor(tr.y / T) * G.w + Math.floor(tr.x / T);
-      let l = G.treeAt.get(k); if (!l) G.treeAt.set(k, l = []); l.push(tr);
-    }
+// that face the camera as walls and stands its trees up; oblique/view.js lends the painter the trees), when the
+// lighting setting changes how the ground is graded at dusk and night, or the time of day is cycled. In the oblique
+// view the trees are also listed by tile, so the ones standing in front of a unit or a building can be drawn again
+// over it (G.treeAt). A co-op mission's rails and roads go onto whichever ground is painted.
+// Painting a whole map takes 2-4 s on a software renderer: done on the page in play, it froze the game for that
+// long on every view switch and lighting change. So in play it is painted by a worker (oblique/terrain_worker.js:
+// the same painter into an OffscreenCanvas, back as an ImageBitmap) while the page goes on drawing the ground it
+// has, and the last two grounds painted are kept, so switching back is instant. Only the game's first ground is
+// painted here, before play (sync), or here whenever the worker is unavailable (?terrainworker=0 turns it off).
+const TW = { w: null, ready: false, failed: false, id: 0, waiting: false };
+// (and the oblique buildings' sprites are baked off the page too, by view.js's worker: OV.drawBuilding)
+OV.bldWorker = true;
+function terrainWorker() {
+  if (TW.failed) return null;
+  if (!TW.w) {
+    try {
+      if (typeof Worker !== "function" || typeof OffscreenCanvas !== "function" || /[?&]terrainworker=0\b/.test(location.search)) throw new Error("not available");
+      TW.w = new Worker("oblique/terrain_worker.js");
+      TW.w.onmessage = (ev) => {
+        const m = ev.data;
+        if (m.ready) { TW.ready = true; if (TW.waiting) { TW.waiting = false; if (G) paintTerrain(); } }
+        else if (m.failed) terrainFail(m.failed);
+        else terrainDone(m);
+      };
+      TW.w.onerror = (ev) => { ev.preventDefault && ev.preventDefault(); terrainFail(ev.message || "worker error"); };
+    } catch (err) { terrainFail(String(err && err.message || err)); return null; }
   }
-  if (G.coop) R.rails(G.terrainCanvas, G.coop.info.tracks, T, G.terrain, G.w);
+  return TW.w;
+}
+function terrainFail(why) {
+  if (TW.failed) return;
+  TW.failed = true; TW.ready = false;
+  if (why !== "not available") console.warn("terrain worker off, painting on the page:", why);
+  if (TW.w) { try { TW.w.terminate(); } catch (e) {} TW.w = null; }
+  if (TW.waiting || TW.pending) { TW.waiting = false; TW.pending = null; if (G) paintTerrain(true); }
+}
+// which ground the view wants now: the view and the grade (dusk and night, oblique only)
+function terrainKey() {
+  const ob = OV.on, c = ob ? LIGHT.groundRatio() : null;
+  return (ob ? "ob" : "td") + "|" + (c ? c.join(",") : "");
+}
+function treeIndex(trees) {
+  if (!trees) return null;
+  const at = new Map();
+  for (const tr of trees) {
+    const k = Math.floor(tr.y / T) * G.w + Math.floor(tr.x / T);
+    let l = at.get(k); if (!l) at.set(k, l = []); l.push(tr);
+  }
+  return at;
+}
+function useTerrain(key, t) {
+  G.terrainCanvas = t.cv; G.terrainView = key[0] === "o"; G.treeAt = t.treeAt; G.terrainKey = key;
+  const keep = G.terrainKeep;
+  keep.delete(key); keep.set(key, t);
+  for (const [k, o] of keep) {
+    if (keep.size <= 2) break;
+    keep.delete(k);
+    if (o.cv !== G.terrainCanvas && typeof o.cv.close === "function") o.cv.close();       // (an ImageBitmap's memory)
+  }
+}
+function paintTerrain(sync) {
+  const key = terrainKey(), keep = G.terrainKeep || (G.terrainKeep = new Map());
+  if (keep.has(key)) { useTerrain(key, keep.get(key)); return; }
+  const w = !sync && G.terrainCanvas && terrainWorker();
+  if (w) {
+    if (!TW.ready) { TW.waiting = true; return; }
+    const ob = OV.on, c = ob ? LIGHT.groundRatio() : null, co = G.coop && G.coop.info;
+    TW.pending = { id: ++TW.id, key, game: G };
+    w.postMessage({ id: TW.id, w: G.w, h: G.h, T, ter: G.terrain, lev: G.levels, seed: G.seed, theme: G.theme, ob, C: OB.C,
+      tracks: co && co.tracks || null, roads: co && co.roads || null, grade: c ? OB.css(c) : null });
+    return;
+  }
+  const ob = OV.on, cv = R.terrain(G.w, G.h, T, G.terrain, G.levels, G.seed, G.theme, ob ? { oblique: true, tree: OV.terrainTree, C: OB.C } : null);
+  if (G.coop) { R.rails(cv, G.coop.info.tracks, T, G.terrain, G.w); if (G.coop.info.roads) R.roads(cv, G.coop.info.roads, T); }
   // the oblique view at dusk or night: the ground (and its trees) lit a little darker than what stands on it, graded
   // once here rather than every frame (oblique/lighting.js)
-  if (ob) LIGHT.gradeCanvas(G.terrainCanvas);
+  if (ob) LIGHT.gradeCanvas(cv);
+  useTerrain(key, { cv, treeAt: ob ? treeIndex(cv.trees) : null });
+}
+// a ground from the worker: kept, and shown if it is still the one the view wants
+function terrainDone(m) {
+  const p = TW.pending;
+  if (!p || m.id !== p.id || p.game !== G || !G) return;
+  TW.pending = null;
+  if (m.err) { console.warn("terrain worker:", m.err); terrainFail(m.err); return; }
+  const cv = m.bm;
+  if (m.glow) cv.glow = m.glow;
+  cv.trees = m.trees;
+  OV.seedTrees(m.trees2);
+  const t = { cv, treeAt: p.key[0] === "o" ? treeIndex(m.trees) : null };
+  if (p.key === terrainKey()) useTerrain(p.key, t);
+  else { G.terrainKeep.set(p.key, t); paintTerrain(); }      // (the view moved on meanwhile: paint what it wants now)
 }
 // switching the view mid-game: repaint the ground (the baked sprites are kept: switching back is then instant, not a
 // minute of re-baking; they are the same at the same zoom)
@@ -3016,7 +3090,14 @@ function drawBld(e, now, t, dt) {
   ctx.save(); ctx.translate(e.ox * T, e.oy * T);
   const cons = e.extra && e.extra.p !== undefined;
   if (cons && now > (e.hamT || 0) && entVisible(e)) { e.hamT = now + 350 + Math.random() * 900; sfxAt(D.buildings[e.kind].faction === "court" ? "build_court" : "build_concord", e.x, e.y); }   // hammering / growing
-  if (cons && obArt) { ctx.restore(); e._box = OV.drawBuilding(ctx, e, col, now, { cons: e.extra.p / 100 })[0]; return; }
+  if (cons && obArt) {
+    ctx.restore();
+    const r = OV.drawBuilding(ctx, e, col, now, { cons: e.extra.p / 100 });
+    if (r) { e._box = r[0]; return; }
+    // (its oblique sprite still being baked off the page: the top-down construction for the moment)
+    ctx.save(); ctx.translate(e.ox * T, e.oy * T);
+    e._box = [e.ox * T - s * 0.32, e.oy * T - s * 0.9, (e.ox + e.w) * T + s * 0.55, (e.oy + e.h) * T + s * 0.22];
+  }
   if (cons) {
     const p = e.extra.p / 100;
     ctx.save(); ctx.beginPath(); ctx.rect(-60, s - (s * 2.2) * p, s + 120, (s * 2.2) * p + 10); ctx.clip();
@@ -3035,13 +3116,16 @@ function drawBld(e, now, t, dt) {
     // new building going up in the old one's place (refitTopDown here, OV's drawRefit in the oblique view)
     const cvt = D.buildings[e.kind] && D.buildings[e.kind].convert, rf = wq && cvt && wq[0] === cvt.to ? { to: cvt.to, p: wq[1] / 100 } : null;
     if (rf) wq = null;                                  // (not a unit on the assembly floor)
-    if (OV.on && !obArt) e._box = [e.ox * T - s * 0.32, e.oy * T - s * 0.9, (e.ox + e.w) * T + s * 0.55, (e.oy + e.h) * T + s * 0.22];   // (top-down art: buildings/kit.js PAD)
-    const em = obArt ? obBuilding(e, col, now, wq, rf) : R.building(ctx, e.kind, col, s, t + e.id, { face: e.face, fl: (e.fl & ~(rf ? 64 : 0)) | (wq ? 64 : 0), ch: e.extra && e.extra.ch, cc: e.extra && e.extra.cc, dry: e.extra && e.extra.dry,
+    // (oblique art whose sprite is still being baked off the page: the top-down art for the moment)
+    let em = obArt ? obBuilding(e, col, now, wq, rf) : null;
+    const flat = !em;
+    if (OV.on && flat) e._box = [e.ox * T - s * 0.32, e.oy * T - s * 0.9, (e.ox + e.w) * T + s * 0.55, (e.oy + e.h) * T + s * 0.22];   // (top-down art: buildings/kit.js PAD)
+    if (flat) em = R.building(ctx, e.kind, col, s, t + e.id, { face: e.face, fl: (e.fl & ~(rf ? 64 : 0)) | (wq ? 64 : 0), ch: e.extra && e.extra.ch, cc: e.extra && e.extra.cc, dry: e.extra && e.extra.dry,
       cp: e.extra && e.extra.cp, cc2: e.extra && e.extra.cpp != null ? myColor(e.extra.cpp) : undefined, qk: wq ? wq[0] : undefined, qp: wq ? wq[1] : 0, wl: e.extra && e.extra.wl,
       sa: e.fireT ? (performance.now() - e.fireT) / 1000 : 99, boss: e.extra,
         pg: e.kind === "gantry" && G.coop && G.coop.st ? (G.coop.st.col != null ? 2 : G.coop.st.pg / 1000) : undefined });
     R.setShotAge(99);
-    if (rf && !obArt) refitTopDown(e, col, s, t, dt, rf);
+    if (rf && flat) refitTopDown(e, col, s, t, dt, rf);
     if (rf) refitWork(e, rf, now);
     ctx.globalAlpha = 1;
     for (const [px, py, inten, kind] of em) {
@@ -3049,7 +3133,7 @@ function drawBld(e, now, t, dt) {
       else if (inten < 0) { if (Math.random() < -inten * dt * 30) steam(e.ox * T + px, e.oy * T + py); }
       else if (Math.random() < inten * dt * 5) smoke(e.ox * T + px, e.oy * T + py, 5 * inten + 2, inten > 0.9, 4, -14);
     }
-    if (!(obArt && OB.BUILDINGS[e.kind].dmgArt)) bldDamage(e, s, dt);      // (oblique art that draws its own damage: README)
+    if (!(!flat && OB.BUILDINGS[e.kind].dmgArt)) bldDamage(e, s, dt);      // (oblique art that draws its own damage: README)
   }
   ctx.restore();
 }
@@ -3087,9 +3171,11 @@ function refitDone(e) {
 function obBuilding(e, col, now, wq, rf) {
   ctx.restore();
   if (e.fl & (1 << 16)) ctx.globalAlpha = e.owner === G.me ? 0.5 : 0.35 + 0.2 * Math.sin(now / 1000 * 8);
-  const [box, em] = OV.drawBuilding(ctx, e, col, now, { work: !!wq || !!(e.fl & 64), refit: rf });
-  e._box = box;
+  const r = OV.drawBuilding(ctx, e, col, now, { work: !!wq || !!(e.fl & 64), refit: rf });
   ctx.save(); ctx.translate(e.ox * T, e.oy * T);
+  if (!r) return null;                                  // (not baked yet: drawBld draws the top-down art)
+  const [box, em] = r;
+  e._box = box;
   // (sparks and embers fly as sparks, not puffs of smoke: [x, y, intensity, kind])
   return em.map(([x, y, kind, n]) => [x - e.ox * T, y - e.oy * T, kind === "steam" ? -(n || 0.6) : (n || 0.6), kind]);
 }
