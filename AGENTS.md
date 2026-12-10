@@ -24,7 +24,8 @@ worker.js ── data.json + sim_bundle.js                                      
   events `ev`), plus `msg`, `snd`, `start`, `over`, `lobby`, `room`, `chat`, `tut`. They are dispatched in
   `game.js` (`switch (m.t)` near the top, about line 215). Visual and sound effects come from the snapshot's events:
   `["shot", shooterId, weapon, x1, y1, x2, y2]`, `["boom", ...]`, `["die", ...]` and so on, handled in
-  `handleEvent` in `game.js`.
+  `handleEvent` in `game.js`. One field differs per player: `tr`, the enemy's tracks in the snow that player sees
+  (below).
 * **Online play** (`p2p.js`): the host's browser runs the simulation and guests connect over WebRTC. Guests send
   the same commands, and the host's checks apply to them.
 
@@ -39,6 +40,7 @@ worker.js ── data.json + sim_bundle.js                                      
 | `render.js` | `R`: procedural canvas art for terrain, units, buildings, icons. `R.unit(...)`, `R.building(...)`, `R.icon(...)`. One drawing function per unit or building kind. |
 | `audio.js` | `SFX`: synthesized Web Audio sounds, no sound files, and the mix (effects / interface / music buses, limiter, reverb). See "New or changed sound". |
 | `music.js` | `MUSIC`: the score, written as data (theme, chords, sections, orchestration) and synthesized live. Title, calm and battle arrangements, victory and defeat cues. See "Music". |
+| `tracks.js` | `TRACKS`: tracks in the snow on the page: ours from our units' positions, the enemy's from the snapshot's `tr`, drawn into small chunk canvases under everything (both views). |
 | `tutorial.js` | Page side of the tutorial lessons (`TUT`). Its scripted opponent is the `tutorial.js` section of `sim_bundle.js`. |
 | `local.js` | `LocalSocket`: starts `worker.js` (or runs the sim on the page if workers are unavailable). |
 | `worker.js` | Hosts `LocalServer` instances from `sim_bundle.js` for the page and for remote players. |
@@ -63,6 +65,7 @@ method may be defined far from `class Game`. Find one with `grep -n "  method_na
 | `game_c.js` | `step` (the per-tick loop), `update_supply`, `update_building` (production queues), vision and fog, `update_unit` (the order state machine), targeting, abilities (`cast`, `stomp`, `snipe`), transports |
 | `game_d.js` | `fire`, projectiles, splash, `damage`, armor, gathering, building and repair, `separate` (hard body collision), `cleanup`, `check_end`, `snapshot` |
 | `game_e.js` | Boss units (Court Dragon, Concord Landship) and their buildings |
+| `tracks.js` | Tracks in the snow: a coarse per-tile record of who walked where, and `track_cells(pidx)`, the enemy cells a player sees now (snapshot field `tr`) |
 | `orca.js` | Local avoidance for ground units (ORCA, after RVO2), who gives way to whom, arrival-by-contact for group moves, following, routing round walls of units |
 | `ai.js` | `AI` (Concord) and `CourtAI`: computer players that play through `handle_cmd` like humans |
 | `tutorial.js` | The tutorial's scripted enemy |
@@ -270,6 +273,14 @@ little in an attack-move test (Thornweaver, Stormcaller, Marksman).
   when you change what it describes.
 * Snapshots are compact on purpose: flags are bits in `fl`, coordinates rounded. If the page needs new state,
   add it to `snapshot()` sparingly (it is sent 30 times a second to every player).
+* **Tracks in the snow** (snow maps only). The sim keeps, per tile, the last mark of a ground unit (tick, owner,
+  heading, style, size, wear, where in the tile). The server adds `snap.tr = g.track_cells(i)` to each player's own
+  snapshot: at most every `TRACK_SEND` ticks, only cells an enemy marked, only where that player sees the ground now,
+  only when new or changed (`[tile, packed, ...]`, packing in the section's header; usually absent, ~60 bytes a second
+  per player). The page draws its own and its allies' tracks from their positions, so never send those. They fade over
+  `TRACK_LIFE` (24 s; `LIFE` in `tracks.js`, keep the two equal). Cloaked units, aircraft and rail cars leave none.
+  `node dev/tracks.js . FB 4 8` checks that no player is ever sent a cell outside its vision; `node dev/soak.js . FB
+  4 10 99 --snap` measures snapshot sizes.
 * `Math.random` drives some sim randomness. The game is host-authoritative, not lockstep, so determinism across
   machines doesn't matter.
 * Up to six players: `MAX_SLOTS` (server.js section), `COLORS` in both `sim_bundle.js` and `game.js`, and each map's

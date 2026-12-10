@@ -531,6 +531,7 @@ function startGame(m) {
   G.hz = m.hz || 20; window.BA_STEP = 1000 / G.hz;      // game ticks per second (the transports pace snapshots by it)
   G.theme = m.map && m.map.theme;
   OV.setMapTod(G.theme, m.map && m.map.id);   // the oblique view's hour: dusk and night are lit (oblique/lighting.js)
+  TRACKS.reset(G);                          // tracks in the snow (tracks.js): snow maps only
   // the oblique view bakes ahead what each player can field (in spare frame time): your own units first, then the
   // others' units, then your buildings, so the first sight of a kind does not stall a frame
   {
@@ -832,6 +833,7 @@ function onSnap(m) {
   if (m.co) coopSnap(m.co);
   for (const ev of m.ev) handleEvent(ev);
   computeFog();
+  TRACKS.fromSnap(m, G, isAlly);            // tracks in the snow: ours from our units, the enemy's from m.tr (tracks.js)
   computeBlocked();
   if (!G.camInit) {
     const hall = [...G.ents.values()].find((e) => isTownHall(e) && e.owner === G.me);
@@ -3439,6 +3441,8 @@ function frame(now) {
     if (G.bloomDrawn !== G.bloomVer) { G.bloomDrawn = G.bloomVer; G.bloomLayer = R.bloomLayer(G.bloomCanvas, G.w, G.h, T, G.seed, G.terrainCanvas); }
     if (sw > 0 && sh > 0) R.bloomDraw(ctx, G.bloomLayer, T, sx, sy, sw, sh, now);
   }
+  // tracks in the snow: on the ground, under the decals, units and their shadows (tracks.js)
+  TRACKS.draw(ctx, [vx0, vy0, vw, vh], { now: (G.tick || 0) * 1000 / (G.hz || 30), lit, trees: OV.on ? G.treeAt : null });
   // decals
   G.decals = G.decals.filter((d) => now - d.t < (d.life || 30000));
   for (const d of G.decals) {
