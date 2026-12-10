@@ -13,8 +13,9 @@ const OV = (() => {
   const { S, C, TAU } = OB;
   const T = 32, DIRS = 16;
   const KEY = "ba.view";
-  let on = false;
-  try { on = localStorage.getItem(KEY) === "oblique"; } catch (e) { /* storage blocked: top-down */ }
+  // the oblique view is the game's default look; a player who switched to top-down (\ or the menu) keeps it
+  let on = true;
+  try { on = localStorage.getItem(KEY) !== "topdown"; } catch (e) { /* storage blocked: the default */ }
   const listeners = [];
   function setOn(v) {
     v = !!v;
