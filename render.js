@@ -459,7 +459,23 @@ const R = (() => {
     });
     return crowns;
   }
-  function terrain(w, h, T, ter, lev, seed, theme) {
+  // a forest tree in the oblique view from the top-down crown sprites: trunk up from its ground point (x, y), the
+  // crown on top, seen a little from the side; shadow: its shadow on the ground too (the terrain painter)
+  function obTree(c, tr, shadow) {
+    const sprites = crownSprites(), z = tr.r0 / CR, cw = CS * z, ch = CS * z * 0.84;
+    const hgt = Math.min(tr.r0 * 1.05, Math.max(4, (tr.cap || 99) - CO * z * 0.84 - 1));
+    const bark = tr.sp === 8 ? "#1c1614" : tr.sp === 7 ? "#5a524c" : "#4a3420";
+    if (shadow) { ellipse(c, tr.x + hgt * 0.7 + 3, tr.y + hgt * 0.25 + 1, tr.r0 * 0.95, tr.r0 * 0.5, "rgba(8,10,4,.32)"); ellipse(c, tr.x + 1, tr.y + 1, 3.5, 1.6, "rgba(8,10,4,.4)"); }
+    line(c, tr.x, tr.y, tr.x + 0.4, tr.y - hgt - 2, bark, 2.8); line(c, tr.x - 0.7, tr.y - 0.5, tr.x - 0.4, tr.y - hgt, "rgba(150,110,70,.45)", 0.8);
+    c.drawImage(sprites[tr.sp][tr.v], tr.x - CO * z, tr.y - hgt - CO * z * 0.84, cw, ch);
+  }
+  // opts.oblique: painted for the oblique view (oblique/view.js): cliff faces turned toward the camera stand as walls
+  // (rock columns and cracks straight down, strata level, lit by how they face the light), faces turned away are
+  // hidden behind their rim, and trees stand up (opts.tree(ctx, x, y, r0, species, variant, cap) draws one with the
+  // oblique art and returns its scale; else obTree). The trees are listed on cv.trees so the game can draw the ones
+  // in front of a unit or building again over it.
+  function terrain(w, h, T, ter, lev, seed, theme, opts) {
+    const OBQ = !!(opts && opts.oblique);
     const TH = THEMES[theme] || THEMES.temperate, BIO = TH.biome;
     const cv = document.createElement("canvas");
     cv.width = w * T; cv.height = h * T;
@@ -489,7 +505,7 @@ const R = (() => {
     const outside = (p) => { const o = new Path2D(); o.rect(-2 * T, -2 * T, w * T + 4 * T, h * T + 4 * T); o.addPath(p); return o; };
     // node paint: put(k, r, g, b) per node, then fill a path with it scaled up smoothly
     const paint = () => { const c = document.createElement("canvas"); c.width = nw; c.height = nh; const x = c.getContext("2d"), img = x.createImageData(nw, nh); return { c, x, img, d: img.data }; };
-    const put = (P, k, r, g, b) => { const o = k * 4; P.d[o] = r; P.d[o + 1] = g; P.d[o + 2] = b; P.d[o + 3] = 255; };
+    const put = (P, k, r, g, b, a) => { const o = k * 4; P.d[o] = r; P.d[o + 1] = g; P.d[o + 2] = b; P.d[o + 3] = a == null ? 255 : a; };
     const fillPaint = (P, path, rule, sc, off) => {
       P.x.putImageData(P.img, 0, 0);
       const pat = ctx.createPattern(P.c, "no-repeat"); sc = sc || s;
@@ -792,23 +808,28 @@ const R = (() => {
         const t = cl(((0.5 - b) + (1.1 - a)) / 1.1);
         tf[q] = t + (fbm(i / 6, j / 6, ns + 41 + k) - 0.5) * 0.18;
         let gx = fA[q + 1] + fB[q + 1] - fA[q - 1] - fB[q - 1], gy = fA[q + nw] + fB[q + nw] - fA[q - nw] - fB[q - nw];
-        const gl = Math.hypot(gx, gy) || 1, lum = 0.76 + 0.3 * (-(gx * LX + gy * LY) / gl);
+        const gl = Math.hypot(gx, gy) || 1;
+        // (oblique: the face is a wall with the outward normal (-gx, -gy) lit by the oblique light, west lit, south a
+        // little dark; a face turned away from the camera fades out, its rim hides it)
+        const lum = OBQ ? 0.86 + 0.55 * ((gx * 0.62 + gy * 0.34) / gl) : 0.76 + 0.3 * (-(gx * LX + gy * LY) / gl);
+        const al = OBQ ? 255 * cl((-gy / gl + 0.55) / 0.4) : 255;
         const band = 0.07 * Math.sin(t * 15 + fbm(i / 5, j / 5, ns + 43) * 7), grain = (hash(i, j, ns + 45) - 0.5) * 0.08;
         const tt = Math.pow(t, 1.25), m = lum + band + grain;
-        put(P, q, mix(top[0], foot[0], tt) * m, mix(top[1], foot[1], tt) * m, mix(top[2], foot[2], tt) * m);
+        put(P, q, mix(top[0], foot[0], tt) * m, mix(top[1], foot[1], tt) * m, mix(top[2], foot[2], tt) * m, al);
       }
       fillPaint(P, face, "evenodd");
       // rock columns: each stretch of rim drops a quad down to the foot, shaded lighter or darker in runs
       const cols = [new Path2D(), new Path2D(), new Path2D(), new Path2D()];
       for (let q = 0; q < sB.length; q += 6) {
-        const nx = sB[q + 4], ny = sB[q + 5]; let d = 0;
+        if (OBQ && sB[q + 5] < 0.15) continue;               // (oblique: only faces toward the camera, columns straight down)
+        const nx = OBQ ? 0 : sB[q + 4], ny = OBQ ? 1 : sB[q + 5]; let d = 0;
         while (d < 48 && fAt(fA, segs2mx(sB, q) + nx * (d + 3), segs2my(sB, q) + ny * (d + 3)) > 0.52) d += 3;
         if (d < 6) continue;
         const tone = vnoise(segs2mx(sB, q) / 10, segs2my(sB, q) / 10, ns + 49 + k), b = tone < 0.3 ? 0 : tone < 0.5 ? 1 : tone < 0.7 ? 2 : 3, p = cols[b];
         p.moveTo(sB[q], sB[q + 1]); p.lineTo(sB[q + 2], sB[q + 3]); p.lineTo(sB[q + 2] + nx * d, sB[q + 3] + ny * d); p.lineTo(sB[q] + nx * d, sB[q + 1] + ny * d); p.closePath();
       }
       ["rgba(20,12,4,.2)", "rgba(20,12,4,.08)", "rgba(255,240,210,.05)", "rgba(255,240,210,.13)"].forEach((c, b) => { ctx.fillStyle = c; ctx.fill(cols[b]); });
-      const onFace = (sg) => (q) => { const x = segs2mx(sg, q), y = segs2my(sg, q); return fAt(fA, x, y) > 0.55 && fAt(fB, x, y) < 0.45; };
+      const onFace = (sg) => (q) => { const x = segs2mx(sg, q), y = segs2my(sg, q); return fAt(fA, x, y) > 0.55 && fAt(fB, x, y) < 0.45 && (!OBQ || fAt(fB, x, y - 6) > fAt(fB, x, y + 6)); };   // (oblique: not on a hidden face)
       for (const lvT of [0.3, 0.62]) {                      // strata: broken ledges following the rim
         const st = []; tcontour(tf, nw, nh, s, lvT, st, true);
         const ok0 = onFace(st), ok = (q) => vnoise(segs2mx(st, q) / 13, segs2my(st, q) / 13, ns + 51 + lvT * 10) > 0.38 && ok0(q);
@@ -817,8 +838,8 @@ const R = (() => {
       }
       const dark = new Path2D(), light = new Path2D();     // vertical cracks down the face
       for (let q = 0; q < sB.length; q += 6) {
-        if (hash(q, k, ns + 47) > 0.22) continue;
-        const nx = sB[q + 4], ny = sB[q + 5], d0 = rnd() * 9, n = 3 + rnd() * 8;
+        if (hash(q, k, ns + 47) > 0.22 || (OBQ && sB[q + 5] < 0.15)) continue;
+        const nx = OBQ ? 0 : sB[q + 4], ny = OBQ ? 1 : sB[q + 5], d0 = rnd() * 9, n = 3 + rnd() * 8;
         let x = segs2mx(sB, q) + nx * d0, y = segs2my(sB, q) + ny * d0;
         dark.moveTo(x, y); light.moveTo(x + 1.1, y + 0.2);
         for (let e = 0; e < n; e++) {
@@ -835,6 +856,8 @@ const R = (() => {
       strokeSegs(sB, (q) => rim(q) && lit(q) > 0.3, "rgba(255,240,200,.5)", 1.5, -0.6);
       strokeSegs(sB, (q) => rim(q) && lit(q) <= 0.3 && lit(q) > -0.4, "rgba(255,236,196,.4)", 1.4, -0.6);
       strokeSegs(sB, (q) => rim(q) && lit(q) <= -0.4, "rgba(250,230,190,.22)", 1.3, -0.6);
+      // (oblique: a rim turned away from the camera is the plateau's far edge against the low ground behind it)
+      if (OBQ) strokeSegs(sB, (q) => sB[q + 5] < -0.3, "rgba(18,12,6,.55)", 1.6, 0.8);
       if (TH.snowy) {
         // snow lying along the lip, deepest where it faces the light, and a few runs of it down the face
         strokeSegs(sB, (q) => rim(q) && vnoise(segs2mx(sB, q) / 9, segs2my(sB, q) / 9, ns + 61) > 0.3, "rgba(246,250,255,.9)", 3.2, -1.2);
@@ -952,6 +975,16 @@ const R = (() => {
         trees.push([px, py, r0, sp, rnd() * 6 | 0, fAt(fF, px, py + r0 + 6) < 0.5]);
       }
       trees.sort((a, b) => a[1] - b[1]);
+      if (OBQ) {
+        // standing up: each on its trunk, the crown no higher than a tile above its forest tile's north edge
+        cv.trees = [];
+        for (const [px, py, r0, sp, v] of trees) {
+          const tr = { x: px, y: py, r0, sp, v, cap: py - Math.floor(py / T) * T + T };
+          tr.s = opts.tree ? opts.tree(ctx, px, py, r0, sp, v, tr.cap) : null;
+          if (tr.s == null) obTree(ctx, tr, true);
+          cv.trees.push(tr);
+        }
+      } else
       for (const [px, py, r0, sp, v, edge] of trees) {
         if (edge) { const bark = sp === 8 ? "#1c1614" : sp === 7 ? "#5a524c" : "#4a3420"; ellipse(ctx, px + 2, py + r0 + 7, 4.5, 2, "rgba(8,10,4,.4)"); line(ctx, px, py + r0 * 0.3, px + 0.5, py + r0 + 7, bark, 2.8); line(ctx, px - 0.7, py + r0 * 0.3, px - 0.5, py + r0 + 6.5, "rgba(150,110,70,.5)", 0.8); }
         const z = r0 / CR;
@@ -6445,7 +6478,7 @@ const R = (() => {
   // squat; rings and shadows on the ground are ellipses), so the client flattens each unit by this much before turning
   // it to its facing: a tank facing the camera looks shorter than one crossing the screen, like its ring.
   const TILT = 0.86;
-  return { TILT, setBoss: bossSet, setRiderAge: (a) => { riderAge = a; }, setShotAge: (a) => { shotAge = a; }, setAim: (rel, age) => { aimRel = rel; aimAge = age; }, bloomLayer, terrain, mapPreview, minimap, coal, vent, unit, unitScale, unitDecor, airShadow, hpBar, scorchSprite, building, scaffold, icon, resIcon, circle, ellipse, line, rrect, gear, shade, C, TAU };
+  return { TILT, setBoss: bossSet, setRiderAge: (a) => { riderAge = a; }, setShotAge: (a) => { shotAge = a; }, setAim: (rel, age) => { aimRel = rel; aimAge = age; }, bloomLayer, terrain, obTree, mapPreview, minimap, coal, vent, unit, unitScale, unitDecor, airShadow, hpBar, scorchSprite, building, scaffold, icon, resIcon, circle, ellipse, line, rrect, gear, shade, C, TAU };
 })();
 
 // ---------- co-op missions: the rail lines, painted as their own layer onto a finished terrain canvas (game.js
