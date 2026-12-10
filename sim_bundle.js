@@ -1357,6 +1357,7 @@ class Ent {
     this.noauto = false; this.shot_tick = -99999; this.wall_d = 0;   // auto-attack off, last shot tick, Thornwall life
     this.energy = null; this.aa_tgt = null; this.ground_t = null; this.diving = null; this.stim = null;
     this.moved = null; this.fired = null; this.working = null; this.stuck = null; this.last_pos = null;
+    this.trk_i = -1; this.trk_x = 0; this.trk_y = 0; this.trk_s = undefined;   // tracks in the snow (tracks.js)
     this.done = null; this.progress = null; this.queue = null; this.rally = null; this.amount = null; this.vent = null;
     this.busy = null; this.builder = null; this.data = null; this.dead = null;
     // boss units (game_e.js): their state object, and the dragon's aura / Roar marks on other units (tick until, mult)
@@ -1543,6 +1544,7 @@ class Game {
     this.update_bloom();
     this.update_supply();
     if (mspec.coop) this.coop = new CoopDirector(this);        // co-op: the mission director (coop.js)
+    this.tracks_init(map_theme(this.map_id, this.seed));      // tracks in the snow (tracks.js)
   }
 
   // ---------------------------------------------------------- teams
@@ -3184,6 +3186,7 @@ Object.assign(Game.prototype, {
     this.update_clouds();
     if (this.coop) this.coop.step();   // co-op mission: trains, waves, objectives (coop.js)
     this.separate();
+    if (this.trk && this.tick % 2 === 0) this.update_tracks();     // tracks in the snow (tracks.js)
     this.cleanup();
     this.update_supply();
     if (this.tick % P20(20) === 0) this.check_end();
@@ -6273,6 +6276,100 @@ Object.assign(Game.prototype, {
       ab.wf = [age(bs.main_t)].concat(bs.w ? bs.w.map((st) => age(st.t)) : []);
       if (bs.w) ab.wa = bs.w.map((st) => rnd(this.angdiff(e.face, st.ang), 2));
     }
+  },
+});
+
+// ---- tracks.js
+// Tracks in the snow. Ground units walking over snow (the snow theme's open ground and ramps) leave marks that fade
+// in about TRACK_LIFE seconds: a hint that something passed, not a map of the enemy's moves. The page draws its own
+// and its allies' tracks from their positions (tracks.js on the page); an enemy's come from here, because the page
+// must learn of them only where it can see the ground now. The record is coarse: per tile, the tick it was last
+// walked over, by whom, the walker's mark style and size, its heading, where in the tile it crossed and how worn the
+// tile is (how many walkers passed lately: a lane trodden by an army rather than a line of prints).
+//
+// track_cells(pidx) (server.js, with each player's snapshot, at most every TRACK_SEND ticks) gives the enemy cells that
+// player sees now and has not been sent in their present state: [tile, packed, tile, packed, ...] with packed =
+//   heading 0..15 (bits 0-3) | style (4-6) | size (7-9) | wear 1..7 (10-12) | x, y in the tile in 4 px (13-15, 16-18)
+//   | age in quarter seconds, at most 127 (19-25).
+// Cloaked walkers leave none (a Veilblade's footprints would give it away); nor do aircraft, rail cars or anything
+// carried.
+const TRACK_LIFE = 24;                       // seconds a mark lasts (the page fades it over the same time)
+const TRACK_SEND = P20(5);                   // ticks between a player's track updates (a few times a second)
+const TRACK_WEAR = 6 * TICK;                 // marks this close together wear a tile further
+// mark styles: 0 boots, 1 paws, 2 hooves, 3 wheel ruts, 4 track ruts, 5 the Walker's feet, 6 spider legs, 7 great pads
+const TRACK_KIND = { "wolf": 1, "spitter": 1, "boar": 2, "mortar": 3, "ironclad": 4, "landship": 4, "walker": 5, "spider": 6, "mite": 6, "behemoth": 7 };
+// (the page's tracks.js has the same rule for its own units: keep the two alike)
+function track_style(d, kind) {
+  const tg = d["tags"] ?? [];
+  if (tg.includes("air") || tg.includes("rail")) return -1;
+  if (kind in TRACK_KIND) return TRACK_KIND[kind];
+  return tg.includes("infantry") || tg.includes("fey") ? 0 : tg.includes("beast") ? 1 : 4;
+}
+function track_size(d) { return Math.max(0, Math.min(7, Math.round((d["radius"] ?? 0.3) * 5))); }
+
+Object.assign(Game.prototype, {
+  tracks_init(theme) {
+    this.trk = null;
+    if (theme !== "snow") return;
+    const snow = new Uint8Array(W * H);
+    for (let i = 0; i < W * H; i++) snow[i] = this.terrain[i] === GROUND || this.terrain[i] === RAMP ? 1 : 0;
+    this.trk = {
+      snow,
+      t: new Int32Array(W * H),              // tick last marked (0: never)
+      a: new Int32Array(W * H),              // packed heading, style, size, wear, place in the tile (see above)
+      o: new Int8Array(W * H),               // who marked it
+      u: new Int32Array(W * H),              // the id of the unit that marked it (wear counts different walkers)
+      on: new Uint8Array(W * H),             // in the live list
+      live: [],                              // tiles marked within TRACK_LIFE
+      sent: [],                              // per player: the tick of each tile's mark as last sent (lazily made)
+      last: [],                              // per player: tick of the last update
+    };
+  },
+
+  update_tracks() {
+    const tk = this.trk, now = this.tick;
+    for (const e of this.ents.values()) {
+      if (e.is_bld || e.is_res || e.air || e.dead || e.owner < 0) continue;
+      if (e.trk_s === undefined) { const st = track_style(e.data, e.kind); e.trk_s = st < 0 ? -1 : st * 8 + track_size(e.data); }   // style and size
+      if (e.trk_s < 0) continue;
+      const tx = Math.floor(e.x / T), ty = Math.floor(e.y / T);
+      if (tx < 0 || ty < 0 || tx >= W || ty >= H) continue;
+      const i = ty * W + tx;
+      if (i === e.trk_i) continue;
+      const dx = e.x - e.trk_x, dy = e.y - e.trk_y, first = e.trk_i < 0;
+      e.trk_i = i; e.trk_x = e.x; e.trk_y = e.y;
+      // (a unit just made, carried or blinked has no step to show)
+      if (first || e.hidden || !tk.snow[i] || dx * dx + dy * dy > 9 * T * T || this.cloaked(e)) continue;
+      const t0 = tk.t[i], fresh = t0 > 0 && now - t0 < TRACK_WEAR;
+      const wear = !fresh ? 1 : tk.u[i] === e.id ? (tk.a[i] >> 10) & 7 : Math.min(7, ((tk.a[i] >> 10) & 7) + 1);
+      const dir = pmod(Math.round(Math.atan2(dy, dx) / (2 * Math.PI) * 16), 16);
+      const qx = Math.min(7, Math.floor((e.x - tx * T) / 4)), qy = Math.min(7, Math.floor((e.y - ty * T) / 4));
+      tk.a[i] = dir | (e.trk_s >> 3) << 4 | (e.trk_s & 7) << 7 | wear << 10 | qx << 13 | qy << 16;
+      tk.t[i] = now; tk.o[i] = e.owner; tk.u[i] = e.id;
+      if (!tk.on[i]) { tk.on[i] = 1; tk.live.push(i); }
+    }
+    if (now % TICK === 0) {                  // forget the faded ones
+      const keep = [];
+      for (const i of tk.live) { if (now - tk.t[i] < TRACK_LIFE * TICK) keep.push(i); else tk.on[i] = 0; }
+      tk.live = keep;
+    }
+  },
+
+  // the enemy tracks player pidx sees now and has not had yet (or not as they are now); null when there are none
+  // (or it is not yet time)
+  track_cells(pidx) {
+    const tk = this.trk;
+    if (!tk || !this.players[pidx] || this.tick - (tk.last[pidx] ?? -1e9) < TRACK_SEND) return null;
+    tk.last[pidx] = this.tick;
+    const vis = this.vision[pidx], sent = tk.sent[pidx] || (tk.sent[pidx] = new Int32Array(W * H)), now = this.tick;
+    let out = null;
+    for (const i of tk.live) {
+      const t = tk.t[i];
+      if (!vis[i] || sent[i] === t || now - t >= TRACK_LIFE * TICK || this.allied(pidx, tk.o[i])) continue;
+      sent[i] = t;
+      (out || (out = [])).push(i, tk.a[i] | Math.min(127, Math.floor((now - t) * 4 / TICK)) << 19);
+    }
+    return out;
   },
 });
 
@@ -11720,6 +11817,7 @@ const LocalServer = (() => {
           const c = clients.get(r.slots[i].cid);
           if (c) {
             snap.you = i;
+            snap.tr = g.track_cells(i) || undefined;      // enemy tracks in the snow this player now sees (tracks.js)
             c.ws.send(snap, true);
           }
         }
