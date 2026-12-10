@@ -80,7 +80,7 @@ function runGame(opt) {
   const P = g.players.map((p, i) => ({
     idx: i, faction: p.faction, level: ais[i] ? ais[i].level : "dummy", strat: ais[i] ? ais[i].strat : "-",
     stuck: [], stuck_s: 0, idle_foe_s: 0, away_idle_s: 0,
-    worker_s: 0, worker_idle_s: 0, blocked_s: 0, float_main: 0, float_tech: 0, float_n: 0, float_hi_s: 0,
+    worker_s: 0, worker_idle_s: 0, idle_by: {}, blocked_s: 0, float_main: 0, float_tech: 0, float_n: 0, float_hi_s: 0,
     bases: [], near_ramp: [], in_lane: [], boxed_s: 0, boxed: [],
     air_seen: null, aa_at: null, cloak_seen: null, det_at: null, aa_share_sum: 0, aa_share_n: 0,
     att_idle_s: 0, attack_s: 0, modes: {}, peak_sup: 0, last_dmg: 0, dead_at: null,
@@ -174,7 +174,7 @@ function runGame(opt) {
         if (u.is_bld) continue;
         if (u.hidden || u.inside != null) { track.delete(u.id); continue; }
         const w = isWorker(u);
-        if (w) { ps.worker_s += 1; if (u.order == null) ps.worker_idle_s += 1; }
+        if (w) { ps.worker_s += 1; if (u.order == null) { ps.worker_idle_s += 1; const rr = ai && ai.role && ai.role.get(u.id); const k = rr ? rr.r : "none"; ps.idle_by[k] = (ps.idle_by[k] || 0) + 1; } }
         const arm = armed(u);
         if (arm) { sup += u.data.supply || 0; if (g.can_engage(u, { air: true })) aa += u.data.supply || 0; }
         // stuck: wants to go somewhere, isn't fighting, hasn't moved a tile for 15 s
@@ -361,7 +361,7 @@ function runGame(opt) {
         army_sup: mine.filter(armed).reduce((s, e) => s + (e.data.supply || 0), 0), workers: mine.filter(e => !e.is_bld && isWorker(e)).length,
         halls: halls.length, res_left: Math.round(left), mode: ai ? ai.mode : null, threshold: ai ? ai.threshold : null,
         stuck: ps.stuck, stuck_s: ps.stuck_s, idle_foe_s: ps.idle_foe_s, away_idle_s: ps.away_idle_s,
-        worker_idle: ps.worker_s ? +(ps.worker_idle_s / ps.worker_s).toFixed(4) : 0, blocked_s: ps.blocked_s,
+        worker_idle: ps.worker_s ? +(ps.worker_idle_s / ps.worker_s).toFixed(4) : 0, idle_by: ps.idle_by, blocked_s: ps.blocked_s,
         float_main: ps.float_n ? Math.round(ps.float_main / ps.float_n) : 0, float_tech: ps.float_n ? Math.round(ps.float_tech / ps.float_n) : 0, float_hi_s: ps.float_hi_s,
         bases: ps.bases, near_ramp: ps.near_ramp, in_lane: ps.in_lane, boxed_s: ps.boxed_s, boxed: ps.boxed,
         air_react: ps.air_seen == null ? null : (ps.aa_at == null ? -1 : Math.round((ps.aa_at - ps.air_seen) / TICK)),
