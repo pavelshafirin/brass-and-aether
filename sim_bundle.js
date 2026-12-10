@@ -1679,7 +1679,13 @@ class Game {
   }
 
   reqs_met(pidx, reqs) {
-    return (reqs || []).every((r) => this.has_building(pidx, r));
+    // every entry must stand; an entry that is a list is met by any one of its buildings (either-or)
+    return (reqs || []).every((r) => Array.isArray(r) ? r.some((x) => this.has_building(pidx, x)) : this.has_building(pidx, r));
+  }
+
+  reqs_text(reqs) {
+    // "Requires Royal Academy, Foundry or Engineering Works." for the message when they are not met
+    return "Requires " + (reqs || []).map((r) => Array.isArray(r) ? r.map((x) => BLDS[x].name).join(" or ") : BLDS[r].name).join(", ") + ".";
   }
 
   msg(pidx, text) {
@@ -2561,7 +2567,7 @@ Object.assign(Game.prototype, {
         return;
       }
       if (!this.reqs_met(pidx, d.requires ?? null)) {
-        this.msg(pidx, "Requires " + d.requires.map(r => BLDS[r].name).join(", ") + ".");
+        this.msg(pidx, this.reqs_text(d.requires));
         return;
       }
       if (d.boss && !this.boss_allow(pidx, kind)) return;       // one boss per player (game_e.js)
@@ -2599,7 +2605,7 @@ Object.assign(Game.prototype, {
         return;
       }
       if (!this.reqs_met(pidx, d.requires ?? null)) {
-        this.msg(pidx, "Requires " + d.requires.map(r => BLDS[r].name).join(", ") + ".");
+        this.msg(pidx, this.reqs_text(d.requires));
         return;
       }
       if (p.coal < d.cost[0]) {
@@ -2623,7 +2629,7 @@ Object.assign(Game.prototype, {
         return;
       }
       if (!this.reqs_met(pidx, d.requires ?? null)) {
-        this.msg(pidx, "Requires " + d.requires.map(r_ => BLDS[r_].name).join(", ") + ".");
+        this.msg(pidx, this.reqs_text(d.requires));
         return;
       }
       const tiers = d.tiers ?? null;
@@ -2847,7 +2853,7 @@ Object.assign(Game.prototype, {
         return;
       }
       if (!this.reqs_met(pidx, d.requires ?? null)) {
-        this.msg(pidx, "Requires " + d.requires.map(r => BLDS[r].name).join(", ") + ".");
+        this.msg(pidx, this.reqs_text(d.requires));
         return;
       }
       if (p.coal < d.cost[0]) {
@@ -8677,12 +8683,14 @@ class AI {
       }
     }
     if (!trainer) return null;
-    const need = [trainer, ...(d.requires ?? [])];
+    // (an either-or requirement, a list: the one we have, else the first of the list)
+    const pick = (r) => (Array.isArray(r) ? (r.find(have) ?? r[0]) : r);
+    const need = [trainer, ...(d.requires ?? []).map(pick)];
     const resolve = (b, depth) => {
       if (depth > 4 || have(b)) return null;
       const bd = BLDS[b];
       if (!bd || bd.cost[0] + bd.cost[1] === 0) return "x";        // a conversion we don't chase here
-      for (const r of (bd.requires ?? [])) {
+      for (const r of (bd.requires ?? []).map(pick)) {
         if (!have(r)) return resolve(r, depth + 1);
       }
       return b;

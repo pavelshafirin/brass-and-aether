@@ -1773,7 +1773,9 @@ function mmWorld(ev) {
 // =====================================================================================
 function costOk(cost) { const p = G.pl && G.pl[G.me]; return p && p.coal >= cost[0] && p.aether >= cost[1]; }
 function hasBuilding(kind) { return [...G.ents.values()].some((e) => e.owner === G.me && (e.kind === kind || (D.buildings[e.kind] && D.buildings[e.kind].counts === kind)) && !(e.extra && e.extra.p !== undefined)); }
-function reqsMet(reqs) { return (reqs || []).every(hasBuilding); }
+// a requirement entry that is a list is met by any one of its buildings (either-or)
+function reqsMet(reqs) { return (reqs || []).every((r) => (Array.isArray(r) ? r.some(hasBuilding) : hasBuilding(r))); }
+function reqsText(reqs) { return (reqs || []).map((r) => (Array.isArray(r) ? r.map((x) => D.buildings[x].name).join(" or ") : D.buildings[r].name)).join(", "); }
 
 // Subgroups: with mixed selections the command card shows one unit type's abilities at a time; Tab cycles.
 function subKinds(units) {
@@ -2260,14 +2262,14 @@ function pressButton(b, shift = false) {
   else if (b.act === "back") { G.menu = "main"; G.mode = null; }
   else if (b.act === "place") {
     const d = D.buildings[b.kind];
-    if (!reqsMet(d.requires)) { SFX.play("error"); showMsg("Requires " + d.requires.map((r) => D.buildings[r].name).join(", ") + ".", "bad"); return; }
+    if (!reqsMet(d.requires)) { SFX.play("error"); showMsg("Requires " + reqsText(d.requires) + ".", "bad"); return; }
     if (b.taken) { SFX.play("error"); showMsg(`Only one ${D.units[d.boss].name} at a time (counting one on the way).`, "bad"); return; }
     if (b.needRes) { SFX.play("error"); showMsg("Requires " + b.needRes + " research.", "bad"); return; }
     if (!costOk(d.cost)) { SFX.play("error"); showMsg(G.pl[G.me].coal < d.cost[0] ? "Not enough coal." : "Not enough aether.", "bad"); return; }
     G.mode = { type: "build", kind: b.kind };
   } else if (b.act === "train") {
     const u = D.units[b.kind];
-    if (!reqsMet(u.requires)) { showMsg("Requires " + u.requires.map((r) => D.buildings[r].name).join(", ") + ".", "bad"); return; }
+    if (!reqsMet(u.requires)) { showMsg("Requires " + reqsText(u.requires) + ".", "bad"); return; }
     const bl = sel.filter((e) => e.isBld && (D.buildings[e.kind].trains || []).includes(b.kind));
     cmd({ c: "train", ids: bl.map((e) => e.id), kind: b.kind });
   } else if (b.act === "research") {
@@ -2282,7 +2284,7 @@ function pressButton(b, shift = false) {
     if (pick) cmd({ c: "bloomseed", ids: [pick.id], x: pick.x, y: pick.y });
   }
   else if (b.act === "hatch") {
-    if (b.locked) { SFX.play("error"); showMsg("Requires " + b.reqs.map((r) => D.buildings[r].name).join(", ") + ".", "bad"); return; }
+    if (b.locked) { SFX.play("error"); showMsg("Requires " + reqsText(b.reqs) + ".", "bad"); return; }
     cmd({ c: "hatch", ids: sel.filter((e) => D.buildings[e.kind] && D.buildings[e.kind].brood).map((e) => e.id), kind: b.kind });
   }
   else if (b.act === "complete") { const ab = activeBld(sel); if (ab) cmd({ c: "complete", ids: [ab.id] }); }
@@ -2361,7 +2363,7 @@ function showTip(el, b) {
   if (b.desc) h += `<div>${esc(b.desc)}</div>`;
   if (b.needRes) h += `<div style="color:#ff8a6a">Requires research: ${esc(b.needRes)}</div>`;
   if (b.needAny) h += `<div style="color:#ff8a6a">Requires: ${b.needAny.map((r) => D.buildings[r].name).join(" or ")}</div>`;
-  if (b.reqs && !reqsMet(b.reqs)) h += `<div style="color:#ff8a6a">Requires: ${b.reqs.map((r) => D.buildings[r].name).join(", ")}</div>`;
+  if (b.reqs && !reqsMet(b.reqs)) h += `<div style="color:#ff8a6a">Requires: ${reqsText(b.reqs)}</div>`;
   if (b.cd) h += `<div class="muted">Cooldown ${b.cd[1]}s${b.cd[0] > 0 ? " · ready in " + Math.ceil(b.cd[0]) + "s" : " · ready"}</div>`;
   if (b.autoAct) h += `<div class="muted">Right-click: auto-assemble ${b.auto ? "ON" : "off"}</div>`;
   if (b.busy && !b.cd) h += `<div class="muted">Researching…</div>`;

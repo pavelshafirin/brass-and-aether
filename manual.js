@@ -428,7 +428,7 @@ const MANUAL = (() => {
     const ups = researchFor(k).map((rk) => { const x = d.upgrades[rk], fx = effectOn(u, x), at = resAt(rk);
       return `<div class="mRes">${ico(rk, f, 34)}<div><b>${esc(x.name)}</b>${x.tiers ? ` <small>(${x.tiers} tiers)</small>` : ""}<br><small>at ${at ? chip(at) : ""} · ${cost(x.cost, f)} · ${x.time}s</small>${fx ? `<p class="mFx">${fx}</p>` : ""}<p>${esc(x.desc)}</p></div></div>`; }).join("");
     return `<button type="button" class="dark small mBack">← Back</button>
-      <div class="mUnitHead ${f}">${ico(k, f, 96)}<div><h3>${esc(u.name)}</h3><p class="mRole">${logo(f, 20)} ${esc(r.role)}</p><p class="mFrom">${origin(k)}${u.requires ? ` · needs ${u.requires.map((b) => chip(b)).join(" ")}` : ""}</p></div></div>
+      <div class="mUnitHead ${f}">${ico(k, f, 96)}<div><h3>${esc(u.name)}</h3><p class="mRole">${logo(f, 20)} ${esc(r.role)}</p><p class="mFrom">${origin(k)}${u.requires ? ` · needs ${u.requires.map((b) => (Array.isArray(b) ? b.map((x) => chip(x)).join(" or ") : chip(b))).join(" ")}` : ""}</p></div></div>
       <p class="mDesc">${esc(u.desc)}</p>
       ${(u.traits || []).length ? `<ul class="mTraits">${u.traits.map((t) => `<li>${esc(t)}</li>`).join("")}</ul>` : ""}
       <div class="mCols two">
