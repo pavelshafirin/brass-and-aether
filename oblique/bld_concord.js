@@ -1238,6 +1238,150 @@
   OB.building("foundry", { h: 70, body: bodyOf(fdYard, (p, st) => { fdParts(p, st, false); hangar(p, st); }), live: (p, st) => fdLive(p, st, false), hit: 30, cons: cons([10, 54, 124, 132, 30]) });
   OB.building("heavyfoundry", { h: 75, body: bodyOf(fdYard, (p, st) => { fdParts(p, st, true); heavyBay(p, st); }), live: (p, st) => fdLive(p, st, true), hit: 30, cons: cons([10, 54, 124, 134, 30]) });
 
+  // ================================================================== Marksman Lodge (3x3)
+  // A hunting lodge: a brick ground floor and a timber-framed storey under a steep slate roof in the owner's colour,
+  // a chimney, antlers over the door, a weathercock on the ridge; a lattice lookout with a verdigris cap and a brass
+  // rangefinder at the back-right; a firing gallery under an iron pent roof with bunting in the owner's colour and
+  // marksmen at the rail; the lawn in front with targets running on a clockwork carriage rail. live: the targets
+  // sliding, a marksman's shot now and then, the weathercock, smoke.
+  const LG = { x0: 8, x1: 56, y0: 34, y1: 78, zB: 13, zW: 25, rise: 17 };
+  function lgYard(p, st) {
+    yard(p, st, { drains: [[88, 116]], extra: (q) => {
+      q.poly(rect(6, 86, 90, 118).map(([x, y]) => [x, y, 0.3]), "#6a8a44", { mat: { name: "moss", scale: 0.7 }, ol: "rgba(30,40,20,.6)", frame: [[0, 0, 0.3], [1, 0, 0], [0, 1, 0]], w: 96, h: 125, decor: (ctx, pass) => { if (pass) return; ctx.fillStyle = "rgba(255,255,255,.12)"; for (let x = 10; x < 90; x += 8) ctx.fillRect(x, 86, 4, 32); } });
+    } });
+  }
+  function lgParts(p, st) {
+    const col = st.col, { x0, x1, y0, y1, zB, zW, rise } = LG;
+    stack(p, 18, y0 + 6, zW, zW + rise + 6, 2.8, { band: 8, first: 6 });
+    layer(p);
+    walls(p, rect(x0, y0, x1, y1), 0, zB, BRICK, (ctx, w, h, i, pass) => {
+      if (pass === 0) dress(ctx, w, h, { courses: [], cornice: false });
+      if (i !== 2) return;
+      DECO.win(ctx, 5, 2.5, 9, 7, pass); DECO.win(ctx, w - 14, 2.5, 9, 7, pass, { square: true });
+      if (pass === 0) { ctx.fillStyle = "#4a2e18"; ctx.fillRect(w / 2 - 3, h - 10, 6, 10); ctx.fillStyle = "#2a1a0c"; for (let x = -2; x <= 2; x += 2) ctx.fillRect(w / 2 + x - 0.2, h - 10, 0.4, 10); ctx.fillStyle = BRASS; ctx.fillRect(w / 2 + 1.6, h - 5, 0.8, 0.8); }
+    }, { mat: brick, ao: 0.4 });
+    walls(p, rect(x0, y0, x1, y1), zB, zW, "#e8dcc0", (ctx, w, h, i, pass) => {
+      if (pass === 0) {
+        ctx.fillStyle = "#4a3020";
+        ctx.fillRect(0, 0, w, 1.2); ctx.fillRect(0, h - 1.2, w, 1.2);
+        for (let x = 0; x <= w; x += 8) ctx.fillRect(x - 0.6, 0, 1.2, h);
+        for (let x = 0; x + 8 <= w; x += 16) { ctx.save(); ctx.lineWidth = 1; ctx.strokeStyle = "#4a3020"; ctx.beginPath(); ctx.moveTo(x, h); ctx.lineTo(x + 8, 0); ctx.moveTo(x + 16, h); ctx.lineTo(x + 8, 0); ctx.stroke(); ctx.restore(); }
+      }
+      if (i === 2) for (const x of [12.5, w - 18.5]) DECO.win(ctx, x, 2.5, 6, 6.5, pass);
+    }, { mat: { name: "ashlar", a: 0.25 } });
+    layer(p);
+    // the steep roof, ridge along x, a dormer
+    p.gable(x0 - 1.5, y0 - 1.5, x1 + 1.5, y1 + 1.5, zW, rise, col, { mat: slate(col), endCol: "#e8dcc0", endMat: "planks" });
+    block(p, 28, y1 - 9, 36, y1 - 4.5, zW + 4, zW + 10.5, "#e8dcc0", { decor: { f: (ctx, w, h, pass) => DECO.win(ctx, 1.4, 1.2, w - 2.8, h - 2, pass) } });
+    p.gable(27, y1 - 10, 37, y1 - 3.6, zW + 10.5, 3.6, col, { alongY: true, mat: slate(col), endCol: "#e8dcc0" });
+    // antlers over the door
+    p.at(32, y1 + 0.3, zB - 1.5, (ctx) => { ctx.scale(1, C); ctx.strokeStyle = "#e8dcb8"; ctx.lineWidth = 0.7; ctx.lineCap = "round"; for (const s of [-1, 1]) { ctx.beginPath(); ctx.moveTo(0, 0); ctx.quadraticCurveTo(s * 3, -1, s * 4.5, -4.5); ctx.moveTo(s * 2, -0.8); ctx.lineTo(s * 2.6, -3.4); ctx.moveTo(s * 3.6, -2.6); ctx.lineTo(s * 5, -3.2); ctx.stroke(); } ctx.fillStyle = "#6a4a2c"; ctx.beginPath(); ctx.arc(0, 0.6, 1.2, 0, TAU); ctx.fill(); });
+    layer(p);
+    // the lookout at the back-right: four lattice legs, a deck, a verdigris cap, the rangefinder
+    const lx = 78, ly = 34, lz = 32;
+    for (const [dx, dy] of [[-5, -5], [5, -5], [-5, 5], [5, 5]]) p.cap(lx + dx * 1.3, ly + dy * 1.3, 0, lx + dx, ly + dy, lz, 0.8, "#6a4c2c");
+    for (const z of [10, 21]) { p.seg(lx - 6.3, ly + 6.3, z, lx + 6.3, ly + 6.3, z + 8, "#4a3420", 0.5); p.seg(lx + 6.3, ly + 6.3, z, lx - 6.3, ly + 6.3, z + 8, "#4a3420", 0.5); }
+    p.box(lx, ly, lz + 0.6, 6.5, 6.5, 0.6, "#8a6a3e", { mat: "planks" });
+    for (const [dx, dy] of [[-6, -6], [6, -6], [-6, 6], [6, 6]]) p.cap(lx + dx, ly + dy, lz + 1, lx + dx, ly + dy, lz + 7, 0.4, "#4a3420");
+    p.seg(lx - 6, ly + 6, lz + 3.5, lx + 6, ly + 6, lz + 3.5, "#4a3420", 0.5);
+    p.cone(lx, ly, lz + 7, lz + 14, 8.5, VERD, { mat: { name: "copper", tint: VERD, ta: 0.5 } });
+    p.cap(lx - 7, ly + 2, lz + 4, lx + 7, ly + 2, lz + 4, 0.9, BRASS, { spec: true });
+    for (const s of [-1, 1]) p.ball(lx + s * 7.4, ly + 2, lz + 4, 1.3, "#a8d8f0", { spec: true });
+    layer(p);
+    // the firing gallery: a back wall, posts, the pent roof in the owner's colour, bunting
+    const gx0 = 60, gx1 = 92, gy0 = 50, gy1 = 80;
+    face(p, gx0, gx1, gy0 + 2, 0, 15, BRICK, (ctx, w, h, pass) => { if (!pass) dress(ctx, w, h, { courses: [], quoins: false }); }, { mat: brick });
+    p.box((gx0 + gx1) / 2, gy0 + 12, 4, (gx1 - gx0) / 2 - 1, 1.2, 4, "#6a4c2c", { mat: "planks", cols: { t: "#8a6a3e" } });
+    for (const x of [gx0 + 1, (gx0 + gx1) / 2, gx1 - 1]) p.cap(x, gy1 - 1, 0, x, gy1 - 1, 15, 0.7, "#4a3420");
+    layer(p);
+    spoly(p, [[gx0 - 1, gy0, 21], [gx1 + 1, gy0, 21], [gx1 + 1, gy1 + 2, 15], [gx0 - 1, gy1 + 2, 15]], col, { mat: ironT(col, 0.5), w: gx1 - gx0 + 2, h: 33, frame: [[gx0 - 1, gy0, 21], [1, 0, 0], [0, gy1 + 2 - gy0, -6]], decor: (ctx, pass) => { if (pass) return; ctx.fillStyle = "rgba(0,0,0,.3)"; for (let x = 0; x < gx1 - gx0 + 2; x += 3) ctx.fillRect(x, 0, 0.5, 33); } });
+    for (let i = 0; i < 8; i++) { const x = gx0 + 2 + i * 4; p.poly([[x, gy1 + 2, 14.6], [x + 3.6, gy1 + 2, 14.6], [x + 1.8, gy1 + 2, 11.6]], i % 2 ? col : "#e8dcc0", { ol: "rgba(40,30,20,.5)", lw: 0.3 }); }
+    // the target rail and the lamp
+    p.cap(10, 112, 1, 86, 112, 1, 0.6, "#8a8a90", { spec: true });
+    lamp(p, 6, 82, 13);
+  }
+  function lgLive(p, st) {
+    const col = st.col, t = st.t, { x1, zW, rise } = LG;
+    // the marksmen at the rail, one firing now and then
+    for (let i = 0; i < 3; i++) {
+      const x = 66 + i * 10, fire = (t * 0.7 + i * 0.37) % 1 < 0.06;
+      fig(p, x, 86, i === 1 ? "#3a4a2a" : "#4a3a26", { hat: "#2a2a1e", s: 1.05 });
+      p.cap(x + 0.6, 86.5, 6.8, x + 0.6, 92, 6.5, 0.35, "#3a2a18");
+      if (fire) p.flash(x + 0.6, 92, 6.5, 0, 1, 0, 1.8, 1);
+    }
+    // the targets on their carriages, running along the rail
+    for (let i = 0; i < 3; i++) {
+      const x = 14 + ((t * 6 + i * 25) % 72);
+      p.box(x, 112, 1.6, 2, 1.4, 0.8, IRONDK);
+      p.cap(x, 112, 2.4, x, 112, 6, 0.3, "#4a3420");
+      p.at(x, 112.4, 9, (ctx) => { ctx.scale(1, C); for (const [r, c] of [[3.2, "#f4ecd8"], [2.4, col], [1.6, "#f4ecd8"], [0.8, col]]) { ctx.fillStyle = c; ctx.beginPath(); ctx.arc(0, 0, r, 0, TAU); ctx.fill(); } ctx.strokeStyle = "#2a2018"; ctx.lineWidth = 0.3; ctx.beginPath(); ctx.arc(0, 0, 3.2, 0, TAU); ctx.stroke(); });
+    }
+    // the weathercock on the ridge
+    const wa = Math.sin(t * 0.3) * 1.2 + 0.4, rx = x1 - 6, ry = LG.y0 + (LG.y1 - LG.y0) / 2, rz = zW + rise;
+    p.cap(rx, ry, rz, rx, ry, rz + 5, 0.3, BRASS);
+    p.cap(rx - Math.cos(wa) * 2.6, ry - Math.sin(wa) * 2.6, rz + 5, rx + Math.cos(wa) * 2.6, ry + Math.sin(wa) * 2.6, rz + 5, 0.45, BRASS, { spec: true });
+    p.ball(rx + Math.cos(wa) * 2.2, ry + Math.sin(wa) * 2.2, rz + 5.8, 0.9, BRASSLT, { spec: true });
+    p.emit("smoke", 18, LG.y0 + 6, zW + rise + 9, 0.35);
+    lampGlow(p, 6, 82, 13, t);
+    damage(p, st, [slopeHole(30, LG.y1 + 1.5, zW, 23, rise, 0.4, 6)]);
+  }
+  OB.building("lodge", { h: 50, body: bodyOf(lgYard, lgParts), live: lgLive, hit: 22, cons: cons([8, 34, 92, 80, 25]) });
+
+  // ================================================================== Observation Tower (2x2)
+  // A low round lookout of dressed stone on a fieldstone plinth, girdled in the owner's colour, with a brass-railed
+  // deck; the point of it is the great brass telescope on its pivot, sweeping the country, and the little keeper's
+  // hut with its chimney behind. live: the telescope sweeping, its lens glinting, the hut's smoke.
+  const WT = { cx: 30, cy: 48, r: 15, top: 24 };
+  function wtGround(p) {
+    const { cx, cy } = WT;
+    p.poly(Array.from({ length: 24 }, (_, i) => { const a = i / 24 * TAU; return [32 + Math.cos(a) * 30.5, 42 + Math.sin(a) * 38, 0.1]; }), "#86807a", { mat: { name: "cobbles", scale: 0.85 }, frame: [[0, 0, 0.1], [1, 0, 0], [0, 1, 0]], w: 64, h: 84, ol: "rgba(40,36,30,.5)" });
+    void cx; void cy;
+  }
+  function wtParts(p, st) {
+    const col = st.col, { cx, cy, r, top } = WT;
+    // the keeper's hut at the back-right
+    walls(p, rect(42, 14, 60, 32), 0, 10, BRICK, (ctx, w, h, i, pass) => { if (pass === 0) dress(ctx, w, h, { courses: [], quoins: false }); if (i === 2) DECO.win(ctx, w / 2 - 2.5, 2.5, 5, 5, pass); }, { mat: brick });
+    layer(p);
+    p.gable(41, 13, 61, 33, 10, 7, col, { mat: slate(col), endCol: BRICK });
+    stack(p, 56, 18, 10, 24, 1.6, { band: 6, first: 5 });
+    layer(p);
+    p.vcyl(cx, cy, 0, 4, r + 5, STONED, { r1: r + 3, mat: fstone, top: "#a09888", matTop: ashlar });
+    p.vcyl(cx, cy, 4, top, r, STONE, { r1: r - 0.6, mat: ashlar, top: false, ao: 0.35, decor: (ctx, at, pass) => {
+      if (pass) return;
+      at(0.15, top - 4, (c) => { c.fillStyle = STONED; c.beginPath(); c.moveTo(-3.4, 16); c.lineTo(-3.4, 4); c.arc(0, 4, 3.4, Math.PI, 0); c.lineTo(3.4, 16); c.fill(); c.fillStyle = "#3a2416"; c.beginPath(); c.moveTo(-2.4, 16); c.lineTo(-2.4, 4.2); c.arc(0, 4.2, 2.4, Math.PI, 0); c.lineTo(2.4, 16); c.fill(); });
+      for (const a of [-0.9, 0.9]) at(a, top - 6, (c) => { c.fillStyle = STONED; c.fillRect(-1.4, -0.5, 2.8, 6); c.fillStyle = "#140c08"; c.fillRect(-0.5, 0.3, 1, 4.6); });
+    } });
+    p.vcyl(cx, cy, top - 6.5, top - 4.5, r - 0.1, col, { top: false, mat: ironT(col, 0.5) });
+    p.vcyl(cx, cy, top - 1, top, r + 1.5, STONED, { top: "#a8a090", mat: ashlar, topDecor: (c) => { c.fillStyle = BRASSDK; c.beginPath(); c.arc(0, 0, 6.5, 0, TAU); c.arc(0, 0, 5.4, 0, TAU, true); c.fill(); } });
+    layer(p);
+    // the brass railing round the deck
+    for (let i = 0; i < 16; i++) { const a = i / 16 * TAU; p.cap(cx + Math.cos(a) * (r + 0.6), cy + Math.sin(a) * (r + 0.6), top, cx + Math.cos(a) * (r + 0.6), cy + Math.sin(a) * (r + 0.6), top + 4, 0.3, BRASS, { ol: false }); }
+    for (let i = 0; i < 32; i++) { const a = i / 32 * TAU, b = (i + 1) / 32 * TAU; p.cap(cx + Math.cos(a) * (r + 0.6), cy + Math.sin(a) * (r + 0.6), top + 4, cx + Math.cos(b) * (r + 0.6), cy + Math.sin(b) * (r + 0.6), top + 4, 0.35, BRASS, { ol: false, spec: true }); }
+    // the telescope's pivot column
+    p.vcyl(cx, cy, top, top + 3, 4.2, IRONDK, { top: IRON });
+    p.cap(cx, cy, top + 3, cx, cy, top + 9, 1.6, BRASS, { spec: true });
+    sandbags(p, 6, 74, 3, 2); crate(p, 54, 70, 2.6);
+  }
+  function wtLive(p, st) {
+    const col = st.col, t = st.t, { cx, cy, top } = WT;
+    const a = t * 0.18 + Math.sin(t * 0.5) * 0.6, el = 0.22 + Math.sin(t * 0.31) * 0.08, ca = Math.cos(a), sa = Math.sin(a), ce = Math.cos(el), se = Math.sin(el);
+    const pz = top + 10, F = 19, B = 12;
+    const px = (u) => [cx + ca * ce * u, cy + sa * ce * u, pz + se * u];
+    p.cap(cx - sa * 2.4, cy + ca * 2.4, top + 9, cx + sa * 2.4, cy - ca * 2.4, top + 9, 0.6, BRASSDK, { db: 10 });
+    const [bx, by, bz] = px(-B), [fx, fy, fz] = px(F), [mx, my, mz] = px(F * 0.4);
+    p.cap(bx, by, bz, fx, fy, fz, 3, BRASS, { r1: 4, spec: true, butt: true, db: 11 });
+    for (const u of [-B + 1.5, 2, F - 1.5]) { const [x, y, z] = px(u); const [x2, y2, z2] = px(u + 1); p.cap(x, y, z, x2, y2, z2, 3.2 + (u + B) / (F + B) * 1.1, u > 0 ? col : BRASSDK, { butt: true, db: 12 }); }
+    const [ex, ey, ez] = px(F + 0.6);
+    p.ball(ex, ey, ez, 3.3, "#a8d8f0", { spec: true, db: 13, emit: true, ol: BRASSDK });
+    p.glow(ex, ey, ez, 5, "#c8f0ff", 0.25 + 0.25 * Math.max(0, Math.sin(a * 2 + t)), { db: 14 });
+    p.cap(mx, my, mz + 2.8, mx + ca * 5, my + sa * 5, mz + 3.2, 0.8, BRASS, { db: 13 });              // the finder scope
+    const [ix, iy, iz] = px(-B - 1); p.cap(bx, by, bz, ix, iy, iz, 0.9, "#2a2a2e", { db: 12 });       // the eyepiece
+    fig(p, cx - 6, cy - 4, "#3a3a44", { z: top, s: 0.9, hat: col });
+    p.emit("smoke", 56, 18, 27, 0.3);
+    damage(p, st, [flatHole(cx - 6, cy + 4, top + 0.3, 4)]);
+  }
+  OB.building("watchtower", { h: 45, body: bodyOf(wtGround, wtParts), live: wtLive, hit: 20, cons: cons([12, 30, 50, 64, 24]) });
+
   // ================================================================== Landmine (1x1)
   // A pressure mine in a patch of turned earth: a brass ring and a pressure cap with three prongs, an arming lamp
   // blinking. Small and nearly invisible, as it should be.
