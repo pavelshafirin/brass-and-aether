@@ -91,12 +91,14 @@
     }
   }
   // a walking pair of legs (two-bone, from the hips at hipZ): soft boots, the swinging foot lifts; o.st: the feet's x
-  // when standing ([left, right]); returns the knees
+  // when standing ([left, right]); o.run: the duty of a run (OB.runFoot: long strides with a moment of flight, o.stride
+  // the reach either side; the unit's stride is OB.runStride(reach, duty, sc)); returns the knees
   function legs(p, q, hipZ, o) {
     const th = q.ph * TAU, knees = [];
     for (const sd of [-1, 1]) {
       const a = th + (sd > 0 ? Math.PI : 0), i = sd > 0 ? 1 : 0;
-      const fx = q.mv ? Math.sin(a) * (o.stride || 4.4) : o.st ? o.st[i] : sd * 0.4, fz = q.mv ? Math.max(0, Math.cos(a)) * (o.lift || 2.5) : 0;
+      let fx = q.mv ? Math.sin(a) * (o.stride || 4.4) : o.st ? o.st[i] : sd * 0.4, fz = q.mv ? Math.max(0, Math.cos(a)) * (o.lift || 2.5) : 0;
+      if (q.mv && o.run) { [fx, fz] = OB.runFoot(q.ph + (sd > 0 ? 0.5 : 0), o.stride, o.lift || 4.4, o.run); fx -= o.stride * 0.15; }   // (landing nearer under the body than the push-off)
       const hip = [0, sd * (o.w || 1.7), hipZ], foot = [fx, sd * ((o.w || 1.7) + 0.5), fz + 1.1];
       const k = limb(p, hip, foot, o.l1 || 6.3, o.l2 || 6.2, [1, 0, 0.1], o.r1 || 1.35, o.r2 || 1.1, o.col || "#3a3022", o.boot || "#4a3622");
       if (o.wrap) for (const t of [0.35, 0.62]) { const w = lerp3(k, foot, t); p.ell(w[0], w[1], w[2], 1.2, 1.2, 0.34, o.wrap, { ol: false, db: 0.02 }); }
@@ -118,6 +120,14 @@
     for (let i = 0; i < pts.length; i += every || 1) { const c = pts[i]; p.ell(c[0], c[1], c[2] - 0.2, 0.9, 0.9, 0.65, LEAVES[i % 3], { lw: 0.35, dp: o && o.dp ? add3(c, o.dp) : c, db: 0.05 }); }
   }
 
+  // The Court's runners (OB.runFoot): reach either side of the hip (about half the leg) and duty (the share of the
+  // cycle a foot is down), set so the legs go round about 1.4 to 1.6 times a second at the unit's speed; bob: the
+  // hips' rise and fall on the run, lowest as each foot is under the body
+  const RUN = { archer: { A: 6.2, duty: 0.25 }, sentinel: { A: 6.2, duty: 0.27 }, veilblade: { A: 5.8, duty: 0.23 }, stormcaller: { A: 6.0, duty: 0.3 },
+    oracle: { A: 5.0, duty: 0.26 }, sprig: { A: 3.8, duty: 0.25 } };
+  const runStride = (k, sc) => OB.runStride(RUN[k].A, RUN[k].duty, sc);
+  const runHip = (q, k, b) => -(b || 0.6) + (b || 0.6) * OB.runBob(q.ph, RUN[k].duty);
+
   // ------------------------------------------------------------------ Sprig: worker (melee; gathers; Bloomseed)
   // a small bark-skinned wood-sprite in a hood of the owner's colour with a leafy crest, twiggy limbs, a wicker
   // basket on its back (coal lumps or a glow of aether in it when carrying: variant "c" / "a") and a little sickle.
@@ -137,10 +147,11 @@
       }
       p.tr(0, 0, -11 * sink); p.sc(1, 1, 1 - 0.3 * sink);
     }
-    const hop = mv ? Math.abs(Math.sin(th)) * 1.4 : 0, waddle = mv ? Math.sin(th) * 0.12 : 0;
+    const hop = mv ? 1.0 + runHip(q, "sprig", 0.7) : 0, waddle = mv ? Math.sin(th) * 0.08 : 0;
     const hipZ = 6.2 + hop - (work ? 1.2 * bump(wf, 0, 1) + 0.6 : 0);
     for (const sd of [-1, 1]) {                                                   // twiggy legs, big root feet
-      const a = th + (sd > 0 ? Math.PI : 0), fx = mv ? Math.sin(a) * 3.2 : work ? (sd < 0 ? 1.6 : -1.2) : sd * 0.3, fz = mv ? Math.max(0, Math.cos(a)) * 1.6 : 0;
+      let [fx, fz] = mv ? OB.runFoot(q.ph + (sd > 0 ? 0.5 : 0), RUN.sprig.A, 2.6, RUN.sprig.duty) : [work ? (sd < 0 ? 1.6 : -1.2) : sd * 0.3, 0];
+      if (mv) fx -= RUN.sprig.A * 0.15;
       const hip = [0, sd * 1.3, hipZ], foot = [fx, sd * 1.8, fz + 0.6];
       limb(p, hip, foot, 3.4, 3.3, [1, 0, 0.1], 0.7, 0.6, barkD, bark);
       p.ell(foot[0] + 0.6, foot[1], foot[2] - 0.2, 1.4, 0.8, 0.55, barkD);
@@ -194,9 +205,9 @@
     }
     if (dead) motes(p, q.dead, col, 12, 12, 3, "#7aa04a");
   }
-  OB.unit("sprig", { draw: sprig, sc: 1.25, top: 11, hit: 6, stride: 16, variant: (e) => e.fl & 4 ? "c" : e.fl & 8 ? "a" : "", over: { c: "back", a: "back" },
+  OB.unit("sprig", { draw: sprig, sc: 1.25, top: 11, hit: 6, stride: runStride("sprig", 1.25), variant: (e) => e.fl & 4 ? "c" : e.fl & 8 ? "a" : "", over: { c: "back", a: "back" },
     state: (e, now) => (e.fl & 64) && !(e.fl & 1) && !(e.fireT && now - e.fireT < 1500) ? { pose: "work", f: (now / 1000 / 0.8 + e.id * 0.31) % 1 } : null,
-    poses: { idle: { n: 4, dur: 2.2, loop: true }, walk: { n: 8, loop: true }, attack: { n: 4, dur: 0.6 }, work: { n: 4, dur: 0.8, loop: true }, death: { n: 5, dur: 1.0 }, morph: { n: 6, dur: 1.4 } } });
+    poses: { idle: { n: 4, dur: 2.2, loop: true }, walk: { n: 12, loop: true }, attack: { n: 4, dur: 0.6 }, work: { n: 4, dur: 0.8, loop: true }, death: { n: 5, dur: 1.0 }, morph: { n: 6, dur: 1.4 } } });
 
   // ------------------------------------------------------------------ Briar Archer: core ranged (thorn)
   // a fey ranger: a fitted leather jerkin with a leaf pauldron, a hooded cloak in the owner's colour trimmed with
@@ -211,12 +222,12 @@
     const emp = s.v === "e", burst = s.v === "E", dead = q.dead >= 0;
     p.push();
     if (dead) fade(p, q.dead, 24);
-    const bob = mv ? 0.45 - Math.abs(Math.cos(th)) * 1.0 : Math.sin(q.t * 2.0) * 0.12;
+    const bob = mv ? runHip(q, "archer") : Math.sin(q.t * 2.0) * 0.12;
     const hipZ = 12.0 + bob - (aim ? 0.4 : 0);
-    legs(p, q, hipZ, { st: aim ? [2.4, -2.0] : [0.6, -0.4], col: "#3a3426", boot: "#4a3622", wrap: "#2a1e12", stride: 4.6 });
+    legs(p, q, hipZ, { st: aim ? [2.4, -2.0] : [0.6, -0.4], col: "#3a3426", boot: "#4a3622", wrap: "#2a1e12", stride: RUN.archer.A, run: RUN.archer.duty });
     const tw = aim ? -0.55 : mv ? 0 : -0.2, cw = Math.cos(tw), sw = Math.sin(tw);
     const rot = (v) => [v[0] * cw - v[1] * sw, v[0] * sw + v[1] * cw, v[2]];
-    p.push(); p.tr(0, 0, hipZ); p.ry(mv ? 0.12 : 0.03);
+    p.push(); p.tr(0, 0, hipZ); p.ry(mv ? 0.2 : 0.03);
     // ---- the body, turned side-on to the mark when shooting
     p.push(); p.rz(tw);
     const fl = Math.sin(q.t * 6 + 1) * (mv ? 1.0 : 0.35), trail = mv ? 2.6 : 0.4;
@@ -293,13 +304,13 @@
     p.pop();
     if (dead) motes(p, q.dead, col, 22, 16, 5);
   }
-  OB.unit("archer", { draw: archer, sc: 1.28, top: 26, hit: 13, stride: 23.5, weapons: { thorn: "muzzle" },
+  OB.unit("archer", { draw: archer, sc: 1.28, top: 26, hit: 13, stride: runStride("archer", 1.28), weapons: { thorn: "muzzle" },
     variant: (e) => {
       const now = performance.now();
       if (e.fl & (1 << 21)) { e._empT = now; return "e"; }
       return e.fireT && e._empT && e.fireT - e._empT < 300 && now - e.fireT < 260 ? "E" : "";
     },
-    poses: { idle: { n: 4, dur: 2.6, loop: true }, walk: { n: 8, loop: true }, attack: { n: 6, dur: 0.9 }, death: { n: 6, dur: 1.1 } } });
+    poses: { idle: { n: 4, dur: 2.6, loop: true }, walk: { n: 12, loop: true }, attack: { n: 6, dur: 0.9 }, death: { n: 6, dur: 1.1 } } });
 
   // ------------------------------------------------------------------ Thornspear (sentinel): melee spear (melee)
   // a lithe fey pikeman in a leaf-scale jerkin and a short mantle of the owner's colour, a bark helm with a crest of
@@ -311,10 +322,10 @@
     p.push();
     if (dead) fade(p, q.dead, 24);
     const ext = aim ? (f < 0.12 ? 1 : f < 0.45 ? 1 - ramp(f, 0.12, 0.45) : -0.85 * ramp(f, 0.5, 1)) : 0;
-    const bob = mv ? 0.45 - Math.abs(Math.cos(th)) * 1.0 : Math.sin(q.t * 2.0) * 0.12;
+    const bob = mv ? runHip(q, "sentinel") : Math.sin(q.t * 2.0) * 0.12;
     const hipZ = 12.0 + bob - (aim ? 0.9 : 0);
-    legs(p, q, hipZ, { st: aim ? [2.8 + ext * 0.8, -2.4] : [0.4, -0.3], col: "#3a4026", boot: "#4a3622", wrap: "#2a3018", stride: 4.5 });
-    p.push(); p.tr(ext * 1.6, 0, hipZ); p.ry(mv ? 0.12 : aim ? 0.1 + ext * 0.12 : 0.02); if (aim) p.rz(-0.25);
+    legs(p, q, hipZ, { st: aim ? [2.8 + ext * 0.8, -2.4] : [0.4, -0.3], col: "#3a4026", boot: "#4a3622", wrap: "#2a3018", stride: RUN.sentinel.A, run: RUN.sentinel.duty });
+    p.push(); p.tr(ext * 1.6, 0, hipZ); p.ry(mv ? 0.2 : aim ? 0.1 + ext * 0.12 : 0.02); if (aim) p.rz(-0.25);
     const fl = Math.sin(q.t * 6) * (mv ? 0.9 : 0.3);
     const top = ring(-0.3, 0, 9.6, 2.5, 3.5, Math.PI / 2 + 0.3, Math.PI * 1.5 - 0.3, 5);
     const hem = ring(-1.2 - (mv ? 1.6 : 0), 0, 1.6 + (mv ? 1 : 0), 3.6, 4.3, Math.PI / 2 + 0.15, Math.PI * 1.5 - 0.15, 5, (a, i) => (i % 2 ? 0.5 : -0.3) + fl * Math.sin(i * 1.7));
@@ -364,8 +375,8 @@
     p.pop();
     if (dead) motes(p, q.dead, col, 22, 16, 9);
   }
-  OB.unit("sentinel", { draw: sentinel, sc: 1.28, top: 27, hit: 13, stride: 23,
-    poses: { idle: { n: 4, dur: 2.6, loop: true }, walk: { n: 8, loop: true }, attack: { n: 5, dur: 0.72 }, death: { n: 6, dur: 1.1 } } });
+  OB.unit("sentinel", { draw: sentinel, sc: 1.28, top: 27, hit: 13, stride: runStride("sentinel", 1.28),
+    poses: { idle: { n: 4, dur: 2.6, loop: true }, walk: { n: 12, loop: true }, attack: { n: 5, dur: 0.72 }, death: { n: 6, dur: 1.1 } } });
 
   // ------------------------------------------------------------------ Lumen Oracle: support caster (no weapon)
   // a seer in a long linen robe with the owner's stole, a pale cowl with a gold circlet and a tall staff from which a
@@ -378,9 +389,12 @@
     const cast = s.pose === "wall" || s.pose === "bloom" || s.pose === "wisp" ? s.pose : null, f = cast ? s.f : 0;
     p.push();
     if (dead) fade(p, q.dead, 24);
-    const bob = mv ? 0.35 - Math.abs(Math.cos(th)) * 0.7 : Math.sin(q.t * 1.8) * 0.15;
+    const bob = mv ? runHip(q, "oracle", 0.45) : Math.sin(q.t * 1.8) * 0.15;
     const hipZ = 11.6 + bob + (cast === "bloom" ? bump(f, 0, 1) * 0.8 : 0);
-    for (const sd of [-1, 1]) { const a = th + (sd > 0 ? Math.PI : 0), fx = mv ? Math.sin(a) * 3.2 : sd * 0.4; p.ell(fx + 1.4, sd * 1.6, 0.7 + (mv ? Math.max(0, Math.cos(a)) * 1.2 : 0), 1.8, 0.9, 0.7, "#6a5a40"); }   // feet under the hem
+    for (const sd of [-1, 1]) {                                                   // feet under the hem (running: OB.runFoot)
+      const [fx, fz] = mv ? OB.runFoot(q.ph + (sd > 0 ? 0.5 : 0), RUN.oracle.A, 2.6, RUN.oracle.duty) : [sd * 0.4, 0];
+      p.ell(fx + 1.4 - (mv ? RUN.oracle.A * 0.15 : 0), sd * 1.6, 0.7 + fz, 1.8, 0.9, 0.7, "#6a5a40");
+    }
     // the robe: a skirt of linen from the waist to the ground, swaying
     const sway = mv ? Math.sin(th) * 0.9 : Math.sin(q.t * 2) * 0.3;
     const top = ring(0, 0, hipZ + 1, 2.6, 3.1, 0, TAU, 12), hem = ring(-0.4 - (mv ? 0.8 : 0), sway * 0.3, 0.4, 4.4, 4.6, 0, TAU, 12, (a, i) => (i % 2 ? 0.5 : 0) + Math.cos(a) * sway * 0.4);
@@ -459,8 +473,8 @@
     p.pop();
     if (dead) motes(p, q.dead, col, 22, 16, 11);
   }
-  OB.unit("oracle", { draw: oracle, sc: 1.25, top: 27, hit: 12, stride: 16, casts: { thornwall: "wall", bloomheal: "bloom", wispmark: "wisp" },
-    poses: { idle: { n: 4, dur: 2.6, loop: true }, walk: { n: 8, loop: true }, attack: { n: 1, dur: 0.3 }, wall: { n: 5, dur: 0.75 }, bloom: { n: 5, dur: 0.85 }, wisp: { n: 4, dur: 0.55 }, death: { n: 6, dur: 1.1 } } });
+  OB.unit("oracle", { draw: oracle, sc: 1.25, top: 27, hit: 12, stride: runStride("oracle", 1.25), casts: { thornwall: "wall", bloomheal: "bloom", wispmark: "wisp" },
+    poses: { idle: { n: 4, dur: 2.6, loop: true }, walk: { n: 12, loop: true }, attack: { n: 1, dur: 0.3 }, wall: { n: 5, dur: 0.75 }, bloom: { n: 5, dur: 0.85 }, wisp: { n: 4, dur: 0.55 }, death: { n: 6, dur: 1.1 } } });
 
   // ------------------------------------------------------------------ Veilblade: cloaked assassin (melee; Mirror Step)
   // a crouched duellist in dark leathers, masked and hooded, with a long scarf of the owner's colour trailing and two
@@ -473,9 +487,9 @@
     p.push();
     if (dead) fade(p, q.dead, 20);
     const cut = aim ? (f < 0.15 ? 1 : 1 - ramp(f, 0.15, 0.6)) : 0, coil = aim ? ramp(f, 0.55, 1) : 0;
-    const bob = mv ? 0.4 - Math.abs(Math.cos(th)) * 0.9 : Math.sin(q.t * 2.4) * 0.15;
+    const bob = mv ? runHip(q, "veilblade", 0.5) + 0.4 : Math.sin(q.t * 2.4) * 0.15;
     const hipZ = 10.4 + bob - (aim ? 1.4 : 0.6);
-    legs(p, q, hipZ, { st: aim ? [3.2, -2.8] : [1.2, -1.4], col: lthD, boot: "#24202a", shoe: "#141018", stride: 5.0, l1: 5.8, l2: 5.7 });
+    legs(p, q, hipZ, { st: aim ? [3.2, -2.8] : [1.2, -1.4], col: lthD, boot: "#24202a", shoe: "#141018", stride: RUN.veilblade.A, run: RUN.veilblade.duty, l1: 5.8, l2: 5.7 });
     const bx = cut * 2.6 - coil * 1.2;
     p.push(); p.tr(bx, 0, hipZ); p.ry(mv ? 0.32 : aim ? 0.3 + cut * 0.15 : 0.22);
     // the scarf streaming back from the throat
@@ -518,8 +532,8 @@
     p.pop();
     if (dead) motes(p, q.dead, col, 20, 16, 13, "#b48cff");
   }
-  OB.unit("veilblade", { draw: veilblade, sc: 1.28, top: 24, hit: 11, stride: 25.6, casts: { mirror: "blink" },
-    poses: { idle: { n: 4, dur: 2.0, loop: true }, walk: { n: 8, loop: true }, attack: { n: 5, dur: 0.7 }, blink: { n: 4, dur: 0.5 }, death: { n: 6, dur: 1.1 } } });
+  OB.unit("veilblade", { draw: veilblade, sc: 1.28, top: 24, hit: 11, stride: runStride("veilblade", 1.28), casts: { mirror: "blink" },
+    poses: { idle: { n: 4, dur: 2.0, loop: true }, walk: { n: 12, loop: true }, attack: { n: 5, dur: 0.7 }, blink: { n: 4, dur: 0.5 }, death: { n: 6, dur: 1.1 } } });
 
   // ------------------------------------------------------------------ Stormcaller: caster (Call Lightning, no attack)
   // a storm druid: a robe in the owner's colour, a wolf-fur mantle, an antlered headdress and a forked ash staff
@@ -533,9 +547,9 @@
     const charge = call ? ramp(f, 0.1, T0) : 0, flare = call ? bump(f, T0 - 0.1, T0 + 0.12) : 0;
     p.push();
     if (dead) fade(p, q.dead, 25);
-    const bob = mv ? 0.35 - Math.abs(Math.cos(th)) * 0.8 : Math.sin(q.t * 2.2) * 0.15;
+    const bob = mv ? runHip(q, "stormcaller", 0.5) : Math.sin(q.t * 2.2) * 0.15;
     const hipZ = 11.6 + bob + up * 0.5;
-    legs(p, q, hipZ, { st: call ? [2.2, -2.0] : [0.4, -0.4], col: "#1c1e24", boot: "#2a2420", stride: 3.8 });
+    legs(p, q, hipZ, { st: call ? [2.2, -2.0] : [0.4, -0.4], col: "#1c1e24", boot: "#2a2420", stride: RUN.stormcaller.A, run: RUN.stormcaller.duty });
     const whip = call ? Math.sin(f * 60) * charge * 1.2 : 0, sway = mv ? Math.sin(th) * 0.8 : Math.sin(q.t * 2.4) * 0.3;
     const top = ring(0, 0, hipZ + 1, 2.5, 3.0, 0, TAU, 12), hem = ring(-0.6 - (mv ? 1 : 0), 0, 2.4 + (mv ? 0.6 : 0), 4.0, 4.4, 0, TAU, 12, (a, i) => (i % 2 ? 0.6 : 0) + Math.cos(a + whip) * (sway + whip) * 0.5 + charge * Math.sin(i * 2.3 + f * 40) * 0.8);
     hem.forEach((h, i) => { const k = (i % 2 ? 1.08 : 0.95) * (1 + charge * 0.1); h[0] *= k; h[1] *= k; });
@@ -595,16 +609,17 @@
     p.pop();
     if (dead) motes(p, q.dead, col, 24, 16, 15, "#c0d8ff");
   }
-  OB.unit("stormcaller", { draw: stormcaller, sc: 1.25, top: 32, hit: 12, stride: 19, casts: { lightning: "call" },
-    poses: { idle: { n: 4, dur: 2.4, loop: true }, walk: { n: 8, loop: true }, attack: { n: 1, dur: 0.3 }, call: { n: 8, dur: 1.63 }, death: { n: 6, dur: 1.1 } } });
+  OB.unit("stormcaller", { draw: stormcaller, sc: 1.25, top: 32, hit: 12, stride: runStride("stormcaller", 1.25), casts: { lightning: "call" },
+    poses: { idle: { n: 4, dur: 2.4, loop: true }, walk: { n: 12, loop: true }, attack: { n: 1, dur: 0.3 }, call: { n: 8, dur: 1.63 }, death: { n: 6, dur: 1.1 } } });
   // ------------------------------------------------------------------ beasts: shared pieces
-  // a four-legged gait: each leg's phase offset (0..1) per [front-left, front-right, hind-left, hind-right]; returns
-  // [fx, fz] for a foot: its stride offset and its lift
-  function gait(q, ph, stride, lift) {
-    if (!q.mv) return [0, 0];
-    const a = q.ph * TAU - ph * TAU;
-    return [Math.sin(a) * stride, Math.max(0, Math.cos(a)) * lift];
-  }
+  // a beast's run (OB.runFoot) for the leg at phase offset ph: each foot down for `duty` of the cycle, reaching A either
+  // side (stride 2 A / duty x sc); [fx, fz]
+  function lope(q, ph, A, lift, duty) { return q.mv ? OB.runFoot(q.ph - ph, A, lift, duty) : [0, 0]; }
+  // the beasts' gaits, set so their legs go round at a calm rate for their speed (the stride table in the defs):
+  // the wolf gallops (hind pair, then fore pair, then a long flight), the boar canters and flat-out gallops in its
+  // charge, the behemoth ambles with long pillar steps, the thornweaver's two sets of four step in turn
+  const WOLF_RUN = { A: 5.4, duty: 0.22 }, BOAR_RUN = { A: 4.6, duty: 0.24 }, BOAR_CHG = { A: 5.6, duty: 0.17 }, BEH_RUN = { A: 8.0, duty: 0.45 },
+    TW_RUN = { A: 7.0, duty: 0.5 }, SPIT_HOP = { A: 4.2, duty: 0.3 }, DRAGON_RUN = { A: 9, duty: 0.32 };
   // a beast's death: falls on its side (sd), and the last of it settles
   function beastDie(p, f, sd, h) { fall(p, f, sd, h); }
   // fur tufts: little shaggy points along a list of points, pointing along dir
@@ -622,9 +637,9 @@
     if (q.dead >= 0) beastDie(p, q.dead, 1, 10);
     const lunge = aim ? (f < 0.12 ? 3.4 : 3.4 * (1 - ramp(f, 0.12, 0.5)) - 1.4 * ramp(f, 0.55, 1)) : 0, crouch = aim ? ramp(f, 0.5, 1) * 1.6 : 0;
     const flex = mv ? Math.sin(th) : 0, rise = mv ? Math.cos(th) * 1.2 : Math.sin(q.t * 3) * 0.15;
-    const LEG = [[6.2, -2.6, 0], [6.2, 2.6, 0.1], [-7.2, -2.4, 0.5], [-7.2, 2.4, 0.6]];
+    const LEG = [[6.2, -2.6, 0.42], [6.2, 2.6, 0.52], [-7.2, -2.4, 0], [-7.2, 2.4, 0.1]];
     for (const [x, y, ph] of LEG) {
-      const [gx, gz] = gait(q, ph, 5.4, 3.0), fr = x > 0;
+      const [gx, gz] = lope(q, ph, WOLF_RUN.A, 3.6, WOLF_RUN.duty), fr = x > 0;
       const top = [x + lunge * (fr ? 1 : 0.6) + (fr ? flex * 0.8 : -flex * 0.8), y, 11.2 + rise - crouch], foot = [x + gx + (fr ? lunge * 0.7 : -crouch), y * 1.05, gz + 0.9];
       const k = limb(p, top, foot, 6.0, 6.0, fr ? [-1, 0, 0] : [1, 0, 0.2], 1.7, 1.0, fur, furD);
       if (!fr) p.ell(...lerp3(top, k, 0.4), 2.2, 1.6, 2.6, fur, { mat: { name: "fibre", a: 0.4 }, ol: false });   // the thigh
@@ -664,8 +679,8 @@
     if (aim && f < 0.2) { const k = 1 - f / 0.2; streak(p, [[12, -3, 4], [16, -1, 3.6], [17, 1, 3.4], [15, 3, 3.6]], "255,248,230", 1.6, 0.8 * k, { db: 30 }); }
     p.pop();
   }
-  OB.unit("wolf", { draw: wolf, sc: 1.2, top: 22, hit: 12, stride: 26,
-    poses: { idle: { n: 4, dur: 1.8, loop: true }, walk: { n: 8, loop: true }, attack: { n: 5, dur: 0.5 }, death: { n: 5, dur: 0.8 } } });
+  OB.unit("wolf", { draw: wolf, sc: 1.2, top: 22, hit: 12, stride: OB.runStride(WOLF_RUN.A, WOLF_RUN.duty, 1.2),
+    poses: { idle: { n: 4, dur: 1.8, loop: true }, walk: { n: 12, loop: true }, attack: { n: 5, dur: 0.5 }, death: { n: 5, dur: 0.8 } } });
 
   // ------------------------------------------------------------------ Thornback Boar: armoured charger (gore)
   // a heavy wild boar with a back of bark-hard plates bristling with pale thorn-quills, a black crest, curved tusks
@@ -676,9 +691,9 @@
     const q = pose(s), mv = q.mv, th = q.ph * TAU, col = s.col, hide = "#5c4636", hideD = "#3a2a1e", chg = s.v === "c", f = q.fire, aim = q.aim;
     if (q.dead >= 0) beastDie(p, q.dead, -1, 12);
     const bob = mv ? -Math.abs(Math.sin(th)) * (chg ? 1.8 : 0.9) : Math.sin(q.t * 1.8) * 0.2;
-    const reach = chg ? 1.5 : 1;                                   // (stride: 4 x 4.9 x reach x sc, see the def)
-    for (const [x, y, ph] of [[7.5, -4, 0], [7.5, 4, chg ? 0.12 : 0.5], [-7.5, -4, chg ? 0.55 : 0.5], [-7.5, 4, chg ? 0.65 : 0]]) {
-      const [gx, gz] = gait(q, ph, 4.9 * reach, chg ? 3 : 2.2);
+    const G = chg ? BOAR_CHG : BOAR_RUN;                           // (stride: OB.runStride(A, duty, sc), see the def)
+    for (const [x, y, ph] of [[7.5, -4, 0.45], [7.5, 4, chg ? 0.53 : 0.57], [-7.5, -4, 0], [-7.5, 4, chg ? 0.08 : 0.12]]) {
+      const [gx, gz] = lope(q, ph, G.A, chg ? 3.4 : 2.8, G.duty);
       const top = [x, y, 9 + bob], foot = [x + gx, y, gz + 0.9];
       const k = limb(p, top, foot, 4.8, 4.6, x > 0 ? [-1, 0, 0] : [1, 0, 0], 2.3, 1.4, hideD, "#24180e");
       if (x < 0) p.ell(...lerp3(top, k, 0.3), 3.0, 2.0, 3.0, hide, { ol: false, mat: { name: "fibre", a: 0.3 } });
@@ -721,8 +736,8 @@
       for (let i = 0; i < 3; i++) { const y = (i - 1) * 6; streak(p, [[-6, y, 6 + i], [-14, y, 6 + i], [-24, y, 6 + i]].reverse(), "240,235,220", 0.9, 0.45, { db: 30 }); }
     }
   }
-  OB.unit("boar", { draw: boar, sc: 1.12, top: 22, hit: 12, stride: (e) => e && e.fl & (1 << 18) ? 33 : 22, variant: (e) => e.fl & (1 << 18) ? "c" : "",
-    poses: { idle: { n: 4, dur: 2.2, loop: true }, walk: { n: 8, loop: true }, attack: { n: 5, dur: 0.75 }, death: { n: 5, dur: 0.9 } } });
+  OB.unit("boar", { draw: boar, sc: 1.12, top: 22, hit: 12, stride: (e) => OB.runStride(...(e && e.fl & (1 << 18) ? [BOAR_CHG.A, BOAR_CHG.duty] : [BOAR_RUN.A, BOAR_RUN.duty]), 1.12), variant: (e) => e.fl & (1 << 18) ? "c" : "",
+    poses: { idle: { n: 4, dur: 2.2, loop: true }, walk: { n: 12, loop: true }, attack: { n: 5, dur: 0.75 }, death: { n: 5, dur: 0.9 } } });
 
   // ------------------------------------------------------------------ Bog Spitter: ranged anti-air, anti-armour (acid)
   // a squat bog toad of mottled olive hide, warty and wide-mouthed, an acid bladder glowing green on its back, the
@@ -732,20 +747,28 @@
   function spitter(p, s) {
     const q = pose(s), mv = q.mv, th = q.ph * TAU, col = s.col, hide = "#5e5a38", hideD = "#3a3a22", aim = q.aim, f = q.fire, dead = q.dead >= 0;
     if (dead) beastDie(p, q.dead, 1, 8);
-    const hop = mv ? Math.max(0, Math.sin(th)) * 3.2 : 0, gape = aim ? (f < 0.2 ? 1 - f / 0.2 * 0.4 : 0.6 * (1 - ramp(f, 0.2, 0.4))) : 0, swell = aim ? ramp(f, 0.45, 1) : 0;
+    // a hop a cycle (SPIT_HOP): its feet down for the first `duty` of it while the body goes forward over them, then
+    // a leap with the hind legs kicked out behind and tucked again for the landing (stride 2 A / duty x sc)
+    let off = 0, air = 0, kick = 0, crouch = 0, k = 0;
+    if (mv) {
+      const u = q.ph, d = SPIT_HOP.duty, A = SPIT_HOP.A;
+      if (u < d) { off = A * (1 - 2 * u / d); crouch = Math.sin(Math.PI * u / d) * 0.9; }
+      else { k = (u - d) / (1 - d); off = -A + 2 * A * (k * k * (3 - 2 * k)); air = Math.sin(Math.PI * k); kick = Math.sin(Math.PI * Math.min(1, k * 1.7)); }
+    }
+    const hop = air * 4.2 - crouch, gape = aim ? (f < 0.2 ? 1 - f / 0.2 * 0.4 : 0.6 * (1 - ramp(f, 0.2, 0.4))) : 0, swell = aim ? ramp(f, 0.45, 1) : 0;
     const heave = aim ? (f < 0.15 ? 1 : 1 - ramp(f, 0.15, 0.4)) : 0;
     // legs: big folded hind legs, short forelegs
     for (const sd of [-1, 1]) {
-      const kick = mv ? Math.max(0, -Math.cos(th)) * 3 : 0;
-      p.ell(-5 - kick, sd * 6.0, 3.0 + hop * 0.3, 4.6, 2.4, 3.0, hide, { mat: { name: "mottle", a: 0.5 } });   // the folded haunch
-      p.ell(-2.4 - kick * 1.5, sd * 7.2, 0.6, 3.6, 1.8, 0.8, hideD);                 // the long webbed foot
-      for (const t of [-0.8, 0, 0.8]) p.cap(-0.2 - kick * 1.5, sd * 7.2 + t, 0.5, 1.6 - kick * 1.5, sd * (7.4 + t * 1.6), 0.3, 0.35, hideD, { r1: 0.2, ol: false });
-      const fa = [5.4, sd * 4.2, 5 + hop], ff = [7.6 + (mv ? Math.sin(th) * 1.4 : 0), sd * 5.6, 0.6 + hop * (mv ? 0.6 : 0)];
+      const hx = off - kick * 3.2, hz = Math.max(0, hop) * 0.75;                  // the hind foot
+      p.ell(-5 - kick * 1.6, sd * 6.0, 3.0 + hop * 0.9 + kick * 0.6, 4.6, 2.4, 3.0, hide, { mat: { name: "mottle", a: 0.5 } });   // the folded haunch
+      p.ell(-2.4 + hx, sd * 7.2, 0.6 + hz, 3.6, 1.8, 0.8, hideD);                  // the long webbed foot
+      for (const t of [-0.8, 0, 0.8]) p.cap(-0.2 + hx, sd * 7.2 + t, 0.5 + hz, 1.6 + hx, sd * (7.4 + t * 1.6), 0.3 + hz, 0.35, hideD, { r1: 0.2, ol: false });
+      const fa = [5.4, sd * 4.2, 5 + hop], ff = [7.6 + off + air * 1.2, sd * 5.6, 0.6 + Math.max(0, hop) * 0.7];
       limb(p, fa, ff, 3.0, 2.8, [-1, sd, 0], 1.3, 0.9, hide, hideD);
       p.ell(ff[0] + 0.6, ff[1], ff[2] - 0.2, 1.4, 1.1, 0.5, hideD);
     }
-    p.push(); p.tr(-heave * 1.5, 0, 6.8 + hop); p.ry(mv ? -Math.cos(th) * 0.15 : -0.08 + heave * 0.1);
-    const sq = 1 + (mv ? Math.cos(th) * 0.06 : 0);
+    p.push(); p.tr(-heave * 1.5, 0, 6.8 + hop); p.ry(mv ? (air ? -Math.cos(Math.PI * k) * 0.16 : 0.05) : -0.08 + heave * 0.1);
+    const sq = 1 + (mv ? (air * 0.05 - crouch * 0.06) : 0);
     p.ell(-1, 0, 0, 9 * sq, 8.6, 6.0 / sq, hide, { mat: { name: "mottle", a: 0.7 } });   // mottled bog-toad hide
     p.ell(1, 0, -2.6, 8, 7, 3.6, "#8a8458", { ol: false, db: -0.3 });                // the pale belly
     for (const [x, y, z, r] of [[-5, -4, 4.4, 1.2], [-2, 5, 4.6, 1.0], [-7, 3, 3.4, 0.9], [2, -5, 4.0, 1.0], [1, 3, 5.4, 0.8], [-8, -1, 3.6, 0.8], [-3.5, 0.5, 5.8, 0.7]]) p.ball(x, y, z, r, "#4a4628", { dp: [x, y, z + 2] });   // warts
@@ -778,8 +801,8 @@
     if (swell > 0.4) p.ball(10.6, 0.6, 6.4 - swell * 3, 0.35, "#c8f070", { ol: false, emit: 0.5 });   // a drip from the lip
     if (dead && !p.shadow) { const k = q.dead; for (let i = 0; i < 8; i++) { const a = i * 0.8; p.glow(-3 + Math.cos(a) * k * 9, Math.sin(a) * k * 9, 4 + Math.sin(k * Math.PI) * 6, 2.2, "#b8f060", 0.7 * (1 - k), { db: 6e6 }); } }
   }
-  OB.unit("spitter", { draw: spitter, sc: 1.15, top: 16, hit: 9, stride: 16, weapons: { acid: "muzzle" },
-    poses: { idle: { n: 4, dur: 2.0, loop: true }, walk: { n: 8, loop: true }, attack: { n: 6, dur: 0.95 }, death: { n: 5, dur: 0.9 } } });
+  OB.unit("spitter", { draw: spitter, sc: 1.15, top: 16, hit: 9, stride: OB.runStride(SPIT_HOP.A, SPIT_HOP.duty, 1.15), weapons: { acid: "muzzle" },
+    poses: { idle: { n: 4, dur: 2.0, loop: true }, walk: { n: 12, loop: true }, attack: { n: 6, dur: 0.95 }, death: { n: 5, dur: 0.9 } } });
 
   // ------------------------------------------------------------------ Mossback Behemoth: capital beast (stomp)
   // a huge tortoise-like beast under a domed shell of hexagonal scutes grown over with moss, a horned head daubed with
@@ -800,7 +823,7 @@
     p.tr(0, 0, 0); p.rx(sway);
     // pillar legs, a slow four-beat plod; the forelegs lift with the rear
     for (const [x, y, ph] of [[13, -15, 0], [13, 15, 0.5], [-13, -15, 0.75], [-13, 15, 0.25]]) {
-      const fr = x > 0, [gx, gz] = gait(q, ph, 6.5, 2.6), lift = fr ? rear * 9 : 0;     // (stride 4 x 6.5)
+      const fr = x > 0, [gx, gz] = lope(q, ph, BEH_RUN.A, 3.4, BEH_RUN.duty), lift = fr ? rear * 9 : 0;     // (stride: the def)
       const top = [x - (fr ? rear * 2 : 0), y, 15 + (fr ? rear * 8 : rear * 1)], foot = [x + gx + (fr ? rear * 2 : 0), y * 1.04, gz + 1.6 + lift - (dead ? 3 * ramp(q.dead, 0, 0.6) : 0)];
       limb(p, top, foot, 8.4, 7.2, fr ? [1, 0, 0] : [-1, 0, 0], 5.2, 4.2, skin, skinD, { mat: { name: "mottle", a: 0.4 } });
       p.vcyl(foot[0], foot[1], foot[2] - 1.6, foot[2] + 0.6, 4.6, skinD, { top: skin, dp: [foot[0], foot[1], foot[2]] });
@@ -877,9 +900,9 @@
       p.puffs(cx, 0, 1, k, 4, { rise: 5, size: 2.2, drift: 0, rate: 1 });
     }
   }
-  OB.unit("behemoth", { draw: behemoth, sc: 1.0, top: 44, hit: 24, stride: 26, w: 92, casts: { stomp: "stomp" }, castPose: "idle",
+  OB.unit("behemoth", { draw: behemoth, sc: 1.0, top: 44, hit: 24, stride: OB.runStride(BEH_RUN.A, BEH_RUN.duty, 1.0), w: 92, casts: { stomp: "stomp" }, castPose: "idle",
     variant: (e) => { const n = Math.min(2, (e.fl >> 9) & 15), now = performance.now(); return n + (n && e.riderT && now - e.riderT < 220 ? "s" : ""); },
-    poses: { idle: { n: 4, dur: 3.2, loop: true }, walk: { n: 8, loop: true }, attack: { n: 6, dur: 1.4 }, stomp: { n: 6, dur: 0.9 }, death: { n: 6, dur: 1.4 } } });
+    poses: { idle: { n: 4, dur: 3.2, loop: true }, walk: { n: 12, loop: true }, attack: { n: 6, dur: 1.4 }, stomp: { n: 6, dur: 0.9 }, death: { n: 6, dur: 1.4 } } });
 
   // ------------------------------------------------------------------ Thornweaver: crowd control (thorn; Roots, Blight)
   // an old weaver of the deep wood: a great spider of bark and moss on eight jointed legs (moss on some knees, a
@@ -899,7 +922,7 @@
     // eight jointed legs, alternating sets of four
     const LEGS = [[4, 12, 15, 1.4], [1.5, 7, 19, 0.2], [-1, -4, 19, -0.6], [-3, -14, 15, -1.6]];
     for (const sd of [-1, 1]) LEGS.forEach(([ax, fx, fy, kz], i) => {
-      const ph = (i + (sd > 0 ? 1 : 0)) % 2 * 0.5, [gx, gz] = gait(q, ph, 4.1, 2.4);     // (stride 4 x 4.1 x sc)
+      const ph = (i + (sd > 0 ? 1 : 0)) % 2 * 0.5, [gx, gz] = lope(q, ph, TW_RUN.A, 3.4, TW_RUN.duty);     // (stride: the def)
       const hip = [ax, sd * 3, 8 + rearUp * 2], foot = [fx * (1 - curl * 0.6) + gx, sd * fy * (1 - curl * 0.65), gz + curl * 3];
       if (i === 0 && !dead) { foot[0] += rearUp * 4 + gather * 1.5; foot[1] = sd * (7 + gather * 3 + rearUp * 2); foot[2] = 10 + rearUp * 8 + gather * 3; }
       const knee = lerp3(hip, foot, 0.45); knee[2] = Math.max(hip[2], foot[2]) + 6 + kz;
@@ -948,8 +971,8 @@
     p.pop();
     if (dead) motes(p, q.dead, col, 18, 14, 21, "#c8ff96");
   }
-  OB.unit("thornweaver", { draw: thornweaver, sc: 1.1, top: 26, hit: 10, stride: 18, casts: { roots: "roots", blight: "blight" },
-    poses: { idle: { n: 4, dur: 2.4, loop: true }, walk: { n: 8, loop: true }, attack: { n: 6, dur: 1.2 }, roots: { n: 5, dur: 0.8 }, blight: { n: 5, dur: 0.8 }, death: { n: 6, dur: 1.2 } } });
+  OB.unit("thornweaver", { draw: thornweaver, sc: 1.1, top: 26, hit: 10, stride: OB.runStride(TW_RUN.A, TW_RUN.duty, 1.1), casts: { roots: "roots", blight: "blight" },
+    poses: { idle: { n: 4, dur: 2.4, loop: true }, walk: { n: 12, loop: true }, attack: { n: 6, dur: 1.2 }, roots: { n: 5, dur: 0.8 }, blight: { n: 5, dur: 0.8 }, death: { n: 6, dur: 1.2 } } });
 
   // ------------------------------------------------------------------ aircraft: shared pieces
   // a wing on side sd (+1 right, -1 left) from root: n strips between a leading edge swept out along the span
@@ -1187,7 +1210,7 @@
     for (const [x, y, ph] of [[10, -7, 0], [10, 7, 0.5], [-9, -8, 0.5], [-9, 8, 0]]) {
       const fr = x > 0;
       if (ground) {
-        const [gx, gz] = gait(q, ph, 5, 3);
+        const [gx, gz] = lope(q, ph, DRAGON_RUN.A, 4.5, DRAGON_RUN.duty);     // (a bounding trot when it goes on foot)
         const top = [x, y, -2], foot = [x + gx + (fr ? rearUp * 6 : 0), y * 1.25, -hz + gz + 1 + (fr ? rearUp * 10 : 0)];
         limb(p, top, foot, 12, 12, fr ? [-1, 0, 0] : [1, 0, 0], fr ? 2.8 : 3.4, 2.0, base, sh(base, -0.2), { mat: { name: "scales", a: 0.6 } });
         for (const a of [-0.5, 0, 0.5]) p.cap(foot[0] + 1, foot[1] + a * 2, foot[2] - 0.8, foot[0] + 3.4, foot[1] + a * 3, foot[2] - 1.0, 0.45, "#2a2018", { r1: 0.1, ol: false });
@@ -1260,7 +1283,7 @@
     p.pop();
     p.pop();
   }
-  OB.unit("dragon", { draw: dragon, sc: 1.05, top: 30, hit: 10, w: 120, stride: 21, castPose: "idle", weapons: { dragonfire: "muzzle", breath: "muzzle" },
+  OB.unit("dragon", { draw: dragon, sc: 1.05, top: 30, hit: 10, w: 120, stride: OB.runStride(DRAGON_RUN.A, DRAGON_RUN.duty, 1.05), castPose: "idle", weapons: { dragonfire: "muzzle", breath: "muzzle" },
     variant: (e) => e.fl & (1 << 23) ? "l" : "",
     state: (e, now) => {
       const ab = e.ab || {};
@@ -1271,7 +1294,7 @@
       if (e._infT && now - e._infT < 1600) return { pose: "inferno", f: (now - e._infT) / 1600 };
       return null;
     },
-    poses: { idle: { n: 8, dur: 1.8, loop: true }, fly: { n: 8, dur: 1.4, loop: true }, walk: { n: 8, loop: true }, attack: { n: 5, dur: 0.9 }, roar: { n: 6, dur: 1.4 }, inferno: { n: 6, dur: 1.6 }, rise: { n: 6, dur: 1.1, loop: true }, death: { n: 6, dur: 1.4 } } });
+    poses: { idle: { n: 8, dur: 1.8, loop: true }, fly: { n: 8, dur: 1.4, loop: true }, walk: { n: 12, loop: true }, attack: { n: 5, dur: 0.9 }, roar: { n: 6, dur: 1.4 }, inferno: { n: 6, dur: 1.6 }, rise: { n: 6, dur: 1.1, loop: true }, death: { n: 6, dur: 1.4 } } });
   // ------------------------------------------------------------------ machines: shared pieces
   const IRON = PAL.iron, IRON_DK = PAL.ironDk, IRON_LT = PAL.ironLt;
   // an upright prism over a footprint (list of [x, y]) from z0 to z1: its sides and top, lit face by face

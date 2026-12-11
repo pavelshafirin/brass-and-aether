@@ -43,6 +43,14 @@
   }
 
   // ---------------------------------------------------------------- infantry kit
+  // The infantry's gait: a jog at double time (OB.runFoot). They cover two and a half to three of their own heights
+  // a second, far too fast for a walk whose feet stay planted, so they run with long strides and a moment of flight:
+  // A, the foot's reach either side of the hip (about half the leg), and duty, the share of the cycle a foot is down,
+  // set so the legs go round about 1.3 to 1.5 times a second at the unit's speed (stride = 2 A / duty x sc).
+  const RUN = { rifleman: { A: 6.4, duty: 0.28 }, engineer: { A: 6.0, duty: 0.26 }, flamer: { A: 6.2, duty: 0.29 }, rocketeer: { A: 6.3, duty: 0.31 },
+    surgeon: { A: 6.3, duty: 0.28 }, sniper: { A: 6.4, duty: 0.31 } };
+  const runStride = (k, sc) => OB.runStride(RUN[k].A, RUN[k].duty, sc);
+
   // A walk cycle's foot (u 0..1 through the cycle): during the stance (u < 0.5) it moves back over the ground at a
   // steady rate, so a unit's `stride` = 4 x amplitude x scale keeps it from sliding; in the swing it lifts and
   // reaches forward again.
@@ -54,13 +62,15 @@
   }
   // both legs: trousers, gaiters and boots; returns the hip height. o: { A (stride amplitude), w (half the hip
   // width), hip, l1, l2 (thigh, shin), trous, gaiter, boot, lift, stance ("aim": feet staggered, "brace": wide and low,
-  // "kneel": the right knee down) }
+  // "kneel": the right knee down), run: { duty } (a jog at double time: long strides with a moment of flight, the
+  // hips a little lower and bobbing, OB.runFoot; the unit's stride is then OB.runStride(A, duty, sc)) }
   function legs(p, q, o) {
-    const mv = q.mv, ph = q.ph, st = mv ? null : o.stance;
-    const hip = o.hip + (mv ? -0.6 * Math.cos(ph * 2 * TAU) - 0.25 : Math.sin(q.t * 2.2) * 0.08) - (st === "brace" ? 1.0 : st === "kneel" ? 5.2 : 0);
+    const mv = q.mv, ph = q.ph, st = mv ? null : o.stance, run = mv && o.run;
+    const hip = o.hip + (run ? -0.6 + 0.6 * OB.runBob(ph, run.duty) : mv ? -0.6 * Math.cos(ph * 2 * TAU) - 0.25 : Math.sin(q.t * 2.2) * 0.08) - (st === "brace" ? 1.0 : st === "kneel" ? 5.2 : 0);
     for (const sd of [-1, 1]) {
       let fx = sd * 0.15, fz = 0, fy = sd * (o.w + 0.25), pole = [1, sd * 0.12, 0.15];
-      if (mv) [fx, fz] = stepFoot(ph + (sd > 0 ? 0.5 : 0), o.A, o.lift || 2.2);
+      if (run) { [fx, fz] = OB.runFoot(ph + (sd > 0 ? 0.5 : 0), o.A, o.lift || 4.6, run.duty); fx -= o.A * 0.15; }   // (a runner lands nearer under himself than he pushes off)
+      else if (mv) [fx, fz] = stepFoot(ph + (sd > 0 ? 0.5 : 0), o.A, o.lift || 2.2);
       else if (st === "aim") { fx = sd < 0 ? 2.6 : -1.9; fy = sd * (o.w + 0.9); }
       else if (st === "brace") { fx = sd < 0 ? 3.2 : -2.6; fy = sd * (o.w + 1.4); }
       else if (st === "kneel") { if (sd > 0) { fx = -5.4; fz = 0; pole = [0, 0, -1]; } else { fx = 3.6; fy = -o.w - 0.6; } }
@@ -157,8 +167,8 @@
   function rifleman(p, s) {
     const q = pose(s), mv = q.mv, col = s.col, aim = q.aim, tn = tonicOf(s.v), dead = q.dead;
     if (dead >= 0) fallOver(p, dead, "back");
-    const hip = legs(p, q, { A: 4.3, w: 1.95, hip: 12, l1: 6.4, l2: 6.4, trous: PAL.cloth, gaiter: "#16130f", stance: aim ? "aim" : null });
-    p.push(); p.tr(0, 0, hip); p.ry(mv ? 0.14 : aim ? 0.08 : 0.02);
+    const hip = legs(p, q, { A: RUN.rifleman.A, run: RUN.rifleman, w: 1.95, hip: 12, l1: 6.4, l2: 6.4, trous: PAL.cloth, gaiter: "#16130f", stance: aim ? "aim" : null });
+    p.push(); p.tr(0, 0, hip); p.ry(mv ? 0.22 : aim ? 0.08 : 0.02);
     if (aim) p.rz(-0.2);
     const TC = [0, 0, 5.4], TR = [3.15, 3.95, 5.3];
     // coat: skirts and tails, the body, navy plastron with two rows of buttons, collar, belt and crossbelts
@@ -230,8 +240,8 @@
     p.pop();
     p.pop();
   }
-  OB.unit("rifleman", { draw: rifleman, sc: 1.3, top: 20, hit: 9, stride: 22.4, variant: tonicVar,
-    poses: { idle: { n: 4, dur: 2.8, loop: true }, walk: { n: 8, loop: true }, attack: { n: 5, dur: 0.9 }, death: { n: 5, dur: 0.8 } } });
+  OB.unit("rifleman", { draw: rifleman, sc: 1.3, top: 20, hit: 9, stride: runStride("rifleman", 1.3), variant: tonicVar,
+    poses: { idle: { n: 4, dur: 2.8, loop: true }, walk: { n: 12, loop: true }, attack: { n: 5, dur: 0.9 }, death: { n: 5, dur: 0.8 } } });
 
   // ------------------------------------------------------------------ Engineer: worker (wrench; mines, builds, repairs)
   // Coveralls in the owner's colour over a brown shirt with rolled sleeves, a leather tool belt with pouches and a
@@ -248,8 +258,8 @@
     const cov = hex(mix(col, "#6b4a2b", 0.25)), covDk = sh(cov, -0.25);
     // the work loop: raise (u 0..0.6), strike (0.6..0.75), rebound; two blows per idle loop
     const wu = work ? (q.t / 1.8 * 2) % 1 : 0, raise = work ? (wu < 0.6 ? sst(wu / 0.6) : 1 - sst((wu - 0.6) / 0.15)) : 0, struck = work && wu >= 0.66 && wu < 0.9;
-    const hip = legs(p, q, { A: 4.0, w: 1.9, hip: 11.4, l1: 6.0, l2: 6.0, trous: cov, boot: "#2a1c10", stance: work || q.aim ? "brace" : null, lift: 2.4 });
-    p.push(); p.tr(0, 0, hip); p.ry(work ? 0.42 : mv ? 0.16 : q.aim ? 0.2 : 0.04);
+    const hip = legs(p, q, { A: RUN.engineer.A, run: RUN.engineer, w: 1.9, hip: 11.4, l1: 6.0, l2: 6.0, trous: cov, boot: "#2a1c10", stance: work || q.aim ? "brace" : null, lift: 2.4 });
+    p.push(); p.tr(0, 0, hip); p.ry(work ? 0.42 : mv ? 0.24 : q.aim ? 0.2 : 0.04);
     const TC = [0, 0, 5.0], TR = [3.0, 3.7, 4.9];
     p.ell(0, 0, 0.6, 3.2, 3.7, 2.6, cov);
     p.ell(...TC, ...TR, "#7a5636", { mat: { name: "grain", a: 0.2 } });             // shirt
@@ -335,8 +345,8 @@
     p.pop();
     p.pop();
   }
-  OB.unit("engineer", { draw: engineer, sc: 1.25, top: 19, hit: 8.5, stride: 20, variant: engVar, over: { c: "back front", a: "back" }, weapons: { wrench: "muzzle" },
-    poses: { idle: { n: 6, dur: 1.8, loop: true }, walk: { n: 8, loop: true }, attack: { n: 5, dur: 0.75 }, death: { n: 5, dur: 0.8 } } });
+  OB.unit("engineer", { draw: engineer, sc: 1.25, top: 19, hit: 8.5, stride: runStride("engineer", 1.25), variant: engVar, over: { c: "back front", a: "back" }, weapons: { wrench: "muzzle" },
+    poses: { idle: { n: 6, dur: 1.8, loop: true }, walk: { n: 12, loop: true }, attack: { n: 5, dur: 0.75 }, death: { n: 5, dur: 0.8 } } });
 
   // ------------------------------------------------------------------ Flame Trooper: anti-infantry splash (flame)
   // A heavy oilskin greatcoat in the owner's colour, a leather apron, twin copper fuel tanks with brass valves on his
@@ -350,8 +360,8 @@
     const coat = sh(col, -0.15), coatDk = sh(col, -0.42);
     const burn = aim && q.fire < 0.7;
     if (dead >= 0) fallOver(p, dead, "front");
-    const hip = legs(p, q, { A: 4.0, w: 2.2, hip: 11.6, l1: 6.2, l2: 6.2, trous: "#2a2620", gaiter: "#16130f", stance: aim ? "brace" : null });
-    p.push(); p.tr(0, 0, hip); p.ry(mv ? 0.15 : aim ? -0.05 : 0.04);
+    const hip = legs(p, q, { A: RUN.flamer.A, run: RUN.flamer, w: 2.2, hip: 11.6, l1: 6.2, l2: 6.2, trous: "#2a2620", gaiter: "#16130f", stance: aim ? "brace" : null });
+    p.push(); p.tr(0, 0, hip); p.ry(mv ? 0.23 : aim ? -0.05 : 0.04);
     if (burn) p.tr(-0.4 + Math.sin(s.f * 41) * 0.15, 0, 0);                         // braced against the jet
     const TC = [0, 0, 5.4], TR = [3.5, 4.3, 5.5];
     // greatcoat: long skirts to the knee, split at the back
@@ -424,8 +434,8 @@
       p.puffs(-4, 0, 12, k * 2.5, 3, { dark: true, rise: 16, size: 2.2 });
     }
   }
-  OB.unit("flamer", { draw: flamer, sc: 1.3, top: 20, hit: 9, stride: 20.8, w: 44, variant: tonicVar,
-    poses: { idle: { n: 4, dur: 2.8, loop: true }, walk: { n: 8, loop: true }, attack: { n: 4, dur: 0.36 }, death: { n: 6, dur: 0.9 } } });
+  OB.unit("flamer", { draw: flamer, sc: 1.3, top: 20, hit: 9, stride: runStride("flamer", 1.3), w: 44, variant: tonicVar,
+    poses: { idle: { n: 4, dur: 2.8, loop: true }, walk: { n: 12, loop: true }, attack: { n: 4, dur: 0.36 }, death: { n: 6, dur: 0.9 } } });
 
   // ------------------------------------------------------------------ Rocketeer: anti-armour, anti-building (rocket)
   // A trooper in the owner's colour under a brass shoulder launcher: a riveted tube with a flared venturi behind and a
@@ -437,8 +447,8 @@
   function rocketeer(p, s) {
     const q = pose(s), mv = q.mv, col = s.col, aim = q.aim, tn = tonicOf(s.v), dead = q.dead;
     if (dead >= 0) fallOver(p, dead, -1);
-    const hip = legs(p, q, { A: 4.0, w: 2.0, hip: 11.8, l1: 6.3, l2: 6.3, trous: "#3a3024", gaiter: "#1a1510", stance: aim ? "aim" : null });
-    p.push(); p.tr(0, 0, hip); p.ry(mv ? 0.15 : 0.04);
+    const hip = legs(p, q, { A: RUN.rocketeer.A, run: RUN.rocketeer, w: 2.0, hip: 11.8, l1: 6.3, l2: 6.3, trous: "#3a3024", gaiter: "#1a1510", stance: aim ? "aim" : null });
+    p.push(); p.tr(0, 0, hip); p.ry(mv ? 0.23 : 0.04);
     const fk = aim ? q.fire : -1, kick = fk >= 0 ? Math.max(0, 1 - fk * 5) : 0;
     const reload = fk >= 0 ? sst((fk - 0.25) / 0.2) * (1 - sst((fk - 0.75) / 0.2)) : 0, grab = fk >= 0 && fk > 0.3 && fk < 0.6;
     const TC = [0, 0, 5.4], TR = [3.3, 4.1, 5.3];
@@ -501,8 +511,8 @@
     p.pop();
     p.pop();
   }
-  OB.unit("rocketeer", { draw: rocketeer, sc: 1.32, top: 20, hit: 9, stride: 21, w: 36, variant: tonicVar,
-    poses: { idle: { n: 4, dur: 2.8, loop: true }, walk: { n: 8, loop: true }, attack: { n: 6, dur: 1.6 }, death: { n: 5, dur: 0.85 } } });
+  OB.unit("rocketeer", { draw: rocketeer, sc: 1.32, top: 20, hit: 9, stride: runStride("rocketeer", 1.32), w: 36, variant: tonicVar,
+    poses: { idle: { n: 4, dur: 2.8, loop: true }, walk: { n: 12, loop: true }, attack: { n: 6, dur: 1.6 }, death: { n: 5, dur: 0.85 } } });
 
   // ------------------------------------------------------------------ Field Surgeon: heals infantry (8 a second)
   // A long white coat with a tabard and an armband in the owner's colour (a white cross on it), a brass-buckled
@@ -512,8 +522,8 @@
   function surgeon(p, s) {
     const q = pose(s), mv = q.mv, col = s.col, dead = q.dead, heal = s.v === "h" && dead < 0;
     if (dead >= 0) fallOver(p, dead, 1);
-    const hip = legs(p, q, { A: 4.1, w: 1.9, hip: 11.8, l1: 6.3, l2: 6.3, trous: "#3a3a40", boot: "#20160e", stance: heal ? "aim" : null });
-    p.push(); p.tr(0, 0, hip); p.ry(mv ? 0.14 : 0.04);
+    const hip = legs(p, q, { A: RUN.surgeon.A, run: RUN.surgeon, w: 1.9, hip: 11.8, l1: 6.3, l2: 6.3, trous: "#3a3a40", boot: "#20160e", stance: heal ? "aim" : null });
+    p.push(); p.tr(0, 0, hip); p.ry(mv ? 0.22 : 0.04);
     const coat = "#e8e2cf", TC = [0, 0, 5.4], TR = [3.15, 3.9, 5.3];
     p.ell(-0.3, 0, -0.4, 3.5, 4.1, 4.0, sh(coat, -0.1), { mat: { name: "grain", a: 0.15 } });   // long coat skirts
     p.ell(...TC, ...TR, coat, { mat: { name: "grain", a: 0.15 } });
@@ -565,9 +575,9 @@
     dome(p, 0.45, 0, 16.3, 2.3, 1.0, "#161616", { spec: true });
     p.pop();
   }
-  OB.unit("surgeon", { draw: surgeon, sc: 1.28, top: 20, hit: 9, stride: 21, variant: (e) => (e && e.fl & 64 ? "h" : ""),
+  OB.unit("surgeon", { draw: surgeon, sc: 1.28, top: 20, hit: 9, stride: runStride("surgeon", 1.28), variant: (e) => (e && e.fl & 64 ? "h" : ""),
     lights: (s) => s.v === "h" && s.pose !== "death" ? [{ x: 6, y: -1, z: 9, r: 30, col: "#a0ffb0", a: 0.45 + 0.1 * Math.sin((s.now || 0) * 6) }] : null,
-    poses: { idle: { n: 6, dur: 1.8, loop: true }, walk: { n: 8, loop: true }, death: { n: 5, dur: 0.8 } } });
+    poses: { idle: { n: 6, dur: 1.8, loop: true }, walk: { n: 12, loop: true }, death: { n: 5, dur: 0.8 } } });
 
   // ------------------------------------------------------------------ Marksman: range 11 caster killer (sniper)
   // A long field coat of drab green mixed with the owner's colour, a scarf and a sash in the owner's colour, a
@@ -583,8 +593,8 @@
     const kneel = (q.aim || chan) && !mv && dead < 0;
     if (dead >= 0) fallOver(p, dead, "back");
     const coat = hex(mix("#4a5a35", col, 0.4)), coatDk = sh(coat, -0.25);
-    const hip = legs(p, q, { A: 4.1, w: 1.95, hip: 12, l1: 6.4, l2: 6.4, trous: "#3a3426", gaiter: "#6a5a40", stance: kneel ? "kneel" : null });
-    p.push(); p.tr(0, 0, hip); p.ry(mv ? 0.14 : kneel ? 0.18 : 0.03);
+    const hip = legs(p, q, { A: RUN.sniper.A, run: RUN.sniper, w: 1.95, hip: 12, l1: 6.4, l2: 6.4, trous: "#3a3426", gaiter: "#6a5a40", stance: kneel ? "kneel" : null });
+    p.push(); p.tr(0, 0, hip); p.ry(mv ? 0.22 : kneel ? 0.18 : 0.03);
     const fk = q.aim ? q.fire : -1, kick = fk >= 0 ? Math.max(0, 1 - fk * 5) : 0, bolt = fk >= 0 ? Math.sin(sst((fk - 0.3) / 0.45) * Math.PI) : 0;
     if (kick) { p.ry(-0.12 * kick); p.tr(-0.8 * kick, 0, 0); }
     const TC = [0, 0, 5.4], TR = [3.2, 3.9, 5.4];
@@ -648,14 +658,14 @@
     }
     p.pop();
   }
-  OB.unit("sniper", { draw: sniper, sc: 1.3, top: 20, hit: 9, stride: 21.3, w: 34, variant: sniperVar, weapons: { sniper: "muzzle", snipe: "muzzle" },
+  OB.unit("sniper", { draw: sniper, sc: 1.3, top: 20, hit: 9, stride: runStride("sniper", 1.3), w: 34, variant: sniperVar, weapons: { sniper: "muzzle", snipe: "muzzle" },
     // the Snipe being aimed: a pulsing laser-red sight line from the barrel toward the mark (only while channelling)
     live(p, s) {
       if (!s.e || !(s.e.fl & 256)) return;
       const a = 0.35 + 0.25 * Math.sin(s.now * 18);
       p.seg(25, 0.9, 12.2, 150, 0.9, 9, `rgba(255,50,30,${a})`, 0.35);
     },
-    poses: { idle: { n: 4, dur: 3, loop: true }, walk: { n: 8, loop: true }, attack: { n: 6, dur: 1.4 }, death: { n: 5, dur: 0.85 } } });
+    poses: { idle: { n: 4, dur: 3, loop: true }, walk: { n: 12, loop: true }, attack: { n: 6, dur: 1.4 }, death: { n: 5, dur: 0.85 } } });
 
   // ---------------------------------------------------------------- machine kit
   // a burst of fire and smoke where a machine dies (f 0..1): a hot flash, flames licking and dark smoke climbing
@@ -686,11 +696,14 @@
   // (alternate legs together, the lifted ones reaching), the key and gear spinning; attack (f 0 the bite lands): it
   // springs forward off its hind legs with the front pair reared up and the jaws snapping shut, then settles back,
   // jaws open, crouched for the next; death: the legs fold under, the gear springs off, sparks and smoke.
+  // its run: the two tripods in turn with a spring between them (OB.runFoot; stride = 2 A / duty x sc), about three
+  // steps of each tripod a second at its speed rather than a blur of legs
+  const SPIDER_RUN = { A: 8.5, duty: 0.38 }, MITE_RUN = { A: 3.5, duty: 0.3 };
   function spiderLeg(p, sd, k, q, attack, dead) {
     const base = [0.95, 0.15, -0.75][k], a = Math.PI / 2 - base, hip = [Math.sin(base) * 6.5, sd * Math.cos(base) * 5.2, 7.2];
     let rx = Math.sin(base) * 14.5 + [2.5, 0, -2.5][k], ry = sd * (Math.cos(base) * 12 + 2.5), lift = 0;
     void a;
-    if (q.mv) { const grp = (k + (sd > 0 ? 1 : 0)) % 2, [dx, dz] = stepFoot(q.ph + grp * 0.5, 3.6, 3.2); rx += dx; lift = dz; }
+    if (q.mv) { const grp = (k + (sd > 0 ? 1 : 0)) % 2, [dx, dz] = OB.runFoot(q.ph + grp * 0.5, SPIDER_RUN.A, 4.2, SPIDER_RUN.duty); rx += dx; lift = dz; }
     if (attack >= 0) {
       const sp = attack < 0.25 ? 1 : 1 - sst((attack - 0.25) / 0.6);           // 1: sprung (the bite), 0: crouched
       if (k === 0) { rx += 3 * sp - 1; lift = 6 * sp + 1.0 * (1 - sp); ry -= sd * 2.5 * sp; }
@@ -752,8 +765,8 @@
       debris(p, dead, 5, 10, 8, [PAL.brass, col, PAL.ironDk]);
     }
   }
-  OB.unit("spider", { draw: spider, sc: 0.98, top: 16, hit: 8, stride: 14, w: 28, weapons: { melee: "muzzle" },
-    poses: { idle: { n: 4, dur: 2.4, loop: true }, walk: { n: 8, loop: true }, attack: { n: 4, dur: 0.45 }, death: { n: 6, dur: 0.9 } } });
+  OB.unit("spider", { draw: spider, sc: 0.98, top: 16, hit: 8, stride: OB.runStride(SPIDER_RUN.A, SPIDER_RUN.duty, 0.98), w: 28, weapons: { melee: "muzzle" },
+    poses: { idle: { n: 4, dur: 2.4, loop: true }, walk: { n: 12, loop: true }, attack: { n: 4, dur: 0.45 }, death: { n: 6, dur: 0.9 } } });
 
   // ------------------------------------------------------------------ Clockwork Mite: the aerostat's little biter
   // A brass bug the size of a cat: a shell in the owner's colour, four skittering legs, a red eye, snipping pincers.
@@ -765,7 +778,7 @@
     for (const sd of [-1, 1]) for (let k = 0; k < 2; k++) {
       const hip = [k ? -1.2 : 1.2, sd * 2.2, 3.6];
       let fx = (k ? -4 : 4), fz = 0;
-      if (q.mv) { const [dx, dz] = stepFoot(q.ph + ((k + (sd > 0 ? 1 : 0)) % 2) * 0.5, 1.8, 1.6); fx += dx; fz = dz; }
+      if (q.mv) { const [dx, dz] = OB.runFoot(q.ph + ((k + (sd > 0 ? 1 : 0)) % 2) * 0.5, MITE_RUN.A, 2.0, MITE_RUN.duty); fx += dx; fz = dz; }
       const foot = [fx, sd * 6.2, fz + 0.4], kn = ik(hip, foot, 3.8, 4.6, [0, sd * 0.3, 1]);
       p.cap(...hip, ...kn, 0.6, PAL.ironDk, { spec: true }); p.cap(...kn, ...foot, 0.45, PAL.iron, { r1: 0.2 });
     }
@@ -781,8 +794,8 @@
     p.pop();
     if (dead >= 0 && dead < 0.7) { const k = dead / 0.7; p.glow(0, 0, 4, 4 + k * 5, "#ffd890", 0.8 * (1 - k), { db: 80 }); debris(p, dead, 4, 5, 4, [PAL.brass, col]); }
   }
-  OB.unit("mite", { draw: mite, sc: 1.0, top: 8, hit: 4, stride: 7.2, w: 16, weapons: { melee: "muzzle" },
-    poses: { idle: { n: 2, dur: 1.2, loop: true }, walk: { n: 6, loop: true }, attack: { n: 3, dur: 0.3 }, death: { n: 4, dur: 0.6 } } });
+  OB.unit("mite", { draw: mite, sc: 1.0, top: 8, hit: 4, stride: OB.runStride(MITE_RUN.A, MITE_RUN.duty, 1.0), w: 16, weapons: { melee: "muzzle" },
+    poses: { idle: { n: 2, dur: 1.2, loop: true }, walk: { n: 8, loop: true }, attack: { n: 3, dur: 0.3 }, death: { n: 4, dur: 0.6 } } });
 
   // ------------------------------------------------------------------ Steam Walker: armoured skirmisher (autocannon)
   // A round copper boiler-hull riding two piston legs: armour plates in the owner's colour round its waist, a glass
@@ -791,7 +804,8 @@
   // toward the mark (e.turret) while the legs keep walking, and the guns fire in turn, one per shot (the variant says
   // which gun fires, the hull's turn and, on the move, the stride: "R"/"L" + "a<0..7>" + "m<0..3>"); each kicks back,
   // flashes and spits a spent case. death: the boiler bursts and the walker slumps forward onto its knees.
-  const WALKER_STRIDE = 28;
+  // the Walker's long, slow tread: each foot reaches WALKER_A either side of the hip (stride 4 x A x sc)
+  const WALKER_A = 9.5, WALKER_STRIDE = 4 * WALKER_A * 1.08;
   function walkerVar(e) {
     if (!e || !e.fireT) return "";
     const t = clock();
@@ -805,7 +819,7 @@
   }
   function walkerLeg(p, sd, hz, ph, mv) {
     let fx = 0, fz = 0;
-    if (mv) [fx, fz] = stepFoot(ph + (sd > 0 ? 0.5 : 0), 6.5, 3.6);
+    if (mv) [fx, fz] = stepFoot(ph + (sd > 0 ? 0.5 : 0), WALKER_A, 4.6);
     const hip = [0, sd * 8.8, hz - 7], foot = [fx + 1, sd * 10.8, fz + 2.0];
     const knee = ik(hip, foot, 10.5, 11.5, [1, sd * 0.2, 0]);
     p.cap(...hip, ...knee, 2.7, PAL.ironDk, { spec: true });
@@ -879,7 +893,7 @@
     p.puffs(-7.6, 0, hz + 16, q.t + (q.aim ? q.fire : 0), 3, { dark: true, rise: 14, size: 1.6, drift: 6, rate: mv ? 0.9 : 0.5 });   // coal smoke
   }
   OB.unit("walker", { draw: walker, sc: 1.08, top: 40, hit: 24, stride: WALKER_STRIDE, w: 36, variant: walkerVar, weapons: { autocannon: "muzzle" },
-    poses: { idle: { n: 4, dur: 2.4, loop: true }, walk: { n: 8, loop: true }, attack: { n: 4, dur: 0.4 }, death: { n: 6, dur: 0.9 } } });
+    poses: { idle: { n: 4, dur: 2.4, loop: true }, walk: { n: 12, loop: true }, attack: { n: 4, dur: 0.4 }, death: { n: 6, dur: 0.9 } } });
 
   // ------------------------------------------------------------------ Ironclad: main battle tank (cannon, turret)
   // A riveted land-ironclad, drawn at 1.3 times its modelled size (IC_SC) with detail to match: two heavy tracks of
@@ -1128,6 +1142,7 @@
   // walker squats on the blast, the barrel slams back along its axis, fire and smoke burst from the brake and steam
   // vents from the knees and the safety valve; it eases back and holds the elevation until the next shot.
   // death: the legs buckle and the boiler bursts.
+  const MORTAR_A = 8;                                     // (its step's reach: stride 4 x A)
   function mortar(p, s) {
     const q = pose(s), mv = q.mv, col = s.col, dead = q.dead, fk = q.aim ? q.fire : -1;
     const blast = fk >= 0 ? Math.max(0, 1 - fk * 3.2) : 0, squat = fk >= 0 ? Math.sin(Math.min(1, fk * 2.5) * Math.PI) * 2.2 + blast * 0.6 : 0;
@@ -1135,7 +1150,7 @@
     const bob = mv ? -Math.abs(Math.sin(q.ph * TAU)) * 1.6 : Math.sin(q.t * 1.6) * 0.2, hz = 19 + bob - squat;
     for (const sd of [-1, 1]) {                                                   // heavy legs, knees forward
       let fx = 0, fz = 0;
-      if (mv) [fx, fz] = stepFoot(q.ph + (sd > 0 ? 0.5 : 0), 5.0, 3.0);
+      if (mv) [fx, fz] = stepFoot(q.ph + (sd > 0 ? 0.5 : 0), MORTAR_A, 3.8);
       const hip = [-1, sd * 9.5, hz - 4], foot = [fx + 1.5, sd * 13.5, fz + 2.2], knee = ik(hip, foot, 9.0, 11.0, [1, sd * 0.3, 0.2]);
       p.cap(...hip, ...knee, 3.3, PAL.ironDk, { spec: true });
       p.cap(...knee, ...foot, 2.6, PAL.iron, { spec: true, mat: { name: "iron", a: 0.4 } });
@@ -1188,8 +1203,8 @@
     p.pop();
     p.puffs(-13.5, -4.5, hz + 16, q.t + (fk > 0 ? fk : 0), 2, { dark: true, rise: 14, size: 1.8, drift: 6, rate: 0.6 });
   }
-  OB.unit("mortar", { draw: mortar, sc: 1.0, top: 38, hit: 18, stride: 20, w: 40, box: { up: 14 },
-    poses: { idle: { n: 4, dur: 2.6, loop: true }, walk: { n: 8, loop: true }, attack: { n: 6, dur: 1.2 }, death: { n: 6, dur: 1.0 } } });
+  OB.unit("mortar", { draw: mortar, sc: 1.0, top: 38, hit: 18, stride: 4 * MORTAR_A, w: 40, box: { up: 14 },
+    poses: { idle: { n: 4, dur: 2.6, loop: true }, walk: { n: 12, loop: true }, attack: { n: 6, dur: 1.2 }, death: { n: 6, dur: 1.0 } } });
 
   // ---------------------------------------------------------------- aircraft kit
   // a propeller turning about the local x axis at (x, y, z): a pale disc of blur and n blades at angle a

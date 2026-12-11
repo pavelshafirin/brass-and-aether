@@ -483,6 +483,34 @@
     K.circle(g, fx, fy - 1, 0.9, BRASS);
     // shot pyramid
     for (const [x, y] of [[90, 87], [92, 87], [91, 85.6]]) K.circle(g, x, y, 1, "#2a2826", OUT, 0.3);
+    // ---- the drill square's kit (the practice dummies and the colours move: barAnim) ----
+    // two straw butts on easels at the back of the range, rings painted on them and shot through
+    for (const x of [38, 48]) {
+      K.line(g, x - 3.4, 77, x - 2, 71, "#4a3420", 0.9); K.line(g, x + 3.4, 77, x + 2, 71, "#4a3420", 0.9);
+      K.circle(g, x, 71, 4.4, "#c8a860", OUT, 0.6);
+      for (const [r, c] of [[3.6, "#efe6cc"], [2.7, "#b8302a"], [1.8, "#efe6cc"], [0.9, "#b8302a"]]) K.circle(g, x, 71, r, c);
+      K.circle(g, x, 71, 0.35, "#1a1410");
+      for (const [dx, dy] of [[-1.4, -0.5], [1, 1.3], [2, -1.7]]) K.circle(g, x + dx, 71 + dy, 0.25, "#1a1410");
+    }
+    // ammunition boxes and a powder keg by the rack
+    cp.crate(g, 14, 81, 5, 3.6); K.rrect(g, 15, 81.6, 3, 1, 0.2, "#c8a040");
+    K.circle(g, 19.5, 88.5, 2.2, "#5a3a22", OUT, 0.6); K.line(g, 17.6, 88.5, 21.4, 88.5, "#1e1e22", 0.5);
+    // the regiment's colours on a staff at the square's corner
+    K.circle(g, 25, 91, 1.6, "#a89c84", OUT, 0.5); K.flagpole(g, 25, 90, 20);
+    g.restore();
+  }
+  // a practice dummy (top-down art): a straw sack on a post with a crossbar, a target on its chest; rocks on its post
+  // by k when struck (bayonet drill while the depot trains)
+  function dummy(g, x, y, k) {
+    g.save(); g.translate(x, y); g.rotate(k * 0.3);
+    K.ellipse(g, 0.8, 0.6, 3.2, 1.2, "rgba(0,0,0,.25)");
+    K.line(g, 0, 0, 0, -12, "#4a3420", 1.2);
+    K.line(g, -4.4, -9.2, 4.4, -9.2, "#4a3420", 1);
+    for (const sd of [-1, 1]) K.circle(g, sd * 4.4, -9.2, 1, "#c8b080", OUT, 0.4);
+    K.ellipse(g, 0, -6.6, 2.8, 3.6, "#b8a070", OUT, 0.6);
+    for (const dy of [-8.6, -4.6]) K.line(g, -2.6, dy, 2.6, dy, "#6a5030", 0.6);
+    K.circle(g, 0, -11.8, 1.5, "#c0a878", OUT, 0.5);
+    for (const [r, c] of [[1.9, "#efe6cc"], [1.25, "#b8302a"], [0.55, "#efe6cc"]]) K.circle(g, 0, -6.4, r, c);
     g.restore();
   }
   function barAnim(g, col, s, t, x, smoke, v) {
@@ -490,13 +518,9 @@
     // the clock's hands
     const mh = t * 0.05; K.line(g, 48, 21, 48 + Math.sin(mh / 12 * TAU) * 3, 21 - Math.cos(mh / 12 * TAU) * 3, "#1a120a", 0.9); K.line(g, 48, 21, 48 + Math.sin(mh * TAU) * 4.4, 21 - Math.cos(mh * TAU) * 4.4, "#1a120a", 0.6);
     K.pennant(g, 40, -11.5, col, t, 9, 4.5);
-    // the recruits: two ranks at ease, or marching up and down the square in step behind the sergeant
-    const mx = wk ? Math.sin(t * 0.7) * 6 : 0, dir = Math.cos(t * 0.7) >= 0 ? 1 : -1;
-    for (let j = 0; j < 2; j++) for (let i = 0; i < 6; i++) {
-      const px = 30 + i * 9 + mx, py = BAR.ranks[j] + (wk ? -Math.abs(Math.sin(t * 7 + j)) * 0.5 : 0);
-      figure(g, px, py, col, { rifle: true, step: wk ? Math.sin(t * 7 + i * 0 + j) * 0.8 : 0 });
-    }
-    figure(g, 25 + (wk ? mx * 0.4 : 0), 82, K.shade(col, -0.35), { hat: "#5a1a10", step: wk ? Math.sin(t * 7) * 0.6 : 0 });
+    // the practice dummies: each rocks on its post in turn while a man is trained, still otherwise; the colours
+    [50, 59, 68].forEach((dx, i) => { const ph = (t * 0.9 + i / 3) % 1; dummy(g, dx, 89, wk ? Math.exp(-ph * 6) * Math.sin(ph * 34) : 0); });
+    K.pennant(g, 25, 70.5, col, t, 9, 4.5);
     // the searchlight: a sweeping beam while it trains, a lamp glow otherwise
     const [lx, ly] = BAR.light;
     if (wk) {
