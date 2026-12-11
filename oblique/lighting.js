@@ -18,7 +18,12 @@
 // light (tracers, fire, sparks, flashes) are drawn after LIGHT.apply, so they stay bright.
 //
 // Cost (README: Light): two full-screen composites per frame, a few small draws per light into the buffer, one draw
-// per unit for its rim (rims are baked per sprite, light direction and colour, and cached). Quality (the menu's
+// per unit for its rim (rims are baked per sprite, light direction and colour, and cached). Most of the multiply's
+// cost was stretching the quarter-size map over the screen with smoothing (~4-5 ms a frame on a software canvas; the
+// multiply itself is about 1 ms), and from one frame to the next almost none of the map changes while the view
+// stands still. So the map and its stretched copy are kept, and only what the lights that changed reach is drawn
+// and stretched again (see "The multiply, kept"); the same pixels as doing it all. ?lighttiles=0 draws and
+// stretches the whole map every frame, as before. Quality (the menu's
 // "Lighting", localStorage "ba.light"): "auto" (full, falling to simple and then off when frames stay slow), "full"
 // (all of the above), "simple" (no light map and no full-screen multiply: the ground is graded once into the terrain,
 // buildings and units are drawn from copies of their sprites graded by the hour's ambient colour (LIGHT.sprite), and
@@ -51,7 +56,7 @@ const LIGHT = (() => {
   const L = [];                 // this frame's lights: { x, y (screen, map px), gy (the ground under it), r, col, i, cone, own }
   const U = [];                 // units drawn this frame, for rims: { sp, x0, y0, w, h, cx, cy, own }
   const timed = [];             // lights that fade by themselves: { x, y, gy, r, col, i, t0, dur }
-  const stats = { n: 0, ms: 0, lights: 0, rims: 0, rimBakes: 0, sum: 0, max: 0, part: [0, 0, 0, 0] };   // part: ms in map, multiply, glows, rims
+  const stats = { n: 0, ms: 0, lights: 0, rims: 0, rimBakes: 0, sum: 0, max: 0, part: [0, 0, 0, 0], lit: 0, litN: 0, redo: 0, partial: 0 };   // part: ms in map, multiply, glows, rims; lit, redo: the share of tiles lit, stretched again (summed)
 
   // ---------------------------------------------------------------- frame protocol (game.js)
   // begin(): at the start of a frame; whether the light runs this frame (the oblique view, not by day, not off)
@@ -201,6 +206,122 @@ const LIGHT = (() => {
 
   // ---------------------------------------------------------------- the light map
   let lb = null, lg = null;
+  // The multiply, kept (see the top). The stretched map is kept at the screen's size (big) and multiplied over the
+  // world in one 1:1 draw (a whole-canvas 1:1 draw is the software canvas's fast path, about 1 ms, where any
+  // stretched, clipped or partial draw costs ~4x more per pixel). Both the map and big are brought up to date only
+  // where something changed, by comparing this frame's lights with the last frame's:
+  //   * while the view stands still (the same transform, view, hour and lava layer), each light that appeared,
+  //     went or changed in any way (moved, flickered, faded) marks its box on the map dirty. The map is redrawn only
+  //     inside those boxes (the ambient fill, the lava, and every light that reaches into them, in the usual order:
+  //     the same pixels as redrawing all of it), and big only in the tiles round them (TILE map px a side; a tile's
+  //     screen pixels depend on its own map pixels and one more on each side, which the smoothing reads);
+  //   * otherwise (the view moved, or too much changed) the map is drawn whole, read back (small: ~0.2 ms), and big
+  //     is redone tile by tile: a tile with any light in its samples gets the stretched map through a clip, one
+  //     without the plain ambient colour, a fill. While the view moves with more than a little of it lit (or lava
+  //     under it), that costs more than it saves: the map is stretched straight onto the screen, as before, and big
+  //     catches up on the next frame that stands still.
+  // Every path gives the same pixels as drawing and stretching the whole map every frame, within one level of
+  // rounding (big keeps the stretched map in whole levels before the multiply).
+  const TILE = 16;
+  let TILED = !(typeof location !== "undefined" && /[?&]lighttiles=0\b/.test(location.search));   // (LIGHT.tiles: dev tools compare)
+  const ambPx = new Uint32Array(1), ambB = new Uint8Array(ambPx.buffer);
+  let rowLit = null, tileLit = null, tileRedo = null, big = null, bg = null, bigStale = true;
+  let mapKey = "", mapGlow = null, sigs = new Map(), sigs2 = new Map();
+  // the runs of tiles along each row whose flag in f equals want: fn(x, y, w, h) in screen px, cut at mw x mh
+  function runs(f, want, tw, th, S, mw, mh, fn) {
+    for (let ty = 0; ty < th; ty++) {
+      for (let tx = 0; tx < tw; tx++) {
+        if (f[ty * tw + tx] !== want) continue;
+        const x0 = tx;
+        while (tx + 1 < tw && f[ty * tw + tx + 1] === want) tx++;
+        const x = x0 * S, y = ty * S;
+        fn(x, y, Math.min((tx + 1) * S, mw) - x, Math.min(y + S, mh) - y);
+      }
+    }
+  }
+  function bigFor(cw, ch) {
+    if (!big) { big = cvs(cw, ch); bg = big.getContext("2d"); bigStale = true; }
+    if (big.width !== cw || big.height !== ch) { big.width = cw; big.height = ch; bigStale = true; }
+  }
+  // big redone in the tiles flagged 1 in tileRedo (stretched) and 2 (the ambient colour)
+  function redoBig(tw, th, S, W, H, div, fills, stretches) {
+    const cw = big.width, ch = big.height;
+    bg.save(); bg.setTransform(1, 0, 0, 1, 0, 0); bg.globalCompositeOperation = "source-over"; bg.globalAlpha = 1; bg.imageSmoothingEnabled = true;
+    if (fills) { bg.fillStyle = OB.css(gr.obj); runs(tileRedo, 2, tw, th, S, cw, ch, (x, y, w, h) => bg.fillRect(x, y, w, h)); }
+    if (stretches) {
+      bg.beginPath(); runs(tileRedo, 1, tw, th, S, cw, ch, (x, y, w, h) => bg.rect(x, y, w, h)); bg.clip();
+      bg.drawImage(lb, 0, 0, W, H, 0, 0, W * div, H * div);
+    }
+    bg.restore();
+  }
+  // the whole map just drawn: read it back, find the lit tiles, redo all of big (or stretch straight onto the screen)
+  const MOVING_LIT = 0.3;     // (measured while scrolling: tiles were 0.7-1.9 ms faster at 15% lit, ~3 ms slower at 44%)
+  function multiplyAll(ctx, W, H, div, moved, busy) {
+    const cw = ctx.canvas.width, ch = ctx.canvas.height, tw = Math.ceil(W / TILE), th = Math.ceil(H / TILE), n = tw * th, S = TILE * div;
+    const whole = () => { ctx.drawImage(lb, 0, 0, W, H, 0, 0, W * div, H * div); bigStale = true; };
+    ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.globalCompositeOperation = "multiply"; ctx.globalAlpha = 1; ctx.imageSmoothingEnabled = true;
+    if (!TILED || (moved && busy)) { whole(); ctx.restore(); stats.redo += 1; return; }
+    let d;
+    try { d = new Uint32Array(lg.getImageData(0, 0, W, H).data.buffer); }
+    catch (err) { TILED = false; whole(); ctx.restore(); console.warn("lighting: the light map cannot be read back, stretched whole", err); return; }
+    ambB[0] = gr.obj[0]; ambB[1] = gr.obj[1]; ambB[2] = gr.obj[2]; ambB[3] = 255;
+    const A = ambPx[0];
+    if (!rowLit || rowLit.length < H * tw) rowLit = new Uint8Array(H * tw);
+    if (!tileLit || tileLit.length !== n) { tileLit = new Uint8Array(n); tileRedo = new Uint8Array(n); }
+    rowLit.fill(0, 0, H * tw);
+    // per row, the tile columns whose samples hold light (the tile's own pixels, and the one beside it)
+    for (let y = 0; y < H; y++) {
+      const r = y * W, o = y * tw;
+      for (let x = 0; x < W; x++) {
+        if (d[r + x] === A) continue;
+        const c = (x / TILE) | 0, k = x - c * TILE;
+        rowLit[o + c] = 1;
+        if (k === 0 && c > 0) rowLit[o + c - 1] = 1; else if (k === TILE - 1 && c + 1 < tw) rowLit[o + c + 1] = 1;
+      }
+    }
+    let lit = 0;
+    for (let ty = 0; ty < th; ty++) {
+      const y0 = Math.max(0, ty * TILE - 1), y1 = Math.min(H - 1, ty * TILE + TILE);
+      for (let tx = 0; tx < tw; tx++) {
+        let L = 0;
+        for (let y = y0; y <= y1; y++) if (rowLit[y * tw + tx]) { L = 1; break; }
+        tileLit[ty * tw + tx] = L; tileRedo[ty * tw + tx] = L ? 1 : 2; lit += L;
+      }
+    }
+    stats.lit += lit / n; stats.litN++; stats.redo += 1;
+    if (moved && lit > n * MOVING_LIT) { whole(); ctx.restore(); return; }
+    bigFor(cw, ch);
+    redoBig(tw, th, S, W, H, div, lit < n, lit > 0);
+    bigStale = false;
+    ctx.drawImage(big, 0, 0);
+    ctx.restore();
+  }
+  // a light's box on the map (map buffer px: [x0, y0, x1, y1], cut to the buffer), from what paint() draws, with
+  // a margin for smoothing. a, e, d, f: the buffer's transform (no rotation)
+  function lbox(l, a, e, d, f, W, H) {
+    let x0, x1, y0, y1;
+    if (l.cone) {
+      const len = l.cone.len, R = Math.hypot(len, Math.tan(Math.min(1.2, l.cone.spread || 0.4)) * len), g = l.r * 0.4;
+      x0 = Math.min(l.x - R, l.x - g); x1 = Math.max(l.x + R, l.x + g); y0 = Math.min(l.gy - R, l.y - g); y1 = Math.max(l.gy + R, l.y + g);
+    } else {
+      const r = l.r, ry = r * 0.72;
+      x0 = l.x - r; x1 = l.x + r; y0 = l.gy - ry; y1 = l.gy + ry;
+      if (l.y < l.gy - 3) { const r2 = r * 0.55; y0 = Math.min(y0, l.y - r2); y1 = Math.max(y1, l.y + r2); }
+    }
+    return [Math.max(0, Math.floor(a * x0 + e) - 2), Math.max(0, Math.floor(d * y0 + f) - 2), Math.min(W, Math.ceil(a * x1 + e) + 2), Math.min(H, Math.ceil(d * y1 + f) + 2)];
+  }
+  // the dusk haze, a prepared picture (a gradient over the top half of the screen) added with one plain copy: the
+  // same pixels as filling the gradient each frame, in about two thirds of the time
+  let haze = null;
+  function hazeCv(w, h, sky) {
+    const hh = Math.ceil(h * 0.5), key = w + "x" + h + ":" + sky;
+    if (haze && haze.key === key) return haze.cv;
+    const cv = cvs(w, hh), g = cv.getContext("2d");
+    const q = g.createLinearGradient(0, 0, 0, h * 0.5); q.addColorStop(0, `rgba(120,60,30,${sky})`); q.addColorStop(1, "rgba(60,30,40,0)");
+    g.fillStyle = q; g.fillRect(0, 0, w, hh);
+    haze = { key, cv };
+    return cv;
+  }
   // draw one light into g (in the world transform): its pool on the ground and its glow at its height
   function paint(g, l, gk) {
     const pool = Math.min(2, l.i * gk);
@@ -245,37 +366,107 @@ const LIGHT = (() => {
     let painted = 0, t1 = t0, t2 = t0;
     if (full) {
     if (!lb) { lb = cvs(W, H); lg = lb.getContext("2d"); }
-    if (lb.width !== W || lb.height !== H) { lb.width = W; lb.height = H; }
-    lg.setTransform(1, 0, 0, 1, 0, 0); lg.globalCompositeOperation = "source-over"; lg.globalAlpha = 1;
-    lg.fillStyle = OB.css(gr.obj); lg.fillRect(0, 0, W, H);
-    const m = ctx.getTransform();
-    lg.setTransform(m.a / div, m.b / div, m.c / div, m.d / div, m.e / div, m.f / div);
-    lg.globalCompositeOperation = "lighter"; lg.imageSmoothingEnabled = true;
-    // the terrain's own light (lava): the glow layer, twice for strength
-    if (o.glow && o.view) {
-      const gl = o.glow, gs = gl.width / o.mapW, [x0, y0, w, h] = o.view, sx = Math.max(0, x0), sy = Math.max(0, y0);
-      const sw = Math.min(o.mapW, x0 + w) - sx, sh = Math.min(o.mapH, y0 + h) - sy;
-      if (sw > 0 && sh > 0) { lg.globalAlpha = 1; for (let k = 0; k < 2; k++) lg.drawImage(gl, sx * gs, sy * gs, sw * gs, sh * gs, sx, sy, sw, sh); }
-    }
+    if (lb.width !== W || lb.height !== H) { lb.width = W; lb.height = H; mapKey = ""; }
+    const m = ctx.getTransform(), la = m.a / div, ld = m.d / div, le = m.e / div, lf = m.f / div;
     // (lights whose pool and glow lie wholly off the screen are skipped: muzzle flashes and blasts out of view)
     const vw = o.view, vx0 = vw ? vw[0] : -1e9, vy0 = vw ? vw[1] : -1e9, vx1 = vw ? vw[0] + vw[2] : 1e9, vy1 = vw ? vw[1] + vw[3] : 1e9;
     for (const l of L) {
       const reach = l.cone ? l.cone.len + l.r : l.r;
       l.off = l.x + reach < vx0 || l.x - reach > vx1 || Math.max(l.gy, l.y) + reach < vy0 || Math.min(l.gy, l.y) - reach > vy1;
-      if (l.off) continue;
-      paint(lg, l, gr.pool); painted++;
     }
-    lg.globalAlpha = 1;
-    t1 = performance.now();
-    ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.globalCompositeOperation = "multiply"; ctx.globalAlpha = 1; ctx.imageSmoothingEnabled = true;
-    ctx.drawImage(lb, 0, 0, W, H, 0, 0, W * div, H * div);
+    // what the map depends on besides the lights; while it is the same, only what the lights changed is redrawn
+    const key = W + "x" + H + "|" + m.a + "," + m.b + "," + m.c + "," + m.d + "," + m.e + "," + m.f + "|" + (vw ? vw.join(",") : "") + "|" + gr.obj.join(",") + "," + gr.pool;
+    const moved = key !== mapKey || o.glow !== mapGlow;
+    const still = TILED && !moved && !bigStale && big && big.width === cv.width && big.height === cv.height;
+    // this frame's lights by what they draw (identical lights counted), with their boxes on the map
+    let dirty = null, area = 0;
+    if (TILED) {
+      const cur = sigs2; cur.clear();
+      for (const l of L) {
+        if (l.off) continue;
+        const c = l.cone, k = l.x + "," + l.y + "," + l.gy + "," + l.r + "," + l.col + "," + l.i + (c ? "," + c.yaw + "," + c.spread + "," + c.len : "");
+        const e = cur.get(k);
+        if (e) e.n++; else cur.set(k, { n: 1, box: lbox(l, la, le, ld, lf, W, H), l });
+      }
+      if (still) {
+        dirty = [];
+        const mark = (b) => { if (b[2] > b[0] && b[3] > b[1]) { dirty.push(b); area += (b[2] - b[0]) * (b[3] - b[1]); } };
+        for (const [k, e] of cur) { const p = sigs.get(k); if (!p || p.n !== e.n) mark(e.box); }
+        for (const [k, p] of sigs) if (!cur.has(k)) mark(p.box);
+        if (dirty.length > 80 || area > W * H * 0.35) dirty = null;              // (too much: redraw it all)
+      }
+      sigs2 = sigs; sigs = cur;
+    }
+    mapKey = key; mapGlow = o.glow;
+    // the map, whole or only inside the dirty boxes (the same draws in the same order, clipped)
+    const drawMap = (clip) => {
+      lg.save();
+      lg.setTransform(1, 0, 0, 1, 0, 0); lg.globalCompositeOperation = "source-over"; lg.globalAlpha = 1;
+      if (clip) { lg.beginPath(); for (const b of clip) lg.rect(b[0], b[1], b[2] - b[0], b[3] - b[1]); lg.clip(); }
+      lg.fillStyle = OB.css(gr.obj); lg.fillRect(0, 0, W, H);
+      lg.setTransform(la, m.b / div, m.c / div, ld, le, lf);
+      lg.globalCompositeOperation = "lighter"; lg.imageSmoothingEnabled = true;
+      // the terrain's own light (lava): the glow layer, twice for strength
+      if (o.glow && o.view) {
+        const gl = o.glow, gs = gl.width / o.mapW, [x0, y0, w, h] = o.view, sx = Math.max(0, x0), sy = Math.max(0, y0);
+        const sw = Math.min(o.mapW, x0 + w) - sx, sh = Math.min(o.mapH, y0 + h) - sy;
+        if (sw > 0 && sh > 0) { lg.globalAlpha = 1; for (let k = 0; k < 2; k++) lg.drawImage(gl, sx * gs, sy * gs, sw * gs, sh * gs, sx, sy, sw, sh); }
+      }
+      for (const l of L) {
+        if (l.off) continue;
+        if (clip) {
+          const b = lbox(l, la, le, ld, lf, W, H);
+          let hit = false;
+          for (const c of clip) if (b[0] < c[2] && b[2] > c[0] && b[1] < c[3] && b[3] > c[1]) { hit = true; break; }
+          if (!hit) continue;
+        }
+        paint(lg, l, gr.pool); painted++;
+      }
+      lg.restore();
+    };
+    if (dirty === null) {
+      drawMap(null);
+      t1 = performance.now();
+      // a moving view: tiles pay (a read back, clipped stretches, fills) only when little of the screen is lit;
+      // the light boxes' share of the tiles bounds the lit share from above, and the lava lights it everywhere
+      let busy = !!o.glow;
+      if (TILED && moved && !busy) {
+        const tw = Math.ceil(W / TILE), th = Math.ceil(H / TILE), n = tw * th;
+        if (!tileRedo || tileRedo.length !== n) { tileLit = new Uint8Array(n); tileRedo = new Uint8Array(n); }
+        tileRedo.fill(0);
+        let k = 0;
+        for (const e of sigs.values()) {
+          const b = e.box, tx1 = Math.min(tw - 1, Math.floor(b[2] / TILE)), ty1 = Math.min(th - 1, Math.floor(b[3] / TILE));
+          for (let ty = Math.floor(b[1] / TILE); ty <= ty1 && k <= n * MOVING_LIT; ty++) for (let tx = Math.floor(b[0] / TILE); tx <= tx1; tx++) if (!tileRedo[ty * tw + tx]) { tileRedo[ty * tw + tx] = 1; k++; }
+        }
+        busy = k > n * MOVING_LIT;
+      }
+      multiplyAll(ctx, W, H, div, moved, busy);
+    } else {
+      if (dirty.length) drawMap(dirty);
+      t1 = performance.now();
+      // big redone in the tiles the dirty boxes reach (and the map pixel beside them that smoothing reads)
+      const tw = Math.ceil(W / TILE), th = Math.ceil(H / TILE), n = tw * th, S = TILE * div;
+      if (!tileRedo || tileRedo.length !== n) { tileLit = new Uint8Array(n); tileRedo = new Uint8Array(n); }
+      tileRedo.fill(0);
+      let redo = 0;
+      for (const b of dirty) {
+        const tx0 = Math.max(0, Math.floor((b[0] - 1) / TILE)), tx1 = Math.min(tw - 1, Math.floor(b[2] / TILE));
+        const ty0 = Math.max(0, Math.floor((b[1] - 1) / TILE)), ty1 = Math.min(th - 1, Math.floor(b[3] / TILE));
+        for (let ty = ty0; ty <= ty1; ty++) for (let tx = tx0; tx <= tx1; tx++) if (!tileRedo[ty * tw + tx]) { tileRedo[ty * tw + tx] = 1; redo++; }
+      }
+      if (redo) redoBig(tw, th, S, W, H, div, false, true);
+      stats.redo += redo / n; stats.partial++;
+      ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.globalCompositeOperation = "multiply"; ctx.globalAlpha = 1;
+      ctx.drawImage(big, 0, 0);
+      ctx.restore();
+    }
     // dusk: a warm haze over the top of the screen, toward the low sun
     if (gr.sky) {
-      ctx.globalCompositeOperation = "lighter";
-      const q = ctx.createLinearGradient(0, 0, 0, cv.height * 0.5); q.addColorStop(0, `rgba(120,60,30,${gr.sky})`); q.addColorStop(1, "rgba(60,30,40,0)");
-      ctx.fillStyle = q; ctx.fillRect(0, 0, cv.width, Math.ceil(cv.height * 0.5));
+      ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.globalCompositeOperation = "lighter"; ctx.globalAlpha = 1;
+      ctx.drawImage(hazeCv(cv.width, cv.height, gr.sky), 0, 0);
+      ctx.restore();
     }
-    ctx.restore();
     t2 = performance.now();
     } else {
       // simple: no map, no multiply. Each light is a small additive pool on the ground under it, and the flashes
@@ -389,12 +580,12 @@ const LIGHT = (() => {
   function timing(reset) {
     const out = { tod: OV.tod, quality: setting, level: level(), frames: stats.n, avgMs: stats.n ? +(stats.sum / stats.n).toFixed(2) : 0, maxMs: +stats.max.toFixed(2),
       lights: stats.n ? Math.round(stats.lights / stats.n) : 0, rims: stats.n ? Math.round(stats.rims / stats.n) : 0, rimBakes: stats.rimBakes,
-      part: stats.part.map((v) => stats.n ? +(v / stats.n).toFixed(2) : 0) };
-    if (reset) { stats.part = [0, 0, 0, 0]; stats.n = 0; stats.sum = 0; stats.max = 0; stats.lights = 0; stats.rims = 0; stats.rimBakes = 0; }
+      part: stats.part.map((v) => stats.n ? +(v / stats.n).toFixed(2) : 0), litTiles: stats.litN ? +(stats.lit / stats.litN).toFixed(2) : 0, redoTiles: stats.n ? +(stats.redo / stats.n).toFixed(3) : 0, partial: stats.partial, tiled: TILED };
+    if (reset) { stats.part = [0, 0, 0, 0]; stats.n = 0; stats.sum = 0; stats.max = 0; stats.lights = 0; stats.rims = 0; stats.rimBakes = 0; stats.lit = 0; stats.litN = 0; stats.redo = 0; stats.partial = 0; }
     return out;
   }
   return {
     GRADE, begin, onGradeChange(f) { onGrade = f; }, gradeKey: () => level() === "full" ? "full" : "lite", active, sprite, setQuality, cycleQuality, label, reset, watch, collecting: () => collect, ground, groundRatio, gradeCanvas, gradeSprite, add, flash, addLocal, unit, once, apply, lightSprite, timing,
-    get quality() { return setting; }, get level() { return level(); }, get frame() { return frameNo; }, get lights() { return L; },
+    get quality() { return setting; }, get tiles() { return TILED; }, set tiles(v) { TILED = !!v; }, get level() { return level(); }, get frame() { return frameNo; }, get lights() { return L; },
   };
 })();

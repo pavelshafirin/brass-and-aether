@@ -3578,6 +3578,7 @@ function bldMask(c, b, now) {
   if (OV.hasBld(b.kind)) { OV.drawBuilding(c, b, col, now, { mask: true }); return; }
   c.save(); c.translate(b.ox * T, b.oy * T); R.building(c, b.kind, col, b.w * T, 0, { face: b.face, fl: 0 }); c.restore();
 }
+let TREE_OLD = /[?&]treeredraw=old\b/.test(location.search);       // (let: dev tools compare in one frame)
 function obliquePass(blds, ground, now, t, dt, vis) {
   const items = [];
   for (const e of blds) items.push([(e.oy + e.h) * T - 0.5, 0, e]);
@@ -3595,23 +3596,55 @@ function obliquePass(blds, ground, now, t, dt, vis) {
   // trees: the terrain already shows them; one that stands in front of something drawn here (south of it, its
   // sprite over that thing's box) is drawn again over it: only the part over those boxes (tr.cl), unless zoomed in
   // far enough that the crisper redrawn part would show its edge against the terrain's copy. (A fight at a forest's
-  // edge has hundreds of such trees: drawn whole, they cost more than the units.)
+  // edge has hundreds of such trees: drawn whole, they cost more than the units.) A tree drawn again covers the trees
+  // in front of it where it is drawn, so those are drawn again there too: the trees are taken north to south (a
+  // tree's region is then complete before the ones in front of it are found from it), each passing on the region it
+  // is drawn in (its clip, or its whole sprite). (?treeredraw=old: as before, where a tree passed on a box worked out
+  // as if it were a unit, which came out NaN: every tree in the three rows south of it was taken, a chain through
+  // whole forests when zoomed out, drawn clipped to nothing.)
   if (G.treeAt) {
     const seen = new Set(), part = G.cam.z * devicePixelRatio <= 1.3;
-    for (const [y, k, e] of items) {
+    const find = (e, y, b, pad, add) => {
       const x0 = Math.floor((e.isBld || e.isRes ? e.ox * T : e.x - 20) / T) - 1, x1 = Math.floor((e.isBld || e.isRes ? (e.ox + e.w) * T : e.x + 20) / T) + 1;
       const y0 = Math.floor(y / T), y1 = y0 + 2;
-      const b = e.isBld || e.isRes ? [e.ox * T - 2, (e.oy - (e.isBld ? 2 : 1.5)) * T, (e.ox + e.w) * T + 2, (e.oy + e.h) * T] : OV.unitBox(e, e.x, e.y);
       for (let ty = y0; ty <= y1; ty++) for (let tx = x0; tx <= x1; tx++) {
         const l = G.treeAt.get(ty * G.w + tx); if (!l) continue;
         for (const tr of l) {
           if (tr.y <= y) continue;
           const tb = OV.treeBox(tr);
-          if (tb && (tb[0] > b[2] + 4 || tb[2] < b[0] - 4 || tb[1] > b[3] + 4 || tb[3] < b[1] - 4)) continue;      // (not over it)
-          const cl = tb && part ? [b[0] - 4, b[1] - 4, b[2] + 4, b[3] + 4] : null;
-          if (!seen.has(tr)) { seen.add(tr); tr.cl = cl; items.push([tr.y, 3, tr]); }
+          if (tb && (tb[0] > b[2] + pad || tb[2] < b[0] - pad || tb[1] > b[3] + pad || tb[3] < b[1] - pad)) continue;      // (not over it)
+          const cl = tb && part ? [b[0] - pad, b[1] - pad, b[2] + pad, b[3] + pad] : null;
+          if (!seen.has(tr)) { seen.add(tr); tr.cl = cl; add(tr); }
           else if (tr.cl) { if (cl) { tr.cl[0] = Math.min(tr.cl[0], cl[0]); tr.cl[1] = Math.min(tr.cl[1], cl[1]); tr.cl[2] = Math.max(tr.cl[2], cl[2]); tr.cl[3] = Math.max(tr.cl[3], cl[3]); } else tr.cl = null; }
         }
+      }
+    };
+    const box = (e) => e.isBld || e.isRes ? [e.ox * T - 2, (e.oy - (e.isBld ? 2 : 1.5)) * T, (e.ox + e.w) * T + 2, (e.oy + e.h) * T] : OV.unitBox(e, e.x, e.y);
+    if (TREE_OLD) {
+      for (const [y, k, e] of items) find(e, y, box(e), 4, (tr) => items.push([tr.y, 3, tr]));
+    } else {
+      // (a binary heap of the trees found, by y)
+      const heap = [];
+      const push = (tr) => {
+        let i = heap.push(tr) - 1;
+        while (i > 0) { const p = (i - 1) >> 1; if (heap[p].y <= tr.y) break; heap[i] = heap[p]; i = p; }
+        heap[i] = tr;
+      };
+      const pop = () => {
+        const top = heap[0], last = heap.pop();
+        if (heap.length) {
+          let i = 0;
+          for (;;) { const l = 2 * i + 1, r = l + 1; let m = i, my = last.y; if (l < heap.length && heap[l].y < my) { m = l; my = heap[l].y; } if (r < heap.length && heap[r].y < my) m = r; if (m === i) break; heap[i] = heap[m]; i = m; }
+          heap[i] = last;
+        }
+        return top;
+      };
+      for (const [y, , e] of items) find(e, y, box(e), 4, push);
+      while (heap.length) {
+        const tr = pop();
+        items.push([tr.y, 3, tr]);
+        const b = tr.cl || OV.treeBox(tr);
+        if (b) find(tr, tr.y, b, 0, push);
       }
     }
   }

@@ -236,10 +236,20 @@ night in the oblique view, by day nothing runs:
   stays above 40 ms for 5 s it drops to Simple, and later to Off if it stays slow. It never climbs back within a game
   (`LIGHT.reset()` at the start of the next). The button shows the level in use: "Lighting: Auto (Simple)".
 
-Measured in headless (software-rendered) Firefox at 1440x900 on a busy 4-player night game: Full spends about 6.5-9 ms
-a frame in the light, its largest part the one full-screen multiply (a cost a GPU-composited browser mostly does not
-pay); Simple about 3 ms; Off none. Lights off the screen are skipped; the ground's darkening is baked into the terrain
-once, not drawn every frame.
+Measured in headless (software-rendered) Firefox at 1440x900 on a busy 4-player night game: Full spends about 3-5 ms
+a frame in the light (it was 6.5-9 before the map was kept, see below); Simple about 3 ms; Off none.
+Lights off the screen are skipped; the ground's darkening is baked into the terrain once, not drawn every frame.
+
+**The multiply, kept.** Drawing the light map and stretching it over the whole screen with smoothing was most of
+Full's cost (the stretch alone ~4-5 ms a frame on a software canvas; the multiply itself about 1 ms). Now the map and
+its stretched copy are kept, and the copy is multiplied over the world in one 1:1 draw. While the view stands still,
+this frame's lights are compared with the last frame's: each light that appeared, went or changed (moved, flickered,
+faded) marks its box dirty, and only those boxes of the map are drawn again and only the tiles round them stretched
+again (usually a few percent of the screen). When the view moves, the map is drawn whole and read back (small), and
+the tiles with any light in them are stretched while the rest are filled with the ambient colour (or, with light
+nearly everywhere, the map is stretched straight onto the screen as before). The pixels are those of drawing and
+stretching the whole map, within one level of rounding (`LIGHT.timing()`: `litTiles`, `redoTiles`, `partial`).
+`?lighttiles=0` in the URL (or `LIGHT.tiles = false`) draws and stretches the whole map every frame, as before.
 
 ## The height budget
 
@@ -331,7 +341,10 @@ on the ground, raises health bars, glyphs and production bubbles to the drawn to
 `entAt` and box selection pick what is drawn (front to back, aircraft first). `handleEvent` takes each shot's origin
 from the shooter's muzzle (`OV.muzzle`) and its end at the target's `hit` height. `paintTerrain()` repaints the
 ground for the view (`R.terrain(..., { oblique: true, tree })`). Sprites are baked at a scale that is a power of √2 at
-or above the screen's and kept in a least-recently-used cache. Unit sprites and shadows, and buildings' bodies,
+or above the screen's and kept in a least-recently-used cache, one per zoom step: a step the zoom leaves is kept
+(all steps together within the same ~96 MB, the step left longest ago going first), so zooming out and back in finds
+its sprites baked, and the prop sprites baked at their own scale (the trees drawn again over what stands behind them)
+go along from step to step (`?zoomcache=0`: a step's sprites dropped on leaving it, as before). Unit sprites and shadows, and buildings' bodies,
 construction and refit steps, are baked off the page's thread by `bake_worker.js` (the same art files in a Web Worker
 with OffscreenCanvas, results as ImageBitmaps; `?bakeworker=0` turns it off, and it is off where Worker or
 OffscreenCanvas is missing; a building's roof holes and opaque top come back with it, and a construction site's
