@@ -1359,7 +1359,7 @@ class Ent {
     this.glide_out = false; this.root_tr = 0; this.veil_t = 0; this.mark_t = 0; this.mark_by = null; this.addon = false; this.wall_t = 0;
     this.ctrl = null; this.cap_p = null; this.cap_v = 0; this.capn = null; this.income_t = 0;
     this.noauto = false; this.shot_tick = -99999; this.wall_d = 0;   // auto-attack off, last shot tick, Thornwall life
-    this.energy = null; this.aa_tgt = null; this.ground_t = null; this.diving = null; this.stim = null;
+    this.energy = null; this.aim_t = 0; this.aa_tgt = null; this.ground_t = null; this.diving = null; this.stim = null;
     this.moved = null; this.fired = null; this.working = null; this.stuck = null; this.last_pos = null;
     this.trk_i = -1; this.trk_x = 0; this.trk_y = 0; this.trk_s = undefined;   // tracks in the snow (tracks.js)
     this.done = null; this.progress = null; this.queue = null; this.rally = null; this.amount = null; this.vent = null;
@@ -4088,7 +4088,10 @@ Object.assign(Game.prototype, {
     const aa = this.aa_weapon(u);
     if (aa) {
       u.cd2 -= DT;
-      if (u.cd2 <= 0 && (this.tick + u.id) % P20(2) === 0) {
+      // a gun with an aim time (data aim, seconds: the Gyrocopter's Sky Rockets) fires only from a standstill,
+      // once the craft has held still that long; any movement starts the count again
+      if (aa.aim) u.aim_t = Math.hypot(u.x - ox, u.y - oy) > 0.3 ? 0 : u.aim_t + DT;
+      if (u.cd2 <= 0 && (this.tick + u.id) % P20(2) === 0 && !(aa.aim && u.aim_t < aa.aim)) {
         let tg = u.aa_tgt ? (this.ents.get(u.aa_tgt) ?? null) : null;
         if (!tg || tg.dead || tg.hidden || !tg.air || this.edge_dist(u, tg) > aa.range * T || !this.visible_to(u.owner, tg)) {
           u.aa_tgt = null;
