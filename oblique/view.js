@@ -85,17 +85,36 @@ const OV = (() => {
   // nothing at all can stand in. (2) A queue bakes ahead, with what the frame leaves of the budget (and in idle time):
   // each unit kind and colour seen gets its idle pose in all 16 facings, then its walk; the game queues every
   // player's faction at the start (prebakeKinds). (3) A unit's shadow is baked from fewer frames than its body.
+  // Each zoom step's cache is kept when the zoom leaves it (while memory allows: the steps not in use go first,
+  // the one left longest ago first), so zooming out and back in again finds its sprites baked. A prop sprite whose key
+  // names its own scale ("p|kind|v|k": the trees drawn again over what stands behind them, baked at 2 whatever the
+  // zoom) is the same at every step and goes along. (?zoomcache=0: each step's cache dropped on leaving, as before.)
   let K = 0;
-  let cache = new Map();                   // key -> sprite { cv, ax, ay (anchor, canvas px), k, marks, emits, px (pixels) }
+  let cache = newCache();                  // key -> sprite { cv, ax, ay (anchor, canvas px), k, marks, emits, px (pixels) }
   let old = null;                          // the cache from before the last zoom step: stand-ins, drawn rescaled
-  let pixels = 0;
-  const MAX_PIXELS = 24e6;                 // ~96 MB of sprite canvases at most; the least recently used go first
+  const steps = new Map();                 // K -> that step's cache (the current one included), the least recent first
+  const KEEP_STEPS = !(typeof location !== "undefined" && /[?&]zoomcache=0\b/.test(location.search));
+  const MAX_PIXELS = 24e6;                 // ~96 MB of sprite canvases at most, all kept steps together; the least recently used go first
+  function newCache() { const c = new Map(); c.px = 0; return c; }       // (px: the pixels of the sprites it holds)
+  const keptPx = () => { let n = 0; for (const c of steps.values()) n += c.px; return n; };
   const BAKE_MS = 6;                       // ms of baking per frame before falling back to frames already baked
   let spent = 0, baked = 0;
   const stats = { bakes: 0, bakeMs: 0, wMs: 0, forced: 0, flat: 0, pre: 0, frames: 0, drawMs: 0, byKind: {}, slow: [] };
   function setScale(z) {
     const want = Math.pow(2, Math.ceil(Math.log2(Math.max(0.25, z)) * 2 - 0.05) / 2);
-    if (want !== K) { const had = K; K = want; if (had) old = cache; cache = new Map(); pixels = 0; seen.clear(); lastBld.clear(); bakerClear(); }
+    if (want !== K) {
+      const had = K, prev = cache; K = want;
+      if (had) old = prev;
+      if (!KEEP_STEPS) steps.clear();
+      const back = steps.get(want);
+      steps.delete(want);
+      cache = back || newCache();
+      steps.set(want, cache);
+      // (the props baked at their own scale, shared: counted in the step they were baked in until it goes; those
+      // from before the first frame, the terrain's trees, here)
+      if (KEEP_STEPS) for (const [k, v] of prev) if (k[0] === "p" && k[1] === "|" && !cache.has(k)) { cache.set(k, v); if (!had) cache.px += v.cv.width * v.cv.height; }
+      seen.clear(); lastBld.clear(); bakerClear();
+    }
   }
   function beginFrame(z) { setScale(z); spent = 0; baked = 0; bakerFlush(); }
   function canBake() { return spent < BAKE_MS; }
@@ -117,10 +136,20 @@ const OV = (() => {
     const kk = key.slice(0, key.indexOf("|", key.indexOf("|") + 1)), bk = stats.byKind[kk] || (stats.byKind[kk] = { n: 0, ms: 0 });
     bk.n++; bk.ms += sp.ms || 0;
     if (sp.ms > 50 && sp.cv.getContext && stats.slow.length < 30) stats.slow.push(key + " " + Math.round(sp.ms));   // (timing(): slow bakes on the page)
-    cache.set(key, sp); pixels += sp.cv.width * sp.cv.height;
+    cache.set(key, sp); cache.px += sp.cv.width * sp.cv.height;
     if (key[0] === "b" && key[1] === "|") lastBld.set(key.replace(GRADE_TAIL, ""), sp);
-    if (old && pixels > MAX_PIXELS * 0.5) old = null;
-    if (pixels > MAX_PIXELS) for (const [k, v] of cache) { if (pixels <= MAX_PIXELS * 0.8) break; cache.delete(k); pixels -= v.cv.width * v.cv.height; }
+    if (!KEEP_STEPS && old && cache.px > MAX_PIXELS * 0.5) old = null;
+    if (KEEP_STEPS && keptPx() > MAX_PIXELS) {
+      // the other steps first, the one left longest ago first (a shared prop sprite moves to this step's count)
+      for (const [k2, c2] of steps) {
+        if (keptPx() <= MAX_PIXELS * 0.8) break;
+        if (c2 === cache) continue;
+        for (const [kk, v] of c2) if (cache.get(kk) === v && kk[0] === "p") cache.px += v.cv.width * v.cv.height;
+        steps.delete(k2);
+        if (old === c2) old = null;
+      }
+    }
+    if (cache.px > MAX_PIXELS) for (const [k, v] of cache) { if (cache.px <= MAX_PIXELS * 0.8) break; cache.delete(k); cache.px -= v.cv.width * v.cv.height; }
     return sp;
   }
   function get(key) { const sp = cache.get(key); if (sp) { cache.delete(key); cache.set(key, sp); } return sp; }
@@ -424,7 +453,7 @@ const OV = (() => {
   function bakeAhead(ms) {
     const n0 = stats.pre, until = performance.now() + (ms == null ? Math.max(0, Math.min(AHEAD_MS, BAKE_MS - spent)) : ms);
     ahead = true;
-    while ((preHi.length || preLo.length || preBg.length) && performance.now() < until && pixels < MAX_PIXELS * 0.6) {
+    while ((preHi.length || preLo.length || preBg.length) && performance.now() < until && cache.px < MAX_PIXELS * 0.6) {
       const q = preHi.length ? preHi : preLo.length ? preLo : preBg, job = q.shift();
       let r;
       try { r = job(); stats.pre++; } catch (err) { /* (a kind's art error shows when it is drawn) */ }
@@ -435,7 +464,7 @@ const OV = (() => {
     return stats.pre - n0;
   }
   if (typeof requestIdleCallback === "function") {
-    const idle = (dl) => { if (on && K) { while ((preHi.length || preLo.length || preBg.length) && dl.timeRemaining() > 3 && pixels < MAX_PIXELS * 0.6) if (!bakeAhead(2)) break; } requestIdleCallback(idle, { timeout: 500 }); };
+    const idle = (dl) => { if (on && K) { while ((preHi.length || preLo.length || preBg.length) && dl.timeRemaining() > 3 && cache.px < MAX_PIXELS * 0.6) if (!bakeAhead(2)) break; } requestIdleCallback(idle, { timeout: 500 }); };
     requestIdleCallback(idle, { timeout: 500 });
   }
   // draw a unit's oblique sprite with its ground point at (x, y) map px (the ctx is in the world transform). The
@@ -856,9 +885,15 @@ const OV = (() => {
     sp.lights = base.lights;
     return put(key, sp);
   }
+  // (out of bake budget: the prop's sprite from another zoom step, drawn rescaled, before a bake past the budget)
+  function propOther(kind, v) {
+    if (!KEEP_STEPS) return null;
+    for (const k2 of steps.keys()) { const sp = k2 !== K && cache.get("p|" + kind + "|" + v + "|" + k2); if (sp) return sp; }
+    return null;
+  }
   // a prop's sprite drawn with its ground point at (x, y), scaled by s
   function drawProp(ctx, kind, v, x, y, s) {
-    const base = propSprite(kind, v, K, false) || propSprite(kind, v, K, true);
+    const base = propSprite(kind, v, K, false) || propOther(kind, v) || propSprite(kind, v, K, true);
     s = s || 1;
     // a prop's moving parts (an aether vent's pulse and vapour): with liveBake { n, period } baked into n frames of a
     // loop (live(p, { v, t, layer }) draws layer "add", the glows, and "over", the rest), else drawn every frame
@@ -1064,7 +1099,7 @@ const OV = (() => {
       steady: { avg: +avgS.toFixed(2), p50: qn(0.5), p95: qn(0.95) }, bakeFrames: ft.bakeF,
       bakes: stats.bakes, bakeMs: +stats.bakeMs.toFixed(1), forced: stats.forced, flat: stats.flat, ahead: stats.pre, slow: stats.slow.slice(),
       worker: BW.ready ? { sent: BW.sent, got: BW.got, ms: +BW.ms.toFixed(0), pending: BW.pending.size } : BW.failed || "starting", queued: preHi.length + preLo.length + preBg.length, top: by,
-      sprites: cache.size, mpx: +(pixels / 1e6).toFixed(1), K };
+      sprites: cache.size, mpx: +(cache.px / 1e6).toFixed(1), keptMpx: +(keptPx() / 1e6).toFixed(1), steps: [...steps.keys()], K };
     if (reset) { ft.n = 0; ft.sum = 0; ft.max = 0; ft.hist = []; ft.st = []; ft.bakeF = 0; stats.bakes = 0; stats.bakeMs = 0; stats.wMs = 0; stats.forced = 0; stats.flat = 0; stats.pre = 0; stats.byKind = {}; stats.slow.length = 0; BW.sent = 0; BW.got = 0; BW.ms = 0; }
     return out;
   }
@@ -1078,7 +1113,7 @@ const OV = (() => {
     beginFrame, get K() { return K; }, setScale, walkPhase, walking, strideOf, unitSprite, unitShadow, unitState, spriteFor, drawUnit, drawUnitShadow, muzzle,
     bldSprite, bldTurret, drawBuilding, bldTop, consDefault, propSprite, drawProp, terrainTree, seedTrees, drawTree, treeBox, treeHeight, opaqueTop,
     beginBoxes, addBox, endBoxes, unitBox, pick, center, silhouette,
-    measure, measureFallback, frameTime, get baking() { return baked > 0; }, timing, clear() { cache.clear(); old = null; pixels = 0; seen.clear(); preHi.length = 0; preLo.length = 0; preBg.length = 0; },
+    measure, measureFallback, frameTime, get baking() { return baked > 0; }, timing, clear() { cache.clear(); cache.px = 0; steps.clear(); if (K) steps.set(K, cache); old = null; seen.clear(); preHi.length = 0; preLo.length = 0; preBg.length = 0; },
     prebakeKinds, bakeAhead, set bldWorker(v) { BW.bld = !!v; },
     get boxes() { return boxes; },
   };

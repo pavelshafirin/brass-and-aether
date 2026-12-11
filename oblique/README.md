@@ -335,7 +335,10 @@ on the ground, raises health bars, glyphs and production bubbles to the drawn to
 `entAt` and box selection pick what is drawn (front to back, aircraft first). `handleEvent` takes each shot's origin
 from the shooter's muzzle (`OV.muzzle`) and its end at the target's `hit` height. `paintTerrain()` repaints the
 ground for the view (`R.terrain(..., { oblique: true, tree })`). Sprites are baked at a scale that is a power of √2 at
-or above the screen's and kept in a least-recently-used cache. Unit sprites and shadows, and buildings' bodies,
+or above the screen's and kept in a least-recently-used cache, one per zoom step: a step the zoom leaves is kept
+(all steps together within the same ~96 MB, the step left longest ago going first), so zooming out and back in finds
+its sprites baked, and the prop sprites baked at their own scale (the trees drawn again over what stands behind them)
+go along from step to step (`?zoomcache=0`: a step's sprites dropped on leaving it, as before). Unit sprites and shadows, and buildings' bodies,
 construction and refit steps, are baked off the page's thread by `bake_worker.js` (the same art files in a Web Worker
 with OffscreenCanvas, results as ImageBitmaps; `?bakeworker=0` turns it off, and it is off where Worker or
 OffscreenCanvas is missing; a building's roof holes and opaque top come back with it, and a construction site's
