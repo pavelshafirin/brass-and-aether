@@ -6846,10 +6846,16 @@ Object.assign(Game.prototype, {
   idle_home(u, engaged) {
     if (u.air || u.hidden || u.inside || u.data.boss || u.s_tick !== this.tick) { u.home = null; return; }
     if (engaged || (u.steer_tick === this.tick && !u.homing)) { u.home = null; u.homing = 0; return; }
-    if (!u.home) { u.home = [u.x, u.y]; u.home_t = this.tick; u.homing = 0; return; }
+    if (!u.home) { u.home = [u.x, u.y]; u.home_face = u.face; u.home_t = this.tick; u.homing = 0; return; }
     const [hx, hy] = u.home, d = Math.hypot(hx - u.x, hy - u.y);
     const settle = () => { u.home = [u.x, u.y]; u.homing = 0; u.home_off = null; u.path = []; u.path_goal = null; };
-    if (u.homing ? d <= 2 : d <= this.home_slack(u)) { if (u.homing) settle(); u.home_off = null; return; }
+    if (u.homing ? d <= 2 : d <= this.home_slack(u)) {
+      if (u.homing) settle();
+      u.home_off = null;
+      // back on its spot: a vehicle that swung its hull round to make way turns back the way it faced
+      if (u.data.turn && u.home_face != null && u.yield_tick < this.tick - 15) u.face = this.turn_toward(u.face, u.home_face, u.data.turn * 0.5);
+      return;
+    }
     if (!u.homing && this.tick - u.home_t < 1.5 * TICK) { settle(); return; }       // still settling in
     if (d > 4 * T || this.orca_static(u)) { settle(); return; }
     if (u.home_off == null) u.home_off = this.tick;              // when it was first found off its spot
