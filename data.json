@@ -369,7 +369,7 @@
    "hotkey": "G",
    "weapon": "mg",
    "targets": "both",
-   "desc": "Fast rotor craft with a pintle machine gun. With Sky Rockets it fires long-range rockets at aircraft instead.",
+   "desc": "Fast rotor craft with a pintle machine gun. With Sky Rockets it fires long-range rockets at aircraft instead, but only once it has stopped and steadied itself for half a second.",
    "faction": "concord",
    "aaUp": {
     "dmg": 20,
@@ -377,7 +377,8 @@
     "cd": 1.5,
     "weapon": "rocket",
     "upgrade": "skyRockets",
-    "ap": "light"
+    "ap": "light",
+    "aim": 0.5
    }
   },
   "dropship": {
@@ -2804,7 +2805,7 @@
    "time": 72,
    "hotkey": "R",
    "effect": {},
-   "desc": "Gyrocopters attack aircraft with rockets: 20 damage, range 6, partly piercing armour."
+   "desc": "Gyrocopters attack aircraft with rockets: 20 damage, range 6, partly piercing armour. They must stop and hover for half a second to fire."
   },
   "flakTurret": {
    "name": "Flak Turret",

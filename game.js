@@ -901,7 +901,10 @@ function toggleMenu(show, keepPaused) {
     const allies = G.players.filter((p, i) => isFriend(i)).map((p) => p.name);
     $("mapInfo").textContent = !mi ? "" : `Map: ${mi.name} (${mi.teams ? "2v2" : mi.players === 2 ? "1v1" : `${mi.players} players`})` +
       (mi.blind ? ` · code ${mi.code} (enter it in the lobby to play this exact map again)` : "") + (allies.length ? ` · Allied with ${allies.join(", ")}` : "");
-    $("mPause").textContent = soloGame() ? "Close Menu, Stay Paused" : G.paused ? "Resume Game" : "Pause Game";
+    // against computer players the open menu already holds the game: this button closes the menu and leaves it paused
+    // (the Paused banner shows; F10 or the Pause key resumes)
+    $("mPause").textContent = !soloGame() && G.paused ? "Resume Game" : "Pause Game";
+    $("mPause").title = soloGame() ? "Close the menu and keep the game paused. F10 or the Pause key resumes." : "";
     $("mPause").disabled = G.over;
     $("mSurrender").disabled = G.defeated || G.over;
     $("mFull").textContent = document.fullscreenElement ? "Exit Fullscreen" : "Fullscreen (unlocks all hotkeys)";
