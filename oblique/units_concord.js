@@ -349,15 +349,16 @@
     poses: { idle: { n: 6, dur: 1.8, loop: true }, walk: { n: 12, loop: true }, attack: { n: 5, dur: 0.75 }, death: { n: 5, dur: 0.8 } } });
 
   // ------------------------------------------------------------------ Flame Trooper: anti-infantry splash (flame)
-  // A heavy oilskin greatcoat in the owner's colour, a leather apron, twin copper fuel tanks with brass valves on his
-  // back, a hose to a long flame lance with a brass nozzle and a blue pilot light, a gas mask with round glass eyes
-  // under a steel helmet. attack (cd 0.28 s: the frames run back to back while he sprays): braced, the lance at the
+  // Made to read apart from the riflemen at a glance: a bulky, pale figure in a sooted asbestos-cloth
+  // greatcoat (the owner's colour on his shoulder cape and the tank bands, not the whole coat), two tall copper fuel
+  // tanks on his back standing up past his head, a thick hose looped to a long flame lance whose pilot light always
+  // burns orange at the nozzle, and a heavy hood round a gas mask whose round glass eyes glow with the fire. attack (cd 0.28 s: the frames run back to back while he sprays): braced, the lance at the
   // hip, a roaring jet out of the nozzle, sweeping a little; the last frame (held between bursts) has only the pilot
   // light. The game's fire particles carry the stream on from the marked nozzle. death: the tanks rupture in a
   // burst of flame and he falls forward.
   function flamer(p, s) {
     const q = pose(s), mv = q.mv, col = s.col, aim = q.aim, tn = tonicOf(s.v), dead = q.dead;
-    const coat = sh(col, -0.15), coatDk = sh(col, -0.42);
+    const coat = "#b8956a", coatDk = "#7a5a38";                                // pale asbestos cloth, sooted at the hem
     const burn = aim && q.fire < 0.7;
     if (dead >= 0) fallOver(p, dead, "front");
     const hip = legs(p, q, { A: RUN.flamer.A, run: RUN.flamer, w: 2.2, hip: 11.6, l1: 6.2, l2: 6.2, trous: "#2a2620", gaiter: "#16130f", stance: aim ? "brace" : null });
@@ -373,13 +374,16 @@
     p.poly(ap, "#4b3621", { dp: out(TC, onFront(TC, TR, 0, 4), 1.35), mat: { name: "grain", a: 0.4 } });   // leather apron
     for (const z of [7.6, 4.2]) for (const sd of [-1, 1]) { const b = onFront(TC, TR, sd * 1.6, z, 1.08); p.ball(...b, 0.28, PAL.brass, { ol: false, dp: out(TC, b, 1.5) }); }
     // the twin fuel tanks, banded, with valve wheels and the hose
+    // tall enough to stand up past his head: the silhouette that marks him out
     for (const sd of [-1, 1]) {
-      p.cap(-4.8, sd * 1.9, 2.0, -4.8, sd * 1.9, 10.2, 1.75, PAL.copper, { spec: true, dp: [-8, sd * 2, 6] });
-      for (const z of [3.4, 8.8]) p.cap(-4.8, sd * 1.9, z - 0.25, -4.8, sd * 1.9, z + 0.25, 1.9, PAL.brassDk, { ol: false, dp: [-7.9, sd * 2, z] });
-      p.vcyl(-4.8, sd * 1.9, 10.4, 11.2, 0.5, PAL.brass, { top: PAL.brassLt });
+      p.cap(-5.4, sd * 2.25, 1.4, -5.4, sd * 2.25, 14.6, 2.35, "#d0783e", { spec: true, mat: { name: "copper", a: 0.5 }, dp: [-9, sd * 2.4, 7] });
+      for (const z of [3.0, 9.0, 13.4]) p.cap(-5.4, sd * 2.25, z - 0.28, -5.4, sd * 2.25, z + 0.28, 2.5, PAL.brassDk, { ol: false, dp: [-8.9, sd * 2.4, z] });
+      p.cap(-5.4, sd * 2.25, 5.6, -5.4, sd * 2.25, 6.8, 2.48, col, { ol: false, dp: [-8.9, sd * 2.4, 6.2] });   // the owner's colour
+      p.vcyl(-5.4, sd * 2.25, 15.6, 16.4, 0.55, PAL.brass, { top: PAL.brassLt });
     }
-    p.ell(-4.8, 0, 11.6, 1.0, 1.0, 0.25, "#a01010", { dp: [-8, 0, 12], lw: 0.4 });   // the valve wheel
-    p.vcyl(-3.4, 0, 10.0, 10.8, 0.9, "#e8e2cf", { top: "#e8e2cf", dp: [-6, 0, 10] }); // pressure gauge
+    p.cap(-5.4, -2.25, 15.9, -5.4, 2.25, 15.9, 0.45, PAL.brassDk, { ol: false });   // the manifold
+    p.ell(-5.4, 0, 16.6, 1.25, 1.25, 0.3, "#b01810", { dp: [-9, 0, 17], lw: 0.4 });  // the valve wheel
+    p.vcyl(-3.0, -2.6, 11.6, 12.4, 0.95, "#e8e2cf", { top: "#e8e2cf", dp: [-6, -3, 12] }); // pressure gauge
     // the lance: at the hip (attack: braced forward and sweeping), low on the march, held across at rest
     const sweep = burn ? Math.sin(s.f * TAU * 1.3) * 0.12 : 0;
     let rear, tip;
@@ -387,7 +391,8 @@
     else if (mv) { rear = [1.0, 3.2, 3.2]; tip = [12.8, 1.0, 1.8]; }
     else { rear = [0.6, 3.4, 3.4]; tip = [12.0, 2.2, 1.0]; }
     const ld = norm([tip[0] - rear[0], tip[1] - rear[1], tip[2] - rear[2]]), L = (k) => lerp3(rear, tip, k);
-    p.chain([[-4.8, 1.9, 2.4], [-3.0, 4.4, 0.4], [-0.4, 3.9, 1.6], L(0.04)], 0.42, 0.42, "#26262a");
+    p.chain([[-5.4, 2.25, 1.8], [-3.6, 5.0, 0.2], [-0.6, 4.6, 1.2], L(0.04)], 0.62, 0.62, "#2e2a26");   // the armoured hose
+    p.cap(...L(0.02), ...L(0.08), 0.85, PAL.brass, { ol: false });
     p.cap(...rear, ...L(0.86), 0.78, "#2b2b30", { spec: true });
     p.cap(...L(0.3), ...L(0.45), 1.0, PAL.brassDk, { ol: false });                  // the grip and trigger guard
     p.cap(...L(0.86), ...tip, 1.0, PAL.brass, { r1: 0.75, spec: true });
@@ -417,15 +422,22 @@
         p.glow(tip[0] + ld[0] * 8, tip[1], tip[2] + 1, 13, "#ff9a30", 0.35, { db: 98 });
       }
     }
-    if (!burn) p.glow(tip[0] + ld[0] * 0.8, tip[1], tip[2], 1.4, "#7ab8ff", 0.9, { db: 40 });   // the pilot light
-    // head: steel helmet over a gas mask with round glass eyes and a filter canister
+    if (!burn) {                                                                    // the pilot light, always burning
+      const fl = 0.85 + 0.15 * Math.sin(s.f * TAU * 3);
+      p.glow(tip[0] + ld[0] * 1.2, tip[1], tip[2] + 0.4, 3.2 * fl, "#ff9a30", 0.75, { db: 40 });
+      p.glow(tip[0] + ld[0] * 0.9, tip[1], tip[2] + 0.2, 1.4, "#fff0b0", 0.95, { db: 41 });
+      p.glow(tip[0] + ld[0] * 0.5, tip[1], tip[2], 0.8, "#7ab8ff", 0.9, { db: 42 });
+    }
+    // head: a cape of the owner's colour on the shoulders, a heavy asbestos hood round a gas mask whose round glass
+    // eyes glow orange with the fire, a filter canister at the chin
     const H = [0.6, 0, 12.4];
+    p.ell(-0.6, 0, 10.0, 4.0, 5.3, 2.4, col, { mat: { name: "grain", a: 0.3 } });    // the cape
+    p.ell(-0.6, 0, 8.4, 3.8, 5.0, 1.4, sh(col, -0.3), { ol: false });
     head(p, H, { mask: true, skin: "#2c2b28" });
-    for (const sd of [-1, 1]) { const g = [2.45, sd * 0.95, 12.9]; p.ell(...g, 0.45, 0.8, 0.8, PAL.brass, { spec: true, dp: out(H, g, 1.5) }); p.ell(g[0] + 0.3, g[1], g[2], 0.2, 0.6, 0.6, tn.on ? TONIC : "#9fd3c0", { emit: tn.on, spec: true, ol: false, dp: out(H, g, 1.7) }); }
+    for (const sd of [-1, 1]) { const g = [2.45, sd * 0.95, 12.9]; p.ell(...g, 0.45, 0.85, 0.85, PAL.brass, { spec: true, dp: out(H, g, 1.5) }); p.ell(g[0] + 0.3, g[1], g[2], 0.2, 0.64, 0.64, tn.on ? TONIC : "#ffb050", { emit: true, ol: false, dp: out(H, g, 1.7) }); }
     { const c = [3.2, 0, 11.4]; p.cap(2.3, 0, 11.8, ...c, 0.9, "#45464c", { dp: out(H, c, 1.5) }); p.ell(c[0] + 0.5, 0, c[2] - 0.2, 0.4, 0.95, 0.95, GUN, { spec: true, dp: out(H, c, 1.7) }); }
-    dome(p, 0.4, 0, 13.3, 3.1, 2.4, "#5b5e66", { spec: true, mat: { name: "iron", a: 0.3 } });
-    cyl(p, dead < 0, 0.4, 0, 13.0, 13.4, 3.55, "#484a52", { top: "#5b5e66" });
-    p.band(0.4, 0, 13.3, 3.15, 3.15, 2.45, 2, 0.4, 1.0, col, { ol: false });
+    p.ell(-0.5, 0, 12.9, 2.9, 3.35, 3.2, "#a8865c", { mat: { name: "grain", a: 0.35 } });   // the hood
+    p.band(-0.5, 0, 12.9, 2.95, 3.4, 3.25, 2, -0.2, 0.5, "#5a4028", { ol: false });
     p.pop();
     if (dead >= 0 && dead < 0.85) {                                                // the tanks rupture
       const k = dead / 0.85;

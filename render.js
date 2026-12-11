@@ -2257,18 +2257,23 @@ const R = (() => {
       return;
     }
     if (kind === "flamer") {
-      // heavy coat, twin copper fuel tanks on the back, gas mask, flame lance
-      legs(ctx, t, moving, 4.2, "#1d1a16");
+      // made to stand out from the riflemen: a bulky pale asbestos coat (the owner's colour on the shoulder cape and
+      // the tank bands), two big copper fuel tanks across his back, a thick hose to the lance, a pilot light always
+      // burning orange at the nozzle, a heavy hood round a gas mask with glowing eyes
+      legs(ctx, t, moving, 4.4, "#1d1a16");
       const burn = firing || shotAge < 0.35;
       ctx.save(); gait(ctx, t, moving); if (burn) ctx.translate(-0.8 + Math.sin(anim * 31) * 0.3, 0);   // braced against the jet
-      rrect(ctx, -11, -6.5, 7, 5.5, 2.5, metal(ctx, -8, -5, 5, C.copper, "#e6a372", C.copperDark), "#3a1c0b", 0.8);
-      rrect(ctx, -11, 1, 7, 5.5, 2.5, metal(ctx, -8, 3, 5, C.copper, "#e6a372", C.copperDark), "#3a1c0b", 0.8);
-      line(ctx, -6, -1, -6, 1, C.brassDark, 2);
-      ellipse(ctx, -0.5, 0, 6, 8, shade(col, -0.2), "rgba(0,0,0,.6)", 0.9);
-      rrect(ctx, -2, -5, 5, 10, 2, "#4b3621", "#22170c", 0.6);     // leather apron
-      // flame lance
-      line(ctx, -5, 4, 3, 4.5, "#3a3a3a", 1.2);                   // hose
+      ellipse(ctx, -0.5, 0, 6.6, 8.4, "#b08c60", "rgba(0,0,0,.6)", 0.9);                               // the coat
+      for (const sy of [-1, 1]) {                                                                       // the tanks
+        const y0 = sy < 0 ? -8.2 : 0.6;
+        rrect(ctx, -13.5, y0, 9, 7.6, 3.6, metal(ctx, -9, y0 + 3.8, 6, C.copper, "#f0b07c", C.copperDark), "#3a1c0b", 0.9);
+        line(ctx, -9.6, y0 + 0.6, -9.6, y0 + 7, shade(col, -0.1), 2.2);                                // the owner's colour band
+        line(ctx, -12, y0 + 0.8, -12, y0 + 6.8, C.brassDark, 1);
+      }
+      circle(ctx, -14.2, 0, 1.8, "#b01810", "#2a0804", 0.6); line(ctx, -15.6, 0, -12.8, 0, "#2a0804", 0.5);   // the valve wheel
+      // the lance on its thick hose
       ctx.save(); ctx.translate(2, 4.5); ctx.rotate(burn ? Math.sin(anim * 5) * 0.12 : moving ? -0.3 + Math.sin(t * WW) * 0.08 : 0); ctx.translate(-2, -4.5);   // the lance sweeps the jet across the target
+      ctx.strokeStyle = "#2e2a26"; ctx.lineWidth = 2.2; ctx.beginPath(); ctx.moveTo(-6, 5.5); ctx.quadraticCurveTo(-3, 9.5, 2.5, 4.8); ctx.stroke();
       line(ctx, 2, 4.5, 14, 2.5, "#2b2b30", 2.6); rrect(ctx, 12, 1, 4, 3, 1, C.brass); mark(ctx, 16.5, 2.5);
       if (burn) {
         for (let i = 0; i < 7; i++) {
@@ -2276,12 +2281,18 @@ const R = (() => {
           circle(ctx, x, 2.5 + Math.sin(anim * 17 + i * 2.3) * k * 3, r, `rgba(255,${200 - k * 140 | 0},${70 - k * 50 | 0},${0.85 - k * 0.6})`);
         }
         circle(ctx, 17, 2.5, 2.2, "rgba(255,245,200,.95)");
-      } else if ((anim * 7) % 1 < 0.7) circle(ctx, 16.5, 2.5, 1.3, "rgba(120,180,255,.9)"); // pilot light
+      } else {                                                                                            // the pilot light
+        const f = 0.85 + 0.15 * Math.sin(anim * 23);
+        circle(ctx, 17.2, 2.5, 3.2 * f, "rgba(255,140,40,.35)"); circle(ctx, 17, 2.5, 1.7 * f, "rgba(255,190,80,.9)"); circle(ctx, 16.6, 2.5, 0.8, "rgba(150,200,255,.95)");
+      }
       ctx.restore();
-      // gas mask head
-      circle(ctx, 0.5, 0, 4.1, "#2c2b28", "#000", 0.6);
-      circle(ctx, 2.6, -1.6, 1.3, "#9fd3c0", C.brass, 0.8); circle(ctx, 2.6, 1.6, 1.3, "#9fd3c0", C.brass, 0.8);
-      circle(ctx, 4.6, 0, 1.6, C.iron, "#111", 0.6);
+      // the owner's colour on a cape across the shoulders, then the hood and the mask
+      ctx.fillStyle = col; ctx.strokeStyle = "rgba(0,0,0,.55)"; ctx.lineWidth = 0.8;
+      ctx.beginPath(); ctx.ellipse(-1.2, 0, 4.2, 7.2, 0, Math.PI * 0.5, Math.PI * 1.5); ctx.ellipse(-0.4, 0, 2.2, 7.2, 0, Math.PI * 1.5, Math.PI * 0.5, true); ctx.closePath(); ctx.fill(); ctx.stroke();
+      circle(ctx, -0.2, 0, 4.9, "#a07c52", "#1a0e06", 0.8);                                             // the hood
+      circle(ctx, 1.2, 0, 3.4, "#2c2b28");                                                               // the mask
+      for (const sy of [-1.5, 1.5]) { circle(ctx, 2.8, sy, 1.35, "#ffb050", C.brass, 0.8); circle(ctx, 2.8, sy, 2.2, "rgba(255,160,60,.25)"); }
+      circle(ctx, 4.7, 0, 1.5, C.iron, "#111", 0.6);
       ctx.restore();
       return;
     }
