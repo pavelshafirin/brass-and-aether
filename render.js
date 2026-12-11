@@ -7217,7 +7217,14 @@ const R = (() => {
     ctx.restore();
   }
 
-  return { TILT, setBoss: bossSet, setRiderAge: (a) => { riderAge = a; }, setShotAge: (a) => { shotAge = a; }, setAim: (rel, age) => { aimRel = rel; aimAge = age; }, bloomLayer, bloomDraw, terrain, obTree, mapPreview, minimap, coal, vent, unit, unitScale, muzzleOf, unitDecor, airShadow, hpBar, scorchSprite, wreck, building, scaffold, icon, resIcon, circle, ellipse, line, rrect, gear, shade, C, TAU };
+  // which 64 map px cells hold any glow (the terrain's glow canvas, data: its RGBA pixels, gs: its scale): the game
+  // keeps a second copy only of the ground tiles with glow in them (game.js drawGround)
+  function glowCellsOf(data, gw, gh, gs) {
+    const c = 64 * gs, w = Math.ceil(gw / c), h = Math.ceil(gh / c), bits = new Uint8Array(w * h);
+    for (let y = 0; y < gh; y++) { const cy = Math.floor(y / c) * w; for (let x = 0; x < gw; x++) if (data[(y * gw + x) * 4 + 3]) bits[cy + Math.floor(x / c)] = 1; }
+    return { w, h, bits };
+  }
+  return { TILT, glowCellsOf, setBoss: bossSet, setRiderAge: (a) => { riderAge = a; }, setShotAge: (a) => { shotAge = a; }, setAim: (rel, age) => { aimRel = rel; aimAge = age; }, bloomLayer, bloomDraw, terrain, obTree, mapPreview, minimap, coal, vent, unit, unitScale, muzzleOf, unitDecor, airShadow, hpBar, scorchSprite, wreck, building, scaffold, icon, resIcon, circle, ellipse, line, rrect, gear, shade, C, TAU };
 })();
 
 // ---------- co-op missions: the rail lines, painted as their own layer onto a finished terrain canvas (game.js

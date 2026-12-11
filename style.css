@@ -73,6 +73,9 @@ select.lvl { font-family: inherit; font-size: 14px; padding: 4px 6px; border-rad
 /* ---------- game ---------- */
 #game { position: absolute; inset: 0; }
 #view { position: absolute; inset: 0; width: 100%; height: 100%; display: block; cursor: default; }
+/* the fog: a canvas of one pixel per tile that game.js places and scales with the camera (smoothed when stretched) */
+#fogLayer { position: absolute; left: 0; top: 0; transform-origin: 0 0; pointer-events: none; will-change: transform; image-rendering: auto; }
+#overLayer { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
 #ui { position: absolute; left: 0; top: 0; width: calc(100vw / var(--k, 1)); height: calc(100vh / var(--k, 1));
   transform: scale(var(--k, 1)); transform-origin: 0 0; pointer-events: none; }
 #ui > * { pointer-events: auto; }

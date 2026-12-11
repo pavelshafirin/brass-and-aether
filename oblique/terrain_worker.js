@@ -6,7 +6,7 @@
 // from core.js and props.js baked exactly as view.js bakes them) and sent back as an ImageBitmap, while the page
 // goes on drawing the ground it had (game.js paintTerrain).
 // In: { id, w, h, T, ter, lev, seed, theme, ob (oblique), C, tracks, roads (co-op lines laid on it), grade (css
-// colour multiplied over it at dusk and night, or null) }. Out: { id, bm, glow, trees, trees2 (tree sprites baked
+// colour multiplied over it at dusk and night, or null) }. Out: { id, bm, glow, cells (where the glow is), trees, trees2 (tree sprites baked
 // here for the first time: view.js keeps them so it need not bake them again), ms } or { id, err }.
 "use strict";
 self.window = self;
@@ -70,9 +70,11 @@ onmessage = async (ev) => {
     const trees = cv.trees ? cv.trees.map((t) => ({ x: t.x, y: t.y, r0: t.r0, sp: t.sp, v: t.v, cap: t.cap, s: t.s })) : null;
     const trees2 = [];
     for (const [vv, sp] of TREES) if (!sent.has(vv)) { sent.add(vv); trees2.push({ vv, ax: sp.ax, ay: sp.ay, k: sp.k, h: sp.h, bm: await createImageBitmap(sp.cv) }); }
+    // (where the glow is, for the page's ground tiles: game.js drawGround)
+    const cells = cv.glow ? R.glowCellsOf(cv.glow.getContext("2d").getImageData(0, 0, cv.glow.width, cv.glow.height).data, cv.glow.width, cv.glow.height, cv.glow.width / cv.width) : null;
     const bm = cv.transferToImageBitmap(), glow = cv.glow ? cv.glow.transferToImageBitmap() : null;
     const tr = [bm].concat(glow ? [glow] : [], trees2.map((t) => t.bm));
-    postMessage({ id: m.id, bm, glow, trees, trees2, ms: performance.now() - t0 }, tr);
+    postMessage({ id: m.id, bm, glow, cells, trees, trees2, ms: performance.now() - t0 }, tr);
   } catch (err) {
     postMessage({ id: m.id, err: String(err && err.stack || err) });
   }
