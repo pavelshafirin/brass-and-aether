@@ -66,6 +66,7 @@ method may be defined far from `class Game`. Find one with `grep -n "  method_na
 | `game_d.js` | `fire`, projectiles, splash, `damage`, armor, gathering, building and repair, `separate` (hard body collision), `cleanup`, `check_end`, `snapshot` |
 | `game_e.js` | Boss units (Court Dragon, Concord Landship) and their buildings |
 | `tracks.js` | Tracks in the snow: a coarse per-tile record of who walked where, and `track_cells(pidx)`, the enemy cells a player sees now (snapshot field `tr`) |
+| `storms.js` | The Stormcaller's Call Lightning: `call_storm` (from `cast`), `update_storms` (pulses; a unit is struck by one storm a pulse, `e.storm_nx`), `storm_over` (for the AI) |
 | `orca.js` | Local avoidance for ground units (ORCA, after RVO2), who gives way to whom, arrival-by-contact for group moves, following, routing round walls of units |
 | `ai.js` | `AI` (Concord) and `CourtAI`: computer players that play through `handle_cmd` like humans |
 | `tutorial.js` | The tutorial's scripted enemy |
@@ -151,7 +152,7 @@ Small arms (rifles, arrows, gatlings, bites) are held off by armour; `ap` and ta
 | Briar Archer | core ranged, fast, anti-air | rocketeer, aircraft but the Dragon, wolf, spitter | flamer, ironclad, walker, thornspear, boar, behemoth |
 | Thornspear (sentinel) | line holder, bonus vs machines and beasts | spider, walker, wolf, boar, spitter, rocketeer | flamer, ironclad, lightning, behemoth, air |
 | Lumen Oracle | support: wall, heal, mark | | marksman, raiders |
-| Stormcaller | area burst (lightning, light piercing) | thornspear, flamer, walker, clumps behind a front line | wolf, spider, marksman, air |
+| Stormcaller | area damage in pulses (storms never stack, light piercing) | clumps behind a front line (as support: 10 Archers + 2 Stormcallers about match 20 Archers) | wolf, spider, marksman, air, and any army on its own |
 | Thornweaver | crowd control (roots, blight) | supports; roots pin aircraft with Deep Roots | everything alone |
 | Veilblade | cloaked assassin | workers, casters, anything without a detector | everything once detected |
 | Dire Wolf | fast swarm raider | rocketeer, marksman, mortar, stormcaller, spider | flamer, rifleman, archer, thornspear, walker, boar |
@@ -166,10 +167,10 @@ Small arms (rifles, arrows, gatlings, bites) are held off by armour; `ap` and ta
 
 Static defence beats its own cost in basic troops (about three quarters of it survive) and loses to twice its cost;
 Mortars and Marksmen out-range it, Glimmerwings and Behemoths break it. Gatling Tower: air and light ground; Cannon
-Tower: machines and heavy beasts; Thornspitter: ground; Quillspire: air and detection. Known soft spots (99 of 105
+Tower: machines and heavy beasts; Thornspitter: ground; Quillspire: air and detection. Known soft spots (97 of 105
 `roles` rows hold): Boars lose to massed Archers, Spitters to the Dreadnought, Rocketeers trade only evenly with
-unresearched Behemoths, and a lone caster army proves little in an attack-move test (Thornweaver, Stormcaller,
-Marksman). Research is flat on purpose (three weapon tiers; armour research counts double on units with 3 or more
+unresearched Behemoths, and a lone caster army proves little in an attack-move test (Thornweaver, Marksman; the
+Stormcaller's three rows fail since storms stopped stacking: its storms are support for an army, not an army). Research is flat on purpose (three weapon tiers; armour research counts double on units with 3 or more
 armour), so fully researched Riflemen no longer outgrow Walkers and plate.
 
 ## Recipes
@@ -254,6 +255,8 @@ armour), so fully researched Riflemen no longer outgrow Walkers and plate.
   the report and the summary of `docs/faction_design_v2.md` section 6. `node dev/r2_sustain.js`: healing across
   several fights; `node dev/lab.js`: the composition battle lab.
 * `node dev/econ.js . CF`: income per minute of N workers on a main base, both factions.
+* `node dev/casters.js [names]`: the Court casters' scripted checks, PASS / FAIL with numbers: storms (one storm, two or
+  three on one spot not hitting harder, a second one later, walking out, walking in).
 * `node dev/ffx.js <url> --wait 2000 --eval "js" --shot out.png --console`: headless Firefox (no packages: WebDriver
   BiDi over Node's WebSocket). Opens a page, evaluates JavaScript in it, takes PNG screenshots, prints the console.
   Also a module (`launch()` → `goto`, `eval`, `shot`, `click`, `drag`, `key`). Each concurrent user needs its own

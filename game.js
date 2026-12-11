@@ -532,7 +532,7 @@ function startGame(m) {
     ents: new Map(), sel: new Set(), groups: {}, lastGroup: { d: -1, t: 0 },
     cam: { x: 0, y: 0, z: 1 }, camInit: false,
     vis: new Uint8Array(w * h), visAir: new Uint8Array(w * h), explored: new Uint8Array(w * h), blocked: new Uint8Array(w * h),
-    ghosts: new Map(), particles: [], shots: [], decals: [], dying: [], markers: [], pings: [], targets: [], beams: [], bolts: [], subIdx: 0,
+    ghosts: new Map(), particles: [], shots: [], decals: [], dying: [], markers: [], pings: [], targets: [], beams: [], bolts: [], storms: [], subIdx: 0,
     mode: null, menu: "main", pl: null, tick: 0, snapT: 0, over: false,
     keys: {}, mouse: { x: innerWidth / 2, y: innerHeight / 2, in: false, canvas: false }, drag: null, pan: null, lastClick: { t: 0, id: 0 },
     lastAttackAlert: -99999, hover: null, cardSig: "", idleIdx: 0, hallIdx: 0,
@@ -1522,9 +1522,22 @@ function handleEvent(ev) {
   } else if (ev[0] === "warn") {
     const [, x, y, r, dur] = ev;
     G.targets.push({ x, y, t0: now, dur, r, col: "lightning" });
+  } else if (ev[0] === "storm") {
+    // Call Lightning: the storm cloud over the spot, from the warning to its last pulse (R.stormCloud, R.stormGround)
+    const [, x, y, r, warn, dur] = ev;
+    G.storms.push({ x, y, r, t0: now, warn, dur, boltT: 0 });
   } else if (ev[0] === "bolt") {
-    const [, x, y] = ev;
-    if (isVisible(x, y)) { G.bolts.push({ x, y, t0: now, seed: Math.random() * 1000 }); sfxAt("bolt", x, y); addP({ type: "flash", x, y, life: 0, max: 0.3, r: 40 }); bigHit(x, y, 30); LIGHT.flash(x, y - 60, y, 190, "#c8d8ff", 1.6, 320); }
+    // one of a storm's pulses: a bolt out of its cloud somewhere inside it (k: which pulse; the first lands hardest)
+    const [, x, y, k] = ev;
+    let s = null;
+    for (const q of G.storms) if (Math.hypot(q.x - x, q.y - y) <= q.r + 4 && (!s || Math.hypot(q.x - x, q.y - y) < Math.hypot(s.x - x, s.y - y))) s = q;
+    if (s) s.boltT = now;
+    if (isVisible(x, y)) {
+      G.bolts.push({ x, y, t0: now, seed: Math.random() * 1000, sx: s ? s.x : x, sy: s ? s.y : y });
+      sfxAt("bolt", x, y); addP({ type: "flash", x, y, life: 0, max: k ? 0.2 : 0.3, r: k ? 16 : 34 });
+      bigHit(s ? s.x : x, s ? s.y : y, s ? s.r : 30);
+      LIGHT.flash(x, y - 60, y, k ? 150 : 190, "#c8d8ff", k ? 1.1 : 1.6, 320);
+    }
   } else if (ev[0] === "heal") {
     const [, a, b] = ev;
     const ea = G.ents.get(a), eb = G.ents.get(b);
@@ -2587,7 +2600,7 @@ function currentButtons() {
     if (ad.bloomheal) castBtn("bloomheal", 5, "bloomCmd", "B", "Healing Bloom", `Grows a patch of Bloom ${ad.bloomheal.radius} tiles across that heals your units inside by ${ad.bloomheal.hps} a second for ${ad.bloomheal.duration}s. The Bloom then slowly withers. Range ${ad.bloomheal.range}.`);
     if (ad.wispmark) castBtn("wispmark", 6, "markCmd", "W", "Wisp Mark", `Marks an enemy unit: you see everything within ${ad.wispmark.radius} tiles of it for ${ad.wispmark.duration}s. Range ${ad.wispmark.range}.`);
     if (ad.thornwall) castBtn("thornwall", 8, "wallCmd", "F", "Thornwall", `Raises a 2×2 briar wall that blocks ground units (yours too) for ${ad.thornwall.duration}s. Units standing there are pushed aside. Range ${ad.thornwall.range}.`);
-    if (ad.lightning) castBtn("lightning", 5, "lightningCmd", "L", "Call Lightning", `After a ${ad.lightning.delay}s warning every player can see, lightning strikes everything within ${ad.lightning.radius} tiles. Range ${ad.lightning.range}.`);
+    if (ad.lightning) { const lt = ad.lightning, np = lt.pulses || 1; castBtn("lightning", 5, "lightningCmd", "L", "Call Lightning", `After a ${lt.delay}s warning every player can see, a storm strikes everything within ${lt.radius} tiles, friend and foe, ${np > 1 ? `${np} times over ${Math.round((np - 1) * (lt.every || 0.5) * 10) / 10}s` : "once"} (${lt.dmg} damage in all; walk out to take less). Storms don't stack: a unit is struck by one storm at a time. Buildings are spared. Range ${lt.range}.`); }
     if (ad.roots) castBtn("roots", 7, "rootsCmd", "R", "Grasping Roots", `Roots every enemy ground unit within ${ad.roots.radius} tiles for ${ad.roots.duration}s. With Deep Roots (Heartwood Shrine) aircraft are caught too and dragged to the ground, where anything can hit them.`);
     if (ad.blight) castBtn("blight", 8, "blightCmd", "B", "Blight", `A poison cloud ${ad.blight.radius} tiles across eats at every enemy inside for ${ad.blight.duration}s, ignoring armour.`);
     if (ad.mirror) slots[7] = { kind: "mirrorCmd", icon: R.icon("mirrorCmd"), hotkey: "F", name: "Mirror Step", desc: `Blink up to ${ad.mirror.range} tiles. Aimed further, into the dark or at a cliff, rock or water, it lands on the nearest open ground you can see towards the spot.`, act: "target", cmd: "mirror", cd: abilCd(act, "mirror"), locked: !act.some((e) => !(e.ab && e.ab.mirror && e.ab.mirror[0] > 0)) };
@@ -3737,11 +3750,16 @@ function drawBeams(now) {
     R.line(ctx, ea.x, ea.y, eb.x, eb.y, `rgba(${b.col},${0.55 * a})`, 3); R.line(ctx, ea.x, ea.y, eb.x, eb.y, `rgba(230,255,230,${0.8 * a})`, 1);
     R.circle(ctx, eb.x, eb.y, eb.r + 4, `rgba(${b.col},${0.18 * a})`, `rgba(${b.col},${0.7 * a})`, 1.2);
   }
+  // storm clouds (top-down: low over the spot and thinner, so the units under it still show; the oblique view: higher)
+  const sh = OV.on ? 150 : 30;
+  for (const s of G.storms) if (isVisible(s.x, s.y)) R.stormCloud(ctx, s, now, sh, OV.on ? 1 : 0.7);
   G.bolts = G.bolts.filter((b) => now - b.t0 < 350);
   for (const b of G.bolts) {
+    // out of the cloud (from its middle, wandering) down to where it strikes
     const a = 1 - (now - b.t0) / 350;
-    ctx.beginPath(); let px = b.x + Math.sin(b.seed) * 30, py = b.y - 260; ctx.moveTo(px, py);
-    for (let k = 1; k <= 8; k++) { px = b.x + (Math.sin(b.seed + k * 7.3) * 18) * (1 - k / 8); py = b.y - 260 + k * 32.5; ctx.lineTo(px, py); }
+    const top = (b.sy != null ? b.sy : b.y) - sh, x0 = (b.sx != null ? b.sx : b.x) + Math.sin(b.seed) * 14, h = b.y - top;
+    ctx.beginPath(); let px = x0, py = top; ctx.moveTo(px, py);
+    for (let k = 1; k <= 8; k++) { px = x0 + (b.x - x0) * k / 8 + (Math.sin(b.seed + k * 7.3) * 12) * (1 - k / 8); py = top + k * h / 8; ctx.lineTo(px, py); }
     ctx.strokeStyle = `rgba(200,220,255,${a})`; ctx.lineWidth = 3; ctx.stroke(); ctx.strokeStyle = `rgba(255,255,255,${a})`; ctx.lineWidth = 1.2; ctx.stroke();
   }
 }
@@ -3988,6 +4006,9 @@ function frame(now) {
     R.circle(ctx, m.x, m.y, (m.r || R0) * (1 - f) + 3, null, lc ? "rgba(220,235,255,.85)" : "rgba(255,230,160,.8)", 1.4);
     R.line(ctx, m.x - 7, m.y, m.x + 7, m.y, "rgba(255,200,120,.8)", 1.2); R.line(ctx, m.x, m.y - 7, m.x, m.y + 7, "rgba(255,200,120,.8)", 1.2);
   }
+  // storms breaking: their mark on the ground, under the units (the cloud goes over them in drawBeams)
+  G.storms = G.storms.filter((s) => now - s.t0 < s.warn + s.dur + 800);
+  for (const s of G.storms) if (vis(s.x, s.y, s.r + 20) && isVisible(s.x, s.y)) R.stormGround(ctx, s, now);
   // resources
   for (const e of G.ents.values()) {
     if (!e.isRes || !vis(e.x, e.y, 60) || (OV.on && OV.hasProp(e.kind))) continue;     // (oblique art: in the depth-sorted pass)

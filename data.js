@@ -718,7 +718,7 @@ window.GAME_DATA = {
    "requires": [
     "sanctum"
    ],
-   "desc": "Druid of the storm. Call Lightning (L, 50 energy): after a 1.4s warning every player can see, lightning strikes an area, partly piercing armour: the answer to packed infantry. It hurts your own units too, but leaves buildings unharmed. Arrives with energy for one storm. Has no ordinary attack.",
+   "desc": "Druid of the storm. Call Lightning (L, 50 energy): after a 1.4s warning every player can see, a storm breaks over the spot and strikes five times in 1.6s, 44 damage in all, partly piercing armour: whoever walks out early takes less, whoever walks in takes some. Storms never stack: a unit is struck by one storm at a time. It hurts your own units too, but leaves buildings unharmed. Arrives with energy for one storm. Has no ordinary attack.",
    "faction": "court",
    "energy": {
     "max": 200,
@@ -727,9 +727,11 @@ window.GAME_DATA = {
    },
    "lightning": {
     "range": 10,
-    "radius": 1.3,
-    "dmg": 50,
+    "radius": 1.5,
+    "dmg": 44,
     "delay": 1.4,
+    "pulses": 5,
+    "every": 0.4,
     "energy": 50,
     "cooldown": 1.5,
     "ap": "light",

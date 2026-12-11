@@ -1356,7 +1356,7 @@ class Ent {
     this.burrowed = null; this.ambush = null; this.charging = null;
     this.charge_cd = null; this.shred = null; this.shred_t = null; this.abil_cd = null; this.boost_t = null; this.fuse = null;
     this.parent = null; this.spd_f = null; this.forced = null; this.build_tick = null; this.build_n = 0; this.last_by = null; this.aura = null;
-    this.glide_out = false; this.root_tr = 0; this.veil_t = 0; this.mark_t = 0; this.mark_by = null; this.addon = false; this.wall_t = 0;
+    this.glide_out = false; this.root_tr = 0; this.veil_t = 0; this.mark_t = 0; this.mark_by = null; this.addon = false; this.wall_t = 0; this.storm_nx = 0;
     this.ctrl = null; this.cap_p = null; this.cap_v = 0; this.capn = null; this.income_t = 0;
     this.noauto = false; this.shot_tick = -99999; this.wall_d = 0;   // auto-attack off, last shot tick, Thornwall life
     this.energy = null; this.aim_t = 0; this.aa_tgt = null; this.ground_t = null; this.diving = null; this.stim = null;
@@ -1503,6 +1503,7 @@ class Game {
     this.clouds = [];                          // lingering area effects (Thornweaver's Blight)
     this.flares = [];                          // Signal Flares burning: {owner, x, y, t (s left), r (px)}
     this.zones = [];                           // Healing Bloom patches (Lumen Oracle): heal and grow Bloom while they last
+    this.storms = [];                          // Stormcallers' storms, warning and pulses (storms.js)
     this.bloom_dirty = true;
     for (const [k, ox, oy, w, h] of resources) {
       const e = this.new_ent(k, -1);
@@ -3237,6 +3238,7 @@ Object.assign(Game.prototype, {
     this.orca_yield();                 // idle units step aside for friends walking through
     this.update_projectiles();
     this.update_clouds();
+    this.update_storms();              // Call Lightning (storms.js)
     if (this.flares.length) { for (const f of this.flares) f.t -= DT; this.flares = this.flares.filter(f => f.t > 0); }
     if (this.coop) this.coop.step();   // co-op mission: trains, waves, objectives (coop.js)
     this.separate();
@@ -4203,11 +4205,8 @@ Object.assign(Game.prototype, {
       u.face = Math.atan2(y - u.y, x - u.x);
       u.fired = 0.4;
       this.events.push(["shot", u.id, "lightning", Math.round(u.x), Math.round(u.y), Math.round(x), Math.round(y)]);
-      this.events.push(["warn", Math.round(x), Math.round(y), Math.round(spec.radius * T), Math.trunc(spec.delay * 1000)]);
-      // ignores armour, strikes friend and foe alike, but leaves buildings standing
-      this.projectiles.push({ t: spec.delay, tid: null, x: x, y: y, dmg: spec.dmg * this.stat_dmg_mult(u), extra: 0,
-                              splash: spec.radius * T, owner: u.owner, w: "lightning", air: false,
-                              ap: this.stat_ap(u, spec), ff: !!spec.friendlyFire, src: u, core: 0, nobld: !!spec.noBuildings });
+      // a storm in pulses after the warning, friend and foe alike, sparing buildings; storms never stack (storms.js)
+      this.call_storm(u, spec, x, y);
     } else if (ab === "roots") {
       const air = !spec.airResearch || this.players[u.owner].ups.has(spec.airResearch);   // Deep Roots: aircraft too
       for (const e of this.query(x, y, spec.radius * T + T)) {
@@ -6471,6 +6470,63 @@ Object.assign(Game.prototype, {
       (out || (out = [])).push(i, tk.a[i] | Math.min(127, Math.floor((now - t) * 4 / TICK)) << 19);
     }
     return out;
+  },
+});
+
+// ---- storms.js
+// storms.js: the Stormcaller's Call Lightning. After the warning everyone sees (data delay) the storm breaks over
+// the spot and strikes in `pulses` even pulses, `every` seconds apart, each pulse hitting whatever stands in it then:
+// a unit that walks out early takes less, one that walks in takes some. Storms never stack: a unit is struck by at
+// most one storm a pulse (e.storm_nx, the tick before which no storm may strike it again), so overlapping storms,
+// several Stormcallers on one spot or one caster's storms one after another hurt no more than a single storm while
+// they overlap. Friend and foe alike, light armour piercing, and buildings are spared (data friendlyFire,
+// noBuildings, ap). Called from Game.step (update_storms) and Game.cast (call_storm).
+
+Object.assign(Game.prototype, {
+  call_storm(u, spec, x, y) {
+    const n = Math.max(1, spec.pulses || 1);
+    const every = Math.max(1, Math.round((spec.every || 0.5) * TICK));
+    const wait = Math.max(1, Math.round(spec.delay * TICK));
+    this.storms.push({ x: x, y: y, r: spec.radius * T, owner: u.owner, src: u, ap: this.stat_ap(u, spec),
+                       ff: !!spec.friendlyFire, nobld: !!spec.noBuildings,
+                       hit: spec.dmg / n * this.stat_dmg_mult(u),     // per pulse (data dmg is the whole storm)
+                       next: this.tick + wait, every: every, left: n, k: 0 });
+    // the warning ring, and the storm cloud that gathers over it and lasts until the last pulse (for the page)
+    this.events.push(["warn", Math.round(x), Math.round(y), Math.round(spec.radius * T), Math.trunc(spec.delay * 1000)]);
+    this.events.push(["storm", Math.round(x), Math.round(y), Math.round(spec.radius * T), Math.trunc(spec.delay * 1000),
+                      Math.round((n - 1) * every * 1000 / TICK), n]);
+  },
+
+  update_storms() {
+    if (!this.storms.length) return;
+    for (const s of this.storms) {
+      if (this.tick < s.next) continue;
+      s.next += s.every;
+      s.left -= 1;
+      // a bolt for the page: the first in the middle, then here and there inside the storm
+      const a = random.uniform(0, 6.283), rr = s.k ? s.r * Math.sqrt(random.random()) * 0.8 : 0;
+      this.events.push(["bolt", Math.round(s.x + Math.cos(a) * rr), Math.round(s.y + Math.sin(a) * rr), s.k]);
+      s.k += 1;
+      for (const e of this.query(s.x, s.y, s.r + 3 * T)) {
+        if ((!s.ff && this.allied(s.owner, e.owner)) || e.owner < 0 || e.dead || e.hidden || e.air || e.kind === "mine") continue;
+        if (s.nobld && e.is_bld) continue;
+        const d = e.is_bld ? this.rect_dist(s.x, s.y, e) : Math.max(0, Math.hypot(e.x - s.x, e.y - s.y) - e.r);
+        if (d > s.r) continue;
+        if (e.storm_nx > this.tick) continue;          // already struck by another storm this pulse: storms don't stack
+        e.storm_nx = this.tick + s.every;
+        this.damage(e, s.hit, s.owner, s.ap, s.src);
+      }
+    }
+    this.storms = this.storms.filter((s) => s.left > 0);
+  },
+
+  // where a storm of ours already is (or is about to break) for at least `secs` more seconds: the computer players
+  // don't call a second one onto it (it would add nothing)
+  storm_over(pidx, x, y, secs = 0.6) {
+    for (const s of this.storms) {
+      if (s.owner === pidx && Math.hypot(x - s.x, y - s.y) < s.r && (s.next - this.tick + (s.left - 1) * s.every) >= secs * TICK) return true;
+    }
+    return false;
   },
 });
 
@@ -10721,9 +10777,11 @@ class CourtAI extends AI {
         this.cmd({c: "veil", ids: [u.id]});
       } else if (["stormcaller", "thornweaver"].includes(u.kind) && !(truthy(u.order) && u.order.t === "cast") && u.abil_cd <= 0) {
         if (u.kind === "stormcaller" && u.energy >= u.data.lightning.energy) {
-          // lightning hurts our own units too: strike the most valuable clump of enemies none of ours stand in
+          // lightning hurts our own units too: strike the most valuable clump of enemies none of ours stand in, and
+          // not one a storm of ours is already over (storms don't stack: a second one there would add nothing)
           const sp = u.data.lightning;
-          const best = this.clump(foes, u.x, u.y, sp.range * T, (sp.radius + 0.3) * T, army, { ground: true });
+          const open = g.storms.length ? foes.filter(e => !g.storm_over(this.pidx, e.x, e.y)) : foes;
+          const best = this.clump(open, u.x, u.y, sp.range * T, (sp.radius + 0.3) * T, army, { ground: true });
           if (best && best[0] >= 150 && (best[3] >= 2 || best[0] >= 250)) this.cmd({c: "lightning", ids: [u.id], x: best[1], y: best[2]});
         } else if (u.kind === "thornweaver") {
           const rt = u.data.roots, bl = u.data.blight;

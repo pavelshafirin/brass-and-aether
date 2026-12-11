@@ -7444,3 +7444,98 @@ R.portrait = function (ctx, S, t, mood, talk) {
   // a brass frame
   ctx.strokeStyle = "#c9a44a"; ctx.lineWidth = 2 * k; ctx.strokeRect(k, k, S - 2 * k, S - 2 * k);
 };
+
+// ------------------------------------------------------------------------------------------------ Call Lightning
+// The Stormcaller's storm (game.js keeps them in G.storms from the "storm" event: {x, y, r, t0, warn, dur, boltT}, ms):
+// the cloud gathers over the spot through the warning, hangs there churning while the pulses strike (each "bolt" event
+// sets boltT and lights it from inside) and thins away after the last one. stormGround is its mark on the ground
+// (under units, both views); stormCloud the cloud itself (over units), h px above the ground point (the oblique
+// view hangs it higher, as everything with height rises up the screen there) and `a` its strongest opacity.
+R.stormPhase = function (s, now) {
+  const age = now - s.t0, end = s.warn + s.dur, tail = 700;
+  if (age < 0 || age > end + tail) return null;
+  const grow = Math.min(1, age / Math.max(1, s.warn));
+  const fade = age > end ? 1 - (age - end) / tail : 1;
+  const since = s.boltT ? now - s.boltT : 1e9;
+  return { age, grow, fade, live: age >= s.warn && age <= end + 150, flash: since < 300 ? 1 - since / 300 : 0 };
+};
+R.stormGround = function (ctx, s, now) {
+  const ph = R.stormPhase(s, now);
+  if (!ph || !(ph.age >= s.warn)) return;
+  const TAU = Math.PI * 2, t = now / 1000, a = ph.fade, r = s.r;
+  ctx.save();
+  // the struck ground: a cold blue sheen inside, brightest just after each strike
+  const g = ctx.createRadialGradient(s.x, s.y, r * 0.1, s.x, s.y, r);
+  g.addColorStop(0, `rgba(160,190,255,${(0.16 + 0.3 * ph.flash) * a})`);
+  g.addColorStop(0.85, `rgba(90,120,230,${(0.14 + 0.16 * ph.flash) * a})`);
+  g.addColorStop(1, "rgba(90,120,220,0)");
+  ctx.fillStyle = g; ctx.beginPath(); ctx.arc(s.x, s.y, r, 0, TAU); ctx.fill();
+  // the edge: a crackling ring (where the storm bites) that jitters as the charge runs round it
+  ctx.lineWidth = 2; ctx.strokeStyle = `rgba(200,222,255,${(0.7 + 0.3 * ph.flash) * a})`;
+  ctx.beginPath();
+  const n = 40;
+  for (let i = 0; i <= n; i++) {
+    const ang = i / n * TAU, j = Math.sin(i * 7.7 + t * 23) * 1.6 + Math.sin(i * 3.1 - t * 17) * 1.1;
+    const px = s.x + Math.cos(ang) * (r + j), py = s.y + Math.sin(ang) * (r + j);
+    if (i) ctx.lineTo(px, py); else ctx.moveTo(px, py);
+  }
+  ctx.stroke();
+  ctx.lineWidth = 5; ctx.strokeStyle = `rgba(120,150,255,${0.16 * a})`; ctx.beginPath(); ctx.arc(s.x, s.y, r, 0, TAU); ctx.stroke();
+  // sparks crawling over the ground, forked, for a moment after each strike and now and then between
+  const crawl = ph.flash > 0 ? ph.flash : (Math.sin(t * 13 + s.x) > 0.85 ? 0.5 : 0);
+  if (crawl > 0) {
+    ctx.lineWidth = 1.1; ctx.strokeStyle = `rgba(225,235,255,${0.8 * crawl * a})`;
+    for (let k = 0; k < 5; k++) {
+      const a0 = k * 1.26 + Math.floor(t * 9) * 0.7, r0 = r * (0.15 + 0.15 * (k % 3));
+      let px = s.x + Math.cos(a0) * r0, py = s.y + Math.sin(a0) * r0;
+      ctx.beginPath(); ctx.moveTo(px, py);
+      for (let q = 1; q <= 4; q++) {
+        const aa = a0 + Math.sin(k * 5.3 + q * 2.1 + Math.floor(t * 9)) * 0.6, rr = r0 + q * r * 0.17;
+        px = s.x + Math.cos(aa) * rr; py = s.y + Math.sin(aa) * rr; ctx.lineTo(px, py);
+      }
+      ctx.stroke();
+    }
+  }
+  ctx.restore();
+};
+R.stormCloud = function (ctx, s, now, h, amax) {
+  const ph = R.stormPhase(s, now);
+  if (!ph) return;
+  const TAU = Math.PI * 2, t = now / 1000;
+  const a = Math.max(0, Math.min(1, ph.grow * ph.fade)) * amax;
+  const cx = s.x, cy = s.y - h, rx = s.r * (0.8 + 0.55 * ph.grow), ry = rx * (h > 40 ? 0.5 : 0.85);
+  const fl = ph.flash;
+  ctx.save();
+  // the light of a strike inside it, under the billows
+  if (fl > 0) {
+    const gl = ctx.createRadialGradient(cx, cy + ry * 0.2, 2, cx, cy + ry * 0.2, rx * 1.3);
+    gl.addColorStop(0, `rgba(230,240,255,${(h > 40 ? 0.5 : 0.22) * fl * a})`); gl.addColorStop(1, "rgba(160,190,255,0)");
+    ctx.fillStyle = gl; ctx.beginPath(); ctx.ellipse(cx, cy + ry * 0.2, rx * 1.3, ry * 1.3, 0, 0, TAU); ctx.fill();
+  }
+  // billows of slate cloud turning slowly round the middle, darker underneath
+  for (let i = 0; i < 16; i++) {
+    const ang = i * 2.39 + t * (i % 2 ? 0.45 : -0.32), d = 0.1 + (i % 4) * 0.25;
+    const px = cx + Math.cos(ang) * rx * d, py = cy + Math.sin(ang) * ry * d;
+    const pr = rx * (0.4 + 0.1 * Math.sin(t * 1.4 + i * 1.7));
+    const lit = fl * (1 - d * 0.6);
+    const g = ctx.createRadialGradient(px, py - pr * 0.25, pr * 0.1, px, py, pr);
+    g.addColorStop(0, `rgba(${92 + lit * 150 | 0},${100 + lit * 145 | 0},${128 + lit * 120 | 0},${0.75 * a})`);
+    g.addColorStop(0.7, `rgba(${44 + lit * 90 | 0},${48 + lit * 90 | 0},${68 + lit * 100 | 0},${0.55 * a})`);
+    g.addColorStop(1, "rgba(30,34,52,0)");
+    ctx.fillStyle = g; ctx.beginPath(); ctx.ellipse(px, py, pr, pr * (ry / rx) * 1.15, 0, 0, TAU); ctx.fill();
+  }
+  // the charge in it: thin arcs flickering between billows (brighter through each strike)
+  if (ph.age > s.warn * 0.4) {
+    const k = Math.floor(t * 12);
+    ctx.lineWidth = 1; ctx.strokeStyle = `rgba(200,220,255,${(0.35 + 0.6 * fl) * a})`;
+    for (let i = 0; i < 3; i++) {
+      if (((k + i * 3) % 5) > 1 && fl < 0.2) continue;
+      const a0 = (k * 1.7 + i * 2.1) % TAU;
+      let px = cx + Math.cos(a0) * rx * 0.5, py = cy + Math.sin(a0) * ry * 0.5;
+      ctx.beginPath(); ctx.moveTo(px, py);
+      for (let q = 1; q <= 3; q++) { px += Math.cos(a0 + 1.9 + q) * rx * 0.22; py += Math.sin(a0 + 1.4 + q * 1.3) * ry * 0.22; ctx.lineTo(px, py); }
+      ctx.stroke();
+    }
+  }
+  ctx.restore();
+};
