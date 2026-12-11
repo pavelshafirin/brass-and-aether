@@ -401,11 +401,22 @@ html.menu-ready #cine .menu { opacity: 1; }
     </div>
     <div id="tooltip" class="hidden"></div>
     <div id="menu" class="overlay hidden">
-      <div class="panel menuPanel">
+      <div class="panel menuPanel" id="menuMain">
         <h2>Field Office</h2>
         <button id="mResume" class="brass">Return to Battle</button>
         <button id="mPause" class="brass">Pause Game</button>
         <button id="mManual" class="brass">Field Manual (?)</button>
+        <button id="mSettings" class="brass">Settings…</button>
+        <p id="mapInfo" class="muted small"></p>
+        <button id="mSurrender" class="dark">Surrender</button>
+        <button id="mLeave" class="dark">Leave Game</button>
+        <p class="muted small">Hotkeys: Ctrl+1–9 set group, 1–9 select, Shift+1–9 add ·
+          Ctrl+F1–F8 save camera, F1–F8 jump · <b>`</b> idle worker (Ctrl+` all) · <b>Z</b> army · <b>Tab</b> next unit type · <b>Q</b> same types ·
+          <b>Space</b> last attack alert · <b>Backspace</b> home · <b>\</b> top-down / oblique view · hold <b>Alt</b> for every health bar (when they show only on hurt or selected units).
+          Browsers reserve some Ctrl shortcuts; fullscreen lets the game use them.</p>
+      </div>
+      <div class="panel menuPanel hidden" id="menuSettings">
+        <h2>Settings</h2>
         <button id="mFull" class="brass">Fullscreen (unlocks all hotkeys)</button>
         <button id="mLock" class="brass">Keep cursor inside the game: On</button>
         <button id="mView" class="brass">View: Oblique (\)</button>
@@ -414,13 +425,7 @@ html.menu-ready #cine .menu { opacity: 1; }
         <label class="vol">Sound volume <input id="mVol" type="range" min="0" max="1" step="0.05"></label>
         <label class="vol">Voices &amp; alerts <input id="mVolU" data-vol="ui" type="range" min="0" max="1" step="0.05"></label>
         <label class="vol">Music volume <input id="mVolM" data-vol="music" type="range" min="0" max="1" step="0.05"> <button id="mMusic" class="dark small" type="button">On</button></label>
-        <p id="mapInfo" class="muted small"></p>
-        <button id="mSurrender" class="dark">Surrender</button>
-        <button id="mLeave" class="dark">Leave Game</button>
-        <p class="muted small">Hotkeys: Ctrl+1–9 set group, 1–9 select, Shift+1–9 add ·
-          Ctrl+F1–F8 save camera, F1–F8 jump · <b>`</b> idle worker (Ctrl+` all) · <b>Z</b> army · <b>Tab</b> next unit type · <b>Q</b> same types ·
-          <b>Space</b> last attack alert · <b>Backspace</b> home · <b>\</b> top-down / oblique view · hold <b>Alt</b> for every health bar (when they show only on hurt or selected units).
-          Browsers reserve some Ctrl shortcuts; fullscreen lets the game use them.</p>
+        <button id="mBack" class="dark">Back</button>
       </div>
     </div>
     <div id="over" class="overlay hidden">

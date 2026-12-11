@@ -119,6 +119,8 @@ function initLobby() {
   $("mResume").onclick = () => toggleMenu(false);
   $("mManual").onclick = () => { toggleMenu(false); MANUAL.open(); };
   $("mPause").onclick = () => { if (soloGame()) toggleMenu(false, true); else { send({ t: "pause" }); toggleMenu(false); } };
+  $("mSettings").onclick = () => menuPage("settings");
+  $("mBack").onclick = () => menuPage("main");
   $("mFull").onclick = () => { goFullscreen(); toggleMenu(false); };
   $("mLock").onclick = () => { LOCK.setPref(!LOCK.pref); toggleMenu(true); };
   $("mView").onclick = () => { OV.toggle(); toggleMenu(true); };
@@ -881,10 +883,17 @@ function confirmClick(btn, label, fn) {
 }
 // against Automatons only (one human), opening the menu holds the game still
 function soloGame() { return !!(G && G.players && G.players.filter((p) => !p.ai).length === 1); }
+// the Field Office has two pages: the main one and Settings (Escape goes back one level)
+function menuPage(page) {
+  $("menuMain").classList.toggle("hidden", page !== "main");
+  $("menuSettings").classList.toggle("hidden", page !== "settings");
+  SFX.play("click", 0.7);
+}
 function toggleMenu(show, keepPaused) {
   const el = $("menu");
   if (show === undefined) show = el.classList.contains("hidden");
   const was = !el.classList.contains("hidden");
+  if (show && !was) { $("menuMain").classList.remove("hidden"); $("menuSettings").classList.add("hidden"); }
   el.classList.toggle("hidden", !show);
   if (G && !G.over && soloGame() && was !== show) send({ t: "menu", open: show, keep: !!keepPaused });
   if (show && G) {
@@ -1945,6 +1954,7 @@ addEventListener("keydown", (ev) => {
   const ctrl = ev.ctrlKey || ev.metaKey;
   if (k === "Alt") { G.keys.Alt = true; ev.preventDefault(); return; }        // held: every health bar shows
   if (k === "Shift") G.keys.Shift = true;                                      // held: queued orders show
+  if (k === "Escape" && !$("menu").classList.contains("hidden") && !$("menuSettings").classList.contains("hidden")) { ev.preventDefault(); menuPage("main"); return; }
   if (k === "F10" || (k === "Escape" && !$("menu").classList.contains("hidden"))) { ev.preventDefault(); toggleMenu(); return; }
   if (k === "F9") { ev.preventDefault(); G.netInfo = !G.netInfo; return; }
   if (code === "Backslash" && !ctrl && !ev.altKey && ev.shiftKey) {     // (testing) the oblique view's hour: day, dusk, night, the map's own
