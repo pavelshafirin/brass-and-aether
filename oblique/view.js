@@ -205,11 +205,14 @@ const OV = (() => {
   // quantise a map facing to one of 16 screen directions; returns [dir, yaw (real)]
   function dirOf(face) { const d = ((Math.round(face / (TAU / DIRS)) % DIRS) + DIRS) % DIRS; return d; }
   const yawOfDir = (d) => OB.yawOf(d * TAU / DIRS);
-  // the size of a unit's sprite canvas around its ground point (map px at zoom 1): [half width, up, down]
+  // the size of a unit's sprite canvas around its ground point (map px at zoom 1): [half width, up, down]. Art that
+  // reaches past it is cut off, so a kind whose wings or tail swing out beyond its height (a wing raised on the far
+  // side reaches as far up the screen as it is long) widens it with def.box { up, dn, w } (check every facing and frame:
+  // the art review's box check)
   function ubox(d) {
     const u = udata(d.kind) || { radius: 0.5 }, sc = d.sc || 1, r = d.w != null ? d.w : Math.max(16, u.radius * T * 1.9) * sc;
     const up = (d.top || 30) * sc * C + 18 + (d.box && d.box.up || 0);
-    return [r + 10, up, r * S + 10];
+    return [r + 10 + (d.box && d.box.w || 0), up, r * S + 10 + (d.box && d.box.dn || 0)];
   }
   const POSE_DEF = { idle: { n: 4, dur: 2.4, loop: true }, walk: { n: 8, loop: true }, attack: { n: 4, dur: 0.3 }, death: { n: 6, dur: 0.9 }, cast: { n: 4, dur: 0.6 } };
   function poseOf(d, name) { const p = d.poses && d.poses[name]; return Object.assign({}, POSE_DEF[name] || POSE_DEF.cast, p); }

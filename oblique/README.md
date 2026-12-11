@@ -89,6 +89,7 @@ zoom steps), never per game frame, so detail is cheap at run time; keep frame co
 | `top` | the model's height (real px, before `sc`): health bars, glyphs, the pick box |
 | `hit` | where shots aimed at it land (real px above its ground point, before `sc`; default 0.55 × top) |
 | `w` | half width of the sprite (map px; default from the unit's radius) |
+| `box` | `{ up, dn, w }`: map px added to the sprite canvas above, below and to each side. Art outside the canvas is cut off, and a wing raised on the far side reaches as far up the screen as it is long, so check every facing and frame of every pose (wings, tails, a gun pointing away, a cast's flash) and widen it to fit |
 | `alt` | aircraft: flying height (real px). The view lifts it, throws its shadow and puts its pick box there. 46 is the shared default. |
 | `stride` | ground covered per walk cycle, in real px at `sc` (a number, or `stride(e)` for a gait that changes, e.g. a charge): the walk phase is the ground the unit is drawn covering (`e.walk`, real px, foreshortening undone) over it, so feet don't slide at any speed. For a `stepFoot` gait it is 4 × the step's reach × `sc`; for a sinusoidal leg swing 4 × its amplitude × `sc` (check with the foot-tracking script in the review notes) |
 | `poses` | `{ name: { n: frames, dur: seconds, loop } }` (defaults: idle 4 × 2.4 s loop, walk 8 loop, attack 4 × 0.3 s, death 6 × 0.9 s, any other name: a cast) |
