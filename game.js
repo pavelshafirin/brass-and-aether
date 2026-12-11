@@ -119,6 +119,8 @@ function initLobby() {
   $("mResume").onclick = () => toggleMenu(false);
   $("mManual").onclick = () => { toggleMenu(false); MANUAL.open(); };
   $("mPause").onclick = () => { if (soloGame()) toggleMenu(false, true); else { send({ t: "pause" }); toggleMenu(false); } };
+  $("mSettings").onclick = () => menuPage("settings");
+  $("mBack").onclick = () => menuPage("main");
   $("mFull").onclick = () => { goFullscreen(); toggleMenu(false); };
   $("mLock").onclick = () => { LOCK.setPref(!LOCK.pref); toggleMenu(true); };
   $("mView").onclick = () => { OV.toggle(); toggleMenu(true); };
@@ -530,7 +532,7 @@ function startGame(m) {
     ents: new Map(), sel: new Set(), groups: {}, lastGroup: { d: -1, t: 0 },
     cam: { x: 0, y: 0, z: 1 }, camInit: false,
     vis: new Uint8Array(w * h), visAir: new Uint8Array(w * h), explored: new Uint8Array(w * h), blocked: new Uint8Array(w * h),
-    ghosts: new Map(), particles: [], shots: [], decals: [], dying: [], markers: [], pings: [], targets: [], beams: [], bolts: [], subIdx: 0,
+    ghosts: new Map(), particles: [], shots: [], decals: [], dying: [], markers: [], pings: [], targets: [], beams: [], bolts: [], storms: [], fields: [], subIdx: 0,
     mode: null, menu: "main", pl: null, tick: 0, snapT: 0, over: false,
     keys: {}, mouse: { x: innerWidth / 2, y: innerHeight / 2, in: false, canvas: false }, drag: null, pan: null, lastClick: { t: 0, id: 0 },
     lastAttackAlert: -99999, hover: null, cardSig: "", idleIdx: 0, hallIdx: 0,
@@ -881,10 +883,17 @@ function confirmClick(btn, label, fn) {
 }
 // against Automatons only (one human), opening the menu holds the game still
 function soloGame() { return !!(G && G.players && G.players.filter((p) => !p.ai).length === 1); }
+// the Field Office has two pages: the main one and Settings (Escape goes back one level)
+function menuPage(page) {
+  $("menuMain").classList.toggle("hidden", page !== "main");
+  $("menuSettings").classList.toggle("hidden", page !== "settings");
+  SFX.play("click", 0.7);
+}
 function toggleMenu(show, keepPaused) {
   const el = $("menu");
   if (show === undefined) show = el.classList.contains("hidden");
   const was = !el.classList.contains("hidden");
+  if (show && !was) { $("menuMain").classList.remove("hidden"); $("menuSettings").classList.add("hidden"); }
   el.classList.toggle("hidden", !show);
   if (G && !G.over && soloGame() && was !== show) send({ t: "menu", open: show, keep: !!keepPaused });
   if (show && G) {
@@ -892,7 +901,10 @@ function toggleMenu(show, keepPaused) {
     const allies = G.players.filter((p, i) => isFriend(i)).map((p) => p.name);
     $("mapInfo").textContent = !mi ? "" : `Map: ${mi.name} (${mi.teams ? "2v2" : mi.players === 2 ? "1v1" : `${mi.players} players`})` +
       (mi.blind ? ` · code ${mi.code} (enter it in the lobby to play this exact map again)` : "") + (allies.length ? ` · Allied with ${allies.join(", ")}` : "");
-    $("mPause").textContent = soloGame() ? "Close Menu, Stay Paused" : G.paused ? "Resume Game" : "Pause Game";
+    // against computer players the open menu already holds the game: this button closes the menu and leaves it paused
+    // (the Paused banner shows; F10 or the Pause key resumes)
+    $("mPause").textContent = !soloGame() && G.paused ? "Resume Game" : "Pause Game";
+    $("mPause").title = soloGame() ? "Close the menu and keep the game paused. F10 or the Pause key resumes." : "";
     $("mPause").disabled = G.over;
     $("mSurrender").disabled = G.defeated || G.over;
     $("mFull").textContent = document.fullscreenElement ? "Exit Fullscreen" : "Fullscreen (unlocks all hotkeys)";
@@ -1038,7 +1050,9 @@ function onSnap(m) {
       if (owner === G.me && hp < e.hp && !e.isRes && !ownHit.has(id)) underAttack(e);
       if (hp < e.hp && !e.isRes) { if (e.isBld && hp < e.hp - 8 && Math.random() < 0.5) debris(x + (Math.random() - 0.5) * e.w * T * 0.6, y + (Math.random() - 0.5) * e.h * T * 0.4, 3); }
       if (!e.isRes || isVisible(e.x, e.y)) e.hp = hp;     // remembered amount until scouted again
+      const built = e.isBld && e.extra && e.extra.p !== undefined && !(extra && extra.p !== undefined) && e.kind === kind;
       e.fl = fl; e.extra = extra; e.owner = owner; e.det = det || 0;
+      if (built) consDone(e);
       e.ab = ab || null;
       if (e.kind !== kind) {
         const was = e.kind;
@@ -1058,6 +1072,7 @@ function onSnap(m) {
   }
   G.snapT = now; G.lastK = m.k;
   if (m.co) coopSnap(m.co);
+  if (m.fd) thornFields(m.fd, now);
   for (const ev of m.ev) handleEvent(ev);
   computeFog();
   TRACKS.fromSnap(m, G, isAlly);            // tracks in the snow: ours from our units, the enemy's from m.tr (tracks.js)
@@ -1286,6 +1301,13 @@ function smoke(x, y, size, dark, vx, vy) {
   addP({ type: "smoke", x, y, vx: (vx || 0) + (Math.random() - 0.5) * 8, vy: (vy || -10) + (Math.random() - 0.5) * 6, life: 0, max: 1.8 + Math.random() * 1.5,
     r: size * (0.6 + Math.random() * 0.5), gr: size * 1.2, col: dark ? [45, 40, 38] : [150, 145, 140] });
 }
+// a damaged building's smoke (both views): a thin, faint thread, a little darker and fuller the worse the damage
+// (k 0..0.6), kept light so a burning base still reads but doesn't drown a fight
+function hurtSmoke(x, y, k) {
+  const g = 150 - k * 160;
+  addP({ type: "smoke", x: x + (Math.random() - 0.5) * 3, y, vx: (Math.random() - 0.5) * 5 + 2, vy: -12 + (Math.random() - 0.5) * 4, life: 0, max: 1.6 + Math.random() * 1.0,
+    r: 2 + k * 4, gr: 4 + k * 9, col: [g, g - 4, g - 8], a: 0.24 + k * 0.4 });
+}
 function steam(x, y) {
   addP({ type: "smoke", x, y, vx: (Math.random() - 0.5) * 10, vy: -14, life: 0, max: 1.2, r: 3, gr: 8, col: [200, 245, 240] });
 }
@@ -1412,6 +1434,12 @@ function bigHit(x, y, r, tid) {
     if (Math.abs(e.x - x) < rr && Math.abs(e.y - y) < rr && Math.hypot(e.x - x, e.y - y) < rr && entVisible(e)) e.hitT = now;
   }
 }
+// Thornwalls (snapshot.fd: [id, x, y, r, ms left, ms in all, owner], sent when the list changes): kept with the page's
+// own clock (born, end) so they grow and wither smoothly between messages
+function thornFields(fd, now) {
+  const old = new Map(G.fields.map((f) => [f.id, f]));
+  G.fields = fd.map(([id, x, y, r, left, dur, owner]) => ({ id, x, y, r, dur, owner, end: now + left, born: old.has(id) ? old.get(id).born : now - (dur - left) }));
+}
 function handleEvent(ev) {
   if (ev[0] === "coop") return coopEvent(ev);
   const now = performance.now();
@@ -1428,8 +1456,11 @@ function handleEvent(ev) {
     else if (shooter) shooter.fireT = now;                     // drives recoil / muzzle-flash animations
     // riders on a Behemoth's back shoot from the beast's position while hidden: animate the howdah archers
     if (!shooter || (shooter.fl & 16)) for (const b of G.ents.values()) if (b.kind === "behemoth" && Math.abs(b.x - x1) < T * 0.8 && Math.abs(b.y - y1) < T * 0.8) { b.riderT = now; break; }
-    // a unit's own attack sound for its main weapon when it has one (atk_<kind> in audio.js), else the weapon's
-    const own = shooter && sdat && w === sdat.weapon && SFX.has && SFX.has("atk_" + shooter.kind) ? "atk_" + shooter.kind : null;
+    // a unit's or a defence's own attack sound for its main weapon when it has one (atk_<kind> in audio.js), else
+    // the weapon's (towers are buildings: their data is in D.buildings, so without this they only ever had the
+    // weapon's generic shot)
+    const wdat = sdat || (shooter && D.buildings[shooter.kind]);
+    const own = shooter && wdat && w === wdat.weapon && SFX.has && SFX.has("atk_" + shooter.kind) ? "atk_" + shooter.kind : null;
     sfxAt(own || (shooter && shooter.kind === "engineer" ? "wrench" : shooter && shooter.kind === "veilblade" ? "blade" : w), x1, y1);
     if (w === "lightning") return;
     if (w === "dragonfire" || w === "breath") { bossBreath(aid, w, x1, y1, x2, y2); return; }
@@ -1501,9 +1532,22 @@ function handleEvent(ev) {
   } else if (ev[0] === "warn") {
     const [, x, y, r, dur] = ev;
     G.targets.push({ x, y, t0: now, dur, r, col: "lightning" });
+  } else if (ev[0] === "storm") {
+    // Call Lightning: the storm cloud over the spot, from the warning to its last pulse (R.stormCloud, R.stormGround)
+    const [, x, y, r, warn, dur] = ev;
+    G.storms.push({ x, y, r, t0: now, warn, dur, boltT: 0 });
   } else if (ev[0] === "bolt") {
-    const [, x, y] = ev;
-    if (isVisible(x, y)) { G.bolts.push({ x, y, t0: now, seed: Math.random() * 1000 }); sfxAt("bolt", x, y); addP({ type: "flash", x, y, life: 0, max: 0.3, r: 40 }); bigHit(x, y, 30); LIGHT.flash(x, y - 60, y, 190, "#c8d8ff", 1.6, 320); }
+    // one of a storm's pulses: a bolt out of its cloud somewhere inside it (k: which pulse; the first lands hardest)
+    const [, x, y, k] = ev;
+    let s = null;
+    for (const q of G.storms) if (Math.hypot(q.x - x, q.y - y) <= q.r + 4 && (!s || Math.hypot(q.x - x, q.y - y) < Math.hypot(s.x - x, s.y - y))) s = q;
+    if (s) s.boltT = now;
+    if (isVisible(x, y)) {
+      G.bolts.push({ x, y, t0: now, seed: Math.random() * 1000, sx: s ? s.x : x, sy: s ? s.y : y });
+      sfxAt("bolt", x, y); addP({ type: "flash", x, y, life: 0, max: k ? 0.2 : 0.3, r: k ? 16 : 34 });
+      bigHit(s ? s.x : x, s ? s.y : y, s ? s.r : 30);
+      LIGHT.flash(x, y - 60, y, k ? 150 : 190, "#c8d8ff", k ? 1.1 : 1.6, 320);
+    }
   } else if (ev[0] === "heal") {
     const [, a, b] = ev;
     const ea = G.ents.get(a), eb = G.ents.get(b);
@@ -1511,6 +1555,18 @@ function handleEvent(ev) {
   } else if (ev[0] === "chain") {
     const [, x1, y1, x2, y2] = ev;
     if (isVisible(x1, y1) || isVisible(x2, y2)) { G.shots.push({ w: "chainArc", x1, y1, x2, y2, t0: now, dur: 220 }); sfxAt("chain", x2, y2); }
+  } else if (ev[0] === "fieldup" || ev[0] === "fieldbreak" || ev[0] === "fieldgone") {
+    // a Thornwall springs up, is trampled by something massive, or withers away (the field itself: G.fields)
+    const [kind, x, y, r] = ev;
+    if (!isVisible(x, y)) return;
+    const n = kind === "fieldbreak" ? 26 : kind === "fieldup" ? 14 : 8;
+    for (let i = 0; i < n; i++) {
+      const a = Math.random() * R.TAU, rr = r * (0.85 + Math.random() * 0.25), sp = kind === "fieldbreak" ? 40 + Math.random() * 60 : 10 + Math.random() * 25;
+      addP({ type: "spark", x: x + Math.cos(a) * rr, y: y + Math.sin(a) * rr, vx: Math.cos(a) * sp, vy: Math.sin(a) * sp - 12, life: 0, max: kind === "fieldbreak" ? 0.8 : 0.6,
+             col: kind === "fieldup" ? (i % 2 ? "190,255,170" : "120,190,80") : (i % 2 ? "120,96,50" : "90,110,50") });
+    }
+    if (kind === "fieldbreak") { for (let i = 0; i < 5; i++) { const a = Math.random() * R.TAU; smoke(x + Math.cos(a) * r, y + Math.sin(a) * r, 4, false, 0, -8); } sfxAt("die_thornwall", x, y); }
+    else if (kind === "fieldup") sfxAt("b_thornwall", x, y);
   } else if (ev[0] === "entangle") {
     const [, x, y, r] = ev;
     if (isVisible(x, y)) { G.decals.push({ x, y, r, t: now, life: 4000, kind: "vines" }); sfxAt("entangle", x, y); }
@@ -1562,13 +1618,7 @@ function handleEvent(ev) {
     if (OV.on && was && !was.isBld && !was.isRes && OV.hasUnit(kind)) G.dying.push(Object.assign({}, was, { deathT: now, fl: 0, x, y }));
     const info = entInfo(kind);
     sfxAt(SFX.death(kind), x, y, info && (info.size || info.radius));
-    if (kind === "thornwall") {
-      // the briar has already withered into the ground: only a little dust and a few dry leaves
-      const s = info.size * T;
-      for (let i = 0; i < 4; i++) smoke(x + (Math.random() - 0.5) * s * 0.8, y + s * 0.2, 3, false, 0, -6);
-      for (let i = 0; i < 8; i++) { const a = Math.random() * R.TAU, sp = 10 + Math.random() * 25; addP({ type: "spark", x: x + (Math.random() - 0.5) * s * 0.7, y: y + (Math.random() - 0.3) * s * 0.4, vx: Math.cos(a) * sp, vy: Math.sin(a) * sp - 10, life: 0, max: 0.7, col: Math.random() < 0.5 ? "120,96,50" : "90,110,50" }); }
-      G.ghosts.delete(id);
-    } else if (D.buildings[kind]) {
+    if (D.buildings[kind]) {
       const s = info.size * T;
       shake(x, y, 3 + info.size * 1.3);
       scorch(x, y, s * 0.75);
@@ -1945,6 +1995,7 @@ addEventListener("keydown", (ev) => {
   const ctrl = ev.ctrlKey || ev.metaKey;
   if (k === "Alt") { G.keys.Alt = true; ev.preventDefault(); return; }        // held: every health bar shows
   if (k === "Shift") G.keys.Shift = true;                                      // held: queued orders show
+  if (k === "Escape" && !$("menu").classList.contains("hidden") && !$("menuSettings").classList.contains("hidden")) { ev.preventDefault(); menuPage("main"); return; }
   if (k === "F10" || (k === "Escape" && !$("menu").classList.contains("hidden"))) { ev.preventDefault(); toggleMenu(); return; }
   if (k === "F9") { ev.preventDefault(); G.netInfo = !G.netInfo; return; }
   if (code === "Backslash" && !ctrl && !ev.altKey && ev.shiftKey) {     // (testing) the oblique view's hour: day, dusk, night, the map's own
@@ -1966,14 +2017,19 @@ addEventListener("keydown", (ev) => {
   if (k === "Enter") { chat.classList.remove("hidden"); chat.focus(); ev.preventDefault(); return; }
   if (k.startsWith("Arrow")) { G.keys[k] = true; ev.preventDefault(); return; }
   if (k === "Escape") { if (G.mode) G.mode = null; else if (G.menu !== "main") G.menu = "main"; return; }
+  // a command-card hotkey of the current selection always wins over the camera and selection keys below
+  // (Q, Z, Space, Backspace, `, Tab and the digits), whatever key the data gives a command
+  if (!ctrl && !ev.altKey) {
+    const btn = currentButtons().find((b) => b && b.hotkey && b.hotkey !== "Escape" && b.hotkey.toLowerCase() === k.toLowerCase());
+    if (btn) { ev.preventDefault(); pressButton(btn, ev.shiftKey); return; }
+  }
   if (code === "Backquote") { ev.preventDefault(); selectIdleEngineer(ctrl); return; }
   if (k === "Tab") { ev.preventDefault(); G.subIdx = (G.subIdx || 0) + 1; G.cardSig = ""; selSound(); return; }
-  const cardHas = (key) => currentButtons().some((b) => b && b.hotkey === key);
-  if ((k === "q" || k === "Q") && !ctrl && !cardHas("Q")) {
+  if ((k === "q" || k === "Q") && !ctrl) {
     const kinds = new Set(mySelected().map(famKind));
     if (kinds.size) { setSel([...G.ents.values()].filter((e) => e.owner === G.me && kinds.has(famKind(e)) && !(e.fl & 16)).map((e) => e.id)); return; }
   }
-  if ((k === "z" || k === "Z") && !ctrl && !cardHas("Z")) { setSel(myArmy().map((e) => e.id)); return; }
+  if ((k === "z" || k === "Z") && !ctrl) { setSel(myArmy().map((e) => e.id)); return; }
   if (k === " " || k === "Backspace") {
     ev.preventDefault();
     // Space jumps to the latest attack alert (again: the one before), Backspace (or Space with none) to your halls
@@ -2007,9 +2063,6 @@ addEventListener("keydown", (ev) => {
     }
     return;
   }
-  if (ctrl || ev.altKey) return;
-  const btn = currentButtons().find((b) => b && b.hotkey && b.hotkey.toLowerCase() === k.toLowerCase());
-  if (btn) { ev.preventDefault(); pressButton(btn, ev.shiftKey); }
 });
 function setGroup(d) {
   G.groups[d] = [...G.sel].filter((id) => { const e = G.ents.get(id); return e && e.owner === G.me; });
@@ -2562,8 +2615,8 @@ function currentButtons() {
     if (ad.entangle) castBtn("entangle", 7, "entangleCmd", "E", "Entangle", `Roots every enemy ground unit within ${ad.entangle.radius} tiles for ${ad.entangle.duration}s. Range ${ad.entangle.range}.`);
     if (ad.bloomheal) castBtn("bloomheal", 5, "bloomCmd", "B", "Healing Bloom", `Grows a patch of Bloom ${ad.bloomheal.radius} tiles across that heals your units inside by ${ad.bloomheal.hps} a second for ${ad.bloomheal.duration}s. The Bloom then slowly withers. Range ${ad.bloomheal.range}.`);
     if (ad.wispmark) castBtn("wispmark", 6, "markCmd", "W", "Wisp Mark", `Marks an enemy unit: you see everything within ${ad.wispmark.radius} tiles of it for ${ad.wispmark.duration}s. Range ${ad.wispmark.range}.`);
-    if (ad.thornwall) castBtn("thornwall", 8, "wallCmd", "F", "Thornwall", `Raises a 2×2 briar wall that blocks ground units (yours too) for ${ad.thornwall.duration}s. Units standing there are pushed aside. Range ${ad.thornwall.range}.`);
-    if (ad.lightning) castBtn("lightning", 5, "lightningCmd", "L", "Call Lightning", `After a ${ad.lightning.delay}s warning every player can see, lightning strikes everything within ${ad.lightning.radius} tiles. Range ${ad.lightning.range}.`);
+    if (ad.thornwall) castBtn("thornwall", 8, "wallCmd", "F", "Thornwall", `Raises a ring of briars ${ad.thornwall.radius} tiles in radius that no ground unit can pass (yours too) for ${ad.thornwall.duration}s; units standing there are pushed out to the nearer side. Aircraft fly over it, nothing can attack it, and massive units (Landship, Mossback Behemoth, a landed Dragon) trample it. Range ${ad.thornwall.range}.`);
+    if (ad.lightning) { const lt = ad.lightning, np = lt.pulses || 1; castBtn("lightning", 5, "lightningCmd", "L", "Call Lightning", `After a ${lt.delay}s warning every player can see, a storm strikes everything within ${lt.radius} tiles, friend and foe, ${np > 1 ? `${np} times over ${Math.round((np - 1) * (lt.every || 0.5) * 10) / 10}s` : "once"} (${lt.dmg} damage in all; walk out to take less). Storms don't stack: a unit is struck by one storm at a time. Buildings are spared. Range ${lt.range}.`); }
     if (ad.roots) castBtn("roots", 7, "rootsCmd", "R", "Grasping Roots", `Roots every enemy ground unit within ${ad.roots.radius} tiles for ${ad.roots.duration}s. With Deep Roots (Heartwood Shrine) aircraft are caught too and dragged to the ground, where anything can hit them.`);
     if (ad.blight) castBtn("blight", 8, "blightCmd", "B", "Blight", `A poison cloud ${ad.blight.radius} tiles across eats at every enemy inside for ${ad.blight.duration}s, ignoring armour.`);
     if (ad.mirror) slots[7] = { kind: "mirrorCmd", icon: R.icon("mirrorCmd"), hotkey: "F", name: "Mirror Step", desc: `Blink up to ${ad.mirror.range} tiles. Aimed further, into the dark or at a cliff, rock or water, it lands on the nearest open ground you can see towards the spot.`, act: "target", cmd: "mirror", cd: abilCd(act, "mirror"), locked: !act.some((e) => !(e.ab && e.ab.mirror && e.ab.mirror[0] > 0)) };
@@ -3266,13 +3319,16 @@ function drawBld(e, now, t, dt) {
     else for (let i = 0; i < 3; i++) R.circle(ctx, s * (0.2 + 0.3 * i), s - 6 - Math.sin(t * 3 + i) * 3, 3, "rgba(170,240,150,.7)");
   } else {
     if (e.fl & (1 << 16)) ctx.globalAlpha = e.owner === G.me ? 0.5 : 0.35 + 0.2 * Math.sin(t * 8);
-    R.setShotAge(e.fireT ? (performance.now() - e.fireT) / 1000 : 99); bossDraw(e);
+    R.setShotAge(OV.shotAgeOf(e, performance.now())); bossDraw(e);
     // fl 64 = producing / researching (not while paused for supply): each building shows its own working cue;
     // qk / qp: what it is making and how far along; wl: a temporary building's remaining life (Thornwall grows / withers)
     let wq = e.extra && e.extra.q && !e.extra.qw ? e.extra.q[0] : null;
     // a refit in progress (the conversion at the front of its queue: a Foundry into a Heavy Foundry): drawn as the
     // new building going up in the old one's place (refitTopDown here, OV's drawRefit in the oblique view)
     const cvt = D.buildings[e.kind] && D.buildings[e.kind].convert, rf = wq && cvt && wq[0] === cvt.to ? { to: cvt.to, p: wq[1] / 100 } : null;
+    // an upgrade under way (research, an addon, or a conversion the oblique art has no refit drawing of): upgradeFx
+    const q0 = e.extra && e.extra.q && !e.extra.qw ? e.extra.q[0] : null;
+    const up = q0 && isAlly(e.owner) && (D.upgrades[q0[0]] || q0[0] === e.kind || (rf && OV.on && OV.hasBld(e.kind) && !(OB.BUILDINGS[rf.to] && OB.BUILDINGS[rf.to].refitBody))) ? q0 : null;
     if (rf) wq = null;                                  // (not a unit on the assembly floor)
     // (oblique art whose sprite is still being baked off the page: the top-down art for the moment)
     let em = obArt ? obBuilding(e, col, now, wq, rf) : null;
@@ -3288,9 +3344,11 @@ function drawBld(e, now, t, dt) {
     ctx.globalAlpha = 1;
     for (const [px, py, inten, kind] of em) {
       if (kind === "spark" || kind === "ember") { if (Math.random() < inten * dt * 5) sparks(e.ox * T + px, e.oy * T + py, kind === "ember" ? 1 : 2, kind === "ember" ? "255,140,60" : "255,225,170"); }
+      else if (kind === "hurtsmoke") { if (Math.random() < inten * dt * 5) hurtSmoke(e.ox * T + px, e.oy * T + py, inten); }
       else if (inten < 0) { if (Math.random() < -inten * dt * 30) steam(e.ox * T + px, e.oy * T + py); }
       else if (Math.random() < inten * dt * 5) smoke(e.ox * T + px, e.oy * T + py, 5 * inten + 2, inten > 0.9, 4, -14);
     }
+    if (up && !(rf && flat)) upgradeFx(e, s, t, up[1] / 100);
     if (!(!flat && OB.BUILDINGS[e.kind].dmgArt)) bldDamage(e, s, dt);      // (oblique art that draws its own damage: README)
   }
   ctx.restore();
@@ -3310,9 +3368,64 @@ function refitTopDown(e, col, s, t, dt, rf) {
     sparks(x, y, 3, "200,225,255"); LIGHT.add(x, y, y + 8, 30, "#b0d0ff", 0.6);
   }
 }
+// a building working on an upgrade (research, an addon, a conversion without refit art of its own), both views, on
+// its roof (ctx at its corner; p: how far along). Concord: a pair of brass gears turning over a furnace glow that
+// breathes with the work, a puff of steam at every turn of the big gear. Court: a ring of glyphs lighting in turn
+// round a heart of green light, motes drifting up from it. A thin arc round it fills as the work goes on. Kept small
+// and soft so a base full of research stays calm; only the owner and allies see it (it gives the research away).
+function upgradeFx(e, s, t, p) {
+  const court = D.buildings[e.kind].faction === "court", x = s / 2, r = Math.max(6.5, Math.min(10, s * 0.1));
+  const y = OV.on ? Math.min(s * 0.3, -bldOver(e) + 10 + r) : s * 0.3, wx = e.ox * T + x, wy = e.oy * T + y;
+  const br = 0.5 + 0.5 * Math.sin(t * R.TAU * 0.7), vis = entVisible(e);
+  ctx.save();
+  ctx.globalCompositeOperation = "lighter";
+  const g = ctx.createRadialGradient(x, y, 0, x, y, r * 2.3);
+  g.addColorStop(0, court ? `rgba(170,255,150,${0.36 + 0.2 * br})` : `rgba(255,150,50,${0.3 + 0.2 * br})`);
+  g.addColorStop(1, court ? "rgba(120,220,120,0)" : "rgba(255,110,30,0)");
+  ctx.fillStyle = g; ctx.beginPath(); ctx.arc(x, y, r * 2.3, 0, R.TAU); ctx.fill();
+  if (court) {
+    for (let i = 0; i < 6; i++) {                                     // the glyphs, lit in turn
+      const a = t * 0.6 + i * R.TAU / 6, gx = x + Math.cos(a) * r * 1.45, gy = y + Math.sin(a) * r * 0.8, k = Math.max(0, Math.sin(t * 3.2 - i * 1.05));
+      ctx.save(); ctx.translate(gx, gy); ctx.rotate(a + i);
+      ctx.strokeStyle = `rgba(215,255,180,${0.45 + 0.55 * k})`; ctx.lineWidth = 1.5; ctx.beginPath();
+      ctx.moveTo(0, -2.2); ctx.lineTo(0, 2.2); ctx.moveTo(-1.5, -1 + (i % 3)); ctx.lineTo(1.5, -0.2 - (i % 2)); ctx.stroke();
+      ctx.restore();
+    }
+    for (let j = 0; j < 5; j++) {                                     // motes drifting up
+      const u = (t * 0.45 + j / 5) % 1, mx = x + Math.sin(j * 2.1 + t * 1.3) * r * 0.9, my = y + r * 0.4 - u * r * 3;
+      R.circle(ctx, mx, my, 1.3, `rgba(220,255,190,${Math.sin(u * Math.PI) * 0.9})`);
+    }
+    R.circle(ctx, x, y, 2.4 + br * 0.9, "rgba(235,255,210,.95)");
+  }
+  ctx.restore();
+  if (!court) {
+    R.gear(ctx, x - r * 0.3, y, r, 10, t * 1.4, "#c8a040", "#5a3c14");
+    R.gear(ctx, x + r * 0.95, y - r * 0.5, r * 0.62, 7, -t * 1.4 * 10 / 7 + 0.25, "#dcc070", "#5a3c14");
+    if (vis && t > (e._upT || 0)) { e._upT = t + R.TAU / 1.4 / 2; steam(wx - r * 0.3, wy - r * 0.9); }   // a puff every half turn
+  }
+  // how far along: a thin arc round it
+  ctx.strokeStyle = court ? "rgba(200,255,170,.85)" : "rgba(255,225,150,.9)"; ctx.lineWidth = 1.5;
+  ctx.beginPath(); ctx.ellipse(x, y, r * 1.9, court ? r * 1.15 : r * 1.9 * (OV.on ? 0.8 : 1), 0, -Math.PI / 2, -Math.PI / 2 + R.TAU * Math.max(0.02, p)); ctx.stroke();
+  if (vis) LIGHT.add(wx, wy, wy + 10, 46, court ? "#a8ffa0" : "#ffa040", 0.35 + 0.25 * br);
+}
 // a refit's work sounds while it goes on (both views), as a building's hammering while it is built
 function refitWork(e, rf, now) {
   if (now > (e.hamT || 0) && entVisible(e)) { e.hamT = now + 500 + Math.random() * 1100; sfxAt(D.buildings[rf.to].faction === "court" ? "build_court" : "build_concord", e.x, e.y); }
+}
+// a building finished (onSnap: its construction progress gone), in both views: a Concord building's scaffold is struck
+// all at once, so a puff of dust round its foot and planks and poles dropping off where the scaffold stood
+function consDone(e) {
+  if (!D.buildings[e.kind] || D.buildings[e.kind].faction !== "concord" || e.kind === "mine" || !entVisible(e)) return;
+  const s = e.w * T, x0 = e.ox * T, y1 = (e.oy + e.h) * T, up = OV.on ? s * 0.75 : s * 0.35;
+  for (let i = 0; i < 12; i++) {
+    const a = i / 12 * R.TAU, x = e.x + Math.cos(a) * s * 0.55, y = e.y + Math.sin(a) * s * 0.42 + (OV.on ? s * 0.1 : 0);
+    addP({ type: "smoke", x, y, vx: Math.cos(a) * 22, vy: Math.sin(a) * 14 - 4, life: 0, max: 1.1 + Math.random() * 0.6, r: 3.5 + Math.random() * 2.5, gr: 12, col: [176, 156, 122], a: 0.5 });
+  }
+  for (let i = 0; i < 14; i++) {
+    const x = x0 + s * (0.05 + Math.random() * 0.9), y = y1 - Math.random() * 4;
+    addP({ type: "debris", x, y, vx: (Math.random() - 0.5) * 30, vy: Math.random() * 10, z: up * (0.3 + Math.random() * 0.7), vz: 10 + Math.random() * 30, life: 0, max: 1.3,
+      r: 1.4 + Math.random() * 1.2, col: Math.random() < 0.6 ? "#a07a48" : "#5a3e22", spin: Math.random() * 6 });
+  }
 }
 // its last moment, in both views: the kind has changed (onSnap) and the new part stands, with a burst of steam,
 // sparks and dust round it and a flash of light
@@ -3353,9 +3466,10 @@ function bldDamage(e, s, dt) {
     ctx.globalAlpha = 1;
     for (let i = 0; i < n; i++) {
       const fx = e.ox * T + s * (0.25 + 0.5 * ((e.id * 0.37 + i * 0.41) % 1)), fy = e.oy * T + s * (0.35 + 0.4 * ((e.id * 0.61 + i * 0.29) % 1)) - (OV.on ? bldOver(e) * 0.5 : 0);
-      if (Math.random() < dt * (hf < 0.5 ? 4 : 1.5)) smoke(fx, fy - 6, 5 + (0.66 - hf) * 8, hf < 0.5, 3, -16);
-      if (hf < 0.5 && Math.random() < dt * (hf < 0.25 ? 14 : 6)) addP({ type: "fire", x: fx + (Math.random() - 0.5) * 6, y: fy - 4, vx: (Math.random() - 0.5) * 6, vy: -24, life: 0, max: 0.45 + Math.random() * 0.3, r: hf < 0.25 ? 5 : 3.5 });
-      if (hf < 0.5) LIGHT.add(fx, fy - 6, fy + 6, hf < 0.25 ? 60 : 44, "#ff9a40", (hf < 0.25 ? 0.9 : 0.65) * (0.85 + 0.15 * Math.sin(performance.now() / 70 + i * 2)));   // (dusk and night: the fire lights the walls round it)
+      // (kept light: a thin thread of smoke and a small fire, more of them the worse it is, not a pall over the base)
+      if (Math.random() < dt * (hf < 0.25 ? 2.6 : hf < 0.5 ? 2 : 1.1)) hurtSmoke(fx, fy - 6, hf < 0.25 ? 0.55 : hf < 0.5 ? 0.4 : 0.25);
+      if (hf < 0.5 && Math.random() < dt * (hf < 0.25 ? 4.5 : 2)) addP({ type: "fire", x: fx + (Math.random() - 0.5) * 4, y: fy - 4, vx: (Math.random() - 0.5) * 5, vy: -18, life: 0, max: 0.3 + Math.random() * 0.2, r: hf < 0.25 ? 2.4 : 1.8 });
+      if (hf < 0.5) LIGHT.add(fx, fy - 6, fy + 6, hf < 0.25 ? 46 : 34, "#ff9a40", (hf < 0.25 ? 0.7 : 0.5) * (0.85 + 0.15 * Math.sin(performance.now() / 70 + i * 2)));   // (dusk and night: the fire lights the walls round it)
     }
   }
 }
@@ -3417,7 +3531,7 @@ function drawUnitBody(ctx, e, col, now, t, flash) {
     ctx.translate(Math.sin(t * 13 + e.id) * 0.8, 0);
   }
   if ((e.fl & (1 << 19)) && e.owner === G.me && !D.units[e.kind].mites) ctx.globalAlpha = 0.55;      // your own decoys look ghostly (only to you)
-  R.setShotAge(e.fireT ? (performance.now() - e.fireT) / 1000 : 99); bossDraw(e);
+  R.setShotAge(OV.shotAgeOf(e, performance.now())); bossDraw(e);
   if (e.kind === "behemoth") R.setRiderAge(e.riderT ? (performance.now() - e.riderT) / 1000 : 99);
   R.unit(ctx, e.kind, col, e.anim + e.id, e.fl, t + e.id * 0.37, e.turret != null ? e.turret - e.face : 0);
   if (flash) hitFlash(e, col, now, t);
@@ -3685,7 +3799,7 @@ function drawAir(air, now, t, dt) {
     }
     ctx.save(); ctx.translate(e.x + jx, e.y - ly + bob); ctx.scale(1, R.TILT); ctx.rotate(e.face);
     if (e.kind === "roc" && (e.fl & (1 << 18))) ctx.scale(0.86, 0.86);
-    R.setShotAge(e.fireT ? (performance.now() - e.fireT) / 1000 : 99); bossDraw(e);
+    R.setShotAge(OV.shotAgeOf(e, performance.now())); bossDraw(e);
     if (e.aaT) {
       // the anti-air turret turns quickly toward its mark (angle kept relative to the hull), back to the bow when idle
       const goal = now - e.aaT < 4000 ? e.aaA - e.face : 0; if (e.aaRel == null) e.aaRel = 0;
@@ -3729,11 +3843,16 @@ function drawBeams(now) {
     R.line(ctx, ea.x, ea.y, eb.x, eb.y, `rgba(${b.col},${0.55 * a})`, 3); R.line(ctx, ea.x, ea.y, eb.x, eb.y, `rgba(230,255,230,${0.8 * a})`, 1);
     R.circle(ctx, eb.x, eb.y, eb.r + 4, `rgba(${b.col},${0.18 * a})`, `rgba(${b.col},${0.7 * a})`, 1.2);
   }
+  // storm clouds (top-down: low over the spot and thinner, so the units under it still show; the oblique view: higher)
+  const sh = OV.on ? 150 : 30;
+  for (const s of G.storms) if (isVisible(s.x, s.y)) R.stormCloud(ctx, s, now, sh, OV.on ? 1 : 0.7);
   G.bolts = G.bolts.filter((b) => now - b.t0 < 350);
   for (const b of G.bolts) {
+    // out of the cloud (from its middle, wandering) down to where it strikes
     const a = 1 - (now - b.t0) / 350;
-    ctx.beginPath(); let px = b.x + Math.sin(b.seed) * 30, py = b.y - 260; ctx.moveTo(px, py);
-    for (let k = 1; k <= 8; k++) { px = b.x + (Math.sin(b.seed + k * 7.3) * 18) * (1 - k / 8); py = b.y - 260 + k * 32.5; ctx.lineTo(px, py); }
+    const top = (b.sy != null ? b.sy : b.y) - sh, x0 = (b.sx != null ? b.sx : b.x) + Math.sin(b.seed) * 14, h = b.y - top;
+    ctx.beginPath(); let px = x0, py = top; ctx.moveTo(px, py);
+    for (let k = 1; k <= 8; k++) { px = x0 + (b.x - x0) * k / 8 + (Math.sin(b.seed + k * 7.3) * 12) * (1 - k / 8); py = top + k * h / 8; ctx.lineTo(px, py); }
     ctx.strokeStyle = `rgba(200,220,255,${a})`; ctx.lineWidth = 3; ctx.stroke(); ctx.strokeStyle = `rgba(255,255,255,${a})`; ctx.lineWidth = 1.2; ctx.stroke();
   }
 }
@@ -3758,7 +3877,7 @@ function drawParticles(dt, vis, pass) {
     const f = p.life / p.max;
     if (p.type === "smoke") {
       p.vx *= 0.98;
-      R.circle(ctx, p.x, p.y, p.r + p.gr * f, `rgba(${p.col[0]},${p.col[1]},${p.col[2]},${0.45 * (1 - f)})`);
+      R.circle(ctx, p.x, p.y, p.r + p.gr * f, `rgba(${p.col[0]},${p.col[1]},${p.col[2]},${(p.a || 0.45) * (1 - f)})`);
     } else if (p.type === "fire") {
       p.vx *= 0.9; p.vy *= 0.9;
       R.circle(ctx, p.x, p.y, p.r * (1 - f * 0.5), `rgba(255,${150 + 100 * (1 - f) | 0},${60 * (1 - f) | 0},${0.85 * (1 - f)})`);
@@ -3879,8 +3998,8 @@ function frame(now) {
   }
   const vis = (x, y, pad) => x + pad > vx0 && x - pad < vx0 + vw && y + pad > vy0 && y - pad < vy0 + vh;
 
-  // Bloom: a translucent, luminous living net laid over the ground, with rising spore motes (drawn under buildings
-  // and units; only the part on screen, as the layer is as big as the map)
+  // Bloom: a luminous living net and wash laid over the ground, outlined by a rim on its true edge, with rising spore
+  // motes (drawn under buildings and units; only the part on screen, as the layer is as big as the map)
   if (G.bloomVer) {
     if (G.bloomDrawn !== G.bloomVer) { G.bloomDrawn = G.bloomVer; G.bloomLayer = R.bloomLayer(G.bloomCanvas, G.w, G.h, T, G.seed, G.terrainCanvas); }
     if (sw > 0 && sh > 0) R.bloomDraw(ctx, G.bloomLayer, T, sx, sy, sw, sh, now);
@@ -3980,6 +4099,11 @@ function frame(now) {
     R.circle(ctx, m.x, m.y, (m.r || R0) * (1 - f) + 3, null, lc ? "rgba(220,235,255,.85)" : "rgba(255,230,160,.8)", 1.4);
     R.line(ctx, m.x - 7, m.y, m.x + 7, m.y, "rgba(255,200,120,.8)", 1.2); R.line(ctx, m.x, m.y - 7, m.x, m.y + 7, "rgba(255,200,120,.8)", 1.2);
   }
+  // storms breaking: their mark on the ground, under the units (the cloud goes over them in drawBeams)
+  G.storms = G.storms.filter((s) => now - s.t0 < s.warn + s.dur + 800);
+  for (const s of G.storms) if (vis(s.x, s.y, s.r + 20) && isVisible(s.x, s.y)) R.stormGround(ctx, s, now);
+  // Thornwalls (force fields, not entities: snapshot.fd), standing on the ground under the units in both views
+  for (const f of G.fields) if (now < f.end + 50 && vis(f.x, f.y, f.r + 30) && isVisible(f.x, f.y)) R.thornField(ctx, f, now, OV.on);
   // resources
   for (const e of G.ents.values()) {
     if (!e.isRes || !vis(e.x, e.y, 60) || (OV.on && OV.hasProp(e.kind))) continue;     // (oblique art: in the depth-sorted pass)
@@ -4164,6 +4288,19 @@ function frame(now) {
     const [tx, ty] = placementOrigin(kind, mwx, mwy);
     const ok = canPlace(kind, tx, ty);
     if (D.buildings[kind].aura) auraRing((tx + s / 2) * T, (ty + s / 2) * T, D.buildings[kind].aura.radius * T, true, t);   // where the new Tenement's bonus will reach
+    // Court buildings grow only on their owner's Bloom: round the cursor each free tile of it is marked (a faint
+    // square, fading with distance), so exactly where the building may stand reads at a glance
+    if (D.buildings[kind].needsBloom) {
+      const RAD = 7, cx = tx + s / 2, cy = ty + s / 2, mine = G.me + 1;
+      ctx.lineWidth = 1;
+      for (let y = Math.max(0, Math.floor(cy - RAD)); y < Math.min(G.h, Math.ceil(cy + RAD)); y++) for (let x = Math.max(0, Math.floor(cx - RAD)); x < Math.min(G.w, Math.ceil(cx + RAD)); x++) {
+        const d = Math.hypot(x + 0.5 - cx, y + 0.5 - cy), j = y * G.w + x;
+        if (d > RAD || G.bloom[j] !== mine || G.blocked[j]) continue;
+        const a = Math.min(1, 1.4 * (1 - d / RAD));
+        ctx.fillStyle = `rgba(150,255,180,${0.12 * a})`; ctx.fillRect(x * T + 2, y * T + 2, T - 4, T - 4);
+        ctx.strokeStyle = `rgba(200,255,210,${0.4 * a})`; ctx.strokeRect(x * T + 2.5, y * T + 2.5, T - 5, T - 5);
+      }
+    }
     ctx.globalAlpha = 0.55;
     if (OV.on && OV.hasBld(kind)) OV.drawBuilding(ctx, { kind, ox: tx, oy: ty, w: s, id: 0, face: 0 }, myColor(G.me), now, { ghost: true });
     else { ctx.save(); ctx.translate(tx * T, ty * T); R.building(ctx, kind, myColor(G.me), s * T, t, { face: 0, fl: 0 }); ctx.restore(); }
@@ -4239,7 +4376,7 @@ function frame(now) {
   LOCK.setTarget(cur);
   if (G.mode && G.mode.type === "target") {
     top.font = "bold 13px Cinzel, serif"; top.fillStyle = "#ffe9a8"; top.strokeStyle = "#000"; top.lineWidth = 3;
-    const label = { move: "Move", amove: "Attack", patrol: "Patrol", gather: "Gather", repair: "Repair", rally: "Rally", snipe: "Snipe", unload: "Unload", ground: "Attack Ground", entangle: "Entangle", mirror: "Mirror Step", lightning: "Call Lightning", roots: "Grasping Roots", blight: "Blight", sacrifice: "Sacrifice to the Roost", inferno: "Inferno Sweep" }[G.mode.cmd];
+    const label = { move: "Move", amove: "Attack", patrol: "Patrol", gather: "Gather", repair: "Repair", rally: "Rally", snipe: "Snipe", unload: "Unload", ground: "Attack Ground", entangle: "Entangle", mirror: "Mirror Step", lightning: "Call Lightning", roots: "Grasping Roots", blight: "Blight", sacrifice: "Sacrifice to the Roost", inferno: "Inferno Sweep", thornwall: "Thornwall" }[G.mode.cmd] || "";
     top.strokeText(label, m.x + 14, m.y + 22); top.fillText(label, m.x + 14, m.y + 22);
   }
 
@@ -4264,6 +4401,22 @@ function drawMinimap(now) {
   mctx.drawImage(G.mmBase, 0, 0);
   minimapLive(now, s);
 }
+// The Bloom on the minimap: its colour over the ground, and a pale rim a pixel wide just outside its edge, so its
+// extent reads at that size (redrawn only when the Bloom changes, then one copy per minimap)
+function minimapBloom() {
+  if (G.mmBloomC && G.mmBloomV === G.bloomVer) return G.mmBloomC;
+  if (!G.mmBloomC) { G.mmBloomC = document.createElement("canvas"); G.mmBloomC.width = G.mmBloomC.height = 200; }
+  G.mmBloomV = G.bloomVer;
+  const g = G.mmBloomC.getContext("2d"), m = G.bloomCanvas;
+  g.globalCompositeOperation = "source-over"; g.globalAlpha = 1; g.imageSmoothingEnabled = true;
+  g.clearRect(0, 0, 200, 200);
+  for (const [dx, dy] of [[-1, 0], [1, 0], [0, -1], [0, 1]]) g.drawImage(m, dx, dy, 200, 200);    // grown by a pixel...
+  g.globalCompositeOperation = "source-atop"; g.fillStyle = "rgba(255,236,255,.5)"; g.fillRect(0, 0, 200, 200);
+  g.globalCompositeOperation = "destination-out"; g.drawImage(m, 0, 0, 200, 200);                    // ...less itself: the rim
+  g.globalCompositeOperation = "destination-over"; g.globalAlpha = 0.6; g.drawImage(m, 0, 0, 200, 200);
+  g.globalCompositeOperation = "source-over"; g.globalAlpha = 1;
+  return G.mmBloomC;
+}
 function minimapBase(mctx, s) {
   mctx.setTransform(1, 0, 0, 1, 0, 0);
   mctx.clearRect(0, 0, 200, 200);
@@ -4280,7 +4433,7 @@ function minimapBase(mctx, s) {
   tc.globalCompositeOperation = "source-over";
   mctx.drawImage(G.mmTmp, 0, 0);
   mctx.drawImage(G.unexCanvas, 0, 0, 200, 200);
-  if (G.bloomVer) { mctx.globalAlpha = 0.55; mctx.drawImage(G.bloomCanvas, 0, 0, 200, 200); mctx.globalAlpha = 1; }
+  if (G.bloomVer) mctx.drawImage(minimapBloom(), 0, 0);
   for (const e of G.ents.values()) {
     if (!e.isRes || !entVisible(e)) continue;                  // blind maps: only resources already scouted
     mctx.fillStyle = e.kind === "coal" ? "#111" : "#5ff3e0";

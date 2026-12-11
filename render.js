@@ -1813,16 +1813,17 @@ const R = (() => {
   }
 
   // ---------- Bloom (living ground of the Verdant Court)
-  // The Bloom is a layer laid over the ground, not the main subject: a faint iridescent wash, a mycelial net (veins
-  // and fine hyphae, each started in its own cell of a grid so they cover the ground evenly), a few spore lights and
-  // tiny flowers, and tendrils curling on past its edge. The ground and the units on it must read first, so the net's
-  // colour and strength follow the ground under each tile (sampled once from the terrain picture): pale and faintly
-  // glowing on dark grass and ash, a deep teal ink on snow and sand, always about the same small step of contrast.
-  // The edge is no rim of its own: the net and the wash fade out over the last two or three tiles, a little unevenly,
-  // and the tendrils (in the same colours) reach on beyond, so the net thins out into the ground.
-  // The net is a white mask pattern (made once), cut out by a per-tile strength map and coloured by the per-tile
-  // ground tint. The layer is kept between calls and only the chunks round changed tiles are repainted; on screen
-  // (bloomDraw) it costs one drawImage, clipped to the Bloom's extent, plus a few rising spore motes.
+  // The Bloom is a layer laid over the ground: an iridescent wash, a mycelial net (veins and fine hyphae, each started
+  // in its own cell of a grid so they cover the ground evenly), a few spore lights and tiny flowers. Court buildings
+  // may only stand on it, so which tiles are Bloom must read at a glance: the wash is strong enough that covered ground
+  // reads as covered, and the edge is a rim drawn on the Bloom's true edge (a rounded outline round its tiles, see
+  // the outline below), bright in the owner's tint just inside and dark just outside, with a soft glow inward and a
+  // few small leaves, like a vine. A few short tendrils curl on past it, as decoration only. The ground and the units
+  // on it still read through it, so the net's colour and strength follow the ground under each tile (sampled once
+  // from the terrain picture): pale and faintly glowing on dark grass and ash, a deep teal ink on snow and sand.
+  // The net is a white mask pattern (made once), cut out by a per-tile strength map and the outline, and coloured by
+  // the per-tile ground tint. The layer is kept between calls and only the chunks round changed tiles are repainted;
+  // on screen (bloomDraw) it costs one drawImage, clipped to the Bloom's extent, plus a few rising spore motes.
   const BP = 512;                                            // pattern tile, in layer pixels (two world pixels each)
   let bloomPats = null, BL = null;
   function bloomPatterns() {
@@ -1918,9 +1919,9 @@ const R = (() => {
     const ncx = Math.ceil(w / CH), ncy = Math.ceil(h / CH), dirty = new Uint8Array(ncx * ncy);
     const mk = (cw, ch) => { const c = document.createElement("canvas"); c.width = cw; c.height = ch; return c; };
     if (!BL || BL.mask !== mask || BL.w !== w || BL.h !== h) {
-      BL = { mask, w, h, CH, prev: new Uint8ClampedArray(md.length), cv: mk(W2, H2), tmp: mk(W2, H2), box: null,
+      BL = { mask, w, h, CH, prev: new Uint8ClampedArray(md.length), cv: mk(W2, H2), ca: mk(CH * sc, CH * sc), cb: mk(CH * sc, CH * sc), box: null,
              tile: mk(w, h), fineM: mk(w * M, h * M), washM: mk(w * M, h * M), lineT: mk(w * M, h * M),
-             hue: new Float32Array(w * h), patch: new Float32Array(w * h), dist: new Uint8Array(w * h) };
+             hue: new Float32Array(w * h), patch: new Float32Array(w * h), dist: new Uint8Array(w * h), src: new Int32Array(w * h) };
       for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {       // slow iridescent drift of the wash, and where it is thicker
         BL.hue[y * w + x] = fbm(x / 9, y / 9, (seed | 0) % 997 + 41); BL.patch[y * w + x] = fbm(x / 4 + 30, y / 4, (seed | 0) % 997 + 43);
       }
@@ -1979,7 +1980,7 @@ const R = (() => {
       if (y < h - 1) { v = Math.min(v, dist[j + w] + 1); if (x < w - 1) v = Math.min(v, dist[j + w + 1] + 1); if (x > 0) v = Math.min(v, dist[j + w - 1] + 1); }
       dist[j] = v;
     }
-    // chunks with any Bloom within reach (its fade and tendrils reach about two tiles); the rest are only cleared
+    // chunks with any Bloom within reach (its rim and tendrils reach about a tile past the edge); the rest are only cleared
     const live = new Uint8Array(ncx * ncy);
     for (let cy = 0; cy < ncy; cy++) for (let cx = 0; cx < ncx; cx++) {
       if (!dirty[cy * ncx + cx]) continue;
@@ -1987,13 +1988,25 @@ const R = (() => {
       for (let y = Math.max(0, ty0 - 3); y < Math.min(h, ty0 + CH + 3) && !live[cy * ncx + cx]; y++)
         for (let x = Math.max(0, tx0 - 3); x < Math.min(w, tx0 + CH + 3); x++) if (dist[y * w + x]) { live[cy * ncx + cx] = 1; break; }
     }
-    // per-tile strength maps, softened up to four pixels a tile: the net and the wash fade out over the last two
-    // tiles and the softening (a little unevenly, so the edge isn't a drawn line)
+    // where each tile's strength and colours come from: itself on the Bloom, a neighbour on it for a tile just outside
+    // (so the softened maps keep their strength right up to the edge, where the outline cuts them off), else nowhere
+    const src = BL.src;
+    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+      const j = y * w + x;
+      src[j] = -1;
+      if (dist[j]) { src[j] = j; continue; }
+      for (let dy = -1; dy <= 1 && src[j] < 0; dy++) for (let dx = -1; dx <= 1; dx++) {
+        const X = x + dx, Y = y + dy;
+        if (X >= 0 && Y >= 0 && X < w && Y < h && dist[Y * w + X]) { src[j] = Y * w + X; break; }
+      }
+    }
+    // per-tile strength maps, softened up to four pixels a tile: the net is nearly full strength right to the edge
+    // (only a little thinner, and a little unevenly, on the last tile or two); the outline cuts both maps off
     const tx = BL.tile.getContext("2d");
-    const FINE = [0, 0.25, 0.62, 1];
+    const FINE = [0, 0.8, 0.94, 1];
     const paint = (cv, f) => {
       const img = tx.createImageData(w, h), d = img.data;
-      for (let j = 0; j < w * h; j++) { if (dist[j]) f(j, d, j * 4, dist[j]); }
+      for (let j = 0; j < w * h; j++) { const s = src[j]; if (s >= 0) f(s, d, j * 4, dist[s]); }
       tx.putImageData(img, 0, 0);
       // only the dirty chunks are redrawn, each from a source two tiles wider so the blur is right at its sides
       const c = cv.getContext("2d"); c.imageSmoothingEnabled = true;
@@ -2006,20 +2019,66 @@ const R = (() => {
         c.restore();
       }
     };
-    const rag = (j, k) => k < 3 ? 0.65 + 0.7 * hash(j % w, (j / w) | 0, 30 + k) : 1;
-    paint(BL.fineM, (j, d, i, k) => { d[i] = d[i + 1] = d[i + 2] = 255; d[i + 3] = 255 * Math.min(1, FINE[k] * rag(j, k)); });
-    // the wash: a faint iridescent drift between teal and violet, tinted faintly toward the owner by the mask's colour.
-    // On dark ground (grass, ash) it is a little paler and thicker, a mist that lifts the ground just enough for the
-    // Bloom's extent to read; on snow and sand the tint, a little thicker, shows it
-    paint(BL.washM, (j, d, i, k) => {
-      const v = Math.min(1, Math.max(0, (BL.hue[j] - 0.3) * 2.5)), pa = Math.min(1, Math.max(0, (BL.patch[j] - 0.35) * 3));
-      const l = BL.light[j], lift = Math.min(0.35, Math.max(0, (0.5 - l) * 1.2)), mist = lift * 0.7, tint = Math.min(1, Math.max(0, (l - 0.55) / 0.3));
-      const r = (40 + 100 * v) * 0.85 + md[i] * 0.15, g = (190 - 125 * v) * 0.85 + md[i + 1] * 0.15, b = (175 + 40 * v) * 0.85 + md[i + 2] * 0.15;
+    const rag = (s, k) => k < 3 ? 0.86 + 0.14 * hash(s % w, (s / w) | 0, 30 + k) : 1;
+    paint(BL.fineM, (s, d, i, k) => { d[i] = d[i + 1] = d[i + 2] = 255; d[i + 3] = 255 * FINE[k] * rag(s, k); });
+    // the wash: an iridescent drift between teal and violet, tinted toward the owner by the mask's colour, strong enough
+    // that covered ground reads as covered. On dark ground (grass, ash) it is paler and thicker, a mist that lifts the
+    // ground; on snow and sand the tint, a little thicker, shows it
+    paint(BL.washM, (s, d, i, k) => {
+      const v = Math.min(1, Math.max(0, (BL.hue[s] - 0.3) * 2.5)), pa = Math.min(1, Math.max(0, (BL.patch[s] - 0.35) * 3));
+      const l = BL.light[s], lift = Math.min(0.35, Math.max(0, (0.5 - l) * 1.2)), mist = lift * 0.7, tint = Math.min(1, Math.max(0, (l - 0.5) / 0.3));
+      const r = (40 + 100 * v) * 0.8 + md[s * 4] * 0.2, g = (190 - 125 * v) * 0.8 + md[s * 4 + 1] * 0.2, b = (175 + 40 * v) * 0.8 + md[s * 4 + 2] * 0.2;
       d[i] = r + (225 - r) * mist; d[i + 1] = g + (240 - g) * mist; d[i + 2] = b + (255 - b) * mist;
-      d[i + 3] = (20 + 16 * pa + 40 * lift + 14 * tint) * FINE[k] * rag(j, k);
+      d[i + 3] = (52 + 22 * pa + 70 * lift + 40 * tint) * (k === 1 ? 1.12 : 1);
     });
-    const ctx = BL.cv.getContext("2d"), sx = BL.tmp.getContext("2d");
-    const netPat = ctx.createPattern(bloomPats.net, "repeat"), sparkPat = sx.createPattern(bloomPats.spark, "repeat");
+    // The outline, on the Bloom's true edge: marching squares over the tile centres, so it runs along the tiles' sides
+    // and cuts their corners. Each cell's piece is a quadratic curve bent toward the tiles' true corner (the cell's
+    // middle); as a piece's ends point at the neighbouring cells' middles too, the pieces join smoothly into one rounded
+    // line, exact along straight sides. It is built per owner (the mask's colour), so where two Blooms meet each keeps
+    // its own rim; off the map counts as the tile at its border, so no line runs along the map's edge.
+    const keyAt = (x, y) => {
+      const i = ((y < 0 ? 0 : y >= h ? h - 1 : y) * w + (x < 0 ? 0 : x >= w ? w - 1 : x)) * 4;
+      return md[i + 3] ? (md[i] << 16 | md[i + 1] << 8 | md[i + 2]) + 1 : 0;
+    };
+    const cell = (x, y, ins, fill, rim, leaves) => {
+      const s0 = ins(x, y), s1 = ins(x + 1, y), s2 = ins(x + 1, y + 1), s3 = ins(x, y + 1), n = s0 + s1 + s2 + s3;
+      if (!n) return 0;
+      const X0 = (x + 0.5) * sc, Y0 = (y + 0.5) * sc, X1 = X0 + sc, Y1 = Y0 + sc, CX = X0 + sc / 2, CY = Y0 + sc / 2;
+      if (n === 4) { if (fill) fill.rect(X0, Y0, sc, sc); return 0; }
+      // round the cell (TL, TR, BR, BL): its corners inside, and where a side changes, the crossing (1 leaving the
+      // inside, 2 entering it); a leaving crossing is joined to the next entering one by the curve
+      const s = [s0, s1, s2, s3], P = [X0, Y0, X1, Y0, X1, Y1, X0, Y1], E = [CX, Y0, X1, CY, CX, Y1, X0, CY], pts = [];
+      for (let i = 0; i < 4; i++) {
+        if (s[i]) pts.push(0, P[2 * i], P[2 * i + 1]);
+        if (s[i] !== s[(i + 1) & 3]) pts.push(s[i] ? 1 : 2, E[2 * i], E[2 * i + 1]);
+      }
+      const m = pts.length;
+      if (fill) fill.moveTo(pts[1], pts[2]);
+      for (let k = 3; k <= m; k += 3) {
+        const q = k % m, t = pts[q], px = pts[q + 1], py = pts[q + 2];
+        if (t === 2 && pts[k - 3] === 1) {
+          if (fill) fill.quadraticCurveTo(CX, CY, px, py);
+          if (rim) {
+            const ax = pts[k - 2], ay = pts[k - 1];
+            rim.moveTo(ax, ay); rim.quadraticCurveTo(CX, CY, px, py);
+            // now and then a small leaf on the vine, at the piece's middle, leaning inward
+            if (leaves && hash(x, y, 38) < 0.42) {
+              let ix = 0, iy = 0;
+              for (let i = 0; i < 4; i++) if (s[i]) { ix += P[2 * i] / n; iy += P[2 * i + 1] / n; }
+              const mx = 0.25 * ax + 0.5 * CX + 0.25 * px, my = 0.25 * ay + 0.5 * CY + 0.25 * py;
+              leaves.push(mx, my, Math.atan2(py - ay, px - ax), Math.atan2(iy - my, ix - mx), hash(x, y, 39));
+            }
+          }
+        }
+        else if (q && fill) fill.lineTo(px, py);
+      }
+      if (fill) fill.closePath();
+      return 1;
+    };
+    // each chunk is composed with two chunk-sized scratch canvases: A holds the outline's inside as a mask, B a part
+    // being cut out by it before it goes onto the layer
+    const ctx = BL.cv.getContext("2d"), A = BL.ca.getContext("2d"), B = BL.cb.getContext("2d");
+    const netPat = ctx.createPattern(bloomPats.net, "repeat"), sparkPat = B.createPattern(bloomPats.spark, "repeat");
     const k4 = M / sc;                                       // map pixels per layer pixel
     for (let cy = 0; cy < ncy; cy++) for (let cx = 0; cx < ncx; cx++) {
       if (!dirty[cy * ncx + cx]) continue;
@@ -2027,32 +2086,85 @@ const R = (() => {
       const X = tx0 * sc, Y = ty0 * sc, RW = (tx1 - tx0) * sc, RH = (ty1 - ty0) * sc;
       const map = (c, cv, op) => { c.globalCompositeOperation = op; c.drawImage(cv, X * k4, Y * k4, RW * k4, RH * k4, X, Y, RW, RH); };
       const fill = (c, pat, op) => { c.globalCompositeOperation = op; c.fillStyle = pat; c.fillRect(X, Y, RW, RH); };
+      const put = (c, op) => { ctx.globalCompositeOperation = op; ctx.drawImage(c.canvas, 0, 0, RW, RH, X, Y, RW, RH); };
       ctx.clearRect(X, Y, RW, RH);
       if (!live[cy * ncx + cx]) continue;
-      for (const c of [ctx, sx]) { c.save(); c.beginPath(); c.rect(X, Y, RW, RH); c.clip(); c.imageSmoothingEnabled = true; }
-      // the net, as a white mask cut out by the strength map
-      map(ctx, BL.fineM, "source-over"); fill(ctx, netPat, "source-in");
-      // tendrils curling on past the edge: a few short steps whose bend tightens, so the tip curls like a vine's
+      // the outline's shapes for the cells round this chunk (a tile beyond it, so the rim's width is right at its sides)
+      const all = new Path2D(), own = new Map();
+      const any = (x, y) => keyAt(x, y) ? 1 : 0;
+      let edge = 0;
+      for (let y = ty0 - 2; y <= ty1; y++) for (let x = tx0 - 2; x <= tx1; x++) {
+        edge |= cell(x, y, any, all, null);
+        const k0 = keyAt(x, y), k1 = keyAt(x + 1, y), k2 = keyAt(x + 1, y + 1), k3 = keyAt(x, y + 1);
+        if (k0 === k1 && k1 === k2 && k2 === k3) continue;      // all one owner (or none): no rim here
+        for (const key of [k0, k1, k2, k3]) {
+          if (!key) continue;
+          let o = own.get(key);
+          if (!o) { o = { key, rim: new Path2D(), leaves: [], at: -1 }; own.set(key, o); }
+          if (o.at === y * (w + 4) + x) continue;                   // (each owner once a cell)
+          o.at = y * (w + 4) + x;
+          cell(x, y, (X, Y) => keyAt(X, Y) === key ? 1 : 0, null, o.rim, o.leaves);
+        }
+      }
+      // wholly inside the Bloom (no outline near): nothing to cut; wholly outside: nothing to draw
+      const whole = !edge && keyAt(tx0, ty0) !== 0;
+      if (!edge && !whole) continue;
+      for (const c of [ctx, A, B]) { c.save(); c.setTransform(1, 0, 0, 1, c === ctx ? 0 : -X, c === ctx ? 0 : -Y); c.beginPath(); c.rect(X, Y, RW, RH); c.clip(); c.imageSmoothingEnabled = true; }
+      const mask = (p) => { A.globalCompositeOperation = "source-over"; A.clearRect(X, Y, RW, RH); A.fillStyle = "#fff"; A.fill(p); };
+      let masked = !whole;
+      if (masked) mask(all);
+      const cut = (c) => { if (masked) { c.globalCompositeOperation = "destination-in"; c.drawImage(BL.ca, 0, 0, RW, RH, X, Y, RW, RH); } };
+      // the net, as a white mask cut out by the strength map and the outline
+      map(ctx, BL.fineM, "source-over"); fill(ctx, netPat, "source-in"); cut(ctx);
+      // tendrils curling on a little past the edge, under the rim: short steps whose bend tightens, so the tip curls
       ctx.globalCompositeOperation = "source-over"; ctx.strokeStyle = "#fff"; ctx.lineCap = ctx.lineJoin = "round";
-      for (let y = Math.max(0, ty0 - 2); y < Math.min(h, ty1 + 2); y++) for (let x = Math.max(0, tx0 - 2); x < Math.min(w, tx1 + 2); x++) {
-        if (dist[y * w + x] !== 1 || hash(x, y, 34) > 0.4) continue;
+      if (!whole) for (let y = Math.max(0, ty0 - 2); y < Math.min(h, ty1 + 2); y++) for (let x = Math.max(0, tx0 - 2); x < Math.min(w, tx1 + 2); x++) {
+        if (dist[y * w + x] !== 1 || hash(x, y, 34) > 0.25) continue;
         const dx = (on(x - 1, y) ? 0 : -1) + (on(x + 1, y) ? 0 : 1), dy = (on(x, y - 1) ? 0 : -1) + (on(x, y + 1) ? 0 : 1);
         if (!dx && !dy) continue;
-        const side = hash(x, y, 37) < 0.5 ? -1 : 1, n = 5 + (hash(x, y, 36) * 4 | 0);
-        let a = Math.atan2(dy, dx) + (hash(x, y, 35) - 0.5) * 1.2, px = (x + 0.5 + (hash(x, y, 32) - 0.5) * 0.4) * sc, py = (y + 0.5 + (hash(x, y, 33) - 0.5) * 0.4) * sc, bend = 0.05;
-        const st = sc * 0.22;
-        ctx.lineWidth = 0.9; ctx.beginPath(); ctx.moveTo(px, py);
-        for (let m = 0; m < n; m++) { a += side * bend; bend *= 1.55; px += Math.cos(a) * st; py += Math.sin(a) * st; ctx.lineTo(px, py); }
+        const side = hash(x, y, 37) < 0.5 ? -1 : 1, n = 4 + (hash(x, y, 36) * 3 | 0);
+        let a = Math.atan2(dy, dx) + (hash(x, y, 35) - 0.5) * 1.2, px = (x + 0.5 + (hash(x, y, 32) - 0.5) * 0.4) * sc, py = (y + 0.5 + (hash(x, y, 33) - 0.5) * 0.4) * sc, bend = 0.08;
+        const st = sc * 0.2;
+        ctx.lineWidth = 0.8; ctx.beginPath(); ctx.moveTo(px, py);
+        for (let m = 0; m < n; m++) { a += side * bend; bend *= 1.6; px += Math.cos(a) * st; py += Math.sin(a) * st; ctx.lineTo(px, py); }
         ctx.stroke();
       }
       // coloured by the ground under it
       map(ctx, BL.lineT, "source-in");
       // spore lights and flowers in their own colours, then the wash under everything
-      sx.globalCompositeOperation = "copy"; sx.drawImage(BL.fineM, X * k4, Y * k4, RW * k4, RH * k4, X, Y, RW, RH);
-      fill(sx, sparkPat, "source-in");
-      ctx.globalCompositeOperation = "source-over"; ctx.drawImage(BL.tmp, X, Y, RW, RH, X, Y, RW, RH);
-      map(ctx, BL.washM, "destination-over");
-      for (const c of [ctx, sx]) { c.globalCompositeOperation = "source-over"; c.restore(); }
+      map(B, BL.fineM, "copy"); fill(B, sparkPat, "source-in"); cut(B); put(B, "source-over");
+      map(B, BL.washM, "copy"); cut(B); put(B, "destination-over");
+      // the rim, in the owner's tint: a dark line just outside the edge and a bright one just inside it, meeting
+      // exactly on the edge, with a soft glow inward, so the side that is Bloom reads on every ground and in every light
+      if (own.size) {
+        ctx.globalCompositeOperation = "source-over"; ctx.lineCap = ctx.lineJoin = "round";
+        ctx.strokeStyle = "rgba(6,12,10,.58)"; ctx.lineWidth = 4;
+        for (const o of own.values()) ctx.stroke(o.rim);
+        for (const o of own.values()) {
+          const k = o.key - 1, oc = [(k >> 16) & 255, (k >> 8) & 255, k & 255].map((v, i) => Math.min(255, Math.max(0, (v - [52.5, 30, 90][i]) * 4)));
+          const lit = oc.map((v, i) => Math.round(v + ([230, 255, 238][i] - v) * 0.55)).join(","), glo = oc.map((v, i) => Math.round(v + ([170, 255, 210][i] - v) * 0.5)).join(",");
+          // inside this owner's Bloom only (a second owner's outline is its own mask)
+          if (own.size > 1) {
+            const f = new Path2D();
+            for (let y = ty0 - 2; y <= ty1; y++) for (let x = tx0 - 2; x <= tx1; x++) cell(x, y, (X, Y) => keyAt(X, Y) === o.key ? 1 : 0, f, null);
+            mask(f); masked = true;
+          }
+          B.globalCompositeOperation = "source-over"; B.clearRect(X, Y, RW, RH); B.lineCap = B.lineJoin = "round";
+          B.strokeStyle = `rgba(${glo},.16)`; B.lineWidth = 12; B.stroke(o.rim);
+          B.strokeStyle = `rgba(${glo},.4)`; B.lineWidth = 5.5; B.stroke(o.rim);
+          B.strokeStyle = `rgb(${lit})`; B.lineWidth = 3; B.stroke(o.rim);
+          cut(B); put(B, "source-over");
+          // the vine's leaves, inside the line
+          ctx.globalCompositeOperation = "source-over"; ctx.fillStyle = `rgb(${lit})`;
+          const L = o.leaves;
+          for (let i = 0; i < L.length; i += 5) {
+            const lean = L[i + 3], side = L[i + 4] < 0.5 ? -1 : 1, a = lean + side * (0.9 + L[i + 4] * 0.4);
+            const bx = L[i] + Math.cos(lean) * 1.2, by = L[i + 1] + Math.sin(lean) * 1.2;
+            ctx.beginPath(); ctx.ellipse(bx + Math.cos(a) * 2, by + Math.sin(a) * 2, 2.6, 1.1, a, 0, TAU); ctx.fill();
+          }
+        }
+      }
+      for (const c of [ctx, A, B]) { c.globalCompositeOperation = "source-over"; c.restore(); }
     }
     return BL.cv;
   }
@@ -2171,24 +2283,50 @@ const R = (() => {
   }
 
   // ---------- infantry (drawn facing +x, centred at origin)
+  // WW: the legs' pace (radians per second at the unit's own speed; t is its walk clock, game.js walked()), set per
+  // kind in unit() to the cadence of its oblique gait (speed / stride: long running strides, about one and a half a
+  // second for infantry) where that is calmer than the art's own: both views step alike
+  let WW = 13;
+  const wwCache = {};
+  function stepW(kind, fl) {
+    const chg = kind === "boar" && fl & (1 << 18), key = chg ? "boar|c" : kind;
+    let w = wwCache[key];
+    if (w != null) return w;
+    const d = typeof OB !== "undefined" && OB.UNITS && OB.UNITS[kind], u = window.GAME_DATA.units[kind];
+    if (!d || !u || !d.stride) return 13;
+    const st = typeof d.stride === "function" ? d.stride({ fl: chg ? 1 << 18 : 0 }) : d.stride;
+    return (wwCache[key] = TAU * u.speed * 32 / st);
+  }
   function legs(ctx, t, moving, spread, col) {
-    const s = moving ? Math.sin(t * 13) * 3.2 : 0;
+    const s = moving ? Math.sin(t * WW) * 4.2 : 0;
     ellipse(ctx, s, -spread, 3, 1.8, col || "#2a241d");
     ellipse(ctx, -s, spread, 3, 1.8, col || "#2a241d");
     return s;
   }
   function gait(ctx, t, moving) {          // marching: the shoulders counter-swing against the stride and the body bobs
     if (!moving) return;
-    const c = Math.cos(t * 13), b = 1 + c * c * 0.05;
-    ctx.rotate(-Math.sin(t * 13) * 0.1); ctx.scale(b, b);
+    const c = Math.cos(t * WW), b = 1 + c * c * 0.05;
+    ctx.rotate(-Math.sin(t * WW) * 0.1); ctx.scale(b, b);
   }
   function infantry(ctx, kind, col, t, fl, anim) {
     const moving = fl & 1, firing = fl & 2;
     if (kind === "sprig") {
       // a small bark-skinned wood-sprite in a hood of the owner's colour, a wicker basket on its back
-      const s0 = moving ? Math.sin(t * 15) * 2.4 : 0, h = hit(0.3), wd = wind(cdOf("sprig"), 0.45);
-      line(ctx, 0, -2.2, s0, -4.6, "#3e2c1c", 1.2); line(ctx, 0, 2.2, -s0, 4.6, "#3e2c1c", 1.2);
-      ctx.save(); if (moving) ctx.rotate(-Math.sin(t * 15) * 0.12); ctx.translate(h * 1.8 - wd * 0.6, 0);   // scampering waddle; hops into a jab
+      // it floats: no legs, a soft shadow on the ground apart from the body, which bobs slowly over it and sways as it
+      // drifts, a wisp of root and light trailing behind (the bob: anim, about 1.2 a second on the move)
+      const h = hit(0.3), wd = wind(cdOf("sprig"), 0.45), bob = Math.sin(anim * (moving ? 7.5 : 2.9)), lift = 3.2 + bob * 0.8;
+      // (the art turns with the unit: "down the screen" in its own frame, for the shadow and the lift)
+      const m = ctx.getTransform(), dl = Math.hypot(m.c, m.a) || 1, dx = -m.c / dl, dy = m.a / dl;
+      ctx.fillStyle = `rgba(0,0,0,${0.24 - bob * 0.05})`; ctx.beginPath(); ctx.arc(dx * 1.5, dy * 1.5, 3.6 - bob * 0.3, 0, TAU); ctx.fill();   // the shadow
+      circle(ctx, dx * 1.5, dy * 1.5, 5.4, "rgba(160,230,130,.12)");                                    // its light on the ground
+      ctx.save(); ctx.translate(-dx * lift, -dy * lift);
+      const tw = moving ? Math.sin(anim * 7.5 - 0.6) * 1.4 : Math.sin(anim * 2.9 + 1) * 0.6;           // the wisp, swinging behind
+      const tx = -6.5 + dx * lift * 0.8, ty = tw + dy * lift * 0.8;                                   // its tip hangs toward the ground
+      ctx.strokeStyle = "#3e2c1c"; ctx.lineCap = "round"; ctx.lineWidth = 2.2; ctx.beginPath(); ctx.moveTo(-1.5, 0); ctx.quadraticCurveTo(-4.5, tw * 0.5, tx, ty); ctx.stroke();
+      ctx.lineWidth = 0.8; ctx.strokeStyle = "#5c7a3a"; ctx.beginPath(); ctx.moveTo(-2, -0.4); ctx.quadraticCurveTo(-4.8, tw * 0.5 - 0.4, tx, ty - 0.3); ctx.stroke();
+      ctx.lineCap = "butt";
+      circle(ctx, tx, ty, 2.6, "rgba(160,240,120,.3)"); circle(ctx, tx, ty, 1.2, "rgba(230,255,200,.95)");
+      ctx.save(); if (moving) ctx.rotate(-Math.sin(anim * 7.5) * 0.1); ctx.translate(h * 1.8 - wd * 0.6, 0);   // swaying as it drifts; darts into a jab
       circle(ctx, -4.4, 0, 3.6, org(ctx, -4.4, 0, 3.6, "#9a7a4a"), "#3a2812", 0.7);                            // basket
       ctx.strokeStyle = "rgba(50,34,14,.6)"; ctx.lineWidth = 0.5;
       for (let k = -2; k <= 2; k++) { ctx.beginPath(); ctx.moveTo(-4.4 + k * 1.2, -3.3); ctx.lineTo(-4.4 + k * 1.2, 3.3); ctx.stroke(); }
@@ -2202,6 +2340,7 @@ const R = (() => {
       ellipse(ctx, 3.1, 0, 0.8, 1.3, "#8a6a48");
       ctx.fillStyle = "#4a6232"; ctx.beginPath(); ctx.ellipse(-0.4, 0, 1, 2.4, 0, 0, TAU); ctx.fill();            // leafy crest
       ctx.restore();
+      ctx.restore();
       return;
     }
     if (fl & 32) circle(ctx, 0, 0, 11, "rgba(190,90,220,.25)");
@@ -2214,7 +2353,7 @@ const R = (() => {
       ellipse(ctx, 0, 0, 4.5, 6.2, mix("#6b4a2b", col, 0.5), "#2b1d10", 0.8);         // coveralls in the owner's colour
       line(ctx, -3, -5.5, 2, -5.5, col, 2.2);
       // wrench: hauled back over the shoulder, then brought down on the blow; tinkering jiggle while repairing
-      const w = (h > 0 || wd > 0) ? wd * 1.2 - h * 1.1 : (fl & 64) ? Math.sin(anim * 16) * 0.6 : moving ? Math.sin(t * 13) * 0.35 : 0;
+      const w = (h > 0 || wd > 0) ? wd * 1.2 - h * 1.1 : (fl & 64) ? Math.sin(anim * 16) * 0.6 : moving ? Math.sin(t * WW) * 0.35 : 0;
       if (h > 0) swoosh(ctx, 3, 4.5, 8, 1.2, w, h, 1.6);
       ctx.save(); ctx.translate(3, 4.5); ctx.rotate(w);
       line(ctx, 0, 0, 7, 0, "#9ea0a6", 1.6); circle(ctx, 7.5, 0, 1.6, null, "#9ea0a6", 1.2);
@@ -2243,18 +2382,23 @@ const R = (() => {
       return;
     }
     if (kind === "flamer") {
-      // heavy coat, twin copper fuel tanks on the back, gas mask, flame lance
-      legs(ctx, t, moving, 4.2, "#1d1a16");
+      // made to stand out from the riflemen: a bulky pale asbestos coat (the owner's colour on the shoulder cape and
+      // the tank bands), two big copper fuel tanks across his back, a thick hose to the lance, a pilot light always
+      // burning orange at the nozzle, a heavy hood round a gas mask with glowing eyes
+      legs(ctx, t, moving, 4.4, "#1d1a16");
       const burn = firing || shotAge < 0.35;
       ctx.save(); gait(ctx, t, moving); if (burn) ctx.translate(-0.8 + Math.sin(anim * 31) * 0.3, 0);   // braced against the jet
-      rrect(ctx, -11, -6.5, 7, 5.5, 2.5, metal(ctx, -8, -5, 5, C.copper, "#e6a372", C.copperDark), "#3a1c0b", 0.8);
-      rrect(ctx, -11, 1, 7, 5.5, 2.5, metal(ctx, -8, 3, 5, C.copper, "#e6a372", C.copperDark), "#3a1c0b", 0.8);
-      line(ctx, -6, -1, -6, 1, C.brassDark, 2);
-      ellipse(ctx, -0.5, 0, 6, 8, shade(col, -0.2), "rgba(0,0,0,.6)", 0.9);
-      rrect(ctx, -2, -5, 5, 10, 2, "#4b3621", "#22170c", 0.6);     // leather apron
-      // flame lance
-      line(ctx, -5, 4, 3, 4.5, "#3a3a3a", 1.2);                   // hose
-      ctx.save(); ctx.translate(2, 4.5); ctx.rotate(burn ? Math.sin(anim * 5) * 0.12 : moving ? -0.3 + Math.sin(t * 13) * 0.08 : 0); ctx.translate(-2, -4.5);   // the lance sweeps the jet across the target
+      ellipse(ctx, -0.5, 0, 6.6, 8.4, "#b08c60", "rgba(0,0,0,.6)", 0.9);                               // the coat
+      for (const sy of [-1, 1]) {                                                                       // the tanks
+        const y0 = sy < 0 ? -8.2 : 0.6;
+        rrect(ctx, -13.5, y0, 9, 7.6, 3.6, metal(ctx, -9, y0 + 3.8, 6, C.copper, "#f0b07c", C.copperDark), "#3a1c0b", 0.9);
+        line(ctx, -9.6, y0 + 0.6, -9.6, y0 + 7, shade(col, -0.1), 2.2);                                // the owner's colour band
+        line(ctx, -12, y0 + 0.8, -12, y0 + 6.8, C.brassDark, 1);
+      }
+      circle(ctx, -14.2, 0, 1.8, "#b01810", "#2a0804", 0.6); line(ctx, -15.6, 0, -12.8, 0, "#2a0804", 0.5);   // the valve wheel
+      // the lance on its thick hose
+      ctx.save(); ctx.translate(2, 4.5); ctx.rotate(burn ? Math.sin(anim * 5) * 0.12 : moving ? -0.3 + Math.sin(t * WW) * 0.08 : 0); ctx.translate(-2, -4.5);   // the lance sweeps the jet across the target
+      ctx.strokeStyle = "#2e2a26"; ctx.lineWidth = 2.2; ctx.beginPath(); ctx.moveTo(-6, 5.5); ctx.quadraticCurveTo(-3, 9.5, 2.5, 4.8); ctx.stroke();
       line(ctx, 2, 4.5, 14, 2.5, "#2b2b30", 2.6); rrect(ctx, 12, 1, 4, 3, 1, C.brass); mark(ctx, 16.5, 2.5);
       if (burn) {
         for (let i = 0; i < 7; i++) {
@@ -2262,12 +2406,18 @@ const R = (() => {
           circle(ctx, x, 2.5 + Math.sin(anim * 17 + i * 2.3) * k * 3, r, `rgba(255,${200 - k * 140 | 0},${70 - k * 50 | 0},${0.85 - k * 0.6})`);
         }
         circle(ctx, 17, 2.5, 2.2, "rgba(255,245,200,.95)");
-      } else if ((anim * 7) % 1 < 0.7) circle(ctx, 16.5, 2.5, 1.3, "rgba(120,180,255,.9)"); // pilot light
+      } else {                                                                                            // the pilot light
+        const f = 0.85 + 0.15 * Math.sin(anim * 23);
+        circle(ctx, 17.2, 2.5, 3.2 * f, "rgba(255,140,40,.35)"); circle(ctx, 17, 2.5, 1.7 * f, "rgba(255,190,80,.9)"); circle(ctx, 16.6, 2.5, 0.8, "rgba(150,200,255,.95)");
+      }
       ctx.restore();
-      // gas mask head
-      circle(ctx, 0.5, 0, 4.1, "#2c2b28", "#000", 0.6);
-      circle(ctx, 2.6, -1.6, 1.3, "#9fd3c0", C.brass, 0.8); circle(ctx, 2.6, 1.6, 1.3, "#9fd3c0", C.brass, 0.8);
-      circle(ctx, 4.6, 0, 1.6, C.iron, "#111", 0.6);
+      // the owner's colour on a cape across the shoulders, then the hood and the mask
+      ctx.fillStyle = col; ctx.strokeStyle = "rgba(0,0,0,.55)"; ctx.lineWidth = 0.8;
+      ctx.beginPath(); ctx.ellipse(-1.2, 0, 4.2, 7.2, 0, Math.PI * 0.5, Math.PI * 1.5); ctx.ellipse(-0.4, 0, 2.2, 7.2, 0, Math.PI * 1.5, Math.PI * 0.5, true); ctx.closePath(); ctx.fill(); ctx.stroke();
+      circle(ctx, -0.2, 0, 4.9, "#a07c52", "#1a0e06", 0.8);                                             // the hood
+      circle(ctx, 1.2, 0, 3.4, "#2c2b28");                                                               // the mask
+      for (const sy of [-1.5, 1.5]) { circle(ctx, 2.8, sy, 1.35, "#ffb050", C.brass, 0.8); circle(ctx, 2.8, sy, 2.2, "rgba(255,160,60,.25)"); }
+      circle(ctx, 4.7, 0, 1.5, C.iron, "#111", 0.6);
       ctx.restore();
       return;
     }
@@ -2325,7 +2475,7 @@ const R = (() => {
       ctx.save(); gait(ctx, t, moving);
       ellipse(ctx, 0, 0, 4.8, 6.6, "#e8e2cf", "rgba(0,0,0,.4)", 0.8);
       ctx.save(); ctx.beginPath(); ctx.ellipse(0, 0, 4.8, 6.6, 0, 0, TAU); ctx.clip(); ctx.fillStyle = col; ctx.fillRect(-1.2, -7, 3, 14); ctx.restore();   // team tabard
-      const bag = moving ? Math.sin(t * 13) * 1.2 : 0;
+      const bag = moving ? Math.sin(t * WW) * 1.2 : 0;
       rrect(ctx, -2 + bag, 5, 6, 4, 1, "#3d2a18", C.brass, 0.7);
       if (healing) {
         const r = Math.sin(anim * 6) * 0.8;
@@ -2726,14 +2876,14 @@ const R = (() => {
       const pulse = 0.6 + 0.4 * Math.sin(anim * 3), cast = Math.max(hit(0.9), firing ? 0.7 : 0);
       legs(ctx, t, moving, 2.6, "#7a7262");
       ctx.save(); gait(ctx, t, moving);
-      const hem = Math.sin(anim * 2) * 0.6 + (moving ? Math.sin(t * 13) * 1.2 : 0), hx = moving ? -10.5 : -9;
+      const hem = Math.sin(anim * 2) * 0.6 + (moving ? Math.sin(t * WW) * 1.2 : 0), hx = moving ? -10.5 : -9;
       ctx.beginPath(); ctx.moveTo(2, -4.5); ctx.quadraticCurveTo(-6, -7.5, hx, hem); ctx.quadraticCurveTo(-6, 7.5, 2, 4.5); ctx.closePath();
       ctx.fillStyle = org(ctx, -3, 0, 8, "#cdc3a8"); ctx.fill(); ctx.strokeStyle = "#6a624e"; ctx.lineWidth = 0.7; ctx.stroke();   // trailing robe
       ctx.fillStyle = org(ctx, 0, 0, 6, cloak); ctx.beginPath(); ctx.moveTo(2.4, -4.4); ctx.lineTo(-4, -2.2 + hem * 0.3); ctx.lineTo(-4, 2.2 + hem * 0.3); ctx.lineTo(2.4, 4.4); ctx.lineTo(0.5, 0); ctx.closePath(); ctx.fill();   // stole
       // staff thrust up and forward while casting; the lantern swings on its cord and flares
       const sx = 12 + cast * 3, sy = 5 - cast * 4.5;
       line(ctx, -1, 5, sx, sy, "#5a4028", 1.3);
-      const lx = sx + Math.sin(anim * 2.1) * 0.8 + (moving ? Math.sin(t * 13 + 1) * 1.6 : 0), ly = sy + 2.5 - cast * 1.5;
+      const lx = sx + Math.sin(anim * 2.1) * 0.8 + (moving ? Math.sin(t * WW + 1) * 1.6 : 0), ly = sy + 2.5 - cast * 1.5;
       line(ctx, sx, sy, lx, ly, "#3a2a1a", 0.7);
       const glow = Math.min(1, 0.7 + 0.3 * pulse + cast * 0.3);
       rrect(ctx, lx - 1.4, ly - 0.2, 2.8, 3.4, 0.8, `rgba(255,236,170,${glow})`, "#7a6030", 0.6);
@@ -2781,7 +2931,7 @@ const R = (() => {
       legs(ctx, t, moving, 3, "#1c1e24");
       const h = hit(0.45);
       ctx.save(); gait(ctx, t, moving); ctx.translate(h * 1.2, 0);
-      const hem = Math.sin(anim * 2.4) * 0.6 + (moving ? Math.sin(t * 13) * 1.3 : 0) + h * Math.sin(anim * 30) * 0.8;   // robe whips in the static
+      const hem = Math.sin(anim * 2.4) * 0.6 + (moving ? Math.sin(t * WW) * 1.3 : 0) + h * Math.sin(anim * 30) * 0.8;   // robe whips in the static
       ctx.beginPath(); ctx.moveTo(2, -4.6); ctx.quadraticCurveTo(-6, -7, moving ? -10 : -8.5, hem); ctx.quadraticCurveTo(-6, 7, 2, 4.6); ctx.closePath();
       ctx.fillStyle = org(ctx, -3, 0, 8, shade(col, -0.3)); ctx.fill(); ctx.strokeStyle = cloakDk; ctx.lineWidth = 0.7; ctx.stroke();
       circle(ctx, 0, 0, 4.2, org(ctx, 0, 0, 4.2, "#6e6a62"));                                             // fur mantle
@@ -3091,7 +3241,7 @@ const R = (() => {
     }
     if (kind === "boar") {
       // a heavy wild boar: bristling black mane set with thorn-quills, curved tusks, a fringed saddle-cloth in the owner's colour
-      const charge = fl & (1 << 18), g = t * (charge ? 17 : 11), sw = moving || charge ? Math.sin(g) : 0;
+      const charge = fl & (1 << 18), g = t * (charge ? Math.min(17, stepW("boar", fl)) : 11), sw = moving || charge ? Math.sin(g) : 0;
       const cd = cdOf("boar"), h = hit(0.32), wd = wind(cd, 0.45), side = (Math.floor((anim - shotAge) / cd + 0.5) & 1) ? 1 : -1;
       for (const [x, sd, ph] of [[7, -1, sw], [7, 1, -sw], [-7, -1, -sw], [-7, 1, sw]]) { line(ctx, x, sd * 5.5, x + ph * (charge ? 4 : 3), sd * 8.6, "#24180e", 3); ellipse(ctx, x + ph * (charge ? 4 : 3), sd * 9, 1.6, 1.2, "#140c06"); }
       ctx.save(); if (sw) ctx.rotate(Math.sin(g * 2) * 0.03); ctx.translate(-wd * 1.2 + h * 1.5, 0);      // a rolling trot; rocks back, then drives in
@@ -3275,6 +3425,22 @@ const R = (() => {
     const a = landed ? 1 - k : k;
     return a * a * (3 - 2 * a);
   }
+  // which way a dragon is turning ("R" right, "L" left, "" straight), from how fast its drawn heading turns (rad/s,
+  // eased): both views bank it into the turn, the head leading round and the tail swinging wide. A margin either side
+  // keeps it from flickering between the banked and the level drawing on a gentle curve.
+  function dragonTurn(e) {
+    const now = performance.now(), f = e.face || 0;
+    if (e._tf == null) { e._tf = f; e._tt = now; e._tr = 0; e._bk = 0; }
+    const dt = (now - e._tt) / 1000;
+    if (dt > 0.012) {                                                  // (once a frame, however often it is asked)
+      let da = f - e._tf; while (da > Math.PI) da -= TAU; while (da < -Math.PI) da += TAU;
+      const r = Math.max(-4, Math.min(4, da / dt));
+      e._tr += (r - e._tr) * Math.min(1, dt * 6); e._tf = f; e._tt = now;
+      const was = e._bk;
+      e._bk = e._tr > (was > 0 ? 0.3 : 0.55) ? 1 : e._tr < -(was < 0 ? 0.3 : 0.55) ? -1 : 0;
+    }
+    return e._bk > 0 ? "R" : e._bk < 0 ? "L" : "";
+  }
   function bossAge(i) {
     // seconds since gun i last fired (0 = the main gun), from the snapshot timers
     const wf = bossE && bossE.ab && bossE.ab.wf;
@@ -3342,20 +3508,31 @@ const R = (() => {
         ctx.beginPath(); for (let i = 0; i <= 48; i++) { const a = i / 48 * TAU, r2 = R - 6 + Math.sin(a * 9 + er * 20) * 3; i ? ctx.lineTo(Math.cos(a) * r2, Math.sin(a) * r2) : ctx.moveTo(Math.cos(a) * r2, Math.sin(a) * r2); } ctx.stroke();
       }
     }
-    const sc = 0.92 + 0.12 * alt;
+    // a boss: drawn a quarter bigger than its body (it reads larger than a Roc and the Dreadnought); turning, it banks
+    // into the turn (the inner wing dips and shortens as seen from above), the head leads round and the tail swings wide
+    const sc = (0.92 + 0.12 * alt) * 1.25;
+    if (bossE) dragonTurn(bossE);
+    const bank = bossE ? Math.max(-1, Math.min(1, (bossE._tr || 0) / 1.2)) * (landed ? 0.5 : 1) : 0;
     ctx.save(); ctx.scale(sc, sc);
-    // ---- tail: a sinuous taper ending in a team-coloured spade
+    // ---- tail: a sinuous taper ending in a team-coloured spade, a row of horn spines down it
     const N = 12, sway = landed ? 1 : 0.55;
     const tp = [];
-    for (let i = 0; i <= N; i++) tp.push([-16 - i * 4.4, Math.sin(t * 1.7 - i * 0.48) * i * 0.55 * sway]);
+    for (let i = 0; i <= N; i++) tp.push([-16 - i * 4.4, Math.sin(t * 1.7 - i * 0.48) * i * 0.55 * sway - bank * i * i * 0.07]);
     ctx.beginPath();
     for (let i = 0; i <= N; i++) { const w = 10 * (1 - i / N) + 1.2; ctx.lineTo(tp[i][0], tp[i][1] - w); }
     for (let i = N; i >= 0; i--) { const w = 10 * (1 - i / N) + 1.2; ctx.lineTo(tp[i][0], tp[i][1] + w); }
     ctx.closePath();
     const tg = ctx.createLinearGradient(0, -8, 0, 8); tg.addColorStop(0, shade(base, 0.15)); tg.addColorStop(0.5, base); tg.addColorStop(1, dark);
     ctx.fillStyle = tg; ctx.fill(); ctx.strokeStyle = "rgba(10,8,6,.8)"; ctx.lineWidth = 0.9; ctx.stroke();
+    ctx.strokeStyle = "rgba(8,6,4,.35)"; ctx.lineWidth = 0.6;                       // scale rows across it
+    for (let i = 1; i < N; i++) { const w = 10 * (1 - i / N) + 1.2; ctx.beginPath(); ctx.moveTo(tp[i][0] + 1.2, tp[i][1] - w * 0.8); ctx.quadraticCurveTo(tp[i][0] - 1.4, tp[i][1], tp[i][0] + 1.2, tp[i][1] + w * 0.8); ctx.stroke(); }
     ctx.beginPath(); ctx.moveTo(tp[0][0], tp[0][1]); for (let i = 1; i <= N; i++) ctx.lineTo(tp[i][0], tp[i][1]);
     ctx.strokeStyle = alpha(col, 0.85); ctx.lineWidth = 1.6; ctx.stroke();
+    for (let i = 1; i < N - 1; i += 1) {                                              // spines along the ridge
+      const [x, y] = tp[i], s2 = 2.2 - i * 0.12;
+      ctx.beginPath(); ctx.moveTo(x + s2, y - s2 * 0.45); ctx.lineTo(x - s2 * 1.3, y); ctx.lineTo(x + s2, y + s2 * 0.45); ctx.closePath();
+      ctx.fillStyle = mix(horn, col, 0.3); ctx.fill(); ctx.strokeStyle = "rgba(20,12,6,.6)"; ctx.lineWidth = 0.5; ctx.stroke();
+    }
     const te = tp[N], tq = tp[N - 1], ta = Math.atan2(te[1] - tq[1], te[0] - tq[0]);
     ctx.save(); ctx.translate(te[0], te[1]); ctx.rotate(ta);
     ctx.beginPath(); ctx.moveTo(-2, 0); ctx.lineTo(4, -6); ctx.lineTo(11, 0); ctx.lineTo(4, 6); ctx.closePath();
@@ -3365,7 +3542,7 @@ const R = (() => {
     const beat = alt > 0.05 ? Math.sin(t * (trans ? 6.8 : 2.6)) : 0;
     const open = 0.16 + 0.84 * alt;
     for (const sd of [-1, 1]) {
-      const span = (10 + 61 * open) * (1 - 0.24 * Math.max(0, -beat) * alt) + 5 * beat * alt * (trans ? 1.4 : 1);
+      const span = ((10 + 61 * open) * (1 - 0.24 * Math.max(0, -beat) * alt) + 5 * beat * alt * (trans ? 1.4 : 1)) * (1 - (sd * bank > 0 ? 0.24 : 0.04) * Math.abs(bank));
       const back = (1 - open) * 34;
       const sh = [7, sd * 8], wr = [11 - back * 0.9 + beat * 3 * alt, sd * span * 0.5];
       const tips = [[wr[0] - 9 - back * 0.8, sd * span], [wr[0] - 22 - back * 0.6, sd * span * 0.9],
@@ -3387,7 +3564,7 @@ const R = (() => {
       ctx.fillStyle = "rgba(255,230,190,.12)"; ctx.beginPath(); ctx.ellipse(wr[0] - 8, wr[1] * 0.85, 10, span * 0.18, 0.3 * sd, 0, TAU); ctx.fill();
       ctx.restore();
       ctx.strokeStyle = "rgba(14,8,6,.8)"; ctx.lineWidth = 0.9; ctx.stroke(wp);
-      for (const q of tips) line(ctx, wr[0], wr[1], q[0], q[1], dark, 1.8);           // finger bones
+      for (const q of tips) { line(ctx, wr[0], wr[1], q[0], q[1], dark, 1.8); line(ctx, (wr[0] * 2 + q[0]) / 3, (wr[1] * 2 + q[1]) / 3, q[0], q[1], alpha(shade(base, 0.25), 0.6), 0.6); circle(ctx, (wr[0] + q[0]) / 2, (wr[1] + q[1]) / 2, 1.1, dark); }   // finger bones, a knuckle on each
       line(ctx, sh[0], sh[1], wr[0], wr[1], dark, 4.2); line(ctx, sh[0], sh[1], wr[0], wr[1], shade(base, 0.2), 2);   // arm, lit along its top
       ctx.beginPath(); ctx.moveTo(wr[0], wr[1]); ctx.quadraticCurveTo(wr[0] + 5, wr[1] + sd * 1, wr[0] + 6, wr[1] - sd * 3); ctx.strokeStyle = horn; ctx.lineWidth = 1.4; ctx.stroke();   // wrist claw
     }
@@ -3421,12 +3598,12 @@ const R = (() => {
     }
     // ---- neck and head (the jaws part to breathe fire or roar)
     const hsway = Math.sin(t * 1.3) * 2.2 * (1 - breath);
-    const hx = 31 + breath * 4 + roar * 3, hy = hsway;
+    const hx = 31 + breath * 4 + roar * 3 - Math.abs(bank) * 1.5, hy = hsway + bank * 6;
     ctx.beginPath(); ctx.moveTo(11, -8); ctx.quadraticCurveTo(22, -6 + hy * 0.5, hx - 4, hy - 5); ctx.lineTo(hx - 4, hy + 5); ctx.quadraticCurveTo(22, 6 + hy * 0.5, 11, 8); ctx.closePath();
     ctx.fillStyle = org(ctx, 18, -2, 12, base); ctx.fill(); ctx.strokeStyle = "rgba(10,7,5,.85)"; ctx.lineWidth = 0.9; ctx.stroke();
     ctx.beginPath(); ctx.moveTo(12, 0); ctx.quadraticCurveTo(22, hy * 0.5, hx - 4, hy); ctx.strokeStyle = alpha(col, 0.8); ctx.lineWidth = 1.8; ctx.stroke();
     if (windup > 0 || breath > 0) halo(ctx, hx - 6, hy, 11, "255,170,60", 0.5 * Math.max(windup, breath));
-    ctx.save(); ctx.translate(hx, hy); ctx.scale(1 + roar * 0.08, 1 + roar * 0.08);
+    ctx.save(); ctx.translate(hx, hy); ctx.rotate(bank * 0.3); ctx.scale(1 + roar * 0.08, 1 + roar * 0.08);
     const jaw = Math.min(1, Math.max(breath * 1.1, roar * 1.3, windup * 0.25));
     if (jaw > 0.05) {                                                                // the maw: embers and a glowing throat
       const mg = ctx.createRadialGradient(9, 0, 1, 9, 0, 12);
@@ -3449,7 +3626,7 @@ const R = (() => {
       ctx.restore();
     }
     ctx.restore();
-    if (breath > 0) flameJet(ctx, hx + 18, hy, 0, landed ? 130 : 96, landed ? 46 : 28, breath, t);
+    if (breath > 0) flameJet(ctx, hx + 18, hy, 0, landed ? 108 : 80, landed ? 40 : 24, breath, t);   // (the same length on screen as before the art grew)
     ctx.restore();
   }
 
@@ -3691,7 +3868,7 @@ const R = (() => {
   }
 
   function bossIcon(ctx, kind, col, size) {
-    ctx.scale(size / (kind === "dragon" ? 120 : 132), size / (kind === "dragon" ? 120 : 132));
+    ctx.scale(size / (kind === "dragon" ? 150 : 132), size / (kind === "dragon" ? 150 : 132));     // (the dragon art is drawn a quarter over its body)
     ctx.rotate(-Math.PI / 2 + 0.5);
     if (kind === "dragon") { ctx.translate(10, 0); dragon(ctx, col, 0.4, 0, 0); }
     else { ctx.translate(-6, 0); landship(ctx, col, 0.6, 0, 0); }
@@ -4292,6 +4469,7 @@ const R = (() => {
 
   function unit(ctx, kind, col, t, fl, anim, trel) {
     lightFrom(ctx);
+    WW = Math.min(13, stepW(kind, fl));
     unitBody(ctx, kind, col, t, fl, anim, trel);
     LX = LY = -0.35; LQ = 0;
   }
@@ -6142,14 +6320,16 @@ const R = (() => {
       // a stone garrison: crenellated walls, squat corner turrets, an iron-gated arch and a drill yard
       const x = 8, w = s - 16, top = 18, d = 48, h = 26, front = top + d - h;
       rrect(ctx, 6, top + d + 2, s - 12, s - top - d - 6, 3, "#a89470", "#6d5a34", 1);   // drill yard
-      // recruits on the drill yard: standing easy while idle, marching up and down in step while it trains
-      const mx = work ? Math.sin(t * 0.9) * 9 : 0;
-      for (let i = 0; i < 4; i++) for (let j = 0; j < 2; j++) {
-        const px = 22 + i * 10 + mx, py = top + d + 10 + j * 8 - (work ? Math.abs(Math.sin(t * 6 + j)) * 1.2 : 0);
-        circle(ctx, px, py, 2.2, col, "#000", 0.5); circle(ctx, px + 0.4, py - 0.6, 1.2, "#1f2233");
-        if (work) line(ctx, px + 1.6, py - 0.5, px + 3.2, py - 3.4, "#3a2a18", 0.8);                  // shouldered rifles
+      // the drill yard's kit (no little men: they looked silly beside the units): two straw butts with painted rings
+      // and three practice dummies that rock on their posts while it trains
+      for (const bx of [20, 30]) { circle(ctx, bx, top + d + 9, 3.4, "#c8a860", "#3a2a18", 0.6); circle(ctx, bx, top + d + 9, 2.2, "#b8302a"); circle(ctx, bx, top + d + 9, 1, "#efe6cc"); }
+      for (let i = 0; i < 3; i++) {
+        const px = 42 + i * 9, py = top + d + 18, ph = (t * 0.9 + i / 3) % 1, k = work ? Math.exp(-ph * 6) * Math.sin(ph * 34) * 0.3 : 0;
+        ctx.save(); ctx.translate(px, py); ctx.rotate(k);
+        line(ctx, -3.4, -7, 3.4, -7, "#4a3420", 1); line(ctx, 0, 0, 0, -9, "#4a3420", 1.2);
+        ellipse(ctx, 0, -5, 2.4, 3, "#b8a070", "#3a2a18", 0.6); circle(ctx, 0, -9.2, 1.3, "#c0a878", "#3a2a18", 0.5); circle(ctx, 0, -5, 1.1, "#b8302a");
+        ctx.restore();
       }
-      if (work) { const sx = 16 + mx * 0.6; circle(ctx, sx, top + d + 14, 2.4, mix(col, "#000", 0.3), "#000", 0.5); circle(ctx, sx, top + d + 13.4, 1.3, "#5a1a10"); }   // the drill sergeant
       shadow3(ctx, x, top, w, d, 34);
       // the walls run all the way round: rear wall with its own turrets, side wall-walks, and a slate-roofed
       // barrack hall standing inside the courtyard, so the back reads as more of the same fortress
@@ -6473,11 +6653,20 @@ const R = (() => {
     return smoke;
   }
 
+  // a Concord building's scaffold while it is built (ctx at its corner, p 0..1): standards, ledgers and braces rising
+  // with the work, and plank decks on alternate lifts once it is under way; it stands to the end and goes all at once
+  // when the building is finished (game.js consDone: dust and falling planks)
   function scaffold(ctx, s, p) {
     ctx.save();
     ctx.globalAlpha = 0.9;
-    ctx.strokeStyle = "#9a7146"; ctx.lineWidth = 2;
     const top = s - (s * 0.9) * Math.max(0.25, p);
+    if (p > 0.25) for (let y = s - 14, i = 0; y >= top + 2; y -= 12, i++) {
+      if (i % 2) continue;
+      ctx.fillStyle = "rgba(40,26,12,.35)"; ctx.fillRect(4, y + 1.5, s - 8, 3.4);
+      ctx.fillStyle = "#c09860"; ctx.fillRect(4, y - 1.5, s - 8, 3.4);
+      ctx.fillStyle = "rgba(90,60,30,.5)"; for (let x = 10; x < s - 6; x += 9) ctx.fillRect(x, y - 1.5, 0.7, 3.4);
+    }
+    ctx.strokeStyle = "#9a7146"; ctx.lineWidth = 2;
     for (let x = 4; x <= s - 4; x += 16) { ctx.beginPath(); ctx.moveTo(x, top); ctx.lineTo(x, s - 2); ctx.stroke(); }
     for (let y = s - 2; y >= top; y -= 12) { ctx.beginPath(); ctx.moveTo(4, y); ctx.lineTo(s - 4, y); ctx.stroke(); }
     ctx.strokeStyle = "#6e4c2c"; ctx.lineWidth = 1;
@@ -7198,7 +7387,7 @@ const R = (() => {
     for (let y = 0; y < gh; y++) { const cy = Math.floor(y / c) * w; for (let x = 0; x < gw; x++) if (data[(y * gw + x) * 4 + 3]) bits[cy + Math.floor(x / c)] = 1; }
     return { w, h, bits };
   }
-  return { TILT, glowCellsOf, setBoss: bossSet, setRiderAge: (a) => { riderAge = a; }, setShotAge: (a) => { shotAge = a; }, setAim: (rel, age) => { aimRel = rel; aimAge = age; }, bloomLayer, bloomDraw, terrain, obTree, mapPreview, minimap, coal, vent, unit, unitScale, muzzleOf, unitDecor, airShadow, hpBar, scorchSprite, wreck, building, scaffold, icon, resIcon, circle, ellipse, line, rrect, gear, shade, C, TAU };
+  return { TILT, glowCellsOf, setBoss: bossSet, dragonTurn, setRiderAge: (a) => { riderAge = a; }, setShotAge: (a) => { shotAge = a; }, setAim: (rel, age) => { aimRel = rel; aimAge = age; }, bloomLayer, bloomDraw, terrain, obTree, mapPreview, minimap, coal, vent, unit, unitScale, muzzleOf, unitDecor, airShadow, hpBar, scorchSprite, wreck, building, scaffold, icon, resIcon, circle, ellipse, line, rrect, gear, shade, C, TAU };
 })();
 
 // ---------- co-op missions: the rail lines, painted as their own layer onto a finished terrain canvas (game.js
@@ -7417,4 +7606,195 @@ R.portrait = function (ctx, S, t, mood, talk) {
   ctx.restore();
   // a brass frame
   ctx.strokeStyle = "#c9a44a"; ctx.lineWidth = 2 * k; ctx.strokeRect(k, k, S - 2 * k, S - 2 * k);
+};
+
+// ------------------------------------------------------------------------------------------------ Call Lightning
+// The Stormcaller's storm (game.js keeps them in G.storms from the "storm" event: {x, y, r, t0, warn, dur, boltT}, ms):
+// the cloud gathers over the spot through the warning, hangs there churning while the pulses strike (each "bolt" event
+// sets boltT and lights it from inside) and thins away after the last one. stormGround is its mark on the ground
+// (under units, both views); stormCloud the cloud itself (over units), h px above the ground point (the oblique
+// view hangs it higher, as everything with height rises up the screen there) and `a` its strongest opacity.
+R.stormPhase = function (s, now) {
+  const age = now - s.t0, end = s.warn + s.dur, tail = 700;
+  if (age < 0 || age > end + tail) return null;
+  const grow = Math.min(1, age / Math.max(1, s.warn));
+  const fade = age > end ? 1 - (age - end) / tail : 1;
+  const since = s.boltT ? now - s.boltT : 1e9;
+  return { age, grow, fade, live: age >= s.warn && age <= end + 150, flash: since < 300 ? 1 - since / 300 : 0 };
+};
+R.stormGround = function (ctx, s, now) {
+  const ph = R.stormPhase(s, now);
+  if (!ph || !(ph.age >= s.warn)) return;
+  const TAU = Math.PI * 2, t = now / 1000, a = ph.fade, r = s.r;
+  ctx.save();
+  // the struck ground: a cold blue sheen inside, brightest just after each strike
+  const g = ctx.createRadialGradient(s.x, s.y, r * 0.1, s.x, s.y, r);
+  g.addColorStop(0, `rgba(160,190,255,${(0.16 + 0.3 * ph.flash) * a})`);
+  g.addColorStop(0.85, `rgba(90,120,230,${(0.14 + 0.16 * ph.flash) * a})`);
+  g.addColorStop(1, "rgba(90,120,220,0)");
+  ctx.fillStyle = g; ctx.beginPath(); ctx.arc(s.x, s.y, r, 0, TAU); ctx.fill();
+  // the edge: a crackling ring (where the storm bites) that jitters as the charge runs round it
+  ctx.lineWidth = 2; ctx.strokeStyle = `rgba(200,222,255,${(0.7 + 0.3 * ph.flash) * a})`;
+  ctx.beginPath();
+  const n = 40;
+  for (let i = 0; i <= n; i++) {
+    const ang = i / n * TAU, j = Math.sin(i * 7.7 + t * 23) * 1.6 + Math.sin(i * 3.1 - t * 17) * 1.1;
+    const px = s.x + Math.cos(ang) * (r + j), py = s.y + Math.sin(ang) * (r + j);
+    if (i) ctx.lineTo(px, py); else ctx.moveTo(px, py);
+  }
+  ctx.stroke();
+  ctx.lineWidth = 5; ctx.strokeStyle = `rgba(120,150,255,${0.16 * a})`; ctx.beginPath(); ctx.arc(s.x, s.y, r, 0, TAU); ctx.stroke();
+  // sparks crawling over the ground, forked, for a moment after each strike and now and then between
+  const crawl = ph.flash > 0 ? ph.flash : (Math.sin(t * 13 + s.x) > 0.85 ? 0.5 : 0);
+  if (crawl > 0) {
+    ctx.lineWidth = 1.1; ctx.strokeStyle = `rgba(225,235,255,${0.8 * crawl * a})`;
+    for (let k = 0; k < 5; k++) {
+      const a0 = k * 1.26 + Math.floor(t * 9) * 0.7, r0 = r * (0.15 + 0.15 * (k % 3));
+      let px = s.x + Math.cos(a0) * r0, py = s.y + Math.sin(a0) * r0;
+      ctx.beginPath(); ctx.moveTo(px, py);
+      for (let q = 1; q <= 4; q++) {
+        const aa = a0 + Math.sin(k * 5.3 + q * 2.1 + Math.floor(t * 9)) * 0.6, rr = r0 + q * r * 0.17;
+        px = s.x + Math.cos(aa) * rr; py = s.y + Math.sin(aa) * rr; ctx.lineTo(px, py);
+      }
+      ctx.stroke();
+    }
+  }
+  ctx.restore();
+};
+R.stormCloud = function (ctx, s, now, h, amax) {
+  const ph = R.stormPhase(s, now);
+  if (!ph) return;
+  const TAU = Math.PI * 2, t = now / 1000;
+  const a = Math.max(0, Math.min(1, ph.grow * ph.fade)) * amax;
+  const cx = s.x, cy = s.y - h, rx = s.r * (0.8 + 0.55 * ph.grow), ry = rx * (h > 40 ? 0.5 : 0.85);
+  const fl = ph.flash;
+  ctx.save();
+  // the light of a strike inside it, under the billows
+  if (fl > 0) {
+    const gl = ctx.createRadialGradient(cx, cy + ry * 0.2, 2, cx, cy + ry * 0.2, rx * 1.3);
+    gl.addColorStop(0, `rgba(230,240,255,${(h > 40 ? 0.5 : 0.22) * fl * a})`); gl.addColorStop(1, "rgba(160,190,255,0)");
+    ctx.fillStyle = gl; ctx.beginPath(); ctx.ellipse(cx, cy + ry * 0.2, rx * 1.3, ry * 1.3, 0, 0, TAU); ctx.fill();
+  }
+  // billows of slate cloud turning slowly round the middle, darker underneath
+  for (let i = 0; i < 16; i++) {
+    const ang = i * 2.39 + t * (i % 2 ? 0.45 : -0.32), d = 0.1 + (i % 4) * 0.25;
+    const px = cx + Math.cos(ang) * rx * d, py = cy + Math.sin(ang) * ry * d;
+    const pr = rx * (0.4 + 0.1 * Math.sin(t * 1.4 + i * 1.7));
+    const lit = fl * (1 - d * 0.6);
+    const g = ctx.createRadialGradient(px, py - pr * 0.25, pr * 0.1, px, py, pr);
+    g.addColorStop(0, `rgba(${92 + lit * 150 | 0},${100 + lit * 145 | 0},${128 + lit * 120 | 0},${0.75 * a})`);
+    g.addColorStop(0.7, `rgba(${44 + lit * 90 | 0},${48 + lit * 90 | 0},${68 + lit * 100 | 0},${0.55 * a})`);
+    g.addColorStop(1, "rgba(30,34,52,0)");
+    ctx.fillStyle = g; ctx.beginPath(); ctx.ellipse(px, py, pr, pr * (ry / rx) * 1.15, 0, 0, TAU); ctx.fill();
+  }
+  // the charge in it: thin arcs flickering between billows (brighter through each strike)
+  if (ph.age > s.warn * 0.4) {
+    const k = Math.floor(t * 12);
+    ctx.lineWidth = 1; ctx.strokeStyle = `rgba(200,220,255,${(0.35 + 0.6 * fl) * a})`;
+    for (let i = 0; i < 3; i++) {
+      if (((k + i * 3) % 5) > 1 && fl < 0.2) continue;
+      const a0 = (k * 1.7 + i * 2.1) % TAU;
+      let px = cx + Math.cos(a0) * rx * 0.5, py = cy + Math.sin(a0) * ry * 0.5;
+      ctx.beginPath(); ctx.moveTo(px, py);
+      for (let q = 1; q <= 3; q++) { px += Math.cos(a0 + 1.9 + q) * rx * 0.22; py += Math.sin(a0 + 1.4 + q * 1.3) * ry * 0.22; ctx.lineTo(px, py); }
+      ctx.stroke();
+    }
+  }
+  ctx.restore();
+};
+
+// ------------------------------------------------------------------------------------------------ Thornwall
+// The Lumen Oracle's Thornwall, a force field of briars (game.js keeps them in G.fields from snapshot.fd: {id, x, y,
+// r, born, end, dur}, ms): a ring of thorny canes round the circle no ground unit may enter, under a faint dome of
+// fey light. It springs up out of the ground in a quarter of a second, stands green and lit, and withers as its time
+// runs out (the canes brown and sag, the light fails) before it sinks away. ob: the oblique view (the canes and the
+// dome stand up the screen, the far half drawn first so the near canes cover the dome's foot).
+R.thornField = function (ctx, f, now, ob) {
+  const TAU = Math.PI * 2, C = 0.643;
+  const left = Math.max(0, f.end - now), life = Math.max(0, Math.min(1, left / Math.max(1, f.dur)));
+  const rise = Math.max(0, Math.min(1, (now - f.born) / 260)), sink = Math.min(1, left / 450);
+  const grow = Math.min(rise, sink);
+  if (grow <= 0) return;
+  const wither = life < 0.4 ? 1 - life / 0.4 : 0;         // 0 while green, 1 when spent
+  const mix = (a, b, k) => a.map((v, i) => Math.round(v + (b[i] - v) * k));
+  const cane = mix([70, 96, 42], [112, 84, 48], wither), dark = mix([26, 36, 18], [52, 36, 20], wither);
+  const thorn = mix([224, 238, 180], [180, 152, 112], wither), leaf = mix([110, 182, 76], [156, 124, 62], wither);
+  const bloom = mix([236, 170, 236], [170, 130, 120], wither);
+  const rgb = (c, a) => `rgba(${c[0]},${c[1]},${c[2]},${a})`;
+  const t = now / 1000, r = f.r, H = (ob ? 22 * C : 9) * grow * (1 - 0.4 * wither);
+  const seed = (f.id || 1) * 12.9898;
+  const rnd = (i) => { const v = Math.sin(seed + i * 78.233) * 43758.5453; return v - Math.floor(v); };
+  const glow = (1 - wither * 0.85) * grow;
+  ctx.save();
+  // the ward over the ground: a faint bubble of fey light, brightest at its rim, so the whole circle reads as closed
+  const g = ctx.createRadialGradient(f.x, f.y, r * 0.15, f.x, f.y, r);
+  g.addColorStop(0, `rgba(190,255,180,${0.06 * glow})`); g.addColorStop(0.75, `rgba(150,235,150,${0.13 * glow})`); g.addColorStop(1, `rgba(215,255,200,${0.3 * glow})`);
+  ctx.fillStyle = g; ctx.beginPath(); ctx.arc(f.x, f.y, r, 0, TAU); ctx.fill();
+  // canes: two rings of arching briars rooted round the edge (the outer tall, the inner short), thorns, leaves and
+  // a few pale flowers along them
+  const canes = [];
+  const n = Math.max(16, Math.round(r / 2.6));
+  for (let ring = 0; ring < 2; ring++) {
+    const m = ring ? Math.round(n * 0.5) : n;
+    for (let i = 0; i < m; i++) {
+      const q = i + ring * 100;
+      const a0 = (i + rnd(q) * 0.6) / m * TAU, a1 = a0 + (1.6 + rnd(q + 50) * 1.6) / m * TAU;
+      const base = ring ? 0.8 : 0.95;
+      canes.push({ a0, a1, rr0: r * (base + 0.1 * rnd(q + 9)), rr1: r * (base + 0.1 * rnd(q + 19)), h: H * (ring ? 0.55 : 1) * (0.75 + 0.5 * rnd(q + 3)),
+                   front: Math.sin((a0 + a1) / 2) > 0, ring, q });
+    }
+  }
+  const drawCane = (c) => {
+    const x0 = f.x + Math.cos(c.a0) * c.rr0, y0 = f.y + Math.sin(c.a0) * c.rr0;
+    const x1 = f.x + Math.cos(c.a1) * c.rr1, y1 = f.y + Math.sin(c.a1) * c.rr1;
+    const am = (c.a0 + c.a1) / 2, rm = (c.rr0 + c.rr1) / 2 * (ob ? 1.0 : 1.06);
+    const lift = c.h * 2 * (1 - wither * 0.55);
+    const mx = f.x + Math.cos(am) * rm, my = f.y + Math.sin(am) * rm - lift;
+    ctx.beginPath(); ctx.moveTo(x0, y0); ctx.quadraticCurveTo(mx, my, x1, y1);
+    ctx.strokeStyle = rgb(dark, 0.92 * grow); ctx.lineWidth = c.ring ? 3.2 : 4.4; ctx.stroke();
+    ctx.strokeStyle = rgb(cane, grow); ctx.lineWidth = c.ring ? 1.7 : 2.4; ctx.stroke();
+    ctx.strokeStyle = rgb(mix(cane, [230, 255, 190], 0.3), 0.35 * grow); ctx.lineWidth = 0.6; ctx.stroke();      // the light catching it
+    for (let k = 1; k < 6; k++) {
+      const u = k / 6, iu = 1 - u;
+      const px = iu * iu * x0 + 2 * iu * u * mx + u * u * x1, py = iu * iu * y0 + 2 * iu * u * my + u * u * y1;
+      const ta = am + (k % 2 ? 1 : -1) * 1.25 + (rnd(c.q + k) - 0.5) * 0.6;
+      ctx.beginPath(); ctx.moveTo(px, py); ctx.lineTo(px + Math.cos(ta) * 3.6, py + Math.sin(ta) * 3.6 - (ob ? 1.6 : 0));
+      ctx.strokeStyle = rgb(thorn, 0.9 * grow); ctx.lineWidth = 1; ctx.stroke();
+      if ((k === 2 || k === 4) && wither < 0.95) {
+        ctx.fillStyle = rgb(leaf, 0.9 * grow * (1 - wither * 0.5));
+        ctx.beginPath(); ctx.ellipse(px, py, 3, 1.5, ta + 0.6, 0, TAU); ctx.fill();
+      }
+      if (k === 3 && !c.ring && rnd(c.q + 7) < 0.35 && wither < 0.6) {
+        ctx.fillStyle = rgb(bloom, 0.9 * grow * (1 - wither)); ctx.beginPath(); ctx.arc(px, py - 1, 1.8, 0, TAU); ctx.fill();
+        ctx.fillStyle = `rgba(255,250,200,${0.9 * grow * (1 - wither)})`; ctx.beginPath(); ctx.arc(px, py - 1, 0.7, 0, TAU); ctx.fill();
+      }
+    }
+  };
+  // the far canes, then the dome of fey light, then the near canes over its foot (the oblique view); top-down, the
+  // inner ring first
+  canes.sort((p, q) => (ob ? (p.front - q.front) : 0) || (q.ring - p.ring));
+  let domed = !ob;
+  for (const c of canes) {
+    if (!domed && c.front) {
+      domed = true;
+      const dh = r * 0.5 * C * grow, top = r * 0.55 + dh;
+      const dg = ctx.createLinearGradient(f.x, f.y - top, f.x, f.y + r);
+      dg.addColorStop(0, `rgba(220,255,210,${0.2 * glow})`); dg.addColorStop(0.6, `rgba(160,240,170,${0.08 * glow})`); dg.addColorStop(1, `rgba(150,240,160,${0.04 * glow})`);
+      ctx.fillStyle = dg;
+      ctx.beginPath(); ctx.ellipse(f.x, f.y, r, r, 0, 0, Math.PI); ctx.ellipse(f.x, f.y, r, top, 0, Math.PI, TAU); ctx.fill();
+      ctx.strokeStyle = `rgba(225,255,215,${0.35 * glow})`; ctx.lineWidth = 1.2;
+      ctx.beginPath(); ctx.ellipse(f.x, f.y, r, top, 0, Math.PI, TAU); ctx.stroke();
+    }
+    drawCane(c);
+  }
+  // the ward's light: a thin bright ring running round, and motes drifting up, failing as it withers
+  ctx.strokeStyle = `rgba(220,255,205,${(0.4 + 0.15 * Math.sin(t * 3 + seed)) * glow})`; ctx.lineWidth = 1.3;
+  ctx.setLineDash([5, 6]); ctx.lineDashOffset = -t * 10;
+  ctx.beginPath(); ctx.arc(f.x, f.y, r * 0.99, 0, TAU); ctx.stroke(); ctx.setLineDash([]);
+  for (let k = 0; k < 9; k++) {
+    const lf = ((t / 2.2) + k / 9 + rnd(k + 30)) % 1, ang = rnd(k + 70) * TAU, rr = r * (0.3 + 0.65 * rnd(k + 90));
+    ctx.fillStyle = `rgba(225,255,195,${0.8 * (1 - lf) * glow})`;
+    ctx.beginPath(); ctx.arc(f.x + Math.cos(ang) * rr, f.y + Math.sin(ang) * rr - lf * (ob ? 24 : 12), 1.4, 0, TAU); ctx.fill();
+  }
+  ctx.restore();
 };

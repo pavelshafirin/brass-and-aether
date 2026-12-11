@@ -222,7 +222,9 @@ function abilities(g, pidx, opt = {}) {
     const d = u.data;
     if (opt.noSpells && opt.noSpells.includes(u.kind)) continue;
     if (u.kind === "stormcaller" && !casting(u) && u.abil_cd <= 0 && u.energy >= d.lightning.energy) {
-      const sp = d.lightning, best = clump(fu, u.x, u.y, sp.range * T, sp.radius * T, mine, true, sp.delay);
+      // (not onto enemies a storm of ours is already over: storms don't stack)
+      const open = g.storm_over ? fu.filter((e) => !g.storm_over(pidx, e.x, e.y)) : fu;
+      const sp = d.lightning, best = clump(open, u.x, u.y, sp.range * T, sp.radius * T, mine, true, sp.delay);
       if (best && best[0] > 0) cmd({ c: "lightning", ids: [u.id], x: best[1], y: best[2] });
     } else if (u.kind === "thornweaver" && !casting(u) && u.abil_cd <= 0) {
       const rt = d.roots, bl = d.blight, airOk = !rt.airResearch || p.ups.has(rt.airResearch);
@@ -300,7 +302,7 @@ function fight(g, sides, opt = {}) {
       const hp = la.reduce((s, e) => s + e.hp, 0) + lb.reduce((s, e) => s + e.hp, 0);
       if (Math.abs(hp - lastHp) < 0.01) quiet++; else quiet = 0;
       lastHp = hp;
-      if (quiet > (opt.quiet || 25) && !g.projectiles.length) break;
+      if (quiet > (opt.quiet || 25) && !g.projectiles.length && !(g.storms || []).length) break;
     }
   }
   const left = sides.map((s, i) => alive(s).reduce((tt, e) => tt + val(e) * (e.hp / e.maxhp), 0) / v0[i]);

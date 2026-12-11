@@ -829,6 +829,22 @@ const OB = (() => {
     return { mv: a === "walk", ph: a === "walk" ? s.f : 0, t: s.t + (a === "idle" ? 0 : 0), fire: a === "attack" ? s.f : -1, aim: a === "attack",
       cast: a !== "idle" && a !== "walk" && a !== "attack" && a !== "death" && a !== "fly" ? s.f : -1, dead: a === "death" ? s.f : -1, fly: a === "fly", col: s.col };
   }
+  // ---------- running and galloping (the long gaits that keep the legs' cadence calm at the units' speeds)
+  // A foot through the cycle (u 0..1; the other foot of a pair is half a cycle on, a beast's legs at their own
+  // offsets): planted for the first `duty` of it, moving back over the ground at a steady rate from +A to -A (so the
+  // feet don't slide when the unit's stride = 2 x A / duty x sc), then off the ground: the heel kicked up behind, the
+  // knee driven through and the foot reaching out ahead for the next plant. With duty under a half both feet are off
+  // the ground between plants (the moment of flight). Returns [x, lift].
+  function runFoot(u, A, lift, duty) {
+    u = ((u % 1) + 1) % 1;
+    if (u < duty) return [A * (1 - 2 * u / duty), 0];
+    const k = (u - duty) / (1 - duty), e = Math.max(0, Math.min(1, (k - 0.12) / 0.8)), s = e * e * (3 - 2 * e);
+    return [-A - A * 0.22 * Math.sin(Math.min(1, k / 0.32) * Math.PI) + 2 * A * s, lift * Math.sin(Math.PI * Math.pow(k, 0.62))];
+  }
+  // the body's bob on a run: lowest as each foot of a pair is under it (mid-plant), highest in the flight between
+  // plants; -1..1 (two dips a cycle)
+  const runBob = (ph, duty) => -Math.cos((ph - duty / 2) * 2 * TAU);
+  const runStride = (A, duty, sc) => 2 * A / duty * (sc || 1);
   // a body falling over in its death (f 0..1): tipped onto its side (sd: +1 right, -1 left) and sinking a little
   function fall(p, f, sd, h) {
     const k = Math.min(1, f * 1.6), e = k * k * (3 - 2 * k);
@@ -869,6 +885,6 @@ const OB = (() => {
   return {
     TAU, PITCH, S, C, V, L, SHX, SHY, Pen, rgb, css, mix, hex, sh, lit, tintOf, factor, dark, hash, rng, vnoise, fbm,
     ik, limb, hull, norm, dot, cross, sub, lerp3, yawOf, faceOf, PAL, DECO, matTile, matFill,
-    UNITS, BUILDINGS, PROPS, unit, building, prop, pose, fall, foliage, LEAF,
+    UNITS, BUILDINGS, PROPS, unit, building, prop, pose, fall, foliage, LEAF, runFoot, runBob, runStride,
   };
 })();

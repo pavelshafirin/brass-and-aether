@@ -91,12 +91,14 @@
     }
   }
   // a walking pair of legs (two-bone, from the hips at hipZ): soft boots, the swinging foot lifts; o.st: the feet's x
-  // when standing ([left, right]); returns the knees
+  // when standing ([left, right]); o.run: the duty of a run (OB.runFoot: long strides with a moment of flight, o.stride
+  // the reach either side; the unit's stride is OB.runStride(reach, duty, sc)); returns the knees
   function legs(p, q, hipZ, o) {
     const th = q.ph * TAU, knees = [];
     for (const sd of [-1, 1]) {
       const a = th + (sd > 0 ? Math.PI : 0), i = sd > 0 ? 1 : 0;
-      const fx = q.mv ? Math.sin(a) * (o.stride || 4.4) : o.st ? o.st[i] : sd * 0.4, fz = q.mv ? Math.max(0, Math.cos(a)) * (o.lift || 2.5) : 0;
+      let fx = q.mv ? Math.sin(a) * (o.stride || 4.4) : o.st ? o.st[i] : sd * 0.4, fz = q.mv ? Math.max(0, Math.cos(a)) * (o.lift || 2.5) : 0;
+      if (q.mv && o.run) { [fx, fz] = OB.runFoot(q.ph + (sd > 0 ? 0.5 : 0), o.stride, o.lift || 4.4, o.run); fx -= o.stride * 0.15; }   // (landing nearer under the body than the push-off)
       const hip = [0, sd * (o.w || 1.7), hipZ], foot = [fx, sd * ((o.w || 1.7) + 0.5), fz + 1.1];
       const k = limb(p, hip, foot, o.l1 || 6.3, o.l2 || 6.2, [1, 0, 0.1], o.r1 || 1.35, o.r2 || 1.1, o.col || "#3a3022", o.boot || "#4a3622");
       if (o.wrap) for (const t of [0.35, 0.62]) { const w = lerp3(k, foot, t); p.ell(w[0], w[1], w[2], 1.2, 1.2, 0.34, o.wrap, { ol: false, db: 0.02 }); }
@@ -118,12 +120,26 @@
     for (let i = 0; i < pts.length; i += every || 1) { const c = pts[i]; p.ell(c[0], c[1], c[2] - 0.2, 0.9, 0.9, 0.65, LEAVES[i % 3], { lw: 0.35, dp: o && o.dp ? add3(c, o.dp) : c, db: 0.05 }); }
   }
 
+  // The Court's runners (OB.runFoot): reach either side of the hip (about half the leg) and duty (the share of the
+  // cycle a foot is down), set so the legs go round about 1.4 to 1.6 times a second at the unit's speed; bob: the
+  // hips' rise and fall on the run, lowest as each foot is under the body
+  const RUN = { archer: { A: 6.2, duty: 0.25 }, sentinel: { A: 6.2, duty: 0.27 }, veilblade: { A: 5.8, duty: 0.23 }, stormcaller: { A: 6.0, duty: 0.3 },
+    oracle: { A: 5.0, duty: 0.26 } };
+  // the Sprig floats (no feet): its walk cycle is one slow bob and sway, a cycle every SPRIG_FLOAT px (real) of way,
+  // about 1.2 a second at its speed
+  const SPRIG_FLOAT = 78;
+  const runStride = (k, sc) => OB.runStride(RUN[k].A, RUN[k].duty, sc);
+  const runHip = (q, k, b) => -(b || 0.6) + (b || 0.6) * OB.runBob(q.ph, RUN[k].duty);
+
   // ------------------------------------------------------------------ Sprig: worker (melee; gathers; Bloomseed)
-  // a small bark-skinned wood-sprite in a hood of the owner's colour with a leafy crest, twiggy limbs, a wicker
+  // a small bark-skinned wood-spirit in a hood of the owner's colour with a leafy crest, twiggy arms, a wicker
   // basket on its back (coal lumps or a glow of aether in it when carrying: variant "c" / "a") and a little sickle.
-  // Scampers; works at a seam or vent hacking and gathering (pose work, while fl 64); attack: hacks across at f 0;
-  // morph (it gives itself to a building or the Bloom): roots grow from its feet and it sinks into the ground in a
-  // swirl of green light; death: crumbles into leaves and light.
+  // It has no legs: it floats a hand's breadth over the ground on a tapering wisp of root that ends in a bead of
+  // light, bobbing slowly, leaning into its way and swaying as it drifts, the wisp trailing behind (its shadow,
+  // thrown from the body, lies apart on the ground under it, with the soft light of the bead). Works at a seam or
+  // vent hacking and gathering (pose work, while fl 64); attack: hacks across at f 0; morph (it gives itself to a
+  // building or the Bloom): roots grow from the wisp and it sinks into the ground in a swirl of green light; death:
+  // crumbles into leaves and light.
   function sprig(p, s) {
     const q = pose(s), mv = q.mv, th = q.ph * TAU, col = s.col, hood = sh(col, -0.12), bark = "#6a5236", barkD = "#3e2c1c";
     const dead = q.dead >= 0, morph = s.pose === "morph", work = s.pose === "work", wf = work ? s.f : 0;
@@ -131,22 +147,24 @@
     if (dead) fade(p, q.dead, 14);
     if (morph) {                                                                  // sinking into the ground it gives itself to
       const f = s.f, sink = ramp(f, 0.2, 1);
-      for (let i = 0; i < 7; i++) {                                               // roots spreading from its feet
+      for (let i = 0; i < 7; i++) {                                               // roots spreading from the tip of its wisp
         const a = i / 7 * TAU + 0.4, L = 2 + ramp(f, 0, 0.5) * 7;
         p.chain([[0, 0, 0.3], [Math.cos(a) * L * 0.5, Math.sin(a) * L * 0.5, 0.6], [Math.cos(a + 0.3) * L, Math.sin(a + 0.3) * L, 0.2]], 0.7, 0.2, barkD, { dp: [Math.cos(a) * 3, Math.sin(a) * 3, 0] });
       }
       p.tr(0, 0, -11 * sink); p.sc(1, 1, 1 - 0.3 * sink);
     }
-    const hop = mv ? Math.abs(Math.sin(th)) * 1.4 : 0, waddle = mv ? Math.sin(th) * 0.12 : 0;
-    const hipZ = 6.2 + hop - (work ? 1.2 * bump(wf, 0, 1) + 0.6 : 0);
-    for (const sd of [-1, 1]) {                                                   // twiggy legs, big root feet
-      const a = th + (sd > 0 ? Math.PI : 0), fx = mv ? Math.sin(a) * 3.2 : work ? (sd < 0 ? 1.6 : -1.2) : sd * 0.3, fz = mv ? Math.max(0, Math.cos(a)) * 1.6 : 0;
-      const hip = [0, sd * 1.3, hipZ], foot = [fx, sd * 1.8, fz + 0.6];
-      limb(p, hip, foot, 3.4, 3.3, [1, 0, 0.1], 0.7, 0.6, barkD, bark);
-      p.ell(foot[0] + 0.6, foot[1], foot[2] - 0.2, 1.4, 0.8, 0.55, barkD);
-      p.cap(foot[0] + 1.6, foot[1], foot[2] - 0.4, foot[0] + 2.4, foot[1] + sd * 0.6, foot[2] - 0.6, 0.25, barkD, { r1: 0.08, ol: false });
-    }
-    p.push(); p.tr(0, 0, hipZ); p.rx(waddle); p.ry(mv ? 0.18 : work ? 0.35 * bump(wf, 0, 1) + 0.15 : 0);
+    // the bob: one slow rise and fall a cycle (idle 2.2 s, on the move one per SPRIG_FLOAT px), lower over its work
+    const bobT = mv ? th : work ? wf * TAU : s.f * TAU, bob = Math.sin(bobT) * (mv ? 0.8 : 0.55);
+    const hipZ = 7.0 + bob - (work ? 1.1 * bump(wf, 0, 1) : 0), sway = mv ? Math.sin(th) * 0.14 : Math.sin(bobT + 1) * 0.05;
+    // the wisp: a twist of root tapering to a bead of light, trailing behind and swinging the other way to the body
+    const trail = mv ? -2.6 : 0, wy = mv ? -Math.sin(th - 0.6) * 1.1 : Math.sin(bobT + 1) * 0.4, tipZ = 2.2 + bob * 0.4;
+    const wisp = [[0.1, 0, hipZ + 0.4], [-0.3 + trail * 0.3, wy * 0.35, hipZ - 1.8], [-0.7 + trail * 0.7, wy * 0.75, (hipZ + tipZ) / 2 - 0.8], [-0.9 + trail, wy, tipZ]];
+    p.chain(wisp, 1.45, 0.22, barkD);
+    p.chain([wisp[1], wisp[2], wisp[3]].map(([x, y, z]) => [x + 0.35, y + 0.2, z + 0.2]), 0.5, 0.12, "#5c7a3a", { ol: false });   // a green shoot along it
+    p.glow(-0.9 + trail, wy, tipZ - 0.2, 1.9, "#d8ffb0", 0.9, { db: 20 });
+    p.glow(-0.9 + trail, wy, tipZ - 0.2, 3.6, "#9fe080", 0.35, { db: 19 });
+    p.glow(trail * 0.5, wy * 0.5, 0.2, 4.6, "#9fe080", 0.12 + 0.05 * Math.sin(bobT), { db: -5 });   // its light on the ground
+    p.push(); p.tr(0, 0, hipZ); p.rx(sway); p.ry(mv ? 0.3 : work ? 0.35 * bump(wf, 0, 1) + 0.15 : 0.04);
     // the basket on its back, woven, with what it carries
     p.push(); p.tr(-2.9, 0, 4.0); p.ry(-0.2);
     p.vcyl(0, 0, -2.6, 2.4, 2.1, "#9a7a4a", { r1: 2.5, mat: { name: "wicker", a: 0.9 }, top: "#3a2812", ao: 0.5, dp: [-1, 0, 0] });
@@ -194,9 +212,9 @@
     }
     if (dead) motes(p, q.dead, col, 12, 12, 3, "#7aa04a");
   }
-  OB.unit("sprig", { draw: sprig, sc: 1.25, top: 11, hit: 6, stride: 16, variant: (e) => e.fl & 4 ? "c" : e.fl & 8 ? "a" : "", over: { c: "back", a: "back" },
+  OB.unit("sprig", { draw: sprig, sc: 1.25, top: 12, hit: 6.5, stride: SPRIG_FLOAT, variant: (e) => e.fl & 4 ? "c" : e.fl & 8 ? "a" : "", over: { c: "back", a: "back" },
     state: (e, now) => (e.fl & 64) && !(e.fl & 1) && !(e.fireT && now - e.fireT < 1500) ? { pose: "work", f: (now / 1000 / 0.8 + e.id * 0.31) % 1 } : null,
-    poses: { idle: { n: 4, dur: 2.2, loop: true }, walk: { n: 8, loop: true }, attack: { n: 4, dur: 0.6 }, work: { n: 4, dur: 0.8, loop: true }, death: { n: 5, dur: 1.0 }, morph: { n: 6, dur: 1.4 } } });
+    poses: { idle: { n: 4, dur: 2.2, loop: true }, walk: { n: 12, loop: true }, attack: { n: 4, dur: 0.6 }, work: { n: 4, dur: 0.8, loop: true }, death: { n: 5, dur: 1.0 }, morph: { n: 6, dur: 1.4 } } });
 
   // ------------------------------------------------------------------ Briar Archer: core ranged (thorn)
   // a fey ranger: a fitted leather jerkin with a leaf pauldron, a hooded cloak in the owner's colour trimmed with
@@ -211,12 +229,12 @@
     const emp = s.v === "e", burst = s.v === "E", dead = q.dead >= 0;
     p.push();
     if (dead) fade(p, q.dead, 24);
-    const bob = mv ? 0.45 - Math.abs(Math.cos(th)) * 1.0 : Math.sin(q.t * 2.0) * 0.12;
+    const bob = mv ? runHip(q, "archer") : Math.sin(q.t * 2.0) * 0.12;
     const hipZ = 12.0 + bob - (aim ? 0.4 : 0);
-    legs(p, q, hipZ, { st: aim ? [2.4, -2.0] : [0.6, -0.4], col: "#3a3426", boot: "#4a3622", wrap: "#2a1e12", stride: 4.6 });
+    legs(p, q, hipZ, { st: aim ? [2.4, -2.0] : [0.6, -0.4], col: "#3a3426", boot: "#4a3622", wrap: "#2a1e12", stride: RUN.archer.A, run: RUN.archer.duty });
     const tw = aim ? -0.55 : mv ? 0 : -0.2, cw = Math.cos(tw), sw = Math.sin(tw);
     const rot = (v) => [v[0] * cw - v[1] * sw, v[0] * sw + v[1] * cw, v[2]];
-    p.push(); p.tr(0, 0, hipZ); p.ry(mv ? 0.12 : 0.03);
+    p.push(); p.tr(0, 0, hipZ); p.ry(mv ? 0.2 : 0.03);
     // ---- the body, turned side-on to the mark when shooting
     p.push(); p.rz(tw);
     const fl = Math.sin(q.t * 6 + 1) * (mv ? 1.0 : 0.35), trail = mv ? 2.6 : 0.4;
@@ -293,13 +311,13 @@
     p.pop();
     if (dead) motes(p, q.dead, col, 22, 16, 5);
   }
-  OB.unit("archer", { draw: archer, sc: 1.28, top: 26, hit: 13, stride: 23.5, weapons: { thorn: "muzzle" },
+  OB.unit("archer", { draw: archer, box: { up: 8, w: 5 }, sc: 1.28, top: 26, hit: 13, stride: runStride("archer", 1.28), weapons: { thorn: "muzzle" },
     variant: (e) => {
       const now = performance.now();
       if (e.fl & (1 << 21)) { e._empT = now; return "e"; }
       return e.fireT && e._empT && e.fireT - e._empT < 300 && now - e.fireT < 260 ? "E" : "";
     },
-    poses: { idle: { n: 4, dur: 2.6, loop: true }, walk: { n: 8, loop: true }, attack: { n: 6, dur: 0.9 }, death: { n: 6, dur: 1.1 } } });
+    poses: { idle: { n: 4, dur: 2.6, loop: true }, walk: { n: 12, loop: true }, attack: { n: 6, dur: 0.9 }, death: { n: 6, dur: 1.1 } } });
 
   // ------------------------------------------------------------------ Thornspear (sentinel): melee spear (melee)
   // a lithe fey pikeman in a leaf-scale jerkin and a short mantle of the owner's colour, a bark helm with a crest of
@@ -311,10 +329,10 @@
     p.push();
     if (dead) fade(p, q.dead, 24);
     const ext = aim ? (f < 0.12 ? 1 : f < 0.45 ? 1 - ramp(f, 0.12, 0.45) : -0.85 * ramp(f, 0.5, 1)) : 0;
-    const bob = mv ? 0.45 - Math.abs(Math.cos(th)) * 1.0 : Math.sin(q.t * 2.0) * 0.12;
+    const bob = mv ? runHip(q, "sentinel") : Math.sin(q.t * 2.0) * 0.12;
     const hipZ = 12.0 + bob - (aim ? 0.9 : 0);
-    legs(p, q, hipZ, { st: aim ? [2.8 + ext * 0.8, -2.4] : [0.4, -0.3], col: "#3a4026", boot: "#4a3622", wrap: "#2a3018", stride: 4.5 });
-    p.push(); p.tr(ext * 1.6, 0, hipZ); p.ry(mv ? 0.12 : aim ? 0.1 + ext * 0.12 : 0.02); if (aim) p.rz(-0.25);
+    legs(p, q, hipZ, { st: aim ? [2.8 + ext * 0.8, -2.4] : [0.4, -0.3], col: "#3a4026", boot: "#4a3622", wrap: "#2a3018", stride: RUN.sentinel.A, run: RUN.sentinel.duty });
+    p.push(); p.tr(ext * 1.6, 0, hipZ); p.ry(mv ? 0.2 : aim ? 0.1 + ext * 0.12 : 0.02); if (aim) p.rz(-0.25);
     const fl = Math.sin(q.t * 6) * (mv ? 0.9 : 0.3);
     const top = ring(-0.3, 0, 9.6, 2.5, 3.5, Math.PI / 2 + 0.3, Math.PI * 1.5 - 0.3, 5);
     const hem = ring(-1.2 - (mv ? 1.6 : 0), 0, 1.6 + (mv ? 1 : 0), 3.6, 4.3, Math.PI / 2 + 0.15, Math.PI * 1.5 - 0.15, 5, (a, i) => (i % 2 ? 0.5 : -0.3) + fl * Math.sin(i * 1.7));
@@ -364,8 +382,8 @@
     p.pop();
     if (dead) motes(p, q.dead, col, 22, 16, 9);
   }
-  OB.unit("sentinel", { draw: sentinel, sc: 1.28, top: 27, hit: 13, stride: 23,
-    poses: { idle: { n: 4, dur: 2.6, loop: true }, walk: { n: 8, loop: true }, attack: { n: 5, dur: 0.72 }, death: { n: 6, dur: 1.1 } } });
+  OB.unit("sentinel", { draw: sentinel, box: { up: 10, w: 5 }, sc: 1.28, top: 27, hit: 13, stride: runStride("sentinel", 1.28),
+    poses: { idle: { n: 4, dur: 2.6, loop: true }, walk: { n: 12, loop: true }, attack: { n: 5, dur: 0.72 }, death: { n: 6, dur: 1.1 } } });
 
   // ------------------------------------------------------------------ Lumen Oracle: support caster (no weapon)
   // a seer in a long linen robe with the owner's stole, a pale cowl with a gold circlet and a tall staff from which a
@@ -378,9 +396,12 @@
     const cast = s.pose === "wall" || s.pose === "bloom" || s.pose === "wisp" ? s.pose : null, f = cast ? s.f : 0;
     p.push();
     if (dead) fade(p, q.dead, 24);
-    const bob = mv ? 0.35 - Math.abs(Math.cos(th)) * 0.7 : Math.sin(q.t * 1.8) * 0.15;
+    const bob = mv ? runHip(q, "oracle", 0.45) : Math.sin(q.t * 1.8) * 0.15;
     const hipZ = 11.6 + bob + (cast === "bloom" ? bump(f, 0, 1) * 0.8 : 0);
-    for (const sd of [-1, 1]) { const a = th + (sd > 0 ? Math.PI : 0), fx = mv ? Math.sin(a) * 3.2 : sd * 0.4; p.ell(fx + 1.4, sd * 1.6, 0.7 + (mv ? Math.max(0, Math.cos(a)) * 1.2 : 0), 1.8, 0.9, 0.7, "#6a5a40"); }   // feet under the hem
+    for (const sd of [-1, 1]) {                                                   // feet under the hem (running: OB.runFoot)
+      const [fx, fz] = mv ? OB.runFoot(q.ph + (sd > 0 ? 0.5 : 0), RUN.oracle.A, 2.6, RUN.oracle.duty) : [sd * 0.4, 0];
+      p.ell(fx + 1.4 - (mv ? RUN.oracle.A * 0.15 : 0), sd * 1.6, 0.7 + fz, 1.8, 0.9, 0.7, "#6a5a40");
+    }
     // the robe: a skirt of linen from the waist to the ground, swaying
     const sway = mv ? Math.sin(th) * 0.9 : Math.sin(q.t * 2) * 0.3;
     const top = ring(0, 0, hipZ + 1, 2.6, 3.1, 0, TAU, 12), hem = ring(-0.4 - (mv ? 0.8 : 0), sway * 0.3, 0.4, 4.4, 4.6, 0, TAU, 12, (a, i) => (i % 2 ? 0.5 : 0) + Math.cos(a) * sway * 0.4);
@@ -459,8 +480,8 @@
     p.pop();
     if (dead) motes(p, q.dead, col, 22, 16, 11);
   }
-  OB.unit("oracle", { draw: oracle, sc: 1.25, top: 27, hit: 12, stride: 16, casts: { thornwall: "wall", bloomheal: "bloom", wispmark: "wisp" },
-    poses: { idle: { n: 4, dur: 2.6, loop: true }, walk: { n: 8, loop: true }, attack: { n: 1, dur: 0.3 }, wall: { n: 5, dur: 0.75 }, bloom: { n: 5, dur: 0.85 }, wisp: { n: 4, dur: 0.55 }, death: { n: 6, dur: 1.1 } } });
+  OB.unit("oracle", { draw: oracle, box: { up: 29, w: 31, dn: 5 }, sc: 1.25, top: 27, hit: 12, stride: runStride("oracle", 1.25), casts: { thornwall: "wall", bloomheal: "bloom", wispmark: "wisp" },
+    poses: { idle: { n: 4, dur: 2.6, loop: true }, walk: { n: 12, loop: true }, attack: { n: 1, dur: 0.3 }, wall: { n: 5, dur: 0.75 }, bloom: { n: 5, dur: 0.85 }, wisp: { n: 4, dur: 0.55 }, death: { n: 6, dur: 1.1 } } });
 
   // ------------------------------------------------------------------ Veilblade: cloaked assassin (melee; Mirror Step)
   // a crouched duellist in dark leathers, masked and hooded, with a long scarf of the owner's colour trailing and two
@@ -473,9 +494,9 @@
     p.push();
     if (dead) fade(p, q.dead, 20);
     const cut = aim ? (f < 0.15 ? 1 : 1 - ramp(f, 0.15, 0.6)) : 0, coil = aim ? ramp(f, 0.55, 1) : 0;
-    const bob = mv ? 0.4 - Math.abs(Math.cos(th)) * 0.9 : Math.sin(q.t * 2.4) * 0.15;
+    const bob = mv ? runHip(q, "veilblade", 0.5) + 0.4 : Math.sin(q.t * 2.4) * 0.15;
     const hipZ = 10.4 + bob - (aim ? 1.4 : 0.6);
-    legs(p, q, hipZ, { st: aim ? [3.2, -2.8] : [1.2, -1.4], col: lthD, boot: "#24202a", shoe: "#141018", stride: 5.0, l1: 5.8, l2: 5.7 });
+    legs(p, q, hipZ, { st: aim ? [3.2, -2.8] : [1.2, -1.4], col: lthD, boot: "#24202a", shoe: "#141018", stride: RUN.veilblade.A, run: RUN.veilblade.duty, l1: 5.8, l2: 5.7 });
     const bx = cut * 2.6 - coil * 1.2;
     p.push(); p.tr(bx, 0, hipZ); p.ry(mv ? 0.32 : aim ? 0.3 + cut * 0.15 : 0.22);
     // the scarf streaming back from the throat
@@ -518,8 +539,8 @@
     p.pop();
     if (dead) motes(p, q.dead, col, 20, 16, 13, "#b48cff");
   }
-  OB.unit("veilblade", { draw: veilblade, sc: 1.28, top: 24, hit: 11, stride: 25.6, casts: { mirror: "blink" },
-    poses: { idle: { n: 4, dur: 2.0, loop: true }, walk: { n: 8, loop: true }, attack: { n: 5, dur: 0.7 }, blink: { n: 4, dur: 0.5 }, death: { n: 6, dur: 1.1 } } });
+  OB.unit("veilblade", { draw: veilblade, sc: 1.28, top: 24, hit: 11, stride: runStride("veilblade", 1.28), casts: { mirror: "blink" },
+    poses: { idle: { n: 4, dur: 2.0, loop: true }, walk: { n: 12, loop: true }, attack: { n: 5, dur: 0.7 }, blink: { n: 4, dur: 0.5 }, death: { n: 6, dur: 1.1 } } });
 
   // ------------------------------------------------------------------ Stormcaller: caster (Call Lightning, no attack)
   // a storm druid: a robe in the owner's colour, a wolf-fur mantle, an antlered headdress and a forked ash staff
@@ -533,9 +554,9 @@
     const charge = call ? ramp(f, 0.1, T0) : 0, flare = call ? bump(f, T0 - 0.1, T0 + 0.12) : 0;
     p.push();
     if (dead) fade(p, q.dead, 25);
-    const bob = mv ? 0.35 - Math.abs(Math.cos(th)) * 0.8 : Math.sin(q.t * 2.2) * 0.15;
+    const bob = mv ? runHip(q, "stormcaller", 0.5) : Math.sin(q.t * 2.2) * 0.15;
     const hipZ = 11.6 + bob + up * 0.5;
-    legs(p, q, hipZ, { st: call ? [2.2, -2.0] : [0.4, -0.4], col: "#1c1e24", boot: "#2a2420", stride: 3.8 });
+    legs(p, q, hipZ, { st: call ? [2.2, -2.0] : [0.4, -0.4], col: "#1c1e24", boot: "#2a2420", stride: RUN.stormcaller.A, run: RUN.stormcaller.duty });
     const whip = call ? Math.sin(f * 60) * charge * 1.2 : 0, sway = mv ? Math.sin(th) * 0.8 : Math.sin(q.t * 2.4) * 0.3;
     const top = ring(0, 0, hipZ + 1, 2.5, 3.0, 0, TAU, 12), hem = ring(-0.6 - (mv ? 1 : 0), 0, 2.4 + (mv ? 0.6 : 0), 4.0, 4.4, 0, TAU, 12, (a, i) => (i % 2 ? 0.6 : 0) + Math.cos(a + whip) * (sway + whip) * 0.5 + charge * Math.sin(i * 2.3 + f * 40) * 0.8);
     hem.forEach((h, i) => { const k = (i % 2 ? 1.08 : 0.95) * (1 + charge * 0.1); h[0] *= k; h[1] *= k; });
@@ -595,16 +616,17 @@
     p.pop();
     if (dead) motes(p, q.dead, col, 24, 16, 15, "#c0d8ff");
   }
-  OB.unit("stormcaller", { draw: stormcaller, sc: 1.25, top: 32, hit: 12, stride: 19, casts: { lightning: "call" },
-    poses: { idle: { n: 4, dur: 2.4, loop: true }, walk: { n: 8, loop: true }, attack: { n: 1, dur: 0.3 }, call: { n: 8, dur: 1.63 }, death: { n: 6, dur: 1.1 } } });
+  OB.unit("stormcaller", { draw: stormcaller, box: { up: 41, w: 25, dn: 8 }, sc: 1.25, top: 32, hit: 12, stride: runStride("stormcaller", 1.25), casts: { lightning: "call" },
+    poses: { idle: { n: 4, dur: 2.4, loop: true }, walk: { n: 12, loop: true }, attack: { n: 1, dur: 0.3 }, call: { n: 8, dur: 1.63 }, death: { n: 6, dur: 1.1 } } });
   // ------------------------------------------------------------------ beasts: shared pieces
-  // a four-legged gait: each leg's phase offset (0..1) per [front-left, front-right, hind-left, hind-right]; returns
-  // [fx, fz] for a foot: its stride offset and its lift
-  function gait(q, ph, stride, lift) {
-    if (!q.mv) return [0, 0];
-    const a = q.ph * TAU - ph * TAU;
-    return [Math.sin(a) * stride, Math.max(0, Math.cos(a)) * lift];
-  }
+  // a beast's run (OB.runFoot) for the leg at phase offset ph: each foot down for `duty` of the cycle, reaching A either
+  // side (stride 2 A / duty x sc); [fx, fz]
+  function lope(q, ph, A, lift, duty) { return q.mv ? OB.runFoot(q.ph - ph, A, lift, duty) : [0, 0]; }
+  // the beasts' gaits, set so their legs go round at a calm rate for their speed (the stride table in the defs):
+  // the wolf gallops (hind pair, then fore pair, then a long flight), the boar canters and flat-out gallops in its
+  // charge, the behemoth ambles with long pillar steps, the thornweaver's two sets of four step in turn
+  const WOLF_RUN = { A: 5.4, duty: 0.22 }, BOAR_RUN = { A: 4.6, duty: 0.24 }, BOAR_CHG = { A: 5.6, duty: 0.17 }, BEH_RUN = { A: 8.0, duty: 0.45 },
+    TW_RUN = { A: 7.0, duty: 0.5 }, SPIT_HOP = { A: 4.2, duty: 0.3 }, DRAGON_RUN = { A: 9, duty: 0.32 };
   // a beast's death: falls on its side (sd), and the last of it settles
   function beastDie(p, f, sd, h) { fall(p, f, sd, h); }
   // fur tufts: little shaggy points along a list of points, pointing along dir
@@ -622,9 +644,9 @@
     if (q.dead >= 0) beastDie(p, q.dead, 1, 10);
     const lunge = aim ? (f < 0.12 ? 3.4 : 3.4 * (1 - ramp(f, 0.12, 0.5)) - 1.4 * ramp(f, 0.55, 1)) : 0, crouch = aim ? ramp(f, 0.5, 1) * 1.6 : 0;
     const flex = mv ? Math.sin(th) : 0, rise = mv ? Math.cos(th) * 1.2 : Math.sin(q.t * 3) * 0.15;
-    const LEG = [[6.2, -2.6, 0], [6.2, 2.6, 0.1], [-7.2, -2.4, 0.5], [-7.2, 2.4, 0.6]];
+    const LEG = [[6.2, -2.6, 0.42], [6.2, 2.6, 0.52], [-7.2, -2.4, 0], [-7.2, 2.4, 0.1]];
     for (const [x, y, ph] of LEG) {
-      const [gx, gz] = gait(q, ph, 5.4, 3.0), fr = x > 0;
+      const [gx, gz] = lope(q, ph, WOLF_RUN.A, 3.6, WOLF_RUN.duty), fr = x > 0;
       const top = [x + lunge * (fr ? 1 : 0.6) + (fr ? flex * 0.8 : -flex * 0.8), y, 11.2 + rise - crouch], foot = [x + gx + (fr ? lunge * 0.7 : -crouch), y * 1.05, gz + 0.9];
       const k = limb(p, top, foot, 6.0, 6.0, fr ? [-1, 0, 0] : [1, 0, 0.2], 1.7, 1.0, fur, furD);
       if (!fr) p.ell(...lerp3(top, k, 0.4), 2.2, 1.6, 2.6, fur, { mat: { name: "fibre", a: 0.4 }, ol: false });   // the thigh
@@ -664,8 +686,8 @@
     if (aim && f < 0.2) { const k = 1 - f / 0.2; streak(p, [[12, -3, 4], [16, -1, 3.6], [17, 1, 3.4], [15, 3, 3.6]], "255,248,230", 1.6, 0.8 * k, { db: 30 }); }
     p.pop();
   }
-  OB.unit("wolf", { draw: wolf, sc: 1.2, top: 22, hit: 12, stride: 26,
-    poses: { idle: { n: 4, dur: 1.8, loop: true }, walk: { n: 8, loop: true }, attack: { n: 5, dur: 0.5 }, death: { n: 5, dur: 0.8 } } });
+  OB.unit("wolf", { draw: wolf, sc: 1.2, top: 22, hit: 12, stride: OB.runStride(WOLF_RUN.A, WOLF_RUN.duty, 1.2),
+    poses: { idle: { n: 4, dur: 1.8, loop: true }, walk: { n: 12, loop: true }, attack: { n: 5, dur: 0.5 }, death: { n: 5, dur: 0.8 } } });
 
   // ------------------------------------------------------------------ Thornback Boar: armoured charger (gore)
   // a heavy wild boar with a back of bark-hard plates bristling with pale thorn-quills, a black crest, curved tusks
@@ -676,9 +698,9 @@
     const q = pose(s), mv = q.mv, th = q.ph * TAU, col = s.col, hide = "#5c4636", hideD = "#3a2a1e", chg = s.v === "c", f = q.fire, aim = q.aim;
     if (q.dead >= 0) beastDie(p, q.dead, -1, 12);
     const bob = mv ? -Math.abs(Math.sin(th)) * (chg ? 1.8 : 0.9) : Math.sin(q.t * 1.8) * 0.2;
-    const reach = chg ? 1.5 : 1;                                   // (stride: 4 x 4.9 x reach x sc, see the def)
-    for (const [x, y, ph] of [[7.5, -4, 0], [7.5, 4, chg ? 0.12 : 0.5], [-7.5, -4, chg ? 0.55 : 0.5], [-7.5, 4, chg ? 0.65 : 0]]) {
-      const [gx, gz] = gait(q, ph, 4.9 * reach, chg ? 3 : 2.2);
+    const G = chg ? BOAR_CHG : BOAR_RUN;                           // (stride: OB.runStride(A, duty, sc), see the def)
+    for (const [x, y, ph] of [[7.5, -4, 0.45], [7.5, 4, chg ? 0.53 : 0.57], [-7.5, -4, 0], [-7.5, 4, chg ? 0.08 : 0.12]]) {
+      const [gx, gz] = lope(q, ph, G.A, chg ? 3.4 : 2.8, G.duty);
       const top = [x, y, 9 + bob], foot = [x + gx, y, gz + 0.9];
       const k = limb(p, top, foot, 4.8, 4.6, x > 0 ? [-1, 0, 0] : [1, 0, 0], 2.3, 1.4, hideD, "#24180e");
       if (x < 0) p.ell(...lerp3(top, k, 0.3), 3.0, 2.0, 3.0, hide, { ol: false, mat: { name: "fibre", a: 0.3 } });
@@ -721,8 +743,8 @@
       for (let i = 0; i < 3; i++) { const y = (i - 1) * 6; streak(p, [[-6, y, 6 + i], [-14, y, 6 + i], [-24, y, 6 + i]].reverse(), "240,235,220", 0.9, 0.45, { db: 30 }); }
     }
   }
-  OB.unit("boar", { draw: boar, sc: 1.12, top: 22, hit: 12, stride: (e) => e && e.fl & (1 << 18) ? 33 : 22, variant: (e) => e.fl & (1 << 18) ? "c" : "",
-    poses: { idle: { n: 4, dur: 2.2, loop: true }, walk: { n: 8, loop: true }, attack: { n: 5, dur: 0.75 }, death: { n: 5, dur: 0.9 } } });
+  OB.unit("boar", { draw: boar, sc: 1.12, top: 22, hit: 12, stride: (e) => OB.runStride(...(e && e.fl & (1 << 18) ? [BOAR_CHG.A, BOAR_CHG.duty] : [BOAR_RUN.A, BOAR_RUN.duty]), 1.12), variant: (e) => e.fl & (1 << 18) ? "c" : "",
+    poses: { idle: { n: 4, dur: 2.2, loop: true }, walk: { n: 12, loop: true }, attack: { n: 5, dur: 0.75 }, death: { n: 5, dur: 0.9 } } });
 
   // ------------------------------------------------------------------ Bog Spitter: ranged anti-air, anti-armour (acid)
   // a squat bog toad of mottled olive hide, warty and wide-mouthed, an acid bladder glowing green on its back, the
@@ -732,20 +754,28 @@
   function spitter(p, s) {
     const q = pose(s), mv = q.mv, th = q.ph * TAU, col = s.col, hide = "#5e5a38", hideD = "#3a3a22", aim = q.aim, f = q.fire, dead = q.dead >= 0;
     if (dead) beastDie(p, q.dead, 1, 8);
-    const hop = mv ? Math.max(0, Math.sin(th)) * 3.2 : 0, gape = aim ? (f < 0.2 ? 1 - f / 0.2 * 0.4 : 0.6 * (1 - ramp(f, 0.2, 0.4))) : 0, swell = aim ? ramp(f, 0.45, 1) : 0;
+    // a hop a cycle (SPIT_HOP): its feet down for the first `duty` of it while the body goes forward over them, then
+    // a leap with the hind legs kicked out behind and tucked again for the landing (stride 2 A / duty x sc)
+    let off = 0, air = 0, kick = 0, crouch = 0, k = 0;
+    if (mv) {
+      const u = q.ph, d = SPIT_HOP.duty, A = SPIT_HOP.A;
+      if (u < d) { off = A * (1 - 2 * u / d); crouch = Math.sin(Math.PI * u / d) * 0.9; }
+      else { k = (u - d) / (1 - d); off = -A + 2 * A * (k * k * (3 - 2 * k)); air = Math.sin(Math.PI * k); kick = Math.sin(Math.PI * Math.min(1, k * 1.7)); }
+    }
+    const hop = air * 4.2 - crouch, gape = aim ? (f < 0.2 ? 1 - f / 0.2 * 0.4 : 0.6 * (1 - ramp(f, 0.2, 0.4))) : 0, swell = aim ? ramp(f, 0.45, 1) : 0;
     const heave = aim ? (f < 0.15 ? 1 : 1 - ramp(f, 0.15, 0.4)) : 0;
     // legs: big folded hind legs, short forelegs
     for (const sd of [-1, 1]) {
-      const kick = mv ? Math.max(0, -Math.cos(th)) * 3 : 0;
-      p.ell(-5 - kick, sd * 6.0, 3.0 + hop * 0.3, 4.6, 2.4, 3.0, hide, { mat: { name: "mottle", a: 0.5 } });   // the folded haunch
-      p.ell(-2.4 - kick * 1.5, sd * 7.2, 0.6, 3.6, 1.8, 0.8, hideD);                 // the long webbed foot
-      for (const t of [-0.8, 0, 0.8]) p.cap(-0.2 - kick * 1.5, sd * 7.2 + t, 0.5, 1.6 - kick * 1.5, sd * (7.4 + t * 1.6), 0.3, 0.35, hideD, { r1: 0.2, ol: false });
-      const fa = [5.4, sd * 4.2, 5 + hop], ff = [7.6 + (mv ? Math.sin(th) * 1.4 : 0), sd * 5.6, 0.6 + hop * (mv ? 0.6 : 0)];
+      const hx = off - kick * 3.2, hz = Math.max(0, hop) * 0.75;                  // the hind foot
+      p.ell(-5 - kick * 1.6, sd * 6.0, 3.0 + hop * 0.9 + kick * 0.6, 4.6, 2.4, 3.0, hide, { mat: { name: "mottle", a: 0.5 } });   // the folded haunch
+      p.ell(-2.4 + hx, sd * 7.2, 0.6 + hz, 3.6, 1.8, 0.8, hideD);                  // the long webbed foot
+      for (const t of [-0.8, 0, 0.8]) p.cap(-0.2 + hx, sd * 7.2 + t, 0.5 + hz, 1.6 + hx, sd * (7.4 + t * 1.6), 0.3 + hz, 0.35, hideD, { r1: 0.2, ol: false });
+      const fa = [5.4, sd * 4.2, 5 + hop], ff = [7.6 + off + air * 1.2, sd * 5.6, 0.6 + Math.max(0, hop) * 0.7];
       limb(p, fa, ff, 3.0, 2.8, [-1, sd, 0], 1.3, 0.9, hide, hideD);
       p.ell(ff[0] + 0.6, ff[1], ff[2] - 0.2, 1.4, 1.1, 0.5, hideD);
     }
-    p.push(); p.tr(-heave * 1.5, 0, 6.8 + hop); p.ry(mv ? -Math.cos(th) * 0.15 : -0.08 + heave * 0.1);
-    const sq = 1 + (mv ? Math.cos(th) * 0.06 : 0);
+    p.push(); p.tr(-heave * 1.5, 0, 6.8 + hop); p.ry(mv ? (air ? -Math.cos(Math.PI * k) * 0.16 : 0.05) : -0.08 + heave * 0.1);
+    const sq = 1 + (mv ? (air * 0.05 - crouch * 0.06) : 0);
     p.ell(-1, 0, 0, 9 * sq, 8.6, 6.0 / sq, hide, { mat: { name: "mottle", a: 0.7 } });   // mottled bog-toad hide
     p.ell(1, 0, -2.6, 8, 7, 3.6, "#8a8458", { ol: false, db: -0.3 });                // the pale belly
     for (const [x, y, z, r] of [[-5, -4, 4.4, 1.2], [-2, 5, 4.6, 1.0], [-7, 3, 3.4, 0.9], [2, -5, 4.0, 1.0], [1, 3, 5.4, 0.8], [-8, -1, 3.6, 0.8], [-3.5, 0.5, 5.8, 0.7]]) p.ball(x, y, z, r, "#4a4628", { dp: [x, y, z + 2] });   // warts
@@ -778,8 +808,8 @@
     if (swell > 0.4) p.ball(10.6, 0.6, 6.4 - swell * 3, 0.35, "#c8f070", { ol: false, emit: 0.5 });   // a drip from the lip
     if (dead && !p.shadow) { const k = q.dead; for (let i = 0; i < 8; i++) { const a = i * 0.8; p.glow(-3 + Math.cos(a) * k * 9, Math.sin(a) * k * 9, 4 + Math.sin(k * Math.PI) * 6, 2.2, "#b8f060", 0.7 * (1 - k), { db: 6e6 }); } }
   }
-  OB.unit("spitter", { draw: spitter, sc: 1.15, top: 16, hit: 9, stride: 16, weapons: { acid: "muzzle" },
-    poses: { idle: { n: 4, dur: 2.0, loop: true }, walk: { n: 8, loop: true }, attack: { n: 6, dur: 0.95 }, death: { n: 5, dur: 0.9 } } });
+  OB.unit("spitter", { draw: spitter, sc: 1.15, top: 16, hit: 9, stride: OB.runStride(SPIT_HOP.A, SPIT_HOP.duty, 1.15), weapons: { acid: "muzzle" },
+    poses: { idle: { n: 4, dur: 2.0, loop: true }, walk: { n: 12, loop: true }, attack: { n: 6, dur: 0.95 }, death: { n: 5, dur: 0.9 } } });
 
   // ------------------------------------------------------------------ Mossback Behemoth: capital beast (stomp)
   // a huge tortoise-like beast under a domed shell of hexagonal scutes grown over with moss, a horned head daubed with
@@ -800,7 +830,7 @@
     p.tr(0, 0, 0); p.rx(sway);
     // pillar legs, a slow four-beat plod; the forelegs lift with the rear
     for (const [x, y, ph] of [[13, -15, 0], [13, 15, 0.5], [-13, -15, 0.75], [-13, 15, 0.25]]) {
-      const fr = x > 0, [gx, gz] = gait(q, ph, 6.5, 2.6), lift = fr ? rear * 9 : 0;     // (stride 4 x 6.5)
+      const fr = x > 0, [gx, gz] = lope(q, ph, BEH_RUN.A, 3.4, BEH_RUN.duty), lift = fr ? rear * 9 : 0;     // (stride: the def)
       const top = [x - (fr ? rear * 2 : 0), y, 15 + (fr ? rear * 8 : rear * 1)], foot = [x + gx + (fr ? rear * 2 : 0), y * 1.04, gz + 1.6 + lift - (dead ? 3 * ramp(q.dead, 0, 0.6) : 0)];
       limb(p, top, foot, 8.4, 7.2, fr ? [1, 0, 0] : [-1, 0, 0], 5.2, 4.2, skin, skinD, { mat: { name: "mottle", a: 0.4 } });
       p.vcyl(foot[0], foot[1], foot[2] - 1.6, foot[2] + 0.6, 4.6, skinD, { top: skin, dp: [foot[0], foot[1], foot[2]] });
@@ -877,9 +907,9 @@
       p.puffs(cx, 0, 1, k, 4, { rise: 5, size: 2.2, drift: 0, rate: 1 });
     }
   }
-  OB.unit("behemoth", { draw: behemoth, sc: 1.0, top: 44, hit: 24, stride: 26, w: 92, casts: { stomp: "stomp" }, castPose: "idle",
+  OB.unit("behemoth", { draw: behemoth, sc: 1.0, top: 44, hit: 24, stride: OB.runStride(BEH_RUN.A, BEH_RUN.duty, 1.0), w: 92, box: { up: 5 }, casts: { stomp: "stomp" }, castPose: "idle",
     variant: (e) => { const n = Math.min(2, (e.fl >> 9) & 15), now = performance.now(); return n + (n && e.riderT && now - e.riderT < 220 ? "s" : ""); },
-    poses: { idle: { n: 4, dur: 3.2, loop: true }, walk: { n: 8, loop: true }, attack: { n: 6, dur: 1.4 }, stomp: { n: 6, dur: 0.9 }, death: { n: 6, dur: 1.4 } } });
+    poses: { idle: { n: 4, dur: 3.2, loop: true }, walk: { n: 12, loop: true }, attack: { n: 6, dur: 1.4 }, stomp: { n: 6, dur: 0.9 }, death: { n: 6, dur: 1.4 } } });
 
   // ------------------------------------------------------------------ Thornweaver: crowd control (thorn; Roots, Blight)
   // an old weaver of the deep wood: a great spider of bark and moss on eight jointed legs (moss on some knees, a
@@ -899,7 +929,7 @@
     // eight jointed legs, alternating sets of four
     const LEGS = [[4, 12, 15, 1.4], [1.5, 7, 19, 0.2], [-1, -4, 19, -0.6], [-3, -14, 15, -1.6]];
     for (const sd of [-1, 1]) LEGS.forEach(([ax, fx, fy, kz], i) => {
-      const ph = (i + (sd > 0 ? 1 : 0)) % 2 * 0.5, [gx, gz] = gait(q, ph, 4.1, 2.4);     // (stride 4 x 4.1 x sc)
+      const ph = (i + (sd > 0 ? 1 : 0)) % 2 * 0.5, [gx, gz] = lope(q, ph, TW_RUN.A, 3.4, TW_RUN.duty);     // (stride: the def)
       const hip = [ax, sd * 3, 8 + rearUp * 2], foot = [fx * (1 - curl * 0.6) + gx, sd * fy * (1 - curl * 0.65), gz + curl * 3];
       if (i === 0 && !dead) { foot[0] += rearUp * 4 + gather * 1.5; foot[1] = sd * (7 + gather * 3 + rearUp * 2); foot[2] = 10 + rearUp * 8 + gather * 3; }
       const knee = lerp3(hip, foot, 0.45); knee[2] = Math.max(hip[2], foot[2]) + 6 + kz;
@@ -948,8 +978,8 @@
     p.pop();
     if (dead) motes(p, q.dead, col, 18, 14, 21, "#c8ff96");
   }
-  OB.unit("thornweaver", { draw: thornweaver, sc: 1.1, top: 26, hit: 10, stride: 18, casts: { roots: "roots", blight: "blight" },
-    poses: { idle: { n: 4, dur: 2.4, loop: true }, walk: { n: 8, loop: true }, attack: { n: 6, dur: 1.2 }, roots: { n: 5, dur: 0.8 }, blight: { n: 5, dur: 0.8 }, death: { n: 6, dur: 1.2 } } });
+  OB.unit("thornweaver", { draw: thornweaver, box: { up: 11 }, sc: 1.1, top: 26, hit: 10, stride: OB.runStride(TW_RUN.A, TW_RUN.duty, 1.1), casts: { roots: "roots", blight: "blight" },
+    poses: { idle: { n: 4, dur: 2.4, loop: true }, walk: { n: 12, loop: true }, attack: { n: 6, dur: 1.2 }, roots: { n: 5, dur: 0.8 }, blight: { n: 5, dur: 0.8 }, death: { n: 6, dur: 1.2 } } });
 
   // ------------------------------------------------------------------ aircraft: shared pieces
   // a wing on side sd (+1 right, -1 left) from root: n strips between a leading edge swept out along the span
@@ -1030,7 +1060,7 @@
     p.pop();
     if (dead) motes(p, q.dead, col, 26, 18, 31, "#c8b8ff");
   }
-  OB.unit("glimmerwing", { draw: glimmerwing, sc: 1.05, top: 10, hit: 0, alt: 54, w: 54, weapons: { glimmer: "muzzle" },
+  OB.unit("glimmerwing", { draw: glimmerwing, sc: 1.05, top: 10, hit: 0, alt: 54, w: 54, box: { up: 12 }, weapons: { glimmer: "muzzle" },
     poses: { fly: { n: 6, dur: 0.97, loop: true }, idle: { n: 6, dur: 1.3, loop: true }, attack: { n: 6, dur: 1.2 }, death: { n: 6, dur: 1.2 } } });
 
   // ------------------------------------------------------------------ Stinger Swarm: air melee (sting)
@@ -1064,7 +1094,7 @@
     }
     p.mark("muzzle", 10, 0, 1);
   }
-  OB.unit("swarm", { draw: swarm, sc: 1.1, top: 10, hit: 0, alt: 34, w: 40,
+  OB.unit("swarm", { draw: swarm, sc: 1.1, top: 10, hit: 0, alt: 34, w: 40, box: { up: 3 },
     poses: { fly: { n: 8, dur: 1.2, loop: true }, idle: { n: 8, dur: 1.6, loop: true }, attack: { n: 4, dur: 0.45 }, death: { n: 5, dur: 0.9 } } });
 
   // ------------------------------------------------------------------ Roc: air superiority, diving raider (talon)
@@ -1111,7 +1141,7 @@
     p.pop();
     if (dive && !p.shadow) for (let i = 0; i < 6; i++) { const y = (i - 2.5) * 6.5, k = ((s.f || 0) * 2 + i * 0.37) % 1, x0 = -12 - k * 14 - Math.abs(y) * 0.4; streak(p, [[x0 - 14, y, 2], [x0, y, 2]], "235,240,255", 0.7, 0.55 * (1 - k), { db: 30 }); }
   }
-  OB.unit("roc", { draw: roc, sc: 1.1, top: 14, hit: 0, w: 74, variant: (e) => e.fl & (1 << 18) ? "d" : "", weapons: { talon: "muzzle" },
+  OB.unit("roc", { draw: roc, sc: 1.1, top: 14, hit: 0, w: 74, box: { up: 12, dn: 4 }, variant: (e) => e.fl & (1 << 18) ? "d" : "", weapons: { talon: "muzzle" },
     poses: { fly: { n: 8, dur: 1.96, loop: true }, idle: { n: 8, dur: 1.96, loop: true }, attack: { n: 5, dur: 0.8 }, death: { n: 6, dur: 1.2 } } });
 
   // ------------------------------------------------------------------ Dusk Owl: transport and detector (no weapon; Veil)
@@ -1158,120 +1188,203 @@
     p.pop();
     if (veil && !p.shadow) for (let k = 0; k < 5; k++) { const ph = ((s.f || 0) + k / 5) % 1; p.glow(-12 - ph * 22, Math.sin(k * 2.3) * (5 + ph * 8), -2, 5 + ph * 6, "#cdd7eb", 0.35 * (1 - ph), { db: -5 }); }
   }
-  OB.unit("duskowl", { draw: duskowl, sc: 1.1, top: 14, hit: 0, alt: 50, w: 66,
+  OB.unit("duskowl", { draw: duskowl, sc: 1.1, top: 14, hit: 0, alt: 50, w: 66, box: { up: 14 },
     variant: (e) => Math.min(4, (e.fl >> 9) & 15) + (e.fl & 16 ? "v" : ""),
     poses: { fly: { n: 8, dur: 2.6, loop: true }, idle: { n: 8, dur: 2.6, loop: true }, death: { n: 6, dur: 1.2 } } });
 
   // ------------------------------------------------------------------ Elder Dragon: the Court's boss (dragonfire; breath landed)
-  // a vast dragon, its scales smoke-dark warmed with the owner's colour, wing membranes of the owner's colour on dark
-  // finger-bones, a ridge of horn spines down its neck and back to a spade-tipped tail, swept horns and cheek frills,
-  // a fey saddle at the shoulders, eyes and maw glowing like coals. In the air: great slow beats (fly / idle hover);
-  // the fire (dragonfire, 1.2 s) pours from the jaws (the muzzle mark, in every facing) with the head thrust down at
-  // f 0. Landed (fl bit 23, variant "l"): on four legs with the wings folded; its breath (2.2 s) is a longer heave.
-  // The art picks a few states itself (state): Roar (rears, jaws wide), Inferno Sweep (a long pass of fire), the
-  // take-off and the landing (wings spread, legs reaching). Death: crashes down and lies still.
+  // The Court's boss and the biggest thing in the air (a wingspan of about five and a half tiles, wider than a Roc's
+  // twice over and longer than the Dreadnought). Scales smoke-dark warmed with the owner's colour over a paler plated
+  // belly; a sail of the owner's colour running between the horn spines from the crown down the back and half the tail
+  // to a two-lobed spade; a long head with two pairs of swept horns, a nose horn, brow ridges over ember eyes, cheek
+  // frills and a hinged jaw full of teeth; bat wings on an arm, a forearm and four long fingers, the membrane (the
+  // owner's colour on dark) stretched between them in panels with a scalloped trailing edge, a claw at each wrist;
+  // clawed hind legs trailing in flight, forelegs tucked under the chest.
+  // In the air: the beat (fly / idle hover, 12 frames) raises the wings half folded (wrist bent, fingers swept back)
+  // and drives them down spread, the body lifting on each downstroke. Turning (variant "L" / "R", from the rate its
+  // heading turns: dragonTurn), it banks into the turn, the head leading round and the tail swinging wide. The fire
+  // (dragonfire, 1.2 s) pours from the jaws (the muzzle mark, in every facing) with the head thrust down at f 0, the maw
+  // glowing as it opens. Landed (fl bit 23, variant "l", "lL", "lR"): on four legs with the wings folded back along
+  // its flanks; its breath (2.2 s) is a longer heave. The art picks a few states itself (state): Roar (rears, jaws
+  // wide, wings flung up), Inferno Sweep (a long pass of fire), the take-off and the landing (fast beats, legs
+  // reaching). Death: crashes down and lies still.
+  const DRAGON_SC = 1.35;
+  // one wing (sd -1 left, +1 right) from the shoulder S, built in the wing's own plane (x forward, l outward, h up from
+  // it) and then turned: swept back by o.sweep about the vertical, raised by o.flap about the body's axis. o.fold 0
+  // spread .. 1 folded: the elbow and wrist come in and the fingers sweep back along the forearm. Returns the joints.
+  function dwing(p, S, sd, o, c) {
+    const k = o.fold, cs = Math.cos(o.sweep || 0), sn = Math.sin(o.sweep || 0), cf = Math.cos(o.flap), sf = Math.sin(o.flap), dr = o.droop || 0;
+    const P = (x, l, h) => {
+      const x1 = x * cs - l * sn, l1 = x * sn + l * cs, dz = (h || 0) - dr * (l1 / 60) * (l1 / 60);
+      return [S[0] + x1, S[1] + sd * (l1 * cf - dz * sf), S[2] + l1 * sf + dz * cf];
+    };
+    const lerp2 = (a, b, t) => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t];
+    const E2 = [-3 - 5 * k, 14 - 3 * k], W2 = [7 - 6 * k, 31 - 13 * k];
+    // (folding, the fingers close up together and lie back along the forearm, as a bat's do)
+    const FL = [35, 40, 37, 31], FA = [0.14, 0.6, 1.08, 1.58].map((a, i) => a + (1.5 + 0.1 * i - a) * k);
+    const T2 = FL.map((L, i) => [W2[0] - L * (1 - 0.25 * k) * Math.sin(FA[i]), W2[1] + L * (1 - 0.25 * k) * Math.cos(FA[i])]);
+    const H2 = [-24 + 5 * k, 2];                                             // where the membrane meets the flank
+    const edge = [...T2, H2], M2 = [];                                       // the scallops between the tips
+    for (let i = 0; i < 4; i++) M2.push(lerp2(lerp2(edge[i], edge[i + 1], 0.5), W2, i === 3 ? 0.16 : 0.24));
+    const W = P(...W2), E = P(...E2), H = P(...H2), T = T2.map((q) => P(...q)), M = M2.map((q) => P(...q));
+    const half = (a, b) => lerp3(a, b, 0.5);
+    const memIn = c.mem, memOut = c.memL, back = c.memB, op = { ol: false, back, mat: { name: "fibre", a: 0.22 } };
+    // membrane panels, each split into the half by the wrist (darker) and the half out to the edge (light through it)
+    for (let i = 0; i < 3; i++) {
+      const a = T[i], b = T[i + 1], m = M[i], ha = half(W, a), hb = half(W, b), hm = half(W, m);
+      p.poly([W, ha, hm, hb], memIn, Object.assign({ dp: lerp3(W, hm, 0.5) }, op));
+      p.poly([ha, a, m, b, hb, hm], i ? memOut : sh(memOut, 0.06), Object.assign({ dp: lerp3(hm, m, 0.5) }, op));
+      p.seg(...W, ...lerp3(W, m, 0.85), c.vein, 0.35, { dp: lerp3(W, m, 0.5), db: 0.04 });                // a vein down each panel
+    }
+    // the inner panel, wrist to flank (in two pieces, so it sorts with the body round it)
+    const h3 = half(W, T[3]), hm3 = half(W, M[3]);
+    p.poly([W, h3, hm3, E], memIn, Object.assign({ dp: lerp3(W, hm3, 0.5) }, op));
+    p.poly([h3, T[3], M[3], H, E, hm3], memOut, Object.assign({ dp: lerp3(hm3, M[3], 0.5) }, op));
+    p.poly([S, P(-1, 8, 1.4), E], memIn, Object.assign({ dp: E }, op));                                  // and the flap at the armpit
+    p.poly([S, P(4, 15, 0.6), W, E], memIn, Object.assign({ dp: lerp3(S, W, 0.5) }, op));                // the leading flap, shoulder to wrist
+    // the scalloped trailing edge, a dark hem
+    const hem = [T[0], M[0], T[1], M[1], T[2], M[2], T[3], M[3], H];
+    for (let i = 0; i < hem.length - 1; i++) p.seg(...hem[i], ...hem[i + 1], c.hem, 0.5, { dp: hem[i], db: 0.05 });
+    // the bones: arm and forearm (scaled, thick), the wrist knuckle, four fingers, the claw
+    p.cap(...S, ...E, 2.7, c.base, { r1: 2.1, mat: { name: "scales", a: 0.5 } });
+    p.cap(...E, ...W, 2.1, c.base, { r1: 1.4, mat: { name: "scales", a: 0.5 } });
+    p.ball(...W, 1.7, sh(c.base, 0.06));
+    T.forEach((t, i) => {
+      const mid = lerp3(W, t, 0.48), bend = P(...lerp2(W2, T2[i], 0.48).map((v, j) => v + (j ? 0 : -1.2)));
+      p.chain([W, bend, t], 1.05 - i * 0.08, 0.32, c.bone, { dp: add3(mid, [0, 0, 0.6]), db: 0.08 });
+    });
+    const cl = P(W2[0] + 3.4, W2[1] - 0.6, 1.4), ct = P(W2[0] + 5.2, W2[1] - 1.6, -0.2);
+    p.chain([W, cl, ct], 0.7, 0.12, c.spine, { ol: false, mat: { name: "bonegrain", a: 0.5 } });            // the wrist claw
+    return { W, E, T, H };
+  }
+  // three curved talons from a foot (dir: the way they point, forward = 1, back = -1)
+  function talons(p, f, sd, dir, c, down) {
+    for (const a of [-0.6, 0, 0.6]) {
+      const m = add3(f, [dir * 2.2, a * 1.6 + sd * 0.3, -0.5 - (down || 0)]), t = add3(f, [dir * 3.4, a * 2.0 + sd * 0.4, -1.8 - (down || 0) * 1.6]);
+      p.chain([f, m, t], 0.62, 0.12, c.spine, { ol: false, mat: { name: "bonegrain", a: 0.4 } });
+    }
+  }
   function dragon(p, s) {
-    const q = pose(s), col = s.col, dead = q.dead >= 0, landed = s.v === "l";
+    const q = pose(s), col = s.col, dead = q.dead >= 0, v = s.v || "", landed = v[0] === "l";
+    const turn = v.indexOf("R") >= 0 ? 1 : v.indexOf("L") >= 0 ? -1 : 0;        // turning right (+1) or left (-1)
     const P = s.pose, roar = P === "roar", inf = P === "inferno", tk = P === "rise", aim = q.aim || inf;
     const f = q.aim ? q.fire : inf ? s.f : 0, fl = s.f;
-    const base = mix("#3d342c", col, 0.28), belly = mix("#8a6a4a", col, 0.12), mem = mix(sh(col, -0.2), "#3d342c", 0.25), memB = mix(sh(col, -0.5), "#2a2018", 0.3), spine = "#d8c8a0";
-    const beat = landed && !tk ? 0 : Math.sin((q.fly || P === "idle" || tk ? fl : f * 0.5 + 0.2) * TAU);
-    const breath = aim ? (inf ? bump(fl, 0, 1.02) : f < 0.35 ? 1 - f / 0.35 : 0) : 0, open = roar ? bump(fl, 0.05, 1) : aim ? (inf ? bump(fl, 0, 1.02) : f < 0.3 ? 1 : ramp(f, 0.75, 1) * 0.3) : landed && q.mv ? 0 : 0.08;
-    const rearUp = roar ? bump(fl, 0, 1) : 0, legsDown = landed || tk ? (tk ? 1 - bump(fl, 0.4, 1.4) * 0.6 : 1) : 0;
+    const base = mix("#3a332c", col, 0.2), belly = mix("#a8885a", col, 0.08);
+    const c = { base, spine: "#ddd0aa", bone: sh(base, -0.28), mem: mix(sh(col, -0.26), "#2a201a", 0.28), memL: mix(sh(col, -0.12), "#5a4034", 0.2),
+      memB: mix(sh(col, -0.55), "#1e1612", 0.35), sail: sh(col, -0.05), hem: mix(sh(col, -0.6), "#140c08", 0.5), vein: "rgba(20,12,8,.45)" };
     const ground = landed && !tk;
+    const th = (q.fly || P === "idle" || tk ? fl * (tk ? 2 : 1) : f * 0.5 + 0.2) * TAU, beat = ground ? 0 : Math.sin(th);
+    const breath = aim ? (inf ? bump(fl, 0, 1.02) : f < 0.35 ? 1 - f / 0.35 : 0) : 0;
+    const open = roar ? bump(fl, 0.05, 1) : aim ? (inf ? bump(fl, 0, 1.02) : f < 0.3 ? 1 : ramp(f, 0.75, 1) * 0.3) : landed && q.mv ? 0 : 0.1;
+    const rearUp = roar ? bump(fl, 0, 1) : 0, legsDown = landed || tk ? (tk ? 1 - bump(fl, 0.4, 1.4) * 0.6 : 1) : 0;
+    const bank = ground ? 0 : turn * 0.32;
     p.push();
     if (dead) { const k = ramp(q.dead, 0, 0.6); p.tr(0, 0, ground ? 0 : -46 * k * k); p.rx(0.5 * k); }
-    const hz = ground ? 22 + (q.mv ? Math.abs(Math.sin(q.ph * TAU * 2)) * 1 : 0) - (dead ? 10 * ramp(q.dead, 0.3, 1) : 0) : 4 + beat * 2.5;
-    p.tr(0, 0, hz); p.ry(-rearUp * 0.35 + (aim && !ground ? 0.12 : 0));
-    // legs: hanging under it in flight, standing (walking) when landed
-    for (const [x, y, ph] of [[10, -7, 0], [10, 7, 0.5], [-9, -8, 0.5], [-9, 8, 0]]) {
-      const fr = x > 0;
+    const hz = ground ? 24 + (q.mv ? Math.abs(Math.sin(q.ph * TAU * 2)) * 1.2 : 0) - (dead ? 11 * ramp(q.dead, 0.3, 1) : 0) : 5 - beat * 2.2;
+    p.tr(0, 0, hz); p.rx(bank); p.ry(-rearUp * 0.38 + (aim && !ground ? 0.12 : 0));
+    // ---- legs: trailing under it in flight (reaching down to land or rising), standing (a bounding trot) on the ground
+    for (const [x, y, ph] of [[11, -6, 0], [11, 6, 0.5], [-16, -7, 0.5], [-16, 7, 0]]) {
+      const fr = x > 0, sd = Math.sign(y);
+      if (!fr) p.ell(x + 1, y * 0.72, -1.8, 6.4, 3.2, 5.0, base, { ol: false, mat: { name: "scales", a: 0.6 } });   // the haunch
       if (ground) {
-        const [gx, gz] = gait(q, ph, 5, 3);
-        const top = [x, y, -2], foot = [x + gx + (fr ? rearUp * 6 : 0), y * 1.25, -hz + gz + 1 + (fr ? rearUp * 10 : 0)];
-        limb(p, top, foot, 12, 12, fr ? [-1, 0, 0] : [1, 0, 0], fr ? 2.8 : 3.4, 2.0, base, sh(base, -0.2), { mat: { name: "scales", a: 0.6 } });
-        for (const a of [-0.5, 0, 0.5]) p.cap(foot[0] + 1, foot[1] + a * 2, foot[2] - 0.8, foot[0] + 3.4, foot[1] + a * 3, foot[2] - 1.0, 0.45, "#2a2018", { r1: 0.1, ol: false });
+        const [gx, gz] = lope(q, ph, DRAGON_RUN.A, 4.5, DRAGON_RUN.duty);
+        const top = [x, y, fr ? -3 : -4], foot = [x + gx + (fr ? rearUp * 6 : 0) + 1, y * 1.3, -hz + gz + 1.2 + (fr ? rearUp * 10 : 0)];
+        limb(p, top, foot, 13, 13, fr ? [-1, 0, 0] : [1, 0, 0], fr ? 3.0 : 3.8, 2.2, base, sh(base, -0.2), { mat: { name: "scales", a: 0.6 } });
+        p.ell(foot[0] + 0.8, foot[1], foot[2] - 0.2, 2.8, 2.2, 1.2, sh(base, -0.25));
+        talons(p, add3(foot, [1.6, 0, 0]), sd, 1, c, 0);
       } else {
         const reach = legsDown;
-        const top = [x, y, -2], foot = [x + (fr ? 3 : -5) + reach * 2, y * 1.1, -6 - reach * 10];
-        limb(p, top, foot, 6, 6 + reach * 4, fr ? [-1, 0, 0] : [1, 0, 0], fr ? 2.2 : 2.8, 1.6, base, sh(base, -0.2));
-        for (const a of [-0.5, 0, 0.5]) p.cap(foot[0], foot[1] + a * 1.6, foot[2], foot[0] + (fr ? 1.4 : -2.0), foot[1] + a * 2.2, foot[2] - 1.4, 0.4, "#2a2018", { r1: 0.1, ol: false });
+        const top = [x, y * 0.72, fr ? -4 : -4.5], foot = fr ? [x + 4 + reach * 2, y * 0.95, -9 - reach * 8] : [x - 9 + reach * 9, y * 1.1, -8 - reach * 9];
+        limb(p, top, foot, fr ? 6 : 7.5, fr ? 6 + reach * 3 : 7.5 + reach * 4, fr ? [-1, 0, 0] : [1, 0, 0.5], fr ? 2.3 : 2.9, 1.7, base, sh(base, -0.2), { mat: { name: "scales", a: 0.5 } });
+        talons(p, foot, sd, fr || reach > 0.5 ? 1 : -1, c, reach);
       }
     }
-    // the wings: membranes on finger-bones; folded at the sides when landed
+    // ---- the wings: beating in the air (half folded on the upstroke), flung up in a roar, folded back on the ground
     for (const sd of [-1, 1]) {
-      if (ground && !roar) {
-        const r = [6, sd * 6, 6];
-        const pts = [r, [-4, sd * 11, 14], [-24, sd * 10, 9], [-18, sd * 9, 1], [-2, sd * 8, 2]];
-        p.poly(pts, mem, { back: memB, mat: { name: "fibre", a: 0.2 } });
-        p.chain([r, pts[1], pts[2]], 1.4, 0.5, sh(base, -0.15));
-        p.cap(...pts[1], -14, sd * 10.6, 3, 0.6, sh(base, -0.15), { ol: false });
-        continue;
+      const S = [9, sd * 5.5, 5.5];
+      let o;
+      if (ground && !roar) o = { flap: 0.62, fold: 1, sweep: 1.0, droop: 0 };
+      else if (roar) o = { flap: 0.75 + 0.15 * Math.sin(fl * TAU * 3), fold: 0.1, sweep: 0.05, droop: 3 };
+      else {
+        const amp = tk ? 0.72 : aim ? 0.4 : 0.62;
+        o = { flap: 0.14 + amp * beat - sd * bank * 0.25, fold: 0.42 * (0.5 + 0.5 * Math.cos(th)) * (tk ? 1.2 : 1), sweep: 0.06, droop: 4 + 3 * Math.cos(th) };
       }
-      const flap = roar ? 0.9 : tk ? 0.2 + beat * 0.6 : 0.1 + beat * 0.55, span = 46;
-      const w = wing(p, { root: [6, sd * 6, 5], sd, span, flap, sweep: 0.35, chord: (u) => (22 - u * 12 + Math.sin(u * Math.PI) * 8) * (0.62 + 0.38 * Math.abs(Math.cos(u * Math.PI * 2.5))), col: mem, back: memB, n: 15, bars: [0.2, 0.4, 0.6, 0.8], barc: "rgba(30,20,14,.45)", lc: sh(base, -0.2), lw: 1.3, droop: 4 + beat * 3, lead: (u) => Math.sin(u * Math.PI) * 6, mat: { name: "fibre", a: 0.2 }, dp: [0, 0, 0] });
-      for (const u of [0.35, 0.6, 0.85]) {                                            // finger bones fanning from the wrist across the membrane
-        const i = Math.round(u * 15), wr = w.L[6], tip = w.Tr[Math.min(15, i)];
-        p.chain([wr, lerp3(wr, tip, 0.5), tip], 0.9, 0.35, sh(base, -0.2), { dp: add3(lerp3(wr, tip, 0.5), [0, 0, 1]) });
-      }
-      p.cap(...w.L[6], w.L[6][0] + 2.4, w.L[6][1] + sd * 0.6, w.L[6][2] + 1.6, 0.6, spine, { r1: 0.1, ol: false });   // the wrist claw
+      dwing(p, S, sd, o, c);
     }
-    // the tail: a tapering chain of scales with spines, ending in a spade
-    const ts = Math.sin(fl * TAU + 1) * (ground ? 3 : 2), tail = [];
-    for (let i = 0; i <= 6; i++) { const u = i / 6; tail.push([-12 - u * 30, Math.sin(u * 3 + fl * TAU) * ts * u * 2, (ground ? -2 - u * 14 + u * u * 12 : -1 - u * 4)]); }
-    p.chain(tail, 5.4, 1.0, base, { mat: { name: "scales", a: 0.5 } });
-    for (let i = 1; i < 6; i++) p.cap(...add3(tail[i], [0, 0, 3.4 - i * 0.45]), ...add3(tail[i], [-2.4, 0, 5.0 - i * 0.5]), 0.6, spine, { r1: 0.1, ol: false });
-    const te = tail[6], tv = norm([te[0] - tail[5][0], te[1] - tail[5][1], te[2] - tail[5][2]]);
-    p.poly([add3(te, [0, -3.2, 0]), add3(te, tv, 5.4), add3(te, [0, 3.2, 0]), add3(te, tv, -1.2)], mem, { back: memB });   // the spade
-    // the body: barrel of scales, a paler belly, spines along the back, the saddle
-    p.ell(0, 0, 0, 18, 10, 8.8, base, { mat: { name: "scales", a: 0.7 } });
-    p.ell(1, 0, -4, 15, 7.4, 4.6, belly, { ol: false, db: -0.2, mat: { name: "scales", a: 0.4 } });
-    for (let i = 0; i < 6; i++) { const x = -12 + i * 4; p.cap(x, 0, 6.6 - Math.abs(x) * 0.05, x - 3, 0, 11 - Math.abs(x) * 0.08, 0.9, spine, { r1: 0.15, mat: { name: "bonegrain", a: 0.5 } }); }
-    p.ell(4, 0, 6.6, 4.6, 5.6, 1.6, "#5a3a20", { mat: { name: "grain", a: 0.5 } });  // the saddle and its cloth
-    p.band(4, 0, 6.6, 4.65, 5.65, 1.65, 0, -2.5, 2.5, col, { ol: false });
-    p.cap(8.2, 0, 7.6, 9.4, 0, 9.6, 0.7, BRASS, { spec: true });
-    // the neck and head: thrust down at the breath, raised for the roar
-    const nk = aim ? (ground ? 0.25 : 0.38) * (breath > 0 ? 1 : 0.6) : roar ? -0.6 * rearUp : ground ? -0.15 : 0.05;
-    const n0 = [12, 0, 3], nd = norm([Math.cos(nk), 0, -Math.sin(nk) + 0.4]), n1 = add3(n0, nd, 9), head = add3(n1, norm([Math.cos(nk + 0.15), 0, -Math.sin(nk + 0.15)]), 6);
-    p.chain([n0, lerp3(n0, n1, 0.5), n1, head], 6.2, 3.8, base, { mat: { name: "scales", a: 0.6 } });
-    for (let i = 1; i <= 3; i++) { const c = lerp3(n0, head, i / 4); p.cap(c[0], 0, c[2] + 3.4, c[0] - 2.4, 0, c[2] + 6.2, 0.6, spine, { r1: 0.1, ol: false }); }
-    p.push(); p.tr(...head); p.ry(nk * 0.6 + (roar ? -0.3 * rearUp : 0));
-    p.ell(0, 0, 0, 5.2, 4.2, 3.6, base, { mat: { name: "scales", a: 0.6 } });
-    p.cap(2.5, 0, 0.4, 9.0, 0, -0.6, 2.8, base, { r1: 1.8 });                         // upper jaw and snout
-    p.cap(2.0, 0, -1.8, 8.4, 0, -2.6 - open * 4.8, 1.8, sh(base, -0.12), { r1: 1.2 });   // lower jaw
-    if (open > 0.1) { p.ell(6.4, 0, -1.6 - open * 2, 2.6, 1.6, 0.5 + open * 1.8, "#ff8a30", { emit: true, ol: false, db: -0.1 }); for (const x of [4.5, 6, 7.5]) for (const sd of [-1, 1]) p.cap(x, sd * 1.4, -1.2, x, sd * 1.4, -2.0, 0.25, "#f4f0e0", { ol: false, flat: true, db: 0.3 }); }
+    // ---- the tail: a long taper swinging behind it (wide of a turn), spines and the sail down half of it, a spade
+    const sw = Math.sin(fl * TAU + 1) * (ground ? 3 : 2.2), tail = [], N = 11;
+    for (let i = 0; i <= N; i++) {
+      const u = i / N;
+      tail.push([-23 - u * 38, Math.sin(u * 3 + fl * TAU) * sw * u * 1.6 - turn * 9 * u * u, ground ? -2 - u * 18 + u * u * 15 : -0.5 - u * 5 + Math.sin(u * 4 - th) * 1.2 * u]);
+    }
+    p.chain(tail, 6.2, 0.9, base, { ol: false, mat: { name: "scales", a: 0.55 } });
+    const sail = (pts, h0, h1, n) => {                                             // spines along a line and the sail between them
+      const tips = pts.map((b, i) => add3(b, [-2.6, 0, h0 + (h1 - h0) * i / (pts.length - 1)]));
+      for (let i = 0; i < pts.length; i++) p.cap(...pts[i], ...tips[i], 0.85 * (1 - 0.5 * i / pts.length), c.spine, { r1: 0.12, ol: false, mat: { name: "bonegrain", a: 0.5 } });
+      for (let i = 0; i < Math.min(n, pts.length - 1); i++) p.poly([pts[i], tips[i], tips[i + 1], pts[i + 1]], c.sail, { back: c.memB, ol: false, dp: add3(lerp3(pts[i], pts[i + 1], 0.5), [0, 0, 0.4]), db: -0.02 });
+    };
+    sail(tail.slice(1, 8).map((t, i) => add3(t, [0, 0, 5.0 - i * 0.55])), 4.2, 1.2, 5);
+    const te = tail[N], tv = norm([te[0] - tail[N - 1][0], te[1] - tail[N - 1][1], te[2] - tail[N - 1][2]]), tw = norm([-tv[1], tv[0], 0]);
+    p.poly([add3(te, tw, -4.6), add3(te, tv, 2.0), add3(add3(te, tv, 7.5), [0, 0, 0.4]), add3(te, tv, 2.0), add3(te, tw, 4.6), add3(te, tv, -1.6)].filter((_, i) => i !== 3), c.memL, { back: c.memB, ol: c.hem });   // the spade
+    // ---- the body: chest, flank and haunches in scales over a paler plated belly, the sail along the spine
+    p.ell(6, 0, 0, 14, 9.6, 9, base, { mat: { name: "scales", a: 0.7 } });
+    p.ell(-9, 0, -0.4, 13, 8.4, 7.8, base, { mat: { name: "scales", a: 0.7 } });
+    p.ell(-19, 0, 0.4, 7.6, 7, 6.4, base, { mat: { name: "scales", a: 0.6 } });
+    p.ell(1, 0, -4.4, 19, 6.8, 4.6, belly, { ol: false, db: -0.2, mat: { name: "planks", a: 0.25, rot: Math.PI / 2 } });
+    sail([14, 9, 4, -1, -6, -11, -16, -21].map((x) => [x, 0, (x > 0 ? 8.6 : 7.4 + x * 0.02) - Math.abs(x - 2) * 0.03]), 6.6, 3.6, 7);
+    // ---- the neck: an S from the chest, thrust down at the breath, raised in a roar, leading round a turn
+    const nk = aim ? (ground ? 0.3 : 0.42) * (breath > 0 ? 1 : 0.6) : roar ? -0.65 * rearUp : ground ? -0.3 : 0.02;
+    const ty = turn * 4.5;
+    const n0 = [17, 0, 4], n1 = add3(n0, [6, ty * 0.25, 2.6 - nk * 4]), n2 = add3(n1, [6, ty * 0.35, 1.2 - nk * 5]), n3 = add3(n2, [5, ty * 0.4, -0.4 - nk * 4]);
+    const head = add3(n3, [3.6, ty * 0.12, -nk * 1.5]);
+    p.chain([n0, n1, n2, n3], 6.4, 3.8, base, { ol: false, mat: { name: "scales", a: 0.6 } });
+    p.chain([add3(n0, [0, 0, -2.6]), add3(n1, [0, 0, -2.4]), add3(n2, [0, 0, -2.0])], 4.2, 2.6, belly, { ol: false, db: -0.15 });   // the throat plates
+    sail([n0, n1, n2, n3].map((n, i) => add3(n, [0, 0, 5.2 - i * 0.6])), 3.2, 2.0, 3);
+    // ---- the head
+    p.push(); p.tr(...head); p.rz(turn * 0.28); p.ry(nk * 0.7 + (roar ? -0.35 * rearUp : 0));
+    p.ell(0, 0, 0, 5.2, 4.2, 3.8, base, { mat: { name: "scales", a: 0.6 } });
+    p.cap(2.6, 0, 0.6, 11.2, 0, -0.3, 3.0, base, { r1: 1.75, mat: { name: "scales", a: 0.4 } });                   // the snout
+    p.cap(8.8, 0, 1.6, 10.2, 0, 3.4, 0.75, c.spine, { r1: 0.12, ol: false });                                     // the nose horn
+    p.push(); p.tr(0.8, 0, -1.6); p.ry(open * 0.55);                                                              // the jaw, hinged
+    p.cap(0, 0, 0, 9.8, 0, -0.5, 2.1, sh(base, -0.12), { r1: 1.25 });
+    if (open > 0.15) for (const x of [4, 5.8, 7.6]) for (const sd of [-1, 1]) p.cap(x, sd * 1.3, 0.8, x, sd * 1.25, 1.9, 0.28, "#f4f0e0", { ol: false, db: 0.3 });
+    p.pop();
+    for (const x of [4.2, 6, 7.8, 9.4]) for (const sd of [-1, 1]) p.cap(x, sd * 1.55, -0.9, x, sd * 1.45, -2.1, 0.3, "#f4f0e0", { ol: false, db: 0.25 });   // the upper teeth
+    if (open > 0.1) { p.ell(6.2, 0, -1.7 - open * 1.7, 3.6, 1.5, 0.6 + open * 1.6, "#ff8a30", { emit: true, ol: false, db: -0.1 }); p.ell(4.6, 0, -1.6 - open * 1.4, 1.8, 0.9, 0.4 + open * 1.0, "#ffe0a0", { emit: true, ol: false, db: -0.05 }); }
     for (const sd of [-1, 1]) {
-      p.chain([[-1, sd * 2.2, 2.2], [-5, sd * 3.6, 4.6], [-9.5, sd * 3.4, 6.2]], 1.0, 0.25, spine, { mat: { name: "bonegrain", a: 0.6 } });   // swept horns
-      p.poly([[0, sd * 3.4, 0.6], [-4, sd * 6.8, 1.8], [-3.4, sd * 5.6, -1.6], [0.6, sd * 3.6, -1.2]], mem, { back: memB });   // cheek frills
-      p.ell(2.8, sd * 2.4, 1.6, 0.7, 0.55, 0.5, "#ffb040", { emit: true, ol: false, dp: [6, sd * 3, 2] });
-      p.glow(2.8, sd * 2.4, 1.6, 2.2, "#ffa030", 0.5, { db: 2 });
-      p.ell(8.6, sd * 0.9, 0.6, 0.3, 0.3, 0.3, "#1a1008", { ol: false, dp: [11, sd, 1] });
+      p.chain([[-0.4, sd * 2.4, 2.6], [-5, sd * 4.2, 5.4], [-10, sd * 4.6, 6.4], [-14, sd * 3.8, 5.0]], 1.55, 0.25, c.spine, { mat: { name: "bonegrain", a: 0.6 } });   // the great horns
+      p.chain([[-1, sd * 3.4, 0.4], [-5.4, sd * 6.2, -0.2], [-8.2, sd * 6.8, -1.6]], 0.95, 0.15, c.spine, { mat: { name: "bonegrain", a: 0.5 } });             // and the lesser
+      p.poly([[0, sd * 3.6, 0.4], [-4.5, sd * 7.4, 1.4], [-3.8, sd * 6.4, -2.0], [0.4, sd * 3.8, -1.4]], c.memL, { back: c.memB });                           // cheek frills
+      p.ell(2.4, sd * 2.4, 2.0, 2.3, 1.1, 0.9, sh(base, -0.15), { ol: false, db: 0.1 });                                                                        // brow ridge
+      p.ell(3.3, sd * 2.5, 1.2, 0.85, 0.55, 0.5, "#ffb040", { emit: true, ol: false, dp: [6, sd * 3, 2] });
+      p.glow(3.3, sd * 2.5, 1.2, 2.4, "#ffa030", 0.5, { db: 2 });
+      p.ell(10.4, sd * 0.9, 0.6, 0.35, 0.3, 0.3, "#1a1008", { ol: false, dp: [12, sd, 1] });                                                                    // nostrils
     }
-    if (ground && !aim && !p.shadow) p.puffs(9, 0, 0.5, fl * 2, 2, { rise: 14, size: 1.6, drift: 3, rate: 0.5, dark: true });   // smoke curling from the nostrils
-    p.glow(8, 0, -1.6 - open * 2, 3 + open * 5, "#ff7a20", 0.25 + open * 0.5, { db: 3 });
-    p.light(8, 0, -1.6 - open * 2, 16 + open * 44, "#ff7a20", 0.25 + open * 0.65);                       // the fire in its maw, brighter as it opens
-    p.mark("muzzle", 10.5, 0, -1.8 - open * 2.2);
+    if (ground && !aim && !p.shadow) p.puffs(10.5, 0, 0.8, fl * 2, 2, { rise: 14, size: 1.8, drift: 3, rate: 0.5, dark: true });   // smoke curling from the nostrils
+    p.glow(8, 0, -1.6 - open * 2, 3 + open * 6, "#ff7a20", 0.25 + open * 0.55, { db: 3 });
+    p.light(8, 0, -1.6 - open * 2, 18 + open * 48, "#ff7a20", 0.25 + open * 0.65);                       // the fire in its maw, brighter as it opens
+    p.mark("muzzle", 12, 0, -1.8 - open * 2.2);
     if (breath > 0) {                                                                 // fire pouring from the jaws
       const d = norm([1, 0, -0.35]);
-      p.flash(10.5, 0, -2.2, d[0], d[1], d[2], 5 + breath * 4, breath);
-      streak(p, [[10, 0, -2], add3([10, 0, -2], d, 8), add3([10, 0, -2], d, 16), add3([10, 0, -2], d, 22)], "255,190,90", 4.5 * breath, 0.85 * breath, { db: 40 });
+      p.flash(12, 0, -2.2, d[0], d[1], d[2], 6 + breath * 5, breath);
+      streak(p, [[11.5, 0, -2], add3([11.5, 0, -2], d, 9), add3([11.5, 0, -2], d, 18), add3([11.5, 0, -2], d, 25)], "255,190,90", 5 * breath, 0.85 * breath, { db: 40 });
     }
-    if (roar && !p.shadow) for (let i = 0; i < 3; i++) { const k = (fl * 2 + i / 3) % 1, r = 4 + k * 16; p.at(10, 0, 0, (ctx) => { ctx.strokeStyle = `rgba(255,225,170,${0.55 * (1 - k) * rearUp})`; ctx.lineWidth = 1.4; ctx.beginPath(); ctx.arc(0, 0, r, -0.9, 0.9); ctx.stroke(); }, { db: 30 }); }
+    if (roar && !p.shadow) for (let i = 0; i < 3; i++) { const k = (fl * 2 + i / 3) % 1, r = 4 + k * 18; p.at(11, 0, 0, (ctx) => { ctx.strokeStyle = `rgba(255,225,170,${0.55 * (1 - k) * rearUp})`; ctx.lineWidth = 1.5; ctx.beginPath(); ctx.arc(0, 0, r, -0.9, 0.9); ctx.stroke(); }, { db: 30 }); }
     p.pop();
     p.pop();
   }
-  OB.unit("dragon", { draw: dragon, sc: 1.05, top: 30, hit: 10, w: 120, stride: 21, castPose: "idle", weapons: { dragonfire: "muzzle", breath: "muzzle" },
-    variant: (e) => e.fl & (1 << 23) ? "l" : "",
+  OB.unit("dragon", { draw: dragon, sc: DRAGON_SC, top: 26, hit: 6, w: 100, box: { up: 78, dn: 30 }, stride: OB.runStride(DRAGON_RUN.A, DRAGON_RUN.duty, DRAGON_SC), castPose: "idle", weapons: { dragonfire: "muzzle", breath: "muzzle" },
+    variant: (e) => (e.fl & (1 << 23) ? "l" : "") + (typeof R !== "undefined" && R.dragonTurn ? R.dragonTurn(e) : ""),
     state: (e, now) => {
       const ab = e.ab || {};
       if (ab.flight) return { pose: "rise", f: (now / 1000 / 1.1) % 1 };
-      if (e.roarT && now - e.roarT < 1400) return { pose: "roar", f: (now - e.roarT) / 1400 };
+      if (e.roarT && now - e.roarT < 1400) return { pose: "roar", f: (now - e.roarT) / 1400, t0: e.roarT };
       const inf = ab.inferno && ab.inferno[0];
       if (inf != null) { if (e._infC != null && inf > e._infC + 1) e._infT = now; e._infC = inf; }
       if (e._infT && now - e._infT < 1600) return { pose: "inferno", f: (now - e._infT) / 1600 };
       return null;
     },
-    poses: { idle: { n: 8, dur: 1.8, loop: true }, fly: { n: 8, dur: 1.4, loop: true }, walk: { n: 8, loop: true }, attack: { n: 5, dur: 0.9 }, roar: { n: 6, dur: 1.4 }, inferno: { n: 6, dur: 1.6 }, rise: { n: 6, dur: 1.1, loop: true }, death: { n: 6, dur: 1.4 } } });
+    poses: { idle: { n: 8, dur: 1.8, loop: true }, fly: { n: 12, dur: 1.5, loop: true }, walk: { n: 12, loop: true }, attack: { n: 5, dur: 0.9 }, roar: { n: 6, dur: 1.4 }, inferno: { n: 6, dur: 1.6 }, rise: { n: 6, dur: 1.1, loop: true }, death: { n: 6, dur: 1.4 } } });
   // ------------------------------------------------------------------ machines: shared pieces
   const IRON = PAL.iron, IRON_DK = PAL.ironDk, IRON_LT = PAL.ironLt;
   // an upright prism over a footprint (list of [x, y]) from z0 to z1: its sides and top, lit face by face
@@ -1951,15 +2064,15 @@
     for (const [x, h] of [[-4, 24], [-18, 25]]) p.puffs(x + 0.6, 0, CZ + h + 1, t + x * 0.1, odOn || shot ? 5 : 4, { dark: true, rise: odOn ? 46 : 34, size: odOn || shot ? 4.4 : 3.2, drift: 14, rate: odOn ? 1.2 : shot ? 1.0 : mv ? 0.7 : 0.35 });
     if (odOn) { p.glow(-11, 0, DECK + 28, 14, "#ff8a40", 0.25 + 0.1 * Math.sin(t * 9), { db: 5 }); p.light(-11, 0, DECK + 14, 90, "#ff8a40", 0.55 + 0.15 * Math.sin(t * 9)); }
   }
-  OB.unit("landship", { draw: landship, live: landshipLive, sc: 1.0, top: 58, hit: 20, w: 94, box: { up: 36 }, stride: LS_STRIDE, weapons: { cannon: "muzzle" },
+  OB.unit("landship", { draw: landship, live: landshipLive, sc: 1.0, top: 58, hit: 20, w: 94, box: { up: 66, w: 18, dn: 7 }, stride: LS_STRIDE, weapons: { cannon: "muzzle" },
     variant: lsVar,
     // the searchlight on the bridge roof sweeping the ground ahead (dusk and night)
     lights: (s) => s.pose === "death" ? null : [{ x: 19.6, y: 0, z: DECK + 18, r: 26, col: "#fff4d8", a: 0.85, night: true, cone: { yaw: Math.sin((s.now || 0) * 0.35 + ((s.e && s.e.id) || 0) * 1.7) * 0.7, spread: 0.2, len: 190 } }],
     state: (e, now) => {
       const ab = e.ab || {}, wf = ab.wf;
       if (wf && wf[0] != null) { if (e._wf0 != null && wf[0] + 0.05 < e._wf0) e._mainT = now - wf[0] * 1000; e._wf0 = wf[0]; }
-      if (e._mainT && now - e._mainT < 1200) return { pose: "attack", f: (now - e._mainT) / 1200 };
-      if (e.odT && now - e.odT < 1200) return { pose: "overdrive", f: (now - e.odT) / 1200 };
+      if (e._mainT && now - e._mainT < 1200) return { pose: "attack", f: (now - e._mainT) / 1200, t0: e._mainT };
+      if (e.odT && now - e.odT < 1200) return { pose: "overdrive", f: (now - e.odT) / 1200, t0: e.odT };
       if (e.fl & 1) return { pose: "walk", f: ((e.walk || 0) / LS_STRIDE + e.id * 0.13) % 1 };     // (the ground covered: game.js walked())
       return { pose: "idle", f: ((now / 1000 + e.id * 0.61) / 2.4) % 1 };
     },
@@ -2149,6 +2262,6 @@
     p.pop();
     if (dead) { wreck(p, q.dead, 34, 0); if (!p.shadow) for (let i = 0; i < 4; i++) p.glow(-10 + i * 8, 0, 6 - 50 * q.dead * q.dead, 8, "#ff7a30", 0.7 * bump(q.dead, 0, 1), { db: 6e6 }); }
   }
-  OB.unit("courier", { draw: courier, sc: 1.0, top: 14, hit: 0, alt: 64, w: 56,
+  OB.unit("courier", { draw: courier, sc: 1.0, top: 14, hit: 0, alt: 64, w: 56, box: { up: 26 },
     poses: { fly: { n: 8, dur: 1.6, loop: true }, idle: { n: 8, dur: 1.6, loop: true }, death: { n: 6, dur: 1.6 } } });
 })();

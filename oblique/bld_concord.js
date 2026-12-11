@@ -17,7 +17,7 @@
 // view's own shadow pass lies under the opaque yard.
 "use strict";
 (() => {
-  const { TAU, PAL, DECO, sh, S, C } = OB;
+  const { TAU, PAL, DECO, sh, S, C, lerp3 } = OB;
   const STONE = PAL.stone, STONED = PAL.stoneDk, BRICK = PAL.brick, BRASS = PAL.brass, BRASSDK = PAL.brassDk, BRASSLT = PAL.brassLt;
   const IRON = PAL.iron, IRONDK = PAL.ironDk, COP = PAL.copper, VERD = PAL.verdigris, CREAM = "#e8dcc0";
   const LAMP = "#ffe0a0";
@@ -396,6 +396,8 @@
     roof: { a: 0.6, b: 0.82, mode: "clip", timber: 0.5 },
     trim: { a: 0.8, b: 0.95, mode: "place" },
   };
+  // (DOWN: when a refit's scaffold is struck. A building put up keeps its whole scaffold to the last step, so it
+  // comes away all at once as the building is finished and the finished building stands out: game.js consDone)
   const GLAZE = 0.84, FLAGS = 0.9, PAVE = 0.9, DOWN = [0.85, 0.97];
   const building = () => !!(CUR && CUR.K);
   const built = (at) => !CUR || !CUR.K || CUR.K.P >= at;
@@ -812,8 +814,8 @@
 
   // The scaffold: timber standards round the walls (front, sides and back), ledgers and plank decks every lift,
   // braces, putlogs into the wall, a ladder up the front, and a gin wheel at the top for the hoist; it climbs with the
-  // walls, stays for the roof, and comes down lift by lift at the end. B = [x0, y0, x1, y1]: the walls' plan; h: its
-  // height (real px); side: "back" (drawn behind the work) or "front"
+  // walls, stays for the roof and the trim, and is struck all at once when the building is finished. B = [x0, y0, x1,
+  // y1]: the walls' plan; h: its height (real px); side: "back" (drawn behind the work) or "front"
   const WOOD = "#a07a48", WOODD = "#5a3e22", PLANK = "#c09860";
   // (cap: the screen rise above the footprint's back edge the scaffold may reach: the one-tile budget, less a px;
   // a slim tower's own scaffold climbs within the tower budget: o.cap)
@@ -885,7 +887,7 @@
     const n = sc.n || "wall", r = S.S[n], s = Object.assign({ n }, ST[n] || ST.wall, (own && own[n]) || {}), base = sc.base || 0;
     if (!r || K.P < s.a) return 0;
     const zc = Math.min(r.hi, sc.top || Infinity, K.zc(s));
-    return Math.max(0, Math.min((sc.top || r.hi) - base, zc - base) + 4) * (1 - sstep(DOWN[0], DOWN[1], K.P));
+    return Math.max(0, Math.min((sc.top || r.hi) - base, zc - base) + 4);
   }
   const scafB = (spec) => spec.scaf[0].B;
   const wheelOf = (spec, h) => { const sc = spec.scaf[0]; return [sc.B[2] - 8, (sc.base || 0) + Math.floor((h - 2) / 10) * 10 + 6]; };
@@ -908,7 +910,7 @@
         spec.scaf.forEach((sc, i) => scaffold(p, sc.B, hs[i] + (sc.base || 0), "front", Object.assign({ z0: sc.base || 0, wheel: i === 0 ? wheelOf(spec, hs[0]) : null }, sc.o)));
         materials(p, st, P, B);
         // the gang: a bricklayer on the top deck while the walls rise, a foreman in the yard
-        if (P > 0.02 && P < 0.95 && !st.shadow) {
+        if (P > 0.02 && !st.shadow) {
           const base = spec.scaf[0].base || 0, top = base + Math.floor((hs[0] - 1) / 10) * 10, fy = B[3] + 1.8, mx = (B[0] + B[2]) / 2;
           // (two figures at most: more read as clutter at this size)
           if (top >= base + 10) worker(p, mx - 9, fy, top + 0.8, "#5a4a3a", "lay");
@@ -935,13 +937,13 @@
       const S = survey(spec.kind + "|" + st.n + "|" + (st.v || ""), spec.parts, st);
       const P = st.pq != null ? st.pq : Math.floor((st.p || 0) * 20) / 20, K = clockOf(S, P), t = st.t, B = scafB(spec);
       const h = scafHeight(S, K, spec.scaf[0], spec.own), fy1 = B[3] + 3.5, base = spec.scaf[0].base || 0;
-      if (h > 12 && P < DOWN[0]) {
+      if (h > 12) {
         const [wx, wz0] = wheelOf(spec, h), wz = wz0 - 1.2, k = 0.5 - 0.5 * Math.cos(t * 0.9), bz = base + 1.5 + (wz - base - 6) * k;
         p.seg(wx, fy1 + 4.6, wz, wx, fy1 + 4.6, bz + 2.6, "#2a2018", 0.3);
         p.seg(wx + 0.9, fy1 + 4.6, wz, wx + 0.9, fy1 + 4.6, base, "#2a2018", 0.3);
         p.vcyl(wx, fy1 + 4.6, bz, bz + 2.4, 1.5, "#5a4a3a", { r1: 1.8, top: "#8a4a34" });
       }
-      if (P > 0.02 && P < 0.92) {
+      if (P > 0.02) {
         const top = base + Math.floor((h - 1) / 10) * 10, up = top >= base + 10, mx = (B[0] + B[2]) / 2 - 9, z = up ? top + 0.8 : 0, y = up ? B[3] + 1.8 : B[3] + 6;
         if ((t * 2.3) % 1 < 0.12) { p.glow(mx + 2.2, y - 1.5, z + 4.5, 2.4, "#ffe8b0", 0.7); p.emit("spark", mx + 2.2, y - 1.5, z + 4.5, 0.8); }
         p.emit("smoke", B[2] - 4, Math.min(st.D - 6, B[3] + 13), 1.5, 0.15);
@@ -1015,18 +1017,20 @@
       }
     };
   }
-  // damage drawn live over the baked body: smoke from the holes in the roof (or the spec's own points), small fires
-  // in them at levels 3 and 4
+  // damage drawn live over the baked body: a thin thread of smoke from a hole in the roof (or the spec's own points),
+  // more of them and darker as it is broken (one at level 2, two at 3, three at 4), small fires in them at levels 3
+  // and 4 with an ember now and then. Kept light on purpose: a damaged building should read at a glance without its
+  // smoke and sparks covering a base fight ("hurtsmoke": game.js draws it thinner and fainter than chimney smoke)
   const dmgLevel = (st) => st.dmg != null ? st.dmg : st.hp == null || st.hp >= 0.8 ? 0 : st.hp >= 0.6 ? 1 : st.hp >= 0.4 ? 2 : st.hp >= 0.2 ? 3 : 4;
   function hurt(p, st, spec) {
     const lv = dmgLevel(st); if (lv < 2) return;
-    const H = HOLES.get(spec.kind + "|" + st.n + "|" + lv), pts = H && H.length ? H : (spec.smoke || []).slice(0, lv - 1), t = st.t;
+    const H = HOLES.get(spec.kind + "|" + st.n + "|" + lv), pts = (H && H.length ? H : spec.smoke || []).slice(0, lv - 1), t = st.t;
     pts.forEach((q, i) => {
-      p.emit(lv >= 3 ? "darksmoke" : "smoke", q[0], q[1], q[2] + 1, 0.3 + 0.2 * lv);
+      p.emit("hurtsmoke", q[0], q[1], q[2] + 1, [0, 0, 0.25, 0.45, 0.7][lv]);
       if (lv >= 3) {
         const f = 0.6 + 0.4 * Math.sin(t * 9 + i * 2.1) * Math.sin(t * 3.7 + i);
-        p.glow(q[0], q[1], q[2] + 1.2, 3.2 + lv * 0.8, "#ff8a30", 0.28 * f + 0.1, { db: 6 });
-        p.emit("ember", q[0], q[1], q[2] + 1.5, 0.5 + 0.3 * lv);
+        p.glow(q[0], q[1], q[2] + 1.2, 2.4 + lv * 0.5, "#ff8a30", 0.22 * f + 0.08, { db: 6 });
+        p.emit("ember", q[0], q[1], q[2] + 1.5, lv >= 4 ? 0.12 : 0.06);
       }
     });
   }
@@ -1057,7 +1061,7 @@
       for (const l of fn(st, !!st.work)) if (l.dyn || l.cone) out.push(outL(l));
       if (lv >= 3) {
         const H = HOLES.get(spec.kind + "|" + st.n + "|" + lv) || spec.smoke || [];
-        H.forEach((q, i) => out.push(outL(LT(q[0], q[1], q[2] + 2, 22 + lv * 5, "#ff8a3a", 0.35 + 0.15 * Math.sin((st.t || 0) * 8 + i), false))));
+        H.slice(0, lv - 1).forEach((q, i) => out.push(outL(LT(q[0], q[1], q[2] + 2, 18 + lv * 4, "#ff8a3a", 0.26 + 0.1 * Math.sin((st.t || 0) * 8 + i), false))));
       }
       return out;
     };
@@ -1759,6 +1763,54 @@
     p.cap(gx - 2, gy, 3.6, gx - 10, gy, 1, 0.8, "#5a3a20");
     p.cap(gx, gy, 4, gx + 9, gy - 3, 6, 1.4, "#2a2a2e", { r1: 1.1, spec: true });
     barrel(p, 86, 92);
+    under(p, "trim", () => barSquare(p, st));
+  }
+  // the drill square's kit (the men themselves are out on the field: figures this small looked silly beside the
+  // units): a rifle rack with the company's rifles, ammunition boxes and a powder keg by it, and two straw butts
+  // with painted rings on easels at the back of the range; the practice dummies and the colours are live (barLive)
+  function barSquare(p, st) {
+    // the rifle rack: two trestles, a rail, the rifles leaning on it butt-down, brass bands catching the light
+    const ry = 84.5, rx0 = 18, rx1 = 33;
+    for (const x of [rx0, rx1]) { p.cap(x, ry - 2.2, 0, x, ry, 7.4, 0.55, WOODD); p.cap(x, ry + 2.2, 0, x, ry, 7.4, 0.55, WOODD); }
+    p.cap(rx0 - 0.6, ry, 7.2, rx1 + 0.6, ry, 7.2, 0.55, "#7a5430", { spec: true });
+    p.cap(rx0, ry + 1.4, 1.6, rx1, ry + 1.4, 1.6, 0.4, WOODD, { ol: false });
+    for (let i = 0; i < 7; i++) {
+      const x = rx0 + 1.6 + i * 1.95, b = [x + 0.3, ry + 1.9, 0.4], m = [x - 0.1, ry - 0.5, 9.6];
+      p.cap(...b, ...lerp3(b, m, 0.36), 0.62, "#5a3a20", { ol: false });
+      p.cap(...lerp3(b, m, 0.3), ...m, 0.32, "#2e3036", { spec: true, ol: false });
+      p.cap(...lerp3(b, m, 0.62), ...lerp3(b, m, 0.66), 0.42, BRASS, { ol: false });
+    }
+    // ammunition boxes, one open on its cartridges, and a powder keg
+    crate(p, 15.5, 97, 2.6); crate(p, 15.5, 97, 2.1, 5.2); crate(p, 21.5, 99, 2.4);
+    p.box(21.5, 99, 4.95, 2.1, 2.1, 0.12, "#3a2a18", { ol: false, decor: { t: (c, w, h) => { c.fillStyle = BRASS; for (let i = 0; i < 4; i++) for (let j = 0; j < 4; j++) { c.beginPath(); c.arc(0.6 + i * w / 4, 0.6 + j * h / 4, 0.32, 0, TAU); c.fill(); } } } });
+    p.vcyl(26.5, 101, 0, 4.2, 2.1, "#4a3020", { mat: "planks", top: "#3a2418", decor: (ctx, at) => { for (const z of [0.8, 3.4]) for (let a = -1.4; a <= 1.45; a += 0.35) at(a, z, (c) => { c.fillStyle = "#1e1e22"; c.fillRect(-0.6, -0.3, 1.2, 0.6); }); } });
+    // the butts: straw boss on a three-legged easel, rings painted on a canvas face toward the square
+    for (const x of [46, 60]) {
+      const y = 83, zc = 6.4;
+      p.cap(x - 3, y + 1.6, 0, x - 2.2, y, zc + 2, 0.4, WOODD); p.cap(x + 3, y + 1.6, 0, x + 2.2, y, zc + 2, 0.4, WOODD); p.cap(x, y - 3.2, 0, x, y - 0.6, zc + 1.6, 0.4, WOODD);
+      p.ell(x, y - 0.2, zc, 4.2, 1.4, 4.2, "#c8a860", { mat: { name: "thatch", a: 0.5 } });
+      p.at(x, y + 1.25, zc, (c) => {
+        c.scale(1, C);
+        for (const [r, col] of [[3.7, "#efe6cc"], [2.8, "#b8302a"], [1.9, "#efe6cc"], [1.0, "#b8302a"], [0.4, "#1a1410"]]) { c.fillStyle = col; c.beginPath(); c.arc(0, 0, r, 0, TAU); c.fill(); }
+        c.fillStyle = "#1a1410"; for (const [dx, dy] of [[-1.3, -0.6], [0.9, 1.2], [1.9, -1.6]]) { c.beginPath(); c.arc(dx, dy, 0.22, 0, TAU); c.fill(); }   // shot holes
+      }, { dp: [x, y + 4, zc] });
+    }
+    void st;
+  }
+  // a practice dummy: a sack of straw on a post with a crossbar for arms, a target painted on its chest; it rocks
+  // on its post when struck (k: how far over, -1..1) and lies on the sand when the depot is badly hit (down)
+  function dummy(p, x, y, k, down) {
+    p.push(); p.tr(x, y, 0);
+    if (down) { p.tr(0, 0, 1.2); p.rx(1.45); }
+    else p.rx(k * 0.3);
+    p.cap(0, 0, 0, 0, 0, 12.5, 0.5, WOODD);
+    p.cap(-4.4, 0, 9.6, 4.4, 0, 9.6, 0.45, WOODD);
+    for (const sd of [-1, 1]) p.ell(sd * 4.4, 0, 9.6, 1.1, 1.0, 1.0, "#c8b080", { mat: { name: "thatch", a: 0.4 }, ol: false });
+    p.ell(0, 0, 7.0, 2.9, 2.5, 3.8, "#b8a070", { mat: { name: "thatch", a: 0.55 } });
+    for (const z of [-2.2, 2.2]) p.band(0, 0, 7.0, 2.95, 2.55, 3.85, 2, z - 0.3, z + 0.3, "#6a5030", { ol: false });
+    p.ball(0, 0, 12.2, 1.5, "#c0a878", { mat: { name: "thatch", a: 0.4 } });
+    p.at(0, 2.6, 7.2, (c) => { c.scale(1, C); for (const [r, col] of [[2.0, "#efe6cc"], [1.35, "#b8302a"], [0.6, "#efe6cc"]]) { c.fillStyle = col; c.beginPath(); c.arc(0, 0, r, 0, TAU); c.fill(); } }, { dp: [0, 4, 7.2] });
+    p.pop();
   }
   function barLive(p, st, lv) {
     const col = st.col, t = st.t, { gy1, gz, tz } = BK;
@@ -1771,14 +1823,15 @@
     p.cap(sx - Math.cos(sa) * 1.5, sy - Math.sin(sa) * 1.5, sz, sx + Math.cos(sa) * 2, sy + Math.sin(sa) * 2, sz + 0.8, 2, BRASS, { spec: true, butt: true });
     p.ball(sx + Math.cos(sa) * 2.3, sy + Math.sin(sa) * 2.3, sz + 0.8, 1.6, lv >= 4 ? "#3a3a36" : "#fffbe0", { emit: true, ol: false });
     if (lv < 4) p.glow(sx + Math.cos(sa) * 3, sy + Math.sin(sa) * 3, sz + 1, 6, "#fff4c0", 0.6);
-    // the recruits: a squad of fifteen in the owner's colour, marching while one is trained (off the square when
-    // the depot is under fire)
-    const marching = work(st);
-    if (lv < 3) for (let i = 0; i < 3; i++) for (let j = 0; j < 5; j++) {
-      const ph2 = marching ? t * 2.2 : 0, dx = marching ? Math.sin(t * 0.5) * 6 : 0;
-      fig(p, 28 + j * 10 + dx, 86 + i * 8, col, { step: marching ? Math.sin(ph2 * 3 + i) * 0.9 : 0, rifle: true, hat: "#1a1a22", s: 1.05 });
-    }
-    fig(p, 20, 94, "#3a3a44", { s: 1.1, hat: "#c8a040" });                        // the sergeant
+    // the practice dummies: each rocks on its post in turn while a man is trained (bayonet drill), still otherwise;
+    // knocked askew, then flat, as the depot is broken. The regiment's colours on a staff at the square's corner.
+    const drill = work(st);
+    [[34, 101], [46, 101], [58, 101]].forEach(([x, y], i) => {
+      const ph2 = (t * 0.9 + i / 3) % 1, k = drill ? Math.exp(-ph2 * 6) * Math.sin(ph2 * 34) : 0;
+      dummy(p, x, y, lv >= 3 ? (i - 1) * 0.9 : k, lv >= 4 && i !== 1);
+    });
+    p.vcyl(79, 85, 0, 1.4, 1.6, STONE, { top: "#9a9080" });
+    flag(p, 79, 85, 1.4, 19, col, t, 11, lv);
     for (const x of [26, 70]) stackSmoke(p, x, 30, BK.zW, BK.zR + 16, 0.35, lv);
   }
   const searchA = (t) => 0.5 + Math.sin(t * 0.6) * 1.1;   // over the drill yard and the approach, east to south-west
