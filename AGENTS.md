@@ -182,7 +182,7 @@ Mortars and Marksmen out-range it, Glimmerwings and Behemoths break it. Gatling 
 Tower: machines and heavy beasts; Thornspitter: ground; Quillspire: air and detection. Known soft spots (97 of 105
 `roles` rows hold): Boars lose to massed Archers, Spitters to the Dreadnought, Rocketeers trade only evenly with
 unresearched Behemoths, and a lone caster army proves little in an attack-move test (Thornweaver, Marksman; the
-Stormcaller's three rows fail since storms stopped stacking: its storms are support for an army, not an army). Research is flat on purpose (three weapon tiers; armour research counts double on units with 3 or more
+Stormcaller has no rows: the owner decided its storms are support for a mixed army, not an army of their own). Research is flat on purpose (three weapon tiers; armour research counts double on units with 3 or more
 armour), so fully researched Riflemen no longer outgrow Walkers and plate.
 
 ## Recipes
