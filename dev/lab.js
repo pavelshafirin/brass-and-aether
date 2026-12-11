@@ -387,6 +387,7 @@ class Ctl {
     const threats = [];
     for (const p of g.projectiles) if (p.tid == null && p.owner !== this.pidx && p.splash > 0 && !p.air && p.t > 0.15) threats.push([p.x, p.y, p.splash]);
     for (const c of g.clouds) if (c.owner !== this.pidx) threats.push([c.x, c.y, c.r]);
+    for (const s of g.storms || []) if (s.owner !== this.pidx) threats.push([s.x, s.y, s.r]);      // a storm, warned or breaking
     if (!threats.length) return;
     for (const u of S.alive(this.mine)) {
       if (u.air || u.is_bld || (u.order && u.order.t === "cast")) continue;

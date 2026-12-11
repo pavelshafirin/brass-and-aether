@@ -211,7 +211,8 @@ function playGame(job) {
       if (e.is_bld || e.is_res || e.dead || e.owner < 0 || e.owner >= np || !ARMED(e)) continue;
       const rooted = e.root_t > 0, slowed = e.slow_t > 0;
       let walled = false;
-      if (!rooted && !e.air) for (const w of g.query(e.x, e.y, 3 * 32)) if (w.kind === "thornwall" && !w.dead && w.owner !== e.owner && Math.hypot(w.x - e.x, w.y - e.y) < 2.5 * 32) { walled = true; break; }
+      // (a Thornwall is a force field in g.fields, not an entity: next to one raised by another player)
+      if (!rooted && !e.air) for (const w of g.fields || []) if (w.owner !== e.owner && Math.hypot(w.x - e.x, w.y - e.y) < w.r + e.r + 0.6 * 32) { walled = true; break; }
       if (!rooted && !walled && !slowed) continue;
       const tg = e.target != null ? g.ents.get(e.target) : null;
       if (tg && !tg.dead && g.edge_dist(e, tg) <= g.stat_range(e) + 4) continue;     // it is shooting anyway

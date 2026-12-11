@@ -632,7 +632,7 @@ window.GAME_DATA = {
    "requires": [
     "sanctum"
    ],
-   "desc": "Fey seer and support caster. Thornwall (F): a briar wall that blocks ground units for a few seconds. Wisp Mark (W, researched at the Moonwell): marks an enemy unit and shows the area around it for 15s. Healing Bloom (B, researched at the Moonwell after Wisp Lanterns): grows a patch of Bloom that heals your ground units standing in it.",
+   "desc": "Fey seer and support caster. Thornwall (F): a ring of briars about three tiles across that no ground unit can pass, friend or foe, for 8s; whoever stands there is pushed out, aircraft fly over it, and massive beasts and machines (Landship, Mossback Behemoth, a landed Dragon) trample it down. Nothing can attack it. Wisp Mark (W, researched at the Moonwell): marks an enemy unit and shows the area around it for 15s. Healing Bloom (B, researched at the Moonwell after Wisp Lanterns): grows a patch of Bloom that heals your ground units standing in it.",
    "faction": "court",
    "energy": {
     "max": 200,
@@ -658,7 +658,8 @@ window.GAME_DATA = {
    },
    "thornwall": {
     "range": 8,
-    "duration": 7,
+    "radius": 1.6,
+    "duration": 8,
     "energy": 50,
     "cooldown": 2
    }
@@ -718,7 +719,7 @@ window.GAME_DATA = {
    "requires": [
     "sanctum"
    ],
-   "desc": "Druid of the storm. Call Lightning (L, 50 energy): after a 1.4s warning every player can see, lightning strikes an area, partly piercing armour: the answer to packed infantry. It hurts your own units too, but leaves buildings unharmed. Arrives with energy for one storm. Has no ordinary attack.",
+   "desc": "Druid of the storm. Call Lightning (L, 50 energy): after a 1.4s warning every player can see, a storm breaks over the spot and strikes five times in 1.6s, 44 damage in all, partly piercing armour: whoever walks out early takes less, whoever walks in takes some. Storms never stack: a unit is struck by one storm at a time. It hurts your own units too, but leaves buildings unharmed. Arrives with energy for one storm. Has no ordinary attack.",
    "faction": "court",
    "energy": {
     "max": 200,
@@ -727,9 +728,11 @@ window.GAME_DATA = {
    },
    "lightning": {
     "range": 10,
-    "radius": 1.3,
-    "dmg": 50,
+    "radius": 1.5,
+    "dmg": 44,
     "delay": 1.4,
+    "pulses": 5,
+    "every": 0.4,
     "energy": 50,
     "cooldown": 1.5,
     "ap": "light",
@@ -987,9 +990,11 @@ window.GAME_DATA = {
     "cooldown": 30
    },
    "traits": [
-    "Bark Ward: absorbs 160 damage"
+    "Bark Ward: absorbs 160 damage",
+    "Massive: tramples Thornwalls"
    ],
-   "ap": "light"
+   "ap": "light",
+   "massive": true
   },
   "thornweaver": {
    "name": "Thornweaver",
@@ -1155,9 +1160,11 @@ window.GAME_DATA = {
     "Boss: one at a time",
     "Flies with momentum",
     "In the air: fire at ground and air (light piercing), allies nearby attack 15% faster, Inferno Sweep",
-    "Landed: armour 10, heavy fire breath (light piercing) (ground only), Roar"
+    "Landed: armour 10, heavy fire breath (light piercing) (ground only), Roar",
+    "Massive: tramples Thornwalls"
    ],
-   "desc": "Hatched from a Dragon Roost fed with Sprigs. In the air it sweeps along with real momentum, breathes fire at ground and air targets and quickens the attacks of allies nearby; Inferno Sweep (E) swoops up to 8 tiles toward a spot and sets the ground ablaze, burning enemy ground units for 5s (30s cooldown). Land (F) and it gains armour and a far stronger fire breath against ground targets, and can Roar (R) to weaken the attacks of every enemy close by; take off again to fly."
+   "desc": "Hatched from a Dragon Roost fed with Sprigs. In the air it sweeps along with real momentum, breathes fire at ground and air targets and quickens the attacks of allies nearby; Inferno Sweep (E) swoops up to 8 tiles toward a spot and sets the ground ablaze, burning enemy ground units for 5s (30s cooldown). Land (F) and it gains armour and a far stronger fire breath against ground targets, and can Roar (R) to weaken the attacks of every enemy close by; take off again to fly.",
+   "massive": true
   },
   "landship": {
    "name": "Landship",
@@ -1277,10 +1284,12 @@ window.GAME_DATA = {
     "Bow cannon: double damage to buildings, aimed by turning the hull",
     "Side flamethrowers cover only their own flank",
     "Two anti-air turrets aft",
-    "Boiler Overdrive (E): allies nearby attack and move faster, machines repaired"
+    "Boiler Overdrive (E): allies nearby attack and move faster, machines repaired",
+    "Massive: tramples Thornwalls"
    ],
    "desc": "A land battleship rolled out of a Landship Slipway: a slow, enormously armoured siege engine (only armour-piercing weapons really hurt it) that drives forwards or in reverse. Its great bow cannon (aimed by turning the whole hull) pierces all armour and does double damage to buildings; flamethrowers on each flank roast anything that swarms it, and two turrets aft shoot at aircraft. Boiler Overdrive (E): for 10s your units within 7 tiles attack 25% faster and move 15% faster, and machines among them are repaired (45s cooldown). Engineers can repair it.",
-   "unpushable": true
+   "unpushable": true,
+   "massive": true
   },
   "engine": {
    "name": "Nightrail Engine",
@@ -2312,23 +2321,6 @@ window.GAME_DATA = {
     "shadowdance"
    ],
    "desc": "A hollow of nightshade and moonless shadow where the Veilblades are trained. Researches Shadowdance (needs a Starlit Sanctum)."
-  },
-  "thornwall": {
-   "name": "Thornwall",
-   "faction": "court",
-   "cost": [
-    0,
-    0
-   ],
-   "time": 1,
-   "hp": 400,
-   "armor": 8,
-   "size": 2,
-   "sight": 2,
-   "buildable": false,
-   "hotkey": "",
-   "temporary": true,
-   "desc": "A briar wall conjured by a Lumen Oracle. Blocks ground units, then withers away."
   },
   "roost": {
    "name": "Dragon Roost",
