@@ -1449,8 +1449,11 @@ function handleEvent(ev) {
     else if (shooter) shooter.fireT = now;                     // drives recoil / muzzle-flash animations
     // riders on a Behemoth's back shoot from the beast's position while hidden: animate the howdah archers
     if (!shooter || (shooter.fl & 16)) for (const b of G.ents.values()) if (b.kind === "behemoth" && Math.abs(b.x - x1) < T * 0.8 && Math.abs(b.y - y1) < T * 0.8) { b.riderT = now; break; }
-    // a unit's own attack sound for its main weapon when it has one (atk_<kind> in audio.js), else the weapon's
-    const own = shooter && sdat && w === sdat.weapon && SFX.has && SFX.has("atk_" + shooter.kind) ? "atk_" + shooter.kind : null;
+    // a unit's or a defence's own attack sound for its main weapon when it has one (atk_<kind> in audio.js), else
+    // the weapon's (towers are buildings: their data is in D.buildings, so without this they only ever had the
+    // weapon's generic shot)
+    const wdat = sdat || (shooter && D.buildings[shooter.kind]);
+    const own = shooter && wdat && w === wdat.weapon && SFX.has && SFX.has("atk_" + shooter.kind) ? "atk_" + shooter.kind : null;
     sfxAt(own || (shooter && shooter.kind === "engineer" ? "wrench" : shooter && shooter.kind === "veilblade" ? "blade" : w), x1, y1);
     if (w === "lightning") return;
     if (w === "dragonfire" || w === "breath") { bossBreath(aid, w, x1, y1, x2, y2); return; }
@@ -3297,6 +3300,9 @@ function drawBld(e, now, t, dt) {
     // a refit in progress (the conversion at the front of its queue: a Foundry into a Heavy Foundry): drawn as the
     // new building going up in the old one's place (refitTopDown here, OV's drawRefit in the oblique view)
     const cvt = D.buildings[e.kind] && D.buildings[e.kind].convert, rf = wq && cvt && wq[0] === cvt.to ? { to: cvt.to, p: wq[1] / 100 } : null;
+    // an upgrade under way (research, an addon, or a conversion the oblique art has no refit drawing of): upgradeFx
+    const q0 = e.extra && e.extra.q && !e.extra.qw ? e.extra.q[0] : null;
+    const up = q0 && isAlly(e.owner) && (D.upgrades[q0[0]] || q0[0] === e.kind || (rf && OV.on && OV.hasBld(e.kind) && !(OB.BUILDINGS[rf.to] && OB.BUILDINGS[rf.to].refitBody))) ? q0 : null;
     if (rf) wq = null;                                  // (not a unit on the assembly floor)
     // (oblique art whose sprite is still being baked off the page: the top-down art for the moment)
     let em = obArt ? obBuilding(e, col, now, wq, rf) : null;
@@ -3316,6 +3322,7 @@ function drawBld(e, now, t, dt) {
       else if (inten < 0) { if (Math.random() < -inten * dt * 30) steam(e.ox * T + px, e.oy * T + py); }
       else if (Math.random() < inten * dt * 5) smoke(e.ox * T + px, e.oy * T + py, 5 * inten + 2, inten > 0.9, 4, -14);
     }
+    if (up && !(rf && flat)) upgradeFx(e, s, t, up[1] / 100);
     if (!(!flat && OB.BUILDINGS[e.kind].dmgArt)) bldDamage(e, s, dt);      // (oblique art that draws its own damage: README)
   }
   ctx.restore();
@@ -3334,6 +3341,46 @@ function refitTopDown(e, col, s, t, dt, rf) {
     const x = e.ox * T + s * (0.15 + Math.random() * 0.7), y = e.oy * T + s - Math.min(h, s * 0.95) * (0.3 + Math.random() * 0.7);
     sparks(x, y, 3, "200,225,255"); LIGHT.add(x, y, y + 8, 30, "#b0d0ff", 0.6);
   }
+}
+// a building working on an upgrade (research, an addon, a conversion without refit art of its own), both views, on
+// its roof (ctx at its corner; p: how far along). Concord: a pair of brass gears turning over a furnace glow that
+// breathes with the work, a puff of steam at every turn of the big gear. Court: a ring of glyphs lighting in turn
+// round a heart of green light, motes drifting up from it. A thin arc round it fills as the work goes on. Kept small
+// and soft so a base full of research stays calm; only the owner and allies see it (it gives the research away).
+function upgradeFx(e, s, t, p) {
+  const court = D.buildings[e.kind].faction === "court", x = s / 2, r = Math.max(6.5, Math.min(10, s * 0.1));
+  const y = OV.on ? Math.min(s * 0.3, -bldOver(e) + 10 + r) : s * 0.3, wx = e.ox * T + x, wy = e.oy * T + y;
+  const br = 0.5 + 0.5 * Math.sin(t * R.TAU * 0.7), vis = entVisible(e);
+  ctx.save();
+  ctx.globalCompositeOperation = "lighter";
+  const g = ctx.createRadialGradient(x, y, 0, x, y, r * 2.3);
+  g.addColorStop(0, court ? `rgba(170,255,150,${0.36 + 0.2 * br})` : `rgba(255,150,50,${0.3 + 0.2 * br})`);
+  g.addColorStop(1, court ? "rgba(120,220,120,0)" : "rgba(255,110,30,0)");
+  ctx.fillStyle = g; ctx.beginPath(); ctx.arc(x, y, r * 2.3, 0, R.TAU); ctx.fill();
+  if (court) {
+    for (let i = 0; i < 6; i++) {                                     // the glyphs, lit in turn
+      const a = t * 0.6 + i * R.TAU / 6, gx = x + Math.cos(a) * r * 1.45, gy = y + Math.sin(a) * r * 0.8, k = Math.max(0, Math.sin(t * 3.2 - i * 1.05));
+      ctx.save(); ctx.translate(gx, gy); ctx.rotate(a + i);
+      ctx.strokeStyle = `rgba(215,255,180,${0.45 + 0.55 * k})`; ctx.lineWidth = 1.5; ctx.beginPath();
+      ctx.moveTo(0, -2.2); ctx.lineTo(0, 2.2); ctx.moveTo(-1.5, -1 + (i % 3)); ctx.lineTo(1.5, -0.2 - (i % 2)); ctx.stroke();
+      ctx.restore();
+    }
+    for (let j = 0; j < 5; j++) {                                     // motes drifting up
+      const u = (t * 0.45 + j / 5) % 1, mx = x + Math.sin(j * 2.1 + t * 1.3) * r * 0.9, my = y + r * 0.4 - u * r * 3;
+      R.circle(ctx, mx, my, 1.3, `rgba(220,255,190,${Math.sin(u * Math.PI) * 0.9})`);
+    }
+    R.circle(ctx, x, y, 2.4 + br * 0.9, "rgba(235,255,210,.95)");
+  }
+  ctx.restore();
+  if (!court) {
+    R.gear(ctx, x - r * 0.3, y, r, 10, t * 1.4, "#c8a040", "#5a3c14");
+    R.gear(ctx, x + r * 0.95, y - r * 0.5, r * 0.62, 7, -t * 1.4 * 10 / 7 + 0.25, "#dcc070", "#5a3c14");
+    if (vis && t > (e._upT || 0)) { e._upT = t + R.TAU / 1.4 / 2; steam(wx - r * 0.3, wy - r * 0.9); }   // a puff every half turn
+  }
+  // how far along: a thin arc round it
+  ctx.strokeStyle = court ? "rgba(200,255,170,.85)" : "rgba(255,225,150,.9)"; ctx.lineWidth = 1.5;
+  ctx.beginPath(); ctx.ellipse(x, y, r * 1.9, court ? r * 1.15 : r * 1.9 * (OV.on ? 0.8 : 1), 0, -Math.PI / 2, -Math.PI / 2 + R.TAU * Math.max(0.02, p)); ctx.stroke();
+  if (vis) LIGHT.add(wx, wy, wy + 10, 46, court ? "#a8ffa0" : "#ffa040", 0.35 + 0.25 * br);
 }
 // a refit's work sounds while it goes on (both views), as a building's hammering while it is built
 function refitWork(e, rf, now) {

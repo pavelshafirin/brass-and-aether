@@ -25,12 +25,12 @@ const SFX = (() => {
   // ---- voice limiting ----
   // the shortest time between two plays of the same sound, in seconds (default 0.03)
   const MIN_GAP = { flame: 0.12, mg: 0.05, sniper: 0.05, rifle: 0.035, gatling: 0.05, autocannon: 0.04, melee: 0.06, boom: 0.04, grenade: 0.05, rocket: 0.05, cannon: 0.05, mortar: 0.06, wrench: 0.12,
-    atk_walker: 0.1, atk_spider: 0.06, atk_mite: 0.04, atk_sprig: 0.05, atk_sentinel: 0.06, atk_thornweaver: 0.05, atk_gyro: 0.08, atk_dreadnought: 0.08, atk_archer: 0.04, glimmer: 0.08, dragonfire: 0.12, breath: 0.12,
+    atk_walker: 0.1, atk_spider: 0.06, atk_mite: 0.04, atk_sprig: 0.05, atk_sentinel: 0.06, atk_thornweaver: 0.05, atk_gyro: 0.08, atk_dreadnought: 0.08, atk_archer: 0.04, atk_tower: 0.12, atk_cannontower: 0.1, atk_thornspitter: 0.08, atk_watcher: 0.08, glimmer: 0.08, dragonfire: 0.12, breath: 0.12,
     thorn: 0.04, acid: 0.06, spore: 0.05, bite: 0.05, gore: 0.06, sting: 0.04, talon: 0.06, stomp: 0.1, chain: 0.05, lightning: 0.1, bolt: 0.08, heal: 0.25, blade: 0.05,
     die_infantry: 0.07, die_fey: 0.07, die_beast: 0.07, die_mech: 0.06, die_air: 0.08, build_concord: 0.09, build_court: 0.12, klaxon: 0.1,
     error: 0.15, poor: 0.3, supply: 1.5, command: 0.05, click: 0.03, alarm_base: 2, alarm_army: 2, ping: 0.3, good: 0.25 };
   // how many of one sound may ring at once (default 4), and of everything on the battlefield
-  const POLY = { cannon: 3, boom: 5, flame: 3, dragonfire: 2, breath: 2, rocket: 3, mortar: 2, bolt: 2, sniper: 3, atk_dreadnought: 2, atk_landship: 2, die_building: 2, die_grove: 2, die_mech: 3,
+  const POLY = { cannon: 3, boom: 5, flame: 3, dragonfire: 2, breath: 2, rocket: 3, mortar: 2, bolt: 2, sniper: 3, atk_dreadnought: 2, atk_landship: 2, atk_tower: 4, atk_cannontower: 2, die_building: 2, die_grove: 2, die_mech: 3,
     stomp: 2, lightning: 2, heal: 2, build_concord: 2, build_court: 2, entangle: 2 };
   const MAX_SFX = 22;
   // battlefield sounds that tell the music a fight is on (SFX.at): weapons, impacts and deaths
@@ -555,6 +555,46 @@ const SFX = (() => {
     atk_dreadnought(t, g) { defs.cannon(t, g); tone(t, "sine", 70, 32, 0.7, 0.45 * g, 0.004); noise(t + 0.1, 1.3, "lowpass", 480, 80, 0.4 * g, 0.7, 0.1); },
     // Landship: the main battery, the biggest gun on the field
     atk_landship(t, g) { defs.cannon(t, g * 1.1); tone(t, "sine", 62, 28, 0.9, 0.5 * g, 0.004); noise(t, 0.18, "bandpass", 900, 300, 0.6 * g, 0.8, 0.002); noise(t + 0.15, 1.6, "lowpass", 420, 70, 0.45 * g, 0.7, 0.12); metal(t + 0.05, 0.4 * g, 130, 0.8, [1, 2.2, 3.4]); },
+    // ---- defences (game.js plays atk_<kind> for a tower's weapon too) ----
+    // Gatling Tower: a crank-driven rotary gun. Each shot (0.45 s apart) is a burst of five rounds off the turning
+    // barrels, under the whirr of the barrel cluster spinning up and the ratchet of the crank, so a tower in a fight
+    // rattles on without a gap instead of ticking like a slow rifle
+    atk_tower(t, g) {
+      voice(t, { type: "sawtooth", f0: 70, f1: 105, dur: 0.46, gain: 0.05 * g, ftype: "bandpass", filt: 900, q: 2, am: [36, 0.7], attack: 0.03 });
+      noise(t, 0.46, "bandpass", 2400, 2900, 0.05 * g, 4, 0.03);
+      for (let i = 0; i < 5; i++) {
+        const u = t + i * 0.075, k = 1 - i * 0.06;
+        crack(u, 0.42 * g * k, 2400 + (i % 2) * 300);
+        noise(u, 0.045, "bandpass", 1350, 750, 0.55 * g * k, 1.2, 0.001);
+        tone(u, "sine", 150, 72, 0.045, 0.32 * g * k, 0.001);
+        tone(u + 0.012, "square", 1900, 1700, 0.012, 0.03 * g, 0.001);           // the spent case off the feed
+      }
+    },
+    // Cannon Tower: the big gun's crack and roar, then the breech thrown open and a fresh shell rammed home
+    atk_cannontower(t, g) {
+      defs.cannon(t, g);
+      tone(t, "sine", 92, 36, 0.5, 0.35 * g, 0.003);
+      clank(t + 0.55, 0.55 * g, 520);
+      clank(t + 0.78, 0.4 * g, 380);
+      noise(t + 0.7, 0.12, "lowpass", 900, 300, 0.25 * g, 0.8, 0.01);
+    },
+    // Thornspitter: the pod swells and spits a fistful of thorns with a wet pop, the stalk creaking as it recoils
+    atk_thornspitter(t, g) {
+      noise(t, 0.09, "lowpass", 700, 160, 0.7 * g, 1.2, 0.01);
+      tone(t, "sine", 210, 70, 0.11, 0.45 * g, 0.004);
+      gurgle(t + 0.01, 0.35 * g, 2);
+      for (let i = 0; i < 3; i++) defs.thorn(t + 0.03 + i * 0.03, g * 0.6);
+      creak(t + 0.08, g * 0.45, 110, 0.16);
+    },
+    // Quillspire: a volley of barbed quills flung skyward, each a sharp whip through the air
+    atk_watcher(t, g) {
+      creak(t, g * 0.35, 150, 0.1, 240);
+      for (let i = 0; i < 4; i++) {
+        const u = t + 0.03 + i * 0.045;
+        noise(u, 0.12, "bandpass", 2200 + i * 300, 6500, 0.3 * g * (1 - i * 0.12), 2.2, 0.004);
+        wood(u, 0.14 * g, 1100 + i * 90);
+      }
+    },
     // Glimmerwing: a shimmering orb loosed with a rising chime
     glimmer(t, g) {
       noise(t, 0.35, "bandpass", 1400, 4200, 0.22 * g, 2, 0.03);
@@ -753,7 +793,7 @@ const SFX = (() => {
   // family's target (dev/audio.html, family()) and prints this table. Run it again after changing or adding sounds.
   const LEVEL = {rifle: -15, sniper: -14, snipe: -15, gatling: -13, mg: -14, autocannon: -14, cannon: -10, mortar: -14, rocket: -2, grenade: -6, flame: 2, dragonfire: -4,
     breath: -5, melee: -6, wrench: -6, boom: -13, atk_walker: -11, atk_spider: -9, atk_mite: 3, atk_sprig: -2, atk_archer: -8, atk_sentinel: -1, atk_thornweaver: -1,
-    atk_gyro: -14, atk_dreadnought: -11, atk_landship: -11, glimmer: -5, blade: -7, acid: 3, spore: -10, bite: -3, gore: -10, sting: 3, talon: -6, stomp: -11,
+    atk_gyro: -14, atk_dreadnought: -11, atk_landship: -11, atk_tower: -12, atk_cannontower: -10, atk_thornspitter: -9, atk_watcher: -1, glimmer: -5, blade: -7, acid: 3, spore: -10, bite: -3, gore: -10, sting: 3, talon: -6, stomp: -11,
     ward: -1, wardbreak: -4, lightning: 8, bolt: -12, chain: -4, entangle: 3, blight: -4, bloomheal: -9, heal: 1, mark: 2, morph: 1, mitedrop: -4, roar: -6,
     emerge_dragon: -5, emerge_landship: -5, sacrifice: -5, overdrive: -9, touchdown: -13, klaxon: -6, die_infantry: -7, die_fey: -5, die_beast: -7, die_mech: -13,
     die_air: -12, die_building: -11, die_grove: -4, die_thornwall: -3, die_dragon: -7, die_landship: -13, build_concord: -9, build_court: -4, b_hall: -8, b_tenement: -4,
