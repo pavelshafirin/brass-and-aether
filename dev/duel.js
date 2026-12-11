@@ -72,7 +72,8 @@ const ROLES = {
   boar: "archer flamer spider rocketeer wolf",
   wolf: "rocketeer sniper mortar stormcaller",
   spitter: "gyro roc swarm flamer glimmerwing dreadnought",        // and Walkers and Ironclads once it has Venom Glands
-  stormcaller: "sentinel flamer walker",
+  // stormcaller: none on its own. The owner decided (10 Dec) that storms are support inside a mixed army, so a
+  // Stormcaller-only army is not expected to beat anything; the storm duels in the casters notes check it as support.
   swarm: "ironclad landship behemoth mortar",
   roc: "gyro dreadnought glimmerwing swarm",
   glimmerwing: "ironclad mortar flamer sentinel",
