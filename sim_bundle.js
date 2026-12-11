@@ -2909,10 +2909,18 @@ Object.assign(Game.prototype, {
         return;
       }
       const hd = ship.data.howdah ?? null;
+      const boarders = [];
       for (const u of units) {
         if (!u.air && u !== ship && (!truthy(hd) || hd.units.includes(u.kind))) {
-          this.give(u, { t: "board", id: ship.id }, q);
+          if (this.give(u, { t: "board", id: ship.id }, q)) boarders.push(u.id);
         }
+      }
+      // an idle transport aircraft flies out to meet them (they walk towards it as well); one already busy with
+      // an order of its own keeps it, and the units go to it
+      if (boarders.length && ship.air && ship.data.capacity && !ship.order) {
+        this.set_order(ship, { t: "collect", ids: boarders });
+      } else if (boarders.length && ship.order && ship.order.t === "collect") {
+        ship.order.ids = [...new Set(ship.order.ids.concat(boarders))];
       }
     } else if (c === "unload") {
       const x = num(m.x), y = num(m.y);
@@ -4064,6 +4072,8 @@ Object.assign(Game.prototype, {
       }
     } else if (t === "board") {
       this.board(u);
+    } else if (t === "collect") {
+      this.collect(u);
     } else if (t === "unload") {
       this.unload(u);
     } else if (t === "capture") {
@@ -4456,6 +4466,27 @@ Object.assign(Game.prototype, {
       return;
     }
     this.move_to(u, ship.x, ship.y, 0);
+  },
+
+  collect(ship) {
+    // A transport aircraft meeting the units told to board it: it flies to the nearest one still on its way and
+    // hovers once there (each unit climbs in on its own turn, in board); done when none is left coming
+    const o = ship.order;
+    o.ids = o.ids.filter(id => {
+      const e = this.ents.get(id);
+      return e && !e.dead && !e.inside && e.order && e.order.t === "board" && e.order.id === ship.id;
+    });
+    if (!o.ids.length) {
+      this.finish(ship);
+      return;
+    }
+    const u = minBy(o.ids.map(id => this.ents.get(id)), e => Math.hypot(e.x - ship.x, e.y - ship.y));
+    if (Math.hypot(u.x - ship.x, u.y - ship.y) <= ship.r + u.r + 10) {
+      ship.path = [];
+      ship.path_goal = null;
+      return;
+    }
+    this.move_to(ship, u.x, u.y, 0);
   },
 
   unload(ship) {
