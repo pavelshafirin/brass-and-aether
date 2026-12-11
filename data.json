@@ -907,9 +907,9 @@
    "armor": 2,
    "speed": 4.2,
    "radius": 0.7,
-   "dmg": 45,
+   "dmg": 15,
    "bonus": {
-    "air": 8
+    "air": 38
    },
    "range": 0.7,
    "cd": 2.0,
@@ -926,7 +926,7 @@
     "eyrie",
     "den"
    ],
-   "desc": "Huge, fast raptor. Against ground targets it never hovers: it must make a diving pass through its target to strike with its talons, then circle round for another pass. Against aircraft it closes in and claws like any brawler. Hatched at Brood Hollows (needs a Skyroot Eyrie and a Primal Den).",
+   "desc": "Huge, fast raptor. Against ground targets it never hovers: it must make a diving pass through its target to strike with its talons, then circle round for another pass. Against aircraft it closes in and claws like any brawler, and that is where its strength lies: its talons tear aircraft apart (53 a strike) but only rake ground targets (15). Hatched at Brood Hollows (needs a Skyroot Eyrie and a Primal Den).",
    "faction": "court",
    "glide": {
     "turn": 2.4
