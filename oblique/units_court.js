@@ -311,7 +311,7 @@
     p.pop();
     if (dead) motes(p, q.dead, col, 22, 16, 5);
   }
-  OB.unit("archer", { draw: archer, sc: 1.28, top: 26, hit: 13, stride: runStride("archer", 1.28), weapons: { thorn: "muzzle" },
+  OB.unit("archer", { draw: archer, box: { up: 8, w: 5 }, sc: 1.28, top: 26, hit: 13, stride: runStride("archer", 1.28), weapons: { thorn: "muzzle" },
     variant: (e) => {
       const now = performance.now();
       if (e.fl & (1 << 21)) { e._empT = now; return "e"; }
@@ -382,7 +382,7 @@
     p.pop();
     if (dead) motes(p, q.dead, col, 22, 16, 9);
   }
-  OB.unit("sentinel", { draw: sentinel, sc: 1.28, top: 27, hit: 13, stride: runStride("sentinel", 1.28),
+  OB.unit("sentinel", { draw: sentinel, box: { up: 10, w: 5 }, sc: 1.28, top: 27, hit: 13, stride: runStride("sentinel", 1.28),
     poses: { idle: { n: 4, dur: 2.6, loop: true }, walk: { n: 12, loop: true }, attack: { n: 5, dur: 0.72 }, death: { n: 6, dur: 1.1 } } });
 
   // ------------------------------------------------------------------ Lumen Oracle: support caster (no weapon)
@@ -480,7 +480,7 @@
     p.pop();
     if (dead) motes(p, q.dead, col, 22, 16, 11);
   }
-  OB.unit("oracle", { draw: oracle, sc: 1.25, top: 27, hit: 12, stride: runStride("oracle", 1.25), casts: { thornwall: "wall", bloomheal: "bloom", wispmark: "wisp" },
+  OB.unit("oracle", { draw: oracle, box: { up: 29, w: 31, dn: 5 }, sc: 1.25, top: 27, hit: 12, stride: runStride("oracle", 1.25), casts: { thornwall: "wall", bloomheal: "bloom", wispmark: "wisp" },
     poses: { idle: { n: 4, dur: 2.6, loop: true }, walk: { n: 12, loop: true }, attack: { n: 1, dur: 0.3 }, wall: { n: 5, dur: 0.75 }, bloom: { n: 5, dur: 0.85 }, wisp: { n: 4, dur: 0.55 }, death: { n: 6, dur: 1.1 } } });
 
   // ------------------------------------------------------------------ Veilblade: cloaked assassin (melee; Mirror Step)
@@ -616,7 +616,7 @@
     p.pop();
     if (dead) motes(p, q.dead, col, 24, 16, 15, "#c0d8ff");
   }
-  OB.unit("stormcaller", { draw: stormcaller, sc: 1.25, top: 32, hit: 12, stride: runStride("stormcaller", 1.25), casts: { lightning: "call" },
+  OB.unit("stormcaller", { draw: stormcaller, box: { up: 41, w: 25, dn: 8 }, sc: 1.25, top: 32, hit: 12, stride: runStride("stormcaller", 1.25), casts: { lightning: "call" },
     poses: { idle: { n: 4, dur: 2.4, loop: true }, walk: { n: 12, loop: true }, attack: { n: 1, dur: 0.3 }, call: { n: 8, dur: 1.63 }, death: { n: 6, dur: 1.1 } } });
   // ------------------------------------------------------------------ beasts: shared pieces
   // a beast's run (OB.runFoot) for the leg at phase offset ph: each foot down for `duty` of the cycle, reaching A either
@@ -907,7 +907,7 @@
       p.puffs(cx, 0, 1, k, 4, { rise: 5, size: 2.2, drift: 0, rate: 1 });
     }
   }
-  OB.unit("behemoth", { draw: behemoth, sc: 1.0, top: 44, hit: 24, stride: OB.runStride(BEH_RUN.A, BEH_RUN.duty, 1.0), w: 92, casts: { stomp: "stomp" }, castPose: "idle",
+  OB.unit("behemoth", { draw: behemoth, sc: 1.0, top: 44, hit: 24, stride: OB.runStride(BEH_RUN.A, BEH_RUN.duty, 1.0), w: 92, box: { up: 5 }, casts: { stomp: "stomp" }, castPose: "idle",
     variant: (e) => { const n = Math.min(2, (e.fl >> 9) & 15), now = performance.now(); return n + (n && e.riderT && now - e.riderT < 220 ? "s" : ""); },
     poses: { idle: { n: 4, dur: 3.2, loop: true }, walk: { n: 12, loop: true }, attack: { n: 6, dur: 1.4 }, stomp: { n: 6, dur: 0.9 }, death: { n: 6, dur: 1.4 } } });
 
@@ -978,7 +978,7 @@
     p.pop();
     if (dead) motes(p, q.dead, col, 18, 14, 21, "#c8ff96");
   }
-  OB.unit("thornweaver", { draw: thornweaver, sc: 1.1, top: 26, hit: 10, stride: OB.runStride(TW_RUN.A, TW_RUN.duty, 1.1), casts: { roots: "roots", blight: "blight" },
+  OB.unit("thornweaver", { draw: thornweaver, box: { up: 11 }, sc: 1.1, top: 26, hit: 10, stride: OB.runStride(TW_RUN.A, TW_RUN.duty, 1.1), casts: { roots: "roots", blight: "blight" },
     poses: { idle: { n: 4, dur: 2.4, loop: true }, walk: { n: 12, loop: true }, attack: { n: 6, dur: 1.2 }, roots: { n: 5, dur: 0.8 }, blight: { n: 5, dur: 0.8 }, death: { n: 6, dur: 1.2 } } });
 
   // ------------------------------------------------------------------ aircraft: shared pieces
@@ -1060,7 +1060,7 @@
     p.pop();
     if (dead) motes(p, q.dead, col, 26, 18, 31, "#c8b8ff");
   }
-  OB.unit("glimmerwing", { draw: glimmerwing, sc: 1.05, top: 10, hit: 0, alt: 54, w: 54, weapons: { glimmer: "muzzle" },
+  OB.unit("glimmerwing", { draw: glimmerwing, sc: 1.05, top: 10, hit: 0, alt: 54, w: 54, box: { up: 12 }, weapons: { glimmer: "muzzle" },
     poses: { fly: { n: 6, dur: 0.97, loop: true }, idle: { n: 6, dur: 1.3, loop: true }, attack: { n: 6, dur: 1.2 }, death: { n: 6, dur: 1.2 } } });
 
   // ------------------------------------------------------------------ Stinger Swarm: air melee (sting)
@@ -1094,7 +1094,7 @@
     }
     p.mark("muzzle", 10, 0, 1);
   }
-  OB.unit("swarm", { draw: swarm, sc: 1.1, top: 10, hit: 0, alt: 34, w: 40,
+  OB.unit("swarm", { draw: swarm, sc: 1.1, top: 10, hit: 0, alt: 34, w: 40, box: { up: 3 },
     poses: { fly: { n: 8, dur: 1.2, loop: true }, idle: { n: 8, dur: 1.6, loop: true }, attack: { n: 4, dur: 0.45 }, death: { n: 5, dur: 0.9 } } });
 
   // ------------------------------------------------------------------ Roc: air superiority, diving raider (talon)
@@ -1141,7 +1141,7 @@
     p.pop();
     if (dive && !p.shadow) for (let i = 0; i < 6; i++) { const y = (i - 2.5) * 6.5, k = ((s.f || 0) * 2 + i * 0.37) % 1, x0 = -12 - k * 14 - Math.abs(y) * 0.4; streak(p, [[x0 - 14, y, 2], [x0, y, 2]], "235,240,255", 0.7, 0.55 * (1 - k), { db: 30 }); }
   }
-  OB.unit("roc", { draw: roc, sc: 1.1, top: 14, hit: 0, w: 74, variant: (e) => e.fl & (1 << 18) ? "d" : "", weapons: { talon: "muzzle" },
+  OB.unit("roc", { draw: roc, sc: 1.1, top: 14, hit: 0, w: 74, box: { up: 12, dn: 4 }, variant: (e) => e.fl & (1 << 18) ? "d" : "", weapons: { talon: "muzzle" },
     poses: { fly: { n: 8, dur: 1.96, loop: true }, idle: { n: 8, dur: 1.96, loop: true }, attack: { n: 5, dur: 0.8 }, death: { n: 6, dur: 1.2 } } });
 
   // ------------------------------------------------------------------ Dusk Owl: transport and detector (no weapon; Veil)
@@ -1188,120 +1188,203 @@
     p.pop();
     if (veil && !p.shadow) for (let k = 0; k < 5; k++) { const ph = ((s.f || 0) + k / 5) % 1; p.glow(-12 - ph * 22, Math.sin(k * 2.3) * (5 + ph * 8), -2, 5 + ph * 6, "#cdd7eb", 0.35 * (1 - ph), { db: -5 }); }
   }
-  OB.unit("duskowl", { draw: duskowl, sc: 1.1, top: 14, hit: 0, alt: 50, w: 66,
+  OB.unit("duskowl", { draw: duskowl, sc: 1.1, top: 14, hit: 0, alt: 50, w: 66, box: { up: 14 },
     variant: (e) => Math.min(4, (e.fl >> 9) & 15) + (e.fl & 16 ? "v" : ""),
     poses: { fly: { n: 8, dur: 2.6, loop: true }, idle: { n: 8, dur: 2.6, loop: true }, death: { n: 6, dur: 1.2 } } });
 
   // ------------------------------------------------------------------ Elder Dragon: the Court's boss (dragonfire; breath landed)
-  // a vast dragon, its scales smoke-dark warmed with the owner's colour, wing membranes of the owner's colour on dark
-  // finger-bones, a ridge of horn spines down its neck and back to a spade-tipped tail, swept horns and cheek frills,
-  // a fey saddle at the shoulders, eyes and maw glowing like coals. In the air: great slow beats (fly / idle hover);
-  // the fire (dragonfire, 1.2 s) pours from the jaws (the muzzle mark, in every facing) with the head thrust down at
-  // f 0. Landed (fl bit 23, variant "l"): on four legs with the wings folded; its breath (2.2 s) is a longer heave.
-  // The art picks a few states itself (state): Roar (rears, jaws wide), Inferno Sweep (a long pass of fire), the
-  // take-off and the landing (wings spread, legs reaching). Death: crashes down and lies still.
+  // The Court's boss and the biggest thing in the air (a wingspan of about five and a half tiles, wider than a Roc's
+  // twice over and longer than the Dreadnought). Scales smoke-dark warmed with the owner's colour over a paler plated
+  // belly; a sail of the owner's colour running between the horn spines from the crown down the back and half the tail
+  // to a two-lobed spade; a long head with two pairs of swept horns, a nose horn, brow ridges over ember eyes, cheek
+  // frills and a hinged jaw full of teeth; bat wings on an arm, a forearm and four long fingers, the membrane (the
+  // owner's colour on dark) stretched between them in panels with a scalloped trailing edge, a claw at each wrist;
+  // clawed hind legs trailing in flight, forelegs tucked under the chest.
+  // In the air: the beat (fly / idle hover, 12 frames) raises the wings half folded (wrist bent, fingers swept back)
+  // and drives them down spread, the body lifting on each downstroke. Turning (variant "L" / "R", from the rate its
+  // heading turns: dragonTurn), it banks into the turn, the head leading round and the tail swinging wide. The fire
+  // (dragonfire, 1.2 s) pours from the jaws (the muzzle mark, in every facing) with the head thrust down at f 0, the maw
+  // glowing as it opens. Landed (fl bit 23, variant "l", "lL", "lR"): on four legs with the wings folded back along
+  // its flanks; its breath (2.2 s) is a longer heave. The art picks a few states itself (state): Roar (rears, jaws
+  // wide, wings flung up), Inferno Sweep (a long pass of fire), the take-off and the landing (fast beats, legs
+  // reaching). Death: crashes down and lies still.
+  const DRAGON_SC = 1.35;
+  // one wing (sd -1 left, +1 right) from the shoulder S, built in the wing's own plane (x forward, l outward, h up from
+  // it) and then turned: swept back by o.sweep about the vertical, raised by o.flap about the body's axis. o.fold 0
+  // spread .. 1 folded: the elbow and wrist come in and the fingers sweep back along the forearm. Returns the joints.
+  function dwing(p, S, sd, o, c) {
+    const k = o.fold, cs = Math.cos(o.sweep || 0), sn = Math.sin(o.sweep || 0), cf = Math.cos(o.flap), sf = Math.sin(o.flap), dr = o.droop || 0;
+    const P = (x, l, h) => {
+      const x1 = x * cs - l * sn, l1 = x * sn + l * cs, dz = (h || 0) - dr * (l1 / 60) * (l1 / 60);
+      return [S[0] + x1, S[1] + sd * (l1 * cf - dz * sf), S[2] + l1 * sf + dz * cf];
+    };
+    const lerp2 = (a, b, t) => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t];
+    const E2 = [-3 - 5 * k, 14 - 3 * k], W2 = [7 - 6 * k, 31 - 13 * k];
+    // (folding, the fingers close up together and lie back along the forearm, as a bat's do)
+    const FL = [35, 40, 37, 31], FA = [0.14, 0.6, 1.08, 1.58].map((a, i) => a + (1.5 + 0.1 * i - a) * k);
+    const T2 = FL.map((L, i) => [W2[0] - L * (1 - 0.25 * k) * Math.sin(FA[i]), W2[1] + L * (1 - 0.25 * k) * Math.cos(FA[i])]);
+    const H2 = [-24 + 5 * k, 2];                                             // where the membrane meets the flank
+    const edge = [...T2, H2], M2 = [];                                       // the scallops between the tips
+    for (let i = 0; i < 4; i++) M2.push(lerp2(lerp2(edge[i], edge[i + 1], 0.5), W2, i === 3 ? 0.16 : 0.24));
+    const W = P(...W2), E = P(...E2), H = P(...H2), T = T2.map((q) => P(...q)), M = M2.map((q) => P(...q));
+    const half = (a, b) => lerp3(a, b, 0.5);
+    const memIn = c.mem, memOut = c.memL, back = c.memB, op = { ol: false, back, mat: { name: "fibre", a: 0.22 } };
+    // membrane panels, each split into the half by the wrist (darker) and the half out to the edge (light through it)
+    for (let i = 0; i < 3; i++) {
+      const a = T[i], b = T[i + 1], m = M[i], ha = half(W, a), hb = half(W, b), hm = half(W, m);
+      p.poly([W, ha, hm, hb], memIn, Object.assign({ dp: lerp3(W, hm, 0.5) }, op));
+      p.poly([ha, a, m, b, hb, hm], i ? memOut : sh(memOut, 0.06), Object.assign({ dp: lerp3(hm, m, 0.5) }, op));
+      p.seg(...W, ...lerp3(W, m, 0.85), c.vein, 0.35, { dp: lerp3(W, m, 0.5), db: 0.04 });                // a vein down each panel
+    }
+    // the inner panel, wrist to flank (in two pieces, so it sorts with the body round it)
+    const h3 = half(W, T[3]), hm3 = half(W, M[3]);
+    p.poly([W, h3, hm3, E], memIn, Object.assign({ dp: lerp3(W, hm3, 0.5) }, op));
+    p.poly([h3, T[3], M[3], H, E, hm3], memOut, Object.assign({ dp: lerp3(hm3, M[3], 0.5) }, op));
+    p.poly([S, P(-1, 8, 1.4), E], memIn, Object.assign({ dp: E }, op));                                  // and the flap at the armpit
+    p.poly([S, P(4, 15, 0.6), W, E], memIn, Object.assign({ dp: lerp3(S, W, 0.5) }, op));                // the leading flap, shoulder to wrist
+    // the scalloped trailing edge, a dark hem
+    const hem = [T[0], M[0], T[1], M[1], T[2], M[2], T[3], M[3], H];
+    for (let i = 0; i < hem.length - 1; i++) p.seg(...hem[i], ...hem[i + 1], c.hem, 0.5, { dp: hem[i], db: 0.05 });
+    // the bones: arm and forearm (scaled, thick), the wrist knuckle, four fingers, the claw
+    p.cap(...S, ...E, 2.7, c.base, { r1: 2.1, mat: { name: "scales", a: 0.5 } });
+    p.cap(...E, ...W, 2.1, c.base, { r1: 1.4, mat: { name: "scales", a: 0.5 } });
+    p.ball(...W, 1.7, sh(c.base, 0.06));
+    T.forEach((t, i) => {
+      const mid = lerp3(W, t, 0.48), bend = P(...lerp2(W2, T2[i], 0.48).map((v, j) => v + (j ? 0 : -1.2)));
+      p.chain([W, bend, t], 1.05 - i * 0.08, 0.32, c.bone, { dp: add3(mid, [0, 0, 0.6]), db: 0.08 });
+    });
+    const cl = P(W2[0] + 3.4, W2[1] - 0.6, 1.4), ct = P(W2[0] + 5.2, W2[1] - 1.6, -0.2);
+    p.chain([W, cl, ct], 0.7, 0.12, c.spine, { ol: false, mat: { name: "bonegrain", a: 0.5 } });            // the wrist claw
+    return { W, E, T, H };
+  }
+  // three curved talons from a foot (dir: the way they point, forward = 1, back = -1)
+  function talons(p, f, sd, dir, c, down) {
+    for (const a of [-0.6, 0, 0.6]) {
+      const m = add3(f, [dir * 2.2, a * 1.6 + sd * 0.3, -0.5 - (down || 0)]), t = add3(f, [dir * 3.4, a * 2.0 + sd * 0.4, -1.8 - (down || 0) * 1.6]);
+      p.chain([f, m, t], 0.62, 0.12, c.spine, { ol: false, mat: { name: "bonegrain", a: 0.4 } });
+    }
+  }
   function dragon(p, s) {
-    const q = pose(s), col = s.col, dead = q.dead >= 0, landed = s.v === "l";
+    const q = pose(s), col = s.col, dead = q.dead >= 0, v = s.v || "", landed = v[0] === "l";
+    const turn = v.indexOf("R") >= 0 ? 1 : v.indexOf("L") >= 0 ? -1 : 0;        // turning right (+1) or left (-1)
     const P = s.pose, roar = P === "roar", inf = P === "inferno", tk = P === "rise", aim = q.aim || inf;
     const f = q.aim ? q.fire : inf ? s.f : 0, fl = s.f;
-    const base = mix("#3d342c", col, 0.28), belly = mix("#8a6a4a", col, 0.12), mem = mix(sh(col, -0.2), "#3d342c", 0.25), memB = mix(sh(col, -0.5), "#2a2018", 0.3), spine = "#d8c8a0";
-    const beat = landed && !tk ? 0 : Math.sin((q.fly || P === "idle" || tk ? fl : f * 0.5 + 0.2) * TAU);
-    const breath = aim ? (inf ? bump(fl, 0, 1.02) : f < 0.35 ? 1 - f / 0.35 : 0) : 0, open = roar ? bump(fl, 0.05, 1) : aim ? (inf ? bump(fl, 0, 1.02) : f < 0.3 ? 1 : ramp(f, 0.75, 1) * 0.3) : landed && q.mv ? 0 : 0.08;
-    const rearUp = roar ? bump(fl, 0, 1) : 0, legsDown = landed || tk ? (tk ? 1 - bump(fl, 0.4, 1.4) * 0.6 : 1) : 0;
+    const base = mix("#3a332c", col, 0.2), belly = mix("#a8885a", col, 0.08);
+    const c = { base, spine: "#ddd0aa", bone: sh(base, -0.28), mem: mix(sh(col, -0.26), "#2a201a", 0.28), memL: mix(sh(col, -0.12), "#5a4034", 0.2),
+      memB: mix(sh(col, -0.55), "#1e1612", 0.35), sail: sh(col, -0.05), hem: mix(sh(col, -0.6), "#140c08", 0.5), vein: "rgba(20,12,8,.45)" };
     const ground = landed && !tk;
+    const th = (q.fly || P === "idle" || tk ? fl * (tk ? 2 : 1) : f * 0.5 + 0.2) * TAU, beat = ground ? 0 : Math.sin(th);
+    const breath = aim ? (inf ? bump(fl, 0, 1.02) : f < 0.35 ? 1 - f / 0.35 : 0) : 0;
+    const open = roar ? bump(fl, 0.05, 1) : aim ? (inf ? bump(fl, 0, 1.02) : f < 0.3 ? 1 : ramp(f, 0.75, 1) * 0.3) : landed && q.mv ? 0 : 0.1;
+    const rearUp = roar ? bump(fl, 0, 1) : 0, legsDown = landed || tk ? (tk ? 1 - bump(fl, 0.4, 1.4) * 0.6 : 1) : 0;
+    const bank = ground ? 0 : turn * 0.32;
     p.push();
     if (dead) { const k = ramp(q.dead, 0, 0.6); p.tr(0, 0, ground ? 0 : -46 * k * k); p.rx(0.5 * k); }
-    const hz = ground ? 22 + (q.mv ? Math.abs(Math.sin(q.ph * TAU * 2)) * 1 : 0) - (dead ? 10 * ramp(q.dead, 0.3, 1) : 0) : 4 + beat * 2.5;
-    p.tr(0, 0, hz); p.ry(-rearUp * 0.35 + (aim && !ground ? 0.12 : 0));
-    // legs: hanging under it in flight, standing (walking) when landed
-    for (const [x, y, ph] of [[10, -7, 0], [10, 7, 0.5], [-9, -8, 0.5], [-9, 8, 0]]) {
-      const fr = x > 0;
+    const hz = ground ? 24 + (q.mv ? Math.abs(Math.sin(q.ph * TAU * 2)) * 1.2 : 0) - (dead ? 11 * ramp(q.dead, 0.3, 1) : 0) : 5 - beat * 2.2;
+    p.tr(0, 0, hz); p.rx(bank); p.ry(-rearUp * 0.38 + (aim && !ground ? 0.12 : 0));
+    // ---- legs: trailing under it in flight (reaching down to land or rising), standing (a bounding trot) on the ground
+    for (const [x, y, ph] of [[11, -6, 0], [11, 6, 0.5], [-16, -7, 0.5], [-16, 7, 0]]) {
+      const fr = x > 0, sd = Math.sign(y);
+      if (!fr) p.ell(x + 1, y * 0.72, -1.8, 6.4, 3.2, 5.0, base, { ol: false, mat: { name: "scales", a: 0.6 } });   // the haunch
       if (ground) {
-        const [gx, gz] = lope(q, ph, DRAGON_RUN.A, 4.5, DRAGON_RUN.duty);     // (a bounding trot when it goes on foot)
-        const top = [x, y, -2], foot = [x + gx + (fr ? rearUp * 6 : 0), y * 1.25, -hz + gz + 1 + (fr ? rearUp * 10 : 0)];
-        limb(p, top, foot, 12, 12, fr ? [-1, 0, 0] : [1, 0, 0], fr ? 2.8 : 3.4, 2.0, base, sh(base, -0.2), { mat: { name: "scales", a: 0.6 } });
-        for (const a of [-0.5, 0, 0.5]) p.cap(foot[0] + 1, foot[1] + a * 2, foot[2] - 0.8, foot[0] + 3.4, foot[1] + a * 3, foot[2] - 1.0, 0.45, "#2a2018", { r1: 0.1, ol: false });
+        const [gx, gz] = lope(q, ph, DRAGON_RUN.A, 4.5, DRAGON_RUN.duty);
+        const top = [x, y, fr ? -3 : -4], foot = [x + gx + (fr ? rearUp * 6 : 0) + 1, y * 1.3, -hz + gz + 1.2 + (fr ? rearUp * 10 : 0)];
+        limb(p, top, foot, 13, 13, fr ? [-1, 0, 0] : [1, 0, 0], fr ? 3.0 : 3.8, 2.2, base, sh(base, -0.2), { mat: { name: "scales", a: 0.6 } });
+        p.ell(foot[0] + 0.8, foot[1], foot[2] - 0.2, 2.8, 2.2, 1.2, sh(base, -0.25));
+        talons(p, add3(foot, [1.6, 0, 0]), sd, 1, c, 0);
       } else {
         const reach = legsDown;
-        const top = [x, y, -2], foot = [x + (fr ? 3 : -5) + reach * 2, y * 1.1, -6 - reach * 10];
-        limb(p, top, foot, 6, 6 + reach * 4, fr ? [-1, 0, 0] : [1, 0, 0], fr ? 2.2 : 2.8, 1.6, base, sh(base, -0.2));
-        for (const a of [-0.5, 0, 0.5]) p.cap(foot[0], foot[1] + a * 1.6, foot[2], foot[0] + (fr ? 1.4 : -2.0), foot[1] + a * 2.2, foot[2] - 1.4, 0.4, "#2a2018", { r1: 0.1, ol: false });
+        const top = [x, y * 0.72, fr ? -4 : -4.5], foot = fr ? [x + 4 + reach * 2, y * 0.95, -9 - reach * 8] : [x - 9 + reach * 9, y * 1.1, -8 - reach * 9];
+        limb(p, top, foot, fr ? 6 : 7.5, fr ? 6 + reach * 3 : 7.5 + reach * 4, fr ? [-1, 0, 0] : [1, 0, 0.5], fr ? 2.3 : 2.9, 1.7, base, sh(base, -0.2), { mat: { name: "scales", a: 0.5 } });
+        talons(p, foot, sd, fr || reach > 0.5 ? 1 : -1, c, reach);
       }
     }
-    // the wings: membranes on finger-bones; folded at the sides when landed
+    // ---- the wings: beating in the air (half folded on the upstroke), flung up in a roar, folded back on the ground
     for (const sd of [-1, 1]) {
-      if (ground && !roar) {
-        const r = [6, sd * 6, 6];
-        const pts = [r, [-4, sd * 11, 14], [-24, sd * 10, 9], [-18, sd * 9, 1], [-2, sd * 8, 2]];
-        p.poly(pts, mem, { back: memB, mat: { name: "fibre", a: 0.2 } });
-        p.chain([r, pts[1], pts[2]], 1.4, 0.5, sh(base, -0.15));
-        p.cap(...pts[1], -14, sd * 10.6, 3, 0.6, sh(base, -0.15), { ol: false });
-        continue;
+      const S = [9, sd * 5.5, 5.5];
+      let o;
+      if (ground && !roar) o = { flap: 0.62, fold: 1, sweep: 1.0, droop: 0 };
+      else if (roar) o = { flap: 0.75 + 0.15 * Math.sin(fl * TAU * 3), fold: 0.1, sweep: 0.05, droop: 3 };
+      else {
+        const amp = tk ? 0.72 : aim ? 0.4 : 0.62;
+        o = { flap: 0.14 + amp * beat - sd * bank * 0.25, fold: 0.42 * (0.5 + 0.5 * Math.cos(th)) * (tk ? 1.2 : 1), sweep: 0.06, droop: 4 + 3 * Math.cos(th) };
       }
-      const flap = roar ? 0.9 : tk ? 0.2 + beat * 0.6 : 0.1 + beat * 0.55, span = 46;
-      const w = wing(p, { root: [6, sd * 6, 5], sd, span, flap, sweep: 0.35, chord: (u) => (22 - u * 12 + Math.sin(u * Math.PI) * 8) * (0.62 + 0.38 * Math.abs(Math.cos(u * Math.PI * 2.5))), col: mem, back: memB, n: 15, bars: [0.2, 0.4, 0.6, 0.8], barc: "rgba(30,20,14,.45)", lc: sh(base, -0.2), lw: 1.3, droop: 4 + beat * 3, lead: (u) => Math.sin(u * Math.PI) * 6, mat: { name: "fibre", a: 0.2 }, dp: [0, 0, 0] });
-      for (const u of [0.35, 0.6, 0.85]) {                                            // finger bones fanning from the wrist across the membrane
-        const i = Math.round(u * 15), wr = w.L[6], tip = w.Tr[Math.min(15, i)];
-        p.chain([wr, lerp3(wr, tip, 0.5), tip], 0.9, 0.35, sh(base, -0.2), { dp: add3(lerp3(wr, tip, 0.5), [0, 0, 1]) });
-      }
-      p.cap(...w.L[6], w.L[6][0] + 2.4, w.L[6][1] + sd * 0.6, w.L[6][2] + 1.6, 0.6, spine, { r1: 0.1, ol: false });   // the wrist claw
+      dwing(p, S, sd, o, c);
     }
-    // the tail: a tapering chain of scales with spines, ending in a spade
-    const ts = Math.sin(fl * TAU + 1) * (ground ? 3 : 2), tail = [];
-    for (let i = 0; i <= 6; i++) { const u = i / 6; tail.push([-12 - u * 30, Math.sin(u * 3 + fl * TAU) * ts * u * 2, (ground ? -2 - u * 14 + u * u * 12 : -1 - u * 4)]); }
-    p.chain(tail, 5.4, 1.0, base, { mat: { name: "scales", a: 0.5 } });
-    for (let i = 1; i < 6; i++) p.cap(...add3(tail[i], [0, 0, 3.4 - i * 0.45]), ...add3(tail[i], [-2.4, 0, 5.0 - i * 0.5]), 0.6, spine, { r1: 0.1, ol: false });
-    const te = tail[6], tv = norm([te[0] - tail[5][0], te[1] - tail[5][1], te[2] - tail[5][2]]);
-    p.poly([add3(te, [0, -3.2, 0]), add3(te, tv, 5.4), add3(te, [0, 3.2, 0]), add3(te, tv, -1.2)], mem, { back: memB });   // the spade
-    // the body: barrel of scales, a paler belly, spines along the back, the saddle
-    p.ell(0, 0, 0, 18, 10, 8.8, base, { mat: { name: "scales", a: 0.7 } });
-    p.ell(1, 0, -4, 15, 7.4, 4.6, belly, { ol: false, db: -0.2, mat: { name: "scales", a: 0.4 } });
-    for (let i = 0; i < 6; i++) { const x = -12 + i * 4; p.cap(x, 0, 6.6 - Math.abs(x) * 0.05, x - 3, 0, 11 - Math.abs(x) * 0.08, 0.9, spine, { r1: 0.15, mat: { name: "bonegrain", a: 0.5 } }); }
-    p.ell(4, 0, 6.6, 4.6, 5.6, 1.6, "#5a3a20", { mat: { name: "grain", a: 0.5 } });  // the saddle and its cloth
-    p.band(4, 0, 6.6, 4.65, 5.65, 1.65, 0, -2.5, 2.5, col, { ol: false });
-    p.cap(8.2, 0, 7.6, 9.4, 0, 9.6, 0.7, BRASS, { spec: true });
-    // the neck and head: thrust down at the breath, raised for the roar
-    const nk = aim ? (ground ? 0.25 : 0.38) * (breath > 0 ? 1 : 0.6) : roar ? -0.6 * rearUp : ground ? -0.15 : 0.05;
-    const n0 = [12, 0, 3], nd = norm([Math.cos(nk), 0, -Math.sin(nk) + 0.4]), n1 = add3(n0, nd, 9), head = add3(n1, norm([Math.cos(nk + 0.15), 0, -Math.sin(nk + 0.15)]), 6);
-    p.chain([n0, lerp3(n0, n1, 0.5), n1, head], 6.2, 3.8, base, { mat: { name: "scales", a: 0.6 } });
-    for (let i = 1; i <= 3; i++) { const c = lerp3(n0, head, i / 4); p.cap(c[0], 0, c[2] + 3.4, c[0] - 2.4, 0, c[2] + 6.2, 0.6, spine, { r1: 0.1, ol: false }); }
-    p.push(); p.tr(...head); p.ry(nk * 0.6 + (roar ? -0.3 * rearUp : 0));
-    p.ell(0, 0, 0, 5.2, 4.2, 3.6, base, { mat: { name: "scales", a: 0.6 } });
-    p.cap(2.5, 0, 0.4, 9.0, 0, -0.6, 2.8, base, { r1: 1.8 });                         // upper jaw and snout
-    p.cap(2.0, 0, -1.8, 8.4, 0, -2.6 - open * 4.8, 1.8, sh(base, -0.12), { r1: 1.2 });   // lower jaw
-    if (open > 0.1) { p.ell(6.4, 0, -1.6 - open * 2, 2.6, 1.6, 0.5 + open * 1.8, "#ff8a30", { emit: true, ol: false, db: -0.1 }); for (const x of [4.5, 6, 7.5]) for (const sd of [-1, 1]) p.cap(x, sd * 1.4, -1.2, x, sd * 1.4, -2.0, 0.25, "#f4f0e0", { ol: false, flat: true, db: 0.3 }); }
+    // ---- the tail: a long taper swinging behind it (wide of a turn), spines and the sail down half of it, a spade
+    const sw = Math.sin(fl * TAU + 1) * (ground ? 3 : 2.2), tail = [], N = 11;
+    for (let i = 0; i <= N; i++) {
+      const u = i / N;
+      tail.push([-23 - u * 38, Math.sin(u * 3 + fl * TAU) * sw * u * 1.6 - turn * 9 * u * u, ground ? -2 - u * 18 + u * u * 15 : -0.5 - u * 5 + Math.sin(u * 4 - th) * 1.2 * u]);
+    }
+    p.chain(tail, 6.2, 0.9, base, { ol: false, mat: { name: "scales", a: 0.55 } });
+    const sail = (pts, h0, h1, n) => {                                             // spines along a line and the sail between them
+      const tips = pts.map((b, i) => add3(b, [-2.6, 0, h0 + (h1 - h0) * i / (pts.length - 1)]));
+      for (let i = 0; i < pts.length; i++) p.cap(...pts[i], ...tips[i], 0.85 * (1 - 0.5 * i / pts.length), c.spine, { r1: 0.12, ol: false, mat: { name: "bonegrain", a: 0.5 } });
+      for (let i = 0; i < Math.min(n, pts.length - 1); i++) p.poly([pts[i], tips[i], tips[i + 1], pts[i + 1]], c.sail, { back: c.memB, ol: false, dp: add3(lerp3(pts[i], pts[i + 1], 0.5), [0, 0, 0.4]), db: -0.02 });
+    };
+    sail(tail.slice(1, 8).map((t, i) => add3(t, [0, 0, 5.0 - i * 0.55])), 4.2, 1.2, 5);
+    const te = tail[N], tv = norm([te[0] - tail[N - 1][0], te[1] - tail[N - 1][1], te[2] - tail[N - 1][2]]), tw = norm([-tv[1], tv[0], 0]);
+    p.poly([add3(te, tw, -4.6), add3(te, tv, 2.0), add3(add3(te, tv, 7.5), [0, 0, 0.4]), add3(te, tv, 2.0), add3(te, tw, 4.6), add3(te, tv, -1.6)].filter((_, i) => i !== 3), c.memL, { back: c.memB, ol: c.hem });   // the spade
+    // ---- the body: chest, flank and haunches in scales over a paler plated belly, the sail along the spine
+    p.ell(6, 0, 0, 14, 9.6, 9, base, { mat: { name: "scales", a: 0.7 } });
+    p.ell(-9, 0, -0.4, 13, 8.4, 7.8, base, { mat: { name: "scales", a: 0.7 } });
+    p.ell(-19, 0, 0.4, 7.6, 7, 6.4, base, { mat: { name: "scales", a: 0.6 } });
+    p.ell(1, 0, -4.4, 19, 6.8, 4.6, belly, { ol: false, db: -0.2, mat: { name: "planks", a: 0.25, rot: Math.PI / 2 } });
+    sail([14, 9, 4, -1, -6, -11, -16, -21].map((x) => [x, 0, (x > 0 ? 8.6 : 7.4 + x * 0.02) - Math.abs(x - 2) * 0.03]), 6.6, 3.6, 7);
+    // ---- the neck: an S from the chest, thrust down at the breath, raised in a roar, leading round a turn
+    const nk = aim ? (ground ? 0.3 : 0.42) * (breath > 0 ? 1 : 0.6) : roar ? -0.65 * rearUp : ground ? -0.3 : 0.02;
+    const ty = turn * 4.5;
+    const n0 = [17, 0, 4], n1 = add3(n0, [6, ty * 0.25, 2.6 - nk * 4]), n2 = add3(n1, [6, ty * 0.35, 1.2 - nk * 5]), n3 = add3(n2, [5, ty * 0.4, -0.4 - nk * 4]);
+    const head = add3(n3, [3.6, ty * 0.12, -nk * 1.5]);
+    p.chain([n0, n1, n2, n3], 6.4, 3.8, base, { ol: false, mat: { name: "scales", a: 0.6 } });
+    p.chain([add3(n0, [0, 0, -2.6]), add3(n1, [0, 0, -2.4]), add3(n2, [0, 0, -2.0])], 4.2, 2.6, belly, { ol: false, db: -0.15 });   // the throat plates
+    sail([n0, n1, n2, n3].map((n, i) => add3(n, [0, 0, 5.2 - i * 0.6])), 3.2, 2.0, 3);
+    // ---- the head
+    p.push(); p.tr(...head); p.rz(turn * 0.28); p.ry(nk * 0.7 + (roar ? -0.35 * rearUp : 0));
+    p.ell(0, 0, 0, 5.2, 4.2, 3.8, base, { mat: { name: "scales", a: 0.6 } });
+    p.cap(2.6, 0, 0.6, 11.2, 0, -0.3, 3.0, base, { r1: 1.75, mat: { name: "scales", a: 0.4 } });                   // the snout
+    p.cap(8.8, 0, 1.6, 10.2, 0, 3.4, 0.75, c.spine, { r1: 0.12, ol: false });                                     // the nose horn
+    p.push(); p.tr(0.8, 0, -1.6); p.ry(open * 0.55);                                                              // the jaw, hinged
+    p.cap(0, 0, 0, 9.8, 0, -0.5, 2.1, sh(base, -0.12), { r1: 1.25 });
+    if (open > 0.15) for (const x of [4, 5.8, 7.6]) for (const sd of [-1, 1]) p.cap(x, sd * 1.3, 0.8, x, sd * 1.25, 1.9, 0.28, "#f4f0e0", { ol: false, db: 0.3 });
+    p.pop();
+    for (const x of [4.2, 6, 7.8, 9.4]) for (const sd of [-1, 1]) p.cap(x, sd * 1.55, -0.9, x, sd * 1.45, -2.1, 0.3, "#f4f0e0", { ol: false, db: 0.25 });   // the upper teeth
+    if (open > 0.1) { p.ell(6.2, 0, -1.7 - open * 1.7, 3.6, 1.5, 0.6 + open * 1.6, "#ff8a30", { emit: true, ol: false, db: -0.1 }); p.ell(4.6, 0, -1.6 - open * 1.4, 1.8, 0.9, 0.4 + open * 1.0, "#ffe0a0", { emit: true, ol: false, db: -0.05 }); }
     for (const sd of [-1, 1]) {
-      p.chain([[-1, sd * 2.2, 2.2], [-5, sd * 3.6, 4.6], [-9.5, sd * 3.4, 6.2]], 1.0, 0.25, spine, { mat: { name: "bonegrain", a: 0.6 } });   // swept horns
-      p.poly([[0, sd * 3.4, 0.6], [-4, sd * 6.8, 1.8], [-3.4, sd * 5.6, -1.6], [0.6, sd * 3.6, -1.2]], mem, { back: memB });   // cheek frills
-      p.ell(2.8, sd * 2.4, 1.6, 0.7, 0.55, 0.5, "#ffb040", { emit: true, ol: false, dp: [6, sd * 3, 2] });
-      p.glow(2.8, sd * 2.4, 1.6, 2.2, "#ffa030", 0.5, { db: 2 });
-      p.ell(8.6, sd * 0.9, 0.6, 0.3, 0.3, 0.3, "#1a1008", { ol: false, dp: [11, sd, 1] });
+      p.chain([[-0.4, sd * 2.4, 2.6], [-5, sd * 4.2, 5.4], [-10, sd * 4.6, 6.4], [-14, sd * 3.8, 5.0]], 1.55, 0.25, c.spine, { mat: { name: "bonegrain", a: 0.6 } });   // the great horns
+      p.chain([[-1, sd * 3.4, 0.4], [-5.4, sd * 6.2, -0.2], [-8.2, sd * 6.8, -1.6]], 0.95, 0.15, c.spine, { mat: { name: "bonegrain", a: 0.5 } });             // and the lesser
+      p.poly([[0, sd * 3.6, 0.4], [-4.5, sd * 7.4, 1.4], [-3.8, sd * 6.4, -2.0], [0.4, sd * 3.8, -1.4]], c.memL, { back: c.memB });                           // cheek frills
+      p.ell(2.4, sd * 2.4, 2.0, 2.3, 1.1, 0.9, sh(base, -0.15), { ol: false, db: 0.1 });                                                                        // brow ridge
+      p.ell(3.3, sd * 2.5, 1.2, 0.85, 0.55, 0.5, "#ffb040", { emit: true, ol: false, dp: [6, sd * 3, 2] });
+      p.glow(3.3, sd * 2.5, 1.2, 2.4, "#ffa030", 0.5, { db: 2 });
+      p.ell(10.4, sd * 0.9, 0.6, 0.35, 0.3, 0.3, "#1a1008", { ol: false, dp: [12, sd, 1] });                                                                    // nostrils
     }
-    if (ground && !aim && !p.shadow) p.puffs(9, 0, 0.5, fl * 2, 2, { rise: 14, size: 1.6, drift: 3, rate: 0.5, dark: true });   // smoke curling from the nostrils
-    p.glow(8, 0, -1.6 - open * 2, 3 + open * 5, "#ff7a20", 0.25 + open * 0.5, { db: 3 });
-    p.light(8, 0, -1.6 - open * 2, 16 + open * 44, "#ff7a20", 0.25 + open * 0.65);                       // the fire in its maw, brighter as it opens
-    p.mark("muzzle", 10.5, 0, -1.8 - open * 2.2);
+    if (ground && !aim && !p.shadow) p.puffs(10.5, 0, 0.8, fl * 2, 2, { rise: 14, size: 1.8, drift: 3, rate: 0.5, dark: true });   // smoke curling from the nostrils
+    p.glow(8, 0, -1.6 - open * 2, 3 + open * 6, "#ff7a20", 0.25 + open * 0.55, { db: 3 });
+    p.light(8, 0, -1.6 - open * 2, 18 + open * 48, "#ff7a20", 0.25 + open * 0.65);                       // the fire in its maw, brighter as it opens
+    p.mark("muzzle", 12, 0, -1.8 - open * 2.2);
     if (breath > 0) {                                                                 // fire pouring from the jaws
       const d = norm([1, 0, -0.35]);
-      p.flash(10.5, 0, -2.2, d[0], d[1], d[2], 5 + breath * 4, breath);
-      streak(p, [[10, 0, -2], add3([10, 0, -2], d, 8), add3([10, 0, -2], d, 16), add3([10, 0, -2], d, 22)], "255,190,90", 4.5 * breath, 0.85 * breath, { db: 40 });
+      p.flash(12, 0, -2.2, d[0], d[1], d[2], 6 + breath * 5, breath);
+      streak(p, [[11.5, 0, -2], add3([11.5, 0, -2], d, 9), add3([11.5, 0, -2], d, 18), add3([11.5, 0, -2], d, 25)], "255,190,90", 5 * breath, 0.85 * breath, { db: 40 });
     }
-    if (roar && !p.shadow) for (let i = 0; i < 3; i++) { const k = (fl * 2 + i / 3) % 1, r = 4 + k * 16; p.at(10, 0, 0, (ctx) => { ctx.strokeStyle = `rgba(255,225,170,${0.55 * (1 - k) * rearUp})`; ctx.lineWidth = 1.4; ctx.beginPath(); ctx.arc(0, 0, r, -0.9, 0.9); ctx.stroke(); }, { db: 30 }); }
+    if (roar && !p.shadow) for (let i = 0; i < 3; i++) { const k = (fl * 2 + i / 3) % 1, r = 4 + k * 18; p.at(11, 0, 0, (ctx) => { ctx.strokeStyle = `rgba(255,225,170,${0.55 * (1 - k) * rearUp})`; ctx.lineWidth = 1.5; ctx.beginPath(); ctx.arc(0, 0, r, -0.9, 0.9); ctx.stroke(); }, { db: 30 }); }
     p.pop();
     p.pop();
   }
-  OB.unit("dragon", { draw: dragon, sc: 1.05, top: 30, hit: 10, w: 120, stride: OB.runStride(DRAGON_RUN.A, DRAGON_RUN.duty, 1.05), castPose: "idle", weapons: { dragonfire: "muzzle", breath: "muzzle" },
-    variant: (e) => e.fl & (1 << 23) ? "l" : "",
+  OB.unit("dragon", { draw: dragon, sc: DRAGON_SC, top: 26, hit: 6, w: 100, box: { up: 78, dn: 30 }, stride: OB.runStride(DRAGON_RUN.A, DRAGON_RUN.duty, DRAGON_SC), castPose: "idle", weapons: { dragonfire: "muzzle", breath: "muzzle" },
+    variant: (e) => (e.fl & (1 << 23) ? "l" : "") + (typeof R !== "undefined" && R.dragonTurn ? R.dragonTurn(e) : ""),
     state: (e, now) => {
       const ab = e.ab || {};
       if (ab.flight) return { pose: "rise", f: (now / 1000 / 1.1) % 1 };
-      if (e.roarT && now - e.roarT < 1400) return { pose: "roar", f: (now - e.roarT) / 1400 };
+      if (e.roarT && now - e.roarT < 1400) return { pose: "roar", f: (now - e.roarT) / 1400, t0: e.roarT };
       const inf = ab.inferno && ab.inferno[0];
       if (inf != null) { if (e._infC != null && inf > e._infC + 1) e._infT = now; e._infC = inf; }
       if (e._infT && now - e._infT < 1600) return { pose: "inferno", f: (now - e._infT) / 1600 };
       return null;
     },
-    poses: { idle: { n: 8, dur: 1.8, loop: true }, fly: { n: 8, dur: 1.4, loop: true }, walk: { n: 12, loop: true }, attack: { n: 5, dur: 0.9 }, roar: { n: 6, dur: 1.4 }, inferno: { n: 6, dur: 1.6 }, rise: { n: 6, dur: 1.1, loop: true }, death: { n: 6, dur: 1.4 } } });
+    poses: { idle: { n: 8, dur: 1.8, loop: true }, fly: { n: 12, dur: 1.5, loop: true }, walk: { n: 12, loop: true }, attack: { n: 5, dur: 0.9 }, roar: { n: 6, dur: 1.4 }, inferno: { n: 6, dur: 1.6 }, rise: { n: 6, dur: 1.1, loop: true }, death: { n: 6, dur: 1.4 } } });
   // ------------------------------------------------------------------ machines: shared pieces
   const IRON = PAL.iron, IRON_DK = PAL.ironDk, IRON_LT = PAL.ironLt;
   // an upright prism over a footprint (list of [x, y]) from z0 to z1: its sides and top, lit face by face
@@ -1981,15 +2064,15 @@
     for (const [x, h] of [[-4, 24], [-18, 25]]) p.puffs(x + 0.6, 0, CZ + h + 1, t + x * 0.1, odOn || shot ? 5 : 4, { dark: true, rise: odOn ? 46 : 34, size: odOn || shot ? 4.4 : 3.2, drift: 14, rate: odOn ? 1.2 : shot ? 1.0 : mv ? 0.7 : 0.35 });
     if (odOn) { p.glow(-11, 0, DECK + 28, 14, "#ff8a40", 0.25 + 0.1 * Math.sin(t * 9), { db: 5 }); p.light(-11, 0, DECK + 14, 90, "#ff8a40", 0.55 + 0.15 * Math.sin(t * 9)); }
   }
-  OB.unit("landship", { draw: landship, live: landshipLive, sc: 1.0, top: 58, hit: 20, w: 94, box: { up: 36 }, stride: LS_STRIDE, weapons: { cannon: "muzzle" },
+  OB.unit("landship", { draw: landship, live: landshipLive, sc: 1.0, top: 58, hit: 20, w: 94, box: { up: 66, w: 18, dn: 7 }, stride: LS_STRIDE, weapons: { cannon: "muzzle" },
     variant: lsVar,
     // the searchlight on the bridge roof sweeping the ground ahead (dusk and night)
     lights: (s) => s.pose === "death" ? null : [{ x: 19.6, y: 0, z: DECK + 18, r: 26, col: "#fff4d8", a: 0.85, night: true, cone: { yaw: Math.sin((s.now || 0) * 0.35 + ((s.e && s.e.id) || 0) * 1.7) * 0.7, spread: 0.2, len: 190 } }],
     state: (e, now) => {
       const ab = e.ab || {}, wf = ab.wf;
       if (wf && wf[0] != null) { if (e._wf0 != null && wf[0] + 0.05 < e._wf0) e._mainT = now - wf[0] * 1000; e._wf0 = wf[0]; }
-      if (e._mainT && now - e._mainT < 1200) return { pose: "attack", f: (now - e._mainT) / 1200 };
-      if (e.odT && now - e.odT < 1200) return { pose: "overdrive", f: (now - e.odT) / 1200 };
+      if (e._mainT && now - e._mainT < 1200) return { pose: "attack", f: (now - e._mainT) / 1200, t0: e._mainT };
+      if (e.odT && now - e.odT < 1200) return { pose: "overdrive", f: (now - e.odT) / 1200, t0: e.odT };
       if (e.fl & 1) return { pose: "walk", f: ((e.walk || 0) / LS_STRIDE + e.id * 0.13) % 1 };     // (the ground covered: game.js walked())
       return { pose: "idle", f: ((now / 1000 + e.id * 0.61) / 2.4) % 1 };
     },
@@ -2179,6 +2262,6 @@
     p.pop();
     if (dead) { wreck(p, q.dead, 34, 0); if (!p.shadow) for (let i = 0; i < 4; i++) p.glow(-10 + i * 8, 0, 6 - 50 * q.dead * q.dead, 8, "#ff7a30", 0.7 * bump(q.dead, 0, 1), { db: 6e6 }); }
   }
-  OB.unit("courier", { draw: courier, sc: 1.0, top: 14, hit: 0, alt: 64, w: 56,
+  OB.unit("courier", { draw: courier, sc: 1.0, top: 14, hit: 0, alt: 64, w: 56, box: { up: 26 },
     poses: { fly: { n: 8, dur: 1.6, loop: true }, idle: { n: 8, dur: 1.6, loop: true }, death: { n: 6, dur: 1.6 } } });
 })();

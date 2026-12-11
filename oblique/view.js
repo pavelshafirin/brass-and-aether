@@ -205,11 +205,14 @@ const OV = (() => {
   // quantise a map facing to one of 16 screen directions; returns [dir, yaw (real)]
   function dirOf(face) { const d = ((Math.round(face / (TAU / DIRS)) % DIRS) + DIRS) % DIRS; return d; }
   const yawOfDir = (d) => OB.yawOf(d * TAU / DIRS);
-  // the size of a unit's sprite canvas around its ground point (map px at zoom 1): [half width, up, down]
+  // the size of a unit's sprite canvas around its ground point (map px at zoom 1): [half width, up, down]. Art that
+  // reaches past it is cut off, so a kind whose wings or tail swing out beyond its height (a wing raised on the far
+  // side reaches as far up the screen as it is long) widens it with def.box { up, dn, w } (check every facing and frame:
+  // the art review's box check)
   function ubox(d) {
     const u = udata(d.kind) || { radius: 0.5 }, sc = d.sc || 1, r = d.w != null ? d.w : Math.max(16, u.radius * T * 1.9) * sc;
     const up = (d.top || 30) * sc * C + 18 + (d.box && d.box.up || 0);
-    return [r + 10, up, r * S + 10];
+    return [r + 10 + (d.box && d.box.w || 0), up, r * S + 10 + (d.box && d.box.dn || 0)];
   }
   const POSE_DEF = { idle: { n: 4, dur: 2.4, loop: true }, walk: { n: 8, loop: true }, attack: { n: 4, dur: 0.3 }, death: { n: 6, dur: 0.9 }, cast: { n: 4, dur: 0.6 } };
   function poseOf(d, name) { const p = d.poses && d.poses[name]; return Object.assign({}, POSE_DEF[name] || POSE_DEF.cast, p); }
@@ -232,12 +235,17 @@ const OV = (() => {
   // entity's state (bosses: a roar, a take-off, which gun fired), tried before the usual ones.
   function unitState(e, d, now) {
     if (e.deathT) { const nm = e.morph && d.poses && d.poses.morph ? "morph" : "death", P = poseOf(d, nm); return frameOf(nm, P, Math.min(0.999, (now - e.deathT) / 1000 / P.dur)); }
-    if (d.state) { const r = d.state(e, now); if (r) { const P = poseOf(d, r.pose); return frameOf(r.pose, P, P.loop ? ((r.f % 1) + 1) % 1 : Math.max(0, Math.min(0.999, r.f))); } }
+    if (d.state) {
+      const r = d.state(e, now), P = r && poseOf(d, r.pose);
+      // (a state that names when its pose began, r.t0, is hurried along like any attack or cast when the unit sets off)
+      const f = r && (P.loop ? ((r.f % 1) + 1) % 1 : r.t0 != null ? hurry(e, Math.max(0, r.f), r.t0, now) : Math.max(0, r.f));
+      if (r && (P.loop || f < 1)) return frameOf(r.pose, P, P.loop ? f : Math.min(0.999, f));
+    }
     const sinceShot = e.fireT ? (now - e.fireT) / 1000 : 99;
     const cname = e.castT && d.poses ? (d.casts && e.castAb && d.casts[e.castAb]) || castPose(d) : null;
-    if (cname) { const P = poseOf(d, cname), f = (now - e.castT) / 1000 / P.dur; if (f < 1) return frameOf(cname, P, f); }
+    if (cname) { const P = poseOf(d, cname), f = hurry(e, (now - e.castT) / 1000 / P.dur, e.castT, now); if (f < 1) return frameOf(cname, P, f); }
     const A = poseOf(d, "attack"), moving = walking(e);
-    if (sinceShot < A.dur) return frameOf("attack", A, sinceShot / A.dur);
+    if (sinceShot < A.dur) { const f = hurry(e, sinceShot / A.dur, e.fireT, now); if (f < 1) return frameOf("attack", A, f); }
     const u = udata(e.kind);
     if (!moving && sinceShot < (u && u.cd || 1) + 0.4) return frameOf("attack", A, 0.999);      // holding the aim
     if (moving || (e.air && d.poses && d.poses.fly)) {
@@ -253,6 +261,33 @@ const OV = (() => {
   // been drawn covering (e.walk, real px) over the art's stride, so the feet keep pace with it at any speed.
   const WALK_MIN = 5;                     // real px/s: below this a unit "moving" in the sim is drawn standing
   const walking = (e) => !!(e.fl & 1) && (e.wv == null || e.wv > WALK_MIN);
+  // Setting off. A unit sent away straight after a shot or a cast doesn't finish the swing, the recoil, the stomp or
+  // the cast in place: once it is moving after the pose began, the rest of the pose runs out fast (over HURRY s) and
+  // the walk (or the flight) takes over. A unit already on the move when it fired or cast (shooting on the run, a
+  // flier's pass, a landship's broadside) plays the pose through as before. What the pose threw off (flashes, smoke,
+  // sparks, shots, rings and marks on the ground) is drawn by the game apart from the body and runs on where it is.
+  // Both views: the oblique poses here (unitState, and an art state that names its start, r.t0), the top-down art
+  // through the age of the latest shot (shotAgeOf, game.js R.setShotAge).
+  const HURRY = 0.15;
+  // when e set off (ms; 0 while it stands), noted whenever it is asked
+  function setOff(e, now) { if (!e.isBld && walking(e)) { if (!e.mvT) e.mvT = now; } else e.mvT = 0; return e.mvT; }
+  // f (0..1 through a pose begun at t0, ms) hurried along: as it is unless the unit set off after t0, then reaching
+  // the end (1: over) HURRY s after it set off
+  function hurry(e, f, t0, now) {
+    const m = setOff(e, now);
+    if (!m || m < t0) return f;
+    const k = (now - m) / 1000 / HURRY;
+    return k >= 1 ? 1 : f + (1 - f) * k;
+  }
+  // seconds since the latest shot or cast as the top-down art should see them: run on the same way, past every
+  // swing, recoil and flourish (99) once the unit has been on its way HURRY s
+  function shotAgeOf(e, now) {
+    if (!e.fireT) return 99;
+    const a = (now - e.fireT) / 1000, m = setOff(e, now);
+    if (!m || m < e.fireT) return a;
+    const k = (now - m) / 1000 / HURRY;
+    return k >= 1 ? 99 : a + k / (1 - k) * 0.4;
+  }
   const strideOf = (d, e) => (typeof d.stride === "function" ? d.stride(e) : d.stride) || 24;
   const walkPhase = (e, stride) => ((((e.walk || 0) / stride + (e.id || 0) * 0.13) % 1) + 1) % 1;
   function frameOf(pose, P, f) { const i = P.loop ? Math.floor(f * P.n) % P.n : Math.min(P.n - 1, Math.floor(f * P.n)); return { pose, i, f: P.n > 1 ? (P.loop ? i / P.n : i / (P.n - 1)) : 0, n: P.n, dur: P.dur || 1 }; }
@@ -1075,7 +1110,7 @@ const OV = (() => {
     dmgOf, CONS_STEPS, consSprite, refitSprite, artError, drawState,
     S, C, DIRS, BUDGET, AIR_ALT,
     hasUnit, hasBld, hasProp, alt, lift, topOf, hitZ, dirOf, yawOfDir,
-    beginFrame, get K() { return K; }, setScale, walkPhase, walking, strideOf, unitSprite, unitShadow, unitState, spriteFor, drawUnit, drawUnitShadow, muzzle,
+    beginFrame, get K() { return K; }, setScale, walkPhase, walking, hurry, shotAgeOf, strideOf, unitSprite, unitShadow, unitState, spriteFor, drawUnit, drawUnitShadow, muzzle,
     bldSprite, bldTurret, drawBuilding, bldTop, consDefault, propSprite, drawProp, terrainTree, seedTrees, drawTree, treeBox, treeHeight, opaqueTop,
     beginBoxes, addBox, endBoxes, unitBox, pick, center, silhouette,
     measure, measureFallback, frameTime, get baking() { return baked > 0; }, timing, clear() { cache.clear(); old = null; pixels = 0; seen.clear(); preHi.length = 0; preLo.length = 0; preBg.length = 0; },

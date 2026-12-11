@@ -3425,6 +3425,22 @@ const R = (() => {
     const a = landed ? 1 - k : k;
     return a * a * (3 - 2 * a);
   }
+  // which way a dragon is turning ("R" right, "L" left, "" straight), from how fast its drawn heading turns (rad/s,
+  // eased): both views bank it into the turn, the head leading round and the tail swinging wide. A margin either side
+  // keeps it from flickering between the banked and the level drawing on a gentle curve.
+  function dragonTurn(e) {
+    const now = performance.now(), f = e.face || 0;
+    if (e._tf == null) { e._tf = f; e._tt = now; e._tr = 0; e._bk = 0; }
+    const dt = (now - e._tt) / 1000;
+    if (dt > 0.012) {                                                  // (once a frame, however often it is asked)
+      let da = f - e._tf; while (da > Math.PI) da -= TAU; while (da < -Math.PI) da += TAU;
+      const r = Math.max(-4, Math.min(4, da / dt));
+      e._tr += (r - e._tr) * Math.min(1, dt * 6); e._tf = f; e._tt = now;
+      const was = e._bk;
+      e._bk = e._tr > (was > 0 ? 0.3 : 0.55) ? 1 : e._tr < -(was < 0 ? 0.3 : 0.55) ? -1 : 0;
+    }
+    return e._bk > 0 ? "R" : e._bk < 0 ? "L" : "";
+  }
   function bossAge(i) {
     // seconds since gun i last fired (0 = the main gun), from the snapshot timers
     const wf = bossE && bossE.ab && bossE.ab.wf;
@@ -3492,20 +3508,31 @@ const R = (() => {
         ctx.beginPath(); for (let i = 0; i <= 48; i++) { const a = i / 48 * TAU, r2 = R - 6 + Math.sin(a * 9 + er * 20) * 3; i ? ctx.lineTo(Math.cos(a) * r2, Math.sin(a) * r2) : ctx.moveTo(Math.cos(a) * r2, Math.sin(a) * r2); } ctx.stroke();
       }
     }
-    const sc = 0.92 + 0.12 * alt;
+    // a boss: drawn a quarter bigger than its body (it reads larger than a Roc and the Dreadnought); turning, it banks
+    // into the turn (the inner wing dips and shortens as seen from above), the head leads round and the tail swings wide
+    const sc = (0.92 + 0.12 * alt) * 1.25;
+    if (bossE) dragonTurn(bossE);
+    const bank = bossE ? Math.max(-1, Math.min(1, (bossE._tr || 0) / 1.2)) * (landed ? 0.5 : 1) : 0;
     ctx.save(); ctx.scale(sc, sc);
-    // ---- tail: a sinuous taper ending in a team-coloured spade
+    // ---- tail: a sinuous taper ending in a team-coloured spade, a row of horn spines down it
     const N = 12, sway = landed ? 1 : 0.55;
     const tp = [];
-    for (let i = 0; i <= N; i++) tp.push([-16 - i * 4.4, Math.sin(t * 1.7 - i * 0.48) * i * 0.55 * sway]);
+    for (let i = 0; i <= N; i++) tp.push([-16 - i * 4.4, Math.sin(t * 1.7 - i * 0.48) * i * 0.55 * sway - bank * i * i * 0.07]);
     ctx.beginPath();
     for (let i = 0; i <= N; i++) { const w = 10 * (1 - i / N) + 1.2; ctx.lineTo(tp[i][0], tp[i][1] - w); }
     for (let i = N; i >= 0; i--) { const w = 10 * (1 - i / N) + 1.2; ctx.lineTo(tp[i][0], tp[i][1] + w); }
     ctx.closePath();
     const tg = ctx.createLinearGradient(0, -8, 0, 8); tg.addColorStop(0, shade(base, 0.15)); tg.addColorStop(0.5, base); tg.addColorStop(1, dark);
     ctx.fillStyle = tg; ctx.fill(); ctx.strokeStyle = "rgba(10,8,6,.8)"; ctx.lineWidth = 0.9; ctx.stroke();
+    ctx.strokeStyle = "rgba(8,6,4,.35)"; ctx.lineWidth = 0.6;                       // scale rows across it
+    for (let i = 1; i < N; i++) { const w = 10 * (1 - i / N) + 1.2; ctx.beginPath(); ctx.moveTo(tp[i][0] + 1.2, tp[i][1] - w * 0.8); ctx.quadraticCurveTo(tp[i][0] - 1.4, tp[i][1], tp[i][0] + 1.2, tp[i][1] + w * 0.8); ctx.stroke(); }
     ctx.beginPath(); ctx.moveTo(tp[0][0], tp[0][1]); for (let i = 1; i <= N; i++) ctx.lineTo(tp[i][0], tp[i][1]);
     ctx.strokeStyle = alpha(col, 0.85); ctx.lineWidth = 1.6; ctx.stroke();
+    for (let i = 1; i < N - 1; i += 1) {                                              // spines along the ridge
+      const [x, y] = tp[i], s2 = 2.2 - i * 0.12;
+      ctx.beginPath(); ctx.moveTo(x + s2, y - s2 * 0.45); ctx.lineTo(x - s2 * 1.3, y); ctx.lineTo(x + s2, y + s2 * 0.45); ctx.closePath();
+      ctx.fillStyle = mix(horn, col, 0.3); ctx.fill(); ctx.strokeStyle = "rgba(20,12,6,.6)"; ctx.lineWidth = 0.5; ctx.stroke();
+    }
     const te = tp[N], tq = tp[N - 1], ta = Math.atan2(te[1] - tq[1], te[0] - tq[0]);
     ctx.save(); ctx.translate(te[0], te[1]); ctx.rotate(ta);
     ctx.beginPath(); ctx.moveTo(-2, 0); ctx.lineTo(4, -6); ctx.lineTo(11, 0); ctx.lineTo(4, 6); ctx.closePath();
@@ -3515,7 +3542,7 @@ const R = (() => {
     const beat = alt > 0.05 ? Math.sin(t * (trans ? 6.8 : 2.6)) : 0;
     const open = 0.16 + 0.84 * alt;
     for (const sd of [-1, 1]) {
-      const span = (10 + 61 * open) * (1 - 0.24 * Math.max(0, -beat) * alt) + 5 * beat * alt * (trans ? 1.4 : 1);
+      const span = ((10 + 61 * open) * (1 - 0.24 * Math.max(0, -beat) * alt) + 5 * beat * alt * (trans ? 1.4 : 1)) * (1 - (sd * bank > 0 ? 0.24 : 0.04) * Math.abs(bank));
       const back = (1 - open) * 34;
       const sh = [7, sd * 8], wr = [11 - back * 0.9 + beat * 3 * alt, sd * span * 0.5];
       const tips = [[wr[0] - 9 - back * 0.8, sd * span], [wr[0] - 22 - back * 0.6, sd * span * 0.9],
@@ -3537,7 +3564,7 @@ const R = (() => {
       ctx.fillStyle = "rgba(255,230,190,.12)"; ctx.beginPath(); ctx.ellipse(wr[0] - 8, wr[1] * 0.85, 10, span * 0.18, 0.3 * sd, 0, TAU); ctx.fill();
       ctx.restore();
       ctx.strokeStyle = "rgba(14,8,6,.8)"; ctx.lineWidth = 0.9; ctx.stroke(wp);
-      for (const q of tips) line(ctx, wr[0], wr[1], q[0], q[1], dark, 1.8);           // finger bones
+      for (const q of tips) { line(ctx, wr[0], wr[1], q[0], q[1], dark, 1.8); line(ctx, (wr[0] * 2 + q[0]) / 3, (wr[1] * 2 + q[1]) / 3, q[0], q[1], alpha(shade(base, 0.25), 0.6), 0.6); circle(ctx, (wr[0] + q[0]) / 2, (wr[1] + q[1]) / 2, 1.1, dark); }   // finger bones, a knuckle on each
       line(ctx, sh[0], sh[1], wr[0], wr[1], dark, 4.2); line(ctx, sh[0], sh[1], wr[0], wr[1], shade(base, 0.2), 2);   // arm, lit along its top
       ctx.beginPath(); ctx.moveTo(wr[0], wr[1]); ctx.quadraticCurveTo(wr[0] + 5, wr[1] + sd * 1, wr[0] + 6, wr[1] - sd * 3); ctx.strokeStyle = horn; ctx.lineWidth = 1.4; ctx.stroke();   // wrist claw
     }
@@ -3571,12 +3598,12 @@ const R = (() => {
     }
     // ---- neck and head (the jaws part to breathe fire or roar)
     const hsway = Math.sin(t * 1.3) * 2.2 * (1 - breath);
-    const hx = 31 + breath * 4 + roar * 3, hy = hsway;
+    const hx = 31 + breath * 4 + roar * 3 - Math.abs(bank) * 1.5, hy = hsway + bank * 6;
     ctx.beginPath(); ctx.moveTo(11, -8); ctx.quadraticCurveTo(22, -6 + hy * 0.5, hx - 4, hy - 5); ctx.lineTo(hx - 4, hy + 5); ctx.quadraticCurveTo(22, 6 + hy * 0.5, 11, 8); ctx.closePath();
     ctx.fillStyle = org(ctx, 18, -2, 12, base); ctx.fill(); ctx.strokeStyle = "rgba(10,7,5,.85)"; ctx.lineWidth = 0.9; ctx.stroke();
     ctx.beginPath(); ctx.moveTo(12, 0); ctx.quadraticCurveTo(22, hy * 0.5, hx - 4, hy); ctx.strokeStyle = alpha(col, 0.8); ctx.lineWidth = 1.8; ctx.stroke();
     if (windup > 0 || breath > 0) halo(ctx, hx - 6, hy, 11, "255,170,60", 0.5 * Math.max(windup, breath));
-    ctx.save(); ctx.translate(hx, hy); ctx.scale(1 + roar * 0.08, 1 + roar * 0.08);
+    ctx.save(); ctx.translate(hx, hy); ctx.rotate(bank * 0.3); ctx.scale(1 + roar * 0.08, 1 + roar * 0.08);
     const jaw = Math.min(1, Math.max(breath * 1.1, roar * 1.3, windup * 0.25));
     if (jaw > 0.05) {                                                                // the maw: embers and a glowing throat
       const mg = ctx.createRadialGradient(9, 0, 1, 9, 0, 12);
@@ -3599,7 +3626,7 @@ const R = (() => {
       ctx.restore();
     }
     ctx.restore();
-    if (breath > 0) flameJet(ctx, hx + 18, hy, 0, landed ? 130 : 96, landed ? 46 : 28, breath, t);
+    if (breath > 0) flameJet(ctx, hx + 18, hy, 0, landed ? 108 : 80, landed ? 40 : 24, breath, t);   // (the same length on screen as before the art grew)
     ctx.restore();
   }
 
@@ -3841,7 +3868,7 @@ const R = (() => {
   }
 
   function bossIcon(ctx, kind, col, size) {
-    ctx.scale(size / (kind === "dragon" ? 120 : 132), size / (kind === "dragon" ? 120 : 132));
+    ctx.scale(size / (kind === "dragon" ? 150 : 132), size / (kind === "dragon" ? 150 : 132));     // (the dragon art is drawn a quarter over its body)
     ctx.rotate(-Math.PI / 2 + 0.5);
     if (kind === "dragon") { ctx.translate(10, 0); dragon(ctx, col, 0.4, 0, 0); }
     else { ctx.translate(-6, 0); landship(ctx, col, 0.6, 0, 0); }
@@ -7360,7 +7387,7 @@ const R = (() => {
     for (let y = 0; y < gh; y++) { const cy = Math.floor(y / c) * w; for (let x = 0; x < gw; x++) if (data[(y * gw + x) * 4 + 3]) bits[cy + Math.floor(x / c)] = 1; }
     return { w, h, bits };
   }
-  return { TILT, glowCellsOf, setBoss: bossSet, setRiderAge: (a) => { riderAge = a; }, setShotAge: (a) => { shotAge = a; }, setAim: (rel, age) => { aimRel = rel; aimAge = age; }, bloomLayer, bloomDraw, terrain, obTree, mapPreview, minimap, coal, vent, unit, unitScale, muzzleOf, unitDecor, airShadow, hpBar, scorchSprite, wreck, building, scaffold, icon, resIcon, circle, ellipse, line, rrect, gear, shade, C, TAU };
+  return { TILT, glowCellsOf, setBoss: bossSet, dragonTurn, setRiderAge: (a) => { riderAge = a; }, setShotAge: (a) => { shotAge = a; }, setAim: (rel, age) => { aimRel = rel; aimAge = age; }, bloomLayer, bloomDraw, terrain, obTree, mapPreview, minimap, coal, vent, unit, unitScale, muzzleOf, unitDecor, airShadow, hpBar, scorchSprite, wreck, building, scaffold, icon, resIcon, circle, ellipse, line, rrect, gear, shade, C, TAU };
 })();
 
 // ---------- co-op missions: the rail lines, painted as their own layer onto a finished terrain canvas (game.js

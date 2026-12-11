@@ -89,6 +89,7 @@ zoom steps), never per game frame, so detail is cheap at run time; keep frame co
 | `top` | the model's height (real px, before `sc`): health bars, glyphs, the pick box |
 | `hit` | where shots aimed at it land (real px above its ground point, before `sc`; default 0.55 × top) |
 | `w` | half width of the sprite (map px; default from the unit's radius) |
+| `box` | `{ up, dn, w }`: map px added to the sprite canvas above, below and to each side. Art outside the canvas is cut off, and a wing raised on the far side reaches as far up the screen as it is long, so check every facing and frame of every pose (wings, tails, a gun pointing away, a cast's flash) and widen it to fit |
 | `alt` | aircraft: flying height (real px). The view lifts it, throws its shadow and puts its pick box there. 46 is the shared default. |
 | `stride` | ground covered per walk cycle, in real px at `sc` (a number, or `stride(e)` for a gait that changes, e.g. a charge): the walk phase is the ground the unit is drawn covering (`e.walk`, real px, foreshortening undone) over it, so feet don't slide at any speed. For a `stepFoot` gait it is 4 × the step's reach × `sc`; for a sinusoidal leg swing 4 × its amplitude × `sc` (check with the foot-tracking script in the review notes) |
 | `poses` | `{ name: { n: frames, dur: seconds, loop } }` (defaults: idle 4 × 2.4 s loop, walk 8 loop, attack 4 × 0.3 s, death 6 × 0.9 s, any other name: a cast) |
@@ -98,7 +99,7 @@ zoom steps), never per game frame, so detail is cheap at run time; keep frame co
 | `castPose` | the pose a cast plays (default `"cast"` or the first non-standard pose) |
 | `casts` | `{ abilityName: poseName }`: a pose per ability (the sim's `cast` event names it: `e.castAb`), e.g. `{ thornwall: "wall", bloomheal: "bloom" }` |
 | `poses.morph` | played instead of `death` when a Sprig gives itself to a building or to the Bloom (`e.morph`) |
-| `state(e, now)` | optional: `{ pose, f }` or null, the art's own choice of pose from the entity's state, tried first (bosses: a roar, a take-off, which of several guns fired) |
+| `state(e, now)` | optional: `{ pose, f }` or null, the art's own choice of pose from the entity's state, tried first (bosses: a roar, a take-off, which of several guns fired); `t0` (ms, when the pose began) lets a one-off pose be cut short when the unit sets off, like an attack or a cast (see Poses) |
 | `muzzleAt(e, weapon, x1, y1, x2, y2)` | optional: `[x, y, z]` (map point and height) or null, for art with several guns that turn on their own (the shot's ends say which fired) |
 | `live(p, s)` | optional per-frame drawing over the sprite (`s.now`, `s.e`); use sparingly |
 | `lights(s)` | optional: the unit's lights at dusk and night (see Light), in its local frame; `s` as for `live` (pose, `f`, `t`, `col`, `dir`, `v`, `now`, `e`) |
@@ -112,6 +113,11 @@ zoom steps), never per game frame, so detail is cheap at run time; keep frame co
   the bowstring released, the jaws closing there, then recover over `dur`. Until the weapon's cooldown has passed the
   unit holds the attack pose's last frame (aiming), so draw that as the ready stance.
 * casts: the `cast` event sets `e.castT`; the cast pose plays once.
+* **setting off**: a unit that starts moving after an attack or a cast began (a move order straight after a shot or a
+  spell) doesn't finish the pose in place: its rest runs out over 0.15 s (`HURRY`, view.js `hurry`) and the walk takes
+  over. A unit already moving when it fired plays the pose through. Draw only the body's motion in a pose and leave
+  what it throws off (flashes, smoke, projectiles, rings) to the game's effects, which run on regardless. The top-down
+  art sees the same through the shot age (`OV.shotAgeOf`).
 * `death`: plays where the unit fell (the client keeps the corpse 1.6 s, fading), then the ground keeps the usual mark.
 
 **Muzzles**: in the attack pose call `p.mark("muzzle", x, y, z)` at the weapon's tip (and another name per extra weapon,
