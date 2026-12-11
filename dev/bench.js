@@ -524,6 +524,73 @@ const passScenarios = {
 };
 Object.assign(scenarios, passScenarios);
 
+// ------------------------------------------------------------------------------------------------------- melee
+// Melee attackers (owner 1) attack-move into defenders (owner 0). Enemies never give way to each other, so the
+// defenders should stay where they stand however hard they are pressed (unless they walk themselves, to fight); and
+// the attackers must still get at them. Everyone has a huge pool of hit points so the fight lasts.
+//   pushMax_px    how far the worst-pushed defender was moved by enemy bodies (separate, enemy pairs), over the fight
+//   pushMean_px   the same, mean per defender (both must be 0)
+//   dispMax_px / dispMean_px: distance from their spots (largest during, mean at the end), their own moves included
+//   holdMax_px    defenders on Hold Position: the furthest any moved (must be 0)
+//   hit%          attackers that landed at least one blow          dmg: damage dealt by attackers per second
+function meleeRun(defSpecs, attSpecs, opts = {}) {
+  const g = newGame(); const A = g.field;
+  if (opts.ups) for (const u of opts.ups) g.players[1].ups.add(u);
+  const def = clump(g, defSpecs, 0, A.cx, A.cy, opts.gap ?? 4, { spread: opts.spread ?? 1 });
+  const att = clump(g, attSpecs, 1, A.cx + (opts.dist ?? 8) * T, A.cy, 4, {});
+  if (opts.defAtt) for (const u of clump(g, opts.defAtt, 0, A.cx - 3 * T, A.cy, 4, {})) def.push(u);
+  for (const u of def.concat(att)) { u.maxhp = u.hp = 1e7; }
+  if (opts.hold) cmd(g, 0, { c: "hold", ids: def.map((u) => u.id) });
+  run(g, TICK);
+  const home = def.map((u) => [u.x, u.y]);
+  // separate() weighs each overlapping pair with push_mass(a), push_mass(b) just before it moves them: note the pair,
+  // and count a defender's moves made while it is paired with an enemy
+  const push = new Map(def.map((u) => [u.id, 0])), isDef = new Set(def.map((u) => u.id));
+  const pm = g.push_mass.bind(g), tm = g.try_move.bind(g);
+  let pair = [null, null], inSep = false;
+  g.push_mass = function (u) { pair = [pair[1], u]; return pm(u); };
+  g.try_move = function (u, x, y) {
+    // (a defender that walked or stepped into the enemy this tick, or was shoved into it by a friend, and is put back
+    // doesn't count)
+    if (!inSep || !isDef.has(u.id) || !pair[0] || !pair[1] || pair[0].owner === pair[1].owner || (u !== pair[0] && u !== pair[1])
+        || u.moved || u.steer_tick === g.tick || u.yield_tick === g.tick || u.mv_tick >= 2 * g.tick) return tm(u, x, y);
+    const x0 = u.x, y0 = u.y; tm(u, x, y);
+    push.set(u.id, push.get(u.id) + Math.hypot(u.x - x0, u.y - y0));
+  };
+  const sep = g.separate.bind(g);
+  g.separate = function () { inSep = true; pair = [null, null]; sep(); inSep = false; };
+  const hp0 = def.reduce((a, u) => a + u.hp, 0);
+  const hit = new Set();
+  const fire = g.fire.bind(g);
+  g.fire = function (a, t, w) { if (a.owner === 1 && t && t.owner === 0) hit.add(a.id); return fire(a, t, w); };
+  cmd(g, 1, { c: "amove", ids: att.map((u) => u.id), x: A.cx, y: A.cy });
+  const secs = opts.secs ?? 12;
+  let dispMax = 0;
+  run(g, secs * TICK, null, () => { def.forEach((u, i) => { dispMax = Math.max(dispMax, Math.hypot(u.x - home[i][0], u.y - home[i][1])); }); });
+  const disp = def.map((u, i) => Math.hypot(u.x - home[i][0], u.y - home[i][1]));
+  const pv = [...push.values()];
+  return {
+    pushMax_px: Math.max(...pv).toFixed(1),
+    pushMean_px: (pv.reduce((a, b) => a + b, 0) / pv.length).toFixed(1),
+    dispMax_px: dispMax.toFixed(1),
+    dispMean_px: (disp.reduce((a, b) => a + b, 0) / disp.length).toFixed(1),
+    "hit%": Math.round(100 * hit.size / att.length),
+    dmg: Math.round((hp0 - def.reduce((a, u) => a + u.hp, 0)) / secs),
+    ovMax: overlapStats(g).max.toFixed(1),
+  };
+}
+const meleeScenarios = {
+  m_wolf_rifle()   { return meleeRun([["rifleman", 9]], [["wolf", 10]]); },
+  m_wolf_hold()    { return meleeRun([["rifleman", 9]], [["wolf", 10]], { hold: true }); },
+  m_wolf_line()    { return meleeRun([["rifleman", 8]], [["wolf", 12]], { spread: 4 }); },        // a thin line
+  m_spider_clump() { return meleeRun([["rifleman", 6], ["flamer", 3], ["rocketeer", 3]], [["spider", 8]]); },
+  m_boar_charge()  { return meleeRun([["rifleman", 6], ["walker", 2]], [["boar", 6]], { ups: ["boarCharge"] }); },
+  m_wolf_heavy()   { return meleeRun([["ironclad", 2], ["mortar", 2]], [["wolf", 12]]); },
+  m_spider_wolf()  { return meleeRun([["spider", 8]], [["wolf", 10]]); },                          // melee against melee
+  m_behem_line()   { return meleeRun([["rifleman", 8], ["walker", 2]], [["behemoth", 2], ["wolf", 6]], { spread: 2 }); },
+};
+Object.assign(scenarios, meleeScenarios);
+
 const JERK = { sum: 0, n: 0, pops: 0 };
 // a walk past a wall of holders: the usual numbers, plus how long walkers spent pressed against a holder and how far
 // they walked (a good path round is short and doesn't press)
@@ -581,21 +648,22 @@ function finishStatsWith(g, us, ticks, watch, goal) {
 }
 
 const want = process.argv.slice(3).filter((a, i, all) => a !== "--seeds" && all[i - 1] !== "--seeds");
-// "pass" stands for every pass-through scenario, "old" for the others
+// "pass" stands for every pass-through scenario, "melee" for the melee ones, "old" for the others
 const names = (want.length ? want : Object.keys(scenarios)).flatMap((n) => n === "pass" ? Object.keys(passScenarios)
-  : n === "old" ? Object.keys(scenarios).filter((k) => !(k in passScenarios)) : [n]);
+  : n === "melee" ? Object.keys(meleeScenarios)
+  : n === "old" ? Object.keys(scenarios).filter((k) => !(k in passScenarios) && !(k in meleeScenarios)) : [n]);
 // required as a module (scratch debugging scripts): the scenarios and helpers, nothing run
 if (require.main !== module) {
   module.exports = { setSeed(k) { runSeed = k; }, setTrace(f) { trace = f; }, setOnLoad(f) { onLoad = f; }, scenarios, passScenarios, newGame, mapGame, sites, clump, passRun, passOpen, passSite, rockWall, spawn, run, get Game() { return Game; }, T, TICK };
   return;
 }
-// pass-through scenarios run with several seeds (--seeds n, default 3) and print the mean of each number ("never"
+// pass-through and melee scenarios run with several seeds (--seeds n, default 3) and print the mean of each number ("never"
 // counts as the time limit and is tallied in `never`)
 const si = process.argv.indexOf("--seeds"), SEEDS = si > 0 ? Number(process.argv[si + 1]) : 3;
 for (const n of names) {
   const t0 = Date.now();
   let r;
-  if (n in passScenarios) {
+  if (n in passScenarios || n in meleeScenarios) {
     const rs = [];
     for (let k = 0; k < SEEDS; k++) { runSeed = k; JERK.sum = 0; JERK.n = 0; JERK.pops = 0; rs.push(scenarios[n]()); }
     runSeed = 0;

@@ -80,7 +80,8 @@ walker *meant* to walk at), then each unit's `update_unit` → `move_to` turns i
 `orca_velocity` picks the nearest safe velocity. `orca_yield()` lets idle units, heavy ones included, step aside for
 friends (planning against where the walker means to go, `ORCA_TAU_YIELD` ahead), and `separate()` resolves remaining
 body overlap. Rules: Hold Position, working units and the unpushable Landship never move aside; enemies never give
-way to each other; walkers don't slow for idle friends (who step aside), except that they share the
+way to each other (in `separate()` whoever moved into the other last, on its own legs or shoved there by its own
+side, is put back: `mv_tick`); walkers don't slow for idle friends (who step aside), except that they share the
 avoidance with a friend far heavier than themselves; a followed unit is never pushed by its followers; a big unit in
 a fight doesn't make way for small friends who are fighting too. Two friends on different orders jammed nose to nose:
 the lighter backs off for a moment (`head_on`, `gw_t`). Group moves stop by contact with already-arrived units of the
@@ -89,10 +90,11 @@ Position, working, rooted, the Landship) as costly tiles widened by the walker's
 `WALL_COST`), so walls of holders are walked round from the start; enemies join in once a unit has run into them
 (`avoid_t`). An idle unit pushed off its spot (more than `home_slack`) walks back to it once the traffic has passed
 (`idle_home` → `home_step`, giving way to everyone, waiting rather than walking off; it gives up if it stops getting
-closer). Tune
+closer). Melee units reach a few pixels past their range (`attack`), since they never shove an enemy to get in. Tune
 with the constants at the top of the `orca.js` section, then check with `dev/bench.js`: `holdwall`, `holdgap` and
 `pushreturn`, the pass-through scenarios (`node dev/bench.js . pass`: groups through idle clumps of every weight on
-open ground, gaps, real ramps and bridges, with how far the clump was shoved, whether it went back, ping-pong).
+open ground, gaps, real ramps and bridges, with how far the clump was shoved, whether it went back, ping-pong) and the
+melee ones (`node dev/bench.js . melee`: how far defenders were moved by enemy bodies, must be 0).
 
 ### Co-op missions in one paragraph
 

@@ -4571,7 +4571,10 @@ Object.assign(Game.prototype, {
       }
       return;
     }
-    const rng = this.stat_range(u);
+    // A melee unit reaches a little past its nominal range, by its body's size: pressing in among other bodies it is
+    // kept a pixel or two off (it never shoves an enemy aside, and avoidance keeps it clear of everyone else), and a
+    // Behemoth stuck two pixels short of a rifleman behind a ring of wolves would otherwise never strike at all.
+    const rng0 = this.stat_range(u), rng = rng0 <= 1.5 * T ? rng0 + 2 + 0.15 * u.r : rng0;
     const d = this.edge_dist(u, tg);
     // on Hold Position it only ever shoots from where it stands: never walks after a target (nor backs away)
     const holding = !!(u.order && u.order.t === "hold");
@@ -5382,9 +5385,14 @@ Object.assign(Game.prototype, {
   },
 
   separate() {
-    const movers = [];
+    const movers = [], tk = this.tick;
     for (const e of this.ents.values()) {
-      if (!e.is_bld && !e.is_res && !e.hidden && !e.dead) movers.push(e);
+      if (!e.is_bld && !e.is_res && !e.hidden && !e.dead) {
+        movers.push(e);
+        // when it last moved (enemies: whoever moved into the other is the one put back): 2 x tick + 1 for a move
+        // of its own, 2 x tick for being shoved by its own side (below)
+        if (e.moved || e.steer_tick === tk || e.yield_tick === tk || (e.s_tick === tk && (e.x !== e.sx || e.y !== e.sy))) e.mv_tick = 2 * tk + 1;
+      }
     }
     // grid keyed by the (cx, cy) cell; a numeric key ((cx + 512) * 1024 + (cy + 512)) instead of a tuple / string
     // (cells are 96 px, wider than the two biggest bodies side by side, so every overlapping pair is in
@@ -5442,13 +5450,14 @@ Object.assign(Game.prototype, {
           if (this.follows(a, b)) { ma = 1; mb = Infinity; }
           else if (this.follows(b, a)) { ma = Infinity; mb = 1; }
           if (this.hostile(a.owner, b.owner) && ma !== Infinity && mb !== Infinity) {
-            // enemies never give way to each other: whoever walked into the other is the one put back (mass would
-            // let big units bully small ones out of the way in a fight); both walking or both standing: evenly
-            // ("walked": tried to walk this tick, so one held up pressing against an enemy line still counts)
-            // (stepping aside for a friend counts as walking too: it stepped into the enemy, not the enemy into it)
-            const tk = this.tick;
-            const aw = a.moved || a.steer_tick === tk || a.yield_tick === tk, bw = b.moved || b.steer_tick === tk || b.yield_tick === tk;
-            if (aw !== bw) { ma = aw ? 1 : Infinity; mb = bw ? 1 : Infinity; }
+            // Enemies never give way to each other: whoever moved into the other is the one put back (mass would let
+            // big units bully small ones out of the way in a fight). "Moved" is its latest move (walked, stepped
+            // aside, or was shoved there by its own side: wolves crowding round a rifleman shove each other into it,
+            // and it must not be shoved back for that), so a melee attacker that pressed in and now stands biting
+            // still counts as the one that came in. A move of its own this tick outranks a shove this tick; only two
+            // moves alike (both walking into each other) part evenly. Being put back by an enemy is no move.
+            const at = a.mv_tick ?? -1, bt = b.mv_tick ?? -1;
+            if (at !== bt) { ma = at > bt ? 1 : Infinity; mb = bt > at ? 1 : Infinity; }
             else ma = mb = 1;
           } else if (a.owner !== b.owner && ma !== Infinity && mb !== Infinity) {
             ma = mb = 1;                      // allies jostle evenly
@@ -5483,8 +5492,9 @@ Object.assign(Game.prototype, {
           if (!this.hostile(a.owner, b.owner) && ov < 0.4 * Math.min(a.r, b.r)) {
             da = Math.min(da, this.shove_pace(a)); db = Math.min(db, this.shove_pace(b));
           }
-          this.try_move(a, a.x - ax * da, a.y - ay * da);
-          this.try_move(b, b.x + bx * db, b.y + by * db);
+          const shove = a.owner === b.owner, st = 2 * tk;
+          if (da > 0) { this.try_move(a, a.x - ax * da, a.y - ay * da); if (shove && !(a.mv_tick > st)) a.mv_tick = st; }
+          if (db > 0) { this.try_move(b, b.x + bx * db, b.y + by * db); if (shove && !(b.mv_tick > st)) b.mv_tick = st; }
         }
       }
     }
