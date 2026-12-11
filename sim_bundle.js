@@ -4051,7 +4051,7 @@ Object.assign(Game.prototype, {
     } else if (t === "pickup") {
       const tg = this.ents.get(o.id);
       if (!tg || tg.dead || tg.inside || tg.owner !== u.owner
-          || this.cargo_load(u) + tg.data.supply > (u.data.capacity ?? 0)) {
+          || this.cargo_load(u) + (tg.data.load ?? tg.data.supply) > (u.data.capacity ?? 0)) {
         this.finish(u);
       } else if (Math.hypot(tg.x - u.x, tg.y - u.y) <= u.r + tg.r + 18) {
         u.cargo.push(tg.id);
@@ -4428,7 +4428,7 @@ Object.assign(Game.prototype, {
     let s = 0;
     for (const i of ship.cargo) {
       const c = this.ents.get(i);
-      if (c !== undefined) s += c.data.supply;
+      if (c !== undefined) s += c.data.load ?? c.data.supply;
     }
     return s;
   },
@@ -4438,7 +4438,7 @@ Object.assign(Game.prototype, {
     const hd = ship ? (ship.data.howdah ?? null) : null;
     const cap = hd ? hd.capacity : (ship ? (ship.data.capacity ?? 0) : 0);
     if (!ship || ship.dead || ship.owner !== u.owner || u.air || (hd && !hd.units.includes(u.kind))
-        || (hd ? ship.cargo.length + 1 > cap : this.cargo_load(ship) + u.data.supply > cap)) {
+        || (hd ? ship.cargo.length + 1 > cap : this.cargo_load(ship) + (u.data.load ?? u.data.supply) > cap)) {
       if (hd && ship && !ship.dead && ship.cargo.length >= cap) {
         this.msg(u.owner, "There's no more room on its back.");
       }
