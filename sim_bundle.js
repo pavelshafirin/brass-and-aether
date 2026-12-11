@@ -1356,9 +1356,9 @@ class Ent {
     this.burrowed = null; this.ambush = null; this.charging = null;
     this.charge_cd = null; this.shred = null; this.shred_t = null; this.abil_cd = null; this.boost_t = null; this.fuse = null;
     this.parent = null; this.spd_f = null; this.forced = null; this.build_tick = null; this.build_n = 0; this.last_by = null; this.aura = null;
-    this.glide_out = false; this.root_tr = 0; this.veil_t = 0; this.mark_t = 0; this.mark_by = null; this.addon = false; this.wall_t = 0;
+    this.glide_out = false; this.root_tr = 0; this.veil_t = 0; this.mark_t = 0; this.mark_by = null; this.addon = false; this.storm_nx = 0;
     this.ctrl = null; this.cap_p = null; this.cap_v = 0; this.capn = null; this.income_t = 0;
-    this.noauto = false; this.shot_tick = -99999; this.wall_d = 0;   // auto-attack off, last shot tick, Thornwall life
+    this.noauto = false; this.shot_tick = -99999;   // auto-attack off, last shot tick (storm_nx: storms.js)
     this.energy = null; this.aim_t = 0; this.aa_tgt = null; this.ground_t = null; this.diving = null; this.stim = null;
     this.moved = null; this.fired = null; this.working = null; this.stuck = null; this.last_pos = null;
     this.trk_i = -1; this.trk_x = 0; this.trk_y = 0; this.trk_s = undefined;   // tracks in the snow (tracks.js)
@@ -1503,6 +1503,9 @@ class Game {
     this.clouds = [];                          // lingering area effects (Thornweaver's Blight)
     this.flares = [];                          // Signal Flares burning: {owner, x, y, t (s left), r (px)}
     this.zones = [];                           // Healing Bloom patches (Lumen Oracle): heal and grow Bloom while they last
+    this.storms = [];                          // Stormcallers' storms, warning and pulses (storms.js)
+    this.fields = [];                          // Lumen Oracles' Thornwalls: force fields, not entities (fields.js)
+    this.field_dirty = false;
     this.bloom_dirty = true;
     for (const [k, ox, oy, w, h] of resources) {
       const e = this.new_ent(k, -1);
@@ -2086,7 +2089,7 @@ class Game {
   compute_path(u) {
     const gx = u.path_goal[0], gy = u.path_goal[1], k = this.size_class(u);
     // round units that won't step aside (and, once it has run into a wall of them, enemies): orca.js
-    const soft = u.air ? null : this.unit_wall_tiles(u);
+    const soft = u.air ? null : this.field_soft(u, this.unit_wall_tiles(u));     // (and round Thornwalls: fields.js)
     const tiles = this.astar(fdiv(u.x, T), fdiv(u.y, T), fdiv(gx, T), fdiv(gy, T), undefined, k, soft);
     const pts = tiles.map(([tx, ty]) => this.fit_point(tx, ty, k));
     // replace final tile centre with the exact goal if it is reachable from it
@@ -2100,7 +2103,7 @@ class Game {
     while (i < pts.length) {
       let j = pts.length - 1;
       while (j > i && !(this.line_clear(cx, cy, pts[j][0], pts[j][1], k > 1 ? u : null)
-          && (soft === null || this.line_soft_clear(cx, cy, pts[j][0], pts[j][1], soft)))) {
+          && (soft === null || this.line_soft_clear(cx, cy, pts[j][0], pts[j][1], soft)) && this.field_line_clear(u, cx, cy, pts[j][0], pts[j][1]))) {
         j -= 1;
       }
       out.push(pts[j]);
@@ -2200,7 +2203,7 @@ class Game {
     } else if (!pg || pg[0] !== gx || pg[1] !== gy || (!u.path.length && !u.path_pending)) {
       u.path_goal = [gx, gy];
       if (!(u.avoid_t > this.tick) && this.line_clear(u.x, u.y, gx, gy, this.size_class(u) > 1 ? u : null)
-          && (u.air || this.line_soft_clear(u.x, u.y, gx, gy, this.static_wall(u)))) {
+          && (u.air || this.line_soft_clear(u.x, u.y, gx, gy, this.static_wall(u))) && this.field_line_clear(u, u.x, u.y, gx, gy)) {
         u.path = [[gx, gy]];
         u.path_pending = false;
       } else {
@@ -2227,6 +2230,7 @@ class Game {
     if (u.data["turn"] && dist > 0.01) {
       step *= this.steer(u, Math.atan2(dy, dx), Math.hypot(gx - u.x, gy - u.y), [Math.round(gx), Math.round(gy)]);
       if (step <= 0) {
+        u.turn_tick = this.tick;            // turning on the spot to set off: on its way, not standing about (orca_yield)
         return false;
       }
     }
@@ -2234,6 +2238,7 @@ class Game {
     const last = u.path.length === 1;
     const want = Math.min(step, dist);
     const pvx = dist > 0.01 ? dx / dist * want / DT : 0, pvy = dist > 0.01 ? dy / dist * want / DT : 0;
+    u.ivx = pvx; u.ivy = pvy; u.iv_tick = this.tick;          // where it wants to go (idle friends make way for it)
     // ORCA: the nearest velocity that keeps clear of the neighbours (orca.js)
     const v = this.orca_velocity(u, pvx, pvy, step / DT);
     const free = Math.abs(v.x - pvx) + Math.abs(v.y - pvy) < 0.01 * step / DT;
@@ -3245,9 +3250,11 @@ Object.assign(Game.prototype, {
     this.orca_yield();                 // idle units step aside for friends walking through
     this.update_projectiles();
     this.update_clouds();
+    this.update_storms();              // Call Lightning (storms.js)
     if (this.flares.length) { for (const f of this.flares) f.t -= DT; this.flares = this.flares.filter(f => f.t > 0); }
     if (this.coop) this.coop.step();   // co-op mission: trains, waves, objectives (coop.js)
     this.separate();
+    this.update_fields();              // Thornwall force fields: bodies kept out, breaking, withering (fields.js)
     if (this.trk && this.tick % 2 === 0) this.update_tracks();     // tracks in the snow (tracks.js)
     this.cleanup();
     this.update_supply();
@@ -3419,17 +3426,6 @@ Object.assign(Game.prototype, {
     }
     if (b.busy > 0) b.busy -= DT;
     if (b.fired > 0) b.fired -= DT;
-    if (b.data.temporary) {
-      // conjured walls wither away on their own: they simply sink back into the ground (no wreck, not "lost")
-      b.wall_t -= DT;
-      if (b.wall_t <= 0) {
-        b.dead = true;
-        this.set_block(b, 0);
-        this.ents.delete(b.id);
-        this.events.push(["gone", b.id, b.kind, Math.round(b.x), Math.round(b.y), b.owner]);
-      }
-      return;
-    }
     if (b.data.faction === "court" && b.done && b.hp < b.maxhp) b.hp = Math.min(b.maxhp, b.hp + 1.0 * DT);   // living wood slowly heals
     if (b.data.boss && this.update_boss_building(b)) return;     // Dragon Roost / Landship Slipway (game_e.js)
     if (b.queue.length) {
@@ -4213,11 +4209,8 @@ Object.assign(Game.prototype, {
       u.face = Math.atan2(y - u.y, x - u.x);
       u.fired = 0.4;
       this.events.push(["shot", u.id, "lightning", Math.round(u.x), Math.round(u.y), Math.round(x), Math.round(y)]);
-      this.events.push(["warn", Math.round(x), Math.round(y), Math.round(spec.radius * T), Math.trunc(spec.delay * 1000)]);
-      // ignores armour, strikes friend and foe alike, but leaves buildings standing
-      this.projectiles.push({ t: spec.delay, tid: null, x: x, y: y, dmg: spec.dmg * this.stat_dmg_mult(u), extra: 0,
-                              splash: spec.radius * T, owner: u.owner, w: "lightning", air: false,
-                              ap: this.stat_ap(u, spec), ff: !!spec.friendlyFire, src: u, core: 0, nobld: !!spec.noBuildings });
+      // a storm in pulses after the warning, friend and foe alike, sparing buildings; storms never stack (storms.js)
+      this.call_storm(u, spec, x, y);
     } else if (ab === "roots") {
       const air = !spec.airResearch || this.players[u.owner].ups.has(spec.airResearch);   // Deep Roots: aircraft too
       for (const e of this.query(x, y, spec.radius * T + T)) {
@@ -4246,23 +4239,12 @@ Object.assign(Game.prototype, {
       tg.mark_by = u.owner;
       this.events.push(["mark", tg.id, Math.trunc(spec.duration * 1000), u.owner]);
     } else if (ab === "thornwall") {
-      // a 2x2 briar wall centred on the spot; anything standing there is pushed aside
-      const tx = Math.round(x / T) - 1, ty = Math.round(y / T) - 1;
-      if (!this.wall_fits(tx, ty)) {
-        this.msg(u.owner, "Can't raise a Thornwall there.");
+      // a force field of briars on the spot, not a building: ground units can't pass it, whoever stands there is
+      // pushed out (fields.js)
+      if (!this.raise_field(u, spec, x, y)) {
         this.finish(u);
         return;
       }
-      const b = this.place_building("thornwall", u.owner, tx, ty, true);
-      b.wall_t = b.wall_d = spec.duration;
-      for (const e of this.query(b.x, b.y, 2 * T)) {
-        if (!e.is_bld && !e.is_res && !e.air && !e.dead && _overlap(["", tx, ty, 2, 2], ["", Math.floor(e.x / T), Math.floor(e.y / T), 1, 1], 0)) {
-          const [fx, fy] = this.nearest_free(Math.floor(e.x / T), Math.floor(e.y / T));
-          e.x = (fx + 0.5) * T; e.y = (fy + 0.5) * T;
-          e.path = []; e.path_goal = null;
-        }
-      }
-      this.events.push(["entangle", Math.round(b.x), Math.round(b.y), Math.round(T * 1.4)]);
     } else if (ab === "mirror") {
       this.events.push(["blink", Math.round(u.x), Math.round(u.y), Math.round(x), Math.round(y)]);
       u.x = x;
@@ -4377,14 +4359,6 @@ Object.assign(Game.prototype, {
       }
     }
     this.zones = this.zones.filter(z => z.t > 0);
-  },
-
-  wall_fits(tx, ty) {
-    if (tx < 0 || ty < 0 || tx + 2 > W || ty + 2 > H) return false;
-    for (let y = ty; y < ty + 2; y++) for (let x = tx; x < tx + 2; x++) {
-      if (this.block[y * W + x] || no_build(this.terrain[y * W + x])) return false;
-    }
-    return true;
   },
 
   coal_dropoff_ok(pidx) {
@@ -4603,7 +4577,10 @@ Object.assign(Game.prototype, {
       }
       return;
     }
-    const rng = this.stat_range(u);
+    // A melee unit reaches a little past its nominal range, by its body's size: pressing in among other bodies it is
+    // kept a pixel or two off (it never shoves an enemy aside, and avoidance keeps it clear of everyone else), and a
+    // Behemoth stuck two pixels short of a rifleman behind a ring of wolves would otherwise never strike at all.
+    const rng0 = this.stat_range(u), rng = rng0 <= 1.5 * T ? rng0 + 2 + 0.15 * u.r : rng0;
     const d = this.edge_dist(u, tg);
     // on Hold Position it only ever shoots from where it stands: never walks after a target (nor backs away)
     const holding = !!(u.order && u.order.t === "hold");
@@ -4695,6 +4672,7 @@ Object.assign(Game.prototype, {
   fire(a, t, w = null) {
     // Fire the main weapon, or a secondary weapon `w` (e.g. a Dreadnought's anti-air gun).
     let weapon, dmg, bonus, splash;
+    a.fire_tick = this.tick;              // in a fight (orca_velocity: it doesn't step aside for others fighting)
     if (w == null) {
       a.cd = this.stat_cd(a);
       weapon = a.data.weapon ?? "melee";
@@ -5413,9 +5391,14 @@ Object.assign(Game.prototype, {
   },
 
   separate() {
-    const movers = [];
+    const movers = [], tk = this.tick;
     for (const e of this.ents.values()) {
-      if (!e.is_bld && !e.is_res && !e.hidden && !e.dead) movers.push(e);
+      if (!e.is_bld && !e.is_res && !e.hidden && !e.dead) {
+        movers.push(e);
+        // when it last moved (enemies: whoever moved into the other is the one put back): 2 x tick + 1 for a move
+        // of its own, 2 x tick for being shoved by its own side (below)
+        if (e.moved || e.steer_tick === tk || e.yield_tick === tk || (e.s_tick === tk && (e.x !== e.sx || e.y !== e.sy))) e.mv_tick = 2 * tk + 1;
+      }
     }
     // grid keyed by the (cx, cy) cell; a numeric key ((cx + 512) * 1024 + (cy + 512)) instead of a tuple / string
     // (cells are 96 px, wider than the two biggest bodies side by side, so every overlapping pair is in
@@ -5473,19 +5456,24 @@ Object.assign(Game.prototype, {
           if (this.follows(a, b)) { ma = 1; mb = Infinity; }
           else if (this.follows(b, a)) { ma = Infinity; mb = 1; }
           if (this.hostile(a.owner, b.owner) && ma !== Infinity && mb !== Infinity) {
-            // enemies never give way to each other: whoever walked into the other is the one put back (mass would
-            // let big units bully small ones out of the way in a fight); both walking or both standing: evenly
-            // ("walked": tried to walk this tick, so one held up pressing against an enemy line still counts)
-            const aw = a.moved || a.steer_tick === this.tick, bw = b.moved || b.steer_tick === this.tick;
-            if (aw !== bw) { ma = aw ? 1 : Infinity; mb = bw ? 1 : Infinity; }
+            // Enemies never give way to each other: whoever moved into the other is the one put back (mass would let
+            // big units bully small ones out of the way in a fight). "Moved" is its latest move (walked, stepped
+            // aside, or was shoved there by its own side: wolves crowding round a rifleman shove each other into it,
+            // and it must not be shoved back for that), so a melee attacker that pressed in and now stands biting
+            // still counts as the one that came in. A move of its own this tick outranks a shove this tick; only two
+            // moves alike (both walking into each other) part evenly. Being put back by an enemy is no move.
+            const at = a.mv_tick ?? -1, bt = b.mv_tick ?? -1;
+            if (at !== bt) { ma = at > bt ? 1 : Infinity; mb = bt > at ? 1 : Infinity; }
             else ma = mb = 1;
           } else if (a.owner !== b.owner && ma !== Infinity && mb !== Infinity) {
             ma = mb = 1;                      // allies jostle evenly
           }
-          if (a.owner === b.owner && a.moved !== b.moved && ah === bh) {
+          // (a unit walking back to its spot after making way doesn't count as walking: it shoulders nobody aside)
+          const am = a.moved && !a.homing, bm = b.moved && !b.homing;
+          if (a.owner === b.owner && am !== bm && ah === bh) {
             // (but nothing small shoulders aside something far heavier than itself: riflemen file round an Ironclad)
-            if (a.moved && ma * 2 >= mb) ma *= 4;
-            else if (b.moved && mb * 2 >= ma) mb *= 4;
+            if (am && ma * 2 >= mb) ma *= 4;
+            else if (bm && mb * 2 >= ma) mb *= 4;
           }
           // neither can give way (both holding, or holding against the Landship): leave them be; avoidance keeps
           // walkers from making such overlaps in the first place
@@ -5496,13 +5484,13 @@ Object.assign(Game.prototype, {
           // a walker nudging a friend who stands about moves them to the side of its path, not along in front of it
           // (straight ahead, the push points forward and the bystander would be bulldozed all the way)
           let ax = nx, ay = ny, bx = nx, by = ny;
-          if (a.owner === b.owner && a.moved !== b.moved) {
-            const m = a.moved ? a : b, f = m.rev ? m.face + Math.PI : m.face;
+          if (a.owner === b.owner && am !== bm) {
+            const m = am ? a : b, f = m.rev ? m.face + Math.PI : m.face;
             const hx = Math.cos(f), hy = Math.sin(f);
-            const sx = a.moved ? nx : -nx, sy = a.moved ? ny : -ny;      // from the walker to the bystander
+            const sx = am ? nx : -nx, sy = am ? ny : -ny;      // from the walker to the bystander
             const side = (hx * sy - hy * sx) >= 0 ? 1 : -1, px = -hy * side, py = hx * side;
             const ex = sx * 0.4 + px, ey = sy * 0.4 + py, el = Math.hypot(ex, ey) || 1;
-            if (a.moved) { bx = ex / el; by = ey / el; } else { ax = -ex / el; ay = -ey / el; }
+            if (am) { bx = ex / el; by = ey / el; } else { ax = -ex / el; ay = -ey / el; }
           }
           // between friends, a shove moves a unit no faster than it walks, so pushed units slide aside instead of
           // popping (enemies, and bodies deep inside each other, are still put apart at once)
@@ -5510,8 +5498,9 @@ Object.assign(Game.prototype, {
           if (!this.hostile(a.owner, b.owner) && ov < 0.4 * Math.min(a.r, b.r)) {
             da = Math.min(da, this.shove_pace(a)); db = Math.min(db, this.shove_pace(b));
           }
-          this.try_move(a, a.x - ax * da, a.y - ay * da);
-          this.try_move(b, b.x + bx * db, b.y + by * db);
+          const shove = a.owner === b.owner, st = 2 * tk;
+          if (da > 0) { this.try_move(a, a.x - ax * da, a.y - ay * da); if (shove && !(a.mv_tick > st)) a.mv_tick = st; }
+          if (db > 0) { this.try_move(b, b.x + bx * db, b.y + by * db); if (shove && !(b.mv_tick > st)) b.mv_tick = st; }
         }
       }
     }
@@ -5776,7 +5765,6 @@ Object.assign(Game.prototype, {
           extra.r = [Math.round(e.rally[0]), Math.round(e.rally[1])];
         }
         if (e.addon) fl |= 1 << 20;                        // Coal Roots grown (everyone sees them)
-        if (e.data.temporary && e.wall_d > 0) extra.wl = rnd(Math.max(0, e.wall_t) / e.wall_d, 2);   // Thornwall: life left
         if (e.data.neutral) {
           if (e.ctrl != null) extra.ctrl = e.ctrl;
           if (e.cap_p != null) { extra.cp = Math.round(e.cap_v * 100); extra.cpp = e.cap_p; }
@@ -5819,6 +5807,7 @@ Object.assign(Game.prototype, {
       snap.bl = this.bloom_rle();
       this.bloom_dirty = false;
     }
+    if (this.fields.length || this.field_dirty) this.fields_snap(snap);   // Thornwall force fields, when they change (fields.js)
     if (this.coop) this.coop.snapshot(snap);           // co-op mission counters and timers, when they change (coop.js)
     return snap;
   },
@@ -6505,6 +6494,238 @@ Object.assign(Game.prototype, {
   },
 });
 
+// ---- storms.js
+// storms.js: the Stormcaller's Call Lightning. After the warning everyone sees (data delay) the storm breaks over
+// the spot and strikes in `pulses` even pulses, `every` seconds apart, each pulse hitting whatever stands in it then:
+// a unit that walks out early takes less, one that walks in takes some. Storms never stack: a unit is struck by at
+// most one storm a pulse (e.storm_nx, the tick before which no storm may strike it again), so overlapping storms,
+// several Stormcallers on one spot or one caster's storms one after another hurt no more than a single storm while
+// they overlap. Friend and foe alike, light armour piercing, and buildings are spared (data friendlyFire,
+// noBuildings, ap). Called from Game.step (update_storms) and Game.cast (call_storm).
+
+Object.assign(Game.prototype, {
+  call_storm(u, spec, x, y) {
+    const n = Math.max(1, spec.pulses || 1);
+    const every = Math.max(1, Math.round((spec.every || 0.5) * TICK));
+    const wait = Math.max(1, Math.round(spec.delay * TICK));
+    this.storms.push({ x: x, y: y, r: spec.radius * T, owner: u.owner, src: u, ap: this.stat_ap(u, spec),
+                       ff: !!spec.friendlyFire, nobld: !!spec.noBuildings,
+                       hit: spec.dmg / n * this.stat_dmg_mult(u),     // per pulse (data dmg is the whole storm)
+                       next: this.tick + wait, every: every, left: n, k: 0 });
+    // the warning ring, and the storm cloud that gathers over it and lasts until the last pulse (for the page)
+    this.events.push(["warn", Math.round(x), Math.round(y), Math.round(spec.radius * T), Math.trunc(spec.delay * 1000)]);
+    this.events.push(["storm", Math.round(x), Math.round(y), Math.round(spec.radius * T), Math.trunc(spec.delay * 1000),
+                      Math.round((n - 1) * every * 1000 / TICK), n]);
+  },
+
+  update_storms() {
+    if (!this.storms.length) return;
+    for (const s of this.storms) {
+      if (this.tick < s.next) continue;
+      s.next += s.every;
+      s.left -= 1;
+      // a bolt for the page: the first in the middle, then here and there inside the storm
+      const a = random.uniform(0, 6.283), rr = s.k ? s.r * Math.sqrt(random.random()) * 0.8 : 0;
+      this.events.push(["bolt", Math.round(s.x + Math.cos(a) * rr), Math.round(s.y + Math.sin(a) * rr), s.k]);
+      s.k += 1;
+      for (const e of this.query(s.x, s.y, s.r + 3 * T)) {
+        if ((!s.ff && this.allied(s.owner, e.owner)) || e.owner < 0 || e.dead || e.hidden || e.air || e.kind === "mine") continue;
+        if (s.nobld && e.is_bld) continue;
+        const d = e.is_bld ? this.rect_dist(s.x, s.y, e) : Math.max(0, Math.hypot(e.x - s.x, e.y - s.y) - e.r);
+        if (d > s.r) continue;
+        if (e.storm_nx > this.tick) continue;          // already struck by another storm this pulse: storms don't stack
+        e.storm_nx = this.tick + s.every;
+        this.damage(e, s.hit, s.owner, s.ap, s.src);
+      }
+    }
+    this.storms = this.storms.filter((s) => s.left > 0);
+  },
+
+  // where a storm of ours already is (or is about to break) for at least `secs` more seconds: the computer players
+  // don't call a second one onto it (it would add nothing)
+  storm_over(pidx, x, y, secs = 0.6) {
+    for (const s of this.storms) {
+      if (s.owner === pidx && Math.hypot(x - s.x, y - s.y) < s.r && (s.next - this.tick + (s.left - 1) * s.every) >= secs * TICK) return true;
+    }
+    return false;
+  },
+});
+
+// ---- fields.js
+// fields.js: the Lumen Oracle's Thornwall, a force field of briars after StarCraft II's Force Field. Not an entity:
+// a circle on the ground ({id, x, y, r px, t s left, d s in all, owner}) in this.fields that nothing can target,
+// attack or select and that counts for nothing (victory, supply, building lists, the AI's targets).
+// * Ground units can't pass it, friend or foe; aircraft fly over. Bodies are kept out of the exact circle each tick
+//   (update_fields, called from Game.step right after separate()), so walkers slide round its edge.
+// * Paths go round it while it stands: the tiles it covers cost FIELD_COST each (field_soft, from compute_path), and a
+//   straight walk or a string-pulled corner never cuts through it (field_line_clear, from move_to and compute_path).
+//   Not a hard block: across a choke it is still the way, and the walkers wait at it until it withers.
+// * Units caught where it rises are pushed out to the nearer side (or, walled in there, the other side) and replan.
+// * Massive units (data massive: the Landship, the Mossback Behemoth, the Elder Dragon on foot; and the Syndicate's rail
+//   cars and Colossus, data rail) walk through it and break it.
+// The page gets snapshot.fd (only when the list changes, and every two seconds while any stand) and the events
+// "fieldup", "fieldbreak" and "fieldgone".
+const FIELD_COST = 30;            // path cost of a tile under a field (a plain step costs 1)
+
+Object.assign(Game.prototype, {
+  field_ignores(e) {
+    return e.air || e.is_bld || e.is_res || e.dead || e.inside || e.hidden || !!e.data.massive || !!e.data.rail;
+  },
+
+  field_at(x, y, r) {
+    for (const f of this.fields) if (Math.hypot(x - f.x, y - f.y) < f.r + r - 0.25) return f;
+    return null;
+  },
+
+  raise_field(u, spec, x, y) {
+    // a field may stand partly on a cliff, water or a building, but needs some open ground under it
+    const r = spec.radius * T;
+    let open = 0;
+    const tx0 = Math.floor((x - r) / T), tx1 = Math.floor((x + r) / T), ty0 = Math.floor((y - r) / T), ty1 = Math.floor((y + r) / T);
+    for (let ty = ty0; ty <= ty1; ty++) for (let tx = tx0; tx <= tx1; tx++) {
+      if (Math.hypot((tx + 0.5) * T - x, (ty + 0.5) * T - y) <= r && this.tile_free(tx, ty)) open += 1;
+    }
+    if (open < 3) {
+      this.msg(u.owner, "Can't raise a Thornwall there: no open ground.");
+      return false;
+    }
+    this.field_n = (this.field_n || 0) + 1;
+    const f = { id: this.field_n, x: x, y: y, r: r, t: spec.duration, d: spec.duration, owner: u.owner };
+    // whoever stands where it rises is pushed out to the nearer side, friend and foe (a massive unit there breaks it
+    // on the next tick instead)
+    for (const e of this.ents.values()) {
+      if (this.field_ignores(e) || Math.hypot(e.x - x, e.y - y) >= r + e.r) continue;
+      this.fields.push(f);              // (counted while it finds a spot, so it isn't pushed into this one)
+      this.field_push(e, f, true);
+      this.fields.pop();
+      e.path = [];
+      e.path_goal = null;
+    }
+    this.fields.push(f);
+    this.field_dirty = true;
+    this.field_repath(f, false);
+    this.events.push(["fieldup", Math.round(x), Math.round(y), Math.round(r), Math.trunc(spec.duration * 1000)]);
+    return true;
+  },
+
+  field_push(e, f, caught = false) {
+    // out of f along the line from its middle (the nearer side); walled in there, a little round the edge either way.
+    // Caught where it rose, it may go round to the far side, or as a last resort to the nearest open tile clear of
+    // every field. Pressing against it while walking, it never jumps further than a nudge along the edge.
+    const k = this.size_class(e);
+    const ok = (x, y) => (k > 1 ? this.body_free(x, y, e.r, k) : this.pos_free(x, y)) && !this.field_at(x, y, e.r);
+    const dx = e.x - f.x, dy = e.y - f.y, d = Math.hypot(dx, dy);
+    const a0 = d > 1 ? Math.atan2(dy, dx) : e.face + Math.PI;        // dead in the middle: back the way it faced
+    const out = f.r + e.r + 0.5;
+    const turns = caught ? [0, 0.35, -0.35, 0.7, -0.7, 1.1, -1.1, 1.6, -1.6, 2.1, -2.1, 2.6, -2.6, 3.14] : [0, 0.25, -0.25, 0.5, -0.5];
+    for (const da of turns) {
+      const x = f.x + Math.cos(a0 + da) * out, y = f.y + Math.sin(a0 + da) * out;
+      if (ok(x, y)) { e.x = x; e.y = y; return true; }
+    }
+    if (!caught) return false;
+    const ctx = Math.floor(f.x / T), cty = Math.floor(f.y / T), reach = Math.ceil(f.r / T) + 5;
+    let best = null;
+    for (let ty = cty - reach; ty <= cty + reach; ty++) for (let tx = ctx - reach; tx <= ctx + reach; tx++) {
+      const x = (tx + 0.5) * T, y = (ty + 0.5) * T;
+      if (!ok(x, y)) continue;
+      const s = Math.hypot(x - e.x, y - e.y);
+      if (best === null || s < best[0]) best = [s, x, y];
+    }
+    if (!best) return false;
+    e.x = best[1]; e.y = best[2];
+    return true;
+  },
+
+  update_fields() {
+    if (!this.fields.length) return;
+    const keep = [];
+    for (const f of this.fields) {
+      f.t -= DT;
+      let broke = false;
+      if (f.t > 0) {
+        for (const e of this.ents.values()) {
+          if (e.air || e.dead || e.inside || e.is_bld || e.is_res || !(e.data.massive || e.data.rail)) continue;
+          if (Math.hypot(e.x - f.x, e.y - f.y) < f.r + e.r) { broke = true; break; }
+        }
+      }
+      if (f.t > 0 && !broke) { keep.push(f); continue; }
+      this.field_dirty = true;
+      this.events.push([broke ? "fieldbreak" : "fieldgone", Math.round(f.x), Math.round(f.y), Math.round(f.r)]);
+      this.field_repath(f, true);
+    }
+    this.fields = keep;
+    if (!keep.length) return;
+    // bodies: whatever walked (or was shoved) into a field this tick is put back on its edge
+    for (const e of this.ents.values()) {
+      if (this.field_ignores(e)) continue;
+      for (const f of keep) {
+        if (Math.abs(e.x - f.x) < f.r + e.r && Math.abs(e.y - f.y) < f.r + e.r && Math.hypot(e.x - f.x, e.y - f.y) < f.r + e.r - 0.5) {
+          this.field_push(e, f);
+          break;
+        }
+      }
+    }
+  },
+
+  field_repath(f, gone) {
+    // a field raised across someone's route: plan it again round the field (one it has walked round, once the field
+    // is gone, again the short way)
+    for (const u of this.ents.values()) {
+      if (this.field_ignores(u) || !u.path || !u.path.length || Math.hypot(u.x - f.x, u.y - f.y) > 24 * T) continue;
+      let hit = gone && u.path.length > 1;
+      let px = u.x, py = u.y;
+      for (let i = 0; !hit && i < Math.min(u.path.length, 8); i++) {
+        const [qx, qy] = u.path[i];
+        if (_seg_dist(f.x, f.y, px, py, qx, qy) < f.r + u.r) hit = true;
+        px = qx; py = qy;
+      }
+      if (hit) { u.path = []; u.path_goal = null; }
+    }
+  },
+
+  field_soft(u, soft) {
+    // path costs (compute_path's soft map: tile index -> extra cost) for the tiles u's body can't use under fields
+    if (!this.fields.length || this.field_ignores(u)) return soft;
+    const out = soft || new Map();
+    for (const f of this.fields) {
+      const rr = f.r + u.r;
+      const tx0 = Math.max(0, Math.floor((f.x - rr) / T)), tx1 = Math.min(W - 1, Math.floor((f.x + rr) / T));
+      const ty0 = Math.max(0, Math.floor((f.y - rr) / T)), ty1 = Math.min(H - 1, Math.floor((f.y + rr) / T));
+      for (let ty = ty0; ty <= ty1; ty++) for (let tx = tx0; tx <= tx1; tx++) {
+        if (Math.hypot((tx + 0.5) * T - f.x, (ty + 0.5) * T - f.y) >= rr) continue;
+        const i = ty * W + tx;
+        out.set(i, (out.get(i) ?? 0) + FIELD_COST);
+      }
+    }
+    out.delete(fdiv(u.y, T) * W + fdiv(u.x, T));         // (never the tile it stands on, as for unit walls)
+    return out.size ? out : null;
+  },
+
+  field_line_clear(u, x0, y0, x1, y1) {
+    // does a straight walk from (x0, y0) to (x1, y1) keep u's body clear of every field?
+    if (!this.fields.length || this.field_ignores(u)) return true;
+    for (const f of this.fields) if (_seg_dist(f.x, f.y, x0, y0, x1, y1) < f.r + u.r - 1) return false;
+    return true;
+  },
+
+  fields_snap(snap) {
+    // [id, x, y, r (px), ms left, ms in all, owner] for each field: when the list changes and every two seconds
+    // while any stand (an empty list once when the last one goes)
+    if (!this.field_dirty && this.tick - (this.field_sent ?? -999) < 2 * TICK) return;
+    this.field_dirty = false;
+    this.field_sent = this.tick;
+    snap.fd = this.fields.map((f) => [f.id, Math.round(f.x), Math.round(f.y), Math.round(f.r), Math.round(Math.max(0, f.t) * 1000),
+                                      Math.round(f.d * 1000), f.owner]);
+  },
+});
+
+function _seg_dist(cx, cy, x0, y0, x1, y1) {
+  // distance from (cx, cy) to the segment (x0, y0)-(x1, y1)
+  const dx = x1 - x0, dy = y1 - y0, l2 = dx * dx + dy * dy;
+  const t = l2 > 0 ? Math.max(0, Math.min(1, ((cx - x0) * dx + (cy - y0) * dy) / l2)) : 0;
+  return Math.hypot(x0 + dx * t - cx, y0 + dy * t - cy);
+}
+
 // ---- orca.js
 // orca.js: local collision avoidance for ground units with ORCA (Optimal Reciprocal Collision Avoidance;
 // van den Berg, Guy, Lin & Manocha, "Reciprocal n-Body Collision Avoidance", 2011). The half-plane construction and
@@ -6515,8 +6736,10 @@ Object.assign(Game.prototype, {
 //                  against the same picture of its neighbours (as RVO2 does: compute all, then move all);
 //   move_to()      turns the path step into a preferred velocity and asks orca_velocity() for the closest velocity
 //                  that keeps clear of the neighbours for ORCA_TAU seconds;
-//   orca_yield()   lets idle friendly units step out of the way of friends walking through them (preferred
-//                  velocity zero, so they only move when a walker's half-plane forces them to).
+//   orca_yield()   lets idle friendly units, heavy ones included, step out of the way of friends walking through
+//                  them (preferred velocity zero, so they only move when a walker's half-plane forces them to; they
+//                  plan against where the walker means to go, over ORCA_TAU_YIELD, so they start early);
+//   idle_home()    walks a unit that made way back to its spot once the traffic has passed (home_step).
 // separate() still runs afterwards as the hard guarantee that bodies don't stay inside each other.
 //
 // Who gives way is the "responsibility" split of each pair's avoidance (0.5/0.5 in plain ORCA):
@@ -6525,8 +6748,10 @@ Object.assign(Game.prototype, {
 //   * enemies never give way to each other: a unit takes the whole avoidance against an enemy, and an idle unit
 //     doesn't step aside for an enemy at all;
 //   * between two friends walking (or two standing) the split goes by body mass (push_mass);
-//   * a friend standing about steps aside for a walker, who doesn't slow down for it (unless it is far heavier than
-//     the walker: then the walker goes round it).
+//   * a friend standing about steps aside for a walker, however heavy it is; the walker doesn't slow down for it
+//     (unless it is far heavier than the walker: then the walker shares the avoidance, going partly round it);
+//   * a unit walking back to its spot gives way to everyone (and nobody steps aside for it);
+//   * two friends on different orders stuck nose to nose: the lighter backs off for a moment (head_on).
 
 const ORCA_TAU = 1.0;          // time horizon against other units, seconds
 const ORCA_TAU_STATIC = 0.5;   // against units that won't move aside (shorter: walk up close, then slide round)
@@ -6535,6 +6760,9 @@ const ORCA_EPS = 1e-5;
 const SHOVE_F = 1.0;           // friendly shove per push, as a fraction of the pushed unit's walking step
 const ORCA_ACCEL = 10;         // how fast avoidance may change a walker's velocity: top speeds per second
 const ORCA_ACCEL_YIELD = 5;    // the same for an idle unit stepping aside (gentler: a sidestep, not a jump)
+// how far ahead an idle unit looks at a friend walking its way, seconds (longer than ORCA_TAU: it starts stepping aside
+// while the walker is still a body or two away, instead of being shouldered aside when it arrives)
+const ORCA_TAU_YIELD = 2.0;
 
 function _det(ax, ay, bx, by) { return ax * by - ay * bx; }
 
@@ -6647,8 +6875,14 @@ Object.assign(Game.prototype, {
       e.sx = e.x; e.sy = e.y;
       const fresh = e.cv_tick === tk - 1;
       e.svx = fresh ? e.cvx : 0; e.svy = fresh ? e.cvy : 0;
-      e.s_mov = e.steer_tick === tk - 1;                 // walked last tick (on its own legs, not pushed)
+      // walked last tick (on its own legs, not pushed), or is turning on the spot to set off (a vehicle on its way)
+      e.s_mov = e.steer_tick === tk - 1 || e.turn_tick === tk - 1;
+      // the velocity it meant to walk at last tick: a walker held up in a crowd still wants to get through it, and
+      // the idle friends in front of it make way for where it is going, not for how fast it is managing to go
+      const wish = e.s_mov && e.iv_tick === tk - 1;
+      e.sivx = wish ? e.ivx : e.svx; e.sivy = wish ? e.ivy : e.svy;
       e.s_static = this.orca_static(e);
+      e.s_home = e.s_mov && !!e.homing;                 // walking back to its spot (idle_home): gives way to everyone
       if (e.s_mov) cells.add(_gkey(fdiv(e.x, 128), fdiv(e.y, 128)));
     }
   },
@@ -6674,21 +6908,26 @@ Object.assign(Game.prototype, {
     return false;
   },
 
-  // a's part of the avoidance between a and b (b's part is 1 minus it, so both see the same split)
+  // a's part of the avoidance between a and b (b's part is mostly 1 minus it, so both see the same split; a friend
+  // standing about takes all of it against a walker even when the walker takes half)
   orca_share(a, b) {
     if (this.follows(a, b)) return 1;
     if (this.follows(b, a)) return 0;
     if (b.s_static) return 1;                      // (a static unit walking, e.g. the Landship, goes round holders)
     if (this.hostile(a.owner, b.owner)) return 1;
+    // a unit walking back to its spot after making way is in nobody's way: it goes round friends standing or walking
+    // (if they made way for it they would be pushed off their own spots, and walk back in turn, and so on)
+    if (a.s_home !== b.s_home) return a.s_home ? 1 : 0;
     let ma = this.push_mass(a), mb = this.push_mass(b);
     if (a.s_mov !== b.s_mov) {
       // a walker and a friend standing about: the walker keeps its line and the friend steps aside (and is shouldered
       // aside by separate() if it can't), as in StarCraft-style RTS movement. Avoiding idle friends instead makes
-      // walkers crawl through a packed crowd at the pace its middle can get out of the way. Exception, as in
-      // separate(): nothing small shoulders aside something far heavier (riflemen file round an idle Ironclad).
-      const wm = a.s_mov ? ma : mb, im = a.s_mov ? mb : ma;
-      const walker_keeps = wm * 2 >= im;
-      return a.s_mov === walker_keeps ? 0 : 1;
+      // walkers crawl through a packed crowd at the pace its middle can get out of the way. The friend makes way
+      // however heavy it is (an idle Ironclad shuffles aside for riflemen, it doesn't stand in their road like a rock;
+      // waiting for it to, they used to jam in front of it for good); a walker only shares the avoidance with one far
+      // heavier than itself (as separate() never lets it shoulder that aside), going partly round it while it moves.
+      if (!a.s_mov) return 1;
+      return ma * 2 >= mb ? 0 : 0.5;
     }
     if (ma === mb) return 0.5;
     if (ma === Infinity) return 0;
@@ -6705,6 +6944,7 @@ Object.assign(Game.prototype, {
     const reach = u.r + 1.4 * T + vmax * ORCA_TAU;
     const near = [];
     let walker = false;
+    const fighting = yieldOnly && u.fire_tick > this.tick - 1.5 * TICK;
     for (const b of this.query(x, y, reach + 1.5 * T)) {
       if (b === u || b.s_tick !== this.tick || b.is_bld) continue;
       const dx = b.sx - x, dy = b.sy - y;
@@ -6712,7 +6952,12 @@ Object.assign(Game.prototype, {
       if (d2 > lim * lim) continue;
       if (yieldOnly) {
         if (this.hostile(u.owner, b.owner) || this.follows(b, u)) continue;   // nor for its own followers
-        if (b.s_mov && (!walker || d2 < walker[0])) walker = [d2, b];
+        // a big unit in the middle of a fight doesn't make way for much smaller friends who are fighting too (wolves
+        // running round a Behemoth to get at the enemy): it would only lose its place and its aim; it still makes way
+        // for friends on a plain move, and for its like (a wolf biting lets the next wolf through to its own target)
+        const passing = !fighting || (b.order && (b.order.t === "move" || b.order.t === "follow"))
+          || this.push_mass(b) * 2 >= this.push_mass(u);
+        if (b.s_mov && !b.s_home && passing && (!walker || d2 < walker[0])) walker = [d2, b];
       }
       near.push([d2, b]);
     }
@@ -6725,10 +6970,11 @@ Object.assign(Game.prototype, {
       const b = near[k][1];
       const share = this.orca_share(u, b);
       if (share <= 0) continue;
-      const tau = b.s_static ? ORCA_TAU_STATIC : ORCA_TAU;
+      const tau = b.s_static ? ORCA_TAU_STATIC : yieldOnly && b.s_mov ? ORCA_TAU_YIELD : ORCA_TAU;
       const inv_tau = 1 / tau;
       let rpx = b.sx - x, rpy = b.sy - y;                   // relative position
-      const bvx = b.svx, bvy = b.svy;
+      // (an idle unit making way plans against where a walker means to go: see orca_begin)
+      const bvx = yieldOnly && b.s_mov ? b.sivx : b.svx, bvy = yieldOnly && b.s_mov ? b.sivy : b.svy;
       const rvx = vx - bvx, rvy = vy - bvy;                 // relative velocity
       let dist2 = rpx * rpx + rpy * rpy;
       const R = u.r + b.r + 1, R2 = R * R;
@@ -6792,7 +7038,7 @@ Object.assign(Game.prototype, {
   orca_yield() {
     const tk = this.tick;
     for (const u of this.ents.values()) {
-      if (u.s_tick !== tk || u.steer_tick === tk || u.s_static || u.dead || u.hidden) continue;
+      if (u.s_tick !== tk || u.steer_tick === tk || u.turn_tick === tk || u.s_static || u.dead || u.hidden) continue;
       if (u.data.boss) continue;                               // bosses move by their own rules (game_e.js)
       // nobody walking in this or the next hash cells: nothing to step aside for (most idle units, most ticks)
       const cx = fdiv(u.sx, 128), cy = fdiv(u.sy, 128), cells = this.orca_cells;
@@ -6805,7 +7051,7 @@ Object.assign(Game.prototype, {
       // step aside rather than ahead: drop most of the part of the move along the nearest walker's heading (running
       // on in front of a column only gets the unit carried along with it; separate() shoves it aside at contact)
       const w = this.orca_walker;
-      if (w) {
+      if (w && !(u.gw_t > tk)) {
         const wl = Math.hypot(w.svx, w.svy);
         if (wl > 1) {
           const hx = w.svx / wl, hy = w.svy / wl, along = v.x * hx + v.y * hy;
@@ -6819,7 +7065,14 @@ Object.assign(Game.prototype, {
       this.try_move(u, u.x + v.x * DT, u.y + v.y * DT);
       u.cvx = (u.x - px) / DT; u.cvy = (u.y - py) / DT; u.cv_tick = tk;
       u.yield_tick = tk;
+      this.face_motion(u, u.cvx, u.cvy, true);
     }
+  },
+
+  // how far off its spot an idle unit may stand before it walks back (a third of its body: a big one shuffled half a
+  // tile aside visibly leaves a gap in its line)
+  home_slack(u) {
+    return Math.max(6, 0.35 * u.r);
   },
 
   // An idle unit remembers where it stood. Pushed off it by friends walking through (it stepped aside, or was
@@ -6831,32 +7084,78 @@ Object.assign(Game.prototype, {
   idle_home(u, engaged) {
     if (u.air || u.hidden || u.inside || u.data.boss || u.s_tick !== this.tick) { u.home = null; return; }
     if (engaged || (u.steer_tick === this.tick && !u.homing)) { u.home = null; u.homing = 0; return; }
-    if (!u.home) { u.home = [u.x, u.y]; u.home_t = this.tick; u.homing = 0; return; }
+    if (!u.home) { u.home = [u.x, u.y]; u.home_face = u.face; u.home_t = this.tick; u.homing = 0; return; }
     const [hx, hy] = u.home, d = Math.hypot(hx - u.x, hy - u.y);
     const settle = () => { u.home = [u.x, u.y]; u.homing = 0; u.home_off = null; u.path = []; u.path_goal = null; };
-    if (u.homing ? d <= 2 : d <= Math.max(6, 0.6 * u.r)) { if (u.homing) settle(); u.home_off = null; return; }
+    if (u.homing ? d <= 2 : d <= this.home_slack(u)) {
+      if (u.homing) settle();
+      u.home_off = null;
+      // back on its spot: a vehicle that swung its hull round to make way turns back the way it faced
+      if (u.data.turn && u.home_face != null && u.yield_tick < this.tick - 15) u.face = this.turn_toward(u.face, u.home_face, u.data.turn * 0.5);
+      return;
+    }
     if (!u.homing && this.tick - u.home_t < 1.5 * TICK) { settle(); return; }       // still settling in
     if (d > 4 * T || this.orca_static(u)) { settle(); return; }
     if (u.home_off == null) u.home_off = this.tick;              // when it was first found off its spot
     if (this.tick - u.home_off > 8 * TICK) { settle(); u.home_off = null; return; }
     if (!u.homing) {
-      // wait until no friend has been walking past for a moment (and it hasn't just been stepping aside)
-      if (u.yield_tick > this.tick - 15) return;
+      // wait until no friend has been walking past for a moment (and it hasn't just been stepping aside); the time
+      // it may take to get back only starts counting once the traffic has passed
+      if (u.yield_tick > this.tick - 15) { u.home_off = this.tick; return; }
       for (const e of this.query(u.x, u.y, u.r + 2 * T)) {
         if (e === u || e.s_tick !== this.tick || !e.s_mov || e.homing || this.hostile(u.owner, e.owner)) continue;
-        if (Math.hypot(e.x - u.x, e.y - u.y) <= u.r + e.r + 1.2 * T) { u.home_wait = this.tick; return; }
+        if (Math.hypot(e.x - u.x, e.y - u.y) <= u.r + e.r + 1.2 * T) { u.home_wait = this.tick; u.home_off = this.tick; return; }
       }
       if (u.home_wait > this.tick - 15) return;
-      // someone else stands on the spot: wait for it to go (it may be pushed off its own spot, on its way back)
+      // someone else stands on the spot: wait for it to go. One that was pushed off its own spot too will go back to
+      // it (and stepping aside for u is what it does anyway), so it doesn't count: a clump of big bodies all shoved a
+      // little way, each partly over another's spot, would otherwise wait on each other until they all gave up.
       for (const e of this.query(hx, hy, u.r + 2 * T)) {
         if (e === u || e.is_bld || e.is_res || e.air || e.dead || e.hidden) continue;
-        if (Math.hypot(e.x - hx, e.y - hy) < u.r + e.r - 2) return;
+        if (Math.hypot(e.x - hx, e.y - hy) >= u.r + e.r - 2) continue;
+        if (e.homing || (e.home && !e.order && e.owner === u.owner && Math.hypot(e.home[0] - e.x, e.home[1] - e.y) > this.home_slack(e))) continue;
+        return;
       }
       if (!this.pos_free(hx, hy)) { settle(); return; }
-      u.homing = this.tick;
+      u.homing = this.tick; u.home_best = d; u.home_bt = this.tick;
     }
-    if (this.tick - u.homing > 4 * TICK) { settle(); u.home_off = null; return; }
-    if (this.move_to(u, hx, hy, 2)) { settle(); u.home_off = null; }
+    // on its way back: give up if that takes long, or if it has stopped getting closer for a second (the crowd it
+    // goes round has it walking off elsewhere)
+    if (d < u.home_best - 1) { u.home_best = d; u.home_bt = this.tick; }
+    if (this.tick - u.homing > 4 * TICK || this.tick - u.home_bt > 1.5 * TICK) { settle(); u.home_off = null; return; }
+    if (this.home_step(u, hx, hy)) { settle(); u.home_off = null; }
+  },
+
+  // One step of the walk back to its spot: straight there (it is never far, and was standing there a moment ago),
+  // round the neighbours by avoidance. A step that would take it farther from the spot is no step: it waits for the
+  // crowd to clear rather than wander off round it. Returns true when there.
+  home_step(u, hx, hy) {
+    const dx = hx - u.x, dy = hy - u.y, d = Math.hypot(dx, dy);
+    if (d <= 2) return true;
+    if (!this.line_clear(u.x, u.y, hx, hy, this.size_class(u) > 1 ? u : null)) return this.move_to(u, hx, hy, 2);
+    const sp = this.stat_speed(u);
+    if (sp <= 0) return false;
+    const want = Math.min(sp * DT, d) / DT;
+    const v = this.orca_velocity(u, dx / d * want, dy / d * want, sp);
+    if (v.x * dx + v.y * dy <= 0) { v.x = 0; v.y = 0; }
+    this.orca_ease(u, v, sp, ORCA_ACCEL);
+    const px = u.x, py = u.y;
+    this.try_move(u, u.x + v.x * DT, u.y + v.y * DT);
+    u.cvx = (u.x - px) / DT; u.cvy = (u.y - py) / DT; u.cv_tick = this.tick; u.steer_tick = this.tick;
+    this.face_motion(u, u.cvx, u.cvy, false);
+    return Math.hypot(hx - u.x, hy - u.y) <= 2;
+  },
+
+  // Turn a unit's body with a move it makes off its own path (stepping aside, walking back to its spot). A vehicle
+  // that turns slowly (data.turn) swings its hull towards the line of the move, either way round (it can back up),
+  // rather than sliding sideways; anyone else faces where it walks, unless `keep` (a quick sidestep, eyes front).
+  face_motion(u, vx, vy, keep) {
+    if (vx * vx + vy * vy < 25) return;
+    const a = Math.atan2(vy, vx);
+    if (u.data.turn) {
+      const back = Math.abs(this.angdiff(u.face, a)) > Math.PI / 2;
+      u.face = this.turn_toward(u.face, back ? a + Math.PI : a, u.data.turn * 0.5);
+    } else if (!keep) u.face = a;
   },
 
   // Group moves: a unit stops when it bumps into a unit from the same order that has already arrived, once it is
@@ -6934,6 +7233,24 @@ Object.assign(Game.prototype, {
     return false;
   },
 
+  // Held up by a friend walking the other way (on another order), touching it head on, and the one of the two that
+  // should give way: the lighter, or between equals the later made (so exactly one of them backs off, never both).
+  head_on(u, o) {
+    const hx = u.ivx || 0, hy = u.ivy || 0, hl = Math.hypot(hx, hy);
+    if (hl < 1) return false;
+    for (const e of this.query(u.x, u.y, u.r + 2 * T)) {
+      if (e === u || e.s_tick !== this.tick || !e.s_mov || e.s_home || e.s_static || e.owner !== u.owner) continue;
+      if (o.g != null && e.order && e.order.g === o.g) continue;          // (its own group's crowd is not traffic)
+      const dx = e.x - u.x, dy = e.y - u.y, dl = Math.hypot(dx, dy) || 1;
+      if (dl > u.r + e.r + 6 || (dx * hx + dy * hy) / (dl * hl) < 0.5) continue;        // not touching it, ahead
+      const el = Math.hypot(e.sivx, e.sivy);
+      if (el < 1 || (e.sivx * hx + e.sivy * hy) / (el * hl) > -0.3) continue;          // not coming the other way
+      const mu = this.push_mass(u), me = this.push_mass(e);
+      if (mu < me || (mu === me && u.id > e.id)) return true;
+    }
+    return false;
+  },
+
   // touching (or nearly) a unit that has already arrived from the same group move?
   touches_arrived(u, g) {
     for (const e of this.query(u.x, u.y, u.r + 2 * T)) {
@@ -6955,6 +7272,7 @@ Object.assign(Game.prototype, {
   // judged by the best distance so far rather than by standing still, since avoidance keeps a blocked unit
   // sliding about without getting anywhere.
   move_done(u, o, arrive) {
+    if (u.gw_t > this.tick) return false;                    // backing out of a friend's way (head_on): orca_yield moves it
     if (this.move_to(u, o.x, o.y, arrive)) return true;
     const d = Math.hypot(o.x - u.x, o.y - u.y);
     if (this.arrived_by_contact(u, o, d)) return true;
@@ -6965,6 +7283,13 @@ Object.assign(Game.prototype, {
     else o._np += 1;
     const big = Math.max(1.5 * T, 3 * u.r);
     if (o._np > TICK * 0.5 && d < big) return true;            // pressed against the crowd at the goal
+    if (o._np === TICK && this.head_on(u, o)) {
+      // nose to nose with a friend coming the other way that neither can get past (two big bodies in a gap): the
+      // one that gives way stands aside for a moment, as an idle unit would, backing out if it must
+      u.gw_t = this.tick + Math.round(1.5 * TICK);
+      o._np = 0; o._bd = null;
+      return false;
+    }
     if (o._np === Math.round(TICK * 0.6) && !(u.avoid_t > this.tick) && this.unit_wall_ahead(u, o.x, o.y, o.g)) {
       // a line of units that won't give way: find a way round them
       u.avoid_t = this.tick + TICK * 6;
@@ -9281,7 +9606,7 @@ class AI {
   home_threat(mine) {
     // the visible enemy force among our buildings (workers count only as scouts)
     const g = this.g;
-    const blds = mine.filter(e => e.is_bld && e.kind !== "thornwall");
+    const blds = mine.filter(e => e.is_bld);
     const us = [];
     for (const e of this.foes.concat(this.shimmer || [])) {
       if (e.air && !e.data.dmg) continue;
@@ -9448,7 +9773,7 @@ class AI {
     const g = this.g, now = g.tick;
     let best = null, bd = 1e18;
     for (const k of this.known.values()) {
-      if (k.kind === "mine" || k.kind === "thornwall" || !this.hostile(k.owner)) continue;
+      if (k.kind === "mine" || !this.hostile(k.owner)) continue;
       const d = Math.hypot(k.x - cx, k.y - cy) * (k.th ? 0.8 : 1) + (k.def ? 5 * T : 0);
       if (d < bd) { bd = d; best = k; }
     }
@@ -10255,7 +10580,7 @@ class AI {
     // (four while the army has come home to be mended)
     if (repairing.length >= (this.regroup && this.regroup.home ? 4 : 2) || p.coal < 100) return;
     const halls = this.halls();
-    const hurt = mine.filter(e => e.hp < e.maxhp * (e.is_bld ? 0.6 : 0.75) && (e.is_bld ? e.done && e.kind !== "thornwall" : (e.data.tags ?? []).includes("mech") && !e.air)
+    const hurt = mine.filter(e => e.hp < e.maxhp * (e.is_bld ? 0.6 : 0.75) && (e.is_bld ? e.done : (e.data.tags ?? []).includes("mech") && !e.air)
                                   && halls.some(h => Math.hypot(e.x - h.x, e.y - h.y) < 22 * T)
                                   && !this.foes.some(f => Math.hypot(f.x - e.x, f.y - e.y) < 12 * T)
                                   && !repairing.some(w => w.order.id === e.id));
@@ -10685,30 +11010,46 @@ class CourtAI extends AI {
           this.cmd({c: "bloomheal", ids: [u.id], x: cx, y: cy});
           continue;
         }
-        // Thornwall across the way behind us when the army falls back: the chasers walk round it
-        if ((u.energy || 0) >= u.data.thornwall.energy && this.retreat_t != null && g.tick - this.retreat_t < TICKS(8)) {
-          const ch = foes.filter(e => !e.air && (e.data.dmg ?? 0) > 0 && Math.hypot(e.x - u.x, e.y - u.y) < 9 * T);
+        // Thornwall: a force field of briars (fields.js) that massive units trample, so not with one of those close
+        // by; and one field of ours at a time near here is enough
+        const tw = u.data.thornwall, twr = (tw.radius ?? 1.6) * T;
+        const walled = g.fields.some(f => f.owner === this.pidx && Math.hypot(f.x - u.x, f.y - u.y) < 10 * T)
+                       || foes.some(e => !e.air && (e.data.massive || e.data.rail) && Math.hypot(e.x - u.x, e.y - u.y) < 10 * T);
+        const stops = (e) => !e.air && !e.data.massive && !e.data.rail;
+        // across the way behind us when the army falls back: the chasers walk round it (or wait at a choke). Just
+        // behind the hindmost of ours near the Oracle, toward the chasers, so it catches none of ours (whoever of
+        // theirs it catches is put out on their own side)
+        if ((u.energy || 0) >= tw.energy && !walled && this.retreat_t != null && g.tick - this.retreat_t < TICKS(8)) {
+          const ch = foes.filter(e => stops(e) && (e.data.dmg ?? 0) > 0 && Math.hypot(e.x - u.x, e.y - u.y) < 9 * T);
           if (ch.length >= 2) {
             const [ex, ey] = this.centroid(ch), d = Math.hypot(ex - u.x, ey - u.y);
-            if (d > 2.5 * T) {
-              this.cmd({c: "thornwall", ids: [u.id], x: u.x + (ex - u.x) * 2 * T / d, y: u.y + (ey - u.y) * 2 * T / d});
+            const dx = (ex - u.x) / d, dy = (ey - u.y) / d;
+            let k = 0;
+            for (const f of army) {
+              if (f.air || Math.hypot(f.x - u.x, f.y - u.y) > 6 * T) continue;
+              k = Math.max(k, (f.x - u.x) * dx + (f.y - u.y) * dy + f.r + twr + 4);
+            }
+            if (k > 0 && k < tw.range * T && d - k > twr * 0.5) {
+              this.cmd({c: "thornwall", ids: [u.id], x: u.x + dx * k, y: u.y + dy * k});
               continue;
             }
           }
         }
-        // Thornwall in the path of melee attackers closing on our archers and casters
-        if ((u.energy || 0) >= u.data.thornwall.energy && random.random() < 0.5) {
+        // on the melee attackers closing on our archers and casters: raised over the leading one, it throws it (and
+        // whoever is at its side) back out on its own side, and the rest must go round
+        if ((u.energy || 0) >= tw.energy && !walled && random.random() < 0.5) {
           const soft = army.filter(f => !f.air && ["archer", "oracle", "stormcaller", "thornweaver", "spitter"].includes(f.kind)
                                         && Math.hypot(f.x - u.x, f.y - u.y) < 8 * T);
-          const brutes = foes.filter(e => !e.air && (e.data.dmg ?? 0) > 0 && (e.data.range ?? 0) <= 1.5 && !g.is_worker(e)
+          const brutes = foes.filter(e => stops(e) && (e.data.dmg ?? 0) > 0 && (e.data.range ?? 0) <= 1.5 && !g.is_worker(e)
                                           && Math.hypot(e.x - u.x, e.y - u.y) < 9 * T);
           if (soft.length && brutes.length >= 2) {
             const m = minBy(brutes, e => Math.min(...soft.map(f => Math.hypot(f.x - e.x, f.y - e.y))));
             const f = minBy(soft, s => Math.hypot(s.x - m.x, s.y - m.y));
             const d = Math.hypot(f.x - m.x, f.y - m.y);
             if (d > 1.6 * T && d < 5 * T) {
-              // a little in front of the leading brute, on its way to our line
-              this.cmd({c: "thornwall", ids: [u.id], x: m.x + (f.x - m.x) * 0.45, y: m.y + (f.y - m.y) * 0.45});
+              // its middle a little on our side of the leading brute, so the brute is put back on its own side
+              const k = Math.min(0.5 * d, twr * 0.6);
+              this.cmd({c: "thornwall", ids: [u.id], x: m.x + (f.x - m.x) * k / d, y: m.y + (f.y - m.y) * k / d});
               continue;
             }
           }
@@ -10752,9 +11093,11 @@ class CourtAI extends AI {
         this.cmd({c: "veil", ids: [u.id]});
       } else if (["stormcaller", "thornweaver"].includes(u.kind) && !(truthy(u.order) && u.order.t === "cast") && u.abil_cd <= 0) {
         if (u.kind === "stormcaller" && u.energy >= u.data.lightning.energy) {
-          // lightning hurts our own units too: strike the most valuable clump of enemies none of ours stand in
+          // lightning hurts our own units too: strike the most valuable clump of enemies none of ours stand in, and
+          // not one a storm of ours is already over (storms don't stack: a second one there would add nothing)
           const sp = u.data.lightning;
-          const best = this.clump(foes, u.x, u.y, sp.range * T, (sp.radius + 0.3) * T, army, { ground: true });
+          const open = g.storms.length ? foes.filter(e => !g.storm_over(this.pidx, e.x, e.y)) : foes;
+          const best = this.clump(open, u.x, u.y, sp.range * T, (sp.radius + 0.3) * T, army, { ground: true });
           if (best && best[0] >= 150 && (best[3] >= 2 || best[0] >= 250)) this.cmd({c: "lightning", ids: [u.id], x: best[1], y: best[2]});
         } else if (u.kind === "thornweaver") {
           const rt = u.data.roots, bl = u.data.blight;
@@ -11426,7 +11769,7 @@ class CoopDirector {
       if (!g.players[who].alive) continue;
       let best = null, bd = 1e18;
       for (const e of g.ents.values()) {
-        if (e.owner !== who || !e.is_bld || e.kind === "mine" || e.kind === "bulb" || e.kind === "thornwall") continue;
+        if (e.owner !== who || !e.is_bld || e.kind === "mine" || e.kind === "bulb") continue;
         const d = Math.hypot(e.x - x, e.y - y) - (e.data.townhall ? 6 * T : 0);
         if (d < bd) { bd = d; best = e; }
       }

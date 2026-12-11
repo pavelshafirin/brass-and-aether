@@ -240,7 +240,7 @@
     p.pop();
     p.pop();
   }
-  OB.unit("rifleman", { draw: rifleman, sc: 1.3, top: 20, hit: 9, stride: runStride("rifleman", 1.3), variant: tonicVar,
+  OB.unit("rifleman", { draw: rifleman, box: { up: 23, w: 11 }, sc: 1.3, top: 20, hit: 9, stride: runStride("rifleman", 1.3), variant: tonicVar,
     poses: { idle: { n: 4, dur: 2.8, loop: true }, walk: { n: 12, loop: true }, attack: { n: 5, dur: 0.9 }, death: { n: 5, dur: 0.8 } } });
 
   // ------------------------------------------------------------------ Engineer: worker (wrench; mines, builds, repairs)
@@ -345,7 +345,7 @@
     p.pop();
     p.pop();
   }
-  OB.unit("engineer", { draw: engineer, sc: 1.25, top: 19, hit: 8.5, stride: runStride("engineer", 1.25), variant: engVar, over: { c: "back front", a: "back" }, weapons: { wrench: "muzzle" },
+  OB.unit("engineer", { draw: engineer, box: { up: 7, w: 4 }, sc: 1.25, top: 19, hit: 8.5, stride: runStride("engineer", 1.25), variant: engVar, over: { c: "back front", a: "back" }, weapons: { wrench: "muzzle" },
     poses: { idle: { n: 6, dur: 1.8, loop: true }, walk: { n: 12, loop: true }, attack: { n: 5, dur: 0.75 }, death: { n: 5, dur: 0.8 } } });
 
   // ------------------------------------------------------------------ Flame Trooper: anti-infantry splash (flame)
@@ -446,7 +446,7 @@
       p.puffs(-4, 0, 12, k * 2.5, 3, { dark: true, rise: 16, size: 2.2 });
     }
   }
-  OB.unit("flamer", { draw: flamer, sc: 1.3, top: 20, hit: 9, stride: runStride("flamer", 1.3), w: 44, variant: tonicVar,
+  OB.unit("flamer", { draw: flamer, sc: 1.3, top: 20, hit: 9, stride: runStride("flamer", 1.3), w: 44, box: { up: 25 }, variant: tonicVar,
     poses: { idle: { n: 4, dur: 2.8, loop: true }, walk: { n: 12, loop: true }, attack: { n: 4, dur: 0.36 }, death: { n: 6, dur: 0.9 } } });
 
   // ------------------------------------------------------------------ Rocketeer: anti-armour, anti-building (rocket)
@@ -523,7 +523,7 @@
     p.pop();
     p.pop();
   }
-  OB.unit("rocketeer", { draw: rocketeer, sc: 1.32, top: 20, hit: 9, stride: runStride("rocketeer", 1.32), w: 36, variant: tonicVar,
+  OB.unit("rocketeer", { draw: rocketeer, sc: 1.32, top: 20, hit: 9, stride: runStride("rocketeer", 1.32), w: 36, box: { up: 16 }, variant: tonicVar,
     poses: { idle: { n: 4, dur: 2.8, loop: true }, walk: { n: 12, loop: true }, attack: { n: 6, dur: 1.6 }, death: { n: 5, dur: 0.85 } } });
 
   // ------------------------------------------------------------------ Field Surgeon: heals infantry (8 a second)
@@ -587,7 +587,7 @@
     dome(p, 0.45, 0, 16.3, 2.3, 1.0, "#161616", { spec: true });
     p.pop();
   }
-  OB.unit("surgeon", { draw: surgeon, sc: 1.28, top: 20, hit: 9, stride: runStride("surgeon", 1.28), variant: (e) => (e && e.fl & 64 ? "h" : ""),
+  OB.unit("surgeon", { draw: surgeon, box: { up: 7, w: 4 }, sc: 1.28, top: 20, hit: 9, stride: runStride("surgeon", 1.28), variant: (e) => (e && e.fl & 64 ? "h" : ""),
     lights: (s) => s.v === "h" && s.pose !== "death" ? [{ x: 6, y: -1, z: 9, r: 30, col: "#a0ffb0", a: 0.45 + 0.1 * Math.sin((s.now || 0) * 6) }] : null,
     poses: { idle: { n: 6, dur: 1.8, loop: true }, walk: { n: 12, loop: true }, death: { n: 5, dur: 0.8 } } });
 
@@ -670,7 +670,7 @@
     }
     p.pop();
   }
-  OB.unit("sniper", { draw: sniper, sc: 1.3, top: 20, hit: 9, stride: runStride("sniper", 1.3), w: 34, variant: sniperVar, weapons: { sniper: "muzzle", snipe: "muzzle" },
+  OB.unit("sniper", { draw: sniper, sc: 1.3, top: 20, hit: 9, stride: runStride("sniper", 1.3), w: 34, box: { up: 15, w: 3 }, variant: sniperVar, weapons: { sniper: "muzzle", snipe: "muzzle" },
     // the Snipe being aimed: a pulsing laser-red sight line from the barrel toward the mark (only while channelling)
     live(p, s) {
       if (!s.e || !(s.e.fl & 256)) return;
@@ -904,7 +904,7 @@
     p.pop();
     p.puffs(-7.6, 0, hz + 16, q.t + (q.aim ? q.fire : 0), 3, { dark: true, rise: 14, size: 1.6, drift: 6, rate: mv ? 0.9 : 0.5 });   // coal smoke
   }
-  OB.unit("walker", { draw: walker, sc: 1.08, top: 40, hit: 24, stride: WALKER_STRIDE, w: 36, variant: walkerVar, weapons: { autocannon: "muzzle" },
+  OB.unit("walker", { draw: walker, sc: 1.08, top: 40, hit: 24, stride: WALKER_STRIDE, w: 36, box: { up: 9 }, variant: walkerVar, weapons: { autocannon: "muzzle" },
     poses: { idle: { n: 4, dur: 2.4, loop: true }, walk: { n: 12, loop: true }, attack: { n: 4, dur: 0.4 }, death: { n: 6, dur: 0.9 } } });
 
   // ------------------------------------------------------------------ Ironclad: main battle tank (cannon, turret)
@@ -1141,7 +1141,7 @@
     p.pop();
     if (dead >= 0) { wreckFire(p, dead, 0, 0, 16, 9); debris(p, dead, 7, 16, 12, [col, PAL.brass, PAL.ironDk]); }
   }
-  OB.unit("ironclad", { draw: ironclad, sc: IC_SC, top: 30, hit: 12, stride: 16 * IC_SC, w: 46,
+  OB.unit("ironclad", { draw: ironclad, sc: IC_SC, top: 30, hit: 12, stride: 16 * IC_SC, w: 46, box: { up: 27 },
     // the turret's angle to the hull, quantised to 16 steps (each one a baked variant)
     variant: (e) => e.turret == null ? 0 : ((Math.round((e.turret - e.face) / TAU * 16) % 16) + 16) % 16,
     poses: { idle: { n: 2, dur: 2, loop: true }, walk: { n: 4, loop: true }, attack: { n: 6, dur: 0.75 }, death: { n: 6, dur: 1.0 } } });
@@ -1215,7 +1215,7 @@
     p.pop();
     p.puffs(-13.5, -4.5, hz + 16, q.t + (fk > 0 ? fk : 0), 2, { dark: true, rise: 14, size: 1.8, drift: 6, rate: 0.6 });
   }
-  OB.unit("mortar", { draw: mortar, sc: 1.0, top: 38, hit: 18, stride: 4 * MORTAR_A, w: 40, box: { up: 14 },
+  OB.unit("mortar", { draw: mortar, sc: 1.0, top: 38, hit: 18, stride: 4 * MORTAR_A, w: 40, box: { up: 28 },
     poses: { idle: { n: 4, dur: 2.6, loop: true }, walk: { n: 12, loop: true }, attack: { n: 6, dur: 1.2 }, death: { n: 6, dur: 1.0 } } });
 
   // ---------------------------------------------------------------- aircraft kit
@@ -1575,7 +1575,7 @@
   }
   // (the searchlight's light at the lamp itself, under the bridge: (4 + 18.5, 0, 16 - 18.5 - 2.5) in the model's
   // frame; the view scales it by sc and lifts it by alt)
-  OB.unit("dreadnought", { draw: dreadnought, sc: DN_SC, top: 36, hit: 16, alt: DN_ALT, w: 66, box: { up: 14 }, variant: dreadVar, weapons: { cannon: "muzzle", mg: "flak" },
+  OB.unit("dreadnought", { draw: dreadnought, sc: DN_SC, top: 36, hit: 16, alt: DN_ALT, w: 66, box: { up: 27 }, variant: dreadVar, weapons: { cannon: "muzzle", mg: "flak" },
     lights: (s) => alive(s) ? [{ x: 22.6, y: 0, z: -5, r: 36, col: "#fff4d8", a: 0.9, night: true, cone: { yaw: sweep(s, 0.45, 0.9), spread: 0.24, len: 150 } }] : null,
     poses: { fly: { n: 3, dur: 0.2, loop: true }, idle: { n: 3, dur: 0.2, loop: true }, attack: { n: 4, dur: 0.8 }, death: { n: 6, dur: 1.3 } } });
 
