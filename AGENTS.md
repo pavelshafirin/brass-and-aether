@@ -75,17 +75,24 @@ method may be defined far from `class Game`. Find one with `grep -n "  method_na
 
 ### Movement in one paragraph
 
-Each tick, `step()` calls `orca_begin()` (snapshots every ground unit's position and velocity), then each unit's
-`update_unit` → `move_to` turns its path into a preferred velocity, and `orca_velocity` picks the nearest safe
-velocity. `orca_yield()` lets idle units step aside for friends, and `separate()` resolves remaining body overlap.
-Rules: Hold Position, working units and the unpushable Landship never move aside; enemies never give way to each
-other; walkers don't slow for idle friends (who step aside); a followed unit is never pushed by its followers.
-Group moves stop by contact with already-arrived units of the same order (`order.g`). Aircraft and gathering
-workers skip avoidance. Paths treat units that never step aside (Hold Position, working, rooted, the Landship) as
-costly tiles widened by the walker's own radius (`unit_wall_tiles`, `WALL_COST`), so walls of holders are walked
-round from the start; enemies join in once a unit has run into them (`avoid_t`). An idle unit pushed off its spot
-walks back to it once the traffic has passed (`idle_home`). Tune with the constants at the top of the `orca.js`
-section, then check with `dev/bench.js` (`holdwall`, `holdgap` and `pushreturn` cover these).
+Each tick, `step()` calls `orca_begin()` (snapshots every ground unit's position and velocity, and the velocity each
+walker *meant* to walk at), then each unit's `update_unit` → `move_to` turns its path into a preferred velocity, and
+`orca_velocity` picks the nearest safe velocity. `orca_yield()` lets idle units, heavy ones included, step aside for
+friends (planning against where the walker means to go, `ORCA_TAU_YIELD` ahead), and `separate()` resolves remaining
+body overlap. Rules: Hold Position, working units and the unpushable Landship never move aside; enemies never give
+way to each other; walkers don't slow for idle friends (who step aside), except that they share the
+avoidance with a friend far heavier than themselves; a followed unit is never pushed by its followers; a big unit in
+a fight doesn't make way for small friends who are fighting too. Two friends on different orders jammed nose to nose:
+the lighter backs off for a moment (`head_on`, `gw_t`). Group moves stop by contact with already-arrived units of the
+same order (`order.g`). Aircraft and gathering workers skip avoidance. Paths treat units that never step aside (Hold
+Position, working, rooted, the Landship) as costly tiles widened by the walker's own radius (`unit_wall_tiles`,
+`WALL_COST`), so walls of holders are walked round from the start; enemies join in once a unit has run into them
+(`avoid_t`). An idle unit pushed off its spot (more than `home_slack`) walks back to it once the traffic has passed
+(`idle_home` → `home_step`, giving way to everyone, waiting rather than walking off; it gives up if it stops getting
+closer). Tune
+with the constants at the top of the `orca.js` section, then check with `dev/bench.js`: `holdwall`, `holdgap` and
+`pushreturn`, the pass-through scenarios (`node dev/bench.js . pass`: groups through idle clumps of every weight on
+open ground, gaps, real ramps and bridges, with how far the clump was shoved, whether it went back, ping-pong).
 
 ### Co-op missions in one paragraph
 

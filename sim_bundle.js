@@ -2227,6 +2227,7 @@ class Game {
     if (u.data["turn"] && dist > 0.01) {
       step *= this.steer(u, Math.atan2(dy, dx), Math.hypot(gx - u.x, gy - u.y), [Math.round(gx), Math.round(gy)]);
       if (step <= 0) {
+        u.turn_tick = this.tick;            // turning on the spot to set off: on its way, not standing about (orca_yield)
         return false;
       }
     }
@@ -2234,6 +2235,7 @@ class Game {
     const last = u.path.length === 1;
     const want = Math.min(step, dist);
     const pvx = dist > 0.01 ? dx / dist * want / DT : 0, pvy = dist > 0.01 ? dy / dist * want / DT : 0;
+    u.ivx = pvx; u.ivy = pvy; u.iv_tick = this.tick;          // where it wants to go (idle friends make way for it)
     // ORCA: the nearest velocity that keeps clear of the neighbours (orca.js)
     const v = this.orca_velocity(u, pvx, pvy, step / DT);
     const free = Math.abs(v.x - pvx) + Math.abs(v.y - pvy) < 0.01 * step / DT;
@@ -4661,6 +4663,7 @@ Object.assign(Game.prototype, {
   fire(a, t, w = null) {
     // Fire the main weapon, or a secondary weapon `w` (e.g. a Dreadnought's anti-air gun).
     let weapon, dmg, bonus, splash;
+    a.fire_tick = this.tick;              // in a fight (orca_velocity: it doesn't step aside for others fighting)
     if (w == null) {
       a.cd = this.stat_cd(a);
       weapon = a.data.weapon ?? "melee";
@@ -5442,16 +5445,20 @@ Object.assign(Game.prototype, {
             // enemies never give way to each other: whoever walked into the other is the one put back (mass would
             // let big units bully small ones out of the way in a fight); both walking or both standing: evenly
             // ("walked": tried to walk this tick, so one held up pressing against an enemy line still counts)
-            const aw = a.moved || a.steer_tick === this.tick, bw = b.moved || b.steer_tick === this.tick;
+            // (stepping aside for a friend counts as walking too: it stepped into the enemy, not the enemy into it)
+            const tk = this.tick;
+            const aw = a.moved || a.steer_tick === tk || a.yield_tick === tk, bw = b.moved || b.steer_tick === tk || b.yield_tick === tk;
             if (aw !== bw) { ma = aw ? 1 : Infinity; mb = bw ? 1 : Infinity; }
             else ma = mb = 1;
           } else if (a.owner !== b.owner && ma !== Infinity && mb !== Infinity) {
             ma = mb = 1;                      // allies jostle evenly
           }
-          if (a.owner === b.owner && a.moved !== b.moved && ah === bh) {
+          // (a unit walking back to its spot after making way doesn't count as walking: it shoulders nobody aside)
+          const am = a.moved && !a.homing, bm = b.moved && !b.homing;
+          if (a.owner === b.owner && am !== bm && ah === bh) {
             // (but nothing small shoulders aside something far heavier than itself: riflemen file round an Ironclad)
-            if (a.moved && ma * 2 >= mb) ma *= 4;
-            else if (b.moved && mb * 2 >= ma) mb *= 4;
+            if (am && ma * 2 >= mb) ma *= 4;
+            else if (bm && mb * 2 >= ma) mb *= 4;
           }
           // neither can give way (both holding, or holding against the Landship): leave them be; avoidance keeps
           // walkers from making such overlaps in the first place
@@ -5462,13 +5469,13 @@ Object.assign(Game.prototype, {
           // a walker nudging a friend who stands about moves them to the side of its path, not along in front of it
           // (straight ahead, the push points forward and the bystander would be bulldozed all the way)
           let ax = nx, ay = ny, bx = nx, by = ny;
-          if (a.owner === b.owner && a.moved !== b.moved) {
-            const m = a.moved ? a : b, f = m.rev ? m.face + Math.PI : m.face;
+          if (a.owner === b.owner && am !== bm) {
+            const m = am ? a : b, f = m.rev ? m.face + Math.PI : m.face;
             const hx = Math.cos(f), hy = Math.sin(f);
-            const sx = a.moved ? nx : -nx, sy = a.moved ? ny : -ny;      // from the walker to the bystander
+            const sx = am ? nx : -nx, sy = am ? ny : -ny;      // from the walker to the bystander
             const side = (hx * sy - hy * sx) >= 0 ? 1 : -1, px = -hy * side, py = hx * side;
             const ex = sx * 0.4 + px, ey = sy * 0.4 + py, el = Math.hypot(ex, ey) || 1;
-            if (a.moved) { bx = ex / el; by = ey / el; } else { ax = -ex / el; ay = -ey / el; }
+            if (am) { bx = ex / el; by = ey / el; } else { ax = -ex / el; ay = -ey / el; }
           }
           // between friends, a shove moves a unit no faster than it walks, so pushed units slide aside instead of
           // popping (enemies, and bodies deep inside each other, are still put apart at once)
@@ -6481,8 +6488,10 @@ Object.assign(Game.prototype, {
 //                  against the same picture of its neighbours (as RVO2 does: compute all, then move all);
 //   move_to()      turns the path step into a preferred velocity and asks orca_velocity() for the closest velocity
 //                  that keeps clear of the neighbours for ORCA_TAU seconds;
-//   orca_yield()   lets idle friendly units step out of the way of friends walking through them (preferred
-//                  velocity zero, so they only move when a walker's half-plane forces them to).
+//   orca_yield()   lets idle friendly units, heavy ones included, step out of the way of friends walking through
+//                  them (preferred velocity zero, so they only move when a walker's half-plane forces them to; they
+//                  plan against where the walker means to go, over ORCA_TAU_YIELD, so they start early);
+//   idle_home()    walks a unit that made way back to its spot once the traffic has passed (home_step).
 // separate() still runs afterwards as the hard guarantee that bodies don't stay inside each other.
 //
 // Who gives way is the "responsibility" split of each pair's avoidance (0.5/0.5 in plain ORCA):
@@ -6491,8 +6500,10 @@ Object.assign(Game.prototype, {
 //   * enemies never give way to each other: a unit takes the whole avoidance against an enemy, and an idle unit
 //     doesn't step aside for an enemy at all;
 //   * between two friends walking (or two standing) the split goes by body mass (push_mass);
-//   * a friend standing about steps aside for a walker, who doesn't slow down for it (unless it is far heavier than
-//     the walker: then the walker goes round it).
+//   * a friend standing about steps aside for a walker, however heavy it is; the walker doesn't slow down for it
+//     (unless it is far heavier than the walker: then the walker shares the avoidance, going partly round it);
+//   * a unit walking back to its spot gives way to everyone (and nobody steps aside for it);
+//   * two friends on different orders stuck nose to nose: the lighter backs off for a moment (head_on).
 
 const ORCA_TAU = 1.0;          // time horizon against other units, seconds
 const ORCA_TAU_STATIC = 0.5;   // against units that won't move aside (shorter: walk up close, then slide round)
@@ -6501,6 +6512,9 @@ const ORCA_EPS = 1e-5;
 const SHOVE_F = 1.0;           // friendly shove per push, as a fraction of the pushed unit's walking step
 const ORCA_ACCEL = 10;         // how fast avoidance may change a walker's velocity: top speeds per second
 const ORCA_ACCEL_YIELD = 5;    // the same for an idle unit stepping aside (gentler: a sidestep, not a jump)
+// how far ahead an idle unit looks at a friend walking its way, seconds (longer than ORCA_TAU: it starts stepping aside
+// while the walker is still a body or two away, instead of being shouldered aside when it arrives)
+const ORCA_TAU_YIELD = 2.0;
 
 function _det(ax, ay, bx, by) { return ax * by - ay * bx; }
 
@@ -6613,8 +6627,14 @@ Object.assign(Game.prototype, {
       e.sx = e.x; e.sy = e.y;
       const fresh = e.cv_tick === tk - 1;
       e.svx = fresh ? e.cvx : 0; e.svy = fresh ? e.cvy : 0;
-      e.s_mov = e.steer_tick === tk - 1;                 // walked last tick (on its own legs, not pushed)
+      // walked last tick (on its own legs, not pushed), or is turning on the spot to set off (a vehicle on its way)
+      e.s_mov = e.steer_tick === tk - 1 || e.turn_tick === tk - 1;
+      // the velocity it meant to walk at last tick: a walker held up in a crowd still wants to get through it, and
+      // the idle friends in front of it make way for where it is going, not for how fast it is managing to go
+      const wish = e.s_mov && e.iv_tick === tk - 1;
+      e.sivx = wish ? e.ivx : e.svx; e.sivy = wish ? e.ivy : e.svy;
       e.s_static = this.orca_static(e);
+      e.s_home = e.s_mov && !!e.homing;                 // walking back to its spot (idle_home): gives way to everyone
       if (e.s_mov) cells.add(_gkey(fdiv(e.x, 128), fdiv(e.y, 128)));
     }
   },
@@ -6640,21 +6660,26 @@ Object.assign(Game.prototype, {
     return false;
   },
 
-  // a's part of the avoidance between a and b (b's part is 1 minus it, so both see the same split)
+  // a's part of the avoidance between a and b (b's part is mostly 1 minus it, so both see the same split; a friend
+  // standing about takes all of it against a walker even when the walker takes half)
   orca_share(a, b) {
     if (this.follows(a, b)) return 1;
     if (this.follows(b, a)) return 0;
     if (b.s_static) return 1;                      // (a static unit walking, e.g. the Landship, goes round holders)
     if (this.hostile(a.owner, b.owner)) return 1;
+    // a unit walking back to its spot after making way is in nobody's way: it goes round friends standing or walking
+    // (if they made way for it they would be pushed off their own spots, and walk back in turn, and so on)
+    if (a.s_home !== b.s_home) return a.s_home ? 1 : 0;
     let ma = this.push_mass(a), mb = this.push_mass(b);
     if (a.s_mov !== b.s_mov) {
       // a walker and a friend standing about: the walker keeps its line and the friend steps aside (and is shouldered
       // aside by separate() if it can't), as in StarCraft-style RTS movement. Avoiding idle friends instead makes
-      // walkers crawl through a packed crowd at the pace its middle can get out of the way. Exception, as in
-      // separate(): nothing small shoulders aside something far heavier (riflemen file round an idle Ironclad).
-      const wm = a.s_mov ? ma : mb, im = a.s_mov ? mb : ma;
-      const walker_keeps = wm * 2 >= im;
-      return a.s_mov === walker_keeps ? 0 : 1;
+      // walkers crawl through a packed crowd at the pace its middle can get out of the way. The friend makes way
+      // however heavy it is (an idle Ironclad shuffles aside for riflemen, it doesn't stand in their road like a rock;
+      // waiting for it to, they used to jam in front of it for good); a walker only shares the avoidance with one far
+      // heavier than itself (as separate() never lets it shoulder that aside), going partly round it while it moves.
+      if (!a.s_mov) return 1;
+      return ma * 2 >= mb ? 0 : 0.5;
     }
     if (ma === mb) return 0.5;
     if (ma === Infinity) return 0;
@@ -6671,6 +6696,7 @@ Object.assign(Game.prototype, {
     const reach = u.r + 1.4 * T + vmax * ORCA_TAU;
     const near = [];
     let walker = false;
+    const fighting = yieldOnly && u.fire_tick > this.tick - 1.5 * TICK;
     for (const b of this.query(x, y, reach + 1.5 * T)) {
       if (b === u || b.s_tick !== this.tick || b.is_bld) continue;
       const dx = b.sx - x, dy = b.sy - y;
@@ -6678,7 +6704,12 @@ Object.assign(Game.prototype, {
       if (d2 > lim * lim) continue;
       if (yieldOnly) {
         if (this.hostile(u.owner, b.owner) || this.follows(b, u)) continue;   // nor for its own followers
-        if (b.s_mov && (!walker || d2 < walker[0])) walker = [d2, b];
+        // a big unit in the middle of a fight doesn't make way for much smaller friends who are fighting too (wolves
+        // running round a Behemoth to get at the enemy): it would only lose its place and its aim; it still makes way
+        // for friends on a plain move, and for its like (a wolf biting lets the next wolf through to its own target)
+        const passing = !fighting || (b.order && (b.order.t === "move" || b.order.t === "follow"))
+          || this.push_mass(b) * 2 >= this.push_mass(u);
+        if (b.s_mov && !b.s_home && passing && (!walker || d2 < walker[0])) walker = [d2, b];
       }
       near.push([d2, b]);
     }
@@ -6691,10 +6722,11 @@ Object.assign(Game.prototype, {
       const b = near[k][1];
       const share = this.orca_share(u, b);
       if (share <= 0) continue;
-      const tau = b.s_static ? ORCA_TAU_STATIC : ORCA_TAU;
+      const tau = b.s_static ? ORCA_TAU_STATIC : yieldOnly && b.s_mov ? ORCA_TAU_YIELD : ORCA_TAU;
       const inv_tau = 1 / tau;
       let rpx = b.sx - x, rpy = b.sy - y;                   // relative position
-      const bvx = b.svx, bvy = b.svy;
+      // (an idle unit making way plans against where a walker means to go: see orca_begin)
+      const bvx = yieldOnly && b.s_mov ? b.sivx : b.svx, bvy = yieldOnly && b.s_mov ? b.sivy : b.svy;
       const rvx = vx - bvx, rvy = vy - bvy;                 // relative velocity
       let dist2 = rpx * rpx + rpy * rpy;
       const R = u.r + b.r + 1, R2 = R * R;
@@ -6758,7 +6790,7 @@ Object.assign(Game.prototype, {
   orca_yield() {
     const tk = this.tick;
     for (const u of this.ents.values()) {
-      if (u.s_tick !== tk || u.steer_tick === tk || u.s_static || u.dead || u.hidden) continue;
+      if (u.s_tick !== tk || u.steer_tick === tk || u.turn_tick === tk || u.s_static || u.dead || u.hidden) continue;
       if (u.data.boss) continue;                               // bosses move by their own rules (game_e.js)
       // nobody walking in this or the next hash cells: nothing to step aside for (most idle units, most ticks)
       const cx = fdiv(u.sx, 128), cy = fdiv(u.sy, 128), cells = this.orca_cells;
@@ -6771,7 +6803,7 @@ Object.assign(Game.prototype, {
       // step aside rather than ahead: drop most of the part of the move along the nearest walker's heading (running
       // on in front of a column only gets the unit carried along with it; separate() shoves it aside at contact)
       const w = this.orca_walker;
-      if (w) {
+      if (w && !(u.gw_t > tk)) {
         const wl = Math.hypot(w.svx, w.svy);
         if (wl > 1) {
           const hx = w.svx / wl, hy = w.svy / wl, along = v.x * hx + v.y * hy;
@@ -6785,7 +6817,14 @@ Object.assign(Game.prototype, {
       this.try_move(u, u.x + v.x * DT, u.y + v.y * DT);
       u.cvx = (u.x - px) / DT; u.cvy = (u.y - py) / DT; u.cv_tick = tk;
       u.yield_tick = tk;
+      this.face_motion(u, u.cvx, u.cvy, true);
     }
+  },
+
+  // how far off its spot an idle unit may stand before it walks back (a third of its body: a big one shuffled half a
+  // tile aside visibly leaves a gap in its line)
+  home_slack(u) {
+    return Math.max(6, 0.35 * u.r);
   },
 
   // An idle unit remembers where it stood. Pushed off it by friends walking through (it stepped aside, or was
@@ -6800,29 +6839,69 @@ Object.assign(Game.prototype, {
     if (!u.home) { u.home = [u.x, u.y]; u.home_t = this.tick; u.homing = 0; return; }
     const [hx, hy] = u.home, d = Math.hypot(hx - u.x, hy - u.y);
     const settle = () => { u.home = [u.x, u.y]; u.homing = 0; u.home_off = null; u.path = []; u.path_goal = null; };
-    if (u.homing ? d <= 2 : d <= Math.max(6, 0.6 * u.r)) { if (u.homing) settle(); u.home_off = null; return; }
+    if (u.homing ? d <= 2 : d <= this.home_slack(u)) { if (u.homing) settle(); u.home_off = null; return; }
     if (!u.homing && this.tick - u.home_t < 1.5 * TICK) { settle(); return; }       // still settling in
     if (d > 4 * T || this.orca_static(u)) { settle(); return; }
     if (u.home_off == null) u.home_off = this.tick;              // when it was first found off its spot
     if (this.tick - u.home_off > 8 * TICK) { settle(); u.home_off = null; return; }
     if (!u.homing) {
-      // wait until no friend has been walking past for a moment (and it hasn't just been stepping aside)
-      if (u.yield_tick > this.tick - 15) return;
+      // wait until no friend has been walking past for a moment (and it hasn't just been stepping aside); the time
+      // it may take to get back only starts counting once the traffic has passed
+      if (u.yield_tick > this.tick - 15) { u.home_off = this.tick; return; }
       for (const e of this.query(u.x, u.y, u.r + 2 * T)) {
         if (e === u || e.s_tick !== this.tick || !e.s_mov || e.homing || this.hostile(u.owner, e.owner)) continue;
-        if (Math.hypot(e.x - u.x, e.y - u.y) <= u.r + e.r + 1.2 * T) { u.home_wait = this.tick; return; }
+        if (Math.hypot(e.x - u.x, e.y - u.y) <= u.r + e.r + 1.2 * T) { u.home_wait = this.tick; u.home_off = this.tick; return; }
       }
       if (u.home_wait > this.tick - 15) return;
-      // someone else stands on the spot: wait for it to go (it may be pushed off its own spot, on its way back)
+      // someone else stands on the spot: wait for it to go. One that was pushed off its own spot too will go back to
+      // it (and stepping aside for u is what it does anyway), so it doesn't count: a clump of big bodies all shoved a
+      // little way, each partly over another's spot, would otherwise wait on each other until they all gave up.
       for (const e of this.query(hx, hy, u.r + 2 * T)) {
         if (e === u || e.is_bld || e.is_res || e.air || e.dead || e.hidden) continue;
-        if (Math.hypot(e.x - hx, e.y - hy) < u.r + e.r - 2) return;
+        if (Math.hypot(e.x - hx, e.y - hy) >= u.r + e.r - 2) continue;
+        if (e.homing || (e.home && !e.order && e.owner === u.owner && Math.hypot(e.home[0] - e.x, e.home[1] - e.y) > this.home_slack(e))) continue;
+        return;
       }
       if (!this.pos_free(hx, hy)) { settle(); return; }
-      u.homing = this.tick;
+      u.homing = this.tick; u.home_best = d; u.home_bt = this.tick;
     }
-    if (this.tick - u.homing > 4 * TICK) { settle(); u.home_off = null; return; }
-    if (this.move_to(u, hx, hy, 2)) { settle(); u.home_off = null; }
+    // on its way back: give up if that takes long, or if it has stopped getting closer for a second (the crowd it
+    // goes round has it walking off elsewhere)
+    if (d < u.home_best - 1) { u.home_best = d; u.home_bt = this.tick; }
+    if (this.tick - u.homing > 4 * TICK || this.tick - u.home_bt > 1.5 * TICK) { settle(); u.home_off = null; return; }
+    if (this.home_step(u, hx, hy)) { settle(); u.home_off = null; }
+  },
+
+  // One step of the walk back to its spot: straight there (it is never far, and was standing there a moment ago),
+  // round the neighbours by avoidance. A step that would take it farther from the spot is no step: it waits for the
+  // crowd to clear rather than wander off round it. Returns true when there.
+  home_step(u, hx, hy) {
+    const dx = hx - u.x, dy = hy - u.y, d = Math.hypot(dx, dy);
+    if (d <= 2) return true;
+    if (!this.line_clear(u.x, u.y, hx, hy, this.size_class(u) > 1 ? u : null)) return this.move_to(u, hx, hy, 2);
+    const sp = this.stat_speed(u);
+    if (sp <= 0) return false;
+    const want = Math.min(sp * DT, d) / DT;
+    const v = this.orca_velocity(u, dx / d * want, dy / d * want, sp);
+    if (v.x * dx + v.y * dy <= 0) { v.x = 0; v.y = 0; }
+    this.orca_ease(u, v, sp, ORCA_ACCEL);
+    const px = u.x, py = u.y;
+    this.try_move(u, u.x + v.x * DT, u.y + v.y * DT);
+    u.cvx = (u.x - px) / DT; u.cvy = (u.y - py) / DT; u.cv_tick = this.tick; u.steer_tick = this.tick;
+    this.face_motion(u, u.cvx, u.cvy, false);
+    return Math.hypot(hx - u.x, hy - u.y) <= 2;
+  },
+
+  // Turn a unit's body with a move it makes off its own path (stepping aside, walking back to its spot). A vehicle
+  // that turns slowly (data.turn) swings its hull towards the line of the move, either way round (it can back up),
+  // rather than sliding sideways; anyone else faces where it walks, unless `keep` (a quick sidestep, eyes front).
+  face_motion(u, vx, vy, keep) {
+    if (vx * vx + vy * vy < 25) return;
+    const a = Math.atan2(vy, vx);
+    if (u.data.turn) {
+      const back = Math.abs(this.angdiff(u.face, a)) > Math.PI / 2;
+      u.face = this.turn_toward(u.face, back ? a + Math.PI : a, u.data.turn * 0.5);
+    } else if (!keep) u.face = a;
   },
 
   // Group moves: a unit stops when it bumps into a unit from the same order that has already arrived, once it is
@@ -6900,6 +6979,24 @@ Object.assign(Game.prototype, {
     return false;
   },
 
+  // Held up by a friend walking the other way (on another order), touching it head on, and the one of the two that
+  // should give way: the lighter, or between equals the later made (so exactly one of them backs off, never both).
+  head_on(u, o) {
+    const hx = u.ivx || 0, hy = u.ivy || 0, hl = Math.hypot(hx, hy);
+    if (hl < 1) return false;
+    for (const e of this.query(u.x, u.y, u.r + 2 * T)) {
+      if (e === u || e.s_tick !== this.tick || !e.s_mov || e.s_home || e.s_static || e.owner !== u.owner) continue;
+      if (o.g != null && e.order && e.order.g === o.g) continue;          // (its own group's crowd is not traffic)
+      const dx = e.x - u.x, dy = e.y - u.y, dl = Math.hypot(dx, dy) || 1;
+      if (dl > u.r + e.r + 6 || (dx * hx + dy * hy) / (dl * hl) < 0.5) continue;        // not touching it, ahead
+      const el = Math.hypot(e.sivx, e.sivy);
+      if (el < 1 || (e.sivx * hx + e.sivy * hy) / (el * hl) > -0.3) continue;          // not coming the other way
+      const mu = this.push_mass(u), me = this.push_mass(e);
+      if (mu < me || (mu === me && u.id > e.id)) return true;
+    }
+    return false;
+  },
+
   // touching (or nearly) a unit that has already arrived from the same group move?
   touches_arrived(u, g) {
     for (const e of this.query(u.x, u.y, u.r + 2 * T)) {
@@ -6921,6 +7018,7 @@ Object.assign(Game.prototype, {
   // judged by the best distance so far rather than by standing still, since avoidance keeps a blocked unit
   // sliding about without getting anywhere.
   move_done(u, o, arrive) {
+    if (u.gw_t > this.tick) return false;                    // backing out of a friend's way (head_on): orca_yield moves it
     if (this.move_to(u, o.x, o.y, arrive)) return true;
     const d = Math.hypot(o.x - u.x, o.y - u.y);
     if (this.arrived_by_contact(u, o, d)) return true;
@@ -6931,6 +7029,13 @@ Object.assign(Game.prototype, {
     else o._np += 1;
     const big = Math.max(1.5 * T, 3 * u.r);
     if (o._np > TICK * 0.5 && d < big) return true;            // pressed against the crowd at the goal
+    if (o._np === TICK && this.head_on(u, o)) {
+      // nose to nose with a friend coming the other way that neither can get past (two big bodies in a gap): the
+      // one that gives way stands aside for a moment, as an idle unit would, backing out if it must
+      u.gw_t = this.tick + Math.round(1.5 * TICK);
+      o._np = 0; o._bd = null;
+      return false;
+    }
     if (o._np === Math.round(TICK * 0.6) && !(u.avoid_t > this.tick) && this.unit_wall_ahead(u, o.x, o.y, o.g)) {
       // a line of units that won't give way: find a way round them
       u.avoid_t = this.tick + TICK * 6;
