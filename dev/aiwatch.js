@@ -83,7 +83,7 @@ function runGame(opt) {
     worker_s: 0, worker_idle_s: 0, idle_by: {}, blocked_s: 0, float_main: 0, float_tech: 0, float_n: 0, float_hi_s: 0,
     bases: [], near_ramp: [], in_lane: [], boxed_s: 0, boxed: [],
     air_seen: null, aa_at: null, cloak_seen: null, det_at: null, aa_share_sum: 0, aa_share_n: 0,
-    att_idle_s: 0, attack_s: 0, modes: {}, peak_sup: 0, last_dmg: 0, dead_at: null,
+    att_idle_s: 0, attack_s: 0, modes: {}, peak_sup: 0, last_dmg: 0, dead_at: null, had_hall: false, nohall_at: null, beaten_at: null,
     workers_lost: 0, blds_lost: 0,
   }));
   const dealt = new Map();        // "owner:targetId" -> damage that owner did to that entity
@@ -137,11 +137,22 @@ function runGame(opt) {
     const now = g.tick;
     const byOwner = P.map(() => []);
     for (const e of g.ents.values()) if (e.owner >= 0 && !e.dead) byOwner[e.owner].push(e);
+    // beaten: one town hall at most and under 10 supply of army, while an enemy has 60 or more (a recovery resets it)
+    const armySup = byOwner.map(l => l.reduce((s, e) => s + (armed(e) ? (e.data.supply || 0) : 0), 0));
+    for (const ps of P) {
+      if (!g.players[ps.idx].alive) continue;
+      const halls = byOwner[ps.idx].filter(e => e.is_bld && e.data.townhall).length;
+      const top = Math.max(0, ...P.filter(q => g.hostile(ps.idx, q.idx) && g.players[q.idx].alive).map(q => armySup[q.idx]));
+      if (halls <= 1 && armySup[ps.idx] < 10 && top >= 60) { if (ps.beaten_at == null) ps.beaten_at = now; }
+      else if (halls > 1 || armySup[ps.idx] >= 20) ps.beaten_at = null;
+    }
     for (const ps of P) {
       const p = g.players[ps.idx], mine = byOwner[ps.idx], ai = ais[ps.idx];
       if (!p.alive) { if (ps.dead_at == null) ps.dead_at = now; continue; }
-      if (!ai) continue;
       const halls = mine.filter(e => e.is_bld && e.data.townhall);
+      // clean-up time: from the moment a player who had a hall has none left (a new one resets it) to its defeat
+      if (halls.length) { ps.had_hall = true; ps.nohall_at = null; } else if (ps.had_hall && ps.nohall_at == null) ps.nohall_at = now;
+      if (!ai) continue;
       const enemies = [];
       for (const q of P) if (g.hostile(ps.idx, q.idx)) for (const e of byOwner[q.idx]) if (!e.is_bld && !e.hidden) enemies.push(e);
       const farFromHome = (u) => !halls.some(h => Math.hypot(u.x - h.x, u.y - h.y) < 22 * T);
@@ -356,6 +367,8 @@ function runGame(opt) {
       for (const e of g.ents.values()) if (e.is_res && e.amount > 0 && halls.some(h => Math.hypot(e.x - h.x, e.y - h.y) < 13 * T)) left += e.amount;
       return {
         idx: i, faction: ps.faction, level: ps.level, strat: ps.strat, alive: p.alive, dead_at: ps.dead_at != null ? mins(ps.dead_at) : null,
+        nohall_at: ps.nohall_at != null ? mins(ps.nohall_at) : null, beaten_at: ps.beaten_at != null ? mins(ps.beaten_at) : null,
+        left_blds: p.alive ? mine.filter(e => e.is_bld && e.kind !== "mine" && e.kind !== "bulb").map(e => `${e.kind}@${Math.round(e.x / T)},${Math.round(e.y / T)}`) : [],
         killed: Math.round(p.killed || 0), lost: Math.round(p.lost || 0), used: p.used, cap: p.cap, coal: Math.round(p.coal), aether: Math.round(p.aether),
         mined: p.mined.map(Math.round), peak_sup: ps.peak_sup,
         army_sup: mine.filter(armed).reduce((s, e) => s + (e.data.supply || 0), 0), workers: mine.filter(e => !e.is_bld && isWorker(e)).length,
@@ -712,6 +725,18 @@ function report(results) {
   for (const r of stale) {
     out.push(`  ${r.map} n${r.n} seed ${r.seed}: ` + r.players.map(p => `p${p.idx} ${p.faction.slice(0, 3)}/${p.strat} ${p.alive ? "" : "DEAD "}sup ${p.used} army ${p.army_sup} halls ${p.halls} w ${p.workers} res ${p.coal}/${p.aether} left ${p.res_left} ${p.mode} thr ${p.threshold} k/l ${p.killed}/${p.lost}`).join(" || "));
   }
+  // clean-up: players who lost their last hall, and how long they lasted after it (alive at the limit: censored)
+  const nh = pl.filter(p => p.nohall_at != null);
+  const nhDead = nh.filter(p => !p.alive && p.dead_at != null).map(p => +(p.dead_at - p.nohall_at).toFixed(2));
+  const nhAlive = nh.filter(p => p.alive).map(p => +(p.gmin - p.nohall_at).toFixed(2));
+  out.push(`clean-up (last hall lost -> defeated): ${nh.length} players; defeated ${nhDead.length}, median ${med(nhDead)} min, mean ${avg(nhDead).toFixed(2)} [${nhDead.sort((a, b) => a - b).join(",")}]; ` +
+    `still alive at the limit ${nhAlive.length} (for ${nhAlive.sort((a, b) => a - b).join(",")} min)`);
+  const bt = pl.filter(p => p.beaten_at != null);
+  const btDead = bt.filter(p => !p.alive && p.dead_at != null).map(p => +(p.dead_at - p.beaten_at).toFixed(2));
+  const btAlive = bt.filter(p => p.alive).map(p => +(p.gmin - p.beaten_at).toFixed(2));
+  out.push(`clean-up (beaten: <= 1 hall, < 10 army supply, an enemy has 60+ -> defeated): ${bt.length} players; defeated ${btDead.length}, median ${med(btDead)} min, mean ${avg(btDead).toFixed(2)} [${btDead.sort((a, b) => a - b).join(",")}]; ` +
+    `still alive at the limit ${btAlive.length} (for ${btAlive.sort((a, b) => a - b).join(",")} min)`);
+  for (const r of stale) for (const p of r.players) if (p.alive && p.halls === 0 && p.left_blds) out.push(`  left: ${r.map}/${r.seed} p${p.idx} ${p.left_blds.slice(0, 12).join(" ")}`);
   // ranked problems: how many player-games show each, and how much
   const rows = [];
   const add = (name, list, val, fmt) => {
