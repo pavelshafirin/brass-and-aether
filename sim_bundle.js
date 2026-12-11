@@ -8567,6 +8567,14 @@ class AI {
     return o >= 0 && o !== this.pidx && (g.hostile ? g.hostile(this.pidx, o) : true);
   }
 
+  // Is the unit shooting at an enemy? (A Surgeon's target is the friend it heals: counted as fighting, the Surgeons
+  // at the rally kept a whole army at home for good, since "never set out while our army is fighting at home".)
+  engaged(u) {
+    if (u.target == null) return false;
+    const t = this.g.ents.get(u.target);
+    return !!t && this.hostile(t.owner);
+  }
+
   tac_init() {
     if (this.sk) return;
     const g = this.g, me = this.pidx;
@@ -8654,6 +8662,8 @@ class AI {
       const seen_at = (x, y) => !fog || vis[Math.floor(y / T) * W + Math.floor(x / T)] === 1;
       for (const [id, k] of this.known) {
         const e = g.ents.get(id);
+        // (a defeated player's buildings are all gone, as everyone is told: the armies stopped marching on them)
+        if (!(g.players[k.owner] && g.players[k.owner].alive)) { this.known.delete(id); continue; }
         if ((!e || e.dead || !this.hostile(e.owner)) && seen_at(k.x, k.y)) this.known.delete(id);
       }
       for (const [id, s] of this.seen) {
@@ -9774,6 +9784,7 @@ class AI {
     let best = null, bd = 1e18;
     for (const k of this.known.values()) {
       if (k.kind === "mine" || !this.hostile(k.owner)) continue;
+      if (this.stall && this.stall.skip.get(k.id) > now) continue;          // (one the army could not hurt: see stalled)
       const d = Math.hypot(k.x - cx, k.y - cy) * (k.th ? 0.8 : 1) + (k.def ? 5 * T : 0);
       if (d < bd) { bd = d; best = k; }
     }
@@ -9792,7 +9803,7 @@ class AI {
       const d = Math.hypot((bx + 0.5) * T - cx, (by + 0.5) * T - cy);
       if (d < sd) { sd = d; site = { x: (bx + 0.5) * T, y: (by + 0.5) * T }; }
     }
-    if (site && now - this.search_t < TICKS(150)) return site;
+    if (site && now - this.search_t < TICKS(this.finishing ? 45 : 150)) return site;
     // a long search turned up nothing: they must be somewhere (a player would find them in the end)
     let e = null; bd = 1e18;
     for (const o of g.ents.values()) {
@@ -9801,6 +9812,154 @@ class AI {
       if (d < bd) { bd = d; e = o; }
     }
     return e ? { x: e.x, y: e.y } : site;
+  }
+
+  // Is every enemy still in the game beaten? Beaten: none of its town halls is left that we know of (and we have
+  // looked where it started), and the army it showed lately is small beside ours; or, from 10:00, it has shown hardly
+  // any army for two minutes and holds two halls at most (any number, while our army is very big). Then the army
+  // finishes the game: it sets out with what it has, presses on, sends a strike group at a
+  // second hall and parties to hunt down the buildings left (a player with no halls hid a Barracks and a few
+  // Tenements in a corner while two armies of 150 supply walked round).
+  finish_check(fsup) {
+    const g = this.g, now = g.tick;
+    if (now < (this.fin_t ?? 0)) return this.finishing;
+    this.fin_t = now + TICKS(3);
+    const was = this.finishing;
+    this.finishing = false;
+    if (!this.sk.fog || fsup < 12) return false;
+    const foes = g.players.filter(p => p.alive && this.hostile(p.idx));
+    if (!foes.length) return false;
+    const lim = now - TICKS(120);
+    const looked = this.starts.every(s0 => s0.seen);
+    for (const p of foes) {
+      let halls = 0;
+      for (const k of this.known.values()) if (k.th && k.owner === p.idx) halls += 1;
+      let sup = 0;
+      for (const s0 of this.seen.values()) {
+        const d = UNITS[s0.kind];
+        if (s0.owner !== p.idx || s0.t < lim || !d || (d.tags ?? []).includes("worker") || !((d.dmg ?? 0) > 0 || d.lightning)) continue;
+        sup += d.supply ?? 1;
+      }
+      const beaten = halls === 0 && (looked || now > TICKS(720)) && sup * 2.5 < fsup;
+      const crushed = now > TICKS(600) && sup < 10 && fsup >= (halls <= 2 ? 40 : 90);
+      if (!beaten && !crushed) return false;
+    }
+    this.finishing = true;
+    if (!was) this.stat.finish = this.stat.finish ?? now;
+    return true;
+  }
+
+  // Hunting parties while the army finishes the game: up to three groups of about six supply (the quickest units
+  // that hit the ground) each sweep the part of the map we have not seen for longest, base sites first, and rejoin
+  // the army when they have looked (or after a minute and a bit). Not from an army under 30 supply. From 45 supply a
+  // strike group of about a third of the army also goes for the enemy buildings furthest from the army's own target
+  // (town halls first), and a second one from 80 supply: each razes what it finds there, building after building,
+  // and rejoins when nothing is left near it (or after two and a half minutes, or when it has lost half its strength).
+  // (An army that walked from building to building as one body took minutes over each beaten base.)
+  hunt_think(field) {
+    const g = this.g, now = g.tick, me = this.pidx;
+    this.hunts = this.hunts || [];
+    const release = (h) => { for (const id of h.ids) this.role.delete(id); h.done = true; };
+    // (enemy buildings a strike group may go for: not near the army's own target, nor another group's)
+    const strike_targets = (h0) => [...this.known.values()].filter(k => this.hostile(k.owner) && k.kind !== "mine" && k.kind !== "thornwall"
+      && !(this.wave_tgt && Math.hypot(k.x - this.wave_tgt.x, k.y - this.wave_tgt.y) < 20 * T)
+      && !this.hunts.some(h => h !== h0 && h.bid != null && !h.done && Math.hypot(k.x - h.x, k.y - h.y) < 20 * T));
+    for (const h of this.hunts) {
+      const units = h.ids.map(id => g.ents.get(id)).filter(u => u && !u.dead && u.owner === me);
+      if (!units.length || !this.finishing || this.mode !== "attack" || now - h.t0 > TICKS(h.bid != null ? 150 : 75)) { release(h); continue; }
+      const c = this.centroid(units);
+      if (h.bid != null) {
+        // (a strike: on to the next building near it when its target is down; done when none is near, or it is spent)
+        if (sum(units, u => u.data.supply) < h.sup0 * 0.5) { release(h); continue; }
+        if (!this.known.has(h.bid)) {
+          const nx = minBy(strike_targets(h).filter(k => Math.hypot(k.x - c[0], k.y - c[1]) < 25 * T), k => Math.hypot(k.x - c[0], k.y - c[1]));
+          if (!nx) { release(h); continue; }
+          h.bid = nx.id; h.x = nx.x; h.y = nx.y;
+          this.cmd({ c: "amove", ids: units.map(u => u.id), x: h.x, y: h.y });
+          continue;
+        }
+      } else if (Math.hypot(c[0] - h.x, c[1] - h.y) < 4 * T) { this.cell_seen.set(h.cell, now); release(h); continue; }
+      const idle = units.filter(u => u.order == null);
+      if (idle.length) this.cmd({ c: "amove", ids: idle.map(u => u.id), x: h.x, y: h.y });
+    }
+    this.hunts = this.hunts.filter(h => !h.done);
+    if (!this.finishing || this.mode !== "attack" || now < (this.hunt_t ?? 0)) return;
+    this.hunt_t = now + TICKS(3);
+    {
+      const fsup = sum(field, u => u.data.supply), tgt = this.wave_tgt;
+      const all = fsup + sum(this.hunts.filter(h => h.bid != null), h => h.sup0);
+      if (tgt && count(this.hunts, h => h.bid != null) < (all >= 80 ? 2 : all >= 45 ? 1 : 0)) {
+        const far = maxBy(strike_targets(null), k => Math.hypot(k.x - tgt.x, k.y - tgt.y) * (k.th ? 2 : 1));
+        if (far) {
+          const squad = [];
+          let sup = 0;
+          for (const u of sortedBy(field.filter(u => !u.inside && !u.rooted && !u.data.boss && u.order && u.order.t === "amove" && u.target == null),
+                                   u => Math.hypot(u.x - far.x, u.y - far.y))) {
+            if (sup >= all / 3) break;
+            squad.push(u); sup += u.data.supply;
+          }
+          if (sup >= 15) {
+            for (const u of squad) this.role.set(u.id, { r: "hunt", t: now });
+            this.hunts.push({ ids: squad.map(u => u.id), x: far.x, y: far.y, bid: far.id, t0: now, sup0: sup });
+            this.cmd({ c: "amove", ids: squad.map(u => u.id), x: far.x, y: far.y });
+            this.stat.strikes = (this.stat.strikes ?? 0) + 1;
+            return;
+          }
+        }
+      }
+    }
+    // where we have looked lately: the middle of every 12-tile cell, and every base site
+    const vis = g.vision[me], C = 12;
+    if (!this.cells) {
+      // (cells whose middle can be walked to from home: worked out once a game)
+      const home = first(g.ents.values(), e => e.owner === me && e.is_bld && truthy(e.data.townhall)) || field[0];
+      const reach = new Uint8Array(W * H), q = [];
+      const [hx, hy] = g.nearest_free(Math.floor(home.x / T), Math.floor(home.y / T));
+      reach[hy * W + hx] = 1; q.push(hy * W + hx);
+      for (let k = 0; k < q.length; k++) {
+        const x = pmod(q[k], W), y = fdiv(q[k], W);
+        for (let d = 0; d < 4; d++) {
+          const nx = x + DIRS[d][0], ny = y + DIRS[d][1], j = ny * W + nx;
+          if (nx < 0 || ny < 0 || nx >= W || ny >= H || reach[j] || g.base_block[j]) continue;
+          reach[j] = 1; q.push(j);
+        }
+      }
+      this.cells = [];
+      const site = (x, y) => (g.bases || []).some(([bx, by]) => Math.abs(bx - x) < C / 2 && Math.abs(by - y) < C / 2);
+      for (let cy = 0; cy * C < H; cy++) for (let cx = 0; cx * C < W; cx++) {
+        let spot = null;
+        for (let r = 0; r < C / 2 && !spot; r++) {
+          for (let dy = -r; dy <= r && !spot; dy++) for (let dx = -r; dx <= r; dx++) {
+            const x = cx * C + (C >> 1) + dx, y = cy * C + (C >> 1) + dy;
+            if (x >= 0 && y >= 0 && x < W && y < H && reach[y * W + x]) { spot = [x, y]; break; }
+          }
+        }
+        if (spot) this.cells.push({ id: cy * 1000 + cx, x: (spot[0] + 0.5) * T, y: (spot[1] + 0.5) * T, base: site(spot[0], spot[1]) });
+      }
+      this.cell_seen = new Map();
+    }
+    for (const c0 of this.cells) if (vis[Math.floor(c0.y / T) * W + Math.floor(c0.x / T)]) this.cell_seen.set(c0.id, now);
+    const fsup = sum(field, u => u.data.supply);
+    if (fsup < 30 || this.hunts.filter(h => h.bid == null).length >= 3) return;
+    const able = field.filter(u => (u.data.dmg ?? 0) > 0 && (u.data.targets ?? "both") !== "air" && !u.data.boss && !u.inside && !u.rooted && u.hp > u.maxhp * 0.5
+                                   && u.order && u.order.t === "amove" && u.target == null);
+    if (!able.length) return;
+    // the stalest cell (base sites count a minute staler), not one a party is on, nor where the army is going
+    const tgt = this.wave_tgt;
+    const c0 = maxBy(this.cells.filter(c1 => !this.hunts.some(h => h.cell === c1.id) && !(tgt && Math.hypot(c1.x - tgt.x, c1.y - tgt.y) < 14 * T)),
+                     c1 => now - (this.cell_seen.get(c1.id) ?? -TICKS(600)) + (c1.base ? TICKS(60) : 0));
+    if (!c0 || now - (this.cell_seen.get(c0.id) ?? -TICKS(600)) < TICKS(45)) return;
+    const squad = [];
+    let sup = 0;
+    for (const u of sortedBy(able, u => -(u.data.speed ?? 0) * 100 + Math.hypot(u.x - c0.x, u.y - c0.y) / T)) {
+      if (sup >= 6) break;
+      squad.push(u); sup += u.data.supply;
+    }
+    if (sup < 3 || sup > fsup * 0.25) return;
+    for (const u of squad) this.role.set(u.id, { r: "hunt", t: now });
+    this.hunts.push({ ids: squad.map(u => u.id), x: c0.x, y: c0.y, cell: c0.id, t0: now });
+    this.cmd({ c: "amove", ids: squad.map(u => u.id), x: c0.x, y: c0.y });
+    this.stat.hunts = (this.stat.hunts ?? 0) + 1;
   }
 
   det_wait(now) {
@@ -9832,6 +9991,8 @@ class AI {
     }
     // cloaked enemies about and a detector for the army on its way: wait for it (a while)
     if (this.det_wait(now)) return false;
+    // every enemy beaten: out to finish them with what we have (finish_check)
+    if (this.finishing && fsup >= Math.max(12, this.threshold * 0.4)) return true;
     const quiet0 = now - Math.max(this.last_wave_t ?? 0, this.attack_t ?? 0);
     if (p.used >= 185) return true;
     if (this.sk.fog && this.sk.retreat && quiet0 < TICKS(330)) {
@@ -9851,6 +10012,11 @@ class AI {
       const ea = this.enemy_army(60);
       if (ea.sup > 0 && this.power(field) > 2.2 * this.est_power(ea.kinds)) return true;
     }
+    // no enemy army seen for two minutes and a while since the last wave, with an army of some size: the enemy is
+    // likely spent, so go and look rather than wait at home for a full wave (a late game against a broken player
+    // otherwise ran out the clock with the winner's army waiting for its threshold)
+    if (this.sk.fog && now > TICKS(600) && fsup >= Math.max(12, this.threshold * 0.6) && quiet0 > TICKS(60)
+        && this.known.size && this.enemy_army(120).sup === 0) return true;
     return false;
   }
 
@@ -9866,12 +10032,14 @@ class AI {
     }
     const field = army.filter(u => !this.role.has(u.id) && !u.inside && !u.illusion && !["balloon", "mite", "dropship", "duskowl"].includes(u.kind));
     this.attacking = this.mode === "attack";
+    const fsup = sum(field, u => u.data.supply);
+    this.finish_check(fsup);
+    this.hunt_think(field);
     if (!field.length) {
       this.mode = "home"; this.attacking = false;
       return;
     }
     const [rx, ry] = this.rally_point(home);
-    const fsup = sum(field, u => u.data.supply);
     this.unstick(field);
     const busy = (u) => u.target != null || (u.order && ["attack", "cast", "snipe", "ground", "board", "pickup", "hold"].includes(u.order.t))
                         || u.rooted || u.root_tr > 0 || now - (this.touched.get(u.id) ?? -1e9) < TICKS(2);
@@ -9964,14 +10132,14 @@ class AI {
       // no chasing far from home in defence
       const halls = this.halls();
       for (const u of field) {
-        if (u.target != null && Math.hypot(u.x - rx, u.y - ry) > 18 * T && !halls.some(h => Math.hypot(u.x - h.x, u.y - h.y) < 20 * T)
+        if (this.engaged(u) && Math.hypot(u.x - rx, u.y - ry) > 18 * T && !halls.some(h => Math.hypot(u.x - h.x, u.y - h.y) < 20 * T)
             && !(u.order && u.order.t === "attack")) {
           this.cmd({ c: "move", ids: [u.id], x: rx, y: ry });
           this.ugoal.set(u.id, [rx, ry]);
         }
       }
       // (never set out while enemies are still among our buildings or fighting our army at home)
-      const busy_home = thr || field.some(u => u.target != null);
+      const busy_home = thr || field.some(u => this.engaged(u));
       if (this.mode === "home" && !busy_home && this.ready_to_attack(field, fsup)) {
         this.mode = "gather"; this.gather_t = now;
       }
@@ -9989,9 +10157,9 @@ class AI {
       }
     }
     // --- attack: move as one body along the way to the target, judge each fight, fall back when it is lost
-    let c = this.centroid(field);
+    let c = this.body(field);
     const core = field.filter(u => Math.hypot(u.x - c[0], u.y - c[1]) < 16 * T);
-    if (core.length >= field.length * 0.3) c = this.centroid(core);
+    if (core.length) c = this.centroid(core);
     this.army_c = c;
     const tgt = this.attack_target(c[0], c[1]);
     this.wave_tgt = tgt;
@@ -10006,7 +10174,9 @@ class AI {
     // invisible attackers and no detector with the army: nothing to shoot at, so back to where the detectors are
     const ghosts = (this.shimmer || []).filter(e => (e.data.dmg ?? 0) > 0 && Math.hypot(e.x - c[0], e.y - c[1]) < 11 * T);
     const blind = ghosts.length >= 2 && this.level !== "easy" && !mine.some(e => truthy(e.data.detect) && (!e.is_bld || e.done) && Math.hypot(e.x - c[0], e.y - c[1]) < 12 * T);
-    const lost = (sk.retreat && fp > 40 && mp < fp * sk.retreat) || fsup < Math.min(this.threshold, this.start_sup ?? this.threshold) * 0.35 || blind;
+    // (finishing a beaten enemy, a wave thinned by its hunting parties and its losses goes on while it wins its fights)
+    const lost = (sk.retreat && fp > 40 && mp < fp * sk.retreat) || blind
+                 || (this.finishing ? fsup < 8 : fsup < Math.min(this.threshold, this.start_sup ?? this.threshold) * 0.35);
     if (lost || !tgt) {
       if (lost) this.stat.retreats += 1;
       this.mode = "home"; this.attacking = false;
@@ -10025,12 +10195,24 @@ class AI {
     if (sk.regroup && this.regroup_think(field, c, lf, home, go)) return;
     const air = field.every(u => u.air);
     const d = Math.hypot(tgt.x - c[0], tgt.y - c[1]);
+    this.stalled(tgt, d, lf.length > 0);
+    if (this.stall.skip.size && tgt.id != null && d < 16 * T) {
+      // (those still shooting a building the army gave up on are sent at the new target: on attack-move they would
+      // pick the old one again on the way)
+      const st = field.filter(u => u.target != null && this.stall.skip.get(u.target) > now && (u.data.targets ?? "both") !== "air");
+      if (st.length) this.cmd({ c: "attack", ids: st.map(u => u.id), tid: tgt.id });
+    }
     const need = air ? 0 : this.need_width(core.length ? core : field);
     const cp = d < 12 * T ? null : this.choke_point(field, core.length ? core : field, c, tgt, need, mp);
     const [wx, wy] = cp || (d < 12 * T ? [tgt.x, tgt.y] : this.advance_point(c[0], c[1], tgt.x, tgt.y, 9, air, need));
     this.goal = [wx, wy];
     const stragglers = field.filter(u => !core.includes(u) && !busy(u));
-    go(core.filter(u => !busy(u)), wx, wy);
+    // (at a building, those who can't hurt buildings, the casters and healers, stay with the body: sent to the
+    // building itself they stood against its wall for good)
+    const hits = (u) => (u.data.dmg ?? 0) > 0 && (u.data.targets ?? "both") !== "air";
+    const at_bld = d < 12 * T && tgt.kind != null;
+    go(core.filter(u => !busy(u) && (!at_bld || hits(u))), wx, wy);
+    if (at_bld) go(core.filter(u => !busy(u) && !hits(u)), c[0], c[1]);
     // stragglers and reinforcements catch up (from the rally only in a group, so they don't trickle in to die)
     const at_rally = stragglers.filter(u => Math.hypot(u.x - rx, u.y - ry) < 12 * T);
     if (sum(at_rally, u => u.data.supply) >= 6 || core.length < field.length * 0.3) go(at_rally, c[0], c[1]);
@@ -10045,7 +10227,7 @@ class AI {
   // while it is regrouping (the caller gives no other orders).
   regroup_think(field, c, lf, home, go) {
     const g = this.g, now = g.tick;
-    const fighting = lf.length > 0 || field.some(u => u.target != null);
+    const fighting = lf.length > 0 || field.some(u => this.engaged(u));
     const hp = sum(field, u => u.hp), mx = sum(field, u => u.maxhp);
     const val = sum(field, u => this.value(u) * u.hp / u.maxhp);
     if (this.regroup && this.regroup.wave !== this.wave) this.regroup = null;      // (a stale one from a past wave)
@@ -10310,6 +10492,35 @@ class AI {
     return [sum(units, u => u.x) / units.length, sum(units, u => u.y) / units.length];
   }
 
+  // An army that has stood at its target building, unopposed, for a minute and a half with the building above half its
+  // health (out of reach, or something keeps it whole) goes for the others for three minutes: it stood beside one
+  // town hall for a quarter of an hour while a tower a few tiles off, which it could have razed, kept the game going.
+  stalled(tgt, d, fighting) {
+    const g = this.g, now = g.tick;
+    const st = this.stall = this.stall || { id: null, t0: 0, skip: new Map() };
+    const b = tgt.id != null && d < 12 * T ? g.ents.get(tgt.id) : null;
+    if (!b || b.dead) { st.id = null; return; }
+    if (st.id !== b.id || fighting) { st.id = b.id; st.t0 = now; return; }     // (the clock runs while no enemy is near)
+    if (now - st.t0 > TICKS(90) && b.hp > b.maxhp * 0.5) { st.skip.set(b.id, now + TICKS(180)); st.id = null; }
+  }
+
+  // The middle of an attacking army's main body: the biggest group of it (by supply within 12 tiles), and the one it
+  // led with before when that is about as big. (The middle of the whole army lay somewhere along the trail of
+  // reinforcements late in a game: the front was called back to it, then sent on again, and a 150-supply army crept
+  // forward for minutes.)
+  body(list) {
+    if (list.length <= 3) return this.centroid(list);
+    const prev = this.army_c, R = 12 * T;
+    let lead = null, best = -1;
+    for (const u of list) {
+      let sc = 0;
+      for (const v of list) if (Math.abs(v.x - u.x) < R && Math.abs(v.y - u.y) < R && Math.hypot(v.x - u.x, v.y - u.y) < R) sc += v.data.supply ?? 1;
+      if (prev && Math.hypot(u.x - prev[0], u.y - prev[1]) < R) sc *= 1.2;
+      if (sc > best) { best = sc; lead = u; }
+    }
+    return this.centroid(list.filter(v => Math.hypot(v.x - lead.x, v.y - lead.y) < 16 * T));
+  }
+
   // ---------------------------------------------------------------------------------------- micro (the one fight)
   micro(army, home) {
     const g = this.g, sk = this.sk;
@@ -10325,7 +10536,7 @@ class AI {
     // which fight to watch: the 12-tile patch where most of our supply is engaged (it sticks with the current one)
     const cell = 12 * T, score = new Map();
     for (const u of army) {
-      if (u.target == null && !(u.order && u.order.t === "attack")) continue;
+      if (!this.engaged(u) && !(u.order && u.order.t === "attack")) continue;
       const k = Math.floor(u.x / cell) * 4096 + Math.floor(u.y / cell);
       score.set(k, (score.get(k) ?? 0) + (u.data.supply ?? 1));
     }
@@ -10338,7 +10549,7 @@ class AI {
       if ((score.get(fk) ?? 0) >= bs * 0.5) bk = fk;
     }
     const kx = Math.floor(bk / 4096), ky = bk % 4096;
-    const inc = army.filter(u => Math.abs(Math.floor(u.x / cell) - kx) <= 1 && Math.abs(Math.floor(u.y / cell) - ky) <= 1 && (u.target != null || (u.order && u.order.t === "attack")));
+    const inc = army.filter(u => Math.abs(Math.floor(u.x / cell) - kx) <= 1 && Math.abs(Math.floor(u.y / cell) - ky) <= 1 && (this.engaged(u) || (u.order && u.order.t === "attack")));
     if (!inc.length) { this.fight = null; return; }
     const [fx, fy] = this.centroid(inc);
     this.fight = { x: fx, y: fy };
@@ -11160,7 +11371,10 @@ class CourtAI extends AI {
     // walks over and gives itself to the Bloom beside it, buying ~a minute, and a Lanternshroom is grown on that
     // Bloom to keep it for good.
     const g = this.g, me = this.pidx, p = g.players[me];
-    if ((g.tick + me * 11) % P20(40) !== 0) return;
+    // (every 2 s on a timer of its own: gated on a tick count, (tick + 11 * seat) % 60, it collided with think's own
+    // period and never ran for a normal Court in the second seat, nor for several other levels and seats)
+    if (g.tick < (this.bloom_t ?? 0)) return;
+    this.bloom_t = g.tick + P20(40);
     this.rescued = this.rescued || new Map();
     const pend = this.shroom_for;
     if (pend) {
