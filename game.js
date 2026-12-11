@@ -119,6 +119,8 @@ function initLobby() {
   $("mResume").onclick = () => toggleMenu(false);
   $("mManual").onclick = () => { toggleMenu(false); MANUAL.open(); };
   $("mPause").onclick = () => { if (soloGame()) toggleMenu(false, true); else { send({ t: "pause" }); toggleMenu(false); } };
+  $("mSettings").onclick = () => menuPage("settings");
+  $("mBack").onclick = () => menuPage("main");
   $("mFull").onclick = () => { goFullscreen(); toggleMenu(false); };
   $("mLock").onclick = () => { LOCK.setPref(!LOCK.pref); toggleMenu(true); };
   $("mView").onclick = () => { OV.toggle(); toggleMenu(true); };
@@ -881,10 +883,17 @@ function confirmClick(btn, label, fn) {
 }
 // against Automatons only (one human), opening the menu holds the game still
 function soloGame() { return !!(G && G.players && G.players.filter((p) => !p.ai).length === 1); }
+// the Field Office has two pages: the main one and Settings (Escape goes back one level)
+function menuPage(page) {
+  $("menuMain").classList.toggle("hidden", page !== "main");
+  $("menuSettings").classList.toggle("hidden", page !== "settings");
+  SFX.play("click", 0.7);
+}
 function toggleMenu(show, keepPaused) {
   const el = $("menu");
   if (show === undefined) show = el.classList.contains("hidden");
   const was = !el.classList.contains("hidden");
+  if (show && !was) { $("menuMain").classList.remove("hidden"); $("menuSettings").classList.add("hidden"); }
   el.classList.toggle("hidden", !show);
   if (G && !G.over && soloGame() && was !== show) send({ t: "menu", open: show, keep: !!keepPaused });
   if (show && G) {
@@ -1945,6 +1954,7 @@ addEventListener("keydown", (ev) => {
   const ctrl = ev.ctrlKey || ev.metaKey;
   if (k === "Alt") { G.keys.Alt = true; ev.preventDefault(); return; }        // held: every health bar shows
   if (k === "Shift") G.keys.Shift = true;                                      // held: queued orders show
+  if (k === "Escape" && !$("menu").classList.contains("hidden") && !$("menuSettings").classList.contains("hidden")) { ev.preventDefault(); menuPage("main"); return; }
   if (k === "F10" || (k === "Escape" && !$("menu").classList.contains("hidden"))) { ev.preventDefault(); toggleMenu(); return; }
   if (k === "F9") { ev.preventDefault(); G.netInfo = !G.netInfo; return; }
   if (code === "Backslash" && !ctrl && !ev.altKey && ev.shiftKey) {     // (testing) the oblique view's hour: day, dusk, night, the map's own
@@ -1966,14 +1976,19 @@ addEventListener("keydown", (ev) => {
   if (k === "Enter") { chat.classList.remove("hidden"); chat.focus(); ev.preventDefault(); return; }
   if (k.startsWith("Arrow")) { G.keys[k] = true; ev.preventDefault(); return; }
   if (k === "Escape") { if (G.mode) G.mode = null; else if (G.menu !== "main") G.menu = "main"; return; }
+  // a command-card hotkey of the current selection always wins over the camera and selection keys below
+  // (Q, Z, Space, Backspace, `, Tab and the digits), whatever key the data gives a command
+  if (!ctrl && !ev.altKey) {
+    const btn = currentButtons().find((b) => b && b.hotkey && b.hotkey !== "Escape" && b.hotkey.toLowerCase() === k.toLowerCase());
+    if (btn) { ev.preventDefault(); pressButton(btn, ev.shiftKey); return; }
+  }
   if (code === "Backquote") { ev.preventDefault(); selectIdleEngineer(ctrl); return; }
   if (k === "Tab") { ev.preventDefault(); G.subIdx = (G.subIdx || 0) + 1; G.cardSig = ""; selSound(); return; }
-  const cardHas = (key) => currentButtons().some((b) => b && b.hotkey === key);
-  if ((k === "q" || k === "Q") && !ctrl && !cardHas("Q")) {
+  if ((k === "q" || k === "Q") && !ctrl) {
     const kinds = new Set(mySelected().map(famKind));
     if (kinds.size) { setSel([...G.ents.values()].filter((e) => e.owner === G.me && kinds.has(famKind(e)) && !(e.fl & 16)).map((e) => e.id)); return; }
   }
-  if ((k === "z" || k === "Z") && !ctrl && !cardHas("Z")) { setSel(myArmy().map((e) => e.id)); return; }
+  if ((k === "z" || k === "Z") && !ctrl) { setSel(myArmy().map((e) => e.id)); return; }
   if (k === " " || k === "Backspace") {
     ev.preventDefault();
     // Space jumps to the latest attack alert (again: the one before), Backspace (or Space with none) to your halls
@@ -2007,9 +2022,6 @@ addEventListener("keydown", (ev) => {
     }
     return;
   }
-  if (ctrl || ev.altKey) return;
-  const btn = currentButtons().find((b) => b && b.hotkey && b.hotkey.toLowerCase() === k.toLowerCase());
-  if (btn) { ev.preventDefault(); pressButton(btn, ev.shiftKey); }
 });
 function setGroup(d) {
   G.groups[d] = [...G.sel].filter((id) => { const e = G.ents.get(id); return e && e.owner === G.me; });

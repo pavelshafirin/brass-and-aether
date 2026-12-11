@@ -276,6 +276,7 @@
     175
    ],
    "supply": 4,
+   "load": 8,
    "time": 64,
    "hp": 580,
    "armor": 8,
@@ -399,7 +400,7 @@
    ],
    "hotkey": "T",
    "capacity": 8,
-   "desc": "Armoured blimp carrying up to 8 supply of ground units. Right-click it with units, or right-click units with it, to load. Unload (U) at a spot, or click a passenger in the panel. Afterburner (B): a short burst of speed.",
+   "desc": "Armoured blimp carrying up to 8 supply of ground units: one Ironclad fills it (it counts as 8). Right-click it with units, or right-click units with it, to load. Unload (U) at a spot, or click a passenger in the panel. Afterburner (B): a short burst of speed.",
    "faction": "concord",
    "boost": {
     "mult": 1.7,
@@ -1165,6 +1166,7 @@
     600
    ],
    "supply": 8,
+   "load": 9,
    "time": 120,
    "hp": 3400,
    "armor": 10,
