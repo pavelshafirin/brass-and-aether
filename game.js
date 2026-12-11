@@ -3934,8 +3934,8 @@ function frame(now) {
   }
   const vis = (x, y, pad) => x + pad > vx0 && x - pad < vx0 + vw && y + pad > vy0 && y - pad < vy0 + vh;
 
-  // Bloom: a translucent, luminous living net laid over the ground, with rising spore motes (drawn under buildings
-  // and units; only the part on screen, as the layer is as big as the map)
+  // Bloom: a luminous living net and wash laid over the ground, outlined by a rim on its true edge, with rising spore
+  // motes (drawn under buildings and units; only the part on screen, as the layer is as big as the map)
   if (G.bloomVer) {
     if (G.bloomDrawn !== G.bloomVer) { G.bloomDrawn = G.bloomVer; G.bloomLayer = R.bloomLayer(G.bloomCanvas, G.w, G.h, T, G.seed, G.terrainCanvas); }
     if (sw > 0 && sh > 0) R.bloomDraw(ctx, G.bloomLayer, T, sx, sy, sw, sh, now);
@@ -4219,6 +4219,19 @@ function frame(now) {
     const [tx, ty] = placementOrigin(kind, mwx, mwy);
     const ok = canPlace(kind, tx, ty);
     if (D.buildings[kind].aura) auraRing((tx + s / 2) * T, (ty + s / 2) * T, D.buildings[kind].aura.radius * T, true, t);   // where the new Tenement's bonus will reach
+    // Court buildings grow only on their owner's Bloom: round the cursor each free tile of it is marked (a faint
+    // square, fading with distance), so exactly where the building may stand reads at a glance
+    if (D.buildings[kind].needsBloom) {
+      const RAD = 7, cx = tx + s / 2, cy = ty + s / 2, mine = G.me + 1;
+      ctx.lineWidth = 1;
+      for (let y = Math.max(0, Math.floor(cy - RAD)); y < Math.min(G.h, Math.ceil(cy + RAD)); y++) for (let x = Math.max(0, Math.floor(cx - RAD)); x < Math.min(G.w, Math.ceil(cx + RAD)); x++) {
+        const d = Math.hypot(x + 0.5 - cx, y + 0.5 - cy), j = y * G.w + x;
+        if (d > RAD || G.bloom[j] !== mine || G.blocked[j]) continue;
+        const a = Math.min(1, 1.4 * (1 - d / RAD));
+        ctx.fillStyle = `rgba(150,255,180,${0.12 * a})`; ctx.fillRect(x * T + 2, y * T + 2, T - 4, T - 4);
+        ctx.strokeStyle = `rgba(200,255,210,${0.4 * a})`; ctx.strokeRect(x * T + 2.5, y * T + 2.5, T - 5, T - 5);
+      }
+    }
     ctx.globalAlpha = 0.55;
     if (OV.on && OV.hasBld(kind)) OV.drawBuilding(ctx, { kind, ox: tx, oy: ty, w: s, id: 0, face: 0 }, myColor(G.me), now, { ghost: true });
     else { ctx.save(); ctx.translate(tx * T, ty * T); R.building(ctx, kind, myColor(G.me), s * T, t, { face: 0, fl: 0 }); ctx.restore(); }
@@ -4319,6 +4332,22 @@ function drawMinimap(now) {
   mctx.drawImage(G.mmBase, 0, 0);
   minimapLive(now, s);
 }
+// The Bloom on the minimap: its colour over the ground, and a pale rim a pixel wide just outside its edge, so its
+// extent reads at that size (redrawn only when the Bloom changes, then one copy per minimap)
+function minimapBloom() {
+  if (G.mmBloomC && G.mmBloomV === G.bloomVer) return G.mmBloomC;
+  if (!G.mmBloomC) { G.mmBloomC = document.createElement("canvas"); G.mmBloomC.width = G.mmBloomC.height = 200; }
+  G.mmBloomV = G.bloomVer;
+  const g = G.mmBloomC.getContext("2d"), m = G.bloomCanvas;
+  g.globalCompositeOperation = "source-over"; g.globalAlpha = 1; g.imageSmoothingEnabled = true;
+  g.clearRect(0, 0, 200, 200);
+  for (const [dx, dy] of [[-1, 0], [1, 0], [0, -1], [0, 1]]) g.drawImage(m, dx, dy, 200, 200);    // grown by a pixel...
+  g.globalCompositeOperation = "source-atop"; g.fillStyle = "rgba(255,236,255,.5)"; g.fillRect(0, 0, 200, 200);
+  g.globalCompositeOperation = "destination-out"; g.drawImage(m, 0, 0, 200, 200);                    // ...less itself: the rim
+  g.globalCompositeOperation = "destination-over"; g.globalAlpha = 0.6; g.drawImage(m, 0, 0, 200, 200);
+  g.globalCompositeOperation = "source-over"; g.globalAlpha = 1;
+  return G.mmBloomC;
+}
 function minimapBase(mctx, s) {
   mctx.setTransform(1, 0, 0, 1, 0, 0);
   mctx.clearRect(0, 0, 200, 200);
@@ -4335,7 +4364,7 @@ function minimapBase(mctx, s) {
   tc.globalCompositeOperation = "source-over";
   mctx.drawImage(G.mmTmp, 0, 0);
   mctx.drawImage(G.unexCanvas, 0, 0, 200, 200);
-  if (G.bloomVer) { mctx.globalAlpha = 0.55; mctx.drawImage(G.bloomCanvas, 0, 0, 200, 200); mctx.globalAlpha = 1; }
+  if (G.bloomVer) mctx.drawImage(minimapBloom(), 0, 0);
   for (const e of G.ents.values()) {
     if (!e.isRes || !entVisible(e)) continue;                  // blind maps: only resources already scouted
     mctx.fillStyle = e.kind === "coal" ? "#111" : "#5ff3e0";
