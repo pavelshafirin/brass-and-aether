@@ -3293,7 +3293,7 @@ function drawBld(e, now, t, dt) {
     else for (let i = 0; i < 3; i++) R.circle(ctx, s * (0.2 + 0.3 * i), s - 6 - Math.sin(t * 3 + i) * 3, 3, "rgba(170,240,150,.7)");
   } else {
     if (e.fl & (1 << 16)) ctx.globalAlpha = e.owner === G.me ? 0.5 : 0.35 + 0.2 * Math.sin(t * 8);
-    R.setShotAge(e.fireT ? (performance.now() - e.fireT) / 1000 : 99); bossDraw(e);
+    R.setShotAge(OV.shotAgeOf(e, performance.now())); bossDraw(e);
     // fl 64 = producing / researching (not while paused for supply): each building shows its own working cue;
     // qk / qp: what it is making and how far along; wl: a temporary building's remaining life (Thornwall grows / withers)
     let wq = e.extra && e.extra.q && !e.extra.qw ? e.extra.q[0] : null;
@@ -3505,7 +3505,7 @@ function drawUnitBody(ctx, e, col, now, t, flash) {
     ctx.translate(Math.sin(t * 13 + e.id) * 0.8, 0);
   }
   if ((e.fl & (1 << 19)) && e.owner === G.me && !D.units[e.kind].mites) ctx.globalAlpha = 0.55;      // your own decoys look ghostly (only to you)
-  R.setShotAge(e.fireT ? (performance.now() - e.fireT) / 1000 : 99); bossDraw(e);
+  R.setShotAge(OV.shotAgeOf(e, performance.now())); bossDraw(e);
   if (e.kind === "behemoth") R.setRiderAge(e.riderT ? (performance.now() - e.riderT) / 1000 : 99);
   R.unit(ctx, e.kind, col, e.anim + e.id, e.fl, t + e.id * 0.37, e.turret != null ? e.turret - e.face : 0);
   if (flash) hitFlash(e, col, now, t);
@@ -3740,7 +3740,7 @@ function drawAir(air, now, t, dt) {
     }
     ctx.save(); ctx.translate(e.x + jx, e.y - ly + bob); ctx.scale(1, R.TILT); ctx.rotate(e.face);
     if (e.kind === "roc" && (e.fl & (1 << 18))) ctx.scale(0.86, 0.86);
-    R.setShotAge(e.fireT ? (performance.now() - e.fireT) / 1000 : 99); bossDraw(e);
+    R.setShotAge(OV.shotAgeOf(e, performance.now())); bossDraw(e);
     if (e.aaT) {
       // the anti-air turret turns quickly toward its mark (angle kept relative to the hull), back to the bow when idle
       const goal = now - e.aaT < 4000 ? e.aaA - e.face : 0; if (e.aaRel == null) e.aaRel = 0;

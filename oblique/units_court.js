@@ -1378,7 +1378,7 @@
     state: (e, now) => {
       const ab = e.ab || {};
       if (ab.flight) return { pose: "rise", f: (now / 1000 / 1.1) % 1 };
-      if (e.roarT && now - e.roarT < 1400) return { pose: "roar", f: (now - e.roarT) / 1400 };
+      if (e.roarT && now - e.roarT < 1400) return { pose: "roar", f: (now - e.roarT) / 1400, t0: e.roarT };
       const inf = ab.inferno && ab.inferno[0];
       if (inf != null) { if (e._infC != null && inf > e._infC + 1) e._infT = now; e._infC = inf; }
       if (e._infT && now - e._infT < 1600) return { pose: "inferno", f: (now - e._infT) / 1600 };
@@ -2071,8 +2071,8 @@
     state: (e, now) => {
       const ab = e.ab || {}, wf = ab.wf;
       if (wf && wf[0] != null) { if (e._wf0 != null && wf[0] + 0.05 < e._wf0) e._mainT = now - wf[0] * 1000; e._wf0 = wf[0]; }
-      if (e._mainT && now - e._mainT < 1200) return { pose: "attack", f: (now - e._mainT) / 1200 };
-      if (e.odT && now - e.odT < 1200) return { pose: "overdrive", f: (now - e.odT) / 1200 };
+      if (e._mainT && now - e._mainT < 1200) return { pose: "attack", f: (now - e._mainT) / 1200, t0: e._mainT };
+      if (e.odT && now - e.odT < 1200) return { pose: "overdrive", f: (now - e.odT) / 1200, t0: e.odT };
       if (e.fl & 1) return { pose: "walk", f: ((e.walk || 0) / LS_STRIDE + e.id * 0.13) % 1 };     // (the ground covered: game.js walked())
       return { pose: "idle", f: ((now / 1000 + e.id * 0.61) / 2.4) % 1 };
     },

@@ -99,7 +99,7 @@ zoom steps), never per game frame, so detail is cheap at run time; keep frame co
 | `castPose` | the pose a cast plays (default `"cast"` or the first non-standard pose) |
 | `casts` | `{ abilityName: poseName }`: a pose per ability (the sim's `cast` event names it: `e.castAb`), e.g. `{ thornwall: "wall", bloomheal: "bloom" }` |
 | `poses.morph` | played instead of `death` when a Sprig gives itself to a building or to the Bloom (`e.morph`) |
-| `state(e, now)` | optional: `{ pose, f }` or null, the art's own choice of pose from the entity's state, tried first (bosses: a roar, a take-off, which of several guns fired) |
+| `state(e, now)` | optional: `{ pose, f }` or null, the art's own choice of pose from the entity's state, tried first (bosses: a roar, a take-off, which of several guns fired); `t0` (ms, when the pose began) lets a one-off pose be cut short when the unit sets off, like an attack or a cast (see Poses) |
 | `muzzleAt(e, weapon, x1, y1, x2, y2)` | optional: `[x, y, z]` (map point and height) or null, for art with several guns that turn on their own (the shot's ends say which fired) |
 | `live(p, s)` | optional per-frame drawing over the sprite (`s.now`, `s.e`); use sparingly |
 | `lights(s)` | optional: the unit's lights at dusk and night (see Light), in its local frame; `s` as for `live` (pose, `f`, `t`, `col`, `dir`, `v`, `now`, `e`) |
@@ -113,6 +113,11 @@ zoom steps), never per game frame, so detail is cheap at run time; keep frame co
   the bowstring released, the jaws closing there, then recover over `dur`. Until the weapon's cooldown has passed the
   unit holds the attack pose's last frame (aiming), so draw that as the ready stance.
 * casts: the `cast` event sets `e.castT`; the cast pose plays once.
+* **setting off**: a unit that starts moving after an attack or a cast began (a move order straight after a shot or a
+  spell) doesn't finish the pose in place: its rest runs out over 0.15 s (`HURRY`, view.js `hurry`) and the walk takes
+  over. A unit already moving when it fired plays the pose through. Draw only the body's motion in a pose and leave
+  what it throws off (flashes, smoke, projectiles, rings) to the game's effects, which run on regardless. The top-down
+  art sees the same through the shot age (`OV.shotAgeOf`).
 * `death`: plays where the unit fell (the client keeps the corpse 1.6 s, fading), then the ground keeps the usual mark.
 
 **Muzzles**: in the attack pose call `p.mark("muzzle", x, y, z)` at the weapon's tip (and another name per extra weapon,
