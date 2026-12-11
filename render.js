@@ -2200,9 +2200,21 @@ const R = (() => {
     const moving = fl & 1, firing = fl & 2;
     if (kind === "sprig") {
       // a small bark-skinned wood-sprite in a hood of the owner's colour, a wicker basket on its back
-      const s0 = moving ? Math.sin(t * 15) * 2.4 : 0, h = hit(0.3), wd = wind(cdOf("sprig"), 0.45);
-      line(ctx, 0, -2.2, s0, -4.6, "#3e2c1c", 1.2); line(ctx, 0, 2.2, -s0, 4.6, "#3e2c1c", 1.2);
-      ctx.save(); if (moving) ctx.rotate(-Math.sin(t * 15) * 0.12); ctx.translate(h * 1.8 - wd * 0.6, 0);   // scampering waddle; hops into a jab
+      // it floats: no legs, a soft shadow on the ground apart from the body, which bobs slowly over it and sways as it
+      // drifts, a wisp of root and light trailing behind (the bob: anim, about 1.2 a second on the move)
+      const h = hit(0.3), wd = wind(cdOf("sprig"), 0.45), bob = Math.sin(anim * (moving ? 7.5 : 2.9)), lift = 3.2 + bob * 0.8;
+      // (the art turns with the unit: "down the screen" in its own frame, for the shadow and the lift)
+      const m = ctx.getTransform(), dl = Math.hypot(m.c, m.a) || 1, dx = -m.c / dl, dy = m.a / dl;
+      ctx.fillStyle = `rgba(0,0,0,${0.24 - bob * 0.05})`; ctx.beginPath(); ctx.arc(dx * 1.5, dy * 1.5, 3.6 - bob * 0.3, 0, TAU); ctx.fill();   // the shadow
+      circle(ctx, dx * 1.5, dy * 1.5, 5.4, "rgba(160,230,130,.12)");                                    // its light on the ground
+      ctx.save(); ctx.translate(-dx * lift, -dy * lift);
+      const tw = moving ? Math.sin(anim * 7.5 - 0.6) * 1.4 : Math.sin(anim * 2.9 + 1) * 0.6;           // the wisp, swinging behind
+      const tx = -6.5 + dx * lift * 0.8, ty = tw + dy * lift * 0.8;                                   // its tip hangs toward the ground
+      ctx.strokeStyle = "#3e2c1c"; ctx.lineCap = "round"; ctx.lineWidth = 2.2; ctx.beginPath(); ctx.moveTo(-1.5, 0); ctx.quadraticCurveTo(-4.5, tw * 0.5, tx, ty); ctx.stroke();
+      ctx.lineWidth = 0.8; ctx.strokeStyle = "#5c7a3a"; ctx.beginPath(); ctx.moveTo(-2, -0.4); ctx.quadraticCurveTo(-4.8, tw * 0.5 - 0.4, tx, ty - 0.3); ctx.stroke();
+      ctx.lineCap = "butt";
+      circle(ctx, tx, ty, 2.6, "rgba(160,240,120,.3)"); circle(ctx, tx, ty, 1.2, "rgba(230,255,200,.95)");
+      ctx.save(); if (moving) ctx.rotate(-Math.sin(anim * 7.5) * 0.1); ctx.translate(h * 1.8 - wd * 0.6, 0);   // swaying as it drifts; darts into a jab
       circle(ctx, -4.4, 0, 3.6, org(ctx, -4.4, 0, 3.6, "#9a7a4a"), "#3a2812", 0.7);                            // basket
       ctx.strokeStyle = "rgba(50,34,14,.6)"; ctx.lineWidth = 0.5;
       for (let k = -2; k <= 2; k++) { ctx.beginPath(); ctx.moveTo(-4.4 + k * 1.2, -3.3); ctx.lineTo(-4.4 + k * 1.2, 3.3); ctx.stroke(); }
@@ -2215,6 +2227,7 @@ const R = (() => {
       circle(ctx, 1.3, 0, 2.5, org(ctx, 1.3, 0, 2.5, shade(col, -0.2)), shade(col, -0.6), 0.5);                  // team hood
       ellipse(ctx, 3.1, 0, 0.8, 1.3, "#8a6a48");
       ctx.fillStyle = "#4a6232"; ctx.beginPath(); ctx.ellipse(-0.4, 0, 1, 2.4, 0, 0, TAU); ctx.fill();            // leafy crest
+      ctx.restore();
       ctx.restore();
       return;
     }

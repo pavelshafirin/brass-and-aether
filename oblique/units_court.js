@@ -124,16 +124,22 @@
   // cycle a foot is down), set so the legs go round about 1.4 to 1.6 times a second at the unit's speed; bob: the
   // hips' rise and fall on the run, lowest as each foot is under the body
   const RUN = { archer: { A: 6.2, duty: 0.25 }, sentinel: { A: 6.2, duty: 0.27 }, veilblade: { A: 5.8, duty: 0.23 }, stormcaller: { A: 6.0, duty: 0.3 },
-    oracle: { A: 5.0, duty: 0.26 }, sprig: { A: 3.8, duty: 0.25 } };
+    oracle: { A: 5.0, duty: 0.26 } };
+  // the Sprig floats (no feet): its walk cycle is one slow bob and sway, a cycle every SPRIG_FLOAT px (real) of way,
+  // about 1.2 a second at its speed
+  const SPRIG_FLOAT = 78;
   const runStride = (k, sc) => OB.runStride(RUN[k].A, RUN[k].duty, sc);
   const runHip = (q, k, b) => -(b || 0.6) + (b || 0.6) * OB.runBob(q.ph, RUN[k].duty);
 
   // ------------------------------------------------------------------ Sprig: worker (melee; gathers; Bloomseed)
-  // a small bark-skinned wood-sprite in a hood of the owner's colour with a leafy crest, twiggy limbs, a wicker
+  // a small bark-skinned wood-spirit in a hood of the owner's colour with a leafy crest, twiggy arms, a wicker
   // basket on its back (coal lumps or a glow of aether in it when carrying: variant "c" / "a") and a little sickle.
-  // Scampers; works at a seam or vent hacking and gathering (pose work, while fl 64); attack: hacks across at f 0;
-  // morph (it gives itself to a building or the Bloom): roots grow from its feet and it sinks into the ground in a
-  // swirl of green light; death: crumbles into leaves and light.
+  // It has no legs: it floats a hand's breadth over the ground on a tapering wisp of root that ends in a bead of
+  // light, bobbing slowly, leaning into its way and swaying as it drifts, the wisp trailing behind (its shadow,
+  // thrown from the body, lies apart on the ground under it, with the soft light of the bead). Works at a seam or
+  // vent hacking and gathering (pose work, while fl 64); attack: hacks across at f 0; morph (it gives itself to a
+  // building or the Bloom): roots grow from the wisp and it sinks into the ground in a swirl of green light; death:
+  // crumbles into leaves and light.
   function sprig(p, s) {
     const q = pose(s), mv = q.mv, th = q.ph * TAU, col = s.col, hood = sh(col, -0.12), bark = "#6a5236", barkD = "#3e2c1c";
     const dead = q.dead >= 0, morph = s.pose === "morph", work = s.pose === "work", wf = work ? s.f : 0;
@@ -141,23 +147,24 @@
     if (dead) fade(p, q.dead, 14);
     if (morph) {                                                                  // sinking into the ground it gives itself to
       const f = s.f, sink = ramp(f, 0.2, 1);
-      for (let i = 0; i < 7; i++) {                                               // roots spreading from its feet
+      for (let i = 0; i < 7; i++) {                                               // roots spreading from the tip of its wisp
         const a = i / 7 * TAU + 0.4, L = 2 + ramp(f, 0, 0.5) * 7;
         p.chain([[0, 0, 0.3], [Math.cos(a) * L * 0.5, Math.sin(a) * L * 0.5, 0.6], [Math.cos(a + 0.3) * L, Math.sin(a + 0.3) * L, 0.2]], 0.7, 0.2, barkD, { dp: [Math.cos(a) * 3, Math.sin(a) * 3, 0] });
       }
       p.tr(0, 0, -11 * sink); p.sc(1, 1, 1 - 0.3 * sink);
     }
-    const hop = mv ? 1.0 + runHip(q, "sprig", 0.7) : 0, waddle = mv ? Math.sin(th) * 0.08 : 0;
-    const hipZ = 6.2 + hop - (work ? 1.2 * bump(wf, 0, 1) + 0.6 : 0);
-    for (const sd of [-1, 1]) {                                                   // twiggy legs, big root feet
-      let [fx, fz] = mv ? OB.runFoot(q.ph + (sd > 0 ? 0.5 : 0), RUN.sprig.A, 2.6, RUN.sprig.duty) : [work ? (sd < 0 ? 1.6 : -1.2) : sd * 0.3, 0];
-      if (mv) fx -= RUN.sprig.A * 0.15;
-      const hip = [0, sd * 1.3, hipZ], foot = [fx, sd * 1.8, fz + 0.6];
-      limb(p, hip, foot, 3.4, 3.3, [1, 0, 0.1], 0.7, 0.6, barkD, bark);
-      p.ell(foot[0] + 0.6, foot[1], foot[2] - 0.2, 1.4, 0.8, 0.55, barkD);
-      p.cap(foot[0] + 1.6, foot[1], foot[2] - 0.4, foot[0] + 2.4, foot[1] + sd * 0.6, foot[2] - 0.6, 0.25, barkD, { r1: 0.08, ol: false });
-    }
-    p.push(); p.tr(0, 0, hipZ); p.rx(waddle); p.ry(mv ? 0.18 : work ? 0.35 * bump(wf, 0, 1) + 0.15 : 0);
+    // the bob: one slow rise and fall a cycle (idle 2.2 s, on the move one per SPRIG_FLOAT px), lower over its work
+    const bobT = mv ? th : work ? wf * TAU : s.f * TAU, bob = Math.sin(bobT) * (mv ? 0.8 : 0.55);
+    const hipZ = 7.0 + bob - (work ? 1.1 * bump(wf, 0, 1) : 0), sway = mv ? Math.sin(th) * 0.14 : Math.sin(bobT + 1) * 0.05;
+    // the wisp: a twist of root tapering to a bead of light, trailing behind and swinging the other way to the body
+    const trail = mv ? -2.6 : 0, wy = mv ? -Math.sin(th - 0.6) * 1.1 : Math.sin(bobT + 1) * 0.4, tipZ = 2.2 + bob * 0.4;
+    const wisp = [[0.1, 0, hipZ + 0.4], [-0.3 + trail * 0.3, wy * 0.35, hipZ - 1.8], [-0.7 + trail * 0.7, wy * 0.75, (hipZ + tipZ) / 2 - 0.8], [-0.9 + trail, wy, tipZ]];
+    p.chain(wisp, 1.45, 0.22, barkD);
+    p.chain([wisp[1], wisp[2], wisp[3]].map(([x, y, z]) => [x + 0.35, y + 0.2, z + 0.2]), 0.5, 0.12, "#5c7a3a", { ol: false });   // a green shoot along it
+    p.glow(-0.9 + trail, wy, tipZ - 0.2, 1.9, "#d8ffb0", 0.9, { db: 20 });
+    p.glow(-0.9 + trail, wy, tipZ - 0.2, 3.6, "#9fe080", 0.35, { db: 19 });
+    p.glow(trail * 0.5, wy * 0.5, 0.2, 4.6, "#9fe080", 0.12 + 0.05 * Math.sin(bobT), { db: -5 });   // its light on the ground
+    p.push(); p.tr(0, 0, hipZ); p.rx(sway); p.ry(mv ? 0.3 : work ? 0.35 * bump(wf, 0, 1) + 0.15 : 0.04);
     // the basket on its back, woven, with what it carries
     p.push(); p.tr(-2.9, 0, 4.0); p.ry(-0.2);
     p.vcyl(0, 0, -2.6, 2.4, 2.1, "#9a7a4a", { r1: 2.5, mat: { name: "wicker", a: 0.9 }, top: "#3a2812", ao: 0.5, dp: [-1, 0, 0] });
@@ -205,7 +212,7 @@
     }
     if (dead) motes(p, q.dead, col, 12, 12, 3, "#7aa04a");
   }
-  OB.unit("sprig", { draw: sprig, sc: 1.25, top: 11, hit: 6, stride: runStride("sprig", 1.25), variant: (e) => e.fl & 4 ? "c" : e.fl & 8 ? "a" : "", over: { c: "back", a: "back" },
+  OB.unit("sprig", { draw: sprig, sc: 1.25, top: 12, hit: 6.5, stride: SPRIG_FLOAT, variant: (e) => e.fl & 4 ? "c" : e.fl & 8 ? "a" : "", over: { c: "back", a: "back" },
     state: (e, now) => (e.fl & 64) && !(e.fl & 1) && !(e.fireT && now - e.fireT < 1500) ? { pose: "work", f: (now / 1000 / 0.8 + e.id * 0.31) % 1 } : null,
     poses: { idle: { n: 4, dur: 2.2, loop: true }, walk: { n: 12, loop: true }, attack: { n: 4, dur: 0.6 }, work: { n: 4, dur: 0.8, loop: true }, death: { n: 5, dur: 1.0 }, morph: { n: 6, dur: 1.4 } } });
 
