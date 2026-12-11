@@ -2493,8 +2493,8 @@ Object.assign(Game.prototype, {
       if (!t || t.is_res) {
         return;
       }
-      for (const b of blds) {                // towers can be told what to shoot
-        if (b.data.dmg && b.done && this.can_hit(b, t)) {
+      for (const b of blds) {                // towers can be told what to shoot, but never themselves
+        if (b !== t && b.data.dmg && b.done && this.can_hit(b, t)) {
           b.target = t.id;
           b.forced = true;
         }
