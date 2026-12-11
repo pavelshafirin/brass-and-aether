@@ -230,10 +230,20 @@ night in the oblique view, by day nothing runs:
   stays above 40 ms for 5 s it drops to Simple, and later to Off if it stays slow. It never climbs back within a game
   (`LIGHT.reset()` at the start of the next). The button shows the level in use: "Lighting: Auto (Simple)".
 
-Measured in headless (software-rendered) Firefox at 1440x900 on a busy 4-player night game: Full spends about 6.5-9 ms
-a frame in the light, its largest part the one full-screen multiply (a cost a GPU-composited browser mostly does not
-pay); Simple about 3 ms; Off none. Lights off the screen are skipped; the ground's darkening is baked into the terrain
-once, not drawn every frame.
+Measured in headless (software-rendered) Firefox at 1440x900 on a busy 4-player night game: Full spends about 3-5 ms
+a frame in the light (it was 6.5-9 before the map was kept, see below); Simple about 3 ms; Off none.
+Lights off the screen are skipped; the ground's darkening is baked into the terrain once, not drawn every frame.
+
+**The multiply, kept.** Drawing the light map and stretching it over the whole screen with smoothing was most of
+Full's cost (the stretch alone ~4-5 ms a frame on a software canvas; the multiply itself about 1 ms). Now the map and
+its stretched copy are kept, and the copy is multiplied over the world in one 1:1 draw. While the view stands still,
+this frame's lights are compared with the last frame's: each light that appeared, went or changed (moved, flickered,
+faded) marks its box dirty, and only those boxes of the map are drawn again and only the tiles round them stretched
+again (usually a few percent of the screen). When the view moves, the map is drawn whole and read back (small), and
+the tiles with any light in them are stretched while the rest are filled with the ambient colour (or, with light
+nearly everywhere, the map is stretched straight onto the screen as before). The pixels are those of drawing and
+stretching the whole map, within one level of rounding (`LIGHT.timing()`: `litTiles`, `redoTiles`, `partial`).
+`?lighttiles=0` in the URL (or `LIGHT.tiles = false`) draws and stretches the whole map every frame, as before.
 
 ## The height budget
 
