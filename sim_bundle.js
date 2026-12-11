@@ -9425,7 +9425,8 @@ class AI {
     let best = null, bd = 1e18;
     for (const k of this.known.values()) {
       if (k.kind === "mine" || k.kind === "thornwall" || !this.hostile(k.owner)) continue;
-      const d = Math.hypot(k.x - cx, k.y - cy) * (k.th ? (this.finishing ? 0.5 : 0.8) : 1) + (k.def ? 5 * T : 0);
+      if (this.stall && this.stall.skip.get(k.id) > now) continue;          // (one the army could not hurt: see stalled)
+      const d = Math.hypot(k.x - cx, k.y - cy) * (k.th ? 0.8 : 1) + (k.def ? 5 * T : 0);
       if (d < bd) { bd = d; best = k; }
     }
     if (best) { this.search_t = null; return best; }
@@ -9457,7 +9458,7 @@ class AI {
   // Is every enemy still in the game beaten? Beaten: none of its town halls is left that we know of (and we have
   // looked where it started), and the army it showed lately is small beside ours; or, from 10:00, it has shown hardly
   // any army for two minutes and holds two halls at most (any number, while our army is very big). Then the army
-  // finishes the game: it sets out with what it has, makes for the town halls, presses on, sends a strike group at a
+  // finishes the game: it sets out with what it has, presses on, sends a strike group at a
   // second hall and parties to hunt down the buildings left (a player with no halls hid a Barracks and a few
   // Tenements in a corner while two armies of 150 supply walked round).
   finish_check(fsup) {
@@ -9835,6 +9836,13 @@ class AI {
     if (sk.regroup && this.regroup_think(field, c, lf, home, go)) return;
     const air = field.every(u => u.air);
     const d = Math.hypot(tgt.x - c[0], tgt.y - c[1]);
+    this.stalled(tgt, d, lf.length > 0);
+    if (this.stall.skip.size && tgt.id != null && d < 16 * T) {
+      // (those still shooting a building the army gave up on are sent at the new target: on attack-move they would
+      // pick the old one again on the way)
+      const st = field.filter(u => u.target != null && this.stall.skip.get(u.target) > now && (u.data.targets ?? "both") !== "air");
+      if (st.length) this.cmd({ c: "attack", ids: st.map(u => u.id), tid: tgt.id });
+    }
     const need = air ? 0 : this.need_width(core.length ? core : field);
     const cp = d < 12 * T ? null : this.choke_point(field, core.length ? core : field, c, tgt, need, mp);
     const [wx, wy] = cp || (d < 12 * T ? [tgt.x, tgt.y] : this.advance_point(c[0], c[1], tgt.x, tgt.y, 9, air, need));
@@ -10123,6 +10131,18 @@ class AI {
 
   centroid(units) {
     return [sum(units, u => u.x) / units.length, sum(units, u => u.y) / units.length];
+  }
+
+  // An army that has stood at its target building, unopposed, for a minute and a half with the building above half its
+  // health (out of reach, or something keeps it whole) goes for the others for three minutes: it stood beside one
+  // town hall for a quarter of an hour while a tower a few tiles off, which it could have razed, kept the game going.
+  stalled(tgt, d, fighting) {
+    const g = this.g, now = g.tick;
+    const st = this.stall = this.stall || { id: null, t0: 0, skip: new Map() };
+    const b = tgt.id != null && d < 12 * T ? g.ents.get(tgt.id) : null;
+    if (!b || b.dead) { st.id = null; return; }
+    if (st.id !== b.id || fighting) { st.id = b.id; st.t0 = now; return; }     // (the clock runs while no enemy is near)
+    if (now - st.t0 > TICKS(90) && b.hp > b.maxhp * 0.5) { st.skip.set(b.id, now + TICKS(180)); st.id = null; }
   }
 
   // The middle of an attacking army's main body: the biggest group of it (by supply within 12 tiles), and the one it
