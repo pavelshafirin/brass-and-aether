@@ -111,7 +111,7 @@ const AUD = (() => {
     if (/^(sel|mov|chg)_/.test(name)) return ["voice", -27];
     if (/^b_/.test(name)) return ["building", -23];
     if (/^build_/.test(name)) return ["construction", -29];
-    if (/^(cannon|sniper|snipe|bolt|atk_dreadnought|atk_landship|die_building|die_grove|die_landship|die_dragon|emerge_|roar)/.test(name)) return ["big", -15];
+    if (/^(cannon|sniper|snipe|bolt|atk_dreadnought|atk_landship|atk_cannontower|die_building|die_grove|die_landship|die_dragon|emerge_|roar)/.test(name)) return ["big", -15];
     if (/^(rifle|autocannon|rocket|mortar|stomp|atk_walker|die_mech|die_air|overdrive|touchdown|dragonfire|breath|flame|boom|entangle|wardbreak|takeoff|lightning)/.test(name)) return ["medium", -20];
     if (/^(victory|defeat)$/.test(name)) return ["stinger", -16];
     if (/^(alarm_|alert)/.test(name)) return ["alarm", -18];
