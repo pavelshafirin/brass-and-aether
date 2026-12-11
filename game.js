@@ -532,7 +532,7 @@ function startGame(m) {
     ents: new Map(), sel: new Set(), groups: {}, lastGroup: { d: -1, t: 0 },
     cam: { x: 0, y: 0, z: 1 }, camInit: false,
     vis: new Uint8Array(w * h), visAir: new Uint8Array(w * h), explored: new Uint8Array(w * h), blocked: new Uint8Array(w * h),
-    ghosts: new Map(), particles: [], shots: [], decals: [], dying: [], markers: [], pings: [], targets: [], beams: [], bolts: [], storms: [], subIdx: 0,
+    ghosts: new Map(), particles: [], shots: [], decals: [], dying: [], markers: [], pings: [], targets: [], beams: [], bolts: [], storms: [], fields: [], subIdx: 0,
     mode: null, menu: "main", pl: null, tick: 0, snapT: 0, over: false,
     keys: {}, mouse: { x: innerWidth / 2, y: innerHeight / 2, in: false, canvas: false }, drag: null, pan: null, lastClick: { t: 0, id: 0 },
     lastAttackAlert: -99999, hover: null, cardSig: "", idleIdx: 0, hallIdx: 0,
@@ -1072,6 +1072,7 @@ function onSnap(m) {
   }
   G.snapT = now; G.lastK = m.k;
   if (m.co) coopSnap(m.co);
+  if (m.fd) thornFields(m.fd, now);
   for (const ev of m.ev) handleEvent(ev);
   computeFog();
   TRACKS.fromSnap(m, G, isAlly);            // tracks in the snow: ours from our units, the enemy's from m.tr (tracks.js)
@@ -1433,6 +1434,12 @@ function bigHit(x, y, r, tid) {
     if (Math.abs(e.x - x) < rr && Math.abs(e.y - y) < rr && Math.hypot(e.x - x, e.y - y) < rr && entVisible(e)) e.hitT = now;
   }
 }
+// Thornwalls (snapshot.fd: [id, x, y, r, ms left, ms in all, owner], sent when the list changes): kept with the page's
+// own clock (born, end) so they grow and wither smoothly between messages
+function thornFields(fd, now) {
+  const old = new Map(G.fields.map((f) => [f.id, f]));
+  G.fields = fd.map(([id, x, y, r, left, dur, owner]) => ({ id, x, y, r, dur, owner, end: now + left, born: old.has(id) ? old.get(id).born : now - (dur - left) }));
+}
 function handleEvent(ev) {
   if (ev[0] === "coop") return coopEvent(ev);
   const now = performance.now();
@@ -1545,6 +1552,18 @@ function handleEvent(ev) {
   } else if (ev[0] === "chain") {
     const [, x1, y1, x2, y2] = ev;
     if (isVisible(x1, y1) || isVisible(x2, y2)) { G.shots.push({ w: "chainArc", x1, y1, x2, y2, t0: now, dur: 220 }); sfxAt("chain", x2, y2); }
+  } else if (ev[0] === "fieldup" || ev[0] === "fieldbreak" || ev[0] === "fieldgone") {
+    // a Thornwall springs up, is trampled by something massive, or withers away (the field itself: G.fields)
+    const [kind, x, y, r] = ev;
+    if (!isVisible(x, y)) return;
+    const n = kind === "fieldbreak" ? 26 : kind === "fieldup" ? 14 : 8;
+    for (let i = 0; i < n; i++) {
+      const a = Math.random() * R.TAU, rr = r * (0.85 + Math.random() * 0.25), sp = kind === "fieldbreak" ? 40 + Math.random() * 60 : 10 + Math.random() * 25;
+      addP({ type: "spark", x: x + Math.cos(a) * rr, y: y + Math.sin(a) * rr, vx: Math.cos(a) * sp, vy: Math.sin(a) * sp - 12, life: 0, max: kind === "fieldbreak" ? 0.8 : 0.6,
+             col: kind === "fieldup" ? (i % 2 ? "190,255,170" : "120,190,80") : (i % 2 ? "120,96,50" : "90,110,50") });
+    }
+    if (kind === "fieldbreak") { for (let i = 0; i < 5; i++) { const a = Math.random() * R.TAU; smoke(x + Math.cos(a) * r, y + Math.sin(a) * r, 4, false, 0, -8); } sfxAt("die_thornwall", x, y); }
+    else if (kind === "fieldup") sfxAt("b_thornwall", x, y);
   } else if (ev[0] === "entangle") {
     const [, x, y, r] = ev;
     if (isVisible(x, y)) { G.decals.push({ x, y, r, t: now, life: 4000, kind: "vines" }); sfxAt("entangle", x, y); }
@@ -1596,13 +1615,7 @@ function handleEvent(ev) {
     if (OV.on && was && !was.isBld && !was.isRes && OV.hasUnit(kind)) G.dying.push(Object.assign({}, was, { deathT: now, fl: 0, x, y }));
     const info = entInfo(kind);
     sfxAt(SFX.death(kind), x, y, info && (info.size || info.radius));
-    if (kind === "thornwall") {
-      // the briar has already withered into the ground: only a little dust and a few dry leaves
-      const s = info.size * T;
-      for (let i = 0; i < 4; i++) smoke(x + (Math.random() - 0.5) * s * 0.8, y + s * 0.2, 3, false, 0, -6);
-      for (let i = 0; i < 8; i++) { const a = Math.random() * R.TAU, sp = 10 + Math.random() * 25; addP({ type: "spark", x: x + (Math.random() - 0.5) * s * 0.7, y: y + (Math.random() - 0.3) * s * 0.4, vx: Math.cos(a) * sp, vy: Math.sin(a) * sp - 10, life: 0, max: 0.7, col: Math.random() < 0.5 ? "120,96,50" : "90,110,50" }); }
-      G.ghosts.delete(id);
-    } else if (D.buildings[kind]) {
+    if (D.buildings[kind]) {
       const s = info.size * T;
       shake(x, y, 3 + info.size * 1.3);
       scorch(x, y, s * 0.75);
@@ -2599,7 +2612,7 @@ function currentButtons() {
     if (ad.entangle) castBtn("entangle", 7, "entangleCmd", "E", "Entangle", `Roots every enemy ground unit within ${ad.entangle.radius} tiles for ${ad.entangle.duration}s. Range ${ad.entangle.range}.`);
     if (ad.bloomheal) castBtn("bloomheal", 5, "bloomCmd", "B", "Healing Bloom", `Grows a patch of Bloom ${ad.bloomheal.radius} tiles across that heals your units inside by ${ad.bloomheal.hps} a second for ${ad.bloomheal.duration}s. The Bloom then slowly withers. Range ${ad.bloomheal.range}.`);
     if (ad.wispmark) castBtn("wispmark", 6, "markCmd", "W", "Wisp Mark", `Marks an enemy unit: you see everything within ${ad.wispmark.radius} tiles of it for ${ad.wispmark.duration}s. Range ${ad.wispmark.range}.`);
-    if (ad.thornwall) castBtn("thornwall", 8, "wallCmd", "F", "Thornwall", `Raises a 2×2 briar wall that blocks ground units (yours too) for ${ad.thornwall.duration}s. Units standing there are pushed aside. Range ${ad.thornwall.range}.`);
+    if (ad.thornwall) castBtn("thornwall", 8, "wallCmd", "F", "Thornwall", `Raises a ring of briars ${ad.thornwall.radius} tiles in radius that no ground unit can pass (yours too) for ${ad.thornwall.duration}s; units standing there are pushed out to the nearer side. Aircraft fly over it, nothing can attack it, and massive units (Landship, Mossback Behemoth, a landed Dragon) trample it. Range ${ad.thornwall.range}.`);
     if (ad.lightning) { const lt = ad.lightning, np = lt.pulses || 1; castBtn("lightning", 5, "lightningCmd", "L", "Call Lightning", `After a ${lt.delay}s warning every player can see, a storm strikes everything within ${lt.radius} tiles, friend and foe, ${np > 1 ? `${np} times over ${Math.round((np - 1) * (lt.every || 0.5) * 10) / 10}s` : "once"} (${lt.dmg} damage in all; walk out to take less). Storms don't stack: a unit is struck by one storm at a time. Buildings are spared. Range ${lt.range}.`); }
     if (ad.roots) castBtn("roots", 7, "rootsCmd", "R", "Grasping Roots", `Roots every enemy ground unit within ${ad.roots.radius} tiles for ${ad.roots.duration}s. With Deep Roots (Heartwood Shrine) aircraft are caught too and dragged to the ground, where anything can hit them.`);
     if (ad.blight) castBtn("blight", 8, "blightCmd", "B", "Blight", `A poison cloud ${ad.blight.radius} tiles across eats at every enemy inside for ${ad.blight.duration}s, ignoring armour.`);
@@ -4009,6 +4022,8 @@ function frame(now) {
   // storms breaking: their mark on the ground, under the units (the cloud goes over them in drawBeams)
   G.storms = G.storms.filter((s) => now - s.t0 < s.warn + s.dur + 800);
   for (const s of G.storms) if (vis(s.x, s.y, s.r + 20) && isVisible(s.x, s.y)) R.stormGround(ctx, s, now);
+  // Thornwalls (force fields, not entities: snapshot.fd), standing on the ground under the units in both views
+  for (const f of G.fields) if (now < f.end + 50 && vis(f.x, f.y, f.r + 30) && isVisible(f.x, f.y)) R.thornField(ctx, f, now, OV.on);
   // resources
   for (const e of G.ents.values()) {
     if (!e.isRes || !vis(e.x, e.y, 60) || (OV.on && OV.hasProp(e.kind))) continue;     // (oblique art: in the depth-sorted pass)
@@ -4268,7 +4283,7 @@ function frame(now) {
   LOCK.setTarget(cur);
   if (G.mode && G.mode.type === "target") {
     top.font = "bold 13px Cinzel, serif"; top.fillStyle = "#ffe9a8"; top.strokeStyle = "#000"; top.lineWidth = 3;
-    const label = { move: "Move", amove: "Attack", patrol: "Patrol", gather: "Gather", repair: "Repair", rally: "Rally", snipe: "Snipe", unload: "Unload", ground: "Attack Ground", entangle: "Entangle", mirror: "Mirror Step", lightning: "Call Lightning", roots: "Grasping Roots", blight: "Blight", sacrifice: "Sacrifice to the Roost", inferno: "Inferno Sweep" }[G.mode.cmd];
+    const label = { move: "Move", amove: "Attack", patrol: "Patrol", gather: "Gather", repair: "Repair", rally: "Rally", snipe: "Snipe", unload: "Unload", ground: "Attack Ground", entangle: "Entangle", mirror: "Mirror Step", lightning: "Call Lightning", roots: "Grasping Roots", blight: "Blight", sacrifice: "Sacrifice to the Roost", inferno: "Inferno Sweep", thornwall: "Thornwall" }[G.mode.cmd] || "";
     top.strokeText(label, m.x + 14, m.y + 22); top.fillText(label, m.x + 14, m.y + 22);
   }
 

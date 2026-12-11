@@ -1356,9 +1356,9 @@ class Ent {
     this.burrowed = null; this.ambush = null; this.charging = null;
     this.charge_cd = null; this.shred = null; this.shred_t = null; this.abil_cd = null; this.boost_t = null; this.fuse = null;
     this.parent = null; this.spd_f = null; this.forced = null; this.build_tick = null; this.build_n = 0; this.last_by = null; this.aura = null;
-    this.glide_out = false; this.root_tr = 0; this.veil_t = 0; this.mark_t = 0; this.mark_by = null; this.addon = false; this.wall_t = 0; this.storm_nx = 0;
+    this.glide_out = false; this.root_tr = 0; this.veil_t = 0; this.mark_t = 0; this.mark_by = null; this.addon = false; this.storm_nx = 0;
     this.ctrl = null; this.cap_p = null; this.cap_v = 0; this.capn = null; this.income_t = 0;
-    this.noauto = false; this.shot_tick = -99999; this.wall_d = 0;   // auto-attack off, last shot tick, Thornwall life
+    this.noauto = false; this.shot_tick = -99999;   // auto-attack off, last shot tick (storm_nx: storms.js)
     this.energy = null; this.aim_t = 0; this.aa_tgt = null; this.ground_t = null; this.diving = null; this.stim = null;
     this.moved = null; this.fired = null; this.working = null; this.stuck = null; this.last_pos = null;
     this.trk_i = -1; this.trk_x = 0; this.trk_y = 0; this.trk_s = undefined;   // tracks in the snow (tracks.js)
@@ -1504,6 +1504,8 @@ class Game {
     this.flares = [];                          // Signal Flares burning: {owner, x, y, t (s left), r (px)}
     this.zones = [];                           // Healing Bloom patches (Lumen Oracle): heal and grow Bloom while they last
     this.storms = [];                          // Stormcallers' storms, warning and pulses (storms.js)
+    this.fields = [];                          // Lumen Oracles' Thornwalls: force fields, not entities (fields.js)
+    this.field_dirty = false;
     this.bloom_dirty = true;
     for (const [k, ox, oy, w, h] of resources) {
       const e = this.new_ent(k, -1);
@@ -2087,7 +2089,7 @@ class Game {
   compute_path(u) {
     const gx = u.path_goal[0], gy = u.path_goal[1], k = this.size_class(u);
     // round units that won't step aside (and, once it has run into a wall of them, enemies): orca.js
-    const soft = u.air ? null : this.unit_wall_tiles(u);
+    const soft = u.air ? null : this.field_soft(u, this.unit_wall_tiles(u));     // (and round Thornwalls: fields.js)
     const tiles = this.astar(fdiv(u.x, T), fdiv(u.y, T), fdiv(gx, T), fdiv(gy, T), undefined, k, soft);
     const pts = tiles.map(([tx, ty]) => this.fit_point(tx, ty, k));
     // replace final tile centre with the exact goal if it is reachable from it
@@ -2101,7 +2103,7 @@ class Game {
     while (i < pts.length) {
       let j = pts.length - 1;
       while (j > i && !(this.line_clear(cx, cy, pts[j][0], pts[j][1], k > 1 ? u : null)
-          && (soft === null || this.line_soft_clear(cx, cy, pts[j][0], pts[j][1], soft)))) {
+          && (soft === null || this.line_soft_clear(cx, cy, pts[j][0], pts[j][1], soft)) && this.field_line_clear(u, cx, cy, pts[j][0], pts[j][1]))) {
         j -= 1;
       }
       out.push(pts[j]);
@@ -2201,7 +2203,7 @@ class Game {
     } else if (!pg || pg[0] !== gx || pg[1] !== gy || (!u.path.length && !u.path_pending)) {
       u.path_goal = [gx, gy];
       if (!(u.avoid_t > this.tick) && this.line_clear(u.x, u.y, gx, gy, this.size_class(u) > 1 ? u : null)
-          && (u.air || this.line_soft_clear(u.x, u.y, gx, gy, this.static_wall(u)))) {
+          && (u.air || this.line_soft_clear(u.x, u.y, gx, gy, this.static_wall(u))) && this.field_line_clear(u, u.x, u.y, gx, gy)) {
         u.path = [[gx, gy]];
         u.path_pending = false;
       } else {
@@ -3242,6 +3244,7 @@ Object.assign(Game.prototype, {
     if (this.flares.length) { for (const f of this.flares) f.t -= DT; this.flares = this.flares.filter(f => f.t > 0); }
     if (this.coop) this.coop.step();   // co-op mission: trains, waves, objectives (coop.js)
     this.separate();
+    this.update_fields();              // Thornwall force fields: bodies kept out, breaking, withering (fields.js)
     if (this.trk && this.tick % 2 === 0) this.update_tracks();     // tracks in the snow (tracks.js)
     this.cleanup();
     this.update_supply();
@@ -3413,17 +3416,6 @@ Object.assign(Game.prototype, {
     }
     if (b.busy > 0) b.busy -= DT;
     if (b.fired > 0) b.fired -= DT;
-    if (b.data.temporary) {
-      // conjured walls wither away on their own: they simply sink back into the ground (no wreck, not "lost")
-      b.wall_t -= DT;
-      if (b.wall_t <= 0) {
-        b.dead = true;
-        this.set_block(b, 0);
-        this.ents.delete(b.id);
-        this.events.push(["gone", b.id, b.kind, Math.round(b.x), Math.round(b.y), b.owner]);
-      }
-      return;
-    }
     if (b.data.faction === "court" && b.done && b.hp < b.maxhp) b.hp = Math.min(b.maxhp, b.hp + 1.0 * DT);   // living wood slowly heals
     if (b.data.boss && this.update_boss_building(b)) return;     // Dragon Roost / Landship Slipway (game_e.js)
     if (b.queue.length) {
@@ -4235,23 +4227,12 @@ Object.assign(Game.prototype, {
       tg.mark_by = u.owner;
       this.events.push(["mark", tg.id, Math.trunc(spec.duration * 1000), u.owner]);
     } else if (ab === "thornwall") {
-      // a 2x2 briar wall centred on the spot; anything standing there is pushed aside
-      const tx = Math.round(x / T) - 1, ty = Math.round(y / T) - 1;
-      if (!this.wall_fits(tx, ty)) {
-        this.msg(u.owner, "Can't raise a Thornwall there.");
+      // a force field of briars on the spot, not a building: ground units can't pass it, whoever stands there is
+      // pushed out (fields.js)
+      if (!this.raise_field(u, spec, x, y)) {
         this.finish(u);
         return;
       }
-      const b = this.place_building("thornwall", u.owner, tx, ty, true);
-      b.wall_t = b.wall_d = spec.duration;
-      for (const e of this.query(b.x, b.y, 2 * T)) {
-        if (!e.is_bld && !e.is_res && !e.air && !e.dead && _overlap(["", tx, ty, 2, 2], ["", Math.floor(e.x / T), Math.floor(e.y / T), 1, 1], 0)) {
-          const [fx, fy] = this.nearest_free(Math.floor(e.x / T), Math.floor(e.y / T));
-          e.x = (fx + 0.5) * T; e.y = (fy + 0.5) * T;
-          e.path = []; e.path_goal = null;
-        }
-      }
-      this.events.push(["entangle", Math.round(b.x), Math.round(b.y), Math.round(T * 1.4)]);
     } else if (ab === "mirror") {
       this.events.push(["blink", Math.round(u.x), Math.round(u.y), Math.round(x), Math.round(y)]);
       u.x = x;
@@ -4366,14 +4347,6 @@ Object.assign(Game.prototype, {
       }
     }
     this.zones = this.zones.filter(z => z.t > 0);
-  },
-
-  wall_fits(tx, ty) {
-    if (tx < 0 || ty < 0 || tx + 2 > W || ty + 2 > H) return false;
-    for (let y = ty; y < ty + 2; y++) for (let x = tx; x < tx + 2; x++) {
-      if (this.block[y * W + x] || no_build(this.terrain[y * W + x])) return false;
-    }
-    return true;
   },
 
   coal_dropoff_ok(pidx) {
@@ -5744,7 +5717,6 @@ Object.assign(Game.prototype, {
           extra.r = [Math.round(e.rally[0]), Math.round(e.rally[1])];
         }
         if (e.addon) fl |= 1 << 20;                        // Coal Roots grown (everyone sees them)
-        if (e.data.temporary && e.wall_d > 0) extra.wl = rnd(Math.max(0, e.wall_t) / e.wall_d, 2);   // Thornwall: life left
         if (e.data.neutral) {
           if (e.ctrl != null) extra.ctrl = e.ctrl;
           if (e.cap_p != null) { extra.cp = Math.round(e.cap_v * 100); extra.cpp = e.cap_p; }
@@ -5787,6 +5759,7 @@ Object.assign(Game.prototype, {
       snap.bl = this.bloom_rle();
       this.bloom_dirty = false;
     }
+    if (this.fields.length || this.field_dirty) this.fields_snap(snap);   // Thornwall force fields, when they change (fields.js)
     if (this.coop) this.coop.snapshot(snap);           // co-op mission counters and timers, when they change (coop.js)
     return snap;
   },
@@ -6529,6 +6502,181 @@ Object.assign(Game.prototype, {
     return false;
   },
 });
+
+// ---- fields.js
+// fields.js: the Lumen Oracle's Thornwall, a force field of briars after StarCraft II's Force Field. Not an entity:
+// a circle on the ground ({id, x, y, r px, t s left, d s in all, owner}) in this.fields that nothing can target,
+// attack or select and that counts for nothing (victory, supply, building lists, the AI's targets).
+// * Ground units can't pass it, friend or foe; aircraft fly over. Bodies are kept out of the exact circle each tick
+//   (update_fields, called from Game.step right after separate()), so walkers slide round its edge.
+// * Paths go round it while it stands: the tiles it covers cost FIELD_COST each (field_soft, from compute_path), and a
+//   straight walk or a string-pulled corner never cuts through it (field_line_clear, from move_to and compute_path).
+//   Not a hard block: across a choke it is still the way, and the walkers wait at it until it withers.
+// * Units caught where it rises are pushed out to the nearer side (or, walled in there, the other side) and replan.
+// * Massive units (data massive: the Landship, the Mossback Behemoth, the Elder Dragon on foot; and the Syndicate's rail
+//   cars and Colossus, data rail) walk through it and break it.
+// The page gets snapshot.fd (only when the list changes, and every two seconds while any stand) and the events
+// "fieldup", "fieldbreak" and "fieldgone".
+const FIELD_COST = 30;            // path cost of a tile under a field (a plain step costs 1)
+
+Object.assign(Game.prototype, {
+  field_ignores(e) {
+    return e.air || e.is_bld || e.is_res || e.dead || e.inside || e.hidden || !!e.data.massive || !!e.data.rail;
+  },
+
+  field_at(x, y, r) {
+    for (const f of this.fields) if (Math.hypot(x - f.x, y - f.y) < f.r + r - 0.25) return f;
+    return null;
+  },
+
+  raise_field(u, spec, x, y) {
+    // a field may stand partly on a cliff, water or a building, but needs some open ground under it
+    const r = spec.radius * T;
+    let open = 0;
+    const tx0 = Math.floor((x - r) / T), tx1 = Math.floor((x + r) / T), ty0 = Math.floor((y - r) / T), ty1 = Math.floor((y + r) / T);
+    for (let ty = ty0; ty <= ty1; ty++) for (let tx = tx0; tx <= tx1; tx++) {
+      if (Math.hypot((tx + 0.5) * T - x, (ty + 0.5) * T - y) <= r && this.tile_free(tx, ty)) open += 1;
+    }
+    if (open < 3) {
+      this.msg(u.owner, "Can't raise a Thornwall there: no open ground.");
+      return false;
+    }
+    this.field_n = (this.field_n || 0) + 1;
+    const f = { id: this.field_n, x: x, y: y, r: r, t: spec.duration, d: spec.duration, owner: u.owner };
+    // whoever stands where it rises is pushed out to the nearer side, friend and foe (a massive unit there breaks it
+    // on the next tick instead)
+    for (const e of this.ents.values()) {
+      if (this.field_ignores(e) || Math.hypot(e.x - x, e.y - y) >= r + e.r) continue;
+      this.fields.push(f);              // (counted while it finds a spot, so it isn't pushed into this one)
+      this.field_push(e, f, true);
+      this.fields.pop();
+      e.path = [];
+      e.path_goal = null;
+    }
+    this.fields.push(f);
+    this.field_dirty = true;
+    this.field_repath(f, false);
+    this.events.push(["fieldup", Math.round(x), Math.round(y), Math.round(r), Math.trunc(spec.duration * 1000)]);
+    return true;
+  },
+
+  field_push(e, f, caught = false) {
+    // out of f along the line from its middle (the nearer side); walled in there, a little round the edge either way.
+    // Caught where it rose, it may go round to the far side, or as a last resort to the nearest open tile clear of
+    // every field. Pressing against it while walking, it never jumps further than a nudge along the edge.
+    const k = this.size_class(e);
+    const ok = (x, y) => (k > 1 ? this.body_free(x, y, e.r, k) : this.pos_free(x, y)) && !this.field_at(x, y, e.r);
+    const dx = e.x - f.x, dy = e.y - f.y, d = Math.hypot(dx, dy);
+    const a0 = d > 1 ? Math.atan2(dy, dx) : e.face + Math.PI;        // dead in the middle: back the way it faced
+    const out = f.r + e.r + 0.5;
+    const turns = caught ? [0, 0.35, -0.35, 0.7, -0.7, 1.1, -1.1, 1.6, -1.6, 2.1, -2.1, 2.6, -2.6, 3.14] : [0, 0.25, -0.25, 0.5, -0.5];
+    for (const da of turns) {
+      const x = f.x + Math.cos(a0 + da) * out, y = f.y + Math.sin(a0 + da) * out;
+      if (ok(x, y)) { e.x = x; e.y = y; return true; }
+    }
+    if (!caught) return false;
+    const ctx = Math.floor(f.x / T), cty = Math.floor(f.y / T), reach = Math.ceil(f.r / T) + 5;
+    let best = null;
+    for (let ty = cty - reach; ty <= cty + reach; ty++) for (let tx = ctx - reach; tx <= ctx + reach; tx++) {
+      const x = (tx + 0.5) * T, y = (ty + 0.5) * T;
+      if (!ok(x, y)) continue;
+      const s = Math.hypot(x - e.x, y - e.y);
+      if (best === null || s < best[0]) best = [s, x, y];
+    }
+    if (!best) return false;
+    e.x = best[1]; e.y = best[2];
+    return true;
+  },
+
+  update_fields() {
+    if (!this.fields.length) return;
+    const keep = [];
+    for (const f of this.fields) {
+      f.t -= DT;
+      let broke = false;
+      if (f.t > 0) {
+        for (const e of this.ents.values()) {
+          if (e.air || e.dead || e.inside || e.is_bld || e.is_res || !(e.data.massive || e.data.rail)) continue;
+          if (Math.hypot(e.x - f.x, e.y - f.y) < f.r + e.r) { broke = true; break; }
+        }
+      }
+      if (f.t > 0 && !broke) { keep.push(f); continue; }
+      this.field_dirty = true;
+      this.events.push([broke ? "fieldbreak" : "fieldgone", Math.round(f.x), Math.round(f.y), Math.round(f.r)]);
+      this.field_repath(f, true);
+    }
+    this.fields = keep;
+    if (!keep.length) return;
+    // bodies: whatever walked (or was shoved) into a field this tick is put back on its edge
+    for (const e of this.ents.values()) {
+      if (this.field_ignores(e)) continue;
+      for (const f of keep) {
+        if (Math.abs(e.x - f.x) < f.r + e.r && Math.abs(e.y - f.y) < f.r + e.r && Math.hypot(e.x - f.x, e.y - f.y) < f.r + e.r - 0.5) {
+          this.field_push(e, f);
+          break;
+        }
+      }
+    }
+  },
+
+  field_repath(f, gone) {
+    // a field raised across someone's route: plan it again round the field (one it has walked round, once the field
+    // is gone, again the short way)
+    for (const u of this.ents.values()) {
+      if (this.field_ignores(u) || !u.path || !u.path.length || Math.hypot(u.x - f.x, u.y - f.y) > 24 * T) continue;
+      let hit = gone && u.path.length > 1;
+      let px = u.x, py = u.y;
+      for (let i = 0; !hit && i < Math.min(u.path.length, 8); i++) {
+        const [qx, qy] = u.path[i];
+        if (_seg_dist(f.x, f.y, px, py, qx, qy) < f.r + u.r) hit = true;
+        px = qx; py = qy;
+      }
+      if (hit) { u.path = []; u.path_goal = null; }
+    }
+  },
+
+  field_soft(u, soft) {
+    // path costs (compute_path's soft map: tile index -> extra cost) for the tiles u's body can't use under fields
+    if (!this.fields.length || this.field_ignores(u)) return soft;
+    const out = soft || new Map();
+    for (const f of this.fields) {
+      const rr = f.r + u.r;
+      const tx0 = Math.max(0, Math.floor((f.x - rr) / T)), tx1 = Math.min(W - 1, Math.floor((f.x + rr) / T));
+      const ty0 = Math.max(0, Math.floor((f.y - rr) / T)), ty1 = Math.min(H - 1, Math.floor((f.y + rr) / T));
+      for (let ty = ty0; ty <= ty1; ty++) for (let tx = tx0; tx <= tx1; tx++) {
+        if (Math.hypot((tx + 0.5) * T - f.x, (ty + 0.5) * T - f.y) >= rr) continue;
+        const i = ty * W + tx;
+        out.set(i, (out.get(i) ?? 0) + FIELD_COST);
+      }
+    }
+    out.delete(fdiv(u.y, T) * W + fdiv(u.x, T));         // (never the tile it stands on, as for unit walls)
+    return out.size ? out : null;
+  },
+
+  field_line_clear(u, x0, y0, x1, y1) {
+    // does a straight walk from (x0, y0) to (x1, y1) keep u's body clear of every field?
+    if (!this.fields.length || this.field_ignores(u)) return true;
+    for (const f of this.fields) if (_seg_dist(f.x, f.y, x0, y0, x1, y1) < f.r + u.r - 1) return false;
+    return true;
+  },
+
+  fields_snap(snap) {
+    // [id, x, y, r (px), ms left, ms in all, owner] for each field: when the list changes and every two seconds
+    // while any stand (an empty list once when the last one goes)
+    if (!this.field_dirty && this.tick - (this.field_sent ?? -999) < 2 * TICK) return;
+    this.field_dirty = false;
+    this.field_sent = this.tick;
+    snap.fd = this.fields.map((f) => [f.id, Math.round(f.x), Math.round(f.y), Math.round(f.r), Math.round(Math.max(0, f.t) * 1000),
+                                      Math.round(f.d * 1000), f.owner]);
+  },
+});
+
+function _seg_dist(cx, cy, x0, y0, x1, y1) {
+  // distance from (cx, cy) to the segment (x0, y0)-(x1, y1)
+  const dx = x1 - x0, dy = y1 - y0, l2 = dx * dx + dy * dy;
+  const t = l2 > 0 ? Math.max(0, Math.min(1, ((cx - x0) * dx + (cy - y0) * dy) / l2)) : 0;
+  return Math.hypot(x0 + dx * t - cx, y0 + dy * t - cy);
+}
 
 // ---- orca.js
 // orca.js: local collision avoidance for ground units with ORCA (Optimal Reciprocal Collision Avoidance;
@@ -9306,7 +9454,7 @@ class AI {
   home_threat(mine) {
     // the visible enemy force among our buildings (workers count only as scouts)
     const g = this.g;
-    const blds = mine.filter(e => e.is_bld && e.kind !== "thornwall");
+    const blds = mine.filter(e => e.is_bld);
     const us = [];
     for (const e of this.foes.concat(this.shimmer || [])) {
       if (e.air && !e.data.dmg) continue;
@@ -9473,7 +9621,7 @@ class AI {
     const g = this.g, now = g.tick;
     let best = null, bd = 1e18;
     for (const k of this.known.values()) {
-      if (k.kind === "mine" || k.kind === "thornwall" || !this.hostile(k.owner)) continue;
+      if (k.kind === "mine" || !this.hostile(k.owner)) continue;
       const d = Math.hypot(k.x - cx, k.y - cy) * (k.th ? 0.8 : 1) + (k.def ? 5 * T : 0);
       if (d < bd) { bd = d; best = k; }
     }
@@ -10280,7 +10428,7 @@ class AI {
     // (four while the army has come home to be mended)
     if (repairing.length >= (this.regroup && this.regroup.home ? 4 : 2) || p.coal < 100) return;
     const halls = this.halls();
-    const hurt = mine.filter(e => e.hp < e.maxhp * (e.is_bld ? 0.6 : 0.75) && (e.is_bld ? e.done && e.kind !== "thornwall" : (e.data.tags ?? []).includes("mech") && !e.air)
+    const hurt = mine.filter(e => e.hp < e.maxhp * (e.is_bld ? 0.6 : 0.75) && (e.is_bld ? e.done : (e.data.tags ?? []).includes("mech") && !e.air)
                                   && halls.some(h => Math.hypot(e.x - h.x, e.y - h.y) < 22 * T)
                                   && !this.foes.some(f => Math.hypot(f.x - e.x, f.y - e.y) < 12 * T)
                                   && !repairing.some(w => w.order.id === e.id));
@@ -10710,30 +10858,46 @@ class CourtAI extends AI {
           this.cmd({c: "bloomheal", ids: [u.id], x: cx, y: cy});
           continue;
         }
-        // Thornwall across the way behind us when the army falls back: the chasers walk round it
-        if ((u.energy || 0) >= u.data.thornwall.energy && this.retreat_t != null && g.tick - this.retreat_t < TICKS(8)) {
-          const ch = foes.filter(e => !e.air && (e.data.dmg ?? 0) > 0 && Math.hypot(e.x - u.x, e.y - u.y) < 9 * T);
+        // Thornwall: a force field of briars (fields.js) that massive units trample, so not with one of those close
+        // by; and one field of ours at a time near here is enough
+        const tw = u.data.thornwall, twr = (tw.radius ?? 1.6) * T;
+        const walled = g.fields.some(f => f.owner === this.pidx && Math.hypot(f.x - u.x, f.y - u.y) < 10 * T)
+                       || foes.some(e => !e.air && (e.data.massive || e.data.rail) && Math.hypot(e.x - u.x, e.y - u.y) < 10 * T);
+        const stops = (e) => !e.air && !e.data.massive && !e.data.rail;
+        // across the way behind us when the army falls back: the chasers walk round it (or wait at a choke). Just
+        // behind the hindmost of ours near the Oracle, toward the chasers, so it catches none of ours (whoever of
+        // theirs it catches is put out on their own side)
+        if ((u.energy || 0) >= tw.energy && !walled && this.retreat_t != null && g.tick - this.retreat_t < TICKS(8)) {
+          const ch = foes.filter(e => stops(e) && (e.data.dmg ?? 0) > 0 && Math.hypot(e.x - u.x, e.y - u.y) < 9 * T);
           if (ch.length >= 2) {
             const [ex, ey] = this.centroid(ch), d = Math.hypot(ex - u.x, ey - u.y);
-            if (d > 2.5 * T) {
-              this.cmd({c: "thornwall", ids: [u.id], x: u.x + (ex - u.x) * 2 * T / d, y: u.y + (ey - u.y) * 2 * T / d});
+            const dx = (ex - u.x) / d, dy = (ey - u.y) / d;
+            let k = 0;
+            for (const f of army) {
+              if (f.air || Math.hypot(f.x - u.x, f.y - u.y) > 6 * T) continue;
+              k = Math.max(k, (f.x - u.x) * dx + (f.y - u.y) * dy + f.r + twr + 4);
+            }
+            if (k > 0 && k < tw.range * T && d - k > twr * 0.5) {
+              this.cmd({c: "thornwall", ids: [u.id], x: u.x + dx * k, y: u.y + dy * k});
               continue;
             }
           }
         }
-        // Thornwall in the path of melee attackers closing on our archers and casters
-        if ((u.energy || 0) >= u.data.thornwall.energy && random.random() < 0.5) {
+        // on the melee attackers closing on our archers and casters: raised over the leading one, it throws it (and
+        // whoever is at its side) back out on its own side, and the rest must go round
+        if ((u.energy || 0) >= tw.energy && !walled && random.random() < 0.5) {
           const soft = army.filter(f => !f.air && ["archer", "oracle", "stormcaller", "thornweaver", "spitter"].includes(f.kind)
                                         && Math.hypot(f.x - u.x, f.y - u.y) < 8 * T);
-          const brutes = foes.filter(e => !e.air && (e.data.dmg ?? 0) > 0 && (e.data.range ?? 0) <= 1.5 && !g.is_worker(e)
+          const brutes = foes.filter(e => stops(e) && (e.data.dmg ?? 0) > 0 && (e.data.range ?? 0) <= 1.5 && !g.is_worker(e)
                                           && Math.hypot(e.x - u.x, e.y - u.y) < 9 * T);
           if (soft.length && brutes.length >= 2) {
             const m = minBy(brutes, e => Math.min(...soft.map(f => Math.hypot(f.x - e.x, f.y - e.y))));
             const f = minBy(soft, s => Math.hypot(s.x - m.x, s.y - m.y));
             const d = Math.hypot(f.x - m.x, f.y - m.y);
             if (d > 1.6 * T && d < 5 * T) {
-              // a little in front of the leading brute, on its way to our line
-              this.cmd({c: "thornwall", ids: [u.id], x: m.x + (f.x - m.x) * 0.45, y: m.y + (f.y - m.y) * 0.45});
+              // its middle a little on our side of the leading brute, so the brute is put back on its own side
+              const k = Math.min(0.5 * d, twr * 0.6);
+              this.cmd({c: "thornwall", ids: [u.id], x: m.x + (f.x - m.x) * k / d, y: m.y + (f.y - m.y) * k / d});
               continue;
             }
           }
@@ -11453,7 +11617,7 @@ class CoopDirector {
       if (!g.players[who].alive) continue;
       let best = null, bd = 1e18;
       for (const e of g.ents.values()) {
-        if (e.owner !== who || !e.is_bld || e.kind === "mine" || e.kind === "bulb" || e.kind === "thornwall") continue;
+        if (e.owner !== who || !e.is_bld || e.kind === "mine" || e.kind === "bulb") continue;
         const d = Math.hypot(e.x - x, e.y - y) - (e.data.townhall ? 6 * T : 0);
         if (d < bd) { bd = d; best = e; }
       }
