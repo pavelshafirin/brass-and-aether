@@ -1,0 +1,47 @@
+<!doctype html>
+<!-- A whole map painted by the game's own terrain painter (R.terrain in render.js), scaled to fit the window, with
+     the bases, resources, spires and relics marked. For looking at map layouts:
+       http://localhost:8000/dev/mapview.html?id=CF            a fixed map
+       http://localhost:8000/dev/mapview.html?id=WL&seed=7     the generated map for a seed
+       &marks=0  no markers     &theme=snow  another theme     &px=16  tile size to paint at (default 16; 32 = game)
+     Headless: node dev/ffx.js "http://localhost:8000/dev/mapview.html?id=IE" --size 1000x1000 --wait 4000 --shot ie.png
+     (the page sets document.title to "done" once painted) -->
+<html><head><meta charset="utf-8"><title>map view</title>
+<style>html,body{margin:0;background:#111;overflow:hidden}canvas{display:block;margin:auto}#info{position:fixed;left:6px;top:4px;color:#eee;font:13px sans-serif;text-shadow:0 0 3px #000}</style>
+</head><body><canvas id="cv"></canvas><div id="info"></div>
+<script src="../data.js"></script>
+<script src="../sim_bundle.js"></script>
+<script src="../render.js"></script>
+<script>
+"use strict";
+(function () {
+  const q = new URLSearchParams(location.search), SIM = self.SIM;
+  const id = (q.get("id") || "CF").toUpperCase(), seed = Number(q.get("seed") || 1), PX = Number(q.get("px") || 16);
+  const info = document.getElementById("info");
+  try {
+    const gm = SIM.MAPS[id].fixed ? SIM.build_fixed_map(id) : SIM.gen_map(seed, id);
+    const S = SIM.MAPS[id].size, theme = q.get("theme") || SIM.map_theme(id, seed);
+    const t0 = performance.now();
+    const ter = R.terrain(S, S, PX, gm.terrain, gm.level, seed, theme);
+    const ms = performance.now() - t0;
+    const cv = document.getElementById("cv"), side = Math.min(innerWidth, innerHeight);
+    cv.width = cv.height = side;
+    const c = cv.getContext("2d"), u = side / S;     // u: pixels per tile on screen
+    c.drawImage(ter, 0, 0, side, side);
+    if (ter.glow) { c.globalCompositeOperation = "lighter"; c.drawImage(ter.glow, 0, 0, side, side); c.globalCompositeOperation = "source-over"; }
+    if (q.get("marks") !== "0") {
+      for (const [kind, ox, oy, w, h] of gm.res) { c.fillStyle = kind === "vent" ? "#7fe0ff" : "#222"; c.fillRect(ox * u, oy * u, w * u, h * u); }
+      const tags = gm.tags || [];
+      gm.bases.forEach(([x, y], i) => {
+        c.strokeStyle = tags[i] === "main" || i < gm.starts.length ? "#ff3b30" : tags[i] === "mid" ? "#ffb000" : "#fff";
+        c.lineWidth = 2; c.strokeRect((x - 2) * u, (y - 2) * u, 4 * u, 4 * u);
+      });
+      gm.starts.forEach(([x, y], i) => { c.fillStyle = "#fff"; c.font = `bold ${Math.max(10, u * 3)}px sans-serif`; c.fillText(String(i + 1), (x + 0.6) * u, (y + 3.3) * u); });
+      for (const [x, y] of gm.spires || []) { c.fillStyle = "#30e0f0"; c.beginPath(); c.arc((x + 1) * u, (y + 1) * u, u * 1.4, 0, 7); c.fill(); }
+      for (const [x, y] of gm.relics || []) { c.fillStyle = "#f030d0"; c.beginPath(); c.arc((x + 1) * u, (y + 1) * u, u * 1.4, 0, 7); c.fill(); }
+    }
+    info.textContent = `${id} ${SIM.MAPS[id].name}, ${theme}, painted in ${ms.toFixed(0)} ms` + (gm.errors && gm.errors.length ? `, ERRORS: ${gm.errors.join("; ")}` : "");
+    document.title = "done";
+  } catch (e) { info.textContent = "failed: " + e.message; console.error(e); document.title = "done"; }
+})();
+</script></body></html>

@@ -1,0 +1,230 @@
+<!doctype html><meta charset="utf-8"><title>Brass Concord parts</title>
+<style>
+html,body{margin:0;background:#15161a;color:#ccc;font:13px sans-serif}
+#ui{padding:6px 10px;display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+#ui select,#ui button{background:#24262c;color:#ddd;border:1px solid #444;padding:3px 6px}
+#out{display:block;max-width:100%}
+#view{display:none;cursor:grab}
+</style>
+<script type="importmap">{"imports":{"three":"../lib/three.module.js","three/addons/":"../lib/jsm/"}}</script>
+<div id="ui">
+  <b>Brass Concord parts</b>
+  sheet <select id="sheet"></select>
+  light <select id="light"><option>day</option><option>dusk</option></select>
+  <button id="go">draw sheet</button>
+  &nbsp; one part <select id="one"></select> lod <select id="lod"><option>0</option><option>1</option><option>2</option></select>
+  <button id="look">look (drag to turn, wheel to zoom, g: game camera)</button>
+  <span id="msg"></span>
+</div>
+<img id="out"><canvas id="view"></canvas>
+<script type="module">
+// The parts gallery, through the real pipeline: each catalogue entry is baked as a small model (view3d/rig.js: merged
+// per LOD, occlusion baked, drawn instanced) and drawn as the game would draw it. A sheet shows its parts in rows:
+// LOD 0, 1 and 2 from the same close three-quarter view, then LOD 1 from the game camera's angle at about 60 pixels
+// a tile. Labels give each LOD's triangles (as the bake counts them). ?sheet=<name>&light=day|dusk draws a sheet on
+// load; ?one=<id>&lod=n opens one part to turn round. dev/parts_concord.js drives window.API (sheet, table, one).
+import * as K from '../kit.js';
+import * as RIG from '../rig.js';
+import { makeStage } from '../stage.js';
+import * as C from './concord.js';
+const THREE = K.THREE, q = new URLSearchParams(location.search);
+// ?row=hall,foundry,rifleman: finished models side by side (each through the bakery, as the viewer bakes one), for
+// judging a building beside its neighbours and a figure from the game camera; window.API.row({ light, damage, built,
+// clip, t, az, el, dist, w, h }) draws them (lights and emitters as the viewer previews them) and returns a JPEG data URL.
+if (q.get('row')) {
+  const { getBakery } = await import('../bakery.js'), { fxPreview } = await import('../actors.js');
+  const stage = makeStage(document.getElementById('view'), { w: 1280, h: 720, shadowBox: 16 });
+  document.getElementById('ui').style.display = 'none';
+  const gm = new THREE.Mesh(new THREE.PlaneGeometry(80, 80), new THREE.MeshStandardMaterial({ color: 0x8c8a6e, roughness: 1 }));
+  gm.rotation.x = -Math.PI / 2; gm.receiveShadow = true; stage.scene.add(gm);
+  const kinds = [];
+  for (const id of q.get('row').split(',')) kinds.push(await getBakery().model(id));
+  const rows = kinds.map((k) => { const main = [0, 1, 2].map((l) => RIG.makeBatch(k, l, 'main')), shad = [0, 1, 2].map((l) => RIG.makeBatch(k, l, 'shadow'));
+    for (const b of [...main, ...shad]) stage.scene.add(b.group); RIG.attachShadows(stage, shad.map((b) => b.group)); return { k, main, shad }; });
+  // along x, each by its footprint (buildings by meta.size), a quarter tile apart
+  let x = 0; const xs = kinds.map((k) => { const w = k.meta.size || Math.max(k.bound.size.x, 0.5); const c = x + w / 2; x += w + 0.25; return c; });
+  const mid = (x - 0.25) / 2; xs.forEach((v, i) => (xs[i] = v - mid));
+  const fx = fxPreview(stage.scene);
+  const out = document.getElementById('out'), cnv = document.createElement('canvas'), ctx = cnv.getContext('2d');
+  // the owner's colour's share of what the game camera sees of each model (o: { team: [a, b], el, dist, w, h }): the
+  // model drawn alone in two team colours and not at all (no shadows, no effects); its pixels are those that differ
+  // from the empty ground, the team's those that differ between the two colours
+  const px = () => { const R = stage.renderer.domElement, c = document.createElement('canvas'); c.width = R.width; c.height = R.height; const x = c.getContext('2d'); x.drawImage(R, 0, 0); return x.getImageData(0, 0, c.width, c.height).data; };
+  const share = (o = {}) => rows.map((r, i) => {
+    const base = { target: [xs[i], 0.6, 0], el: o.el === undefined ? 55 : o.el, dist: o.dist || 16, w: o.w || 1280, h: o.h || 720, shadows: false, fxOff: true, views: null };
+    const shot = (v) => { API.row(Object.assign({}, base, v)); return px(); };
+    const tA = (o.team || [0xd03030, 0x30c040])[0], tB = (o.team || [0xd03030, 0x30c040])[1];
+    const A = shot({ only: i, team: tA }), B = shot({ only: i, team: tB }), Z = shot({ only: -1 });
+    let body = 0, team = 0; const d = (P, Q, j) => Math.abs(P[j] - Q[j]) + Math.abs(P[j + 1] - Q[j + 1]) + Math.abs(P[j + 2] - Q[j + 2]);
+    for (let j = 0; j < A.length; j += 4) { if (d(A, Z, j) > 24) { body++; if (d(A, B, j) > 36) team++; } }
+    return { id: r.k.meta.id, px: body, team: +(team / Math.max(1, body)).toFixed(3) };
+  });
+  window.API = { share, row(o = {}) {
+    const views = o.views || [o], W = o.w || 1280, H = o.h || 720, cols = o.cols || 1;
+    stage.setSize(W, H); cnv.width = W * cols; cnv.height = H * Math.ceil(views.length / cols);
+    views.forEach((v0, vi) => {
+      const v = Object.assign({}, o, v0), t = v.t || 0;
+      stage.setLight(v.light || 'day'); RIG.setNight(stage.light.night); RIG.setTime(t); fx.begin(stage.light.night, t);
+      rows.forEach(({ k, main, shad }, i) => {
+        if (v.only !== undefined && v.only !== i) { for (const b of [...main, ...shad]) { b.begin(); b.end(); } return; }
+        const clip = k.clips[v.clip] ? v.clip : 'idle', c = k.clips[clip], ph = c.loop ? t / c.dur : Math.min(1, t / c.dur), fr = RIG.frameOf(k, clip, ph);
+        let bits = 0; for (const nm of String(v.variants || '').split(',')) { const j = (k.meta.variants || []).findIndex((e) => (e.name || e) === nm); if (j >= 0) bits |= 1 << j; }
+        const tc = new THREE.Color(v.team !== undefined ? v.team : 0x2e6fd8), lod = v.lod || 0;
+        for (const b of [...main, ...shad]) b.begin();
+        main[lod].push(xs[i], 0, 0, 0, fr, 0, 0, bits, tc, 1, 1, 0, 0, 0.37, k.channels.map(() => 0));
+        if (v.shadows !== false) shad[Math.min(2, lod + 1)].push(xs[i], 0, 0, 0, fr, 0, 0, bits, tc, 1, 1, 0, 0, 0.37, k.channels.map(() => 0));
+        for (const b of [...main, ...shad]) b.end();
+        if (!v.fxOff) fx.add(k, fr, xs[i], 0, 0, 0, clip, t, clip);
+      });
+      fx.end();
+      const fov = 30; stage.look({ target: v.target || (v.only !== undefined ? [xs[v.only], 0.6, 0] : [0, 0.6, 0]), az: v.az || 0, el: v.el === undefined ? 55 : v.el, dist: v.dist || 24, fov });
+      fx.setScale(H / (2 * Math.tan(fov * Math.PI / 360))); stage.render();
+      const z = v.zoom || 1, cw = W / z, ch = H / z, R = stage.renderer.domElement, X = (vi % cols) * W, Y = Math.floor(vi / cols) * H;
+      ctx.drawImage(R, (R.width - cw) / 2, (R.height - ch) / 2, cw, ch, X, Y, W, H);
+      if (v.label) { ctx.font = '14px sans-serif'; ctx.fillStyle = 'rgba(0,0,0,.55)'; ctx.fillRect(X, Y, ctx.measureText(v.label).width + 12, 20); ctx.fillStyle = '#fff'; ctx.fillText(v.label, X + 6, Y + 15); }
+    });
+    return cnv.toDataURL('image/jpeg', 0.9);
+  } };
+  window.READY = true;
+} else {
+window.ERR = null;
+window.addEventListener('error', (e) => { window.ERR = String(e.message) + ' @' + (e.filename || '').split('/').pop() + ':' + e.lineno; });
+window.addEventListener('unhandledrejection', (e) => { window.ERR = String(e.reason && e.reason.stack || e.reason); });
+const TW = 360, TH = 270, TEAM = new THREE.Color(q.get('team') ? parseInt(q.get('team'), 16) : K.PAL.concord);
+const stage = makeStage(document.getElementById('view'), { w: TW, h: TH, shadowBox: 4 });
+// a plain ground with a faint one-tile grid, so sizes can be read off
+const gt = (() => { const c = document.createElement('canvas'); c.width = c.height = 256; const x = c.getContext('2d'), n = K.noise2(5, 8), im = x.createImageData(256, 256);
+  for (let i = 0; i < 65536; i++) { const u = (i % 256) / 256, v = ((i / 256) | 0) / 256, g = 0.8 + K.fbm(n, u * 8, v * 8, 4) * 0.35, e = Math.max(Math.abs(u - 0.5), Math.abs(v - 0.5)) > 0.492 ? 0.8 : 1; im.data.set([118 * g * e, 124 * g * e, 86 * g * e, 255], i * 4); }
+  x.putImageData(im, 0, 0); const t = new THREE.CanvasTexture(c); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.repeat.set(60, 60); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 8; return t; })();
+const ground = new THREE.Mesh(new THREE.PlaneGeometry(60, 60), new THREE.MeshStandardMaterial({ map: gt, roughness: 1 }));
+ground.rotation.x = -Math.PI / 2; ground.position.set(0.5, 0, 0.5); ground.receiveShadow = true; stage.scene.add(ground);
+// a figure the height of a Rifleman (0.70 tiles) for scale in the game-camera tiles
+const dummy = new THREE.Group(), dm = new THREE.MeshStandardMaterial({ color: 0xb9b2a6, roughness: 0.8 });
+const dmesh = (g, y) => { const me = new THREE.Mesh(g, dm); me.position.y = y; me.castShadow = true; dummy.add(me); };
+dmesh(new THREE.CapsuleGeometry(0.11, 0.38, 4, 10), 0.3); dmesh(new THREE.SphereGeometry(0.07, 16, 12), 0.6);
+stage.scene.add(dummy);
+
+const byId = Object.fromEntries(C.CATALOG.map((e) => [e.id, e]));
+// each entry baked once as a small model of its own (class 'giant' only so the bake has a budget row to name)
+const kinds = {};
+function kindOf(e) {
+  if (kinds[e.id]) return kinds[e.id];
+  const mod = {
+    meta: { id: 'concord.' + e.id, name: e.label, kind: 'part', class: 'giant', clips: { idle: { dur: 1, loop: true, frames: 2 } } },
+    build: (Kb) => ({ data: { r: e.build(Kb) } }),
+    pose: (P, clip, phase, o) => { if (e.pose) e.pose(P.B, o.data.r); },
+  };
+  return (kinds[e.id] = RIG.bakeKind(mod));
+}
+// draw kind k at LOD lod (with its shadow), then take it away again
+function show(k, lod) {
+  const main = RIG.makeBatch(k, lod, 'main'), shad = RIG.makeBatch(k, lod, 'shadow');
+  stage.scene.add(main.group, shad.group);
+  const detach = RIG.attachShadows(stage, [shad.group]);
+  for (const b of [main, shad]) { b.begin(); b.push(0, 0, 0, 0, RIG.frameOf(k, 'idle', 0), 0, 0, 0, TEAM, 1, 1, 0, 0, 0.37, null); b.end(); }
+  return () => { stage.scene.remove(main.group, shad.group); if (detach) detach(); main.dispose(); shad.dispose(); };
+}
+function stats(k, lod) { return RIG.lodCost(k, lod); }
+function frame(k) {
+  const bb = k.bound.box, size = bb.getSize(new THREE.Vector3()), ctr = bb.getCenter(new THREE.Vector3());
+  return { size, ctr, rad: Math.max(size.x, size.y, size.z, 0.05) * 0.5 * 1.08 };
+}
+function setShadow(rad, c) {
+  const S = Math.max(1.2, rad * 1.6), cam = stage.sun.shadow.camera;
+  cam.left = -S; cam.right = S; cam.top = S; cam.bottom = -S; cam.updateProjectionMatrix();
+}
+// draw one view of the scene into the 2D context at (x, y)
+function view(ctx, x, y, v) {
+  stage.setLight(v.light || 'day'); RIG.setNight(stage.light.night);
+  setShadow(v.rad);
+  stage.look({ target: v.target, az: v.az, el: v.el, dist: v.dist, fov: v.fov || 30, shadowAt: [v.target[0], 0, v.target[2]] });
+  stage.render();
+  ctx.drawImage(stage.renderer.domElement, x, y);
+}
+function label(ctx, x, y, s, big) {
+  ctx.font = big ? 'bold 13px sans-serif' : '12px sans-serif';
+  const w = ctx.measureText(s).width + 10; ctx.fillStyle = 'rgba(0,0,0,0.6)'; ctx.fillRect(x, y, w, 18); ctx.fillStyle = '#fff'; ctx.fillText(s, x + 5, y + 13);
+}
+const GAME_PX = 60;   // pixels a tile in the game-camera column
+function sheet(name, o = {}) {
+  const list = C.CATALOG.filter((e) => e.sheet === name), cols = 4;
+  const cnv = document.createElement('canvas'); cnv.width = cols * TW; cnv.height = list.length * TH;
+  const ctx = cnv.getContext('2d');
+  list.forEach((e, row) => {
+    const k = kindOf(e), f = frame(k), st = [0, 1, 2].map((l) => stats(k, l));
+    const vw = e.view || {}, az = vw.az === undefined ? 35 : vw.az, el = vw.el === undefined ? 22 : vw.el, kk = vw.k || 1;
+    const dist = f.rad / Math.sin(15 * Math.PI / 180) * 1.05 * kk;
+    const tgt = [f.ctr.x, f.ctr.y + (vw.dy || 0), f.ctr.z];
+    dummy.visible = false;
+    for (let l = 0; l < 3; l++) {
+      const off = show(k, l);
+      view(ctx, l * TW, row * TH, { target: tgt, az, el, dist, rad: f.rad, light: o.light });
+      off();
+      label(ctx, l * TW, row * TH, (l === 0 ? e.label + '   ' : '') + 'LOD ' + l + ': ' + st[l].tris + ' tris', l === 0);
+    }
+    // LOD 1 from the game camera: from the south, 55 degrees down, a long lens at the game's distance
+    dummy.visible = true; dummy.position.set(f.ctr.x + Math.max(f.size.x / 2, 0.15) + 0.35, 0, f.ctr.z + 0.2);
+    const span = TH / GAME_PX, D = 24, fov = 2 * Math.atan(span / 2 / D) * 180 / Math.PI, off = show(k, 1);
+    view(ctx, 3 * TW, row * TH, { target: [f.ctr.x + 0.2, Math.min(f.ctr.y, 0.6), f.ctr.z], az: vw.gaz || 0, el: 55, dist: D, fov, rad: Math.max(f.rad, 2), light: o.light });
+    off();
+    label(ctx, 3 * TW, row * TH, 'LOD 1, game camera (' + GAME_PX + ' px/tile; figure 0.70)');
+  });
+  dummy.visible = false;
+  return cnv.toDataURL('image/jpeg', 0.88);
+}
+// the triangle table: every catalogue entry at each LOD, and what the bake found
+function table() {
+  return C.CATALOG.map((e) => { let k; try { k = kindOf(e); } catch (err) { return { id: e.id, sheet: e.sheet, label: e.label, issues: ['FAILED: ' + err.message], l0: 0, l1: 0, l2: 0 }; } const row = { id: e.id, sheet: e.sheet, label: e.label, issues: k.issues.filter((i) => !/budget|giant|floats|walk clip/.test(i.msg)).map((i) => i.level + ': ' + i.msg) }; for (let l = 0; l < 3; l++) { const s = stats(k, l); row['l' + l] = s.tris; row['c' + l] = s.calls; } return row; });
+}
+// one large picture of one part
+function one(id, o = {}) {
+  const e = byId[id]; if (!e) throw new Error('no part ' + id);
+  const w = o.w || 1000, h = o.h || 750; stage.setSize(w, h);
+  const k = kindOf(e), f = frame(k), off = show(k, o.lod || 0);
+  const cnv = document.createElement('canvas'); cnv.width = w; cnv.height = h;
+  const game = o.game;
+  const dist = game ? 24 : f.rad / Math.sin(15 * Math.PI / 180) * 1.05 * (o.k || 1);
+  const fov = game ? 2 * Math.atan(h / (o.px || GAME_PX) / 2 / 24) * 180 / Math.PI : 30;
+  dummy.visible = !!game; dummy.position.set(f.ctr.x + f.size.x / 2 + 0.35, 0, f.ctr.z + 0.2);
+  view(cnv.getContext('2d'), 0, 0, { target: [f.ctr.x, f.ctr.y + (o.dy || 0), f.ctr.z], az: o.az === undefined ? 35 : o.az, el: o.el === undefined ? (game ? 55 : 22) : o.el, dist, fov, rad: f.rad, light: o.light });
+  off(); stage.setSize(TW, TH); dummy.visible = false;
+  return cnv.toDataURL('image/jpeg', 0.9);
+}
+window.API = { sheets: C.SHEETS, ids: C.CATALOG.map((e) => e.id), sheet, table, one };
+
+// ---- the page's own controls
+const $ = (id) => document.getElementById(id);
+for (const s of C.SHEETS) $('sheet').add(new Option(s));
+for (const e of C.CATALOG) $('one').add(new Option(e.id));
+$('go').onclick = () => { $('view').style.display = 'none'; $('out').style.display = 'block'; $('msg').textContent = 'drawing...'; setTimeout(() => { $('out').src = sheet($('sheet').value, { light: $('light').value }); $('msg').textContent = ''; }, 20); };
+let live = null;
+$('look').onclick = () => {
+  if (live) live.off();
+  const e = byId[$('one').value], k = kindOf(e);
+  live = { k, f: frame(k), off: show(k, +$('lod').value) };
+  const w = Math.min(innerWidth - 20, 1280), h = Math.round(w * 0.66); stage.setSize(w, h);
+  $('out').style.display = 'none'; $('view').style.display = 'block';
+  Object.assign(live, { az: 35, el: 22, k: 1, game: false });
+  drawLive();
+};
+function drawLive() {
+  if (!live) return;
+  stage.setLight($('light').value); RIG.setNight(stage.light.night); setShadow(live.f.rad);
+  const f = live.f, D = live.game ? 24 : f.rad / Math.sin(15 * Math.PI / 180) * 1.05 * live.k;
+  const fov = live.game ? 2 * Math.atan(stage.H / GAME_PX / 2 / 24) * 180 / Math.PI * live.k : 30;
+  dummy.visible = live.game; dummy.position.set(f.ctr.x + f.size.x / 2 + 0.35, 0, f.ctr.z + 0.2);
+  stage.look({ target: [f.ctr.x, f.ctr.y, f.ctr.z], az: live.game ? 0 : live.az, el: live.game ? 55 : live.el, dist: D, fov, shadowAt: [f.ctr.x, 0, f.ctr.z] });
+  stage.render();
+}
+let drag = null;
+$('view').onpointerdown = (ev) => { drag = [ev.clientX, ev.clientY]; };
+addEventListener('pointerup', () => { drag = null; });
+addEventListener('pointermove', (ev) => { if (!drag || !live) return; live.az -= (ev.clientX - drag[0]) * 0.4; live.el = Math.max(-5, Math.min(85, live.el + (ev.clientY - drag[1]) * 0.3)); drag = [ev.clientX, ev.clientY]; drawLive(); });
+$('view').onwheel = (ev) => { if (!live) return; ev.preventDefault(); live.k *= ev.deltaY > 0 ? 1.1 : 0.9; drawLive(); };
+addEventListener('keydown', (ev) => { if (ev.key === 'g' && live) { live.game = !live.game; live.k = 1; drawLive(); } });
+$('light').onchange = () => drawLive();
+if (q.get('one')) { $('one').value = q.get('one'); $('lod').value = q.get('lod') || '0'; $('look').onclick(); }
+else if (q.get('sheet')) { $('sheet').value = q.get('sheet'); $('light').value = q.get('light') || 'day'; $('go').onclick(); }
+window.READY = true;
+}
+</script>

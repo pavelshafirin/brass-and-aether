@@ -1,0 +1,207 @@
+<!doctype html><meta charset="utf-8"><title>Bog Spitter outlines</title>
+<style>html,body{margin:0;background:#15161a}canvas{display:block}</style>
+<script type="importmap">{"imports":{"three":"../lib/three.module.js","three/addons/":"../lib/jsm/"}}</script>
+<canvas id="c"></canvas>
+<script type="module">
+// The outline check of view3d/DESIGN.md L1 for the Bog Spitter, a great marsh toad: flat-black blockouts in five
+// poses (sitting, the crawl, the hop in flight, the gulp with the throat full, the spit) beside a real Rifleman, from
+// the game camera, close up and as thumbnails. As in behemoth_outline.html the body is rings lofted along the rig's
+// posed bones (the toad preset of quadruped.js), so it is judged in the poses that rig will really take; the throat
+// sac rides the rig's throat bone and swells with it. Sizes as the game draws them by class: the toad (medium) at
+// 1.1, the Rifleman at 1.5.
+// Driven by dev/anim_quadruped.js outline --page toad_outline.html through window.API.
+import * as K from '../kit.js';
+import * as RIG from '../rig.js';
+import { makeStage } from '../stage.js';
+import { getBakery } from '../bakery.js';
+import * as Q from './quadruped.js';
+const THREE = K.THREE, V3 = THREE.Vector3;
+window.ERR = null;
+window.addEventListener('error', (e) => { window.ERR = String(e.message) + ' @' + (e.filename || '').split('/').pop() + ':' + e.lineno; });
+window.addEventListener('unhandledrejection', (e) => { window.ERR = String(e.reason && e.reason.stack || e.reason); });
+try {
+  const DS = 1.1, RS = 1.5;
+  const stage = makeStage(document.getElementById('c'), { w: 1280, h: 720, shadowBox: 8, tier: 'medium' });
+  const ground = new THREE.Mesh(new THREE.PlaneGeometry(200, 200), new THREE.MeshStandardMaterial({ color: 0xb9bda4, roughness: 1 }));
+  ground.rotation.x = -Math.PI / 2; ground.receiveShadow = true; stage.scene.add(ground);
+  const rk = await getBakery().model('rifleman'); RIG.setDrawScale(rk, RS);
+  const rb = [RIG.makeBatch(rk, 0, 'main'), RIG.makeBatch(rk, 1, 'shadow')];
+  stage.scene.add(rb[0].group, rb[1].group); RIG.attachShadows(stage, [rb[1].group]);
+  const black = new THREE.MeshBasicMaterial({ color: 0x050505, side: THREE.DoubleSide });
+
+  // ------------------------------------------------------------ the candidates
+  // body: rings from the rump to the snout [bone, z, y, half width, above, below]; hk heroic scale of the head about
+  // its joint; parotoid: the glands behind the eyes [length, radius]; eye: radius; hump: extra height over the back;
+  // knobs: warts on the outline (count, size); cloth / harness: what carries the owner's colour; horns: brow horns
+  const CANDS = {
+    A: { label: 'A  bog toad: flat and wide, keeper\'s cloth', hk: 1.15, hump: 0, parotoid: [0.13, 0.042], eye: 0.045, knobs: [10, 0.02], cloth: true, harness: false, horns: 0, sac: 0.075 },
+    B: { label: 'B  old hunched toad, great glands, cloth and gourd', hk: 1.22, hump: 0.07, parotoid: [0.16, 0.058], eye: 0.05, knobs: [14, 0.03], cloth: true, harness: true, horns: 0, sac: 0.085 },
+    C: { label: 'C  horned fey toad, spined back, harness', hk: 1.18, hump: 0.035, parotoid: [0.12, 0.045], eye: 0.048, knobs: [8, 0.045], cloth: false, harness: true, horns: 0.09, sac: 0.08 },
+    // the pick: B with C's brow horns, drawn for plan view (the game sees it from above): the head as wide as the body
+    // at the jaw hinge and set off by a notch behind the glands, the eyes bumps on the outline, the hump and the
+    // gourd toward the back and off the middle, the cloth over the left flank trailing behind
+    S: { label: 'S  the pick: B with C\'s brow horns, for plan view', hk: 1.22, hump: 0.07, parotoid: [0.15, 0.055], eye: 0.052, eyeOut: 0.155, knobs: [14, 0.03], cloth: true, harness: true, horns: 0.08, sac: 0.085, plan: true },
+  };
+  const only = new URLSearchParams(location.search).get('only');
+  if (only) for (const c of Object.keys(CANDS)) if (!only.split(',').includes(c)) delete CANDS[c];
+  const P = Q.PRESETS.toad, SK = Q.skeleton(P), B = {}; for (const b of SK.bones) B[b.name] = b;
+  // [clip, phase]: the gulp holds the throat at its fullest, the spit is just after the glob leaves
+  // (the hop at 0.28: the hind legs trail stretched out behind just after the push-off)
+  const POSES = { sit: ['idle', 0], crawl: ['walk', 0.3], hop: ['hop', 0.28], gulp: ['attackSpit', 0.95], spit: ['attackSpit', 0.04] };
+  const DSQ = +(new URLSearchParams(location.search).get('ds') || 0);
+
+  function shapeOf(cn) {
+    const o = CANDS[cn], R = (b, p, rx, yt, yb, n) => ({ b, p, rx, yt, yb: yb === undefined ? yt : yb, n });
+    const H = B.head.head, hk = o.hk, hs = (x, y, z) => [x * hk, H[1] + (y - H[1]) * hk, H[2] + (z - H[2]) * hk];
+    const chains = [], hu = o.hump;
+    // the body: a low oval, broadest behind the middle, the belly sagging; no neck, the head as wide as the shoulders;
+    // narrow enough that the folded hind legs and the elbows show past it from above
+    const pl = !!o.plan, hb = pl ? 0.03 : 0;   // (the plan design's hump sits toward the back)
+    chains.push({ n: 14, rings: pl ? [
+      R('pelvis', [0, 0.2, -0.26], 0.1, 0.05, 0.06), R('pelvis', [0, 0.21, -0.21], 0.18, 0.09 + hu * 0.7, 0.11), R('spineH', [0.02, 0.235, -0.13], 0.235, 0.1 + hu + hb, 0.15),
+      R('body', [0.015, 0.25, -0.04], 0.24, 0.105 + hu, 0.17), R('spineF', [0, 0.26, 0.05], 0.21, 0.1 + hu * 0.4, 0.15), R('chest', [0, 0.27, 0.12], 0.175, 0.085, 0.12),
+      R('head', hs(0, 0.285, 0.19), 0.24, 0.08, 0.06), R('head', hs(0, 0.28, 0.25), 0.245, 0.065, 0.035), R('head', hs(0, 0.268, 0.32), 0.2, 0.052, 0.028),
+      R('head', hs(0, 0.257, 0.375), 0.13, 0.038, 0.02), R('head', hs(0, 0.25, 0.4), 0.03, 0.012, 0.01)] : [
+      R('pelvis', [0, 0.2, -0.25], 0.1, 0.05, 0.06), R('pelvis', [0, 0.21, -0.2], 0.16, 0.08 + hu * 0.5, 0.11), R('spineH', [0, 0.235, -0.12], 0.215, 0.1 + hu, 0.15),
+      R('body', [0, 0.25, -0.03], 0.235, 0.105 + hu, 0.17), R('spineF', [0, 0.26, 0.06], 0.215, 0.1 + hu * 0.6, 0.15), R('chest', [0, 0.27, 0.12], 0.2, 0.09, 0.13),
+      R('head', hs(0, 0.285, 0.19), 0.205, 0.08, 0.06), R('head', hs(0, 0.28, 0.27), 0.19, 0.065, 0.035), R('head', hs(0, 0.265, 0.34), 0.16, 0.05, 0.025),
+      R('head', hs(0, 0.255, 0.385), 0.09, 0.035, 0.02), R('head', hs(0, 0.25, 0.4), 0.02, 0.01, 0.01)] });
+    // the lower jaw: as wide as the head, thin
+    const J = B.jaw.head, jt = B.jaw.tail, js = (k, y) => [0, (J[1] + (jt[1] - J[1]) * k + y - H[1]) * hk + H[1], H[2] + (J[2] + (jt[2] - J[2]) * k - H[2]) * hk];
+    chains.push({ n: 10, rings: [R('jaw', js(0.05, 0), 0.22, 0.02, 0.03), R('jaw', js(0.5, 0), 0.19, 0.015, 0.025), R('jaw', js(0.88, 0.005), 0.1, 0.01, 0.015), R('jaw', js(0.97, 0.005), 0.02, 0.005, 0.005)] });
+    // the throat sac on the throat bone (it swells with the bone's scale)
+    const T0 = B.throat.head, s = o.sac;
+    chains.push({ n: 10, rings: [R('throat', [0, T0[1] - 0.005, T0[2] - s * 0.9], 0.02, 0.01), R('throat', [0, T0[1] - 0.02, T0[2] - s * 0.5], s * (pl ? 1.2 : 0.8), s * 0.45), R('throat', [0, T0[1] - 0.025, T0[2] + s * 0.1], s * (pl ? 1.5 : 1), s * 0.55), R('throat', [0, T0[1] - 0.015, T0[2] + s * 0.7], s * 0.6, s * 0.4), R('throat', [0, T0[1], T0[2] + s * 0.95], 0.015, 0.01)] });
+    const ball = (b, c, r, sy = 1, sz = 1) => chains.push({ n: 8, rings: [R(b, [c[0], c[1], c[2] - r * sz], 0.005, 0.005), R(b, [c[0], c[1], c[2] - r * 0.5 * sz], r * 0.87, r * 0.87 * sy), R(b, c, r, r * sy), R(b, [c[0], c[1], c[2] + r * 0.5 * sz], r * 0.87, r * 0.87 * sy), R(b, [c[0], c[1], c[2] + r * sz], 0.005, 0.005)] });
+    for (const g of [1, -1]) {
+      // the eyes high on the head (on the rig's eye bones, which sink them when it blinks), the brow horns over them
+      const E = B[g > 0 ? 'eyeL' : 'eyeR'].head, e = hs(o.eyeOut ? g * o.eyeOut : E[0], E[1] - 0.02, E[2]);
+      ball(g > 0 ? 'eyeL' : 'eyeR', e, o.eye, 0.85);
+      if (o.horns) chains.push({ n: 6, rings: [R('head', [e[0], e[1] + 0.02, e[2] - 0.03], 0.03, 0.025), R('head', [e[0] + g * 0.02, e[1] + 0.02 + o.horns * 0.6, e[2] - 0.07], 0.015, 0.013), R('head', [e[0] + g * 0.03, e[1] + 0.02 + o.horns, e[2] - 0.12], 0.003, 0.003)] });
+      // the parotoid gland: a long swelling from behind the eye back over the shoulder
+      const [pl, pr] = o.parotoid, p0 = [e[0] + g * 0.015, e[1] - 0.025, e[2] - 0.05];
+      chains.push({ n: 8, rings: [R('head', p0, 0.01, 0.01), R('head', [p0[0] + g * 0.01, p0[1], p0[2] - pl * 0.25], pr * 0.9, pr * 0.8), R('chest', [p0[0] + g * 0.02, p0[1] - 0.01, p0[2] - pl * 0.6], pr, pr * 0.8), R('chest', [p0[0] + g * 0.025, p0[1] - 0.025, p0[2] - pl], 0.01, 0.01)] });
+      // the legs. Hind: a great folded thigh out to the knee, the shank back along it, the long webbed foot forward
+      const L = (n) => B[n + (g > 0 ? 'L' : 'R')], hd = (n) => L(n).head, tl = (n) => L(n).tail, sd = g > 0 ? 'L' : 'R';
+      const mid = (a, b, k) => a.map((v, i) => v + (b[i] - v) * k);
+      chains.push({ n: 9, rings: [R('fem' + sd, mid(hd('fem'), tl('fem'), -0.1), 0.085, 0.09, 0.09), R('fem' + sd, mid(hd('fem'), tl('fem'), 0.45), 0.08, 0.075, 0.065), R('tib' + sd, hd('tib'), 0.055, 0.05),
+        R('tib' + sd, mid(hd('tib'), tl('tib'), 0.5), 0.06, 0.05), R('metaH' + sd, tl('tib'), 0.035, 0.03)] });
+      chains.push({ n: 8, rings: [R('metaH' + sd, hd('metaH'), 0.035, 0.02, 0.015), R('toeH' + sd, hd('toeH'), 0.05, 0.012, 0.008), R('toeH' + sd, mid(hd('toeH'), tl('toeH'), 0.7), 0.075, 0.008, 0.006), R('toeH' + sd, tl('toeH'), 0.03, 0.005)] });
+      // Fore: short and thick, elbows out, the hand turned in
+      chains.push({ n: 8, rings: [R('hum' + sd, hd('hum'), 0.06, 0.06), R('rad' + sd, hd('rad'), 0.045, 0.045), R('rad' + sd, mid(hd('rad'), tl('rad'), 0.8), 0.04, 0.035),
+        R('metaF' + sd, tl('metaF'), 0.045, 0.012, 0.008), R('toeF' + sd, tl('toeF'), 0.05, 0.008, 0.005), R('toeF' + sd, mid(tl('toeF'), tl('toeF').map((v, i) => v + (tl('toeF')[i] - hd('toeF')[i]) * 0.3), 1), 0.01, 0.005)] });
+    }
+    // warts on the outline: knobs along the back and flanks (placed by a seeded scatter, not mirrored)
+    let sd = 7; const rnd = () => (sd = (sd * 16807) % 2147483647) / 2147483647;
+    for (let i = 0; i < o.knobs[0]; i++) { const z = -0.2 + rnd() * 0.34, x = (rnd() - 0.5) * 0.3, y = 0.25 + (0.1 + hu) * Math.sqrt(Math.max(0, 1 - (x / 0.235) ** 2)) - 0.008; ball(z > 0.05 ? 'spineF' : 'spineH', [x, y, z], o.knobs[1] * (0.6 + 0.6 * rnd()), 0.8); }
+    // the owner's colour: a keeper's cloth over the back (a blanket with hanging corners) and / or a harness: a strap
+    // round the chest and a gourd of acid riding on the back (the rig's bladder bone)
+    if (o.cloth && pl) {
+      chains.push({ n: 12, rings: [R('spineH', [0.04, 0.27 + hu + hb, -0.2], 0.2, 0.06, 0.02), R('body', [0.05, 0.275 + hu, -0.07], 0.25, 0.075, 0.06), R('spineF', [0.04, 0.27 + hu * 0.5, 0.03], 0.22, 0.06, 0.04)] });
+      // the flap: down the left flank and trailing off behind the rump, its corner lifted
+      chains.push({ n: 6, rings: [R('spineF', [0.25, 0.2, 0.02], 0.012, 0.06, 0.07), R('body', [0.27, 0.19, -0.1], 0.012, 0.07, 0.09), R('spineH', [0.24, 0.19, -0.22], 0.012, 0.06, 0.08), R('pelvis', [0.17, 0.2, -0.36], 0.012, 0.04, 0.05), R('pelvis', [0.12, 0.2, -0.42], 0.01, 0.01, 0.01)] });
+    } else if (o.cloth) chains.push({ n: 12, rings: [R('spineH', [0, 0.265 + hu, -0.15], 0.2, 0.06, 0.02), R('body', [0, 0.27 + hu, -0.05], 0.26, 0.075, 0.06), R('spineF', [0, 0.27 + hu * 0.7, 0.05], 0.24, 0.07, 0.04)] });
+    if (o.harness) {
+      chains.push({ n: 12, rings: [R('chest', [0, 0.265, 0.1], 0.215, 0.105 + hu * 0.4, 0.14), R('chest', [0, 0.265, 0.13], 0.215, 0.105 + hu * 0.4, 0.14)] });
+      const bl = B.bladder.head; ball('bladder', pl ? [-0.07, bl[1] + hu - 0.02, bl[2] - 0.17] : [0, bl[1] + hu * 0.8 - 0.005, bl[2] - 0.05], 0.07, 0.9, 1.2);
+    }
+    return chains;
+  }
+  function build(cn, pose) {
+    const chains = shapeOf(cn), [clip, ph] = POSES[pose], res = Q.solve(clip, ph, P, { seed: 0 }), W = res.world, root = W.body.p;
+    const place = (b, p) => {
+      const Bb = B[b], w = W[b], qq = new THREE.Quaternion(...w.q), s = res.local && res.local[b] && res.local[b].s;
+      const d = new V3(p[0] - Bb.head[0], p[1] - Bb.head[1], p[2] - Bb.head[2]); if (s) d.multiply(new V3(...s));
+      return { v: d.applyQuaternion(qq).add(new V3(w.p[0] - root[0], w.p[1], w.p[2] - root[2])), q: qq, s: s ? [s[0], s[1]] : [1, 1] };
+    };
+    const pos = [], idx = [];
+    for (const ch of chains) {
+      const rs = ch.rings.map((r) => Object.assign(place(r.b, r.p), r)), n = ch.n, base = pos.length / 3;
+      rs.forEach((r, i) => {
+        const a = rs[Math.max(0, i - 1)].v, b = rs[Math.min(rs.length - 1, i + 1)].v, t = b.clone().sub(a).normalize();
+        let sx = new V3(1, 0, 0); if (Math.abs(t.x) > 0.7) sx = new V3(0, 0, -Math.sign(t.x)); sx.addScaledVector(t, -sx.dot(t)); if (sx.lengthSq() < 1e-6) sx.set(0, 0, 1); sx.normalize();
+        const up = new V3().crossVectors(t, sx).normalize(); if (up.y < 0) up.multiplyScalar(-1);
+        for (let k = 0; k < n; k++) { const an = (k + 0.5) / n * Math.PI * 2, sn = Math.sin(an), p = r.v.clone().addScaledVector(sx, Math.cos(an) * r.rx * r.s[0]).addScaledVector(up, sn * (sn > 0 ? r.yt : r.yb) * r.s[1]); pos.push(p.x, p.y, p.z); }
+      });
+      for (let i = 0; i < rs.length - 1; i++) for (let k = 0; k < n; k++) { const a = base + i * n + k, b = base + i * n + (k + 1) % n, c = a + n, d = b + n; idx.push(a, c, b, b, c, d); }
+      for (const [i, dir] of [[0, 1], [rs.length - 1, -1]]) { const c = pos.length / 3, r = rs[i].v; pos.push(r.x, r.y, r.z); for (let k = 0; k < n; k++) { const a = base + i * n + k, b = base + i * n + (k + 1) % n; idx.push(c, dir > 0 ? b : a, dir > 0 ? a : b); } }
+    }
+    const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setIndex(idx);
+    const m = new THREE.Mesh(g, black); m.castShadow = true; m.userData.tris = idx.length / 3; m.scale.setScalar(DSQ || DS);
+    return m;
+  }
+  let figs = [];
+  const clear = () => { for (const f of figs) { stage.scene.remove(f); f.geometry.dispose(); } figs = []; };
+  const team = new THREE.Color(0x2e6fd8);
+  function scene(items, rifs) {
+    clear();
+    for (const it of items) { const m = build(it.v, it.pose); m.position.set(it.x, 0, it.z); m.rotation.y = it.yaw || 0; if (it.ds) m.scale.setScalar(it.ds); stage.scene.add(m); figs.push(m); }
+    for (const b of rb) b.begin();
+    const fr = RIG.frameOf(rk, 'idle', 0.2);
+    for (const r of rifs || []) for (const b of rb) b.push(r.x, 0, r.z, r.yaw || 0, fr, fr, 0, 0, team, 1, 1, 0, 0, 0.3, null);
+    for (const b of rb) b.end();
+  }
+  const out = document.createElement('canvas'), ctx = out.getContext('2d');
+  function grab(w, h, look) { stage.setSize(w, h); stage.setLight('day'); stage.look(look); stage.render(); return stage.renderer.domElement; }
+  const label = (x, y, s) => { ctx.font = '15px sans-serif'; const w = ctx.measureText(s).width; ctx.fillStyle = 'rgba(0,0,0,0.6)'; ctx.fillRect(x, y, w + 12, 22); ctx.fillStyle = '#fff'; ctx.fillText(s, x + 6, y + 16); };
+  const AWAY = Math.PI;
+  window.API = {
+    tris() { const o = {}; for (const v in CANDS) for (const p in POSES) o[v + '.' + p] = build(v, p).userData.tris; return o; },
+    // each candidate: sitting from a raised three-quarter, sitting from the side (with a Rifleman), the crawl from
+    // behind at the game's angle, the hop, the gulp from the front three-quarter, the spit from the side
+    close() {
+      const cw = 420, ch = 320, vs = Object.keys(CANDS), cols = [['sit', 40, 26, 0, 'sit'], ['sit', 0, 89, AWAY, 'sit, from above'], ['sit', 90, 4, 0, 'sit, side'], ['crawl', 0, 55, AWAY * 0.8, 'crawl, game angle'],
+        ['hop', 90, 10, 0, 'hop, side'], ['gulp', 30, 20, 0, 'gulp: throat full'], ['spit', 80, 8, 0, 'spit, side']];
+      out.width = cw * cols.length; out.height = ch * vs.length;
+      vs.forEach((v, i) => cols.forEach(([p, az, el, yaw, l], j) => {
+        scene([{ v, pose: p, x: 0, z: 0, yaw }], j === 2 ? [{ x: 0, z: -0.9, yaw: 0 }] : []);
+        ctx.drawImage(grab(cw, ch, { target: [0, 0.3, j === 2 ? -0.4 : 0.05], az, el, dist: j === 2 ? 5.2 : 3.6, fov: 30 }), j * cw, i * ch);
+        label(j * cw + 4, i * ch + 4, (j ? '' : CANDS[v].label + ': ') + l + (j ? '' : ' (' + build(v, p).userData.tris + ' tris)'));
+      }));
+      clear(); return out.toDataURL('image/jpeg', 0.9);
+    },
+    // the game camera (55 degrees, 24 tiles away) at 1920x1080, real pixels: each candidate a row of sit (side on),
+    // crawl (going away, turned), hop, gulp coming on, spit, and a Rifleman at its end
+    game() {
+      const items = [], rifs = [], vs0 = Object.keys(CANDS);
+      // (one design: it twice, at the medium class's 1.1 and at 1.3)
+      const vs = vs0.length === 1 ? [vs0[0], vs0[0]] : vs0, dss = vs0.length === 1 ? [1.1, 1.3] : [];
+      vs.forEach((v, i) => { const z = -2.6 + i * 2.6, ds = dss[i];
+        items.push({ v, ds, pose: 'sit', x: -4, z, yaw: Math.PI / 2 }, { v, ds, pose: 'crawl', x: -2.2, z, yaw: Math.PI * 0.8 }, { v, ds, pose: 'hop', x: -0.2, z, yaw: Math.PI / 2 }, { v, ds, pose: 'gulp', x: 1.8, z, yaw: -Math.PI * 0.2 }, { v, ds, pose: 'spit', x: 3.5, z, yaw: -Math.PI / 2 });
+        rifs.push({ x: 5.2, z, yaw: Math.PI / 2 }); });
+      if (dss.length) { scene(items, rifs); const c = grab(1920, 1080, { target: [0.5, 0, -1.3], az: 0, el: 55, dist: 24, fov: 30 }); out.width = 1280; out.height = 720; ctx.drawImage(c, 320, 180, 1280, 720, 0, 0, 1280, 720);
+        dss.forEach((d, i) => label(4, 290 + i * 210, CANDS[vs[i]].label + ', drawn at ' + d));
+        label(4, 690, 'game camera, the middle 1280x720 of 1920x1080 at real pixels; sit, crawl, hop, gulp, spit, a Rifleman at 1.5');
+        clear(); return out.toDataURL('image/jpeg', 0.92); }
+      scene(items, rifs);
+      const c = grab(1920, 1080, { target: [0.5, 0, 0], az: 0, el: 55, dist: 24, fov: 30 });
+      out.width = 1280; out.height = 720; ctx.drawImage(c, 320, 180, 1280, 720, 0, 0, 1280, 720);
+      vs.forEach((v, i) => label(4, 170 + i * 200, CANDS[v].label));
+      label(4, 690, 'game camera, the middle 1280x720 of 1920x1080 at real pixels; sit, crawl, hop, gulp, spit, a Rifleman (toad at 1.1, Rifleman at 1.5)');
+      clear(); return out.toDataURL('image/jpeg', 0.92);
+    },
+    // straight down on every pose (the game's camera is steep: the plan view is what it sees most of)
+    above() {
+      const vs = Object.keys(CANDS), ps = Object.keys(POSES), cw = 300, ch = 300; out.width = cw * ps.length; out.height = ch * vs.length;
+      vs.forEach((v, i) => ps.forEach((p, j) => {
+        scene([{ v, pose: p, x: 0, z: 0, yaw: Math.PI }]);
+        ctx.drawImage(grab(cw, ch, { target: [0, 0.2, 0.15], az: 0, el: 89, dist: 6, fov: 30 }), j * cw, i * ch);
+        label(j * cw + 4, i * ch + 4, v + ' ' + p + ' from above (head up)');
+      }));
+      clear(); return out.toDataURL('image/jpeg', 0.92);
+    },
+    thumbs() {
+      const vs = Object.keys(CANDS), ps = Object.keys(POSES); out.width = 64 * 5 * ps.length + 40; out.height = (64 * 4 + 30) * vs.length;
+      ctx.fillStyle = '#333'; ctx.fillRect(0, 0, out.width, out.height);
+      vs.forEach((v, i) => ps.forEach((p, j) => {
+        scene([{ v, pose: p, x: 0, z: 0, yaw: Math.PI * 0.75 }]);
+        const c = grab(64, 64, { target: [0, 0.3, 0.05], az: 0, el: 55, dist: 3.4, fov: 30 }), x = j * (64 * 5 + 10), y = i * (64 * 4 + 30);
+        ctx.imageSmoothingEnabled = false; ctx.drawImage(c, x, y + 26, 256, 256); ctx.drawImage(c, x + 262, y + 26);
+        label(x, y + 2, v + ' ' + p + ' at 64 px');
+      }));
+      clear(); return out.toDataURL('image/jpeg', 0.92);
+    },
+  };
+  window.READY = true;
+} catch (e) { window.ERR = String(e && e.stack || e); }
+</script>

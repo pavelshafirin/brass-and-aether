@@ -1,0 +1,333 @@
+<!doctype html><meta charset="utf-8"><title>Brass &amp; Aether 3D: effects gallery</title>
+<style>
+html,body{margin:0;background:#101114;color:#ddd;font:13px sans-serif}canvas{display:block}
+#ui{position:fixed;left:8px;top:8px;display:flex;gap:6px;flex-wrap:wrap;max-width:98vw;z-index:2}
+#ui button,#ui select{background:#2a2b30;color:#eee;border:1px solid #555;padding:4px 8px;border-radius:4px;cursor:pointer}
+#ui button.on{background:#6a5228;border-color:#c9a14a}
+#stats{position:fixed;right:8px;top:8px;background:rgba(0,0,0,.6);padding:6px 9px;border-radius:4px;font:12px monospace;white-space:pre;z-index:2}
+</style>
+<script src="../data.js"></script>
+<script type="importmap">{"imports":{"three":"../view3d_demo/lib/three.module.js","three/addons/":"../view3d_demo/lib/jsm/"}}</script>
+<div id="ui"></div><div id="stats"></div>
+<canvas id="c"></canvas>
+<script type="module">
+// Every effect of the 3D view on a labelled grid, each fired in a loop, by day, dusk and night, from the game camera,
+// close up or over the whole grid; and a stress test (a 300-unit battle's shots and deaths every second).
+// URL: ?w=1280&h=720&light=day|dusk|night&view=grid|game|close&cell=N&tier=high|medium|low&stress=1&still=1&labels=0
+// window.GAL drives it from dev/fx3d.js: seek(t), frame() (a JPEG data URL), bench(), cells, set({...}).
+//
+// Until the real stage, terrain and models arrive, the page stands on the look demo's lighting (the import below)
+// with a plain ground of its own and stand-in figures for units and buildings.
+import * as THREE from 'three';
+import { makeStage, LIGHTS } from '../view3d_demo/stage.js';
+import { makeFx, TILE, DTILE } from './fx.js';
+const q = new URLSearchParams(location.search), W = +q.get('w') || 1280, H = +q.get('h') || 720;
+window.ERR = null;
+window.addEventListener('error', (e) => { window.ERR = String(e.message) + ' @' + (e.filename || '').split('/').pop() + ':' + e.lineno; });
+window.addEventListener('unhandledrejection', (e) => { window.ERR = String(e.reason && e.reason.stack || e.reason); });
+const D = window.GAME_DATA, PX = 32, TAU = Math.PI * 2;
+LIGHTS.night = { sunDir: [-0.35, 0.62, 0.5], sun: 0x8ea0d0, sunI: 0.9, sky: 0x34406a, ground: 0x15161e, hemiI: 0.85,
+  zenith: 0x060a1c, horizon: 0x22304c, low: 0x0c0e14, exposure: 1.8, fog: 0x161c2c, env: 0.35, night: 1 };
+
+try {
+  const stage = makeStage(document.getElementById('c'), { w: W, h: H, shadowBox: 26, fogNear: 70, fogFar: 260 });
+  const COLS = 8, CELL = 9;
+  // ---- the ground: grass, with patches of the surfaces the effects care about (snow, water, sand, paving, mud)
+  const PATCH = {};          // cell index -> surface
+  const groundTex = (() => {
+    const c = document.createElement('canvas'); c.width = c.height = 512; const x = c.getContext('2d'), im = x.createImageData(512, 512);
+    let s = 7; const R = () => (s = (s * 1664525 + 1013904223) >>> 0) / 4294967296; const g = new Float32Array(64 * 64).map(R);
+    const nz = (u, v) => { const i = Math.floor(u), j = Math.floor(v), f = u - i, h = v - j, a = (ii, jj) => g[((jj & 63) * 64) + (ii & 63)]; return (a(i, j) * (1 - f) + a(i + 1, j) * f) * (1 - h) + (a(i, j + 1) * (1 - f) + a(i + 1, j + 1) * f) * h; };
+    for (let j = 0; j < 512; j++) for (let i = 0; i < 512; i++) { const n = 0.55 * nz(i / 32, j / 32) + 0.3 * nz(i / 8, j / 8) + 0.15 * nz(i / 2, j / 2), k = 0.72 + n * 0.5, q4 = (j * 512 + i) * 4; im.data[q4] = 86 * k; im.data[q4 + 1] = 112 * k; im.data[q4 + 2] = 52 * k; im.data[q4 + 3] = 255; }
+    x.putImageData(im, 0, 0); const t = new THREE.CanvasTexture(c); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.repeat.set(40, 40); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 8; return t; })();
+  const ground = new THREE.Mesh(new THREE.PlaneGeometry(220, 220), new THREE.MeshStandardMaterial({ map: groundTex, roughness: 1 }));
+  ground.rotation.x = -Math.PI / 2; ground.receiveShadow = true; stage.scene.add(ground);
+  const SURF_COL = { snow: 0xc4ccd6, water: 0x2e4a5a, sand: 0xc9b07a, rock: 0x8a8478, mud: 0x5a4a36, dirt: 0x8a6e4e };
+  const cellXZ = (i) => [((i % COLS) - (COLS - 1) / 2) * CELL, (Math.floor(i / COLS) - 2.5) * CELL];
+  function patch(i, surf, r = 2.9) {
+    PATCH[i] = surf; const [x, z] = cellXZ(i);
+    const m = new THREE.Mesh(new THREE.CircleGeometry(r, 48), new THREE.MeshStandardMaterial({ color: SURF_COL[surf], roughness: surf === 'water' ? 0.08 : 1, metalness: surf === 'water' ? 0.2 : 0 }));
+    m.rotation.x = -Math.PI / 2; m.position.set(x, 0.006, z); m.receiveShadow = true; stage.scene.add(m);
+  }
+  const surfaceAt = (x, z) => { for (const k in PATCH) { const [cx, cz] = cellXZ(+k); if (Math.hypot(x - cx, z - cz) < 2.9) return PATCH[k]; } return 'grass'; };
+  const fx = makeFx(stage, { heightAt: () => 0, surfaceAt, data: D });
+  window.FX = fx;   // for dev tools (atlas pictures, overdraw counts)
+  // (emitters the cells add are remembered, to be put back after a clear)
+  const EMI = []; const _add = fx.emitters.add; fx.emitters.add = (s) => { EMI.push(s); return _add(s); };
+
+  // ---- stand-in figures: units as plain figures in their owner's colour, buildings as blocks
+  const TEAM = [0x2e6fd8, 0xc0392b, 0xd8b030, 0x3f9d4b];
+  const ents = new Map();             // id -> the client's view: { id, kind, owner, x, y (px), face, fl, hp, maxhp, isBld, extra, ab, r (px) }
+  const world = new Map();            // id -> { x, z, y, h, r, kind, face, id }
+  const meshes = new Map();
+  let nextId = 1;
+  const figMat = (c) => new THREE.MeshStandardMaterial({ color: c, roughness: 0.75, metalness: 0.1 });
+  function figure(kind, owner, x, z, o = {}) {
+    const id = nextId++, u = D.units[kind], b = D.buildings[kind];
+    const r = u ? u.radius : b ? b.size * 0.42 : 0.4, tg = u ? u.tags : [];
+    const h = o.h || (b ? Math.min(2.8, 0.65 * b.size) : tg.includes('infantry') ? 0.72 : tg.includes('mech') ? Math.min(2.2, r * 1.9) : Math.min(2, r * 1.3 + 0.15));
+    const y = o.alt || 0;
+    let m;
+    if (b) { m = new THREE.Mesh(new THREE.BoxGeometry(b.size - 0.4, h, b.size - 0.4), figMat(b.faction === 'court' ? 0x6a5a3a : 0x8a5a40)); m.position.set(x, h / 2, z); const roof = new THREE.Mesh(new THREE.BoxGeometry(b.size - 0.2, 0.12, b.size - 0.2), figMat(TEAM[owner])); roof.position.y = h / 2; m.add(roof); }
+    else if (tg.includes('infantry')) { m = new THREE.Mesh(new THREE.CapsuleGeometry(0.13, 0.42, 4, 10), figMat(TEAM[owner])); m.position.set(x, y + 0.34, z); }
+    else { m = new THREE.Mesh(new THREE.BoxGeometry(r * 1.5, h * 0.8, r * 1.9), figMat(tg.includes('mech') ? 0x5a5e66 : 0x6a5a48)); m.position.set(x, y + h * 0.4, z); const band = new THREE.Mesh(new THREE.BoxGeometry(r * 1.55, h * 0.15, r * 1.95), figMat(TEAM[owner])); band.position.y = h * 0.2; m.add(band); }
+    m.castShadow = true; m.receiveShadow = true; stage.scene.add(m); meshes.set(id, m);
+    const face = o.face || 0;
+    m.rotation.y = -face + Math.PI / 2;
+    ents.set(id, Object.assign({ id, kind, owner, x: x * PX, y: z * PX, face, fl: 0, hp: 100, maxhp: 100, isBld: !!b, r: r * PX, extra: b ? {} : 0, ab: null }, o.ent || {}));
+    world.set(id, { id, kind, owner, x, z, y, h, r, face });
+    return id;
+  }
+  function move(id, x, z, face) { const e = ents.get(id), w = world.get(id), m = meshes.get(id); e.x = x * PX; e.y = z * PX; w.x = x; w.z = z; if (face !== undefined) { e.face = w.face = face; m.rotation.y = -face + Math.PI / 2; } m.position.x = x; m.position.z = z; }
+  function hide(id, on) { meshes.get(id).visible = !on; }
+  const ctx = {
+    ent: (id) => world.get(id) || null,
+    target(x, z, tid) {
+      let best = null, bd = 0.6;
+      for (const w of world.values()) { const d = Math.hypot(w.x - x, w.z - z); if (d < Math.max(bd, D.buildings[w.kind] ? w.r : 0)) { best = w; bd = d; } }
+      if (!best) return null;
+      const u = D.units[best.kind], tg = u ? u.tags : [];
+      return { y: best.y + best.h * (D.buildings[best.kind] ? 0.5 : 0.55), mat: D.buildings[best.kind] ? (D.buildings[best.kind].faction === 'court' ? 'wood' : 'stone') : tg.includes('mech') ? 'metal' : tg.includes('fey') ? 'fey' : 'flesh', air: best.y > 0.3 };
+    },
+    visible: () => true, color: (o) => TEAM[o] || 0x888888, me: 0, isAlly: (o) => o === 0,
+  };
+  const ev = (a) => fx.event(a, ctx);
+  const P = (v) => Math.round(v * PX);
+  const shot = (a, b, w) => { const A = world.get(a), B = typeof b === 'number' ? world.get(b) : null; const bx = B ? B.x : b[0], bz = B ? B.z : b[1]; ev(['shot', a, w, P(A.x), P(A.z), P(bx), P(bz)].concat(w === 'glimmer' && B ? [b] : [])); };
+
+  // ---- the cells: each sets up its figures and fires its effect every `every` seconds (k counts the firings)
+  const CELLS = [];
+  const later = [];               // [time, fn]: things a cell schedules a moment after its firing
+  let T = 0;
+  const after = (dt, fn) => later.push([T + dt, fn]);
+  function cell(name, every, setup, fire) { const i = CELLS.length, [x, z] = cellXZ(i); const c = { i, name, every, x, z, next: 0.2 + (i % 5) * 0.13, k: 0, fire }; CELLS.push(c); setup && setup(c, x, z); }
+  const face = (ax, az, bx, bz) => Math.atan2(bz - az, bx - ax);
+  const duel = (c, x, z, kindA, kindB, w, o = {}) => { c.a = figure(kindA, 0, x - (o.d || 2.2), z, { face: 0, alt: o.altA }); c.b = figure(kindB, 1, x + (o.d || 2.2), z, { face: Math.PI, alt: o.altB }); };
+  cell('Rifle volley', 1.6, (c, x, z) => { c.a = [0, 1, 2].map((k) => figure('rifleman', 0, x - 2.4, z - 0.8 + k * 0.8)); c.b = figure('ironclad', 1, x + 2, z); },
+    (c) => c.a.forEach((a, k) => after(k * 0.09, () => shot(a, [c.x + 2 + (Math.random() - 0.5) * 0.8, c.z + (Math.random() - 0.5)], 'rifle'))));
+  cell('Gatling tower', 1.2, (c, x, z) => { c.a = figure('tower', 0, x - 2, z); c.b = figure('wolf', 1, x + 2.2, z + 0.5); }, (c) => { shot(c.a, c.b, 'gatling'); after(0.25, () => shot(c.a, c.b, 'gatling')); });
+  cell('Gyrocopter MG (air)', 1.2, (c, x, z) => duel(c, x, z, 'gyro', 'boar', 'mg', { altA: 1.8 }), (c) => { shot(c.a, c.b, 'mg'); after(0.3, () => shot(c.a, c.b, 'mg')); });
+  cell('Walker autocannon', 0.9, (c, x, z) => duel(c, x, z, 'walker', 'spider', 'autocannon'), (c) => shot(c.a, c.b, 'autocannon'));
+  cell('Ironclad cannon', 2.2, (c, x, z) => { c.a = figure('ironclad', 0, x - 2.2, z); c.t = [x + 2.4, z]; }, (c) => shot(c.a, c.t, 'cannon'));
+  cell('Mortar', 3, (c, x, z) => { c.a = figure('mortar', 0, x - 2.6, z + 1); c.t = [x + 2, z - 0.5]; }, (c) => shot(c.a, c.t, 'mortar'));
+  cell('Rockets', 1.6, (c, x, z) => duel(c, x, z, 'rocketeer', 'walker', 'rocket'), (c) => shot(c.a, c.b, 'rocket'));
+  cell('Sniper / Snipe', 2.2, (c, x, z) => duel(c, x, z, 'sniper', 'stormcaller', 'sniper', { d: 2.8 }), (c) => shot(c.a, c.b, c.k % 2 ? 'snipe' : 'sniper'));
+  cell('Flamethrower', 3, (c, x, z) => duel(c, x, z, 'flamer', 'archer', 'flame', { d: 1.1 }), (c) => { for (let k = 0; k < 7; k++) after(k * 0.28, () => shot(c.a, c.b, 'flame')); });
+  cell('Archer volley', 1.6, (c, x, z) => { c.a = [0, 1, 2].map((k) => figure('archer', 1, x - 2.4, z - 0.8 + k * 0.8)); c.b = figure('rifleman', 0, x + 2.2, z); c.t = [x + 2.2, z + 1.2]; },
+    (c) => c.a.forEach((a, k) => after(k * 0.1, () => shot(a, k === 1 ? c.b : [c.t[0] + (Math.random() - 0.5), c.t[1] - k + (Math.random() - 0.5) * 0.5], 'thorn'))));
+  cell('Thornweaver / Thornspitter', 1.5, (c, x, z) => { c.a = figure('thornweaver', 1, x - 2.4, z - 1); c.c = figure('thornspitter', 1, x - 2.2, z + 1.2); c.b = figure('walker', 0, x + 2.2, z); }, (c) => { shot(c.a, c.b, 'thorn'); after(0.4, () => shot(c.c, c.b, 'thorn')); });
+  cell('Bog Spitter acid', 1.4, (c, x, z) => { c.a = figure('spitter', 1, x - 2.3, z); c.b = figure('ironclad', 0, x + 2.2, z - 0.6); c.t = [x + 1.6, z + 1.4]; }, (c) => shot(c.a, c.k % 2 ? c.t : c.b, 'acid'));
+  cell('Watcher spores', 1.6, (c, x, z) => duel(c, x, z, 'watcher', 'rifleman', 'spore'), (c) => shot(c.a, c.b, 'spore'));
+  cell('Glimmerwing witchfire', 2.4, (c, x, z) => { c.a = figure('glimmerwing', 1, x - 2.6, z, { alt: 2 }); c.b = figure('barracks', 0, x + 1.8, z); }, (c) => shot(c.a, c.b, 'glimmer'));
+  cell('Melee: claws, blades, spear, wrench', 0.7, (c, x, z) => { c.a = figure('spider', 0, x - 0.9, z - 1); c.b = figure('sentinel', 1, x + 0.1, z - 1); c.c = figure('veilblade', 1, x - 0.9, z + 1); c.d = figure('rifleman', 0, x + 0.1, z + 1); c.e = figure('engineer', 0, x + 1.4, z + 2.2); c.f = figure('tower', 0, x + 2.2, z + 1.8); },
+    (c) => { const k = c.k % 3; if (k === 0) shot(c.a, c.b, 'melee'); if (k === 1) shot(c.c, c.d, 'melee'); if (k === 2) shot(c.b, c.a, 'melee'); shot(c.e, c.f, 'wrench'); });
+  cell('Bite, gore, talon, sting', 0.8, (c, x, z) => { c.a = figure('wolf', 1, x - 1.2, z - 1); c.b = figure('rifleman', 0, x - 0.4, z - 1); c.c = figure('boar', 1, x + 0.5, z + 0.9); c.d = figure('spider', 0, x + 1.4, z + 0.9); c.e = figure('roc', 1, x - 1.5, z + 1.6, { alt: 1.2 }); c.f = figure('swarm', 1, x + 1.6, z - 1.2, { alt: 1 }); },
+    (c) => { const k = c.k % 4; if (k === 0) shot(c.a, c.b, 'bite'); if (k === 1) shot(c.c, c.d, 'gore'); if (k === 2) shot(c.e, c.b, 'talon'); if (k === 3) shot(c.f, c.d, 'sting'); });
+  cell('Dragon fire', 2.4, (c, x, z) => { c.a = figure('dragon', 1, x - 2.4, z, { alt: 2.2 }); c.t = [x + 1.8, z]; }, (c) => shot(c.a, c.t, c.k % 2 ? 'breath' : 'dragonfire'));
+  cell('Behemoth stomp', 2, (c, x, z) => { c.a = figure('behemoth', 1, x - 0.8, z); }, (c) => { const e = world.get(c.a); ev(['stomp', c.a, P(e.x + 0.9), P(e.z), P(2)]); });
+  // the ground shock of heavy blows: the Behemoth's stomp (splash 1), the boar's gore, the Landship's main gun (the
+  // shock under its bow; its shell's own blast lands on the rifleman)
+  cell('Ground shock: Behemoth, boar, Landship gun', 2.4, (c, x, z) => { c.a = figure('behemoth', 1, x - 2.2, z - 1.2); c.b = figure('ironclad', 0, x - 0.8, z - 1.2); c.c = figure('boar', 1, x + 1.2, z - 1.4); c.d = figure('rifleman', 0, x + 1.9, z - 1.4); c.e = figure('landship', 0, x - 1.6, z + 1.6); c.f = figure('walker', 1, x + 2.4, z + 1.6); },
+    (c) => { shot(c.a, c.b, 'stomp'); shot(c.c, c.d, 'gore'); shot(c.e, c.f, 'cannon'); });
+  cell('Explosions: small, medium, large', 3, null, (c) => { const r = [16, 32, 64][c.k % 3]; ev(['boom', P(c.x + (c.k % 3 - 1) * 1.5), P(c.z), r]); });
+  cell('Hits on metal, stone, wood, earth', 0.6, (c, x, z) => { c.t = [figure('walker', 1, x - 1.8, z - 1.5), figure('barracks', 1, x + 1.6, z - 1.2), figure('glade', 1, x - 1.6, z + 1.8), null]; },
+    (c) => { const i = c.k % 4, t = c.t[i]; const w = world.get(t) || { x: c.x + 1.8, z: c.z + 1.8, y: 0, h: 0.3 }; const mat = ['metal', 'stone', 'wood', null][i]; fx.impact(w.x + (Math.random() - 0.5) * 0.3, w.y + w.h * 0.6, w.z + (Math.random() - 0.5) * 0.3, mat, 0.6); });
+  cell('Splash in water', 1.5, (c, x, z) => patch(c.i, 'water'), (c) => { ev(['boom', P(c.x + (Math.random() - 0.5) * 2), P(c.z + (Math.random() - 0.5) * 2), 24]); });
+  cell('Call Lightning (storm)', 7, (c, x, z) => { c.a = figure('stormcaller', 1, x - 2.6, z + 2); }, (c) => {
+    ev(['cast', c.a, 'lightning']); ev(['storm', P(c.x), P(c.z), P(2.2), 1200, 4000]); ev(['warn', P(c.x), P(c.z), P(2.2), 1200]);
+    for (let k = 0; k < 5; k++) after(1.2 + k * 0.85, () => ev(['bolt', P(c.x + (Math.random() - 0.5) * 3), P(c.z + (Math.random() - 0.5) * 3), k])); });
+  cell('Thornwall', 6, null, (c) => { const r = P(1.8), id = 900 + c.i; ev(['fieldup', P(c.x), P(c.z), r]); fx.fields([[id, P(c.x), P(c.z), r, 4500, 4500, 1]]); after(4.5, () => { ev([c.k % 2 ? 'fieldbreak' : 'fieldgone', P(c.x), P(c.z), r]); fx.fields([]); }); });
+  cell('Entangle (roots)', 4.5, (c, x, z) => { c.a = figure('thornweaver', 1, x - 2.5, z); c.b = [figure('rifleman', 0, x + 0.8, z - 0.4), figure('flamer', 0, x + 1.4, z + 0.5)]; },
+    (c) => { ev(['cast', c.a, 'entangle']); ev(['entangle', P(c.x + 1.1), P(c.z), P(1.2)]); c.b.forEach((b) => { ents.get(b).fl |= 1 << 24; }); after(4, () => c.b.forEach((b) => { ents.get(b).fl &= ~(1 << 24); })); });
+  cell('Blight', 6, (c, x, z) => { c.b = [figure('rifleman', 0, x + 0.4, z), figure('rifleman', 0, x - 0.5, z + 0.6)]; }, (c) => ev(['blight', P(c.x), P(c.z), P(1.8), 5500]));
+  cell('Healing Bloom, heal beams', 5, (c, x, z) => { c.a = figure('oracle', 1, x - 2, z); c.s = figure('surgeon', 0, x + 1.2, z + 2); c.b = [figure('archer', 1, x, z - 0.6), figure('sentinel', 1, x + 0.7, z + 0.5), figure('rifleman', 0, x + 2.2, z + 1.8)]; },
+    (c) => { ev(['cast', c.a, 'bloomheal']); ev(['bloomheal', P(c.x + 0.3), P(c.z), P(1.6), 4500]); for (let k = 0; k < 6; k++) after(k * 0.7, () => { ev(['heal', c.a, c.b[k % 2]]); ev(['heal', c.s, c.b[2]]); }); });
+  cell('Give to the Bloom (flowers spread)', 9, null, (c) => ev(['bloomseed', P(c.x), P(c.z), P(2.4), 8000]));
+  cell('Blink, morph, sacrifice, mite drop', 1.2, (c, x, z) => { c.r = figure('roost', 1, x + 1.6, z - 1.3); },
+    (c) => { const k = c.k % 4; if (k === 0) ev(['blink', P(c.x - 2), P(c.z + 1.5), P(c.x - 0.5), P(c.z + 1.5)]); if (k === 1) ev(['morph', P(c.x - 1.5), P(c.z - 1)]); if (k === 2) ev(['sacrifice', c.r, P(c.x - 1), P(c.z + 0.5)]); if (k === 3) ev(['drop', P(c.x + 1), P(c.z + 2)]); });
+  cell('Signal flare', 8, (c, x, z) => { c.h = figure('hall', 0, x - 1.6, z - 1); }, (c) => ev(['flare', c.h, P(c.x + 1.6), P(c.z + 1), 3, 6, 0]));
+  cell('Statuses: mark, slow, shred, tonic, weakened, cloak, aim', 99, (c, x, z) => {
+    const fl = [0, 1 << 25, 1 << 26, 32, 1 << 30, 1 << 16, 256];
+    c.u = fl.map((f, k) => { const id = figure(k === 6 ? 'sniper' : k === 4 ? 'wolf' : 'rifleman', k === 5 ? 0 : 1, x - 2.4 + (k % 4) * 1.6, z - 1 + Math.floor(k / 4) * 2, { face: 0 }); ents.get(id).fl = f; return id; }); }, (c) => {});
+  cell('Bark Ward', 4, (c, x, z) => { c.a = figure('behemoth', 1, x, z); }, (c) => { const e = ents.get(c.a); ev(['ward', c.a]); e.ab = { ward: [60, 0, 0, 60] }; for (let k = 1; k < 6; k++) after(k * 0.5, () => { e.ab.ward[0] = 60 - k * 11; }); after(3.2, () => { ev(['wardbreak', c.a]); e.ab = null; }); });
+  cell('Roar, touchdown, take-off, emerge', 2.5, (c, x, z) => { c.a = figure('dragon', 1, x, z, { alt: 0 }); }, (c) => { const k = c.k % 4, e = world.get(c.a); if (k === 0) ev(['roar', c.a, P(e.x), P(e.z), P(3)]); if (k === 1) ev(['touch', c.a, P(e.x), P(e.z), P(1.4)]); if (k === 2) ev(['flight', c.a, 0]); if (k === 3) ev(['emerge', c.a, 'landship', P(e.x + 1.5), P(e.z + 1.5), 0]); });
+  cell('Inferno Sweep', 7, (c, x, z) => { c.a = figure('dragon', 1, x - 3, z - 2, { alt: 2.5 }); }, (c) => ev(['inferno', c.a, P(c.x - 2.5), P(c.z - 1.5), P(c.x + 2.5), P(c.z + 1.5)]));
+  cell('Boiler Overdrive', 5, (c, x, z) => { c.a = figure('landship', 0, x, z); c.b = [figure('rifleman', 0, x + 2, z + 1), figure('walker', 0, x - 2, z + 1.4)]; },
+    (c) => { const e = world.get(c.a); ev(['overdrive', c.a, P(e.x), P(e.z), P(2.6)]); ents.get(c.a).ab = { overdrive: [4, D.units.landship.overdrive ? D.units.landship.overdrive.duration : 6] }; after(4, () => { ents.get(c.a).ab = null; }); });
+  cell('Self-destruct fuse', 6, (c, x, z) => { c.a = figure('dreadnought', 0, x, z, { alt: 2.2 }); }, (c) => { const e = ents.get(c.a), sd = D.units.dreadnought.selfDestruct || { fuse: 5 }; for (let k = 0; k <= 10; k++) after(k * 0.5, () => { e.ab = k < 10 ? { fuse: [sd.fuse * (1 - k / 10), sd.fuse] } : null; }); });
+  cell('Machine deaths (walker, ironclad, gyro)', 3.5, null, (c) => { const k = c.k % 3, kind = ['walker', 'ironclad', 'gyro'][k]; const id = figure(kind, k % 2, c.x + (k - 1) * 1.6, c.z, { alt: kind === 'gyro' ? 2 : 0 }); after(0.4, () => { const w = world.get(id); ev(['die', id, kind, P(w.x), P(w.z), k % 2]); hide(id, true); ents.delete(id); world.delete(id); }); });
+  cell('Creature and soldier deaths', 1.5, null, (c) => { const kind = ['wolf', 'rifleman', 'archer', 'boar', 'sprig', 'roc'][c.k % 6]; const id = figure(kind, 1, c.x + ((c.k % 3) - 1) * 1.5, c.z + (c.k % 2 ? 1 : -1), { alt: kind === 'roc' ? 1.5 : 0 }); after(0.5, () => { const w = world.get(id); ev(['die', id, kind, P(w.x), P(w.z), 1]); hide(id, true); ents.delete(id); world.delete(id); }); });
+  cell('Concord building falls', 8, null, (c) => { const id = figure('barracks', 0, c.x, c.z); after(0.8, () => { ev(['die', id, 'barracks', P(c.x), P(c.z), 0]); const m = meshes.get(id); const t0 = T; later.push([T, function sink() { const k = Math.min(1, (T - t0) / 1.6); m.position.y = (0.65 * 3) / 2 - k * 2; if (k < 1) later.push([T + 1 / 30, sink]); else { hide(id, true); ents.delete(id); world.delete(id); } }]); }); });
+  cell('Court building falls', 8, null, (c) => { const id = figure('glade', 1, c.x, c.z); after(0.8, () => { ev(['die', id, 'glade', P(c.x), P(c.z), 1]); const m = meshes.get(id); const t0 = T; later.push([T, function sink() { const k = Math.min(1, (T - t0) / 1.6); m.position.y = (0.65 * 3) / 2 - k * 2; if (k < 1) later.push([T + 1 / 30, sink]); else { hide(id, true); ents.delete(id); world.delete(id); } }]); }); });
+  cell('Landship wreck', 14, null, (c) => { const id = figure('landship', 1, c.x, c.z); after(0.6, () => { ev(['die', id, 'landship', P(c.x), P(c.z), 1]); hide(id, true); ents.delete(id); world.delete(id); }); });
+  cell('Burning buildings (60%, 40%, 15%)', 99, (c, x, z) => { [0.6, 0.4, 0.15].forEach((f, k) => { const id = figure(k === 1 ? 'tower' : k === 2 ? 'tenement' : 'cannontower', 0, x - 2.2 + k * 2.2, z); ents.get(id).hp = f * 100; }); }, () => {});
+  cell('Building work: construction, research, done', 6, (c, x, z) => { c.a = figure('barracks', 0, x - 1.8, z - 1.2); c.b = figure('eyrie', 1, x + 1.8, z - 1.2); c.r1 = figure('academy', 0, x - 1.8, z + 2); c.r2 = figure('sanctum', 1, x + 1.8, z + 2);
+    ents.get(c.r1).extra = { q: [['stim', 40]] }; ents.get(c.r2).owner = 0; ents.get(c.r2).extra = { q: [[Object.keys(D.upgrades).find((k) => /court|glade|moon|bloom|thorn/i.test(k)) || Object.keys(D.upgrades)[0], 40]] };
+    ents.get(c.r1).extra.q[0][0] = Object.keys(D.upgrades)[0]; },
+    (c) => { const t0 = T; later.push([T, function grow() { const p = Math.min(100, (T - t0) / 4.5 * 100); for (const id of [c.a, c.b]) ents.get(id).extra = p < 100 ? { p } : {}; if (p < 100) later.push([T + 1 / 30, grow]); }]); });
+  cell('Hatching: wolf, boar, Behemoth, Roc', 4, null, (c) => { fx.hatch(c.x - 2.4, c.z + 1, 0.5, 1); fx.hatch(c.x - 0.6, c.z - 0.8, 1.1, 1); fx.hatch(c.x + 1.8, c.z + 0.6, 2, 1); fx.hatch(c.x - 2.2, c.z - 2, 1.4, 1, true); });
+  cell('Chimney, steam leak, furnace, torch', 99, (c, x, z) => {
+    const id = figure('foundry', 0, x - 0.8, z - 0.5);
+    fx.emitters.add({ kind: 'chimney', x: x - 1.6, y: 2.9, z: z - 1.4, rate: 5 }); fx.emitters.add({ kind: 'chimney', x: x - 0.4, y: 3.2, z: z - 1.4, rate: 4, scale: 1.2 });
+    fx.emitters.add({ kind: 'steamjet', x: x + 1.2, y: 1, z: z + 0.6, rate: 14, dir: [1, 0.3, 0] }); fx.emitters.add({ kind: 'furnace', x: x - 0.8, y: 0.5, z: z + 1.2, rate: 8 });
+    fx.emitters.add({ kind: 'torch', x: x + 2.2, y: 0.9, z: z + 2, rate: 18 }); fx.emitters.add({ kind: 'torch', x: x - 2.6, y: 0.9, z: z + 2, rate: 18 });
+    const p1 = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.04, 0.9), figMat(0x4e3524)); p1.position.set(x + 2.2, 0.45, z + 2); stage.scene.add(p1); const p2 = p1.clone(); p2.position.x = x - 2.6; stage.scene.add(p2);
+    const ch = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.2, 1.2), figMat(0x6e3a2c)); ch.position.set(x - 1.6, 2.3, z - 1.4); stage.scene.add(ch); const ch2 = ch.clone(); ch2.position.set(x - 0.4, 2.6, z - 1.4); stage.scene.add(ch2);
+  }, () => {});
+  cell('Fey motes, fireflies, Court lights', 99, (c, x, z) => { figure('heartgrove', 1, x, z - 0.6); fx.emitters.add({ kind: 'motes', x, y: 0.4, z: z - 0.6, rate: 10, radius: 1.6 }); fx.emitters.add({ kind: 'fireflies', x, y: 0.3, z: z + 1.6, rate: 3, radius: 2.5 }); }, () => {});
+  cell('Prints in snow', 99, (c, x, z) => { patch(c.i, 'snow'); c.u = ['rifleman', 'wolf', 'walker', 'ironclad', 'boar'].map((k, j) => figure(k, j % 2, x, z)); c.anim = true; }, () => {});
+  cell('Prints in mud', 99, (c, x, z) => { patch(c.i, 'mud'); c.u = ['behemoth', 'mortar', 'sentinel', 'spider'].map((k, j) => figure(k, j % 2, x, z)); c.anim = true; }, () => {});
+  cell('Order markers, co-op ping, chain arc', 1.5, null, (c) => { const k = c.k % 3; if (k === 0) fx.marker(c.x - 1.5, c.z - 1, 0x60ff60); if (k === 1) fx.marker(c.x + 1.5, c.z - 1, 0xff5040, true); if (k === 2) { ev(['chain', P(c.x - 2), P(c.z + 1.5), P(c.x + 2), P(c.z + 1.2)]); if (c.k % 6 === 2) fx.ping(c.x, c.z + 0.4, 'danger', 4); } });
+  // the heavy guns' shells landing: the Dreadnought's from the air, the Landship's main gun, a Cannon Tower
+  cell('Heavy guns: Dreadnought, Landship, Cannon Tower', 3, (c, x, z) => { c.a = figure('dreadnought', 0, x - 2.6, z - 1.6, { alt: 2.2 }); c.b = figure('landship', 0, x - 2.4, z + 1.4); c.c = figure('cannontower', 0, x + 2.6, z + 2.2); },
+    (c) => { const k = c.k % 3; if (k === 0) shot(c.a, [c.x + 1.6, c.z - 1.2], 'cannon'); if (k === 1) shot(c.b, [c.x + 1.8, c.z + 0.2], 'cannon'); if (k === 2) shot(c.c, [c.x - 0.4, c.z - 0.4], 'cannon'); });
+  // the dust heavies throw up on the move: a Behemoth's footfalls, two Ironclads' tracks (the models' track emitters,
+  // stood in for by an emitter on each rear corner of the box)
+  cell('Heavy dust on the move: Behemoth, Ironclads', 99, (c, x, z) => {
+    c.u = [figure('behemoth', 1, x, z), figure('ironclad', 0, x, z), figure('ironclad', 0, x, z)]; c.anim = true;
+    for (const id of c.u.slice(1)) for (const sd of [-1, 1]) fx.emitters.add({ kind: 'dust', rate: 10, scale: 0.94, get: () => { const w = world.get(id); const f = Math.cos(w.face), g = Math.sin(w.face); return [w.x - f * 0.5 - g * sd * 0.35, 0.05, w.z - g * 0.5 + f * sd * 0.35]; } });
+  }, () => {});
+  const ROWS = Math.ceil(CELLS.length / COLS);
+
+  // ---- the stress test: a 300-unit battle's worth of events every second, over a 36 x 22 tile field
+  const STRESS = { on: q.get('stress') === '1', rate: 1 };
+  const SH = ['rifle', 'rifle', 'rifle', 'thorn', 'thorn', 'thorn', 'autocannon', 'gatling', 'cannon', 'rocket', 'flame', 'acid', 'melee', 'melee', 'bite', 'mortar', 'glimmer', 'sniper', 'mg', 'spore'];
+  const DIE = ['rifleman', 'archer', 'wolf', 'walker', 'sentinel', 'spider', 'ironclad', 'boar', 'flamer', 'gyro'];
+  let stressAcc = 0, stressDie = 0, stressBld = 0;
+  const sFig = { a: figure('rifleman', 0, 500, 500), b: figure('archer', 1, 500, 500) };
+  function stressStep(dt) {
+    // 300 units, each firing about every 1.4 s: ~210 shots a second; ~6 deaths a second; a building every 6 s
+    stressAcc += dt * 210 * STRESS.rate; stressDie += dt * 6 * STRESS.rate; stressBld += dt / 6 * STRESS.rate;
+    while (stressAcc >= 1) { stressAcc--; const w = SH[Math.floor(Math.random() * SH.length)], x = (Math.random() - 0.5) * 34, z = (Math.random() - 0.5) * 20, rg = w === 'melee' || w === 'bite' ? 0.6 : w === 'flame' ? 2 : w === 'mortar' ? 9 : 4.5, a = Math.random() * TAU;
+      move(sFig.a, x, z); ev(['shot', sFig.a, w, P(x), P(z), P(x + Math.cos(a) * rg), P(z + Math.sin(a) * rg)]); }
+    while (stressDie >= 1) { stressDie--; const k = DIE[Math.floor(Math.random() * DIE.length)]; ev(['die', -1, k, P((Math.random() - 0.5) * 34), P((Math.random() - 0.5) * 20), 1]); }
+    while (stressBld >= 1) { stressBld--; ev(['die', -1, Math.random() < 0.5 ? 'barracks' : 'den', P((Math.random() - 0.5) * 30), P((Math.random() - 0.5) * 18), 1]); }
+  }
+
+  // ---- views
+  const S = { light: q.get('light') || 'day', view: q.get('view') || 'grid', cell: +(q.get('cell') || 0), labels: q.get('labels') !== '0', solo: q.get('solo') ? +q.get('solo') : -1, fxOn: true, az: 0, still: !!q.get('still') };
+  const ext = [COLS * CELL, ROWS * CELL];
+  function camFor() {
+    if (STRESS.on && S.view !== 'close') return { target: [0, 0, 0], az: 0, el: 55, dist: 34, fov: 30 };
+    if (S.view === 'grid') return { target: [0, 0, (ROWS / 2 - 3) * CELL + CELL * 0.5], az: 0, el: 62, dist: ext[0] * 1.55, fov: 30 };
+    const c = CELLS[S.cell];
+    if (S.view === 'game') return { target: [c.x, 0, c.z], az: 0, el: 55, dist: 27, fov: 30 };
+    return { target: [c.x, 0.7, c.z], az: 20 + S.az, el: 24, dist: 9.5, fov: 34 };
+  }
+  stage.setLight(S.light);
+  // labels drawn into the picture (so the films and sheets carry them)
+  const out = document.createElement('canvas'); out.width = W; out.height = H; const o2 = out.getContext('2d');
+  document.body.replaceChild(out, document.getElementById('c')); out.id = 'c';
+  const v = new THREE.Vector3();
+  function compose() {
+    o2.drawImage(stage.renderer.domElement, 0, 0);
+    if (!S.labels) return;
+    const fs = S.view === 'grid' ? Math.max(10, Math.round(H / 62)) : Math.round(H / 32);
+    o2.font = '600 ' + fs + 'px Georgia, serif'; o2.textBaseline = 'top';
+    const lab = (txt, x, y) => { const w = o2.measureText(txt).width; o2.globalAlpha = 0.6; o2.fillStyle = '#000'; o2.fillRect(x - 4, y - 2, w + 8, fs + 6); o2.globalAlpha = 1; o2.fillStyle = '#f3e6c4'; o2.fillText(txt, x, y); };
+    if (STRESS.on && S.view !== 'close') { lab('Stress: a 300-unit battle (' + Math.round(210 * STRESS.rate) + ' shots, ' + Math.round(6 * STRESS.rate) + ' deaths a second)', 14, H - fs * 2.4); return; }
+    if (S.view === 'grid') for (const c of CELLS) { v.set(c.x - CELL / 2 + 0.3, 0, c.z - CELL / 2 + 0.4).project(stage.camera); const sx = (v.x * 0.5 + 0.5) * W, sy = (1 - (v.y * 0.5 + 0.5)) * H; if (v.z < 1) lab((c.i + 1) + '. ' + c.name, sx, sy); }
+    else lab((S.cell + 1) + '. ' + CELLS[S.cell].name + '  (' + S.light + ', ' + (S.view === 'game' ? 'game camera' : 'close') + ')', 14, H - fs * 2.4);
+  }
+  // ---- the clock: step the gallery forward; seek(t) runs it to t (from the start again if t is behind)
+  const shakeV = new THREE.Vector3();
+  let lastFx = 0;
+  function step(dt) {
+    T += dt;
+    for (let i = later.length - 1; i >= 0; i--) if (later[i][0] <= T) { const f = later[i][1]; later.splice(i, 1); f(); }
+    if (!STRESS.on) for (const c of CELLS) while (c.next <= T) { if (S.solo < 0 || S.solo === c.i) c.fire(c, c.k++); else c.k++; c.next += c.every; }
+    else stressStep(dt);
+    // walkers in the snow and mud cells go round in loops
+    for (const c of CELLS) if (c.anim) c.u.forEach((id, j) => { const a = T * (0.5 + j * 0.07) + j * 1.3, r = 1.3 + (j % 3) * 0.6; move(id, c.x + Math.cos(a) * r, c.z + Math.sin(a) * r, a + Math.PI / 2); ents.get(id).fl |= 1; });
+    fx.sync([...ents.values()], ctx);
+    const t0 = performance.now();
+    fx.update(T, dt, stage.camera);
+    lastFx = performance.now() - t0;
+  }
+  function seek(t) {
+    if (t < T) { fx.clear(); T = 0; later.length = 0; for (const c of CELLS) { c.next = 0.2 + (c.i % 5) * 0.13; c.k = 0; } rebuildEmitters(); }
+    const t0 = Math.max(T, t - 12);
+    if (t0 > T) { T = t0; for (const c of CELLS) { c.k += Math.max(0, Math.floor((T - c.next) / c.every)); if (c.next < T) c.next += Math.ceil((T - c.next) / c.every) * c.every; } }
+    while (T < t - 1e-6) step(Math.min(1 / 30, t - T));
+  }
+  function rebuildEmitters() { for (const s of EMI) _add(Object.assign({}, s)); }
+  function render() {
+    stage.look(camFor());
+    if (S.view !== 'grid') { fx.shake(shakeV); stage.camera.position.add(shakeV); }
+    fx.group.visible = S.fxOn;
+    stage.render();
+    compose();
+  }
+
+  // ---- the controls
+  const ui = document.getElementById('ui'), st = document.getElementById('stats');
+  const btn = (txt, fn, on) => { const b = document.createElement('button'); b.textContent = txt; b.onclick = () => { fn(b); sync(); }; b._on = on; ui.appendChild(b); return b; };
+  const sel = document.createElement('select'); CELLS.forEach((c) => { const o = document.createElement('option'); o.value = c.i; o.textContent = (c.i + 1) + '. ' + c.name; sel.appendChild(o); }); sel.onchange = () => { S.cell = +sel.value; if (S.view === 'grid') S.view = 'game'; sync(); }; ui.appendChild(sel);
+  const B = [btn('Grid', () => { S.view = 'grid'; }, () => S.view === 'grid'), btn('Game camera', () => { S.view = 'game'; }, () => S.view === 'game'), btn('Close', () => { S.view = 'close'; }, () => S.view === 'close'),
+    btn('Day', () => { S.light = 'day'; stage.setLight('day'); }, () => S.light === 'day'), btn('Dusk', () => { S.light = 'dusk'; stage.setLight('dusk'); }, () => S.light === 'dusk'), btn('Night', () => { S.light = 'night'; stage.setLight('night'); }, () => S.light === 'night'),
+    btn('High', () => fx.setQuality('high'), () => fx.quality === 'high'), btn('Medium', () => fx.setQuality('medium'), () => fx.quality === 'medium'), btn('Low', () => fx.setQuality('low'), () => fx.quality === 'low'),
+    btn('Stress', () => { STRESS.on = !STRESS.on; fx.clear(); rebuildEmitters(); }, () => STRESS.on), btn('Effects on', () => { S.fxOn = !S.fxOn; }, () => S.fxOn), btn('Pause', () => { S.paused = !S.paused; }, () => S.paused)];
+  function sync() { for (const b of B) b.classList.toggle('on', !!b._on()); sel.value = S.cell; }
+  fx.setQuality(q.get('tier') || 'high'); sync();
+
+  // ---- the page's API for dev/fx3d.js
+  window.GAL = {
+    cells: CELLS.map((c) => ({ i: c.i, name: c.name, every: c.every })),
+    set(o) { if (o.light) { S.light = o.light; stage.setLight(o.light); } if (o.view) S.view = o.view; if (o.cell !== undefined) S.cell = o.cell; if (o.tier) fx.setQuality(o.tier); if (o.stress !== undefined) { STRESS.on = o.stress; if (o.rate) STRESS.rate = o.rate; fx.clear(); T = 0; later.length = 0; rebuildEmitters(); } if (o.labels !== undefined) S.labels = o.labels; if (o.solo !== undefined && o.solo !== S.solo) { S.solo = o.solo; fx.clear(); T = 0; later.length = 0; for (const c of CELLS) { c.next = 0.2 + (c.i % 5) * 0.13; c.k = 0; } rebuildEmitters(); } if (o.az !== undefined) S.az = o.az; if (o.fx !== undefined) S.fxOn = o.fx; sync(); return true; },
+    seek(t) { seek(t); return T; },
+    // the next firing time of a cell after t (so a sheet can catch each effect at its start)
+    fireTimes(i, from, to) { const c = CELLS[i], r = []; let tt = 0.2 + (c.i % 5) * 0.13; while (tt < to) { if (tt >= from) r.push(tt); tt += c.every; } return r; },
+    frame(quality = 0.9) { render(); return out.toDataURL('image/jpeg', quality); },
+    stats() { const s = fx.stats(); s.fxCpuMs = +lastFx.toFixed(3); s.time = +T.toFixed(2); return s; },
+    // the cost of a frame: run the clock at 30 fps for n frames, timing each with the GPU made to finish, with the
+    // effects shown and hidden; draw calls are counted from the renderer
+    // the same, but with the effects shown and hidden on alternate frames and medians taken, so a busy machine's
+    // drift falls on both sides alike
+    // what does not depend on how busy the machine is: particles alive, overdraw (layers of particles over the mean
+    // pixel, counted on the GPU at half size, hidden ones included), draw calls, bytes sent to the GPU per update
+    measure(n = 60) {
+      const r = stage.renderer, hw = Math.max(1, W >> 1), hh = Math.max(1, H >> 1);
+      const rt = new THREE.WebGLRenderTarget(hw, hh), px = new Uint8Array(hw * hh * 4);
+      const od = new THREE.Mesh(fx.particleMesh().geometry, fx.overdrawMaterial()); od.frustumCulled = false;
+      const sc = new THREE.Scene(); sc.add(od);
+      for (let i = 0; i < 20; i++) step(1 / 30);
+      let ov = 0, ovMax = 0, alive = 0, calls = 0, callsOff = 0, bytes = 0;
+      for (let i = 0; i < n; i++) {
+        const b0 = fx.stats().uploaded; step(1 / 30); bytes += fx.stats().uploaded - b0;
+        S.fxOn = true; r.info.autoReset = false; r.info.reset(); render(); calls += r.info.render.calls;
+        S.fxOn = false; r.info.reset(); render(); callsOff += r.info.render.calls; r.info.autoReset = true; S.fxOn = true;
+        if (i % 6 === 0) {
+          stage.look(camFor()); r.setRenderTarget(rt); r.setClearColor(0x000000, 0); r.clear(); r.render(sc, stage.camera); r.readRenderTargetPixels(rt, 0, 0, hw, hh, px); r.setRenderTarget(null);
+          let sum = 0; for (let k = 0; k < px.length; k += 4) sum += px[k]; const o = sum / (hw * hh); ov += o; ovMax = Math.max(ovMax, o);
+          alive += fx.stats().particles;
+        }
+      }
+      const m = Math.ceil(n / 6); rt.dispose(); od.material.dispose();
+      return { overdraw: +(ov / m).toFixed(2), overdrawMax: +ovMax.toFixed(2), particles: Math.round(alive / m), drawCallsFx: +((calls - callsOff) / n).toFixed(1),
+        uploadKB: +(bytes / n / 1024).toFixed(1), stats: this.stats() };
+    },
+    benchAB(n = 120) {
+      const gl = stage.renderer.getContext(), px = new Uint8Array(4), on = [], off = [];
+      for (let i = 0; i < 20; i++) step(1 / 30);
+      for (let i = 0; i < n; i++) { step(1 / 30); for (const f of [true, false]) { S.fxOn = f; render(); gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px); const a = performance.now(); render(); gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px); (f ? on : off).push(performance.now() - a); } }
+      S.fxOn = true; const med = (v) => { v.sort((x, y) => x - y); return +v[v.length >> 1].toFixed(2); };
+      return { on: med(on), off: med(off), fxGpuMs: +(med(on) - med(off)).toFixed(2), stats: this.stats() };
+    },
+    bench(n = 60) {
+      const gl = stage.renderer.getContext(), px = new Uint8Array(4), r = stage.renderer;
+      const one = (fxOn) => { S.fxOn = fxOn; let tot = 0, cpu = 0, calls = 0; for (let i = 0; i < n; i++) { const a = performance.now(); step(1 / 30); cpu += lastFx; r.info.reset(); r.info.autoReset = false; render(); calls = r.info.render.calls; r.info.autoReset = true; gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px); tot += performance.now() - a; } return { ms: +(tot / n).toFixed(2), fxCpu: +(cpu / n).toFixed(3), calls }; };
+      for (let i = 0; i < 20; i++) step(1 / 30);
+      const on = one(true), off = one(false); S.fxOn = true;
+      return { on, off, fxMs: +(on.ms - off.ms).toFixed(2), stats: this.stats(), size: [W, H] };
+    },
+  };
+  window.READY = true;
+  if (!S.still) {
+    let last = performance.now();
+    const loop = () => { const n2 = performance.now(), dt = Math.min(0.1, (n2 - last) / 1000); last = n2; if (!S.paused) step(dt); else fx.update(T, 0, stage.camera); render();
+      const s = fx.stats(); st.textContent = `t ${T.toFixed(1)}  tier ${s.tier}\nparticles ${s.particles} / ${s.particleCap}\ndecals ${s.decals}  debris ${s.debris}\nemitters ${s.emitters}  timed ${s.timed}\nfx cpu ${lastFx.toFixed(2)} ms`;
+      if (S.view === 'close') S.az += dt * 6; requestAnimationFrame(loop); };
+    requestAnimationFrame(loop);
+  } else st.style.display = 'none';
+} catch (e) { window.ERR = String(e && e.stack || e); }
+</script>

@@ -1,0 +1,645 @@
+// Props on the map: where they stand (from the map data, as the 2D painter places them), instanced per chunk and
+// entry, culled by chunk, at three levels of detail by the camera's distance (env LOD_DIST: trees are two-triangle
+// impostors at the far one). What each prop looks like comes from the registry (props.js, the environment art).
+// Resources (coal seams, aether vents) are entities: they follow the snapshot and show how much is left. Near the
+// camera, on High and Medium, the open ground gets tufts of grass and small stones.
+import * as THREE from 'three';
+import { getProp, isBuilt, dress, fits, railTrack, UNDER, ROCKS, CLIFFKIT, LOD_DIST } from './props.js';
+import { impostorBatch } from './env/index.js';
+import { CH, Q, FOREST, ROCK, CLIFF, WATER, BRIDGE, GROUND } from './terrain.js';
+
+const T = 32;
+// species by level and a stand noise u (render.js THEMES[...].trees)
+const SPECIES = {
+  temperate: (L, u) => L === 0 ? (u < 0.6 ? 0 : u < 0.94 ? 1 : 10) : L === 1 ? (u < 0.78 ? 2 : u < 0.95 ? 3 : 10) : (u < 0.7 ? 4 : 5),
+  autumn: (L, u) => L === 0 ? (u < 0.5 ? 3 : u < 0.74 ? 9 : u < 0.9 ? 0 : 7) : L === 1 ? (u < 0.55 ? 3 : u < 0.86 ? 9 : 7) : (u < 0.6 ? 4 : u < 0.85 ? 3 : 7),
+  snow: (L, u) => L === 0 ? (u < 0.6 ? 6 : u < 0.85 ? 7 : 5) : L === 1 ? (u < 0.75 ? 6 : 7) : (u < 0.9 ? 6 : 5),
+  desert: (L, u) => L === 0 ? (u < 0.6 ? 11 : 12) : L === 1 ? (u < 0.25 ? 11 : u < 0.85 ? 12 : 7) : (u < 0.7 ? 12 : 7),
+  volcanic: (L, u) => L === 0 ? (u < 0.45 ? 8 : 9) : L === 1 ? (u < 0.6 ? 8 : 9) : (u < 0.85 ? 8 : 9),
+};
+// rocks on outcrops, by theme
+const OUTCROP = { temperate: ['boulder', 'boulder', 'outcrop'], autumn: ['boulder', 'outcrop'], snow: ['boulder', 'crag'], desert: ['boulder', 'outcrop', 'pinnacle'], volcanic: ['basalt', 'boulder'] };
+// undergrowth at a wood's edge, and scattered on open ground
+const EDGE = { temperate: ['bush', 'bush', 'fern', 'grass', 'flowers', 'mushrooms', 'log', 'stump'], autumn: ['bush', 'fern', 'grass', 'mushrooms', 'log', 'stump'],
+  snow: ['bush', 'bush', 'log', 'stump'], desert: ['bush', 'grass', 'cactus', 'stump'], volcanic: ['bush', 'grass', 'log', 'stump'] };
+const OPEN = { temperate: ['grass', 'grass', 'bush', 'flowers'], autumn: ['grass', 'bush'], snow: ['bush'], desert: ['grass', 'bush', 'cactus'], volcanic: ['grass', 'bush'] };
+// (snow: no tufts, only the small stones; a drift is a large thing and in hundreds reads as rubble)
+// over cliffs' lips: [share of the cliff tiles, kinds]
+const LIP = { temperate: [0.7, ['grass', 'grass', 'grass', 'fern']], autumn: [0.6, ['grass', 'grass', 'fern']], snow: [0.0, []], desert: [0.12, ['grass']], volcanic: [0.18, ['grass']] };
+const TUFT = { temperate: 'grass', autumn: 'grass', snow: null, desert: 'grass', volcanic: 'grass' };
+
+function rng(seed) { let a = seed >>> 0; return () => { a = (a + 0x6D2B79F5) | 0; let t = Math.imul(a ^ (a >>> 15), 1 | a); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }; }
+const hash = (i, j, s) => { let k = (Math.imul(i, 374761393) + Math.imul(j, 668265263) + s * 97) | 0; k = Math.imul(k ^ (k >>> 13), 1274126177); return ((k ^ (k >>> 16)) >>> 0) / 4294967296; };
+function vnoise(x, y, s) {
+  const xi = Math.floor(x), yi = Math.floor(y); let fx = x - xi, fy = y - yi; fx = fx * fx * (3 - 2 * fx); fy = fy * fy * (3 - 2 * fy);
+  const a = hash(xi, yi, s), b = hash(xi + 1, yi, s), c = hash(xi, yi + 1, s), d = hash(xi + 1, yi + 1, s);
+  return a + (b - a) * fx + (c - a) * fy + (a - b - c + d) * fx * fy;
+}
+// (every prop is placed by its instance matrices in groups at the origin: no object's own matrix needs working out
+// each frame, but the lights', which move to the nearest vents)
+const still = (g) => g.traverse((o) => { if (!o.isLight) o.matrixAutoUpdate = false; });
+const pick = (list, u) => list[Math.min(list.length - 1, Math.floor(u * list.length))];
+
+// Small parts merged. A draw call costs the frame about the same however little it draws (measured in the staged
+// fight: 120 prop draws hidden saved 5 to 7 ms of a loaded machine's frame, while drawing them with one instance each
+// saved nothing), and most prop batches in a view are small: a shape of ground cover, a toadstool, a log or a sapling
+// with one to ten instances. So a part of at most MERGE_V vertices is not drawn instanced: all such parts of one
+// material in view are one plain mesh in world space, one draw call for the lot. Each chunk's share is worked out once
+// (vertices placed by the instances' matrices, normals by their normal matrices) and kept, so a new set of chunks in
+// view only copies the kept arrays into the mesh (made in full every time, this cost 8 ms a change of view on a busy
+// machine). aOrigin, each vertex's instance position, keeps the wind's phase per plant (env/common.js).
+let MERGE_V = 400;
+const _nm = new THREE.Matrix3(), _m4 = new THREE.Matrix4();
+function mergeable(part) {
+  const a = part.geometry.attributes;
+  // (not see-through materials: three.js sorts those by each object's place, and a merged mesh's is the map's corner)
+  if (!a.position || a.aPlane || a.aImpI || part.geometry.morphAttributes.position || part.material.transparent) return false;
+  for (const k in a) if (a[k].isInterleavedBufferAttribute || a[k].isInstancedBufferAttribute) return false;
+  return true;
+}
+const small = (part) => part.geometry.attributes.position.count <= MERGE_V && mergeable(part);
+// items: [{ part, ps }] (ps: the instances, each with its matrix p.m), all of one material: its arrays in world space,
+// { names, A: { name: typed array }, size, norm, org, idx (from 0), nV, nI }
+function mergeArrays(items) {
+  const first = items[0].part.geometry, names = Object.keys(first.attributes);
+  let V = 0, I = 0;
+  for (const { part, ps } of items) { const g = part.geometry, n = g.attributes.position.count; V += n * ps.length; I += (g.index ? g.index.count : n) * ps.length; }
+  const A = {}, size = {}, norm = {};
+  for (const k of names) { const a = first.attributes[k]; A[k] = new a.array.constructor(V * a.itemSize); size[k] = a.itemSize; norm[k] = a.normalized; }
+  const org = new Float32Array(V * 3), idx = new Uint32Array(I);
+  let v0 = 0, i0 = 0;
+  for (const { part, ps } of items) {
+    const g = part.geometry, GA = g.attributes, n = GA.position.count, gi = g.index ? g.index.array : null, ni = gi ? gi.length : n;
+    for (const p of ps) {
+      const m = p.m; _nm.getNormalMatrix(_m4.fromArray(m)); const N = _nm.elements;
+      for (const k of names) {
+        const src = GA[k], sz = size[k], d = A[k], o = v0 * sz;
+        if (!src || src.itemSize !== sz) continue;                     // (absent here: left at zero)
+        const s = src.array;
+        if (k === 'position') for (let i = 0, j = 0; i < n; i++, j += 3) { const x = s[j], y = s[j + 1], z = s[j + 2]; d[o + j] = m[0] * x + m[4] * y + m[8] * z + m[12]; d[o + j + 1] = m[1] * x + m[5] * y + m[9] * z + m[13]; d[o + j + 2] = m[2] * x + m[6] * y + m[10] * z + m[14]; }
+        else if (k === 'normal') for (let i = 0, j = 0; i < n; i++, j += 3) { const x = s[j], y = s[j + 1], z = s[j + 2], a = N[0] * x + N[3] * y + N[6] * z, b = N[1] * x + N[4] * y + N[7] * z, c = N[2] * x + N[5] * y + N[8] * z, l = Math.sqrt(a * a + b * b + c * c) || 1; d[o + j] = a / l; d[o + j + 1] = b / l; d[o + j + 2] = c / l; }
+        else d.set(s.length === n * sz ? s : s.subarray(0, n * sz), o);
+      }
+      for (let i = 0, j = v0 * 3; i < n; i++, j += 3) { org[j] = m[12]; org[j + 1] = m[13]; org[j + 2] = m[14]; }
+      if (gi) for (let i = 0; i < ni; i++) idx[i0 + i] = gi[i] + v0; else for (let i = 0; i < ni; i++) idx[i0 + i] = v0 + i;
+      v0 += n; i0 += ni;
+    }
+  }
+  return { names, A, size, norm, org, idx, nV: V, nI: I };
+}
+// pieces (mergeArrays results of one material) into a mesh's geometry, kept and grown as needed: only the filled range
+// of each attribute is uploaded. Returns the geometry (a new one when it had to grow, else geo itself).
+function fillMerged(geo, pieces) {
+  let V = 0, I = 0; for (const q of pieces) { V += q.nV; I += q.nI; }
+  const f = pieces[0];
+  if (!geo || geo.userData.capV < V || geo.userData.capI < I) {
+    if (geo) geo.dispose();
+    const cv = Math.max(1024, Math.ceil(V * 1.4)), ci = Math.max(1536, Math.ceil(I * 1.4));
+    geo = new THREE.BufferGeometry(); geo.userData.capV = cv; geo.userData.capI = ci;
+    for (const k of f.names) geo.setAttribute(k, new THREE.BufferAttribute(new f.A[k].constructor(cv * f.size[k]), f.size[k], f.norm[k]).setUsage(THREE.DynamicDrawUsage));
+    geo.setAttribute('aOrigin', new THREE.BufferAttribute(new Float32Array(cv * 3), 3).setUsage(THREE.DynamicDrawUsage));
+    geo.setIndex(new THREE.BufferAttribute(new Uint32Array(ci), 1).setUsage(THREE.DynamicDrawUsage));
+  }
+  const G = geo.attributes, X = geo.index.array;
+  let v0 = 0, i0 = 0;
+  for (const q of pieces) {
+    for (const k of f.names) { const d = G[k].array, sz = f.size[k]; if (q.A[k] && q.size[k] === sz) d.set(q.A[k], v0 * sz); else d.fill(0, v0 * sz, (v0 + q.nV) * sz); }
+    G.aOrigin.array.set(q.org, v0 * 3);
+    if (v0) for (let i = 0; i < q.nI; i++) X[i0 + i] = q.idx[i] + v0; else X.set(q.idx, i0);
+    v0 += q.nV; i0 += q.nI;
+  }
+  for (const k in G) { const a = G[k]; a.clearUpdateRanges(); a.addUpdateRange(0, V * a.itemSize); a.needsUpdate = true; }
+  geo.index.clearUpdateRanges(); geo.index.addUpdateRange(0, I); geo.index.needsUpdate = true;
+  geo.setDrawRange(0, I);
+  return geo;
+}
+
+// The batched impostors' shadow (after env/common.js impDepth): the card turned to the light's own direction (the
+// sun's shadow camera is orthographic and stands near the box it covers, so turning to its position, as a perspective
+// eye wants, skewed the cards far from the box's middle) and stretched along its up axis by cos(light's elevation) /
+// cos(the views' 50 degrees): the views are baked from 50 degrees up, and with that stretch the shadow of every point
+// on the trunk's line (its foot, its top) falls where the real tree's does, so a low dusk sun throws long shadows.
+function impDepth(mat, push) {
+  const U = mat.userData.U, d = new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking, map: mat.map, alphaTest: 0.5 });
+  d.onBeforeCompile = (sh) => {
+    sh.uniforms.uImp = U.uImp;
+    sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nattribute vec3 aPlane; attribute vec4 aImpI; uniform vec4 uImp; varying float vImpF; varying vec2 vImpUV;')
+      .replace('#include <project_vertex>', `#include <project_vertex>
+        {
+          mat3 eM = mat3(modelMatrix);
+          vec4 eI = aImpI, eC = vec4(0.0, eI.y, 0.0, 1.0);
+          eC = modelMatrix * (instanceMatrix * eC); eM = eM * mat3(instanceMatrix);
+          mat3 R3 = mat3(normalize(eM[0]), normalize(eM[1]), normalize(eM[2]));
+          vec3 zc = isOrthographic ? normalize(vec3(viewMatrix[0][2], viewMatrix[1][2], viewMatrix[2][2])) : normalize(cameraPosition - eC.xyz);
+          vec3 xc = normalize(cross(vec3(0.0, 1.0, 0.0), zc)), yc = cross(zc, xc);
+          float eK = clamp(length(zc.xz) / ${Math.cos(50 * Math.PI / 180).toFixed(4)}, 0.6, 2.2);
+          vec3 wp = eC.xyz + (xc * aPlane.x + yc * aPlane.y * eK) * eI.x * length(eM[0]);
+          #ifdef IMP_PUSH
+          // (a far tree is itself an impostor, a card facing the eye: its shadow card, through the same centre, would
+          // darken the half of it away from the light, which the baked view has shaded already. Pushed back along the
+          // light's ray, which moves no shadow on the ground, but not so far that the foot's shadow goes underground.)
+          wp -= zc * min(eI.x, eI.y * zc.y * 0.9) * length(eM[0]);
+          #endif
+          mvPosition = viewMatrix * vec4(wp, 1.0); gl_Position = projectionMatrix * mvPosition;
+          vec3 zo = transpose(R3) * zc;
+          vImpF = floor(mod(atan(zo.x, zo.z) / 6.2831853 * uImp.z + uImp.z, uImp.z) + 0.5);
+          vImpUV = aPlane.xy * 0.5 + 0.5; vImpUV.y = (eI.z + vImpUV.y) / uImp.w;
+        }`);
+    sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nuniform vec4 uImp; varying float vImpF; varying vec2 vImpUV;')
+      .replace('#include <map_fragment>', 'diffuseColor *= texture2D(map, vec2((mod(vImpF, uImp.z) + vImpUV.x) / uImp.z, vImpUV.y));');
+  };
+  if (push) d.defines = { IMP_PUSH: '' };
+  d.customProgramCacheKey = () => 'dimp-scenery' + (push ? '-push' : '');
+  return d;
+}
+
+export function makeScenery(stage, terrain, map, opt = {}) {
+  const { w, h, ter, lev } = map, theme = terrain.theme, F = terrain.F, heightAt = terrain.heightAt;
+  const group = new THREE.Group(); group.name = 'scenery'; stage.scene.add(group);
+  const R = rng((map.seed | 0) + 17), ns = (map.seed | 0) % 997;
+  const nxC = Math.ceil(w / CH), nzC = Math.ceil(h / CH);
+  const placed = Array.from({ length: nxC * nzC }, () => []);
+  const at = (x, y) => (x < 0 || y < 0 || x >= w || y >= h) ? -1 : y * w + x;
+  const put = (kind, variant, x, z, rot, s, sy = s, y = heightAt(x, z), sx = s, lean = 0) =>
+    placed[Math.min(nzC - 1, Math.max(0, Math.floor(z / CH))) * nxC + Math.min(nxC - 1, Math.max(0, Math.floor(x / CH)))].push({ kind, variant, x, z, y, rot, s, sy, sx, lean });
+  const forAt = (x, z) => { const i = Math.round(x * Q), j = Math.round(z * Q); return F.forB[Math.max(0, Math.min(F.nh - 1, j)) * F.nw + Math.max(0, Math.min(F.nw - 1, i))]; };
+  const sp = SPECIES[theme] || SPECIES.temperate, ui = (k) => Math.max(0, UNDER.indexOf(k));
+  let nTrees = 0, nUnder = 0;
+  // trees: up to two to a forest tile (thinner toward the wood's edge), species in stands
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+    if (ter[y * w + x] !== FOREST) continue;
+    for (let q = 0; q < 2; q++) {
+      const px = x + 0.25 + q * 0.5 + (R() - 0.5) * 0.4, pz = y + 0.5 + (R() - 0.5) * 0.8, f = forAt(px, pz);
+      if (f < 0.45 || R() < (f < 0.8 ? 0.45 : 0.12)) continue;
+      const u = Math.min(1, Math.max(0, (vnoise(px / 3.4, pz / 3.4, ns + 63) - 0.5) * 1.5 + 0.5)) * 0.72 + R() * 0.28;
+      const s = (0.8 + R() * 0.4) * (f < 0.7 ? 0.85 : 1);
+      put('tree', sp(Math.min(2, lev[y * w + x]), u) * 4 + ((R() * 4) | 0), px, pz, R() * Math.PI * 2, s, s * (0.9 + R() * 0.2), heightAt(px, pz) - 0.05);
+      nTrees++;
+    }
+  }
+  // undergrowth: thick along a wood's edge, sparse on open ground; reeds along some stretches of bank
+  const edge = (EDGE[theme] || EDGE.temperate).filter((k) => fits('undergrowth', k, theme)), open = (OPEN[theme] || OPEN.temperate).filter((k) => fits('undergrowth', k, theme));
+  const reeds = fits('undergrowth', 'reeds', theme) && terrain.PT.water === 'water';
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+    const t = ter[y * w + x];
+    if (t !== GROUND) continue;
+    const px = x + 0.2 + R() * 0.6, pz = y + 0.2 + R() * 0.6, f = forAt(px, pz);
+    let wet = false; for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) { const u = at(x + dx, y + dy); if (u >= 0 && ter[u] === WATER) wet = true; }
+    // (round desert water nearly all the way: an oasis is ringed with reeds; elsewhere along some stretches)
+    if (wet && reeds && vnoise(x / 5, y / 5, ns + 5) > (theme === 'desert' ? 0.15 : 0.45) && R() < 0.85) { put('under', ui('reeds') * 4 + ((R() * 3) | 0), px, pz, R() * 6.3, 0.8 + R() * 0.4); nUnder++; continue; }
+    if (f > 0.12 && f < 0.6 && edge.length && R() < 0.55) { put('under', ui(pick(edge, R())) * 4 + ((R() * 4) | 0), px, pz, R() * 6.3, 0.7 + R() * 0.5); nUnder++; continue; }
+    if (open.length && vnoise(x / 6, y / 6, ns + 9) > 0.62 && R() < 0.18) { put('under', ui(pick(open, R())) * 4 + ((R() * 4) | 0), px, pz, R() * 6.3, 0.6 + R() * 0.5); nUnder++; }
+  }
+  // (ground cover on open ground goes when a building's site is laid over it: see cover() below)
+  for (const L of placed) for (const p of L) if (p.kind === 'under') p.g = true;
+  // rock: boulders and outcrops on rock tiles; the cliff kit along cliff lines (a rubble skirt at the foot, a rim cap
+  // at the top), turned so it faces down the slope
+  const outc = OUTCROP[theme] || OUTCROP.temperate, ri = (k) => Math.max(0, ROCKS.indexOf(k)), ci = (k) => CLIFFKIT.indexOf(k);
+  // (what hangs over a cliff's lip, by theme, and on what share of the cliff tiles)
+  const lipK = ((L) => L && L[1].length ? L : null)(LIP[theme] && [LIP[theme][0], LIP[theme][1].filter((k) => fits('undergrowth', k, theme))]);
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+    const t = ter[y * w + x];
+    if (t === ROCK) {
+      if (R() < 0.6) { const s = 0.7 + R() * 0.7; put('rock', ri(pick(outc, R())) * 4 + ((R() * 3) | 0), x + 0.3 + R() * 0.4, y + 0.3 + R() * 0.4, R() * 6.3, s, s * (0.75 + R() * 0.4)); }
+    } else if (t === CLIFF) {
+      let bx = 0, bz = 0; const L0 = lev[y * w + x];
+      for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) { const u = at(x + dx, y + dy); if (u >= 0 && lev[u] < L0) { bx += dx; bz += dy; } }
+      const l = Math.hypot(bx, bz); if (l < 0.5) continue;
+      bx /= l; bz /= l;
+      const rot = Math.atan2(bx, bz), v3 = () => (R() * 3) | 0, j = () => R() - 0.5;
+      // The face itself is the ground's mesh, bedded and jointed by the ground shader, its rim the turf breaking off
+      // over bare soil. On it: one or two shelves of the beds standing proud of the face (strata ledges, sunk into it
+      // so only their front shows, never above the rim: the rim caps and jointed columns read from the game camera as
+      // a row of loose boulders, a field wall round every plateau); the ground's cover hanging over the lip; a talus
+      // of fallen stone along the foot. (No shelves on snow: there they read as blue slates stacked on the white.)
+      const tx = x + 0.5, tz = y + 0.5, fx = tx + bx * 0.75, fz = tz + bz * 0.75, rx = tx - bx * 0.6, rz = tz - bz * 0.6;
+      const foot = heightAt(fx, fz), top = heightAt(rx, rz), hgt = Math.max(0.4, top - foot);
+      const cx = -bz, cz = bx;
+      // (where along the fall line the face stands at a height: from the rim down to the foot)
+      const faceAt = (yy) => { let t0 = 0, t1 = 1; for (let it = 0; it < 12; it++) { const tm = (t0 + t1) / 2; if (heightAt(rx + (fx - rx) * tm, rz + (fz - rz) * tm) > yy) t0 = tm; else t1 = tm; } return (t0 + t1) / 2; };
+      for (let k = 0, n = hgt < 0.8 || theme === 'snow' || R() < 0.3 ? 0 : R() < 0.4 ? 2 : 1; k < n; k++) {
+        const yy = foot + hgt * (n === 2 ? (k ? 0.68 : 0.32) : 0.35 + R() * 0.3) + j() * 0.08, t = faceAt(yy), sl = j() * 0.5;
+        const px = rx + (fx - rx) * t - bx * (0.26 + R() * 0.08) + cx * sl, pz = rz + (fz - rz) * t - bz * (0.26 + R() * 0.08) + cz * sl;
+        put('cliff', ci('ledge') * 4 + v3(), px, pz, rot + j() * 0.25, 0.8 + R() * 0.3, 0.9 + R() * 0.4, yy - 0.12, 0.55 + R() * 0.25, j() * 0.1);
+      }
+      if (lipK && R() < lipK[0]) {
+        // (cover over the lip: tufts leaning out over the edge, set just below the rim on the face)
+        const t = faceAt(top - 0.1 - R() * 0.06), sl = j() * 0.8, px = rx + (fx - rx) * t + cx * sl, pz = rz + (fz - rz) * t + cz * sl, sz = 0.5 + R() * 0.35;
+        put('under', ui(pick(lipK[1], R())) * 4 + ((R() * 4) | 0), px, pz, rot + j() * 0.6, sz, sz * (0.8 + R() * 0.3), heightAt(px, pz) - 0.05, sz, 0.5 + R() * 0.5);
+        nUnder++;
+      }
+      for (let k = 0, n = R() < 0.35 ? 0 : 1 + ((R() * 1.6) | 0); k < n; k++) {
+        const sx = fx + bx * R() * 0.5 + cx * j() * 1.2, sz = fz + bz * R() * 0.5 + cz * j() * 1.2;
+        put('cliff', ci('skirt') * 4 + v3(), sx, sz, rot + j() * 0.8, 0.45 + R() * 0.35, 0.35 + R() * 0.35, heightAt(sx, sz) - 0.06, 0.35 + R() * 0.25);
+      }
+    }
+  }
+  // the instances: per chunk and level of detail, one InstancedMesh per entry
+  const o = new THREE.Object3D();
+  // leaves are cut out by alpha-to-coverage, which needs a multisampled picture: without one (Low) it prints as
+  // pixel noise, so there they are cut at a plain threshold
+  let msaa = true;
+  const a2c = (m) => { if (!m || !m.alphaTest) return; if (m.userData.a2c === undefined) m.userData.a2c = m.alphaToCoverage; const v = m.userData.a2c && msaa; if (m.alphaToCoverage !== v) { m.alphaToCoverage = v; m.needsUpdate = true; } };
+  const instance = (list, lod, into) => {
+    const byKey = new Map();
+    for (const p of list) { const k = p.kind + '|' + p.variant; if (!byKey.has(k)) byKey.set(k, []); byKey.get(k).push(p); }
+    for (const ps of byKey.values()) for (const part of getProp(ps[0].kind, keyOf(ps[0], lod))) {
+      const im = new THREE.InstancedMesh(part.geometry, part.material, ps.length);
+      ps.forEach((p, i) => { o.position.set(p.x, p.y, p.z); o.rotation.set(p.lean || 0, p.rot, 0, 'YXZ'); o.scale.set(p.sx, p.sy, p.s); o.updateMatrix(); im.setMatrixAt(i, o.matrix); });
+      dress(im, part); a2c(im.material); if (lod === 2) im.castShadow = im.castShadow && ps[0].kind !== 'tree';
+      im.computeBoundingSphere(); into.add(im);
+    }
+  };
+  // Ground cover under buildings: a bush or a tuft standing inside a footprint went only when the finished building
+  // hid it, and stood up through the scaffolding of its site meanwhile. So, twice a second, the tiles of open ground
+  // taken by a building (or its site, the moment it is laid) are compared with the last look; the chunks that changed
+  // drop their cover there, and the grass near the camera is laid again.
+  const cov = new Uint8Array(w * h); let covAt = 0;
+  function cover() {
+    if (!opt.blocked) return;
+    let ch = null;
+    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+      const t = y * w + x; if (ter[t] !== GROUND) continue;
+      const b = opt.blocked(x, y) ? 1 : 0;
+      if (b !== cov[t]) { cov[t] = b; (ch || (ch = new Set())).add(Math.min(nzC - 1, Math.floor(y / CH)) * nxC + Math.min(nxC - 1, Math.floor(x / CH))); }
+    }
+    if (!ch) return;
+    for (const k of ch) { const c = chunkAt[k]; c.mg = null; for (const p of c.list) if (p.g) p.cov = cov[Math.floor(p.z) * w + Math.floor(p.x)] === 1; }
+    selSig = ''; near.at = null;
+  }
+  const chunks = placed.map((list, ci2) => {
+    const cx = ((ci2 % nxC) + 0.5) * CH, cz = (Math.floor(ci2 / nxC) + 0.5) * CH;
+    const c = { list, cx, cz, cy: heightAt(cx, cz) };
+    return c;
+  });
+  const chunkAt = chunks.slice();
+  // (a level is built the first time a chunk needs it: most of a map is only ever seen far off. A tree's far
+  // impostor is baked on the GPU and its near model is big, about a second each on a slow machine: the props a level
+  // lacks are built a few at a time between frames (queue), and the chunk shows its middle level until they are in.
+  // Far off, two shapes of each species are enough.)
+  const keyOf = (p, lod) => ({ theme, variant: lod === 2 && p.kind === 'tree' ? p.variant & ~2 : p.variant, lod });
+  const queue = new Map();
+  const lacks = (c, lod) => {
+    let n = 0;
+    for (const p of c.list) { const o = keyOf(p, lod); if (!isBuilt(p.kind, o)) { queue.set(p.kind + '|' + o.variant + '|' + lod, [p.kind, o]); n++; } }
+    return n > 0;
+  };
+  // Draw calls: the props of every chunk in view are gathered into one InstancedMesh per (kind, shape, level,
+  // material) for the whole picture, refilled only when the set of chunks in view or their levels change (a chunk is
+  // culled against the camera's frustum with a margin, so a tree just outside still throws its shadow in). Only
+  // what is big enough to matter throws a shadow: trees but their impostors, rocks, cliff faces and rim caps.
+  for (const c of chunks) for (const p of c.list) { o.position.set(p.x, p.y, p.z); o.rotation.set(p.lean || 0, p.rot, 0, 'YXZ'); o.scale.set(p.sx, p.sy, p.s); o.updateMatrix(); p.m = o.matrix.toArray(new Float32Array(16)); }
+  const batches = new Map(), batchGroup = new THREE.Group(); batchGroup.name = 'props'; group.add(batchGroup);
+  // Trees throw their shadows as impostors (imp below), never with their models: a wood's leaf cards were a third of
+  // the shadow pass's triangles. Rocks and cliff pieces drawn at the near or middle level throw the shadow of their far
+  // level (a quarter of the triangles; a shadow shows an outline, not the facets), drawn in the shadow pass only.
+  const casts = (kind, variant, lod) => kind === 'tree' ? false : kind === 'rock' ? true : kind === 'cliff' ? CLIFFKIT[Math.floor(variant / 4)] !== 'skirt' : false;
+  const shadBatches = new Map(), shadGroup = new THREE.Group(); shadGroup.name = 'prop-shadows'; group.add(shadGroup);
+  if (stage.shadowOnly) stage.shadowOnly(shadGroup);
+  // one batch set: per (kind, shape, level) an InstancedMesh per material, grown as needed; role 'main' draws (and
+  // casts if casts() says so), role 'shadow' only casts
+  function fillSet(by, set, into, role) {
+    for (const b of set.values()) b.used = false;
+    for (const [k, e] of by) {
+      let b = set.get(k);
+      if (!b || b.cap < e.ps.length) {
+        if (b) for (const im of b.ims) { into.remove(im); im.dispose(); }
+        const cap = Math.max(16, 1 << Math.ceil(Math.log2(e.ps.length * 1.3)));
+        const parts = getProp(e.kind, e.o).filter((part) => role === 'main' || part.castShadow !== false);
+        b = { cap, parts, ims: parts.map((part) => {
+          const im = new THREE.InstancedMesh(part.geometry, part.material, cap);
+          im.instanceMatrix.setUsage(THREE.DynamicDrawUsage); dress(im, part); a2c(im.material);
+          if (role === 'main') im.castShadow = im.castShadow && e.lod === 2 && casts(e.kind, e.o.variant, e.lod);
+          else { im.castShadow = true; im.receiveShadow = false; }
+          im.matrixAutoUpdate = false; im.frustumCulled = false; into.add(im); return im;
+        }) };
+        set.set(k, b);
+      }
+      b.used = true;
+      b.ims.forEach((im, j) => {
+        if (small(b.parts[j])) { im.visible = false; return; }      // (in the merged meshes: fillMergedSet)
+        const a = im.instanceMatrix.array; e.ps.forEach((p, i) => a.set(p.m, i * 16));
+        im.count = e.ps.length; im.instanceMatrix.needsUpdate = true; im.visible = true;
+      });
+    }
+    for (const b of set.values()) if (!b.used) for (const im of b.ims) im.visible = false;
+  }
+  // A chunk's small parts at a level, merged by material (MERGE_V), kept on the chunk: role 'main' as fill() draws them,
+  // 'shadow' the far level's casters of a nearer chunk (only once every one of them is built: else made again next time)
+  function chunkMerge(c, lod, role) {
+    const key = role + lod, got = c.mg && c.mg[key];
+    if (got) return got;
+    const by = new Map(); let whole = true;
+    for (const p of c.list) {
+      if (p.cov) continue;
+      if (role === 'main' && imp && p.kind === 'tree' && lod === 2) continue;           // (the impostors)
+      if (role === 'shadow' && !(p.kind !== 'tree' && casts(p.kind, p.variant, 2))) continue;
+      const L = role === 'shadow' ? 2 : lod, ko = keyOf(p, L);
+      if (!isBuilt(p.kind, ko)) { whole = false; continue; }
+      for (const part of getProp(p.kind, ko)) {
+        if (!small(part) || (role === 'shadow' && part.castShadow === false)) continue;
+        const cast = role === 'shadow' || (part.castShadow !== false && L === 2 && casts(p.kind, ko.variant, L));
+        const mk = part.material.uuid + (cast ? '|c' : '') + (part.depthMaterial ? '|' + part.depthMaterial.uuid : '');
+        let g = by.get(mk); if (!g) by.set(mk, g = { part, cast, items: new Map() });
+        let it = g.items.get(part); if (!it) g.items.set(part, it = { part, ps: [] }); it.ps.push(p);
+      }
+    }
+    const out = new Map();
+    for (const [mk, g] of by) out.set(mk, { part: g.part, cast: g.cast, q: mergeArrays([...g.items.values()]) });
+    if (whole) (c.mg || (c.mg = {}))[key] = out;
+    return out;
+  }
+  // the merged meshes of a role for the chunks in view: one per material, refilled from the chunks' kept arrays
+  const mergedMeshes = { main: new Map(), shadow: new Map() };
+  function fillMergedSet(chunksAt, role, into) {
+    const by = new Map();
+    for (const [c, lod] of chunksAt) for (const [mk, e] of chunkMerge(c, lod, role)) { let l = by.get(mk); if (!l) by.set(mk, l = { e, pieces: [] }); if (e.q.nV) l.pieces.push(e.q); }
+    const set = mergedMeshes[role];
+    for (const [mk, m] of set) if (!by.has(mk) || !by.get(mk).pieces.length) m.visible = false;
+    for (const [mk, { e, pieces }] of by) {
+      if (!pieces.length) continue;
+      let m = set.get(mk);
+      const geo = fillMerged(m && m.geometry, pieces);
+      if (!m) {
+        m = dress(new THREE.Mesh(geo, e.part.material), e.part);
+        m.castShadow = e.cast; m.receiveShadow = role === 'main'; m.frustumCulled = false; m.matrixAutoUpdate = false; m.name = 'merged:' + e.part.material.name;
+        into.add(m); set.set(mk, m);
+      } else m.geometry = geo;
+      m.visible = true;
+    }
+  }
+  function fill(sel) {
+    const by = new Map(), shad = new Map();
+    const push = (map, p, lod) => { const ko = keyOf(p, lod), k = p.kind + '|' + ko.variant + '|' + lod; let e = map.get(k); if (!e) map.set(k, e = { kind: p.kind, o: ko, lod, ps: [] }); e.ps.push(p); };
+    let nImp = 0, nSh = 0;
+    if (imp) for (const [c, lod] of sel) for (const p of c.list) if (p.kind === 'tree') { if (lod === 2) nImp++; else nSh++; }
+    if (imp) { impMesh('main', nImp); impMesh('shad', nSh); nImp = 0; nSh = 0; }
+    for (const [c, lod] of sel) for (const p of c.list) {
+      if (p.cov) continue;
+      // every far tree in the one impostor batch; a nearer tree's shadow from its impostor, in the shadow pass only
+      if (imp && p.kind === 'tree') {
+        if (lod === 2) { imp.main.put(nImp++, p.mm, p.imp); continue; }
+        imp.shad.put(nSh++, p.ms, p.imp);
+      }
+      push(by, p, lod);
+      if (lod < 2 && p.kind !== 'tree' && casts(p.kind, p.variant, 2) && isBuilt(p.kind, keyOf(p, 2))) push(shad, p, 2);
+    }
+    fillSet(by, batches, batchGroup, 'main');
+    fillSet(shad, shadBatches, shadGroup, 'shadow');
+    fillMergedSet(sel, 'main', batchGroup);
+    fillMergedSet(sel.filter(([, lod]) => lod < 2), 'shadow', shadGroup);
+    still(group);
+    if (imp) { imp.main.count = nImp; imp.shad.count = nSh; for (const m of [imp.main, imp.shad]) { m.instanceMatrix.needsUpdate = true; m.geometry.attributes.aImpI.needsUpdate = true; } }
+  }
+  // The impostors of the map's trees, batched (env impostorBatch: every species' far views in one atlas, one draw call):
+  // the far trees drawn (and their shadows), and the shadows of all nearer trees, cast by a second mesh that is shown
+  // to the shadow pass only (stage.shadowOnly). The views are baked from 50 degrees up, the height of the sun by day and
+  // at night, so an impostor's shadow has the tree's own outline; its own depth material turns it to the light's
+  // direction and stretches it for a low sun (impDepth below). A near tree of a shape that has no far build of its own
+  // (far off there are two shapes per species, of four) throws the shadow of its sibling, scaled to its height.
+  let imp = null;
+  const impG = new THREE.Group(); impG.name = 'tree-shadows'; group.add(impG);
+  if (stage.shadowOnly) stage.shadowOnly(impG);
+  function makeImp() {
+    const parts = new Set(), m4 = new THREE.Matrix4(), hgt = new Map();
+    const top = (kind, o) => { const k = kind + '|' + o.variant + '|' + o.lod; if (!hgt.has(k)) { let y = 0; for (const pt of getProp(kind, o)) { pt.geometry.computeBoundingBox(); y = Math.max(y, pt.geometry.boundingBox.max.y); } hgt.set(k, y || 1); } return hgt.get(k); };
+    for (const c of chunks) for (const p of c.list) {
+      if (p.kind !== 'tree') continue;
+      const far = getProp('tree', keyOf(p, 2)), ip = far.find((q) => q.material && q.material.userData && q.material.userData.spec && q.material.userData.spec.f && q.material.userData.spec.f.imp);
+      if (!ip) return;                    // (no impostors on this machine: trees keep their own shadows)
+      p.imp = ip; parts.add(ip);
+      const k = Math.max(0.75, Math.min(1.35, top('tree', keyOf(p, 1)) / top('tree', { theme, variant: p.variant & ~2, lod: 1 })));
+      p.mm = new THREE.Matrix4().fromArray(p.m); p.ms = p.mm.clone().multiply(m4.makeScale(k, k, k));
+    }
+    if (!parts.size) return;
+    const B = impostorBatch('scenery:' + theme, [...parts]);
+    imp = { B, main: null, shad: null, depth: { main: impDepth(B.material, true), shad: impDepth(B.material, false) } };
+  }
+  function impMesh(role, n) {
+    const old = imp[role]; if (old && old.cap >= n) return;
+    if (old) { old.parent.remove(old); old.dispose(); }
+    const cap = Math.max(64, 1 << Math.ceil(Math.log2(Math.max(1, n) * 1.3)));
+    const m = imp.B.mesh(cap); m.cap = cap; m.frustumCulled = false; m.receiveShadow = true; m.customDepthMaterial = imp.depth[role];
+    m.instanceMatrix.setUsage(THREE.DynamicDrawUsage); m.count = 0;
+    if (role === 'shad') { m.receiveShadow = false; impG.add(m); } else batchGroup.add(m);
+    imp[role] = m;
+  }
+  const frustum = new THREE.Frustum(), pv = new THREE.Matrix4(), cbox = new THREE.Box3();
+  let selSig = '';
+  function drain(budget) {
+    const t0 = performance.now();
+    for (const [k, [kind, o]] of queue) { getProp(kind, o); queue.delete(k); if (performance.now() - t0 > budget) break; }
+  }
+  // (the middle level too comes in over the first frames, nearest the camera first, rather than holding up the map)
+  // rails along a mission's lines
+  for (const tr of map.tracks || []) {
+    const parts = railTrack(tr.pts.map(([x, y]) => [x / T, y / T]), theme, 1);
+    for (const part of parts) { const m = dress(new THREE.Mesh(part.geometry, part.material), part); group.add(m); }
+  }
+  // follow the ground under the rails: the track is laid flat at y = 0, so each vertex is lifted to the ground there
+  group.children.forEach((m) => {
+    if (!m.isMesh || m.userData.lifted) return;
+    const p = m.geometry.attributes.position; m.geometry = m.geometry.clone(); const q = m.geometry.attributes.position;
+    for (let i = 0; i < q.count; i++) q.setY(i, p.getY(i) + heightAt(p.getX(i), p.getZ(i)));
+    q.needsUpdate = true; m.geometry.computeBoundingSphere(); m.userData.lifted = true;
+  });
+
+  // resources: every seam and vent seen, instanced together by kind and stage (a seam is swapped to its next stage as
+  // it runs down), refilled only when one appears, goes or changes stage; a vent's light at dusk and night. Of a coal
+  // seam only the rock (its bank, the mouth, the spoil) throws a shadow: it shares the vents' rock material, so the
+  // shadow pass draws it in the same call.
+  const res = new Map(), lights = [], resG = new THREE.Group(), resB = new Map(); resG.name = 'resources'; group.add(resG);
+  for (let i = 0; i < 6; i++) { const L = new THREE.PointLight(0x6ae8ff, 0, 4.5, 2); L.visible = false; group.add(L); lights.push(L); }
+  // (only the seams and vents in view, or near enough to throw a shadow into it: drawn for the whole map they were
+  // 94k triangles in 20 draws, and 35k more in the shadow pass, at a fight's default zoom)
+  const resSph = new THREE.Sphere(); let resSig = '';
+  // (drawn merged by material, mergeArrays above, whatever their size: a view of a base held some twenty draws of one
+  // to nine instances each, a vent's five parts in each of its three shapes; merged they are about ten. Made again
+  // only when a seam or vent comes into view, leaves it or changes stage.)
+  let resMerged = [];
+  function fillResources() {
+    for (const m of resMerged) { resG.remove(m); m.geometry.dispose(); }
+    resMerged = [];
+    const by = new Map();
+    for (const r of res.values()) {
+      if (!r.inView) continue; const k = r.kind + '|' + r.stage; if (!by.has(k)) by.set(k, []); by.get(k).push(r); }
+    for (const b of resB.values()) for (const im of b.ims) im.visible = false;
+    const merge = new Map();
+    for (const [k, rs] of by) {
+      const parts = getProp(rs[0].kind, { theme, variant: rs[0].stage, lod: 1 });
+      for (const r of rs) if (!r.m) { o.position.set(r.x, r.y, r.z); o.rotation.set(0, r.rot, 0); o.scale.set(1, 1, 1); o.updateMatrix(); r.m = o.matrix.toArray(new Float32Array(16)); }
+      const cast = (part) => part.castShadow !== false && (rs[0].kind !== 'coal' || /^rock:/.test(part.material.name));
+      let b = resB.get(k);
+      if (!b || b.cap < rs.length) {
+        if (b) for (const im of b.ims) { resG.remove(im); im.dispose(); }
+        const cap = Math.max(8, 1 << Math.ceil(Math.log2(rs.length * 1.3)));
+        b = { cap, ims: parts.map((part) => { const im = new THREE.InstancedMesh(part.geometry, part.material, cap); dress(im, part); a2c(im.material); im.castShadow = cast(part); im.frustumCulled = false; resG.add(im); return im; }) };
+        resB.set(k, b);
+      }
+      b.ims.forEach((im, j) => {
+        const part = parts[j];
+        if (mergeable(part)) { const mk = part.material.uuid + (cast(part) ? '|c' : '') + (part.depthMaterial ? '|' + part.depthMaterial.uuid : ''); let l = merge.get(mk); if (!l) merge.set(mk, l = { cast: cast(part), items: [] }); l.items.push({ part, ps: rs }); im.visible = false; return; }
+        rs.forEach((r, i) => im.instanceMatrix.array.set(r.m, i * 16));
+        im.count = rs.length; im.instanceMatrix.needsUpdate = true; im.visible = true;
+      });
+    }
+    for (const { cast, items } of merge.values()) {
+      const part = items[0].part, m = dress(new THREE.Mesh(fillMerged(null, [mergeArrays(items)]), part.material), part);
+      a2c(m.material); m.castShadow = cast; m.frustumCulled = false; m.name = 'merged:' + part.material.name;
+      resG.add(m); resMerged.push(m);
+    }
+  }
+  function syncResources(ents) {
+    const seen = new Set(); let dirty = false;
+    for (const e of ents) {
+      if (!e.isRes) continue;
+      seen.add(e.id);
+      const coal = e.kind === 'coal';
+      // (a seam's variant is its depletion stage, plus 4 x its layout, plus 16 for half of them: mirrored end for end.
+      // The layout steps round the four with the seam's tile, so neighbours in a base's row or arc differ)
+      const tx = e.x >> 5, ty = e.y >> 5, lay = (tx + 2 * ty + ((map.seed | 0) & 3)) & 3;
+      const frac = Math.max(0, Math.min(1, e.hp / e.maxhp)), stageN = coal ? (frac > 0.67 ? 0 : frac > 0.33 ? 1 : frac > 0.02 ? 2 : 3) + lay * 4 + (hash(tx, ty, 77) < 0.5 ? 16 : 0) : e.id % 3;
+      const r = res.get(e.id);
+      if (r && r.stage === stageN) continue;
+      const x = e.x / T, z = e.y / T, parts = getProp(e.kind, { theme, variant: stageN, lod: 1 });
+      res.set(e.id, { kind: e.kind, stage: stageN, light: parts.lights && parts.lights[0], x, z, y: heightAt(x, z), rot: (coal && e.h > e.w ? Math.PI / 2 : 0) + (coal ? (hash(tx, ty, 78) - 0.5) * 0.22 : 0), g: { position: { y: heightAt(x, z) } } });
+      dirty = true;
+    }
+    for (const id of res.keys()) if (!seen.has(id)) { res.delete(id); dirty = true; }
+    let sig = '';
+    for (const [id, r] of res) { resSph.center.set(r.x, r.y + 1, r.z); resSph.radius = 4; r.inView = frustum.intersectsSphere(resSph); if (r.inView) sig += id + ','; }
+    if (dirty || sig !== resSig) { resSig = sig; fillResources(); still(resG); }
+  }
+  function placeLights(cam, night) {
+    const near = [...res.values()].filter((r) => r.light).sort((a, b) => Math.hypot(a.x - cam.tx, a.z - cam.tz) - Math.hypot(b.x - cam.tx, b.z - cam.tz));
+    lights.forEach((L, i) => {
+      const r = near[i];
+      L.visible = !!r && night > 0.05;
+      if (!L.visible) return;
+      const lp = r.light.pos; L.position.set(r.x + lp[0], r.g.position.y + lp[1], r.z + lp[2]);
+      L.color.set(r.light.color); L.intensity = r.light.intensity * night; L.distance = r.light.distance;
+    });
+  }
+
+  // near the camera: grass tufts and small stones on the open ground, laid out again when the focus moves on
+  const tuftKind = TUFT[theme] && fits('undergrowth', TUFT[theme], theme) ? TUFT[theme] : null;
+  const near = { group: new THREE.Group(), at: null, on: true, density: 1 };
+  group.add(near.group);
+  function layNear(tx, tz) {
+    near.group.clear(); near.at = [tx, tz];
+    if (!near.on) return;
+    const list = [], RAD = 22;
+    for (let y = Math.max(0, Math.floor(tz - RAD)); y < Math.min(h, tz + RAD); y++) for (let x = Math.max(0, Math.floor(tx - RAD)); x < Math.min(w, tx + RAD); x++) {
+      const t = ter[y * w + x];
+      if (t !== GROUND || (opt.blocked && opt.blocked(x, y)) || F.mWat[Math.round(y * Q) * F.nw + Math.round(x * Q)] > 0) continue;
+      const pat = vnoise(x / 4.5, y / 4.5, ns + 31);
+      const n = Math.round((pat * 3 - 0.6) * near.density);
+      for (let k = 0; tuftKind && k < n; k++) {
+        const u = hash(x * 7 + k, y * 13, ns), v = hash(x * 3, y * 5 + k, ns + 1), px = x + u, pz = y + v, s = 0.45 + hash(x, y + k, ns + 2) * 0.4;
+        // (not where a bridge's deck lies over the ground: the walkable surface is the deck there, and a tuft set on it
+        // grew out of the planks or the iron)
+        if (heightAt(px, pz) > terrain.groundY(px, pz) + 0.06) continue;
+        list.push({ kind: 'under', variant: ui(tuftKind) * 4 + ((hash(x + k, y, 9) * 4) | 0), x: px, z: pz, y: heightAt(px, pz) - 0.02, rot: u * 6.3, s, sy: s, sx: s });
+      }
+      if (hash(x, y, ns + 3) < 0.07 * near.density) {
+        const px = x + hash(x, y, 4), pz = y + hash(y, x, 5), s = 0.12 + hash(x, y, 6) * 0.14;
+        list.push({ kind: 'rock', variant: ri('boulder') * 4 + ((hash(x, y, 7) * 4) | 0), x: px, z: pz, y: heightAt(px, pz) - s * 0.3, rot: hash(x, y, 8) * 6.3, s, sy: s * 0.7, sx: s });
+      }
+    }
+    instance(list, 1, near.group); still(near.group);
+    near.group.traverse((m) => { if (m.isInstancedMesh) m.castShadow = false; });
+  }
+
+  // everything the map's props will need, built during the loading screen (a tree species' first model and each
+  // impostor take a large fraction of a second: done here, not as hitches in play); tick(fraction) between items
+  async function prebuild(tick) {
+    const want = new Map();
+    const add = (kind, o) => { const k = kind + '|' + o.variant + '|' + o.lod; if (!want.has(k) && !isBuilt(kind, o)) want.set(k, [kind, o]); };
+    for (const c of chunks) for (const p of c.list) for (const lod of [1, 2]) add(p.kind, keyOf(p, lod));
+    for (let v = 0; v < 4; v++) { if (tuftKind) add('under', { theme, variant: ui(tuftKind) * 4 + v, lod: 1 }); add('rock', { theme, variant: ri('boulder') * 4 + v, lod: 1 }); }
+    let i = 0;
+    for (const [kind, o] of want.values()) { getProp(kind, o); tick(++i / want.size); await new Promise((r) => setTimeout(r, 0)); }
+    makeImp(); selSig = ''; for (const c of chunks) c.mg = null;   // (far trees now impostors: the kept merges go)
+  }
+  // the Bloom's ground cover: moss-loving plants on the Court's living ground (small flowers that glow a little at
+  // night where the theme has them, ferns, toadstools, grass), laid again soon after the Bloom changes. Each plant
+  // grows and shrinks with its tile's eased presence (terrain's bloomCur, view3d/bloom.js), so the plants come in with
+  // the spreading Bloom and go with it, never all at once: a tile is laid while it has the Bloom or is still fading.
+  const bloomG = new THREE.Group(); group.add(bloomG);
+  // (where the theme has no flowers or ferns, a sparse scatter of small bushes; never the snow theme's drifts or ice)
+  const bloomKinds = ['flowers', 'fern', 'mushrooms', 'flowers'].filter((k) => fits('undergrowth', k, theme));
+  if (!bloomKinds.length) bloomKinds.push('bush');
+  const bloomK = bloomKinds[0] === 'bush' ? 0.06 : 0.16;
+  let bloomArr = null, bloomAt = 0, bloomDirty = false, bloomCur = null, bloomPl = [];
+  // a plant's size by its tile's presence: it starts once the tile is a third in, full by the time it is all there
+  function growBloom(force) {
+    if (!bloomCur) return;
+    for (const [im, ps] of bloomPl) {
+      let ch = force;
+      ps.forEach((p, i) => {
+        const k = Math.min(1, Math.max(0, (bloomCur[p.ti] - 0.3) / 0.6)), e = k * k * (3 - 2 * k);
+        if (!force && p.k === e) return; p.k = e; ch = true;
+        o.position.set(p.x, p.y - (1 - e) * 0.1, p.z); o.rotation.set(0, p.rot, 0, 'YXZ'); o.scale.set(p.sx * e + 1e-4, p.sy * e + 1e-4, p.s * e + 1e-4); o.updateMatrix(); im.setMatrixAt(i, o.matrix);
+      });
+      if (ch) im.instanceMatrix.needsUpdate = true;
+    }
+  }
+  function layBloom() {
+    bloomG.clear(); bloomDirty = false; bloomPl = [];
+    if (!bloomArr || !bloomKinds.length) return;
+    const list = [];
+    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+      if (!(bloomArr[y * w + x] || (bloomCur && bloomCur[y * w + x] > 0.002)) || ter[y * w + x] !== GROUND || (opt.blocked && opt.blocked(x, y))) continue;
+      if (hash(x, y, 71) > bloomK) continue;
+      const px = x + 0.15 + hash(x, y, 72) * 0.7, pz = y + 0.15 + hash(y, x, 73) * 0.7, s = (bloomKinds[0] === 'bush' ? 0.35 : 0.45) + hash(x, y, 74) * 0.3;
+      list.push({ kind: 'under', variant: ui(pick(bloomKinds, hash(x, y, 75))) * 4 + ((hash(x, y, 76) * 3) | 0), x: px, z: pz, y: heightAt(px, pz) - 0.02, rot: hash(x, y, 77) * 6.3, s, sy: s, sx: s, ti: y * w + x });
+    }
+    instance(list, 1, bloomG); still(bloomG);
+    bloomG.traverse((m) => { if (m.isInstancedMesh) m.castShadow = false; });
+    // (each mesh's plants in instance()'s order, for growing them: the same grouping by kind and shape)
+    const byKey = new Map();
+    for (const p of list) { const k = p.kind + '|' + p.variant; if (!byKey.has(k)) byKey.set(k, []); byKey.get(k).push(p); }
+    const groups = [...byKey.values()]; let gi = 0, left = 0;
+    for (const im of bloomG.children) { if (!left) { left = getProp(groups[gi][0].kind, keyOf(groups[gi][0], 1)).length; gi++; } left--; bloomPl.push([im, groups[gi - 1]]); }
+    growBloom(true);
+  }
+  return {
+    nTrees, nUnder, prebuild,
+    setBloom(arr) { bloomArr = arr; bloomDirty = true; },
+    // each frame: the Bloom's eased presence per tile, and whether it is changing
+    bloomGrow(cur, busy) { bloomCur = cur; if (busy) growBloom(false); },
+    update(cam, ents, camera, night = 0) {
+      // the level of detail of each chunk by its distance from the camera (env LOD_DIST), less fine on lower tiers
+      const p = camera.position, k = near.lodK || 1;
+      for (const c of chunks) c.d = Math.max(0, Math.hypot(c.cx - p.x, c.cy - p.y, c.cz - p.z) - CH * 0.7);
+      if (queue.size || !chunks.settled) { chunks.sort((a, b) => a.d - b.d); queue.clear(); }   // (nearest first)
+      camera.updateMatrixWorld(); pv.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse); frustum.setFromProjectionMatrix(pv);
+      const sel = []; let sig = '';
+      for (const c of chunks) {
+        if (!c.list.length) continue;
+        cbox.min.set(c.cx - CH / 2 - 3, c.cy - 4, c.cz - CH / 2 - 3); cbox.max.set(c.cx + CH / 2 + 3, c.cy + 10, c.cz + CH / 2 + 3);
+        if (!frustum.intersectsBox(cbox)) continue;
+        const d = c.d;
+        let lod = d < LOD_DIST[0] * k ? 0 : d < LOD_DIST[1] * k ? 1 : 2;
+        if (!c.ok || !c.ok[lod]) { if (lacks(c, lod)) lod = lod !== 1 && (c.ok && c.ok[1] || !lacks(c, 1)) ? 1 : -1; if (lod >= 0) (c.ok || (c.ok = []))[lod] = true; }
+        if (lod < 0) continue;
+        sel.push([c, lod]); sig += c.cx + ',' + c.cz + ':' + lod + ';';
+      }
+      if (performance.now() - covAt > 500) { covAt = performance.now(); cover(); }
+      if (sig !== selSig) { selSig = sig; fill(sel); }
+      if (queue.size) drain(6);
+      chunks.settled = !queue.size;
+      if (!near.at || Math.hypot(cam.tx - near.at[0], cam.tz - near.at[1]) > 5) layNear(cam.tx, cam.tz);
+      if (bloomDirty && performance.now() - bloomAt > 400) { bloomAt = performance.now(); layBloom(); }
+      syncResources(ents);
+      placeLights(cam, night);
+    },
+    // (the merge limit, for measuring: 0 draws every batch instanced as before)
+    get mergeV() { return MERGE_V; }, set mergeV(v) { if (v !== MERGE_V) for (const c of chunks) c.mg = null; MERGE_V = v; selSig = ''; },
+    setTier(TT) {
+      msaa = TT.msaa > 0; group.traverse((m) => { if (m.material) a2c(m.material); }); selSig = '';
+      near.on = TT.grass > 0; near.density = TT.grass || 0; near.lodK = TT.lod === 0 ? 1 : TT.lod === 1 ? 0.8 : 0.6; near.at = null;
+    },
+    dispose() { stage.scene.remove(group); group.traverse((m) => { if (m.isInstancedMesh) m.dispose(); }); },
+  };
+}

@@ -1,0 +1,120 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>3D line-up</title>
+<style>html,body{margin:0;background:#000;overflow:hidden}canvas{display:block}</style>
+<script type="importmap">{"imports":{"three":"../view3d/lib/three.module.js","three/addons/":"../view3d/lib/jsm/"}}</script>
+</head><body><canvas id="c"></canvas>
+<script type="module">
+// Units standing in rows on the real ground of a theme, through the game's own roster (actors.js), stage and terrain,
+// seen from the game camera: for side-by-side checks of team colour, silhouettes and light (dev/lineup3d.js drives it).
+//   ?w=1280&h=720&theme=temperate|autumn|snow|desert|volcanic&light=day|dusk|night&q=medium
+// window.API.show({ rows: [[kind, owner, face?, opts?], ...] per row ...], dx, dz, dist, el, az, light, clip }) lays
+// them out and returns a JPEG data URL. An entry's opts are merged into the entity (fl, fireT, deathT...).
+import * as THREE from 'three';
+import { makeStage, lightFor } from '../view3d/stage.js';
+import { makeTerrain } from '../view3d/terrain.js';
+import { groundLayers } from '../view3d/textures.js';
+import { makeActors } from '../view3d/actors.js';
+import { drawScale } from '../view3d/drawscale.js';
+window.ERR = null;
+window.addEventListener('error', (e) => { window.ERR = String(e.message) + ' @' + (e.filename || '').split('/').pop() + ':' + e.lineno; });
+window.addEventListener('unhandledrejection', (e) => { window.ERR = String(e.reason && e.reason.stack || e.reason); });
+try {
+  const q = new URLSearchParams(location.search), num = (k, d) => (q.has(k) ? +q.get(k) : d);
+  const W = num('w', 1280), H = num('h', 720), theme = q.get('theme') || 'temperate', tier = q.get('q') || 'medium';
+  const data = await (await fetch('../data.json')).json();
+  const cnv = document.getElementById('c'); cnv.width = W; cnv.height = H; cnv.style.width = W + 'px'; cnv.style.height = H + 'px';
+  const stage = makeStage(cnv, { w: W, h: H, shadowBox: 30, tier });
+  const MW = 64, MH = 48;
+  const map = { w: MW, h: MH, ter: new Uint8Array(MW * MH), lev: new Uint8Array(MW * MH), theme, seed: num('seed', 3) };
+  const layers = groundLayers(theme, 1);
+  const terrain = makeTerrain(stage, map, {});
+  stage.setFog(null, MW, MH, false);   // (no fog of war; the map's size, for the haze past its edge)
+  await layers.ready;
+  // (seat 6 is a neutral grey: the team-area measure compares each seat's colour with it)
+  const SEATS = ['#c0392b', '#2e6fd8', '#3f9d4b', '#d9a21b', '#8e4fc2', '#1fa3a0', '#808080'];
+  const actors = makeActors(stage, { heightAt: terrain.heightAt, data, quality: tier, teamColor: (o) => SEATS[o] || SEATS[6], unitScale: (k) => drawScale(k, data.units) });
+  const T = 32;
+  let ents = [], now = 0;
+  window.API = {
+    async preload(kinds) { await actors.preload(kinds); return 1; },
+    async show(o) {
+      const rows = o.rows, dx = o.dx || 2.2, dz = o.dz || 2.6, cx = MW / 2, cz = MH / 2;
+      stage.setLight(lightFor(o.light || q.get('light') || 'day', theme));
+      // (whatever an earlier picture left, living or dying, is cleared first unless o.keep: two minutes on with nothing in the list)
+      // (a unit gone from the list is held a moment of real time (actors.js VANISH_GRACE) in case its death follows:
+      // without the wait the living units of the last picture stood on in this one)
+      if (!o.keep) {
+        now += 120000; actors.sync([], now); actors.update(now, 1 / 30, stage.camera);
+        await new Promise((r) => setTimeout(r, 600));
+        for (let i = 0; i < 3; i++) { now += 1000 / 30; actors.sync([], now); actors.update(now, 1 / 30, stage.camera); }
+      }
+      ents = []; let id = (window.NEXTID = (window.NEXTID || 1) + 10000);   // (fresh ids: dying actors of an earlier picture linger)
+      const nr = rows.length;
+      rows.forEach((row, r) => row.forEach((it, c) => {
+        if (!it) return;
+        const [kind, owner, face, extra] = it, bld = !!data.buildings[kind];
+        const ddx = (o.dxs && o.dxs[r]) || dx;
+        const x = cx + (c - (row.length - 1) / 2) * ddx, z = cz + (r - (nr - 1) / 2) * dz;
+        ents.push(Object.assign({ id: id++, kind, owner, x: x * T, y: z * T, face: face ?? Math.PI / 2 + 0.5, fl: 0, hp: 100, maxhp: 100, fireT: -1e9, isBld: bld, extra: { p: 100 } }, extra || {}));
+      }));
+      stage.look({ target: [cx + (o.ox || 0), 0, cz + (o.oz || 0)], az: o.az || 0, el: o.el || 55, dist: o.dist || 40, fov: 30 });
+      stage.camera.updateMatrixWorld();   // (the roster culls by the camera's matrices)
+      // let the roster take the entities in and the clips settle
+      const steps = o.steps || 40;
+      for (let i = 0; i < steps; i++) { now += 1000 / 30; actors.sync(ents, now); actors.update(now, 1 / 30, stage.camera); }
+      // o.die: every unit dies now, with a machine's wreck timing as fx.js gives it (o.died overrides), and the picture
+      // is taken o.after ms later (the death clip, the burn to soot over WRECK_BURN s, the wreck lying)
+      if (o.die) {
+        for (const e of ents) { e.deathT = now; actors.died(e.id, o.died || { sink: [36, 4], wreck: true, hold: 40 }); }
+        const dying = ents; ents = [];
+        const n = Math.round((o.after || 3000) / (1000 / 30));
+        for (let i = 0; i < n; i++) { now += 1000 / 30; actors.sync(i < 2 ? dying : ents, now); actors.update(now, 1 / 30, stage.camera); }
+      }
+      stage.render();
+      return cnv.toDataURL('image/jpeg', 0.9);
+    },
+    // How much of a kind shows its owner from the game camera: one unit in the middle of the picture, rendered without
+    // shadows on the bare ground, then in grey (seat 6) and in each seat's colour at the same moment of its idle. Per
+    // seat: the pixels whose colour moved from the grey version (team paint seen), as a share of the unit's own pixels
+    // (those that differ from the bare ground), and how far the painted pixels' mean colour stands from the ground's.
+    async teamArea(o) {
+      const out = {}, sh = stage.sun.castShadow; stage.sun.castShadow = false;
+      const c2 = document.createElement('canvas'); c2.width = W; c2.height = H; const g2 = c2.getContext('2d', { willReadFrequently: true });
+      const grab = () => { stage.render(); g2.drawImage(cnv, 0, 0); return g2.getImageData(0, 0, W, H).data; };
+      const cx = MW / 2, cz = MH / 2;
+      stage.setLight(lightFor(o.light || 'day', theme));
+      stage.look({ target: [cx, 0, cz], az: 0, el: 55, dist: o.dist || 42, fov: 30 }); stage.camera.updateMatrixWorld();
+      for (const kind of o.kinds) {
+        ents = []; actors.sync(ents, now += 5000); actors.update(now, 1 / 30, stage.camera);
+        for (let i = 0; i < 4; i++) { now += 5000; actors.sync(ents, now); actors.update(now, 1 / 30, stage.camera); }
+        const ground = grab();
+        const e = { id: 1000 + Math.floor(Math.random() * 1e6), kind, owner: 6, x: cx * 32, y: cz * 32, face: Math.PI / 2 + 0.5, fl: 0, hp: 100, maxhp: 100, fireT: -1e9, isBld: !!data.buildings[kind], extra: { p: 100 } };
+        ents = [e];
+        for (let i = 0; i < 40; i++) { now += 33; actors.sync(ents, now); actors.update(now, 1 / 30, stage.camera); }
+        const t = now, grey = grab(), res = [];
+        let body = 0; const isBody = new Uint8Array(W * H);
+        for (let p = 0; p < W * H; p++) { const k = p * 4; if (Math.abs(grey[k] - ground[k]) + Math.abs(grey[k + 1] - ground[k + 1]) + Math.abs(grey[k + 2] - ground[k + 2]) > 24) { isBody[p] = 1; body++; } }
+        // the ground's mean colour round the unit
+        let gr = 0, gg = 0, gb = 0, gn = 0;
+        for (let p = 0; p < W * H; p += 7) { const k = p * 4; gr += ground[k]; gg += ground[k + 1]; gb += ground[k + 2]; gn++; }
+        gr /= gn; gg /= gn; gb /= gn;
+        for (let s = 0; s < 6; s++) {
+          // (grey again just before each seat: a few clip details follow the page's clock, so the pair is kept close)
+          e.owner = 6; actors.sync(ents, t); actors.update(t, 0, stage.camera); const grey = grab();
+          e.owner = s; actors.sync(ents, t); actors.update(t, 0, stage.camera);
+          const img = grab(); let n = 0, mr = 0, mg = 0, mb = 0;
+          for (let p = 0; p < W * H; p++) { if (!isBody[p]) continue; const k = p * 4; if (Math.abs(img[k] - grey[k]) + Math.abs(img[k + 1] - grey[k + 1]) + Math.abs(img[k + 2] - grey[k + 2]) > 40) { n++; mr += img[k]; mg += img[k + 1]; mb += img[k + 2]; } }
+          if (n) { mr /= n; mg /= n; mb /= n; }
+          res.push({ share: +(n / Math.max(1, body)).toFixed(3), px: n, col: [mr | 0, mg | 0, mb | 0], dist: Math.round(Math.hypot(mr - gr, mg - gg, mb - gb)) });
+          e.owner = 6; actors.sync(ents, t); actors.update(t, 0, stage.camera);
+        }
+        out[kind] = { body, ground: [gr | 0, gg | 0, gb | 0], seats: res };
+      }
+      ents = []; stage.sun.castShadow = sh;
+      return out;
+    },
+    actors, stage,
+  };
+  window.READY = true;
+} catch (e) { window.ERR = String(e && e.stack || e); }
+</script></body></html>

@@ -1,0 +1,140 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>3D stress test</title>
+<style>html,body{margin:0;background:#000;overflow:hidden}canvas{display:block}#hud{position:fixed;left:8px;top:8px;color:#fff;font:13px monospace;background:rgba(0,0,0,.5);padding:4px 8px;white-space:pre}</style>
+<script type="importmap">{"imports":{"three":"./lib/three.module.js","three/addons/":"./lib/jsm/"}}</script>
+</head><body><canvas id="c"></canvas><div id="hud"></div>
+<script type="module">
+// N units of mixed kinds walking at each other, fighting, dying and coming back, among B buildings, drawn through
+// actors.js exactly as the game would feed it (entities in map px, fl flags, fireT, deathT...). Query:
+//   ?n=300&b=60&w=1920&h=1080&q=high|medium|low&shadows=1&ao=1&dist=62&models=walker,wolf&bld=foundry,heartgrove
+//   &fx=0|1|2: the actor layer's FX preview off, lights only (default, as in the game), lights and smoke puffs
+//   &fxl=1: with the real effects layer (view3d/fx.js) fed as the game would: shots, deaths (and their timings), emitters
+// window.API.run({ frames, warm }) renders that many frames, each finished on the GPU (a one-pixel readPixels), and
+// returns the frame times (avg, p50, p99), the CPU part (actors.update) and what was drawn (triangles, draw calls).
+import * as THREE from 'three';
+import { makeStage } from './stage.js';
+import { makeActors } from './actors.js';
+import * as RIG from './rig.js';
+import { makeFx } from './fx.js';
+import { gpuMemory } from './gpumem.js';
+window.ERR = null;
+window.addEventListener('error', (e) => { window.ERR = String(e.message) + ' @' + (e.filename || '').split('/').pop() + ':' + e.lineno; });
+window.addEventListener('unhandledrejection', (e) => { window.ERR = String(e.reason && e.reason.stack || e.reason); });
+try {
+  const q = new URLSearchParams(location.search), num = (k, d) => (q.has(k) ? +q.get(k) : d);
+  const N = num('n', 300), NB = num('b', 60), W = num('w', 1920), H = num('h', 1080), tier = q.get('q') || 'high';
+  const shadows = num('shadows', 1) > 0, aoOn = num('ao', tier === 'high' ? 1 : 0) > 0, dist = num('dist', 62);
+  const unitKinds = (q.get('models') || 'walker,wolf,rifleman,archer,sentinel,ironclad,boar,gyro').split(',');
+  const bldKinds = (q.get('bld') || 'foundry,heartgrove,barracks,tower').split(',');
+  const data = await (await fetch('../data.json')).json();
+  const cnv = document.getElementById('c'); cnv.width = W; cnv.height = H; cnv.style.width = W + 'px'; cnv.style.height = H + 'px';
+  const stage = makeStage(cnv, { w: W, h: H, shadowBox: 34, ao: 1, tier });   // (the stage's tier: shadow size, multisampling)
+  stage.ao.enabled = aoOn; stage.sun.castShadow = shadows; stage.renderer.shadowMap.enabled = shadows;
+  const gl = stage.renderer.getContext(), dbg = gl.getExtension('WEBGL_debug_renderer_info');
+  const gpu = dbg ? gl.getParameter(dbg.UNMASKED_RENDERER_WEBGL) : gl.getParameter(gl.RENDERER);
+  // the ground: a flat field, 80 x 50 tiles
+  const ground = new THREE.Mesh(new THREE.PlaneGeometry(120, 80), new THREE.MeshStandardMaterial({ color: 0x7a8c5a, roughness: 0.95 }));
+  ground.rotation.x = -Math.PI / 2; ground.receiveShadow = true; stage.scene.add(ground);
+  const FXL = num('fxl', 0) > 0 ? makeFx(stage, { heightAt: () => 0, data }) : null;
+  const actors = makeActors(stage, { data, fx: FXL, puffs: num('fx', 1) > 1, quality: Object.assign({}, { high: {}, medium: { lodBias: 0.7, shadowLod: 2 }, low: { lodBias: 0.45, shadowLod: 2 } }[tier], { shadows, fx: num('fx', 1) > 0 }) });
+  const t0 = performance.now();
+  await actors.preload([...unitKinds, ...bldKinds]);
+  const bakeMs = Math.round(performance.now() - t0);
+
+  // ---- the battle: two armies in lines 30 tiles apart walk to the middle, fight there for a while, walk back
+  const T = 32, ents = [], rnd = (() => { let s = 7; return () => (s = (s * 16807) % 2147483647) / 2147483647; })();
+  let id = 1;
+  for (let i = 0; i < N; i++) {
+    const side = i % 2, kind = unitKinds[i % unitKinds.length], row = Math.floor(i / 2);
+    const lane = (row % 25) - 12, rank = Math.floor(row / 25);
+    const hx = (side ? 16 : -16) + (side ? rank : -rank) * 1.4, hz = lane * 1.3 + (rnd() - 0.5) * 0.4;
+    ents.push({ id: id++, kind, owner: side, x: hx * T, y: hz * T, face: side ? Math.PI : 0, fl: 0, hp: 100, maxhp: 100, fireT: 0, turret: side ? Math.PI : 0,
+      hx, hz, fx: (side ? 2.5 : -2.5) + (side ? rank : -rank) * 1.4, ph: rnd(), cd: ((data.units[kind] || {}).cd || 1) * 1000, sp: Math.min(3, ((data.units[kind] || {}).speed || 2)) * T });
+  }
+  // buildings round the field, two rows north and south
+  for (let i = 0; i < NB; i++) {
+    const kind = bldKinds[i % bldKinds.length], s = (data.buildings[kind] || {}).size || 3, row = i % 2, k = Math.floor(i / 2), per = Math.ceil(NB / 2);
+    ents.push({ id: id++, kind, owner: i % 4 < 2 ? 0 : 1, isBld: true, x: (-per * 2.6 + k * 5.2 + (row ? 2.6 : 0)) * T, y: (row ? 21 : -21) * T + (k % 2) * 3 * T, face: row ? -Math.PI / 2 : Math.PI / 2,
+      fl: i % 3 === 0 ? 64 : 0, hp: 1000, maxhp: 1000, extra: q.get('extra') ? JSON.parse(q.get('extra')) : { p: i % 7 === 0 ? 60 : 100 } });   // (?extra={...}: every building's snapshot extra, to check a state)
+  }
+  const units = ents.filter((e) => !e.isBld);
+  const fxCtx = FXL ? actors.fxCtx({}) : null;
+  const CYCLE = 24;          // s: march in (6), fight (12), march back (6)
+  function step(now, dt) {
+    const s = now / 1000;
+    for (const e of units) {
+      if (e.deathT && now - e.deathT > 3500) { e.deathT = 0; e.hp = 100; e.x = e.hx * T; e.y = e.hz * T; }
+      if (e.deathT) continue;
+      const c = ((s / CYCLE + e.ph * 0.08) % 1) * CYCLE, out = c < 6, fight = c >= 6 && c < 18;
+      const tx = (out || fight ? e.fx : e.hx) * T, tz = e.hz * T, dx = tx - e.x, dz = tz - e.y, d = Math.hypot(dx, dz);
+      if (d > 2) {
+        const v = Math.min(d, e.sp * dt); e.x += dx / d * v; e.y += dz / d * v; e.face = Math.atan2(dz, dx); e.fl = 1;
+        e.walk = (e.walk || 0) + v; e.wv = e.sp;
+      } else {
+        e.fl = 0; e.wv = 0; e.face = e.owner ? Math.PI : 0;
+        if (fight && now - e.fireT > e.cd) {
+          e.fireT = now; e.turret = e.face + Math.sin(now / 900 + e.id) * 0.3;
+          e.aimX = e.x + Math.cos(e.turret) * 6 * T; e.aimY = e.y + Math.sin(e.turret) * 6 * T;   // (what a turretless unit aims at)
+          if (FXL) { const w = (data.units[e.kind] || {}).weapon || 'rifle'; FXL.event(['shot', e.id, w, e.x, e.y, e.x + Math.cos(e.turret) * 6 * T, e.y + Math.sin(e.turret) * 6 * T], fxCtx); }
+          if (rnd() < 0.015) {
+            e.deathT = now;
+            // the die event as the game would route it: fx spawns the death, the model follows its timing
+            if (FXL) actors.died(e.id, FXL.died({ id: e.id, kind: e.kind, owner: e.owner, x: e.x / T, z: e.y / T, face: e.face }));
+          }
+        }
+      }
+    }
+  }
+  stage.look({ target: [0, 0, 0], az: 0, el: 55, dist, fov: 30 });
+
+  // ---- one frame: the battle, the roster, the render, then wait for the GPU (readPixels of one pixel)
+  const px = new Uint8Array(4), info = stage.renderer.info; info.autoReset = false;
+  let last = performance.now(), simT = 0, fxMs = 0;
+  function frame(dt) {
+    simT += dt * 1000;
+    step(simT, dt);
+    const a0 = performance.now();
+    actors.sync(ents, simT); actors.update(simT, dt, stage.camera); RIG.SHARED.uDebug.value = num('debug', 0);
+    const a1 = performance.now();
+    if (FXL) { FXL.sync(ents, fxCtx); FXL.update(simT / 1000, dt, stage.camera); }
+    fxMs += performance.now() - a1;
+    info.reset();
+    stage.render();
+    gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px);
+    return { cpu: a1 - a0, tris: info.render.triangles, calls: info.render.calls };
+  }
+  window.API = {
+    gpu, bakeMs, N, NB, tier, shadows, ao: aoOn,
+    stats: () => actors.stats(), fxStats: () => FXL && FXL.stats(),
+    // graphics memory (view3d/gpumem.js): targets, detail layers, bone textures, geometry
+    gpuMem: () => { const ex = { uDetA: RIG.SHARED.uDetA.value, uDetB: RIG.SHARED.uDetB.value }; for (const [k, K] of actors.kinds) ex['uBones:' + k] = K.kind.boneTex; return gpuMemory(stage, { extra: ex }); },
+    run({ frames = 300, warm = 60 } = {}) {
+      for (let i = 0; i < warm; i++) frame(1 / 60);
+      if (actors.resetSplit) actors.resetSplit();
+      fxMs = 0;
+      const ft = [], cpu = []; let tris = 0, calls = 0;
+      for (let i = 0; i < frames; i++) {
+        const t = performance.now(), r = frame(1 / 60); ft.push(performance.now() - t); cpu.push(r.cpu); tris += r.tris; calls += r.calls;
+      }
+      const srt = (a) => a.slice().sort((x, y) => x - y), pct = (a, p) => srt(a)[Math.min(a.length - 1, Math.floor(a.length * p))], avg = (a) => a.reduce((x, y) => x + y, 0) / a.length;
+      const s = actors.stats();
+      return { avg: +avg(ft).toFixed(2), p50: +pct(ft, 0.5).toFixed(2), p99: +pct(ft, 0.99).toFixed(2), cpuAvg: +avg(cpu).toFixed(2), cpuP99: +pct(cpu, 0.99).toFixed(2),
+        tris: Math.round(tris / frames), calls: Math.round(calls / frames), actorTris: s.tris, actorCalls: s.calls, shadowTris: s.shadowTris, shadowCalls: s.shadowCalls, byLod: s.byLod, split: s.split, fxMs: +(fxMs / frames).toFixed(2), drawn: s.drawn, culled: s.culled, kinds: s.kinds };
+    },
+    // the clip each building plays now and its phase (checks of the clip choice: ?extra=, e.g. a refit's {"cv":["cannontower",40]})
+    // (for checks from outside: the roster, the entity list, one frame of the given length)
+    actors, ents, frame,
+    clips: () => ents.filter((e) => e.isBld).map((e) => { const a = actors.actor(e.id); return a ? [e.kind, a.cClip, +(a.cPhase || 0).toFixed(3)] : [e.kind, null]; }),
+    shot() { frame(1 / 60); return cnv.toDataURL('image/jpeg', 0.85); },
+  };
+  // interactive: animate when opened by hand
+  if (!q.has('bench')) {
+    const hud = document.getElementById('hud');
+    const loop = () => { const now = performance.now(), dt = Math.min(0.05, (now - last) / 1000); last = now; const t = performance.now(); const r = frame(dt);
+      const s = actors.stats(); hud.textContent = `${gpu}\n${N} units + ${NB} buildings, ${tier}, shadows ${shadows}, ao ${aoOn}\nframe ${(performance.now() - t).toFixed(1)} ms, actors ${r.cpu.toFixed(2)} ms\ntris ${r.tris}, calls ${r.calls}, LOD ${s.byLod.join('/')}`;
+      requestAnimationFrame(loop); };
+    requestAnimationFrame(loop);
+  }
+  window.READY = true;
+} catch (e) { window.ERR = String(e && e.stack || e); }
+</script></body></html>

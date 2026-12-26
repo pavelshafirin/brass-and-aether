@@ -1,0 +1,239 @@
+<!doctype html><meta charset="utf-8"><title>beast motion film</title>
+<style>html,body{margin:0;background:#15161a}canvas{display:block}</style>
+<script type="importmap">{"imports":{"three":"../lib/three.module.js","three/addons/":"../lib/jsm/"}}</script>
+<canvas id="c"></canvas>
+<script type="module">
+// The motion film of a four-legged kind before it has a mesh: a flat-black blockout (tubes along the leg bones,
+// ellipsoids for the trunk, head and plates) posed straight from view3d/anim/quadruped.js every frame, beside a real
+// Rifleman, from the game's camera angle (55 degrees), the camera following the beast; an inset shows the same moment
+// at the game's real distance (24 tiles) in true pixels. Each kind has its own script of clips (SCRIPTS). Every frame
+// is a function of t alone (the driver may reload the page between frames). ?k=boar.
+// Driven by dev/anim_quadruped.js beastfilm through window.API.frame({ t, light }).
+import * as K from '../kit.js';
+import * as RIG from '../rig.js';
+import { makeStage } from '../stage.js';
+import { getBakery } from '../bakery.js';
+import * as Q from './quadruped.js';
+const THREE = K.THREE, q = new URLSearchParams(location.search), id = q.get('k') || 'boar', PI = Math.PI;
+window.ERR = null;
+window.addEventListener('error', (e) => { window.ERR = String(e.message) + ' @' + (e.filename || '').split('/').pop() + ':' + e.lineno; });
+window.addEventListener('unhandledrejection', (e) => { window.ERR = String(e.reason && e.reason.stack || e.reason); });
+const sm = (v) => { v = Math.max(0, Math.min(1, v)); return v * v * (3 - 2 * v); };
+try {
+  const W = 1920, H = 1080, P = Q.PRESETS[id], SK = Q.skeleton(P), BONE = {}; for (const b of SK.bones) BONE[b.name] = b;
+  const stage = makeStage(document.getElementById('c'), { w: W, h: H, shadowBox: 12, tier: 'medium' });
+  const c = document.createElement('canvas'); c.width = c.height = 256;
+  const x = c.getContext('2d'), n = K.noise2(5, 8), im = x.createImageData(256, 256);
+  for (let i = 0; i < 65536; i++) { const u = (i % 256) / 256, v = ((i / 256) | 0) / 256, g = 0.8 + K.fbm(n, u * 8, v * 8, 4) * 0.35; im.data.set([118 * g, 128 * g, 78 * g, 255], i * 4); }
+  x.putImageData(im, 0, 0);
+  const gt = new THREE.CanvasTexture(c); gt.wrapS = gt.wrapT = THREE.RepeatWrapping; gt.repeat.set(80, 80); gt.colorSpace = THREE.SRGBColorSpace; gt.anisotropy = 8;
+  const ground = new THREE.Mesh(new THREE.PlaneGeometry(160, 160), new THREE.MeshStandardMaterial({ map: gt, roughness: 1 }));
+  ground.rotation.x = -PI / 2; ground.receiveShadow = true; stage.scene.add(ground);
+  const rk = await getBakery().model('rifleman');
+  const rMain = RIG.makeBatch(rk, 0, 'main'), rShad = RIG.makeBatch(rk, 1, 'shadow');
+  stage.scene.add(rMain.group, rShad.group); RIG.attachShadows(stage, [rShad.group]);
+
+  // ------------------------------------------------------------ the blockout
+  // Parts in the rest pose's model space (tiles), each on one bone: tube { b, a, c, r0, r1 } from a to c (default the
+  // bone's own head and tail), blob { b, c, s (half sizes), along (its long axis along the bone) }. Every part follows
+  // its bone's posed transform (the rig's rest rotations are the identity).
+  const tube = (b, r0, r1, a, cc) => ({ b, a: a || BONE[b].head, c: cc || BONE[b].tail, r0, r1 });
+  const blob = (b, cc, s, along) => ({ b, c: cc, s, along });
+  const mid = (b, k = 0.5, d = [0, 0, 0]) => BONE[b].head.map((v, i) => v + (BONE[b].tail[i] - v) * k + d[i]);
+  const legs = (rF, rH) => { const o = []; for (const s of ['L', 'R']) {
+    o.push(tube('scap' + s, rF[0], rF[0] * 0.9), tube('hum' + s, rF[0], rF[1]), tube('rad' + s, rF[1] * 0.8, rF[2]), tube('metaF' + s, rF[2], rF[2] * 0.9), tube('toeF' + s, rF[2], rF[2] * 0.8));
+    o.push(tube('fem' + s, rH[0], rH[1]), tube('tib' + s, rH[1] * 0.85, rH[2]), tube('metaH' + s, rH[2], rH[2] * 0.9), tube('toeH' + s, rH[2], rH[2] * 0.8));
+  } return o; };
+  const SHAPES = {
+    // U9: 1.00 nose to rump, 0.56 at the shoulder hump, 0.44 at the croup, short legs, a wedge head carried low, a
+    // shield of plates and a crest of quills over the shoulders, tusks
+    boar: () => [
+      blob('chest', [0, 0.4, 0.12], [0.155, 0.16, 0.17]), blob('spineF', [0, 0.41, -0.02], [0.165, 0.17, 0.18]),
+      blob('spineH', [0, 0.37, -0.19], [0.14, 0.13, 0.15]), blob('pelvis', [0, 0.37, -0.29], [0.12, 0.12, 0.09]),
+      blob('spineF', [0, 0.49, 0.06], [0.15, 0.085, 0.17]), blob('chest', [0, 0.5, 0.17], [0.13, 0.07, 0.1]),
+      blob('neck0', [0, 0.42, 0.26], [0.12, 0.13, 0.1]),
+      blob('head', mid('head', 0.45, [0, -0.02, 0]), [0.075, 0.085, 0.16], true), blob('head', mid('head', 0.97), [0.048, 0.042, 0.02], true),
+      blob('jaw', mid('jaw', 0.5), [0.05, 0.03, 0.08], true),
+      tube('head', 0.014, 0.004, [0.045, 0.36, 0.49], [0.065, 0.43, 0.52]), tube('head', 0.014, 0.004, [-0.045, 0.36, 0.49], [-0.065, 0.43, 0.52]),
+      tube('earL', 0.028, 0.006), tube('earR', 0.028, 0.006),
+      tube('tail0', 0.02, 0.014), tube('tail1', 0.014, 0.01), blob('tail1', BONE.tail1.tail, [0.022, 0.03, 0.022]),
+      ...['quill0', 'quill1', 'quill2'].flatMap((qn) => [-0.05, 0, 0.05].map((dx) => tube(qn, 0.012, 0.002, BONE[qn].head.map((v, i) => v + (i === 0 ? dx : 0)), BONE[qn].tail.map((v, i) => v + (i === 0 ? dx * 1.4 : i === 1 ? -Math.abs(dx) * 0.4 : 0))))),
+      ...legs([0.07, 0.05, 0.03], [0.085, 0.05, 0.032]),
+    ],
+    // U11: a domed shell 2.0 long, 1.6 wide, its crown at 1.30, on four columns 0.26 thick; a thick neck, a horned
+    // head 0.40 long reaching 0.45 past the shell; the howdah on the crown with a pennant pole to 2.0
+    behemoth: () => [
+      blob('body', [0, 0.92, -0.08], [0.8, 0.4, 1.0]), blob('body', [0, 0.62, -0.08], [0.74, 0.1, 0.92]),
+      blob('howdah', [0, 1.4, -0.13], [0.35, 0.09, 0.28]),
+      ...[[0.3, 0.12], [-0.3, 0.12], [0.3, -0.38], [-0.3, -0.38]].map(([dx, dz]) => tube('howdah', 0.025, 0.02, [dx, 1.4, dz], [dx, 1.62, dz])),
+      tube('howdah', 0.025, 0.015, [0.25, 1.4, -0.38], [0.25, 2.0, -0.38]), tube('pennant0', 0.05, 0.04), tube('pennant1', 0.04, 0.015),
+      tube('neck0', 0.2, 0.19), tube('neck1', 0.19, 0.18), tube('neck2', 0.18, 0.17),
+      blob('head', mid('head', 0.45), [0.16, 0.16, 0.24], true), blob('jaw', mid('jaw', 0.5), [0.12, 0.06, 0.14], true),
+      tube('head', 0.045, 0.01, [0.1, 0.92, 1.0], [0.22, 1.02, 1.26]), tube('head', 0.045, 0.01, [-0.1, 0.92, 1.0], [-0.22, 1.02, 1.26]),
+      tube('tail0', 0.08, 0.06), tube('tail1', 0.06, 0.03),
+      ...legs([0.17, 0.15, 0.15], [0.18, 0.15, 0.15]),
+    ],
+    // U10: a squat toad 0.80 long, 0.62 wide at the hips, its back at 0.34, a broad flat head as wide as the body,
+    // the throat sac under the jaw and the acid bladder on the back (both swell), bulging eyes, sprawled legs
+    toad: () => [
+      blob('body', [0, 0.23, -0.04], [0.24, 0.11, 0.25]), blob('chest', [0, 0.24, 0.08], [0.21, 0.1, 0.12]), blob('pelvis', [0, 0.2, -0.17], [0.2, 0.09, 0.1]),
+      blob('head', [0, 0.26, 0.27], [0.19, 0.07, 0.13]), blob('jaw', [0, 0.21, 0.28], [0.17, 0.04, 0.11]),
+      blob('throat', [0, 0.19, 0.27], [0.1, 0.04, 0.08]), blob('bladder', [0, 0.33, 0.03], [0.1, 0.05, 0.08]),
+      blob('eyeL', [0.1, 0.33, 0.23], [0.045, 0.045, 0.045]), blob('eyeR', [-0.1, 0.33, 0.23], [0.045, 0.045, 0.045]),
+      ...['L', 'R'].flatMap((s) => [tube('hum' + s, 0.04, 0.035), tube('rad' + s, 0.035, 0.03), tube('metaF' + s, 0.025, 0.025), tube('toeF' + s, 0.03, 0.02),
+        tube('fem' + s, 0.07, 0.05), tube('tib' + s, 0.05, 0.035), tube('metaH' + s, 0.03, 0.03), tube('toeH' + s, 0.035, 0.025)]),
+    ],
+  };
+  const black = new THREE.MeshBasicMaterial({ color: 0x080808 });
+  const root = new THREE.Group(); stage.scene.add(root);
+  const meshes = [];
+  for (const pt of SHAPES[id]()) {
+    const h = BONE[pt.b].head;
+    let g;
+    if (pt.s) {
+      g = new THREE.SphereGeometry(1, 18, 12); g.scale(pt.s[0], pt.s[1], pt.s[2]);
+      if (pt.along) { const d = new THREE.Vector3(...BONE[pt.b].tail).sub(new THREE.Vector3(...h)).normalize(); g.applyQuaternion(new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 0, 1), d)); }
+      g.translate(pt.c[0] - h[0], pt.c[1] - h[1], pt.c[2] - h[2]);
+    } else {
+      const a = new THREE.Vector3(...pt.a), b = new THREE.Vector3(...pt.c), L = a.distanceTo(b);
+      g = new THREE.CylinderGeometry(pt.r1, pt.r0, L + pt.r0 * 0.5, 10); g.translate(0, (L + pt.r0 * 0.5) / 2 - pt.r0 * 0.25, 0);
+      g.applyQuaternion(new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), b.clone().sub(a).normalize()));
+      g.translate(a.x - h[0], a.y - h[1], a.z - h[2]);
+    }
+    const m = new THREE.Mesh(g, black); m.castShadow = true; root.add(m); meshes.push({ m, b: pt.b });
+  }
+  // a pose: the rig's world transforms, or a blend of two ([pose, pose, w])
+  // (scale bones, the toad's throat sac and bladder, carry their swelling in the local transform)
+  const solve = (clip, ph, o) => { const r = Q.solve(clip, ph, P, o || { seed: 0 }); for (const k of Object.keys(r.local)) if (r.local[k].s) r.world[k].s = r.local[k].s; return r.world; };
+  const qa = new THREE.Quaternion(), qb = new THREE.Quaternion();
+  function place(A, B, w) {
+    for (const { m, b } of meshes) {
+      const a = A[b], bb = B ? B[b] : null;
+      const sa = a.s || [1, 1, 1], sb = (bb && bb.s) || [1, 1, 1], ws = bb && w > 0 ? w : 0;
+      m.scale.set(sa[0] + (sb[0] - sa[0]) * ws, sa[1] + (sb[1] - sa[1]) * ws, sa[2] + (sb[2] - sa[2]) * ws);
+      if (!bb || w <= 0) { m.position.set(...a.p); m.quaternion.set(...a.q); continue; }
+      m.position.set(a.p[0] + (bb.p[0] - a.p[0]) * w, a.p[1] + (bb.p[1] - a.p[1]) * w, a.p[2] + (bb.p[2] - a.p[2]) * w);
+      qa.set(...a.q); qb.set(...bb.q); m.quaternion.copy(qa.slerp(qb, w));
+    }
+  }
+
+  // ------------------------------------------------------------ the scripts
+  // Each gives, at t, the beast's place, facing (yaw; PI/2 faces +x, PI faces -z) and pose. gaitAt blends the gaits by
+  // speed (each by the distance travelled over its own stride), as the game does from meta.gaits.
+  const gaits = Object.keys(P.gaits).map((k) => ({ clip: k, speed: P.gaits[k].speed, stride: Q.clipInfo(k, P).stride })).sort((a, b) => a.speed - b.speed);
+  function gaitAt(v, d) {
+    let k = 0; while (k < gaits.length - 1 && v > gaits[k + 1].speed) k++;
+    const g0 = gaits[k], g1 = gaits[Math.min(k + 1, gaits.length - 1)], f = (g) => solve(g.clip, d / g.stride);
+    if (v < g0.speed && k === 0) return [solve('idle', 0), f(g0), sm(v / (g0.speed * 0.5))];
+    return [f(g0), f(g1), g1 === g0 ? 0 : sm((v - g0.speed) / (g1.speed - g0.speed) * 2 - 0.6)];
+  }
+  const RIFS = [];
+  const SCRIPTS = {
+    // the boar: an angry idle (pawing), a run that builds from a walk through the trot into the charge, the charge
+    // thundering past the Rifleman, the skid and wheel-round, back at a trot, a turn in place to face him, two gores
+    // (wind-up, drive, the toss of the tusks), the angry idle again
+    boar: () => {
+      const GAP = +(q.get('gap') || 0.72), XR = 2, RIF = [XR, GAP], ACC = 4, VMAX = P.gaits.gallop.speed, tA = VMAX / ACC, dA = 0.5 * VMAX * tA;
+      const T_IDLE = 1.8, T_CH = 0.25, sk = Q.clipInfo('skid', P), skEnd = Q.rootMotion('skid', 1, P);
+      const vBack = 1.6, dBack = 1.1, tBack = dBack / vBack, turn = Q.clipInfo('turnInPlace', P), tTurn = (PI / 2) / turn.turn * turn.dur;
+      const gore = Q.clipInfo('attackGore', P), tGore = 2 * gore.dur;
+      // where it starts so that it comes back to stand in front of the Rifleman
+      const X0 = XR + dBack - (dA + VMAX * T_CH + skEnd.z);
+      const t1 = T_IDLE, t2 = t1 + tA, t3 = t2 + T_CH, t4 = t3 + sk.dur, t5 = t4 + tBack, t6 = t5 + tTurn, t7 = t6 + tGore;
+      RIFS.push({ at: RIF, yaw: PI });
+      const phases = [[t1, 'angry idle (pawing)'], [t2, 'the run builds: walk, trot, charge'], [t3, 'charging'], [t4, 'skid and wheel round'], [t5, 'back at a trot'], [t6, 'turning in place'], [t7, 'goring (wind-up, drive, toss)'], [99, 'angry idle']];
+      return { end: t7 + 1.6, label: (t) => phases.find((p) => t < p[0])[1], at(t) {
+        if (t < t1) return { x: X0, z: 0, yaw: PI / 2, f: [solve('idle', (4.3 + t) / P.idle.dur), null, 0] };
+        if (t < t3) { const u = t - t1, v = u < tA ? ACC * u : VMAX, d = u < tA ? 0.5 * ACC * u * u : dA + VMAX * (u - tA); return { x: X0 + d, z: 0, yaw: PI / 2, f: gaitAt(v, d) }; }
+        if (t < t4) {
+          const u = (t - t3) / sk.dur, r = Q.rootMotion('skid', u, P), x0 = X0 + dA + VMAX * T_CH;
+          // (blended in from the charge over its first tenth of a second)
+          const cf = gaitAt(VMAX, dA + VMAX * T_CH + VMAX * (t - t3)), s = solve('skid', u);
+          return { x: x0 + r.z, z: -r.x, yaw: PI / 2 + r.yaw, f: [cf[1], s, sm((t - t3) / 0.1)] };
+        }
+        const xEnd = X0 + dA + VMAX * T_CH + skEnd.z;
+        if (t < t5) { const u = t - t4, v = vBack * sm(u / 0.15) * (1 - sm((u - tBack + 0.2) / 0.2)), d = vBack * u; return { x: xEnd - Math.min(dBack, d), z: -skEnd.x, yaw: 3 * PI / 2, f: gaitAt(Math.max(0.3, v), d) }; }
+        if (t < t6) { const u = (t - t5) / turn.dur; return { x: XR, z: 0, yaw: 3 * PI / 2 + turn.turn * u, f: [solve('turnInPlace', u), null, 0] }; }
+        const ready = gore.ready;
+        if (t < t7) { const ph = ready + (t - t6) / gore.dur; return { x: XR, z: 0, yaw: 2 * PI, f: [solve('turnInPlace', 0), solve('attackGore', ph % 1), sm((t - t6) / 0.15)] }; }
+        return { x: XR, z: 0, yaw: 2 * PI, f: [solve('attackGore', ready % 1), solve('idle', (4.3 + t - t7) / P.idle.dur), sm((t - t7) / 0.3)] };
+      } };
+    },
+    // the Behemoth, from behind: chewing, then it lumbers off toward a Rifleman (from its slow walk into the amble and
+    // down again), stops, delivers its blow twice (the rear, the slam and the head's sweep), takes a hit, and dies,
+    // falling like a building
+    behemoth: () => {
+      const GAP = +(q.get('gap') || 1.65), RIF = [0, -GAP], VMAX = P.gaits.amble.speed, tA = 1.2, tC = 1.8, tD = 1.2;
+      const dA = 0.5 * VMAX * tA, dC = VMAX * tC, dD = 0.5 * VMAX * tD, Z0 = dA + dC + dD;
+      const slam = Q.clipInfo('attackSlam', P), hit = Q.clipInfo('hit', P), death = Q.clipInfo('death', P);
+      const t1 = 1.6, t2 = t1 + tA + tC + tD, t3 = t2 + 2 * slam.dur, t4 = t3 + 0.3, t5 = t4 + hit.dur + 0.3, t6 = t5 + death.dur;
+      RIFS.push({ at: RIF, yaw: 0 });
+      const phases = [[t1, 'idle (chewing)'], [t2, 'lumbering: walk, amble, walk'], [t3, 'the blow: rear, slam, head sweep'], [t4, 'standing'], [t5, 'hit'], [99, 'death, falling like a building']];
+      return { end: t6 + 1.0, label: (t) => phases.find((p) => t < p[0])[1], at(t) {
+        if (t < t1) return { x: 0, z: Z0, yaw: PI, f: [solve('idle', (0.2 + t) / P.idle.dur), null, 0] };
+        if (t < t2) {
+          const u = t - t1; let v, d;
+          if (u < tA) { v = VMAX * u / tA; d = 0.5 * VMAX * u * u / tA; } else if (u < tA + tC) { v = VMAX; d = dA + VMAX * (u - tA); } else { const w = u - tA - tC; v = VMAX * (1 - w / tD); d = dA + dC + VMAX * w - 0.5 * VMAX * w * w / tD; }
+          return { x: 0, z: Z0 - d, yaw: PI, f: gaitAt(v, d) };
+        }
+        const ready = slam.ready;
+        if (t < t3) { const ph = ready + (t - t2) / slam.dur; return { x: 0, z: 0, yaw: PI, f: [gaitAt(0.01, dA + dC + dD)[0], solve('attackSlam', ph % 1), sm((t - t2) / 0.3)] }; }
+        const rd = solve('attackSlam', ready % 1);
+        if (t < t4) return { x: 0, z: 0, yaw: PI, f: [rd, null, 0] };
+        if (t < t5) { const u = Math.min(1, (t - t4) / hit.dur); return { x: 0, z: 0, yaw: PI, f: [rd, solve('hit', u), 1] }; }
+        return { x: 0, z: 0, yaw: PI, f: [rd, solve('death', Math.min(1, (t - t5) / death.dur)), sm((t - t5) / 0.1)] };
+      } };
+    },
+    // the toad, from behind: a croaking idle, then it moves off toward a Rifleman (a crawl into its chain of heavy
+    // hops and down again), stops, gulps and spits twice, and croaks again
+    toad: () => {
+      const RIF = [0, -3.2], VMAX = P.gaits.hop.speed, tA = 0.5, tC = 1.4, tD = 0.6, dA = 0.5 * VMAX * tA, dC = VMAX * tC, dD = 0.5 * VMAX * tD, Z0 = dA + dC + dD;
+      const spit = Q.clipInfo('attackSpit', P), t1 = 2.6, t2 = t1 + tA + tC + tD, t3 = t2 + 2 * spit.dur;
+      RIFS.push({ at: RIF, yaw: 0 });
+      const phases = [[t1, 'idle (croaking)'], [t2, 'crawl, then heavy hops'], [t3, 'gulp and spit'], [99, 'idle']];
+      return { end: t3 + 2.4, label: (t) => phases.find((p) => t < p[0])[1], at(t) {
+        if (t < t1) return { x: 0, z: Z0, yaw: PI, f: [solve('idle', (0.2 + t) / P.idle.dur), null, 0] };
+        if (t < t2) {
+          const u = t - t1; let v, d;
+          if (u < tA) { v = VMAX * u / tA; d = 0.5 * VMAX * u * u / tA; } else if (u < tA + tC) { v = VMAX; d = dA + VMAX * (u - tA); } else { const w = u - tA - tC; v = VMAX * (1 - w / tD); d = dA + dC + VMAX * w - 0.5 * VMAX * w * w / tD; }
+          return { x: 0, z: Z0 - d, yaw: PI, f: gaitAt(v, d) };
+        }
+        const ready = spit.ready;
+        if (t < t3) { const ph = ready + (t - t2) / spit.dur; return { x: 0, z: 0, yaw: PI, f: [gaitAt(0.01, Z0)[0], solve('attackSpit', ph % 1), sm((t - t2) / 0.2)] }; }
+        return { x: 0, z: 0, yaw: PI, f: [solve('attackSpit', ready % 1), solve('idle', (4.4 + t - t3) / P.idle.dur, { seed: 1 }), sm((t - t3) / 0.3)] };
+      } };
+    },
+  };
+  const S = SCRIPTS[id]();
+  // the camera follows the beast, eased (a function of t: the mean of where it is over a second either side, so it
+  // keeps up with a charge and never jerks)
+  const cam = (t, k) => { let s = 0, n = 0; for (let i = -20; i <= 20; i++) { const a = S.at(Math.min(S.end, Math.max(0, t + i * 0.05))); s += k ? a.z : a.x; n++; } return s / n; };
+  const camX = (t) => cam(t, 0), camZ = (t) => cam(t, 1);
+  const rteam = new THREE.Color(0x2e6fd8);
+  const out = document.createElement('canvas'); out.width = W; out.height = H; const ctx = out.getContext('2d');
+  const label = (x0, y0, s) => { ctx.font = '22px sans-serif'; const w = ctx.measureText(s).width; ctx.fillStyle = 'rgba(0,0,0,0.6)'; ctx.fillRect(x0, y0, w + 16, 30); ctx.fillStyle = '#fff'; ctx.fillText(s, x0 + 8, y0 + 22); };
+  window.API = {
+    info: { end: S.end, parts: meshes.length },
+    frame(o) {
+      const t = o.t || 0;
+      stage.setLight(o.light || 'day'); RIG.setNight(stage.light.night); RIG.setTime(t);
+      const a = S.at(t);
+      place(a.f[0], a.f[1], a.f[2]); root.position.set(a.x, 0, a.z); root.rotation.set(0, a.yaw, 0);
+      for (const b of [rMain, rShad]) b.begin();
+      const fr = RIG.frameOf(rk, 'idle', t / (rk.clips.idle.dur || 4));
+      for (const r of RIFS) for (const b of [rMain, rShad]) b.push(r.at[0], 0, r.at[1], r.yaw, fr, fr, 0, 0, rteam, 1, 1, 0, 0, 0.5, null);
+      for (const b of [rMain, rShad]) b.end();
+      const tg = [camX(t), 0.3, camZ(t) + 0.2];
+      stage.setSize(W, H); stage.look({ target: tg, az: 0, el: 55, dist: +(q.get('dist') || (P.mass > 1000 ? 16 : 11)), fov: 30 }); stage.render();
+      ctx.drawImage(stage.renderer.domElement, 0, 0);
+      stage.look({ target: tg, az: 0, el: 55, dist: 24, fov: 30 }); stage.render();
+      ctx.fillStyle = '#000'; ctx.fillRect(W - 492, 8, 484, 274);
+      ctx.drawImage(stage.renderer.domElement, W / 2 - 240, H / 2 - 135, 480, 270, W - 490, 10, 480, 270);
+      label(W - 490, 284, 'the game\'s real size (24 tiles away)');
+      label(12, H - 44, P.name + ' (motion blockout) beside a Rifleman, the game\'s camera angle: ' + S.label(t) + '   ' + t.toFixed(2) + ' s');
+      return out.toDataURL('image/jpeg', 0.9);
+    },
+  };
+  window.READY = true;
+} catch (e) { window.ERR = String(e && e.stack || e); }
+</script>

@@ -1,0 +1,161 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>Ship detail layers</title>
+<script type="importmap">{"imports":{"three":"./lib/three.module.js","three/addons/":"./lib/jsm/"}}</script></head>
+<body style="font: 13px monospace">
+<pre id="log">loading the kinds...</pre>
+<script type="module">
+// The page dev/layers3d.js drives: loads every kind of data.json (its model, else a stand-in) from the baked files, one
+// after another, so that every detail layer the roster registers is known with the kind that registered it and the
+// kinds that draw with it; then paints the layers fresh in the bakery's workers (as a game would) and encodes each as
+// image files for view3d/baked/layers/ (see the shipped layers' part of bakery.js). Results in window.OUT.
+//   ?only=wolf.skin,metal   paint and encode only those layers (names no kind registers are skipped; the rest of the
+//                           manifest is the tool's business)
+//   ?check                  paints nothing: window.OUT.layers[name] = { fresh, why } against the shipped manifest
+//   ?enc={"c":1,"m":1,"al":1}   the encoding: WebP quality per file (1, the default: lossless)
+//   ?trials=0.8,0.85,0.9,0.95   also measures each of those albedo qualities (sizes and errors), writing nothing
+import { getBakery, shipSig, sha, decodeShipped } from './bakery.js';
+import * as KIT from './kit.js';
+import * as RIG from './rig.js';
+const q = new URLSearchParams(location.search), only = q.get('only') ? q.get('only').split(',') : null, check = q.has('check');
+const enc = Object.assign({ c: 1, m: 1, al: 1 }, q.get('enc') ? JSON.parse(q.get('enc')) : {});
+const trials = q.get('trials') ? q.get('trials').split(',').map(Number) : null;
+const log = (s) => { document.getElementById('log').textContent += '\n' + s; };
+const MAPS = ['a', 'h', 'r', 'team'], TS = KIT.TS, N = TS * TS;
+window.OUT = null; window.DONE = false; window.ERR = null; window.PROGRESS = '';
+try {
+  const data = await (await fetch('../data.json')).json();
+  // (shipped layers read only when checking them; the cache never: every layer here is painted afresh)
+  const bakery = getBakery({ idb: false, ship: check });
+  // nothing is painted while the kinds load (the arrays would ask for every layer); the layers are painted below
+  RIG.setPainter(() => new Promise(() => {}));
+  const specs = [];
+  for (const [kinds, bld] of [[data.units || {}, false], [data.buildings || {}, true]])
+    for (const k of Object.keys(kinds)) specs.push((await bakery.hasModel(k)) ? { name: k, spec: { id: k } } : { name: 'stand-' + k, spec: { stand: k, d: kinds[k], bld } });
+  // one kind after another: the layers that appear while a kind loads are its own (registered by its build or by a
+  // module it imports first)
+  const regBy = new Map(), users = new Map(), sources = new Map(), unbaked = [];
+  for (const { name, spec } of specs) {
+    const n0 = KIT.LAYERS.length;
+    const kind = await (spec.stand ? bakery.stand(spec.stand, spec.d, spec.bld) : bakery.model(spec.id));
+    // (a kind whose baked file is stale is baked here, and its own layers come painted with the bake, unknown by
+    // their painters: the baked files must be fresh first)
+    if (kind.source !== 'bin') unbaked.push(name);
+    for (const L of KIT.LAYERS.slice(n0)) regBy.set(L.name, name);
+    for (const ln of kind.layerUse.all) (users.get(ln) || users.set(ln, []).get(ln)).push(name);
+    sources.set(name, await bakery.sources(name));
+    window.PROGRESS = 'loaded ' + name;
+  }
+  if (unbaked.length) throw new Error('the baked files of ' + unbaked.join(', ') + ' are stale or missing: run node dev/bake3d.js --only ' + unbaked.join(',') + ' first');
+  log(specs.length + ' kinds, ' + KIT.LAYERS.length + ' layers registered');
+  const layers = KIT.LAYERS.filter((L) => L.name !== 'none' && L.sig !== null && MAPS.some((k) => L[k]));
+  // What a layer's painters can depend on: the files every kind that draws with it (or registered it) loads. Its
+  // painters live in a module all of those load, with everything that module loads, so the common files hold them
+  // (and a little more: kit.js's helpers, the base meshes those kinds share).
+  const all = specs.map((s) => s.name);
+  const depsOf = (L) => {
+    const c = new Set(users.get(L.name) || []); if (regBy.has(L.name)) c.add(regBy.get(L.name));
+    const cs = c.size ? [...c] : all;
+    let d = new Set(sources.get(cs[0])); for (const n of cs.slice(1)) { const s = new Set(sources.get(n)); d = new Set([...d].filter((x) => s.has(x))); }
+    return [...d].sort();
+  };
+  // (a canvas that two layers use in different roles could not be rebuilt from one role's channel)
+  const role = new Map();
+  for (const L of layers) for (const k of MAPS) if (L[k]) { const r = k === 'a' ? (L.alpha ? 'a+' : 'a') : k; if (role.has(L[k]) && role.get(L[k]) !== r) throw new Error('canvas ' + L[k] + ' is used as ' + role.get(L[k]) + ' and as ' + r); role.set(L[k], r); }
+  const describe = async (L) => {
+    const sig = {}; for (const k of MAPS) if (L[k]) sig[k] = await sha(shipSig(L[k]));
+    const deps = depsOf(L), dh = {}; for (const d of deps) dh[d] = await bakery.fileHash(d);
+    return { sig, alpha: !!L.alpha, deps: dh, kinds: (users.get(L.name) || []).slice().sort(), reg: regBy.get(L.name) || null };
+  };
+
+  if (check) {
+    const man = await bakery.manifest(), out = { layers: {}, orphans: [] };
+    if (!man) out.noManifest = true;
+    const files = man ? man.files : [];
+    for (const L of layers) {
+      const e = man && man.layers[L.name];
+      if (!e) { out.layers[L.name] = { fresh: false, why: 'missing' }; continue; }
+      const ok = await bakery.layerShip(L), now = await describe(L);
+      let why = null;
+      if (!ok) why = (bakery.stats.layers.stale.find((s) => s.startsWith(L.name + ' (')) || 'stale').slice(L.name.length + 1);
+      // (the kinds that draw with it or the files it may depend on have changed: still safe to draw, but rewritten)
+      else if (JSON.stringify(e.kinds) !== JSON.stringify(now.kinds)) why = 'drawn by other kinds now';
+      else if (JSON.stringify(Object.keys(now.deps)) !== JSON.stringify(e.deps.map((i) => files[i][0]).sort())) why = 'depends on other files now';
+      out.layers[L.name] = { fresh: !why, why, files: [e.c, e.m, e.al].filter(Boolean) };
+    }
+    if (man) for (const n of Object.keys(man.layers)) if (!layers.some((L) => L.name === n)) out.orphans.push(n);
+    window.OUT = out; window.DONE = true;
+  } else {
+    // ---- paint, in the workers as a game does (on the page when a worker cannot)
+    const todo = only ? layers.filter((L) => only.includes(L.name)) : layers;
+    let left = todo.length;
+    const t0 = performance.now(), px = new Map(), onPage = [];
+    await Promise.all(todo.map(async (L) => {
+      const reg = regBy.has(L.name) && !/^stand-/.test(regBy.get(L.name)) ? { id: regBy.get(L.name), options: {} } : null;
+      const maps = {};
+      for (const k of MAPS) if (L[k]) {
+        let p = await bakery.paint({ layer: L.name, map: k, canvas: L[k] }, reg);
+        if (!p) { onPage.push(L.name + '.' + k); p = KIT.canvasOf(L[k]).getContext('2d').getImageData(0, 0, TS, TS).data; }
+        maps[k] = p;
+      }
+      px.set(L.name, maps); window.PROGRESS = 'painted ' + (todo.length - --left) + ' of ' + todo.length;
+    }));
+    const paintMs = Math.round(performance.now() - t0);
+    log(todo.length + ' layers painted in ' + paintMs + ' ms' + (onPage.length ? ' (on the page: ' + onPage.join(', ') + ')' : ''));
+
+    // ---- encode
+    const canvas = new OffscreenCanvas(TS, TS), ctx = canvas.getContext('2d', { willReadFrequently: true });
+    const blob = async (fill, quality) => {
+      const im = new ImageData(TS, TS), d = im.data; fill(d);
+      for (let i = 3; i < N * 4; i += 4) d[i] = 255;   // (opaque: a 2D canvas keeps it as it is)
+      ctx.putImageData(im, 0, 0);
+      return canvas.convertToBlob({ type: 'image/webp', quality });
+    };
+    const colour = (p) => (d) => { for (let i = 0; i < N * 4; i += 4) { d[i] = p[i]; d[i + 1] = p[i + 1]; d[i + 2] = p[i + 2]; } };
+    const b64 = async (b) => { const u = new Uint8Array(await b.arrayBuffer()); let s = ''; for (let i = 0; i < u.length; i += 8192) s += String.fromCharCode.apply(null, u.subarray(i, i + 8192)); return btoa(s); };
+    // the errors of decoded against painted pixels, on the channel rig.js reads of each map
+    const CH = { a: [0, 1, 2], h: [0], r: [1], team: [0] };
+    const err = (p, d, chs) => { let mx = 0, se = 0, ae = 0, n = 0; for (let i = 0; i < N * 4; i += 4) for (const c of chs) { const e = Math.abs(p[i + c] - d[i + c]); if (e > mx) mx = e; se += e * e; ae += e; n++; } const mse = se / n; return { max: mx, mean: +(ae / n).toFixed(3), psnr: mse ? +(10 * Math.log10(255 * 255 / mse)).toFixed(2) : 99 }; };
+    const entries = {}, files = [], stats = {};
+    if (trials) {
+      // albedo qualities measured: bytes in all and the errors, nothing written
+      const rows = {};
+      for (const qq of trials) {
+        let bytes = 0, worst = 99, sumP = 0, n = 0, maxE = 0;
+        for (const L of todo) { const m = px.get(L.name); if (!m.a) continue;
+          const b = await blob(colour(m.a), qq); bytes += b.size;
+          const d = await decodeShipped({ c: URL.createObjectURL(b), maps: ['a'], ts: TS }); const e = err(m.a, d.a, CH.a);
+          worst = Math.min(worst, e.psnr); sumP += e.psnr; n++; maxE = Math.max(maxE, e.max); }
+        rows[qq] = { bytes, worstPsnr: worst, meanPsnr: +(sumP / n).toFixed(2), maxErr: maxE, n };
+        log('albedo quality ' + qq + ': ' + (bytes / 1048576).toFixed(2) + ' MB, PSNR mean ' + rows[qq].meanPsnr + ', worst ' + worst + ', max error ' + maxE);
+      }
+      window.OUT = { trials: rows, paintMs }; window.DONE = true;
+    } else {
+      for (const L of todo) {
+        const m = px.get(L.name), safe = L.name.replace(/[^\w.-]/g, '_'), e = await describe(L), out = {};
+        // the colour; its alpha apart when the layer has one; the other maps packed into one image's channels
+        if (m.a) out.c = await blob(colour(m.a), enc.c);
+        if (m.a && L.alpha) out.al = await blob((d) => { for (let i = 0; i < N * 4; i += 4) d[i] = d[i + 1] = d[i + 2] = m.a[i + 3]; }, enc.al);
+        const mk = ['h', 'r', 'team'].filter((k) => m[k]), mc = {};
+        if (mk.length) {
+          mk.forEach((k, i) => { mc[k] = mk.length === 1 ? 0 : i; });
+          // (one map alone goes into all three channels: a grey image, which lossless WebP keeps as one plane)
+          out.m = await blob((d) => { for (let i = 0; i < N * 4; i += 4) { if (mk.length === 1) { d[i] = d[i + 1] = d[i + 2] = m[mk[0]][i + CH[mk[0]][0]]; } else mk.forEach((k, c) => { d[i + c] = m[k][i + CH[k][0]]; }); } }, enc.m);
+        }
+        const names = {}; let bytes = 0; const all = [];
+        for (const [f, b] of Object.entries(out)) { names[f] = safe + '.' + f + '.webp'; bytes += b.size; all.push(new Uint8Array(await b.arrayBuffer())); files.push([names[f], await b64(b)]); }
+        const cat = new Uint8Array(all.reduce((t, u) => t + u.length, 0)); let o = 0; for (const u of all) { cat.set(u, o); o += u.length; }
+        // decoded as the game will, and measured against the painted pixels
+        const dec = await decodeShipped({ c: out.c && URL.createObjectURL(out.c), m: out.m && URL.createObjectURL(out.m), al: out.al && URL.createObjectURL(out.al), mc, maps: MAPS.filter((k) => L[k]), ts: TS });
+        const st = {}; for (const k of MAPS) if (m[k]) st[k] = err(m[k], dec[k], CH[k]);
+        if (L.alpha && m.a) st.alpha = err(m.a, dec.a, [3]);
+        stats[L.name] = { bytes, err: st };
+        entries[L.name] = { c: names.c || null, m: names.m || null, al: names.al || null, mc, v: (await sha(cat)).slice(0, 8), alpha: e.alpha, sig: e.sig, kinds: e.kinds, reg: e.reg, deps: e.deps, bytes };
+        window.PROGRESS = 'encoded ' + L.name;
+      }
+      window.OUT = { entries, files, stats, paintMs, onPage, ts: TS, enc, layers: layers.map((L) => L.name) };
+      window.DONE = true;
+    }
+  }
+} catch (e) { window.ERR = String(e) + (e && e.stack ? '\n' + e.stack : ''); log(window.ERR); }
+</script>
+</body></html>

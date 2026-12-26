@@ -1,0 +1,164 @@
+<!doctype html><meta charset="utf-8"><title>creature film</title>
+<style>html,body{margin:0;background:#15161a}canvas{display:block}</style>
+<script type="importmap">{"imports":{"three":"../lib/three.module.js","three/addons/":"../lib/jsm/"}}</script>
+<canvas id="c"></canvas>
+<script type="module">
+// The film of view3d/DESIGN.md L7 for a four-legged kind: six seconds from the game's camera (55 degrees) beside a
+// Rifleman, through the game's pipeline (baked, instanced, GPU-skinned). The animal runs in (its gaits by speed,
+// cross-faded), pulls up, turns in place to face the Rifleman, bites three times, then idles into a piece of business;
+// an inset shows the same moment at the game's real distance (24 tiles) in true pixels. Every frame is a function of
+// t alone (the driver may reload the page between frames). ?m=<model id>&team=rrggbb.
+// Driven by dev/anim_quadruped.js film through window.API.frame({ t, light }).
+import * as K from '../kit.js';
+import * as RIG from '../rig.js';
+import { makeStage } from '../stage.js';
+import { getBakery } from '../bakery.js';
+const THREE = K.THREE, q = new URLSearchParams(location.search), id = q.get('m') || 'wolf', PI = Math.PI;
+// ?atk=attack_air: the attack clip to film (the Spitter's spit at an aircraft)
+const ATK = q.get('atk') || ATK;
+window.ERR = null;
+window.addEventListener('error', (e) => { window.ERR = String(e.message) + ' @' + (e.filename || '').split('/').pop() + ':' + e.lineno; });
+window.addEventListener('unhandledrejection', (e) => { window.ERR = String(e.reason && e.reason.stack || e.reason); });
+try {
+  const W = 1920, H = 1080;
+  const stage = makeStage(document.getElementById('c'), { w: W, h: H, shadowBox: q.get('act') === 'heavy' ? 13 : 9, tier: 'medium' });
+  const c = document.createElement('canvas'); c.width = c.height = 256;
+  const x = c.getContext('2d'), n = K.noise2(5, 8), im = x.createImageData(256, 256);
+  for (let i = 0; i < 65536; i++) { const u = (i % 256) / 256, v = ((i / 256) | 0) / 256, g = 0.8 + K.fbm(n, u * 8, v * 8, 4) * 0.35; im.data.set([118 * g, 128 * g, 78 * g, 255], i * 4); }
+  x.putImageData(im, 0, 0);
+  const gt = new THREE.CanvasTexture(c); gt.wrapS = gt.wrapT = THREE.RepeatWrapping; gt.repeat.set(60, 60); gt.colorSpace = THREE.SRGBColorSpace; gt.anisotropy = 8;
+  const ground = new THREE.Mesh(new THREE.PlaneGeometry(120, 120), new THREE.MeshStandardMaterial({ map: gt, roughness: 1 }));
+  ground.rotation.x = -PI / 2; ground.receiveShadow = true; stage.scene.add(ground);
+  const bk = getBakery(), kind = await bk.model(id), rk = await bk.model('rifleman'), meta = kind.meta || {};
+  // ?act=heavy (a large beast): it walks in, turns in place, slams an Ironclad, takes a blow (the hit) and dies, a
+  // Rifleman standing by; the camera pulled back to fit it
+  const HEAVY = q.get('act') === 'heavy', ik = HEAVY ? await bk.model('ironclad') : null;
+  // ?ds=1.3: the beast at its draw class's size, the Rifleman (1.5) and the Ironclad (0.9) at theirs
+  if (q.get('ds')) { RIG.setDrawScale(kind, +q.get('ds')); RIG.setDrawScale(rk, 1.5); if (ik) RIG.setDrawScale(ik, 0.9); }
+  const DS = +(q.get('ds') || 1);
+  const main = [0, 1].map((l) => RIG.makeBatch(kind, l, 'main')), shad = RIG.makeBatch(kind, 1, 'shadow');
+  const rMain = RIG.makeBatch(rk, 0, 'main'), rShad = RIG.makeBatch(rk, 1, 'shadow');
+  const iMain = ik ? RIG.makeBatch(ik, 0, 'main') : null, iShad = ik ? RIG.makeBatch(ik, 1, 'shadow') : null, iB = ik ? [iMain, iShad] : [];
+  for (const b of [...main, shad, rMain, rShad, ...iB]) stage.scene.add(b.group);
+  RIG.attachShadows(stage, [shad.group, rShad.group, ...(ik ? [iShad.group] : [])]);
+  const clipOf = (name) => kind.clips[name], dur = (name) => clipOf(name).dur;
+  const gaits = (meta.gaits || [{ clip: 'walk', speed: meta.speed || 4 }]).slice().sort((a, b) => a.speed - b.speed);
+  const top = gaits[gaits.length - 1].speed, sm = (v) => { v = Math.max(0, Math.min(1, v)); return v * v * (3 - 2 * v); };
+  // the script (seconds): run in and brake, turn a quarter left in place, three bites, idle
+  // (the animal stops where its jaws close on the Rifleman's front at the full lunge: q.get('gap') centre to centre)
+  const RIF = [1.0, -1.75], STOP = [1.0, RIF[1] + +(q.get('gap') || 0.65)], DEC = 3.4, tb = top / DEC, dBrake = 0.5 * top * tb, tRun = 0.55;
+  const X0 = STOP[0] - top * tRun - dBrake, T_STOP = tRun + tb, T_TURN = T_STOP + dur('turn_l'), T_BITE = T_TURN + 3 * dur(ATK);
+  const IDLE = 'idle', IDLE_AT = 8.85;   // the idle's own time where the film picks it up (just before its shake)
+  // the state of the animal at t: place, facing and the clip blend [fa, fb, wb]
+  function animal(t) {
+    const fr = (name, ph) => RIG.frameOf(kind, name, ph);
+    const idleF = (tt) => fr(IDLE, (IDLE_AT + tt) / dur(IDLE));
+    if (t < T_STOP) {
+      let v, d; if (t < tRun) { v = top; d = top * t; } else { const u = t - tRun; v = top - DEC * u; d = top * tRun + top * u - 0.5 * DEC * u * u; }
+      const xw = X0 + d;
+      let k = 0; while (k < gaits.length - 1 && v > gaits[k + 1].speed) k++;
+      const g0 = gaits[k], g1 = gaits[Math.min(k + 1, gaits.length - 1)], gf = (g) => fr(g.clip, d / (clipOf(g.clip).dist || meta.stride));
+      let blend;
+      if (v < g0.speed && k === 0) blend = [fr('turn_l', 0), gf(g0), sm(v / (g0.speed * 0.6))];
+      else blend = [gf(g0), gf(g1), g1 === g0 ? 0 : sm((v - g0.speed) / (g1.speed - g0.speed) * 3 - 2)];
+      return { x: xw, z: STOP[1], yaw: PI / 2, f: blend };
+    }
+    if (t < T_TURN) {
+      const u = (t - T_STOP) / dur('turn_l');
+      return { x: STOP[0], z: STOP[1], yaw: PI / 2 + (clipOf('turn_l').turn || PI / 2) * u, f: [fr('turn_l', u), fr('turn_l', u), 0] };
+    }
+    const yaw = PI / 2 + (clipOf('turn_l').turn || PI / 2);
+    // the attack from its ready pose: the first bite winds up from it (the blow at phase 0; ready at clip.ready)
+    const ready = 1 - ((clipOf(ATK).hit !== undefined ? 0.2 : 0.2) / dur(ATK));
+    if (t < T_BITE) {
+      const ph = ready + (t - T_TURN) / dur(ATK), into = sm((t - T_TURN) / 0.12);
+      return { x: STOP[0], z: STOP[1], yaw, f: [fr('turn_l', 0), fr(ATK, ph), into] };
+    }
+    const ph = ready + (T_BITE - T_TURN) / dur(ATK), into = sm((t - T_BITE) / 0.3);
+    return { x: STOP[0], z: STOP[1], yaw, f: [fr(ATK, ph), idleF(t - T_BITE), into] };
+  }
+  const team = new THREE.Color(parseInt(q.get('team') || 'c0392b', 16)), rteam = new THREE.Color(0x2e6fd8);
+  // ?act=fall: two animals side by side facing the Rifleman are hit twice (the stagger), then each dies its own
+  // death (death and death_v1) and lies still
+  const FALL = q.get('act') === 'fall', HITS = [0.3, 1.3], DIE = 2.4;
+  function faller(t, v, x) {
+    const fr = (name, ph) => RIG.frameOf(kind, name, ph), dn = v && clipOf('death_v1') ? 'death_v1' : 'death';
+    const idle = fr(IDLE, (IDLE_AT + 3 + t) / dur(IDLE));
+    let f = [idle, idle, 0];
+    const hn = v && clipOf('hit_v1') ? 'hit_v1' : 'hit';
+    for (const h of HITS) if (t >= h && t < h + dur(hn)) f = [idle, fr(hn, (t - h) / dur(hn)), 1];
+    if (t >= DIE) f = [idle, fr(dn, Math.min(1, (t - DIE) / dur(dn))), sm((t - DIE) / 0.08)];
+    return { x, z: STOP[1], yaw: PI, f };
+  }
+  // the heavy act's script: walk in toward the camera at its walking speed and slow to a stop, turn a quarter left to
+  // face the Ironclad (so it is seen from the side), one slam, the hit, then its death; the Ironclad stands nose to
+  // nose with it (their radii and a little), the Rifleman off to the side
+  // (?run=gallop: it comes in at that gait instead of its walk, a charge)
+  const RUN = q.get('run') || 'walk', runG = (meta.gaits || []).find((g) => g.clip === RUN);
+  const H_WALK = RUN === 'walk' ? 1.5 : 0.9, H_DEC = 0.5, hv = (runG && RUN !== 'walk' ? runG.speed : meta.speed) || 1.7, H_STOP = [-1.2, 0.0], H_IRON = [-1.2 + (+q.get('gap') || ((meta.radius || 1.15) + 1.1 + 0.45)), 0.0], H_RIF = [-1.6, 2.0];
+  const H_X0 = H_STOP[1] - hv * H_WALK - hv * H_DEC / 2, H_T1 = H_WALK + H_DEC, H_T2 = H_T1 + (HEAVY ? dur('turn_l') : 0), H_T3 = H_T2 + (HEAVY ? dur(ATK) : 0), H_T4 = H_T3 + (HEAVY ? dur('hit') : 0);
+  function heavy(t) {
+    const fr = (name, ph) => RIG.frameOf(kind, name, ph), walkF = (d) => fr(RUN, d / (clipOf(RUN).dist || meta.stride));
+    if (t < H_T1) {
+      const u = Math.max(0, t - H_WALK), d = hv * Math.min(t, H_WALK) + hv * u - 0.5 * (hv / H_DEC) * u * u, v = hv - (hv / H_DEC) * u;
+      return { x: H_STOP[0], z: H_X0 + d, yaw: 0, f: [fr('turn_l', 0), walkF(d), sm(v / (hv * 0.5))] };
+    }
+    const yaw = (clipOf('turn_l').turn || PI / 2), at = { x: H_STOP[0], z: H_STOP[1] };
+    if (t < H_T2) { const u = (t - H_T1) / dur('turn_l'); return { x: at.x, z: at.z, yaw: (clipOf('turn_l').turn || PI / 2) * u, f: [fr('turn_l', u), fr('turn_l', u), 0] }; }
+    if (t < H_T3) return { ...at, yaw, f: [fr('turn_l', 1), fr(ATK, (t - H_T2) / dur(ATK)), sm((t - H_T2) / 0.15)] };
+    if (t < H_T4) return { ...at, yaw, f: [fr(ATK, 1), fr('hit', (t - H_T3) / dur('hit')), sm((t - H_T3) / 0.08)] };
+    return { ...at, yaw, f: [fr('hit', 1), fr('death', Math.min(1, (t - H_T4) / dur('death'))), sm((t - H_T4) / 0.1)] };
+  }
+  function scene(t, lod) {
+    if (HEAVY) {
+      for (const b of [...main, shad, rMain, rShad, ...iB]) b.begin();
+      const a = heavy(t);
+      main[lod].push(a.x, 0, a.z, a.yaw, a.f[0], a.f[1], a.f[2], 0, team, 1, 1, 0, 0, 0.37, null);
+      shad.push(a.x, 0, a.z, a.yaw, a.f[0], a.f[1], a.f[2], 0, team, 1, 1, 0, 0, 0.37, null);
+      const rf = RIG.frameOf(rk, 'idle', t / (rk.clips.idle.dur || 4)), ry = Math.atan2(a.x - H_RIF[0], a.z - H_RIF[1]);
+      for (const b of [rMain, rShad]) b.push(H_RIF[0], 0, H_RIF[1], ry, rf, rf, 0, 0, rteam, 1, 1, 0, 0, 0.5, null);
+      const ic = ik.clips.idle ? 'idle' : Object.keys(ik.clips)[0], f2 = RIG.frameOf(ik, ic, t / (ik.clips[ic].dur || 4));
+      for (const b of iB) b.push(H_IRON[0], 0, H_IRON[1], -PI / 2, f2, f2, 0, 0, rteam, 1, 1, 0, 0, 0.5, null);
+      for (const b of [...main, shad, rMain, rShad, ...iB]) b.end();
+      return a;
+    }
+    for (const b of [...main, shad, rMain, rShad]) b.begin();
+    const list = FALL ? [faller(t, 0, STOP[0] - 0.75), faller(t, 1, STOP[0] + 0.45)] : [animal(t)], a = list[0];
+    for (const a of list) {
+      main[lod].push(a.x, 0, a.z, a.yaw, a.f[0], a.f[1], a.f[2], 0, team, 1, 1, 0, 0, 0.37, null);
+      shad.push(a.x, 0, a.z, a.yaw, a.f[0], a.f[1], a.f[2], 0, team, 1, 1, 0, 0, 0.37, null);
+    }
+    // the Rifleman stands facing the wolf (+z) and flinches at each bite
+    const fr = RIG.frameOf(rk, 'idle', t / (rk.clips.idle.dur || 4));
+    for (const b of [rMain, rShad]) b.push(RIF[0], 0, RIF[1], 0, fr, fr, 0, 0, rteam, 1, 1, 0, 0, 0.5, null);
+    for (const b of [...main, shad, rMain, rShad]) b.end();
+    return a;
+  }
+  const out = document.createElement('canvas'); out.width = W; out.height = H; const ctx = out.getContext('2d');
+  const label = (x0, y0, s) => { ctx.font = '22px sans-serif'; const w = ctx.measureText(s).width; ctx.fillStyle = 'rgba(0,0,0,0.6)'; ctx.fillRect(x0, y0, w + 16, 30); ctx.fillStyle = '#fff'; ctx.fillText(s, x0 + 8, y0 + 22); };
+  const phase = HEAVY ? (t) => t < H_T1 ? 'walking in' : t < H_T2 ? 'turning in place' : t < H_T3 ? 'slam' : t < H_T4 ? 'hit' : 'death'
+    : FALL ? (t) => (HITS.some((h) => t >= h && t < h + dur('hit')) ? 'hit' : t >= DIE ? 'death (left) and death_v1 (right)' : 'standing')
+    : (t) => t < T_STOP ? 'running in' : t < T_TURN ? 'turning in place' : t < T_BITE ? 'biting' : 'idle';
+  window.API = {
+    info: { tris: [0, 1, 2].map((l) => RIG.lodCost(kind, l).tris), script: HEAVY ? { H_T1, H_T2, H_T3, H_T4, end: H_T4 + dur('death') } : { T_STOP, T_TURN, T_BITE } },
+    frame(o) {
+      const t = o.t || 0;
+      stage.setLight(o.light || 'day'); RIG.setNight(stage.light.night); RIG.setTime(t);
+      // the main view: the game's angle (55 degrees from the south), closer in, fixed on the scene
+      scene(t, 0);
+      const TG = HEAVY ? [(H_STOP[0] + H_IRON[0]) / 2, 0.3, -0.6] : [-0.9, 0.25, -1.25];
+      stage.setSize(W, H); stage.look({ target: TG, az: 0, el: 55, dist: HEAVY ? Math.max(9, 11 * (meta.radius || 1) * DS) : 9, fov: 30 }); stage.render();
+      ctx.drawImage(stage.renderer.domElement, 0, 0);
+      // the inset: the game's real distance (24 tiles) at 1920x1080, the middle 480 x 270 in true pixels
+      scene(t, 1);
+      stage.look({ target: TG, az: 0, el: 55, dist: 24, fov: 30 }); stage.render();
+      ctx.fillStyle = '#000'; ctx.fillRect(W - 492, 8, 484, 274);
+      ctx.drawImage(stage.renderer.domElement, W / 2 - 240, H / 2 - 135, 480, 270, W - 490, 10, 480, 270);
+      label(W - 490, 284, 'the game\'s real size (24 tiles away)');
+      label(12, H - 44, (meta.name || id) + (HEAVY ? ' with an Ironclad and' : '') + ' beside a Rifleman, the game\'s camera angle: ' + phase(t) + '   ' + t.toFixed(2) + ' s');
+      return out.toDataURL('image/jpeg', 0.9);
+    },
+  };
+  window.READY = true;
+} catch (e) { window.ERR = String(e && e.stack || e); }
+</script>

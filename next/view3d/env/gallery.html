@@ -1,0 +1,280 @@
+<!doctype html><meta charset="utf-8"><title>Environment props: gallery</title>
+<style>
+html,body{margin:0;background:#15161a;color:#ddd;font:13px sans-serif;overflow:hidden}
+canvas{display:block}
+#ui{position:fixed;left:8px;top:8px;background:rgba(10,12,16,.82);padding:8px 10px;border-radius:6px;z-index:2;line-height:1.9}
+#ui select,#ui button{font:12px sans-serif;margin-right:4px}
+#stats{position:fixed;right:8px;top:8px;background:rgba(10,12,16,.82);padding:6px 10px;border-radius:6px;white-space:pre;font:12px monospace;z-index:2}
+.lbl{position:fixed;transform:translate(-50%,0);font:11px sans-serif;color:#fff;background:rgba(0,0,0,.55);padding:1px 5px;border-radius:3px;pointer-events:none;white-space:nowrap}
+</style>
+<script type="importmap">{"imports":{"three":"../../view3d_demo/lib/three.module.js","three/addons/":"../../view3d_demo/lib/jsm/"}}</script>
+<div id="ui">
+  family <select id="fam"></select> theme <select id="th"></select> LOD <select id="lod"><option value="a">by distance</option><option>0</option><option>1</option><option>2</option></select>
+  light <select id="lt"><option>day</option><option>dusk</option><option>night</option></select>
+  <button id="forest">forest test</button> <button id="eye">eye level</button> <button id="game">game camera</button><br>
+  drag: turn &middot; right-drag: pan &middot; wheel: zoom
+</div>
+<div id="stats"></div>
+<canvas id="c"></canvas>
+<script type="module">
+// Every environment prop on labelled plinths, theme by theme, at any level of detail and light; and a forest test (300
+// mixed trees with undergrowth on themed ground, LOD by distance) from the game camera or at eye level. dev/env3d.js
+// drives the same page through window.API to render contact sheets, LOD comparisons and the forest's frame cost.
+import * as THREE from 'three';
+import { makeStage, LIGHTS } from '../../view3d_demo/stage.js';
+import { FAMILIES, ENV, THEMES, LOD_DIST, countTris, build } from './index.js';
+import { prepare, clearCache, version } from './prepare.js';
+import { themeGround } from './ground.js';
+import { forestPlan } from './forest.js';
+import { PAINT_MS } from './tex.js';
+import { BAKE_MS } from './common.js';
+window.ERR = null;
+window.addEventListener('error', (e) => { window.ERR = String(e.message) + ' @' + (e.filename || '').split('/').pop() + ':' + e.lineno; });
+window.addEventListener('unhandledrejection', (e) => { window.ERR = String(e.reason && e.reason.stack || e.reason); });
+LIGHTS.night = { sunDir: [0.35, 0.62, 0.55], sun: 0x8ea6d8, sunI: 0.9, sky: 0x33405e, ground: 0x16161c, hemiI: 0.8, zenith: 0x070b18, horizon: 0x1c2640, low: 0x0c0c12, exposure: 1.5, fog: 0x141a28, env: 0.35, night: 1 };
+const q = new URLSearchParams(location.search);
+const W0 = +(q.get('w') || innerWidth), H0 = +(q.get('h') || innerHeight);
+const stage = makeStage(document.getElementById('c'), { w: W0, h: H0, shadowBox: 18, fogNear: 60, fogFar: 260 });
+const { scene, camera, renderer } = stage;
+let lightName = q.get('light') || 'day';
+const setLight = (n) => { lightName = n; stage.setLight(n); ENV.uNight.value = LIGHTS[n].night || 0; };
+setLight(lightName);
+const clock = { t: 0 };
+
+// ---- the ground, in the theme's colours
+let ground = null;
+function setGround(th, size = 160) {
+  if (ground) { scene.remove(ground); ground.geometry.dispose(); }
+  ground = themeGround(th, size); scene.add(ground);
+}
+// ---- what is shown: a group rebuilt on every change
+const show = new THREE.Group(); scene.add(show);
+const labels = [];
+function clearShow() { for (const o of [...show.children]) show.remove(o); for (const l of labels) l.el.remove(); labels.length = 0; }
+function meshOf(p) { const m = new THREE.Mesh(p.geometry, p.material); m.castShadow = p.castShadow; m.receiveShadow = true; if (p.depthMaterial) m.customDepthMaterial = p.depthMaterial; m.userData.noAO = p.cutout; return m; }
+const plinthMat = new THREE.MeshStandardMaterial({ color: 0x5a5650, roughness: 0.9 });
+function plinth(x, z, r) { const m = new THREE.Mesh(new THREE.CylinderGeometry(r, r * 1.04, 0.06, 40), plinthMat); m.position.set(x, -0.025, z); m.receiveShadow = true; return m; }
+function kindsOf(fam, th) { const F = FAMILIES[fam]; return Object.entries(F.meta.kinds).filter(([k, d]) => !d.themes || d.themes.includes(th) || q.get('all')).map(([k]) => k); }
+
+// One prop at a time, by family, kind, LOD (or by distance: all three made, the right one shown per frame)
+const lodSets = [];
+function addProp(fam, kind, variant, th, lod, x, z, rot = 0) {
+  // lift: a bridge is shown raised by its river's depth, so what stands below the banks is seen
+  const g = new THREE.Group(); g.position.set(x, FAMILIES[fam].meta.kinds[kind].lift || 0, z); g.rotation.y = rot;
+  const L = lod === 'a' ? [0, 1, 2] : [+lod];
+  const levels = L.map((l) => { const parts = build(fam, { kind, variant, theme: th, lod: l, renderer, seed: 1 }); const s = new THREE.Group(); for (const p of parts) s.add(meshOf(p)); s.userData.tris = countTris(parts); g.add(s); return s; });
+  if (lod === 'a') lodSets.push({ g, levels });
+  show.add(g);
+  return { g, tris: levels.map((s) => s.userData.tris) };
+}
+function updateLods() {
+  for (const { g, levels } of lodSets) { const d = camera.position.distanceTo(g.position), l = d < LOD_DIST[0] ? 0 : d < LOD_DIST[1] ? 1 : 2; levels.forEach((s, i) => { s.visible = i === l; }); }
+}
+
+// ---- the plinth gallery: one row per kind, its variants along the row
+let state = { fam: q.get('family') || 'trees', th: q.get('theme') || 'temperate', lod: q.get('lod') || 'a' };
+function gallery() {
+  clearShow(); lodSets.length = 0; setGround(state.th);
+  // rows as deep as their biggest prop (meta size, in tiles: a bridge is far longer than a bush)
+  const kinds = kindsOf(state.fam, state.th), size = (k) => Math.max(3.4, (FAMILIES[state.fam].meta.kinds[k].size || 0) + 1);
+  const total = kinds.reduce((a, k) => a + size(k), 0); let z0 = -total / 2;
+  kinds.forEach((kind) => {
+    const nv = FAMILIES[state.fam].meta.kinds[kind].variants || 3, sp = size(kind), z = z0 + sp / 2; z0 += sp;
+    for (let v = 0; v < nv; v++) {
+      const x = (v - (nv - 1) / 2) * sp;
+      const { tris } = addProp(state.fam, kind, v, state.th, state.lod, x, z);
+      show.add(plinth(x, z, Math.max(1.35, sp / 2 - 0.3)));
+      const el = document.createElement('div'); el.className = 'lbl'; el.textContent = `${kind} ${v + 1}: ${tris.join(' / ')} tris`; document.body.appendChild(el);
+      labels.push({ el, p: new THREE.Vector3(x, 0, z + Math.max(1.4, sp / 2 - 0.2)) });
+    }
+  });
+  view = { target: new THREE.Vector3(0, 0.8, 0), az: 20, el: 32, dist: Math.max(14, total * 1.1) };
+}
+// ---- the forest test
+let forestInfo = null;
+function forest(th, fo = {}) {
+  clearShow(); lodSets.length = 0; setGround(th, 260);
+  forestInfo = forestPlan(FAMILIES, th, renderer, show, { n: +(q.get('n') || 300), build, batch: fo.batch === undefined ? q.get('batch') !== '0' : fo.batch });
+  view = { target: new THREE.Vector3(0, 0, 4), az: 0, el: 55, dist: 25, fov: 30 };
+}
+
+// ---- camera: orbit round a target
+let view = { target: new THREE.Vector3(0, 0.8, 0), az: 20, el: 30, dist: 18, fov: 30 };
+function place() {
+  const t = view.target, a = view.az * Math.PI / 180, e = view.el * Math.PI / 180;
+  camera.fov = view.fov || 30; camera.aspect = stage.W / stage.H;
+  camera.position.set(t.x + Math.sin(a) * Math.cos(e) * view.dist, t.y + Math.sin(e) * view.dist, t.z + Math.cos(a) * Math.cos(e) * view.dist);
+  camera.lookAt(t); camera.updateProjectionMatrix();
+  stage.focus(new THREE.Vector3(t.x, 0, t.z));
+}
+let drag = null;
+addEventListener('pointerdown', (e) => { if (e.target.closest('#ui')) return; drag = { x: e.clientX, y: e.clientY, b: e.button }; });
+addEventListener('pointerup', () => { drag = null; });
+addEventListener('contextmenu', (e) => e.preventDefault());
+addEventListener('pointermove', (e) => {
+  if (!drag) return; const dx = e.clientX - drag.x, dy = e.clientY - drag.y; drag.x = e.clientX; drag.y = e.clientY;
+  if (drag.b === 2) { const a = view.az * Math.PI / 180, k = view.dist * 0.0016; view.target.x -= (Math.cos(a) * dx - Math.sin(a) * dy) * k; view.target.z -= (-Math.sin(a) * dx - Math.cos(a) * dy) * k; }
+  else { view.az -= dx * 0.3; view.el = Math.max(2, Math.min(89, view.el + dy * 0.3)); }
+});
+addEventListener('wheel', (e) => { view.dist = Math.max(2, Math.min(200, view.dist * (e.deltaY > 0 ? 1.1 : 0.9))); });
+addEventListener('resize', () => { if (!q.get('w')) stage.setSize(innerWidth, innerHeight); });
+
+// ---- the controls
+const $ = (id) => document.getElementById(id);
+for (const f of Object.keys(FAMILIES)) $('fam').add(new Option(f, f));
+for (const t of Object.keys(THEMES)) $('th').add(new Option(t, t));
+$('fam').value = state.fam; $('th').value = state.th; $('lod').value = state.lod; $('lt').value = lightName;
+$('fam').onchange = () => { state.fam = $('fam').value; gallery(); };
+$('th').onchange = () => { state.th = $('th').value; forestInfo ? forest(state.th) : gallery(); };
+$('lod').onchange = () => { state.lod = $('lod').value; if (!forestInfo) gallery(); };
+$('lt').onchange = () => setLight($('lt').value);
+$('forest').onclick = () => forest(state.th);
+$('eye').onclick = () => { view.el = 4; view.dist = 9; view.target.y = 1.2; };
+$('game').onclick = () => { view.el = 55; view.dist = 25; view.target.y = 0; };
+
+// ---- the frame
+let last = performance.now(), live = !q.get('api');
+function frame(now) {
+  if (live) requestAnimationFrame(frame);
+  clock.t += Math.min(0.05, (now - last) / 1000); last = now; ENV.uTime.value = clock.t;
+  place(); updateLods(); if (forestInfo) forestInfo.update(camera);
+  stage.render();
+  for (const l of labels) { const p = l.p.clone().project(camera); l.el.style.display = p.z < 1 && Math.abs(p.x) < 1.1 && Math.abs(p.y) < 1.1 ? '' : 'none'; l.el.style.left = ((p.x + 1) / 2 * stage.W) + 'px'; l.el.style.top = ((1 - p.y) / 2 * stage.H) + 'px'; }
+  $('stats').textContent = `calls ${renderer.info.render.calls}  tris ${(renderer.info.render.triangles / 1000).toFixed(0)}k` + (forestInfo ? `\nforest: ${forestInfo.count} trees, ${forestInfo.under} undergrowth` : '');
+}
+if (q.get('mode') === 'forest') forest(state.th); else if (!q.get('api')) gallery();
+requestAnimationFrame(frame);
+
+// ---- the API for dev/env3d.js: pictures as JPEG data URLs and numbers
+const cnv = document.createElement('canvas'), ctx = cnv.getContext('2d');
+function snap(v, w, h) {
+  if (stage.W !== w || stage.H !== h) stage.setSize(w, h);
+  view = Object.assign({ fov: 30 }, v); ENV.uTime.value = v.t === undefined ? 1.2 : v.t;
+  place(); updateLods(); if (forestInfo) forestInfo.update(camera);
+  stage.render();
+  return stage.renderer.domElement;
+}
+function label(x, y, s) { ctx.font = '13px sans-serif'; const w = ctx.measureText(s).width + 12; ctx.fillStyle = 'rgba(0,0,0,0.6)'; ctx.fillRect(x, y, w, 20); ctx.fillStyle = '#fff'; ctx.fillText(s, x + 6, y + 14); }
+window.API = {
+  // every texture the props of the given themes use (painted atlases, baked impostors) as PNG files for
+  // view3d/env/baked/: colour as an opaque PNG, alpha (where there is any) as a grey one, rows as the record keeps them
+  async prebake(o = {}) {
+    const recs = new Map();
+    for (const th of o.themes) { const st = await prepare(th, { renderer, cache: false, baked: false, keep: true, workers: o.workers || 3 }); for (const r of st.records) recs.set(r.key, r); }
+    const enc = async (w, h, fill, type) => { const c = new OffscreenCanvas(w, h), x = c.getContext('2d'), im = x.createImageData(w, h); fill(im.data); x.putImageData(im, 0, 0);
+      const b = await c.convertToBlob(type === 'jpg' ? { type: 'image/jpeg', quality: 0.9 } : { type: 'image/png' }); return await new Promise((ok) => { const fr = new FileReader(); fr.onload = () => ok(fr.result.split(',')[1]); fr.readAsDataURL(b); }); };
+    const files = [], tex = {};
+    for (const r of recs.values()) {
+      // painted colour and bump as JPEG (painted noise survives it, at a third of the size); impostors (small, and
+      // their normals want to be exact) and every alpha as PNG
+      const name = r.key.replace(/[^a-z0-9_.-]/gi, '_'), d = r.data, type = r.key.startsWith('imp:') ? 'png' : 'jpg'; let alpha = false;
+      for (let i = 3; i < d.length; i += 4) if (d[i] !== 255) { alpha = true; break; }
+      files.push([name + '.' + type, await enc(r.w, r.h, (o) => { for (let i = 0; i < d.length; i += 4) { o[i] = d[i]; o[i + 1] = d[i + 1]; o[i + 2] = d[i + 2]; o[i + 3] = 255; } }, type)]);
+      if (alpha) files.push([name + '_a.png', await enc(r.w, r.h, (o) => { for (let i = 0; i < d.length; i += 4) { o[i] = o[i + 1] = o[i + 2] = d[i + 3]; o[i + 3] = 255; } }, 'png')]);
+      tex[r.key] = { file: name + '.' + type, alpha: alpha ? name + '_a.png' : null, w: r.w, h: r.h, cutout: !!r.mips, color: r.color, wrap: r.wrap, aniso: r.aniso };
+    }
+    return { files, manifest: { version: await version(), tex } };
+  },
+  // the game's way: prepare(theme) in workers, then every build is ready. mode: 'cold' (no cache, no baked files),
+  // 'cache' (IndexedDB from an earlier run), 'files' (view3d/env/baked/ only)
+  async prepare(o = {}) {
+    const th = o.theme || 'temperate', mode = o.mode || 'cold';
+    if (mode === 'cold') await clearCache();
+    const st = await prepare(th, { renderer, cache: mode !== 'files' && mode !== 'cold-nocache', baked: mode === 'files', workers: o.workers, keep: !!o.keep });
+    // then what the page does with them: every build now returns at once (checked by timing it)
+    const t0 = performance.now(); let n = 0;
+    for (const [fam, F] of Object.entries(FAMILIES)) { if (fam === 'built') continue; for (const [kind, d] of Object.entries(F.meta.kinds)) { if (d.themes && !d.themes.includes(th)) continue; for (let v = 0; v < (d.variants || 3); v++) for (let lod = 0; lod < 3; lod++) { build(fam, { kind, variant: v, lod, theme: th, seed: 1 }); n++; } } }
+    st.ms.lookups = performance.now() - t0;
+    await st.saved; delete st.saved;
+    if (o.keep) { window.__records = st.records; delete st.records; }
+    return st;
+  },
+  // the cost of preparing every prop of a theme the way the game does it (every kind that fits, every variant and
+  // LOD), cold in a fresh page: total, texture painting (by texture), impostor baking, and the rest (geometry)
+  async load(o = {}) {
+    const th = o.theme || 'temperate', t0 = performance.now(); let n = 0;
+    for (const [fam, F] of Object.entries(FAMILIES)) {
+      if (fam === 'built') continue;
+      for (const [kind, d] of Object.entries(F.meta.kinds)) {
+        if (d.themes && !d.themes.includes(th)) continue;
+        for (let v = 0; v < (d.variants || 3); v++) for (let lod = 0; lod < 3; lod++) { F.build(null, { kind, variant: v, lod, theme: th, renderer }); n++; }
+      }
+    }
+    const ms = performance.now() - t0, paint = Object.values(PAINT_MS).reduce((a, b) => a + b, 0);
+    const top = Object.entries(PAINT_MS).sort((a, b) => b[1] - a[1]).slice(0, 12).map(([k, v]) => k + ' ' + v.toFixed(0));
+    return { theme: th, builds: n, ms, paint, bake: BAKE_MS.ms, bakes: BAKE_MS.n, top };
+  },
+  families: () => Object.fromEntries(Object.entries(FAMILIES).map(([f, F]) => [f, F.meta.kinds])),
+  // every kind (rows) and variant (columns) of a family in one theme, LOD and light, each framed on its own
+  async sheet(o = {}) {
+    if (o.prepare) await prepare(o.theme || 'temperate', { renderer });
+    const fam = o.family || 'trees', th = o.theme || 'temperate', lod = o.lod === undefined ? 0 : o.lod, cw = o.cw || 300, ch = o.ch || 340;
+    setLight(o.light || 'day'); forestInfo = null;
+    const kinds = o.kinds || kindsOf(fam, th), nv = o.variants || Math.max(...kinds.map((k) => FAMILIES[fam].meta.kinds[k].variants || 3));
+    cnv.width = cw * nv; cnv.height = ch * kinds.length; ctx.fillStyle = '#222'; ctx.fillRect(0, 0, cnv.width, cnv.height);
+    const tris = {};
+    clearShow(); lodSets.length = 0; setGround(th, 40);
+    kinds.forEach((kind, r) => {
+      const n = FAMILIES[fam].meta.kinds[kind].variants || 3; tris[kind] = [];
+      for (let v = 0; v < n; v++) {
+        clearShow();
+        const { g, tris: t } = addProp(fam, kind, v, th, lod, 0, 0); tris[kind].push(t[0]);
+        const bb = new THREE.Box3().setFromObject(g), sz = bb.getSize(new THREE.Vector3()), r0 = Math.max(sz.x, sz.y * 1.1, sz.z) * 0.5 + 0.2;
+        const c = snap({ target: new THREE.Vector3(0, sz.y * 0.45, 0), az: o.az === undefined ? 25 : o.az, el: o.el === undefined ? 14 : o.el, dist: r0 / Math.sin(15 * Math.PI / 180) * 1.12 }, cw, ch);
+        ctx.drawImage(c, v * cw, r * ch); label(v * cw + 2, r * ch + 2, `${kind} ${v + 1}  L${lod}: ${t[0]} tris`);
+      }
+    });
+    return { url: cnv.toDataURL('image/jpeg', 0.88), tris };
+  },
+  // LOD comparison: per variant, LOD 0 and 1 at the first switch distance, 1 and 2 at the second, from the game
+  // camera's height (55 degrees), each at the pixel size it really has on a 1080-line screen (then shown 2x)
+  lodSheet(o = {}) {
+    const fam = o.family || 'trees', th = o.theme || 'temperate', kind = o.kind, nv = FAMILIES[fam].meta.kinds[kind].variants || 3;
+    setLight(o.light || 'day'); forestInfo = null;
+    const cols = o.cols || [[0, LOD_DIST[0]], [1, LOD_DIST[0]], [1, LOD_DIST[1]], [2, LOD_DIST[1]], [2, LOD_DIST[1] * 1.6]];
+    // each cell is cropped from a 1080-line screen at that distance: what the player really sees, pixel for pixel
+    const px = (d) => Math.ceil(1080 * 5 / (2 * d * Math.tan(15 * Math.PI / 180)) / 2) * 2, sizes = cols.map(([l, d]) => Math.min(460, px(d)));
+    const RH = Math.max(...sizes);
+    cnv.width = sizes.reduce((a, b) => a + b, 0); cnv.height = RH * nv; ctx.fillStyle = '#222'; ctx.fillRect(0, 0, cnv.width, cnv.height);
+    setGround(th, 60);
+    const tris = [];
+    for (let v = 0; v < nv; v++) {
+      const row = []; let x = 0;
+      cols.forEach(([lod, d], i) => {
+        clearShow(); lodSets.length = 0;
+        const { tris: t } = addProp(fam, kind, v, th, lod, 0, 0); row.push(t[0]);
+        const S = sizes[i], fov = 2 * Math.atan(Math.tan(15 * Math.PI / 180) * S / 1080) * 180 / Math.PI;
+        const c = snap({ target: new THREE.Vector3(0, o.ty === undefined ? 1.2 : o.ty, 0), az: o.az || 0, el: 55, dist: d, fov }, S, S);
+        ctx.drawImage(c, x, v * RH + (RH - S) / 2);
+        label(x + 2, v * RH + 2, `L${lod} @${Math.round(d)}  ${t[0]}`); x += S;
+      });
+      tris.push(row);
+    }
+    return { url: cnv.toDataURL('image/jpeg', 0.92), tris };
+  },
+  // the forest from the game camera (or at eye level): picture, draw calls, triangles and the frame's cost
+  forest(o = {}) {
+    setLight(o.light || 'day'); state.th = o.theme || 'temperate'; forest(state.th, { batch: o.batch });
+    const w = o.w || 1920, h = o.h || 1080, v = o.eye ? { target: new THREE.Vector3(0, 1.3, 9), az: 8, el: 4, dist: 10 } : { target: new THREE.Vector3(0, 0, 3), az: 0, el: 55, dist: o.dist || 25 };
+    snap(v, w, h);
+    const gl = renderer.getContext(), px = new Uint8Array(4), N = o.frames || 30;
+    gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px);
+    const t0 = performance.now();
+    for (let i = 0; i < N; i++) { ENV.uTime.value = i / 30; stage.render(); gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px); }
+    const ms = (performance.now() - t0) / N;
+    // the scene's own draw calls and triangles (one plain render: the post passes would reset the counters)
+    renderer.info.autoReset = false; renderer.info.reset(); renderer.render(scene, camera);
+    const dbg = gl.getExtension('WEBGL_debug_renderer_info');
+    const info = { calls: renderer.info.render.calls, tris: renderer.info.render.triangles, gpu: dbg ? gl.getParameter(dbg.UNMASKED_RENDERER_WEBGL) : gl.getParameter(gl.RENDERER) };
+    renderer.info.autoReset = true;
+    // the same frame without post-processing, to see what the props themselves cost
+    const t1 = performance.now();
+    for (let i = 0; i < N; i++) { renderer.render(scene, camera); gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px); }
+    const msRaw = (performance.now() - t1) / N;
+    const pic = snap(v, w, h);
+    cnv.width = o.ow || 1280; cnv.height = Math.round(cnv.width * h / w); ctx.imageSmoothingEnabled = true; ctx.drawImage(pic, 0, 0, cnv.width, cnv.height);
+    return { url: cnv.toDataURL('image/jpeg', 0.9), ms, msRaw, info, plan: forestInfo.stats() };
+  },
+};
+window.READY = true;
+</script>

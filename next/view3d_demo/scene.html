@@ -1,0 +1,125 @@
+<!doctype html><meta charset="utf-8"><title>Brass &amp; Aether: 3D look demo</title>
+<style>html,body{margin:0;background:#101114;color:#ccc;font:13px sans-serif}canvas{display:block;max-width:100vw}</style>
+<script type="importmap">{"imports":{"three":"./lib/three.module.js","three/addons/":"./lib/jsm/"}}</script>
+<canvas id="c"></canvas>
+<script type="module">
+// The demo film: the four models on a small piece of ground, shown shot by shot. window.FILM.frame(i) draws frame i
+// (30 a second) and returns it as a JPEG data URL, so demo3d/film.js can collect the frames in any order;
+// opened in a browser it simply plays. ?w=1920&h=1080 sets the picture size.
+import * as K from './kit.js';
+import { makeStage, LIGHTS, mixLight } from './stage.js';
+import { makeWorld, SITE } from './world.js';
+const THREE = K.THREE, q = new URLSearchParams(location.search), W = +q.get('w') || 1280, H = +q.get('h') || 720, FPS = 30;
+const { lerp, smooth, clamp } = K;
+window.ERR = null;
+window.addEventListener('error', (e) => { window.ERR = String(e.message) + ' @' + (e.filename || '').split('/').pop() + ':' + e.lineno; });
+window.addEventListener('unhandledrejection', (e) => { window.ERR = String(e.reason && e.reason.stack || e.reason); });
+try {
+  const stage = makeStage(document.getElementById('c'), { w: W, h: H, shadowBox: 17, fogNear: 55, fogFar: 230 });
+  const world = makeWorld(stage);
+  // a stand-in for a model that is not there yet, so the film can be worked on meanwhile
+  const stub = (kind) => ({ meta: { kind, stride: 1, speed: 2 }, build: () => { const root = new THREE.Group(), b = kind === 'building'; K.mesh(K.box(b ? 3.6 : 0.6, b ? 2.4 : 1, b ? 3.6 : 0.9, 0.05), K.M.paint(0x888888), { pos: [0, b ? 1.2 : 0.5, 0], parent: root }); return { root, update() { } }; } });
+  const load = async (id, kind) => { try { return await import('./models/' + id + '.js?' + Date.now()); } catch (e) { console.warn('no model ' + id + ': ' + e); return stub(kind); } };
+  const [mWalker, mWolf, mFoundry, mGrove] = await Promise.all([load('walker', 'unit'), load('wolf', 'unit'), load('foundry', 'building'), load('heartgrove', 'building')]);
+  const BLUE = K.PAL.concord, RED = K.PAL.red;
+  // (sc: drawn larger than life, as RTS units are; the distance fed to the gait is divided by it so feet still grip)
+  const make = (mod, team, n, sc = 1) => Array.from({ length: n }, () => { const a = mod.build(K, { team }); a.meta = mod.meta; a.sc = sc; a.root.scale.setScalar(sc); stage.scene.add(a.root); return a; });
+  const walkers = make(mWalker, BLUE, 3), wolves = make(mWolf, RED, 5, 1.25);
+  const foundry = make(mFoundry, BLUE, 1)[0], grove = make(mGrove, RED, 1)[0];
+  foundry.root.position.set(SITE.foundry[0], 0, SITE.foundry[1]);
+  grove.root.position.set(SITE.grove[0], 0, SITE.grove[1]);
+
+  // ---- placing actors. A unit walking a straight line: where it is after time t, with the distance for its gait.
+  const put = (a, x, z, yaw, st) => { a.root.visible = true; a.root.position.set(x, 0, z); a.root.rotation.y = yaw; a.st = st; };
+  const yawTo = (dx, dz) => Math.atan2(dx, dz);
+  function march(a, t, from, to, o = {}) {
+    const sp = o.speed || a.meta.speed, dx = to[0] - from[0], dz = to[1] - from[1], L = Math.hypot(dx, dz), d = clamp(sp * t, 0, o.stop === false ? 1e9 : L), k = d / L;
+    const moving = d < L || o.stop === false;
+    put(a, from[0] + dx * k, from[1] + dz * k, yawTo(dx, dz), { anim: moving ? 'walk' : (o.then || 'idle'), dist: d / a.sc + (o.phase || 0), speed: moving ? sp : 0, firing: !!o.firing });
+    return a.root.position;
+  }
+  function circle(a, t, c, r, o = {}) {
+    const sp = a.meta.speed, d = sp * t + (o.phase || 0), ang = (o.a0 || 0) - d / r;
+    put(a, c[0] + Math.cos(ang) * r, c[1] + Math.sin(ang) * r, yawTo(Math.sin(ang), -Math.cos(ang)), { anim: 'walk', dist: d / a.sc, speed: sp });
+  }
+  const hideAll = () => { for (const a of [...walkers, ...wolves]) a.root.visible = false; };
+  const DAY = LIGHTS.day, DUSK = LIGHTS.dusk, F = SITE.foundry, G = SITE.grove, RZ = SITE.roadZ;
+  const gameCam = (x, z, o = {}) => ({ target: [x, 0, z], az: o.az || 0, el: 55, dist: o.dist || 27, fov: 30, shadowAt: [x, 0, z - 2] });
+
+  // ---- the shots: each has a length in seconds, a caption, and a function of its own time (s) and progress (0..1)
+  // that places the actors and returns { cam, light }
+  const SHOTS = [
+    { dur: 8, cap: 'As in play: the game camera, daylight', run(t, k) {
+      walkers.forEach((w, i) => march(w, t, [-13.5 - i * 1.7, RZ + [0, 0.8, -0.7][i]], [9, RZ + [0, 0.8, -0.7][i]], { phase: i * 0.37 }));
+      wolves.forEach((w, i) => circle(w, t, [G[0], G[1] + 0.5], 5.4 + (i % 2) * 0.9, { phase: -i * 1.25, a0: 2.4 }));
+      return { cam: gameCam(lerp(-5.5, 4.5, smooth(k)), 0.6), light: DAY };
+    } },
+    { dur: 6.5, cap: 'Steam Walker', run(t, k) {
+      const p = march(walkers[0], t, [-8, RZ], [22, RZ], { firing: t > 3.4 });
+      march(walkers[1], t, [-11.6, RZ + 1.5], [22, RZ + 1.5], { phase: 0.4, firing: t > 3.9 });
+      march(walkers[2], t, [-12.6, RZ - 1.4], [22, RZ - 1.4], { phase: 0.7 });
+      return { cam: { target: [p.x + 0.3, 0.95, p.z], az: lerp(118, 28, smooth(k)), el: lerp(9, 15, k), dist: lerp(5.2, 6.4, k), fov: 34, shadowAt: [p.x, 0, p.z] }, light: DAY };
+    } },
+    { dur: 6, cap: 'Dire Wolves', run(t, k) {
+      let lead = null;
+      wolves.forEach((w, i) => { const p = march(w, t, [18.5 + (i % 3) * 1.6 + (i > 2 ? 0.8 : 0), 1.5 + [0, 0.9, -0.8, 1.7, -1.5][i] * 0.85], [-12 + (i % 3) * 1.6, 0.7 + [0, 0.9, -0.8, 1.7, -1.5][i] * 0.85], { phase: i * 0.31 }); if (!i) lead = p; });
+      return { cam: { target: [lead.x + 0.2, 0.45, lead.z + 0.3], az: lerp(-65, 30, smooth(k)), el: lerp(7, 13, k), dist: lerp(4.4, 5.6, k), fov: 34, shadowAt: [lead.x, 0, lead.z] }, light: DAY };
+    } },
+    { dur: 7, cap: 'Steam Foundry', run(t, k) {
+      put(walkers[0], F[0] + 3.3, F[1] + 2.9, -0.5, { anim: 'idle', dist: 0, speed: 0 });       // a sentry by the yard
+      return { cam: { target: [F[0], 1.35, F[1] + 0.3], az: lerp(-42, 38, smooth(k)), el: lerp(26, 17, smooth(k)), dist: lerp(13.5, 11.5, k), fov: 32, shadowAt: [F[0], 0, F[1]] }, light: DAY };
+    } },
+    { dur: 8, cap: 'Heart Grove, as evening falls', run(t, k) {
+      wolves.forEach((w, i) => i < 3 ? put(w, G[0] + [-2.1, 2.0, 0.1][i], G[1] + [3.0, 2.9, 4.3][i], [0.6, -0.8, 0.15][i], { anim: 'idle', dist: 0, speed: 0 }) : circle(w, t, [G[0], G[1] + 0.5], 5.6, { phase: -(i - 3) * 1.6, a0: 0.4 }));
+      return { cam: { target: [G[0], 2.1, G[1] + 0.2], az: lerp(40, -38, smooth(k)), el: lerp(15, 21, smooth(k)), dist: lerp(15.5, 13.5, k), fov: 32, shadowAt: [G[0], 0, G[1]] }, light: mixLight(DAY, DUSK, smooth((k - 0.15) / 0.7)) };
+    } },
+    { dur: 8, cap: 'As in play: the game camera, dusk', run(t, k) {
+      // the two sides meet on the road: the walkers halt and fire, the wolves close and bite
+      walkers.forEach((w, i) => { const z = RZ + [0, 1.3, -1.2][i]; march(w, t, [-9 - i * 0.6, z], [-2.2 - (i ? 0.5 : 0), z], { phase: i * 0.4, firing: t > 1.6, then: 'attack' }); });
+      wolves.forEach((w, i) => { const z = RZ + [0, 1.4, -1.3, 0.7, -0.6][i]; march(w, t, [13 + i * 1.1, z + (i - 2) * 1.2], [-0.6 - (i > 2 ? -1.2 : 0) + (i ? 0.3 : 0), z], { phase: i * 0.3, then: 'attack' }); });
+      return { cam: gameCam(lerp(4.5, -1.2, smooth(k)), 1.2, { dist: lerp(27, 22, smooth(k)) }), light: DUSK };
+    } },
+  ];
+  let T0 = 0; for (const s of SHOTS) { s.t0 = T0; T0 += s.dur; }
+  const DUR = T0, FRAMES = Math.round(DUR * FPS);
+
+  const out = document.createElement('canvas'); out.width = W; out.height = H; const ctx = out.getContext('2d');
+  function draw(t) {
+    t = clamp(t, 0, DUR - 1e-4);
+    const s = SHOTS.find((s) => t < s.t0 + s.dur), tl = t - s.t0, k = tl / s.dur;
+    hideAll();
+    K.WIND.value = t;
+    const r = s.run(tl, k);
+    stage.setLight(r.light);
+    const night = stage.light.night;
+    for (const a of [...walkers, ...wolves]) if (a.root.visible) a.update(t, Object.assign({ night, active: 1 }, a.st));
+    foundry.update(t, { anim: 'idle', night, active: 1, dist: 0, speed: 0 });
+    grove.update(t, { anim: 'idle', night, active: 1, dist: 0, speed: 0 });
+    world.update(t, night);
+    stage.look(r.cam);
+    stage.render();
+    return { s, tl };
+  }
+  function compose(t) {
+    const { s, tl } = draw(t);
+    ctx.drawImage(stage.renderer.domElement, 0, 0);
+    const a = smooth(tl / 0.5) * (1 - smooth((tl - 3.2) / 0.8));                    // the caption comes and goes
+    if (a > 0.01) { const fs = Math.round(H / 30); ctx.font = '600 ' + fs + 'px Georgia, serif'; ctx.textBaseline = 'alphabetic';
+      ctx.globalAlpha = a * 0.55; ctx.fillStyle = '#000'; ctx.fillRect(0, H - fs * 3.1, ctx.measureText(s.cap).width + fs * 2.4, fs * 1.9);
+      ctx.globalAlpha = a; ctx.fillStyle = '#f3e6c4'; ctx.fillText(s.cap, fs * 1.2, H - fs * 1.85); ctx.globalAlpha = 1; }
+    const fade = Math.max(1 - smooth(t / 0.7), smooth((t - (DUR - 0.9)) / 0.8));     // in from black, out to black
+    if (fade > 0.003) { ctx.globalAlpha = fade; ctx.fillStyle = '#000'; ctx.fillRect(0, 0, W, H); ctx.globalAlpha = 1; }
+  }
+  window.FILM = {
+    frames: FRAMES, fps: FPS, dur: DUR, shots: SHOTS.map((s) => ({ t0: s.t0, dur: s.dur, cap: s.cap })),
+    frame(i, quality = 0.93) { compose(i / FPS); return out.toDataURL('image/jpeg', quality); },
+    still(t, quality = 0.93) { compose(t); return out.toDataURL('image/jpeg', quality); },
+    // the cost of drawing: the average milliseconds for one frame of each shot with the GPU made to finish
+    bench(n = 40) { const gl = stage.renderer.getContext(), px = new Uint8Array(4), res = [];
+      for (const s of SHOTS) { const t = s.t0 + s.dur * 0.5; draw(t); gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px); const a = performance.now(); for (let i = 0; i < n; i++) { draw(t + i / FPS * 0.2); gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px); } res.push({ cap: s.cap, ms: +((performance.now() - a) / n).toFixed(2) }); }
+      const info = stage.renderer.info; return { size: [W, H], shots: res, programs: info.programs.length, geometries: info.memory.geometries, textures: info.memory.textures }; },
+  };
+  window.READY = true;
+  if (!q.get('still')) { const t0 = performance.now(); const loop = () => { draw(((performance.now() - t0) / 1000) % DUR); requestAnimationFrame(loop); }; requestAnimationFrame(loop); }
+} catch (e) { window.ERR = String(e && e.stack || e); }
+</script>

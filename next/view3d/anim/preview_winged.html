@@ -1,0 +1,303 @@
+<!doctype html><meta charset="utf-8"><title>Brass &amp; Aether: winged motion preview</title>
+<style>html,body{margin:0;background:#101114;color:#ccc;font:13px sans-serif}canvas{display:block;max-width:100vw}</style>
+<script type="importmap">{"imports":{"three":"../../view3d_demo/lib/three.module.js","three/addons/":"../../view3d_demo/lib/jsm/"}}</script>
+<canvas id="c"></canvas>
+<script type="module">
+// The winged rigs (winged.js) on mannequins with volume. ?preset=roc&clip=cruise (or &seq=pass) &view=q34|side|front|
+// top|game &bones=1 &speed=0.25 &seed=3; ?still=1 for tools (window.PREV, see preview.js).
+// The mannequins are stand-ins for judging motion: proportioned bodies, wing surfaces skinned to the arm, the
+// feather and the finger bones, tails, legs and heads, in plain colours. They are not the game's models.
+import * as A from './winged.js';
+import { run, Skin, W, sheet, ellipsoid, limb, spike, loft, vec, THREE } from './preview.js';
+const { sub, add, mul, lerp, len, norm } = vec;
+const TEAM = 0xb8321e;
+const col = (h) => new THREE.Color(h);
+
+// ---- shared pieces
+// a skinned surface between a leading polyline and a trailing polyline, with weights given per station
+// (lw[i], tw[i]: weight lists at each station), nu columns between stations, nv rows across
+function wingSheet(Sk, lead, trail, lw, tw, o = {}) {
+  const ns = lead.length, nu = o.nu || 3, nv = o.nv || 5, rows = [], wts = [];
+  const mixW = (a, b, k) => { const m = {}; for (const [n, w] of a) m[n] = (m[n] || 0) + w * (1 - k); for (const [n, w] of b) m[n] = (m[n] || 0) + w * k; return Object.entries(m); };
+  for (let j = 0; j <= nv; j++) {
+    const v = j / nv, r = [], rw = [];
+    for (let i = 0; i < ns - 1; i++) for (let k = 0; k < (i === ns - 2 ? nu + 1 : nu); k++) {
+      const u = k / nu, L = lerp(lead[i], lead[i + 1], u), T = lerp(trail[i], trail[i + 1], u), vv = o.vcurve ? o.vcurve(v) : v;
+      const P = lerp(L, T, vv); P[1] += (o.camber || 0) * Math.sin(Math.PI * v) * (1 - 0.5 * ((i + u) / (ns - 1)));
+      r.push(P);
+      const wl = mixW(lw[i], lw[i + 1], u), wt = mixW(tw[i], tw[i + 1], u), kv = Math.pow(v, o.vpow || 1.3);
+      rw.push(mixW(wl, wt, kv)); void P;
+    }
+    rows.push(r); wts.push(rw);
+  }
+  const g = sheet(rows), flat = wts.flat(), C = rows[0].length;
+  // the sheet is triangulated non-indexed in Skin.add: map vertices back to grid weights by nearest grid point
+  const pts = rows.flat();
+  const near = (p) => { let b = 0, bd = 1e9; for (let i = 0; i < pts.length; i++) { const d = len(sub(p, pts[i])); if (d < bd) { bd = d; b = i; } } return b; };
+  void C;
+  return { geo: g, wf: (p) => flat[near(p)], rows };
+}
+// a single feather (or a finger's membrane strip): a tapering vane from a to b, lying in the plane with normal up
+function feather(a, b, w0, up = [0, 1, 0], n = 8, tipRound = 0.82) {
+  const d = sub(b, a), side = norm([d[1] * up[2] - d[2] * up[1], d[2] * up[0] - d[0] * up[2], d[0] * up[1] - d[1] * up[0]]), rows = [];
+  for (let i = 0; i <= n; i++) {
+    const s = i / n, w = w0 * (0.55 + 0.45 * Math.sin(Math.PI * Math.min(s, 0.6) / 1.2)) * (s > tipRound ? Math.sqrt(Math.max(0, 1 - Math.pow((s - tipRound) / (1 - tipRound), 2))) : 1);
+    const c = add(a, mul(d, s)), cam = [0, 0.004 * Math.sin(Math.PI * s), 0];
+    rows.push([add(c, mul(side, -w)), add(add(c, cam), [0, 0.003, 0]), add(c, mul(side, w))]);
+  }
+  return sheet(rows);
+}
+
+// ---- the bird mannequin (Roc, Dusk Owl)
+function birdMannequin(p, skel) {
+  const S = new Skin(skel), by = Object.fromEntries(skel.bones.map((b) => [b.name, b])), H = p.hip, L = p.body, owl = p.kind === 'duskowl';
+  const C = owl ? { body: '#6a5e62', belly: '#9a8c84', head: '#7a6c6a', beak: '#3a3028', wing: '#6c6064', covert: '#7a6e70', prim: '#4a4044', bar: '#2e2830', tail: '#5a5056', shin: '#8a7c74', tars: '#8a7c74', talon: '#2a2420' }
+    : { body: '#5b4030', belly: '#6e5038', head: '#ebe4d2', beak: '#d9a53a', wing: '#6b4b32', covert: '#7a583a', prim: '#2f2620', bar: '#4e3e30', tail: '#5a4030', shin: '#4c3526', tars: '#d6b24c', talon: '#26201c' };
+  // body: a lofted teardrop from the tail coverts to the chest, skinned along tail base, body and chest
+  const zs = [-0.5, -0.38, -0.22, -0.02, 0.16, 0.3, 0.4], k = owl ? [0.45, 0.75, 0.95, 1, 1, 0.92, 0.75] : [0.35, 0.6, 0.85, 1, 0.97, 0.8, 0.55];
+  const rings = zs.map((z, i) => ({ p: [0, H + p.bodyR * (i > 3 ? 0.12 * (i - 3) : 0), z * L], rx: p.bodyR * k[i] * (owl ? 1.05 : 0.95), ry: p.bodyR * k[i] * (owl ? 1.05 : 0.92) }));
+  S.add(loft(rings, { seg: 16 }), (q) => q[1] < H - p.bodyR * 0.3 ? C.belly : C.body, W.chain(skel, ['tailBase', 'body', 'chest'], 0.14));
+  // neck and head
+  const hb = by.head, hc = add(hb.head, [0, p.headR * 0.15, p.headL * 0.3]);
+  const nk = [by.neck1.head, by.neck2.head, hb.head].map((q, i) => ({ p: q, r: p.bodyR * [0.72, 0.62, 0.55][i] * (owl ? 1.2 : 1) }));
+  nk.unshift({ p: add(by.chest.head, [0, p.bodyR * 0.2, L * 0.12]), r: p.bodyR * 0.82 });
+  S.add(loft(nk, { seg: 12 }), owl ? C.body : (q) => q[2] > by.neck2.head[2] ? C.head : lerp(0, 1, 0) || C.head, W.chain(skel, ['chest', 'neck1', 'neck2', 'head'], 0.08));
+  S.add(ellipsoid(hc, owl ? [p.headR * 1.05, p.headR * 0.95, p.headR * 0.9] : [p.headR * 0.8, p.headR * 0.85, p.headL * 0.5]), C.head, 'head');
+  if (owl) {
+    S.add(ellipsoid(add(hc, [0, 0, p.headR * 0.55]), [p.headR * 0.85, p.headR * 0.75, p.headR * 0.35]), '#a89a92', 'head');      // the facial disc
+    for (const s of [1, -1]) {
+      S.add(ellipsoid(add(hc, [s * p.headR * 0.38, p.headR * 0.12, p.headR * 0.82]), [0.045, 0.045, 0.02]), '#ffb030', 'head', { glow: true });
+      S.add(spike(add(hc, [s * p.headR * 0.55, p.headR * 0.7, 0]), add(hc, [s * p.headR * 0.85, p.headR * 1.35, -p.headR * 0.2]), 0.04), C.bar, 'head');   // ear tufts
+    }
+    S.add(spike(add(hc, [0, -p.headR * 0.05, p.headR * 0.8]), add(hc, [0, -p.headR * 0.3, p.headR * 1.05]), 0.025), C.beak, 'head');
+  } else {
+    for (const s of [1, -1]) S.add(ellipsoid(add(hc, [s * p.headR * 0.62, p.headR * 0.25, p.headL * 0.12]), [0.022, 0.022, 0.022]), '#2a1a08', 'head');
+    // the hooked beak: upper mandible lofted forward and curling down; the lower on the jaw bone
+    const b0 = add(hc, [0, 0.0, p.headL * 0.35]);
+    S.add(loft([{ p: b0, rx: p.headR * 0.42, ry: p.headR * 0.45 }, { p: add(b0, [0, -0.005, p.headL * 0.35]), rx: p.headR * 0.32, ry: p.headR * 0.35 }, { p: add(b0, [0, -0.03, p.headL * 0.62]), rx: p.headR * 0.18, ry: p.headR * 0.22 }, { p: add(b0, [0, -0.085, p.headL * 0.72]), rx: 0.012, ry: 0.012 }], { seg: 10 }), C.beak, 'head');
+    S.add(loft([{ p: add(b0, [0, -p.headR * 0.32, 0.0]), rx: p.headR * 0.33, ry: p.headR * 0.12 }, { p: add(b0, [0, -p.headR * 0.4, p.headL * 0.45]), rx: p.headR * 0.18, ry: p.headR * 0.07 }], { seg: 8 }), '#c8952e', 'jaw');
+    // war plumes in the owner's colour behind the head
+    for (const s of [1, -1]) S.add(feather(add(hc, [s * 0.03, p.headR * 0.4, -p.headL * 0.2]), add(hc, [s * 0.1, p.headR * 0.85, -p.headL * 0.85]), 0.03, [s, 0.2, 0]), TEAM, 'head');
+  }
+  // tail: a fan skinned to the middle and the two outer feathers
+  {
+    const tb = by.tail.head, rowsN = 6, colsN = 9, rows = [], wts = [];
+    for (let i = 0; i <= rowsN; i++) {
+      const s = i / rowsN, r = [], rw = [];
+      for (let j = 0; j < colsN; j++) {
+        const a = j / (colsN - 1) * 2 - 1, edge = a < 0 ? lerp(by.tail.tail, by.tailFR.tail, -a) : lerp(by.tail.tail, by.tailFL.tail, a);
+        const P = lerp(tb, add(edge, [0, 0, -0.03 * (1 - a * a)]), s); P[1] += 0.004 * (1 - a * a);
+        r.push(P);
+        const wb = 1 - Math.min(1, s / 0.3), wo = Math.abs(a) * (1 - wb), wc = (1 - Math.abs(a)) * (1 - wb);
+        rw.push([['tailBase', wb], ['tail', wc], [a < 0 ? 'tailFR' : 'tailFL', wo]]);
+      }
+      rows.push(r); wts.push(rw);
+    }
+    const pts = rows.flat(), flat = wts.flat(), g = sheet(rows);
+    const near = (q) => { let b = 0, bd = 1e9; for (let i = 0; i < pts.length; i++) { const d = len(sub(q, pts[i])); if (d < bd) { bd = d; b = i; } } return b; };
+    S.add(g, (q) => { const s = len(sub(q, tb)) / p.tail; return s > 0.86 ? C.bar : (s > 0.55 && s < 0.68 && !owl) ? TEAM : (owl && Math.floor(s * 5) % 2 ? C.bar : C.tail); }, (q) => flat[near(q)]);
+  }
+  // wings
+  for (const [X, s] of [['L', 1], ['R', -1]]) {
+    const b = (n) => by[n + X], Sh = b('hum').head, E = b('fore').head, Wr = b('hand').head, Tp = b('hand').tail, lo = [0, 0, owl ? 0.05 : 0.04];
+    const nP = p.fan.length, inner = b('prim' + (nP - 1));
+    const lead = [Sh, lerp(Sh, E, 0.5), E, lerp(E, Wr, 0.5), Wr].map((q) => add(q, lo));
+    const flank = add(Sh, [-s * 0.04, -0.01, -p.chord * 0.75]);
+    const trail = [flank, b('tert').tail, b('sec1').tail, b('sec0').tail, lerp(b('sec0').tail, inner.tail, 0.75)];
+    const lw = [[['hum', 0.6], ['body', 0.4]], [['hum' + X, 1]], [['hum' + X, 0.5], ['fore' + X, 0.5]], [['fore' + X, 1]], [['fore' + X, 0.5], ['hand' + X, 0.5]]].map((w) => w.map(([n, v]) => [n === 'hum' ? 'hum' + X : n, v]));
+    const tw = [[['body', 1]], [['tert' + X, 1]], [['sec1' + X, 1]], [['sec0' + X, 1]], [['sec0' + X, 0.35], ['prim' + (nP - 1) + X, 0.65]]];
+    const ws = wingSheet(S, lead, trail, lw, tw, { nu: 4, nv: 6, camber: 0.025 });
+    const span = len(sub(Wr, Sh));
+    S.add(ws.geo, (q) => { const u = len(sub(q, Sh)) / span, v = Math.abs(q[2] - lerp(Sh[2], Wr[2], u) - lo[2]) / p.chord; return v < 0.36 ? (v > 0.17 && v < 0.29 && u > 0.25 && u < 0.85 ? TEAM : C.covert) : (owl && Math.floor(u * 7) % 2 ? C.bar : C.wing); }, ws.wf);
+    // leading edge: the arm, forearm and hand as one tapering lofted spar
+    S.add(loft([{ p: add(Sh, [0, 0, 0.01]), rx: 0.07, ry: 0.05 }, { p: add(E, [0, 0, 0.02]), rx: 0.06, ry: 0.035 }, { p: add(Wr, [0, 0, 0.02]), rx: 0.045, ry: 0.026 }, { p: add(lerp(Wr, Tp, 0.6), [0, 0, 0.012]), rx: 0.035, ry: 0.02 }, { p: Tp, rx: 0.015, ry: 0.012 }], { seg: 10 }), C.covert, W.chain(skel, ['hum' + X, 'fore' + X, 'hand' + X], 0.08));
+    // the hand coverts: a plate from the hand bone back over the primary roots
+    const hp = [Wr, lerp(Wr, Tp, 0.5), Tp].map((q) => add(q, [0, 0.004, 0.02]));
+    const pr = [inner.head, b('prim' + Math.floor(nP / 2)).head, b('prim0').head].map((q, i) => add(q, [0, 0.006, -0.09 + i * 0.03]));
+    S.add(sheet([hp, pr]), C.covert, (q) => [['hand' + X, 1]]);
+    // the primaries: separate vanes, so they fan, part into slots and close
+    for (let k = 0; k < nP; k++) {
+      const pb = b('prim' + k), w = (owl ? 0.075 : 0.062) * (1 + 0.15 * k / nP);
+      S.add(feather(pb.head, pb.tail, w, [0, 1, 0], 8, owl ? 0.7 : 0.86), (q) => { const sN = len(sub(q, pb.head)) / len(sub(pb.tail, pb.head)); return owl ? (Math.floor(sN * 5) % 2 ? C.bar : C.prim) : (sN > 0.55 ? C.prim : C.bar); },
+        (q) => { const sN = len(sub(q, pb.head)) / len(sub(pb.tail, pb.head)); const k2 = Math.min(1, sN / 0.2); return [['hand' + X, 1 - k2], ['prim' + k + X, k2]]; });
+    }
+    // the secondaries' vanes over the trailing edge (fringe)
+    for (const n of ['sec0', 'sec1', 'tert']) { const fb = b(n); S.add(feather(lerp(fb.head, fb.tail, 0.3), add(fb.tail, [0, 0, -0.03]), 0.07, [0, 1, 0], 4, 0.7), C.wing, (q) => [[n + X, 1]]); }
+  }
+  // legs: feathered shins, bare tarsi, toes and talons
+  for (const X of ['L', 'R']) {
+    const sh = by['shin' + X], ta = by['tars' + X], to = by['toe' + X], hx = by['hallux' + X];
+    S.add(loft([{ p: lerp(by['thigh' + X].head, sh.head, 0.5), r: owl ? 0.075 : 0.065 }, { p: sh.head, r: owl ? 0.07 : 0.06 }, { p: lerp(sh.head, sh.tail, 0.6), r: 0.05 }, { p: sh.tail, r: owl ? 0.04 : 0.03 }], { seg: 10 }), C.shin, W.chain(skel, ['thigh' + X, 'shin' + X, 'tars' + X], 0.04));
+    S.add(limb(ta.head, ta.tail, 0.024, 0.02), owl ? C.shin : C.tars, W.chain(skel, ['shin' + X, 'tars' + X], 0.03));
+    const f = to.head, fl = len(sub(to.tail, to.head));
+    for (const a of [-0.45, 0, 0.45]) {
+      const d = [Math.sin(a) * fl, 0, Math.cos(a) * fl], tip = add(f, d);
+      S.add(limb(f, tip, 0.016, 0.013, 6), owl ? '#5a5048' : C.tars, 'toe' + X);
+      S.add(spike(tip, add(tip, [d[0] * 0.25, -0.03, d[2] * 0.25]), 0.012, 6), C.talon, 'toe' + X);
+    }
+    S.add(limb(hx.head, hx.tail, 0.016, 0.013, 6), owl ? '#5a5048' : C.tars, 'hallux' + X);
+    S.add(spike(hx.tail, add(hx.tail, [0, -0.03, -0.03]), 0.013, 6), C.talon, 'hallux' + X);
+  }
+  if (owl) {
+    // the harness in the owner's colour and two wicker baskets slung under the body
+    S.add(loft([-0.1, 0.0, 0.1].map((z) => ({ p: [0, H - 0.02, z], rx: p.bodyR * 1.08, ry: p.bodyR * 1.06 })), { seg: 16, caps: false }), TEAM, 'body');
+    // (each basket hangs on its own bone, pan L / R, so it swings under the belly)
+    for (const [Sd, s] of [['L', 1], ['R', -1]]) { const b = by['pan' + Sd]; if (!b) continue; const c = b.tail;
+      S.add(loft([{ p: [c[0], c[1] + 0.06, c[2] - 0.12], rx: 0.07, ry: 0.06 }, { p: [c[0], c[1] + 0.06, c[2] + 0.1], rx: 0.08, ry: 0.07 }], { seg: 10 }), '#a07a48', 'pan' + Sd);
+      S.add(limb(b.head, add(c, [0, 0.1, 0]), 0.008, 0.008, 4), '#3a2c20', 'pan' + Sd); void s; }
+  }
+  return S;
+}
+
+const travelBird = (p, clip, ph) => ({ cruise: 1, flap: 1, glide: 1, bank: 1, dive: 1.7, idle: 0, hover: 0, perch: 0, attack: 0.6, hit: 1,
+  pullOut: 1.7 - ph, takeOff: Math.max(0, (ph - 0.22) / 0.78) * 0.9, land: ph < 0.78 ? 1 - ph : 0, death: ph < 0.62 ? 1 - ph : 0 }[clip] ?? 1);
+const seqBird = (p) => {
+  const cr = A.clipDur('cruise', p);
+  return {
+    pass: [ // a diving pass at a ground target: cruise, stoop, pull out with the strike, climb away
+      { clip: 'cruise', dur: cr * 0.5 },
+      { clip: 'dive', dur: 1.5, blend: 0.25, o: (k) => ({ alt: A.lerp(p.alt, p.low + 0.15, A.sst(k)), climb: -1.2 * Math.sin(Math.PI * Math.min(1, k * 1.3)) }), travel: () => 1.7 },
+      { clip: 'pullOut', dur: A.clipDur('pullOut', p), blend: 0.12, phase: (k) => k, o: () => ({ low: p.low + 0.15 }), travel: (k) => 1.7 - k },
+      { clip: 'flap', dur: A.clipDur('flap', p), blend: 0.2, travel: () => 0.9 },
+    ],
+    landing: [{ clip: 'cruise', dur: cr * 0.4 }, { clip: 'land', dur: A.clipDur('land', p), blend: 0.3, phase: (k) => k, travel: (k) => k < 0.78 ? 1 - k : 0 },
+      { clip: 'perch', dur: 4, blend: 0.3, travel: () => 0 }, { clip: 'takeOff', dur: A.clipDur('takeOff', p), blend: 0.25, phase: (k) => k, travel: (k) => Math.max(0, (k - 0.22) / 0.78) * 0.9 },
+      { clip: 'cruise', dur: cr * 0.6, blend: 0.3 }],
+  };
+};
+
+// ---- the Glimmerwing (a great moth): furred thorax and abdomen, the glow sac under the thorax, four broad wings
+// (forewings skinned fw / fwT, hindwings hw / hwT with their long tails on tail1 / tail2), feathered antennae, legs
+function mothMannequin(p, skel) {
+  const S = new Skin(skel), by = Object.fromEntries(skel.bones.map((b) => [b.name, b])), H = p.hip;
+  const C = { fur: '#d8cfb8', abd: '#bfae90', wing: '#7fa889', wing2: '#a8c0a0', eye: '#3a6b54', vein: '#5a4a38', leg: '#5a4a38' };
+  S.add(loft([[0, -0.07], [0.03, -0.05], [0.07, 0], [0.12, 0.01], [0.15, -0.01]].map(([z, d]) => ({ p: [0, H + d, z], rx: 0.065 * (1 - Math.abs(z - 0.05) * 3), ry: 0.06 * (1 - Math.abs(z - 0.05) * 3) })), { seg: 12 }), C.fur, W.chain(skel, ['body', 'head'], 0.04));
+  S.add(ellipsoid(by.head.tail, [0.04, 0.035, 0.035]), C.fur, 'head');
+  S.add(loft([-0.06, -0.14, -0.24, -0.33, -0.41].map((z, i) => ({ p: [0, H - 0.01 - 0.008 * i, z], rx: 0.06 - 0.008 * i, ry: 0.055 - 0.008 * i })), { seg: 12 }), C.abd, W.chain(skel, ['abd1', 'abd2'], 0.06));
+  S.add(ellipsoid(by.sac.head, [0.035, 0.03, 0.045]), '#9fe8c0', 'sac', { glow: true });
+  for (const [Sd, s] of [['L', 1], ['R', -1]]) {
+    S.add(ellipsoid(add(by.head.tail, [0.03 * s, 0.01, -0.01]), [0.018, 0.018, 0.018]), '#202820', 'head');
+    for (const a of ['ant1', 'ant2']) { const b = by[a + Sd]; S.add(feather(b.head, b.tail, 0.025), C.vein, a + Sd); }
+    // forewing: a broad sail from the shoulder to the swept apex
+    const f1 = by['fw' + Sd], f2 = by['fwT' + Sd], o = f1.head, fwl = p.fw;
+    const lead = [o, f1.tail, f2.tail], trail = [add(o, [0, 0, -0.08]), add(f1.tail, [0.02 * s, 0, -0.34]), add(f2.tail, [-0.02 * s, 0, -0.2])];
+    const fw = wingSheet(S, lead, trail, [[['body', 1]], [['fw' + Sd, 1]], [['fwT' + Sd, 1]]], [[['body', 1]], [['fw' + Sd, 0.6], ['fwT' + Sd, 0.4]], [['fwT' + Sd, 1]]], { nu: 4, nv: 4 });
+    S.add(fw.geo, (q) => Math.abs(q[0]) > fwl * 0.7 && Math.abs(q[0]) < fwl * 0.8 ? '#e9e2c8' : C.wing, fw.wf);
+    // eyespot on the forewing
+    S.add(ellipsoid(add(f1.tail, [0.04 * s, 0.006, -0.16]), [0.06, 0.004, 0.05]), C.eye, 'fw' + Sd);
+    // hindwing and its tail
+    const h1 = by['hw' + Sd], h2 = by['hwT' + Sd], t1 = by['tail1' + Sd], t2 = by['tail2' + Sd];
+    const hl = [h1.head, h1.tail, h2.tail], ht = [add(h1.head, [0, 0, -0.06]), add(h1.head, [0.04 * s, 0, -0.3]), t1.head];
+    const hw = wingSheet(S, hl, ht, [[['body', 1]], [['hw' + Sd, 1]], [['hwT' + Sd, 1]]], [[['body', 1]], [['hw' + Sd, 0.7], ['hwT' + Sd, 0.3]], [['hwT' + Sd, 1]]], { nu: 3, nv: 3 });
+    S.add(hw.geo, C.wing2, hw.wf);
+    S.add(sheet([[add(t1.head, [0.035 * s, 0, 0]), add(t1.head, [-0.035 * s, 0, 0])], [add(t1.tail, [0.03 * s, 0, 0]), add(t1.tail, [-0.03 * s, 0, 0])], [add(t2.tail, [0.01 * s, 0, 0]), add(t2.tail, [-0.01 * s, 0, 0])]]), C.wing2, W.chain(skel, ['tail1' + Sd, 'tail2' + Sd], 0.05));
+    for (let k = 0; k < 3; k++) { S.add(limb(by['fem' + k + Sd].head, by['fem' + k + Sd].tail, 0.01, 0.008, 5), C.leg, 'fem' + k + Sd); S.add(limb(by['tib' + k + Sd].head, by['tib' + k + Sd].tail, 0.008, 0.004, 5), C.leg, 'tib' + k + Sd); }
+  }
+  return S;
+}
+// ---- the Elder Dragon: a deep-chested body lofted along the spine, the neck and head, a long tail to a spade, the
+// membranes from the fingers to the flank (the inner membrane is attached along the body from shoulder to hip, as
+// the sheet asks), four legs
+function dragonMannequin(p, skel) {
+  const S = new Skin(skel), by = Object.fromEntries(skel.bones.map((b) => [b.name, b])), k = p.scale || 1;
+  const C = { hide: '#6b2a22', belly: '#c49a5a', mem: '#9a3a28', bone: '#3a1a14', horn: '#e6d6b0', claw: '#1c1410', eye: '#ffcc40' };
+  const spine = ['spH2', 'spH1', 'body', 'spC1', 'spC2'];
+  // the body: hips narrow, chest deep (the flight muscle), a keel under it
+  const st = [[-0.72, 0.17, 0.2], [-0.5, 0.24, 0.27], [-0.2, 0.3, 0.33], [0.1, 0.34, 0.4], [0.38, 0.36, 0.45], [0.6, 0.3, 0.38], [0.78, 0.18, 0.22]];
+  S.add(loft(st.map(([z, rx, ry]) => ({ p: [0, p.hip * k - ry * 0.25 + (z > 0 ? 0.05 * z : 0), z * k], rx: rx * k, ry: ry * k })), { seg: 18 }), (q) => q[1] < p.hip * k - 0.2 ? C.belly : C.hide, W.chain(skel, spine, 0.2));
+  // neck to head
+  const nb = ['neck1', 'neck2', 'neck3', 'neck4', 'neck5'];
+  S.add(loft(nb.map((n, i) => ({ p: by[n].head, rx: (0.17 - 0.02 * i) * k, ry: (0.19 - 0.022 * i) * k })).concat([{ p: by.neck5.tail, rx: 0.09 * k, ry: 0.1 * k }]), { seg: 14 }), C.hide, W.chain(skel, nb, 0.1));
+  const h = by.head;
+  S.add(loft([0, 0.25, 0.55, 0.85, 1].map((u) => ({ p: lerp(h.head, h.tail, u), rx: (0.11 - 0.06 * u) * k, ry: (0.1 - 0.05 * u) * k })), { seg: 12 }), C.hide, 'head');
+  S.add(loft([0.1, 0.5, 0.95].map((u) => ({ p: lerp(by.jaw.head, by.jaw.tail, u), rx: (0.08 - 0.04 * u) * k, ry: 0.035 * k })), { seg: 10 }), C.belly, 'jaw');
+  for (const s of [1, -1]) {
+    S.add(spike(add(h.head, [0.06 * s * k, 0.06 * k, 0.02]), add(h.head, [0.12 * s * k, 0.16 * k, -0.3 * k]), 0.03 * k), C.horn, 'head');
+    S.add(ellipsoid(add(h.head, [0.07 * s * k, 0.02 * k, 0.2 * k]), [0.022 * k, 0.015 * k, 0.03 * k]), C.eye, 'head', { glow: true });
+  }
+  // tail, tapering to the spade
+  const tb = Array.from({ length: 8 }, (_, i) => 'tail' + (i + 1));
+  S.add(loft(tb.map((n, i) => ({ p: by[n].head, rx: (0.15 - 0.017 * i) * k, ry: (0.15 - 0.017 * i) * k })).concat([{ p: by.tail8.tail, rx: 0.015 * k, ry: 0.015 * k }]), { seg: 12 }), C.hide, W.chain(skel, tb, 0.08));
+  const tt = by.tail8.tail; S.add(sheet([[add(tt, [-0.02, 0, 0.12]), add(tt, [0.02, 0, 0.12])], [add(tt, [-0.18, 0, -0.08]), add(tt, [0.18, 0, -0.08])], [add(tt, [0, 0, -0.32]), add(tt, [0, 0, -0.32])]]), C.mem, 'tail8');
+  // dorsal spikes along the spine
+  for (const n of [...nb, 'spC2', 'spC1', 'spH1', 'spH2', 'tail1', 'tail2', 'tail3', 'tail4']) { const b = by[n], m = lerp(b.head, b.tail, 0.5), r = n.startsWith('tail') ? 0.1 : n.startsWith('neck') ? 0.08 : 0.13;
+    S.add(spike(add(m, [0, r * 0.8 * k + (n.startsWith('sp') ? 0.2 * k : 0), 0]), add(m, [0, r * 1.8 * k + (n.startsWith('sp') ? 0.2 * k : 0), -0.08 * k]), 0.03 * k, 5), C.bone, n); }
+  for (const [Sd, s] of [['L', 1], ['R', -1]]) {
+    // the arm bones of the wing, thick at the shoulder
+    for (const [n, r0, r1] of [['hum', 0.075, 0.05], ['fore', 0.05, 0.035], ['wrist', 0.035, 0.03]]) S.add(limb(by[n + Sd].head, by[n + Sd].tail, r0 * k, r1 * k, 7), C.hide, n + Sd);
+    S.add(spike(by['thumb' + Sd].head, by['thumb' + Sd].tail, 0.025 * k), C.claw, 'thumb' + Sd);
+    // the membrane: between each pair of fingers, and from the last finger back to the flank (shoulder to hip)
+    const fingers = [1, 2, 3, 4].map((i) => [by['f' + i + 'a' + Sd], by['f' + i + 'b' + Sd]]);
+    for (const [a, b] of fingers) { S.add(limb(a.head, a.tail, 0.022 * k, 0.017 * k, 5), C.bone, a.name); S.add(limb(b.head, b.tail, 0.017 * k, 0.006 * k, 5), C.bone, b.name); }
+    const wr = by['wrist' + Sd].tail, sh = by['hum' + Sd].head, el = by['hum' + Sd].tail, wri = by['fore' + Sd].tail;
+    for (let i = 0; i < 3; i++) {
+      const [a1, b1] = fingers[i], [a2, b2] = fingers[i + 1], sc = (q, t) => lerp(q, wr, t);
+      // (a scalloped trailing edge between the fingertips)
+      const rows = [], N = 6;
+      for (let j = 0; j <= N; j++) { const u = j / N, A = u < 0.5 ? lerp(wr, a1.tail, u * 2) : lerp(a1.tail, b1.tail, u * 2 - 1), B = u < 0.5 ? lerp(wr, a2.tail, u * 2) : lerp(a2.tail, b2.tail, u * 2 - 1);
+        const mid = lerp(A, B, 0.5), sag = u > 0.5 ? (u - 0.5) * 2 * 0.25 * len(sub(b1.tail, b2.tail)) : 0, M = add(mid, mul(norm(sub(wr, mid)), sag)); rows.push([A, M, B]); }
+      void sc;
+      const wa = [a1.name, b1.name], wb = [a2.name, b2.name];
+      S.add(sheet(rows), C.mem, (q) => { const da = Math.min(...wa.map((n) => len(sub(q, lerp(by[n].head, by[n].tail, 0.5))))), db = Math.min(...wb.map((n) => len(sub(q, lerp(by[n].head, by[n].tail, 0.5))))); const t = da / (da + db + 1e-6);
+        const near = (ns) => ns.map((n) => [n, 1 / (0.02 + len(sub(q, lerp(by[n].head, by[n].tail, 0.5))))]); const A = near(wa), B = near(wb), sa = A.reduce((x, y) => x + y[1], 0), sb = B.reduce((x, y) => x + y[1], 0);
+        return [...A.map(([n, w]) => [n, w / sa * (1 - t)]), ...B.map(([n, w]) => [n, w / sb * t])]; });
+    }
+    // the arm membrane: from the shoulder along the arm to the wrist and the last finger, back to the flank and
+    // down the body to the hip (weights: arm bones along the front, the body along the flank, blended between)
+    const f4 = fingers[3][1].tail, flank = [[0.22 * s * k, p.hip * k + 0.12 * k, 0.3 * k], [0.25 * s * k, p.hip * k + 0.08 * k, -0.1 * k], [0.22 * s * k, p.hip * k + 0.02 * k, -0.45 * k]];
+    const lead = [sh, el, wri, wr], trail = [flank[0], flank[1], flank[2], f4];
+    const mem = wingSheet(S, lead, trail, [[['spC1', 1]], [['hum' + Sd, 1]], [['fore' + Sd, 1]], [['wrist' + Sd, 1]]], [[['spC1', 1]], [['body', 1]], [['spH1', 1]], [['f4b' + Sd, 1]]], { nu: 3, nv: 5, vpow: 1 });
+    S.add(mem.geo, C.mem, mem.wf);
+    // legs
+    for (const [n, r0, r1] of [['armU', 0.1, 0.07], ['armL', 0.07, 0.05], ['hand', 0.05, 0.04], ['thigh', 0.14, 0.09], ['shin', 0.08, 0.05], ['foot', 0.05, 0.04]]) S.add(limb(by[n + Sd].head, by[n + Sd].tail, r0 * k, r1 * k, 8), C.hide, n + Sd);
+    for (const n of ['ftoes', 'htoes']) for (const d of [-0.05, 0, 0.05]) S.add(spike(by[n + Sd].head, add(by[n + Sd].tail, [d * k, 0, 0]), 0.025 * k, 5), C.claw, n + Sd);
+  }
+  S.add(ellipsoid(by.mouth.head, [0.03, 0.03, 0.03]), '#ff8030', 'mouth', { glow: true });
+  return S;
+}
+// ---- the Stinger Swarm: nine hornets, each a thorax (h0..h8), a striped gaster that curls (h0g) and two blur discs
+// for the wings (h0wL / h0wR, translucent, densest at the edges of the stroke: drawn here as a fan with darker rims)
+function swarmMannequin(p, skel) {
+  const S = new Skin(skel), by = Object.fromEntries(skel.bones.map((b) => [b.name, b])), L = p.len;
+  for (let i = 0; i < 9; i++) {
+    const h = by['h' + i], g = by['h' + i + 'g'], c = h.head;
+    S.add(ellipsoid(add(c, [0, 0, L * 0.1]), [L * 0.11, L * 0.1, L * 0.14], 8, 6), '#3a2a18', 'h' + i);
+    S.add(ellipsoid(add(c, [0, 0, L * 0.3]), [L * 0.1, L * 0.09, L * 0.08], 8, 6), '#d8a020', 'h' + i);
+    S.add(loft([0, 0.3, 0.6, 0.85, 1].map((u, j) => ({ p: lerp(g.head, g.tail, u), rx: L * [0.09, 0.14, 0.13, 0.08, 0.02][j], ry: L * [0.09, 0.13, 0.12, 0.08, 0.02][j] })), { seg: 8 }), (q) => Math.floor(len(sub(q, g.head)) / (L * 0.09)) % 2 ? '#e0b020' : '#2a1e10', 'h' + i + 'g');
+    S.add(spike(g.tail, add(g.tail, [0, -L * 0.03, -L * 0.12]), L * 0.02, 4), '#101010', 'h' + i + 'g');
+    for (const Sd of ['L', 'R']) {
+      const w = by['h' + i + 'w' + Sd], o = w.head, d = sub(w.tail, o), rows = [], N = 8;
+      // a fan of the stroke's sweep (about 120 degrees) in the wing's plane
+      for (let j = 0; j <= N; j++) { const a = (j / N - 0.5) * 2.1, cs = Math.cos(a), sn = Math.sin(a); const dir = [d[0] * cs, d[1], d[0] === 0 ? 0 : Math.abs(d[0]) * sn]; rows.push([o, add(o, mul(dir, 0.55)), add(o, dir)]); }
+      S.add(sheet(rows), (q, k) => { void k; return '#ffe8b0'; }, 'h' + i + 'w' + Sd, { ghost: true });
+    }
+  }
+  return S;
+}
+const travelOther = (p, clip, ph) => {
+  if (p.rig === 'moth') return { flap: 1, glide: 1, bank: 1, idle: 0.3, hover: 0, perch: 0, attack: 0.3, hit: 0.6, takeOff: ph, land: 1 - ph, death: 1 - ph }[clip] ?? 1;
+  if (p.rig === 'dragon') return { flap: 1, cruise: 1, glide: 1, bank: 1, idle: 0.3, hover: 0, dive: 1.5, sweep: 1.2, pullOut: 1.5 - ph, attack: 0.6, hit: 1, perch: 0, breath: 0, roar: 0, walk: p.walkSpeed / p.speed, takeOff: ph, land: Math.max(0, 1 - ph * 1.6), death: Math.max(0, 1 - ph * 2), deathLanded: 0 }[clip] ?? 1;
+  if (p.rig === 'swarm') return { flap: 1, idle: 0, attack: 0, hit: 0, death: 0 }[clip] ?? 1;
+  return 1;
+};
+const seqOther = (p) => {
+  if (p.rig !== 'dragon') return {};
+  const fl = A.clipDur('flap', p);
+  return {
+    // a strafing pass: cruise, dive down to a low sweep breathing fire, pull out and climb
+    pass: [{ clip: 'cruise', dur: 2 }, { clip: 'dive', dur: 1.4, blend: 0.3, o: (k) => ({ alt: A.lerp(p.alt, p.low + 0.3, A.sst(k)), climb: -0.9 * Math.sin(Math.PI * Math.min(1, k * 1.2)) }), travel: () => 1.5 },
+      { clip: 'sweep', dur: A.clipDur('sweep', p), blend: 0.25, phase: (k) => k, o: () => ({ alt: p.low + 0.3 }), travel: () => 1.2 }, { clip: 'pullOut', dur: A.clipDur('pullOut', p), blend: 0.2, phase: (k) => k, o: () => ({ low: p.low + 0.3 }), travel: (k) => 1.5 - k }, { clip: 'flap', dur: fl, blend: 0.3 }],
+    landing: [{ clip: 'cruise', dur: 1.5 }, { clip: 'land', dur: A.clipDur('land', p), blend: 0.3, phase: (k) => k, travel: (k) => Math.max(0, 1 - k * 1.6) }, { clip: 'walk', dur: A.clipDur('walk', p) * 3, blend: 0.3, travel: () => p.walkSpeed / p.speed },
+      { clip: 'roar', dur: A.clipDur('roar', p), blend: 0.25, phase: (k) => k, travel: () => 0 }, { clip: 'takeOff', dur: A.clipDur('takeOff', p), blend: 0.25, phase: (k) => k, travel: (k) => k }, { clip: 'flap', dur: fl, blend: 0.3 }],
+  };
+};
+const MANNEQUINS = { bird: birdMannequin, moth: mothMannequin, dragon: dragonMannequin, swarm: swarmMannequin };
+const extra = window.WINGED_EXTRA || {};
+run(A, (p, skel) => (extra.mannequins && extra.mannequins[p.rig] || MANNEQUINS[p.rig])(p, skel), {
+  preset: 'roc', clip: 'cruise',
+  travel: (p, clip, ph) => p.rig === 'bird' ? travelBird(p, clip, ph) : travelOther(p, clip, ph),
+  seqs: (p) => p.rig === 'bird' ? seqBird(p) : seqOther(p),
+  viewDist: (p, view) => (p.rig === 'swarm' ? 1.6 : p.span || 2) * (view === 'top' ? 2.1 : view === 'side' ? 1.5 : 1.9) + 0.6,
+  gameDist: () => 26,
+});
+</script>

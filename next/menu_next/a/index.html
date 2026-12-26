@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Brass &amp; Aether</title>
+<link rel="stylesheet" href="style.css">
+<link rel="preload" href="fonts/FiraSans-Book.otf" as="font" type="font/otf" crossorigin>
+<link rel="preload" href="fonts/NotoSerifDisplay-Italic.ttf" as="font" type="font/ttf" crossorigin>
+<script src="../../logos.js"></script>
+<script type="importmap">{"imports":{"three":"../../view3d/lib/three.module.js","three/addons/":"../../view3d/lib/jsm/"}}</script>
+</head>
+<body data-page="home" data-side="concord">
+<canvas id="scene" aria-hidden="true"></canvas>
+<div id="ui"></div>
+<div class="loading" aria-live="polite"><span>Brass <i>&amp;</i> Aether</span><small>The vale is waking…</small><i class="bar"></i></div>
+<script>
+// back from a battle (#at=<stop>): the vale wakes over the frame of that stop the player left for the battle (ui.js
+// launch() kept it for this tab), not over the home still
+(function () { try { var s = sessionStorage.getItem("ba_launch_bg"), el = document.querySelector(".loading");
+  if (/^#at=\w+(&side=\w+)?$/.test(location.hash) && s && s.length < 3e6 && /^data:image\/jpeg;base64,[A-Za-z0-9+\/=]+$/.test(s)) el.style.backgroundImage = 'url("' + s + '")'; } catch (e) { } })();
+</script>
+<!-- the game's sound and its score: the title arrangement plays here from the first click or key (ui.js sound()) -->
+<script defer src="../../audio.js"></script>
+<script defer src="../../music.js"></script>
+<script type="module" src="main.js"></script>
+</body>
+</html>

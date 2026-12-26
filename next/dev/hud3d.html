@@ -1,0 +1,12 @@
+<!doctype html><meta charset="utf-8"><title>HUD console bake</title>
+<style>html,body{margin:0;background:#202020}#view{display:none}#out{display:block;max-width:100%}</style>
+<script type="importmap">{"imports":{"three":"../view3d/lib/three.module.js","three/addons/":"../view3d/lib/jsm/"}}</script>
+<canvas id="view"></canvas><img id="out">
+<script type="module">
+// The HUD's console as real 3D models (dev/hud3d.js), rendered straight on with the game's stage and kit, to PNG with
+// alpha. node dev/hud3d.js drives window.API.
+window.ERR = null;
+window.addEventListener('error', (e) => { window.ERR = String(e.message) + ' @' + (e.filename || '').split('/').pop() + ':' + e.lineno; });
+window.addEventListener('unhandledrejection', (e) => { window.ERR = String(e.reason && e.reason.stack || e.reason); });
+import('./hud3d_scene.js').then((m) => { window.API = m.API; window.READY = true; });
+</script>

@@ -1,0 +1,837 @@
+// The map as a mesh: heights from the map's levels with real cliffs and smooth ramps, the ground painted per theme
+// by a splat shader, water (or lava, or ice) with depth, moving normals and the sky in it, bridges as structures,
+// and heightAt(x, z), the height of the walkable surface (a bridge's deck over its river) that everything standing
+// on the map uses. Trees, rocks, grass and resources are in scenery.js.
+//
+// The map (from the server's start message, as the client keeps it in G): w x h tiles, terrain codes per tile
+// (0 ground, 1 rock, 2 water, 3 cliff, 4 ramp, 5 forest, 6 bridge) and levels 0..2. A cliff tile is a higher tile
+// touching a lower one (8-way): the cliff face lies inside the cliff tiles, which nobody walks on, so the rim is the
+// edge of the walkable high ground and the foot the edge of the low ground. A ramp tile is a cliff tile made
+// walkable; it has the lower level. Heights are worked out on a grid of Q nodes per tile:
+// * per level step k (1, 2), each node is high (it touches walkable ground of level >= k), low (it touches ground
+//   below k) or in between (on cliff and ramp tiles of the step, and near a ramp also on the walkable ground round
+//   it, so a ramp runs out gently onto the ground at its foot and its top);
+// * in between, s = (distance to low) / (distance to low + distance to high) goes 0 at the foot to 1 at the rim,
+//   and the step's height is LH x a profile of s: a rock face with a ledge (cliffs) or an even slope (ramps), blended
+//   by how near the ramp the node is;
+// * rock outcrops rise as mounds, water and bridges are carved down to a bed below the water's surface, and open
+//   ground has a faint swell so it is not a table top.
+// Rendering: per height node, the painted colour (the 2D views' palette, worked out the same way: tone drift,
+// patches, scree by cliffs, banks by water, the woods' floor), the weights of four ground layers (textures.js: the
+// theme's ground, worn ground, rock on steep faces mapped from three sides, and scree), the normal and the occlusion,
+// all in map-sized textures the ground shader reads per pixel. So the mesh needs only the nodes its shape needs: a
+// right-triangulated irregular network (simplify() below) keeps every node whose dropping would move the surface by
+// more than GROUND_ERR, and cliffs, ramps and banks keep their full grid, while open ground is a few large
+// triangles. Meshes of 64 x 64 nodes (frustum-culled by three.js).
+import { makeBloom } from './bloom.js';
+import * as THREE from 'three';
+import { groundLayers, macroTex, waterNormals, TILE_SPAN } from './textures.js';
+import { buildBridge, dress } from './props.js';
+import { BRIDGE, CH, CLIFF, FOREST, GROUND, GROUND_NAME, LH, P, Q, RAMP, ROCK, WATER, WATER_DROP, blur, buildField, clamp, deckY, edt, fbm, findBridges, hash2, paintGround, sstep, themeOf, vnoise } from './terrain_field.js';
+export { BRIDGE, CH, CLIFF, FOREST, GROUND, LH, Q, RAMP, ROCK, WATER, WATER_DROP, buildField, deckY, findBridges, themeOf };
+
+// ---------------------------------------------------------------- materials
+// (the painting, the layers' weights, the normal and the occlusion are per height node, in map-sized textures read by the
+// node's grid coordinate aG, so the mesh can drop the nodes it does not need for its shape: see the mesh below)
+const GROUND_VS_PARS = `
+attribute vec2 aG;
+uniform vec2 gridSize;
+varying vec2 vG; varying vec3 vWP;`;
+const GROUND_VS = `
+vG = (aG + 0.5) / gridSize; vWP = (modelMatrix * vec4(transformed, 1.0)).xyz;`;
+const GROUND_FS_PARS = `
+precision highp sampler2DArray;
+uniform sampler2DArray tAlb, tNrm;
+uniform sampler2D tMacro, tOver, tBloom, tVein, tWear, tGCol, tGMat, tGNrm, tGCliff;
+uniform vec3 uBloomMoss, uBloomVein; uniform float uVeinK, uThaw;
+uniform vec4 overRect;
+uniform vec2 mapSize;
+uniform float uNight, uTime, uSpan, uDetail, uPatchK, uWearK, uVeinN;
+uniform vec4 uCliff, uRamp; uniform vec3 uLipCol, uLedgeCol;
+uniform vec3 uPatchCol, uWearCol;
+varying vec2 vG; varying vec3 vWP;
+vec4 vMat; vec3 vWN; float vAO;
+vec3 gNw; float gBloom; float gVein; float gFlw = 0.0;
+vec4 layer(vec2 uv0, vec2 uv1, float k, float L) {
+  return mix(texture(tAlb, vec3(uv0, L)), texture(tAlb, vec3(uv1, L)), k);
+}`;
+// albedo: the vertex colour times the layers' detail (each around mid-grey); rock from three sides on steep faces
+const GROUND_FS_MAP = `
+  { vec4 gc = texture2D(tGCol, vG); diffuseColor.rgb = gc.rgb; vAO = gc.a; vMat = texture2D(tGMat, vG); vWN = texture2D(tGNrm, vG).xyz * 2.0 - 1.0; }
+  vec4 mac = texture2D(tMacro, vWP.xz / 61.0);
+  vec2 uv0 = vWP.xz / uSpan;
+  vec2 uv1 = mat2(0.8, -0.6, 0.6, 0.8) * (vWP.xz / (uSpan * 2.37)) + vec2(0.31, 0.17);
+  float km = 0.25 + 0.5 * smoothstep(0.3, 0.7, mac.g);
+  vec4 wt = vMat / max(1e-3, dot(vMat, vec4(1.0)));
+  vec3 Nw = normalize(vWN);
+  // the cliffs (tGCliff: r the profile, foot 0 to rim 1; g how near the face): at the rim the ground's own cover runs
+  // to the lip and breaks off over a band of bare soil (snow: a cornice; sand and ash: a crust), the face below is
+  // bedded rock, and at its foot lies a talus of fallen stone. (The rim was a row of loose boulders, like a field wall.)
+  vec4 gcl4 = texture2D(tGCliff, vG); vec2 gcl = gcl4.rg;
+  float cz = gcl.g, cn = (texture2D(tMacro, vWP.xz / 3.1 + 0.53).g - 0.5) * 0.22 + (texture2D(tMacro, vWP.xz * 0.9).r - 0.5) * 0.08;
+  float cs = gcl.r + cn;
+  float lipK = cz * smoothstep(0.84, 0.95, cs), soilK = cz * smoothstep(0.66, 0.8, cs) * (1.0 - lipK);
+  float footK = cz * (1.0 - smoothstep(0.06, 0.22, cs));
+  // (no scree above the face: the 2D painter's scree round cliff tiles lay on the plateau's edge as well, which on
+  // snow drew the ice's cracked plates in a band along every rim)
+  // a ramp is a road cut into the slope (uRamp: where its wheel ruts run across it, their width, its kind, how much of
+  // the ground's cover keeps the crown between the ruts): trodden or paved over its width, the verges ragged, ruts
+  // worn in (dirt, snow, setts) or flags laid across it (desert); tRampX is across it, -1 to 1 the road
+  float rX = gcl4.b * 2.0 + (texture2D(tMacro, vWP.xz / 1.7).g - 0.5) * 0.06;
+  float road = smoothstep(0.3, 0.7, gcl4.a + (texture2D(tMacro, vWP.xz / 1.3).r - 0.5) * 0.35);
+  // (the ruts wander a little in their spacing and come and go in depth along the track: straight and even they read
+  // as plough furrows)
+  float rutW = (texture2D(tMacro, vWP.xz / 3.3 + 0.41).g - 0.5) * 0.09;
+  float rut = road * exp(-pow((rX - uRamp.x - rutW) / (uRamp.y * (0.8 + 0.6 * texture2D(tMacro, vWP.xz / 1.9).b)), 2.0)) * smoothstep(0.25, 0.65, texture2D(tMacro, vWP.xz / 2.6 + 0.13).r + 0.25);
+  float crown = road * uRamp.w * (1.0 - smoothstep(uRamp.x - uRamp.y * 1.8, uRamp.x - uRamp.y * 0.8, rX));
+  // (the track itself, a cart's width round its middle, is trodden bare; beside it on a wide ramp the ground keeps
+  // some of its cover, as beside any road)
+  float track = road * (1.0 - smoothstep(uRamp.x + uRamp.y * 1.5, uRamp.x + uRamp.y * 4.0, rX + (texture2D(tMacro, vWP.xz / 0.7).g - 0.5) * 0.12));
+  { float m = road * (1.0 - crown) * mix(0.35, 1.0, track), tk = wt.x + wt.z + wt.w;
+    // (paved kinds take the rock for their flags and setts, the others the worn ground)
+    wt.x *= 1.0 - m; wt.z *= 1.0 - m; wt.w *= 1.0 - m;
+    // (snow: the road is the snow itself, packed and greyed by the traffic, its frozen earth showing only in the ruts)
+    // (packed sand, kind 4, as snow: the road is the ground itself, packed; on the hard-pan its cracks crossed the
+    // ruts in a ladder)
+    if (uRamp.z > 1.5 && uRamp.z < 3.5) { wt.z += tk * m * 0.8; wt.y += tk * m * 0.2; } else if (uRamp.z > 0.5) { float e = wt.y * m; wt.y -= e; wt.x += tk * m + e; } else wt.y += tk * m;
+    if (uRamp.z < 0.5) { float e = wt.y * road * (1.0 - track) * 0.55; wt.y -= e; wt.x += e; } }
+  { float m = wt.z * lipK; wt.z -= m; wt.x += m; m = wt.w * cz * smoothstep(0.4, 0.6, cs); wt.w -= m; wt.x += m; float f = (wt.x + wt.y) * footK * 0.5; wt.x -= f * wt.x / max(1e-3, wt.x + wt.y); wt.y -= f * wt.y / max(1e-3, wt.x + wt.y); wt.w += f; }
+  vec3 alb = vec3(0.0); vec3 nT = vec3(0.0);
+  // patches of the worn layer in the theme's ground (bare earth in a meadow, rock through the snow, hard-pan in the
+  // sand) at two scales (drifts some tiles across, and their ragged edges), their edge set by the two layers'
+  // heights so the grass grows over the earth's hollows rather than meeting it in a smooth blend
+  vec4 g0 = layer(uv0, uv1, km, 0.0), g1 = layer(uv0, uv1, km, 1.0);
+  float pn = mac.g * 0.65 + texture2D(tMacro, vWP.xz / 11.0 + 0.37).r * 0.35;
+  float gPatch = smoothstep(-0.05, 0.05, pn - (1.0 - uPatchK) + (g1.a - g0.a) * 0.18) * wt.x;
+  wt.y += gPatch; wt.x -= gPatch;
+  // round buildings the ground is trodden to earth and gravel (tWear: per tile, from the buildings standing there)
+  float wr = texture2D(tWear, vWP.xz / mapSize).r;
+  float gWear = smoothstep(0.3, 0.7, wr + (mac.g - 0.5) * 0.45 + (texture2D(tMacro, vWP.xz / 5.0).b - 0.5) * 0.35 + (g1.a - g0.a) * 0.2) * (1.0 - wt.z);
+  { float m = wt.x * gWear * uWearK; wt.x -= m; wt.y += m * 0.7; wt.w += m * 0.3; }
+  if (wt.x > 0.004) { alb += g0.rgb * wt.x; nT += (texture(tNrm, vec3(uv0, 0.0)).xyz * 2.0 - 1.0) * wt.x; }
+  if (wt.y > 0.004) { alb += g1.rgb * wt.y; nT += (texture(tNrm, vec3(uv0, 1.0)).xyz * 2.0 - 1.0) * wt.y; }
+  if (wt.w > 0.004) { alb += layer(uv0 * 1.3, uv1 * 1.3, km, 3.0).rgb * wt.w; nT += (texture(tNrm, vec3(uv0 * 1.3, 3.0)).xyz * 2.0 - 1.0) * wt.w; }
+  vec3 Tw = normalize(vec3(1.0, 0.0, 0.0) - Nw * Nw.x), Bw = normalize(vec3(0.0, 0.0, 1.0) - Nw * Nw.z);
+  vec3 nW = Nw * max(0.0, 1.0 - wt.z) + (Tw * nT.x + Bw * nT.y) * uDetail;
+  if (wt.z > 0.004) {
+    vec3 bw = pow(abs(Nw), vec3(4.0)); bw /= dot(bw, vec3(1.0));
+    float rs = 1.0 / (uSpan * 0.6);
+    // (on a cliff the side projections are squashed in height: the stone's cells become long, flat slabs, the
+    // bedding of the face; elsewhere the plain stone)
+    float sq = 1.0 + 1.6 * smoothstep(0.0, 0.3, gcl.g);
+    // (and the top projection, which takes the gentler foot of a face, squashed down the fall line likewise)
+    vec2 fd0 = normalize(vec2(-Nw.z, Nw.x) + vec2(1e-4, 0.0));
+    vec2 px = vec2(vWP.z, vWP.y * sq) * rs, py = mix(vWP.xz, vec2(dot(vWP.xz, fd0), dot(vWP.xz, vec2(-fd0.y, fd0.x)) * sq), smoothstep(0.0, 0.3, gcl.g)) * rs, pz = vec2(vWP.x, vWP.y * sq) * rs;
+    vec3 a = texture(tAlb, vec3(px, 2.0)).rgb * bw.x + texture(tAlb, vec3(py, 2.0)).rgb * bw.y + texture(tAlb, vec3(pz, 2.0)).rgb * bw.z;
+    vec3 nx = texture(tNrm, vec3(px, 2.0)).xyz * 2.0 - 1.0, ny = texture(tNrm, vec3(py, 2.0)).xyz * 2.0 - 1.0, nz = texture(tNrm, vec3(pz, 2.0)).xyz * 2.0 - 1.0;
+    // (each projection's tangent frame: x looks along z/y, y along x/z, z along x/y)
+    vec3 rn = vec3(0.0, nx.y, nx.x) * sign(Nw.x) * bw.x + vec3(ny.x, 0.0, ny.y) * bw.y + vec3(nz.x, nz.y, 0.0) * sign(Nw.z) * bw.z;
+    // the face's beds (uCliff.x to a tile of height), their planes wandering a little across the map: each bed its own
+    // shade, its underside in shadow where it oversails the one below, its upper edge rounded and lit; joints across
+    // each bed (uCliff.y to a tile), offset bed to bed as in real strata, dark and open. Only on the cliffs, not on
+    // rock outcrops' mounds, which keep the plain stone.
+    if (cz > 0.01) {
+      float wp = (texture2D(tMacro, vWP.xz / 9.0).g - 0.5) * 0.7 + (texture2D(tMacro, vWP.xz / 2.7 + 0.21).r - 0.5) * 0.18;
+      // (beds of uneven thickness: the even ones drew the face as a contour map)
+      float by = (vWP.y + wp) * uCliff.x; by += 0.32 * sin(by * 1.31 + 0.7) + 0.18 * sin(by * 2.9); float bi = floor(by), bf = fract(by);
+      float bh = fract(sin(bi * 12.9898 + 4.1) * 43758.5453), bh2 = fract(sin(bi * 7.13 + 1.7) * 9631.17);
+      vec2 fd = normalize(vec2(-Nw.z, Nw.x) + vec2(1e-4, 0.0));
+      float al = dot(vWP.xz, fd) * uCliff.y * (0.7 + bh2 * 0.6) + bh * 5.3 + (texture2D(tMacro, vWP.xz / 1.3).b - 0.5) * 0.5;
+      float jf = fract(al), jd = min(jf, 1.0 - jf) / uCliff.y;
+      float crack = 1.0 - smoothstep(0.004, 0.03 + bh2 * 0.02, jd);
+      float under = 1.0 - smoothstep(0.0, 0.2 + bh * 0.1, bf), edge = smoothstep(0.8, 0.97, bf);
+      float k = cz * smoothstep(0.25, 0.6, 1.0 - Nw.y);
+      vec3 bedC = mix(vec3(0.8, 0.8, 0.8), vec3(1.18, 1.1, 1.0), bh) * mix(1.0, 0.86, step(0.7, bh2));
+      a = mix(a, mix(vec3(dot(a, vec3(0.333))), a, 0.6) * bedC * (1.0 - 0.62 * under) * (1.0 - 0.65 * crack) * (1.0 + 0.2 * edge), k);
+      rn += (vec3(0.0, 1.0, 0.0) * (edge * 0.9 - under * 0.7) + vec3(fd.x, 0.0, fd.y) * sign(0.5 - jf) * crack * 0.8) * k;
+    }
+    alb += a * wt.z;
+    nW += (Nw + rn * 1.4) * wt.z;
+  }
+  gNw = normalize(nW);
+  vec3 tint = mix(vec3(0.9, 0.93, 0.88), vec3(1.08, 1.05, 0.98), mac.r);
+  // (the vertex colour is the 2D painter's sRGB colour; the layers scale it around 1 before it is made linear)
+  vec3 vc = mix(diffuseColor.rgb, uPatchCol * (0.85 + 0.3 * mac.r), gPatch);
+  vc = mix(vc, uWearCol * (0.9 + 0.2 * mac.r), gWear * 0.75);
+  vec3 base = pow(clamp(vc * alb * 2.0 * tint, 0.0, 1.0), vec3(2.2));
+  // (the lip: bare soil and roots where the turf breaks off, or the theme's crust; snow and sand lie on the face's
+  // ledges and flatter steps; the talus at the foot a little darker, damp and in shade)
+  { float sk = soilK * uCliff.w * smoothstep(0.25, 0.55, 1.0 - gNw.y);
+    float rt = smoothstep(0.55, 0.75, texture2D(tMacro, vec2(vWP.x + vWP.z, vWP.y * 6.0) * 0.7).g);
+    base = mix(base, uLipCol * (0.75 + 0.4 * alb.g) * (1.0 - 0.35 * rt), sk);
+    float lk = cz * (1.0 - lipK) * smoothstep(0.78, 0.93, gNw.y) * smoothstep(0.1, 0.4, wt.z + 0.2 * soilK) * uCliff.z;
+    base = mix(base, uLedgeCol * (0.85 + 0.25 * alb.g), lk);
+    base *= 1.0 - footK * 0.18; }
+  // the road's ruts (darker, wet-looking hollows), and paved kinds' joints: flags (desert) in courses across the road,
+  // setts (volcanic) in small squares, each course a step of the climb in height (so they run square across the road)
+  { if (uRamp.z > 0.5 && uRamp.z < 1.5) base = mix(base, base * vec3(0.9, 0.92, 0.96), track * (1.0 - crown * 0.6) * smoothstep(0.3, 0.7, texture2D(tMacro, vWP.xz / 1.6).r));
+    if (uRamp.z > 3.5) base = mix(base, base * vec3(0.9, 0.86, 0.8), track * (1.0 - crown * 0.6) * (0.7 + 0.6 * texture2D(tMacro, vWP.xz / 2.2).r));
+    // Trodden snow and packed sand: the ruts are soft, broken hollows, compacted in patches along their length, dirtied
+    // here and there, with scattered prints over the whole track (darkened by half and evenly they were two grey
+    // stripes ruled down the ramp). Dirt and setts keep their dark worn ruts.
+    if ((uRamp.z > 0.5 && uRamp.z < 1.5) || uRamp.z > 3.5) {
+      float brk = smoothstep(0.3, 0.7, texture2D(tMacro, vWP.xz / 0.9 + 0.3).g + (texture2D(tMacro, vWP.xz * 1.7).r - 0.5) * 0.4);
+      float rs = clamp(rut * 1.3, 0.0, 1.0) * brk;
+      float dirt = smoothstep(0.66, 0.8, texture2D(tMacro, vWP.xz * 1.1 + 0.57).b) * rs;
+      float prt = smoothstep(0.74, 0.8, texture2D(tMacro, vWP.xz * 3.3 + 0.11).r) * track * (1.0 - crown * 0.5);
+      base *= 1.0 - rs * 0.2 - prt * 0.12;
+      base = mix(base, base * (uRamp.z > 3.5 ? vec3(0.8, 0.7, 0.6) : vec3(0.62, 0.58, 0.54)), dirt * 0.7);
+      base *= 1.0 - track * (1.0 - crown) * 0.06;
+    } else base *= (1.0 - rut * 0.5) * (1.0 - track * (1.0 - crown) * 0.18);
+    if (uRamp.z > 1.5 && uRamp.z < 3.5) {
+      float al = vWP.y * (uRamp.z > 2.5 ? 9.0 : 4.2), ac = rX * (uRamp.z > 2.5 ? 5.0 : 2.4) + floor(al) * 0.5;
+      float j = min(min(fract(al), 1.0 - fract(al)) * 2.4, min(fract(ac), 1.0 - fract(ac)) * 1.6);
+      float jn = road * (1.0 - smoothstep(0.03, 0.09, j)), fl = fract(sin(dot(floor(vec2(al, ac)), vec2(12.9898, 78.233))) * 43758.5453);
+      // (joints half filled with ash and grit, so the courses read as worn stones rather than a net of lines)
+      jn *= smoothstep(0.25, 0.6, texture2D(tMacro, vWP.xz * 1.9 + 0.4).g);
+      base *= mix(1.0, (1.0 - jn * 0.3) * (0.86 + 0.28 * fl), road);
+    } }
+  // the Court's Bloom (view3d/bloom.js): veins that run out from the buildings that spread it, thick at the building
+  // and tapering outward, with clumps of moss along them and a soft tint of living ground under them, strongest
+  // deep inside the patch. Its presence is eased tile by tile: the veins show from a low presence, the tint and moss
+  // from a high one, so a patch grows veins first and recedes the same way. (The veins were contour lines of a noise:
+  // small closed loops all over a base, a contour map.)
+  vec2 bt = texture2D(tBloom, vWP.xz / mapSize).rg;
+  vec3 bvn = texture2D(tVein, vWP.xz / mapSize).rgb;
+  float sideK = 1.0 - wt.z * 0.7;
+  float pv = smoothstep(0.05, 0.4, bt.r + (mac.b - 0.5) * 0.3);
+  gBloom = smoothstep(0.45, 0.95, bt.r + (mac.b - 0.5) * 0.5) * sideK;
+  // (the vein's edge broken by moss: a fine noise eats into it, so it is never a line of constant width)
+  float vbrk = texture2D(tMacro, vWP.xz * 0.45).g;
+  gVein = smoothstep(0.22, 0.7, bvn.r * (0.6 + 0.8 * vbrk)) * pv * sideK;
+  float by = dot(base, vec3(0.2126, 0.7152, 0.0722));
+  vec3 moss = mix(vec3(by), base, 1.25) * vec3(0.86, 1.04, 0.84) * (0.92 + alb.g * 0.16);
+  base = mix(base, max(moss, vec3(0.0)), clamp(gBloom * (0.35 + 0.45 * bt.g) + bvn.g * pv * 0.2, 0.0, 0.8) * (1.0 - uThaw));
+  // (the theme's own living colour, in the halo of the veins and deep inside the patch)
+  vec3 lv = uBloomMoss * (0.75 + 0.5 * alb.g);
+  base = mix(base, lv, clamp(bvn.g * pv * 0.4 + gBloom * bt.g * 0.26, 0.0, 0.55) * (1.0 - uThaw));
+  // On snow the Bloom is life breaking through it: the snow thaws back from the veins and from deep inside the patch,
+  // baring warm brown earth with moss in drifts round the veins and small flowers in the moss. Toward the patch's edge
+  // the thaw thins out: a ragged melt line, a band of grey wet slush, islands of old snow left inside, and beyond it
+  // only darker, wetter snow, so the patch fades rather than ends. (Dark earth in hard-edged blobs read as tar spilled
+  // on the snow, near black at night; tinted into the snow as on the meadows, it read as murky green stains.)
+  float thaw = 0.0, thawM = 0.0;
+  if (uThaw > 0.0) {
+    float tn = texture2D(tMacro, vWP.xz / 3.7 + 0.29).g * 0.55 + texture2D(tMacro, vWP.xz / 1.1).r * 0.3 + texture2D(tMacro, vWP.xz * 0.6 + 0.17).b * 0.15;
+    // how far the thaw has got: deep in the patch and round the veins most, nothing at its edge
+    float reach = gBloom * smoothstep(0.1, 1.0, bt.g) * 0.72 + bvn.g * pv * 0.4 + bvn.r * pv * 0.3;
+    float melt = reach + (tn - 0.5) * 1.1 + (texture2D(tMacro, vWP.xz * 0.7 + 0.21).g - 0.5) * 0.12;
+    // (islands of old snow left in the thaw, fewer deep inside)
+    float isle = smoothstep(0.56, 0.68, texture2D(tMacro, vWP.xz / 4.3 + 0.61).g * 0.8 + texture2D(tMacro, vWP.xz / 1.2).r * 0.2) * (1.0 - 0.6 * smoothstep(0.4, 1.0, bt.g)) * (1.0 - bvn.g);
+    thaw = smoothstep(0.4, 0.66, melt - isle * 0.8) * uThaw * sideK;
+    float wet = smoothstep(0.12, 0.45, melt) * (1.0 - thaw) * uThaw * sideK;     // the slush and the wet snow round it
+    thawM = smoothstep(0.5, 0.66, texture2D(tMacro, vWP.xz / 1.3 + 0.37).g * 0.55 + texture2D(tMacro, vWP.xz * 2.3).r * 0.3 + bvn.g * 0.12 + bvn.r * 0.12) * (0.6 + 0.4 * texture2D(tMacro, vWP.xz * 4.1).g);
+    vec3 earth = vec3(0.17, 0.115, 0.075) * (0.75 + 0.5 * alb.g) * (0.8 + 0.4 * texture2D(tMacro, vWP.xz * 1.7).r);
+    vec3 mossC = vec3(0.075, 0.11, 0.035) * (0.7 + 0.6 * alb.g);
+    base = mix(base, base * vec3(0.7, 0.72, 0.74), wet * 0.75);
+    base = mix(base, mix(earth, mossC, thawM), thaw);
+    // (the wet rim of the earth, darker for a hand's width, where the snow last lay)
+    base *= 1.0 - 0.18 * clamp(thaw * (1.0 - thaw) * 4.0, 0.0, 1.0);
+    // flowers in the moss: pale gold, white and lilac specks, in loose drifts
+    float fd = smoothstep(0.45, 0.7, texture2D(tMacro, vWP.xz / 2.1 + 0.83).r + bvn.b * 0.3);
+    gFlw = smoothstep(0.64, 0.69, texture2D(tMacro, vWP.xz * 1.1 + 0.7).r) * thaw * (0.4 + 0.6 * thawM) * fd;
+    float fk = fract(floor(vWP.x * 3.0) * 0.37 + floor(vWP.z * 3.0) * 0.61);
+    base = mix(base, fk < 0.33 ? vec3(0.95, 0.85, 0.45) : fk < 0.66 ? vec3(0.95, 0.94, 0.88) : vec3(0.8, 0.66, 0.95), gFlw * 0.9);
+  }
+  float clump = smoothstep(0.25, 0.75, bvn.b) * gBloom * smoothstep(0.3, 0.6, texture2D(tMacro, vWP.xz / 2.3).g + alb.g * 0.3);
+  // (on thawed snow the clumps are the thaw's own moss, broken by a fine noise: one smooth green of the meadow's moss
+  // spread there read as a painted field)
+  clump *= mix(1.0, thaw * smoothstep(0.35, 0.6, texture2D(tMacro, vWP.xz * 2.3).r + 0.15), uThaw);
+  base = mix(base, mix(lv * 0.85, vec3(0.085, 0.13, 0.04) * (0.75 + 0.5 * alb.g), uThaw), clump * 0.75);
+  // (small flowers in the clumps: pale specks in a fine noise)
+  float fl = smoothstep(0.72, 0.8, texture2D(tMacro, vWP.xz * 0.9).r) * clump;
+  base = mix(base, mix(vec3(0.75, 0.72, 0.55), vec3(0.7, 0.5, 0.75), step(0.5, fract(vWP.x * 3.1 + vWP.z * 1.7))), fl * 0.7);
+  // the vein: a dark, wet green, here and there grown over by the moss round it (one tone across: a lighter crown
+  // read as two thin lines, like a ski track, on snow); how strongly it shows is the theme's (uVeinK)
+  vec3 bvc = mix(uBloomVein, lv * 0.75, smoothstep(0.35, 0.75, vbrk) * 0.3) * (0.8 + 0.4 * alb.g);
+  // (on thawed ground a pale living root, lighter than the earth it runs over, so it shows by day and by night)
+  bvc = mix(bvc, mix(vec3(0.3, 0.27, 0.17), vec3(0.2, 0.3, 0.1), thawM) * (0.85 + 0.3 * alb.g), uThaw * thaw);
+  base = mix(base, bvc, gVein * uVeinK);
+  diffuseColor.rgb = base * mix(1.0, vAO, 0.9);`;
+const GROUND_FS_NORMAL = `
+  normal = normalize((viewMatrix * vec4(gNw, 0.0)).xyz);`;
+const GROUND_FS_EMIT = `
+  totalEmissiveRadiance += vec3(0.45, 0.8, 0.4) * gVein * smoothstep(0.55, 1.0, texture2D(tVein, vWP.xz / mapSize).r) * (0.004 + uNight * uVeinN);
+  // (the thawed ground's flowers hold a little light at night, as the Court's blossom does)
+  totalEmissiveRadiance += vec3(0.9, 0.85, 0.7) * gFlw * uNight * 0.08;`;
+// what overlay.js draws on the ground this frame (rings, lines, markers), laid over the lit ground: premultiplied
+const OVER_FS = `
+  { vec2 ou = (vWP.xz - overRect.xy) / overRect.zw;
+    if (ou.x > 0.0 && ou.y > 0.0 && ou.x < 1.0 && ou.y < 1.0) { vec4 o = texture2D(tOver, ou); gl_FragColor.rgb = gl_FragColor.rgb * (1.0 - o.a) + o.rgb * 1.15; } }`;
+
+export function overlayUniforms() {
+  return { tOver: { value: null }, overRect: { value: new THREE.Vector4(0, 0, 1, 1) } };
+}
+
+// how much of the open ground shows the worn layer in patches, and its colour (sRGB, as the 2D painter's)
+const PATCH = { temperate: [0.24, [112, 96, 66]], autumn: [0.22, [116, 90, 60]], snow: [0.0, [150, 154, 164]], desert: [0.26, [176, 132, 92]], volcanic: [0.2, [70, 58, 52]] };
+// round buildings: how much of the worn layer shows, and the colour trodden in (snow: trampled, grey-blue snow)
+const WEAR = { snow: [0.25, [182, 190, 204]] };
+// the Bloom's moss and veins by theme: a living green that reads on each ground (on snow the moss of the thawed earth,
+// on ash and sand a stronger green than the meadows need)
+const BLOOM_C = { temperate: [0x3c6a24, 0x1e4a26], autumn: [0x56682a, 0x2a4a22], snow: [0x4a7032, 0x2f4a2a], desert: [0x667a2e, 0x2c5a22], volcanic: [0x3a5a22, 0x1c3a1a] };
+const CLIFF_LOOK = {
+  temperate: { k: [5.5, 1.7, 0.0, 0.8], lip: 0x4a3a26, ledge: 0x6a7a3a },
+  autumn: { k: [5.5, 1.7, 0.0, 0.8], lip: 0x4e3622, ledge: 0x8a6a34 },
+  snow: { k: [4.5, 1.4, 0.95, 0.35], lip: 0xdfe8f2, ledge: 0xe8eef6 },
+  desert: { k: [4.2, 1.2, 0.55, 0.55], lip: 0xc8986a, ledge: 0xd6b07c },
+  volcanic: { k: [3.2, 2.4, 0.45, 0.6], lip: 0x241c1a, ledge: 0x4a423e },
+};
+// ramps: [how far the ruts run from the middle of their track (tiles), their width, kind (0 dirt, 1 snow, 2 flags, 3 setts,
+// 4 packed sand),
+// how much of the ground's cover keeps the crown]
+const RAMP_LOOK = { temperate: [0.3, 0.07, 0, 0.6], autumn: [0.3, 0.07, 0, 0.5], snow: [0.3, 0.08, 1, 0.8], desert: [0.3, 0.09, 4, 0.0], volcanic: [0.3, 0.06, 3, 0.0] };
+function groundMaterial(theme, shared) {
+  const L = groundLayers(theme, 1);
+  const m = new THREE.MeshStandardMaterial({ roughness: 0.93, metalness: 0 });
+  const PK = PATCH[theme] || PATCH.temperate, WK = WEAR[theme] || [1, PK[1]];
+  const U = { tAlb: { value: L.alb }, tNrm: { value: L.nrm }, tMacro: { value: macroTex() }, uSpan: { value: TILE_SPAN }, uDetail: { value: 1 },
+    uPatchK: { value: PK[0] }, uPatchCol: { value: new THREE.Color(PK[1][0] / 255, PK[1][1] / 255, PK[1][2] / 255) },
+    // (the Bloom's veins glow at night: half as much on snow, where they stood out over the pale ground like a contour map)
+    uVeinN: { value: theme === 'snow' ? 0.03 : theme === 'volcanic' ? 0.015 : 0.045 },
+    // (how strongly the Bloom's veins show over the moss: on dark volcanic ground any green reads lighter than the ground)
+    uVeinK: { value: theme === 'volcanic' ? 0.72 : theme === 'desert' ? 0.5 : 0.6 },
+    // the Bloom's own colours by theme: its moss and its veins (sRGB here, linear in the shader)
+    // (on snow the Bloom thaws the snow rather than tinting it)
+    uThaw: { value: theme === 'snow' ? 1 : 0 },
+    uBloomMoss: { value: new THREE.Color(BLOOM_C[theme] ? BLOOM_C[theme][0] : BLOOM_C.temperate[0]) }, uBloomVein: { value: new THREE.Color(BLOOM_C[theme] ? BLOOM_C[theme][1] : BLOOM_C.temperate[1]) },
+    // the cliffs by theme (GROUND_FS_MAP): beds to a tile of height, joints to a tile along the face, how much the
+    // ledges hold (snow, sand, ash), how strongly the lip shows; the lip's soil and the ledges' cover (sRGB)
+    uCliff: { value: new THREE.Vector4(...(CLIFF_LOOK[theme] || CLIFF_LOOK.temperate).k) }, uLipCol: { value: new THREE.Color((CLIFF_LOOK[theme] || CLIFF_LOOK.temperate).lip) }, uLedgeCol: { value: new THREE.Color((CLIFF_LOOK[theme] || CLIFF_LOOK.temperate).ledge) },
+    uRamp: { value: new THREE.Vector4(...(RAMP_LOOK[theme] || RAMP_LOOK.temperate)) },
+    uWearK: { value: WK[0] }, uWearCol: { value: new THREE.Color(WK[1][0] / 255, WK[1][1] / 255, WK[1][2] / 255) } };
+  m.userData.U = U;
+  m.onBeforeCompile = (sh) => {
+    Object.assign(sh.uniforms, U, shared);
+    sh.vertexShader = sh.vertexShader
+      .replace('#include <common>', '#include <common>' + GROUND_VS_PARS)
+      .replace('#include <begin_vertex>', '#include <begin_vertex>' + GROUND_VS);
+    sh.fragmentShader = sh.fragmentShader
+      .replace('#include <common>', '#include <common>' + GROUND_FS_PARS)
+      .replace('#include <map_fragment>', '').replace('#include <color_fragment>', '#include <color_fragment>' + GROUND_FS_MAP)
+      .replace('#include <normal_fragment_maps>', GROUND_FS_NORMAL)
+      .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\n roughnessFactor = mix(0.96, 0.84, vMat.z);')
+      .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>' + GROUND_FS_EMIT)
+      .replace('#include <dithering_fragment>', '#include <dithering_fragment>' + OVER_FS);
+  };
+  m.customProgramCacheKey = () => 'ground-' + theme;
+  return m;
+}
+
+// Water: depth-tinted, two scrolling ripple normals, the sky's reflection from the environment map, foam where it
+// is shallow at the shore. Lava: slow-moving crust over a glowing melt. Ice: pale, glossy, cracked.
+const WATER_VS_PARS = `attribute float aDepth; varying float vDepth; varying vec3 vWP;`;
+const WATER_VS = `vDepth = aDepth; vWP = (modelMatrix * vec4(transformed, 1.0)).xyz;`;
+const WATER_FS_PARS = `
+uniform sampler2D tWN, tMacro, tOver; uniform vec4 overRect; uniform float uTime, uNight; uniform vec3 cShallow, cDeep; uniform float uKind;
+varying float vDepth; varying vec3 vWP; vec3 wN; float wFoam; float lSeam = 0.0;`;
+const WATER_FS_MAP = `
+  float t = uTime;
+  vec2 p = vWP.xz;
+  vec4 n1 = texture2D(tWN, p * 0.19 + vec2(t * 0.021, t * 0.013));
+  vec4 n2 = texture2D(tWN, p * 0.083 + vec2(-t * 0.011, t * 0.017));
+  vec4 mac = texture2D(tMacro, p / 40.0 + vec2(t * 0.002, 0.0));
+  float dk = smoothstep(0.0, 0.9, vDepth);
+  if (uKind < 0.5) {
+    vec2 nn = (n1.xy - 0.5) * 0.9 + (n2.zw - 0.5) * 1.2;
+    wN = normalize(vec3(nn.x, 1.0, nn.y));
+    // (the shallows a darker, clearer tint over the bed, deepening in colour and in body over half a tile or more: a
+    // quick ramp drew the deep water's edge as a hard line, and a pale tint ringed every pool in milk)
+    vec3 c = mix(mix(cShallow * 0.62, cShallow, smoothstep(0.05, 0.4, vDepth)), cDeep, dk);
+    // foam only in a thin line at the water's edge, broken into flecks by two noises and drawn in and out with the
+    // lapping; the shallows clear enough to show the bed (the ground under them is drawn too), deep water opaque
+    // (the bank runs gently through the surface, so the line is drawn by depth over its first two hundredths: wider,
+    // it lay round every pool as a milky ring)
+    float sh = smoothstep(0.024, 0.004, vDepth);
+    float brk = smoothstep(0.45, 0.75, n1.z * 0.6 + mac.g * 0.7 + n2.x * 0.3 - 0.15);
+    wFoam = 0.75 * sh * brk * smoothstep(0.35, 0.8, 0.5 + 0.5 * sin(vDepth * 90.0 - t * 1.4 + mac.r * 6.0));
+    diffuseColor.rgb = mix(c, vec3(0.9, 0.93, 0.92), wFoam);
+    diffuseColor.a = clamp(0.08 + 0.3 * smoothstep(0.0, 0.25, vDepth) + 0.62 * smoothstep(0.2, 0.8, vDepth) + wFoam, 0.0, 1.0) * smoothstep(-0.02, 0.03, vDepth);
+  } else if (uKind < 1.5) {
+    // lava: molten rock flowing slowly, cooled into dark plates near the banks and here and there in the stream,
+    // the plates split by thin glowing seams
+    vec2 q = p * 0.055 + vec2(t * 0.002, t * 0.0012);
+    vec4 a = texture2D(tMacro, q), b = texture2D(tMacro, q * 2.7 - vec2(t * 0.003, 0.0)), cr = texture2D(tMacro, p * 0.11 + vec2(t * 0.001, 0.0));
+    float cool = clamp(1.0 - vDepth * 1.6, 0.0, 1.0);
+    float crust = smoothstep(0.36, 0.5, a.g * 0.55 + b.r * 0.45 + cool * 0.35);
+    float seam = smoothstep(0.02, 0.0, abs(cr.b - 0.5)) * crust;
+    float flow = 0.75 + 0.25 * sin(dot(p, vec2(0.7, 0.4)) * 2.3 - t * 0.6 + b.g * 6.0);
+    wFoam = clamp((1.0 - crust) * flow, 0.0, 1.0); lSeam = seam;
+    wN = normalize(vec3((n2.zw - 0.5) * 0.7 * crust, 1.0).xzy);
+    diffuseColor.rgb = mix(vec3(0.30, 0.07, 0.02), vec3(0.055, 0.045, 0.04), crust);
+    diffuseColor.a = 1.0;
+  } else {
+    // ice: pale and glossy, with cracks and trapped bubbles; snow drifted on it near the banks
+    vec4 c = texture2D(tMacro, p * 0.21);
+    float crack = smoothstep(0.012, 0.0, abs(c.b - 0.5)) + smoothstep(0.01, 0.0, abs(c.g - 0.47)) * 0.7;
+    float drift = smoothstep(0.35, 0.0, vDepth + (c.r - 0.5) * 0.3);
+    wN = normalize(vec3((n2.zw - 0.5) * 0.15, 1.0).xzy);
+    wFoam = 0.0;
+    diffuseColor.rgb = mix(mix(cShallow, cDeep, dk * 0.7) * (1.0 - crack * 0.35), vec3(0.93, 0.96, 1.0), drift);
+    diffuseColor.a = 1.0;
+  }`;
+const WATER_FS_NORMAL = `normal = normalize((viewMatrix * vec4(wN, 0.0)).xyz);`;
+const WATER_FS_EMIT = `if (uKind > 0.5 && uKind < 1.5) totalEmissiveRadiance += (vec3(0.55, 0.075, 0.008) * wFoam * (0.6 + 0.4 * wFoam) + vec3(0.9, 0.3, 0.04) * lSeam) * (0.9 + 0.15 * sin(uTime * 0.9 + vWP.x * 0.3));`;
+
+function waterMaterial(kind, PT, shared) {
+  const k = kind === 'lava' ? 1 : kind === 'ice' ? 2 : 0;
+  const c = (a) => new THREE.Color().setRGB(a[0] / 255, a[1] / 255, a[2] / 255, THREE.SRGBColorSpace);
+  const m = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: k === 0 ? 0.04 : k === 1 ? 0.85 : 0.18, metalness: 0, transparent: k === 0, depthWrite: true });
+  const U = { tWN: { value: waterNormals() }, tMacro: { value: macroTex() }, cShallow: { value: c(PT.shallow) }, cDeep: { value: c(PT.deep) }, uKind: { value: k } };
+  m.onBeforeCompile = (sh) => {
+    Object.assign(sh.uniforms, U, shared);
+    sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\n' + WATER_VS_PARS).replace('#include <begin_vertex>', '#include <begin_vertex>\n' + WATER_VS);
+    sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\n' + WATER_FS_PARS)
+      .replace('#include <map_fragment>', WATER_FS_MAP).replace('#include <normal_fragment_maps>', WATER_FS_NORMAL)
+      .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\n' + WATER_FS_EMIT)
+      .replace('#include <dithering_fragment>', '#include <dithering_fragment>' + OVER_FS);
+  };
+  m.customProgramCacheKey = () => 'water-' + k;
+  return m;
+}
+
+// ---------------------------------------------------------------- the terrain object
+// the field and painting in a worker (null if workers fail: makeTerrain then works them out itself)
+export function fieldInWorker(map, extra = {}) {
+  return new Promise((res) => {
+    let w; try { w = new Worker(new URL('./terrain_worker.js', import.meta.url), { type: 'module' }); } catch (e) { return res(null); }
+    const plain = { w: map.w, h: map.h, ter: Array.from(map.ter), lev: Array.from(map.lev), theme: map.theme, seed: map.seed };
+    w.onmessage = (e) => { w.terminate(); res(e.data); };
+    w.onerror = (e) => { e.preventDefault && e.preventDefault(); w.terminate(); res(null); };
+    w.postMessage({ map: plain, extra: { roads: extra.roads, tracks: extra.tracks } });
+  });
+}
+// The ground's mesh, simplified: a right-triangulated irregular network (after Evans, Kirkpatrick and Townsend, as
+// mapbox's martini builds it) over the height nodes, padded to a square of 2^k + 1. A node may be dropped when the
+// surface without it is within GROUND_ERR (tiles) of its height, counting also how far the cliff roughening moved it
+// sideways (a dropped node's ragged rim would go straight); every error is carried up to the triangles that depend on
+// it, so the mesh never cracks. A triangle reaching past the map's edge is always split, and one wholly past it
+// dropped; none is larger than a mesh chunk (CHN nodes), so each lies in one chunk. Where the grid is kept whole (cliff
+// faces, ramps, banks) each square is cut along the diagonal the full grid uses (diag), as heightAt() follows it.
+// Returns [[i0, j0, node indices of the triangles], ...] per chunk.
+export const GROUND_ERR = 0.012;
+const CHN = 64;
+function simplify(F, PX, PZ, diag) {
+  const { nw, nh, H } = F;
+  let S = 1; while (S < Math.max(nw - 1, nh - 1)) S *= 2;
+  const G = S + 1, err = new Float32Array(G * G);
+  const hAt = (x, y) => H[Math.min(nh - 1, y) * nw + Math.min(nw - 1, x)];
+  // (sideways shift of a node by the roughening, counted as error)
+  for (let y = 0; y < nh; y++) for (let x = 0; x < nw; x++) { const q = y * nw + x, d = Math.hypot(PX[q] - x / Q, PZ[q] - y / Q); if (d > 1e-4) err[y * G + x] = d; }
+  // the triangles bottom-up (finest first): triangle id t > 1 has children 2t and 2t + 1
+  const nTri = S * S * 2 - 2, nPar = nTri - S * S;
+  const tc = new Int32Array(4);
+  const coords = (i) => {
+    let id = i + 2, ax = 0, ay = 0, bx = 0, by = 0, cx = 0, cy = 0;
+    if (id & 1) { bx = by = cx = S; } else { ax = ay = cy = S; }
+    while ((id >>= 1) > 1) {
+      const mx = (ax + bx) >> 1, my = (ay + by) >> 1;
+      if (id & 1) { bx = ax; by = ay; ax = cx; ay = cy; } else { ax = bx; ay = by; bx = cx; by = cy; }
+      cx = mx; cy = my;
+    }
+    tc[0] = ax; tc[1] = ay; tc[2] = bx; tc[3] = by;
+  };
+  for (let i = nTri - 1; i >= 0; i--) {
+    coords(i);
+    const ax = tc[0], ay = tc[1], bx = tc[2], by = tc[3], mx = (ax + bx) >> 1, my = (ay + by) >> 1, cx = mx + my - ay, cy = my + ax - mx;
+    // (wholly past the map's edge: nothing to draw, no error)
+    if (Math.min(ax, bx, cx) > nw - 1 || Math.min(ay, by, cy) > nh - 1) continue;
+    const m = my * G + mx;
+    let e = Math.abs((hAt(ax, ay) + hAt(bx, by)) / 2 - hAt(mx, my));
+    if (Math.max(ax, bx, cx) > nw - 1 || Math.max(ay, by, cy) > nh - 1) e = Infinity;
+    if (e > err[m]) err[m] = e;
+    if (i < nPar) {
+      const l = ((ay + cy) >> 1) * G + ((ax + cx) >> 1), r = ((by + cy) >> 1) * G + ((bx + cx) >> 1);
+      if (err[l] > err[m]) err[m] = err[l];
+      if (err[r] > err[m]) err[m] = err[r];
+    }
+  }
+  const nxC = Math.ceil((nw - 1) / CHN), nzC = Math.ceil((nh - 1) / CHN), out = Array.from({ length: nxC * nzC }, () => []);
+  const full = new Uint8Array(nw * nh);
+  const emit = (ax, ay, bx, by, cx, cy) => {
+    if (Math.max(ax, bx, cx) > nw - 1 || Math.max(ay, by, cy) > nh - 1) return;
+    // a half of a grid square: the square is laid whole afterwards, cut along its own diagonal
+    if (Math.abs(ax - cx) + Math.abs(ay - cy) === 1) { full[Math.min(ax, bx, cx) + Math.min(ay, by, cy) * nw] = 1; return; }
+    const k = Math.floor((ax + bx + cx) / 3 / CHN) + Math.floor((ay + by + cy) / 3 / CHN) * nxC;
+    // (counter-clockwise seen from above, as the full grid's triangles: x east, z south)
+    const L = out[k], a = ay * nw + ax, b = by * nw + bx, c = cy * nw + cx;
+    if ((bx - ax) * (cy - ay) - (by - ay) * (cx - ax) > 0) L.push(a, c, b); else L.push(a, b, c);
+  };
+  const walk = (ax, ay, bx, by, cx, cy) => {
+    const mx = (ax + bx) >> 1, my = (ay + by) >> 1;
+    if (Math.abs(ax - cx) + Math.abs(ay - cy) > 1 && (Math.max(Math.abs(ax - bx), Math.abs(ay - by)) > CHN || err[my * G + mx] > GROUND_ERR)) {
+      walk(cx, cy, ax, ay, mx, my); walk(bx, by, cx, cy, mx, my);
+    } else emit(ax, ay, bx, by, cx, cy);
+  };
+  walk(0, 0, S, S, S, 0); walk(S, S, 0, 0, 0, S);
+  for (let j = 0; j < nh - 1; j++) for (let i = 0; i < nw - 1; i++) {
+    if (!full[j * nw + i]) continue;
+    const L = out[Math.floor((i + 0.5) / CHN) + Math.floor((j + 0.5) / CHN) * nxC], a = j * nw + i, b = a + 1, c = a + nw, d = c + 1;
+    if (diag[a]) L.push(a, c, b, b, c, d); else L.push(a, d, b, a, c, d);
+  }
+  return out.map((tri, k) => [(k % nxC) * CHN, Math.floor(k / nxC) * CHN, tri]).filter((c) => c[2].length);
+}
+
+export function makeTerrain(stage, map, extra = {}) {
+  const t0 = performance.now();
+  const theme = themeOf(map.theme), PT = P[theme];
+  const pre = extra.pre, bridges = pre ? pre.bridges : findBridges(map, extra.tracks || map.tracks);
+  const F = pre ? pre.F : buildField(map, bridges), { w, h, nw, nh, N, H } = F;
+  // the walkable surface: the ground, the water's surface over water, and bridge decks
+  const surf = Float32Array.from(H);
+  for (let q = 0; q < N; q++) if (F.wY[q] > -50 && F.wY[q] > surf[q]) surf[q] = F.wY[q];
+  for (const b of bridges) {
+    const i0 = Math.max(0, Math.floor((b.cx - 9) * Q)), i1 = Math.min(nw - 1, Math.ceil((b.cx + 9) * Q));
+    const j0 = Math.max(0, Math.floor((b.cy - 9) * Q)), j1 = Math.min(nh - 1, Math.ceil((b.cy + 9) * Q));
+    for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) {
+      const x = i / Q, y = j / Q, p = (x - b.cx) * b.ux + (y - b.cy) * b.uy, s = -(x - b.cx) * b.uy + (y - b.cy) * b.ux;
+      if (p < b.a0 || p > b.a1 || s < b.b0 - 0.05 || s > b.b1 + 0.05) continue;
+      const q = j * nw + i;
+      surf[q] = Math.max(surf[q], deckY(b, x, y));
+    }
+  }
+  let hMin = 1e9, hMax = -1e9;
+  for (let q = 0; q < N; q++) { hMin = Math.min(hMin, H[q]); hMax = Math.max(hMax, surf[q]); }
+  // heightAt: the walkable surface at a point (tiles), bilinear between the nodes, as the mesh is drawn
+  const heightAt = (x, z) => {
+    let u = x * Q, v = z * Q;
+    u = u < 0 ? 0 : u > nw - 1.0001 ? nw - 1.0001 : u; v = v < 0 ? 0 : v > nh - 1.0001 ? nh - 1.0001 : v;
+    const i = u | 0, j = v | 0, fx = u - i, fy = v - j, k = j * nw + i;
+    // the same diagonal split as the mesh's triangles, so a point is on the drawn surface exactly
+    const a = surf[k], b = surf[k + 1], c = surf[k + nw], d = surf[k + nw + 1];
+    if (diag[k]) return fx + fy <= 1 ? a + (b - a) * fx + (c - a) * fy : d + (c - d) * (1 - fx) + (b - d) * (1 - fy);
+    return fx >= fy ? a + (b - a) * fx + (d - b) * fy : a + (c - a) * fy + (d - c) * fx;
+  };
+  // which diagonal each quad is cut along (the one whose ends are nearer in height: cliffs keep crisp edges)
+  const diag = new Uint8Array(N);
+  for (let j = 0; j < nh - 1; j++) for (let i = 0; i < nw - 1; i++) {
+    const k = j * nw + i;
+    diag[k] = Math.abs(H[k + 1] - H[k + nw]) < Math.abs(H[k] - H[k + nw + 1]) ? 1 : 0;
+  }
+  // the coarse height round a point, for the camera (no bobbing over cliffs)
+  const CS = 4, cw = Math.ceil(w / CS), chh = Math.ceil(h / CS), coarse = new Float32Array(cw * chh);
+  for (let cy = 0; cy < chh; cy++) for (let cx = 0; cx < cw; cx++) {
+    let s = 0, n = 0;
+    for (let y = cy * CS * Q; y < Math.min(nh, (cy + 1) * CS * Q); y += Q) for (let x = cx * CS * Q; x < Math.min(nw, (cx + 1) * CS * Q); x += Q) { s += surf[y * nw + x]; n++; }
+    coarse[cy * cw + cx] = n ? s / n : 0;
+  }
+  const coarseAt = (x, z) => {
+    let u = x / CS - 0.5, v = z / CS - 0.5; u = clamp(u, 0, cw - 1.001); v = clamp(v, 0, chh - 1.001);
+    const i = u | 0, j = v | 0, fx = u - i, fy = v - j, k = j * cw + i, i1 = Math.min(cw - 1, i + 1), j1 = Math.min(chh - 1, j + 1);
+    const a = coarse[k], b = coarse[j * cw + i1], c = coarse[j1 * cw + i], d = coarse[j1 * cw + i1];
+    return a + (b - a) * fx + (c - a) * fy + (a - b - c + d) * fx * fy;
+  };
+
+  const tField = performance.now();
+  const paint = pre ? pre.paint : paintGround(map, F, theme, extra);
+  const tPaint = performance.now();
+
+  // final vertex positions: cliff faces roughened sideways (along the slope's fall line and across it), so a rim is
+  // a ragged rock edge rather than a smooth curve
+  const PX = new Float32Array(N), PZ = new Float32Array(N);
+  const ns = (map.seed | 0) % 9973;
+  for (let j = 0; j < nh; j++) for (let i = 0; i < nw; i++) {
+    const q = j * nw + i;
+    let x = i / Q, z = j / Q;
+    const b = F.band[q];
+    if (b > 0.05 && i > 0 && j > 0 && i < nw - 1 && j < nh - 1) {
+      const gx = (H[q + 1] - H[q - 1]), gz = (H[q + nw] - H[q - nw]), gl = Math.hypot(gx, gz);
+      if (gl > 1e-4) {
+        const n1 = fbm(x * 1.1, z * 1.1 + H[q] * 0.7, ns + 101, 3) - 0.5, n2 = fbm(x * 2.3 + 9, z * 2.3, ns + 103, 2) - 0.5;
+        const k = b * 0.55 / Q;
+        x += (-gx / gl) * n1 * k * 2.2 + (gz / gl) * n2 * k * 1.4;
+        z += (-gz / gl) * n1 * k * 2.2 + (-gx / gl) * n2 * k * 1.4;
+      }
+    }
+    PX[q] = x; PZ[q] = z;
+  }
+  // normals from the final positions, over the whole grid (no seams between chunks)
+  const NX = new Float32Array(N), NY = new Float32Array(N), NZ = new Float32Array(N);
+  for (let j = 0; j < nh; j++) for (let i = 0; i < nw; i++) {
+    const q = j * nw + i, l = j * nw + Math.max(0, i - 1), r = j * nw + Math.min(nw - 1, i + 1), u = Math.max(0, j - 1) * nw + i, d = Math.min(nh - 1, j + 1) * nw + i;
+    const ax = PX[r] - PX[l], ay = H[r] - H[l], az = PZ[r] - PZ[l], bx = PX[d] - PX[u], by = H[d] - H[u], bz = PZ[d] - PZ[u];
+    let nx = ay * bz - az * by, ny = az * bx - ax * bz, nz = ax * by - ay * bx;
+    if (ny < 0) { nx = -nx; ny = -ny; nz = -nz; }
+    const ln = Math.hypot(nx, ny, nz) || 1; NX[q] = nx / ln; NY[q] = ny / ln; NZ[q] = nz / ln;
+  }
+
+  const group = new THREE.Group(); group.name = 'terrain';
+  const shared = Object.assign({ tBloom: { value: null }, tVein: { value: null }, tWear: { value: null }, mapSize: { value: new THREE.Vector2(w, h) }, uNight: stage.night, uTime: stage.time }, extra.overlay || overlayUniforms());
+  const gMat = groundMaterial(theme, shared);
+  // the node textures (sampled by grid coordinate, linear between nodes, as the old vertex attributes interpolated)
+  const nodeTex = (data) => { const t = new THREE.DataTexture(data, nw, nh, THREE.RGBAFormat); t.minFilter = t.magFilter = THREE.LinearFilter; t.needsUpdate = true; return t; };
+  const nrm8 = new Uint8Array(N * 4);
+  for (let q = 0; q < N; q++) { nrm8[q * 4] = Math.round((NX[q] * 0.5 + 0.5) * 255); nrm8[q * 4 + 1] = Math.round((NY[q] * 0.5 + 0.5) * 255); nrm8[q * 4 + 2] = Math.round((NZ[q] * 0.5 + 0.5) * 255); nrm8[q * 4 + 3] = 255; }
+  // the cliffs' profile per node (r: 0 at the foot to 1 at the rim; g: 1 on the face, fading out over a few nodes onto
+  // the ground above and below, which takes the rim's or the foot's end of the profile), for the face's beds, the turf
+  // breaking off at the lip and the talus at the foot (GROUND_FS_MAP); not onto a ramp's road
+  const cl8 = new Uint8Array(N * 4);
+  { const prof = F.prof, sv = new Float32Array(N).fill(-1), dd = new Uint8Array(N).fill(255); let front = [];
+    if (prof) for (let q = 0; q < N; q++) if (prof[q] >= 0) { sv[q] = prof[q]; dd[q] = 0; front.push(q); }
+    for (let d = 1; d <= 4 && front.length; d++) {
+      const nx = [];
+      for (const q of front) { const i = q % nw, j = (q / nw) | 0;
+        for (const [di, dj] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) { const a = i + di, b = j + dj; if (a < 0 || b < 0 || a >= nw || b >= nh) continue; const u = b * nw + a; if (dd[u] !== 255 || F.rampK[u] > 0.3) continue;
+          dd[u] = d; sv[u] = H[u] >= H[q] ? 1 : 0; nx.push(u); } }
+      front = nx;
+    }
+    for (let q = 0; q < N; q++) { cl8[q * 4] = sv[q] < 0 ? 128 : Math.round(sv[q] * 255); cl8[q * 4 + 1] = dd[q] === 255 ? 0 : Math.round(255 * (1 - dd[q] / 5)); }
+    // (b, a: how far from the middle of a ramp road's nearest wheel track (0 to 2 tiles), and how much road there is:
+    // the ramp's own blend, ending at its verges)
+    const rx = F.rampX, rd = F.rampD;
+    for (let q = 0; q < N; q++) { const v = rx ? rx[q] : NaN, ok = !Number.isNaN(v); cl8[q * 4 + 2] = ok ? Math.round(clamp(rd[q] / 2) * 255) : 255; cl8[q * 4 + 3] = ok ? Math.round(clamp(F.rampK[q] * 1.25) * (1 - sstep(0.85, 1.08, Math.abs(v))) * 255) : 0; } }
+  Object.assign(shared, { tGCol: { value: nodeTex(paint.col) }, tGMat: { value: nodeTex(paint.mat) }, tGNrm: { value: nodeTex(nrm8) }, tGCliff: { value: nodeTex(cl8) }, gridSize: { value: new THREE.Vector2(nw, nh) } });
+  const chunks = [];
+  // (drawn in meshes of 2 x 2 chunks: a draw call costs the frame far more than the few thousand triangles a coarser
+  // cull lets through, and this halves the ground's calls in the main pass and in the shadow pass)
+  const groups = new Map();
+  for (const [i0, j0, tri] of simplify(F, PX, PZ, diag)) {
+    const k = Math.floor(i0 / (2 * CHN)) + ',' + Math.floor(j0 / (2 * CHN)), g = groups.get(k);
+    if (!g) groups.set(k, [i0 - (i0 % (2 * CHN)), j0 - (j0 % (2 * CHN)), tri]); else g[2] = g[2].concat(tri);
+  }
+  for (const [i0, j0, tri] of groups.values()) {
+    // the chunk's own vertices (the grid nodes its triangles use)
+    const vid = new Map(), ids = [];
+    const idx = new (tri.length > 65535 ? Uint32Array : Uint16Array)(tri.length);
+    for (let k = 0; k < tri.length; k++) { const q = tri[k]; let v = vid.get(q); if (v === undefined) { v = ids.length; vid.set(q, v); ids.push(q); } idx[k] = v; }
+    const n = ids.length, pos = new Float32Array(n * 3), nor = new Float32Array(n * 3), gr = new Float32Array(n * 2);
+    ids.forEach((q, v) => {
+      pos[v * 3] = PX[q]; pos[v * 3 + 1] = H[q]; pos[v * 3 + 2] = PZ[q];
+      nor[v * 3] = NX[q]; nor[v * 3 + 1] = NY[q]; nor[v * 3 + 2] = NZ[q];
+      gr[v * 2] = q % nw; gr[v * 2 + 1] = (q / nw) | 0;
+    });
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+    g.setAttribute('normal', new THREE.BufferAttribute(nor, 3));
+    g.setAttribute('aG', new THREE.BufferAttribute(gr, 2));
+    g.setIndex(new THREE.BufferAttribute(idx, 1));
+    g.computeBoundingBox(); g.computeBoundingSphere();
+    const mesh = new THREE.Mesh(g, gMat);
+    // (only ground with relief casts: a gentle swell shades itself through its normals, and the shadow pass is the
+    //  frame's biggest triangle bill)
+    mesh.receiveShadow = true; mesh.castShadow = g.boundingBox.max.y - g.boundingBox.min.y > 0.5;
+    mesh.matrixAutoUpdate = false;
+    mesh.userData.chunk = [i0, j0];
+    group.add(mesh); chunks.push(mesh);
+  }
+
+  const nxC = Math.ceil(w / CH), nzC = Math.ceil(h / CH);
+  // ---- water, lava or ice: one mesh per chunk over its wet quads
+  const wMat = waterMaterial(PT.water, PT, shared);
+  const waters = [];
+  for (let cz = 0; cz < nzC; cz++) for (let cx = 0; cx < nxC; cx++) {
+    const i0 = cx * CH * Q, j0 = cz * CH * Q, i1 = Math.min(nw - 1, (cx + 1) * CH * Q), j1 = Math.min(nh - 1, (cz + 1) * CH * Q);
+    const pos = [], dep = [], idx = [], map2 = new Map();
+    const vert = (i, j) => {
+      const q = j * nw + i; let v = map2.get(q);
+      if (v === undefined) { v = pos.length / 3; map2.set(q, v); const y = F.wY[q]; pos.push(i / Q, y, j / Q); dep.push(y - H[q]); }
+      return v;
+    };
+    for (let j = j0; j < j1; j++) for (let i = i0; i < i1; i++) {
+      const q = j * nw + i;
+      if (!(F.wY[q] > -50 && F.wY[q + 1] > -50 && F.wY[q + nw] > -50 && F.wY[q + nw + 1] > -50)) continue;
+      // (a quad is kept while any corner is under the surface: its dry corners fade out, and the ground in front hides
+      // the rest, so the edge is the bank's curve; a quad wholly above the bank is dropped)
+      if (Math.max(F.wY[q] - H[q], F.wY[q + 1] - H[q + 1], F.wY[q + nw] - H[q + nw], F.wY[q + nw + 1] - H[q + nw + 1]) < -0.02 && F.mWat[q] === 0) continue;
+      const a = vert(i, j), b = vert(i + 1, j), c = vert(i, j + 1), d = vert(i + 1, j + 1);
+      idx.push(a, c, b, b, c, d);
+    }
+    if (!idx.length) continue;
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+    g.setAttribute('normal', new THREE.Float32BufferAttribute(new Float32Array(pos.length).map((_, k) => k % 3 === 1 ? 1 : 0), 3));
+    g.setAttribute('aDepth', new THREE.Float32BufferAttribute(dep, 1));
+    g.setIndex(idx); g.computeBoundingSphere();
+    const mesh = new THREE.Mesh(g, wMat);
+    mesh.receiveShadow = true; mesh.renderOrder = 2;
+    group.add(mesh); waters.push(mesh);
+  }
+
+  // ---- bridges
+  // (the environment art's bridges: built along x over their span, deck top at 0.15, turned onto the crossing. The
+  // span is the river's width under it, banks to banks; past them the ground is an embanked road up to the deck
+  // (terrain_field.js), which the bridge's abutments and wing walls hold)
+  const bridgeGroup = new THREE.Group();
+  for (const b of bridges) {
+    const s0 = Math.max(b.a0, b.wa0 - 0.3), s1 = Math.min(b.a1, b.wa1 + 0.3), span = s1 - s0, width = b.b1 - b.b0, g = new THREE.Group();
+    for (const part of buildBridge(PT.bridge, theme, span, width, 0)) g.add(dress(new THREE.Mesh(part.geometry, part.material), part));
+    const pm = (s0 + s1) / 2, sm = (b.b0 + b.b1) / 2;
+    g.position.set(b.cx + b.ux * pm - b.uy * sm, (b.y0 + b.y1) / 2 - 0.15, b.cy + b.uy * pm + b.ux * sm);
+    g.rotation.y = Math.atan2(-b.uy, b.ux);
+    bridgeGroup.add(g);
+  }
+  group.add(bridgeGroup);
+
+  // Beyond the map's edge: a skirt of ground 20 tiles wide, the map's own land mirrored across the edge (painting and
+  // layers read from the mirrored node, heights smoothed more the farther out), one node a tile, joined to the edge's
+  // full row of nodes without cracks (about 24k triangles on a 128-tile map). The fog pass fades it into the hour's
+  // haze over its first 16 tiles (stage.js FOG_FS), so the camera at the edge sees the land go on into the air, not a
+  // slab ending in black. It throws no shadow.
+  {
+    const SK = 20, E = SK * Q, mir = (i, n) => i < 0 ? -i : i > n - 1 ? 2 * (n - 1) - i : i;
+    const B = 16, nbx = Math.ceil((w + 2 * SK) / B), buckets = new Map();
+    // (the heights smoothed more the farther out, over a square up to 8 tiles round the mirrored node: a cliff
+    // mirrored as it is stood out as a bare stepped face, with no rocks on it)
+    const skirtY = (i, j) => {
+      const mi = mir(i, nw), mj = mir(j, nh);
+      if (i === mi && j === mj) return H[mj * nw + mi];
+      const dx = Math.max(-i, i - (nw - 1), 0), dz = Math.max(-j, j - (nh - 1), 0), R = Math.min(8, Math.ceil(Math.hypot(dx, dz) / Q));
+      let sum = 0, cnt = 0;
+      for (let b = -R; b <= R; b++) for (let a = -R; a <= R; a++) { sum += H[mir(mj + b * Q, nh) * nw + mir(mi + a * Q, nw)]; cnt++; }
+      return sum / cnt;
+    };
+    const verts = (bk) => { let v = buckets.get(bk); if (!v) buckets.set(bk, v = { pos: [], nor: [], gr: [], idx: [], on: [], map: new Map() }); return v; };
+    const node = (V, i, j) => {
+      const key = i + ',' + j; let k = V.map.get(key); if (k !== undefined) return k;
+      const mi = mir(i, nw), mj = mir(j, nh), q = mj * nw + mi, onMap = i === mi && j === mj;
+      k = V.pos.length / 3; V.map.set(key, k);
+      const y = skirtY(i, j);
+      V.pos.push(onMap ? PX[q] : i / Q, y, onMap ? PZ[q] : j / Q);
+      V.on.push(onMap ? 1 : 0);
+      V.nor.push(NX[q] * (i === mi ? 1 : -1), NY[q], NZ[q] * (j === mj ? 1 : -1)); V.gr.push(mi, mj);
+      return k;
+    };
+    const tri = (V, a, b, c) => {
+      // (counter-clockwise from above, as the ground's own triangles)
+      const ax = V.pos[a * 3], az = V.pos[a * 3 + 2], bx = V.pos[b * 3], bz = V.pos[b * 3 + 2], cx = V.pos[c * 3], cz = V.pos[c * 3 + 2];
+      if ((bx - ax) * (cz - az) - (bz - az) * (cx - ax) > 0) V.idx.push(a, c, b); else V.idx.push(a, b, c);
+    };
+    for (let j0 = -E; j0 < nh - 1 + E; j0 += Q) for (let i0 = -E; i0 < nw - 1 + E; i0 += Q) {
+      const i1 = i0 + Q, j1 = j0 + Q;
+      if (i0 >= 0 && i1 <= nw - 1 && j0 >= 0 && j1 <= nh - 1) continue;          // (on the map)
+      const V = verts(Math.floor((i0 / Q + SK) / B) + Math.floor((j0 / Q + SK) / B) * nbx);
+      // a cell touching the map along one side: fanned to that side's every node
+      let edge = null;
+      if (i0 >= 0 && i1 <= nw - 1 && j1 === 0) edge = { e: (t) => [i0 + t, 0], o: [[i0, j0], [i1, j0]] };
+      else if (i0 >= 0 && i1 <= nw - 1 && j0 === nh - 1) edge = { e: (t) => [i0 + t, nh - 1], o: [[i0, j1], [i1, j1]] };
+      else if (j0 >= 0 && j1 <= nh - 1 && i1 === 0) edge = { e: (t) => [0, j0 + t], o: [[i0, j0], [i0, j1]] };
+      else if (j0 >= 0 && j1 <= nh - 1 && i0 === nw - 1) edge = { e: (t) => [nw - 1, j0 + t], o: [[i1, j0], [i1, j1]] };
+      if (edge) {
+        const f0 = node(V, ...edge.o[0]), f1 = node(V, ...edge.o[1]), h = Q >> 1;
+        for (let t = 0; t < Q; t++) tri(V, t < h ? f0 : f1, node(V, ...edge.e(t)), node(V, ...edge.e(t + 1)));
+        tri(V, f0, f1, node(V, ...edge.e(h)));
+        continue;
+      }
+      const a = node(V, i0, j0), b2 = node(V, i1, j0), c = node(V, i0, j1), d = node(V, i1, j1);
+      tri(V, a, b2, d); tri(V, a, d, c);
+    }
+    for (const V of buckets.values()) {
+      const g = new THREE.BufferGeometry();
+      g.setAttribute('position', new THREE.Float32BufferAttribute(V.pos, 3));
+      g.setAttribute('normal', new THREE.Float32BufferAttribute(V.nor, 3));
+      g.setAttribute('aG', new THREE.Float32BufferAttribute(V.gr, 2));
+      g.setIndex(V.idx);
+      // (normals of the smoothed land worked out from it; the edge's own nodes keep the map's, so the seam does not show)
+      g.computeVertexNormals();
+      const na = g.attributes.normal;
+      for (let v = 0; v < V.on.length; v++) if (V.on[v]) na.setXYZ(v, V.nor[v * 3], V.nor[v * 3 + 1], V.nor[v * 3 + 2]);
+      g.computeBoundingBox(); g.computeBoundingSphere();
+      const m = new THREE.Mesh(g, gMat); m.receiveShadow = true; m.castShadow = false; m.name = 'skirt';
+      group.add(m);
+    }
+    // the water goes on over the skirt as the land does, mirrored, one node a tile (a sea or river at the map's edge
+    // stopped there, and past it the camera saw the mirrored bed, dark and dry, as a black wedge)
+    const wp = [], wd = [], wi = [], wm = new Map();
+    const wv = (i, j) => {
+      const key = i + ',' + j; let k = wm.get(key); if (k !== undefined) return k;
+      const q = mir(j, nh) * nw + mir(i, nw), y = F.wY[q];
+      k = wp.length / 3; wm.set(key, k); wp.push(i / Q, y, j / Q); wd.push(y - skirtY(i, j));
+      return k;
+    };
+    const wet = (i, j) => F.wY[mir(j, nh) * nw + mir(i, nw)] > -50;
+    for (let j0 = -E; j0 < nh - 1 + E; j0 += Q) for (let i0 = -E; i0 < nw - 1 + E; i0 += Q) {
+      const i1 = i0 + Q, j1 = j0 + Q;
+      if (i0 >= 0 && i1 <= nw - 1 && j0 >= 0 && j1 <= nh - 1) continue;
+      if (!(wet(i0, j0) && wet(i1, j0) && wet(i0, j1) && wet(i1, j1))) continue;
+      const a = wv(i0, j0), b2 = wv(i1, j0), c = wv(i0, j1), d = wv(i1, j1);
+      if (Math.max(wd[a], wd[b2], wd[c], wd[d]) < -0.02) continue;
+      wi.push(a, c, b2, b2, c, d);
+    }
+    if (wi.length) {
+      const g = new THREE.BufferGeometry();
+      g.setAttribute('position', new THREE.Float32BufferAttribute(wp, 3));
+      g.setAttribute('normal', new THREE.Float32BufferAttribute(new Float32Array(wp.length).map((_, k) => k % 3 === 1 ? 1 : 0), 3));
+      g.setAttribute('aDepth', new THREE.Float32BufferAttribute(wd, 1));
+      g.setIndex(wi); g.computeBoundingSphere();
+      const m = new THREE.Mesh(g, wMat); m.receiveShadow = true; m.renderOrder = 2; m.name = 'skirt-water';
+      group.add(m); waters.push(m);
+    }
+  }
+  // under everything, a dark apron so the view never shows the void
+  {
+    const g = new THREE.PlaneGeometry(w + 400, h + 400); g.rotateX(-Math.PI / 2); g.translate(w / 2, -0.2, h / 2);
+    const apron = new THREE.Mesh(g, new THREE.MeshStandardMaterial({ color: 0x0c0a08, roughness: 1 }));
+    apron.receiveShadow = false; group.add(apron);
+  }
+  // (nothing of the ground moves: its matrices are worked out once, not every frame)
+  group.updateMatrixWorld(true); group.traverse((o) => { o.matrixAutoUpdate = false; });
+  stage.scene.add(group);
+
+  // the Bloom: eased presence and depth per tile, and the veins (bloom.js)
+  const BL = makeBloom(w, h);
+  shared.tBloom.value = BL.tex; shared.tVein.value = BL.vtex;
+  const wearData = new Uint8Array(w * h), wearTex = new THREE.DataTexture(wearData, w, h, THREE.RedFormat);
+  wearTex.minFilter = wearTex.magFilter = THREE.LinearFilter; wearTex.needsUpdate = true;
+  shared.tWear.value = wearTex;
+
+  const times = pre ? Object.assign({ mesh: performance.now() - tPaint }, pre.times) : { field: tField - t0, paint: tPaint - tField, mesh: performance.now() - tPaint };
+  let tris = 0; for (const c of chunks) tris += c.geometry.index.count / 3;
+  return {
+    group, chunks, waters, bridges, F, theme, PT, heightAt, coarseAt, hMin, hMax, times, tris, shared, surf,
+    groundY: (x, z) => {                     // the ground itself (under water: its bed), bilinear
+      let u = clamp(x * Q, 0, nw - 1.0001), v = clamp(z * Q, 0, nh - 1.0001); const i = u | 0, j = v | 0, fx = u - i, fy = v - j, k = j * nw + i;
+      return H[k] + (H[k + 1] - H[k]) * fx + (H[k + nw] - H[k]) * fy + (H[k] - H[k + 1] - H[k + nw] + H[k + nw + 1]) * fx * fy;
+    },
+    // what the ground is at a point (for effects: dust, splashes, footprints): grass, sand, snow, ash, dirt, gravel,
+    // rock, water, lava, ice or bridge
+    surfaceAt(x, z) {
+      const tx = Math.floor(x), tz = Math.floor(z);
+      if (tx < 0 || tz < 0 || tx >= w || tz >= h) return 'dirt';
+      const tt = map.ter[tz * w + tx];
+      if (tt === BRIDGE) return 'bridge';
+      if (tt === WATER) return PT.water;
+      const q = (Math.round(clamp(z, 0, h) * Q) * nw + Math.round(clamp(x, 0, w) * Q)) * 4, m = paint.mat;
+      if (m[q + 2] > 128) return 'rock';
+      if (m[q + 1] > 102) return 'dirt';
+      if (m[q + 3] > 102) return 'gravel';
+      // (snow the Bloom has thawed, a tile or more inside its patch: mud, so prints there are dark prints in the
+      // earth, not snow prints over it)
+      if (theme === 'snow' && BL.cur[tz * w + tx] > 0.5 && BL.tex.image.data[(tz * w + tx) * 2 + 1] > 60) return 'mud';
+      return GROUND_NAME[theme];
+    },
+    // the buildings' footprints [x0, y0, x1, y1] (tiles): worn under them and fading out over two tiles round them
+    setWear(list) {
+      wearData.fill(0);
+      for (const [x0, y0, x1, y1] of list) {
+        for (let y = Math.max(0, Math.floor(y0 - 2.5)); y < Math.min(h, Math.ceil(y1 + 2.5)); y++) for (let x = Math.max(0, Math.floor(x0 - 2.5)); x < Math.min(w, Math.ceil(x1 + 2.5)); x++) {
+          const dx = Math.max(x0 - x - 0.5, 0, x + 0.5 - x1), dy = Math.max(y0 - y - 0.5, 0, y + 0.5 - y1), d = Math.hypot(dx, dy);
+          const v = Math.round(255 * clamp(1 - d / 2.5) * (map.ter[y * w + x] === 0 || map.ter[y * w + x] === 4 ? 1 : 0));
+          if (v > wearData[y * w + x]) wearData[y * w + x] = v;
+        }
+      }
+      wearTex.needsUpdate = true;
+    },
+    setBloom(arr) { BL.setGrid(arr); },
+    // the buildings that spread the Bloom: [[id, x, z, half size, reach]] (tiles), for its veins; and the easing, each frame
+    setBloomSources(list, blocked) { BL.setSources(list, blocked); },
+    bloomTick(dt) { BL.tick(dt); },
+    bloomCur() { return BL.cur; }, bloomBusy() { return BL.busy(); },
+    dispose() {
+      stage.scene.remove(group);
+      group.traverse((o) => { if (o.geometry) o.geometry.dispose(); });
+      gMat.dispose(); wMat.dispose(); BL.dispose(); wearTex.dispose();
+      for (const k of ['tGCol', 'tGMat', 'tGNrm', 'tGCliff']) shared[k].value.dispose();
+    },
+  };
+}
+
+// texture coordinates from the world position (boxes are small and many: their own UVs would stretch)
+function worldUV(g) {
+  const p = g.attributes.position, n = g.attributes.normal, uv = new Float32Array(p.count * 2);
+  for (let i = 0; i < p.count; i++) {
+    const ax = Math.abs(n.getX(i)), ay = Math.abs(n.getY(i));
+    const u = ax > 0.6 ? p.getZ(i) : p.getX(i), v = ay > 0.6 ? p.getZ(i) : p.getY(i);
+    uv[i * 2] = u * 0.9; uv[i * 2 + 1] = v * 0.9;
+  }
+  return new THREE.BufferAttribute(uv, 2);
+}

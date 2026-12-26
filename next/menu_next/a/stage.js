@@ -1,0 +1,318 @@
+// The menu's stage: renderer, the dusk sky (sun going down in the west behind the Concord's ridge, the moon coming up
+// in the east over the Court's forest, stars, a few lit clouds), sun, moon and sky light, height fog that pools in the
+// valley and takes the colour of the sky behind it, and the post-processing. Derived from view3d_demo/stage.js (same
+// tone mapping, shadows and bloom, so the models look as they do there), with what a whole landscape needs added.
+//
+// Quality: 'high' renders through a multisampled HDR target with bloom; 'low' renders straight to the canvas with no
+// post-processing, smaller shadows and a lower pixel ratio.
+import * as THREE from 'three';
+import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
+import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
+import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
+import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
+
+// ---- the fog, replaced in three's own shader chunks so every material gets it. Distance haze plus a layer that is
+// densest low down (mist in the river valley, thinning up the slopes), coloured like the sky's horizon in the
+// direction you look (warm toward the sunset, blue toward the moon) so far hills melt into the sky behind them.
+// The uniforms live in FOG_U and are handed to each material by patchFog().
+THREE.ShaderChunk.fog_pars_vertex = '#ifdef USE_FOG\nvarying float vFogDepth; varying vec3 vFogW;\n#endif';
+THREE.ShaderChunk.fog_vertex = '#ifdef USE_FOG\nvFogDepth = - mvPosition.z; vFogW = cameraPosition + transpose(mat3(viewMatrix)) * mvPosition.xyz;\n#endif';
+THREE.ShaderChunk.fog_pars_fragment = `#ifdef USE_FOG
+uniform vec3 fogColor; varying float vFogDepth; varying vec3 vFogW;
+uniform vec3 uFogW, uFogE, uFogSun, uFogSunDir; uniform vec4 uFogP;
+#ifdef FOG_EXP2
+uniform float fogDensity;
+#else
+uniform float fogNear; uniform float fogFar;
+#endif
+#endif`;
+THREE.ShaderChunk.fog_fragment = `#ifdef USE_FOG
+{ vec3 fr = vFogW - cameraPosition; float fl = length(fr); vec3 fd = fr / max(fl, 1e-4);
+  float hb = uFogP.z, dy = fr.y;
+  float h0 = exp(-hb * (cameraPosition.y - uFogP.w));
+  float k = abs(dy * hb) > 0.001 ? (1.0 - exp(-hb * dy)) / (hb * dy) : 1.0;
+  float tau = uFogP.x * fl + uFogP.y * fl * min(h0 * k, 4.0);
+  float ff = 1.0 - exp(-tau);
+  vec2 hz = normalize(fd.xz + 1e-5), sz = normalize(uFogSunDir.xz + 1e-5);
+  float w = dot(hz, sz) * 0.5 + 0.5;
+  vec3 fc = mix(uFogE, uFogW, w * w) + uFogSun * pow(max(dot(fd, uFogSunDir), 0.0), 6.0);
+  gl_FragColor.rgb = mix(gl_FragColor.rgb, fc, ff); }
+#endif`;
+// ---- light through the canopy. In the Court's wood the sun (or the moon) reaches the ground in flecks: what a point
+// sees of the light is decided where its ray toward the light crosses the leaves, a few tiles over its head. A map of
+// the wood's crowns (main.js paints it from where the trees stand: R how closed the canopy is, G the ground's height)
+// says how much leaf is up there; a tiling leaf pattern opens holes in it, so the floor, the stones and the people in
+// a glade are lit in moving patches and the shade between them is the trees' own. Only the light that casts shadows
+// is touched, so the sky's fill keeps the shade readable. uDap: x strength (0: off, the default for anything not
+// given the fog's uniforms), y the canopy's height over the ground, z time, w the leaf pattern's scale.
+THREE.ShaderChunk.fog_pars_fragment += `
+#ifdef USE_FOG
+uniform sampler2D uCanopy, uLeaves; uniform vec4 uCanopyR, uDap;
+float menuDapple() {
+  if (uDap.x <= 0.0) return 1.0;
+  vec4 c0 = texture2D(uCanopy, (vFogW.xz - uCanopyR.xy) * uCanopyR.zw);
+  float gy = c0.g * 40.0 - 4.0, up = vFogW.y - gy;
+  vec3 L = normalize(uFogSunDir); L.y = max(L.y, 0.12);
+  // (where the ray meets the leaves, and how thick they are there; things well up in the crowns are left alone)
+  vec2 p = vFogW.xz + L.xz / L.y * max(uDap.y - up, 0.0);
+  float cover = texture2D(uCanopy, (p - uCanopyR.xy) * uCanopyR.zw).r;
+  vec2 sw = vec2(sin(uDap.z * 0.7 + p.y * 0.3), cos(uDap.z * 0.53 + p.x * 0.3)) * 0.06;
+  float lv = texture2D(uLeaves, p * uDap.w + sw).r * 0.62 + texture2D(uLeaves, p * uDap.w * 2.9 - sw * 1.7 + 0.37).g * 0.38;
+  // holes in the leaves: sharp where the leaves are near (a low branch), soft where they are high; about two fifths of
+  // the floor under a full crown in sun, so the wood is lit in patches and not a flat green shade
+  float open = smoothstep(0.5, 0.58, lv + (1.0 - cover) * 0.5);
+  float lit = mix(1.0, mix(0.16, 1.0, open), smoothstep(0.08, 0.6, cover));
+  return mix(1.0, lit, uDap.x * smoothstep(uDap.y * 0.85, uDap.y * 0.45, up));
+}
+#endif`;
+{ const a = 'directionalLightShadow.shadowRadius, vDirectionalShadowCoord[ i ] ) : 1.0;\n\t\t#endif\n';
+  if (!THREE.ShaderChunk.lights_fragment_begin.includes(a)) console.warn('stage: the canopy light found no place in three\'s light loop');
+  THREE.ShaderChunk.lights_fragment_begin = THREE.ShaderChunk.lights_fragment_begin.replace(a, a + '\t\t#ifdef USE_FOG\n\t\tdirectLight.color *= menuDapple();\n\t\t#endif\n'); }
+export const FOG_U = { uFogW: { value: new THREE.Color() }, uFogE: { value: new THREE.Color() }, uFogSun: { value: new THREE.Color() },
+  uFogSunDir: { value: new THREE.Vector3(-1, 0.2, 0) }, uFogP: { value: new THREE.Vector4(0.004, 0.02, 0.35, 0) },
+  uCanopy: { value: null }, uLeaves: { value: null }, uCanopyR: { value: new THREE.Vector4(0, 0, 1, 1) }, uDap: { value: new THREE.Vector4(0, 9, 0, 0.16) } };
+// Give a material the fog's uniforms. Its own onBeforeCompile (foliage, grass, ground...) still runs first, and its
+// program cache key keeps telling such materials apart.
+export function patchFog(m) {
+  if (!m || m.userData.hf) return;
+  m.userData.hf = true;
+  const prev = m.onBeforeCompile, key = m.customProgramCacheKey();
+  m.onBeforeCompile = function (sh, r) { prev.call(this, sh, r); Object.assign(sh.uniforms, FOG_U); };
+  m.customProgramCacheKey = () => key + '|hf';
+}
+export function patchTree(root) { root.traverse((o) => { if (o.material) (Array.isArray(o.material) ? o.material : [o.material]).forEach(patchFog); }); }
+
+// ---- the light: an hour of the day (day, dusk, night), and for each hour three looks blended by the side the camera
+// leans to (-1 the Concord's town, +1 the Court's wood) through `home` (the wide view between them). Colours are sRGB hex.
+const DAY = {
+  // the Concord: golden hour, the sun 15 degrees up in the south-west, to the left of the town as the camera looks at
+  // it, so its light rakes across the house fronts and down the slopes and every wall and bank has a lit and a shadow
+  // side; warm light against cool sky-lit shadow, the shadow side lifted by the sky and the warm ground's bounce so it still reads; only a thin haze, greying the far hills
+  concord: { sunDir: [-0.5, 0.27, 0.82], sun: 0xffc080, sunI: 4.2, moonI: 0.0, sky: 0x9ab8f0, ground: 0x9a7458, hemiI: 1.25,
+    zenW: 0x4a78c8, zenE: 0x3a62b0, horW: 0xffd0a0, horE: 0xb8c4dc, low: 0x6a6670, fogW: 0xd8c0a8, fogE: 0xa8b4c8, fogSun: 0xffc890,
+    fog: [0.0006, 0.0025, 0.55, 0.0], exposure: 1.05, env: 0.85, night: 0.12, stars: 0.0, glow: 0.2 },
+  // between: the wide view of both, the same hour; the sun low in the west, to the left of the view down the valley,
+  // so the river's banks, the cliff and the wood's edge each have a lit and a shadowed side
+  home: { sunDir: [-0.88, 0.27, 0.4], sun: 0xffb878, sunI: 4.0, moonI: 0.0, sky: 0x94b0e8, ground: 0x7a6048, hemiI: 0.9,
+    zenW: 0x4572c0, zenE: 0x3458a8, horW: 0xffc890, horE: 0xb0bcd8, low: 0x645f6a, fogW: 0xd4b8a0, fogE: 0xa0aec4, fogSun: 0xffc080,
+    fog: [0.0007, 0.003, 0.55, 0.0], exposure: 1.05, env: 0.85, night: 0.18, stars: 0.0, glow: 0.3 },
+  // the Court by day: the afternoon sun higher and more to the south, through the canopy; the shade under the trees is
+  // filled by light that has come through leaves (a green-gold sky light and a mossy bounce), so it reads green and warm,
+  // never blue-black; the haze between the trunks is pollen gold
+  court: { sunDir: [-0.42, 0.5, 0.62], sun: 0xffd898, sunI: 3.7, moonI: 0.0, sky: 0xc4d898, ground: 0x6a7438, hemiI: 1.35,
+    zenW: 0x4a7cc8, zenE: 0x4070b8, horW: 0xf0d8a8, horE: 0xc0d0c4, low: 0x5a6448, fogW: 0xd8d0a0, fogE: 0xb4c4a0, fogSun: 0xffe0a0,
+    fog: [0.0006, 0.0025, 0.55, 0.0], exposure: 1.08, env: 0.8, night: 0.08, stars: 0.0, glow: 0.35 },
+};
+const DUSK = {
+  // the sun just under the ridge, lamps and windows lit, the last of the light on the wood's crowns
+  concord: { sunDir: [-0.86, 0.15, -0.22], sun: 0xffa060, sunI: 3.1, moonI: 0.15, sky: 0x8c86b8, ground: 0x4a3a34, hemiI: 1.0,
+    zenW: 0x2e4488, zenE: 0x152050, horW: 0xffa058, horE: 0x5a6290, low: 0x2a2228, fogW: 0xc08a68, fogE: 0x5a5c7c, fogSun: 0xff9a50,
+    fog: [0.0012, 0.005, 0.55, 0.0], exposure: 1.45, env: 0.95, night: 0.6, stars: 0.25, glow: 0.45 },
+  home: { sunDir: [-0.9, 0.12, -0.1], sun: 0xff9858, sunI: 2.8, moonI: 0.25, sky: 0x8480b4, ground: 0x463a36, hemiI: 1.0,
+    zenW: 0x2c4286, zenE: 0x141e4c, horW: 0xff9a56, horE: 0x585e8c, low: 0x28222a, fogW: 0xbc8668, fogE: 0x58607e, fogSun: 0xff9450,
+    fog: [0.0012, 0.005, 0.55, 0.0], exposure: 1.5, env: 0.95, night: 0.65, stars: 0.3, glow: 0.55 },
+  // the Court at dusk: the wood's own lights coming on under a violet sky, the moon rising behind it
+  // (its home looks west, into the afterglow: the glow kept to a rose band low over the ridge, the haze between the
+  // trunks violet-grey, not orange)
+  court: { sunDir: [-0.9, 0.1, -0.15], sun: 0xff9670, sunI: 2.0, moonI: 0.5, sky: 0x8a86c0, ground: 0x3a4436, hemiI: 1.1,
+    zenW: 0x2e3e84, zenE: 0x121a48, horW: 0xd0887c, horE: 0x4a5a88, low: 0x20242a, fogW: 0x80748a, fogE: 0x50687a, fogSun: 0xa87068,
+    fog: [0.0014, 0.006, 0.5, 0.0], exposure: 1.55, env: 0.85, night: 0.75, stars: 0.45, glow: 0.75 },
+};
+// Night: the moon is the light that casts shadows (the sun's light is given its direction and a cold colour), high in
+// the east-north-east over the wood; the town is lit from inside, lamps along every street, and the Court's own
+// lights are out in the wood. The sky's warm side faces the moon too, so it is only a paler blue.
+const MOONLIT = [0.78, 0.36, -0.52];
+const NIGHT = {
+  concord: { sunDir: MOONLIT, sun: 0x9cb4e8, sunI: 1.15, moonI: 0.35, sky: 0x4a5c98, ground: 0x2a2630, hemiI: 0.8,
+    zenW: 0x14214c, zenE: 0x0a1230, horW: 0x40507a, horE: 0x2a3a60, low: 0x101218, fogW: 0x404a66, fogE: 0x34466a, fogSun: 0x6a7898,
+    fog: [0.0014, 0.007, 0.5, 0.0], exposure: 1.85, env: 0.7, night: 1.0, stars: 1.0, glow: 1.0 },
+  home: { sunDir: MOONLIT, sun: 0x9cb4e8, sunI: 1.1, moonI: 0.35, sky: 0x4a5a98, ground: 0x262632, hemiI: 0.75,
+    zenW: 0x14214c, zenE: 0x0a1230, horW: 0x40507a, horE: 0x2a3c62, low: 0x101218, fogW: 0x3e4864, fogE: 0x344a6c, fogSun: 0x6a7898,
+    fog: [0.0016, 0.008, 0.5, 0.0], exposure: 1.85, env: 0.7, night: 1.0, stars: 1.0, glow: 1.0 },
+  // the Court: the moon over its own wood, the forest's light and the fireflies out; the moonlight a little greener
+  // through the leaves
+  court: { sunDir: MOONLIT, sun: 0xa8c8e0, sunI: 1.2, moonI: 0.4, sky: 0x506aa8, ground: 0x22302e, hemiI: 0.8,
+    zenW: 0x16245a, zenE: 0x08102c, horW: 0x3a4c78, horE: 0x2c4672, low: 0x14161e, fogW: 0x405068, fogE: 0x3c5a78, fogSun: 0x7090a8,
+    fog: [0.0016, 0.008, 0.5, 0.0], exposure: 1.75, env: 0.7, night: 1.0, stars: 1.0, glow: 1.0 },
+};
+export const HOURS = { day: DAY, dusk: DUSK, night: NIGHT };
+// (the old names, for tools that ask for a look by side)
+export const LOOKS = { concord: DAY.concord, home: DAY.home, court: DAY.court, dusk: DUSK.concord, night: NIGHT.home };
+const MOON_DIR = new THREE.Vector3(0.78, 0.36, -0.52).normalize();
+const COLS = ['sun', 'sky', 'ground', 'zenW', 'zenE', 'horW', 'horE', 'low', 'fogW', 'fogE', 'fogSun'];
+const NUMS = ['sunI', 'moonI', 'hemiI', 'exposure', 'env', 'night', 'stars', 'glow'];
+export function mixLook(a, b, k) {
+  const o = { sunDir: a.sunDir.map((v, i) => v + (b.sunDir[i] - v) * k), fog: a.fog.map((v, i) => v + (b.fog[i] - v) * k) };
+  for (const n of NUMS) o[n] = a[n] + (b[n] - a[n]) * k;
+  for (const c of COLS) o[c] = new THREE.Color(a[c]).lerp(new THREE.Color(b[c]), k);
+  return o;
+}
+// The hour: ?time=day|dusk|night in the address, else the menu's setting (localStorage ba_menu_hour), else the
+// player's own clock (day from seven to five, dusk until eight and before seven, night between).
+export function hourByClock(d = new Date()) { const h = d.getHours() + d.getMinutes() / 60; return h >= 7 && h < 17 ? 'day' : (h >= 17 && h < 20) || (h >= 5 && h < 7) ? 'dusk' : 'night'; }
+const Q_TIME = typeof location !== 'undefined' && new URLSearchParams(location.search).get('time');
+let stored = null; try { stored = localStorage.getItem('ba_menu_hour'); } catch (e) { /* (no storage: the clock) */ }
+let HOUR = HOURS[Q_TIME] ? Q_TIME : HOURS[stored] ? stored : hourByClock();
+export const getHour = () => HOUR;
+export function setHour(h) { HOUR = HOURS[h] ? h : hourByClock(); }
+// side: -1 .. 1 (the Concord .. the Court); 0 is the wide view's light
+export function lookFor(side, hour = HOUR) { const T = HOURS[hour] || DAY; return side < 0 ? mixLook(T.home, T.concord, -side) : mixLook(T.home, T.court, side); }
+
+const SKY_VS = `varying vec3 vDir; void main(){ vDir = position; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); gl_Position.z = gl_Position.w; }`;
+const SKY_FS = `varying vec3 vDir;
+uniform vec3 zenW, zenE, horW, horE, low, sunCol, sunDir, moonDir; uniform float sunI, stars, uTime;
+float h21(vec2 p){ p = fract(p * vec2(123.34, 456.21)); p += dot(p, p + 45.32); return fract(p.x * p.y); }
+float vn(vec2 p){ vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
+  return mix(mix(h21(i), h21(i + vec2(1, 0)), f.x), mix(h21(i + vec2(0, 1)), h21(i + vec2(1, 1)), f.x), f.y); }
+float fbm(vec2 p){ float v = 0.0, a = 0.5; for (int i = 0; i < 5; i++) { v += a * vn(p); p = p * 2.03 + 7.1; a *= 0.5; } return v; }
+void main(){
+  vec3 d = normalize(vDir); float h = d.y;
+  vec2 hz = normalize(d.xz + 1e-5), sz = normalize(sunDir.xz);
+  float w = clamp(dot(hz, sz) * 0.5 + 0.5, 0.0, 1.0), w2 = w * w;   // (clamped: a hair over 1 made pow(1 - w) a NaN that bloom spread over the screen)
+  vec3 hor = mix(horE, horW, w2), zen = mix(zenE, zenW, w2 * 0.8);
+  // the bright band hugs the horizon, deepest toward the sun
+  float band = mix(0.5, 0.75, w2);
+  vec3 c = h > 0.0 ? mix(hor, zen, pow(clamp(h, 0.0, 1.0), band)) : mix(hor, low, pow(clamp(-h * 5.0, 0.0, 1.0), 0.5));
+  float s = max(dot(d, normalize(sunDir)), 0.0);
+  // (no disc once the stars are out: the light's direction is then the moon's, which draws its own)
+  c += sunCol * (pow(s, 2200.0) * 40.0 + pow(s, 60.0) * 0.6 + pow(s, 7.0) * 0.22) * sunI * 0.3 * smoothstep(-0.03, 0.01, h) * (1.0 - stars * 0.92);
+  // stars: where the sky has gone dark (the east and up), faint ones many, bright ones few, twinkling
+  if (h > 0.0 && stars > 0.0) {
+    vec2 sp = d.xz / (d.y + 0.35) * 160.0; vec2 ci = floor(sp), cf = fract(sp) - 0.5;
+    float r = h21(ci), sr = h21(ci + 13.7);
+    float st = smoothstep(0.08, 0.0, length(cf - (vec2(h21(ci + 3.1), h21(ci + 5.3)) - 0.5) * 0.7)) * step(0.93, r) * (0.4 + sr * 1.6);
+    st *= 0.75 + 0.25 * sin(uTime * (1.5 + sr * 3.0) + r * 40.0);
+    c += vec3(0.85, 0.9, 1.0) * st * stars * pow(max(1.0 - w, 0.0), 1.6) * smoothstep(0.02, 0.3, h) * 1.4;
+  }
+  // the moon: a pale disc with darker seas and a halo
+  float m = dot(d, moonDir);
+  if (m > 0.99) { vec3 mu = normalize(cross(moonDir, vec3(0, 1, 0))), mv = cross(mu, moonDir); vec2 mp = vec2(dot(d, mu), dot(d, mv)) / 0.0085;
+    float disc = smoothstep(1.0, 0.94, length(mp)); float sea = fbm(mp * 1.6 + 3.0);
+    c = mix(c, vec3(1.0, 0.98, 0.9) * (1.15 - smoothstep(0.45, 0.7, sea) * 0.35) * 2.2, disc); }
+  c += vec3(0.55, 0.65, 0.9) * (pow(max(m, 0.0), 900.0) * 0.6 + pow(max(m, 0.0), 40.0) * 0.08) * (0.4 + stars * 0.6);
+  // clouds in two decks: a high one of long thin streaks (cirrus, lit gold the longest), and a low broken one of heavier
+  // banks with lit undersides toward the sun, dark tops away from it and gaps where the sky shows through. Each is lit by
+  // a second sample a little toward the sun (thick where the cloud thins toward the light: a bright rim).
+  if (h > -0.02) {
+    vec2 sd2 = normalize(sunDir.xz + 1e-4);
+    vec2 cp = d.xz / (max(d.y, 0.0) + 0.05) * vec2(0.9, 2.8) + vec2(uTime * 0.004, 0.0);
+    float hi = smoothstep(0.5, 0.8, fbm(cp * 0.55)) * smoothstep(0.02, 0.12, h) * (1.0 - smoothstep(0.35, 0.75, h));
+    vec2 lp = d.xz / (max(d.y, 0.0) + 0.12) * 1.25 + vec2(uTime * 0.007, 3.0);
+    float n0 = fbm(lp) * 0.65 + fbm(lp * 2.7 + 9.0) * 0.35, n1 = fbm(lp + sd2 * 0.18) * 0.65 + fbm((lp + sd2 * 0.18) * 2.7 + 9.0) * 0.35;
+    float lo = smoothstep(0.5, 0.68, n0) * smoothstep(-0.01, 0.05, h) * (1.0 - smoothstep(0.18, 0.42, h));
+    float rim = clamp((n0 - n1) * 6.0, 0.0, 1.0);
+    vec3 gold = sunCol * 1.3 * clamp(sunI / 2.5, 0.15, 1.2), slate = mix(vec3(0.10, 0.09, 0.16), low * 1.3, 0.4);
+    vec3 litHi = mix(vec3(0.2, 0.17, 0.28), gold, pow(w, 2.5));
+    vec3 litLo = mix(slate, gold * 0.9, pow(w, 3.0) * (0.35 + rim * 0.9)) * (0.75 + 0.25 * smoothstep(0.0, 0.2, h));
+    c = mix(c, litHi, hi * 0.75);
+    c = mix(c, litLo, lo * 0.92);
+  }
+  gl_FragColor = vec4(c, 1.0);
+}`;
+
+export function makeStage(canvas, opt = {}) {
+  const q = opt.q || 'high', low = q === 'low';
+  let W = opt.w || innerWidth, H = opt.h || innerHeight;
+  const renderer = new THREE.WebGLRenderer({ canvas, antialias: low, preserveDrawingBuffer: !!opt.keep, powerPreference: 'high-performance' });
+  const PR = low ? Math.min(devicePixelRatio, 0.85) : Math.min(devicePixelRatio, opt.pr || 1);
+  renderer.setPixelRatio(PR);
+  renderer.setSize(W, H, false);
+  renderer.shadowMap.enabled = true;
+  renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+  renderer.toneMapping = THREE.ACESFilmicToneMapping;
+  renderer.outputColorSpace = THREE.SRGBColorSpace;
+
+  const scene = new THREE.Scene();
+  const camera = new THREE.PerspectiveCamera(34, W / H, 0.25, 900);
+  scene.fog = new THREE.Fog(0xffffff, 1, 2);            // (only switches the fog chunks on; FOG_U drives them)
+
+  const skyU = { zenW: { value: new THREE.Color() }, zenE: { value: new THREE.Color() }, horW: { value: new THREE.Color() }, horE: { value: new THREE.Color() },
+    low: { value: new THREE.Color() }, sunCol: { value: new THREE.Color() }, sunDir: { value: new THREE.Vector3(0, 1, 0) }, moonDir: { value: MOON_DIR.clone() },
+    sunI: { value: 1 }, stars: { value: 0 }, uTime: { value: 0 } };
+  const skyMat = new THREE.ShaderMaterial({ uniforms: skyU, vertexShader: SKY_VS, fragmentShader: SKY_FS, side: THREE.BackSide, depthWrite: false, fog: false });
+  const dome = new THREE.Mesh(new THREE.SphereGeometry(800, 48, 24), skyMat);
+  dome.renderOrder = -10; dome.frustumCulled = false;
+  scene.add(dome);
+  const envScene = new THREE.Scene();
+  envScene.add(new THREE.Mesh(new THREE.SphereGeometry(50, 32, 16), skyMat));
+  const pmrem = new THREE.PMREMGenerator(renderer);
+  let envRT = null, envAt = -1e9;
+
+  const hemi = new THREE.HemisphereLight(0xffffff, 0x444444, 1);
+  const sun = new THREE.DirectionalLight(0xffffff, 3);
+  sun.castShadow = true;
+  // one shadow map, 2048 at most: graphics memory is a design limit (the menu is the first page everyone opens)
+  const med = opt.q === 'medium', SM = low || med ? 1024 : 2048;
+  sun.shadow.mapSize.set(SM, SM);
+  sun.shadow.bias = -0.0004; sun.shadow.normalBias = 0.03; sun.shadow.radius = low ? 1 : 2.5;
+  const moon = new THREE.DirectionalLight(0xa8c0ff, 0.5);           // no shadows: the sun's carry the shapes
+  scene.add(hemi, sun, sun.target, moon, moon.target);
+
+  let composer = null, bloom = null;
+  if (!low) {
+    const rt = new THREE.WebGLRenderTarget(W * PR, H * PR, { type: THREE.HalfFloatType, samples: med ? 0 : 4 });   // Medium: no multisampling, a fifth of the frame's memory
+    composer = new EffectComposer(renderer, rt);
+    composer.renderTarget2.samples = 0;   // only the scene's own pass needs multisampling; the ping-pong copy does not
+    composer.setPixelRatio(PR); composer.setSize(W, H);
+    composer.addPass(new RenderPass(scene, camera));
+    bloom = new UnrealBloomPass(new THREE.Vector2(W, H), 0.26, 0.45, 1.6);   // (only what is brighter than lit white: lamps, windows, the sun)
+    composer.addPass(bloom);
+    composer.addPass(new OutputPass());
+  }
+
+  const stage = { THREE, scene, camera, renderer, composer, sun, moon, hemi, bloom, dome, skyU, q, look: null, get W() { return W; }, get H() { return H; } };
+  const focusP = new THREE.Vector3(), tmpC = new THREE.Color();
+  let shadowR = 30;
+
+  // set the light from a look (lookFor / mixLook). The reflection map is re-baked from the sky only now and then
+  // while the light is changing (it costs a few milliseconds), and once more when it settles.
+  stage.setLook = (L, now = 0, force = false) => {
+    stage.look = L;
+    const d = new THREE.Vector3(...L.sunDir).normalize();
+    stage.sunDir = d;
+    sun.color.copy(L.sun); sun.intensity = L.sunI;
+    moon.intensity = L.moonI * 0.55; moon.position.copy(MOON_DIR).multiplyScalar(100);
+    hemi.color.copy(L.sky); hemi.groundColor.copy(L.ground); hemi.intensity = L.hemiI;
+    for (const k of ['zenW', 'zenE', 'horW', 'horE', 'low']) skyU[k].value.copy(L[k]);
+    skyU.sunCol.value.copy(L.sun); skyU.sunDir.value.copy(d); skyU.sunI.value = L.sunI; skyU.stars.value = L.stars;
+    // fog: on the low tier the fog is mixed after tone mapping, so it is given display-ready colours
+    const fc = (c) => low ? tmpC.copy(c).convertLinearToSRGB().multiplyScalar(0.92) : c;
+    FOG_U.uFogW.value.copy(fc(L.fogW)); FOG_U.uFogE.value.copy(fc(L.fogE)); FOG_U.uFogSun.value.copy(fc(L.fogSun)).multiplyScalar(0.6);
+    FOG_U.uFogSunDir.value.copy(d); FOG_U.uFogP.value.set(...L.fog);
+    renderer.toneMappingExposure = L.exposure;
+    const key = L.sunI.toFixed(2) + L.stars.toFixed(2) + L.horW.getHexString() + L.horE.getHexString();
+    if (key !== stage.envKey && (force || now - envAt > 0.35)) {
+      stage.envKey = key; envAt = now;
+      if (envRT) envRT.dispose();
+      envRT = pmrem.fromScene(envScene, 0.03);
+      scene.environment = envRT.texture;
+    }
+    scene.environmentIntensity = L.env;
+  };
+  // the sun's shadows cover a box round what the camera looks at, as large as the view needs (r in tiles)
+  stage.shadowAt = (p, r) => {
+    focusP.copy(p); shadowR = r;
+    const c = sun.shadow.camera;
+    c.left = -r; c.right = r; c.top = r; c.bottom = -r; c.near = 1; c.far = 400; c.updateProjectionMatrix();
+    // snap the box to whole shadow texels so the shadows do not shimmer while the camera drifts
+    const texel = (2 * r) / SM, sd = stage.sunDir || new THREE.Vector3(0, 1, 0);
+    const m = new THREE.Matrix4().lookAt(new THREE.Vector3(), sd.clone().negate(), new THREE.Vector3(0, 1, 0)), mi = m.clone().invert();
+    const lp = focusP.clone().applyMatrix4(mi); lp.x = Math.round(lp.x / texel) * texel; lp.y = Math.round(lp.y / texel) * texel; lp.applyMatrix4(m);
+    sun.target.position.copy(lp); sun.position.copy(lp).addScaledVector(sd, 180);
+    sun.target.updateMatrixWorld();
+    moon.target.position.copy(lp); moon.target.updateMatrixWorld(); moon.position.copy(lp).addScaledVector(MOON_DIR, 100);
+  };
+  stage.setSize = (w, h) => {
+    W = w; H = h;
+    renderer.setSize(w, h, false);
+    if (composer) composer.setSize(w, h);
+    camera.aspect = w / h; camera.updateProjectionMatrix();
+  };
+  stage.render = (t) => {
+    skyU.uTime.value = t || 0;
+    dome.position.copy(camera.position);
+    if (composer) composer.render(); else renderer.render(scene, camera);
+  };
+  stage.setLook(lookFor(0), 0, true);
+  return stage;
+}

@@ -1,0 +1,84 @@
+<!doctype html><meta charset="utf-8"><title>pack film</title>
+<style>html,body{margin:0;background:#15161a}canvas{display:block}</style>
+<script type="importmap">{"imports":{"three":"../lib/three.module.js","three/addons/":"../lib/jsm/"}}</script>
+<canvas id="c"></canvas>
+<script type="module">
+// A pack of a four-legged kind running in and pulling up to stand, through the game's own pipeline (baked, instanced,
+// GPU-skinned), each animal on its own clip: the gait for its speed (cross-faded where two gaits meet), then its own
+// idle variant. ?m=<model id>&w=&h=. Driven by dev/anim_quadruped.js pack through window.API.frame({ t, cam, light }),
+// which returns a JPEG data URL. Cameras: 'game' (the game's 55 degree view, closer in) and 'low' (a low three-quarter
+// view at a wolf's shoulder height), both following the pack.
+import * as K from '../kit.js';
+import * as RIG from '../rig.js';
+import { makeStage } from '../stage.js';
+const THREE = K.THREE, q = new URLSearchParams(location.search), id = q.get('m') || 'wolf';
+window.ERR = null;
+window.addEventListener('error', (e) => { window.ERR = String(e.message) + ' @' + (e.filename || '').split('/').pop() + ':' + e.lineno; });
+window.addEventListener('unhandledrejection', (e) => { window.ERR = String(e.reason && e.reason.stack || e.reason); });
+try {
+  const W = +q.get('w') || 1280, H = +q.get('h') || 720;
+  const stage = makeStage(document.getElementById('c'), { w: W, h: H, shadowBox: 9 });
+  const c = document.createElement('canvas'); c.width = c.height = 256;
+  const x = c.getContext('2d'), n = K.noise2(5, 8), im = x.createImageData(256, 256);
+  for (let i = 0; i < 65536; i++) { const u = (i % 256) / 256, v = ((i / 256) | 0) / 256, g = 0.8 + K.fbm(n, u * 8, v * 8, 4) * 0.35; im.data.set([118 * g, 128 * g, 78 * g, 255], i * 4); }
+  x.putImageData(im, 0, 0);
+  const gt = new THREE.CanvasTexture(c); gt.wrapS = gt.wrapT = THREE.RepeatWrapping; gt.repeat.set(60, 60); gt.colorSpace = THREE.SRGBColorSpace; gt.anisotropy = 8;
+  const ground = new THREE.Mesh(new THREE.PlaneGeometry(120, 120), new THREE.MeshStandardMaterial({ map: gt, roughness: 1 }));
+  ground.rotation.x = -Math.PI / 2; ground.receiveShadow = true; stage.scene.add(ground);
+  const mod = await import('../models/' + id + '.js');
+  const kind = RIG.bakeKind(mod), meta = mod.meta;
+  const main = [0, 1, 2].map((l) => RIG.makeBatch(kind, l, 'main')), shad = [0, 1, 2].map((l) => RIG.makeBatch(kind, l, 'shadow'));
+  for (const b of [...main, ...shad]) stage.scene.add(b.group);
+  RIG.attachShadows(stage, shad.map((b) => b.group));
+  // the gaits by speed, slowest first (meta.gaits), and the idles
+  const gaits = (meta.gaits || [{ clip: 'walk', speed: meta.speed }]).slice().sort((a, b) => a.speed - b.speed);
+  const idles = Object.keys(kind.clips).filter((k) => /^idle(_v\d+)?$/.test(k));
+  const top = meta.speed, sm = (v) => { v = Math.max(0, Math.min(1, v)); return v * v * (3 - 2 * v); };
+  // five animals: x across, z0 where each starts, zf where it comes to stand (a body length apart, scaled by the
+  // model's radius), how hard it brakes; when it starts to pull up follows from those
+  const r = (meta.radius || 0.4) / 0.4;
+  const PACK = [[0, 0, 13.6, 3.4], [-0.8, -0.9, 12.9, 3.0], [0.85, -0.6, 12.6, 3.6], [-0.35, -1.9, 11.9, 3.2], [0.5, -2.6, 11.4, 3.3]]
+    .map(([x0, z0, zf, dec]) => [x0 * r, z0 * r, zf * r, dec]);
+  const state = (a, t) => {
+    const [x0, z0, zf, dec] = a, tb = top / dec, ts = (zf - z0 - 0.5 * top * tb) / top;
+    let v, d;
+    if (t < ts) { v = top; d = top * t; } else if (t < ts + tb) { const u = t - ts; v = top - dec * u; d = top * ts + top * u - 0.5 * dec * u * u; } else { v = 0; d = top * ts + 0.5 * top * tb; }
+    return { x: x0 + 0.12 * Math.sin(d * 0.9 + x0 * 3), z: z0 + d, v, d, tStop: ts + tb };
+  };
+  // a gait's frame at distance d; between two gaits the faster fades in over the upper third of the gap
+  const gaitFrame = (g, d) => RIG.frameOf(kind, g.clip, d / (kind.clips[g.clip].dist || meta.stride));
+  function frames(a, i, t) {
+    const s = state(a, t);
+    const idle = idles[i % idles.length], fi = RIG.frameOf(kind, idle, (Math.max(0, t - s.tStop) + i * 0.7) / kind.clips[idle].dur);
+    if (s.v <= 0.02) return [fi, fi, 0, s];
+    let k = 0; while (k < gaits.length - 1 && s.v > gaits[k + 1].speed) k++;
+    const g0 = gaits[k], g1 = gaits[Math.min(k + 1, gaits.length - 1)];
+    if (s.v < g0.speed && k === 0) return [fi, gaitFrame(g0, s.d), sm(s.v / (g0.speed * 0.6)), s];
+    const w = g1 === g0 ? 0 : sm((s.v - g0.speed) / (g1.speed - g0.speed) * 3 - 2);
+    return [gaitFrame(g0, s.d), gaitFrame(g1, s.d), w, s];
+  }
+  const team = new THREE.Color(parseInt(q.get('team') || 'c0392b', 16));
+  window.API = {
+    info: { tris: [0, 1, 2].map((l) => RIG.lodCost(kind, l).tris), gaits, idles },
+    frame(o) {
+      const t = o.t || 0;
+      stage.setLight(o.light || 'day'); RIG.setNight(stage.light.night); RIG.setTime(t);
+      for (const b of [...main, ...shad]) b.begin();
+      let cx = 0, cz = 0;
+      PACK.forEach((a, i) => {
+        const [fa, fb, wb, s] = frames(a, i, t); cx += s.x / PACK.length; cz += s.z / PACK.length;
+        const lod = o.lod !== undefined ? o.lod : 0;
+        main[lod].push(s.x, 0, s.z, 0, fa, fb, wb, 0, team, 1, 1, 0, 0, 0.37 + i * 0.11, null);
+        shad[Math.min(2, lod + 1)].push(s.x, 0, s.z, 0, fa, fb, wb, 0, team, 1, 1, 0, 0, 0.37 + i * 0.11, null);
+      });
+      for (const b of [...main, ...shad]) b.end();
+      // the camera follows the pack's centre, easing to rest with it
+      const cam = o.cam === 'low' ? { az: 35, el: 9, dist: 5.6, fov: 30 } : { az: 180, el: 55, dist: 11, fov: 30 };
+      stage.look(Object.assign({ target: [cx, 0.3, cz] }, cam));
+      stage.render();
+      return stage.renderer.domElement.toDataURL('image/jpeg', 0.9);
+    },
+  };
+  window.READY = true;
+} catch (e) { window.ERR = String(e && e.stack || e); }
+</script>

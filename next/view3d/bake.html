@@ -1,0 +1,53 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>Bake models</title>
+<script type="importmap">{"imports":{"three":"./lib/three.module.js","three/addons/":"./lib/jsm/"}}</script></head>
+<body style="font: 13px monospace">
+<pre id="log">baking...</pre>
+<script type="module">
+// The page dev/bake3d.js drives: bakes every kind's model (models/<kind>.js) and a stand-in for every other kind in
+// data.json, in the bakery's worker pool, and leaves each as a packed file (base64) in window.OUT for the tool to
+// write to view3d/baked/. ?only=walker,stand-barracks limits the list. ?check bakes nothing: window.OUT[name] =
+// { fresh, want, have } for each kind's baked file against its current hash (dev/bake3d.js --check).
+import { getBakery, pack, layerUse } from './bakery.js';
+const q = new URLSearchParams(location.search), only = q.get('only') ? q.get('only').split(',') : null;
+const log = (s) => { document.getElementById('log').textContent += '\n' + s; };
+window.OUT = {}; window.DONE = false; window.ERR = null;
+try {
+  const data = await (await fetch('../data.json')).json();
+  // ?bench: load the kinds the way a game does (baked file, else IndexedDB, else workers) and time it, instead of baking
+  // (?fresh: empty the IndexedDB cache first, for the cold timing)
+  // (?trace: the bakery's blocking steps recorded in BAKE_TRACE, and every frame's start in FRAMES, for dev/bake3d.js --pauses)
+  if (q.has('trace')) { globalThis.BAKE_TRACE = []; window.FRAMES = []; (function f() { requestAnimationFrame((t) => { FRAMES.push(t); if (!window.DONE) f(); }); })(); }
+  if (q.has('fresh')) await new Promise((r) => { const d = indexedDB.deleteDatabase('ba-rig-bake'); d.onsuccess = d.onerror = d.onblocked = r; });
+  const bench = q.has('bench'), check = q.has('check'), bakery = bench ? getBakery() : getBakery({ idb: false, bins: false });
+  // every kind of data.json: its model file when it has one (models/<kind>.js), else a stand-in
+  const specs = [];
+  for (const [kinds, bld] of [[data.units || {}, false], [data.buildings || {}, true]])
+    for (const k of Object.keys(kinds)) specs.push((await bakery.hasModel(k)) ? { name: k, spec: { id: k } } : { name: 'stand-' + k, spec: { stand: k, d: kinds[k], bld } });
+  const list = only ? specs.filter((s) => only.includes(s.name)) : specs, t0 = performance.now();
+  // ?bench&urgent=a,b: those kinds asked for again on screen (prio 0) 200 ms after all were asked for as preloading,
+  // as a game does when its first units appear: window.URGENT gives when each was ready (ms from the start)
+  window.URGENT = {};
+  if (bench && q.get('urgent')) setTimeout(() => { for (const n of q.get('urgent').split(',')) { const sp = specs.find((s) => s.name === n); if (!sp) continue;
+    (sp.spec.stand ? bakery.stand(sp.spec.stand, sp.spec.d, sp.spec.bld, 0) : bakery.model(sp.spec.id, undefined, { prio: 0 })).then(() => { window.URGENT[n] = Math.round(performance.now() - t0); }); } }, 200);
+  await Promise.all(list.map(async ({ name, spec }) => {
+    if (check) { window.OUT[name] = await bakery.check(spec, name); log(name + (window.OUT[name].fresh ? ' fresh' : ' STALE')); return; }
+    if (bench) {
+      const t = performance.now(), kind = await (spec.stand ? bakery.stand(spec.stand, spec.d, spec.bld) : bakery.model(spec.id));
+      window.OUT[name] = { ms: Math.round(performance.now() - t), source: kind.source, bake: kind.timing.total, split: kind.timing.split };
+      log(name + ' ' + kind.source + ' ' + window.OUT[name].ms + ' ms'); return;
+    }
+    // (without the painted pixels of layers the model registers in build(): the same Court layers would sit in every
+    // file, megabytes each; the page registers them by building the model once and paints them itself, then caches them)
+    const t = performance.now(), D = await bakery.bakeFresh(spec); delete D.layerPix;
+    const bytes = await pack(D);
+    let b = ''; for (let i = 0; i < bytes.length; i += 8192) b += String.fromCharCode.apply(null, bytes.subarray(i, i + 8192));
+    window.OUT[name] = { b64: btoa(b), ms: Math.round(performance.now() - t), bake: D.timing.total, tris: D.lods.map((l) => l.tris), drawn: D.lods.map((l) => l.drawn), layers: layerUse(D, name), issues: D.issues.filter((i) => i.level === 'error').map((i) => i.msg) };
+    log(name + ' ' + bytes.length + ' bytes, ' + window.OUT[name].ms + ' ms');
+  }));
+  window.TOTAL = Math.round(performance.now() - t0);
+  if (bench) await bakery.flush();
+  window.DONE = true;
+} catch (e) { window.ERR = String(e && e.stack || e); log(window.ERR); }
+</script>
+</body></html>

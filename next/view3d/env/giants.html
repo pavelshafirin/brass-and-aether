@@ -1,0 +1,92 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>The elders: giant trees beside a Heart Grove</title>
+<style>body{margin:0;background:#111;color:#ddd;font:13px sans-serif}canvas{display:block}#info{position:fixed;left:8px;top:8px;white-space:pre;background:rgba(0,0,0,.5);padding:4px 8px}</style>
+<script type="importmap">{"imports":{"three":"../lib/three.module.js","three/addons/":"../lib/jsm/"}}</script>
+</head><body><canvas id="c"></canvas><div id="info"></div>
+<script type="module">
+// The Court's elders (trees.js, form 'giant') on the game's own stage, beside a Heart Grove and a Rifleman from the
+// bakery, for scale: a low view across the wood as the menu might frame it, the game camera, and each elder at its
+// three levels of detail. ?light=dusk; driven by dev/env3d.js giants through window.API.
+import * as THREE from 'three';
+import * as K from '../kit.js';
+import * as RIG from '../rig.js';
+import { makeStage } from '../stage.js';
+import { getBakery } from '../bakery.js';
+import { build, ENV, countTris } from './index.js';
+window.addEventListener('error', (e) => { window.ERR = String(e.message); });
+window.addEventListener('unhandledrejection', (e) => { window.ERR = String(e.reason && e.reason.stack || e.reason); });
+const q = new URLSearchParams(location.search), GIANTS = ['elder_buttress', 'elder_split', 'elder_leaning', 'elder_ghost'];
+const stage = makeStage(document.getElementById('c'), { w: 1280, h: 720, shadowBox: 34, tier: q.get('q') || 'high' });
+// mossy forest floor
+{
+  const c = document.createElement('canvas'); c.width = c.height = 256; const x = c.getContext('2d'), n = K.noise2(9, 8), im = x.createImageData(256, 256);
+  for (let i = 0; i < 65536; i++) { const u = (i % 256) / 256, v = ((i / 256) | 0) / 256, g = 0.72 + K.fbm(n, u * 8, v * 8, 4) * 0.45; im.data.set([70 * g, 88 * g, 46 * g, 255], i * 4); }
+  x.putImageData(im, 0, 0); const t = new THREE.CanvasTexture(c); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.repeat.set(40, 40); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 8;
+  const g = new THREE.Mesh(new THREE.PlaneGeometry(240, 240), new THREE.MeshStandardMaterial({ map: t, roughness: 1 })); g.rotation.x = -Math.PI / 2; g.receiveShadow = true; stage.scene.add(g);
+}
+const meshOf = (p) => { const m = new THREE.Mesh(p.geometry, p.material); m.castShadow = p.castShadow; m.receiveShadow = true; if (p.depthMaterial) m.customDepthMaterial = p.depthMaterial; if (p.cutout) m.userData.noAO = true; return m; };
+const groups = {}, cost = {};
+function giant(kind, v, lod) {
+  const k = kind + v + lod; if (groups[k]) return groups[k];
+  const t0 = performance.now(), parts = build('trees', { kind, variant: v, lod, theme: q.get('theme') || 'temperate', seed: 1, renderer: stage.renderer });
+  cost[kind + ' v' + v + ' L' + lod] = { tris: countTris(parts), calls: parts.length, ms: Math.round(performance.now() - t0) };
+  const g = new THREE.Group(); for (const p of parts) g.add(meshOf(p)); g.visible = false; stage.scene.add(g);
+  return (groups[k] = g);
+}
+// the bakery's models: a Heart Grove and a Rifleman
+const kinds = {}, batches = {};
+for (const id of ['heartgrove', 'rifleman']) {
+  kinds[id] = await getBakery().model(id);
+  batches[id] = { main: [0, 1, 2].map((l) => RIG.makeBatch(kinds[id], l, 'main')), shad: [0, 1, 2].map((l) => RIG.makeBatch(kinds[id], l, 'shadow')) };
+  for (const b of [...batches[id].main, ...batches[id].shad]) stage.scene.add(b.group);
+  RIG.attachShadows(stage, batches[id].shad.map((b) => b.group));
+}
+function models(list) {
+  for (const id in batches) for (const b of [...batches[id].main, ...batches[id].shad]) b.begin();
+  const team = new THREE.Color(0xc0392b);
+  for (const it of list) {
+    const k = kinds[it.id], B = batches[it.id], fr = RIG.frameOf(k, 'idle', 0), ch = k.channels.map(() => 0), lod = it.lod || 0;
+    B.main[lod].push(it.x, 0, it.z, it.yaw || 0, fr, 0, 0, 0, it.team ? new THREE.Color(it.team) : team, 1, 1, 0, 0, 0.37, ch);
+    B.shad[Math.min(2, lod + 1)].push(it.x, 0, it.z, it.yaw || 0, fr, 0, 0, 0, team, 1, 1, 0, 0, 0.37, ch);
+  }
+  for (const id in batches) for (const b of [...batches[id].main, ...batches[id].shad]) b.end();
+}
+// the wood: the four elders round a clearing with the Heart Grove in it and a Rifleman on the path in front
+const WOOD = [['elder_buttress', 0, -9, -14, 0.3], ['elder_split', 0, 13, -10, 1.9], ['elder_leaning', 0, -21, 2, 4.0], ['elder_ghost', 0, 18, 8, 2.6], ['elder_buttress', 1, 2, -32, 5.1], ['elder_split', 1, -30, -22, 0.9]];
+function show(list) {
+  for (const g of Object.values(groups)) g.visible = false;
+  for (const [kind, v, x, z, rot, lod, s] of list) { const g = giant(kind, v, lod === undefined ? 0 : lod); g.visible = true; g.position.set(x, 0, z); g.rotation.y = rot || 0; g.scale.setScalar(s || 1); }
+}
+const cnv = document.createElement('canvas'), ctx = cnv.getContext('2d');
+function snap(view, w, h) {
+  stage.setSize(w, h); stage.setLight(view.light || q.get('light') || 'day'); ENV.uNight.value = stage.light.night || 0; RIG.setNight(stage.light.night);
+  stage.look(view); stage.render();
+  return stage.renderer.domElement;
+}
+window.API = {
+  cost,
+  // view: 'menu' (low, across the clearing), 'game' (55 degrees, 24 tiles off, and wider), 'lods' (each elder at LOD 0, 1, 2)
+  shot(o = {}) {
+    const w = o.w || 1280, h = o.h || 720;
+    if (o.view === 'lods') {
+      const cols = 3, cw = Math.round(w / cols), chh = Math.round(h / 4); cnv.width = cw * cols; cnv.height = chh * 4;
+      GIANTS.forEach((kind, r) => [0, 1, 2].forEach((lod, c) => {
+        show([[kind, 0, 0, 0, 0.6, lod]]); models([{ id: 'rifleman', x: 4, z: 6, yaw: 0.5, team: 0x2e6fd8 }]);
+        const d = { 0: 50, 1: 60, 2: 80 }[lod];
+        ctx.drawImage(snap({ target: [0, 8, 0], az: 30, el: 28, dist: d, fov: 30, shadowAt: [0, 0, 0] }, cw, chh), c * cw, r * chh);
+        const cc = cost[kind + ' v0 L' + lod]; ctx.font = '13px sans-serif'; const lab = `${kind} LOD ${lod} at ${d}: ${cc.tris} tris, ${cc.calls} calls`;
+        ctx.fillStyle = 'rgba(0,0,0,.55)'; ctx.fillRect(c * cw, r * chh, ctx.measureText(lab).width + 12, 20); ctx.fillStyle = '#fff'; ctx.fillText(lab, c * cw + 6, r * chh + 14);
+      }));
+      return { url: cnv.toDataURL('image/jpeg', 0.88), cost };
+    }
+    const lod = o.lod === undefined ? (o.view === 'game' ? 1 : 0) : o.lod;
+    show(WOOD.map(([k, v, x, z, r]) => [k, v, x, z, r, lod]));
+    models([{ id: 'heartgrove', x: 1, z: 2, yaw: 0.4, lod: o.view === 'game' ? 1 : 0 }, { id: 'rifleman', x: 3.5, z: 9, yaw: 2.6, team: 0x2e6fd8, lod: 0 }, { id: 'rifleman', x: 4.4, z: 9.6, yaw: 2.4, team: 0x2e6fd8, lod: 0 }]);
+    const v = o.view === 'game' ? { target: [0, 0, 0], az: 0, el: 55, dist: o.dist || 46, fov: 30, shadowAt: [0, 0, -4] }
+      : { target: [0, 7, -6], az: o.az === undefined ? 12 : o.az, el: o.el === undefined ? 6 : o.el, dist: o.dist || 52, fov: 40, shadowAt: [0, 0, -4] };
+    const c = snap(v, w, h); cnv.width = w; cnv.height = h; ctx.drawImage(c, 0, 0);
+    return { url: cnv.toDataURL('image/jpeg', 0.9), cost, calls: stage.renderer.info.render.calls };
+  },
+};
+window.READY = true;
+</script></body></html>

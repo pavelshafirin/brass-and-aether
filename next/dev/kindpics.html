@@ -1,0 +1,77 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>Unit and building pictures: contact sheet</title>
+<style>
+  body { margin: 0; padding: 10px; background: #2a2724; color: #ddd; font: 12px system-ui, sans-serif; }
+  h2 { font: 600 14px system-ui; margin: 14px 0 6px; color: #ecd08a; }
+  .row { display: flex; flex-wrap: wrap; gap: 6px; align-items: flex-end; margin-bottom: 6px; }
+  .k { display: flex; flex-direction: column; align-items: center; gap: 2px; width: var(--w); }
+  .k small { font-size: 9px; color: #aaa; white-space: nowrap; overflow: hidden; max-width: 100%; }
+  .key { display: flex; align-items: center; justify-content: center; border: 2px solid; border-radius: 6px; }
+  .concord .key { border-color: #dcbc74 #8e6c2e #573c15 #b8934e; background: radial-gradient(120% 95% at 38% 22%, #322b23 0%, #17130f 58%, #0b0907 100%); }
+  .court .key { border-color: #b4c6b2 #5e7462 #2a3a2e #8aa08c; background: radial-gradient(120% 95% at 38% 22%, #1e2c22 0%, #0f1712 58%, #070b09 100%); }
+  .light .key { background: #8a8a80; border-color: #ccc; }
+  canvas { display: block; }
+</style></head>
+<body>
+<div id="out"></div>
+<script>
+// A contact sheet of the pictures kindpics.js gives the 3D view, beside render.js's 2D drawings, at the sizes the
+// interface really draws them (device pixels at 1280x720 and 1920x1080: a key 32 / 48, a queue item 29 / 52, a group
+// tab 14 / 22, the portrait 69 / 104, the manual's grid and large picture), on both factions' key faces, in all six
+// seat colours. Open from a web server at the repository root; ?only=a,b, ?sizes=20,32,48, ?colors=1 (every kind in
+// the six seat colours), ?old=1 (the 2D drawings beside them), ?bg=light.
+window.V3B = { want: true }; window.KPIC_BASE = "../hud/";
+</script>
+<script src="../data.js"></script>
+<script src="../render.js"></script>
+<script>window.R = R;</script>
+<script src="../kindpics.js"></script>
+<script>
+(async () => {
+  const q = new URLSearchParams(location.search), D = window.GAME_DATA, out = document.getElementById("out");
+  const t0 = performance.now(); await KPIC.load(); const tLoad = performance.now() - t0;
+  const SEATS = ["#c0392b", "#2e6fd8", "#3f9d4b", "#d9a21b", "#8e4fc2", "#1fa3a0"];
+  const fac = (k) => (D.units[k] || D.buildings[k]).faction;
+  const all = [...Object.keys(D.units), ...Object.keys(D.buildings)].filter((k) => KPIC.has(k));
+  const only = q.get("only") ? q.get("only").split(",") : null, list = only ? all.filter((k) => only.includes(k)) : all;
+  const sizes = (q.get("sizes") || "14,22,32,48,69,104").split(",").map(Number);
+  const key = (k, col, px, orig) => {
+    const w = document.createElement("div"); w.className = "k"; w.style.setProperty("--w", Math.max(px + 8, 40) + "px");
+    const kb = document.createElement("div"); kb.className = "key"; kb.style.width = kb.style.height = px + 6 + "px";
+    const c = document.createElement("canvas"); c.width = c.height = px;
+    // (the 2D drawing: R.icon's own, by asking with the 3D pictures off)
+    let src; if (orig) { V3B.want = false; src = R.icon(k, col, px); V3B.want = true; } else src = R.icon(k, col, px);
+    c.getContext("2d").drawImage(src, 0, 0, px, px); kb.appendChild(c); w.appendChild(kb);
+    return w;
+  };
+  const section = (title, f) => { const h = document.createElement("h2"); h.textContent = title; out.appendChild(h); f(); };
+  const bg = q.get("bg") || "";
+  for (const s of sizes) section("size " + s + " px" + (q.get("old") ? " (each kind: 3D picture, then the 2D drawing)" : ""), () => {
+    const r = document.createElement("div"); r.className = "row";
+    for (const k of list) {
+      const box = document.createElement("div"); box.className = (bg || fac(k)) + " k"; box.style.flexDirection = "row"; box.style.width = "auto";
+      const col = fac(k) === "court" ? SEATS[2] : fac(k) === "concord" ? SEATS[0] : "#999999";
+      box.appendChild(key(k, col, s));
+      if (q.get("old")) box.appendChild(key(k, col, s, true));
+      const wrap = document.createElement("div"); wrap.className = "k"; wrap.style.setProperty("--w", "auto"); wrap.appendChild(box);
+      if (s >= 48) { const n = document.createElement("small"); n.textContent = k; wrap.appendChild(n); }
+      r.appendChild(wrap);
+    }
+    out.appendChild(r);
+  });
+  if (q.get("colors")) section("the six seat colours", () => {
+    for (const k of list) {
+      const r = document.createElement("div"); r.className = "row " + (bg || fac(k));
+      for (const col of SEATS) r.appendChild(key(k, col, +(q.get("csize") || 64)));
+      const n = document.createElement("small"); n.textContent = k; r.appendChild(n);
+      out.appendChild(r);
+    }
+  });
+  // (timing: the atlases fetched and decoded, and one picture of every kind tinted and sized, fresh)
+  const t1 = performance.now(); for (const k of all) R.icon(k, "#d9a21b", 47); const tPics = performance.now() - t1;
+  window.TIMING = { load: Math.round(tLoad), perPic: +(tPics / all.length).toFixed(2), kinds: all.length };
+  document.body.insertAdjacentText("afterbegin", JSON.stringify(window.TIMING));
+  window.DONE = true;
+})().catch((e) => { window.ERR = String(e && e.stack || e); document.body.insertAdjacentText("afterbegin", window.ERR); });
+</script>
+</body></html>

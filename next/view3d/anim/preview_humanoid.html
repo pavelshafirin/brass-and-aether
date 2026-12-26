@@ -1,0 +1,359 @@
+<!doctype html><meta charset="utf-8"><title>Humanoid rig preview</title>
+<style>html,body{margin:0;background:#15161a;color:#ccc;font:13px sans-serif}canvas{display:block}#ui{position:fixed;left:8px;bottom:8px;background:rgba(0,0,0,.55);padding:6px 8px;border-radius:4px}
+#ui select,#ui input{font:12px sans-serif}</style>
+<script type="importmap">{"imports":{"three":"../../view3d_demo/lib/three.module.js","three/addons/":"../../view3d_demo/lib/jsm/"}}</script>
+<canvas id="c"></canvas>
+<div id="ui"></div>
+<script type="module">
+// The humanoid rig on a mannequin: a figure with volume (lofted torso, limbs with knees and elbows, hands, feet, head,
+// skinned to the rig's bones) and plain stand-ins for the props, on a ground grid that scrolls back at the speed the
+// figure travels, so a sliding foot shows against it. Footprints mark where each foot was in contact over the last
+// moments: a foot that grips stays on its print. Four views: side, front, three-quarter and the game camera (55 deg
+// down from 27 tiles: shown cropped, at the same perspective).
+//   ?preset=soldier | unit=rifleman  &clip=walk  &view=grid|side|front|tq|game  &slow=4  &bones=1  &prints=0
+//   &aimYaw=30 &aimPitch=10 (degrees)  &seed=1  &w=960&h=800
+// window.API (for dev/anim_humanoid.js): set(opts), info(), frame(t) -> JPEG data URL of time t (seconds of clip
+// time), strip(n, view) -> one image of n frames across one cycle, ready.
+import * as K from '../../view3d_demo/kit.js';
+import { makeStage } from '../../view3d_demo/stage.js';
+import * as HR from './humanoid.js';
+const THREE = K.THREE, q = new URLSearchParams(location.search), D = Math.PI / 180;
+window.ERR = null;
+window.addEventListener('error', (e) => { window.ERR = String(e.message) + ' @' + (e.filename || '').split('/').pop() + ':' + e.lineno; });
+window.addEventListener('unhandledrejection', (e) => { window.ERR = String(e.reason && e.reason.stack || e.reason); });
+const S0 = {
+  preset: q.get('unit') || q.get('preset') || 'soldier', clip: q.get('clip') || 'walk', view: q.get('view') || 'grid', slow: +q.get('slow') || 1,
+  bones: q.get('bones') === '1', prints: q.get('prints') !== '0', aimYaw: +(q.get('aimYaw') || 0), aimPitch: +(q.get('aimPitch') || 0), seed: +(q.get('seed') || 0),
+  w: +q.get('w') || 960, h: +q.get('h') || 800, label: true,
+};
+let ST = { ...S0 };
+try {
+  const stage = makeStage(document.getElementById('c'), { w: ST.w, h: ST.h, shadowBox: 3 });
+  const R = stage.renderer, scene = stage.scene;
+  R.setScissorTest(true);
+  // ---- the ground: a fine grid (0.1 tile, 0.5 tile majors) on a pale field, scrolled by the distance travelled
+  const gridTex = (() => {
+    const c = document.createElement('canvas'); c.width = c.height = 512; const x = c.getContext('2d');
+    x.fillStyle = '#8f9a7a'; x.fillRect(0, 0, 512, 512);
+    const n = K.noise2(3, 8);
+    const im = x.getImageData(0, 0, 512, 512);
+    for (let i = 0; i < 512 * 512; i++) { const u = (i % 512) / 512, v = ((i / 512) | 0) / 512, g = 0.9 + K.fbm(n, u * 8, v * 8, 3) * 0.2; for (let k = 0; k < 3; k++) im.data[i * 4 + k] *= g; }
+    x.putImageData(im, 0, 0);
+    for (let i = 0; i <= 5; i++) { const p = i * 512 / 5; x.fillStyle = i % 5 === 0 ? 'rgba(30,35,25,0.75)' : 'rgba(40,45,35,0.35)'; const w = i % 5 === 0 ? 4 : 2; x.fillRect(p - w / 2, 0, w, 512); x.fillRect(0, p - w / 2, 512, w); }
+    const t = new THREE.CanvasTexture(c); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.anisotropy = 8; t.colorSpace = THREE.SRGBColorSpace; return t;
+  })();
+  // one texture repeat = 0.5 tile
+  const GS = 40, ground = new THREE.Mesh(new THREE.PlaneGeometry(GS, GS), new THREE.MeshStandardMaterial({ map: gridTex, roughness: 1 }));
+  gridTex.repeat.set(GS / 0.5, GS / 0.5);
+  ground.rotation.x = -Math.PI / 2; ground.receiveShadow = true; scene.add(ground);
+
+  // ---- the mannequin
+  let fig = null;
+  const skinMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.62, metalness: 0.0 });
+  function buildFigure(p) {
+    const P = HR.preset(p), S = HR.skeleton(P), d = P.dim, H = d.H, g = P.girth;
+    const root = new THREE.Group(), bones = {}, list = [];
+    for (const b of S.bones) {
+      const bo = new THREE.Bone(); bo.name = b.name;
+      const par = b.parent ? S.bones[S.index[b.parent]] : null;
+      bo.position.set(...(par ? b.head.map((v, i) => v - par.head[i]) : b.head));
+      bo.userData.off = bo.position.clone();
+      (par ? bones[par.name] : root).add(bo); bones[b.name] = bo; list.push(bo);
+    }
+    root.updateMatrixWorld(true);
+    const skel = new THREE.Skeleton(list);
+    // lofted parts with skin weights per ring: rings [{ p, rx, ry, n, w: { bone: weight } }]
+    const pos = [], nor = [], col = [], si = [], sw = [], idx = [];
+    const lin = (c) => c.map((v) => Math.pow(v, 2.2));
+    const tint = { body: lin([0.72, 0.66, 0.58]), L: lin([0.55, 0.6, 0.72]), R: lin([0.76, 0.56, 0.5]), dark: lin([0.3, 0.28, 0.27]), skin: lin([0.8, 0.66, 0.56]) };
+    function part(rings, o = {}) {
+      const geo = K.loft(rings, { seg: o.seg || 14, up: o.up || [0, 0, 1] }), P = geo.attributes.position, N = geo.attributes.normal, I = geo.index.array;
+      const seg = o.seg || 14, W = seg + 1, base = pos.length / 3, nR = rings.length;
+      for (let v = 0; v < P.count; v++) {
+        pos.push(P.getX(v), P.getY(v), P.getZ(v)); nor.push(N.getX(v), N.getY(v), N.getZ(v));
+        let ri = Math.floor(v / W); if (ri >= nR) ri = (v - nR * W) < W + 1 ? 0 : nR - 1;
+        const w = rings[ri].w, ks = Object.keys(w).slice(0, 4);
+        const c = rings[ri].c || o.c || tint.body; col.push(...c);
+        for (let k = 0; k < 4; k++) { si.push(ks[k] !== undefined ? S.index[ks[k]] : 0); sw.push(ks[k] !== undefined ? w[ks[k]] : 0); }
+      }
+      for (const i of I) idx.push(i + base);
+    }
+    const one = (b) => ({ [b]: 1 }), two = (a, b, k) => ({ [a]: 1 - k, [b]: k });
+    // torso: crotch to neck, pelvis -> spine -> chest
+    const tw = (y) => y < d.hipY + 0.03 * H ? one('pelvis') : y < d.spineY + 0.02 * H ? two('pelvis', 'spine', (y - d.hipY - 0.03 * H) / (d.spineY - d.hipY - 0.01 * H))
+      : y < d.chestY ? two('spine', 'chest', (y - d.spineY - 0.02 * H) / (d.chestY - d.spineY - 0.02 * H)) : one('chest');
+    const T = [[d.hipY - 0.075 * H, 0.05, 0.045, 0.01], [d.hipY - 0.045 * H, 0.098, 0.068, 0.005], [d.hipY, 0.108, 0.074, 0], [d.hipY + 0.05 * H, 0.1, 0.066, 0],
+      [d.spineY + 0.01 * H, 0.088, 0.06, -0.003], [d.chestY - 0.03 * H, 0.098, 0.068, 0.0], [d.chestY + 0.04 * H, 0.112, 0.075, 0.004], [d.shY - 0.03 * H, 0.118, 0.07, 0.0],
+      [d.shY + 0.0 * H, 0.1, 0.06, -0.005], [d.shY + 0.016 * H, 0.06, 0.045, -0.006], [d.neckY + 0.005 * H, 0.035, 0.035, -0.008]];
+    part(T.map(([y, rx, ry, z]) => ({ p: [0, y, z * H], rx: rx * H * g, ry: ry * H * (0.6 + 0.4 * g), n: 2.3, w: tw(y) })), { up: [0, 0, 1], seg: 18 });
+    // neck and head
+    part([{ p: [0, d.neckY - 0.01 * H, -0.01 * H], r: 0.032 * H, w: one('neck') }, { p: [0, d.headY + 0.01 * H, 0.0], r: 0.03 * H, w: two('neck', 'head', 0.7) }], { seg: 10 });
+    const hc = d.headY + 0.055 * H * P.head, hr = 0.062 * H * P.head;
+    part([{ p: [0, hc - hr * 1.05, 0.012 * H], rx: 0.01 * H, ry: 0.01 * H, w: one('head') }, { p: [0, hc - hr * 0.8, 0.018 * H], rx: hr * 0.6, ry: hr * 0.7, w: one('head') },
+      { p: [0, hc - hr * 0.2, 0.01 * H], rx: hr * 0.86, ry: hr * 1.0, w: one('head') }, { p: [0, hc + hr * 0.4, 0.0], rx: hr * 0.85, ry: hr * 0.98, w: one('head') },
+      { p: [0, hc + hr * 0.85, -0.004 * H], rx: hr * 0.55, ry: hr * 0.6, w: one('head') }, { p: [0, hc + hr * 1.02, -0.006 * H], rx: 0.01 * H, ry: 0.01 * H, w: one('head') }], { seg: 16, c: tint.skin });
+    // a nose and a brow so the face's direction reads
+    part([{ p: [0, hc + 0.0 * H, hr * 0.85], r: 0.012 * H, w: one('head') }, { p: [0, hc - 0.012 * H, hr * 1.12], r: 0.007 * H, w: one('head') }], { seg: 8, up: [0, 1, 0], c: tint.skin });
+    part([{ p: [-hr * 0.7, hc + 0.018 * H, hr * 0.7], r: 0.008 * H, w: one('head') }, { p: [hr * 0.7, hc + 0.018 * H, hr * 0.7], r: 0.008 * H, w: one('head') }], { seg: 8, up: [0, 1, 0], c: tint.dark });
+    for (const [Sd, s] of [['L', 1], ['R', -1]]) {
+      const c = tint[Sd], x = s * d.shX, xh = s * d.hipX;
+      // shoulder cap, upper arm, forearm, fist
+      part([{ p: [s * 0.03 * H, d.shY + 0.01 * H, -0.008 * H], rx: 0.03 * H, ry: 0.03 * H, w: one('clav_' + Sd) }, { p: [x * 0.9, d.shY + 0.012 * H, -0.008 * H], rx: 0.038 * H * g, ry: 0.04 * H, w: two('clav_' + Sd, 'uarm_' + Sd, 0.6) },
+        { p: [x, d.shY - 0.03 * H, -0.008 * H], rx: 0.04 * H * g, ry: 0.042 * H, w: one('uarm_' + Sd) }, { p: [x, d.shY - 0.1 * H, -0.008 * H], rx: 0.034 * H * g, ry: 0.036 * H, w: one('uarm_' + Sd) },
+        { p: [x, d.elbowY + 0.01 * H, -0.008 * H], rx: 0.029 * H * g, ry: 0.03 * H, w: two('uarm_' + Sd, 'farm_' + Sd, 0.25) }, { p: [x, d.elbowY - 0.012 * H, -0.008 * H], rx: 0.029 * H * g, ry: 0.031 * H, w: two('uarm_' + Sd, 'farm_' + Sd, 0.75) },
+        { p: [x, d.elbowY - 0.05 * H, -0.008 * H], rx: 0.03 * H * g, ry: 0.032 * H, w: one('farm_' + Sd) }, { p: [x, d.wristY + 0.012 * H, -0.008 * H], rx: 0.019 * H, ry: 0.022 * H, w: one('farm_' + Sd) },
+        { p: [x, d.wristY - 0.002 * H, -0.008 * H], rx: 0.017 * H, ry: 0.022 * H, w: two('farm_' + Sd, 'hand_' + Sd, 0.6) }], { c });
+      const hx = x - s * d.palmIn * 0.5;
+      part([{ p: [hx, d.wristY - 0.005 * H, -0.008 * H], rx: 0.016 * H, ry: 0.024 * H, w: one('hand_' + Sd) }, { p: [hx, d.wristY - 0.035 * H, -0.006 * H], rx: 0.024 * H, ry: 0.03 * H, w: one('hand_' + Sd) },
+        { p: [hx, d.wristY - 0.065 * H, -0.006 * H], rx: 0.024 * H, ry: 0.028 * H, w: one('hand_' + Sd) }, { p: [hx, d.wristY - 0.082 * H, -0.006 * H], rx: 0.012 * H, ry: 0.018 * H, w: one('hand_' + Sd) }], { c: tint.skin, seg: 12 });
+      // thigh, knee, shin, ankle
+      part([{ p: [xh * 0.9, d.hipY + 0.035 * H, 0.0], rx: 0.055 * H * g, ry: 0.06 * H, w: two('pelvis', 'thigh_' + Sd, 0.3) }, { p: [xh, d.hipY - 0.03 * H, 0.004 * H], rx: 0.062 * H * g, ry: 0.066 * H, w: two('pelvis', 'thigh_' + Sd, 0.85) },
+        { p: [xh, d.hipY - 0.1 * H, 0.006 * H], rx: 0.055 * H * g, ry: 0.058 * H, w: one('thigh_' + Sd) }, { p: [xh, d.kneeY + 0.03 * H, 0.004 * H], rx: 0.042 * H * g, ry: 0.044 * H, w: one('thigh_' + Sd) },
+        { p: [xh, d.kneeY + 0.008 * H, 0.006 * H], rx: 0.04 * H, ry: 0.043 * H, w: two('thigh_' + Sd, 'shin_' + Sd, 0.3) }, { p: [xh, d.kneeY - 0.015 * H, 0.004 * H], rx: 0.039 * H, ry: 0.041 * H, w: two('thigh_' + Sd, 'shin_' + Sd, 0.8) },
+        { p: [xh, d.kneeY - 0.07 * H, -0.006 * H], rx: 0.041 * H * g, ry: 0.046 * H, w: one('shin_' + Sd) }, { p: [xh, d.ankY + 0.06 * H, -0.002 * H], rx: 0.026 * H, ry: 0.028 * H, w: one('shin_' + Sd) },
+        { p: [xh, d.ankY + 0.01 * H, 0.0], rx: 0.024 * H, ry: 0.028 * H, w: two('shin_' + Sd, 'foot_' + Sd, 0.6) }], { c });
+      // the foot: heel to ball on the foot bone, the toes on the toe bone (a boot-like sole)
+      part([{ p: [xh, d.ah * 0.75, -d.hb - 0.004 * H], rx: 0.016 * H, ry: 0.012 * H, w: one('foot_' + Sd) }, { p: [xh, d.ah * 0.75, -d.hb + 0.012 * H], rx: 0.026 * H, ry: d.ah * 0.75, w: one('foot_' + Sd), flat: 0 },
+        { p: [xh, d.ah * 0.7, 0.02 * H], rx: 0.026 * H, ry: d.ah * 0.75, w: one('foot_' + Sd) }, { p: [xh, d.ballY + 0.006 * H, d.bb - 0.004 * H], rx: 0.03 * H, ry: d.ballY + 0.006 * H, w: two('foot_' + Sd, 'toe_' + Sd, 0.4) },
+        { p: [xh, d.ballY, d.bb + 0.02 * H], rx: 0.028 * H, ry: d.ballY, w: one('toe_' + Sd) }, { p: [xh, d.ballY * 0.9, d.tt - 0.004 * H], rx: 0.02 * H, ry: d.ballY * 0.8, w: one('toe_' + Sd) }],
+        { up: [0, 1, 0], c: tint.dark, seg: 12 });
+    }
+    // a skirt or robe hem panel per skirt bone, for presets that wear one (coat skirts for the heavy, a robe for casters)
+    if (P.robe || P.name === 'heavy') {
+      const len = P.robe ? d.hipY - 0.02 * H : 0.22 * H, n = 24, rings = [];
+      const r0 = 0.11 * H * g, r1 = P.robe ? 0.15 * H * g : 0.13 * H * g;
+      // a cone from the waist down, each vertex weighted to the skirt bones by its direction round the body
+      const geo = new THREE.CylinderGeometry(r0, r1, len, n, 6, true);
+      geo.translate(0, d.hipY + 0.04 * H - len / 2, 0);
+      const Pp = geo.attributes.position, Nn = geo.attributes.normal, base = pos.length / 3;
+      for (let v = 0; v < Pp.count; v++) {
+        const x = Pp.getX(v), y = Pp.getY(v), z = Pp.getZ(v), a = Math.atan2(x, z), k = (d.hipY + 0.04 * H - y) / len;
+        pos.push(x, y, z); nor.push(Nn.getX(v), Nn.getY(v), Nn.getZ(v)); col.push(...lin(P.robe ? [0.5, 0.55, 0.68] : [0.55, 0.52, 0.48]));
+        const wsk = { F: Math.max(0, Math.cos(a)), L: Math.max(0, Math.sin(a)), B: Math.max(0, -Math.cos(a)), R: Math.max(0, -Math.sin(a)) };
+        const tot = wsk.F + wsk.L + wsk.B + wsk.R, kk = Math.min(1, k * 1.6);
+        const arr = Object.keys(wsk).map((s) => [S.index['skirt_' + s], wsk[s] / tot * kk]).concat([[S.index.pelvis, 1 - kk]]).sort((x, y) => y[1] - x[1]).slice(0, 4);
+        si.push(...arr.map((x) => x[0])); sw.push(...arr.map((x) => x[1]));
+      }
+      const I = geo.index.array; for (const i of I) idx.push(i + base);
+    }
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+    geo.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3));
+    geo.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
+    const SI = new Uint16Array(si), SW = new Float32Array(sw);
+    for (let v = 0; v < SW.length; v += 4) { const t = SW[v] + SW[v + 1] + SW[v + 2] + SW[v + 3] || 1; for (let k = 0; k < 4; k++) SW[v + k] /= t; }
+    geo.setAttribute('skinIndex', new THREE.Uint16BufferAttribute(SI, 4));
+    geo.setAttribute('skinWeight', new THREE.Float32BufferAttribute(SW, 4));
+    geo.setIndex(idx);
+    const mesh = new THREE.SkinnedMesh(geo, skinMat);
+    mesh.castShadow = true; mesh.receiveShadow = true; mesh.frustumCulled = false;
+    root.add(mesh); mesh.bind(skel);
+    // ---- the props, in their own frames on their bones
+    const mat = { metal: new THREE.MeshStandardMaterial({ color: 0x55585e, metalness: 0.7, roughness: 0.4 }), wood: new THREE.MeshStandardMaterial({ color: 0x7b5433, roughness: 0.8 }),
+      brass: new THREE.MeshStandardMaterial({ color: 0xc9a14a, metalness: 0.9, roughness: 0.35 }), cloth: new THREE.MeshStandardMaterial({ color: 0x6a5a48, roughness: 0.9 }),
+      pale: new THREE.MeshStandardMaterial({ color: 0xd8d0bd, roughness: 0.6 }), glow: new THREE.MeshStandardMaterial({ color: 0x223322, emissive: 0x9dffb0, emissiveIntensity: 1.5 }) };
+    const sc = P.h / 0.7, add = (bone, geo, m, pos = [0, 0, 0], rot = [0, 0, 0]) => { const o = new THREE.Mesh(geo, m); o.position.set(...pos.map((v) => v * sc)); o.rotation.set(...rot); o.scale.setScalar(sc); o.castShadow = true; bones[bone].add(o); return o; };
+    const zc = (r, z0, z1, m, bone, x = 0, y = 0) => add(bone, new THREE.CylinderGeometry(r, r, z1 - z0, 10).rotateX(Math.PI / 2), m, [x, y, (z0 + z1) / 2]);
+    const box = (w, h, dd, m, bone, pos) => add(bone, K.box(w, h, dd, 0.004), m, pos);
+    const props = HR.PROPS.sets[P.set] || [];
+    const drawString = [], pickParts = [], wrenchParts = [], sackParts = [];
+    for (const pr of props) {
+      if (pr === 'rifle') { zc(0.008, 0.03, 0.36, mat.metal, 'gun', 0, 0.012); box(0.022, 0.035, 0.2, mat.wood, 'gun', [0, -0.01, -0.06]); box(0.016, 0.02, 0.16, mat.wood, 'gun', [0, 0.0, 0.17]); box(0.006, 0.03, 0.02, mat.metal, 'action', [0, -0.03, 0.01]); }
+      if (pr === 'longgun') { zc(0.009, 0.03, 0.53, mat.metal, 'gun', 0, 0.012); box(0.024, 0.04, 0.22, mat.wood, 'gun', [0, -0.012, -0.07]); zc(0.012, 0.0, 0.16, mat.brass, 'gun', 0, 0.04); }
+      if (pr === 'launcher') { zc(0.035, -0.27, 0.28, mat.brass, 'gun'); box(0.015, 0.05, 0.03, mat.wood, 'gun', [0, -0.045, 0]); box(0.015, 0.04, 0.03, mat.wood, 'gun', [0, -0.04, 0.12]); }
+      if (pr === 'lance') { zc(0.012, -0.06, 0.34, mat.brass, 'gun'); zc(0.02, 0.3, 0.36, mat.metal, 'gun'); }
+      if (pr === 'spear') { zc(0.008, -0.4, 0.66, mat.wood, 'gun'); add('gun', new THREE.ConeGeometry(0.02, 0.16, 6).rotateX(Math.PI / 2), mat.pale, [0, 0, 0.72]); }
+      if (pr === 'staff') { zc(0.009, -0.5, 0.45, mat.wood, 'prop_R'); add('prop_R', K.ball(0.025), mat.glow, [0, 0, 0.47]); }
+      if (pr === 'pick') { pickParts.push(zc(0.007, -0.14, 0.12, mat.wood, 'gun'), box(0.012, 0.16, 0.02, mat.metal, 'gun', [0, 0, 0.1])); }
+      if (pr === 'wrench') { wrenchParts.push(zc(0.008, -0.08, 0.22, mat.metal, 'prop_R'), box(0.014, 0.08, 0.035, mat.brass, 'prop_R', [0, 0, 0.24])); }
+      if (pr === 'sack') { sackParts.push(add('gun', K.ball(0.09, 10, 8), mat.cloth, [0, 0, 0])); }
+      if (pr === 'injector') { zc(0.01, -0.02, 0.08, mat.brass, 'prop_R'); }
+      if (pr === 'blade_L') { box(0.004, 0.02, 0.2, mat.pale, 'prop_L', [0, 0, 0.11]); }
+      if (pr === 'blade_R') { box(0.004, 0.02, 0.2, mat.pale, 'prop_R', [0, 0, 0.11]); }
+      if (pr === 'lantern') { }
+      if (pr === 'bow') {
+        const pts = []; for (let i = 0; i <= 16; i++) { const k = i / 16 * 2 - 1; pts.push(new THREE.Vector3(0, 0.03 * k * k - 0.004 + (Math.abs(k) > 0.85 ? (Math.abs(k) - 0.85) * 0.1 : 0) * -1, k * 0.3 + 0.01)); }
+        add('prop_L', new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts), 24, 0.006, 6), mat.wood);
+        drawString.push(true);
+      }
+      const bx = { tank: [0.17, 0.3, 0.1, mat.brass], knapsack: [0.15, 0.13, 0.06, mat.cloth], quiver: [0.05, 0.24, 0.05, mat.cloth], rockets: [0.12, 0.22, 0.06, mat.metal], satchel: [0.1, 0.08, 0.05, mat.cloth] }[pr];
+      if (bx) { const A = HR.PROPS[pr].at; box(bx[0], bx[1], bx[2], bx[3], 'pack', [A[0], A[1], A[2] - bx[2] / 2 + 0.02]); }
+    }
+    // the bowstring: from each tip to the string bone
+    let string = null;
+    if (drawString.length) { string = new THREE.Line(new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3()]), new THREE.LineBasicMaterial({ color: 0xeeeeee })); scene.add(string); }
+    scene.add(root);
+    return { root, bones, skel, S, P, string, mesh, tools: { pick: pickParts, wrench: wrenchParts, sack: sackParts } };
+  }
+  // ---- footprints and the bone overlay
+  const printGeo = new THREE.CircleGeometry(0.012, 10).rotateX(-Math.PI / 2);
+  const printMat = { L: new THREE.MeshBasicMaterial({ color: 0x3050ff, transparent: true, opacity: 0.85, depthWrite: false }), R: new THREE.MeshBasicMaterial({ color: 0xff4020, transparent: true, opacity: 0.85, depthWrite: false }) };
+  const prints = { L: new THREE.InstancedMesh(printGeo, printMat.L, 400), R: new THREE.InstancedMesh(printGeo, printMat.R, 400) };
+  for (const k in prints) { prints[k].renderOrder = 2; prints[k].frustumCulled = false; scene.add(prints[k]); }
+  const boneLines = new THREE.LineSegments(new THREE.BufferGeometry(), new THREE.LineBasicMaterial({ color: 0xffff40, depthTest: false, transparent: true }));
+  boneLines.renderOrder = 9; boneLines.frustumCulled = false; scene.add(boneLines);
+  const jointPts = new THREE.Points(new THREE.BufferGeometry(), new THREE.PointsMaterial({ color: 0xff2080, size: 5, sizeAttenuation: false, depthTest: false }));
+  jointPts.renderOrder = 9; jointPts.frustumCulled = false; scene.add(jointPts);
+
+  // ---- clip time: phase and distance at time t
+  function timing() {
+    const P = HR.preset(ST.preset), info = HR.clipInfo(ST.clip, P), base = ST.clip.split(':')[0];
+    const loco = base === 'walk' || base === 'run', turn = base === 'turn_l' || base === 'turn_r';
+    const str = HR.stride(base, P), speed = loco ? str / info.dur : 0, omega = turn ? str / info.dur * (base === 'turn_l' ? 1 : -1) : 0;
+    return { P, info, loco, turn, str, speed, omega, dur: info.dur };
+  }
+  const phaseAt = (tm, t) => tm.info.loop ? t / tm.dur : Math.min(1, t / tm.dur);
+  const opts = () => ({ seed: ST.seed, aimYaw: ST.aimYaw * D, aimPitch: ST.aimPitch * D });
+  let lastPose = null;
+  function applyPoseTo(f, out) {
+    for (const b of f.S.bones) { const bo = f.bones[b.name], l = out[b.name]; bo.position.copy(bo.userData.off).add(new THREE.Vector3(...l.t)); bo.quaternion.set(...l.q); }
+    f.root.updateMatrixWorld(true);
+    if (f.string) {
+      const w = (n, v) => new THREE.Vector3(...v.map((x) => x * f.P.h / 0.7)).applyMatrix4(f.bones[n].matrixWorld);
+      const a = w('prop_L', HR.PROPS.bow.tipTop), b = new THREE.Vector3().setFromMatrixPosition(f.bones.string.matrixWorld), c = w('prop_L', HR.PROPS.bow.tipBottom);
+      f.string.geometry.setFromPoints([a, b, c]);
+    }
+  }
+  // where the feet's contact points are, in the ground's frame, over the last 1.5 s (stateless: recomputed from the clip)
+  const FOOTPTS = [['foot_', [0, -1, -1]], ['foot_', [0, -1, 0.5]], ['toe_', [0, -0.5, 1]]];
+  function footPoints(f, out) {
+    const W = HR.fk(f.S, out), d = f.P.dim, res = { L: [], R: [] };
+    for (const S of ['L', 'R']) {
+      const pts = [V3add(W['foot_' + S], [0, -d.ah, -d.hb]), V3add(W['foot_' + S], [0, -d.ah, d.bb]), V3add(W['toe_' + S], [0, -d.ballY, d.tt - d.bb])];
+      for (const p of pts) if (p[1] < 0.004 * f.P.h + 0.001) res[S].push(p);
+    }
+    return res;
+  }
+  function V3add(w, v) { const r = qrot(w.q, v); return [w.p[0] + r[0], w.p[1] + r[1], w.p[2] + r[2]]; }
+  function qrot(q, v) { const [x, y, z, w] = q, ix = w * v[0] + y * v[2] - z * v[1], iy = w * v[1] + z * v[0] - x * v[2], iz = w * v[2] + x * v[1] - y * v[0], iw = -x * v[0] - y * v[1] - z * v[2];
+    return [ix * w + iw * -x + iy * -z - iz * -y, iy * w + iw * -y + iz * -x - ix * -z, iz * w + iw * -z + ix * -y - iy * -x]; }
+  const M4 = new THREE.Matrix4();
+  function drawPrints(tm, t) {
+    const n = { L: 0, R: 0 };
+    if (ST.prints && (tm.loco || tm.turn || true)) {
+      const steps = 90, span = Math.min(1.5, Math.max(t, 0));
+      for (let i = 0; i <= steps; i++) {
+        const tau = t - span * i / steps;
+        if (tau < 0) break;
+        const out = HR.pose(ST.clip, phaseAt(tm, tau), ST.preset, opts()), fp = footPoints(fig, out);
+        for (const S of ['L', 'R']) for (const p of fp[S]) {
+          // into the ground's frame at tau, then back into the body's frame now
+          let x = p[0], z = p[2];
+          if (tm.loco) z += tm.speed * (tau - t);
+          if (tm.turn) { const a = tm.omega * (tau - t), c = Math.cos(a), s = Math.sin(a); const x2 = c * x + s * z, z2 = -s * x + c * z; x = x2; z = z2; }
+          if (n[S] < 400) { M4.makeTranslation(x, 0.0015, z); prints[S].setMatrixAt(n[S]++, M4); }
+        }
+      }
+    }
+    for (const S of ['L', 'R']) { prints[S].count = n[S]; prints[S].instanceMatrix.needsUpdate = true; }
+  }
+  function drawBones(f, out) {
+    boneLines.visible = jointPts.visible = ST.bones;
+    if (!ST.bones) return;
+    const W = HR.fk(f.S, out), seg = [], pts = [];
+    for (const b of f.S.bones) {
+      if (/^skirt|^string|^action/.test(b.name)) continue;
+      const w = W[b.name], tail = b.tail.map((v, i) => v - b.head[i]), e = qrot(w.q, tail);
+      seg.push(...w.p, w.p[0] + e[0], w.p[1] + e[1], w.p[2] + e[2]); pts.push(...w.p);
+    }
+    boneLines.geometry.setAttribute('position', new THREE.Float32BufferAttribute(seg, 3));
+    jointPts.geometry.setAttribute('position', new THREE.Float32BufferAttribute(pts, 3));
+  }
+  // ---- views: [x, y, w, h] in shares of the canvas, and a camera
+  const cams = {
+    side: () => ({ az: 90, el: 4, dist: 2.6, fov: 30, target: [0, 0.36, 0] }),
+    front: () => ({ az: 0, el: 4, dist: 2.6, fov: 30, target: [0, 0.36, 0] }),
+    tq: () => ({ az: 38, el: 16, dist: 2.6, fov: 30, target: [0, 0.34, 0] }),
+    // the game camera: 55 deg down from 27 tiles away (fov 30), cropped to a window round the figure
+    game: () => ({ az: 0, el: 55, dist: 27, fov: 3.6, target: [0, 0.3, 0] }),
+  };
+  const LAYOUT = { grid: [['side', 0, 0, 0.5, 0.5], ['front', 0.5, 0, 0.5, 0.5], ['tq', 0, 0.5, 0.5, 0.5], ['game', 0.5, 0.5, 0.5, 0.5]] };
+  const cvs = document.createElement('canvas'), ctx = cvs.getContext('2d');
+  function setup() {
+    if (fig) { scene.remove(fig.root); if (fig.string) scene.remove(fig.string); fig.mesh.geometry.dispose(); }
+    fig = buildFigure(ST.preset);
+    if (stage.W !== ST.w || stage.H !== ST.h) { stage.renderer.setSize(ST.w, ST.h, false); stage.W = ST.w; stage.H = ST.h; }
+  }
+  function draw(t) {
+    const tm = timing(), out = HR.pose(ST.clip, phaseAt(tm, t), ST.preset, opts());
+    lastPose = out;
+    applyPoseTo(fig, out);
+    const ev = HR.events(ST.clip, phaseAt(tm, t) % (tm.info.loop ? 1 : 2), ST.preset);
+    for (const k in fig.tools) for (const m of fig.tools[k]) m.visible = !ev.show || ev.show.includes(k);
+    fig.mesh.material.opacity = 1;
+    // the ground moves back under the figure by the distance travelled (or turns under it)
+    const off = tm.loco ? tm.speed * t : 0;
+    gridTex.offset.set(0, (off / 0.5) % 1);
+    ground.rotation.z = tm.turn ? -tm.omega * t * 0 : 0;
+    if (tm.turn) { ground.rotation.set(-Math.PI / 2, 0, tm.omega * t); }
+    drawPrints(tm, t); drawBones(fig, out);
+    const lay = LAYOUT[ST.view] || [[ST.view, 0, 0, 1, 1]];
+    const W = ST.w, Hh = ST.h;
+    R.setScissorTest(true);
+    for (const [v, x, y, w, h] of lay) {
+      const c = cams[v](), px = Math.round(x * W), py = Math.round((1 - y - h) * Hh), pw = Math.round(w * W), ph = Math.round(h * Hh);
+      stage.W = pw; stage.H = ph;
+      stage.look(c);
+      R.setViewport(px, py, pw, ph); R.setScissor(px, py, pw, ph);
+      R.render(scene, stage.camera);
+    }
+    stage.W = W; stage.H = Hh;
+    return { tm, out };
+  }
+  function label(tm, t) {
+    if (!ST.label) return;
+    const lay = LAYOUT[ST.view] || [[ST.view, 0, 0, 1, 1]];
+    ctx.font = '13px sans-serif';
+    for (const [v, x, y] of lay) {
+      const s = v + (v === 'game' ? ' (55 deg, 27 tiles, cropped)' : '');
+      ctx.fillStyle = 'rgba(0,0,0,0.5)'; ctx.fillRect(x * ST.w, y * ST.h, ctx.measureText(s).width + 10, 18); ctx.fillStyle = '#fff'; ctx.fillText(s, x * ST.w + 5, y * ST.h + 13);
+    }
+    const s = HR.preset(ST.preset).name + ' / ' + ST.clip + '  t ' + t.toFixed(2) + ' s  phase ' + (phaseAt(tm, t) % 1).toFixed(3) + (ST.slow > 1 ? '  1/' + ST.slow + ' speed' : '');
+    ctx.fillStyle = 'rgba(0,0,0,0.55)'; ctx.fillRect(0, ST.h - 20, ctx.measureText(s).width + 12, 20); ctx.fillStyle = '#fff'; ctx.fillText(s, 6, ST.h - 6);
+  }
+  function compose(t, quality = 0.9) {
+    const { tm } = draw(t);
+    cvs.width = ST.w; cvs.height = ST.h;
+    ctx.drawImage(R.domElement, 0, 0);
+    label(tm, t);
+    return cvs.toDataURL('image/jpeg', quality);
+  }
+  window.API = {
+    set(o) { const rebuild = o.preset !== undefined && o.preset !== ST.preset; Object.assign(ST, o); if (rebuild || !fig) setup(); if (o.w || o.h) setup(); return API.info(); },
+    info() { const tm = timing(); return { preset: tm.P.name, set: tm.P.set, clip: ST.clip, dur: tm.dur, loop: !!tm.info.loop, stride: tm.str, speed: tm.speed, ev: tm.info.ev, clips: HR.clipsFor(tm.P), h: tm.P.h }; },
+    frame(t, quality) { return compose(t, quality); },
+    pose: () => lastPose,
+    // n frames across one cycle (or the whole clip), side by side, in one view
+    strip(n = 10, view = 'side', w = 220, h = 300) {
+      const keep = { ...ST }; Object.assign(ST, { view, w, h, label: false }); stage.renderer.setSize(w, h, false);
+      const tm = timing(), out = document.createElement('canvas'); out.width = n * w; out.height = h + 18; const c = out.getContext('2d');
+      c.fillStyle = '#111'; c.fillRect(0, 0, out.width, out.height); c.font = '12px sans-serif';
+      for (let i = 0; i < n; i++) {
+        const t = tm.info.loop ? tm.dur * i / n : tm.dur * i / (n - 1);
+        draw(t); c.drawImage(R.domElement, i * w, 18);
+        c.fillStyle = '#ddd'; c.fillText((tm.info.loop ? (i / n) : t / tm.dur).toFixed(2), i * w + 4, 13);
+      }
+      Object.assign(ST, keep); stage.renderer.setSize(ST.w, ST.h, false);
+      return out.toDataURL('image/jpeg', 0.88);
+    },
+  };
+  setup();
+  stage.setLight('day');
+  window.READY = true;
+  // the page plays by itself unless driven (?still=1)
+  if (!q.get('still')) {
+    const ui = document.getElementById('ui');
+    const P0 = HR.preset(ST.preset);
+    ui.innerHTML = 'preset <select id="ps">' + Object.keys(HR.PRESETS).concat(Object.keys(HR.UNITS)).map((k) => '<option' + (k === ST.preset ? ' selected' : '') + '>' + k + '</option>').join('') + '</select> clip <select id="cl"></select> slow <input id="sl" type="number" value="' + ST.slow + '" style="width:3em"> <label><input id="bn" type="checkbox"' + (ST.bones ? ' checked' : '') + '>bones</label>';
+    const fill = () => { const cl = document.getElementById('cl'); const list = HR.clipsFor(HR.preset(ST.preset)); cl.innerHTML = list.concat(['death:0', 'death:1', 'death:2', 'idle:1', 'idle:2']).map((c) => '<option' + (c === ST.clip ? ' selected' : '') + '>' + c + '</option>').join(''); };
+    fill();
+    let t0 = performance.now();
+    document.getElementById('ps').onchange = (e) => { API.set({ preset: e.target.value }); fill(); t0 = performance.now(); };
+    document.getElementById('cl').onchange = (e) => { API.set({ clip: e.target.value }); t0 = performance.now(); };
+    document.getElementById('sl').onchange = (e) => { ST.slow = +e.target.value || 1; };
+    document.getElementById('bn').onchange = (e) => { ST.bones = e.target.checked; };
+    const loop = () => { const tm = timing(); let t = (performance.now() - t0) / 1000 / ST.slow; if (!tm.info.loop) t = t % (tm.dur + 1); draw(t); requestAnimationFrame(loop); };
+    requestAnimationFrame(loop);
+  }
+} catch (e) { window.ERR = String(e && e.stack || e); }
+</script>

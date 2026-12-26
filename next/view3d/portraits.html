@@ -1,0 +1,218 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>Unit and building pictures</title>
+<script type="importmap">{"imports":{"three":"./lib/three.module.js","three/addons/":"./lib/jsm/"}}</script>
+<style>html,body{margin:0;background:#222;color:#ccc;font:12px monospace}#log{white-space:pre}</style></head>
+<body><canvas id="c" style="display:none"></canvas><div id="log"></div>
+<script type="module">
+// The page dev/portraits.js drives: a picture of every unit and building kind made from its real 3D model (the baked
+// kind, the game's own shader, stage and tone mapping), for the interface of the 3D view (hud/kinds.js draws them).
+//
+// Each kind is drawn once from a flattering three-quarter view (its front, +z, turned toward the right of the picture,
+// where the panel's text is), in a portrait light (a soft key from the upper left, a cool fill, a rim from behind
+// that lifts the outline off a dark panel) on a shadow-catching ground, and drawn three times:
+//   A  on black, team colour black       B  on white, team colour black       C  on black, team colour a known grey
+// A and B give coverage and colour without any backdrop (alpha = 1 - (B - A) / (white - black), as measured on the
+// backdrop itself; the cast shadow comes out as a soft dark veil), and C - A gives how much light the team paint
+// returns at each pixel: the page tints a picture for any seat's colour from it, with the shader's own rule for
+// turning a colour into team paint (hud/kinds.js teamPaint). The kind is then framed by its own outline (the cast
+// shadow left out), so every kind fills its box alike: a Sprig as large as a Dreadnought.
+// Two atlases: L (cells of LPX: portraits, the manual, the large keys) and S (cells of SPX, framed tighter and with a
+// thin dark outline: group tabs, queue, keys at 720p). Each atlas holds the colour cells above and the team cells
+// below (grey: the paint's light, 0..2 as 0..255 on a square-root curve).
+// ?only=a,b limits the kinds; ?check computes the hashes only (dev/portraits.js --check); ?team=rrggbb&only=x adds a
+// true render in that colour to OUT.truth for comparison with the tint (dev/portraits.js --truth).
+import * as THREE from 'three';
+import * as RIG from './rig.js';
+import { makeStage, LIGHTS } from './stage.js';
+import { getBakery } from './bakery.js';
+import { fixCutoutMips } from './cutmips.js';
+const q = new URLSearchParams(location.search), log = (s) => { document.getElementById('log').textContent += s + '\n'; };
+window.OUT = null; window.DONE = false; window.ERR = null;
+window.addEventListener('error', (e) => { window.ERR = String(e.message) + ' @' + (e.filename || '').split('/').pop() + ':' + e.lineno; });
+window.addEventListener('unhandledrejection', (e) => { window.ERR = String(e.reason && e.reason.stack || e.reason); });
+// cell sizes and how much of a cell the kind's outline fills (its larger side)
+const LPX = 160, SPX = 64, LFILL = 0.84, SFILL = 0.93, RPX = 896, TALL_L = 0.82, TALL_S = 0.66;
+// the grey the C render paints with (linear), and the scale its light is stored at
+const GREY = 0.15, MMAX = 2;
+const PAGE_V = 1;   // bump with any change here that changes the pictures (also caught by the page's own hash)
+try {
+  const data = await (await fetch('../data.json')).json(), bakery = getBakery();
+  const kinds = [];
+  for (const sec of ['units', 'buildings']) for (const [k, d] of Object.entries(data[sec] || {})) if (await bakery.hasModel(k)) kinds.push({ k, d, bld: sec === 'buildings' });
+  const list = q.get('only') ? kinds.filter((x) => q.get('only').split(',').includes(x.k)) : kinds;
+  // the hash of each kind's sources (the bakery's), with this page's own source: what dev/portraits.js --check compares
+  const self = await (await fetch(location.pathname, { cache: 'no-cache' })).text();
+  const sh = Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(self)))).slice(0, 6).map((b) => b.toString(16).padStart(2, '0')).join('');
+  const hashes = {};
+  for (const { k } of list) hashes[k] = (await bakery.check({ id: k }, k)).want + '+' + sh;
+  if (q.has('check')) { window.OUT = { hashes }; window.DONE = true; throw null; }
+
+  const stage = makeStage(document.getElementById('c'), { w: RPX, h: RPX, tier: 'high', shadowBox: 4 });
+  stage.renderer.setClearColor(0x000000, 1);
+  // (no screen-space occlusion: it darkens the shadow ground round its far edge and over the backdrop; the models carry
+  // their own baked occlusion)
+  stage.ao.enabled = false;
+  if (stage.dome) stage.dome.visible = false;
+  // the portrait light: the day's sky and ground, a key from the upper left and in front, a little of the evening's
+  // lamplight (windows, furnaces and fey lights just showing), and a rim from behind on the other side
+  const LIGHT = Object.assign({}, LIGHTS.day, { sunDir: [-0.62, 0.70, 0.36], sunI: 3.0, hemiI: 1.15, env: 1.1, exposure: 1.15, night: 0.18 });
+  stage.setLight(LIGHT);
+  const rim = new THREE.DirectionalLight(0xdfe8ff, 3.0); rim.position.set(3, 2.2, -4); stage.scene.add(rim, rim.target);
+  // the ground: only the cast shadow shows (ShadowMaterial), soft and not too dark
+  const ground = new THREE.Mesh(new THREE.PlaneGeometry(40, 40), new THREE.ShadowMaterial({ opacity: 0.42 }));
+  ground.rotation.x = -Math.PI / 2; ground.receiveShadow = true; stage.scene.add(ground);
+  // Everything stands at (O, O) on a map of 2 O square with no fog texture: the stage's fog pass hazes whatever lies
+  // past the map's edge (its skirt of land), which round the origin was half the picture, the model included
+  const O = 1000; stage.setFog(null, 2 * O, 2 * O); ground.position.set(O, 0, O);
+  stage.sun.shadow.radius = 4;
+  const ctx = Object.assign(document.createElement('canvas'), { width: RPX, height: RPX }).getContext('2d', { willReadFrequently: true });
+  const toLin = (v) => { v /= 255; return v <= 0.04045 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4); };
+  const LIN = new Float32Array(256); for (let i = 0; i < 256; i++) LIN[i] = toLin(i);
+  const toS = (v) => { v = Math.max(0, Math.min(1, v)); return Math.round(255 * (v <= 0.0031308 ? v * 12.92 : 1.055 * Math.pow(v, 1 / 2.4) - 0.055)); };
+
+  // one picture of the batch as it stands: the canvas's pixels (sRGB bytes)
+  function shot(bg) {
+    stage.scene.background = new THREE.Color(bg, bg, bg);
+    RIG.detailArrays(); fixCutoutMips(stage.renderer);
+    stage.render(false);
+    ctx.clearRect(0, 0, RPX, RPX); ctx.drawImage(stage.renderer.domElement, 0, 0);
+    return ctx.getImageData(0, 0, RPX, RPX).data;
+  }
+  // area-average resampling of premultiplied float planes: the square (sx, sy, side) of the RPX picture to n x n
+  function resample(planes, sx, sy, side, n) {
+    const out = planes.map(() => new Float32Array(n * n)), k = side / n;
+    const wts = (o0) => { const r = []; for (let i = 0; i < n; i++) { const a = o0 + i * k, b = a + k, w = []; for (let s = Math.floor(a); s < Math.ceil(b); s++) { const lo = Math.max(a, s), hi = Math.min(b, s + 1); if (hi > lo && s >= 0 && s < RPX) w.push(s, (hi - lo) / k); } r.push(w); } return r; };
+    const WX = wts(sx), WY = wts(sy);
+    for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) {
+      const wy = WY[y], wx = WX[x], o = y * n + x;
+      for (let j = 0; j < wy.length; j += 2) for (let i = 0; i < wx.length; i += 2) {
+        const w = wy[j + 1] * wx[i + 1], p = wy[j] * RPX + wx[i];
+        for (let c = 0; c < planes.length; c++) out[c][o] += planes[c][p] * w;
+      }
+    }
+    return out;
+  }
+  // into an RGBA cell: colour (unpremultiplied, sRGB), and the team light (per pixel of coverage) as grey
+  function cellImages(P, n, outline) {
+    const [r, g, b, a, mr, mg, mb] = P, col = new ImageData(n, n), tm = new ImageData(n, n);
+    let A = a;
+    if (outline) {
+      // a thin dark outline, so a small picture's edge holds against any backdrop: the coverage grown by about a pixel,
+      // drawn under the picture in a deep brown-black
+      A = new Float32Array(n * n);
+      for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) {
+        let m = 0;
+        for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) { const X = x + dx, Y = y + dy; if (X < 0 || Y < 0 || X >= n || Y >= n) continue; m = Math.max(m, a[Y * n + X] * (dx && dy ? 0.6 : 1)); }
+        A[y * n + x] = Math.max(a[y * n + x], m * 0.75);
+      }
+    }
+    for (let i = 0; i < n * n; i++) {
+      const al = A[i], own = a[i], o = i * 4;
+      if (al < 1 / 255) continue;
+      // over the outline: what the picture covers, then the outline's dark under it (premultiplied)
+      const ol = al - own, R = r[i] + ol * 0.012, G = g[i] + ol * 0.010, B = b[i] + ol * 0.008;
+      col.data[o] = toS(R / al); col.data[o + 1] = toS(G / al); col.data[o + 2] = toS(B / al); col.data[o + 3] = Math.round(al * 255);
+      const enc = (v) => Math.round(255 * Math.sqrt(Math.max(0, Math.min(1, v / al / MMAX))));
+      tm.data[o] = enc(mr[i]); tm.data[o + 1] = enc(mg[i]); tm.data[o + 2] = enc(mb[i]); tm.data[o + 3] = 255;
+    }
+    for (let i = 3; i < n * n * 4; i += 4) if (!tm.data[i]) tm.data[i] = 255;
+    return [col, tm];
+  }
+
+  const cols = 10, rows = Math.ceil(list.length / cols);
+  const atlas = (n) => { const c = document.createElement('canvas'); c.width = cols * n; c.height = rows * n * 2; const x = c.getContext('2d'); x.fillStyle = '#000'; x.fillRect(0, rows * n, cols * n, rows * n); return c; };
+  const AL = atlas(LPX), AS = atlas(SPX), index = {}, info = {}, truth = {};
+  const t0 = performance.now();
+  for (let ki = 0; ki < list.length; ki++) {
+    const { k, d, bld } = list[ki], tk = performance.now();
+    const kind = await bakery.model(k), meta = kind.meta || {};
+    const main = RIG.makeBatch(kind, 0, 'main', 1), shad = RIG.makeBatch(kind, 1, 'shadow', 1);
+    stage.scene.add(main.group, shad.group);
+    const detach = RIG.attachShadows(stage, [shad.group]);
+    // (a flyer that lands, the Elder Dragon, is shown standing: folded on the ground it reads as a dragon, while in
+    // flight from any angle a picture can take its wings are a thin dark line)
+    const lander = !!(kind.clips.land && kind.clips.takeOff), FLY = meta.fly || 0, air = (!!d.air || FLY > 0) && !lander;
+    // the clip: a flyer in flight, anything else at rest; a flyer's wings at their fullest of a few moments of the beat
+    const clip = air && kind.clips.fly ? 'fly' : 'idle', C = kind.clips[clip] || { dur: 1 };
+    const phases = air ? [0, 0.125, 0.25, 0.375, 0.5, 0.625, 0.75, 0.875] : [Math.min(0.99, 0.6 / (C.dur || 1))];
+    const bb = kind.bound.box, ctr = bb.getCenter(new THREE.Vector3()), size = kind.bound.size;
+    const rad = Math.max(size.x, size.y, size.z) * 0.62 + 0.05;
+    // the camera: the model's front toward the right of the picture; a building seen a little higher than a unit
+    const az = bld ? -32 : -38, el = bld ? 30 : air ? 40 : 20, fov = 22, dist = rad / Math.sin(fov * Math.PI / 360) * 1.02;
+    const target = [O + ctr.x, ctr.y + FLY, O + ctr.z];
+    stage.look({ target, az, el, dist, fov, shadowAt: [O + ctr.x, 0, O + ctr.z] });
+    const SB = Math.max(3, rad * 2.2), sc = stage.sun.shadow.camera;
+    Object.assign(sc, { left: -SB, right: SB, top: SB, bottom: -SB }); sc.updateProjectionMatrix();
+    // the shadow ground under a flyer would lie far below it in the picture: a flyer has none
+    ground.visible = !air && !lander;
+    rim.position.set(target[0] + 3, target[1] + 2.4, target[2] - 4); rim.target.position.set(...target); rim.target.updateMatrixWorld(); rim.updateMatrixWorld();
+    RIG.setNight(LIGHT.night); RIG.setTime(0.6);
+    const draw = (team, ph) => {
+      const fr = RIG.frameOf(kind, clip, ph);
+      for (const b of [main, shad]) { b.begin(); b.push(O, FLY, O, 0, fr, 0, 0, 0, team, 1, 1, 0, 0, 0.37, null); b.end(); }
+      RIG.detailArrays();
+    };
+    // the painted detail layers come in over several calls (painted in workers, filled a few at a time): wait for all
+    // of them, or a creature is drawn in its coat's mean colour
+    draw(new THREE.Color(0, 0, 0), 0);
+    for (let w = 0; w < 1200 && !RIG.detailReady(); w++) { await new Promise((r) => setTimeout(r, 50)); RIG.detailArrays(); }
+    if (!RIG.detailReady()) throw new Error(k + ': its painted layers never came');
+    fixCutoutMips(stage.renderer);
+    const BLACK = new THREE.Color(0, 0, 0), GREYC = new THREE.Color(1, 1, 1);
+    // the moment: for a flyer, the one that shows the most of it (wings open toward the camera, not edge-on)
+    let ph = phases[0];
+    if (phases.length > 1) {
+      let best = -1;
+      for (const p of phases) { draw(BLACK, p); const px = shot(0); let n = 0; for (let y = 0; y < RPX; y += 2) for (let x = 0; x < RPX; x += 2) { const o = (y * RPX + x) * 4; if (px[o] + px[o + 1] + px[o + 2] > 6) n++; } if (n > best) { best = n; ph = p; } }
+    }
+    draw(BLACK, ph); const PA = shot(0), PB = shot(1);
+    draw(GREYC, ph); const PC = shot(0);
+    if (q.get('team')) { draw(new THREE.Color(parseInt(q.get('team'), 16)), ph); const T = shot(0.06); const c2 = document.createElement('canvas'); c2.width = c2.height = RPX; c2.getContext('2d').putImageData(new ImageData(new Uint8ClampedArray(T), RPX, RPX), 0, 0); truth[k] = c2.toDataURL('image/png'); }
+    if (q.has('raw')) for (const [n, P] of [['A', PA], ['B', PB], ['C', PC]]) { const c2 = document.createElement('canvas'); c2.width = c2.height = RPX; c2.getContext('2d').putImageData(new ImageData(new Uint8ClampedArray(P), RPX, RPX), 0, 0); truth[k + '-' + n] = c2.toDataURL('image/png'); }
+    // the backdrop's own values (the corners), then coverage, premultiplied colour and team light per pixel
+    const bA = LIN[PA[0]], bB = LIN[PB[0]], span = Math.max(0.05, bB - bA), N = RPX * RPX;
+    const pr = new Float32Array(N), pg = new Float32Array(N), pb = new Float32Array(N), pa = new Float32Array(N), mr = new Float32Array(N), mg = new Float32Array(N), mb = new Float32Array(N), solid = new Uint8Array(N);
+    for (let i = 0; i < N; i++) {
+      const o = i * 4;
+      const a = Math.max(0, Math.min(1, 1 - ((LIN[PB[o]] - LIN[PA[o]]) + (LIN[PB[o + 1]] - LIN[PA[o + 1]]) + (LIN[PB[o + 2]] - LIN[PA[o + 2]])) / 3 / span));
+      pa[i] = a; pr[i] = Math.max(0, LIN[PA[o]] - bA * (1 - a)); pg[i] = Math.max(0, LIN[PA[o + 1]] - bA * (1 - a)); pb[i] = Math.max(0, LIN[PA[o + 2]] - bA * (1 - a));
+      mr[i] = Math.max(0, (LIN[PC[o]] - LIN[PA[o]]) / GREY); mg[i] = Math.max(0, (LIN[PC[o + 1]] - LIN[PA[o + 1]]) / GREY); mb[i] = Math.max(0, (LIN[PC[o + 2]] - LIN[PA[o + 2]]) / GREY);
+      // the outline for framing: covered, and not the shadow's veil (never more than its opacity, 0.42)
+      solid[i] = a > 0.6 ? 1 : 0;
+    }
+    let x0 = RPX, y0 = RPX, x1 = -1, y1 = -1;
+    for (let y = 0; y < RPX; y++) for (let x = 0; x < RPX; x++) if (solid[y * RPX + x]) { if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; }
+    if (x1 < 0) throw new Error(k + ': nothing drawn');
+    const cx = (x0 + x1 + 1) / 2, cy = (y0 + y1 + 1) / 2, big = Math.max(x1 - x0 + 1, y1 - y0 + 1);
+    const clipped = x0 <= 1 || y0 <= 1 || x1 >= RPX - 2 || y1 >= RPX - 2;
+    const P = [pr, pg, pb, pa, mr, mg, mb], ci = ki % cols, ri = Math.floor(ki / cols);
+    // A tall, slim unit (a soldier, a spearman, a caster with a staff) framed whole is a sliver in a square: it is framed
+    // instead to a share of its height (TALL_L, TALL_S of it, less in the small atlas) from the top of its body down
+    // (head and shoulders before boots; a spear tip or a staff's head above the body may be cut). Wide kinds and
+    // buildings are framed whole.
+    // (the figure's height without its thin ends: rows a quarter as full as the fullest row, so a spear or a staff
+    // standing above the head does not count)
+    const bw = x1 - x0 + 1, bh = y1 - y0 + 1, rowMass = new Float32Array(bh);
+    for (let y = 0; y < bh; y++) { let m = 0; for (let x = x0; x <= x1; x++) m += solid[(y0 + y) * RPX + x]; rowMass[y] = m; }
+    const rmax = Math.max(...rowMass); let c0 = 0, c1 = bh - 1; while (rowMass[c0] < rmax * 0.25) c0++; while (rowMass[c1] < rmax * 0.25) c1--;
+    const coreH = c1 - c0 + 1;
+    for (const [A, n, fill, outline, tall] of [[AL, LPX, LFILL, false, TALL_L], [AS, SPX, SFILL, true, TALL_S]]) {
+      const win = bld ? bh : Math.round(Math.min(bh, Math.max(bw, coreH * tall))), side = Math.max(bw, win) / fill;
+      let top = y0;
+      if (win < bh) top = y0 + Math.max(0, Math.min(bh - win, c0 - Math.round(win * 0.04)));
+      const wcy = win < bh ? top + win / 2 : cy;
+      const R = resample(P, cx - side / 2, wcy - side / 2 + (bld ? 0 : side * 0.01), side, n);
+      const [col, tm] = cellImages(R, n, outline), x = A.getContext('2d');
+      x.putImageData(col, ci * n, ri * n); x.putImageData(tm, ci * n, (rows + ri) * n);
+    }
+    index[k] = ki;
+    info[k] = { ms: Math.round(performance.now() - tk), src: kind.source, px: big, clipped, ph, bw: x1 - x0 + 1, bh: y1 - y0 + 1, core: coreH };
+    log(k + ' ' + info[k].ms + ' ms, outline ' + big + ' px' + (clipped ? ' CLIPPED' : '') + ', ' + kind.source);
+    detach(); stage.scene.remove(main.group, shad.group); main.dispose(); shad.dispose();
+  }
+  const enc = (c) => { const w = c.toDataURL('image/webp', 0.9); return w.startsWith('data:image/webp') ? w : c.toDataURL('image/png'); };
+  window.OUT = { v: PAGE_V, cols, rows, L: LPX, S: SPX, kinds: index, hashes, info, truth, atlasL: enc(AL), atlasS: enc(AS), total: Math.round(performance.now() - t0) };
+  window.DONE = true;
+} catch (e) { if (e !== null) { window.ERR = String(e && e.stack || e); log(window.ERR); } }
+</script>
+</body></html>

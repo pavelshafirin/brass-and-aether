@@ -1,0 +1,67 @@
+<!doctype html>
+<!-- Brass & Aether: visual demos of options for the oblique view (construction, growth, lighting, damage), for the
+     owner to choose directions. Not loaded by the game. Static files only, relative paths: serve the repo root (or
+     publish this file with ../data.js, ../render.js, ../buildings/*.js, ../oblique/*.js and oblique_demos/*.js beside
+     it) and open dev/oblique_demos.html. ?topic=cons_concord|cons_court|lighting|damage  ?still (start paused) -->
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Brass &amp; Aether: oblique view options</title>
+<style>
+  :root { --bg: #1c1a17; --panel: #2a2620; --ink: #efe4c8; --dim: #b8aa88; --gold: #ffd890; --acc: #c8903a; }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--ink); font: 15px/1.4 system-ui, -apple-system, "Segoe UI", sans-serif; -webkit-text-size-adjust: 100%; }
+  #top { padding: 6px 8px 0; }
+  #bar { position: sticky; top: 0; z-index: 5; background: rgba(28,26,23,.96); border-bottom: 1px solid #3a342a; padding: 4px 8px; }
+  #bar .row { flex-wrap: nowrap; }
+  .row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 3px 0; }
+  .row.small button { padding: 6px 9px; font-size: 13px; }
+  .seg { display: flex; flex-wrap: wrap; gap: 4px; }
+  button { background: #3a3428; color: var(--ink); border: 1px solid #5a503c; border-radius: 8px; padding: 8px 12px; font: inherit; font-size: 14px; min-height: 36px; touch-action: manipulation; }
+  button.on { background: var(--acc); color: #1c1408; border-color: #e8b060; font-weight: 600; }
+  .tabs button { font-weight: 600; padding: 7px 9px; font-size: 13.5px; }
+  button.play { min-width: 76px; background: #4a5a32; border-color: #7a9a4a; }
+  .slider { flex: 1 1 160px; min-width: 140px; height: 36px; accent-color: var(--acc); }
+  .val { min-width: 96px; font-variant-numeric: tabular-nums; color: var(--gold); font-weight: 600; }
+  .lbl { color: var(--dim); font-size: 12px; text-transform: uppercase; letter-spacing: .05em; margin-right: 2px; }
+  #cards { max-width: 780px; margin: 0 auto; padding: 8px; }
+  .intro { color: var(--dim); margin: 6px 2px 12px; }
+  .intro b { color: var(--ink); }
+  .card { background: var(--panel); border: 1px solid #3e3628; border-radius: 10px; padding: 8px; margin: 0 0 14px; }
+  .card.cur { opacity: .92; border-style: dashed; }
+  .head { display: flex; align-items: baseline; gap: 8px; }
+  .tag { background: var(--acc); color: #1c1408; font-weight: 700; border-radius: 5px; padding: 0 7px; font-size: 13px; }
+  .card.cur .tag { background: #6a6050; color: var(--ink); }
+  .name { font-weight: 700; font-size: 16px; color: var(--gold); }
+  .idea { margin: 3px 0 6px; }
+  canvas { display: block; border-radius: 6px; background: #111; }
+  .cost { color: var(--dim); font-size: 13px; margin-top: 6px; }
+  .cost b { color: var(--ink); }
+  .toggle { margin-top: 6px; width: 100%; }
+</style>
+</head><body>
+<div id="top"></div>
+<div id="bar"></div>
+<div id="cards"></div>
+<script src="../data.js"></script>
+<script src="../render.js"></script>
+<script src="../buildings/kit.js"></script>
+<script src="../buildings/exemplars.js"></script>
+<script src="../buildings/concord_a.js"></script>
+<script src="../buildings/concord_b.js"></script>
+<script src="../buildings/court_a.js"></script>
+<script src="../buildings/court_b.js"></script>
+<script src="../buildings/resources.js"></script>
+<script src="../oblique/core.js"></script>
+<script src="../oblique/units_concord.js"></script>
+<script src="../oblique/units_court.js"></script>
+<script src="../oblique/bld_concord.js"></script>
+<script src="../oblique/bld_court.js"></script>
+<script src="../oblique/props.js"></script>
+<script src="../oblique/view.js"></script>
+<script src="oblique_demos/kit.js"></script>
+<script src="oblique_demos/main.js"></script>
+<script src="oblique_demos/cons_concord.js"></script>
+<script src="oblique_demos/cons_court.js"></script>
+<script src="oblique_demos/lighting.js"></script>
+<script src="oblique_demos/damage.js"></script>
+</body></html>

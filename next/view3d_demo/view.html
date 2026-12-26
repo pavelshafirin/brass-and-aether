@@ -1,0 +1,87 @@
+<!doctype html><meta charset="utf-8"><title>3D model viewer</title>
+<style>html,body{margin:0;background:#15161a;color:#ccc;font:13px sans-serif}canvas{display:block}</style>
+<script type="importmap">{"imports":{"three":"./lib/three.module.js","three/addons/":"./lib/jsm/"}}</script>
+<canvas id="c"></canvas>
+<script type="module">
+// One model on a plain ground, for looking at it while building it. ?m=<id> names models/<id>.js. Driven by
+// dev-side shot.js through window.API (sheet / strip / one), each of which returns a JPEG data URL.
+import * as K from './kit.js';
+import { makeStage, LIGHTS } from './stage.js';
+const THREE = K.THREE, q = new URLSearchParams(location.search), id = q.get('m');
+window.ERR = null;
+window.addEventListener('error', (e) => { window.ERR = String(e.message) + ' @' + (e.filename || '').split('/').pop() + ':' + e.lineno; });
+window.addEventListener('unhandledrejection', (e) => { window.ERR = String(e.reason && e.reason.stack || e.reason); });
+try {
+  const stage = makeStage(document.getElementById('c'), { w: 640, h: 480, shadowBox: 9 });
+  // plain ground with a faint one-tile grid, so sizes can be read off
+  const gt = (() => { const c = document.createElement('canvas'); c.width = c.height = 256; const x = c.getContext('2d'), n = K.noise2(5, 8), im = x.createImageData(256, 256);
+    for (let i = 0; i < 65536; i++) { const u = (i % 256) / 256, v = ((i / 256) | 0) / 256, g = 0.8 + K.fbm(n, u * 8, v * 8, 4) * 0.35, e = Math.max(Math.abs(u - 0.5), Math.abs(v - 0.5)) > 0.49 ? 0.86 : 1; im.data.set([118 * g * e, 128 * g * e, 78 * g * e, 255], i * 4); }
+    x.putImageData(im, 0, 0); const t = new THREE.CanvasTexture(c); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.repeat.set(120, 120); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 8; return t; })();
+  const ground = new THREE.Mesh(new THREE.PlaneGeometry(120, 120), new THREE.MeshStandardMaterial({ map: gt, roughness: 1 }));
+  ground.rotation.x = -Math.PI / 2; ground.receiveShadow = true; stage.scene.add(ground);
+  const mod = await import('./models/' + id + '.js?' + Date.now());
+  const team = q.get('team') ? parseInt(q.get('team'), 16) : (mod.meta.faction === 'court' ? K.PAL.red : K.PAL.concord);
+  const inst = mod.build(K, { team });
+  stage.scene.add(inst.root);
+  // a plain figure the height of a Rifleman (0.75 tiles), shown in the game view for scale
+  const dummy = new THREE.Group();
+  K.mesh(new THREE.CapsuleGeometry(0.13, 0.42, 4, 10), new THREE.MeshStandardMaterial({ color: 0xb9b2a6, roughness: 0.8 }), { pos: [0, 0.34, 0], parent: dummy });
+  K.mesh(K.ball(0.1), new THREE.MeshStandardMaterial({ color: 0xb9b2a6, roughness: 0.8 }), { pos: [0, 0.66, 0], parent: dummy });
+  stage.scene.add(dummy);
+  const st0 = () => ({ anim: 'idle', dist: 0, speed: 0, night: stage.light.night, active: 1 });
+  inst.update(0, st0());
+  const bb = new THREE.Box3().setFromObject(inst.root), size = bb.getSize(new THREE.Vector3()), ctr = bb.getCenter(new THREE.Vector3());
+  const rad = Math.max(size.x, size.z, size.y) * 0.5 + 0.1, foot = Math.max(size.x, size.z) * 0.5;
+  const fit = (fov, k = 1) => rad / Math.sin(fov * Math.PI / 360) * 1.25 * k;
+  const stride = mod.meta.stride || 1, speed = mod.meta.speed || 2;
+  const cnv = document.createElement('canvas'), ctx = cnv.getContext('2d');
+  function draw(v) {
+    stage.setLight(v.light || 'day');
+    const st = Object.assign(st0(), v.st || {});
+    const t = v.t === undefined ? 0 : v.t;
+    if (st.anim === 'walk' && v.st && v.st.dist === undefined) st.dist = t * (st.speed || speed);
+    if (st.anim === 'walk' && !st.speed) st.speed = speed;
+    K.WIND.value = t;
+    inst.update(t, st);
+    dummy.visible = !!v.dummy; dummy.position.set(foot + 0.7, 0, 0.4);
+    const fov = v.fov || 30;
+    stage.look({ target: v.target || [ctr.x, ctr.y + (v.dy || 0), ctr.z], az: v.az, el: v.el, dist: v.dist || fit(fov, v.k || 1), fov });
+    stage.render();
+  }
+  function grid(views, cols, w, h, labels) {
+    stage.setSize(w, h);
+    const rows = Math.ceil(views.length / cols); cnv.width = cols * w; cnv.height = rows * h;
+    views.forEach((v, i) => { draw(v); const x = (i % cols) * w, y = Math.floor(i / cols) * h; ctx.drawImage(stage.renderer.domElement, x, y);
+      if (labels !== false) { ctx.font = '13px sans-serif'; ctx.fillStyle = 'rgba(0,0,0,0.55)'; ctx.fillRect(x, y, ctx.measureText(v.label || '').width + 12, 20); ctx.fillStyle = '#fff'; ctx.fillText(v.label || '', x + 6, y + 14); } });
+    return cnv.toDataURL('image/jpeg', 0.9);
+  }
+  const anim = (a) => ({ anim: a || 'idle' });
+  // what the model costs to draw: triangles and draw calls (one per visible mesh or sprite)
+  const stats = { tris: 0, calls: 0 };
+  inst.root.traverse((o) => { if (o.isSprite) { stats.calls++; stats.tris += 2; } else if (o.isMesh) { const g = o.geometry, n = (g.index ? g.index.count : g.attributes.position.count) / 3; stats.tris += Math.round(n * (o.isInstancedMesh ? o.count : 1)); stats.calls++; } });
+  window.API = {
+    meta: mod.meta, size: size.toArray(), rad, stats,
+    // six views on one sheet: front and back three-quarter, side, the in-game camera, a close-up, and dusk
+    sheet(o = {}) {
+      const t = o.t === undefined ? 0.6 : o.t, st = anim(o.anim), b = mod.meta.kind === 'building';
+      return grid([
+        { label: 'front 3/4, day', az: 35, el: b ? 24 : 16, t, st },
+        { label: 'back 3/4', az: 215, el: b ? 28 : 20, t, st },
+        { label: 'side', az: 90, el: 6, t, st },
+        { label: 'in-game camera (figure = a Rifleman, 0.75 tiles)', az: 0, el: 55, dist: 24, target: [0, 0.3, 0], t, st, dummy: true },
+        { label: 'close-up', az: -30, el: b ? 20 : 28, k: 0.55, dy: size.y * (b ? -0.1 : 0.12), t, st },
+        { label: 'front 3/4, dusk', az: 35, el: b ? 24 : 16, t, st, light: 'dusk' },
+      ], 3, o.w || 640, o.h || 480);
+    },
+    // six moments of an animation side by side (anim: 'walk' | 'attack' | 'idle'), from az / el
+    strip(o = {}) {
+      const a = o.anim || 'walk', n = o.n || 6, span = o.span || (a === 'walk' ? stride / speed : 1.2), views = [];
+      for (let i = 0; i < n; i++) { const t = (o.t0 || 0) + i / n * span; views.push({ label: a + ' t=' + t.toFixed(2), az: o.az === undefined ? 70 : o.az, el: o.el === undefined ? 10 : o.el, t, st: anim(a), light: o.light }); }
+      return grid(views, 3, o.w || 640, o.h || 480);
+    },
+    // one large picture: { az, el, k (zoom: smaller is closer), dy, dist, light, anim, t, w, h }
+    one(o = {}) { return grid([{ label: '', az: o.az === undefined ? 35 : o.az, el: o.el === undefined ? 18 : o.el, k: o.k, dy: o.dy, dist: o.dist, fov: o.fov, target: o.target, light: o.light, t: o.t || 0, st: anim(o.anim), dummy: o.dummy }], 1, o.w || 1280, o.h || 960, false); },
+  };
+  window.READY = true;
+} catch (e) { window.ERR = String(e && e.stack || e); }
+</script>

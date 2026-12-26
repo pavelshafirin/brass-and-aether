@@ -1,0 +1,124 @@
+<!doctype html>
+<!-- The Court people's clothing as flat colour-and-pattern sheets, for whoever paints their skins (view3d/DESIGN.md
+     section 9: one continuous skin, clothes painted on). Five people, front and back, in three team colours. The
+     add-ons (capes, hoods, quivers, staves, weapons) are 3D, in court_hunt.js, and are not drawn here except as a
+     dashed outline where they sit. Heroic proportions: the head about 1.2 times nature, broad shoulders, big hands. -->
+<html><head><meta charset="utf-8"><title>Court clothing sheets</title>
+<style>body{margin:0;background:#20221e;color:#ddd8c8;font:13px sans-serif}canvas{display:block}</style></head>
+<body><canvas id="c"></canvas>
+<script>
+const TEAMS = [['red', '#b8322a'], ['blue', '#2f62c0'], ['green', '#3c9a46']];
+const SKIN = { f: '#d9b096', m: '#c9a083' };
+// the six: what is painted where (front and back), in plain words beside each
+const PEOPLE = [
+  { id: 'archer', name: 'Briar Archer', sex: 'f', notes: ['buckskin jerkin, laced', 'linen sleeves rolled to elbow', 'team undertunic hem + arm bands', 'moss leggings, wool wraps, cross garters', 'soft hide boots; bracers', 'war paint: two team bars on each cheek'],
+    paint: { top: '#8a6a48', sleeve: '#e2d8c2', sleeveTo: 'elbow', forearm: 'skin', bracer: '#5a402a', skirt: 'T', skirtLen: 0.13, legs: '#4e4a3a', wraps: '#7e6e56', boots: '#3e2e22', belt: '#3e2c1e', lacing: '#c8b48a', armband: 'T', face: 'cheekbars' } },
+  { id: 'sentinel', name: 'Thornspear', sex: 'm', notes: ['moss wool tunic', 'bark lames over chest, horn studs', 'team skirt panels below the lames', 'bark greaves, horn knee caps', 'dark leggings, hide boots', 'war paint: team chevron on brow'],
+    paint: { top: '#46503a', sleeve: '#46503a', sleeveTo: 'wrist', bracer: '#5a402a', breast: '#7a6650', skirt: 'T', skirtLen: 0.16, legs: '#3e3a30', greaves: '#7a6650', boots: '#3e2e22', belt: '#3e2c1e', face: 'chevron' } },
+  { id: 'oracle', name: 'Lumen Oracle', sex: 'f', notes: ['pale grey-green robe to the ankle', 'team stole down front and back', 'leaf-stitch border at hem and cuffs', 'cream undersleeves, cord belt', 'face: a team dot under each eye'],
+    paint: { robe: '#b6b8a4', sleeve: '#d8d2bc', sleeveTo: 'wrist', stole: 'T', border: '#7e8a6a', belt: '#a89a76', boots: '#5a4636', face: 'dots' } },
+  { id: 'stormcaller', name: 'Stormcaller', sex: 'm', notes: ['slate over-robe split at the front', 'team under-robe seen in the split', 'pale zigzag stitching at the hem', 'ash-grey hands to the wrist', 'face: forked ash-white lines'],
+    paint: { robe: '#34383e', under: 'T', sleeve: '#2c3036', sleeveTo: 'wrist', zig: '#c8ccd0', belt: '#22201c', boots: '#2a2420', hands: '#8a8a86', face: 'fork' } },
+  { id: 'veilblade', name: 'Veilblade', sex: 'f', notes: ['dark green tunic, leaf mottling', 'team sash and forearm wraps', 'dark leggings, wraps, soft boots', 'face: a dark band across the eyes'],
+    paint: { top: '#3c4230', mottle: ['#4a5236', '#2e3426', '#5a5a3a'], sleeve: '#3c4230', sleeveTo: 'wrist', armwrap: 'T', skirt: '#3c4230', skirtLen: 0.1, legs: '#34362a', wraps: '#5a5440', boots: '#2e241c', sash: 'T', face: 'mask' } },
+];
+const W = 130, Hh = 300, PAD = 8, cols = PEOPLE.length * 2;
+const cv = document.getElementById('c'), cx = cv.getContext('2d');
+cv.width = cols * W + PAD * 2; cv.height = 40 + TEAMS.length * (Hh + 22) + 150;
+cx.fillStyle = '#20221e'; cx.fillRect(0, 0, cv.width, cv.height);
+// the body template in a W x Hh cell (y down; stature 0.86 of the cell); heroic: big head, broad shoulders
+function body(o) {
+  const s = Hh * 0.86, x0 = W / 2, top = 14, y = (f) => top + f * s;
+  return { x0, s, y, head: { cy: y(0.075), r: s * 0.072 }, neck: y(0.15), sh: y(0.19), shW: s * 0.16, chest: y(0.3), waist: y(0.44), hip: y(0.52), crotch: y(0.56), knee: y(0.75), ank: y(0.95), foot: y(1.0),
+    hipW: s * (o.sex === 'f' ? 0.12 : 0.11), waistW: s * (o.sex === 'f' ? 0.085 : 0.095), elbow: y(0.4), wrist: y(0.55), hand: y(0.62), legW: s * 0.05 };
+}
+function poly(pts, fill, stroke) { cx.beginPath(); pts.forEach(([a, b], i) => (i ? cx.lineTo(a, b) : cx.moveTo(a, b))); cx.closePath(); if (fill) { cx.fillStyle = fill; cx.fill(); } if (stroke) { cx.strokeStyle = stroke; cx.lineWidth = 1; cx.stroke(); } }
+function line(a, b, c, w = 1, dash) { cx.beginPath(); cx.setLineDash(dash || []); cx.moveTo(...a); cx.lineTo(...b); cx.strokeStyle = c; cx.lineWidth = w; cx.stroke(); cx.setLineDash([]); }
+const col = (c, team) => (c === 'T' ? team : c === 'skin' ? null : c);
+function shade(c, k) { const n = parseInt(c.slice(1), 16), f = (v) => Math.max(0, Math.min(255, Math.round(v * k))); return '#' + [n >> 16, (n >> 8) & 255, n & 255].map((v) => f(v).toString(16).padStart(2, '0')).join(''); }
+function figure(ox, oy, P, team, back) {
+  cx.save(); cx.translate(ox, oy);
+  const B = body(P), p = P.paint, x0 = B.x0, skin = SKIN[P.sex], dk = (c) => shade(c, 0.75);
+  const arm = (sd) => { const xs = x0 + sd * B.shW, xe = x0 + sd * (B.shW + B.s * 0.03), xw = x0 + sd * (B.shW + B.s * 0.035); return { xs, xe, xw }; };
+  // legs and feet
+  for (const sd of [-1, 1]) {
+    const lx = x0 + sd * B.s * 0.055, w = B.legW;
+    poly([[lx - w, B.crotch], [lx + w, B.crotch], [lx + w * 0.7, B.ank], [lx - w * 0.7, B.ank]], p.legs || p.robe || '#444');
+    if (p.wraps) { poly([[lx - w * 0.82, B.knee + 8], [lx + w * 0.82, B.knee + 8], [lx + w * 0.72, B.ank], [lx - w * 0.72, B.ank]], p.wraps); for (let k = 0; k < 7; k++) { const yy = B.knee + 12 + k * (B.ank - B.knee - 14) / 7; line([lx - w * 0.78, yy], [lx + w * 0.78, yy + 5], shade(p.wraps, 0.7)); if (p === PEOPLE[0].paint) line([lx - w * 0.78, yy + 5], [lx + w * 0.78, yy], '#2e2418', 1.2); } }
+    if (p.greaves) { poly([[lx - w * 0.9, B.knee - 4], [lx + w * 0.9, B.knee - 4], [lx + w * 0.8, B.ank - 6], [lx - w * 0.8, B.ank - 6]], p.greaves, '#3a2e22'); cx.fillStyle = '#4a3c30'; cx.beginPath(); cx.arc(lx, B.knee - 2, w * 0.6, 0, 7); cx.fill(); }
+    poly([[lx - w * 0.8, B.ank - 10], [lx + w * 0.8, B.ank - 10], [lx + w * 0.95 + (back ? 0 : 3), B.foot], [lx - w * 0.95, B.foot]], p.boots);
+  }
+  // the trunk
+  const trunk = [[x0 - B.shW, B.sh], [x0 + B.shW, B.sh], [x0 + B.waistW * 1.15, B.chest + 10], [x0 + B.waistW, B.waist], [x0 + B.hipW, B.hip], [x0 + B.hipW, B.crotch], [x0 - B.hipW, B.crotch], [x0 - B.hipW, B.hip], [x0 - B.waistW, B.waist], [x0 - B.waistW * 1.15, B.chest + 10]];
+  if (p.robe) {
+    const hemY = B.ank - 4, hw = B.s * 0.2;
+    poly([[x0 - B.shW, B.sh], [x0 + B.shW, B.sh], [x0 + B.waistW * 1.15, B.waist], [x0 + hw, hemY], [x0 - hw, hemY], [x0 - B.waistW * 1.15, B.waist]], p.robe);
+    if (p.under && !back) poly([[x0 - 4, B.waist], [x0 + 4, B.waist], [x0 + hw * 0.5, hemY], [x0 - hw * 0.5, hemY]], col(p.under, team));
+    if (p.hem) poly([[x0 - hw * 0.95, hemY - 26], [x0 + hw * 0.95, hemY - 26], [x0 + hw, hemY], [x0 - hw, hemY]], col(p.hem, team));
+    if (p.border) { for (let k = 0; k < 9; k++) { const xx = x0 - hw * 0.9 + k * hw * 0.225; cx.fillStyle = p.border; cx.beginPath(); cx.ellipse(xx, hemY - 8, 4, 2.2, k % 2 ? 0.6 : -0.6, 0, 7); cx.fill(); } line([x0 - hw, hemY - 14], [x0 + hw, hemY - 14], p.border, 1.2); }
+    if (p.zig) { cx.beginPath(); for (let k = 0; k <= 14; k++) cx.lineTo(x0 - hw + k * hw / 7, hemY - 10 - (k % 2) * 8); cx.strokeStyle = p.zig; cx.lineWidth = 1.5; cx.stroke(); }
+    if (p.briar) { for (const sd of [-1, 1]) { cx.beginPath(); for (let k = 0; k <= 12; k++) { const t = k / 12; cx.lineTo(x0 + sd * (hw * 0.6 - t * hw * 0.3) + Math.sin(t * 14) * 5, hemY - 28 - t * (hemY - B.chest - 30)); } cx.strokeStyle = p.briar; cx.lineWidth = 2; cx.stroke(); } }
+    if (p.stole) poly([[x0 - 9, B.sh], [x0 + 9, B.sh], [x0 + 11, hemY - 2], [x0 - 11, hemY - 2]], col(p.stole, team));
+    if (p.sash) poly([[x0 - B.waistW * 1.2, B.waist - 7], [x0 + B.waistW * 1.2, B.waist - 7], [x0 + B.waistW * 1.2, B.waist + 5], [x0 - B.waistW * 1.2, B.waist + 5]], col(p.sash, team));
+    if (p.belt) line([x0 - B.waistW * 1.15, B.waist], [x0 + B.waistW * 1.15, B.waist], p.belt, 3);
+  } else {
+    poly(trunk, p.top);
+    if (p.mottle) { const R = (i) => (Math.sin(i * 91.7) * 43758.5453) % 1; for (let i = 0; i < 40; i++) { cx.fillStyle = p.mottle[i % 3]; cx.beginPath(); cx.ellipse(x0 + (Math.abs(R(i)) - 0.5) * B.shW * 1.8, B.sh + Math.abs(R(i + 50)) * (B.crotch - B.sh), 5, 3, R(i + 9) * 3, 0, 7); cx.fill(); } }
+    if (p.skirt) { const yl = B.crotch + p.skirtLen * B.s; poly([[x0 - B.hipW, B.hip], [x0 + B.hipW, B.hip], [x0 + B.hipW * 1.15, yl], [x0 - B.hipW * 1.15, yl]], col(p.skirt, team)); line([x0, B.hip], [x0, yl], dk(col(p.skirt, team)), 1); }
+    if (p.breast && !back) { for (let k = 0; k < 3; k++) { const ya = B.sh + 6 + k * (B.waist - B.sh) / 3, yb = ya + (B.waist - B.sh) / 3 + 3; poly([[x0 - B.shW * 0.85, ya], [x0 + B.shW * 0.85, ya], [x0 + B.shW * 0.8, yb], [x0 - B.shW * 0.8, yb]], shade(p.breast, 1 - k * 0.06), '#3a2e22'); } for (let k = 0; k < 6; k++) { cx.fillStyle = '#4a3c30'; cx.beginPath(); cx.arc(x0 - B.shW * 0.7 + k * B.shW * 0.28, B.sh + 9, 2, 0, 7); cx.fill(); } }
+    if (p.lacing && !back) for (let k = 0; k < 6; k++) { const ya = B.sh + 14 + k * 9; line([x0 - 4, ya], [x0 + 4, ya + 9], p.lacing, 1.2); line([x0 + 4, ya], [x0 - 4, ya + 9], p.lacing, 1.2); }
+    if (p.sash) poly([[x0 - B.waistW * 1.05, B.waist - 6], [x0 + B.waistW * 1.05, B.waist - 6], [x0 + B.hipW, B.hip - 2], [x0 - B.hipW, B.hip - 2]], col(p.sash, team));
+    if (p.belt) line([x0 - B.waistW * 1.05, B.waist + 2], [x0 + B.waistW * 1.05, B.waist + 2], p.belt, 3.5);
+  }
+  // arms
+  for (const sd of [-1, 1]) {
+    const xs = x0 + sd * B.shW, xw = x0 + sd * (B.shW + B.s * 0.035), aw = B.s * 0.032;
+    const sleeveEnd = p.sleeveTo === 'elbow' ? B.elbow : B.wrist;
+    poly([[xs - aw * 0.2 * sd, B.sh], [xs + aw * 1.6 * sd, B.sh + 4], [xw + aw * 0.9 * sd, sleeveEnd], [xw - aw * 0.9 * sd, sleeveEnd]], p.sleeve);
+    if (sleeveEnd < B.wrist) poly([[xw - aw * 0.8 * sd, sleeveEnd], [xw + aw * 0.8 * sd, sleeveEnd], [xw + aw * 0.7 * sd, B.wrist], [xw - aw * 0.7 * sd, B.wrist]], skin);
+    if (p.bracer) poly([[xw - aw * 0.85 * sd, B.wrist - 26], [xw + aw * 0.85 * sd, B.wrist - 26], [xw + aw * 0.8 * sd, B.wrist], [xw - aw * 0.8 * sd, B.wrist]], p.bracer);
+    if (p.armwrap) poly([[xw - aw * 0.85 * sd, B.wrist - 30], [xw + aw * 0.85 * sd, B.wrist - 30], [xw + aw * 0.8 * sd, B.wrist], [xw - aw * 0.8 * sd, B.wrist]], col(p.armwrap, team));
+    if (p.armband) poly([[xs + aw * 0.1 * sd, B.sh + 22], [xs + aw * 1.7 * sd, B.sh + 24], [xs + aw * 1.75 * sd, B.sh + 32], [xs + aw * 0.1 * sd, B.sh + 30]], col(p.armband, team));
+    cx.fillStyle = p.hands || skin; cx.beginPath(); cx.ellipse(xw, B.hand - 6, aw * 1.0, aw * 1.4, 0, 0, 7); cx.fill();
+  }
+  // neck and head (the head about 1.2 times nature; the face painted plainly)
+  poly([[x0 - 7, B.sh + 2], [x0 + 7, B.sh + 2], [x0 + 6, B.neck - 2], [x0 - 6, B.neck - 2]], skin);
+  cx.fillStyle = skin; cx.beginPath(); cx.ellipse(x0, B.head.cy, B.head.r * 0.85, B.head.r * 1.05, 0, 0, 7); cx.fill();
+  // pointed ears
+  for (const sd of [-1, 1]) poly([[x0 + sd * B.head.r * 0.8, B.head.cy - 2], [x0 + sd * B.head.r * 1.45, B.head.cy - B.head.r * 0.7], [x0 + sd * B.head.r * 0.8, B.head.cy + 6]], skin);
+  const hair = P.sex === 'f' ? '#5a3a22' : '#2e2418';
+  cx.fillStyle = hair; cx.beginPath(); cx.ellipse(x0, B.head.cy - B.head.r * (back ? 0 : 0.45), B.head.r * 0.88, B.head.r * (back ? 1.08 : 0.65), 0, Math.PI, back ? Math.PI * 3 : 0); cx.fill();
+  if (!back) {
+    const ey = B.head.cy + 1, ex = B.head.r * 0.36, c = (x) => cx.fillRect(x - 3, ey - 1, 6, 2.5);
+    cx.fillStyle = '#3a2a20'; c(x0 - ex); c(x0 + ex); cx.fillRect(x0 - 4, B.head.cy + B.head.r * 0.55, 8, 1.5);
+    cx.fillStyle = shade(skin, 0.8); cx.fillRect(x0 - ex - 4, ey - 6, 8, 2); cx.fillRect(x0 + ex - 4, ey - 6, 8, 2);
+    const f = p.face;
+    if (f === 'cheekbars') { cx.fillStyle = team; for (const sd of [-1, 1]) for (const k of [0, 4]) cx.fillRect(x0 + sd * ex - 4, ey + 5 + k, 8, 2); }
+    if (f === 'chevron') { cx.strokeStyle = team; cx.lineWidth = 2.5; cx.beginPath(); cx.moveTo(x0 - 9, ey - 12); cx.lineTo(x0, ey - 7); cx.lineTo(x0 + 9, ey - 12); cx.stroke(); }
+    if (f === 'dots') { cx.fillStyle = team; for (const sd of [-1, 1]) { cx.beginPath(); cx.arc(x0 + sd * ex, ey + 6, 1.8, 0, 7); cx.fill(); } }
+    if (f === 'fork') { cx.strokeStyle = '#e8e8e2'; cx.lineWidth = 1.2; for (const sd of [-1, 1]) { cx.beginPath(); cx.moveTo(x0 + sd * ex, ey - 10); cx.lineTo(x0 + sd * ex * 0.8, ey + 4); cx.lineTo(x0 + sd * ex * 1.2, ey + 9); cx.moveTo(x0 + sd * ex * 0.8, ey + 4); cx.lineTo(x0 + sd * ex * 0.5, ey + 10); cx.stroke(); } }
+    if (f === 'thorns') { cx.strokeStyle = '#2e3a1c'; cx.lineWidth = 1.2; for (const sd of [-1, 1]) { cx.beginPath(); cx.moveTo(x0 + sd * ex, ey + 2); cx.lineTo(x0 + sd * ex, ey + 12); cx.stroke(); for (const k of [5, 9]) { cx.beginPath(); cx.moveTo(x0 + sd * ex, ey + k); cx.lineTo(x0 + sd * (ex + 3), ey + k - 2); cx.stroke(); } } }
+    if (f === 'mask') { cx.fillStyle = 'rgba(30,36,24,0.85)'; cx.fillRect(x0 - B.head.r * 0.85, ey - 5, B.head.r * 1.7, 9); cx.fillStyle = '#d8d0b8'; cx.fillRect(x0 - ex - 2, ey - 1, 4, 2); cx.fillRect(x0 + ex - 2, ey - 1, 4, 2); }
+  }
+  cx.restore();
+}
+cx.font = 'bold 15px sans-serif'; cx.fillStyle = '#ece6d4';
+cx.fillText('Court people: clothing painted on the skin (front, back) in three team colours; add-ons (capes, hoods, quivers, weapons) are 3D and not drawn', PAD, 22);
+TEAMS.forEach(([tn, tc], r) => {
+  const oy = 34 + r * (Hh + 22);
+  cx.fillStyle = tc; cx.fillRect(PAD, oy, 6, Hh);
+  PEOPLE.forEach((P, i) => {
+    for (const back of [false, true]) figure(PAD + (i * 2 + (back ? 1 : 0)) * W, oy, P, tc, back);
+    if (r === 0) { cx.font = 'bold 13px sans-serif'; cx.fillStyle = '#ece6d4'; cx.fillText(P.name + (P.sex === 'f' ? ' (woman)' : ' (man)'), PAD + i * 2 * W + 10, oy + 12); }
+  });
+});
+// notes and swatches under each person
+const ny = 34 + TEAMS.length * (Hh + 22) + 4;
+PEOPLE.forEach((P, i) => {
+  const x = PAD + i * 2 * W + 8; cx.font = '12px sans-serif'; cx.fillStyle = '#ddd8c8';
+  P.notes.forEach((t, k) => cx.fillText(t, x, ny + 14 + k * 15));
+  const sw = [...new Set(Object.values(P.paint).flat().filter((v) => typeof v === 'string' && v[0] === '#'))];
+  sw.forEach((c, k) => { cx.fillStyle = c; cx.fillRect(x + k * 20, ny + 110, 18, 14); cx.fillStyle = '#aaa'; cx.font = '8px sans-serif'; if (k % 2 === 0) cx.fillText(c, x + k * 20, ny + 134); });
+});
+window.READY = true;
+</script></body></html>

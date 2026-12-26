@@ -1,0 +1,150 @@
+<!DOCTYPE html>
+<html lang="en" data-faction="concord" data-page="home">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Brass &amp; Aether</title>
+<link rel="stylesheet" href="menu.css">
+<script type="importmap">{ "imports": { "three": "../../view3d_demo/lib/three.module.js", "three/addons/": "../../view3d_demo/lib/jsm/" } }</script>
+<script src="../../data.js"></script>
+</head>
+<body>
+<canvas id="scene" aria-hidden="true"></canvas>
+<img id="still" alt="" aria-hidden="true">
+<div class="scrim"></div>
+
+<header class="top">
+  <button class="mark" data-go="home" aria-label="Back to the muster">Brass <b>&amp;</b> Aether</button>
+  <div class="sides" role="group" aria-label="Your side">
+    <button data-side="concord" aria-pressed="true">Brass Concord</button>
+    <button data-side="court" aria-pressed="false">Verdant Court</button>
+    <span class="key" title="Switch side">F</span>
+  </div>
+</header>
+
+<main>
+  <!-- ======== home ======== -->
+  <section class="page home on" id="p-home" aria-label="Main menu">
+    <h1>Brass <span class="amp">&amp;</span><br>Aether</h1>
+    <p class="tagline" id="tagline"></p>
+    <button class="play" data-go="skirmish" id="playBtn"><span class="t">Play</span><span class="s" id="playSub">Skirmish against Automatons</span><span class="go">&rarr;</span></button>
+    <ul class="entries">
+      <li><button data-go="online"><span class="t">Online</span><span class="s">Host a game for friends, or join one by its code</span><span class="key">O</span></button></li>
+      <li><button data-go="coop"><span class="t">Co-op Mission</span><span class="s">Two commanders against a scripted enemy</span><span class="key">C</span></button></li>
+      <li><button data-go="tutorial"><span class="t">Tutorial</span><span class="s">A guided first battle, twelve short lessons</span><span class="key">T</span></button></li>
+      <li><button data-go="codex"><span class="t">Codex</span><span class="s">The Field Manual: units, buildings, research, keys</span><span class="key">M</span></button></li>
+      <li><button data-go="settings"><span class="t">Settings</span><span class="s">Picture, sound, battle view and controls</span><span class="key">S</span></button></li>
+    </ul>
+    <div class="foot">
+      <label class="who">Commander <input class="name" id="nameInput" maxlength="20" placeholder="Lord Ironsworth" aria-label="Commander name"></label>
+      <span class="row small"><button class="btn small" id="musicBtn" aria-label="Music on or off">Music on</button><input type="range" min="0" max="1" step="0.05" id="musicVol" aria-label="Music volume" data-vol="music" style="width:110px"></span>
+    </div>
+  </section>
+
+  <!-- ======== skirmish (the room) ======== -->
+  <section class="page" id="p-skirmish" aria-label="Skirmish">
+    <button class="back" data-back><span class="key">Esc</span> Muster</button>
+    <h2 id="roomTitle">Skirmish</h2>
+    <div class="row small"><span class="muted" id="roomCount"></span><span class="grow"></span>
+      <div class="seg" role="group" aria-label="Game mode"><button aria-pressed="true" title="Commanders fight each other, alone or in teams">Versus</button><button data-go="coop" aria-pressed="false" title="Two allied commanders against a scripted enemy">Co-op</button></div></div>
+    <div class="scroll">
+      <h3>Commanders <small>seat colour is the seat's number on the map</small></h3>
+      <div class="seats" id="seats" role="list"></div>
+      <div class="row" style="margin-top:10px"><button class="btn" id="addAI">+ Automaton</button><span class="muted small" id="seatNote"></span></div>
+      <h3>Battlefield <small id="mapKind"></small></h3>
+      <ul class="maps" id="maps"></ul>
+      <p class="note" id="mapAuto"></p>
+      <h3>Room chat</h3>
+      <div class="chat"><div class="chatlog" id="roomChat"></div><input class="field" id="roomChatIn" maxlength="200" placeholder="Speak to the room…" aria-label="Room chat"></div>
+    </div>
+    <p class="warn" id="soloWarn" hidden>You have no opponent: nothing will attack you and the game won't end until you leave. Add an Automaton for a real battle.</p>
+    <div style="padding-top:14px"><button class="btn primary big" id="startBtn"><span>Commence battle</span><span>&rarr;</span></button></div>
+  </section>
+
+  <!-- ======== online ======== -->
+  <section class="page" id="p-online" aria-label="Online">
+    <button class="back" data-back><span class="key">Esc</span> Muster</button>
+    <h2>Online</h2>
+    <p class="lede">Play with friends over a direct link: one of you hosts, the others join with the host's code. The host's browser runs the battle, so keep that tab open.</p>
+    <div class="scroll">
+      <h3>Join a friend</h3>
+      <div class="row"><input class="field code grow" id="joinCode" maxlength="12" placeholder="BA-7K3QX" aria-label="Friend's game code"><button class="btn primary" id="joinBtn">Join</button></div>
+      <p class="status" id="netStatus" role="status"></p>
+      <h3>Host a game</h3>
+      <div class="row"><input class="field grow" id="hostName" maxlength="30" placeholder="Name your engagement" aria-label="Game name"><button class="btn" id="hostBtn">Host</button></div>
+      <div id="hosting" hidden>
+        <div class="invite"><span class="muted small" id="inviteState">Opening your game to friends…</span><span class="code" id="inviteCode"></span><span class="grow"></span><button class="btn small" id="copyLink" disabled>Copy invite link</button></div>
+        <p class="note">Up to six commanders, Automatons or friends. The seats and the map are on the Skirmish page; this game is open while you are there.</p>
+        <div class="row" style="margin-top:10px"><button class="btn primary" data-go="skirmish">Seats and map &rarr;</button><button class="btn" id="unhost">Close the game</button></div>
+      </div>
+      <h3>Open engagements <small>on this page</small></h3>
+      <ul class="games" id="games"></ul>
+      <h3>Lobby chat</h3>
+      <div class="chat"><div class="chatlog" id="lobbyChat"></div><input class="field" id="lobbyChatIn" maxlength="200" placeholder="Speak to the room…" aria-label="Lobby chat"></div>
+    </div>
+  </section>
+
+  <!-- ======== co-op ======== -->
+  <section class="page" id="p-coop" aria-label="Co-op mission">
+    <button class="back" data-back><span class="key">Esc</span> Muster</button>
+    <h2>Co-op Mission</h2>
+    <div class="scroll">
+      <div class="missions" id="missions" role="group" aria-label="Mission"></div>
+      <h3>Difficulty</h3>
+      <div class="seg" id="coopLevel" role="group" aria-label="Difficulty"></div>
+      <p class="objective" id="coopGoal"></p>
+      <p class="small enemy" id="coopEnemy"></p>
+      <h3>Commanders <small id="coopCount"></small></h3>
+      <div class="seats" id="coopSeats"></div>
+      <div class="row" style="margin-top:10px"><button class="btn" id="coopAI">+ Automaton</button><button class="btn" data-go="online">Invite a friend</button></div>
+      <h3>Briefing</h3>
+      <ul class="brief" id="coopBrief"></ul>
+    </div>
+    <div style="padding-top:14px"><button class="btn primary big" id="coopStart"><span>Begin mission</span><span>&rarr;</span></button></div>
+  </section>
+
+  <!-- ======== tutorial ======== -->
+  <section class="page" id="p-tutorial" aria-label="Tutorial">
+    <button class="back" data-back><span class="key">Esc</span> Muster</button>
+    <h2>Tutorial</h2>
+    <p class="lede">A guided first battle on the Training Grounds, as the Brass Concord against a Court outpost. Each lesson waits for you; skip any you know.</p>
+    <div class="scroll">
+      <h3>Lessons <small>about 15 minutes</small></h3>
+      <ol class="lessons" id="lessons"></ol>
+    </div>
+    <div style="padding-top:14px"><button class="btn primary big" id="tutStart"><span>Begin the first lesson</span><span>&rarr;</span></button></div>
+  </section>
+
+  <!-- ======== codex ======== -->
+  <section class="page" id="p-codex" aria-label="Codex">
+    <button class="back" data-back><span class="key">Esc</span> Muster</button>
+    <h2>Codex</h2>
+    <div class="tabs" role="tablist" id="codexTabs">
+      <button role="tab" data-tab="units" aria-selected="true">Units</button>
+      <button role="tab" data-tab="buildings" aria-selected="false">Buildings</button>
+      <button role="tab" data-tab="research" aria-selected="false">Research</button>
+      <button role="tab" data-tab="basics" aria-selected="false">Basics</button>
+    </div>
+    <div class="scroll" id="codexBody"></div>
+  </section>
+
+  <!-- ======== settings ======== -->
+  <section class="page" id="p-settings" aria-label="Settings">
+    <button class="back" data-back><span class="key">Esc</span> Muster</button>
+    <h2>Settings</h2>
+    <div class="scroll" id="settingsBody"></div>
+  </section>
+</main>
+
+<aside class="plate" id="plate" aria-live="polite">
+  <canvas id="mapCv" width="640" height="640" role="img" aria-label="Map preview" tabindex="0"></canvas>
+  <div class="cap"><b id="plateName"></b><span id="plateKind"></span></div>
+  <p id="plateDesc"></p>
+</aside>
+<div class="bigmap" id="bigmap" role="dialog" aria-label="Map"><canvas id="bigCv" width="1400" height="1400"></canvas>
+  <div class="legend"><span><i style="background:#1a1816"></i>coal</span><span><i style="border:2px solid #c8f0ff;border-radius:50%"></i>aether vent</span><span><i style="border:1px solid #f5ebd7"></i>base</span><span>&#9650; watch spire</span><span>&#9679; relic</span><span class="muted">click or Esc to close</span></div></div>
+<div class="toast" id="toast" role="status"></div>
+<div class="loading" id="loading">Mustering…</div>
+<script type="module" src="app.js"></script>
+</body>
+</html>

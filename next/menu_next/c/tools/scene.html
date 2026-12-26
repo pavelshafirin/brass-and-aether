@@ -1,0 +1,28 @@
+<!doctype html><meta charset="utf-8"><title>muster scene test</title>
+<style>html,body{margin:0;background:#000;overflow:hidden}canvas{display:block}</style>
+<script src="../../../data.js"></script>
+<script type="importmap">{"imports":{"three":"../../../view3d_demo/lib/three.module.js","three/addons/":"../../../view3d_demo/lib/jsm/"}}</script>
+<canvas id="c"></canvas>
+<script type="module">
+// The scene alone, no interface: ?f=concord|court &p=page &t=seconds &q=tier. window.T.shot(f, p, t) draws a still;
+// window.T.bench(n) times frames.
+import { makeScene } from '../scene.js';
+const q = new URLSearchParams(location.search);
+window.ERR = null;
+window.addEventListener('error', (e) => { window.ERR = e.message + ' @' + (e.filename || '').split('/').pop() + ':' + e.lineno; });
+window.addEventListener('unhandledrejection', (e) => { window.ERR = String(e.reason && e.reason.stack || e.reason); });
+try {
+  const W = +q.get('w') || 1920, H = +q.get('h') || 1080;
+  const S = await makeScene(document.getElementById('c'), { tier: q.get('q') || 'high', capture: true, faction: q.get('f') || 'concord', page: q.get('p') || 'home' });
+  S.resize(W, H);
+  window.S = S;
+  window.T = {
+    shot(f, p, t, ci) { S.go(p, { faction: f, codex: ci }, -100); S.frame(t); return 1; },
+    peek(pos, target, t = 14, fov = 30) { S.peek(pos, target, fov); S.frame(t); return 1; },
+    bench(n = 60, t = 10) { const gl = S.stage.renderer.getContext(), px = new Uint8Array(4); S.frame(t); gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px);
+      const a = performance.now(); for (let i = 0; i < n; i++) { S.frame(t + i / 60); gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px); } return +((performance.now() - a) / n).toFixed(2); },
+  };
+  T.shot(q.get('f') || 'concord', q.get('p') || 'home', +(q.get('t') || 14));
+  window.READY = 1;
+} catch (e) { window.ERR = String(e && e.stack || e); }
+</script>

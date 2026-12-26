@@ -1,0 +1,15 @@
+<!DOCTYPE html>
+<meta charset="utf-8">
+<title>Determinism check</title>
+<p>dev/det.js drives this page: <code>detRun(spec, opt)</code> runs a game in a Web Worker and resolves with its hashes.</p>
+<script>
+// one worker per call (a fresh simulation each time, as in a real game's worker)
+function detRun(spec, opt) {
+  return new Promise((res, rej) => {
+    const w = new Worker("det_worker.js");
+    w.onmessage = (ev) => { w.terminate(); if (ev.data.ok) res(ev.data.r); else rej(new Error(ev.data.err)); };
+    w.onerror = (ev) => { w.terminate(); rej(new Error(ev.message)); };
+    w.postMessage({ spec, opt });
+  });
+}
+</script>

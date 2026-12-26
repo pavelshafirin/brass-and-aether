@@ -1,0 +1,112 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>Crawler motion preview</title>
+<script type="importmap">{"imports":{"three":"../../view3d_demo/lib/three.module.js","three/addons/":"../../view3d_demo/lib/jsm/"}}</script>
+<style>html,body{margin:0;background:#101114;overflow:hidden}canvas{display:block}</style></head>
+<body><canvas id="c"></canvas>
+<script type="module">
+// Motion preview for view3d/anim/crawler.js: the Clockwork Spider, Clockwork Mite, Cinder Colossus, Thornweaver and
+// the Sprig on stand-in bodies with volume. ?preset=spider&clip=walk&bones=1&view=side|front|top|q34|game&speed=0.25
+// (window.PREV for dev/anim_winged.js: read view3d/anim/preview.js)
+import * as A from './crawler.js';
+import { run, Skin, W, sheet, ellipsoid, limb, spike, loft, vec, THREE } from './preview.js';
+const { sub, add, mul, lerp, len } = vec;
+const TEAM = 0x3866b8;
+
+// the legs, by bone: a tapering limb per segment, a foot pad or point at the end
+function legs(S, skel, p, C, r0) {
+  const k = p.scale || 1;
+  for (const b of skel.bones) {
+    const m = /^leg_(\d)_([abcd])$/.exec(b.name); if (!m) continue;
+    const seg = 'abcd'.indexOf(m[2]), n = p.legs[0].joints.length, last = seg === n - 1;
+    const r = r0 * k * (1 - 0.22 * seg);
+    S.add(limb(b.head, b.tail, r, last ? r * 0.35 : r * 0.8, 7), last ? C.tip : C.leg, b.name);
+    S.add(ellipsoid(b.head, [r * 1.25, r * 1.25, r * 1.25], 8, 6), C.joint, b.name);
+    if (last && p.kind === 'colossus') S.add(ellipsoid(b.tail, [0.22, 0.06, 0.26], 10, 6), C.leg, b.name);
+  }
+}
+function crawlerMannequin(p, skel) {
+  const S = new Skin(skel), by = Object.fromEntries(skel.bones.map((b) => [b.name, b])), H = p.bodyH, kind = p.kind;
+  if (kind === 'spider') {
+    const C = { leg: '#2e2c2a', tip: '#c8c8c8', joint: '#8a6a2a' };
+    // the dome: front two-thirds the team carapace, the rear brass; the iron waist band; the snout with red eyes
+    // (belly 0.16, dome top 0.42, as the sheet)
+    S.add(loft([-0.25, -0.18, -0.05, 0.08, 0.18, 0.24].map((z, i) => ({ p: [0, 0.29, z], rx: [0.11, 0.18, 0.21, 0.2, 0.15, 0.08][i], ry: [0.05, 0.1, 0.13, 0.12, 0.09, 0.05][i] })), { seg: 18 }), (q) => q[1] < 0.27 ? '#3a3632' : q[2] > -0.08 ? '#' + TEAM.toString(16) : '#c09040', 'body');
+    S.add(loft([{ p: [0, 0.27, 0.22], rx: 0.07, ry: 0.05 }, { p: [0, 0.26, 0.3], rx: 0.05, ry: 0.04 }]), '#3a3632', 'body');
+    for (const s of [1, -1]) S.add(ellipsoid([0.03 * s, 0.28, 0.3], [0.015, 0.015, 0.015], 8, 6), '#ff3020', 'body', { glow: true });
+    S.add(limb(add(by.wheel.head, [0, -0.02, 0]), add(by.wheel.head, [0, 0.01, 0]), 0.075, 0.075, 14), '#b06a38', 'wheel');
+    S.add(limb(add(by.wheel.head, [0.06, 0.01, 0]), add(by.wheel.head, [0.06, 0.02, 0]), 0.012, 0.012, 5), '#ffe0a0', 'wheel');
+    S.add(limb(by.fly.head, by.fly.tail, 0.008, 0.008, 5), '#806040', 'fly');
+    S.add(sheet([[add(by.fly.tail, [-0.05, 0, 0]), add(by.fly.tail, [0.05, 0, 0])], [add(by.fly.tail, [-0.05, 0.025, 0]), add(by.fly.tail, [0.05, 0.025, 0])]]), '#c09040', 'fly');
+    S.add(limb(by.key.head, by.key.tail, 0.012, 0.012, 5), '#c09040', 'key');
+    S.add(sheet([[add(by.key.tail, [0, -0.04, 0]), add(by.key.tail, [0, 0.04, 0])], [add(by.key.tail, [0, -0.04, -0.04]), add(by.key.tail, [0, 0.04, -0.04])]]), '#c09040', 'key');
+    for (const n of ['mand_l', 'mand_r']) S.add(spike(by[n].head, by[n].tail, 0.015, 5), '#c8c8c8', n);
+    legs(S, skel, p, C, 0.022);
+  } else if (kind === 'mite') {
+    const C = { leg: '#2e2c2a', tip: '#8a8a8a', joint: '#2e2c2a' };
+    S.add(ellipsoid([0, H + 0.01, 0], [0.11, 0.07, 0.16], 14, 8), '#' + TEAM.toString(16), 'body');
+    S.add(ellipsoid([0, H - 0.01, 0.15], [0.04, 0.035, 0.04], 8, 6), '#3a3632', 'body');
+    S.add(ellipsoid([0, H, 0.18], [0.015, 0.015, 0.015], 8, 6), '#ff3020', 'body', { glow: true });
+    for (const n of ['pin_l', 'pin_r']) S.add(spike(by[n].head, by[n].tail, 0.01, 5), '#c8c8c8', n);
+    S.add(limb(by.key.head, by.key.tail, 0.008, 0.008, 5), '#c09040', 'key');
+    S.add(sheet([[add(by.key.tail, [0, -0.025, 0]), add(by.key.tail, [0, 0.025, 0])], [add(by.key.tail, [0, -0.025, -0.025]), add(by.key.tail, [0, 0.025, -0.025])]]), '#c09040', 'key');
+    legs(S, skel, p, C, 0.012);
+  } else if (kind === 'colossus') {
+    const C = { leg: '#4a4642', tip: '#3a3632', joint: '#5a3a2a' };
+    // the citadel: an octagonal block from belly 1.25 to deck 2.35, prow, turret, mortar, stacks
+    const oct = (w, l) => { const a = 0.3; return [[w, l - a], [w - a, l], [-w + a, l], [-w, l - a], [-w, -l + a], [-w + a, -l], [w - a, -l], [w, -l + a]]; };
+    const ring = (y, w, l) => oct(w, l).map(([x, z]) => [x, y, z]);
+    const rings = [ring(1.25, 1.1, 1.55), ring(1.45, 1.35, 1.8), ring(2.35, 1.3, 1.75)].map((r) => r.concat([r[0]]));
+    S.add(sheet(rings), (q) => q[1] > 1.6 && q[1] < 1.75 ? '#c06020' : '#55504a', 'body');
+    S.add(sheet([ring(2.35, 1.3, 1.75).concat([[1.3, 2.35, 1.45]]), ring(2.35, 0.01, 0.01).concat([[0, 2.35, 0]])]), '#4a4642', 'body');
+    S.add(sheet([ring(1.25, 1.1, 1.55).concat([[1.1, 1.25, 1.25]]), ring(1.25, 0.01, 0.01).concat([[0, 1.25, 0]])]), '#3a3632', 'body');
+    S.add(spike([0, 1.6, 1.8], [0, 1.6, 2.3], 0.25, 6), '#3a3632', 'body');
+    for (const s of [1, -1]) { S.add(ellipsoid([0.5 * s, 1.85, 1.78], [0.14, 0.12, 0.05]), '#ff7020', 'body', { glow: true }); S.add(limb([0.5 * s, 2.3, -1.3], [0.5 * s, 3.9, -1.3], 0.16, 0.14, 10), '#2a2826', 'body'); S.add(limb([1.2 * s, 1.9, 0.35], [1.42 * s, 1.9, 0.35], 0.28, 0.28, 12), '#4a4642', s > 0 ? 'sponson_s' : 'sponson_p'); }
+    S.add(limb(by.bombard.head, by.bombard.tail, 0.75, 0.75, 16), '#4a4642', 'bombard');
+    S.add(limb(by.bombard_barrel.head, by.bombard_barrel.tail, 0.42, 0.5, 14), '#2e2c2a', 'bombard_barrel');
+    S.add(limb(by.lift.head, add(by.lift.tail, [0, 0.3, 0]), 0.2, 0.2, 6), '#6a5040', 'lift');
+    S.add(sheet([[by.banners.head, by.banners.tail], [add(by.banners.head, [0, 0.3, -0.35]), add(by.banners.tail, [0, 0, -0.35])]]), '#' + TEAM.toString(16), 'banners');
+    legs(S, skel, p, C, 0.2);
+  } else {
+    // the Thornweaver: an old orb-weaver, bark and moss; the web between the raised forelegs glows
+    const C = { leg: '#4a3a28', tip: '#2a2014', joint: '#5a4a30' };
+    S.add(ellipsoid([0, H + 0.03, 0.06], [0.13, 0.09, 0.16], 14, 10), '#5a4a32', 'body');
+    const ab = by.abdomen;
+    S.add(ellipsoid(lerp(ab.head, ab.tail, 0.5), [0.19, 0.15, 0.24], 16, 12), (q) => q[1] > ab.head[1] + 0.08 ? '#3f6a3a' : '#5a4a32', 'abdomen');
+    S.add(ellipsoid(add(lerp(ab.head, ab.tail, 0.5), [0, 0.14, 0.02]), [0.08, 0.03, 0.1], 10, 6), '#' + TEAM.toString(16), 'abdomen');
+    for (const n of ['spin1', 'spin2', 'spin3']) S.add(limb(by[n].head, by[n].tail, 0.006, 0.004, 4), '#e8f0d0', n);
+    for (const n of ['chel_l', 'chel_r']) S.add(spike(by[n].head, by[n].tail, 0.025, 6), '#2a2014', n);
+    for (const n of ['palp_l1', 'palp_l2', 'palp_r1', 'palp_r2']) S.add(limb(by[n].head, by[n].tail, 0.014, 0.01, 5), C.leg, n);
+    for (const s of [1, -1]) for (const d of [0, 0.03]) S.add(ellipsoid([0.025 * s, H + 0.09, 0.19 - d], [0.012, 0.012, 0.012], 6, 4), '#c0ff80', 'body', { glow: true });
+    legs(S, skel, p, C, 0.028);
+    // the web: a sheet between the two foreleg tips and the body, skinned to them
+    const t1 = by.leg_1_d.tail, t2 = by.leg_2_d.tail, c0 = [0, H + 0.12, 0.2];
+    const rows = []; for (let i = 0; i <= 4; i++) { const u = i / 4, a = lerp(t1, t2, u); rows.push([a, lerp(a, c0, 0.5), c0]); }
+    S.add(sheet(rows), '#d8ffb0', (q) => { const d1 = len(sub(q, t1)), d2 = len(sub(q, t2)), d0 = len(sub(q, c0)); const w1 = 1 / (d1 + 0.02), w2 = 1 / (d2 + 0.02), w0 = 0.6 / (d0 + 0.02); return [['leg_1_d', w1], ['leg_2_d', w2], ['body', w0]]; }, { ghost: true });
+  }
+  return S;
+}
+// the Sprig: a twig body and limbs, a round head with a leaf crest, the basket, the sickle, the wisp to its bead
+function sprigMannequin(p, skel) {
+  const S = new Skin(skel), by = Object.fromEntries(skel.bones.map((b) => [b.name, b])), bark = '#6a5030';
+  S.add(loft([0.14, 0.18, 0.23, 0.29].map((y, i) => ({ p: [0, y, 0], rx: [0.035, 0.045, 0.05, 0.035][i], ry: [0.03, 0.035, 0.04, 0.03][i] })), { seg: 10 }), (q) => q[1] > 0.2 && q[1] < 0.22 ? '#' + TEAM.toString(16) : bark, W.chain(skel, ['pelvis', 'spine1', 'spine2'], 0.03));
+  S.add(ellipsoid([0, 0.35, 0.015], [0.05, 0.055, 0.05], 12, 8), '#8a7048', 'head');
+  for (const s of [1, -1]) S.add(ellipsoid([0.02 * s, 0.355, 0.06], [0.008, 0.01, 0.006], 6, 4), '#c0ff80', 'head', { glow: true });
+  S.add(sheet([[[-0.02, 0.4, 0], [0.02, 0.4, 0]], [[-0.03, 0.44, -0.02], [0.03, 0.44, -0.02]], [[0, 0.47, -0.04], [0, 0.47, -0.04]]]), '#5a9a3a', 'crest');
+  S.add(loft([{ p: [0, 0.25, -0.075], rx: 0.045, ry: 0.035 }, { p: [0, 0.35, -0.08], rx: 0.055, ry: 0.045 }], { seg: 10 }), '#a07a48', 'basket');
+  for (const Sd of ['L', 'R']) for (const n of ['armU', 'armF', 'hand']) S.add(limb(by[n + Sd].head, by[n + Sd].tail, 0.011, 0.008, 5), bark, n + Sd);
+  S.add(limb(by.sickle.head, by.sickle.tail, 0.005, 0.005, 4), '#5a4030', 'sickle');
+  S.add(sheet([[by.sickle.tail, add(by.sickle.tail, [0, 0.01, 0])], [add(by.sickle.tail, [0, 0.05, 0.02]), add(by.sickle.tail, [0, 0.055, 0.01])]]), '#c8c8c8', 'sickle');
+  const ws = ['wisp1', 'wisp2', 'wisp3', 'wisp4'];
+  S.add(loft(ws.map((n, i) => ({ p: by[n].head, rx: 0.014 - 0.003 * i, ry: 0.014 - 0.003 * i })).concat([{ p: by.wisp4.tail, rx: 0.002, ry: 0.002 }]), { seg: 6 }), '#d0f0a0', W.chain(skel, ws, 0.012), { glow: true });
+  S.add(ellipsoid(by.bead.head, [0.02, 0.02, 0.02], 8, 6), '#e0ffb0', 'bead', { glow: true });
+  return S;
+}
+const travel = (p, clip, ph) => ({ walk: 1, run: 1, idle: 0, attack: 0, hit: 0, death: 0, windDown: Math.max(0, 0.3 * (1 - ph * 1.6)), drop: 0, roots: 0, blight: 0, work: 0, morph: 0 }[clip] ?? 0);
+const seqs = (p) => p.kind === 'mite' ? { dropped: [{ clip: 'drop', dur: 0.6, phase: (k) => k, travel: () => 0 }, { clip: 'walk', dur: A.clipDur('walk', p) * 9, blend: 0.1, travel: () => 1 }, { clip: 'attack', dur: 1.4, blend: 0.1, travel: () => 0 }, { clip: 'windDown', dur: 5, blend: 0.2, phase: (k) => k, travel: (k) => Math.max(0, 0.3 * (1 - k * 1.6)) }] }
+  : p.kind === 'spider' ? { charge: [{ clip: 'walk', dur: A.clipDur('walk', p) * 6, travel: () => 1 }, { clip: 'attack', dur: p.cd * 3, blend: 0.08, travel: () => 0 }, { clip: 'death', dur: 1.2, blend: 0.1, phase: (k) => k, travel: () => 0 }] } : {};
+run(A, (p, skel) => (p.rig === 'sprig' ? sprigMannequin : crawlerMannequin)(p, skel), {
+  preset: 'spider', clip: 'walk', travel, seqs, focus: (p) => p.rig === 'sprig' ? 'spine1' : 'body',
+  viewDist: (p, view) => { const r = p.kind === 'colossus' ? 12 : p.kind === 'sprig' ? 0.8 : p.kind === 'mite' ? 1.0 : p.kind === 'thornweaver' ? 2.3 : 1.8; return r * (view === 'top' ? 1.3 : 1); },
+  gameDist: (p) => p.kind === 'colossus' ? 30 : 16,
+});
+</script></body></html>

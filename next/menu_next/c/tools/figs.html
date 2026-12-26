@@ -1,0 +1,29 @@
+<!doctype html><meta charset="utf-8"><title>stand-in figures</title>
+<style>html,body{margin:0;background:#222}canvas{display:block}</style>
+<script type="importmap">{"imports":{"three":"../../../view3d_demo/lib/three.module.js","three/addons/":"../../../view3d_demo/lib/jsm/"}}</script>
+<canvas id="c"></canvas>
+<script type="module">
+// Every stand-in action side by side, for checking poses: ?t=seconds
+import * as K from '../../../view3d_demo/kit.js';
+import { makeStage, DAWN } from '../stage.js';
+import { makeFigure, ACT } from '../figure.js';
+const THREE = K.THREE, q = new URLSearchParams(location.search);
+window.addEventListener('error', (e) => { window.ERR = e.message + ' ' + e.filename + ':' + e.lineno; });
+const stage = makeStage(document.getElementById('c'), { tier: 'medium' });
+stage.setSize(1600, 900);
+stage.setLight(DAWN[q.get('f') || 'concord']);
+const g = new THREE.Mesh(new THREE.PlaneGeometry(40, 40), new THREE.MeshStandardMaterial({ color: 0x777766 })); g.rotation.x = -Math.PI / 2; g.receiveShadow = true; stage.scene.add(g);
+const acts = (q.get('a') || 'idle,attention,present,shoulder,walk,shovel,oil,lean,draw,crouchPat,sitWrite,kneel,behind,point').split(',');
+const roles = { shovel: 'engineer', oil: 'engineer', lean: 'spear', draw: 'archer', crouchPat: 'handler', sitWrite: 'clerk' };
+const t = +(q.get('t') || 1);
+acts.forEach((a, i) => {
+  const f = makeFigure({ faction: roles[a] === 'spear' || roles[a] === 'archer' || roles[a] === 'handler' ? 'court' : 'concord', role: roles[a] || 'rifle', tool: a === 'oil' ? 'oilcan' : 'shovel', seed: i + 1 });
+  f.root.position.set((i % 7 - 3) * 0.55, 0, Math.floor(i / 7) * 0.9);
+  f.root.rotation.y = +(q.get('yaw') || 0.5);
+  f.pose(ACT[a](t, f, { dist: t * 1.2 }));
+  stage.scene.add(f.root);
+});
+stage.place(new THREE.Vector3(0.4, +(q.get('cy') || 0.9), 4.2), new THREE.Vector3(0, 0.35, 0.45), 30, 4);
+stage.render(0);
+window.READY = 1;
+</script>

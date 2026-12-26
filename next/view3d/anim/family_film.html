@@ -1,0 +1,89 @@
+<!doctype html><meta charset="utf-8"><title>family film</title>
+<style>html,body{margin:0;background:#15161a}canvas{display:block}</style>
+<script type="importmap">{"imports":{"three":"../lib/three.module.js","three/addons/":"../lib/jsm/"}}</script>
+<canvas id="c"></canvas>
+<script type="module">
+// The Court's beasts moving as one mixed group, through the game's pipeline (baked, instanced, GPU-skinned, each kind
+// at its draw size): ordered to one place, each runs at its own speed on its own gait, the fast ones starting further
+// back and overtaking, and all pull up together round the slowest and stand. ?m=wolf,boar,spitter,behemoth&ds=...
+// (the draw sizes; the game's by default). Driven by dev/anim_quadruped.js family through window.API.frame({ t, cam,
+// light }), which returns a JPEG data URL. Cameras: 'game' (55 degrees, following the slowest) and 'low'.
+import * as K from '../kit.js';
+import * as RIG from '../rig.js';
+import { makeStage } from '../stage.js';
+import { getBakery } from '../bakery.js';
+const THREE = K.THREE, q = new URLSearchParams(location.search), PI = Math.PI;
+window.ERR = null;
+window.addEventListener('error', (e) => { window.ERR = String(e.message) + ' @' + (e.filename || '').split('/').pop() + ':' + e.lineno; });
+window.addEventListener('unhandledrejection', (e) => { window.ERR = String(e.reason && e.reason.stack || e.reason); });
+try {
+  const W = +q.get('w') || 1280, H = +q.get('h') || 720;
+  const stage = makeStage(document.getElementById('c'), { w: W, h: H, shadowBox: 14, tier: 'medium' });
+  const c = document.createElement('canvas'); c.width = c.height = 256;
+  const x = c.getContext('2d'), n = K.noise2(5, 8), im = x.createImageData(256, 256);
+  for (let i = 0; i < 65536; i++) { const u = (i % 256) / 256, v = ((i / 256) | 0) / 256, g = 0.8 + K.fbm(n, u * 8, v * 8, 4) * 0.35; im.data.set([118 * g, 128 * g, 78 * g, 255], i * 4); }
+  x.putImageData(im, 0, 0);
+  const gt = new THREE.CanvasTexture(c); gt.wrapS = gt.wrapT = THREE.RepeatWrapping; gt.repeat.set(80, 80); gt.colorSpace = THREE.SRGBColorSpace; gt.anisotropy = 8;
+  const ground = new THREE.Mesh(new THREE.PlaneGeometry(160, 160), new THREE.MeshStandardMaterial({ map: gt, roughness: 1 }));
+  ground.rotation.x = -PI / 2; ground.receiveShadow = true; stage.scene.add(ground);
+  const bk = getBakery(), ids = (q.get('m') || 'wolf,boar,spitter,behemoth').split(','), dss = (q.get('ds') || '').split(',').map(Number);
+  const kinds = {}; for (const [i, id] of ids.entries()) { const k = await bk.model(id); if (dss[i]) RIG.setDrawScale(k, dss[i]); kinds[id] = k; }
+  const B = new Map();
+  for (const k of Object.values(kinds)) { const b = [RIG.makeBatch(k, 0, 'main', 16), RIG.makeBatch(k, 1, 'shadow', 16)]; B.set(k, b); stage.scene.add(b[0].group, b[1].group); }
+  RIG.attachShadows(stage, [...B.values()].map((b) => b[1].group));
+  const sm = (v) => { v = Math.max(0, Math.min(1, v)); return v * v * (3 - 2 * v); };
+  // where each comes to stand (x across, z along the way they go), round the slowest; all arrive at T
+  const SLOTS = { behemoth: [[0, 0]], boar: [[-1.9, 0.5], [1.9, 0.3]], spitter: [[-1.2, -2.2], [1.3, -2.0]], wolf: [[-2.9, 2.0], [-1.0, 2.6], [1.1, 2.5], [2.9, 1.8]] };
+  const T = 5.2, units = [];
+  for (const [id, slots] of Object.entries(SLOTS)) {
+    const k = kinds[id]; if (!k) continue;
+    slots.forEach(([xf, zf], j) => {
+      const v = k.meta.speed, dec = v / 0.7, tb = v / dec, ts = T - tb - 0.15 * j, z0 = zf - (v * ts + 0.5 * v * tb);
+      units.push({ k, xf, zf, v, dec, tb, ts, z0, id: 5 + units.length * 7, seed: units.length * 0.29 });
+    });
+  }
+  const idles = (k) => Object.keys(k.clips).filter((c) => /^idle(_v\d+)?$/.test(c));
+  const gaitsOf = (k) => (k.meta.gaits || [{ clip: 'walk', speed: k.meta.speed }]).slice().sort((a, b) => a.speed - b.speed);
+  function state(u, t) {
+    let v, d;
+    if (t < u.ts) { v = u.v; d = u.v * t; } else if (t < u.ts + u.tb) { const s = t - u.ts; v = u.v - u.dec * s; d = u.v * u.ts + u.v * s - 0.5 * u.dec * s * s; } else { v = 0; d = u.v * u.ts + 0.5 * u.v * u.tb; }
+    // (a little weave as it runs, settling onto its slot)
+    return { x: u.xf + 0.15 * Math.sin(d * 0.7 + u.seed * 9) * (1 - sm((t - u.ts) / u.tb)), z: u.z0 + d, v, d };
+  }
+  function frames(u, t) {
+    const k = u.k, s = state(u, t), G = gaitsOf(k), id = idles(k), idle = id[u.id % id.length];
+    const fi = RIG.frameOf(k, idle, ((Math.max(0, t - u.ts - u.tb) + u.seed * 5) / k.clips[idle].dur) % 1);
+    const gf = (g) => RIG.frameOf(k, g.clip, (s.d / (k.clips[g.clip].dist || k.meta.stride)) % 1);
+    if (s.v <= 0.02) return [fi, fi, 0, s];
+    let i = 0; while (i < G.length - 1 && s.v > G[i + 1].speed) i++;
+    const g0 = G[i], g1 = G[Math.min(i + 1, G.length - 1)];
+    if (s.v < g0.speed && i === 0) return [fi, gf(g0), sm(s.v / (g0.speed * 0.6)), s];
+    const w = g1 === g0 ? 0 : sm((s.v - g0.speed) / (g1.speed - g0.speed) * 3 - 2);
+    return [gf(g0), gf(g1), w, s];
+  }
+  const team = new THREE.Color(parseInt(q.get('team') || 'c0392b', 16));
+  window.API = {
+    info: { kinds: Object.keys(kinds), n: units.length, T },
+    frame(o) {
+      const t = o.t || 0;
+      stage.setLight(o.light || 'day'); RIG.setNight(stage.light.night); RIG.setTime(t);
+      for (const b of B.values()) { b[0].begin(); b[1].begin(); }
+      let lead = null;
+      for (const u of units) {
+        let [fa, fb, wb, s] = frames(u, t), G = RIG.variantGroups(u.k.meta || {}), bits = G.length ? RIG.groupBits(G, u.k.variants || [], u.id) : 0;
+      // (a part's variant-unless pair, as actors.js sets it)
+      for (const [c, v, x] of (u.k.combos || [])) if (((bits >> v) & 1) && !((bits >> x) & 1)) bits |= 1 << c;
+        for (const b of B.get(u.k)) b.push(s.x, 0, s.z, 0, fa, fb, wb, bits, team, 1, 1, 0, 0, u.seed % 1, null);
+        if (u.k === kinds.behemoth || !lead) lead = s;
+      }
+      for (const b of B.values()) { b[0].end(); b[1].end(); }
+      // the camera follows the slowest (the behemoth), easing to rest with it
+      const cam = o.cam === 'low' ? { az: 28, el: 12, dist: 11, fov: 30 } : { az: 180, el: 55, dist: 20, fov: 30 };
+      stage.look(Object.assign({ target: [0, 0.4, lead.z + 0.6] }, cam));
+      stage.render();
+      return stage.renderer.domElement.toDataURL('image/jpeg', 0.9);
+    },
+  };
+  window.READY = true;
+} catch (e) { window.ERR = String(e && e.stack || e); }
+</script>

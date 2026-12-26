@@ -1,0 +1,55 @@
+<!doctype html>
+<!-- The Siege of Bellwether's art on one page: the Colossus walking a piece of the Causeway and at three headings, a
+     hauler on a supply road, the gantry at four stages of the build, the errands' structures, Bellwether Keep and the
+     Castellan's portrait in each mood. Open through the dev server (python3 -m http.server):
+     http://localhost:8102/dev/siege_art.html   or   node dev/ffx.js <that url> --size 1600x1000 --wait 1500 --shot /tmp/art.png -->
+<meta charset="utf-8">
+<title>Siege art</title>
+<style>body { margin: 0; background: #20242a; } canvas { display: block; }</style>
+<canvas id="c" width="1600" height="1000"></canvas>
+<script src="../data.js"></script>
+<script src="../render.js"></script>
+<script>
+"use strict";
+const cv = document.getElementById("c"), ctx = cv.getContext("2d"), T = 32, COL = "#ef7d1a", GAR = "#1fa3a0";
+// ground: dusty desert with the Causeway across it and a supply road from a quarry
+const ground = document.createElement("canvas"); ground.width = 1600; ground.height = 330;
+{ const g = ground.getContext("2d"); g.fillStyle = "#c8ad80"; g.fillRect(0, 0, 1600, 330);
+  for (let i = 0; i < 900; i++) { g.fillStyle = i % 2 ? "rgba(120,90,50,.18)" : "rgba(255,240,210,.15)"; g.fillRect(Math.random() * 1600, Math.random() * 330, 3, 2); } }
+const cause = [], road = [];
+for (let x = 0; x <= 1600; x += 32) cause.push([x, 150 + Math.sin(x / 300) * 40]);
+for (let x = 40; x <= 700; x += 32) road.push([x, 300 - (x - 40) * 0.08]);
+R.roads(ground, [{ pts: cause, w: 2.6 }, { pts: road, w: 1.3 }], T);
+function at(s) { const i = Math.min(cause.length - 2, Math.floor(s / 32)), a = cause[i], b = cause[i + 1], u = s / 32 - i; return [a[0] + (b[0] - a[0]) * u, a[1] + (b[1] - a[1]) * u, Math.atan2(b[1] - a[1], b[0] - a[0])]; }
+const boss = { kind: "colossus", ab: { wa: [], wf: [] } };
+function frame(now) {
+  const t = now / 1000;
+  ctx.clearRect(0, 0, 1600, 1000);
+  ctx.drawImage(ground, 0, 0);
+  // the Colossus walking along the Causeway, firing now and then; a hauler on its road
+  const [x, y, a] = at(300 + (t * 18) % 900);
+  boss.ab.wf = [(t * 0.5) % 4.2, (t * 1.3) % 0.8, (t * 1.3 + 0.4) % 0.8, (t * 3) % 0.35, (t * 2) % 0.6, (t * 2 + 0.3) % 0.6];
+  boss.ab.wa = [-1.2 + Math.sin(t) * 0.4, 1.2 + Math.sin(t * 1.3) * 0.4, Math.PI + Math.sin(t * 0.7), -0.45, 0.45];
+  R.setBoss(boss, 0);
+  ctx.save(); ctx.translate(x, y); ctx.rotate(a); R.unit(ctx, "colossus", COL, t, 1, t, Math.sin(t * 0.4) * 0.6); ctx.restore();
+  { const hs = (t * 30) % 600, i = Math.min(road.length - 2, Math.floor(hs / 32)), p = road[i], q = road[i + 1];
+    ctx.save(); ctx.translate(p[0], p[1]); ctx.rotate(Math.atan2(q[1] - p[1], q[0] - p[0])); R.unit(ctx, "hauler", COL, t, 1, t, 0); ctx.restore(); }
+  // at rest, three headings
+  [0, -0.7, Math.PI / 2].forEach((h, i) => { R.setBoss(null); ctx.save(); ctx.translate(130 + i * 250, 470); ctx.rotate(h); R.unit(ctx, "colossus", COL, t, 0, 0, 0); ctx.restore(); });
+  ctx.save(); ctx.translate(800, 450); ctx.scale(1.4, 1.4); R.unit(ctx, "hauler", COL, t, 0, 0, 0); ctx.restore();
+  // the gantry at four stages
+  [0.15, 0.5, 0.85, 2].forEach((pg, i) => { ctx.save(); ctx.translate(900 + i * 175, 360); ctx.scale(0.62, 0.62); R.building(ctx, "gantry", COL, 8 * T, t, { pg }); ctx.restore(); });
+  // the errands' structures and the Keep
+  const blds = [["rangefinder", 3, COL], ["siphon", 3, COL], ["warcamp", 4, COL], ["citadel", 6, GAR]];
+  let bx = 30;
+  for (const [k, sz, col] of blds) { ctx.save(); ctx.translate(bx, 1000 - sz * T - 210 + (6 - sz) * T); R.building(ctx, k, col, sz * T, t, { face: Math.sin(t * 0.5) * 2, sa: (t * 0.6) % 3 }); ctx.restore(); bx += sz * T + 40; }
+  // the Castellan in each mood, talking
+  ["calm", "grim", "alarm", "glad"].forEach((m, i) => {
+    const c2 = document.createElement("canvas"); c2.width = c2.height = 150;
+    R.portrait(c2.getContext("2d"), 150, t, m, Math.abs(Math.sin(t * 13)));
+    ctx.drawImage(c2, 900 + i * 170, 800); ctx.fillStyle = "#cfd6de"; ctx.font = "14px sans-serif"; ctx.fillText(m, 900 + i * 170, 970);
+  });
+  requestAnimationFrame(frame);
+}
+requestAnimationFrame(frame);
+</script>

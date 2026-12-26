@@ -1,0 +1,145 @@
+<!doctype html><meta charset="utf-8"><title>creature coat sheets</title>
+<style>html,body{margin:0;background:#15161a}canvas{display:block}</style>
+<script type="importmap">{"imports":{"three":"../lib/three.module.js","three/addons/":"../lib/jsm/"}}</script>
+<canvas id="c"></canvas>
+<script type="module">
+// The skin-and-paint check of view3d/DESIGN.md section 9 for a four-legged creature (step 2 of a rebuild): the baked
+// model through the real pipeline at the game camera beside a Rifleman (day and dusk), the 64 px grey check, a close
+// three-quarter view of the head, and the painted atlas pages themselves (drawn by the model's own painters).
+// ?model=wolf (or behemoth: the sheets scale by the model's radius, the head views by HEADV). Driven by dev/anim_quadruped.js coat through window.API.sheet(name).
+import * as K from '../kit.js';
+import * as RIG from '../rig.js';
+import { makeStage } from '../stage.js';
+import { getBakery } from '../bakery.js';
+const THREE = K.THREE, qs = new URLSearchParams(location.search), id = qs.get('model') || 'wolf';
+window.ERR = null;
+window.addEventListener('error', (e) => { window.ERR = String(e.message) + ' @' + (e.filename || '').split('/').pop() + ':' + e.lineno; });
+window.addEventListener('unhandledrejection', (e) => { window.ERR = String(e.reason && e.reason.stack || e.reason); });
+try {
+  const stage = makeStage(document.getElementById('c'), { w: 1280, h: 720, shadowBox: 12, tier: 'medium' });
+  const ground = new THREE.Mesh(new THREE.PlaneGeometry(200, 200), new THREE.MeshStandardMaterial({ color: 0x6f7a4e, roughness: 1 }));
+  ground.rotation.x = -Math.PI / 2; ground.receiveShadow = true; stage.scene.add(ground);
+  const bk = getBakery(), wk = await bk.model(id), rk = await bk.model('rifleman');
+  // ?ds=1.3&rds=1.5: draw the beast and the Rifleman at the game's class sizes (actors.js unitScale)
+  { const qs = new URLSearchParams(location.search); if (qs.get('ds')) RIG.setDrawScale(wk, +qs.get('ds')); if (qs.get('rds')) RIG.setDrawScale(rk, +qs.get('rds')); }
+  // the sheets were laid out for the wolf (radius 0.4): a bigger beast spreads them by SC; where each one's head is
+  const SC = ((await import('../models/' + id + '.js')).meta.radius || 0.4) / 0.4;
+  const HEADV = { wolf: { t: [0, 0.52, 0.36], d: 1.05, h: [0, 0.5, 0.36], hd: 1.25 }, boar: { t: [0, 0.45, 0.45], d: 1.9, h: [0, 0.45, 0.45], hd: 2.2, row2: ['ready', 0, 'head lowered'], r: [0, 0.55, -0.1], rd: 2.0 }, spitter: { t: [0, 0.36, 0.32], d: 1.7, h: [0, 0.36, 0.3], hd: 2.0, row2: ['ready', 0, 'gulping'], r: [0, 0.32, -0.08], rd: 1.3 }, behemoth: { t: [0, 0.94, 1.4], d: 1.7, h: [0, 0.95, 1.35], hd: 2.3, row2: ['idle', 0.6, 'later at rest'], r: [0, 1.55, -0.06], rd: 3.2 } }[id] || { t: [0, 0.5 * SC, 0.36 * SC], d: 1.05 * SC, h: [0, 0.5 * SC, 0.36 * SC], hd: 1.25 * SC };
+  const B = {}; for (const [n, k, lod] of [['w0', wk, 0], ['w1', wk, 1], ['r0', rk, 0]]) { B[n] = RIG.makeBatch(k, lod, 'main'); stage.scene.add(B[n].group); }
+  const S = { w: RIG.makeBatch(wk, 1, 'shadow'), r: RIG.makeBatch(rk, 1, 'shadow') }; stage.scene.add(S.w.group, S.r.group); RIG.attachShadows(stage, [S.w.group, S.r.group]);
+  const TEAM = { red: 0xd0342c, blue: 0x2e6fd8, yellow: 0xe8c22a };
+  // items: { k: 'w' | 'r', lod, x, z, yaw, clip, ph, team }
+  function scene(items) {
+    for (const b of Object.values(B)) b.begin(); for (const b of Object.values(S)) b.begin();
+    for (const it of items) {
+      const kind = it.k === 'r' ? rk : wk, fr = RIG.frameOf(kind, it.clip || 'idle', it.ph || 0), tc = new THREE.Color(TEAM[it.team || 'red']);
+      const main = it.k === 'r' ? B.r0 : it.lod === 1 ? B.w1 : B.w0, sh = it.k === 'r' ? S.r : S.w;
+      for (const b of [main, sh]) b.push(it.x, 0, it.z, it.yaw || 0, fr, fr, 0, 0, tc, 1, 1, 0, 0, 0.3, null);
+    }
+    for (const b of Object.values(B)) b.end(); for (const b of Object.values(S)) b.end();
+  }
+  const out = document.createElement('canvas'), ctx = out.getContext('2d');
+  function grab(w, h, look, light = 'day') { stage.setSize(w, h); stage.setLight(light); stage.look(look); stage.render(); return stage.renderer.domElement; }
+  const label = (x, y, s) => { ctx.font = '15px sans-serif'; const w = ctx.measureText(s).width; ctx.fillStyle = 'rgba(0,0,0,0.6)'; ctx.fillRect(x, y, w + 12, 22); ctx.fillStyle = '#fff'; ctx.fillText(s, x + 6, y + 16); };
+  const PI = Math.PI;
+  // poses for the sheets: standing side on, galloping (extended), turned away (seen from above and behind), the bite
+  const POSES = [['idle', 0.1, PI / 2], ['walk', 0.4, PI * 0.8], ['idle', 0.3, PI], ['attack', 0.0, -PI / 2]];
+  const SHEETS = {
+    // the game camera (55 degrees, 24 tiles) at 1920x1080, the middle enlarged 2x, real pixels
+    game(light) {
+      const items = [];
+      const big = SC > 1.5, rows = big ? ['red'] : ['red', 'blue'];
+      rows.forEach((team, row) => POSES.forEach(([clip, ph, yaw], i) => items.push({ k: 'w', lod: 0, x: (-1.8 + i * 1.15) * SC, z: (row * 1.3 - 0.65) * SC + (big ? 0.65 * SC : 0), yaw, clip, ph, team })));
+      rows.forEach((team, row) => items.push({ k: 'r', x: 2.9 * SC, z: (row * 1.3 - 0.65) * SC + (big ? 0.65 * SC : 0), yaw: PI / 2, team }));
+      scene(items);
+      const c = grab(1920, 1080, { target: [0.5 * SC, 0, 0], az: 0, el: 55, dist: 24, fov: 30 }, light);
+      out.width = 1280; out.height = 720; ctx.imageSmoothingEnabled = false;
+      // (a big beast's row at real pixels: the middle 1280 x 720 of the frame; a small one's enlarged 2x)
+      if (big) ctx.drawImage(c, 320, 180, 1280, 720, 0, 0, 1280, 720); else ctx.drawImage(c, 960 - 320, 540 - 180, 640, 360, 0, 0, 1280, 720);
+      label(4, 690, 'game camera, ' + light + ', 1920x1080, ' + (big ? 'real pixels' : 'middle enlarged 2x') + ': stand, ' + POSES[1][0] + ', from behind, attack; right: a Rifleman');
+      return out.toDataURL('image/jpeg', 0.93);
+    },
+    game_day() { return SHEETS.game('day'); }, game_dusk() { return SHEETS.game('dusk'); },
+    // the same at three times the game's size (a closer look at the paint from the game's angle)
+    near(light = 'day') {
+      const items = POSES.map(([clip, ph, yaw], i) => ({ k: 'w', lod: 0, x: (-1.6 + i * 1.0) * SC, z: 0, yaw, clip, ph, team: 'red' }));
+      items.push({ k: 'r', x: 2.4 * SC, z: 0, yaw: PI / 2 });
+      scene(items);
+      out.width = 1280; out.height = 720; ctx.drawImage(grab(1280, 720, { target: [0.4 * SC, 0.2 * SC, 0], az: 0, el: 55, dist: 7 * SC, fov: 30 }, light), 0, 0);
+      label(4, 690, 'the game\'s angle (55 degrees) from 7 tiles: stand, gallop, from behind, bite; a Rifleman');
+      return out.toDataURL('image/jpeg', 0.93);
+    },
+    // 64 px from the game's angle (above and behind, three-quarter), in colour and in grey, each 4x and true size
+    grey() {
+      const views = [['idle', 0.1, PI * 0.68], ['walk', 0.4, PI * 0.68], ['idle', 0.1, PI / 2], ['attack', 0, -PI * 0.3]];
+      out.width = views.length * (256 + 74) + 10; out.height = 2 * (256 + 30) + 10; ctx.fillStyle = '#333'; ctx.fillRect(0, 0, out.width, out.height);
+      views.forEach(([clip, ph, yaw], i) => {
+        scene([{ k: 'w', lod: 1, x: 0, z: 0, yaw, clip, ph }]);
+        const c = grab(64, 64, { target: [0, 0.28 * SC, 0], az: 0, el: 55, dist: 2.2 * SC, fov: 30 }), x = 5 + i * (256 + 74);
+        const t = document.createElement('canvas'); t.width = t.height = 64; const tc = t.getContext('2d'); tc.drawImage(c, 0, 0);
+        const im = tc.getImageData(0, 0, 64, 64); for (let p = 0; p < im.data.length; p += 4) { const l = 0.2126 * im.data[p] + 0.7152 * im.data[p + 1] + 0.0722 * im.data[p + 2]; im.data[p] = im.data[p + 1] = im.data[p + 2] = l; }
+        const g = document.createElement('canvas'); g.width = g.height = 64; g.getContext('2d').putImageData(im, 0, 0);
+        ctx.imageSmoothingEnabled = false;
+        ctx.drawImage(t, x, 26, 256, 256); ctx.drawImage(t, x + 262, 26); ctx.drawImage(g, x, 26 + 286, 256, 256); ctx.drawImage(g, x + 262, 26 + 286);
+        label(x, 2, clip + ' ' + ph + ', 64 px (LOD 1)'); label(x, 288, 'grey');
+      });
+      return out.toDataURL('image/jpeg', 0.93);
+    },
+    // the head close, three-quarter, jaws shut and in the bite (day)
+    head() {
+      out.width = 1280; out.height = 640;
+      [['idle', 0.1], ['attack', 0.0]].forEach(([clip, ph], i) => {
+        scene([{ k: 'w', lod: 0, x: 0, z: 0, yaw: 0, clip, ph }]);
+        // the head's place in this pose: near the front of the body, about 0.5 up
+        ctx.drawImage(grab(640, 640, { target: HEADV.h, az: 40, el: 16, dist: HEADV.hd, fov: 30 }), i * 640, 0);
+        label(i * 640 + 4, 4, clip === 'idle' ? 'head, three-quarter, at rest' : 'head in the bite (phase 0: the jaws shutting)');
+      });
+      return out.toDataURL('image/jpeg', 0.93);
+    },
+    // what rides on the back (HEADV.r: where), from three sides at rest
+    rider() {
+      out.width = 1280; out.height = 640; const r = HEADV.r || HEADV.h;
+      [[40, 28], [140, 35], [270, 20], [0, 60]].forEach(([az, el], i) => {
+        scene([{ k: 'w', lod: 0, x: 0, z: 0, yaw: 0, clip: 'idle', ph: 0.25 }]);
+        ctx.drawImage(grab(640, 320, { target: r, az, el, dist: (HEADV.rd || 2.6), fov: 30 }), (i % 2) * 640, (i >> 1) * 320);
+      });
+      return out.toDataURL('image/jpeg', 0.93);
+    },
+    // the head alone: front, side, three-quarter and from above; at rest (idle 0.25) and snarling (the bite at 0.95,
+    // the jaw at its widest), each 320 px
+    heads() {
+      out.width = 1280; out.height = 640;
+      const views = [['front', 0, 4], ['side', 90, 4], ['three-quarter', 38, 18], ['above', 180, 82]];
+      [['idle', 0.25, 'at rest'], HEADV.row2 || ['attack', 0.95, 'snarling']].forEach(([clip, ph, what], row) => views.forEach(([name, az, el], i) => {
+        scene([{ k: 'w', lod: 0, x: 0, z: 0, yaw: 0, clip, ph }]);
+        ctx.drawImage(grab(320, 320, { target: HEADV.t, az, el, dist: HEADV.d, fov: 30 }), i * 320, row * 320);
+        label(i * 320 + 4, row * 320 + 4, name + ', ' + what);
+      }));
+      return out.toDataURL('image/jpeg', 0.93);
+    },
+    // the new head's views interleaved with an earlier render of them (?old=url of a heads sheet)
+    async headcmp() {
+      const now = SHEETS.heads(), im = (src) => new Promise((ok, no) => { const i = new Image(); i.onload = () => ok(i); i.onerror = no; i.src = src; });
+      const [a, b] = await Promise.all([im(qs.get('old')), im(now)]);
+      out.width = 1280; out.height = 1280;
+      for (let r = 0; r < 2; r++) { ctx.drawImage(a, 0, r * 320, 1280, 320, 0, r * 640, 1280, 320); ctx.drawImage(b, 0, r * 320, 1280, 320, 0, r * 640 + 320, 1280, 320); label(1100, r * 640 + 4, 'before (step 2)'); label(1100, r * 640 + 324, 'now'); }
+      return out.toDataURL('image/jpeg', 0.93);
+    },
+    // the painted pages, through the model's own painters (albedo above, team mask below)
+    async atlas() {
+      const A = await import('../models/' + id + '_art.js');
+      const pages = A.PAGES || ['trunk', 'head', 'legs'], P = 512;
+      out.width = P * 4; out.height = P + 160; ctx.fillStyle = '#4a4f3c'; ctx.fillRect(0, 0, out.width, out.height);
+      pages.forEach((pg, i) => {
+        const c = document.createElement('canvas'); c.width = c.height = P; const cx = c.getContext('2d'); A.paintAlbedo(pg)(cx, P); ctx.drawImage(c, i * P, 0);
+        if (A.paintTeam) { const t = document.createElement('canvas'); t.width = t.height = P; A.paintTeam(pg)(t.getContext('2d'), P); ctx.drawImage(t, i * P + 176, P, 160, 160); label(i * P + 4, P + 4, 'team mask'); }
+        label(i * P + 4, 4, pg);
+      });
+      if (A.paintTufts) { const c = document.createElement('canvas'); c.width = c.height = P; A.paintTufts(c.getContext('2d'), P); ctx.drawImage(c, 3 * P, 0); label(3 * P + 4, 4, 'tufts (alpha)'); }
+      return out.toDataURL('image/jpeg', 0.93);
+    },
+  };
+  window.API = { tris() { return { ok: true, tris: [0, 1, 2].map((l) => RIG.lodCost(wk, l).tris) }; }, sheet: (n) => (n.startsWith('near_') ? SHEETS.near(n.slice(5)) : SHEETS[n]()) };
+  window.READY = true;
+} catch (e) { window.ERR = String(e && e.stack || e); }
+</script>
