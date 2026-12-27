@@ -39,6 +39,7 @@ const DR = SD.dress({
 const FG = SD.figure(KIND, DR);
 const P0 = SF.preset(FG);
 const PS = P0.h / 0.7;
+const GUN_K = [1.2, 1.2, 1];
 const RUN_DUR = H.clipInfo('run', P0).dur, RUN_DIST = H.stride('run', P0);
 const info = (c) => H.clipInfo(c, P0);
 
@@ -164,6 +165,10 @@ export function pose(P, clip, phase, o) {
   // the bolt follows the rig's action bone (lift, draw back, home, down)
   const bb = P.B[Dt.bolt || BOLT];
   if (bb && out.action) { const a = out.action; bb.quaternion.set(a.q[0], a.q[1], a.q[2], a.q[3]); bb.position.set(bb.userData.p0.x + a.t[0], bb.userData.p0.y + a.t[1], bb.userData.p0.z + a.t[2]); }
+  // (26 Dec, the owner: weapons a bit bigger and thicker so they read) the elephant gun drawn thicker by a fifth,
+  // its length kept (so the fore hand's grip does not move), its bone scaled about the right hand's grip;
+  // set before the sticks, which reach the ground from where the scaled gun puts them
+  P.B.gun.scale.set(GUN_K[0], GUN_K[1], GUN_K[2]); P.B.gun.updateMatrixWorld?.(true);
   const down = clip === 'kneel' ? smooth((phase - 0.35) / 0.6) : STICKS[clip] || 0;
   sticks(P, down);
   if (clip !== 'work') P.B.glint.scale.setScalar(0.0001);
@@ -182,6 +187,6 @@ function sticks(P, down) {
     const wq = new T.Quaternion().setFromUnitVectors(new T.Vector3(0, -1, 0), dWorld.normalize());   // -y onto the ground point
     const dep = gq.clone().invert().multiply(wq);
     B.quaternion.copy(folded).slerp(dep, down);
-    B.scale.set(1, lerp(1, Math.max(0.5, len / STICK), down), 1);
+    B.scale.set(1, lerp(1, Math.max(0.5, len / STICK), down) / lerp(1, GUN_K[1], down), 1);
   }
 }

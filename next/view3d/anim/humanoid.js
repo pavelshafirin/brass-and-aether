@@ -169,9 +169,12 @@ export const PRESETS = {
     lean: 8, crouch: 0.0, bounce: 1.25, swing: 1.1, spring: 1.0, load: 0, robe: 0, set: 'bow', cd: 0.95 },
   spearman: { fey: 1, bound: 0.35, h: 0.71, leg: 1.03, girth: 0.95, shoulder: 1.08, head: 1.0, speed: 2.65, walkSpeed: 0.65, cadWalk: 0.95, contact: 0.54,
     lean: 9, crouch: 0.005, bounce: 1.1, swing: 0.9, spring: 0.8, load: 0.1, robe: 0, set: 'spear', cd: 0.8 },
+  // the Thornspear with the glaive (26 Dec): lower and wider, coiled, a long loping stride
+  glaiveman: { fey: 1, bound: 0.3, h: 0.71, leg: 1.03, girth: 0.95, shoulder: 1.08, head: 1.0, speed: 2.65, walkSpeed: 0.65, cadWalk: 0.95, contact: 0.56,
+    lean: 14, crouch: 0.02, bounce: 1.0, swing: 0.85, spring: 0.75, load: 0.1, robe: 0, set: 'glaive', cd: 0.8 },
   caster: { fey: 1, h: 0.68, leg: 1.0, girth: 0.95, shoulder: 0.95, head: 1.04, speed: 2.4, walkSpeed: 0.5, cadWalk: 1.05, contact: 0.5, cadK: 1.75, bound: 0.25,
     lean: 3, crouch: 0.01, bounce: 0.35, swing: 0.55, spring: 0.3, load: 0, robe: 1, set: 'oracle', cd: 1.0 },
-  assassin: { fey: 1, bound: 0.35, h: 0.68, leg: 1.02, girth: 0.88, shoulder: 0.96, head: 1.0, speed: 3.2, walkSpeed: 0.7, cadWalk: 1.05, contact: 0.62, cadK: 1.1,
+  assassin: { fey: 1, bound: 0.35, h: 0.68, leg: 1.02, girth: 0.88, shoulder: 0.96, head: 1.0, speed: 3.2, walkSpeed: 0.7, cadWalk: 1.05, contact: 0.62, cadK: 1.1, jogK: 1.05,
     lean: 20, crouch: 0.05, bounce: 0.8, swing: 0.8, spring: 1.0, load: 0, robe: 0, set: 'blades', cd: 1.5 },
 };
 // the game's kinds on these presets: which preset, which action set, and their numbers from data.json. Statures are to
@@ -185,7 +188,7 @@ export const UNITS = {
   engineer: { preset: 'engineer', set: 'engineer', speed: 2.8, cd: 1.5 },
   sniper: { preset: 'marksman', set: 'sniper', speed: 2.4, cd: 2.5 },
   archer: { preset: 'archer', set: 'bow', speed: 3.0, cd: 0.95 },
-  sentinel: { preset: 'spearman', set: 'spear', speed: 2.65, cd: 0.8 },
+  sentinel: { preset: 'glaiveman', set: 'glaive', speed: 2.65, cd: 0.8 },
   oracle: { preset: 'caster', set: 'oracle', speed: 2.6, cd: 1.0 },
   stormcaller: { preset: 'caster', set: 'storm', speed: 2.2, cd: 2.2, h: 0.70, girth: 1.08, shoulder: 1.05 },
   // (the Thornweaver is the giant spider of the approved art, on the crawler rig: not here)
@@ -291,6 +294,9 @@ export const AIM = {
 // direction and length (H). Chains are posed by clothChain(): they hang, lag the body and stream back in a run.
 const CLOTH = {
   arrow: { parent: 'hand_R', rel: true, at: [0.011, -0.074, 0], dir: [0, 0, 1], len: 0.95 },
+  // the war bow's limbs, hinged where the riser ends: they bend toward the archer as the string is drawn (setBowString)
+  limb_T: { parent: 'prop_L', rel: true, at: [0, 0, 0.064], dir: [0, 0, 1], len: 0.3 },
+  limb_B: { parent: 'prop_L', rel: true, at: [0, 0, -0.064], dir: [0, 0, -1], len: 0.3 },
   hood: { parent: 'head', rel: true, at: [0, 0.07, -0.06], dir: [0, -0.4, -1], len: 0.1 },
   cloak_L1: { parent: 'chest', rel: true, at: [0.07, 0.1, -0.08], dir: [0, -1, 0], len: 0.2 },
   cloak_L2: { parent: 'cloak_L1', from: 'tail', dir: [0, -1, 0], len: 0.22 },
@@ -318,8 +324,9 @@ const CLOTH = {
   scarf_B4: { parent: 'scarf_B3', from: 'tail', dir: [0, -0.4, -1], len: 0.18 },
 };
 const SET_EXTRAS = {
-  bow: ['arrow', 'hood', 'cloak_L1', 'cloak_L2', 'cloak_R1', 'cloak_R2'],
+  bow: ['arrow', 'limb_T', 'limb_B', 'hood', 'cloak_L1', 'cloak_L2', 'cloak_R1', 'cloak_R2'],
   spear: ['pennant_1', 'pennant_2', 'mantle_1', 'mantle_2'],
+  glaive: ['mantle_1', 'mantle_2'],
   oracle: ['skirt_F2', 'skirt_B2', 'stole_F1', 'stole_F2', 'stole_B1', 'stole_B2', 'lantern_1', 'lantern_2'],
   storm: ['skirt_F2', 'skirt_B2', 'mantle_1'],
   weaver: ['skirt_F2', 'skirt_B2'],
@@ -334,7 +341,7 @@ const SET_EXTRAS = {
 // grips: where each hand holds it (palm centre) and which way the hand's thumb points (+1 along +z, -1 back);
 // slide: a hand that slides along the shaft (the spear's front hand); other points name parts the clips use.
 export const PROPS = {
-  rifle: { bone: 'gun', grips: { R: { p: [0, -0.008, 0], thumb: 1 }, L: { p: [0, -0.014, 0.12], thumb: 1 } },
+  rifle: { bone: 'gun', grips: { R: { p: [0, -0.008, 0], thumb: 1 }, L: { p: [0, -0.014, 0.12], thumb: 1, slide: [0.12, 0.21] } },
     butt: [0, -0.02, -0.15], muzzle: [0, 0.012, 0.36], breech: [0, 0.012, 0.035], action: 'lever under the wrist: action bone turns about x (open = -40 deg)' },
   launcher: { bone: 'gun', grips: { R: { p: [0, -0.035, 0], thumb: 1 }, L: { p: [0, -0.03, 0.12], thumb: 1 } },
     rest: [0, -0.035, -0.1], mouth: [0, 0.0, 0.28], venturi: [0, 0.0, -0.27], breech: [0, 0.02, -0.25] },
@@ -344,6 +351,8 @@ export const PROPS = {
   pick: { bone: 'gun', grips: { R: { p: [0, 0, 0], thumb: 1 }, L: { p: [0, 0, -0.12], thumb: 1 } }, head: [0, 0, 0.1], len: 0.26 },
   sack: { bone: 'gun', grips: { R: { p: [0.0, 0.0, 0.0], thumb: 1 } } },
   spear: { bone: 'gun', grips: { R: { p: [0, 0, 0], thumb: 1 }, L: { p: [0, 0, 0.2], thumb: 1, slide: [0.1, 0.4] } }, butt: [0, 0, -0.4], point: [0, 0, 0.8] },
+  // the Thornspear's glaive (court_war.js glaive): the right hand near the butt, the left anywhere along the haft
+  glaive: { bone: 'gun', grips: { R: { p: [0, 0, 0], thumb: 1 }, L: { p: [0, 0, 0.32], thumb: 1, slide: [0.16, 0.52] } }, butt: [0, 0, -0.27], point: [0, 0, 1.02], blade: [0, 0, 0.84] },
   staff: { bone: 'prop_R', grips: { R: { p: [0, 0, 0], thumb: 1 }, L: { p: [0, 0, 0.12], thumb: 1, slide: [-0.2, 0.3] } }, foot: [0, 0, -0.5], top: [0, 0, 0.45], hook: [0, 0, 0.46] },
   bow: { bone: 'prop_L', grips: { L: { p: [0, 0, 0], thumb: 1 } }, tipTop: [0, 0.03, 0.31], tipBottom: [0, 0.03, -0.29], nock: [0, 0.075, 0.01],
     string: 'the string runs from each tip to the string bone (its rest is the braced nock point); the arrow lies from the string bone through the grip' },
@@ -364,7 +373,7 @@ export const PROPS = {
   sets: {
     rifle: ['rifle', 'knapsack'], rocket: ['launcher', 'rockets'], medic: ['injector', 'satchel'], flame: ['lance', 'tank'],
     engineer: ['wrench', 'pick', 'hammer', 'torch', 'sack'], sniper: ['longgun', 'knapsack'], bow: ['bow', 'quiver'],
-    spear: ['spear'], oracle: ['staff', 'lantern'], storm: ['staff'], weaver: ['staff'], blades: ['blade_L', 'blade_R'],
+    spear: ['spear'], glaive: ['glaive'], oracle: ['staff', 'lantern'], storm: ['staff'], weaver: ['staff'], blades: ['blade_L', 'blade_R'],
     // the engineer's tools change with the clip (events().show names the ones to draw)
   },
 };
@@ -518,14 +527,16 @@ function gaitParams(kind, p, o) {
   if (kind === 'walk') {
     const S = stride('walk', p);
     // the fey walk like hunters: rolling in on the ball of the foot with the heel barely down, knees soft, the body
-    // gliding level with little sway; the Concord walk like soldiers, heel first with a march's weight
+    // gliding level with little sway, the feet set nearly straight ahead (at the soldiers' toe-out the toe tip, the
+    // last point down, drifted 5 mm sideways as it turned off the ground); the Concord walk like soldiers, heel first with a march's weight
     const fey = p.fey && !p.robe ? 1 : 0;
     return { kind, S, duty: 0.61, hs: (16 - 13 * fey) * D, flat: 0.10 + 0.06 * fey, rise: 0.36 - 0.08 * fey, off: 26 * D, lift: 0.045 * H * (1 + 0.3 * fey), kneeLift: 0.0, width: d.hipX * (0.85 - 0.25 * fey),
       reachSt: 0.992 - 0.02 * fey, load: 0.982 - 0.02 * fey, bob: 1 - 0.55 * fey, pelYaw: 5 * D, pelRoll: (4.5 - 2 * fey) * D, sway: 0.022 * H * (1 - 0.5 * fey), surge: 0.005 * H, lean: 2 * D + p.load * 6 * D + fey * 3 * D,
-      armFlex: 16 * D, armBack: 12 * D, elbow: 14 * D, elbowAmp: 12 * D, chestYaw: 7 * D, toeOut: 6 * D };
+      armFlex: 16 * D, armBack: 12 * D, elbow: 14 * D, elbowAmp: 12 * D, chestYaw: 7 * D, toeOut: (6 - 3 * (p.fey ? 1 : 0)) * D };
   }
   if (o && o.jog) {
-    // the double-time: shorter flight than the run, the stance long enough to roll heel to toe, the body upright
+    // the infantry's run (the clip is still called jog): a soldier's run in kit, shorter flight than the long bounding
+    // 'run', landing under the body
     const S = stride('jog', p), duty = clamp(0.5 * H / S, 0.2, 0.4), fey = p.fey && !p.robe ? 1 : 0;
     if (o.loaded) {
       // under a load (the engineer's sack): bent forward from the hips, knees kept bent, quicker shorter steps with the
@@ -535,10 +546,16 @@ function gaitParams(kind, p, o) {
         lift: 0.045 * H, kneeLift: 0.03 * H, width: d.hipX * 0.65, reachSt: 0.975, load: 0.95, bob: 0.12 * p.bounce, pelYaw: 5 * D, pelRoll: 5 * D,
         sway: 0.02 * H, surge: 0.004 * H, lean: 18 * D, armFlex: 16 * D, armBack: 14 * D, elbow: 50 * D, elbowAmp: 10 * D, chestYaw: 6 * D, toeOut: 8 * D };
     }
-    return { kind, jog: 1, S, duty, cad: cadJog(p), fold: (p.robe ? 0.55 : 0.62) * (1 - 0.3 * p.load), hs: (fey ? -1 : 8) * D, flat: duty * 0.2, rise: duty * 0.42, off: 30 * D,
-      lift: 0.075 * H * (1 - 0.4 * p.load) * (p.robe ? 0.8 : 1), kneeLift: 0.06 * H, width: d.hipX * (0.55 - 0.1 * fey),
-      reachSt: 0.99, load: 0.975, bob: 0.3 * p.bounce * (p.robe ? 0.5 : 1), pelYaw: 7 * D, pelRoll: 4 * D, sway: 0.012 * H, surge: 0.006 * H, lean: (4 + 5 * p.load + 2 * fey) * D + (p.jogLean || 0) * D,
-      armFlex: 30 * D * p.swing, armBack: 24 * D * p.swing, elbow: 78 * D, elbowAmp: 16 * D, chestYaw: 10 * D * (0.6 + 0.4 * p.swing), toeOut: 4 * D };
+    // (26 Dec, the owner: "moves the legs a bit too fast, and looks more like a walk than a run": the double-time was
+    // upright with the feet skimming the ground. Now a soldier's run as in the RTS he named: the torso leaning
+    // 10-15 deg into it, the swing knee driven up and forward, the rear leg pushing off long behind, a clear flight
+    // with both feet off the ground, the arms pumping; a load (tanks, rockets) shortens the flight and deepens the
+    // bounce. The cadence is slower (cadJog) and the stride longer to match the ground speed.)
+    const runDuty = clamp((0.4 + 0.14 * p.load) * H / S, 0.2, 0.36);
+    return { kind, jog: 1, S, duty: runDuty, cad: cadJog(p), fold: (p.robe ? 0.6 : 0.72) * (1 - 0.25 * p.load), hs: (fey ? -1 : 5) * D, flat: runDuty * 0.2, rise: runDuty * 0.4, off: (42 - 8 * p.load - 8 * fey) * D,
+      lift: (0.14 - 0.035 * fey) * H * (1 - 0.35 * p.load) * (p.robe ? 0.7 : 1), kneeLift: (0.12 - 0.03 * fey) * H * (1 - 0.35 * p.load) * (p.robe ? 0.6 : 1), width: d.hipX * (0.5 - 0.1 * fey),
+      reachSt: 0.99, load: 0.97, bob: (0.42 + 0.2 * p.load) * p.bounce * (p.robe ? 0.5 : 1), pelYaw: 8 * D, pelRoll: 4 * D, sway: 0.01 * H, surge: 0.007 * H, lean: (13 + 3 * p.load - 2 * fey) * D + (p.jogLean || 0) * D,
+      armFlex: 50 * D * p.swing, armBack: 40 * D * p.swing, elbow: 86 * D, elbowAmp: 20 * D, chestYaw: 13 * D * (0.6 + 0.4 * p.swing), toeOut: (4 - 4 * fey) * D };
   }
   const S = stride('run', p), duty = clamp(p.contact * H / S, 0.1, 0.42);
   // the fey run on the balls of the feet (no heel strike), long and low; soldiers land on the heel
@@ -558,12 +575,13 @@ function gaitParams(kind, p, o) {
 // laden Flame Trooper's steps are quicker and shorter, a Veilblade's longer.
 //   cadence (cycles/s) = clamp(1.04 + 0.1 x (speed - 2.6), 0.95, 1.2) x cadK;  stride (tiles/cycle) = speed / cadence
 export function cadence(p) { p = preset(p); return clamp(1.04 + 0.1 * (p.speed - 2.6), 0.95, 1.2) * (p.cadK || 1); }
-// The jog (the lead's decision for the infantry's ordinary move): a soldier's double-time, upright, heel to toe, at
-// 2.8 to 3 steps a second. The figures are drawn larger than they are built (`ds`, the draw scale: 1.5 for infantry),
+// The jog (the lead's decision for the infantry's ordinary move; since 26 Dec a real run, leaning, with flight), at
+// 2.6 to 2.8 steps a second. The figures are drawn larger than they are built (`ds`, the draw scale: 1.5 for infantry),
 // so the ground a cycle covers on the model is the game's speed over the cadence, divided by the draw scale; the
 // engine multiplies a gait's `dist` by the draw scale when it ties phase to distance.
-//   cadJog (cycles/s) = clamp(1.45 + 0.08 x (speed - 2.6), 1.38, 1.52) x jogK;  stride('jog') = speed / cadJog / ds
-export function cadJog(p) { p = preset(p); return clamp(1.45 + 0.08 * (p.speed - 2.6), 1.38, 1.52) * (p.jogK || 1); }
+// (26 Dec: 2.9 to 3 steps a second read as legs cycling too fast; now about 2.6 to 2.8, the stride longer to match)
+//   cadJog (cycles/s) = clamp(1.32 + 0.07 x (speed - 2.6), 1.26, 1.4) x jogK;  stride('jog') = speed / cadJog / ds
+export function cadJog(p) { p = preset(p); return clamp(1.32 + 0.07 * (p.speed - 2.6), 1.26, 1.4) * (p.jogK || 1); }
 // a loaded walk's steps are quicker (and so shorter) than the jog's at the same ground speed
 const CARRY_K = 1.15;
 export function drawScale(p) { p = preset(p); return p.ds || 1.5; }
@@ -910,7 +928,8 @@ function rifleLoadFrame(B, p) {
 }
 const RIFLE = {
   turnCarry: 'port',
-  onGun: (n, u) => n === 'idle' ? {} : n === 'attack' ? { L: true, R: u < 0.15 || u > 0.8 } : /run|walk|jog|turn/.test(n) ? { R: true } : { L: true, R: true },
+  // (on the move both hands are on it at the port, the Rifleman's carry; at the trail only the right)
+  onGun: (n, u, p) => n === 'idle' ? {} : n === 'attack' ? { L: true, R: u < 0.15 || u > 0.8 } : /run|walk|jog|turn/.test(n) ? (p && p.carry === 'port') || /turn/.test(n) ? { L: true, R: true } : { R: true } : { L: true, R: true },
   ready(B, p, u, t) {
     const br = breath(t);
     rifleAimBody(B, p, { breath: br });
@@ -992,11 +1011,16 @@ const RIFLE = {
       const F = inChest(B, p, [-0.075, -0.16 + b * 0.004, 0.13], Q.mul(Q.y(-12 * D), Q.mul(Q.x(-58 * D + b * 1.5 * D), Q.z(-62 * D))));
       return holdGun(B, p, F, 'rifle', { pole: { R: Q.rot(C0(), [-0.7, -0.7, -0.2]), L: Q.rot(C0(), [0.7, -0.7, -0.1]) } });
     }
+    // port arms: the right hand at the wrist of the stock by the right hip, the left on the fore-stock (slid up to the
+    // barrel band) in front of the left breast, so the rifle lies steeply across the chest with the muzzle up past
+    // the left shoulder; it rides with the chest (the bounce only), the shoulders' counter-turn doing the running
     gaitTorso(B, p, G, { yawK: 0.45 });
     const C = B.world('chest');
-    const dir = Q.rot(C.q, V.norm([0.62, 0.72 + b * 0.02, 0.3]));
-    const F = { p: at(B, 'chest', [-0.085 * H, -0.2 * H + b * 0.004 * H, 0.12 * H]), q: Q.aim([0, 0, 1], [0, 1, 0], dir, Q.rot(C.q, [0, 0.2, 1])) };
-    return holdGun(B, p, F, 'rifle', { pole: { R: Q.rot(C.q, [-0.4, -1, -0.1]), L: Q.rot(C.q, [0.4, -1, -0.1]) }, thumb: { L: 1, R: 1 } });
+    // (26 Dec, the lead: a true diagonal across the chest, the butt low by the right hip and the muzzle up past the
+    // left shoulder, not upright before the face)
+    const dir = Q.rot(C.q, V.norm([0.72, 0.64 + b * 0.02, 0.22]));
+    const F = { p: at(B, 'chest', [-0.1 * H, -0.22 * H + b * 0.004 * H, 0.12 * H]), q: Q.aim([0, 0, 1], [0, 1, 0], dir, Q.rot(C.q, [0, 0.2, 1])) };
+    return holdGun(B, p, F, 'rifle', { slide: { L: 0.21 }, pole: { R: Q.rot(C.q, [-0.4, -1, -0.15]), L: Q.rot(C.q, [0.3, -1, -0.2]) }, thumb: { L: 1, R: 1 } });
   },
   drop: 'rifle',
 };
@@ -1077,6 +1101,14 @@ function cloth(B, p, c) {
       dir = V.add(dir, [sway, 0, sway * 0.5]);
       if (kind === 'lantern' && c.swing) dir = V.add(dir, Q.rot(par.q, [0, 0, 0])) , dir = V.add(dir, c.swing);
       if (kind === 'scarf') dir = V.add(dir, V.mul(along, 0.25));
+      // the ground stops it: a link whose end would hang below the ground lies along it instead (a fallen figure's
+      // scarf ends hung straight down through the ground, 0.1 to 0.2 tiles deep)
+      const hp = B.headAt(n), L = V.len(V.sub(r.b.tail, r.b.head)), dn = V.norm(dir), floor = 0.01 * p.h;
+      if (hp[1] + dn[1] * L < floor) {
+        const y = clamp((floor - hp[1]) / L, -1, 1), flat = Math.hypot(dn[0], dn[2]) > 1e-3 ? [dn[0], 0, dn[2]] : [along[0], 0, along[2]];
+        const fl = V.len(flat) > 1e-6 ? V.norm(flat) : [0, 0, -1];
+        dir = V.add(V.mul(fl, Math.sqrt(1 - y * y)), [0, y, 0]);
+      }
       B.setW(n, Q.fromTo(restDir, dir));
     }
   }
@@ -1586,11 +1618,13 @@ function proneAim(B, p, k = 0, br = 0, u = 0) {
 // shoulder to the quiver; 0.30-0.50 brings an arrow down and nocks it; 0.50-0.80 raises the bow and draws to the
 // cheek; held to the end (the ready frame). Idle: the bow low in the left hand; glances along it, plucks the string,
 // shades the eyes to scan. Runs light, the bow low, the right arm swinging.
-const BOW_STANCE = { L: [0.04, 0.08, 0.45], R: [-0.07, -0.09, 1.35], shift: 0.0, yaw: -62 * D, crouch: 0.006 };
+// (26 Dec: a wide, low draw, the knees bent and the weight forward over the front foot: a sniper's stance, not a
+// bowman's at the butts)
+const BOW_STANCE = { L: [0.075, 0.13, 0.5], R: [-0.1, -0.12, 1.4], shift: 0.18, yaw: -62 * D, crouch: 0.055 };
 function bowBody(B, p, k = 0, br = 0, draw = 1) {
   stand(B, p, stanceCfg(p, BOW_STANCE));
-  B.set('spine', Q.mul(Q.y(-8 * D), Q.mul(Q.x(2 * D), Q.z(-3 * D))));
-  B.set('chest', Q.mul(Q.y(-10 * D - k * 3 * D), Q.mul(Q.x(-2 * D - br * 0.8 * D), Q.z(-4 * D))));
+  B.set('spine', Q.mul(Q.y(-8 * D), Q.mul(Q.x(7 * D), Q.z(-3 * D))));
+  B.set('chest', Q.mul(Q.y(-10 * D - k * 3 * D), Q.mul(Q.x(-1 * D - br * 0.8 * D), Q.z(-4 * D))));
   clav(B, 'L', -3 * D * draw, 4 * D); clav(B, 'R', 4 * D * draw, -8 * D * draw);
 }
 // the bow hand's grip, at arm's length toward the mark (raise 0 down by the side .. 1 up on the line of fire)
@@ -1600,11 +1634,18 @@ function bowGrip(B, p, raise = 1, roll = 0) {
   const dir = V.norm(V.lerp(lowDir, aimDir, smooth(raise)));
   return { p: V.add(sh, V.mul(dir, reach)), axis: V.norm(V.add(Q.rot(Q.z(-roll), [0, 1, 0]), V.mul(dir, -0.15))) };
 }
-// the anchor: the string hand under the right cheekbone, the string at the corner of the mouth
-function bowAnchor(B, p) { return at(B, 'head', [-0.035 * p.h, 0.03 * p.h, 0.06 * p.h]); }
+// the anchor: (26 Dec) a war bow's long draw, the string hand drawn back past the cheek to the ear, so the full draw
+// reads from above as one long line from the bow fist through the elbow
+function bowAnchor(B, p) { return at(B, 'head', [-0.045 * p.h, 0.035 * p.h, 0.005 * p.h]); }
+// The string's nock, and the limbs with it: a bow's limbs store the draw by bending, so the further the string is
+// pulled from its brace the further each limb's tip comes round toward the archer (about 14 deg at the full draw to
+// the ear), and on the loose they spring back with the string
 function setBowString(B, p, pos) {
   if (!B.rest.string) return;
   B.setW('string', B.world('prop_L').q, pos);
+  if (!B.rest.limb_T) return;
+  const f = clamp(V.len(V.sub(pos, nockRest(B, p))) / (0.36 * p.h), 0, 1.15), a = 14 * D * f;
+  B.set('limb_T', Q.x(-a)); B.set('limb_B', Q.x(a));
 }
 // an arrow the clip does not show (the rig's arrow bone is never hidden, only placed: left at rest it stuck out of
 // the empty right hand) is held in the bow hand along the bow, beside the handle, as archers carry a ready arrow
@@ -1615,8 +1656,10 @@ function stowArrow(B, p) {
 function nockRest(B, p) { const W = B.world('prop_L'); return V.add(W.p, Q.rot(W.q, pp(p, BOW_NOCK))); }
 function arrowAt(B, p, show) {
   if (!B.rest.arrow) return;
-  const s = B.world('string'), g = B.world('prop_L').p;
+  const s = B.world('string'), W = B.world('prop_L');
   if (!show) return;
+  // the arrow lies on the bow hand's side of the riser, on the knuckles at the arrow rest, not through the bow
+  const g = V.add(W.p, Q.rot(W.q, pp(p, [0.013, 0, 0.018])));
   const dir = V.norm(V.sub(g, s.p));
   B.setW('arrow', Q.fromTo([0, 0, 1], dir), s.p);
 }
@@ -1650,8 +1693,13 @@ const BOW = {
     // the loose: the string hand flies straight back off the cheek along the arrow's line, a little out from the face
     const fly = V.add(V.add(anc, V.mul(aim, -0.09 * H)), Q.rot(C.q, [-0.035 * H, 0.005 * H, 0]));
     const quiver = at(B, 'chest', [-0.07 * H, 0.27 * H, -0.09 * H]), out = at(B, 'chest', [-0.08 * H, 0.3 * H, -0.03 * H]);
-    const R = path(u, [[0, anc, Q.rot(C.q, [0, -1, 0])], [0.05, fly, Q.rot(C.q, [0, -1, 0])], [0.12, fly, Q.rot(C.q, [0, -1, 0])], [0.26, quiver, [0, 1, 0]],
-      [0.32, out, [0, 1, 0]], [0.46, nock, Q.rot(C.q, [0, -1, 0])], [0.52, nock, Q.rot(C.q, [0, -1, 0])], [0.8, anc, Q.rot(C.q, [0, -1, 0])], [1, anc, Q.rot(C.q, [0, -1, 0])]]);
+    const R = path(u, [[0, anc, Q.rot(C.q, [0, -1, 0])], [0.05, fly, Q.rot(C.q, [0, -1, 0])], [0.12, fly, Q.rot(C.q, [0, -1, 0])],
+      // (and through backward on the way up to the quiver, the fingers reaching behind her: from palm-down to palm-up
+      // straight the hand's axis passed through nothing and the wrist snapped over by more than 100 degrees)
+      [0.19, V.lerp(fly, quiver, 0.5), Q.rot(C.q, [0, 0, -1])], [0.26, quiver, [0, 1, 0]],
+      // (turned through forward on the way: from thumb-up to thumb-down straight would pass through no axis at all, and
+      // the hand flipped there)
+      [0.32, out, [0, 1, 0]], [0.39, V.lerp(out, nock, 0.5), Q.rot(C.q, [0.2, 0, 1])], [0.46, nock, Q.rot(C.q, [0, -1, 0])], [0.52, nock, Q.rot(C.q, [0, -1, 0])], [0.8, anc, Q.rot(C.q, [0, -1, 0])], [1, anc, Q.rot(C.q, [0, -1, 0])]]);
     // while drawing, the hand stays on the line from the bow to the anchor
     let rp = R.p;
     if (u >= 0.52 && u <= 0.8) { const nk = nockRest(B, p); rp = V.lerp(nk, anc, smoother((u - 0.52) / 0.28)); }
@@ -1670,11 +1718,12 @@ const BOW = {
   },
   idle(B, p, u, t, v) {
     const H = p.h, plan = idlePlan(v, p.fey), sh = loopKeys(u, plan.shift), br = breath(t), dr = drift(u, v + 23);
-    stand(B, p, { L: [0.065 * H, 0.02 * H, 0.2], R: [-0.065 * H, 0, 0.3], shift: sh });
+    stand(B, p, { L: [0.095 * H, 0.03 * H, 0.25], R: [-0.09 * H, -0.01 * H, 0.35], shift: sh });
     const gw = win(u, plan.gesture[0], plan.gesture[0] + 0.03 * plan.r, plan.gesture[1] - 0.03 * plan.r, plan.gesture[1]);
     torso(B, Q.mul(Q.z(sh * 2.5 * D), Q.x(dr * D)), Q.mul(Q.x(-2 * D - br * 1.5 * D), Q.z(-sh * 1.5 * D)));
     clav(B, 'L', br * 1.5 * D); clav(B, 'R', br * 1.5 * D);
-    // the bow low in the left hand. The gestures: (take 1) the right hand shades the eyes and she scans, then plucks the
+    // (26 Dec) the bow held out from her side and canted, so it breaks her outline from above instead of hiding
+    // against the legs. The bow low in the left hand. The gestures: (take 1) the right hand shades the eyes and she scans, then plucks the
     // string; (takes 0 and 2) she lifts the bow before her and checks the string, running her fingers down it from the
     // upper tip to the lower while she looks it over, and plucks it at the end
     const chk = v !== 1 ? gw : 0;
@@ -1682,8 +1731,8 @@ const BOW = {
     const shade = v === 1 ? win(u, g0, g0 + 0.03 * plan.r, g1 - 0.07 * plan.r, g1 - 0.04 * plan.r) : 0;
     const r0 = g0 + 0.3 * span, r1 = g1 - 0.06 * plan.r, run = smooth((u - r0) / Math.max(0.03, r1 - r0));
     headLook(B, loopKeys(u, plan.look) * (1 - gw) + Math.sin(TAU * u * 5) * 0.4 * shade - 0.25 * chk, loopKeys(u, plan.lookP) - 0.05 * shade + chk * (0.3 - 0.12 * run), 0, 0.45);
-    const low = at(B, 'clav_L', [0.1 * H, -0.34 * H, 0.08 * H + dr * 0.01 * H]), up = at(B, 'chest', [0.05 * H, 0.06 * H, 0.22 * H]);
-    const G = { p: V.lerp(low, up, chk), axis: V.norm(V.lerp([0.15, 0.6, 1], Q.rot(B.world('chest').q, [-0.15, 1, 0.25]), chk)) };
+    const low = at(B, 'clav_L', [0.2 * H, -0.3 * H, 0.11 * H + dr * 0.01 * H]), up = at(B, 'chest', [0.05 * H, 0.06 * H, 0.22 * H]);
+    const G = { p: V.lerp(low, up, chk), axis: V.norm(V.lerp([0.75, 0.55, 0.7], Q.rot(B.world('chest').q, [-0.15, 1, 0.25]), chk)) };
     armIK(B, 'L', G.p, G.axis, Q.rot(B.world('chest').q, [0.6, -0.6, -0.6]));
     B.set('prop_L');
     const pluck = win(u, g1 - 0.05 * plan.r, g1 - 0.03 * plan.r, g1 - 0.015 * plan.r, g1);
@@ -1697,13 +1746,18 @@ const BOW = {
     setBowString(B, p, V.add(nockRest(B, p), V.mul([0, 0, -0.01 * H], pluck)));
   },
   carry(B, p, G) {
-    gaitTorso(B, p, G);
-    freeArms(B, p, G, 1, { skip: { L: 1 } });
-    // the bow held low in the left hand, swinging less than a free arm
-    const sw = Math.cos(TAU * (G.ph - 0.04)), C = B.world('chest');
-    const gp = at(B, 'clav_L', [0.1 * p.h, -0.33 * p.h + (G.kind === 'run' ? 0.06 * p.h : 0), 0.06 * p.h + sw * 0.05 * p.h]);
-    armIK(B, 'L', gp, Q.rot(C.q, V.norm([0.1, 0.5, 1])), Q.rot(C.q, [0.5, -0.5, -0.7]));
-    B.set('prop_L'); setBowString(B, p, nockRest(B, p));
+    // (26 Dec) a hunter's lope, low and leaning in, the bow held before her in the left hand with an arrow nocked and
+    // the right hand on the string at the nock, ready to draw: both hands low and forward, steadied against the gait
+    const run = G.kind === 'run' ? 1 : 0, sw = Math.cos(TAU * (G.ph - 0.04)), b = bounce(G, p);
+    gaitTorso(B, p, G, { lean: run * 6 * D, yawK: 0.5 });
+    const C = B.world('chest'), H = p.h;
+    const gp = at(B, 'clav_L', [0.07 * H, -0.27 * H + run * 0.04 * H + b * 0.003 * H, 0.17 * H + sw * 0.015 * H]);
+    armIK(B, 'L', gp, Q.rot(C.q, V.norm([-0.35, 0.55, 0.8])), Q.rot(C.q, [0.6, -0.6, -0.4]));
+    B.set('prop_L');
+    const nk = nockRest(B, p), W = B.world('prop_L');
+    armIK(B, 'R', V.add(nk, Q.rot(W.q, [0, 0.012 * H, 0])), Q.rot(W.q, [0, 0, 1]), Q.rot(C.q, [-0.7, -0.7, -0.2]), { free: false });
+    B.set('prop_R');
+    setBowString(B, p, nk); arrowAt(B, p, true);
   },
   events(clip, u) {
     const n = clip.split(':')[0];
@@ -1817,6 +1871,137 @@ const SPEAR = {
     shieldArm(B, p, Q.rot(C.q, [0.3, -1, 0.25 - sw * 0.08]), Q.rot(C.q, [0.05, -0.35, 1]), Q.rot(C.q, [1, 0, 0.45]));
   },
   fey: true, feyProp: 'spear',
+};
+
+// ---------------------------------------------------------------- Thornspear: the glaive (26 Dec)
+// The moon-bladed glaive (court_war.js glaive) in both hands, the right near the butt, the left forward on the haft
+// (the wing-case shield strapped along that forearm). Ready (guard): low and coiled, side-on, the left foot forward,
+// the blade held forward and low at the mark, its edge down. attack (cd 0.8; the blade lands at phase 0): from the
+// guard the blade is drawn up and back over the right shoulder, the weight going back onto the rear foot (0.72-0.92),
+// then brought over and down onto the mark with a step in and the shoulders turning through (0.92-1.0), carried on
+// past (follow-through), and hooked back toward him as he pulls it free (0.08-0.25), then back on guard by 0.5. Idle:
+// the glaive shouldered, blade up behind, the right hand on the haft before the shoulder, the shield arm loose; now
+// and then he brings it down before him and looks along the blade. Moving: a low lope, the glaive trailing in the right
+// hand, point down behind, the shield arm pumping.
+const GLAIVE_STANCE = { L: [0.075, 0.15, 0.35], R: [-0.09, -0.13, 0.95], shift: 0.12, yaw: -26 * D, crouch: 0.07 };
+// the glaive's frame from the right hand's grip g (world), the haft's direction dir and the side its edge faces
+function glaiveFrame(dir, edge) { return Q.aim(FWD, [0, 1, 0], V.norm(dir), edge); }
+// put the glaive in both hands: the right on its grip at g, the left where the haft passes nearest its shoulder (a
+// little forward of it), within the haft's slide; poles: elbows down and out
+function glaiveHold(B, p, g, dir, edge, o = {}) {
+  const q = glaiveFrame(dir, edge), ps = propScale(p), D0 = V.norm(dir), C = B.world('chest').q;
+  const poleR = o.poleR || Q.rot(C, [-0.9, -0.6, -0.3]), poleL = o.poleL || Q.rot(C, [0.8, -0.7, 0.1]);
+  if (o.one) {
+    B.setW('gun', q, g);
+    armIK(B, 'R', g, D0, poleR, { grip: true, free: false });
+    B.set('prop_R');
+    return;
+  }
+  // both hands: the left where the haft passes nearest its shoulder (a little forward of it) within the slide, then
+  // the glaive moved, keeping its line, until both hands reach it (holdGun's fit)
+  const shL = B.headAt('uarm_L'), sl = PROPS.glaive.grips.L.slide;
+  const l = clamp(V.dot(V.sub(shL, g), D0) + (o.fwd ?? 0.1) * p.h, sl[0] * ps, sl[1] * ps) / ps;
+  holdGun(B, p, { p: g, q }, 'glaive', { slide: { L: l }, pole: { R: poleR, L: poleL }, free: { R: false, L: false } });
+  B.set('prop_R'); B.set('prop_L');
+}
+// a pose of the fight: off (H, from the right shoulder: where the right hand is), dir (the haft), lat (the swing's
+// axis: the edge faces lat x dir), torso turn and pitch, lunge (the front foot steps in), back (the weight onto the
+// rear foot)
+const GK = {
+  guard: { off: [0.03, -0.27, 0.06], dir: [0.1, -0.34, 1], yaw: 6, pitch: 9, lunge: 0, back: 0 },
+  // (26 Dec: a sweeping arc, not a thrust: from high out over the right side, the blade flat out across the front at
+  // full reach on a deep lunge, and on round to the left, low, well outside his own outline from above)
+  wind: { off: [-0.12, -0.08, 0.1], dir: [-0.6, 0.75, 0.3], yaw: -34, pitch: -6, lunge: 0, back: 0.9 },
+  hit: { off: [0.08, -0.12, 0.26], dir: [-0.15, -0.12, 1], yaw: 22, pitch: 18, lunge: 1, back: 0 },
+  follow: { off: [0.17, -0.2, 0.15], dir: [0.7, -0.4, 0.6], yaw: 40, pitch: 22, lunge: 0.95, back: 0 },
+  drag: { off: [0.0, -0.29, -0.03], dir: [0.3, -0.42, 1], yaw: 12, pitch: 13, lunge: 0.35, back: 0.2 },
+};
+const LAT = V.norm([1, 0.25, 0]), SWING = V.norm([0.12, 1, 0]);
+function gMix(a, b, k) {
+  const o = {};
+  for (const n of ['yaw', 'pitch', 'lunge', 'back']) o[n] = lerp(a[n], b[n], k);
+  o.off = V.lerp(a.off, b.off, k); o.dir = V.norm(V.lerp(V.norm(a.dir), V.norm(b.dir), k));
+  return o;
+}
+function glaiveFight(B, p, g, o = {}) {
+  const H = p.h, br = o.br || 0, knock = o.knock || 0;
+  const st = stanceCfg(p, { L: [0.085, 0.15 + g.lunge * 0.12, 0.35], R: [-0.09, -0.13, 0.95], shift: 0.12 + g.lunge * 0.5 - g.back * 0.45 - knock * 0.3, yaw: -26 * D + g.yaw * 0.3 * D, crouch: 0.07 + g.lunge * 0.06 + knock * 0.02 },
+    { base: [0, 0, g.lunge * 0.085 * H - g.back * 0.03 * H - knock * 0.025 * H], heel: { L: g.back * 0.4, R: g.lunge * 0.6 } });
+  stand(B, p, st);
+  if (o.lift > 0) { const f = B.world('foot_L'); legIK(B, 'L', V.add(f.p, [0, o.lift * 0.045 * H, 0]), f.q, B.world('toe_L').q, legPole(p, Q.y(0.3))); }
+  torso(B, Q.mul(Q.y(g.yaw * 0.45 * D), Q.x(g.pitch * 0.5 * D - knock * 4 * D)), Q.mul(Q.y(g.yaw * 0.55 * D - knock * 5 * D), Q.x(g.pitch * 0.5 * D - br * D - knock * 6 * D)));
+  clav(B, 'L', -knock * 4 * D, 4 * D); clav(B, 'R', 3 * D + Math.max(0, -g.yaw) * 0.1 * D, -2 * D + Math.max(0, g.yaw) * 0.25 * D);
+  const sh = B.headAt('uarm_R'), gp = V.add(sh, V.mul(V.add(g.off, [0, -knock * 0.03, -knock * 0.05]), H));
+  // (the swing's axis upright: the blade lies flat and leads with its edge in a level sweep, so from above the crescent
+  // shows its full breadth through the blow instead of its edge)
+  const dir = V.norm(g.dir), edge = V.cross(SWING, dir);
+  glaiveHold(B, p, gp, dir, edge);
+  headLook(B, 0, 12 * D + g.lunge * 4 * D - knock * 6 * D, 0, 0.5);
+}
+function glaiveKeys(u) {
+  // u from the loop's phase (0 the blow) onto 0.6 .. 1.6: guard, wind-up, the blow at 1.0, follow, drag, guard
+  const x = u < 0.6 ? u + 1 : u;
+  const K = [[0.6, GK.guard], [0.74, GK.guard], [0.92, GK.wind], [1.0, GK.hit], [1.08, GK.follow], [1.24, GK.drag], [1.5, GK.guard], [1.6, GK.guard]];
+  let i = 0; while (i < K.length - 2 && x > K[i + 1][0]) i++;
+  const [x0, a] = K[i], [x1, b] = K[i + 1], k = (x - x0) / (x1 - x0);
+  // the blow itself fast and straight through (eased only at its end), the rest eased both ways
+  return gMix(a, b, x0 === 0.92 ? k * k * (2 - k) * 0.5 + k * 0.5 : smoother(k));
+}
+const GLAIVE = {
+  strike: [-0.28, 0.5],
+  ev: 0,
+  ready(B, p, u, t) { glaiveFight(B, p, GK.guard, { br: breath(t) }); },
+  attack(B, p, u, t) {
+    const x = u < 0.6 ? u + 1 : u;
+    // the front foot lifts while the lunge carries it out and again while it comes back (never slid over the ground)
+    const lift = Math.max(win(x, 0.9, 0.93, 0.97, 1.0), win(x, 1.1, 1.17, 1.4, 1.48));
+    glaiveFight(B, p, glaiveKeys(u), { lift, br: breath(t) });
+  },
+  hit(B, p, u, t) {
+    const k = kick(t, 0.03, 0.14), k2 = kick(t - 0.06, 0.06, 0.16);
+    glaiveFight(B, p, GK.guard, { knock: Math.min(1, k + k2 * 0.4) });
+  },
+  idle(B, p, u, t, v) {
+    const H = p.h, plan = idlePlan(v, p.fey), br = breath(t), dr = drift(u, v + 31);
+    const gw = win(u, plan.gesture[0], plan.gesture[0] + 0.04 * plan.r, plan.gesture[1] - 0.04 * plan.r, plan.gesture[1]);
+    // weight on one leg (the hip dropped on the other), coiled even at rest: a little crouch, the front foot turned in
+    const sh = loopKeys(u, plan.shift);
+    stand(B, p, { L: [0.075 * H, 0.06 * H, 0.3], R: [-0.08 * H, -0.04 * H, 0.55], shift: sh, crouch: 0.03 * H, pelYaw: -10 * D });
+    torso(B, Q.mul(Q.y(4 * D), Q.mul(Q.z(sh * 2.5 * D), Q.x(3 * D + dr * D))), Q.mul(Q.y(4 * D - gw * 10 * D), Q.mul(Q.x(2 * D - br * 1.5 * D + gw * 6 * D), Q.z(-sh * 1.5 * D))));
+    clav(B, 'L', br * 1.5 * D, 0); clav(B, 'R', br * 1.5 * D + 3 * D, -2 * D);
+    // shouldered: the haft over the right shoulder, the blade up behind; the gesture brings it down before him, blade
+    // forward and up, and he looks along it
+    const C = B.world('chest').q, shR = B.headAt('uarm_R');
+    const g0 = V.add(shR, Q.rot(C, [0.025 * H, -0.15 * H, 0.09 * H])), d0 = Q.rot(C, V.norm([-0.08, 0.62, -0.78]));
+    const g1 = V.add(shR, Q.rot(C, [0.05 * H, -0.24 * H, 0.1 * H])), d1 = Q.rot(C, V.norm([0.25, 0.55, 0.8]));
+    // (the blade's flat turned to face forward and up while shouldered, so the crescent shows broad from the game
+    // camera instead of edge-on)
+    const gp = V.lerp(g0, g1, gw), dir = V.norm(V.lerp(d0, d1, gw)), edge = V.cross(Q.rot(C, V.norm(V.lerp([0.15, 0.2, 1], LAT, gw))), dir);
+    glaiveHold(B, p, gp, dir, edge, { one: true, poleR: Q.rot(C, [-0.9, -0.8, -0.1]) });
+    // the shield arm loose at his side, or on the haft while he looks the blade over
+    // (always by the same reach, so the arm never jumps between two ways of placing it)
+    {
+      const q = glaiveFrame(dir, edge), l = 0.34 * propScale(p);
+      const hold = V.add(gp, V.mul(dir, l)), loose = at(B, 'clav_L', [0.05 * H + dr * 0.01 * H, -0.36 * H, 0.03 * H]);
+      // (the hand comes to the haft more slowly than the glaive moves: the arm has far to go)
+      const g0 = plan.gesture[0], g1 = plan.gesture[1], gl = win(u, g0, g0 + 0.3 * (g1 - g0), g1 - 0.3 * (g1 - g0), g1);
+      armIK(B, 'L', V.lerp(loose, hold, smooth(gl)), V.norm(V.lerp(Q.rot(C, [0.05, 0.1, 1]), Q.rot(q, [0, 0, 1]), smooth(gl))), Q.rot(C, [0.8, -0.7, 0.1]), { free: false, grip: true });
+      B.set('prop_L');
+    }
+    headLook(B, loopKeys(u, plan.look) * (1 - gw) + gw * 0.25, loopKeys(u, plan.lookP) + 0.04 - gw * 0.12, 0, 0.45);
+  },
+  carry(B, p, G) {
+    gaitTorso(B, p, G, { yawK: 0.7, lean: 4 * D });
+    const H = p.h, b = bounce(G, p), C = B.world('chest'), sw = Math.cos(TAU * (G.ph - 0.04)), run = G.kind === 'run' ? 1 : 0;
+    // the glaive trailing in the right hand, point down behind him; the shield arm swinging with the gait
+    const g = V.add(B.headAt('uarm_R'), Q.rot(C.q, [-0.04 * H, -0.27 * H + run * 0.03 * H + b * 0.003, 0.03 * H - sw * 0.03 * H]));
+    const dir = Q.rot(C.q, V.norm([-0.12, -0.36 - run * 0.04, -1])), edge = V.cross(Q.rot(C.q, LAT), dir);
+    glaiveHold(B, p, g, dir, edge, { one: true, poleR: Q.rot(C.q, [-0.6, -0.4, -1]) });
+    freeArms(B, p, G, 1, { skip: { R: 1 } });
+    B.set('prop_L');
+  },
+  onGun: (n) => n === 'idle' || n === 'walk' || n === 'run' || n === 'jog' || n.startsWith('turn') ? { R: true } : { R: true, L: true },
+  fey: true, feyProp: 'glaive',
 };
 
 // ---------------------------------------------------------------- casters (Oracle, Stormcaller): the staff
@@ -2082,7 +2267,16 @@ function feyDeath(B, p, t, v, set) {
   } else {
     hang(B, p, 'L', -sag * 5 * D, { elbow: 18 * D }); hang(B, p, 'R', -sag * 5 * D, { elbow: 18 * D });
   }
+  if (set.feyProp === 'glaive') glaiveDrop(B, p, t);
   headLook(B, v === 2 ? slump * 0.3 : 0, v === 1 ? -slump * 30 * D : sag * 30 * D, 0, 0.5);
+}
+// the glaive let go: from the guard's low hold it drops, the blade first, and lies on the ground before him (and the
+// grip and the blade's point both on the ground, never under it)
+function glaiveDrop(B, p, t) {
+  const H = p.h, f = Math.pow(smooth((t - 0.06) / 0.5), 1.6), ps = propScale(p);
+  const d0 = V.norm([0.1, -0.34, 1]), d1 = V.norm([0.3, 0, 1]), dir = V.norm(V.lerp(d0, d1, f));
+  const g = [lerp(-0.1 * H, -0.16 * H, f), lerp(0.36 * H, 0.016 * H + 0.27 * ps * Math.max(0, -dir[1]) , f), lerp(0.06 * H, -0.02 * H, f)];
+  B.setW('gun', glaiveFrame(dir, V.cross(LAT, dir)), g);
 }
 function cloakDeath(B, p, t, set) {
   const H = p.h, flinch = smooth(t / 0.18), k = smoother((t - 0.12) / 0.45), fold = smooth((t - 0.4) / 0.4);
@@ -2110,12 +2304,13 @@ function cloakDeath(B, p, t, set) {
       const F = { q: Q.fromTo([0, 0, 1], up) }; F.p = V.sub([-0.2 * H, 0, 0.12 * H], Q.rot(F.q, pp(p, PROPS.spear.butt)));
       B.setW('gun', F.q, F.p);
     }
+    if (set.feyProp === 'glaive') glaiveDrop(B, p, t);
   }
   if (B.rest.prop_L) B.set('prop_L'); if (B.rest.prop_R && set.feyProp !== 'staff') B.set('prop_R');
   headLook(B, -0.5 * flinch, 10 * D * flinch + fold * 40 * D, 0, 0.5);
 }
 SETS.rocket = ROCKET; SETS.medic = MEDIC; SETS.flame = FLAME; SETS.engineer = ENGINEER; SETS.sniper = SNIPER;
-SETS.bow = BOW; SETS.spear = SPEAR; SETS.oracle = ORACLE; SETS.storm = STORM; SETS.weaver = ORACLE; SETS.blades = BLADES;
+SETS.bow = BOW; SETS.spear = SPEAR; SETS.glaive = GLAIVE; SETS.oracle = ORACLE; SETS.storm = STORM; SETS.weaver = ORACLE; SETS.blades = BLADES;
 
 
 // ---------------------------------------------------------------- clips
@@ -2523,13 +2718,13 @@ export function gripError(clip, phase, p, out, W) {
   p = preset(p); const set = setOf(p);
   if (clip.split(':')[0] === 'strike') { phase = strikePhase(phase, p); clip = 'attack'; }
   const name = clip.split(':')[0];
-  const two = { rifle: 'rifle', rocket: 'launcher', flame: 'lance', sniper: 'longgun', spear: 'spear' }[p.set];
+  const two = { rifle: 'rifle', rocket: 'launcher', flame: 'lance', sniper: 'longgun', spear: 'spear', glaive: 'glaive' }[p.set];
   if (!two || name === 'death' || name === 'hit') return null;
   const S = skelFor(p);
   W = W || fk(S, out);
   const G = W.gun, P = PROPS[two], d = p.dim, res = {};
   // which hands are meant to be on it: the sets that let go of it say so
-  const on = set.onGun ? set.onGun(name, phase) : { L: true, R: true };
+  const on = set.onGun ? set.onGun(name, phase, p) : { L: true, R: true };
   for (const [Sd, s] of SIDES) {
     if (!on[Sd] || !P.grips[Sd]) continue;
     const palm = W['prop_' + Sd].p;

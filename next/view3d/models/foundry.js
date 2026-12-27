@@ -1,4 +1,5 @@
 import * as C from '../parts/concord.js';
+import * as RS from '../parts/concord_refit.js';   // (n-wing: the refit's sheeting)
 // The Steam Foundry (Brass Concord): a Victorian works where the Concord forges its war machines. A brick casting hall
 // under a slate roof with a glazed lantern, its gable to the front round a great arched furnace door; an
 // iron-ribbed barrel-vault assembly bay to the east, open at the front on a Steam Walker going together on its cradle,
@@ -19,6 +20,9 @@ export const meta = {
     // governor twice; the flag's waves are whole periods of both
     idle: { dur: 2 * Math.PI / 1.2, loop: true, fps: 15 },
     work: { dur: 2 * Math.PI / 2.4, loop: true, fps: 30 },
+    // n-wing: the refit into the Heavy Foundry (phase = its progress): scaffold and sheeting go up round the assembly
+    // bay; from REFIT_SWAP the Heavy Foundry's own model carries on under the same sheeting (heavyfoundry.js)
+    refit: { dur: 1, loop: false, frames: 41 },
   },
   // damage: the library's ruin (fire, smoke, the roof fallen in, scorch) from 60 and 80 %
   variants: C.DMG.slice(),
@@ -38,7 +42,12 @@ const MAST = [HX, RY + 0.08, Z1 + 0.04], FW = 0.48, FH = 0.3, NF = 4;
 const VENTS = [-0.6, 0.25];
 const crankAt = (a) => { const px = FX + Math.cos(a) * RC, py = EYc + Math.sin(a) * RC, hx = px - Math.sqrt(ROD * ROD - (py - EYc) ** 2); return { px, py, hx }; };
 
+// the refit's sheeting over the assembly bay (the Heavy Foundry's bay and gantry fit inside it): both models build it
+// with these numbers (model space), so where the one hands over to the other they look the same
+export const REFIT = { w: 1.62, d: 2.66, h: 2.74, pos: [1.04, 0, 0.015], off: 0.1, sides: ['front', 'back', 'right'], derrick: [-0.62, -1.12], mast: 1.0, boom: 1.25, seed: 47, name: 'rf', lean: true };   // (lean: the foundry has no triangles to spare)
+export const REFIT_UP = [0, 0.08, 0.2];
 export function pose(P, clip, phase, o) {
+  if (clip === 'refit') RS.refitSheetPose(P, 'rf', phase, REFIT_UP, null, [0.17, 1.01]); else RS.refitSheetHide(P, 'rf');
   C.waveFlags(P, ['plotFlag'], clip === 'build' ? 0 : phase, 2);
   const B = P.B, t = o.t, work = clip === 'work' ? 1 : 0;
   const a = -t * 2.4 * work, c = crankAt(a);
@@ -592,7 +601,7 @@ export function build(K, { lod, heavy = false }) {
     if (!L2) { const p = vaultPt(0.26 * PI, (HZ0 + HZ1) / 2); put(B(0.32, 0.012, 0.36), mt.vault, { p: [p[0] - 0.05, p[1] - 0.12, p[2]], r: [0.3, 0, 1.2], variant: 'dmg4' }); }
     seg(0.39 * PI, 0.61 * PI, mt.glass, 1, Math.max(2, vs >> 1));
     if (L1) for (let k = 0; k <= 6; k += L0 ? 1 : 2) { const phi = (0.39 + 0.22 * k / 6) * PI, p = vaultPt(phi, Vc); put(B(0.016, 0.016, VL), mt.dark, { p: [p[0], p[1] + 0.006, p[2]], r: [0, 0, phi - PI / 2] }); }
-    const nr = 8, an = L0 ? 10 : L2 ? 4 : 6;
+    const nr = 8, an = L0 ? 10 : L2 ? 4 : 5;   // (n-wing: LOD 1 five, room for the refit sheeting)
     for (let i = 0; i <= nr; i++) {
       const z = VZ0 + 0.02 + (VL - 0.04) * i / nr, end = i === 0 || i === nr;
       if (!L0 && !end && (L2 || i % 2)) continue;          // (LOD 2: the two end ribs, which make the outline)
@@ -719,6 +728,8 @@ export function build(K, { lod, heavy = false }) {
   }
 
   if (heavy) { K.mesh = keepMesh; K.scatter = keepScatter; }
+  // n-wing: the refit's scaffold and sheeting over the bay (hidden but in a refit clip; the Heavy Foundry has it too)
+  RS.refitSheet(K, 'root', REFIT);
   // ---------------------------------------------------------------- the engine yard
   // a vertical boiler at the corner, its steam to a horizontal engine whose flywheel turns at the front
   const BLX = -1.66, BLZ = 0.8;
@@ -889,9 +900,9 @@ export function build(K, { lod, heavy = false }) {
   }
   // two turbine ventilators on the vault's crown
   VENTS.forEach((_, vi) => {
-    const bn = 'vent' + vi, nb = L0 ? 12 : L1 ? 4 : 0;
+    const bn = 'vent' + vi, nb = L0 ? 12 : L1 ? 2 : 0;   // (LOD 1: two blades, n-wing: room for the refit sheeting)
     for (let i = 0; i < nb; i++) { const g = B(0.012, 0.12, 0.05); g.rotateY(0.6); g.translate(0.07, 0.06, 0); g.rotateY(i / nb * TAU); K.mesh(g, mt.steel, { bone: bn, m: SCM }); }
-    if (L2) K.mesh(K.cyl(0.07, 0.075, 0.12, 6).translate(0, 0.06, 0), mt.steel, { bone: bn, m: SCM });   // (the blades' drum and its cap)
+    if (L2) K.mesh(K.cyl(0.07, 0.075, 0.12, 4).translate(0, 0.06, 0), mt.steel, { bone: bn, m: SCM });   // (the blades' drum and its cap)
     else K.mesh(K.lathe([[0.075, 0], [0.04, 0.02], [0, 0.02]], S(14, 6)).translate(0, 0.12, 0), mt.steel, { bone: bn, m: SCM });
     if (L0) K.mesh(K.lathe([[0.0, 0], [0.08, 0], [0.08, 0.01], [0, 0.01]], S(14, 6)), mt.steel, { bone: bn, m: SCM });
     if (L0) K.mesh(K.ball(0.016, 6, 4).translate(0, 0.15, 0), mt.steel, { bone: bn, m: SCM });

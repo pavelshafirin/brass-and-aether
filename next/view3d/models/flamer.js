@@ -142,16 +142,18 @@ export function build(K, { lod, options = {} }) {
   const hoseA = tanks(K, m, lod, paint);
   let hoseB, pilot, nozzle;
   if (L0) {
-    const Lc = flameLance(K, 'gun', { m: new THREE.Matrix4().makeScale(PS, PS, PS), length: LANCE_L });
+    const Lc = flameLance(K, 'gun', { m: new THREE.Matrix4().makeScale(PS, PS, PS), length: LANCE_L, bright: true });
     hoseB = Lc.sockets.hose; pilot = Lc.sockets.pilot; nozzle = Lc.sockets.nozzle;
   } else {
-    // the lance, lighter: the copper pipe, the rear grip, (LOD 1) the fore grip and the brass nozzle, the pilot
-    const z0 = -0.06 * PS, Ll = LANCE_L * PS;
-    K.mesh(K.cyl(0.011 * PS, 0.011 * PS, Ll, 4, true), m.copper, { bone: 'gun', pos: [0, 0.02 * PS, z0 + Ll / 2], rot: [PI / 2, 0, 0], label: 'lance' });
+    // the lance, lighter: the pipe, the rear grip, (LOD 1) the fore grip and the nozzle, the pilot. (26 Dec: pipe and
+    // nozzle in polished brass, the nozzle a third larger: a dark lance on the dark greatcoat did not read from the
+    // game camera at any thickness; a bright one does)
+    const z0 = -0.06 * PS, Ll = LANCE_L * PS, pol = M.brass({ rough: 0.22 });
+    K.mesh(K.cyl(0.011 * PS, 0.011 * PS, Ll, 4, true), pol, { bone: 'gun', pos: [0, 0.02 * PS, z0 + Ll / 2], rot: [PI / 2, 0, 0], label: 'lance' });
     K.mesh(K.box(0.022 * PS, 0.05 * PS, 0.035 * PS, 0), m.walnut, { bone: 'gun', pos: [0, -0.008 * PS, 0], rot: [0.2, 0, 0], label: 'lance' });
     if (lod === 1) {
       K.mesh(K.cyl(0.016 * PS, 0.016 * PS, 0.07 * PS, 4, true), m.walnut, { bone: 'gun', pos: [0, 0.02 * PS, z0 + LANCE_L * 0.62 * PS], rot: [PI / 2, 0, 0], label: 'lance' });
-      K.mesh(K.cyl(0.008 * PS, 0.018 * PS, 0.05 * PS, 5, true), m.brass, { bone: 'gun', pos: [0, 0.02 * PS, z0 + Ll + 0.02 * PS], rot: [-PI / 2, 0, 0], label: 'lance' });
+      K.mesh(K.cyl(0.01 * PS, 0.024 * PS, 0.055 * PS, 5, true), pol, { bone: 'gun', pos: [0, 0.02 * PS, z0 + Ll + 0.02 * PS], rot: [-PI / 2, 0, 0], label: 'lance' });
       K.mesh(K.cone(0.008 * PS, 0.025 * PS, 3), m.fire, { bone: 'gun', pos: [0, 0.035 * PS, z0 + Ll + 0.022 * PS], label: 'lance' });
     }
     hoseB = { bone: 'gun', pos: [0, 0.02 * PS, z0] };
@@ -203,6 +205,9 @@ export function pose(P, clip, phase, o) {
   }
   SD.skirtSwing(P, H, clip === 'attack_hold_move' ? 'jog' : CLIP[clip] || 'idle:0', phase, P0);
   hoseBones(P, (o && o.data && o.data.hose) || HOSE);
+  // (26 Dec, the owner: weapons a bit bigger and thicker so they read) the weapon drawn thicker by a fifth: its bone
+  // scaled about the right hand's grip, its length kept (so the other hand's grip on it does not move)
+  if (P.B.gun) P.B.gun.scale.set(1.22, 1.22, 1);
 }
 // the hose's chain along the curve through its control points as posed: each bone at its share of the length, turned
 // from its rest tangent to the posed one (the chain hangs from the root, so these are model-space places)

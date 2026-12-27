@@ -62,9 +62,9 @@ export function fixCutoutMips(renderer) {
   renderer.state.bindTexture(gl.TEXTURE_2D_ARRAY, h);
   gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false); gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false); gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
   for (const li of alpha) {
-    const top = img.data.subarray(li * S * S * 4, (li + 1) * S * S * 4);
     const key = L[li].name + '|' + S;
-    if (!levelsOf.has(key)) levelsOf.set(key, coverageMips(top, S));
+    // (the array's bytes may have been let go, rig.js releaseDetail: the levels are kept here by then)
+    if (!levelsOf.has(key)) { if (!img.data) continue; levelsOf.set(key, coverageMips(img.data.subarray(li * S * S * 4, (li + 1) * S * S * 4), S)); }
     levelsOf.get(key).forEach((m, k) => gl.texSubImage3D(gl.TEXTURE_2D_ARRAY, k + 1, 0, 0, li, m.size, m.size, 1, gl.RGBA, gl.UNSIGNED_BYTE, m.data));
   }
   renderer.state.bindTexture(gl.TEXTURE_2D_ARRAY, null);

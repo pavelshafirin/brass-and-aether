@@ -6,8 +6,8 @@
 // with a coloured band, a stack, the forge glowing through three great arches. At the front-left the donkey engine (a
 // vertical boiler and its winch) with its driver; at the front-right the smiths' hearth. The Landship grows on the way
 // through the stages s1..s4, variant bits the game sets from the queue's progress (actors.js INSTANCE: s1 the keel and
-// floors from the start, s2 the lower plating and the track frames at 30 %, s3 the sides, deck, tracks and the owner's
-// sheer strake at 60 %, s4 the Landship itself at 85 %: models/landship.js at 0.78, its gun trained to the side); with
+// floors from the start, s2 the horns' inner plates at 30 %, s3 the outer plates, the belts, the roof and the owner's
+// colour along the plates at 60 %, s4 the Landship itself at 85 %: models/landship.js at 0.78); with
 // no Landship in hand the way is empty.
 // Clips: idle (the crane parked, the forge breathing), work (the crane runs the length of the way, its hook dipping, rivet
 // sparks along the hull, the donkey engine's flywheel turning), build (by progress: the shop, the way, the gantry legs,
@@ -33,7 +33,9 @@ const PI = Math.PI, TAU = PI * 2;
 const WZ0 = -0.98, WZ1 = 1.76, WX = 0.95;                       // the way: from the shop's front to the plot's edge, kerbs at x
 const LX = 1.3, LZ = [-0.9, 0.38, 1.62], LH = 2.4;             // gantry legs: x, stations along z, height
 const SZ = -1.38, SD = 0.76, SW = 3.52, SE = 1.05;              // the erecting shop
-const HZ = 0.3, HLn = 2.4, HWd = 1.2, HB = 0.3, HDk = 0.86;    // the hull: centre z, length, beam, bottom, deck
+const HZ = 0.3, HLn = 2.3, HB = 0.3;                           // the hull: centre z, length (the keel plate), bottom
+const LS_S = 0.78, LS_Y = 0.075;                               // the Landship on the way: its scale and height
+const HDk = LS_Y + 1.42 * LS_S;                                // its roof
 
 export function build(K, { lod }) {
   const THREE = K.THREE, m = C.mats(K), M = K.M, L0 = lod === 0, L2 = lod === 2, b = C.blockKit(K, lod);
@@ -60,38 +62,43 @@ export function build(K, { lod }) {
 
   // ---- the Landship on the way, by stages
   {
-    // (s1..s3 are the slipway's own plates and frames; at s4 the Landship itself stands on the way, models/landship.js
-    // at 0.78 and a LOD coarser, so the finished hull is that model whatever its author changes; at LOD 2 the slipway's
-    // own simple superstructure stands in for it)
+    // (s1..s3 are the slipway's own plates and frames, laid out on the Landship's own lines (LAND.SHAPE: its horns'
+    // rhomboid side outline, plates and belt) at the scale it stands on the way; at s4 the Landship itself stands
+    // there, models/landship.js at 0.78 and a LOD coarser, so the finished machine is that model whatever its author
+    // changes; at LOD 2 the slipway's own simple boiler, funnels, turrets and gun stand in for it)
     const H = (g, mat, o) => { if (o.variant === 's4' && !L2) return null; return K.mesh(g, mat, { bone: hull, label: 'hull', ...(L2 ? {} : { unless: 's4' }), ...o }); };
-    // (the hull in grey shop primer, lighter than the finished Landship's gunmetal, so it reads against the dark way)
+    // (the plates in grey shop primer, lighter than the finished Landship's gunmetal, so they read against the dark way)
     const plate = M.plate({ color: 0x8d8f8c, metal: 0.35, rough: 0.6 });
-    // s1: the keel plate and the floors (U-frames of steel, one every 0.25)
-    H(K.box(HWd * 0.8, 0.05, HLn, 0), plate, { pos: [0, HB + 0.025, 0], variant: 's1' });
+    const LS = LAND.SHAPE, k = LS_S, y0 = LS_Y, at = (y) => y0 + y * k;
+    // a horn's plate: the rhomboid outline (scaled to the way) extruded th thick, centred on x
+    const side = (pts, th) => new THREE.ExtrudeGeometry(new THREE.Shape(pts.map(([z, y]) => new THREE.Vector2(z * k, y0 + y * k))), { depth: th, bevelEnabled: false, curveSegments: 1 }).translate(0, 0, -th / 2).rotateY(-PI / 2);
+    const step = L2 ? 0.3 : 0.15, plateL = LS.outline(step, 0.047), beltL = LS.outline(step, -0.025);
+    // s1: the keel plate and the floors (U-frames of steel every 0.25, as wide as the horns, up to the roof)
+    H(K.box(2 * LS.XO * k, 0.05, HLn, 0), plate, { pos: [0, HB + 0.025, 0], variant: 's1' });
     const nf = L2 ? 4 : L0 ? 11 : 6;
     for (let i = 0; i < nf; i++) {
       const z = -HLn / 2 + 0.12 + (HLn - 0.24) * i / (nf - 1);
-      for (const s of [-1, 1]) H(K.box(0.035, HDk - HB, 0.035, 0), m.steel, { pos: [s * HWd / 2, (HB + HDk) / 2, z], variant: 's1', unless: 's3' });
-      if (!L2) H(K.box(HWd, 0.035, 0.035, 0), m.steel, { pos: [0, HDk, z], variant: 's1', unless: 's3' });
+      for (const s of [-1, 1]) H(K.box(0.035, at(LS.ROOF) - HB, 0.035, 0), m.steel, { pos: [s * LS.BW * k, (HB + at(LS.ROOF)) / 2, z], variant: 's1', unless: 's3' });
+      if (!L2) H(K.box(2 * LS.XO * k, 0.035, 0.035, 0), m.steel, { pos: [0, at(LS.ROOF), z], variant: 's1', unless: 's3' });
     }
-    // s2: the lower plating to half height, the track units' frames either side
-    for (const s of [-1, 1]) H(K.box(0.03, 0.26, HLn - 0.1, 0), plate, { pos: [s * HWd / 2, HB + 0.13, 0], variant: 's2' });
-    for (const s of [-1, 1]) for (const z of [-0.62, 0.62]) H(K.box(0.26, 0.3, 0.95, 0), m.dark, { pos: [s * (HWd / 2 + 0.15), HB + 0.1, z], variant: 's2', label: 'track frames' });
-    // s3: the sides to the deck, the deck, the ram bow, the tracks' belts and the owner's sheer strake
-    for (const s of [-1, 1]) H(K.box(0.03, HDk - HB - 0.26, HLn - 0.1, 0), plate, { pos: [s * HWd / 2, HB + 0.26 + (HDk - HB - 0.26) / 2, 0], variant: 's3' });
-    H(K.box(HWd, 0.04, HLn - 0.1, 0), plate, { pos: [0, HDk, 0], variant: 's3' });
-    H(new THREE.CylinderGeometry(0.01, HWd / 2, 0.4, 4, 1).rotateX(PI / 2).rotateZ(PI / 4).scale(1, 0.9, 1), plate, { pos: [0, (HB + HDk) / 2, HLn / 2 + 0.15], variant: 's3', label: 'ram' });
-    for (const s of [-1, 1]) H(K.box(0.03, 0.15, HLn - 0.12, 0), m.platePaint, { pos: [s * (HWd / 2 + 0.03), HDk - 0.09, 0], variant: 's3', label: 'sheer strake' });
-    for (const s of [-1, 1]) for (const z of [-0.62, 0.62]) H(K.box(0.28, 0.36, 1.05, 0), m.black, { pos: [s * (HWd / 2 + 0.16), HB + 0.1, z], variant: 's3', label: 'tracks' });
-    // s4: the turret and its guns, the bridge, two funnels banded in the owner's colour, the anti-air mounts
-    H(K.cyl(0.36, 0.38, 0.26, L2 ? 8 : 16), plate, { pos: [0, HDk + 0.13, 0.55], variant: 's4', label: 'turret' });
-    H(K.cyl(0.385, 0.385, 0.06, L2 ? 8 : 16, true), m.paint, { pos: [0, HDk + 0.08, 0.55], variant: 's4', side: 'double', label: 'turret band' });
-    for (const x of [-0.1, 0.1]) H(K.cyl(0.04, 0.035, 0.7, L2 ? 5 : 8).rotateX(PI / 2), m.dark, { pos: [x, HDk + 0.17, 0.55 + 0.6], variant: 's4', label: 'guns' });
-    H(K.box(0.56, 0.36, 0.42, 0), plate, { pos: [0, HDk + 0.18, -0.2], variant: 's4', label: 'bridge' });
-    if (!L2) H(K.box(0.58, 0.07, 0.3, 0), m.glass, { pos: [0, HDk + 0.3, -0.13], variant: 's4', label: 'bridge' });
-    for (const z of [-0.6, -0.9]) { H(K.cyl(0.1, 0.11, 0.5, L2 ? 6 : 12), m.plateGrey, { pos: [0, HDk + 0.25, z], variant: 's4', label: 'funnels' }); H(K.cyl(0.105, 0.105, 0.07, L2 ? 6 : 12, true), m.paint, { pos: [0, HDk + 0.38, z], variant: 's4', side: 'double', label: 'funnel band' }); }
-    if (!L2) for (const x of [-0.42, 0.42]) H(K.cyl(0.1, 0.1, 0.08, 8), m.dark, { pos: [x, HDk + 0.06, -0.9], variant: 's4', label: 'aa mounts' });
-    K.bone('landship', { parent: hull, pos: [0, 0.075, 0], scale: 0.78 });
+    // s2: the horns' inner plates (the hull's walls) up on the way
+    for (const s of [-1, 1]) H(side(plateL, 0.02), plate, { pos: [s * LS.XI * k, 0, 0], variant: 's2' });
+    // s3: the outer plates, the belts in the channels between, the roof, the casemate's face, the owner's colour on
+    // the plates' top edges
+    for (const s of [-1, 1]) {
+      H(side(plateL, 0.02), plate, { pos: [s * LS.XO * k, 0, 0], variant: 's3' });
+      H(side(beltL, LS.TW * k), m.black, { pos: [s * LS.XS * k, 0, 0], variant: 's3', label: 'belts' });
+      H(K.box(0.012, 0.05, 1.6, 0), m.platePaint, { pos: [s * (LS.XO * k + 0.012), at(1.45), -0.05], variant: 's3', label: 'strake' });
+    }
+    H(K.box(2 * LS.BW * k, 0.03, 2.25 * k, 0), plate, { pos: [0, at(LS.ROOF), -0.2 * k], variant: 's3', label: 'roof' });
+    H(K.box(2 * LS.BW * k, 0.75 * k, 0.03, 0), plate, { pos: [0, at(0.95), 1.47 * k], rot: [-0.2, 0, 0], variant: 's3', label: 'casemate' });
+    // s4 (LOD 2 only, standing in for the embedded Landship): the boiler, two funnels banded in the owner's colour, the
+    // anti-air turrets, the short heavy gun
+    H(K.cyl(0.26 * k, 0.26 * k, 0.78 * k, 8).rotateX(PI / 2), m.dark, { pos: [0, at(1.4), 0.03 * k], variant: 's4', label: 'boiler' });
+    for (const s of [-1, 1]) { H(K.cyl(0.1 * k, 0.1 * k, 0.56 * k, 6), m.black, { pos: [s * 0.15 * k, at(1.86), -0.27 * k], variant: 's4', label: 'funnels' }); H(K.cyl(0.105 * k, 0.105 * k, 0.1 * k, 6, true), m.paint, { pos: [s * 0.15 * k, at(1.9), -0.27 * k], variant: 's4', side: 'double', label: 'funnel band' }); }
+    for (const s of [-1, 1]) H(K.cyl(0.13 * k, 0.135 * k, 0.12 * k, 6), m.dark, { pos: [s * 0.39 * k, at(1.74), -0.7 * k], variant: 's4', label: 'aa turrets' });
+    H(K.cyl(0.13 * k, 0.15 * k, 0.6 * k, 6).rotateX(PI / 2), m.dark, { pos: [0, at(0.86), 1.7 * k], variant: 's4', label: 'gun' });
+    K.bone('landship', { parent: hull, pos: [0, y0, 0], scale: k });
     C.embed(K, LAND, { bone: 'landship', prefix: 'ls.', lod: Math.min(2, lod + 1), keep: L2 ? [] : undefined, omit: ['flash'], variant: 's4' });
   }
 
@@ -167,10 +174,10 @@ export function build(K, { lod }) {
 
   // ---- lights and emitters
   K.light({ bone: shop, pos: [0, 0.5, SZ + SD / 2 + 0.3], color: 0xff7a30, size: 1.4, day: 0.3, night: 1.1, flicker: 0.3, built: [1, 1], label: 'forge' });
-  for (const z of [-0.3, 1.0]) K.light({ bone: girders, pos: [0, LH - 0.15, z], color: 0xe8f0ff, size: 0.9, day: 0, night: 0.8, when: 'work', built: [1, 1], label: 'arc lamps' });
+  for (const z of [-0.3, 1.0]) K.light({ bone: girders, pos: [0, LH - 0.15, z], color: 0xe8f0ff, size: 1.0, day: 0.35, night: 0.8, when: 'work', built: [1, 1], label: 'arc lamps' });   // (n-wing: by day too)
   K.light({ bone: kit, pos: [1.55, 0.45, 1.42], color: 0xff8a30, size: 0.5, day: 0.2, night: 1, flicker: 0.6, label: 'hearth' });
-  K.emit('sparks', { bone: hull, pos: [0.62, HDk - 0.2, 0.3], rate: { work: 10, idle: 0 }, built: [1, 1], life: 0.4, size: [0.01, 0.02], color: 0xffc060, label: 'riveting' });
-  K.emit('sparks', { bone: hull, pos: [-0.62, HB + 0.3, -0.6], rate: { work: 6, idle: 0 }, built: [1, 1], life: 0.35, size: [0.01, 0.02], color: 0xffc060, label: 'riveting' });
+  K.emit('sparks', { bone: hull, pos: [0.57, HDk - 0.3, 0.3], rate: { work: 10, idle: 0 }, built: [1, 1], life: 0.4, size: [0.01, 0.02], color: 0xffc060, label: 'riveting' });
+  K.emit('sparks', { bone: hull, pos: [-0.57, HB + 0.3, -0.6], rate: { work: 6, idle: 0 }, built: [1, 1], life: 0.35, size: [0.01, 0.02], color: 0xffc060, label: 'riveting' });
   K.emit('smoke', { bone: shop, pos: [-1.35, SE + 1.45, SZ - 0.15], rate: { idle: 1, work: 2.5 }, built: [1, 1], life: 4, size: [0.08, 0.5], speed: 0.15, rise: 0.15 });
   K.emit('steam', { bone: kit, pos: [-1.62, 0.86, 1.48], rate: { work: 4, idle: 0.3 }, built: [1, 1], life: 1.2, size: [0.03, 0.2], speed: 0.3, rise: 0.3 });
   K.emit('hurtsmoke', { bone: roof, pos: [0.7, 0.2, 0.1], rate: 1.5, life: 3, size: [0.1, 0.5], damage: [0.6, 1] });
@@ -189,6 +196,4 @@ export function pose(P, clip, phase, o) {
   if (B.crane && !build) B.crane.position.z += busy ? HZ + 0.95 * Math.sin(phase * TAU) : LZ[0] + 0.2;
   if (B.hook) { B.hook.position.x += busy ? 0.4 * Math.sin(phase * TAU * 2) : 0; B.hook.position.y += busy ? 0.12 * Math.sin(phase * TAU * 4) : 0.25; }
   if (B.fly) B.fly.rotation.x = busy ? -phase * TAU * 8 : 0;
-  // the finished Landship's main gun trained to the side, so that it stays over the way
-  if (B['ls.turret']) B['ls.turret'].rotation.y = -PI / 2;
 }

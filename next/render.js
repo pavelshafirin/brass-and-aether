@@ -4540,7 +4540,8 @@ const R = (() => {
     h = h || 3;
     const cf = whole == null ? f : whole;
     const bx = Math.round(x - w / 2) + 0.5, by = Math.round(top) + 0.5;
-    ctx.fillStyle = "rgba(10,8,6,.8)"; ctx.fillRect(bx - 1.5, by - 1.5, w + 3, h + 3 + (energy ? 3 : 0));
+    const fr = h <= 2 ? 1 : 1.5;                        // (a thin unit bar gets a thin frame too)
+    ctx.fillStyle = "rgba(10,8,6,.8)"; ctx.fillRect(bx - fr, by - fr, w + 2 * fr, h + 2 * fr + (energy ? 3 : 0));
     ctx.fillStyle = cf > 0.6 ? "#58cf4c" : cf > 0.3 ? "#e8c040" : "#e2452f";
     ctx.fillRect(bx, by, w * Math.max(0, f), h);
     ctx.fillStyle = "rgba(255,255,255,.28)"; ctx.fillRect(bx, by, w * Math.max(0, f), 1);

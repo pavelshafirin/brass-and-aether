@@ -35,6 +35,9 @@ const sn = (th) => theme(th).snow > 0;
 const S = (th, lo) => ({ snow: sn(th), snowU: snowUniform(th), snowLo: lo === undefined ? 0.5 : lo });
 const timberMat = (th) => { const b = bark('timber'); return envMat('timber:' + th, { map: b.map, roughness: 0.9 }, Object.assign({ bump: b.bump, bumpK: 1.5 }, S(th))); };
 const stoneMat = (th) => { const t = masonryTex(); return envMat('masonry:' + th, { map: t.map, roughness: 0.9 }, Object.assign({ tri: true, bump: t.bump, bumpK: 2.2, triScale: 0.9 }, S(th, 0.45))); };
+// the masonry without snow lying on it: a bridge's parapets and copings, swept by traffic, so that on a snow map they
+// draw dark lines along the road instead of vanishing white into the white ground
+const stoneBare = (th) => { const t = masonryTex(); return envMat('masonry-bare:' + th, { map: t.map, roughness: 0.9 }, { tri: true, bump: t.bump, bumpK: 2.2, triScale: 0.9 }); };
 const ironMat = (th) => envMat('ironb:' + th, { color: 0xffffff, roughness: 0.6, metalness: 0.65, map: mottle() }, S(th, 0.6));
 const brassMat = (th) => envMat('brass:' + th, { color: 0xffffff, roughness: 0.6, metalness: 0.75, map: mottle() }, S(th, 0.6));
 const boneMat = (th) => envMat('bone:' + th, { color: 0xffffff, roughness: 0.75, map: mottle() }, S(th));
@@ -139,7 +142,9 @@ const K2 = (i) => ((Math.sin(i * 12.9898) * 43758.5453) % 1 + 1) % 1;
 function bridgeStone(parts, th, lod, R, v, o) {
   const L = o.span || [6, 10, 14][v], W = o.width || 6, sm = stoneMat(th), sc = stoneCol(th);
   // the side profile: the bridge's mass with its arches cut out, extruded across the width
-  const n = Math.max(1, Math.round(L / 5)), pier = 0.8, span = (L - (n - 1) * pier) / n, rise = Math.min(span * 0.5, DECK - BED - 0.45);
+  // (two arches at least once the river is 5 tiles wide: the maps' rivers are 5 to 7, and a single arch had no pier,
+  // no cutwater and no refuge, so from the game's camera the bridge was a flat slab laid on the ice)
+  const n = L >= 5 ? Math.max(2, Math.round(L / 3.6)) : 1, pier = 0.8, span = (L - (n - 1) * pier) / n, rise = Math.min(span * 0.5, DECK - BED - 0.45);
   const shp = new THREE.Shape(); shp.moveTo(-L / 2 - 0.5, BED - 0.05); shp.lineTo(L / 2 + 0.5, BED - 0.05); shp.lineTo(L / 2 + 0.5, DECK); shp.lineTo(-L / 2 - 0.5, DECK); shp.closePath();
   const seg = lod === 0 ? 20 : lod === 1 ? 10 : 6, arches = [];
   for (let i = 0; i < n; i++) {
@@ -159,21 +164,37 @@ function bridgeStone(parts, th, lod, R, v, o) {
       parts.add(sm, box(Math.PI * span / 2 / nv * 0.92, rr, 0.08 + (key ? 0.04 : 0), [x, y, z], [0, 0, a - Math.PI / 2]), { color: sc.map((c) => c * 0.94) });
     }
   }
-  // cutwaters on the piers, both faces: a pointed prism up to the springing
+  // cutwaters on the piers, both faces: a pointed prism up to the springing, standing well out from the bridge's face
+  // so that from above the piers show beyond the parapets
   for (let i = 1; i < n; i++) {
     const x = -L / 2 + i * (span + pier) - pier / 2, top = arches[0][1] + 0.1;
-    for (const sz of [-1, 1]) { const tri = new THREE.Shape([new THREE.Vector2(-pier / 2, 0), new THREE.Vector2(pier / 2, 0), new THREE.Vector2(0, pier * 0.8)]); const cg = new THREE.ExtrudeGeometry(tri, { depth: top - BED, bevelEnabled: false }); cg.rotateX(-Math.PI / 2); if (sz > 0) cg.rotateY(Math.PI); cg.translate(x, BED, sz * W / 2); parts.add(sm, cg, { color: (p) => mixc(sc, [0.18, 0.22, 0.15], smooth((-0.25 - p.y) * 2.5) * 0.6) }); }
+    for (const sz of [-1, 1]) { const tri = new THREE.Shape([new THREE.Vector2(-pier / 2, 0), new THREE.Vector2(pier / 2, 0), new THREE.Vector2(0, pier * 1.25)]); const cg = new THREE.ExtrudeGeometry(tri, { depth: top - BED, bevelEnabled: false }); cg.rotateX(-Math.PI / 2); if (sz > 0) cg.rotateY(Math.PI); cg.translate(x, BED, sz * W / 2); parts.add(sm, cg, { color: (p) => mixc(sc, [0.18, 0.22, 0.15], smooth((-0.25 - p.y) * 2.5) * 0.6) }); }
   }
   // parapets with coping, carried out over each pier as a refuge (the cutwater's continuation, a bay in the wall)
-  for (const z of [-W / 2 + 0.14, W / 2 - 0.14]) {
-    parts.add(sm, box(L + 1, 0.5, 0.28, [0, DECK + 0.25, z]), { color: sc });
-    parts.add(sm, box(L + 1.04, 0.08, 0.38, [0, DECK + 0.54, z]), { color: sc.map((c) => c * 1.1) });
+  // (the parapets are what reads from the game's camera: high and broad enough to draw two pale lines along the road,
+  // their coping the palest stone, in the sun; posts stand up out of them every tile and a half, so the line has a
+  // rhythm and does not read as a kerb)
+  const pm = stoneBare(th);
+  for (const z of [-W / 2 + 0.18, W / 2 - 0.18]) {
+    parts.add(pm, box(L + 1, 0.62, 0.36, [0, DECK + 0.31, z]), { color: sc });
+    parts.add(pm, box(L + 1.04, 0.1, 0.48, [0, DECK + 0.67, z]), { color: sc.map((c) => Math.min(1, c * 1.22)) });
+    const np = Math.max(2, Math.round((L + 1) / 1.5));
+    if (lod < 2) for (let i = 0; i <= np; i++) parts.add(pm, box(0.42, 0.16, 0.56, [-(L + 1) / 2 + i * (L + 1) / np, DECK + 0.78, z]), { color: sc.map((c) => Math.min(1, c * 1.12)) });
   }
   for (let i = 1; i < n; i++) {
     const x = -L / 2 + i * (span + pier) - pier / 2;
     for (const sz of [-1, 1]) {
-      parts.add(sm, box(pier + 0.25, DECK + 0.5 - arches[0][1], 0.5, [x, (DECK + 0.5 + arches[0][1]) / 2, sz * (W / 2 + 0.2)]), { color: sc.map((c) => c * 0.97) });
-      parts.add(sm, box(pier + 0.35, 0.08, 0.6, [x, DECK + 0.54, sz * (W / 2 + 0.17)]), { color: sc.map((c) => c * 1.1) });
+      parts.add(pm, box(pier + 0.3, DECK + 0.62 - arches[0][1], 0.75, [x, (DECK + 0.62 + arches[0][1]) / 2, sz * (W / 2 + 0.3)]), { color: sc.map((c) => c * 0.97) });
+      parts.add(pm, box(pier + 0.4, 0.1, 0.85, [x, DECK + 0.67, sz * (W / 2 + 0.27)]), { color: sc.map((c) => Math.min(1, c * 1.22)) });
+    }
+  }
+  // over a frozen river: the shade under the bridge on the ice, a band along each face (from above, the ice ran
+  // straight up to the parapet in one even white-blue, and nothing said the road stood over it)
+  if (sn(th)) {
+    const shade = envMat('ice-shade:' + th, { color: 0xffffff, roughness: 0.35 });
+    for (const sz of [-1, 1]) {
+      const band = new THREE.PlaneGeometry(L, 0.9, 1, 1); band.rotateX(-Math.PI / 2); band.translate(0, -0.3, sz * (W / 2 + 0.35));
+      parts.add(shade, band, { color: (p) => mixc([0.22, 0.29, 0.38], [0.6, 0.74, 0.84], smooth((Math.abs(p.z) - W / 2 + 0.1) / 0.9)) });
     }
   }
   // the road: setts between kerbs, worn darker in two wheel tracks and mottled; kept clear of snow by the traffic

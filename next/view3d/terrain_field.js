@@ -17,6 +17,7 @@ const P = {
     ramp: [150, 126, 86], face: [[150, 132, 104], [140, 128, 112], [138, 132, 122]], under: [[26, 44, 24], [40, 40, 20], [22, 34, 28]],
     scree: [[96, 90, 70], [134, 110, 74], [110, 100, 88]], bank: [[78, 68, 40], [166, 144, 96], [128, 118, 102]],
     shallow: [98, 136, 98], deep: [26, 66, 70], water: 'water', bridge: 'wood', dirtK: 0.6,
+    bed: [56, 50, 36, 40, 48, 28], pebbles: 0.7,      // (the bed under water: silt, then weed; gravel over it)
   },
   autumn: {
     biome: [{ base: [100, 98, 54], v: [14, 13, 8], alt: [84, 90, 52], alt2: [126, 108, 56], dirt: [98, 76, 50] },
@@ -25,6 +26,7 @@ const P = {
     ramp: [156, 124, 84], face: [[142, 120, 96], [136, 122, 108], [134, 126, 118]], under: [[46, 36, 20], [58, 40, 20], [30, 32, 26]],
     scree: [[98, 84, 58], [134, 102, 70], [110, 100, 90]], bank: [[84, 70, 44], [150, 124, 84], [124, 114, 100]],
     shallow: [96, 124, 104], deep: [30, 58, 66], water: 'water', bridge: 'wood', dirtK: 0.6,
+    bed: [60, 50, 36, 48, 44, 28], pebbles: 0.7,
   },
   snow: {
     biome: [{ base: [206, 216, 227], v: [9, 9, 7], alt: [224, 231, 239], alt2: [188, 202, 219], dirt: [176, 182, 190] },
@@ -42,6 +44,7 @@ const P = {
     scree: [[176, 140, 100], [160, 112, 78], [132, 90, 68]], bank: [[216, 190, 138], [206, 164, 116], [178, 130, 98]],
     // (an oasis: shallows greener and duller, the deep a quieter green-blue; the bright cyan read as a swimming pool)
     shallow: [118, 150, 124], deep: [34, 84, 90], water: 'water', bridge: 'stone', dirtK: 0.6,
+    bed: [124, 104, 72, 74, 82, 50], pebbles: 0.2,
   },
   volcanic: {
     biome: [{ base: [68, 60, 56], v: [10, 8, 7], alt: [54, 48, 48], alt2: [84, 73, 65], dirt: [98, 60, 46] },
@@ -179,12 +182,22 @@ function buildField(map, bridges) {
     const p = (t % w + 0.5 - b.cx) * b.ux + (((t / w) | 0) + 0.5 - b.cy) * b.uy;
     if (p < b.wa0 - 0.3 || p > b.wa1 + 0.3) dryBr[t] = 1;
   }
+  // (cliff tiles two or more tiles from any ground a unit could stand on are no cliff face but a mass of rock: the
+  // sealed pockets the map builder fills, and wide cliff corners at the map's edges. They rise as rock outcrops, as
+  // rock tiles do; drawn by the cliff profile they lay as a flat grey floor of bedded rock)
+  const deepR = new Uint8Array(w * h);
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+    if (ter[y * w + x] !== CLIFF) continue;
+    let open = false;
+    for (let dy = -2; dy <= 2 && !open; dy++) for (let dx = -2; dx <= 2; dx++) { const u = T(x + dx, y + dy); if (u >= 0 && (ter[u] === GROUND || ter[u] === RAMP || ter[u] === BRIDGE)) { open = true; break; } }
+    if (!open) deepR[y * w + x] = 1;
+  }
   for (let j = 0; j < nh; j++) for (let i = 0; i < nw; i++) {
     const n = tilesOf(i, j), q = j * nw + i;
     let r = 0, wa = 0, f = 0, br = 0, rp = 0, cl = 0;
     for (let c = 0; c < n; c++) {
       const t = touch[c], tt = ter[t];
-      if (tt === ROCK) r++; else if (tt === WATER) wa++; else if (tt === FOREST) f++; else if (tt === BRIDGE) { br++; if (!dryBr[t]) wa++; } else if (tt === RAMP) rp++; else if (tt === CLIFF) cl++;
+      if (tt === ROCK || deepR[t]) r++; else if (tt === WATER) wa++; else if (tt === FOREST) f++; else if (tt === BRIDGE) { br++; if (!dryBr[t]) wa++; } else if (tt === RAMP) rp++; else if (tt === CLIFF) cl++;
       if (tt === WATER || (tt === BRIDGE && !dryBr[t])) wLev[q] = Math.max(wLev[q], lev[t]);
     }
     mRock[q] = r / n; mWat[q] = wa / n; mFor[q] = f / n; mBr[q] = br / n; mRampT[q] = rp / n; mCliffT[q] = cl / n;
@@ -225,14 +238,87 @@ function buildField(map, bridges) {
       }
     }
   }
-  // water: carved below its surface, deeper away from the shore; the land just round it slopes down to the water
+  // water: carved below its surface, deeper away from the shore; the land just round it slopes down to the water.
+  // The shore is drawn from a signed distance to the simulation's water edge (tiles, positive in the water), rounded
+  // and then wandered by low noise, so pools and rivers have bays and points rather than the outline of a blurred
+  // tile mask (which made every pond a capsule). It strays at most about a third of a tile from the tile edge either
+  // way, nothing near a bridge, and less where the water is narrow, so a one-tile channel is never pinched shut.
   const land = new Uint8Array(N), wet = new Uint8Array(N);
-  // (the tile-edged water mask, rounded: shores run in curves, as the 2D painter draws them, not in tile steps)
-  const wS = blur(Float32Array.from(mWat), nw, nh, Math.round(Q * 1.1));
-  const wetS = new Uint8Array(N);
-  for (let q = 0; q < N; q++) wetS[q] = wS[q] > 0.55 ? 1 : 0;
-  for (let q = 0; q < N; q++) { land[q] = wetS[q] ? 0 : 1; wet[q] = wetS[q]; }
+  const wsd = new Float32Array(N), thin = new Float32Array(N); let wideA;
+  { const notFull = new Uint8Array(N), any = new Uint8Array(N);
+    for (let q = 0; q < N; q++) { notFull[q] = mWat[q] < 1 ? 1 : 0; any[q] = mWat[q] > 0 ? 1 : 0; }
+    const dA = edt(notFull, nw, nh, 8 * Q), dB = edt(any, nw, nh, 8 * Q);
+    for (let q = 0; q < N; q++) wsd[q] = (dA[q] - dB[q]) / Q;
+    // how wide the water is round a node (the deepest point of the distance within a tile and a half), and how near
+    // a bridge: the noise fades with both
+    // (wide: within a tile and a half, for the noise; near: within 0.7 tile, for how narrow the water is right here,
+    // so a brook is a brook up to where it opens into a pool and not a shallow film over its last tile)
+    const maxF = (R) => {
+      const o = Float32Array.from(wsd, (v) => Math.max(0, v)), tmp = new Float32Array(Math.max(nw, nh));
+      for (let pass = 0; pass < 2; pass++) for (let a = 0; a < (pass ? nw : nh); a++) {
+        const len = pass ? nh : nw, at = (k) => pass ? k * nw + a : a * nw + k;
+        for (let k = 0; k < len; k++) tmp[k] = o[at(k)];
+        for (let k = 0; k < len; k++) { let m = 0; for (let d = Math.max(0, k - R); d <= Math.min(len - 1, k + R); d++) if (tmp[d] > m) m = tmp[d]; o[at(k)] = m; }
+      }
+      return o;
+    };
+    const wide = maxF(Math.round(1.5 * Q)), near = maxF(Math.round(0.7 * Q)); wideA = wide;
+    // (rounding: a tile staircase along a slanting river becomes a straight bank, and square corners round off)
+    blur(wsd, nw, nh, 4);
+    // a channel a tile wide (or a staircase of single tiles on a slant) is widened a little, so it stays one stream:
+    // rounded off, it broke in two and each half ended in a rounded cap, a river stopping in the middle of a field
+    for (let q = 0; q < N; q++) if (near[q] > 0) { thin[q] = 1 - sstep(0.4, 1.0, near[q]); wsd[q] += 0.2 * thin[q]; }
+    const brM = new Uint8Array(N); for (let q = 0; q < N; q++) brM[q] = mBr[q] > 0 ? 1 : 0;
+    const dBr = edt(brM, nw, nh, 4 * Q);
+    for (let j = 0; j < nh; j++) for (let i = 0; i < nw; i++) {
+      const q = j * nw + i; if (Math.abs(wsd[q]) > 1.2) continue;
+      const x = i / Q, y = j / Q;
+      const n = (fbm(x * 0.24, y * 0.24, nseed + 131, 3) - 0.5) * 1.2 + (vnoise(x * 0.6, y * 0.6, nseed + 132) - 0.5) * 1.2 + (vnoise(x * 1.1, y * 1.1, nseed + 133) - 0.5) * 0.3;
+      const amp = 0.34 * sstep(0.35, 1.1, wide[q]) * sstep(1.2 * Q, 3 * Q, dBr[q]) * (1 - thin[q]);
+      wsd[q] += clamp(n, -1, 1) * amp;
+    }
+  }
+  for (let q = 0; q < N; q++) { wet[q] = wsd[q] > 0 ? 1 : 0; land[q] = 1 - wet[q]; }
+  // Brooks (water a tile or so wide) run: each one's direction along its length, for the water's ripples to travel
+  // (flow: x, z per node; flowK: how much of a brook a node is). The direction is the slope of the distance along the
+  // brook from one of its ends (the node farthest from any start), so it keeps one sense round every bend; which
+  // end is upstream does not matter on flat water.
+  const flow = new Float32Array(N * 2), flowK = new Float32Array(N);
+  { const st = new Uint8Array(N), g = new Float32Array(N).fill(-1), done = new Uint8Array(N), qu = new Int32Array(N);
+    for (let q = 0; q < N; q++) if (wsd[q] > -0.15 && thin[q] > 0.15) st[q] = 1;
+    const bfs = (seed) => {
+      let h = 0, t = 0; qu[t++] = seed; g[seed] = 0;
+      while (h < t) {
+        const q = qu[h++], i = q % nw;
+        for (const nb of [i > 0 ? q - 1 : -1, i < nw - 1 ? q + 1 : -1, q - nw, q + nw]) if (nb >= 0 && nb < N && st[nb] && g[nb] < 0) { g[nb] = g[q] + 1; qu[t++] = nb; }
+      }
+      return t;
+    };
+    for (let q0 = 0; q0 < N; q0++) {
+      if (!st[q0] || done[q0]) continue;
+      let n = bfs(q0), far = q0; for (let k = 0; k < n; k++) if (g[qu[k]] > g[far]) far = qu[k];
+      for (let k = 0; k < n; k++) g[qu[k]] = -1;
+      n = bfs(far); for (let k = 0; k < n; k++) done[qu[k]] = 1;
+      for (let k = 0; k < n; k++) {
+        const q = qu[k], i = q % nw, gl = i > 0 && g[q - 1] >= 0 ? g[q - 1] : g[q], gr = i < nw - 1 && g[q + 1] >= 0 ? g[q + 1] : g[q];
+        const gu = q >= nw && g[q - nw] >= 0 ? g[q - nw] : g[q], gd = q + nw < N && g[q + nw] >= 0 ? g[q + nw] : g[q];
+        flow[q * 2] = gr - gl; flow[q * 2 + 1] = gd - gu; flowK[q] = sstep(0.15, 0.6, thin[q]);
+      }
+    }
+    const fx = new Float32Array(N), fz = new Float32Array(N);
+    for (let q = 0; q < N; q++) { fx[q] = flow[q * 2]; fz[q] = flow[q * 2 + 1]; }
+    blur(fx, nw, nh, 3); blur(fz, nw, nh, 3); blur(flowK, nw, nh, 2);
+    for (let q = 0; q < N; q++) { const l = Math.hypot(fx[q], fz[q]); if (l > 1e-4) { flow[q * 2] = fx[q] / l; flow[q * 2 + 1] = fz[q] / l; } else { flow[q * 2] = flow[q * 2 + 1] = 0; flowK[q] = 0; } }
+  }
   const dIn = edt(land, nw, nh, 6 * Q), dOut = edt(wet, nw, nh, 3 * Q);
+  // how fast the bed falls from the waterline, by low noise round each pool: a wide shallow on one side, a steep bank
+  // on another (an even shelf all round drew every small pond as a bullseye, a pale ring round a blue disc). The
+  // waterline itself is not moved by it.
+  const shelf = new Float32Array(N);
+  for (let j = 0; j < nh; j++) for (let i = 0; i < nw; i++) {
+    const q = j * nw + i; if (wsd[q] < -0.7) continue;
+    shelf[q] = Math.exp(Math.log(2.2) * (2 * sstep(0.3, 0.7, fbm(i / Q * 0.16, j / Q * 0.16, nseed + 141, 2) * 0.35 + vnoise(i / Q * 0.5, j / Q * 0.5, nseed + 142) * 0.65) - 1) * (1 - thin[q]));
+  }
   // the water's level spreads a little onto the shore nodes, so the surface reaches the bank
   let wY = new Float32Array(N).fill(-99);
   for (let q = 0; q < N; q++) if (wLev[q] >= 0) wY[q] = wLev[q] * LH - WATER_DROP;
@@ -258,21 +344,24 @@ function buildField(map, bridges) {
     H[q] += forB[q] * 0.06;
     if (wet[q] || dOut[q] < 0.75 * Q) {
       const base = wY[q] > -50 ? wY[q] + WATER_DROP : Math.round(Lc[q]) * LH;
-      if (wet[q]) {
-        const dd = dIn[q] / Q;
-        H[q] = Math.min(H[q], base - WATER_DROP - 0.08 - 0.85 * sstep(0, 2.2, dd) * (0.75 + 0.5 * fbm(x * 0.5, y * 0.5, nseed + 5, 2)));
-      } else H[q] -= 0.16 * (1 - sstep(0, 0.75 * Q, dOut[q]));          // the bank's slope down to the water
+      // (a shallow shelf first, the bed seen through it, then deeper toward the middle: a bed that fell away at the
+      // edge drew every pool as a basin with a wall round it; a narrow brook drops faster, or it would barely show)
+      // (deep from a little way in, sooner in a small pond than a lake: by its own width, or a pond three tiles
+      // across was all shelf, a pale ring round a blue disc; the shelf's width only sets how soon, so a pond on the
+      // wide-shallow side of the noise still has its deep middle and does not read as a dry hollow)
+      if (wet[q]) { const ws = wsd[q] * shelf[q], dEnd = clamp(0.75 * wideA[q] + 0.2, 0.6, 1.8); H[q] = Math.min(H[q], base - WATER_DROP - 0.18 * (1 + 2 * thin[q]) * ws - 0.8 * sstep(0.25, dEnd, wsd[q] * Math.max(shelf[q], 0.9)) * (0.75 + 0.5 * fbm(x * 0.5, y * 0.5, nseed + 5, 2))); }
+      else H[q] -= 0.16 * (1 - sstep(0, 0.75 * Q, dOut[q]));          // the bank's slope down to the water
     }
   }
-  // the shore itself: where the rounded mask crosses its threshold the ground is set by the mask's value, a gentle
-  // bank through the water's surface. wet/dry per node put a step of nearly a tenth of a tile between neighbours there,
-  // and the waterline followed the node grid in a saw-tooth (and round a small pool, an octagon); the blurred mask
-  // is smooth, so the line where the bank meets the water is a curve.
+  // the shore itself: a gentle bank through the water's surface, set by the shore's distance, so the line where the
+  // bank meets the water is the smooth, wandering curve above (wet/dry per node drew it in a saw-tooth along the grid)
   for (let q = 0; q < N; q++) {
     if (wY[q] < -50) continue;
-    const d = wS[q] - 0.55, k = 1 - Math.abs(d) / 0.33;
+    // (in a brook the bank is steeper and its bed deeper, a stream a hand's depth in its own small channel: on the
+    // pools' gentle slope it was a film of water over pebbles, dry from the game camera)
+    const d = wsd[q], k = 1 - Math.abs(d) / 0.65, sl = d > 0 ? 0.18 * (1 + 3.5 * thin[q]) * shelf[q] : 0.18 * (1 + 0.8 * thin[q]);
     if (k <= 0) continue;
-    H[q] += (wY[q] - d * 0.62 - H[q]) * sstep(0, 1, k);
+    H[q] += (wY[q] - Math.min(d * sl, 0.3) - H[q]) * sstep(0, 1, k * 1.6);
   }
   // a bridge's approaches: the ground under its dry ends raised to the deck as an embankment with sloping sides,
   // ending in the abutments at the banks (the walkable surface there was the deck's height already)
@@ -288,7 +377,7 @@ function buildField(map, bridges) {
       if (top > H[q]) H[q] += (top - H[q]) * k;
     }
   }
-  return { w, h, nw, nh, N, H, Lc, rampK, band, prof, rampX, rampD, rampU, mRock, mWat, mFor, mBr, mRampT, mCliffT, wLev, wY, dIn, dOut, rockB, forB, br: bridges || [] };
+  return { w, h, nw, nh, N, H, Lc, rampK, band, prof, rampX, rampD, rampU, mRock, mWat, mFor, mBr, mRampT, mCliffT, wLev, wY, wsd, shelf, flow, flowK, deepR, dIn, dOut, rockB, forB, br: bridges || [] };
 }
 
 // ---------------------------------------------------------------- bridges
@@ -390,7 +479,7 @@ function deckY(b, x, y) {
 
 // ---------------------------------------------------------------- the ground's colour and layer weights
 function paintGround(map, F, theme, extra) {
-  const { w, h, ter, lev } = map, { nw, nh, N, H, Lc, rampK, band, mRock, mWat, mFor, dOut, rockB, forB } = F;
+  const { w, h, ter, lev } = map, { nw, nh, N, H, Lc, rampK, band, mRock, mWat, mFor, dOut, rockB, forB, wsd } = F;
   const PT = P[theme], ns = (map.seed | 0) % 9973;
   const col = new Uint8Array(N * 4), mat = new Uint8Array(N * 4);
   // nearness to cliffs and rock, and to woods, per node (soft)
@@ -436,18 +525,33 @@ function paintGround(map, F, theme, extra) {
     // scree by cliffs and rock, the bank by water, the woods' floor, worn ramps and roads
     const e = clamp(edge[q] * 2.2 - 0.15 + (vnoise(x * 1.7, y * 1.7, ns + 21) - 0.5) * 0.3) * (1 - rampK[q]);
     if (e > 0) { const S = PT.scree[Lr]; const k = e * 0.62; r += (S[0] - r) * k; g += (S[1] - g) * k; b += (S[2] - b) * k; }
-    const ew = clamp((1 - dOut[q] / (1.2 * Q)) * 1.2) * (mWat[q] < 1 ? 1 : 0);
+    // (under the water too: the wet bank goes on down into the shallows and turns into the bed below)
+    // (the bank's width wanders, half a tile to well over one, and it shows in stretches: even, it drew a ring round
+    // every small pond)
+    const bw = 0.45 + 0.9 * vnoise(x * 0.45, y * 0.45, ns + 69), ew = clamp((1 - dOut[q] / (bw * Q)) * 1.2) * (0.3 + 0.7 * clamp((vnoise(x * 0.7, y * 0.7, ns + 70) - 0.32) * 2.6)), sw = wsd[q], swS = sw * (F.shelf ? F.shelf[q] : 1);
     if (ew > 0) { const S = PT.bank[Lr]; r += (S[0] - r) * ew * 0.6; g += (S[1] - g) * ew * 0.6; b += (S[2] - b) * ew * 0.6; }
     // a dark wet band where the water laps, ragged along the bank (sand or mud, not the theme's ground)
-    const wb = clamp((1 - dOut[q] / (0.55 * Q)) * 1.3 + (vnoise(x * 2.3, y * 2.3, ns + 61) - 0.5) * 0.5) * (mWat[q] < 1 ? 1 : 0);
-    if (wb > 0 && PT.water === 'water') { r *= 1 - wb * 0.38; g *= 1 - wb * 0.36; b *= 1 - wb * 0.3; }
+    // (on the bank and just under the waterline: further in, the bed is seen clean through clear shallow water; dark
+    // there too, every pool was ringed by a soft grey halo)
+    const wb = clamp((1 - dOut[q] / (0.3 * Q)) * 1.3 + (vnoise(x * 2.3, y * 2.3, ns + 61) - 0.5) * 0.5) * (1 - sstep(0.04, 0.2, sw));
+    // (warm: wet sand and mud darken without going grey)
+    if (wb > 0 && PT.water === 'water') { r *= 1 - wb * 0.3; g *= 1 - wb * 0.32; b *= 1 - wb * 0.36; }
     // round an oasis: damp sand darkening toward the water, and a little green in patches on it
-    if (theme === 'desert' && mWat[q] < 1) {
-      const dm = clamp(1 - dOut[q] / (1.1 * Q) + (vnoise(x * 1.3, y * 1.3, ns + 63) - 0.5) * 0.6);   // (within a tile: further out the
+    if (theme === 'desert') {
+      const dm = clamp(1 - dOut[q] / (bw * Q) + (vnoise(x * 1.3, y * 1.3, ns + 63) - 0.5) * 0.6);   // (within a tile: further out the
       // distance field's octagons showed as square patches)
-      r *= 1 - dm * 0.22; g *= 1 - dm * 0.2; b *= 1 - dm * 0.16;
-      const gr = dm * clamp((vnoise(x * 0.9, y * 0.9, ns + 64) - 0.42) * 3) * 0.55;
+      r *= 1 - dm * 0.12; g *= 1 - dm * 0.12; b *= 1 - dm * 0.12;
+      const gr = dm * clamp((vnoise(x * 0.9, y * 0.9, ns + 64) - 0.42) * 3) * 0.4;
       r += (92 - r) * gr; g += (112 - g) * gr; b += (52 - b) * gr;
+    }
+    // the bed: from the wet bank at the waterline to the theme's silt, sand or mud over the shallow shelf, darker and
+    // greener with weed deeper in, and gravel in patches on the shelf
+    let pebble = 0;
+    if (sw > 0 && PT.water === 'water') {
+      const B = PT.bed, kb = sstep(0.15, 0.9, swS) * (0.75 + 0.5 * vnoise(x * 0.9, y * 0.9, ns + 65)), kw = sstep(0.5, 1.6, swS) * clamp((vnoise(x * 0.7, y * 0.7, ns + 66) - 0.3) * 2);
+      r += (B[0] - r) * kb; g += (B[1] - g) * kb; b += (B[2] - b) * kb;
+      r += (B[3] - r) * kw; g += (B[4] - g) * kw; b += (B[5] - b) * kw;
+      pebble = (0.35 + 0.65 * clamp((vnoise(x * 1.6, y * 1.6, ns + 67) - 0.45) * 3)) * sstep(0, 0.15, sw) * PT.pebbles;
     }
     const ef = clamp(nearFor[q] * 1.6);
     if (ef > 0) { const S = PT.under[Lr]; r += (S[0] - r) * ef * 0.55; g += (S[1] - g) * ef * 0.55; b += (S[2] - b) * ef * 0.55; }
@@ -462,15 +566,17 @@ function paintGround(map, F, theme, extra) {
     col[o] = clamp(r, 0, 255); col[o + 1] = clamp(g, 0, 255); col[o + 2] = clamp(b, 0, 255);
     // layer weights: worn, rock, scree; the theme's ground takes the rest
     const wRock = rk;
-    const wWorn = clamp(Math.max(pd * 0.6, rp * 0.8, worn[q], ew * 0.5) * (1 - wRock));
-    const wScree = clamp(e * 0.9 * (1 - wRock) * (1 - wWorn * 0.5) + (theme === 'volcanic' ? 0.1 : 0));
+    const wWorn = clamp(Math.max(pd * 0.6, rp * 0.8, worn[q], ew * 0.5) * (1 - wRock)) * (1 - sstep(-0.1, 0.08, sw));   // (no cracked mud or flags under water)
+    const wScree = clamp(e * 0.9 * (1 - wRock) * (1 - wWorn * 0.5) + (theme === 'volcanic' ? 0.1 : 0) + pebble);
     const wG = clamp(1 - wRock - wWorn - wScree);
     const sum = wG + wWorn + wRock + wScree || 1;
     mat[o] = wG / sum * 255; mat[o + 1] = wWorn / sum * 255; mat[o + 2] = wRock / sum * 255; mat[o + 3] = wScree / sum * 255;
   }
   // occlusion into colour alpha: the ground below the average of its surroundings
   const Hb = blur(Float32Array.from(H), nw, nh, Q);
-  for (let q = 0; q < N; q++) col[q * 4 + 3] = 255 * clamp(1 - clamp((Hb[q] - H[q]) * 0.9, 0, 0.55));
+  // (a pool's bed and its banks are a hollow too, but the water does that darkening: there only a little, or every
+  // pool had a grey ring round it)
+  for (let q = 0; q < N; q++) col[q * 4 + 3] = 255 * clamp(1 - clamp((Hb[q] - H[q]) * 0.9, 0, 0.55) * (0.3 + 0.7 * sstep(0, 1.5, -wsd[q])));
   return { col, mat, worn };
 }
 

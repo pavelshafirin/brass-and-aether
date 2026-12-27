@@ -3,7 +3,7 @@
 // lights in the grass, and fireflies along the forest edge and over the water.
 import * as K from '../../view3d_demo/kit.js';
 import { builder } from './build.js';
-import { SITE, COURT_WAY, treeLineX, riverX, riverW, smoothPath } from './layout.js';
+import { SITE, COURT_WAY, treeLineX, riverX, riverW, smoothPath, inStage } from './layout.js';
 const THREE = K.THREE, M = K.M, TAU = Math.PI * 2;
 
 export function makeCourt(ctx) {
@@ -75,7 +75,7 @@ export function makeCourt(ctx) {
   const pv = PATHS.pathV;
   // (none by the Online page's lens: SITE.onlineEye)
   for (let i = 4; i < pv.length; i += 9) { const p = pv[i], sd = (i / 9) % 2 ? 1 : -1, x = p.x + p.dz * sd * 1.3, z = p.z - p.dx * sd * 1.3; if (Math.hypot(x - mw.x + 5.2, z - mw.z - 4.6) > 3.5) lantern(x, z); }
-  for (let z = -40; z < 40; z += 9 + R() * 6) { const x = treeLineX(z) - 0.5 + R(); if (mask.at(x, z)[0] < 0.1) lantern(x, z, 1.5 + R() * 0.6); }
+  for (let z = -40; z < 40; z += 9 + R() * 6) { const x = treeLineX(z) - 0.5 + R(); if (mask.at(x, z)[0] < 0.1 && !inStage(x, z, 0.5)) lantern(x, z, 1.5 + R() * 0.6); }
   // ---- waystones where the Court's paths meet open ground
   for (const [x, z] of [[17.2, 13.5], [16, -21], [18.5, 30]]) { const y = heightAt(x, z), a = R() * TAU;
     B.geo(mat.stone, slab(0.4, 1.3, 0.28, 120 + x | 0), { p: [x, y + 0.55, z], r: [0, a, (R() - 0.5) * 0.12] });

@@ -50,6 +50,8 @@ const DOOR = { w: 0.25, ys: 0.62, top: 0.95 };                    // half width,
 const ROSE = { y: 1.27, r: 0.19 };
 const TOW = [[-0.96, 0.36], [0.96, 0.36]], TR = 0.2, TH = 1.45;  // tower places, trunk radius, height to the cone
 const BUTT = [0.8, 0.05, 0.95], RACK = [-0.84, 0, 0.92], BAN = [[-0.44, 1.0], [0.44, 1.0]];
+// n-wing: the archer's mark in the yard, facing the butt (yaw about y: +z forward turned toward +x)
+const ARCH = (() => { const pos = [-0.25, 0, 1.05]; return { pos, yaw: Math.atan2(BUTT[0] - pos[0], BUTT[2] - pos[2]) }; })();
 // a lancet outline for the door (pointed arch on posts), for shapes and the frame's sweep
 const lancet = (w, ys, top, n = 8, inset = 0) => { const p = [[-w + inset, 0]]; const r = (w * w + (top - ys) ** 2) / (2 * w); for (let i = 0; i <= n; i++) { const t = i / n, a = Math.acos((w - r) / r); const sd = t < 0.5 ? -1 : 1, tt = t < 0.5 ? t * 2 : (1 - t) * 2; const an = Math.PI - a * tt; const cx = sd < 0 ? -w + r : w - r; const x = sd < 0 ? cx + r * Math.cos(an) : cx - r * Math.cos(an); const y = ys + r * Math.sin(Math.PI - an); p.push([x, y]); } p.push([w - inset, 0]); return p; };
 
@@ -77,6 +79,9 @@ export function build(K, { lod }) {
   K.bone('rose', { pos: [0, ROSE.y, ZF] });
   K.bone('door', { pos: [0, 0, ZF] });
   K.bone('arrow', { pos: [0, 0.75, ZF + 0.1] });
+  // n-wing (the Glade at work): an archer at the shooting mark, a bone each for the bow arm and three arrows
+  K.bone('archer', { pos: ARCH.pos, rot: [0, ARCH.yaw, 0] }); K.bone('bowArm', { parent: 'archer', pos: [0, 0.3, 0] });
+  K.bone('arrow1', { pos: [0, 0.75, ZF + 0.1] }); K.bone('arrow2', { pos: [0, 0.75, ZF + 0.1] });
   const team = 0xc0392b;
 
   // ---- the yard and the growth form
@@ -141,6 +146,18 @@ export function build(K, { lod }) {
     });
     const latM = K.M.custom({ name: 'glade.lattice', layer: latL, alpha: 'cutout', side: 'double', rough: 0.9, bump: 1 });
     const LB = new C.Batch(K), cell = 0.25;
+      // (n-wing: the gables' lattice as cut-out panels too, the back round its window, the front round door and rose)
+    const gablePanel = (z, sgn) => {
+        const sh = new T.Shape(), n = 8; sh.moveTo(-HW + 0.04, 0.12); sh.lineTo(HW - 0.04, 0.12); sh.lineTo(HW - 0.04, EAVE);
+        for (let i = 1; i <= n; i++) { const y = EAVE + (Ha(z) - 0.05 - EAVE) * i / n; sh.lineTo(gableHalf(y, z) - 0.04, y); }
+        for (let i = n - 1; i >= 0; i--) { const y = EAVE + (Ha(z) - 0.05 - EAVE) * i / n; sh.lineTo(-gableHalf(y, z) + 0.04, y); }
+        if (sgn > 0) { const d = new T.Path(), lp = lancet(DOOR.w + 0.04, DOOR.ys, DOOR.top + 0.05, 6); d.moveTo(lp[0][0], 0.12); for (const [x, y] of lp.slice(1)) d.lineTo(x, Math.max(0.12, y)); sh.holes.push(d); const r = new T.Path(); r.absarc(0, ROSE.y, ROSE.r + 0.04, 0, TAU, true); sh.holes.push(r); }
+        else { const r = new T.Path(); r.absarc(0, 1.22, 0.15, 0, TAU, true); sh.holes.push(r); }
+        const g = new T.ShapeGeometry(sh, 8), U = g.attributes.uv, Pp = g.attributes.position;
+        for (let i = 0; i < U.count; i++) U.setXY(i, Pp.getX(i) / cell / 2, (Pp.getY(i) - 0.12) / cell / 2);
+        if (sgn < 0) g.rotateY(PI);
+        LB.add(g, latM, { pos: [0, 0, z] });
+      };
     if (lod === 0) {
       // stems: diagonals clipped to each wall's outline (and round the openings on the front)
       const wallsList = [
@@ -156,7 +173,10 @@ export function build(K, { lod }) {
       }
     } else if (lod === 1) {
       for (const sx of [-1, 1]) { const g = new T.PlaneGeometry(ZF - ZB - 0.06, EAVE - 0.14).rotateY(sx * PI / 2); const U = g.attributes.uv; for (let i = 0; i < U.count; i++) U.setXY(i, U.getX(i) * (ZF - ZB) / cell / 2, U.getY(i) * (EAVE - 0.14) / cell / 2); LB.add(g, latM, { pos: [sx * (HW + 0.012), 0.12 + (EAVE - 0.14) / 2, (ZB + ZF) / 2] }); }
+
     }
+    // (n-wing: the gables' lattice as cut-out panels at LOD 1; the back gable's at LOD 0 too, its stems too dear)
+    if (lod === 1) { gablePanel(ZF + 0.012, 1); gablePanel(ZB - 0.012, -1); } else if (lod === 0) gablePanel(ZB - 0.012, -1);
     LB.flush({ bone: 'walls', label: 'lattice' });
   }
   W.flush({ bone: 'walls', label: 'hall' });
@@ -209,7 +229,8 @@ export function build(K, { lod }) {
     // bark shingle, weathered and mossed, with one broad band of the owner's dyed shingles across the roof's middle
     // third, over the ridge from eave to eave
     const barkRoof = K.M.custom({ name: 'glade.barkRoof', layer: C.lay(K, 'shingle'), bump: 3, rough: 0.85, side: 'double' }), barkSh = K.M.custom({ name: 'glade.barkShingle', layer: C.lay(K, 'grain'), rough: 0.85, side: 'double' });
-    const roofC = (b, z, k) => { const m = C.fbm3(n3, b * 3 + z * 6, k, z * 4, 2); return C.col(K, 0xa07c58).lerp(C.col(K, 0x7a8a48), C.smooth((m - 0.5) * 4) * 0.8).multiplyScalar(0.8 + 0.45 * C.hash(b * 7 + k, z * 13 | 0)); };
+    // (bark brown going to moss green in drifts, with pale lichen rosettes on one shingle in seven)
+    const roofC = (b, z, k) => { const m = C.fbm3(n3, b * 3 + z * 6, k, z * 4, 2), hh = C.hash(b * 7 + k, z * 13 | 0); const c = C.col(K, 0xa07c58).lerp(C.col(K, 0x6a7e3c), C.smooth((m - 0.45) * 4) * 0.85).multiplyScalar(0.72 + 0.5 * hh); return hh > 0.86 ? c.lerp(C.col(K, 0xc8ccb0), 0.55) : c; };
     const zs = [ZB - 0.06, ZF + 0.08], nu = L(9, 6, 3), nz = L(8, 5, 2);
     // the deck: the under-roof of battens, dark, always there (seen through holes when shingles fall)
     const surf = (s, u0, u1, d, nU, nZ, z0 = zs[0], z1 = zs[1]) => {
@@ -229,15 +250,19 @@ export function build(K, { lod }) {
         // painted courses at the game camera; leaf by leaf close up (below)
         if (p === 1) K.mesh(g, dyeRoof, { bone, label: 'roof', unless: falls ? 'd40' : undefined, color: C.col(K, 0xffffff).multiplyScalar(0.95) });
         else K.mesh(C.paintVC(K, g, (x, y, z) => roofC(b, z, x * 3 + y * 5)) || g, barkRoof, { bone, label: 'roof', unless: falls ? 'd40' : undefined });
-        if (lod === 0) {
-          // shingles: overlapping leaves in courses, tips toward the eave
-          const SB = new C.Batch(K), rows = 4;
+        if (lod < 2) {
+          // shingles: overlapping leaves in courses, tips toward the eave (LOD 1: half the courses, wider leaves: what
+          // the game camera draws, so the roof has depth and a ragged edge there, not a painted sheet); here and there
+          // one slipped askew or gone (n-wing: the Glade's roof brought up to the Heart Grove's)
+          const SB = new C.Batch(K), rows = lod ? 1 : 4, lw = lod ? 0.06 : 0.034;
           for (let r = 0; r < rows; r++) {
-            const u = lerp(u0, u1, (r + 0.6) / rows), nzs = Math.round((z1 - z0) / 0.075);
+            const u = lerp(u0, u1, (r + 0.6) / rows), nzs = Math.round((z1 - z0) / (lod ? 0.15 : 0.075)), du = lod ? 0.12 : 0.06;
             for (let j = 0; j < nzs; j++) {
               const z = z0 + (j + 0.5 + (r % 2) * 0.5) / nzs * (z1 - z0) - (r % 2 ? (z1 - z0) / nzs / 2 : 0); if (z > z1 || z < z0) continue;
-              const top = roofPt(s, Math.min(1, u + 0.06), z, 0.032 + r * 0.002), tip = roofPt(s, Math.max(0, u - 0.06), z, 0.05 + (b === 0 && r === 0 ? 0.03 : 0.012)), mid = roofPt(s, u, z, 0.04);
-              SB.add(C.strip(K, [top, mid, tip], (t) => 0.034 * Math.sin(PI * Math.min(1, 0.15 + t * 0.95)), { side: [0, 0, 1], steps: 2, cols: 1, cup: -0.2 }), p === 1 ? dyeSh : barkSh, { color: p === 1 ? C.col(K, 0xffffff).multiplyScalar(0.8 + R() * 0.32) : roofC(b, z, r + j) });
+              const h7 = C.hash(j * 13 + r * 7 + b * 31 + p * 5, nm === 'L' ? 1 : 2); if (h7 < 0.1) continue;   // (a shingle gone)
+              const skew = h7 > 0.9 ? (h7 - 0.9) * 2.5 : 0, lift = h7 > 0.82 ? 0.03 : 0;
+              const top = roofPt(s, Math.min(1, u + du), z, 0.032 + r * 0.002), tip = roofPt(s, Math.max(0, u - du), z + skew * 0.08, 0.05 + lift + (b === 0 && r === 0 ? 0.03 : 0.012)), mid = roofPt(s, u, z + skew * 0.04, 0.04 + lift * 0.4);
+              SB.add(C.strip(K, [top, mid, tip], (t) => lw * Math.sin(PI * Math.min(1, 0.15 + t * 0.95)), { side: [0, 0, 1], steps: 2, cols: 1, cup: -0.2 }), p === 1 ? dyeSh : barkSh, { color: p === 1 ? C.col(K, 0xffffff).multiplyScalar(0.8 + R() * 0.32) : roofC(b, z, r + j) });
             }
           }
           for (const it of SB.items) it[0].applyMatrix4(inv);
@@ -292,11 +317,75 @@ export function build(K, { lod }) {
     }
   }
   // the bough bridges from the towers to the gable, a seed lantern hung under each
-  const lamps = [];
+  const lamps = [], lampsX = lamps;
   for (const [i, s] of [[0, -1], [1, 1]]) {
     const x0 = TOW[i][0], z0 = TOW[i][1];
     C.barkLimb(K, { bone: 'bridges', path: [[x0 - s * TR * 0.8, 1.28, z0], [lerp(x0, s * gableHalf(1.3, ZF), 0.5), 1.36, lerp(z0, ZF, 0.5) + 0.02], [s * (gableHalf(1.3, ZF) - 0.03), 1.3, ZF + 0.02]], r: [0.045, 0.035], knots: 0, burls: 0, moss: 0.5, seed: 70 + i, lod });
     lamps.push(C.lantern(K, { bone: 'bridges', pos: [lerp(x0, s * gableHalf(1.3, ZF), 0.5), 1.33, lerp(z0, ZF, 0.5)], kind: 'amber', size: 0.03, cord: 0.1, seed: 72 + i, lod: L(1, 2, 2) }).bones.swing);
+  }
+
+  // ---- n-wing: the hall dressed as a living, kept house (the owner found its body bare next to the Heart Grove and the
+  // Brood Hollow): a woven withy wainscot along the side walls under the lattice, carved capitals on the corner posts
+  // and a carved lintel across the front over the door, moss cushioned on the roof's eaves and the footing, ivy up the
+  // walls and gables and over the eaves on every side (a few of its sprays flowering in the owner's colour), the
+  // soldiers' round bark shields and crossed spears hung on the side walls, lanterns under the eaves, roots of the
+  // two great trunks gripping the ground along the footing, the back gable with its own small lit window
+  {
+    // the wainscot: wattle panels standing just proud of the side walls' feet
+    // (the woven face as a texture even at LOD 0, the rods' geometry being too dear for a wainscot; none at LOD 2)
+    if (lod < 2) for (const sx of [-1, 1]) C.wattle(K, { bone: 'walls', w: ZF - ZB - 0.1, h: 0.3, pos: [sx * (HW + 0.035), 0.11, (ZB + ZF) / 2], rot: [0, sx * PI / 2, 0], stakes: L(5, 3), peeled: 0.3, seed: 110 + (sx > 0 ? 1 : 0), lod: 1 });
+    const CB = new C.Batch(K), wc = C.col(K, 0x7a5636), carved = M.wood();
+    // carved capitals: a band and a turned knop with four leaves at each corner post's head
+    for (const [x, z] of [[-HW, ZF], [HW, ZF], [-HW, ZB], [HW, ZB]]) {
+      CB.add(new T.CylinderGeometry(0.05, 0.042, 0.06, L(10, 5, 4)), carved, { pos: [x, EAVE - 0.02, z], color: wc });
+      if (lod === 0) { CB.add(new T.SphereGeometry(0.035, 6, 4), carved, { pos: [x, EAVE + 0.04, z], scale: [1, 0.8, 1], color: wc.clone().multiplyScalar(1.15) });
+        for (let i = 0; i < 4 && lod === 0; i++) { const a = i / 4 * TAU + PI / 4; CB.add(new T.ConeGeometry(0.022, 0.07, 3).rotateX(PI), carved, { pos: [x + Math.sin(a) * 0.045, EAVE - 0.05, z + Math.cos(a) * 0.045], rot: [Math.cos(a) * 0.5, 0, -Math.sin(a) * 0.5], color: wc }); } }
+    }
+    // the lintel: a carved beam across the front gable at the eaves, notched in a running leaf pattern, gilt bosses
+    CB.add(K.box(HW * 2 + 0.12, 0.07, 0.07, lod ? 0 : 0.012), carved, { pos: [0, EAVE + 0.02, ZF + 0.035], color: wc });
+    if (lod === 0) for (let i = 0; i < 8; i++) { const x = -HW + (i + 0.5) / 8 * HW * 2; if (Math.abs(x) < DOOR.w + 0.02) continue; CB.add(new T.ConeGeometry(0.018, 0.05, 3).rotateZ(PI / 2 * (i % 2 ? 1 : -1)), carved, { pos: [x, EAVE + 0.02, ZF + 0.075], color: wc.clone().multiplyScalar(0.8) }); }
+    if (lod === 0) for (const x of [-HW * 0.62, HW * 0.62]) CB.add(new T.SphereGeometry(0.022, 5, 3), M.gold(), { pos: [x, EAVE + 0.02, ZF + 0.075], scale: [1, 1, 0.6] });
+    // the back gable's round window, lit within (a candle in the armoury)
+    if (lod === 0) CB.add(new T.TorusGeometry(0.1, 0.02, 4, 12), M.bark('yew', [1, 2]), { pos: [0, 1.22, ZB - 0.012], color: C.col(K, 0x8a6a48) });
+    CB.add(new T.CircleGeometry(0.095, L(16, 10, 6)), K.M.lamp(0xffb466, 0.15, 1.8), { pos: [0, 1.22, ZB - 0.006], rot: [0, PI, 0] });
+    CB.flush({ bone: 'walls', label: 'carving' });
+    K.light({ bone: 'walls', pos: [0, 1.22, ZB - 0.08], color: 0xffb466, size: 0.35, day: 0, night: 0.8 });
+    // shields on the side walls: round bark shields faced in the owner's dyed hide, two a side, spears crossed behind
+    if (lod === 0) for (const sx of [1]) for (const z of [-0.4]) {   // (one, on the east wall: the budget)
+      C.barkShield(K, { bone: 'walls', pos: [sx * (HW + 0.05), 0.58, z], rot: [0, 0, sx * -PI / 2], r: 0.105 });
+      const SP = new C.Batch(K);
+      for (const d of [-1, 1]) SP.add(C.sweep(K, [[sx * (HW + 0.035), 0.4, z - d * 0.16], [sx * (HW + 0.035), 0.78, z + d * 0.16]], 0.007, { seg: 3, steps: 1 }), M.polished(), { color: C.col(K, 0x8a6a48) });
+      if (lod === 0) for (const d of [-1, 1]) SP.add(new T.ConeGeometry(0.014, 0.07, 4), M.moonsilver(), { pos: [sx * (HW + 0.035), 0.8, z + d * 0.17], rot: [-d * 0.75, 0, 0] });
+      SP.flush({ bone: 'walls', label: 'arms' });
+    }
+    // lanterns hung under the side eaves, by the shields
+    for (const sx of [-1, 1]) lampsX.push(C.lantern(K, { bone: 'walls', pos: [sx * (HW + 0.08), EAVE - 0.02, -0.38], kind: 'amber', size: 0.028, cord: 0.09, seed: 120 + (sx > 0 ? 1 : 0), lod: L(1, 2, 2) }).bones.swing);
+    // moss on the eaves (cushions sitting on the lowest course) and along the footing; lichen is in the shingles' colour
+    for (const [s, z, u, r] of [[-1, -0.75, 0.08, 0.09], [-1, -0.1, 0.12, 0.07], [1, -0.55, 0.1, 0.1], [1, 0.05, 0.06, 0.07], [-1, -0.4, 0.55, 0.06], [1, -0.82, 0.5, 0.06]]) {
+      if (lod > 0 || r < 0.095) continue;   // (LOD 0 only, the larger: the budget)
+      const q = roofPt(s, u, z, 0.05), q2 = roofPt(s, u + 0.02, z, 0.05), ang = Math.atan2(q2[1] - q[1], Math.abs(q2[0] - q[0]));
+      C.mossCushion(K, { bone: 'roof' + (s < 0 ? 'L' : 'R') + (u < 0.33 ? 0 : 1), m: K.restWorld('roof' + (s < 0 ? 'L' : 'R') + (u < 0.33 ? 0 : 1)).clone().invert(), pos: q, rot: [0, 0, -s * ang], r, h: r * 0.4, seed: 130 + Math.round(z * 10 + u * 50), lod: 1 });
+    }
+    if (lod === 0) for (const [x, z, r] of [[-HW - 0.05, -0.6, 0.08], [0.4, ZB - 0.06, 0.08]]) C.mossCushion(K, { bone: 'yard', pos: [x, 0.0, z], r, h: r * 0.5, seed: 140 + Math.round(x * 10), lod: 1 });
+    // ivy: sprays of small dark leaves climbing the walls from the footing and over the eaves, on all four faces; a
+    // few flowering sprays in the owner's colour (restraint: some twenty flowers in all)
+    const ivy = [], flowers = [], ivC = [0x2e4a24, 0x3a5a2a, 0x445e2e];
+    const climb = (x0, z0, nx, nz, ax, az, n, up) => { for (let i = 0; i < n; i++) { const t = i / (n - 1), y = 0.08 + t * up, w = Math.sin(t * 9 + x0 * 7 + z0 * 5) * 0.06; ivy.push({ p: [x0 + nx * 0.03 + ax * w, y, z0 + nz * 0.03 + az * w], s: 0.12 + 0.04 * (1 - t), c: ivC[i % 3] }); } };
+    for (const sx of [-1, 1]) { climb(sx * HW, -0.85, sx, 0, 0, 1, L(10, 6, 5), 1.0); climb(sx * HW, 0.12, sx, 0, 0, 1, L(7, 6, 4), 0.8); }
+    climb(-0.45, ZB, 0, -1, 1, 0, L(10, 8, 5), 1.25); climb(0.5, ZB, 0, -1, 1, 0, L(10, 6, 4), 0.9); climb(-HW + 0.06, ZB, 0, -1, 1, 0, L(10, 6, 4), 0.85); climb(0.15, ZB, 0, -1, 1, 0, L(8, 5, 3), 0.55);
+    climb(-HW + 0.08, ZF, 0, 1, 1, 0, L(10, 7, 4), 0.95); climb(HW - 0.1, ZF, 0, 1, 1, 0, L(8, 5, 3), 0.8);
+    // over the eaves: a fringe hanging from the lowest course on both sides
+    for (const s of [-1, 1]) for (let i = 0; i < L(6, 0, 0); i++) { const z = lerp(ZB, ZF, (i + 0.5) / 6) + (C.hash(i, 3) - 0.5) * 0.08, q = roofPt(s, 0.02, z, 0.06); ivy.push({ p: [q[0] + s * 0.02, q[1] - 0.04 - C.hash(i, 4) * 0.06, q[2]], s: 0.13, c: ivC[i % 3] }); }
+    C.leafCards(K, { bone: 'walls', items: ivy, species: 'broad', center: [0, 0.6, -0.4], radius: 1.1, seed: 150, lod, unless: 'd80' });
+    for (const [x, y, z] of [[-HW - 0.03, 0.62, -0.82], [-HW - 0.03, 0.4, 0.1], [HW + 0.03, 0.7, -0.85], [HW + 0.03, 0.35, 0.14], [-0.42, 0.9, ZB - 0.04], [-HW + 0.1, 0.75, ZF + 0.05], [HW - 0.1, 0.6, ZF + 0.05]]) for (let k = 0; k < 3; k++) flowers.push({ p: [x + (C.hash(k, x * 9 | 0) - 0.5) * 0.06, y + k * 0.06, z + (C.hash(k, z * 9 | 0) - 0.5) * 0.06], s: 0.07 });
+    if (lod < 2) C.blossom(K, { bone: 'walls', items: flowers, team: 0.85, seed: 151, lod, unless: 'd80' });
+    // roots of the two great trunks gripping the ground along the footing, toward the front
+    const RB = new C.Batch(K);
+    for (const sx of [-1, 1]) for (let i = 0; i < L(2, 0, 0); i++) {
+      const z1 = -0.6 + i * 0.5, p0 = [sx * 0.72, 0.04, ZB + 0.04], pm = [sx * (HW + 0.1 + 0.04 * i), 0.07, lerp(ZB, z1, 0.5)], p1 = [sx * (HW + 0.14 + 0.06 * i), 0.0, z1];
+      RB.add(C.sweep(K, [p0, pm, p1], (t) => lerp(0.05, 0.012, t), { seg: L(5, 4, 3), steps: L(5, 3, 2), rough: lod ? 0 : 0.15, noise: i * 3 + (sx > 0 ? 1 : 0), flat: 0.35 }), bark, { color: oakC });
+    }
+    RB.flush({ bone: 'yard', label: 'roots' });
   }
 
   // ---- the warriors' yard: archery butt with arrows, a rack of thornspears and bows, two banners
@@ -327,7 +416,33 @@ export function build(K, { lod }) {
   const banners = BAN.map(([x, z], i) => C.banner(K, { bone: 'props', pos: [x, 1.02, z + 0.025], w: 0.2, h: 0.5, seed: 80 + i, lod, unless: 'd20' }).cloth);
   const torn = BAN.map(([x, z], i) => C.tornCloth(K, { bone: 'props', pos: [x, 0.95, z + 0.025], w: 0.2, h: 0.4, seed: 84 + i, lod, bit: 'd20' }).cloth);
   // the arrow in flight while training (work): hidden between shots
-  { const AB = new C.Batch(K); AB.add(C.sweep(K, [[0, 0, -0.14], [0, 0, 0.14]], 0.005, { seg: 3, steps: 1 }), M.polished(), { color: C.col(K, 0xc8a878) }); AB.add(new T.ConeGeometry(0.01, 0.03, 4).rotateX(PI / 2), M.moonsilver(), { pos: [0, 0, 0.15] }); AB.flush({ bone: 'arrow', label: 'arrow' }); }
+  // (n-wing: three arrows, a little larger and fletched in the owner's colour, so a shot reads at the game camera; between
+  // shots each stays stuck in the butt, so a working yard has its target full of arrows)
+  if (lod < 2) for (const nm of ['arrow', 'arrow1', 'arrow2']) { const AB = new C.Batch(K); AB.add(C.sweep(K, [[0, 0, -0.17], [0, 0, 0.15]], 0.007, { seg: 3, steps: 1 }), M.polished(), { color: C.col(K, 0xd8b888) }); AB.add(new T.ConeGeometry(0.013, 0.04, 4).rotateX(PI / 2), M.moonsilver(), { pos: [0, 0, 0.17] });
+    if (lod === 0) for (const r of [0, PI / 2]) AB.add(new T.PlaneGeometry(0.035, 0.07).rotateX(PI / 2).rotateZ(r), M.dye('cloth'), { pos: [0, 0, -0.14] });
+    AB.flush({ bone: nm, label: 'arrow' }); }
+  // the archer: a hooded Court bowman in the owner's colour, drawing and loosing at the butt (seen only while it trains;
+  // not at LOD 2, where he would be a few pixels)
+  if (lod < 2) {
+    const AB = new C.Batch(K), cloak = M.dye('cloth'), skin = M.skin(), leather = M.leather();
+    AB.add(new T.ConeGeometry(0.075, 0.3, L(8, 6, 4), 1, true).translate(0, 0.15, 0), cloak, {});
+    AB.add(new T.CylinderGeometry(0.045, 0.06, 0.14, L(8, 6, 4)).translate(0, 0.32, 0), leather, { color: C.col(K, 0x6a5038) });
+    AB.add(new T.SphereGeometry(0.04, L(8, 6, 4), L(6, 4, 3)).translate(0, 0.43, 0.005), skin, { color: C.col(K, 0xe0c0a0) });
+    AB.add(new T.ConeGeometry(0.052, 0.12, L(8, 6, 4)).translate(0, 0.47, -0.01), cloak, {});
+    if (lod === 0) AB.add(new T.CylinderGeometry(0.025, 0.02, 0.16, 5).rotateX(0.35).translate(-0.03, 0.34, -0.06), leather, { color: C.col(K, 0x5a4030) });   // the quiver
+    AB.flush({ bone: 'archer', label: 'archer' });
+    // the bow arm: held out toward the butt, the bow upright in the hand
+    const BA = new C.Batch(K), pts = []; for (let j = 0; j <= 8; j++) { const t = j / 8, a = (t - 0.5) * 2.0; pts.push([0, Math.sin(a) * 0.17, 0.2 + Math.cos(a) * 0.05 - 0.05]); }
+    BA.add(C.sweep(K, [[0.03, 0.02, 0], [0.02, 0.02, 0.17]], 0.014, { seg: 4, steps: 1 }), cloak, {});
+    BA.add(C.sweep(K, pts, 0.008, { seg: L(4, 3), steps: L(8, 4) }), M.polished(), { color: C.col(K, 0x7a5434) });
+    if (lod < 2) BA.add(C.sweep(K, [pts[0], [0, 0, 0.1], pts[8]], 0.002, { seg: 3, steps: 2 }), M.cord ? M.cord() : M.polished(), { color: C.col(K, 0xe8e0d0) });
+    BA.flush({ bone: 'bowArm', label: 'archer bow' });
+  }
+  // straw thrown up at each hit, the hearth glowing through the rose window and the door, the hall's smoke
+  K.emit('dust', { bone: 'props', pos: [BUTT[0] - 0.05, 0.42, BUTT[2] - 0.05], rate: { work: 14, idle: 0 }, curve: { work: [0, 0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 0] }, life: 0.7, size: [0.03, 0.12], color: 0xd8c890, built: [1, 1], label: 'straw at the butt' });
+  K.light({ bone: 'rose', pos: [0, 0, 0.12], color: 0xffa040, size: 0.9, day: 0.45, night: 1.2, flicker: 0.35, when: 'work', built: [1, 1], label: 'hearth through the rose' });
+  K.light({ bone: 'props', pos: [ARCH.pos[0], 0.4, ARCH.pos[2]], color: 0xffe0a8, size: 0.5, day: 0, night: 0.8, when: 'work', built: [1, 1], label: 'archer lit' });
+  K.emit('smoke', { bone: 'spire', pos: [0, -0.15, -0.35], rate: { work: 1.6, idle: 0.3 }, built: [1, 1], damage: [0, 0.6], life: 3.5, size: [0.06, 0.35], speed: 0.15, rise: 0.15, color: 0x9a948a, label: 'hearth smoke' });
 
   // ---- damage: split bark bleeding sap (40%), a broken bough, litter and embers (20%)
   if (lod < 2) for (const [s, nm] of [[-1, 'L'], [1, 'R']]) C.sapSplit(K, { bone: 'trunk' + nm + '0', pos: [s * 0.12, 0.5, 0.02], rot: [0, s * PI / 2, 0], length: 0.3, width: 0.04, seed: 90 + (s > 0 ? 1 : 0), lod: lod + 1, bit: 'd60' });
@@ -341,7 +456,9 @@ export function build(K, { lod }) {
 }
 
 // ---------------------------------------------------------------- the motion
-const ARROW = { from: [0, 0.75, ZF + 0.1], to: [BUTT[0] - 0.12, 0.45, BUTT[2] - 0.04] };
+// (n-wing: shot from the archer's bow at the mark, no longer from the door)
+const ARROW = { from: [ARCH.pos[0] + Math.sin(ARCH.yaw) * 0.2, 0.33, ARCH.pos[2] + Math.cos(ARCH.yaw) * 0.2], to: [BUTT[0] - 0.08, 0.43, BUTT[2] - 0.03] };
+const pmod1 = (x) => x - Math.floor(x);
 export function pose(P, clip, phase) {
   const B = P.B, d = P.data, w = TAU * phase, tiny = 0.001;
   const hideGrowth = () => { B[d.growth.cocoon].scale.setScalar(tiny); B[d.growth.roots].scale.setScalar(tiny); };
@@ -367,9 +484,20 @@ export function pose(P, clip, phase) {
   for (const c of d.banners) C.clothPose(P, c, phase, clip === 'work' ? 0.7 : 0.5);
   for (const c of d.torn) C.clothPose(P, c, phase, 0.6);
   for (const c of d.pennant || []) C.clothPose(P, c, phase, 0.8);
-  // the arrow: from the door to the butt in the first quarter second of each work cycle, hidden otherwise
-  if (clip === 'work' && phase < 0.12) {
-    const t = phase / 0.12, a = ARROW.from, b = ARROW.to, x = lerp(a[0], b[0], t), z = lerp(a[2], b[2], t), y = lerp(a[1], b[1], t) + Math.sin(PI * t) * 0.12;
-    B.arrow.position.set(x, y, z); B.arrow.rotation.set(-Math.cos(PI * t) * 0.35, Math.atan2(b[0] - a[0], b[2] - a[2]), 0, 'YXZ'); B.arrow.scale.setScalar(1);
-  } else B.arrow.scale.setScalar(tiny);
+  // n-wing: while it trains, the archer at the mark draws and looses three times a cycle; each arrow flies to the butt in
+  // a twelfth of the cycle and stays in it until it is shot again (idle: the archer gone and the arrows with it)
+  const work = clip === 'work';
+  B.archer.scale.setScalar(work ? 1.3 : tiny);   // (a little larger than life, to read at the game camera)
+  const names = ['arrow', 'arrow1', 'arrow2'], a = ARROW.from, b = ARROW.to, yaw = Math.atan2(b[0] - a[0], b[2] - a[2]);
+  for (let i = 0; i < 3; i++) {
+    const A = B[names[i]]; if (!work) { A.scale.setScalar(tiny); continue; }
+    const k = pmod1(phase - i / 3), t = Math.min(1, k / 0.09), jit = [[0, 0], [0.05, -0.04], [-0.05, 0.03]][i];
+    const x = lerp(a[0], b[0] + jit[0], t) - (t >= 1 ? Math.sin(yaw) * 0.18 : 0), z = lerp(a[2], b[2], t) - (t >= 1 ? Math.cos(yaw) * 0.18 : 0), y = lerp(a[1], b[1] + jit[1], t) + Math.sin(PI * t) * 0.1;
+    A.position.set(x, y, z); A.rotation.set(-Math.cos(PI * t) * 0.3 * (t < 1 ? 1 : 0.4), yaw, 0, 'YXZ'); A.scale.setScalar(1.6);   // (larger than life: a shot must read at the game camera)
+  }
+  if (work) {
+    // the draw: the bow arm comes up level over the third before each shot, kicks at the loose, the body leans in
+    const k = pmod1(phase * 3), draw = k < 0.08 ? 1 - k / 0.08 : smooth((k - 0.35) / 0.6);
+    B.bowArm.rotation.set(-0.5 + draw * 0.5 + (k < 0.08 ? -0.15 : 0), 0, 0); B.archer.rotation.set(draw * 0.06, ARCH.yaw, 0);
+  }
 }

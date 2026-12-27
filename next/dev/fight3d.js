@@ -13,6 +13,9 @@
 // actors' root 'actors', the ground, the trees ...), with triangles, and the shadow pass's CPU time.
 //        [--modes off,on,lod2,hide] (what alternates: the budget off / on, every model at its coarsest level, no models)
 //        [--budget 1.0e6]  (a triangle budget other than the quality's own, to see the push at work at a small size) [--json out.json] [--shot out.png]
+//        [--query "a=1&b=2"]  (more of the page's address, e.g. ventlamps=0)
+//        [--yaw degrees] [--pitch degrees]  (the camera's turn, view3d/camera.js ?camyaw ?campitch: yaw 0 looks due north;
+//        the game's own when left out)
 // Pass at --size 1920x1080 for the target (60 frames a second with 200 units in view on a GTX 1080 class GPU).
 "use strict";
 const fs = require("fs"), path = require("path");
@@ -28,7 +31,7 @@ const N = +(o.n || 100), SECS = +(o.secs || 2), ROUNDS = +(o.rounds || 2), WINDO
 const pct = (v, p) => { const s = v.slice().sort((x, y) => x - y); return s.length ? s[Math.min(s.length - 1, Math.floor(s.length * p))] : 0; };
 
 (async () => {
-  const b = await startGame({ base: o.base || "http://localhost:8000/", query: "?view=3d", map: o.map || "CF", ais: 1,
+  const b = await startGame({ base: o.base || "http://localhost:8000/", query: "?view=3d" + (o.yaw != null ? "&camyaw=" + o.yaw : "") + (o.pitch != null ? "&campitch=" + o.pitch : "") + (o.query ? "&" + o.query : ""), map: o.map || "CF", ais: 1,
     faction: "concord", dev: true, size: o.size || "1280x720", port: +(o.port || 9301) });
   const ev = async (js) => JSON.parse(await b.eval(`JSON.stringify((() => { ${js} })())`));
   const out = { opts: o, windows: [], kinds: null };

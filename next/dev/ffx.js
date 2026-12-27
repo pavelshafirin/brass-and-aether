@@ -211,6 +211,9 @@ async function launch(opt = {}) {
       await send("input.performActions", { context: ctx, actions: [{ type: "pointer", id: "m", parameters: { pointerType: "mouse" },
         actions: [{ type: "pointerMove", x: Math.round(x1), y: Math.round(y1) }, { type: "pointerDown", button: 0 }, { type: "pointerMove", x: Math.round(x2), y: Math.round(y2), duration: 150 }, { type: "pointerUp", button: 0 }] }] });
     },
+    // raw WebDriver BiDi input sources (input.performActions), for what the helpers above do not cover: a held key, a
+    // middle-button drag, the wheel ({ type: "wheel", id: "w", actions: [{ type: "scroll", x, y, deltaX: 0, deltaY }] })
+    async act(sources) { await send("input.performActions", { context: ctx, actions: sources }); },
     async key(k) { await send("input.performActions", { context: ctx, actions: [{ type: "key", id: "k", actions: [{ type: "keyDown", value: k }, { type: "keyUp", value: k }] }] }); },
     async close() { try { await send("browser.close", {}); } catch (e) { } try { ws.close(); } catch (e) { } setTimeout(() => { try { ff.kill(); } catch (e) { } dropSlot(slot); }, 300); },
   };

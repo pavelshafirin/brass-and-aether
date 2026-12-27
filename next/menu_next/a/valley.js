@@ -6,6 +6,7 @@ import * as K from '../../view3d_demo/kit.js';
 import { builder, frame } from './build.js';
 import { SITE, riverX, riverW, WATER_Y } from './layout.js';
 import { halfBelowHigh } from './layout.js';
+import { makeDeadland } from './deadland.js';
 const THREE = K.THREE, M = K.M, TAU = Math.PI * 2;
 
 export function makeValley(ctx) {
@@ -94,6 +95,8 @@ export function makeValley(ctx) {
 
   B.build(group);
   ctx.scene.add(group);
+  // (the dead land on the Concord's side: its tips, ponds and timber, a group of its own in the scene)
+  makeDeadland(ctx);
   return { group, flag: { x: fp.x, y: fy + 3.3, z: fp.z, w: 1.25, h: 0.8, kind: 'side' }, scope, table: new THREE.Vector3(0, 0.43, 0.2).applyMatrix4(post) };
 }
 

@@ -378,8 +378,9 @@ it names the first tick, the entities or parts that differ and the fields with b
   only in a game with one human seat and no remote players (`game_spec`), never online.
 * **The development command**, for filming and testing units the computer players rarely build:
   `{c: "dev", give: {coal, aether}}` (capped at 100,000 a go), `{c: "dev", spawn: kind, n, x, y, owner}` (n up to 50,
-  any seat, at x, y in px, or without them 4 tiles right of and below that seat's town hall's centre; a boss only with `boss: true`) and `{c: "dev", research: id}`
-  (every tier at once). Sent like any command (`cmd({...})` on the page). It works only in a development game: the
+  any seat, at x, y in px, or without them 4 tiles right of and below that seat's town hall's centre; a boss only with `boss: true`), `{c: "dev", research: id}`
+  (every tier at once), `{c: "dev", ai: false}` (the computer players stand down; `true` wakes them) and `{c: "dev", as: seat, cmd: {...}}`
+  (an ordinary command given as another seat: how a test stages a fight the computer player would walk away from). Sent like any command (`cmd({...})` on the page). It works only in a development game: the
   start message asks for it (`{t: "start", dev: true}`, `node dev/play.js --dev`), and the server grants it itself
   (`game_spec`) only to a room with exactly one human seat and no remote players, never a tutorial; the Game takes it
   as `opts.dev` and accepts the command from that one human seat (`dev_cmd`). Everything else, a guest's, a second
@@ -415,7 +416,7 @@ it names the first tick, the entities or parts that differ and the fields with b
   add it to `snapshot()` sparingly (each player's own worker makes them, up to 30 a second, and hands them to its
   page; a snapshot only reads the game, see Determinism). An entity is `[id, kind, owner, x, y, hp, face, fl, extra,
   det, tface, ab, tgt]`. What the art (both views) reads for aiming and variants:
-  * `tface`: the turret's heading, for kinds with `turret` or `fireOnMove` (the Gun Wagon, the Walker). `tgt` (the
+  * `tface`: the turret's heading, for kinds with `turret` or `fireOnMove` (the Gun Wagon, the Ironclad). `tgt` (the
     page's `e.tgt`): the main gun's target id, for kinds drawn aiming (a turret, several guns, an anti-air gun); the
     3D view takes the barrels' pitch from it, with its own flight heights (`FLY` in `view3d/actors.js`).
   * Kinds with several guns (`weapons`: the Landship, the Cinder Colossus): `ab.wa` each mount's heading relative to
@@ -433,7 +434,7 @@ it names the first tick, the entities or parts that differ and the fields with b
     applying deltas ends up with exactly the entities of one applying whole snapshots.
   * Buildings: `extra.q` what the queue is making, `[kind, % done]`, the one in hand first (units, research, the
     Slipway's Landship: what to show in a Foundry's cradle or on the slipway); `extra.cv = [kind, % done]` a refit or
-    conversion under way (Foundry to Heavy Foundry, Gatling to Cannon Tower, Eyrie to Moonlit Roost); `extra.p` %
+    conversion under way (Foundry to Heavy Foundry, Gatling to Cannon Tower, Skyroot Eyrie to Moonlit Eyrie); `extra.p` %
     built while under construction; `extra.r` the rally point.
 * **Tracks in the snow** (snow maps only). The sim keeps, per tile, the last mark of a ground unit (tick, owner,
   heading, style, size, wear, where in the tile). The server adds `snap.tr = g.track_cells(i)` to each player's own

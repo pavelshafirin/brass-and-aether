@@ -3,13 +3,16 @@
 // lines across the yards, and the pools of lamplight the street and house lamps throw on the setts (additive discs,
 // stronger as night comes, so a wet street shines). All static: merged by material (merge.js) into a few draw calls.
 import * as THREE from 'three';
-import { mergeStatic } from './merge.js';
+import { mergeStaticSliced } from './merge.js';
 import { bakeTex } from './bake.js';
 import { mergeGeometries, mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js';
 import { riverX, riverW, SITE, WATER_Y } from './layout.js';
 import { PAVE, SHELF, FRONT } from './streets.js';
 
-export function makeFurnish(ctx, city) {
+// (async: between its parts, whenever 40 ms have gone, the page gets a frame; the menu's interface is up meanwhile)
+export async function makeFurnish(ctx, city) {
+  const pause = () => new Promise((r) => requestAnimationFrame(() => setTimeout(r, 0)));
+  let tS = performance.now(); const slice = async () => { if (performance.now() - tS > 40) { await pause(); tS = performance.now(); } };
   const { heightAt: H } = ctx, group = new THREE.Group(); group.name = 'furnish';
   const R = rng(321);
   const stone = new THREE.MeshStandardMaterial({ color: 0x6d675e, roughness: 0.88 }), kerb = new THREE.MeshStandardMaterial({ color: 0x7a746a, roughness: 0.8 });
@@ -44,6 +47,7 @@ export function makeFurnish(ctx, city) {
   // every row on a plinth of dressed stone down to the ground (the street is levelled, the hill under the back is
   // not), a step at the front; behind it the yards: a back wall with a gate, party walls between the houses, and in
   // each yard a privy or a coal store against the back wall
+  await slice();
   for (const r of city.rows) {
     if (!r.hx) continue; const c = Math.cos(r.yaw), sn = Math.sin(r.yaw), P = (u, v) => [r.x + u * c + v * sn, r.z - u * sn + v * c];
     const y0 = r.y + 0.03, foot = Math.min(r.lo, y0) - 0.35, ph = y0 + 0.1 - foot;
@@ -67,6 +71,7 @@ export function makeFurnish(ctx, city) {
   }
   // retaining walls: each street stands on a shelf cut into the hill (streets.js); where the shelf ends, a wall of
   // rough stone holds the bank above it, or drops to the bank below, so the hill steps up in walls, not in raw slopes
+  await slice();
   for (const S of city.streets || []) { if (S.flat) continue;
     for (let i = 0; i < S.pts.length; i += 2) { const p = S.pts[i], nx = p.tz, nz = -p.tx;
       for (const sd of [-1, 1]) { const x = p.x + sd * nx * (SHELF + 0.15), z = p.z + sd * nz * (SHELF + 0.15), yb = H(p.x + sd * nx * (SHELF + 1.3), p.z + sd * nz * (SHELF + 1.3));
@@ -85,12 +90,14 @@ export function makeFurnish(ctx, city) {
         const cc = new THREE.Color().setHSL(0.08 + R() * 0.05, 0.1 + R() * 0.08, 0.07 + R() * 0.06), n = o.geometry.attributes.position.count, col = new Float32Array(n * 3); for (let q = 0; q < n; q++) col.set([cc.r, cc.g, cc.b], q * 3); o.geometry.setAttribute('color', new THREE.BufferAttribute(col, 3)); }
       const co = box(dryM, 0.1, 0.16, 0.3, x, g + 0.47, z, yaw + Math.PI / 2 + (R() - 0.5) * 0.3, false); const n = co.geometry.attributes.position.count, cc2 = new THREE.Color().setHSL(0.09, 0.1, 0.05 + R() * 0.03), col = new Float32Array(n * 3); for (let q = 0; q < n; q++) col.set([cc2.r, cc2.g, cc2.b], q * 3); co.geometry.setAttribute('color', new THREE.BufferAttribute(col, 3)); } } };
   const railX = (z) => { const r = ctx.PATHS && ctx.PATHS.rail; if (!r) return -11; let b = r[0]; for (const p of r) if (Math.abs(p.z - z) < Math.abs(b.z - z)) b = p; return b.x; };
+  await slice();
   { const line = []; for (let z = -60; z <= 100; z += 2) { if (Math.abs(z - SITE.bridge.z) < 6 || Math.abs(z - SITE.pithead.z) < 9) { if (line.length > 1) dry(line); line.length = 0; continue; } line.push([railX(z) + 2.6, z]); } if (line.length > 1) dry(line); }
   // the goods siding beside the main line below the pithead: sleepers and rails (city.js puts the wagons and the coal on it)
   for (let z = -52; z <= -36; z += 0.45) { const x = railX(z) - 2.3; box(wood, 1.0, 0.06, 0.16, x, H(x, z) + 0.03, z, 0, false); }
   for (const sd of [-0.3, 0.3]) for (let z = -52; z < -36; z += 1) { const x = railX(z + 0.5) - 2.3 + sd; box(iron, 0.05, 0.07, 1.0, x, H(x, z + 0.5) + 0.09, z + 0.5, 0, false); }
   for (const z of [-64, -44, 46, 62, 84]) { const x0 = railX(z) - 2.4, pts = []; for (let x = x0; x > x0 - 9; x -= 1.5) pts.push([x, z + (R() - 0.5) * 0.4]); dry(pts); }
   // the allotments' fences: posts and two rails round each plot (ground.js chose them), a gap for the gate
+  await slice();
   for (const a of city.allot || []) { const c = Math.cos(a.yaw), sn = Math.sin(a.yaw), P = (u, v) => [a.x + u * c + v * sn, a.z - u * sn + v * c];
     const edge = [[-a.w / 2, -a.d / 2], [a.w / 2, -a.d / 2], [a.w / 2, a.d / 2], [-a.w / 2, a.d / 2], [-a.w / 2, -a.d / 2]];
     for (let e = 0; e < 4; e++) { const [u0, v0] = edge[e], [u1, v1] = edge[e + 1], L = Math.hypot(u1 - u0, v1 - v0);
@@ -101,6 +108,7 @@ export function makeFurnish(ctx, city) {
   // cuttings): too steep to graze or build on, not so steep it is bare rock. Each clump a lumpy mound of small facets,
   // gorse dark green flecked with yellow flower, bramble darker and redder; instanced, two draw calls for thousands,
   // drawn at every distance (a bare slope reads as unfinished)
+  await slice();
   { const built = new Set(); for (const r of city.rows) for (let dx = -3; dx <= 3; dx++) for (let dz = -3; dz <= 3; dz++) built.add(Math.round(r.x / 1.4 + dx) + ',' + Math.round(r.z / 1.4 + dz));
     // (in clusters: a seed where the bank is broken, then a handful of clumps round it; more along the drystone walls,
     // where the plough never went; none on a footpath)
@@ -144,6 +152,7 @@ export function makeFurnish(ctx, city) {
   // on its legs, a horse trough of stone with water in it, a coal hole's iron lid; and cats on the yard walls behind
   const water = new THREE.MeshStandardMaterial({ color: 0x1a2228, roughness: 0.05, metalness: 0.2 }), fur = new THREE.MeshStandardMaterial({ color: 0x1c1a18, roughness: 1 });
   const cylA = (m, r0, r1, h, x, y, z) => { const o = new THREE.Mesh(new THREE.CylinderGeometry(r0, r1, h, 10), m); o.position.set(x, y, z); o.castShadow = true; o.receiveShadow = true; group.add(o); return o; };
+  await slice();
   for (const r of city.rows) { if (!r.hx || !r.street) continue; const c = Math.cos(r.yaw), sn = Math.sin(r.yaw), P = (u, v) => [r.x + u * c + v * sn, r.z - u * sn + v * c], y = r.y + 0.03, q = R();
     if (q < 0.14) { for (let k = 0; k < 2 + (R() * 3 | 0); k++) { const [x, z] = P(-r.hx * 0.6 + k * 0.22, r.hz + 0.35 + (k % 2) * 0.05); cylA(wood, 0.085, 0.075, 0.24, x, y + 0.12, z); cylA(iron, 0.088, 0.088, 0.02, x, y + 0.18, z); cylA(iron, 0.082, 0.082, 0.02, x, y + 0.05, z); } }
     else if (q < 0.24) { const [x, z] = P(r.hx * 0.3, r.hz + 0.45); box(wood, 0.32, 0.12, 0.5, x, y + 0.2, z, r.yaw + 0.3).rotation.x = -0.25; for (const sd of [-1, 1]) { const w = new THREE.Mesh(new THREE.TorusGeometry(0.12, 0.015, 4, 12), wood); const [wx, wz] = P(r.hx * 0.3 + sd * 0.19, r.hz + 0.45); w.position.set(wx, y + 0.12, wz); w.rotation.y = r.yaw + 0.3 + Math.PI / 2; group.add(w); } }
@@ -154,6 +163,7 @@ export function makeFurnish(ctx, city) {
   if (ctx.smoke) { let n = 0; for (const r of city.rows) { if (!r.street || n > 14 || R() > 0.06) continue; n++; const v = r.hz + PAVE + 0.9, x = r.x + v * Math.sin(r.yaw), z = r.z + v * Math.cos(r.yaw);
     box(iron, 0.3, 0.02, 0.3, x, H(x, z) + 0.01, z, r.yaw, false); ctx.smoke.add(x, H(x, z) + 0.05, z, { rate: 1.6, life: 3.5, rise: 0.25, size: [0.12, 0.9], spread: 0.15, dark: 0, alpha: 0.1 }); } }
   // kerbs: a line of dressed stones along the outer edge of each row's pavement, a step down to the cobbles
+  await slice();
   for (const r of city.rows) {
     if (!r.hx) continue; const c = Math.cos(r.yaw), s = Math.sin(r.yaw), v = r.hz + PAVE;
     for (let u = -r.hx; u < r.hx; u += 0.62) { const x = r.x + (u + 0.31) * c + v * s, z = r.z - (u + 0.31) * s + v * c; box(kerb, 0.6, 0.12, 0.16, x, H(x, z) + 0.02, z, r.yaw, false); }
@@ -177,6 +187,7 @@ export function makeFurnish(ctx, city) {
   // the quay: a dressed-stone wall following the water's edge from below the water to the apron (land.js levels it),
   // a coping of big stones on top, iron rings let into the face, bollards along the edge, a flight of steps down to the
   // water, and what lies about on a working quay: barrels, crates, a coil of rope; a barge moored below
+  await slice();
   { const qy = WATER_Y + 1.15, edge = (z) => riverX(z) - riverW(z) + 0.05;
     for (let z = 6; z < 44; z += 0.5) { const x0 = edge(z), x1 = edge(z + 0.5), L = Math.hypot(x1 - x0, 0.5), yaw = Math.atan2(x1 - x0, 0.5), x = (x0 + x1) / 2, zz = z + 0.25;
       if (Math.abs(zz - 31) < 0.8) { for (let k = 0; k < 6; k++) box(plinthM, 0.25, qy - WATER_Y + 0.4 - k * 0.22, L + 0.02, x + 0.15 + k * 0.25, (qy + WATER_Y - 1.2) / 2 - k * 0.11, zz, yaw); continue; }   // (the steps)
@@ -198,6 +209,7 @@ export function makeFurnish(ctx, city) {
     for (let k = 0; k < 6; k++) { const x = C.x - 11.6, z = C.z - 9.5 + k * 1.4; box(wood, 0.06, 0.6, 0.06, x, H(x, z) + 0.3, z); }
     box(wood, 0.015, 0.015, 7.0, C.x - 11.6, H(C.x - 11.6, C.z - 6) + 0.55, C.z - 6, 0, false);
   }
+  await slice();
   // ---- the shops and the washing: hundreds of small things, so built straight into one vertex-coloured mesh (one draw
   // call and one shadow call for all of them) rather than as meshes to be merged. vbox(colour, w, h, d, x, y, z, yaw,
   // tilt): a box turned by yaw, then tipped by tilt about its own x.
@@ -208,6 +220,7 @@ export function makeFurnish(ctx, city) {
   // the shops: over each shop window a canvas awning in the shop's colours, let down against the low sun, and the
   // shop's goods out on the pavement under it: crates of apples, cabbages and potatoes, a sack, a barrel, a board.
   // (Units: a figure is 0.74 tall; the rows are drawn at 1.15, so their storey is 0.92 x 1.15.)
+  await slice();
   { const SC = 1.15, GRs = 0.92 * SC, AW = [[0x7a2a22, 0xd8cfb8], [0x2c4a32, 0xd8cfb8], [0x3a5a8c, 0xe0d8c0], [0x6a5a2a, 0xd8cfb8], [0x4a2a40, 0xd8cfb8]];
     const PRODUCE = [0x9a2a1e, 0x5a7a2a, 0xa88a52, 0xc8701e, 0x6a3a5a, 0xb8a040], WOOD = 0x4a3a28, IRON = 0x24221f;
     for (const r of city.rows || []) { if (r.kind !== 'shops') continue;
@@ -234,6 +247,7 @@ export function makeFurnish(ctx, city) {
   }
   // the washing across the hill streets: a line from an upper window to the one opposite, sagging, with shirts, sheets
   // and smalls pegged out; every few houses along each street
+  await slice();
   { const WC = [0xe8e2d4, 0xd8d0c0, 0xc8d4dc, 0x9aa8c0, 0xb84a3a, 0xe0d0a0, 0x7a8a6a];
     for (const S of city.streets || []) { if (!S.pts || S.pts.length < 8) continue;
       for (let i0 = 6; i0 < S.pts.length - 6; i0 += 10 + Math.floor(R() * 6)) { if (R() < 0.15) continue; const p = S.pts[i0], tx = p.tx, tz = p.tz, half = FRONT - 0.05, h = p.y + (0.92 + 0.45) * 1.15 + R() * 0.2;
@@ -243,7 +257,8 @@ export function makeFurnish(ctx, city) {
         for (let f = 0.12; f < 0.88; f += 0.1 + R() * 0.06) { const w = 0.1 + R() * 0.16, [x, y, z] = at(f + w / L / 2), hh = 0.12 + R() * 0.18; vbox(WC[(R() * WC.length) | 0], w, hh, 0.006, x, y - hh / 2, z, yaw + Math.PI / 2 + (R() - 0.5) * 0.2); f += w / L; }
       } } }
   if (VG.length) { const m = new THREE.Mesh(mergeGeometries(VG, false), new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.9, vertexColors: true, side: THREE.DoubleSide })); m.castShadow = m.receiveShadow = true; m.name = 'street things'; group.add(m); }
-  const res = mergeStatic(group);
+  const res = await mergeStaticSliced(group, [], pause);
+  await slice();
   // ---- pools of light on the ground: under every lamp low enough to throw one (small and warm, brightest under the
   // lamp), under each lit ground-floor window a faint spill on the pavement, and (ctx.lightPools) whatever else asks
   // for one: moonlight through a gap in the wood. Additive, stronger as night comes; x y z size, then r g b strength.

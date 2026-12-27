@@ -2,7 +2,7 @@
 // The Field Surgeon of the Brass Concord (view3d/roster/concord.md, "Field Surgeon", G.5 [FIG-T], G.7's period rule):
 // heals infantry, 8 a second, with the aether injector. Not a fighter: no gun. Read from the game camera: the only
 // figure in a long off-white coat (to the knee, swinging on the rig's skirt bones), a low white surgeon's cap with a
-// red cross, a team-colour armband and collar, the brown satchel at the right hip on a strap across the chest, and in
+// red cross, a short cape over the shoulders in the team colour, a team-colour armband and collar, the brown satchel at the right hip on a strap across the chest, and in
 // the right hand the brass injector with its green-lit vial.
 //
 // The body: one painted skin (view3d/parts/skin_figure.js on the human_body base, dressed by skin_dress.js),
@@ -24,6 +24,7 @@ import * as SF from '../parts/skin_figure.js';
 import * as SD from '../parts/skin_dress.js';
 import * as BODY from '../parts/body.js';
 import { mats } from '../parts/concord.js';
+import { hunterCape } from '../parts/court_hunt.js';
 
 const PI = Math.PI;
 const KIND = 'surgeon';
@@ -83,6 +84,12 @@ export function build(K, { lod, options = {} }) {
   // the long coat's skirt, on the rig's skirt bones (a long coat cannot be the skin: it hangs between the legs)
   BODY.skirt(F, { mat: coat, len: 0.2, flare: 0.04 });
   K.bone('bulb', { parent: 'prop_R' });
+  // the tippet made a short cape (26 Dec, when the ring under units went: painted on the shoulders it was a thin band
+  // the game camera barely saw): the nursing sisters' pelerine in the owner's colour, lined with the coat's linen,
+  // over the shoulders to the upper arm and open at the front, so from above the medic is a white cap in a ring of
+  // his colour over a white coat. (court_hunt.js's cape, its hem cut straight; it rides the chest)
+  hunterCape(F, { len: 0.16, span: 160, off: 0.022, drop: 0.012, spread: 0.18, rag: 0, curve: 0.35, cols: 11, folds: 3, foldAmp: 0.006,
+    zones: [{ u0: -1, u1: 1, t0: 0, t1: 1, mat: TC }], lining: lod < 2 ? coat : undefined, seed: 4, label: 'tippet' });
 
   // ---- the cap: low, round, soft white linen, a little fuller at the crown, a red cross on the front (TC band at LOD 0/1)
   const R = SD.headRing(FG), hh = 0.11;
@@ -94,8 +101,11 @@ export function build(K, { lod, options = {} }) {
   if (lod < 2) K.mesh(K.cyl(1, 1, 0.12 * hh, seg, true), TC, { ...cap, pos: [0, cy + 0.07 * hh, cz], scale: [rx * 1.02, 1, rz * 1.02] });
   // the cross on the front of the crown
   const fz = cz + rz * 1.04, fy = cy + 0.32 * hh;
-  K.mesh(K.box(0.05 * hh, 0.16 * hh, 0.02 * hh, 0), red, { ...cap, pos: [0, fy, fz], rot: [-0.12, 0, 0] });
-  K.mesh(K.box(0.16 * hh, 0.05 * hh, 0.02 * hh, 0), red, { ...cap, pos: [0, fy, fz], rot: [-0.12, 0, 0] });
+  // (not at LOD 2, where it is under a pixel: its triangles went to the tippet)
+  if (lod < 2) {
+    K.mesh(K.box(0.05 * hh, 0.16 * hh, 0.02 * hh, 0), red, { ...cap, pos: [0, fy, fz], rot: [-0.12, 0, 0] });
+    K.mesh(K.box(0.16 * hh, 0.05 * hh, 0.02 * hh, 0), red, { ...cap, pos: [0, fy, fz], rot: [-0.12, 0, 0] });
+  }
   // spectacles: two wire rims before the eyes (LOD 0)
   if (L0) {
     const e = SD.eyeAt(FG), ez = e[2] + 0.006;
@@ -152,4 +162,7 @@ export function pose(P, clip, phase) {
   // the bulb squeezed flat on the rig's pump (events().bulb, 0..1)
   const b = P.B.bulb;
   if (b) { const k = H.events(rc, phase, P0).bulb || 0; b.scale.set(1 + 0.25 * k, 1 - 0.45 * k, 1); }
+  // (26 Dec, the owner: weapons a bit bigger and thicker so they read) the weapon drawn larger: its bone scaled about the
+  // right hand's grip, a quarter larger all round (one hand holds it, at the scaling's centre)
+  if (P.B.prop_R) P.B.prop_R.scale.set(1.25, 1.25, 1.25);
 }

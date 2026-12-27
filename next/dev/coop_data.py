@@ -31,17 +31,30 @@ UNITS = {
                  "speed": 0.55, "radius": 2.4, "dmg": 110, "splash": 2.0, "bonus": {"structure": 230}, "range": 12, "cd": 4.2, "sight": 20, "elevated": True,
                  "tags": ["mech", "heavy", "rail"], "hotkey": "", "weapon": "cannon", "targets": "ground", "ap": "light", "apCore": 0.6, "antiBuilding": True,
                  "turret": True, "turretTurn": 0.9, "armoredAsBuilding": True, "unpushable": True, "rail": True, "boss": True,
+                 # the base armament first; then the modules the SiegeDirector may bolt on for a game (coop_siege.js
+                 # section: SIEGE_MODULES, pick_modules), each weapon marked with its module and silent without it. The
+                 # weapons' order is fixed (the snapshot's ab.wa / wt / wf and the 3D model's aim channels follow it).
                  "weapons": [{"name": "Port Sponson", "weapon": "autocannon", "mount": [0.35, -1.15], "turret": 2.5, "rest": -1.5708, "range": 7, "dmg": 24, "splash": 0.5, "cd": 0.8, "targets": "ground", "ap": "light"},
                              {"name": "Starboard Sponson", "weapon": "autocannon", "mount": [0.35, 1.15], "turret": 2.5, "rest": 1.5708, "range": 7, "dmg": 24, "splash": 0.5, "cd": 0.8, "targets": "ground", "ap": "light"},
                              {"name": "Flak Battery", "weapon": "mg", "mount": [-1.5, 0], "turret": 4, "rest": 3.1416, "range": 8, "dmg": 12, "cd": 0.35, "targets": "both"},
                              {"name": "Port Furnace Vent", "weapon": "flame", "mount": [2.3, -0.3], "dir": -0.45, "arc": 0.8, "range": 3.2, "dmg": 8, "splash": 0.7, "bonus": {"infantry": 4, "plant": 5}, "cd": 0.4, "targets": "ground"},
-                             {"name": "Starboard Furnace Vent", "weapon": "flame", "mount": [2.3, 0.3], "dir": 0.45, "arc": 0.8, "range": 3.2, "dmg": 8, "splash": 0.7, "bonus": {"infantry": 4, "plant": 5}, "cd": 0.4, "targets": "ground"}],
-                 "desc": "The Cinder Combine's walking siege engine: a fortress on six iron legs carrying the Great Bombard, a mortar that throws shells the size of a cart at walls twelve tiles away. When it is finished it walks the Causeway to Bellwether Keep and does not stop.",
-                 "traits": ["Boss: walks the Causeway and cannot be stopped, only destroyed", "Armoured like a building: siege weapons hit it at full strength",
+                             {"name": "Starboard Furnace Vent", "weapon": "flame", "mount": [2.3, 0.3], "dir": 0.45, "arc": 0.8, "range": 3.2, "dmg": 8, "splash": 0.7, "bonus": {"infantry": 4, "plant": 5}, "cd": 0.4, "targets": "ground"},
+                             {"name": "Siege Mortars", "module": "mortars", "mode": "lob", "weapon": "mortar", "mount": [-1.95, 0.55], "turret": 1.2, "rest": 3.1416, "range": 21, "minRange": 7, "dmg": 120, "bonus": {"structure": 140}, "cd": 7.5, "salvo": 3, "gap": 0.45, "scatter": 0.6, "targets": "ground"},
+                             {"name": "Port Broadside Gun", "module": "skirts", "weapon": "broadside", "mount": [-0.55, -1.45], "dir": -1.5708, "arc": 1.0, "range": 8, "dmg": 55, "splash": 0.6, "bonus": {"mech": 45, "heavy": 35, "beast": 25}, "cd": 2.4, "targets": "ground", "ap": "full"},
+                             {"name": "Starboard Broadside Gun", "module": "skirts", "weapon": "broadside", "mount": [-0.55, 1.45], "dir": 1.5708, "arc": 1.0, "range": 8, "dmg": 55, "splash": 0.6, "bonus": {"mech": 45, "heavy": 35, "beast": 25}, "cd": 2.4, "targets": "ground", "ap": "full"},
+                             {"name": "Rocket Racks", "module": "rockets", "mode": "salvo", "weapon": "rocket", "mount": [-0.45, 0], "turret": 1.6, "rest": 0, "range": 16, "minRange": 4, "dmg": 30, "splash": 1.0, "cd": 10, "salvo": 12, "gap": 0.1, "spread": 2.4, "lock": 0.9, "need": 4, "targets": "ground", "ap": "light"},
+                             {"name": "Arc Coil", "module": "arc", "mode": "chain", "weapon": "arc", "mount": [-0.35, -0.95], "range": 6.5, "dmg": 55, "cd": 1.6, "jumps": 5, "jump": 3.2, "falloff": 0.85, "targets": "both", "ap": "full"}],
+                 # the modules that are not guns: the Heart Cage's ward (a barrier like the Behemoth's Bark Ward, the
+                 # level's SIEGE_LEVELS ward its strength) and the Blight Censer's miasma (a patch dropped behind and
+                 # beside the machine every `every` s: dps to the enemy on the ground inside, slowing them)
+                 "modules": {"skirts": {"hp": 0.35, "armor": 3}, "ward": {"duration": 4, "cooldown": 8},
+                             "censer": {"every": 1.6, "radius": 2.6, "duration": 9, "dps": 26, "slow": 0.8}},
+                 "desc": "The Cinder Combine's siege engine: a fortress of riveted plate and furnaces on four great track units, carrying the Great Bombard, a siege gun that throws shells the size of a cart at walls twelve tiles away. When it is finished it drives the Causeway to Bellwether Keep and does not stop.",
+                 "traits": ["Boss: drives the Causeway and cannot be stopped, only destroyed", "Armoured like a building: siege weapons hit it at full strength",
                             "Great Bombard: long-range shells, double damage to buildings", "Autocannon sponsons either side, furnace vents at the prow, a flak battery aft"]},
     "hauler": {"name": "Cinder Hauler", "faction": "syndicate", "cost": [200, 100], "supply": 4, "time": 1, "hp": 700, "armor": 4,
                "speed": 1.5, "radius": 1.25, "dmg": 0, "sight": 7, "tags": ["mech", "heavy", "rail"], "hotkey": "", "armoredAsBuilding": True, "unpushable": True, "rail": True,
-               "desc": "A tracked steam hauler on the Combine's supply roads, carrying parts and powder from its quarries to the Colossus. Each one that gets through makes the machine stronger.",
+               "desc": "A tracked steam hauler on the Combine's supply roads, carrying parts and powder from its quarries to the Colossus. Its cargo is bound for the Cinderworks.",
                "traits": ["Unarmed", "Keeps to its road: cannot be stopped or pushed, only destroyed"]},
 }
 BLDS = {
@@ -54,13 +67,13 @@ BLDS = {
                "desc": "The Cinderworks' great gantry, where the Combine is riveting together its Colossus. Too deep inside the works to reach: spoil its supplies instead."},
     "rangefinder": {"name": "Ranging Tower", "faction": "syndicate", "cost": [300, 200], "time": 1, "hp": 1500, "armor": 4, "size": 3, "sight": 14, "detect": 8,
                     "buildable": False, "hotkey": "",
-                    "desc": "A tall optical tower whose spotters are taking the range of Bellwether Keep for the Great Bombard. Left standing long enough, the Colossus opens fire on the Keep's guns from beyond their reach."},
+                    "desc": "A tall optical tower whose spotters are taking the range of Bellwether Keep."},
     "siphon": {"name": "Aether Siphon", "faction": "syndicate", "cost": [300, 300], "time": 1, "hp": 1700, "armor": 4, "size": 3, "sight": 8,
                "buildable": False, "hotkey": "",
-               "desc": "A drilling rig sunk into a hot aether spring, filling cells for the Colossus's ward. Left to fill them, the machine walks into battle behind a shield that soaks up shells."},
+               "desc": "A drilling rig sunk into a hot aether spring, filling cells with aether for the Cinderworks."},
     "warcamp": {"name": "Forward Camp", "faction": "syndicate", "cost": [0, 0], "time": 45, "hp": 1800, "armor": 3, "size": 4, "sight": 10,
                 "buildable": False, "hotkey": "",
-                "desc": "A Combine war camp of tents, a field forge and a muster yard. While it stands it gathers a war band, which joins the final attack on the Keep."},
+                "desc": "A Combine war camp of tents, a field forge and a muster yard. While it stands it gathers a war band."},
     "citadel": {"name": "Bellwether Keep", "faction": "neutral", "cost": [0, 0], "time": 1, "hp": 8000, "armor": 6, "size": 6, "sight": 12, "detect": 10,
                 "dmg": 30, "bonus": {"mech": 12}, "range": 9, "cd": 1.6, "weapon": "cannon", "targets": "ground", "ap": "light", "turn": 1.6,
                 "buildable": False, "hotkey": "",

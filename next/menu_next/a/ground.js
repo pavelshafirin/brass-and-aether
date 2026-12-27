@@ -6,7 +6,7 @@
 // stands (puddles, ruts). land.js blends them over its grass, dirt and rock, bump-maps the result from the blended
 // height and lets puddles go glassy, so the sky and the lamps show in them.
 import * as THREE from 'three';
-import { riverX, riverW, crestX, SITE, COURT_GLADES } from './layout.js';
+import { riverX, riverW, crestX, SITE, COURT_GLADES, STAGES, HEAPS, PONDS, COURT_VIEW_OPEN } from './layout.js';
 import { CARRIAGE, PAVE, CROSS } from './streets.js';
 
 export const GX0 = -114, GX1 = 58, GZ0 = -120, GZ1 = 92, GRES = 4;
@@ -153,6 +153,34 @@ export function paintGround(M, { city, giants, rng, PATHS }) {
     for (const dx of [-4.1, 0, 4.1, 8.2]) { wet.globalAlpha = 0.4; wet.lineWidth = 0.7; wet.beginPath(); wet.moveTo(C.x + dx, C.z - 14); wet.lineTo(C.x + dx + (R() - 0.5), C.z - 2); wet.stroke(); wet.globalAlpha = 1; } }
   // the works: cinder and black grit over the yards, between the stacks, round the coal heaps
   blur(cin, 1.4); cin.fillRect(-62, -40, 26, 30); blur(cin, 0);
+  // The dead land: the Concord eating the country. The valley floor under its cliff, once wood and meadow down to the
+  // river, is cinder, slag grit and bare trodden earth now, oil-dark where the carts stand, water lying in the ruts and
+  // in stagnant pools; only a ragged fringe of sickly grass is left along the water, facing the living wood across it.
+  // On the ridge the soot spreads out from the works, round the airfield and over the proving ground, and the open
+  // ground between the rows is trodden bare in drifts. (deadland.js puts the heaps, ponds, stumps and timber on it.)
+  { const R2 = rng, foot = (z) => crestX(z) + 4.2, edge = (z) => riverX(z) - riverW(z) - 1.4 - 1.3 * (0.5 + 0.5 * Math.sin(z * 0.37 + 1.1)) - 0.8 * (0.5 + 0.5 * Math.sin(z * 0.91));
+    const pts = []; for (let z = -104; z <= 74; z += 1) pts.push([foot(z), z]); for (let z = 74; z >= -104; z -= 1) pts.push([edge(z), z]);
+    blur(cin, 1.1); cin.globalAlpha = 0.78; poly(cin, pts); cin.globalAlpha = 1; blur(cin, 0);
+    // (bare earth and oily mud in drifts through it, so it is never one black; grass left in sick patches here and there)
+    for (let i = 0; i < 520; i++) { const z = -104 + R2() * 178, x = foot(z) + R2() * (edge(z) - foot(z)), r = 0.6 + R2() * 2.6;
+      if (Math.hypot(x - SITE.knoll.x, z - SITE.knoll.z) < 4) continue;
+      const k = R2(); if (k < 0.45) { blur(mud, 0.6); disc(mud, x, z, r, 0.35 + R2() * 0.45); blur(mud, 0); }
+      else if (k < 0.62) { cin.globalCompositeOperation = 'destination-out'; blur(cin, 0.8); disc(cin, x, z, r * 0.8, 0.5 + R2() * 0.3); blur(cin, 0); cin.globalCompositeOperation = 'source-over'; }
+      else { blur(cin, 0.5); disc(cin, x, z, r * 0.7, 0.5); blur(cin, 0); } }
+    // standing water: in the ruts and the low ground, and round the slag tips' feet
+    for (let i = 0; i < 90; i++) { const z = -100 + R2() * 170, x = foot(z) + 1 + R2() * (edge(z) - foot(z) - 2); blur(wet, 0.1); disc(wet, x, z, 0.2 + R2() * 0.7, 0.55 + R2() * 0.4); blur(wet, 0); }
+    // cart tracks: from the foot of the incline and of the cliff road out to the line and down the floor, each two ruts
+    for (const tr of [[[-15, -27], [-12.5, -34], [-11.8, -48], [-12.4, -62], [-13.5, -80]], [[-15, -25], [-12, -14], [-13.6, 0], [-14.8, 12], [-15.5, 20]], [[-14.5, 23], [-12, 34], [-12.8, 50], [-11, 66]]]) {
+      for (const sd of [-0.45, 0.45]) { const rut = tr.map(([x, z], i) => { const n = tr[Math.min(i + 1, tr.length - 1)], q = tr[Math.max(i - 1, 0)], dx = n[0] - q[0], dz = n[1] - q[1], L = Math.hypot(dx, dz) || 1; return [x - dz / L * sd, z + dx / L * sd]; });
+        blur(mud, 0.1); line(mud, rut, 0.3, 0.95); blur(mud, 0); blur(wet, 0.06); line(wet, rut, 0.12, 0.45); blur(wet, 0); } }
+    // round the tips, black grit washed out over the ground; round the ponds, oily mud and a soaked rim
+    for (const [x, z, r] of HEAPS) { blur(cin, 1.2); disc(cin, x, z, r * 1.35, 0.9); blur(cin, 0); blur(wet, 0.3); disc(wet, x + r * 0.9, z + r * 0.3, r * 0.25, 0.5); blur(wet, 0); }
+    for (const [x, z, r] of PONDS) { blur(mud, 0.6); disc(mud, x, z, r * 1.5, 0.85); blur(mud, 0); blur(wet, 0.4); disc(wet, x, z, r * 1.15, 0.7); blur(wet, 0); }
+    // on the ridge: soot drifting out from the works and the airfield, the proving ground's cinder, the open ground
+    // between the rows trodden bare in patches
+    for (const [x, z, r, a] of [[-49, -25, 22, 0.5], [-44, -47, 12, 0.45], [-40, -63, 10, 0.75], [-36, -78, 9, 0.4], [-30, -8, 8, 0.35]]) { blur(cin, 2.2); disc(cin, x, z, r, a); blur(cin, 0); }
+    for (let i = 0; i < 160; i++) { const x = -104 + R2() * 78, z = -96 + R2() * 170; if (x > crestX(z) - 1) continue; blur(mud, 0.9); disc(mud, x, z, 0.8 + R2() * 2.2, 0.25 + R2() * 0.3); blur(mud, 0);
+      if (R2() < 0.35) { blur(cin, 0.9); disc(cin, x + (R2() - 0.5) * 3, z + (R2() - 0.5) * 3, 0.6 + R2() * 1.6, 0.3 + R2() * 0.3); blur(cin, 0); } } }
   // puddles in the streets and ruts along the road and the high street
   // puddles in the carriageways, where the cobbles have sunk (and in the gutters by the kerb)
   for (let i = 0; i < 140; i++) { const r = city.rows[(R() * city.rows.length) | 0]; if (!r || !r.street) continue; const u = (R() - 0.5) * 2 * r.hx, v = r.hz + PAVE + (R() < 0.4 ? 0.2 : 0.3 + R() * 2 * CARRIAGE), c = Math.cos(r.yaw), sn = Math.sin(r.yaw);
@@ -167,9 +195,11 @@ export function paintGround(M, { city, giants, rng, PATHS }) {
   // clearing and the open way between them that the Court's home looks along), litter only in drifts at their edges
   { const e = SITE.courtEye, t = SITE.courtLook, dx = t.x - e.x, dz = t.z - e.z, L = Math.hypot(dx, dz), ux = dx / L, uz = dz / L, at = (u, v) => [e.x + ux * u - uz * v, e.z + uz * u + ux * v];
     lit.globalCompositeOperation = 'destination-out'; blur(lit, 1.6); lit.globalAlpha = 0.9;
-    poly(lit, [at(3, 1.5), at(34, 1.2 + 34 * 0.45), at(34, -1.2 - 34 * 0.45), at(3, -1.5)]);
+    if (COURT_VIEW_OPEN) poly(lit, [at(3, 1.5), at(34, 1.2 + 34 * 0.45), at(34, -1.2 - 34 * 0.45), at(3, -1.5)]);
     disc(lit, SITE.moonwell.x, SITE.moonwell.z, 6, 0.85); disc(lit, SITE.grove.x - 4, SITE.grove.z + 2, 7, 0.8);
     for (const [gx, gz, gr] of COURT_GLADES) disc(lit, gx, gz, gr * 0.8, 0.8);
+    // (and the Court's Codex stage: moss round its dais, the glade open down to the water)
+    { const st = STAGES.court; disc(lit, st.x, st.z, st.r * 0.9, 0.9); line(lit, [[st.x, st.z], [st.x + Math.sin(st.az) * 14, st.z + Math.cos(st.az) * 14]], 5, 0.6); }
     lit.globalAlpha = 1; blur(lit, 0); lit.globalCompositeOperation = 'source-over'; }
   // the Concord's stops seen close (yards.js): the telegraph office stands on a flagged pavement with a setts apron out
   // to the road, puddles where the kerb has sunk; the drill yard's gravel holds water in its hollows; the knoll is
@@ -190,6 +220,8 @@ export function paintGround(M, { city, giants, rng, PATHS }) {
     for (const sd of [-0.42, 0.42]) { const rut = tr.map(([x, z], i) => { const a = i < tr.length - 1 ? Math.atan2(tr[i + 1][1] - z, tr[i + 1][0] - x) : Math.atan2(z - tr[i - 1][1], x - tr[i - 1][0]); return [x - Math.sin(a) * sd, z + Math.cos(a) * sd]; });
       blur(mud, 0.08); line(mud, rut, 0.22, 0.9); blur(mud, 0); blur(wet, 0.05); line(wet, rut.slice(0, 3), 0.1, 0.5); blur(wet, 0); } }
   { const tu = SITE.tunnel, pts = (PATHS.rail || []).filter((p) => p.z > tu.z - 2 && p.z < tu.z + 34); if (pts.length) { blur(cin, 0.6); line(cin, pts, 3.6, 0.8); blur(cin, 0); } }
+  // the Concord's proving ground: setts round the turntable's pit, a ring of flags at their edge (codexstage.js)
+  { const st = STAGES.concord; blur(sett, 0.25); disc(sett, st.x, st.z, 6.2, 1); blur(sett, 0); flag.globalAlpha = 1; flag.lineWidth = 0.9; flag.beginPath(); flag.arc(st.x, st.z, 6.4, 0, Math.PI * 2); flag.stroke(); }
   M.upload();
 }
 

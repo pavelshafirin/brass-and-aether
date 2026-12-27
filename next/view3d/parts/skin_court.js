@@ -213,6 +213,29 @@ export function leafHelm(K, FG, lod, o = {}) {
     }
   }
 }
+// ---- war masks and helms (the owner's note of 26 Dec: the Court's people should look dangerous; masks shaped after
+// night predators hide the face, which was always the weakest part of these figures, and make it menacing). A shell
+// laid on the head between a lower and an upper edge (tables of [|theta|, phi], mirrored), out from the surface by
+// off(theta, phi), painted per vertex by col(theta, phi) -> [r, g, b] 0..1 (lacquer, bone, the dark of the eye wells).
+// o: { lo, hi, span (|theta| covered, radians; PI for a whole helm), off, col, mat, cols, rows, label }
+export function warMask(K, FG, lod, o = {}) {
+  const nc = o.cols || L(lod, 22, 12, 6), nr = o.rows || L(lod, 6, 3, 2), span = o.span ?? 1.3, full = span >= Math.PI - 1e-3;
+  const cols = Array.from({ length: nc + 1 }, (_, k) => (full ? -Math.PI + 2 * Math.PI * k / nc : -span + 2 * span * k / nc));
+  const rows = [], meta = [];
+  for (let j = 0; j <= nr; j++) {
+    const t = j / nr;
+    rows.push(cols.map((th) => { const lo = byTheta(o.lo, th), hi = o.hi ? byTheta(o.hi, th) : Math.PI / 2 - 0.001, ph = lo + (hi - lo) * t; meta.push([th, ph]); return [th, ph, o.off ? o.off(th, ph, t) : 0.003]; }));
+  }
+  const g = headSheet(K, FG, rows, { ru: 4, rv: 2 });
+  const col = new Float32Array(meta.length * 3);
+  meta.forEach(([th, ph], i) => { const c = o.col ? o.col(th, ph) : [1, 1, 1]; col[i * 3] = c[0]; col[i * 3 + 1] = c[1]; col[i * 3 + 2] = c[2]; });
+  g.setAttribute('color', new K.THREE.Float32BufferAttribute(col, 3));
+  onHead(K, g, o.mat || K.M.custom({ name: 'court.mask', color: 0xffffff, rough: 0.4, bump: 0.4, layer: lay(K, 'leather'), rep: [3, 3] }), o.label || 'mask');
+  return g;
+}
+// a point on the head's surface (theta round from the face, phi up) out by off, on the fitted figure, model space at rest
+export function headAnchor(FG, th, ph, off = 0) { const map = SF.headMap(FG), { p, n } = SF.headPoint(FG, th, ph); return map([p[0] + n[0] * off, p[1] + n[1] * off, p[2] + n[2] * off]); }
+
 // a band round the head (the Stormcaller's, binding his hair under the antlers): a strip of hide at phi(theta) from
 // a table, w wide (radians up the head), its lower edge turned down to the hair at LOD 0. 48 / 16 / 0 triangles
 export function headBand(K, FG, lod, o = {}) {
@@ -363,7 +386,10 @@ export function figure(kind, DR, o = {}) {
     // (the Court's build against the Concord's, read from the game camera: about 6% taller than its own preset, longer
     // in the leg, narrower through the shoulder and hip, the head a little smaller; the girths of the models' own
     // overrides are taken down by SLIGHT too)
-    preset: Object.assign({ preset: kind, h: H0.h * 1.06, leg: (H0.leg || 1) * 1.03, head: H0.head * 1.08, shoulder: (H0.shoulder || 1) * 0.96, stance: 1.0 }, o.preset || {}),
+    // (26 Dec, the lead after the owner's note: the Court's soldiers stand visibly taller than the Concord's infantry,
+    // about 12% more, the gain in the legs and the neck more than the trunk, so that from above they read as tall,
+    // long-limbed hunters beside a Rifleman; the footprint in data is unchanged)
+    preset: Object.assign({ preset: kind, h: H0.h * 1.06 * 1.12, leg: (H0.leg || 1) * 1.03 * 1.04, head: H0.head * 1.08 / 1.06, shoulder: (H0.shoulder || 1) * 0.96, stance: 1.0 }, o.preset || {}),
     girth: Object.assign({ uarm_L: 1.16, uarm_R: 1.16, farm_L: 1.12, farm_R: 1.12, thigh_L: 1.14, thigh_R: 1.14, shin_L: 1.12, shin_R: 1.12, pelvis: 1.0, spine: 1.02, chest: 1.0, neck: 1.0 }, slight(o.girth)),
     scale: { head: { s: 1.14 }, hand_L: { s: 1.06 }, hand_R: { s: 1.06 }, foot_L: { a: 1.06, c: 1.08 }, foot_R: { a: 1.06, c: 1.08 }, toe_L: { c: 1.08 }, toe_R: { c: 1.08 } },
     swell: DR.swell, fist: 1, cloth: DR.cloth,

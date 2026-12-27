@@ -29,6 +29,8 @@ export const meta = {
     idle: { dur: 8, loop: true, fps: 8 },
     work: { dur: 2, loop: true, fps: 15 },
     build: { dur: 1, loop: false, frames: 81 },
+    // n-wing: the conversion into the Moonlit Eyrie (phase = its progress; mooneyrie.js takes over at REFIT_SWAP)
+    refit: { dur: 1, loop: false, frames: 81 },
   },
   drivers: [{ bone: 'snag', channel: 'damage', axis: [0, 0, 1], rate: 0.2 }],
   variants: [D('d20', 0.2), D('d35', 0.35), D('d60', 0.6), D('d85', 0.85)],
@@ -59,6 +61,20 @@ const nestAt = (li) => { const f = LIMB[li].fork[0]; return [f[0], f[1] - 0.02, 
 export function eyrieBuild(K, lod, moon) {
   const T = K.THREE, M = C.mats(K), L = (a, b, c) => C.L(lod, a, b, c), R = C.rng(moon ? 191 : 91);
   const sp = moon ? 'moon' : 'dead';
+  // n-wing: the dead giant's wood weathered darker than the parts' pale 'dead' bark, grey-brown in the furrows and
+  // silvered on the ridges, so the snag reads against the pale limestone at the game camera (the Moonlit tree stays
+  // silvered, a little deepened). Every bark part the tree's builders record passes through here.
+  {
+    const m0 = K.mesh, dk = moon ? [0.86, 0.88, 0.92] : [0.6, 0.56, 0.52];
+    K.mesh = function (g, mat, o) {
+      if (o && /barkLimb|rootFoot|brokenBough/.test(o.label || '') && g && g.attributes && g.attributes.color) {
+        const Cc = g.attributes.color, P = g.attributes.position;
+        for (let i = 0; i < Cc.count; i++) { const v = 0.9 + 0.2 * Math.sin(P.getX(i) * 31 + P.getY(i) * 7) * Math.sin(P.getZ(i) * 29 - P.getY(i) * 3); Cc.setXYZ(i, Cc.getX(i) * dk[0] * v, Cc.getY(i) * dk[1] * v, Cc.getZ(i) * dk[2] * v); }
+        Cc.needsUpdate = true;
+      }
+      return m0.call(this, g, mat, o);
+    };
+  }
   // ---- bones
   K.bone('ground');
   K.bone('stack');
@@ -68,6 +84,10 @@ export function eyrieBuild(K, lod, moon) {
   K.bone('nests', { parent: 'limbs' });
   K.bone('chick', { parent: 'nests' });
   K.bone('props');
+  const banners = [], torn = [];
+  // n-wing: two rocs perched on the limbs' broken ends (their heads turn on their own bones)
+  const ROCS = [{ li: 0, yaw: 0.9, fall: 'd35' }, { li: 3, yaw: -0.5, fall: 'd60' }];
+  ROCS.forEach((r, i) => { const e = LIMB[r.li].path[LIMB[r.li].path.length - 1]; K.bone('roc' + i, { parent: 'limbs', pos: [e[0] * 0.97, e[1] + LIMB[r.li].r[1] * 0.4, e[2] * 0.97], rot: [0, r.yaw, 0] }); K.bone('rocHead' + i, { parent: 'roc' + i, pos: [0, 0.33, 0.03] }); });
   const growth = C.growthCocoon(K, { w: 2.0, d: 1.7, h: 1.0, roots: L(10, 6, 0), seed: 93, lod: Math.min(2, lod + 1) }).growth;
 
   // ---- the stack: three beds of limestone narrowing upward, streaked white under the nests
@@ -141,7 +161,19 @@ export function eyrieBuild(K, lod, moon) {
   }
   // the roots: from the root plate over the beds' edges and down the faces into the soil
   const roots = [[[0.05, 0.02, 0.2], [0.08, -0.1, 0.4], [0.12, -0.42, 0.5], [0.16, -0.85, 0.62], [0.2, -1.25, 0.78]], [[-0.2, 0.02, 0], [-0.45, -0.1, 0.02], [-0.6, -0.48, 0.08], [-0.82, -1.25, 0.25]], [[0.2, 0.02, -0.05], [0.42, -0.1, -0.12], [0.55, -0.48, -0.18], [0.8, -1.25, -0.32]], [[0, 0.02, -0.2], [-0.08, -0.12, -0.38], [-0.12, -0.6, -0.5], [-0.18, -1.25, -0.62]]];
-  roots.concat([[[0.15, 0.05, 0.15], [0.38, -0.02, 0.32], [0.48, -0.3, 0.42]], [[-0.15, 0.05, 0.12], [-0.36, -0.02, 0.3], [-0.45, -0.3, 0.38]], [[-0.15, 0.05, -0.12], [-0.35, -0.03, -0.3], [-0.42, -0.35, -0.4]]]).slice(0, L(7, 4, 1)).forEach((p, i) => C.barkLimb(K, { bone: 'snag', path: p, r: [0.12, 0.035], species: sp, knots: 0, burls: 0, moss: moon ? 0 : 0.3, seed: 80 + i, lod }));
+  roots.concat([[[0.15, 0.05, 0.15], [0.38, -0.02, 0.32], [0.48, -0.3, 0.42]], [[-0.15, 0.05, 0.12], [-0.36, -0.02, 0.3], [-0.45, -0.3, 0.38]], [[-0.15, 0.05, -0.12], [-0.35, -0.03, -0.3], [-0.42, -0.35, -0.4]]]).slice(0, L(7, 6, 2)).forEach((p, i) => C.barkLimb(K, { bone: 'snag', path: p, r: [0.15, 0.045], species: sp, knots: 0, burls: 0, moss: moon ? 0 : 0.3, seed: 80 + i, lod }));
+
+  // n-wing: ivy has taken the dead giant's foot: trails of dark leaves climbing the roots and the lower trunk and
+  // spilling down the stack's faces (the Moonlit Eyrie's ivy silvered); the one green thing on it, read from afar
+  if (lod < 2) {
+    const items = [], n = L(70, 40);
+    for (let i = 0; i < n; i++) {
+      const u = C.hash(i, 41), a = 0.4 + C.hash(i, 42) * 3.6 + (u > 0.5 ? 2.2 : 0), y = u < 0.55 ? lerp(0.0, 0.9, Math.pow(C.hash(i, 43), 1.4)) : -lerp(0.05, 1.1, C.hash(i, 44));
+      const r = y >= 0 ? trunkR(y / 2.3) + 0.03 : lerp(0.32, 0.62, -y / 1.1) + 0.05, c = y >= 0 ? along(TRUNK, y / 2.33) : [0, 0, 0];
+      items.push({ p: [c[0] + Math.cos(a) * r, y, c[2] + Math.sin(a) * r * (y >= 0 ? 1 : 0.85)], s: 0.13 + C.hash(i, 45) * 0.06, c: moon ? [0x8a9488, 0x9aa49a, 0x7a8478][i % 3] : [0x2e4a24, 0x3a5a2c, 0x2a4020][i % 3] });
+    }
+    C.leafCards(K, { bone: 'snag', items, species: 'broad', tint: moon ? 0x8a948a : 0x2e4a26, center: [0, 0.2, 0], radius: 0.8, seed: 46, lod, unless: 'd85' });
+  }
 
   // ---- the limbs: each grows out of the trunk, forks once, and ends shattered
   LIMB.forEach((lb, i) => {
@@ -185,6 +217,40 @@ export function eyrieBuild(K, lod, moon) {
     cc.flush({ bone: 'limbs', label: 'cocoons', unless: 'd85' });
   }
 
+  // n-wing: the rocs perched on the limbs' ends: upright, wings folded, a pale head and a hooked beak; tawny (Moonlit:
+  // silver-grey). Large enough to read at the game camera as birds, the Eyrie's own sign.
+  ROCS.forEach((r, i) => {
+    const B = new C.Batch(K), body = C.col(K, moon ? 0x9aa0ac : 0x7a5434), wing = C.col(K, moon ? 0x6e7482 : 0x4e3422), head = C.col(K, moon ? 0xe8ecf4 : 0xe6dcc4), seg = L(10, 7, 5);
+    B.add(new T.SphereGeometry(0.085, seg, seg - 2), M.fur([2, 3]), { pos: [0, 0.17, 0], scale: [0.9, 1.45, 0.95], rot: [0.18, 0, 0], color: body });
+    for (const s of [-1, 1]) B.add(new T.SphereGeometry(0.08, seg, seg - 2), M.fur([2, 4]), { pos: [s * 0.062, 0.16, -0.02], scale: [0.38, 1.55, 0.95], rot: [0.3, 0, s * 0.08], color: wing });
+    B.add(new T.ConeGeometry(0.06, 0.2, L(6, 4, 3)).rotateX(PI), M.fur([1, 3]), { pos: [0, 0.03, -0.09], rot: [0.5, 0, 0], scale: [1, 1, 0.35], color: wing });
+    if (lod < 2) for (const s of [-1, 1]) B.add(new T.CylinderGeometry(0.008, 0.01, 0.05, 4), M.horn(), { pos: [s * 0.025, 0.02, 0.02], color: C.col(K, 0xc8a040) });
+    B.flush({ bone: 'roc' + i, label: 'roc', unless: r.fall });
+    const H = new C.Batch(K);
+    H.add(new T.SphereGeometry(0.052, seg, seg - 2), M.fur([2, 2]), { pos: [0, 0, 0], scale: [0.95, 1, 1.1], color: head });
+    H.add(new T.ConeGeometry(0.016, 0.055, L(6, 4, 3)), M.horn(), { pos: [0, -0.008, 0.062], rot: [PI / 2 + 0.35, 0, 0], color: C.col(K, 0xd8b040) });
+    if (lod === 0) for (const s of [-1, 1]) H.add(new T.SphereGeometry(0.008, 5, 4), M.glow(0xffc040, 0.3, 1.2), { pos: [s * 0.03, 0.012, 0.035] });
+    H.flush({ bone: 'rocHead' + i, label: 'roc', unless: r.fall });
+  });
+  // n-wing: a tall pennant in the owner's colour on a pole lashed to the split crown, the Eyrie's mark from afar
+  {
+    const B = new C.Batch(K), top = [-0.14, 0.85, -0.05];
+    B.add(C.sweep(K, [[-0.08, -0.15, -0.03], [-0.11, 0.35, -0.04], top], (t) => lerp(0.018, 0.01, t), { seg: L(5, 4, 3), steps: L(4, 2, 1) }), M.wood([1, 6]), { color: C.col(K, moon ? 0xc8ccd4 : 0x8a6c48) });
+    if (lod < 2) for (const y of [-0.05, 0.12]) B.add(new T.TorusGeometry(0.03, 0.006, 3, L(8, 6)), M.cord(), { pos: [-0.09, y, -0.035], rot: [PI / 2, 0, 0], color: C.col(K, 0xd8ccb0) });
+    B.add(new T.SphereGeometry(0.022, L(8, 6, 4), L(6, 4, 3)), moon ? M.moonsilver() : M.gold(), { pos: top });
+    B.flush({ bone: 'crown', label: 'pennant pole', unless: 'd60' });
+    banners.push(C.ribbon(K, { bone: 'crown', pos: [top[0], top[1] - 0.04, top[2]], length: 0.62, width: 0.1, twist: 0.4, lod, unless: 'd60' }).cloth);
+  }
+  // n-wing (Moonlit): the moon lashed between the split leaders: a great moonsilver crescent, glowing at night
+  if (moon) {
+    const B = new C.Batch(K), arc = Array.from({ length: 13 }, (_, k) => { const a = -PI * 0.2 + k / 12 * PI * 1.4; return [Math.cos(a) * 0.24, Math.sin(a) * 0.24, 0]; });
+    B.add(C.sweep(K, arc, (t) => 0.008 + 0.04 * Math.sin(t * PI), { seg: L(8, 6, 4), steps: L(24, 12, 6) }), M.moonsilver(), { pos: [0.02, 0.42, 0.04], rot: [0, 0.35, PI * 0.42] });
+    B.add(C.sweep(K, arc.map(([x, y]) => [x * 1.04, y * 1.04, 0.01]), (t) => 0.003 + 0.01 * Math.sin(t * PI), { seg: 3, steps: L(24, 12, 6), cap: false }), M.glow(0xd8e6ff, 0.15, 1.6, { color: 0xe8f0ff }), { pos: [0.02, 0.42, 0.04], rot: [0, 0.35, PI * 0.42] });
+    if (lod < 2) for (const [x, y] of [[0.1, 0.15], [-0.06, 0.2]]) B.add(new T.TorusGeometry(0.035, 0.007, 3, L(8, 6)), M.cord(), { pos: [x, y, 0.03], rot: [PI / 2, 0, 0.4], color: C.col(K, 0xe0e4ec) });
+    B.flush({ bone: 'crown', label: 'moon', unless: 'd60' });
+    K.light({ bone: 'crown', pos: [0.02, 0.42, 0.1], color: 0xd0e0ff, size: 1.2, day: 0.12, night: 1.0, flicker: 0.04, unless: 'd60', label: 'moon' });
+  }
+
   // ---- the keepers' way up: withy ladders, the ledge with a perch pole and a feed basket; the banners
   const ladder = (x0, z0, y0, x1, z1, y1, name) => {
     const B = new C.Batch(K), wood = C.col(K, 0x8a6c48), rungs = L(8, 4, 0);
@@ -202,7 +268,6 @@ export function eyrieBuild(K, lod, moon) {
     B.flush({ bone: 'props', label: 'ledge' });
   }
   // the banners on the lowest limb, team-dyed, long; torn at 20%
-  const banners = [], torn = [];
   [[0.35, 'b0'], [0.62, 'b1']].forEach(([f, n], i) => {
     const e = along(LIMB[0].path, f + 0.1), p = [e[0], e[1] - lerp(0.12, 0.05, f), e[2] + 0.04];
     banners.push(C.banner(K, { bone: 'limbs', pos: p, rot: [0, -0.4, 0], w: 0.3, h: 1.15 - i * 0.2, seed: 140 + i, lod, unless: 'd20' }).cloth);
@@ -235,14 +300,25 @@ export function eyrieBuild(K, lod, moon) {
   K.emit('hurtsmoke', { bone: 'snag', pos: [0.1, 0.9, 0.1], rate: 1.5, life: 3.5, size: [0.15, 0.7], damage: [0.6, 1] });
   K.emit('hurtsmoke', { bone: 'stack', pos: [0, 1.1, SZ], rate: 2, life: 4, size: [0.2, 0.9], damage: [0.85, 1] });
   // feathers drifting down from the nests; fireflies (Moonlit: moths) at night
-  K.emit('motes', { bone: 'limbs', pos: [0.3, 0.3, 0.2], area: [1.2, 0.4, 1.0], rate: { idle: 0.25, work: 1.2 }, life: 4, speed: 0.04, spread: 0.6, rise: -0.12, size: [0.04, 0.03], color: moon ? 0xf0f4ff : 0xe8dcc8, color2: moon ? 0xc8d4ff : 0xb8a888, alpha: 0.9, built: [1, 1], damage: [0, 0.6] });
+  // n-wing: the nests glow while an egg is being brooded (by day too)
+  K.light({ bone: 'limbs', pos: [0.3, 0.2, 0.2], color: moon ? 0xd0dcff : 0xffe0a8, size: 1.3, day: 0.35, night: 0.8, when: 'work', built: [1, 1], damage: [0, 0.6], label: 'nests aglow' });
+  K.emit('motes', { bone: 'limbs', pos: [0.3, 0.3, 0.2], area: [1.2, 0.4, 1.0], rate: { idle: 0.25, work: 4 }, life: 4, speed: 0.04, spread: 0.6, rise: -0.12, size: [0.04, 0.03], color: moon ? 0xf0f4ff : 0xe8dcc8, color2: moon ? 0xc8d4ff : 0xb8a888, alpha: 0.9, built: [1, 1], damage: [0, 0.6] });
   K.emit('fireflies', { bone: 'ground', pos: [0, 1.6, 0], area: [2.2, 1.4, 2.0], count: moon ? 14 : 8, rate: { idle: 1 }, size: [0.1, 0.14], color: moon ? 0xd8e6ff : 0xe0ffd0, color2: moon ? 0xffffff : 0x9dffb0, night: true, built: [1, 1], damage: [0, 0.35] });
-  return { data: { growth, banners, torn } };
+  return { data: { growth, banners, torn, moon: !!moon } };
 }
 export function build(K, { lod }) { return eyrieBuild(K, lod, false); }
 
+// n-wing: the conversion is a regrowth. The dead giant is drawn back down into the Court's cocoon (its own growth run
+// backward, from whole to the closed husk at build progress 0.25, over the first REFIT_SWAP of the conversion); the
+// Moonlit Eyrie's model takes over there (meta.refitSwap) and grows the silvered tree up out of the same husk as it
+// splits into petals (build progress 0.25 to 1). Both are the build clip's pose, so they meet exactly.
+export const REFIT_SWAP = 0.3;
 export function pose(P, clip, phase) {
   const B = P.B, d = P.data, w = TAU * phase, tiny = 0.001;
+  if (clip === 'refit') {
+    const x = phase, p = d.moon ? 0.25 + Math.max(0, x - REFIT_SWAP) / (1 - REFIT_SWAP) * 0.75 : 1 - Math.min(1, x / REFIT_SWAP) * 0.75;
+    return pose(P, 'build', p);
+  }
   if (clip === 'build') {
     const k = C.growthTime(phase), s = (a, b) => Math.max(tiny, smooth((k - a) / (b - a)));
     C.growthPose(P, d.growth, phase);
@@ -252,6 +328,7 @@ export function pose(P, clip, phase) {
     B.ground.scale.set(s(0.5, 0.65), 1, s(0.5, 0.65));
     B.snag.scale.setScalar(s(0.66, 0.82)); B.limbs.scale.setScalar(s(0.74, 0.88)); B.nests.scale.setScalar(s(0.84, 0.94));
     B.props.scale.setScalar(s(0.88, 0.97)); B.chick.scale.setScalar(s(0.95, 1));
+    for (let i = 0; i < 2; i++) B['roc' + i].scale.setScalar(s(0.96, 1));
     return;
   }
   B[d.growth.cocoon].scale.setScalar(tiny); B[d.growth.roots].scale.setScalar(tiny);
@@ -260,5 +337,10 @@ export function pose(P, clip, phase) {
   const ch = B.chickHead;
   if (ch) { const bob = work ? Math.max(0, Math.sin(w * 6)) : Math.max(0, Math.sin(w * 3)) * (phase > 0.4 && phase < 0.75 ? 1 : 0.2); ch.position.y += 0.03 * bob; ch.rotation.x = -0.5 * bob; ch.rotation.y = 0.4 * Math.sin(w * (work ? 2 : 1)); }
   for (const c of d.banners) C.clothPose(P, c, phase, work ? 0.9 : 0.5);
+  // the perched rocs look about, in a few sharp turns a cycle; at work they bob and look down at the yard
+  for (let i = 0; i < 2; i++) {
+    const h = B['rocHead' + i], k = Math.floor(phase * 5 + i * 2.5), look = [0, 0.7, -0.5, 0.3, -0.8][k % 5];
+    h.rotation.set(work ? 0.35 + 0.15 * Math.sin(w * 4 + i) : 0.05, look * (i ? -1 : 1), 0);
+  }
   for (const c of d.torn) C.clothPose(P, c, phase, 0.5);
 }

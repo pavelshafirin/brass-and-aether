@@ -36,12 +36,24 @@ const db = () => dbP || (dbP = typeof indexedDB === 'undefined' ? Promise.resolv
   const r = indexedDB.open('ba-menu-bake', 1); r.onupgradeneeded = () => r.result.createObjectStore('kinds');
   r.onsuccess = () => res(r.result); r.onerror = () => res(null); r.onblocked = () => res(null); }));
 const get = (key) => db().then((d) => d && new Promise((res) => { try { const rq = d.transaction('kinds', 'readonly').objectStore('kinds').get(key); rq.onsuccess = () => res(rq.result); rq.onerror = () => res(null); } catch (e) { res(null); } }));
+const put = (key, v) => db().then((d) => d && new Promise((res) => { try { const tx = d.transaction('kinds', 'readwrite'); tx.objectStore('kinds').put(v, key); tx.oncomplete = () => res(1); tx.onerror = () => res(null); } catch (e) { res(null); } }));
+// The bakes shipped with the menu (baked/, written by tools/shipbakes.js): a first visit reads them instead of baking
+// forty models in the browser. One is used only if its hash is the one this page's model files give (baked/manifest.json
+// keeps the hash each was made from), so an edited model is baked afresh as before; one read is kept in IndexedDB.
+let shipP = null;
+const shipped = async (key, h) => {
+  const man = await (shipP || (shipP = fetch(new URL('baked/manifest.json', self.location.href), { cache: 'no-cache' }).then((r) => (r.ok ? r.json() : {})).catch(() => ({}))));
+  if (man[key] !== h) return null;
+  const r = await fetch(new URL('baked/' + key + '.bin', self.location.href)).catch(() => null);
+  return r && r.ok ? r.arrayBuffer() : null;
+};
 self.onmessage = async (e) => {
   const { id, gz, op } = e.data;
   try {
     if (op === 'load') {
       const [h0, v] = await Promise.all([srcHash(e.data.src, e.data.ver), e.data.nocache ? null : get(e.data.key)]), h = h0 + '|' + e.data.key;
-      const D = v && v.h === h ? await unpack(v.bytes) : null;
+      let D = v && v.h === h ? await unpack(v.bytes) : null;
+      if (!D && !e.data.nocache) { const b = await shipped(e.data.key, h); if (b) { D = await unpack(b); if (D) put(e.data.key, { h, bytes: b }); } }
       self.postMessage({ id, h, D }, D ? [...buffers(D)] : []);
       return;
     }

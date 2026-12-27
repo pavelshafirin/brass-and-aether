@@ -3,12 +3,14 @@
 //   node dev/aiwatch.js suite [--maps CF,IE,TF,FB,HX,WL] [--seeds 1,2,3] [--minutes 30] [--levels hard] [--jobs 6]
 //       AI-vs-AI games on every map; prints the problems found, ranked by how often they occur.
 //   node dev/aiwatch.js scen [--names airharass,cloak,...] [--seeds 1,2] [--levels hard] [--facs concord,court]
-//       scripted opponents (air harassment, cloaked raiders, mines, a massed unit, a turtle, a drop, a boss, a fleet of
+//       scripted opponents (a learner who never attacks early, air harassment, cloaked raiders, mines, a massed unit, a turtle, a drop, a boss, a fleet of
 //       Dreadnoughts) against
 //       the AI in seat 0; prints pass / fail with the numbers behind each verdict.
 //   node dev/aiwatch.js ladder [--pairs hard:normal,normal:easy] [--games 12] [--maps CF,IE] [--minutes 30] [--facs concord,court] [--seed0 100] [--strats mech,mech]
 //       win rates between levels (factions and seats alternate).
 //   node dev/aiwatch.js report results.json        (print the report for a suite saved with --out)
+//   node dev/aiwatch.js levels results.json ...    (how each level played and attacked, for a ladder saved with --out: first attack,
+//       bank at 5/10/15 min, supply blocked, idle production, workers, second base, army; also printed after a ladder)
 //   node dev/aiwatch.js run --map CF --n 2 --seed 1 --minutes 30 --levels hard,hard --facs concord,court [--scenario x] [--verbose]
 //       one game; prints its result as JSON (the other modes run this in child processes).
 // Common: --dir <repo> (default: the parent of dev/), --json (raw results), --jobs N (parallel games, default 6).
@@ -151,6 +153,8 @@ function runGame(opt) {
     air_seen: null, aa_at: null, cloak_seen: null, det_at: null, aa_share_sum: 0, aa_share_n: 0,
     att_idle_s: 0, attack_s: 0, modes: {}, peak_sup: 0, last_dmg: 0, dead_at: null, had_hall: false, nohall_at: null, beaten_at: null,
     workers_lost: 0, blds_lost: 0,
+    // (level behaviour, for the levels table: first attack, bank, workers and army at set minutes, idle production)
+    first_att: null, att_win: [0, 0], at: {}, prod_idle_s: 0, prod_s: 0,
   }));
   const dealt = new Map();        // "owner:targetId" -> damage that owner did to that entity
   const taken = new Map();        // "victimOwner:attackerId" -> {dmg, kind, air, cloak, bld, owner, range}
@@ -162,6 +166,14 @@ function runGame(opt) {
     if (!(d > 0) || t.owner < 0 || src_owner == null || src_owner < 0 || !this.hostile(src_owner, t.owner)) return;
     P[src_owner].last_dmg = this.tick;
     if (!t.is_bld && isWorker(t)) lastHit.set(t.id, this.tick);
+    // first attack: 300 damage within 20 s by army units in the victim's base (within 30 tiles of one of its halls)
+    const pa = P[src_owner];
+    if (pa.first_att == null && attacker && !attacker.is_bld && !isWorker(attacker) && (hallCache[t.owner] || []).some(h => Math.hypot(h.x - t.x, h.y - t.y) < 30 * T)) {
+      const w = Math.floor(this.tick / (20 * TICK));
+      if (pa.att_win[0] !== w) pa.att_win = [w, 0];
+      pa.att_win[1] += d;
+      if (pa.att_win[1] >= 300) pa.first_att = mins(this.tick);
+    }
     const k1 = src_owner + ":" + t.id;
     dealt.set(k1, (dealt.get(k1) || 0) + d);
     // (not once the victim is beaten: then the hits are a base being finished off, not an army standing under fire)
@@ -199,12 +211,14 @@ function runGame(opt) {
     }
     return false;
   };
+  const hallCache = [];           // each player's town halls, as of the last sample
   const hallsOf = (i) => { const out = []; for (const e of g.ents.values()) if (e.owner === i && e.is_bld && e.data.townhall) out.push(e); return out; };
   const events = [];
   const log = (s) => { if (opt.verbose) console.error(`[${mins(g.tick)}] ${s}`); };
 
   function sample() {
     const now = g.tick;
+    for (let i = 0; i < P.length; i++) hallCache[i] = hallsOf(i);
     const byOwner = P.map(() => []);
     for (const e of g.ents.values()) if (e.owner >= 0 && !e.dead) byOwner[e.owner].push(e);
     // beaten: one town hall at most and under 10 supply of army, while an enemy has 60 or more (a recovery resets it)
@@ -313,6 +327,17 @@ function runGame(opt) {
       // economy
       const main = FACTIONS[p.faction].main === "coal" ? p.coal : p.aether, tech = FACTIONS[p.faction].main === "coal" ? p.aether : p.coal;
       if (p.used >= p.cap && p.cap < 200 && main >= 100) ps.blocked_s += 1;
+      // production buildings with nothing in their queue while there is money for a unit (150 of the main
+      // resource; a Brood Hollow: with its charges full): idle by neglect, not for want of money
+      for (const b of mine) {
+        if (!b.is_bld || !b.done || b.data.townhall) continue;
+        if (b.data.trains && b.data.trains.length) { ps.prod_s += 1; if (main >= 150 && !(b.queue && b.queue.length)) ps.prod_idle_s += 1; }
+        else if (b.data.brood) { ps.prod_s += 1; if (main >= 150 && b.charges >= b.data.brood.max - 1e-6) ps.prod_idle_s += 1; }
+      }
+      for (const m of [5, 6, 10, 15, 20]) {
+        if (ps.at[m] || now < m * 60 * TICK) continue;
+        ps.at[m] = { coal: Math.round(p.coal), aether: Math.round(p.aether), workers: mine.filter(e => !e.is_bld && isWorker(e)).length, army: sup, used: p.used, cap: p.cap };
+      }
       if (now > 5 * 60 * TICK) { ps.float_main += main; ps.float_tech += tech; ps.float_n += 1; if (main > 1000) ps.float_hi_s += 1; }
       ps.modes[ai.mode] = (ps.modes[ai.mode] || 0) + 1;
       if (ai.mode === "attack") { ps.attack_s += 1; if (now - ps.last_dmg > 60 * TICK && now - (ai.attack_t || 0) > 90 * TICK) ps.att_idle_s += 1; }
@@ -451,8 +476,10 @@ function runGame(opt) {
         air_react: ps.air_seen == null ? null : (ps.aa_at == null ? -1 : Math.round((ps.aa_at - ps.air_seen) / TICK)),
         aa_share: ps.aa_share_n ? +(ps.aa_share_sum / ps.aa_share_n).toFixed(2) : null,
         cloak_react: ps.cloak_seen == null ? null : (ps.det_at == null ? -1 : Math.max(0, Math.round((ps.det_at - ps.cloak_seen) / TICK))),
+        first_att: ps.first_att, at: ps.at, prod_idle_s: ps.prod_idle_s, prod_idle: ps.prod_s ? +(ps.prod_idle_s / ps.prod_s).toFixed(3) : 0,
         att_idle_s: ps.att_idle_s, attack_s: ps.attack_s, modes: ps.modes, free: free[i], free_by: free_by[i], workers_lost: ps.workers_lost,
         summary: ai && ai.summary ? ai.summary() : null,
+        waves: ai && ai.stat ? (ai.cw && ai.wave_close ? (ai.wave_close(), ai.stat.waves) : ai.stat.waves) || [] : [],
       };
     }),
   };
@@ -570,6 +597,32 @@ function raidScenario(what, at) {
   };
 }
 const SCENARIOS = {
+  // a learner in seat 1, a person still finding their way: builds slowly (an Automaton whose attention keeps lapsing:
+  // idle buildings, late housing, no research before 15:00) and never attacks before 10:00. The level under test
+  // should not kill it before 12:00 if it is easy; a hard one should kill it fast (by 14:00).
+  learner: {
+    oppLevel: "easy",
+    setup(ctx) {
+      const ai = ctx.ais[1], f = ai.tac_init, ra = ai.ready_to_attack;
+      ai.tac_init = function () {
+        if (this.sk) return; f.call(this);
+        this.sk = Object.assign({}, this.sk, { lapse: [20, 40, 20, 40], house_late: 1, research_at: 900 });
+        // (its own first attack is a big one, 26 supply, as easy Automatons' was: with the easy level's small first
+        // wave it sent its few defenders out at 10:00 and lost its base to whatever came next)
+        this.timing = null; this.threshold = 26;
+      };
+      ai.ready_to_attack = function (...a) { return ctx.g.tick >= 600 * ctx.TICK && ra.apply(this, a); };
+    },
+    tick(ctx) {
+      if (!ctx.g.players[1].alive || ctx.g.tick > 20 * 60 * ctx.TICK) ctx.done = true;
+    },
+    verdict(ctx, res) {
+      const me = res.players[0], lv = String(me.level).split("~")[0], dead = res.players[1].dead_at;
+      const out = { killed_at: dead, first_attack: me.first_att, alive: ctx.g.players[0].alive };
+      out.pass = lv === "easy" ? (dead == null || dead >= 12) : lv === "normal" ? (dead == null || dead >= 10) : dead != null && dead <= 14;
+      return out;
+    },
+  },
   // a group of aircraft goes for the workers at 5:30
   airharass: raidScenario("air", 330),
   // cloaked Veilblades go for the workers at 6:00
@@ -825,6 +878,88 @@ function runMany(jobs, par, onDone) {
 const avg = (a) => a.length ? a.reduce((s, x) => s + x, 0) / a.length : 0;
 const med = (a) => { if (!a.length) return null; const b = a.slice().sort((x, y) => x - y); return b[b.length >> 1]; };
 
+// How each level plays, as medians over every seat of that level in the games given (the levels table): first attack
+// (minutes; a game without one counts as its length), bank (main / tech resource) at 5, 10 and 15 minutes, seconds
+// supply-blocked, the share of production-building time with an empty queue and 150 of the main resource in hand (a
+// Brood Hollow: full of charges), workers at 5 and 10, the second base (minutes, of the seats that had one), army
+// supply at 6 and 10.
+function levelTable(rs) {
+  const by = {};
+  for (const r of rs) for (const pl of r.players || []) {
+    const lv = String(pl.level).split("~")[0];
+    const o = by[lv] = by[lv] || { n: 0, att: [], bank: { 5: [], 10: [], 15: [] }, blk: [], idle: [], w5: [], w10: [], b2: [], a6: [], a10: [] };
+    o.n++;
+    const main = pl.faction === "court" ? "aether" : "coal", tech = pl.faction === "court" ? "coal" : "aether";
+    o.att.push(pl.first_att ?? r.minutes);
+    for (const m of [5, 10, 15]) if (pl.at && pl.at[m]) o.bank[m].push([pl.at[m][main], pl.at[m][tech]]);
+    o.blk.push(pl.blocked_s); o.idle.push(Math.round(100 * (pl.prod_idle ?? 0)));
+    if (pl.at && pl.at[5]) o.w5.push(pl.at[5].workers);
+    if (pl.at && pl.at[10]) o.w10.push(pl.at[10].workers);
+    if (pl.at && pl.at[6]) o.a6.push(pl.at[6].army);
+    if (pl.at && pl.at[10]) o.a10.push(pl.at[10].army);
+    if (pl.bases && pl.bases[1] != null) o.b2.push(pl.bases[1]); else o.nob2 = (o.nob2 || 0) + 1;
+  }
+  const bank = (l) => l.length ? `${med(l.map(x => x[0]))}/${med(l.map(x => x[1]))}` : "-";
+  const rows = [["level", "seats", "1st attack", "bank 5", "bank 10", "bank 15", "blocked s", "idle prod $ %", "workers 5", "workers 10", "2nd base", "army 6", "army 10"]];
+  for (const lv of ["easy", "normal", "hard", "cheater"]) {
+    const o = by[lv]; if (!o) continue;
+    rows.push([lv, o.n, med(o.att), bank(o.bank[5]), bank(o.bank[10]), bank(o.bank[15]), med(o.blk), med(o.idle), med(o.w5), med(o.w10), `${med(o.b2)}${o.nob2 ? ` (${o.nob2} never)` : ""}`, med(o.a6), med(o.a10)].map(String));
+  }
+  // and per level and faction: coal and aether mined a minute, and banked at 10 minutes and at the end
+  const bf = {};
+  for (const r of rs) for (const pl of r.players || []) {
+    if (!pl.mined || !r.minutes) continue;
+    const k = String(pl.level).split("~")[0] + " " + pl.faction, o = bf[k] = bf[k] || { mc: [], ma: [], b10: [], end: [] };
+    o.mc.push(Math.round(pl.mined[0] / r.minutes)); o.ma.push(Math.round(pl.mined[1] / r.minutes));
+    if (pl.at && pl.at[10]) o.b10.push([pl.at[10].coal, pl.at[10].aether]);
+    o.end.push([pl.coal, pl.aether]);
+  }
+  const rows2 = [["level faction", "seats", "coal mined/min", "aether mined/min", "bank 10 coal/aether", "bank end coal/aether"]];
+  for (const lv of ["easy", "normal", "hard", "cheater"]) for (const f of ["concord", "court"]) {
+    const o = bf[lv + " " + f]; if (!o) continue;
+    rows2.push([lv + " " + f, o.mc.length, med(o.mc), med(o.ma), bank(o.b10), bank(o.end)].map(String));
+  }
+  const fmt = (rr) => { const wd = rr[0].map((_, i) => Math.max(...rr.map(r => String(r[i]).length))); return rr.map(r => r.map((c, i) => String(c).padStart(wd[i])).join("  ")).join("\n"); };
+  return fmt(rows) + "\n\n" + fmt(rows2);
+}
+
+// How each level attacks (from the AI's wave log, stat.waves): waves a game, median supply sent by phase of the
+// game, the share of waves that died (lost over 70% of their value, killed under 30% of it: "suicides"), the share of
+// the supply sent that reached the body more than 20 s after it arrived ("trickle"), the share that pulled out, what it
+// believed the enemy had against what stood there, and army supply at 10, 15 and 20 minutes. Piecemeal: the share of
+// the supply that came into combat in a group under a quarter of the wave or over 15 s after the body met the enemy;
+// alone dead: members that died with fewer than 3 friends within 8 tiles, away from the body; spread: seconds between
+// the 10th and 90th percentile of the times the units that set out together came into combat. (n): seats or waves.
+function waveTable(rs) {
+  const by = {};
+  for (const r of rs) for (const pl of r.players || []) {
+    const lv = String(pl.level).split("~")[0];
+    const o = by[lv] = by[lv] || { seats: 0, n: 0, ph: [[], [], []], sui: 0, arr: 0, late: 0, sent: 0, ret: 0, known: [], actual: [], a10: [], a15: [], a20: [], peak: [], esup: 0, piece: 0, iso: 0, spread: [] };
+    o.seats++;
+    for (const w of pl.waves || []) {
+      const m = w.t / 30 / 60;           // (ticks: 30 a second)
+      o.n++; o.ph[m < 8 ? 0 : m < 14 ? 1 : 2].push(w.sup);
+      if (w.lost > 0.7 * w.val && w.killed < 0.3 * w.val) o.sui++;
+      if (w.ret) o.ret++;
+      o.esup += w.esup ?? 0; o.piece += w.piece ?? 0; o.iso += w.iso ?? 0;
+      if (w.spread != null) o.spread.push(w.spread);
+      if (w.arrived) { o.arr++; o.late += w.late; o.sent += w.sup; o.known.push(w.known); o.actual.push(w.actual); }
+    }
+    for (const [k, mm] of [["a10", 10], ["a15", 15], ["a20", 20]]) if (pl.at && pl.at[mm]) o[k].push(pl.at[mm].army);
+    if (pl.peak_sup != null) o.peak.push(pl.peak_sup);
+  }
+  const pc = (a, b) => b ? Math.round(100 * a / b) : "-";
+  const rows = [["level", "seats", "waves/seat", "size 0-8", "8-14", "14+", "suicide %", "trickle %", "piecemeal %", "alone dead/wave", "spread s", "pulled out %", "known/actual", "army 10", "15", "20", "peak sup"]];
+  for (const lv of ["easy", "normal", "hard", "cheater"]) {
+    const o = by[lv]; if (!o) continue;
+    const nn = (l) => l.length ? `${med(l)} (${l.length})` : "-";
+    rows.push([lv, o.seats, (o.n / o.seats).toFixed(1), ...o.ph.map(nn), pc(o.sui, o.n), pc(o.late, o.sent), pc(o.piece, o.esup), o.n ? (o.iso / o.n).toFixed(2) : "-", med(o.spread), pc(o.ret, o.n),
+               `${med(o.known)}/${med(o.actual)}`, nn(o.a10), nn(o.a15), nn(o.a20), nn(o.peak)].map(String));
+  }
+  const wd = rows[0].map((_, i) => Math.max(...rows.map(r => String(r[i]).length)));
+  return rows.map(r => r.map((c, i) => String(c).padStart(wd[i])).join("  ")).join("\n");
+}
+
 function report(results) {
   const games = results.filter(r => r && !r.job_err);
   const errs = games.filter(r => r.err), nans = games.filter(r => r.nan > 0);
@@ -989,6 +1124,13 @@ async function main() {
     }
     for (const k in fw) console.log(`${k} by faction: ` + Object.entries(fw[k]).map(([f, [w, n]]) => `${f} ${w}/${n}`).join(", "));
     console.log(`avg tick ${avg(rs.filter(r => r.avg_ms).map(r => r.avg_ms)).toFixed(2)} ms`);
+    console.log("\nhow each level played (medians; bank = main/tech resource):\n" + levelTable(rs));
+    console.log("\nhow each level attacked (army waves; size in supply, medians):\n" + waveTable(rs));
+  } else if (mode === "levels") {
+    // node dev/aiwatch.js levels out.json [more.json ...]: the levels table for saved ladder or suite results
+    const rs = [];
+    for (const f of o._.slice(1)) rs.push(...JSON.parse(fs.readFileSync(f, "utf8")));
+    console.log(levelTable(rs) + "\n\n" + waveTable(rs));
   } else {
     console.error("modes: suite | scen | ladder | run");
     process.exit(2);

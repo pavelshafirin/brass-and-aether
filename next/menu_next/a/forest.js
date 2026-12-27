@@ -7,7 +7,7 @@
 import * as THREE from 'three';
 import { FAMILIES, ENV, build as envBuild } from '../../view3d/env/index.js';
 import { prepare } from '../../view3d/env/prepare.js';
-import { SITE, riverX, riverW, treeLineX, PATH_V, ROAD, polyDist, inCourtView, courtViewAt, COURT_WAY, COURT_GLADES, COURT_EYES, nearCourtLens, inCoopView } from './layout.js';
+import { SITE, riverX, riverW, treeLineX, PATH_V, ROAD, polyDist, inCourtView, courtViewAt, COURT_WAY, COURT_GLADES, COURT_EYES, COURT_VIEW_OPEN, nearCourtLens, inCoopView, inStage, crestX, RAIL } from './layout.js';
 
 const TAU = Math.PI * 2;
 // the Court's species, by share: old oaks and limes, dark spruce, a few dead and twisted, the fey crimson ash
@@ -23,11 +23,11 @@ export function makeForest(ctx, stage, o = {}) {
   const M = SITE.moonwell, G = SITE.grove;
   // the clearings the pages look into: the Grove, the moonwell and the line of sight to it, the wolves' rock, the
   // Bloom before the Grove where the Codex shows a Court unit, the Sprigs' path and the road to the bridge
-  const clear = (x, z, r = 0) => Math.hypot(x - G.x, z - G.z) < 9 + r || Math.hypot(x - M.x, z - M.z) < 6.5 + r || segDist(x, z, M.x, M.z, M.x - 10, M.z + 9) < 4.8 + r
+  const clear = (x, z, r = 0) => inStage(x, z, r) || Math.hypot(x - G.x, z - G.z) < 9 + r || Math.hypot(x - M.x, z - M.z) < 6.5 + r || segDist(x, z, M.x, M.z, M.x - 10, M.z + 9) < 4.8 + r
     || Math.hypot(x - SITE.wolves.x, z - SITE.wolves.z) < 3.5 + r || Math.hypot(x - SITE.showV.x, z - SITE.showV.z) < 3.5 + r || polyDist(PATH_V, x, z).d < 1.6 + r
     || polyDist(ROAD.slice(9).map((p) => [p[0], p[1]]), x, z).d < 2.4 + r || (!inCourtViewOff && inCourtView(x, z, r)) || polyDist(COURT_WAY, x, z).d < 1.8 + r || COURT_GLADES.some(([gx, gz, gr]) => Math.hypot(x - gx, z - gz) < gr + r) || COURT_EYES.some(([ex, ez]) => Math.hypot(x - ex, z - ez) < 1.6 + r) || (r <= 0 && nearCourtLens(x, z))
     // (the Court's home sees its Moonwell: nothing tall on the way)
-    || segDist(x, z, SITE.courtEye.x, SITE.courtEye.z, M.x, M.z) < 1.4 + r || inCoopView(x, z, r) || Math.hypot(x - SITE.shrine.x, z - SITE.shrine.z) < 3.4 + r || Math.hypot(x - SITE.behemoth.x, z - SITE.behemoth.z) < 3.6 + r || SITE.shrooms.some(([sx, sz]) => Math.hypot(x - sx, z - sz) < 1.6 + r) || (o.clear && o.clear(x, z, r));
+    || (COURT_VIEW_OPEN && segDist(x, z, SITE.courtEye.x, SITE.courtEye.z, M.x, M.z) < 1.4 + r) || inCoopView(x, z, r) || Math.hypot(x - SITE.shrine.x, z - SITE.shrine.z) < 3.4 + r || Math.hypot(x - SITE.behemoth.x, z - SITE.behemoth.z) < 3.6 + r || SITE.shrooms.some(([sx, sz]) => Math.hypot(x - sx, z - sz) < 1.6 + r) || (o.clear && o.clear(x, z, r));
   const bank = (z) => riverX(z) + riverW(z);
   const clearBut = (x, z) => { const c = inCourtView; try { inCourtViewOff = true; return clear(x, z); } finally { inCourtViewOff = false; } };
   // the old forest: from just above the water up into the eastern hills, packed close near the bank and looser
@@ -54,7 +54,7 @@ export function makeForest(ctx, stage, o = {}) {
   }
   // the glade's floor: ferns in drifts toward its sides, a bush, a fallen log or a stump now and then, toadstools
   { const e = SITE.courtEye, t = SITE.courtLook, L = Math.hypot(t.x - e.x, t.z - e.z), ux = (t.x - e.x) / L, uz = (t.z - e.z) / L;
-    for (let i = 0; i < 160; i++) { const u = 9 + R() * 26, half = 1.6 + u * 0.5, v = (R() < 0.5 ? -1 : 1) * half * Math.pow(R(), 0.45), x = e.x + ux * u - uz * v, z = e.z + uz * u + ux * v;
+    for (let i = 0; i < (COURT_VIEW_OPEN ? 160 : 0); i++) { const u = 9 + R() * 26, half = 1.6 + u * 0.5, v = (R() < 0.5 ? -1 : 1) * half * Math.pow(R(), 0.45), x = e.x + ux * u - uz * v, z = e.z + uz * u + ux * v;
       if (x - bank(z) < 1.5 || clearBut(x, z) || (Math.abs(v) < half * 0.4 && R() < 0.75)) continue;
       under.push({ kind: pick([['fern', 0.55], ['bush', 0.18], ['mushrooms', 0.1], ['log', 0.08], ['stump', 0.09]], R()), v: 0, x, z, rot: R() * TAU, s: 1.1 + R() * 0.8 }); } }
   // the Court's own glades and the Moonwell's: ferns and wild flowers in drifts round their edges (each drift one kind,
@@ -76,7 +76,21 @@ export function makeForest(ctx, stage, o = {}) {
   // the elders (view3d/env's giant species) where watchers.js put them: a few in front at the water, more deep inside
   for (const g of o.giants || []) trees.push({ kind: g.kind, v: (g.x * 7 | 0) & 1, x: g.x, z: g.z, rot: g.yaw, s: g.s, lean: 0, elder: true });
   // the rest of the vale's trees (land.js places them: the ridge, the valley floor, the north hill)
-  for (const [k, x, z, s, a] of o.extra || []) trees.push({ kind: k >= 5 ? (k % 2 ? 'oak' : 'broadleaf') : (['oak', 'broadleaf', 'spruce', 'broadleaf', 'oak'][k] || 'oak'), v: (R() * 2) | 0, x, z, rot: a, s: s * 1.1, lean: 0 });
+  // (on the Concord's side of the river the valley floor is dead land: what stood there is dead, standing bare and white,
+  // or kept on the ridge in the town's gardens and on the north hill, which its works have not reached yet)
+  const deadSide = (x, z) => x < riverX(z) - riverW(z) && x > crestX(z) + 2 && z > -106;
+  for (const [k, x, z, s, a] of o.extra || []) if (!inStage(x, z, 1)) { const dead = deadSide(x, z) && R() < 0.85;
+    trees.push({ kind: dead ? 'bare' : k >= 5 ? (k % 2 ? 'oak' : 'broadleaf') : (['oak', 'broadleaf', 'spruce', 'broadleaf', 'oak'][k] || 'oak'), v: (R() * 2) | 0, x, z, rot: a, s: s * (dead ? 1.25 : 1.1), lean: dead ? (R() - 0.5) * 0.3 : 0 }); }
+  // The wood that stood on the Concord's bank, felled: stumps in their hundreds across the floor under the cliff, thick
+  // toward the water where the felling stopped and a few dead trees still stand; felled trunks lying where they were
+  // dropped and a few waiting by the line to go; the road, the line, the knoll and the cart tracks kept clear.
+  { const railD = (x, z) => polyDist(RAIL, x, z).d, roadD = (x, z) => polyDist(ROAD.map((p) => [p[0], p[1]]), x, z).d;
+    for (let i = 0; i < 640; i++) { const z = -104 + R() * 176, f = crestX(z) + 5, e = riverX(z) - riverW(z) - 0.6, x = e - Math.pow(R(), 1.6) * (e - f);
+      if (railD(x, z) < 2.2 || roadD(x, z) < 2.4 || Math.hypot(x - SITE.knoll.x, z - SITE.knoll.z) < 6.5 || Math.abs(z - SITE.bridge.z) < 4 && x > -9 || inStage(x, z, 1)) continue;
+      const k = R(); under.push({ kind: k < 0.8 ? 'stump' : 'log', v: 0, x, z, rot: R() * TAU, s: k < 0.8 ? 0.9 + R() * 0.7 : 1.0 + R() * 0.5 }); }
+    // the last of the dead wood at the water: a ragged line of bare trees, some leaning
+    for (let z = -100; z < 70; z += 3.5 + R() * 4) { const x = riverX(z) - riverW(z) - 1.2 - R() * 3.5; if (Math.abs(z - SITE.bridge.z) < 6 || roadD(x, z) < 3 || Math.hypot(x - SITE.knoll.x, z - SITE.knoll.z) < 7 || R() < 0.35) continue;
+      trees.push({ kind: 'bare', v: (R() * 2) | 0, x, z, rot: R() * TAU, s: 1.1 + R() * 0.5, lean: (R() - 0.5) * 0.35 }); } };
 
   // a few thorn and birch trees grown up out of the gorse on the west bank's slopes, leaning out of the hill, in ones
   // and twos (seeded from the bank's own shape, so they stand where the ground is broken)
@@ -155,12 +169,17 @@ export function makeForest(ctx, stage, o = {}) {
   // the camera at the edge of the frame, would add a shadow draw per part for shadows nobody sees well)
   function update(camera, target, t) {
     ENV.uTime.value = t; ENV.uNight.value = stage.look ? stage.look.night : 0.6;
-    const cp = camera.position, key = cp.x.toFixed(1) + ',' + cp.y.toFixed(1) + ',' + cp.z.toFixed(1) + ',' + (target ? target.x.toFixed(0) + target.z.toFixed(0) : '');
+    const cp = camera.position, key = cp.x.toFixed(1) + ',' + cp.y.toFixed(1) + ',' + cp.z.toFixed(1) + ',' + (target ? target.x.toFixed(0) + target.z.toFixed(0) : '') + (cone ? 'c' + cone.c.x.toFixed(1) + cone.c.z.toFixed(1) : '');
     if (key === lastKey) return; lastKey = key;
     let tris = 0, calls = 0;
     // In a close-up (the Codex) nothing grows between the camera and what it looks at: trees and ferns on that line
     // are left out, so a unit at the forest's edge is seen and not the fern in front of the lens.
     const near = target && Math.hypot(cp.x - target.x, cp.z - target.z) < 16, ax = cp.x, az = cp.z, bx = target ? target.x : 0, bz = target ? target.z : 0;
+    // (and while the Codex shows a kind, its whole line of sight: a cone in plan from the lens to the subject's
+    // sphere and a little past it, keepClear; a tree's crown counted, since from a stage's camera crowns are in view)
+    const inCone = (it) => { if (!cone) return false; const dx = cone.c.x - cone.p.x, dz = cone.c.z - cone.p.z, L = Math.hypot(dx, dz) || 1, ux = dx / L, uz = dz / L;
+      const qx = it.x - cone.p.x, qz = it.z - cone.p.z, u = qx * ux + qz * uz, rr = it.fam === 'trees' ? (it.elder ? 6 : 1.4) * it.s : 0.6 * it.s;
+      if (u < -rr || u > L + cone.r * 2 + rr) return false; return Math.abs(qx * uz - qz * ux) < cone.r * Math.max(0.15, Math.min(1, u / L)) + 0.4 + rr; };
     const inWay = (it) => { const dx = bx - ax, dz = bz - az, L = dx * dx + dz * dz || 1, u = Math.max(0, Math.min(1.08, ((it.x - ax) * dx + (it.z - az) * dz) / L));
       return Math.hypot(ax + dx * u - it.x, az + dz * u - it.z) < (it.fam === 'trees' ? 0.5 + it.s * 0.2 : 0.7 + it.s * 0.25); };
     for (const s of sets.values()) s.n2 = 0;
@@ -171,7 +190,7 @@ export function makeForest(ctx, stage, o = {}) {
         const d = Math.hypot(cp.x - it.x, cp.y - heightAt(it.x, it.z), cp.z - it.z) / Math.max(1, it.s * 0.8) / (it.elder ? 5 : 1);   // (an elder is six times a tree's size)
         let l = d < L[0] ? 0 : d < L[1] ? 1 : 2;
         if (l === 2 && s.fam !== 'trees') return;              // (ground cover is not drawn far off)
-        if (it.gone || (near && (it.fam = s.fam) && inWay(it))) return;
+        if (it.gone || ((it.fam = s.fam) && ((near && inWay(it)) || inCone(it)))) return;
         if (l === 1 && s.cast && target && Math.hypot(it.x - target.x, it.z - target.z) < SHADOW_R) { for (const im of s.cast) im.setMatrixAt(cc.n, s.mats[i]); cc.n++; return; }
         if (l === 0 && target) t0 = Math.min(t0, Math.hypot(it.x - target.x, it.z - target.z));
         if (l === 2) { const tg = s.farTo || s; if (!tg.ready) return; for (const im of tg.levels[2]) im.setMatrixAt(tg.n2, s.mats[i]); tg.n2++; return; }
@@ -188,8 +207,11 @@ export function makeForest(ctx, stage, o = {}) {
   const place = trees.map((t) => [0, t.x, t.z, t.s / 1.6, t.rot]);
   window.FOREST = { timing };
   // clear a glade: trees and ground cover within r of (x, z) are no longer drawn (a building's home, muster.js)
+  let cone = null;
+  // the Codex's line of sight ({ p, c, r }: lens, subject, its radius; null: none): muster.js
+  function keepClear(c) { if ((c && cone && c.c.distanceTo(cone.c) < 0.05 && c.p.distanceTo(cone.p) < 0.05) || (!c && !cone)) return; cone = c; lastKey = ''; }
   function clearAround(x, z, r) { for (const s of sets.values()) for (const it of s.items) if (Math.hypot(it.x - x, it.z - z) < r) it.gone = true; lastKey = ''; }
-  return { group, update, clearAround, timing, trees, under, place, count: trees.length, dress, prepared, stats: () => Object.assign({ trees: trees.length, under: under.length, sets: sets.size }, st) };
+  return { group, update, clearAround, keepClear, timing, trees, under, place, count: trees.length, dress, prepared, stats: () => Object.assign({ trees: trees.length, under: under.length, sets: sets.size }, st) };
 }
 // The Court's wood at dusk is darker and bluer than the props' daylight palette: leaves and bark are dimmed once per
 // material (they are shared by every tree of a species), the fey crimson most of all so it smoulders, not shouts.

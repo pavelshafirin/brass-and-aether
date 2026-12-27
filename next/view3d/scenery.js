@@ -87,30 +87,77 @@ function mergeArrays(items) {
   }
   return { names, A, size, norm, org, idx, nV: V, nI: I };
 }
-// pieces (mergeArrays results of one material) into a mesh's geometry, kept and grown as needed: only the filled range
-// of each attribute is uploaded. Returns the geometry (a new one when it had to grow, else geo itself).
+// pieces (mergeArrays results of one material) into a mesh's geometry, kept as a pool: each piece (a chunk's share
+// at a level, a seam's or vent's parts) has its own place in the buffers and is written and uploaded only when it
+// comes in. A piece that leaves has its triangles made empty (its index range zeroed, a few bytes) and stays parked
+// where it is, so it comes back by restoring its indices alone; parked pieces are put out only when a new one needs
+// their room. Filled whole each time (every piece in view written and uploaded again whenever one came or went), a
+// scrolling camera re-uploaded the merged props in view on every chunk it crossed: with the seams and vents about
+// 15 GB in a 17-minute game (dev/hitch3d.js). The pool is made with twice the room the pieces need, so a jump of the
+// camera to another part of the map fits the new view beside the old one and uploads that alone. Returns the geometry
+// (a new one when the pool had to be made again, else geo itself).
 function fillMerged(geo, pieces) {
-  let V = 0, I = 0; for (const q of pieces) { V += q.nV; I += q.nI; }
   const f = pieces[0];
-  if (!geo || geo.userData.capV < V || geo.userData.capI < I) {
+  let P = geo && geo.userData.pool;
+  const want = new Set(pieces), G = geo && geo.attributes, X = geo && geo.index.array;
+  const upV = [], upI = [];
+  // a range taken from a free list (first fit), or from the top of the pool, or null
+  const take = (free, n, top) => {
+    for (let k = 0; k < free.length; k++) { const r = free[k]; if (r[1] >= n) { const o = r[0]; r[0] += n; r[1] -= n; if (!r[1]) free.splice(k, 1); return o; } }
+    return P[top] + n <= P[top === 'topV' ? 'cv' : 'ci'] ? (P[top] += n) - n : null;
+  };
+  const give = (free, o, n, top) => {
+    if (o + n === P[top]) { P[top] = o; } else free.push([o, n]);
+    free.sort((a, b) => a[0] - b[0]);
+    for (let k = free.length - 1; k > 0; k--) { const a = free[k - 1], b = free[k]; if (a[0] + a[1] === b[0]) { a[1] += b[1]; free.splice(k, 1); } }
+    const l = free[free.length - 1]; if (l && l[0] + l[1] === P[top]) { P[top] = l[0]; free.pop(); }
+  };
+  const write = (q, sl) => {
+    for (const k of f.names) { const d = G[k].array, sz = f.size[k]; if (q.A[k] && q.size[k] === sz) d.set(q.A[k], sl.v * sz); else d.fill(0, sl.v * sz, (sl.v + q.nV) * sz); }
+    G.aOrigin.array.set(q.org, sl.v * 3);
+    upV.push([sl.v, q.nV]);
+  };
+  const index = (q, sl) => { for (let i = 0; i < q.nI; i++) X[sl.i + i] = q.idx[i] + sl.v; upI.push([sl.i, q.nI]); };
+  if (P) {
+    // (leaving: parked, triangles emptied)
+    for (const [q, sl] of P.at) if (sl.on && !want.has(q)) { sl.on = false; X.fill(0, sl.i, sl.i + q.nI); upI.push([sl.i, q.nI]); }
+    for (const q of pieces) {
+      let sl = P.at.get(q);
+      if (sl) { if (!sl.on) { sl.on = true; index(q, sl); } continue; }
+      let v = take(P.freeV, q.nV, 'topV'), i = v == null ? null : take(P.freeI, q.nI, 'topI');
+      if (i == null && v != null) give(P.freeV, v, q.nV, 'topV');
+      if (v == null || i == null) {
+        // (no room: the parked pieces put out, then tried again)
+        for (const [pq, ps] of P.at) if (!ps.on) { P.at.delete(pq); give(P.freeV, ps.v, pq.nV, 'topV'); give(P.freeI, ps.i, pq.nI, 'topI'); }
+        v = take(P.freeV, q.nV, 'topV'); i = v == null ? null : take(P.freeI, q.nI, 'topI');
+        if (i == null && v != null) give(P.freeV, v, q.nV, 'topV');
+        if (v == null || i == null) { P = null; break; }            // (still none: the pool made again below)
+      }
+      sl = { v, i, on: true }; P.at.set(q, sl); write(q, sl); index(q, sl);
+    }
+  }
+  if (!P) {
+    let V = 0, I = 0; for (const q of pieces) { V += q.nV; I += q.nI; }
     if (geo) geo.dispose();
-    const cv = Math.max(1024, Math.ceil(V * 1.4)), ci = Math.max(1536, Math.ceil(I * 1.4));
-    geo = new THREE.BufferGeometry(); geo.userData.capV = cv; geo.userData.capI = ci;
+    const cv = Math.max(1024, Math.ceil(V * 2)), ci = Math.max(1536, Math.ceil(I * 2));
+    geo = new THREE.BufferGeometry();
     for (const k of f.names) geo.setAttribute(k, new THREE.BufferAttribute(new f.A[k].constructor(cv * f.size[k]), f.size[k], f.norm[k]).setUsage(THREE.DynamicDrawUsage));
     geo.setAttribute('aOrigin', new THREE.BufferAttribute(new Float32Array(cv * 3), 3).setUsage(THREE.DynamicDrawUsage));
     geo.setIndex(new THREE.BufferAttribute(new Uint32Array(ci), 1).setUsage(THREE.DynamicDrawUsage));
+    P = geo.userData.pool = { cv, ci, topV: 0, topI: 0, freeV: [], freeI: [], at: new Map() };
+    const G2 = geo.attributes, X2 = geo.index.array;
+    for (const q of pieces) {
+      const sl = { v: P.topV, i: P.topI, on: true }; P.topV += q.nV; P.topI += q.nI; P.at.set(q, sl);
+      for (const k of f.names) { const d = G2[k].array, sz = f.size[k]; if (q.A[k] && q.size[k] === sz) d.set(q.A[k], sl.v * sz); else d.fill(0, sl.v * sz, (sl.v + q.nV) * sz); }
+      G2.aOrigin.array.set(q.org, sl.v * 3);
+      for (let i = 0; i < q.nI; i++) X2[sl.i + i] = q.idx[i] + sl.v;
+    }
+    geo.setDrawRange(0, P.topI);
+    return geo;                                  // (a new geometry: uploaded whole at its first draw)
   }
-  const G = geo.attributes, X = geo.index.array;
-  let v0 = 0, i0 = 0;
-  for (const q of pieces) {
-    for (const k of f.names) { const d = G[k].array, sz = f.size[k]; if (q.A[k] && q.size[k] === sz) d.set(q.A[k], v0 * sz); else d.fill(0, v0 * sz, (v0 + q.nV) * sz); }
-    G.aOrigin.array.set(q.org, v0 * 3);
-    if (v0) for (let i = 0; i < q.nI; i++) X[i0 + i] = q.idx[i] + v0; else X.set(q.idx, i0);
-    v0 += q.nV; i0 += q.nI;
-  }
-  for (const k in G) { const a = G[k]; a.clearUpdateRanges(); a.addUpdateRange(0, V * a.itemSize); a.needsUpdate = true; }
-  geo.index.clearUpdateRanges(); geo.index.addUpdateRange(0, I); geo.index.needsUpdate = true;
-  geo.setDrawRange(0, I);
+  if (upV.length) for (const k in G) { const a = G[k]; for (const [o, n] of upV) a.addUpdateRange(o * a.itemSize, n * a.itemSize); a.needsUpdate = true; }
+  if (upI.length) { for (const [o, n] of upI) geo.index.addUpdateRange(o, n); geo.index.needsUpdate = true; }
+  geo.setDrawRange(0, P.topI);
   return geo;
 }
 
@@ -166,14 +213,24 @@ export function makeScenery(stage, terrain, map, opt = {}) {
   const sp = SPECIES[theme] || SPECIES.temperate, ui = (k) => Math.max(0, UNDER.indexOf(k));
   let nTrees = 0, nUnder = 0;
   // trees: up to two to a forest tile (thinner toward the wood's edge), species in stands
+  // (volcanic woods: crimson ashwood and charred snags mixed tree by tree rather than in stands, more gaps, a wider
+  // spread of heights, and most crowns of the darker, scorched variants with the ember-bright one as an accent: as
+  // stands of even, closed red crowns they read from the game camera as one flat red mass)
+  const volc = theme === 'volcanic';
   for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
     if (ter[y * w + x] !== FOREST) continue;
     for (let q = 0; q < 2; q++) {
       const px = x + 0.25 + q * 0.5 + (R() - 0.5) * 0.4, pz = y + 0.5 + (R() - 0.5) * 0.8, f = forAt(px, pz);
-      if (f < 0.45 || R() < (f < 0.8 ? 0.45 : 0.12)) continue;
+      if (f < 0.45 || R() < (f < 0.8 ? 0.45 : volc ? 0.3 : 0.12)) continue;
       const u = Math.min(1, Math.max(0, (vnoise(px / 3.4, pz / 3.4, ns + 63) - 0.5) * 1.5 + 0.5)) * 0.72 + R() * 0.28;
-      const s = (0.8 + R() * 0.4) * (f < 0.7 ? 0.85 : 1);
-      put('tree', sp(Math.min(2, lev[y * w + x]), u) * 4 + ((R() * 4) | 0), px, pz, R() * Math.PI * 2, s, s * (0.9 + R() * 0.2), heightAt(px, pz) - 0.05);
+      if (volc) {
+        let k = sp(Math.min(2, lev[y * w + x]), u); if (R() < (k === 9 ? 0.3 : 0.1)) k = k === 8 ? 9 : 8;
+        const r = R(), v = k !== 9 ? (r * 4) | 0 : r < 0.12 ? 2 : r < 0.37 ? 0 : r < 0.7 ? 1 : 3, s = (k === 9 ? 0.72 + R() * 0.4 : 0.8 + R() * 0.5) * (f < 0.7 ? 0.85 : 1);
+        put('tree', k * 4 + v, px, pz, R() * Math.PI * 2, s, s * (0.8 + R() * 0.45), heightAt(px, pz) - 0.05);
+      } else {
+        const s = (0.8 + R() * 0.4) * (f < 0.7 ? 0.85 : 1);
+        put('tree', sp(Math.min(2, lev[y * w + x]), u) * 4 + ((R() * 4) | 0), px, pz, R() * Math.PI * 2, s, s * (0.9 + R() * 0.2), heightAt(px, pz) - 0.05);
+      }
       nTrees++;
     }
   }
@@ -186,7 +243,9 @@ export function makeScenery(stage, terrain, map, opt = {}) {
     const px = x + 0.2 + R() * 0.6, pz = y + 0.2 + R() * 0.6, f = forAt(px, pz);
     let wet = false; for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) { const u = at(x + dx, y + dy); if (u >= 0 && ter[u] === WATER) wet = true; }
     // (round desert water nearly all the way: an oasis is ringed with reeds; elsewhere along some stretches)
-    if (wet && reeds && vnoise(x / 5, y / 5, ns + 5) > (theme === 'desert' ? 0.15 : 0.45) && R() < 0.85) { put('under', ui('reeds') * 4 + ((R() * 3) | 0), px, pz, R() * 6.3, 0.8 + R() * 0.4); nUnder++; continue; }
+    if (wet && reeds && vnoise(x / 5, y / 5, ns + 5) > (theme === 'desert' ? 0.28 : 0.45) && R() < 0.85) { put('under', ui('reeds') * 4 + ((R() * 3) | 0), px, pz, R() * 6.3, 0.8 + R() * 0.4); nUnder++; continue; }
+    // (no bush or tuft standing in the water where a pool's drawn shore wanders over the edge of its bank tile)
+    if (wet && heightAt(px, pz) > terrain.groundY(px, pz) + 0.02) continue;
     if (f > 0.12 && f < 0.6 && edge.length && R() < 0.55) { put('under', ui(pick(edge, R())) * 4 + ((R() * 4) | 0), px, pz, R() * 6.3, 0.7 + R() * 0.5); nUnder++; continue; }
     if (open.length && vnoise(x / 6, y / 6, ns + 9) > 0.62 && R() < 0.18) { put('under', ui(pick(open, R())) * 4 + ((R() * 4) | 0), px, pz, R() * 6.3, 0.6 + R() * 0.5); nUnder++; }
   }
@@ -199,7 +258,8 @@ export function makeScenery(stage, terrain, map, opt = {}) {
   const lipK = ((L) => L && L[1].length ? L : null)(LIP[theme] && [LIP[theme][0], LIP[theme][1].filter((k) => fits('undergrowth', k, theme))]);
   for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
     const t = ter[y * w + x];
-    if (t === ROCK) {
+    // (a mass of rock where cliff tiles lie far from any ground: terrain_field.js's deepR)
+    if (t === ROCK || (F.deepR && F.deepR[y * w + x])) {
       if (R() < 0.6) { const s = 0.7 + R() * 0.7; put('rock', ri(pick(outc, R())) * 4 + ((R() * 3) | 0), x + 0.3 + R() * 0.4, y + 0.3 + R() * 0.4, R() * 6.3, s, s * (0.75 + R() * 0.4)); }
     } else if (t === CLIFF) {
       let bx = 0, bz = 0; const L0 = lev[y * w + x];
@@ -233,6 +293,27 @@ export function makeScenery(stage, terrain, map, opt = {}) {
         put('cliff', ci('skirt') * 4 + v3(), sx, sz, rot + j() * 0.8, 0.45 + R() * 0.35, 0.35 + R() * 0.35, heightAt(sx, sz) - 0.06, 0.35 + R() * 0.25);
       }
     }
+  }
+  // the waterline broken here and there: a few stones half in the water, tufts of grass leaning out over it, in runs
+  // set by low noise, so a pool's edge is not an even ring (its own random stream: the rest stays where it was)
+  if (terrain.PT.water === 'water' && F.wsd) {
+    const R2 = rng((map.seed | 0) + 29), nw = F.nw, stone = ri('boulder'), tuft = fits('undergrowth', 'grass', theme) ? ui('grass') : -1;
+    for (let j = 2; j < F.nh - 2; j += 2) for (let i = 2; i < nw - 2; i += 2) {
+      const q = j * nw + i, d = F.wsd[q];
+      if (d < -0.15 || d > 0.06 || F.mBr[q] > 0 || F.flowK[q] > 0.3) continue;
+      const px = i / Q + (R2() - 0.5) * 0.3, pz = j / Q + (R2() - 0.5) * 0.3, n = vnoise(px / 2.6, pz / 2.6, ns + 71), r = R2();
+      const gx = F.wsd[q + 1] - F.wsd[q - 1], gz = F.wsd[q + nw] - F.wsd[q - nw], rot = Math.atan2(gx, gz);
+      if (n > 0.6 && r < 0.45) {
+        const sc = 0.16 + R2() * 0.2;
+        const it = { kind: 'rock', variant: stone * 4 + ((R2() * 3) | 0), x: px, z: pz, y: heightAt(px, pz) - sc * 0.25, rot: R2() * 6.3, s: sc, sy: sc * (0.5 + R2() * 0.3), sx: sc * (0.8 + R2() * 0.4), lean: 0, g: true };
+        placed[Math.min(nzC - 1, Math.max(0, Math.floor(pz / CH))) * nxC + Math.min(nxC - 1, Math.max(0, Math.floor(px / CH)))].push(it);
+      } else if (n < 0.38 && tuft >= 0 && d < -0.04 && r < 0.4) {
+        const sz = 0.45 + R2() * 0.3;
+        put('under', tuft * 4 + ((R2() * 4) | 0), px, pz, rot + (R2() - 0.5) * 0.6, sz, sz * (0.8 + R2() * 0.3), heightAt(px, pz) - 0.04, sz, 0.45 + R2() * 0.4);
+        nUnder++;
+      }
+    }
+    for (const L of placed) for (const p of L) if (p.kind === 'under') p.g = true;
   }
   // the instances: per chunk and level of detail, one InstancedMesh per entry
   const o = new THREE.Object3D();
@@ -425,7 +506,8 @@ export function makeScenery(stage, terrain, map, opt = {}) {
     imp[role] = m;
   }
   const frustum = new THREE.Frustum(), pv = new THREE.Matrix4(), cbox = new THREE.Box3();
-  let selSig = '';
+  let selSig = '', fillAt = 0, fillGen = 0;
+  const FILL_EVERY = 1000;
   function drain(budget) {
     const t0 = performance.now();
     for (const [k, [kind, o]] of queue) { getProp(kind, o); queue.delete(k); if (performance.now() - t0 > budget) break; }
@@ -449,19 +531,24 @@ export function makeScenery(stage, terrain, map, opt = {}) {
   // seam only the rock (its bank, the mouth, the spoil) throws a shadow: it shares the vents' rock material, so the
   // shadow pass draws it in the same call.
   const res = new Map(), lights = [], resG = new THREE.Group(), resB = new Map(); resG.name = 'resources'; group.add(resG);
-  for (let i = 0; i < 6; i++) { const L = new THREE.PointLight(0x6ae8ff, 0, 4.5, 2); L.visible = false; group.add(L); lights.push(L); }
+  // (always in the scene, dark when unused: the count of lights is part of every lit shader program, so lamps coming
+  // on at dusk made three.js remake them all mid-game, a freeze of a second to tens of seconds on a busy machine)
+  // (?ventlamps=0: none, to measure what they cost)
+  const NLAMP = typeof location !== 'undefined' && /[?&]ventlamps=0\b/.test(location.search) ? 0 : 6;
+  for (let i = 0; i < NLAMP; i++) { const L = new THREE.PointLight(0x6ae8ff, 0, 4.5, 2); group.add(L); lights.push(L); }
   // (only the seams and vents in view, or near enough to throw a shadow into it: drawn for the whole map they were
   // 94k triangles in 20 draws, and 35k more in the shadow pass, at a fight's default zoom)
   const resSph = new THREE.Sphere(); let resSig = '';
   // (drawn merged by material, mergeArrays above, whatever their size: a view of a base held some twenty draws of one
-  // to nine instances each, a vent's five parts in each of its three shapes; merged they are about ten. Made again
-  // only when a seam or vent comes into view, leaves it or changes stage.)
-  let resMerged = [];
+  // to nine instances each, a vent's five parts in each of its three shapes; merged they are about ten. Refilled only
+  // when a seam or vent comes into view, leaves it or changes stage, into the meshes kept by material, which upload
+  // only the seams new to them (fillMerged's pool); see syncResources for what counts as a change.)
+  const resMerged = new Map(), resStats = { fills: 0, added: 0, gone: 0, stage: 0, view: 0, held: 0 };
   function fillResources() {
-    for (const m of resMerged) { resG.remove(m); m.geometry.dispose(); }
-    resMerged = [];
+    resStats.fills++;
     const by = new Map();
     for (const r of res.values()) {
+      r.filled = r.inView;
       if (!r.inView) continue; const k = r.kind + '|' + r.stage; if (!by.has(k)) by.set(k, []); by.get(k).push(r); }
     for (const b of resB.values()) for (const im of b.ims) im.visible = false;
     const merge = new Map();
@@ -478,19 +565,43 @@ export function makeScenery(stage, terrain, map, opt = {}) {
       }
       b.ims.forEach((im, j) => {
         const part = parts[j];
-        if (mergeable(part)) { const mk = part.material.uuid + (cast(part) ? '|c' : '') + (part.depthMaterial ? '|' + part.depthMaterial.uuid : ''); let l = merge.get(mk); if (!l) merge.set(mk, l = { cast: cast(part), items: [] }); l.items.push({ part, ps: rs }); im.visible = false; return; }
+        if (mergeable(part)) {
+          // (each seam's or vent's share kept on it, r.mq, so the pool, fillMerged, writes only the ones new to the view)
+          const mk = part.material.uuid + (cast(part) ? '|c' : '') + (part.depthMaterial ? '|' + part.depthMaterial.uuid : '');
+          let l = merge.get(mk); if (!l) merge.set(mk, l = { cast: cast(part), part, rs: new Set() });
+          for (const r of rs) { const mq = r.mq || (r.mq = new Map()); let it = mq.get(mk); if (!it) mq.set(mk, it = { items: [], q: null }); if (!it.q) it.items.push({ part, ps: [r] }); l.rs.add(r); }
+          im.visible = false; return;
+        }
         rs.forEach((r, i) => im.instanceMatrix.array.set(r.m, i * 16));
         im.count = rs.length; im.instanceMatrix.needsUpdate = true; im.visible = true;
       });
     }
-    for (const { cast, items } of merge.values()) {
-      const part = items[0].part, m = dress(new THREE.Mesh(fillMerged(null, [mergeArrays(items)]), part.material), part);
-      a2c(m.material); m.castShadow = cast; m.frustumCulled = false; m.name = 'merged:' + part.material.name;
-      resG.add(m); resMerged.push(m);
+    for (const [mk, m] of resMerged) if (!merge.has(mk)) m.visible = false;
+    for (const [mk, { cast, part, rs }] of merge) {
+      let m = resMerged.get(mk);
+      const pieces = [...rs].map((r) => { const it = r.mq.get(mk); if (!it.q) { it.q = mergeArrays(it.items); it.items = null; } return it.q; }).filter((q) => q.nV);
+      if (!pieces.length) { if (m) m.visible = false; continue; }
+      const geo = fillMerged(m && m.geometry, pieces);
+      if (!m) {
+        m = dress(new THREE.Mesh(geo, part.material), part);
+        a2c(m.material); m.castShadow = cast; m.frustumCulled = false; m.name = 'merged:' + part.material.name;
+        resG.add(m); resMerged.set(mk, m);
+      } else m.geometry = geo;
+      m.visible = true;
     }
   }
+  // What remade the merged seams and vents over and over (dev/hitch3d.js: 6,771 merged geometries thrown away and
+  // uploaded whole in a 10-minute game, about 6 GB): a seam missing from the list for a frame or two (the page's fog
+  // and the snapshot's disagree for a moment at the edge of sight, and a seam seen there is dropped and comes back)
+  // counted as gone and new again, and every seam crossing the edge of the view while the camera scrolled. Now a seam
+  // must be missing for RES_GONE ms to go; one in view stays in until it is RES_OUT tiles outside it (it comes in at
+  // RES_IN, before it shows); changes are gathered for at least RES_EVERY ms (RES_VIEW for a seam only coming into or
+  // leaving the margin); and the meshes are pools (fillMerged): a refill writes and uploads only the seams new to the
+  // view or changed in stage, the others keep their place. resStats counts the refills and why.
+  const RES_GONE = 3000, RES_IN = 10, RES_OUT = 20, RES_EVERY = 250, RES_VIEW = 1000;
+  let resDirty = false, resView = false, resAt = -1e9;
   function syncResources(ents) {
-    const seen = new Set(); let dirty = false;
+    const seen = new Set(), tNow = performance.now(); let dirty = false;
     for (const e of ents) {
       if (!e.isRes) continue;
       seen.add(e.id);
@@ -500,33 +611,47 @@ export function makeScenery(stage, terrain, map, opt = {}) {
       const tx = e.x >> 5, ty = e.y >> 5, lay = (tx + 2 * ty + ((map.seed | 0) & 3)) & 3;
       const frac = Math.max(0, Math.min(1, e.hp / e.maxhp)), stageN = coal ? (frac > 0.67 ? 0 : frac > 0.33 ? 1 : frac > 0.02 ? 2 : 3) + lay * 4 + (hash(tx, ty, 77) < 0.5 ? 16 : 0) : e.id % 3;
       const r = res.get(e.id);
+      if (r) r.seenAt = tNow;
       if (r && r.stage === stageN) continue;
       const x = e.x / T, z = e.y / T, parts = getProp(e.kind, { theme, variant: stageN, lod: 1 });
-      res.set(e.id, { kind: e.kind, stage: stageN, light: parts.lights && parts.lights[0], x, z, y: heightAt(x, z), rot: (coal && e.h > e.w ? Math.PI / 2 : 0) + (coal ? (hash(tx, ty, 78) - 0.5) * 0.22 : 0), g: { position: { y: heightAt(x, z) } } });
+      res.set(e.id, { kind: e.kind, stage: stageN, light: parts.lights && parts.lights[0], x, z, y: heightAt(x, z), rot: (coal && e.h > e.w ? Math.PI / 2 : 0) + (coal ? (hash(tx, ty, 78) - 0.5) * 0.22 : 0), g: { position: { y: heightAt(x, z) } }, seenAt: tNow, inView: r ? r.inView : false });
+      if (r) resStats.stage++; else resStats.added++;
       dirty = true;
     }
-    for (const id of res.keys()) if (!seen.has(id)) { res.delete(id); dirty = true; }
-    let sig = '';
-    for (const [id, r] of res) { resSph.center.set(r.x, r.y + 1, r.z); resSph.radius = 4; r.inView = frustum.intersectsSphere(resSph); if (r.inView) sig += id + ','; }
-    if (dirty || sig !== resSig) { resSig = sig; fillResources(); still(resG); }
+    for (const [id, r] of res) if (!seen.has(id)) { if (tNow - r.seenAt > RES_GONE) { res.delete(id); dirty = true; resStats.gone++; } else resStats.held++; }
+    let sig = '', need = false;
+    for (const [id, r] of res) {
+      resSph.center.set(r.x, r.y + 1, r.z); resSph.radius = r.inView ? RES_OUT : RES_IN; r.inView = frustum.intersectsSphere(resSph); if (r.inView) sig += id + ',';
+      // (one on screen that the meshes lack: filled at once; the margin's comings and goings wait for RES_VIEW)
+      if (r.inView && !r.filled) { resSph.radius = 3; if (frustum.intersectsSphere(resSph)) need = true; }
+    }
+    if (sig !== resSig) { resSig = sig; resView = true; }
+    if (dirty) resDirty = true;
+    if ((resDirty || (resView && (need || tNow - resAt >= RES_VIEW))) && tNow - resAt >= RES_EVERY) {
+      if (!resDirty) resStats.view++;
+      resDirty = false; resView = false; resAt = tNow; fillResources(); still(resG);
+    }
   }
   function placeLights(cam, night) {
     const near = [...res.values()].filter((r) => r.light).sort((a, b) => Math.hypot(a.x - cam.tx, a.z - cam.tz) - Math.hypot(b.x - cam.tx, b.z - cam.tz));
     lights.forEach((L, i) => {
       const r = near[i];
-      L.visible = !!r && night > 0.05;
-      if (!L.visible) return;
+      if (!r || night <= 0.05) { L.intensity = 0; return; }
       const lp = r.light.pos; L.position.set(r.x + lp[0], r.g.position.y + lp[1], r.z + lp[2]);
       L.color.set(r.light.color); L.intensity = r.light.intensity * night; L.distance = r.light.distance;
     });
   }
 
+  // (a group laid again: its instanced meshes let go of their instance buffers. clear() alone left each one's buffer
+  // on the GPU and in three's attribute map: the meshes laid round the camera and the Bloom's plants, again and again
+  // over a match)
+  function dropAll(g) { for (const m of g.children) if (m.isInstancedMesh) m.dispose(); g.clear(); }
   // near the camera: grass tufts and small stones on the open ground, laid out again when the focus moves on
   const tuftKind = TUFT[theme] && fits('undergrowth', TUFT[theme], theme) ? TUFT[theme] : null;
   const near = { group: new THREE.Group(), at: null, on: true, density: 1 };
   group.add(near.group);
   function layNear(tx, tz) {
-    near.group.clear(); near.at = [tx, tz];
+    dropAll(near.group); near.at = [tx, tz];
     if (!near.on) return;
     const list = [], RAD = 22;
     for (let y = Math.max(0, Math.floor(tz - RAD)); y < Math.min(h, tz + RAD); y++) for (let x = Math.max(0, Math.floor(tx - RAD)); x < Math.min(w, tx + RAD); x++) {
@@ -557,6 +682,11 @@ export function makeScenery(stage, terrain, map, opt = {}) {
     const add = (kind, o) => { const k = kind + '|' + o.variant + '|' + o.lod; if (!want.has(k) && !isBuilt(kind, o)) want.set(k, [kind, o]); };
     for (const c of chunks) for (const p of c.list) for (const lod of [1, 2]) add(p.kind, keyOf(p, lod));
     for (let v = 0; v < 4; v++) { if (tuftKind) add('under', { theme, variant: ui(tuftKind) * 4 + v, lod: 1 }); add('rock', { theme, variant: ri('boulder') * 4 + v, lod: 1 }); }
+    // (and what can appear later without a chunk asking: every stage of a coal seam and layout of a vent, the Bloom's
+    // plants: so their materials are among those the battle's warm-up compiles, index.js warmUp)
+    for (let v = 0; v < 4; v++) add('coal', { theme, variant: v, lod: 1 });
+    for (let v = 0; v < 3; v++) add('vent', { theme, variant: v, lod: 1 });
+    for (const k of bloomKinds) for (let v = 0; v < 3; v++) add('under', { theme, variant: ui(k) * 4 + v, lod: 1 });
     let i = 0;
     for (const [kind, o] of want.values()) { getProp(kind, o); tick(++i / want.size); await new Promise((r) => setTimeout(r, 0)); }
     makeImp(); selSig = ''; for (const c of chunks) c.mg = null;   // (far trees now impostors: the kept merges go)
@@ -585,7 +715,7 @@ export function makeScenery(stage, terrain, map, opt = {}) {
     }
   }
   function layBloom() {
-    bloomG.clear(); bloomDirty = false; bloomPl = [];
+    dropAll(bloomG); bloomDirty = false; bloomPl = [];
     if (!bloomArr || !bloomKinds.length) return;
     const list = [];
     for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
@@ -614,19 +744,31 @@ export function makeScenery(stage, terrain, map, opt = {}) {
       for (const c of chunks) c.d = Math.max(0, Math.hypot(c.cx - p.x, c.cy - p.y, c.cz - p.z) - CH * 0.7);
       if (queue.size || !chunks.settled) { chunks.sort((a, b) => a.d - b.d); queue.clear(); }   // (nearest first)
       camera.updateMatrixWorld(); pv.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse); frustum.setFromProjectionMatrix(pv);
-      const sel = []; let sig = '';
+      const sel = []; let sig = '', need = false;
       for (const c of chunks) {
         if (!c.list.length) continue;
-        cbox.min.set(c.cx - CH / 2 - 3, c.cy - 4, c.cz - CH / 2 - 3); cbox.max.set(c.cx + CH / 2 + 3, c.cy + 10, c.cz + CH / 2 + 3);
-        if (!frustum.intersectsBox(cbox)) continue;
-        const d = c.d;
-        let lod = d < LOD_DIST[0] * k ? 0 : d < LOD_DIST[1] * k ? 1 : 2;
+        // (with a margin and some give both ways: a chunk joins the meshes half a chunk before its box comes into view,
+        // and leaves a whole chunk past it; it changes level of detail a tenth past the line; and the meshes are filled
+        // at most once in FILL_EVERY ms, unless a chunk on screen is missing from them (a jump of the camera). Without
+        // it, a scrolling camera crossed a chunk's edge or a level's line every few frames, and each crossing refilled
+        // and uploaded every merged mesh in view, megabytes a time: dev/hitch3d.js counted 19 GB of buffer uploads in
+        // a 10-minute game)
+        const pad = c.inSel ? 3 + CH : 3 + CH / 2;
+        cbox.min.set(c.cx - CH / 2 - pad, c.cy - 4, c.cz - CH / 2 - pad); cbox.max.set(c.cx + CH / 2 + pad, c.cy + 10, c.cz + CH / 2 + pad);
+        if (!frustum.intersectsBox(cbox)) { c.inSel = false; continue; }
+        // (one on screen that the meshes lack: filled at once; else the changes wait for FILL_EVERY)
+        if (c.filled !== fillGen) { cbox.min.set(c.cx - CH / 2 - 3, c.cy - 4, c.cz - CH / 2 - 3); cbox.max.set(c.cx + CH / 2 + 3, c.cy + 10, c.cz + CH / 2 + 3); if (frustum.intersectsBox(cbox)) need = true; }
+        const d = c.d, l0 = c.inSel ? c.lod : -1, at = (i) => LOD_DIST[i] * k * (l0 < 0 ? 1 : l0 > i ? 0.9 : 1.1);
+        let lod = d < at(0) ? 0 : d < at(1) ? 1 : 2;
+        c.inSel = true; c.lod = lod;
         if (!c.ok || !c.ok[lod]) { if (lacks(c, lod)) lod = lod !== 1 && (c.ok && c.ok[1] || !lacks(c, 1)) ? 1 : -1; if (lod >= 0) (c.ok || (c.ok = []))[lod] = true; }
         if (lod < 0) continue;
         sel.push([c, lod]); sig += c.cx + ',' + c.cz + ':' + lod + ';';
       }
       if (performance.now() - covAt > 500) { covAt = performance.now(); cover(); }
-      if (sig !== selSig) { selSig = sig; fill(sel); }
+      if (sig !== selSig && (need || !selSig || performance.now() - fillAt > FILL_EVERY)) {
+        selSig = sig; fillAt = performance.now(); fillGen++; for (const [c] of sel) c.filled = fillGen; fill(sel);
+      }
       if (queue.size) drain(6);
       chunks.settled = !queue.size;
       if (!near.at || Math.hypot(cam.tx - near.at[0], cam.tz - near.at[1]) > 5) layNear(cam.tx, cam.tz);
@@ -634,6 +776,7 @@ export function makeScenery(stage, terrain, map, opt = {}) {
       syncResources(ents);
       placeLights(cam, night);
     },
+    resStats,
     // (the merge limit, for measuring: 0 draws every batch instanced as before)
     get mergeV() { return MERGE_V; }, set mergeV(v) { if (v !== MERGE_V) for (const c of chunks) c.mg = null; MERGE_V = v; selSig = ''; },
     setTier(TT) {

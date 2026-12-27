@@ -17,7 +17,10 @@ const KIND = 'rifleman';
 // the line soldier: the tunic in the owner's colour with a dark collar and cuffs, dark grey-blue trousers, leather
 // gaiters, the belt with two pouches, the cross-strap, five brass buttons, the knapsack's shadow on his back
 const DR = SD.dress({ face: 'moustache', coat: { col: 'team', buttons: 5 }, legs: { kind: 'gaiters' }, pouches: [0.042, -0.042], strap: 'cross', pack: [0.065, 0.39, 0.49] });
-const FG = SD.figure(KIND, DR);
+// on the move the rifle is carried at the port (humanoid.js RIFLE.carry 'port'): across the chest in both hands, the
+// muzzle up by the left shoulder, the right hand at the wrist of the stock by the right hip, the elbows in (the owner's
+// wish, 26 Dec; the rig's default, the trail in one hand, stays for the other kinds on the rifle set)
+const FG = SD.figure(KIND, DR, { preset: { carry: 'port' } });
 const P0 = SF.preset(FG), PS = P0.h / 0.7;
 const RUN_DUR = H.clipInfo('run', P0).dur, RUN_DIST = H.stride('run', P0);
 
@@ -56,7 +59,7 @@ export function build(K, { lod, options = {} }) {
     K.mesh(K.cyl(0.022, 0.022, w * 1.25, lod === 0 ? 10 : 6, true), blanket, { bone: 'chest', space: 'model', pos: [0, cy + hh / 2 + 0.02, c[2] + 0.004], rot: [0, 0, Math.PI / 2], label: 'bedroll' });
   }
   // ---- the rifle on the gun bone, its lever on the rig's action
-  const R = rifle(K, 'gun', { m: new THREE.Matrix4().makeScale(PS, PS, PS), sling: lod === 0 ? undefined : false });
+  const R = rifle(K, 'gun', { m: new THREE.Matrix4().makeScale(PS, PS, PS), bright: true });
   LEVER = R.bones.lever;
   const mz = R.sockets.muzzle, mp = mz.pos;
   if (!outline) {
@@ -79,4 +82,7 @@ export function pose(P, clip, phase, o) {
   const lv = P.B[Dt.lever || LEVER];
   if (lv && out.action) lv.quaternion.set(out.action.q[0], out.action.q[1], out.action.q[2], out.action.q[3]);
   if (P.B.case) P.B.case.scale.setScalar(0.0001);
+  // (26 Dec, the owner: weapons a bit bigger and thicker so they read) the rifle drawn thicker by a fifth: its bone
+  // scaled about the right hand's grip, its length kept (so the left hand's grip on it does not move)
+  if (P.B.gun) P.B.gun.scale.set(1.2, 1.2, 1);
 }

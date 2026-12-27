@@ -378,7 +378,10 @@ export function build(K, { lod }) {
     for (let k = 0; k < L(4, 3, 2); k++) { const a = k / 4 * TAU + 0.4; HB.add(C.sweep(K, [[Math.cos(a) * 0.1, 0.02, Math.sin(a) * 0.1], [Math.cos(a) * 0.01, 0.09, Math.sin(a) * 0.01]], 0.014, { seg: 4, steps: 1 }), M.wood(), { color: C.col(K, 0x3a2c22) }); }
     HB.flush({ bone: 'hearth', label: 'hearth' });
     K.emit('fire', { bone: 'hearth', pos: [0, 0.05, 0], rate: { idle: 6, work: 14 }, life: 0.6, size: [0.07, 0.02], speed: 0.25, spread: 0.04, built: [1, 1], unless: 'd60' });
-    K.emit('smoke', { bone: 'hearth', pos: [0, 0.2, 0], rate: { idle: 1.0, work: 2.0 }, life: 2.6, size: [0.04, 0.2], speed: 0.1, rise: 0.14, alpha: 0.13, built: [1, 1], unless: 'd60' });
+    K.emit('smoke', { bone: 'hearth', pos: [0, 0.2, 0], rate: { idle: 1.0, work: 3.0 }, life: 2.6, size: [0.04, 0.2], speed: 0.1, rise: 0.14, alpha: 0.13, built: [1, 1], unless: 'd60' });
+    // n-wing: while the brood hatches, spores drift up out of the mouth and the cave glows within
+    K.emit('motes', { bone: 'cave', pos: [0, 0.4, 0.2], area: [0.4, 0.3, 0.2], rate: { work: 5, idle: 0 }, life: 3, speed: 0.08, spread: 0.4, rise: 0.15, size: [0.05, 0.03], color: 0xc8f080, color2: 0x80c040, built: [1, 1], unless: 'd60', label: 'spores' });
+    K.light({ bone: 'cave', pos: [0, 0.35, 0.1], color: 0xb0e070, size: 0.9, day: 0.35, night: 0.9, when: 'work', built: [1, 1], unless: 'd60', label: 'brood glow' });
     K.light({ bone: 'hearth', pos: [0, 0.18, 0], color: 0xff9a40, size: 0.9, day: 0.12, night: 1.0, flicker: 0.4, built: [1, 1], unless: 'd60', curve: { work: [0.8, 1, 0.9, 1], default: [0.7, 0.8, 0.7, 0.75] } });
     K.light({ bone: 'hearth', pos: [0, 0.3, 0], color: 0xffa050, size: 0, range: 1.8, day: 0.2, night: 1.4, real: true, built: [1, 1], unless: 'd60' });
   }

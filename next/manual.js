@@ -193,6 +193,7 @@ const MANUAL = (() => {
       <li><b>Ctrl+1–9</b> set group · <b>1–9</b> recall · <b>Shift+1–9</b> add · <b>Double-click</b> select all of a type on screen</li>
       <li><b>Tab</b> cycle which unit type's abilities are shown · <b>Q</b> select all of the selected types · <b>Z</b> whole army · <b>\`</b> idle worker (Ctrl+\` all)</li>
       <li><b>Arrows / screen edge / middle-drag</b> scroll · <b>Wheel</b> zoom · <b>Space</b> last attack alert · <b>Backspace</b> home</li>
+      <li><b>Alt+drag</b> turn the view (3D) · <b>Alt+Backspace</b> or the compass by the minimap: reset</li>
       <li><b>Ctrl+F1–F8</b> save camera · <b>F1–F8</b> jump · <b>?</b> this ${bookName()} · <b>F10</b> Field Office (menu, pause) · <b>Enter</b> chat · hold <b>Alt</b> for every health bar</li>
     </ul>`;
   function basics() {

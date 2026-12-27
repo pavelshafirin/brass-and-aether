@@ -1624,7 +1624,7 @@ class Ent {
     // boss units (game_e.js): their state object, and the dragon's aura / Roar marks on other units (tick until, mult)
     this.bs = null; this.haste_until = 0; this.haste_m = 1; this.weak_until = 0; this.weak_m = 1;
     // a Landship's Boiler Overdrive on nearby allies (tick until, attack-speed and move-speed multipliers);
-    // fom_t: seconds left during which a fire-on-the-move unit (Steam Walker) keeps its guns turned to tface
+    // fom_t: seconds left during which a fire-on-the-move unit without a turret keeps its guns turned to tface
     this.od_until = 0; this.od_m = 1; this.od_s = 1; this.fom_t = 0;
     this.flare_cd = 0;                 // a Town Hall's Signal Flare: seconds until the next one
     this.alarm_t = -1e9;               // tick of the last Alarm that moved this unit
@@ -1745,6 +1745,7 @@ class Game {
     slots.forEach((s, i) => { if (!s[1]) humans.push(i); });
     this.dev_seat = opts && opts.dev === true && humans.length === 1 ? humans[0] : -1;
     this.dev_refused = 0;
+    this.dev_ai_off = false;                   // set by the "dev" command: the computer players stand down
     map_id = MAP_ALIAS[map_id] || map_id;
     this.map_id = MAPS[map_id] ? map_id : "IE";
     // a fixed map looks the same every game too: the seed only picks the client's ground decoration there
@@ -1777,7 +1778,8 @@ class Game {
     this.path_fail = new Map();          // searches that found no way: size class, start block and goal -> tick (astar)
     this.over = false;
     this.speed = 1.0;
-    this.players = slots.map((sl, i) => new Player(i, sl[0], COLORS[i], sl[1], sl.length > 2 ? sl[2] : "concord"));
+    // (a seat's colour: the palette index the lobby settled, server.js seat_colors; cosmetic only, never read by the rules)
+    this.players = slots.map((sl, i) => new Player(i, sl[0], COLORS[Number.isInteger(sl[5]) && sl[5] >= 0 && sl[5] < COLORS.length ? sl[5] : i], sl[1], sl.length > 2 ? sl[2] : "concord"));
     // teams: fixed by seat on a team map (2v2), else whatever the lobby set (null = on nobody's side)
     const mspec = MAPS[this.map_id], np = slots.length;
     let teams = slots.map((sl) => (sl.length > 3 && Number.isInteger(sl[3]) ? sl[3] : null));
@@ -1884,8 +1886,17 @@ class Game {
   dev_cmd(pidx, m) {
     // The development command (see the constructor's opts.dev): {c: "dev", give: {coal, aether}}, {c: "dev", spawn:
     // kind, n, x, y, owner} (n up to 50, owner any seat, at x, y in px or by the seat's town hall; a boss only with boss: true), {c: "dev",
-    // research: id} (every tier). Anything from a game without the flag or from another seat is refused and counted.
+    // research: id} (every tier), {c: "dev", ai: false} (the computer players stand down: they stop thinking, their
+    // units keep the orders they have; ai: true wakes them) and {c: "dev", as: seat, cmd: {...}} (any ordinary command
+    // given as another seat, so a test can stage a fight the computer player would not have chosen: it pulls its
+    // units out of a fight it judges lost). Anything from a game without the flag or from another seat is refused
+    // and counted.
     if (this.dev_seat < 0 || pidx !== this.dev_seat) { this.dev_refused += 1; return; }
+    if (m.ai === false || m.ai === true) this.dev_ai_off = !m.ai;
+    if (m.as != null && m.cmd !== null && typeof m.cmd === "object" && !Array.isArray(m.cmd) && m.cmd.c !== "dev") {
+      const seat = Math.trunc(num(m.as));
+      if (seat >= 0 && seat < this.players.length) this.handle_cmd(seat, m.cmd);
+    }
     const has = (o, k) => typeof k === "string" && Object.prototype.hasOwnProperty.call(o, k);
     const isdict = (o) => o !== null && typeof o === "object" && !Array.isArray(o);
     const p = this.players[pidx];
@@ -3744,7 +3755,7 @@ Object.assign(Game.prototype, {
         console.warn(err);
       }
     }
-    for (const ai of (this.ai || [])) {
+    if (!this.dev_ai_off) for (const ai of (this.ai || [])) {       // (dev_ai_off: a development game's "dev" command)
       if (pmod(this.tick + ai.pidx * 7, ai.period) === 0) ai.think();
     }
     if (this.tick % P20(4) === 1 || this.tick < 3) this.update_vision();
@@ -4250,9 +4261,40 @@ Object.assign(Game.prototype, {
     return f[(y1 + 1) * W1 + x1 + 1] - f[y0 * W1 + x1 + 1] - f[(y1 + 1) * W1 + x0] + f[y0 * W1 + x0];
   },
 
+  // Height for sight, worked out once per map from the terrain. A ramp tile counts as the lower level it leads down
+  // to (for paths and building), but it is no cliff to the eye: eye[i] is the level a unit standing on tile i looks
+  // from (on a ramp: the level at its top, so a unit walking up sees onto the ground it is climbing to), and need[i]
+  // the level a viewer must stand at to see tile i (the crest, the high ground touching a ramp, is open to the slope
+  // below it, so a unit at the foot looking up the ramp sees who stands at its top; a step further back the high
+  // ground still hides what is on it until the climb). Elsewhere both are the level.
+  // (Play-test, Dec 2026: units walked up a ramp into a line on Hold Position at its top, touching it, and died
+  // without ever seeing it.)
+  sight_levels() {
+    if (this._vlv) return this._vlv;
+    const level = this.level, ter = this.terrain, eye = Uint8Array.from(level), need = Uint8Array.from(level);
+    const c = this.circle(1.5);
+    for (let i = 0; i < W * H; i++) {
+      if (ter[i] !== RAMP) continue;
+      const x = i % W, y = (i - x) / W, lv = level[i];
+      for (let ny = Math.max(0, y - 1); ny < Math.min(H, y + 2); ny++) for (let nx = Math.max(0, x - 1); nx < Math.min(W, x + 2); nx++) {
+        eye[i] = Math.max(eye[i], level[ny * W + nx]);
+      }
+      for (let k = 0; k < c.length; k += 2) {
+        const px = x + c[k], py = y + c[k + 1];
+        if (px < 0 || py < 0 || px >= W || py >= H) continue;
+        const j = py * W + px;
+        if (level[j] > lv && ter[j] !== CLIFF) need[j] = Math.min(need[j], lv);
+      }
+    }
+    this._vlv = { eye, need };
+    return this._vlv;
+  },
+
   update_vision() {
-    // Per-player visibility. A unit sees tiles at or below its own height level only, and not past woodland on
-    // its own level or higher (aircraft and elevated buildings see over it).
+    // Per-player visibility. A unit sees tiles at or below its own height level only (ramps open to the eye:
+    // sight_levels), and not past woodland on its own level or higher (aircraft and elevated buildings see over it).
+    // Whatever stands within two tiles of a unit is seen whatever the height, and a unit that shoots at one from
+    // within its sight radius shows itself for a moment (see below).
     const np = this.players.length;
     const grids = [], agrids = [], dgrids = [];
     for (let k = 0; k < np; k++) {
@@ -4260,7 +4302,7 @@ Object.assign(Game.prototype, {
       agrids.push(new Uint8Array(W * H));     // where aircraft can be seen (no height rule)
       dgrids.push(new Uint8Array(W * H));     // where invisible things are revealed
     }
-    const level = this.level;
+    const level = this.level, { eye, need } = this.sight_levels();
     const done = new Set();
     for (const e of this.ents.values()) {
       if (e.owner < 0 || e.hidden) continue;
@@ -4281,7 +4323,7 @@ Object.assign(Game.prototype, {
       if (done.has(key)) continue;
       done.add(key);
       const g = grids[e.owner], ga = agrids[e.owner];
-      const lv = elevated ? 9 : level[Math.min(H - 1, Math.max(0, ty)) * W + Math.min(W - 1, Math.max(0, tx))];
+      const lv = elevated ? 9 : eye[Math.min(H - 1, Math.max(0, ty)) * W + Math.min(W - 1, Math.max(0, tx))];
       const ri = Math.ceil(sight);
       if (!elevated && this.forest_in(tx - ri, ty - ri, tx + ri, ty + ri)) {
         const { offs, par, hid } = this.los_circle(sight), ter = this.terrain;
@@ -4296,7 +4338,7 @@ Object.assign(Game.prototype, {
           if (0 <= x && x < W && 0 <= y && y < H) {
             const i = y * W + x;
             ga[i] = 1;
-            if (!h && level[i] <= lv) g[i] = 1;
+            if (!h && need[i] <= lv) g[i] = 1;
           }
         }
         continue;
@@ -4307,9 +4349,41 @@ Object.assign(Game.prototype, {
         if (0 <= x && x < W && 0 <= y && y < H) {
           const i = y * W + x;
           ga[i] = 1;
-          if (level[i] <= lv) g[i] = 1;
+          if (need[i] <= lv) g[i] = 1;
         }
       }
+    }
+    // Point-blank: nothing on the ground is hidden from a unit within two tiles of it (edge to edge), whatever the
+    // height between them (cloak keeps its own rule in visible_to), so a line holding the top of a ramp is seen by
+    // whoever comes up against it. Ground units are filed by 4-tile cells and each pair within reach marks the
+    // other's tile in both owners' sight.
+    const PB = 2 * T, cells = new Map();
+    for (const e of this.ents.values()) {
+      if (e.owner < 0 || e.owner >= np || e.hidden || e.is_bld || e.is_res || e.air || e.dead) continue;
+      const key = _gkey(fdiv(e.x, 128), fdiv(e.y, 128));
+      const l = cells.get(key);
+      if (l === undefined) cells.set(key, [e]); else l.push(e);
+    }
+    for (const e of this.ents.values()) {
+      if (e.owner < 0 || e.owner >= np || e.hidden || e.is_bld || e.is_res || e.air || e.dead) continue;
+      const cx = fdiv(e.x, 128), cy = fdiv(e.y, 128), g = grids[e.owner], ga = agrids[e.owner];
+      for (let y = cy - 1; y <= cy + 1; y++) for (let x = cx - 1; x <= cx + 1; x++) {
+        const l = cells.get(_gkey(x, y));
+        if (l === undefined) continue;
+        for (const o of l) {
+          if (!this.hostile(e.owner, o.owner) || this.edge_dist(e, o) > PB) continue;
+          const ox = Math.floor(o.x / T), oy = Math.floor(o.y / T);
+          if (0 <= ox && ox < W && 0 <= oy && oy < H) { g[oy * W + ox] = 1; ga[oy * W + ox] = 1; }
+        }
+      }
+    }
+    // Shot at from out of sight within the victim's sight radius (damage: rv_t, rv_p): the shooter's tile is shown
+    // to the victim's player for a moment, so it can shoot back or pull away instead of dying to something it cannot
+    // see. What fires from beyond that radius (a Mortar at range 11) or from cloak stays unseen.
+    for (const e of this.ents.values()) {
+      if (e.rv_t == null || e.rv_t < this.tick || e.dead || e.hidden || e.rv_p >= np) continue;
+      const ox = Math.floor(e.x / T), oy = Math.floor(e.y / T);
+      if (0 <= ox && ox < W && 0 <= oy && oy < H) { grids[e.rv_p][oy * W + ox] = 1; agrids[e.rv_p][oy * W + ox] = 1; }
     }
     // Ancient Spires: their holder sees far around them
     for (const e of this.ents.values()) {
@@ -4644,28 +4718,43 @@ Object.assign(Game.prototype, {
   },
 
   fire_on_move(u, ox, oy) {
-    // Units that shoot while walking (Steam Walkers, data fireOnMove): under any order (a move too, or while
-    // pinned in a crowd) whenever the guns are loaded, they shoot their target or whatever else is in range. The
-    // guns turn to the mark (tface) while the legs keep walking.
+    // Units that shoot while driving (the Ironclad, data fireOnMove): under any order (a move too, forwards or in
+    // reverse, or while pinned in a crowd) whenever the gun is loaded, it shoots its target or whatever else is in
+    // range. A turret (data turret) turns to the mark at its own rate (turretTurn) while the hull keeps driving and
+    // fires only once it bears; guns without one simply turn to the mark (tface) for the shot.
     if (u.illusion) return;
+    // attack() already laid the turret this tick (a target in reach under attack or attack-move): it fires there
+    if (u.data.turret && u.aimed) return;
     const rng = this.stat_range(u);
     const ok = (e) => e && !e.dead && !e.hidden && this.hostile(u.owner, e.owner) && this.can_hit(u, e)
                       && this.edge_dist(u, e) <= rng && this.visible_to(u.owner, e);
+    const lay = (e) => {
+      // turn the gun onto e; true when it bears
+      const ta = DM.atan2(e.y - u.y, e.x - u.x);
+      if (u.data.turret) {
+        const tr = u.data.turretTurn;
+        u.tface = tr ? this.turn_toward(u.tface ?? u.face, ta, tr) : ta;
+        u.aimed = true;
+        return Math.abs(this.angdiff(u.tface, ta)) < 0.12;
+      }
+      u.tface = ta;
+      u.fom_t = 0.6;
+      return true;
+    };
+    const m = u.fom_id != null ? (this.ents.get(u.fom_id) ?? null) : null;
     if (u.cd > 0) {
-      // reloading: the guns stay trained on the last mark while it is still in reach
-      const m = u.fom_id != null ? this.ents.get(u.fom_id) : null;
-      if (ok(m)) { u.tface = DM.atan2(m.y - u.y, m.x - u.x); u.fom_t = 0.6; }
+      // reloading: the gun stays trained on the last mark while it is still in reach
+      if (ok(m)) lay(m);
       return;
     }
     const o = u.order;
     let tg = o && o.t === "attack" ? (this.ents.get(o.id) ?? null) : null;
     if (!ok(tg)) tg = u.target ? (this.ents.get(u.target) ?? null) : null;
+    if (!ok(tg)) tg = m;          // (the mark a turret is still turning onto)
     if (!ok(tg)) tg = (this.tick + u.id) % P20(2) === 0 ? this.acquire(u, rng) : null;
     if (!tg) return;
-    u.tface = DM.atan2(tg.y - u.y, tg.x - u.x);
-    u.fom_t = 0.6;
     u.fom_id = tg.id;
-    this.fire(u, tg);
+    if (lay(tg)) this.fire(u, tg);
   },
 
   attack_ground(u, o) {
@@ -5473,6 +5562,15 @@ Object.assign(Game.prototype, {
     if (attacker && !attacker.is_bld && attacker.owner >= 0 && t.owner >= 0 && (attacker.data.range ?? 0) >= 8
         && this.hostile(attacker.owner, t.owner) && !this.visible_to(t.owner, attacker)) {
       this.players[t.owner].shelled = [attacker.x, attacker.y, this.tick];
+    }
+    // shot at by a ground unit (or tower) it cannot see from within its own sight radius, uphill or from a wood: the
+    // shooter shows to the victim's player for 2 s from each shot (update_vision; a shot while shown so keeps it
+    // shown); never one in cloak
+    if (attacker && !attacker.dead && !attacker.air && attacker.owner >= 0 && t.owner >= 0 && this.hostile(attacker.owner, t.owner)
+        && !this.cloaked(attacker) && this.edge_dist(t, attacker) <= this.stat_sight(t)
+        && (!this.visible_to(t.owner, attacker) || (attacker.rv_t >= this.tick && attacker.rv_p === t.owner))) {
+      attacker.rv_t = this.tick + TICKS(2);
+      attacker.rv_p = t.owner;
     }
     if (t.snipe_t != null && !t.is_bld) {
       t.snipe_t = null;          // taking a hit spoils the marksman's aim
@@ -6469,7 +6567,7 @@ Object.assign(Game.prototype, {
       }
       ents.push([e.id, e.kind, e.owner, rnd(e.x, 1), rnd(e.y, 1), Math.max(1, Math.ceil(e.hp)),
                  rnd(e.face, 2), fl, extra, det,
-                 (!e.is_bld && (truthy(e.data.turret) || truthy(e.data.fireOnMove))) ? rnd(e.tface, 2) : null,   // fireOnMove: the walker's guns turn to their mark
+                 (!e.is_bld && (truthy(e.data.turret) || truthy(e.data.fireOnMove))) ? rnd(e.tface, 2) : null,   // fireOnMove: the guns turn to their mark
                  this.abil_state(e),
                  // the main gun's target, for a kind whose guns are drawn aiming (a turret, several guns, an
                  // anti-air gun, the Mortar's barrel): the 3D view lifts the barrels to it, from its own idea of how
@@ -7001,8 +7099,12 @@ Object.assign(Game.prototype, {
     const cdk = this.stat_cd(u) / (u.data.cd || 1);       // fire-rate research, haste... apply to every gun
     for (let i = 0; i < ws.length; i++) {
       const w = ws[i], st = bs.w[i];
+      // a module's gun (the Cinder Colossus's: coop_siege.js section) fires only when the module is fitted (u.mods);
+      // one with a mode of its own (lobbed, salvoes, chain lightning) is worked by the mission's director
+      if (w.module && !(u.mods && u.mods.includes(w.module))) continue;
       if (st.cd > 0) st.cd -= DT;
       const [mx, my] = this.weapon_mount(u, w);
+      if (w.mode) { if (this.coop && this.coop.module_gun) this.coop.module_gun(u, w, st, mx, my, cdk); continue; }
       let tg = st.tgt != null ? (this.ents.get(st.tgt) ?? null) : null;
       if (tg && !this.boss_can_shoot(u, w, tg, mx, my)) tg = null;
       if (!tg && (this.tick + u.id + i) % P20(3) === 0) tg = this.boss_acquire(u, w, mx, my);
@@ -8241,18 +8343,24 @@ const COURT_PLANS = {
 
 
 // difficulty: how often it thinks, how big its economy gets, when it attacks, what it bothers with.
-// army: the army supply it allows itself, [at 0:00, more each minute] (null: no limit); attack_at: no attack before
+// army: the army supply it allows itself, [at 0:00, more each minute, more each minute after 8:00] (null: no limit);
+// attack_at: no attack before
 // this (seconds); sprigs / wcap: the most Sprigs a Court Automaton keeps / Engineers a Concord one keeps. (An easy
 // Concord's coal workers were seven a hall: it mined two thirds of what an easy Court did and won 7 of 47 against it;
-// with twelve, 22 of 47. An easy army grows by 2.5 supply a minute: with 3, both factions reached their limit and
-// floated a thousand coal or aether, and normal Automatons won 62% of 96 games against them; with 2.5, 75%.)
+// with twelve, 22 of 47.) The levels are meant to feel different to play against (dev/aiwatch.js ladder prints how
+// each one played): an easy Automaton is a learner, slow and sloppy (SKILL.lapse), floating its money, its army
+// held to 1.8 supply a minute, its first attack a handful of units at about 6:15, then one every six minutes at
+// most; a normal one is competent but unhurried, its army limited early ([-2, 3.6, 4]: 20 supply at six minutes,
+// where it had 20-22 unlimited and a hard Automaton beat it only two games in three; 4 more a minute after 8:00, so
+// about 70 at fifteen) and its first attack from 9:00 (from 6:30 its beasts killed a slow player at 7:47); a hard
+// one plays as tightly as it can.
 const LEVELS = {
-  "easy":    {"period": 30, "workers": 12, "first_wave": 26, "wave_step": 10, "expand": null, "research": false, "tonic": false, "queue": 1, "delay": 8, "extra": false,
-              "army": [6, 2.5], "attack_at": 420, "sprigs": 18},
-  "normal":  {"period": 20, "workers": 14, "first_wave": 14, "wave_step": 8,  "expand": 480,  "research": true,  "tonic": true,  "queue": 2, "delay": 0, "extra": true,
-              "wcap": 24, "sprigs": 24},
-  "hard":    {"period": 5,  "workers": 16, "first_wave": 12, "wave_step": 6,  "expand": 240,  "research": true,  "tonic": true,  "queue": 2, "delay": 0, "extra": true},
-  "cheater": {"period": 5,  "workers": 18, "first_wave": 12, "wave_step": 6,  "expand": 240,  "research": true,  "tonic": true,  "queue": 2, "delay": 0, "extra": true},
+  "easy":    {"period": 30, "workers": 12, "first_wave": 6, "wave_step": 10, "expand": 600, "research": true, "tonic": false, "queue": 1, "delay": 8, "extra": false,
+              "army": [5, 1.8], "attack_at": 375, "sprigs": 18},
+  "normal":  {"period": 20, "workers": 14, "first_wave": 14, "wave_step": 12, "expand": 540,  "research": true,  "tonic": true,  "queue": 2, "delay": 0, "extra": true,
+              "wcap": 24, "sprigs": 22, "attack_at": 540, "army": [-2, 3.6, 4]},
+  "hard":    {"period": 5,  "workers": 16, "first_wave": 12, "wave_step": 12, "expand": 240,  "research": true,  "tonic": true,  "queue": 2, "delay": 0, "extra": true},
+  "cheater": {"period": 5,  "workers": 18, "first_wave": 12, "wave_step": 12, "expand": 240,  "research": true,  "tonic": true,  "queue": 2, "delay": 0, "extra": true},
 };
 
 // how often each strategy is picked (relative; others 1), for tuning the mix of openings
@@ -8266,7 +8374,10 @@ const STRAT_W = { "bio": 1.1, "rush": 1, "mech": 1, "air": 0.9 };
 // a hard Automaton leans to the plans that win: against normal ones (48 games, three maps) its Infantry and Machine
 // plans won 9 of 12 and 4 of 6, the Sky Fleet 3 of 8 and the Rush 1 of 4. (The Sky Fleet rarer still: over 192 more
 // games against normal ones it won 2 of 8, and against hard ones 3 of 16.)
-const STRAT_W_HARD = { "bio": 1.4, "rush": 0.25, "mech": 1.3, "air": 0.15 };
+const STRAT_W_HARD = { "bio": 1.4, "rush": 0.25, "mech": 1.3, "air": 0.15,
+                       // (the Court's: against hard Concord Automatons over 48 games the beast tide won 13 of 17, the
+                       // mixed host 3 of 19 and the fey host 1 of 12; the fey host lost most of its games at Normal too)
+                       "beast": 2.2, "mixed": 1, "fey": 0.6 };
 
 function _has(o, k) { return Object.prototype.hasOwnProperty.call(o, k); }   // `k in d` for a plain-object dict
 const _AIR_T = { air: true }, _GROUND_T = { air: false };      // stand-in targets for Game.can_engage
@@ -8307,7 +8418,29 @@ class AI {
   }
 
   cmd(m) {
+    if (this.sk && this.sk.lapse && (m.c === "train" || m.c === "build" || m.c === "research" || m.c === "convert") && this.lapsed(m)) return;
     this.g.handle_cmd(this.pidx, m);
+  }
+
+  // An easy Automaton plays like someone still learning the game (SKILL.lapse): its attention comes and goes, and
+  // while it is elsewhere nothing new is trained, built or researched (its buildings run empty and the money piles
+  // up); its housing comes only when it is all but full, so it runs into its supply cap now and then; and research
+  // waits until late (research_at). Under attack it pays attention. (Co-op allies are left as they were: the
+  // missions' difficulty is tuned through their own levels.)
+  lapsed(m) {
+    const g = this.g, sk = this.sk, now = g.tick, p = g.players[this.pidx], L = sk.lapse;
+    if (this.co_me != null) return false;
+    if (this.lap_t == null) { this.lap_on = true; this.lap_t = now + TICKS(g.rng.uniform(L[0], L[1])); }
+    while (now >= this.lap_t) {
+      this.lap_on = !this.lap_on;
+      this.lap_t += TICKS(this.lap_on ? g.rng.uniform(L[0], L[1]) : g.rng.uniform(L[2], L[3]));
+    }
+    if (m.c === "research" && now < TICKS(sk.research_at ?? 0)) return true;
+    if (this._pressed) return false;
+    if (!this.lap_on) return true;
+    const house = p.faction === "court" ? "lanternshroom" : "tenement";
+    if (m.c === "build" && m.kind === house && p.cap - p.used > (sk.house_late ?? 99)) return true;
+    return false;
   }
 
   think() {
@@ -8455,7 +8588,9 @@ class AI {
     const planned = {};
     let reserve = [0, 0];
     const behind = this._behind = this.behind(army);
-    if (behind || lag) this.defend_build(mine, home, "tower", counts, lag ? 3 : 2);
+    // (behind early with coal piling up, as when a rush comes: up to four towers, and more production below)
+    const flush = behind && g.tick < TICKS(540) && p.coal > 300;
+    if (behind || lag) this.defend_build(mine, home, "tower", counts, lag ? 3 : flush ? 4 : 2);
     // --- expand: on a timer, and early whenever the bases we hold run low (saving up for it first)
     const my_halls = mine.filter(e => e.kind === "hall");
     const army_sup = sum(army, u => u.data.supply);
@@ -8501,7 +8636,7 @@ class AI {
       this.build("pump", home);
     }
     // floating resources: add production
-    if (this.cfg["extra"] && p.coal > 700 && p.used < 190) {
+    if (this.cfg["extra"] && (p.coal > 700 || (flush && p.coal > 350)) && p.used < 190) {
       const ex_map = {"bio": "barracks", "rush": "barracks", "mech": "foundry", "air": "aerodrome"};
       let extra = _has(ex_map, this.strat) ? ex_map[this.strat] : "barracks";
       if (p.aether < 200 || !g.reqs_met(me, BLDS[extra].requires ?? null)) {
@@ -9237,14 +9372,14 @@ class AI {
 
   expand_due(halls) {
     // Time for another base? On a timer (each further base sooner than it used to come), and in any case as soon as
-    // the bases we hold are running low. Easy Automatons only expand when they are running dry.
+    // the bases we hold are running low. Easy Automatons late (see start below).
     const g = this.g, n = halls.length;
     if (n >= 5 || this.expanding()) return false;
     const ex = this.cfg["expand"] && this.cfg["expand"] * (this.plan.expand ?? 1.0);
     // (the openings: an aggressive one keeps its coal for the attack until it goes; a greedy one has its second base
     // on an early timer, whether its workers fill the first or not)
     if (this.opening === "aggressive" && this.timing && !this.timing.done && this.main_left(halls) >= 1500) return false;
-    if (this.opening === "greedy" && ex && n === 1 && g.tick > TICKS(ex * 0.6)) return true;
+    if (this.opening === "greedy" && ex && n === 1 && g.tick > TICKS(ex * 0.6) && !this.foe_close()) return true;
     // (a Concord Automaton's second hall a little sooner: its first stood a minute later than the Court's second
     // Heartgrove, while the main's coal, worked by more engineers than the Court's vents, runs dry as soon)
     // (not for a rush, whose coal goes into its first attack)
@@ -9259,7 +9394,8 @@ class AI {
       const full = fac.main === "coal" ? (this.sk && this.sk.fog && this._work != null ? 0.8 * this._work : 0.8 * this.cfg["workers"] * done) : 5 * done + 3;
       if (n === done && workers >= full) return true;
     }
-    const start = ex ? ex * 0.45 : 420;
+    // (an easy Automaton only when it is all but due anyway: a learner's second base comes late)
+    const start = ex ? ex * (this.sk && this.sk.lapse && this.level === "easy" ? 0.9 : 0.45) : 420;
     if (g.tick > TICKS(start) && n < (ex ? 5 : 3) && this.main_left(halls) < 2600) return true;
     // (the Concord's coal lies in patches that run dry one by one: with two bases or more, fewer than eight patches
     // left at its finished halls and none going up, the next base is due, whatever the clock says)
@@ -9508,6 +9644,10 @@ class AI {
     this.opening = this.level === "easy" ? "standard" : this.level === "normal" ? this.g.rng.choice(["standard", "standard", "greedy"]) : "greedy";
     if (this.opening === "aggressive") this.timing = { name: "early", sup: Math.round(this.g.rng.uniform(10, 14)), by: 270 };
     this.stat.opening = this.opening;
+    // (and in half its games a hard one keeps the enemy busy with its first soldiers meanwhile: pressure_think. Not a
+    // co-op ally, whose missions are tuned as they are)
+    this.pressure = (this.level === "hard" || this.level === "cheater") && this.co_me == null && this.opening === "greedy" && this.g.rng.random() < 0.5;
+    if (this.pressure) this.stat.opening = "greedy+pressure";
     // where an enemy may live: on maps with fixed seats for the number of players a player knows the spawns in use;
     // on other mirrored maps every spawn that mirrors ours (not which is taken); on the blind map any base site,
     // furthest first
@@ -9628,6 +9768,14 @@ class AI {
     return v;
   }
 
+  // The enemy army we believe in: what we saw in the last minute and a half, or, when that is much less than what we
+  // saw in the last five minutes (no recent look), the older count: an army out of sight is not gone.
+  enemy_est() {
+    const e1 = this.enemy_army(90);
+    const e2 = this.enemy_army(300);
+    return e1.sup >= 0.7 * e2.sup ? e1 : e2;
+  }
+
   enemy_army(secs) {
     // the enemy fighting units seen in the last `secs` seconds, by kind, with their total supply
     const kinds = {}, lim = this.g.tick - TICKS(secs);
@@ -9724,7 +9872,8 @@ class AI {
       if (e.is_bld) { for (const q of e.queue) if (!q.res && !q.conv && !q.addon && UNITS[q.k] && !(UNITS[q.k].tags ?? []).includes("worker")) sup += UNITS[q.k].supply ?? 0; }
       else if (!g.is_worker(e)) sup += e.data.supply ?? 0;
     }
-    return a[0] + a[1] * g.tick / TICK / 60 - sup;
+    const m = g.tick / TICK / 60;
+    return a[0] + a[1] * m + (a[2] ?? 0) * Math.max(0, m - 8) - sup;
   }
 
   spend() {
@@ -10349,8 +10498,29 @@ class AI {
     if (this.rush_seen() && ours < 5 * (mins - 1.5)) return true;
     this.greed_seen();
     // (a greedy opening skips the blind minimum till six minutes: that thin army is the risk it takes)
-    if (this.opening === "greedy" && mins < 6) return false;
+    if (this.opening === "greedy" && mins < 6 && !this.foe_close()) return false;
     return mins > 3.5 && mins < 8 && ours < 3 * (mins - 2.5);
+  }
+
+  // The enemy main found close by (under 150 tiles' walk): a greedy opening is no gamble there but a gift to a rush.
+  // On the generated maps the mains are often 90 to 140 tiles apart (on the fixed two-player maps 200 and more), and
+  // a greedy hard Automaton that met a Normal one's rush there at 4:00 had two soldiers and an unfinished town hall
+  // (it lost 14 of 18 such games, against 3 of 36 on the fixed maps). Until the main is found, the nearest start it
+  // could be at stands in for it.
+  foe_close() {
+    if (this._foe_close != null) return this._foe_close;
+    const home = this.halls()[0], k = first(this.known.values(), (k) => k.th && this.hostile(k.owner));
+    if (!home) return false;
+    const walk = (x, y) => { const [tx, ty] = this.g.nearest_free(Math.floor(x / T), Math.floor(y / T) + 3); return this.ground_dist(home)[ty * W + tx]; };
+    if (!k) {
+      // (not found yet: as close as the nearest place it could be, a start no scout has seen; on a generated map
+      // there are several, so a scout that dies on the way keeps the opening careful)
+      return (this.starts || []).some((st) => !st.seen && DM.hypot(st.x - home.x, st.y - home.y) > 12 * T && (() => { const d = walk(st.x, st.y); return d >= 0 && d < 150; })());
+    }
+    const d = walk(k.x, k.y);
+    this._foe_close = d >= 0 && d < 150;
+    if (this._foe_close) this.stat.foe_close = this.g.tick;
+    return this._foe_close;
   }
 
   open_cap() {
@@ -11141,11 +11311,15 @@ class AI {
     if (this.finishing && fsup >= Math.max(12, this.threshold * 0.4)) return true;
     const quiet0 = now - Math.max(this.last_wave_t ?? 0, this.attack_t ?? 0);
     if (p.used >= 185) return true;
-    if (this.sk.fog && this.sk.retreat && quiet0 < TICKS(330)) {
-      // a wave that the enemy army we saw lately would beat stays home and grows (until it is big, or a long time passed)
-      const ea = this.enemy_army(90);
-      if (ea.sup >= 8 && this.power(field) < 0.8 * (this.sk.edge ?? 1) * this.est_power(ea.kinds) && fsup < 60) return false;
+    if (this.sk.fog && this.sk.retreat) {
+      // a wave that the enemy army we believe in would beat stays home and grows, however long since the last one (on
+      // a timer it went out at half size into armies twice its own and died a few units at a time); only a big army
+      // after a long wait goes regardless
+      const ea = this.enemy_est();
+      if (ea.sup >= 8 && this.power(field) < 0.8 * (this.sk.edge ?? 1) * this.est_power(ea.kinds) && !(fsup >= 60 && quiet0 > TICKS(330))) return false;
     }
+    // an easy Automaton attacks now and then, not whenever it can (its waves are small and die)
+    if (this.level === "easy" && this.wave > 0 && quiet0 < TICKS(360)) return false;
     if (fsup >= this.threshold) return true;
     // never sit for ever: a long quiet spell (the army stopped growing, or the wave size outgrew the economy) ends
     // with whatever is at hand, and so does a base that has run dry
@@ -11176,9 +11350,10 @@ class AI {
       k[0] += p.lost - (this._lost ?? 0); k[1] += p.killed - (this._killed ?? 0);
       this._lost = p.lost; this._killed = p.killed;
     }
-    const field = army.filter(u => !this.role.has(u.id) && !u.inside && !u.illusion && !["balloon", "mite", "dropship", "duskowl"].includes(u.kind));
+    let field = army.filter(u => !this.role.has(u.id) && !u.inside && !u.illusion && !["balloon", "mite", "dropship", "duskowl"].includes(u.kind));
     this.attacking = this.mode === "attack";
     const fsup = sum(field, u => u.data.supply);
+    if (this.cw && this.mode !== "attack") this.wave_close();
     this.finish_check(fsup);
     this.hunt_think(field);
     if (!field.length) {
@@ -11265,7 +11440,17 @@ class AI {
       this.mode = "defend";
       // (those who can fight what came: ground-only troops don't run after aircraft)
       const able = field.filter(u => !busy(u) && thr.units.some(e => g.can_engage(u, e)));
-      const [dx, dy] = this.defend_point(thr, able);
+      let [dx, dy] = this.defend_point(thr, able);
+      // Outmatched by what came, away from the main town hall: no feeding it one new soldier at a time. The army
+      // gathers on the far side of the main hall and goes in once it is a match (or the enemy comes to it, when it
+      // fights there, beside the hall). Against a Normal rush a hard Automaton sent each Rifleman and Archer to the
+      // rush at its natural as it came out, and sat at 0 to 2 army on a growing bank until it lost.
+      if (sk.fog && thr.pow > 1.4 * this.power(field) && DM.hypot(thr.x - home.x, thr.y - home.y) > 12 * T) {
+        const a = DM.atan2(home.y - thr.y, home.x - thr.x);
+        const [tx, ty] = g.nearest_free(Math.floor((home.x + DM.cos(a) * 4 * T) / T), Math.floor((home.y + DM.sin(a) * 4 * T) / T));
+        [dx, dy] = [(tx + 0.5) * T, (ty + 0.5) * T];
+        this.stat.outmatched = (this.stat.outmatched ?? 0) + 1;
+      }
       go(able, dx, dy);
       go(field.filter(u => !busy(u) && !able.includes(u) && u.order == null && DM.hypot(u.x - rx, u.y - ry) > 6 * T), rx, ry);
       return;
@@ -11318,6 +11503,16 @@ class AI {
         if (!busy_home && (near >= fsup * 0.75 || now - this.gather_t > TICKS(sk.fog ? 20 : 1))) {
           this.mode = "attack"; this.attacking = true;
           this.start_sup = fsup; this.attack_t = now; this.wave_tgt = null;
+          if (this.level === "easy" && fsup > this.threshold * 1.2) {
+            // (an easy wave is the size it meant: the rest stays at home until the wave is over, see wave_close)
+            let s0 = 0;
+            for (const u of sortedBy(field, u => DM.hypot(u.x - rx, u.y - ry))) {
+              if (s0 >= this.threshold) this.role.set(u.id, { r: "keep", t: now }); else s0 += u.data.supply;
+            }
+            field = field.filter(u => !this.role.has(u.id));
+            this.start_sup = s0;
+          }
+          this.wave_open(field, this.start_sup);
         }
       }
       if (this.mode !== "attack") {
@@ -11346,11 +11541,16 @@ class AI {
     // (finishing a beaten enemy, a wave thinned by its hunting parties and its losses goes on while it wins its fights)
     const lost = (sk.retreat && fp > 40 && mp < fp * sk.retreat) || blind
                  || (this.finishing ? fsup < 8 : fsup < Math.min(this.threshold, this.start_sup ?? this.threshold) * 0.35);
-    if (lost || !tgt) {
+    if (this.cw) this.wave_track(field, c, tgt, lf.length > 0);
+    // (an easy wave is a visit, not a siege: after two and a half minutes it goes home, whatever it has done)
+    const over = this.level === "easy" && now - (this.attack_t ?? now) > TICKS(150);
+    if (lost || !tgt || over) {
       if (lost) this.stat.retreats += 1;
+      if (this.cw) this.cw.ret = !!lost;
       this.mode = "home"; this.attacking = false;
       this.wave += 1; this.last_wave_t = now;
-      this.threshold = Math.min(70, this.threshold + this.cfg["wave_step"]);
+      // (the next wave is bigger than this one: after a lost fight a quarter again what went out)
+      this.threshold = Math.min(this.level === "easy" ? 50 : 120, Math.max(this.threshold + this.cfg["wave_step"], lost ? Math.round(1.25 * (this.start_sup ?? 0)) : 0));
       this.calm_until = now + TICKS(lost ? 25 : 5);
       const rooted = field.filter(u => u.rooted && u.root_tr <= 0);
       if (rooted.length) this.cmd({ c: "root", ids: rooted.map(u => u.id) });       // rooted units pull up their roots
@@ -11371,6 +11571,24 @@ class AI {
       const st = field.filter(u => u.target != null && this.stall.skip.get(u.target) > now && (u.data.targets ?? "both") !== "air");
       if (st.length) this.cmd({ c: "attack", ids: st.map(u => u.id), tid: tgt.id });
     }
+    // Staging (not easy): 30 tiles out, the wave gathers at a point 14 tiles short of its target, outside the fight,
+    // until most of it is there (or 25 s pass), and goes in together: on attack-move each unit keeps its own pace,
+    // and the fast ones reached the enemy well before the slow and fought alone.
+    let stg = this.stg_pt && this.stg_pt.wave === this.wave && this.stg_pt.tid === (tgt.id ?? null) ? this.stg_pt : null;
+    if (this.level !== "easy" && !air && !(stg && stg.done) && d < 30 * T && d > 16 * T && !lf.length) {
+      if (!stg) {
+        const a = DM.atan2(c[1] - tgt.y, c[0] - tgt.x);
+        const [sx, sy] = g.nearest_free(Math.floor((tgt.x + DM.cos(a) * 14 * T) / T), Math.floor((tgt.y + DM.sin(a) * 14 * T) / T));
+        stg = this.stg_pt = { wave: this.wave, tid: tgt.id ?? null, x: (sx + 0.5) * T, y: (sy + 0.5) * T, t0: now, done: false };
+      }
+      const near = sum(field.filter(u => DM.hypot(u.x - stg.x, u.y - stg.y) < 6 * T), u => u.data.supply);
+      if (near >= 0.85 * fsup || now - stg.t0 > TICKS(25)) stg.done = true;
+      else {
+        this.goal = [stg.x, stg.y];
+        go(field.filter(u => !busy(u)), stg.x, stg.y);
+        return;
+      }
+    }
     const need = air ? 0 : this.need_width(core.length ? core : field);
     const cp = d < 12 * T ? null : this.choke_point(field, core.length ? core : field, c, tgt, need, mp);
     const [wx, wy] = cp || (d < 12 * T ? [tgt.x, tgt.y] : this.advance_point(c[0], c[1], tgt.x, tgt.y, 9, air, need));
@@ -11382,10 +11600,101 @@ class AI {
     const at_bld = d < 12 * T && tgt.kind != null;
     go(core.filter(u => !busy(u) && (!at_bld || hits(u))), wx, wy);
     if (at_bld) go(core.filter(u => !busy(u) && !hits(u)), c[0], c[1]);
-    // stragglers and reinforcements catch up (from the rally only in a group, so they don't trickle in to die)
-    const at_rally = stragglers.filter(u => DM.hypot(u.x - rx, u.y - ry) < 12 * T);
-    if (sum(at_rally, u => u.data.supply) >= 6 || core.length < field.length * 0.3) go(at_rally, c[0], c[1]);
-    go(stragglers.filter(u => !at_rally.includes(u)), c[0], c[1]);
+    // Stragglers near the body catch up; reinforcements gather at the rally and go out as a group worth sending (a
+    // third of the wave, at least six supply) while the body is winning, else they wait at home. New troops sent
+    // one by one from their buildings to the fight reached it a few at a time all game and died there. (Easy sends
+    // none: its wave stays the size it set out with.)
+    const reinf = this.reinf = this.reinf && this.reinf.wave === this.wave ? this.reinf : { wave: this.wave, ids: new Set() };
+    const at_rally = stragglers.filter(u => !reinf.ids.has(u.id) && DM.hypot(u.x - rx, u.y - ry) < 12 * T);
+    // (once the body has been at the target a while, a group goes only if it is half the wave: a smaller one arrives
+    // after the fight is decided, and is better kept for the next wave)
+    const holds = !lf.length || mp >= fp * 1.2;
+    const there = this.cw && this.cw.arr != null && now - this.cw.arr > TICKS(20);
+    if (holds && this.level !== "easy" && sum(at_rally, u => u.data.supply) >= Math.max(6, (there ? 0.5 : 0.33) * (this.start_sup ?? fsup))) {
+      for (const u of at_rally) reinf.ids.add(u.id);
+      go(at_rally, c[0], c[1]);
+    }
+    // While the body fights, those on their way wait at the staging point, out of reach, until a quarter of the
+    // wave is there or the fight is over, rather than walking into it a few at a time.
+    const rest = stragglers.filter(u => !at_rally.includes(u));
+    const wp = lf.length && stg && stg.done ? stg : null;
+    const at_wp = wp ? rest.filter(u => DM.hypot(u.x - wp.x, u.y - wp.y) < 6 * T) : [];
+    const join = !wp || sum(at_wp, u => u.data.supply) >= Math.max(4, 0.25 * (this.start_sup ?? fsup));
+    const close = (u) => DM.hypot(u.x - c[0], u.y - c[1]) < 12 * T;
+    const way = rest.filter(u => reinf.ids.has(u.id) || DM.hypot(u.x - c[0], u.y - c[1]) < 25 * T);
+    go(way.filter(u => close(u) || join), c[0], c[1]);
+    if (wp) go(way.filter(u => !close(u) && !join), wp.x, wp.y);
+    go(rest.filter(u => !way.includes(u)), rx, ry);
+  }
+
+  // The wave log (stat.waves, read by dev/aiwatch.js; it decides nothing): each attack with the supply it set out
+  // with and that joined it later, what we believed the enemy army was and what stood at the place when the body got
+  // there, its losses and kills, whether it pulled out, and how much of it reached the body more than 20 s after the
+  // body got there or died on the way (units that stayed at home all along are not counted in it).
+  wave_open(field, fsup) {
+    const p = this.g.players[this.pidx], ids = new Map();
+    for (const u of field) ids.set(u.id, { sup: u.data.supply, val: this.value(u), t_in: null, j: false });
+    this.cw = { t: this.g.tick, ids, sup0: fsup, k0: p.killed, l0: p.lost, arr: null, known: null, actual: null, ret: false, E: null, iso: 0 };
+  }
+
+  wave_track(field, c, tgt, contact) {
+    const g = this.g, now = g.tick, w = this.cw;
+    if (w.E == null && contact) w.E = now;
+    // (a member that died since the last look with fewer than three friends within 8 tiles, away from the body)
+    for (const [id, m] of w.ids) {
+      if (m.dead || m.x == null) continue;
+      const u = g.ents.get(id);
+      if (u && !u.dead && u.owner === this.pidx) continue;
+      m.dead = true;
+      if (DM.hypot(m.x - c[0], m.y - c[1]) > 12 * T && count(field, f => DM.hypot(f.x - m.x, f.y - m.y) < 8 * T) < 3) w.iso += 1;
+    }
+    for (const u of field) {
+      let m = w.ids.get(u.id);
+      if (!m) { m = { sup: u.data.supply, val: this.value(u), t_in: null, j: true }; w.ids.set(u.id, m); }
+      if (m.t_in == null && DM.hypot(u.x - c[0], u.y - c[1]) < 16 * T) m.t_in = now;
+      m.x = u.x; m.y = u.y;
+      if (m.e == null && this.engaged(u)) m.e = now;
+    }
+    if (w.arr == null && tgt && DM.hypot(tgt.x - c[0], tgt.y - c[1]) < 20 * T) {
+      w.arr = now; w.known = this.enemy_army(60).sup;
+      let a = 0;
+      for (const e of g.ents.values()) {
+        if (e.dead || e.is_bld || !e.data || !this.hostile(e.owner) || g.is_worker(e) || !((e.data.dmg ?? 0) > 0)) continue;
+        if (DM.hypot(e.x - c[0], e.y - c[1]) < 20 * T) a += e.data.supply ?? 1;
+      }
+      w.actual = a;
+    }
+  }
+
+  wave_close() {
+    const g = this.g, w = this.cw, p = g.players[this.pidx];
+    this.cw = null;
+    for (const [id, r] of [...this.role]) if (r.r === "keep") this.role.delete(id);
+    let sup = 0, val = 0, joined = 0, lsup = 0, late = 0;
+    for (const [id, m] of w.ids) {
+      const u = g.ents.get(id), dead = !u || u.dead || u.owner !== this.pidx;
+      if (m.t_in == null && !dead) continue;          // (kept at home all along: not part of the wave)
+      sup += m.sup; val += m.val;
+      if (m.j) joined += m.sup;
+      if (dead) lsup += m.sup;
+      if (w.arr != null && (m.t_in == null || m.t_in > w.arr + TICKS(20))) late += m.sup;
+    }
+    // entering combat: the supply that came into the fight in a group under a quarter of the wave (within 5 s of
+    // each other) or more than 15 s after the body met the enemy; and the spread (10th to 90th percentile) of the
+    // times the units that set out together came into it
+    const ent = [...w.ids.values()].filter(m => m.e != null).sort((a, b) => a.e - b.e);
+    let piece = 0, esup = 0;
+    for (const m of ent) {
+      esup += m.sup;
+      const win = sum(ent.filter(o => Math.abs(o.e - m.e) <= TICKS(5)), o => o.sup);
+      if (win < 0.25 * sup || (w.E != null && m.e > w.E + TICKS(15))) piece += m.sup;
+    }
+    const oe = ent.filter(m => !m.j).map(m => m.e);
+    const spread = oe.length >= 3 ? Math.round((oe[Math.floor(oe.length * 0.9) - (oe.length * 0.9 % 1 === 0 ? 1 : 0)] - oe[Math.floor(oe.length * 0.1)]) / TICK) : null;
+    const st = this.stat.waves = this.stat.waves || [];
+    if (st.length < 80) st.push({ t: w.t, dur: g.tick - w.t, sup0: w.sup0, sup, joined, late, val, lost_sup: lsup, lost: Math.round(p.lost - w.l0),
+                                  killed: Math.round(p.killed - w.k0), arrived: w.arr != null, known: w.known, actual: w.actual, ret: w.ret,
+                                  esup, piece, iso: w.iso, spread });
   }
 
   // Regroup to mend (an attacking army, hard Automatons): after a fight that cost it more than a third of its value,
@@ -11485,7 +11794,16 @@ class AI {
     const r = this.raid;
     if (r) {
       const units = r.ids.map(id => g.ents.get(id)).filter(u => u && !u.dead && u.owner === this.pidx);
-      const end = () => { for (const id of r.ids) this.role.delete(id); this.raid = null; this.next_raid = now + TICKS(80); };
+      // (an opening raid that paid, as much of theirs killed as of ours lost, goes again soon: see pressure)
+      const end = () => {
+        for (const id of r.ids) this.role.delete(id);
+        const pl = g.players[this.pidx], paid = r.early && pl.killed - r.k0 >= pl.lost - r.l0 && pl.killed - r.k0 >= 150;
+        // (one that met nobody, at a start the enemy was not at, looks again; one turned back by soldiers ends it)
+        const empty = r.early && !r.met && pl.killed === r.k0 && pl.lost === r.l0;
+        this.raid = null; this.next_raid = now + TICKS(paid || empty ? 25 : 80);
+        if (r.early && !paid && !empty) this.pressure = false;
+        if (paid) this.stat.pressure_paid = (this.stat.pressure_paid ?? 0) + 1;
+      };
       if (!units.length) { end(); return; }
       const ids = units.map(u => u.id), c = this.centroid(units);
       const near = this.foes.filter(e => DM.hypot(e.x - c[0], e.y - c[1]) < 10 * T);
@@ -11495,6 +11813,7 @@ class AI {
         const b = g.ents.get(k.id);
         if (b && !b.dead && b.done && units.some(u => g.can_engage(b, u))) guards.push(b);
       }
+      if (guards.length) r.met = true;
       const [mp, fp] = this.matchup(units, guards);
       if (r.phase !== "back" && (fp > mp * 0.7 || sum(units, u => u.data.supply) < r.sup0 * 0.5 || now - r.t0 > TICKS(150) || this.mode === "defend")) {
         r.phase = "back";
@@ -11524,6 +11843,7 @@ class AI {
       }
       return;
     }
+    if (this.pressure && this.pressure_think(army, now, rx, ry)) return;
     if (now < (this.next_raid ?? TICKS(270)) || this.mode === "defend" || this._pressed) return;
     this.next_raid = now + TICKS(20);
     // (fast units, and Veilblades: unseen, they need no speed. With ten supply of other army at home, not fourteen:
@@ -11561,6 +11881,61 @@ class AI {
     for (const u of squad) this.role.set(u.id, { r: "raid", t: now });
     this.cmd({ c: "move", ids: this.raid.ids, x: tx, y: ty });
     this.stat.raids = (this.stat.raids ?? 0) + 1;
+  }
+
+  // Where an opening raid goes: the mining line of an enemy hall with no defences by it, the one furthest from where
+  // their army was last seen
+  raid_site(now) {
+    const g = this.g, lim = now - TICKS(60);
+    const seen = [...this.seen.values()].filter(s0 => s0.t >= lim && UNITS[s0.kind] && (UNITS[s0.kind].dmg ?? 0) > 0 && !(UNITS[s0.kind].tags ?? []).includes("worker"));
+    const defs = [...this.known.values()].filter(k => k.def);
+    const halls = [...this.known.values()].filter(k => k.th && this.hostile(k.owner) && !defs.some(d => DM.hypot(d.x - k.x, d.y - k.y) < 10 * T));
+    if (!halls.length) {
+      // (no enemy hall found yet, as on a generated map with many starts: the party goes to look at the nearest
+      // start no scout has seen, and hits what it finds there)
+      if ([...this.known.values()].some(k => k.th && this.hostile(k.owner))) return null;
+      const home = this.halls()[0], st = home && minBy((this.starts || []).filter(s0 => !s0.seen), s0 => DM.hypot(s0.x - home.x, s0.y - home.y));
+      if (!st) return null;
+      const [fx, fy] = g.nearest_free(Math.floor(st.x / T), Math.floor(st.y / T));
+      return [(fx + 0.5) * T, (fy + 0.5) * T];
+    }
+    const ec = seen.length ? [sum(seen, s0 => s0.x) / seen.length, sum(seen, s0 => s0.y) / seen.length] : null;
+    const tgt = ec ? maxBy(halls, k => DM.hypot(k.x - ec[0], k.y - ec[1])) : halls[0];
+    let tx = tgt.x, ty = tgt.y, n = 0, sx = 0, sy = 0;
+    for (const e of g.ents.values()) if (e.is_res && DM.hypot(e.x - tgt.x, e.y - tgt.y) < 12 * T) { sx += e.x; sy += e.y; n += 1; }
+    if (n) { tx = (tgt.x + sx / n) / 2; ty = (tgt.y + sy / n) / 2; }
+    const [fx, fy] = g.nearest_free(Math.floor(tx / T), Math.floor(ty / T));
+    return [(fx + 0.5) * T, (fy + 0.5) * T];
+  }
+
+  // The pressure opening (hard Automatons, half their games; see tac_init): from 3:00 to 7:00 the first soldiers
+  // out, four to six supply of whatever is made, go for the enemy's mining line, as a player keeps an opponent busy
+  // while their own second base gets going. Only while the enemy army we saw lately is no bigger than the party, and
+  // back when soldiers turn up (the raid logic above). A raid that paid goes again within half a minute; one turned
+  // back by soldiers ends the pressure for this game. Returns true when it started a raid.
+  pressure_think(army, now, rx, ry) {
+    const g = this.g;
+    if (now >= TICKS(420)) { this.pressure = false; return false; }
+    if (now < TICKS(180) || now < (this.next_raid ?? 0) || this.mode === "defend" || this._pressed) return false;
+    this.next_raid = now + TICKS(5);
+    const able = army.filter(u => !this.role.has(u.id) && !u.inside && !u.air && (u.data.dmg ?? 0) > 0 && (u.data.speed ?? 0) >= 2.5
+                                  && (u.data.targets ?? "both") !== "air" && u.hp > u.maxhp * 0.7 && !(u.data.dmg < 3));
+    const squad = [];
+    let sup = 0;
+    for (const u of sortedBy(able, u => DM.hypot(u.x - rx, u.y - ry))) {
+      if (sup >= 6) break;
+      squad.push(u); sup += u.data.supply;
+    }
+    if (sup < 4 || this.enemy_army(90).sup > sup) return false;
+    const site = this.raid_site(now);
+    if (!site) return false;
+    const pl = g.players[this.pidx];
+    this.raid = { ids: squad.map(u => u.id), x: site[0], y: site[1], phase: "go", t0: now, sup0: sup, early: true, k0: pl.killed, l0: pl.lost };
+    for (const u of squad) this.role.set(u.id, { r: "raid", t: now });
+    this.cmd({ c: "move", ids: this.raid.ids, x: site[0], y: site[1] });
+    this.stat.raids = (this.stat.raids ?? 0) + 1;
+    this.stat.pressure = (this.stat.pressure ?? 0) + 1;
+    return true;
   }
 
   // Dropship raids (Concord plans with "drops"): one Dropship takes eight supply of Riflemen and Flame Troopers
@@ -11975,10 +12350,10 @@ class AI {
 
   summary() {
     const s = this.stat || {};
-    return `${this.level} ${this.strat} opening ${this.opening ?? "-"} acts ${this.acts ?? 0} timing ${this.timing ? this.timing.name + "@" + (s.timing >= 0 ? (s.timing / TICK / 60).toFixed(1) : "-") : "-"}`
+    return `${this.level} ${this.strat} opening ${s.opening ?? this.opening ?? "-"} acts ${this.acts ?? 0} timing ${this.timing ? this.timing.name + "@" + (s.timing >= 0 ? (s.timing / TICK / 60).toFixed(1) : "-") : "-"}`
       + ` scouted ${s.scouted >= 0 ? (s.scouted / TICK / 60).toFixed(1) : "-"} waves ${this.wave} retreats ${s.retreats} relics ${s.relics}`
       + ` kite ${s.kites} focus ${s.focus} pulls ${s.pulls} casts ${s.casts} adapt ${JSON.stringify(s.adapt)}`
-      + ` raids ${s.raids ?? 0} flees ${s.flees ?? 0} unbuilt ${s.unbuilt ?? 0} unstuck ${s.unstuck ?? 0}`
+      + ` raids ${s.raids ?? 0}${this.pressure != null ? ` pressure ${s.pressure ?? 0}/${s.pressure_paid ?? 0}` : ""} flees ${s.flees ?? 0} unbuilt ${s.unbuilt ?? 0} unstuck ${s.unstuck ?? 0}`
       + ` lost/killed ${JSON.stringify(Object.fromEntries(Object.entries(s.lk || {}).map(([k, v]) => [k, v.map(Math.round)])))}`;
   }
 
@@ -12006,9 +12381,13 @@ class AI {
 // enemy army it saw lately its own must be before it sets out (as a share of 0.8 for a wave, 0.9 for a timing push;
 // a defender at home has its towers and reinforcements, so a hard Automaton waits for a clear edge).
 const SKILL = {
-  "easy":    { "apm": 0.4, "burst": 1, "fog": false, "scout": false, "adapt": 0,   "kite": false, "focus": false, "wounded": false, "relics": 1, "spires": 0, "timing": false, "retreat": 0,    "guard": false, "flee": 0, "harass": false, "mines": false },
-  "normal":  { "apm": 0.8, "burst": 1, "fog": true,  "scout": true,  "adapt": 0.2, "kite": false, "focus": false, "wounded": true,  "relics": 2, "spires": 0, "timing": true,  "retreat": 0.4,  "guard": false, "flee": 1, "harass": false, "mines": false },
-  "hard":    { "apm": 3.5, "burst": 4, "fog": true,  "scout": true,  "adapt": 1.0, "kite": true,  "focus": true,  "wounded": true,  "relics": 3, "spires": 1, "timing": true,  "retreat": 0.5,  "guard": true,  "flee": 2, "harass": true,  "mines": true, "regroup": true, "edge": 1.35 },
+  "easy":    { "apm": 0.4, "burst": 1, "fog": false, "scout": false, "adapt": 0,   "kite": false, "focus": false, "wounded": false, "relics": 1, "spires": 0, "timing": false, "retreat": 0,    "guard": false, "flee": 0, "harass": false, "mines": false,
+               // (attention that comes and goes, late housing, research from 12:00: see AI.lapsed)
+               "lapse": [15, 35, 30, 55], "house_late": 1, "research_at": 720 },
+  "normal":  { "apm": 0.8, "burst": 1, "fog": true,  "scout": true,  "adapt": 0.2, "kite": false, "focus": false, "wounded": true,  "relics": 2, "spires": 0, "timing": true,  "retreat": 0.55,  "guard": false, "flee": 1, "harass": false, "mines": false,
+               // (unhurried: its attention lapses now and then, briefly, and its housing comes a little late)
+               "lapse": [35, 70, 10, 25], "house_late": 2 },
+  "hard":    { "apm": 3.5, "burst": 4, "fog": true,  "scout": true,  "adapt": 1.0, "kite": true,  "focus": true,  "wounded": true,  "relics": 3, "spires": 1, "timing": true,  "retreat": 0.65, "guard": true,  "flee": 2, "harass": true,  "mines": true, "regroup": true, "edge": 1.35 },
 };
 SKILL["cheater"] = SKILL["hard"];
 
@@ -12226,7 +12605,10 @@ class CourtAI extends AI {
     // build order (saving up for an expansion comes first once it's due)
     let reserve = [0, 0];
     const behind = this._behind = this.behind(army);
-    if (behind) this.defend_build(mine, home, "thornspitter", counts);
+    // (behind early with aether piling up, as when a rush comes: up to four Thornspitters, and more production below;
+    // a hard Court Automaton met a Normal rush with two Glades and two Thornspitters on 400 aether unspent)
+    const flush = behind && g.tick < TICKS(540) && p.aether > 300;
+    if (behind) this.defend_build(mine, home, "thornspitter", counts, flush ? 4 : 2);
     const exp_due = this.expand_due(groves) && !behind && !short;
     if (exp_due) {
       reserve = [0, 350];
@@ -12255,7 +12637,7 @@ class CourtAI extends AI {
         break;
       }
     }
-    if (this.cfg["extra"] && p.aether > 600 && p.used < 180 && sprigs.length > 14) {
+    if (this.cfg["extra"] && (flush ? p.aether > 350 && sprigs.length > 10 : p.aether > 600 && sprigs.length > 14) && p.used < 180) {
       const extra = truthy(this.plan["mix"]) && (!this.plan["hatch"].length || this.g.rng.random() < 0.5) ? "glade" : "hollow";
       if (!any(sprigs, e => truthy(e.order) && e.order.t === "build" && !("bid" in e.order))) {
         this.build(extra, home);
@@ -13948,13 +14330,27 @@ class CoopDirector {
 //     last one is given when the errand ends.
 // Everything else (workers, production, research, abilities) passes untouched. The director calls coop_think()
 // twice a second.
+// what a unit kind does to a boss with these tags and this armour: damage a second per cost (anti-building weapons
+// ignore the armour of a boss armoured like a building; aircraft count half, the boss's flak being what it is)
+function coop_boss_eff(k, tags, armor) {
+  const d = UNITS[k];
+  if (!d || !(d.dmg > 0) || !(d.cd > 0) || d.targets === "air") return 0;
+  let dmg = d.dmg;
+  for (const t of tags) if (d.bonus && d.bonus[t]) dmg += d.bonus[t];
+  const f = d.antiBuilding ? 1 : 1 / (1 + armor * ARMOR_PCT * (d.ap === "full" ? 0 : d.ap === "light" ? 0.5 : 1));
+  return dmg * f / d.cd / Math.max(1, d.cost[0] + d.cost[1]) * ((d.tags || []).includes("air") ? 0.5 : 1);
+}
 const COOP_ARMY_CMDS = new Set(["move", "amove", "attack", "patrol", "hold", "stop"]);
 const COOP_LEASH = 24;         // tiles from its own buildings within which the ordinary play may send the army
+const COOP_NORMAL_CFG = { "expand": 480, "wcap": 24, "sprigs": 24, "attack_at": null, "army": null };
 function coop_ai_class(Base) {
   return class extends Base {
     constructor(game, idx, level) {
       super(game, idx, level);
       this.co_g = game; this.co_me = idx;
+      // (a normal ally plays as normal Automatons did before their level was made unhurried for the versus game: the
+      // missions are tuned with it as it was; no lapses either, see AI.lapsed)
+      if (this.level === "normal") this.cfg = Object.assign({}, this.cfg, COOP_NORMAL_CFG);
       this.co_ids = new Set();          // units on an errand
       this.co_last = new Map();         // id -> the errand order it has (not repeated every think)
       this.co_held = new Map();         // id -> the ordinary order held back meanwhile
@@ -13988,6 +14384,33 @@ function coop_ai_class(Base) {
         }
       }
       super.cmd(m);
+    }
+
+    // (a mission may ask for the army first: see SiegeDirector.army_short. Not the towers at home that the ordinary
+    // play puts up when an enemy army outweighs its own: the errand is fought away from home.)
+    behind(army) {
+      const co = this.co_g.coop;
+      this.co_army_first = false;
+      if (super.behind(army)) return true;
+      if (this.mode !== "attack" && co && co.army_short && co.army_short()) { this.co_army_first = true; return true; }
+      return false;
+    }
+    defend_build(...args) {
+      if (!this.co_army_first) return super.defend_build(...args);
+    }
+
+    // A mission's boss on its way (see SiegeDirector.boss_prep: from about two thirds of the build on): production
+    // leans toward what hurts it, by damage a second per cost against its tags and armour (anti-building weapons
+    // ignore the Colossus's armour, as they do a building's). A Court host of Archers did a fifth of what the same
+    // coal in Riflemen and Rocketeers did to it and lost every Court+Court game; its Thornspears (bonus against
+    // machines) and Bog Spitters (against heavy, piercing) are its answer.
+    mix_for(bk) {
+      const out = super.mix_for(bk), co = this.co_g.coop;
+      const B = co && co.boss_prep ? co.boss_prep() : null;
+      if (!B || !out.length) return out;
+      const es = out.map(([k]) => coop_boss_eff(k, B.tags, B.armor)), top = Math.max(...es);
+      if (!(top > 0)) return out;
+      return out.map(([k, w], i) => [k, w * DM.pow(Math.min(1.5, Math.max(0.15, es[i] / top * 1.5)), 2 * B.s)]);
     }
 
     // an errand order for some units, given once per unit until its key changes (or the unit runs out of orders)
@@ -14080,13 +14503,23 @@ function coop_ai_class(Base) {
         this.co_send(far, `m${Math.round(fx / (3 * T))},${Math.round(fy / (3 * T))}`, { c: "amove", x: fx, y: fy });
       } else if (task && task.t === "hunt") {
         // after one thing (task.e): those close to it and able to hit it attack it, the rest attack-move to (x, y)
-        const b = task.e, near = [], far = [];
+        const b = task.e, near = [], far = [], fight = [];
+        // A boss with its escort still about it: only the troops that really hurt it go for it; the rest fight the
+        // escort first (attack-move at it), then turn on the boss. A Court host all ordered onto the Colossus died
+        // to its escort, which it never shot back at, having done a third of the hull.
+        let esc = 0;
+        if (b.data.boss) for (const e of g.query(b.x, b.y, 10 * T)) if (e !== b && e.owner === b.owner && !e.is_bld && !e.dead && (e.data.dmg ?? 0) > 0) esc += e.data.supply || 1;
+        const tags = b.data.tags || [], arm = g.stat_armor(b);
+        const top = esc >= 6 ? Math.max(...body.map((u) => coop_boss_eff(u.kind, tags, arm))) : 0;
         for (const u of body) {
           if (!g.can_engage(u, b)) { if (task.all) { out.add(u.id); far.push(u); } continue; }
           out.add(u.id);
-          if (DM.hypot(u.x - b.x, u.y - b.y) < (task.r || 11 * T) && g.visible_to(me, b)) near.push(u); else far.push(u);
+          if (!(DM.hypot(u.x - b.x, u.y - b.y) < (task.r || 11 * T) && g.visible_to(me, b))) far.push(u);
+          else if (top > 0 && coop_boss_eff(u.kind, tags, arm) < 0.6 * top) fight.push(u);
+          else near.push(u);
         }
         this.co_send(near, "a" + b.id, { c: "attack", tid: b.id });
+        this.co_send(fight, `e${Math.round(b.x / (3 * T))},${Math.round(b.y / (3 * T))}`, { c: "amove", x: b.x, y: b.y });
         this.co_send(far, `m${Math.round(task.x / (2 * T))},${Math.round(task.y / (2 * T))}`, { c: "amove", x: task.x, y: task.y });
       } else if (task) {
         for (const u of body) out.add(u.id);
@@ -14116,10 +14549,11 @@ const CoopAI = coop_ai_class(AI), CoopCourtAI = coop_ai_class(CourtAI);
 // ---- coop_siege.js
 // The second co-op mission, the Siege of Bellwether (map CS). The Cinder Combine is building a Colossus in its
 // Cinderworks at the north end of Bellwether Pass to break Bellwether Keep, an allied garrison at the south end. All
-// match long the Combine runs errands (ms.objectives), each of which adds something to the final attack if it is
-// carried out: a structure held at a site for a while (the commanders raze it), cargo hauled along a road to the
-// works (they wreck the haulers), a forward camp that musters a war band (they raze it). When the Colossus is
-// finished it walks the Causeway to the Keep with whatever the errands won it. Destroy it and the mission is won;
+// match long the Combine runs errands (ms.objectives): a structure held at a site for a while (the commanders raze
+// it), cargo hauled along a road to the works (they wreck the haulers), a forward camp that musters a war band (they
+// raze it). When the Colossus is finished it drives the Causeway to the Keep, carrying a module for the errands that
+// were carried out (SIEGE_MODULES: one to three extra weapon systems bolted onto it, which the page draws and nobody
+// explains), with the war bands of the camps still standing. Destroy it and the mission is won;
 // lose the Keep (or both bases) and it is lost. Castellan Brack, who holds the Keep, speaks for the garrison.
 //
 // The SiegeDirector extends the CoopDirector (coop.js section) and reuses its machinery: the hostile groups and
@@ -14128,7 +14562,7 @@ const CoopAI = coop_ai_class(AI), CoopCourtAI = coop_ai_class(CourtAI);
 // Keep belongs to a fourth seat, allied with the commanders, that nobody plays (ms.garrison, see coop_slots).
 //
 // What the page gets besides the CoopDirector's: start.coop.kind "siege" with the objectives, roads and the
-// speaker; snapshot.co {pg, ta, ob, col, keep, fa}; events ["coop", "voice", text, mood] (the Castellan).
+// speaker; snapshot.co {pg, ta, ob, col, keep, md}; events ["coop", "voice", text, mood] (the Castellan).
 
 MAPS["CS"] = { name: "Bellwether Pass", theme: "desert", size: 144, players: 2, sym: "mirrorx", fixed: true, hidden: true, coop: true,
                seats: { 1: [0], 2: [0, 1], 3: [0, 1, 0], 4: [0, 1, 0, 1] }, teams: { 2: [0, 0], 3: [0, 0, 1], 4: [0, 0, 1, 0] },
@@ -14177,24 +14611,51 @@ FIXED_MAPS["CS"] = {
 // the troops that walk with it; wave: the raids on the commanders, probe: on the Keep; guard: the errands' guards and
 // escorts; muster: seconds between recruits at a forward camp, band: most it gathers; hold: the hold errands' timers;
 // hspeed: the haulers' speed; keep: the Keep's garrison, tier: which of its towers stand (tier t and below); ward:
-// the Aether Ward's strength; ups: how fast the Combine's weapons improve (0 never); reward: salvage.
+// the Heart Cage's ward, what it soaks up each time (SIEGE_MODULES); ups: how fast the Combine's weapons improve (0 never); reward: salvage.
 const SIEGE_LEVELS = {
   "casual": { name: "Casual", time: 1.12, col: 0.6, escort: 0.45, wave: 0.35, probe: 0.3, guard: 0.6, muster: 24, band: 9, hold: 1.25, hspeed: 0.85,
               keep: 1.4, tier: 2, ward: 1600, ups: 0, reward: 1.2 },
   "normal": { name: "Normal", time: 1.0, col: 1.0, escort: 0.8, wave: 0.5, probe: 0.45, guard: 0.85, muster: 15, band: 16, hold: 1.0, hspeed: 1.0,
               keep: 1.0, tier: 1, ward: 4000, ups: 0, reward: 1.0 },
-  "hard":   { name: "Hard", time: 0.95, col: 0.8, escort: 0.6, wave: 0.75, probe: 0.6, guard: 1.15, muster: 13, band: 18, hold: 0.9, hspeed: 1.08,
+  "hard":   { name: "Hard", time: 0.95, col: 1.0, escort: 0.6, wave: 0.75, probe: 0.6, guard: 1.15, muster: 13, band: 18, hold: 0.9, hspeed: 1.08,
               keep: 0.85, tier: 1, ward: 3800, ups: 1, reward: 1.0 },
-  "brutal": { name: "Brutal", time: 0.9, col: 0.9, escort: 0.6, wave: 1.0, probe: 0.8, guard: 1.5, muster: 10, band: 24, hold: 0.85, hspeed: 1.15,
+  "brutal": { name: "Brutal", time: 0.9, col: 0.8, escort: 0.6, wave: 1.0, probe: 0.8, guard: 1.5, muster: 10, band: 24, hold: 0.85, hspeed: 1.15,
               keep: 0.7, tier: 0, ward: 4800, ups: 2, reward: 0.8 },
 };
-// What each errand carried out adds to the final attack (convoys by the share of their haulers that got through):
-// plating: hull and armour; shells: the Great Bombard's damage; range: its reach in tiles (and the opening barrage,
-// a share of each Keep tower's health); ward_cd: seconds between the Aether Ward's raisings (it soaks up to the
-// level's ward for 4 s of them); a forward camp still standing sends its war band along.
-const SIEGE_FX = { plating_hp: 1.5, plating_armor: 5, shells: 1.0, range: 3, barrage: 0.55, ward_cd: 7 };
+// The Colossus's modules: the extra weapon systems the Combine bolts onto it from the errands it carried out (the
+// guns are the colossus kind's weapons marked with a module, silent unless it is fitted: e.mods; the rest are in its
+// data's `modules`). An errand carried out (a convoy: at least half its haulers through) counts toward the modules it
+// would plausibly supply, by `from` (3 for what it mainly feeds, 1 for a share); the machine carries SIEGE_MOD_N of
+// them by how many errands were carried out (none, then one for one or two, two for three or four, three for five or
+// six), the best scored, ties in this order. So two games that lose different errands meet different machines.
+//   mortars: a ranging mast and a battery of siege mortars that shells the Keep's buildings from beyond the Great
+//            Bombard's reach (lobbed, slow, the spot marked as they fall);
+//   skirts:  armour skirts hung over the track units (hull and armour) and a casemate gun on each flank that punishes
+//            heavy units alongside;
+//   rockets: rocket racks that ripple a salvo into the thickest crowd in reach, its ground marked before it lands;
+//   arc:     an aether arc coil (stolen Court-and-aether craft) throwing chain lightning at whatever comes close,
+//            aircraft too;
+//   ward:    a caged Court heart-tree that throws a ward of bark over the machine, soaking up hits for a few
+//            seconds at a time (the level's `ward`);
+//   censer:  a blight censer that leaves patches of miasma behind and beside the machine, hurting and slowing the
+//            ground troops inside.
+const SIEGE_MODULES = [
+  { id: "mortars", from: { ranging: 3, shells: 1, plating: 1 } },
+  { id: "skirts", from: { plating: 3 } },
+  { id: "rockets", from: { shells: 3, ranging: 1 } },
+  { id: "arc", from: { ward: 3, camp_w: 1 } },
+  { id: "ward", from: { camp_e: 3, ward: 1 } },
+  { id: "censer", from: { camp_w: 3, camp_e: 1 } },
+];
+const SIEGE_MOD_N = [0, 1, 1, 2, 2, 3, 3];
+const SIEGE_LOST_HP = 0.08;      // the hull each errand carried out adds (plan)
 const SIEGE_WARN = 40;         // an errand is foreseen (the Castellan's warning) this many seconds before it begins
 const SIEGE_ASSAULT_WARN = 60; // and the assault
+// How much each errand carried out costs the defence at the end, for the allied computer players choosing between
+// two live ones (errand_pick), by the modules it leads to (SIEGE_MODULES): the ranging tower's mortars shell the Keep
+// from beyond its guns' reach and the plating's skirts add hull, armour and broadside guns; the shells' rockets come
+// next, then the ward's arc coil; a camp gives a module of its own and a war band with the Colossus.
+const SIEGE_WORTH = { plating: 2.6, ward: 2, shells: 2.2, ranging: 2.6, camp_e: 1.8, camp_w: 1.8 };
 const SIEGE_WALK = 0.55;       // the Colossus's pace on the Causeway, tiles a second
 
 // The Castellan's lines: key -> [mood, text] (or a list of them, said in turn). Moods pick her face on the page:
@@ -14202,43 +14663,43 @@ const SIEGE_WALK = 0.55;       // the Colossus's pace on the Causeway, tiles a s
 const SIEGE_LINES = {
   intro: [["calm", "Castellan Brack, Bellwether Keep. Welcome to the pass, commanders. Mind the dust: it gets in the tea."],
           ["grim", "That glow to the north is the Cinderworks. The Combine is building something in there big enough to walk through my walls, and it will be done in about {mins} minutes."],
-          ["calm", "Every errand of theirs you spoil is one trick fewer that machine brings to my gate. You needn't spoil them all. But I'd take it kindly."]],
-  ranging_warn: ["alarm", "Spotters with heavy optics are climbing toward the Knoll. If they get a tower up there they'll have the range of my walls."],
+          ["calm", "While they build it they'll be busy all over the pass: towers, convoys, camps. Make a nuisance of yourselves, would you? I'd take it kindly."]],
+  ranging_warn: ["alarm", "Spotters with heavy optics are climbing toward the Knoll. I don't like the way they keep looking at my walls."],
   ranging_start: ["grim", "The Ranging Tower is up on the Knoll. Knock it down before they finish their sums: {secs} seconds, by my watch."],
-  ranging_won: ["glad", "Tower down! Their gunners will have to guess the range. Guessing is not their strong suit."],
-  ranging_lost: ["grim", "Too late: they have the range. When the Colossus comes it will shell my towers from beyond their reach, and it will open with a barrage."],
+  ranging_won: ["glad", "Tower down! Lovely work. Their spotters are running for the works with their coats on fire."],
+  ranging_lost: ["grim", "Too late. They've packed up their optics and carted them north."],
   plating_warn: ["calm", "Haulers are loading at the west quarry. Armour plate, by the sound of it. A great deal of it."],
   plating_start: ["grim", "Armour convoy on the West Road: {n} haulers bound for the Cinderworks. Wreck them before they reach the gate."],
-  plating_won: ["glad", "Not one plate reached the works. That machine goes to war in its shirtsleeves."],
-  plating_part: ["calm", "{d} of {n} haulers got through. Some plating, then. Better than all of it."],
-  plating_lost: ["grim", "The whole convoy made the gate. The Colossus will be wearing a great deal more armour."],
-  shells_warn: ["calm", "The east quarry's powder carts are rolling out. Powder for the Great Bombard, I'd wager."],
-  shells_start: ["grim", "Powder convoy on the East Road, {n} haulers. Every one that gets through puts a heavier shell in that great gun."],
-  shells_won: ["glad", "Powder convoy scattered! Their gunners will be firing ordinary shells. Merely enormous ones."],
-  shells_part: ["calm", "{d} of {n} powder haulers got through. The shells will hit harder. Not as hard as they hoped."],
+  plating_won: ["glad", "Not one plate reached the works. Splendid. Scrap iron for my smiths."],
+  plating_part: ["calm", "{d} of {n} haulers got through. Better than all of them."],
+  plating_lost: ["grim", "The whole convoy made the gate. Every plate of it."],
+  shells_warn: ["calm", "The east quarry's powder carts are rolling out. Quite a lot of powder, by the way they creak."],
+  shells_start: ["grim", "Powder convoy on the East Road, {n} haulers. Don't let them reach the gate."],
+  shells_won: ["glad", "Powder convoy scattered! You could hear that one in the cellars."],
+  shells_part: ["calm", "{d} of {n} powder haulers got through. Not as many as they hoped."],
   shells_lost: ["grim", "The powder's all delivered. Prudence and Mercy are not amused."],
-  ward_warn: ["alarm", "Drill crews heading for Ember Springs. If they tap that aether, the Colossus gets a ward."],
+  ward_warn: ["alarm", "Drill crews heading for Ember Springs. Whatever they want with that aether, I'd rather they didn't have it."],
   ward_start: ["grim", "A siphon rig is drilling at Ember Springs, right beside the Causeway. {secs} seconds until its cells are full."],
-  ward_won: ["glad", "The siphon's wrecked and the spring is spitting aether at the sky. No ward for the Colossus."],
-  ward_lost: ["grim", "The cells are full and on their way north. The Colossus will walk behind an aether ward: hit it hard and keep hitting."],
+  ward_won: ["glad", "The siphon's wrecked and the spring is spitting aether at the sky. Pretty, in its way."],
+  ward_lost: ["grim", "The cells are full and on their way north. Too late for that one."],
   camp_e_warn: ["grim", "A column of engineers is forming up in the works yard. They're looking east, toward my flank."],
   camp_w_warn: ["grim", "Another camp party in the yard, facing west this time. They do like their tents."],
-  camp_start: ["grim", "Engineers marching to raise a forward camp on the {side} flank. Every minute it stands it gathers soldiers for the final push."],
-  camp_up: ["alarm", "The {side} camp is up and recruiting. Burn it before its war band is ready to march."],
-  camp_won: ["glad", "The {side} camp is ashes. Its war band won't be joining the party."],
+  camp_start: ["grim", "Engineers marching to raise a forward camp on the {side} flank. Catch them on the road if you can."],
+  camp_up: ["alarm", "The {side} camp is up and recruiting. Burn it."],
+  camp_won: ["glad", "The {side} camp is ashes. I can smell the canvas from here."],
   camp_none: ["glad", "Those engineers never got their camp up on the {side} flank. Good shooting."],
-  camp_lost: ["grim", "The {side} camp still stands. Its war band of {n} marches with the Colossus."],
+  camp_lost: ["grim", "The {side} camp still stands. Too late to burn it now."],
   pg25: ["calm", "The hammers in the works haven't stopped all night. My engineer reckons the Colossus is a quarter built."],
   pg50: ["grim", "Half built. I can see its back over the works wall from my tower now. It's ugly."],
   pg75: ["grim", "Three quarters done. They're mounting the Great Bombard. I've ordered the cellars cleared."],
   pg90: ["alarm", "They're firing its boilers. Not long now, commanders."],
   assault_warn: ["alarm", "The gantry is opening. One minute, commanders: get your armies onto the Causeway."],
-  assault: ["alarm", "There it is. The Colossus is walking. Everything you have, on the Causeway, now!"],
-  assault_bare: ["glad", "Thanks to you it comes with nothing but its own escort. We can do this."],
-  assault_full: ["grim", "It comes with everything they promised it. Heaven help us all."],
-  barrage: ["alarm", "Incoming! They had the range all along: the towers are hit!"],
+  assault: ["alarm", "There it is. The Colossus is out of the works. Everything you have, on the Causeway, now!"],
+  assault_bare: ["glad", "You kept them busy all day, commanders. Now let's finish it."],
+  assault_full: ["grim", "Look at the size of it. Heaven help us all."],
+  barrage: ["alarm", "Incoming! Shells on my walls, and that thing's still out of reach of my guns!"],
   col75: ["calm", "It's hurt! Keep at it!"],
-  col50: ["alarm", "Half its hull is gone and it's still walking. Keep firing!"],
+  col50: ["alarm", "Half its hull is gone and it's still rolling. Keep firing!"],
   col25: ["alarm", "It's burning! One more push, commanders!"],
   inrange: ["alarm", "It's in range of the Keep. Prudence, Mercy: give it everything!"],
   keep75: ["grim", "The Keep's taking hits. We'll hold."],
@@ -14286,7 +14747,8 @@ class SiegeDirector extends CoopDirector {
     this.objs = ms.objectives.map((d, i) => ({ i, d, key: d.key, st: "wait", t0: Math.round(d.at * L.time) * TICK, t1: 0, frac: 0, warned: false }));
     this.next_wave = Math.round(ms.waves.t0 * L.time) * TICK;
     this.wave_k = 0;
-    this.assault = null;                  // once the Colossus is out: {id, s, halt, plan, said}
+    this.assault = null;                  // once the Colossus is out: {id, s, halt, mods, plan, said, cen_t, cen_k}
+    this.miasma = [];                     // the Blight Censer's patches: {x, y, r, t (the tick it ends)}
     this.said = {}; this.idle_k = 0; this.last_voice = 0;
     this.stat = { kills: this.allies.map(() => 0), waves: 0, probes: 0, foes: 0, lost_units: 0, made: 0, forts: 0, outposts: 0, posts: 0 };
     this.lay_out();
@@ -14524,7 +14986,7 @@ class SiegeDirector extends CoopDirector {
     const side = this.side_name(d.side);
     if (won) {
       this.voice(d.kind === "camp" ? (how === "none" ? "camp_none" : "camp_won") : d.key + "_won", { side });
-      this.say(`${d.name} ${d.where} spoiled: ${d.denied}.`, "good");
+      this.say(`${d.name} ${d.where} spoiled!`, "good");
       const [c, a] = this.reward(d.reward[0], d.reward[1]);
       if (c || a) this.say(`Salvage: +${c} coal and +${a} aether each`, "good");
     } else if (d.kind === "convoy" && o.frac < 1) {
@@ -14604,20 +15066,29 @@ class SiegeDirector extends CoopDirector {
   }
 
   // ---------------------------------------------------------- the Colossus and the assault
-  // What the final attack holds, from the errands so far: the Colossus's hull, armour, ward, shell damage (a
-  // multiplier) and extra range (tiles), the war bands of the camps still standing, and the escort's numbers.
+  // The modules it will carry, from the errands carried out (SIEGE_MODULES): ids in SIEGE_MODULES order.
+  // the errands the Combine carried out (a convoy only if half its haulers got through)
+  lost_objs() { return this.objs.filter((o) => o.st === "lost" && (o.d.kind !== "convoy" || o.frac >= 0.5)); }
+  pick_modules() {
+    const lost = this.lost_objs();
+    const n = SIEGE_MOD_N[Math.min(SIEGE_MOD_N.length - 1, lost.length)];
+    const score = SIEGE_MODULES.map((m, i) => [sum(lost, (o) => m.from[o.key] || 0), i]).filter(([v]) => v > 0);
+    score.sort((a, b) => b[0] - a[0] || a[1] - b[1]);
+    return score.slice(0, n).map(([, i]) => i).sort((a, b) => a - b).map((i) => SIEGE_MODULES[i].id);
+  }
+  // What marches (for dev/coop.js): the modules, the hull and armour they make, the camps' war bands, the escort.
   plan() {
-    const L = this.L, by = (k) => first(this.objs, (o) => o.key === k);
-    const got = (k) => { const o = by(k); return o && o.st === "lost" ? o.frac : 0; };
-    const C = UNITS.colossus;
+    const L = this.L, C = UNITS.colossus, mods = this.assault ? this.assault.mods : this.pick_modules(), sk = mods.includes("skirts");
     let bands = 0;
     for (const o of this.objs) {
       if (o.forced_band) bands += L.band;
       else if (o.d.kind === "camp" && o.st !== "won" && o.gr && o.camp != null) bands += o.gr.ids.size;
     }
-    return { hp: Math.round(C.hp * L.col * (1 + SIEGE_FX.plating_hp * got("plating"))), armor: C.armor + Math.round(SIEGE_FX.plating_armor * got("plating")),
-             ward: got("ward") ? L.ward : 0, dmg: 1 + SIEGE_FX.shells * got("shells"), range: got("ranging") ? SIEGE_FX.range : 0,
-             barrage: got("ranging") > 0, bands, escort: Math.round(sum(Object.entries(this.ms.escort), ([k, n]) => Math.max(1, Math.round(n * L.escort)) * UNITS[k].supply)) };
+    // every errand carried out also brings the machine more plate and men to mend it (SIEGE_LOST_HP of its hull
+    // each), so each one is felt at the end even when it adds no module of its own
+    const nl = this.lost_objs().length;
+    return { mods, hp: Math.round(C.hp * L.col * (1 + SIEGE_LOST_HP * nl) * (sk ? 1 + C.modules.skirts.hp : 1)), armor: C.armor + (sk ? C.modules.skirts.armor : 0), bands,
+             escort: Math.round(sum(Object.entries(this.ms.escort), ([k, n]) => Math.max(1, Math.round(n * L.escort)) * UNITS[k].supply)) };
   }
 
   launch_colossus() {
@@ -14630,19 +15101,22 @@ class SiegeDirector extends CoopDirector {
         else this.obj_done(o, true, "none");
       }
     }
-    const P = this.plan(), rd = this.roads[0];
+    const mods = this.pick_modules(), rd = this.roads[0], C = UNITS.colossus, MD = C.modules;
+    this.assault = { id: null, s: 0, halt: false, mods, plan: null, said: {}, t0: now, cen_t: 0, cen_k: 0 };
+    const P = this.assault.plan = this.plan();
     const [x, y, a] = coop_track_at(rd, 0);
     const e = g.spawn_unit("colossus", this.foe, x, y);
-    // its own data, with what the errands added (stat_range, stat_dmg and the ward read it from there)
-    e.data = Object.assign({}, UNITS.colossus, { armor: P.armor, dmg: UNITS.colossus.dmg * P.dmg, range: UNITS.colossus.range + P.range,
-                                                  bonus: { structure: UNITS.colossus.bonus.structure * P.dmg },
-                                                  barrier: P.ward ? { absorb: P.ward, duration: 4, cooldown: SIEGE_FX.ward_cd } : null,
-                                                  weapons: UNITS.colossus.weapons.map((w) => Object.assign({}, w, { dmg: w.dmg * (0.5 + 0.5 * P.dmg) })) });
+    this.assault.id = e.id;
+    // its modules (boss_weapons fires a module's guns only while it is fitted) and its own data with what they add:
+    // the skirts' armour, the ranging mast's sight for the mortars, the heart-tree's ward (stat_armor, the sight and
+    // the ward read it from there)
+    e.mods = mods;
+    e.data = Object.assign({}, C, { armor: P.armor, sight: mods.includes("mortars") ? Math.max(C.sight, C.weapons.find((w) => w.module === "mortars").range + 1) : C.sight,
+                                    barrier: mods.includes("ward") ? { absorb: L.ward, duration: MD.ward.duration, cooldown: MD.ward.cooldown } : null });
     e.hp = e.maxhp = P.hp;
     e.face = e.tface = a;
     e.order = { t: "hold" };
     e.co_rail = true;
-    this.assault = { id: e.id, s: 0, halt: false, plan: P, said: {}, t0: now };
     // the escort marches out of the yard with it
     const f = ms.fortresses[0];
     const ids = this.spawn_group(ms.escort, f.yard[0], f.yard[1] + 2, L.escort);
@@ -14657,19 +15131,8 @@ class SiegeDirector extends CoopDirector {
     this.voice("assault");
     this.say("The Colossus is marching on Bellwether Keep! Destroy it!", "warn");
     this.ping(x, y, "wave", 10);
-    const adds = this.objs.filter((o) => o.st === "lost").length;
-    if (!adds) this.voice("assault_bare");
-    else if (adds >= this.objs.length - 1) this.voice("assault_full");
-    // the opening barrage: shells were ranged on the Keep's towers before the machine even set out
-    if (P.barrage) {
-      for (const id of this.keep.blds) {
-        const b = g.ents.get(id);
-        if (!b) continue;
-        b.hp = Math.max(1, b.hp - b.maxhp * (b.id === this.keep.id ? 0.15 : SIEGE_FX.barrage));
-        g.events.push(["boom", Math.round(b.x), Math.round(b.y), 50]);
-      }
-      this.voice("barrage");
-    }
+    if (!mods.length) this.voice("assault_bare");
+    else if (mods.length >= 3) this.voice("assault_full");
     this.dirty = true;
   }
 
@@ -14678,6 +15141,188 @@ class SiegeDirector extends CoopDirector {
     if (!A) return null;
     const e = this.g.ents.get(A.id);
     return e && !e.dead && e.hp > 0 ? e : null;
+  }
+
+  // ---------------------------------------------------------- the modules' guns (from boss_weapons, game_e.js)
+  // A module gun with a mode of its own, each tick while it is fitted: st is the gun's state there (cd, tgt, ang
+  // relative to nothing: a heading on the map, t the tick it last fired; the snapshot's ab.wa / wt / wf read them).
+  module_gun(u, w, st, mx, my, cdk) {
+    if (w.mode === "lob") this.gun_lob(u, w, st, mx, my, cdk);
+    else if (w.mode === "salvo") this.gun_salvo(u, w, st, mx, my, cdk);
+    else if (w.mode === "chain") this.gun_chain(u, w, st, mx, my, cdk);
+  }
+  // the damage multiplier of a module gun (damage research, as boss_fire)
+  gun_mult(u) { return u.data.dmg ? this.g.stat_dmg(u) / u.data.dmg : 1; }
+
+  // The siege mortars: a volley of w.salvo slow shells, w.gap s apart, at a building of the enemy's between minRange
+  // and range (armed ones first), each landing a little off its mark (w.scatter tiles, as drawn). A shell has no splash in
+  // the game (a big building would be found once per hash cell it spans): the building aimed at takes the hit.
+  gun_lob(u, w, st, mx, my, cdk) {
+    const g = this.g;
+    const ok = (b) => b && !b.dead && b.is_bld && b.hp > 0 && g.hostile(u.owner, b.owner) && g.visible_to(u.owner, b)
+      && g.rect_dist(mx, my, b) <= w.range * T && g.rect_dist(mx, my, b) >= (w.minRange || 0) * T;
+    if (st.q > 0) {
+      const b = g.ents.get(st.qid);
+      if (g.tick >= st.qt) {
+        if (b && !b.dead && b.hp > 0) { this.lob_shell(u, w, b, mx, my); st.t = g.tick; }
+        st.q -= 1; st.qt = g.tick + Math.max(1, Math.round(w.gap * TICK));
+      }
+      if (b) st.ang = g.turn_toward(st.ang, DM.atan2(b.y - my, b.x - mx), w.turret);
+      return;
+    }
+    let tg = st.tgt != null ? (g.ents.get(st.tgt) ?? null) : null;
+    if (tg && !ok(tg)) tg = null;
+    if (!tg && (g.tick + u.id) % 15 === 0) {
+      let bd = 1e18;
+      for (const id of this.mortar_marks(u)) {
+        const b = g.ents.get(id);
+        if (!ok(b)) continue;
+        const d = g.rect_dist(mx, my, b) + (b.data.dmg ? 0 : 12 * T);
+        if (d < bd) { bd = d; tg = b; }
+      }
+    }
+    st.tgt = tg ? tg.id : null;
+    if (!tg) { st.ang = g.turn_toward(st.ang, u.face + (w.rest ?? 0), w.turret * 0.4); return; }
+    const ta = DM.atan2(tg.y - my, tg.x - mx);
+    st.ang = g.turn_toward(st.ang, ta, w.turret);
+    if (st.cd <= 0 && Math.abs(g.angdiff(st.ang, ta)) < 0.15) {
+      st.q = w.salvo; st.qid = tg.id; st.qt = g.tick; st.cd = w.cd * cdk;
+      if (!this.assault.said.barrage && this.keep.blds.includes(tg.id)) { this.assault.said.barrage = true; this.voice("barrage"); }
+    }
+  }
+  // the buildings the mortars may shell: the Keep's, and any of the commanders' (in the order the map keeps them)
+  mortar_marks(u) {
+    const g = this.g, out = this.keep.blds.slice();
+    for (const e of g.query(u.x, u.y, 24 * T)) if (e.is_bld && !out.includes(e.id) && g.hostile(u.owner, e.owner)) out.push(e.id);
+    return out;
+  }
+  lob_shell(u, w, b, mx, my) {
+    const g = this.g, mult = this.gun_mult(u), bon = [w.bonus ?? {}, mult], extra = g.bonus_vs(bon, b);
+    const a = g.rng.uniform(0, 6.283), r = (w.scatter || 0) * T * Math.sqrt(g.rng.uniform(0, 1));
+    const ax = b.x + DM.cos(a) * r, ay = b.y + DM.sin(a) * r, tt = Math.max(0.5, DM.hypot(ax - mx, ay - my) / (PROJ_SPEED.mortar * T));
+    g.events.push(["shot", u.id, w.weapon, Math.round(mx), Math.round(my), Math.round(ax), Math.round(ay)]);
+    g.projectiles.push({ "t": tt, "tid": b.id, "x": ax, "y": ay, "dmg": w.dmg * mult, "extra": extra, "splash": 0, "owner": u.owner,
+                         "w": w.weapon, "air": false, "ap": w.ap ?? "none", "ff": false, "src": u, "core": 0, "nobld": false, "bon": bon });
+    u.fired = 0.3;
+  }
+
+  // The rocket racks: every w.cd s they lock onto the thickest crowd of the enemy's ground troops in reach (at least
+  // w.need within w.spread tiles of one of them), mark its ground at once (a "warn" event: the page draws the
+  // ring until the last rocket lands), turn onto it for w.lock s and ripple w.salvo rockets into it, each at a
+  // random spot inside the ring. Troops that see the ring and move are spared.
+  gun_salvo(u, w, st, mx, my, cdk) {
+    const g = this.g;
+    if (st.q > 0) {
+      if (g.tick >= st.qt) {
+        const a = g.rng.uniform(0, 6.283), r = w.spread * T * Math.sqrt(g.rng.uniform(0, 1));
+        this.salvo_rocket(u, w, st.ax + DM.cos(a) * r, st.ay + DM.sin(a) * r, mx, my);
+        st.t = g.tick;
+        st.q -= 1; st.qt = g.tick + Math.max(1, Math.round(w.gap * TICK));
+      }
+      st.ang = g.turn_toward(st.ang, DM.atan2(st.ay - my, st.ax - mx), w.turret);
+      return;
+    }
+    if (st.lk) {
+      st.ang = g.turn_toward(st.ang, DM.atan2(st.ay - my, st.ax - mx), w.turret);
+      if (g.tick >= st.lk) { st.lk = 0; st.q = w.salvo; st.qt = g.tick; }
+      return;
+    }
+    if (st.cd > 0 || (g.tick + u.id) % 10 !== 0) {
+      if (st.cd <= 0 || st.cd < w.cd - 3) st.ang = g.turn_toward(st.ang, u.face + (w.rest ?? 0), w.turret * 0.4);
+      return;
+    }
+    const c = this.crowd(u, w, mx, my);
+    if (!c) { st.tgt = null; return; }
+    st.ax = c[0]; st.ay = c[1]; st.tgt = c[2];
+    const turn = Math.abs(g.angdiff(st.ang, DM.atan2(st.ay - my, st.ax - mx))) / w.turret;
+    st.lk = g.tick + Math.max(1, Math.round((w.lock + turn) * TICK));
+    st.cd = w.cd * cdk;
+    const fly = DM.hypot(st.ax - mx, st.ay - my) / (PROJ_SPEED.rocket * T);
+    g.events.push(["warn", Math.round(st.ax), Math.round(st.ay), Math.round((w.spread + 0.5) * T), Math.trunc((w.lock + turn + w.salvo * w.gap + fly) * 1000), "fire"]);
+  }
+  // the thickest crowd of enemy ground troops between minRange and range: [x, y, id of the one at its middle], the
+  // middle being the mean of those within w.spread of the best one; null when no crowd is big enough
+  crowd(u, w, mx, my) {
+    const g = this.g, R = w.spread * T, cand = [];
+    for (const e of g.query(mx, my, w.range * T + T)) {
+      if (e.dead || e.is_bld || e.is_res || e.air || e.hidden || !g.hostile(u.owner, e.owner) || !g.visible_to(u.owner, e)) continue;
+      const d = DM.hypot(e.x - mx, e.y - my);
+      if (d <= w.range * T && d >= (w.minRange || 0) * T) cand.push(e);
+    }
+    if (cand.length < (w.need || 1)) return null;
+    let best = null, bn = 0;
+    for (let i = 0; i < cand.length && i < 60; i++) {
+      const c = cand[i];
+      let n = 0;
+      for (const e of cand) if (DM.hypot(e.x - c.x, e.y - c.y) <= R) n += e.data.supply || 1;
+      if (n > bn) { bn = n; best = c; }
+    }
+    if (!best || bn < (w.need || 1)) return null;
+    let x = 0, y = 0, k = 0;
+    for (const e of cand) if (DM.hypot(e.x - best.x, e.y - best.y) <= R) { x += e.x; y += e.y; k += 1; }
+    return [x / k, y / k, best.id];
+  }
+  salvo_rocket(u, w, x, y, mx, my) {
+    const g = this.g, mult = this.gun_mult(u), tt = Math.max(0.15, DM.hypot(x - mx, y - my) / (PROJ_SPEED.rocket * T));
+    g.events.push(["shot", u.id, w.weapon, Math.round(mx), Math.round(my), Math.round(x), Math.round(y)]);
+    g.projectiles.push({ "t": tt, "tid": null, "x": x, "y": y, "dmg": w.dmg * mult, "extra": 0, "splash": w.splash * T, "owner": u.owner,
+                         "w": w.weapon, "air": false, "ap": w.ap ?? "none", "ff": false, "src": u, "core": 0, "nobld": true, "bon": [w.bonus ?? {}, mult] });
+    u.fired = 0.3;
+  }
+
+  // The arc coil: a bolt at the nearest enemy in reach (aircraft too, not buildings) every w.cd s, jumping on to up
+  // to w.jumps more, each the nearest not yet struck within w.jump tiles of the last, w.falloff weaker each time.
+  gun_chain(u, w, st, mx, my, cdk) {
+    const g = this.g;
+    const ok = (e) => e && !e.dead && !e.is_bld && !e.is_res && !e.hidden && e.hp > 0 && g.hostile(u.owner, e.owner) && g.visible_to(u.owner, e)
+      && DM.hypot(e.x - mx, e.y - my) - e.r <= w.range * T;
+    let tg = st.tgt != null ? (g.ents.get(st.tgt) ?? null) : null;
+    if (tg && !ok(tg)) tg = null;
+    if (!tg && (g.tick + u.id) % 5 === 0) tg = minBy(g.query(mx, my, w.range * T + 2 * T).filter(ok), (e) => DM.hypot(e.x - mx, e.y - my));
+    st.tgt = tg ? tg.id : null;
+    if (!tg) return;
+    st.ang = DM.atan2(tg.y - my, tg.x - mx);
+    if (st.cd > 0) return;
+    st.cd = w.cd * cdk; st.t = g.tick; u.fired = 0.3;
+    let amt = w.dmg * this.gun_mult(u), cur = tg;
+    const hit = new Set([tg.id]);
+    g.events.push(["shot", u.id, w.weapon, Math.round(mx), Math.round(my), Math.round(tg.x), Math.round(tg.y)]);
+    g.damage(tg, amt, u.owner, w.ap ?? "none", u);
+    for (let j = 0; j < w.jumps; j++) {
+      const c0 = cur, nxt = minBy(g.query(c0.x, c0.y, w.jump * T + T).filter((e) => !hit.has(e.id) && !e.dead && !e.is_bld && !e.is_res && !e.hidden && e.hp > 0
+        && g.hostile(u.owner, e.owner) && g.visible_to(u.owner, e) && DM.hypot(e.x - c0.x, e.y - c0.y) <= w.jump * T), (e) => DM.hypot(e.x - c0.x, e.y - c0.y));
+      if (!nxt) break;
+      amt *= w.falloff;
+      g.events.push(["chain", Math.round(c0.x), Math.round(c0.y), Math.round(nxt.x), Math.round(nxt.y)]);
+      g.damage(nxt, amt, u.owner, w.ap ?? "none", u);
+      hit.add(nxt.id); cur = nxt;
+    }
+  }
+
+  // The blight censer: every `every` s a patch of miasma is left behind the machine or beside it (in turn: astern,
+  // port, astern, starboard), for `duration` s; twice a second each patch hurts the enemy's ground troops inside it
+  // (dps, through armour; a unit in several patches is hurt once) and slows them.
+  step_censer(e) {
+    const g = this.g, A = this.assault, cs = UNITS.colossus.modules.censer;
+    if (!this.miasma) this.miasma = [];
+    if (e && A.mods.includes("censer") && g.tick >= A.cen_t) {
+      A.cen_t = g.tick + Math.round(cs.every * TICK);
+      const k = A.cen_k++ % 4, fwd = k % 2 === 0 ? -3.4 : -0.9, side = k === 1 ? -2.9 : k === 3 ? 2.9 : 0;
+      const c = DM.cos(e.face), sn = DM.sin(e.face), x = e.x + (fwd * c - side * sn) * T, y = e.y + (fwd * sn + side * c) * T;
+      this.miasma.push({ x, y, r: cs.radius * T, t: g.tick + Math.round(cs.duration * TICK) });
+      g.events.push(["blight", Math.round(x), Math.round(y), Math.round(cs.radius * T), Math.trunc(cs.duration * 1000)]);
+    }
+    if (!this.miasma.length || g.tick % 15 !== 0) return;
+    this.miasma = this.miasma.filter((m) => m.t > g.tick);
+    const hit = new Set();
+    for (const m of this.miasma) {
+      for (const u of g.query(m.x, m.y, m.r + T)) {
+        if (hit.has(u.id) || u.dead || u.is_bld || u.is_res || u.air || u.hp <= 0 || !g.hostile(this.foe, u.owner) || DM.hypot(u.x - m.x, u.y - m.y) > m.r) continue;
+        hit.add(u.id);
+        g.damage(u, cs.dps * 0.5, this.foe, "full");
+        u.slow_t = Math.max(u.slow_t, cs.slow);
+      }
+    }
   }
 
   // Each tick: it walks the Causeway at its own pace, whatever is in the way, until the Keep is within reach of the
@@ -14692,6 +15337,7 @@ class SiegeDirector extends CoopDirector {
       this.finish(true, "The Colossus is destroyed and Bellwether Keep stands.");
       return;
     }
+    this.step_censer(e);
     const keep = g.ents.get(this.keep.id), rng = g.stat_range(e);
     if (!A.halt) {
       if (keep && g.edge_dist(e, keep) <= rng - 1.5 * T) { A.halt = true; this.voice("inrange"); this.dirty = true; }
@@ -14818,11 +15464,9 @@ class SiegeDirector extends CoopDirector {
     const thin = (rd) => rd.pts.filter((p, i) => i % 3 === 0 || i === rd.pts.length - 1).map((p) => [Math.round(p[0]), Math.round(p[1])]);
     return { "kind": "siege", "title": ms.title, "enemy": ms.enemy.name, "foe": this.foe, "keeper": this.keeper, "level": this.level, "levelName": L.name,
              "speaker": ms.garrison.speaker, "speakerTitle": ms.garrison.speakerTitle, "keepName": ms.garrison.keep,
-             "objs": this.objs.map((o) => { const [x, y] = this.obj_at(o); return { "key": o.key, "kind": o.d.kind, "name": o.d.name, "where": o.d.where, "gives": o.d.gives, "denied": o.d.denied, "x": Math.round(x * T), "y": Math.round(y * T) }; }),
+             "objs": this.objs.map((o) => { const [x, y] = this.obj_at(o); return { "key": o.key, "kind": o.d.kind, "name": o.d.name, "where": o.d.where, "x": Math.round(x * T), "y": Math.round(y * T) }; }),
              "roads": this.roads.map((rd) => ({ "name": rd.name, "w": rd.w, "pts": thin(rd) })), "tracks": [],
-             "keep": [Math.round(K.x), Math.round(K.y)], "warn": SIEGE_WARN, "gantry": this.gantry,
-             // the Colossus as it would march with none of the errands carried out: [hull, armour, range in tiles]
-             "base": [Math.round(UNITS.colossus.hp * L.col), UNITS.colossus.armor, UNITS.colossus.range] };
+             "keep": [Math.round(K.x), Math.round(K.y)], "warn": SIEGE_WARN, "gantry": this.gantry };
   }
 
   snapshot(snap) {
@@ -14845,12 +15489,13 @@ class SiegeDirector extends CoopDirector {
       }
       return row;
     });
-    const P = this.plan(), col = this.colossus(), K = g.ents.get(this.keep.id);
+    const col = this.colossus(), K = g.ents.get(this.keep.id);
     if (col) hp.push([col.id, col.maxhp]);
     snap.co = { "pg": Math.round(1000 * Math.min(1, g.tick / this.t_assault)), "ta": this.t_assault, "ob": ob, "hp": hp,
-                "fa": [P.hp, P.armor, P.ward, Math.round(P.dmg * 100), P.range, P.bands, P.escort],
                 "col": col ? [col.id, Math.round(100 * Math.min(1, this.assault.s / this.roads[0].len)), this.assault.halt ? 1 : 0, Math.round(col.bar_t > 0 ? col.bar_hp : 0)] : (this.assault ? -1 : null),
-                "keep": K && !K.dead ? [K.id, Math.round(K.hp), K.maxhp] : null };
+                "keep": K && !K.dead ? [K.id, Math.round(K.hp), K.maxhp] : null,
+                // the modules the Colossus carries, once it is out (the page shows them on the machine)
+                "md": this.assault ? this.assault.mods : null };
   }
 
   map_info() {
@@ -14860,9 +15505,166 @@ class SiegeDirector extends CoopDirector {
   }
 
   // ---------------------------------------------------------- the allied computer players
+  // One errand for both commanders at once. Early on neither army alone is a match for an errand's guard (the
+  // Ranging Tower at 3:20 went uncontested in every game while each commander waited to be strong enough by itself),
+  // so their free armies are counted together against the guard actually standing there, and both go: to a rally
+  // point out of the guard's reach first, then in together once enough of them have gathered (or the errand's time is
+  // nearly up). Among the live errands the one whose success would hurt the defence most is preferred, nearer ones
+  // over farther. A commander playing in person decides it: the errand their army is heading for is the one their
+  // computer ally joins, whatever the numbers. Worked out once a half-second for both (errand_pick).
+  ally_force(p) {
+    const g = this.g, units = [];
+    let sup = 0, x = 0, y = 0;
+    for (const e of g.ents.values()) {
+      if (e.owner !== p || e.is_bld || e.is_res || e.dead || e.inside || e.illusion || e.hidden || g.is_worker(e) || e.kind === "mite") continue;
+      if (!((e.data.dmg ?? 0) > 0) && !g.aa_weapon(e)) continue;
+      const w = e.data.supply || 1;
+      units.push(e); sup += w; x += e.x * w; y += e.y * w;
+    }
+    return { p, units, sup, x: sup ? x / sup : 0, y: sup ? y / sup : 0 };
+  }
+  // where an errand is fought now ([x, y]) and the strength standing there in supply (guards, and its buildings' guns)
+  // (an errand foreseen but not begun: where it will be met, and its guard as the level will send it)
+  errand_front(o) {
+    const g = this.g, d = o.d;
+    let gs = 0;
+    if (o.st === "wait" || this.unrolled(o)) {
+      const comp = d.guard || d.escort || {};
+      for (const k in comp) { const want = comp[k] * this.L.guard; gs += Math.max(want >= 0.4 ? 1 : 0, Math.round(want)) * (UNITS[k].supply || 1); }
+      // (a convoy is best met a third of the way along its road, far from the works' guns)
+      const at = d.kind === "convoy" ? coop_track_at(this.roads[d.road], this.roads[d.road].len * 0.35).slice(0, 2) : this.obj_at(o).map((v) => v * T);
+      return [at, gs + (d.kind === "hold" ? 3 : d.kind === "camp" ? 8 : 2)];
+    }
+    if (o.gr) for (const id of o.gr.ids) { const e = g.ents.get(id); if (e && !e.dead) gs += e.data.supply || 1; }
+    if (d.kind === "hold") {
+      const b = g.ents.get(o.bid);
+      return b ? [[b.x, b.y], gs + 3] : null;
+    }
+    if (d.kind === "convoy") {
+      const [lead] = this.convoy_lead(o);
+      return lead ? [[lead.x, lead.y], gs + 2] : null;
+    }
+    const c = o.camp != null ? g.ents.get(o.camp) : null;
+    if (c) return [[c.x, c.y], gs + 8];                         // (the camp's tower and cannon tower)
+    let x = 0, y = 0, n = 0;
+    if (o.gr) for (const id of o.gr.ids) { const e = g.ents.get(id); if (e) { x += e.x; y += e.y; n++; } }
+    return n ? [[x / n, y / n], gs + 2] : null;
+  }
+  errand_pick() {
+    const g = this.g, now = g.tick;
+    if (this.co_pick && now - this.co_pick.t < 15) return this.co_pick.P;
+    const ais = new Map();
+    for (const ai of g.ai || []) if (ai.coop_think) ais.set(ai.co_me, ai);
+    const free = [], people = [];
+    for (const p of this.allies) {
+      if (!g.players[p].alive) continue;
+      const F = this.ally_force(p);
+      if (!ais.has(p)) { people.push(F); continue; }
+      // (a commander with raiders at home sees to them first: see coop_think)
+      if (F.sup >= 4 && !(this.threat[p].sup >= Math.max(3, 0.12 * F.sup))) free.push(F);
+    }
+    const near_fortress = (x, y) => this.forts.some((f) => f.fortress && DM.hypot(f.x - x, f.y - y) < f.r + 4 * T);
+    let P = null, best = -1;
+    for (const o of this.objs) {
+      // (one foreseen, its warning given: the armies wait where it will be met)
+      const soon = (o.st === "wait" && o.warned) || this.unrolled(o);
+      if (o.st !== "live" && !soon) continue;
+      const fr = this.errand_front(o);
+      if (!fr) continue;
+      const [[x, y], gs] = fr;
+      if (near_fortress(x, y)) continue;
+      // a commander in person heading there: their troops ordered to it or already at it
+      let hs = 0;
+      for (const F of people) for (const u of F.units) {
+        const t = u.order && u.order.id != null ? g.ents.get(u.order.id) : null;
+        const ox = t ? t.x : u.order && typeof u.order.x === "number" ? u.order.x : u.x, oy = t ? t.y : u.order && typeof u.order.y === "number" ? u.order.y : u.y;
+        if (DM.hypot(ox - x, oy - y) < 16 * T || DM.hypot(u.x - x, u.y - y) < 12 * T) hs += u.data.supply || 1;
+      }
+      const person = hs >= 3;
+      const need = 1.25 * gs + 4;
+      const have = hs + sum(free, (F) => F.sup);
+      if (!free.length || (!person && have < need)) continue;
+      const dist = sum(free, (F) => DM.hypot(F.x - x, F.y - y)) / free.length;
+      const score = (SIEGE_WORTH[o.key] ?? 1.5) * (person ? 4 : 1) * (soon ? 0.4 : 1) / (1 + dist / (60 * T));
+      if (score > best) { best = score; P = { o, x, y, need, hs, person, soon, with: free.map((F) => F.p), forces: free, people }; }
+    }
+    if (P && P.soon && P.o.d.kind === "convoy") {
+      // beside the road where the convoy will be met, on the side the armies come from
+      const ax = sum(P.forces, (F) => F.x) / P.forces.length - P.x, ay = sum(P.forces, (F) => F.y) / P.forces.length - P.y;
+      const l = Math.max(1, DM.hypot(ax, ay));
+      P.rally = [P.x + ax / l * 3 * T, P.y + ay / l * 3 * T];
+      P.go = false;
+    } else if (P && P.o.d.kind !== "convoy") {
+      // the rally: 13 tiles short of the errand on the side the armies come from, until they are there together
+      const ax = sum(P.forces, (F) => F.x) / P.forces.length - P.x, ay = sum(P.forces, (F) => F.y) / P.forces.length - P.y;
+      const l = Math.max(1, DM.hypot(ax, ay));
+      P.rally = [P.x + ax / l * 13 * T, P.y + ay / l * 13 * T];
+      if (this.co_go !== P.o.i && !P.soon) {          // (not before it begins)
+        let there = 0;
+        for (const F of P.forces.concat(P.people)) for (const u of F.units) {
+          if (DM.hypot(u.x - P.rally[0], u.y - P.rally[1]) < 10 * T || DM.hypot(u.x - P.x, u.y - P.y) < 15 * T) there += u.data.supply || 1;
+        }
+        const late = P.o.d.kind === "hold" && P.o.t1 - now < 40 * TICK;
+        if (there >= 0.8 * P.need || late || (P.person && P.hs >= 3 && P.people.some((F) => F.units.some((u) => DM.hypot(u.x - P.x, u.y - P.y) < 15 * T)))) this.co_go = P.o.i;
+      }
+      P.go = this.co_go === P.o.i;
+    }
+    this.co_pick = { t: now, P };
+    return P;
+  }
+
+  // Is an errand coming (within a minute and a half) or on that both commanders' armies together are no match for?
+  // Then the allied computer players put their army before tech and greed (CoopAI.behind) until they are: in their
+  // usual greedy opening the two held 8 and 9 supply of army from 3:00 to 5:00, while the Ranging Tower stood.
+  army_short() {
+    const g = this.g, now = g.tick;
+    if (this.co_short && now - this.co_short.t < 30) return this.co_short.v;
+    let v = false;
+    if (!this.assault) {
+      let have = 0;
+      for (const p of this.allies) if (g.players[p].alive) have += this.ally_force(p).sup;
+      for (const o of this.objs) {
+        let gs = 0;
+        if (!(o.st === "live" || (o.st === "wait" && o.t0 - now < 90 * TICK))) continue;
+        const fr = this.errand_front(o);
+        if (!fr) continue;
+        gs = fr[1];
+        if (have < 1.25 * gs + 4) { v = true; break; }
+      }
+    }
+    this.co_short = { t: now, v };
+    return v;
+  }
+
+  // a convoy begun whose first hauler has not yet rolled out of the quarry
+  unrolled(o) { return o.d.kind === "convoy" && o.st === "live" && !!o.cars && o.cars.every((c) => c.st === 0); }
+
+  // the Colossus for the allied computer players' production (CoopAI.mix_for): s rises from 0 at 60% of its build to
+  // 1 at 85%, with its tags and the armour it will have
+  boss_prep() {
+    const pg = this.g.tick / this.t_assault, s = Math.min(1, Math.max(0, (pg - 0.6) / 0.25));
+    if (!(s > 0) || (this.assault && !this.colossus())) return null;
+    return { s, tags: UNITS.colossus.tags, armor: this.plan().armor };
+  }
+
+  // the first point ahead of a convoy's lead hauler the army can get to before it does, out of the works' reach
+  convoy_meet(o, reach, clear, cx, cy) {
+    const [lead, ls] = this.convoy_lead(o);
+    if (!lead) return null;
+    const rdc = this.roads[o.d.road];
+    for (let s = ls + 2 * T; s < rdc.len - 4 * T; s += 2 * T) {
+      const q = coop_track_at(rdc, s);
+      if (reach(q[0], q[1]) > (s - ls) / o.speed + 3 || !clear(q[0], q[1])) continue;
+      return { t: "hunt", e: lead, x: q[0], y: q[1] + 2 * T, r: 12 * T };
+    }
+    if (DM.hypot(lead.x - cx, lead.y - cy) < 14 * T && clear(lead.x, lead.y)) return { t: "hunt", e: lead, x: lead.x, y: lead.y, r: 12 * T };
+    return null;
+  }
+
   // Their errands in the siege: once the Colossus is out, everything at it; shortly before, take up a place by the
-  // Causeway in front of the Keep; meanwhile the live errand the army is a match for, nearest first (a convoy is
-  // met ahead of its lead hauler, a camp party caught on its way); else help the other commander.
+  // Causeway in front of the Keep; meanwhile the errand picked for both (errand_pick), or else the live errand the
+  // army alone is a match for, nearest first (a convoy is met ahead of its lead hauler, a camp party caught on its
+  // way); else help the other commander.
   ai_task(ai, A) {
     const g = this.g, { now, hall, body, sup, cx, cy, tha, other, reach, clear } = A, rd = this.roads[0];
     const ours = hall.x < W * T / 2 ? -1 : 1;                 // which side of the Causeway is ours
@@ -14878,10 +15680,17 @@ class SiegeDirector extends CoopDirector {
       return { t: "hunt", e: col, x: q[0] + ours * 2 * T, y: q[1], r: 13 * T, all: true };
     }
     if (this.t_assault - now < (reach(stage[0], stage[1]) + 30) * TICK) return { t: "stage", x: stage[0] + ours * 5 * T, y: stage[1], all: true };
+    const P = this.errand_pick();
+    if (P && P.with.includes(ai.co_me)) {
+      const o = P.o;
+      if (o.d.kind === "convoy" && !P.soon) { const t = this.convoy_meet(o, reach, clear, cx, cy); if (t) return t; }
+      else if (!P.go) return { t: "rally", x: P.rally[0], y: P.rally[1] };
+      else return { t: "obj", x: P.x, y: P.y + (o.d.kind === "hold" ? 2 * T : 0) };
+    }
     let best = null, bd = 1e18;
     const guard_sup = (gr) => { let n = 0; if (gr) for (const id of gr.ids) { const e = g.ents.get(id); if (e) n += e.data.supply || 1; } return n; };
     for (const o of this.objs) {
-      if (o.st !== "live") continue;
+      if (o.st !== "live" || (P && P.o === o)) continue;
       const d = o.d;
       let task = null, str = 0;
       if (d.kind === "hold") {
@@ -14890,18 +15699,8 @@ class SiegeDirector extends CoopDirector {
         str = guard_sup(o.gr) + 4;
         task = { t: "obj", x: b.x, y: b.y + 2 * T };
       } else if (d.kind === "convoy") {
-        const [lead, ls] = this.convoy_lead(o);
         str = guard_sup(o.gr) + 2;
-        if (!lead) continue;
-        // the first point ahead of the lead hauler we can get to before it does, out of the works' reach
-        const rdc = this.roads[d.road];
-        for (let s = ls + 2 * T; s < rdc.len - 4 * T; s += 2 * T) {
-          const q = coop_track_at(rdc, s);
-          if (reach(q[0], q[1]) > (s - ls) / o.speed + 3 || !clear(q[0], q[1])) continue;
-          task = { t: "hunt", e: lead, x: q[0], y: q[1] + 2 * T, r: 12 * T };
-          break;
-        }
-        if (!task && DM.hypot(lead.x - cx, lead.y - cy) < 14 * T && clear(lead.x, lead.y)) task = { t: "hunt", e: lead, x: lead.x, y: lead.y, r: 12 * T };
+        task = this.convoy_meet(o, reach, clear, cx, cy);
       } else if (d.kind === "camp") {
         const c = o.camp != null ? g.ents.get(o.camp) : null;
         str = guard_sup(o.gr) + (c ? 6 : 0) + 10;
@@ -14930,7 +15729,7 @@ function coop_clock(ticks) { const s = Math.max(0, Math.ceil(ticks / TICK)); ret
 //   objectives: the Combine's errands in order. kind hold (a structure bld [kind, ox, oy] raised at at_xy with
 //     guards, to stand hold seconds), convoy (haulers along road number `road` at speed tiles a second, with an
 //     escort), camp (engineers and an escort from the works raise ms.camp on `side`, which then musters ms.band);
-//     at: when it begins; gives: what it adds to the final attack; denied: what spoiling it denies; reward: salvage
+//     at: when it begins; reward: salvage
 //     [coal, aether] to each commander when it is spoiled
 //   escort: the troops that march with the Colossus; keep: the Keep (citadel origin, towers [kind, ox, oy, tier],
 //     its garrison's units and where they stand); gantry: where the Colossus is built; assault: when it marches
@@ -14942,8 +15741,7 @@ COOP_MISSIONS["CS"] = {
   enemy: { name: "Cinder Combine", color: "#ef7d1a" },
   garrison: { name: "Bellwether Garrison", color: "#1fa3a0", speaker: "Castellan Brack", speakerTitle: "Castellan Odile Brack, Bellwether Keep", keep: "Bellwether Keep" },
   brief: ["The Cinder Combine is building a Colossus in its Cinderworks at the north end of the pass, to break Bellwether Keep at the south end. Castellan Brack's garrison cannot stop it alone.",
-          "While it is built, the Combine sends out errands that each make the final attack stronger: a ranging tower, convoys of armour and powder, a siphon rig, forward camps. Spoil them, and the panel shows what each one took away.",
-          "You don't have to spoil them all if you can mount a strong enough defence. Let most of them through and the Colossus will be very hard to stop.",
+          "While it is built, the Combine sends out errands across the pass: a ranging tower, convoys of armour and powder, a siphon rig, forward camps. Spoil what you can.",
           "When it is finished the Colossus walks the Causeway to the Keep. Destroy it before it breaks the Keep's walls.",
           "Combine raiders march on your bases now and then; the Cinderworks itself is too strong to storm."],
   goal: (L) => ["Destroy the Colossus before it breaks Bellwether Keep. It marches in {0} minutes.", [Math.round(1320 * L.time / 60)]],
@@ -14963,23 +15761,17 @@ COOP_MISSIONS["CS"] = {
   band: ["rifleman", "sentinel", "archer", "walker", "rocketeer", "rifleman", "boar", "flamer", "spitter", "ironclad", "archer", "gyro"],
   objectives: [
     { key: "ranging", kind: "hold", name: "Ranging Tower", where: "on the Knoll", at: 200, hold: 150, bld: ["rangefinder", 74, 59], at_xy: [75.5, 60.5],
-      guard: { rifleman: 4, sentinel: 2, rocketeer: 2, walker: 1 }, reward: [100, 50],
-      gives: `Ranged guns: +${SIEGE_FX.range} range for the Great Bombard, and an opening barrage on the Keep's towers`, denied: "no ranged guns, no opening barrage" },
+      guard: { rifleman: 4, sentinel: 2, rocketeer: 2, walker: 1 }, reward: [100, 50] },
     { key: "plating", kind: "convoy", name: "Armour Convoy", where: "on the West Road", at: 380, road: 1, haulers: 3, speed: 1.1, reward: [60, 30],
-      escort: { walker: 2, rifleman: 4, sentinel: 2, gyro: 1 },
-      gives: `Armour plating: +${Math.round(SIEGE_FX.plating_hp * 100)}% hull and +${SIEGE_FX.plating_armor} armour for the Colossus`, denied: "no armour plating" },
+      escort: { walker: 2, rifleman: 4, sentinel: 2, gyro: 1 } },
     { key: "camp_e", kind: "camp", name: "Forward Camp", where: "on the east flank", side: 1, at: 530, reward: [120, 60],
-      escort: { rifleman: 4, sentinel: 2, walker: 1, rocketeer: 1 },
-      gives: "A war band mustered at the camp joins the attack", denied: "no war band from the east" },
+      escort: { rifleman: 4, sentinel: 2, walker: 1, rocketeer: 1 } },
     { key: "ward", kind: "hold", name: "Aether Siphon", where: "at Ember Springs", at: 710, hold: 180, bld: ["siphon", 66, 90], at_xy: [67.5, 91.5],
-      guard: { archer: 4, sentinel: 3, walker: 2, spitter: 2, gyro: 1 }, reward: [100, 80],
-      gives: "Aether Ward: a shield that soaks up shot for the Colossus, again and again", denied: "no Aether Ward" },
+      guard: { archer: 4, sentinel: 3, walker: 2, spitter: 2, gyro: 1 }, reward: [100, 80] },
     { key: "shells", kind: "convoy", name: "Powder Convoy", where: "on the East Road", at: 920, road: 2, haulers: 3, speed: 1.1, reward: [60, 30],
-      escort: { ironclad: 1, walker: 2, rifleman: 4, archer: 2, gyro: 2 },
-      gives: `Heavy shells: +${Math.round(SIEGE_FX.shells * 100)}% damage for the Colossus's guns`, denied: "no heavy shells" },
+      escort: { ironclad: 1, walker: 2, rifleman: 4, archer: 2, gyro: 2 } },
     { key: "camp_w", kind: "camp", name: "Forward Camp", where: "on the west flank", side: 0, at: 1040, reward: [120, 60],
-      escort: { rifleman: 4, archer: 2, walker: 2, rocketeer: 2 },
-      gives: "A second war band joins the attack", denied: "no war band from the west" },
+      escort: { rifleman: 4, archer: 2, walker: 2, rocketeer: 2 } },
   ],
   escort: { ironclad: 2, walker: 3, rifleman: 8, rocketeer: 3, archer: 6, sentinel: 4, spitter: 2, gyro: 2 },
   // for the room's map picture: [x, y, kind] in tiles (the works, the Keep, the errands' sites)
@@ -15029,7 +15821,7 @@ const HASH_SKIP = new Set([
   "vision", "vision_air", "detect", "vision_v", "vision_k",        // rebuilt from the units every few ticks
   "_bl", "_bl_t",                          // the per-tick list of buildings and resources (_blds)
   "block_v",                               // the blocking grid's version: keys the computer players' caches
-  "_circles", "_los", "_fsat", "grid", "orca_cells", "orca_grid", "orca_rmax", "sw_cache", "sw_tick", "astar_nodes", "astar_found", "orca_walker", "path_now",
+  "_circles", "_los", "_fsat", "_vlv", "grid", "orca_cells", "orca_grid", "orca_rmax", "sw_cache", "sw_tick", "astar_nodes", "astar_found", "orca_walker", "path_now",
   "bloom_dirty", "field_dirty", "field_sent",       // whether the snapshot should send the Bloom / fields again
   "trk",                                   // tracks in the snow: cosmetic, and what each viewer was sent
 ]);
@@ -15219,7 +16011,7 @@ function static_refs() {
   };
   const roots = { DATA, MAPS, MAP_ALIAS, DEFAULT_MAP, FIXED_MAPS, LAYOUTS, THEMES, PLANS, COURT_PLANS, LEVELS, STRAT_W,
                   SKILL, TIMINGS, POOL, FOCUS_X, TUT_RAID, TUT_GUARDS, COOP_LEVELS, COOP_MISSIONS, SIEGE_LEVELS,
-                  SIEGE_FX, SIEGE_LINES, PROJ_SPEED, DELAYED, AP_RANK, TRACK_KIND, POWER_SPEED, POWER_COST, COLORS,
+                  SIEGE_MODULES, SIEGE_LINES, PROJ_SPEED, DELAYED, AP_RANK, TRACK_KIND, POWER_SPEED, POWER_COST, COLORS,
                   DIRS, BLOCKING, AIR_T: _AIR_T, CTR: counter_table(), BOSS: BOSS_LANDED };
   for (const k of Object.keys(roots)) walk(roots[k], k);
   return (_static = { by_obj, by_path, boss: BOSS_LANDED.size });
@@ -15497,8 +16289,32 @@ const LocalServer = (() => {
     return pv;
   }
 
+  // Seat colours: a seat that has chosen one (a palette index, the "color" message) has it; the rest keep their seat's
+  // colour where it is free, else the first free one. The menu's lobby shows them by the same rule (ui.js seatColors).
+  function seat_colors(slots) {
+    const out = slots.map(() => null), used = new Set();
+    slots.forEach((s, i) => { const k = s.color; if (Number.isInteger(k) && k >= 0 && k < COLORS.length && !used.has(k)) { out[i] = k; used.add(k); } });
+    slots.forEach((s, i) => { if (out[i] != null) return; let k = i < COLORS.length && !used.has(i) ? i : 0; while (used.has(k) && k < COLORS.length - 1) k++; out[i] = k; used.add(k); });
+    return out;
+  }
+  // The co-op mission's own seats (the enemy, the Keep's garrison) bring their own colours: one that a commander has
+  // taken, or one too like it, goes to a colour nobody has (a commander's choice wins over the scenario's)
+  const NEAR = { "#a04be0": 4, "#ef7d1a": 3, "#1fa3a0": 5 };
+  const SPARE = ["#a04be0", "#ef7d1a", "#e05a8a", "#8a6a3a", "#1fa3a0", "#c9c9c9"];
+  function free_colors(g, n) {
+    const mine = g.players.slice(0, n).map((p) => p.color), near = new Set(g.players.slice(0, n).map((p) => COLORS.indexOf(p.color)));
+    const bad = (c) => mine.includes(c) || (NEAR[c] != null && near.has(NEAR[c]));
+    for (let i = n; i < g.players.length; i++) {
+      const p = g.players[i];
+      if (!bad(p.color)) { mine.push(p.color); continue; }
+      p.color = SPARE.find((c) => !bad(c) && !g.players.some((q) => q !== p && q.color === c)) || p.color;
+      mine.push(p.color);
+    }
+  }
+
   function push_room(r) {
     auto_map(r);
+    const cols = seat_colors(r.slots);
     // a smaller map has fewer starts, so fewer teams: seats on a team it no longer has go back to no team
     if (!r.game) for (const s of r.slots) if (s.team != null && s.team >= MAPS[r.map].players) s.team = null;
     const mt = MAPS[r.map].teams;
@@ -15511,8 +16327,9 @@ const LocalServer = (() => {
                  "mapTeams": mt ? (mt[r.slots.length] ?? null) : null,
                  "preview": map_preview(r.map),
                  "coop": coop_room(r),          // co-op mode: difficulty and the mission briefing (null in a versus room)
-                 "you": c.id, "slots": r.slots.map(s => ({"name": s.name, "ai": s.ai, "cid": s.cid, "level": s.level ?? null,
-                                                          "faction": s.faction ?? "concord", "team": s.team ?? null, "hc": s.hc ?? 0}))});
+                 "you": c.id, "slots": r.slots.map((s, i) => ({"name": s.name, "ai": s.ai, "cid": s.cid, "level": s.level ?? null,
+                                                          "faction": s.faction ?? "concord", "team": s.team ?? null, "hc": s.hc ?? 0,
+                                                          "color": cols[i], "colorSet": Number.isInteger(s.color)}))});
     }
   }
 
@@ -15552,6 +16369,7 @@ const LocalServer = (() => {
   // here, once, so every machine builds the same game from it.
   function game_spec(r) {
     const factions = r.slots.map(s => s.faction ?? "concord").map(f => (f === "random" ? random.choice(["concord", "court"]) : f));
+    const cols = seat_colors(r.slots);
     return { "map": r.map, "seed": r.seed, "rseed": random.randrange(4294967296), "tutorial": !!r.tutorial,
              "lesson": r.tutorial ? (r.lesson ?? 0) : 0,
              // a computer player driving the human seats (dev/play.js --auto), and a development game (the "dev"
@@ -15564,12 +16382,12 @@ const LocalServer = (() => {
              // lobby teams count with three or more seats (the lobby only offers them then)
              "teams": r.slots.length > 2,
              "slots": r.slots.map((s, i) => ({ "name": s.name, "ai": !!s.ai, "faction": factions[i], "team": s.team ?? null,
-                                               "hc": s.hc ?? 0, "level": s.level ?? null })) };
+                                               "hc": s.hc ?? 0, "level": s.level ?? null, "color": cols[i] })) };
   }
 
   // the more-than-once pieces of start_game: the Game and its computer players
   function make_game(spec, send, broadcast) {
-    const g = new Game(spec.slots.map(s => [s.name, s.ai, s.faction, spec.teams ? s.team : null, s.ai ? 0 : s.hc]),
+    const g = new Game(spec.slots.map(s => [s.name, s.ai, s.faction, spec.teams ? s.team : null, s.ai ? 0 : s.hc, s.color]),
                        send, broadcast, spec.seed, spec.map, { rseed: spec.rseed, dev: spec.dev === true });
     const ais = [];
     // (spec.auto, a development aid: a computer player also drives the human seats, so a test page shows a real battle)
@@ -15581,6 +16399,7 @@ const LocalServer = (() => {
       spec.slots.forEach((s, i) => { if (s.ai || spec.auto) ais.push(g.coop.make_ai(i, s.faction, level(s))); });
     } else spec.slots.forEach((s, i) => { if (s.ai || spec.auto) ais.push(new (s.faction === "court" ? CourtAI : AI)(g, i, level(s))); });
     g.ai = ais;
+    free_colors(g, spec.slots.length);
     return g;
   }
 
@@ -15885,11 +16704,12 @@ const LocalServer = (() => {
       if (task.cancelled) return;
       let send_now;
       if (r.waiting) {
-        // everyone loads the map first (up to 15s), then a 3-second countdown over the frozen battlefield. A player
-        // alone in the game (no one else to keep waiting) is waited for up to 45 s: the page then says it has loaded
-        // only when the models of its opening view are up (game.js openingWait, which gives up after 20 s itself)
+        // everyone loads first, then a 3-second countdown over the frozen battlefield. A page says it has loaded only
+        // when everything the game can show is in and its shaders are compiled (game.js loadWait: it stops fetching
+        // after 44 s, then still warms what it has, which takes a while more on a slow machine); so the clock waits
+        // for every page up to 70 s, meanwhile the others are told whom they wait for (wait_names)
         const loading = r.humans().filter(h => !r.ready.has(h.id));
-        const cap = r.humans().length <= 1 && !r.humans().some(h => h.remote) ? 45000 : 15000;
+        const cap = 70000;
         if (!loading.length || performance.now() - r.start_t > cap) {
           r.waiting = false;
           r.countdown = TICK * 3;
@@ -16088,7 +16908,7 @@ const LocalServer = (() => {
     return false;
   }
 
-  const ROOM_MSGS = new Set(["start", "addAI", "faction", "team", "handicap", "aiLevel", "kick", "map", "mode", "difficulty", "mission"]);
+  const ROOM_MSGS = new Set(["start", "addAI", "faction", "team", "handicap", "aiLevel", "kick", "map", "mode", "difficulty", "mission", "color"]);
   function handle(c, m) {
     const t = m.t;
     let r = rooms.get(c.room);
@@ -16169,6 +16989,17 @@ const LocalServer = (() => {
       if (Number.isInteger(i) && 0 <= i && i < r.slots.length && r.slots[i].cid === c.id && !r.slots[i].ai) {
         r.slots[i].hc = handicap_pct(m.hc);
         push_room(r);
+      }
+    } else if (t === "color" && r && !r.game) {
+      // a commander picks its own seat's colour, the host its automatons'; a colour another seat has chosen is refused
+      // (the lobby shows it taken), one another seat only holds by its place is taken from it (seat_colors)
+      const i = m.i, k = m.color;
+      if (Number.isInteger(i) && 0 <= i && i < r.slots.length && Number.isInteger(k) && k >= 0 && k < COLORS.length) {
+        const sl = r.slots[i];
+        if (sl.cid === c.id || (sl.ai && r.host === c.id)) {
+          if (r.slots.some((q, j) => j !== i && q.color === k)) c.ws.send({"t": "msg", "text": "Another commander has that colour."});
+          else { sl.color = k; push_room(r); }
+        }
       }
     } else if (t === "aiLevel" && r && r.host === c.id && !r.game) {
       const i = m.i, lv = m.level;

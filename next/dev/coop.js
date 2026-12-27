@@ -106,7 +106,7 @@ if (o.one) {
         if (o.mission === "CS") {
           const P = r.plan;
           console.log(`${lv.padEnd(7)} seed ${String(r.seed).padStart(2)} ${r.facs}  ${r.result.padEnd(10)} errands ${r.errands || "?"}  ` +
-                      (P ? `attack: hull ${P.hp} armour ${P.armor} ward ${P.ward} shells x${P.dmg.toFixed(2)} range +${P.range} bands ${P.bands} escort ${P.escort}  armies ${r.armies.join("/")} at ${r.colAt}; fought ${r.fight}s, colossus ${r.col}% left, keep ${r.keep}%  `
+                      (P ? `attack: modules ${(P.mods || []).join("+") || "none"} hull ${P.hp} armour ${P.armor} bands ${P.bands} escort ${P.escort}  armies ${r.armies.join("/")} at ${r.colAt}; fought ${r.fight}s, colossus ${r.col}% left, keep ${r.keep}%  `
                          : "no assault  ") + `time ${r.time}  alive ${r.alive}  tick ${r.avg_ms} ms (worst ${r.worst_ms})  units ${r.maxUnits}  nan ${r.nan}`);
           if (r.err) { console.log(r.err); bad++; }
           if (r.nan) bad++;

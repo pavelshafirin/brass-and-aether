@@ -6,7 +6,8 @@
 // From the front: the wedge plough over the buffer beam; outside cylinders with their valve chests; the smokebox with
 // the headlamp, chimney and lamp irons; the boiler with sand box, dome, safety valves, whistle and handrails between
 // the two pannier tanks (filler caps, hazard bands); the armoured cab with vision slits, roof hatch and vents; the gatling
-// cupola on the cab roof with its gunner head and shoulders out of the hatch; the bunker of aether canisters behind.
+// cupola on the cab roof, shut (its gun laid from inside: the hatch lid down, lit vision slits round the drum and a
+// periscope through the lid that looks round); the bunker of aether canisters behind. No crew shows outside.
 //
 // Running gear that works (the camera sees the top, so the valances stop at the footplate and the motion is in the
 // open): three coupled drivers a side, quartered (the right side leads by a quarter turn), coupling rods carried round
@@ -32,7 +33,6 @@ const FP = 0.62, BW = 0.5;                                // footplate height, h
 const BY = 0.96, BR = 0.3;                                // boiler axis height, radius
 const CAB = [-0.18, -0.86], CABH = 1.5;                   // the cab (z from, to) and its roof
 const CUP = [0, CABH, -0.52];                             // the cupola's ring
-const CREW = 1.3;                                         // crew drawn larger than the model (see landship.js)
 
 export const meta = {
   id: 'engine', name: 'Nightrail Engine', kind: 'unit', faction: 'syndicate', class: 'large', radius: 1.4, height: 1.85,
@@ -83,7 +83,8 @@ export function pose(P, clip, phase, o) {
   }
   B.barrels.rotation.z = s.spin * TAU;
   B.flash.scale.setScalar(Math.max(1e-4, s.flash));
-  B['gun.head'] && (B['gun.head'].rotation.y = s.look * 0.4);
+  // the cupola is shut: whoever lays the gun looks round through the periscope in its lid
+  B.scope.rotation.y = s.look * 0.6;
   if (s.die >= 0) {
     const k = smooth(s.die / 0.5), f = smooth((s.die - 0.15) / 0.6);
     B.body.position.y += 0.15 * k - 0.15 * f; B.body.position.x += 0.55 * f; B.body.rotation.z = -1.35 * f * f;
@@ -114,6 +115,7 @@ export function build(K, { lod }) {
   K.bone('cupola', { parent: 'body', pos: CUP });
   K.bone('barrels', { parent: 'cupola', pos: [0, 0.2, 0.14] });
   K.bone('flash', { parent: 'barrels', pos: [0, 0, 0.44] });
+  K.bone('scope', { parent: 'cupola', pos: [0.03, 0.315, -0.08] });
   const Bd = C.part(K, 'body', {}, 'body'), Cu = C.part(K, 'cupola', {}, 'cup');
   const PL = new Set([black, ox, tc]), add = (P, g, mat, t) => P.add(g, mat, { uv: PL.has(mat) ? 2.4 : false, ...t });
   const box = (P, w, h, d, mat, pos, rot) => add(P, C.cbox(K, w, h, d, 0), mat, { pos, rot });
@@ -241,15 +243,25 @@ export function build(K, { lod }) {
   // the firebox glow under the cab (the ashpan between the frames)
   box(Bd, 0.24, 0.05, 0.3, fireB, [0, AY + 0.02, -0.45]);
   // ================================================================ the gatling cupola: a squat riveted drum, sloped roof
-  // in the owner's colour, the six barrels in their mantlet, a drum feed; the gunner head and shoulders out of the hatch
+  // in the owner's colour, the six barrels in their mantlet, a drum feed; the hatch on top shut, lit vision slits round
+  // the drum's front half, a periscope through the lid
   add(Cu, K.cyl(0.2, 0.22, 0.22, seg(18, 7)), black, { pos: [0, 0.11, 0] });
   add(Cu, K.cyl(0.11, 0.2, 0.08, seg(18, 7)), black, { pos: [0, 0.26, 0] });
   add(Cu, K.cyl(0.205, 0.205, 0.05, seg(18, 7), true), tc, { pos: [0, 0.17, 0] });
   box(Cu, 0.16, 0.12, 0.08, m.dark, [0, 0.2, 0.2]);
   if (!L2) add(Cu, zc(0.06, 0.05, 10), gm, { rot: RX_, pos: [0.11, 0.24, 0.1] });                       // the feed drum
   add(Cu, K.cyl(0.1, 0.1, 0.02, seg(12, 6), true), m.dark, { pos: [0, 0.3, -0.05] });
-  { const T = THREE; C.figCrew(K, 'cupola', { name: 'gun', pose: { uarmL: [-0.3, 0, 0.3], farmL: [-1.2, 0, 0], uarmR: [-0.3, 0, -0.3], farmR: [-1.2, 0, 0] }, ghost: L2,
-      m: new T.Matrix4().compose(new T.Vector3(0, 0.3 - 0.72 * 0.7 * CREW, -0.05), new T.Quaternion(), new T.Vector3(CREW, CREW, CREW)) }); }
+  add(Cu, K.cyl(0.085, 0.095, 0.025, seg(12, 6)), black, { pos: [0, 0.315, -0.05] });
+  if (!L2) {
+    add(Cu, K.cyl(0.03, 0.03, 0.012, 8), gm, { pos: [0, 0.333, -0.05] });                                // the lid's boss
+    box(Cu, 0.1, 0.022, 0.03, gm, [0, 0.31, -0.15]);                                                    // its hinge
+    for (const d of (L0 ? [-1.35, -0.95, -0.55, 0.55, 0.95, 1.35] : [-1.1, -0.6, 0.6, 1.1])) { const a = PI / 2 + d; box(Cu, 0.05, 0.016, 0.01, slit, [Math.cos(a) * 0.207, 0.19, Math.sin(a) * 0.207], [0, -a + PI / 2, 0]); }
+  }
+  if (L0) Cu.rod([-0.04, 0.335, -0.02], [-0.04, 0.335, 0.03], 0.005, m.steel, { seg: 3 });             // the grab handle
+  // the periscope through the lid: a short square head with its lit window, turned by the idle
+  const Sc = C.part(K, 'scope', {}, 'scope');
+  box(Sc, 0.035, 0.07, 0.035, gm, [0, 0.035, 0]);
+  if (!L2) box(Sc, 0.028, 0.016, 0.004, slit, [0, 0.055, 0.019]);
   const Br = C.part(K, 'barrels', {}, 'barrels');
   for (let i = 0; i < (L2 ? 3 : 6); i++) { const a = i / (L2 ? 3 : 6) * TAU; add(Br, K.cyl(0.011, 0.011, 0.42, 5), m.dark, { rot: RZ, pos: [Math.cos(a) * 0.034, Math.sin(a) * 0.034, 0.21] }); }
   if (!L2) for (const z of [0.18, 0.4]) add(Br, zc(0.05, 0.015, 10), gm, { rot: RZ, pos: [0, 0, z] });

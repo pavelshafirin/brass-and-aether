@@ -15,11 +15,10 @@
 //     ever show where the Bloom is.
 import * as THREE from 'three';
 
-const PX = 8;                 // canvas pixels per tile
+import { makeVeins, PX } from './bloom_veins.js';
 const STEP = 0.3;             // s per tile of distance before a tile starts to change
 const FADE = 1.1;             // s a tile takes to come or go
 
-const rng = (seed) => { let a = (seed * 2654435761) >>> 0 || 1; return () => { a = (a + 0x6D2B79F5) | 0; let t = Math.imul(a ^ (a >>> 15), 1 | a); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }; };
 
 export function makeBloom(w, h) {
   const N = w * h;
@@ -75,7 +74,7 @@ export function makeBloom(w, h) {
   function flush() { for (let i = 0; i < N; i++) tex8[i * 2] = Math.round(cur[i] * 255); tex.needsUpdate = true; }
   function tick(dt) {
     clock += dt;
-    veinTick();
+    veins.tick(dt);
     if (!active.size) return;
     for (const i of active) {
       if (clock < start[i]) continue;
@@ -87,110 +86,54 @@ export function makeBloom(w, h) {
     tex.needsUpdate = true;
   }
 
-  // ---- veins
-  const canvas = document.createElement('canvas'); canvas.width = w * PX; canvas.height = h * PX;
-  const cx = canvas.getContext('2d');
+  const veins = veinLayer(w, h);
+  return { tex, vtex: veins.vtex, setGrid, setSources: veins.setSources, tick, cur, busy: () => active.size > 0, dispose() { tex.dispose(); veins.dispose(); } };
+}
+
+// ---- the veins' layer on the page: drawn in a worker (view3d/bloom_worker.js, an OffscreenCanvas), which sends each
+// new picture back as an ImageBitmap. Drawn on the page (as it was) they held a 4-player game's frames for 100 ms 125
+// times in 10 minutes, the worst 3.1 s (dev/hitch3d.js: terrain.bloomTick): every segment of every building's tree is a
+// stroke with a blur filter, thousands a picture, ten pictures a second while veins grow or go. The page's share now is
+// a message when the sources change and the texture's upload when a picture comes (at most ten a second while they
+// move). Where a worker cannot draw (no OffscreenCanvas), the page draws as before.
+function veinLayer(w, h) {
+  const W = w * PX, H = h * PX;
+  // (the texture starts from a black canvas of the full size, so a picture from the worker replaces it in place)
+  const canvas = document.createElement('canvas'); canvas.width = W; canvas.height = H;
+  { const c = canvas.getContext('2d'); c.fillStyle = '#000'; c.fillRect(0, 0, W, H); }
   const vtex = new THREE.CanvasTexture(canvas); vtex.minFilter = THREE.LinearMipmapLinearFilter; vtex.magFilter = THREE.LinearFilter; vtex.generateMipmaps = true;
   vtex.colorSpace = THREE.NoColorSpace; vtex.flipY = false;   // (row 0 is the map's north edge, as in the data textures)
-  let key = '';
-  // one tree of veins, grown from a building out to the reach of its Bloom. Organic rather than drawn: each vein
-  // meanders (its bend drifts), feels ahead and turns round what is in the way (cliffs, water, resources, buildings:
-  // `blocked`, one byte a tile), and stops where it runs into another building's veins, joining them rather than
-  // crossing them. A few strong primaries leave the building at uneven angles, with finer veins between them; every
-  // vein sheds capillaries as it goes, and its width swells and thins along its length. Each segment keeps its
-  // distance along the tree from the building (for growing it out and drawing it back) and a brightness.
-  const OC = 2, ow = w * OC, occ = new Int32Array(w * OC * h * OC);   // which tree a half tile's vein belongs to (id + 1)
-  let blocked = null;
-  const isBlocked = (x, z) => { if (x < 0.5 || z < 0.5 || x > w - 0.5 || z > h - 0.5) return true; return !!(blocked && blocked[(z | 0) * w + (x | 0)]); };
-  function tree(id, seed, x0, z0, rb, r) {
-    const R = rng(seed), segs = [], blobs = [], me = id + 1, mine = [];
-    const rr = (a, b) => a + R() * (b - a);
-    const occAt = (x, z) => { const i = ((z * OC) | 0) * ow + ((x * OC) | 0); return i >= 0 && i < occ.length ? i : -1; };
-    function grow(x, z, a, w0, len, lvl, d0) {
-      let d = 0, cv = rr(-0.15, 0.15), wd = w0, joined = false;
-      const ph = R() * 6.3, fq = rr(0.6, 1.4), reach = r * rr(0.82, 1.0), lit = rr(0.55, 1);
-      while (d < len && !joined) {
-        const l = lvl ? rr(0.22, 0.32) : rr(0.28, 0.4);
-        // the bend drifts, so a vein meanders in long curves rather than zigzags; a soft pull keeps it going outward
-        cv = cv * 0.82 + rr(-0.13, 0.13);
-        const out = Math.atan2(z - z0, x - x0), off = Math.atan2(Math.sin(out - a), Math.cos(out - a));
-        a += cv + off * (lvl ? 0.012 : 0.06);
-        // feel ahead a tile: turn to the nearest clear heading, or stop
-        let ok = false;
-        for (const t of [0, 0.35, -0.35, 0.7, -0.7, 1.1, -1.1]) {
-          const b = a + t * (cv >= 0 ? 1 : -1);
-          if (!isBlocked(x + Math.cos(b) * 0.9, z + Math.sin(b) * 0.9) && !isBlocked(x + Math.cos(b) * l, z + Math.sin(b) * l)) { a = b; ok = true; break; }
-        }
-        if (!ok) break;
-        const nx = x + Math.cos(a) * l, nz = z + Math.sin(a) * l;
-        if (Math.hypot(nx - x0, nz - z0) > reach) break;
-        // another building's vein here: run into it and stop (the two trees join up)
-        const oi = occAt(nx, nz); if (oi >= 0 && occ[oi] && occ[oi] !== me) joined = true;
-        const k = Math.pow(Math.max(0, 1 - (d + l) / len), 0.6), wob = 0.7 + 0.6 * (0.5 + 0.5 * Math.sin((d0 + d) * fq + ph));
-        const w1 = Math.max(0.02, w0 * k * wob);
-        segs.push([x, z, nx, nz, wd, w1, d0 + d, lit * (0.75 + 0.25 * wob)]);
-        if (oi >= 0 && !occ[oi]) { occ[oi] = me; mine.push(oi); }
-        // moss clumps along it, more along the thick ones
-        if (R() < (0.12 + wd) * l) blobs.push([nx + rr(-0.5, 0.5), nz + rr(-0.5, 0.5), rr(0.2, 0.55) * Math.min(1, 0.4 + wd * 3), d0 + d]);
-        x = nx; z = nz; d += l; wd = w1;
-        // capillaries: often, at uneven angles, short and fine
-        if (lvl < 4 && len - d > 0.8 && R() < (lvl === 0 ? 0.3 : lvl === 1 ? 0.22 : 0.14)) {
-          const side = R() < 0.5 ? 1 : -1;
-          grow(x, z, a + side * rr(0.7, 1.4), Math.max(0.03, wd * rr(0.3, 0.6)), Math.min(len - d, rr(0.8, 3.5) * (lvl ? 0.7 : 1.4)), lvl + 1, d0 + d);
-        }
-      }
+  let worker = null, page = null, key = '', blkSent = null, old = null;
+  try {
+    if (typeof OffscreenCanvas !== 'undefined') {
+      worker = new Worker(new URL('./bloom_worker.js', import.meta.url), { type: 'module' });
+      worker.onmessage = (e) => {
+        if (e.data.fail) { worker.terminate(); worker = null; key = ''; return; }   // (drawn on the page from the next change)
+        const bm = e.data.bitmap; if (!bm) return;
+        // (the last picture is let go once the new one is on the GPU)
+        if (old) old.close();
+        old = vtex.image && vtex.image.close ? vtex.image : null;
+        vtex.image = bm; vtex.needsUpdate = true;
+      };
+      worker.onerror = () => { if (worker) worker.terminate(); worker = null; key = ''; };
+      worker.postMessage({ t: 'init', w, h });
     }
-    // a few strong primaries at uneven angles, finer veins from the building between them
-    const np = 3 + ((R() * 3) | 0) + Math.round(r / 10), ns = 4 + ((R() * 4) | 0) + Math.round(r / 5), roots = [];
-    for (let i = 0; i < np; i++) roots.push([R() * Math.PI * 2, rr(0.24, 0.34), r * rr(0.75, 1)]);
-    for (let i = 0; i < ns; i++) roots.push([R() * Math.PI * 2, rr(0.07, 0.14), r * rr(0.25, 0.7)]);
-    for (const [a, w0, len] of roots) {
-      const s0 = rb * 1.25 + 0.2;
-      grow(x0 + Math.cos(a) * s0, z0 + Math.sin(a) * s0, a + rr(-0.3, 0.3), w0, len - s0, 0, 0);
-    }
-    return { segs, blobs, r, mine };
-  }
-  // the sources by id: { tree, born, gone } (clock times). A new building's veins grow out from it at VEIN_RATE
-  // tiles a second; a lost one's are drawn back toward it the same way, its tips first
-  const VEIN_RATE = 3.5, src = new Map();
-  let drawnAt = -1, animating = false;
-  function setSources(list, blk) {
-    // list: [[id, x, z, building half size, reach]] (tiles); blk: what veins go round (one byte a tile)
-    const k = list.map((s) => s[0] + ':' + Math.round(s[1] * 2) + ':' + Math.round(s[2] * 2)).sort().join(',');
-    if (k === key) return; key = k;
-    if (blk) blocked = blk;
-    const ids = new Set();
-    for (const [id, x, z, rb, r] of list) {
-      ids.add(id); const o = src.get(id);
-      if (o && !o.gone) continue;
-      // (what stands when the game is joined is simply there)
-      src.set(id, { tree: tree(id, id * 7919 + 13, x, z, rb, r), born: clock < 2 ? -1e3 : clock, gone: 0 });
-    }
-    for (const [id, o] of src) if (!ids.has(id) && !o.gone) { o.gone = clock; for (const i of o.tree.mine) if (occ[i] === id + 1) occ[i] = 0; }
-    animating = true;
-  }
-  function drawVeins() {
-    cx.globalCompositeOperation = 'source-over'; cx.filter = 'none'; cx.fillStyle = '#000'; cx.fillRect(0, 0, canvas.width, canvas.height);
-    cx.globalCompositeOperation = 'lighter'; cx.lineCap = 'round';
-    let busy = false; const L = [];
-    for (const [id, o] of src) {
-      let len = (clock - o.born) * VEIN_RATE;
-      if (o.gone) { len = Math.min(len, o.tree.r - (clock - o.gone) * VEIN_RATE); if (len <= 0) { src.delete(id); continue; } busy = true; }
-      if (len < o.tree.r) busy = true;
-      L.push([o.tree, len]);
-    }
-    // G: the halo, wide and soft; B: the clumps of moss and flowers; R: the vein, sharp, tapering
-    cx.filter = 'blur(' + (PX * 0.5) + 'px)'; cx.strokeStyle = 'rgb(0,110,0)';
-    for (const [t, len] of L) for (const [x1, z1, x2, z2, w1, , d0] of t.segs) { if (d0 > len) continue; cx.lineWidth = (w1 * 3.5 + 0.3) * PX; cx.beginPath(); cx.moveTo(x1 * PX, z1 * PX); cx.lineTo(x2 * PX, z2 * PX); cx.stroke(); }
-    cx.filter = 'blur(' + (PX * 0.25) + 'px)'; cx.fillStyle = 'rgb(0,0,230)';
-    for (const [t, len] of L) for (const [x, z, rr, d0] of t.blobs) { if (d0 + 1.5 > len) continue; cx.beginPath(); cx.arc(x * PX, z * PX, rr * PX, 0, Math.PI * 2); cx.fill(); }
-    cx.filter = 'blur(' + (PX * 0.07) + 'px)';
-    for (const [t, len] of L) for (const [x1, z1, x2, z2, w1, w2, d0, lit] of t.segs) { if (d0 > len) continue; cx.strokeStyle = 'rgb(' + Math.round(255 * lit) + ',0,0)'; cx.lineWidth = Math.max(0.8, (w1 + w2) * 0.5 * PX); cx.beginPath(); cx.moveTo(x1 * PX, z1 * PX); cx.lineTo(x2 * PX, z2 * PX); cx.stroke(); }
-    cx.globalCompositeOperation = 'source-over';
-    vtex.needsUpdate = true;
-    return busy;
-  }
-  // (each frame: the veins drawn again while any of them is growing or going, ten times a second)
-  function veinTick() { if (animating && clock - drawnAt >= 0.1) { drawnAt = clock; animating = drawVeins(); } }
-  return { tex, vtex, setGrid, setSources, tick, cur, busy: () => active.size > 0, dispose() { tex.dispose(); vtex.dispose(); } };
+  } catch (e) { worker = null; }
+  function onPage() { if (!page) { page = makeVeins(w, h, canvas); key = ''; } return page; }
+  return {
+    vtex,
+    setSources(list, blk) {
+      const k = list.map((s) => s[0] + ':' + Math.round(s[1] * 2) + ':' + Math.round(s[2] * 2)).sort().join(',');
+      if (k === key) return; key = k;
+      if (!worker) { onPage().setSources(list, blk); return; }
+      // (what veins go round: sent again only when the page's array is another one or has changed)
+      let b = null;
+      if (blk && (!blkSent || !sameBytes(blk, blkSent))) { b = blk.slice(); blkSent = b.slice(); }
+      worker.postMessage({ t: 'src', list, blk: b }, b ? [b.buffer] : []);
+    },
+    tick(dt) { if (!worker && page && page.step(dt)) vtex.needsUpdate = true; },
+    dispose() { if (worker) worker.terminate(); if (old) old.close(); if (vtex.image && vtex.image.close) vtex.image.close(); vtex.dispose(); },
+  };
 }
+function sameBytes(a, b) { if (a.length !== b.length) return false; for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return false; return true; }
+

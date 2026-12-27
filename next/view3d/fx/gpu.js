@@ -194,9 +194,11 @@ void main() {
   vec3 glow = c * vFlick * (1.0 - fog);
   if (vAdd > 1.5) {
     // fire (add 2): its bright core is laid on like paint (premultiplied, it covers what is behind, so a flame on a
-    // blue roof stays orange) and only its dim halo adds light
-    float core = smoothstep(0.12, 0.5, tx.r);
-    gl_FragColor = vec4(glow * a, a * mix(0.45, 0.95, core));
+    // blue roof stays orange), hotter and paler at its heart; its edges only add light, flickering, so a flame is a
+    // bright core in a translucent body (covering 45 % out to its rim, fires read as flat opaque orange blobs)
+    float core = smoothstep(0.18, 0.6, tx.r);
+    vec3 hot = glow * (1.0 + vec3(0.35, 0.5, 0.7) * core * core);
+    gl_FragColor = vec4(hot * a, a * mix(0.06, 0.9, core * core));
     return;
   }
   vec3 col = mix(lit, glow, vAdd);

@@ -158,5 +158,8 @@ export function pose(P, clip, phase, o) {
   const rb = P.B[Dt.rocket || ROCKET];
   if (rb && clip === 'attack' && !ev.rocketLoaded) rb.scale.multiplyScalar(0.0001);
   if (!ev.rocketInHand) P.B.rocket_hand.scale.setScalar(0.0001);
+  // (26 Dec, the owner: weapons a bit bigger and thicker so they read) the weapon drawn thicker by a fifth: its bone
+  // scaled about the right hand's grip, its length kept (so the other hand's grip on it does not move)
+  if (P.B.gun) P.B.gun.scale.set(1.2, 1.2, 1);
 }
 

@@ -2,27 +2,36 @@
 // them), sun or moon with soft shadows fitted to the ground the camera sees, the hour's light (day, dusk, night),
 // the post-processing chain and the three quality tiers.
 //
-// The frame: the scene is drawn into sceneRT (colour and depth, multisampled), then the fog of war pass reads both,
-// works out where on the map every pixel is and grades it by what the player sees there (so terrain, props, units
-// and effects are fogged alike and nothing has to know about the fog), then ambient occlusion (High: from the same
-// depth, no second geometry pass), bloom, and the output pass (ACES tone mapping, sRGB).
+// The frame: the scene is drawn into sceneRT (colour and depth, multisampled), its solid things through a camera
+// moved by a fraction of a pixel each frame; ambient occlusion (High: from the same depth, no second geometry pass)
+// and the fog of war pass are laid on it (the fog pass works out where on the map every pixel is and grades it by
+// what the player sees there, so terrain, props and units are fogged alike and nothing has to know about the fog);
+// the temporal pass (TAA below) blends that picture with the last ones, so over a few frames every pixel is the
+// average of many points inside it; the see-through things (smoke, sparks, glows) are drawn over the result; then
+// bloom and the output pass (tone mapping, sRGB). Without the temporal pass (stand-alone stages, ?taa=0) the order is
+// scene, fog, occlusion, bloom, output.
 import * as THREE from 'three';
 import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
 import { Pass, FullScreenQuad } from 'three/addons/postprocessing/Pass.js';
 import { GTAOPass } from 'three/addons/postprocessing/GTAOPass.js';
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
+import { SHARED as RIG_SHARED } from './rig.js';
 
 // The hours. sunDir points from the ground to the sun (or moon); colours are sRGB hex. The light comes from the
-// west and a little from the south (behind the camera's left shoulder), as in the 2D views: faces turned to the
-// camera are lit, shadows fall to the east.
+// south-east, some 25 degrees to the right of the default camera (which looks from 20 degrees east of south,
+// camera.js YAW): the south fronts and the east walls that camera shows are both lit, and shadows fall away to the
+// north-west, up and a little left on the screen. (From the west, as before the camera was turned, the east walls
+// it shows were all in shade.) A player who turns the view round looks into the light: the sky fill keeps the
+// shaded faces readable.
 export const LIGHTS = {
-  day: { sunDir: [-0.55, 0.74, 0.40], sun: 0xfff0d8, sunI: 3.2, sky: 0xb6cff2, ground: 0x6a6450, hemiI: 0.95,
+  day: { sunDir: [0.49, 0.74, 0.47], sun: 0xfff0d8, sunI: 3.2, sky: 0xb6cff2, ground: 0x6a6450, hemiI: 0.95,
     zenith: 0x3a74c4, horizon: 0xd6e4ee, low: 0x7a7562, exposure: 1.0, haze: 0xc3d5e2, hazeK: 0.18, env: 1.0, night: 0 },
-  dusk: { sunDir: [-0.80, 0.46, 0.40], sun: 0xffb27a, sunI: 3.3, sky: 0x8a92c8, ground: 0x4e4250, hemiI: 1.0,
+  dusk: { sunDir: [0.54, 0.46, 0.71], sun: 0xffb27a, sunI: 3.3, sky: 0x8a92c8, ground: 0x4e4250, hemiI: 1.0,
     zenith: 0x27326e, horizon: 0xf4a873, low: 0x4a4050, exposure: 1.3, haze: 0x8b7890, hazeK: 0.22, env: 0.9, night: 0.55 },
   // moonlight: dim and blue, but bright enough to read the ground and the units by; lamps and fey lights carry it
-  night: { sunDir: [-0.45, 0.80, 0.38], sun: 0xa4bcff, sunI: 1.7, sky: 0x4a5f90, ground: 0x242a36, hemiI: 1.0,
+  // (n-rig: sunI 1.7 -> 1.9, the moon a little stronger so units keep their shape against the ground)
+  night: { sunDir: [0.45, 0.80, 0.38], sun: 0xa4bcff, sunI: 1.9, sky: 0x4a5f90, ground: 0x242a36, hemiI: 1.0,
     zenith: 0x0a1430, horizon: 0x2a3a62, low: 0x0c0f16, exposure: 1.6, haze: 0x1c2640, hazeK: 0.25, env: 0.55, night: 1 },
 };
 // Dusk over the volcanic maps (Twinforge, the Sixfold Crown): their basalt ground is so dark that the plain dusk left
@@ -46,12 +55,31 @@ function mixLight(a, b, k) {
   return o;
 }
 
-// What each tier turns on (view3d/DESIGN.md, performance targets)
+// What each tier turns on (view3d/DESIGN.md, performance targets). soft, shadows, msaa (none or some), ao and bloom
+// choose shader programs: they are the session's profile (fixProfile below) and do not change during a battle.
 export const TIERS = {
-  high: { shadow: [4096, 2560], soft: true, ao: true, bloom: true, msaa: 4, ratio: 1, grass: 1, props: 1, lod: 0 },
-  medium: { shadow: [2048, 1280], soft: true, ao: false, bloom: true, msaa: 2, ratio: 1, grass: 0.5, props: 0.7, lod: 1 },
-  low: { shadow: 1024, soft: false, ao: false, bloom: false, msaa: 0, ratio: 0.75, grass: 0, props: 0.35, lod: 2 },
+// (taa: the temporal pass, view3d/SMOOTH.md)
+  high: { shadow: [4096, 2560], soft: true, shadows: true, ao: true, bloom: true, msaa: 4, taa: true, ratio: 1, grass: 1, props: 1, lod: 0 },
+  medium: { shadow: [2048, 1280], soft: true, shadows: true, ao: false, bloom: true, msaa: 2, taa: true, ratio: 1, grass: 0.5, props: 0.7, lod: 1 },
+  low: { shadow: 1024, soft: false, shadows: false, ao: false, bloom: false, msaa: 0, taa: true, ratio: 0.75, grass: 0, props: 0.35, lod: 2 },
 };
+// ---- quality during a battle: the session's profile and program-neutral steps
+// three.js compiles a shader program the first time a material is drawn with a new set of features, synchronously, on
+// the page's thread: 0.2 s a program on a quiet machine, 3 to 14 s on a busy one (dev/hitch3d.js). The features that
+// select a program are the shadow filter (PCF soft or not), whether the sun casts shadows at all, alpha-to-coverage on
+// leaf cards (which needs multisampling), and the post passes present (occlusion, bloom). Before, every automatic
+// quality step changed some of them, and 25 to 30 programs were made again at once: one forced step to Low froze the
+// game for 20 s. So these are fixed for the battle by its profile, the tier chosen or probed when it loads ('auto'
+// starts at High), and every program is compiled behind the loading screen (index.js warmUp). A step during play
+// (the automatic probe) changes only what needs no new program: the render scale, the shadow map's size,
+// multisampling between 2 and 4 samples, the occlusion and bloom passes switched off (never on unless the profile
+// has them), levels of detail, grass and effect density. So a step down from High keeps soft shadows and 2 samples
+// where Low would have none: Low after a step costs a little more than a battle begun on Low.
+export function tierIn(profile, name) {
+  const t = TIERS[name] || TIERS.medium, P = profile;
+  if (!P) return t;
+  return Object.assign({}, t, { soft: P.soft, shadows: P.shadows, ao: !!(t.ao && P.ao), bloom: !!(t.bloom && P.bloom), taa: !!(t.taa && P.taa), msaa: P.msaa ? Math.max(2, t.msaa) : 0 });
+}
 
 const SKY_VS = `varying vec3 vDir; void main(){ vDir = normalize(position); gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`;
 const SKY_FS = `varying vec3 vDir; uniform vec3 zenith, horizon, low, sunCol, sunDir; uniform float sunI;
@@ -69,7 +97,7 @@ const FOG_FS = `
 uniform sampler2D tColor, tDepth, tFog;
 uniform mat4 projInv, viewInv;
 uniform vec2 mapSize;
-uniform float unseenK, hazeK, fogOn;
+uniform float unseenK, hazeK, fogOn, keepA;
 uniform vec3 hazeCol, camPos;
 varying vec2 vUv;
 float fh(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
@@ -86,7 +114,7 @@ vec2 fogAt(vec2 t) {
 void main() {
   vec4 c = texture2D(tColor, vUv);
   float d = texture2D(tDepth, vUv).x;
-  if (d >= 1.0) { gl_FragColor = c; return; }
+  if (d >= 1.0) { gl_FragColor = vec4(c.rgb, keepA > 0.5 ? c.a : 1.0); return; }
   vec4 vp = projInv * vec4(vUv * 2.0 - 1.0, d * 2.0 - 1.0, 1.0);
   vp /= vp.w;
   vec3 wp = (viewInv * vp).xyz;
@@ -97,6 +125,9 @@ void main() {
   vec2 wob = vec2(fn(wp.xz * 0.45), fn(wp.xz * 0.45 + 17.3)) - 0.5;
   vec2 f = fogOn > 0.5 ? fogAt(clamp(wp.xz + wob * 0.9, vec2(0.0), mapSize)) : vec2(1.0);
   float vis = smoothstep(0.15, 0.85, f.r), exp = smoothstep(0.15, 0.85, f.g);
+  // (the fog of war eased off over the skirt's first 6 tiles: past the edge it reads as land seen before, dim under
+  // the haze, so the map's unexplored edge runs into landscape rather than a black void)
+  exp = max(exp, smoothstep(0.5, 6.0, outside) * 0.85);
   float lum = dot(c.rgb, vec3(0.2126, 0.7152, 0.0722));
   vec3 explored = mix(vec3(lum), c.rgb, 0.4) * vec3(0.40, 0.42, 0.48);
   vec3 unseen = mix(vec3(lum), c.rgb, 0.15) * vec3(0.06, 0.065, 0.085) * unseenK;
@@ -105,8 +136,17 @@ void main() {
   float dist = length(wp - camPos);
   col = mix(col, hazeCol * (0.25 + 0.75 * exp), clamp((dist - 40.0) / 140.0, 0.0, 1.0) * hazeK);
   col = mix(col, hazeCol * (0.35 + 0.65 * exp), smoothstep(0.5, 16.0, outside));
-  gl_FragColor = vec4(col, c.a);
+  // (the marks in the alpha, units' and the ground's, go on to the temporal pass, which reads them; without it, 1)
+  gl_FragColor = vec4(col, keepA > 0.5 ? c.a : 1.0);
 }`;
+// (the first pass of the post chain under the temporal pass: the fog is laid on before it, so the chain starts from
+// the temporal result as it is)
+class TexPass extends Pass {
+  constructor(tex) { super(); this.material = new THREE.ShaderMaterial({ uniforms: { t: { value: tex } }, vertexShader: 'varying vec2 vUv; void main(){ vUv = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }',
+    fragmentShader: 'uniform sampler2D t; varying vec2 vUv; void main(){ gl_FragColor = vec4(texture2D(t, vUv).rgb, 1.0); }', depthTest: false, depthWrite: false }); this.fsQuad = new FullScreenQuad(this.material); }
+  dispose() { this.material.dispose(); this.fsQuad.dispose(); }
+  render(renderer, writeBuffer) { renderer.setRenderTarget(this.renderToScreen ? null : writeBuffer); this.fsQuad.render(renderer); }
+}
 class FogPass extends Pass {
   dispose() { this.material.dispose(); this.fsQuad.dispose(); }
   constructor() {
@@ -115,7 +155,7 @@ class FogPass extends Pass {
       tColor: { value: null }, tDepth: { value: null }, tFog: { value: null },
       projInv: { value: new THREE.Matrix4() }, viewInv: { value: new THREE.Matrix4() },
       mapSize: { value: new THREE.Vector2(1, 1) }, unseenK: { value: 1 }, hazeK: { value: 0.2 }, fogOn: { value: 0 },
-      hazeCol: { value: new THREE.Color() }, camPos: { value: new THREE.Vector3() },
+      hazeCol: { value: new THREE.Color() }, camPos: { value: new THREE.Vector3() }, keepA: { value: 0 },
     };
     this.material = new THREE.ShaderMaterial({ uniforms: this.uniforms, vertexShader: 'varying vec2 vUv; void main(){ vUv = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }',
       fragmentShader: FOG_FS, depthTest: false, depthWrite: false });
@@ -178,9 +218,261 @@ class CleanPass extends Pass {
   }
 }
 
+// ---- The temporal pass (TAA). Why (view3d/SMOOTH.md, measured with dev/shimmer3d.js): most of what shimmers and
+// most of the grain is detail finer than a pixel inside surfaces: leaf cards' leaves, the ground's and the cliffs'
+// painted detail, slates, bricks, window bars, fence rails. Multisampling only smooths the edges of triangles, and
+// four samples or eight barely touched it; filtering every texture and noise harder would blur the close views. So
+// the camera is moved by a different fraction of a pixel each frame (8 offsets, Halton 2, 3) and each frame is
+// blended with the last result, moved to where the camera now sees it (reprojected through the depth): a still
+// picture converges to the average of many samples in every pixel (the supersampled look), and a scrolling one keeps
+// that instead of crawling.
+// What would smear is kept out of it:
+// * units move by themselves, and there is no per-object motion here (a second skinning of every vertex for the
+//   previous frame's pose is not worth it): rig.js draws them without the offset (uJit) and marks their pixels
+//   (alpha below 0); the pass takes no history there, nor where the last frame had a unit (no trail behind one), so
+//   a unit is exactly what it was before, multisampled;
+// * see-through things (smoke, sparks, flashes, glows, decals, cloaked units, placement ghosts) are drawn after the
+//   pass, without the offset, over its result and against the scene's depth: a one-frame muzzle flash stays at
+//   full strength;
+// * what is left (the ground, trees, buildings, props, debris) is blended with its history clipped to the colours of
+//   its own neighbourhood this frame (variance clipping in YCoCg), which stops ghosts when something changes;
+// * the selection rings and marks painted on the ground mark their pixels (terrain.js OVER_FS) for a short history.
+// And so that it neither boils nor blurs:
+// * the occlusion and the fog are laid on before it, from the same offset depth (averaged with the rest: laid on
+//   after, they shifted at every edge from frame to frame);
+// * held still, the camera's picture converges over 32 frames and is then kept to the bit while nothing changes
+//   (the lock below), so a still picture is still; moving, the history is reprojected with a Catmull-Rom filter and
+//   the result a little sharpened (more while the camera moves), so a scroll keeps the still picture's sharpness.
+const LATE = 7;                                  // the layer the see-through things are drawn from after the pass
+const HALTON = (i, b) => { let f = 1, r = 0; while (i > 0) { f /= b; r += f * (i % b); i = Math.floor(i / b); } return r; };
+const JITTER = Array.from({ length: 8 }, (_, i) => [HALTON(i + 1, 2) - 0.5, HALTON(i + 1, 3) - 0.5]);
+// (the dither pattern's start, frame by frame: every one of the 16 cells in turn, far apart from one to the next)
+const DITH = Array.from({ length: 16 }, (_, i) => { const k = (i * 7) % 16; return [k % 4, Math.floor(k / 4)]; });
+const TAA_FS = `
+uniform sampler2D tCur, tDepth, tHist;
+uniform vec2 texel, size, jit;
+uniform mat4 curInv, prevVP;
+uniform float histN, histS, still, stopped, reset, dbg, clipK, filtK, lockM, markA;
+varying vec2 vUv;
+// (the Karis weighting: colours compressed by their own brightness before they are averaged, so one bright sample
+// cannot dominate a pixel and flicker; undone at the end)
+vec3 tmap(vec3 c) { return c / (1.0 + max(c.r, max(c.g, c.b))); }
+vec3 itmap(vec3 c) { return c / max(1e-4, 1.0 - max(c.r, max(c.g, c.b))); }
+vec3 toY(vec3 c) { return vec3(0.25 * c.r + 0.5 * c.g + 0.25 * c.b, 0.5 * c.r - 0.5 * c.b, -0.25 * c.r + 0.5 * c.g - 0.25 * c.b); }
+vec3 fromY(vec3 y) { return vec3(y.x + y.y - y.z, y.x + y.z, y.x - y.y - y.z); }
+vec4 cur(vec2 uv) { vec4 c = texture2D(tCur, uv); if (any(isnan(c)) || any(isinf(c))) c = vec4(0.0, 0.0, 0.0, 1.0); return vec4(tmap(clamp(c.rgb, 0.0, 64.0)), c.a); }
+// the history read with a Catmull-Rom filter (five taps): bilinear reads soften it a little more every frame the
+// camera moves
+vec3 histCR(vec2 uv) {
+  vec2 sp = uv * size, tp = floor(sp - 0.5) + 0.5, f = sp - tp;
+  vec2 w0 = f * (-0.5 + f * (1.0 - 0.5 * f)), w1 = 1.0 + f * f * (-2.5 + 1.5 * f), w2 = f * (0.5 + f * (2.0 - 1.5 * f)), w3 = f * f * (-0.5 + 0.5 * f);
+  vec2 w12 = w1 + w2, t0 = (tp - 1.0) * texel, t3 = (tp + 2.0) * texel, t12 = (tp + w2 / w12) * texel;
+  vec3 r = texture2D(tHist, vec2(t12.x, t0.y)).rgb * (w12.x * w0.y) + texture2D(tHist, vec2(t0.x, t12.y)).rgb * (w0.x * w12.y)
+    + texture2D(tHist, t12).rgb * (w12.x * w12.y) + texture2D(tHist, vec2(t3.x, t12.y)).rgb * (w3.x * w12.y) + texture2D(tHist, vec2(t12.x, t3.y)).rgb * (w12.x * w3.y);
+  return max(r / (w12.x * w0.y + w0.x * w12.y + w12.x * w12.y + w3.x * w12.y + w12.x * w3.y), 0.0);
+}
+void main() {
+  vec4 c0 = cur(vUv);
+  // a unit's pixels (rig.js writes alpha -4 there; multisampled, a part of a pixel gives a mean below 1 - 1.25 per sample)
+  float unit = c0.a < 0.0 ? clamp((1.0 - c0.a) / 5.0, 0.0, 1.0) : 0.0;
+  // the neighbourhood's colours this frame: mean and spread in YCoCg (the box the history is clipped to), and this
+  // frame's own value for the pixel's steady centre: its 3 x 3 samples weighted by their distance from it (each was
+  // taken jit pixels off its own centre; a Gaussian close to Blackman-Harris), so the frame adds no wobble of its own
+  vec3 m1 = vec3(0.0), m2 = vec3(0.0), lo = vec3(1e9), hi = vec3(-1e9), cf = vec3(0.0); float ws = 0.0;
+  for (int j = -1; j <= 1; j++) for (int i = -1; i <= 1; i++) {
+    vec2 o = vec2(float(i), float(j));
+    vec3 y = toY((i == 0 && j == 0) ? c0.rgb : cur(vUv + o * texel).rgb);
+    m1 += y; m2 += y * y; lo = min(lo, y); hi = max(hi, y);
+    vec2 dd = o + jit; float wk = exp(-filtK * dot(dd, dd)); cf += y * wk; ws += wk;
+  }
+  cf /= ws;
+  m1 /= 9.0; vec3 sd = sqrt(max(m2 / 9.0 - m1 * m1, 0.0));
+  vec3 bl = max(lo, m1 - sd * clipK), bh = min(hi, m1 + sd * clipK);
+  // where this pixel was last frame: its point on the map (from the depth, through this frame's offset camera) seen
+  // by last frame's camera (without its offset: the history is the steady picture)
+  float d = texture2D(tDepth, vUv).x;
+  vec4 wp = curInv * vec4(vUv * 2.0 - 1.0, d * 2.0 - 1.0, 1.0); wp /= wp.w;
+  vec4 pp = prevVP * wp; vec2 puv = pp.xy / pp.w * 0.5 + 0.5;
+  if (still > 0.5) puv = vUv;   // (exactly: a reprojection off by a thousandth of a pixel, resampled 250 times, blurs)
+  vec3 yc = mix(cf, toY(c0.rgb), unit), out_ = yc;
+  // How much history: by its age (frames it has been building up, kept in the history's alpha), 1 / (age + 2) of
+  // this frame, down to 1 / (histN + 2): a fixed share (0.1) left a tenth of each frame's sampling noise in every
+  // frame, a visible boil on a still picture; a growing one converges and then holds. A unit's pixel stores minus
+  // its share.
+  float age = 0.0, keep = (1.0 - unit) * (1.0 - reset);
+  if (any(lessThan(puv, vec2(0.0))) || any(greaterThan(puv, vec2(1.0))) || (pp.w <= 0.0 && still < 0.5)) keep = 0.0;
+  if (keep > 0.0) {
+    vec4 h4 = texture2D(tHist, puv);
+    if (h4.a < 0.0) keep *= 1.0 + h4.a; else age = h4.a;   // (a unit stood there last frame: what is behind it is new)
+    // (kept last frame (the lock below): its age was stored past histS)
+    float held = still > 0.5 && stopped < 0.5 && h4.a > histS + 0.5 ? 1.0 : 0.0;
+    vec3 yh = toY(tmap(histCR(puv)));
+    // clip the history toward the box's middle (not a per-channel clamp, which shifts its hue); clipped far, it was
+    // something else: it starts again young
+    vec3 cen = (bh + bl) * 0.5, ext = max((bh - bl) * 0.5, vec3(1e-5)), v = yh - cen, a = abs(v / ext);
+    float k = max(a.x, max(a.y, a.z)); if (k > 1.0) { yh = cen + v / k; age = mix(age, 2.0, clamp((k - 1.25) * 2.0, 0.0, 1.0)); }
+    // (a mark painted on the ground, alpha above 1 (terrain.js OVER_FS): it moves with its unit, so a short history
+    // there, enough to halve the offset's wobble in the ground under it without a trail behind a moving ring)
+    // With the camera still, a few frames more (markA): a ring that moves with its unit is clipped and starts young
+    // anyway, and one that stands (a building's owner ring, its yard's outline) no longer shows the offset's wobble
+    // at its edges, which on Low (no multisampling) flickered.
+    if (c0.a > 1.0) age = min(age, mix(histN, still > 0.5 ? markA : 0.0, clamp(c0.a - 1.0, 0.0, 1.0)));
+    // (moving fast, a younger history: each reprojection softens it a little)
+    float mv = length((puv - vUv) * size);
+    // (and with the camera held still (the stage compares its matrices: the depth's reprojection is never exact to
+    // the last bit), up to histS: a still picture then converges over every offset several times over and is held
+    // (the lock below); anything that changes is clipped above and starts young. Longer, the wind's motion in the
+    // leaves and grass lagged and was clipped more often: it flickered more, not less.)
+    float cap = still > 0.5 ? histS : mix(histN, 6.0, clamp(mv / 12.0, 0.0, 1.0));
+    // (the first frame the camera stands still after moving: what it brings was reprojected frame after frame on the
+    // way and is a little soft; it is made young, so the still picture is built afresh from sharp samples before the
+    // lock below holds it)
+    if (stopped > 0.5) age = min(age, 2.0);
+    age = min(age, cap);
+    float w = keep * (1.0 - 1.0 / (age + 2.0));
+    // (converged under a still camera and inside this frame's box: the history is kept as it is, to the bit, so a
+    // still picture is still; the 1/34 left of each frame's wobble otherwise flips 8-bit levels now and then.)
+    // Only where the history still agrees with this frame's own (filtered) value to within a little of the
+    // neighbourhood's spread: a change too small to be clipped (a light turned, a shadow crept, the occlusion switched)
+    // would otherwise be held stale.
+    // (or to this frame's neighbourhood mean: a dithered edge (Low's cut-outs) moves its 4 x 4 pattern each frame, so
+    // its pixel's own value swings from leaf to gap while the mean of its 3 x 3 holds; held to its own value it was
+    // never kept, and the 1/34 of each frame flickered)
+    // Once kept it stays kept while it stays inside the box and near the neighbourhood's mean: tested afresh every
+    // frame against this frame's own value, an edge without multisampling (Low) failed on some of the offsets and not
+    // others, and was let go and taken again, flickering.
+    bool lock = still > 0.5 && age >= histS - 0.5 && k <= 1.0 && (abs(yh.x - cf.x) <= 0.75 * sd.x + 0.002 || abs(yh.x - m1.x) <= lockM * (0.5 * sd.x + 0.002)
+      || (held > 0.5 && abs(yh.x - m1.x) <= sd.x + 0.004));
+    if (lock) w = keep;
+    out_ = mix(yc, yh, w);
+    age = keep > 0.0 ? (lock ? histS + 1.0 : min(age + 1.0, cap)) : 0.0;
+  }
+  gl_FragColor = vec4(itmap(max(fromY(out_), 0.0)), unit > 0.0 ? -unit : age);
+  if (dbg > 0.5) gl_FragColor = vec4(abs(puv - vUv) * size * 10.0, age / histN, unit);
+}`;
+const QUAD_VS = 'varying vec2 vUv; void main(){ vUv = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }';
+function makeTAA(renderer, scene, camera) {
+  const U = { tCur: { value: null }, tDepth: { value: null }, tHist: { value: null }, texel: { value: new THREE.Vector2() }, size: { value: new THREE.Vector2() }, jit: { value: new THREE.Vector2() },
+    curInv: { value: new THREE.Matrix4() }, prevVP: { value: new THREE.Matrix4() }, histN: { value: 24 }, histS: { value: 32 }, still: { value: 0 }, stopped: { value: 0 }, clipK: { value: 1.25 }, filtK: { value: 2.29 }, lockM: { value: 1 }, markA: { value: 8 }, reset: { value: 1 }, dbg: { value: 0 } };
+  const mat = new THREE.ShaderMaterial({ uniforms: U, vertexShader: QUAD_VS, fragmentShader: TAA_FS, depthTest: false, depthWrite: false });
+  // (0.35 when still: at 0.1 the owner found the picture smooth but blurry; side by side with the pass off, 0.25 was
+  // still soft and 0.4 as crisp on buildings with no halo to see. ?sharp=0..1 on the page tries another value.)
+  const SHARP = (() => { try { const v = new URLSearchParams(location.search).get('sharp'); return v != null && v !== '' && isFinite(+v) ? Math.max(0, Math.min(1, +v)) : 0.35; } catch (e) { return 0.35; } })();
+  // (the result, as it goes on to the late target and the screen, a little sharpened: the blend of jittered frames is
+  // as soft as a 2 x 2 box filter; the history itself is kept unsharpened, or it would sharpen again every frame)
+  const copy = new THREE.ShaderMaterial({ uniforms: { t: { value: null }, texel: U.texel, sharp: { value: SHARP }, sharpMove: { value: 0.2 }, moving: { value: 0 } }, vertexShader: QUAD_VS, depthTest: false, depthWrite: false,
+    fragmentShader: `uniform sampler2D t; uniform vec2 texel; uniform float sharp, sharpMove, moving; varying vec2 vUv;
+void main(){ vec4 c = texture2D(t, vUv);
+  vec3 a = texture2D(t, vUv + vec2(0.0, texel.y)).rgb, b = texture2D(t, vUv - vec2(0.0, texel.y)).rgb, d = texture2D(t, vUv + vec2(texel.x, 0.0)).rgb, e = texture2D(t, vUv - vec2(texel.x, 0.0)).rgb;
+  vec3 n = a + b + d + e;
+  // (not a unit's pixels, alpha below 0: they are this frame's own multisampled picture, sharp already)
+  // (a little more while the camera moves: each reprojection of the history softens it)
+  vec3 L = (c.a < 0.0 ? 1.0 + c.a : 1.0) * (c.rgb * 4.0 - n), s = max(c.rgb + sharp * L, c.rgb * 0.5);
+  // (the extra while moving goes no further than the brightest or darkest of the pixel and its four neighbours: at a
+  // hard edge, a selection ring's or a roof's against the ground, three times the still sharpening left a halo while
+  // the camera moved. Not the still sharpening: clamped so, it sharpened no fine texture at all, whose detail is all
+  // peaks and troughs)
+  s = clamp(s + sharpMove * moving * L, min(s, min(c.rgb, min(min(a, b), min(d, e)))), max(s, max(c.rgb, max(max(a, b), max(d, e)))));
+  gl_FragColor = vec4(s, 1.0); }` });
+  const quad = new FullScreenQuad(mat), cquad = new FullScreenQuad(copy);
+  const T = { U, mat, copy, hist: [], late: null, i: 0, n: 0, valid: false, prevVP: new THREE.Matrix4(), saveP: new THREE.Matrix4(), saveI: new THREE.Matrix4(), jitInv: new THREE.Matrix4(), jit: [0, 0], lateN: 0 };
+  // (the targets are made once and then resized in place; only a new depth texture (the scene target made again)
+  // makes the late target again. No material is ever made again: the pass's two programs compile once.)
+  T.build = (w, h, dt) => {
+    if (!T.hist.length) {
+      // (32-bit: the history is written again every frame, and the GPU's conversion to 16-bit floats truncates; the
+      // history crept a level or two darker over a second. Half floats where 32-bit ones cannot be filtered.)
+      const fl = renderer.extensions.has('OES_texture_float_linear');
+      const o = { type: fl ? THREE.FloatType : THREE.HalfFloatType, depthBuffer: false, minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter };
+      T.hist = [new THREE.WebGLRenderTarget(w, h, o), new THREE.WebGLRenderTarget(w, h, o)];
+    } else for (const r of T.hist) r.setSize(w, h);
+    // (the see-through things are drawn into this one, against the scene's own resolved depth)
+    if (T.late && T.late.depthTexture !== dt) { T.late.depthTexture = null; T.late.dispose(); T.late = null; }
+    if (!T.late) T.late = new THREE.WebGLRenderTarget(w, h, { type: THREE.HalfFloatType, depthTexture: dt });
+    else T.late.setSize(w, h);
+    U.texel.value.set(1 / w, 1 / h); U.size.value.set(w, h); U.tDepth.value = dt;
+    T.w = w; T.h = h; T.valid = false;
+  };
+  T.dispose = () => { for (const r of T.hist) r.dispose(); T.hist = []; if (T.late) { T.late.depthTexture = null; T.late.dispose(); T.late = null; } mat.dispose(); copy.dispose(); };
+  // the offset of this frame (in pixels) put into the camera's projection; undone by unjitter()
+  // (held still past `settle` frames, the picture has converged and is kept (the lock in TAA_FS): the offset then
+  // stops, and the dither pattern with it. What still changes with the clock (a flag, a lamp, a leaf) is then drawn
+  // as without the pass, steady, instead of through a new offset each frame: on Low, with no multisampling, those
+  // offsets flickered at every edge near anything animated (0.02 to 0.14 levels on buildings).)
+  T.settle = 48; T.stillN = 0;
+  T.jitter = () => {
+    const settled = T.settle > 0 && T.stillN > T.settle;
+    const j = settled ? [0, 0] : JITTER[T.n % JITTER.length]; T.jit = j;
+    // (in the texture's pixels, y up: a neighbour o pixels away holds the point o - j from this pixel's steady
+    // centre; the filter takes o + jit, so jit is minus the offset)
+    U.jit.value.set(-j[0], -j[1]);
+    const P = camera.projectionMatrix, e = P.elements;
+    T.saveP.copy(P); T.saveI.copy(camera.projectionMatrixInverse);
+    // (x_ndc moves by 2 j / w: the projection's z column carries it, perspective or not)
+    const dx = 2 * j[0] / T.w, dy = 2 * j[1] / T.h;
+    if (camera.isPerspectiveCamera) { e[8] -= dx; e[9] -= dy; } else { e[12] += dx; e[13] += dy; }
+    camera.projectionMatrixInverse.copy(P).invert();
+    T.jitInv.copy(camera.projectionMatrixInverse);
+    // (units cancel it in their vertex shader: rig.js uJit, in the same units as the shift of x_ndc)
+    if (RIG_SHARED.uJit) { RIG_SHARED.uJit.value.set(dx, dy); RIG_SHARED.uMark.value = 1; }
+    if (RIG_SHARED.uDith) { const k = settled ? 0 : T.n % 16; RIG_SHARED.uDith.value.set(DITH[k][0], DITH[k][1]); }
+  };
+  T.unjitter = () => { camera.projectionMatrix.copy(T.saveP); camera.projectionMatrixInverse.copy(T.saveI); if (RIG_SHARED.uJit) { RIG_SHARED.uJit.value.set(0, 0); RIG_SHARED.uMark.value = 0; } if (RIG_SHARED.uDith) RIG_SHARED.uDith.value.set(0, 0); };
+  // the see-through things go to the LATE layer (every frame: effects come and go); water stays: it is part of the ground
+  const keep = new Set(['terrain']);
+  T.markLate = () => {
+    let n = 0;
+    const visit = (o) => {
+      if (keep.has(o.name) && o.parent === scene) return;
+      // (and depth-only passes, colorWrite off: a see-through model's own depth pass must match its colour pass)
+      const m = o.material, see = o.isPoints || o.isSprite || o.isLine || (m && (Array.isArray(m) ? m.some((x) => x.transparent || !x.colorWrite) : m.transparent || !m.colorWrite));
+      if (see) { if (o.layers.mask !== 1 << LATE) o.layers.set(LATE); n++; } else if (o.layers.mask === 1 << LATE) o.layers.set(0);
+      for (const c of o.children) visit(c);
+    };
+    for (const c of scene.children) visit(c);
+    T.lateN = n;
+  };
+  // after the scene pass: blend into the history, copy into the late target, draw the see-through things there
+  T.resolve = (src, view) => {
+    const cur = T.hist[T.i], prev = T.hist[1 - T.i];
+    U.tCur.value = src; U.tHist.value = prev.texture; U.reset.value = T.valid ? 0 : 1;
+    // (the pixel's point through the steady camera: a still camera then reads its history exactly where it writes)
+    U.curInv.value.copy(camera.matrixWorld).multiply(T.saveI);
+    U.prevVP.value.copy(T.prevVP);
+    // (did the camera move since the last frame? the sharpening follows it, easing off over a few frames)
+    let d = 0; for (let k = 0; k < 16; k++) d = Math.max(d, Math.abs(view.elements[k] - T.prevVP.elements[k]));
+    const mv = d > 1e-6 ? 1 : 0; T.stillN = mv ? 0 : T.stillN + 1; U.stopped.value = U.still.value < 0.5 && !mv ? 1 : 0; U.still.value = 1 - mv; copy.uniforms.moving.value += (mv - copy.uniforms.moving.value) * (mv ? 1 : 0.25);
+    const ac = renderer.autoClear; renderer.autoClear = false;
+    renderer.setRenderTarget(cur); quad.render(renderer);
+    renderer.setRenderTarget(T.late); copy.uniforms.t.value = cur.texture; cquad.render(renderer);
+    if (T.lateN) {
+      const bg = scene.background, mask = camera.layers.mask, mwu = scene.matrixWorldAutoUpdate;
+      scene.background = null; camera.layers.set(LATE); scene.matrixWorldAutoUpdate = false;
+      renderer.render(scene, camera);
+      scene.background = bg; camera.layers.mask = mask; scene.matrixWorldAutoUpdate = mwu;
+    }
+    renderer.autoClear = ac;
+    T.prevVP.copy(view); T.valid = true; T.i = 1 - T.i; T.n++;
+    return T.late;
+  };
+  return T;
+}
+
 // makeStage(canvas, camera): the game's stage (index.js sizes it, sets the tier, fits the shadow box to the view).
 // makeStage(canvas, { w, h, shadowBox, ao, light, tier }): a stand-alone stage for the model viewer and the stress
 // test, with its own camera, a sky dome, no fog of war, look() to aim and a fixed shadow box round the focus.
+// ---- [temporal pass] (view3d/SMOOTH.md) the occlusion's blend, made to leave units alone under the temporal pass:
+// they take no history, and the occlusion around them, worked out from the world's offset depth, changed from frame
+// to frame on them; their own baked occlusion stays. The scene's alpha marks them, below 0.
+function aoUnitMask(ao) {
+  const bm = ao.blendMaterial;
+  bm.uniforms.tScene = { value: null }; bm.uniforms.useMark = { value: 0 };   // (syncPasses: 1 while the temporal pass runs)
+  bm.fragmentShader = 'uniform float intensity, useMark; uniform sampler2D tDiffuse, tScene; varying vec2 vUv;\n' +
+    'void main() { vec4 texel = texture2D(tDiffuse, vUv); float u = useMark > 0.5 && texture2D(tScene, vUv).a < 0.0 ? 0.0 : 1.0;\n' +
+    '  gl_FragColor = vec4(mix(vec3(1.0), texel.rgb, intensity * u), texel.a); }';
+  bm.needsUpdate = true;
+}
+
 export function makeStage(canvas, camOrOpt = {}) {
   const solo = !(camOrOpt && camOrOpt.isCamera), opt = solo ? camOrOpt : {};
   const camera = solo ? new THREE.PerspectiveCamera(30, (opt.w || 1280) / (opt.h || 720), 0.1, 600) : camOrOpt;
@@ -225,54 +517,131 @@ export function makeStage(canvas, camOrOpt = {}) {
   const dome = solo ? new THREE.Mesh(new THREE.SphereGeometry(300, 32, 16), skyMat) : null;
   if (dome) { dome.userData.noAO = true; dome.renderOrder = -10; dome.frustumCulled = false; scene.add(dome); }
 
-  // ---- the frame's targets and passes (made by setTier)
-  let sceneRT = null, composer = null, fogPass = null, ao = null, bloom = null, tier = null, T = null;
+  // ---- the frame's targets and passes. The passes are made once for the profile (buildPasses: their materials, so
+  // their programs, live as long as the profile) and only resized after; the scene's target is made again when the
+  // size or the samples change (buildTargets). Before, every resize and quality step made the whole chain anew, and
+  // three.js gives a remade ShaderMaterial new shader ids, so every pass compiled again (dev/hitch3d.js: the fog,
+  // occlusion, bloom's eight and output programs after each step).
+  let sceneRT = null, composer = null, fogPass = null, ao = null, bloom = null, clean = null, tier = null, T = null, passesFor = null;
+  // [temporal pass] made once, with the passes, for a profile that has it (taaObj); `taa` is it while it runs (a tier
+  // step or setTAA only switches it: no material is made or dropped). ?taa=0 on the page starts with it off.
+  let taa = null, taaObj = null, texPass = null;
+  let taaWanted = (() => { try { return new URLSearchParams(location.search).get('taa') !== '0'; } catch (e) { return true; } })();
   const size = { w: 1, h: 1, ratio: 1 };
-  function build() {
+  function dropChain() {
     // (every pass of the old chain goes with it: their materials and full-screen quads too, not only the targets; and
     // the renderer is moved off the old frame target first, so code that saves and restores the renderer's target
     // cannot bind the disposed one again, which would rebuild it unseen and keep it)
     renderer.setRenderTarget(null);
-    if (composer) { for (const p of composer.passes) if (p.dispose) p.dispose(); composer.dispose(); sceneRT.dispose(); sceneRT.depthTexture.dispose(); }
-    const w = Math.max(1, Math.round(size.w * size.ratio)), h = Math.max(1, Math.round(size.h * size.ratio));
+    if (composer) { for (const p of composer.passes) if (p.dispose) p.dispose(); composer.dispose(); }
+    if (sceneRT) { sceneRT.dispose(); sceneRT.depthTexture.dispose(); }
+    composer = null; sceneRT = null; passesFor = null;
+  }
+  function buildTargets(w, h) {
+    renderer.setRenderTarget(null);
+    if (sceneRT) { sceneRT.dispose(); sceneRT.depthTexture.dispose(); }
     const dt = new THREE.DepthTexture(w, h); dt.type = THREE.UnsignedIntType;
     sceneRT = new THREE.WebGLRenderTarget(w, h, { type: THREE.HalfFloatType, samples: T.msaa, depthTexture: dt });
+    sceneRT.msaaOf = T.msaa;      // (a render target has no userData)
+    if (fogPass) { fogPass.uniforms.tColor.value = sceneRT.texture; fogPass.uniforms.tDepth.value = dt; }
+    if (ao) ao.setGBuffer(dt);
+    // [temporal pass] its targets follow the scene's in place (the late one shares the scene's depth)
+    if (taaObj && texPass) { taaObj.build(w, h, dt); texPass.material.uniforms.t.value = taaObj.late.texture; }
+  }
+  // The one place a post pass is added: here, in the chain's order, when the profile (P) wants it. Made here, it is
+  // part of the battle's warm-up frame (index.js warmUp draws the whole chain once behind the loading screen, then
+  // pins every program), so its programs are compiled before the clock. A pass that a tier step may switch off is
+  // switched in build() below with `enabled` (never made or disposed there); and it must be enabled during the warm-up
+  // frame (the profile's own tier is the one set then), or its programs wait for its first use in play.
+  function buildPasses(w, h) {
+    const P = stage.profile || T;
     composer = new EffectComposer(renderer, new THREE.WebGLRenderTarget(w, h, { type: THREE.HalfFloatType, depthBuffer: false }));
     composer.setPixelRatio(1); composer.setSize(w, h);
+    // [temporal pass] (only the game's stage, which draws a stream of frames; a stand-alone stage draws one picture).
+    // Made with the profile and kept; its copy pass leads the chain, switched on in syncPasses while the pass runs.
+    texPass = null;
+    if (P.taa && !solo) {
+      if (!taaObj) taaObj = makeTAA(renderer, scene, camera);
+      taaObj.build(w, h, sceneRT.depthTexture);
+      texPass = new TexPass(taaObj.late.texture); composer.addPass(texPass);
+    } else if (taaObj) { taaObj.dispose(); taaObj = null; }   // (a new profile without it: behind the veil, index.js)
     fogPass = new FogPass();
-    fogPass.uniforms.tColor.value = sceneRT.texture; fogPass.uniforms.tDepth.value = dt;
+    fogPass.uniforms.tColor.value = sceneRT.texture; fogPass.uniforms.tDepth.value = sceneRT.depthTexture;
     if (fogTex) fogPass.uniforms.tFog.value = fogTex;
     fogPass.uniforms.mapSize.value.copy(mapSize); fogPass.uniforms.unseenK.value = unseenK;
     fogPass.uniforms.fogOn.value = fogTex ? 1 : 0;
+    // (under the temporal pass the fog and the haze are laid on before it, in drawTemporal: worked out from each
+    // frame's own offset depth they are averaged with the rest; laid on after, the depth under the steady picture
+    // shifted at every edge and the grade flickered with it. The see-through things drawn after the pass are then
+    // not fogged: they are effects and markers, sent only where the player sees. The fog pass stays in the chain,
+    // switched off while the temporal pass runs.)
     composer.addPass(fogPass);
-    ao = null; bloom = null;
-    if (T.ao) {
-      ao = new AOPass(scene, camera, w, h, { depthTexture: dt },
+    ao = null; bloom = null; clean = null;
+    if (P.ao) {
+      ao = new AOPass(scene, camera, w, h, { depthTexture: sceneRT.depthTexture },
         { radius: 0.5, distanceExponent: 1.4, thickness: 1.0, scale: 1.0, samples: 12, distanceFallOff: 1, screenSpaceRadius: false },
         { lumaPhi: 10, depthPhi: 2, normalPhi: 3, radius: 5, radiusExponent: 1, rings: 2, samples: 12 });
       ao.blendIntensity = 0.85;
-      ao.enabled = aoEnabled;
+      // (with the temporal pass the occlusion is laid on the scene before it, from the same offset depth, so its
+      // samples are averaged with the rest: laid after it, it boiled at every edge as the offset changed. In the chain
+      // too, switched off while the temporal pass runs.)
+      aoUnitMask(ao);
       composer.addPass(ao);
     }
-    if (T.bloom) { composer.addPass(new CleanPass()); bloom = new UnrealBloomPass(new THREE.Vector2(w, h), 0.28, 0.5, 1.05); composer.addPass(bloom); }
+    if (P.bloom) { clean = new CleanPass(); composer.addPass(clean); bloom = new UnrealBloomPass(new THREE.Vector2(w, h), 0.28, 0.5, 1.05); composer.addPass(bloom); }
     composer.addPass(new OutputPass());
+    passesFor = P;
+  }
+  function build() {
+    const w = Math.max(1, Math.round(size.w * size.ratio)), h = Math.max(1, Math.round(size.h * size.ratio));
+    if (!sceneRT || sceneRT.width !== w || sceneRT.height !== h || sceneRT.msaaOf !== T.msaa) buildTargets(w, h);
+    if (!composer || passesFor !== (stage.profile || T)) { if (composer) { for (const p of composer.passes) if (p.dispose) p.dispose(); composer.dispose(); } buildPasses(w, h); }
+    else composer.setSize(w, h);
+    // (a step down switches passes off; they keep their programs for a step back up)
+    if (bloom) { bloom.enabled = !!T.bloom; clean.enabled = !!T.bloom; }
+    syncPasses();
+  }
+  // [temporal pass] which of the fog, occlusion and copy passes run in the chain: with the temporal pass the first
+  // two are drawn before it (drawTemporal) and the copy brings its result in; without it, as before
+  function syncPasses() {
+    const was = taa;
+    taa = taaObj && texPass && T.taa && taaWanted ? taaObj : null;
+    if (taa && !was) taa.valid = false;      // (its history is stale after a pause: start again from this frame)
+    if (texPass) texPass.enabled = !!taa;
+    if (fogPass) { fogPass.enabled = !taa; fogPass.uniforms.keepA.value = taa ? 1 : 0; }
+    if (ao) { ao.enabled = !!T.ao && aoEnabled && !taa; ao.blendMaterial.uniforms.useMark.value = taa ? 1 : 0; }
+    // (the see-through things' layer is drawn after the pass while it runs, and with everything else when it does not)
+    if (taa) camera.layers.disable(LATE); else camera.layers.enable(LATE);
   }
   let fogTex = null, unseenK = 1, aoEnabled = true;
+  const aoProxy = { set enabled(v) { aoEnabled = v; if (T) syncPasses(); }, get enabled() { return aoEnabled; } };
   const mapSize = new THREE.Vector2(1, 1);
 
   const stage = { THREE, scene, camera, renderer, sun, hemi, night, time, dome, light: null, tierName: null, shadowHooks, get T() { return T; },
     get composer() { return composer; }, get bloom() { return bloom; },
-    // (the occlusion pass, or a stand-in on tiers without one, so `stage.ao.enabled = false` always works)
-    get ao() { return ao || { set enabled(v) { aoEnabled = v; }, get enabled() { return aoEnabled; } }; } };
+    // (the occlusion pass's switch, also on tiers without one, so `stage.ao.enabled = false` always works)
+    get ao() { return aoProxy; }, profile: null };
   stage.setFog = (tex, w, h, blind) => {
     fogTex = tex; mapSize.set(w, h); unseenK = blind ? 0 : 1;
     if (fogPass) { fogPass.uniforms.fogOn.value = tex ? 1 : 0; fogPass.uniforms.tFog.value = tex; fogPass.uniforms.mapSize.value.set(w, h); fogPass.uniforms.unseenK.value = unseenK; }
   };
+  // The profile: what selects shader programs, fixed for a battle (TIERS above). fixProfile(name) also sets that tier;
+  // it remakes the post chain, and the next draw compiles what the new profile needs (index.js: behind a veil, with
+  // its warm-up). The stand-alone stage fixes the profile at every setTier, as before.
+  stage.fixProfile = (name) => {
+    if (!TIERS[name]) name = 'medium';
+    const t = TIERS[name];
+    stage.profile = { name, soft: t.soft, shadows: t.shadows, msaa: t.msaa > 0, ao: t.ao, bloom: t.bloom, taa: t.taa };
+    renderer.shadowMap.type = t.soft ? THREE.PCFSoftShadowMap : THREE.PCFShadowMap;
+    stage.tierName = null;
+    stage.setTier(name);
+  };
+  // A tier within the profile: program-neutral (tierIn)
   stage.setTier = (name) => {
     if (!TIERS[name]) name = 'medium';
+    if (solo && (!stage.profile || stage.profile.name !== name)) { stage.fixProfile(name); return; }
     if (name === stage.tierName) return;
-    stage.tierName = name; T = TIERS[name];
-    renderer.shadowMap.type = T.soft ? THREE.PCFSoftShadowMap : THREE.PCFShadowMap;
+    stage.tierName = name; T = tierIn(stage.profile, name);
     sun.shadow.mapSize.set(...[].concat(T.shadow, T.shadow).slice(0, 2));
     if (sun.shadow.map) { sun.shadow.map.dispose(); sun.shadow.map = null; }
     renderer.shadowMap.needsUpdate = true;
@@ -280,6 +649,12 @@ export function makeStage(canvas, camOrOpt = {}) {
     for (const f of stage.onTier) f(name, T);
   };
   stage.onTier = [];
+  // [temporal pass] a switch: nothing is made or dropped (its programs stay compiled from the warm-up frame)
+  stage.setTAA = (on) => { taaWanted = !!on; if (T) syncPasses(); };
+  Object.defineProperty(stage, 'taa', { get: () => taa });
+  // (the see-through things are drawn after the temporal pass, from their own layer; their shadows still fall: the
+  // shadow map tests objects against the main camera's layers)
+  shadowHooks.push((on) => { if (on) camera.layers.enable(LATE); else if (taa) camera.layers.disable(LATE); });
   stage.shadowOnly = (g) => { g.visible = false; shadowHooks.push((on) => { g.visible = on; }); };
   stage.setSize = (w, h) => {
     const ratio = solo ? 1 : (T ? T.ratio : 1) * Math.min(1.5, window.devicePixelRatio || 1);
@@ -366,6 +741,19 @@ export function makeStage(canvas, camOrOpt = {}) {
     sun.target.updateMatrixWorld(); sun.updateMatrixWorld();
   };
 
+  // [temporal pass] after the scene pass: fog, then occlusion, as without the pass, through the post chain's two
+  // buffers (free until the chain runs; not the late target, whose depth attachment is the depth both read), then
+  // the pass itself and the see-through things (makeTAA)
+  const taaVP = new THREE.Matrix4();
+  const drawTemporal = () => {
+    fogPass.uniforms.tColor.value = sceneRT.texture; fogPass.render(renderer, composer.readBuffer);
+    let src = composer.readBuffer.texture;
+    if (ao && T.ao && aoEnabled) { ao.blendMaterial.uniforms.tScene.value = composer.readBuffer.texture; ao.render(renderer, composer.writeBuffer, composer.readBuffer); src = composer.writeBuffer.texture; }
+    taa.unjitter();
+    // (this frame's steady view and projection: the next frame's history is reprojected through it)
+    taaVP.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
+    taa.resolve(src, taaVP);
+  };
   stage.render = (hazeOn = true) => {
     renderer.info.reset();
     camera.updateMatrixWorld();
@@ -379,15 +767,18 @@ export function makeStage(canvas, camOrOpt = {}) {
     // three.js build the lit materials again without the lookup.
     if (sun.castShadow !== renderer.shadowMap.enabled) sun.castShadow = renderer.shadowMap.enabled;
     renderer.shadowMap.needsUpdate = true;
+    if (taa) { taa.markLate(); taa.jitter(); u.projInv.value.copy(camera.projectionMatrixInverse); }
     renderer.setRenderTarget(sceneRT);
     renderer.clear();
     renderer.render(scene, camera);
+    if (taa) drawTemporal();
     const main = { calls: renderer.info.render.calls, tris: renderer.info.render.triangles };
     composer.render();
     stage.stats = main;
   };
   stage.dispose = () => {
-    if (composer) { for (const p of composer.passes) if (p.dispose) p.dispose(); composer.dispose(); sceneRT.dispose(); sceneRT.depthTexture.dispose(); }
+    if (taaObj) taaObj.dispose();
+    dropChain();
     if (envRT) envRT.dispose();
     pmrem.dispose();
     renderer.dispose();

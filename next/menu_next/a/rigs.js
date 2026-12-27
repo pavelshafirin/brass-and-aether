@@ -183,7 +183,8 @@ export function makeRigs(stage, o = {}) {
     RIG.setTime(now); RIG.setNight(o.night ? o.night() : 0.6);
     let drawn = 0, shadows = 0;
     for (const a of list) {
-      const K = kinds.get(a.key); if (!K || a.hidden || !K.main.length) continue;
+      // (cx: left out while the Codex looks past it at its subject, muster.js)
+      const K = kinds.get(a.key); if (!K || a.hidden || a.cx || !K.main.length) continue;
       const kd = K.kind, B = kd.bound, ds = kd.drawScale || 1;
       _s.center.set(a.x, a.y + B.sphere.y * ds, a.z); _s.radius = B.sphere.r * ds;
       const inView = frustum.intersectsSphere(_s);
@@ -205,9 +206,11 @@ export function makeRigs(stage, o = {}) {
       const c = kd.clips[a.clip] ? a.clip : 'idle', ci = kd.clips[c];
       const ph = a.phase != null ? a.phase : ((now * a.rate / ci.dur + a.seed * 7) % 1);
       const fr = RIG.frameOf(kd, c, ph);
+      // (clip2, mix: a second clip blended over the first, by weight; its phase runs with the clock)
+      const c2 = a.clip2 && a.mix > 0.001 && kd.clips[a.clip2] ? a.clip2 : null, fr2 = c2 ? RIG.frameOf(kd, c2, (now * a.rate / kd.clips[c2].dur + a.seed * 7) % 1) : fr, wb = c2 ? a.mix : 0;
       const fk = K.born ? Math.min(1, (t0 - K.born) / FADE) : 1;
-      if (inView) { K.main[lod].push(a.x, a.y, a.z, a.yaw, fr, fr, 0, a.bits, a.tc, a.op * fk, 1, 0, 0, a.seed, a.ch || null); drawn++; }
-      if (inShadow && fk > 0.5) { K.shad[Math.min(2, lod + 1)].push(a.x, a.y, a.z, a.yaw, fr, fr, 0, a.bits, a.tc, 1, 1, 0, 0, a.seed, a.ch || null); shadows++; }
+      if (inView) { K.main[lod].push(a.x, a.y, a.z, a.yaw, fr, fr2, wb, a.bits, a.tc, a.op * fk, 1, 0, 0, a.seed, a.ch || null); drawn++; }
+      if (inShadow && fk > 0.5) { K.shad[Math.min(2, lod + 1)].push(a.x, a.y, a.z, a.yaw, fr, fr2, wb, a.bits, a.tc, 1, 1, 0, 0, a.seed, a.ch || null); shadows++; }
     }
     let tris = 0, calls = 0, sTris = 0, sCalls = 0;
     for (const K of kinds.values()) if (K.auto && K.has0 && t0 - K.t0 > 6000) drop0(K.key);
@@ -218,14 +221,16 @@ export function makeRigs(stage, o = {}) {
     Object.assign(st, { tris, calls, sTris, sCalls, drawn, shadows, ms: performance.now() - t0 });
   }
   // Make the given kinds ready to draw before they are first seen: each of their batches given one instance out of
-  // sight, the scene's programs for them compiled (off the main thread where the browser can), then one frame drawn
+  // sight, the scene's programs for them compiled at once (compileAsync is no help: Firefox runs it on the main thread
+  // all the same and it froze the page for tens of seconds; warm is called where a short block is acceptable, behind the
+  // loading cover or for a kind the Codex has just asked for), then one frame drawn
   // into a tiny target so their buffers and textures are uploaded. The next update() empties the batches again.
   // (Without it the Codex's first view of the parade stalled for up to two seconds while forty kinds were readied.)
   async function warm(keys, scene, camera) {
     const Ks = keys.map((k) => kinds.get(k)).filter(Boolean); if (!Ks.length) return;
     const fill = () => { for (const K of Ks) for (const b of new Set([...K.main, ...K.shad])) { b.begin(); b.push(0, -500, 0, 0, 0, 0, 0, 0, team(0x3a5a8c), 1, 1, 0, 0, 0, null); b.end(); } };
     const r = stage.renderer; fill();
-    if (r.compileAsync) await r.compileAsync(scene, camera);
+    r.compile(scene, camera);
     fill();
     const rt = new THREE.WebGLRenderTarget(4, 4), prev = r.getRenderTarget();
     r.setRenderTarget(rt); r.render(scene, camera); r.setRenderTarget(prev); rt.dispose();

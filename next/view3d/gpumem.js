@@ -59,7 +59,9 @@ export function gpuMemory(stage, o = {}) {
     if (ob.instanceMatrix) add('geometry (instanced)', '', buf(ob.instanceMatrix));
     for (const m of [].concat(ob.material || [])) {
       for (const k of Object.keys(m)) if (m[k] && m[k].isTexture) tex('textures', k, m[k]);
-      if (m.uniforms) for (const [k, u] of Object.entries(m.uniforms)) if (u && u.value && u.value.isTexture) tex(k === 'uDetA' || k === 'uDetB' ? 'detail layers' : k === 'uBones' ? 'bone textures' : 'textures', k, u.value);
+      // (a material patched in onBeforeCompile keeps its uniforms in userData.U: rig.js's detail arrays and bone
+      // textures. Before, the detail arrays, the largest item, went uncounted in a game)
+      for (const U of [m.uniforms, m.userData && m.userData.U]) if (U) for (const [k, u] of Object.entries(U)) if (u && u.value && u.value.isTexture) tex(k === 'uDetA' || k === 'uDetB' ? 'detail layers' : k === 'uBones' ? 'bone textures' : 'textures', k, u.value);
     }
   });
   for (const [k, t] of Object.entries(o.extra || {})) if (t && t.isTexture) tex(/^uDet/.test(k) ? 'detail layers' : /^uBones/.test(k) ? 'bone textures' : 'textures', k, t);

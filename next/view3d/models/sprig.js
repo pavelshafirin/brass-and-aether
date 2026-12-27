@@ -6,8 +6,8 @@
 // bark-cloth soaked in the owner's dye (worn pale at the folds and edges, the deeper dye of its lining showing at the
 // opening), creased down the back like a folded leaf, a knotted cord trailing from its crown; in the cowl's shadow a head of knotted bark
 // with two deep hollows in which a faint light sits (dim by day, clearer at night) and no other face; long thin twig
-// arms, jointed three times, with long twig fingers; a bone hook in the right hand; a woven basket on its back, a
-// little too big for it, that fills when it carries (coal as dark lumps in the 'carry' clip, aether as a glow: variant
+// arms, jointed three times, with long twig fingers; a bone hook in the right hand; a woven basket on its back (its
+// rim, a band of weavers and the straps dyed like the cowl), a little too big for it, that fills when it carries (coal as dark lumps in the 'carry' clip, aether as a glow: variant
 // 'aether', as the Engineer's).
 //
 // One skin for the body and the wisp (a loft along a curved spine, its rings ridged and twisted into five roots that
@@ -120,10 +120,11 @@ function texel(name, u, v) {
     // the basket's straps over the shoulders and down the back
     const st = Math.min(Math.abs(u - 0.4), Math.abs(u - 0.6)), strap = sm((0.024 - st) / 0.006) * sm((v - 0.62) / 0.02) * sm((0.97 - v) / 0.02);
     const stF = Math.min(Math.abs(u - 0.12), Math.abs(u - 0.88)), sF = sm((0.02 - stF) / 0.006) * sm((v - 0.78) / 0.02) * sm((0.97 - v) / 0.02);
-    const s = Math.max(strap, sF); if (s > 0) { c = mix(c, mix([66, 50, 32], [104, 82, 54], Math.abs(Math.sin(v * 160 + u * 40))), s); h = lerp(h, 0.5, s); }
+    // (dyed bark-cloth bands, as the cowl: pale, with the owner's colour over them)
+    const s = Math.max(strap, sF); if (s > 0) { c = mix(c, mix([170, 160, 146], [212, 204, 190], Math.abs(Math.sin(v * 160 + u * 40))), s); h = lerp(h, 0.5, s); }
     // painted shadow under the mantle and the arms
     c = mul(c, 1 - 0.45 * sm((v - 0.8) / 0.15));
-    return { c, h, t: 0 };
+    return { c, h, t: s };
   }
   if (name === 'head') {
     // the sphere's u: the front at 0.25; v from the bottom (0) to the crown (1). Old pale bark knotted round two knots,
@@ -178,9 +179,14 @@ function texel(name, u, v) {
     const stake = Math.abs((col % 1) - 0.5), over = alt ? wv : wv * 0.7;
     let c = mix([84, 60, 34], [184, 148, 92], over); c = mul(c, stake > 0.42 ? 0.55 : 1);
     c = mul(c, 0.85 + 0.3 * fbm(u * 40, v * 12));
-    if (v > 0.5 && v < 0.62) { const br = Math.abs(Math.sin((u * 60 + v * 30) * PI)); c = mix([70, 50, 30], [170, 136, 86], br); }
+    // (26 Dec, when the ring under units went: the basket is most of what the game camera sees of a Sprig, so the
+    // owner's dye is woven into it: the braided rim and a broad band of dyed weavers round its belly, painted pale so
+    // the colour laid over them stays bright)
+    let t = 0;
+    if (v > 0.24 && v < 0.4) { const e = sm((v - 0.24) / 0.015) * sm((0.4 - v) / 0.015); c = mix(c, mul([214, 204, 188], 0.75 + 0.25 * over), e); t = e; }
+    if (v > 0.5 && v < 0.62) { const br = Math.abs(Math.sin((u * 60 + v * 30) * PI)); c = mix([150, 140, 126], [226, 218, 204], br); t = 1; }
     if (v >= 0.62) c = mul(c, 0.4);
-    return { c, h: over - 0.5, t: 0 };
+    return { c, h: over - 0.5, t };
   }
   if (name === 'leaf') {
     // a leaf: the midrib pale, veins, darker edges; some turned brown (u across, v from the stalk to the tip)
@@ -404,15 +410,17 @@ export function build(K, { lod, options = {} }) {
     for (let i = 0; i < L(lod, 7, 2, 0); i++) { const a = i * 2.4, r = i ? 0.05 : 0; K.mesh(new THREE.IcosahedronGeometry(0.03 - i * 0.0015, 0), coal, { bone: 'load_coal', pos: [Math.cos(a) * r, i ? 0.0 : 0.014, Math.sin(a) * r * 0.75], rot: [a, a * 0.7, 0], label: 'coal' }); }
     K.mesh(new THREE.IcosahedronGeometry(0.048, lod === 0 ? 1 : 0), M.glow(0x8ff0d8, 1.2, { night: 2.4 }), { bone: 'basket', pos: [0, 0.07, 0], scale: [1, 0.8, 0.85], variant: 'aether', label: 'aether' });
   }
-  // the hook: a short handle bound in cord, a curved blade of old bone, in the right hand's fingers
+  // the hook: a short handle bound in cord, a curved blade of old bone, in the right hand's fingers (26 Dec, the
+  // owner: weapons and tools a little bigger and thicker so they read: a quarter larger about the grip, a third thicker)
+  const HK = 1.25, HW = 1.3;
   if (lod < 2) {
     const hb = J.hand_R, hp = [hb[0], hb[1] - 0.035, hb[2]];
-    const hd = loft(THREE, [[0, 0, -0.02], [0, 0.003, 0.03], [0, 0.006, 0.062]].map((p) => [p[0] + hp[0], p[1] + hp[1], p[2] + hp[2]]), () => 0.0065, L(lod, 5, 4), 2, { ref: [1, 0, 0], flip });
+    const hd = loft(THREE, [[0, 0, -0.02], [0, 0.003, 0.03], [0, 0.006, 0.062]].map((p) => [p[0] * HK + hp[0], p[1] * HK + hp[1], p[2] * HK + hp[2]]), () => 0.0065 * HW, L(lod, 5, 4), 2, { ref: [1, 0, 0], flip });
     region(hd.g, R.cord); K.mesh(hd.g, page, { bone: 'hand_R', space: 'model', label: 'hook' });
-    const bl = [[0, 0.006, 0.06], [0, 0.03, 0.09], [0, 0.062, 0.1], [0, 0.088, 0.088], [0, 0.098, 0.062], [0, 0.092, 0.042]].map((p) => [p[0] + hp[0], p[1] + hp[1], p[2] + hp[2]]);
-    const B = loft(THREE, bl, (t) => lerp(0.009, 0.0012, Math.pow(t, 0.8)), L(lod, 5, 3), L(lod, 10, 4), { ref: [1, 0, 0], sx: 0.35, flip });
+    const bl = [[0, 0.006, 0.06], [0, 0.03, 0.09], [0, 0.062, 0.1], [0, 0.088, 0.088], [0, 0.098, 0.062], [0, 0.092, 0.042]].map((p) => [p[0] * HK + hp[0], p[1] * HK + hp[1], p[2] * HK + hp[2]]);
+    const B = loft(THREE, bl, (t) => lerp(0.009 * HW, 0.0012 * HW, Math.pow(t, 0.8)), L(lod, 5, 3), L(lod, 10, 4), { ref: [1, 0, 0], sx: 0.35, flip });
     region(B.g, R.bone); K.mesh(B.g, page, { bone: 'hand_R', space: 'model', label: 'hook' });
-  } else K.mesh(region(new THREE.TorusGeometry(0.045, 0.006, 3, 3, PI), R.bone), page, { bone: 'hand_R', pos: [0, 0.01, 0.08], rot: [0, PI / 2, 0], label: 'hook' });
+  } else K.mesh(region(new THREE.TorusGeometry(0.045 * HK, 0.006 * HW, 3, 3, PI), R.bone), page, { bone: 'hand_R', pos: [0, 0.01, 0.08 * HK], rot: [0, PI / 2, 0], label: 'hook' });
   // the light at the wisp's tip
   if (lod < 2) K.mesh(new THREE.IcosahedronGeometry(0.012, 0), M.glow(0xd8ffb0, 1.4, { night: 2.6 }), { bone: 'wlight', label: 'wisp light' });
   return {};

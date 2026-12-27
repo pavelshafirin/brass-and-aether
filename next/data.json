@@ -261,11 +261,7 @@
    ],
    "hotkey": "W",
    "weapon": "autocannon",
-   "fireOnMove": true,
-   "traits": [
-    "Fires on the move"
-   ],
-   "desc": "Two-legged boiler-driven war machine with twin autocannons that keep firing while it walks, so it can back away and shoot. Thick plate against small arms: it wears down Riflemen, archers, wolves and aircraft, but armour-piercing weapons go through it (Rocketeers, Ironclads, lightning, venom) and Thornspears bring it down. Slow: quicker units can catch it or run rings round it.",
+   "desc": "Two-legged boiler-driven war machine with twin autocannons. Thick plate against small arms: it wears down Riflemen, archers, wolves and aircraft, but armour-piercing weapons go through it (Rocketeers, Ironclads, lightning, venom) and Thornspears bring it down. Slow: quicker units can catch it or run rings round it.",
    "targets": "both",
    "faction": "concord"
   },
@@ -296,11 +292,15 @@
    "requires": [
     "works"
    ],
-   "desc": "Tracked land-battleship. Heavy armour and a shell-firing cannon in a rotating turret whose blast tears up lines of infantry and lighter machines. Needs Rocketeers, heavy beasts or aircraft to stop it: it cannot shoot up. Slow to turn; drives forwards or in reverse, whichever is quicker.",
+   "desc": "Tracked land-battleship. Heavy armour and a shell-firing cannon in a rotating turret that keeps firing while the hull drives, forwards or in reverse; its blast tears up lines of infantry and lighter machines. Needs Rocketeers, heavy beasts or aircraft to stop it: it cannot shoot up. Slow to turn; drives forwards or in reverse, whichever is quicker.",
    "targets": "ground",
    "turn": 1.1,
    "reverse": true,
    "turret": true,
+   "fireOnMove": true,
+   "traits": [
+    "Fires on the move"
+   ],
    "turretTurn": 3.2,
    "faction": "concord",
    "ap": "light",
@@ -766,7 +766,7 @@
    "requires": [
     "mooneyrie"
    ],
-   "desc": "Great moth of the deep wood that lobs balls of witchfire from far away. Long-range siege: its witchfire partly pierces armour and ignores the armour of buildings; strong against buildings, but slow in the air, slow to fire, frail for its cost and unable to hit aircraft: Riflemen that close in bring it down. Hatched at Brood Hollows once the Eyrie has its Moonlit Roost.",
+   "desc": "Great moth of the deep wood that lobs balls of witchfire from far away. Long-range siege: its witchfire partly pierces armour and ignores the armour of buildings; strong against buildings, but slow in the air, slow to fire, frail for its cost and unable to hit aircraft: Riflemen that close in bring it down. Hatched at Brood Hollows once the Skyroot Eyrie has become a Moonlit Eyrie.",
    "faction": "court",
    "ap": "light",
    "antiBuilding": true,
@@ -1555,11 +1555,137 @@
      },
      "cd": 0.4,
      "targets": "ground"
+    },
+    {
+     "name": "Siege Mortars",
+     "module": "mortars",
+     "mode": "lob",
+     "weapon": "mortar",
+     "mount": [
+      -1.95,
+      0.55
+     ],
+     "turret": 1.2,
+     "rest": 3.1416,
+     "range": 21,
+     "minRange": 7,
+     "dmg": 120,
+     "bonus": {
+      "structure": 140
+     },
+     "cd": 7.5,
+     "salvo": 3,
+     "gap": 0.45,
+     "scatter": 0.6,
+     "targets": "ground"
+    },
+    {
+     "name": "Port Broadside Gun",
+     "module": "skirts",
+     "weapon": "broadside",
+     "mount": [
+      -0.55,
+      -1.45
+     ],
+     "dir": -1.5708,
+     "arc": 1.0,
+     "range": 8,
+     "dmg": 55,
+     "splash": 0.6,
+     "bonus": {
+      "mech": 45,
+      "heavy": 35,
+      "beast": 25
+     },
+     "cd": 2.4,
+     "targets": "ground",
+     "ap": "full"
+    },
+    {
+     "name": "Starboard Broadside Gun",
+     "module": "skirts",
+     "weapon": "broadside",
+     "mount": [
+      -0.55,
+      1.45
+     ],
+     "dir": 1.5708,
+     "arc": 1.0,
+     "range": 8,
+     "dmg": 55,
+     "splash": 0.6,
+     "bonus": {
+      "mech": 45,
+      "heavy": 35,
+      "beast": 25
+     },
+     "cd": 2.4,
+     "targets": "ground",
+     "ap": "full"
+    },
+    {
+     "name": "Rocket Racks",
+     "module": "rockets",
+     "mode": "salvo",
+     "weapon": "rocket",
+     "mount": [
+      -0.45,
+      0
+     ],
+     "turret": 1.6,
+     "rest": 0,
+     "range": 16,
+     "minRange": 4,
+     "dmg": 30,
+     "splash": 1.0,
+     "cd": 10,
+     "salvo": 12,
+     "gap": 0.1,
+     "spread": 2.4,
+     "lock": 0.9,
+     "need": 4,
+     "targets": "ground",
+     "ap": "light"
+    },
+    {
+     "name": "Arc Coil",
+     "module": "arc",
+     "mode": "chain",
+     "weapon": "arc",
+     "mount": [
+      -0.35,
+      -0.95
+     ],
+     "range": 6.5,
+     "dmg": 55,
+     "cd": 1.6,
+     "jumps": 5,
+     "jump": 3.2,
+     "falloff": 0.85,
+     "targets": "both",
+     "ap": "full"
     }
    ],
-   "desc": "The Cinder Combine's walking siege engine: a fortress on six iron legs carrying the Great Bombard, a mortar that throws shells the size of a cart at walls twelve tiles away. When it is finished it walks the Causeway to Bellwether Keep and does not stop.",
+   "modules": {
+    "skirts": {
+     "hp": 0.35,
+     "armor": 3
+    },
+    "ward": {
+     "duration": 4,
+     "cooldown": 8
+    },
+    "censer": {
+     "every": 1.6,
+     "radius": 2.6,
+     "duration": 9,
+     "dps": 26,
+     "slow": 0.8
+    }
+   },
+   "desc": "The Cinder Combine's siege engine: a fortress of riveted plate and furnaces on four great track units, carrying the Great Bombard, a siege gun that throws shells the size of a cart at walls twelve tiles away. When it is finished it drives the Causeway to Bellwether Keep and does not stop.",
    "traits": [
-    "Boss: walks the Causeway and cannot be stopped, only destroyed",
+    "Boss: drives the Causeway and cannot be stopped, only destroyed",
     "Armoured like a building: siege weapons hit it at full strength",
     "Great Bombard: long-range shells, double damage to buildings",
     "Autocannon sponsons either side, furnace vents at the prow, a flak battery aft"
@@ -1589,7 +1715,7 @@
    "armoredAsBuilding": true,
    "unpushable": true,
    "rail": true,
-   "desc": "A tracked steam hauler on the Combine's supply roads, carrying parts and powder from its quarries to the Colossus. Each one that gets through makes the machine stronger.",
+   "desc": "A tracked steam hauler on the Combine's supply roads, carrying parts and powder from its quarries to the Colossus. Its cargo is bound for the Cinderworks.",
    "traits": [
     "Unarmed",
     "Keeps to its road: cannot be stopped or pushed, only destroyed"
@@ -2155,10 +2281,10 @@
    "requires": [
     "hollow"
    ],
-   "desc": "Great nests high in a living tree. Lets your Brood Hollows hatch Dusk Owls, Rocs (with a Primal Den) and, after the Moonlit Roost upgrade, Glimmerwings.",
+   "desc": "Great nests high in a living tree. Lets your Brood Hollows hatch Dusk Owls, Rocs (with a Primal Den) and, once it becomes a Moonlit Eyrie, Glimmerwings.",
    "convert": {
     "to": "mooneyrie",
-    "name": "Moonlit Roost",
+    "name": "Moonlit Eyrie",
     "cost": [
      150,
      150
@@ -2464,7 +2590,7 @@
    "detect": 8,
    "buildable": false,
    "hotkey": "",
-   "desc": "A tall optical tower whose spotters are taking the range of Bellwether Keep for the Great Bombard. Left standing long enough, the Colossus opens fire on the Keep's guns from beyond their reach."
+   "desc": "A tall optical tower whose spotters are taking the range of Bellwether Keep."
   },
   "siphon": {
    "name": "Aether Siphon",
@@ -2480,7 +2606,7 @@
    "sight": 8,
    "buildable": false,
    "hotkey": "",
-   "desc": "A drilling rig sunk into a hot aether spring, filling cells for the Colossus's ward. Left to fill them, the machine walks into battle behind a shield that soaks up shells."
+   "desc": "A drilling rig sunk into a hot aether spring, filling cells with aether for the Cinderworks."
   },
   "warcamp": {
    "name": "Forward Camp",
@@ -2496,7 +2622,7 @@
    "sight": 10,
    "buildable": false,
    "hotkey": "",
-   "desc": "A Combine war camp of tents, a field forge and a muster yard. While it stands it gathers a war band, which joins the final attack on the Keep."
+   "desc": "A Combine war camp of tents, a field forge and a muster yard. While it stands it gathers a war band."
   },
   "citadel": {
    "name": "Bellwether Keep",

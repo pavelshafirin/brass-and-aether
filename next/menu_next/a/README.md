@@ -24,21 +24,26 @@ Without WebGL2 (or with `?nogl=1`) the same interface runs over still pictures f
 
 ## Page map
 
-| Key | Page | Place | What the panel does |
-|---|---|---|---|
-| | Home | high over the valley | wordmark, Play (a skirmish at once with the last settings, Enter or P), the six places as a list and as pins on the view; hover leans the view to the place |
-| 1 | Skirmish | the commander's knoll: map table, telescope, bell tent, a flag in your colours | your side (Concord, Court, random), map list with an atlas drawing of each map (from `maps.json`), large map, a map code field (CF, WL-48213), commanders (automaton skill, teams over two seats, handicap, add and remove), warning when alone, Begin battle |
-| 2 | Online | Concord: the telegraph office on the cliff edge; Court: the moonwell | name, host (a room name) or join by code (with the game's code rules); the room itself (code and invite link, mode, seats, map, chat, leave, start) opens on the game page, which keeps the connection |
-| 3 | Co-op | the tunnel cutting, where the Nightrail comes out (a train runs when you arrive) | both missions with their briefing, difficulty with what it means, ally (automaton or a friend, which opens an online room), side, Begin |
-| 4 | Tutorial | the drill yard, a squad marching | the twelve lessons, Begin or Continue |
-| 5 | Codex | every unit and building of `data.json` has a home in the vale (`muster.js`: the Concord's infantry on the parade by the camp, machines in the gun park, aircraft at the mast, buildings along Foundry Lane; the Court's units at the bank and the tree line, its buildings in glades; the Syndicate's trains in the sidings); the camera goes there, close and at eye level, from a side no model or trunk blocks | Basics (controls, the sides, damage), Concord, Court, Syndicate, Buildings (all four owners), Research; a card with cost, health, armour, speed, range, damage, supply, build time from `data.json`, its role, what it beats and what beats it |
-| 6 | Settings | the engineers' workbench, under the lamp | name, view, lighting, health bars, cursor lock, fullscreen, three volumes and music on/off, menu motion (travel or cut), scene detail |
+The menu is a column on the left (the wordmark, six entries, the commander's name and the music); each entry opens
+its panel on the right at once while the camera travels behind it to the entry's place, which is only a backdrop
+(owner's notes of 26 Dec: buttons off the scene and into a plain column, nothing waits for the camera). The subject of
+each place is framed in the middle of what the column and the panel leave open (`ui.focusX()`, used by `main.js`
+`goStop`), at any window size. Everything is sized in rem from a root size that follows the window (`style.css`).
 
-Everywhere: the commander's name is edited where it is shown, in the top bar. Whatever is refused (an empty name, a bad
-map or game code, more commanders than starts, everyone on one team) is said under the control that was used and in
-a toast. There is no public room list to wait on: games are joined by code. Esc goes back (closing a dialog first), `F` swaps allegiance (the light, the flag, the Online place and the
-Skirmish view follow), `M` the music, 1 to 6 and the arrow keys on the home page, arrows in the Codex. The breadcrumb
-names the place; the wordmark returns home.
+| Key | Entry | Place behind it | What the panel does |
+|---|---|---|---|
+| | (home) | the valley from the south, always the Concord's view | nothing: the column alone |
+| 1 | Play | the commander's knoll (Court: the war-glade) | the skirmish lobby: your faction, the commanders (one row each: colour, faction, skill or handicap, team), the maps as thumbnails, the chosen map large with its starts, name, size and players, a map number for the generated map only, Recent battles, Begin battle |
+| 2 | Multiplayer | the telegraph office (Court: the moonwell) | name, host (a room name) or join by code; the room itself opens on the game page (launch.js), in the same lobby layout |
+| 3 | Co-op missions | the tunnel cutting | mission, faction, difficulty, ally (automaton or a friend, which opens an online room), the two commanders with their colours, the briefing, Begin |
+| 4 | Tutorial | the drill yard (Court: the training ring) | the twelve lessons, Begin or Continue |
+| 5 | Codex | the muster's showing places | Basics; Brass Concord; Verdant Court. A faction's tab: its description, then Units, Buildings and Research (only the two playable factions' kinds); a card with the numbers |
+| 6 | Settings | the workshop (Court: the loom) | name, view (3D by default), lighting, health bars, cursor lock, fullscreen, volumes, music, camera travel or cut, time of day, scene detail |
+
+A faction chosen in a lobby swaps the place behind the panel with a short dim (`cams.go(stop, now, { cut: true })`),
+not a flight, and the panel stays up. Seat colours: a seat's own choice, else its seat's colour, else the first free
+one (`ui.js seatColors`, the same rule as the server's `seat_colors`). Once the menu is idle it fetches the battle's
+files (baked models, their detail layers, the scenery's textures) into the browser's cache (`window.PREFETCH`).
 
 ## Interface language and why
 
@@ -50,12 +55,11 @@ names the place; the wordmark returns home.
 * **Dark clear glass, hairlines, one accent.** The panels are 74% ink with a blur, a 1 px rule and a soft shadow,
   no textures, plates or rivets: the scene is the decoration, so the interface does not compete with it. The one
   accent colour is the allegiance's light: lamp brass for the Concord, moon green for the Court.
-* **Panels dock beside their place.** Every stop is composed with its subject in the left part of the frame (the
-  camera's view offset puts the focal point at 36% of the width where a panel is on the right), so nothing that
-  matters is under a panel; the Codex keeps the unit between its list and its card.
+* **Panels stand on the right, the column on the left.** The camera's view offset puts each place's subject in the
+  middle of the open part between them, so nothing that matters is under the interface.
 * **The camera is the transition.** Moving between pages is a short eased flight (1.1 to 3.4 s by distance, rising
   in an arc over long ways), interruptible: a new choice mid-way bends the path from wherever the camera is. Panels
-  come in when the camera is most of the way there. With reduced motion (the system setting, or Settings) the
+  come in at once (a 0.12 s fade), whatever the camera is doing. With reduced motion (the system setting, or Settings) the
   camera cuts behind a 0.15 s dim.
 
 ## Measurements
@@ -71,6 +75,26 @@ kit's town 74, rail 54, valley 34, the remaining demo figures 32). Graphics memo
 `view3d/gpumem.js`, with shared vertex buffers counted once): High 1280x720 about 265 MB, 1920x1080 about 327 MB
 (the frame's multisampled target is 135 MB of it), Medium (`?q=medium`: one 1024 shadow map, no multisampling)
 1280x720 about 180 MB. One shadow map: 2048 on High. Boot about 28 s on a loaded machine with the bake cache warm.
+
+## Start-up
+
+The interface comes first and the scene arrives behind it. `index.html` loads `boot.js`, which needs only `ui.js` and
+`content.js` (no three.js, no models): it reads `data.json` and `maps.json`, puts the column and every panel up over a
+still of the home view at the hour (`stills/home-<hour>.webp`, made by `tools/stills.js`; back from a battle, the frame
+the player left), and only then imports `main.js`, the scene. Until the scene's first frame is drawn the interface's
+scene hooks are quiet stand-ins (`window.MENU_BOOT.api`): every page works, Begin launches a battle (the game's own
+loading screen takes over), and the Codex's text is there; the camera goes to whatever page is open when the scene
+comes, and the still fades out over it. The scene's steps are sliced so the interface keeps answering: the land, the
+street furniture and the merges give the page a frame every 40 ms (`makeLand`, `makeFurnish`, `mergeStaticSliced`),
+and before the first frame every material's program is compiled and linked, and every texture sent, a slice at a time
+(`warmUp` in `main.js`: the link waited for in its slice, since the driver links lazily and the wait otherwise came
+all at once in the first frame). A thin line at the window's foot shows the scene's progress (`.bootbar`).
+
+The menu's own models (the town's, the wood's) are shipped baked in `baked/` (`tools/shipbakes.js`, about 22 MB): a
+first visit reads them instead of baking forty models in the browser; each is used only while its hash matches the
+model files (`baked/manifest.json`), so after editing a model run `node menu_next/a/tools/shipbakes.js` again or that
+model is baked in the browser as before. The console's `boot menu <step> <ms>` lines and `window.BOOT` give the
+timeline; `window.GAPS` every gap between frames over 50 ms.
 
 ## The ground
 
@@ -114,9 +138,9 @@ simulation: Play and every Begin build a launch descriptor (`ui.js` `launch()`: 
 `host` | `join` | `replay`, the name, side, map or map code, computer players with level, faction and team, handicap,
 co-op mission, difficulty and ally, room name, game code, replay id, the stop it came from) and open
 `../../index.html#launch=<JSON>`. There `launch.js` checks every field again, plays the lobby's messages under a
-glass loading screen standing on the frame of the vale the player left (kept in `sessionStorage` `ba_launch_bg`),
+glass loading screen standing on the frame of the menu screen the player left (kept in `sessionStorage` `ba_launch_bg`),
 shows any refusal with the way back, and holds until the battlefield is up. Online rooms live on the game page too
-(an invite link, `#join=CODE`, opens there directly). Return to the Vale and Leave Game come back here with
+(an invite link, `#join=CODE`, opens there directly). Back to the menu and Leave Game come back here with
 `#at=<stop>`. The settings the game has too are kept in its own keys (`ba_name`, `ba_vol`, `ba_vol_ui`,
 `ba_vol_music`, `ba_music`, `ba.view`, `ba.light`, `ba.bars`, `ba_lock`); the menu's own state is `ba_menu_next`.
 Recent battles (Skirmish, beside Begin) lists the replays the game keeps in IndexedDB to watch or save, and opens a

@@ -314,14 +314,14 @@ export function makeBakery(opt = {}) {
   const LAYER_WAIT = 1500;
   const layerReads = new Map(), wanted = new Map(), layerKey = (n, lib) => KIT.canvasSig(n) + '|' + lib;
   async function layersIn(lib) {
-    const names = new Map(); for (const L of KIT.LAYERS) if (L.sig !== null) for (const k of MAPS) if (L[k] && !RIG.PIXELS.has(L[k])) names.set(L[k], L);
+    const names = new Map(); for (const L of KIT.LAYERS) if (L.sig !== null) for (const k of MAPS) if (L[k] && !RIG.PIXELS.has(L[k]) && !RIG.PIXELS_DONE.has(L[k])) names.set(L[k], L);   // (DONE: in the arrays already, let go)
     let timer = null;
     const cap = new Promise((res) => { timer = setTimeout(res, LAYER_WAIT); });
     await Promise.race([cap, Promise.all([...names.keys()].map((n) => {
       const rk = n + '|' + lib;
       // (a layer shipped ready-made and still fresh is not looked for in the cache: it is never written there)
       if (!layerReads.has(rk)) layerReads.set(rk, layerShip(names.get(n)).then((e) => e || idbGet('layers', rk).then((v) => {
-        if (v && v.key === layerKey(n, lib) && v.px && v.px.length === KIT.TS * KIT.TS * 4) { if (!RIG.PIXELS.has(n)) RIG.PIXELS.set(n, v.px); }
+        if (v && v.key === layerKey(n, lib) && v.px && v.px.length === KIT.TS * KIT.TS * 4) { if (!RIG.PIXELS.has(n) && !RIG.PIXELS_DONE.has(n)) RIG.PIXELS.set(n, v.px); }
         else (wanted.get(n) || wanted.set(n, new Set()).get(n)).add(lib);
       })));
       return layerReads.get(rk);
@@ -329,7 +329,7 @@ export function makeBakery(opt = {}) {
     clearTimeout(timer);
   }
   function layersOut(lib) {
-    if (!useIdb) return;
+    if (!useIdb) { RIG.PIXELS_NEW.clear(); RIG.dropPixels(); return; }
     for (const n of RIG.PIXELS_NEW) {
       if (shippedCanvases.has(n)) continue;
       const libs = new Set(wanted.get(n) || []); if (lib) libs.add(lib);
@@ -337,6 +337,7 @@ export function makeBakery(opt = {}) {
       wanted.delete(n);
     }
     RIG.PIXELS_NEW.clear();
+    RIG.dropPixels();   // (saved: what is in the arrays now can be let go, rig.js)
   }
   // ---- shipped layers (view3d/baked/layers/, dev/layers3d.js; see the head of this file)
   let manP = null;
@@ -380,8 +381,13 @@ export function makeBakery(opt = {}) {
     const L = KIT.LAYERS[KIT.layerIndex(name.layer)];
     return layerShip(L).then((e) => {
       if (!e) return null;
-      if (!shipJobs.has(L.name)) shipJobs.set(L.name, decodeAway(L, e));
-      return shipJobs.get(L.name).then((maps) => (maps && maps[name.map]) || null);
+      // (the decoded maps are let go once each of the layer's maps has been asked for: kept here, they held every
+      // shipped layer's pixels for the whole game after rig.js had let go of them, PIXELS_DONE)
+      let job = shipJobs.get(L.name);
+      if (!job) shipJobs.set(L.name, job = { p: decodeAway(L, e), left: MAPS.filter((k) => L[k]).length });
+      if (--job.left <= 0) shipJobs.delete(L.name);
+      // (marked as shipped: rig.js need not keep it for the cache, PIXELS_NEW, so it can let it go once in the arrays)
+      return job.p.then((maps) => { const px = (maps && maps[name.map]) || null; if (px) px.shipped = true; return px; });
     }).catch(() => null);
   }
   // decoded in a bake worker (createImageBitmap and a 2D canvas there), after the unpacking of the kinds on the screen

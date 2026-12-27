@@ -26,8 +26,8 @@ const PI = Math.PI, TAU = PI * 2;
 const TX = -0.08, TZ = 0.06;                      // the tower's axis
 const FH = 0.24, GY = 2.05, R0 = 0.4, R1 = 0.33;  // footing height, gallery floor, shaft radius at foot and head
 const YB = 1.1;                                     // where it is shot through, near ruin
-// (the room and the rail are tall for the keeper, who is drawn as the game's men are, CREW: the rail at his thigh, the
-// room over his head)
+// (the room and the rail are sized for a man as the game draws its men, CREW: the rail at his thigh, the room over his
+// head; no one stands on the gallery, the telescope sweeps by its own clockwork drive)
 const GR = 0.525, RR = 0.3, RH = 0.6;             // gallery radius, room radius and height
 const DX = 0.5, DZ = -0.48;                        // the dynamo house
 
@@ -112,10 +112,12 @@ export function build(K, { lod }) {
 
   // ---- the telescope on its pillar at the rail, sweeping (knocked off at 2)
   K.mesh(K.cyl(0.03, 0.04, 0.48, 6), m.dark, { bone: 'scope', pos: [0, 0.24, GR - 0.14], unless: 'dmg2', label: 'telescope' });
+  // (its clockwork drive: a brass-banded drum at the pillar's foot that walks it round the gallery on a rack)
+  K.mesh(K.cyl(0.065, 0.07, 0.1, L2 ? 6 : 10), m.dark, { bone: 'scope', pos: [0, 0.05, GR - 0.14], unless: 'dmg2', label: 'telescope drive' });
+  if (!L2) K.mesh(K.cyl(0.072, 0.072, 0.02, 10, true), m.brass, { bone: 'scope', pos: [0, 0.085, GR - 0.14], unless: 'dmg2', label: 'telescope drive' });
   K.mesh(K.cyl(0.035, 0.05, 0.5, L2 ? 6 : 10).rotateX(PI / 2 - 0.12), m.brass, { bone: 'scope', pos: [0, 0.52, GR - 0.02], unless: 'dmg2', label: 'telescope' });
   if (!L2) K.mesh(K.cyl(0.052, 0.052, 0.04, 10).rotateX(PI / 2 - 0.12), m.dark, { bone: 'scope', pos: [0, 0.55, GR + 0.2], unless: 'dmg2', label: 'telescope' });
   K.mesh(K.cyl(0.035, 0.05, 0.5, L2 ? 6 : 10).rotateZ(PI / 2), m.brass, { bone: kit, pos: [TX + 0.3, 0.05, TZ + 0.62], rot: [0, 0.5, 0], variant: 'dmg2', label: 'telescope fallen' });
-  C.figS(K, gal, { grow: C.CREW, kind: 'officer', pose: 'keeper', unless: 'dmg4', pos: [TX - 0.25, GY, TZ + 0.3], rot: [0, 0.6, 0], name: 'keeper' });
 
   // ---- the dynamo house: brick, a lean-to of slate with the owner's band, its cable up the shaft
   C.block(K, dyn, { w: 0.58, d: 0.5, h: 0.5, pos: [DX, 0, DZ], strings: [], cornice: false, name: 'dyn', flat: ['front', 'back', 'left', 'right'],

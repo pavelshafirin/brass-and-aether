@@ -316,7 +316,8 @@ export function build(K, { lod }) {
     if (lod < 2) { KB.add(new T.BoxGeometry(0.15, 0.09, 0.012), M.wood(), { pos: [0.06, 0.36, 0.02], rot: [0, 0.5, 0.25], color: C.col(K, 0x5a5c60) }); KB.add(new T.CylinderGeometry(0.01, 0.012, 0.13, 5).rotateZ(PI / 2), M.wood(), { pos: [0.16, 0.4, 0.07], rot: [0, 0.5, 0.25], color: C.col(K, 0x4a3a2a) }); }
     KB.flush({ bone: 'block', label: 'block' });
     K.mesh(new T.SphereGeometry(0.09, L(10, 6, 4), L(7, 5, 3)), M.leather(), { bone: 'haunch', pos: [-0.04, 0.04, -0.02], scale: [1.5, 0.7, 1], color: C.col(K, 0x7a3a2a), label: 'haunch' });
-    K.light({ bone: 'block', pos: [0, 0.5, 0], color: 0xffc070, size: 0.6, day: 0.05, night: 0.6, when: 'work' });
+    K.light({ bone: 'block', pos: [0, 0.5, 0], color: 0xffc070, size: 0.9, day: 0.4, night: 0.8, when: 'work' });   // (n-wing: by day too)
+    K.emit('embers', { bone: 'fire', pos: [0, 0.3, 0], rate: { work: 6, idle: 0 }, life: 1.5, size: [0.015, 0.01], speed: 0.4, spread: 0.2, rise: 0.5, built: [1, 1], unless: 'd35', label: 'embers' });
   }
 
   // ---- damage: smoke and fire from 35%, fire in the cage from 60%, embers in the heap

@@ -1,5 +1,5 @@
 // Clockwork Mite (Brass Concord): the Spider's family in miniature, a tiny riveted steel casing over a spring on four
-// wire legs, one red lens, a stripe of the owner's colour and a small key behind; dropped by the Skywatch Aerostat.
+// wire legs, one red lens, a lid painted in the owner's colour and a small key behind; dropped by the Skywatch Aerostat.
 // It is small enough that only its outline and a glint read, so it is kept cheap. Built on the model contract (MODELS.md). See
 // roster/concord.md, "Clockwork Mite".
 //
@@ -113,10 +113,12 @@ export function build(K, { lod }) {
   K.bone('key', { parent: 'body', pos: [0, 0.02, -0.15] });
   const Bd = C.part(K, 'body', {}, 'body'), on = (b) => C.part(K, b, {}, b);
   const mCase = M.plate({ color: 0x5e6266, rough: 0.5, rep: [1, 1] }), mWire = M.steel({ rough: 0.4 });
-  // the casing: a riveted steel box with a rounded lid over the spring, the owner's colour as a stripe down the lid
+  // the casing: a riveted steel box with a rounded lid over the spring, the lid painted in the owner's colour with a
+  // bare steel spine down its middle (26 Dec: with the ring under units gone, the stripe alone was a few pixels and
+  // the Mite read as a grey speck with a red light; the painted lid is most of what the game camera sees of it)
   Bd.add(C.cbox(K, 0.15, 0.06, 0.22, L2b ? 0 : 0.012), mCase, { pos: [0, -0.005, 0] });
-  Bd.add(K.cyl(0.075, 0.075, 0.2, seg(10, 5), false), mCase, { pos: [0, 0.025, 0], rot: [PI / 2, 0, 0], scale: [1, 0.6, 1] });
-  Bd.add(C.cbox(K, 0.04, 0.012, 0.21, 0), m.platePaint, { pos: [0, 0.07, 0] });
+  Bd.add(K.cyl(0.075, 0.075, 0.2, seg(10, 5), false), m.platePaint, { pos: [0, 0.025, 0], rot: [PI / 2, 0, 0], scale: [1, 0.6, 1] });
+  Bd.add(C.cbox(K, 0.026, 0.012, 0.21, 0), mCase, { pos: [0, 0.07, 0] });
   if (!L2b) for (const sx of [-1, 1]) for (const z of [-0.08, 0, 0.08]) Bd.add(K.ball(0.006, 4, 2), m.brass, { pos: [sx * 0.076, 0.0, z] });
   // the lens in a brass bezel at the front
   Bd.add(K.ball(0.026, seg(8, 4), seg(6, 3)), mEye, { pos: [0, 0.012, 0.115] });

@@ -54,6 +54,8 @@ export function build(K, { lod }) {
   K.bone('ring0', { pos: [0, WY + 0.012, PZ] }); K.bone('ring1', { pos: [0, WY + 0.012, PZ] });
   K.bone('caster', { pos: [0, WY, PZ] });
   K.bone('shaft', { pos: [0, WY, PZ] });
+  // n-wing: the water's moving light, two sheets turning slowly against each other
+  K.bone('shimmer0', { pos: [0, WY + 0.006, PZ] }); K.bone('shimmer1', { pos: [0, WY + 0.009, PZ] });
 
   // ---- the yard and the growth form
   C.yard(K, { bone: 'yard', lightsBone: 'ylights', size: 2.7, lights: 0, door: [0, PZ + PR + CW + 0.05], seed: 41, lod });
@@ -68,7 +70,30 @@ export function build(K, { lod }) {
       const m = c.createRadialGradient(S * 0.42, S * 0.38, 0, S * 0.42, S * 0.38, S * 0.12); m.addColorStop(0, 'rgba(255,255,255,1)'); m.addColorStop(1, 'rgba(255,255,255,0)'); c.fillStyle = m; c.fillRect(0, 0, S, S); },
     height: (c, S) => { const R2 = C.rng(5); c.fillStyle = '#808080'; c.fillRect(0, 0, S, S); for (let i = 0; i < 14; i++) { c.strokeStyle = `rgba(255,255,255,${0.08 + R2() * 0.08})`; c.lineWidth = 2 + R2() * 3; c.beginPath(); c.arc(S / 2 + (R2() - 0.5) * S * 0.3, S / 2 + (R2() - 0.5) * S * 0.3, S * (0.05 + R2() * 0.45), 0, TAU); c.stroke(); } },
   });
-  const waterM = K.M.custom({ name: 'moonwell.water', color: 0x0e1626, emissive: 0x8fb8ff, glow: 0, night: 0.03, rough: 0.06, metal: 0.5, layer: waterL, bump: 0.6, grime: 0, ao: 0.2 });
+  // (n-wing: a deeper blue-green, and lit a little from below by day too: a well of moonlight, not a hole)
+  const waterM = K.M.custom({ name: 'moonwell.water', color: 0x0f1a2c, emissive: 0x8fb8ff, glow: 0, night: 0.04, rough: 0.06, metal: 0.5, layer: waterL, bump: 0.6, grime: 0, ao: 0.2 });
+  // n-wing: the moving light on the water: caustic threads in six-fold turns (so a sixth of a turn a cycle loops),
+  // two sheets turning against each other, glowing faintly by day and clearly at night
+  const shL = K.layer('moonwell.shimmer', { alpha: true, albedo: (c, S) => {
+    c.clearRect(0, 0, S, S); const R2 = C.rng(17); c.translate(S / 2, S / 2); c.lineCap = 'round';
+    // (a caustic net: jittered rounded cells, thin and faint, in six-fold turns so the sheet loops in a sixth)
+    c.lineJoin = 'round';
+    for (let k = 0; k < 6; k++) {
+      c.save(); c.rotate(k / 6 * TAU);
+      for (let j = 0; j < 22; j++) {
+        const rr = S * (0.05 + 0.42 * Math.sqrt(R2())), aa = R2() * TAU / 6, cx = Math.cos(aa) * rr, cy = Math.sin(aa) * rr, cr = S * (0.025 + R2() * 0.03), nv = 5 + Math.floor(R2() * 3);
+        c.strokeStyle = 'rgba(220,236,255,' + (0.1 + R2() * 0.14) + ')'; c.lineWidth = S * (0.002 + R2() * 0.003); c.beginPath();
+        for (let v = 0; v <= nv; v++) { const t = v / nv * TAU, q = cr * (0.75 + 0.5 * ((v * 7919 + j) % 5) / 5); const px = cx + Math.cos(t) * q, py = cy + Math.sin(t) * q; v ? c.lineTo(px, py) : c.moveTo(px, py); }
+        c.stroke();
+      }
+      c.restore();
+    }
+    // fade the threads out toward the rim, where the coping shades the water
+    c.setTransform(1, 0, 0, 1, 0, 0); c.globalCompositeOperation = 'destination-in'; const g = c.createRadialGradient(S / 2, S / 2, S * 0.05, S / 2, S / 2, S / 2); g.addColorStop(0, 'rgba(0,0,0,0.6)'); g.addColorStop(0.3, 'rgba(0,0,0,1)'); g.addColorStop(0.85, 'rgba(0,0,0,0.8)'); g.addColorStop(1, 'rgba(0,0,0,0)'); c.fillStyle = g; c.fillRect(0, 0, S, S); c.globalCompositeOperation = 'source-over';
+  } });
+  const shM = K.M.custom({ name: 'moonwell.shimmer', color: 0xc8dcff, emissive: 0xb8d4ff, glow: 0.1, night: 0.7, alpha: 'blend', layer: shL, side: 'double', rough: 0.2, grime: 0, ao: 0 });
+  K.mesh(new T.CircleGeometry(PR - 0.04, L(32, 20, 10)).rotateX(-PI / 2), shM, { bone: 'shimmer0', label: 'shimmer', shadow: false, unless: 'd20' });
+  if (lod < 2) K.mesh(new T.CircleGeometry(PR * 0.72, L(28, 16)).rotateX(-PI / 2).rotateY(0.5), shM, { bone: 'shimmer1', label: 'shimmer', shadow: false, unless: 'd20' });
   K.mesh(new T.CircleGeometry(PR + 0.02, L(48, 28, 14)).rotateX(-PI / 2), waterM, { bone: 'water', label: 'pool', shadow: false });
   // the darkened water (20% health): a dull skin over it
   K.mesh(new T.CircleGeometry(PR + 0.02, L(48, 28, 14)).rotateX(-PI / 2), K.M.custom({ name: 'moonwell.dark', color: 0x10140e, emissive: 0x2a3a50, glow: 0, night: 0.03, rough: 0.3, grime: 0, ao: 0.3 }), { bone: 'water', pos: [0, 0.004, 0], label: 'pool', variant: 'd80', shadow: false });
@@ -78,9 +103,11 @@ export function build(K, { lod }) {
     // the coping: dry-laid moonstone blocks with carved crescents (LOD 0); one ring with the joints in its colour (LOD 1-2)
     const CB = new C.Batch(K), TB = new C.Batch(K), ms = M.moonstone(), base = C.col(K, C.CPAL.moonstone), cold = C.col(K, 0xa8b8cc);
     const nb = 24, TILT = [5, 17];
-    if (lod === 0) {
+    // (n-wing: the blocks at the game camera's LOD too, a little coarser: a ring with painted joints read as a plain
+    // stone rim)
+    if (lod < 2) {
       for (let i = 0; i < nb; i++) {
-        const a0 = i / nb * TAU + 0.004, a1 = (i + 1) / nb * TAU - 0.004, am = (a0 + a1) / 2, seg = 4;
+        const a0 = i / nb * TAU + 0.006, a1 = (i + 1) / nb * TAU - 0.006, am = (a0 + a1) / 2, seg = lod ? 2 : 4;
         const pos = [], idx = []; const r0 = PR, r1 = PR + CW;
         // a block: an annular sector with softened top edges
         const ring = (r, y) => { const out = []; for (let k = 0; k <= seg; k++) { const a = lerp(a0, a1, k / seg); out.push([Math.sin(a) * r, y, Math.cos(a) * r]); } return out; };
@@ -100,12 +127,12 @@ export function build(K, { lod }) {
           K.mesh(tg, ms, { bone: 'coping', label: 'damage', variant: 'd60' });
         } else CB.raw(g, ms);
         // a carved crescent on the outer face
-        if (i % 2 === 0) { const cg = new T.TorusGeometry(0.03, 0.006, 3, 10, PI * 1.2); CB.add(cg, ms, { pos: [Math.sin(am) * (r1 + 0.002), CH * 0.5, Math.cos(am) * (r1 + 0.002)], rot: [0, am, 0.3], color: C.col(K, 0x8a98b0) }); }
+        if (i % 2 === 0 && lod === 0) { const cg = new T.TorusGeometry(0.03, 0.006, 3, 10, PI * 1.2); CB.add(cg, ms, { pos: [Math.sin(am) * (r1 + 0.002), CH * 0.5, Math.cos(am) * (r1 + 0.002)], rot: [0, am, 0.3], color: C.col(K, 0x8a98b0) }); }
       }
     } else {
-      const g = new T.CylinderGeometry(PR + CW, PR + CW, CH, L(0, 40, 18), 1, true).translate(0, CH / 2, 0); C.paintVC(K, g, (x, y, z) => { const a = Math.atan2(x, z), j = C.fract(a / TAU * nb); return C.mixc(cold, base, 0.7).multiplyScalar(j < 0.04 || j > 0.96 ? 0.6 : 0.95); }); CB.raw(g, ms);
-      const top = new T.RingGeometry(PR, PR + CW, L(0, 40, 18), 1).rotateX(-PI / 2).translate(0, CH, 0); C.paintVC(K, top, (x, y, z) => { const a = Math.atan2(x, z), j = C.fract(a / TAU * nb); return C.mixc(cold, base, 0.7).multiplyScalar(j < 0.04 || j > 0.96 ? 0.6 : 1); }); CB.raw(top, ms);
-      const inner = new T.CylinderGeometry(PR, PR, CH - WY + 0.02, L(0, 32, 14), 1, true).translate(0, WY + (CH - WY) / 2, 0); inner.scale(-1, 1, 1); CB.raw(C.paintVC(K, inner, C.col(K, 0x9aa6b8)) || inner, ms);
+      const g = new T.CylinderGeometry(PR + CW, PR + CW, CH, 18, 1, true).translate(0, CH / 2, 0); C.paintVC(K, g, (x, y, z) => { const a = Math.atan2(x, z), j = C.fract(a / TAU * nb); return C.mixc(cold, base, 0.7).multiplyScalar(j < 0.04 || j > 0.96 ? 0.6 : 0.95); }); CB.raw(g, ms);
+      const top = new T.RingGeometry(PR, PR + CW, 18, 1).rotateX(-PI / 2).translate(0, CH, 0); C.paintVC(K, top, (x, y, z) => { const a = Math.atan2(x, z), j = C.fract(a / TAU * nb); return C.mixc(cold, base, 0.7).multiplyScalar(j < 0.04 || j > 0.96 ? 0.6 : 1); }); CB.raw(top, ms);
+      const inner = new T.CylinderGeometry(PR, PR, CH - WY + 0.02, 14, 1, true).translate(0, WY + (CH - WY) / 2, 0); inner.scale(-1, 1, 1); CB.raw(C.paintVC(K, inner, C.col(K, 0x9aa6b8)) || inner, ms);
     }
     // the mosaic: a band of the owner's moon-glass set into the coping's top course, lit a little from within
     const mos = K.M.custom({ name: 'moonwell.mosaic', color: 0xb8c0c8, team: 0, rough: 0.3, metal: 0.05, grime: 0.2, ao: 0.4 });
@@ -177,9 +204,10 @@ export function build(K, { lod }) {
       const a = k / ns * TAU + 0.2 + C.hash(k, 3) * 0.2, rr = 0.3 + C.hash(k, 4) * 0.1, top = 1.86 + C.hash(k, 5) * 0.1, len = 0.65 + C.hash(k, 6) * 0.45 + (Math.sin(a) < 0 ? 0.25 : 0) - (Math.sin(a) > 0.6 ? 0.2 : 0);
       const pts = []; for (let j = 0; j <= 4; j++) { const t = j / 4, out = Math.sin(Math.min(1, t * 2.2) * PI / 2) * 0.1 - t * t * 0.03; pts.push([Math.cos(a) * (rr + out), top + 0.06 * Math.sin(t * PI) - t * len, Math.sin(a) * (rr + out)]); }
       const tint = C.col(K, [0xa8b890, 0x93a67c, 0xbcc8a4][k % 3]);
-      // every fourth strand is a streamer of the owner's cloth hung in the willow (they go with the thinning)
-      const dyed = k % 2 === 1;
-      (dyed || C.hash(k, 8) < 0.5 ? SB2 : SB).add(C.strip(K, pts, (t) => (dyed ? 0.075 : 0.03) * (1 - t * (dyed ? 0.15 : 0.6)), { side: [-Math.sin(a), 0, Math.cos(a)], steps: L(6, 4, 2), cols: 1 }), dyed ? M.dye('cloth', [1, 4]) : wm, { color: dyed ? C.col(K, 0xffffff) : tint });
+      // every fifth strand is a streamer of the owner's cloth hung in the willow (they go with the thinning; n-wing:
+      // fewer and narrower, so the willows read as trees and not as tents of cloth)
+      const dyed = k % 5 === 2;
+      (dyed || C.hash(k, 8) < 0.5 ? SB2 : SB).add(C.strip(K, pts, (t) => (dyed ? 0.05 : 0.03) * (1 - t * (dyed ? 0.25 : 0.6)), { side: [-Math.sin(a), 0, Math.cos(a)], steps: L(6, 4, 2), cols: 1 }), dyed ? M.dye('cloth', [1, 4]) : wm, { color: dyed ? C.col(K, 0xffffff) : tint });
     }
     SB.flush({ bone: bn, label: 'willow' }); SB2.flush({ bone: bn, label: 'willow', unless: 'd40' });
     // the head: a dome of small leaf sprigs over the limbs
@@ -247,6 +275,23 @@ export function build(K, { lod }) {
     if (lod < 2) { const ferns = []; for (let k = 0; k < 10; k++) { const a = (k + 0.25) / 10 * TAU, r = PR + CW + 0.04; if (Math.cos(a) > 0.9) continue; ferns.push({ p: [Math.sin(a) * r, 0.06, PZ + Math.cos(a) * r], s: 0.16 }); } C.leafCards(K, { bone: 'flowers', items: ferns, species: 'broad', center: [0, 0, PZ], radius: 1.2, seed: 120, lod }); }
   }
 
+  // ---- n-wing: reeds and rushes in clumps at the pool's edge, in the water inside the coping and at its foot outside:
+  // strap blades leaning out, a few brown bulrush heads among them, swaying on the willows' wind
+  {
+    const RB = new C.Batch(K), reedM = K.M.custom({ name: 'moonwell.reed', color: 0xffffff, rough: 0.7, side: 'double', layer: 'rough', bump: 0.3 });
+    const clumps = [[2.3, PR - 0.1, WY], [-2.0, PR - 0.12, WY], [0.95, PR + CW + 0.1, 0], [-1.05, PR + CW + 0.1, 0], [3.0, PR + CW + 0.12, 0], [-2.75, PR - 0.08, WY]].slice(0, L(6, 5, 2));
+    clumps.forEach(([a, r, y0], q) => {
+      const cx = Math.sin(a) * r, cz = PZ + Math.cos(a) * r, n = L(11, 6, 3);
+      for (let k = 0; k < n; k++) {
+        const b = C.hash(k, q) * TAU, lean = 0.12 + C.hash(k, q + 3) * 0.25, h = 0.32 + C.hash(k, q + 5) * 0.3, ox = Math.cos(b) * 0.04, oz = Math.sin(b) * 0.04;
+        const pts = [[cx + ox, y0, cz + oz], [cx + ox + Math.cos(b) * lean * h * 0.4, y0 + h * 0.55, cz + oz + Math.sin(b) * lean * h * 0.4], [cx + ox + Math.cos(b) * lean * h, y0 + h, cz + oz + Math.sin(b) * lean * h]];
+        RB.add(C.strip(K, pts, (t) => 0.012 * (1 - t * 0.85), { side: [-Math.sin(b), 0, Math.cos(b)], steps: L(4, 2, 1), cols: 1 }), reedM, { color: C.col(K, [0x6e8a48, 0x839a56, 0x9aa868][k % 3]).multiplyScalar(0.85 + C.hash(k, 7) * 0.25) });
+        if (k % 4 === 1 && lod < 2) RB.add(new T.CylinderGeometry(0.012, 0.012, 0.07, 5), M.leather(), { pos: [pts[1][0], y0 + h * 0.62, pts[1][2]], rot: [Math.sin(b) * lean, 0, -Math.cos(b) * lean], color: C.col(K, 0x5a3a22) });
+      }
+    });
+    RB.flush({ bone: 'flowers', label: 'reeds' });
+  }
+
   // ---- calling a caster (work): rings spreading over the water, a figure of light rising, a shaft of moonlight
   {
     const rg = M.glow(0xd8ecff, 0.8, 2.6, { color: 0xffffff });
@@ -279,6 +324,7 @@ export function pose(P, clip, phase) {
     B.willowL.scale.setScalar(s(0.7, 0.82)); B.willowR.scale.setScalar(s(0.72, 0.84));
     for (let i = 0; i < MEN.length; i++) { const t = smooth((k - 0.78 - i * 0.012) / 0.08); B['men' + i].position.y = -MEN[i][1] * (1 - t) - 0.02; B['men' + i].scale.setScalar(Math.max(tiny, t > 0 ? 1 : tiny)); }
     B.lilies.scale.setScalar(s(0.86, 0.92)); B.flowers.scale.setScalar(s(0.86, 0.94));
+    B.shimmer0.scale.setScalar(s(0.66, 0.72)); B.shimmer1.scale.setScalar(s(0.68, 0.74));
     // (a light on a bone scaled to nothing still glows, so the orb waits under the ground until it is grown)
     B.orb.scale.setScalar(s(0.92, 1)); if (k < 0.92) B.orb.position.y = -3; B.ylights.scale.setScalar(s(0.93, 1));
     off();
@@ -290,6 +336,8 @@ export function pose(P, clip, phase) {
   B.orb.position.y = ORB[1] + 0.015 * Math.sin(w * 2);
   B.willowL.rotation.z = 0.012 * Math.sin(w * 2); B.willowR.rotation.z = 0.012 * Math.sin(w * 2 + 1.3);
   B.lilies.rotation.y = 0.05 * Math.sin(w);
+  // the water's light turns, a sixth of a turn a cycle (the threads repeat every sixth), the two sheets against each other
+  B.shimmer0.rotation.y = w / 6 * (work ? 2 : 1); B.shimmer1.rotation.y = -w / 6 * (work ? 2 : 1); B.shimmer0.scale.setScalar(1); B.shimmer1.scale.setScalar(1);
   for (const c of d.ribbons) C.clothPose(P, c, phase, 0.5);
   for (const c of d.tornR) C.clothPose(P, c, phase, 0.5);
   for (const c of d.hang || []) C.clothPose(P, c, phase, 0.4);

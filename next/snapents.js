@@ -22,8 +22,18 @@ const SNAPENTS = (function make() {
   // snapshot (ask) and changes no entity until it comes; its events still play.
   function take(m, ask) {
     if (!m.d) {
-      rows = new Map(); later = new Map();
+      // (deltas taken before this whole one may still be waiting for the drawing clock, and the rows are now this
+      // one's: an entity it no longer lists, or one a waiting delta removed, goes with this snapshot or that delta,
+      // which carry its 'die', not with an earlier delta. So `later` is kept, and the gone are noted under this
+      // one's number. Numbers that start over, or none, mean a new stream: nothing waiting belongs to it.)
+      const old = rows, same = m.n != null && n != null && m.n > n;
+      rows = new Map();
       for (const a of m.e) rows.set(a[0], a);
+      if (!same) later = new Map();
+      else {
+        for (const [id, ln] of later) if (ln < m.n - 300) later.delete(id);    // (long applied: about 10 s of snapshots)
+        for (const id of old.keys()) if (!rows.has(id)) later.set(id, m.n);
+      }
       n = m.n ?? null; broken = false;
       return m;
     }
@@ -134,9 +144,10 @@ const SNAPENTS = (function make() {
   // its row in the next waiting snapshot nq (if any), else carried on along its velocity for up to two ticks. In a
   // delta, an entity with no row in nq and not removed by it is where it was: the same as the repeated row a whole
   // snapshot would carry. TAU: 2 pi.
+  // (an angle eased toward another the short way round; a function of its own, not one made per entity per frame)
+  function turn(a, b, f) { let da = b - a; while (da > Math.PI) da -= 2 * Math.PI; while (da < -Math.PI) da += 2 * Math.PI; return a + da * f; }
   function place(e, nq, kR, hz, TAU) {
     const nx = nq ? index(nq) : null, kB = nq ? nq.k : 0;
-    const turn = (a, b, f) => { let da = b - a; while (da > Math.PI) da -= TAU; while (da < -Math.PI) da += TAU; return a + da * f; };
     const b = nx && kB > e.tk ? nx.get(e.id) : null;
     if (b) {
       const f = Math.max(0, Math.min(1, (kR - e.tk) / (kB - e.tk)));

@@ -44,14 +44,45 @@ export const SITE = {
   ring: { x: 32, z: 40 },                                // Tutorial: the training ring
   coopEye: { x: 10, z: -88 },                            // Co-op: the rail cutting seen from the trees across the river
 };
+// The dead land on the Concord's side (deadland.js, ground.js): slag and spoil tips at the cliff's foot and on the
+// ridge beyond the works [x, z, radius, height], stagnant tailings ponds on the valley floor [x, z, radius], and felled
+// timber stacked by the line to go [x, z, yaw]
+export const HEAPS = [[-17.6, -38, 4.6, 3.4], [-19.5, -52, 5.4, 4.4], [-16.8, -63, 3.6, 2.4], [-19.2, -76, 5.8, 4.8], [-18.6, -8, 3.2, 2.0], [-64, -76, 8.5, 6.5], [-55, -86, 6, 4.2]];
+export const PONDS = [[-14.2, -46.5, 2.8], [-15.6, 6, 2.3], [-13.8, 53, 3.2], [-14.6, -86, 3.0]];
+export const TIMBER = [[-13.6, -16, 0.1], [-13.4, 37.5, -0.05], [-13.2, -70, 0.05]];
+// The Codex's two stages (codexstage.js lays their floors, muster.js shows the kinds there): one place for each
+// faction where its every unit and building is met, kept clear by construction (no tree, house, lamp or figure within
+// r, nor in the corridor the camera looks along, up to 26 tiles out). az is the way from the subject to the camera,
+// which stands that way and looks back: from the west-south-west, so the light of every hour (the low sun in the
+// south-west by day, the afterglow in the west at dusk, the stage's own lamps at night) is on the side it sees, and
+// behind the subject lies only the fall of the ground and the far wood. y is the floor's height (codexstage.js).
+// The Concord's: a turntable on the open plateau north of the airfield; the Court's: a moss dais in a glade of its own
+// a little into the wood north of the Grove, open to the river.
+export const STAGES = {
+  concord: { x: -40, z: -63, az: -1.22, r: 6.5, y: 6, where: 'On the proving ground north of the airfield' },
+  court: { x: 15, z: -45, az: -1.22, r: 7, y: 0, where: 'On the moon dais in its glade' },
+};
+// is (x, z) on a stage or in the corridor its camera looks along (r: a margin)
+export function inStage(x, z, r = 0) {
+  for (const s of Object.values(STAGES)) {
+    const dx = x - s.x, dz = z - s.z; if (Math.hypot(dx, dz) < s.r + r) return true;
+    const ux = Math.sin(s.az), uz = Math.cos(s.az), u = dx * ux + dz * uz, v = Math.abs(dx * uz - dz * ux);
+    if (u > 0 && u < 26 && v < 3.2 + u * 0.32 + r) return true;
+  }
+  return false;
+}
 // the clearings those places stand in: [x, z, radius]
 export const COURT_GLADES = [[38, -26, 7.5], [38, 31, 4.6], [32.5, 42.5, 8.2]];   // (the ring's reaches back to where its camera stands)
+// The open way through the wood that the Court's old home view looked along (SITE.courtEye, courtLook) is closed: that
+// view is gone, and from the home view and the Court's places the gap read as a bald patch in the wood, so the trees
+// grow in it now. (?corridor=1 opens it again, to compare.)
+export const COURT_VIEW_OPEN = typeof location !== 'undefined' && new URLSearchParams(location.search).get('corridor') === '1';
 // where the Court's page cameras stand and what they look at (cams.js places them; [x, z, tx, tz]): nothing tall grows
 // at a lens or in the near part of its view
 export const COURT_EYES = (() => { const at = (c, d, side) => [c.x + Math.sin(c.yaw) * d + Math.cos(c.yaw) * side, c.z + Math.cos(c.yaw) * d - Math.sin(c.yaw) * side, c.x, c.z];
   return [at(SITE.warglade, 7.6, 0.9), at(SITE.loom, 4.6, 0.9), [SITE.ring.x + 1.2, SITE.ring.z + 7.5, SITE.ring.x, SITE.ring.z], [SITE.moonwell.x - 3.9, SITE.moonwell.z + 3.5, SITE.moonwell.x, SITE.moonwell.z],
     // (the home view stands higher and sees the ground from further off: its near ten yards kept low)
-    [SITE.courtEye.x, SITE.courtEye.z, SITE.courtLook.x, SITE.courtLook.z, 10]]; })();
+    [SITE.courtEye.x, SITE.courtEye.z, SITE.courtLook.x, SITE.courtLook.z, 10]].slice(0, COURT_VIEW_OPEN ? 99 : -1); })();
 // is (x, z) at a Court page's lens or in the near part of its view (within d of the eye and 50 degrees of its line)
 export function nearCourtLens(x, z, d = 5.5) {
   return COURT_EYES.some(([ex, ez, tx, tz, reach]) => { const dx = x - ex, dz = z - ez, r = Math.hypot(dx, dz); if (r < 1.8) return true; if (r > (reach || d)) return false;
@@ -68,6 +99,7 @@ export const COURT_WAY = [[26.5, 13], [27, 7], [25.8, 1.5], [26.2, -4], [24.8, -
 // the way the Court's home view looks out of the wood: a cone from its eye toward what it looks at, kept clear of
 // trees (narrow at the eye, so the nearest trunks frame the view, opening out over the glades)
 export function courtViewAt(x, z) {
+  if (!COURT_VIEW_OPEN) return { u: -99, v: 99, half: 0 };
   const e = SITE.courtEye, t = SITE.courtLook, dx = t.x - e.x, dz = t.z - e.z, L = Math.hypot(dx, dz), ux = dx / L, uz = dz / L;
   const u = (x - e.x) * ux + (z - e.z) * uz, v = Math.abs(-(x - e.x) * uz + (z - e.z) * ux);
   return { u, v, half: 1.6 + Math.max(0, u) * 0.5 };
@@ -140,4 +172,4 @@ export function inCoopView(x, z, r = 0) {
   return u > 0 && u < L && Math.abs(-(x - e.x) * dz + (z - e.z) * dx) / L < 1.4 + u * 0.2 + r;
 }
 // every place a Court page's camera looks into, for what stands in the wood (forest.js, watchers.js' giants)
-export function inCourtPlace(x, z, r = 0) { return inCourtView(x, z, r) || inCoopView(x, z, r) || COURT_GLADES.some(([gx, gz, gr]) => Math.hypot(x - gx, z - gz) < gr + 2 + r); }
+export function inCourtPlace(x, z, r = 0) { return inStage(x, z, r) || inCourtView(x, z, r) || inCoopView(x, z, r) || COURT_GLADES.some(([gx, gz, gr]) => Math.hypot(x - gx, z - gz) < gr + 2 + r); }

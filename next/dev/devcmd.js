@@ -30,11 +30,23 @@ const nop = () => {};
   ok(g.players[1].coal === 0 + 0 + g.players[1].coal && g.dev_refused === 1, "the computer's seat is refused");
   g.handle_cmd(0, { c: "dev", give: { coal: "1e9" } });
   ok(g.players[0].coal === 1050 + 100000, "a huge gift is capped");
+  const ids = [...g.ents.values()].filter(e => e.kind === "ironclad" && e.owner === 1).map(e => e.id);
+  g.handle_cmd(0, { c: "dev", as: 1, cmd: { c: "amove", ids, x: 600, y: 600 } });
+  ok(ids.every(i => g.ents.get(i).order && g.ents.get(i).order.t === "amove"), "as: the other seat's units take an order given as their seat");
+  g.handle_cmd(0, { c: "dev", as: 1, cmd: { c: "dev", give: { coal: 1000 } } });
+  ok(g.dev_refused === 1, "as: no dev command inside it");
+  g.handle_cmd(0, { c: "dev", ai: false });
+  ok(g.dev_ai_off === true, "ai false: the computer players stand down");
+  g.handle_cmd(0, { c: "dev", ai: true });
+  ok(g.dev_ai_off === false, "ai true: and wake");
 }
 {
   const g = new Game([["A", false, "concord"], ["B", true, "court"]], nop, nop, 1, "CF");
   g.handle_cmd(0, { c: "dev", give: { coal: 1000 } });
   ok(g.players[0].coal === 50 && g.dev_refused === 1, "no flag: refused and counted");
+  const u = [...g.ents.values()].find(e => e.owner === 1 && !e.is_bld);
+  g.handle_cmd(0, { c: "dev", ai: false, as: 1, cmd: { c: "move", ids: [u.id], x: 600, y: 600 } });
+  ok(g.dev_ai_off === false && !(u.order && u.order.t === "move") && g.dev_refused === 2, "no flag: ai and as refused too");
 }
 {
   const g = new Game([["A", false, "concord"], ["B", false, "court"]], nop, nop, 1, "CF", { dev: true });

@@ -411,7 +411,7 @@ html.menu-ready #cine .menu { opacity: 1; }
       <div id="armyBtn" class="qbtn" title="Select your whole army (Z)"><canvas width="48" height="48"></canvas><b>0</b></div>
     </div>
     <div id="hud">
-      <div id="mmWrap"><canvas id="minimap" width="200" height="200"></canvas></div>
+      <div id="mmWrap"><canvas id="minimap" width="200" height="200"></canvas><button id="compass" class="hidden" title="North. Click (or Alt+Backspace): the view's own direction again. Alt+drag turns the view."><svg viewBox="-20 -20 40 40" aria-hidden="true"><circle class="cp-ring" r="17.5"/><circle class="cp-face" r="15"/><g id="compassNeedle"><path class="cp-n" d="M0,-13 L4,0 L-4,0 Z"/><path class="cp-s" d="M0,13 L4,0 L-4,0 Z"/><circle class="cp-pin" r="1.8"/></g></svg></button></div>
       <div id="centre">
         <div id="groups"></div>
         <div id="selinfo"></div>
@@ -453,7 +453,7 @@ html.menu-ready #cine .menu { opacity: 1; }
         <h1 id="overText">Victory</h1>
         <div class="row center">
           <button id="watchBtn" class="dark hidden">Keep Watching</button>
-          <button id="overBtn" class="brass big">Return to the Vale</button>
+          <button id="overBtn" class="brass big">Back to the menu</button>
         </div>
       </div>
     </div>

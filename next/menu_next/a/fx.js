@@ -84,7 +84,7 @@ export function makeGlows() {
       const g = new THREE.BufferGeometry();
       g.setAttribute('position', new THREE.Float32BufferAttribute(P, 3)); g.setAttribute('aC', new THREE.Float32BufferAttribute(C, 4)); g.setAttribute('aS', new THREE.Float32BufferAttribute(S, 2));
       const U = THREE.UniformsUtils.merge([THREE.UniformsLib.fog, { uTime: { value: 0 }, uNight: { value: 0.5 }, uGlow: { value: 0.5 }, uH: { value: 1080 }, uTex: { value: K.tex('glow') } }]);
-      const m = new THREE.ShaderMaterial({ uniforms: U, fog: true, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
+      const m = new THREE.ShaderMaterial({ uniforms: U, fog: true, defines: { MENU_ADDITIVE: 1 }, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
         vertexShader: `attribute vec4 aC; attribute vec2 aS; uniform float uTime, uNight, uGlow, uH; varying vec3 vC; varying float vI, vKind;
           #include <fog_pars_vertex>
           void main(){

@@ -141,7 +141,10 @@ export function build(K, { lod }) {
   K.light({ bone: ground, pos: [LX, 0.5, LZ + LD / 2 + 0.2], color: K.PAL.lamp, size: 0.8, day: 0, night: 0.9, built: [1, 1], label: 'windows' });
   K.light({ bone: look, pos: [OX, OH + 0.95, OZ], color: K.PAL.lamp, size: 0.4, day: 0, night: 0.8, built: [1, 1], unless: 'dmg4', label: 'lookout lantern' });
   for (const z of [0.2, 0.8]) K.emit('muzzle', { bone: gal, pos: [(GX0 + GX1) / 2 - 0.45, 0.62, z], dir: [-1, 0, 0], rate: { research: 1.5, work: 1.5, idle: 0.1 }, built: [1, 1], life: 0.1, size: [0.04, 0.1], label: 'shots' });
-  K.emit('smoke', { bone: ground, pos: [LX - 0.5, E2 + 0.9, LZ - 0.2], rate: 0.6, built: [1, 1], life: 3, size: [0.05, 0.3], speed: 0.1, rise: 0.12 });
+  K.emit('smoke', { bone: ground, pos: [LX - 0.5, E2 + 0.9, LZ - 0.2], rate: { idle: 0.6, work: 1.6, research: 1.6 }, built: [1, 1], life: 3, size: [0.05, 0.3], speed: 0.1, rise: 0.12 });
+  // n-wing: the lodge's windows lit and powder smoke drifting off the gallery while it trains
+  for (const w of ['work', 'research']) K.light({ bone: ground, pos: [LX, 0.5, LZ + LD / 2 + 0.15], color: K.PAL.lamp, size: 1.0, day: 0.4, night: 0.6, when: w, built: [1, 1], label: 'windows lit' });
+  K.emit('smoke', { bone: gal, pos: [(GX0 + GX1) / 2 - 0.6, 0.62, 0.5], area: [0.1, 0.05, 0.4], rate: { research: 2, work: 2, idle: 0 }, built: [1, 1], life: 2.2, size: [0.05, 0.25], speed: 0.1, rise: 0.05, color: 0xd8d4cc, alpha: 0.35, label: 'powder smoke' });
   K.emit('hurtsmoke', { bone: roof, pos: [0.3, 0.4, 0.28], rate: 1.5, life: 3, size: [0.1, 0.5], damage: [0.6, 1] });
   C.plot(K, 'root', { stager: S, size: 3, ground: 'gravel', edge: 'fence', gate: 0.6, gateX: 0.3, edgeBone: kit, flagAt: [0.6, -1.38], name: 'plot' });
   C.ruin(K, 'root', { size: 3, fires: [[LX - 0.3, E2 + 0.2, LZ], [LX + 0.4, E2, LZ + 0.2], [(GX0 + GX1) / 2, GH, 0.5]], floor: [E2 - 0.05, E2 - 0.05, 0.05], name: 'ruin' });

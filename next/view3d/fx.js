@@ -74,7 +74,12 @@ const PR = {
   spray: P_({ tile: TILE.SPRAY, life: [0.5, 0.9], size: [0.25, 0.7], sj: 0.4, g: -8, drag: 1.2, c0: 0xdae6ec, a: 0.85, fout: 0.4, spin: 1 }),
   drop: P_({ tile: TILE.DROP, mode: 1, life: [0.4, 0.8], size: [0.05, 0.04], g: -10, drag: 0.5, c0: 0xd8e8f0, a: 0.9, streak: -0.12, fout: 0.7, flags: 1 }),
   tracer: P_({ tile: TILE.TRACER, mode: 1, life: [0.1, 0.1], size: [0.16, 0.16], c0: 0xffc060, glow: 9, add: 1, streak: 0.03, fout: 0.92 }),
+  // a small-arms round: a hair-thin pale streak about a tile long, flying at something like its real speed, so it is on
+  // screen for two or three frames (the glowing tracer at 45 tiles a second read as a shell from the game's camera)
+  bullet: P_({ tile: TILE.TRACER, mode: 1, life: [0.05, 0.05], size: [0.035, 0.035], c0: 0xffe8c8, glow: 2.2, add: 1, streak: 0.008, fin: 0, fout: 0.7 }),
   shell: P_({ tile: TILE.SHELL, life: [1, 1], size: [0.2, 0.2], c0: 0x2a2826, fout: 1 }),
+  // the Bog Spitter's venom in flight: a small lit glob, dark saturated green (a wet sheen from its glow core)
+  glob: P_({ tile: TILE.SHELL, life: [1, 1], size: [0.2, 0.17], c0: 0x2e6410, a: 1, fout: 1, spin: 4 }),
   hot: P_({ tile: TILE.EMBER, life: [1, 1], size: [0.28, 0.28], c0: 0xffb060, glow: 6, add: 1, fout: 1 }),
   arrow: P_({ tile: TILE.ARROW, mode: 1, life: [1, 1], size: [0.17, 0.17], c0: 0xd8c098, streak: -0.7, fout: 0.85 }),
   thorn: P_({ tile: TILE.THORN, mode: 1, life: [1, 1], size: [0.2, 0.2], c0: 0xa8c060, streak: -0.62, fout: 0.85 }),
@@ -94,12 +99,12 @@ const TRACK_LOOK = {
   snow: { col: [0.8, 0.9, 1.15], a: 0.55, life: 24 }, mud: { col: lin(0x7a6450, 1.4), a: 0.7, life: 30 }, dirt: { col: lin(0x8a7458, 1.5), a: 0.45, life: 20 },
   sand: { col: lin(0xc8b088, 1.9), a: 0.4, life: 16 }, ash: { col: lin(0x6a6460, 1.6), a: 0.5, life: 20 },
 };
-const STORM_H = 17;       // where Call Lightning's bolts start over the ground, tiles: above the top of the game camera's frame (11 began inside it)
+const STORM_H = 9;        // where Call Lightning's bolts start over the ground, tiles (fading out upward: from 17, a white line crossed the whole frame)
                           // (there is no cloud: by day it read as smoke, at night as a dark disc over the units under it)
 const smooth01 = (k) => { k = Math.min(1, Math.max(0, k)); return k * k * (3 - 2 * k); };
 const C = {   // colours used by effects (linear)
   fireHot: lin(0xffe8b0, 8), orange: lin(0xff9a40, 2), fey: lin(0xb8ffb0, 4), feyViolet: lin(0xb8d8ff, 4), witch: lin(0xd0ffb0, 6), aether: lin(0x7fe8ff, 4),
-  acid: lin(0x9cff50, 3), acidLit: lin(0x86c83a), spore: lin(0xf0e0a0), heal: lin(0xa8ffb8, 4), storm: lin(0xc8d8ff, 10), red: lin(0xff4030, 4),
+  acid: lin(0x9cff50, 3), acidLit: lin(0x86c83a), bog: lin(0x3e7414), spore: lin(0xf0e0a0), heal: lin(0xa8ffb8, 4), storm: lin(0xc8d8ff, 10), red: lin(0xff4030, 4),
   steelSpark: lin(0xd8e8ff, 8), mark: lin(0x9ad0ff, 3), brass: lin(0xffc070, 3),
 };
 
@@ -207,7 +212,7 @@ export function makeFx(stage, opts = {}) {
       if (kind === 'metal') { const p = rnd() < 0.5; sc = p ? [rr(0.1, 0.2), 0.02, rr(0.08, 0.16)] : [0.04, rr(0.06, 0.1), 0.04]; c = col && rnd() < 0.4 ? col : lin(pick([0x4d5158, 0x3a3c40, 0x8a6a2c, 0x6a5040])); o = { metal: 0.7, rough: 0.45, bounce: 0.35, hot: rnd() < 0.4 ? 1 : 0 }; }
       // the ground's own: pebbles and torn turf (or clods of snow), in the surface's clod colour and greys
       else if (kind === 'turf') { const tf = rnd() < 0.5; sc = tf ? [rr(0.08, 0.14), rr(0.03, 0.05), rr(0.07, 0.12)] : [rr(0.05, 0.1), rr(0.04, 0.07), rr(0.05, 0.09)]; c = tf && col ? col : lin(pick([0x8f897a, 0x6e6a60, 0x7a7468, 0x5a5048])); o = { bounce: 0.2 }; }
-      else if (kind === 'stone') { sc = [rr(0.07, 0.15), rr(0.05, 0.09), rr(0.06, 0.12)]; c = lin(pick([0x9c5038, 0x8f897a, 0x6e3a2c, 0x7a7468])); o = { bounce: 0.2 }; }
+      else if (kind === 'stone') { sc = [rr(0.07, 0.15), rr(0.05, 0.09), rr(0.06, 0.12)]; c = lin(pick([0x7a5444, 0x7a756a, 0x5e4a40, 0x6a665e])); o = { bounce: 0.2 }; }
       else if (kind === 'wood') { sc = [0.04, rr(0.16, 0.32), 0.04]; c = lin(pick([0x7b5433, 0x5c4733, 0x8a6a44])); o = { bounce: 0.3 }; }
       else if (kind === 'bough') { sc = [0.06, rr(0.3, 0.55), 0.06]; c = lin(pick([0x5c4733, 0x3a2c20])); o = { bounce: 0.15 }; }
       else { sc = [rr(0.05, 0.1), rr(0.04, 0.07), rr(0.05, 0.09)]; c = lin(pick([0x4a3a2a, 0x5a4632, 0x3a2e22])); o = { bounce: 0.15 }; }
@@ -246,7 +251,7 @@ export function makeFx(stage, opts = {}) {
       P.emit(PR.glint, x, y, z, 0, 0, 0, t, 0.5 + size, null);
       if (size > 0.3) smokePuffs(PR.smokeLight, x, y, z, 1 + size * 2, 0.1, t + 0.02, 0.5 + size * 0.5, 0.4);
     } else if (mat === 'stone') {
-      for (let i = 0, m = n(2 + size * 6); i < m; i++) { const d = dir(1), sp = rr(1.5, 4.5); P.emit(PR.chip, x, y, z, d[0] * sp, d[1] * sp, d[2] * sp, t, 0.8 + size, { c0: lin(pick([0x9c5038, 0x8f897a, 0x7a7468])), gy }); }
+      for (let i = 0, m = n(2 + size * 6); i < m; i++) { const d = dir(1), sp = rr(1.5, 4.5); P.emit(PR.chip, x, y, z, d[0] * sp, d[1] * sp, d[2] * sp, t, 0.8 + size, { c0: lin(pick([0x7a5444, 0x7a756a, 0x6a665e])), gy }); }
       smokePuffs(PR.dust, x, y, z, 1 + size * 2, 0.1, t, 0.3 + size * 0.6, 0.2, { c0: lin(0xa09684), c1: lin(0xb0a898) });
       if (size > 0.3) sparks(x, y, z, 2 + size * 3, t);
     } else if (mat === 'wood') {
@@ -355,7 +360,7 @@ export function makeFx(stage, opts = {}) {
   let muzReal = false;     // whether the last muzzleOf came from the model
   function muzzleOf(sh, w, x1, z1, x2, z2) {
     muzReal = false;
-    if (ctx.muzzle && sh) { const m = ctx.muzzle(sh.id != null ? sh.id : sh, w); if (m) { muzReal = true; return m; } }
+    if (ctx.muzzle && sh) { const m = ctx.muzzle(sh.id != null ? sh.id : sh, w, x2, z2); if (m) { muzReal = true; return m; } }
     // riders on a beast's back (hidden, so not drawn: no ent) shoot from its howdah, not from inside its body
     if (!sh || sh.hidden) { const b = carrier(x1, z1); if (b) return [x1 + (x2 - x1) * 0.02, (b.y !== undefined ? b.y : H(b.x, b.z)) + (b.h || heightOf(b.kind)) * 0.92, z1 + (z2 - z1) * 0.02]; }
     const ang = Math.atan2(z2 - z1, x2 - x1), r = sh ? (sh.r || 0.35) : 0.3;
@@ -380,9 +385,9 @@ export function makeFx(stage, opts = {}) {
   }
   const FLAK = new Set(['dreadnought', 'landship', 'colossus', 'gunwagon']);
   const MUZ = {   // muzzle flash: size, light radius, colour
-    rifle: [0.35, 1.2, 0xffc070], gatling: [0.3, 1, 0xffc878], mg: [0.28, 1, 0xffc878], autocannon: [0.5, 1.5, 0xffb860],
+    rifle: [0.17, 0.6, 0xffc070], gatling: [0.2, 0.8, 0xffc878], mg: [0.18, 0.8, 0xffc878], autocannon: [0.36, 1.2, 0xffb860],
     cannon: [1.1, 3, 0xffb050], mortar: [0.9, 2.4, 0xffb050], rocket: [0.45, 1.6, 0xffb060], grenade: [0.4, 1.2, 0xffb060],
-    sniper: [0.4, 1.4, 0xffd890], snipe: [0.7, 2.2, 0xfff0c8],
+    sniper: [0.22, 0.8, 0xffd890], snipe: [0.7, 2.2, 0xfff0c8],
   };
   // A shot's flash, tracer and hit marks follow the shooter's drawn size (view3d/drawscale.js), relative to the
   // 1.15 every unit was drawn at when they were tuned: infantry fire grows with the larger figures, the Ironclad's
@@ -434,19 +439,20 @@ export function makeFx(stage, opts = {}) {
     const sideX = -sa, sideZ = ca;
     switch (w) {
       case 'rifle': {
+        // a rifle's shot is a small, quick thing: a pin of flame at the barrel, a puff of smoke, a hair-thin streak
+        // that crosses in two or three frames, a tick of dust or a spark where it hits (the old glowing tracer, slowed
+        // to 45 tiles a second to be seen, read as a shell, and twenty of them as a light show)
         muzzleFlash(m, w, ang);
-        for (let i = 0, k = n(3); i < k; i++) P.emit(PR.smokeLight, m[0] + ca * 0.1, m[1], m[2] + sa * 0.1, ca * rr(1, 2.2), rr(0, 0.3), sa * rr(1, 2.2), t + i * 0.02, 0.6, { gy: H(m[0], m[2]) });
-        // the round is shown slower than it flies (about 45 tiles a second) so the eye catches it from above
-        const T = Math.max(0.07, d3 / 45), v = toward(d3 / T);
-        emitS(PR.tracer, m[0], m[1], m[2], v[0], v[1], v[2], t, 1, { life: T });
-        impact(hit[0], hit[1], hit[2], tg.mat, 0.25, t + T);
+        for (let i = 0, k = n(2); i < k; i++) P.emit(PR.smokeLight, m[0] + ca * 0.08, m[1], m[2] + sa * 0.08, ca * rr(0.6, 1.4), rr(0, 0.25), sa * rr(0.6, 1.4), t + i * 0.03, 0.3, { gy: H(m[0], m[2]), a: 0.5, life: rr(0.8, 1.3) });
+        const T = Math.max(0.035, d3 / 110), v = toward(d3 / T);
+        emitS(PR.bullet, m[0], m[1], m[2], v[0], v[1], v[2], t, 1, { life: T });
+        impact(hit[0], hit[1], hit[2], tg.mat, 0.1, t + T);
         // the reload (1.3 s): a wisp curling from the barrel while the bolt is worked, the spent case thrown out
         // to the side at about half way, a last thread of smoke as the next round goes in
         if (sh && !sh.isBld && rnd() < Q.mult) {
           const gy = H(m[0], m[2]);
-          for (let i = 0; i < 3; i++) P.emit(PR.smokeLight, m[0] - ca * 0.05, m[1] + 0.02, m[2] - sa * 0.05, ca * 0.1, rr(0.25, 0.45), sa * 0.1, t + 0.15 + i * 0.22, 0.32, { gy, a: 0.35 - i * 0.08 });
-          P.emit(PR.casing, m[0] - ca * 0.25, m[1] - 0.04, m[2] - sa * 0.25, sideX * rr(0.9, 1.4) - ca * 0.3, rr(1.2, 1.8), sideZ * rr(0.9, 1.4) - sa * 0.3, t + 0.55, 0.8, { gy });
-          P.emit(PR.glint, m[0] - ca * 0.25, m[1] - 0.02, m[2] - sa * 0.25, 0, 0, 0, t + 0.55, 0.12, { c0: lin(0xffd890, 3), life: 0.06 });
+          for (let i = 0; i < 2; i++) P.emit(PR.smokeLight, m[0] - ca * 0.05, m[1] + 0.02, m[2] - sa * 0.05, ca * 0.1, rr(0.25, 0.45), sa * 0.1, t + 0.15 + i * 0.3, 0.22, { gy, a: 0.25 - i * 0.08 });
+          P.emit(PR.casing, m[0] - ca * 0.25, m[1] - 0.04, m[2] - sa * 0.25, sideX * rr(0.9, 1.4) - ca * 0.3, rr(1.2, 1.8), sideZ * rr(0.9, 1.4) - sa * 0.3, t + 0.55, 0.6, { gy });
         }
         break;
       }
@@ -467,12 +473,13 @@ export function makeFx(stage, opts = {}) {
           const tk = t + k * 0.06, j = 0.18;
           const hx = hit[0] + (rnd() - 0.5) * j, hy = hit[1] + (rnd() - 0.5) * j * 0.6, hz = hit[2] + (rnd() - 0.5) * j;
           muzzleFlash(m, w, ang, tk);
-          const T = Math.max(0.06, Math.hypot(hx - m[0], hy - m[1], hz - m[2]) / 50), vx = (hx - m[0]) / T, vy = (hy - m[1]) / T, vz = (hz - m[2]) / T;
-          emitS(PR.tracer, m[0], m[1], m[2], vx, vy, vz, tk, 0.9, { life: T });
-          if (rnd() < 0.8 * Q.mult) P.emit(PR.casing, m[0] - ca * 0.15, m[1] - 0.05, m[2] - sa * 0.15, sideX * rr(1.2, 2) - ca * 0.5, rr(1.5, 2.5), sideZ * rr(1.2, 2) - sa * 0.5, tk, 1, { gy: H(m[0], m[2]) });
-          impact(hx, hy, hz, tg.mat, 0.18, tk + T);
+          // (rounds as thin quick streaks, a little warmer than a rifle's: a gun's tracer belt)
+          const T = Math.max(0.04, Math.hypot(hx - m[0], hy - m[1], hz - m[2]) / 90), vx = (hx - m[0]) / T, vy = (hy - m[1]) / T, vz = (hz - m[2]) / T;
+          emitS(PR.bullet, m[0], m[1], m[2], vx, vy, vz, tk, 1.2, { life: T, c0: lin(0xffd8a0, 2.6) });
+          if (rnd() < 0.6 * Q.mult) P.emit(PR.casing, m[0] - ca * 0.15, m[1] - 0.05, m[2] - sa * 0.15, sideX * rr(1.2, 2) - ca * 0.5, rr(1.5, 2.5), sideZ * rr(1.2, 2) - sa * 0.5, tk, 0.8, { gy: H(m[0], m[2]) });
+          impact(hx, hy, hz, tg.mat, 0.1, tk + T);
         }
-        if (rnd() < 0.5) P.emit(PR.smokeLight, m[0], m[1], m[2], ca * 0.8, 0.3, sa * 0.8, t, 0.35, { a: 0.4 });
+        if (rnd() < 0.4) P.emit(PR.smokeLight, m[0], m[1], m[2], ca * 0.8, 0.3, sa * 0.8, t, 0.28, { a: 0.35 });
         break;
       }
       case 'autocannon': {
@@ -490,19 +497,22 @@ export function makeFx(stage, opts = {}) {
           // the model's barrels take turns (ctx.muzzle hands out the next each call); without a model, two offsets
           const tk = t + k * 0.08, real = muzReal, m2 = real ? (k === 0 ? m : ctx.muzzle(sh.id, w) || m) : [m[0] + sideX * (k ? 0.12 : -0.12), m[1], m[2] + sideZ * (k ? 0.12 : -0.12)];
           muzzleFlash(m2, w, ang, tk);
-          const T = 0.11, v = [(hit[0] - m2[0]) / T, (hit[1] - m2[1]) / T, (hit[2] - m2[2]) / T];
-          emitS(PR.tracer, m2[0], m2[1], m2[2], v[0], v[1], v[2], tk, 1.1, { life: T, c0: lin(0xffb060, 9) });
-          P.emit(PR.casing, m2[0] - ca * 0.2, m2[1], m2[2] - sa * 0.2, sideX * (k ? 2 : -2), 2.2, sideZ * (k ? 2 : -2), tk, 1.6, { gy: H(m2[0], m2[2]) });
+          // (a light cannon: a thicker, warmer streak than a rifle's and a small bright burst where it lands, still well
+          // short of a tank shell)
+          const T = Math.max(0.05, Math.hypot(hit[0] - m2[0], hit[2] - m2[2]) / 70), v = [(hit[0] - m2[0]) / T, (hit[1] - m2[1]) / T, (hit[2] - m2[2]) / T];
+          emitS(PR.bullet, m2[0], m2[1], m2[2], v[0], v[1], v[2], tk, 2, { life: T, c0: lin(0xffc890, 3.5), streak: 0.012 });
+          P.emit(PR.casing, m2[0] - ca * 0.2, m2[1], m2[2] - sa * 0.2, sideX * (k ? 2 : -2), 2.2, sideZ * (k ? 2 : -2), tk, 1.3, { gy: H(m2[0], m2[2]) });
           const hx = hit[0] + (rnd() - 0.5) * 0.15, hz = hit[2] + (rnd() - 0.5) * 0.15;
-          flash(hx, hit[1], hz, 0.5, lin(0xffc080, 8), tk + T, 0.06);
-          impact(hx, hit[1], hz, tg.mat || null, 0.35, tk + T);
+          flash(hx, hit[1], hz, 0.35, lin(0xffc080, 6), tk + T, 0.05);
+          impact(hx, hit[1], hz, tg.mat || null, 0.25, tk + T);
           if (!tg.mat) smokePuffs(PR.smoke, hx, hit[1], hz, 1, 0.05, tk + T + 0.03, 0.35, 0.4, { a: 0.5 });
         }
         P.emit(PR.smokeLight, m[0], m[1], m[2], ca * 0.8, 0.3, sa * 0.8, t + 0.05, 0.4, { a: 0.5 });
         break;
       }
-      case 'cannon': {
-        if (sh && sh.kind === 'colossus') { bombard(sh, m, hit, ang, t); break; }
+      case 'broadside': case 'cannon': {
+        // (the Colossus's main gun is the Great Bombard; its broadside guns, a module, fire ordinary cannon shells)
+        if (w === 'cannon' && sh && sh.kind === 'colossus') { bombard(sh, m, hit, ang, t); break; }
         muzzleFlash(m, w, ang);
         // the Landship's main gun rocks the ground under its bow: the blast's shock, no stones
         if (sh && sh.kind === 'landship') groundShock(m[0] + ca * 0.5, m[2] + sa * 0.5, 1.6, t, ang, 0.7, false);
@@ -514,7 +524,7 @@ export function makeFx(stage, opts = {}) {
         P.emit(PR.hot, m[0], m[1], m[2], L.v[0], L.v[1], L.v[2], t, 0.8, { life: T, g: L.g });
         emitS(PR.tracer, m[0], m[1], m[2], L.v[0], L.v[1], L.v[2], t, 1.5, { life: T, g: L.g, c0: lin(0xffa040, 5), streak: 0.03 });
         trailAlong(PR.trail, L.at, T, 0.03, t, 0.5, { a: 0.5, life: 0.7 });
-        const sp = (unitData(sh && sh.kind) || bldData(sh && sh.kind) || {}).splash;
+        const sp = w === 'broadside' ? 0.7 : (unitData(sh && sh.kind) || bldData(sh && sh.kind) || {}).splash;
         // (a tank shell's blast at the game camera: 0.6 to 1.1 tiles by the gun's splash; at 0.35-0.5 it was a spark)
         explosion(hit[0], hit[1], hit[2], Math.max(0.6, (sp || 0.5) * 0.9), { delay: T, crater: (sp || 0) >= 1, mat: tg.mat === 'metal' ? 'metal' : undefined });
         if (tg.mat) impact(hit[0], hit[1], hit[2], tg.mat, 0.8, t + T);
@@ -576,17 +586,18 @@ export function makeFx(stage, opts = {}) {
         // a single sharp crack (one hard star at the muzzle, a ring of smoke round it), and a thin vapour line hanging
         // along the bullet's path that thickens and fades (lit, not glowing: it is air, not light)
         const big = w === 'snipe';
-        P.emit(PR.glint, m[0] + ca * 0.08, m[1], m[2] + sa * 0.08, 0, 0, 0, t, (big ? 0.95 : 0.7) * SS, { c0: lin(0xfff0d0, 8), life: 0.04, rot: ang });
-        P.emit(PR.flash, m[0], m[1], m[2], 0, 0, 0, t, (big ? 0.45 : 0.3) * SS, { c0: lin(0xffd890, 3.5), life: 0.04 });
-        for (let i = 0, k = n(big ? 7 : 5); i < k; i++) { const a = i / k * TAU, sp = rr(0.6, 1); P.emit(PR.smokeLight, m[0] + ca * 0.1, m[1], m[2] + sa * 0.1, ca * 1.2 + Math.cos(a) * sideX * sp, Math.sin(a) * sp * 0.6, sa * 1.2 + Math.cos(a) * sideZ * sp, t, 0.35 * SS, { drag: 5, a: 0.55, life: rr(0.7, 1.1), gy: H(m[0], m[2]) }); }
+        P.emit(PR.glint, m[0] + ca * 0.08, m[1], m[2] + sa * 0.08, 0, 0, 0, t, (big ? 0.95 : 0.4) * SS, { c0: lin(0xfff0d0, big ? 8 : 5), life: 0.04, rot: ang });
+        P.emit(PR.flash, m[0], m[1], m[2], 0, 0, 0, t, (big ? 0.45 : 0.2) * SS, { c0: lin(0xffd890, 3.5), life: 0.04 });
+        for (let i = 0, k = n(big ? 7 : 4); i < k; i++) { const a = i / k * TAU, sp = rr(0.6, 1); P.emit(PR.smokeLight, m[0] + ca * 0.1, m[1], m[2] + sa * 0.1, ca * 1.2 + Math.cos(a) * sideX * sp, Math.sin(a) * sp * 0.6, sa * 1.2 + Math.cos(a) * sideZ * sp, t, 0.35 * SS, { drag: 5, a: 0.55, life: rr(0.7, 1.1), gy: H(m[0], m[2]) }); }
         const T = big ? 0.06 : 0.05;
-        P.emit(PR.vapour, m[0], m[1], m[2], hit[0] - m[0], hit[1] - m[1], hit[2] - m[2], t, (big ? 0.11 : 0.07) * SS, { s1: (big ? 0.32 : 0.22) * SS, life: big ? 1.3 : 0.9 });
-        P.emit(PR.beam, m[0], m[1], m[2], hit[0] - m[0], hit[1] - m[1], hit[2] - m[2], t, (big ? 0.07 : 0.045) * SS, { life: 0.06, c0: lin(0xfff4e0, 3) });
+        // (the plain shot's line hair-thin and gone in about half a second; Snipe's heavier and longer, as an ability)
+        P.emit(PR.vapour, m[0], m[1], m[2], hit[0] - m[0], hit[1] - m[1], hit[2] - m[2], t, (big ? 0.11 : 0.04) * SS, { s1: (big ? 0.32 : 0.12) * SS, life: big ? 1.3 : 0.55, a: big ? 0.42 : 0.3 });
+        P.emit(PR.beam, m[0], m[1], m[2], hit[0] - m[0], hit[1] - m[1], hit[2] - m[2], t, (big ? 0.07 : 0.025) * SS, { life: big ? 0.06 : 0.04, c0: lin(0xfff4e0, big ? 3 : 1.8) });
         const v = toward(d3 / T);
-        emitS(PR.tracer, m[0], m[1], m[2], v[0], v[1], v[2], t, 0.6, { life: T, c0: lin(0xfff0d0, 8), streak: 0.02 });
-        sparks(hit[0], hit[1], hit[2], big ? 10 : 4, t + T, lin(0xffe8c0, 7), big ? 1.2 : 0.9);
+        emitS(big ? PR.tracer : PR.bullet, m[0], m[1], m[2], v[0], v[1], v[2], t, big ? 0.6 : 1.2, big ? { life: T, c0: lin(0xfff0d0, 8), streak: 0.02 } : { life: T, streak: 0.005 });
+        sparks(hit[0], hit[1], hit[2], big ? 10 : 2, t + T, lin(0xffe8c0, 7), big ? 1.2 : 0.8);
         if (big) { flash(hit[0], hit[1], hit[2], 0.55, lin(0xffe0b0, 4), t + T, 0.06); }
-        impact(hit[0], hit[1], hit[2], tg.mat, big ? 0.6 : 0.3, t + T);
+        impact(hit[0], hit[1], hit[2], tg.mat, big ? 0.6 : 0.15, t + T);
         break;
       }
       case 'flame': {
@@ -629,12 +640,12 @@ export function makeFx(stage, opts = {}) {
           // in four frames and was never seen from the game's camera)
           const T = Math.max(0.22, d / (weaver ? 12 : 11)), L = lob(m, [hx, hit[1], hz], T, d * 0.09);
           const stick = tg.ground || tg.mat === 'wood' || tg.mat === 'stone' ? 1.4 : tg.mat === 'metal' ? 0.45 : 0.8;
-          P.emit(weaver || tower ? PR.thorn : PR.arrow, m[0], m[1], m[2], L.v[0], L.v[1], L.v[2], tk, 1.3 * SS, { life: T + stick, g: L.g, stop: T });
-          // a faint pale line behind it, so the eye follows the arrow at the game's zoom
-          if (!weaver && !tower) emitS(PR.tracer, m[0], m[1], m[2], L.v[0], L.v[1], L.v[2], tk, 0.45, { life: T, g: L.g, c0: lin(0xfff4dc, 0.9), streak: 0.05 });
-          if (weaver || tower) trailAlong(PR.mote, L.at, T, 0.03, tk, 0.6, { c0: C.fey, life: 0.4 });
-          else if (rnd() < 0.6) trailAlong(PR.mote, L.at, T, 0.06, tk, 0.4, { c0: lin(0xc8ffa0, 1.5), life: 0.25 });
-          impact(hx, hit[1], hz, tg.mat, 0.18, tk + T);
+          // (an arrow is a thin dark shaft half a tile long with a faint pale line behind it, no glow: wider, with green
+          // motes trailing, a volley read as a light show)
+          P.emit(weaver || tower ? PR.thorn : PR.arrow, m[0], m[1], m[2], L.v[0], L.v[1], L.v[2], tk, (weaver || tower ? 0.85 : 0.75) * SS, { life: T + stick, g: L.g, stop: T, streak: weaver || tower ? -0.48 : -0.5 });
+          if (!weaver && !tower) emitS(PR.bullet, m[0], m[1], m[2], L.v[0], L.v[1], L.v[2], tk, 0.8, { life: T, g: L.g, c0: lin(0xfff4dc, 0.6), streak: 0.04, fout: 0.5 });
+          if (weaver || tower) trailAlong(PR.mote, L.at, T, 0.05, tk, 0.45, { c0: C.fey, life: 0.3 });
+          impact(hx, hit[1], hz, tg.mat, 0.1, tk + T);
           if (tg.mat !== 'metal') for (let i = 0, kk = n0(1.5); i < kk; i++) P.emit(PR.leaf, hx, hit[1], hz, (rnd() - 0.5) * 1.5, rr(0.5, 1.5), (rnd() - 0.5) * 1.5, tk + T, 0.7, { gy: H(hx, hz) });
         }
         break;
@@ -642,14 +653,16 @@ export function makeFx(stage, opts = {}) {
       case 'acid': {
         // the Bog Spitter's venom: a thick gob thrown in a high arc (a dark wet core in a green glow), dripping as it
         // flies; a wet splash where it lands, and on armour a sizzle that lingers
+        // (a compact glob of dark, saturated bog-green: lit like a wet thing, with only a small glow at its heart; the
+        // big additive pale-green ball it was read washed out and far too large)
         const T = Math.max(0.3, d / 9), L = lob(m, hit, T, Math.max(0.8, d * 0.25));
-        P.emit(PR.hot, m[0], m[1], m[2], L.v[0], L.v[1], L.v[2], t, 1.5, { life: T, g: L.g, c0: lin(0x3a6a18, 1), tile: TILE.FIREBALL });
-        P.emit(PR.hot, m[0], m[1], m[2], L.v[0], L.v[1], L.v[2], t, 1, { life: T, g: L.g, c0: C.acid, tile: TILE.FIREBALL });
-        P.emit(PR.glow, m[0], m[1], m[2], L.v[0], L.v[1], L.v[2], t, 1.3, { life: T, g: L.g, c0: lin(0x9cff50, 1.6) });
-        for (let i = 0, k = n(5); i < k; i++) { const dd = dir(0.6); P.emit(PR.drop, m[0], m[1], m[2], dd[0] * 1.2 + L.v[0] * 0.2, dd[1], dd[2] * 1.2 + L.v[2] * 0.2, t, 1.3, { c0: C.acidLit, gy: H(m[0], m[2]) }); }
-        trailAlong(PR.drop, L.at, T, 0.03, t, 1.5, { c0: C.acidLit, life: 0.7 });
-        acidSplash(hit[0], hit[1], hit[2], 0.7, t + T, tg);
-        for (let i = 0, k = n(10); i < k; i++) { const a = rnd() * TAU, sp = rr(1.5, 3); P.emit(PR.drop, hit[0], hit[1], hit[2], Math.cos(a) * sp, rr(1, 2.5), Math.sin(a) * sp, t + T, 1.6, { c0: C.acid, gy: gyT }); }
+        P.emit(PR.glob, m[0], m[1], m[2], L.v[0], L.v[1], L.v[2], t, 1, { life: T, g: L.g });
+        P.emit(PR.hot, m[0], m[1], m[2], L.v[0], L.v[1], L.v[2], t, 0.32, { life: T, g: L.g, c0: lin(0x58c018, 1.6), tile: TILE.FIREBALL });
+        for (let i = 0, k = n(2); i < k; i++) { const dd = dir(0.6); P.emit(PR.drop, m[0], m[1], m[2], dd[0] * 1.2 + L.v[0] * 0.2, dd[1], dd[2] * 1.2 + L.v[2] * 0.2, t, 1, { c0: C.bog, gy: H(m[0], m[2]) }); }
+        // a short wet trail: drips falling off it along the first part of the arc only
+        trailAlong(PR.drop, (ti) => L.at(ti), T, 0.05, t, 1, { c0: C.bog, life: 0.35 });
+        acidSplash(hit[0], hit[1], hit[2], 0.45, t + T, tg);
+        for (let i = 0, k = n(6); i < k; i++) { const a = rnd() * TAU, sp = rr(1.2, 2.4); P.emit(PR.drop, hit[0], hit[1], hit[2], Math.cos(a) * sp, rr(0.8, 2), Math.sin(a) * sp, t + T, 1.1, { c0: C.bog, gy: gyT }); }
         if (tg.mat === 'metal') { const hx = hit[0], hy = hit[1], hz = hit[2];
           addTimed({ t0: t + T, dur: 2.2, rate: 9, fn: (tt, f) => {
             P.emit(PR.steam, hx + (rnd() - 0.5) * 0.5, hy + rr(-0.1, 0.2), hz + (rnd() - 0.5) * 0.5, 0, rr(0.3, 0.6), 0, tt, rr(0.4, 0.7), { c0: lin(0xd0f0a0), c1: lin(0xe8f8d8), a: 0.55 * (1 - f) });
@@ -707,7 +720,7 @@ export function makeFx(stage, opts = {}) {
   function melee(w, sh, m, hit, tg) {
     const t = now + 0.02, [x, y, z] = hit;
     slash(sh, x, y, z, w, t);
-    if (w === 'wrench') { sparks(x, y, z, 4, t, C.steelSpark, 0.6); P.emit(PR.glint, x, y, z, 0, 0, 0, t, 0.4, { c0: lin(0xc8e0ff, 6) }); return; }
+    if (w === 'wrench') { sparks(x, y, z, 3, t, C.steelSpark, 0.5); P.emit(PR.glint, x, y, z, 0, 0, 0, t, 0.25, { c0: lin(0xc8e0ff, 4) }); return; }
     if (w === 'sting') {
       // the hornets' spear: nine stings, one after another at its point, each a pinprick of light where it goes in
       // (sparks off armour, a puff off anything else) after a short dark dart down the line of the dive; no projectile
@@ -794,10 +807,11 @@ export function makeFx(stage, opts = {}) {
   }
   function acidSplash(x, y, z, size, t, tg) {
     const gy = H(x, z);
-    for (let i = 0, k = n(8); i < k; i++) { const d = dir(0.8), sp = rr(1.2, 3); P.emit(PR.drop, x, y, z, d[0] * sp, d[1] * sp * 1.2, d[2] * sp, t, 1.2, { c0: C.acidLit, gy }); }
-    for (let i = 0, k = n(3); i < k; i++) P.emit(PR.steam, x + (rnd() - 0.5) * 0.3, y, z + (rnd() - 0.5) * 0.3, 0, 0.4, 0, t + 0.05 + rnd() * 0.3, 0.6, { c0: lin(0xd8f0a0), c1: lin(0xe8f8c8), a: 0.5, gy });
-    flash(x, y, z, 0.5, lin(0xb0ff60, 5), t, 0.08);
-    pool(x, z, 1.4, lin(0x80ff40, 0.6), 0.4, t, gy);
+    // (a small wet splash: dark green drops, a wisp of fume, a brief green flash the size of the glob)
+    for (let i = 0, k = n(5 + size * 4); i < k; i++) { const d = dir(0.8), sp = rr(1.2, 3) * (0.5 + size * 0.7); P.emit(PR.drop, x, y, z, d[0] * sp, d[1] * sp * 1.2, d[2] * sp, t, 1, { c0: rnd() < 0.6 ? C.bog : C.acidLit, gy }); }
+    for (let i = 0, k = n(2); i < k; i++) P.emit(PR.steam, x + (rnd() - 0.5) * 0.25, y, z + (rnd() - 0.5) * 0.25, 0, 0.4, 0, t + 0.05 + rnd() * 0.3, 0.4, { c0: lin(0xb8d890), c1: lin(0xd0e4b8), a: 0.35, gy });
+    flash(x, y, z, 0.3 + size * 0.3, lin(0x70d020, 3), t, 0.06);
+    pool(x, z, 0.6 + size, lin(0x60c020, 0.45), 0.3, t, gy);
     if (!tg || tg.ground || !tg.mat) DC.add(DTILE.ACID, x, z, rr(0.6, 0.9), rnd() * TAU, t, 9, { glow: 0.5, glowT: 3, glowC: lin(0x90ff40), fout: 3 });
     // on a body on the ground, what runs off it pools at its feet now and then (smaller, a little later): in a fight
     // nearly every gob hits a unit, and the venom never showed on the ground
@@ -953,66 +967,44 @@ export function makeFx(stage, opts = {}) {
   // (white-blue, the colour of a real strike: the glow and its dark edge were violet, and on snow by day, where the
   // white core and glow vanish into the ground, the violet edge band was all that showed: the bolt read violet)
   const BOLT_EDGE = lin(0x1c2534), BOLT_CORE = lin(0xf6f9ff, 6), BOLT_AFTER = lin(0xdce6ff, 1.6), BOLT_GLOW = lin(0x9cb8ff, 0.75);
-  let litT = -9, litK = 0;   // the last strike on screen and how hard it lights the scene (see boltLight)
-  function lightningBolt(x, z, k, t = now) {
+  function lightningBolt(x, z, k, t = now, r = 1.5) {
+    // Restrained (the owner: "much less prominent, I don't want it to take the whole screen"): a thin sharp bolt that
+    // comes down out of the air over the storm, brightest near the ground and fading out upward, so the eye reads where
+    // it strikes and not a line across the screen; its forks stay inside the storm's circle; a brief small flash and
+    // a spark or two where it lands. No light over the whole scene, no shake, no wide glow: the units under it stay
+    // readable, and two or three storms at once stay calm.
     const gy = H(x, z), top = gy + STORM_H, nk = shared.uNight.value;
     const beam = (a, b, w, c, t1, life, fout) => P.emit(PR.beam, a[0], a[1], a[2], b[0] - a[0], b[1] - a[1], b[2] - a[2], t1, w, { c0: c, life, fout });
-    // the channel and its afterimage: the core (held 0.055 s), a dimmer core lingering 0.25 s, the wide glow over both
-    // (at night the bloom swells the core: it is drawn a little narrower and dimmer there to stay a line)
-    const cw = 4.5 - 1.2 * nk, core = BOLT_CORE.map((v) => v * (1 - 0.35 * nk));
-    // (by day over bright ground, snow most of all, a white line added to white ground vanishes: a narrow dark
-    // blue-grey band is laid under the core, lit like smoke, so the core has an edge to stand against; none at night.
-    // Narrow: thirteen times the core's width it lay over the snow as a broad violet smear)
-    const sn = surfaceAt(x, z) === 'snow', da = (sn ? 0.5 : 0.16) * (1 - nk);
-    const seg = (a, b, w, t1) => {
-      if (da > 0.01) P.emit(PR.beam, a[0], a[1], a[2], b[0] - a[0], b[1] - a[1], b[2] - a[2], t1, 7 * w, { c0: BOLT_EDGE, a: da, add: 0, life: 0.2, fout: 0.3 });
-      beam(a, b, cw * w, core, t1, 0.055, 0.85);
-      beam(a, b, 3.2 * w, BOLT_AFTER, t1 + 0.04, 0.25, 0);
-      beam(a, b, 15 * w, BOLT_GLOW, t1, 0.16, 0.2);
-      beam(a, b, cw * 0.8 * w, core, t1 + 0.11, 0.04, 0.8);   // (the re-strike down the same channel)
+    // the channel: a narrow core (held 0.05 s), a dimmer afterimage, a narrow soft glow; and the re-strike. Each part's
+    // brightness falls off with height (f: 1 at the ground, 0 at the top)
+    const cw = 2.2 - 0.5 * nk, core = BOLT_CORE.map((v) => v * (0.8 - 0.3 * nk));
+    const sn = surfaceAt(x, z) === 'snow', da = (sn ? 0.35 : 0.12) * (1 - nk);
+    const seg = (a, b, w, t1, f) => {
+      const c = core.map((v) => v * (0.25 + 0.75 * f)), g = BOLT_GLOW.map((v) => v * 0.5 * f);
+      if (da > 0.01 && f > 0.3) P.emit(PR.beam, a[0], a[1], a[2], b[0] - a[0], b[1] - a[1], b[2] - a[2], t1, 4 * w, { c0: BOLT_EDGE, a: da * f, add: 0, life: 0.15, fout: 0.3 });
+      beam(a, b, cw * w, c, t1, 0.05, 0.85);
+      beam(a, b, 1.4 * w, BOLT_AFTER.map((v) => v * 0.6 * f), t1 + 0.04, 0.18, 0);
+      beam(a, b, 4 * w, g, t1, 0.1, 0.2);
+      beam(a, b, cw * 0.8 * w, c, t1 + 0.11, 0.035, 0.8);   // (the re-strike down the same channel)
     };
-    // a few large jags give the bolt its shape (fourteen small ones made a wobbling thread), smaller ones on top
-    const path = (a, b, steps, jit) => { const pts = [a]; let ox = 0, oz = 0; for (let i = 1; i < steps; i++) { const f = i / steps; ox += (rnd() - 0.5) * jit; oz += (rnd() - 0.5) * jit; ox *= 0.8; oz *= 0.8; pts.push([a[0] + (b[0] - a[0]) * f + ox, a[1] + (b[1] - a[1]) * f + (rnd() - 0.5) * 0.3, a[2] + (b[2] - a[2]) * f + oz]); } pts.push(b); return pts; };
-    const w0 = k ? 0.85 : 1;
-    const pts = path([x + (rnd() - 0.5) * 4, top, z + (rnd() - 0.5) * 4], [x, gy + 0.02, z], 12, 1.6);
-    for (let i = 0; i + 1 < pts.length; i++) seg(pts[i], pts[i + 1], w0, t);
-    // forks: one strong one off the middle that dies short of the ground, two thin ones lower down
-    for (let f = 0; f < 3; f++) {
-      const i0 = f ? 8 + Math.floor(rnd() * 3) : 5 + Math.floor(rnd() * 3), a = pts[i0], len = f ? rr(1.2, 2.2) : rr(2.5, 4);
-      // (spread mostly sideways: the game's camera looks down, so a fork's drop hardly shows)
-      const ang = rnd() * TAU, b = [a[0] + Math.cos(ang) * len * 0.9, Math.max(gy + 0.6, a[1] - len * 0.7), a[2] + Math.sin(ang) * len * 0.9];
-      const br = path(a, b, f ? 3 : 5, 0.6);
-      for (let i = 0; i + 1 < br.length; i++) seg(br[i], br[i + 1], w0 * (f ? 0.4 : 0.6) * (1 - i / (br.length + 1)), t);
-    }
-    // where it lands: a hard white flash and a glint, a bright pool of light on the ground, a wash of cold light over
-    // the bodies round it, sparks and earth, a scorch that glows blue-white a moment and fades in five seconds (a
-    // storm strikes five times: longer marks piled up into a black blot)
-    flash(x, gy + 0.35, z, k ? 1.4 : 1.9, lin(0xf0f0ff, 4), t, 0.07);
-    P.emit(PR.glint, x, gy + 0.3, z, 0, 0, 0, t, k ? 1.6 : 2.2, { c0: lin(0xffffff, 6), life: 0.06, rot: rnd() * TAU });
-    // (the light on the ground is a small hot spot and a thin ring of it racing out: a pool five tiles wide read as a
-    // flat white disc dropped on the field; the wide wash comes from the scene's own light, boltLight)
-    P.emit(PR.pool, x, gy + 0.04, z, 0, 0, 0, t, k ? 1.6 : 2.2, { c0: lin(0xd8e4ff, 2.2 - 1 * nk), life: 0.08, gy, fout: 0.5 });
-    pool(x, z, k ? 2 : 2.8, lin(0xb4c8ff, 1.1), 0.22, t + 0.04, gy);
-    P.emit(PR.ringGlow, x, gy + 0.05, z, 0, 0, 0, t, 1, { tile: TILE.RING, s0: 0.4, s1: k ? 3.4 : 4.4, life: 0.18, c0: lin(0xc8d8ff, 0.95 - 0.4 * nk), glow: 0, fout: 0.2 });
-    P.emit(PR.glow, x, gy + 0.6, z, 0, 0, 0, t, k ? 2 : 2.6, { c0: lin(0xc0d0ff, 0.5 + 0.3 * nk), life: 0.07 });
-    P.emit(PR.glow, x, gy + 0.6, z, 0, 0, 0, t + 0.11, k ? 1.7 : 2.2, { c0: lin(0xc0d0ff, 0.3 + 0.2 * nk), life: 0.05 });
-    sparks(x, gy + 0.1, z, k ? 10 : 16, t, lin(0xe0e4ff, 9), 1.3);
-    groundBurst(x, z, k ? 0.4 : 0.7, t);
-    DC.add(DTILE.SCORCH3, x, z, k ? 1 : 1.4, rnd() * TAU, t, 5, { glow: 1, glowT: 1, glowC: lin(0x90b0ff), alpha: 0.8, fout: 3.5 });
-    if (!k) shake(x, gy, z, 0.05);
-    // the scene lit by it (boltLight): the sky light flares for the strike's frames, hardest at night; only for a strike
-    // in or near the frame (one off screen does not light what is on it)
-    const cam = shared.cam;
-    if (cam) { v3.set(x, gy + 1, z).project(cam); const off = Math.max(Math.abs(v3.x), Math.abs(v3.y)); if (v3.z < 1 && off < 1.6) { litT = t; litK = Math.max(now - litT < 0.2 ? litK : 0, (k ? 0.7 : 1) * clamp((1.6 - off) / 0.6)); } }
-  }
-  // the light of a strike on the whole scene: the stage's sky light (its hemisphere light) brightened for the strike's
-  // three frames and its re-strike, then back; the units and ground near the strike get the pool and wash above too
-  function boltLight() {
-    const L = stage.light, hemi = stage.hemi; if (!L || !hemi) return;
-    const age = now - litT;
-    if (age < 0 || age > 0.3) { if (litK) { hemi.intensity = L.hemiI; litK = 0; } return; }
-    const nk = shared.uNight.value, pulse = (age < 0.06 ? 1 : Math.exp(-(age - 0.06) * 30)) + (age > 0.11 && age < 0.15 ? 0.6 : 0);
-    hemi.intensity = L.hemiI * (1 + litK * pulse * (0.9 + 2.6 * nk));
+    const path = (a, b, steps, jit) => { const pts = [a]; let ox = 0, oz = 0; for (let i = 1; i < steps; i++) { const f = i / steps; ox += (rnd() - 0.5) * jit; oz += (rnd() - 0.5) * jit; ox *= 0.8; oz *= 0.8; pts.push([a[0] + (b[0] - a[0]) * f + ox, a[1] + (b[1] - a[1]) * f + (rnd() - 0.5) * 0.2, a[2] + (b[2] - a[2]) * f + oz]); } pts.push(b); return pts; };
+    const w0 = k ? 0.8 : 1;
+    const pts = path([x + (rnd() - 0.5) * r * 0.6, top, z + (rnd() - 0.5) * r * 0.6], [x, gy + 0.02, z], 10, 0.6);
+    const fh = (p) => clamp(1 - (p[1] - gy) / STORM_H);
+    for (let i = 0; i + 1 < pts.length; i++) seg(pts[i], pts[i + 1], w0, t, Math.pow(fh(pts[i]), 1.5));
+    // one short fork low down, kept inside the storm's circle
+    { const i0 = 6 + Math.floor(rnd() * 2), a = pts[i0], len = rr(0.4, 0.8) * r, ang = rnd() * TAU;
+      const bx = x + (a[0] - x) * 0.5 + Math.cos(ang) * len * 0.7, bz = z + (a[2] - z) * 0.5 + Math.sin(ang) * len * 0.7;
+      const br = path(a, [bx, Math.max(gy + 0.5, a[1] - len * 0.8), bz], 3, 0.3);
+      for (let i = 0; i + 1 < br.length; i++) seg(br[i], br[i + 1], w0 * 0.45 * (1 - i / (br.length + 1)), t, Math.pow(fh(br[i]), 1.5) * 0.7); }
+    // where it lands: a brief small flash, a small cold spot of light on the ground (within the storm), a thin ring
+    // racing to the storm's edge, a spark or two, a scorch that fades in a few seconds
+    flash(x, gy + 0.3, z, k ? 0.6 : 0.8, lin(0xf0f0ff, 3), t, 0.06);
+    P.emit(PR.pool, x, gy + 0.04, z, 0, 0, 0, t, Math.min(1.1, r * 0.75), { c0: lin(0xd8e4ff, 1.1 - 0.5 * nk), life: 0.08, gy, fout: 0.5 });
+    P.emit(PR.ringGlow, x, gy + 0.05, z, 0, 0, 0, t, 1, { tile: TILE.RING, s0: 0.3, s1: Math.min(1.6, r * 1.05), life: 0.16, c0: lin(0xc8d8ff, 0.5 - 0.25 * nk), glow: 0, fout: 0.2 });
+    sparks(x, gy + 0.1, z, k ? 3 : 5, t, lin(0xe0e4ff, 6), 0.8);
+    groundBurst(x, z, k ? 0.2 : 0.3, t);
+    DC.add(DTILE.SCORCH3, x, z, k ? 0.6 : 0.8, rnd() * TAU, t, 4, { glow: 0.5, glowT: 0.6, glowC: lin(0x90b0ff), alpha: 0.6, fout: 3 });
   }
   function healBeam(a, b, t = now) {
     if (!a || !b) return;
@@ -1216,8 +1208,9 @@ export function makeFx(stage, opts = {}) {
     },
     bolt(ev) {
       const [, px, py, k] = ev, x = px / PX, z = py / PX;
-      for (const s of storms) if (Math.hypot(s.x - x, s.z - z) <= s.r + 0.2) s.boltT = now;
-      if (visible(x, z)) lightningBolt(x, z, k);
+      let rr0 = 1.5;
+      for (const s of storms) if (Math.hypot(s.x - x, s.z - z) <= s.r + 0.2) { s.boltT = now; rr0 = s.r; }
+      if (visible(x, z)) lightningBolt(x, z, k, now, rr0);
     },
     heal(ev) { const a = ent(ev[1]), b = ent(ev[2]); if (a && b && visible(b.x, b.z)) healBeam(a, b); },
     chain(ev) { const [, px1, py1, px2, py2] = ev, x1 = px1 / PX, z1 = py1 / PX, x2 = px2 / PX, z2 = py2 / PX; arc([x1, H(x1, z1) + 0.5, z1], [x2, H(x2, z2) + 0.45, z2]); },
@@ -1378,8 +1371,9 @@ export function makeFx(stage, opts = {}) {
       heavyLanding(lx, lz, lgy, r * 1.6, now + tl, face, true);
       for (let i = 0, k = n(20); i < k; i++) { const d = dir(1); P.emit(PR.ember, lx + d[0], lgy + 1, lz + d[2], d[0] * 2, d[1] * 2, d[2] * 2, now + tl + rnd(), 1.3); }
       wreck(lx, lz, r * 3, 80, face, now + tl, 1.2, 'beast');
-      // (it lies a minute, then sinks: before, it began to sink at 1.6 s, before its clip had even brought it down)
-      return { sink: [60, 20], wreck: true, hold: 80 };
+      // (it lies a while after its fall, then sinks: a minute was too long a wall in the middle of the fight; before
+      // that it began to sink at 1.6 s, before its clip had even brought it down)
+      return { sink: [tl + 1, 2.5], wreck: true, hold: 80 };
     }
     if (kind === 'dreadnought' && sdIds.has(o.id)) {
       // blown up by its own Self-Destruct (selfDestruct() has drawn the blast): what is left of the hull falls
@@ -1397,7 +1391,7 @@ export function makeFx(stage, opts = {}) {
         P.emit(PR.smoke, x + (rnd() - 0.5) * r, gy + 0.6, z + (rnd() - 0.5) * r, 0, rr(1.6, 2.6), 0, tt, rr(2, 3) * (1 - f * 0.4), { gy, flags: 20, a: 0.8, life: rr(4, 6), c0: lin(0x2a2622), c1: lin(0x5a5650) });
         if (f < 0.5 && rnd() < 0.6) P.emit(PR.flame, x + (rnd() - 0.5) * r * 1.2, gy + 0.1, z + (rnd() - 0.5) * r * 1.2, 0, 0, 0, tt, rr(2, 3) * (1 - f), { gy });
       } });
-      return { sink: [41, 4], wreck: true, hold: 45 };
+      return { sink: [T + 1, 2], wreck: true, hold: 45 };
     }
     if (tg.includes('mech')) {
       // a machine: its boiler bursts (steam and a flash of fire), bolts and plates fly, it leaves a smoking wreck
@@ -1413,10 +1407,14 @@ export function makeFx(stage, opts = {}) {
         heavyLanding(x, z, gy, r, now + T, face, false);
         const hold = tg.includes('heavy') ? 40 : 30;
         wreck(x, z, r * 2.6, hold, face, now + T, 1);
-        return { sink: [hold - 4, 4], wreck: true, hold };
+        // (the hull lies a few seconds and goes into the ground; its scorch and oil stay: a wreck that units walked
+        // through for half a minute was in the way of the fight)
+        return { sink: [T + 1, 2], wreck: true, hold };
       }
       wreck(x, z, r * 2.6, tg.includes('heavy') ? 40 : 25, face, now + 0.1, r);
-      return { sink: [tg.includes('heavy') ? 20 : 12, 6], wreck: true, hold: tg.includes('heavy') ? 40 : 25 };
+      // (the burnt-out hull is gone into the ground within 3.5 s of the death: standing 12 to 20 s, units walked
+      // through it; its scorch and oil stay)
+      return { sink: [1.5, 2], wreck: true, hold: tg.includes('heavy') ? 40 : 25 };
     }
     // a creature or a soldier: no gore, but a clear beat. It falls (the death clip): a kick of dust where the body
     // lands, thrown out to the side it falls to; a soldier drops his weapon, which tumbles and lies there until the
@@ -1434,7 +1432,8 @@ export function makeFx(stage, opts = {}) {
     }
     for (let i = 0, m = n(3 + r * 4); i < m; i++) { const [ax, az] = flat(), sp = rr(1, 2.5); P.emit(PR.clod, x + sx0 * r * 0.5, gy + 0.05, z + sz0 * r * 0.5, ax * sp, rr(1.2, 2.6), az * sp, now + tl, 0.8, { c0: G.clod, gy }); }
     // (the body lies this long, then fades over 2 s: before, it faded at 2.5 s, as it came to rest)
-    const lie = (big ? 14 : beast ? 8 : 7) + tl;
+    // (a big body, the Behemoth's, is a wreck to walk through: it goes within about 4 s too)
+    const lie = (big ? 1.5 : beast ? 8 : 7) + tl;
     if (!beast && !air && !tg.includes('mech')) {
       // the dropped weapon: a long thin piece, metal for the Concord, wood for the Court
       const wc = court ? lin(0x6a4a2a) : lin(0x2e2c2a), len = u.weapon === 'rocket' || u.weapon === 'flame' ? 0.42 : 0.5;
@@ -1505,17 +1504,19 @@ export function makeFx(stage, opts = {}) {
     heavyLanding(x, z, gy, r, now + tLand, face, false);
     if (dh >= 0 && big) { heavyLanding(x, z, gy, r * 1.2, now + tLand + 0.05, face, true); shake(x, gy, z, 0.12, now + tLand); }
     wreck(x, z, r * 3.2, 80, face, now + Math.min(0.4, tLand), 2.2);
-    // fires on the hull, a few, guttering out over half a minute
+    // fires on the hull, a few, out before it sinks
     for (let j = 0; j < (big ? 4 : 3); j++) {
       const a = rnd() * TAU, d = rr(0.2, 0.7) * r, fx = x + Math.cos(a) * d, fz = z + Math.sin(a) * d, fy = gy + h * rr(0.6, 0.95);
-      addTimed({ t0: now + 0.6 + j * 0.3, dur: rr(18, 30), rate: 10, fn: (tt, f) => {
+      addTimed({ t0: now + 0.6 + j * 0.3, dur: Math.max(1, tLand + 1.2 - j * 0.3), rate: 10, fn: (tt, f) => {
         if (rnd() < f * 0.7) return;
         P.emit(PR.flame, fx + (rnd() - 0.5) * 0.5, fy, fz + (rnd() - 0.5) * 0.5, 0, 0, 0, tt, rr(2, 3) * (1 - f * 0.5), { gy: fy });
         if (rnd() < 0.5) P.emit(PR.smoke, fx, fy + 0.6, fz, 0, 0.8, 0, tt + 0.15, rr(1, 1.6), { gy, flags: 20 });
         if (rnd() < 0.15) P.emit(PR.ember, fx, fy + 0.3, fz, (rnd() - 0.5), 1.2, (rnd() - 0.5), tt, 1);
       } });
     }
-    return { sink: [60, 20], wreck: true, hold: 80 };
+    // (the hull goes into the ground within a few seconds of coming down: a minute and more, it stood as a wall in
+    // the middle of the fight; the wreck mark and a smouldering stay)
+    return { sink: [tLand + 0.8, 2.5], wreck: true, hold: 80 };
   }
   function boilerBurst(x, y, z, r, team, t) {
     // (the steam thin and quick, greyed by soot: big white puffs read as a heap of cotton balls over every wreck)
@@ -1548,6 +1549,9 @@ export function makeFx(stage, opts = {}) {
   // stood over a fallen house as an orange cloud, on snow and at dusk most of all)
   const DUST_CONCORD = [0x9c8476, 0xa8988a, 0x9a8c7a, 0x94705e, 0x4a4440].map((c) => lin(c));
   const DUST_COURT = [0xc8b48c, 0xd8c8a0, 0xa89a70, 0xc0b880].map((c) => lin(c));
+  // pieces of a Concord building: its brick, mortar, slate and iron, muted and dusty (bright brick-red and pale chips
+  // read as orange and white confetti from the game camera, on dark volcanic ground most of all)
+  const CHIP_CONCORD = [0x6e5246, 0x6a645a, 0x4e4440, 0x3e4048, 0x5a4a40];
   function collapseDust(x, z, gy, half, h, s, tw, court, w, G) {
     // (all of it scaled by the footprint: a Thornspitter's or a tower's fall raised the cloud of a Town Hall's; and the
     // Court's thinner, as most of what falls there is leaves and wood, not masonry)
@@ -1563,7 +1567,7 @@ export function makeFx(stage, opts = {}) {
           { gy, c0: c, c1: [(c[0] + cc[0]) * 0.5, (c[1] + cc[1]) * 0.5, (c[2] + cc[2]) * 0.5], a: rr(0.2, 0.38) * al, g: -0.22, drag: rr(0.9, 1.8), life: rr(1.8, 3), fout: 0.4 });
       }
       // grit thrown out of the gust: chips (Concord) or splinters and bark (Court) that fall back at once
-      for (let i = 0, m = n(3 + s); i < m; i++) { const d = dir(0.5), sp2 = rr(1.5, 3.5); P.emit(court ? PR.splinter : PR.chip, bx, gy + rr(0.2, h * 0.6), bz, d[0] * sp2, d[1] * sp2, d[2] * sp2, t1 + rnd() * 0.2, rr(0.7, 1.2), { gy, c0: court ? lin(0x9a7a52) : pick([lin(0x9c5038), lin(0x8f897a)]) }); }
+      for (let i = 0, m = n(3 + s); i < m; i++) { const d = dir(0.5), sp2 = rr(1.5, 3.5); P.emit(court ? PR.splinter : PR.chip, bx, gy + rr(0.2, h * 0.6), bz, d[0] * sp2, d[1] * sp2, d[2] * sp2, t1 + rnd() * 0.2, rr(0.7, 1.2), { gy, c0: court ? lin(0x9a7a52) : lin(pick(CHIP_CONCORD)) }); }
     }
     // the low skirt rolling out from the whole foot, thicker on the first wave
     // (in the ground's own colour: the walls' dust settles into what they were thrown on)
@@ -1580,7 +1584,11 @@ export function makeFx(stage, opts = {}) {
     // rubble decal and the settled pieces stay longer. Here: what goes with the fall.
     // (a small building, a tower, takes a little longer than its size says: its topple has to last long enough to be
     // seen at game zoom, where it is a few dozen pixels tall)
-    const dur = s <= 2 ? 3 : 2.2 + s * 0.2, t = now, hold = s <= 2 ? 35 : s <= 3 ? 50 : 70;
+    // The owner: from the death to nothing standing in 3 to 4 s, whatever the size (units walked through chest-high
+    // wreckage for a minute). So the fall is quick (1.8 s for a tower or a Barracks, 2.3 for a Town Hall or a Heart
+    // Grove) and what has fallen settles into the ground and fades over the next second or so (3 s in all for the
+    // small, 4 for the largest); flat marks, a few low pieces, embers and a thin wisp of smoke stay longer.
+    const dur = s <= 2 ? 1.8 : s <= 3 ? 2 : 2.3, t = now, hold = dur + 0.2, sinkS = s <= 2 ? 1 : s <= 3 ? 1.2 : 1.5;
     const G = GROUND[surfaceAt(x, z)] || GROUND.earth, gd = paleDust(G.dust);
     // the first blow: blasts inside it (Concord: its boilers and stores going up), or the trunk cracking open (Court:
     // a hard green flash and a burst of its light)
@@ -1609,8 +1617,8 @@ export function makeFx(stage, opts = {}) {
       for (let i = 0, k = n(4 + s * 2.5); i < k; i++) {
         const a = rnd() * TAU, px = x + Math.cos(a) * half * rr(0.6, 1.05), pz = z + Math.sin(a) * half * rr(0.6, 1.05), py = gy + h * rr(0.25, 0.8) * (1 - w * 0.25);
         const kind = court ? (rnd() < 0.6 ? 'bough' : 'wood') : (rnd() < 0.75 ? 'stone' : 'wood'), sp = rr(0.6, 1.8);
-        DB.add(px, py, pz, Math.cos(a) * sp, rr(0.4, 1.6), Math.sin(a) * sp, tw + rnd() * 0.25, rr(30, 50), kind === 'stone' ? [rr(0.1, 0.2), rr(0.07, 0.12), rr(0.08, 0.16)] : kind === 'bough' ? [0.07, rr(0.35, 0.6), 0.07] : [0.05, rr(0.25, 0.45), 0.05], rr(3, 8),
-          lin(kind === 'stone' ? pick([0x9c5038, 0x8f897a, 0x6e3a2c, 0x414955]) : kind === 'bough' ? pick([0x5c4733, 0x3a2c20]) : pick([0x7b5433, 0x4e3524])), gy, { bounce: 0.2 });
+        DB.add(px, py, pz, Math.cos(a) * sp, rr(0.4, 1.6), Math.sin(a) * sp, tw + rnd() * 0.25, hold + sinkS + rr(-0.5, 1.5), kind === 'stone' ? [rr(0.1, 0.2), rr(0.07, 0.12), rr(0.08, 0.16)] : kind === 'bough' ? [0.07, rr(0.35, 0.6), 0.07] : [0.05, rr(0.25, 0.45), 0.05], rr(3, 8),
+          lin(kind === 'stone' ? pick(CHIP_CONCORD) : kind === 'bough' ? pick([0x5c4733, 0x3a2c20]) : pick([0x6a5038, 0x4e3524])), gy, { bounce: 0.2 });
       }
       collapseDust(x, z, gy, half, h, s, tw, court, w, G);
       if (court) {
@@ -1623,25 +1631,30 @@ export function makeFx(stage, opts = {}) {
         for (let i = 0, k = n(6 + s * 2); i < k; i++) { const a = rnd() * TAU, d = Math.sqrt(rnd()) * half * 0.8, fy = gy + h * rr(0.08, 0.3); P.emit(PR.flame, x + Math.cos(a) * d, fy, z + Math.sin(a) * d, 0, 0, 0, tw + rnd() * 0.5, rr(0.7, 1.1), { gy: fy }); }
       }
     }
-    // what remains under and round the wreck: a rubble heap over the footprint in the ground's colour, a scorch, pieces
-    // settled round it, smoke (and fire in the Concord's for a while; the Court's glow goes out with its fall)
+    // what remains once the wreck has gone into the ground: flat marks (a rubble decal over the footprint in the
+    // ground's colour and a scorch, about a minute), a few low pieces no taller than the grass, embers, and a thin wisp
+    // of smoke that dies out in about 20 s (and for the Concord a little fire guttering in the shell while it stands)
     const te = t + dur;
     { const rt = RUBBLE_TINT[surfaceAt(x, z)] || [1, 1, 1], rc = court ? lin(0x8a8a6a) : [0.56, 0.52, 0.5];   // (darker under the wreck: brick-red pieces of the decal round it read as flat paint)
       const rcol = [rc[0] * rt[0], rc[1] * rt[1], rc[2] * rt[2]], r0 = rnd() * TAU;
-      DC.add(DTILE.RUBBLE, x, z, s * 1.25, r0, t + dur * 0.5, 150, { fin: 1.2, fout: 40, col: rcol });
-      if (surfaceAt(x, z) === 'snow') DC.add(DTILE.SCORCH3, x, z, s * 1.4, rnd() * TAU, te + 2, 148, { fin: 4, fout: 40, col: [6.4, 6.7, 7.4], alpha: 0.45 }); }
-    groundMark(pick([DTILE.SCORCH, DTILE.SCORCH2]), x, z, s * 1.35, t, 150, { glow: court ? 0 : 0.25, glowT: 3, fout: 40, alpha: 0.6 });
-    for (let i = 0, k = n(6 + s * 3); i < k; i++) { const a = rnd() * TAU, d = half * rr(0.9, 1.35); DB.add(x + Math.cos(a) * d, gy + 0.1, z + Math.sin(a) * d, 0, 0, 0, te, 110 + rnd() * 25, court ? [0.07, rr(0.3, 0.6), 0.07] : [rr(0.12, 0.25), rr(0.08, 0.15), rr(0.1, 0.2)], 0, lin(court ? pick([0x5c4733, 0x3a2c20, 0x62803a]) : pick([0x9c5038, 0x8f897a, 0x6e3a2c, 0x5a5048])), gy, { bounce: 0 }); }
-    addTimed({ t0: t + dur * 0.5, dur: 30 + s * 4, rate: 2 + s * 1.2, fn: (tt, f) => {
+      DC.add(DTILE.RUBBLE, x, z, s * 1.25, r0, t + dur * 0.5, 60, { fin: 1.2, fout: 20, col: rcol });
+      if (surfaceAt(x, z) === 'snow') DC.add(DTILE.SCORCH3, x, z, s * 1.4, rnd() * TAU, te + 2, 58, { fin: 4, fout: 20, col: [6.4, 6.7, 7.4], alpha: 0.45 }); }
+    groundMark(pick([DTILE.SCORCH, DTILE.SCORCH2]), x, z, s * 1.35, t, 60, { glow: court ? 0 : 0.2, glowT: 3, fout: 20, alpha: 0.6 });
+    // (flat pieces: the tallest about a tenth of a tile, laid as the wreck goes down)
+    for (let i = 0, k = n(3 + s * 1.5); i < k; i++) { const a = rnd() * TAU, d = half * rr(0.5, 1.3); DB.add(x + Math.cos(a) * d, gy + 0.05, z + Math.sin(a) * d, 0, 0, 0, t + hold, rr(35, 55), court ? [0.05, rr(0.25, 0.45), 0.05] : [rr(0.08, 0.16), rr(0.04, 0.08), rr(0.07, 0.14)], 0, lin(court ? pick([0x5c4733, 0x3a2c20, 0x55683a]) : pick(CHIP_CONCORD)), gy, { bounce: 0 }); }
+    addTimed({ t0: t + dur * 0.5, dur: 20, rate: 1.2 + s * 0.5, fn: (tt, f) => {
       if (rnd() < f * 0.8) return;
-      const a = rnd() * TAU, d = Math.sqrt(rnd()) * half * 0.75, px = x + Math.cos(a) * d, pz = z + Math.sin(a) * d, py = gy + h * 0.25;
-      P.emit(court ? PR.dust : PR.hurtSmoke, px, py, pz, 0, 0.5, 0, tt, 1 + s * 0.2, { gy, a: court ? 0.3 : 0.6, c0: court ? gd : undefined });
-      if (!court && f < 0.45) { for (let j = 0; j < 2; j++) if (rnd() < 0.6) P.emit(PR.flame, px + (rnd() - 0.5) * 0.3, py - 0.1, pz + (rnd() - 0.5) * 0.3, 0, 0, 0, tt + rnd() * 0.1, rr(0.7, 1.1) * (1 - f), { gy }); if (rnd() < 0.35) P.emit(PR.ember, px, py, pz, 0, 1, 0, tt, 1); }
+      const a = rnd() * TAU, d = Math.sqrt(rnd()) * half * 0.7, px = x + Math.cos(a) * d, pz = z + Math.sin(a) * d, py = gy + (tt < t + hold ? h * 0.2 : 0.05);
+      P.emit(court ? PR.dust : PR.hurtSmoke, px, py, pz, 0, 0.45, 0, tt, 0.55 + s * 0.12, { gy, a: court ? 0.22 : 0.42, c0: court ? gd : undefined });
+      if (!court && tt < t + hold + 2 && rnd() < 0.6) P.emit(PR.flame, px + (rnd() - 0.5) * 0.3, py - 0.05, pz + (rnd() - 0.5) * 0.3, 0, 0, 0, tt + rnd() * 0.1, rr(0.5, 0.8), { gy });
+      if (!court && rnd() < 0.4 * (1 - f)) P.emit(PR.ember, px, gy + 0.1, pz, 0, 0.6, 0, tt, 0.8);
       if (court && f < 0.3 && rnd() < 0.3) P.emit(PR.mote, px, py, pz, 0, 0.4, 0, tt, 0.8, { c0: C.fey, life: rr(1, 2) });
     } });
-    // (burn: the Concord's wreck blackens to half over 25 s, keeping its brick, iron and colour in patches; the Court's
-    // withers but chars little)
-    return { collapse: [0.05, dur], sink: [hold, 10], burn: court ? [0.08, 20] : [0.5, 25], rubble: true };
+    // as it settles: a last low skirt of dust round the foot, in the ground's colour, so it goes into its own dust
+    for (let i = 0, k = n(5 + s * 2); i < k; i++) { const a = rnd() * TAU, sp = rr(0.4, 1.2); P.emit(PR.dust, x + Math.cos(a) * half * rr(0.6, 1), gy + 0.1, z + Math.sin(a) * half * rr(0.6, 1), Math.cos(a) * sp, rr(0.05, 0.3), Math.sin(a) * sp, t + hold + rnd() * sinkS * 0.6, rr(0.8, 1.3) * (0.3 + s * 0.2), { gy, c0: G.dust, c1: gd, a: rr(0.25, 0.4) * (court ? 0.6 : 1), life: rr(1.5, 2.5) }); }
+    // (burn: the Concord's wreck blackens to half over the few seconds it stands, keeping its brick, iron and colour in
+    // patches; the Court's withers but chars little)
+    return { collapse: [0.05, dur], sink: [hold, sinkS], fadeSink: true, burn: court ? [0.08, 6] : [0.5, 5], rubble: true };
   }
 
   // ===================================================================================================================
@@ -1649,13 +1662,15 @@ export function makeFx(stage, opts = {}) {
   // ===================================================================================================================
   const EMIT = {
     chimney: (e, x, y, z, t) => P.emit(PR.chimney, x + (rnd() - 0.5) * 0.04, y, z + (rnd() - 0.5) * 0.04, (e.dir ? e.dir[0] : 0) + (rnd() - 0.5) * 0.1, rr(0.5, 0.9) * (e.power || 1), (e.dir ? e.dir[2] : 0) + (rnd() - 0.5) * 0.1, t, e.scale || 1, e.gy !== undefined ? { gy: e.gy } : null),
-    smoke: (e, x, y, z, t) => P.emit(PR.smoke, x, y, z, 0, rr(0.4, 0.8), 0, t, (e.scale || 1) * 0.5, { gy: e.gy }),
+    smoke: (e, x, y, z, t) => P.emit(PR.smoke, x, y, z, 0, rr(0.4, 0.8), 0, t, (e.scale || 1) * 0.5, e.col ? { gy: e.gy, c0: e.col } : { gy: e.gy }),   // (n-wing: col, for a model's 'plume')
     steam: (e, x, y, z, t) => P.emit(PR.steam, x, y, z, (e.dir ? e.dir[0] : 0) + (rnd() - 0.5) * 0.2, (e.dir ? e.dir[1] : 0.6) + rnd() * 0.3, (e.dir ? e.dir[2] : 0) + (rnd() - 0.5) * 0.2, t, (e.scale || 1) * 0.6, { gy: e.gy }),
     steamjet: (e, x, y, z, t) => { const d = e.dir || [0, 1, 0], s = rr(2, 3.5); P.emit(PR.steam, x, y, z, d[0] * s + (rnd() - 0.5) * 0.4, d[1] * s, d[2] * s + (rnd() - 0.5) * 0.4, t, (e.scale || 1) * 0.5, { drag: 4, life: rr(0.5, 0.9), gy: e.gy }); },
     exhaust: (e, x, y, z, t) => P.emit(PR.smoke, x, y, z, (e.dir ? e.dir[0] : 0) * 0.5, rr(0.3, 0.6), (e.dir ? e.dir[2] : 0) * 0.5, t, (e.scale || 1) * 0.35, { a: 0.55, life: rr(1.4, 2.2), gy: e.gy }),
     furnace: (e, x, y, z, t) => { P.emit(PR.glow, x, y, z, 0, 0, 0, t, (e.scale || 1) * 0.8, { c0: lin(0xff8030, 1.2 + rnd()), life: 0.35 }); if (rnd() < 0.25) P.emit(PR.ember, x, y, z, (rnd() - 0.5) * 0.4, rr(0.6, 1.2), (rnd() - 0.5) * 0.4, t, 0.8); },
     torch: (e, x, y, z, t) => { P.emit(PR.flame, x, y, z, 0, 0, 0, t, (e.scale || 1) * 0.6, { life: rr(0.3, 0.45) }); if (rnd() < 0.2) P.emit(PR.ember, x, y + 0.1, z, 0, 0.6, 0, t, 0.6); if (rnd() < 0.3) P.emit(PR.glow, x, y + 0.08, z, 0, 0, 0, t, (e.scale || 1) * 0.7, { c0: lin(0xffa050, 0.5), life: 0.3 }); },
-    fire: (e, x, y, z, t) => { const s = e.scale || 1; P.emit(PR.flame, x + (rnd() - 0.5) * 0.2 * s, y, z + (rnd() - 0.5) * 0.2 * s, 0, 0, 0, t, s * rr(1, 1.6), { gy: e.gy }); if (rnd() < 0.3) P.emit(PR.ember, x, y + 0.2, z, (rnd() - 0.5) * 0.5, 1, (rnd() - 0.5) * 0.5, t, 1); if (rnd() < 0.35) P.emit(PR.hurtSmoke, x, y + 0.45 * s, z, 0, 0.5, 0, t + 0.1, s, { gy: e.gy, flags: 20 }); },
+    // (a fire: tongues with sparks, dark smoke over it lit from below, and after dark a soft flicker of its light on
+    // the ground round it)
+    fire: (e, x, y, z, t) => { const s = e.scale || 1; P.emit(PR.flame, x + (rnd() - 0.5) * 0.2 * s, y, z + (rnd() - 0.5) * 0.2 * s, 0, 0, 0, t, s * rr(1, 1.6), { gy: e.gy }); if (rnd() < 0.3) P.emit(PR.ember, x, y + 0.2, z, (rnd() - 0.5) * 0.5, 1, (rnd() - 0.5) * 0.5, t, 1); if (rnd() < 0.35) P.emit(PR.hurtSmoke, x, y + 0.45 * s, z, 0, 0.5, 0, t + 0.1, s, { gy: e.gy, flags: 20, c0: lin(0x2c2824), c1: lin(0x5a544e) }); const nk = shared.uNight.value; if (nk > 0.2 && rnd() < 0.25) P.emit(PR.pool, x, (e.gy !== undefined ? e.gy : H(x, z)) + 0.04, z, 0, 0, 0, t, s * rr(1.6, 2.2), { c0: lin(0xff8a40, 0.35 * nk), life: 0.35, fin: 0.3, fout: 0.5, gy: e.gy }); },
     embers: (e, x, y, z, t) => P.emit(PR.ember, x + (rnd() - 0.5) * 0.3, y, z + (rnd() - 0.5) * 0.3, (rnd() - 0.5) * 0.4, rr(0.5, 1), (rnd() - 0.5) * 0.4, t, e.scale || 1),
     sparks: (e, x, y, z, t) => sparks(x, y, z, 2, t, e.col, 0.6),
     motes: (e, x, y, z, t) => { const a = rnd() * TAU, r = rnd() * (e.radius || 0.3); P.emit(PR.mote, x + Math.cos(a) * r, y, z + Math.sin(a) * r, 0, rr(0.2, 0.6), 0, t, e.scale || 0.8, { c0: e.col || C.fey, life: rr(1.2, 2.2) }); },
@@ -1738,7 +1753,19 @@ export function makeFx(stage, opts = {}) {
     const b = bldData(e.kind) || {}, court = b.faction === 'court', size = b.size || 2, half = size * 0.36, h = e.h;
     // finished: the scaffold struck (Concord: dust and planks) or the last growth (Court: motes)
     if (s.p !== undefined && e.p === undefined) built(e, b);
-    if (s.k !== e.kind) refitDone(e);
+    if (s.k !== e.kind) { refitDone(e); built(e, b); }
+    // n-wing (buildings at work): a conversion called off (its extra.cv gone with the kind unchanged) strikes its
+    // scaffold and sheeting or husk at once, as a finished construction does, so the old building's return is covered
+    const cv = e.extra && Array.isArray(e.extra.cv) ? e.extra.cv : null;
+    if (s.cv && !cv && s.k === e.kind) built(e, b);
+    s.cv = cv ? cv[1] : 0;
+    // a Court conversion regrows the building: motes rise round the husk all the while (as over a construction)
+    if (cv && court) runEmitterLike(s, 'accR', dt, 3, (t) => { const a = rnd() * TAU; P.emit(PR.mote, e.x + Math.cos(a) * half, e.y + 0.1, e.z + Math.sin(a) * half, 0, rr(0.4, 0.9), 0, t, 0.8, { c0: lin(0xd8f0ff, 1.3) }); });
+    // a unit just finished (the item in hand was a unit and its progress fell back, or the queue shortened from near
+    // done): the Concord's steam blown off over the roof, the Court's motes thrown up from it
+    const qh = e.extra && e.extra.q && e.extra.q.length ? e.extra.q[0] : null, ql = e.extra && e.extra.q ? e.extra.q.length : 0;
+    if (s.qk && !(DATA.upgrades || {})[s.qk] && !(DATA.buildings || {})[s.qk] && !cv && e.p === undefined && s.qp >= 75 && (ql < s.ql || (qh && qh[1] < s.qp - 30))) unitOut(e, court);
+    s.qk = qh ? qh[0] : null; s.qp = qh ? qh[1] : 0; s.ql = ql;
     if (b.brood) hollowState(e, s);
     if (e.p !== undefined) {
       const p = e.p / 100;
@@ -1874,6 +1901,13 @@ export function makeFx(stage, opts = {}) {
     if (e.kind === 'mine') return;
     for (let i = 0, k = n(12); i < k; i++) { const a = i / k * TAU; P.emit(PR.dust, e.x + Math.cos(a) * half, e.y + 0.1, e.z + Math.sin(a) * half, Math.cos(a) * 0.8, 0.2, Math.sin(a) * 0.8, now, 0.9, { gy: e.y, c0: lin(0xb09c7a), a: 0.5 }); }
     for (let i = 0, k = n(12); i < k; i++) { const a = rnd() * TAU; DB.add(e.x + Math.cos(a) * half, e.y + e.h * rr(0.3, 0.9), e.z + Math.sin(a) * half, Math.cos(a) * 0.6, rr(0, 1), Math.sin(a) * 0.6, now, rr(2.5, 4), [0.04, rr(0.3, 0.5), 0.06], rr(2, 6), lin(pick([0xa07a48, 0x5a3e22])), e.y, { bounce: 0.25 }); }
+  }
+  // n-wing: a unit out of a building (bldState): a short puff of steam over the roof (Concord), a little fountain of
+  // motes (Court); light, so a busy base does not boil with it
+  function unitOut(e, court) {
+    const y = e.y + e.h * 0.85;
+    if (court) { for (let i = 0, k = n(10); i < k; i++) { const a = rnd() * TAU; P.emit(PR.mote, e.x + Math.cos(a) * 0.2, y, e.z + Math.sin(a) * 0.2, Math.cos(a) * 0.6, rr(0.8, 1.6), Math.sin(a) * 0.6, now + rnd() * 0.2, 0.9, { c0: lin(0xfff0c0, 1.5) }); } return; }
+    for (let i = 0, k = n(5); i < k; i++) P.emit(PR.steam, e.x + (rnd() - 0.5) * 0.3, y, e.z + (rnd() - 0.5) * 0.3, 0, rr(0.8, 1.3), 0, now + rnd() * 0.25, 1.0);
   }
   function refitDone(e) {
     const half = (e.size || 3) * 0.4;
@@ -2069,7 +2103,7 @@ export function makeFx(stage, opts = {}) {
       const age = now - s.t0, warn = age < s.warn, fade = clamp((s.end - now) / 1.2), k = Math.min(clamp(age / 0.4), fade);
       // (the ring is a chain of soft spots each laid on the ground under it: one flat ring at the middle's height sank
       // into rising ground on one side and stood over falling ground on the other, a white half-disc)
-      const hit = Math.max(0, 1 - (now - s.boltT) / 0.35), l = (warn ? 0.5 + 0.3 * Math.sin(now * 10) : 0.22 + 0.3 * nightK) * (1 + 3 * hit * hit);
+      const hit = Math.max(0, 1 - (now - s.boltT) / 0.35), l = (warn ? 0.45 + 0.25 * Math.sin(now * 10) : 0.24 + 0.2 * nightK) * (1 + 1.2 * hit * hit);
       const R = s.r * 1.02, nd = Math.max(20, Math.round(R * 18)), sp = R * TAU / nd * 2.4;
       if (s.ringY === undefined || s.ringN !== nd) { s.ringN = nd; s.ringY = []; for (let j = 0; j < nd; j++) { const a = j / nd * TAU; s.ringY.push(H(s.x + Math.cos(a) * R, s.z + Math.sin(a) * R)); } }
       for (let j = 0; j < nd; j++) { const a = j / nd * TAU + age * 0.15; const jj = Math.floor(((a % TAU) + TAU) % TAU / TAU * nd) % nd; P.put(TILE.GLOW, 2, s.x + Math.cos(a) * R, s.ringY[jj] + 0.06, s.z + Math.sin(a) * R, sp, [0.35 * l, 0.45 * l, 0.7 * l], 0.7 * k, 1); }
@@ -2171,7 +2205,7 @@ export function makeFx(stage, opts = {}) {
           while (o.acc >= 1) { o.acc -= 1; const tt = now - rnd() * dt; o.fn(tt, clamp((tt - o.t0) / o.dur)); }
         }
       }
-      stateFrame(dt); boltLight();
+      stateFrame(dt);
       P.upload(); DC.upload(); DB.upload();
     },
     // the camera shake to add this frame (tiles): only the biggest blasts make one, and it is slight
@@ -2180,7 +2214,9 @@ export function makeFx(stage, opts = {}) {
       if (a < 1e-4) return out.set(0, 0, 0);
       return out.set(Math.sin(now * 61) * a, Math.sin(now * 47 + 1) * a * 0.6, Math.sin(now * 53 + 2) * a);
     },
-    setQuality(name) { if (!TIERS[name]) return; tier = name; Q = TIERS[name]; build(); },
+    // (density: a quality step during a battle changes only how much is emitted, keeping the buffers and their
+    // materials, so no shader program is compiled in play: view3d/stage.js, the session's profile)
+    setQuality(name, density) { if (!TIERS[name]) return; if (density && P) { tier = name; Q = Object.assign({}, Q, { mult: TIERS[name].mult }); return; } tier = name; Q = TIERS[name]; build(); },
     get quality() { return tier; },
     setWind(x, z) { shared.uWind.value.set(x, z); },
     stats() {

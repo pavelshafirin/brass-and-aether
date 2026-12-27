@@ -1,9 +1,12 @@
 // The Tenement (Brass Concord, view3d/roster/concord.md "Tenement"): housing, a slice of a city street. A narrow tall
-// block of sooty brick at the back of its plot (ground storey 0.50, upper 0.45, eaves 0.95) under a mansard in the
-// owner's colour with two dormers front and back and a flat lead top at 1.30; chimney stacks along the back to 1.55;
+// block of sooty brick at the back of its plot (ground storey 0.50, upper 0.45, eaves 0.95) under a mansard of grey
+// slate (the owner's colour only on its fascia and the dormers' faces) with two dormers front and back and a shallow
+// slated top to 1.36; chimney stacks along the back to 1.55; louvred shutters in the owner's colour, window boxes, stone
+// steps, a downpipe, soot down the brick; by the house's seed a third stack, or a pigeon loft and a pennant, on the roof;
 // a timber water tank on an iron trestle at the back corner (the fire wardens' supply, top 1.60); an iron fire
 // escape of two landings and a stair bolted to the front; in the yard a hose reel on its standpipe, the fire bell on
 // its post, washing on a line from the fire escape to a pole, a gas lamp, a handcart and the cat on the wall.
+// (A base has four to eight of these, so they set its look from the game camera: hence slate, not broad bands of colour.)
 // Built from the parts library (view3d/parts/concord.js). Clips: idle (washing flapping, smoke from the pots) and
 // build (by construction progress, the sheet's order: footings, walls, chimneys, roof, fire escape, tank). Damage by
 // variants (parts/concord_town.js DMG): panes broken from level 1, washing down at 2, the tank holed and the roof
@@ -18,7 +21,10 @@ export const meta = {
     idle: { dur: 4, loop: true, fps: 12 },
     build: { dur: 1, loop: false, frames: 41 },
   },
-  variants: C.DMG.slice(),
+  // (the damage levels, and the roof's dressing, one per house by its id so that a street of them is not one house
+  // repeated: a chimney breast up the west wall, or a pigeon loft and the owner's pennant on top, each five times in
+  // twelve; the plain roof one time in six)
+  variants: [...C.DMG, { name: 'roofB', group: 'roof', weight: 1, none: 0.4 }, { name: 'roofC', group: 'roof', weight: 1, none: 0.4 }],
 };
 
 const PI = Math.PI;
@@ -35,6 +41,7 @@ export function build(K, { lod }) {
   const scaf = S.strike('scaffold', 0.08, 0.86);
   const walls = S.sink('walls', 0.08, 0.55, { dy: EAVES + 0.02 });
   const chim = S.sink('chimneys', 0.45, 0.65, { dy: 0.62 });
+  const breast = S.sink('breast', 0.08, 0.65, { dy: 1.62 });  // (roofB's chimney breast up the west wall)
   const roof = S.grow('roof', 0.55, 0.8, { pos: [0, EAVES, BZ] });
   const fesc = S.hoist('escape', 0.8, 0.9, { h: 0.35 });
   const tank = S.hoist('tank', 0.9, 1.0, { h: 0.5 });
@@ -57,8 +64,9 @@ export function build(K, { lod }) {
     K.mesh(C.cbox(K, 0.46, 0.035, 0.12, L0 ? 0.006 : 0), m.stone, { bone: walls, pos: [-0.42, 0.77, FZ + 0.05], label: 'hood' });
     if (L0) for (const s of [-1, 1]) K.mesh(K.box(0.03, 0.07, 0.08, 0), m.stone, { bone: walls, pos: [-0.42 + s * 0.2, 0.72, FZ + 0.035], label: 'hood' });
   }
-  // the lead flat and the mansard (owner's colour), two dormers a side; chimney stacks on the back wall
-  C.roof(K, roof, { type: 'mansard', w: BW, d: BD, h1: 0.3, pitch: 8, dormers: 2, gutters: lod < 2, unless: 'dmg4', name: 'mansard' });
+  // the mansard in plain grey slate (its courses, the lead curb and ridge; the owner's colour only on the fascia and the
+  // dormers' faces), two dormers a side; chimney stacks on the back wall
+  C.roof(K, roof, { type: 'mansard', tc: false, w: BW, d: BD, h1: 0.3, pitch: 30, dormers: 2, gutters: lod < 2, unless: 'dmg4', name: 'mansard' });
   for (const x of [-0.34, 0.1]) C.stack(K, chim, { type: 'S', height: 0.62, radius: 0.085, pos: [x, EAVES - 0.02, BZ - BD / 2 + 0.1], unless: x > 0 ? 'dmg4' : undefined, name: 'chim' + (x < 0 ? 'A' : 'B') });
   // chimney pots (terracotta) on each stack
   for (const x of [-0.34, 0.1]) for (const dx of (lod < 2 ? [-0.035, 0.035] : [0])) K.mesh(K.cyl(0.018, 0.024, 0.06, K.seg(8, 5)), m.terracotta, { unless: x > 0 ? 'dmg4' : undefined, bone: chim, pos: [x + dx, EAVES + 0.62 - 0.02 + 0.03, BZ - BD / 2 + 0.1], label: 'pots' });
@@ -75,8 +83,53 @@ export function build(K, { lod }) {
   K.mesh(new THREE.PlaneGeometry(0.03, 0.12), m.soot, { bone: tank, pos: [TX, TY + 0.09, TZ + 0.136], variant: 'dmg3', label: 'tank' });
   C.pipe(K, walls, { points: [[BW / 2 + 0.02, TY - 0.02, TZ + 0.05], [BW / 2 + 0.02, 0.62, TZ + 0.05], [BW / 2 + 0.02, 0.62, FZ - 0.05], [BW / 2 + 0.02, 0.1, FZ - 0.05]], r: 0.012, mat: 'dark', wall: [-1, 0, 0], name: 'standpipe' });
 
-  // the shop's awning over the ground-floor windows, in the owner's colour (the roof is slate)
-  C.awning(K, walls, { w: 0.66, d: 0.22, drop: 0.1, pos: [0.25, 0.56, FZ], name: 'awning' });
+  // ---- what says people live here, and the owner's colour in its place: louvred shutters in his colour beside the
+  // front's upper windows and the ground floor's right one, window boxes of geraniums under the upper ones, stone
+  // steps up to the door, a downpipe from the gutter, soot streaked down the brick under the eaves and the stacks
+  const mFlower = M.paint(0xb8322a, { metal: 0, rough: 0.8 }), mLeaf = M.paint(0x3c5a2a, { metal: 0, rough: 0.9 });
+  for (const [x, y] of [[0.08, 0.6], [0.42, 0.6], [0.42, 0.14]]) for (const sx of [-1, 1]) {
+    if (lod === 2) continue;
+    // n-wing: each leaf in a cream-painted frame (stiles and rails) round its coloured louvres, and a dark shadow line
+    // under each louvre course: a red owner's shutters on red brick were lost from the game camera
+    const sp = [x + sx * 0.14, y + 0.15, FZ + 0.012], sr = [0, sx * 0.25, 0];
+    K.mesh(K.box(0.1, 0.32, 0.01, 0), m.cream, { bone: walls, pos: [sp[0], sp[1], sp[2] - 0.003], rot: sr, label: 'shutters' });
+    K.mesh(K.box(0.07, 0.28, 0.012, 0), m.paint, { bone: walls, pos: [sp[0], sp[1], sp[2] + 0.002], rot: sr, label: 'shutters' });
+    if (L0) for (const yy of [-0.07, 0.0, 0.07]) K.mesh(K.box(0.072, 0.012, 0.006, 0), m.dark, { bone: walls, pos: [sp[0] + Math.sin(sr[1]) * 0.01, sp[1] + yy, sp[2] + 0.009], rot: sr, label: 'shutters' });
+    if (L0) for (let k = 0; k < 6; k++) K.mesh(K.box(0.06, 0.006, 0.01, 0), m.paint, { bone: walls, pos: [x + sx * 0.14, y + 0.03 + k * 0.045, FZ + 0.022], rot: [0.5, sx * 0.25, 0], label: 'shutters' });
+  }
+  if (lod < 2) for (const x of [0.08, 0.42]) {
+    K.mesh(K.box(0.2, 0.045, 0.06, 0), m.woodDark, { bone: walls, pos: [x, 0.57, FZ + 0.04], label: 'window box' });
+    K.mesh(K.box(0.19, 0.03, 0.05, 0), mLeaf, { bone: walls, pos: [x, 0.605, FZ + 0.04], label: 'window box' });
+    if (L0) for (let k = 0; k < 5; k++) K.mesh(K.ball(0.014, 5, 3), mFlower, { bone: walls, pos: [x - 0.08 + k * 0.04, 0.625 + (k % 2) * 0.006, FZ + 0.045 + (k % 2 ? -0.01 : 0.01)], label: 'window box' });
+  }
+  for (let i = 0; i < (lod === 2 ? 1 : 2); i++) K.mesh(C.cbox(K, 0.42 - i * 0.06, 0.03, 0.14 - i * 0.05, L0 ? 0.004 : 0), m.stone, { bone: walls, pos: [-0.42, 0.015 + i * 0.03, FZ + 0.07 - i * 0.025], label: 'steps' });
+  if (lod < 2) C.pipe(K, walls, { points: [[-BW / 2 + 0.035, EAVES - 0.02, FZ + 0.03], [-BW / 2 + 0.035, 0.06, FZ + 0.03], [-BW / 2 + 0.035, 0.03, FZ + 0.08]], r: 0.013, mat: 'dark', wall: [0, 0, 1], name: 'downpipe' });
+  if (lod < 2) {
+    // (soot: a see-through stain over the brick, drawn by the faction's stain layer)
+    for (const [x, w, h] of [[-0.2, 0.5, 0.22], [0.35, 0.4, 0.16]]) K.mesh(new THREE.PlaneGeometry(w, h), m.sootStain, { bone: walls, pos: [x, EAVES - h / 2 - 0.03, FZ + 0.004], label: 'soot' });
+    for (const x of [-0.34, 0.1]) K.mesh(new THREE.PlaneGeometry(0.26, 0.3), m.sootStain, { bone: walls, pos: [x, EAVES - 0.17, BZ - BD / 2 - 0.004], rot: [0, PI, 0], label: 'soot' });
+  }
+  // ---- the roof's dressing, one per house (variant group 'roof'), bold enough to tell a street of them apart from
+  // the game camera: the two back stacks alone; (roofB) a broad chimney breast of brick up the west wall, its stack
+  // standing over the eaves with four pots; (roofC) a white-painted pigeon loft on the slates and the owner's pennant
+  {
+    const bx = -BW / 2 - 0.07, bz = BZ - 0.05, top = EAVES + 0.55, o = { bone: breast, variant: 'roofB', label: 'breast' };
+    K.mesh(C.cbox(K, 0.14, top, 0.34, 0), m.brick, { ...o, pos: [bx, top / 2, bz] });
+    K.mesh(C.cbox(K, 0.17, 0.05, 0.37, 0), m.stone, { ...o, pos: [bx, top + 0.02, bz] });
+    if (lod < 2) for (const y of [0.5, EAVES - 0.04]) K.mesh(C.cbox(K, 0.16, 0.03, 0.36, 0), m.stone, { ...o, pos: [bx, y, bz] });
+    for (const dz of (lod < 2 ? [-0.12, -0.04, 0.04, 0.12] : [-0.08, 0.08])) K.mesh(K.cyl(0.02, 0.026, 0.08, K.seg(8, 5)), m.terracotta, { ...o, pos: [bx, top + 0.085, bz + dz] });
+    if (lod < 2) K.mesh(new THREE.PlaneGeometry(0.3, 0.25), m.sootStain, { ...o, pos: [bx, top - 0.14, bz + 0.172] });
+    K.emit('smoke', { bone: breast, pos: [bx, top + 0.15, bz], variant: 'roofB', rate: { idle: 0.6 }, built: [1, 1], life: 3, size: [0.06, 0.3], speed: 0.12, rise: 0.12 });
+  }
+  {
+    const LY = 0.38, o = { bone: roof, variant: 'roofC', unless: 'dmg4', label: 'loft' };
+    K.mesh(K.box(0.34, 0.16, 0.22, 0), m.cream, { ...o, pos: [0.1, LY + 0.06, 0] });
+    K.mesh(K.box(0.4, 0.014, 0.28, 0), m.slate, { ...o, pos: [0.1, LY + 0.15, 0], rot: [0.2, 0, 0] });
+    if (lod < 2) for (let k = 0; k < 4; k++) K.mesh(new THREE.PlaneGeometry(0.045, 0.045), m.soot, { ...o, pos: [-0.02 + k * 0.08, LY + 0.06, 0.111] });
+    if (lod < 2) K.mesh(K.box(0.36, 0.012, 0.05, 0), m.woodDark, { ...o, pos: [0.1, LY + 0.02, 0.135] });
+    K.mesh(K.cyl(0.007, 0.007, 0.5, 5), m.dark, { ...o, label: 'pennant', pos: [0.36, LY + 0.22, 0.12] });
+    K.mesh(new THREE.PlaneGeometry(0.2, 0.09), m.cloth, { ...o, label: 'pennant', pos: [0.26, LY + 0.42, 0.12], side: 'double' });
+  }
   // ---- the fire escape: two grated landings on brackets, railings, a stair between them, the drop ladder
   // (LOD 2, as the sheet says: the landings and the stair as dark slabs; the hanging one at LOD 1 without its rails)
   const escape = (dy, rot, variant, unless, plain) => {
@@ -139,7 +192,7 @@ export function build(K, { lod }) {
   C.brokenPane(K, walls, [0.08, 0.6, FZ], 0.19, 0.3, 'dmg1', lod);
   C.brokenPane(K, walls, [-0.42, 0.6, FZ], 0.19, 0.3, 'dmg2', lod);
   // (the broken windows' glass goes with the variant, see the front's fills; the hole is in the near-flat top)
-  C.roofHole(K, roof, [-0.25, 0.32, 0.2], 0.2, 'dmg3', lod, 1.5, 'dmg4');
+  C.roofHole(K, roof, [-0.25, 0.357, 0.2], 0.2, 'dmg3', lod, 1.29, 'dmg4');
   C.rubble(K, yard, { pos: [-0.3, 0, FZ + 0.25], r: 0.3, variant: 'dmg3', name: 'rubble' });
 
   // ---- construction: footings and the brick pallet, the scaffold on the front and the right side

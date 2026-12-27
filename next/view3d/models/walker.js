@@ -14,8 +14,8 @@
 //
 // The look (second pass): a riveted gunmetal hull, not a polished ball. Copper only where a boiler shows it (the band
 // round the firebox end and the steam lines), brass on fittings, the owner's colour on one enamelled band, worn at
-// its edges. An armoured visor with a lit slit at the front, and the driver chest high in an open hatch behind the
-// cowl. Heavier legs: thicker beams, each ram in a riveted housing, broad pads with long toes. Soot round the stack.
+// its edges. The hull's front is a shut cab: an armoured visor with a lit slit, and on the crown the driver's cupola
+// with lit vision slits, its lid shut, a periscope through it (no crew shows outside). Heavier legs: thicker beams, each ram in a riveted housing, broad pads with long toes. Soot round the stack.
 import * as C from '../parts/concord.js';
 export const meta = {
   id: 'walker', name: 'Steam Walker', kind: 'unit', faction: 'concord', class: 'medium', radius: 0.55, height: 1.45,
@@ -292,14 +292,24 @@ export function build(K, { lod }) {
   if (L1_) add(K.box(1.6 * VR, 0.022, 0.012, 0), mLamp, 'hull', { pos: [0, VY + 0.015, 0.468] });
   if (L0) add(K.box(1.7 * VR, 0.012, 0.03, 0), mDark, 'hull', { pos: [0, VY + 0.035, 0.472] });
   for (let i = 0; i < 10; i++) { const a = (i + 0.5) / 10 * TAU; rivet([Math.cos(a) * (VR + 0.024), VY + Math.sin(a) * (VR + 0.024), 0.468], 0.009, 'hull', null, [0, 0, 1]); }
-  // the driver's hatch on the cowl's crown, its lid thrown back, and the driver chest high in it (the library's crew
-  // figure, grown by 1 / meta.scale so that he keeps a man's size when the bake shrinks the machine)
+  // the cab: the hull's front is the driver's armoured cabin, shut (no one shows outside). On the cowl's crown his
+  // cupola: a short armoured drum with vision slits round it, lit from inside at night like the visor's slit, a domed
+  // lid on a hinge at its back with a grab handle, and a periscope through the lid's front
   {
-    const z = 0.06, y = hullR(z)[1] + 0.03, g = 1 / meta.scale;
-    if (L1_) add(K.cyl(0.1, 0.105, 0.03, S(20, 7), true), mDark, 'hull', { pos: [0, y, z] });
-    if (L1_) add(K.cyl(0.1, 0.1, 0.018, S(20, 7)), mPaint, 'hull', { pos: [0, y + 0.06, z - 0.15], rot: [-1.2, 0, 0] });
-    C.figCrew(K, 'hull', { name: 'drv', m: new THREE.Matrix4().compose(new V3(0, y + 0.06 - 0.495 * g, z), new THREE.Quaternion(), new V3(g, g, g)),
-      pose: { uarmL: [-0.5, 0, 0.75], farmL: [-1.35, 0, 0], uarmR: [-0.5, 0, -0.75], farmR: [-1.35, 0, 0], head: [0.1, 0, 0] } });
+    const z = 0.04, y = hullR(z)[1] - 0.01, CH = 0.075, CR = 0.105;
+    add(K.cyl(CR, CR + 0.012, CH, S(20, 8), lod > 1), mPaint, 'hull', { pos: [0, y + CH / 2, z] });
+    if (L1_) add(K.torus(CR + 0.004, 0.008, 3, S(20, 8)), mBrass, 'hull', { pos: [0, y + CH, z], rot: [Math.PI / 2, 0, 0] });
+    // the slits: four round the front half and the sides (the stack is behind), dark glass lit at night
+    if (L1_) for (const a of [-1.2, -0.4, 0.4, 1.2]) add(K.box(0.05, 0.014, 0.01, 0), mLamp, 'hull', { pos: [Math.sin(a) * (CR + 0.004), y + CH * 0.6, z + Math.cos(a) * (CR + 0.004)], rot: [0, a, 0] });
+    if (L0) for (const a of [-1.2, -0.4, 0.4, 1.2]) add(K.box(0.062, 0.008, 0.018, 0), mDark, 'hull', { pos: [Math.sin(a) * (CR + 0.008), y + CH * 0.6 + 0.013, z + Math.cos(a) * (CR + 0.008)], rot: [0, a, 0] });
+    // the lid: a shallow dome on the drum
+    add(new THREE.SphereGeometry(0.2, S(20, 8), 2, 0, TAU, 0, 0.55), mPaint, 'hull', { pos: [0, y + CH + 0.03 - 0.2, z], uv: false });
+    if (L1_) for (const sx of [-1, 1]) add(K.cyl(0.014, 0.014, 0.036, 6), mDark, 'hull', { pos: [sx * 0.045, y + CH + 0.006, z - CR + 0.006], rot: [0, 0, Math.PI / 2] });
+    if (L0) { for (const sx of [-1, 1]) rod([sx * 0.035, y + CH + 0.02, z - 0.04], [sx * 0.035, y + CH + 0.04, z - 0.035], 0.005, mBrass, 'hull', 4); rod([-0.035, y + CH + 0.04, z - 0.035], [0.035, y + CH + 0.04, z - 0.035], 0.005, mBrass, 'hull', 4); }
+    // the periscope: a little armoured head on a stalk at the lid's front, its glass dark
+    add(K.box(0.055, 0.045, 0.05, L0 ? 0.006 : 0), mPaint, 'hull', { pos: [0, y + CH + 0.06, z + 0.055] });
+    if (L1_) add(K.cyl(0.018, 0.02, 0.04, S(8, 5)), mDark, 'hull', { pos: [0, y + CH + 0.03, z + 0.055] });
+    if (L1_) add(new THREE.PlaneGeometry(0.04, 0.018), cm.glassDark, 'hull', { pos: [0, y + CH + 0.064, z + 0.0806] });
   }
   // the boiler's firebox door at the back: an iron door, glowing slots behind a grille
   if (L1_) add(K.cyl(0.13, 0.13, 0.04, S(24, 8)), mDark, 'hull', { pos: [0, -0.05, -0.465], rot: [Math.PI / 2, 0, 0] });

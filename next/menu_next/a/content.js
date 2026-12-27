@@ -1,18 +1,9 @@
-// What the pages say: the places, the lessons, the missions, the units' roles. The numbers (costs, health, damage)
+// What the pages say: the lessons, the missions, the units' roles. The numbers (costs, health, damage)
 // come from the game's own data.json at load, so they always match play.
-export const PLACES = {
-  home: { name: 'Wealdmere Vale', line: 'The border: the Concord’s works on the ridge, the Court’s old wood across the river.' },
-  skirmish: { page: 'Skirmish', name: { concord: 'The Commander’s Knoll', court: 'The War-Glade' }, line: { concord: 'Old watch-stones on a rise mid-valley: you can see both sides from here.', court: 'Where the Court’s warriors gather at the war-stone before the Glade Court.' }, key: '1' },
-  online: { page: 'Online', name: { concord: 'The Telegraph Office', court: 'The Moonwell' }, line: { concord: 'The wires run from here down the valley and away: send for a friend.', court: 'Speak into the pool and the moon carries it to whoever listens.' }, key: '2' },
-  coop: { page: 'Co-op', name: 'Nightrail Cutting', line: { concord: 'Where the Syndicate’s trains come out of the hill. Two commanders, one line to break.', court: 'From the trees across the river the wood watches the trains come out of the hill. Two commanders, one line to break.' }, key: '3' },
-  tutorial: { page: 'Tutorial', name: { concord: 'The Drill Yard', court: 'The Training Ring' }, line: { concord: 'Where every recruit of the Concord learns to hold a line.', court: 'Inside the standing stones the young of the Court learn the spear and the bow.' }, key: '4' },
-  codex: { page: 'Codex', name: 'Muster of the Vale', line: 'Walk the lines and meet every unit, building and research.', key: '5' },
-  settings: { page: 'Settings', name: { concord: 'The Engineers’ Workshop', court: 'The Oracle’s Loom' }, line: { concord: 'Gauges, governors and a good lamp: tune the machine.', court: 'Every thread a choice: the Oracle weaves the wood’s ways to your liking.' }, key: '6' },
-};
 export const ORDER = ['skirmish', 'online', 'coop', 'tutorial', 'codex', 'settings'];
 export const FA = { concord: 'Brass Concord', court: 'Verdant Court', random: 'Random' };
-// (the Codex also shows the co-op missions' enemies and the vale's old buildings)
-export const FA_ALL = Object.assign({ syndicate: 'The Syndicate', neutral: 'Of the vale' }, FA);
+// (the Codex's card names a kind's faction: only the two factions' kinds are in it)
+export const FA_ALL = FA;
 export const LEVELS = { easy: 'Easy', normal: 'Normal', hard: 'Hard', cheater: 'Cheater (+20% income)' };
 export const COLORS = ['#c0392b', '#2e6fd8', '#3f9d4b', '#d9a21b', '#8e4fc2', '#1fa3a0'];
 export const LESSONS = [
@@ -21,7 +12,7 @@ export const LESSONS = [
   ['Riflemen', 'Train your first infantry.'], ['Army', 'Gather a force and group it.'], ['Royal Academy', 'Unlock the specialists.'], ['Rocketeers', 'Train the anti-armour troops.'], ['Attack', 'Take the Court’s outpost.'],
 ];
 export const MISSIONS = [
-  { id: 'CX', title: 'The Nightrail Run', enemy: 'Nightrail Syndicate', map: 'Nightrail Valley',
+  { id: 'CX', title: 'The Nightrail Run', enemy: 'Nightrail Syndicate', map: 'Nightrail Junction',
     brief: ['The Syndicate runs smuggled aether through the valley in armoured trains, from tunnel to tunnel, past the plateau you hold together.',
       'Wreck the engines before they reach the far tunnel. Each run is announced: which line, and from which side.',
       'Its two fortresses send raids up onto your plateau, patrols along the tracks and engineers who fortify the lines.',

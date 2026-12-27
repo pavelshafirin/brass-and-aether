@@ -213,7 +213,8 @@ export function build(K, { lod }) {
 
   // ---- lights and emitters
   K.light({ bone: mast, pos: [MX, MH + 0.25, MZ], color: 0xff3020, size: 0.6, day: 0.25, night: 1.2, built: [1, 1], curve: { idle: [1, 1, 0, 0, 0, 0, 0, 0], work: [1, 0, 1, 0], research: [1, 0, 1, 0] } });
-  K.light({ bone: hang, pos: [HX, 0.8, HD / 2 - 0.4], color: K.PAL.lamp, size: 1.4, day: 0.2, night: 1.2, when: 'work', built: [1, 1] });
+  K.light({ bone: hang, pos: [HX, 0.8, HD / 2 - 0.4], color: K.PAL.lamp, size: 1.6, day: 0.5, night: 1.2, when: 'work', built: [1, 1] });   // (n-wing: by day too)
+  K.emit('sparks', { bone: hang, pos: [HX, 0.4, HD / 2 - 0.3], area: [0.4, 0.2, 0.1], rate: { work: 6, idle: 0 }, built: [1, 1], life: 0.4, size: [0.01, 0.02], color: 0xffc060, label: 'riveting in the hangar' });
   K.light({ bone: hang, pos: [HX, 1.0, 0], color: K.PAL.lamp, size: 1.0, day: 0, night: 0.5, built: [1, 1], label: 'windows' });
   K.light({ bone: office, pos: [OX + 0.12, 0.3, OZ + 0.3], color: K.PAL.lamp, size: 0.4, day: 0, night: 0.8 });
   K.emit('steam', { bone: plant, pos: [TX, 0.7, TZ], rate: { work: 4, research: 4, idle: 0.4 }, built: [1, 1], life: 1.6, size: [0.04, 0.25], speed: 0.4, rise: 0.3 });

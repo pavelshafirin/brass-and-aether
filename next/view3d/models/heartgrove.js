@@ -27,7 +27,12 @@ export const meta = {
     work: { dur: 3, loop: true, fps: 15 },
     build: { dur: 1, loop: false, frames: 81 },
   },
+  // n-wing: the item in hand's progress (0..1, actors' 'queue' channel) opens the bud on the crown
+  channels: ['queue'],
+  drivers: [0, 1, 2, 3, 4, 5].map((i) => { const a = (i + 0.5) / 6 * Math.PI * 2; return { bone: 'petal' + i, channel: 'queue', axis: [Math.cos(a), 0, -Math.sin(a)], rate: 1.05 }; }),
 };
+// where the bud sits: on the top of the crown (the highest mass, MASS[0]), seen from every side and from above
+const BUD = [-0.2, 4.84, -0.3];
 
 const TAU = Math.PI * 2;
 const FOOT = 1.83;                        // half the footprint the model may fill (size / 2 less a margin)
@@ -106,7 +111,11 @@ const MASS = [
 ];
 
 // ---------------------------------------------------------------- the motion
-// Idle (6 s): the banners sway. Work (3 s): the doors swing wider and back and the banners stream faster. Every motion repeats a whole number of times per loop.
+// Idle (6 s): the banners sway. Work (3 s): the doors swing wider and back and the banners swell a little more. Every motion repeats a whole number of times per loop.
+// The banners are heavy cloth (the owner found them "wobbling too fast", 26 Dec: they swung at 0.7 and 1.3 Hz idle and
+// 2 and 4 Hz at work): one slow swell a loop from the rod (0.17 Hz idle, 0.33 at work) with a little of its octave, the
+// lower half (its own bone) lagging it and carrying the only quick motion, a small ripple of 3 to 5 a loop and a slight
+// twist; each banner's phase and ripple count its own, so neighbours are never in step.
 // Build (phase = construction progress): the shared cocoon rises over the plot and opens (growthPose); within it the
 // roots spread out over the footprint, the trunk rises out of the ground, slender at first and thickening as it
 // climbs, the boughs unfold from the fork and the crown leafs out as they open, mass after mass, the lowest first; last
@@ -117,6 +126,7 @@ const FORK = [axis(2.75)[0], 2.75, axis(2.75)[1]], BASE = [axis(0)[0], 0, axis(0
 function growPose(P, phase) {
   const B = P.B, d = P.data, tiny = 0.001, k = C.growthTime(phase), s = (a, b) => smooth((k - a) / (b - a));
   C.growthPose(P, d.growth, phase);
+  if (B.bud) B.bud.scale.setScalar(tiny);           // (the working bud: never while it grows)
   // roots crawl outward from the trunk's foot, flat at first
   const r = s(0.45, 0.62); gScale(B.gRoots, BASE, [Math.max(tiny, 0.25 + 0.75 * r), Math.max(tiny, r), Math.max(tiny, 0.25 + 0.75 * r)]);
   const yd = s(0.5, 0.66); gScale(B.gYard, BASE, [Math.max(tiny, 0.6 + 0.4 * yd), Math.max(tiny, yd), Math.max(tiny, 0.6 + 0.4 * yd)]);
@@ -133,21 +143,27 @@ function growPose(P, phase) {
   // and last the Court dresses the grown tree: the hall's woodwork, chambers, lanterns and banners, then the vines
   const hl = s(0.86, 0.97); gScale(B.gHall, [0, 1.2, -0.28], [Math.max(tiny, hl), Math.max(tiny, hl), Math.max(tiny, hl)]);
   const vn = s(0.93, 1.0); gScale(B.gVines, FORK, [Math.max(tiny, vn), Math.max(tiny, vn), Math.max(tiny, vn)]);
-  // the doors stand shut while it grows
-  for (const [sd, sn] of [[-1, 'L'], [1, 'R']]) B['door' + sn].rotation.set(0, doorRest(sd).yaw, 0);
+  // the doors stand shut while it grows, and are hung once the trunk has its girth, with the hall's woodwork (on the
+  // trunk's bone they rose with it from the ground, two full-size leaves standing in the slender young stem)
+  const dr = s(0.84, 0.95);
+  for (const [sd, sn] of [[-1, 'L'], [1, 'R']]) { B['door' + sn].rotation.set(0, doorRest(sd).yaw, 0); B['door' + sn].scale.setScalar(Math.max(tiny, dr)); }
   BAN.forEach((b, i) => B['ban' + i].rotation.set(0.06, b.yaw, 0, 'YXZ'));
 }
 export function pose(P, clip, phase) {
   if (clip === 'build') return growPose(P, phase);
   P.B[P.data.growth.cocoon].scale.setScalar(0.001); P.B[P.data.growth.roots].scale.setScalar(0.001);
   const B = P.B, work = clip === 'work', w = TAU * phase;
+  // n-wing: the bud on the crown shows only while the grove works, breathing a little (its petals open by the drivers)
+  if (B.bud) { if (!work) B.bud.scale.setScalar(0.001); else B.bud.scale.setScalar(1.6 * (1 + 0.05 * Math.sin(w * 2))); }   // (larger than the crown's blossoms, to read at the game camera)
   for (const [sd, s] of [[-1, 'L'], [1, 'R']]) {
     const r = doorRest(sd), open = work ? 0.28 * (0.5 - 0.5 * Math.cos(w)) : 0.02 * Math.sin(w * 2);
-    B['door' + s].rotation.set(0, r.yaw + sd * open, 0);
+    B['door' + s].rotation.set(0, r.yaw + sd * open, 0); B['door' + s].scale.setScalar(1);
   }
   BAN.forEach((b, i) => {
-    const n = work ? 6 : 4, a = b.amp * (0.6 * Math.sin(w * n + b.ph) + 0.4 * Math.sin(w * n * 2 + b.ph * 1.7)) * (work ? 1.3 : 1) + 0.06;
+    const amp = b.amp * (work ? 1.2 : 1), r = work ? 3 + (i % 2) : 3 + (i % 3);
+    const a = amp * (0.8 * Math.sin(w + b.ph) + 0.2 * Math.sin(w * 2 + b.ph * 1.7)) + 0.06;
     B['ban' + i].rotation.set(a, b.yaw, 0, 'YXZ');
+    B['banT' + i].rotation.set(0.45 * amp * Math.sin(w + b.ph - 0.9) + 0.03 * Math.sin(w * r + b.ph * 2.3), 0, 0.025 * Math.sin(w * (r - 1) + b.ph * 1.3));
   });
 }
 
@@ -283,7 +299,11 @@ export function build(K, { lod }) {
   MASS.forEach((m, i) => K.bone('gLeaf' + i, { parent: 'gLimbs' }));
   for (const [sd, s] of [[-1, 'L'], [1, 'R']]) { const r = doorRest(sd); K.bone('door' + s, { parent: 'gTrunk', pos: r.pos, rot: [0, r.yaw, 0] }); }
   K.bone('heart', { parent: 'gTrunk', pos: HEART });
-  BAN.forEach((b, i) => K.bone('ban' + i, { parent: 'gHall', pos: b.p, rot: [0, b.yaw, 0] }));
+  BAN.forEach((b, i) => { K.bone('ban' + i, { parent: 'gHall', pos: b.p, rot: [0, b.yaw, 0] }); K.bone('banT' + i, { parent: 'ban' + i, pos: [0, -0.5 * b.l, 0] }); });
+  // n-wing: the bud the grove grows a new Sprig in, shown only while it works (pose): it swells out of the top of the
+  // crown, glowing in the owner's hue, and its six petals open with the work in hand (the 'queue' channel's drivers)
+  K.bone('bud', { parent: 'gLeaf0', pos: BUD });
+  for (let i = 0; i < 6; i++) { const a = (i + 0.5) / 6 * TAU; K.bone('petal' + i, { parent: 'bud', pos: [Math.sin(a) * 0.12, 0.02, Math.cos(a) * 0.12], rot: [0, a, 0] }); }
   // the cocoon the Court grows every building under (court_craft.js); it opens round the rising trunk
   const growth = C.growthCocoon(K, { w: 3.3, d: 3.2, h: 1.55, roots: pick(12, 8, 0), seed: 41, lod: Math.min(2, lod + 1), pos: [0, 0, -0.15] }).growth;
   K.at('root');
@@ -767,12 +787,42 @@ export function build(K, { lod }) {
     const g = sheet(rows, (i, j) => [i / BU, 1 - j / BV]);
     const m = new T.Matrix4().compose(new T.Vector3(...b.p), new T.Quaternion().setFromEuler(new T.Euler(0, b.yaw, 0)), new T.Vector3(1, 1, 1));
     g.applyMatrix4(m);
-    // the weight of the swinging bone grows down the cloth: the rod's edge stays put, the tails swing furthest
-    K.skin(g, clothM, (i) => { const v = Math.floor(i / (BU + 1)) / BV, w = Math.pow(v, 0.8), o = { gHall: 1 - w }; o[bone] = w; return o; });
+    // the weight of the swinging bones grows down the cloth: the rod's edge stays put, the upper half goes over to the
+    // banner's bone, the lower half to its tail bone (which hangs from it), so the tails swing furthest and ripple alone
+    K.skin(g, clothM, (i) => { const v = Math.floor(i / (BU + 1)) / BV, o = {};
+      if (v <= 0.5) { const w = Math.pow(v / 0.5, 0.8); o.gHall = 1 - w; o[bone] = w; } else { const w = Math.pow((v - 0.5) / 0.5, 1.2); o[bone] = 1 - w; o['banT' + n] = w + 0.0001; }
+      return o; });
     // the rod
     add(K.cyl(0.012, 0.012, b.w + 0.08, pick(5, 4, 3), L2), twigM, { pos: b.p, rot: [0, b.yaw, Math.PI / 2], order: 'YXZ' });
   });
 
+  // ---------------------------------------------------------------- the bud (n-wing: the grove at work)
+  // (no calyx and bent-card petals: the crown has the model's budget already; LOD 2 shows only the bud's light)
+  if (lod < 2) {
+    // the petals: long cupped shields of living bark-green outside and the owner's colour within, closed into a bud
+    // over the glowing heart (a petal stands up from its foot, its hollow toward the bud's axis); a calyx of leaves
+    // (none: see above)
+    const petM = M.custom({ name: 'budPetal', color: 0xffffff, team: 0.92, rough: 0.55, emissive: 0xffffff, teamGlow: true, glow: 0.12, night: 0.6, side: 'double', grime: 0, ao: 0.6 });
+    const coreM = M.custom({ name: 'budCore', color: 0xfff2c8, emissive: 0xfff0c0, glow: 2.2, night: 2.6, grime: 0, ao: 0 });   // (a warm white heart, not the owner's colour: it must stand out against a crown of team blossom)
+    const pu = 1, pv = 1;   // (the crown has the model's whole budget already: a petal is a bent card)
+    for (let i = 0; i < 6; i++) {
+      const g = new T.PlaneGeometry(1, 1, pu, pv), pa = g.attributes.position;
+      for (let k = 0; k < pa.count; k++) {
+        const u = pa.getX(k), v = pa.getY(k) + 0.5, wdt = 0.27 * Math.sin(Math.PI * Math.min(1, 0.15 + v * 0.95)) * (1 - 0.35 * v);
+        // up the petal (y), curling in toward the axis near the tip (-z: the bone looks out along +z), cupped across
+        pa.setXYZ(k, u * wdt * 2, v * 0.74, -0.18 * v * v - 0.1 * Math.cos(u * Math.PI) * Math.sin(v * Math.PI));
+      }
+      g.computeVertexNormals();
+      add(g, petM, { bone: 'petal' + i });
+    }
+    add(new T.OctahedronGeometry(0.17, 0), coreM, { bone: 'bud', pos: [0, 0.26, 0], scale: [1, 1.35, 1] });
+  }
+  // the bud's light: soft, in the owner's hue, growing as the Sprig in it is readied; spirit lights circle the crown
+  K.light({ bone: 'bud', pos: [0, 0.2, 0], color: 0xfff0c8, size: 2.6, day: 1.1, night: 1.4, when: 'work', channel: 'queue', base: 0.45, chRate: 0.55, curve: { work: [0.85, 1, 0.85, 1] }, label: 'the bud' });
+  K.light({ bone: 'gLeaf0', pos: [0.1, 3.9, 0.1], color: 0xffffff, team: true, size: 3.2, day: 0.12, night: 0.3, when: 'work', curve: { work: [0.7, 1, 0.7, 1, 0.7, 1] }, label: 'crown aglow' });
+  K.emit('motes', { bone: 'gLeaf0', pos: [0.05, 3.95, 0.05], area: [3.0, 0.9, 2.8], rate: { idle: 0, work: 16 }, life: 3.2, speed: 0.1, spread: 0.5, rise: 0.22, size: [0.09, 0.03], color: 0xfff6d0, color2: 0xd8ffd0, team: 0.5, label: 'spirit lights' });
+  K.emit('motes', { bone: 'bud', pos: [0, 0.25, 0], area: [0.2, 0.2, 0.2], rate: { idle: 0, work: 16 }, life: 2.6, speed: 0.25, spread: 0.5, rise: 0.45, size: [0.12, 0.04], color: 0xfff0b0, label: 'from the bud' });
+  K.emit('fireflies', { bone: 'gYard', pos: [0, 0.5, 0.6], area: [2.6, 0.6, 1.4], rate: { idle: 0, work: 3 }, life: 4, size: [0.03, 0.02], color: 0xe8ffb0, label: 'yard' });
   // ---------------------------------------------------------------- fey lights (data for the FX layer)
   K.light({ bone: 'heart', pos: [0, 0, 0.08], color: 0xffc070, size: 0.6, day: 0, night: 0.5 });
   K.light({ pos: [dx0, 0.55, doorZ - 0.1], color: 0xffb860, size: 1.1, day: 0.1, night: 1.1 });

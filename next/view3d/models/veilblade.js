@@ -1,29 +1,30 @@
 // (The motion meta here, IC, stride, speed, gaits and the rig's clips in meta.clips and CLIP, is the infantry motion author's: humanoid.js infantryClips.)
 // (attack and ready, where the kind fights: infantryClips({ strike }), the attack being the rig's 'strike': one blow or shot
 // from the ready pose back to it, its `hit` on the shot, and ready held between shots.)
-// The Veilblade of the Verdant Court (view3d/roster/court.md): the cloaked assassin. Read from the game camera: a lean
-// woman low in a crouch, a raised hood stitched over with leaves and a short leaf-camouflage cape, so that she is the
-// colour of the undergrowth; a scarf of the owner's colour wound round her neck (small and worn, but the one
-// thing that tells whose she is) and a curved knife reversed along each forearm.
+// The Veilblade of the Verdant Court (view3d/roster/court.md): the cloaked assassin. Read from the game camera (26
+// Dec, after the owner's note that the Court's people should look dangerous): a lean woman low in a crouch, hooded,
+// a black lacquer half mask with two feathered antennae rising from the brow, a moth-wing cloak of dusk-grey wool lined
+// in the owner's colour that spreads wide behind her, a scarf of the owner's colour, and two long curved blades of
+// moonsilver reversed along her forearms.
 //
 // The body: one painted skin (view3d/parts/skin_figure.js on the female base, dressed by skin_court.js), the rig's
-// assassin preset with the 'blades' set. Painted on it: the face with pointed ears (in the skin), its lower half
-// veiled in dark cloth up to the nose, cropped dark hair, a fitted tunic of moss-dark wool to mid-thigh with long
-// sleeves, a team sash under the belt, hide bracers on both forearms, dark leggings with shin wraps, soft boots.
-// Added here: the hood raised over the head (court_hunt.js hoodUp, on skin_figure.js's measured head), the short cape,
-// leaves stitched over both, the scarf wound round the neck, two pouches, the knives (court_hunt.js).
+// assassin preset with the 'blades' set. Painted on it: the face with pointed ears, its lower half veiled in dark
+// cloth up to the nose, cropped dark hair, a fitted dark tunic to mid-thigh with long sleeves, a team sash under the
+// belt, hide bracers on both forearms, dark leggings with shin wraps, soft boots. Added here: the hood raised over the
+// head (court_hunt.js hoodUp), the mask and antennae, the moth-wing cloak (hunterCape), the scarf, two pouches, the
+// blades (court_war.js twinBlade).
 //   viewer.html?m=veilblade          opts={"outline":1}: flat black (DESIGN.md L1)
 import * as H from '../anim/humanoid.js';
 import * as SF from '../parts/skin_figure.js';
 import * as SC from '../parts/skin_court.js';
 import * as SD from '../parts/skin_dress.js';
 import * as C from '../parts/court.js';
+import * as W from '../parts/court_war.js';
 
 const KIND = 'veilblade';
-const MOSS = [62, 68, 48];
 const DR = SC.dress({ id: KIND, skin: [194, 148, 118], eyes: [120, 112, 70], hair: { col: [42, 32, 24], style: 'crop' }, brows: [40, 30, 24],
-  tunic: { col: MOSS, hem: 0.27, sleeve: 'long', neck: 'round', trim: [44, 46, 34], flare: 0.08 }, sash: 'team', sashW: 0.03, belt: [58, 44, 32],
-  legs: { col: [52, 52, 42], wraps: { col: [88, 80, 62], top: 0.17 }, boots: { col: [50, 40, 30], top: 0.085 } },
+  tunic: { col: [40, 42, 36], hem: 0.27, sleeve: 'long', neck: 'round', trim: [44, 46, 34], flare: 0.08 }, sash: 'team', sashW: 0.03, belt: [58, 44, 32],
+  legs: { col: [38, 38, 34], wraps: { col: [56, 54, 44], top: 0.17 }, boots: { col: [34, 28, 22], top: 0.085 } },
   extra(p, n, region, side, out) {
     // hide bracers on both forearms (the blades lie along them)
     if (region === 'arm' && p[1] > 0.3 && p[1] < 0.345) { out.c = [70, 52, 38]; out.team = 0; out.shade = (0.86 + 0.14 * n[1]) * (Math.abs(((p[1] * 200) % 1) - 0.5) < 0.1 && n[2] > 0.3 ? 0.65 : 1); out.h += 0.5; }
@@ -74,23 +75,25 @@ export function build(K, { lod, options = {} }) {
   if (!outline) SC.faces(K, FG, lod, DR);
   const F = SF.context(K, FG, KIND); F.huntCloth = [];
   const HM = C.huntMats(K), team = SC.wornDye(K), d = F.d, Hh = F.H, belt = d.hipY + 0.03 * Hh;
-  // the short cape and the raised hood of leaf-green wool, lined dark, leaves stitched over both; cut to the small of
-  // the back so the figure and the knives show
-  const leafWool = HM.wool(0x4a5034), lining = HM.wool(0x34362a);
-  const cape = C.hunterCape(F, { len: 0.3, span: 150, rag: 0.05, spread: 0.48, cols: 9, zones: [{ u0: -1, u1: 1, t0: 0, t1: 1, mat: leafWool }], lining, seed: 29 });
-  const hood = C.hoodUp(F, { mat: leafWool, lining, size: 1.04 });
-  C.leafCamo(F, { cape, hood, n: 66 });
-  // her eyes in the hood's shadow: two faint glints (lit a little of themselves, so the cowl's opening reads as a face in
-  // shade and not a hole), at LOD 0 and 1
-  if (!outline && lod < 2) {
-    const e = SD.eyeAt(FG), gl = K.M.custom({ name: 'veilblade.glint', color: 0xcfc69a, emissive: 0xcfc69a, glow: 0.35, night: 0.3, grime: 0, ao: 0 });
-    for (const sx of [1, -1]) K.mesh(new K.THREE.SphereGeometry(0.0042, 5, 4), gl, { bone: 'head', space: 'model', pos: [sx * e[0], e[1] + 0.001, e[2] + 0.004], label: 'veilblade.eyes', shadow: false });
+  // (26 Dec) the moth: a cloak cut like a moth's folded wings, broad over the shoulders and swept back to two long
+  // scalloped points, of dusk-grey wool with the owner's colour on its lining (seen as it opens in the run and the cut);
+  // the hood raised over a half mask of black lacquer, its brow drawn up into two long feathered antennae sweeping back
+  const wing = HM.wool(0x3e4036), lining = team;
+  const cape = C.hunterCape(F, { len: 0.36, span: 200, rag: 0.09, spread: 0.85, curve: -0.25, cols: 11, folds: 3, zones: [{ u0: -1, u1: 1, t0: 0, t1: 1, mat: wing }], lining, seed: 29 });
+  const hood = C.hoodUp(F, { mat: wing, lining: HM.wool(0x24261e), size: 1.04 });
+  if (!outline) {
+    const lac = [0.07, 0.075, 0.07], sheen = [0.2, 0.22, 0.2];
+    SC.warMask(K, FG, lod, { cols: lod === 0 ? 14 : lod === 1 ? 8 : 4, rows: lod === 0 ? 4 : 2, span: 1.2, lo: [[0, -0.2], [0.5, -0.1], [1.2, 0.0]], hi: [[0, 0.45], [0.5, 0.5], [1.2, 0.35]],
+      off: (th, ph) => 0.0032 + 0.0015 * Math.exp(-((th / 0.2) ** 2)),
+      col: (th, ph) => { const e = Math.exp(-(((Math.abs(th) - 0.34) / 0.16) ** 2) - ((ph - 0.08) / 0.09) ** 2), r = Math.exp(-(((ph - 0.3) / 0.08) ** 2)); return lac.map((v, k) => (v + (sheen[k] - v) * r) * (1 - 0.7 * Math.min(1, e * 1.5))); } });
   }
-  // the scarf in the owner's colour: wound round the neck over the cape (from above, a ring of the colour round the
-  // hood; its ends, on the rig's scarf bones, would hang below the short cape and read as a tail, so they are left off)
+  for (const sd of [1, -1]) W.plume(K, { at: SC.headAnchor(FG, sd * 0.35, 0.42, 0.012), dir: [sd * 0.35, 0.55, -1], len: 0.16, w: 0.011, n: 1, droop: 0.15, color: 0x2a2a24 });
+  // the scarf in the owner's colour, wound round the neck over the cape
   C.hunterCape(F, { len: 0.075, span: 180, off: 0.036, rag: 0.014, spread: 0.07, cols: 8, zones: [{ u0: -1, u1: 1, t0: 0, t1: 1, mat: team }], lining: team, seed: 31, label: 'scarf' });
   C.beltKit(F, { y: belt, pouches: 2 });
-  C.curvedKnife(K, { bone: 'prop_L', scale: PS * 1.15 }); C.curvedKnife(K, { bone: 'prop_R', scale: PS * 1.15 });
+  // the twin blades: long crescents of horn edged in moonsilver, held reversed along the forearms, their points past
+  // the elbows
+  W.twinBlade(K, { bone: 'prop_L', ps: PS * 1.05 }); W.twinBlade(K, { bone: 'prop_R', ps: PS * 1.05 });
   return { data: { cloth: F.huntCloth } };
 }
 

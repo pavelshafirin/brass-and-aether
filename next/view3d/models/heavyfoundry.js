@@ -10,10 +10,16 @@
 // Clips: the Foundry's (idle, work); while it works the bridge runs the length of the bay, the plate rising and
 // falling, sparks at the doors. Damage: the Foundry's, and the clerestory's glass from 1, the bridge askew at 2, a hole
 // in the bay roof at 3, a gantry leg down at 4 and the bay's roof burnt off to its trusses.
+// n-wing (the bay dressed): its plate walls are hung in courses of riveted plates, each a little proud of the one
+// beside it; the roof is corrugated iron in two low slopes up to the clerestory, whose own low gable is iron with a
+// ridge cap and fascias in the owner's colour (no longer a painted lid); two cowled ventilators and the Foundry's steam
+// main run across it.
 import * as C from '../parts/concord.js';
+import * as RS from '../parts/concord_refit.js';   // (n-wing: the refit's sheeting)
 import * as F from './foundry.js';
 
-export const meta = { ...F.meta, id: 'heavyfoundry', name: 'Heavy Foundry', height: 4.2 };
+// (refitSwap, n-wing: drawn from a quarter of the refit on, when the Steam Foundry's sheeting is up: actors.js drawKind)
+export const meta = { ...F.meta, id: 'heavyfoundry', name: 'Heavy Foundry', height: 4.2, refitSwap: 0.25 };
 const PI = Math.PI, TAU = PI * 2;
 const S = 0.955, BX0 = 0.35 * S, BX1 = 1.8 * S, BZ0 = -1.25 * S, BZ1 = 0.92 * S;
 const BXc = (BX0 + BX1) / 2, BW = BX1 - BX0, BD = BZ1 - BZ0, BZc = (BZ0 + BZ1) / 2;
@@ -29,6 +35,8 @@ export function build(K, { lod }) {
   K.bone('plate', { parent: 'bridge', pos: [0, 0, 0] });
   K.bone('doorL', { parent: 'bay', pos: [BXc - DW / 4, 0, BZ1 + 0.02] });
   K.bone('doorR', { parent: 'bay', pos: [BXc + DW / 4, 0, BZ1 + 0.02] });
+  // (the fourth stack on a bone of its own, so the refit can raise it course by course above the sheeting)
+  K.bone('stk4', { parent: 'bay', pos: [BX1 - 0.25, WH + 0.06, BZ0 + 0.25] });
 
   // ---- the armoured bay: plate walls, iron stanchions, a plinth of stone, the leaded roof and the clerestory
   const wall = (w, h, d, pos) => K.mesh(K.box(w, h, d, 0), gun, { bone: 'bay', pos, label: 'bay walls' });
@@ -44,16 +52,42 @@ export function build(K, { lod }) {
     for (let i = 0; i <= st; i++) { const z = BZ0 + BD * i / st; K.mesh(K.box(0.05, WH, 0.06, 0), m.dark, { bone: 'bay', pos: [BX1 + 0.01, WH / 2, z], label: 'stanchions' }); }
     for (const x of [BX0 + 0.05, BX1 - 0.05]) K.mesh(K.box(0.06, WH, 0.05, 0), m.dark, { bone: 'bay', pos: [x, WH / 2, BZ1 + 0.01], label: 'stanchions' });
     for (const y of [0.65, 1.3]) K.mesh(K.box(0.012, 0.012, BD, 0), m.dark, { bone: 'bay', pos: [BX1 + 0.003, y, BZc], label: 'plate seams' });
+    // the plates hung in courses between the stanchions, alternate ones proud (their rivets in the plate's own texture)
+    const tone = [0x6e706c, 0x62645f, 0x767873];
+    for (let i = 0; i < st; i++) for (let j = 0; j < 3; j++) {
+      const z = BZ0 + BD * (i + 0.5) / st, y = 0.15 + (WH - 0.15) * (j + 0.5) / 3, pw = BD / st - 0.07, ph = (WH - 0.15) / 3 - 0.03, out = (i + j) % 2 ? 0.012 : 0.006;
+      K.mesh(K.box(0.01, ph, pw, 0), K.M.plate({ color: tone[(i + j * 2) % 3], metal: 0.45, rough: 0.55 }), { bone: 'bay', pos: [BX1 + out, y, z], label: 'bay plates' });
+    }
   }
   K.mesh(K.box(BW + 0.06, 0.14, BD + 0.06, 0), m.ashlar, { bone: 'bay', pos: [BXc, 0.07, BZc], label: 'plinth' });
-  K.mesh(K.box(BW + 0.08, 0.06, BD + 0.08, 0), m.lead, { bone: 'bay', pos: [BXc, WH + 0.03, BZc], unless: 'dmg4', label: 'roof' });
+  K.mesh(K.box(BW + 0.08, 0.04, BD + 0.08, 0), m.lead, { bone: 'bay', pos: [BXc, WH + 0.02, BZc], unless: 'dmg4', label: 'roof' });
+  // n-wing: the corrugated iron slopes from the eaves up to the clerestory, ribbed down the fall
+  const CLW = BW * 0.26, corr = K.M.plate({ color: 0x6a6a66, metal: 0.4, rough: 0.6 });
+  for (const sd of [-1, 1]) {
+    const xe = BXc + sd * (BW / 2 + 0.04), xc = BXc + sd * (CLW + 0.01), y0 = WH + 0.04, y1 = WH + 0.13, run = Math.abs(xe - xc), len = Math.hypot(run, y1 - y0), tilt = Math.atan2(y1 - y0, run);
+    K.mesh(K.box(len, 0.02, BD + 0.1, 0), corr, { bone: 'bay', pos: [(xe + xc) / 2, (y0 + y1) / 2, BZc], rot: [0, 0, sd * tilt], unless: 'dmg4', label: 'roof' });
+    if (!L2) { const n = L0 ? 16 : 8; for (let k = 0; k <= n; k++) K.mesh(K.box(len, 0.014, 0.018, 0), corr, { bone: 'bay', pos: [(xe + xc) / 2, (y0 + y1) / 2 + 0.014, BZ0 - 0.04 + (BD + 0.08) * k / n], rot: [0, 0, sd * tilt], unless: 'dmg4', label: 'roof ribs' }); }
+  }
   // near ruin the bay's roof and clerestory burn off, its trusses left black over the gutted bay
   C.charred(K, 'bay', { w: BW, d: BD, pos: [BXc, WH, BZc], pitch: 18, n: 5, seed: 9, name: 'bayWreck' });
   // the clerestory: glass sides (lit from the bay at night), broken at 1, under its own leaded top
   for (const s of [-1, 1]) K.mesh(K.box(0.02, 0.24, BD * 0.86, 0), m.glass, { bone: 'bay', pos: [BXc + s * BW * 0.26, WH + 0.18, BZc], unless: s > 0 ? 'dmg1' : 'dmg4', label: 'clerestory' });
-  // the clerestory's top is the bay's lantern, painted in the owner's colour as the Foundry's roof lanterns are: from
-  // above the one large coloured shape over the bay (its walls and gantry being iron)
-  K.mesh(K.box(BW * 0.6, 0.04, BD * 0.9, 0), m.paint, { bone: 'bay', pos: [BXc, WH + 0.32, BZc], unless: 'dmg4', label: 'clerestory' });
+  // the clerestory's top: a low gable of iron, its ridge cap and fascias in the owner's colour (the bay's coloured line
+  // from above, along its length; n-wing: no longer a painted lid)
+  for (const sd of [-1, 1]) {
+    K.mesh(K.box(BW * 0.32, 0.025, BD * 0.92, 0), corr, { bone: 'bay', pos: [BXc + sd * BW * 0.15, WH + 0.34, BZc], rot: [0, 0, -sd * 0.28], unless: 'dmg4', label: 'clerestory' });
+    K.mesh(K.box(0.03, 0.06, BD * 0.92, 0), m.paint, { bone: 'bay', pos: [BXc + sd * BW * 0.3, WH + 0.29, BZc], unless: 'dmg4', label: 'clerestory' });
+  }
+  K.mesh(K.box(0.09, 0.05, BD * 0.94, 0), m.paint, { bone: 'bay', pos: [BXc, WH + 0.4, BZc], unless: 'dmg4', label: 'clerestory' });
+  // two cowled ventilators on the slopes and the steam main from the Foundry across the bay's roof to its hammer
+  if (!L2) for (const [x, z] of [[BXc + BW * 0.38, BZc - 0.45], [BXc - BW * 0.38, BZc + 0.5]]) {
+    K.mesh(K.cyl(0.05, 0.05, 0.22, L2 ? 6 : K.seg(10, 6)), m.iron, { bone: 'bay', pos: [x, WH + 0.2, z], unless: 'dmg4', label: 'vents' });
+    K.mesh(new THREE.SphereGeometry(0.075, L2 ? 6 : K.seg(10, 6), L2 ? 3 : 4, 0, TAU, 0, PI / 2).rotateX(-PI / 2 + 0.3), m.iron, { bone: 'bay', pos: [x, WH + 0.32, z], unless: 'dmg4', label: 'vents' });
+  }
+  if (!L2) {
+    K.mesh(K.cyl(0.035, 0.035, BW + 0.1, K.seg(10, 6)).rotateZ(PI / 2), m.copper || m.brass, { bone: 'bay', pos: [BXc, WH + 0.2, BZ0 + 0.35], unless: 'dmg4', label: 'steam main' });
+    for (const x of [BX0 + 0.1, BXc, BX1 - 0.1]) K.mesh(K.box(0.03, 0.1, 0.05, 0), m.dark, { bone: 'bay', pos: [x, WH + 0.12, BZ0 + 0.35], unless: 'dmg4', label: 'steam main' });
+  }
   C.roofHole(K, 'bay', [BXc - 0.35, WH + 0.07, BZc - 0.5], 0.24, 'dmg3', lod, 0.9, 'dmg4');
   // the doors: two leaves, black with the owner's hazard stripes, a name board over them; they open while it works
   const hz = C.hazard(K, DW / 2 - 0.03, DH - 0.05, L2 ? 0.3 : 0.15);
@@ -85,8 +119,8 @@ export function build(K, { lod }) {
 
   // ---- the fourth stack: riveted iron, guyed, a band in the owner's colour
   // (LOD 2: a plain tapering iron tube with its band, the library stack's rings and guys are past seeing)
-  C.stack(K, 'bay', { type: 'I', height: 1.9, radius: 0.11, pos: [BX1 - 0.25, WH + 0.06, BZ0 + 0.25], tc: true, guys: 3, ghost: L2, name: 'stack4' });
-  if (L2) { K.mesh(K.cyl(0.1, 0.12, 1.9, 6, true), m.iron, { bone: 'bay', pos: [BX1 - 0.25, WH + 0.06 + 0.95, BZ0 + 0.25], label: 'stack4' }); K.mesh(K.cyl(0.125, 0.125, 0.12, 6, true), m.paint, { bone: 'bay', pos: [BX1 - 0.25, WH + 1.5, BZ0 + 0.25], label: 'stack4' }); }
+  C.stack(K, 'stk4', { type: 'I', height: 1.9, radius: 0.11, pos: [0, 0, 0], tc: true, guys: 3, ghost: L2, name: 'stack4' });
+  if (L2) { K.mesh(K.cyl(0.1, 0.12, 1.9, 6, true), m.iron, { bone: 'stk4', pos: [0, 0.95, 0], label: 'stack4' }); K.mesh(K.cyl(0.125, 0.125, 0.12, 6, true), m.paint, { bone: 'stk4', pos: [0, 1.44, 0], label: 'stack4' }); }
 
   // ---- lights and emitters
   K.light({ bone: 'bay', pos: [BXc, WH + 0.2, BZc], color: K.PAL.lamp, size: 1.0, day: 0, night: 0.7, label: 'clerestory' });
@@ -101,6 +135,19 @@ export function build(K, { lod }) {
 export function pose(P, clip, phase, o) {
   F.pose(P, clip, phase, o);
   const B = P.B, busy = clip === 'work';
+  // n-wing: the refit, from where the Steam Foundry hands over (meta.refitSwap) under the sheeting: the new stack
+  // goes up over the sheets course by course (0.3-0.6), the gantry's bridge is swung in by the derrick and lowered
+  // onto its runways (0.55-0.75), then the sheets are rolled up on the finished bay (0.8-0.9) and the scaffold struck
+  // (0.9-1); at 1 it is the Heavy Foundry at rest
+  if (clip === 'refit') {
+    RS.refitSheetPose(P, 'rf', phase, F.REFIT_UP, [0.8, 0.9, 0.9, 1], [0.17, 0.53]);
+    const k = Math.min(1, Math.max(0, (phase - 0.3) / 0.3));
+    if (B.stk4) { if (k <= 0.01) B.stk4.scale.setScalar(1e-4); else B.stk4.scale.set(1, Math.ceil(k * 6) / 6, 1); }
+    const b = Math.min(1, Math.max(0, (phase - 0.55) / 0.2));
+    if (B.bridge) { if (phase < 0.55) B.bridge.scale.setScalar(1e-4); else { B.bridge.position.y += (1 - b) * 0.9; B.bridge.position.z += GZ0 + 0.3; } }
+    for (const d of ['doorL', 'doorR']) if (B[d] && phase < 0.85) B[d].scale.setScalar(1e-4);
+    return;
+  }
   // the bridge runs the length of the bay and out over the doors (out and back a loop), the plate rising and falling;
   // parked over the bay's back at idle; the doors stand open while it works
   if (B.bridge) B.bridge.position.z += busy ? (GZ0 + GZ1) / 2 + (GZ1 - GZ0) * 0.42 * Math.sin(phase * TAU) : GZ0 + 0.3;

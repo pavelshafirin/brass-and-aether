@@ -4,7 +4,14 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 
-export function mergeStatic(root, keep = []) {
+export function mergeStatic(root, keep = []) { const it = mergeSteps(root, keep); let r; while (!(r = it.next()).done); return r.value; }
+// the same, the page given a frame whenever 40 ms have gone (the menu's scene is built behind its working interface)
+export async function mergeStaticSliced(root, keep = [], pause) {
+  const it = mergeSteps(root, keep); let r, t = performance.now();
+  while (!(r = it.next()).done) if (performance.now() - t > 40) { await pause(); t = performance.now(); }
+  return r.value;
+}
+function* mergeSteps(root, keep) {
   const keepSet = new Set(keep.filter(Boolean)), buckets = new Map(), inv = new THREE.Matrix4();
   root.updateMatrixWorld(true); inv.copy(root.matrixWorld).invert();
   const kept = (o) => { for (let p = o; p && p !== root; p = p.parent) if (keepSet.has(p)) return true; return false; };
@@ -26,6 +33,7 @@ export function mergeStatic(root, keep = []) {
     const m = new THREE.Mesh(merged, b.mat); m.castShadow = b.cast; m.receiveShadow = b.recv; m.renderOrder = b.ro; m.userData.noAO = b.noAO; m.name = 'merged';
     for (const o of b.list) o.removeFromParent();
     root.add(m); after++;
+    yield;
   }
   return { before, after };
 }

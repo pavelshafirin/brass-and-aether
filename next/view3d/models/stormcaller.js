@@ -2,7 +2,7 @@
 // The Stormcaller of the Verdant Court (view3d/roster/court.md): the area caster, storms in pulses. Read from the game
 // camera: a tall, heavy man in a dark weathered mantle that the wind keeps pulling at, a capelet of the owner's colour
 // over his shoulders, a stag's antlers on a hide cap, and the lightning-scarred bough held as the storm's focus (the
-// only light he carries, faint, in its fork).
+// only light he carries, a violet glow in its fork).
 //
 // The body: one painted skin (view3d/parts/skin_figure.js on the male base, dressed by skin_court.js), the rig's
 // caster preset with the 'storm' set (heavier and broader than the Oracle). Painted on it: the face with pointed ears
@@ -19,6 +19,7 @@ import * as SC from '../parts/skin_court.js';
 import * as SD from '../parts/skin_dress.js';
 import * as BODY from '../parts/body.js';
 import * as C from '../parts/court.js';
+import * as W from '../parts/court_war.js';
 
 const KIND = 'stormcaller';
 const ROBE = [64, 68, 74];
@@ -67,14 +68,31 @@ export function build(K, { lod, options = {} }) {
   // his long dark hair falling behind to the shoulders, bound with the band the antlers spring from
   SC.hairFall(K, FG, lod, DR);
   SC.headBand(K, FG, lod);
-  C.antlers(F, { span: 1.3, feathers: 5, cap: false });
-  C.beltKit(F, { y: belt + 0.01 * Hh, pouches: 1 });
-  C.casterStaff(K, { kind: 'scarred', scale: PS, ribbon: team });
-  // the storm's focus: a pale stone held in the bough's fork, its light faint by day
+  // (26 Dec) the stag: great antlers, and the upper half of a stag's skull worn as a mask over brow, eyes and nose, its
+  // sockets dark; the face below it in shadow
+  C.antlers(F, { span: 1.75, feathers: 2, cap: false, lean: true });
   if (!outline) {
-    const M = C.mats(K);
-    K.mesh(new K.THREE.IcosahedronGeometry(0.014 * PS, 0), M.bead(0xc8dcff), { bone: 'prop_R', pos: [0, 0.006 * PS, 0.425 * PS], scale: [0.85, 0.85, 1.2], label: 'focus' });
-    K.light({ bone: 'prop_R', pos: [0, 0.006 * PS, 0.43 * PS], color: 0xb8ccff, size: 0.3, day: 0.06, night: 0.7, flicker: 0.25 });
+    const bn = [0.8, 0.75, 0.64], dk = [0.06, 0.05, 0.05];
+    SC.warMask(K, FG, lod, { cols: lod === 0 ? 10 : lod === 1 ? 6 : 4, rows: lod === 0 ? 4 : 2, span: 1.35, lo: [[0, -0.48], [0.3, -0.25], [0.8, -0.08], [1.35, 0.05]], hi: [[0, 0.55], [0.8, 0.5], [1.35, 0.32]],
+      off: (th, ph) => 0.003 + 0.0045 * Math.exp(-((th / 0.2) ** 2)) * Math.exp(-(((ph + 0.25) / 0.25) ** 2)),
+      col: (th, ph) => { const e = Math.exp(-(((Math.abs(th) - 0.36) / 0.17) ** 2) - ((ph - 0.06) / 0.12) ** 2), n = Math.exp(-((th / 0.06) ** 2)) * (ph < -0.2 ? 1 : 0); return bn.map((v, k) => v + (dk[k] - v) * Math.min(1, e * 1.7 + n * 0.8)); } });
+  }
+  C.beltKit(F, { y: belt + 0.01 * Hh, pouches: 1 });
+  // (26 Dec, the owner: weapons that read) in the staff's fork a caged storm: a shard of
+  // storm-violet crystal held in a cage of black horn, lit faintly by day and strongly at night
+  // (later on 26 Dec: the bough half as thick again and the caged shard two thirds larger, lit by day as well, so the
+  // staff reads like the Thornspear's glaive and the storm in it shows at night)
+  C.casterStaff(K, { kind: 'scarred', scale: PS, ribbon: team, thick: 1.5 });
+  if (!outline) {
+    const M = C.mats(K), s = PS * 1.65, z = 0.43 * PS + 0.012;
+    K.mesh(new K.THREE.OctahedronGeometry(0.02 * s, 0), M.crystal(0xa898ff), { bone: 'prop_R', pos: [0, 0.006 * s, z], scale: [0.7, 0.7, 1.5], label: 'focus' });
+    const B = new C.Batch(K), WM = W.warMats(K);
+    if (lod < 2) for (let i = 0; i < 4; i++) { const a = i / 4 * Math.PI * 2 + 0.4, r = 0.026 * s; B.add(C.sweep(K, [[0, 0, z - 0.04 * s], [Math.cos(a) * r, Math.sin(a) * r, z - 0.01 * s], [Math.cos(a) * r * 0.9, Math.sin(a) * r * 0.9, z + 0.03 * s], [0, 0, z + 0.055 * s]], 0.0028 * s, { seg: 3, steps: lod ? 2 : 3, cap: false }), WM.horn(), { color: 0x1e1a18 }); }
+    B.flush({ bone: 'prop_R', label: 'court.stormcage' });
+    // (26 Dec, the owner: "a bit more glow": a paler, brighter shard, a soft halo round the cage by day, a clear violet
+    // light with a faint flicker at night, and a flare round it while he calls the storm)
+    K.light({ bone: 'prop_R', pos: [0, 0.006 * s, z], color: 0xa898ff, size: 0.62, day: 0.45, night: 1.55, flicker: 0.4 });
+    K.light({ bone: 'prop_R', pos: [0, 0.006 * s, z], color: 0xc8c0ff, size: 0.9, day: 0.5, night: 0.9, flicker: 0.6, when: 'cast' });
   }
   return { data: { cloth: F.huntCloth } };
 }

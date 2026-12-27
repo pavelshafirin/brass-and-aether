@@ -15,7 +15,6 @@ import { makeLife } from './life.js';
 import { makeCams } from './cams.js';
 import { makeFlags } from './flags.js';
 import { findModels, hasRig, UNFINISHED } from './cast.js';
-import { makeUI } from './ui.js';
 import { makeRigs } from './rigs.js';
 import { makeCity, cityKinds, cityOwnKinds } from './city.js';
 import { rigSource } from './cast.js';
@@ -24,45 +23,21 @@ import { makeForest } from './forest.js';
 import { makeMuster } from './muster.js';
 import { makeWatchers, giantSpots, woodKinds, woodOwnKinds } from './watchers.js';
 import { gpuMemory } from '../../view3d/gpumem.js';
-import { mergeStatic } from './merge.js';
+import { mergeStaticSliced } from './merge.js';
 import { paintGround } from './ground.js';
 import { makeFurnish } from './furnish.js';
 import { makeYards, yardPools } from './yards.js';
 import { SITE, PLATEAU, riverX, riverW, WATER_Y, COURT_GLADES, GLADE_SHROOMS, nearCourtLens } from './layout.js';
 const THREE = K.THREE, qs = new URLSearchParams(location.search);
-window.ERR = null;
-addEventListener('error', (e) => { window.ERR = String(e.message) + ' @' + (e.filename || '').split('/').pop() + ':' + e.lineno; });
-addEventListener('unhandledrejection', (e) => { window.ERR = String(e.reason && e.reason.stack || e.reason); });
-
 // boot stages: each logged with its time, and shown on the title screen as a line filling under the title; after each
 // one the page gets a frame to paint it (a few milliseconds), so the title over its still is never a frozen screen
-const T0 = performance.now(), STAGES = ['land', 'forest', 'town', 'models', 'city', 'ground', 'rail', 'furnish', 'valley', 'court', 'life', 'watchers', 'fx', 'wood', 'shaders'];
-// (window.BOOT keeps each stage's time from the page's start, and window.GAPS every gap between animation frames over
-// 50 ms: what the start-up costs the page's thread, measured from outside by the picture tools)
-window.BOOT = []; window.GAPS = []; window.SLOW = []; window.KINDT = [];
-{ let lf = performance.now(); const watch = (t) => { if (t - lf > 50) window.GAPS.push([Math.round(lf), Math.round(t - lf)]); lf = t; requestAnimationFrame(watch); }; requestAnimationFrame(watch); }
-const tick = (n) => { console.log('boot ' + n + ' ' + Math.round(performance.now() - T0) + ' ms'); window.BOOT.push([n, Math.round(performance.now())]);
-  const i = STAGES.indexOf(n.split(' ')[0]), bar = document.querySelector('.loading i.bar'); if (bar && i >= 0) bar.style.width = Math.round(260 * (i + 1) / STAGES.length) + 'px';
+const BOOT0 = window.MENU_BOOT, T0 = BOOT0.T0, STAGES = ['land', 'forest', 'town', 'models', 'city', 'ground', 'rail', 'furnish', 'valley', 'court', 'life', 'watchers', 'fx', 'wood', 'shaders'];
+const tick = (n) => { console.log('boot menu ' + n + ' ' + Math.round(performance.now() - T0) + ' ms'); window.BOOT.push([n, Math.round(performance.now())]);
+  const i = STAGES.indexOf(n.split(' ')[0]), bar = document.querySelector('.bootbar i'); if (bar && i >= 0) bar.style.width = Math.round(100 * (i + 1) / STAGES.length) + '%';
   return new Promise((r) => requestAnimationFrame(() => setTimeout(r, 0))); };
-// (the detail: ?q= in the address, else the Settings page's choice, kept in the menu's own state)
-const Q0 = qs.get('q') || (() => { try { return JSON.parse(localStorage.getItem('ba_menu_next') || '{}').q; } catch (e) { return null; } })();
-const Q = ['low', 'medium'].includes(Q0) ? Q0 : 'high';
-const [DATA, MAPS] = await Promise.all([fetch('../../data.json').then((r) => r.json()), fetch('maps.json').then((r) => r.json())]);
-await document.fonts.ready; tick('data');
-
-// Without WebGL2 the menu is the same, over a still picture of each place (stills/<page>-<side>.jpg)
-const gl2 = (() => { if (qs.get('nogl')) return false; try { return !!document.createElement('canvas').getContext('webgl2'); } catch (e) { return false; } })();
-if (!gl2) {
-  document.body.classList.add('still'); document.getElementById('scene').remove();
-  const bg = document.createElement('div'); bg.className = 'stillbg'; document.body.prepend(bg);
-  const show = (p, side) => { const f = ['skirmish', 'online', 'codex'].includes(p) ? `${p}-${side}` : p; bg.style.backgroundImage = `url(stills/${f}.jpg)`; };
-  let ui;
-  ui = makeUI({ data: DATA, maps: MAPS, quality: 'still', go: (p) => show(p, ui ? ui.S.side : 'concord'), preview() {}, setSide: (s) => show(ui.page, s), setMotion() {}, codex: () => ({}), train() {} });
-  show("home"); window.UI = ui; let last = performance.now();
-  const loop = () => { const n = performance.now(); ui.update((n - last) / 1000, null, () => null, () => true); last = n; requestAnimationFrame(loop); }; loop();
-  window.READY = true; document.body.classList.add("ready");
-  await new Promise(() => {});      // (the rest of this module is the 3D scene: it never runs, and the page is complete)
-}
+// (the data, the detail and the interface: boot.js, which put the interface up before this module was fetched)
+const { DATA, MAPS, Q } = BOOT0;
+tick('scene modules');
 
 const stage = makeStage(document.getElementById('scene'), { q: Q, w: innerWidth, h: innerHeight, keep: !!qs.get('keep') });
 // the kit's kinds the town and the wood need, asked for first: their cached bakes load while the land is built
@@ -78,7 +53,7 @@ const early = Promise.all([cityKinds({ data: DATA }, rigs), woodKinds(rigs, DATA
 // to a second and a half. Asked first, they are in before the first frame (waited for below, a little).
 const VALE_KINDS = ['archer', 'wolf', 'sentinel', 'oracle', 'sprig', 'moonwell', 'heartgrove', 'shrine', 'lanternshroom', 'glade', 'behemoth', 'hauler', 'engineer', 'surgeon', 'engine', 'gunwagon', 'duskowl'];
 const valeEarly = Promise.all(VALE_KINDS.map((id) => { const s = rigSource(id, DATA, standIn); return s.kind ? s.kind().catch(() => null) : null; }));
-const land = makeLand(stage, { q: Q, trees: false, noStreets: qs.get('nostreets') !== null }); await tick('land');
+const land = await makeLand(stage, { q: Q, trees: false, noStreets: qs.get('nostreets') !== null }); await tick('land');
 const lamps = makeLamps(), glows = makeGlows(), smoke = makeSmoke(), trainSmoke = makeTrail();
 const ctx = { q: Q, renderer: stage.renderer, scene: stage.scene, heightAt: land.heightAt, PATHS: land.PATHS, mask: land.mask, trees: land.trees, lamps, glows, smoke, low: Q === 'low', inclineS, patch: patchTree, trainSmoke };
 // (?nogiants, ?nostreets: leave the elders or the street plan out, to find what is slow or hangs at boot)
@@ -124,13 +99,14 @@ const rail = makeRail(ctx); ctx.rail = rail; await tick('rail');
   ctx.lightPools.push(...yardPools(H0));
   for (const [x, z] of GLADE_SHROOMS) ctx.lightPools.push([x, H0(x, z) + 0.06, z, 1.7, 0.8, 1.0, 0.55, 2.0]);
   for (let i = 0; i < 260; i++) { const z = -70 + R() * 130, x = riverX(z) + riverW(z) + 2 + R() * 24; glows.add(x, H0(x, z) + 0.04, z, 0x9dffb0, 0.05 + R() * 0.04, 1); } }
-const furnish = makeFurnish(ctx, city); stage.scene.add(furnish.group); await tick('furnish');
+const furnish = await makeFurnish(ctx, city); stage.scene.add(furnish.group); await tick('furnish');
 const valley = makeValley(ctx); await tick('valley');
 const court = makeCourt(ctx); const glades = makeGlades(ctx); ctx.glades = glades; await tick('court');
 const life = await makeLife(ctx); await tick('life');
 const yards = makeYards(ctx);
 const flags = makeFlags(ctx, town.flags.concat([valley.flag])); stage.scene.add(flags.group);
-window.MERGED = { town: mergeStatic(town.group, town.moving), rail: mergeStatic(rail.group, rail.moving), valley: mergeStatic(valley.group), court: mergeStatic(court.group) };
+{ const pause = () => new Promise((r) => requestAnimationFrame(() => setTimeout(r, 0)));
+  window.MERGED = { town: await mergeStaticSliced(town.group, town.moving, pause), rail: await mergeStaticSliced(rail.group, rail.moving, pause), valley: await mergeStaticSliced(valley.group, [], pause), court: await mergeStaticSliced(court.group, [], pause) }; }
 patchTree(stage.scene);
 const H = land.heightAt, g = (x, z, dy = 0) => H(x, z) + dy, V = (x, y, z) => new THREE.Vector3(x, y, z);
 const cams = makeCams(stage, H, { benchAt: town.benchAt, shopView: town.shopView });
@@ -177,29 +153,41 @@ function codex(id, side) {
   codexSel = id;
   if (ui.page !== 'codex') return {};
   const kid = id && id.startsWith('b:') ? id.slice(2) : id, h = kid && muster.homes[kid];
-  if (!h) { cams.go(cams.stopFor('codex', side), now); return {}; }
-  const goTo = () => { if (codexSel !== id) return; const f = muster.frame(kid); cams.go({ p: V(f.p.x, f.p.y, f.p.z), t: V(f.t.x, f.t.y, f.t.z), fov: f.fov, fx: f.fx, light: side === 'court' ? 1 : -1 }, now); };
+  if (!h) { goStop(cams.stopFor('codex', side)); return {}; }
+  // (framed in the middle of the view the interface leaves open, not where the muster would put it on a bare screen)
+  const goTo = () => { if (codexSel !== id) return; const f = muster.frame(kid); cams.go({ p: V(f.p.x, f.p.y, f.p.z), t: V(f.t.x, f.t.y, f.t.z), fov: f.fov, fx: ui.focusX(), light: side === 'court' ? 1 : -1 }, now); };
   // (a kind still loading: go to its place now, framed by its data's size, and frame it again when it comes)
   goTo(); if (!h.inst) muster.ensure(kid).then(goTo);
   return { where: h.where, standin: !h.model, unfinished: h.unfinished };
 }
 
+// (the muster asks for the kind on show to be framed again once it can measure it, or when the panels change shape)
+ctx.reframe = () => { if (ui.page !== 'codex' || !codexSel) return; const k = codexSel.replace(/^b:/, ''), d = DATA.units[k] || DATA.buildings[k]; codex(codexSel, d && d.faction); };
+
 // ---------------------------------------------------------------- the interface and what it asks of the scene
 let now = 10, lightV = -0.55, lightTo = -0.55, lean = null, evV = 1, evTo = 1;
-const stopOf = (p) => cams.stopFor(p, ui.S.side);
+// (the home view is the Concord's, whatever side was last played: the Court's view from its own wood had nothing to do
+// in it, owner's note of 26 Dec; the other places follow the faction chosen in a lobby)
+const stopOf = (p) => cams.stopFor(p, p === 'home' ? 'concord' : ui.S.side);
+// A stop is framed for the interface on screen now: its subject in the middle of what the menu column and the page's
+// panel leave open (ui.focusX), at any window size. o.cut: a quick dim instead of a journey (a faction changed in a
+// lobby: the backdrop swaps behind the panel, which stays up)
+function goStop(s, o) { cams.go(Object.assign({}, s, { fx: ui.focusX() }), now, o); lightTo = lightFor(s); }
 // (a stop may also open the exposure a little, ev, as a photographer would for a subject in the dark: the Moonwell)
-function lightFor(stop) { evTo = stop.ev && getHour() !== 'day' ? stop.ev : 1; return stop.light === 'half' ? (ui.S.side === 'court' ? 0.55 : -0.55) : stop.light; }
+function lightFor(stop) { evTo = stop.ev && getHour() !== 'day' ? stop.ev : 1; return stop.light === 'half' ? -0.55 : stop.light; }
 const lookNow = () => { const L = lookFor(lightV); L.exposure *= evV; return L; };
-const ui = makeUI({
-  data: DATA, maps: MAPS, quality: Q,
+// (the interface is boot.js's, up since the page opened: the scene's hooks go in place of its stand-ins)
+const ui = BOOT0.ui;
+Object.assign(BOOT0.api, {
+  live: () => true,
   go(p, was) {
-    arrived = null;
     if (p === 'codex') { return; }          // the codex page picks its own view when it shows its first entry
-    const s = stopOf(p); cams.go(s, now); lightTo = lightFor(s);
+    goStop(stopOf(p));
     if (p === 'coop' && (life && ctx.train) && !trainRunning()) ctx.train.go(now, 1.8);
   },
-  preview(p) { lean = p ? (p === 'online' ? cams.pinOnline[ui.S.side] : cams.pinFor(p, ui.S.side)) : null; cams.lean(lean); },
-  setSide(s) { if (ui.page !== 'codex') arrived = null; if (ui.page === 'home') { const st = stopOf('home'); cams.go(st, now); lightTo = lightFor(st); } else if (ui.page === 'codex') { /* re-picked by the page */ } else { const st = stopOf(ui.page); cams.go(st, now); lightTo = lightFor(st); } },
+  // a faction chosen in a lobby: the place behind the panel swaps to that side's at once (a dim of a fifth of a
+  // second, not a flight across the valley), and a quick second change only retargets the same dim
+  setSide(s) { if (ui.page === 'home' || ui.page === 'codex') return; goStop(stopOf(ui.page), { cut: true }); },
   setMotion(m) { cams.motion(m); },
   // the hour (Settings): the light changes at once
   setHour(h) { setHour(h); stage.setLook(lookNow(), now, true); window.HOUR = getHour(); },
@@ -208,18 +196,20 @@ const ui = makeUI({
   train() { if (!trainRunning()) ctx.train.go(now, 0.5); },
   // (a Codex tab opens on its first kind with a finished model: a stand-in is no picture to arrive at)
   hasModel: (k) => hasRig(k) && !UNFINISHED.has(k),
+  // (what the card says of a kind's model, asked before the card is filled and the kind framed)
+  codexInfo(id) { const h = muster.homes[id && id.startsWith('b:') ? id.slice(2) : id]; return h ? { standin: !h.model, unfinished: h.unfinished } : {}; },
 });
+BOOT0.api.live = () => false;      // (true once the scene's first frame is drawn)
+// the Codex frames its kind in the part of the window the interface leaves open, and again when that changes
+ctx.freeRect = () => ui.freeRect();
+addEventListener('menulayout', () => ctx.reframe());
 if (qs.get('motion')) ui.S.motion = qs.get('motion');
 cams.motion(ui.S.motion);
 function trainRunning() { const dt = now - ctx.train.t0; return dt > -2 && dt < 40; }
-// a page's panel comes in when the camera is most of the way there
-// (and stays once it has come: within the Codex, choosing another entry moves the camera but keeps the panels)
-let arrived = null;
-const ready = (p) => { if (arrived === p) return true; if (cams.progress(now) > (p === 'home' ? 0.55 : 0.62)) { arrived = p; return true; } return false; };
-cams.go(stopOf('home'), now); lightV = lightTo = lightFor(stopOf('home'));
+// (the page the player is on by now, perhaps not the home: opened while the scene was being built)
+goStop(stopOf(ui.page)); lightV = lightTo;
 stage.setLook(lookNow(), 0, true);
 const fadeEl = document.createElement('div'); fadeEl.className = 'cut'; document.body.appendChild(fadeEl);
-const pinPos = (p) => { if (p === 'online') return cams.project(cams.pinOnline[ui.S.side]); const v = cams.pinFor(p, ui.S.side); return v ? cams.project(v) : null; };
 
 function frame(t, dt, show = true) {
   now = t;
@@ -228,7 +218,7 @@ function frame(t, dt, show = true) {
   const fade = cams.update(t, dt);
   fadeEl.style.opacity = fade.toFixed(3);
   stage.shadowAt(cams.cur.t, K.clamp(stage.camera.position.distanceTo(cams.cur.t) * 0.55, 10, 40));
-  ui.update(dt, cams.cur, pinPos, ready);
+  ui.update(dt);
   draw(t, show);
 }
 // Far small things are not drawn: the old figures of life.js (many meshes each) once smaller than a few pixels, and
@@ -248,7 +238,7 @@ function cull() {
   if (noCull) return;
   demoShadowsFor(stage.camera.position.distanceTo(cams.cur.t) < 30);
   // (the Codex's muster only on its page, and only the kind on show: near the parade every kind is a batch of its own)
-  muster.show(ui.page === 'codex' ? codexSel : null);
+  muster.show(ui.page === 'codex' ? codexSel : null, now, stage.camera);
   const cam = stage.camera, ppu = stage.H / (2 * Math.tan(cam.fov * Math.PI / 360));
   { const p = cam.position; let d = 1e9; for (const s of townLamps) { const q = (p.x - s[0]) ** 2 + (p.z - s[2]) ** 2; if (q < d) d = q; }
     furnish.detail(Math.sqrt(d) < 18 && p.y - H0(p.x, p.z) < 16, Math.sqrt(d) < 14); yards.near(p); glades.near(p);
@@ -280,7 +270,7 @@ function draw(t, show = true) {
   // (a long frame's two halves, for the start-up measurements: window.SLOW)
   const t2 = performance.now(); if (t2 - t0 > 80) window.SLOW.push(['frame: update ' + Math.round(t1 - t0) + ', render (new programs, geometries, textures ' + [RI.programs ? RI.programs.length - n0[0] : 0, RI.memory.geometries - n0[1], RI.memory.textures - n0[2]] + ')', Math.round(t0), Math.round(t2 - t1)]);
 }
-addEventListener('resize', () => stage.setSize(innerWidth, innerHeight));
+addEventListener('resize', () => { stage.setSize(innerWidth, innerHeight); cams.refx(ui.focusX()); });
 
 // the live loop, or (for the film) frames drawn on demand at given times. A page asked for in the address is settled
 // (the camera's cut, the light, the smoke rising) by stepping the world without drawing it: drawing those frames cost
@@ -294,20 +284,81 @@ if (Q !== 'high') { const seen = new Set(); rigs.root.traverse((o) => { for (con
 // the wood dressed before the first picture: half the view appearing on its own a few seconds later reads as broken.
 // (The vale's walking figures may still be coming: specks at the home view's distance, they step in as they come.)
 await dressed; await tick('wood dressed');
-// compile every material's program ahead, without drawing (the browser can do it off the main thread where it has
-// the extension), so the first frames are not one long stall
-if (stage.renderer.compileAsync) { const t = performance.now(); await stage.renderer.compileAsync(stage.scene, stage.camera); tick('shaders compiled (' + Math.round(performance.now() - t) + ' ms)'); }
+// Every material's program compiled and every texture sent ahead, behind the still and a slice at a time, so neither
+// the first frame (it was one stall of 3 to 19 s on a busy machine: sixty programs linked at once) nor the interface
+// waits: one object for each material and kind of drawing is compiled, and its program's link waited for there and then
+// (getUniforms: the driver links lazily, so without it the wait comes at the first draw), until about 40 ms have gone,
+// then the page gets a frame. (renderer.compile, not compileAsync: Firefox has no parallel-compile extension and
+// compileAsync blocks there.)
+async function warmUp() {
+  const r = stage.renderer, seen = new Set(r.info.programs || []), reps = new Map(), texs = new Set();
+  const texOf = (m) => { for (const k in m) { const v = m[k]; if (v && v.isTexture) texs.add(v); } if (m.uniforms) for (const k in m.uniforms) { const v = m.uniforms[k] && m.uniforms[k].value; if (v && v.isTexture) texs.add(v); } };
+  stage.scene.traverse((o) => { if (!(o.isMesh || o.isPoints || o.isLine || o.isSprite) || !o.material) return;
+    for (const m of [].concat(o.material)) { const k = m.uuid + (o.isInstancedMesh ? 'i' : '') + (o.isSkinnedMesh ? 's' : '') + (o.isBatchedMesh ? 'b' : ''); if (!reps.has(k)) { reps.set(k, o); texOf(m); } } });
+  const objs = [...new Set(reps.values())], T = [...texs].filter((t) => !t.isRenderTargetTexture && !(t.image && t.image.isRenderTarget));
+  let i = 0, j = 0, n = 0; const t0 = performance.now();
+  // (compiled for the target the scene is drawn into, the composer's, not the canvas: a program's tone mapping and
+  // colour space follow the target, so programs made for the canvas were all made again at the first frame)
+  const target = stage.composer ? stage.composer.readBuffer : null;
+  while (i < objs.length || j < T.length) {
+    const t = performance.now(), prevT = r.getRenderTarget(); r.setRenderTarget(target);
+    while (performance.now() - t < 40 && (i < objs.length || j < T.length)) {
+      if (i < objs.length) { r.compile(objs[i++], stage.camera, stage.scene); for (const p of r.info.programs) if (!seen.has(p)) { seen.add(p); n++; p.getUniforms(); } }
+      else { try { r.initTexture(T[j]); } catch (e) { } j++; }
+    }
+    r.setRenderTarget(prevT);
+    await new Promise((res) => requestAnimationFrame(() => setTimeout(res, 0)));
+  }
+  // then the programs only a drawing makes (the shadow pass's depth materials, the passes after the scene's): the scene
+  // drawn behind the still with its materials let in a dozen at a time, and the draw waited for each time
+  const mats = [...new Set(objs.flatMap((o) => [].concat(o.material)))].filter((m) => m.visible), gl = r.getContext(), px = new Uint8Array(4), p1 = r.info.programs.length;
+  mats.forEach((m) => { m.visible = false; });
+  try { for (let k = 0; k < mats.length;) { for (let c = 0; c < 12 && k < mats.length; c++) mats[k++].visible = true; r.shadowMap.needsUpdate = true; stage.render(now); gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px); await new Promise((res) => requestAnimationFrame(() => setTimeout(res, 0))); } }
+  finally { mats.forEach((m) => { m.visible = true; }); }
+  return { programs: n, drawn: r.info.programs.length - p1, objects: objs.length, textures: T.length, ms: Math.round(performance.now() - t0) };
+}
+{ const w = await warmUp(); tick('shaders compiled ' + JSON.stringify(w)); }
 if (qs.get('page')) { const [p, s] = qs.get('page').split(','); if (s) ui.setSide(s); ui.S.motion = 'reduced'; cams.motion('reduced'); ui.go(p); for (let i = 0; i < 30; i++) frame(now + 0.05, 0.05, false); cams.motion(ui.S.motion = qs.get('motion') || 'full'); }
 function loop() { if (manual) return; const n = performance.now(), dt = Math.min(0.1, (n - last) / 1000); last = n; frame(now + dt, dt); requestAnimationFrame(loop); }
 // (a short grace for the vale's own kinds, no longer 3 s: the engine now reserves its detail textures at full size, so a
 // kind arriving after the first frame does not re-send them and stall a frame: the wait only delayed the first frame)
-await Promise.race([valeEarly, new Promise((r) => setTimeout(r, 300))]); await tick('vale kinds');
-tick('settling frames'); frame(now, 0); requestAnimationFrame(loop); rigs.live();
+await Promise.race([valeEarly, new Promise((r) => setTimeout(r, 300))]); await tick('menu kinds');
+tick('settling frames'); BOOT0.looping = false; frame(now, 0); requestAnimationFrame(loop); rigs.live();
+// the hand-over: the scene's loop drives the interface now, the Codex frames what it shows, and the still that stood
+// behind the interface fades out over the live picture
+BOOT0.api.live = () => true;
+if (ui.page === 'codex' && ui.S.codexSel) BOOT0.api.codex(ui.S.codexSel, ui.S.codexTab === 'court' ? 'court' : 'concord');
+requestAnimationFrame(() => { BOOT0.bg.classList.add('gone'); setTimeout(() => BOOT0.bg.remove(), 1500); document.body.classList.add('live'); });
 // The Codex's kinds load when the Codex asks for them (muster.ensure, the entry on show), not in the background:
 // readying a kind to draw costs the page a few hundred milliseconds each, which on the home page was a hitch every
 // half second for a minute.
 tick('first frame');
 rigs.settled().then(() => { window.BOOT.push(['all loaded', Math.round(performance.now())]); console.log('boot all loaded ' + Math.round(performance.now() - T0) + ' ms'); });
+// Once the menu is idle, the battle's files are fetched into the browser's cache, quietly and one at a time: every
+// baked model, its shipped detail layers and the scenery's textures, the faction last chosen first (the game page's
+// bakery then reads them from the cache instead of the network, which on a first visit to the site is most of its
+// wait behind the loading screen). The game page still holds its clock until all of it is unpacked (game.js loadWait).
+const PREFETCH = { n: 0, bytes: 0, done: false };
+window.PREFETCH = PREFETCH;
+rigs.settled().then(() => new Promise((r) => setTimeout(r, 1500))).then(async () => {
+  const V3 = new URL('../../view3d/', location.href), side = ui.S.side, other = side === 'court' ? 'concord' : 'court';
+  const order = (f) => (f === side ? 0 : f === other ? 1 : 2);
+  const kinds = [...Object.entries(DATA.units), ...Object.entries(DATA.buildings)].sort((a, b) => order(a[1].faction) - order(b[1].faction)).map(([k]) => k);
+  const urls = [];
+  const lay = await fetch(new URL('baked/layers/manifest.json', V3)).then((r) => r.ok ? r.json() : null).catch(() => null);
+  for (const k of kinds) {
+    urls.push(new URL('baked/' + k + '.bin', V3).href);
+    if (lay) for (const L of Object.values(lay.layers)) if ((L.kinds || [])[0] === k) for (const f of [L.c, L.m, L.al]) if (f) urls.push(new URL('baked/layers/' + f, V3).href);
+  }
+  const env = await fetch(new URL('env/baked/manifest.json', V3)).then((r) => r.ok ? r.json() : null).catch(() => null);
+  if (env) for (const t of Object.values(env.tex || {})) for (const f of [t.file, t.alpha]) if (f) urls.push(new URL('env/baked/' + f, V3).href);
+  for (const u of new Set(urls)) {
+    if (leavingPage) break;
+    try { const r = await fetch(u, { priority: 'low' }); if (r.ok) { PREFETCH.bytes += (await r.arrayBuffer()).byteLength; PREFETCH.n++; } } catch (e) { }
+  }
+  PREFETCH.done = true;
+});
+let leavingPage = false; addEventListener('pagehide', () => { leavingPage = true; });
 console.log('boot kinds ' + [...rigs.kinds.values()].map((K) => [K.key + (K.kind.source ? '(' + K.kind.source + ')' : '') + ':' + K.kind.wall, K.kind.cpu || 0]).sort((a, b) => b[1] - a[1]).slice(0, 25).map((a) => a.join(':')).join(' ') + ' | total ' + [...rigs.kinds.values()].reduce((a, K) => a + (K.kind.cpu || 0), 0) + ' ms (after the bake) in ' + rigs.kinds.size);
 window.SETHOUR = (h) => { setHour(h); stage.setLook(lookNow(), now, true); return getHour(); }; window.WOOD = forest; window.UI = ui; window.RIGS = rigs; window.MUSTER = muster; window.CAMS = cams; window.STAGE = stage; window.TRAIN = ctx.train;
 window.FILM = { start() { manual = true; }, frame(dt) { frame(now + dt, dt); }, ui, now: () => now };

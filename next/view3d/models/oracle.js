@@ -17,6 +17,7 @@ import * as SC from '../parts/skin_court.js';
 import * as SD from '../parts/skin_dress.js';
 import * as BODY from '../parts/body.js';
 import * as C from '../parts/court.js';
+import * as W from '../parts/court_war.js';
 
 const KIND = 'oracle';
 const ROBE = [166, 168, 132];
@@ -64,8 +65,19 @@ export function build(K, { lod, options = {} }) {
   // the hood up (her ash-silver hair read as a bald white head from the game camera), lined in the owner's wool
   C.hoodUp(F, { mat: mantle, lining: team });
   C.beltKit(F, { y: belt + 0.01 * Hh, pouches: 1, sash: team });
-  C.casterStaff(K, { kind: 'lantern', scale: PS, ribbon: team });
-  C.seedLantern(K, F);
+  // (26 Dec) the moon crown: a crescent of pale gold-white horn tines rising behind the hood like a halo, so that from
+  // above she is the crowned one of the three
+  // (later on 26 Dec: half as tall again and spread wider, the middle tines curving back over the crown, so that her
+  // outline from the game camera is a crowned head as the Stormcaller's is an antlered one)
+  for (let i = 0; i < 7; i++) {
+    if (lod > 0 ? i % 2 : i === 0 || i === 6) continue;   // (five tines, four further off)
+    const u = (i - 3) / 3, th = Math.PI - u * 1.4, len = 0.1 + 0.08 * (1 - Math.abs(u));
+    W.horn(K, { from: SC.headAnchor(FG, th, 0.75 - 0.25 * Math.abs(u), 0.012), path: [[u * 0.02, len * 0.5, -0.016], [u * 0.05, len, -0.03 + 0.012 * Math.abs(u)]], r: 0.0105, mat: 'bone', color: 0xece2bc, seg: [3, 3, 3], steps: [3, 2, 1] });
+  }
+  // the staff half as thick again and its seed-lantern half as large again and lit a little by day too: the lantern
+  // she carries before her is her mark, and at the game's size the first ones were a thread and a speck
+  C.casterStaff(K, { kind: 'lantern', scale: PS, ribbon: team, thick: 1.5 });
+  C.seedLantern(K, F, { size: 1.5, day: 0.45 });
   return { data: { cloth: F.huntCloth } };
 }
 

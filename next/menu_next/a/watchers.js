@@ -7,7 +7,7 @@ import * as THREE from 'three';
 import * as WOOD from './models/wood.js';
 import { rigSource, unitScale } from './cast.js';
 import { standIn } from '../../view3d/actors.js';
-import { SITE, riverX, riverW, PATH_V, inCourtPlace, COURT_GLADES } from './layout.js';
+import { SITE, riverX, riverW, PATH_V, inCourtPlace, COURT_GLADES, STAGES, inStage } from './layout.js';
 
 const TAU = Math.PI * 2;
 // Where the giants stand: forward at the water along the Court's bank, a dead white one now and then. Fixed by the
@@ -69,7 +69,7 @@ export async function makeWatchers(ctx, rigs, stage, data) {
   const props = [];
   for (let i = 0; i < 90; i++) {
     const z = -70 + R() * 130, x = bank(z) + 1.5 + Math.pow(R(), 1.6) * 16, kind = ['runestone', 'toadstools', 'toadstools', 'fungus', 'lantern', 'menhir', 'crystals'][(R() * 7) | 0];
-    if (Math.hypot(x - SITE.grove.x, z - SITE.grove.z) < 7 || Math.hypot(x - SITE.moonwell.x, z - SITE.moonwell.z) < 4) continue;
+    if (Math.hypot(x - SITE.grove.x, z - SITE.grove.z) < 7 || Math.hypot(x - SITE.moonwell.x, z - SITE.moonwell.z) < 4 || inStage(x, z, 0.5)) continue;
     props.push(rigs.add(kind, { x, y: H(x, z) - 0.03, z, yaw: R() * TAU, team: 0x6a4a8a, shadow: kind !== 'toadstools' }));
   }
   for (const [x, z] of PATH_V) props.push(rigs.add('lantern', { x: x - 1.2, y: H(x - 1.2, z), z, yaw: R() * TAU, team: 0x6a4a8a }));
@@ -95,30 +95,48 @@ export async function makeWatchers(ctx, rigs, stage, data) {
     fragmentShader: `uniform float uGlow; varying float vA; varying vec3 vC; void main(){ vec2 d = gl_PointCoord - 0.5; float a = smoothstep(0.5, 0.1, length(d)) * vA; if (a < 0.01) discard; gl_FragColor = vec4(vC * a * (0.6 + uGlow * 1.6), a); }` });
   const eyePts = new THREE.Points(eg, eyeM); eyePts.frustumCulled = false; group.add(eyePts);
   // ---- mist on the water and between the trunks: soft drifting sheets facing the camera
-  const mistTex = puffTex(), MU = { uTime: { value: 0 }, uCol: { value: new THREE.Color(0x8a90a8) }, map: { value: mistTex }, uA: { value: 1 } };
-  const N = ctx.low ? 160 : 420, mg = new THREE.InstancedBufferGeometry(); mg.copy(new THREE.PlaneGeometry(1, 1));
-  // in layers (on the ground, at head height, among the lower boughs), so the depth of the wood reads
-  const mo = new Float32Array(N * 4), ms = new Float32Array(N * 2);
-  for (let i = 0; i < N; i++) { const z = -90 + R() * 190, onWater = R() < 0.4, x = onWater ? riverX(z) + (R() - 0.5) * riverW(z) * 2 : bank(z) + R() * 18, layer = onWater ? R() * 0.5 : [0.3, 1.4, 3.2][(R() * 3) | 0] + R() * 0.6;
+  const mistTex = puffTex(), MU = { uTime: { value: 0 }, uCol: { value: new THREE.Color(0x8a90a8) }, map: { value: mistTex }, uA: { value: 1 }, uCP: { value: new THREE.Vector3() }, uCC: { value: new THREE.Vector3() }, uCR: { value: 0 } };
+  const N = ctx.low ? 200 : 560, mg = new THREE.InstancedBufferGeometry(); mg.copy(new THREE.PlaneGeometry(1, 1));
+  // in layers (lying on the ground between the trunks, at head height, among the lower boughs), so the depth of the
+  // wood reads; the ground layer long and low and reaching well in, and banks of it lying in the glades
+  const mo = new Float32Array(N * 4), ms = new Float32Array(N * 2), GL = COURT_GLADES.concat([[SITE.moonwell.x, SITE.moonwell.z, 5.2], [STAGES.court.x, STAGES.court.z, STAGES.court.r]]);
+  let n = 0;
+  for (let i = 0; i < N; i++) { const kind = R(), z = -90 + R() * 190;
+    let x, y, w, h;
+    if (kind < 0.22) { x = riverX(z) + (R() - 0.5) * riverW(z) * 2; y = Math.max(H(x, z), -0.6) + 0.25 + R() * 0.5; w = 3 + R() * 6; h = 0.8 + R() * 1.4; }
+    else if (kind < 0.62) { x = bank(z) + 1 + Math.pow(R(), 0.8) * 34; y = H(x, z) + 0.15 + R() * 0.35; w = 6 + R() * 7; h = 0.6 + R() * 0.8; }
+    else if (kind < 0.72) { const [gx, gz, gr] = GL[(R() * GL.length) | 0], a = R() * Math.PI * 2, r = gr * (0.3 + R() * 0.8), zz = gz + Math.sin(a) * r; x = gx + Math.cos(a) * r;
+      mo.set([x, H(x, zz) + 0.2 + R() * 0.5, zz, R()], n * 4); ms.set([8 + R() * 6, 1.0 + R() * 1.2], n * 2); n++; continue; }
+    else { x = bank(z) + R() * 22; y = H(x, z) + 0.25 + [1.4, 3.2][(R() * 2) | 0] + R() * 0.6; w = 3 + R() * 6; h = 0.8 + R() * 1.4; }
     // (the Moonwell's glade: only a ground mist, so the well is seen clearly)
-    if (!onWater && Math.hypot(x - SITE.moonwell.x, z - SITE.moonwell.z) < 8 && layer > 1) continue;
-    mo.set([x, Math.max(H(x, z), -0.6) + 0.25 + layer, z, R()], i * 4); ms.set([3 + R() * 6, 0.8 + R() * 1.4], i * 2); }
-  mg.setAttribute('aO', new THREE.InstancedBufferAttribute(mo, 4)); mg.setAttribute('aS', new THREE.InstancedBufferAttribute(ms, 2)); mg.instanceCount = N;
+    if (Math.hypot(x - SITE.moonwell.x, z - SITE.moonwell.z) < 8 && y - H(x, z) > 1) continue;
+    mo.set([x, y, z, R()], n * 4); ms.set([w, h], n * 2); n++; }
+  mg.setAttribute('aO', new THREE.InstancedBufferAttribute(mo, 4)); mg.setAttribute('aS', new THREE.InstancedBufferAttribute(ms, 2)); mg.instanceCount = n;
   const mistM = new THREE.ShaderMaterial({ uniforms: MU, transparent: true, depthWrite: false, fog: false,
-    vertexShader: `attribute vec4 aO; attribute vec2 aS; uniform float uTime; varying vec2 vUv; varying float vA;
+    vertexShader: `attribute vec4 aO; attribute vec2 aS; uniform float uTime; uniform vec3 uCP, uCC; uniform float uCR; varying vec2 vUv; varying float vA;
       void main(){ vUv = uv; vec3 right = vec3(viewMatrix[0][0], viewMatrix[1][0], viewMatrix[2][0]);
         vec3 c = aO.xyz + vec3(sin(uTime * 0.03 + aO.w * 20.0) * 1.5, 0.0, cos(uTime * 0.025 + aO.w * 9.0) * 1.2);
         vec3 p = c + right * position.x * aS.x + vec3(0.0, 1.0, 0.0) * position.y * aS.y;
         vec4 mv = viewMatrix * vec4(p, 1.0); gl_Position = projectionMatrix * mv;
-        vA = smoothstep(2.0, 9.0, -mv.z) * (0.5 + 0.5 * sin(uTime * 0.05 + aO.w * 30.0)); }`,
+        float zc = -(viewMatrix * vec4(c, 1.0)).z;   // (the sheet's middle: the whole sheet fades and folds as one)
+        vA = smoothstep(2.0, 9.0, zc) * (1.0 - smoothstep(48.0, 75.0, zc)) * (0.5 + 0.5 * sin(uTime * 0.05 + aO.w * 30.0));
+        // (none across the Codex's line of sight: a sheet near the line from its lens to its subject fades out)
+        if (uCR > 0.0) { vec3 ab = uCC - uCP; float k = clamp(dot(c - uCP, ab) / dot(ab, ab), 0.0, 1.15); vA *= smoothstep(uCR + aS.x * 0.5, uCR + aS.x * 0.5 + 2.5, length(uCP + ab * k - c)); }
+        // (a sheet too faint to see, too near, too far or breathing out, is folded to nothing: it costs no pixels. Far off
+        // the fog shader's own wood mist carries the depth, so the sheets are only for the near and middle distance.)
+        if (vA < 0.02) gl_Position = vec4(2.0, 2.0, 2.0, 1.0); }`,
     fragmentShader: `uniform sampler2D map; uniform vec3 uCol; uniform float uA; varying vec2 vUv; varying float vA;
       void main(){ float a = texture2D(map, vUv).a * vA * 0.3 * uA; if (a < 0.003) discard; gl_FragColor = vec4(uCol, a); }` });
   const mist = new THREE.Mesh(mg, mistM); mist.frustumCulled = false; mist.renderOrder = 2; group.add(mist);
   // ---- shafts of light down through the canopy at the edge: long soft additive blades, turned about their own
   // axis to face the camera
-  const NS = 18, sg = new THREE.InstancedBufferGeometry(); sg.copy(new THREE.PlaneGeometry(1, 1).translate(0, -0.5, 0));
+  // (at the edge, and down into the glades where the canopy opens: the light comes down through the mist there)
+  const NS = 18 + GL.length * 3, sg = new THREE.InstancedBufferGeometry(); sg.copy(new THREE.PlaneGeometry(1, 1).translate(0, -0.5, 0));
   const so = new Float32Array(NS * 4), sd = new Float32Array(NS * 4);
-  for (let i = 0; i < NS; i++) { const z = -40 + R() * 80, x = bank(z) + 2 + R() * 9, top = H(x, z) + 7 + R() * 3; so.set([x, top, z, R()], i * 4); sd.set([0.35 + R() * 0.25, -1, -0.15 + R() * 0.3, 0.5 + R() * 0.9], i * 4); }
+  for (let i = 0; i < NS; i++) { let x, z; if (i < 18) { z = -40 + R() * 80; x = bank(z) + 2 + R() * 9; } else { const [gx, gz, gr] = GL[(i - 18) % GL.length], a = R() * Math.PI * 2, r = gr * (0.2 + R() * 0.7); x = gx + Math.cos(a) * r; z = gz + Math.sin(a) * r;
+      // (none on the Codex stage's camera side: a blade of light between the lens and the subject)
+      if (gx === STAGES.court.x) { const b = STAGES.court.az + Math.PI; x = gx + Math.sin(b + (R() - 0.5) * 1.6) * (gr * (0.7 + R() * 0.5)); z = gz + Math.cos(b + (R() - 0.5) * 1.6) * (gr * (0.7 + R() * 0.5)); } }
+    const top = H(x, z) + 7 + R() * 3; so.set([x, top, z, R()], i * 4); sd.set([0.35 + R() * 0.25, -1, -0.15 + R() * 0.3, 0.5 + R() * 0.9], i * 4); }
   sg.setAttribute('aO', new THREE.InstancedBufferAttribute(so, 4)); sg.setAttribute('aD', new THREE.InstancedBufferAttribute(sd, 4)); sg.instanceCount = NS;
   const SU = { uTime: { value: 0 }, uCol: { value: new THREE.Color(0xb8d8ff) }, uA: { value: 1 } };
   const shaftM = new THREE.ShaderMaterial({ uniforms: SU, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, fog: false, side: THREE.DoubleSide,
@@ -134,10 +152,11 @@ export async function makeWatchers(ctx, rigs, stage, data) {
   let curtain = null;
   // ---- the dark between the trunks: a long soft curtain a few tiles inside the tree line, black-green at the foot and
   // fading upward, so behind the first trunks there is no seeing further in (fog then softens it with distance)
-  { const pos = [], colA = [], idx = []; let n = 0;
+  // (open where the Court's Codex stage's glade comes down to the river: the camera looks in through it)
+  { const pos = [], colA = [], idx = []; let n = 0, gap = (z) => Math.min(1, Math.max(0, (Math.abs(z - STAGES.court.z) - 7) / 6));
     for (let z = -100; z <= 80; z += 2) for (const [d, h] of [[6.5, 7], [11, 10]]) {
       const x = bank(z) + d + Math.sin(z * 0.3) * 1.2, y = H(x, z) - 0.3;
-      pos.push(x, y, z, x, y + h, z); colA.push(0.02, 0.035, 0.03, d < 8 ? 0.9 : 1, 0.02, 0.035, 0.03, 0);
+      pos.push(x, y, z, x, y + h, z); colA.push(0.02, 0.035, 0.03, (d < 8 ? 0.9 : 1) * gap(z), 0.02, 0.035, 0.03, 0);
       if (z > -100) { const a = n - 4, b = n - 3, c = n, e = n + 1; idx.push(a, c, b, b, c, e); } n += 2;
     }
     // the two curtains are interleaved by z: re-index them as two strips
@@ -168,11 +187,14 @@ export async function makeWatchers(ctx, rigs, stage, data) {
   function shadeAt(t) {
     const P = 23, c = t % P, z0 = 4, x = bank(z0) + 7;
     if (c > 4.5) { shade.hidden = true; return; }
-    const k = c / 4.5; shade.hidden = false; shade.x = x + Math.sin(k * 3) * 0.3; shade.z = z0 - 3 + k * 6; shade.y = H(shade.x, shade.z); shade.yaw = 0; shade.phase = (k * 6 / 1.6) % 1;
+    // (it comes out of the dark and goes back into it, never popping: faded in and out at the ends of its crossing)
+    const k = c / 4.5; shade.hidden = false; shade.op = Math.min(1, k / 0.18, (1 - k) / 0.18); shade.x = x + Math.sin(k * 3) * 0.3; shade.z = z0 - 3 + k * 6; shade.y = H(shade.x, shade.z); shade.yaw = 0; shade.phase = (k * 6 / 1.6) % 1;
   }
   stage.scene.add(group);
-  return {
+  const api = {
     archers, prowl, group,
+    // the Codex's line of sight ({ p, c, r } or null): the mist keeps off it (muster.js)
+    keepClear(cone) { MU.uCR.value = cone ? cone.r : 0; if (cone) { MU.uCP.value.copy(cone.p); MU.uCC.value.copy(cone.c); } },
     update(t, L) {
       prowlAt(t); shadeAt(t);
       if (curtain) { const c = stage.camera.position; curtain.visible = c.x < bank(c.z) + 3; }
@@ -181,6 +203,8 @@ export async function makeWatchers(ctx, rigs, stage, data) {
       SU.uTime.value = t; SU.uCol.value.setRGB(0.6, 0.8, 1.0).lerp(new THREE.Color(L.sun), 1 - L.night); SU.uA.value = 0.6 + L.glow * 0.8;
     },
   };
+  ctx.watchers = api;
+  return api;
 }
 function puffTex() {
   const c = document.createElement('canvas'); c.width = c.height = 128; const g = c.getContext('2d');

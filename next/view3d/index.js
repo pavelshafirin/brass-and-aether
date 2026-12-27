@@ -7,18 +7,25 @@
 //   inScreenBox(e, d, pad), onScreen(e), minimapFrame(mctx, s)
 //   event(ev)                       the snapshot's effect events (forwarded to the effects module)
 //   setQuality('auto' | 'high' | 'medium' | 'low'), tier(), timing()
+//   prepare(kinds, onProgress)      a promise that settles when this battle's view is wholly ready for play: every
+//                                   model of the players' sides, the map's neutral works, a mission's own kinds and
+//                                   any `kinds` given (ids), the trees and rocks, the models' detail layers, and the
+//                                   warm-up that compiles every shader program the battle can use (warmUp below).
+//                                   onProgress(f, what) is called as it goes (f 0..1). The page waits for it behind
+//                                   its loading screen before it tells the server it is ready: after it nothing is
+//                                   compiled or loaded in play. Called before start(), it waits for the start too.
 // Units are drawn by view3d/actors.js (the roster) when it exists, else by actors_stub.js; effects by view3d/fx.js
 // when it exists, else not at all.
 import { drawScale } from './drawscale.js';
 import * as THREE from 'three';
-import { makeCamera } from './camera.js';
+import { makeCamera, TURN_DEG } from './camera.js';
 import { makeStage, lightFor } from './stage.js';
 import { makeTerrain, fieldInWorker, overlayUniforms, themeOf } from './terrain.js';
 import { groundLayers } from './textures.js';
 import { makeScenery } from './scenery.js';
 import { makeOverlay, unitHeight, bldHeight, AIR_ALT } from './overlay.js';
 import * as stub from './actors_stub.js';
-import { K, ENV, setRenderer } from './props.js';
+import { K, ENV, setRenderer, builtParts, dress } from './props.js';
 import { prepare as envPrepare } from './env/prepare.js';
 
 const T = 32;
@@ -28,6 +35,8 @@ async function optional(path) {
   try { const r = await fetch(url, { method: 'HEAD', cache: 'no-store' }); if (!r.ok) return null; } catch (e) { return null; }
   try { return await import(url); } catch (e) { console.warn('3D view: ' + path + ' failed to load', e); return null; }
 }
+// ?hitch: the dev recorder of long frames and memory (view3d/hitch.js, dev/hitch3d.js); not loaded otherwise
+const HITCH = /[?&]hitch\b/.test(location.search) ? await import('./hitch.js') : null;
 const actorsMod = await optional('./actors.js');
 const bakeryMod = actorsMod && await optional('./bakery.js');
 const fxMod = await optional('./fx.js');
@@ -135,7 +144,13 @@ function aimFields(e) {
     e.aimAir = e.aimAirShot;
   } else e.aimAir = null;
   const ab = e.ab;
-  if (ab && Array.isArray(ab.wa)) { e.turrets = ab.wa.map((a) => (e.face || 0) + a); e.pitches = (ab.wt || []).map((t) => pitchTo(e, t)); }
+  // (into arrays kept on the entity: two new arrays per gunned unit per frame before)
+  if (ab && Array.isArray(ab.wa)) {
+    const tu = e.turrets && e.turrets.length === ab.wa.length ? e.turrets : (e.turrets = new Array(ab.wa.length));
+    for (let i = 0; i < tu.length; i++) tu[i] = (e.face || 0) + ab.wa[i];
+    const wt = ab.wt || [], pi = e.pitches && e.pitches.length === wt.length ? e.pitches : (e.pitches = new Array(wt.length));
+    for (let i = 0; i < pi.length; i++) pi[i] = pitchTo(e, wt[i]);
+  }
 }
 // A Mite seen for the first time during play, under one of its owner's aerostats, was just dropped from it: actors
 // plays its 'drop' clip from e.dropT (MODELS.md "Dropped units"). Mites already there when the view starts are not.
@@ -213,10 +228,16 @@ async function start(G, canvas, opt = {}) {
   stop();
   S0 = G;
   msgStyle(true);
+  // (a new context, after a lost one or a switch of view: the detail arrays' bytes, let go after the last warm-up, are
+  // asked for again, rig.js releaseDetail)
+  import('./rig.js').then((m) => { if (m.detailRefill) m.detailRefill(); }).catch(() => {});
   const cam = makeCamera();
   const stage = makeStage(canvas, cam.camera);
+  if (HITCH) HITCH.attachStage(stage);
   const want = opt.quality || 'auto';
-  stage.setTier(want === 'auto' ? 'high' : want); stage.detailTier = stage.tierName;   // (actors.js: the detail layers' size)
+  // (the session's profile: what selects shader programs, fixed for the battle; 'auto' begins at High and its steps
+  // during play change only what needs no new program: stage.js)
+  stage.fixProfile(want === 'auto' ? 'high' : want); stage.detailTier = stage.tierName;   // (actors.js: the detail layers' size)
   const co = G.coop && G.coop.info;
   const map = { w: G.w, h: G.h, ter: G.terrain, lev: G.levels, theme: G.theme, seed: G.seed, tracks: co && co.tracks };
   const ovU = overlayUniforms();
@@ -256,12 +277,14 @@ async function start(G, canvas, opt = {}) {
   const waitTex = performance.now() - t3;
   if (G !== S0) { for (const o of [overlay, actors, fx, scenery, terrain]) if (o && o.dispose) o.dispose(); stage.dispose(); return; }
   const buildMs = performance.now() - t0;
-  S = { G, canvas, stage, cam, terrain, scenery, actors, fx, overlay, fog, quality: want, tod: null, gy: null, bloomVer: -1,
+  S = { G, canvas, stage, cam, terrain, scenery, actors, fx, overlay, fog, quality: want, tod: null, gy: null, bloomVer: -1, ready: readyOf(G),
     probe: want === 'auto' ? newProbe() : null, times: [], buildMs, t0, last: performance.now(), load: { props: false, nM: 0, dM: 0, fP: 0 } };
   overlay.hasModel = (k) => !actors.kinds || actors.kinds.has(k);
-  stage.onTier.push((n, TT) => { scenery.setTier(TT); if (fx && fx.setQuality) fx.setQuality(n); if (actorsMod && actors.quality) Object.assign(actors.quality, actorsMod.QUALITY[n]); });
+  if (HITCH) { HITCH.attach(S); Promise.all([import('./gpumem.js'), import('./rig.js')]).then(([gm, RIG]) => HITCH.modules({ gpuMemory: gm.gpuMemory, RIG, bakery: bakeryMod })); }
+  stage.onTier.push((n, TT) => onTier(S, n, TT));
   S.gameT = 0; S.lastTick = G.tick; S.tickAt = performance.now();
   if (fx && fx.setQuality) fx.setQuality(stage.tierName);
+  if (actorsMod && actors.quality) Object.assign(actors.quality, actorsMod.QUALITY[stage.tierName], { shadows: !!stage.T.shadows });
   scenery.setTier(stage.T);
   resize();
   frame(performance.now(), 0);
@@ -274,7 +297,8 @@ async function more(s, t1) {
   const { G, stage, actors, scenery, load } = s, live = () => S === s;
   let models = Promise.resolve(), preload = () => {};
   if (actors.preload && actorsMod) {
-    const fs = new Set(G.players.map((p) => p && p.faction).filter(Boolean)), kinds = [];
+    // (the players' factions, the map's neutral works, and in a co-op mission its enemy's own kinds)
+    const fs = new Set(G.players.map((p) => p && p.faction).filter(Boolean).concat(['neutral'], G.coop ? ['syndicate'] : [])), kinds = [];
     for (const [k, d] of Object.entries(D.units)) if (!d.faction || fs.has(d.faction)) kinds.push(k);
     for (const [k, d] of Object.entries(D.buildings)) if (!d.faction || fs.has(d.faction)) kinds.push(k);
     // (in order of need: the kinds on the screen are already asked for, by the first frame's sync; then this player's
@@ -283,12 +307,13 @@ async function more(s, t1) {
     const mine = G.players[G.me] && G.players[G.me].faction, own = (k) => (D.units[k] || D.buildings[k]).faction === mine;
     const list = [...new Set([...kinds.filter(own), ...actorsMod.MODEL_IDS.filter((k) => kinds.includes(k)), ...kinds])];
     load.nM = list.length;
-    // (asked for once the trees and rocks are up: the opening waits for those and for the kinds on the screen, and the
-    // rest of the roster, all asked for at once, took the page's time from the props: they came 6 to 13 s later)
+    // (asked for at once, beside the trees and rocks: the clock now waits for all of it (game.js loadWait), so what
+    // counts is when the last thing is in, not when the props are)
     preload = () => { models = Promise.all(list.map((k) => actors.preload([k]).catch((e) => console.warn('3D view: model ' + k, e)).finally(() => { load.dM++; }))); };
   }
   // the theme's trees, rocks and their textures made ready in the environment's workers (or taken from the browser's
   // cache or view3d/env/baked/), so prebuild only has to look them up
+  preload();
   const envSt = await envPrepare(themeOf(G.theme), { renderer: stage.renderer, lods: [1, 2], workers: 3, maxTex: { high: 1024, medium: 512, low: 256 }[stage.tierName] || 512, onProgress: (k) => { load.fP = k * 0.9; } }).catch((e) => { console.warn('3D view: environment prepare', e); return null; });
   if (!live()) return;
   if (envSt) console.info('3D view: environment props ready in ' + (envSt.ms.total | 0) + ' ms (painted ' + envSt.painted + ', baked ' + envSt.baked + ', from cache ' + envSt.fromCache + ', from files ' + envSt.fromFiles + ', ' + envSt.workers + ' workers)');
@@ -296,12 +321,119 @@ async function more(s, t1) {
   if (!live()) return;
   load.props = true; load.fP = 1; scenery.setTier(stage.T);
   const t2 = performance.now();
-  preload();
   await models;
   if (!live()) return;
+  // the models' detail layers (painted in workers as the kinds came: a layer still away is drawn plain meanwhile)
+  const t3 = performance.now();
+  while (!detailIn() && performance.now() - t3 < DETAIL_WAIT && live()) await new Promise((r) => setTimeout(r, 50));
+  if (!live()) return;
+  load.layers = true;
+  // (the warm-up holds the page for a second or several: the loading screen first says so and shows its share)
+  load.warming = true;
+  await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+  if (!live()) return;
+  const t4 = performance.now();
+  const w = await warmUp(s);
+  load.warming = false;
+  if (!live()) return;
   load.done = true; s.buildMs = performance.now() - s.t0;
-  console.info(`3D view: everything loaded in ${s.buildMs | 0} ms (props ${(t2 - t1) | 0}, models ${(performance.now() - t1) | 0} (${bakeSrc()})); ${scenery.nTrees} trees`);
+  console.info(`3D view: everything loaded in ${s.buildMs | 0} ms (props ${(t2 - t1) | 0}, models ${(t3 - t1) | 0} (${bakeSrc()}), detail layers ${(t4 - t3) | 0}, warm-up ${w.ms | 0} ms: ${w.programs} programs compiled, ${w.total} in all, detail arrays' ${w.freed | 0} MB let go on the page); ${scenery.nTrees} trees`);
+  s.ready.done();
 }
+
+// ---- the battle's warm-up and readiness (with the quality logic: stage.js's profile)
+// Every shader program the battle can use is compiled behind the loading screen, once everything is loaded: three.js
+// compiles a program synchronously the first time something is drawn with it, and in play that was a freeze of 0.2 s
+// a program on a quiet machine, seconds on a busy one, in bursts of tens (dev/hitch3d.js: 43 of 103 programs made
+// after the clock in a 2-player first visit, 105 of 137 with 4 players). One frame is drawn with: one instance of
+// every kind loaded in every role and level of detail (actors.warm), every prop material built (trees, rocks,
+// undergrowth, seams and vents, the Bloom's plants) as an instanced and as a plain mesh throwing shadows, and every
+// object in the scene shown with frustum culling off (the effects' particles, decals, cocoons and roots, the overlay's
+// rings, lines and placement block, water, lava, the ground's skirt), with its shadow pass, the fog of war and the
+// whole post chain. (renderer.compileAsync is not used: in Firefox it blocked as long and longer, commit 1dd0c0f.)
+// Then every program is pinned (pinPrograms), so one whose materials are disposed and made again in play (a rebuilt
+// pass, a refilled batch) is found in three.js's cache instead of compiled anew.
+const DETAIL_WAIT = 20000;
+let RIGM = null;
+import('./rig.js').then((m) => { RIGM = m; }).catch(() => {});
+function detailIn() { return !RIGM || !RIGM.detailReady || RIGM.detailReady(); }
+function warmUp(s) {
+  return new Promise((res) => {
+    const { stage, actors, terrain, cam } = s, scene = stage.scene, r = stage.renderer, t0 = performance.now(), p0 = (r.info.programs || []).length;
+    const x = cam.st.tx, z = cam.st.tz, y = terrain.heightAt(x, z);
+    // the props' materials, each once as an instanced and as a plain (merged) mesh at the camera's aim
+    const tmp = new THREE.Group(), seen = new Set(), m4 = new THREE.Matrix4().makeTranslation(x, y, z);
+    for (const part of builtParts()) {
+      if (!part || !part.material || !part.geometry) continue;
+      const ca = part.geometry.attributes.color, k = part.material.uuid + '|' + (part.depthMaterial ? part.depthMaterial.uuid : '') + '|' + (ca ? ca.itemSize : 0);
+      if (seen.has(k)) continue;
+      seen.add(k);
+      const im = dress(new THREE.InstancedMesh(part.geometry, part.material, 1), part); im.setMatrixAt(0, m4);
+      const pm = dress(new THREE.Mesh(part.geometry, part.material), part); pm.position.set(x, y, z);
+      for (const o of [im, pm]) { o.castShadow = true; o.frustumCulled = false; tmp.add(o); }
+    }
+    scene.add(tmp);
+    if (actors.warm) actors.warm(x, y, z);
+    if (s.overlay && s.overlay.warm) s.overlay.warm();
+    // the frame: everything shown just before the scene is drawn (frame() calls s.preRender), put back after
+    const shown = [], culled = [];
+    s.preRender = () => {
+      s.preRender = null;
+      scene.traverse((o) => { if (!o.visible) { shown.push(o); o.visible = true; } if (o.frustumCulled) { culled.push(o); o.frustumCulled = false; } });
+    };
+    s.postRender = () => {
+      s.postRender = null; s.preRender = null;
+      for (const o of shown) o.visible = false;
+      for (const o of culled) o.frustumCulled = true;
+      scene.remove(tmp);
+      for (const o of tmp.children) if (o.isInstancedMesh) o.dispose();
+      pinPrograms(r);
+      // (everything is on the GPU now: the detail arrays' bytes on the page can go, rig.js releaseDetail)
+      const freed = RIGM && RIGM.releaseDetail ? RIGM.releaseDetail() : 0;
+      const p1 = (r.info.programs || []).length;
+      res({ ms: performance.now() - t0, programs: p1 - p0, total: p1, freed });
+    };
+    frame(performance.now(), 0);
+    if (s.postRender) s.postRender();       // (were the frame not drawn)
+  });
+}
+// a program made is kept for the battle: three.js destroys one when the last material using it is disposed, and a
+// material made again later (a refilled effects buffer, a pass rebuilt) then compiled it anew
+function pinPrograms(r) { for (const p of r.info.programs || []) if (!p.__pinned) { p.__pinned = true; p.usedTimes++; } }
+// a promise per game, settled by more() once everything is in and warm
+function readyOf(G) { let done; const p = new Promise((r) => { done = r; }); return { p, done, G }; }
+// The loading screen's cap reached with models still coming (a slow or busy machine): what is in is warmed now, so the
+// battle does not open on a burst of compiles; the late models' programs are compiled when they come (one more
+// warm-up, more() goes on). Resolves at once when the view is ready or no warm-up can run.
+async function warmNow() {
+  const s = S;
+  if (!s || s.load.done || s.load.warming || !s.load.props) return false;
+  s.load.warming = true;
+  try { await warmUp(s); } finally { s.load.warming = false; }
+  return true;
+}
+// V3.prepare (see the header): what the page's loading gate waits for
+async function prepare(kinds, onProgress) {
+  const t0 = performance.now();
+  while (!S && performance.now() - t0 < 60000) await new Promise((r) => setTimeout(r, 50));
+  const s = S; if (!s) return false;
+  let on = true;
+  const tick = () => {
+    if (!on || S !== s) return;
+    const o = opening();
+    if (o && onProgress) onProgress(Math.min(1, o.f), o.done ? 'ready' : !o.props ? 'trees and rocks' : o.dM < o.nM ? 'models' : !s.load.layers ? 'detail layers' : 'shaders');
+    setTimeout(tick, 100);
+  };
+  tick();
+  // (kinds asked for beyond the sides' rosters: loaded too, and warmed once in)
+  const extra = (kinds || []).filter((k) => s.actors.preload && s.actors.kinds && !s.actors.kinds.has(k) && (D.units[k] || D.buildings[k]));
+  await Promise.all([s.ready.p, ...extra.map((k) => Promise.resolve(s.actors.preload([k])).catch(() => {}))]);
+  if (extra.length && S === s) await warmUp(s);
+  on = false;
+  if (onProgress && S === s) onProgress(1, 'ready');
+  return S === s;
+}
+
 function stop() {
   S0 = null;
   msgStyle(false);
@@ -320,8 +452,11 @@ function resize() {
 
 const PLACE_ID = -2e9;    // (the placement ghost's entity: an id no entity or fog memory has)
 // the ents the player may see this frame, with the remembered enemy buildings in the fog
+// (one list kept and refilled each frame, and one stand-in per remembered building kept while that memory lasts: these
+// were new arrays and objects every frame, garbage for the collector at 60 a second)
+const ENTS = [], UNITS = [], GHOST_E = new WeakMap();
 function visibleEnts(G) {
-  const out = [];
+  const out = ENTS; out.length = 0;
   for (const e of G.ents.values()) {
     if (!entVisible(e)) continue;
     if (!e.isRes && e.col !== myColor(e.owner)) e.col = myColor(e.owner);
@@ -330,7 +465,13 @@ function visibleEnts(G) {
   for (const [id, g] of G.ghosts) {
     const live = G.ents.get(id);
     if (live && entVisible(live)) continue;
-    out.push({ id: -id - 1, kind: g.kind, owner: g.owner, x: g.x, y: g.y, ox: g.ox, oy: g.oy, w: g.w, h: g.w, isBld: true, ghost: true, face: 0, fl: 0, hp: 1, maxhp: 1, extra: null, col: myColor(g.owner) });
+    // (never over the building itself while it dies: the memory, a separate actor, stood intact over the collapse)
+    const a = S.actors && S.actors.actor ? S.actors.actor(id) : null;
+    if (a && (a.dead || a.dieT || a.death || a.vanT)) continue;
+    let o = GHOST_E.get(g);
+    if (!o) GHOST_E.set(g, o = { id: -id - 1, kind: g.kind, owner: g.owner, x: g.x, y: g.y, ox: g.ox, oy: g.oy, w: g.w, h: g.w, isBld: true, ghost: true, face: 0, fl: 0, hp: 1, maxhp: 1, extra: null, col: null });
+    o.col = myColor(g.owner);
+    out.push(o);
   }
   return out;
 }
@@ -342,6 +483,7 @@ function syncCam(dt = 0) {
   const z = G.cam.z, tx = (G.cam.x + innerWidth / 2 / z) / T, tz = (G.cam.y + (innerHeight - hud) / 2 / z) / T;
   const gy = S.terrain.coarseAt(tx, tz);
   S.gy = S.gy == null ? gy : S.gy + (gy - S.gy) * Math.min(1, dt * 4);
+  if (dt > 0) S.cam.ease(dt);                    // (a turn of the view, eased: camera.js)
   S.cam.update(G.cam, innerWidth, innerHeight, hud, S.gy);
 }
 function frame(now, dt) {
@@ -362,7 +504,9 @@ function frame(now, dt) {
   const ents = visibleEnts(G);
   // the Bloom's veins grow from the buildings that spread it (terrain.js / bloom.js), and its tiles ease in and out
   if (G.bloom && S.terrain.bloomTick) {
-    const src = []; for (const e of ents) { const d = e.isBld && BLOOM_R(e.kind); if (d && !(e.extra && e.extra.p != null && e.extra.p < 100)) src.push([e.id, e.x / T, e.y / T, (e.w || 2) / 2, d]); }
+    // (a remembered building in the fog stands in under the id -id - 1: its veins are the building's own, by its own
+    // id, so the fog coming and going over it does not draw them back and grow them anew: bloom.js)
+    const src = []; for (const e of ents) { const d = e.isBld && BLOOM_R(e.kind); if (d && !(e.extra && e.extra.p != null && e.extra.p < 100)) src.push([e.ghost ? -e.id - 1 : e.id, e.x / T, e.y / T, (e.w || 2) / 2, d]); }
     S.terrain.setBloomSources(src, G.blocked); S.terrain.bloomTick(Math.min(0.1, dt)); if (S.scenery.bloomGrow) S.scenery.bloomGrow(S.terrain.bloomCur(), S.terrain.bloomBusy());
   }
   // the ground worn round buildings: laid again when the set of buildings seen changes
@@ -371,7 +515,8 @@ function frame(now, dt) {
       S.terrain.setWear(ents.filter((e) => e.isBld).map((e) => { const x = e.x / T, z = e.y / T, r = (e.w || 2) / 2; return [x - r, z - r, x + r, z + r]; })); } }
   for (const e of ents) aimFields(e);
   dropped(ents, now);
-  S.unitsOnly = ents.filter((e) => !e.isRes);
+  UNITS.length = 0; for (const e of ents) if (!e.isRes) UNITS.push(e);
+  S.unitsOnly = UNITS;
   // the placement ghost: the building's own model where it would stand, once that model is in (actors.js, e.place);
   // until then the overlay's block. Only the model layer gets it: no effects, scenery or ground wear.
   { const pl = S.overlay.placing(now), K = pl && S.actors.kinds ? S.actors.kinds.get(pl.kind) : null;
@@ -393,9 +538,11 @@ function frame(now, dt) {
   const shake = S.shakeV || (S.shakeV = new THREE.Vector3());
   shake.set(0, 0, 0); if (S.fx && S.fx.shake) S.fx.shake(shake);
   cam.camera.position.add(shake);
-  const r0 = performance.now();
+  const r0 = performance.now(), tq = S.probe ? gpuTimerBegin() : null;
+  if (S.preRender) S.preRender();
   st.render();
-  if (S.probe) S.probe.last = performance.now() - r0;
+  if (S.postRender) S.postRender();
+  if (S.probe) { S.probe.last = performance.now() - r0; if (tq) gpuTimerEnd(tq, S.probe.last); }
   cam.camera.position.sub(shake);
   // the marks over the picture, on the 2D canvas above
   const c2 = document.getElementById('view'), ctx = c2.getContext('2d');
@@ -434,11 +581,13 @@ function loadingMark(ctx) {
 // Auto quality: what is timed is the 3D pass itself (the render call, then a one-pixel read that waits for the GPU
 // to finish it), not the whole frame, so a busy page or machine counts against the GPU as little as can be. It runs
 // for the whole game, never while models or props are loading or during the countdown, and never on a frame that
-// follows a stall (over 100 ms: a tab switch, a hitch elsewhere). Windows of 10 frames, one window in 6 (the read
-// stalls the pipeline, so it is not done on every frame); each window's median is a sample. A step down needs every
-// one of the last 8 samples over the tier's budget (high: 14 ms, medium: 22 ms), about 2 s of sustained slowness at 60
-// frames a second (a sample every 16 frames);
-// a step up needs 80% of the last 16 to say the tier above would take under 90% of its own budget (about 4 s), and
+// follows a stall (over 100 ms: a tab switch, a hitch elsewhere). Windows of 10 frames, then 30 frames without (the
+// read stalls the pipeline, so it is not done on every frame: with 6 frames between windows, 10 frames in 16 waited
+// for the GPU, 4.9 s of the page's time in 90 s of a busy game); each window's median is a sample. Where the browser
+// has the GPU timer (gpuTimer below: Chromium) nothing waits and every frame counts. A step down needs every
+// one of the last 8 samples over the tier's budget (high: 14 ms, medium: 22 ms), about 5 s of sustained slowness at 60
+// frames a second (a sample every 40 frames; with the timer every 10);
+// a step up needs 80% of the last 16 to say the tier above would take under 90% of its own budget (about 10 s), and
 // waits twice as long after each step up that had to be taken back. On a GPU shared with other programs, a few slow
 // seconds no longer drop the game to Low for good. A choice made in the menu is kept (boot.js remembers it) and never
 // probed.
@@ -450,7 +599,7 @@ function loadingMark(ctx) {
 // predicted 11.6) and went back up to High, which then held for two minutes at 9 to 14.6 ms; the old rule (every one of the last 16 on Medium under 6.8 ms) was never met on a machine that
 // holds High at 9.4 ms with room to spare, so one slow spell left the game on Medium for good.
 const UP_COST = { medium: 1.4, low: 1.5 }, UP_ROOM = 0.9;
-const PROBE = { down: { high: 14, medium: 22 }, up: { medium: 14 * UP_ROOM / UP_COST.medium, low: 22 * UP_ROOM / UP_COST.low }, nDown: 8, nUp: 16, every: 6 };
+const PROBE = { down: { high: 14, medium: 22 }, up: { medium: 14 * UP_ROOM / UP_COST.medium, low: 22 * UP_ROOM / UP_COST.low }, nDown: 8, nUp: 16, gap: 250 };
 function newProbe() { return { n: -120, ms: [], best: [], upWait: 1, lastUp: -1e9 }; }
 function probe(now, dt) {
   const p = S.probe, G = S.G;
@@ -458,12 +607,25 @@ function probe(now, dt) {
   if (dt > 0.1) { p.ms = []; p.n = Math.min(p.n, -10); return; }
   p.n++;
   if (p.n < 0) return;
-  if (p.ms.length === 0 && p.n % PROBE.every) return;
-  const gl = S.stage.renderer.getContext(), t0 = performance.now();
-  gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, PIX);
-  p.ms.push((p.last || 0) + performance.now() - t0);
-  if (p.ms.length < 10) return;
-  p.best.push(p.ms.slice().sort((a, b) => a - b)[5]); p.ms = []; p.n = 0;
+  if (S.gpuT) {
+    // (the GPU's own timer: the pass's time on the graphics card, read a few frames later without waiting for it; the
+    // larger of that and the render call's time on this thread, as the read below measured both)
+    const r = gpuTimerResults(); if (!r.length) return;
+    for (const v of r) p.ms.push(v);
+    if (p.ms.length < 10) return;
+    p.ms.length = 10;
+  } else {
+    // (one read at most every PROBE.gap ms, never on consecutive frames: the read waits for the card to finish the
+    // frame, 3 to 4 ms of the page's thread each time, and ten reads in a row every thirty frames had it waiting on a
+    // quarter of all frames; five spaced samples make one measure, so a step down still takes about ten seconds)
+    if (now - (p.readT || 0) < PROBE.gap) return;
+    p.readT = now;
+    const gl = S.stage.renderer.getContext(), t0 = performance.now();
+    gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, PIX);
+    p.ms.push((p.last || 0) + performance.now() - t0);
+    if (p.ms.length < 5) return;
+  }
+  p.best.push(p.ms.slice().sort((a, b) => a - b)[p.ms.length >> 1]); p.ms = []; p.n = 0;
   if (p.best.length > PROBE.nUp * p.upWait) p.best.shift();
   const tier = S.stage.tierName, L = p.best, n = L.length;
   const last = (k) => L.slice(n - k);
@@ -480,12 +642,152 @@ function probe(now, dt) {
   console.info(`3D view: quality probe ${m} ms for the 3D pass at ${tier} -> ${to}`);
 }
 const PIX = new Uint8Array(4);
+// The GPU timer (EXT_disjoint_timer_query_webgl2, where the browser offers it: Chromium does, Firefox keeps it from
+// pages): the probe's measure with no wait. The one-pixel read above waits for the GPU to finish the frame, so the
+// page's thread and the card stop overlapping for that frame (dev/hitch3d.js: 1,100 reads in 90 s of a busy game, 4.9 s
+// of the page's time, the worst 181 ms).
+function gpuTimer() {
+  if (S.gpuT === undefined) { const gl = S.stage.renderer.getContext(), ext = gl.getExtension('EXT_disjoint_timer_query_webgl2'); S.gpuT = ext ? { gl, ext, q: [], out: [] } : null; }
+  return S.gpuT;
+}
+function gpuTimerBegin() {
+  const T = gpuTimer(); if (!T || T.q.length > 6) return null;
+  const q = T.gl.createQuery(); T.gl.beginQuery(T.ext.TIME_ELAPSED_EXT, q); return q;
+}
+function gpuTimerEnd(q, cpu) { const T = S.gpuT; T.gl.endQuery(T.ext.TIME_ELAPSED_EXT); T.q.push([q, cpu]); }
+function gpuTimerResults() {
+  const T = S.gpuT, gl = T.gl, out = [];
+  const lost = gl.getParameter(T.ext.GPU_DISJOINT_EXT);
+  while (T.q.length && gl.getQueryParameter(T.q[0][0], gl.QUERY_RESULT_AVAILABLE)) {
+    const [q, cpu] = T.q.shift(), ns = gl.getQueryParameter(q, gl.QUERY_RESULT); gl.deleteQuery(q);
+    if (!lost) out.push(Math.max(cpu, ns / 1e6));
+  }
+  return out;
+}
 
 // ---- input mappings
 function toWorld(mx, my) { if (!S) return [0, 0]; syncCam(); return S.cam.toWorld(mx, my); }
-function toScreen(x, y) { if (!S) return [0, 0]; syncCam(); const tx = x / T, tz = y / T, p = S.cam.project(tx, S.terrain.heightAt(tx, tz), tz); return [p[0], p[1]]; }
+// (a point behind the camera, far south of a zoomed-in view, projects flipped through the eye and would point the
+// edge arrows and the attack alert's "on screen" test the wrong way: it is drawn in toward the aim point until it is
+// in front, projected, and its offset from the aim's screen point scaled back out, which keeps its direction)
+const VC = new THREE.Vector3();
+function toScreen(x, y) {
+  if (!S) return [0, 0];
+  syncCam();
+  const c = S.cam, tx = x / T, tz = y / T, h = S.terrain.heightAt(tx, tz), inv = c.camera.matrixWorldInverse, near = c.camera.near * 1.5;
+  if (VC.set(tx, h, tz).applyMatrix4(inv).z < -near) { const p = c.project(tx, h, tz); return [p[0], p[1]]; }
+  const ax = c.st.tx, az = c.st.tz, ay = c.st.ty, a = c.project(ax, ay, az), a0 = a[0], a1 = a[1];
+  let k = 1;
+  for (let i = 0; i < 30 && VC.set(ax + (tx - ax) * k, ay, az + (tz - az) * k).applyMatrix4(inv).z >= -near; i++) k *= 0.5;
+  const p = c.project(ax + (tx - ax) * k, ay, az + (tz - az) * k);
+  return [a0 + (p[0] - a0) / k, a1 + (p[1] - a1) / k];
+}
+// The camera's limits, from what the play area shows (game.js clampCam hands over to this in the 3D view). A grid of
+// points over the play area, each the ground under it (on the level plane at the height of the land found there from
+// where the camera is now): the share of them past the map's edge (counted in full past it, and in part within half a
+// tile inside it, so the share changes smoothly as the camera moves) must stay under OFF_MAX. That holds at
+// every yaw, pitch and zoom, so the land past the edge (terrain.js's skirt, under the haze) never fills the screen,
+// while a base in a map corner can still be brought to the middle third of the frame. (Looking along the map's axes
+// the corner itself comes about an eighth of the way in; turned, it may stay just past the screen's edge, since a
+// turned frame showing it would show a wide wedge past both edges.) Moving the camera along the plane moves every point alike, so the grid's
+// offsets from the aim are worked out once a call and the test is cheap. The allowed region is near enough convex:
+// an aim pushed out of it stops where the way from the last allowed aim leaves it, then slides along its rim with
+// what is left of the move (so a scroll along an edge keeps going and a scroll into a corner stops, with no pull
+// sideways mid-map); after a zoom or a turn that leaves the last aim outside, it is drawn in toward the map's middle.
+// Where the map is smaller than the view the middle itself may show more: then the limit is what the middle shows.
+// Any base must also be able to come to the middle of the play area at every zoom and yaw (zoomed right out, a corner
+// base sat up under the HUD): no base on any map lies nearer than about 11 tiles to an edge (dev/maps.js), so the
+// limit is raised to what the view shows past the edges when it is centred on a point BASE_IN tiles in from each
+// corner. Zoomed in that changes nothing (OFF_MAX is larger); zoomed out the camera goes that much farther past.
+const OFF_MAX = 0.22, OFF_RAMP = 0.5, GRID_X = 16, GRID_Y = 10, BASE_IN = 10;
+let held = null, offLim = OFF_MAX;                   // (the last allowed aim, [x, z] tiles; the limit last used)
+function clampCam() {
+  if (!S) return false;
+  syncCam();
+  const G = S.G, c = S.cam, st = c.st, W = st.W, PH = st.H - st.hud, ty = st.ty;
+  const off = [];
+  for (let j = 0; j < GRID_Y; j++) for (let i = 0; i < GRID_X; i++) {
+    // (the height found by two rounds: the plane through the aim, then the land under each guess; enough at a steep
+    // tilt, and close at the shallowest over plateaus)
+    const sx = (i + 0.5) / GRID_X * W, sy = (j + 0.5) / GRID_Y * PH, hAt = (q) => S.terrain.heightAt(Math.max(0, Math.min(G.w - 0.01, q[0])), Math.max(0, Math.min(G.h - 0.01, q[1])));
+    const p = c.onPlane(sx, sy, hAt(c.onPlane(sx, sy, hAt(c.onPlane(sx, sy, ty)))));
+    off.push(p[0] - st.tx, p[1] - st.tz);
+  }
+  const n = off.length / 2, mw = G.w, mh = G.h;
+  const share = (x, z) => {
+    let o = 0;
+    for (let k = 0; k < off.length; k += 2) {
+      const px = x + off[k], pz = z + off[k + 1];
+      const din = Math.min(px, mw - px, pz, mh - pz);
+      if (din < OFF_RAMP) o += Math.min(1, 1 - din / OFF_RAMP);
+    }
+    return o / n;
+  };
+  const mx = mw / 2, mz = mh / 2, bx = Math.min(BASE_IN, mx), bz = Math.min(BASE_IN, mz);
+  const lim = offLim = Math.max(OFF_MAX, share(mx, mz) + 0.02, share(bx, bz) + 0.005, share(mw - bx, bz) + 0.005, share(bx, mh - bz) + 0.005, share(mw - bx, mh - bz) + 0.005);
+  const ok = (x, z) => share(x, z) <= lim;
+  // the farthest point from a (allowed) toward b that is still allowed
+  const reach = (a, b) => {
+    if (ok(b[0], b[1])) return b;
+    let lo = 0, hi = 1;
+    for (let i = 0; i < 16; i++) { const m = (lo + hi) / 2; if (ok(a[0] + (b[0] - a[0]) * m, a[1] + (b[1] - a[1]) * m)) lo = m; else hi = m; }
+    return [a[0] + (b[0] - a[0]) * lo, a[1] + (b[1] - a[1]) * lo];
+  };
+  const want = [st.tx, st.tz];
+  let to;
+  if (ok(want[0], want[1])) to = want;
+  else {
+    // from the last allowed aim (or the map's middle) toward the wanted one, then along the rim: what is left of the
+    // move less its part straight outward (the rim's way from the share's slope there), brought back onto the rim
+    // from just inside it; a few rounds of that reach the nearest point after a long jump (a minimap click)
+    let x = reach(held && ok(held[0], held[1]) ? held : [mx, mz], want);
+    for (let it = 0; it < 8; it++) {
+      const e = 0.2, gx = share(x[0] + e, x[1]) - share(x[0] - e, x[1]), gz = share(x[0], x[1] + e) - share(x[0], x[1] - e), gl = Math.hypot(gx, gz);
+      if (gl < 1e-9) break;
+      const ux = gx / gl, uz = gz / gl, rx = want[0] - x[0], rz = want[1] - x[1], d = Math.max(0, rx * ux + rz * uz);
+      const tx = rx - ux * d, tz = rz - uz * d;
+      if (Math.hypot(tx, tz) < 0.02) break;
+      const inn = [x[0] - ux * 0.5, x[1] - uz * 0.5];
+      if (!ok(inn[0], inn[1])) break;
+      const y = reach(inn, [x[0] + tx, x[1] + tz]);
+      if (Math.hypot(y[0] - x[0], y[1] - x[1]) < 0.01) break;
+      x = reach(y, want);
+    }
+    to = x;
+  }
+  held = to;
+  if (to === want) return true;
+  const z = G.cam.z, hud = typeof hudPx === 'function' ? hudPx() : 0;
+  G.cam.x = to[0] * T - innerWidth / 2 / z; G.cam.y = to[1] * T - (innerHeight - hud) / 2 / z;
+  return true;
+}
+// the share of the play area that shows ground past the map's edge, as the limits count it (dev/camera3d.js)
+function offShare() {
+  if (!S) return 0;
+  syncCam();
+  const G = S.G, c = S.cam, st = c.st, PH = st.H - st.hud;
+  let o = 0;
+  for (let j = 0; j < GRID_Y; j++) for (let i = 0; i < GRID_X; i++) {
+    const p = c.toGround((i + 0.5) / GRID_X * st.W, (j + 0.5) / GRID_Y * PH);
+    if (p[0] < 0 || p[1] < 0 || p[0] > G.w || p[1] > G.h) o++;
+  }
+  return o / (GRID_X * GRID_Y);
+}
+// drag scrolling: grab() the ground under the cursor, then dragTo() moves G.cam so that point stays under it. The grab
+// is held on the level plane through the point grabbed, so the view does not jump as the cursor crosses a cliff's edge
+// (a translation of the camera moves that plane's point under a pixel by just as much: one step is exact while the
+// camera's height stands; the frame then eases it over the hills, a few pixels at most)
+function grab(mx, my) { if (!S) return null; syncCam(); const y = S.cam.toGround(mx, my)[2], p = S.cam.onPlane(mx, my, y); return { x: p[0], z: p[1], y }; }
+function dragTo(g, mx, my) {
+  if (!S || !g) return;
+  syncCam();
+  const p = S.cam.onPlane(mx, my, g.y);
+  S.G.cam.x += (g.x - p[0]) * T; S.G.cam.y += (g.z - p[1]) * T;
+}
 // what is drawn under a screen point: aircraft first, then ground units (by their bodies), then buildings and
 // resources (by their blocks)
+// (run every frame for what is under the mouse: its list and box are kept, not made anew)
+const PICK = [], PICK_BOX = new THREE.Box3(), PICK_V = new THREE.Vector3();
 function pickEnt(wx, wy, ok) {
   if (!S) return undefined;
   const sp = S.cam.screenOf(wx, wy);
@@ -505,12 +807,12 @@ function pickEnt(wx, wy, ok) {
     const t = (y1 - o.y) / d.y, x = o.x + d.x * t - cx, z = o.z + d.z * t - cz;
     if (t > 0 && x * x + z * z <= r * r && t < bt) { bt = t; best = e; }
   };
-  const ents = [...G.ents.values()].filter((e) => ok(e));
+  const ents = PICK; ents.length = 0; for (const e of G.ents.values()) if (ok(e)) ents.push(e);
   for (const e of ents) if (e.air) { const y = hA(e.x / T, e.y / T) + flyOf(e.kind); tryCyl(e, e.r / T + 0.15, y - 0.2, y + heightOf(e) + 0.1); }
   if (best) return best;
   for (const e of ents) if (!e.isBld && !e.isRes && !e.air) { const y = hA(e.x / T, e.y / T); tryCyl(e, e.r / T + 0.1, y - 0.1, y + heightOf(e) + 0.05); }
   if (best) return best;
-  const box = new THREE.Box3(), v = new THREE.Vector3();
+  const box = PICK_BOX, v = PICK_V;
   for (const e of ents) if (e.isBld || e.isRes) {
     const y = hA(e.x / T, e.y / T), top = e.isRes ? 0.5 : topOf(e);
     box.min.set(e.ox + 0.1, y - 0.3, e.oy + 0.1); box.max.set(e.ox + e.w - 0.1, y + top, e.oy + e.h - 0.1);
@@ -527,10 +829,12 @@ function inScreenBox(e, d, pad) {
   return p[2] < 1 && p[0] + k >= Math.min(d.x0, d.x1) && p[0] - k <= Math.max(d.x0, d.x1) && p[1] + k >= Math.min(d.y0, d.y1) && p[1] - k <= Math.max(d.y0, d.y1);
 }
 function onScreen(e) { if (!S) return false; const p = screenAt(e); return p[2] < 1 && p[0] > -10 && p[1] > -10 && p[0] < innerWidth + 10 && p[1] < innerHeight - hudPx() + 10; }
-// the minimap's camera frame: the ground the play area shows, a trapezoid
+// the minimap's camera frame (the map north-up): the ground under the play area's four corners (on the terrain, as a
+// click there would find it), a trapezoid turned by the camera's yaw
 function minimapFrame(mctx, s) {
   if (!S) return;
-  const q = S.cam.groundQuad(S.gy, true);
+  syncCam();
+  const P = innerHeight - (typeof hudPx === 'function' ? hudPx() : 0), q = [[0, 0], [innerWidth, 0], [innerWidth, P], [0, P]].map(([x, y]) => S.cam.toGround(x, y));
   mctx.beginPath(); q.forEach(([x, z], i) => { const px = x * T * s, py = z * T * s; i ? mctx.lineTo(px, py) : mctx.moveTo(px, py); }); mctx.closePath();
   mctx.strokeStyle = '#fff'; mctx.lineWidth = 1; mctx.stroke();
 }
@@ -538,21 +842,56 @@ function minimapFrame(mctx, s) {
 function event(ev) { if (S && S.actors && S.actors.event) S.actors.event(ev); if (S && S.fx) S.fx.event(ev, S.ctx || (S.ctx = fxCtx())); }
 // the snapshot's Thornwalls (fd)
 function fields(fd) { if (S && S.fx && S.fx.fields) S.fx.fields(fd); }
+// A quality chosen in Settings during a battle: a new profile (stage.js), so new programs. They are compiled at once,
+// with the warm-up, behind a short veil over the picture ("Applying quality"), rather than in bursts in the next
+// minutes of play. A choice within the profile (Auto after High) is only a step.
 function setQuality(q) {
   if (!S) return;
-  S.quality = q;
-  if (q === 'auto') { S.probe = newProbe(); S.stage.setTier('high'); } else { S.probe = null; S.stage.setTier(q); }
-  S.stage.detailTier = S.stage.tierName;
-  S.W = 0; resize();
+  const s = S, name = q === 'auto' ? 'high' : q;
+  s.quality = q;
+  s.probe = q === 'auto' ? newProbe() : null;
+  if (s.stage.profile && s.stage.profile.name === name) { s.stage.setTier(name); s.W = 0; resize(); return; }
+  applyingVeil(true);
+  // (two frames for the veil to be shown before the page's thread is held)
+  requestAnimationFrame(() => requestAnimationFrame(() => {
+    if (S !== s) { applyingVeil(false); return; }
+    s.reprofile = true; s.stage.fixProfile(name); s.reprofile = false;
+    s.stage.detailTier = s.stage.tierName;
+    s.W = 0; resize();
+    if (!s.load.done) { applyingVeil(false); return; }       // (still loading: the warm-up at its end covers it)
+    warmUp(s).then((w) => { console.info(`3D view: quality ${q}: ${w.programs} programs compiled in ${w.ms | 0} ms`); applyingVeil(false); });
+  }));
 }
+function applyingVeil(on) {
+  let v = document.getElementById('v3d-applying');
+  if (on && !v) {
+    v = document.createElement('div'); v.id = 'v3d-applying'; v.textContent = 'Applying quality…';
+    v.style.cssText = 'position:fixed;inset:0;display:flex;align-items:center;justify-content:center;z-index:50;background:rgba(10,8,6,0.55);color:#f3dc9a;font:600 20px "Alegreya Sans",system-ui,sans-serif;pointer-events:none';
+    document.body.appendChild(v);
+  } else if (!on && v) v.remove();
+}
+
 function tier() { return S ? S.stage.tierName : null; }
-// For the game page's loading screen (game.js openingWait, launch.js): how many things the view knows (n), the kinds of
+// A step of tier, automatic or chosen: within the profile (stage.js) it changes only what needs no new program; the
+// actors keep the profile's shadows and the effects keep their buffers (fx.setQuality's density step)
+function onTier(s, n, TT) {
+  if (!s) return;
+  s.scenery.setTier(TT);
+  if (s.fx && s.fx.setQuality) s.fx.setQuality(n, !s.reprofile);
+  if (actorsMod && s.actors.quality) Object.assign(s.actors.quality, actorsMod.QUALITY[n], { shadows: !!TT.shadows });
+}
+
+// For the game page's loading screen (game.js loadWait, launch.js): how many things the view knows (n), the kinds of
 // what the player can see that are not drawn yet, whether the theme's trees and rocks are up (and how far they are,
 // fP), and the whole load's progress (f, 0..1, as the corner mark counts it)
 function opening() {
   if (!S) return null;
   const L = S.load, w = S.actors.waiting ? [...S.actors.waiting()] : [];
-  return { n: S.unitsOnly ? S.unitsOnly.length : 0, wait: w, props: !!L.props, fP: L.fP, done: !!L.done, f: (L.nM ? L.dM / L.nM : 1) * 0.6 + L.fP * 0.4 };
+  // (f: the models 0.5, the props 0.3, the detail layers 0.08 and the shaders' warm-up the last 0.12: the bar does
+  // not sit full while programs compile; warming: the warm-up is under way)
+  return { n: S.unitsOnly ? S.unitsOnly.length : 0, wait: w, props: !!L.props, fP: L.fP, done: !!L.done, nM: L.nM, dM: L.dM, programs: (S.stage.renderer.info.programs || []).length,
+    layers: !!L.layers, warming: !!L.warming,
+    f: (L.nM ? L.dM / L.nM : 1) * 0.5 + L.fP * 0.3 + (L.layers ? 0.08 : 0) + (L.done ? 0.12 : 0) };
 }
 function timing() {
   if (!S) return null;
@@ -562,5 +901,9 @@ function timing() {
 }
 // a building's Bloom reach (tiles) from the data, or 0
 const BLOOM_R = (kind) => { const D = globalThis.GAME_DATA, b = D && D.buildings && D.buildings[kind]; return (b && b.bloom) || 0; };
-export const V3 = { start, stop, frame, toWorld, toScreen, pickEnt, inScreenBox, onScreen, screenAt: (e) => (S ? [...screenAt(e)] : null), minimapFrame, event, fields, setQuality, tier, timing, opening, get S() { return S && S.load.done ? S : null; }, loading: () => !!(S && !S.load.done) };   // (V3.S, for the dev tools, once everything is loaded)
+export const V3 = { start, stop, frame, prepare, warmNow, toWorld, toScreen, clampCam, offShare, offLim: () => offLim, grab, dragTo, axes: () => (S ? S.cam.axes() : null),
+  // turning the view (game.js Alt+drag: pixels dragged, right and down; Alt+Backspace, the compass), and where it stands (degrees)
+  turn: (dx, dy) => { if (S) S.cam.turn(dx * TURN_DEG, dy * TURN_DEG); }, resetTurn: () => { if (S) S.cam.resetTurn(); }, setView: (yaw, pitch) => { if (S) S.cam.setView(yaw, pitch); },
+  view: () => (S ? { yaw: S.cam.st.yaw * 180 / Math.PI, pitch: S.cam.st.pitch * 180 / Math.PI, yawT: S.cam.st.yawT * 180 / Math.PI, pitchT: S.cam.st.pitchT * 180 / Math.PI, turned: S.cam.turned() } : null), pickEnt, inScreenBox, onScreen, screenAt: (e) => (S ? [...screenAt(e)] : null), minimapFrame, event, fields, setQuality, tier, timing, opening, get S() { return S && S.load.done ? S : null; }, loading: () => !!(S && !S.load.done) };   // (V3.S, for the dev tools, once everything is loaded)
 window.V3 = V3;
+if (HITCH) HITCH.attachV3(V3);

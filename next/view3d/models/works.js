@@ -6,7 +6,10 @@
 // its mast (copper windings, the brass toroid at 2.45); racks of Leyden jars on the shop roof that charge it; in the
 // yard a spider prototype hangs from a hoist frame while its governor valves are fitted.
 // The owner's colour where a works would show it (the roof is slate): the dynamo house's stripes, the roller door,
-// banners, the fascias, a band on the stack.
+// banners, the fascias, a band on the stack, the lantern's little roof along the ridge.
+// n-wing (the roof dressed): plain Welsh slate as on the Town Hall and the Tenement (no coloured band), glazed roof
+// lights set into both slopes (lit from the shop at night), two louvred ventilators on the ridge, lead flashing along
+// the ridge, and a roof ladder up the front slope to the lantern.
 // Clips: idle (the gears slow, a crackle at the coil now and then), research (gears at speed, arcs from the toroid to
 // its grounding rod, the jars aglow, the prototype twitching), work (as research), build (by progress, the sheet's
 // order). Damage: windows from 1, the jars shattered at 2, the coil spitting short arcs at 3, the prototype fallen at 4.
@@ -55,7 +58,33 @@ export function build(K, { lod }) {
     front: [{ kind: 'door', x: -0.55, y: 0, w: 0.62, h: 0.82, fill: false }, win(-0.94, 0.25, { fill: { unless: 'dmg1' } })],
     back: [-0.6, 0, 0.6].map((x) => win(x, 0.25)), right: [-0.4, 0.4].map((x) => win(x, 0.25)), left: [-0.4, 0.4].map((x) => win(x, 0.25, { fill: { unless: x > 0 ? 'dmg3' : undefined } })),
   });
-  C.roof(K, roof, { type: 'gable', pattern: 'band', w: SW + 0.06, d: SD + 0.04, pitch: 39, gutters: lod < 2, name: 'roofG' });
+  C.roof(K, roof, { type: 'gable', tc: false, w: SW + 0.06, d: SD + 0.04, pitch: 39, gutters: lod < 2, name: 'roofG' });
+  // n-wing: the slopes' furniture. A point on slope s (+1 the front) a fraction f of the way up, at x, lifted `out`
+  {
+    const p = 39 * PI / 180, HD = (SD + 0.04) / 2, RH = HD * Math.tan(p);
+    const at = (sd, f, x, out = 0) => [x, f * RH + out * Math.cos(p), sd * (HD * (1 - f) + out * Math.sin(p))];
+    const rot = (sd) => [sd * p, 0, 0];
+    // roof lights: a glazed light in a dark iron frame, its glass lit from the shop at night (the front's three clear
+    // of the jar racks, two at the back)
+    const lights = [[1, 0.66, -0.75], [1, 0.66, 0.15], [1, 0.42, 0.72], [-1, 0.5, -0.5], [-1, 0.5, 0.5]];
+    for (const [sd, f, x] of lights) {
+      K.mesh(K.box(0.3, 0.025, 0.28, L0 ? 0.006 : 0), m.dark, { bone: roof, pos: at(sd, f, x, 0.012), rot: rot(sd), label: 'roof lights', unless: x < 0 ? 'dmg4' : undefined });
+      K.mesh(K.box(0.25, 0.01, 0.23, 0), L2 ? m.glassMatt : m.glass, { bone: roof, pos: at(sd, f, x, 0.026), rot: rot(sd), label: 'roof lights', unless: x < 0 ? 'dmg4' : undefined });
+      if (!L2) for (const dx of [-0.042, 0.042]) K.mesh(K.box(0.01, 0.012, 0.23, 0), m.dark, { bone: roof, pos: at(sd, f, x + dx, 0.032), rot: rot(sd), label: 'roof lights', unless: x < 0 ? 'dmg4' : undefined });
+    }
+    // lead flashing along the ridge either side of the lantern, and two louvred ventilators
+    for (const x of [-0.82, 0.82]) {
+      K.mesh(K.box(0.36, 0.035, 0.1, 0), m.lead, { bone: roof, pos: [x, RH + 0.01, 0], label: 'ridge' });
+      K.mesh(K.box(0.14, 0.14, 0.14, 0), m.lead, { bone: roof, pos: [x, RH + 0.1, 0], label: 'ventilator' });
+      if (!L2) for (let k = 0; k < 3; k++) for (const sd of [-1, 1]) K.mesh(K.box(0.12, 0.01, 0.03, 0), m.dark, { bone: roof, pos: [x, RH + 0.06 + k * 0.04, sd * 0.072], rot: [sd * 0.6, 0, 0], label: 'ventilator' });
+      K.mesh(new THREE.ConeGeometry(0.13, 0.08, 4).rotateY(PI / 4), m.lead, { bone: roof, pos: [x, RH + 0.21, 0], label: 'ventilator' });
+    }
+    // the roof ladder up the front slope, from the gutter to the lantern
+    if (!L2) {
+      const x = 0.42; for (const dx of [-0.06, 0.06]) { const a = at(1, 0.04, x + dx, 0.02), b = at(1, 0.84, x + dx, 0.02), d = new THREE.Vector3(b[0] - a[0], b[1] - a[1], b[2] - a[2]), len = d.length(); K.mesh(K.box(0.014, 0.014, len, 0).applyQuaternion(new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 0, 1), d.normalize())).translate((a[0] + b[0]) / 2, (a[1] + b[1]) / 2, (a[2] + b[2]) / 2), m.oak, { bone: roof, label: 'roof ladder' }); }
+      for (let k = 0; k < (L0 ? 8 : 4); k++) K.mesh(K.box(0.13, 0.012, 0.016, 0), m.oak, { bone: roof, pos: at(1, 0.1 + k * (0.7 / (L0 ? 7 : 3)), x, 0.03), rot: rot(1), label: 'roof ladder' });
+    }
+  }
   // the glazed lantern along the ridge: glass sides (lit from the shop at night) between glazing bars, under its own
   // small roof of coloured slate with a painted ridge (a long team line along the top of the works)
   K.mesh(K.box(1.1, 0.14, 0.24, 0), m.glass, { bone: roof, pos: [0, 0.71, 0], unless: 'dmg4', label: 'lantern' });
@@ -170,6 +199,10 @@ export function build(K, { lod }) {
   K.light({ bone: shop, pos: [SX - 0.55, 0.5, FZ - 0.1], color: K.PAL.fire || 0xff9a40, size: 0.5, day: 0.1, night: 0.8, flicker: 0.4 });
   K.light({ bone: coil, pos: [0, CT - DE, 0], color: 0xbcd4ff, size: 1.0, day: 0.2, night: 1.2, flicker: 1, when: 'research', curve: { research: [1, 0.2, 0.9, 0, 0.6, 1, 0.1, 0.7] } });
   K.light({ bone: kit, pos: [0.4, 0.6, 1.15], color: K.PAL.lamp, size: 0.5, day: 0.05, night: 1 });
+  // n-wing: the shop's forge roaring and welding at its door while it builds
+  K.light({ bone: shop, pos: [SX - 0.55, 0.5, FZ + 0.05], color: 0xff8a30, size: 1.1, day: 0.5, night: 1.2, flicker: 0.5, when: 'work', built: [1, 1], label: 'forge roaring' });
+  K.light({ bone: shop, pos: [SX - 0.2, 0.35, FZ + 0.12], color: 0xcfe0ff, size: 0.5, day: 0.4, night: 1, flicker: 1, when: 'work', built: [1, 1], curve: { work: [1, 0.1, 0.8, 0, 1, 0.2, 0, 0.9] }, label: 'welding' });
+  K.emit('sparks', { bone: shop, pos: [SX - 0.2, 0.35, FZ + 0.12], rate: { work: 8, idle: 0 }, built: [1, 1], life: 0.4, size: [0.01, 0.02], color: 0xffd080, label: 'welding' });
   K.emit('smoke', { bone: stack, pos: [SX - 0.78, 2.12, SZ - SD / 2 - 0.15], rate: { idle: 0.8, research: 1.8, work: 1.8 }, built: [1, 1], damage: [0, 0.8], life: 3.5, size: [0.08, 0.45], speed: 0.15, rise: 0.15 });
   K.emit('sparks', { bone: coil, pos: [0, CT - DE, 0], rate: { research: 6, work: 6, idle: 0.6 }, built: [1, 1], life: 0.3, size: [0.01, 0.02], color: 0xcfe0ff });
   K.emit('sparks', { bone: coil, pos: [0, CT - DE - 0.1, 0], rate: 4, damage: [0.6, 1], life: 0.2, size: [0.01, 0.02], color: 0xcfe0ff, label: 'short arcs' });

@@ -1,9 +1,10 @@
 // Gun Wagon (the Nightrail Syndicate, co-op mission 1): An armoured box on an oxblood underframe and two
 // four-wheel bogies on the game's rails: sloped black-leaded plate with doubler patches, firing slits, the owner's
 // colour as hazard bands and the turret's roof; a riveted turret forward of centre with its cannon in a recoil sleeve
-// (the `aim` channel, the gun on `pitch`), and aft an open flak pedestal with twin barrels behind a shield, its gunner
-// standing (turned by its own channel, `aim0`, if the engine feeds the wagon's second turret). A short donkey-engine
-// exhaust at the back. `attack` (2.2 s): the shot, recoil, the car rocking on its springs, run-out. `attack_flak`
+// (the `aim` channel, the gun on `pitch`), and aft on the fighting deck a shut flak gun-house on its pedestal, twin
+// barrels through its shield, laid by a small steam servo at its back (turned by its own channel, `aim0`, if the
+// engine feeds the wagon's second turret); no crew on show, the deck hatch shut. A short donkey-engine exhaust at the
+// back. `attack` (2.2 s): the shot, recoil, the car rocking on its springs, run-out. `attack_flak`
 // (0.5 s loop). `death`: an ammunition blast lifts the turret off and drops it askew.
 import * as C from '../parts/concord.js';
 
@@ -70,7 +71,7 @@ export function pose(P, clip, phase, o) {
     const k = smooth(phase / 0.3), f = smooth((phase - 0.15) / 0.6);
     B.turret.position.y += 0.8 * k - 0.85 * f; B.turret.position.x += 0.4 * f; B.turret.rotation.z = 0.6 * f;
     B.body.position.y -= 0.08 * f; B.body.rotation.z = -0.06 * f;
-    // the blast throws the flak pedestal over on the roof, its gunner with it
+    // the blast throws the flak gun-house over on the roof
     const g = smooth((phase - 0.05) / 0.3); B.flak.rotation.z = 1.35 * g; B.flak.rotation.x = -0.3 * g; B.flak.position.x -= 0.18 * g; B.flak.position.y -= 0.05 * g;
   }
 }
@@ -82,7 +83,7 @@ export function build(K, { lod }) {
   const black = M.plate({ color: 0x7a7c80, metal: 0.4, rough: 0.55 }), ox = M.plate({ color: 0x6a2a20, metal: 0.25, rough: 0.75 });
   const soot = M.soot({ color: 0x1c1a18 }), edge = M.steel({ color: 0xb8b4aa, metal: 0.9, rough: 0.3 });
   const white = M.paint(0xd8d4c8, { team: 0 }), tc = m.platePaint, slit = M.lamp(0xffd8a0, 0.05, 0.8, { color: 0x100c08 }), red = M.glow(0xff2a10, 1.4, { night: 3 });
-  const flash = M.glow(0xffc070, 3, { ao: 0 });
+  const flash = M.glow(0xffc070, 3, { ao: 0 }), gmB = m.brass;
   K.bone('body');
   K.bone('turret', { parent: 'body', pos: TUR });
   K.bone('gun', { parent: 'turret', pos: [0, 0.16, 0.28] });
@@ -142,14 +143,28 @@ export function build(K, { lod }) {
   add(Gn, K.cyl(0.05, 0.06, 0.8, seg(12, 6)), m.dark, { rot: [PI / 2, 0, 0], pos: [0, 0, 0.4] });
   if (!L2) add(Gn, K.cyl(0.075, 0.075, 0.25, seg(12, 6)), black, { rot: [PI / 2, 0, 0], pos: [0, 0, 0.12] });
   add(C.part(K, 'flash', {}, 'fl'), K.ball(0.08, 6, 4), flash, { scale: [1, 1, 1.8] });
-  // the flak pedestal, its shield and twin barrels, the gunner standing at it
+  // the flak gun-house: a pedestal and turntable, the raked shield with a lit sight slit, cheeks and a roof plate (the
+  // owner's colour on its rim), the twin barrels through the shield's slot; at its back the steam servo that lays it (a
+  // cylinder, its gear case and the steam pipe down into the deck) where a gunner stood before
   add(Fk, K.cyl(0.07, 0.12, 0.32, seg(12, 6), L2), m.dark, { pos: [0, 0.16, 0] });
+  add(Fk, K.cyl(0.17, 0.17, 0.04, seg(14, 6)), black, { pos: [0, 0.3, 0.02] });
   add(Fk, L2 ? new THREE.PlaneGeometry(0.4, 0.26) : C.cbox(K, 0.4, 0.26, 0.02, 0), black, { pos: [0, 0.42, 0.18], rot: [-0.2, 0, 0], ...(L2 ? { side: "double" } : {}) });
+  for (const sd of [1, -1]) box(Fk, 0.02, 0.22, 0.3, black, [sd * 0.19, 0.42, 0.03]);
+  box(Fk, 0.4, 0.02, 0.28, black, [0, 0.535, 0.02], [-0.1, 0, 0]);
+  if (!L2) { box(Fk, 0.41, 0.022, 0.03, tc, [0, 0.54, 0.16], [-0.1, 0, 0]); add(Fk, C.cbox(K, 0.12, 0.016, 0.01, 0), slit, { pos: [0.11, 0.5, 0.198], rot: [-0.2, 0, 0] }); }
+  add(Fk, K.cyl(0.05, 0.05, 0.16, seg(10, 5)), m.dark, { pos: [0, 0.42, -0.2], rot: [0, 0, PI / 2] });
+  if (!L2) {
+    box(Fk, 0.1, 0.1, 0.06, gmB, [0.1, 0.42, -0.16]);
+    for (const sd of [1, -1]) add(Fk, K.cyl(0.054, 0.054, 0.012, seg(10, 5)), gmB, { pos: [sd * 0.08, 0.42, -0.2], rot: [0, 0, PI / 2] });
+    Fk.rod([-0.06, 0.42, -0.2], [-0.06, 0.12, -0.14], 0.012, m.steel, { seg: 4 });
+  }
   for (const sd of [1, -1]) add(Fg, K.cyl(0.018, 0.018, 0.5, 6), m.dark, { rot: [PI / 2, 0, 0], pos: [sd * 0.06, 0, 0.25] });
+  if (!L2) for (const sd of [1, -1]) add(Fg, K.cyl(0.028, 0.028, 0.14, 6), m.steel, { rot: [PI / 2, 0, 0], pos: [sd * 0.06, 0, 0.2] });
   add(Fg, C.cbox(K, 0.16, 0.1, 0.16, 0), m.dark, {});
   add(C.part(K, 'fflash', {}, 'ff'), K.ball(0.05, 5, 3), flash, { scale: [1.8, 1, 1.6] });
-  // the flak gunner, drawn larger than the model (the engine draws infantry at 1.5 and this car at about 1.15)
-  { const T = THREE, CS = 1.3; C.figCrew(K, 'flak', { name: 'fgun', pose: 'hold', ghost: L2, m: new T.Matrix4().compose(new T.Vector3(0, 0, -0.3), new T.Quaternion(), new T.Vector3(CS, CS, CS)) }); }
+  // the deck hatch between the turret and the gun-house, shut, with its hinge and grab handle
+  if (!L2) { add(Bd, K.cyl(0.075, 0.08, 0.025, seg(12, 6)), m.dark, { pos: [0, ROOF - 0.105, -0.46] }); box(Bd, 0.1, 0.015, 0.02, gmB, [0, ROOF - 0.085, -0.535]);
+    if (L0) Bd.rod([-0.03, ROOF - 0.09, -0.43], [0.03, ROOF - 0.09, -0.43], 0.006, m.steel, { seg: 3 }); }
   K.light({ bone: 'flash', color: 0xffc070, size: 1, when: 'shot' });
   // muzzles for the effects layer, each tagged with the data's weapon so a shot leaves only from the gun that fired:
   // the turret's cannon, and the flak pedestal's twin barrels (the data's aa weapon, `mg`), which take turns

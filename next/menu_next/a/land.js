@@ -7,7 +7,7 @@ import { makeTree } from '../../view3d_demo/models/tree.js';
 import { bakeTex, bakeArray } from './bake.js';
 import { makeGroundTex, makeGroundMasks } from './ground.js';
 import { planStreets, SHELF } from './streets.js';
-import { WATER_Y, PLATEAU, riverX, riverW, crestX, treeLineX, SITE, RAIL, ROAD, STREET, INCLINE, PATH_V, COURT_GLADES, smoothPath } from './layout.js';
+import { WATER_Y, PLATEAU, riverX, riverW, crestX, treeLineX, SITE, RAIL, ROAD, STREET, INCLINE, PATH_V, COURT_GLADES, smoothPath, COURT_VIEW_OPEN } from './layout.js';
 const THREE = K.THREE, TAU = Math.PI * 2, { clamp, smooth, lerp } = K;
 
 // ---- the height field: a grid every half tile over the whole valley, bilinear in between
@@ -67,8 +67,10 @@ function pad(cx, cz, r, y, fade = 3) {
     for (let i = 0; i < NX; i++) { const x = X0 + i * ST, d = Math.hypot(x - cx, z - cz); if (d < r + fade) { const o = j * NX + i; HG[o] = lerp(y, HG[o], smooth((d - r) / fade)); } } }
 }
 export const PATHS = {};
-function buildHeights() {
-  for (let j = 0; j < NZ; j++) for (let i = 0; i < NX; i++) HG[j * NX + i] = natural(X0 + i * ST, Z0 + j * ST);
+// (a row at a time, the page given a frame whenever 40 ms have gone: the menu's interface is up while this runs)
+async function buildHeights(pause) {
+  let t = performance.now();
+  for (let j = 0; j < NZ; j++) { for (let i = 0; i < NX; i++) HG[j * NX + i] = natural(X0 + i * ST, Z0 + j * ST); if (performance.now() - t > 40) { await pause(); t = performance.now(); } }
   // the commander's knoll: a rounded rise with a flat top, the old watch-stones on it
   const kn = SITE.knoll;
   for (let j = 0; j < NZ; j++) for (let i = 0; i < NX; i++) { const x = X0 + i * ST, z = Z0 + j * ST, d = Math.hypot((x - kn.x) * 1.1, z - kn.z); if (d < 16) HG[j * NX + i] += 2.6 * smooth(1 - d / 15) * (0.85 + K.fbm(nB, x * 0.2, z * 0.2, 2) * 0.3); }
@@ -166,11 +168,12 @@ function canvasTex(S, fn, color = true) {
 }
 
 let NO_STREETS = false;
-export function makeLand(stage, o = {}) {
+// (async: between its steps the page gets a frame, so the menu's interface, up before the scene, never waits long)
+export async function makeLand(stage, o = {}) {
   NO_STREETS = !!o.noStreets;
-  const low = o.q === 'low', group = new THREE.Group(), R = K.rng(17), T = [performance.now()], tick = (n) => { T.push(performance.now()); console.log('land ' + n + ' ' + Math.round(T[T.length - 1] - T[T.length - 2]) + ' ms'); };
-  buildHeights(); tick('heights');
-  const mask = buildMasks(); tick('masks');
+  const low = o.q === 'low', group = new THREE.Group(), R = K.rng(17), T = [performance.now()], pause = () => new Promise((r) => requestAnimationFrame(() => setTimeout(r, 0))), tick = (n) => { console.log('land ' + n + ' ' + Math.round(performance.now() - T[T.length - 1]) + ' ms'); return pause().then(() => { T.push(performance.now()); }); };
+  await buildHeights(pause); await tick('heights');
+  const mask = buildMasks(); await tick('masks');
   // ---- textures, all tiling and made here
   const B = (size, body, srgb) => bakeTex(stage.renderer, size, body, srgb);
   const grassT = B(512, `float a = pf(uv, 16.0, 4), b = pn(uv * 128.0, 128.0), k = 0.72 + a * 0.5 + (b - 0.5) * 0.25; c.rgb = vec3(0.36 * k, 0.45 * k + (b - 0.5) * 0.03, 0.2 * k);`);
@@ -193,7 +196,7 @@ export function makeLand(stage, o = {}) {
     uMask: { value: new THREE.Vector4(MX0, MZ0, 1 / (MX1 - MX0), 1 / (MZ1 - MZ0)) }, uGlow: { value: 0.5 }, uFey: { value: new THREE.Color(K.PAL.fey) },
     tGM0: { value: GM.tex[0] }, tGM1: { value: GM.tex[1] }, uGM: { value: GM.uv }, uBump: { value: 0.045 },
     // the Court's glade, where its home looks out of the wood: eye and unit direction (layout.js inCourtView)
-    uGlade: { value: (() => { const e = SITE.courtEye, t = SITE.courtLook, L = Math.hypot(t.x - e.x, t.z - e.z); return new THREE.Vector4(e.x, e.z, (t.x - e.x) / L, (t.z - e.z) / L); })() },
+    uGlade: { value: (() => { if (!COURT_VIEW_OPEN) return new THREE.Vector4(1e4, 1e4, 1, 0); const e = SITE.courtEye, t = SITE.courtLook, L = Math.hypot(t.x - e.x, t.z - e.z); return new THREE.Vector4(e.x, e.z, (t.x - e.x) / L, (t.z - e.z) / L); })() },
     uGladeC: { value: COURT_GLADES.concat([[SITE.moonwell.x, SITE.moonwell.z, 5.2]]).map(([x, z, r]) => new THREE.Vector3(x, z, r)) } };   // (and the Moonwell's: its floor is trodden round the pool too)
   const gm = new THREE.MeshStandardMaterial({ map: grassT, roughness: 1, metalness: 0 });
   gm.onBeforeCompile = (sh) => {
@@ -325,7 +328,7 @@ export function makeLand(stage, o = {}) {
         // (faint, and only in the thicker veins: at night a whole glade of them lit at full read as a circuit board)
         totalEmissiveRadiance += uFey * smoothstep(0.35, 0.8, gBloomVein) * uGlow * 0.06;`);
   };
-  tick('textures');
+  await tick('textures');
   // ---- the ground mesh: finer where the views come close, coarser far off
   // (Medium a coarser grid than High: the ground mesh is the largest single piece of geometry, and the stops look down on it from afar)
   const step = low ? 1.5 : o.q === 'medium' ? 1.0 : 0.75, gx = Math.round((X1 - X0) / step), gz = Math.round((Z1 - Z0) / step);
@@ -353,7 +356,7 @@ export function makeLand(stage, o = {}) {
     const hg = new THREE.BufferGeometry(); hg.setAttribute('position', new THREE.Float32BufferAttribute(hp, 3)); hg.setIndex(hi); hg.computeVertexNormals();
     const hills = new THREE.Mesh(hg, new THREE.MeshStandardMaterial({ color: 0x2c3a30, roughness: 1 })); group.add(hills); }
 
-  tick('ground');
+  await tick('ground');
   // ---- the river: a strip over the bed, coloured by depth, reflecting the sky, flowing south
   const water = makeWater(stage, low);
   group.add(water.mesh);
@@ -377,13 +380,13 @@ export function makeLand(stage, o = {}) {
 
   // ---- grass tufts (high quality only), in patches so the shadow and main passes skip what is out of view
   const grassU = { uTime: { value: 0 } };
-  tick('water+rocks');
+  await tick('water+rocks');
   const grass = low ? null : makeGrass(mask, grassU, R); if (grass) group.add(grass);
-  tick('grass');
+  await tick('grass');
   // ---- trees
   const trees = makeForest(mask, low, R, o.trees === false);
   group.add(trees.group);
-  tick('trees');
+  await tick('trees');
 
   stage.scene.add(group);
   return {

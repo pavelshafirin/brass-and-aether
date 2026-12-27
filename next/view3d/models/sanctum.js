@@ -9,6 +9,11 @@
 // wound with the owner's cloth. At night the fallen star's cold light falls on the ring's inner faces.
 // Damage: 20% a cloth torn; 35% a stone tipped, litter; 60% the lintel down, crystals snapped; 85% two more stones
 // down, the crystal dark, smoke.
+// n-wing (dressed): the ring's floor is paved, old flags laid in three courses round the crater with moss in their
+// joints, eight rays of pale moonstone inlaid from the crater's lip toward the stones (the star's fall), and a ring of
+// runes cut round the lip that glow at night and brighten while research runs; columns of runes are carved down the
+// inner faces of four stones; charms hang on cords from the trilithon's lintel and the way-in poles' arms (carved bark
+// discs with a rune, feathers, crystal drops) and stir in the wind.
 import * as C from '../parts/court.js';
 
 const D = (name, lo, hi = 1) => ({ name, damage: [lo, hi] });
@@ -43,6 +48,9 @@ export function build(K, { lod }) {
   K.bone('crystal', { parent: 'iron' });
   K.bone('glint', { parent: 'crystal' });
   K.bone('props');
+  K.bone('floor');
+  K.bone('charms', { parent: 'lintel', pos: [0, 0.0, 0.16] });
+  K.bone('charmsP');
   const growth = C.growthCocoon(K, { w: 1.3, d: 1.2, h: 0.8, roots: L(8, 5, 0), seed: 705, lod: Math.min(2, lod + 1) }).growth;
 
   // ---- the stones: weathered sarsen, grey and lichened, mossed at the foot; spirals painted on three in the owner's
@@ -80,6 +88,19 @@ export function build(K, { lod }) {
     if (fall) grey(C.limestone(K, Object.assign({ bone, rot: [PI / 2 - 0.08, 0, 0.1] }, o, { pos: [0, w * 0.3, h / 2 - 0.05], base: -1, bit: fall })));
     if (i % 3 === 0) { if (!fall) spiral(bone, h, w, w * 0.33, i); }
   });
+  // n-wing: columns of runes carved down the inner faces of four stones (glyphs from the rune sheet, glowing at night)
+  const runeCol = (bone, h, d, n, seed, bits) => {
+    if (lod > 1) return;
+    const B = new C.Batch(K), RR2 = C.rng(seed);
+    for (let i = 0; i < n; i++) {
+      const k = Math.floor(RR2() * 16), sz = 0.075, q = new T.PlaneGeometry(sz, sz), U = q.attributes.uv, cu = (k % 4) / 4, cv = 1 - (Math.floor(k / 4) + 1) / 4;
+      for (let j = 0; j < U.count; j++) U.setXY(j, cu + U.getX(j) / 4, cv + U.getY(j) / 4);
+      B.add(q, M.rune(0xa8d4ff, 0.12, 2.2), { pos: [0, h * 0.82 - i * sz * 1.05, d + 0.012], rot: [-0.06, 0, 0] });
+    }
+    B.flush(Object.assign({ bone, label: 'runes' }, bits));
+  };
+  [[0, 0], [3, 0], [4, 0.06], [6, 0]].forEach(([i, dx]) => { const [, w, h] = ST[i]; runeCol('stone' + i, h, w * 0.33, Math.max(3, Math.round(h * 5)), 800 + i, i === TIP ? { unless: 'd35' } : FALL[i] ? { unless: FALL[i] } : {}); });
+
   // the trilithon: two uprights and the lintel, lintel fallen at 60%
   for (const s of [-1, 1]) grey(C.limestone(K, { bone: 'tri', pos: [s * TRI.x, TRI.h / 2, TRI.z], size: [0.16, TRI.h / 2, 0.12], box: 3.6, top: 0.9, cuts: 4, beds: 0.06, lump: 0.2, seed: 730 + (s > 0), detail: [3, 2, 1], moss: 0.3, lichen: 0.5, lod }));
   grey(C.limestone(K, { bone: 'lintel', pos: [0, 0.11, 0], size: [0.52, 0.11, 0.13], box: 3.6, top: 0.9, cuts: 4, beds: 0.05, lump: 0.2, seed: 733, detail: [3, 2, 1], moss: 0.2, lichen: 0.6, lod, unless: 'd60' }));
@@ -121,6 +142,71 @@ export function build(K, { lod }) {
     K.light({ bone: 'crystal', pos: [0, 0.6, CZ], color: 0xd0e8ff, size: 1.3, day: 0.25, night: 0.8, when: 'work', unless: 'd85' });
     // the glint running up the tallest prism (its own bone: idle rests, at work it climbs)
     K.mesh(new T.SphereGeometry(0.018, 6, 4), M.glow(0xeaf6ff, 0.6, 2.2), { bone: 'glint', pos: [0, 0.3, CZ - 0.02], label: 'glint', unless: 'd85' });
+  }
+
+  // ---- n-wing: the ritual floor. Old flags laid in three courses round the crater, each a little tilted and worn,
+  // moss in the joints (the ground under them shows dark green between); eight rays of pale moonstone inlaid from the
+  // lip toward the stones; a ring of runes cut round the lip
+  {
+    const FB = new C.Batch(K), flagM = M.rock(2), courses = [[0.74, 0.93, 13], [0.95, 1.14, 17], [1.16, 1.36, 21]], RF = C.rng(811);
+    const stoneC = [C.col(K, 0x8a8474), C.col(K, 0x7a7668), C.col(K, 0x96907e)];
+    K.mesh(new T.RingGeometry(0.7, 1.4, L(40, 24, 12), 1).rotateX(-PI / 2), M.moss(), { bone: 'floor', pos: [0, 0.006, CZ], label: 'floor joints', color: C.col(K, 0x3e4a2a) });
+    for (const [r0, r1, n] of courses) {
+      const off = RF() * TAU;
+      for (let i = 0; i < n; i++) {
+        const a0 = off + i / n * TAU + 0.012 / r0 * 2, a1 = off + (i + 1) / n * TAU - 0.012 / r0 * 2, ra = r0 + 0.012, rb = r1 - 0.012, sub = L(3, 1, 1);
+        // (the outermost course stops short of the stones' feet at the back, and of the trail at the front)
+        const am = (a0 + a1) / 2, x = Math.cos(am), zz = Math.sin(am);
+        if (r0 > 1.1 && zz > 0.82) continue;
+        const pos = [], idx = [], ring = (r, y) => { const out = []; for (let k = 0; k <= sub; k++) { const a = lerp(a0, a1, k / sub); out.push([Math.cos(a) * r, y, Math.sin(a) * r * 0.97]); } return out; };
+        const t = 0.022 + RF() * 0.012, tilt = (RF() - 0.5) * 0.012;
+        const rows = lod ? [ring(ra, t), ring(rb, t + tilt)] : [ring(ra, 0), ring(ra + 0.006, t), ring(rb - 0.006, t + tilt), ring(rb, 0)];
+        rows.forEach((row) => row.forEach((p) => pos.push(p[0] + (RF() - 0.5) * 0.004, p[1], p[2])));
+        for (let j = 0; j < rows.length - 1; j++) for (let k = 0; k < sub; k++) { const a = j * (sub + 1) + k, b = a + sub + 1; idx.push(a, b, a + 1, a + 1, b, b + 1); }
+        const g = new T.BufferGeometry(); g.setAttribute('position', new T.Float32BufferAttribute(pos, 3)); g.setIndex(idx); g.computeVertexNormals();
+        const base = stoneC[i % 3].clone().multiplyScalar(0.85 + RF() * 0.25);
+        C.paintVC(K, g, (px, py, pz) => base.clone().lerp(C.col(K, 0x5a6a3a), clamp(C.fbm3(n3, px * 7, 0, pz * 7, 2) * 1.4 - 0.75)));
+        FB.raw(g, flagM);
+      }
+    }
+    FB.flush({ bone: 'floor', label: 'flags', m: new T.Matrix4().makeTranslation(0, 0, CZ) });
+    // the rays: pale moonstone strips from the lip outward, between the stones
+    const RB = new C.Batch(K), ms = M.moonstone();
+    for (let i = 0; i < 8; i++) { const a = i / 8 * TAU + PI / 8, l = i === 2 || i === 1 ? 0.45 : 0.58; RB.add(new T.BoxGeometry(l, 0.012, 0.045), ms, { pos: [Math.cos(a) * (0.74 + l / 2), 0.034, CZ + Math.sin(a) * (0.74 + l / 2) * 0.97], rot: [0, -a, 0], color: C.col(K, 0xdce4ec) }); }
+    RB.flush({ bone: 'floor', label: 'rays' });
+    // the ring of runes round the lip
+    if (lod < 2) {
+      const GB = new C.Batch(K), RR3 = C.rng(815), n = L(24, 16);
+      for (let i = 0; i < n; i++) {
+        const a = i / n * TAU, k = Math.floor(RR3() * 16), q = new T.PlaneGeometry(0.075, 0.075).rotateX(-PI / 2), U = q.attributes.uv, cu = (k % 4) / 4, cv = 1 - (Math.floor(k / 4) + 1) / 4;
+        for (let j = 0; j < U.count; j++) U.setXY(j, cu + U.getX(j) / 4, cv + U.getY(j) / 4);
+        GB.add(q, M.rune(0xa8d4ff, 0.15, 2.0), { pos: [Math.cos(a) * 0.83, 0.05, CZ + Math.sin(a) * 0.83 * 0.97], rot: [0, -a - PI / 2, 0] });
+      }
+      GB.flush({ bone: 'floor', label: 'rune ring', unless: 'd85' });
+    }
+    K.light({ bone: 'floor', pos: [0, 0.1, CZ], color: 0xa8d4ff, size: 1.9, day: 0.2, night: 0.5, when: 'work', unless: 'd85', label: 'rune ring' });
+  }
+
+  // ---- n-wing: charms on cords from the lintel and the poles' arms: carved bark discs with a rune, feathers, crystal drops
+  const charm = (B, x, y, z, len, kind, seed) => {
+    B.add(C.sweep(K, [[x, y, z], [x, y - len, z]], 0.0028, { seg: 3, steps: 1, cap: false }), M.cord(), { color: C.col(K, 0xd0c4a8) });
+    const yb = y - len;
+    if (kind === 0) {
+      B.add(new T.CylinderGeometry(0.032, 0.032, 0.012, L(10, 7, 5)).rotateX(PI / 2), M.wood(), { pos: [x, yb - 0.03, z], color: C.col(K, 0x7a5a3a) });
+      if (lod < 2) { const k = seed % 16, q = new T.PlaneGeometry(0.04, 0.04), U = q.attributes.uv, cu = (k % 4) / 4, cv = 1 - (Math.floor(k / 4) + 1) / 4; for (let j = 0; j < U.count; j++) U.setXY(j, cu + U.getX(j) / 4, cv + U.getY(j) / 4); B.add(q, M.rune(0xa8d4ff, 0.1, 1.6), { pos: [x, yb - 0.03, z + 0.008] }); }
+    } else if (kind === 1) {
+      for (const s of [-1, 1]) B.add(C.strip(K, [[x, yb, z], [x + s * 0.01, yb - 0.06, z + 0.004], [x + s * 0.016, yb - 0.11, z]], (t) => 0.014 * Math.sin(PI * Math.min(1, t * 1.2 + 0.1)), { side: [1, 0, 0], steps: L(4, 2, 1), cols: 1, normal: [0, 0, 1] }), M.linen(), { color: C.col(K, s > 0 ? 0xe8e0d0 : 0x8a7a68) });
+    } else {
+      B.add(new T.OctahedronGeometry(0.026, 0), K.M.custom({ name: 'sanctum.crystal', color: 0xb8d4e0, rough: 0.12, metal: 0.1, flat: true, emissive: 0xa8dcff, glow: 0.04, night: 0.7, grime: 0, ao: 0.3 }), { pos: [x, yb - 0.03, z], scale: [0.7, 1.4, 0.7] });
+    }
+  };
+  {
+    const CB = new C.Batch(K);
+    [-0.36, -0.2, -0.04, 0.12, 0.28, 0.4].forEach((x, i) => charm(CB, x, 0, 0, 0.12 + ((i * 7) % 5) * 0.05, i % 3, 820 + i));
+    CB.flush({ bone: 'charms', label: 'charms', unless: 'd60' });
+    const PB = new C.Batch(K), z = CZ + RR * 0.95 + 0.04;
+    for (const sd of [-1, 1]) [0.1, 0.2].forEach((f, i) => charm(PB, sd * (0.46 - f), 1.66, z - 0.02, 0.18 + i * 0.1, (i + (sd > 0 ? 1 : 0)) % 3, 830 + i + (sd > 0 ? 2 : 0)));
+    PB.flush({ bone: 'charmsP', label: 'charms', unless: 'd85' });
   }
 
   // ---- the way in: two peeled poles at the gap with long cloths in the owner's colour
@@ -168,11 +254,14 @@ export function pose(P, clip, phase) {
     B.tri.scale.set(1, s(0.6, 0.82), 1); B.lintel.scale.setScalar(s(0.82, 0.9));
     B.iron.scale.setScalar(s(0.55, 0.75)); B.crystal.scale.setScalar(s(0.75, 0.92));
     B.ground.scale.set(s(0.5, 0.7), 1, s(0.5, 0.7)); B.props.scale.setScalar(s(0.9, 1));
+    B.floor.scale.set(s(0.6, 0.78), 1, s(0.6, 0.78)); B.charms.scale.setScalar(s(0.9, 0.96)); B.charmsP.scale.setScalar(s(0.92, 1));
     B.glint.scale.setScalar(tiny);
     return;
   }
   B[d.growth.cocoon].scale.setScalar(tiny); B[d.growth.roots].scale.setScalar(tiny);
   for (const c of d.cloth) C.clothPose(P, c, phase, 0.6);
+  // the charms stir
+  B.charms.rotation.set(0.06 * Math.sin(w * 2), 0, 0.03 * Math.sin(w * 3 + 1));
   // the glint: resting low and dim when idle; at work it climbs the tall prism again and again
   if (clip === 'work') { const t = (phase * 2) % 1; B.glint.position.y += 0.45 * t; B.glint.scale.setScalar(Math.max(tiny, Math.sin(PI * t))); }
   else B.glint.scale.setScalar(Math.max(tiny, 0.3 + 0.2 * Math.sin(w)));

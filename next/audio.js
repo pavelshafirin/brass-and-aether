@@ -562,7 +562,17 @@ const SFX = (() => {
     // Sprig: a small wooden thwack
     atk_sprig(t, g) { wood(t, 0.5 * g, 430); noise(t, 0.04, "bandpass", 1100, 700, 0.25 * g, 2); },
     // Briar Archer: the bowstring's twang and the arrow leaving
-    atk_archer(t, g) { pluck(t, 196, 0.3 * g, "lute"); noise(t, 0.1, "bandpass", 2400, 5200, 0.22 * g, 1.6, 0.01); wood(t, 0.15 * g, 520); },
+    // the Briar Archer's bow: a soft, damped thrum of the string (low, no ringing note), a dry tick of the release, a
+    // little creak of the limb, and the faint airy hiss of the arrow going; about a tenth of a second and quiet, so a
+    // volley patters instead of ringing as a chord (built by measurement: dev/audio.js; it was a plucked lute note with
+    // a bright hiss and a wood knock, tonal and harsh)
+    atk_archer(t, g) {
+      noise(t, 0.055, "lowpass", 620, 240, 0.55 * g, 0.8, 0.002);
+      tone(t, "sine", 112, 80, 0.06, 0.32 * g, 0.002);
+      noise(t, 0.012, "bandpass", 1300, 1200, 0.16 * g, 1.4, 0.001);
+      noise(t + 0.006, 0.03, "bandpass", 560, 520, 0.07 * g, 5, 0.004);
+      noise(t + 0.012, 0.08, "bandpass", 1900, 1300, 0.05 * g, 0.8, 0.02);
+    },
     // Thornspear: the spear's thrust (a swish) and the hit
     atk_sentinel(t, g) { noise(t, 0.09, "bandpass", 1800, 3600, 0.25 * g, 1.2, 0.02); noise(t + 0.08, 0.06, "lowpass", 900, 250, 0.5 * g); wood(t + 0.08, 0.3 * g, 300); },
     // Thornweaver: a heavier volley of thorns from a creaking briar

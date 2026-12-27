@@ -26,7 +26,7 @@ const { startGame } = require(path.join(__dirname, "play.js"));
         await b.wait(2500);
         const r = await ev(`const A = V3B.mod.S.actors.audit(); let live = 0; for (const e of G.ents.values()) if (e.kind === '${kind}') live++; return { live, a: A['${kind}'] || null, all: A };`);
         const short = Object.entries(r.all).filter(([, v]) => v.drawn < v.pushed || v.shadowDrawn < v.shadowPushed);
-        console.log(`${kind} ${step}: ${r.live} alive, ${r.a ? `${r.a.inView} in view, ${r.a.pushed} pushed, ${r.a.drawn} drawn (shadow ${r.a.shadowPushed} / ${r.a.shadowDrawn})` : "no batch"}` + (short.length ? "  NOT DRAWN: " + short.map(([k, v]) => `${k} ${v.drawn}/${v.pushed}`).join(", ") : "  ok"));
+        console.log(`${kind} ${step}: ${r.live} alive, ${r.a ? `${r.a.inView} in view, ${r.a.pushed} pushed${r.a.see ? ` (${r.a.see} see-through)` : ""}, ${r.a.drawn} drawn (shadow ${r.a.shadowPushed} / ${r.a.shadowDrawn})` : "no batch"}` + (short.length ? "  NOT DRAWN: " + short.map(([k, v]) => `${k} ${v.drawn}/${v.pushed}`).join(", ") : "  ok"));
         if (short.length || !r.a) bad++;
         if (o.shot) await b.shot(path.join(o.shot, `${kind}-${step}.png`));
       };

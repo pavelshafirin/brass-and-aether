@@ -10,7 +10,9 @@
 //   * golden buff above washed grey with fine dark-and-white dots, barred flight feathers; white beneath (the wings'
 //     blades are two-faced: buff above, white below)
 //   * the harness: a leather saddle pad, two girths and two wicker panniers slung low at the flanks under the wings;
-//     the owner's colour on the girths and the panniers' covers only (natural plumage). Variant 'loaded' (from the
+//     the owner's colour on the saddle blanket, the girths and the panniers' covers, and dyed into the plumage as
+//     war paint: a broad bar across each wing's coverts (lesser, median and greater) and two bands on the tail (26 Dec: from the game camera the
+//     owl is almost all wing, and the blanket between them did not tell its side). Variant 'loaded' (from the
 //     cargo count, actors.js): the covers shut and lashed; without it they hang open. The covers hinge on bones of
 //     their own, so the 'load' and 'unload' clips swing them
 import * as W from '../anim/winged.js';
@@ -43,7 +45,7 @@ const CLIP = { idle: 'glide', fly: 'cruise', load: 'load', unload: 'unload', hit
 const { H, T } = BM.joints(SK), { add, sub, mul, lerp3, len, norm } = BM.V3;
 const lerp = (a, b, k) => a + (b - a) * k, clamp = (x, a, b) => Math.max(a, Math.min(b, x));
 const sm = (e0, e1, x) => { const t = clamp((x - e0) / (e1 - e0), 0, 1); return t * t * (3 - 2 * t); };
-const REV = 's6';   // bump with any change to the painters (the page caches painted layers by name and source)
+const REV = 's8';   // bump with any change to the painters (the page caches painted layers by name and source)
 
 // ---- shared shape tables (geometry and painters read the same numbers) ----
 
@@ -250,7 +252,7 @@ function paintWing(c, S, side, mode, dye) {
     // the secondaries (and the inner primaries on the hand), dark, their tips the ragged trailing edge
     row(0.5, 1.0, 0.046, -0.02, 1.02, (s, k) => [[[0, cso(mixc(hx(0x4a3626), hx(0x3e2c1e), k))], [0.55, cso(hx(0x34261a))], [0.86, cso(hx(0x2a1e15))], [1, cso(hx(0x1a130d))]], null, 'rgba(8,5,3,0.55)'], { tipJ: 0.04, gap: 0.05 });
     // greater coverts: brown with a pale fringe at the tip
-    row(0.34, 0.62, 0.052, -0.02, 1.02, (s, k) => [[[0, cso(hx(0x2e2016))], [0.75, cso(mixc(hx(0x5e4430), hx(0x6e5038), k))], [1, cso(hx(0x9a7a52))]], null, 'rgba(10,6,3,0.5)']);
+    row(0.34, 0.62, 0.052, -0.02, 1.02, (s, k) => [[[0, cso(hx(0x2e2016))], [0.75, cso(mixc(hx(0x5e4430), hx(0x6e5038), k))], [1, cso(hx(0x9a7a52))]], null, 'rgba(10,6,3,0.5)'], { dyed: true });
     // median coverts
     row(0.22, 0.44, 0.044, -0.02, 0.97, (s, k) => [cso(hx(0x33241a)), cso(mixc(mixc(hx(0x86643e), hx(0x9a7448), k), hx(0x4e3828), sm(0.4, 0.85, s))), 'rgba(12,8,4,0.45)'], { dyed: true });
     // lesser coverts: the eagle's tawny bar, small scales in several rows
@@ -380,11 +382,11 @@ function loftUV(K, rings, o, rect, vOf, up) {
 }
 // a grid surface from a function (i/cols, j/rows) -> { p, uv }; flipped so its faces look toward +want (y)
 // (one page for the wing's two faces, L4: the upper paint in its top half, the under paint in its bottom half)
-const wingPage = (c, S, m) => { c.clearRect(0, 0, S, S); half(c, S, 0, () => paintWing(c, S, 'top', m)); half(c, S, S / 2, () => { paintWing(c, S, 'under', m);
+const wingPage = (c, S, m) => { c.clearRect(0, 0, S, S); half(c, S, 0, () => paintWing(c, S, 'top', m, true)); half(c, S, S / 2, () => { paintWing(c, S, 'under', m);
   // (white beneath: a pale wash over the under paint, so it reads white in the shade under the wing)
   if (m === 'albedo') { c.save(); c.globalCompositeOperation = 'source-atop'; c.fillStyle = 'rgba(252,249,242,0.55)'; c.fillRect(0, 0, S, S); c.restore(); } }); };
 const half = (c, S, y, fn) => { c.save(); c.beginPath(); c.rect(0, y, S, S / 2); c.clip(); c.clearRect(0, y, S, S / 2); c.translate(0, y); c.scale(1, 0.5); fn(); c.restore(); };
-const quillPage = (c, S, m) => { c.clearRect(0, 0, S, S); half(c, S, 0, () => paintQuills(c, S, m)); half(c, S, S / 2, () => paintQuills(c, S, m, false, true)); };
+const quillPage = (c, S, m) => { c.clearRect(0, 0, S, S); half(c, S, 0, () => paintQuills(c, S, m, true)); half(c, S, S / 2, () => paintQuills(c, S, m, false, true)); };
 function grid(K, cols, rows, fn, want) {
   const pos = [], uv = [], idx = [];
   for (let i = 0; i <= cols; i++) for (let j = 0; j <= rows; j++) { const q = fn(i / cols, j / rows); pos.push(...q.p); uv.push(...q.uv); }
@@ -438,12 +440,12 @@ export function build(K, { lod }) {
     K.bone(b.name, { parent, pos: sub(b.head, ph) });
   }
   const pg = (name, fn, alpha, team) => K.layer('duskowl.' + name + '.' + REV, Object.assign({ albedo: (c, S) => fn(c, S, 'albedo'), height: (c, S) => fn(c, S, 'height') }, alpha ? { alpha: true } : {}, team ? { team: (c, S) => fn(c, S, 'team') } : {}));
-  const lBody = pg('body', paintBody), lTop = pg('wing', wingPage, true);
-  const mTop = M.custom({ name: 'duskowl.wingTop', color: 0xffffff, layer: lTop, alpha: 'cutout', side: lod >= 2 ? 'double' : 'front', rough: 0.95, bump: 0.7, grime: 0, ao: 0.7 });
-  const lUnder = lTop, lQuill = pg('quill', quillPage, true);
+  const lBody = pg('body', paintBody), lTop = pg('wing', wingPage, true, true);
+  const mTop = M.custom({ name: 'duskowl.wingTop', color: 0xffffff, team: 1, layer: lTop, alpha: 'cutout', side: lod >= 2 ? 'double' : 'front', rough: 0.95, bump: 0.7, grime: 0, ao: 0.7 });
+  const lUnder = lTop, lQuill = pg('quill', quillPage, true, true);
   const mBody = M.custom({ name: 'duskowl.body', color: 0xffffff, layer: lBody, rough: 0.95, bump: 0.7, grime: 0, ao: 0.8 });
   const mUnder = M.custom({ name: 'duskowl.wingUnder', color: 0xffffff, layer: lUnder, alpha: 'cutout', side: 'front', rough: 0.95, bump: 0.5, grime: 0, ao: 0.7 });
-  const mQuill = M.custom({ name: 'duskowl.quill', color: 0xffffff, layer: lQuill, alpha: 'cutout', side: 'front', rough: 0.9, bump: 0.4, grime: 0, ao: 0.7 });
+  const mQuill = M.custom({ name: 'duskowl.quill', color: 0xffffff, team: 1, layer: lQuill, alpha: 'cutout', side: 'front', rough: 0.9, bump: 0.4, grime: 0, ao: 0.7 });
   // the beak and talons: the same page, without baked occlusion (the mandibles shade each other into mud)
   const mHorn = M.custom({ name: 'duskowl.horn', color: 0xffffff, layer: lBody, rough: 0.45, bump: 0.3, grime: 0, ao: 0 });
   // team colour (L6): the saddle blanket, the panniers' covers and the straps; the baskets wicker. (The blanket was

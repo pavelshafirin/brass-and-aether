@@ -251,9 +251,18 @@ function hangSkin(K, P, g, mat, chain, o = {}) {
   const h = g.clone(); h.applyMatrix4(restOf(P)); const H = g.attributes.aHang, n = chain.n;
   K.skin(h, mat, (i) => { const x = clamp(H.getX(i)) * n, j = Math.min(n - 1, Math.floor(x)), w = x - j; return j + 1 < n ? { [chain.bones[j]]: 1 - w, [chain.bones[j + 1]]: w + 0.0001 } : { [chain.bones[j]]: 1 }; }, { label: P.label, shadow: o.shadow !== false, variant: P.variant, unless: P.unless });
 }
-// clothPose(P, cloth, ph, wind): the ripple at phase ph (0..1 loops), wind 0..1; cloth is a builder's `cloth`
+// clothPose(P, cloth, ph, wind): the ripple at phase ph (0..1 loops), wind 0..1; cloth is a builder's `cloth`.
+// Heavy cloth: one slow swell a loop running down the chain (each bone lagging the one above), a small ripple of two a
+// loop on the lower bones only (the free edge), and a slight twist. Every term turns whole cycles a loop, so the loop
+// joins without a jump (the twist once ran at half a cycle and jumped at every loop). Each cloth takes a phase of its
+// own from its bones' name, so the banners of one building are not in step.
+const nameHash = (s) => { let h = 2166136261; for (let i = 0; i < s.length; i++) h = Math.imul(h ^ s.charCodeAt(i), 16777619); return ((h >>> 0) % 1000) / 1000; };
 export function clothPose(P, c, ph, wind = 0.6) {
-  c.bones.forEach((b, i) => { const a = ph * TAU - i * 1.3; turn(P, b, Math.sin(a) * 0.22 * wind * (0.5 + i * 0.4), Math.sin(a * 0.5 + i) * 0.08 * wind, Math.cos(a) * 0.05 * wind); });
+  const n = c.bones.length, off = nameHash(String(c.bones[0])) * TAU;
+  c.bones.forEach((b, i) => {
+    const a = ph * TAU + off - i * 0.9, r = ph * TAU * 2 + off * 1.7 - i * 1.6, k = n > 1 ? i / (n - 1) : 1, e = k * k;
+    turn(P, b, Math.sin(a) * 0.2 * wind * (0.5 + i * 0.4) + Math.sin(r) * 0.045 * wind * e, Math.sin(a + 1.1 + i) * 0.06 * wind, Math.cos(a) * 0.04 * wind + Math.sin(r) * 0.02 * wind * e);
+  });
 }
 function addHang(K, g, h0, h1, a0 = 0, a1 = 1) {
   const T = K.THREE, P = g.attributes.position, n = P.count, H = new Float32Array(n), A = new Float32Array(n);

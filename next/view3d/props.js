@@ -36,6 +36,8 @@ export function getProp(kind, o = {}) {
   if (!cache.has(key)) { const fn = builders.get(kind); cache.set(key, fn ? fn(K, o) : []); }
   return cache.get(key);
 }
+// every part built so far (index.js warmUp: each material drawn once, instanced and merged, before the clock)
+export function builtParts() { const out = []; for (const parts of cache.values()) for (const p of parts) out.push(p); return out; }
 export function isBuilt(kind, o = {}) { return cache.has([kind, o.theme, o.variant | 0, o.lod | 0, o.seed | 0].join('|')); }
 export function hasProp(kind) { return builders.has(kind); }
 export function buildProp(kind, o = {}) { const fn = builders.get(kind); return fn ? fn(K, o) : []; }

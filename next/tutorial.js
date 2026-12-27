@@ -83,7 +83,7 @@ const TUT = (() => {
       marks: () => mine("engineer").filter((e) => !(e.fl & 4) && !(orders.mine && orders.mine.has(e.id))).concat(near("coal", 3)),
       done: () => (orders.mine && orders.mine.size >= 3) || mine("engineer").filter((e) => e.fl & 4).length >= 3 },
     { title: "The camera",
-      text: () => `Move the camera with the ${key("arrow keys")}, the screen edge, or by dragging with the middle mouse button; the wheel zooms. ${key("Backspace")} jumps back home.`,
+      text: () => `Move the camera with the ${key("arrow keys")}, the screen edge, or by dragging with the middle mouse button; the wheel zooms. ${key("Backspace")} jumps back home. In the 3D view, hold ${key("Alt")} and drag to turn the view; ${key("Alt+Backspace")} turns it back.`,
       enter: () => { camStart = { x: G.cam.x, y: G.cam.y }; },
       done: () => Math.hypot(G.cam.x - camStart.x, G.cam.y - camStart.y) > 6 * T },
     { title: "More Engineers",
@@ -323,10 +323,10 @@ const TUT = (() => {
       if (!el) { el = document.createElement("div"); el.id = "tutOver"; $("overText").after(el); }
       panel.classList.remove("urgent");
       el.innerHTML = panel.innerHTML = won
-        ? `<h3>Tutorial complete!</h3><p>The outpost is ash. Next, fight a skirmish: in the vale choose <b>Skirmish</b>, set its Automaton (the
+        ? `<h3>Tutorial complete!</h3><p>The outpost is ash. Next, fight a skirmish: from the menu choose <b>Play</b>, set its Automaton (the
            computer commander) to Easy and press <b>Begin battle</b>. Or play the Verdant Court, which grows its buildings from its workers on
-           living Bloom. In battle ${key("?")} opens the Field Manual with every hotkey; the vale's Codex lists them under Basics.</p>`
-        : `<h3>The base has fallen</h3><p>Don't worry: return to the vale, where the Tutorial page offers to continue from this lesson. Keep your Riflemen together at home when the raiders come.</p>`;
+           living Bloom. In battle ${key("?")} opens the Field Manual with every hotkey; the menu's Codex lists them under Basics.</p>`
+        : `<h3>The base has fallen</h3><p>Don't worry: go back to the menu, where the Tutorial panel offers to continue from this lesson. Keep your Riflemen together at home when the raiders come.</p>`;
     },
     // the command card button the current lesson points at: the building to place (or the Build button that opens the
     // build menu), or the unit to train

@@ -2,27 +2,30 @@
 // (attack and ready, where the kind fights: infantryClips({ strike }), the attack being the rig's 'strike': one blow or shot
 // from the ready pose back to it, its `hit` on the shot, and ready held between shots.)
 // The Thornspear of the Verdant Court (view3d/roster/court.md): the line holder, with a bonus against machines and
-// beasts. Read from the game camera: a tall man behind a great round shield whose dyed face is the owner's colour, a
-// long thorn-headed spear over it, a shoulder cape in the owner's colour, bark plates on his chest.
+// beasts. Read from the game camera (26 Dec, after the owner's note that the Court's people looked like medieval
+// levies): a tall warrior in a closed helm of black-green chitin with two great mandibles curving forward, a long crest
+// of plumes in the owner's colour swept back from it, one great wing-case pauldron on the leading shoulder, a short
+// hard mantle of dark hide, a sash in the owner's colour, a narrow wing-case shield along the left forearm, and a
+// moon-bladed glaive: a long dark haft, a broad bright crescent with a hook on its back, swung in a wide arc.
 //
 // The body: one painted skin (view3d/parts/skin_figure.js on the male base, dressed by skin_court.js), the rig's
-// spearman preset. Painted on it: the face with pointed ears (in the skin), the dark hair cropped close, a wool tunic to
-// mid-thigh under a breastplate of bark plates laced at the sides, the belt, leggings with strips of wool wound over
-// the shins, hide boots. Added here: a half helm of lacquered hide shaped like a leaf over the skull (skin_court.js leafHelm), the shoulder cape in the owner's colour with a brown hood
-// thrown back, a pouch on the belt, the spear with its dyed ribbon and the bark shield on the left forearm, its dyed
-// hide face outward (court_hunt.js, as the Court's kit galleries had them).
+// glaiveman preset (humanoid.js GLAIVE), wide-legged. Painted on it: the face with pointed ears, the dark hair
+// cropped close, a dark tunic under a breastplate of bark plates laced at the sides, the belt and sash, leggings with
+// strips wound over the shins, hide boots. Added here: the helm (skin_court.js warMask) and its mandibles, the crest,
+// the pauldron, the mantle (court_hunt.js hunterCape), the belt's pouch, the glaive and the shield (court_war.js).
 //   viewer.html?m=sentinel      opts={"outline":1}: flat black (DESIGN.md L1)
 import * as H from '../anim/humanoid.js';
 import * as SF from '../parts/skin_figure.js';
 import * as SC from '../parts/skin_court.js';
 import * as SD from '../parts/skin_dress.js';
 import * as C from '../parts/court.js';
+import * as W from '../parts/court_war.js';
 
 const KIND = 'sentinel';
 const DR = SC.dress({ id: KIND, skin: [194, 146, 114], eyes: [92, 74, 48], hair: { col: [46, 36, 24], style: 'crop' },
-  tunic: { col: [70, 80, 58], hem: 0.25, sleeve: 'long', neck: 'round', flare: 0.12 }, breast: { col: SC.COL.bark, top: 0.488, bottom: 0.36 },
-  tabard: { col: 'team', w: 0.05, bottom: 0.3 }, legs: { col: [62, 58, 48], wraps: { col: [118, 106, 84], top: 0.2 }, boots: { col: [58, 44, 34], top: 0.1 } } });
-const FG = SC.figure(KIND, DR, { build: 'm' });
+  tunic: { col: [40, 46, 36], hem: 0.25, sleeve: 'long', neck: 'round', flare: 0.12 }, breast: { col: [44, 58, 38], top: 0.488, bottom: 0.36 },
+  sash: 'team', sashW: 0.03, legs: { col: [42, 40, 34], wraps: { col: [34, 44, 30], top: 0.2 }, boots: { col: [34, 28, 22], top: 0.1 } } });
+const FG = SC.figure(KIND, DR, { build: 'm', preset: { stance: 1.22 } });
 const P0 = SF.preset(FG), PS = P0.h / 0.7;
 
 // the rig's locomotion (walk and jog by speed), turns, hit, three idles and three deaths
@@ -45,17 +48,27 @@ export function build(K, { lod, options = {} }) {
   SF.bones(K, FG);
   SF.skin(K, FG, lod, { name: 'sentinel', paint: DR.paint, outline });
   if (!outline) SC.faces(K, FG, lod, DR);
-  // cropped hair under a half helm of lacquered hide shaped like a leaf
-  if (!outline) SC.leafHelm(K, FG, lod);
   const F = SF.context(K, FG, KIND); F.huntCloth = [];
   const HM = C.huntMats(K), M = C.mats(K), team = SC.wornDye(K), d = F.d, Hh = F.H, belt = d.hipY + 0.03 * Hh;
-  // a short shoulder cape in the owner's colour, worn and faded (the shield's dyed face is his big mass of it), a brown
-  // hood thrown back over it; the spear with its ribbon and the round shield, its dyed face outward
-  C.hunterCape(F, { len: 0.16, span: 150, spread: 0.1, rag: 0.045, zones: [{ u0: -1, u1: 1, t0: 0, t1: 1, mat: team }], seed: 9 });
-  C.hoodDown(F, { mat: HM.wool(0x5a4c3a) });
+  // the stag-beetle helm: a closed helm of black-green lacquered chitin to the lip, a dark slit for the eyes, cheek
+  // and nape guards, a pale ridge over the crown, and two great mandibles curving forward and up from the brow, well
+  // clear of the head's outline from above
+  const lac = [0.11, 0.15, 0.1], hi = [0.24, 0.32, 0.2], slit = [0.02, 0.02, 0.02];
+  SC.warMask(K, FG, lod, { span: Math.PI, cols: lod === 0 ? 16 : lod === 1 ? 10 : 5, rows: lod === 0 ? 5 : lod === 1 ? 3 : 2, lo: [[0, -0.34], [0.7, -0.3], [1.2, 0.36], [1.9, 0.3], [2.4, -0.35], [Math.PI, -0.45]],
+    off: (th, ph) => 0.0034 + 0.0026 * Math.exp(-(((ph - 0.22) / 0.1) ** 2)) * Math.exp(-((th / 0.8) ** 2)) + 0.0012 * Math.exp(-((Math.sin(th) / 0.1) ** 2)) * (ph > 0.3 ? 1 : 0),
+    col: (th, ph) => { const s = Math.abs(th) < 0.85 ? Math.exp(-(((ph - 0.06) / 0.07) ** 4)) : 0, r = Math.exp(-((Math.sin(th) / 0.08) ** 2)) * (ph > 0.3 ? 1 : 0); return lac.map((v, k) => (v + (hi[k] - v) * r) * (1 - s) + slit[k] * s); } });
+  for (const sd of [1, -1]) W.horn(K, { from: SC.headAnchor(FG, sd * 0.42, 0.32, 0.003), path: [[sd * 0.02, 0.03, 0.04], [sd * 0.026, 0.08, 0.08], [sd * 0.01, 0.13, 0.09], [sd * -0.012, 0.16, 0.06]], r: 0.016, color: 0x26301e });
+  // a crest of plumes in the owner's colour from the helm's crown to the nape
+  // (long and swept back like a blade)
+  W.plume(K, { at: SC.headAnchor(FG, 0.2, 1.25, 0.004), dir: [0, 0.42, -1], len: 0.42, w: 0.026, n: lod === 2 ? 1 : lod ? 2 : 3, spread: 0.06, droop: 0.2, team: true });
+  // one great wing-case pauldron of chitin on the leading (left) shoulder; the glaive's shoulder bare to swing
+  W.elytron(F, { side: 1, len: 0.17, w: 0.06, lift: 0.024, ps: PS, rim: true });
+  // a short hard mantle of dark hide over the shoulders and back (not a cloak: the Archer's is the long one)
+  C.hunterCape(F, { len: 0.15, span: 150, spread: 0.08, rag: 0.02, cols: 9, folds: 3, foldAmp: 0.004, zones: [{ u0: -1, u1: 1, t0: 0, t1: 1, mat: HM.hide(0x2c2a22) }], lining: HM.wool(0x24221c), seed: 9, curve: 0.1 });
   C.beltKit(F, { y: belt, pouches: 1 });
-  C.thornSpear(K, { bone: 'gun', scale: PS, ribbon: team });
-  C.barkShield(K, { bone: 'farm_L', pos: [0.07 * Hh, d.elbowY - 0.11 * Hh - F.J.farm_L[1], 0.0], rot: [0, Math.PI - 0.85, 0], r: 0.13 * PS, face: M.dye('hide') });
+  // the moon-bladed glaive and the wing-case shield strapped along the left forearm, its lacquered face the owner's
+  W.glaive(K, { bone: 'gun', ps: PS, team: M.dye('cord') });
+  W.leafShield(K, { bone: 'farm_L', pos: [0.045 * Hh, d.elbowY - 0.08 * Hh - F.J.farm_L[1], 0.0], rot: [0, Math.PI - 0.85, 0], len: 0.27, w: 0.052, ps: PS });
   return { data: { cloth: F.huntCloth } };
 }
 

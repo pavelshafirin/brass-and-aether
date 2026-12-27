@@ -23,6 +23,8 @@ export const meta = {
     build: { dur: 1, loop: false, frames: 61 },
   },
   variants: C.DMG.slice(),
+  // the item in hand's progress (0..1, actors' 'queue' channel): the doorway's light grows as the new hand is readied
+  channels: ['queue'],
 };
 
 const PI = Math.PI, TAU = PI * 2;
@@ -67,6 +69,12 @@ export function build(K, { lod }) {
   K.bone('flywheel', { parent: trim, pos: [ENG[0], FR + 0.02, ENG[2]] });
   K.bone('rod', { parent: trim, pos: [ENG[0], FR + 0.02, ENG[2] - 0.05] });
   K.bone('mortar', { parent: dome, pos: [0, TCL + 0.26, PZ + TS / 2 + 0.06] });
+  // what shows only while the hall works (scaled to nothing otherwise, see pose): its rooms lit (warm panes in the
+  // windows of every face), the great doors swung open on the lit hall, the whistle's lever
+  K.bone('lit', { parent: trim });
+  K.bone('doorL', { parent: 'lit', pos: [-0.3, 0.08, PF + 0.02] });
+  K.bone('doorR', { parent: 'lit', pos: [0.3, 0.08, PF + 0.02] });
+  K.bone('lever', { parent: boil, pos: [1.15, WE + 0.74, WZ - 0.1] });
 
   // ---- the wings: brick, two storeys of sash windows, a string course, quoins
   // which front windows break at which damage (wing -1 / 1, L lower / U upper, index from the west); brokenPane below
@@ -240,12 +248,53 @@ export function build(K, { lod }) {
   C.scaffoldScreen(K, scaf, { w: PW + 0.1, h: PE, pos: [0, 0, PF + 0.5], lift: 0.5, decks: lod < 2, name: 'scafP' });
   for (const [a] of faces) C.scaffoldScreen(K, scafT, { w: TS + 0.1, h: TCL + 0.25 - PE, off: 0.08, pos: [Math.sin(a) * TS / 2, PE, PZ + Math.cos(a) * TS / 2], rot: [0, a, 0], decks: false, name: 'scafT' });
 
+  // ---- at work: the rooms lit behind every window (a warm pane just proud of the glass: the panes of the lit hall
+  // are a shade of lamplight even by day, brighter than any idle window at night), the doors open on the hall
+  {
+    const busy = K.M.lamp(0xffc878, 2.2, 4.2, { color: 0x3a2a18, rough: 0.6 });   // (bright enough to read against a sunlit wall)
+    const pane = (x, y, z, w, h, a, arch) => {
+      const g = arch ? new THREE.ShapeGeometry((() => { const sh = new THREE.Shape(), hs = h - w / 2; sh.moveTo(-w / 2, 0); sh.lineTo(w / 2, 0); sh.lineTo(w / 2, hs); sh.absarc(0, hs, w / 2, 0, PI, false); sh.lineTo(-w / 2, 0); return sh; })(), L0 ? 6 : 3) : new THREE.PlaneGeometry(w, h).translate(0, h / 2, 0);
+      K.mesh(g, busy, { bone: 'lit', pos: [x, y, z], rot: [0, a, 0], label: 'lit rooms' });
+    };
+    const ins = 0.006;   // (in front of the glass, set back 0.012 in its reveal; behind the sash bars and frame)
+    for (const sx of [-1, 1]) {
+      const cx = sx * (WX0 + WX1) / 2;
+      for (const x of [-0.32, 0, 0.32]) { pane(cx + x, 0.22, WF - ins, 0.19, 0.38, 0); pane(cx + x, 1.14, WF - ins, 0.17, 0.34, 0); }
+      for (const x of [-0.32, 0.32]) { pane(cx + x, 0.22, WZ - WD / 2 + ins, 0.19, 0.38, PI); pane(cx + x, 1.14, WZ - WD / 2 + ins, 0.17, 0.34, PI); }
+      for (const z of [-0.25, 0.25]) { pane(sx * WX1 - sx * ins, 0.22, WZ + z, 0.19, 0.38, sx * PI / 2); pane(sx * WX1 - sx * ins, 1.14, WZ + z, 0.17, 0.34, sx * PI / 2); }
+    }
+    for (const x of [-0.42, 0.42]) pane(x, 0.22, PF - ins, 0.17, 0.58, 0, true);
+    for (const x of [-0.36, 0, 0.36]) { pane(x, 1.16, PF - ins, 0.19, 0.64, 0, true); pane(x, 1.16, PZ - PD / 2 + ins, 0.19, 0.64, PI, true); }
+    // the doorway: the lit hall seen past the open leaves (a warm deep, brighter low down where the lamps are)
+    K.mesh(new THREE.PlaneGeometry(0.56, 0.86).translate(0, 0.43, 0), K.M.lamp(0xffb860, 2.6, 4.6, { color: 0x2a1c10 }), { bone: 'lit', pos: [0, 0.09, PF + 0.008], label: 'lit hall' });
+    // the two leaves, oak with brass, swung in on their hinges (pivots at the opening's edges)
+    for (const [b, s] of [['doorL', 1], ['doorR', -1]]) {
+      K.mesh(K.box(0.29, 0.86, 0.025, 0).translate(s * 0.145, 0.43, -0.013), m.oak, { bone: b, label: 'doors' });
+      if (!L2) K.mesh(K.box(0.24, 0.02, 0.03, 0).translate(s * 0.145, 0.62, -0.013), m.brass, { bone: b, label: 'doors' });
+    }
+  }
+  // the whistle's lever on the east boiler, pulled while it blows
+  if (!L2) K.mesh(K.box(0.014, 0.12, 0.014, 0).translate(0, 0.06, 0), m.brass, { bone: 'lever', label: 'whistle' });
+
   // ---- lights and emitters
   for (const s of [-1, 1]) K.light({ bone: trim, pos: [s * 0.62, 0.6, PO.z + PO.d / 2 + 0.12], color: K.PAL.lamp, size: 0.5, day: 0.05, night: 1 });
+  // at work: lamplight pours out of the open doors (growing as the new hand is readied: the queue's progress), the
+  // wings' rooms glow on all four sides, and the tower's lantern is lit, the hall's sign to the town that it is busy
+  K.light({ bone: trim, pos: [0, 0.4, PF + 0.25], color: 0xffb860, size: 1.3, day: 0.55, night: 1.4, when: 'work', channel: 'queue', base: 0.55, chRate: 0.45, curve: { work: [0.9, 1, 0.95, 1, 0.85, 1] }, label: 'open doors' });
+  K.light({ bone: trim, pos: [0, 0.5, PF + 0.55], color: 0xffc878, size: 2.0, day: 0.25, night: 0.9, when: 'work', channel: 'queue', base: 0.3, chRate: 0.7, label: 'light on the yard' });
+  for (const sx of [-1, 1]) for (const [x, z] of [[0, WF + 0.08], [0, WZ - WD / 2 - 0.08], [sx * 0.55, WZ]]) K.light({ bone: trim, pos: [sx * (WX0 + WX1) / 2 + x, 0.9, z], color: 0xffc070, size: 0.8, day: 0.18, night: 0.8, when: 'work', label: 'lit rooms' });
+  K.light({ bone: dome, pos: [0, dy0 + 0.22, PZ], color: 0xffd890, size: 0.9, day: 0.6, night: 1.4, when: 'work', curve: { work: [1, 0.7, 1, 0.7, 1, 0.7] }, label: 'tower lantern' });
   faces.forEach(([a]) => K.light({ bone: tower, pos: [Math.sin(a) * (TS / 2 + 0.05), TCL, PZ + Math.cos(a) * (TS / 2 + 0.05)], color: 0xfff0d0, size: 0.5, day: 0.05, night: 0.8 }));
   K.light({ bone: vault, pos: [0, 0.25, 0], color: K.PAL.lamp, size: 0.9, day: 0, night: 0.7 });
   K.light({ bone: trim, pos: [MX - 0.05, 0.4, WZ + 0.2], color: K.PAL.aether, size: 0.35, day: 0.3, night: 1 });
-  for (const sx of [-1, 1]) K.emit('smoke', { bone: stacks, pos: [sx * 1.5, 3.32, WZ - WD / 2 - 0.22], rate: sx < 0 ? { idle: 0.8, work: 2 } : { idle: 0, work: 2 }, built: [1, 1], damage: sx < 0 ? [0, 0.8] : undefined, life: 4, size: [0.1, 0.55], speed: 0.15, rise: 0.15 });
+  // the stacks: idle, a thin wisp from the west one; at work both pour thick coal smoke, sparks flying from them by night
+  for (const sx of [-1, 1]) K.emit('smoke', { bone: stacks, pos: [sx * 1.5, 3.32, WZ - WD / 2 - 0.22], rate: sx < 0 ? { idle: 0.5, work: 3.5 } : { idle: 0, work: 3.5 }, built: [1, 1], damage: sx < 0 ? [0, 0.8] : undefined, life: 4.5, size: [0.12, 0.75], speed: 0.3, rise: 0.2, color: 0x4a4440, color2: 0x8a847c });
+  // the working plume (n-wing): a dense dark column from both stacks while it trains, so a working hall reads by day
+  // from the game camera; the lighter chimney smoke above is its idle breath
+  for (const sx of [-1, 1]) K.emit('plume', { bone: stacks, pos: [sx * 1.5, 3.36, WZ - WD / 2 - 0.22], rate: { work: 7 }, built: [1, 1], damage: [0, 0.8], size: [0.7, 1.7], color: 0x2e2a26, label: 'working plume' });
+  for (const sx of [-1, 1]) K.emit('sparks', { bone: stacks, pos: [sx * 1.5, 3.34, WZ - WD / 2 - 0.22], dir: [0, 1, 0], speed: 0.9, spread: 0.35, rise: -0.5, rate: { work: 3 }, night: true, built: [1, 1], damage: [0, 0.6], life: 1.1, size: [0.05, 0.02], color: 0xffc060, color2: 0xff7020, label: 'sparks' });
+  // the wing boilers blow off steam in turn while the hall works (seen from every side, over the roofs)
+  for (const sx of [-1, 1]) K.emit('steam', { bone: boil, pos: [sx * (WX0 + WX1) / 2, WE + 0.72, WZ - 0.08], rate: { work: 5 }, burst: { every: 2.4, for: 0.7 }, built: [1, 1], damage: [0, 0.6], life: 1.6, size: [0.06, 0.32], speed: 0.45, rise: 0.3, label: 'boiler steam' });
   // damage: the ruptured boiler jets steam, smoke from the hole in the east wing's roof
   K.emit('steamjet', { bone: boil, pos: [1.15, WE + 0.68, WZ + 0.14], dir: [0.3, 0.5, 1], rate: 6, life: 0.8, size: [0.05, 0.25], damage: [0.6, 1] });
   K.emit('hurtsmoke', { bone: roofW, pos: [1.12, 0.5, 0.24], rate: 1.5, life: 3, size: [0.12, 0.6], damage: [0.6, 1] });
@@ -268,6 +317,15 @@ export function pose(P, clip, phase, o) {
   const a = clip === 'idle' ? phase * TAU : clip === 'work' ? phase * TAU * 3 : 0;
   if (B.flywheel) B.flywheel.rotation.x = -a;
   if (B.rod) { B.rod.position.z += -0.06 * Math.cos(a); B.rod.position.y += 0.06 * Math.sin(a); }
+  // at work the rooms are lit and the doors swing open (in over the loop's first fifth, then stand open); otherwise
+  // all that is put away
+  const lit = B.lit;
+  if (lit) {
+    if (clip !== 'work') lit.scale.setScalar(1e-4);
+    else for (const [b, s] of [['doorL', 1], ['doorR', -1]]) if (B[b]) B[b].rotation.y = s * -1.25;
+  }
+  // the whistle's lever pulled at each blast (the steam's burst, every 2.4 s, is not on the clip's clock: a lean)
+  if (B.lever) B.lever.rotation.z = clip === 'work' ? -0.5 * Math.max(0, Math.sin(phase * TAU * 2)) : 0;
   // the tower's flag: three waves an idle loop, two a work loop
   C.waveFlags(P, ['towerFlag'], clip === 'idle' || clip === 'work' ? phase : 0, clip === 'idle' ? 3 : 2);
 }

@@ -36,7 +36,12 @@ THREE.ShaderChunk.fog_fragment = `#ifdef USE_FOG
   vec2 hz = normalize(fd.xz + 1e-5), sz = normalize(uFogSunDir.xz + 1e-5);
   float w = dot(hz, sz) * 0.5 + 0.5;
   vec3 fc = mix(uFogE, uFogW, w * w) + uFogSun * pow(max(dot(fd, uFogSunDir), 0.0), 6.0);
-  gl_FragColor.rgb = mix(gl_FragColor.rgb, fc, ff); }
+  gl_FragColor.rgb = mix(gl_FragColor.rgb, fc, ff);
+  // (not over a light added on: there the mist would light the whole card or point square, not its glow)
+  #ifndef MENU_ADDITIVE
+  menuMist(fl);
+  #endif
+  }
 #endif`;
 // ---- light through the canopy. In the Court's wood the sun (or the moon) reaches the ground in flecks: what a point
 // sees of the light is decided where its ray toward the light crosses the leaves, a few tiles over its head. A map of
@@ -64,13 +69,36 @@ float menuDapple() {
   float lit = mix(1.0, mix(0.16, 1.0, open), smoothstep(0.08, 0.6, cover));
   return mix(1.0, lit, uDap.x * smoothstep(uDap.y * 0.85, uDap.y * 0.45, up));
 }
+// The two sides' own airs (uMist: x the wood's, y the works', z the wood mist's depth over the ground, w how soon it
+// gathers with distance). In the Court's wood a mist lies between the trunks, densest at the foot and thinning up
+// them, drifting in banks; a fainter haze among the trunks and the lower boughs makes each layer of trees behind paler
+// than the one before (kept under the crowns: reaching up through the whole height it paled the tall trees seen from
+// above by day, so they looked dead). Over the Concord's side a brown smoke haze lies low over the dead land and the ridge. Both gather with
+// the distance the ray runs, so the near is clear and keeps its contrast.
+uniform vec4 uMist; uniform vec3 uMistC, uSmokeC;
+void menuMist(float fl) {
+  if (uMist.x + uMist.y <= 0.0) return;
+  float bx = 7.7 + 4.0 * sin(vFogW.z * 0.032 + 0.4) + 1.3 * sin(vFogW.z * 0.087 + 2.1) + 0.6 * sin(vFogW.z * 0.05 + 1.0);
+  float wood = smoothstep(bx + 0.5, bx + 6.0, vFogW.x), town = smoothstep(bx - 7.0, bx - 13.0, vFogW.x);
+  if (wood > 0.0 && uMist.x > 0.0) {
+    vec2 tc = (vFogW.xz - uCanopyR.xy) * uCanopyR.zw; float gy = texture2D(uCanopy, tc).g * 40.0 - 4.0, up = max(vFogW.y - gy, 0.0);
+    float bank = texture2D(uLeaves, vFogW.xz * 0.011 + vec2(uDap.z * 0.0035, uDap.z * 0.002)).r;
+    float m = wood * (1.0 - exp(-fl * uMist.w)) * uMist.x * (exp(-up / uMist.z) * (0.45 + 1.1 * bank) + 0.15 * exp(-up / 3.5));
+    gl_FragColor.rgb = mix(gl_FragColor.rgb, uMistC, clamp(m, 0.0, 0.8));
+  }
+  if (town > 0.0 && uMist.y > 0.0) {
+    float m = town * uMist.y * (1.0 - exp(-fl * 0.014)) * exp(-max(vFogW.y - 6.5, 0.0) / 5.0);
+    gl_FragColor.rgb = mix(gl_FragColor.rgb, uSmokeC, clamp(m, 0.0, 0.6));
+  }
+}
 #endif`;
 { const a = 'directionalLightShadow.shadowRadius, vDirectionalShadowCoord[ i ] ) : 1.0;\n\t\t#endif\n';
   if (!THREE.ShaderChunk.lights_fragment_begin.includes(a)) console.warn('stage: the canopy light found no place in three\'s light loop');
   THREE.ShaderChunk.lights_fragment_begin = THREE.ShaderChunk.lights_fragment_begin.replace(a, a + '\t\t#ifdef USE_FOG\n\t\tdirectLight.color *= menuDapple();\n\t\t#endif\n'); }
 export const FOG_U = { uFogW: { value: new THREE.Color() }, uFogE: { value: new THREE.Color() }, uFogSun: { value: new THREE.Color() },
   uFogSunDir: { value: new THREE.Vector3(-1, 0.2, 0) }, uFogP: { value: new THREE.Vector4(0.004, 0.02, 0.35, 0) },
-  uCanopy: { value: null }, uLeaves: { value: null }, uCanopyR: { value: new THREE.Vector4(0, 0, 1, 1) }, uDap: { value: new THREE.Vector4(0, 9, 0, 0.16) } };
+  uCanopy: { value: null }, uLeaves: { value: null }, uCanopyR: { value: new THREE.Vector4(0, 0, 1, 1) }, uDap: { value: new THREE.Vector4(0, 9, 0, 0.16) },
+  uMist: { value: new THREE.Vector4(0, 0, 1.6, 0.03) }, uMistC: { value: new THREE.Color() }, uSmokeC: { value: new THREE.Color() } };
 // Give a material the fog's uniforms. Its own onBeforeCompile (foliage, grass, ground...) still runs first, and its
 // program cache key keeps telling such materials apart.
 export function patchFog(m) {
@@ -261,7 +289,7 @@ export function makeStage(canvas, opt = {}) {
   }
 
   const stage = { THREE, scene, camera, renderer, composer, sun, moon, hemi, bloom, dome, skyU, q, look: null, get W() { return W; }, get H() { return H; } };
-  const focusP = new THREE.Vector3(), tmpC = new THREE.Color();
+  const focusP = new THREE.Vector3(), tmpC = new THREE.Color(), tmpM = new THREE.Color(), SMOKE = new THREE.Color(0x3a3430);
   let shadowR = 30;
 
   // set the light from a look (lookFor / mixLook). The reflection map is re-baked from the sky only now and then
@@ -279,6 +307,11 @@ export function makeStage(canvas, opt = {}) {
     const fc = (c) => low ? tmpC.copy(c).convertLinearToSRGB().multiplyScalar(0.92) : c;
     FOG_U.uFogW.value.copy(fc(L.fogW)); FOG_U.uFogE.value.copy(fc(L.fogE)); FOG_U.uFogSun.value.copy(fc(L.fogSun)).multiplyScalar(0.6);
     FOG_U.uFogSunDir.value.copy(d); FOG_U.uFogP.value.set(...L.fog);
+    // the wood's mist and the works' smoke: the wood's the colour of the hour's air there, pale as the sky lights it
+    // (gold-green by day, violet-grey at dusk, moonlit blue at night), the smoke a brown grey
+    FOG_U.uMist.value.set(low ? 0 : (L.mist != null ? L.mist : 0.42 + 0.25 * L.night), low ? 0 : (L.smoke != null ? L.smoke : 0.45), 1.7, 0.02);
+    FOG_U.uMistC.value.copy(fc(tmpM.copy(L.fogE).lerp(L.sky, 0.4).multiplyScalar(1.05 + L.night * 0.25)));
+    FOG_U.uSmokeC.value.copy(fc(tmpM.copy(L.fogW).lerp(SMOKE, 0.55)));
     renderer.toneMappingExposure = L.exposure;
     const key = L.sunI.toFixed(2) + L.stars.toFixed(2) + L.horW.getHexString() + L.horE.getHexString();
     if (key !== stage.envKey && (force || now - envAt > 0.35)) {

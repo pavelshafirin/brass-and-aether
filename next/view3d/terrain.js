@@ -15,7 +15,9 @@
 //   and the step's height is LH x a profile of s: a rock face with a ledge (cliffs) or an even slope (ramps), blended
 //   by how near the ramp the node is;
 // * rock outcrops rise as mounds, water and bridges are carved down to a bed below the water's surface, and open
-//   ground has a faint swell so it is not a table top.
+//   ground has a faint swell so it is not a table top. The water's shore is a smoothed, noise-wandered signed
+//   distance to the water tiles' edge (within about a third of a tile of it), with a shallow shelf whose bed shows
+//   through the water before it deepens; the water's own colour and cover come from its depth (WATER_FS_MAP).
 // Rendering: per height node, the painted colour (the 2D views' palette, worked out the same way: tone drift,
 // patches, scree by cliffs, banks by water, the woods' floor), the weights of four ground layers (textures.js: the
 // theme's ground, worn ground, rock on steep faces mapped from three sides, and scree), the normal and the occlusion,
@@ -46,18 +48,20 @@ uniform sampler2D tMacro, tOver, tBloom, tVein, tWear, tGCol, tGMat, tGNrm, tGCl
 uniform vec3 uBloomMoss, uBloomVein; uniform float uVeinK, uThaw;
 uniform vec4 overRect;
 uniform vec2 mapSize;
-uniform float uNight, uTime, uSpan, uDetail, uPatchK, uWearK, uVeinN;
+uniform float uNight, uTime, uSpan, uDetail, uPatchK, uWearK, uVeinN, uDetBand;   // ([smooth: n-prof] uDetBand)
 uniform vec4 uCliff, uRamp; uniform vec3 uLipCol, uLedgeCol;
 uniform vec3 uPatchCol, uWearCol;
 varying vec2 vG; varying vec3 vWP;
 vec4 vMat; vec3 vWN; float vAO;
-vec3 gNw; float gBloom; float gVein; float gFlw = 0.0;
+vec3 gNw; float gBloom; float gVein; float gFlw = 0.0; float gPud = 0.0; float gHeat = 0.0;
 vec4 layer(vec2 uv0, vec2 uv1, float k, float L) {
   return mix(texture(tAlb, vec3(uv0, L)), texture(tAlb, vec3(uv1, L)), k);
 }`;
 // albedo: the vertex colour times the layers' detail (each around mid-grey); rock from three sides on steep faces
 const GROUND_FS_MAP = `
-  { vec4 gc = texture2D(tGCol, vG); diffuseColor.rgb = gc.rgb; vAO = gc.a; vMat = texture2D(tGMat, vG); vWN = texture2D(tGNrm, vG).xyz * 2.0 - 1.0; }
+  { vec4 gc = texture2D(tGCol, vG); diffuseColor.rgb = gc.rgb; vAO = gc.a; vMat = texture2D(tGMat, vG); vec4 gn4 = texture2D(tGNrm, vG); vWN = gn4.xyz * 2.0 - 1.0; gHeat = gn4.a; }
+  // (beside lava the ground is scorched dark: tGNrm's alpha is how near the melt it lies)
+  diffuseColor.rgb *= 1.0 - 0.3 * gHeat;
   vec4 mac = texture2D(tMacro, vWP.xz / 61.0);
   vec2 uv0 = vWP.xz / uSpan;
   vec2 uv1 = mat2(0.8, -0.6, 0.6, 0.8) * (vWP.xz / (uSpan * 2.37)) + vec2(0.31, 0.17);
@@ -112,7 +116,10 @@ const GROUND_FS_MAP = `
   if (wt.y > 0.004) { alb += g1.rgb * wt.y; nT += (texture(tNrm, vec3(uv0, 1.0)).xyz * 2.0 - 1.0) * wt.y; }
   if (wt.w > 0.004) { alb += layer(uv0 * 1.3, uv1 * 1.3, km, 3.0).rgb * wt.w; nT += (texture(tNrm, vec3(uv0 * 1.3, 3.0)).xyz * 2.0 - 1.0) * wt.w; }
   vec3 Tw = normalize(vec3(1.0, 0.0, 0.0) - Nw * Nw.x), Bw = normalize(vec3(0.0, 0.0, 1.0) - Nw * Nw.z);
-  vec3 nW = Nw * max(0.0, 1.0 - wt.z) + (Tw * nT.x + Bw * nT.y) * uDetail;
+  // [smooth: n-prof] the painted detail's bumps fade once a pixel covers more than about a texel of it (band-limited by
+  // distance and slant): finer than a pixel they only sparkle and crawl (view3d/SMOOTH.md, cause 3)
+  float dFp = max(length(dFdx(uv0)), length(dFdy(uv0))) * float(textureSize(tNrm, 0).x);
+  vec3 nW = Nw * max(0.0, 1.0 - wt.z) + (Tw * nT.x + Bw * nT.y) * uDetail * (1.0 - uDetBand * smoothstep(0.6, 2.0, dFp));
   if (wt.z > 0.004) {
     vec3 bw = pow(abs(Nw), vec3(4.0)); bw /= dot(bw, vec3(1.0));
     float rs = 1.0 / (uSpan * 0.6);
@@ -168,14 +175,15 @@ const GROUND_FS_MAP = `
     if (uRamp.z > 3.5) base = mix(base, base * vec3(0.9, 0.86, 0.8), track * (1.0 - crown * 0.6) * (0.7 + 0.6 * texture2D(tMacro, vWP.xz / 2.2).r));
     // Trodden snow and packed sand: the ruts are soft, broken hollows, compacted in patches along their length, dirtied
     // here and there, with scattered prints over the whole track (darkened by half and evenly they were two grey
-    // stripes ruled down the ramp). Dirt and setts keep their dark worn ruts.
-    if ((uRamp.z > 0.5 && uRamp.z < 1.5) || uRamp.z > 3.5) {
+    // stripes ruled down the ramp). Setts too: on a wide road (a track each side, two ruts each) their four dark ruts
+    // read from the game camera as grooves ruled across the climb. Dirt keeps its dark worn ruts.
+    if (uRamp.z > 0.5) {
       float brk = smoothstep(0.3, 0.7, texture2D(tMacro, vWP.xz / 0.9 + 0.3).g + (texture2D(tMacro, vWP.xz * 1.7).r - 0.5) * 0.4);
       float rs = clamp(rut * 1.3, 0.0, 1.0) * brk;
       float dirt = smoothstep(0.66, 0.8, texture2D(tMacro, vWP.xz * 1.1 + 0.57).b) * rs;
       float prt = smoothstep(0.74, 0.8, texture2D(tMacro, vWP.xz * 3.3 + 0.11).r) * track * (1.0 - crown * 0.5);
       base *= 1.0 - rs * 0.2 - prt * 0.12;
-      base = mix(base, base * (uRamp.z > 3.5 ? vec3(0.8, 0.7, 0.6) : vec3(0.62, 0.58, 0.54)), dirt * 0.7);
+      base = mix(base, base * (uRamp.z > 3.5 ? vec3(0.8, 0.7, 0.6) : uRamp.z > 2.5 ? vec3(0.7, 0.66, 0.62) : vec3(0.62, 0.58, 0.54)), dirt * (uRamp.z > 3.5 ? 0.45 : 0.7));
       base *= 1.0 - track * (1.0 - crown) * 0.06;
     } else base *= (1.0 - rut * 0.5) * (1.0 - track * (1.0 - crown) * 0.18);
     if (uRamp.z > 1.5 && uRamp.z < 3.5) {
@@ -222,16 +230,27 @@ const GROUND_FS_MAP = `
     float wet = smoothstep(0.12, 0.45, melt) * (1.0 - thaw) * uThaw * sideK;     // the slush and the wet snow round it
     thawM = smoothstep(0.5, 0.66, texture2D(tMacro, vWP.xz / 1.3 + 0.37).g * 0.55 + texture2D(tMacro, vWP.xz * 2.3).r * 0.3 + bvn.g * 0.12 + bvn.r * 0.12) * (0.6 + 0.4 * texture2D(tMacro, vWP.xz * 4.1).g);
     vec3 earth = vec3(0.17, 0.115, 0.075) * (0.75 + 0.5 * alb.g) * (0.8 + 0.4 * texture2D(tMacro, vWP.xz * 1.7).r);
-    vec3 mossC = vec3(0.075, 0.11, 0.035) * (0.7 + 0.6 * alb.g);
+    // On the bare earth: last year's grass, flattened and bleached by the snow, in drifts of straw streaked along the
+    // way it lay; moss cushions in drifts and round the veins, dark green with lighter tips; meltwater standing in
+    // the hollows, dark and still; and flowers in small clusters, one kind to a cluster, big enough to see from the
+    // game's camera. (One brown with green halos round the veins read as a ploughed field from above.)
+    float straw = smoothstep(0.5, 0.64, texture2D(tMacro, vWP.xz / 6.0 + 0.11).r + (texture2D(tMacro, vWP.xz / 1.6 + 0.3).b - 0.5) * 0.4) * (1.0 - thawM);
+    vec3 strawC = vec3(0.34, 0.27, 0.15) * (0.65 + 0.7 * texture2D(tMacro, vec2(vWP.x * 0.9, vWP.z * 0.25) + 0.2).g);
+    thawM *= 0.5 + 0.5 * smoothstep(0.3, 0.62, texture2D(tMacro, vWP.xz * 0.7 + 0.13).g);   // (cushions, not a band along the vein)
+    vec3 mossC = mix(vec3(0.05, 0.08, 0.026), vec3(0.11, 0.15, 0.045), smoothstep(0.45, 0.75, texture2D(tMacro, vWP.xz * 0.45 + 0.6).g)) * (0.8 + 0.4 * alb.g);
+    float pud = smoothstep(0.64, 0.69, texture2D(tMacro, vWP.xz / 5.0 + 0.47).r * 0.85 + texture2D(tMacro, vWP.xz / 1.3).g * 0.15) * thaw * (1.0 - thawM) * (1.0 - straw * 0.6);
     base = mix(base, base * vec3(0.7, 0.72, 0.74), wet * 0.75);
-    base = mix(base, mix(earth, mossC, thawM), thaw);
+    base = mix(base, mix(mix(earth, strawC, straw * 0.8), mossC, thawM), thaw);
+    base = mix(base, vec3(0.03, 0.036, 0.042), pud * 0.85);
+    gPud = pud;
     // (the wet rim of the earth, darker for a hand's width, where the snow last lay)
     base *= 1.0 - 0.18 * clamp(thaw * (1.0 - thaw) * 4.0, 0.0, 1.0);
-    // flowers in the moss: pale gold, white and lilac specks, in loose drifts
-    float fd = smoothstep(0.45, 0.7, texture2D(tMacro, vWP.xz / 2.1 + 0.83).r + bvn.b * 0.3);
-    gFlw = smoothstep(0.64, 0.69, texture2D(tMacro, vWP.xz * 1.1 + 0.7).r) * thaw * (0.4 + 0.6 * thawM) * fd;
-    float fk = fract(floor(vWP.x * 3.0) * 0.37 + floor(vWP.z * 3.0) * 0.61);
-    base = mix(base, fk < 0.33 ? vec3(0.95, 0.85, 0.45) : fk < 0.66 ? vec3(0.95, 0.94, 0.88) : vec3(0.8, 0.66, 0.95), gFlw * 0.9);
+    // flowers: snowdrop white, crocus lilac, celandine gold
+    float fd = smoothstep(0.42, 0.62, texture2D(tMacro, vWP.xz / 2.1 + 0.83).r + bvn.b * 0.3);
+    float fcl = smoothstep(0.6, 0.67, texture2D(tMacro, vWP.xz * 0.7 + 0.31).r), fsp = smoothstep(0.55, 0.64, texture2D(tMacro, vWP.xz * 1.3 + 0.7).g);
+    gFlw = fcl * fsp * thaw * fd * (1.0 - pud) * (1.0 - straw * 0.5);
+    float fk = fract(floor(vWP.x * 1.7 + 0.3) * 0.37 + floor(vWP.z * 1.7 + 0.6) * 0.61);
+    base = mix(base, fk < 0.4 ? vec3(0.93, 0.94, 0.9) : fk < 0.75 ? vec3(0.62, 0.42, 0.86) : vec3(0.98, 0.82, 0.2), gFlw);
   }
   float clump = smoothstep(0.25, 0.75, bvn.b) * gBloom * smoothstep(0.3, 0.6, texture2D(tMacro, vWP.xz / 2.3).g + alb.g * 0.3);
   // (on thawed snow the clumps are the thaw's own moss, broken by a fine noise: one smooth green of the meadow's moss
@@ -249,15 +268,20 @@ const GROUND_FS_MAP = `
   base = mix(base, bvc, gVein * uVeinK);
   diffuseColor.rgb = base * mix(1.0, vAO, 0.9);`;
 const GROUND_FS_NORMAL = `
-  normal = normalize((viewMatrix * vec4(gNw, 0.0)).xyz);`;
+  normal = normalize((viewMatrix * vec4(normalize(mix(gNw, vec3(0.0, 1.0, 0.0), gPud)), 0.0)).xyz);`;
 const GROUND_FS_EMIT = `
   totalEmissiveRadiance += vec3(0.45, 0.8, 0.4) * gVein * smoothstep(0.55, 1.0, texture2D(tVein, vWP.xz / mapSize).r) * (0.004 + uNight * uVeinN);
   // (the thawed ground's flowers hold a little light at night, as the Court's blossom does)
-  totalEmissiveRadiance += vec3(0.9, 0.85, 0.7) * gFlw * uNight * 0.08;`;
+  totalEmissiveRadiance += vec3(0.9, 0.85, 0.7) * gFlw * uNight * 0.08;
+  // the banks of lava lit by its heat, red and flickering slowly, more telling at night (gHeat: 0 away from lava)
+  totalEmissiveRadiance += vec3(1.0, 0.3, 0.05) * gHeat * gHeat * gHeat * (0.06 + 0.1 * uNight) * (0.82 + 0.18 * sin(uTime * 0.6 + vWP.x * 0.45 + vWP.z * 0.3));`;
 // what overlay.js draws on the ground this frame (rings, lines, markers), laid over the lit ground: premultiplied
 const OVER_FS = `
   { vec2 ou = (vWP.xz - overRect.xy) / overRect.zw;
-    if (ou.x > 0.0 && ou.y > 0.0 && ou.x < 1.0 && ou.y < 1.0) { vec4 o = texture2D(tOver, ou); gl_FragColor.rgb = gl_FragColor.rgb * (1.0 - o.a) + o.rgb * 1.15; } }`;
+    if (ou.x > 0.0 && ou.y > 0.0 && ou.x < 1.0 && ou.y < 1.0) { vec4 o = texture2D(tOver, ou); gl_FragColor.rgb = gl_FragColor.rgb * (1.0 - o.a) + o.rgb * 1.15;
+      // [smooth: n-prof] the marks move with their units: their pixels keep only a short history in the stage's
+      // temporal pass (stage.js TAA: alpha above 1 says how much of the pixel is a mark)
+      gl_FragColor.a = max(gl_FragColor.a, 1.0 + min(1.0, 4.0 * o.a)); } }`;
 
 export function overlayUniforms() {
   return { tOver: { value: null }, overRect: { value: new THREE.Vector4(0, 0, 1, 1) } };
@@ -285,7 +309,7 @@ function groundMaterial(theme, shared) {
   const L = groundLayers(theme, 1);
   const m = new THREE.MeshStandardMaterial({ roughness: 0.93, metalness: 0 });
   const PK = PATCH[theme] || PATCH.temperate, WK = WEAR[theme] || [1, PK[1]];
-  const U = { tAlb: { value: L.alb }, tNrm: { value: L.nrm }, tMacro: { value: macroTex() }, uSpan: { value: TILE_SPAN }, uDetail: { value: 1 },
+  const U = { tAlb: { value: L.alb }, tNrm: { value: L.nrm }, tMacro: { value: macroTex() }, uSpan: { value: TILE_SPAN }, uDetail: { value: 1 }, uDetBand: { value: 0.65 },
     uPatchK: { value: PK[0] }, uPatchCol: { value: new THREE.Color(PK[1][0] / 255, PK[1][1] / 255, PK[1][2] / 255) },
     // (the Bloom's veins glow at night: half as much on snow, where they stood out over the pale ground like a contour map)
     uVeinN: { value: theme === 'snow' ? 0.03 : theme === 'volcanic' ? 0.015 : 0.045 },
@@ -310,7 +334,7 @@ function groundMaterial(theme, shared) {
       .replace('#include <common>', '#include <common>' + GROUND_FS_PARS)
       .replace('#include <map_fragment>', '').replace('#include <color_fragment>', '#include <color_fragment>' + GROUND_FS_MAP)
       .replace('#include <normal_fragment_maps>', GROUND_FS_NORMAL)
-      .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\n roughnessFactor = mix(0.96, 0.84, vMat.z);')
+      .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\n roughnessFactor = mix(mix(0.96, 0.84, vMat.z), 0.12, gPud);')
       .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>' + GROUND_FS_EMIT)
       .replace('#include <dithering_fragment>', '#include <dithering_fragment>' + OVER_FS);
   };
@@ -320,11 +344,12 @@ function groundMaterial(theme, shared) {
 
 // Water: depth-tinted, two scrolling ripple normals, the sky's reflection from the environment map, foam where it
 // is shallow at the shore. Lava: slow-moving crust over a glowing melt. Ice: pale, glossy, cracked.
-const WATER_VS_PARS = `attribute float aDepth; varying float vDepth; varying vec3 vWP;`;
-const WATER_VS = `vDepth = aDepth; vWP = (modelMatrix * vec4(transformed, 1.0)).xyz;`;
+const WATER_VS_PARS = `attribute float aDepth; attribute vec3 aFlow; varying float vDepth; varying vec3 vWP; varying vec3 vFlow;`;
+const WATER_VS = `vDepth = aDepth; vFlow = aFlow; vWP = (modelMatrix * vec4(transformed, 1.0)).xyz;`;
 const WATER_FS_PARS = `
 uniform sampler2D tWN, tMacro, tOver; uniform vec4 overRect; uniform float uTime, uNight; uniform vec3 cShallow, cDeep; uniform float uKind;
-varying float vDepth; varying vec3 vWP; vec3 wN; float wFoam; float lSeam = 0.0;`;
+varying float vDepth; varying vec3 vWP; varying vec3 vFlow; vec3 wN; float wFoam; float lSeam = 0.0;
+vec2 lHash2(vec2 c) { return fract(sin(vec2(dot(c, vec2(127.1, 311.7)), dot(c, vec2(269.5, 183.3)))) * 43758.5453); }`;
 const WATER_FS_MAP = `
   float t = uTime;
   vec2 p = vWP.xz;
@@ -333,32 +358,81 @@ const WATER_FS_MAP = `
   vec4 mac = texture2D(tMacro, p / 40.0 + vec2(t * 0.002, 0.0));
   float dk = smoothstep(0.0, 0.9, vDepth);
   if (uKind < 0.5) {
-    vec2 nn = (n1.xy - 0.5) * 0.9 + (n2.zw - 0.5) * 1.2;
+    // ripples: weaker in the shallows, where the bank breaks the wind
+    float d = max(vDepth, 0.0), calm = 0.45 + 0.55 * smoothstep(0.0, 0.3, d);
+    vec2 nn = ((n1.xy - 0.5) * 0.7 + (n2.zw - 0.5) * 0.9) * calm;
+    // a brook runs: its ripples drawn out along the current and carried down it, quicker in the middle, with small
+    // riffles where it runs over stones (the pools' ripples drift with the wind instead)
+    float fk = vFlow.z, riff = 0.0;
+    if (fk > 0.01) {
+      vec2 fd = normalize(vFlow.xy + vec2(1e-4)), fs = vec2(-fd.y, fd.x);
+      // (one speed everywhere: a speed that varies over the surface, multiplied by time, folds the pattern up as the
+      // minutes pass)
+      float along = dot(p, fd), across = dot(p, fs), sp = 0.45;
+      vec4 s1 = texture2D(tWN, vec2(across * 0.9, along * 0.28 - t * sp * 0.28));
+      vec4 s2 = texture2D(tWN, vec2(across * 1.7 + 0.37, along * 0.6 - t * sp * 0.6));
+      vec2 sn = (s1.xy - 0.5) * 1.1 + (s2.zw - 0.5) * 0.7;
+      nn = mix(nn, fs * sn.x + fd * sn.y, fk);
+      riff = fk * smoothstep(0.7, 0.86, s2.x * 0.6 + s1.z * 0.55 + texture2D(tMacro, p * 0.9).b * 0.3 - 0.05) * smoothstep(0.02, 0.06, d) * (1.0 - smoothstep(0.14, 0.24, d));
+    }
     wN = normalize(vec3(nn.x, 1.0, nn.y));
-    // (the shallows a darker, clearer tint over the bed, deepening in colour and in body over half a tile or more: a
-    // quick ramp drew the deep water's edge as a hard line, and a pale tint ringed every pool in milk)
-    vec3 c = mix(mix(cShallow * 0.62, cShallow, smoothstep(0.05, 0.4, vDepth)), cDeep, dk);
-    // foam only in a thin line at the water's edge, broken into flecks by two noises and drawn in and out with the
-    // lapping; the shallows clear enough to show the bed (the ground under them is drawn too), deep water opaque
-    // (the bank runs gently through the surface, so the line is drawn by depth over its first two hundredths: wider,
-    // it lay round every pool as a milky ring)
-    float sh = smoothstep(0.024, 0.004, vDepth);
-    float brk = smoothstep(0.45, 0.75, n1.z * 0.6 + mac.g * 0.7 + n2.x * 0.3 - 0.15);
-    wFoam = 0.75 * sh * brk * smoothstep(0.35, 0.8, 0.5 + 0.5 * sin(vDepth * 90.0 - t * 1.4 + mac.r * 6.0));
-    diffuseColor.rgb = mix(c, vec3(0.9, 0.93, 0.92), wFoam);
-    diffuseColor.a = clamp(0.08 + 0.3 * smoothstep(0.0, 0.25, vDepth) + 0.62 * smoothstep(0.2, 0.8, vDepth) + wFoam, 0.0, 1.0) * smoothstep(-0.02, 0.03, vDepth);
+    // the water's body: light is taken out with depth (the bed shows clearly through the shallow shelf, dimmer and
+    // greener further in, and not at all in the middle of a deep pool), and its colour goes from the shallows' to
+    // the deep's. Over the bank's last hundredths it thins to nothing, so the waterline is where the bed comes out
+    // of the water, not a drawn edge. (Alpha that only began at a quarter tile deep, over a bed that fell away at the
+    // shore, drew every pool as a swimming pool: an even blue with a wall round it.)
+    float absorb = 1.0 - exp(-d * 4.5);
+    // (the deep colour drifts across a pool, a little greener here and darker there, as weed and silt lie unevenly)
+    vec4 dv = texture2D(tMacro, p * 0.045 + 0.37);
+    vec3 cD = cDeep * mix(vec3(1.08, 1.02, 0.94), vec3(0.8, 0.98, 0.84), smoothstep(0.3, 0.7, dv.r)) * (0.86 + 0.28 * dv.b);
+    vec3 c = mix(cShallow * 0.7, cD, smoothstep(0.02, 0.5, d) * (0.85 + 0.3 * mac.g));
+    // a fleck of foam or scum only here and there along the waterline, coming and going with the lapping
+    float sh = smoothstep(0.03, 0.006, d) * smoothstep(0.0, 0.004, d);
+    float brk = smoothstep(0.62, 0.8, n1.z * 0.5 + mac.g * 0.8 + n2.x * 0.3 - 0.2);
+    wFoam = 0.2 * sh * brk * smoothstep(0.4, 0.85, 0.5 + 0.5 * sin(d * 120.0 - t * 1.2 + mac.r * 6.0)) * (1.0 - fk) + 0.3 * riff;
+    diffuseColor.rgb = mix(c, vec3(0.7, 0.72, 0.68), wFoam);
+    // (a faint tint from the waterline on, so the water's edge is a line and not an airbrushed fade)
+    diffuseColor.a = clamp(max(0.2 * smoothstep(0.0, 0.012, d), absorb) + wFoam, 0.0, 1.0);
   } else if (uKind < 1.5) {
-    // lava: molten rock flowing slowly, cooled into dark plates near the banks and here and there in the stream,
-    // the plates split by thin glowing seams
-    vec2 q = p * 0.055 + vec2(t * 0.002, t * 0.0012);
-    vec4 a = texture2D(tMacro, q), b = texture2D(tMacro, q * 2.7 - vec2(t * 0.003, 0.0)), cr = texture2D(tMacro, p * 0.11 + vec2(t * 0.001, 0.0));
-    float cool = clamp(1.0 - vDepth * 1.6, 0.0, 1.0);
-    float crust = smoothstep(0.36, 0.5, a.g * 0.55 + b.r * 0.45 + cool * 0.35);
-    float seam = smoothstep(0.02, 0.0, abs(cr.b - 0.5)) * crust;
-    float flow = 0.75 + 0.25 * sin(dot(p, vec2(0.7, 0.4)) * 2.3 - t * 0.6 + b.g * 6.0);
-    wFoam = clamp((1.0 - crust) * flow, 0.0, 1.0); lSeam = seam;
-    wN = normalize(vec3((n2.zw - 0.5) * 0.7 * crust, 1.0).xzy);
-    diffuseColor.rgb = mix(vec3(0.30, 0.07, 0.02), vec3(0.055, 0.045, 0.04), crust);
+    // lava: plates of dark crust drifting on a slow, bright melt. The plates are the cells of a pattern carried down a
+    // fissure's length (or churned slowly round a pool), each a little tilted and its own shade, split by cracks that
+    // glow and pulse slowly; more crust toward the banks, where it cools, and open melt along a channel's middle.
+    // Nothing here depends on where the camera looks from: no sky in it, the light its own.
+    float d = max(vDepth, 0.0), fk = vFlow.z;
+    vec2 fd = fk > 0.01 ? normalize(vFlow.xy + vec2(1e-4)) : vec2(0.0);
+    // (the churn gently: a warp that bends faster than it moves folds space over, and the plates squeezed into its
+    // folds drew rings like a contour map)
+    vec2 wp = vec2(texture2D(tMacro, p * 0.025 + vec2(t * 0.0021, 0.0)).r, texture2D(tMacro, p * 0.025 + vec2(0.5, t * 0.0017)).b) - 0.5;
+    // (the plates drift all one way, slowly: an offset that grew with time by a weight that varies over the surface
+    // squeezed the pattern tighter by the minute into rings)
+    vec2 pd = p + wp * 1.2 - vec2(t * 0.021, t * 0.013);
+    // (cells of uneven size: the pattern itself bent a little at a finer scale, gently enough not to fold)
+    vec2 cp = pd * 1.05 + (vec2(texture2D(tMacro, pd * 0.07).g, texture2D(tMacro, pd * 0.07 + 0.31).b) - 0.5) * 0.9, ci = floor(cp), cf = fract(cp), cid = ci; float d1 = 9.0, d2 = 9.0;
+    for (int y = -1; y <= 1; y++) for (int x = -1; x <= 1; x++) {
+      vec2 o = vec2(float(x), float(y)), h = lHash2(ci + o), r = o + 0.5 + 0.38 * sin(h * 6.2832 + t * 0.04) - cf;
+      float dd = dot(r, r);
+      if (dd < d1) { d2 = d1; d1 = dd; cid = ci + o; } else if (dd < d2) d2 = dd;
+    }
+    float edge = sqrt(d2) - sqrt(d1), hc = lHash2(cid).x;
+    float cool = clamp(1.0 - d * 2.6, 0.0, 1.0);
+    float cov = smoothstep(0.35, 0.62, cool * 0.55 + texture2D(tMacro, pd * 0.045).r * 0.65 + hc * 0.3 - 0.08 - fk * 0.25);
+    // (the plates part wider out in the stream, where it runs hot, and close up to hairline cracks by the banks; each
+    // crack its own width, and the plates' edges ragged)
+    float gap = mix(0.025, 0.22, (1.0 - cool) * (0.5 + 0.8 * lHash2(cid + 3.0).y)) + (texture2D(tMacro, pd * 0.6).g - 0.5) * 0.08;
+    float plate = cov * smoothstep(gap, gap + 0.07, edge + (n1.z - 0.5) * 0.05);
+    float pulse = 0.72 + 0.28 * sin(t * 0.55 + hc * 6.2832 + dot(p, vec2(0.21, 0.13)));
+    float crack = cov * (1.0 - smoothstep(0.0, gap + 0.05, edge)) * pulse * (1.0 - smoothstep(0.08, 0.25, gap));
+    // the open melt: bright streaks drawn out along the current, dimmer skin between them
+    vec2 sp = pd * 0.3 + vec2(t * 0.006, 0.0);
+    float streak = smoothstep(0.45, 0.8, texture2D(tMacro, sp * 0.35).g * 0.65 + texture2D(tMacro, sp * 1.1 + 0.4).b * 0.45);
+    // (a dull red skin on the melt between brighter runs: an even bright orange read as paint, not heat)
+    float melt = (1.0 - plate) * (0.3 + 0.7 * streak * streak) * (1.0 - 0.45 * cov);
+    wFoam = clamp(melt * (0.85 + 0.15 * pulse), 0.0, 1.0); lSeam = crack + (1.0 - smoothstep(0.0, 0.16, edge)) * cov * 0.25 * pulse;
+    wN = normalize(vec3((lHash2(cid + 7.0) - 0.5) * 0.35 * plate + (n2.zw - 0.5) * 0.5 * plate, 1.0).xzy);
+    // (a plate's crust wrinkled and uneven, a dull red heat round its rim)
+    vec3 crustC = vec3(0.05, 0.043, 0.04) * (0.75 + 0.4 * hc) * (0.7 + 0.6 * texture2D(tMacro, pd * 0.9).g);
+    crustC = mix(crustC, vec3(0.16, 0.04, 0.015), (1.0 - smoothstep(gap + 0.05, gap + 0.2, edge)) * 0.6);
+    diffuseColor.rgb = mix(vec3(0.2, 0.045, 0.015), crustC, plate);
     diffuseColor.a = 1.0;
   } else {
     // ice: pale and glossy, with cracks and trapped bubbles; snow drifted on it near the banks
@@ -371,7 +445,19 @@ const WATER_FS_MAP = `
     diffuseColor.a = 1.0;
   }`;
 const WATER_FS_NORMAL = `normal = normalize((viewMatrix * vec4(wN, 0.0)).xyz);`;
-const WATER_FS_EMIT = `if (uKind > 0.5 && uKind < 1.5) totalEmissiveRadiance += (vec3(0.55, 0.075, 0.008) * wFoam * (0.6 + 0.4 * wFoam) + vec3(0.9, 0.3, 0.04) * lSeam) * (0.9 + 0.15 * sin(uTime * 0.9 + vWP.x * 0.3));`;
+// (water is blended premultiplied: the body's colour by its cover, the surface's glints in full, so shallow water
+// still reads as a surface; they fade out only over the bank's last hundredth where the water ends)
+const WATER_FS_OUT = `
+  #ifdef OPAQUE
+  diffuseColor.a = 1.0;
+  #endif
+  vec3 wSpec = totalSpecular;
+  // (the sky's reflection weaker over the shallow shelf, where the bed shows: in full it laid a milky band round every
+  // pool; the sun's glints on the ripples stay)
+  if (uKind > 0.5 && uKind < 1.5) wSpec = reflectedLight.directSpecular * 0.6;
+  if (uKind < 0.5) wSpec = (reflectedLight.directSpecular + reflectedLight.indirectSpecular * mix(0.15, 0.8, diffuseColor.a)) * smoothstep(0.0, 0.012, vDepth);
+  gl_FragColor = vec4((totalDiffuse + totalEmissiveRadiance) * diffuseColor.a + wSpec, diffuseColor.a);`;
+const WATER_FS_EMIT = `if (uKind > 0.5 && uKind < 1.5) totalEmissiveRadiance += mix(vec3(0.42, 0.05, 0.008), vec3(1.05, 0.36, 0.06), wFoam * wFoam) * wFoam + vec3(1.1, 0.42, 0.07) * lSeam;`;
 
 function waterMaterial(kind, PT, shared) {
   const k = kind === 'lava' ? 1 : kind === 'ice' ? 2 : 0;
@@ -384,8 +470,10 @@ function waterMaterial(kind, PT, shared) {
     sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\n' + WATER_FS_PARS)
       .replace('#include <map_fragment>', WATER_FS_MAP).replace('#include <normal_fragment_maps>', WATER_FS_NORMAL)
       .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\n' + WATER_FS_EMIT)
+      .replace('#include <opaque_fragment>', WATER_FS_OUT)
       .replace('#include <dithering_fragment>', '#include <dithering_fragment>' + OVER_FS);
   };
+  if (k === 0) Object.assign(m, { blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.OneMinusSrcAlphaFactor, blendSrcAlpha: THREE.OneFactor, blendDstAlpha: THREE.OneMinusSrcAlphaFactor });
   m.customProgramCacheKey = () => 'water-' + k;
   return m;
 }
@@ -561,7 +649,9 @@ export function makeTerrain(stage, map, extra = {}) {
   // the node textures (sampled by grid coordinate, linear between nodes, as the old vertex attributes interpolated)
   const nodeTex = (data) => { const t = new THREE.DataTexture(data, nw, nh, THREE.RGBAFormat); t.minFilter = t.magFilter = THREE.LinearFilter; t.needsUpdate = true; return t; };
   const nrm8 = new Uint8Array(N * 4);
-  for (let q = 0; q < N; q++) { nrm8[q * 4] = Math.round((NX[q] * 0.5 + 0.5) * 255); nrm8[q * 4 + 1] = Math.round((NY[q] * 0.5 + 0.5) * 255); nrm8[q * 4 + 2] = Math.round((NZ[q] * 0.5 + 0.5) * 255); nrm8[q * 4 + 3] = 255; }
+  // (alpha: the heat of lava near by, for the ground's scorch and glow; 0 on maps without lava)
+  const lavaK = PT.water === 'lava';
+  for (let q = 0; q < N; q++) { nrm8[q * 4] = Math.round((NX[q] * 0.5 + 0.5) * 255); nrm8[q * 4 + 1] = Math.round((NY[q] * 0.5 + 0.5) * 255); nrm8[q * 4 + 2] = Math.round((NZ[q] * 0.5 + 0.5) * 255); nrm8[q * 4 + 3] = lavaK && F.dOut ? Math.round(clamp(1 - F.dOut[q] / (1.4 * Q)) * 255) : 0; }
   // the cliffs' profile per node (r: 0 at the foot to 1 at the rim; g: 1 on the face, fading out over a few nodes onto
   // the ground above and below, which takes the rim's or the foot's end of the profile), for the face's beds, the turf
   // breaking off at the lip and the talus at the foot (GROUND_FS_MAP); not onto a ramp's road
@@ -621,10 +711,10 @@ export function makeTerrain(stage, map, extra = {}) {
   const waters = [];
   for (let cz = 0; cz < nzC; cz++) for (let cx = 0; cx < nxC; cx++) {
     const i0 = cx * CH * Q, j0 = cz * CH * Q, i1 = Math.min(nw - 1, (cx + 1) * CH * Q), j1 = Math.min(nh - 1, (cz + 1) * CH * Q);
-    const pos = [], dep = [], idx = [], map2 = new Map();
+    const pos = [], dep = [], flw = [], idx = [], map2 = new Map();
     const vert = (i, j) => {
       const q = j * nw + i; let v = map2.get(q);
-      if (v === undefined) { v = pos.length / 3; map2.set(q, v); const y = F.wY[q]; pos.push(i / Q, y, j / Q); dep.push(y - H[q]); }
+      if (v === undefined) { v = pos.length / 3; map2.set(q, v); const y = F.wY[q]; pos.push(i / Q, y, j / Q); dep.push(y - H[q]); flw.push(F.flow ? F.flow[q * 2] : 0, F.flow ? F.flow[q * 2 + 1] : 0, F.flowK ? F.flowK[q] : 0); }
       return v;
     };
     for (let j = j0; j < j1; j++) for (let i = i0; i < i1; i++) {
@@ -641,10 +731,40 @@ export function makeTerrain(stage, map, extra = {}) {
     g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
     g.setAttribute('normal', new THREE.Float32BufferAttribute(new Float32Array(pos.length).map((_, k) => k % 3 === 1 ? 1 : 0), 3));
     g.setAttribute('aDepth', new THREE.Float32BufferAttribute(dep, 1));
+    g.setAttribute('aFlow', new THREE.Float32BufferAttribute(flw, 3));
     g.setIndex(idx); g.computeBoundingSphere();
     const mesh = new THREE.Mesh(g, wMat);
     mesh.receiveShadow = true; mesh.renderOrder = 2;
     group.add(mesh); waters.push(mesh);
+  }
+
+  // ---- embers rising off lava: one cloud of points over the whole map, each point a spark that rises, drifts and
+  // dies on a loop of its own, moved on the GPU (one draw call, nothing to update per frame)
+  if (PT.water === 'lava') {
+    const ep = [], es = [], RE = (() => { let x = (map.seed | 0) * 7919 + 13; return () => ((x = (x * 16807) % 2147483647) / 2147483647); })();
+    for (let j = 0; j < nh; j += 2) for (let i = 0; i < nw; i += 2) {
+      const q = j * nw + i; if (!(F.wsd[q] > 0.15) || RE() > 0.22) continue;
+      ep.push(i / Q + (RE() - 0.5) * 0.4, F.wY[q], j / Q + (RE() - 0.5) * 0.4); es.push(RE(), RE(), RE());
+      if (ep.length >= 3 * 3000) break;
+    }
+    if (ep.length) {
+      const g = new THREE.BufferGeometry();
+      g.setAttribute('position', new THREE.Float32BufferAttribute(ep, 3)); g.setAttribute('aSeed', new THREE.Float32BufferAttribute(es, 3)); g.computeBoundingSphere();
+      const m = new THREE.ShaderMaterial({ uniforms: { uTime: shared.uTime, uNight: shared.uNight }, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
+        vertexShader: `attribute vec3 aSeed; uniform float uTime; varying float vA; varying float vHot;
+          void main() {
+            float life = 2.2 + aSeed.y * 2.6, ph = fract(uTime / life + aSeed.x);
+            vec3 p = position; p.y += ph * (0.9 + aSeed.z * 1.4) + 0.03; p.x += sin(ph * 5.0 + aSeed.y * 40.0) * 0.18 * ph; p.z += cos(ph * 4.0 + aSeed.z * 30.0) * 0.18 * ph;
+            vec4 mv = modelViewMatrix * vec4(p, 1.0); gl_Position = projectionMatrix * mv;
+            vHot = 1.0 - ph; vA = smoothstep(0.0, 0.08, ph) * (1.0 - smoothstep(0.55, 1.0, ph)) * step(0.35, fract(aSeed.x * 7.0 + floor(uTime / life + aSeed.x) * 0.618));
+            gl_PointSize = clamp(110.0 * (0.03 + 0.03 * aSeed.z) * (0.6 + 0.4 * vHot) / -mv.z * 30.0, 1.0, 5.0);
+          }`,
+        fragmentShader: `uniform float uNight; varying float vA; varying float vHot;
+          void main() { vec2 c = gl_PointCoord - 0.5; float r = 1.0 - smoothstep(0.15, 0.5, length(c));
+            gl_FragColor = vec4(mix(vec3(0.7, 0.12, 0.02), vec3(1.0, 0.6, 0.18), vHot) * r * vA * (0.7 + 0.6 * uNight), 1.0); }` });
+      const pts = new THREE.Points(g, m); pts.name = 'lava-embers'; pts.renderOrder = 3; pts.frustumCulled = false;
+      group.add(pts);
+    }
   }
 
   // ---- bridges
@@ -757,9 +877,10 @@ export function makeTerrain(stage, map, extra = {}) {
       group.add(m); waters.push(m);
     }
   }
-  // under everything, a dark apron so the view never shows the void
+  // under everything, a dark apron so the view never shows the void (below the deepest bed: at -0.2 it covered the
+  // beds of the lowest level's water, which then showed black through the water instead of their sand and weed)
   {
-    const g = new THREE.PlaneGeometry(w + 400, h + 400); g.rotateX(-Math.PI / 2); g.translate(w / 2, -0.2, h / 2);
+    const g = new THREE.PlaneGeometry(w + 400, h + 400); g.rotateX(-Math.PI / 2); g.translate(w / 2, Math.min(-0.2, hMin - 0.3), h / 2);
     const apron = new THREE.Mesh(g, new THREE.MeshStandardMaterial({ color: 0x0c0a08, roughness: 1 }));
     apron.receiveShadow = false; group.add(apron);
   }

@@ -42,10 +42,11 @@ const LAUNCH = (() => {
     o.from = pick(d.from, STOPS, "home");
     o.hc = int(d.hc, 0, 50, 0); if (o.hc % 5) o.hc = 0;
     o.team = d.team == null ? null : int(d.team, 0, 5, null);
+    o.color = d.color == null ? null : int(d.color, 0, COLORS.length - 1, null);       // (a palette index: the seat's colour)
     const mc = str(d.map, 14).toUpperCase();
     o.map = /^[A-Z]{2}(-\d{1,9})?$/.test(mc) ? mc : null;
     o.ai = (Array.isArray(d.ai) ? d.ai.slice(0, 5) : []).filter((a) => a && typeof a === "object" && !Array.isArray(a))
-      .map((a) => ({ faction: pick(a.faction, SIDES, "concord"), level: pick(a.level, LEVELS, "normal"), team: a.team == null ? null : int(a.team, 0, 5, null) }));
+      .map((a) => ({ faction: pick(a.faction, SIDES, "concord"), level: pick(a.level, LEVELS, "normal"), team: a.team == null ? null : int(a.team, 0, 5, null), color: a.color == null ? null : int(a.color, 0, COLORS.length - 1, null) }));
     o.mission = pick(d.mission, MISSIONS, "CX");
     o.diff = pick(d.diff, DIFFS, "normal");
     o.coop = d.coop === true;
@@ -119,7 +120,7 @@ const LAUNCH = (() => {
       const f = joinForm(D.code);
       card.append(f);
     }
-    acts.append(button("Back to the Vale", joining ? "lx-ghost" : "lx-primary", home));
+    acts.append(button("Back to the menu", joining ? "lx-ghost" : "lx-primary", home));
     card.append(acts);
     root.classList.remove("lx-gone");
     const b = card.querySelector("input, .lx-primary"); if (b) b.focus();
@@ -151,10 +152,10 @@ const LAUNCH = (() => {
     if (st === "away") return;
     st = "away";
     clearTimeout(timer);
-    loading("", "Back to the vale", "");
+    loading("", "Back to the menu", "");
     const t0 = performance.now();
     while ((NETX.wantAuto || pend.size) && performance.now() - t0 < 3000) await sleep(40);
-    // (and the side just played, so the vale comes back in its light, not in the one kept from before)
+    // (and the side just played, so the menu's places come back on that side, not on the one kept from before)
     const side = played === "concord" || played === "court" ? "&side=" + played : "";
     location.replace(MENU + "#at=" + (D ? D.from : "home") + side);
   }
@@ -174,13 +175,13 @@ const LAUNCH = (() => {
     let shot = null;
     try { shot = sessionStorage.getItem("ba_launch_bg"); } catch (e) { }
     bg.style.backgroundImage = shot && shot.length < 3e6 && /^data:image\/jpeg;base64,[A-Za-z0-9+/=]+$/.test(shot) ? `url("${shot}")` : `url("${MENU}stills/${still(D ? D.from : "home", look)}")`;
-    if (!D) { D = { mode: "skirmish", from: "home", name: savedName() || "Commander" }; fail("The menu's instructions for this battle could not be read. Go back to the vale and begin it again."); return; }
+    if (!D) { D = { mode: "skirmish", from: "home", name: savedName() || "Commander" }; fail("The menu's instructions for this battle could not be read. Go back to the menu and begin it again."); return; }
     $("nameInput").value = D.name;
     api.private = ["skirmish", "coop", "tutorial", "replay"].includes(D.mode);
     crumb.textContent = { skirmish: "Skirmish", coop: "Co-op", tutorial: "Tutorial", host: "Online", join: "Online", replay: "Replay" }[D.mode];
     if (D.mode === "join") {
       // an invite link opened cold, with no name kept: ask for the name first
-      if (!savedName() || !D.code) { st = "failed"; frame("Online", "Join a friend’s game"); card.classList.add("lx-fail"); card.append(joinForm(D.code)); const a = h("div", "lx-acts"); a.append(button("Back to the Vale", "lx-ghost", home)); card.append(a); card.querySelector("input").focus(); return; }
+      if (!savedName() || !D.code) { st = "failed"; frame("Online", "Join a friend’s game"); card.classList.add("lx-fail"); card.append(joinForm(D.code)); const a = h("div", "lx-acts"); a.append(button("Back to the menu", "lx-ghost", home)); card.append(a); card.querySelector("input").focus(); return; }
       join();
       return;
     }
@@ -239,7 +240,7 @@ const LAUNCH = (() => {
         NETX.watchNext = true; send({ t: "watch", replay: rp });
       }, () => fail("Replays can't be read in this browser."));
     }
-    timer = setTimeout(() => { if (st === "setup" || st === "starting" || st === "hostsetup") fail("The game did not answer. Go back to the vale and try again."); }, 15000);
+    timer = setTimeout(() => { if (st === "setup" || st === "starting" || st === "hostsetup") fail("The game did not answer. Go back to the menu and try again."); }, 15000);
   }
   // a skirmish or a co-op mission with an automaton: everything the room needs, in the order the server takes it
   // (the seats first, since a map the host has not picked follows their number; then the map; then each seat)
@@ -253,6 +254,8 @@ const LAUNCH = (() => {
       send({ t: "difficulty", level: diff });
       send({ t: "addAI" });
       send({ t: "faction", i: 1, faction: ally });
+      if (D.color != null) send({ t: "color", i: 0, color: D.color });
+      if (D.ai[0] && D.ai[0].color != null) send({ t: "color", i: 1, color: D.ai[0].color });
       want = { coop: true, diff, ally };
     } else {
       const n = 1 + D.ai.length, maps = r.maps || [];
@@ -272,10 +275,12 @@ const LAUNCH = (() => {
       if (D.hc) send({ t: "handicap", i: 0, hc: D.hc });
       D.ai.forEach((a, k) => { send({ t: "faction", i: k + 1, faction: a.faction }); if (a.level !== "normal") send({ t: "aiLevel", i: k + 1, level: a.level }); });
       if (n > 2) teams.forEach((t, i) => { if (t != null) send({ t: "team", i, team: t }); });
+      // (colours: only those chosen in the menu; the rest follow their seats)
+      [D.color].concat(D.ai.map((a) => a.color)).forEach((c, i) => { if (c != null) send({ t: "color", i, color: c }); });
       want = { n, id, code, teams };
     }
     st = "config";
-    timer = setTimeout(() => fail("The room did not take these settings. Go back to the vale and begin again."), 10000);
+    timer = setTimeout(() => fail("The room did not take these settings. Go back to the menu and begin again."), 10000);
     check(r);
   }
   // the room as the server holds it, against what was asked: when they agree, begin
@@ -296,37 +301,34 @@ const LAUNCH = (() => {
     st = "starting";
     setLine("Calling the commanders…");
     send({ t: "start", auto: D.auto, dev: D.dev });
-    timer = setTimeout(() => fail("The game did not begin. Go back to the vale and try again."), 15000);
+    timer = setTimeout(() => fail("The game did not begin. Go back to the menu and try again."), 15000);
   }
   // hosting: a co-op mission with a friend starts in co-op mode with the mission and difficulty chosen in the menu
   function hostSetup(r) {
     clearTimeout(timer);
     send({ t: "faction", i: 0, faction: D.side });
+    if (D.color != null) send({ t: "color", i: 0, color: D.color });
     if (D.coop && r.coop) { const lv = (r.coop.levels || []).map((x) => x[0]); if (lv.includes(D.diff)) send({ t: "difficulty", level: D.diff }); }
   }
   // The game has begun: the screen stays up, with the page's own progress, until the battlefield is ready: the
-  // server's clock held until this page has loaded (alone in a game that includes the models and trees of the
-  // opening view: game.js openingWait), then the 3-2-1 over the battlefield. In a game with others the clock may
-  // start before this page has them, so the screen stays up over the first seconds until it does (openingDone), or
-  // OPENING_CAP ms after the ground was up; nobody else waits for it.
+  // server's clock is held until every page has loaded everything the game can show (game.js loadWait: all players'
+  // rosters, the mission's kinds, the trees and rocks), then the 3-2-1 over the battlefield. A page that finished
+  // first says whom it waits for.
   function begun() {
     clearTimeout(timer);
     st = "game";
     loading(crumb.textContent, card.querySelector(".lx-title") ? card.querySelector(".lx-title").textContent : "", "Preparing the battlefield…");
     if (room && (D.mode === "host" || D.mode === "join")) { const t = card.querySelector(".lx-title"); if (t) t.textContent = room.name; }
-    const t0 = performance.now(), prog = card.querySelector(".lx-prog");
-    let tUp = 0;
+    const t0 = performance.now(), prog = card.querySelector(".lx-prog"), pct = h("span", "lx-pct");
+    card.querySelector(".lx-line").before(pct);
     const watch = () => {
       if (st !== "game") return;
       if (!G) { if (performance.now() - t0 < 5000) requestAnimationFrame(watch); return; }
       // the bar: determinate once the page knows how far it is (game.js G.loadF)
-      if (prog && G.loadF > 0) { prog.classList.add("lx-det"); prog.style.setProperty("--f", Math.min(1, G.loadF).toFixed(3)); }
+      if (prog && G.loadF > 0) { prog.classList.add("lx-det"); prog.style.setProperty("--f", Math.min(1, G.loadF).toFixed(3)); pct.textContent = Math.floor(Math.min(1, G.loadF) * 100) + "%"; }
       if (G.countdown === "wait" && performance.now() - t0 < 90000) { const c = $("countdown").textContent; if (c) setLine(c); requestAnimationFrame(watch); return; }
-      if (!api.private && typeof openingDone === "function" && !openingDone()) {
-        if (!tUp) tUp = performance.now();
-        if (performance.now() - tUp < OPENING_CAP) { const l = openingLine(); if (l) setLine(l); requestAnimationFrame(watch); return; }
-      }
       if (prog) prog.style.setProperty("--f", "1");
+      pct.textContent = "100%";
       hide();
     };
     requestAnimationFrame(watch);
@@ -348,12 +350,18 @@ const LAUNCH = (() => {
     return false;
   }
 
-  // ---- the room screen (online): who is in it, the mode and map, the invite, the talk, and Begin for the host
-  let roomEls = null;
+  // ---- the room screen (online): the same lobby as the menu's Play and Co-op panels: the commanders (each with its
+  // colour, faction, team and skill or handicap in its row), the invite and the talk on the left, the map large on the
+  // right, Leave and the host's Begin in the footer
+  let roomEls = null, colorSent = false;
+  const CNAMES = ["Red", "Blue", "Green", "Yellow", "Purple", "Teal"];
+  const colorOf = (s, i) => COLORS[Number.isInteger(s.color) ? s.color : i] || COLORS[0];
   function drawRoom(r) {
     const host = r.host === r.you, co = r.coop || null;
+    // (a colour chosen in the menu, for a guest: asked for once its seat is there)
+    if (!colorSent && D && D.color != null) { const i = r.slots.findIndex((q) => q.cid === r.you); if (i >= 0) { colorSent = true; if (r.slots[i].color !== D.color) send({ t: "color", i, color: D.color }); } }
     if (!roomEls || !card.contains(roomEls.body)) {
-      frame("Online", "");
+      frame("", "");
       card.classList.add("lx-room");
       const head = h("div", "lx-roomhead"), body = h("div", "lx-roombody"), side = h("div", "lx-roomside"), main = h("div", "lx-roommain");
       const chat = h("div", "lx-chat"), log = h("div", "lx-log"), inp = h("input"); inp.maxLength = 200; inp.placeholder = "Say something… (Enter)";
@@ -361,8 +369,9 @@ const LAUNCH = (() => {
       chat.append(h("div", "lx-lab", "Talk"), log, inp);
       const status = h("p", "lx-status"), foot = h("footer", "lx-foot");
       body.append(main, side);
-      card.append(head, body, chat, status, foot);
-      roomEls = { head, body, main, side, log, status, foot };
+      main.append(h("div", "lx-roomfields"), chat);
+      card.append(head, body, status, foot);
+      roomEls = { head, body, main: main.firstChild, side, log, status, foot };
       lastRoomKey = "";
     }
     const E = roomEls;
@@ -370,15 +379,8 @@ const LAUNCH = (() => {
     // the head: the room's name and how full it is
     E.head.textContent = "";
     const cur = (r.maps || []).find((x) => x.id === r.map), starts = co ? co.seats : cur ? cur.players : 2;
-    t.textContent = r.name; E.head.append(t, h("span", "lx-count", `${r.slots.length} of ${starts} ${co ? "commanders" : "starts"}`));
-    // the mode: the host's choice
+    t.textContent = r.name; E.head.append(h("div", "lx-eyebrow", co ? "Co-op mission" : "Multiplayer"), t, h("span", "lx-count", `${r.slots.length} of ${starts} ${co ? "commanders" : "starts"}`));
     E.main.textContent = "";
-    const mode = h("div", "lx-seg"); mode.setAttribute("role", "radiogroup"); mode.setAttribute("aria-label", "Mode");
-    for (const [k, l] of [["versus", "Versus"], ["coop", "Co-op mission"]]) {
-      const on = (co ? "coop" : "versus") === k, b = button(l, "", () => { if (!on && host) send({ t: "mode", mode: k }); });
-      b.setAttribute("role", "radio"); b.setAttribute("aria-checked", String(on)); b.disabled = !host && !on; mode.append(b);
-    }
-    E.main.append(field("Mode", mode));
     // the invite: the code and a link to send (the host's page opens it to friends once PeerJS has a line)
     if (host) {
       const inv = h("div", "lx-invite");
@@ -389,29 +391,46 @@ const LAUNCH = (() => {
         const cp = button("Copy invite link", "lx-ghost", () => { const l = NET.inviteLink(); (navigator.clipboard ? navigator.clipboard.writeText(l) : Promise.reject()).then(() => { cp.textContent = "Copied"; }, () => prompt("Invite link:", l)); });
         inv.append(cp);
       }
-      E.main.append(field("Invite", inv, "Friends join with the code or the link. Keep this tab open while you host."));
+      E.main.append(field("Invite a friend", inv));
     }
+    // the mode: the host's choice
+    const mode = h("div", "lx-seg"); mode.setAttribute("role", "radiogroup"); mode.setAttribute("aria-label", "Mode");
+    for (const [k, l] of [["versus", "Versus"], ["coop", "Co-op mission"]]) {
+      const on = (co ? "coop" : "versus") === k, b = button(l, "", () => { if (!on && host) send({ t: "mode", mode: k }); });
+      b.setAttribute("role", "radio"); b.setAttribute("aria-checked", String(on)); b.disabled = !host && !on; mode.append(b);
+    }
+    E.main.append(field("Mode", mode));
     // the commanders
     const seats = h("div", "lx-seats"); seats.setAttribute("role", "list");
+    const chosen = r.slots.map((s) => (s.colorSet ? s.color : null));
     r.slots.forEach((s, i) => {
       const mine = s.cid === r.you, edit = mine || (s.ai && host);
-      const row = h("div", "lx-seat"); row.setAttribute("role", "listitem"); row.style.setProperty("--c", COLORS[i]);
+      const row = h("div", "lx-seat"); row.setAttribute("role", "listitem"); row.style.setProperty("--c", colorOf(s, i));
       const nm = h("div", "lx-nm"); nm.append(h("b", null, s.name));
       if (s.cid === r.host) nm.append(h("span", "lx-tag", "Host"));
       if (mine) nm.append(h("span", "lx-tag", "You"));
       if (s.ai) nm.append(h("span", "lx-tag dim", "Automaton"));
+      // the colours: its own ringed; one another seat has chosen is taken
+      const sw = h("div", "lx-sw"); sw.setAttribute("role", "radiogroup"); sw.setAttribute("aria-label", "Colour");
+      COLORS.forEach((c, k) => {
+        const taken = chosen.some((q, j) => j !== i && q === k), b = h("button"); b.type = "button"; b.style.setProperty("--s", c);
+        b.setAttribute("role", "radio"); b.setAttribute("aria-checked", String(s.color === k)); b.title = CNAMES[k] + (taken ? " (taken)" : ""); b.setAttribute("aria-label", CNAMES[k]);
+        b.disabled = !edit || taken; if (edit && !taken) b.onclick = () => send({ t: "color", i, color: k });
+        sw.append(b);
+      });
+      nm.append(sw);
+      if (s.ai && host) { const x = button("✕", "lx-x", () => send({ t: "kick", i })); x.title = x.ariaLabel = "Remove " + s.name; nm.append(x); }
       const cfg = h("div", "lx-cfg");
       const fa = s.faction || "concord";
       cfg.append(edit ? select("Faction", Object.entries(FA), fa, (v) => send({ t: "faction", i, faction: v })) : h("span", "lx-dim", FA[fa] || fa));
+      if (s.ai) cfg.append(host ? select("Automaton skill", Object.entries(LV), s.level || "normal", (v) => send({ t: "aiLevel", i, level: v })) : h("span", "lx-dim", LV[s.level || "normal"]));
+      else if (mine) { const o = []; for (let v = 0; v <= 50; v += 5) o.push([String(v), v ? `−${v}% health` : "No handicap"]); cfg.append(select("Handicap: your units have this much less health", o, s.hc || 0, (v) => send({ t: "handicap", i, hc: Number(v) }))); }
+      else cfg.append(h("span", "lx-dim", s.hc ? `Handicap −${s.hc}%` : ""));
       if (!co && r.mapTeams) cfg.append(h("span", "lx-dim", "Team " + (r.mapTeams[i] + 1)));
       else if (!co && r.slots.length > 2) {
         const opts = [["", "No team"]]; for (let k = 0; k < starts; k++) opts.push([String(k), "Team " + (k + 1)]);
         cfg.append(edit ? select("Allies share vision and win together", opts, s.team == null ? "" : s.team, (v) => send({ t: "team", i, team: v === "" ? null : Number(v) })) : h("span", "lx-dim", s.team == null ? "No team" : "Team " + (s.team + 1)));
       }
-      if (s.ai) cfg.append(host ? select("Automaton skill", Object.entries(LV), s.level || "normal", (v) => send({ t: "aiLevel", i, level: v })) : h("span", "lx-dim", LV[s.level || "normal"]));
-      else if (mine) { const o = []; for (let v = 0; v <= 50; v += 5) o.push([String(v), v ? `−${v}% health` : "No handicap"]); cfg.append(select("Handicap: your units have this much less health", o, s.hc || 0, (v) => send({ t: "handicap", i, hc: Number(v) }))); }
-      else cfg.append(h("span", "lx-dim", s.hc ? `Handicap −${s.hc}%` : ""));
-      if (s.ai && host) { const x = button("✕", "lx-x", () => send({ t: "kick", i })); x.title = x.ariaLabel = "Remove " + s.name; cfg.append(x); }
       row.append(nm, cfg); seats.append(row);
     });
     if (co && r.slots.length < co.seats) { const row = h("div", "lx-seat open"); row.append(h("div", "lx-nm", "Open seat"), h("div", "lx-dim", "A friend can join it; or begin, and an automaton takes it.")); seats.append(row); }
@@ -419,11 +438,11 @@ const LAUNCH = (() => {
     add.disabled = r.slots.length >= (co ? co.seats : 6);
     E.main.append(field("Commanders", seats));
     if (host) E.main.append(add);
-    // the map (versus) or the mission (co-op), with its picture
+    // the map (versus) or the mission (co-op), with its picture, large
     E.side.textContent = "";
-    const cv = h("canvas", "lx-map"); cv.width = cv.height = 300;
-    if (r.preview) { try { R.mapPreview(cv, r.preview, { colors: COLORS, owner: mapOwners(r), tracks: co && co.tracks, roads: co && co.roads, marks: co && co.marks }); cv.onclick = () => showMapBig(room); cv.title = "Click for a larger map"; } catch (e) { console.warn(e); } }
-    else { const g = cv.getContext("2d"); g.fillStyle = "#1c1e24"; g.fillRect(0, 0, 300, 300); g.fillStyle = "rgba(236,230,218,0.7)"; g.font = "italic 30px 'Noto Serif Display', serif"; g.textAlign = "center"; g.fillText("Uncharted", 150, 150); g.font = "14px 'Fira Sans', sans-serif"; g.fillText("the land is unknown until scouted", 150, 176); }
+    const cv = h("canvas", "lx-map"); cv.width = cv.height = 720;
+    if (r.preview) { try { R.mapPreview(cv, r.preview, { colors: r.slots.map(colorOf).concat(COLORS.slice(r.slots.length)), owner: mapOwners(r), tracks: co && co.tracks, roads: co && co.roads, marks: co && co.marks }); cv.onclick = () => showMapBig(room); cv.title = "Click for a larger map"; } catch (e) { console.warn(e); } }
+    else { const g = cv.getContext("2d"); g.fillStyle = "#1c1e24"; g.fillRect(0, 0, 720, 720); g.fillStyle = "rgba(236,230,218,0.7)"; g.font = "italic 72px 'Noto Serif Display', serif"; g.textAlign = "center"; g.fillText("Uncharted", 360, 360); g.font = "32px 'Fira Sans', sans-serif"; g.fillText("a new land each battle", 360, 420); }
     E.side.append(cv);
     if (co) {
       if (host && co.missions && co.missions.length > 1) E.side.append(field("Mission", select("Mission", co.missions.map(([id, title]) => [id, title]), co.mission, (v) => send({ t: "mission", id: v }))));
@@ -434,20 +453,21 @@ const LAUNCH = (() => {
       E.side.append(gp);
       const ul = h("ul", "lx-brief"); (co.brief || []).forEach((b) => ul.append(h("li", null, b))); E.side.append(ul);
     } else if (cur) {
-      const kind = cur.teams ? "2 v 2" : cur.players === 2 ? "1 v 1" : cur.fixed ? cur.players + " players" : "up to " + cur.players;
+      const kind = cur.teams ? "2 v 2" : cur.players === 2 ? "1 v 1" : cur.fixed ? cur.players + " players" : "up to " + cur.players + " players";
       if (host) {
         const sel = select("Map", r.maps.map((mp) => [mp.id, `${mp.name} (${mp.teams ? "2 v 2" : mp.players === 2 ? "1 v 1" : mp.fixed ? mp.players + " players" : "up to " + mp.players})`]), r.map, (v) => send({ t: "map", id: v }));
         [...sel.options].forEach((o, k) => { if (r.maps[k].players < r.slots.length) o.disabled = true; });
         E.side.append(field("Map", sel));
-      } else E.side.append(h("h3", "lx-mtitle", cur.name), h("div", "lx-dim", kind));
-      E.side.append(h("p", "lx-dim lx-mdesc", cur.desc + (cur.fixed ? "" : " A fresh map each game.")));
+      } else E.side.append(h("h3", "lx-mtitle", cur.name));
+      E.side.append(h("div", "lx-dim", kind + " · " + cur.players + " starts"));
+      E.side.append(h("p", "lx-dim lx-mdesc", cur.desc + (cur.fixed ? "" : " A new map each battle.")));
     }
     // the footer: leave, and the host's Begin
     E.foot.textContent = "";
     E.foot.append(button("Leave", "lx-ghost", () => { leaveRoom(); home(); }));
     if (host) {
-      const go = button(co ? "Begin mission" : "Commence battle", "lx-primary", () => {
-        if (!co && r.slots.length < 2 && !armed) { armed = 1; go.textContent = "No opponent: press again to play alone"; roomSay("You have no opponent: nothing will attack you and the battle won’t end until you leave. Add an automaton for a real battle.", true); setTimeout(() => { armed = 0; if (go.isConnected) go.textContent = "Commence battle"; }, 5000); return; }
+      const go = button(co ? "Begin mission" : "Begin battle", "lx-primary", () => {
+        if (!co && r.slots.length < 2 && !armed) { armed = 1; go.textContent = "No opponent: press again to play alone"; roomSay("You have no opponent: nothing will attack you and the battle won’t end until you leave.", true); setTimeout(() => { armed = 0; if (go.isConnected) go.textContent = "Begin battle"; }, 5000); return; }
         armed = 0; send({ t: "start" });
       });
       E.foot.append(go);

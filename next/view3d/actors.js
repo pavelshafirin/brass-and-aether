@@ -647,7 +647,9 @@ export function makeActors(stage, opt = {}) {
     const x = e.extra;
     if (x && x.p != null) return 'idle';
     const q = x && Array.isArray(x.q) && x.q.length ? x.q[0] : null;
-    if (!(e.fl & 64) && !(q && !x.qw) && !(x && (x.cc || x.cv))) return 'idle';
+    // (a refit at 100 % is done: the snapshot before the kind changes is not work)
+    const cv = x && Array.isArray(x.cv) && (x.cv[1] || 0) < 100 ? x.cv : null;
+    if (!(e.fl & 64) && !(q && !x.qw) && !(x && (x.cc || cv))) return 'idle';
     return e.research || (opt.researching && opt.researching(e)) || (q && upgradesData[Array.isArray(q) ? q[0] : q]) ? 'research' : 'work';
   }
   // the attack clip, while a shot's clip plays or the aim is held (units and armed buildings alike): true if it set one
@@ -799,7 +801,9 @@ export function makeActors(stage, opt = {}) {
       if (p < 1 && C.build) { a.cClip = 'build'; a.cPhase = p; return; }
       // (a refit's progress: the snapshot's extra.cv = [into what, % done], or e.refit 0..1 where a client sets it)
       const rf = e.refit != null ? e.refit : e.extra && Array.isArray(e.extra.cv) ? (e.extra.cv[1] || 0) / 100 : null;
-      if (rf != null && rf < 1 && C.refit) { a.cClip = 'refit'; a.cPhase = rf; return; }
+      // (through the last snapshot of a refit too, the one at 100 % before the kind changes: it fell through to workOf,
+      // whose extra.cv made it 'work', and the finished building played its work clip for a frame)
+      if (rf != null && C.refit) { a.cClip = 'refit'; a.cPhase = Math.min(1, rf); return; }
       // an armed building's shot (towers): its attack clip takes precedence over work and idle while it plays
       if (p >= 1 && e.fireT && attackClip(e, a, K, C, now, (now - e.fireT) / 1000, false)) return;
       if (p >= 1 && K.instClip && instClipOf(e, a, K, C, now)) return;
@@ -906,7 +910,7 @@ export function makeActors(stage, opt = {}) {
       if (!a) a = create(e, now);
       // a kind changed in place (a tower or a factory converted, the Eyrie to the Moonlit Eyrie): the same id, a new
       // model. Its own clip, emitters, variant and muzzle state go with the old kind
-      else if (a.kindName !== e.kind) rekind(a, e);
+      else if (a.kindName !== drawKind(e)) rekind(a, e, drawKind(e));
       // (what event() noted is kept on the actor too, as the client may hand a new entity object with each snapshot)
       if (a.e !== e && a.ev) { if (e.shotT == null && a.ev.shotT != null) { e.shotX = a.ev.shotX; e.shotY = a.ev.shotY; e.shotT = a.ev.shotT; e.shotW = a.ev.shotW; e.shotAir = a.ev.shotAir; } if (e.aaT == null && a.ev.aaT != null) { e.aaT = a.ev.aaT; e.aaA = a.ev.aaA; } if (e.mainT == null && a.ev.mainT != null) e.mainT = a.ev.mainT; if (e.wT == null && a.ev.wT != null) e.wT = a.ev.wT; if (e.castT == null && a.ev.castT != null) { e.castT = a.ev.castT; e.castAb = a.ev.castAb; } }
       a.e = e; a.seen = seen; a.vanT = 0;
@@ -963,9 +967,23 @@ export function makeActors(stage, opt = {}) {
     // (already gone from the list and held by the grace: it dies now)
     if (a.vanT) { a.dead = pn; a.vanT = 0; }
   }
-  function rekind(a, e) {
-    const d = info(e.kind) || {};
-    a.kindName = e.kind; a.K = kinds.get(e.kind) || null; if (!a.K) load(e.kind);
+  // n-wing (upgrades drawn as they happen): the model an entity is drawn with. While a building converts into another
+  // kind (extra.cv = [into what, % done]) and that kind's model has a 'refit' clip, the new model is drawn from its
+  // meta.refitSwap (0..1 of the conversion; default 0) on, playing 'refit' by the conversion's progress: its phase 0
+  // looks like the old building (or the moment at which the old model's own 'refit' clip hands over, both hidden under
+  // the same scaffold and sheeting or husk), its phase 1 like its own idle, so the building changes kind without a jump.
+  // Until the new model is baked, or before the swap, the old one is drawn (with its own 'refit' clip, if any).
+  function drawKind(e) {
+    const cv = e.extra && e.extra.cv;
+    if (!Array.isArray(cv) || !(e.isBld || isBld(e.kind)) || e.extra.p != null) return e.kind;
+    const to = cv[0], KT = kinds.get(to);
+    if (!KT) { load(to); return e.kind; }
+    const C = KT.kind.clips, m = KT.kind.meta || {};
+    return C && C.refit && (cv[1] || 0) / 100 >= (m.refitSwap || 0) ? to : e.kind;
+  }
+  function rekind(a, e, kind = e.kind) {
+    const d = info(kind) || {};
+    a.kindName = kind; a.K = kinds.get(kind) || null; if (!a.K) load(kind);
     a.bld = !!e.isBld || isBld(e.kind); airState(a, e, d); a.cd = d.cd || 1;
     if (a.fxH && FXL) for (const h of a.fxH) FXL.emitters.remove(h);
     a.fxH = null; a.st = null; a.clip = null; a.prev = null; a.cClip = 'idle'; a.cPhase = 0; a.evClip = null; a.seqName = null; a.seqSeg = 0;
@@ -989,6 +1007,8 @@ export function makeActors(stage, opt = {}) {
     return !!vis;
   }
   const recent = new Map();        // id -> { a, t }: actors removed without a death, for a late 'die' (REVIVE_FOR)
+  let progN = -1;                   // the renderer's program count last frame: see-through programs warmed again on a change (update)
+  let warmAt = null;                // [x, y, z]: the next update draws every kind in every role there once (warm)
   function remove(a, vanished) {
     if (vanished && !a.dead) { const pn = performance.now(); recent.set(a.id, { a, t: pn }); if (recent.size > 64) for (const [id, r] of recent) if (pn - r.t > REVIVE_FOR * 1000) recent.delete(id); }
     const last = list.pop();
@@ -1105,7 +1125,11 @@ export function makeActors(stage, opt = {}) {
           // it then lies as its own wreck until its sink)
           if (D.collapse) a.collK = clamp01((el - D.collapse[0]) / D.collapse[1]);
           if (D.fade) a.op = 1 - clamp01((el - tm[0]) / tm[1]);
-          else if (D.sink) a.sinkY = clamp01((el - tm[0]) / tm[1]) * (kd.bound.size.y * K.ds + 0.1);
+          else if (D.sink) {
+            a.sinkY = clamp01((el - tm[0]) / tm[1]) * (kd.bound.size.y * K.ds + 0.1);
+            // (a fallen building settles into the ground and fades as it goes: fadeSink)
+            if (D.fadeSink) a.op = 1 - clamp01((el - tm[0] - tm[1] * 0.35) / (tm[1] * 0.65));
+          }
           else if (D.fall) {                       // falls to the ground, lies there as a wreck, sinks over its last 3 s
             // (a flyer whose own death clip falls its flying height, meta.fly, is carried down by the clip: its
             // origin stays where the clip starts (see dying, below), else it would fall twice and end under the ground)
@@ -1325,6 +1349,30 @@ export function makeActors(stage, opt = {}) {
     }
     let t5 = performance.now(); acc.fill += t5 - t4;
 
+    // A kind's see-through programs (rig.js role 'see': a body fading out, a cloaked unit) compiled as soon as its
+    // model is in, with one instance far under the ground for a frame. Left to the first fade, the compile fell in
+    // the first fight, and on a busy machine that one render held the page for seconds (dev/deaths3d.js saw 4 to
+    // 43 s), the deaths under way lost in the freeze. (The programs are shared between kinds: only the first costs.)
+    // Whenever the renderer has made new programs, every kind is warmed again: a change of the lights or the quality
+    // tier makes all of them anew, and the see-through ones would otherwise wait for the next fade.
+    const pN = (stage.renderer.info.programs || []).length, again = pN !== progN; progN = pN;
+    for (const K of kinds.values()) if (!K.seeWarm || again) {
+      K.seeWarm = true;
+      if (!K.see) { K.see = [0, 1, 2].map((l) => RIG.makeBatch(K.kind, l, 'see', 4)); for (const b of K.see) root.add(b.group); }
+      K.see[0].push(0, -1e4, 0, 0, 0, 0, 0, 0, team(0), 0, 1, 0, 0, 0, null);
+    }
+    // The battle's warm-up (index.js warmUp, behind the loading screen): one instance of every kind loaded, in every
+    // role (drawn, shadow, see-through, placement ghost) at every level of detail, at warmAt, for one frame, so the
+    // renderer compiles every program the roster can ask for before the clock starts and none in play.
+    if (warmAt) {
+      const [wx, wy, wz] = warmAt; warmAt = null;
+      for (const K of kinds.values()) {
+        if (!K.see) { K.see = [0, 1, 2].map((l) => RIG.makeBatch(K.kind, l, 'see', 4)); for (const b of K.see) root.add(b.group); }
+        if (!K.ghost && K.kind.meta && K.kind.meta.kind === 'building') { K.ghost = [0, 1, 2].map((l) => RIG.makeBatch(K.kind, l, 'ghost', 1)); for (const b of K.ghost) root.add(b.group); }
+        for (const bs of [K.main, K.shad, K.see, K.ghost]) if (bs) for (const b of bs) b.push(wx, wy, wz, 0, 0, 0, 0, 0, bs === K.ghost ? PLACE_OK : team(0), bs === K.see ? 0.5 : 1, 1, 0, 0, 0, null);
+        K.seeWarm = true;
+      }
+    }
     let tris = 0, calls = 0, sTris = 0, sCalls = 0;
     for (const K of kinds.values()) {
       for (const b of K.main) { b.end(); if (b.count) { tris += b.tris * b.count; calls += b.meshes.length; } }
@@ -1487,7 +1535,7 @@ export function makeActors(stage, opt = {}) {
   // Model emitter types map to fx kinds; 'fairy' (a list of points) becomes motes at up to FAIRY_MAX of them,
   // 'fireflies' (an area) fireflies over its radius; 'burst' ({ every, for }) switches the emitter on for `for` s of
   // every `every`; 'night' ones run only after dusk; 'team' tints the colour toward the owner's.
-  const FX_KIND = { smoke: 'chimney', steam: 'steam', sparks: 'sparks', dust: 'dust', fire: 'fire', embers: 'embers', motes: 'motes', fireflies: 'fireflies', fairy: 'motes', torch: 'torch', furnace: 'furnace', exhaust: 'exhaust', steamjet: 'steamjet', hurtsmoke: 'hurtsmoke' };
+  const FX_KIND = { smoke: 'chimney', steam: 'steam', sparks: 'sparks', dust: 'dust', fire: 'fire', embers: 'embers', motes: 'motes', fireflies: 'fireflies', fairy: 'motes', torch: 'torch', furnace: 'furnace', exhaust: 'exhaust', steamjet: 'steamjet', hurtsmoke: 'hurtsmoke', plume: 'smoke' };   // (n-wing: 'plume', a dense dark working plume, fx.js's smoke)
   function fxEmitters(a, K) {
     const hs = [];
     for (const E of K.emitters) {
@@ -1557,7 +1605,11 @@ export function makeActors(stage, opt = {}) {
       // the muzzle of the weapon (model emitters of type 'muzzle' or when 'shot'; several barrels take turns)
       // (the muzzles tagged with the shot's weapon, `weapon` on the emitter: the Landship's cannon, flame and
       // autocannon, the Dreadnought's cannon and mg; all of them when none match; barrels of one weapon take turns)
-      muzzle(id, w) {
+      // (tx, tz: where the shot goes, tiles. Muzzles of one weapon that point different ways, the Landship's two
+      // flame sponsons, one to each flank, do not take turns: the shot leaves from the one on the target's side, the
+      // nearest to it. Taking turns, every other jet left from the far flank, through the hull, and with one target
+      // only one side's flame ever looked right)
+      muzzle(id, w, tx, tz) {
         const a = actors.get(id); if (!a || !a.K || !a.clip) return null;
         // (no muzzle emitters: the model's socket named 'muzzle', if it has one: the Dragon's mouth, a Boar's)
         if (!a.K.muzzles.length) { const S = a.K.kind.sockets && a.K.kind.sockets.muzzle; if (!S) return null; const v = bonePoint(a.K.kind, a.frame, S.b, S.pos, a.x, a.y, a.z, a.yaw, a.ch, new THREE.Vector3()); return [v.x, v.y, v.z]; }
@@ -1565,6 +1617,17 @@ export function makeActors(stage, opt = {}) {
         let set = wn ? (K.muzW || (K.muzW = new Map())).get(wn) : null;
         if (wn && !set) { set = all.filter((m) => m.weapon === wn); if (!set.length) set = all; K.muzW.set(wn, set); }
         if (!set) set = all;
+        // (pointing apart, or set far apart on the hull: not barrels of one gun)
+        if (set.spread === undefined) set.spread = set.some((p) => set.some((q) => (p.dir && q.dir && p.dir[0] * q.dir[0] + p.dir[1] * q.dir[1] + p.dir[2] * q.dir[2] < 0.3)
+          || (p.pos && q.pos && Math.hypot(p.pos[0] - q.pos[0], p.pos[2] - q.pos[2]) > 0.8)));
+        if (set.spread && tx != null) {
+          let best = null, bd = 1e9;
+          for (const M of set) {
+            const v = bonePoint(a.K.kind, a.frame, M.b, M.pos, a.x, a.y, a.z, a.yaw, a.ch, new THREE.Vector3()), d = Math.hypot(v.x - tx, v.z - tz);
+            if (d < bd) { bd = d; best = v; }
+          }
+          return [best.x, best.y, best.z];
+        }
         const mi = a.muzI || (a.muzI = {}), key = set === all ? '' : wn, i = mi[key] = (mi[key] || 0) + 1;
         const M = set[(i - 1) % set.length];
         const v = bonePoint(a.K.kind, a.frame, M.b, M.pos, a.x, a.y, a.z, a.yaw, a.ch, new THREE.Vector3());
@@ -1676,24 +1739,28 @@ export function makeActors(stage, opt = {}) {
     }
   }
   // audit(): per game kind, the instances pushed to its batches this frame and those the GPU draws (they must be
-  // equal: an instance pushed but not drawn shows its ring and bar with no figure), and its actors in view
+  // equal: an instance pushed but not drawn shows its ring and bar with no figure), and its actors in view. The
+  // see-through batches count too (a cloaked unit, a body fading out: see, of them, the cloaked count): a kind seen
+  // only through them, a player's own cloaked Veilblades, read as having no batch at all
   function audit() {
     const out = {};
     for (const [name, K] of kinds) {
-      let pushed = 0, drawn = 0, sPushed = 0, sDrawn = 0;
+      let pushed = 0, drawn = 0, sPushed = 0, sDrawn = 0, see = 0;
       for (const b of K.main) { pushed += b.count; drawn += b.drawn; }
+      if (K.see) for (const b of K.see) { pushed += b.count; drawn += b.drawn; see += b.count; }
       for (const b of K.shad) { sPushed += b.count; sDrawn += b.drawn; }
       if (!pushed && !sPushed) continue;
       let inView = 0; for (const a of actors.values()) if (a.K === K && a.inView && !a.gone) inView++;
       // (tris: main-pass triangles drawn this frame; lods: instances at each level; lodTris: one instance's at each)
-      out[name] = { pushed, drawn, shadowPushed: sPushed, shadowDrawn: sDrawn, inView, tris: K.main.reduce((t, b) => t + b.tris * b.count, 0), shadowTris: K.shad.reduce((t, b) => t + b.tris * b.count, 0),
+      out[name] = { pushed, drawn, see, shadowPushed: sPushed, shadowDrawn: sDrawn, inView, tris: K.main.reduce((t, b) => t + b.tris * b.count, 0), shadowTris: K.shad.reduce((t, b) => t + b.tris * b.count, 0),
         lods: K.main.map((b) => b.count), lodTris: K.main.map((b) => b.tris) };
     }
     return out;
   }
   // the kinds of the actors now known that are still on their way (the game page's loading screen waits for them)
   function waiting() { const w = new Set(); for (const a of list) if (!a.K && !a.dead) w.add(a.kindName); return w; }
-  return { sync, update, preload, event, hero, stats, resetSplit, dispose, socket, died, fxCtx, audit, waiting, actor: (id) => actors.get(id) || null, quality: q, kinds, root };
+  return { sync, update, preload, event, hero, stats, resetSplit, dispose, socket, died, fxCtx, audit, waiting, actor: (id) => actors.get(id) || null, quality: q, kinds, root,
+    warm: (x, y, z) => { warmAt = [x, y, z]; } };
 }
 const WRECK_BURN = 1.5;
 const clamp01 = (v) => (v < 0 ? 0 : v > 1 ? 1 : v);
@@ -1852,6 +1919,7 @@ export function fxPreview(scene, o = {}) {
         if (L.when === 'shot') { if (sinceShot > 0.06) continue; }   // (whatever clip plays: a tower without an attack clip flashes too)
         else if (L.when === 'work' && state !== 'work' && state !== 'research') continue;
         else if (L.when === 'research' && state !== 'research') continue;
+        else if (L.when === 'cast' && !(inst && inst.cClip && inst.cClip.startsWith('cast'))) continue;   // (a caster's flare while the cast plays)
         const sk = inst ? lightStrength(L, kind, inst, frame, gateUp) : 1;
         if (sk <= 0.01) continue;
         // a light on a bone that never moves: its point in the model, turned and placed (no matrices)
@@ -1883,7 +1951,9 @@ export function fxPreview(scene, o = {}) {
         }
       }
     },
-    end() { for (const L of [glow, puff]) { for (const a of Object.values(L.g.attributes)) a.needsUpdate = true; L.g.setDrawRange(0, L.n); L.p.visible = L.n > 0; } },
+    // (only the sprites laid this frame go up: the whole buffers, 4096 glows and 16384 puffs, were 640 kB sent to the
+    // GPU every frame even with no puffs at all, two thirds of all the game's buffer uploads: dev/hitch3d.js)
+    end() { for (const L of [glow, puff]) { if (L.n) for (const a of Object.values(L.g.attributes)) { a.clearUpdateRanges(); a.addUpdateRange(0, L.n * a.itemSize); a.needsUpdate = true; } L.g.setDrawRange(0, L.n); L.p.visible = L.n > 0; } },
     // px per world unit at distance 1 (the stage's height over 2 tan(fov / 2)), so sprite sizes are in tiles
     setScale(px) { glow.p.material.uniforms.uScale.value = px; puff.p.material.uniforms.uScale.value = px; },
     dispose() { for (const L of [glow, puff]) { scene.remove(L.p); L.g.dispose(); L.p.material.dispose(); } },

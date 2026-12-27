@@ -361,7 +361,10 @@ function buildDeciduous(S, R, H, lod, th, kind, variant) {
   const cr = crownOf(spots), atlas = leafAtlas(S.leaf);
   // a tint per tree (autumn trees turn at their own pace; the others vary a little in green)
   const autumnTint = [[1.08, 1.0, 0.9], [1.0, 0.86, 0.8], [1.1, 1.08, 0.86], [0.95, 0.78, 0.78]][variant % 4];
-  const tint = kind === 'autumn_oak' ? autumnTint : kind === 'crimson' ? [[1, 1, 1], [0.8, 0.74, 0.76], [1.12, 0.96, 0.88], [0.68, 0.66, 0.7]][variant % 4] : [[1, 1, 1], [1.04, 1.02, 0.94], [0.94, 0.98, 0.98], [1.02, 1.0, 0.92]][variant % 4];
+  // (the volcanic ashwood mostly scorched dark, one variant in four ember-bright: scenery.js plants that one sparingly,
+  // as an accent; even reds read from above as one flat red mass)
+  const crimsonTint = th === 'volcanic' ? [[0.78, 0.68, 0.66], [0.6, 0.5, 0.5], [1.3, 1.0, 0.72], [0.5, 0.46, 0.5]] : [[1, 1, 1], [0.8, 0.74, 0.76], [1.12, 0.96, 0.88], [0.68, 0.66, 0.7]];
+  const tint = kind === 'autumn_oak' ? autumnTint : kind === 'crimson' ? crimsonTint[variant % 4] : [[1, 1, 1], [1.04, 1.02, 0.94], [0.94, 0.98, 0.98], [1.02, 1.0, 0.92]][variant % 4];
   const lm = leafMat(atlas, S.leaf, th, { rough: kind === 'blossom' ? 0.65 : 0.75 });
   // thin the inside and the underside, where no leaf would get the light
   if (S.flatTop) for (let i = spots.length - 1; i >= 0; i--) if (spots[i].p.y < H * 0.62) spots.splice(i, 1);

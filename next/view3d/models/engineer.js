@@ -165,12 +165,14 @@ export function build(K, { lod, options = {} }) {
   // jaw open to +x, the knurled screw, the hammer poll behind) in plain boxes: the library's bevelled one is 416 / 400
   // / 64 triangles, two fifths of this figure's LOD 1
   {
-    const iron = m.dark, L = 0.34 * PS, z0 = -0.025 * PS, W = (o) => Object.assign({ bone: 'tool_wrench', label: 'wrench' }, o);
+    // (26 Dec: the handle bright steel, not dark iron, and the head polished: dark on his dark coat, the wrench did not
+    // read from the game camera; the light it catches does)
+    const iron = m.steel, head = M.brass({ rough: 0.22 }), L = 0.34 * PS, z0 = -0.025 * PS, W = (o) => Object.assign({ bone: 'tool_wrench', label: 'wrench' }, o);
     K.mesh(K.box(0.016 * PS, 0.01 * PS, L * 0.82, 0), iron, W({ pos: [0, 0, z0 + L * 0.35] }));
-    K.mesh(K.box(0.05 * PS, 0.016 * PS, 0.03 * PS, 0), brass, W({ pos: [0.006 * PS, 0, z0 + L * 0.78] }));
+    K.mesh(K.box(0.05 * PS, 0.016 * PS, 0.03 * PS, 0), head, W({ pos: [0.006 * PS, 0, z0 + L * 0.78] }));
     if (lod < 2) {
-      K.mesh(K.box(0.016 * PS, 0.016 * PS, 0.04 * PS, 0), brass, W({ pos: [0.035 * PS, 0, z0 + L * 0.8 + 0.02 * PS] }));
-      K.mesh(K.box(0.016 * PS, 0.016 * PS, 0.03 * PS, 0), brass, W({ pos: [0.035 * PS, 0, z0 + L * 0.8 - 0.035 * PS] }));
+      K.mesh(K.box(0.016 * PS, 0.016 * PS, 0.04 * PS, 0), head, W({ pos: [0.035 * PS, 0, z0 + L * 0.8 + 0.02 * PS] }));
+      K.mesh(K.box(0.016 * PS, 0.016 * PS, 0.03 * PS, 0), head, W({ pos: [0.035 * PS, 0, z0 + L * 0.8 - 0.035 * PS] }));
       K.mesh(K.box(0.024 * PS, 0.02 * PS, 0.022 * PS, 0), iron, W({ pos: [-0.026 * PS, 0, z0 + L * 0.78] }));
     }
     if (L0) {
@@ -178,7 +180,7 @@ export function build(K, { lod, options = {} }) {
       K.mesh(K.box(0.02 * PS, 0.014 * PS, 0.07 * PS, 0), leather, W({ pos: [0, 0, z0] }));
     }
   }
-  if (lod < 2) pick(K, 'tool_pick', { m: sc });
+  if (lod < 2) pick(K, 'tool_pick', { m: sc, bright: true });
   else K.mesh(K.box(0.014 * PS, 0.16 * PS, 0.02 * PS, 0), m.dark, { bone: 'tool_pick', pos: [0, 0, 0.1 * PS], label: 'pick' });
   if (lod < 2) {
     // the welding torch: a brass body, a hose stub and a fine copper nozzle along +z (PROPS.torch: nozzle at 0.12)
@@ -230,4 +232,9 @@ export function pose(P, clip, phase) {
   const ev = H.events(rc, phase, P0), sh = new Set(ev.show || ['wrench']);
   for (const k in TOOL) show(P.B[TOOL[k]], sh.has(k));
   show(P.B.pick_belt, !sh.has('pick'));
+  // (26 Dec, the owner: weapons a bit bigger and thicker so they read) the weapon drawn larger: its bone scaled about the
+  // right hand's grip, a fifth larger all round (one hand holds the wrench, the torch and the hammer at the scaling's centre)
+  if (P.B.prop_R) P.B.prop_R.scale.set(1.22, 1.22, 1.22);
+  // and the pick, two-handed on the gun bone, a fifth thicker with its length kept (the sack on that bone left alone)
+  { const b = P.B.tool_pick; if (b && b.scale.x > 0.5) b.scale.set(1.2, 1.2, 1); }
 }

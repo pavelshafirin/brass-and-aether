@@ -4,6 +4,8 @@
 // watched frame by frame: whether there was a model to die (the actor existed or was brought back), how far its
 // death clip got (cPhase of death / deathLanded / sink) or, for a model without one, whether it stayed for the effects
 // layer's timing. Exit code 1 if any death in sight popped (its model gone before its death played to the end).
+// A death during which the page drew no frame for over a second (the headless browser waits on a shared graphics
+// card) cannot be judged and is counted apart; more than a quarter of them so is a failure too.
 //   node dev/deaths3d.js [--base http://localhost:8311/] [--port 9481] [--secs 70] [--shots dir] [--late-die ms]
 // --late-die: the 3D view gets each 'die' event that many ms late (after its entity has left the list), as when a
 // kill lands between ticks or a message is split: the view must still play the death (VANISH_GRACE, revival).
@@ -30,11 +32,18 @@ const { startGame } = require(path.join(__dirname, "play.js"));
       const late = ${late}, e1 = M.event;
       M.event = function (e) { if (e[0] !== 'die') return e1.call(M, e); if (late) setTimeout(() => handle(e), late); else handle(e); };
       const handle = (e) => { const r = e1.call(M, e);
-        if (e[0] === 'die' && (isVisible(e[3], e[4]) || e[5] === G.me)) DW.set(e[1], { id: e[1], kind: e[2], bld: !!D.buildings[e[2]], owner: e[5], t: performance.now(), had: !!A.actor(e[1]), left: LEFT.get(e[1]) || null, dieK: MSG.k, dieN: MSG.n, loaded: !!(A.actor(e[1]) && A.actor(e[1]).K), clips: {}, max: 0, dur: 0, lastT: 0, timing: null, end: 0 });
+        if (e[0] === 'die' && (isVisible(e[3], e[4]) || e[5] === G.me)) DW.set(e[1], { id: e[1], kind: e[2], bld: !!D.buildings[e[2]], owner: e[5], t: performance.now(), had: !!A.actor(e[1]), left: LEFT.get(e[1]) || null, dieK: MSG.k, dieN: MSG.n, loaded: !!(A.actor(e[1]) && A.actor(e[1]).K), clips: {}, max: 0, dur: 0, lastT: 0, timing: null, end: 0, gap: 0, off: 0 });
         return r; };
+      // (FG: the page's frames, for its stalls: a frame drawn more than a second after the one before)
+      window.FG = { n: 0, last: 0, max: 0, stalls: 0 };
       const u0 = A.update; A.update = function () { const r = u0.apply(this, arguments); const pn = performance.now();
+        if (FG.last) { const g = pn - FG.last; FG.max = Math.max(FG.max, g); if (g > 1000) FG.stalls++; } FG.last = pn; FG.n++;
         for (const w of DW.values()) { if (w.end) continue; const x = A.actor(w.id);
+          // (gap: the longest the page went without a frame while this death played; off: frames with the actor out
+          // of the camera's and the sun's view, when the actor layer does not work out its clip and phase)
+          if (w.lastT) w.gap = Math.max(w.gap, pn - w.lastT);
           if (!x) { w.end = pn; continue; }
+          if (!x.inView && !x.inShadow) w.off++;
           w.lastT = pn; if (x.death) w.timing = x.death; if (x.cClip) w.clips[x.cClip] = 1;
           if (/^(death|deathLanded|sink)$/.test(x.cClip)) { w.max = Math.max(w.max, x.cPhase); w.dur = x.K ? x.K.kind.clips[x.cClip].dur : 0; } }
         return r; }; return 1;`);
@@ -65,8 +74,13 @@ const { startGame } = require(path.join(__dirname, "play.js"));
       for (const [k, n] of [['rocketeer', 10], ['mortar', 4]]) cmd({ c: 'dev', spawn: k, n, owner: foe, x: cx + 260, y: cy - 60 });
       return { cx, cy, bs: bs.length };`);
     console.log("fight", JSON.stringify(fight));
-    // the enemy siege attacks the buildings (as their side: attack-move by the dev seat's command is refused for
-    // units not ours, so they are left to their own targeting, standing in range of the buildings)
+    // The computer player pulls its units out of a fight it judges lost, and this one it would: so it stands down
+    // (dev: ai false) and its units here are sent in as their own side (dev: as), attack-move onto the buildings.
+    await b.wait(1500);
+    const sent = await ev(`const foe = 1 - G.me; cmd({ c: 'dev', ai: false });
+      const ids = [...G.ents.values()].filter((e) => e.owner === foe && !e.isBld && !e.isRes && Math.hypot(e.x - CX[0], e.y - CX[1]) < 700).map((e) => e.id);
+      cmd({ c: 'dev', as: foe, cmd: { c: 'amove', ids, x: CX[0], y: CX[1] } }); return ids.length;`);
+    console.log("sent in", sent);
     const shotWant = o.shots ? { machine: /^(ironclad|walker)$/, soldier: /^(rifleman|archer|sentinel|rocketeer)$/, beast: /^(wolf|boar)$/, flyer: /^(gyro)$/, building: /^(tenement|watchtower)$/ } : {};
     const taken = new Set(), t0 = Date.now();
     while (Date.now() - t0 < secs * 1000) {
@@ -90,23 +104,32 @@ const { startGame } = require(path.join(__dirname, "play.js"));
     }
     await b.wait(4000);
     const W = await ev(`return [...DW.values()];`);
-    const by = {};
+    const by = {}; let stalled = 0;
+    const fg = await ev(`return FG;`);
+    console.log(`page frames: ${fg.n}, the longest ${Math.round(fg.max)} ms, stalls over 1 s: ${fg.stalls}`);
     for (const w of W) {
       // played to the end: the death clip reached its end, or (none) the model stayed while the effects layer's
       // timing ran (a fade, sink or fall), or at least the clip-less hold of a second
       const tm = w.timing, need = tm ? ((tm.fade || tm.sink || tm.fall || [0, 0])[0] + Math.min(1.5, (tm.fade || tm.sink || tm.fall || [0, 0])[1])) : 1;
-      const life = ((w.end || w.lastT) - w.t) / 1000, ok = w.dur ? w.max >= 0.97 : life >= Math.min(need, 1.5) - 0.05;
-      const r = by[w.kind] || (by[w.kind] = { n: 0, ok: 0, popped: [], unloaded: 0 }); r.n++;
+      // (a death clip whose phase was not followed to the end because the model was off screen part of the time
+      // played to the end if the model was kept for the clip's whole length)
+      const life = ((w.end || w.lastT) - w.t) / 1000, ok = w.dur ? w.max >= 0.97 || (w.off > 0 && life >= w.dur * 0.97) : life >= Math.min(need, 1.5) - 0.05;
+      const r = by[w.kind] || (by[w.kind] = { n: 0, ok: 0, popped: [], unloaded: 0, stalled: 0 }); r.n++;
       // (a kind whose model had not finished loading when it died had no figure to lose: counted apart)
       if (w.had && !w.loaded) { r.unloaded++; continue; }
-      if (ok) r.ok++; else { r.popped.push({ id: w.id, had: w.had, left: w.left && { msgsBefore: w.dieN - w.left.n, ticksBefore: w.dieK - w.left.k, delta: w.left.d, rm: w.left.rm }, clips: Object.keys(w.clips), phase: +w.max.toFixed(2), life: +life.toFixed(2), timing: tm }); bad++; }
+      // (nor can a death be judged while the page drew nothing for over a second: the first frame after such a
+      // stall rightly shows the death as far as it has got, or over. The headless browser shares the machine's
+      // graphics card with others, and stalls of several seconds happen there; counted apart, and too many fail)
+      if (!ok && w.gap > 1000) { r.stalled++; stalled++; continue; }
+      if (ok) r.ok++; else { r.popped.push({ id: w.id, had: w.had, left: w.left && { msgsBefore: w.dieN - w.left.n, ticksBefore: w.dieK - w.left.k, delta: w.left.d, rm: w.left.rm }, clips: Object.keys(w.clips), phase: +w.max.toFixed(2), off: w.off, gap: Math.round(w.gap), life: +life.toFixed(2), timing: tm }); bad++; }
     }
     // where entity and event came apart: the 'die' came in a later message than the one that removed the entity
     const split = W.filter((w) => w.left && w.dieN > w.left.n);
     console.log(`'die' after the message that removed its entity: ${split.length} of ${W.length}` + (split.length ? ` (messages later: ${[...new Set(split.map((w) => w.dieN - w.left.n))].join(",")}; ticks later: ${[...new Set(split.map((w) => w.dieK - w.left.k))].join(",")}; removed by a delta: ${split.filter((w) => w.left.d).length}, listed in m.rm: ${split.filter((w) => w.left.rm).length})` : ""));
     let units = 0, blds = 0; for (const w of W) if (w.bld) blds++; else units++;
     console.log(`deaths in sight: ${units} units, ${blds} buildings`);
-    for (const [k, r] of Object.entries(by).sort()) console.log(`  ${k.padEnd(12)} ${r.ok}/${r.n - r.unloaded}` + (r.unloaded ? ` (${r.unloaded} more died before its model had loaded)` : "") + (r.popped.length ? "  POPPED " + JSON.stringify(r.popped) : ""));
+    for (const [k, r] of Object.entries(by).sort()) console.log(`  ${k.padEnd(12)} ${r.ok}/${r.n - r.unloaded}` + (r.unloaded ? ` (${r.unloaded} more died before its model had loaded)` : "") + (r.stalled ? ` (${r.stalled} more not judged: the page stalled)` : "") + (r.popped.length ? "  POPPED " + JSON.stringify(r.popped) : ""));
+    if (stalled > W.length / 4) { console.log(`too many deaths not judged for the page's stalls: ${stalled} of ${W.length}`); bad++; }
     if (units < 20 || blds < 3) { console.log("too few deaths to judge (want 20 units and 3 buildings)"); bad++; }
     for (const l of b.logs) if (/error/i.test(l) && !/\[model\]/.test(l)) console.log("console: " + l.slice(0, 240));
   } catch (err) { console.log("FAILED " + err.message); for (const l of b.logs) if (/error|3D view/i.test(l)) console.log("console: " + l.slice(0, 300)); bad++; } finally { await b.close(); }

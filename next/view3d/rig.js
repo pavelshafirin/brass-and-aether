@@ -41,11 +41,35 @@ export const setTime = (t) => { SHARED.uTime.value = t; };
 export const setNight = (n) => { SHARED.uNight.value = n; };
 
 // @bake-hash off: what follows, to the next 'on', only draws; it does not change what bakeData makes (bakery.js)
+// The stage's sub-pixel camera offset this frame (stage.js TAA), in normalised device units: units take it back out,
+// so they hold still on the screen while the world under them is sampled at a new point each frame. And where the
+// 4 x 4 dither pattern starts this frame (dithered card edges and fades): moved each frame under the temporal pass,
+// which then averages the pattern into a smooth edge instead of a fixed screen-door.
+SHARED.uJit = { value: new THREE.Vector2() };
+SHARED.uDith = { value: new THREE.Vector2() };
+// (1 while the pass is on: units then mark their pixels for it, below; other stages, the menu's, never see the mark)
+SHARED.uMark = { value: 0 };
+// (view3d/SMOOTH.md) the bump relief faded by uBumpBand where its texels shrink under a pixel: there its slopes,
+// taken one pixel apart, only sparkled (and under the temporal pass changed from one offset to the next)
+SHARED.uBumpBand = { value: 0.65 };
 // ---------------------------------------------------------------------------------------------- detail texture arrays
 let detVersion = -1;
 // Painted layer pixels by canvas name. view3d/bakery.js fills it from its cache before the arrays are built and saves
 // what was painted (PIXELS_NEW), so a warm page paints nothing.
 export const PIXELS = new Map(), PIXELS_NEW = new Set();
+// Once a layer is in the arrays (and saved to the cache, if it was painted), its pixels are let go (PIXELS_DONE notes
+// the name): they were 1 MB a map, four maps a layer, 200 to 300 MB of a page's memory kept for nothing, as the arrays
+// are all that draws (and all that three.js uploads again after a lost context). They are asked for again only when
+// the arrays are made anew at another size (a quality change): from the shipped layer files, or painted in a worker.
+export const PIXELS_DONE = new Set();
+export function dropPixels() {
+  const keep = new Set();
+  for (let li = detFilled; li < KIT.LAYERS.length; li++) { const L = KIT.LAYERS[li]; for (const k of ['a', 'h', 'r', 'team']) if (L[k]) keep.add(L[k]); }
+  for (let li = 0; li < Math.min(detFilled, KIT.LAYERS.length); li++) {
+    const L = KIT.LAYERS[li];
+    for (const k of ['a', 'h', 'r', 'team']) { const n = L[k]; if (n && PIXELS.has(n) && !PIXELS_NEW.has(n) && !keep.has(n)) { PIXELS.delete(n); PIXELS_DONE.add(n); } }
+  }
+}
 function pixelsOf(name) {
   if (!name) return null;
   let p = PIXELS.get(name);
@@ -71,7 +95,7 @@ function ready(L, k) {
   if (!painting.has(name)) {
     painting.set(name, 'away');
     Promise.resolve().then(() => painter({ layer: L.name, map: k, canvas: name }, registeredBy.get(name) || null)).then((px) => {
-      if (px && px.length === KIT.TS * KIT.TS * 4) { PIXELS.set(name, px); PIXELS_NEW.add(name); painting.delete(name); } else painting.set(name, 'page');
+      if (px && px.length === KIT.TS * KIT.TS * 4) { PIXELS.set(name, px); if (!px.shipped) PIXELS_NEW.add(name); painting.delete(name); } else painting.set(name, 'page');
     }, () => painting.set(name, 'page')).then(() => detailArraysSoon());
   }
   return false;
@@ -111,7 +135,7 @@ export function detailArrays() {
     for (let y = 0; y < S; y++) for (let x = 0; x < S; x++) for (let c = 0; c < 4; c++) { let t = 0; for (let dy = 0; dy < st; dy++) for (let dx = 0; dx < st; dx++) t += p[((y * st + dy) * TS + x * st + dx) * 4 + c]; q[(y * S + x) * 4 + c] = t / (st * st); }
     return q;
   };
-  const t0 = performance.now(), anew = !SHARED.uDetA.value || S !== detS || N > detCap;
+  const t0 = performance.now(), anew = !SHARED.uDetA.value || S !== detS || N > detCap || !detA;   // (!detA: let go, releaseDetail)
   if (anew) {
     // (grown by half again at least: each growth uploads the whole array, so it should happen a few times in a match,
     // not every 16 layers)
@@ -122,7 +146,7 @@ export function detailArrays() {
     const cap = Math.min(KIT.MAX_LAYERS + 1, Math.max(N + DET_ROOM, Math.ceil(N * 1.5), DET_FIRST));
     if (S !== detS || !detBufA) {
       detBufA = new ArrayBuffer(sz * (KIT.MAX_LAYERS + 1)); detBufB = new ArrayBuffer(sz * (KIT.MAX_LAYERS + 1));
-      detFilled = 0; detMean = []; detMeanAt = 0; plainB = [];
+      detFilled = 0; detMean = []; detMeanAt = 0; plainB = []; PIXELS_DONE.clear();
     }
     detA = new Uint8Array(detBufA, 0, sz * cap); detB = new Uint8Array(detBufB, 0, sz * cap); detCap = cap; detS = S;
   }
@@ -178,9 +202,26 @@ export function detailArrays() {
     for (const t of [SHARED.uDetA.value, SHARED.uDetB.value]) if (!t.userData.fresh) for (const li of meanUp) if (li >= to) t.addLayerUpdate(li);
   }
   detFilled = to; if (to >= N) detVersion = ver;
+  if (to > from) dropPixels();
   if (globalThis.BAKE_TRACE && to > from) globalThis.BAKE_TRACE.push(['detail layers ' + from + '..' + to, '', t0, performance.now() - t0]);
   return SHARED;
 }
+// The arrays' bytes on the page, let go once every layer is in them and on the GPU (index.js, after the battle's
+// warm-up): 2 MB a layer at 512 (both arrays), 370 MB for the 185 layers of a game whose sides' whole rosters are
+// loaded, kept only for three.js to upload again. Should a layer come later (a kind no roster had) or the size change,
+// the arrays are made anew (detailArrays: !detA) and every layer is asked for again, from the shipped files or the
+// cache (PIXELS_DONE cleared): its slices draw in their mean colour for those seconds. After a lost and restored
+// context the same (detailRefill, index.js). Returns the megabytes let go.
+export function releaseDetail() {
+  const A = SHARED.uDetA.value, B = SHARED.uDetB.value;
+  if (!A || !detA || detFilled < KIT.LAYERS.length || A.userData.fresh || B.userData.fresh || (A.layerUpdates && A.layerUpdates.size) || (B.layerUpdates && B.layerUpdates.size)) return 0;
+  const mb = (detFilled * detS * detS * 4 * 2) / 1048576;
+  // (the textures keep their size and layer count; their data is gone, so nothing may upload them again: detailArrays
+  // makes new ones first)
+  A.image.data = null; B.image.data = null; detA = detB = null; detBufA = detBufB = null;
+  return Math.round(mb);
+}
+export function detailRefill() { if (!detA && SHARED.uDetA.value) { detVersion = -1; detailArrays(); } }   // (new arrays with data at once, before any draw)
 // Whether every registered layer's pixels are in the arrays. The game never waits for this (a layer still being
 // painted draws plain meanwhile); a page that takes pictures must (view3d/viewer.html, base_show.html), or its first
 // pictures show people as bare, plainly coloured bodies with their clothes still to come.
@@ -510,7 +551,7 @@ export function kindFromData(D, mod, opt = {}) {
   for (const n in D.layerPix || {}) {
     const L = D.layerPix[n], i = KIT.layerIndex(n);
     if (i < 0) { const keys = KIT.layerFromPixels(n, L); for (const k of ['a', 'h', 'r', 'team']) if (keys[k]) PIXELS.set(keys[k], new Uint8ClampedArray(L[k].buffer, L[k].byteOffset, L[k].length)); }
-    else { const R = KIT.LAYERS[i]; for (const k of ['a', 'h', 'r', 'team']) if (R[k] && L[k] && !PIXELS.has(R[k])) PIXELS.set(R[k], new Uint8ClampedArray(L[k].buffer, L[k].byteOffset, L[k].length)); }   // (registered here already, by another kind's build, but not yet painted)
+    else { const R = KIT.LAYERS[i]; for (const k of ['a', 'h', 'r', 'team']) if (R[k] && L[k] && !PIXELS.has(R[k]) && !PIXELS_DONE.has(R[k])) PIXELS.set(R[k], new Uint8ClampedArray(L[k].buffer, L[k].byteOffset, L[k].length)); }   // (registered here already, by another kind's build, but not yet painted)
   }
   // layers this page still lacks were registered inside build() and could not travel: build the model's coarsest LOD
   // here once, which registers them (they are painted when the arrays are made)
@@ -1184,7 +1225,8 @@ void rigVary() {
 const GLSL_FRAG_PARS = /* glsl */`
 precision highp sampler2DArray;
 uniform sampler2DArray uDetA, uDetB;
-uniform float uTime, uNight, uDebug, uLeafy;
+uniform float uTime, uNight, uDebug, uLeafy, uUnit;
+uniform vec2 uDith; uniform float uMark, uBumpBand;
 varying vec2 vRigUv;
 varying vec4 vRigCol, vRigPbr, vRigInst;
 varying vec3 vRigEmi, vRigTeam, vRigPos;
@@ -1215,7 +1257,7 @@ float rigClipFrag(vec4 detA) {
   }
 #endif
 #ifndef RIG_SEE
-  if (vRigInst.x < 0.999 && rigBayer(gl_FragCoord.xy) > vRigInst.x) discard;
+  if (vRigInst.x < 0.999 && rigBayer(gl_FragCoord.xy + uDith) > vRigInst.x) discard;
 #endif
 #ifdef RIG_CUTOUT
   #if defined(RIG_A2C) || defined(RIG_DITHER)
@@ -1224,7 +1266,7 @@ float rigClipFrag(vec4 detA) {
       if (rigCv <= 0.0) discard;
       return rigCv;
     #else
-      if (rigCv < rigBayer(gl_FragCoord.xy + 2.0)) discard;
+      if (rigCv < rigBayer(gl_FragCoord.xy + 2.0 + uDith)) discard;
       return 1.0;
     #endif
   #else
@@ -1259,7 +1301,7 @@ function patchVertex(sh, mode) {
 function halfOf(kind) { const b = kind.bound && kind.bound.box; if (!b) return 1; const v = (x) => Math.abs(x || 0); return Math.max(v(b.min.x), v(b.max.x), v(b.min.z), v(b.max.z), 0.2) / (kind.scale || 1); }
 function uniformsFor(kind) {
   const ch = kind.channels || [], tr = new THREE.Vector3(ch.indexOf('trackL'), ch.indexOf('trackR'), (kind.meta && kind.meta.treadRate) || 1);
-  return (kind.uniforms = kind.uniforms || { uBones: { value: kind.boneTex }, uNB: { value: kind.nb }, uFS: { value: kind.layout.fs }, uHeight: { value: kind.bound.height / (kind.scale || 1) }, uHalf: { value: halfOf(kind) }, uLeafy: { value: kind.lods && kind.lods[0] && kind.lods[0].cutout ? 1 : 0 }, uScale: { value: kind.drawScale || 1 }, uTread: { value: tr }, uHit: { value: hitSlot(kind) ? 1 : 0 } });
+  return (kind.uniforms = kind.uniforms || { uBones: { value: kind.boneTex }, uNB: { value: kind.nb }, uFS: { value: kind.layout.fs }, uHeight: { value: kind.bound.height / (kind.scale || 1) }, uHalf: { value: halfOf(kind) }, uLeafy: { value: kind.lods && kind.lods[0] && kind.lods[0].cutout ? 1 : 0 }, uScale: { value: kind.drawScale || 1 }, uTread: { value: tr }, uHit: { value: hitSlot(kind) ? 1 : 0 }, uUnit: { value: kind.meta && kind.meta.kind === 'building' ? 0 : 1 } });
 }
 // the main material: variant 'opaque' | 'cutout' | 'blend'
 function rigMaterial(kind, variant) {
@@ -1277,7 +1319,12 @@ function rigMaterial(kind, variant) {
   if (variant === 'cutout') { m.defines = { RIG_CUTOUT: '' }; cutoutMode(m); CUTOUTS.add(m); }
   if (variant === 'blend') m.defines = { RIG_BLEND: '' };
   if (inside) { m.defines = { RIG_INSIDE: '' }; m.shadowSide = THREE.BackSide; }   // (shadows cast as from a one-sided material: no new acne)
+  // units move by themselves and the stage's temporal pass has no motion for them: they are drawn without its camera
+  // offset and mark their pixels so the pass takes no history there (stage.js TAA). Buildings stand still and take it.
+  const unit = !(kind.meta && kind.meta.kind === 'building');
+  if (unit) m.defines = Object.assign(m.defines || {}, { RIG_UNIT: '' });
   const U = Object.assign(uniformsFor(kind), SHARED);
+  m.userData.U = U;      // (for gpumem.js: the detail arrays and bone texture this material draws from)
   m.onBeforeCompile = (sh) => {
     Object.assign(sh.uniforms, U);
     patchVertex(sh, 'standard');
@@ -1287,6 +1334,8 @@ function rigMaterial(kind, variant) {
     // up at completion. A vertex whose normal faces away from the camera is set back a hair, so the front face wins.)
     if (inside) sh.vertexShader = sh.vertexShader.replace('#include <project_vertex>', `#include <project_vertex>
       if ((vRigInst.y < 0.999 || vRigInst.y > 1.0005) && dot(transformedNormal, mvPosition.xyz) > 0.0) gl_Position.z += 0.00006 * gl_Position.w;`);
+    if (unit) sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nuniform vec2 uJit;')
+      .replace('#include <project_vertex>', '#include <project_vertex>\n  gl_Position.xy -= uJit * gl_Position.w;');
     sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\n' + GLSL_FRAG_PARS)
       .replace('#include <map_fragment>', /* glsl */`
         vec4 rigA = texture(uDetA, vec3(vRigUv, vRigLayer));
@@ -1372,14 +1421,15 @@ function rigMaterial(kind, variant) {
         // rim, the sheen's falloff, scaled by the night (0 by day), half from the surface's own colour so dark cloth and
         // fur keep an edge too. It is a unit's outline against the ground: on a building's walls (RIG_INSIDE: the
         // buildings' opaque material) a fifth as strong and only towards full night, or a broad trunk or wall took a grey
-        // sheen at dusk
-        '{ float rigMoon = pow(1.0 - saturate(dot(normal, geometryViewDir)), 3.0) * uNight;\n#ifdef RIG_INSIDE\n rigMoon *= 0.2 * uNight;\n#endif\n reflectedLight.indirectDiffuse += vec3(0.55, 0.68, 1.0) * 0.3 * rigMoon * (0.5 + 0.5 * diffuseColor.rgb); }')
+        // sheen at dusk. (n-rig: on units 0.45, from 0.3: dark units on the volcanic maps' basalt at night)
+        '{ float rigMoon = pow(1.0 - saturate(dot(normal, geometryViewDir)), 3.0) * uNight;\n#ifdef RIG_INSIDE\n rigMoon *= 0.2 * uNight;\n#endif\n reflectedLight.indirectDiffuse += vec3(0.55, 0.68, 1.0) * (uUnit > 0.5 ? 0.45 : 0.3) * rigMoon * (0.5 + 0.5 * diffuseColor.rgb); }')
       .replace('#include <roughnessmap_fragment>', '// (weathered team paint is matter in its dull patches; a wreck (damage past 1) dull with soot)\nfloat roughnessFactor = clamp(vRigPbr.x * rigB.g + rigTm * 0.15 * (1.0 - rigWn) + 0.6 * clamp(vRigInst.z - 1.0, 0.0, 1.0), 0.04, 1.0);')
       .replace('#include <metalnessmap_fragment>', 'float metalnessFactor = vRigPbr.y * (1.0 - 0.8 * clamp(vRigInst.z - 1.0, 0.0, 1.0));')
       .replace('#include <normal_fragment_maps>', /* glsl */`
         if (vRigPbr.z > 0.0) {
-          float rigBs = vRigPbr.z * 8.0;
           vec2 dSTdx = dFdx(vRigUv), dSTdy = dFdy(vRigUv);
+          float rigFp = max(length(dSTdx), length(dSTdy)) * float(textureSize(uDetB, 0).x);
+          float rigBs = vRigPbr.z * 8.0 * (1.0 - uBumpBand * smoothstep(0.6, 2.0, rigFp));
           float Hll = rigBs * rigB.r;
           float dBx = rigBs * texture(uDetB, vec3(vRigUv + dSTdx, vRigLayer)).r - Hll;
           float dBy = rigBs * texture(uDetB, vec3(vRigUv + dSTdy, vRigLayer)).r - Hll;
@@ -1387,6 +1437,19 @@ function rigMaterial(kind, variant) {
         }`)
       .replace('#include <emissivemap_fragment>', /* glsl */`
         totalEmissiveRadiance = vRigEmi * rigA.rgb * (1.0 - clamp(vRigInst.z - 1.0, 0.0, 1.0));
+        // (the owner's paint gives back a little light of its own, more after dark: with no ring under the units any
+        // more, their side must read from the unit itself, and a dark unit must not sink into dark ground at night;
+        // none on a wreck)
+        // and a unit (not a building) has a faint rim of its owner's colour where its outline turns away from the eye:
+        // the side of a kind with little paint on it (a Wolf, a Roc, a Sprig) still shows, and at night it stands out
+        // of the dark ground
+        totalEmissiveRadiance += rigTp * rigTm * (0.06 + 0.1 * uNight) * (1.0 - clamp(vRigInst.z - 1.0, 0.0, 1.0));
+        if (uUnit > 0.5 && vRigInst.z > -0.5) {
+          float rigRimT = pow(1.0 - abs(dot(normal, normalize(vViewPosition))), 4.0);
+          // (n-rig, night readability: the night share of the rim raised from 0.1 to 0.2, measured on a night line-up of 12
+          // kinds on each map theme, where red units on the desert's red rock and dark ones on basalt sank into the ground)
+          totalEmissiveRadiance += rigTc / max(max(rigTc.r, max(rigTc.g, rigTc.b)), 1e-3) * rigRimT * (0.14 + 0.2 * uNight) * (1.0 - clamp(vRigInst.z - 1.0, 0.0, 1.0));
+        }
         // (a fallen building's lights go out: a fallen part's at once, the rest as the wreck takes its fire, by 0.1 burnt)
         if (vRigInst.y > 1.0005) totalEmissiveRadiance *= (1.0 - (vRigInst.y - 1.001) / 0.998) * (1.0 - smoothstep(0.0, 0.1, vRigInst.z - 1.0));   // (a wreck's lamps are out: a tenth left, a strong lamp, a Mite's or a Spider's eyes, still glowed red on the burnt hull)
         // (the placement ghost glows in its verdict's colour, most along its outline; its lamps stay dark)
@@ -1418,9 +1481,12 @@ function rigMaterial(kind, variant) {
           reflectedLight.indirectDiffuse *= ambientOcclusion;
           float dotNV = saturate(dot(geometryNormal, geometryViewDir));
           reflectedLight.indirectSpecular *= computeSpecularOcclusion(dotNV, ambientOcclusion, material.roughness); }`)
-      .replace('#include <opaque_fragment>', 'if (uDebug > 0.5) outgoingLight = uDebug < 1.5 ? vec3(vRigPbr.w) : rigBase;\n#include <opaque_fragment>');
+      .replace('#include <opaque_fragment>', 'if (uDebug > 0.5) outgoingLight = uDebug < 1.5 ? vec3(vRigPbr.w) : rigBase;\n#include <opaque_fragment>' +
+        // (a unit's solid parts mark the pixel for the temporal pass: alpha -4, which survives the multisampled mean
+        // of a pixel only partly covered; cut-out cards keep their alpha, which is their coverage)
+        '\n#if defined(RIG_UNIT) && !defined(RIG_CUTOUT) && !defined(RIG_BLEND)\n  gl_FragColor.a = mix(gl_FragColor.a, -4.0, uMark);\n#endif');
   };
-  m.customProgramCacheKey = () => 'ba-rig-' + variant + (inside ? '-in' : '') + (variant === 'cutout' ? '-' + CUTOUT_MODE : '');
+  m.customProgramCacheKey = () => 'ba-rig-' + variant + (inside ? '-in' : '') + (unit ? '-u' : '') + (variant === 'cutout' ? '-' + CUTOUT_MODE : '');
   return m;
 }
 // How cutout parts (leaf cards, fur, feathers, shell fur) end at their edges: 'a2c' (alpha to coverage: needs the

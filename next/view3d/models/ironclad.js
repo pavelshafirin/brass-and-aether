@@ -1,7 +1,8 @@
 // Ironclad (Brass Concord): the main battle tank. A long riveted hull on two track units, a locomotive boiler under
 // a copper hump on the engine deck feeding the engine below it, twin exhausts at the rear corners, and a domed brass
 // turret with a quick-firing cannon in a sleeve. Built on the model contract (MODELS.md) from the Concord parts
-// library (the cannon, stacks, bullseye lamps, safety valve, whistle and the commander's bust come from it).
+// library (the cannon, stacks, bullseye lamps, safety valve and whistle come from it). No crew shows outside: the
+// cupola is shut and the commander looks out through its periscope.
 //
 // How it works, as modelled: the boiler is fired from the back (the stoker's firebox door glows between the tail
 // lamps), its smoke leaves by the two exhausts in their perforated heat shields; the engine drives the toothed
@@ -76,9 +77,9 @@ const IW = TAU / meta.clips.idle.dur;
 // the hull's rock after a shot at time u (s since the shot): kicked back, one rebound, settled
 const rockAt = (u) => (u < 0 ? 0 : -0.034 * Math.exp(-u * 3.2) * Math.cos(u * 9.5) * smooth(u / 0.03));
 function state(clip, phase, o) {
-  const t = o.t || 0, s = { clip, t, ph: phase, hy: 0, hp: 0, hr: 0, rock: 0, tkick: 0, turretYaw: 0, gunP: 0, recoil: 0, cmdr: 1, lid: 1, look: 0, port: 0, caseK: -1, pen: 0, flash: 0, die: 0 };
+  const t = o.t || 0, s = { clip, t, ph: phase, hy: 0, hp: 0, hr: 0, rock: 0, tkick: 0, turretYaw: 0, gunP: 0, recoil: 0, look: 0, port: 0, caseK: -1, pen: 0, flash: 0, die: 0 };
   if (clip === 'idle') {
-    // the engine ticking over: a fine shudder (30 beats in the loop), the commander looking round, the turret drifting
+    // the engine ticking over: a fine shudder (30 beats in the loop), the commander's periscope looking round, the turret drifting
     s.hy = 0.0025 * Math.sin(t * IW * 30) + 0.002 * Math.sin(t * IW * 2);
     s.hp = 0.003 * Math.sin(t * IW * 30 + 1);
     s.turretYaw = 0.05 * Math.sin(t * IW) + 0.025 * Math.sin(t * IW * 3 + 1);
@@ -95,7 +96,7 @@ function state(clip, phase, o) {
     s.pen = p * 3; s.penK = 1;
   } else if (clip === 'attack') {
     const u = (phase - HIT) * ADUR;                      // seconds since the shot (negative: the wind-up)
-    s.cmdr = 0; s.lid = 0;                               // the commander is down and his lid shut in a fight
+    s.look = 0;                                          // in a fight the periscope looks along the gun
     s.gunP = u < 0 ? 0.012 * smooth(-u / 0.2) : 0;
     s.rock = rockAt(u);
     s.hy = u < 0 ? 0 : -0.014 * Math.exp(-u * 4) * smooth(u / 0.03);
@@ -110,7 +111,6 @@ function state(clip, phase, o) {
     s.pen = phase * TAU * 3; s.penK = u > 0 ? 1.5 * Math.exp(-u * 2) : 0;
   } else if (clip === 'death') {
     s.die = phase;
-    s.cmdr = 0; s.lid = 0;
   }
   return s;
 }
@@ -127,11 +127,8 @@ export function pose(P, clip, phase, o) {
   B['cannon.barrel'].translateZ(-GUN.travel * s.recoil);
   B.flash.scale.setScalar(Math.max(1e-4, s.flash));
   B.flash.rotation.z = (o.t || 0) * 37;
-  // the commander rises out of his cupola with the lid thrown back, or drops inside it with the lid shut
-  B.cmdr.position.y -= 0.24 * (1 - s.cmdr);
-  B.cmdr.rotation.y = s.look;
-  if (s.cmdr < 0.05) B.cmdr.scale.setScalar(1e-4);
-  B.lid.rotation.x = -1.95 * s.lid;
+  // the cupola is shut (no one shows outside): the commander looks round through the periscope in its lid
+  B.scope.rotation.y = s.look;
   // the case port and the spent case
   B.port.rotation.x = 1.2 * s.port;
   if (s.caseK >= 0) {
@@ -201,8 +198,8 @@ export function build(K, { lod }) {
   K.bone('turret', { parent: 'hull', pos: [0, DECK - HP, 0] });
   K.bone('tbody', { parent: 'turret', pos: [0, 0, -TR] });                 // rocks back on the ring's rear edge at the shot
   K.bone('gun', { parent: 'tbody', pos: [TRUN[0], TRUN[1], TRUN[2] + TR] });
-  K.bone('cmdr', { parent: 'tbody', pos: [CUP[0], 0.455, CUP[1] + TR] });
   K.bone('lid', { parent: 'tbody', pos: [CUP[0], 0.505, CUP[1] - 0.1 + TR] });
+  K.bone('scope', { parent: 'lid', pos: [0, 0.03, 0.14] });
   K.bone('port', { parent: 'tbody', pos: [0, 0.155, -TR + 0.005 + TR] });
   K.bone('case', { parent: 'tbody', pos: [0, 0.11, -0.42 + TR] });
   K.bone('pen0', { parent: 'tbody', pos: [0.27, 0.86, -0.24 + TR] });
@@ -442,7 +439,6 @@ export function build(K, { lod }) {
     if (!L2) {
       T.add(new THREE.TorusGeometry(0.1, 0.012, 4, seg(16, 6)), m.brass, { pos: [cx, 0.5, cz], rot: [PI / 2, 0, 0], uv: false });
       for (let i = 0; i < (L0 ? 6 : 4); i++) { const a = i / (L0 ? 6 : 4) * TAU + 0.5; T.add(C.cbox(K, 0.045, 0.025, 0.02, 0), m.glassDark, { pos: [cx + Math.cos(a) * 0.104, 0.45, cz + Math.sin(a) * 0.104], rot: [0, -a + PI / 2, 0] }); }
-      T.add(new THREE.CircleGeometry(0.085, seg(16, 6)), m.soot, { pos: [cx, 0.498, cz], rot: [-PI / 2, 0, 0], uv: false });
     }
     // the loader's hatch on the right, shut; the periscope in front of it; the whistle behind
     if (!L2) {
@@ -466,15 +462,19 @@ export function build(K, { lod }) {
         on('pen' + i, 'pennant').add(flat([[0, y0], [0.078, y1], [0.078, y1 - h1], [0, y0 - h0]]).rotateY(PI / 2), m.cloth, { pos: [0, -0.005, 0], uv: false, side: 'double' });
       }
     }
-    // the commander, head and shoulders out of his cupola: the library's crew figure scaled 1.5 (the engine draws the
-    // Ironclad at 0.9 and infantry at 1.5, so a man at the Rifleman's size would look a child), sunk to the shoulders
-    // so his width sits in the hatch; at every LOD since his head is a bone
-    { const T = K.THREE, CS = 1.5;
-      C.figCrew(K, 'cmdr', { name: 'cmdrF', pose: { uarmL: [0, 0, 0.12], farmL: [-0.3, 0, 0], uarmR: [0, 0, -0.12], farmR: [-0.3, 0, 0], head: [0.1, 0, 0] },
-        m: new T.Matrix4().compose(new T.Vector3(0, -0.77, 0), new T.Quaternion(), new T.Vector3(CS, CS, CS)) }); }
-    // the lid (hinged at the cupola's rear edge, thrown back when he is up)
-    on('lid', 'lid').add(K.cyl(0.095, 0.095, 0.018, seg(16, 6)), m.plate, { pos: [0, 0.009, 0.1] });
-    if (L0) on('lid', 'lid').add(C.cbox(K, 0.06, 0.012, 0.012, 0.003), m.brass, { pos: [0, 0.022, 0.13] });
+    // the cupola's lid, shut (the crew fight from inside; no one stands in the hatches): a domed armour disc on two
+    // hinge knuckles at its rear edge, a grab handle on top, and the commander's periscope through it, which turns as
+    // he looks round (bone `scope`); the lid is blown off when the tank brews up
+    { const Ld = on('lid', 'lid');
+      Ld.add(K.cyl(0.104, 0.108, 0.02, seg(16, 6)), m.plate, { pos: [0, 0.006, 0.1] });
+      if (!L2) Ld.add(new THREE.SphereGeometry(0.2, seg(16, 6), 2, 0, TAU, 0, 0.52), mCast, { pos: [0, -0.158, 0.1], uv: false });
+      if (!L2) for (const sx of [-1, 1]) Ld.add(K.cyl(0.014, 0.014, 0.034, 6), m.dark, { pos: [sx * 0.045, 0.012, -0.004], rot: [0, 0, PI / 2] });
+      if (L0) { for (const sx of [-1, 1]) Ld.rod([sx * 0.035, 0.022, 0.045], [sx * 0.035, 0.044, 0.05], 0.005, m.brass, { seg: 4 }); Ld.rod([-0.035, 0.044, 0.05], [0.035, 0.044, 0.05], 0.005, m.brass, { seg: 4 }); }
+      const Sc = on('scope', 'scope');
+      Sc.add(K.cyl(0.018, 0.02, 0.05, seg(8, 5)), m.dark, { pos: [0, 0.02, 0] });
+      Sc.add(C.cbox(K, 0.05, 0.04, 0.05, L0 ? 0.005 : 0), mCast, { pos: [0, 0.06, 0] });
+      if (!L2) Sc.add(new THREE.PlaneGeometry(0.036, 0.018), m.glassDark, { pos: [0, 0.064, 0.0255], uv: false });
+      if (L0) Sc.add(C.cbox(K, 0.056, 0.008, 0.03, 0), m.brass, { pos: [0, 0.082, 0.012] }); }
     // the spent case: brass, tumbling out of the port after the run-out
     if (!L2) on('case', 'case').add(K.cyl(0.03, 0.034, 0.16, seg(10, 5)), m.brass, { rot: [PI / 2, 0, 0] });
   }
@@ -511,5 +511,4 @@ export function build(K, { lod }) {
   K.emit('smoke', { bone: 'hull', pos: [0.1, DECK + 0.1 - HP, -0.55 - TZ], dir: [0, 1, 0], rate: { death: 1.2 }, life: 5, speed: 0.25, spread: 0.25, rise: 0.12, size: [0.3, 1.4], color: 0x1c1a18, color2: 0x5a5652, alpha: 0.6 });
   K.light({ bone: 'hull', pos: [0, 0.68 - HP, -1.06 - TZ], color: K.PAL.fire, size: 0.6, day: 0.12, night: 0.85, flicker: 0.5 });
   for (const sx of [-1, 1]) K.light({ bone: 'hull', pos: [sx * 0.38, 0.72 - HP, -1.07 - TZ], color: 0xff3020, size: 0.25, day: 0.02, night: 0.5 });
-  K.socket('commander', { bone: 'cmdr', pos: [0, 0.2, 0] });
 }

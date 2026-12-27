@@ -18,6 +18,7 @@ const V3 = THREE.Vector3;
 export const ENV = {
   uTime: { value: 0 }, uNight: { value: 0 },
   uWindDir: { value: new THREE.Vector2(0.83, 0.55) }, uWindStr: { value: 1 },
+  uBumpBand: { value: 0.65 },     // [smooth: n-prof] how much of the relief fades where it is finer than a pixel (envMat)
 };
 
 // ---- the themes (the same five the 2D painter knows: render.js THEMES). Each is graded as one palette: the ground's
@@ -189,6 +190,7 @@ export function envMat(key, p, f = {}) {
   m.name = key;
   const U = { uTime: ENV.uTime, uNight: ENV.uNight, uWindDir: ENV.uWindDir, uWindStr: ENV.uWindStr,
     uSnow: f.snowU || { value: 0 }, tBump: { value: f.bump || null }, uTri: { value: f.triScale || 0.5 }, uBumpK: { value: f.bumpK || 1 },
+    uBumpBand: ENV.uBumpBand,   // [smooth: n-prof]
     tNrm: { value: f.nrm || null }, uGlow: { value: new THREE.Vector2(f.day === undefined ? 0.3 : f.day, f.night === undefined ? 3 : f.night) },
     uStrata: { value: new THREE.Vector4(...(f.strata || [0, 0, 0, 0])) }, uSnowLo: { value: f.snowLo === undefined ? 0.45 : f.snowLo }, uImp: { value: new THREE.Vector4(...(f.imp && f.imp.length ? f.imp : [1, 1, 8, 0])) } };
   m.userData.U = U; m.userData.wind = !!f.wind; m.userData.castShadow = f.castShadow !== false;
@@ -198,7 +200,10 @@ export function envMat(key, p, f = {}) {
   m.customProgramCacheKey = () => 'env:' + defs.join(',');
   m.onBeforeCompile = (sh) => {
     Object.assign(sh.uniforms, U);
-    sh.defines = sh.defines || {}; for (const d of defs) sh.defines[d] = '';
+    // (a copy: sh.defines is the material's own object, STANDARD's, and adding to it changed the material's program
+    // key after its first compile, so the next time three.js looked again (the hour's new sky at dusk, a new kind of
+    // mesh) it compiled the same shader a second time in play: dev/hitch3d.js, every prop material at dusk)
+    sh.defines = Object.assign({}, sh.defines); for (const d of defs) sh.defines[d] = '';
     sh.vertexShader = sh.vertexShader
       .replace('#include <common>', `#include <common>
         attribute vec2 aWind; attribute vec3 aPlane; attribute vec3 aOrigin;
@@ -250,9 +255,9 @@ export function envMat(key, p, f = {}) {
         }`);
     sh.fragmentShader = sh.fragmentShader
       .replace('#include <common>', `#include <common>
-        uniform float uSnow, uTri, uBumpK, uSnowLo, uNight; uniform sampler2D tBump, tNrm; uniform vec2 uGlow; uniform vec4 uStrata;
+        uniform float uSnow, uTri, uBumpK, uSnowLo, uNight, uBumpBand; uniform sampler2D tBump, tNrm; uniform vec2 uGlow; uniform vec4 uStrata;
         varying vec3 vEWP; varying vec3 vEWN; varying float vEFade; varying mat3 vEIRot;
-        uniform vec4 uImp; varying vec3 vImpF; varying vec2 vImpUV; vec2 eIUV, eIUV2; varying float vImpSL;
+        uniform vec4 uImp; varying vec3 vImpF; varying vec2 vImpUV; vec2 eIUV, eIUV2; float eIW = 0.0; varying float vImpSL;
         ${NOISE_GLSL}
         vec3 eBump(vec3 surf_pos, vec3 surf_norm, vec2 dHdxy, float fd) {
           vec3 sX = normalize(dFdx(surf_pos)), sY = normalize(dFdy(surf_pos)), N = surf_norm;
@@ -282,8 +287,10 @@ export function envMat(key, p, f = {}) {
           // (the two views cross-faded, colour and cut-out alike. They were dithered pixel by pixel, one view or the
           // other: a fixed screen-space grain over every far tree, and in the fog of war a stipple, since a pixel the
           // dither cut out shows the ground below, fogged where the ground is rather than where the canopy is)
-          eIUV = vec2((vImpF.x + vImpUV.x) / uImp.z, vImpUV.y); eIUV2 = vec2((vImpF.y + vImpUV.x) / uImp.z, vImpUV.y);
-          diffuseColor *= mix(texture2D(map, eIUV), texture2D(map, eIUV2), vImpF.z);
+          // (over the middle half of the turn between two views only: faded all the way across, the two outlines lay
+          // over each other most of the time and far trees looked soft)
+          eIUV = vec2((vImpF.x + vImpUV.x) / uImp.z, vImpUV.y); eIUV2 = vec2((vImpF.y + vImpUV.x) / uImp.z, vImpUV.y); eIW = smoothstep(0.25, 0.75, vImpF.z);
+          diffuseColor *= mix(texture2D(map, eIUV), texture2D(map, eIUV2), eIW);
         }
         #else
         #include <map_fragment>
@@ -310,10 +317,20 @@ export function envMat(key, p, f = {}) {
         #endif`)
       .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
         #if defined(ENV_TRI) || defined(ENV_UVBUMP)
-        normal = eBump(-vViewPosition, normal, vec2(dFdx(eH), dFdy(eH)) * uBumpK, faceDirection);
+        {
+          // [smooth: n-prof] the relief faded where its texels shrink under a pixel (view3d/SMOOTH.md): its slope,
+          // taken one pixel apart, there only sparkled, and under the stage's temporal pass it changed so much from
+          // one sub-pixel offset to the next that a rock's edges never settled
+          #ifdef ENV_TRI
+          float eFp = max(length(dFdx(vEWP)), length(dFdy(vEWP))) * uTri * float(textureSize(tBump, 0).x);
+          #else
+          float eFp = max(length(dFdx(vMapUv)), length(dFdy(vMapUv))) * float(textureSize(tBump, 0).x);
+          #endif
+          normal = eBump(-vViewPosition, normal, vec2(dFdx(eH), dFdy(eH)) * uBumpK * (1.0 - uBumpBand * smoothstep(0.6, 2.0, eFp)), faceDirection);
+        }
         #endif
         #ifdef ENV_IMP
-        { vec3 on = mix(texture2D(tNrm, eIUV).xyz, texture2D(tNrm, eIUV2).xyz, vImpF.z) * 2.0 - 1.0;
+        { vec3 on = mix(texture2D(tNrm, eIUV).xyz, texture2D(tNrm, eIUV2).xyz, eIW) * 2.0 - 1.0;
           normal = normalize((viewMatrix * vec4(normalize(vEIRot * on), 0.0)).xyz); }
         #endif`)
       .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
@@ -325,7 +342,7 @@ export function envMat(key, p, f = {}) {
   if (f.wind || p.alphaTest) {
     const d = new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking, map: p.map || null, alphaTest: p.alphaTest || 0 });
     d.onBeforeCompile = (sh) => {
-      Object.assign(sh.uniforms, U); if (f.wind) { sh.defines = sh.defines || {}; sh.defines.ENV_WIND = ''; }
+      Object.assign(sh.uniforms, U); if (f.wind) { sh.defines = Object.assign({}, sh.defines); sh.defines.ENV_WIND = ''; }
       sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nattribute vec2 aWind; attribute vec3 aOrigin; uniform float uTime, uWindStr; uniform vec2 uWindDir;')
         .replace('#include <begin_vertex>', '#include <begin_vertex>\nvec3 objectNormal = vec3(normal);\n' + WIND_GLSL);
     };
@@ -496,7 +513,7 @@ export function impostorBatch(key, parts) {
 function impDepth(U, map, batched) {
   const d = new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking, map, alphaTest: 0.5 });
   d.onBeforeCompile = (sh) => {
-    sh.uniforms.uImp = U.uImp; if (batched) { sh.defines = sh.defines || {}; sh.defines.ENV_IMPI = ''; }
+    sh.uniforms.uImp = U.uImp; if (batched) { sh.defines = Object.assign({}, sh.defines); sh.defines.ENV_IMPI = ''; }
     sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nattribute vec3 aPlane; uniform vec4 uImp; varying vec3 vImpF; varying vec2 vImpUV;\n#ifdef ENV_IMPI\nattribute vec4 aImpI;\n#endif')
       .replace('#include <project_vertex>', `#include <project_vertex>
         {

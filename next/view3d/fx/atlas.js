@@ -232,12 +232,13 @@ export function paintDecals() {
     return [0.06 + 0.08 * sheen * a, 0.05 + 0.06 * sheen, 0.07 + 0.1 * (1 - sheen), a * 0.9]; });
   pix(DTILE.ACID, (x, y) => { const r = Math.hypot(x, y), n = fbm(n1, x * 4 + 9, y * 4, 4), a = smooth(0.7, 0.35, r + (n - 0.5) * 0.7), ring = Math.exp(-Math.pow((r + (n - 0.5) * 0.7 - 0.6) / 0.06, 2));
     return [0.45 + 0.3 * ring, 0.62 + 0.3 * ring, 0.18, Math.max(a * 0.8, ring)]; });
-  // rubble: broken brick and stone lying in a heap, dark gaps between
+  // rubble: broken brick and stone lying in a heap, dark gaps between (the brick dusty and brown-grey: a stronger
+  // brick-red read as red splats, like blood, beside the wrecks)
   { const R = rng(5), bits = Array.from({ length: 70 }, () => { const a = R() * 6.28, d = Math.sqrt(R()) * 0.78; return [Math.cos(a) * d, Math.sin(a) * d, 0.04 + R() * 0.09, R() * 3, R()]; });
     pix(DTILE.RUBBLE, (x, y) => { const r = Math.hypot(x, y); let c = null; for (const [bx, by, s, rot, k] of bits) { const dx = x - bx, dy = y - by, u = dx * Math.cos(rot) + dy * Math.sin(rot), v = -dx * Math.sin(rot) + dy * Math.cos(rot); if (Math.abs(u) < s && Math.abs(v) < s * 0.7) { c = k; break; } }
       // (a ragged edge and the ground showing between the pieces: a round, nearly solid heap read as a lid from above)
       const n = fbm(n2, x * 14, y * 14, 2), lump = fbm(n1, x * 2.6 + 11, y * 2.6 - 5, 3), base = smooth(0.92, 0.3, r + (lump - 0.5) * 0.55);
-      if (c !== null && base > 0.15) { const lit = 0.85 + 0.25 * n; return c < 0.45 ? [0.46 * lit, 0.3 * lit, 0.24 * lit, Math.min(1, base * 1.3)] : c < 0.8 ? [0.5 * lit, 0.48 * lit, 0.44 * lit, Math.min(1, base * 1.3)] : [0.35 * lit, 0.27 * lit, 0.2 * lit, Math.min(1, base * 1.3)]; }
+      if (c !== null && base > 0.15) { const lit = 0.85 + 0.25 * n; return c < 0.45 ? [0.4 * lit, 0.33 * lit, 0.29 * lit, Math.min(1, base * 1.3)] : c < 0.8 ? [0.47 * lit, 0.45 * lit, 0.42 * lit, Math.min(1, base * 1.3)] : [0.3 * lit, 0.27 * lit, 0.24 * lit, Math.min(1, base * 1.3)]; }
       return [0.24 + 0.1 * n, 0.21 + 0.08 * n, 0.18 + 0.06 * n, base * (0.35 + 0.3 * lump)]; }); }
   pix(DTILE.WRECK, (x, y) => { const s = scorch(9, 9)(x * 0.85, y * 0.85), n = fbm(n2, x * 20, y * 20, 2); return [s[0] + (n > 0.72 ? 0.25 : 0), s[1] + (n > 0.72 ? 0.18 : 0), s[2] + (n > 0.72 ? 0.12 : 0), s[3]]; });
   // prints: a pressed hollow (dark) with its edge pushed up (light), seen from above, toe pointing up the tile

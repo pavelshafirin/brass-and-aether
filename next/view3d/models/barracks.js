@@ -203,7 +203,12 @@ export function build(K, { lod }) {
   K.light({ bone: gate, pos: [0, CY, gz1 + 0.03], color: 0xfff0d0, size: 0.35, day: 0.05, night: 0.8 });
   for (const s of [-1, 1]) K.light({ bone: kit, pos: [s * 1.22, 0.58, SQ.z1 - 0.06], color: K.PAL.lamp, size: 0.45, day: 0.05, night: 1 });
   for (const x of [-0.5, 0.5]) K.emit('smoke', { bone: chim, pos: [x, EAVES + 0.74, BZ - BD / 2 + 0.12], rate: { idle: 0.5, work: 1 }, built: [1, 1], life: 3, size: [0.06, 0.35], speed: 0.12, rise: 0.12 });
-  K.emit('dust', { bone: kit, pos: [-0.55, 0.05, 1.0], rate: { work: 1.5 }, life: 1, size: [0.05, 0.2] });
+  K.emit('dust', { bone: kit, pos: [-0.55, 0.05, 1.0], rate: { work: 4 }, area: [0.6, 0.02, 0.3], life: 1.2, size: [0.05, 0.25] });
+  // n-wing: while it trains the gate stands lit and the kit forge throws sparks (the drill-yard dust above, raised), so
+  // a working barracks reads from any side by day as well as by night
+  K.light({ bone: gate, pos: [0, CY * 0.6, gz1 + 0.12], color: 0xffc070, size: 0.9, day: 0.45, night: 1.2, when: 'work', built: [1, 1], label: 'gate lit' });
+  K.emit('sparks', { bone: kit, pos: [1.22, 0.5, SQ.z1 - 0.1], rate: { work: 5, idle: 0 }, built: [1, 1], life: 0.35, size: [0.01, 0.02], color: 0xffc060, label: 'kit forge' });
+  K.light({ bone: kit, pos: [1.22, 0.5, SQ.z1 - 0.06], color: K.PAL.fire, size: 0.6, day: 0.35, night: 1, flicker: 0.6, when: 'work', built: [1, 1], label: 'kit forge' });
   // the plot: the building owns its whole footprint, so its ground is paved or trodden out to the edge and bounded
   C.plot(K, 'root', { stager: S, flag: false, size: 3, ground: 'setts', edge: 'wall', gate: 0.9, edgeBone: kit, name: 'plot' });
   // damage loud from the game camera by 35 % health, near ruin by 15 % (parts/concord_town.js ruin)

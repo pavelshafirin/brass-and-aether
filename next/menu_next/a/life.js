@@ -37,6 +37,8 @@ export async function makeLife(ctx) {
       if (gaits.length) clip = gaits.reduce((a, g) => Math.abs(g.speed - v) < Math.abs(a.speed - v) ? g : a).clip;
       if (st.anim === 'walk' && st.clip && C[st.clip]) clip = st.clip;   // (a walk of its own: a Sprig carrying)
       if (st.anim === 'walk' && clip) { inst.clip = clip; inst.phase = (d / ((C[clip].dist || 1.4) * sc)) % 1; } else { inst.clip = st.clip && C[st.clip] ? st.clip : 'idle'; inst.phase = null; }
+      // (a second clip blended in: a flyer's beat over its glide)
+      inst.clip2 = st.clip2 && C[st.clip2] ? st.clip2 : null; inst.mix = st.mix || 0;
     } };
   };
   const add = async (id, team, o = {}) => { const a = ctx.rigs && hasRig(id) ? rigActor(id, team, o) : await make(id, team, o); scene.add(a.root); a.st = { anim: 'idle', dist: 0 }; a.scale = o.scale || 1; a.root.scale.setScalar(a.scale); actors.push(a); if (!a.rig) ctx.patch(a.root); return a; };
@@ -157,11 +159,31 @@ export async function makeLife(ctx) {
     jobs.push((t) => { const c = ((t * sp + i * WL * 0.66) % (WL * 2)), back = c > WL, p = along(way, back ? WL * 2 - c : c), off = back ? 0.32 : -0.32;
       put(s, p.x - p.dz * off, p.z + p.dx * off, yawTo(p.dx * (back ? -1 : 1), p.dz * (back ? -1 : 1))); s.st = { anim: 'walk', clip: 'carry', dist: t * sp, speed: sp }; }); }
   const behemoth = await add('behemoth', TEAM.court); put(behemoth, SITE.behemoth.x, SITE.behemoth.z, SITE.behemoth.yaw); behemoth.st = { anim: 'idle' };
+  // The Dusk Owl on its round: a wide closed loop high over the Court's wood, out over the river and the Concord's
+  // bank and back in over the Moonwell's glade, never ending and never out of the sky (it once flew from the wood to
+  // the middle of the valley and vanished there: owner's note of 26 Dec). It rides lower over the water and the open
+  // bank, high over the crowns; it beats its wings to climb and now and then to keep its way, and glides between,
+  // the two blended so the wings never jump. Its loop keeps well south of the Court's Codex stage and its corridor.
   const owl = await add('duskowl', TEAM.court);
-  jobs.push((t) => { const P = 26, k = ((t + 9) % P) / P, A = [46, 7.5, 6], B = [8, 5.5, 30];
-    if (k > 0.45) { owl.root.position.set(0, -50, 0); return; }
-    const u = k / 0.45, x = A[0] + (B[0] - A[0]) * u, z = A[2] + (B[2] - A[2]) * u + Math.sin(u * 3) * 2.5, y = A[1] + (B[1] - A[1]) * u + Math.sin(u * 6.3) * 0.4;
-    owl.root.position.set(x, y, z); owl.root.rotation.y = yawTo(B[0] - A[0], B[2] - A[2] + Math.cos(u * 3) * 7.5 / 2); owl.st = { anim: 'idle', clip: 'fly' }; });
+  { const W = [[46, -24], [31, -29], [14, -21], [0, -8], [-4, 8], [6, 24], [22, 33], [40, 31], [51, 14], [52, -8]];
+    // a closed Catmull-Rom curve through W, resampled by length
+    const N = W.length, raw = [];
+    for (let i = 0; i < N; i++) for (let k = 0; k < 24; k++) { const t = k / 24, t2 = t * t, t3 = t2 * t, P = (j) => W[(j + N) % N];
+      const f = (a, b, c, d) => 0.5 * (2 * b + (-a + c) * t + (2 * a - 5 * b + 4 * c - d) * t2 + (-a + 3 * b - 3 * c + d) * t3);
+      raw.push([f(P(i - 1)[0], P(i)[0], P(i + 1)[0], P(i + 2)[0]), f(P(i - 1)[1], P(i)[1], P(i + 1)[1], P(i + 2)[1])]); }
+    const cum = [0]; for (let i = 1; i <= raw.length; i++) cum.push(cum[i - 1] + Math.hypot(raw[i % raw.length][0] - raw[i - 1][0], raw[i % raw.length][1] - raw[i - 1][1]));
+    const LL = cum[raw.length], at = (s) => { s = ((s % LL) + LL) % LL; let lo = 0, hi = raw.length; while (hi - lo > 1) { const m = (lo + hi) >> 1; if (cum[m] <= s) lo = m; else hi = m; }
+      const a = raw[lo], b = raw[(lo + 1) % raw.length], k = (s - cum[lo]) / Math.max(1e-6, cum[lo + 1] - cum[lo]); return [a[0] + (b[0] - a[0]) * k, a[1] + (b[1] - a[1]) * k]; };
+    // its height over the ground: low over the water and the open bank, high over the wood (a crown of the old wood
+    // can stand twenty tiles), rising and falling slowly as it goes
+    const bankX = (z) => 4.5 + 4 * Math.sin(z * 0.032 + 0.4) + 1.3 * Math.sin(z * 0.087 + 2.1) + 3.2 + 0.6 * Math.sin(z * 0.05 + 1);
+    const hAt = (s) => { const [x, z] = at(s), k = K.clamp((x - bankX(z) + 2) / 16, 0, 1), sm = k * k * (3 - 2 * k); return Math.max(heightAt(x, z), -0.7) + 9 + sm * 12 + Math.sin(s * 0.045) * 1.8; };
+    const SP = 2.3;
+    jobs.push((t) => { const s = t * SP + 40, [x, z] = at(s), [x2, z2] = at(s + 1.2), y = hAt(s), climb = (hAt(s + 2) - y) / 2;
+      owl.root.position.set(x, y, z); owl.root.rotation.y = yawTo(x2 - x, z2 - z);
+      // (wings beat to climb, and in a burst every so often; it glides the rest: mix is the weight of the beat)
+      const burst = K.clamp((Math.sin(t * 0.37) - 0.55) * 4, 0, 1), mix = K.clamp(Math.max(burst, (climb - 0.02) * 25), 0, 1);
+      owl.st = { anim: 'idle', clip: 'idle', clip2: 'fly', mix }; }); }
 
   // ---- a dirigible on its round over the valley (the moored one rides at the mast: city.js)
   const flyer = ctx.rigs.add('airship', { team: 0x3a5a8c, shadow: false });
@@ -189,8 +211,14 @@ export async function makeLife(ctx) {
   });
   ctx.train = train; ctx.trainCars = cars;
   // a second airship on passage, crossing the vale high from the south-west to the north-east and round again
-  if (ctx.rigs && ctx.rigs.kinds.has('airship')) { const ship = ctx.rigs.add('airship', { x: 0, y: 30, z: 0, yaw: 0, team: 0x3a5a8c, shadow: false }), A = [-90, 28, 110], B = [60, 32, -110], T = 140;
-    jobs.push((t) => { const k = ((t + 40) % T) / T, x = A[0] + (B[0] - A[0]) * k, z = A[2] + (B[2] - A[2]) * k; ship.x = x; ship.z = z; ship.y = A[1] + (B[1] - A[1]) * k + Math.sin(t * 0.2) * 0.4; ship.yaw = Math.atan2(B[0] - A[0], B[2] - A[2]) + Math.PI / 2; }); }
+  // (on a great round of its own, high, crossing the vale from the south-west to the north-east and coming back far
+  // out behind the hills, so it is never seen to start or stop: it used to fly a straight line and jump back)
+  if (ctx.rigs && ctx.rigs.kinds.has('airship')) { const ship = ctx.rigs.add('airship', { x: 0, y: 30, z: 0, yaw: 0, team: 0x3a5a8c, shadow: false });
+    jobs.push((t) => { const a = t * 0.0105 + 2.2, rx = 150, rz = 170, cx = -30, cz = -10, c = Math.cos(a), sn = Math.sin(a), u = 0.6, cu = Math.cos(u), su = Math.sin(u);
+      // (an ellipse turned by u, so its near side runs from the south-west to the north-east over the valley)
+      const ex = c * rx, ez = sn * rz, dx = -sn * rx, dz = c * rz;
+      ship.x = cx + ex * cu - ez * su; ship.z = cz + ex * su + ez * cu; ship.y = 31 + Math.sin(a * 3) * 1.5 + Math.sin(t * 0.2) * 0.4;
+      ship.yaw = Math.atan2(dx * cu - dz * su, dx * su + dz * cu) + Math.PI / 2; }); }
 
   return {
     actors, walkers, wolves, engs, squad, tend, foundry, grove, well, flyer, cars, shrine, shrooms, behemoth, way,

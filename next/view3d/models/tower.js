@@ -1,25 +1,32 @@
 // The Gatling Tower (Brass Concord, view3d/roster/concord.md "Gatling Tower"): base defence. A round brick drum 1.35
 // across on a battered fieldstone plinth, an iron band at 0.7, the armoured parapet in the owner's colour to 1.22; on
-// the plank deck a ring mount (its toothed base ring under the turntable: the traverse worm bites on it, the handwheel
-// at the gunner's right) with the gatling under its shield, the Broadwell drum on top feeding it by gravity. What
-// makes it a gun crew's post rather than an ornament: the gunner on his seat behind the shield, hands on the wheel
-// and the firing lever; the small copper boiler behind him whose steam motor turns the crank (it puffs while the gun
-// fires); the locker of spare drums; the bullseye lamp clamped on the shield; the shot leaving the bottom barrel's
-// muzzle with a small flash, and a few spent cases spilling over the right side.
-// Aim: the turntable (`mt.turret`: shield, gun, gunner, boiler and locker together) on the aim channel, the gun on
-// `pitch` (up to 70 degrees for aircraft). Clips: idle (the gunner looks about), attack (0.45 s, a shot at phase 0:
-// the barrels turn once, the cases fly, the flash), build (plinth, the drum course by course, deck, parapet, gun),
-// refit (the conversion to the Cannon Tower: scaffold, the gun lifted out, the stone casing round the drum, the
-// cupola; the kind changes at the end). Damage: windows from 1, the parapet holed at 2, the boiler punctured and
+// the plank deck a ring mount (its toothed base ring under the turntable, the traverse worm biting on it) with the
+// gatling under its shield, the Broadwell drum on top feeding it by gravity. No gunner shows: the gun is worked by
+// clockwork, and what makes it a working post rather than an ornament is its machinery: the gear case behind the
+// shield with its flyball governor spinning, its shaft into the trunnion that turns the crank, the small copper boiler
+// whose steam drives it (it puffs while the gun fires), a sighting head with dark glass on the shield; the locker of
+// spare drums; the bullseye lamp clamped on the shield; the shot leaving the bottom barrel's muzzle with a small flash,
+// and a few spent cases spilling over the right side.
+// Aim: the turntable (`mt.turret`: shield, gun, drive, boiler and locker together) on the aim channel, the gun on
+// `pitch` (up to 70 degrees for aircraft). Clips: idle (the governor turns over slowly), attack (0.45 s, a shot at
+// phase 0: the barrels turn once, the governor races, the cases fly, the flash), build (plinth, the drum course by
+// course, deck, parapet, gun),
+// refit (the conversion to the Cannon Tower, phase = its progress: scaffold and sheeting go up round the tower, the
+// gatling is lifted out over them on the derrick; from a third of the way the Cannon Tower's own model carries on under
+// the same sheeting, cannontower.js REFIT). Damage: windows from 1, the parapet holed at 2, the boiler punctured and
 // venting at 3, the shield torn at 4.
 import * as C from '../parts/concord.js';
+import * as RS from '../parts/concord_refit.js';   // (n-wing: the refit's sheeting)
 
 const STAGES = { list: [] };
 const PI = Math.PI, TAU = PI * 2;
 const clamp = (v, a = 0, b = 1) => Math.min(b, Math.max(a, v));
 // (the drum and parapet are tall for the men as the game draws them: a Rifleman, about 0.95, stands under the deck,
-// and the parapet is at the waist of the gunner, who is drawn as they are, CREW)
-const CTOP = 1.05;                                                            // the Cannon Tower's deck (its model's TOP): the refit builds to it
+// and the parapet is at a man's waist, as the game draws them, CREW)
+// n-wing: the refit's sheeting round the tower (the Cannon Tower's casing, 1.5 across, fits inside it): the Cannon
+// Tower's model builds the same (imports these), so the two look the same where the one hands over to the other
+export const REFIT = { w: 1.62, d: 1.62, h: 1.34, pos: [0, 0, 0], off: 0.08, derrick: [-0.68, -0.68], mast: 0.85, boom: 0.95, seed: 53, name: 'rf' };
+export const REFIT_UP = [0, 0.06, 0.16];
 const RD = 0.675, PL = 0.15, DECK = 0.92, PAR = 1.22, MR = 0.3, MH = 0.27;  // drum radius, plinth, deck, parapet top, mount
 const GL = 0.55, CL = 0.2;                                                   // the gatling's barrels and breech casing
 export const meta = {
@@ -63,8 +70,6 @@ export function build(K, { lod }) {
   const gunset = S.hoist('gunset', 0.85, 1, { h: 0.6 });
   const yard = S.pop('yard', 0.9, 1);
   const scaf = S.strike('scaffold', 0.05, 0.88);
-  // the refit's own stages (shown only by the refit clip, see pose)
-  K.bone('rscaf', { parent: 'root' }); K.bone('casing', { parent: 'root', pos: [0, PL, 0] }); K.bone('rcupola', { parent: 'root', pos: [0, CTOP, 0] });
   const sg = L2 ? 12 : K.seg(28, 16);
 
   // ---- the plinth and the drum: a battered fieldstone foot, brick to the deck, the iron band, loopholes and the door
@@ -111,8 +116,8 @@ export function build(K, { lod }) {
   if (L0) for (let i = -5; i <= 5; i++) K.mesh(K.box(0.004, 0.002, Math.sqrt(Math.max(0.01, ri * ri - (i * 0.11) ** 2)) * 2, 0), m.dark, { bone: deck, pos: [i * 0.11, DECK, 0], label: 'deck' });
   K.mesh(K.box(0.2, 0.012, 0.2, 0), m.woodDark, { bone: deck, pos: [-0.36, DECK + 0.006, -0.2], label: 'hatch' });
 
-  // ---- the gun: ring mount, gatling, gunner, boiler, locker, lamp
-  const mt = C.gunMount(K, gunset, { radius: MR, height: MH, shield: true, seat: true, seatH: MH * 0.8, shieldH: MH * 1.8, pos: [0, DECK, 0.04], name: 'mt' });
+  // ---- the gun: ring mount, gatling, clockwork drive, boiler, locker, lamp
+  const mt = C.gunMount(K, gunset, { radius: MR, height: MH, shield: true, seat: false, shieldH: MH * 1.8, pos: [0, DECK, 0.04], name: 'mt' });
   K.bone('gun', { parent: mt.sockets.trunnion.bone, pos: mt.sockets.trunnion.pos });
   C.gatling(K, 'gun', { length: GL, crankSide: 1, pos: [0, 0, CL * 0.45], name: 'gat' });
   K.bone('flash', { parent: 'gun', pos: [0, -0.034, CL * 0.45 + GL + 0.03] });
@@ -121,8 +126,34 @@ export function build(K, { lod }) {
   { const glow = K.M.glow(0xffe0a0, 2, { night: 2 });
     K.mesh(K.ball(0.045, 6, 4), glow, { bone: 'flash', label: 'flash' });
     for (const r of [0, Math.PI / 2]) K.mesh(new THREE.PlaneGeometry(0.12, 0.22).rotateX(-Math.PI / 2).translate(0, 0, 0.1).rotateZ(r), glow, { bone: 'flash', side: 'double', label: 'flash' }); }
-  C.figCrew(K, mt.sockets.seat, { grow: C.CREW, seat: true, pose: 'hold', name: 'crew' });
-  // the boiler behind the gunner's right: copper, domed, its uptake; punctured from damage 3 (a dark gash)
+  // no gunner: the gun is worked by clockwork. Behind the shield, where a seat would be, the drive: a riveted gear case
+  // whose shaft runs into the right trunnion boss (on the pitch axis, so it turns the crank at any elevation), a
+  // flyball governor spinning on top (bone `gov`: idling slowly, racing while the gun fires), steam to it from the
+  // boiler, and a sighting head with dark glass on the shield's top for the clockwork layer
+  { const tu = { bone: 'mt.turret', label: 'drive' }, DZ = -0.15;
+    K.mesh(K.box(0.17, 0.17, 0.14, L0 ? 0.01 : 0), m.plateGrey, { ...tu, pos: [0, 0.115, DZ] });
+    if (!L2) K.mesh(K.box(0.18, 0.02, 0.15, 0), m.brass, { ...tu, pos: [0, 0.205, DZ] });
+    K.mesh(K.cyl(0.05, 0.05, 0.03, L2 ? 6 : K.seg(14, 8)), m.dark, { ...tu, pos: [0.095, 0.13, DZ], rot: [0, 0, PI / 2] });
+    if (L0) K.mesh(K.gear(0.048, 0.04, 10, 0.012), m.brass, { ...tu, pos: [0.115, 0.13, DZ], rot: [0, PI / 2, 0] });
+    else if (!L2) K.mesh(K.cyl(0.046, 0.046, 0.012, 10), m.brass, { ...tu, pos: [0.115, 0.13, DZ], rot: [0, 0, PI / 2] });
+    const sx = MR * 0.42 + 0.03;
+    K.mesh(K.cyl(0.012, 0.012, 0.1, 6), m.steel, { ...tu, pos: [sx, 0.2, DZ / 2 + 0.01], rot: [0.95, 0, 0] });
+    if (!L2) K.mesh(K.box(0.05, 0.05, 0.05, 0), m.dark, { ...tu, pos: [sx, MH - 0.035, 0.0] });
+    if (!L2) { K.mesh(K.cyl(0.012, 0.012, 0.11, 6), m.copper, { ...tu, pos: [0.13, 0.09, -0.21], rot: [0, -0.9, PI / 2] }); }
+    if (L0) for (const [x, z] of [[-0.075, DZ - 0.06], [0.075, DZ - 0.06], [-0.075, DZ + 0.06], [0.075, DZ + 0.06]]) K.mesh(K.ball(0.008, 4, 3), m.brass, { ...tu, pos: [x, 0.2, z] });
+    if (!L2) { K.mesh(K.ball(0.018, 6, 4), mGauge(K), { ...tu, pos: [-0.04, 0.15, DZ - 0.071] }); }
+    K.bone('gov', { parent: 'mt.turret', pos: [0, 0.215, DZ] });
+    const gv = { bone: 'gov', label: 'governor' };
+    K.mesh(K.cyl(0.006, 0.006, 0.12, 5), m.dark, { ...gv, pos: [0, 0.06, 0] });
+    if (!L2) for (const sd of [-1, 1]) { K.mesh(K.cyl(0.004, 0.004, 0.07, 4), m.dark, { ...gv, pos: [sd * 0.025, 0.09, 0], rot: [0, 0, sd * 0.75] }); K.mesh(K.ball(0.016, 6, 4), m.brass, { ...gv, pos: [sd * 0.05, 0.065, 0] }); }
+    else K.mesh(K.box(0.12, 0.025, 0.025, 0), m.brass, { ...gv, pos: [0, 0.065, 0] });
+    if (!L2) K.mesh(K.cyl(0.015, 0.015, 0.015, 6), m.brass, { ...gv, pos: [0, 0.125, 0] });
+    // the sighting head on the shield's crown: an armoured box with dark glass, looking along the gun
+    // (it straddles the shield's top edge, which stands at about 0.93 of shieldH there and at z rr x 0.7 + 0.04)
+    const sy = MH * 1.8 * 0.93, sz = MR * 1.05 * 0.7 + 0.04;
+    K.mesh(K.box(0.09, 0.05, 0.075, L0 ? 0.006 : 0), m.plateGrey, { ...tu, pos: [-0.09, sy + 0.01, sz - 0.02] });
+    if (!L2) K.mesh(new THREE.PlaneGeometry(0.07, 0.02), m.glassDark, { ...tu, pos: [-0.09, sy + 0.018, sz + 0.0185] }); }
+  // the boiler behind the drive's right: copper, domed, its uptake; punctured from damage 3 (a dark gash)
   const bo = { bone: 'mt.turret', label: 'boiler' }, BX = 0.17, BZ = -0.27;
   K.mesh(K.cyl(0.065, 0.065, 0.2, L2 ? 6 : K.seg(14, 8)), m.copper, { ...bo, pos: [BX, 0.13, BZ] });
   K.mesh(new THREE.SphereGeometry(0.065, L2 ? 6 : K.seg(14, 8), L2 ? 2 : K.seg(5, 3), 0, TAU, 0, PI / 2), m.copper, { ...bo, pos: [BX, 0.23, BZ] });
@@ -130,7 +161,7 @@ export function build(K, { lod }) {
   if (!L2) for (const y of [0.07, 0.19]) K.mesh(K.cyl(0.068, 0.068, 0.012, K.seg(14, 8), true), m.brass, { ...bo, pos: [BX, y, BZ] });
   if (!L2) K.mesh(K.box(0.03, 0.05, 0.004, 0), m.soot, { ...bo, pos: [BX + 0.045, 0.15, BZ + 0.047], rot: [0, 0.75, 0.4], variant: 'dmg3' });
   if (!L2) K.mesh(K.box(0.012, 0.09, 0.012, 0), m.copper, { ...bo, pos: [BX - 0.05, 0.25, BZ + 0.02], rot: [0, 0, 0.9] });
-  // the locker of spare drums behind the gunner's left: an iron box with its lid open, two drums on it
+  // the locker of spare drums behind the drive's left: an iron box with its lid open, two drums on it
   K.mesh(K.box(0.16, 0.1, 0.12, L0 ? 0.008 : 0), m.plateGrey, { bone: 'mt.turret', pos: [-0.17, 0.08, -0.25], label: 'locker' });
   for (const x of [-0.21, -0.13]) K.mesh(K.cyl(0.035, 0.035, 0.06, K.seg(12, 6)), m.brass, { bone: 'mt.turret', pos: [x, 0.16, -0.25], label: 'locker' });
   // the bullseye lamp clamped on the shield's left, pointing along the gun
@@ -159,15 +190,8 @@ export function build(K, { lod }) {
     if (!L2) for (const y of [0.45, h - 0.05]) K.mesh(new THREE.TorusGeometry(r, 0.008, L0 ? 3 : 2, L0 ? 16 : 8).rotateX(PI / 2), m.wood, { bone, pos: [0, y, 0], label: 'scaffold' });
   };
   poles(scaf, RD + 0.1, PAR + 0.05, L2 ? 3 : 8);
-  poles('rscaf', 0.8, 1.15, L2 ? 3 : 8);
-  if (!L2) K.mesh(K.box(0.03, 0.03, 0.9, 0), m.wood, { bone: 'rscaf', pos: [0, 1.3, 0.25], rot: [0.5, 0, 0], label: 'gin' });
-  {
-    // the Cannon Tower's square stone casing with cut corners (1.5 across), built round the drum: the refit's stage
-    const h = CTOP - PL, a = 0.75, c = 0.2, sh = new THREE.Shape([[-a + c, -a], [a - c, -a], [a, -a + c], [a, a - c], [a - c, a], [-a + c, a], [-a, a - c], [-a, -a + c]].map((p) => new THREE.Vector2(...p)));
-    const hole = new THREE.Path(); hole.absarc(0, 0, RD - 0.02, 0, TAU, true); sh.holes.push(hole);
-    K.mesh(boxUV(new THREE.ExtrudeGeometry(sh, { depth: h, bevelEnabled: false, curveSegments: L2 ? 4 : 10 }).rotateX(-PI / 2), C.SPEC.uv.stone), m.stoneDark, { bone: 'casing', label: 'casing' });
-    K.mesh(new THREE.SphereGeometry(0.375, L2 ? 8 : 16, L2 ? 3 : 6, 0, TAU, 0, PI / 2).scale(1, 0.55, 1), m.iron, { bone: 'rcupola', label: 'cupola' });
-  }
+  // the refit's scaffold and sheeting (shared with the Cannon Tower's model, which takes over under it)
+  RS.refitSheet(K, 'root', REFIT);
 
   // ---- lights and emitters
   K.light({ bone: drum, pos: [0.33, 0.9 - PL, RD + 0.1], color: K.PAL.lamp, size: 0.4, day: 0.05, night: 0.9, built: [1, 1] });
@@ -189,6 +213,8 @@ export function build(K, { lod }) {
   return { data: { stages: S.list } };
 }
 
+// the drive's pressure gauge: a pale dial, lit faintly at night
+function mGauge(K) { return K.M.lamp(0xf0e6c8, 0.15, 0.6); }
 // the loophole's dark slit, lit faintly from inside at night
 function M(K) { return { slit: K.M.lamp(K.PAL.lamp, 0.05, 0.6, { color: 0x15110c }) }; }
 
@@ -196,15 +222,13 @@ export function pose(P, clip, phase, o) {
   const refit = clip === 'refit';
   C.stagePose(P, refit ? 'idle' : clip, phase, (o.data && o.data.stages) || STAGES.list);
   const B = P.B, hide = (b) => b && b.scale.setScalar(1e-4), ease = (k) => { k = clamp(k); return k * k * (3 - 2 * k); };
-  // the refit: scaffold up (0-0.1), the gun lifted out on the gin (0.1-0.3), the casing course by course (0.25-0.7),
-  // the cupola set on (0.7-0.9); the Cannon Tower's own model takes over when the kind changes
+  // the refit: the scaffold and sheeting up (REFIT_UP), the gatling and its mount lifted off over the sheets on the
+  // derrick (0.16-0.3) and gone; the Cannon Tower's model takes over at its meta.refitSwap, under the sheeting
   if (refit) {
-    if (B.rscaf) { if (phase < 0.02) hide(B.rscaf); else B.rscaf.position.y -= (1 - ease(phase / 0.1)) * 1.2; }
+    RS.refitSheetPose(P, 'rf', phase, REFIT_UP, null, [0.29, 1.01]);
     const gs = B.gunset;
-    if (gs) { if (phase >= 0.3) hide(gs); else gs.position.y += ease((phase - 0.1) / 0.2) * 0.9; }
-    if (B.casing) { if (phase < 0.25) hide(B.casing); else B.casing.scale.y = Math.max(0.02, ease((phase - 0.25) / 0.45)); }
-    if (B.rcupola) { if (phase < 0.7) hide(B.rcupola); else B.rcupola.position.y += (1 - ease((phase - 0.7) / 0.2)) * 0.6; }
-  } else for (const n of ['rscaf', 'casing', 'rcupola']) hide(B[n]);
+    if (gs) { if (phase >= 0.3) hide(gs); else gs.position.y += ease((phase - 0.16) / 0.14) * 0.9; }
+  } else RS.refitSheetHide(P, 'rf');
   // the gatling: the barrels once round each shot (six rounds), the crank with them; the cases fly to the right
   const firing = clip === 'attack';
   if (B['gat.barrels']) B['gat.barrels'].rotation.z = firing ? phase * TAU : 0;
@@ -217,7 +241,7 @@ export function pose(P, clip, phase, o) {
   }
   // the flash shows only at the shot
   if (B.flash) { if (!firing || phase > 0.12) hide(B.flash); else B.flash.scale.setScalar(1 - phase / 0.12); }
-  // the gunner looks about at idle, along the gun when firing
+  // the drive's governor idles over slowly and races while the gun fires (whole turns per loop: no jump at the wrap)
   C.waveFlags(P, ['flag'], clip === 'idle' ? phase : 0, 2);
-  if (B['crew.head']) B['crew.head'].rotation.y = clip === 'idle' ? 0.6 * Math.sin(phase * TAU) * Math.abs(Math.sin(phase * TAU * 2)) : 0;
+  if (B.gov) B.gov.rotation.y = clip === 'idle' ? phase * TAU * 6 : firing ? phase * TAU * 2 : 0;
 }

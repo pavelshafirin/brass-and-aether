@@ -8,7 +8,12 @@
 // camera frame); while the module loads or the map is being built the 2D view goes on drawing.
 "use strict";
 const V3B = (() => {
-  const KEY = "ba.view", QKEY = "ba.q3d";
+  // The view is kept under "ba.view.v2" since the 3D view became everyone's default (Dec 2026): the older "ba.view" was
+  // written by every earlier version, also with a 2D view nobody had picked (the oblique view saved its state whenever
+  // it changed), and a player coming back with it was put in a 2D view. Only a choice made since (the menu's
+  // Settings, the backslash key or Menu -> View in a battle) is kept under the new key; "ba.view" is still written for oblique/view.js.
+  const KEY = "ba.view", VKEY = "ba.view.v2", QKEY = "ba.q3d";
+  const keep = (v) => { try { localStorage.setItem(VKEY, v); localStorage.setItem(KEY, v); } catch (e) { /* not remembered */ } };
   const q = new URLSearchParams(location.search);
   // WebGL2 or nothing (three.js r180 needs it). ?view3d=0 hides the choice, for testing the fallback.
   const ok = (() => {
@@ -16,17 +21,20 @@ const V3B = (() => {
     try { const c = document.createElement("canvas"); return !!(c.getContext("webgl2")); } catch (e) { return false; }
   })();
   let want = false;
-  // With nothing remembered, the menu's doors (a battle it launched, a friend's invite link: index.html's BA_FRONT)
-  // open in 3D, the menu's own default; a cold invite link used to open in the top-down view. (The old lobby, which
-  // the dev tools use, keeps the 2D default.)
+  // With nothing chosen, the menu's doors (a battle it launched, a friend's invite link: index.html's BA_FRONT) open
+  // in 3D. (The old lobby, which the dev tools use, keeps the 2D default.)
   const door = window.BA_FRONT && window.BA_FRONT.door;
   try {
-    const kept = localStorage.getItem(KEY);
+    const kept = localStorage.getItem(VKEY);
     want = ok && (q.get("view") === "3d" || (q.get("view") == null && (kept === "3d" || (kept == null && (door === "join" || door === "launch")))));
+    // (a 2D view chosen since: the oblique view reads its own key, so it is told which one)
+    if (q.get("view") == null && (kept === "oblique" || kept === "topdown")) localStorage.setItem(KEY, kept);
   } catch (e) { want = ok && (q.get("view") === "3d" || (q.get("view") == null && (door === "join" || door === "launch"))); }
   // (?view=topdown / ?view=oblique pick a 2D view for this visit)
   let quality = "auto";
   try { quality = localStorage.getItem(QKEY) || "auto"; } catch (e) { /* default */ }
+  // (?quality=high|medium|low|auto: that setting for this visit, not saved; for the dev tools' pictures of each tier)
+  if (["auto", "high", "medium", "low"].includes(q.get("quality"))) quality = q.get("quality");
   let mod = null, loading = null, failed = false, game = null, ready = false, cv = null, lost = 0;
   const listeners = [];
 
@@ -108,7 +116,7 @@ const V3B = (() => {
     v = !!v && ok && !failed;
     if (v === want && (!v || ready || loading)) { return; }
     want = v;
-    try { if (want) localStorage.setItem(KEY, "3d"); } catch (e) { /* not remembered */ }
+    if (want) keep("3d");
     if (!want) halt();
     else if (game) begin(game);
     else load();
@@ -134,8 +142,8 @@ const V3B = (() => {
     gameEnd() { game = null; halt(); },
     // \ and Menu -> View: top-down -> oblique -> 3D -> top-down. Returns the view's name.
     cycle() {
-      if (want) { setWant(false); OV.on = false; try { localStorage.setItem(KEY, "topdown"); } catch (e) { /* */ } return "topdown"; }
-      if (!OV.on) { OV.on = true; return "oblique"; }
+      if (want) { setWant(false); OV.on = false; keep("topdown"); return "topdown"; }
+      if (!OV.on) { OV.on = true; keep("oblique"); return "oblique"; }
       if (!ok) { OV.on = false; return "topdown"; }
       api.quiet = true; OV.on = false; api.quiet = false;          // (the 3D view reads the map in top-down terms)
       setWant(true);

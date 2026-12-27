@@ -178,6 +178,10 @@ export function build(K, { lod }) {
   for (const s of [-1, 1]) K.light({ bone: trim, pos: [s * 0.36, 0.6, pz + PO.d / 2 + 0.3], color: K.PAL.lamp, size: 0.5, day: 0.05, night: 1 });
   K.light({ bone: 'shutter', pos: [0, DR * 0.5, DR * 0.8], color: K.PAL.lamp, size: 0.4, day: 0, night: 0.8 });
   K.light({ bone: lab, pos: [(LW.x0 + LW.x1) / 2, 0.3, LW.z0 - 0.05], color: 0xffd090, size: 0.4, day: 0, night: 0.7, when: 'research' });
+  // n-wing: lecture lamps lit in the lab and at the doors while it trains or researches, by day too
+  for (const w of ['work', 'research']) { K.light({ bone: lab, pos: [(LW.x0 + LW.x1) / 2, 0.35, LW.z0 - 0.08], color: 0xffd090, size: 0.8, day: 0.4, night: 0.6, when: w, built: [1, 1], label: 'lab lit' });
+    K.light({ bone: trim, pos: [0, 0.45, pz + PO.d / 2 + 0.2], color: K.PAL.lamp, size: 0.8, day: 0.35, night: 0.8, when: w, built: [1, 1], label: 'doors lit' }); }
+  K.emit('steam', { bone: flue, pos: [FL[0], 2.4, FL[1]], rate: { research: 2, work: 2, idle: 0 }, built: [1, 1], life: 1.2, size: [0.03, 0.2], speed: 0.4, rise: 0.3, label: 'flue steam' });
   K.emit('smoke', { bone: flue, pos: [FL[0], 2.45, FL[1]], rate: { research: 1.6, work: 1.6, idle: 0 }, built: [1, 1], life: 3, size: [0.05, 0.35], speed: 0.2, rise: 0.15, color: 0xe8e4dc });
   for (const x of [-0.85, 0.85]) K.emit('smoke', { bone: chim, pos: [x, EAVES + 0.64, BZ - 0.3], rate: { idle: 0.4 }, built: [1, 1], life: 3, size: [0.05, 0.3], speed: 0.12, rise: 0.12 });
   // the test rocket's flame and smoke while it climbs (the first third of the research loop)

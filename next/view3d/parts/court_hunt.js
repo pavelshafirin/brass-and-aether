@@ -159,7 +159,8 @@ export function hunterCape(F, o = {}) {
       return [s * (R + lift), neck.y + 0.01 * H, nr.c[2] - c * (neck.rb * 1.1 + off * 0.5 + lift) + (c < 0 ? -c * 0.012 * H : 0)];
     }
     // the hem curved (longest down the back, rising toward the front edges) and uneven, so that it is cloth, not a box
-    const hc = 1 - (o.curve ?? 0.3) * u * u + (lod === 0 ? 0.06 * (hash(Math.round((u + 1) * 7), seed + 5) - 0.5) : 0);
+    // (o.hem(u): the hem's own cut on top of that, e.g. a swallow-tail's two long points and the notch between)
+    const hc = (1 - (o.curve ?? 0.3) * u * u + (lod === 0 ? 0.06 * (hash(Math.round((u + 1) * 7), seed + 5) - 0.5) : 0)) * (o.hem ? o.hem(u) : 1);
     const a = u * span, y = top - t * len * hc - (t >= 0.999 ? rag * tongue(u) : 0), r = F.ring('torso', clamp(y, yLo, yHi)), sp = 1 + t * spread;
     // over the shoulders: narrower at the top and lower at the sides (the slope from the neck to the shoulder's point),
     // so the cape rounds over them; below the upper arm it falls straight, clear of the arms
@@ -268,7 +269,8 @@ export function antlers(F, o = {}) {
   const { K, H, lod } = F, M = mats(K), hi = F.headInfo, hh = hi.hh, B = new Batch(K), sc = o.span || 1;
   const c = [0, hi.y0 + 0.86 * hh, -0.04 * hh + (hi.z0 || 0)];
   if (lod < 2 && o.cap !== false) B.add(new K.THREE.SphereGeometry(0.47 * hh, L(lod, 10, 7, 5), L(lod, 4, 3, 3), 0, TAU, 0, PI * 0.42), M.leather(), { pos: [0, hi.y0 + 0.5 * hh, -0.04 * hh + (hi.z0 || 0)], scale: [1.02, 1.05, 1.1], color: 0x4e3a2a });
-  const ant = 0xb8a68a, seg = { seg: L(lod, 5, 3, 3), steps: L(lod, 8, 4, 2), rough: 0.12, nfreq: 14, cap: lod === 0 };
+  // (o.lean: fewer sides and steps, for a head that carries more than the antlers)
+  const ant = 0xb8a68a, seg = { seg: L(lod, o.lean ? 4 : 5, 3, 3), steps: L(lod, o.lean ? 6 : 8, o.lean ? 3 : 4, 2), rough: 0.12, nfreq: 14, cap: lod === 0 };
   for (const [, s] of SIDES) {
     const beam = [[s * 0.2 * hh, c[1], c[2]], [s * 0.45 * hh, c[1] + 0.25 * hh * sc, c[2] - 0.1 * hh], [s * 0.7 * hh * sc, c[1] + 0.6 * hh * sc, c[2] - 0.12 * hh], [s * 0.78 * hh * sc, c[1] + 1.0 * hh * sc, c[2] - 0.02 * hh], [s * 0.7 * hh * sc, c[1] + 1.3 * hh * sc, c[2] + 0.08 * hh]];
     B.add(sweep(K, beam, [0.045 * hh, 0.016 * hh], seg), M.bone(), { color: ant });
@@ -402,18 +404,20 @@ export function barkShield(K, o = {}) {
 //   thorn: two blackthorn stems twisted round each other, the thorns left on, curling over at the head.
 // Each has two dyed ribbons tied under the head. lantern 180 / 80 / 18, scarred 380 / 130 / 40, thorn 330 / 120 / 40.
 export function casterStaff(K, o = {}) {
-  const lod = K.lod | 0, M = mats(K), s = o.scale || 1, B = new Batch(K), bone = o.bone || 'prop_R', kind = o.kind || 'lantern';
+  // (o.thick: the shaft's girth over the default, its length kept; 26 Dec, the owner: the casters' staves thick
+  // enough to read from the game camera beside the Thornspear's glaive)
+  const lod = K.lod | 0, M = mats(K), s = o.scale || 1, B = new Batch(K), bone = o.bone || 'prop_R', kind = o.kind || 'lantern', tk = o.thick || 1;
   const sg = { seg: L(lod, 6, 4, 3), steps: L(lod, 10, 4, 2), rough: 0.1, nfreq: 10 };
   let headZ = 0.45 * s;
   if (kind === 'lantern') {
-    B.add(sweep(K, [[0, 0, -0.5 * s], [0.006 * s, 0, -0.1 * s], [-0.004 * s, 0, 0.25 * s], [0, 0.01 * s, 0.42 * s], [0, 0.04 * s, 0.48 * s], [0, 0.075 * s, 0.47 * s], [0, 0.085 * s, 0.44 * s]], (t) => (0.011 - t * 0.005) * s, sg), M.bark('birch', [1, 6]), { color: 0xd8d0c0 });
+    B.add(sweep(K, [[0, 0, -0.5 * s], [0.006 * s, 0, -0.1 * s], [-0.004 * s, 0, 0.25 * s], [0, 0.01 * s, 0.42 * s], [0, 0.04 * s, 0.48 * s], [0, 0.075 * s, 0.47 * s], [0, 0.085 * s, 0.44 * s]], (t) => (0.011 - t * 0.005) * s * tk, sg), M.bark('birch', [1, 6]), { color: 0xd8d0c0 });
     if (lod < 2) for (let i = 0; i < L(lod, 5, 2); i++) { const z = (0.3 + i * 0.035) * s, a = i * 2.3; B.add(strip(K, [[0, 0, z], [Math.cos(a) * 0.035 * s, Math.sin(a) * 0.035 * s, z + 0.02 * s]], 0.009 * s, { steps: 1, side: [-Math.sin(a), Math.cos(a), 0] }), M.leaf('broad'), { color: 0x7a9a44 }); }
   } else if (kind === 'scarred') {
     const path = [[0, 0, -0.5 * s], [-0.006 * s, 0, -0.1 * s], [0.005 * s, 0.003 * s, 0.25 * s], [0, 0, 0.4 * s]];
-    B.add(sweep(K, path, (t) => (0.014 - t * 0.003) * s, { ...sg, rough: 0.18 }), M.bark('oak', [1, 6]), { color: 0x2c2622 });
-    for (const sd of [1, -1]) B.add(sweep(K, [[0, 0, 0.38 * s], [sd * 0.016 * s, 0, 0.43 * s], [sd * 0.035 * s, 0.01 * s, 0.47 * s], [sd * 0.038 * s, 0.015 * s, 0.5 * s]], [0.01 * s, 0.003 * s], { ...sg, seg: L(lod, 5, 3, 3), steps: L(lod, 6, 3, 2), cap: lod === 0 }), M.bark('oak', [1, 3]), { color: 0x2c2622 });
-    if (lod < 2) { const sp = []; for (let i = 0; i <= 10; i++) { const t = i / 10, a = t * TAU * 1.4; sp.push([Math.cos(a) * 0.0135 * s, Math.sin(a) * 0.0135 * s, lerp(-0.2, 0.42, t) * s]); } B.add(strip(K, sp, 0.004 * s, { steps: L(lod, 16, 6), side: (t) => [0, 0, 1] }), M.wood(), { color: 0xe8dcc0 }); }
-    if (lod < 2) for (let i = 0; i < L(lod, 4, 2); i++) { const a = i / 4 * TAU; B.add(strip(K, [[Math.cos(a) * 0.012 * s, Math.sin(a) * 0.012 * s, 0.37 * s], [Math.cos(a) * 0.03 * s, Math.sin(a) * 0.03 * s - 0.08 * s, 0.33 * s]], 0.012 * s, { steps: 1, side: [Math.cos(a + 1.5), Math.sin(a + 1.5), 0] }), M.feather(), {}); }
+    B.add(sweep(K, path, (t) => (0.014 - t * 0.003) * s * tk, { ...sg, rough: 0.18 }), M.bark('oak', [1, 6]), { color: 0x2c2622 });
+    for (const sd of [1, -1]) B.add(sweep(K, [[0, 0, 0.38 * s], [sd * 0.016 * s, 0, 0.43 * s], [sd * 0.035 * s, 0.01 * s, 0.47 * s], [sd * 0.038 * s, 0.015 * s, 0.5 * s]], [0.01 * s * tk, 0.003 * s * tk], { ...sg, seg: L(lod, 5, 3, 3), steps: L(lod, 6, 3, 2), cap: lod === 0 }), M.bark('oak', [1, 3]), { color: 0x2c2622 });
+    if (lod < 2) { const sp = []; for (let i = 0; i <= 10; i++) { const t = i / 10, a = t * TAU * 1.4; sp.push([Math.cos(a) * 0.0135 * s * tk, Math.sin(a) * 0.0135 * s * tk, lerp(-0.2, 0.42, t) * s]); } B.add(strip(K, sp, 0.004 * s, { steps: L(lod, 16, 6), side: (t) => [0, 0, 1] }), M.wood(), { color: 0xe8dcc0 }); }
+    if (lod < 2) for (let i = 0; i < L(lod, 4, 2); i++) { const a = i / 4 * TAU; B.add(strip(K, [[Math.cos(a) * 0.012 * s * tk, Math.sin(a) * 0.012 * s * tk, 0.37 * s], [Math.cos(a) * 0.03 * s, Math.sin(a) * 0.03 * s - 0.08 * s, 0.33 * s]], 0.012 * s, { steps: 1, side: [Math.cos(a + 1.5), Math.sin(a + 1.5), 0] }), M.feather(), {}); }
     headZ = 0.36 * s;
   } else {
     for (const ph of [0, PI]) { const p = []; for (let i = 0; i <= 12; i++) { const t = i / 12, a = ph + t * TAU * 2.5, z = lerp(-0.5, 0.42, t) * s; p.push([Math.cos(a) * 0.007 * s, Math.sin(a) * 0.007 * s, z]); } p.push([0.02 * s, 0.03 * s, 0.48 * s], [0.0, 0.055 * s, 0.5 * s], [-0.02 * s, 0.05 * s, 0.47 * s]); B.add(sweep(K, ph ? p.slice(0, 13) : p, (t) => (0.008 - t * 0.004) * s, { ...sg, seg: L(lod, 4, 3, 3), steps: L(lod, 16, 7, 3) }), M.bark('oak', [1, 6]), { color: 0x3a2c22 }); }
@@ -421,21 +425,22 @@ export function casterStaff(K, o = {}) {
     headZ = 0.4 * s;
   }
   if (o.ribbon && lod < 2) for (const [dx, l] of [[0.01, 0.13], [-0.012, 0.17]]) B.add(strip(K, [[dx * s, -0.006 * s, headZ - 0.02 * s], [dx * 1.6 * s, -l * 0.5 * s, headZ - 0.035 * s], [dx * 2 * s, -l * s, headZ - 0.06 * s]], 0.011 * s, { steps: L(lod, 3, 1), side: [0, 0, 1] }), o.ribbon, {});
-  if (o.ribbon && lod < 2) B.add(K.cyl(0.0125 * s, 0.0125 * s, 0.02 * s, L(lod, 7, 5)), o.ribbon, { pos: [0, 0, headZ - 0.01 * s], rot: [PI / 2, 0, 0] });
+  if (o.ribbon && lod < 2) B.add(K.cyl(0.0125 * s * tk, 0.0125 * s * tk, 0.02 * s, L(lod, 7, 5)), o.ribbon, { pos: [0, 0, headZ - 0.01 * s], rot: [PI / 2, 0, 0] });
   B.flush({ bone, label: LAB('casterStaff') });
 }
 // the seed-lantern on the rig's lantern bones (cord on lantern_1, cage on lantern_2): a cage of six withy ribs round a
-// seed that glows a cool green-white, its light a K.light. 200 / 100 / 30.
+// seed that glows a cool green-white, its light a K.light. o.size: the cage and seed over the default (the cord kept),
+// o.day: its light by day (0.25). 200 / 100 / 30.
 export function seedLantern(K, F, o = {}) {
-  const lod = K.lod | 0, M = mats(K), H = F.H;
+  const lod = K.lod | 0, M = mats(K), H = F.H, k = o.size || 1;
   if (!F.has('lantern_2')) return;
   const a = F.J.lantern_1, b = F.J.lantern_2, e = F.T.lantern_2, h = b[1] - e[1];
   { const B = new Batch(K); B.add(sweep(K, [[0, 0, 0], [0, b[1] - a[1], b[2] - a[2]]], 0.0018 * H, { seg: 3, steps: 1, cap: false }), M.cord(), { color: CPAL.cord }); B.flush({ bone: 'lantern_1', label: LAB('seedLantern') }); }
-  const B = new Batch(K), n = L(lod, 5, 4, 0), rr = 0.032 * H, cy = -h * 0.6;
-  for (let i = 0; i < n; i++) { const t = i / n * TAU; B.add(sweep(K, [[0, 0, 0], [Math.cos(t) * rr, cy * 0.5, Math.sin(t) * rr], [Math.cos(t) * rr * 0.9, cy * 1.2, Math.sin(t) * rr * 0.9], [0, cy * 1.75, 0]], 0.0025 * H, { seg: 3, steps: L(lod, 4, 3), cap: false }), M.wood(), { color: CPAL.withy }); }
-  B.add(new K.THREE.IcosahedronGeometry(0.019 * H, lod < 1 ? 1 : 0), M.bead(0xd8ffc0), { pos: [0, cy, 0], scale: [0.8, 1.15, 0.8] });
+  const B = new Batch(K), n = L(lod, 5, 4, 0), rr = 0.032 * H * k, cy = -h * 0.6 * k;
+  for (let i = 0; i < n; i++) { const t = i / n * TAU; B.add(sweep(K, [[0, 0, 0], [Math.cos(t) * rr, cy * 0.5, Math.sin(t) * rr], [Math.cos(t) * rr * 0.9, cy * 1.2, Math.sin(t) * rr * 0.9], [0, cy * 1.75, 0]], 0.0025 * H * Math.sqrt(k), { seg: 3, steps: L(lod, 4, 3), cap: false }), M.wood(), { color: CPAL.withy }); }
+  B.add(new K.THREE.IcosahedronGeometry(0.019 * H * k, lod < 1 ? 1 : 0), M.bead(0xd8ffc0), { pos: [0, cy, 0], scale: [0.8, 1.15, 0.8] });
   B.flush({ bone: 'lantern_2', label: LAB('seedLantern') });
-  K.light({ bone: 'lantern_2', pos: [0, cy, 0], color: 0xd0ffb8, size: 0.45, day: 0.25, night: 1.3, flicker: 0.12 });
+  K.light({ bone: 'lantern_2', pos: [0, cy, 0], color: 0xd0ffb8, size: 0.45 * k, day: o.day ?? 0.25, night: 1.3, flicker: 0.12 });
 }
 // curvedKnife(K, { bone ('prop_R'), scale }): a hunting knife held reversed: a curved steel blade leaving the little
 // finger's side and lying back along the forearm, an antler grip wrapped in cord. The blade toward the rig's blade

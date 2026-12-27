@@ -75,7 +75,9 @@ export function makeOverlay(stage, terrain, cam, uniforms) {
     geo.setAttribute('aE', new THREE.BufferAttribute(E, 1).setUsage(THREE.DynamicDrawUsage));
   };
   setBuffers();
-  const mat = new THREE.ShaderMaterial({ uniforms: { rect: { value: rect } }, vertexShader: OV_VS, fragmentShader: OV_FS, transparent: true, depthTest: false, depthWrite: false,
+  // (both faces: a stroke's quad is wound one way and a disc's the other, and with three.js's default of front faces
+  // only every stroke was culled: order lines, rally lines, building frames and dashed range rings never showed)
+  const mat = new THREE.ShaderMaterial({ uniforms: { rect: { value: rect } }, vertexShader: OV_VS, fragmentShader: OV_FS, transparent: true, depthTest: false, depthWrite: false, side: THREE.DoubleSide,
     blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.OneMinusSrcAlphaFactor, blendSrcAlpha: THREE.OneFactor, blendDstAlpha: THREE.OneMinusSrcAlphaFactor });
   const mesh = new THREE.Mesh(geo, mat); mesh.frustumCulled = false; mesh.renderOrder = 1; scene.add(mesh);
   // the instanced rings (drawn last, over the soft discs of Low's shadows and the stand-ins below)
@@ -258,24 +260,25 @@ export function makeOverlay(stage, terrain, cam, uniforms) {
       const x = e.x / T, z = e.y / T, stand = has && !has(e.kind);
       if (e.isBld) {
         const r = (e.w || 2) / 2;
-        if (blobs) disc(x + r * 0.3, z + r * 0.15, r * 1.35, SHADE_B);   // (a little to the east and south, where the sun's shadows fall)
+        if (blobs) disc(x - r * 0.3, z - r * 0.25, r * 1.35, SHADE_B);   // (a little to the west and north, where the sun's shadows fall: stage.js LIGHTS, the sun stands in the south-east)
         if (stand) { rectFill(x - r, z - r, x + r, z + r, STAND_B); rectLine(x - r + 0.1, z - r + 0.1, x + r - 0.1, z + r - 0.1, 0.06, rgba(myColor(e.owner), 0.4)); }
       } else {
         const r = e.r / T;
-        // (a contact shadow inside the owner's ring, thrown a little to the sun's side: at 1.4 r it filled the ring, and
+        // (a contact shadow inside the owner's ring, thrown a little away from the sun: at 1.4 r it filled the ring, and
         // on sand the darkened ground inside read as an orange plate under every unit)
-        if (blobs && !e.air) disc(x + r * 0.3, z + r * 0.15, r * 0.85, SHADE_U);
+        if (blobs && !e.air) disc(x - r * 0.3, z - r * 0.25, r * 0.85, SHADE_U);
         if (stand) disc(x, z, r * 0.85, STAND_U, 0.15);
       }
     }
-    // owner rings under every visible unit (not round an enemy's cloaked unit), selection and hover rings
+    // No ring under an unselected unit (the owner: "the thick circles under units are not good, they have to be
+    // visible without"): its side reads from its own paint (rig.js gives the team paint a little light of its own).
+    // A selected unit gets a thin crisp ring in the selection colour, hugging the ground (fainter under an aircraft,
+    // whose ring lies on the ground far below it); the unit under the cursor a thin one, red for an enemy's
     for (const e of vis) {
       if (e.isBld || e.isRes) continue;
-      const x = e.x / T, z = e.y / T, r = e.r / T;
-      const own = e.owner >= 0 ? rgba(myColor(e.owner), e.air ? 0.35 : 0.5) : null;
-      if (own && (!(e.fl & (1 << 16)) || e.owner === me)) iring(x, z, r + 0.05, 0.05, own);
-      if (G.sel.has(e.id)) iring(x, z, r + 0.14, 0.085, rgba(selCol(e), 0.95));
-      else if (G.hover === e) iring(x, z, r + 0.14, 0.06, [1, 1, 1, 0.55]);
+      const x = e.x / T, z = e.y / T, r = e.r / T, ak = e.air ? 0.6 : 1;
+      if (G.sel.has(e.id)) iring(x, z, r + 0.1, 0.035, rgba(selCol(e), 0.95 * ak));
+      else if (G.hover === e) iring(x, z, r + 0.1, 0.03, e.owner >= 0 && e.owner !== me && !isAlly(e.owner) ? [1, 0.3, 0.24, 0.9 * ak] : [1, 1, 1, 0.6 * ak]);
     }
     // buildings: a frame round the footprint when selected or hovered (just outside it: the marks lie on the ground,
     // and a model covers its footprint, so a frame inside would be hidden under the walls)
@@ -285,7 +288,7 @@ export function makeOverlay(stage, terrain, cam, uniforms) {
       if (!s && !hv) continue;
       const o = e.isRes ? -0.06 : 0.16;
       const c = s ? rgba(selCol(e), 0.95) : [1, 1, 1, 0.5], x0 = e.ox - o, z0 = e.oy - o, x1 = e.ox + e.w + o, z1 = e.oy + e.h + o, L = Math.min(0.8, e.w * 0.3);
-      for (const [cx, cz, dx, dz] of [[x0, z0, 1, 1], [x1, z0, -1, 1], [x1, z1, -1, -1], [x0, z1, 1, -1]]) { seg(cx, cz, cx + dx * L, cz, 0.08, c); seg(cx, cz, cx, cz + dz * L, 0.08, c); }
+      for (const [cx, cz, dx, dz] of [[x0, z0, 1, 1], [x1, z0, -1, 1], [x1, z1, -1, -1], [x0, z1, 1, -1]]) { seg(cx, cz, cx + dx * L, cz, 0.05, c); seg(cx, cz, cx, cz + dz * L, 0.05, c); }
       rectLine(x0, z0, x1, z1, 0.03, [c[0], c[1], c[2], c[3] * 0.4]);
     }
     // a Relic Engine being captured: a faint ring round it and an arc that fills clockwise from the north in the
@@ -297,32 +300,60 @@ export function makeOverlay(stage, terrain, cam, uniforms) {
       ring(x, z, r, 0.16, [0, 0, 0, 0.35]); ring(x, z, r, 0.07, rgba(col, 0.3));
       if (f > 0) ring(x, z, r, 0.12, rgba(col, 0.95), null, 0, -TAU / 4, -TAU / 4 + TAU * f);
     }
-    // the reach of a selected or hovered defence (yours gold, anyone else's red)
+    // the reach of a selected or hovered defence (yours gold, anyone else's red); with more than three selected, each
+    // ring thin and faint (a selected line of towers drew a screenful of bold dashed rings)
+    let nDef = 0;
+    for (const e of sel) if (e && e.isBld && D.buildings[e.kind] && D.buildings[e.kind].range) nDef++;
+    const manyDef = nDef > 3;
     for (const e of new Set([...sel, G.hover])) {
       if (!e || !e.isBld || !entVisible(e) || (e.extra && e.extra.p !== undefined)) continue;
       const rg = D.buildings[e.kind] && D.buildings[e.kind].range;
-      if (rg) ring(e.x / T, e.y / T, rg, 0.06, isAlly(e.owner) ? [1, 0.86, 0.47, G.sel.has(e.id) ? 0.8 : 0.5] : [1, 0.35, 0.27, G.sel.has(e.id) ? 0.8 : 0.5], [0.5, 0.25], t * 0.4);
+      const a = G.sel.has(e.id) ? (manyDef && G.hover !== e ? 0.3 : 0.8) : 0.5, w = manyDef && G.hover !== e ? 0.035 : 0.06;
+      if (rg) ring(e.x / T, e.y / T, rg, w, isAlly(e.owner) ? [1, 0.86, 0.47, a] : [1, 0.35, 0.27, a], [0.5, 0.25], t * 0.4);
     }
-    // the Tenements' aura (yours only): faint, clear while a producer is selected or a Tenement placed
-    const hl = typeof auraHighlight === 'function' && auraHighlight();
+    // the Tenements' aura (yours only): a thin faint ring, only while a Tenement is placed or for a selected one
+    // (game.js auraShown: a ring round every Tenement covered a built-up base)
     for (const e of G.ents.values()) {
       if (!e.isBld || e.owner !== me || (e.extra && e.extra.p !== undefined)) continue;
-      const au = D.buildings[e.kind].aura; if (!au) continue;
-      ring(e.x / T, e.y / T, au.radius, hl ? 0.07 : 0.04, [0.55, 0.85, 1, hl ? 0.55 : 0.18], hl ? [0.4, 0.25] : null, t * 0.3);
+      const au = D.buildings[e.kind].aura; if (!au || !auraShown(e)) continue;
+      ring(e.x / T, e.y / T, au.radius, 0.035, [0.55, 0.85, 1, 0.3], null, 0);
     }
-    // queued orders of the selected units (for a big selection only while Shift is held)
-    const showOrders = G.keys.Shift || G.sel.size <= 12;
-    for (const e of showOrders ? mine : []) {
+    // the orders of the selected units, current and queued: from each unit a thin marching dashed line through its
+    // waypoints, in the order's colour (move green, attack red, gather cyan, repair and build gold), a dot at each
+    // waypoint and an arrowhead at the last. Every selected unit's, however many (a big selection fainter and
+    // thinner, all of it in the one batch of ground marks). A target in the fog is not given away: the line ends
+    // where the target was last seen (orderSeen)
+    // (a dash is a quad of its own: a hundred units' marching dashes were 180 000 vertices, 30 ms a frame. Past a
+    // dozen units the lines are solid, a quad a leg)
+    const big = G.sel.size > 12, many = big && !G.keys.Shift, oa = many ? 0.35 : 1, ow = many ? 0.035 : 0.05, dash = big ? null : [0.3, 0.2];
+    for (const e of mine) {
       if (e.isBld || !Array.isArray(e.extra) || !e.extra.length) continue;
-      let x = e.x / T, z = e.y / T;
-      for (const [c, ox, oy, kind] of e.extra) {
-        const col = rgba(ORDER_COL[c] || [255, 255, 255, 0.8]);
-        line(x, z, ox / T, oy / T, 0.05, col, [0.16, 0.12], -t * 0.45);
-        x = ox / T; z = oy / T;
-        if (c === 'b' && kind) plot(kind, x, z);
-        else disc(x, z, 0.1, col);
+      let x = e.x / T, z = e.y / T, k = 0;
+      const last = e.extra.length - 1;
+      for (const [c, ox0, oy0, kind] of e.extra) {
+        let ox = ox0, oy = oy0;
+        const key = e.id * 64 + k;
+        if (typeof isVisible !== 'function' || isVisible(ox, oy)) orderSeen.set(key, [ox, oy, now]);
+        else { const m = orderSeen.get(key); if (m) { ox = m[0]; oy = m[1]; m[2] = now; } }
+        const c0 = ORDER_COL[c] || [255, 255, 255, 0.8], col = rgba([c0[0], c0[1], c0[2], c0[3] * oa]), tx = ox / T, tz = oy / T;
+        line(x, z, tx, tz, ow, col, dash, -t * 0.45);
+        if (c === 'b' && kind) plot(kind, tx, tz);
+        else if (k === last) {
+          const L = Math.hypot(tx - x, tz - z);
+          if (L > 0.4) { const ux = (tx - x) / L, uz = (tz - z) / L, h = 0.22; seg(tx, tz, tx - ux * h - uz * h * 0.6, tz - uz * h + ux * h * 0.6, ow * 1.3, col); seg(tx, tz, tx - ux * h + uz * h * 0.6, tz - uz * h - ux * h * 0.6, ow * 1.3, col); }
+          else disc(tx, tz, 0.09, col);
+        } else disc(tx, tz, 0.08, col);
+        x = tx; z = tz; k++;
+      }
+      // a patrol (as the page sent it, G.patrols): the way back to where it set out, so the loop shows
+      const pt = G.patrols && G.patrols.get(e.id), o0 = e.extra[0];
+      if (pt && o0[0] === 'a' && Math.abs(o0[1] - pt.x) < 48 && Math.abs(o0[2] - pt.y) < 48) {
+        const col = rgba([255, 208, 96, 0.7 * oa]), px0 = o0[1] / T, pz0 = o0[2] / T;
+        line(px0, pz0, pt.ox / T, pt.oy / T, ow, col, dash, -t * 0.45);
+        disc(pt.ox / T, pt.oy / T, 0.08, col);
       }
     }
+    if (orderSeen.size > 4096) for (const [key, m] of orderSeen) if (now - m[2] > 5000) orderSeen.delete(key);
     // your workers' building plans: the plot staked out (plot(), above)
     for (const e of G.ents.values()) {
       if (e.owner !== me || !isWorker(e) || G.sel.has(e.id) || !Array.isArray(e.extra)) continue;
@@ -372,11 +403,12 @@ export function makeOverlay(stage, terrain, cam, uniforms) {
       }
       ring(m.x / T, m.y / T, R0 * (1 - f) + 0.1, 0.045, lc ? [0.86, 0.92, 1, 0.85] : [1, 0.9, 0.63, 0.8]);
     }
+    aimMarks(t, mine);
     // placement: each tile of the footprint free (green) or not (red), the Court's free Bloom round the cursor
     ghost.visible = false;
     if (placing(now)) {
       const pl = placing(now), kind = pl.kind, info = D.buildings[kind], s = pl.s, tx = pl.tx, ty = pl.ty, ok = pl.ok;
-      if (info.aura) ring(tx + s / 2, ty + s / 2, info.aura.radius, 0.07, [0.55, 0.85, 1, 0.55], [0.4, 0.25], t * 0.3);
+      if (info.aura) ring(tx + s / 2, ty + s / 2, info.aura.radius, 0.045, [0.55, 0.85, 1, 0.5], [0.4, 0.25], t * 0.3);
       if (info.needsBloom) {
         const RAD = 7, cx = tx + s / 2, cy = ty + s / 2, mineB = me + 1;
         for (let y = Math.max(0, Math.floor(cy - RAD)); y < Math.min(G.h, Math.ceil(cy + RAD)); y++) for (let x = Math.max(0, Math.floor(cx - RAD)); x < Math.min(G.w, Math.ceil(cx + RAD)); x++) {
@@ -398,6 +430,68 @@ export function makeOverlay(stage, terrain, cam, uniforms) {
       ghost.position.set(cx, y0 - 0.05, cz); ghost.scale.set(s - 0.3, bldHeight(s) + 0.05, s - 0.3);
       ghostMat.color.set(ok ? 0x90ff90 : 0xff7060); ghost.visible = !api.placeModel;
     }
+  }
+  const orderSeen = new Map();     // unit id * 64 + waypoint -> [x, y, when]: where an order's target was last seen
+  // ---- aiming an ability or Attack Ground: the exact area it will hit follows the cursor on the ground, and the cast
+  // range round each selected caster that can cast it. Outside every caster's range the area is drawn dimmed and red
+  // (the order is still given: the caster walks into range first). AIM: the command -> the data key on the caster
+  // (its range and radius, as the simulation reads them), and how the area is drawn.
+  const AIM = {
+    lightning: { key: 'lightning', col: [0.62, 0.78, 1] }, roots: { key: 'roots', col: [0.56, 0.88, 0.48] },
+    entangle: { key: 'entangle', col: [0.56, 0.88, 0.48] }, blight: { key: 'blight', col: [0.75, 0.85, 0.38] },
+    bloomheal: { key: 'bloomheal', col: [0.62, 0.9, 0.5] }, thornwall: { key: 'thornwall', col: [0.8, 0.66, 0.4] },
+    ground: { key: null, col: [1, 0.45, 0.3] }, flare: { key: 'flare', col: [1, 0.84, 0.5] },
+    mirror: { key: 'mirror', col: [0.72, 0.5, 1], point: true }, snipe: { key: 'snipe', col: [1, 0.4, 0.3], point: true },
+    wispmark: { key: 'wispmark', col: [0.62, 0.82, 1], point: true }, inferno: { key: 'inferno', col: [1, 0.55, 0.25], line: true },
+  };
+  function aimSpec(cmd, e) {
+    const A = AIM[cmd], d = D.units[e.kind] || D.buildings[e.kind]; if (!A || !d) return null;
+    if (cmd === 'ground') return d.groundAttack || d.weapon === 'mortar' ? { range: d.range, min: d.minRange || 0, radius: d.splash || 1 } : null;
+    const sp = d[A.key]; if (!sp || typeof sp !== 'object') return null;
+    return { range: sp.range, min: 0, radius: sp.radius || 0, length: sp.length };
+  }
+  function aimMarks(t, mine) {
+    if (!(G.mode && G.mode.type === 'target' && AIM[G.mode.cmd] && G.mouse.in && G.mouse.canvas)) return;
+    const cmd = G.mode.cmd, A = AIM[cmd], [mwx, mwy] = toWorld(G.mouse.x, G.mouse.y), mx = mwx / T, mz = mwy / T;
+    let spec = null, inRange = false, near = null, nd = 1e9;
+    for (const e of mine) {
+      const sp = aimSpec(cmd, e); if (!sp) continue;
+      spec = spec || sp;
+      const ex = e.x / T, ez = e.y / T, dd = Math.hypot(mx - ex, mz - ez);
+      if (dd < nd) { nd = dd; near = e; }
+      if (sp.range == null || (dd <= sp.range + (e.isBld ? 0 : 0.05) && dd >= sp.min)) inRange = true;
+      // the caster's reach: a dashed ring (and the mortar's dead zone close in), faint unless the cursor is out of it
+      if (sp.range != null && sp.range < 40) {
+        // (each over a faint dark under-stroke, so the dashes show on snow and sand too)
+        ring(ex, ez, sp.range, 0.11, [0, 0, 0, 0.22]); ring(ex, ez, sp.range, 0.055, [A.col[0], A.col[1], A.col[2], 0.6], [0.5, 0.25], t * 0.4);
+        if (sp.min) { ring(ex, ez, sp.min, 0.09, [0, 0, 0, 0.2]); ring(ex, ez, sp.min, 0.045, [1, 0.4, 0.3, 0.5], [0.3, 0.25], t * 0.4); }
+      }
+    }
+    if (!spec) return;
+    const ok = inRange, c = ok ? A.col : [1, 0.38, 0.3], a = ok ? 1 : 0.55;
+    if (A.line && near && spec.length) {
+      // Inferno Sweep: the band of ground the Dragon's swoop sets alight, from the Dragon toward the cursor
+      const ex = near.x / T, ez = near.y / T, L = Math.hypot(mx - ex, mz - ez) || 1, ux = (mx - ex) / L, uz = (mz - ez) / L, w = spec.radius, ex2 = ex + ux * spec.length, ez2 = ez + uz * spec.length;
+      for (const sd of [-1, 1]) { line(ex - uz * w * sd, ez + ux * w * sd, ex2 - uz * w * sd, ez2 + ux * w * sd, 0.1, [0, 0, 0, 0.35 * a]); line(ex - uz * w * sd, ez + ux * w * sd, ex2 - uz * w * sd, ez2 + ux * w * sd, 0.05, [c[0], c[1], c[2], 0.8 * a]); }
+      ring(ex2, ez2, w, 0.05, [c[0], c[1], c[2], 0.8 * a], null, 0, Math.atan2(uz, ux) - Math.PI / 2, Math.atan2(uz, ux) + Math.PI / 2);
+      return;
+    }
+    if (A.point || !spec.radius) {
+      // a unit or point ability: a small reticle, no area
+      ring(mx, mz, 0.35, 0.09, [0, 0, 0, 0.35 * a]); ring(mx, mz, 0.35, 0.045, [c[0], c[1], c[2], 0.9 * a]);
+      return;
+    }
+    // the area itself, readable on snow and sand as on dark volcanic ground, by day and night: a soft fill in two
+    // layers (a dark tint of the ability's colour, which shows on bright ground, and the colour itself, which shows on
+    // dark), a wide dark under-stroke and over it a crisp edge in the colour, a slow white dash on the edge and a
+    // centre dot. (It was a 0.1 fill and a 0.06 edge: at game zoom a pale ring that snow and sand swallowed.)
+    const R = spec.radius;
+    disc(mx, mz, R, [c[0] * 0.3, c[1] * 0.3, c[2] * 0.3, ok ? 0.26 : 0.18], 0.25);
+    disc(mx, mz, R, [c[0], c[1], c[2], ok ? 0.12 : 0.08], 0.25);
+    ring(mx, mz, R, 0.24, [0, 0, 0, 0.6 * a]);
+    ring(mx, mz, R, 0.11, [c[0], c[1], c[2], a]);
+    ring(mx, mz, R, 0.05, [1, 1, 1, 0.45 * a], [0.35, 0.55], t * 0.6);
+    ring(mx, mz, 0.12, 0.07, [0, 0, 0, 0.45 * a]); ring(mx, mz, 0.12, 0.05, [c[0], c[1], c[2], 0.9 * a]);
   }
   function worldCanvas(now, need) {
     wquad.visible = false;
@@ -461,9 +555,10 @@ export function makeOverlay(stage, terrain, cam, uniforms) {
         ctx.drawImage(R.icon(k, myColor(G.me), 48), bx - 10, by - 10, 20, 20);
         if (e.extra.q.length > 1) { ctx.font = 'bold 10px Cinzel, serif'; ctx.fillStyle = '#ffe9a8'; ctx.strokeStyle = '#000'; ctx.lineWidth = 3; ctx.strokeText('+' + (e.extra.q.length - 1), bx + 11, by + 12); ctx.fillText('+' + (e.extra.q.length - 1), bx + 11, by + 12); }
       }
-      // health bars (on everything, or only while hurt, selected or hovered: showBar), energy, construction
+      // health bars (only while hurt, selected or hovered unless the player chose Always: showBar), energy, construction
       for (const e of [...blds, ...units]) {
-        if (!showBar(e)) continue;
+        const ba = showBar(e);                             // (game.js: its opacity, 0 for none; a healed unit's fades)
+        if (!ba) continue;
         // (a mine lies hidden in the grass: a bar over each of them would mark the minefield, and be most of what one
         // sees of it, so only a damaged, selected or hovered one has its bar)
         if (e.kind === 'mine' && e.hp >= e.maxhp && !G.sel.has(e.id) && G.hover !== e) continue;
@@ -472,17 +567,21 @@ export function makeOverlay(stage, terrain, cam, uniforms) {
         if (e.owner < 0 && typeof isExplored === 'function' && !isExplored(Math.floor(e.x / T), Math.floor(e.y / T))) continue;
         const x = e.x / T, z = e.y / T, y = terrain.heightAt(x, z) + topOf(e) + (e.air ? Math.sin(t * 1.6 + e.id) * 0.04 : 0);
         cam.project(x, y, z, P); if (P[2] > 1 || P[0] < -60 || P[1] < -30 || P[0] > innerWidth + 60 || P[1] > innerHeight + 30) continue;
-        const k = pxTile(x, y, z) / T, f = e.hp / e.maxhp, cons = e.isBld && e.extra && e.extra.p !== undefined;
+        const k = pxTile(x, y, z) / T, f = e.hp / e.maxhp, cons = e.isBld && e.extra && (e.extra.p !== undefined || Array.isArray(e.extra.cv));
+        // (n-wing: a conversion under way, the Foundry's heavy bay or the Cannon Tower, shows its progress as a construction does)
+        const consP = cons ? (e.extra.p !== undefined ? e.extra.p : e.extra.cv[1] || 0) : 0;
         const bw = Math.round((e.isBld ? e.w * T * 0.62 : Math.max(18, Math.min(60, e.r * 2.3))) * Math.max(0.55, Math.min(1.6, k)));
         // (an aircraft seen from the steep game camera covers the ground round its point, wings and all: the bar goes
         // past the near half of its span, else it lies across the body)
         const top = P[1] - 10 - (e.air && spanOf ? spanOf(e) * k * T * 0.5 : 0), en = e.ab && e.ab.energy && e.owner === G.me ? e.ab.energy[0] / e.ab.energy[1] : 0;
-        R.hpBar(ctx, P[0], top, bw, f, e.maxhp, en, e.isBld || e.r > 0.65 * T ? 4 : 3, e.isBld && typeof bldWhole === 'function' ? bldWhole(e) : null);
-        if (cons) { ctx.fillStyle = 'rgba(10,8,6,.8)'; ctx.fillRect(P[0] - bw / 2 - 1, top + 5, bw + 2, 4); ctx.fillStyle = '#ecd08a'; ctx.fillRect(P[0] - bw / 2, top + 6, bw * e.extra.p / 100, 2); }
+        ctx.globalAlpha = ba;
+        R.hpBar(ctx, P[0], top, bw, f, e.maxhp, en, barH(e), e.isBld && typeof bldWhole === 'function' ? bldWhole(e) : null);
+        ctx.globalAlpha = 1;
+        if (cons) { ctx.fillStyle = 'rgba(10,8,6,.8)'; ctx.fillRect(P[0] - bw / 2 - 1, top + 5, bw + 2, 4); ctx.fillStyle = '#ecd08a'; ctx.fillRect(P[0] - bw / 2, top + 6, bw * consP / 100, 2); }
       }
       // your town halls' worker counts (coal and aether), over the roof
       for (const e of blds) {
-        const sat = e.owner === G.me && e.extra && e.extra.sat;
+        const sat = hallSat(e);                            // (game.js: none for a Heart Grove's coal before its Coal Roots)
         if (!sat || (!sat[1] && !sat[3])) continue;
         const x = e.x / T, z = e.y / T; cam.project(x, terrain.heightAt(x, z) + topOf(e), z, P); if (P[2] > 1) continue;
         satTag(ctx, P[0], P[1] - 30, sat);                 // (game.js: the tag itself, as in the 2D views)
@@ -515,6 +614,9 @@ export function makeOverlay(stage, terrain, cam, uniforms) {
     },
     get rect() { return rect; },
     get target() { return rt; },
+    // (the marks' own two programs, compiled with the battle's warm-up, index.js warmUp: they are drawn into the marks'
+    // target, not with the scene, and were first compiled at the first mark in play)
+    warm() { stage.renderer.compile(scene, ocam); },
     dispose() { rt.dispose(); geo.dispose(); mat.dispose(); rGeo.dispose(); rMat.dispose(); wtex.dispose(); stage.scene.remove(ghost); ghost.geometry.dispose(); ghostMat.dispose(); for (const m of [pegs, seeds, strings]) { stage.scene.remove(m); m.geometry.dispose(); m.material.dispose(); m.dispose(); } },
   };
   return api;

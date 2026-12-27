@@ -217,20 +217,27 @@ export function gunMount(K, bone, o = {}) {
 // o.m = a uniform scale of preset.h / 0.7 it is 0.445 tiles, the length G.7 asks for.
 // o: { length (0.51; long 0.70), long, sling (true), bolt (a turning bolt on the receiver's right in place of the
 // lever: moving.bolt, origin at the bolt's axis over the wrist, the handle out to -x), brake (a muzzle brake with side
-// ports) }. moving.lever (turns about x at its front pivot; pose(open01)).
+// ports), bright (the infantryman's: a stock of light oiled wood, barrel bands and nose cap in brass, and the sling of whitened buff
+// leather drawn at LOD 1 too, as the regiments pipeclayed theirs; from the game camera a dark rifle on a dark coat did
+// not read at any thickness, a pale line and a glint of brass do) }. moving.lever (turns about x at its front pivot;
+// pose(open01)).
 // sockets: muzzle, fore (left hand), butt (the shoulder), grip (origin), slingA / slingB.
 export function rifle(K, bone, o = {}) {
   const P = part(K, bone, o, o.long ? 'longRifle' : 'rifle'), { THREE, m, lod } = P;
+  const band = o.bright ? m.brass : m.steel, buff = o.bright ? K.M.hide({ color: 0xe6dcc4, rough: 0.75 }) : m.leather;
+  const stock = o.bright ? K.M.wood({ color: 0xb08250, rough: 0.5 }) : m.walnut;
   const zb = o.long ? -0.17 : -0.15, L = o.length || (o.long ? 0.70 : 0.51), zr = 0.03, zm = zb + L, bR = o.long ? 0.0075 : 0.006;
   // butt: a loft from the butt plate to the wrist
-  P.add(K.loft([{ p: [0, -0.03, zb], rx: 0.011, ry: 0.032, n: 3 }, { p: [0, -0.016, zb + 0.06], rx: 0.01, ry: 0.024, n: 3 }, { p: [0, -0.004, -0.01], rx: 0.008, ry: 0.012, n: 2.5 }], { seg: P.seg(10, 4) }), m.walnut);
+  P.add(K.loft([{ p: [0, -0.03, zb], rx: 0.011, ry: 0.032, n: 3 }, { p: [0, -0.016, zb + 0.06], rx: 0.01, ry: 0.024, n: 3 }, { p: [0, -0.004, -0.01], rx: 0.008, ry: 0.012, n: 2.5 }], { seg: P.seg(10, 4) }), stock);
   if (lod < 2) P.add(new THREE.BoxGeometry(0.023, 0.065, 0.004), m.brass, { pos: [0, -0.03, zb - 0.001] });
   if (o.long && lod < 2) P.add(cbox(K, 0.006, 0.02, 0.05, 0.002), m.walnut, { pos: [-0.012, -0.012, zb + 0.06] });
   // receiver and the forestock with its bands, the barrel, sights
   P.add(cbox(K, 0.016, 0.03, zr + 0.02, lod < 2 ? 0.003 : 0), m.dark, { pos: [0, -0.002, (zr - 0.02) / 2] });
-  P.add(K.loft([{ p: [0, -0.008, zr], rx: 0.009, ry: 0.012, n: 3 }, { p: [0, -0.006, zm - 0.12], rx: 0.007, ry: 0.009, n: 3 }], { seg: P.seg(8, 4) }), m.walnut);
+  P.add(K.loft([{ p: [0, -0.008, zr], rx: 0.009, ry: 0.012, n: 3 }, { p: [0, -0.006, zm - 0.12], rx: 0.007, ry: 0.009, n: 3 }], { seg: P.seg(8, 4) }), stock);
   P.add(K.cyl(bR, bR * 0.85, zm - zr, P.seg(8, 4)), m.iron, { pos: [0, 0.006, (zm + zr) / 2], rot: Z });
-  if (lod < 2) for (const z of [zm - 0.13, zm - 0.24]) P.add(K.cyl(0.0105, 0.0105, 0.008, 6), m.steel, { pos: [0, -0.002, z], rot: Z });
+  if (lod < 2) for (const z of [zm - 0.13, zm - 0.24]) P.add(K.cyl(0.0105, 0.0105, o.bright ? 0.012 : 0.008, 6), band, { pos: [0, -0.002, z], rot: Z });
+  // (the nose cap where the forestock ends under the barrel, in brass)
+  if (o.bright && lod < 2) P.add(K.cyl(0.0095, 0.0095, 0.014, 6), band, { pos: [0, -0.004, zm - 0.115], rot: Z });
   if (lod === 0) {
     P.add(new THREE.BoxGeometry(0.002, 0.007, 0.006), m.steel, { pos: [0, 0.015, zm - 0.008] });
     P.add(new THREE.BoxGeometry(0.008, 0.006, 0.025), m.steel, { pos: [0, 0.013, zr + 0.06] });
@@ -261,7 +268,7 @@ export function rifle(K, bone, o = {}) {
   }
   // the sling, hanging in a slack curve between the band swivel and the butt swivel
   const sA = [0, -0.018, zm - 0.24], sB = [0, -0.055, zb + 0.05];
-  if (o.sling !== false && lod < 2) P.add(K.tube([sA, [0, -0.06, (sA[2] + sB[2]) * 0.55], sB], 0.004, { seg: lod === 0 ? 10 : 5, radial: 3 }), m.leather, { scale: [1.8, 1, 1] });
+  if (o.sling !== false && lod < 2) P.add(K.tube([sA, [0, -0.06, (sA[2] + sB[2]) * 0.55], sB], o.bright ? 0.005 : 0.004, { seg: lod === 0 ? 10 : 5, radial: 3 }), buff, { scale: [1.8, 1, 1] });
   P.sock('muzzle', [0, 0.006, zm], [0, 0, 1]); P.sock('fore', [0, -0.012, zm - 0.18], [0, -1, 0]); P.sock('butt', [0, -0.03, zb], [0, 0, -1]);
   P.sock('grip', [0, 0, 0]); P.sock('slingA', sA); P.sock('slingB', sB);
   return P.done({ pose: (B, k = 0) => { if (lever) move.turn(B, lever.bone, 'x', 0.7 * K.clamp(k)); } });
@@ -331,15 +338,17 @@ export function rocketRack(K, bone, o = {}) {
 // ================================================================ the Flame Trooper's gear
 // The flame lance: a copper pipe with two walnut grips, a valve lever under the rear grip, a brass nozzle cone, and the
 // pilot burner beside the nozzle whose flame burns at every hour; the hose leaves from its rear. Origin: the right hand
-// on the rear grip, pointing +z. o: { length (0.285: the nozzle at 0.34) }. sockets: nozzle (where the flame leaves), pilot (the pilot
-// light), hose (where the hose from the tank pack joins), fore (left hand).
+// on the rear grip, pointing +z. o: { length (0.285: the nozzle at 0.34), bright (the pipe in polished brass and the
+// nozzle a third larger: the Flame Trooper's, so the lance catches the light from the game camera) }. sockets: nozzle
+// (where the flame leaves), pilot (the pilot light), hose (where the hose from the tank pack joins), fore (left hand).
 export function flameLance(K, bone, o = {}) {
-  const P = part(K, bone, o, 'flameLance'), { m, lod } = P, L = o.length || 0.285, z0 = -0.06;
-  P.add(K.cyl(0.009, 0.009, L, P.seg(10, 5)), m.copper, { pos: [0, 0.02, z0 + L / 2], rot: Z });
+  const P = part(K, bone, o, 'flameLance'), { m, lod } = P, L = o.length || 0.285, z0 = -0.06, nk = o.bright ? 1.35 : 1;
+  const pipe = o.bright ? K.M.brass({ rough: 0.22 }) : m.copper;
+  P.add(K.cyl(0.009, 0.009, L, P.seg(10, 5)), pipe, { pos: [0, 0.02, z0 + L / 2], rot: Z });
   P.add(cbox(K, 0.022, 0.05, 0.035, lod < 2 ? 0.006 : 0), m.walnut, { pos: [0, -0.008, 0], rot: [0.2, 0, 0] });
   P.add(K.cyl(0.015, 0.015, 0.07, P.seg(10, 5)), m.walnut, { pos: [0, 0.02, z0 + L * 0.62], rot: Z });
   if (lod < 2) P.add(cbox(K, 0.005, 0.03, 0.008, 0), m.brass, { pos: [0, -0.012, 0.025], rot: [0.6, 0, 0] });
-  P.add(K.lathe([[0.01, 0], [0.018, 0.03], [0.012, 0.05], [0.007, 0.055]], P.seg(10, 5)), m.brass, { pos: [0, 0.02, z0 + L], rot: Z });
+  P.add(K.lathe([[0.01, 0], [0.018 * nk, 0.03], [0.012 * nk, 0.05], [0.007 * nk, 0.055]], P.seg(10, 5)), o.bright ? pipe : m.brass, { pos: [0, 0.02, z0 + L], rot: Z });
   P.add(K.cyl(0.004, 0.004, 0.06, 5), m.brass, { pos: [0, 0.035, z0 + L - 0.01], rot: Z });
   P.add(K.ball(0.006, 6, 4), m.fire, { pos: [0, 0.035, z0 + L + 0.022] });
   P.sock('nozzle', [0, 0.02, z0 + L + 0.055], [0, 0, 1]); P.sock('pilot', [0, 0.035, z0 + L + 0.022]); P.sock('hose', [0, 0.02, z0], [0, 0, -1]); P.sock('fore', [0, 0.02, z0 + L * 0.62], [0, -1, 0]);
@@ -400,12 +409,13 @@ export function wrench(K, bone, o = {}) {
   return P.done();
 }
 // The miner's pick for coal: an ash haft 0.26 long and an iron head with a point and a chisel blade. Origin: the
-// right hand at the origin, the haft along +z to the head at 0.1 (PROPS.pick), the point downward (-y).
+// right hand at the origin, the haft along +z to the head at 0.1 (PROPS.pick), the point downward (-y). o.bright: a
+// pale ash haft and a head of bright steel (the Engineer's, so it reads against his dark coat from the game camera).
 export function pick(K, bone, o = {}) {
   const P = part(K, bone, o, 'pick'), { THREE, m } = P, L = o.length || 0.26;
   P.M0.multiply(new THREE.Matrix4().makeTranslation(0, 0, 0.1 - L).multiply(new THREE.Matrix4().makeRotationX(PI / 2)));
-  P.add(K.cyl(0.008, 0.01, L, P.seg(8, 4)), m.wood, { pos: [0, L / 2, 0] });
-  P.add(K.loft([{ p: [0, L - 0.01, -0.08], rx: 0.003, ry: 0.012, n: 3 }, { p: [0, L, 0], rx: 0.009, ry: 0.014, n: 3 }, { p: [0, L - 0.012, 0.09], rx: 0.002, ry: 0.002, n: 3 }], { seg: P.seg(8, 4) }), m.dark);
+  P.add(K.cyl(0.008, 0.01, L, P.seg(8, 4)), o.bright ? K.M.wood({ color: 0xc9a878 }) : m.wood, { pos: [0, L / 2, 0] });
+  P.add(K.loft([{ p: [0, L - 0.01, -0.08], rx: 0.003, ry: 0.012, n: 3 }, { p: [0, L, 0], rx: 0.009, ry: 0.014, n: 3 }, { p: [0, L - 0.012, 0.09], rx: 0.002, ry: 0.002, n: 3 }], { seg: P.seg(8, 4) }), o.bright ? m.steel : m.dark);
   P.sock('point', [0, L - 0.012, 0.09], [0, 0, 1]);
   return P.done();
 }
