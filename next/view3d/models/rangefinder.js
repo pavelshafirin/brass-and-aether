@@ -2,19 +2,18 @@
 // of Bellwether Keep for the Great Bombard. In a fenced yard (posts and two wires round the plot, a gap at the front):
 // four lattice legs leaning in from a concrete pad at the back of the yard to a platform at 2.3, a small iron cabin
 // with a slit window and a band in the owner's colour, on its roof a long brass coincidence rangefinder on a pivot (a
-// window at each end, 1.2 apart) with its spotter behind it (a crewman at 1.3, sweeping the pass with it), a
+// window at each end, 1.2 apart) with its eyepiece hood behind it (no figures, 30 Dec; sweeping the pass with it), a
 // heliograph mirror on a short mast flashing the ranges back to the works, a ladder up one leg, a red lamp at the top.
 // In the front of the yard the signal hut (timber, a tin roof, a lit window, a stovepipe) with its telegraph post and
 // wire up to the platform, and a cable drum paying its cable out to the tower's foot. Told from the Observation Tower
 // (stone, dome) by its lattice. The lattice is rods at LOD 0 and see-through cards (layer combine.lattice) at LOD 1
 // and 2. Clips: idle (the finder sweeping, the mirror flashing), death (the tower topples to its right about the foot
 // of its legs, played while the effects layer sinks it). Damage: parts/concord_town.js ruin (fires in the hut and on
-// the platform from 0.6, black heaps from 0.8), and the finder knocked askew, its spotter gone, from 0.8.
+// the platform from 0.6, black heaps from 0.8), and the finder knocked askew, its hood gone, from 0.8.
 import * as C from '../parts/concord.js';
 
 const PI = Math.PI, TAU = PI * 2, PF = 2.3, A0 = 0.75, A1 = 0.4, CZ = -0.3, Y = 1.4;    // platform, leg spread, tower centre z, yard half-side
 const HUT = [-0.78, 1.0], DRUM = [0.72, 0.92];
-const CS = 1.3;                                                                   // the spotter's scale
 
 export const meta = {
   id: 'rangefinder', name: 'Ranging Tower', kind: 'building', faction: 'combine', class: 'building-large', size: 3, radius: 1.4, height: 3.75,
@@ -110,15 +109,18 @@ export function build(K, { lod }) {
   if (L0) for (let i = 1; i < 12; i++) { const y = 0.12 + i * (PF - 0.12) / 12, a = A0 + (A1 - A0) * y / PF; Tw.rod([-a - 0.1, y, CZ + a + 0.06], [-a + 0.1, y, CZ + a + 0.06], 0.006, m.dark, { seg: 3 }); }
   Tw.rod([A0 + 0.06, 0.12, CZ + A0], [A1 + 0.06, PF, CZ + A1], 0.012, cable, { seg: 3 });
 
-  // ---- the rangefinder: a long tube on a pivot post with a window at each end; the spotter behind it
+  // ---- the rangefinder: a long tube on a pivot post with a window at each end; the eyepiece hood behind it
   const Fd = C.part(K, 'finder', {}, 'fd');
   add(Fd, K.cyl(0.035, 0.05, 0.5, 6), m.dark, { pos: [0, 0.25, 0] });
   add(Fd, K.cyl(0.05, 0.05, 1.2, seg(12, 6)), m.brass, { rot: [0, 0, PI / 2], pos: [0, 0.56, 0], unless: 'dmg4' });
   add(Fd, K.cyl(0.05, 0.05, 1.2, seg(12, 6)), m.brass, { rot: [0.5, 0, PI / 2 - 0.45], pos: [0.1, 0.45, 0.05], variant: 'dmg4' });
   for (const sd of [1, -1]) add(Fd, C.cbox(K, 0.07, 0.09, 0.11, 0), m.dark, { pos: [sd * 0.6, 0.56, 0], unless: 'dmg4' });
   if (!L2) { add(Fd, C.cbox(K, 0.12, 0.08, 0.08, 0), m.dark, { pos: [0, 0.56, -0.07], unless: 'dmg4' }); add(Fd, C.cbox(K, 0.9, 0.012, 0.012, 0), tc, { pos: [0, 0.61, 0], unless: 'dmg4' }); }
-  const q = new THREE.Quaternion(), mm = new THREE.Matrix4().compose(new THREE.Vector3(0, 0, -0.24), q, new THREE.Vector3(CS, CS, CS));
-  C.figCrew(K, 'finder', { name: 'spotter', pose: { uarmL: [-1.0, 0, 0.15], farmL: [-0.9, 0, 0], uarmR: [-1.0, 0, -0.15], farmR: [-0.9, 0, 0], head: [0.1, 0, 0] }, m: mm, unless: 'dmg4' });
+  // (30 Dec, the owner: no figures; the spotter behind it went) the eyepiece hood: a small iron cab turning with the
+  // finder, its viewing slit under a peak, so the range is taken from inside
+  add(Fd, C.cbox(K, 0.3, 0.26, 0.24, L2 ? 0 : 0.02), iron, { pos: [0, 0.5, -0.2], unless: 'dmg4' });
+  add(Fd, C.cbox(K, 0.34, 0.03, 0.3, 0), m.dark, { pos: [0, 0.645, -0.19], unless: 'dmg4' });
+  if (!L2) { add(Fd, C.cbox(K, 0.2, 0.035, 0.01, 0), slit, { pos: [0, 0.57, -0.078], unless: 'dmg4' }); add(Fd, C.cbox(K, 0.22, 0.012, 0.05, 0), m.dark, { pos: [0, 0.6, -0.06], unless: 'dmg4' }); }
 
   // ---- the signal hut: timber walls, a tin roof, a lit window, door, stovepipe; its telegraph post and the wire up
   const [hx, hz] = HUT, HW = 0.62, HD = 0.5, HH = 0.55;

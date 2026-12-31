@@ -11,6 +11,11 @@
 // a second (phase 0.42 .. 1), gathers at the crown's point (the muzzle socket) and leaps as a forked bolt (the effect
 // is drawn by FX from the shot). The crown leans a little toward the target (the aim channel). The clip declares hit: 1 (the shot falls at its end, full charge), so the engine flashes at the shot, plays the charge, and holds the charged pose while a shot is late. Idle: St Elmo's fire
 // on the twig tips, now and then, more at night; the seams breathe faintly.
+// Seen on the Bloom (27-30 Dec, the owner: "stormboughs blend in with bloom way too much and have little team color"):
+// the oak is lightning-bleached, its bark a pale silver-grey over the dark Bloom; it stands in a ring of pale fieldstones
+// with bare roots between them; the owner's colour is painted in two broad bands round the bole and hangs as a banner
+// from the first limb, and a halo in the owner's colour rings the gathering point; while it is ready to fire the
+// charge crackles there in small sparks.
 // Build (phase = progress): 0-50% the shared growth cocoon; then the stone rises, the bole grows up round it, the
 // limbs spread, the charms are tied on. Damage (0 whole .. 1 destroyed): 20% the cloth tears, a twig falls; 35% a
 // main limb has broken off and lies smouldering, the scar splits wider with sparks crackling out of it, smoke; 60%
@@ -91,13 +96,16 @@ export function build(K, { lod }) {
     for (let j = 0; j < nv; j++) for (let i = 0; i < nu; i++) { const a = j * (nu + 1) + i, b = a + nu + 1; idx.push(a, b, a + 1, b, b + 1, a + 1); }
     const g = new T.BufferGeometry(); g.setAttribute('position', new T.Float32BufferAttribute(pos, 3)); g.setAttribute('uv', new T.Float32BufferAttribute(uv, 2)); g.setIndex(idx); g.computeVertexNormals();
     const bc = C.barkColor(K, { species: 'oak', moss: 0.35, lichen: 0.35, seed: 97 }), scarC = C.col(K, 0x7a7266), burnt = C.col(K, 0x2a241e), lipC = C.col(K, 0x6a5848);
-    let vi = 0;
+    let vi = 0; const bleach = C.col(K, 0xbdb6a8);
     C.paintVC(K, g, (x, y, z, nx, ny, nz) => { const b = info[vi++]; let c = bc(x, y, z, nx, ny, nz);
+      // (the bark bleached silver by the old strike, more toward the top and on the light's side: a pale trunk on
+      // the dark Bloom; a little darker in the creases, so it keeps its form)
+      c = C.mixc(c, bleach, 0.5 + 0.18 * smooth(y / TOP) + 0.08 * ny);
       c = C.mixc(c, lipC, b.lip * 0.4); c = C.mixc(c, scarC, smooth(b.groove * 1.5 - 0.3) * 0.8); c = C.mixc(c, burnt, smooth(b.groove * 2 - 1.2) * 0.6 + b.gap * 0.5);
       return c; });
     K.mesh(g, M.bark('oak', [1, 1]), { bone: 'bole', label: 'bole' });
     // the cap over the fork, hidden in the limbs
-    K.mesh(new T.SphereGeometry(0.22, L(10, 7, 5), L(5, 4, 3), 0, TAU, 0, PI / 2), M.bark('oak'), { bone: 'bole', pos: [0, TOP + 0.02, 0], scale: [1, 0.6, 1], color: C.col(K, 0x5a4a3a), label: 'bole' });
+    K.mesh(new T.SphereGeometry(0.22, L(10, 7, 5), L(5, 4, 3), 0, TAU, 0, PI / 2), M.bark('oak'), { bone: 'bole', pos: [0, TOP + 0.02, 0], scale: [1, 0.6, 1], color: C.col(K, 0x9a9284), label: 'bole' });
     // faint veins of light in the heartwood along the scar
     const vp = []; for (let k = 0; k <= 6; k++) { const y = lerp(0.12, TOP - 0.04, k / 6), a = FRONT + Math.sin(y * 9) * 0.05, rr = boleR(a, y, n3).r; vp.push([Math.cos(a) * (rr - 0.005), y, Math.sin(a) * (rr - 0.005)]); }
     const veinM = K.M.custom({ name: 'storm.vein', color: 0x8ab0c0, emissive: 0xc8f0ff, glow: 0.55, night: 1.5, rough: 0.6 });
@@ -128,7 +136,7 @@ export function build(K, { lod }) {
     LIMBS.forEach(([yaw, out, up], i) => {
       const dx = Math.cos(yaw), dz = Math.sin(yaw), base = [dx * 0.08, 0, dz * 0.08], mid = [dx * out * 0.75, up * 0.7, dz * out * 0.75 * 0.9], fork = [dx * out, up, dz * out * 0.9];
       // the bark-covered lower limb
-      C.barkLimb(K, { bone: 'lean', path: [base, mid, fork], r: [0.13, 0.075], species: 'oak', knots: 1, burls: L(1, 0, 0), moss: 0.5, lichen: 0.4, seed: 130 + i, lod, unless: i === 2 ? 'd35' : 'd85' });
+      C.barkLimb(K, { bone: 'lean', path: [base, mid, fork], r: [0.13, 0.075], species: 'silver', knots: 1, burls: L(1, 0, 0), moss: 0.5, lichen: 0.4, seed: 130 + i, lod, unless: i === 2 ? 'd35' : 'd85' });
       // the two divisions: bare silver, curving up and in toward the gathering point
       if (lod === 2) C.barkLimb(K, { bone: 'lean', path: [fork, [lerp(fork[0], g[0], 0.5), g[1] - 0.05, lerp(fork[2], g[2], 0.5)]], r: [0.06, 0.015], species: 'silver', knots: 0, burls: 0, moss: 0, lichen: 0.4, seed: 140 + i * 2, lod, unless: i === 2 ? 'd35' : 'd85' });
       for (let j = 0; j < (lod < 2 ? 2 : 0); j++) {
@@ -182,6 +190,35 @@ export function build(K, { lod }) {
         HB.add(new T.CylinderGeometry(0.012, 0.016, 0.07, L(6, 4)), M.bone(), { pos: [p[0], p[1] - 0.035, p[2]], color: C.col(K, C.CPAL.bone) });
         HB.add(new T.ConeGeometry(0.014, 0.1, 4).scale(1, 1, 0.3), M.feather ? M.dye('cloth') : M.dye('cloth'), { pos: [p[0] + 0.01, p[1] - 0.1, p[2]], rot: [0, 0, PI], color: C.col(K, 0xffffff) }); }
       HB.flush({ bone: 'charms', label: 'charms', unless: 'd85' }); }
+  }
+
+  // ---- [n-fx] what makes it read on the Bloom and in the owner's colour from the game camera: a ring of pale
+  // fieldstones round its foot, two broad bands of the owner's colour painted round the bole, a banner from the first
+  // limb, and a halo in the owner's colour round the gathering point, lit when it is ready
+  {
+    const RB = new C.Batch(K), ringM = K.M.custom({ name: 'storm.ringstone', color: 0xd2ccbe, rough: 0.9, flat: true, layer: 'rough', bump: 1 });
+    const nS = L(13, 6, 5);
+    for (let k = 0; k < nS; k++) { const a = k / nS * TAU + C.hash(k, 21) * 0.2, d = 0.74 + C.hash(k, 22) * 0.07, sz = 0.075 + C.hash(k, 23) * 0.04;
+      RB.add((lod < 2 ? new T.DodecahedronGeometry(sz, 0) : new T.OctahedronGeometry(sz, 0)).scale(1.3, 0.55, 1), ringM, { pos: [Math.cos(a) * d, sz * 0.18, Math.sin(a) * d], rot: [C.hash(k, 24) * 0.3, a, C.hash(k, 25) * 0.3], color: C.col(K, C.hash(k, 26) < 0.5 ? 0xffffff : 0xe2ddd2) }); }
+    RB.flush({ bone: 'ground', label: 'ring stones' });
+    // the painted bands: the bole's own surface pushed out a hair, a hand's breadth tall, ragged at the edges
+    const dyeM = M.dye('cloth', [2, 2], 1);
+    for (const [y0, hh] of [[0.3, 0.09], [0.47, 0.06]].slice(0, L(2, 2, 1))) {
+      const nu = L(32, 18, 10), pos = [], idx = [];
+      for (let j = 0; j <= 1; j++) for (let i = 0; i <= nu; i++) { const a = i / nu * TAU, y = y0 + (j - 0.5) * hh + (C.hash(i, j + 31) - 0.5) * 0.02, r = boleR(a, y, n3).r + 0.008; pos.push(Math.cos(a) * r, y, Math.sin(a) * r); }
+      for (let i = 0; i < nu; i++) idx.push(i, i + nu + 1, i + 1, i + nu + 1, i + nu + 2, i + 1);
+      const g = new T.BufferGeometry(); g.setAttribute('position', new T.Float32BufferAttribute(pos, 3)); g.setIndex(idx); g.computeVertexNormals();
+      K.mesh(g, dyeM, { bone: 'bole', color: C.col(K, 0xffffff), label: 'painted band', unless: 'd85' });
+    }
+    // the halo: a thin ring round the gathering point, faintly lit in the owner's hue (brighter as the charge comes)
+    const haloM = K.M.custom({ name: 'storm.halo', color: 0xffffff, team: 1, rough: 0.4, emissive: 0xffffff, teamGlow: true, glow: 0.7, night: 1.6, grime: 0, ao: 0 });
+    if (lod < 2) K.mesh(new T.TorusGeometry(0.17, 0.016, L(6, 3, 3), L(28, 14, 10)), haloM, { bone: 'gather', rot: [PI / 2 - 0.25, 0, 0], label: 'halo', unless: 'd60' });
+    K.light({ bone: 'gather', pos: [0, 0, 0], color: 0xffffff, team: true, size: 0.8, day: 0.25, night: 0.8, flicker: 0.25, unless: 'd60' });
+    // the readiness: small sparks crackling at the gathering point while it waits to fire
+    K.emit('sparks', { bone: 'spark', pos: [0, 0, 0], area: [0.08, 0.08, 0.08], rate: { idle: 4, attack: 0 }, life: 0.18, speed: 0.5, spread: 1, size: [0.025, 0.008], color: 0xeaf8ff, color2: 0x9fd8ff, unless: 'd60' });
+    // the banner in the owner's colour from the first limb's underside
+    const [yaw, out, up] = LIMBS[0], bx = Math.cos(yaw) * out * 0.62, bz = Math.sin(yaw) * out * 0.56, by = up * 0.6 - 0.04;
+    cloth.push(C.banner(K, { bone: 'charms', pos: [bx, by, bz], rot: [0, -yaw + PI / 2, 0], w: 0.26, h: 0.42, tail: 0.14, sigil: true, cords: false, seed: 171, lod: Math.min(2, lod + 1), unless: 'd20' }).cloth || []);
   }
 
   // ---- the ground: moss and earth round the roots, an old ring of scorched grass, fallen twigs

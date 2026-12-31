@@ -10,6 +10,8 @@
 // rim, a band of weavers and the straps dyed like the cowl), a little too big for it, that fills when it carries (coal as dark lumps in the 'carry' clip, aether as a glow: variant
 // 'aether', as the Engineer's).
 //
+// (27 Dec: LOD 0, drawn only close, has the finer 'infantry-fine' budget: rounder lofts, a fourth root, a finer
+// head, cowl and basket; LOD 1 and 2 as they were.)
 // One skin for the body and the wisp (a loft along a curved spine, its rings ridged and twisted into five roots that
 // braid into three in the wisp; skinned down a chain of wisp bones), three loose roots wound round it, the arms and
 // fingers as twig lofts skinned from shoulder to fingertip, the head rigid on the head bone, the cowl skinned to the
@@ -49,7 +51,7 @@ const PARENT = { body: 'root', torso: 'body', head: 'torso', eyes: 'head', cowl:
 const sub = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
 
 export const meta = {
-  id: 'sprig', name: 'Sprig', kind: 'unit', faction: 'court', class: 'infantry', radius: 0.3, height: 0.72,
+  id: 'sprig', name: 'Sprig', kind: 'unit', faction: 'court', class: 'infantry-fine', radius: 0.3, height: 0.72,
   stride: 1.0, speed: 2.9, scale: 1.15,
   variants: ['aether'],
   clips: {
@@ -281,20 +283,20 @@ export function build(K, { lod, options = {} }) {
   // the body and the wisp: one skin from the wisp's tip to the neck, its rings ridged into the twisted roots
   {
     const base = along(SRAD), deep = L(lod, 0.32, 0.26, 0);
-    const B = loft(THREE, SPINE, (t, a) => base(t) * (1 - deep + deep * Math.sqrt(ridgeOf(a, t))) * (1 + 0.05 * Math.sin(a * 2 + t * 30)), L(lod, 15, 10, 6), L(lod, 22, 10, 4), { fz: 0.88, flip });
+    const B = loft(THREE, SPINE, (t, a) => base(t) * (1 - deep + deep * Math.sqrt(ridgeOf(a, t))) * (1 + 0.05 * Math.sin(a * 2 + t * 30)), L(lod, 22, 10, 6), L(lod, 34, 10, 4), { fz: 0.88, flip });
     region(B.g, R.body);
     const P = B.g.attributes.position;
     K.skin(B.g, page, (i) => columnW(P.getY(i)), { label: 'body' });
   }
-  // three loose roots wound round the body from the shoulders, coming free below it and trailing beside the wisp
-  for (let s = 0; s < L(lod, 3, 0, 0); s++) {
-    const a0 = 0.9 + s * TAU / 3, pts = [];
+  // three loose roots (four at LOD 0) wound round the body from the shoulders, coming free below it and trailing beside the wisp
+  for (let s = 0; s < L(lod, 4, 0, 0); s++) {
+    const a0 = 0.9 + s * TAU / (lod === 0 ? 4 : 3), pts = [];
     for (let j = 0; j <= 7; j++) {
       const q = j / 7, y = lerp(0.39, 0.08, q), b = bodyAt(Math.max(0.03, y)), free = sm((0.2 - y) / 0.12);
       const a = a0 + 2.4 * q, rr = b.r * 0.95 + 0.006 + free * (0.035 + 0.02 * s);
       pts.push([Math.sin(a) * rr, y + free * 0.03, b.z + Math.cos(a) * rr - free * 0.04]);
     }
-    const G = loft(THREE, pts, along([0.012, 0.011, 0.009, 0.007, 0.004, 0.0015]), L(lod, 4, 3), L(lod, 16, 8), { flip });
+    const G = loft(THREE, pts, along([0.012, 0.011, 0.009, 0.007, 0.004, 0.0015]), L(lod, 6, 3), L(lod, 22, 8), { flip });
     region(G.g, R.arm); const P = G.g.attributes.position;
     K.skin(G.g, page, (i) => columnW(P.getY(i)), { label: 'roots' });
   }
@@ -325,7 +327,7 @@ export function build(K, { lod, options = {} }) {
     let len = [0]; for (let i = 1; i < pts.length; i++) len.push(len[i - 1] + Math.hypot(...sub(pts[i], pts[i - 1])));
     const tE = len[2] / len[4], tK = len[3] / len[4];
     const knot = (t) => 0.004 * (Math.exp(-(((t - tE) / 0.035) ** 2)) + 0.7 * Math.exp(-(((t - tK) / 0.03) ** 2)) + 0.8 * Math.exp(-(((t - 1) / 0.04) ** 2)));
-    const A = loft(THREE, pts, (t) => lerp(0.017, 0.0075, Math.sqrt(t)) + knot(t), L(lod, 6, 4, 3), L(lod, 16, 7, 3), { ref: [0, 0, 1], flip });
+    const A = loft(THREE, pts, (t) => lerp(0.017, 0.0075, Math.sqrt(t)) + knot(t), L(lod, 8, 4, 3), L(lod, 26, 7, 3), { ref: [0, 0, 1], flip });
     region(A.g, R.arm);
     // (v along the arm to 0.83 of the arm's region; the fingers take the rest)
     { const uv = A.g.attributes.uv; for (let i = 0; i < uv.count; i++) uv.setY(i, R.arm[1] + (uv.getY(i) - R.arm[1]) * 0.83); }
@@ -353,7 +355,7 @@ export function build(K, { lod, options = {} }) {
 
   // the head: a knot of old bark, a little long and gnarled at the chin, the brow drawn forward over two deep hollows
   {
-    const ws = L(lod, 16, 8, 6), hs = L(lod, 12, 6, 5), g = new THREE.SphereGeometry(1, ws, hs), P = g.attributes.position;
+    const ws = L(lod, 24, 8, 6), hs = L(lod, 18, 6, 5), g = new THREE.SphereGeometry(1, ws, hs), P = g.attributes.position;
     const eyeD = (sx) => new THREE.Vector3(sx * Math.sin(0.44) * Math.cos(0.16), Math.sin(0.16), Math.cos(0.44) * Math.cos(0.16));
     const E = [eyeD(1), eyeD(-1)], browD = new THREE.Vector3(0, Math.sin(0.5), Math.cos(0.5)), v = new THREE.Vector3();
     for (let i = 0; i < P.count; i++) {
@@ -375,7 +377,7 @@ export function build(K, { lod, options = {} }) {
   }
   // the cowl: outside and lining, on the head
   {
-    const n = L(lod, 16, 7, 5), rows = L(lod, 10, 5, 3), hb = J.head;
+    const n = L(lod, 22, 7, 5), rows = L(lod, 14, 5, 3), hb = J.head;
     for (const lin of lod === 2 ? [false] : [false, true]) {
       const P = [], UV = [], H = [], I = [];
       for (let j = 0; j <= rows; j++) for (let k = 0; k <= n; k++) {
@@ -404,7 +406,7 @@ export function build(K, { lod, options = {} }) {
   {
     const prof = [[0.001, -0.072], [0.072, -0.076], [0.098, -0.05], [0.108, -0.005], [0.111, 0.04], [0.116, 0.068], [0.103, 0.072], [0.1, 0.04], [0.092, -0.02], [0.06, -0.062], [0.001, -0.064]];
     const pr = lod === 2 ? [prof[0], prof[3], prof[5], prof[6], prof[10]] : lod === 1 ? [prof[0], prof[2], prof[4], prof[5], prof[6], prof[8], prof[10]] : prof;
-    const g = region(new THREE.LatheGeometry(pr.map((p) => new THREE.Vector2(p[0], p[1])), L(lod, 14, 8, 5)), R.basket);
+    const g = region(new THREE.LatheGeometry(pr.map((p) => new THREE.Vector2(p[0], p[1])), L(lod, 22, 8, 5)), R.basket);
     K.mesh(g, page, { bone: 'basket', rot: [0.22, 0, 0], scale: [1, 1, 0.82], label: 'basket' });
     const coal = M.custom({ name: 'sprig.coal', color: 0x1c1a1c, rough: 0.7, metal: 0.1 });
     for (let i = 0; i < L(lod, 7, 2, 0); i++) { const a = i * 2.4, r = i ? 0.05 : 0; K.mesh(new THREE.IcosahedronGeometry(0.03 - i * 0.0015, 0), coal, { bone: 'load_coal', pos: [Math.cos(a) * r, i ? 0.0 : 0.014, Math.sin(a) * r * 0.75], rot: [a, a * 0.7, 0], label: 'coal' }); }

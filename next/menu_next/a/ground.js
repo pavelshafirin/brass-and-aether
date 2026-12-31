@@ -198,8 +198,8 @@ export function paintGround(M, { city, giants, rng, PATHS }) {
     if (COURT_VIEW_OPEN) poly(lit, [at(3, 1.5), at(34, 1.2 + 34 * 0.45), at(34, -1.2 - 34 * 0.45), at(3, -1.5)]);
     disc(lit, SITE.moonwell.x, SITE.moonwell.z, 6, 0.85); disc(lit, SITE.grove.x - 4, SITE.grove.z + 2, 7, 0.8);
     for (const [gx, gz, gr] of COURT_GLADES) disc(lit, gx, gz, gr * 0.8, 0.8);
-    // (and the Court's Codex stage: moss round its dais, the glade open down to the water)
-    { const st = STAGES.court; disc(lit, st.x, st.z, st.r * 0.9, 0.9); line(lit, [[st.x, st.z], [st.x + Math.sin(st.az) * 14, st.z + Math.cos(st.az) * 14]], 5, 0.6); }
+    // (and the clearing north of the Grove, layout.js STAGES)
+    { const st = STAGES.court; disc(lit, st.x, st.z, st.r * 0.9, 0.9); }
     lit.globalAlpha = 1; blur(lit, 0); lit.globalCompositeOperation = 'source-over'; }
   // the Concord's stops seen close (yards.js): the telegraph office stands on a flagged pavement with a setts apron out
   // to the road, puddles where the kerb has sunk; the drill yard's gravel holds water in its hollows; the knoll is
@@ -220,7 +220,7 @@ export function paintGround(M, { city, giants, rng, PATHS }) {
     for (const sd of [-0.42, 0.42]) { const rut = tr.map(([x, z], i) => { const a = i < tr.length - 1 ? Math.atan2(tr[i + 1][1] - z, tr[i + 1][0] - x) : Math.atan2(z - tr[i - 1][1], x - tr[i - 1][0]); return [x - Math.sin(a) * sd, z + Math.cos(a) * sd]; });
       blur(mud, 0.08); line(mud, rut, 0.22, 0.9); blur(mud, 0); blur(wet, 0.05); line(wet, rut.slice(0, 3), 0.1, 0.5); blur(wet, 0); } }
   { const tu = SITE.tunnel, pts = (PATHS.rail || []).filter((p) => p.z > tu.z - 2 && p.z < tu.z + 34); if (pts.length) { blur(cin, 0.6); line(cin, pts, 3.6, 0.8); blur(cin, 0); } }
-  // the Concord's proving ground: setts round the turntable's pit, a ring of flags at their edge (codexstage.js)
+  // the Concord's proving ground, where the Mortar and the Landship are shown (muster.js): a round of setts, flags at its edge
   { const st = STAGES.concord; blur(sett, 0.25); disc(sett, st.x, st.z, 6.2, 1); blur(sett, 0); flag.globalAlpha = 1; flag.lineWidth = 0.9; flag.beginPath(); flag.arc(st.x, st.z, 6.4, 0, Math.PI * 2); flag.stroke(); }
   M.upload();
 }

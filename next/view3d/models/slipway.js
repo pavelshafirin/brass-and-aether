@@ -148,7 +148,7 @@ export function build(K, { lod }) {
   C.charred(K, roof, { w: SW, d: SD, pitch: 32, n: 8, seed: 12, name: 'roofWreck' });
   C.stack(K, shop, { type: 'R', height: 1.4, radius: 0.09, pos: [-1.35, SE, SZ - 0.15], tc: true, name: 'stack' });
 
-  // ---- the donkey engine (front-left): a vertical boiler, the winch and its flywheel, the driver
+  // ---- the donkey engine (front-left): a vertical boiler, the winch and its flywheel, its coal
   K.mesh(K.cyl(0.11, 0.12, 0.5, L2 ? 6 : 12), m.dark, { bone: kit, pos: [-1.62, 0.25, 1.48], label: 'donkey boiler' });
   if (!L2) K.mesh(K.cyl(0.115, 0.115, 0.05, 12, true), m.brass, { bone: kit, pos: [-1.62, 0.38, 1.48], side: 'double', label: 'donkey boiler' });
   K.mesh(K.cyl(0.03, 0.03, 0.35, 6), m.dark, { bone: kit, pos: [-1.62, 0.67, 1.48], label: 'donkey boiler' });
@@ -156,14 +156,17 @@ export function build(K, { lod }) {
   K.mesh(K.cyl(0.07, 0.07, 0.24, L2 ? 6 : 10).rotateX(PI / 2), m.dark, { bone: kit, pos: [-1.36, 0.22, 1.3], label: 'winch drum' });
   K.mesh(new THREE.TorusGeometry(0.14, 0.018, 3, L2 ? 6 : 14).rotateY(PI / 2), m.dark, { bone: 'fly', pos: [-0.12, 0, 0], label: 'flywheel' });
   if (!L2) for (let i = 0; i < 3; i++) K.mesh(K.box(0.01, 0.27, 0.015, 0), m.dark, { bone: 'fly', pos: [-0.12, 0, 0], rot: [i / 3 * PI, 0, 0], label: 'flywheel' });
-  C.figCrew(K, kit, { grow: C.CREW, ghost: L2, name: 'driver', pos: [-1.3, 0, 1.6], rot: [0, -2.4, 0], pose: 'hold' });
-  // the smiths' hearth (front-right): a brick hearth, its glowing fire, the hood, a smith at the anvil
+  // (30 Dec, the owner: no figures; the engine's driver went) a coal bunker where he stood
+  K.mesh(K.box(0.22, 0.12, 0.18, 0), m.dark, { bone: kit, pos: [-1.3, 0.06, 1.62], label: 'bunker' });
+  if (!L2) K.mesh(K.box(0.18, 0.04, 0.14, 0), M.custom({ name: 'coal', color: 0x1a1816, rough: 0.9 }), { bone: kit, pos: [-1.3, 0.13, 1.62], label: 'bunker' });
+  // the smiths' hearth (front-right): a brick hearth, its glowing fire, the hood, the anvil
   K.mesh(K.box(0.36, 0.28, 0.3, 0), m.brick, { bone: kit, pos: [1.55, 0.14, 1.42], label: 'hearth' });
   K.mesh(K.box(0.24, 0.02, 0.18, 0), M.glow(0xff7a28, 1.5, { night: 3 }), { bone: kit, pos: [1.55, 0.29, 1.42], label: 'hearth fire' });
   if (!L2) K.mesh(K.cone(0.2, 0.22, 4).rotateY(PI / 4), m.dark, { bone: kit, pos: [1.55, 0.62, 1.42], label: 'hood' });
   K.mesh(K.box(0.04, 0.4, 0.04, 0), m.dark, { bone: kit, pos: [1.55, 0.9, 1.42], label: 'hood' });
   K.mesh(K.box(0.14, 0.12, 0.07, 0), m.dark, { bone: kit, pos: [1.38, 0.06, 1.12], label: 'anvil' });
-  C.figCrew(K, kit, { grow: C.CREW, ghost: L2, name: 'smith', pos: [1.25, 0, 1.25], rot: [0, 2.2, 0], pose: 'hold' });
+  // (30 Dec, the owner: no figures; the smith went) his hammer and tongs left on the anvil
+  if (!L2) { K.mesh(K.box(0.02, 0.02, 0.16, 0), m.dark, { bone: kit, pos: [1.36, 0.13, 1.12], rot: [0, 0.4, 0], label: 'anvil' }); K.mesh(K.box(0.05, 0.03, 0.03, 0), m.dark, { bone: kit, pos: [1.33, 0.135, 1.05], label: 'anvil' }); }
   C.lampG(K, kit, { pos: [-1.0, 0, 1.72], name: 'lamp' });
   if (!L2) { C.heap(K, kit, { pos: [1.5, 0, 0.6], name: 'plates' }); C.crate(K, kit, { pos: [-1.55, 0, 0.5], name: 'crateA' }); }
 

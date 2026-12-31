@@ -210,6 +210,10 @@ function fog_view(g, i, memo, snap) {
   Object.defineProperty(snap, "__fv", { value: out, enumerable: false, configurable: true });
 }
 function rnd(x, n) { const k = RND_K[n || 0] ?? DM.pow(10, n || 0); return Math.round(x * k) / k; }
+// [qa8] a cooldown's seconds left for the page, up to the tenth: shown 0 only when the simulation would accept the press
+const ABIL_NAME = { entangle: "Entangle", mirror: "Mirror Step", lightning: "Call Lightning", roots: "Grasping Roots", blight: "Blight",
+                    bloomheal: "Healing Bloom", thornwall: "Thornwall", wispmark: "Wisp Mark", bloomseed: "Give to the Bloom" };
+function cd_up(x) { return x > 0 ? Math.ceil(x * 10) / 10 : 0; }
 function radians(d) { return d * Math.PI / 180; }
 // float()/int() of a command argument: a finite number or it throws (handle_cmd's caller catches)
 function num(v) { const x = typeof v === "number" ? v : Number(v); if (v === null || v === undefined || v === "" || !Number.isFinite(x)) throw new Error("bad number"); return x; }
@@ -324,6 +328,7 @@ function handicap_pct(v) {
   const x = typeof v === "number" ? v : Number(v);
   return Number.isFinite(x) ? Math.min(MAX_HANDICAP, Math.max(0, Math.round(x / 5) * 5)) : 0;
 }
+const ATK_KEEP = new Set(["amove", "patrol", "hold", "attack", "ground", "snipe", "cast"]);     // (set_order)
 function minr_of(u) { return (u.data.minRange ?? 0) * T; }     // a weapon's minimum range, px
 const PROJ_SPEED = { "grenade": 9, "mortar": 6, "rocket": 13, "cannon": 18, "glimmer": 7 };
 // the Siege Mortar's aim at a moving target (fire, game_d.js): the share of the lead it takes, scatter (px) per px
@@ -1626,6 +1631,10 @@ class Ent {
     // a Landship's Boiler Overdrive on nearby allies (tick until, attack-speed and move-speed multipliers);
     // fom_t: seconds left during which a fire-on-the-move unit without a turret keeps its guns turned to tface
     this.od_until = 0; this.od_m = 1; this.od_s = 1; this.fom_t = 0;
+    // attack cycle (data pre / post, seconds, inside cd): atk_ph 1 winding up (the blow or shot not yet away), 2
+    // recovering after it (held: a new order waits); atk_n ticks left in that phase; atk_tg the target's id (null: a
+    // spot on the ground at atk_gx, atk_gy); atk_o the order it was struck under (strike / atk_step)
+    this.atk_ph = 0; this.atk_n = 0; this.atk_tg = null; this.atk_gx = 0; this.atk_gy = 0; this.atk_o = null;
     this.flare_cd = 0;                 // a Town Hall's Signal Flare: seconds until the next one
     this.alarm_t = -1e9;               // tick of the last Alarm that moved this unit
     // non-None defaults
@@ -1695,6 +1704,7 @@ class Player {
     this.nohall_t = null; // tick since when it has had no finished town hall (null: it has one)
     this.exposed = false; // shown to every enemy: no town hall for REVEAL_AFTER (check_end)
     this.shelled = null;  // [x, y, tick]: where the last out-of-sight long-range fire on it came from (damage)
+    this.ghost = null;    // [x, y, tick, first tick]: where its units were last hurt by cloaked attackers it can't see
   }
 }
 
@@ -2848,8 +2858,19 @@ class Game {
     return true;
   }
 
-  set_order(u, order, keep_queue = false) {
+  set_order(u, order, keep_queue = false) {    // (ATK_KEEP: the orders that leave an attack's wind-up be)
     const old = u.order;
+    // A new order during the wind-up of an attack calls the blow off (no damage, and the weapon is ready again at
+    // once), unless it goes on fighting: attack-move, patrol or Hold Position (the computer players re-issue those
+    // to armies in a fight all the time), an attack on any target or the ground (focus fire switched targets under
+    // the wind-ups of a whole hard army: the new target is taken after this blow), or an ability (a Snipe, a cast),
+    // which follows the blow (a Marksman whose Snipe called off its rifle shot lost a third of its shots to
+    // Veilblades). During the recovery after a blow the order is taken but waits until the recovery ends
+    // (atk_step), so turning to run costs a moment, as in the RTS games the owner knows.
+    if (u.atk_ph === 1 && !(order && ATK_KEEP.has(order.t))) {
+      u.atk_ph = 0; u.atk_n = 0; u.atk_o = null;
+      u.cd = Math.min(u.cd, 0);
+    }
     u.snipe_t = null;
     u.charging = false;
     this.refund_build(u, old);
@@ -3255,7 +3276,8 @@ Object.assign(Game.prototype, {
       }
       casters = ready;
       if (!casters.length) {
-        this.msg(pidx, "That ability is not ready.");
+        // [qa8] named as on its button, as the page says it
+        this.msg(pidx, (ABIL_NAME[c] || "That ability") + " is not ready yet.");
         return;
       }
       const u = minBy(casters, e => DM.hypot(e.x - x, e.y - y));
@@ -3276,7 +3298,7 @@ Object.assign(Game.prototype, {
       // halls, the one that is ready (each has its own cooldown)
       const b = first(blds, b => b.done && truthy(b.data.flare) && b.flare_cd <= 0);
       if (!b || !("x" in m) || !("y" in m)) {
-        if (blds.some(b => truthy(b.data.flare))) this.msg(pidx, "The Signal Flare is not ready yet.");
+        if (blds.some(b => truthy(b.data.flare))) this.msg(pidx, "Signal Flare is not ready yet.");
         return;
       }
       const fd = b.data.flare;
@@ -3381,12 +3403,12 @@ Object.assign(Game.prototype, {
     } else if (c === "snipe") {
       const t = this.ents.get(m.tid);
       if (!t || t.is_res || t.is_bld || this.allied(pidx, t.owner)) {
-        this.msg(pidx, "Snipe can only target enemy units.");
+        this.msg(pidx, "Snipe needs an enemy unit as its target.");
         return;
       }
       const ready = units.filter(u => u.kind === "sniper" && u.snipe_cd <= 0 && !(u.order && u.order.t === "snipe"));
       if (!ready.length) {
-        this.msg(pidx, "Snipe is not ready.");
+        this.msg(pidx, "Snipe is not ready yet.");
         return;
       }
       const u = minBy(ready, e => DM.hypot(e.x - t.x, e.y - t.y));
@@ -3962,8 +3984,9 @@ Object.assign(Game.prototype, {
           p.used += need;
         } else {
           if (!q.wait) {
-            const house = p.faction === "court" ? "Lanternshrooms" : "Tenements";
-            this.msg(b.owner, p.cap < MAX_SUPPLY ? `Production paused: not enough supply. Grow more ${house}.` : "Production paused: supply limit reached.");
+            // [qa8] Concord builds its Tenements (it said "Grow more Tenements")
+            const house = p.faction === "court" ? "Grow more Lanternshrooms" : "Build more Tenements";
+            this.msg(b.owner, p.cap < MAX_SUPPLY ? `Production paused: not enough supply. ${house}.` : "Production paused: supply limit reached.");
           }
           q.wait = true;
         }
@@ -4611,8 +4634,10 @@ Object.assign(Game.prototype, {
     u.working = false;
     const ox = u.x, oy = u.y;
     if (u.data.boss && this.boss_tick(u, ox, oy)) return;       // landing / take-off, momentum, aura, extra guns (game_e.js)
+    // winding up for a blow, or recovering after one: the unit stands (its order, a new one too, waits)
+    const held = u.atk_ph > 0 && this.atk_step(u);
     const o = u.order;
-    let t = o ? o.t : null;
+    let t = held ? "busy" : o ? o.t : null;
     const is_fighter = (u.data.dmg ?? 0) > 0 && !this.is_worker(u);
     if (u.data.heal && !u.illusion && (t == null || t === "amove" || t === "hold")) {
       if (this.surgeon_work(u, t === "hold")) t = "busy";
@@ -4772,10 +4797,7 @@ Object.assign(Game.prototype, {
     u.path = [];
     u.path_goal = null;
     u.face = DM.atan2(o.y - u.y, o.x - u.x);
-    if (u.cd <= 0) {
-      this.fire(u, new GroundTarget(o.x, o.y));
-      this.finish(u);
-    }
+    if (u.cd <= 0 && !this.strike(u, new GroundTarget(o.x, o.y))) this.finish(u);    // (after a wind-up: atk_step)
   },
 
   cast(u, o) {
@@ -5042,6 +5064,11 @@ Object.assign(Game.prototype, {
         || (hd ? ship.cargo.length + 1 > cap : this.cargo_load(ship) + (u.data.load ?? u.data.supply) > cap)) {
       if (hd && ship && !ship.dead && ship.cargo.length >= cap) {
         this.msg(u.owner, "There's no more room on its back.");
+      } else if (!hd && ship && !ship.dead && ship.owner === u.owner && !u.air && ship.full_t !== this.tick) {
+        // [qa8] the ones left over when a group boards a full transport were left standing without a word (once a
+        // tick, however many are turned away)
+        ship.full_t = this.tick;
+        this.msg(u.owner, `The ${ship.data.name} is full.`);
       }
       this.finish(u);
       return;
@@ -5246,8 +5273,8 @@ Object.assign(Game.prototype, {
       } else if (!(u.root_t > 0)) {
         u.face = ta;             // (one held by roots keeps its facing; it needs none to fire)
       }
-      if (u.cd <= 0 && aligned) this.fire(u, tg);
-      if (slot_step) this.move_to(u, u.ms_x, u.ms_y, 0);
+      if (u.cd <= 0 && aligned) this.strike(u, tg);
+      if (slot_step && !u.atk_ph) this.move_to(u, u.ms_x, u.ms_y, 0);
     } else if (d < minr) {
       // back away from target
       const a = DM.atan2(u.y - tg.y, u.x - tg.x);
@@ -5272,6 +5299,94 @@ Object.assign(Game.prototype, {
         else this.move_to(u, tg.x, tg.y, 0);
       }
     }
+  },
+
+  strike(u, tg) {
+    // The weapon is ready and bears on tg: start the attack cycle (data pre, post: seconds, both inside cd, so damage
+    // per second is unchanged). With a wind-up (pre) the unit stands, turned on its mark, and the shot or blow leaves
+    // only when it ends (atk_step); then it is held for the recovery (post) before it may move or pick another
+    // target. Units that fire on the move (the Ironclad), riders on a beast's back and attacks without a pre fire at
+    // once (with their post, if any). True when a wind-up started (the order is finished at the release).
+    const sc = u.data.cd ? this.stat_cd(u) / u.data.cd : 1;      // research and Stim quicken the whole cycle
+    const pre = u.data.fireOnMove || u.inside ? 0 : Math.round((u.data.pre ?? 0) * sc / DT);
+    u.atk_o = u.order;
+    if (pre > 0) {
+      u.atk_ph = 1; u.atk_n = pre;
+      u.atk_tg = tg.id; u.atk_gx = tg.x; u.atk_gy = tg.y;
+      u.cd = this.stat_cd(u);            // the cycle starts now: the next one can begin a whole cd from here
+      u.fire_tick = this.tick;           // in a fight (orca_velocity)
+      u.path = [];
+      u.path_goal = null;
+      // the page plays the wind-up from this: [wind, attacker, target (-1: the ground), ticks until the release]
+      this.events.push(["wind", u.id, tg.id ?? -1, pre]);
+      return true;
+    }
+    this.fire(u, tg);
+    this.atk_recover(u, sc);
+    return false;
+  },
+
+  atk_recover(u, sc) {
+    const post = u.data.fireOnMove || u.inside ? 0 : Math.round((u.data.post ?? 0) * sc / DT);
+    u.atk_ph = post > 0 ? 2 : 0;
+    u.atk_n = post;
+  },
+
+  atk_step(u) {
+    // One tick of the attack cycle (update_unit, before the order): true while the unit is held by it.
+    // A melee striker keeps its footing and its spot round the target meanwhile, as attack() keeps them while it
+    // strikes (orca_static, melee_slot): otherwise friends pressing in shoved it off its prey in every pause.
+    if (u.melee_t >= this.tick - 1) {
+      u.melee_t = this.tick;
+      if (u.ms_tick >= this.tick - 1) u.ms_tick = this.tick;
+    }
+    if (u.atk_ph === 1) {
+      const tg = u.atk_tg != null ? (this.ents.get(u.atk_tg) ?? null) : null;
+      if (u.atk_tg != null && tg && !tg.dead) {
+        const ta = DM.atan2(tg.y - u.y, tg.x - u.x);
+        if (u.data.turret) u.tface = u.data.turretTurn ? this.turn_toward(u.tface, ta, u.data.turretTurn) : ta;
+        else if (u.root_t > 0) { /* held by roots: the body keeps its facing */ }
+        else if (u.data.turn) u.face = this.turn_toward(u.face, ta, u.data.turn);
+        else u.face = ta;
+        if (u.data.turret) u.aimed = true;
+      }
+      u.fire_tick = this.tick;
+      if (--u.atk_n > 0) return true;
+      // the release: the blow lands if the target is still within reach and a short leash (it may have stepped off
+      // during the wind-up: a melee one by a quarter tile or so, a shot by a tile); else it is a miss, the weapon is
+      // ready again and the unit closes in for another try (a slow brute misses a target that keeps walking away)
+      const sc = u.data.cd ? this.stat_cd(u) / u.data.cd : 1;
+      const keep = u.cd;
+      const o = u.atk_o;
+      u.atk_o = null;
+      if (u.atk_tg == null) {
+        this.fire(u, new GroundTarget(u.atk_gx, u.atk_gy));
+        u.cd = keep;
+        this.atk_recover(u, sc);
+        if (u.order === o && o && o.t === "ground") this.finish(u);
+        return true;
+      }
+      const rng0 = this.stat_range(u), melee = rng0 <= 1.5 * T;
+      const reach = melee ? rng0 + 2 + 0.15 * u.r + Math.max(8, 0.25 * u.r) : rng0 + T;
+      let hit = tg && !tg.dead && !tg.hidden && !tg.inside && this.visible_to(u.owner, tg) && this.can_hit(u, tg)
+                && this.edge_dist(u, tg) <= reach ? tg : null;
+      // its mark fell (or slipped away) during the wind-up: the shot or blow goes to another foe already in reach,
+      // as a nocked arrow would (in a big fight a fifth of all wind-ups lost their mark to someone else's shot)
+      if (!hit) hit = this.acquire(u, melee ? reach : rng0);
+      if (hit) {
+        if (hit !== tg) { u.target = hit.id; u.face = DM.atan2(hit.y - u.y, hit.x - u.x); }
+        this.fire(u, hit);
+        u.cd = keep;
+        this.atk_recover(u, sc);
+        return true;
+      }
+      u.atk_ph = 0; u.atk_n = 0;
+      u.cd = Math.min(u.cd, 0);
+      return false;
+    }
+    if (--u.atk_n > 0) return true;
+    u.atk_ph = 0;
+    return false;
   },
 
   glide_attack(u, tg) {
@@ -5562,6 +5677,14 @@ Object.assign(Game.prototype, {
     if (attacker && !attacker.is_bld && attacker.owner >= 0 && t.owner >= 0 && (attacker.data.range ?? 0) >= 8
         && this.hostile(attacker.owner, t.owner) && !this.visible_to(t.owner, attacker)) {
       this.players[t.owner].shelled = [attacker.x, attacker.y, this.tick];
+    }
+    // hurt by a cloaked attacker its player cannot see: a player sees where his units are being cut down, and so may
+    // the computer players (AI.detection puts a detector up there, AI.worker_safety pulls the workers away)
+    if (attacker && attacker.owner >= 0 && t.owner >= 0 && this.hostile(attacker.owner, t.owner) && this.cloaked(attacker)
+        && !this.detected_by(t.owner, attacker)) {
+      const gh = this.players[t.owner].ghost;
+      if (!gh || this.tick - gh[2] > 20 * TICK) this.players[t.owner].ghost = [t.x, t.y, this.tick, this.tick];   // [x, y, last, first]
+      else { gh[0] = t.x; gh[1] = t.y; gh[2] = this.tick; }
     }
     // shot at by a ground unit (or tower) it cannot see from within its own sight radius, uphill or from a wood: the
     // shooter shows to the victim's player for 2 s from each shot (update_vision; a shot while shown so keeps it
@@ -6264,7 +6387,9 @@ Object.assign(Game.prototype, {
         continue;
       }
       e.dead = true;
-      if (e.owner >= 0 && !e.illusion && !(e.is_bld && e.done === false && e.data.faction === "court" && e.hp > 0)) {
+      // [qa8] what wipe_out removed (surrender, defeat, leaving) was not lost in a fight nor destroyed by anyone: the
+      // result screen counted a surrendered player's whole base and army as "Lost"
+      if (e.owner >= 0 && !e.illusion && !e.wiped && !(e.is_bld && e.done === false && e.data.faction === "court" && e.hp > 0)) {
         const val = sum(e.data.cost ?? [0, 0]) / (!e.is_bld ? (e.data.pack ?? 1) : 1);
         this.players[e.owner].lost += val;
         if (e.last_by != null && 0 <= e.last_by && e.last_by < this.players.length && this.hostile(e.last_by, e.owner)) {
@@ -6302,7 +6427,7 @@ Object.assign(Game.prototype, {
   // everything a player owns dies (marked dead too: hp 0 alone is undone by regrowth or building before cleanup)
   wipe_out(pidx) {
     for (const e of this.ents.values()) {
-      if (e.owner === pidx) { e.hp = 0; e.dead = true; }
+      if (e.owner === pidx) { e.hp = 0; e.dead = true; e.wiped = true; }   // [qa8] wiped: kept out of lost/killed in cleanup
     }
   },
 
@@ -6412,14 +6537,16 @@ Object.assign(Game.prototype, {
   },
 
   abil_state(e) {
+    // [qa8] cooldowns go out rounded UP to the tenth (cd_up): rounded to nearest, 0.04 s left showed as ready, and a
+    // press in that tick or two was refused with "not ready" while the button looked ready
     // Remaining/total seconds for abilities and timers the UI shows as cooldown sweeps.
     const ab = {};
     const d = e.data;
     if (truthy(d.snipe)) {
-      ab.snipe = [rnd(Math.max(0, e.snipe_cd), 1), d.snipe.cooldown];
+      ab.snipe = [cd_up(e.snipe_cd), d.snipe.cooldown];
     }
     if (truthy(d.camo)) {
-      ab.camo = [rnd(Math.max(0, e.camo_cd), 1), d.camo.cooldown];
+      ab.camo = [cd_up(e.camo_cd), d.camo.cooldown];
     }
     if (truthy(d.mites) && e.mite_q > 0) {
       ab.mite = [rnd(d.mites.time - e.mite_t, 1), d.mites.time, e.mite_q];      // (seconds done, seconds each, how many queued)
@@ -6429,30 +6556,30 @@ Object.assign(Game.prototype, {
     }
     for (const key of ["entangle", "mirror", "boost", "lightning", "roots", "blight", "bloomheal", "wispmark", "thornwall", "veil", "stomp"]) {
       if (truthy(d[key])) {
-        ab[key] = [rnd(Math.max(0, e.abil_cd), 1), d[key].cooldown];
+        ab[key] = [cd_up(e.abil_cd), d[key].cooldown];
       }
     }
     if (truthy(d.energy) && e.energy != null) {
       ab.energy = [Math.trunc(e.energy), d.energy.max];
     }
     if (truthy(d.burrow)) {
-      ab.burrow = [rnd(Math.max(0, e.abil_cd), 1), 1];
+      ab.burrow = [cd_up(e.abil_cd), 1];
     }
     if (d.groundAttack) {
-      ab.shot = [rnd(Math.max(0, e.cd), 1), d.cd];        // reload shown on the Attack Ground button
+      ab.shot = [cd_up(e.cd), d.cd];        // reload shown on the Attack Ground button
     }
     if (d.barrier) {
       // Bark Ward: strength left while it is up (0 when down), and its regrowth; everyone sees a raised ward
-      ab.ward = [e.bar_t > 0 ? Math.ceil(e.bar_hp) : 0, rnd(Math.max(0, e.bar_cd || 0), 1), d.barrier.cooldown, d.barrier.absorb];
+      ab.ward = [e.bar_t > 0 ? Math.ceil(e.bar_hp) : 0, cd_up(e.bar_cd || 0), d.barrier.cooldown, d.barrier.absorb];
     }
     if (e.fuse != null) {
       ab.fuse = [rnd(e.fuse, 1), d.selfDestruct.fuse];
     }
     if (truthy(d.charge)) {
-      ab.charge = [rnd(Math.max(0, e.charge_cd), 1), d.charge.cooldown];
+      ab.charge = [cd_up(e.charge_cd), d.charge.cooldown];
     }
     if (truthy(d.flare) && e.owner >= 0) {
-      ab.flare = [rnd(Math.max(0, e.flare_cd), 1), d.flare.cooldown];
+      ab.flare = [cd_up(e.flare_cd), d.flare.cooldown];
     }
     if (e.cargo.length) {
       const cg = [];
@@ -6708,7 +6835,7 @@ Object.assign(Game.prototype, {
         if (bs.mode !== "ground" || bs.tr > 0) { flying = true; continue; }
         if (bs.roar_cd <= 0) this.boss_roar(u);
       }
-      if (flying) this.msg(pidx, "The Dragon can only Roar on the ground.");
+      if (flying) this.msg(pidx, "The Dragon can only Roar while landed.");
     } else if (c === "inferno") {
       // the flying dragon swoops along a line toward the spot, setting the ground ablaze behind it
       const x = num(m.x), y = num(m.y);
@@ -6902,6 +7029,7 @@ Object.assign(Game.prototype, {
     bs.vx = bs.vy = 0;
     bs.w = null;
     u.spd_f = 0.15;
+    u.trk_s = undefined;                  // its tracks' style and size are read again from the body it now has (tracks.js)
     if (mode === "ground") {
       u.data = boss_landed_data(u.kind);
       u.air = false;
@@ -7166,11 +7294,11 @@ Object.assign(Game.prototype, {
     // dragon: roar cooldown, flight transition; guns: seconds since each fired (main gun first) and turret angles
     // relative to the hull, so the art can recoil and swing them
     const d = e.data, bs = e.bs;
-    if (truthy(d.roar)) ab.roar = [rnd(Math.max(0, bs.roar_cd), 1), d.roar.cooldown];
-    if (truthy(d.inferno)) ab.inferno = [rnd(Math.max(0, bs.inferno_cd), 1), d.inferno.cooldown];
+    if (truthy(d.roar)) ab.roar = [cd_up(bs.roar_cd), d.roar.cooldown];
+    if (truthy(d.inferno)) ab.inferno = [cd_up(bs.inferno_cd), d.inferno.cooldown];
     if (truthy(d.overdrive)) {
       ab.overdrive = [rnd(Math.max(0, bs.od_t), 1), d.overdrive.duration];        // active time left (art: the steam ring)
-      ab.overdriveCd = [rnd(Math.max(0, bs.od_cd), 1), d.overdrive.cooldown];     // cooldown (command button sweep)
+      ab.overdriveCd = [cd_up(bs.od_cd), d.overdrive.cooldown];     // cooldown (command button sweep)
     }
     if (bs.tr > 0) ab.flight = [rnd(bs.tr, 2), d.flight.time];
     if (d.weapons && d.weapons.length) {
@@ -7194,17 +7322,19 @@ Object.assign(Game.prototype, {
 // player sees now and has not been sent in their present state: [tile, packed, tile, packed, ...] with packed =
 //   heading 0..15 (bits 0-3) | style (4-6) | size (7-9) | wear 1..7 (10-12) | x, y in the tile in 4 px (13-15, 16-18)
 //   | age in quarter seconds, at most 127 (19-25).
-// Cloaked walkers leave none (a Veilblade's footprints would give it away); nor do aircraft, rail cars or anything
-// carried.
+// Cloaked walkers leave none (a Veilblade's footprints would give it away); nor do aircraft, rail cars, anything
+// carried, or the Court's light-footed fey on foot (data noTracks: Briar Archers, Thornspears and the casters).
 const TRACK_LIFE = 24;                       // seconds a mark lasts (the page fades it over the same time)
 const TRACK_SEND = P20(5);                   // ticks between a player's track updates (a few times a second)
 const TRACK_WEAR = 6 * TICK;                 // marks this close together wear a tile further
 // mark styles: 0 boots, 1 paws, 2 hooves, 3 wheel ruts, 4 track ruts, 5 the Walker's feet, 6 spider legs, 7 great pads
-const TRACK_KIND = { "wolf": 1, "spitter": 1, "boar": 2, "mortar": 3, "ironclad": 4, "landship": 4, "walker": 5, "spider": 6, "mite": 6, "behemoth": 7 };
+const TRACK_KIND = { "wolf": 1, "spitter": 1, "boar": 2, "mortar": 3, "ironclad": 4, "landship": 4, "walker": 5, "spider": 6, "mite": 6, "behemoth": 7, "dragon": 7 };
 // (the page's tracks.js has the same rule for its own units: keep the two alike)
 function track_style(d, kind) {
   const tg = d["tags"] ?? [];
-  if (tg.includes("air") || tg.includes("rail")) return -1;
+  // (the "air" tag does not count for a kind that can land, the Dragon: whether it is flying now is for update_tracks,
+  // which skips whatever is airborne; noTracks: the light-footed fey)
+  if ((tg.includes("air") && !d["flight"]) || tg.includes("rail") || d["noTracks"]) return -1;
   if (kind in TRACK_KIND) return TRACK_KIND[kind];
   return tg.includes("infantry") || tg.includes("fey") ? 0 : tg.includes("beast") ? 1 : 4;
 }
@@ -8350,18 +8480,32 @@ const COURT_PLANS = {
 // with twelve, 22 of 47.) The levels are meant to feel different to play against (dev/aiwatch.js ladder prints how
 // each one played): an easy Automaton is a learner, slow and sloppy (SKILL.lapse), floating its money, its army
 // held to 1.8 supply a minute, its first attack a handful of units at about 6:15, then one every six minutes at
-// most; a normal one is competent but unhurried, its army limited early ([-2, 3.6, 4]: 20 supply at six minutes,
+// most; a normal one is competent but unhurried, its army limited early ([0, 4, 4]: 24 supply at six minutes,
 // where it had 20-22 unlimited and a hard Automaton beat it only two games in three; 4 more a minute after 8:00, so
-// about 70 at fifteen) and its first attack from 9:00 (from 6:30 its beasts killed a slow player at 7:47); a hard
+// about 88 at fifteen and 128 at twenty: at [-2, 3.6, 4] the allowance held its army at about 40 at ten minutes, under
+// the size its waves now mass to, "mass") and its first attack from 9:00 (from 6:30 its beasts killed a slow player at 7:47); a hard
 // one plays as tightly as it can.
 const LEVELS = {
   "easy":    {"period": 30, "workers": 12, "first_wave": 6, "wave_step": 10, "expand": 600, "research": true, "tonic": false, "queue": 1, "delay": 8, "extra": false,
               "army": [5, 1.8], "attack_at": 375, "sprigs": 18},
   "normal":  {"period": 20, "workers": 14, "first_wave": 14, "wave_step": 12, "expand": 540,  "research": true,  "tonic": true,  "queue": 2, "delay": 0, "extra": true,
-              "wcap": 24, "sprigs": 22, "attack_at": 540, "army": [-2, 3.6, 4]},
-  "hard":    {"period": 5,  "workers": 16, "first_wave": 12, "wave_step": 12, "expand": 240,  "research": true,  "tonic": true,  "queue": 2, "delay": 0, "extra": true},
-  "cheater": {"period": 5,  "workers": 18, "first_wave": 12, "wave_step": 12, "expand": 240,  "research": true,  "tonic": true,  "queue": 2, "delay": 0, "extra": true},
+              "wcap": 24, "sprigs": 22, "attack_at": 540, "army": [0, 4, 5],
+              "mass": [[10, 45], [13, 58], [17, 80], [22, 110]], "probe": true},
+  "hard":    {"period": 5,  "workers": 16, "first_wave": 12, "wave_step": 12, "expand": 240,  "research": true,  "tonic": true,  "queue": 2, "delay": 0, "extra": true,
+              "mass": [[8, 40], [10, 60], [14, 90], [18, 120], [22, 150]], "push": true, "spare": 11.5},
+  "cheater": {"period": 5,  "workers": 18, "first_wave": 12, "wave_step": 12, "expand": 240,  "research": true,  "tonic": true,  "queue": 2, "delay": 0, "extra": true,
+              "mass": [[8, 40], [10, 60], [14, 90], [18, 120], [22, 150]], "push": true},
 };
+// "mass": the smallest main attack a level sends, in army supply, by game minute ([minute, supply] points, a straight
+// line between them, flat before the first and after the last; see AI.mass_ok). Normal and hard Automatons spent their
+// armies in a stream of middling waves, and a player met 25-45 supply at 15 minutes where a good one has 80-120: now
+// the army masses at home and goes out big. "push": the plan's timing push (TIMINGS) goes at its own size, the early
+// pressure a hard Automaton may put on. "spare": the game minute before which its waves leave town halls
+// standing and it does not set out to finish anyone: its early pressure hurts, but a passive beginner was wiped out by
+// 9:00-10:00 by the first push and the waves behind it (the killing blow waits for a real army). "probe": the first wave, if
+// it sets out under the size the clock asks for (for the cap, an edge, a timer), is a probe: it pulls out of any fight it
+// is not clearly winning and comes home a minute after it got there (a normal Automaton's push at 9:00-10:00 traded
+// its army away, and a player met 37 supply at 15 minutes where 55-75 was wanted).
 
 // how often each strategy is picked (relative; others 1), for tuning the mix of openings
 // the free supply an Automaton keeps for each production building before it puts up a Tenement, under 40 supply (1.0
@@ -8437,6 +8581,12 @@ class AI {
     }
     if (m.c === "research" && now < TICKS(sk.research_at ?? 0)) return true;
     if (this._pressed) return false;
+    // (units being cut down by killers nobody sees bring its attention back, as the alerts would a player's: one
+    // whose attention lapsed for most of a minute left its Sprigs to Veilblades the whole time. It stays a while after
+    // the last loss, for the new workers and the detector: one that looked away the moment the killing stopped had
+    // no Sprig at all forty seconds after the raid, on 400 Aetherium)
+    const gh = p.ghost;
+    if (gh && now - gh[2] < TICKS(45) && now - gh[3] >= TICKS(sk.ghost_wait ?? 0)) return false;
     if (!this.lap_on) return true;
     const house = p.faction === "court" ? "lanternshroom" : "tenement";
     if (m.c === "build" && m.kind === house && p.cap - p.used > (sk.house_late ?? 99)) return true;
@@ -8780,7 +8930,10 @@ class AI {
   // detectors before the first raid: cloak_expected)
   flare_think(halls, home) {
     const g = this.g, p = g.players[this.pidx], now = g.tick, fd = BLDS.hall.flare;
-    if (!fd || this.level === "easy" || !this.sk) return;
+    if (!fd || !this.sk) return;
+    // (an easy Automaton fires one only at killers it cannot see that have been at its units a while, never to look)
+    const easy = this.level === "easy", gh = p.ghost;
+    if (easy && !(gh && now - gh[2] < TICKS(6) && now - gh[3] >= TICKS(this.sk.ghost_wait ?? 0))) return;
     const ready = halls.filter(h => h.done && h.flare_cd <= 0 && h.data.flare);
     if (!ready.length || p.coal < fd.cost[0] || now < (this.flare_t ?? 0)) return;
     const fire = (x, y, why) => {
@@ -8808,6 +8961,7 @@ class AI {
       }
       return;
     }
+    if (easy) return;
     // a look at their tech: from 3:30, every three minutes, when nothing presses and the coal is there (the coal an
     // Observation Tower needs comes first: it is the lasting answer to the cloaked, the flare the stopgap)
     if (now < TICKS(210) || now < (this.flare_scout_t ?? 0) || this._pressed || this._behind || p.coal < 150 + fd.cost[0]
@@ -8826,6 +8980,49 @@ class AI {
     // (a little past the hall, away from us: the tech goes up behind it more often than in front)
     const a = DM.atan2(tgt.y - home.y, tgt.x - home.x) + (hunt ? [0, 1.7, -1.7, 3.14][k % 4] : 0), r = hunt && k % 4 ? 8 : 3;
     fire(tgt.x + DM.cos(a) * r * T, tgt.y + DM.sin(a) * r * T, "scout");
+  }
+
+  // Where a detector goes when workers are dying to killers nobody sees near town hall hb (gh: Player.ghost, the last
+  // such loss): from the killing toward the hall, as far as it can stand and surely still show it;
+  // null when the hall is far from the killing or there is no room. (Put where the workers died, its builder was the
+  // next to die, and an easy Automaton's scaffold stood there unfinished while its mining line went.)
+  ghost_spot(kind, hb, gh, d) {
+    const dh = hb ? DM.hypot(hb.x - gh[0], hb.y - gh[1]) : 1e9;
+    if (dh > 16 * T) return null;
+    const a = DM.atan2(hb.y - gh[1], hb.x - gh[0]), r = Math.min(dh / T, Math.max(1.5, (d.detect ?? 8) - 5.5));
+    return this.spot_near(kind, gh[0] / T + DM.cos(a) * r, gh[1] / T + DM.sin(a) * r, 2);
+  }
+
+  // The middle of a town hall's mining line (half-way between the hall and its resources), where cloaked raiders go.
+  // (Its main resource's, where most of the workers are: with the coal on one side of a grove and the vents on the
+  // other, the middle of them all was the hall itself, and a Quillspire seen there missed both.)
+  line_mid(b) {
+    const all = this.res_near(b), main = FACTIONS[this.g.players[this.pidx].faction].main === "coal" ? "coal" : "vent";
+    const rs = all.some(r => r.kind === main) ? all.filter(r => r.kind === main) : all;
+    return rs.length ? [(b.x + sum(rs, r => r.x) / rs.length) / 2, (b.y + sum(rs, r => r.y) / rs.length) / 2] : [b.x, b.y];
+  }
+
+  // Where a detector at town hall b0 sees its mining line: beside the line on one side, then the other, then anywhere
+  // round its middle (with the first spot taken, one game waited three minutes for a detector while its engineers died)
+  line_spot(kind, b0) {
+    if (!this.res_near(b0).length) return null;
+    const m0 = this.line_mid(b0), a0 = DM.atan2(m0[1] - b0.y, m0[0] - b0.x);
+    for (const [da, dist, rad] of [[-0.8, 4.5, 5], [0.8, 4.5, 5], [0, 5, 7]]) {
+      const spot = this.spot_near(kind, b0.x / T + DM.cos(a0 + da) * dist, b0.y / T + DM.sin(a0 + da) * dist, rad);
+      if (spot) return spot;
+    }
+    // (a grown base with no sound spot there: a squeezed one that still sees the line's middle and two tiles round it)
+    return this.spot_near(kind, m0[0] / T, m0[1] / T, Math.max(3, (BLDS[kind].detect ?? 8) - 2), true);
+  }
+
+  // A finished hall of ours whose mining line no detector (built or going up) sees yet: the first detector the plan
+  // asks for goes there. (Put by the choke, an easy Court's one Quillspire stood eleven tiles from its vents while four
+  // Veilblades killed every Sprig on them, and its army stood among them blind.)
+  line_uncovered(kind) {
+    const g = this.g, d = BLDS[kind], reach = Math.max(3, (d.detect ?? 8) - 2) * T;
+    const towers = [];
+    for (const e of g.ents.values()) if (e.owner === this.pidx && e.is_bld && e.data.detect) towers.push(e);
+    return first(this.halls().filter(h => h.done), h => { const m = this.line_mid(h); return !towers.some(t => DM.hypot(t.x - m[0], t.y - m[1]) < reach); });
   }
 
   det_cover() {
@@ -8882,9 +9079,10 @@ class AI {
     const towers = mine.filter(e => e.kind === tower_kind);
     const pending = any(mine, e => !e.is_bld && truthy(e.order) && e.order.kind === tower_kind);
     const d = BLDS[tower_kind];
+    let started = false;
     // (a base is covered when a detector sees its mining line, where cloaked raiders go: the spot half-way between
     // the hall and the middle of its resources)
-    const mid = (b) => { const rs = this.res_near(b); return rs.length ? [(b.x + sum(rs, r => r.x) / rs.length) / 2, (b.y + sum(rs, r => r.y) / rs.length) / 2] : [b.x, b.y]; };
+    const mid = (b) => this.line_mid(b);
     const reach = Math.max(3, (d.detect ?? 8) - 3) * T;
     const uncovered = bases.filter(b => { const m = mid(b); return !any(towers, t => DM.hypot(t.x - m[0], t.y - m[1]) < reach)
                                                                     && count(towers, t => DM.hypot(t.x - b.x, t.y - b.y) < 14 * T) < 2; });   // (two tries a base)
@@ -8892,19 +9090,48 @@ class AI {
         && p.coal >= d["cost"][0] && p.aether >= d["cost"][1]) {
       if (uncovered.length || threat) {
         // at a base without one: beside the mining line (where cloaked raiders go); else by the choke
-        const b0 = uncovered.length ? uncovered[0] : home, rs = this.res_near(b0);
+        const b0 = uncovered.length ? uncovered[0] : home;
         let spot = null;
-        if (uncovered.length && rs.length) {
-          // (beside the line on one side, then the other, then anywhere round its middle: with the first spot taken,
-          // one game waited three minutes for a detector while its engineers died)
-          const a0 = DM.atan2(sum(rs, r => r.y) / rs.length - b0.y, sum(rs, r => r.x) / rs.length - b0.x);
-          for (const [da, dist, rad] of [[-0.8, 4.5, 5], [0.8, 4.5, 5], [0, 5, 7]]) {
-            spot = this.spot_near(tower_kind, b0.x / T + DM.cos(a0 + da) * dist, b0.y / T + DM.sin(a0 + da) * dist, rad);
-            if (spot) break;
-          }
-        }
+        // (workers dying to killers nobody sees at that base: on the hall's far side from them, see ghost_spot)
+        const gh0 = p.ghost;
+        if (gh0 && g.tick - gh0[2] < TICKS(15)) spot = this.ghost_spot(tower_kind, b0, gh0, d);
+        if (!spot && uncovered.length) spot = this.line_spot(tower_kind, b0);
         if (spot) this.build_on(tower_kind, spot);
         else if (!uncovered.length || threat || pmod(g.tick, TICKS(20)) < this.period) this.build(tower_kind, b0);   // (no room there: anywhere near)
+        started = true;
+      }
+    }
+    // Being cut down by attackers nobody sees (Player.ghost, kept by damage()): a detector right where it happens, if
+    // none sees that spot yet. (An easy Automaton's two Quillspires went up by its halls while Veilblades killed every
+    // Sprig at a mining line out of their sight, and its army stood among them blind for a minute.) An easy one waits
+    // a little first (SKILL ghost_wait); every level gets there well inside a minute of the first loss.
+    const gh = p.ghost;
+    if (!started && gh && g.tick - gh[2] < TICKS(15) && g.tick - gh[3] >= TICKS(this.sk ? this.sk.ghost_wait ?? 0 : 0)
+        && !pending && g.reqs_met(this.pidx, d.requires ?? null) && p.coal >= d["cost"][0] && p.aether >= d["cost"][1]
+        && !towers.some(t => DM.hypot(t.x - gh[0], t.y - gh[1]) < reach)
+        && !mine.some(e => !e.is_bld && truthy(e.data.detect) && DM.hypot(e.x - gh[0], e.y - gh[1]) < 6 * T)) {
+      // (by the nearest town hall, on its far side from the killing: ghost_spot)
+      const hs = bases.length ? bases : [home];
+      const spot = this.ghost_spot(tower_kind, minBy(hs, b => DM.hypot(b.x - gh[0], b.y - gh[1])), gh, d)
+                   || this.spot_near(tower_kind, gh[0] / T, gh[1] / T, 5);
+      if (spot) this.build_on(tower_kind, spot);
+      else {
+        this.build(tower_kind, minBy(hs, b => DM.hypot(b.x - gh[0], b.y - gh[1])));
+      }
+      this.stat.ghost_det = (this.stat.ghost_det ?? 0) + 1;
+    }
+    // Raided again by killers nobody sees (workers lost to them a second time): a gun tower of our own beside that
+    // mining line too, so the next raid meets fire as soon as the detector shows it, soldiers or none. (One a base,
+    // and not for a raid that keeps going: only a new one counts.)
+    if (gh && gh[3] !== this.gh_first) { this.gh_first = gh[3]; this.gh_n = (this.gh_n ?? 0) + 1; }
+    const gun_kind = p.faction === "court" ? "thornspitter" : "tower", gd = BLDS[gun_kind];
+    if ((this.gh_n ?? 0) >= 2 && gh && g.tick - gh[2] < TICKS(30) && gd && g.reqs_met(this.pidx, gd.requires ?? null)
+        && p.coal >= gd.cost[0] && p.aether >= gd.cost[1] && !any(mine, e => !e.is_bld && e.order && e.order.t === "build" && e.order.kind === gun_kind)) {
+      const hb = minBy(bases, b => DM.hypot(b.x - gh[0], b.y - gh[1]));
+      const m = hb && this.line_mid(hb);
+      if (m && DM.hypot(hb.x - gh[0], hb.y - gh[1]) < 16 * T && !mine.some(e => e.is_bld && e.kind === gun_kind && DM.hypot(e.x - m[0], e.y - m[1]) < 7 * T)) {
+        const spot = this.line_spot(gun_kind, hb);
+        if (spot && this.build_on(gun_kind, spot)) this.stat.ghost_gun = (this.stat.ghost_gun ?? 0) + 1;
       }
     }
     // (cloaked enemies are here and a base has no detector yet: the coal for one is kept back, even under attack,
@@ -8913,8 +9140,9 @@ class AI {
     if (threat && worker_kind === "engineer" && pmod(g.tick, TICKS(5)) < this.period) {
       for (const t of towers) {
         if (t.done || mine.some(e => e.order && ((e.order.t === "repair" && e.order.id === t.id) || (e.order.t === "build" && e.order.bid === t.id)))) continue;
-        const w = minBy(mine.filter(e => e.kind === worker_kind && e.order && e.order.t === "gather" && !this.role.has(e.id)), e => DM.hypot(e.x - t.x, e.y - t.y));
-        if (w) this.cmd({c: "repair", ids: [w.id], tid: t.id});
+        // (two of them: one alone took half a minute, and was often the raiders' next victim)
+        const ws = sortedBy(mine.filter(e => e.kind === worker_kind && e.order && e.order.t === "gather" && !this.role.has(e.id)), e => DM.hypot(e.x - t.x, e.y - t.y)).slice(0, 2);
+        if (ws.length) this.cmd({c: "repair", ids: ws.map(w => w.id), tid: t.id});
         break;
       }
     }
@@ -9275,6 +9503,9 @@ class AI {
     // (worked out once a think; always a spot on open ground, so nobody is sent to stand inside a building)
     const g = this.g;
     if (this._rp && this._rp_t === g.tick && this._rp_home === home.id) return this._rp;
+    // (moved back out of the reach of guns that shell it from afar: see outranged)
+    const off = this.rp_off;
+    if (off && g.tick < off[2] && off[3] === home.id) { this._rp = [off[0], off[1]]; this._rp_t = g.tick; this._rp_home = home.id; return this._rp; }
     let pt = this.choke(home);
     if (!pt) {
       const cx = W * T / 2, cy = H * T / 2;
@@ -9285,7 +9516,7 @@ class AI {
       const [tx, ty] = g.nearest_free(Math.floor(pt[0] / T), Math.floor(pt[1] / T));
       pt = [(tx + 0.5) * T, (ty + 0.5) * T];
     }
-    this._rp = pt; this._rp_t = g.tick; this._rp_home = home.id;
+    this._rp = this._rp_base = pt; this._rp_t = g.tick; this._rp_home = home.id;
     return pt;
   }
 
@@ -9298,7 +9529,30 @@ class AI {
       if (c.kind === "coal" && c.amount > 0 && halls.some(h => DM.hypot(c.x - h.x, c.y - h.y) < 12 * T)) cands.push(c);
     }
     if (cands.length) return minBy(cands, c => mapGet(g.gcount, c.id, 0) * 8 * T + DM.hypot(c.x - e.x, c.y - e.y));
-    return g.nearest_res(e.x, e.y, "coal", 60 * T);
+    return g.nearest_res(e.x, e.y, "coal", 60 * T) || this.far_res(e, "coal");
+  }
+
+  // Work far from home once every hall's own patches of a kind are worked out: the nearest of that kind within 100
+  // tiles with no enemy building we know of beside it. (Late in long games whole workforces stood idle at dry bases,
+  // 40 Engineers for seven minutes in one, while coal lay untouched across the map; a worker carrying from far off
+  // still brings something in.) An easy player thinks of it only now and then.
+  far_res(e, kind) {
+    const g = this.g, now = g.tick;
+    const c = this._far;
+    if (c && c.t === now && c.kind === kind) return c.r;
+    if (this.level === "easy" && now < (this.far_t ?? 0)) return null;
+    this.far_t = now + TICKS(20);
+    let best = null, bd = 100 * T;
+    for (const r of g.ents.values()) {
+      if (r.kind !== kind || !(r.amount > 0)) continue;
+      const d = DM.hypot(r.x - e.x, r.y - e.y);
+      if (d >= bd) continue;
+      let bad = false;
+      for (const k of this.known.values()) if (DM.hypot(k.x - r.x, k.y - r.y) < 14 * T) { bad = true; break; }
+      if (!bad) { best = r; bd = d; }
+    }
+    this._far = { t: now, kind, r: best };
+    return best;
   }
 
   live_patches(halls) {
@@ -9544,6 +9798,11 @@ class AI {
   }
 
   find_spot(kind, home) {
+    // (a detector sees a mining line first: see line_uncovered)
+    if (BLDS[kind].detect) {
+      const hb = this.line_uncovered(kind), sp = hb && this.line_spot(kind, hb);
+      if (sp) return sp;
+    }
     // (a search that found nothing is not repeated for a few seconds: it is the dearest thing an Automaton does)
     const now = this.g.tick, key = kind + ":" + home.id;
     this.no_spot = this.no_spot || new Map();
@@ -9687,7 +9946,9 @@ class AI {
     const vis0 = g.vision[me];
     for (const e of g.ents.values()) {
       if (e.is_res || e.dead || e.hidden || !this.hostile(e.owner)) continue;
-      if (fog && !g.visible_to(me, e)) {
+      // (an Automaton that ignores the fog (easy) still cannot see the cloaked: counted among the foes, they made it
+      // think its soldiers had in hand Veilblades they could not shoot, so its workers kept mining while they died)
+      if ((fog || (!e.is_bld && g.cloaked(e))) && !g.visible_to(me, e)) {
         // an invisible unit in plain sight still shimmers (a player sees it, but can't target it)
         if (!e.is_bld && g.cloaked(e) && vis0[Math.floor(e.y / T) * W + Math.floor(e.x / T)]) this.shimmer.push(e);
         continue;
@@ -10110,8 +10371,20 @@ class AI {
     }
     for (const e of this._sc.res) if (_overlap(["", tx, ty, s, s], ["", e.ox, e.oy, e.w, e.h], 2)) return false;
     // the gathering place of the army stays open, and so does a spot a builder could not get to before
-    const rp = this._rp;
+    // (the rally's own place, not where it stands back from guns for a while: see outranged)
+    const rp = this._rp_base || this._rp;
     if (rp && Math.abs(tx + s / 2 - rp[0] / T) < s / 2 + 2.5 && Math.abs(ty + s / 2 - rp[1] / T) < s / 2 + 2.5) return false;
+    if (this.bad_spots && this.bad_spots.has(ty * W + tx)) return false;
+    return !this.lane_blocked(tx, ty, s) && this.site_reach(tx, ty, s);
+  }
+
+  // A place good enough for a small detector by a mining line, where spot_ok finds none in a grown base: no walkway
+  // round it (it walls nothing in: seals is asked after), a tile from resources rather than two, but still clear of
+  // the lanes the workers walk. (An easy Court's base had no sound spot within eleven tiles of its coal.)
+  spot_loose(tx, ty, s) {
+    const g = this.g;
+    for (let y = ty; y < ty + s; y++) for (let x = tx; x < tx + s; x++) if (x < 0 || y < 0 || x >= W || y >= H || no_build(g.terrain[y * W + x])) return false;
+    for (const e of g.ents.values()) if (e.is_res && Math.abs(e.x / T - tx) < 8 && Math.abs(e.y / T - ty) < 8 && _overlap(["", tx, ty, s, s], ["", e.ox, e.oy, e.w, e.h], 1)) return false;
     if (this.bad_spots && this.bad_spots.has(ty * W + tx)) return false;
     return !this.lane_blocked(tx, ty, s) && this.site_reach(tx, ty, s);
   }
@@ -10278,18 +10551,28 @@ class AI {
     return true;
   }
 
-  spot_near(kind, cx, cy, rmax = 8) {
-    // the sound spot for a building nearest to tile (cx, cy)
+  spot_near(kind, cx, cy, rmax = 8, loose = false) {
+    // the sound spot for a building nearest to tile (cx, cy) (loose: see spot_loose)
     const g = this.g, s = BLDS[kind].size;
-    const key = kind + "@" + Math.round(cx) + "," + Math.round(cy);
-    this.no_spot = this.no_spot || new Map();
-    if (g.tick < (this.no_spot.get(key) ?? 0)) return null;
-    this.no_spot.set(key, g.tick + TICKS(6));             // (asked again only after a while, found or not)
+    const key = kind + "@" + Math.round(cx) + "," + Math.round(cy) + (loose ? "L" + rmax : "");
+    // (asked again only after a while, found or not; but a spot found is given again meanwhile while it is still
+    // free: forgotten, the next call a moment later found nothing, and an easy Court whose order had been lost to a
+    // lapse of attention put its Quillspire up anywhere near the grove, far from the Sprigs that were dying)
+    this.spot_memo = this.spot_memo || new Map();
+    const memo = this.spot_memo.get(key);
+    if (memo && g.tick < memo[0]) return memo[1] && g.can_place(kind, memo[1][0], memo[1][1], this.pidx) ? memo[1] : null;
+    const found = this._spot_near(kind, cx, cy, rmax, loose);
+    this.spot_memo.set(key, [g.tick + TICKS(6), found]);
+    return found;
+  }
+
+  _spot_near(kind, cx, cy, rmax, loose) {
+    const g = this.g, s = BLDS[kind].size;
     const cands = [];
     for (let ty = Math.floor(cy - rmax); ty <= cy + rmax; ty++) {
       for (let tx = Math.floor(cx - rmax); tx <= cx + rmax; tx++) {
         const d = DM.hypot(tx + s / 2 - cx, ty + s / 2 - cy);
-        if (d <= rmax && g.can_place(kind, tx, ty, this.pidx) && this.spot_ok(tx, ty, s)) cands.push([d, tx, ty]);
+        if (d <= rmax && g.can_place(kind, tx, ty, this.pidx) && (loose ? this.spot_loose(tx, ty, s) : this.spot_ok(tx, ty, s))) cands.push([d, tx, ty]);
       }
     }
     cands.sort(cmp);
@@ -10361,7 +10644,13 @@ class AI {
         }
       }
     }
-    if (!sk.flee || !raiders.length || !workers.length) return;
+    // (an easy Automaton, which otherwise leaves its workers at work in any raid, still pulls them away from killers
+    // it cannot see once they have been at it a while: it lost every worker of a mining line to four Veilblades)
+    const gh = g.players[this.pidx].ghost;
+    // (and keep them away for 20 s after the last such loss: they came back at once, the Veilblades still there, and an
+    // easy Court lost more Sprigs than it had at the start of the raid)
+    const ghost = !!gh && now - gh[2] < TICKS(20) && now - gh[3] >= TICKS(sk.ghost_wait ?? 0);
+    if (!(sk.flee || ghost) || !raiders.length || !workers.length) return;
     const halls = this.halls().filter(h => h.done);
     const soldiers = army.filter(u => (u.data.dmg ?? 0) > 0 && !u.inside);
     const towers = mine.filter(b => b.is_bld && b.done && b.data.dmg);
@@ -10413,6 +10702,11 @@ class AI {
     // soldiers who can deal with the raid and are not far: the workers run to them (they are on their way here too)
     const guard = soldiers.filter(u => hot.some(e => g.can_engage(u, e)) && DM.hypot(u.x - cx, u.y - cy) < 36 * T);
     const gc = guard.length >= 3 && this.power(guard) >= 0.6 * this.power(hot) ? this.centroid(guard) : null;
+    // (killers nobody sees: to a finished detector of ours near by, on its far side from them, where they show and the
+    // soldiers and a Quillspire can hit them. Scattered just away, the Veilblades, faster than any worker, ran them down
+    // one by one: an easy Court lost every Sprig of its mining line in twenty seconds)
+    const unseen = hot.some(e => !shown.has(e.id));
+    const dets = unseen ? mine.filter(b => b.is_bld && b.done && b.data.detect && DM.hypot(b.x - cx, b.y - cy) < 22 * T && DM.hypot(b.x - cx, b.y - cy) > 2.5 * T) : [];
     const ids = new Map();          // destination -> [x, y, ids]
     let fled = false;
     // (a lone raider of little weight, an Archer or a Wolf on its own, puts to flight only the workers it can
@@ -10421,13 +10715,20 @@ class AI {
     for (const e of hot) {
       for (const w of near_w(e)) {
         if (this.role.has(w.id)) continue;
+        // (nor, at easy, the builder of a detector: pulled away, it left the one thing that could stop the killing unbuilt)
+        if (this.level === "easy" && w.order && (w.order.t === "build" || w.order.t === "repair") && BLDS[w.order.kind ?? g.ents.get(w.order.id)?.kind]?.detect) continue;
         // (a normal Automaton only pulls those already being hit or right under the guns; a hard one all in reach)
         if (sk.flee < 2 && w.hp >= w.maxhp && DM.hypot(w.x - e.x, w.y - e.y) > 3.5 * T) continue;
         if (sk.flee >= 2 && small && w.hp >= w.maxhp && DM.hypot(w.x - e.x, w.y - e.y) > g.stat_range(e) + 2 * T) continue;
         let x, y;
         const sh = minBy(safe_halls, h => DM.hypot(h.x - w.x, h.y - w.y));
         const stw = minBy(safe_towers, b => DM.hypot(b.x - w.x, b.y - w.y));
+        const sdt = minBy(dets, b => DM.hypot(b.x - w.x, b.y - w.y));
         if (stw && DM.hypot(stw.x - w.x, stw.y - w.y) < 12 * T) { x = stw.x; y = stw.y + stw.r + T; }
+        else if (sdt && DM.hypot(sdt.x - w.x, sdt.y - w.y) < 18 * T) {
+          const a = DM.atan2(sdt.y - cy, sdt.x - cx), [tx, ty] = g.nearest_free(Math.floor((sdt.x + DM.cos(a) * (sdt.r + 1.5 * T)) / T), Math.floor((sdt.y + DM.sin(a) * (sdt.r + 1.5 * T)) / T));
+          x = (tx + 0.5) * T; y = (ty + 0.5) * T;
+        }
         else if (gc) { x = gc[0]; y = gc[1]; }
         else if (sh) {
           // another base of ours: work there meanwhile
@@ -10441,8 +10742,9 @@ class AI {
             continue;
           }
         }
-        else if (hot.every(e => g.stat_speed(e) < g.stat_speed(w) * 0.95)) {
-          // nowhere safe to go, but the raiders are slow: just away from them
+        else if (ghost || hot.every(e => g.stat_speed(e) < g.stat_speed(w) * 0.95)) {
+          // nowhere safe to go, but the raiders are slow (or killers nobody can see, who take one worker at a time:
+          // scattered, the rest live longer than at work beside them): just away from them
           const a = DM.atan2(w.y - cy, w.x - cx);
           const [tx, ty] = g.nearest_free(Math.floor((w.x + DM.cos(a) * 9 * T) / T), Math.floor((w.y + DM.sin(a) * 9 * T) / T));
           x = (tx + 0.5) * T; y = (ty + 0.5) * T;
@@ -11062,14 +11364,17 @@ class AI {
   attack_target(cx, cy) {
     // the nearest enemy building we know of (town halls first, around defences), else where they may be
     const g = this.g, now = g.tick;
-    let best = null, bd = 1e18;
+    let best = null, bd = 1e18, spared = false;
+    const spare = this.cfg["spare"] && now < TICKS(this.cfg["spare"] * 60);
     for (const k of this.known.values()) {
       if (k.kind === "mine" || !this.hostile(k.owner)) continue;
       if (this.stall && this.stall.skip.get(k.id) > now) continue;          // (one the army could not hurt: see stalled)
+      if (spare && k.th) { spared = true; continue; }                        // (LEVELS "spare")
       const d = DM.hypot(k.x - cx, k.y - cy) * (k.th ? 0.8 : 1) + (k.def ? 5 * T : 0);
       if (d < bd) { bd = d; best = k; }
     }
     if (best) { this.search_t = null; return best; }
+    if (spared) return null;                       // (only town halls left that we know of, and too early: home)
     if (this.search_t == null) this.search_t = now;
     const st = this.starts.filter(s => !s.seen);
     if (st.length) return minBy(st, s => DM.hypot(s.x - cx, s.y - cy));
@@ -11107,7 +11412,7 @@ class AI {
     this.fin_t = now + TICKS(3);
     const was = this.finishing;
     this.finishing = false;
-    if (!this.sk.fog || fsup < 12) return false;
+    if (!this.sk.fog || fsup < 12 || (this.cfg["spare"] && now < TICKS(this.cfg["spare"] * 60))) return false;
     const foes = g.players.filter(p => p.alive && this.hostile(p.idx));
     if (!foes.length) return false;
     const lim = now - TICKS(120);
@@ -11289,6 +11594,7 @@ class AI {
     if (now < (this.calm_until ?? 0)) return false;
     if (this.cfg["attack_at"] && now < TICKS(this.cfg["attack_at"])) return false;     // (an easy Automaton gives time)
     const t = this.timing;
+    this.go_why = null;
     if (t && !t.done) {
       // (a timing push the enemy army we saw lately would beat stays home, like any other wave)
       const ea = this.sk.fog && this.sk.retreat ? this.enemy_army(90) : null;
@@ -11298,45 +11604,99 @@ class AI {
       }
       const met = (!t.research || this.has_up(t.research))
         && (!t.units || Object.keys(t.units).every(k => count(field, u => u.kind === k) >= t.units[k]));
-      if ((met && fsup >= t.sup * 0.8) || (now > TICKS(t.by) && fsup >= t.sup)) {
-        t.done = true; this.stat.timing = now;
+      if (((met && fsup >= t.sup * 0.8) || (now > TICKS(t.by) && fsup >= t.sup)) && (this.cfg["push"] || this.mass_ok(field, fsup))) {
+        t.done = true; this.stat.timing = now; this.go_why = "timing" + (this.go_why && this.go_why !== "mass" ? "+" + this.go_why : "");
         return true;
       }
       if (now > TICKS(t.by + 150)) t.done = true;        // it never came together: play on with ordinary waves
-      return fsup >= this.threshold * 1.6;
+      return fsup >= this.threshold * 1.6 && this.mass_ok(field, fsup);
     }
     // cloaked enemies about and a detector for the army on its way: wait for it (a while)
     if (this.det_wait(now)) return false;
     // every enemy beaten: out to finish them with what we have (finish_check)
-    if (this.finishing && fsup >= Math.max(12, this.threshold * 0.4)) return true;
+    if (this.finishing && fsup >= Math.max(12, this.threshold * 0.4)) { this.go_why = "finish"; return true; }
     const quiet0 = now - Math.max(this.last_wave_t ?? 0, this.attack_t ?? 0);
-    if (p.used >= 185) return true;
+    if (p.used >= 185) { this.go_why = "cap"; return true; }
+    // (the main army goes out only at the size the clock asks for: see mass_ok; a base run dry is the exception)
+    const mo = this.mass_ok(field, fsup);
     if (this.sk.fog && this.sk.retreat) {
       // a wave that the enemy army we believe in would beat stays home and grows, however long since the last one (on
       // a timer it went out at half size into armies twice its own and died a few units at a time); only a big army
       // after a long wait goes regardless
       const ea = this.enemy_est();
-      if (ea.sup >= 8 && this.power(field) < 0.8 * (this.sk.edge ?? 1) * this.est_power(ea.kinds) && !(fsup >= 60 && quiet0 > TICKS(330))) return false;
+      // (nor any army after eight quiet minutes: two cautious Automatons, each believing the other stronger, both sat)
+      if (ea.sup >= 8 && this.power(field) < 0.8 * (this.sk.edge ?? 1) * this.est_power(ea.kinds)
+          && !(fsup >= 60 && quiet0 > TICKS(330)) && !(fsup >= 30 && quiet0 > TICKS(480))) return false;
     }
     // an easy Automaton attacks now and then, not whenever it can (its waves are small and die)
     if (this.level === "easy" && this.wave > 0 && quiet0 < TICKS(360)) return false;
-    if (fsup >= this.threshold) return true;
+    if (fsup >= this.threshold && mo) return true;
     // never sit for ever: a long quiet spell (the army stopped growing, or the wave size outgrew the economy) ends
     // with whatever is at hand, and so does a base that has run dry
     const quiet = now - Math.max(this.last_wave_t ?? 0, this.attack_t ?? 0);
-    if (quiet > TICKS(this.level === "easy" ? 600 : 300) && fsup >= Math.max(8, this.threshold * 0.5)) return true;
-    if (quiet > TICKS(60) && !count(g.ents.values(), e => e.owner === this.pidx && g.is_worker(e)) && p.coal < 50 && p.aether < 50) return true;
-    if (quiet > TICKS(120) && fsup >= 6 && this.main_left(this.halls()) < 400 && (FACTIONS[p.faction].main === "coal" ? p.coal : p.aether) < 200) return true;
+    if (quiet > TICKS(this.level === "easy" ? 600 : 300) && fsup >= Math.max(8, this.threshold * 0.5) && mo) { this.go_why = this.go_why || "quiet"; return true; }
+    if (quiet > TICKS(60) && !count(g.ents.values(), e => e.owner === this.pidx && g.is_worker(e)) && p.coal < 50 && p.aether < 50) { this.go_why = "dry"; return true; }
+    if (quiet > TICKS(120) && fsup >= 6 && this.main_left(this.halls()) < 400 && (FACTIONS[p.faction].main === "coal" ? p.coal : p.aether) < 200) { this.go_why = "dry"; return true; }
     // the enemy army we last saw is much weaker than ours
-    if (this.sk.fog && fsup >= 16) {
+    if (this.sk.fog && fsup >= 16 && mo) {
       const ea = this.enemy_army(60);
-      if (ea.sup > 0 && this.power(field) > 2.2 * this.est_power(ea.kinds)) return true;
+      if (ea.sup > 0 && this.power(field) > 2.2 * this.est_power(ea.kinds)) { this.go_why = this.go_why || "weak"; return true; }
     }
     // no enemy army seen for two minutes and a while since the last wave, with an army of some size: the enemy is
     // likely spent, so go and look rather than wait at home for a full wave (a late game against a broken player
     // otherwise ran out the clock with the winner's army waiting for its threshold)
-    if (this.sk.fog && now > TICKS(600) && fsup >= Math.max(12, this.threshold * 0.6) && quiet0 > TICKS(60)
-        && this.known.size && this.enemy_army(120).sup === 0) return true;
+    if (this.sk.fog && now > TICKS(600) && fsup >= Math.max(12, this.threshold * 0.6) && quiet0 > TICKS(60) && mo
+        && this.known.size && this.enemy_army(120).sup === 0) { this.go_why = this.go_why || "unseen"; return true; }
+    return false;
+  }
+
+  // The smallest main attack this level sends now (LEVELS "mass"), or 0 for a level that has none.
+  mass_need() {
+    const pts = this.cfg["mass"];
+    if (!pts || !pts.length) return 0;
+    const m = this.g.tick / TICK / 60;
+    if (m <= pts[0][0]) return pts[0][1];
+    for (let i = 1; i < pts.length; i++) {
+      const [m1, s1] = pts[i], [m0, s0] = pts[i - 1];
+      if (m <= m1) return Math.round(s0 + (s1 - s0) * (m - m0) / (m1 - m0));
+    }
+    return pts[pts.length - 1][1];
+  }
+
+  // Big enough to set out (normal and hard Automatons): the army is at the size the clock asks for (mass_need), or
+  // as big as it can get (the supply cap, or the level's army allowance, LEVELS "army"), or it has 70% of
+  // that and a clear edge over the enemy army it believes in (1.8 to 1: at 1.6 to 1 and two thirds of the size, hard
+  // Automatons still went out at about 35 supply three times a game; at 2 to 1 and three quarters they massed so
+  // long that normal ones caught up and won 5 of 12), or has seen no enemy army for two minutes
+  // after 10:00 (the enemy is likely spent). Meanwhile it keeps producing, expanding and researching at home, and
+  // defends from there. Hard Automatons' raids are not waves and do not ask this. Sets go_why (why it went: the
+  // wave log).
+  mass_ok(field, fsup) {
+    const need = this.mass_need();
+    if (!need || fsup >= need) { this.go_why = this.go_why || "mass"; return true; }
+    const p = this.g.players[this.pidx];
+    if (p.used >= 180 || (this.cfg["army"] && fsup >= 0.75 * need && this.army_room() < 4)) { this.go_why = "cap"; return true; }
+    // Never mass for ever (two massing armies sat at home until the clock ran out): two and a half minutes after it
+    // first had 70% of the size, it goes; and an army that has stopped growing (the economy stalled, or it trades at
+    // home as fast as it builds) goes after three minutes with what it has, from a quarter of the size. (Reset when a
+    // wave sets out.)
+    const now = this.g.tick;
+    if (fsup >= 0.7 * need && this.mass_t == null) this.mass_t = now;
+    if (this.mass_t != null && now - this.mass_t > TICKS(150)) { this.go_why = "long"; return true; }
+    const pk = this.mass_pk;
+    if (!pk || fsup > pk.sup + Math.max(3, 0.08 * pk.sup)) this.mass_pk = { sup: fsup, t: now };
+    else if (now - pk.t > TICKS(180) && fsup >= Math.max(16, 0.25 * need)) { this.go_why = "stall"; return true; }
+    if (!this.sk.fog) return false;
+    // After 14:00 an enemy that is spent (no army seen for two minutes, or one a third of ours) is gone for from 30% of
+    // the size: a late clock asked for 150 supply and an army of 51 sat at home beside a beaten enemy until the end.
+    // (Not earlier: from 10:00 it sent normal Automatons out at 39 supply every few minutes, and they traded away the
+    // army they were meant to mass.)
+    const ea = this.enemy_est();
+    if (now > TICKS(840) && fsup >= Math.max(20, 0.3 * need) && this.known.size
+        && (this.enemy_army(120).sup === 0 || this.power(field) >= 3 * this.est_power(ea.kinds))) { this.go_why = "unseen"; return true; }
+    if (fsup < 0.7 * need) return false;
+    if (ea.sup >= 6 && this.power(field) >= 1.8 * this.est_power(ea.kinds)) { this.go_why = "edge"; return true; }
+    if (now > TICKS(600) && this.known.size && this.enemy_army(120).sup === 0) { this.go_why = "unseen"; return true; }
     return false;
   }
 
@@ -11362,6 +11722,11 @@ class AI {
     }
     const [rx, ry] = this.rally_point(home);
     this.unstick(field);
+    // The gather area round the rally grows with the army (gather_r): a hundred supply does not fit on one spot, and
+    // units sent to the point itself stood for good on an attack-move into the crowd, "stuck" and slow to answer
+    // raiders beside them. Those in the area who have reached the middle, or stopped making way, stop where they are.
+    const gr = this.gather_r(fsup);
+    this.settle(field, rx, ry, gr);
     const busy = (u) => u.target != null || (u.order && ["attack", "cast", "snipe", "ground", "board", "pickup", "hold"].includes(u.order.t))
                         || u.rooted || u.root_tr > 0 || now - (this.touched.get(u.id) ?? -1e9) < TICKS(2);
     const go = (units, x, y, c = "amove") => {
@@ -11374,6 +11739,7 @@ class AI {
       }
       if (ids.length) this.cmd({ c, ids, x, y });
     };
+    this.wake(field, busy);
     const thr = this.home_threat(mine);
     this._thr = thr;
     if (thr) this.aggr = Math.min(200, this.aggr + thr.sup * this.period / TICK);
@@ -11385,6 +11751,8 @@ class AI {
       go(hunters, tgt.x, tgt.y);
     }
     const big = thr && thr.sup > 2;
+    const shelled_answer = this.outranged(field, busy, rx, ry, big, mine);
+    if (shelled_answer) field = field.filter(u => !this.role.has(u.id));
     if (big && this.mode === "attack") {
       // the base is in real danger: bring the army home (a small raid is left to the defences and reinforcements)
       const c = this.centroid(field);
@@ -11419,7 +11787,7 @@ class AI {
       // shelled while the army waited). Only a squad, for 25 s (role "det"): sending the whole army out left the base
       // open to a Landship or a Dragon, and the boss scenario went from 6 of 8 to 2 of 8.
       const sh = g.players[this.pidx].shelled;
-      if (!big && sh && now - sh[2] < TICKS(4) && this.mode !== "attack" && sk.fog && !(this.shell_t > now - TICKS(10))) {
+      if (!shelled_answer && !big && sh && now - sh[2] < TICKS(4) && this.mode !== "attack" && sk.fog && !(this.shell_t > now - TICKS(10))) {
         const pick = [];
         let s = 0;
         const need = Math.max(6, fsup / 3);
@@ -11450,6 +11818,18 @@ class AI {
         const [tx, ty] = g.nearest_free(Math.floor((home.x + DM.cos(a) * 4 * T) / T), Math.floor((home.y + DM.sin(a) * 4 * T) / T));
         [dx, dy] = [(tx + 0.5) * T, (ty + 0.5) * T];
         this.stat.outmatched = (this.stat.outmatched ?? 0) + 1;
+      } else if (this.power(field) >= 1.3 * thr.pow) {
+        // Winning, with guns standing back from the attack (Marksmen, Mortars, Glimmerwings): the defence goes on
+        // through the attackers to them (an attack-move fights what it meets on the way) rather than holding where
+        // the front is. Held there, the defenders beat the front while the guns behind shelled them and their
+        // buildings, never hurt back: 40-90k damage a suite while defending, the biggest share of the free hits.
+        const guns = thr.units.filter(e => !e.is_bld && !g.is_worker(e) && (e.data.range ?? 0) >= 7.5 && !e.data.boss && DM.hypot(e.x - thr.x, e.y - thr.y) > 4 * T
+                                           && able.some(u => g.can_engage(u, e)));
+        if (guns.length) {
+          const gc = this.centroid(guns);
+          [dx, dy] = [gc[0], gc[1]];
+          this.stat.through = (this.stat.through ?? 0) + 1;
+        }
       }
       go(able, dx, dy);
       go(field.filter(u => !busy(u) && !able.includes(u) && u.order == null && DM.hypot(u.x - rx, u.y - ry) > 6 * T), rx, ry);
@@ -11499,10 +11879,12 @@ class AI {
       }
       if (this.mode === "gather") {
         // gather at the rally first, so the push goes out together
-        const near = sum(field.filter(u => DM.hypot(u.x - rx, u.y - ry) < 10 * T), u => u.data.supply);
+        const near = sum(field.filter(u => DM.hypot(u.x - rx, u.y - ry) < gr + 3 * T), u => u.data.supply);
         if (!busy_home && (near >= fsup * 0.75 || now - this.gather_t > TICKS(sk.fog ? 20 : 1))) {
           this.mode = "attack"; this.attacking = true;
           this.start_sup = fsup; this.attack_t = now; this.wave_tgt = null;
+          this.mass_t = null; this.mass_pk = null;
+          this.probe = !!this.cfg["probe"] && this.wave === 0 && !this.finishing && fsup < 0.9 * this.mass_need();
           if (this.level === "easy" && fsup > this.threshold * 1.2) {
             // (an easy wave is the size it meant: the rest stays at home until the wave is over, see wave_close)
             let s0 = 0;
@@ -11516,7 +11898,7 @@ class AI {
         }
       }
       if (this.mode !== "attack") {
-        go(field.filter(u => !busy(u) && (u.order == null || this.mode === "gather") && DM.hypot(u.x - rx, u.y - ry) > 5 * T), rx, ry);
+        go(field.filter(u => !busy(u) && (u.order == null || this.mode === "gather") && DM.hypot(u.x - rx, u.y - ry) > gr), rx, ry);
         return;
       }
     }
@@ -11543,7 +11925,12 @@ class AI {
                  || (this.finishing ? fsup < 8 : fsup < Math.min(this.threshold, this.start_sup ?? this.threshold) * 0.35);
     if (this.cw) this.wave_track(field, c, tgt, lf.length > 0);
     // (an easy wave is a visit, not a siege: after two and a half minutes it goes home, whatever it has done)
-    const over = this.level === "easy" && now - (this.attack_t ?? now) > TICKS(150);
+    // (LEVELS "spare": early on, a wave in an enemy base with no enemy soldiers left near it goes home: on attack-move
+    // its units took the town halls on the way to anything else and wiped a beginner out by 10:00)
+    const sparing = this.cfg["spare"] && now < TICKS(this.cfg["spare"] * 60) && !lf.length
+                    && [...this.known.values()].some(k => k.th && this.hostile(k.owner) && DM.hypot(k.x - c[0], k.y - c[1]) < 14 * T);
+    const over = sparing || (this.level === "easy" && now - (this.attack_t ?? now) > TICKS(150))
+                 || (this.probe && ((fp > 10 && mp < fp * 1.5) || (this.cw && this.cw.arr != null && now - this.cw.arr > TICKS(60))));
     if (lost || !tgt || over) {
       if (lost) this.stat.retreats += 1;
       if (this.cw) this.cw.ret = !!lost;
@@ -11551,7 +11938,7 @@ class AI {
       this.wave += 1; this.last_wave_t = now;
       // (the next wave is bigger than this one: after a lost fight a quarter again what went out)
       this.threshold = Math.min(this.level === "easy" ? 50 : 120, Math.max(this.threshold + this.cfg["wave_step"], lost ? Math.round(1.25 * (this.start_sup ?? 0)) : 0));
-      this.calm_until = now + TICKS(lost ? 25 : 5);
+      this.calm_until = now + TICKS(lost ? 25 : this.probe || sparing ? 60 : 5);       // (a probe is not sent straight back out)
       const rooted = field.filter(u => u.rooted && u.root_tr <= 0);
       if (rooted.length) this.cmd({ c: "root", ids: rooted.map(u => u.id) });       // rooted units pull up their roots
       // fall back (move orders: no stopping to shoot) unless the fight is already at home, where they stand and fight
@@ -11605,7 +11992,7 @@ class AI {
     // one by one from their buildings to the fight reached it a few at a time all game and died there. (Easy sends
     // none: its wave stays the size it set out with.)
     const reinf = this.reinf = this.reinf && this.reinf.wave === this.wave ? this.reinf : { wave: this.wave, ids: new Set() };
-    const at_rally = stragglers.filter(u => !reinf.ids.has(u.id) && DM.hypot(u.x - rx, u.y - ry) < 12 * T);
+    const at_rally = stragglers.filter(u => !reinf.ids.has(u.id) && DM.hypot(u.x - rx, u.y - ry) < Math.max(12 * T, gr + 2 * T));
     // (once the body has been at the target a while, a group goes only if it is half the wave: a smaller one arrives
     // after the fight is decided, and is better kept for the next wave)
     const holds = !lf.length || mp >= fp * 1.2;
@@ -11624,7 +12011,195 @@ class AI {
     const way = rest.filter(u => reinf.ids.has(u.id) || DM.hypot(u.x - c[0], u.y - c[1]) < 25 * T);
     go(way.filter(u => close(u) || join), c[0], c[1]);
     if (wp) go(way.filter(u => !close(u) && !join), wp.x, wp.y);
-    go(rest.filter(u => !way.includes(u)), rx, ry);
+    go(rest.filter(u => !way.includes(u) && DM.hypot(u.x - rx, u.y - ry) > gr), rx, ry);
+  }
+
+  // Idle soldiers with an armed enemy soldier in sight that they can hit go for the nearest (sight is longer than
+  // reach: they stood and watched raiders and Marksmen pick at their friends; an army massing at home most of all).
+  wake(field, busy) {
+    const g = this.g, by = new Map();
+    const foes = this.foes.filter(e => !e.is_bld && ((e.data.dmg ?? 0) > 0 || e.data.lightning) && !g.is_worker(e));
+    if (!foes.length) return;
+    for (const u of field) {
+      if (u.order != null || u.target != null || !((u.data.dmg ?? 0) > 0) || busy(u)) continue;
+      const sight = (u.data.sight ?? 8) * T;
+      const e = minBy(foes.filter(e => DM.hypot(e.x - u.x, e.y - u.y) < sight && g.can_engage(u, e)), e => DM.hypot(e.x - u.x, e.y - u.y));
+      if (!e) continue;
+      if (!by.has(e.id)) by.set(e.id, [e, []]);
+      by.get(e.id)[1].push(u.id);
+    }
+    for (const [e, ids] of by.values()) this.cmd({ c: "amove", ids, x: e.x, y: e.y });
+  }
+
+  // Hit from beyond its reach (Marksmen and Mortars at 11 tiles, Glimmerwings at 9): the body under fire answers
+  // within a couple of seconds (SKILL shell_react) instead of standing in it. If it is a match for what stands there
+  // (the enemies seen about the guns, by supply and strength; guns nobody sees are counted as a few Marksmen) it
+  // closes with them; if not, at home it steps back out of their reach toward the rally, and the rally moves back
+  // with it for a while (else the army walked straight back into the fire). Defending against an attack, it never
+  // steps back (where it stands then is the defence's business), but a strike group goes for guns standing behind. Massed at home, the armies took 170k damage a suite
+  // from Marksmen and Mortars they never hurt back, a squad sent at a time. Returns whether it gave orders (those
+  // who went carry the role "shell" for a while; the rest of the army is left as it was).
+  outranged(field, busy, rx, ry, big, mine) {
+    const g = this.g, now = g.tick, sk = this.sk;
+    for (const [id, r] of this.role) {
+      if (r.r !== "shell") continue;
+      const u = g.ents.get(id);
+      if (!u || u.dead || now - r.t > TICKS(r.back ? 6 : 14) || (!r.back && DM.hypot(u.x - r.x, u.y - r.y) < 2 * T && !this.engaged(u))) this.role.delete(id);
+    }
+    // who was hit since the last look (units of the army and buildings)
+    const hp0 = this.hp_seen || (this.hp_seen = new Map()), hit = [], fs = new Set(field);
+    for (const e of mine) {
+      if (!(e.is_bld || fs.has(e))) continue;
+      const h = hp0.get(e.id);
+      if (h != null && e.hp < h - 0.5) hit.push(e);
+      hp0.set(e.id, e.hp);
+    }
+    if (hp0.size > 4 * mine.length + 200) this.hp_seen = null;
+    if (this.mode === "attack" || !hit.length) { if (!hit.length && now - (this.sh_seen?.[2] ?? -1e9) > TICKS(6)) this.sh_seen = null; return false; }
+    // the guns: long-ranged enemies we see with something of ours under fire in their reach and nothing of ours in
+    // reach of them, and the place shells come from that we cannot see (Player.shelled)
+    let gun = null, best = 0;
+    for (const e of this.foes) {
+      if (e.is_bld || g.is_worker(e) || (e.data.range ?? 0) < 7.5 || e.data.boss) continue;
+      const rr = g.stat_range(e) + e.r + T;
+      const under = hit.filter(u => DM.hypot(u.x - e.x, u.y - e.y) < rr + u.r);
+      if (!under.length || field.some(u => g.can_engage(u, e) && DM.hypot(u.x - e.x, u.y - e.y) <= g.stat_range(u) + u.r + e.r + T)) continue;
+      if (under.length > best) { best = under.length; gun = [e.x, e.y, g.stat_range(e), !!e.air]; }
+    }
+    const sh = g.players[this.pidx].shelled;
+    if (!gun && sh && now - sh[2] < TICKS(2)) gun = [sh[0], sh[1], 11 * T, false];
+    if (!gun) return false;
+    // (noticed first, answered after the level's reaction time; the same guns while they keep firing)
+    const ss = this.sh_seen;
+    if (!ss || DM.hypot(ss[0] - gun[0], ss[1] - gun[1]) > 8 * T) { this.sh_seen = [gun[0], gun[1], now]; return false; }
+    ss[0] = gun[0]; ss[1] = gun[1];
+    if (now - ss[2] < TICKS(sk.shell_react ?? 2)) return false;
+    const [gx, gy, grange, gair] = gun;
+    // the body under fire: the army within the guns' reach and a little more that is not busy with a fight of its own
+    // (and those who would go in: all of it near by that can hit the guns)
+    const free = field.filter(u => !busy(u) && !this.engaged(u));
+    const body = free.filter(u => DM.hypot(u.x - gx, u.y - gy) < grange + 4 * T);
+    if (!body.length && !big) return false;
+    const able = free.filter(u => (u.data.dmg ?? 0) > 0 && DM.hypot(u.x - gx, u.y - gy) < grange + 10 * T
+                                  && (gair ? (u.data.targets ?? "both") !== "ground" : (u.data.targets ?? "both") !== "air"));
+    // what stands about the guns: the enemy fighters seen there lately
+    const kinds = {};
+    let esup = 0;
+    for (const v of this.seen.values()) {
+      const d = UNITS[v.kind];
+      if (now - v.t > TICKS(20) || !d || (d.tags ?? []).includes("worker") || !((d.dmg ?? 0) > 0 || d.lightning) || DM.hypot(v.x - gx, v.y - gy) > 10 * T) continue;
+      kinds[v.kind] = (kinds[v.kind] ?? 0) + 1;
+      esup += d.supply ?? 1;
+    }
+    if (!esup) { kinds.sniper = 2; esup = 4; }
+    const asup = sum(able, u => u.data.supply ?? 1);
+    const go_in = able.length && asup >= (this.level === "easy" ? 1.5 : 1.2) * esup && this.power(able) >= (this.level === "easy" ? 1.4 : 1.1) * this.est_power(kinds);
+    this.stat.outranged = (this.stat.outranged ?? 0) + 1;
+    if (go_in) {
+      for (const u of able) { this.role.set(u.id, { r: "shell", t: now, x: gx, y: gy }); this.ugoal.set(u.id, [gx, gy]); }
+      this.cmd({ c: "amove", ids: able.map(u => u.id), x: gx, y: gy });
+      this.stat.shell_in = (this.stat.shell_in ?? 0) + 1;
+      return true;
+    }
+    if (big) {
+      // (defending against an attack the guns stand behind: a strike group of the nearest that can reach them, worth
+      // half again what stands right beside them, goes round for them while the rest hold; the Marksmen and Mortars
+      // behind attacks shelled the defenders and their buildings for 100k damage a suite, never hurt back)
+      const lk = {};
+      let lsup = 0;
+      for (const v of this.seen.values()) {
+        const d = UNITS[v.kind];
+        if (now - v.t > TICKS(20) || !d || (d.tags ?? []).includes("worker") || !((d.dmg ?? 0) > 0) || DM.hypot(v.x - gx, v.y - gy) > 5 * T) continue;
+        lk[v.kind] = (lk[v.kind] ?? 0) + 1;
+        lsup += d.supply ?? 1;
+      }
+      if (!lsup) { lk.sniper = 2; lsup = 4; }
+      // (those already fighting may go too, the nearest first: an attack-move fights its way there. Taken only from
+      // the free troops and asked for half again the escort, it went out once in some 900 times the guns were seen)
+      const cand = field.filter(u => !(busy(u) && !this.engaged(u)) && (u.data.dmg ?? 0) > 0 && DM.hypot(u.x - gx, u.y - gy) < grange + 10 * T
+                                     && (gair ? (u.data.targets ?? "both") !== "ground" : (u.data.targets ?? "both") !== "air"));
+      const csup = sum(cand, u => u.data.supply ?? 1);
+      const need = Math.max(4, 1.2 * lsup), pick = [];
+      let s = 0;
+      for (const u of sortedBy(cand, u => DM.hypot(u.x - gx, u.y - gy))) {
+        if (s >= need) break;
+        pick.push(u); s += u.data.supply ?? 1;
+      }
+      if (s < need || s > 0.5 * csup + 2 || this.power(pick) < this.est_power(lk)) return false;
+      for (const u of pick) { this.role.set(u.id, { r: "shell", t: now, x: gx, y: gy }); this.ugoal.set(u.id, [gx, gy]); }
+      this.cmd({ c: "amove", ids: pick.map(u => u.id), x: gx, y: gy });
+      this.stat.shell_strike = (this.stat.shell_strike ?? 0) + 1;
+      return true;
+    }
+    // out of their reach: past the rally if the rally is in it (and the rally goes there for a while). Only if the
+    // army itself is under the guns: stepping back saves no building, and moved the army off for 25 s while the base
+    // was shelled (that is left to the shelled squad below)
+    if (!hit.some(u => !u.is_bld && DM.hypot(u.x - gx, u.y - gy) < grange + u.r + 2 * T)) return false;
+    const home = this.halls()[0];
+    let [bx, by] = [rx, ry];
+    const dr = DM.hypot(rx - gx, ry - gy);
+    if (dr < grange + 3 * T) {
+      const a0 = dr > T ? DM.atan2(ry - gy, rx - gx) : DM.atan2(home ? home.y - gy : ry - gy, home ? home.x - gx : rx - gx);
+      // (straight away from the guns, else a little to either side: on ground the army walks to from home without a
+      // long way round, and off the mining lines. A tile picked only by its bearing was now and then a ledge below the
+      // base or the middle of the workers' line, and the whole army stood there for 25 s)
+      const dist = home ? this.ground_dist(home) : null, lines = this.halls().filter(h => h.done).map(h => this.line_mid(h));
+      let pick = null;
+      for (const da of [0, 0.4, -0.4, 0.8, -0.8]) {
+        const a = a0 + da;
+        const [tx, ty] = g.nearest_free(Math.floor((gx + DM.cos(a) * (grange + 4 * T)) / T), Math.floor((gy + DM.sin(a) * (grange + 4 * T)) / T));
+        const px = (tx + 0.5) * T, py = (ty + 0.5) * T;
+        if (DM.hypot(px - gx, py - gy) < grange + 2 * T || lines.some(m => DM.hypot(m[0] - px, m[1] - py) < 5 * T)) continue;
+        if (dist) {
+          const d = dist[ty * W + tx];
+          if (d < 0 || d > 2.2 * DM.hypot(px - home.x, py - home.y) / T + 14) continue;
+        }
+        pick = [px, py];
+        break;
+      }
+      // (nowhere sound to step back to: those that can reach the guns go for them after all, rather than stand)
+      if (!pick) {
+        if (!able.length) return false;
+        for (const u of able) { this.role.set(u.id, { r: "shell", t: now, x: gx, y: gy }); this.ugoal.set(u.id, [gx, gy]); }
+        this.cmd({ c: "amove", ids: able.map(u => u.id), x: gx, y: gy });
+        this.stat.shell_in = (this.stat.shell_in ?? 0) + 1;
+        return true;
+      }
+      [bx, by] = pick;
+      if (home) this.rp_off = [bx, by, now + TICKS(25), home.id];
+    }
+    const ids = body.map(u => u.id);
+    for (const u of body) { this.role.set(u.id, { r: "shell", t: now, x: bx, y: by, back: true }); this.ugoal.set(u.id, [bx, by]); }
+    this.cmd({ c: "move", ids, x: bx, y: by });
+    this.stat.shell_back = (this.stat.shell_back ?? 0) + 1;
+    return true;
+  }
+
+  // The radius of the gather area round the rally for an army of fsup supply: about a tile and a half of ground per
+  // supply in a disc, and a margin (5 tiles for a small army, 9.5 for 100 supply, 11 for 150).
+  gather_r(fsup) {
+    return T * Math.max(5, 2 + 0.75 * Math.sqrt(Math.max(0, fsup)));
+  }
+
+  // Units walking to the rally (move or attack-move to it) inside the gather area stop where they are once they reach
+  // its inner half, or once they have all but stopped (under a quarter of their speed since the last look: the crowd
+  // is in their way). Then they stand idle, and so fight whatever comes into reach.
+  settle(field, rx, ry, gr) {
+    const g = this.g, now = g.tick, last = this.spos || (this.spos = new Map()), ids = [];
+    for (const u of field) {
+      const o = u.order;
+      if (!o || (o.t !== "amove" && o.t !== "move") || u.target != null || o.x == null || DM.hypot(o.x - rx, o.y - ry) > 2 * T
+          || DM.hypot(u.x - rx, u.y - ry) > gr) { last.delete(u.id); continue; }
+      const l = last.get(u.id);
+      last.set(u.id, [u.x, u.y, now]);
+      if (DM.hypot(u.x - rx, u.y - ry) < 0.5 * gr
+          || (l && now > l[2] && DM.hypot(u.x - l[0], u.y - l[1]) < 0.25 * g.stat_speed(u) * (now - l[2]) / TICK)) ids.push(u.id);
+    }
+    if (ids.length) {
+      this.cmd({ c: "stop", ids });
+      for (const id of ids) { last.delete(id); this.ugoal.delete(id); }
+    }
+    if (last.size > 400) last.clear();
   }
 
   // The wave log (stat.waves, read by dev/aiwatch.js; it decides nothing): each attack with the supply it set out
@@ -11634,7 +12209,7 @@ class AI {
   wave_open(field, fsup) {
     const p = this.g.players[this.pidx], ids = new Map();
     for (const u of field) ids.set(u.id, { sup: u.data.supply, val: this.value(u), t_in: null, j: false });
-    this.cw = { t: this.g.tick, ids, sup0: fsup, k0: p.killed, l0: p.lost, arr: null, known: null, actual: null, ret: false, E: null, iso: 0 };
+    this.cw = { t: this.g.tick, ids, sup0: fsup, need: this.mass_need(), why: this.go_why ?? null, k0: p.killed, l0: p.lost, arr: null, known: null, actual: null, ret: false, E: null, iso: 0 };
   }
 
   wave_track(field, c, tgt, contact) {
@@ -11692,7 +12267,7 @@ class AI {
     const oe = ent.filter(m => !m.j).map(m => m.e);
     const spread = oe.length >= 3 ? Math.round((oe[Math.floor(oe.length * 0.9) - (oe.length * 0.9 % 1 === 0 ? 1 : 0)] - oe[Math.floor(oe.length * 0.1)]) / TICK) : null;
     const st = this.stat.waves = this.stat.waves || [];
-    if (st.length < 80) st.push({ t: w.t, dur: g.tick - w.t, sup0: w.sup0, sup, joined, late, val, lost_sup: lsup, lost: Math.round(p.lost - w.l0),
+    if (st.length < 80) st.push({ t: w.t, dur: g.tick - w.t, sup0: w.sup0, need: w.need, why: w.why, sup, joined, late, val, lost_sup: lsup, lost: Math.round(p.lost - w.l0),
                                   killed: Math.round(p.killed - w.k0), arrived: w.arr != null, known: w.known, actual: w.actual, ret: w.ret,
                                   esup, piece, iso: w.iso, spread });
   }
@@ -12198,7 +12773,7 @@ class AI {
       if ((u.data.dmg ?? 0) <= 0 || u.rooted || u.root_tr > 0 || u.data.boss || u.data.minRange || this.role.has(u.id)) continue;
       if (u.order && ["cast", "snipe", "ground", "move"].includes(u.order.t)) continue;
       const rng = g.stat_range(u);
-      if (rng < 3.5 * T || u.cd < 0.35) continue;
+      if (rng < 3.5 * T || u.cd < 0.35 || u.atk_ph === 1) continue;      // (not in the wind-up of a shot: it would be lost)
       let thr = null, td = 1e18;
       for (const e of foes) {
         if (e.is_bld || !g.can_engage(e, u) || (e.data.dmg ?? 0) <= 0) continue;
@@ -12383,11 +12958,15 @@ class AI {
 const SKILL = {
   "easy":    { "apm": 0.4, "burst": 1, "fog": false, "scout": false, "adapt": 0,   "kite": false, "focus": false, "wounded": false, "relics": 1, "spires": 0, "timing": false, "retreat": 0,    "guard": false, "flee": 0, "harass": false, "mines": false,
                // (attention that comes and goes, late housing, research from 12:00: see AI.lapsed)
-               "lapse": [15, 35, 30, 55], "house_late": 1, "research_at": 720 },
+               "lapse": [15, 35, 30, 55], "house_late": 1, "research_at": 720,
+               // (seconds of losses to unseen cloaked raiders before it answers them: AI.detection, worker_safety)
+               "ghost_wait": 8,
+               // (seconds under fire from guns out of reach before the army answers them: AI.outranged)
+               "shell_react": 3 },
   "normal":  { "apm": 0.8, "burst": 1, "fog": true,  "scout": true,  "adapt": 0.2, "kite": false, "focus": false, "wounded": true,  "relics": 2, "spires": 0, "timing": true,  "retreat": 0.55,  "guard": false, "flee": 1, "harass": false, "mines": false,
                // (unhurried: its attention lapses now and then, briefly, and its housing comes a little late)
-               "lapse": [35, 70, 10, 25], "house_late": 2 },
-  "hard":    { "apm": 3.5, "burst": 4, "fog": true,  "scout": true,  "adapt": 1.0, "kite": true,  "focus": true,  "wounded": true,  "relics": 3, "spires": 1, "timing": true,  "retreat": 0.65, "guard": true,  "flee": 2, "harass": true,  "mines": true, "regroup": true, "edge": 1.35 },
+               "lapse": [35, 70, 10, 25], "house_late": 2, "shell_react": 2 },
+  "hard":    { "apm": 3.5, "burst": 4, "fog": true,  "scout": true,  "adapt": 1.0, "kite": true,  "focus": true,  "wounded": true,  "relics": 3, "spires": 1, "timing": true,  "retreat": 0.65, "guard": true,  "flee": 2, "harass": true,  "mines": true, "regroup": true, "edge": 1.35, "shell_react": 1 },
 };
 SKILL["cheater"] = SKILL["hard"];
 
@@ -12554,6 +13133,15 @@ class CourtAI extends AI {
     if (p.coal > 250) {
       coal_want = p.coal > 500 ? 0 : Math.min(coal_want, 1);
     }
+    // (cloaked raiders about and no coal for a Quillspire: a couple of Sprigs dig some. A small easy Court had no coal
+    // miner at all, so it never put one up and Veilblades took every Sprig it had)
+    const gh = p.ghost;
+    const det_coal = (this._det_need || (gh && g.tick - gh[2] < TICKS(60))) && p.coal < BLDS.watcher.cost[0] + 25;
+    if (det_coal) coal_want = Math.max(coal_want, 2);
+    // (and from 4:00 always two: an easy Court that stayed under 16 supply had no coal at all, so it could train next to
+    // nothing and sat at 7:00 on 4,000 Aetherium with two soldiers)
+    const coal_low = g.tick > TICKS(240) && p.coal < 300;
+    if (coal_low) coal_want = Math.max(coal_want, 2 * Math.max(1, count(groves, gr => gr.done && g.tick > TICKS(480))));
     if (coal_want && !g.coal_dropoff_ok(me)) {
       // coal needs Coal Roots on a Heart Grove first
       const gr = first(groves, gr => gr.done && !gr.queue.some(q => q.addon));
@@ -12568,7 +13156,9 @@ class CourtAI extends AI {
         }
         // (spare Sprigs, kept for the next building, dig coal meanwhile instead of standing about)
         const spare = need == null && coal_miners.length >= coal_want && p.coal < 400 && g.coal_dropoff_ok(me);
-        const tgt = need || (coal_miners.length < coal_want || spare ? g.nearest_res(e.x, e.y, "coal", 30 * T) : null);
+        let tgt = need || (coal_miners.length < coal_want || spare ? g.nearest_res(e.x, e.y, "coal", 30 * T) : null);
+        // (every grove's vents drunk dry: a vent further off, see far_res)
+        if (!tgt && !vents.length) tgt = this.far_res(e, "vent");
         if (tgt) {
           this.cmd({c: "gather", ids: [e.id], tid: tgt.id});
           if (need) {
@@ -12579,6 +13169,18 @@ class CourtAI extends AI {
         }
       }
     }
+    // (and when they are wanted for that, they come off the vents: only idle Sprigs were ever sent to coal)
+    if ((det_coal || coal_low) && g.coal_dropoff_ok(me)) {
+      for (const e of sprigs) {
+        if (coal_miners.length >= coal_want) break;
+        if (this.role.has(e.id) || !(truthy(e.order) && e.order.t === "gather" && on.has(e.gres))) continue;
+        const tgt = g.nearest_res(e.x, e.y, "coal", 30 * T);
+        if (!tgt) break;
+        on.set(e.gres, on.get(e.gres) - 1);
+        this.cmd({c: "gather", ids: [e.id], tid: tgt.id});
+        coal_miners.push(e);
+      }
+    }
     for (const v of vents) {
       while (on.get(v.id) < 3 && coal_miners.length > coal_want) {
         const w = coal_miners.pop();
@@ -12586,7 +13188,12 @@ class CourtAI extends AI {
         on.set(v.id, on.get(v.id) + 1);
       }
     }
-    const want = Math.min(vents.length * 3 + coal_want + 3, this.cfg["sprigs"] ?? 44, this.open_cap(), short ? Math.max(14, sprigs.length) : 1e9);
+    // (an easy Court being cut down by killers it cannot see hatches no Sprigs into them meanwhile: it lost more Sprigs
+    // in a Veilblade raid than it had when the raid began)
+    // (until a finished detector sees where they were dying: then the line is safe to fill again)
+    const unseen = this.level === "easy" && gh && g.tick - gh[2] < TICKS(20)
+                   && !mine.some(b => b.is_bld && b.done && b.data.detect && DM.hypot(b.x - gh[0], b.y - gh[1]) < (b.data.detect - 1) * T);
+    const want = unseen ? 0 : Math.min(vents.length * 3 + coal_want + 3, this.cfg["sprigs"] ?? 44, this.open_cap(), short ? Math.max(14, sprigs.length) : 1e9);
     for (const gr of groves) {
       if (gr.done && gr.queue.length < this.cfg["queue"] && sprigs.length + sum(groves, x => x.queue.length) < want) {
         if (p.aether >= 50 && p.used < p.cap) {
@@ -13010,6 +13617,10 @@ class CourtAI extends AI {
   find_spot(kind, home) {
     const g = this.g;
     const s = BLDS[kind]["size"];
+    if (BLDS[kind].detect) {
+      const hb = this.line_uncovered(kind), sp = hb && this.line_spot(kind, hb);
+      if (sp) return sp;
+    }
     const res = [];
     for (const e of g.ents.values()) if (e.is_res) res.push(e);
     const done_groves = this.halls().filter(gr => gr.done);
@@ -14351,6 +14962,9 @@ function coop_ai_class(Base) {
       // (a normal ally plays as normal Automatons did before their level was made unhurried for the versus game: the
       // missions are tuned with it as it was; no lapses either, see AI.lapsed)
       if (this.level === "normal") this.cfg = Object.assign({}, this.cfg, COOP_NORMAL_CFG);
+      // (no massing before an attack: an ally's job is the objective in front of it now, and its army is leashed
+      // to its own buildings anyway; see AI.mass_ok)
+      this.cfg = Object.assign({}, this.cfg, { "mass": null, "push": false });
       this.co_ids = new Set();          // units on an errand
       this.co_last = new Map();         // id -> the errand order it has (not repeated every think)
       this.co_held = new Map();         // id -> the ordinary order held back meanwhile

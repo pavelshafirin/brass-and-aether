@@ -16,7 +16,7 @@ function* mergeSteps(root, keep) {
   root.updateMatrixWorld(true); inv.copy(root.matrixWorld).invert();
   const kept = (o) => { for (let p = o; p && p !== root; p = p.parent) if (keepSet.has(p)) return true; return false; };
   root.traverse((o) => {
-    if (!o.isMesh || o.isInstancedMesh || o.isSkinnedMesh || Array.isArray(o.material) || !o.visible || kept(o)) return;
+    if (!o.isMesh || o.isInstancedMesh || o.isSkinnedMesh || Array.isArray(o.material) || !o.visible || kept(o) || o.material.userData.wire) return;   // (wires.js: their ribbons carry their own ends)
     const g = o.geometry; if (!g || !g.attributes.position || g.morphAttributes.position) return;
     const sig = Object.keys(g.attributes).sort().map((k) => k + g.attributes[k].itemSize).join(',') + (g.index ? 'i' : 'n');
     const key = o.material.uuid + '|' + sig + '|' + o.castShadow + o.receiveShadow + '|' + o.renderOrder + '|' + (o.userData.noAO ? 1 : 0);

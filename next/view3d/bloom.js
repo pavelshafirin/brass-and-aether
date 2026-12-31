@@ -16,6 +16,9 @@
 import * as THREE from 'three';
 
 import { makeVeins, PX } from './bloom_veins.js';
+// the renderer, for writing a part of the veins' picture into its texture (index.js: bloomRenderer)
+let RENDERER = null;
+export function bloomRenderer(r) { RENDERER = r; }
 const STEP = 0.3;             // s per tile of distance before a tile starts to change
 const FADE = 1.1;             // s a tile takes to come or go
 
@@ -28,22 +31,50 @@ export function makeBloom(w, h) {
   const active = new Set();
   let clock = 0, first = true;
 
-  // breadth-first distance (in tiles, 8-neighbour) from the tiles in `from` over the tiles allowed by `ok`
-  function spread(from, ok) {
-    const d = new Int16Array(N).fill(-1), q = [];
-    for (const i of from) { d[i] = 0; q.push(i); }
-    for (let k = 0; k < q.length; k++) {
-      const i = q[k], x = i % w, y = (i / w) | 0;
-      for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
-        if (!dx && !dy) continue; const nx = x + dx, ny = y + dy; if (nx < 0 || ny < 0 || nx >= w || ny >= h) continue;
-        const j = ny * w + nx; if (d[j] >= 0 || !ok(j)) continue; d[j] = d[i] + 1; q.push(j);
+  // breadth-first distance (in tiles, 8-neighbour) from the tiles `from[0..nf)` over the tiles marked in `ok`, into
+  // `dist` (-1: not reached). Buffers are kept between calls and only the tiles touched are reset: a grid change used to
+  // allocate and walk whole-map arrays and Sets several times over, 15 ms at worst on a large map.
+  const distA = new Int16Array(N).fill(-1), distB = new Int16Array(N).fill(-1), q = new Int32Array(N), seeds = new Int32Array(N);
+  const addF = new Uint8Array(N), loseF = new Uint8Array(N), seedF = new Uint8Array(N), prev = new Uint8Array(N);
+  let addL = new Int32Array(64), loseL = new Int32Array(64), touchA = 0, touchB = 0;
+  function spread(dist, from, nf, ok) {
+    let qn = 0;
+    for (let k = 0; k < nf; k++) { const i = from[k]; if (dist[i] >= 0) continue; dist[i] = 0; q[qn++] = i; }
+    for (let k = 0; k < qn; k++) {
+      const i = q[k], x = i % w, y = (i / w) | 0, di = dist[i] + 1;
+      for (let dy = -1; dy <= 1; dy++) { const ny = y + dy; if (ny < 0 || ny >= h) continue;
+        for (let dx = -1; dx <= 1; dx++) {
+          if (!dx && !dy) continue; const nx = x + dx; if (nx < 0 || nx >= w) continue;
+          const j = ny * w + nx; if (dist[j] >= 0 || !ok[j]) continue; dist[j] = di; q[qn++] = j;
+        }
       }
     }
-    return d;
+    return qn;   // (q[0..qn) are the tiles it set, to reset afterwards)
+  }
+  function clearDist(dist, n) { for (let k = 0; k < n; k++) dist[q[k]] = -1; }
+  // the tiles next to any tile of `list[0..n)` (8-neighbour) that pass `pick`, once each, into `seeds`
+  function around(list, n, pick) {
+    let ns = 0;
+    for (let k = 0; k < n; k++) {
+      const i = list[k], x = i % w, y = (i / w) | 0;
+      for (let dy = -1; dy <= 1; dy++) { const ny = y + dy; if (ny < 0 || ny >= h) continue;
+        for (let dx = -1; dx <= 1; dx++) { const nx = x + dx; if ((!dx && !dy) || nx < 0 || nx >= w) continue; const j = ny * w + nx; if (!seedF[j] && pick(j)) { seedF[j] = 1; seeds[ns++] = j; } }
+      }
+    }
+    for (let k = 0; k < ns; k++) seedF[seeds[k]] = 0;
+    return ns;
   }
   function setGrid(arr) {
-    const prev = want.slice(), add = [], lose = [];
-    for (let i = 0; i < N; i++) { const on = arr[i] ? 1 : 0; if (on !== prev[i]) (on ? add : lose).push(i); want[i] = on; }
+    prev.set(want);
+    let na = 0, nl = 0;
+    for (let i = 0; i < N; i++) {
+      const on = arr[i] ? 1 : 0;
+      if (on !== prev[i]) {
+        if (on) { if (na === addL.length) { const t = new Int32Array(na * 2); t.set(addL); addL = t; } addL[na++] = i; addF[i] = 1; }
+        else { if (nl === loseL.length) { const t = new Int32Array(nl * 2); t.set(loseL); loseL = t; } loseL[nl++] = i; loseF[i] = 1; }
+      }
+      want[i] = on;
+    }
     // depth inside the patch: distance to the nearest tile without Bloom (two chamfer passes), up to 6
     for (let i = 0; i < N; i++) depth[i] = want[i] ? 6 : 0;
     for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) { const i = y * w + x; if (!depth[i]) continue; let m = depth[i];
@@ -51,25 +82,37 @@ export function makeBloom(w, h) {
     for (let y = h - 1; y >= 0; y--) for (let x = w - 1; x >= 0; x--) { const i = y * w + x; if (!depth[i]) continue; let m = depth[i];
       if (x < w - 1) m = Math.min(m, depth[i + 1] + 1); if (y < h - 1) m = Math.min(m, depth[i + w] + 1); depth[i] = m; }
     for (let i = 0; i < N; i++) tex8[i * 2 + 1] = Math.round(Math.min(1, depth[i] / 6) * 255);
-    if (first) { first = false; for (let i = 0; i < N; i++) cur[i] = want[i]; flush(); return; }   // (the Bloom there when the game is joined is simply there)
-    if (add.length) {
-      // a new tile waits by its distance from the Bloom there before (through the new tiles); a patch with nothing
-      // before it (a building's first Bloom) grows from its own deepest tiles
-      const was = []; for (let i = 0; i < N; i++) if (prev[i] && want[i]) was.push(i);
-      let from = was.filter((i) => { const x = i % w, y = (i / w) | 0; for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) { const nx = x + dx, ny = y + dy; if (nx >= 0 && ny >= 0 && nx < w && ny < h && want[ny * w + nx] && !prev[ny * w + nx]) return true; } return false; });
-      const addSet = new Set(add), d = spread(from, (j) => addSet.has(j));
-      // (new tiles out of reach of the old Bloom: from their own deepest tiles)
-      const rest = add.filter((i) => d[i] < 0);
-      if (rest.length) { const mx = Math.max(...rest.map((i) => depth[i])); const d2 = spread(rest.filter((i) => depth[i] === mx), (j) => addSet.has(j)); for (const i of rest) d[i] = Math.max(0, d2[i]); }
-      for (const i of add) { start[i] = clock + Math.max(0, d[i]) * STEP; active.add(i); }
+    if (first) { first = false; for (let i = 0; i < N; i++) cur[i] = want[i]; flush(); }   // (the Bloom there when the game is joined is simply there)
+    else {
+      if (na) {
+        // a new tile waits by its distance from the Bloom there before (through the new tiles): from the old tiles next
+        // to new ones. A patch with nothing before it (a building's first Bloom) grows from its own deepest tiles
+        const nf = around(addL, na, (j) => prev[j] && want[j]);
+        const nA = spread(distA, seeds, nf, addF);
+        let mx = -1, nr = 0;
+        for (let k = 0; k < na; k++) { const i = addL[k]; if (distA[i] < 0 && depth[i] > mx) mx = depth[i]; }
+        if (mx >= 0) for (let k = 0; k < na; k++) { const i = addL[k]; if (distA[i] < 0 && depth[i] === mx) seeds[nr++] = i; }
+        // (spread() reuses q: the first walk's tiles are kept in distA until both are read)
+        touchA = nA; const keepQ = q.slice(0, nA);
+        const nB = nr ? spread(distB, seeds, nr, addF) : 0;
+        for (let k = 0; k < na; k++) {
+          const i = addL[k], d = distA[i] >= 0 ? distA[i] : Math.max(0, distB[i]);
+          start[i] = clock + d * STEP; active.add(i);
+        }
+        clearDist(distB, nB); for (let k = 0; k < touchA; k++) distA[keepQ[k]] = -1;
+      }
+      if (nl) {
+        // a lost tile waits by how far it is from the Bloom that stays (walked from the staying tiles next to lost
+        // ones): the farthest go first, the edge recedes inward
+        const nk = around(loseL, nl, (j) => want[j]);
+        const nA = spread(distA, seeds, nk, loseF);
+        let mx = 0; for (let k = 0; k < nl; k++) mx = Math.max(mx, distA[loseL[k]]);
+        for (let k = 0; k < nl; k++) { const i = loseL[k], d = distA[i]; start[i] = clock + (d < 0 ? 0 : (mx - d) * STEP); active.add(i); }
+        clearDist(distA, nA);
+      }
     }
-    if (lose.length) {
-      // a lost tile waits by how far it is from the Bloom that stays: the farthest go first, the edge recedes inward
-      const keep = []; for (let i = 0; i < N; i++) if (want[i]) keep.push(i);
-      const loseSet = new Set(lose), d = keep.length ? spread(keep, (j) => loseSet.has(j)) : new Int16Array(N).fill(-1);
-      let mx = 0; for (const i of lose) mx = Math.max(mx, d[i]);
-      for (const i of lose) { start[i] = clock + (d[i] < 0 ? 0 : (mx - d[i]) * STEP); active.add(i); }
-    }
+    for (let k = 0; k < na; k++) addF[addL[k]] = 0;
+    for (let k = 0; k < nl; k++) loseF[loseL[k]] = 0;
   }
   function flush() { for (let i = 0; i < N; i++) tex8[i * 2] = Math.round(cur[i] * 255); tex.needsUpdate = true; }
   function tick(dt) {
@@ -103,17 +146,33 @@ function veinLayer(w, h) {
   { const c = canvas.getContext('2d'); c.fillStyle = '#000'; c.fillRect(0, 0, W, H); }
   const vtex = new THREE.CanvasTexture(canvas); vtex.minFilter = THREE.LinearMipmapLinearFilter; vtex.magFilter = THREE.LinearFilter; vtex.generateMipmaps = true;
   vtex.colorSpace = THREE.NoColorSpace; vtex.flipY = false;   // (row 0 is the map's north edge, as in the data textures)
-  let worker = null, page = null, key = '', blkSent = null, old = null;
+  let worker = null, page = null, key = '', blkSent = null, old = null, upOnce = false;
+  vtex.onUpdate = () => { upOnce = true; };
   try {
     if (typeof OffscreenCanvas !== 'undefined') {
       worker = new Worker(new URL('./bloom_worker.js', import.meta.url), { type: 'module' });
       worker.onmessage = (e) => {
         if (e.data.fail) { worker.terminate(); worker = null; key = ''; return; }   // (drawn on the page from the next change)
-        const bm = e.data.bitmap; if (!bm) return;
+        // a part of the picture, as bytes: written into the texture in place (texSubImage2D, through three.js's state
+        // cache for the binding) once the texture is on the GPU, the mipmaps made again there; before that, the worker
+        // is asked for a whole picture (a part alone would be lost when the whole texture first goes up)
+        const d = e.data;
+        if (d.px) {
+          const tp = RENDERER && upOnce ? RENDERER.properties.get(vtex) : null;
+          if (tp && tp.__webglTexture) {
+            const gl = RENDERER.getContext();
+            RENDERER.state.bindTexture(gl.TEXTURE_2D, tp.__webglTexture);
+            gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false); gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false); gl.pixelStorei(gl.UNPACK_ALIGNMENT, 4);
+            gl.texSubImage2D(gl.TEXTURE_2D, 0, d.x, d.y, d.w, d.h, gl.RGBA, gl.UNSIGNED_BYTE, d.px);
+            gl.generateMipmap(gl.TEXTURE_2D);
+          } else worker.postMessage({ t: 'whole' });
+          return;
+        }
+        const bm = d.bitmap; if (!bm) return;
         // (the last picture is let go once the new one is on the GPU)
         if (old) old.close();
         old = vtex.image && vtex.image.close ? vtex.image : null;
-        vtex.image = bm; vtex.needsUpdate = true;
+        vtex.image = bm; vtex.needsUpdate = true; upOnce = false; vtex.onUpdate = () => { upOnce = true; };
       };
       worker.onerror = () => { if (worker) worker.terminate(); worker = null; key = ''; };
       worker.postMessage({ t: 'init', w, h });

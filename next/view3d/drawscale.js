@@ -11,10 +11,12 @@
 export const CLASS_SCALE = { small: 1.5, medium: 1.1, capital: 1.15 };
 
 // kinds that are not what their class (below) would make them
-export const KIND_SCALE = { spider: 1.3, ironclad: 0.9, spitter: 1.3, wolf: 0.9, roc: 1.3, glimmerwing: 1.3, duskowl: 1.25, swarm: 1.4 };
+export const KIND_SCALE = { spider: 1.3, ironclad: 0.9, spitter: 1.3, wolf: 0.9, roc: 1.3, glimmerwing: 1.3, duskowl: 1.6, swarm: 1.4 };
 // (the Spitter: a pony's bulk; at 1.1 it read as a big dog. The Wolf: its sculpted body is long; at 1.5 a pack of eight
 // was eight horses, at 0.9 eight keep to their rings. The Court's flyers: at 1.1 they were specks beside the Dragon and
-// the Dreadnought, and the hornets of the Swarm barely showed.)
+// the Dreadnought, and the hornets of the Swarm barely showed. The Dusk Owl, 30 Dec, the owner: "make the owl bigger": at
+// 1.6 it spans about 2.6 tiles, the largest of the Court's flyers after the Dragon, a carrier of troops a size above the
+// Roc; its radius in the data, 0.7, is unchanged, so its drawing outgrows its ring and its collision.)
 
 const MEDIUM = new Set(['walker', 'mortar', 'gyro', 'balloon', 'dropship', 'boar', 'spitter', 'duskowl', 'glimmerwing', 'swarm', 'roc', 'thornweaver', 'courier']);
 const CAPITAL = new Set(['dreadnought', 'landship', 'behemoth', 'dragon', 'colossus']);

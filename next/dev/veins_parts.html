@@ -1,0 +1,34 @@
+<!DOCTYPE html>
+<!-- The Bloom's veins sent in parts (the worker sends each changed rectangle's bytes) (view3d/bloom_veins.js rect, bloom_worker.js, bloom.js): a picture kept by pasting
+     each changed rectangle must equal the whole picture drawn each time. Opens, runs, sets document.title to
+     "PASS n" or "FAIL ..." (dev/ffx.js --eval "document.title"). -->
+<meta charset="utf-8"><title>running</title>
+<script type="module">
+import { makeVeins, PX } from '../view3d/bloom_veins.js';
+const w = 96, h = 80, W = w * PX, H = h * PX;
+const c = new OffscreenCanvas(W, H), V = makeVeins(w, h, c);
+const kept = new OffscreenCanvas(W, H), kx = kept.getContext('2d'); kx.fillStyle = '#000'; kx.fillRect(0, 0, W, H);
+let s = 7; const rnd = () => { s = (s * 1664525 + 1013904223) >>> 0; return s / 4294967296; };
+let src = [], next = 1, pics = 0, parts = 0, area = 0, bad = null;
+const cmp = (tag) => {
+  const a = c.getContext('2d').getImageData(0, 0, W, H).data, b = kx.getImageData(0, 0, W, H).data;
+  let n = 0; for (let i = 0; i < a.length; i++) if (Math.abs(a[i] - b[i]) > 1) n++;
+  if (n && !bad) bad = tag + ': ' + n + ' bytes differ';
+};
+for (let step = 0; step < 900 && !bad; step++) {
+  if (step % 60 === 0) {
+    // buildings come and go
+    if (src.length && rnd() < 0.5) src.splice((rnd() * src.length) | 0, 1);
+    if (rnd() < 0.8) src.push([next++, 8 + rnd() * (w - 16), 8 + rnd() * (h - 16), 1 + rnd(), 4 + rnd() * 9]);
+    V.setSources(src, null);
+  }
+  if (V.step(0.05)) {
+    pics++;
+    const r = V.rect;
+    if (!r) { kx.clearRect(0, 0, W, H); kx.drawImage(c, 0, 0); }
+    else if (r[2] > 0 && r[3] > 0) { parts++; area += r[2] * r[3] / (W * H); kx.clearRect(r[0], r[1], r[2], r[3]); kx.drawImage(c, r[0], r[1], r[2], r[3], r[0], r[1], r[2], r[3]); }
+    cmp('step ' + step);
+  }
+}
+document.title = bad ? 'FAIL ' + bad : `PASS ${pics} pictures, ${parts} parts, mean part ${(100 * area / Math.max(1, parts)).toFixed(1)}% of the picture`;
+</script>

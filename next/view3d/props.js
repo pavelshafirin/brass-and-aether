@@ -12,7 +12,7 @@
 //   rock     variant = index into ROCKS * 4 + v (boulder, outcrop, scree, ...); 'cliff' likewise into CLIFFKIT
 //   coal     variant = depletion stage 0 (full) .. 3 (worked out); 2 x 1 tiles, long side along x, centred
 //   vent     variant = layout 0..2; 3 x 3 tiles, centred
-//   bridges  one of a kind: buildBridge(material, theme, span, width, lod) along x, deck top at y = 0.15, banks y = 0
+//   bridges  one of a kind: buildBridge(material, theme, span, width, lod, rise) along x, deck top at y = 0.15, banks y = -rise
 //   rails    one of a kind: railTrack(points, theme, lod) along a polyline of [x, z] tiles
 import { FAMILIES, build, ENV, LOD_DIST } from './env/index.js';
 import { SPECIES_BY_NUMBER } from './env/trees.js';
@@ -53,8 +53,8 @@ register('cliff', (K, { theme, variant = 0, lod = 0, seed = 1 }) => build('rocks
 register('coal', (K, { theme, variant = 0, lod = 0 }) => build('resources', { kind: 'coal', variant, lod: lod3(lod), theme }));
 register('vent', (K, { theme, variant = 0, lod = 0 }) => build('resources', { kind: 'vent', variant, lod: lod3(lod), theme }));
 const BRIDGE_KIND = { wood: 'bridge_wood', stone: 'bridge_stone', iron: 'bridge_iron' };
-export function buildBridge(material, theme, span, width, lod = 0) {
-  return build('built', { kind: BRIDGE_KIND[material] || 'bridge_stone', theme, span, width, lod: lod3(lod), seed: Math.round(span * 10 + width) });
+export function buildBridge(material, theme, span, width, lod = 0, rise = 0, water) {
+  return build('built', { kind: BRIDGE_KIND[material] || 'bridge_stone', theme, span, width, rise, water, lod: lod3(lod), seed: Math.round(span * 10 + width) });
 }
 export function railTrack(points, theme, lod = 1) { return track(points, { theme, lod }); }
 

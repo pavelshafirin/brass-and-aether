@@ -9,6 +9,9 @@
 //     --secs     game seconds after the clock starts (the countdown and loading are measured too, before it)
 //     --head s   the "loading tail": the first s seconds after the clock starts, reported apart (default 60)
 //     --burn n   n processes each spinning a core for the whole game (a busy machine)
+//     --scenario a,b  instead of the camera's wandering, a player's actions (dev/hitch_scen.js: build, scroll, dragon,
+//                firsts), each step labelled; gaps over --gap ms (default 33 with a scenario) are then also reported
+//                by step. A --dev game; --dev alone makes one without a scenario
 //     --stress   at game 120 s dusk, 180 s night, 300 s the quality step to low, 420 s back to high (what remakes programs)
 //     --still    leave the camera where the game puts it (by default it scrolls or jumps every few seconds, as a player's)
 // What is measured (see the head of view3d/hitch.js for the page's side):
@@ -25,7 +28,7 @@
 const fs = require("fs"), path = require("path"), os = require("os"), { execSync } = require("child_process");
 
 const a = process.argv.slice(2), o = {};
-for (let i = 0; i < a.length; i++) { const k = a[i].replace(/^--/, ""); if (k === "fresh" || k === "warm" || k === "still" || k === "stress") o[k] = true; else o[k] = a[++i]; }
+for (let i = 0; i < a.length; i++) { const k = a[i].replace(/^--/, ""); if (k === "fresh" || k === "warm" || k === "still" || k === "stress" || k === "dev") o[k] = true; else o[k] = a[++i]; }
 const port = +(o.port || 9560), secs = +(o.secs || 600), head = +(o.head || 60);
 
 // ---- the browser's processes: the main one has the profile in its command line, the rest are its descendants
@@ -109,6 +112,17 @@ function print(res) {
   L.push(`hitch3d: ${res.tag || ""} map ${res.opt.map} ${res.opt.ais} AI, ${res.opt.faction}, ${res.opt.fresh ? "first visit (fresh profile)" : "second visit (warm profile)"}, ${res.opt.size}, ${res.opt.secs} s; ${R.frames} frames, ${(R.ua || "").replace(/.*(Firefox\/[\d.]+|Chrome\/[\d.]+).*/, "$1")}`);
   L.push(`  clock started ${(res.clockAt / 1000).toFixed(1)} s after the view loaded; frame gaps <20 ${R.hist[0]}, 20-34 ${R.hist[1]}, 34-50 ${R.hist[2]}, 50-100 ${R.hist[3]}, 100-200 ${R.hist[4]}, >200 ${R.hist[5]}`);
   L.push(summarize(R, "before the clock (loading, countdown)", (g) => clockTick(g) <= 0));
+  // a scenario's steps (dev/hitch_scen.js): the gaps in each, with the worst's cause
+  if (res.opt.scenario) {
+    const by = new Map();
+    for (const g of R.gaps) { if (clockTick(g) <= 0 || !g.label) continue; const b = by.get(g.label) || []; b.push(g); by.set(g.label, b); }
+    L.push("  by the player's action (gaps over 33 / 50 / 100 ms, worst, its cause):");
+    for (const [k, gs] of by) {
+      const w = gs.reduce((x, y) => (y.gap > x.gap ? y : x)), c = causeOf(w);
+      const ph = Object.entries(w.ph || {}).sort((x, y) => (y[1][2] ?? y[1][0]) - (x[1][2] ?? x[1][0])).slice(0, 4).map(([n, v]) => n + " " + (v[2] ?? v[0])).join(", ");
+      L.push(`    ${k.padEnd(26)} ${String(gs.filter((g) => g.gap > 33).length).padStart(3)} ${String(gs.filter((g) => g.gap > 50).length).padStart(3)} ${String(gs.filter((g) => g.gap > 100).length).padStart(3)}  worst ${String(w.gap).padStart(4)} ms: ${c.cause.slice(0, 120)} [${ph}]` + (w.gl && w.gl.up ? ` up ${(w.gl.up / 1048576).toFixed(1)} MB` : "") + (w.prog ? ` ${w.prog} progs` : ""));
+    }
+  }
   L.push(summarize(R, `the first ${head} s of play (loading tail)`, (g) => clockTick(g) > 0 && clockTick(g) < head * hz));
   L.push(summarize(R, `after ${head} s`, (g) => clockTick(g) >= head * hz));
   // the parts' totals, by their own time
@@ -170,7 +184,10 @@ if (o.report) { console.log(print(JSON.parse(fs.readFileSync(o.report, "utf8")))
   process.env.FFX_PREFS = JSON.stringify(Object.assign({}, (() => { try { return JSON.parse(process.env.FFX_PREFS || "{}"); } catch (e) { return {}; } })(), { "dom.enable_memory_stats": true }));
   const { startGame } = require("./play.js");
   const opt = { base: o.base || "http://127.0.0.1:8361/", map: o.map || "CF", ais: +(o.ais ?? 1), faction: o.faction || "concord", aiFaction: o.aifaction, auto: true, launch: true,
-    level: o.level || "hard", port, size: o.size || "1280x720", query: "?hitch" + (o.query ? "&" + o.query : "") };
+    level: o.level || "hard", port, size: o.size || "1280x720", dev: !!(o.dev || o.scenario),
+    query: "?hitch" + ((o.gap || o.scenario) ? "&hitchgap=" + (o.gap || 33) : "") + (o.query ? "&" + o.query : "") };
+  // (a scripted player drives the seat: no computer player in it)
+  if (o.scenario) opt.auto = false;
   const t0 = Date.now();
   const b = await startGame(opt);
   // --burn n: n processes spinning a core each at normal priority while the game plays (a busy machine), started here
@@ -179,7 +196,7 @@ if (o.report) { console.log(print(JSON.parse(fs.readFileSync(o.report, "utf8")))
   for (let i = 0; i < +(o.burn || 0); i++) burners.push(require("child_process").spawn(process.execPath, ["-e", "for(;;){}"], { stdio: "ignore" }));
   const unburn = () => { for (const c of burners) try { process.kill(c.pid); } catch (e) { /* */ } };
   process.on("exit", unburn);
-  const res = { tag: o.tag || "", opt: Object.assign({}, opt, { fresh, secs }), mem: [] };
+  const res = { tag: o.tag || "", opt: Object.assign({}, opt, { fresh, secs, scenario: o.scenario || null }), mem: [] };
   let code = 0;
   try {
     for (let i = 0; i < 100; i++) { if (await b.eval("!!window.HITCH")) break; await b.wait(300); }
@@ -187,8 +204,18 @@ if (o.report) { console.log(print(JSON.parse(fs.readFileSync(o.report, "utf8")))
     await b.eval("(HITCH.markStart(), 1)");
     res.clockAt = await b.eval("HITCH.R.clock");
     const tick = () => b.eval("typeof G !== 'undefined' && G ? G.tick : -1");
-    let lastMem = -1e9, step = 0;
-    for (;;) {
+    if (o.scenario) {
+      const SC = require("./hitch_scen.js"), [W, Hh] = opt.size.split("x").map(Number);
+      const c = { b, W, H: Hh, wait: (ms) => b.wait(ms), ev: (js) => b.eval(js), mark: (l) => { b.eval(`HITCH.mark(${JSON.stringify(l)})`).catch(() => 0); } };
+      res.mem.push({ gameS: Math.round((await tick()) / 30), wall: Math.round((Date.now() - t0) / 1000), proc: procMem(), page: null });
+      // (the loading tail first: the scenario starts --head s into play, as a player would act after the first minute)
+      c.mark("settle"); while ((await tick()) / 30 < +(o.settle ?? 20)) await b.wait(1000);
+      for (const n of o.scenario.split(",")) { if (!SC[n]) throw new Error("no scenario " + n); await SC[n](c); }
+      c.mark("end"); await b.wait(2000);
+      res.mem.push({ gameS: Math.round((await tick()) / 30), wall: Math.round((Date.now() - t0) / 1000), proc: procMem(), page: await b.eval("(HITCH.sample(), HITCH.R.samples[HITCH.R.samples.length - 1])").catch(() => null) });
+    }
+    for (let lastMem = -1e9, step = 0; !o.scenario;) {
+
       const tk = await tick(), s = tk / 30;
       if (s - lastMem >= 10 || tk < 0) {
         lastMem = s;
@@ -222,7 +249,7 @@ if (o.report) { console.log(print(JSON.parse(fs.readFileSync(o.report, "utf8")))
   // (the quality probe's steps: index.js says each on the console)
   res.tiers = b.logs.filter((l) => /quality probe/.test(l)).slice(0, 40);
   // (where the loading went: index.js says it on the console, as do the environment's prepare and a quality change)
-  res.loadLines = b.logs.filter((l) => /3D view: (everything loaded|environment props ready|quality \w+:)/.test(l)).slice(0, 10);
+  res.loadLines = b.logs.filter((l) => /3D view: (everything loaded|environment props ready|ground up|quality \w+:)/.test(l)).slice(0, 10);
   res.loadAvg = fs.readFileSync("/proc/loadavg", "utf8").split(" ").slice(0, 3).join(" ");
   await b.close();
   res.gc = gcLog(gcFile);

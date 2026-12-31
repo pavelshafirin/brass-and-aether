@@ -37,13 +37,31 @@ each place is framed in the middle of what the column and the panel leave open (
 | 2 | Multiplayer | the telegraph office (Court: the moonwell) | name, host (a room name) or join by code; the room itself opens on the game page (launch.js), in the same lobby layout |
 | 3 | Co-op missions | the tunnel cutting | mission, faction, difficulty, ally (automaton or a friend, which opens an online room), the two commanders with their colours, the briefing, Begin |
 | 4 | Tutorial | the drill yard (Court: the training ring) | the twelve lessons, Begin or Continue |
-| 5 | Codex | the muster's showing places | Basics; Brass Concord; Verdant Court. A faction's tab: its description, then Units, Buildings and Research (only the two playable factions' kinds); a card with the numbers |
+| 5 | Codex | each kind in its own place in the world (muster.js) | Basics; Brass Concord; Verdant Court. A faction's tab: its description, then Units, Buildings and Research (only the two playable factions' kinds); the kind's card with the numbers in the same panel under the list (folds with its chevron or I, remembered), so the kind on show has the whole view between the column and the panel |
 | 6 | Settings | the workshop (Court: the loom) | name, view (3D by default), lighting, health bars, cursor lock, fullscreen, volumes, music, camera travel or cut, time of day, scene detail |
 
 A faction chosen in a lobby swaps the place behind the panel with a short dim (`cams.go(stop, now, { cut: true })`),
 not a flight, and the panel stays up. Seat colours: a seat's own choice, else its seat's colour, else the first free
 one (`ui.js seatColors`, the same rule as the server's `seat_colors`). Once the menu is idle it fetches the battle's
 files (baked models, their detail layers, the scenery's textures) into the browser's cache (`window.PREFETCH`).
+
+## The Codex's view
+
+Each kind stands in its place in the world, one entry a kind in `layout.js` `ANCHORS` (its place, facing, first bearing and eye height, the radius it needs clear, a flyer's height, the caption, and the arc the view may turn through; read by `muster.js`: the Concord's soldiers on the drill yard, machines in the gun
+park and on the proving ground, aircraft over the airfield, buildings on Foundry Lane; the Court's people at the
+forest's edge, beasts at the edge and in the Grove's clearing, fliers over the Grove, buildings half into the wood's
+edge). The card is in the list's panel, so the kind is framed in the whole view between the column and the panel
+(`ui.freeRect()`), centred and filling about 0.7 of it, by its measured silhouette (never by hand-set sizes, so a
+changed model frames itself). The player turns the view round it (drag, Left/Right, Shift+Up/Down, double-click back;
+`muster.orbit`): framed from every bearing from a table of silhouette fits round it, blended; whatever comes between is
+faded out over a quarter of a second and back in as the view turns (`fade.js`: trees and ferns by a dithered
+fade carried in their instance colour, figures and props by their opacity, the mist's clearing eased; never popped); what never fades (the town's walls, hills, rock) is kept out of the line by the kind's arc: dragged to an end the turn gives a little and springs back, a thin gauge under the view shows the arc and where the view is in it while turning, and the eye is kept out of the ground (`orbitStop`); `--arcs` measures each kind's arc for `ANCHORS` (seen at least 0.9 and centred from the lowest and the highest eye; run it after moving a place);
+the key and rim lights and the backdrop (`codexstage.js`: dark for the Court, darker and cooler by day, pale for the
+Concord) turn with the camera. A unit is framed on the mean of its idle's poses, with their reach kept in the picture;
+an action that would take it a sixth smaller is not played in the Codex (measured, so a changed model decides for
+itself); a flat kind (the Pressure Mine) lies on a pale apron lit low. `node dev/codexstage.js` measures every kind (seen, centred, filling, standing out, and never under the
+column, the panel or the card) at each window size and hour, `--orbit` over 12 bearings at two heights, `--search`
+picks each kind's first bearing (`VIEWS`).
 
 ## Interface language and why
 
@@ -88,13 +106,41 @@ comes, and the still fades out over it. The scene's steps are sliced so the inte
 street furniture and the merges give the page a frame every 40 ms (`makeLand`, `makeFurnish`, `mergeStaticSliced`),
 and before the first frame every material's program is compiled and linked, and every texture sent, a slice at a time
 (`warmUp` in `main.js`: the link waited for in its slice, since the driver links lazily and the wait otherwise came
-all at once in the first frame). A thin line at the window's foot shows the scene's progress (`.bootbar`).
+all at once in the first frame). The kit's eight big programs (its opaque, cut-out and glass materials, for buildings
+and for units) took two to six seconds each to link on a first visit, the whole page frozen meanwhile, since Firefox
+links on the page's behalf and nothing else of it moves until the link is done: they are compiled first in a worker
+on a canvas of its own (`warmworker.js`, from `baked/programs-<quality>.json`, made by `tools/programs.js`; run it
+again after a change to the kit's shaders, to three.js, to the menu's lights or to `patchRig`, `--check` says whether
+the shipped ones still match), and the page's own compile of each then takes about 40 ms. Firefox links every
+context's programs one after another, so whatever of the page waits on the card meanwhile waits for the worker's link
+in hand: the worker starts (`warm.start`, `boot.js`) as soon as the renderer is made, the textures the build paints on
+the card are painted only once it has done (`bake.js` `deferBakes`, `runBakes`), and `warmUp` compiles nothing until
+then. `?links` times every program's link (`linkwatch.js`: `window.LINKS`,
+`LINKREPORT(STAGE.renderer, STAGE.scene)`; `?links=slow` also every call that held the page over 100 ms), and
+`?nowarm` starts without the worker. The see-through things drawn after the temporal pass are lit by the same lights
+as everything else (every light is on their layer), so they need no programs of their own. Nor does the Codex: its framing and its check draw the rigs with the scene's lights, cut at the ground by a depth-only sheet rather than by clipping planes, into targets marked as the scene's own (on Low the canvas: `muster.js` `asScene`), so opening it links nothing (`?links`). The loading bar at the window's foot (`.bootbar`, owner's note 57) says what is
+being made and how far: each step of the build has a weight (`STEPW` in `main.js`, the share of the load it took on a
+first visit) and the compiling moves the bar through its own share as it goes.
 
 The menu's own models (the town's, the wood's) are shipped baked in `baked/` (`tools/shipbakes.js`, about 22 MB): a
 first visit reads them instead of baking forty models in the browser; each is used only while its hash matches the
 model files (`baked/manifest.json`), so after editing a model run `node menu_next/a/tools/shipbakes.js` again or that
 model is baked in the browser as before. The console's `boot menu <step> <ms>` lines and `window.BOOT` give the
 timeline; `window.GAPS` every gap between frames over 50 ms.
+
+## Day and night
+
+The light runs a whole day in three minutes (owner's note 93; Settings, Time of day: Cycle, the default, or an hour
+pinned). The three hours of before (day, dusk, night) and a dawn are keys on a loop (`stage.js` `CYCLE_KEYS`,
+`cycleLook`): between two keys every number and colour of the look is blended with an ease that rests at each key,
+the sun turns from the east at dawn round to the west at dusk, the moon travels over the night, and where the light
+that casts the shadows hands over between sun and moon it fades to nothing, turns and comes back, so no shadow jumps.
+The loop starts at the hour of the player's clock, whose still (`stills/home-<hour>.webp`) the page opened on. Lamps,
+windows and the kit's lit panes come on one by one as the light fails and go out one by one at dawn (each draws its
+moment from where it is: `fx.js` `makeLamps`, `main.js` `patchRig`, the glow points in `fx.js`), with no light added
+or taken away, so nothing is compiled as they switch. `?cycle=<seconds>` sets the loop's length (30 for films at six
+times the speed, 0 to hold); `SETCYCLE(u)` and `CYCLE()` in the console put the loop where you want it and say where
+it is.
 
 ## The ground
 

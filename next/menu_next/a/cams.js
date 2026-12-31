@@ -9,7 +9,7 @@
 // (behind a short fade, which is not motion). Once arrived, the view breathes a little (a slow drift of a few
 // centimetres of the scene), never more than a tenth of a tile.
 import * as K from '../../view3d_demo/kit.js';
-import { SITE, STAGES } from './layout.js';
+import { SITE } from './layout.js';
 const THREE = K.THREE, V = (x, y, z) => new THREE.Vector3(x, y, z);
 
 export function makeCams(stage, heightAt, extra) {
@@ -17,7 +17,6 @@ export function makeCams(stage, heightAt, extra) {
   const kn = SITE.knoll, sg = SITE.signal, mw = SITE.moonwell, dr = SITE.drill, tu = SITE.tunnel, bn = extra.benchAt;
   const wg = SITE.warglade, lm = SITE.loom;
   // a stop in front of a place that faces yaw: d away, eye h up, a little to its side, looking at its middle at ty
-  const stageStop = (s, light) => { const x = s.x + Math.sin(s.az) * 9, z = s.z + Math.cos(s.az) * 9; return { p: V(x, g(s.x, s.z, 3.5), z), t: V(s.x, g(s.x, s.z, 0.9), s.z), fov: 34, fx: 0.5, light }; };
   const at = (c, yaw, d, h, side, ty, fov) => { const fx = Math.sin(yaw), fz = Math.cos(yaw), sx = Math.cos(yaw), sz = -Math.sin(yaw), px = c.x + fx * d + sx * side, pz = c.z + fz * d + sz * side;
     return { p: V(px, g(px, pz, h), pz), t: V(c.x - fx * 1.0, g(c.x, c.z, 1.0 + ty), c.z - fz * 1.0), fov, fx: 0.36, light: 1 }; };
   const STOPS = {
@@ -42,7 +41,10 @@ export function makeCams(stage, heightAt, extra) {
       // (the Court's: its training ring, from the gap in the stones)
       court: { p: V(SITE.ring.x + 1.2, g(SITE.ring.x, SITE.ring.z + 7.5, 2.4), SITE.ring.z + 7.5), t: V(SITE.ring.x, g(SITE.ring.x, SITE.ring.z, 0.6), SITE.ring.z - 0.3), fov: 46, fx: 0.36, light: 1 } },
     // (the Codex's stages, layout.js STAGES: the empty turntable or dais, until an entry is chosen and muster.js frames it)
-    codex: { concord: stageStop(STAGES.concord, -1), court: stageStop(STAGES.court, 1) },
+    // (before an entry is chosen: the Concord's showing place on the ridge, the Court's Bloom before the Grove;
+    // muster.js frames each kind in its own place)
+    codex: { concord: { p: V(SITE.showC.x + 5.5, g(SITE.showC.x, SITE.showC.z, 2.2), SITE.showC.z + 5), t: V(SITE.showC.x, g(SITE.showC.x, SITE.showC.z, 0.6), SITE.showC.z), fov: 34, fx: 0.5, light: -1 },
+      court: { p: V(SITE.showV.x - 6, g(SITE.showV.x, SITE.showV.z, 2.2), SITE.showV.z + 4.5), t: V(SITE.showV.x, g(SITE.showV.x, SITE.showV.z, 0.6), SITE.showV.z), fov: 34, fx: 0.5, light: 1 } },
     // (inside the workshop's door, looking across to the bench under its lamp and the window beyond: workshop.js)
     settings: { concord: { p: extra.shopView.p.clone(), t: extra.shopView.t.clone(), fov: 50, fx: 0.36, light: -1 },
       // (the Court's: the Oracle at her loom, close)
@@ -72,6 +74,13 @@ export function makeCams(stage, heightAt, extra) {
       else fadeTo = null;
     },
     stopFor,
+    // follow a stop that moves every frame (the Codex's orbit, muster.js): the journey's end is moved with it, and once
+    // there the camera is held on it (the spring rounds off what is left); with reduced motion it is put there at once
+    follow(stop) {
+      if (!to || fadeTo) return;
+      to = stop; if (arrived) from = { p: stop.p.clone(), t: stop.t.clone(), fov: stop.fov, fx: stop.fx };
+      if (motion === 'reduced') { path.p.copy(stop.p); path.t.copy(stop.t); cur.p.copy(stop.p); cur.t.copy(stop.t); cur.fov = stop.fov; cur.fx = stop.fx; }
+    },
     // the window changed shape: the subject moves to the new middle of the open part of the view, at once
     refx(fx) { cur.fx = fx; if (to) to.fx = fx; if (from) from.fx = fx; },
     lean(p) { lean = p; },

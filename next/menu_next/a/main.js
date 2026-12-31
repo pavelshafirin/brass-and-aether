@@ -2,8 +2,9 @@
 // between the pages' places and the interface beside them (ui.js). Everything that moves is a function of one clock,
 // so the tour film (tools/film.js) can draw any moment exactly.
 import * as K from '../../view3d_demo/kit.js';
-import { makeStage, lookFor, patchTree, patchFog, setHour, getHour, FOG_U } from './stage.js';
-import { bakeTex } from './bake.js';
+import { makeStage, lookFor, cycleLook, cycleAt, startHour, CYCLE_S, patchTree, patchFog, setHour, getHour, FOG_U } from './stage.js';
+import { markMoving, smoothCutout, smoothTextures } from './smooth.js';
+import { bakeTex, deferBakes, runBakes } from './bake.js';
 import { makeLand } from './land.js';
 import { makeSmoke, makeGlows, makeLamps, makeTrail, makeBirds, makeRiverLights } from './fx.js';
 import { makeTown } from './town.js';
@@ -32,16 +33,52 @@ const THREE = K.THREE, qs = new URLSearchParams(location.search);
 // boot stages: each logged with its time, and shown on the title screen as a line filling under the title; after each
 // one the page gets a frame to paint it (a few milliseconds), so the title over its still is never a frozen screen
 const BOOT0 = window.MENU_BOOT, T0 = BOOT0.T0, STAGES = ['land', 'forest', 'town', 'models', 'city', 'ground', 'rail', 'furnish', 'valley', 'court', 'life', 'watchers', 'fx', 'wood', 'shaders'];
+// The loading bar (owner's note 57): what is being made and how far, by the share of the load each step took on a
+// first visit (measured 30 Dec on High: the compiling of the programs and the dressing of the wood the longest).
+// Each step's weight is counted as done when its tick comes; warmUp moves the bar through its own share as it goes.
+const STEPW = [['scene modules', 4, 'Fetching the scene'], ['stage', 3, 'Setting the stage'], ['found', 1, 'Finding the models'], ['land', 8, 'Raising the land'],
+  ['forest', 7, 'Planting the old wood'], ['town', 3, 'Building the town'], ['city', 8, 'Building the works'], ['ground', 3, 'Paving the streets'], ['rail', 2, 'Laying the line'],
+  ['furnish', 4, 'Furnishing the streets'], ['valley', 2, 'Shaping the valley'], ['court', 2, 'Growing the Court'], ['life', 4, 'Waking the valley'], ['watchers', 3, 'The watchers in the wood'],
+  ['city lit', 2, 'Lighting the lamps'], ['fx', 2, 'Smoke and mist'], ['wood dressed', 8, 'Dressing the wood'], ['smoothing', 2, 'Readying the textures'], ['shaders', 30, 'Compiling the light'],
+  ['menu kinds', 2, 'Last touches']];
+const STEPSUM = STEPW.reduce((a, s) => a + s[1], 0);
+const barEl = document.querySelector('.bootbar'), barI = barEl && barEl.querySelector('i'), barB = barEl && barEl.querySelector('b');
+let barDone = 0;
+const bar = (f, label) => {
+  if (!barEl) return; const p = Math.max(barDone, Math.min(100, Math.round(f * 100))); barDone = p;
+  barI.style.width = p + '%'; barEl.setAttribute('aria-valuenow', String(p)); if (label != null) barB.textContent = label + ' \u00b7 ' + p + '%';
+};
+const stepAt = (n) => { let w = 0, best = null; for (let i = 0; i < STEPW.length; i++) { w += STEPW[i][1]; const k = STEPW[i][0]; if ((n === k || n.startsWith(k + ' ')) && (!best || k.length > STEPW[best.i][0].length)) best = { i, w }; } return best; };
 const tick = (n) => { console.log('boot menu ' + n + ' ' + Math.round(performance.now() - T0) + ' ms'); window.BOOT.push([n, Math.round(performance.now())]);
-  const i = STAGES.indexOf(n.split(' ')[0]), bar = document.querySelector('.bootbar i'); if (bar && i >= 0) bar.style.width = Math.round(100 * (i + 1) / STAGES.length) + '%';
+  const s = stepAt(n); if (s) { const nx = STEPW[s.i + 1]; bar(s.w / STEPSUM, nx ? nx[2] : 'Ready'); }
   return new Promise((r) => requestAnimationFrame(() => setTimeout(r, 0))); };
 // (the data, the detail and the interface: boot.js, which put the interface up before this module was fetched)
 const { DATA, MAPS, Q } = BOOT0;
 tick('scene modules');
 
 const stage = makeStage(document.getElementById('scene'), { q: Q, w: innerWidth, h: innerHeight, keep: !!qs.get('keep') });
+// The worker that compiles the kit's big programs (boot.js warm) starts now, while the scene is built; the textures the
+// build paints on the card are only made once it has done (bake.js deferBakes, runBakes in warmUp): Firefox links
+// every context's programs one after another, so a painting meanwhile waited for the worker's link in hand.
+// (and the card's limits asked now, while it answers at once: three keeps the answer)
+stage.renderer.capabilities.getMaxAnisotropy();
+deferBakes(); BOOT0.warm.start(); stage.hold = true;   // (stage.hold: no sky light baked, no forest texture sent meanwhile)
 // the kit's kinds the town and the wood need, asked for first: their cached bakes load while the land is built
-const rigs = makeRigs(stage, { lean: Q !== 'high', auto0: Q !== 'low', patch: patchFog, night: () => stage.look ? stage.look.night : 0.6 });
+// The kit's models (the town's rows and works, the game's kinds): their windows and lamps come on one by one at dusk and
+// go out one by one at dawn, each at the moment its place in the model draws (the kit lights every pane together).
+const RIG_GLOW = 'float glow = mix(aMisc.y, aMisc.z, uNight) / 16.0 * fl;';
+const patchRig = (m) => {
+  patchFog(m);
+  const prev = m.onBeforeCompile, key = m.customProgramCacheKey();
+  m.onBeforeCompile = function (sh, r) {
+    prev.call(this, sh, r);
+    if (!sh.vertexShader.includes(RIG_GLOW)) { if (!patchRig.warned) { patchRig.warned = 1; console.warn('menu: the kit\'s night glow has changed; windows light all at once'); } return; }
+    sh.vertexShader = sh.vertexShader.replace(RIG_GLOW, `float rigOnTh = 0.2 + fract(sin(dot(floor(position * 1.7), vec3(12.9898, 78.233, 37.719))) * 43758.5453) * 0.3;
+  float glow = mix(aMisc.y, aMisc.z, uNight * smoothstep(rigOnTh - 0.04, rigOnTh + 0.04, uNight)) / 16.0 * fl;`);
+  };
+  m.customProgramCacheKey = () => key + '|on';
+};
+const rigs = makeRigs(stage, { lean: Q !== 'high', auto0: Q !== 'low', patch: patchRig, night: () => stage.look ? stage.look.night : 0.6 });
 // (the menu's own kinds, the town's and the wood's, need nothing from the game's files: asked for before those are
 // looked for, so their kept bakes are read while the page does the rest)
 const own = Promise.all([cityOwnKinds(rigs), woodOwnKinds(rigs)]); own.catch(() => {}); tick('stage');
@@ -102,7 +139,7 @@ const rail = makeRail(ctx); ctx.rail = rail; await tick('rail');
 const furnish = await makeFurnish(ctx, city); stage.scene.add(furnish.group); await tick('furnish');
 const valley = makeValley(ctx); await tick('valley');
 const court = makeCourt(ctx); const glades = makeGlades(ctx); ctx.glades = glades; await tick('court');
-const life = await makeLife(ctx); await tick('life');
+const life = await makeLife(ctx); for (const a of life.actors) if (!a.root.name) a.root.name = 'life'; await tick('life');
 const yards = makeYards(ctx);
 const flags = makeFlags(ctx, town.flags.concat([valley.flag])); stage.scene.add(flags.group);
 { const pause = () => new Promise((r) => requestAnimationFrame(() => setTimeout(r, 0)));
@@ -116,14 +153,27 @@ const cams = makeCams(stage, H, { benchAt: town.benchAt, shopView: town.shopView
 // at eye level. Kinds without a model are stand-ins, and the Codex says so.
 ctx.life = life; ctx.groundMasks = land.groundMasks;
 ctx.look = () => stage.look;
+// (the target the scene is drawn into: none on Low, where it goes straight to the canvas; the Codex's own small draws
+// follow it, muster.js asScene)
+ctx.sceneTarget = () => (stage.sceneTarget ? stage.sceneTarget() : null);
 const muster = makeMuster(ctx, rigs, DATA);
 const watchers = await makeWatchers(ctx, rigs, stage, DATA); await tick('watchers');
 // rooks over the works, roosting on the rolling mill's roof (its ridge about two tiles up)
 const birds = makeBirds(-46, H0(-46, -24) + 12, -24, [-48.5, H0(-48.5, -27) + 2.05, -27, 6]);
 await city.lit; await tick('city lit');
+// the works' fires on the ground round them at night: under every flickering light of the works low enough to throw
+// one (furnace mouths, forge doors, braziers), a pool of orange that breathes with the dark (furnish.js pools)
+{ const sp = []; for (const inst of city.works || []) { const K2 = rigs.kinds.get(inst.key); if (!K2) continue;
+    for (const l of K2.lights) { const w = rigs.worldOf(K2, inst, l), g = H0(w.x, w.z), h = w.y - g; if (h < 5) sp.push([w.x, g + 0.05, w.z, 1.6 + h * 0.5, 1.0, 0.45, 0.14, 1.3]); } }
+  furnish.addPools(sp); window.FURNACE_POOLS = sp.length; }
 // the town's lamps, the bridge's and the quay's in the river (those within sight of the water: the near half of the town)
 const riverLights = makeRiverLights((ctx.lampSpots || []).filter(([x]) => x > -70).map(([x, y, z]) => [x, y, z, 1.0, 0.62, 0.3]), WATER_Y);
 stage.scene.add(smoke.build(), glows.build(), trainSmoke.mesh, birds.mesh, riverLights.mesh); patchTree(stage.scene); await tick('fx');
+// what moves by itself (the train's cars, the demo kit's walking figures, the town's and the quarry's moving parts, the
+// flags, the rooks) cancels the temporal pass's offset and takes no history there (smooth.js): no smear, no trail.
+// (After patchTree: the clones keep the fog's uniforms.)
+for (const a of life.actors) if (!a.rig) markMoving(a.root);
+for (const o of [...(town.moving || []), ...(rail.moving || []), flags.group, birds.mesh]) if (o) markMoving(o);
 // The static scenery's normals and vertex colours go to the graphics card as bytes, not floats (a quarter of the size; the
 // card turns them back into floats as it reads them): the street things, yards and glades are hundreds of thousands of
 // small boxes. Positions stay floats; the figures (rigs) and the wood (forest) pack their own.
@@ -155,7 +205,7 @@ function codex(id, side) {
   const kid = id && id.startsWith('b:') ? id.slice(2) : id, h = kid && muster.homes[kid];
   if (!h) { goStop(cams.stopFor('codex', side)); return {}; }
   // (framed in the middle of the view the interface leaves open, not where the muster would put it on a bare screen)
-  const goTo = () => { if (codexSel !== id) return; const f = muster.frame(kid); cams.go({ p: V(f.p.x, f.p.y, f.p.z), t: V(f.t.x, f.t.y, f.t.z), fov: f.fov, fx: ui.focusX(), light: side === 'court' ? 1 : -1 }, now); };
+  const goTo = () => { if (codexSel !== id) return; const f = muster.frame(kid); cams.go({ p: V(f.p.x, f.p.y, f.p.z), t: V(f.t.x, f.t.y, f.t.z), fov: f.fov, fx: f.fx, light: side === 'court' ? 1 : -1 }, now); };
   // (a kind still loading: go to its place now, framed by its data's size, and frame it again when it comes)
   goTo(); if (!h.inst) muster.ensure(kid).then(goTo);
   return { where: h.where, standin: !h.model, unfinished: h.unfinished };
@@ -165,17 +215,30 @@ function codex(id, side) {
 ctx.reframe = () => { if (ui.page !== 'codex' || !codexSel) return; const k = codexSel.replace(/^b:/, ''), d = DATA.units[k] || DATA.buildings[k]; codex(codexSel, d && d.faction); };
 
 // ---------------------------------------------------------------- the interface and what it asks of the scene
-let now = 10, lightV = -0.55, lightTo = -0.55, lean = null, evV = 1, evTo = 1;
+let now = 10, lightV = -0.55, lightTo = -0.55, lean = null, evV = 1, evTo = 1, fogV = 1, fogTo = 1;
 // (the home view is the Concord's, whatever side was last played: the Court's view from its own wood had nothing to do
 // in it, owner's note of 26 Dec; the other places follow the faction chosen in a lobby)
 const stopOf = (p) => cams.stopFor(p, p === 'home' ? 'concord' : ui.S.side);
 // A stop is framed for the interface on screen now: its subject in the middle of what the menu column and the page's
 // panel leave open (ui.focusX), at any window size. o.cut: a quick dim instead of a journey (a faction changed in a
 // lobby: the backdrop swaps behind the panel, which stays up)
-function goStop(s, o) { cams.go(Object.assign({}, s, { fx: ui.focusX() }), now, o); lightTo = lightFor(s); }
+function goStop(s, o) { cams.go(Object.assign({}, s, { fx: ui.focusX() }), now, o); lightTo = lightFor(s); fogTo = 1; }
 // (a stop may also open the exposure a little, ev, as a photographer would for a subject in the dark: the Moonwell)
 function lightFor(stop) { evTo = stop.ev && getHour() !== 'day' ? stop.ev : 1; return stop.light === 'half' ? -0.55 : stop.light; }
-const lookNow = () => { const L = lookFor(lightV); L.exposure *= evV; return L; };
+// The day's cycle (stage.js cycleLook): CYC.u0 is where on the loop the clock's zero stands, so the loop starts at the
+// hour of the still the page opened on. ?cycle=<seconds> sets the loop's length (films: 30 for six times the speed;
+// 0 holds the light where it is).
+const CYC = { S: (() => { const v = new URLSearchParams(location.search).get('cycle'); return v != null && v !== '' && isFinite(+v) ? +v : CYCLE_S; })(), u0: cycleAt(startHour()), t0: 0 };
+const cycleU = () => CYC.u0 + (CYC.S > 0 ? (now - CYC.t0) / CYC.S : 0);
+// (in the Codex the haze is thinned (fogV): the kind on show is close, and the valley's haze and the pooled mist washed
+// it and its surroundings pale; the Court's most, under its trees at the water)
+const lookNow = () => {
+  const cyc = getHour() === 'cycle', L = cyc ? cycleLook(lightV, cycleU()) : lookFor(lightV);
+  // (a stop's opened exposure, ev, follows the dark: none by day, all of it by night)
+  L.exposure *= cyc ? 1 + (evV - 1) * K.clamp((L.night - 0.15) / 0.45, 0, 1) : evV;
+  if (fogV !== 1 && L.fog) { L.fog = L.fog.slice(); L.fog[0] *= fogV; L.fog[1] *= fogV; }
+  return L;
+};
 // (the interface is boot.js's, up since the page opened: the scene's hooks go in place of its stand-ins)
 const ui = BOOT0.ui;
 Object.assign(BOOT0.api, {
@@ -190,9 +253,9 @@ Object.assign(BOOT0.api, {
   setSide(s) { if (ui.page === 'home' || ui.page === 'codex') return; goStop(stopOf(ui.page), { cut: true }); },
   setMotion(m) { cams.motion(m); },
   // the hour (Settings): the light changes at once
-  setHour(h) { setHour(h); stage.setLook(lookNow(), now, true); window.HOUR = getHour(); },
+  setHour(h) { setHour(h); if (getHour() === 'cycle') { CYC.u0 = cycleAt(startHour()); CYC.t0 = now; } stage.setLook(lookNow(), now, true); window.HOUR = getHour(); },
   // (the Court's units are shown in the last of the light, not the dead of night: the model has to read)
-  codex(id, side) { const r = codex(id, side || ui.S.side); lightTo = (side || ui.S.side) === 'court' ? 1 : -1; evTo = (side || ui.S.side) === 'court' ? 1.2 : 1; return r; },   // (the Court's kinds stand under its trees: a little more exposure)
+  codex(id, side) { const r = codex(id, side || ui.S.side), ct = (side || ui.S.side) === 'court'; lightTo = ct ? 1 : -1; evTo = ct ? 1.2 : 1; fogTo = id ? (ct ? 0.35 : 0.6) : 1; return r; },   // (the Court's kinds stand under its trees: a little more exposure)
   train() { if (!trainRunning()) ctx.train.go(now, 0.5); },
   // (a Codex tab opens on its first kind with a finished model: a stand-in is no picture to arrive at)
   hasModel: (k) => hasRig(k) && !UNFINISHED.has(k),
@@ -202,6 +265,22 @@ Object.assign(BOOT0.api, {
 BOOT0.api.live = () => false;      // (true once the scene's first frame is drawn)
 // the Codex frames its kind in the part of the window the interface leaves open, and again when that changes
 ctx.freeRect = () => ui.freeRect();
+// ---- turning the Codex's view (owner's note 50): drag in the open part of the view (or the arrow keys) to turn round the
+// kind on show and tilt the eye; let go, it runs on and slows; a double-click takes it back (muster.js orbit)
+{ const cv = stage.renderer.domElement, inOpen = (e) => { const r = ui.freeRect(), x = e.clientX / innerWidth, y = e.clientY / innerHeight; return x >= r.x0 && x <= r.x1 && y >= r.y0 && y <= r.y1; };
+  let drag = null;
+  cv.addEventListener('pointerdown', (e) => { if (ui.page !== 'codex' || !codexSel || e.button !== 0 || !inOpen(e)) return;
+    drag = { x: e.clientX, y: e.clientY, t: performance.now(), id: e.pointerId }; try { cv.setPointerCapture(e.pointerId); } catch (er) { } muster.orbit.grab(); document.body.classList.add('turning'); ui.turned(); });
+  cv.addEventListener('pointermove', (e) => { if (!drag || e.pointerId !== drag.id) return; const t = performance.now(), Hh = innerHeight || 1;
+    muster.orbit.drag((e.clientX - drag.x) / Hh, (e.clientY - drag.y) / Hh, (t - drag.t) / 1000); drag.x = e.clientX; drag.y = e.clientY; drag.t = t; });
+  const up = (e) => { if (!drag || e.pointerId !== drag.id) return; drag = null; muster.orbit.release(); document.body.classList.remove('turning'); };
+  cv.addEventListener('pointerup', up); cv.addEventListener('pointercancel', up);
+  cv.addEventListener('dblclick', (e) => { if (ui.page === 'codex' && codexSel && inOpen(e)) muster.orbit.reset(); });
+  // (Left and Right turn it, Shift with Up and Down tilts it: Up and Down alone step through the list, Shift with Left and
+  // Right through its Units, Buildings and Research)
+  addEventListener('keydown', (e) => { if (ui.page !== 'codex' || !codexSel || e.ctrlKey || e.metaKey || e.altKey || (e.target.matches && e.target.matches('input, select, textarea'))) return;
+    const k = e.key; if (!e.shiftKey && (k === 'ArrowLeft' || k === 'ArrowRight')) { muster.orbit.push(k === 'ArrowLeft' ? 1.6 : -1.6, 0); ui.turned(); e.preventDefault(); }
+    else if (e.shiftKey && (k === 'ArrowUp' || k === 'ArrowDown')) { muster.orbit.push(0, k === 'ArrowUp' ? 0.9 : -0.9); ui.turned(); e.preventDefault(); e.stopImmediatePropagation(); } }, true); }
 addEventListener('menulayout', () => ctx.reframe());
 if (qs.get('motion')) ui.S.motion = qs.get('motion');
 cams.motion(ui.S.motion);
@@ -214,7 +293,13 @@ const fadeEl = document.createElement('div'); fadeEl.className = 'cut'; document
 function frame(t, dt, show = true) {
   now = t;
   // the light follows the place: quickly while travelling, never in a jump
-  if (Math.abs(lightTo - lightV) > 1e-3 || Math.abs(evTo - evV) > 1e-3) { lightV += Math.sign(lightTo - lightV) * Math.min(Math.abs(lightTo - lightV), dt * 0.9); evV += Math.sign(evTo - evV) * Math.min(Math.abs(evTo - evV), dt * 0.6); stage.setLook(lookNow(), t); }
+  const lightMoves = Math.abs(lightTo - lightV) > 1e-3 || Math.abs(evTo - evV) > 1e-3 || Math.abs(fogTo - fogV) > 1e-3;
+  if (lightMoves) { fogV += Math.sign(fogTo - fogV) * Math.min(Math.abs(fogTo - fogV), dt * 0.8); lightV += Math.sign(lightTo - lightV) * Math.min(Math.abs(lightTo - lightV), dt * 0.9); evV += Math.sign(evTo - evV) * Math.min(Math.abs(evTo - evV), dt * 0.6); }
+  // (in the day's cycle the light changes every frame anyway)
+  if (lightMoves || getHour() === 'cycle') stage.setLook(lookNow(), t);
+  // (the Codex: the camera held on the kind on show as the player turns round it, muster.js orbitStop)
+  if (ui.page === 'codex' && codexSel) { const st = muster.orbitStop(codexSel, t, dt, ui.S.motion === 'reduced'); if (st) cams.follow(st); ui.gauge && ui.gauge(st ? muster.orbit.gauge : null); }
+  else if (ui.gauge) ui.gauge(null);
   const fade = cams.update(t, dt);
   fadeEl.style.opacity = fade.toFixed(3);
   stage.shadowAt(cams.cur.t, K.clamp(stage.camera.position.distanceTo(cams.cur.t) * 0.55, 10, 40));
@@ -290,33 +375,65 @@ await dressed; await tick('wood dressed');
 // (getUniforms: the driver links lazily, so without it the wait comes at the first draw), until about 40 ms have gone,
 // then the page gets a frame. (renderer.compile, not compileAsync: Firefox has no parallel-compile extension and
 // compileAsync blocks there.)
+// (the bar through the compiling's share: 0 .. 1 of it)
+const WARM = (f, label) => { const s = stepAt('smoothing'); bar((s.w + f * STEPW[s.i + 1][1]) / STEPSUM, label || STEPW[s.i + 1][2]); };
 async function warmUp() {
   const r = stage.renderer, seen = new Set(r.info.programs || []), reps = new Map(), texs = new Set();
-  const texOf = (m) => { for (const k in m) { const v = m[k]; if (v && v.isTexture) texs.add(v); } if (m.uniforms) for (const k in m.uniforms) { const v = m.uniforms[k] && m.uniforms[k].value; if (v && v.isTexture) texs.add(v); } };
+  const texOf = (m) => { for (const k in m) { const v = m[k]; if (v && v.isTexture) texs.add(v); } for (const k in m.userData || {}) { const v = m.userData[k]; if (v && v.isTexture) texs.add(v); } if (m.uniforms) for (const k in m.uniforms) { const v = m.uniforms[k] && m.uniforms[k].value; if (v && v.isTexture) texs.add(v); } };
   stage.scene.traverse((o) => { if (!(o.isMesh || o.isPoints || o.isLine || o.isSprite) || !o.material) return;
     for (const m of [].concat(o.material)) { const k = m.uuid + (o.isInstancedMesh ? 'i' : '') + (o.isSkinnedMesh ? 's' : '') + (o.isBatchedMesh ? 'b' : ''); if (!reps.has(k)) { reps.set(k, o); texOf(m); } } });
-  const objs = [...new Set(reps.values())], T = [...texs].filter((t) => !t.isRenderTargetTexture && !(t.image && t.image.isRenderTarget));
-  let i = 0, j = 0, n = 0; const t0 = performance.now();
+  // (none compiled until the worker that compiles the kit's big programs first has done (boot.js, warmworker.js):
+  // Firefox links every context's programs one after another, so the page's own compile would wait behind the worker's,
+  // frozen; until then the page asks nothing of the graphics card and the bar counts the worker's programs. Then the
+  // rest, a few milliseconds to a few tens each, and the kit's programs last, each in a slice of its own)
+  const big = (o) => [].concat(o.material).some((m) => m.customProgramCacheKey && m.customProgramCacheKey().includes('ba-rig'));
+  const all = [...new Set(reps.values())], objs = all.filter((o) => !big(o)).concat(all.filter(big)), nSmall = all.filter((o) => !big(o)).length;
+  // (the Codex's framing and its check draw the rigs with the scene's own lights and no clipping planes (muster.js solo,
+  // its ground cut a depth-only sheet compiled here with the rest), so they need no programs of their own)
+  const T = [...texs].filter((t) => !t.isRenderTargetTexture && !(t.image && t.image.isRenderTarget));
+  let i = 0, j = 0, n = 0; const t0 = performance.now(), W = BOOT0.warm; let wDone = false; W.done.then(() => { wDone = true; });
   // (compiled for the target the scene is drawn into, the composer's, not the canvas: a program's tone mapping and
   // colour space follow the target, so programs made for the canvas were all made again at the first frame)
-  const target = stage.composer ? stage.composer.readBuffer : null;
+  const target = stage.sceneTarget ? stage.sceneTarget() : null;
+  const share = () => 0.45 * (wDone ? 1 : W.k / Math.max(1, W.n)) + 0.2 * Math.min(i, nSmall) / Math.max(1, nSmall) + 0.15 * Math.max(0, i - nSmall) / Math.max(1, objs.length - nSmall) + 0.05 * j / Math.max(1, T.length);
+  const tw = performance.now();
+  while (!wDone) { WARM(share(), W.n ? `Compiling the light \u00b7 ${W.k} of ${W.n}` : null); await new Promise((res) => requestAnimationFrame(() => setTimeout(res, 0))); }
+  const waited = Math.round(performance.now() - tw);
+  // (the card free again: the sky's light baked, before anything is compiled since every lit program depends on it)
+  stage.hold = false; stage.setLook(lookNow(), now, true);
+  const baked = await runBakes();
   while (i < objs.length || j < T.length) {
     const t = performance.now(), prevT = r.getRenderTarget(); r.setRenderTarget(target);
-    while (performance.now() - t < 40 && (i < objs.length || j < T.length)) {
-      if (i < objs.length) { r.compile(objs[i++], stage.camera, stage.scene); for (const p of r.info.programs) if (!seen.has(p)) { seen.add(p); n++; p.getUniforms(); } }
-      else { try { r.initTexture(T[j]); } catch (e) { } j++; }
+    const one = () => { const o = objs[i++]; r.compile(o, stage.camera, stage.scene); for (const p of r.info.programs) if (!seen.has(p)) { seen.add(p); n++; p.getUniforms(); } };
+    let did = false;
+    while (performance.now() - t < 40) {
+      if (i < nSmall) one();
+      else if (j < T.length) { try { r.initTexture(T[j]); } catch (e) { } j++; }
+      else if (i < objs.length && !did) { one(); break; }   // (a big one in a slice of its own)
+      else break;
+      did = true;
     }
     r.setRenderTarget(prevT);
+    WARM(share());
     await new Promise((res) => requestAnimationFrame(() => setTimeout(res, 0)));
   }
+  W.close();
   // then the programs only a drawing makes (the shadow pass's depth materials, the passes after the scene's): the scene
   // drawn behind the still with its materials let in a dozen at a time, and the draw waited for each time
   const mats = [...new Set(objs.flatMap((o) => [].concat(o.material)))].filter((m) => m.visible), gl = r.getContext(), px = new Uint8Array(4), p1 = r.info.programs.length;
   mats.forEach((m) => { m.visible = false; });
-  try { for (let k = 0; k < mats.length;) { for (let c = 0; c < 12 && k < mats.length; c++) mats[k++].visible = true; r.shadowMap.needsUpdate = true; stage.render(now); gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px); await new Promise((res) => requestAnimationFrame(() => setTimeout(res, 0))); } }
-  finally { mats.forEach((m) => { m.visible = true; }); }
-  return { programs: n, drawn: r.info.programs.length - p1, objects: objs.length, textures: T.length, ms: Math.round(performance.now() - t0) };
+  // (every mesh casting meanwhile: figures cast only when close, the valley and the street things by the view, and a
+  // caster first seen in the tour wanted a shadow program of its own then)
+  const casts = []; stage.scene.traverse((o) => { if (o.isMesh && !o.castShadow) { casts.push(o); o.castShadow = true; } });
+  // (first with none of them, for the passes' own programs; then a dozen at a time)
+  try { for (let k = -1; k < mats.length;) { if (k < 0) k = 0; else for (let c = 0; c < 12 && k < mats.length; c++) mats[k++].visible = true; r.shadowMap.needsUpdate = true; stage.render(now); gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px); WARM(0.85 + 0.15 * k / mats.length); await new Promise((res) => requestAnimationFrame(() => setTimeout(res, 0))); } }
+  finally { mats.forEach((m) => { m.visible = true; }); casts.forEach((o) => { o.castShadow = false; }); }
+  return { programs: n, drawn: r.info.programs.length - p1, objects: objs.length, textures: T.length, ms: Math.round(performance.now() - t0), worker: W.ms.join('+'), waited, baked };
 }
+// (before anything is compiled or sent: cut-outs with mip-aware alpha and, on High, alpha to coverage; every picture
+// texture with mipmaps and anisotropic filtering: smooth.js, against the flicker the owner saw)
+{ const cut = new Set(); stage.scene.traverse((o) => { for (const m of [].concat(o.material || [])) if (smoothCutout(m, Q === 'high')) cut.add(m); });
+  tick('smoothing ' + JSON.stringify(Object.assign({ cutouts: cut.size }, smoothTextures(stage.scene, stage.renderer)))); }
 { const w = await warmUp(); tick('shaders compiled ' + JSON.stringify(w)); }
 if (qs.get('page')) { const [p, s] = qs.get('page').split(','); if (s) ui.setSide(s); ui.S.motion = 'reduced'; cams.motion('reduced'); ui.go(p); for (let i = 0; i < 30; i++) frame(now + 0.05, 0.05, false); cams.motion(ui.S.motion = qs.get('motion') || 'full'); }
 function loop() { if (manual) return; const n = performance.now(), dt = Math.min(0.1, (n - last) / 1000); last = n; frame(now + dt, dt); requestAnimationFrame(loop); }
@@ -360,7 +477,11 @@ rigs.settled().then(() => new Promise((r) => setTimeout(r, 1500))).then(async ()
 });
 let leavingPage = false; addEventListener('pagehide', () => { leavingPage = true; });
 console.log('boot kinds ' + [...rigs.kinds.values()].map((K) => [K.key + (K.kind.source ? '(' + K.kind.source + ')' : '') + ':' + K.kind.wall, K.kind.cpu || 0]).sort((a, b) => b[1] - a[1]).slice(0, 25).map((a) => a.join(':')).join(' ') + ' | total ' + [...rigs.kinds.values()].reduce((a, K) => a + (K.kind.cpu || 0), 0) + ' ms (after the bake) in ' + rigs.kinds.size);
-window.SETHOUR = (h) => { setHour(h); stage.setLook(lookNow(), now, true); return getHour(); }; window.WOOD = forest; window.UI = ui; window.RIGS = rigs; window.MUSTER = muster; window.CAMS = cams; window.STAGE = stage; window.TRAIN = ctx.train;
+window.SETHOUR = (h) => { setHour(h); if (getHour() === 'cycle') { CYC.u0 = cycleAt(startHour()); CYC.t0 = now; } stage.setLook(lookNow(), now, true); return getHour(); };
+// (tools: the cycle put at a point of its loop, u 0 .. 1, and held there or let run: films, the contact sheet)
+window.SETCYCLE = (u, run = false) => { setHour('cycle'); CYC.u0 = u; CYC.t0 = now; if (!run) CYC.S = 0; else if (!CYC.S) CYC.S = CYCLE_S; stage.setLook(lookNow(), now, true); return u; };
+window.CYCSPEED = (k) => { const u = cycleU(); CYC.S = CYCLE_S / k; CYC.u0 = u; CYC.t0 = now; return CYC.S; };
+window.CYCLE = () => ({ u: ((cycleU() % 1) + 1) % 1, S: CYC.S, hour: getHour() }); window.WOOD = forest; window.UI = ui; window.RIGS = rigs; window.MUSTER = muster; window.CAMS = cams; window.STAGE = stage; window.TRAIN = ctx.train;
 window.FILM = { start() { manual = true; }, frame(dt) { frame(now + dt, dt); }, ui, now: () => now };
 window.STATS = () => ({ rigs: rigs.stats(), calls: stage.renderer.info.render.calls, tris: stage.renderer.info.render.triangles, forest: forest.stats() });
 // frame cost, from a quiet start: n frames of the whole loop (scene, camera, interface), synchronised with the GPU

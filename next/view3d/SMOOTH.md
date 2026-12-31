@@ -229,3 +229,20 @@ remaining flicker near animated things is the first thing left to do.
   High and Medium meet it everywhere measured but for Court buildings on Medium (2.5x).
 
 **27 Dec, the owner's verdict:** "smoother, but looks blurry". The still sharpening went from 0.1 to 0.35 (`?sharp=` tries other values; `?taa=0` switches the pass off). The acutance figures above were taken at 0.1; the ground also reads softer than before because its fine relief fades under a pixel (`uDetBand`), which sharpening does not bring back.
+
+## 30 Dec: the late draw checked, marks not sharpened past their neighbours, the cloak haze
+
+* **`dev/late3d.js`** checks the see-through things drawn after the pass by their pixels, so a broken late draw (28
+  Dec: a shadow hook left it a camera seeing no layer, and every cloaked unit, shot, arrow, smoke and glow vanished
+  under the pass) cannot pass silently again. Each kind is staged in a development game and one frame is drawn four
+  ways with the clock held: with the pass and without, each with the thing and without it. What it adds in its region
+  must be there without the pass and at least half as much with it. (The occlusion is off for those four frames:
+  without the pass it is laid on after a cloaked unit's or a fading body's depth and shades the ground round it.)
+* **Young pixels are sharpened only inside their neighbours' range.** The still sharpening (0.35) is not clamped, so
+  fine texture keeps its crispness; but a mark painted on the ground (a selection ring, an order line) has a short
+  history, and on its thin bright line the overshoot was a dark halo each side. A pixel whose stored age says it is a
+  mark (age 1 while the camera moves, at most 9 while it is still) or ground just uncovered is now clamped as the
+  moving extra is. For the few frames after the camera stops every pixel is young and is held so; then the converged
+  ones (age 33) take the full sharpening again.
+* **The cloak haze** (an enemy's undetected cloaked unit, seen as a faint shimmer only) is laid on in the pass's copy
+  to the screen, so it never enters the history; without the pass, in the fog pass. See `HAZE_GLSL` in stage.js.

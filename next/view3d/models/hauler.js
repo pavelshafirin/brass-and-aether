@@ -1,7 +1,7 @@
 // Cinder Hauler (the Cinder Combine, co-op mission 2, the Siege of Bellwether): A squat tracked steam
 // tractor on the Combine's supply roads: two plain track units (four road wheels, no skirts), a vertical boiler with
-// its spark-caged stack behind the front plate glowing ember-orange at the firebox door, an open-backed cab with the
-// driver and the stoker, and behind it the cargo bed with stakes: stacked armour plates and leg sections for the
+// its spark-caged stack behind the front plate glowing ember-orange at the firebox door, a shut cab (plate, a band of
+// windows; no figures), and behind it the cargo bed with stakes: stacked armour plates and leg sections for the
 // Colossus, crates and powder kegs, an orange tarpaulin (the owner's colour) lashed over half. Raw cast iron and
 // slag-grey plate, soot. No turret and a load on its back, so nobody takes it for a tank.
 // Tracks and wheels run from `trackL` / `trackR`; `walk` (by distance) puffs the stack and shakes the load.
@@ -65,7 +65,7 @@ export function build(K, { lod }) {
   add(Bd, C.cbox(K, 0.12, 0.12, 0.02, 0), ember, { pos: [0, DY + 0.2, 0.26] });
   add(Bd, K.cyl(0.07, 0.07, 0.8, seg(10, 5)), m.dark, { pos: [0, DY + 1.1, 0.5] });
   add(Bd, K.cyl(0.11, 0.08, 0.14, seg(10, 5), true), m.dark, { pos: [0, DY + 1.55, 0.5] });
-  // the cab's roof high enough for the crew as drawn (1.3 times the model): sooted plate with the owner's colour as a
+  // the cab's roof: sooted plate with the owner's colour as a
   // band along its front edge and bright worn edges
   for (const sd of [1, -1]) box(Bd, 0.04, 0.98, 0.04, slag, [sd * 0.45, DY + 0.49, 0.12]);
   add(Bd, C.cbox(K, 1.0, 0.04, 0.85, 0), slag, { pos: [0, DY + 0.98, 0.5] });
@@ -73,9 +73,18 @@ export function build(K, { lod }) {
   add(Bd, C.cbox(K, 1.02, 0.05, 0.14, 0), tc, { pos: [0, DY + 0.985, 0.86] });
   if (!L2) for (const sd of [1, -1]) add(Bd, C.cbox(K, 0.016, 0.05, 0.86, 0), edge, { pos: [sd * 0.505, DY + 0.98, 0.5] });
   add(Bd, C.cbox(K, 0.12, 0.08, 0.06, 0), arc, { pos: [0.3, DY + 0.5, 1.12] });
-  { const T = THREE, CS = 1.3, at = (x, z, r) => new T.Matrix4().compose(new T.Vector3(x, DY, z), new T.Quaternion().setFromEuler(new T.Euler(0, r, 0)), new T.Vector3(CS, CS, CS));
-    C.figCrew(K, 'body', { name: 'drv', pose: 'hold', ghost: L2, m: at(0.22, 0.2, 0) });
-    C.figCrew(K, 'body', { name: 'stk', ghost: L2, m: at(-0.22, 0.2, 2.6) }); }
+  // (30 Dec, the owner: no figures on the machines) the cab shut: plate sides to the sill with a window band over them,
+  // a plate back with its door and a small lit port, a windscreen over the front plate; the crew are inside
+  { const glass = M.glass({ color: 0x2e363c, rough: 0.3, glow: 0.005, night: 0.9 });
+    for (const sd of [1, -1]) {
+      box(Bd, 0.03, 0.6, 0.78, slag, [sd * 0.465, DY + 0.3, 0.5]);
+      box(Bd, 0.02, 0.24, 0.62, glass, [sd * 0.465, DY + 0.74, 0.5]);
+      if (!L2) for (const z of [0.18, 0.5, 0.82]) box(Bd, 0.035, 0.26, 0.03, slag, [sd * 0.465, DY + 0.74, z]);
+    }
+    box(Bd, 0.9, 0.96, 0.03, slag, [0, DY + 0.48, 0.1]);
+    if (!L2) { box(Bd, 0.3, 0.7, 0.012, rust, [-0.2, DY + 0.36, 0.083]); box(Bd, 0.14, 0.12, 0.014, glass, [0.22, DY + 0.68, 0.083]); }
+    box(Bd, 0.86, 0.3, 0.02, glass, [0, DY + 0.79, 0.95], [-0.25, 0, 0]);
+    if (!L2) box(Bd, 0.03, 0.32, 0.03, slag, [0, DY + 0.79, 0.955], [-0.25, 0, 0]); }
   if (!L2) {
     // spare track links on the front plate, a tool box, the stencilled number in the owner's colour, rust runs
     for (let i = 0; i < 4; i++) box(Bd, 0.18, 0.04, 0.1, m.dark, [-0.3 + i * 0.2, DY + 0.35, 1.1], [0.2, 0, 0]);

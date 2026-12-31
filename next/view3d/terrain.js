@@ -29,7 +29,7 @@ import { makeBloom } from './bloom.js';
 import * as THREE from 'three';
 import { groundLayers, macroTex, waterNormals, TILE_SPAN } from './textures.js';
 import { buildBridge, dress } from './props.js';
-import { BRIDGE, CH, CLIFF, FOREST, GROUND, GROUND_NAME, LH, P, Q, RAMP, ROCK, WATER, WATER_DROP, blur, buildField, clamp, deckY, edt, fbm, findBridges, hash2, paintGround, sstep, themeOf, vnoise } from './terrain_field.js';
+import { BRIDGE, CH, CLIFF, FOREST, GROUND, GROUND_NAME, LH, P, Q, RAMP, ROCK, WATER, WATER_DROP, blur, buildField, clamp, deckY, bridgeHump, edt, fbm, findBridges, hash2, paintGround, sstep, themeOf, vnoise } from './terrain_field.js';
 export { BRIDGE, CH, CLIFF, FOREST, GROUND, LH, Q, RAMP, ROCK, WATER, WATER_DROP, buildField, deckY, findBridges, themeOf };
 
 // ---------------------------------------------------------------- materials
@@ -44,7 +44,7 @@ vG = (aG + 0.5) / gridSize; vWP = (modelMatrix * vec4(transformed, 1.0)).xyz;`;
 const GROUND_FS_PARS = `
 precision highp sampler2DArray;
 uniform sampler2DArray tAlb, tNrm;
-uniform sampler2D tMacro, tOver, tBloom, tVein, tWear, tGCol, tGMat, tGNrm, tGCliff;
+uniform sampler2D tMacro, tOver, tBloom, tVein, tWear, tGCol, tGMat, tGNrm, tGCliff, tNight; uniform float uNightGlow;
 uniform vec3 uBloomMoss, uBloomVein; uniform float uVeinK, uThaw;
 uniform vec4 overRect;
 uniform vec2 mapSize;
@@ -53,7 +53,7 @@ uniform vec4 uCliff, uRamp; uniform vec3 uLipCol, uLedgeCol;
 uniform vec3 uPatchCol, uWearCol;
 varying vec2 vG; varying vec3 vWP;
 vec4 vMat; vec3 vWN; float vAO;
-vec3 gNw; float gBloom; float gVein; float gFlw = 0.0; float gPud = 0.0; float gHeat = 0.0;
+vec3 gNw; float gBloom; float gVein; float gFr = 0.0; float gFlw = 0.0; float gPud = 0.0; float gHeat = 0.0;
 vec4 layer(vec2 uv0, vec2 uv1, float k, float L) {
   return mix(texture(tAlb, vec3(uv0, L)), texture(tAlb, vec3(uv1, L)), k);
 }`;
@@ -202,32 +202,50 @@ const GROUND_FS_MAP = `
   vec2 bt = texture2D(tBloom, vWP.xz / mapSize).rg;
   vec3 bvn = texture2D(tVein, vWP.xz / mapSize).rgb;
   float sideK = 1.0 - wt.z * 0.7;
-  float pv = smoothstep(0.05, 0.4, bt.r + (mac.b - 0.5) * 0.3);
-  gBloom = smoothstep(0.45, 0.95, bt.r + (mac.b - 0.5) * 0.5) * sideK;
-  // (the vein's edge broken by moss: a fine noise eats into it, so it is never a line of constant width)
+  // [n-fx] The edge (the owner: "the edge of bloom is unclear"; and before, "no coloured edge, subtle"). A player must
+  // see at a glance where the Bloom ends, since the Court builds only on it. So the edge is one line, where the eased
+  // presence crosses a half (on the tiles' edges: the presence is one texel a tile), broken by a middle and a fine
+  // noise into a ragged, natural border a fifth of a tile either way, and drawn crisp (a pixel or two wide at any zoom,
+  // fwidth) rather than as the long soft fade it was. Inside, the ground changes material at once: darker, mossier,
+  // with the small flowers and fungi of a fringe just inside it and the veins thinning to fine tips at it; outside,
+  // the map's own ground untouched. No line of colour is drawn along it: the change of ground is the edge.
+  float eF = bt.r + (texture2D(tMacro, vWP.xz * 0.55 + 0.13).g - 0.5) * 0.26 + (texture2D(tMacro, vWP.xz * 2.4 + 0.71).r - 0.5) * 0.14;
+  float eW = clamp(fwidth(eF) * 0.8, 0.012, 0.12);
+  float gIn = smoothstep(0.5 - eW, 0.5 + eW, eF) * sideK;
+  // (how far in from the edge: 0 at it, 1 a half tile or more in; the fringe lives in the first part of it)
+  float eIn = smoothstep(0.5, 0.85, eF);
+  float pv = gIn;
+  gBloom = gIn;
+  // (the vein's edge broken by moss: a fine noise eats into it, so it is never a line of constant width; toward the
+  // edge it thins to a fine tip and ends there)
   float vbrk = texture2D(tMacro, vWP.xz * 0.45).g;
-  gVein = smoothstep(0.22, 0.7, bvn.r * (0.6 + 0.8 * vbrk)) * pv * sideK;
+  gVein = smoothstep(0.22 + 0.3 * (1.0 - eIn), 0.7 + 0.12 * (1.0 - eIn), bvn.r * (0.6 + 0.8 * vbrk)) * gIn;
   float by = dot(base, vec3(0.2126, 0.7152, 0.0722));
   vec3 moss = mix(vec3(by), base, 1.25) * vec3(0.86, 1.04, 0.84) * (0.92 + alb.g * 0.16);
-  base = mix(base, max(moss, vec3(0.0)), clamp(gBloom * (0.35 + 0.45 * bt.g) + bvn.g * pv * 0.2, 0.0, 0.8) * (1.0 - uThaw));
-  // (the theme's own living colour, in the halo of the veins and deep inside the patch)
+  base = mix(base, max(moss, vec3(0.0)), clamp(gIn * (0.5 + 0.3 * bt.g) + bvn.g * pv * 0.2, 0.0, 0.8) * (1.0 - uThaw));
+  // (the theme's own living colour, in the halo of the veins and over the whole patch, a little more deep inside)
   vec3 lv = uBloomMoss * (0.75 + 0.5 * alb.g);
-  base = mix(base, lv, clamp(bvn.g * pv * 0.4 + gBloom * bt.g * 0.26, 0.0, 0.55) * (1.0 - uThaw));
-  // On snow the Bloom is life breaking through it: the snow thaws back from the veins and from deep inside the patch,
-  // baring warm brown earth with moss in drifts round the veins and small flowers in the moss. Toward the patch's edge
-  // the thaw thins out: a ragged melt line, a band of grey wet slush, islands of old snow left inside, and beyond it
-  // only darker, wetter snow, so the patch fades rather than ends. (Dark earth in hard-edged blobs read as tar spilled
+  base = mix(base, lv, clamp(bvn.g * pv * 0.35 + gIn * (0.3 + 0.16 * bt.g), 0.0, 0.55) * (1.0 - uThaw));
+  // (living ground is darker and softer than the open ground round it: the step in value is what the eye finds first)
+  base *= 1.0 - 0.14 * gIn * (1.0 - uThaw);
+  // the fringe: a band just inside the edge of fine moss cushions with small pale flowers and fungus caps in it
+  float frB = gIn * (1.0 - smoothstep(0.55, 0.72, eF));
+  float frS = smoothstep(0.62, 0.7, texture2D(tMacro, vWP.xz * 2.9 + 0.37).g) * frB;
+  base = mix(base, lv * 0.62, frB * 0.35 * (1.0 - uThaw));
+  // On snow the Bloom is life breaking through it: the snow thawed back to the Bloom's edge, baring warm brown earth
+  // with moss in drifts round the veins and small flowers in the moss; the melt line is the edge, ragged and crisp,
+  // with a little wet, greyer snow outside it and a few islands of old snow well inside. (It used to thin out toward
+  // the edge so the patch faded rather than ended: where the Bloom ended could not be told.) (Dark earth in hard-edged blobs read as tar spilled
   // on the snow, near black at night; tinted into the snow as on the meadows, it read as murky green stains.)
   float thaw = 0.0, thawM = 0.0;
   if (uThaw > 0.0) {
     float tn = texture2D(tMacro, vWP.xz / 3.7 + 0.29).g * 0.55 + texture2D(tMacro, vWP.xz / 1.1).r * 0.3 + texture2D(tMacro, vWP.xz * 0.6 + 0.17).b * 0.15;
     // how far the thaw has got: deep in the patch and round the veins most, nothing at its edge
-    float reach = gBloom * smoothstep(0.1, 1.0, bt.g) * 0.72 + bvn.g * pv * 0.4 + bvn.r * pv * 0.3;
-    float melt = reach + (tn - 0.5) * 1.1 + (texture2D(tMacro, vWP.xz * 0.7 + 0.21).g - 0.5) * 0.12;
-    // (islands of old snow left in the thaw, fewer deep inside)
-    float isle = smoothstep(0.56, 0.68, texture2D(tMacro, vWP.xz / 4.3 + 0.61).g * 0.8 + texture2D(tMacro, vWP.xz / 1.2).r * 0.2) * (1.0 - 0.6 * smoothstep(0.4, 1.0, bt.g)) * (1.0 - bvn.g);
-    thaw = smoothstep(0.4, 0.66, melt - isle * 0.8) * uThaw * sideK;
-    float wet = smoothstep(0.12, 0.45, melt) * (1.0 - thaw) * uThaw * sideK;     // the slush and the wet snow round it
+    // [n-fx] (the thaw ends at the Bloom's edge, crisp: its melt line is the edge. A few islands of old snow are left
+    // inside, but only well in from the edge, so they never blur it; and a hand's width of wet, greyer snow outside it)
+    float isle = smoothstep(0.6, 0.7, texture2D(tMacro, vWP.xz / 4.3 + 0.61).g * 0.8 + texture2D(tMacro, vWP.xz / 1.2).r * 0.2) * smoothstep(0.75, 1.0, eF) * (1.0 - 0.6 * smoothstep(0.4, 1.0, bt.g)) * (1.0 - bvn.g);
+    thaw = gIn * (1.0 - isle * smoothstep(0.4, 0.6, tn)) * uThaw;
+    float wet = (1.0 - gIn) * smoothstep(0.32, 0.5, eF) * uThaw * sideK * 0.8;     // the wet snow round it
     thawM = smoothstep(0.5, 0.66, texture2D(tMacro, vWP.xz / 1.3 + 0.37).g * 0.55 + texture2D(tMacro, vWP.xz * 2.3).r * 0.3 + bvn.g * 0.12 + bvn.r * 0.12) * (0.6 + 0.4 * texture2D(tMacro, vWP.xz * 4.1).g);
     vec3 earth = vec3(0.17, 0.115, 0.075) * (0.75 + 0.5 * alb.g) * (0.8 + 0.4 * texture2D(tMacro, vWP.xz * 1.7).r);
     // On the bare earth: last year's grass, flattened and bleached by the snow, in drifts of straw streaked along the
@@ -244,7 +262,7 @@ const GROUND_FS_MAP = `
     base = mix(base, vec3(0.03, 0.036, 0.042), pud * 0.85);
     gPud = pud;
     // (the wet rim of the earth, darker for a hand's width, where the snow last lay)
-    base *= 1.0 - 0.18 * clamp(thaw * (1.0 - thaw) * 4.0, 0.0, 1.0);
+    base *= 1.0 - 0.18 * clamp(thaw * (1.0 - thaw) * 4.0, 0.0, 1.0) - 0.12 * frB * uThaw;
     // flowers: snowdrop white, crocus lilac, celandine gold
     float fd = smoothstep(0.42, 0.62, texture2D(tMacro, vWP.xz / 2.1 + 0.83).r + bvn.b * 0.3);
     float fcl = smoothstep(0.6, 0.67, texture2D(tMacro, vWP.xz * 0.7 + 0.31).r), fsp = smoothstep(0.55, 0.64, texture2D(tMacro, vWP.xz * 1.3 + 0.7).g);
@@ -260,6 +278,10 @@ const GROUND_FS_MAP = `
   // (small flowers in the clumps: pale specks in a fine noise)
   float fl = smoothstep(0.72, 0.8, texture2D(tMacro, vWP.xz * 0.9).r) * clump;
   base = mix(base, mix(vec3(0.75, 0.72, 0.55), vec3(0.7, 0.5, 0.75), step(0.5, fract(vWP.x * 3.1 + vWP.z * 1.7))), fl * 0.7);
+  // [n-fx] (the fringe's specks: pale flowers and buff fungus caps, small and close set, in the band just inside the
+  // edge; they hold a little cool light at night: GROUND_FS_EMIT)
+  gFr = frS * (1.0 - gPud);
+  base = mix(base, mix(vec3(0.82, 0.8, 0.68), vec3(0.62, 0.5, 0.36), step(0.55, fract(floor(vWP.x * 5.0) * 0.37 + floor(vWP.z * 5.0) * 0.61))), gFr * 0.75);
   // the vein: a dark, wet green, here and there grown over by the moss round it (one tone across: a lighter crown
   // read as two thin lines, like a ski track, on snow); how strongly it shows is the theme's (uVeinK)
   vec3 bvc = mix(uBloomVein, lv * 0.75, smoothstep(0.35, 0.75, vbrk) * 0.3) * (0.8 + 0.4 * alb.g);
@@ -271,10 +293,17 @@ const GROUND_FS_NORMAL = `
   normal = normalize((viewMatrix * vec4(normalize(mix(gNw, vec3(0.0, 1.0, 0.0), gPud)), 0.0)).xyz);`;
 const GROUND_FS_EMIT = `
   totalEmissiveRadiance += vec3(0.45, 0.8, 0.4) * gVein * smoothstep(0.55, 1.0, texture2D(tVein, vWP.xz / mapSize).r) * (0.004 + uNight * uVeinN);
+  // [n-fx] (the fringe's flowers and caps at the Bloom's edge: a very faint cool glow at night, no line)
+  totalEmissiveRadiance += vec3(0.55, 0.85, 0.75) * gFr * uNight * 0.05;
+  // [n-fx] the pools of light that lamps, windows, forges, the Court's lanterns and glowing things and the aether vents
+  // throw on the ground round them (nightglow.js; stored as square roots), falling on the ground's own colour, only as
+  // it gets dark (uNight: none by day, some at dusk, full at night)
+  { vec3 ngl = texture2D(tNight, vWP.xz / mapSize).rgb; ngl *= ngl * 2.0;
+    totalEmissiveRadiance += diffuseColor.rgb * ngl * uNightGlow * smoothstep(0.2, 1.0, uNight); }
   // (the thawed ground's flowers hold a little light at night, as the Court's blossom does)
   totalEmissiveRadiance += vec3(0.9, 0.85, 0.7) * gFlw * uNight * 0.08;
   // the banks of lava lit by its heat, red and flickering slowly, more telling at night (gHeat: 0 away from lava)
-  totalEmissiveRadiance += vec3(1.0, 0.3, 0.05) * gHeat * gHeat * gHeat * (0.06 + 0.1 * uNight) * (0.82 + 0.18 * sin(uTime * 0.6 + vWP.x * 0.45 + vWP.z * 0.3));`;
+  totalEmissiveRadiance += vec3(1.0, 0.3, 0.05) * gHeat * gHeat * gHeat * (0.06 + 0.22 * uNight) * (0.82 + 0.18 * sin(uTime * 0.6 + vWP.x * 0.45 + vWP.z * 0.3));`;
 // what overlay.js draws on the ground this frame (rings, lines, markers), laid over the lit ground: premultiplied
 const OVER_FS = `
   { vec2 ou = (vWP.xz - overRect.xy) / overRect.zw;
@@ -644,7 +673,7 @@ export function makeTerrain(stage, map, extra = {}) {
   }
 
   const group = new THREE.Group(); group.name = 'terrain';
-  const shared = Object.assign({ tBloom: { value: null }, tVein: { value: null }, tWear: { value: null }, mapSize: { value: new THREE.Vector2(w, h) }, uNight: stage.night, uTime: stage.time }, extra.overlay || overlayUniforms());
+  const shared = Object.assign({ tNight: { value: null }, uNightGlow: { value: 1.3 }, tBloom: { value: null }, tVein: { value: null }, tWear: { value: null }, mapSize: { value: new THREE.Vector2(w, h) }, uNight: stage.night, uTime: stage.time }, extra.overlay || overlayUniforms());
   const gMat = groundMaterial(theme, shared);
   // the node textures (sampled by grid coordinate, linear between nodes, as the old vertex attributes interpolated)
   const nodeTex = (data) => { const t = new THREE.DataTexture(data, nw, nh, THREE.RGBAFormat); t.minFilter = t.magFilter = THREE.LinearFilter; t.needsUpdate = true; return t; };
@@ -773,10 +802,20 @@ export function makeTerrain(stage, map, extra = {}) {
   // (terrain_field.js), which the bridge's abutments and wing walls hold)
   const bridgeGroup = new THREE.Group();
   for (const b of bridges) {
-    const s0 = Math.max(b.a0, b.wa0 - 0.3), s1 = Math.min(b.a1, b.wa1 + 0.3), span = s1 - s0, width = b.b1 - b.b0, g = new THREE.Group();
-    for (const part of buildBridge(PT.bridge, theme, span, width, 0)) g.add(dress(new THREE.Mesh(part.geometry, part.material), part));
-    const pm = (s0 + s1) / 2, sm = (b.b0 + b.b1) / 2;
-    g.position.set(b.cx + b.ux * pm - b.uy * sm, (b.y0 + b.y1) / 2 - 0.15, b.cy + b.uy * pm + b.ux * sm);
+    // (raised by b.rise over the river, the deck's height there: terrain_field.js deckY)
+    const s0 = b.s0, s1 = b.s1, span = s1 - s0, width = b.b1 - b.b0, g = new THREE.Group(), pm = (s0 + s1) / 2, sm = (b.b0 + b.b1) / 2;
+    const gy = (b.y0 + b.y1) / 2 + (b.rise || 0) - 0.15;
+    // (the water's or the ice's surface under the middle, in the bridge's own height: its shade is laid on it)
+    const wq = Math.min(N - 1, Math.max(0, Math.round((b.cy + b.uy * pm) * Q) * nw + Math.round((b.cx + b.ux * pm) * Q))), water = F.wY[wq] > -50 ? F.wY[wq] - gy : undefined;
+    for (const part of buildBridge(PT.bridge, theme, span, width, 0, b.rise || 0, water)) {
+      // bent to the deck's hump (deckY), every vertex by its place along the span
+      let geo = part.geometry;
+      if (b.hump) { geo = geo.clone(); const P3 = geo.attributes.position; for (let i = 0; i < P3.count; i++) P3.setY(i, P3.getY(i) + bridgeHump(b, P3.getX(i))); geo.computeVertexNormals(); }
+      const m = dress(new THREE.Mesh(geo, part.material), Object.assign({}, part, { geometry: geo }));
+      if (part.material.transparent) m.renderOrder = 3;      // (the shade veiled over the water: after the water)
+      g.add(m);
+    }
+    g.position.set(b.cx + b.ux * pm - b.uy * sm, gy, b.cy + b.uy * pm + b.ux * sm);
     g.rotation.y = Math.atan2(-b.uy, b.ux);
     bridgeGroup.add(g);
   }
@@ -933,6 +972,8 @@ export function makeTerrain(stage, map, extra = {}) {
       wearTex.needsUpdate = true;
     },
     setBloom(arr) { BL.setGrid(arr); },
+    // [n-fx] the night's pools of light on the ground (nightglow.js), and their strength (0: off, to measure them)
+    setNightGlow(tex) { shared.tNight.value = tex; }, set nightGlowK(k) { shared.uNightGlow.value = k; }, get nightGlowK() { return shared.uNightGlow.value; },
     // the buildings that spread the Bloom: [[id, x, z, half size, reach]] (tiles), for its veins; and the easing, each frame
     setBloomSources(list, blocked) { BL.setSources(list, blocked); },
     bloomTick(dt) { BL.tick(dt); },

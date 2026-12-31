@@ -23,7 +23,13 @@
     if (loading || failed) return loading;
     const img = (u) => new Promise((res, rej) => { const i = new Image(); i.decoding = "async"; i.onload = () => res(i); i.onerror = () => rej(new Error("no " + u)); i.src = u; });
     loading = fetch(BASE + "kinds.json", { cache: "no-cache" }).then((r) => { if (!r.ok) throw new Error("no kinds.json"); return r.json(); })
-      .then((j) => Promise.all([img(BASE + "kinds_L." + j.ext + "?v=" + (j.stamp || j.v)), img(BASE + "kinds_S." + j.ext + "?v=" + (j.stamp || j.v))]).then(([L, S]) => { idx = j; imgL = L; imgS = S; }))
+      .then((j) => Promise.all([img(BASE + "kinds_L." + j.ext + "?v=" + (j.stamp || j.v)), img(BASE + "kinds_S." + j.ext + "?v=" + (j.stamp || j.v))]).then(([L, S]) => {
+        // (decoded now, off the page's thread, and kept decoded: drawn from the <img> itself, the large atlas (1600 x 2560)
+        // was decoded on the page's thread at the first portrait, a 90-100 ms freeze the first time a worker or the
+        // Dragon was selected: dev/hitch3d.js --scenario build, dragon)
+        const bm = (i) => (typeof createImageBitmap === "function" ? createImageBitmap(i).catch(() => i) : Promise.resolve(i));
+        return Promise.all([bm(L), bm(S)]).then(([bL, bS]) => { idx = j; imgL = bL; imgS = bS; });
+      }))
       .then(() => { KPIC.ready = true; changed(); })
       .catch((e) => { failed = true; console.warn("[kindpics] " + (e && e.message || e) + ": the 2D pictures stay"); });
     return loading;

@@ -278,6 +278,10 @@ export function coat(part, p, n, s = 0, a = 0) {
     const sh = Math.hypot((z - 0.08) / 0.058, Math.max(0, 0.42 - y) / 0.09);
     const cr = part === 'main' ? Math.hypot((z + 0.225) / 0.045, (1 - up) / 0.45) : 9;
     team = Math.max(smooth((1 + rg - sh) / 0.08) * smooth((y - 0.3) / 0.03), smooth((1 + rg - cr) / 0.08));
+    // [beasts6] (30 Dec: still little of the owner's colour without the ring under it.) A broad painted stripe down the
+    // spine from the withers over the croup to the root of the tail, out from under the saddle blanket, joins the blocks into one long mark, the first thing the game camera
+    // sees of a running wolf; its edges daubed and broken like the blocks'
+    if (part === 'main') team = Math.max(team, smooth((0.36 + 0.25 * rg - (1 - up)) / 0.06) * smooth((z + 0.44) / 0.04) * (1 - smooth((z - 0.1) / 0.03)));
   }
   return { c: c.map((v) => clamp(v)), team: clamp(team), sideK };
 }

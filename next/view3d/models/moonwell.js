@@ -65,33 +65,39 @@ export function build(K, { lod }) {
 
   // ---- the pool: a dark mirror lit moon-blue from below, and the coping
   const waterL = K.layer('moonwell.water', {
-    albedo: (c, S) => { const g = c.createRadialGradient(S / 2, S / 2, 0, S / 2, S / 2, S / 2); g.addColorStop(0, '#ffffff'); g.addColorStop(0.7, '#c8d8f0'); g.addColorStop(1, '#5a6a88'); c.fillStyle = g; c.fillRect(0, 0, S, S);
+    albedo: (c, S) => { const g = c.createRadialGradient(S / 2, S / 2, 0, S / 2, S / 2, S / 2); g.addColorStop(0, '#ffffff'); g.addColorStop(0.7, '#d4dcdc'); g.addColorStop(1, '#6a7470');   // [n-fx] (greyer: it read very blue) c.fillStyle = g; c.fillRect(0, 0, S, S);
       // the moon's reflection, soft, off centre
       const m = c.createRadialGradient(S * 0.42, S * 0.38, 0, S * 0.42, S * 0.38, S * 0.12); m.addColorStop(0, 'rgba(255,255,255,1)'); m.addColorStop(1, 'rgba(255,255,255,0)'); c.fillStyle = m; c.fillRect(0, 0, S, S); },
     height: (c, S) => { const R2 = C.rng(5); c.fillStyle = '#808080'; c.fillRect(0, 0, S, S); for (let i = 0; i < 14; i++) { c.strokeStyle = `rgba(255,255,255,${0.08 + R2() * 0.08})`; c.lineWidth = 2 + R2() * 3; c.beginPath(); c.arc(S / 2 + (R2() - 0.5) * S * 0.3, S / 2 + (R2() - 0.5) * S * 0.3, S * (0.05 + R2() * 0.45), 0, TAU); c.stroke(); } },
   });
   // (n-wing: a deeper blue-green, and lit a little from below by day too: a well of moonlight, not a hole)
-  const waterM = K.M.custom({ name: 'moonwell.water', color: 0x0f1a2c, emissive: 0x8fb8ff, glow: 0, night: 0.04, rough: 0.06, metal: 0.5, layer: waterL, bump: 0.6, grime: 0, ao: 0.2 });
+  const waterM = K.M.custom({ name: 'moonwell.water', color: 0x0e1719, emissive: 0xb4c8d4, glow: 0, night: 0.04, rough: 0.06, metal: 0.5, layer: waterL, bump: 0.6, grime: 0, ao: 0.2 });
   // n-wing: the moving light on the water: caustic threads in six-fold turns (so a sixth of a turn a cycle loops),
   // two sheets turning against each other, glowing faintly by day and clearly at night
   const shL = K.layer('moonwell.shimmer', { alpha: true, albedo: (c, S) => {
     c.clearRect(0, 0, S, S); const R2 = C.rng(17); c.translate(S / 2, S / 2); c.lineCap = 'round';
-    // (a caustic net: jittered rounded cells, thin and faint, in six-fold turns so the sheet loops in a sixth)
-    c.lineJoin = 'round';
+    // [n-fx] (the owner, 30 Dec: the water "looks geometric close up and reads very blue". Not a net of cells now:
+    // soft, broken, curving glints, as moonlight on water stirred by a little wind, and pale silver rather than blue.
+    // Still drawn in six turns, so the sheet loops in a sixth of a turn; blurred and irregular, the turns do not show.)
+    c.lineJoin = 'round'; c.filter = 'blur(' + Math.max(1, S / 300) + 'px)';
     for (let k = 0; k < 6; k++) {
       c.save(); c.rotate(k / 6 * TAU);
-      for (let j = 0; j < 22; j++) {
-        const rr = S * (0.05 + 0.42 * Math.sqrt(R2())), aa = R2() * TAU / 6, cx = Math.cos(aa) * rr, cy = Math.sin(aa) * rr, cr = S * (0.025 + R2() * 0.03), nv = 5 + Math.floor(R2() * 3);
-        c.strokeStyle = 'rgba(220,236,255,' + (0.1 + R2() * 0.14) + ')'; c.lineWidth = S * (0.002 + R2() * 0.003); c.beginPath();
-        for (let v = 0; v <= nv; v++) { const t = v / nv * TAU, q = cr * (0.75 + 0.5 * ((v * 7919 + j) % 5) / 5); const px = cx + Math.cos(t) * q, py = cy + Math.sin(t) * q; v ? c.lineTo(px, py) : c.moveTo(px, py); }
-        c.stroke();
+      for (let j = 0; j < 26; j++) {
+        const rr = S * (0.04 + 0.43 * Math.sqrt(R2())), aa = R2() * TAU / 6, cx = Math.cos(aa) * rr, cy = Math.sin(aa) * rr;
+        const len = S * (0.03 + R2() * 0.07), dir = aa + PI / 2 + (R2() - 0.5) * 0.9, bend = (R2() - 0.5) * len * 1.2;
+        const x0 = cx - Math.cos(dir) * len / 2, y0 = cy - Math.sin(dir) * len / 2, x1 = cx + Math.cos(dir) * len / 2, y1 = cy + Math.sin(dir) * len / 2;
+        c.strokeStyle = 'rgba(236,242,246,' + (0.12 + R2() * 0.2) + ')'; c.lineWidth = S * (0.003 + R2() * 0.005); c.beginPath();
+        c.moveTo(x0, y0); c.quadraticCurveTo(cx - Math.sin(dir) * bend, cy + Math.cos(dir) * bend, x1, y1); c.stroke();
+        // (and here and there a soft glint where two ripples cross)
+        if (R2() < 0.3) { const gr = c.createRadialGradient(cx, cy, 0, cx, cy, S * 0.02); gr.addColorStop(0, 'rgba(240,246,250,0.35)'); gr.addColorStop(1, 'rgba(240,246,250,0)'); c.fillStyle = gr; c.fillRect(cx - S * 0.02, cy - S * 0.02, S * 0.04, S * 0.04); }
       }
       c.restore();
     }
+    c.filter = 'none';
     // fade the threads out toward the rim, where the coping shades the water
     c.setTransform(1, 0, 0, 1, 0, 0); c.globalCompositeOperation = 'destination-in'; const g = c.createRadialGradient(S / 2, S / 2, S * 0.05, S / 2, S / 2, S / 2); g.addColorStop(0, 'rgba(0,0,0,0.6)'); g.addColorStop(0.3, 'rgba(0,0,0,1)'); g.addColorStop(0.85, 'rgba(0,0,0,0.8)'); g.addColorStop(1, 'rgba(0,0,0,0)'); c.fillStyle = g; c.fillRect(0, 0, S, S); c.globalCompositeOperation = 'source-over';
   } });
-  const shM = K.M.custom({ name: 'moonwell.shimmer', color: 0xc8dcff, emissive: 0xb8d4ff, glow: 0.1, night: 0.7, alpha: 'blend', layer: shL, side: 'double', rough: 0.2, grime: 0, ao: 0 });
+  const shM = K.M.custom({ name: 'moonwell.shimmer', color: 0xe2e8ec, emissive: 0xd4e0ea, glow: 0.12, night: 0.75, alpha: 'blend', layer: shL, side: 'double', rough: 0.2, grime: 0, ao: 0 });
   K.mesh(new T.CircleGeometry(PR - 0.04, L(32, 20, 10)).rotateX(-PI / 2), shM, { bone: 'shimmer0', label: 'shimmer', shadow: false, unless: 'd20' });
   if (lod < 2) K.mesh(new T.CircleGeometry(PR * 0.72, L(28, 16)).rotateX(-PI / 2).rotateY(0.5), shM, { bone: 'shimmer1', label: 'shimmer', shadow: false, unless: 'd20' });
   K.mesh(new T.CircleGeometry(PR + 0.02, L(48, 28, 14)).rotateX(-PI / 2), waterM, { bone: 'water', label: 'pool', shadow: false });
@@ -145,7 +151,7 @@ export function build(K, { lod }) {
     { const z0 = PR + CW - 0.05, rp = [[0, CH + 0.006, z0], [0, 0.082, PR + CW + 0.06], [0, 0.072, PR + CW + 0.14], [0.01, 0.012, PR + CW + 0.22], [-0.01, 0.01, PR + CW + 0.42]];
       const RB = new C.Batch(K); RB.add(C.strip(K, rp, (t) => 0.17 - 0.02 * t, { side: [1, 0, 0], normal: [0, 1, 0], steps: L(10, 5, 3), cols: L(3, 2, 1) }), M.dye('cloth', [2, 3]), {}); RB.flush({ bone: 'coping', label: 'runner', unless: 'd60' }); }
   }
-  K.light({ bone: 'water', pos: [0, 0.08, 0], color: 0x9cc4ff, size: 1.2, day: 0, night: 0.1 });
+  K.light({ bone: 'water', pos: [0, 0.08, 0], color: 0xc0d4ea, size: 1.2, day: 0, night: 0.16 });   // [n-fx] (a soft moonlit glow, less blue)
   K.light({ bone: 'water', pos: [0, 0.3, 0], color: 0xc8e0ff, size: 1.6, day: 0.4, night: 1.0, when: 'work' });
   K.light({ bone: 'water', pos: [0, 0.4, 0], color: 0x9cc4ff, size: 0, range: 2.0, day: 0, night: 0.2, real: true });
 

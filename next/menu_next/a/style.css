@@ -32,7 +32,11 @@ body { font: 400 1rem/1.45 var(--sans); }
 body.ready .loading, body.uiup .loading { opacity: 0; pointer-events: none; } body.uiup .loading { transition: opacity 0.25s; }
 /* the still behind the interface while the scene is built (boot.js), faded out over the live picture */
 .stillbg.boot { z-index: 1; transition: opacity 0.9s; } .stillbg.boot.gone { opacity: 0; }
-.bootbar { position: fixed; left: 0; right: 0; bottom: 0; height: 2px; z-index: 3; pointer-events: none; transition: opacity 0.6s; } .bootbar i { display: block; height: 100%; width: 0; background: var(--acc, #c9a45c); opacity: 0.55; transition: width 0.4s; }
+.bootbar { position: fixed; left: 0; right: 0; bottom: 0; height: 3px; z-index: 3; pointer-events: none; background: rgba(8, 8, 12, 0.4); transition: opacity 0.8s; }
+.bootbar i { display: block; height: 100%; width: 0; background: var(--acc, #c9a45c); opacity: 0.9; transition: width 0.3s linear; box-shadow: 0 0 6px var(--acc, #c9a45c); }
+/* (the loading bar's words: what is being made and how far, at the window's foot on the right, out of the column's way) */
+.bootbar b { position: absolute; right: 1.3rem; bottom: 0.75rem; font: 600 0.74rem/1 "Fira Sans Condensed", "Fira Sans", sans-serif; letter-spacing: 0.11em; text-transform: uppercase;
+  color: rgba(238, 228, 208, 0.88); text-shadow: 0 1px 3px rgba(0, 0, 0, 0.7), 0 0 12px rgba(0, 0, 0, 0.5); white-space: nowrap; font-variant-numeric: tabular-nums; }
 body.live .bootbar, body.still .bootbar { opacity: 0; }
 button, input, select { font: inherit; color: inherit; }
 button { cursor: pointer; }
@@ -71,7 +75,7 @@ body[data-side="court"] .item.first:hover, body[data-side="court"] .item.first:f
   backdrop-filter: blur(14px) saturate(1.1); border: 1px solid var(--rule); border-radius: 0.4rem; visibility: hidden; opacity: 0; box-shadow: 0 1.2rem 4rem rgba(0, 0, 0, 0.4); }
 .panel.wide { bottom: var(--gap); width: min(66rem, calc(100vw - var(--rail) - 3 * var(--gap))); }
 .panel.narrow { width: min(36rem, calc(100vw - var(--rail) - 3 * var(--gap))); }
-.panel.list { bottom: var(--gap); width: min(31rem, calc(100vw - var(--rail) - 3 * var(--gap))); }
+.panel.list { bottom: var(--gap); width: min(31rem, 36vw, calc(100vw - var(--rail) - 3 * var(--gap))); }
 .ph { display: flex; align-items: center; justify-content: space-between; gap: 1rem; padding: 1.1rem 1.8rem 1rem; border-bottom: 1px solid var(--rule); }
 .ph h2 { font: italic 400 2.3rem/1.1 var(--serif); margin: 0; }
 .back { background: none; border: 1px solid transparent; border-radius: 0.3rem; color: var(--dim); font-size: 1.4rem; line-height: 1; padding: 0.4rem 0.6rem; } .back:hover { color: var(--txt); border-color: var(--rule); }
@@ -177,8 +181,19 @@ select { padding: 0.4rem 0.5rem; } select option { background: #1a1c22; } select
 .entry b { font-weight: 500; font-size: 1.02rem; } .entry span { color: var(--dim); font-size: 0.85rem; } .entry:hover { background: var(--ink2); }
 .entry.on { background: var(--acc2); box-shadow: inset 2px 0 0 var(--acc); }
 .basics p { font-size: 0.95rem; } .keys { display: grid; grid-template-columns: auto 1fr; gap: 0.3rem 1rem; font-size: 0.92rem; margin: 0; } .keys dt { color: var(--acc); font-weight: 500; } .keys dd { margin: 0; color: var(--dim); }
-.panel.codexcard { left: calc(var(--rail) + var(--gap)); right: auto; top: auto; bottom: var(--gap); width: min(32rem, calc(100vw - var(--rail) - 31rem - 4 * var(--gap))); max-height: 52vh; padding: 1.3rem 1.5rem; overflow: auto; scrollbar-width: thin; scrollbar-color: rgba(255, 255, 255, 0.2) transparent; }
-.panel.codexcard.empty { display: none; }
+/* the Codex's card: in the list's panel under the list (never over the scene), folding to its name line */
+.panel.codex .pb { min-height: 9rem; }
+.codexcard { position: relative; flex: 0 1 auto; max-height: 62%; overflow: auto; padding: 1rem 1.8rem 1.1rem; border-top: 1px solid var(--rule); background: rgba(0, 0, 0, 0.22); scrollbar-width: thin; scrollbar-color: rgba(255, 255, 255, 0.2) transparent; }
+.codexcard.empty { display: none; }
+.cfold { position: absolute; top: 0.8rem; right: 1.2rem; background: none; border: 1px solid transparent; border-radius: 0.3rem; color: var(--dim); padding: 0.35rem 0.45rem; line-height: 0; }
+.cfold svg { width: 0.9rem; height: 0.9rem; transition: transform 0.15s; } .cfold:hover { color: var(--txt); border-color: var(--rule); }
+body[data-page="codex"] canvas { cursor: grab; } body.turning canvas { cursor: grabbing; }
+.turnhint { position: absolute; bottom: 1.6rem; transform: translateX(-50%); padding: 0.4rem 0.9rem; border-radius: 1rem; background: rgba(11, 12, 17, 0.62); color: var(--dim); font-size: 0.85rem; pointer-events: none !important; white-space: nowrap; }
+.turngauge { position: absolute; bottom: 1.25rem; width: 7.5rem; height: 2px; transform: translateX(-50%); background: rgba(255, 255, 255, 0.16); border-radius: 1px; box-shadow: 0 0 0 0.4rem rgba(11, 12, 17, 0.62); pointer-events: none !important; opacity: 0; transition: opacity 0.6s; }
+.turngauge.on { opacity: 1; transition-duration: 0.15s; }
+.turngauge i { position: absolute; top: 0; bottom: 0; background: var(--dim); border-radius: 1px; }
+.turngauge b { position: absolute; top: -2px; width: 6px; height: 6px; margin-left: -3px; border-radius: 50%; background: var(--txt); }
+.codexcard.shut .cfold svg { transform: rotate(180deg); } .codexcard.shut .cb > :not(.eyebrow):not(h3) { display: none; } .codexcard.shut h3 { margin-bottom: 0; }
 .codexcard .eyebrow { display: flex; align-items: center; gap: 0.4rem; color: var(--acc); }
 .codexcard h3 { font: italic 400 2.1rem/1.1 var(--serif); margin: 0.3rem 0 0.15rem; } .codexcard .role { color: var(--acc); margin: 0 0 0.9rem; }
 .stats { display: grid; grid-template-columns: repeat(4, 1fr); gap: 0.6rem 0.5rem; margin: 0 0 0.9rem; padding: 0.8rem 0; border-top: 1px solid var(--rule); border-bottom: 1px solid var(--rule); }
@@ -220,14 +235,20 @@ body.leaving #ui { opacity: 0; transition: opacity 0.2s; }
 .racts { display: flex; justify-content: space-between; gap: 0.7rem; }
 /* a short window: a slimmer column */
 @media (max-height: 700px) { .mark { margin-bottom: 1.4rem; } .item { padding: 0.55rem 1.3rem; } .item.first { margin-bottom: 0.5rem; } }
-/* a small window: the Codex's card kept short (no matches, the description to three lines), so the kind on show has
-   room above it; the full card from 1200 x 700 up */
+/* a small window: the Codex's card a little tighter, the faction's description to two lines, so the list keeps room */
 @media (max-width: 1199px), (max-height: 699px) {
-  .panel.codexcard { max-height: 40vh; padding: 0.9rem 1.1rem; }
+  .codexcard { padding: 0.8rem 1.2rem 0.9rem; } .cfold { right: 0.8rem; }
   .codexcard h3 { font-size: 1.6rem; } .codexcard .role { margin-bottom: 0.5rem; }
   .codexcard .stats { gap: 0.35rem 0.4rem; margin-bottom: 0.5rem; padding: 0.5rem 0; } .codexcard .stats dd { font-size: 1rem; }
-  .codexcard .vs { display: none; }
-  .codexcard .desc { display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; margin: 0; }
+  .panel.codex .fdesc p { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+}
+/* a short window: the list keeps room for a few entries beside the card (the faction's description is in its tab's
+   name and the Basics; each entry one line; the tabs on one line) */
+@media (max-height: 760px) {
+  .panel.codex .fdesc { display: none; } .panel.codex .entry span { display: none; } .panel.codex .entry { padding: 0.35rem 0.7rem; }
+  .panel.codex .tabs { flex-wrap: nowrap; margin-bottom: 0.7rem; } .panel.codex .tabs button { padding: 0.4rem 0.45rem 0.5rem; font-size: 0.95rem; white-space: nowrap; }
+  .panel.codex .pb { padding-top: 1rem; padding-bottom: 0.6rem; } .codexcard { max-height: 56%; } .codexcard .role { margin-bottom: 0.4rem; }
+}
 }
 /* a window up to 860 px tall, or wider than 3:2 (the type grows with the window, so a 16:9 one is as short in it at any size): the lobbies' map list in three columns of small thumbnails (the chosen map is shown large
    beside it, with its whole name), so the panel fits without scrolling inside it down to 1280 x 720 */

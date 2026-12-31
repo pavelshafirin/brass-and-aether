@@ -42,23 +42,31 @@ export const FACES = {
   trim: { mo: 'trim', hair: [44, 32, 26] },
   ginger: { mo: 'trim', hair: [150, 84, 44], skin: [214, 162, 132], freckle: 1 },
   grey: { mo: 'walrus', beard: 0.7, hair: [148, 144, 138], skin: [196, 144, 114], lines: 1 },
+  // a woman's (the Field Surgeon's, 27 Dec: "make the surgeon female"): no stubble or jaw shadow, the hair drawn back from
+  // a centre parting over the ears and pinned up under the cap, darker lashes, the lips' colour fuller
+  lady: { mo: 'none', hair: [66, 42, 30], skin: [218, 166, 138], lady: 1 },
 };
 const KIND_FACE = { rifleman: 'moustache', flamer: 'shaven', rocketeer: 'trim', surgeon: 'moustache', sniper: 'beard', engineer: 'beard' };
 const SHELLS = ['ginger', 'grey'];
 // each man gets one face (rig.js variantGroups): his kind's own twice as often as each of the others
 export function variants(kind) { return SHELLS.map((s) => ({ name: 'face_' + s, group: 'face', weight: 1, none: 2 })); }
 export function face(p, n, f, cap = Y.cap) {
+  if (f.lady) return ladyFace(p, n, f, cap);
   const [x, y, z] = p, ax = Math.abs(x), up = n[1], skin = f.skin || COL.skin;
   let c = skin, shade = 0.93 + 0.1 * up + 0.04 * n[2];
   // warm cheeks and nose, the shaven jaw a shade cooler (or the stubble darker)
-  c = mix(c, [214, 132, 108], 0.35 * gs(Math.hypot(ax - 0.02, y - 0.556), 0.008) * (z > 0.02 ? 1 : 0));
+  c = mix(c, [214, 132, 108], (f.lady ? 0.3 : 0.35) * gs(Math.hypot(ax - 0.02, y - 0.556), 0.008) * (z > 0.02 ? 1 : 0));
   const jaw = sm((0.548 - y) / 0.008) * sm((ax - 0.012) / 0.01);
-  c = mix(c, f.stubble ? mul(f.hair, 1.6) : [176, 136, 120], (f.stubble ? f.stubble * 2 : 0.3) * jaw);
+  if (!f.lady) c = mix(c, f.stubble ? mul(f.hair, 1.6) : [176, 136, 120], (f.stubble ? f.stubble * 2 : 0.3) * jaw);
+  else shade *= 1 - 0.1 * jaw;                                    // [concord6] (hers: the jaw's line by a little shade)
   if (f.freckle) c = mix(c, [170, 96, 62], 0.35 * sm((noise(p, 1700) - 0.62) / 0.05) * gs(Math.hypot(ax - 0.016, y - 0.56), 0.012) * (z > 0.02 ? 1 : 0));
   // the hair, cropped: the back and the sides below the hat, short sideburns
   // (behind, the hairline rises from the nape toward the ears, so that it does not run down the side of the neck)
-  const hair = Math.max(sm((y - 0.565) / 0.006) * sm((0.02 - z) / 0.006), sm((-0.008 - z) / 0.008) * sm((y - 0.535 - 0.5 * Math.max(0, ax - 0.008)) / 0.005),
+  let hair = Math.max(sm((y - 0.565) / 0.006) * sm((0.02 - z) / 0.006), sm((-0.008 - z) / 0.008) * sm((y - 0.535 - 0.5 * Math.max(0, ax - 0.008)) / 0.005),
     sm((ax - 0.036) / 0.004) * sm((0.018 - z) / 0.004) * sm((z + 0.004) / 0.004) * sm((y - 0.553) / 0.004));
+  // (a woman's: drawn back from the brow under the cap's rim, parted in the middle, and over the tops of the ears)
+  if (f.lady) hair = Math.max(hair * sm((y - 0.548) / 0.004), sm((y - (cap - 0.013 + 0.004 * Math.min(1, ax / 0.03))) / 0.002) * (1 - 0.8 * gs(x, 0.0012) * sm((z - 0.02) / 0.004)),
+    sm((ax - 0.03) / 0.004) * sm((0.03 - z) / 0.004) * sm((y - 0.559) / 0.004));   // ([concord6] the lobes show under it)
   c = mix(c, mul(f.hair, 0.8 + 0.4 * noise(p, 900)), hair);
   // the hat's shadow, deepest right under its rim
   shade *= 1 - 0.42 * sm((y - (cap - 0.014)) / 0.014);
@@ -73,7 +81,7 @@ export function face(p, n, f, cap = Y.cap) {
     shade *= 1 + 0.06 * gs(ax - 0.018, 0.006) * gs(y - EY + 0.009, 0.003);
     shade *= 1 - 0.1 * gs(ax - 0.022, 0.006) * gs(y - NOSE + 0.006, 0.004);
     // the brow: a bar of the hair's colour, heavy at the inner end and tapering out, arched a little
-    const bu = clamp((dx + 0.007) / 0.017), by = dy - 0.0088 - 0.0012 * Math.sin(Math.PI * bu), bt = 0.0011 - 0.0005 * bu;
+    const bu = clamp((dx + 0.007) / 0.017), by = dy - 0.0088 - 0.0012 * Math.sin(Math.PI * bu), bt = (0.0011 - 0.0005 * bu) * (f.lady ? 0.85 : 1);
     const brow = sm((bt - Math.abs(by)) / 0.0005) * sm((0.0095 - Math.abs(dx - 0.001)) / 0.0015);
     c = mix(c, mul(f.hair, 0.7), 0.9 * brow);
     if (f.lines) shade *= 1 - 0.12 * gs(dy + 0.002, 0.003) * gs(dx - 0.008, 0.003);                        // crow's feet
@@ -82,10 +90,15 @@ export function face(p, n, f, cap = Y.cap) {
     c = mix(c, [232, 196, 170], 0.45 * gs(dy - 0.0029, 0.0006) * sm((0.0045 - Math.abs(dx)) / 0.0015));
     shade *= 1 - 0.08 * gs(dy + 0.003, 0.001) * gs(dx, 0.004);
     c = mix(c, COL.eye, 0.95 * sm((1 - e) / 0.22));
+    if (f.lady) c = mix(c, [40, 26, 22], 0.85 * gs(dy - 0.0019, 0.0007) * sm((0.0052 - Math.abs(dx + 0.0005)) / 0.0012));   // the lashes
+    // [concord6] hers, finer: the lid's crease over the eye, a lash flick at the outer corner
+    if (f.lady) { shade *= 1 - 0.16 * gs(dy - 0.0043 - 0.0006 * Math.cos(dx / 0.005), 0.0007) * gs(dx, 0.0045); c = mix(c, [40, 26, 22], 0.7 * gs(dx - 0.0052, 0.0009) * gs(dy - 0.0024 - 0.25 * (dx - 0.0045), 0.0006)); }
     c = mix(c, [230, 224, 214], 0.75 * sm((0.0006 - Math.hypot(dx + 0.0009, dy - 0.0005)) / 0.0003));       // catch-light
     // the nose: its shadow underneath, the far side of its bridge
     shade *= 1 - 0.3 * gs(ax, 0.008) * gs(y - NOSE + 0.0045, 0.0028);
     shade *= 1 - 0.15 * gs(ax - 0.007, 0.004) * sm((EY - 0.004 - y) / 0.006) * sm((y - NOSE) / 0.004);
+    // [concord6] hers: light down the bridge, the nostrils' wings
+    if (f.lady) { shade *= 1 + 0.09 * gs(x, 0.0022) * gs(y - 0.5655, 0.005); c = mix(c, [120, 70, 60], 0.45 * gs(ax - 0.0038, 0.0011) * gs(y - NOSE + 0.0033, 0.0009)); }
     // the beard, close and dark over the jaw and chin, its edge cut clean
     let mo = 0;
     if (f.beard) { const b = sm((NOSE - 0.006 - y) / 0.0012) * sm((z - 0.005) / 0.003) * (1 - gs(y - MOUTH + 0.001, 0.0016) * gs(ax, 0.008)); mo = Math.max(mo, f.beard * b); }
@@ -103,11 +116,125 @@ export function face(p, n, f, cap = Y.cap) {
     // the mouth: a dark line, a touch of colour on the lower lip, its shadow under it
     const mw = sm((0.0105 - ax) / 0.0025) * (1 - mo);
     c = mix(c, mul(COL.lip, 0.45), 0.85 * gs(y - MOUTH + 0.0004, 0.0007) * mw);
-    c = mix(c, [176, 104, 92], 0.35 * gs(y - MOUTH + 0.0018, 0.001) * sm((0.008 - ax) / 0.002) * (1 - mo));
+    c = mix(c, f.lady ? [184, 92, 88] : [176, 104, 92], (f.lady ? 0.6 : 0.35) * gs(y - MOUTH + 0.0018, 0.001) * sm((0.008 - ax) / 0.002) * (1 - mo));
     shade *= 1 - 0.15 * gs(y - MOUTH + 0.0045, 0.002) * gs(ax, 0.008) * (1 - mo);
+    // [concord6] hers: the upper lip's colour, a bow in the middle
+    if (f.lady) c = mix(c, [168, 82, 80], 0.5 * gs(y - MOUTH - 0.0011 + 0.0005 * gs(ax - 0.0025, 0.0015), 0.0008) * sm((0.0072 - ax) / 0.0018));
   }
   if (up < -0.3) shade *= 1 - 0.25 * sm((-0.3 - up) / 0.4);                                           // under the jaw
   return { c: mul(c, shade), team: 0, h: hair * 0.3 * (noise(p, 900) - 0.5) };
+}
+// A woman's face (the Field Surgeon's), painted for the face page of its own (skin_figure.js FACE PAGE: about 4,800
+// texels a tile across, 6,300 up; an eye some 40 by 16 texels) and modelled by her sculpt (models/surgeon.js FACE).
+// 30 Dec, the owner: "the face looks a bit too round and undetailed"; the earlier paint, made for the head's island,
+// was smudges at this size, and its shadow under the nose and round the mouth read as a moustache and stubble. So:
+// clean skin with gentle form shading only (the geometry and the sun do the rest; nothing dark under the nose or round
+// the mouth and chin), eyes with whites, an iris, a pupil and a catch-light under an upper lash line and a lid's
+// crease, slim arched brows, the nose drawn by light down its bridge and soft wings and nostrils, lips with their own
+// shape and colour, a blush along the cheekbone, and the hair drawn back from a centre parting over the tops of the
+// ears in strands with a sheen, up into the knot under the cap's back (a mesh, the model's).
+// Features are in base space about the landmarks; every edge is soft over a quarter of a texel's worth or more.
+const LIP = { s: 0.5505, u: 0.5532, l: 0.5476, w: 0.0088 };        // the lips' parting, upper and lower edges, half width
+export function ladyFace(p, n, f, cap = Y.cap) {
+  const [x, y, z] = p, ax = Math.abs(x), up = n[1], fr = sm((z - 0.006) / 0.012);   // fr: on the front of the head
+  // (the skin's paint depends on the place only, not on the normal: under the jaw the head's island holds the jaw's
+  //  underside and the neck behind it at the same texels, and a shade by the normal drew the one's edges on the other;
+  //  the light on the model shades the forms)
+  let c = f.skin || COL.skin, shade = 0.98;
+  // skin: a faint warmth and grain
+  c = mix(c, [226, 168, 144], 0.25 * (noise(p, 2600) - 0.5));
+  // under the jaw and the neck below it a little darker, by height (the jaw's underside and the neck share it)
+  shade *= 1 - 0.1 * sm((0.5365 - y) / 0.005);
+  // ---- form shading, soft and light
+  const sx = x >= 0 ? 1 : -1, dx = ax - EX, dy = y - EY;
+  shade *= 1 + 0.05 * gs(ax, 0.014) * gs(y - 0.5835, 0.005) * fr;                                 // the forehead's light
+  shade *= 1 - 0.09 * gs(dx + 0.0005, 0.0075) * gs(dy - 0.0028, 0.0032) * fr;                       // under the brow's ridge
+  shade *= 1 + 0.07 * gs(x, 0.0017) * band(y, 0.5605, 0.5712, 0.0025) * fr;                       // light down the nose's bridge
+  shade *= 1 + 0.05 * gs(Math.hypot(x, y - 0.5594), 0.0016) * fr;                                // its tip
+  shade *= 1 - 0.07 * gs(ax - 0.0056, 0.0022) * band(y, 0.5590, 0.5705, 0.002) * fr;              // its sides
+  shade *= 1 + 0.05 * gs(ax - 0.0195, 0.006) * gs(y - 0.5650, 0.0028) * fr;                       // the cheekbones' light
+  shade *= 1 - 0.05 * gs(ax - 0.0185, 0.006) * gs(y - 0.5555, 0.0035) * fr;                       // under them, a little
+  shade *= 1 - 0.07 * gs(x, 0.0055) * gs(y - 0.5459, 0.0011) * fr;                                // under the lower lip
+  shade *= 1 + 0.05 * gs(Math.hypot(x * 0.8, y - 0.5408), 0.0028) * fr;                            // the chin's light
+  // ---- the cheeks' colour along the cheekbone, rising toward the temple
+  c = mix(c, [228, 142, 128], 0.2 * gs(ax - 0.0195, 0.0065) * gs(y - 0.5605 - 0.35 * (ax - 0.0195), 0.0034) * fr);
+  // a touch of warmth on the nose's tip and the chin
+  c = mix(c, [224, 150, 130], 0.12 * (gs(Math.hypot(x, y - 0.5592), 0.002) + gs(Math.hypot(x, y - 0.5405), 0.0028)) * fr);
+  // ---- the eye (each side): an almond tilted up a little to its outer corner, the white, the iris and pupil with a
+  // catch-light, the upper lid's lash line with a flick out at the corner, its crease above, the lower lid's rim
+  const EW = 0.0044, ty = dy - 0.045 * dx, q = clamp(1 - (dx / EW) ** 2);
+  const yU = 0.0019 * Math.pow(clamp(1 - ((dx + 0.0006) / (EW + 0.0006)) ** 2), 0.7), yL = -0.0013 * Math.pow(clamp(1 - ((dx - 0.0005) / (EW + 0.0005)) ** 2), 0.9);
+  if (z > 0.012 && Math.abs(dx) < 0.0095 && dy > -0.006 && dy < 0.0095) {
+    c = mix(c, [206, 148, 128], 0.18 * band(ty, yU, yU + 0.0013, 0.0004) * sm((EW + 0.0006 - Math.abs(dx)) / 0.0012));   // the lid, warmer
+    shade *= 1 - 0.13 * gs(ty - yU - 0.0014 - 0.0002 * q, 0.00032) * sm((EW + 0.0004 - Math.abs(dx)) / 0.0012);       // its crease
+    shade *= 1 - 0.05 * gs(ty - yL + 0.0012, 0.0008) * gs(dx, 0.004);                                                    // under the eye
+    const inE = sm((yU - ty) / 0.00022) * sm((ty - yL) / 0.00022) * sm((EW - Math.abs(dx)) / 0.0003);
+    if (inE > 0) {
+      // the white, darker toward its corners and under the lid's shadow; the iris (hazel, its rim darker, streaked),
+      // the pupil, the catch-light from above toward the light (the same side on both eyes)
+      let e = mul([234, 228, 222], (0.78 + 0.22 * gs(dx, 0.0032)) * (1 - 0.28 * sm((ty - yU + 0.0008) / 0.0007)));
+      const ix = dx - 0.0001, iy = dy - 0.0001, r = Math.hypot(ix, iy);
+      if (r < 0.0021) {
+        const a = Math.atan2(iy, ix), st = 0.8 + 0.35 * noise([Math.cos(a) * 9, Math.sin(a) * 9, r * 900], 1);
+        let ir = mul(mix([104, 84, 56], [70, 82, 60], sm((r - 0.0006) / 0.001)), st);
+        ir = mix(ir, [44, 32, 26], sm((r - 0.0013) / 0.0004));                                            // the rim
+        ir = mul(ir, 1 - 0.3 * sm((ty - yU + 0.0009) / 0.0008));                                           // the lid's shadow
+        ir = mix(ir, [14, 11, 11], sm((0.00068 - r) / 0.00015));                                           // the pupil
+        e = mix(e, ir, sm((0.00172 - r) / 0.00018));
+      }
+      e = mix(e, [250, 248, 244], sm((0.00032 - Math.hypot(x - sx * EX + 0.0006, iy - 0.0006)) / 0.00012));   // catch-light
+      c = mix(c, e, inE); shade = mix([shade, 0, 0], [1, 0, 0], inE)[0];
+    }
+    // the lashes on the upper lid's edge, fuller outward, a flick out at the corner; the lower lid's rim and lashes
+    const lw = 0.0002 + 0.00016 * sm((dx + 0.001) / 0.004);
+    const lash = Math.max(gs(ty - yU - 0.00008, lw) * sm((EW + 0.0002 - Math.abs(dx)) / 0.0003),
+      gs(ty - 0.00045 - 0.55 * (dx - EW + 0.0004), 0.00022) * band(dx, EW - 0.0006, EW + 0.0014, 0.0003));
+    c = mix(c, [34, 24, 22], 0.92 * lash);
+    c = mix(c, [214, 158, 148], 0.35 * gs(ty - yL + 0.00012, 0.00014) * sm((EW - Math.abs(dx)) / 0.0006));
+    c = mix(c, [96, 70, 62], 0.35 * gs(ty - yL + 0.0003, 0.00016) * sm((EW - 0.0008 - Math.abs(dx - 0.0008)) / 0.0008));
+    c = mix(c, [214, 128, 122], 0.45 * gs(Math.hypot(dx + EW - 0.0003, ty + 0.0002), 0.00035));            // the inner corner
+    // the brow: slim, from a rounded inner end rising to an arch two thirds out, then tapering down
+    const bu = (dx + 0.0062) / 0.0142, rise = bu < 0.64 ? sm(bu / 0.64) : 1 - 0.75 * sm((bu - 0.64) / 0.36);
+    const yB = 0.0062 + 0.0018 * rise - 0.0002 * dx / 0.005, bt = 0.00058 * (1 - bu) + 0.0003 * bu;
+    const brow = sm((bt - Math.abs(dy - yB)) / 0.00016) * sm(bu / 0.07) * sm((1 - bu) / 0.1);
+    c = mix(c, mul(f.hair, 0.95 + 0.3 * noise([dx * 9000 + dy * 3000, dy * 1500, 2], 1)), 0.88 * brow);
+  }
+  // ---- the nose's wings and nostrils: a soft crease round each wing, the nostrils small and soft
+  shade *= 1 - 0.1 * gs(Math.hypot(ax - 0.0046, (y - 0.5574) * 1.25) - 0.0025, 0.0004) * sm((ax - 0.0036) / 0.001) * sm((y - 0.5552) / 0.001) * fr;
+  c = mix(c, [132, 80, 72], 0.4 * gs(Math.hypot((ax - 0.0031) / 1.4, y - 0.5562), 0.00036) * fr);
+  // ---- the lips: the upper with its bow, the lower fuller and lighter, the parting a fine line, corners lifted a little
+  const lu = clamp(ax / LIP.w), ys = LIP.s + 0.00035 * lu * lu;
+  const yu = LIP.u + 0.0003 * gs(ax - 0.0022, 0.0014) - 0.0004 * gs(ax, 0.0008) - 0.0022 * Math.pow(lu, 2.5), yl = LIP.l + 0.0026 * Math.pow(clamp(ax / (LIP.w - 0.0008)), 2.4);
+  const edge = sm((LIP.w - ax) / 0.0006) * fr;
+  const upL = sm((yu - y) / 0.00022) * sm((y - ys) / 0.00012) * edge, loL = sm((ys - y) / 0.00012) * sm((y - yl) / 0.00025) * edge;
+  if (upL + loL > 0) {
+    c = mix(c, mix([184, 98, 98], [170, 88, 90], sm((y - ys) / 0.0012)), 0.8 * upL);
+    c = mix(c, mul([200, 112, 108], 1 + 0.12 * gs(Math.hypot(x * 0.5, y - LIP.l - 0.0012), 0.0008)), 0.8 * loL);
+  }
+  shade *= 1 + 0.06 * gs(y - yu - 0.0003, 0.0003) * edge * sm((0.0045 - ax) / 0.001);                   // the upper lip's edge catches light
+  c = mix(c, [112, 58, 58], 0.75 * gs(y - ys, 0.00016) * sm((LIP.w + 0.0002 - ax) / 0.0005) * fr);           // the parting
+  shade *= 1 - 0.08 * gs(Math.hypot(ax - LIP.w - 0.0002, y - ys - 0.0001), 0.0006) * fr;                 // the corners
+  // ---- the ears: a little warmer, the bowl darker
+  if (ax > 0.026 && z < 0.014) { c = mix(c, [222, 148, 132], 0.25); shade *= 1 - 0.14 * gs(Math.hypot(y - 0.566, z + 0.001), 0.0032) * sm((ax - 0.029) / 0.002); }
+  // ---- the hair: drawn back from a centre parting, lower at the temples and over the ears' tops, up from the nape at
+  // the back into the knot; strands follow the way it is combed, a sheen across them, the edge a little uneven
+  const yH = 0.5866 - 0.0032 * sm(ax / 0.012) - 0.0075 * sm((ax - 0.011) / 0.015);
+  const yN = 0.5465 + 0.45 * Math.max(0, ax - 0.006), back = sm((-0.002 - z) / 0.008);
+  const wisp = 0.0005 * (noise([ax * 2400, z * 2400, 5], 1) - 0.5);
+  const hair = sm((y - (yH + (yN - yH) * back) - wisp) / 0.00045);
+  if (hair > 0) {
+    const sAcross = (y - yH) * (1 - back) + ax * 0.6 * back;
+    const n1 = noise([sAcross * 5200, (ax + z) * 380, 0.5], 1), n2 = noise([sAcross * 14000, (ax + z) * 900, 9.5], 1);
+    const st = 0.8 + 0.2 * n1 + 0.32 * (n2 - 0.5);
+    let hc = mul(f.hair, st);
+    hc = mix(hc, [158, 118, 88], 0.4 * gs(up - 0.45, 0.22) * (0.4 + 0.6 * n1));                           // the sheen
+    const part = gs(x, 0.00045) * sm((z - 0.006) / 0.004) * sm((y - yH - 0.0006) / 0.0004);              // the parting
+    hc = mix(hc, [176, 128, 108], 0.85 * part);
+    c = mix(c, hc, hair);
+  }
+  // the cap's shadow on the forehead and the hair, close under its rim
+  shade *= 1 - 0.22 * sm((y - (cap - 0.007)) / 0.007);
+  return { c: mul(c, shade), team: 0, h: hair * 0.4 * (noise([(y - yH) * 2600, ax * 120, 0.5], 1) - 0.5) + 0.15 * (upL + loL) };
 }
 // the shells: the front of the face (brow to chin, the jaw's sides) a hair above the skin, shown by their variant bit
 export function faces(K, FG, lod, kind, cap = Y.cap) {
@@ -248,8 +375,9 @@ function peak(THREE, R, y0, sg, depth = 0.026, droop = 0.45, g = 1.06, w = 0.95)
 const put = (K, geo, mat) => K.mesh(geo, mat, { bone: 'head', space: 'model', pos: [0, 0, 0], label: 'hat' });
 // the kepi: its band on the skull at the cap line (no gap, no hair under the front), the crown leaning forward, the
 // peak over the eyes, a brass badge
+// o.low: the Rifleman's, a low forage cap, its crown just clearing the head (30 Dec: an ordinary soldier, no tall hat)
 export function kepi(K, FG, lod, o = {}) {
-  const THREE = K.THREE, M = K.M, R = headRing(FG, o.line || Y.cap), sg = lod === 0 ? 16 : lod === 1 ? 9 : 5, b0 = R.y - 0.003, bh = 0.017, ch = R.top - b0 + 0.014;
+  const THREE = K.THREE, M = K.M, R = headRing(FG, o.line || Y.cap), sg = lod === 0 ? 16 : lod === 1 ? 9 : 5, b0 = R.y - 0.003, bh = o.low ? 0.014 : 0.017, ch = R.top - b0 + (o.low ? 0.006 : 0.014);
   put(K, tube(THREE, R, b0, [[0, 1, 0], [bh, 1, 0]], false, sg), M.cloth({ team: 1, rough: 0.85 }));
   put(K, tube(THREE, R, b0, [[bh - 0.001, 0.99, 0], [ch, 0.92, 0.012]], true, sg), M.cloth(o.crown || 0x1b2238, { rough: 0.9 }));
   put(K, peak(THREE, R, b0 + 0.002, sg), M.custom({ name: 'kepi.peak', color: 0x111111, rough: 0.35 }));
@@ -293,11 +421,15 @@ export function figure(kind, DR, o = {}) {
     preset: Object.assign({ preset: kind, h: H0.h * 1.04, head: H0.head * 1.22, leg: H0.leg * 0.95, shoulder: (H0.shoulder || 1) * 1.08, stance: 1.15 }, o.preset || {}),
     girth: Object.assign({ uarm_L: 1.4, uarm_R: 1.4, farm_L: 1.34, farm_R: 1.34, thigh_L: 1.38, thigh_R: 1.38, shin_L: 1.34, shin_R: 1.34, pelvis: 1.18, spine: 1.24, chest: 1.2, neck: 1.2 }, o.girth || {}),
     scale: { head: { s: 1.3 }, hand_L: { s: 1.2 }, hand_R: { s: 1.2 }, foot_L: { a: 1.15, c: 1.2, t: [0, 0.004, 0] }, foot_R: { a: 1.15, c: 1.2, t: [0, 0.004, 0] }, toe_L: { c: 1.2, t: [0, 0.004, 0.006] }, toe_R: { c: 1.2, t: [0, 0.004, 0.006] } },
-    swell: DR.swell, fist: 1, cloth: DR.cloth,
+    swell: DR.swell, fist: 1, cloth: DR.cloth, build: o.build,
+    fey: o.fey, sculpt: o.sculpt, headRes: o.headRes,          // [concord6] a face's own modelling (the Surgeon's)
+    facePage: o.facePage,                                        // the face on a page of its own at LOD 0 (skin_figure.js FACE PAGE)
   });
 }
 // L1's flat black: every material the build asks for from here on
-export function outline(K) { const M0 = K.M, black = () => M0.custom({ name: 'outline', color: 0x050505, rough: 1 }); K.M = new Proxy(M0, { get: (t, k) => (typeof t[k] === 'function' ? black : t[k]) }); }
+// ([court6] mark: the capes (court_hunt.js hunterCape) in flat magenta on the black figure, for measuring how much of
+// the shoulders they cover: viewer.html opts={"outline":2})
+export function outline(K, mark = false) { const M0 = K.M, black = () => M0.custom({ name: 'outline', color: 0x050505, rough: 1 }); K.M = new Proxy(M0, { get: (t, k) => (typeof t[k] === 'function' ? black : t[k]) }); if (mark) K._capeMark = M0.custom({ name: 'capemark', color: 0xff00ff, rough: 1 }); }
 
 // Skirts that move (coats, robes: the rig's skirt bones). humanoid.js sets each panel from where the thigh behind it
 // points now, so a skirt swung as one stiff bell with the legs. Here each panel is moved late, toward where the rig had

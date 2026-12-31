@@ -5,10 +5,14 @@
 // weapon: a bundle of long pale quills banded dark, their vanes in the owner's colour, cocked at the sky; the bundle
 // leans toward its target (the aim channel), a volley looses the outer quills and they grow back. Its eyes are owls:
 // a colony nests in knot-holes up the trunk, their eyes catching the light (the detector's read). The Court's
-// watchers keep a small lookout lashed at mid-height on the front, reached by a pole ladder, a worn cloth in the
-// owner's colour over its rail, a bow and quiver hung there for scale. Roots grip the earth round its foot.
-// Damage: 20% the cloth torn; 35% a branch down, the ladder broken; 60% the lookout collapsed, quills snapped, the
-// pine leans; 85% the crown charred, embers, smoke.
+// watchers mark it at mid-height on the front: a cord lashed round the trunk with a worn cloth in the owner's colour
+// hung from it, pegs in the bark with a bow and quiver for scale, an owl on a branch stub. Roots grip the earth round
+// its foot. Damage: 20% the cloth torn; 35% a branch down; 60% the lashing gone, quills snapped, the pine leans; 85%
+// the crown charred, embers, smoke.
+// Seen on the Bloom (30 Dec, the owner: Quillspires "blend in with bloom ... and have little team color"): the trunk
+// is a pale silver-grey, a ring of pale fieldstones stands round its foot, two broad bands of the owner's colour are
+// painted round the bare trunk where the eye finds it from the game camera, and a lamp in the owner's hue burns among
+// the quills (the watchers' signal, brighter at night).
 import * as C from '../parts/court.js';
 
 const D = (name, lo, hi = 1) => ({ name, damage: [lo, hi] });
@@ -31,7 +35,8 @@ const TOP = 2.3;                                    // the trunk's top, where th
 const trunkAt = (y) => [0.015 * Math.sin(y * 2.1), y, -0.01 * Math.sin(y * 1.3)];
 const trunkR = (t) => lerp(0.15, 0.05, Math.pow(t, 0.9)) * (1 + smooth((0.08 - t) / 0.08) * 0.5);
 const WHORL = [1.12, 1.38, 1.62, 1.84, 2.03, 2.19];  // whorl heights
-const OWLS = [[0.72, 1.35, false], [1.02, 2.5, false], [0.88, -0.6, true], [1.28, 0.5, false]];   // y, heading, an owl in it (the other perches on the lookout's rail)
+const OWLS = [[0.72, 1.35, false], [1.02, 2.5, false], [0.88, -0.6, true], [1.28, 0.5, false]];   // y, heading, an owl in it (the other perches on a branch stub)
+const OWL1R = 0.21;                                 // how far out from the trunk's axis the perched owl sits
 const NQ = 24, NOUT = 8;                            // quills; the outer ones loosed in a volley
 
 export function build(K, { lod }) {
@@ -44,14 +49,14 @@ export function build(K, { lod }) {
   K.bone('cock', { parent: 'aim', rot: [-0.3, 0, 0] });
   for (let i = 0; i < NOUT; i++) K.bone('q' + i, { parent: 'cock' });
   K.bone('lookout', { parent: 'tree' });
-  // the owl in its knot-hole, and the one perched on the lookout's rail (each bone at its bird, so it turns its head)
+  // the owl in its knot-hole, and the one perched on a branch stub on the front (each bone at its bird, so it turns its head)
   { const [y, a] = OWLS[2], c = trunkAt(y), r = trunkR(y / TOP) + 0.02; K.bone('owl0', { parent: 'tree', pos: [c[0] + Math.cos(a) * r, y, c[2] + Math.sin(a) * r], rot: [0, -a + PI / 2, 0] }); }
-  { const c = trunkAt(0.98), a = lerp(PI / 2 - 0.95, PI / 2 + 0.95, 5 / 6); K.bone('owl1', { parent: 'tree', pos: [c[0] + Math.cos(a) * 0.38, 0.98 + 0.26 + 0.005, c[2] + Math.sin(a) * 0.38], rot: [0, 0.4, 0] }); }
+  { const c = trunkAt(0.98), a = lerp(PI / 2 - 0.95, PI / 2 + 0.95, 5 / 6); K.bone('owl1', { parent: 'tree', pos: [c[0] + Math.cos(a) * OWL1R, 0.98 + 0.26 + 0.005, c[2] + Math.sin(a) * OWL1R], rot: [0, 0.4, 0] }); }
   const growth = C.growthCocoon(K, { w: 1.3, d: 1.2, h: 0.8, roots: L(8, 5, 0), seed: 503, lod: Math.min(2, lod + 1) }).growth;
 
   // ---- the trunk: straight and grey, wrinkled bark, flaring into roots that grip the ground
   const tpts = []; for (let i = 0; i <= 6; i++) tpts.push(trunkAt(-0.03 + (TOP + 0.08) * i / 6));
-  C.barkLimb(K, { bone: 'tree', path: tpts, r: (t) => trunkR(t), species: 'oak', knots: 0, burls: 0, moss: 0.2, lichen: 0.6, seed: 505, lod: lod, unless: 'd85' });
+  C.barkLimb(K, { bone: 'tree', path: tpts, r: (t) => trunkR(t), species: 'silver', knots: 0, burls: 0, moss: 0.1, lichen: 0.6, seed: 505, lod: lod, unless: 'd85' });
   C.barkLimb(K, { bone: 'tree', path: tpts, r: (t) => trunkR(t), species: 'dead', knots: 0, burls: 0, moss: 0, lichen: 0, seed: 505, lod: lod, bit: 'd85' });
   [0.4, 1.6, 2.8, 4.0, 5.2].slice(0, L(5, 3, 2)).forEach((a, i) => {
     const s = [Math.cos(a), Math.sin(a)], l = 0.38 + C.hash(i, 3) * 0.18;
@@ -144,29 +149,21 @@ export function build(K, { lod }) {
     HB.flush({ bone: 'tree', label: 'knot-holes' });
   }
 
-  // ---- the lookout: a half-ring deck of split poles lashed to the trunk at 1.0 on the front, a rail with the
-  // owner's cloth over it, a bow and quiver hung there; a pole ladder down to the ground
+  // ---- the watchers' marks on the trunk at mid-height on the front (27 Dec, the owner: "remove ladder from
+  // quillspire": the pole ladder went, and with it the lookout deck and rail it led to, which would have stood out of
+  // reach): a lashing of cord twice round the trunk with the owner's cloth hung from it, two pegs driven into the bark
+  // (a bow and quiver hung on one), and a broken branch stub where an owl keeps watch
   const cloth = [];
   {
-    const LB = new C.Batch(K), wood = C.col(K, C.CPAL.withy), Y = 0.98, c = trunkAt(Y), r0 = 0.12, r1 = 0.4, a0 = PI / 2 - 0.95, a1 = PI / 2 + 0.95;
-    for (let i = 0; i < L(9, 5, 3); i++) { const a = lerp(a0, a1, i / (L(9, 5, 3) - 1)); LB.add(C.sweep(K, [[c[0] + Math.cos(a) * r0, Y, c[2] + Math.sin(a) * r0], [c[0] + Math.cos(a) * r1, Y, c[2] + Math.sin(a) * r1]], 0.018, { seg: L(5, 4, 3), steps: 2 }), M.wood(), { color: wood.clone().multiplyScalar(0.85 + C.hash(i, 9) * 0.3) }); }
-    // bearers: two braces from the trunk under the deck
-    if (lod < 2) for (const s of [-1, 1]) { const a = PI / 2 + s * 0.6; LB.add(C.sweep(K, [[c[0] + Math.cos(a) * 0.1, Y - 0.32, c[2] + Math.sin(a) * 0.1], [c[0] + Math.cos(a) * 0.34, Y - 0.02, c[2] + Math.sin(a) * 0.34]], 0.016, { seg: 4, steps: 2 }), M.wood(), { color: wood }); }
-    // the rail: posts and a top pole round the deck's edge
-    const rail = []; for (let i = 0; i <= 6; i++) { const a = lerp(a0, a1, i / 6); rail.push([c[0] + Math.cos(a) * (r1 - 0.02), Y + 0.26, c[2] + Math.sin(a) * (r1 - 0.02)]); }
-    for (let i = 0; i <= 6; i += L(2, 3, 6)) { const p = rail[i]; LB.add(C.sweep(K, [[p[0], Y, p[2]], p], 0.012, { seg: 4, steps: 1 }), M.wood(), { color: wood }); }
-    LB.add(C.sweep(K, rail, 0.011, { seg: L(5, 4, 3), steps: L(12, 6, 3) }), M.wood(), { color: wood });
-    if (lod < 2) for (let i = 0; i < L(4, 2); i++) { const p = rail[1 + i]; LB.add(new T.TorusGeometry(0.016, 0.005, 3, 6), M.cord(), { pos: [p[0], Y + 0.02, p[2]], rot: [PI / 2, 0, 0], color: C.col(K, C.CPAL.cord) }); }
-    // the ladder: two poles from the ground to the deck's edge, rungs lashed across
-    const lx = 0.14, lz0 = 0.72, lz1 = c[2] + 0.38;
-    for (const s of [-1, 1]) LB.add(C.sweep(K, [[s * lx, -0.01, lz0], [s * lx * 0.8, Y + 0.12, lz1]], 0.014, { seg: 4, steps: 2 }), M.wood(), { color: wood });
-    for (let i = 1; i <= L(6, 4, 2); i++) { const t = i / (L(6, 4, 2) + 1), y = lerp(-0.01, Y + 0.12, t), z = lerp(lz0, lz1, t); LB.add(C.sweep(K, [[-lx * (1 - 0.2 * t), y, z], [lx * (1 - 0.2 * t), y, z]], 0.009, { seg: 3, steps: 1 }), M.wood(), { color: wood }); }
+    const LB = new C.Batch(K), wood = C.col(K, C.CPAL.withy), Y = 0.98, c = trunkAt(Y + 0.26), tr = trunkR((Y + 0.26) / TOP), rr = tr + 0.03, a0 = PI / 2 - 0.95, a1 = PI / 2 + 0.95;
+    // (where the old rail's posts stood: the cloth, the peg and the owl keep their places round the trunk)
+    const rail = []; for (let i = 0; i <= 6; i++) { const a = lerp(a0, a1, i / 6); rail.push([c[0] + Math.cos(a) * rr, Y + 0.26, c[2] + Math.sin(a) * rr]); }
+    for (const dy of [0, 0.035]) LB.add(new T.TorusGeometry(tr + 0.004, 0.007, 3, L(14, 9, 6)), M.cord(), { pos: [c[0], Y + 0.25 + dy, c[2]], rot: [PI / 2, 0, 0], color: C.col(K, C.CPAL.cord) });
+    // the pegs: one under the bow and quiver, one bare
+    for (const i of [1, 4]) { const p = rail[i], q = [c[0] + (p[0] - c[0]) * 0.6, p[1] - 0.02, c[2] + (p[2] - c[2]) * 0.6]; LB.add(C.sweep(K, [q, [p[0] + (p[0] - c[0]) * 0.4, p[1], p[2] + (p[2] - c[2]) * 0.4]], 0.012, { seg: 4, steps: 1 }), M.wood(), { color: wood }); }
+    // the branch stub the owl sits on, out from the trunk under its perch
+    { const a = lerp(a0, a1, 5 / 6), q = [c[0] + Math.cos(a) * tr * 0.6, Y + 0.2, c[2] + Math.sin(a) * tr * 0.6]; LB.add(C.sweep(K, [q, [c[0] + Math.cos(a) * (OWL1R + 0.03), Y + 0.26, c[2] + Math.sin(a) * (OWL1R + 0.03)]], (t) => 0.028 - 0.01 * t, { seg: L(5, 4, 3), steps: 2 }), M.bark('oak'), { color: C.col(K, 0x8a8478) }); }
     LB.flush({ bone: 'lookout', label: 'lookout', unless: 'd60' });
-    // the collapsed lookout at 60%: the deck hanging, poles on the ground
-    const FB = new C.Batch(K);
-    for (let i = 0; i < 5; i++) { const a = lerp(a0, a1, i / 4), x = Math.cos(a) * 0.5 + 0.1 * C.hash(i, 3), z = Math.sin(a) * 0.5 + 0.05; FB.add(C.sweep(K, [[x - 0.12, 0.02, z], [x + 0.16, 0.03 + 0.03 * i, z + 0.08]], 0.017, { seg: 4, steps: 2 }), M.wood(), { color: wood.clone().multiplyScalar(0.7) }); }
-    FB.add(C.sweep(K, [[-0.14, 0.02, 0.8], [0.0, 0.03, 0.55]], 0.014, { seg: 4, steps: 2 }), M.wood(), { color: wood });
-    if (lod < 2) FB.flush({ bone: 'ground', label: 'fallen lookout', bit: 'd60' });
     // an owl perched in the open on the rail's right post, watching: the detector's sentry
     {
       const p = rail[5], OB = new C.Batch(K), eye = M.glow(0xffb83a, 0.2, 1.8, { color: 0x3a2008, rough: 0.2 }), brown = C.col(K, 0x7a6a58);
@@ -199,7 +196,23 @@ export function build(K, { lod }) {
     }
   }
 
-  // ---- ground: worn earth frayed into the grass, a trodden path to the ladder, stones, ferns, fallen spines
+  // ---- [n-fx] what makes it read on the Bloom: the ring of pale fieldstones, the painted bands, the lamp in the
+  // owner's hue among the quills
+  {
+    const RB = new C.Batch(K), ringM = K.M.custom({ name: 'quill.ringstone', color: 0xd2ccbe, rough: 0.9, flat: true, layer: 'rough', bump: 1 });
+    const nS = L(12, 5, 5);
+    for (let k = 0; k < nS; k++) { const a = k / nS * TAU + C.hash(k, 61) * 0.2, d = 0.72 + C.hash(k, 62) * 0.08, sz = 0.07 + C.hash(k, 63) * 0.04;
+      RB.add((lod < 2 ? new T.DodecahedronGeometry(sz, 0) : new T.OctahedronGeometry(sz, 0)).scale(1.3, 0.55, 1), ringM, { pos: [Math.cos(a) * d, sz * 0.18, Math.sin(a) * d], rot: [C.hash(k, 64) * 0.3, a, C.hash(k, 65) * 0.3], color: C.col(K, C.hash(k, 66) < 0.5 ? 0xffffff : 0xe2ddd2) }); }
+    RB.flush({ bone: 'ground', label: 'ring stones' });
+    const dyeM = M.dye('cloth', [2, 2], 1);
+    for (const [y0, hh] of [[0.62, 0.12], [0.84, 0.07]].slice(0, L(2, 2, 1))) {
+      const c = trunkAt(y0), r = trunkR(y0 / TOP) * 1.0 + 0.012;
+      K.mesh(new T.CylinderGeometry(r, r * 1.02, hh, L(16, 10, 6), 1, true), dyeM, { bone: 'tree', pos: [c[0], y0, c[2]], color: C.col(K, 0xffffff), label: 'painted band', unless: 'd60' });
+    }
+    K.light({ bone: 'cock', pos: [0, 0.18, 0], color: 0xffffff, team: true, size: 0.7, day: 0.3, night: 1.1, flicker: 0.15, unless: 'd85' });
+  }
+
+  // ---- ground: worn earth frayed into the grass, a trodden path to the trunk, stones, ferns, fallen spines
   C.groundPatch(K, { bone: 'ground', r: [0.7, 0.62], color: 0x9a8a6c, seed: 541, lod });
   C.groundTrail(K, { bone: 'ground', path: [[0, 0.55], [0.04, 0.78], [-0.02, 0.92]], w: (t) => 0.22 - 0.06 * t, color: 0x6a5840, seed: 543, lod });
   [[-0.55, 0.42, 0.13], [0.62, -0.25, 0.11], [-0.35, -0.6, 0.1]].slice(0, L(3, 2, 1)).forEach(([x, z, s], i) => C.fieldstone(K, { bone: 'ground', pos: [x, 0, z], size: [s * 1.3, s * 0.8, s], moss: 0.4, seed: 545 + i, lod: Math.min(2, lod + 1) }));

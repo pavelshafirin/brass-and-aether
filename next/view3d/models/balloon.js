@@ -1,7 +1,7 @@
 // Skywatch Aerostat (Brass Concord): an observation balloon made free. A pear-shaped envelope of twelve doped-canvas
 // gores (weathered, patched, the crown cap and a band in the owner's colour) in a diamond rope net gathered by load
-// lines to a brass ring; a wicker basket deep enough for the observer to stand in at his big brass telescope, which
-// sweeps the ground; a signal lamp that blinks; a little engine on the basket's back driving the pusher on its
+// lines to a brass ring; a wicker basket under a laced canvas hood (no figures: 30 Dec), its big brass telescope, which
+// sweeps the ground, coming up through a hatch ring; a signal lamp that blinks; a little engine on the basket's back driving the pusher on its
 // outrigger by a belt; the canvas rudder on its boom; and under the floor the rack of five claws that hold the Mites.
 // Built on the model contract (MODELS.md) with the Concord parts library. See roster/concord.md, "Skywatch Aerostat".
 //
@@ -117,7 +117,9 @@ export function build(K, { lod }) {
         const u = u0 + (u1 - u0) * i / rows, [r, y] = prof(u);
         for (let j = 0; j <= per; j++) { const v = j / per, th = th0 + (th1 - th0) * v, f = 1 + (L2 ? 0 : 0.03 * Math.sin(v * PI) * Math.sin(u * PI)); pos.push(Math.cos(th) * r * f, y, Math.sin(th) * r * f); }
       }
-      for (let i = 0; i < rows; i++) for (let j = 0; j < per; j++) { const a = i * (per + 1) + j, b = a + per + 1; idx.push(a, b, a + 1, b, b + 1, a + 1); }
+      // (wound so the outside faces out: wound the other way, the near half of the envelope was culled and its inside
+      // showed through, the owner's note 94: 'the front side on the transport and the spotter')
+      for (let i = 0; i < rows; i++) for (let j = 0; j < per; j++) { const a = i * (per + 1) + j, b = a + per + 1; idx.push(a, a + 1, b, b, a + 1, b + 1); }
       const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setIndex(idx); g.computeVertexNormals();
       E.add(g, mat, { uv: false });
     }
@@ -168,8 +170,20 @@ export function build(K, { lod }) {
   // the bench at the port rail where Mites are wound, a Mite on it with its key out
   Bk.add(C.cbox(K, 0.12, 0.02, 0.16, 0), m.oak, { pos: [-h + 0.08, by(RIM - 0.04), 0.1] });
   if (!L2) { Bk.add(C.cbox(K, 0.06, 0.045, 0.08, 0), mCase, { pos: [-h + 0.08, by(RIM), 0.1] }); Bk.add(K.cyl(0.004, 0.004, 0.05, 4), m.brass, { pos: [-h + 0.08, by(RIM), 0.02], rot: [PI / 2, 0, 0] }); }
-  // the observer, standing at the telescope, and the telescope on its pivot post (its objective an aether lens)
-  C.figCrew(K, 'observer', { name: 'obs', pose: 'hold' });
+  // (30 Dec, the owner: no figures on the machines) the basket covered: a laced canvas hood over it with a hatch ring
+  // where the telescope's post comes through, the instrument case at the front (a barometer's dial and a compass in
+  // its brass-bound lid), so the telescope is worked from inside and the basket does not read as left empty
+  Bk.add(C.cbox(K, BW - 0.01, 0.04, BW - 0.01, L0 ? 0.015 : 0), mCanvas2, { pos: [0, by(RIM + 0.025), 0] });
+  if (!L2) Bk.add(C.cbox(K, BW * 0.7, 0.03, BW * 0.7, L0 ? 0.012 : 0), mCanvas2, { pos: [0, by(RIM + 0.055), 0] });
+  if (L0) for (const sd of [-1, 1]) for (let k = -2; k <= 2; k++) { Bk.add(new THREE.BoxGeometry(0.006, 0.04, 0.006), mRope, { pos: [sd * (h - 0.002), by(RIM + 0.02), k * 0.08], uv: false }); Bk.add(new THREE.BoxGeometry(0.006, 0.04, 0.006), mRope, { pos: [k * 0.08, by(RIM + 0.02), sd * (h - 0.002)], uv: false }); }
+  if (!L2) Bk.add(K.cyl(0.045, 0.05, 0.03, seg(12, 6)), m.brass, { pos: [0.12, by(RIM + 0.07), 0.12] });
+  Bk.add(C.cbox(K, 0.1, 0.07, 0.08, L0 ? 0.006 : 0), mCase, { pos: [-0.08, by(RIM + 0.09), h - 0.06] });
+  if (!L2) {
+    Bk.add(K.cyl(0.026, 0.026, 0.008, seg(10, 6)), m.brass, { pos: [-0.08, by(RIM + 0.095), h - 0.018], rot: [PI / 2, 0, 0] });
+    Bk.add(K.cyl(0.02, 0.02, 0.004, seg(10, 6)), M.custom({ name: 'dial', color: 0xe8e0c8, rough: 0.5 }), { pos: [-0.08, by(RIM + 0.095), h - 0.013], rot: [PI / 2, 0, 0] });
+    Bk.add(K.cyl(0.022, 0.022, 0.012, seg(10, 6)), m.brass, { pos: [-0.08, by(RIM + 0.13), h - 0.06] });
+  }
+  // the telescope on its pivot post (its objective an aether lens)
   rod(Bk, [0.12, by(RIM - 0.02), 0.12], [0.12, by(RIM + 0.1), 0.12], 0.012, m.dark);
   const Sc = on('scope');
   Sc.add(K.cyl(0.03, 0.045, 0.44, seg(12, 5)), m.brass, { pos: [0, 0.01, 0.12], rot: [PI / 2 + 0.45, 0, 0] });

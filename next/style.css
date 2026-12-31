@@ -177,8 +177,8 @@ select.lvl { font-family: inherit; font-size: 14px; padding: 4px 6px; border-rad
 .qitem .bar { position: absolute; left: 0; bottom: 0; height: 4px; background: var(--brass-l); }
 .qitem:first-child { width: 52px; height: 52px; } .qitem:first-child canvas { width: 48px; height: 48px; }
 .multigrid { display: flex; flex-wrap: wrap; gap: 3px; align-content: flex-start; overflow: hidden; }
-.mcell { width: 40px; height: 40px; border: 1px solid #5b4318; border-radius: 5px; background: #0006; position: relative; cursor: pointer; }
-.mcell canvas { width: 38px; height: 38px; }
+.mcell { width: var(--mc, 40px); height: var(--mc, 40px); border: 1px solid #5b4318; border-radius: 5px; background: #0006; position: relative; cursor: pointer; }
+.mcell canvas { width: calc(var(--mc, 40px) - 2px); height: calc(var(--mc, 40px) - 2px); }
 .mcell .hp { position: absolute; left: 2px; right: 2px; bottom: 1px; height: 3px; }
 .desc { font-size: 13px; color: #b8a684; font-style: italic; }
 #pauseBanner { position: absolute; top: 34%; left: 50%; transform: translateX(-50%); font-family: "Cinzel"; font-weight: 900; font-size: 44px;
@@ -996,3 +996,31 @@ html[data-side="court"] #launch { --acc: #9fe2c0; --acc2: rgba(159, 226, 192, 0.
   #launch .lx-mdesc { display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
   #launch .lx-chat { padding-top: 0.5em; } #launch .lx-foot { margin-top: 0.6em; padding-top: 0.6em; }
 }
+
+/* the middle panel's tighter steps (game.js fitPanel): a crowded selection (a Brood Hollow with its queue and charges, a
+   description of three lines) is made to fit the deck's panel, not cut off at its bottom edge */
+#selinfo.fit1 { gap: 14px; }   /* [qa7] the frame's ring reaches 9 px past the portrait: 10 left the text touching it */
+#selinfo.fit1 .portrait { width: 72px; height: 72px; }
+#selinfo.fit1 .selname { font-size: 16px; }
+#selinfo.fit1 .hpbar { height: 8px; margin: 2px 0; }
+#selinfo.fit1 .selstats, #selinfo.fit1 .charges { margin: 2px 0; font-size: 13.5px; }
+#selinfo.fit1 .queue { margin-top: 3px; gap: 4px; }
+#selinfo.fit1 .qitem, #selinfo.fit1 .qitem:first-child { width: 36px; height: 36px; } #selinfo.fit1 .qitem canvas, #selinfo.fit1 .qitem:first-child canvas { width: 32px; height: 32px; }
+#selinfo.fit1 .desc { font-size: 12px; line-height: 1.25; }
+#selinfo.fit2 { gap: 13px; }   /* [qa7] (8 put the text over the ring) */
+#selinfo.fit2 .portrait { width: 56px; height: 56px; }
+#selinfo.fit2 .selname { font-size: 15px; }
+#selinfo.fit2 .hpbar { height: 6px; margin: 1px 0; }
+#selinfo.fit2 .selstats, #selinfo.fit2 .charges { margin: 1px 0; font-size: 12.5px; gap: 1px 10px; }
+#selinfo.fit2 .selstats .st i { font-size: 11px; }
+#selinfo.fit2 .queue { margin-top: 2px; gap: 3px; }
+#selinfo.fit2 .qitem, #selinfo.fit2 .qitem:first-child { width: 30px; height: 30px; } #selinfo.fit2 .qitem canvas, #selinfo.fit2 .qitem:first-child canvas { width: 26px; height: 26px; }
+#selinfo.fit2 .desc, #selinfo.fit3 .desc { font-size: 11.5px; line-height: 1.2; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden; }
+#selinfo.fit3 .portrait { width: 44px; height: 44px; }
+#selinfo.fit3 .selname { font-size: 14px; }
+#selinfo.fit3 .hpbar { height: 5px; margin: 1px 0; }
+#selinfo.fit3 .selstats, #selinfo.fit3 .charges { margin: 0; font-size: 12px; gap: 0 9px; }
+#selinfo.fit3 .selstats .st i { font-size: 10.5px; }
+#selinfo.fit3 .queue { margin-top: 1px; gap: 2px; }
+#selinfo.fit3 .qitem, #selinfo.fit3 .qitem:first-child { width: 26px; height: 26px; } #selinfo.fit3 .qitem canvas, #selinfo.fit3 .qitem:first-child canvas { width: 22px; height: 22px; }
+#selinfo.fit3 .desc { -webkit-line-clamp: 1; line-clamp: 1; }

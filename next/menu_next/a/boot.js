@@ -5,6 +5,8 @@
 // api.codex, ...) are quiet stand-ins until main.js puts its own in their place (window.MENU_BOOT.api).
 import { makeUI } from './ui.js';
 const qs = new URLSearchParams(location.search);
+// (?links: every program's compile and link timed, linkwatch.js, before anything can make one)
+if (qs.has('links')) await import('./linkwatch.js');
 window.ERR = null;
 addEventListener('error', (e) => { window.ERR = String(e.message) + ' @' + (e.filename || '').split('/').pop() + ':' + e.lineno; });
 addEventListener('unhandledrejection', (e) => { window.ERR = String(e.reason && e.reason.stack || e.reason); });
@@ -23,6 +25,26 @@ const hourNow = () => { const t = qs.get('time'); if (HOURS.includes(t)) return 
 const Q0 = qs.get('q') || (() => { try { return JSON.parse(localStorage.getItem('ba_menu_next') || '{}').q; } catch (e) { return null; } })();
 const Q = ['low', 'medium'].includes(Q0) ? Q0 : 'high';
 const gl2 = (() => { if (qs.get('nogl')) return false; try { return !!document.createElement('canvas').getContext('webgl2'); } catch (e) { return false; } })();
+// The kit's big programs compiled first in a worker (warmworker.js) while the scene is built: on a first visit each one
+// held the page still for two to six seconds when main.js compiled it; after the worker the page's own compile of it
+// takes a fraction of that. Firefox links every context's programs one after another, so anything of the page's that
+// waits on the graphics card meanwhile waits for the worker's link in hand: main.js starts the worker (warm.start)
+// as soon as its renderer is made, keeps the textures it paints on the card for later (bake.js deferBakes), and waits
+// for warm.done before painting or compiling anything itself.
+// (The sources are fetched now, quietly, so the worker finds them in the cache.)
+const warm = { n: 0, k: 0, ms: [], w: null, on: gl2 && typeof OffscreenCanvas !== 'undefined' && !qs.has('nowarm'), url: new URL(`baked/programs-${Q}.json`, location.href).href };
+warm.done = new Promise((res) => { warm.finish = res; });
+if (!warm.on) warm.finish({ off: 1 }); else fetch(warm.url, { priority: 'low' }).catch(() => {});
+warm.start = () => {
+  if (!warm.on || warm.w) return;
+  try {
+    const w = warm.w = new Worker('warmworker.js');
+    w.onmessage = (e) => { const m = e.data; if (m.n != null) warm.n = m.n; if (m.ms != null) { warm.k++; warm.ms.push(m.ms); } if (m.done) warm.finish(m); };
+    w.onerror = () => warm.finish({ err: 1 });
+    w.postMessage({ url: warm.url });
+  } catch (e) { warm.finish({ err: String(e) }); }
+};
+warm.close = () => { if (warm.w) warm.w.postMessage({ close: 1 }); warm.w = null; };
 
 // The backdrop while the scene is built: the home view's still at the hour (stills/home-<hour>.webp, made by
 // tools/stills.js). Back from a battle the frame the player left stands there instead (index.html put it on the
@@ -50,7 +72,7 @@ ui = makeUI(api); window.UI = ui;
 document.body.classList.add('uiup');
 mark('interface');
 // the interface's own frame loop (its panels fading in and out) until the scene's loop takes it over
-const boot = { ui, api, DATA, MAPS, Q, T0, bg, hourNow, looping: true };
+const boot = { ui, api, DATA, MAPS, Q, T0, bg, hourNow, looping: true, warm };
 window.MENU_BOOT = boot;
 { let last = performance.now(); const loop = () => { if (!boot.looping) return; const n = performance.now(); ui.update(Math.min(0.1, (n - last) / 1000)); last = n; requestAnimationFrame(loop); }; requestAnimationFrame(loop); }
 

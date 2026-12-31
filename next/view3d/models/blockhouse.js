@@ -2,7 +2,7 @@
 // line: a low casemate of poured stone (board-form lines, pour seams) on a battered foot, gun loops along its front, an
 // iron door at the side; a flat roof slab ringed with sandbags; at its centre-front a riveted iron cupola with a heavy
 // gun (the `aim` channel); a lattice lamp mast at a back corner with a caged arc lamp sweeping the ground (the lookout
-// that spots hidden units) and a spotter behind sandbags at its foot; the owner's colour as a slapped-on stripe round
+// that spots hidden units) and a hooded roof hatch behind sandbags at its foot (no figures, 30 Dec); the owner's colour as a slapped-on stripe round
 // the brow and the cupola's band, a stencilled number. Told from the Cannon Tower by being low, poured and sandbagged.
 // `attack` (1.6 s): shot, recoil, run-out. `idle`: the lamp sweeps. Damage by stages (variants dmg1..dmg4 from 0.2,
 // 0.4, 0.6, 0.8): soot over the gun loops; a corner of the roof slab blown off, its rubble at the foot; the arc lamp
@@ -111,7 +111,7 @@ export function build(K, { lod }) {
     Bs.add(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts.map((p) => new THREE.Vector3(...p))), n * 2, 0.005, 3, false), m.dark, { uv: false });
     for (let k = 0; k < 6; k++) Bs.rod([lerp(-W, W, k / 5), 0, D + 0.42], [lerp(-W, W, k / 5) + 0.02, 0.22, D + 0.44], 0.008, m.dark, { seg: 3 });
   }
-  // sandbags round the roof's edge (a gap at the front for the gun) and round the spotter
+  // sandbags round the roof's edge (a gap at the front for the gun) and round the hatch
   if (!L2) {
     for (const [x, z, a, l] of [[0, -D + 0.08, 0, 2 * W - 0.2], [-W + 0.08, 0, PI / 2, 2 * D - 0.2], [W - 0.08, 0, PI / 2, 2 * D - 0.2], [-0.75, D - 0.08, 0, 0.7], [0.75, D - 0.08, 0, 0.7]])
       C.sandbags(K, 'base', { length: l, rows: 2, pos: [x, H + 0.1, z], rot: [0, a, 0] });
@@ -126,7 +126,7 @@ export function build(K, { lod }) {
   add(Tu, C.hull(THREE, [[-0.16, 0.08, 0.3], [0.16, 0.08, 0.3], [-0.16, 0.34, 0.28], [0.16, 0.34, 0.28], [-0.13, 0.12, 0.44], [0.13, 0.12, 0.44], [-0.13, 0.3, 0.42], [0.13, 0.3, 0.42]]), iron, {});
   add(Gn, K.cyl(0.055, 0.065, 0.72, seg(12, 6)), m.dark, { rot: [PI / 2, 0, 0], pos: [0, 0, 0.36] });
   add(C.part(K, 'flash', {}, 'fl'), K.ball(0.08, 6, 4), flash, { scale: [1, 1, 1.8] });
-  // the lamp mast: a lattice pole, the caged arc lamp, a spotter at its foot, a flag
+  // the lamp mast: a lattice pole, the caged arc lamp, a flag
   for (const [dx, dz] of [[0.08, 0.08], [-0.08, 0.08], [0.08, -0.08], [-0.08, -0.08]]) Bs.rod([MAST[0] + dx * 1.6, H + 0.1, MAST[2] + dz * 1.6], [MAST[0] + dx * 0.6, 2.25, MAST[2] + dz * 0.6], 0.015, iron, { seg: 4 });
   if (!L2) for (let y = H + 0.3; y < 2.2; y += 0.3) add(Bs, C.cbox(K, 0.2 - (y - H) * 0.06, 0.012, 0.2 - (y - H) * 0.06, 0), iron, { pos: [MAST[0], y, MAST[2]] });
   add(Lp, K.cyl(0.08, 0.1, 0.14, seg(12, 6)), iron, { rot: [PI / 2, 0, 0] });
@@ -139,7 +139,9 @@ export function build(K, { lod }) {
   if (!L2) for (let k = 0; k < 3; k++) add(Bs, C.cbox(K, 0.12, 0.08, 0.1, 0), conc, { pos: [-W + 0.35 - k * 0.15, 0.05, D + 0.4 + k * 0.03], rot: [0, k, 0], variant: 'dmg2' });
   add(Tu, C.cbox(K, 0.2, 0.16, 0.06, 0), m.soot, { pos: [0.22, 0.3, 0.24], rot: [0, 0.7, 0], variant: 'dmg4' });
   C.ruin(K, 'base', { size: 3, fires: [[0.6, H + 0.15, -0.45], [-0.6, H + 0.15, 0.4]], name: 'ruin' });
-  C.figCrew(K, 'base', { name: 'spot', pos: [MAST[0] + 0.35, H + 0.1, MAST[2] + 0.3], rot: [0, 0.6, 0], ghost: L2 });
+  // (30 Dec, the owner: no figures; the lookout on the roof went) a hooded roof hatch where he stood, the lamp worked from inside
+  add(Bs, C.cbox(K, 0.26, 0.08, 0.26, 0), m.dark, { pos: [MAST[0] + 0.35, H + 0.04, MAST[2] + 0.3], unless: 'dmg4' });
+  if (!L2) add(Bs, C.cbox(K, 0.28, 0.025, 0.2, 0), m.plateGrey || m.dark, { pos: [MAST[0] + 0.35, H + 0.17, MAST[2] + 0.2], rot: [-1.1, 0, 0], unless: 'dmg4' });
   add(Bs, C.cbox(K, 0.3, 0.12, 0.005, 0), tc, { pos: [MAST[0] + 0.15, 2.0, MAST[2]] });
   K.light({ bone: 'lamp', pos: [0, 0, 0.1], color: 0xe6f2ff, size: 1.0, day: 0.1, night: 1, label: 'arc lamp', unless: 'dmg3' });
   K.light({ bone: 'flash', color: 0xffc070, size: 1, when: 'shot' });

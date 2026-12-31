@@ -93,6 +93,37 @@ void main(){ vec3 d = normalize(vDir); float h = d.y;
 // (g), both eased in time by the page. One texel a tile filtered linearly draws the edge of each sight circle as a
 // row of scallops; so the edge is blurred over about a tile and a half (a disc of taps) and wobbled by a slow
 // world-space noise, which turns the scallops into an irregular soft margin.
+// [cloak haze] An enemy's cloaked unit that this player cannot detect is drawn as nothing but a faint heat haze: the
+// picture behind it shifted a little in slow rising ripples and softened, no outline, no colour (the owner's note:
+// "a blur to players who cant see them"). Up to 8 at once, as screen ellipses (index.js picks them, stage.setHaze);
+// done in the full-screen pass that already reads the picture: the temporal pass's copy to the screen, or without it
+// the fog pass, so it costs one loop that ends at once when there is none, and it never enters the pass's history.
+const HZ = { hzP: { value: Array.from({ length: 8 }, () => new THREE.Vector4()) }, hzT: { value: 0 }, hzA: { value: 1 } };
+const HAZE_GLSL = `
+uniform vec4 hzP[8]; uniform float hzN, hzT, hzA;
+// at a pixel: the shift of what is seen through the haze (xy, in uv) and how much haze there is (z)
+vec3 hazeAt(vec2 uv) {
+  vec3 o = vec3(0.0);
+  for (int i = 0; i < 8; i++) {
+    if (float(i) >= hzN) break;
+    vec4 h = hzP[i];                   // centre (uv), half height (uv), a phase of its own + 8 x strength (hundredths)
+    float k = floor(h.w / 8.0 + 0.001), ph = h.w - k * 8.0; k *= 0.01;
+    vec2 v = vec2((uv.x - h.x) * hzA / 0.55, uv.y - h.y) / h.z;
+    float w = 1.0 - smoothstep(0.25, 1.0, length(v));
+    if (w <= 0.0) continue;
+    // (ripples rising through it, as air over hot ground: fine and quick, a shimmer of three or four waves across the
+    // figure's height several times a second, with a finer ripple crossing it; the eye catches the ground's texture
+    // crawling, which a slow, broad wobble of the same size never showed)
+    float a = sin(v.y * 14.0 - hzT * 16.0 + ph) + 0.5 * sin(v.y * 23.0 + v.x * 8.0 - hzT * 21.0 + ph * 1.7);
+    float b = sin(v.x * 15.0 + v.y * 6.0 + hzT * 13.0 + ph * 2.3) + 0.4 * sin(v.y * 27.0 - hzT * 24.0 + ph * 3.1);
+    // (strength: about a fifth of the figure's height on the move, a few pixels at game zoom. At 0.035 it changed
+    // pixels by half a level on average and could not be found even when one knew where to look; at 0.11 and slow,
+    // filmed at the closest zoom, the picture changed by a level or two from frame to frame where she walked)
+    o.xy += w * k * h.z * vec2(a * 0.22 / hzA, b * 0.12);
+    o.z = max(o.z, w * k);
+  }
+  return o;
+}`;
 const FOG_FS = `
 uniform sampler2D tColor, tDepth, tFog;
 uniform mat4 projInv, viewInv;
@@ -100,6 +131,7 @@ uniform vec2 mapSize;
 uniform float unseenK, hazeK, fogOn, keepA;
 uniform vec3 hazeCol, camPos;
 varying vec2 vUv;
+${HAZE_GLSL}
 float fh(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
 float fn(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
   return mix(mix(fh(i), fh(i + vec2(1, 0)), f.x), mix(fh(i + vec2(0, 1)), fh(i + vec2(1, 1)), f.x), f.y); }
@@ -113,6 +145,10 @@ vec2 fogAt(vec2 t) {
 }
 void main() {
   vec4 c = texture2D(tColor, vUv);
+  // [cloak haze] (without the temporal pass: the picture read through the haze, shifted and softened)
+  vec3 hz = hazeAt(vUv);
+  if (hz.z > 0.0) { vec2 u = vUv + hz.xy, e = hz.xy.yx * vec2(1.6, -1.6) + vec2(0.0015 * hz.z / hzA, 0.0);
+    c.rgb = mix(c.rgb, (texture2D(tColor, u).rgb * 2.0 + texture2D(tColor, u + e).rgb + texture2D(tColor, u - e).rgb) * 0.25, min(1.0, hz.z * 1.5)); }
   float d = texture2D(tDepth, vUv).x;
   if (d >= 1.0) { gl_FragColor = vec4(c.rgb, keepA > 0.5 ? c.a : 1.0); return; }
   vec4 vp = projInv * vec4(vUv * 2.0 - 1.0, d * 2.0 - 1.0, 1.0);
@@ -156,6 +192,7 @@ class FogPass extends Pass {
       projInv: { value: new THREE.Matrix4() }, viewInv: { value: new THREE.Matrix4() },
       mapSize: { value: new THREE.Vector2(1, 1) }, unseenK: { value: 1 }, hazeK: { value: 0.2 }, fogOn: { value: 0 },
       hazeCol: { value: new THREE.Color() }, camPos: { value: new THREE.Vector3() }, keepA: { value: 0 },
+      hzP: HZ.hzP, hzT: HZ.hzT, hzA: HZ.hzA, hzN: { value: 0 },   // [cloak haze]
     };
     this.material = new THREE.ShaderMaterial({ uniforms: this.uniforms, vertexShader: 'varying vec2 vUv; void main(){ vUv = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }',
       fragmentShader: FOG_FS, depthTest: false, depthWrite: false });
@@ -360,10 +397,14 @@ function makeTAA(renderer, scene, camera) {
   const SHARP = (() => { try { const v = new URLSearchParams(location.search).get('sharp'); return v != null && v !== '' && isFinite(+v) ? Math.max(0, Math.min(1, +v)) : 0.35; } catch (e) { return 0.35; } })();
   // (the result, as it goes on to the late target and the screen, a little sharpened: the blend of jittered frames is
   // as soft as a 2 x 2 box filter; the history itself is kept unsharpened, or it would sharpen again every frame)
-  const copy = new THREE.ShaderMaterial({ uniforms: { t: { value: null }, texel: U.texel, sharp: { value: SHARP }, sharpMove: { value: 0.2 }, moving: { value: 0 } }, vertexShader: QUAD_VS, depthTest: false, depthWrite: false,
+  const copy = new THREE.ShaderMaterial({ uniforms: { t: { value: null }, texel: U.texel, sharp: { value: SHARP }, sharpMove: { value: 0.2 }, moving: { value: 0 }, hzP: HZ.hzP, hzT: HZ.hzT, hzA: HZ.hzA, hzN: { value: 0 } }, vertexShader: QUAD_VS, depthTest: false, depthWrite: false,
     fragmentShader: `uniform sampler2D t; uniform vec2 texel; uniform float sharp, sharpMove, moving; varying vec2 vUv;
-void main(){ vec4 c = texture2D(t, vUv);
-  vec3 a = texture2D(t, vUv + vec2(0.0, texel.y)).rgb, b = texture2D(t, vUv - vec2(0.0, texel.y)).rgb, d = texture2D(t, vUv + vec2(texel.x, 0.0)).rgb, e = texture2D(t, vUv - vec2(texel.x, 0.0)).rgb;
+${HAZE_GLSL}
+void main(){
+  // [cloak haze] (the picture read through it: shifted, and its sharpening turned into a softening below)
+  vec3 hz = hazeAt(vUv); vec2 uv = vUv + hz.xy, tx = texel * (1.0 + 2.5 * hz.z);
+  vec4 c = texture2D(t, uv);
+  vec3 a = texture2D(t, uv + vec2(0.0, tx.y)).rgb, b = texture2D(t, uv - vec2(0.0, tx.y)).rgb, d = texture2D(t, uv + vec2(tx.x, 0.0)).rgb, e = texture2D(t, uv - vec2(tx.x, 0.0)).rgb;
   vec3 n = a + b + d + e;
   // (not a unit's pixels, alpha below 0: they are this frame's own multisampled picture, sharp already)
   // (a little more while the camera moves: each reprojection of the history softens it)
@@ -372,7 +413,15 @@ void main(){ vec4 c = texture2D(t, vUv);
   // hard edge, a selection ring's or a roof's against the ground, three times the still sharpening left a halo while
   // the camera moved. Not the still sharpening: clamped so, it sharpened no fine texture at all, whose detail is all
   // peaks and troughs)
-  s = clamp(s + sharpMove * moving * L, min(s, min(c.rgb, min(min(a, b), min(d, e)))), max(s, max(c.rgb, max(max(a, b), max(d, e)))));
+  vec3 lo = min(c.rgb, min(min(a, b), min(d, e))), hi = max(c.rgb, max(max(a, b), max(d, e)));
+  // (a young pixel, not a unit's: a mark painted on the ground, whose history is kept short (a selection ring, an order
+  // line: stored age 1 while the camera moves, at most markA + 1, 9, while it is still), or ground just uncovered: its
+  // still sharpening is held inside its neighbours' range too. Unclamped, a ring's thin bright line rang: a dark halo
+  // each side. A converged pixel is older (up to histS + 1, 33) and keeps the unclamped sharpening fine texture needs;
+  // for the first few frames after the camera stops, everything is young and held so.)
+  if (c.a >= 0.0 && c.a < (moving > 0.5 ? 1.5 : 9.5)) s = clamp(s, lo, hi);
+  s = clamp(s + sharpMove * moving * L, min(s, lo), max(s, hi));
+  s = mix(s, (c.rgb * 2.0 + n) / 6.0, min(1.0, hz.z * 1.5));   // [cloak haze]
   gl_FragColor = vec4(s, 1.0); }` });
   const quad = new FullScreenQuad(mat), cquad = new FullScreenQuad(copy);
   const T = { U, mat, copy, hist: [], late: null, i: 0, n: 0, valid: false, prevVP: new THREE.Matrix4(), saveP: new THREE.Matrix4(), saveI: new THREE.Matrix4(), jitInv: new THREE.Matrix4(), jit: [0, 0], lateN: 0 };
@@ -651,10 +700,23 @@ export function makeStage(canvas, camOrOpt = {}) {
   stage.onTier = [];
   // [temporal pass] a switch: nothing is made or dropped (its programs stay compiled from the warm-up frame)
   stage.setTAA = (on) => { taaWanted = !!on; if (T) syncPasses(); };
+  // [cloak haze] the hazes to draw this frame: [x, y, half height] in screen pixels (y down) and a phase each, at most
+  // 8 (index.js, for an enemy's undetected cloaked units on ground this player sees); t the clock in seconds
+  stage.setHaze = (list, t) => {
+    const n = Math.min(8, list.length), W = size.w || 1, H = size.h || 1;
+    for (let i = 0; i < n; i++) { const h = list[i]; HZ.hzP.value[i].set(h[0] / W, 1 - h[1] / H, h[2] / H, h[3]); }
+    HZ.hzT.value = t; HZ.hzA.value = W / H;
+    if (taaObj) taaObj.copy.uniforms.hzN.value = taa ? n : 0;
+    if (fogPass) fogPass.uniforms.hzN.value = taa ? 0 : n;
+  };
   Object.defineProperty(stage, 'taa', { get: () => taa });
   // (the see-through things are drawn after the temporal pass, from their own layer; their shadows still fall: the
-  // shadow map tests objects against the main camera's layers)
-  shadowHooks.push((on) => { if (on) camera.layers.enable(LATE); else if (taa) camera.layers.disable(LATE); });
+  // shadow map tests objects against the main camera's layers. The camera's own mask is put back afterwards, not the
+  // layer switched off: the hooks run inside every renderer.render, the late draw's too (the shadow map's render is
+  // entered there and returns at once), and switching the layer off there left that draw a camera that saw nothing:
+  // every see-through thing, cloaked units, shots, smoke, vanished under the pass.)
+  let lateMask = 0;
+  shadowHooks.push((on) => { if (on) { lateMask = camera.layers.mask; camera.layers.enable(LATE); } else camera.layers.mask = lateMask; });
   stage.shadowOnly = (g) => { g.visible = false; shadowHooks.push((on) => { g.visible = on; }); };
   stage.setSize = (w, h) => {
     const ratio = solo ? 1 : (T ? T.ratio : 1) * Math.min(1.5, window.devicePixelRatio || 1);

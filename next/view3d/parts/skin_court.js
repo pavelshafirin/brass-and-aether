@@ -273,7 +273,8 @@ export function dress(spec) {
   const tunic = Object.assign({ col: COL.wool, hem: 0.255, sleeve: 'long', neck: 'v', lace: COL.belt, trim: null }, spec.tunic || {});
   const legs = Object.assign({ col: COL.legs, wraps: null, boots: { col: COL.boot, top: 0.1 } }, spec.legs || {});
   const boots = Object.assign({ col: COL.boot, top: 0.1 }, legs.boots || {});
-  const F0 = { skin: S.skin, eyes: S.eyes, hair: Object.assign({ col: [74, 52, 34], style: 'tied' }, S.hair || {}), brows: S.brows };
+  // ([court6] facePaint(x, y, z, dx, dy) -> [colour, amount] or null: a kind's own war paint on the face's front)
+  const F0 = { skin: S.skin, eyes: S.eyes, hair: Object.assign({ col: [74, 52, 34], style: 'tied' }, S.hair || {}), brows: S.brows, paint: S.facePaint };
   const colOf = (c) => (c === 'team' ? [[214, 214, 220], 1] : [c, 0]);
   const cuffLo = tunic.sleeve === 'rolled' ? 0.36 : 0.298, wrist = 0.296;
   const beltY = Y.belt + 0.004;
@@ -351,6 +352,16 @@ export function dress(spec) {
     if (region === 'leg' && y < boots.top) shade *= edge(boots.top, 0.003, 0.4);
     if (sleeve && cloth === 'skin' && y < cuffLo && tunic.sleeve === 'rolled') shade *= edge(cuffLo, 0.004, 0.45);
     if (region === 'leg') shade *= 1 - 0.13 * gs(y - 0.178, 0.01) * sm((-z + 0.002) / 0.008);
+    // (27 Dec, for the close view) the seams stitched: pale dashes a hair above the tunic's hem and below the boots'
+    // cuff, and down the outer seam of each sleeve; the thread raised a little in the height map
+    {
+      const dash = (v) => Math.abs((((v * 1) % 1) + 1) % 1 - 0.5) < 0.2, a = Math.atan2(x, z), thread = [196, 182, 148];
+      let st = 0;
+      if (cloth === 'tunic' && !sleeve && Math.abs(y - (tunic.hem + 0.004)) < 0.0008 && dash(a * 14)) st = 1;
+      if (cloth === 'boot' && Math.abs(y - (boots.top - 0.017)) < 0.0007 && dash(a * 12)) st = 1;
+      if (sleeve && cloth === 'tunic' && n[0] * side > 0.85 && dash(y * 140)) st = 0.8;
+      if (st) { c = mix(c, thread, 0.55 * st); team = 0; h += 0.3 * st; }
+    }
     const out = { c, team, h, shade, cloth };
     if (S.extra) S.extra(p, n, region, side, out);
     out.c = mul(out.c, out.shade * (0.94 + 0.1 * noise(p, 220)));
@@ -378,6 +389,9 @@ export function dress(spec) {
 // fine hands (1.06), the ears pointed; the women on the female base (o.build 'f'). (At least the old kit figures'
 // area from above in every clip: the limbs about 1.26 times the base's, the shoulders 1.05.)
 // a model's own girths, made slighter by SLIGHT (they were set for the heavier first build)
+// ([court6] the head 1.07 times the fitted base's, was 1.14: with the legs put right the big head made her 6.5 heads
+// tall, a child's measure; at 1.07 she is about 7 heads, still a head the game camera reads)
+const HEAD_S = 1.07;
 const SLIGHT = 0.9, slight = (g) => { const r = {}; for (const k in g || {}) r[k] = g[k] * SLIGHT; return r; };
 export function figure(kind, DR, o = {}) {
   const H0 = SF.presetOf(kind);
@@ -389,9 +403,14 @@ export function figure(kind, DR, o = {}) {
     // (26 Dec, the lead after the owner's note: the Court's soldiers stand visibly taller than the Concord's infantry,
     // about 12% more, the gain in the legs and the neck more than the trunk, so that from above they read as tall,
     // long-limbed hunters beside a Rifleman; the footprint in data is unchanged)
-    preset: Object.assign({ preset: kind, h: H0.h * 1.06 * 1.12, leg: (H0.leg || 1) * 1.03 * 1.04, head: H0.head * 1.08 / 1.06, shoulder: (H0.shoulder || 1) * 0.96, stance: 1.0 }, o.preset || {}),
+    // ([court6] 30 Dec, the owner: "the torso to leg height ratio of the archer is not right". That gain went into the legs
+    // alone (leg 1.06 x 1.03 x 1.04 on the Archer's preset put her hip joint at 0.59 of her height and gave her a trunk
+    // of 0.22, a short-bodied doll on stilts). Now every Court figure has one leg factor, the hip joint at about 0.533
+    // of the height to the crown (a real adult's is 0.52-0.53; a little more for a heroic hunter) and the trunk takes
+    // the rest; the stature is unchanged)
+    preset: Object.assign({ preset: kind, h: H0.h * 1.06 * 1.12, leg: 1.02, head: H0.head * 1.08 / 1.06, shoulder: (H0.shoulder || 1) * 0.96, stance: 1.0 }, o.preset || {}),
     girth: Object.assign({ uarm_L: 1.16, uarm_R: 1.16, farm_L: 1.12, farm_R: 1.12, thigh_L: 1.14, thigh_R: 1.14, shin_L: 1.12, shin_R: 1.12, pelvis: 1.0, spine: 1.02, chest: 1.0, neck: 1.0 }, slight(o.girth)),
-    scale: { head: { s: 1.14 }, hand_L: { s: 1.06 }, hand_R: { s: 1.06 }, foot_L: { a: 1.06, c: 1.08 }, foot_R: { a: 1.06, c: 1.08 }, toe_L: { c: 1.08 }, toe_R: { c: 1.08 } },
+    scale: { head: { s: HEAD_S }, hand_L: { s: 1.06 }, hand_R: { s: 1.06 }, foot_L: { a: 1.06, c: 1.08 }, foot_R: { a: 1.06, c: 1.08 }, toe_L: { c: 1.08 }, toe_R: { c: 1.08 } },
     swell: DR.swell, fist: 1, cloth: DR.cloth,
   });
 }
@@ -425,7 +444,10 @@ function dyePaint(ctx, S, mode) {
 }
 export function wornDye(K, o = {}) {
   const name = 'sc.dye', LAY = K.layer(name, { albedo: (c, S) => dyePaint(c, S, 'albedo'), team: (c, S) => dyePaint(c, S, 'team'), height: (c, S) => dyePaint(c, S, 'height') });
-  return K.M.custom({ name, color: 0xffffff, layer: LAY, team: 1, rough: 0.95, bump: 1.4, ao: 0.5, ...(o.thin ? { side: 'double' } : {}) });
+  // (o.shade: a darker dye of the owner's colour, 0..1 of its brightness: a lining that shows the side without lighting
+  // up a black garment)
+  // (the shader mixes the descriptor's colour toward the owner's by the team mask times `team`: near-black mixed in)
+  return K.M.custom({ name: name + (o.shade ? '.' + o.shade : ''), color: o.shade ? 0x101012 : 0xffffff, layer: LAY, team: o.shade || 1, rough: 0.95, bump: 1.4, ao: 0.5, ...(o.thin ? { side: 'double' } : {}) });
 }
 
 // the quiver of hide (court_fey.js quiver's shape, which is birch bark and read as a white tube from above): brown hide,
@@ -441,4 +463,42 @@ export function quiver(K, o = {}) {
     if (lod < 1) for (let k = 0; k < 2; k++) B.add(strip(K, [[x * 1.1, h - 0.05, z * 1.1], [x * 1.1, h, z * 1.1]], 0.007, { steps: 1, side: [Math.cos(a + k * 1.6), 0, Math.sin(a + k * 1.6)] }), M.dye('cloth'), {});
   }
   B.flush(Pt);
+}
+
+// [court6] long hair as locks (the Archer's, 30 Dec, the owner: her loose black hair as real hair, not one rigid
+// sheet): tapered locks from the back of the crown, lying on the head down to the nape, then falling free over the
+// hood's roll to the shoulder blades, each a little apart in length, width and curl, overlapping. On the head above
+// the nape; below it on two hair bones (hair_L, hair_R: children of the chest at the nape, so a turn of the head does
+// not swing their ends through the shoulders) that swingCloth streams back in the run. Returns the bones made (for
+// the model's cloth list). o: { n (locks at LOD 0), span (radians each side of the back), drop (H below the nape the
+// longest falls), w (H, a lock's half width at the root), off (H the free fall stands off the back), seed }.
+// LOD 0 9 locks (about 500 triangles), LOD 1 4 (32), none at LOD 2 (the painted hair).
+export function hairLocks(F, FG, lod, DR, o = {}) {
+  const { K, H } = F;
+  const map = SF.headMap(FG), R = rng(o.seed || 11), A = o.span || 1.05;
+  const P = (th, ph) => map(SF.headPoint(FG, th, ph).p);
+  const ny = P(Math.PI, -0.5)[1], J = F.J.chest, bones = [];
+  for (const [S, s] of [['L', 1], ['R', -1]]) {
+    const at = [s * 0.03 * H, ny, P(Math.PI, -0.5)[2] - 0.01 * H];
+    K.bone('hair_' + S, { parent: 'chest', pos: [at[0] - J[0], at[1] - J[1], at[2] - J[2]] });
+    F.J['hair_' + S] = at; bones.push('hair_' + S);
+  }
+  // (the bones at every level, the same skeleton for all three; the locks themselves not at LOD 2)
+  if (lod === 2) return bones;
+  const n = L(lod, o.n || 9, 4);
+  const c = DR.face.hair.col, mat = K.M.custom({ name: 'court.hairlock.' + c.join('_'), color: (c[0] << 16) | (c[1] << 8) | c[2], rough: 0.8, bump: 2, layer: lay(K, 'cloth'), rep: [1, 4], side: 'double' });
+  const wts = (i, x, y) => { const k = sm((ny + 0.01 * H - y) / (0.05 * H)), l = sm(0.5 + x / (0.05 * H)); return { head: 1 - k, hair_L: k * l, hair_R: k * (1 - l) }; };
+  for (let i = 0; i < n; i++) {
+    // (spread over the back of the head, the outer ones shorter, each given its own length, curl and lie)
+    const u = n === 1 ? 0 : i / (n - 1) * 2 - 1, th = Math.PI + u * A + (R() - 0.5) * 0.12, len = (o.drop || 0.2) * H * (1 - 0.3 * u * u) * (0.85 + 0.3 * R());
+    const surf = [0.62, 0.38, 0.12, -0.18, -0.42].map((ph) => P(th, ph)), last = surf[surf.length - 1];
+    const out = [Math.sin(th), 0, Math.cos(th)], off = (o.off ?? 0.03) * H, curl = (R() - 0.5) * 0.03 * H;
+    // (lifted a hair's breadth off the painted hair, so the lock lies on it, not in it)
+    const lifted = surf.map((p, k) => [p[0] + out[0] * 0.003 * H * (1 + k * 0.4), p[1], p[2] + out[2] * 0.003 * H * (1 + k * 0.4)]);
+    const free = [0.35, 0.7, 1].map((t) => [last[0] * (1 + 0.5 * t) + out[0] * off * t + curl * t * t, last[1] - len * t, last[2] + out[2] * off * Math.min(1, t * 1.6) - 0.004 * H * t]);
+    const pts = [...lifted, ...free], w = (o.w || 0.016) * H * (0.8 + 0.4 * R());
+    const g = strip(K, pts, (t) => w * (1 - 0.75 * t * t) * (t < 0.08 ? 0.6 + 5 * t : 1), { steps: L(lod, 14, 4), cols: lod === 0 ? 2 : 1, cup: 0.35, side: [Math.cos(th), 0, -Math.sin(th)] });
+    K.skin(g, mat, wts, { label: 'hair' });
+  }
+  return bones;
 }

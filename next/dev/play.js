@@ -14,7 +14,8 @@
 //     --launch   start the game the way the new menu does: the game page with a launch descriptor (index.html#launch=,
 //                launch.js), not the old lobby's buttons (--setup is not run then: the descriptor holds the seats)
 //     --level    the computer players' level (easy, normal, hard, cheater; default normal)
-//     --aifaction  the computer players' side with --launch (concord or court; default concord)
+//     --aifaction  the computer players' side with --launch (concord or court; default concord), or one per seat:
+//                court,court,concord
 //     --query    added to the page's address (e.g. "?view=3d"); without --launch, lobby=old is added to it, since
 //                the site's root now hands over to the new menu
 // As a module: const { startGame } = require("./play.js"); const b = await startGame({ base, map, ais, faction, auto, dev, port });
@@ -34,7 +35,7 @@ async function startGame(o = {}) {
   if (o.launch) {
     // as the menu does it: the seats, map and side in a launch descriptor; launch.js on the game page sets the room up
     const d = { mode: "skirmish", name: "Tester", side: o.faction || "concord", map: o.map || null, auto: !!o.auto, dev: !!o.dev,
-      ai: Array.from({ length: o.ais ?? 1 }, () => ({ faction: o.aiFaction || "concord", level: o.level || "normal" })) };
+      ai: Array.from({ length: o.ais ?? 1 }, (_, i) => ({ faction: String(o.aiFaction || "concord").split(",")[i] || String(o.aiFaction || "concord").split(",")[0], level: o.level || "normal" })) };
     await b.goto((o.base || "http://localhost:8000/") + "index.html" + (o.query || "") + "#launch=" + encodeURIComponent(JSON.stringify(d)));
     await until(`typeof LAUNCH !== "undefined" && (LAUNCH.state === "game" || LAUNCH.state === "failed")`, "the game to start");
     if (await b.eval(`LAUNCH.state === "failed"`)) throw new Error("the game page refused: " + await b.eval(`document.querySelector("#launch .lx-err").textContent`));

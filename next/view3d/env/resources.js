@@ -8,9 +8,12 @@
 //   vent: an aether vent, 3 x 3 tiles. A mound of cracked slabs round a jagged fissure, crusted pale toward it; the
 //     fissure and the cracks glow cyan (dim by day, bright at night through
 //     ENV.uNight), clusters of large aether crystals (cyan and violet) fan out of the lips, and luminous vapour rises
-//     in a slow animated column (unlit, additive, ENV.uTime). Three layouts.
+//     in a slow animated column (unlit, additive, ENV.uTime) with motes of light drifting up through it. Three layouts
+//     (variant % 3), each at three stages of what is left (variant / 3): 0 full; 1 running low (the glow dimmer, half
+//     the small crystals gone, a thin vapour, few motes); 2 spent: cold and dead at a glance from the game camera (the
+//     crystals broken off to grey stumps and shards, no glow, no vapour, the fissure a dark crack in a sooty crater).
 //     The returned array carries .lights = [{ pos, color, intensity, distance }] for WORLD to place one point light
-//     per vent (or one for a few) at dusk and night.
+//     per vent (or one for a few) at dusk and night (none when spent).
 import { THREE, BGU, TAU, Parts, envMat, tube, place, geo, clamp, lerp, smooth, rng, hash, lin, mixc, theme, snowUniform, ENV } from './common.js';
 import { bark, mottle } from './tex.js';
 import { chunk, rockMat, rockColor } from './rocks.js';
@@ -18,7 +21,7 @@ const V = THREE.Vector3;
 
 const KINDS = {
   coal: { name: 'Coal seam (variant = depletion stage 0..3, + 4 x layout 0..3, + 16: mirrored)', variants: 32 },
-  vent: { name: 'Aether vent', variants: 3 },
+  vent: { name: 'Aether vent (variant = layout 0..2, + 3 x stage: 0 full, 1 low, 2 spent)', variants: 9 },
 };
 export const meta = { family: 'resources', kinds: KINDS };
 
@@ -307,27 +310,62 @@ export function vapour() {
 
 // a crystal of aether: a hexagonal prism with a pointed termination, flat-faceted, dark blue at its root and pale at
 // the tip (so a cluster shows its form and catches the light at every facet), h tall, r across
-function prism(h, r, lod) {
-  const n = 6, g = BGU.mergeGeometries([new THREE.CylinderGeometry(r, r * 0.92, h, n, 1, true).translate(0, h / 2, 0), new THREE.ConeGeometry(r, r * 2.2, n, 1, true).translate(0, h + r * 1.1, 0)]);
+// (broken: snapped off, a stump with a flat, slanted top instead of the point)
+function prism(h, r, lod, broken = false) {
+  const n = 6, g = broken ? new THREE.CylinderGeometry(r * 0.96, r * 0.92, h, n, 1, false).translate(0, h / 2, 0) : BGU.mergeGeometries([new THREE.CylinderGeometry(r, r * 0.92, h, n, 1, true).translate(0, h / 2, 0), new THREE.ConeGeometry(r, r * 2.2, n, 1, true).translate(0, h + r * 1.1, 0)]);
+  if (broken) { const P = g.attributes.position; for (let i = 0; i < P.count; i++) if (P.getY(i) > h * 0.99) P.setY(i, h + P.getX(i) * 0.9); }
   const ng = g.toNonIndexed(); ng.computeVertexNormals();
   return ng;
 }
-function vent(parts, th, lod, R, v, lights) {
+// ---- motes: small specks of light drifting up out of a vent and fading, each a camera-facing quad whose four corners
+// share one point (uv says which corner): the vertex shader lifts the point along its own rise by the time and its
+// phase (colour r), sways it a little and opens the quad to the screen, so one static geometry animates on the GPU.
+let motesMat = null;
+export function motes() {
+  if (motesMat) return motesMat;
+  motesMat = new THREE.ShaderMaterial({
+    uniforms: { uTime: ENV.uTime, uNight: ENV.uNight },
+    vertexShader: `attribute vec3 color; uniform float uTime; varying vec2 vUv; varying float vA;
+      void main() { vUv = uv; vec4 p = vec4(position, 1.0);
+        #ifdef USE_INSTANCING
+        p = instanceMatrix * p;
+        #endif
+        p = modelMatrix * p;
+        float t = fract(uTime * (0.18 + color.g * 0.2) + color.r), H = 0.6 + color.b * 1.2;
+        p.y += t * H; p.x += sin(uTime * 1.3 + color.r * 40.0) * 0.06 * t; p.z += cos(uTime * 1.1 + color.r * 30.0) * 0.06 * t;
+        vA = smoothstep(0.0, 0.15, t) * (1.0 - smoothstep(0.55, 1.0, t));
+        vec4 v = viewMatrix * p; v.xy += (uv - 0.5) * (0.07 + 0.03 * color.g); gl_Position = projectionMatrix * v; }`,
+    fragmentShader: `uniform float uNight; varying vec2 vUv; varying float vA;
+      void main() { float d = length(vUv - 0.5) * 2.0, a = pow(clamp(1.0 - d, 0.0, 1.0), 2.0) * vA;
+        gl_FragColor = vec4(vec3(0.55, 0.95, 1.0) * a * mix(0.6, 1.6, uNight), 1.0); }`,
+    transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
+  });
+  motesMat.userData.castShadow = false;
+  motesMat.userData.spec = { special: 'motes' };
+  return motesMat;
+}
+function vent(parts, th, lod, R, lay, lights, stage = 0) {
   const rm = rockMat(th), D = lod === 0 ? 2 : lod === 1 ? 1 : 0;
+  // (every stage of a layout draws the same random numbers in the same order, so a vent running down keeps its shape
+  // and only loses what it loses)
+  const low = stage === 1, dead = stage === 2;
   // the fissure: a jagged line across the middle (along x, bent), its glowing floor below the lips
   const bend = (R() - 0.5) * 0.5, L = 1.15, pts = [];
-  const fz = (t) => Math.sin(t * 2 + v) * 0.12 + t * bend * 0.3;
+  const fz = (t) => Math.sin(t * 2 + lay) * 0.12 + t * bend * 0.3;
   for (let i = 0; i <= 8; i++) { const t = i / 8 * 2 - 1; pts.push([t * L, 0, fz(t)]); }
   // the rock: the theme's own away from the vent; toward the fissure crusted with pale sinter the aether leaves as it
-  // cools, stained cyan at the lips (the light mass round the glow, so the vent reads on dark ground and pale alike)
-  const sinter = [0.46, 0.52, 0.53], stain = [0.2, 0.42, 0.48];
-  const crust = (p, n) => { const t = clamp(p.x / L, -1, 1), d = Math.hypot(Math.max(0, Math.abs(p.x) - L) * 1.2, p.z - fz(t)); const c = rockColor(th, v, 0.5, { lichen: 0 })(p, n);
-    const k = smooth(1 - (d - 0.3) / 0.6) * lerp(0.55, 1, clamp(n.y)); return mixc(mixc(c, sinter, k * 0.85), stain, smooth(1 - (d - 0.18) / 0.2) * 0.6); };
-  const glow = envMat('ventglow', { color: 0x000000, emissive: 0x5ee8ff, emissiveIntensity: 1, roughness: 1 }, { glow: true, day: 0.9, night: 2.6, castShadow: false });
+  // cools, stained cyan at the lips (the light mass round the glow, so the vent reads on dark ground and pale alike).
+  // Spent, the crust is a dull ash grey and the stain gone: soot round a dead crack.
+  const sinter = dead ? [0.3, 0.3, 0.3] : [0.46, 0.52, 0.53], stain = dead ? [0.07, 0.07, 0.075] : low ? [0.24, 0.36, 0.4] : [0.2, 0.42, 0.48];
+  const crust = (p, n) => { const t = clamp(p.x / L, -1, 1), d = Math.hypot(Math.max(0, Math.abs(p.x) - L) * 1.2, p.z - fz(t)); const c = rockColor(th, lay, 0.5, { lichen: 0 })(p, n);
+    const k = smooth(1 - (d - 0.3) / 0.6) * lerp(0.55, 1, clamp(n.y)); return mixc(mixc(c, sinter, k * (dead ? 0.6 : 0.85)), stain, smooth(1 - (d - 0.18) / 0.2) * (dead ? 0.8 : 0.6)); };
+  // (low: the glow at a third of its strength; spent: the split's floor a dark, cold crack)
+  const glow = dead ? envMat('ventdead', { color: 0x060607, roughness: 1 }, { castShadow: false })
+    : envMat(low ? 'ventglow:low' : 'ventglow', { color: 0x000000, emissive: low ? 0x48b8d0 : 0x5ee8ff, emissiveIntensity: 1, roughness: 1 }, { glow: true, day: low ? 0.35 : 0.9, night: low ? 0.9 : 2.6, castShadow: false });
   // the glowing floor of the split, widest at its middle, and only between the lips (drawn out to the fissure's ends
   // it lay on the open ground as flat cyan blades)
   const floor = [], fi = [];
-  for (let i = 0; i <= 8; i++) { const [x, , z] = pts[i], s = Math.sin((i / 8) * Math.PI), w = 0.08 * s + 0.04 * Math.pow(s, 6); floor.push(x * 0.72, 0.03, z - w, x * 0.72, 0.03, z + w); if (i) { const a = (i - 1) * 2; fi.push(a, a + 1, a + 2, a + 1, a + 3, a + 2); } }
+  for (let i = 0; i <= 8; i++) { const [x, , z] = pts[i], s = Math.sin((i / 8) * Math.PI), w = (0.08 * s + 0.04 * Math.pow(s, 6)) * (dead ? 1.4 : 1); floor.push(x * 0.72, 0.03, z - w, x * 0.72, 0.03, z + w); if (i) { const a = (i - 1) * 2; fi.push(a, a + 1, a + 2, a + 1, a + 3, a + 2); } }
   parts.add(glow, geo(floor, null, null, fi), { color: [1, 1, 1] });
   // the slabs: tilted plates round the fissure, lifted at the lips as if the ground had been pushed up and split
   const n = lod === 0 ? 26 : lod === 1 ? 14 : 6;
@@ -335,52 +373,78 @@ function vent(parts, th, lod, R, v, lights) {
     const side = i % 2 ? 1 : -1, t = (i / n) * 2 - 1 + (R() - 0.5) * 0.15, x = t * 1.2, z0 = fz(t);
     const out = R() < 0.35, z = z0 + side * (out ? 0.7 + R() * 0.35 : 0.27 + R() * 0.2), s = out ? 0.2 + R() * 0.12 : 0.24 + R() * 0.14;
     const c = chunk(R, D, s * 1.3, 0.1 + R() * 0.06, s, { cuts: 5, top: 0.7, box: 4, deep: true, lump: 0.2 });
-    // lips pushed up and tipped back from the split, the outer ring lower and flatter
-    place(c, { p: [x * (out ? 1.05 : 1), out ? 0.03 : 0.1 + R() * 0.06, z], r: [side * (out ? 0.12 : 0.35 + R() * 0.25), R() * 0.6, (R() - 0.5) * 0.2] });
+    // lips pushed up and tipped back from the split, the outer ring lower and flatter (spent: sunk, the crater fallen in)
+    place(c, { p: [x * (out ? 1.05 : 1), (out ? 0.03 : 0.1 + R() * 0.06) - (dead ? 0.05 : 0), z], r: [side * (out ? 0.12 : 0.35 + R() * 0.25) * (dead ? 0.6 : 1), R() * 0.6, (R() - 0.5) * 0.2] });
     parts.add(rm, c, { color: crust });
   }
-  // the ground round it darkened by the vent's heat, fading out at a ragged rim (alpha in its vertex colours)
-  { const nA = lod ? 12 : 24, pos = [0, 0, 0], col = [1, 1, 1, 1], idx = [];
-    for (let i = 0; i < nA; i++) { const a = i / nA * TAU, w = 1 + Math.sin(a * 3 + v) * 0.1 + Math.sin(a * 5 + 1) * 0.06;
-      for (const [r, al] of [[0.75, 0.9], [1.45, 0]]) { pos.push(Math.cos(a) * w * r, 0, Math.sin(a) * w * r * 0.85); col.push(1, 1, 1, al); } }
+  // the ground round it darkened by the vent's heat, fading out at a ragged rim (alpha in its vertex colours);
+  // spent, a wider, blacker crater of soot and ash
+  { const nA = lod ? 12 : 24, pos = [0, 0, 0], col = [1, 1, 1, 1], idx = [], rk = dead ? 1.25 : 1;
+    for (let i = 0; i < nA; i++) { const a = i / nA * TAU, w = 1 + Math.sin(a * 3 + lay) * 0.1 + Math.sin(a * 5 + 1) * 0.06;
+      for (const [r, al] of [[0.75 * rk, 0.9], [1.45 * rk, 0]]) { pos.push(Math.cos(a) * w * r, 0, Math.sin(a) * w * r * 0.85); col.push(1, 1, 1, al); } }
     for (let i = 0; i < nA; i++) { const a = 1 + i * 2, b = 1 + ((i + 1) % nA) * 2; idx.push(0, b, a, a, b, b + 1, a, b + 1, a + 1); }
     const sc = new THREE.BufferGeometry(); sc.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); sc.setAttribute('color', new THREE.Float32BufferAttribute(col, 4)); sc.setIndex(idx);
     sc.computeVertexNormals(); sc.translate(0, 0.006, 0);
-    parts.add(envMat('scorch', { color: 0x141214, roughness: 0.95, transparent: true, opacity: 0.6, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2 }, { castShadow: false }), sc); }
-  // glowing cracks running out across the slabs: thin emissive strips lying just on the ground
+    parts.add(envMat(dead ? 'scorch:dead' : 'scorch', { color: dead ? 0x0c0b0b : 0x141214, roughness: 0.95, transparent: true, opacity: dead ? 0.82 : 0.6, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2 }, { castShadow: false }), sc); }
+  // glowing cracks running out across the slabs: thin emissive strips lying just on the ground (spent: dark cracks,
+  // wider, the crater's crazing)
   if (lod < 2) for (let i = 0; i < (lod ? 4 : 9); i++) {
     const a = R() * TAU, r0 = 0.25, r1 = 0.6 + R() * 0.4, cp = [];
-    for (let k = 0; k <= 4; k++) { const r = lerp(r0, r1, k / 4), aa = a + (R() - 0.5) * 0.3; cp.push([Math.cos(aa) * r, 0.03 + (k ? 0.0 : 0.02), Math.sin(aa) * r * 0.8]); }
-    parts.add(glow, tube(cp, [0.014, 0.011, 0.008, 0.005, 0.001], { seg: 3 }), { color: [0.55, 0.55, 0.55] });
+    for (let k = 0; k <= 4; k++) { const r = lerp(r0, r1, k / 4) * (dead ? 1.2 : 1), aa = a + (R() - 0.5) * 0.3; cp.push([Math.cos(aa) * r, 0.03 + (k ? 0.0 : 0.02), Math.sin(aa) * r * 0.8]); }
+    parts.add(glow, tube(cp, dead ? [0.024, 0.02, 0.016, 0.01, 0.002] : [0.014, 0.011, 0.008, 0.005, 0.001], { seg: 3 }), { color: dead ? [1, 1, 1] : [0.55, 0.55, 0.55] });
   }
   // crystals: clusters of large hexagonal prisms rooted in the lips, fanning out and up away from the split, cyan (a
-  // third of them violet), faintly lit from within; one tall cluster on each side gives the vent its silhouette
-  const cr = envMat('crystal', { color: 0x9fe8ff, emissive: 0x3ab8e0, emissiveIntensity: 1, roughness: 0.12, metalness: 0.1 }, { glow: true, day: 0.25, night: 1.4 });
+  // third of them violet), faintly lit from within; one tall cluster on each side gives the vent its silhouette.
+  // Low: the light in them half gone and their colour greyed, and about half the small ones gone. Spent: dull grey
+  // stone, the big ones snapped off to stumps, most small ones gone, a few shards fallen flat round them.
+  const cr = dead ? envMat('crystal:dead', { color: 0xb4b6b8, roughness: 0.8, metalness: 0 }, {})
+    : envMat(low ? 'crystal:low' : 'crystal', { color: low ? 0x88b4c4 : 0x9fe8ff, emissive: low ? 0x2a7a96 : 0x3ab8e0, emissiveIntensity: 1, roughness: low ? 0.3 : 0.12, metalness: 0.1 }, { glow: true, day: low ? 0.1 : 0.25, night: low ? 0.55 : 1.4 });
   const cl = lod === 2 ? 3 : 4 + (R() * 2 | 0);
   for (let c = 0; c < cl; c++) {
     const t = c < 2 ? (c ? 0.35 : -0.45) + (R() - 0.5) * 0.2 : (R() * 2 - 1) * 0.85, side = c % 2 ? 1 : -1, bx = t * L, bz = fz(t) + side * (0.2 + R() * 0.06);
     const big = c < 2 ? 0.95 + R() * 0.25 : 0.4 + R() * 0.3, m = lod === 0 ? 7 + (R() * 3 | 0) : lod === 1 ? 5 : 2, violet = R() < 0.3;
     const tint = violet ? [0.75, 0.55, 1.05] : [0.7, 0.95, 1.05], root = violet ? [0.2, 0.12, 0.35] : [0.08, 0.22, 0.36];
+    // (dead stone: dark at the root, lighter grey toward the break, a trace of the old violet in some)
+    const dTint = violet ? [0.7, 0.66, 0.74] : [0.7, 0.72, 0.73], dRoot = [0.3, 0.3, 0.31];
+    const lTint = violet ? [0.6, 0.5, 0.78] : [0.55, 0.72, 0.8];
     for (let k = 0; k < m; k++) {
       // (a prism and its point as two open shapes: collapsing a cap into a point leaves zero-area faces, whose NaN
       // normals the bloom pass spreads over the whole screen)
-      const h = big * (k ? 0.3 + R() * 0.45 : 1), r = h * (k ? 0.12 : 0.1) + 0.012, g = prism(h, r, lod);
-      const az = R() * TAU, out = side * (0.25 + R() * 0.45);
-      place(g, { p: [bx + (R() - 0.5) * 0.14, -0.04, bz + (R() - 0.5) * 0.1], r: [out + Math.cos(az) * 0.25 * (k ? 1 : 0.3), az, Math.sin(az) * 0.3 * (k ? 1 : 0.3)], order: 'YXZ' });
-      const H = h + r * 2.2;
-      parts.add(cr, g, { color: (p) => mixc(root, tint, smooth(clamp((p.y + 0.02) / (H * 0.9)))) });
+      const h0 = big * (k ? 0.3 + R() * 0.45 : 1), r = h0 * (k ? 0.12 : 0.1) + 0.012;
+      const az = R() * TAU, out = side * (0.25 + R() * 0.45), jx = (R() - 0.5) * 0.14, jz = (R() - 0.5) * 0.1, gone = R();
+      if (k && ((low && gone < 0.5) || (dead && gone < 0.55))) continue;
+      // spent: the big ones snapped to a third or half their height; of the small ones left, some lie broken on the ground
+      const fallen = dead && k && gone > 0.85, h = dead ? h0 * (fallen ? 0.7 : k ? 0.5 : 0.42 + gone * 0.2) : h0;
+      const g = prism(h, r, lod, dead);
+      if (fallen) place(g, { p: [bx + jx * 3 + Math.cos(az) * 0.25, r * 0.7, bz + jz * 3 + Math.sin(az) * 0.25], r: [Math.PI / 2 - 0.08, az, 0], order: 'YXZ' });
+      else place(g, { p: [bx + jx, -0.04, bz + jz], r: [out + Math.cos(az) * 0.25 * (k ? 1 : 0.3), az, Math.sin(az) * 0.3 * (k ? 1 : 0.3)], order: 'YXZ' });
+      const H = h + (dead ? 0 : r * 2.2);
+      parts.add(cr, g, { color: (p) => mixc(dead ? dRoot : root, dead ? dTint : low ? lTint : tint, smooth(clamp((p.y + 0.02) / (H * 0.9)))) });
     }
   }
-  // the vapour column: crossed cards over the fissure, 1.2-1.7 tall
-  const vm = vapour(), H = 1.2 + R() * 0.5, cards = lod === 0 ? 4 : lod === 1 ? 3 : 2;
+  // the vapour column: crossed cards over the fissure, 1.2-1.7 tall (low: thinner and shorter; spent: none)
+  const vm = vapour(), H = (1.2 + R() * 0.5) * (low ? 0.7 : 1), cards = lod === 0 ? 4 : lod === 1 ? 3 : 2;
   for (let i = 0; i < cards; i++) {
     const a = i / cards * Math.PI, w = 0.6 + R() * 0.2, cx = (R() - 0.5) * 0.4;
+    if (dead) continue;
     const pg = new THREE.PlaneGeometry(w, H, 1, 1); pg.translate(0, H / 2, 0); place(pg, { p: [cx, 0, 0], r: [0, a, 0] });
-    parts.add(vm, pg, { color: [0.6, 0, 0.6] });
+    parts.add(vm, pg, { color: [low ? 0.3 : 0.6, 0, 0.6] });
   }
   // and level cards through the column, so from straight above it is a glowing haze, not a few thin lines
-  for (let i = 0; i < (lod === 2 ? 1 : 2); i++) { const y = H * (0.25 + i * 0.35), w = 0.9 + i * 0.35, pg = new THREE.PlaneGeometry(w, w * 0.8); pg.rotateX(-Math.PI / 2); pg.rotateY(R() * TAU); pg.translate(0, y, 0); parts.add(vm, pg, { color: [0.45, 1, 0.45] }); }
-  lights.push({ pos: [0, 0.4, 0], color: 0x6ae8ff, intensity: 3, distance: 4.5 });
+  for (let i = 0; i < (lod === 2 ? 1 : 2); i++) { const y = H * (0.25 + i * 0.35), w = 0.9 + i * 0.35, ry = R() * TAU; if (dead) continue; const pg = new THREE.PlaneGeometry(w, w * 0.8); pg.rotateX(-Math.PI / 2); pg.rotateY(ry); pg.translate(0, y, 0); parts.add(vm, pg, { color: [low ? 0.22 : 0.45, 1, 0.45] }); }
+  // motes of light rising out of the split (low: a few; spent: none)
+  if (!dead && lod < 2) {
+    const nm = (lod === 0 ? 22 : 14) >> (low ? 2 : 0), mp = [], mu = [], mc = [], mi = [];
+    for (let i = 0; i < nm; i++) {
+      const t = (R() * 2 - 1) * 0.8, x = t * L, z = fz(t) + (R() - 0.5) * 0.25, ph = R(), sp = R(), hh = R();
+      for (const [u, w] of [[0, 0], [1, 0], [1, 1], [0, 1]]) { mp.push(x, 0.05, z); mu.push(u, w); mc.push(ph, sp, hh); }
+      const a = i * 4; mi.push(a, a + 1, a + 2, a, a + 2, a + 3);
+    }
+    const mg = new THREE.BufferGeometry(); mg.setAttribute('position', new THREE.Float32BufferAttribute(mp, 3)); mg.setAttribute('uv', new THREE.Float32BufferAttribute(mu, 2));
+    mg.setAttribute('normal', new THREE.Float32BufferAttribute(mp.map((_, i) => (i % 3 === 1 ? 1 : 0)), 3)); mg.setIndex(mi);
+    mg.setAttribute('color', new THREE.Float32BufferAttribute(mc, 3)); parts.add(motes(), mg);
+  }
+  if (!dead) lights.push({ pos: [0, 0.4, 0], color: 0x6ae8ff, intensity: low ? 1.2 : 3, distance: low ? 3.5 : 4.5 });
 }
 
 const built = new Map();
@@ -389,9 +453,9 @@ export function build(K, o = {}) {
   const kind = o.kind || 'coal', lod = o.lod === undefined ? 1 : Math.min(2, o.lod), v = (o.variant || 0) % KINDS[kind].variants, th = o.theme || 'temperate', seed = o.seed === undefined ? 1 : o.seed;
   const key = [kind, lod, v, th, seed].join('|');
   if (built.has(key)) return built.get(key);
-  // (a seam's stages share its layout's random draws, so only what is mined changes from stage to stage)
-  const R = rng(seed * 7919 + (kind === 'coal' ? (v >> 2) : v) * 313 + kind.length), parts = new Parts(), lights = [];
-  if (kind === 'coal') coal(parts, th, lod, R, v % 4, (v >> 2) % 4); else vent(parts, th, lod, R, v, lights);
+  // (a seam's or vent's stages share its layout's random draws, so only what is used up changes from stage to stage)
+  const R = rng(seed * 7919 + (kind === 'coal' ? (v >> 2) : v % 3) * 313 + kind.length), parts = new Parts(), lights = [];
+  if (kind === 'coal') coal(parts, th, lod, R, v % 4, (v >> 2) % 4); else vent(parts, th, lod, R, v % 3, lights, (v / 3) | 0);
   const out = parts.finish();
   // each layout also mirrored end for end (the mouth and the heap change sides)
   if (kind === 'coal' && v >= 16) for (const p of out) {

@@ -50,25 +50,16 @@ export const SITE = {
 export const HEAPS = [[-17.6, -38, 4.6, 3.4], [-19.5, -52, 5.4, 4.4], [-16.8, -63, 3.6, 2.4], [-19.2, -76, 5.8, 4.8], [-18.6, -8, 3.2, 2.0], [-64, -76, 8.5, 6.5], [-55, -86, 6, 4.2]];
 export const PONDS = [[-14.2, -46.5, 2.8], [-15.6, 6, 2.3], [-13.8, 53, 3.2], [-14.6, -86, 3.0]];
 export const TIMBER = [[-13.6, -16, 0.1], [-13.4, 37.5, -0.05], [-13.2, -70, 0.05]];
-// The Codex's two stages (codexstage.js lays their floors, muster.js shows the kinds there): one place for each
-// faction where its every unit and building is met, kept clear by construction (no tree, house, lamp or figure within
-// r, nor in the corridor the camera looks along, up to 26 tiles out). az is the way from the subject to the camera,
-// which stands that way and looks back: from the west-south-west, so the light of every hour (the low sun in the
-// south-west by day, the afterglow in the west at dusk, the stage's own lamps at night) is on the side it sees, and
-// behind the subject lies only the fall of the ground and the far wood. y is the floor's height (codexstage.js).
-// The Concord's: a turntable on the open plateau north of the airfield; the Court's: a moss dais in a glade of its own
-// a little into the wood north of the Grove, open to the river.
+// Two places kept clear (no tree, house, lamp or figure within r): the Concord's proving ground on the open plateau
+// north of the airfield, where the Codex shows the Mortar and the Landship (muster.js), and a clearing in the wood north
+// of the Grove. (They were the Codex's stages; the Codex now shows each kind in its own place in the world.)
 export const STAGES = {
   concord: { x: -40, z: -63, az: -1.22, r: 6.5, y: 6, where: 'On the proving ground north of the airfield' },
   court: { x: 15, z: -45, az: -1.22, r: 7, y: 0, where: 'On the moon dais in its glade' },
 };
-// is (x, z) on a stage or in the corridor its camera looks along (r: a margin)
+// is (x, z) on one of those places (r: a margin)
 export function inStage(x, z, r = 0) {
-  for (const s of Object.values(STAGES)) {
-    const dx = x - s.x, dz = z - s.z; if (Math.hypot(dx, dz) < s.r + r) return true;
-    const ux = Math.sin(s.az), uz = Math.cos(s.az), u = dx * ux + dz * uz, v = Math.abs(dx * uz - dz * ux);
-    if (u > 0 && u < 26 && v < 3.2 + u * 0.32 + r) return true;
-  }
+  for (const s of Object.values(STAGES)) if (Math.hypot(x - s.x, z - s.z) < s.r + r) return true;
   return false;
 }
 // the clearings those places stand in: [x, z, radius]
@@ -173,3 +164,82 @@ export function inCoopView(x, z, r = 0) {
 }
 // every place a Court page's camera looks into, for what stands in the wood (forest.js, watchers.js' giants)
 export function inCourtPlace(x, z, r = 0) { return inStage(x, z, r) || inCourtView(x, z, r) || inCoopView(x, z, r) || COURT_GLADES.some(([gx, gz, gr]) => Math.hypot(x - gx, z - gz) < gr + 2 + r); }
+
+// The Codex's places: where each unit and building of the two factions is shown in the world (muster.js), one entry a
+// kind. x, z: where it stands (tiles); yaw: which way a building faces (a unit turns three-quarters to the camera's
+// first bearing instead); az, el: the camera's first bearing (the way from the kind to the eye, radians) and the eye's
+// height (radians over the level), chosen by dev/codexstage.js --search for the clearest line and the most contrast;
+// clear: the radius about it that must be free of anything that would stand in front of it or in it (a Court building's
+// trees are not grown within it); fly: a flyer's height over the ground there (at least what keeps its underside
+// clear); where: the caption the Codex shows; arc (optional): [from, to], radians either side of az, how far the player
+// may turn the view round it before static scenery (walls, hills, rock) hides it; no arc, the whole circle.
+// dev/codexstage.js --arcs measures the arcs (seen at least 0.9 of it and centred, at the lowest and the highest eye)
+// and prints them for this table: run it again after moving a place. The Foundry, the Heart Grove, the Moonwell, the
+// Shrine and the Behemoth are the scene's own (life.js), shown where the scene has them.
+export const ANCHORS = {
+  // ---- the Concord
+  engineer: { x: -30.5, z: 20, yaw: 0, az: -1.43, el: 0.4, clear: 1.35, where: "At the head of the camp on the ridge" },
+  rifleman: { x: -40.5, z: 9.3, yaw: 0, az: -1.88, el: 0.2, clear: 1.4, where: "On the drill yard" },
+  flamer: { x: -40.5, z: 9.3, yaw: 0, az: -1.88, el: 0.2, clear: 1.6, where: "On the drill yard" },
+  rocketeer: { x: -40.5, z: 9.3, yaw: 0, az: -1.43, el: 0.2, clear: 1.5, where: "On the drill yard" },
+  surgeon: { x: -40.5, z: 9.3, yaw: 0, az: -1.43, el: 0.2, clear: 1.4, where: "On the drill yard" },
+  sniper: { x: -40.5, z: 9.3, yaw: 0, az: -1.43, el: 0.2, clear: 1.45, where: "On the drill yard" },
+  spider: { x: -30.5, z: 30.4, yaw: 0, az: -1.43, el: 0.4, clear: 1.8, where: "In the gun park, its springs wound" },
+  walker: { x: -30.5, z: 33.2, yaw: 0, az: -1.43, el: 0.4, clear: 1.975, where: "In the gun park, steam up" },
+  ironclad: { x: -30.5, z: 37.6, yaw: 0, az: -1.43, el: 0.2, clear: 3.35, arc: [-3.403, 2.356], where: "In the gun park, guns run out" },
+  mortar: { x: -40, z: -63, yaw: 0, az: -1.43, el: 0.4, clear: 2.1, where: "On the proving ground north of the airfield" },
+  gyro: { x: -37, z: -41, yaw: 0, az: -1.43, el: 0.16, clear: 1.725, fly: 3.1, where: "Over its pad at the airfield" },
+  dropship: { x: -35, z: -50, yaw: 0, az: -1.43, el: 0.16, clear: 2.6, fly: 3.6, where: "Over the airfield, waiting for its troops" },
+  dreadnought: { x: -48, z: -56, yaw: 0, az: -1.88, el: 0.16, clear: 3.85, fly: 4.6, where: "Riding high over the airfield" },
+  balloon: { x: -50, z: -38, yaw: 0, az: -1.43, el: 0.16, clear: 2.1, fly: 3.8, where: "Tethered over the airfield, watching" },
+  mite: { x: -30.5, z: 35.6, yaw: 0, az: -1.43, el: 0.4, clear: 1.225, where: "Underfoot in the gun park" },
+  landship: { x: -39, z: -64, yaw: 0, az: -1.43, el: 0.26, clear: 4.225, where: "On the proving ground, too big for the park" },
+  hall: { x: -38.3, z: -9.8, yaw: 0, az: 0.5, el: 0.5, clear: 4.2, where: "On Foundry Lane, behind the high street" },
+  tenement: { x: -42.95, z: -8.65, yaw: 0, az: 2.75, el: 0.3, clear: 2.7, arc: [-1.571, 3.665], where: "On Foundry Lane, behind the high street" },
+  pump: { x: -47.025, z: -9.225, yaw: 0, az: 0.05, el: 0.3, clear: 3.45, where: "On Foundry Lane, behind the high street" },
+  barracks: { x: -51.675, z: -9.225, yaw: 0, az: 2.75, el: 0.3, clear: 3.45, where: "On Foundry Lane, behind the high street" },
+  academy: { x: -56.325, z: -9.225, yaw: 0, az: -0.4, el: 0.3, clear: 3.45, where: "On Foundry Lane, behind the high street" },
+  foundry: { x: -35, z: -10, yaw: 1.571, az: 2.071, el: 0.3, clear: 4.2, where: "The works on the ridge" },
+  heavyfoundry: { x: -61.55, z: -9.8, yaw: 0, az: 0.5, el: 0.3, clear: 4.2, arc: [-1.047, 3.142], where: "On Foundry Lane, behind the high street" },
+  works: { x: -66.775, z: -9.225, yaw: 0, az: 0.05, el: 0.3, clear: 3.45, arc: [-0.524, 3.665], where: "On Foundry Lane, behind the high street" },
+  tower: { x: -70.85, z: -8.65, yaw: 0, az: 0.5, el: 0.3, clear: 2.7, arc: [-0.524, 2.88], where: "On Foundry Lane, behind the high street" },
+  lodge: { x: -74.925, z: -9.225, yaw: 0, az: -0.4, el: 0.3, clear: 3.45, arc: [-3.665, 1.309], where: "On Foundry Lane, behind the high street" },
+  aerodrome: { x: -80.15, z: -9.8, yaw: 0, az: 1.4, el: 0.3, clear: 4.2, arc: [-0.524, 0.785], where: "On Foundry Lane, behind the high street" },
+  watchtower: { x: -84.8, z: -8.65, yaw: 0, az: 1.4, el: 0.3, clear: 2.7, arc: [-1.571, 1.833], where: "On Foundry Lane, behind the high street" },
+  mine: { x: -87.725, z: -8.075, yaw: 0, az: 0.05, el: 0.62, clear: 1.95, arc: [-4.189, 1.571], where: "On Foundry Lane, behind the high street" },
+  cannontower: { x: -90.65, z: -8.65, yaw: 0, az: 1.4, el: 0.3, clear: 2.7, arc: [-2.356, 2.356], where: "On Foundry Lane, behind the high street" },
+  dock: { x: -94.725, z: -9.225, yaw: 0, az: 1.4, el: 0.6, clear: 3.45, arc: [-0.262, 0.262], where: "On Foundry Lane, behind the high street" },
+  slipway: { x: -99.95, z: -9.8, yaw: 0, az: 0.05, el: 0.3, clear: 4.2, where: "On Foundry Lane, behind the high street" },
+  // ---- the Court
+  sprig: { x: 23.1, z: 16.6, yaw: 0, az: 1.57, el: 0.2, clear: 1.35, where: "Fetching water from the Moonwell for the Bloom" },
+  archer: { x: 7.853, z: -30, yaw: 0, az: 1.57, el: 0.2, clear: 1.4, where: "At the forest’s edge, among the trunks" },
+  sentinel: { x: 9.69, z: -25.8, yaw: 0, az: 1.57, el: 0.2, clear: 1.45, where: "At the forest’s edge, among the trunks" },
+  oracle: { x: 9.988, z: -21.6, yaw: 0, az: 1.57, el: 0.2, clear: 1.4, where: "At the forest’s edge, among the trunks" },
+  veilblade: { x: 11.872, z: -17.4, yaw: 0, az: 1.57, el: 0.2, clear: 1.45, arc: [-1.309, 4.189], where: "At the forest’s edge, among the trunks" },
+  stormcaller: { x: 12.069, z: -13.2, yaw: 0, az: 1.57, el: 0.2, clear: 1.5, where: "At the forest’s edge, among the trunks" },
+  glimmerwing: { x: 24, z: -20, yaw: 0, az: 0.22, el: 0.16, clear: 2.725, fly: 3.5, where: "Drifting over the Grove" },
+  wolf: { x: 14.5, z: 5.5, yaw: 0, az: 2.02, el: 0.2, clear: 1.6, where: "Watching the valley from the bank below the rocks" },
+  boar: { x: 12.847, z: -38, yaw: 0, az: 1.12, el: 0.2, clear: 1.8, where: "Rooting at the forest’s edge" },
+  spitter: { x: 13.758, z: 10, yaw: 0, az: -0.68, el: 0.2, clear: 1.65, where: "By the reeds at the water" },
+  swarm: { x: 22, z: -5.5, yaw: 0, az: 1.57, el: 0.16, clear: 1.6, fly: 2.4, where: "Humming over the Bloom" },
+  roc: { x: 31, z: -22, yaw: 0, az: 0.67, el: 0.16, clear: 2.35, fly: 3.6, where: "Circling over the Grove" },
+  behemoth: { x: 29, z: -1, yaw: 0, az: -0.68, el: 0.26, clear: 3.475, where: "Grazing in the Grove’s clearing" },
+  thornweaver: { x: 13.719, z: -9, yaw: 0, az: 1.57, el: 0.2, clear: 1.85, where: "At the forest’s edge, among the trunks" },
+  duskowl: { x: 23, z: -7, yaw: 0, az: 1.57, el: 0.16, clear: 2.35, fly: 3.4, where: "On the wing at the forest’s edge" },
+  dragon: { x: 21, z: -12, yaw: 0, az: 1.12, el: 0.16, clear: 3.35, fly: 6.5, where: "On the wing over the Court’s wood" },
+  heartgrove: { x: 27, z: -14, yaw: -1.571, az: -1.071, el: 0.5, clear: 4.2, where: "At the forest’s edge, facing the valley" },
+  lanternshroom: { x: 16.202, z: -46, yaw: -1.571, az: -1.071, el: 0.3, clear: 2.7, where: "In a glade at the forest’s edge" },
+  glade: { x: 18.074, z: -50.6, yaw: -1.571, az: -1.521, el: 0.3, clear: 3.45, where: "In a glade at the forest’s edge" },
+  moonwell: { x: 25.5, z: 16, yaw: -0.85, az: -0.35, el: 0.3, clear: 3.45, where: "In its glade at the forest’s edge" },
+  sanctum: { x: 19.96, z: -56.2, yaw: -1.571, az: -1.521, el: 0.3, clear: 3.45, arc: [-0.785, 4.974], where: "In a glade at the forest’s edge" },
+  hollow: { x: 20.563, z: -61.8, yaw: -1.571, az: -1.521, el: 0.3, clear: 3.45, where: "In a glade at the forest’s edge" },
+  den: { x: 20.076, z: -67.4, yaw: -1.571, az: -1.521, el: 0.3, clear: 3.45, where: "In a glade at the forest’s edge" },
+  eyrie: { x: 19.853, z: -73, yaw: -1.571, az: -1.521, el: 0.3, clear: 3.45, where: "In a glade at the forest’s edge" },
+  mooneyrie: { x: 20.883, z: -78.6, yaw: -1.571, az: -1.521, el: 0.3, clear: 3.45, arc: [-3.927, 1.833], where: "In a glade at the forest’s edge" },
+  thornspitter: { x: 22.411, z: -84.2, yaw: -1.571, az: -1.521, el: 0.3, clear: 2.7, where: "In a glade at the forest’s edge" },
+  watcher: { x: 23.326, z: -88.8, yaw: -1.571, az: -1.071, el: 0.5, clear: 2.7, where: "In a glade at the forest’s edge" },
+  shrine: { x: 23.252, z: -93.4, yaw: -1.571, az: -1.7, el: 0.3, clear: 3.45, arc: [-3.927, 1.833], where: "In a glade at the forest’s edge" },
+  nightbower: { x: 21.329, z: -99, yaw: -1.571, az: 1.179, el: 0.3, clear: 3.45, where: "In a glade at the forest’s edge" },
+  roost: { x: 19.114, z: -104.6, yaw: -1.571, az: 0.279, el: 0.3, clear: 3.45, arc: [-1.047, 2.618], where: "In a glade at the forest’s edge" },
+
+};

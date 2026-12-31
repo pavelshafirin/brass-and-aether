@@ -15,6 +15,7 @@ import * as THREE from 'three';
 import { makeCocoons } from './fx/cocoon.js';
 import { makeBriars } from './fx/briar.js';
 import { makeRoots } from './fx/roots.js';
+import { makeSwooshes } from './fx/swoosh.js';
 import { paintParticles, paintDecals, TILE, DTILE } from './fx/atlas.js';
 import { makeShared, makeParticles, makeDecals, makeDebris, overdrawMaterial, lin } from './fx/gpu.js';
 import { drawScale } from './drawscale.js';
@@ -74,9 +75,11 @@ const PR = {
   spray: P_({ tile: TILE.SPRAY, life: [0.5, 0.9], size: [0.25, 0.7], sj: 0.4, g: -8, drag: 1.2, c0: 0xdae6ec, a: 0.85, fout: 0.4, spin: 1 }),
   drop: P_({ tile: TILE.DROP, mode: 1, life: [0.4, 0.8], size: [0.05, 0.04], g: -10, drag: 0.5, c0: 0xd8e8f0, a: 0.9, streak: -0.12, fout: 0.7, flags: 1 }),
   tracer: P_({ tile: TILE.TRACER, mode: 1, life: [0.1, 0.1], size: [0.16, 0.16], c0: 0xffc060, glow: 9, add: 1, streak: 0.03, fout: 0.92 }),
-  // a small-arms round: a hair-thin pale streak about a tile long, flying at something like its real speed, so it is on
-  // screen for two or three frames (the glowing tracer at 45 tiles a second read as a shell from the game's camera)
-  bullet: P_({ tile: TILE.TRACER, mode: 1, life: [0.05, 0.05], size: [0.035, 0.035], c0: 0xffe8c8, glow: 2.2, add: 1, streak: 0.008, fin: 0, fout: 0.7 }),
+  // a small-arms round: a thin pale streak about a tile long, on screen for four to six frames (the owner: "I cant
+  // actually see any projectiles"; at 0.035 wide, glow 2.2 and 110 tiles a second it crossed in two frames and was
+  // lost against the ground; the glowing tracer at 45 tiles a second had read as a shell from the game's camera; at
+  // 0.045 and glow 3, filmed at game zoom, it was a hair of a line the eye had to hunt for)
+  bullet: P_({ tile: TILE.TRACER, mode: 1, life: [0.05, 0.05], size: [0.055, 0.055], c0: 0xffe8c8, glow: 3.8, add: 1, streak: 0.014, fin: 0, fout: 0.7 }),
   shell: P_({ tile: TILE.SHELL, life: [1, 1], size: [0.2, 0.2], c0: 0x2a2826, fout: 1 }),
   // the Bog Spitter's venom in flight: a small lit glob, dark saturated green (a wet sheen from its glow core)
   glob: P_({ tile: TILE.SHELL, life: [1, 1], size: [0.2, 0.17], c0: 0x2e6410, a: 1, fout: 1, spin: 4 }),
@@ -143,6 +146,7 @@ export function makeFx(stage, opts = {}) {
   const CC = makeCocoons(); group.add(CC.mesh);
   const BR = makeBriars(); group.add(BR.mesh);
   const RT = makeRoots(); group.add(RT.mesh);
+  const SW = makeSwooshes(shared); group.add(SW.mesh);
   const rootBursts = [];      // Grasping Roots casts: { x, z, r, gy, t0, seed } (fx/roots.js burst)
   let now = 0, shakeA = 0, shakeT = 0, extTrack = -1e9;
   const shakeV = new THREE.Vector3();
@@ -444,7 +448,7 @@ export function makeFx(stage, opts = {}) {
         // to 45 tiles a second to be seen, read as a shell, and twenty of them as a light show)
         muzzleFlash(m, w, ang);
         for (let i = 0, k = n(2); i < k; i++) P.emit(PR.smokeLight, m[0] + ca * 0.08, m[1], m[2] + sa * 0.08, ca * rr(0.6, 1.4), rr(0, 0.25), sa * rr(0.6, 1.4), t + i * 0.03, 0.3, { gy: H(m[0], m[2]), a: 0.5, life: rr(0.8, 1.3) });
-        const T = Math.max(0.035, d3 / 110), v = toward(d3 / T);
+        const T = Math.max(0.06, d3 / 65), v = toward(d3 / T);   // (65 tiles a second: see PR.bullet)
         emitS(PR.bullet, m[0], m[1], m[2], v[0], v[1], v[2], t, 1, { life: T });
         impact(hit[0], hit[1], hit[2], tg.mat, 0.1, t + T);
         // the reload (1.3 s): a wisp curling from the barrel while the bolt is worked, the spent case thrown out
@@ -474,7 +478,7 @@ export function makeFx(stage, opts = {}) {
           const hx = hit[0] + (rnd() - 0.5) * j, hy = hit[1] + (rnd() - 0.5) * j * 0.6, hz = hit[2] + (rnd() - 0.5) * j;
           muzzleFlash(m, w, ang, tk);
           // (rounds as thin quick streaks, a little warmer than a rifle's: a gun's tracer belt)
-          const T = Math.max(0.04, Math.hypot(hx - m[0], hy - m[1], hz - m[2]) / 90), vx = (hx - m[0]) / T, vy = (hy - m[1]) / T, vz = (hz - m[2]) / T;
+          const T = Math.max(0.06, Math.hypot(hx - m[0], hy - m[1], hz - m[2]) / 60), vx = (hx - m[0]) / T, vy = (hy - m[1]) / T, vz = (hz - m[2]) / T;
           emitS(PR.bullet, m[0], m[1], m[2], vx, vy, vz, tk, 1.2, { life: T, c0: lin(0xffd8a0, 2.6) });
           if (rnd() < 0.6 * Q.mult) P.emit(PR.casing, m[0] - ca * 0.15, m[1] - 0.05, m[2] - sa * 0.15, sideX * rr(1.2, 2) - ca * 0.5, rr(1.5, 2.5), sideZ * rr(1.2, 2) - sa * 0.5, tk, 0.8, { gy: H(m[0], m[2]) });
           impact(hx, hy, hz, tg.mat, 0.1, tk + T);
@@ -640,10 +644,15 @@ export function makeFx(stage, opts = {}) {
           // in four frames and was never seen from the game's camera)
           const T = Math.max(0.22, d / (weaver ? 12 : 11)), L = lob(m, [hx, hit[1], hz], T, d * 0.09);
           const stick = tg.ground || tg.mat === 'wood' || tg.mat === 'stone' ? 1.4 : tg.mat === 'metal' ? 0.45 : 0.8;
-          // (an arrow is a thin dark shaft half a tile long with a faint pale line behind it, no glow: wider, with green
-          // motes trailing, a volley read as a light show)
-          P.emit(weaver || tower ? PR.thorn : PR.arrow, m[0], m[1], m[2], L.v[0], L.v[1], L.v[2], tk, (weaver || tower ? 0.85 : 0.75) * SS, { life: T + stick, g: L.g, stop: T, streak: weaver || tower ? -0.48 : -0.5 });
-          if (!weaver && !tower) emitS(PR.bullet, m[0], m[1], m[2], L.v[0], L.v[1], L.v[2], tk, 0.8, { life: T, g: L.g, c0: lin(0xfff4dc, 0.6), streak: 0.04, fout: 0.5 });
+          // (an arrow is a real shaft for the camera, about two thirds of a tile long and a tenth across, pale with a dark
+          // rim and a pale fletching (fx/atlas.js), lit, no glow, so it shows over grass and snow alike; with green motes
+          // trailing a volley read as a light show, and drawn as a hair down its strip it was not seen at all (the owner,
+          // 30 Dec: "I cannot see the arrow of the archer in game ... I want some small visual of the projectile"))
+          P.emit(weaver || tower ? PR.thorn : PR.arrow, m[0], m[1], m[2], L.v[0], L.v[1], L.v[2], tk, (weaver || tower ? 0.85 : 0.95) * SS, { life: T + stick, g: L.g, stop: T, streak: weaver || tower ? -0.48 : -0.6 });
+          // (its trail: a short soft pale line behind the shaft for the whole flight, faint, so a volley is seen in the
+          // air from the game's camera without glowing (at 0.6 and fading from half way it was not seen at all; at 1.3
+          // fading from 15 % of the way it was still hard to find))
+          if (!weaver && !tower) emitS(PR.bullet, m[0], m[1], m[2], L.v[0], L.v[1], L.v[2], tk, 1.1, { life: T, g: L.g, c0: lin(0xfff4dc, 1.9), streak: 0.06, fout: 0.4 });
           if (weaver || tower) trailAlong(PR.mote, L.at, T, 0.05, tk, 0.45, { c0: C.fey, life: 0.3 });
           impact(hx, hit[1], hz, tg.mat, 0.1, tk + T);
           if (tg.mat !== 'metal') for (let i = 0, kk = n0(1.5); i < kk; i++) P.emit(PR.leaf, hx, hit[1], hz, (rnd() - 0.5) * 1.5, rr(0.5, 1.5), (rnd() - 0.5) * 1.5, tk + T, 0.7, { gy: H(hx, hz) });
@@ -719,7 +728,8 @@ export function makeFx(stage, opts = {}) {
   }
   function melee(w, sh, m, hit, tg) {
     const t = now + 0.02, [x, y, z] = hit;
-    slash(sh, x, y, z, w, t);
+    // (the Veilblade's cut and the Thornspear's thrust are their own strokes below: a swipe across them made a cross)
+    if (!sh || (sh.kind !== 'veilblade' && sh.kind !== 'sentinel')) slash(sh, x, y, z, w, t);
     if (w === 'wrench') { sparks(x, y, z, 3, t, C.steelSpark, 0.5); P.emit(PR.glint, x, y, z, 0, 0, 0, t, 0.25, { c0: lin(0xc8e0ff, 4) }); return; }
     if (w === 'sting') {
       // the hornets' spear: nine stings, one after another at its point, each a pinprick of light where it goes in
@@ -755,17 +765,32 @@ export function makeFx(stage, opts = {}) {
     }
     const kind = sh && sh.kind;
     if (kind === 'veilblade') {
-      P.emit(PR.glint, x, y, z, 0, 0, 0, t, 0.9, { c0: lin(0xd8c8ff, 7) });
-      const a0 = sh ? Math.atan2(z - sh.z, x - sh.x) : rnd() * TAU, px = -Math.sin(a0), pz = Math.cos(a0);
-      // the cut, held as two crossing strokes of pale light for a third of a second (a blow this quick is otherwise
-      // over before the eye finds it), and a shadow torn off the blade
-      // (over the target, at the height of its top: lower, the target's body and the Veilblade's own hid it from the game's camera)
-      const cx0 = x, cz0 = z, cy0 = Math.max(y + 0.35, 2 * y - H(x, z) + 0.2);
-      for (const sk of [-1, 1]) { const qx = px + Math.cos(a0) * sk * 0.45, qz = pz + Math.sin(a0) * sk * 0.45, L = 0.6 * SS;
-        P.emit(PR.beam, cx0 - qx * L, cy0 + sk * 0.12, cz0 - qz * L, qx * L * 2, -0.3 * sk, qz * L * 2, t + (sk > 0 ? 0.05 : 0), 1.6 * SS, { life: 0.32, c0: lin(0xb8a0ff, 2.5) });
-        P.emit(PR.beam, cx0 - qx * L, cy0 + sk * 0.12, cz0 - qz * L, qx * L * 2, -0.3 * sk, qz * L * 2, t + (sk > 0 ? 0.05 : 0), 0.6 * SS, { life: 0.32, c0: lin(0xf4eeff, 6) }); }
-      for (let i = 0, k = n(7); i < k; i++) P.emit(PR.smokeLight, x, y + 0.1, z, px * rr(-1, 1) + Math.cos(a0) * rr(0.5, 1.5), rr(0.2, 0.6), pz * rr(-1, 1) + Math.sin(a0) * rr(0.5, 1.5), t, 0.9, { c0: lin(0x4a3a6a), c1: lin(0x8a7ab0), a: 0.7, life: 0.8 });
-      for (let i = 0, k = n(6); i < k; i++) { const d = dir(1); P.emit(PR.mote, x, y, z, d[0] * 1.5, d[1] + 0.5, d[2] * 1.5, t, 0.8, { c0: C.feyViolet }); }
+      // the cut: one curved ribbon of pale violet light where her sabre passed (fx/swoosh.js), swept with the blade and
+      // gone just behind it: the stroke is drawn in 0.09 s and each part of it glows 0.12 s after the edge has passed
+      // (about a fifth of a second in all, four or five frames of light at the game's camera). It follows her clip's
+      // own cut (anim/humanoid.js, BLADES attack): the sabre always falls from high at her right to low at her left,
+      // the body turning through it, so the ribbon runs round her along a circle through the target, from her right
+      // side and above her shoulder to her left side and below her hip. (It was two straight strokes crossed and held
+      // a third of a second; the owner, 30 Dec: "it persists too long and feels to straight".)
+      const a0 = sh ? Math.atan2(z - sh.z, x - sh.x) : rnd() * TAU, gy = H(x, z);
+      // (her own height: the blade comes down from above her right shoulder to below her left hip, about her middle
+      // where it meets the target; the target's height does not move it, over a Steam Walker's top it hung in the air)
+      const fy = sh && sh.y !== undefined ? sh.y : gy, hh = sh && sh.h ? Math.min(1.2, sh.h) : 0.8, top = fy + hh * 1.1, bot = Math.max(gy + 0.1, fy + hh * 0.25);
+      const R = sh ? Math.max(0.4, Math.min(1, Math.hypot(x - sh.x, z - sh.z))) : 0.7, ox = x - Math.cos(a0) * R, oz = z - Math.sin(a0) * R;
+      // (+ is her right: facing a0, her right hand is at (-sin a0, cos a0), the turn toward larger angles)
+      const A0 = 1.2, A1 = -1.0, W = 0.24 * SS, sweep = 0.09, glow = 0.12;
+      SW.add((f) => {
+        const a = a0 + A0 + (A1 - A0) * f, ca = Math.cos(a), sa = Math.sin(a);
+        const yo = top + (bot - top) * (f * f * (3 - 2 * f));
+        const w = W * (0.35 + 0.65 * Math.sin(Math.PI * Math.min(1, f * 1.15)));
+        const ro = R + 0.1, ri = ro - w;
+        return [[ox + ca * ri, yo + w * 0.3, oz + sa * ri], [ox + ca * ro, yo, oz + sa * ro]];
+      }, { t0: t - 0.03, sweep, glow, c: lin(0xc4b2ff, 1.45), a: 1, taper: 0.6, head: 2 });
+      // a glint where the edge meets the target as the stroke passes it, a breath of her shadow and a few motes torn off
+      P.emit(PR.glint, x, fy + hh * 0.6, z, 0, 0, 0, t + 0.01, 0.5, { c0: lin(0xe8e0ff, 5), life: 0.07 });
+      const px = -Math.sin(a0), pz = Math.cos(a0);
+      for (let i = 0, k = n(3); i < k; i++) P.emit(PR.smokeLight, x, y + 0.1, z, -px * rr(0.4, 1.2) + Math.cos(a0) * rr(0.2, 0.6), rr(0.1, 0.4), -pz * rr(0.4, 1.2) + Math.sin(a0) * rr(0.2, 0.6), t + 0.03, 0.6, { c0: lin(0x4a3a6a), c1: lin(0x8a7ab0), a: 0.35, life: 0.35 });
+      for (let i = 0, k = n(4); i < k; i++) { const d = dir(1); P.emit(PR.mote, x, fy + hh * 0.6, z, d[0] * 1.2 - px * 1.2, d[1] * 0.6 + 0.3, d[2] * 1.2 - pz * 1.2, t + 0.03, 0.6, { c0: C.feyViolet, life: rr(0.25, 0.4) }); }
     }
     if (kind === 'sprig') { impact(x, y, z, tg.mat, 0.15, t); return; }
     if (kind === 'sentinel') {
@@ -794,15 +819,22 @@ export function makeFx(stage, opts = {}) {
     P.emit(PR.ringGlow, x, gy + 0.04, z, 0, 0, 0, t, 1, { s0: 0.4, s1: 2.6, c0: lin(0xd8d0c0, 0.25), life: 0.35 });
     impact(x, y, z, tg.mat || 'flesh', 0.5, t + 0.02);
   }
-  // the swipe of a melee blow, so it reads from above: two or three quick pale streaks across the target, at right
-  // angles to the attacker's line (claws three, blades and spears one or two)
+  // the swipe of a melee blow, so it reads from above: two or three short curved strokes of pale light across the
+  // target, at right angles to the attacker's line and bowed toward it as a claw or blade sweeps (claws three, blades
+  // and spears one or two), each drawn in a twentieth of a second and gone a moment later (fx/swoosh.js). (They were
+  // straight streaks held a tenth of a second: the owner found the Veilblade's like it "too straight" and too long.)
   function slash(sh, x, y, z, w, t) {
-    const a0 = sh ? Math.atan2(z - sh.z, x - sh.x) : rnd() * TAU, px = -Math.sin(a0), pz = Math.cos(a0);
+    const a0 = sh ? Math.atan2(z - sh.z, x - sh.x) : rnd() * TAU, ca = Math.cos(a0), sa = Math.sin(a0), px = -sa, pz = ca;
     const k = w === 'bite' || w === 'melee' && sh && sh.kind === 'spider' ? 3 : w === 'gore' || w === 'sting' ? 1 : 2;
-    const col = w === 'sting' ? lin(0xe8c0ff, 4) : sh && (sh.kind === 'veilblade' || sh.kind === 'sprig') ? lin(0xd8ffe0, 4) : lin(0xfff4e0, 4);
+    const col = w === 'sting' ? lin(0xe8c0ff, 2.2) : sh && sh.kind === 'sprig' ? lin(0xd8ffe0, 2.2) : lin(0xfff4e0, 2.2);
+    const sd = rnd() < 0.5 ? -1 : 1, L = 0.5 * SS, W = 0.09 * SS;
     for (let i = 0; i < k; i++) {
-      const o = (i - (k - 1) / 2) * 0.12, sp = 9, dy = (rnd() - 0.5) * 0.3;
-      P.emit(PR.tracer, x - px * 0.35 + Math.cos(a0) * o, y + 0.15 + dy + i * 0.05, z - pz * 0.35 + Math.sin(a0) * o, px * sp, -1.5, pz * sp, t + i * 0.03, 0.8, { life: 0.09, c0: col, streak: 0.05 });
+      const o = (i - (k - 1) / 2) * 0.13, y0 = y + 0.2 + (rnd() - 0.5) * 0.15 + i * 0.04;
+      SW.add((f) => {
+        const s = (f - 0.5) * L * sd, b = 0.16 * (1 - (2 * f - 1) * (2 * f - 1)), fx = x + ca * (o - b) + px * s, fz = z + sa * (o - b) + pz * s, fy = y0 + 0.12 - 0.24 * f;
+        const w2 = W * (0.4 + 0.6 * Math.sin(Math.PI * f));
+        return [[fx - ca * w2, fy + w2 * 0.4, fz - sa * w2], [fx, fy, fz]];
+      }, { t0: t + i * 0.025, sweep: 0.045, glow: 0.07, c: col, a: 0.9, taper: 0.7, head: 1.5 });
     }
   }
   function acidSplash(x, y, z, size, t, tg) {
@@ -1711,8 +1743,8 @@ export function makeFx(stage, opts = {}) {
   const est = new Map();            // per entity: what the effects remember between frames
   let fd = [];
   const FL = { cloak: 1 << 16, root: 1 << 24, slow: 1 << 25, shred: 1 << 26, boost: 1 << 28, weak: 1 << 30, landed: 1 << 23, empower: 1 << 21, tonic: 32, aim: 256, work: 64, moved: 1 };
-  const TRACKS = { wolf: DTILE.PAW, spitter: DTILE.PAW, boar: DTILE.HOOF, mortar: DTILE.RUT, ironclad: DTILE.TREAD, landship: DTILE.TREAD, walker: DTILE.WALKER, spider: DTILE.PAD, behemoth: DTILE.PAD };
-  function trackTile(kind) { const u = unitData(kind); if (!u) return -1; const tg = u.tags || []; if (tg.includes('air') || tg.includes('rail')) return -1; return kind in TRACKS ? TRACKS[kind] : tg.includes('infantry') || tg.includes('fey') ? DTILE.BOOT : tg.includes('beast') ? DTILE.PAW : DTILE.TREAD; }
+  const TRACKS = { wolf: DTILE.PAW, spitter: DTILE.PAW, boar: DTILE.HOOF, mortar: DTILE.RUT, ironclad: DTILE.TREAD, landship: DTILE.TREAD, walker: DTILE.WALKER, spider: DTILE.PAD, behemoth: DTILE.PAD, dragon: DTILE.PAD };
+  function trackTile(kind) { const u = unitData(kind); if (!u) return -1; const tg = u.tags || []; if ((tg.includes('air') && !u.flight) || tg.includes('rail') || u.noTracks) return -1; return kind in TRACKS ? TRACKS[kind] : tg.includes('infantry') || tg.includes('fey') ? DTILE.BOOT : tg.includes('beast') ? DTILE.PAW : DTILE.TREAD; }
   let lastSync = [];
   function sync(ents, c) {
     if (c) ctx = c;
@@ -2225,8 +2257,8 @@ export function makeFx(stage, opts = {}) {
         drawn: { particles: P.drawn, decals: DC.drawn, debris: DB.drawn }, cocoons: CC.mesh.count, gpuMB: gpuMB(), triangles: P.drawn * 2 + DC.drawn * 32 + DB.drawn * 20 + CC.mesh.count * 120 };
     },
     // the clock starts again from zero after clear(), as a new game or a replay seek does
-    clear() { shakeA = 0; now = 0; shared.uTime.value = 0; P.clear(); DC.clear(); DB.clear(); timed.length = 0; storms.length = 0; markList.length = 0; pings.length = 0; fields = []; marks.clear(); est.clear(); emitters.clear(); hatches.length = 0; hatchWait.length = 0; growing.length = 0; CC.begin(); CC.end(); BR.begin(); BR.end(); RT.begin(); RT.end(); rootBursts.length = 0; },
-    dispose() { scene.remove(group); P.dispose(); DC.dispose(); DB.dispose(); CC.dispose(); BR.dispose(); RT.dispose(); atlasP.tex.dispose(); atlasD.tex.dispose(); },
+    clear() { shakeA = 0; now = 0; shared.uTime.value = 0; P.clear(); DC.clear(); DB.clear(); timed.length = 0; storms.length = 0; markList.length = 0; pings.length = 0; fields = []; marks.clear(); est.clear(); emitters.clear(); hatches.length = 0; hatchWait.length = 0; growing.length = 0; CC.begin(); CC.end(); BR.begin(); BR.end(); RT.begin(); RT.end(); SW.clear(); rootBursts.length = 0; },
+    dispose() { scene.remove(group); P.dispose(); DC.dispose(); DB.dispose(); CC.dispose(); BR.dispose(); RT.dispose(); SW.dispose(); atlasP.tex.dispose(); atlasD.tex.dispose(); },
     atlas: { particles: atlasP.canvas, decals: atlasD.canvas },
     // for the gallery and tools: the presets and building blocks
     overdrawMaterial: () => overdrawMaterial(P.mesh.material), particleMesh: () => P.mesh,

@@ -79,7 +79,11 @@ function beam(a, b, w, h, up = new V(0, 1, 0)) {
 const box = (w, h, d, at, r) => place(new THREE.BoxGeometry(w, h, d), { p: at, r });
 
 // ---------------------------------------------------------------- bridges
-const DECK = 0.15, BED = -1.3;
+// (BED: how deep piers and posts reach, below the deck; RISE: how far the deck stands above the banks (terrain.js
+// raises the bridge by o.rise and the road ramps up to it), so what stands on the banks and the river reaches
+// that much further down: set per build from o.rise)
+const DECK = 0.15, BED0 = -1.3;
+let BED = BED0, RISE = 0, WATER = -0.06;    // (WATER: the river's surface under the bridge, from o.water)
 function railing(parts, tm, wc, L, W, lod, R, broken) {
   // posts every tile on both edges, a top rail and a mid rail; a few rails gone on an old bridge
   for (const z of [-W / 2 + 0.06, W / 2 - 0.06]) {
@@ -99,18 +103,23 @@ function bridgeWood(parts, th, lod, R, v, o) {
   // so the rest of the bridge keeps its look)
   if (lod === 0) { const n = Math.round(L / 0.26); for (let i = 0; i < n; i++) { R(); const x = -L / 2 + (i + 0.5) * L / n; parts.add(tm, beam([x, DECK - 0.04 + (R() - 0.5) * 0.012, -W / 2], [x, DECK - 0.04, W / 2], L / n * 0.92, 0.07), { color: (p) => aged(wc, 0.2)(p).map((c) => c * (0.85 + K2(i) * 0.3)) }); } }
   else parts.add(tm, beam([-L / 2, DECK - 0.04, 0], [L / 2, DECK - 0.04, 0], W, 0.08, new V(0, 1, 0)), { color: aged(wc) });
+  // the outer stringers, deep and dark along both edges: the deck's thickness, seen from above as an edge in shade
+  for (const z of [-W / 2 - 0.02, W / 2 + 0.02]) parts.add(tm, beam([-L / 2, DECK - 0.22, z], [L / 2, DECK - 0.22, z], 0.14, 0.34), { color: aged(wc, 0.5) });
   // stringers under the deck
   for (let k = 0; k < (lod === 2 ? 2 : 5); k++) { const z = -W / 2 + 0.4 + k * (W - 0.8) / (lod === 2 ? 1 : 4); parts.add(tm, beam([-L / 2, DECK - 0.2, z], [L / 2, DECK - 0.2, z], 0.16, 0.24), { color: aged(wc, 0.4) }); }
   // trestle bents every ~3 tiles: a cap, four posts battered out, X-bracing
   const nb = Math.max(1, Math.round(L / 3) - 1);
   for (let b = 1; b <= nb; b++) {
     const x = -L / 2 + b * L / (nb + 1);
-    parts.add(tm, beam([x, DECK - 0.38, -W / 2 + 0.1], [x, DECK - 0.38, W / 2 - 0.1], 0.2, 0.2), { color: aged(wc, 0.4) });
-    const zs = lod === 2 ? [-W / 2 + 0.4, W / 2 - 0.4] : [-W / 2 + 0.3, -W / 6, W / 6, W / 2 - 0.3];
-    for (const z of zs) parts.add(tm, beam([x, DECK - 0.4, z], [x + (R() - 0.5) * 0.05, BED, z * 1.12], 0.18, 0.18), { color: (p) => mixc([0.25, 0.27, 0.2], aged(wc, 0.5)(p), smooth((p.y + 0.7) * 3)) });
+    // (the cap and the outer posts stand out past the deck's edges, so that from the high camera each bent shows
+    // beside the road as a pair of legs down to the water: kept under the deck, nothing said it stood over the river)
+    parts.add(tm, beam([x, DECK - 0.38, -W / 2 - 0.45], [x, DECK - 0.38, W / 2 + 0.45], 0.2, 0.2), { color: aged(wc, 0.4) });
+    const zs = lod === 2 ? [-W / 2 - 0.3, W / 2 + 0.3] : [-W / 2 - 0.3, -W / 6, W / 6, W / 2 + 0.3];
+    for (const z of zs) parts.add(tm, beam([x, DECK - 0.4, z], [x + (R() - 0.5) * 0.05, BED, z * 1.12], 0.18, 0.18), { color: (p) => mixc([0.25, 0.27, 0.2], aged(wc, 0.5)(p), smooth((p.y + 0.7 + RISE) * 3)) });
     if (lod < 2) { parts.add(tm, beam([x + 0.1, DECK - 0.5, zs[0]], [x + 0.1, BED + 0.3, zs[zs.length - 1]], 0.06, 0.14, new V(1, 0, 0)), { color: aged(wc, 0.5) }); parts.add(tm, beam([x - 0.1, BED + 0.3, zs[0]], [x - 0.1, DECK - 0.5, zs[zs.length - 1]], 0.06, 0.14, new V(1, 0, 0)), { color: aged(wc, 0.5) }); }
   }
   railing(parts, tm, wc, L, W, lod, R, true);
+  underShade(parts, th, L, W);
   // wheel runs: two lines of planks laid lengthwise over the cross planks, paler and worn smooth, and a kerb log
   // inside each rail
   // (a wide deck carries two lanes, each with its pair of runs, and a kerb log down the middle between them: laid
@@ -154,7 +163,7 @@ function bridgeStone(parts, th, lod, R, v, o) {
     h.lineTo(x0, BED); shp.holes.push(h); arches.push([cx, spring, span, rise]);
   }
   const g = new THREE.ExtrudeGeometry(shp, { depth: W, bevelEnabled: false, curveSegments: seg }); g.translate(0, 0, -W / 2);
-  parts.add(sm, g, { color: (p) => { const wet = smooth((-0.2 - p.y) * 2.5); return mixc(sc, mixc(sc, [0.2, 0.24, 0.16], 0.6), wet); } });
+  parts.add(sm, g, { color: (p) => { const wet = smooth((-0.2 - RISE - p.y) * 2.5); return mixc(sc, mixc(sc, [0.2, 0.24, 0.16], 0.6), wet); } });
   // voussoirs: a ring of blocks standing proud round each arch, the keystone a little bigger
   if (lod < 2) for (const [cx, spring, span, rise] of arches) for (const z of [-W / 2 - 0.03, W / 2 + 0.03]) {
     const nv = lod === 0 ? 15 : 7;
@@ -188,15 +197,7 @@ function bridgeStone(parts, th, lod, R, v, o) {
       parts.add(pm, box(pier + 0.4, 0.1, 0.85, [x, DECK + 0.67, sz * (W / 2 + 0.27)]), { color: sc.map((c) => Math.min(1, c * 1.22)) });
     }
   }
-  // over a frozen river: the shade under the bridge on the ice, a band along each face (from above, the ice ran
-  // straight up to the parapet in one even white-blue, and nothing said the road stood over it)
-  if (sn(th)) {
-    const shade = envMat('ice-shade:' + th, { color: 0xffffff, roughness: 0.35 });
-    for (const sz of [-1, 1]) {
-      const band = new THREE.PlaneGeometry(L, 0.9, 1, 1); band.rotateX(-Math.PI / 2); band.translate(0, -0.3, sz * (W / 2 + 0.35));
-      parts.add(shade, band, { color: (p) => mixc([0.22, 0.29, 0.38], [0.6, 0.74, 0.84], smooth((Math.abs(p.z) - W / 2 + 0.1) / 0.9)) });
-    }
-  }
+  underShade(parts, th, L, W);
   // the road: setts between kerbs, worn darker in two wheel tracks and mottled; kept clear of snow by the traffic
   // (snowed over, it was a flat blue-grey sheet)
   // (laid in courses across the road, mapped by the road's own length and width, a course every eighth of a tile: the
@@ -211,22 +212,47 @@ function bridgeStone(parts, th, lod, R, v, o) {
   for (const z of [-W / 2 + 0.4, W / 2 - 0.4]) parts.add(sm, box(L + 1, 0.06, 0.2, [0, DECK + 0.03, z]), { color: sc.map((c) => c * 0.9) });
   abutments(parts, th, L, W, lod, R);
 }
+// the river under a bridge, on its surface (WATER): dark straight under the deck, seen through the arches and between
+// the trestles, and a shade fading out along both faces, so that from the high camera the road stands over the water
+// and not on it. Ice takes it as colour (an opaque band from shadow-blue to the ice's own), water as a dark veil;
+// lava stays bright under its iron bridge
+// (over a frozen river the ice ran straight up to the parapet in one even white-blue, and nothing said the road stood
+// over it)
+function underShade(parts, th, L, W) {
+  if (th === 'volcanic') return;
+  const y = WATER + 0.05, ice = sn(th);
+  const under = new THREE.PlaneGeometry(L + 0.6, W - 0.2, 1, 1); under.rotateX(-Math.PI / 2); under.translate(0, y, 0);
+  parts.add(envMat('under-shade:' + (ice ? 'ice' : 'water'), { color: 0xffffff, roughness: 1 }, { castShadow: false }), under, { color: ice ? [0.05, 0.065, 0.09] : [0.012, 0.02, 0.022] });
+  if (ice) {
+    const shade = envMat('ice-shade:' + th, { color: 0xffffff, roughness: 0.35 }, { castShadow: false });
+    for (const sz of [-1, 1]) {
+      const band = new THREE.PlaneGeometry(L + 0.6, 1.3, 1, 4); band.rotateX(-Math.PI / 2); band.translate(0, y, sz * (W / 2 + 0.55));
+      parts.add(shade, band, { color: (p) => mixc([0.08, 0.11, 0.16], [0.6, 0.74, 0.84], smooth((Math.abs(p.z) - W / 2 + 0.1) / 1.3)) });
+    }
+    return;
+  }
+  // (two veils, a wide faint one and a narrow one over it, for a shade that fades out from the face)
+  for (const [wd, op] of [[1.4, 0.3], [0.6, 0.4]]) {
+    const veil = envMat('water-veil:' + op, { color: 0x000000, roughness: 1, transparent: true, opacity: op, depthWrite: false }, { castShadow: false });
+    for (const sz of [-1, 1]) { const band = new THREE.PlaneGeometry(L + 0.6, wd, 1, 1); band.rotateX(-Math.PI / 2); band.translate(0, y + 0.002, sz * (W / 2 - 0.1 + wd / 2)); parts.add(veil, band, { color: [0, 0, 0] }); }
+  }
+}
 // masonry abutments' show above the ground: an end pier at each corner of the bridge, and wing walls splayed back
 // along the embanked road from it, stepping down (stone and iron bridges)
 function abutments(parts, th, L, W, lod, R) {
   const sm = stoneMat(th), sc = stoneCol(th);
   for (const sx of [-1, 1]) for (const sz of [-1, 1]) {
     const x = sx * (L / 2 + 0.55), z = sz * (W / 2 - 0.05);
-    parts.add(sm, box(0.62, DECK + 0.78 - BED, 0.62, [x, (DECK + 0.78 + BED) / 2, z]), { color: (p) => mixc(sc, [0.2, 0.22, 0.17], smooth((-0.25 - p.y) * 2.5) * 0.6) });
+    parts.add(sm, box(0.62, DECK + 0.78 - BED, 0.62, [x, (DECK + 0.78 + BED) / 2, z]), { color: (p) => mixc(sc, [0.2, 0.22, 0.17], smooth((-0.25 - RISE - p.y) * 2.5) * 0.6) });
     parts.add(sm, box(0.74, 0.1, 0.74, [x, DECK + 0.83, z]), { color: sc.map((c) => c * 1.1) });
     if (lod < 2) parts.add(sm, box(0.4, 0.14, 0.4, [x, DECK + 0.95, z]), { color: sc.map((c) => c * 1.05) });
     // the wing wall: two lengths, each lower, angled out from the road
     let x0 = x + sx * 0.3, z0 = z + sz * 0.05, top = DECK + 0.45;
     for (let k = 0; k < 2; k++) {
-      const len = 0.9, a = 0.38, x1 = x0 + sx * Math.cos(a) * len, z1 = z0 + sz * Math.sin(a) * len, hgt = top - (DECK - 0.7);
+      const len = 0.9, a = 0.38, x1 = x0 + sx * Math.cos(a) * len, z1 = z0 + sz * Math.sin(a) * len, hgt = top - (DECK - 0.7 - RISE);
       parts.add(sm, box(len + 0.08, hgt, 0.3, [(x0 + x1) / 2, top - hgt / 2, (z0 + z1) / 2], [0, -sx * sz * a, 0]), { color: sc.map((c) => c * 0.95) });
       parts.add(sm, box(len + 0.12, 0.07, 0.38, [(x0 + x1) / 2, top + 0.03, (z0 + z1) / 2], [0, -sx * sz * a, 0]), { color: sc.map((c) => c * 1.08) });
-      x0 = x1; z0 = z1; top -= 0.28;
+      x0 = x1; z0 = z1; top -= 0.28 + RISE * 0.3;
     }
   }
   void R;
@@ -261,9 +287,10 @@ function bridgeIron(parts, th, lod, R, v, o) {
   }
   // overhead bracing between the top chords (high enough for every unit: 1.0 above the deck)
   if (lod < 2) for (let i = 1; i < panels; i += 2) { const x = -L / 2 + 0.3 + i * (L - 0.6) / panels; parts.add(im, box(0.08, 0.08, W, [x, DECK + H, 0]), { color: rusty(0.4) }); }
+  underShade(parts, th, L, W);
   // masonry piers under long spans, and abutments
   const np = Math.max(0, Math.round(L / 8) - 1);
-  for (let i = 1; i <= np; i++) { const x = -L / 2 + i * L / (np + 1); parts.add(sm, box(1.0, DECK - 0.3 - BED, W * 0.8, [x, (DECK - 0.3 + BED) / 2, 0]), { color: (p) => mixc(sc, [0.12, 0.12, 0.12], smooth((-0.3 - p.y) * 2) * 0.5) }); }
+  for (let i = 1; i <= np; i++) { const x = -L / 2 + i * L / (np + 1); parts.add(sm, box(1.0, DECK - 0.3 - BED, W * 0.8, [x, (DECK - 0.3 + BED) / 2, 0]), { color: (p) => mixc(sc, [0.12, 0.12, 0.12], smooth((-0.3 - RISE - p.y) * 2) * 0.5) }); }
   for (const sx of [-1, 1]) parts.add(sm, box(0.8, DECK - 0.1 - BED, W + 0.4, [sx * (L / 2 + 0.2), (DECK - 0.1 + BED) / 2, 0]), { color: sc });
   abutments(parts, th, L, W, lod, R);
 }
@@ -473,9 +500,10 @@ const built = new Map();
 export function reset() { built.clear(); }
 export function build(K, o = {}) {
   const kind = o.kind || 'fence', lod = o.lod === undefined ? 1 : Math.min(2, o.lod), v = (o.variant || 0) % KINDS[kind].variants, th = o.theme || 'temperate', seed = o.seed === undefined ? 1 : o.seed;
-  const key = [kind, lod, v, th, seed, o.span || 0, o.width || 0].join('|');
+  const key = [kind, lod, v, th, seed, o.span || 0, o.width || 0, o.rise || 0, o.water === undefined ? '' : o.water.toFixed(2)].join('|');
   if (built.has(key)) return built.get(key);
   const R = rng(seed * 4447 + v * 389 + kind.length * 7 + kind.charCodeAt(0)), parts = new Parts(), lights = [];
+  RISE = kind.startsWith('bridge') ? o.rise || 0 : 0; BED = BED0 - RISE; WATER = o.water === undefined ? -0.06 - RISE : o.water;
   ({ bridge_wood: bridgeWood, bridge_stone: bridgeStone, bridge_iron: bridgeIron, rail, tunnel, fence, milestone, ruin, lamp, cog, pipe, wheel, bones })[kind](parts, th, lod, R, v, kind === 'lamp' ? lights : o);
   const out = parts.finish();
   out.lights = lights;

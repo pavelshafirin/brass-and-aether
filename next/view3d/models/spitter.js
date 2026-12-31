@@ -167,16 +167,18 @@ function cloth(K, lod, mat) {
     }
   }
   for (let j = 0; j < nv; j++) for (let i = 0; i < nu; i++) { const a = j * (nu + 1) + i, b = a + 1, c = a + nu + 1, d = c + 1; idx.push(a, c, b, b, c, d); }
-  // the felt's thickness (as the Wolf's blanket): a back face a little in, and the edges round the border (at LOD 0:
-  // further off the edge is a pixel)
+  // the felt's thickness (as the Wolf's blanket): an underside a little in, wound inward with inward normals, so the
+  // cloth is a closed sheet of two one-sided faces (the material is not double-sided, which the rig would draw as
+  // two coincident copies). The underside carries no emblem: its uv rests on the cloth's plain leather border
+  const th = 0.008, nf = (nu + 1) * (nv + 1), P = (k) => [pos[k * 3], pos[k * 3 + 1], pos[k * 3 + 2]], N = (k) => [nor[k * 3], nor[k * 3 + 1], nor[k * 3 + 2]];
+  const [ex, ey] = [cx0 + (cx1 - cx0) * 0.01, 1 - (cy0 + (cy1 - cy0) * 0.5)];
+  for (let k = 0; k < nf; k++) { const p = P(k), n = N(k); pos.push(p[0] - n[0] * th, p[1] - n[1] * th, p[2] - n[2] * th); nor.push(-n[0], -n[1], -n[2]); uv.push(ex, ey); ws.push(ws[k]); }
+  for (let j = 0; j < nv; j++) for (let i = 0; i < nu; i++) { const a = nf + j * (nu + 1) + i, b = a + 1, c = a + nu + 1, d = c + 1; idx.push(a, b, c, b, d, c); }
+  // the edges round the border (at LOD 0: further off the edge is a pixel)
   if (lod <= 0) {
-    const th = 0.008, nf = (nu + 1) * (nv + 1), P = (k) => [pos[k * 3], pos[k * 3 + 1], pos[k * 3 + 2]], N = (k) => [nor[k * 3], nor[k * 3 + 1], nor[k * 3 + 2]];
-    for (let k = 0; k < nf; k++) { const p = P(k), n = N(k); pos.push(p[0] - n[0] * th, p[1] - n[1] * th, p[2] - n[2] * th); nor.push(-n[0], -n[1], -n[2]); uv.push(uv[k * 2], uv[k * 2 + 1]); ws.push(ws[k]); }
-    for (let j = 0; j < nv; j++) for (let i = 0; i < nu; i++) { const a = nf + j * (nu + 1) + i, b = a + 1, c = a + nu + 1, d = c + 1; idx.push(a, b, c, b, d, c); }
     const ring = [];
     for (let i = 0; i <= nu; i++) ring.push(i); for (let j = 1; j <= nv; j++) ring.push(j * (nu + 1) + nu);
     for (let i = nu - 1; i >= 0; i--) ring.push(nv * (nu + 1) + i); for (let j = nv - 1; j >= 0; j--) ring.push(j * (nu + 1));
-    const [ex, ey] = [cx0 + (cx1 - cx0) * 0.01, 1 - (cy0 + (cy1 - cy0) * 0.5)];
     for (let k = 0; k < ring.length - 1; k++) {
       const r0 = ring[k], r1 = ring[k + 1], p0 = P(r0), p1 = P(r1), n0 = N(r0), e = [p1[0] - p0[0], p1[1] - p0[1], p1[2] - p0[2]];
       const m = [e[1] * n0[2] - e[2] * n0[1], e[2] * n0[0] - e[0] * n0[2], e[0] * n0[1] - e[1] * n0[0]], l = Math.hypot(...m) || 1, nn = m.map((c) => c / l);
@@ -225,7 +227,7 @@ export function build(K, { lod }) {
   // wet skin: smooth and shining where the paint's roughness is low, the warts bumped by the height page
   const skinMat = (page) => K.M.custom({ name: 'spitter.' + page, color: 0xffffff, rough: 0.62, layer: A.layerName(page), bump: 2.2, grime: 0.15, sheen: 0.15 });
   const mBody = skinMat('body'), mHead = skinMat('head');
-  const mGear = K.M.custom({ name: 'spitter.gear', color: 0xffffff, rough: 0.85, layer: A.layerName('gear'), team: 1, grime: 0.3, side: 'double', sheen: 0.25 });
+  const mGear = K.M.custom({ name: 'spitter.gear', color: 0xffffff, rough: 0.85, layer: A.layerName('gear'), team: 1, grime: 0.3, sheen: 0.25 });
   const mGourd = K.M.custom({ name: 'spitter.gourd', color: 0xffffff, rough: 0.6, layer: A.layerName('gear'), team: 1, grime: 0.3 });
   const mEye = K.M.custom({ name: 'spitter.eye', color: 0xffffff, rough: 0.12, layer: A.layerName('gear'), grime: 0, ao: 0.6 });
   const mWood = K.M.custom({ name: 'spitter.wood', color: 0xffffff, rough: 0.9, layer: A.layerName('gear'), grime: 0.3 });

@@ -12,7 +12,12 @@
 //     spec: { preset (humanoid preset object or name), girth: { bone: k }, scale: { bone: { s | a | c | t } },
 //             swell: (p0, n0) -> tiles out along the normal (base space), fist: 0..1, build: 'm' | 'f',
 //             ears: the Court's pointed ears (0..1), fey: the jaw narrower by this much, hair: { key, lift: (p) -> tiles
-//             the head's surface stands off the skull at p (the hair's mass) } }
+//             the head's surface stands off the skull at p (the hair's mass) },
+//             [concord6] sculpt: { key, out: (p) -> tiles out along the head's direction at p (a face's own modelling) },
+//             headRes: [[columns, rings, face column density, face ring density, (column band's width, ring band's
+//               middle and width, radians: 0.95, -0.2, 0.6)] per LOD] in place of HEAD_RES,
+//             facePage: { th, y0, y1 }: at LOD 0 the front of the head (within th radians of the face's middle, from
+//               y0 to y1 in base space) painted on a page of its own, 'face' (below, FACE PAGE) }
 //   the head as worn, for headgear: SF.headPoint(FG, theta, phi) -> { p, n } (base space), SF.headMap(FG)(p) -> model
 //   meta: SF.preset(FG) is the preset the rig's pose takes; FG.SK its skeleton
 //   in build(): SF.bones(K, FG); SF.skin(K, FG, lod, { name, paint: (p, n, region, side) -> { c: [r,g,b] 0..255,
@@ -41,12 +46,19 @@ const REG = { face: 'head', lip: 'head', head: 'head', hair: 'head', crown: 'hea
   upperarm: 'arm', forearm: 'arm', hand: 'arm', thigh: 'leg', calf: 'leg', ankle: 'leg', foot: 'leg', skin: 'trunk' };
 // islands on the pages: [page, x0, y0, x1, y1] (canvas fractions, y down)
 const ISL = {
-  trunk: ['trunk', 0, 0, 1, 1],
+  trunk: ['trunk', 0, 0, 1, 1], face: ['face', 0, 0, 1, 1],
   head: ['limbs', 0, 0, 1, 0.5],
   arm1: ['limbs', 0, 0.5, 0.5, 1], arm_1: ['limbs', 0.5, 0.5, 1, 1],
   leg1: ['legs', 0, 0, 0.5, 1], leg_1: ['legs', 0.5, 0, 1, 1],
 };
-export const PAGES = ['trunk', 'limbs', 'legs'];
+export const PAGES = ['trunk', 'limbs', 'legs', 'face'];
+// FACE PAGE (30 Dec, the owner on the Surgeon: "the face looks a bit too round and undetailed"). On the head's island
+// (half a 512 page round the whole head) a face is about 110 texels wide and an eye 10 by 4: the eyes' whites, a lash
+// line, the lips' shape are each under a texel or two. A figure that asks for it (spec.facePage) has the front of its
+// head at LOD 0 on a page of its own instead, the same projection stretched over the whole 512 page: about four times
+// the texels each way (an eye some 45 by 16). It costs one more detail layer (a 512 slice: 2.7 MB of video memory,
+// 256 on the Low tier) and one more draw at LOD 0 only; from LOD 1 on the head's island still holds the whole head,
+// painted from the same triangles (raster, below), so the far levels are as before.
 // u round the region's axis (0..1, the seam at u 0 / 1), v along it (0 at the bottom)
 const AX = { head: [0, -0.004], trunk: [0, -0.006], arm: [0.078, -0.005], leg: [0.033, 0.0] };
 // v along the axis: the height, on the trunk leaned by the distance from the axis (KR) so that the shoulders' tops are
@@ -165,6 +177,8 @@ function headAt(F, th, ph, look = NOLOOK) {
   let p = [F.O[0] + d[0] * r, F.O[1] + d[1] * r, F.O[2] + d[2] * r];
   if (look.fey) { const k = 1 - look.fey * Math.max(0, Math.min(1, (0.558 - p[1]) / 0.018)) * Math.max(0, Math.min(1, (p[2] + 0.01) / 0.02)); p[0] = F.O[0] + (p[0] - F.O[0]) * k; }
   if (look.hair) { const h = look.hair(p); if (h > 0) p = [p[0] + d[0] * h, p[1] + d[1] * h, p[2] + d[2] * h]; }
+  // [concord6] a kind's own modelling of the face: tiles out (or in) along the direction at the skin's place p
+  if (look.sculpt) { const h = look.sculpt(p); if (h) p = [p[0] + d[0] * h, p[1] + d[1] * h, p[2] + d[2] * h]; }
   return look.ears ? earTip(p, look.ears) : p;
 }
 const NOLOOK = {};
@@ -218,8 +232,8 @@ function withHead(B, build, look) {
     const bl = loop.slice(k0).concat(loop.slice(0, k0)), bth = bl.map((i) => thOf(P(i))), bph = bl.map((i) => phOf(P(i)));
     // 2. the head's rings: columns denser over the face, rings denser from the chin to the brow; the first ring just
     //    above the cut's highest point near each column
-    const [NT0, NR, CW, RW] = HEAD_RES[li], [EC, ER, EN] = look.ears ? EAR[li] : [0, 0, 0], NT = NT0 + 2 * EN, FN = blurred(F, NB[li]);
-    const cols = warp(-Math.PI, Math.PI, NT, (t) => 1 + CW * Math.exp(-((t / 0.95) ** 2)) + EC * Math.exp(-(((Math.abs(t) - 1.7) / 0.22) ** 2))).slice(0, NT);
+    const [NT0, NR, CW, RW, CWW = 0.95, RC = -0.2, RWW = 0.6] = (look.res || HEAD_RES)[li], [EC, ER, EN] = look.ears ? EAR[li] : [0, 0, 0], NT = NT0 + 2 * EN, FN = blurred(F, NB[li]);
+    const cols = warp(-Math.PI, Math.PI, NT, (t) => 1 + CW * Math.exp(-((t / CWW) ** 2)) + EC * Math.exp(-(((Math.abs(t) - 1.7) / 0.22) ** 2))).slice(0, NT);
     const env = cols.map((t) => {
       // the cut's height at t (between the loop's corners either side), or its highest corner within the column's reach
       let m = -2; const w = Math.PI / NT * 1.6;
@@ -231,7 +245,7 @@ function withHead(B, build, look) {
       }
       return Math.max(m + 0.025, fieldLow(F, t));
     });
-    const e0 = env.reduce((a, b) => a + b) / NT, fr = warp(e0, Math.PI / 2, NR, (p) => 1 + RW * Math.exp(-(((p + 0.2) / 0.6) ** 2)) + ER * Math.exp(-(((p - 0.3) / 0.35) ** 2))).map((p) => (p - e0) / (Math.PI / 2 - e0));
+    const e0 = env.reduce((a, b) => a + b) / NT, fr = warp(e0, Math.PI / 2, NR, (p) => 1 + RW * Math.exp(-(((p - RC) / RWW) ** 2)) + ER * Math.exp(-(((p - 0.3) / 0.35) ** 2))).map((p) => (p - e0) / (Math.PI / 2 - e0));
     const pos = Array.from(L.pos), nrm = Array.from(L.nrm), bi = Array.from(L.bi), bw = Array.from(L.bw), key = Array.from(L.key);
     let nk = Math.max(...L.key) + 1;
     const add = (th, ph) => {
@@ -272,7 +286,7 @@ function withHead(B, build, look) {
   const out = Object.assign({}, B, { lods }); HEADS.set(key, out); return out;
 }
 export function figure(spec = {}) {
-  const P = H.preset(spec.preset || 'rifleman'), SK = H.skeleton(P), look = { ears: spec.ears || 0, fey: spec.fey || 0, hair: spec.hair && spec.hair.lift, key: [spec.ears || 0, spec.fey || 0, spec.hair ? spec.hair.key : ''].join() };
+  const P = H.preset(spec.preset || 'rifleman'), SK = H.skeleton(P), look = { ears: spec.ears || 0, fey: spec.fey || 0, hair: spec.hair && spec.hair.lift, sculpt: spec.sculpt && spec.sculpt.out, res: spec.headRes, key: [spec.ears || 0, spec.fey || 0, spec.hair ? spec.hair.key : '', spec.sculpt ? spec.sculpt.key : '', spec.headRes ? JSON.stringify(spec.headRes) : ''].join() };
   const HB = withHead(BODIES[spec.build || 'm'], spec.build || 'm', look);
   // 1. in base space: the hands closed, the cloth draped (drape(), below), the swells along the normals
   const pre = Object.assign({}, HB, { lods: HB.lods.map((L) => {
@@ -296,8 +310,8 @@ export function figure(spec = {}) {
     const h0 = HB.lods[k].head0, N = fit.lods[k].nrm; L.nrm.set(N.subarray(h0 * 3), h0 * 3);
     for (const i of HB.lods[k].rim) L.nrm.set(N.subarray(i * 3, i * 3 + 3), i * 3);
   });
-  const FG = { P, SK, B: shaped, base: HB, build: spec.build || 'm', lods: [], head: { F: HF[spec.build || 'm'], look } };
-  for (let k = 0; k < 3; k++) FG.lods.push(unwrap(HB, HB.lods[k], shaped.lods[k]));
+  const FG = { P, SK, B: shaped, base: HB, build: spec.build || 'm', lods: [], head: { F: HF[spec.build || 'm'], look }, fp: spec.facePage || null };
+  for (let k = 0; k < 3; k++) FG.lods.push(unwrap(HB, HB.lods[k], shaped.lods[k], k === 0 ? spec.facePage : null));
   return FG;
 }
 // ---- cloth over the body: the anatomy smoothed away where the clothes cover it, the cloth hanging. Each garment is a
@@ -379,8 +393,8 @@ function fist(p, k) {
 }
 // one LOD's mesh with its own UVs: each triangle on its region's island, the vertices of triangles across a seam
 // copied at u + 1; p0 (the base's place) kept per vertex for the painters
-function unwrap(HB, L0, L) {
-  const position = [], normal = [], uv = [], joints = [], weights = [], p0 = [], n0 = [], index = [], isl = [], hd = [];
+function unwrap(HB, L0, L, fp) {
+  const position = [], normal = [], uv = [], uvh = [], joints = [], weights = [], p0 = [], n0 = [], index = [], isl = [], hd = [];
   const map = new Map();
   const vert = (v, island, region, side, shift) => {
     const key = v + ':' + island + ':' + shift; let j = map.get(key); if (j !== undefined) return j;
@@ -388,19 +402,33 @@ function unwrap(HB, L0, L) {
     const b = [L0.pos[v * 3], L0.pos[v * 3 + 1], L0.pos[v * 3 + 2]];
     for (let q = 0; q < 3; q++) { position.push(L.pos[v * 3 + q]); normal.push(L.nrm[v * 3 + q]); p0.push(b[q]); n0.push(L0.nrm[v * 3 + q]); }
     const u = proj(region, side, b, HB); u[0] += shift;
-    const pg = toPage(island, u); uv.push(pg[0], pg[1]);
+    // (uvh: the place on the head's island, also for the face page's vertices: the far levels' painting and the
+    //  shared face shells use it)
+    const pg = island === 'face' ? facePage(fp, u, b) : toPage(island, u), ph = island === 'face' ? toPage('head', u) : pg;
+    uv.push(pg[0], pg[1]); uvh.push(ph[0], ph[1]);
     for (let q = 0; q < 4; q++) { joints.push(L.bi[v * 4 + q]); weights.push(L.bw[v * 4 + q] / 255); }
     return j;
   };
   for (let t = 0; t < L.tris; t++) {
     const vs = [L.idx[t * 3], L.idx[t * 3 + 1], L.idx[t * 3 + 2]], part = HB.parts[L.part[t]], region = REG[part] || 'trunk';
-    const cx = (L0.pos[vs[0] * 3] + L0.pos[vs[1] * 3] + L0.pos[vs[2] * 3]) / 3, side = cx >= 0 ? 1 : -1, island = islOf(region, side);
+    const cx = (L0.pos[vs[0] * 3] + L0.pos[vs[1] * 3] + L0.pos[vs[2] * 3]) / 3, side = cx >= 0 ? 1 : -1;
+    let island = islOf(region, side);
+    if (fp && island === 'head') {
+      const c = [1, 2].map((q) => (L0.pos[vs[0] * 3 + q] + L0.pos[vs[1] * 3 + q] + L0.pos[vs[2] * 3 + q]) / 3);
+      if (c[0] > fp.y0 && c[0] < fp.y1 && Math.abs(Math.atan2(cx - AX.head[0], c[1] - AX.head[1])) < fp.th) island = 'face';
+    }
     const us = vs.map((v) => proj(region, side, [L0.pos[v * 3], L0.pos[v * 3 + 1], L0.pos[v * 3 + 2]], HB)[0]);
     const wrap = Math.max(...us) - Math.min(...us) > 0.5;
     for (let k = 0; k < 3; k++) index.push(vert(vs[k], island, region, side, wrap && us[k] < 0.5 ? 1 : 0));
     isl.push(island); hd.push(vs.some((v) => v >= L0.head0) ? 1 : 0);
   }
-  return { position, normal, uv, joints, weights, p0, n0, index, isl, hd, bones: HB.bones };
+  return { position, normal, uv, uvh, joints, weights, p0, n0, index, isl, hd, bones: HB.bones };
+}
+// the face page's place of a point: the head's projection (u round, the height) over the selected front, the page's
+// edges kept for the corners of the triangles at the selection's edge (selected by their middles)
+function facePage(fp, u, b) {
+  const U = 0.5 + (u[0] - 0.5) * Math.PI / fp.th, V = (b[1] - fp.y0) / (fp.y1 - fp.y0), m = 0.07;
+  return [m + (1 - 2 * m) * U, m + (1 - 2 * m) * Math.max(-0.05, Math.min(1.05, V))];
 }
 
 // ---- the rig's bones as the model's
@@ -440,7 +468,7 @@ export function shell(K, FG, lod, o) {
   const ok = (i) => o.select([m.p0[i * 3], m.p0[i * 3 + 1], m.p0[i * 3 + 2]], [m.n0[i * 3], m.n0[i * 3 + 1], m.n0[i * 3 + 2]]);
   const idx = [];
   for (let t = 0; t < m.isl.length; t++) {
-    if (m.isl[t] !== 'head') continue;
+    if (m.isl[t] !== 'head' && m.isl[t] !== 'face') continue;
     const v = [m.index[t * 3], m.index[t * 3 + 1], m.index[t * 3 + 2]];
     if (v.every(ok)) idx.push(...v);
   }
@@ -450,7 +478,7 @@ export function shell(K, FG, lod, o) {
   const g = new THREE.BufferGeometry();
   g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
   g.setAttribute('normal', new THREE.Float32BufferAttribute(m.normal, 3));
-  g.setAttribute('uv', new THREE.Float32BufferAttribute(m.uv, 2));
+  g.setAttribute('uv', new THREE.Float32BufferAttribute(m.uvh, 2));          // (the head's island: shells are shared)
   g.setIndex(idx); g.userData.keepNormals = true;
   const nm = o.name, LAY = K.layer(nm, { albedo: (c, S) => paintPage(nm, 'limbs', c, S, 'albedo'), height: (c, S) => paintPage(nm, 'limbs', c, S, 'height') });
   const mat = M.custom({ name: nm, color: 0xffffff, layer: LAY, rough: 0.85, bump: 0.6, grime: 0, ao: 0.5 });
@@ -462,6 +490,8 @@ export function shell(K, FG, lod, o) {
 // draped cloth included), so that what lies on the body lies on this one
 export function context(K, FG, kind) {
   const F = BODY.ctx(K, kind, { preset: FG.P, fey: !!FG.P.fey, build: FG.build }), m = FG.lods[0], ring0 = F.ring, cache = new Map();
+  // [court6] the fitted LOD 0 skin itself, for cloth that lies on it (court_hunt.js hunterCape conforms its top to it)
+  F.skinMesh = m;
   F.ring = (region, y) => {
     if (region !== 'torso') return ring0(region, y);
     const key = Math.round(y * 2000); if (cache.has(key)) return cache.get(key);
@@ -553,10 +583,11 @@ function raster(nm, page, S) {
   const P = new Float32Array(S * S * 3), N = new Float32Array(S * S * 3), R = new Int8Array(S * S).fill(-1), SD = new Int8Array(S * S);
   const RN = ['head', 'trunk', 'arm', 'leg'];
   for (let t = 0; t < m.isl.length; t++) {
-    const isl = m.isl[t]; if (ISL[isl][0] !== page) continue;
-    const region = isl === 'head' ? 'head' : isl === 'trunk' ? 'trunk' : isl.startsWith('arm') ? 'arm' : 'leg', side = isl.endsWith('_1') ? -1 : 1;
+    const isl = m.isl[t], fh = isl === 'face' && page === 'limbs';     // (the face page's triangles on the head's island too)
+    if (ISL[isl][0] !== page && !fh) continue;
+    const region = isl === 'head' || isl === 'face' ? 'head' : isl === 'trunk' ? 'trunk' : isl.startsWith('arm') ? 'arm' : 'leg', side = isl.endsWith('_1') ? -1 : 1;
     const v = [m.index[t * 3], m.index[t * 3 + 1], m.index[t * 3 + 2]];
-    const X = v.map((i) => m.uv[i * 2] * S), Y = v.map((i) => (1 - m.uv[i * 2 + 1]) * S);
+    const UV = fh ? m.uvh : m.uv, X = v.map((i) => UV[i * 2] * S), Y = v.map((i) => (1 - UV[i * 2 + 1]) * S);
     const x0 = Math.max(0, Math.floor(Math.min(...X))), x1 = Math.min(S - 1, Math.ceil(Math.max(...X))), y0 = Math.max(0, Math.floor(Math.min(...Y))), y1 = Math.min(S - 1, Math.ceil(Math.max(...Y)));
     const den = (Y[1] - Y[2]) * (X[0] - X[2]) + (X[2] - X[1]) * (Y[0] - Y[2]); if (Math.abs(den) < 1e-9) continue;
     for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) {
@@ -573,7 +604,10 @@ function raster(nm, page, S) {
       if (m.hd[t]) {
         const F = FG.head.F, d = [P[k * 3] - F.O[0], P[k * 3 + 1] - F.O[1], P[k * 3 + 2] - F.O[2]], th = Math.atan2(d[0], d[2]), ph = Math.atan2(d[1], Math.hypot(d[0], d[2]));
         const lk = Object.assign({}, FG.head.look, { ears: 0 }), q = headAt(F, th, ph, lk), E = FG.head.look.ears;
-        if (ph > fieldLow(F, th) && (!E || Math.hypot(...sub(earTip(q, E), q)) < 1e-4)) { P.set(q, k * 3); N.set(headNormal(F, th, ph, lk), k * 3); }
+        // (a face-page figure only where the field's point is the texel's own: on the neck below the ear the direction
+        //  from the head's centre meets the ear, whose paint the neck then wore)
+        const near = !FG.fp || Math.hypot(...sub(q, [P[k * 3], P[k * 3 + 1], P[k * 3 + 2]])) < 0.0015;
+        if (near && ph > fieldLow(F, th) && (!E || Math.hypot(...sub(earTip(q, E), q)) < 1e-4)) { P.set(q, k * 3); N.set(headNormal(F, th, ph, lk), k * 3); }
       }
       R[k] = RN.indexOf(region); SD[k] = side;
     }

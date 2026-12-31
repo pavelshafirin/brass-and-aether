@@ -731,7 +731,10 @@ function mergeParts(K, boneIdx, restW, err, warn, lod, variants) {
       if (!variants.includes(vName)) { variants.push(vName); if (variants.length > MAX_VARIANTS) err(variants.length + ' variants with the variant-unless pairs: at most ' + MAX_VARIANTS + where); }
     }
     const vi = vName ? variants.indexOf(vName) : -1;
-    const flags = (p.shadow ? 0 : 1) | (mat.alpha === 'cutout' ? 2 : 0) | (vi >= 0 ? ((vi + 1) << 2) | (p.variant ? 128 : 0) : 0);
+    // ([court6] mat.noRim: the variant field's spare value 31 (MAX_VARIANTS is 24), read as 'unless variant 30', which no
+    // instance has, so the part always shows; the fragment shader damps the owner's rim on it: a black cape that the
+    // rim lit navy from the game camera. A part on a variant keeps its rim)
+    const flags = (p.shadow ? 0 : 1) | (mat.alpha === 'cutout' ? 2 : 0) | (vi >= 0 ? ((vi + 1) << 2) | (p.variant ? 128 : 0) : mat.noRim ? 31 << 2 : 0);
     // a code in the low two bits of the emissive's fourth byte: 1 or 2, a tread scrolling with trackL or trackR; 3,
     // light in the owner's hue (a tread gives no light, so one code serves both). The layer has a byte of its own.
     if (mat.tread && mat.teamGlow) err('material "' + mat.name + '" is both a tread and a team glow' + where);
@@ -1406,7 +1409,8 @@ function rigMaterial(kind, variant) {
           // a see-through unit (role 'see'): opacity 0..1 is a body fading out, evenly (its alpha, set below); 2 + a is
           // a cloaked unit as its own side sees it: a cool glass of about a, lit at its outline (below)
           float rigSee = vRigInst.x > 1.5 ? vRigInst.x - 2.0 : vRigInst.x, rigCloak = step(1.5, vRigInst.x);
-          diffuseColor.rgb = mix(rigBase, mix(rigBase, vec3(0.16, 0.22, 0.3), 0.4) * 0.5, rigCloak);
+          // (its own colours kept, only cooled a little: washed toward grey and halved, the team colour no longer read)
+          diffuseColor.rgb = mix(rigBase, rigBase * vec3(0.8, 0.88, 1.0), rigCloak);
           diffuseColor.a = rigSee;
         #endif
         #ifdef RIG_A2C
@@ -1448,7 +1452,9 @@ function rigMaterial(kind, variant) {
           float rigRimT = pow(1.0 - abs(dot(normal, normalize(vViewPosition))), 4.0);
           // (n-rig, night readability: the night share of the rim raised from 0.1 to 0.2, measured on a night line-up of 12
           // kinds on each map theme, where red units on the desert's red rock and dark ones on basalt sank into the ground)
-          totalEmissiveRadiance += rigTc / max(max(rigTc.r, max(rigTc.g, rigTc.b)), 1e-3) * rigRimT * (0.14 + 0.2 * uNight) * (1.0 - clamp(vRigInst.z - 1.0, 0.0, 1.0));
+          // ([court6] a material with noRim (the variant field 31 in the flags) keeps an eighth of it: black cloth stays black)
+          float rigNoRim = ((int(vRigFlags + 0.5) >> 2) & 31) == 31 ? 0.12 : 1.0;
+          totalEmissiveRadiance += rigTc / max(max(rigTc.r, max(rigTc.g, rigTc.b)), 1e-3) * rigRimT * (0.14 + 0.2 * uNight) * (1.0 - clamp(vRigInst.z - 1.0, 0.0, 1.0)) * rigNoRim;
         }
         // (a fallen building's lights go out: a fallen part's at once, the rest as the wreck takes its fire, by 0.1 burnt)
         if (vRigInst.y > 1.0005) totalEmissiveRadiance *= (1.0 - (vRigInst.y - 1.001) / 0.998) * (1.0 - smoothstep(0.0, 0.1, vRigInst.z - 1.0));   // (a wreck's lamps are out: a tenth left, a strong lamp, a Mite's or a Spider's eyes, still glowed red on the burnt hull)
@@ -1461,7 +1467,8 @@ function rigMaterial(kind, variant) {
           float rigRim = pow(1.0 - abs(dot(normal, normalize(vViewPosition))), 2.0);
           float rigSh = smoothstep(0.35, 0.8, rigNoise(vRigPos * vec3(6.0, 3.5, 6.0) + vec3(0.0, -uTime * 1.6, uTime * 0.3)));
           diffuseColor.a = clamp(0.12 + rigSee * (0.5 + 0.5 * rigSh) + rigRim * 0.6, 0.0, 0.9);
-          totalEmissiveRadiance = totalEmissiveRadiance * 0.6 + vec3(0.5, 0.75, 1.0) * (rigRim * 0.7 + rigSh * 0.05) * (0.6 + 0.4 * uNight);
+          // (the light round its outline half in its team's colour: its own side tells whose it is at a glance)
+          totalEmissiveRadiance = totalEmissiveRadiance * 0.6 + mix(vec3(0.5, 0.75, 1.0), vRigTeam * 1.3, 0.55) * (rigRim * 0.7 + rigSh * 0.05) * (0.6 + 0.4 * uNight);
         }
         #endif
         // the construction cut glows along its edge: on walls only (a floor or a ledge lying just under the cut is

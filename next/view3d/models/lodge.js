@@ -2,12 +2,12 @@
 // unlocks the Marksman at the Barracks, researches Ghillie Suits and Steel-Core Rounds.
 // At the back-left the lodge: a brick ground floor, a jettied upper storey of white render between dark oak framing,
 // a steep slate roof with the owner's band, a chimney, the club's board over the door and a stag's antlers. At the
-// back-right the lookout: four slim iron legs to a railed deck at 1.5, a spotter with his glass, a verdigris cap. Down
-// the east side the firing gallery: oak posts under a canvas roof in the owner's colour, a firing bench, two marksmen
-// at their rifles. Across the front the lawn: they shoot west down it at the running targets on their rail before an
+// back-right the lookout: four slim iron legs to a railed deck at 1.5, a spotting glass on its tripod, a verdigris cap. Down
+// the east side the firing gallery: oak posts under a canvas roof in the owner's colour, a firing bench, two long rifles
+// on their rests (no figures: 30 Dec). Across the front the lawn: they shoot west down it at the running targets on their rail before an
 // earth butt.
 // Clips: idle (a target now and then, smoke from the chimney), research (the targets run on their rail, shots from
-// the gallery, the spotter's flag), work (as research), build (by progress: the brick floor, the framed storey, the
+// the gallery, the lookout's lantern), work (as research), build (by progress: the brick floor, the framed storey, the
 // roof, the lookout, the gallery and the lawn last).
 // Damage: windows from 1, the lookout's cap knocked askew by degrees, a hole in the roof at 3; near ruin (4) the
 // gallery's canvas down, the lookout fallen across it and the roof burnt off to its trusses
@@ -86,7 +86,7 @@ export function build(K, { lod }) {
   if (!L2) K.mesh(K.box(0.42, 0.035, 0.022, 0), m.cream, { bone: ground, pos: [LX, 0.79, LZ + LD / 2 + 0.014], label: 'club board' });
   if (!L2) for (const s of [-1, 1]) b.bar([LX, E1 + 0.12, LZ + LD / 2 + 0.06], [LX + s * 0.12, E1 + 0.26, LZ + LD / 2 + 0.07], 0.012, m.cream, { bone: upper, label: 'antlers' });
 
-  // ---- the lookout: four iron legs, the deck and its painted rail, the spotter, the verdigris cap (askew as it is hurt; near ruin the whole lookout is down
+  // ---- the lookout: four iron legs, the deck and its painted rail, the glass, the verdigris cap (askew as it is hurt; near ruin the whole lookout is down
   // across the gallery, its cap in the yard)
   b.tower4(OX, OZ, 0.2, 0.15, 0, OH, L2 ? 0.04 : 0.03, m.dark, { bone: look, unless: 'dmg4', label: 'lookout legs' });
   if (!L2) for (const y of [0.55, 1.1]) for (const [a, c] of [[[-1, -1], [1, -1]], [[1, -1], [1, 1]], [[1, 1], [-1, 1]], [[-1, 1], [-1, -1]]]) {
@@ -98,7 +98,9 @@ export function build(K, { lod }) {
   for (const [sx, sz] of [[-1, -1], [1, -1], [1, 1], [-1, 1]]) K.mesh(K.box(0.02, 0.7, 0.02, 0), m.dark, { bone: look, unless: 'dmg4', pos: [OX + sx * 0.18, OH + 0.67, OZ + sz * 0.18], label: 'cap posts' });
   K.mesh(K.cone(0.32, 0.26, L2 ? 4 : 8).rotateY(PI / 8), verd, { bone: 'cap', unless: 'dmg4', pos: [0, 0.3, 0], label: 'cap' });
   if (!L2) K.mesh(K.ball(0.025, 6, 4), m.brass, { bone: 'cap', unless: 'dmg4', pos: [0, 0.45, 0], label: 'cap' });
-  C.figS(K, look, { grow: C.CREW, kind: 'sniper', pose: 'keeper', unless: 'dmg4', pos: [OX + 0.05, OH + 0.02, OZ + 0.05], rot: [0, -2.3, 0], name: 'spotter' });
+  // (30 Dec, the owner: no figures; the spotter went) his big brass spotting glass on its tripod, trained down the lawn
+  if (!L2) for (let i = 0; i < 3; i++) { const a = i / 3 * 2 * PI + 0.4; b.bar([OX + 0.05 + Math.cos(a) * 0.12, OH + 0.03, OZ + 0.05 + Math.sin(a) * 0.12], [OX + 0.05, OH + 0.4, OZ + 0.05], 0.012, m.dark, { bone: look, unless: 'dmg4', label: 'glass tripod' }); }
+  K.mesh(K.cyl(0.03, 0.045, 0.46, L2 ? 5 : 10), m.brass, { bone: look, unless: 'dmg4', pos: [OX + 0.02, OH + 0.45, OZ + 0.05], rot: [0, 0, PI / 2 - 0.12], label: 'glass' });
 
   if (!L2) {
     // the fallen lookout: its legs lying from the stumps over the gallery's wreck, the deck at their head, the cap thrown off
@@ -108,7 +110,7 @@ export function build(K, { lod }) {
     K.mesh(K.cone(0.32, 0.26, 8).rotateY(PI / 8), verd, { bone: kit, pos: [0.3, 0.12, 0.95], rot: [0.4, 0, 2.0], variant: 'dmg4', label: 'cap fallen' });
   }
 
-  // ---- the firing gallery: oak posts, a canvas roof in the owner's colour (down at 4), the bench, two marksmen
+  // ---- the firing gallery: oak posts, a canvas roof in the owner's colour (down at 4), the bench, two rifles
   for (const x of [GX0, GX1]) for (let i = 0; i < 4; i++) K.mesh(K.box(0.05, GH, 0.05, 0), m.oak, { bone: gal, pos: [x, GH / 2, GZ0 + (GZ1 - GZ0) * i / 3], label: 'gallery posts' });
   const canvas = new THREE.PlaneGeometry(GX1 - GX0 + 0.16, GZ1 - GZ0 + 0.12).rotateX(-PI / 2).rotateZ(-0.22);
   K.mesh(canvas, m.cloth, { bone: gal, pos: [(GX0 + GX1) / 2, GH + 0.03, (GZ0 + GZ1) / 2], side: 'double', unless: 'dmg4', label: 'gallery canvas' });
@@ -116,7 +118,13 @@ export function build(K, { lod }) {
   K.mesh(canvas.clone().rotateZ(0.9), m.cloth, { bone: gal, pos: [GX1 - 0.05, GH * 0.45, (GZ0 + GZ1) / 2], side: 'double', variant: 'dmg4', label: 'gallery canvas down' });
   K.mesh(K.box(0.36, 0.05, GZ1 - GZ0 - 0.1, 0), m.oak, { bone: gal, pos: [(GX0 + GX1) / 2, 0.32, (GZ0 + GZ1) / 2], label: 'firing bench' });
   K.mesh(K.box(GX1 - GX0 + 0.1, 0.03, GZ1 - GZ0 + 0.1, 0), m.wood, { bone: gal, pos: [(GX0 + GX1) / 2, 0.015, (GZ0 + GZ1) / 2], label: 'gallery floor' });
-  for (const z of [0.2, 0.8]) C.figS(K, gal, { grow: C.CREW, kind: 'sniper', pose: 'marksman', props: true, pos: [(GX0 + GX1) / 2 + 0.06, 0.03, z], rot: [0, -PI / 2, 0], name: 'shot' + (z < 0.5 ? 'A' : 'B') });
+  // (30 Dec, the owner: no figures; the two marksmen went) their long rifles laid on the bench on sandbag rests, aimed
+  // down the lawn, where the research clip's shots still come from
+  for (const z of [0.2, 0.8]) {
+    const T = THREE, mx = new T.Matrix4().compose(new T.Vector3((GX0 + GX1) / 2 + 0.2, 0.4, z), new T.Quaternion().setFromEuler(new T.Euler(0, -PI / 2, 0)), new T.Vector3(1.3, 1.3, 1.3));
+    C.rifle(K, gal, { long: true, bolt: true, m: mx, name: 'gun' + (z < 0.5 ? 'A' : 'B') });
+    K.mesh(K.box(0.1, 0.05, 0.14, 0), m.cloth, { bone: gal, pos: [(GX0 + GX1) / 2 - 0.12, 0.37, z], label: 'sandbag' });
+  }
 
   // ---- the lawn, the target rail and its running targets, the earth butt behind
   K.mesh(new THREE.PlaneGeometry(GX0 - TX + 0.1, TZ1 - TZ0 + 0.2).rotateX(-PI / 2), lawn, { bone: kit, pos: [(GX0 + TX) / 2, 0.008, (TZ0 + TZ1) / 2], label: 'lawn' });

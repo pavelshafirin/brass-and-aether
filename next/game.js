@@ -128,7 +128,7 @@ function initLobby() {
   $("mView").onclick = () => { V3B.cycle(); toggleMenu(true); };                                   // view3d: top-down, oblique, 3D
   $("mQ3d").onclick = () => { V3B.cycleQuality(); toggleMenu(true); };                              // view3d
   $("mLight").onclick = () => { LIGHT.cycleQuality(); toggleMenu(true); };
-  $("mBars").onclick = () => { BARS.all = !BARS.all; try { localStorage.setItem("ba.hpbars", BARS.all ? "all" : "hurt"); } catch (e) {} toggleMenu(true); };
+  $("mBars").onclick = () => { BARS.mode = BARS.MODES[(BARS.MODES.indexOf(BARS.mode) + 1) % BARS.MODES.length]; try { localStorage.setItem("ba.hpbars", BARS.mode); } catch (e) {} toggleMenu(true); };
   $("mVol").value = SFX.volume;
   $("mVol").oninput = (e) => { SFX.setVolume(+e.target.value); };
   // two-step confirmation inside the menu (native confirm() popups are blocked in some browsers)
@@ -983,7 +983,7 @@ function toggleMenu(show, keepPaused) {
     $("mView").textContent = "View: " + V3B.name() + " (\\)";                                         // view3d
     $("mQ3d").textContent = V3B.qualityLabel(); $("mQ3d").classList.toggle("hidden", !V3B.want);         // view3d
     $("mLight").textContent = LIGHT.label();
-    $("mBars").textContent = "Health bars: " + (BARS.all ? "Always" : "When hurt or selected");
+    $("mBars").textContent = "Health bars: " + BARS.LABEL[BARS.mode];
     LOCK.release();   // use the real cursor inside menus (sliders etc.)
   }
 }
@@ -1053,7 +1053,7 @@ function clockStep(now, rdt) {
   const want = least - 0.25;
   if (G.pOff == null || Math.abs(want - G.pOff) > 8) G.pOff = want;
   else { const d = rdt * hz / 1000, err = want - G.pOff; G.pOff += Math.max(-0.25 * d, Math.min(0.08 * d, err)); }
-  const kR = wall + G.pOff;
+  const kR = G.kR = wall + G.pOff;
   // apply what the clock has reached (and at once anything at a tick already shown: a pause, the countdown)
   while (q.length && (G.lastK == null || q[0].k <= kR || q[0].k <= G.lastK)) onSnap(q.shift());
   G.lead = Math.round((G.newK - kR) * 1000 / hz);
@@ -1098,6 +1098,8 @@ function onSnap(m) {
     debris, built: consDone, refit: refitDone, anim: () => Math.random() * 5,
   });
   for (const id of gone.keys()) G.sel.delete(id);
+  // [windup] the snapshots' stride in ticks (2 alone, 1 online): a wind-up's release is timed by it (handleEvent)
+  if (G.lastK != null && m.k > G.lastK) G.kStep = Math.min(4, m.k - G.lastK);
   G.snapT = now; G.lastK = m.k;
   if (m.co) coopSnap(m.co);
   if (G.coop && G.coop.st && G.coop.st.md) siegeModules(G.coop.st);
@@ -1380,8 +1382,11 @@ function underAttack(e) {
   MUSIC.excite(0.1, "hurt");
   const [sx, sy] = toScreen(e.x, e.y);
   const onScreen = sx > 0 && sy > 0 && sx < innerWidth && sy < innerHeight - hudPx();
-  if (!onScreen && now - G.lastAttackAlert > 9000) {
-    G.lastAttackAlert = now;
+  // [qa7] one fight going on at one place is announced every 25 s, not every 9 (a raid on the base said so four
+  // times in half a minute); a hit somewhere else is still announced after 9 s
+  const la = G.lastAlertAt, same = la && Math.hypot(la[0] - e.x, la[1] - e.y) < 12 * T;
+  if (!onScreen && now - G.lastAttackAlert > (same ? 25000 : 9000)) {
+    G.lastAttackAlert = now; G.lastAlertAt = [e.x, e.y];
     SFX.play(e.isBld || isWorker(e) ? "alarm_base" : "alarm_army");
     showMsg((isWorker(e) ? "Your workers are under attack!" : (e.isBld ? "Your base is under attack!" : "Your forces are under attack!")) + " (Space to look)", "bad");
     G.pings.push({ x: e.x, y: e.y, t: now });
@@ -1555,6 +1560,24 @@ function handleEvent(ev) {
   if (V3B.on) V3B.mod.event(ev);            // view3d: the 3D view's effects
   if (ev[0] === "coop") return coopEvent(ev);
   const now = performance.now();
+  if (ev[0] === "wind") {
+    // [windup] an attack's wind-up begins: ["wind", attacker, target (-1: the ground), ticks until the release]. The
+    // 3D view plays the attack clip so that its blow lands on the release (view3d/actors.js windClip): windK is the
+    // drawing clock's tick (G.kR) at which the release's snapshot will be applied, windRel its time (ms), kept on that
+    // clock each frame (frame loop). A snapshot carries every tick since the last one (two alone), so the wind-up may
+    // have begun a tick before this one, and its release's snapshot be one later or earlier: the release is expected at
+    // the mean of where it can fall (alone, a wind-up of an odd number of ticks lands a tick either side of it: the
+    // blow drawn up to 33 ms off; the earliest place instead was two ticks off half the time). No shot by then and a
+    // little after: it was called off (a move order), and the view lets the clip go.
+    const e = G.ents.get(ev[1]);
+    if (e) {
+      const n = ev[3], s = G.kStep || 1, hz = G.hz || 30;
+      let lag = 0; for (let i = 0; i < s; i++) lag += Math.ceil((n - i) / s) * s;
+      e.windT = now; e.windK = G.tick + lag / s; e.windRel = now + (e.windK - (G.kR ?? G.tick)) * 1000 / hz;
+      e.windMs = n * 1000 / hz; e.windTg = ev[2];
+    }
+    return;
+  }
   if (ev[0] === "shot") {
     // (the Colossus's broadside guns, a module of its, sound and look like any cannon on the 2D views)
     const [, aid, w0, x1, y1, x2, y2] = ev, w = w0 === "broadside" ? "cannon" : w0;
@@ -1923,7 +1946,7 @@ function onCanvasDown(ev) {
   }
   if (ev.button !== 0) return;
   if (G.mode && G.mode.type === "build") { placeBuilding(wx, wy, ev.shiftKey); return; }
-  if (G.mode && G.mode.type === "target") { targetCommand(G.mode.cmd, wx, wy, entAt(wx, wy), ev.shiftKey); if (!ev.shiftKey) G.mode = null; return; }
+  if (G.mode && G.mode.type === "target") { targetCommand(G.mode.cmd, wx, wy, entAt(wx, wy), ev.shiftKey); if (!ev.shiftKey) G.mode = null; else if (G.mode) G.mode.shifted = true; return; }
   G.drag = { x0: ev.clientX, y0: ev.clientY, x1: ev.clientX, y1: ev.clientY };
 }
 canvas.addEventListener("mousedown", onCanvasDown);
@@ -1944,6 +1967,7 @@ function onMouseUp(ev) {
   else boxSelect(d, ev.shiftKey);
 }
 addEventListener("mouseup", onMouseUp);
+const GIVE_UP = 260;     // [qa8] ms over which a wheel zoom gives up holding the cursor's ground that the edge limit forbids
 function onWheel(ev) {
   if (!G) return;
   ev.preventDefault();
@@ -2091,7 +2115,7 @@ function targetCommand(c, wx, wy, t, shift) {
   const ids = sel.map((e) => e.id);
   if (c === "snipe") {
     if (t && !t.isRes && !t.isBld && t.owner >= 0) { cmd({ c: "snipe", ids, tid: t.id, q }); markerEnt(t, "#ff5040"); }
-    else { SFX.play("error"); showMsg("Snipe needs a unit as its target.", "bad"); }
+    else { SFX.play("error"); showMsg("Snipe needs an enemy unit as its target.", "bad"); }
     return;
   }
   if (c === "ground") { cmd({ c: "ground", ids, x: wx, y: wy, q }); marker(wx, wy, "#ff5040"); return; }
@@ -2104,7 +2128,7 @@ function targetCommand(c, wx, wy, t, shift) {
   }
   if (c === "wispmark") {
     if (t && !t.isRes && !t.isBld && t.owner >= 0 && !isAlly(t.owner)) { cmd({ c, ids, x: wx, y: wy, tid: t.id, q }); markerEnt(t, "#9fd0ff"); }
-    else { SFX.play("error"); showMsg("Wisp Mark needs an enemy unit as its target.", "bad"); }
+    else { SFX.play("error"); showMsg("Wisp Mark needs an enemy unit you can see.", "bad"); }
     return;
   }
   if (["entangle", "mirror", "lightning", "roots", "blight", "bloomheal", "thornwall", "inferno", "flare"].includes(c)) {
@@ -2115,7 +2139,12 @@ function targetCommand(c, wx, wy, t, shift) {
     else { SFX.play("error"); showMsg("Choose your Dragon Roost.", "bad"); }
     return;
   }
-  if (c === "unload") { cmd({ c: "unload", ids, x: wx, y: wy, q }); marker(wx, wy, "#7fff7f"); return; }
+  if (c === "unload") {
+    // [qa8] armed while something was aboard, clicked (on the map or the minimap) once all had left: say so, as the
+    // button does, rather than fly off with nothing (a queued one may yet have passengers by then)
+    if (!q && !mySelected().some((e) => D.units[e.kind] && D.units[e.kind].capacity && ((e.fl >> 9) & 15) > 0)) { SFX.play("error"); showMsg("Nothing to unload.", "bad"); return; }
+    cmd({ c: "unload", ids, x: wx, y: wy, q }); marker(wx, wy, "#7fff7f"); return;
+  }
   if (c === "convert") return;
   if (c === "amove") {
     // any unit or building under the cursor is attacked, your own included (even one of the selected units), but
@@ -2123,8 +2152,9 @@ function targetCommand(c, wx, wy, t, shift) {
     if (t && !t.isRes && t.owner >= 0 && !isFriend(t.owner)) { cmd({ c: "attack", ids, tid: t.id, q }); markerEnt(t, "#ff5040"); }
     else { cmd({ c: "amove", ids, x: wx, y: wy, q }); marker(wx, wy, "#ff5040"); if (!q) predictMove(ids, wx, wy); }
   } else if (c === "move") { cmd({ c: "move", ids, x: wx, y: wy, q }); marker(wx, wy, "#7fff7f"); if (!q) predictMove(ids, wx, wy); }
-  else if (c === "gather") { if (t && (t.isRes || t.kind === "pump")) smartCommand(wx, wy, t, shift); }
-  else if (c === "repair") { if (t && t.owner === G.me) { cmd({ c: "repair", ids, tid: t.id, q }); marker(t.x, t.y, "#ecd08a"); } }
+  // [qa7] an aimed Gather or Repair on the wrong thing (or on the minimap, which has no target) said nothing at all
+  else if (c === "gather") { if (t && (t.isRes || t.kind === "pump")) smartCommand(wx, wy, t, shift); else { SFX.play("error"); showMsg("Gather needs a resource as its target.", "bad"); } }
+  else if (c === "repair") { if (t && t.owner === G.me) { cmd({ c: "repair", ids, tid: t.id, q }); marker(t.x, t.y, "#ecd08a"); } else { SFX.play("error"); showMsg("Repair needs one of your own buildings or machines as its target.", "bad"); } }
   else if (c === "rally") { cmd({ c: "move", ids, x: wx, y: wy, tid: t ? t.id : null }); marker(wx, wy, "#ecd08a"); FB.rally(mySelected().filter((e) => e.isBld), wx, wy); }
 }
 
@@ -2183,7 +2213,7 @@ function placeBuilding(wx, wy, keep) {
   cmd({ c: "build", ids: [eng.id], kind, tx, ty, q: keep });
   FB.site(kind, cx, cy);
   SFX.play("place_" + (G.faction === "court" ? "court" : "concord"));
-  if (keep) { G.mode.eng = engs.length > 1 ? null : eng.id; G.mode.placed = true; }
+  if (keep) { G.mode.eng = engs.length > 1 ? null : eng.id; G.mode.placed = G.mode.shifted = true; }
   marker(cx, cy, "#ecd08a", true);
   if (!keep) { G.mode = null; G.menu = "main"; }
 }
@@ -2295,10 +2325,17 @@ addEventListener("keyup", (ev) => {
   // some hosts swallow the Ctrl+digit keydown but still deliver the keyup
   const dm = /^Digit([0-9])$/.exec(ev.code);
   if (dm && (ev.ctrlKey || ev.metaKey) && !(G.lastDigitDown && G.lastDigitDown.code === ev.code && performance.now() - G.lastDigitDown.t < 1500)) setGroup(+dm[1]);
-  // releasing shift ends a chain of queued building placements
-  if (ev.key === "Shift" && G.mode && G.mode.type === "build" && G.mode.placed) { G.mode = null; G.menu = "main"; }
+  if (ev.key === "Shift") endShiftMode();
 });
-addEventListener("blur", () => { if (G) { G.keys = {}; if (G.turn) { G.turn = null; turnCursor(false); } } });
+// Releasing Shift ends a chain of Shift-clicked orders (placements, attack-moves, patrols, area abilities): the armed
+// command stays armed only while Shift is held. The orders already queued stay in the units' queues.
+function endShiftMode() {
+  const m = G && G.mode;
+  if (!m || !(m.shifted || m.placed)) return;
+  G.mode = null;
+  if (m.type === "build") G.menu = "main";
+}
+addEventListener("blur", () => { if (G) { endShiftMode(); G.keys = {}; if (G.turn) { G.turn = null; turnCursor(false); } } });
 
 function idleWorkers() { return [...G.ents.values()].filter((e) => e.owner === G.me && isWorker(e) && !(e.fl & (1 | 16 | 64 | 4 | 8))); }
 function myArmy() { return [...G.ents.values()].filter((e) => e.owner === G.me && !e.isBld && !isWorker(e) && !(e.fl & 16)); }
@@ -2498,8 +2535,11 @@ mm.addEventListener("contextmenu", (e) => e.preventDefault());
 function onMinimapDown(ev) {
   if (!G) return;
   const [wx, wy] = mmWorld(ev);
+  // [qa7] a right-click on the minimap while a building is being placed cancels the placement, as on the ground; it
+  // used to fall through to smartCommand and send the selected worker walking there instead
+  if (ev.button === 2 && G.mode && G.mode.type === "build") { G.mode = null; return; }
   if (ev.button === 2) { if (G.mode && G.mode.type === "target") { targetCommand(G.mode.cmd, wx, wy, null, ev.shiftKey); G.mode = null; } else smartCommand(wx, wy, null, ev.shiftKey); return; }
-  if (ev.button === 0 && G.mode && G.mode.type === "target") { targetCommand(G.mode.cmd, wx, wy, null, ev.shiftKey); if (!ev.shiftKey) G.mode = null; return; }
+  if (ev.button === 0 && G.mode && G.mode.type === "target") { targetCommand(G.mode.cmd, wx, wy, null, ev.shiftKey); if (!ev.shiftKey) G.mode = null; else if (G.mode) G.mode.shifted = true; return; }
   mmDrag = true; centerOn(wx, wy);
 }
 mm.addEventListener("mousedown", onMinimapDown);
@@ -2569,7 +2609,7 @@ function bossUnitButtons(slots, act, ad) {
     const landed = act.some((e) => (e.fl & (1 << 23)) && !(e.ab && e.ab.flight));
     slots[8] = { kind: "roarCmd", icon: R.icon("roarCmd"), hotkey: ad.roar.hotkey, name: "Roar", act: "roar", cd: abilCd(act, "roar"),
       desc: `Landed only. Every enemy within ${ad.roar.radius} tiles deals ${Math.round((1 - ad.roar.mult) * 100)}% less damage for ${ad.roar.duration}s.`,
-      locked: !landed || !act.some((e) => !(e.ab && e.ab.roar && e.ab.roar[0] > 0)) };
+      landed, locked: !landed || !act.some((e) => !(e.ab && e.ab.roar && e.ab.roar[0] > 0)) };
   }
   if (ad.inferno) {
     // shown only while airborne (not landed, not in a landing / take-off transition)
@@ -2874,7 +2914,7 @@ function currentButtons() {
       return slots;
     }
     slots[0] = { kind: "move", icon: R.icon("move"), hotkey: "M", name: "Move", desc: "Move to a location, ignoring enemies.", act: "target", cmd: "move" };
-    slots[1] = { kind: "stop", icon: R.icon("stop"), hotkey: "S", name: "Stop", act: "stop" };
+    slots[1] = { kind: "stop", icon: R.icon("stop"), hotkey: "S", name: "Stop", desc: "Drop every order, the queued ones too, and stand still. Units still fire at enemies that come into range.", act: "stop" };   // [qa7] it had no tooltip text
     slots[2] = { kind: "hold", icon: R.icon("hold"), hotkey: "H", name: "Hold Position", desc: "Stay put and fire only at enemies in range.", act: "hold" };
     slots[3] = { kind: "attack", icon: R.icon("attack"), hotkey: "A", name: "Attack", desc: "Attack a target, or attack-move: engage anything met on the way.", act: "target", cmd: "amove" };
     if (units.some((e) => !isWorker(e))) slots[4] = { kind: "patrolCmd", icon: R.icon("patrolCmd"), hotkey: "P", name: "Patrol", desc: "Walk back and forth between here and the chosen spot, attacking enemies met on the way.", act: "target", cmd: "patrol" };
@@ -2903,7 +2943,7 @@ function currentButtons() {
     const castBtn = (key, slot, icon, hotkey, name, desc) => {
       const sp = ad[key]; if (!sp) return;
       const where = sp.research && Object.values(D.buildings).find((bd) => (bd.research || []).includes(sp.research));
-      const needRes = sp.research && !p.ups.includes(sp.research) ? D.upgrades[sp.research].name + " (" + (where ? where.name : "research") + ")" : null;
+      const needRes = sp.research && !p.ups.includes(sp.research) ? D.upgrades[sp.research].name + (where ? " (" + where.name + ")" : "") : null;
       slots[slot] = { kind: icon, icon: R.icon(icon), hotkey, name, desc: desc + (sp.energy ? ` Costs ${sp.energy} energy.` : ""), act: "target", cmd: key,
         cd: abilCd(act, key), needRes, locked: !!needRes, poor: !needRes && sp.energy && !energyOk(sp.energy) };
     };
@@ -3025,27 +3065,29 @@ function currentButtons() {
 }
 
 // shift: queue the order after the ones already given (as with shift-clicks on the map)
+// [qa8] one wording for a missing research, as the simulation says it ("Requires X research."), with where to get it
+function needResMsg(nr) { const m = /^(.*) \(([^)]*)\)$/.exec(nr); return m ? `Requires ${m[1]} research (${m[2]}).` : `Requires ${nr} research.`; }
 function pressButton(b, shift = false) {
   SFX.play("click", 0.7);
   FB.press(b);
   const sel = mySelected();
   const ids = sel.map((e) => e.id), q = !!shift;
   if (b.act === "target") {
-    if (b.needRes) { SFX.play("error"); showMsg("Requires " + b.needRes + ".", "bad"); return; }
+    if (b.needRes) { SFX.play("error"); showMsg(needResMsg(b.needRes), "bad"); return; }
     if (b.poor && ["entangle", "lightning", "roots", "blight", "bloomheal", "wispmark", "thornwall"].includes(b.cmd)) { SFX.play("error"); showMsg("Not enough energy.", "bad"); return; }
     if (b.poor && b.cmd === "flare") { SFX.play("error"); showMsg("Not enough coal.", "bad"); return; }
-    if (b.locked) { SFX.play("error"); showMsg(b.cd ? "Not ready yet." : "Nothing to unload.", "bad"); return; }
+    if (b.locked) { SFX.play("error"); showMsg(b.cd ? b.name + " is not ready yet." : "Nothing to unload.", "bad"); return; }
     G.mode = { type: "target", cmd: b.cmd };
   }
   else if (b.act === "stop") cmd({ c: "stop", ids });
   else if (b.act === "hold") cmd({ c: "hold", ids, q });
   else if (b.act === "tonic") cmd({ c: "tonic", ids });
   else if (b.act === "camo") {
-    if (b.needRes) { SFX.play("error"); showMsg("Requires " + b.needRes + ".", "bad"); return; }
-    if (b.locked) { SFX.play("error"); showMsg("Camouflage is recharging.", "bad"); return; }
+    if (b.needRes) { SFX.play("error"); showMsg(needResMsg(b.needRes), "bad"); return; }
+    if (b.locked) { SFX.play("error"); showMsg("Camouflage is not ready yet.", "bad"); return; }
     cmd({ c: "camo", ids });
   }
-  else if (b.act === "mite") { if (b.locked) { SFX.play("error"); showMsg("This aerostat already has 5 mites.", "bad"); return; } cmd({ c: "mite", ids }); }
+  else if (b.act === "mite") { if (b.locked) { SFX.play("error"); showMsg(`Each aerostat can only have ${D.units.balloon.mites.max} mites at once (counting those already dropped).`, "bad"); return; } cmd({ c: "mite", ids }); }
   else if (b.act === "drop") { if (b.locked) { SFX.play("error"); showMsg("No mites stored.", "bad"); return; } cmd({ c: "drop", ids }); }
   else if (b.act === "menu") G.menu = "build";
   else if (b.act === "back") { G.menu = "main"; G.mode = null; }
@@ -3053,7 +3095,7 @@ function pressButton(b, shift = false) {
     const d = D.buildings[b.kind];
     if (!reqsMet(d.requires)) { SFX.play("error"); showMsg("Requires " + reqsText(d.requires) + ".", "bad"); return; }
     if (b.taken) { SFX.play("error"); showMsg(`Only one ${D.units[d.boss].name} at a time (counting one on the way).`, "bad"); return; }
-    if (b.needRes) { SFX.play("error"); showMsg("Requires " + b.needRes + " research.", "bad"); return; }
+    if (b.needRes) { SFX.play("error"); showMsg(needResMsg(b.needRes), "bad"); return; }
     if (!costOk(d.cost)) { SFX.play("error"); showMsg(G.pl[G.me].coal < d.cost[0] ? "Not enough coal." : "Not enough aether.", "bad"); return; }
     G.mode = { type: "build", kind: b.kind };
   } else if (b.act === "train") {
@@ -3063,7 +3105,7 @@ function pressButton(b, shift = false) {
     cmd({ c: "train", ids: bl.map((e) => e.id), kind: b.kind });
     FB.queue(bl, b.kind);
   } else if (b.act === "research") {
-    if (b.needRes && !b.busy) { SFX.play("error"); showMsg("Requires " + b.needRes + ".", "bad"); return; }
+    if (b.needRes && !b.busy) { SFX.play("error"); showMsg(needResMsg(b.needRes), "bad"); return; }
     cmd({ c: "research", ids, kind: b.kind });
     FB.queue(sel.filter((e) => e.isBld), b.kind);
   }
@@ -3080,7 +3122,8 @@ function pressButton(b, shift = false) {
   }
   else if (b.act === "complete") { const ab = activeBld(sel); if (ab) cmd({ c: "complete", ids: [ab.id] }); }
   else if (["burrow", "boost", "selfdestruct", "veil", "flight", "roar", "stomp", "overdrive"].includes(b.act)) {
-    if (b.locked) { SFX.play("error"); showMsg("Not ready yet.", "bad"); return; }
+    // [qa8] the same words as the simulation's refusals. [qa7] say why: a flying Dragon's Roar (or one still settling) was "Not ready yet." with its cooldown run down
+    if (b.locked) { SFX.play("error"); showMsg(b.busy ? "Wait: it is still taking off or landing." : b.act === "roar" && !b.landed ? "The Dragon can only Roar while landed." : b.name + " is not ready yet.", "bad"); return; }
     cmd({ c: b.act, ids: activeUnits(sel.filter((e) => !e.isBld)).map((e) => e.id) });
   }
   else if (b.act === "addon") { const ab = activeBld(sel); if (ab) cmd({ c: "addon", ids: [ab.id] }); }
@@ -3427,6 +3470,7 @@ function renderPanel() {
       });
       m.appendChild(q);
     }
+    fitPanel(el);
     return;
   }
   const grid = document.createElement("div"); grid.className = "multigrid";
@@ -3456,6 +3500,35 @@ function renderPanel() {
     grid.appendChild(c);
   }
   el.appendChild(grid);
+  fitGrid(el, grid, sorted.length);
+}
+// The middle panel is 147 px of the HUD's 1000 design px, whatever the window (the HUD scales with it). A crowded one
+// (a Brood Hollow with a queue, charges and a long description; a caster with cargo or cocoons) steps down through
+// tighter styles (#selinfo.fit1..3 in style.css: a smaller portrait and type, tighter rows, the description cut to
+// two lines and then one, in full in its tooltip) until nothing is past the panel's edge.
+function panelFits(el) {
+  const r = el.getBoundingClientRect(), pad = 0.75;
+  for (const c of el.querySelectorAll("*")) {
+    if (!c.offsetWidth && !c.offsetHeight) continue;
+    const b = c.getBoundingClientRect();
+    if (b.bottom > r.bottom + pad || b.right > r.right + pad) return false;
+  }
+  return true;
+}
+function fitPanel(el) {
+  for (const c of ["", "fit1", "fit2", "fit3"]) {
+    el.classList.remove("fit1", "fit2", "fit3");
+    if (c) el.classList.add(c);
+    if (panelFits(el)) return;
+  }
+}
+// a big selection: the cells shrink (40 px down to 16) until all of them fit the panel, rows and columns
+function fitGrid(el, grid, n) {
+  el.classList.remove("fit1", "fit2", "fit3");
+  const w = grid.clientWidth || 600, h = Math.max(30, el.clientHeight - 6);
+  let s = 40;
+  while (s > 16 && Math.floor(w / (s + 3)) * Math.floor(h / (s + 3)) < n) s--;
+  grid.style.setProperty("--mc", s + "px");
 }
 function renderGroups() {
   const el = $("groups");
@@ -3662,13 +3735,18 @@ function hitFlash(e, col, now, t) {
 // Health bars, by default, only where they tell something (the owner's choice after a big fight drew a lattice of
 // bars): a unit's bar shows while it is hurt, selected (in a selection of 20 or fewer) or under the cursor, or for
 // everything while Alt is held; once healed to full it stays a moment, then fades. A building's bar shows while it is
-// hurt, selected, hovered or going up, as before. Settings (and the in-game menu) can switch to "Always". (The key is
+// hurt, selected, hovered or going up, as before. Settings (and the in-game menu) can switch to "All always" or to the old rule for everyone. (The key is
 // ba.hpbars: the old ba.bars had "all" saved by every visit to the menu's settings, so the new default would never
 // have reached anyone.) showBar returns the bar's opacity, 0 for none.
-const BARS = { all: (() => { try { return localStorage.getItem("ba.hpbars") === "all"; } catch (e) { return false; } })() };
+// Three choices, ba.hpbars = "enemy" (the default: enemy units' bars always, ours and our allies' as above), "all" or
+// "sel" (only hurt, selected or hovered, the choice made before). The old default was stored as "hurt": it reads as
+// the new default.
+const BARS = { MODES: ["enemy", "all", "sel"], LABEL: { enemy: "Enemies always, mine when hurt", all: "All always", sel: "Only when hurt or selected" },
+  mode: (() => { try { const v = localStorage.getItem("ba.hpbars"); return v === "all" || v === "sel" ? v : "enemy"; } catch (e) { return "enemy"; } })() };
 const BAR_HOLD = 1500, BAR_FADE = 700;         // ms a unit's bar stays after it is healed to full, then fades out
 function showBar(e) {
-  if (BARS.all || G.hover === e || G.keys.Alt) return 1;
+  if (BARS.mode === "all" || G.hover === e || G.keys.Alt) return 1;
+  if (BARS.mode === "enemy" && !e.isBld && e.owner >= 0 && e.owner !== G.me && !isAlly(e.owner) && !e.isRes) return 1;
   if (e.isBld) return e.hp < e.maxhp || G.sel.has(e.id) || (e.extra && e.extra.p !== undefined) ? 1 : 0;
   const now = performance.now();
   if (e.hp < e.maxhp) { e._hurtT = now; return 1; }
@@ -4386,20 +4464,45 @@ function frame(now) {
     else { G.cam.x += pv[0] * sp; G.cam.y += pv[1] * sp; }
   }
   // smooth zoom toward the wheel's target, about the point under the cursor
-  if (G.zoomT != null) {
-    const [ax, ay] = G.zoomAt || [innerWidth / 2, innerHeight / 2], g3 = V3B.on && V3B.mod.grab ? V3B.mod.grab(ax, ay) : null, [wx0, wy0] = g3 ? [0, 0] : toWorld(ax, ay);
-    G.zoom += (G.zoomT - G.zoom) * Math.min(1, dt * 16);
-    if (Math.abs(G.zoomT - G.zoom) < 0.002) { G.zoom = G.zoomT; G.zoomT = null; }
-    if (g3) { const ox = G.cam.x + innerWidth / 2 / G.cam.z, oy = G.cam.y + (innerHeight - hudPx()) / 2 / G.cam.z; G.cam.z = UIK * G.zoom; centerOnRaw(ox, oy); V3B.mod.dragTo(g3, ax, ay); }   // view3d: the ground under the cursor held there (any turn of the camera)
-    else { G.cam.z = UIK * G.zoom; G.cam.x = wx0 - ax / G.cam.z; G.cam.y = wy0 - ay / G.cam.z; }
-  }
-  clampCam();
+  // [qa8] view3d: the ground under the cursor is held from the first frame of a wheel step until the camera has
+  // settled (its height follows the land a moment after the zoom ends, which moved the ground under the cursor by up
+  // to 20 px). zoomPlan says where the step ends and how far the TARGET zoom's edge limit moves that end; that
+  // correction is eased in over GIVE_UP ms (a forbidden hold is given up smoothly, never as a jump), and the limit is
+  // soft meanwhile: clamping each frame by the zoom of the moment pulled the camera by up to 70 px near the edges.
+  // Any other move of the camera (keys, a drag, the minimap) ends the hold; after it, the limit stays a little soft
+  // while the camera rests (camRest), so the few px the limit's sampling differs by at the new spot are not pulled.
+  let P = G.zoomPlan;
+  if (P && (P.cx !== G.cam.x || P.cy !== G.cam.y || P.cz !== G.cam.z || pv[0] || pv[1] || (G.zoomT == null && now > P.until))) P = G.zoomPlan = null;
+  if (G.zoomT != null || P) {
+    const [ax, ay] = G.zoomAt || [innerWidth / 2, innerHeight / 2], v3 = V3B.on && V3B.mod.grab && V3B.mod.zoomPlan;
+    const [wx0, wy0] = v3 ? [0, 0] : toWorld(ax, ay);
+    if (v3 && G.zoomT != null && (!P || P.zT !== G.zoomT || P.ax !== ax || P.ay !== ay)) {
+      const g = V3B.mod.grab(ax, ay);
+      P = G.zoomPlan = g ? { g, zT: G.zoomT, ax, ay, t0: now, d: V3B.mod.zoomPlan(g, ax, ay, UIK * G.zoomT) } : null;
+    }
+    if (G.zoomT != null) {
+      G.zoom += (G.zoomT - G.zoom) * Math.min(1, dt * 16);
+      if (Math.abs(G.zoomT - G.zoom) < 0.002) { G.zoom = G.zoomT; G.zoomT = null; }
+    }
+    if (P) {
+      const k = Math.min(1, (now - P.t0) / GIVE_UP), f = k * k * (3 - 2 * k);
+      const ox = G.cam.x + innerWidth / 2 / G.cam.z, oy = G.cam.y + (innerHeight - hudPx()) / 2 / G.cam.z;
+      G.cam.z = UIK * G.zoom; centerOnRaw(ox, oy); V3B.mod.dragTo(P.g, ax, ay);   // (any turn of the camera)
+      G.cam.x += P.d[0] * T * f; G.cam.y += P.d[1] * T * f;
+      if (G.zoomT != null || k < 1) P.until = now + 500;
+      V3B.mod.clampCam(G.zoomT != null || k < 1 ? 1 : 0.02);
+      P.cx = G.cam.x; P.cy = G.cam.y; P.cz = G.cam.z; G.camRest = [G.cam.x, G.cam.y, G.cam.z];
+    } else if (v3) { const g3 = V3B.mod.grab(ax, ay), ox = G.cam.x + innerWidth / 2 / G.cam.z, oy = G.cam.y + (innerHeight - hudPx()) / 2 / G.cam.z; G.cam.z = UIK * G.zoom; centerOnRaw(ox, oy); V3B.mod.dragTo(g3, ax, ay); clampCam(); }
+    else { G.cam.z = UIK * G.zoom; G.cam.x = wx0 - ax / G.cam.z; G.cam.y = wy0 - ay / G.cam.z; clampCam(); }
+  } else if (G.camRest && V3B.on && V3B.mod.clampCam && G.camRest[0] === G.cam.x && G.camRest[1] === G.cam.y && G.camRest[2] === G.cam.z) V3B.mod.clampCam(0.02);
+  else { G.camRest = null; clampCam(); }
   // the game as of the drawing clock (clockStep): snapshots applied up to it, then every unit placed between the last
   // applied snapshot and the next waiting one (or carried on along its velocity for up to two ticks if that is late)
   const hz = G.hz || 30, kR = clockStep(now, rdt), nq = G.sq && G.sq[0];
   for (const e of G.ents.values()) {
     if (e.isRes) continue;
     SNAPENTS.place(e, nq, kR, hz, R.TAU);       // (snapents.js)
+    if (e.windK != null) { if (kR < e.windK + 15) e.windRel = now + (e.windK - kR) * 1000 / hz; else e.windK = null; }   // [windup] (handleEvent)
     if (e.isBld) continue;
     if (!e.air) walked(e, Math.min(0.25, rdt / 1000));
     if (e.pred) predict(e, now);
@@ -5479,17 +5582,23 @@ const FB = {
   queue(blds, kind) {
     if (!blds.length) return;
     const bids = blds.map((e) => e.id), now = performance.now();
+    FB.prune();          // [qa7] (else an earlier press the game already has counted twice: its want was never met)
     const before = FB.q.filter((p) => p.bids.join() === bids.join()).length;
     FB.q.push({ bids, kind, t: now, want: bids.reduce((a, id) => a + FB.qlen(G.ents.get(id)), 0) + before + 1 });
     G.panelSig = null;
   },
   // what to show as queued on building e: those asked for it and not yet arrived (or refused: gone after life())
-  queued(e) {
+  prune() {
     const now = performance.now(), life = FB.life();
     FB.q = FB.q.filter((p) => now - p.t < life && p.bids.reduce((a, id) => a + FB.qlen(G.ents.get(id)), 0) < p.want);
+  },
+  queued(e) {
+    FB.prune();
     return FB.q.filter((p) => p.bids[0] === e.id || (p.bids.includes(e.id) && !G.sel.has(p.bids[0]))).map((p) => p.kind);
   },
-  sig() { return FB.q.length ? "|fb" + FB.q.length : ""; },
+  // [qa7] pruned here, every frame the panel is checked: pruned only while the panel was rebuilt, a faded item that the
+  // game refused or had already taken stayed on show until something else changed the panel
+  sig() { if (FB.q.length) FB.prune(); return FB.q.length ? "|fb" + FB.q.length : ""; },
   rally(blds, x, y) { const now = performance.now(); for (const e of blds) FB.rp.set(e.id, { x, y, t: now }); },
   rallyOf(e) {
     const p = FB.rp.get(e.id), r = e.extra && e.extra.r;

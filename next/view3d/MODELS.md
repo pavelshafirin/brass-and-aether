@@ -55,7 +55,7 @@ export function pose(P, clip, phase, o) {
 | `id`, `name` | the kind id (as in `data.json`) and a display name |
 | `kind` | `'unit'` or `'building'` |
 | `faction` | `'concord'`, `'court'`, ... |
-| `class` | the triangle budget row: `infantry`, `medium`, `large`, `boss`, `giant` (the Colossus), `building-small`, `building-large`, `building-huge` (size 6-8) (see `KIT.BUDGET`, DESIGN.md) |
+| `class` | the triangle budget row: `infantry`, `infantry-fine` (the Court's people: LOD 0 up to 7000 for the close view), `medium`, `large`, `boss`, `giant` (the Colossus), `building-small`, `building-large`, `building-huge` (size 6-8) (see `KIT.BUDGET`, DESIGN.md) |
 | `radius`, `size` | the simulation's radius (units) or size (buildings), tiles: a building fills its plot out to 0.92 .. 0.96 of its square: the bake warns over 0.98 and under 0.85 (its wider side) |
 | `height` | tiles, to the top of the body (as the design code gives it) |
 | `scale` | optional: the bake scales the whole posed model by this (author at any size, ship at the design code's) |

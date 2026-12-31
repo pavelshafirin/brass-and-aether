@@ -27,6 +27,8 @@
    "dmg": 4.0,
    "range": 0.4,
    "cd": 1.5,
+   "pre": 0.1,
+   "post": 0.1,
    "sight": 7,
    "tags": [
     "infantry",
@@ -53,6 +55,8 @@
    "dmg": 8.0,
    "range": 5,
    "cd": 1.3,
+   "pre": 0.25,
+   "post": 0.4,
    "sight": 9,
    "tags": [
     "infantry"
@@ -82,6 +86,8 @@
    },
    "range": 2.2,
    "cd": 0.28,
+   "pre": 0.1,
+   "post": 0.15,
    "sight": 8,
    "tags": [
     "infantry"
@@ -115,6 +121,8 @@
    },
    "range": 6.5,
    "cd": 2.4,
+   "pre": 0.3,
+   "post": 0.45,
    "sight": 10,
    "tags": [
     "infantry"
@@ -182,6 +190,8 @@
    },
    "range": 11,
    "cd": 2.5,
+   "pre": 0.3,
+   "post": 0.45,
    "sight": 12,
    "tags": [
     "infantry"
@@ -230,6 +240,8 @@
    },
    "range": 0.6,
    "cd": 0.55,
+   "pre": 0.06,
+   "post": 0.08,
    "sight": 10,
    "tags": [
     "mech"
@@ -255,6 +267,8 @@
    "dmg": 6,
    "range": 5,
    "cd": 0.45,
+   "pre": 0.15,
+   "post": 0.25,
    "sight": 10,
    "tags": [
     "mech"
@@ -282,6 +296,8 @@
    "splash": 0.7,
    "range": 6,
    "cd": 2.0,
+   "pre": 0,
+   "post": 0,
    "sight": 10,
    "tags": [
     "mech",
@@ -326,6 +342,8 @@
    "range": 11,
    "minRange": 3,
    "cd": 4.5,
+   "pre": 0.6,
+   "post": 0.9,
    "sight": 11,
    "tags": [
     "mech",
@@ -361,6 +379,8 @@
    "dmg": 7,
    "range": 4,
    "cd": 0.7,
+   "pre": 0.05,
+   "post": 0.08,
    "sight": 10,
    "tags": [
     "mech",
@@ -425,6 +445,8 @@
    "splash": 0.9,
    "range": 6.5,
    "cd": 2.2,
+   "pre": 0.4,
+   "post": 0.7,
    "sight": 11,
    "tags": [
     "mech",
@@ -503,6 +525,8 @@
    "dmg": 2.4,
    "range": 0.4,
    "cd": 0.7,
+   "pre": 0.05,
+   "post": 0.05,
    "sight": 6,
    "tags": [
     "mech"
@@ -530,6 +554,8 @@
    "dmg": 3.2,
    "range": 0.4,
    "cd": 1.3,
+   "pre": 0.1,
+   "post": 0.1,
    "sight": 7,
    "tags": [
     "infantry",
@@ -562,6 +588,8 @@
    "dmg": 4.8,
    "range": 4.75,
    "cd": 0.95,
+   "pre": 0.2,
+   "post": 0.35,
    "sight": 9,
    "tags": [
     "infantry",
@@ -576,7 +604,8 @@
     "idleCd": 2,
     "mult": 1.5,
     "research": "patientHunter"
-   }
+   },
+   "noTracks": true
   },
   "sentinel": {
    "name": "Thornspear",
@@ -597,6 +626,8 @@
    },
    "range": 1.4,
    "cd": 0.8,
+   "pre": 0.2,
+   "post": 0.3,
    "sight": 9,
    "tags": [
     "infantry",
@@ -606,7 +637,8 @@
    "targets": "ground",
    "hotkey": "E",
    "desc": "Fey warrior with a long briar spear: quick thrusts from just beyond arm's reach, with bonus damage to machines and beasts. It stops Spiders, Walkers, wolves and boars and holds the line for the archers; against Riflemen it is an even trade, and they can step back and shoot (it is a little slower than them off the Bloom). Flame, shells and lightning burn it down. Cannot hit air.",
-   "faction": "court"
+   "faction": "court",
+   "noTracks": true
   },
   "oracle": {
    "name": "Lumen Oracle",
@@ -662,7 +694,8 @@
     "duration": 8,
     "energy": 50,
     "cooldown": 2
-   }
+   },
+   "noTracks": true
   },
   "veilblade": {
    "name": "Veilblade",
@@ -679,6 +712,8 @@
    "dmg": 23.0,
    "range": 0.6,
    "cd": 1.5,
+   "pre": 0.15,
+   "post": 0.25,
    "sight": 9,
    "tags": [
     "infantry",
@@ -738,7 +773,8 @@
     "ap": "light",
     "friendlyFire": true,
     "noBuildings": true
-   }
+   },
+   "noTracks": true
   },
   "glimmerwing": {
    "name": "Glimmerwing",
@@ -755,6 +791,8 @@
    "dmg": 24,
    "range": 9,
    "cd": 3.2,
+   "pre": 0.5,
+   "post": 0.8,
    "sight": 10,
    "tags": [
     "fey",
@@ -791,6 +829,8 @@
    "dmg": 4.5,
    "range": 0.4,
    "cd": 0.6,
+   "pre": 0.06,
+   "post": 0.08,
    "sight": 8,
    "tags": [
     "beast"
@@ -813,11 +853,13 @@
    "time": 30,
    "hp": 200,
    "armor": 3,
-   "speed": 3.2,
+   "speed": 2.8,
    "radius": 0.48,
    "dmg": 15,
    "range": 0.5,
    "cd": 1.2,
+   "pre": 0.15,
+   "post": 0.3,
    "sight": 8,
    "tags": [
     "beast"
@@ -853,6 +895,8 @@
    },
    "range": 5,
    "cd": 1.15,
+   "pre": 0.2,
+   "post": 0.35,
    "sight": 9,
    "tags": [
     "beast"
@@ -883,6 +927,8 @@
    "dmg": 4.0,
    "range": 1.2,
    "cd": 0.5,
+   "pre": 0.05,
+   "post": 0.05,
    "sight": 8,
    "tags": [
     "beast",
@@ -917,6 +963,8 @@
    },
    "range": 0.7,
    "cd": 2.0,
+   "pre": 0,
+   "post": 0,
    "sight": 10,
    "tags": [
     "beast",
@@ -956,6 +1004,8 @@
    },
    "range": 1.0,
    "cd": 1.8,
+   "pre": 0.5,
+   "post": 0.8,
    "sight": 9,
    "tags": [
     "beast",
@@ -1012,6 +1062,8 @@
    "dmg": 14,
    "range": 6,
    "cd": 1.5,
+   "pre": 0.25,
+   "post": 0.4,
    "sight": 11,
    "tags": [
     "fey"
@@ -1045,7 +1097,8 @@
     "cooldown": 2,
     "research": "blightbloom"
    },
-   "desc": "Ancient weaver of the deep wood. Grasping Roots (R, 125 energy, researched): vines root every enemy in an area for 4s and drag aircraft down to the ground, where anything can hit them. Blight (B, 100 energy, researched): a poison cloud that eats at every enemy inside it for 8s, ignoring armour. Heartwood Sap (Heartwood Shrine): starts with more energy and regains it 20% faster."
+   "desc": "Ancient weaver of the deep wood. Grasping Roots (R, 125 energy, researched): vines root every enemy in an area for 4s and drag aircraft down to the ground, where anything can hit them. Blight (B, 100 energy, researched): a poison cloud that eats at every enemy inside it for 8s, ignoring armour. Heartwood Sap (Heartwood Shrine): starts with more energy and regains it 20% faster.",
+   "noTracks": true
   },
   "duskowl": {
    "name": "Dusk Owl",
@@ -1098,6 +1151,8 @@
    },
    "range": 4,
    "cd": 1.2,
+   "pre": 0.35,
+   "post": 0.55,
    "sight": 11,
    "tags": [
     "beast",
@@ -1188,6 +1243,8 @@
    },
    "range": 4.5,
    "cd": 3.2,
+   "pre": 0.5,
+   "post": 0.8,
    "sight": 10,
    "tags": [
     "mech",
@@ -1308,6 +1365,8 @@
    "dmg": 5,
    "range": 5.5,
    "cd": 0.5,
+   "pre": 0,
+   "post": 0,
    "sight": 9,
    "tags": [
     "mech",
@@ -1376,6 +1435,8 @@
    "splash": 0.5,
    "range": 7,
    "cd": 2.2,
+   "pre": 0,
+   "post": 0,
    "sight": 10,
    "tags": [
     "mech",
@@ -1452,6 +1513,8 @@
    },
    "range": 12,
    "cd": 4.2,
+   "pre": 0,
+   "post": 0,
    "sight": 20,
    "elevated": true,
    "tags": [

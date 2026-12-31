@@ -29,10 +29,10 @@ const FG = SC.figure(KIND, DR, { build: 'm', preset: { stance: 1.22 } });
 const P0 = SF.preset(FG), PS = P0.h / 0.7;
 
 // the rig's locomotion (walk and jog by speed), turns, hit, three idles and three deaths
-const IC = H.infantryClips(P0, { id: KIND, death: 0, idleFps: 6, strike: { fps: 30, readyFps: 10 } });
+const IC = H.infantryClips(P0, { via: 'strike@0.13', id: KIND, death: 0, deathFps: 20, idleFps: 6, strike: { fps: 30, readyFps: 10 } });
 export const meta = {
   variants: SC.variants(),
-  id: 'sentinel', name: 'Thornspear', kind: 'unit', faction: 'court', class: 'infantry',
+  id: 'sentinel', name: 'Thornspear', kind: 'unit', faction: 'court', class: 'infantry-fine',
   radius: 0.34, height: 0.82,
   stride: IC.clips.jog.dist, speed: P0.speed, gaits: IC.gaits,
   clips: {
@@ -44,28 +44,36 @@ const CLIP = IC.map;
 export function build(K, { lod, options = {} }) {
   if (lod < 0) lod = 0;
   const outline = !!options.outline;
-  if (outline) SD.outline(K);
+  if (outline) SD.outline(K, options.outline === 2);
   SF.bones(K, FG);
   SF.skin(K, FG, lod, { name: 'sentinel', paint: DR.paint, outline });
   if (!outline) SC.faces(K, FG, lod, DR);
   const F = SF.context(K, FG, KIND); F.huntCloth = [];
   const HM = C.huntMats(K), M = C.mats(K), team = SC.wornDye(K), d = F.d, Hh = F.H, belt = d.hipY + 0.03 * Hh;
-  // the stag-beetle helm: a closed helm of black-green lacquered chitin to the lip, a dark slit for the eyes, cheek
-  // and nape guards, a pale ridge over the crown, and two great mandibles curving forward and up from the brow, well
+  // the stag-beetle helm: a helm of black-green lacquered chitin, its brow ridge (paler) over the eyes, cheek and nape
+  // guards, a pale ridge over the crown, and two great mandibles curving forward and up from the brow, well
   // clear of the head's outline from above
-  const lac = [0.11, 0.15, 0.1], hi = [0.24, 0.32, 0.2], slit = [0.02, 0.02, 0.02];
-  SC.warMask(K, FG, lod, { span: Math.PI, cols: lod === 0 ? 16 : lod === 1 ? 10 : 5, rows: lod === 0 ? 5 : lod === 1 ? 3 : 2, lo: [[0, -0.34], [0.7, -0.3], [1.2, 0.36], [1.9, 0.3], [2.4, -0.35], [Math.PI, -0.45]],
+  const lac = [0.11, 0.15, 0.1], hi = [0.24, 0.32, 0.2];
+  // (30 Dec, the owner: "thornspear's helmet looks like it's covering their eyes": the helm came down to the lip with
+  // only a painted slit. Now its brow stops above the eyes, cheek guards come down beside them, and the eyes and brows
+  // show under the lacquered brow ridge)
+  SC.warMask(K, FG, lod, { span: Math.PI, cols: lod === 0 ? 26 : lod === 1 ? 10 : 5, rows: lod === 0 ? 9 : lod === 1 ? 3 : 2, lo: [[0, 0.2], [0.42, 0.17], [0.66, 0.06], [0.86, -0.3], [1.2, 0.36], [1.9, 0.3], [2.4, -0.35], [Math.PI, -0.45]],
     off: (th, ph) => 0.0034 + 0.0026 * Math.exp(-(((ph - 0.22) / 0.1) ** 2)) * Math.exp(-((th / 0.8) ** 2)) + 0.0012 * Math.exp(-((Math.sin(th) / 0.1) ** 2)) * (ph > 0.3 ? 1 : 0),
-    col: (th, ph) => { const s = Math.abs(th) < 0.85 ? Math.exp(-(((ph - 0.06) / 0.07) ** 4)) : 0, r = Math.exp(-((Math.sin(th) / 0.08) ** 2)) * (ph > 0.3 ? 1 : 0); return lac.map((v, k) => (v + (hi[k] - v) * r) * (1 - s) + slit[k] * s); } });
+    col: (th, ph) => { const r = Math.exp(-((Math.sin(th) / 0.08) ** 2)) * (ph > 0.3 ? 1 : 0), e = Math.abs(th) < 0.75 ? Math.exp(-(((ph - 0.21) / 0.03) ** 2)) : 0; return lac.map((v, k) => (v + (hi[k] - v) * Math.max(r, e * 0.7))); } });
   for (const sd of [1, -1]) W.horn(K, { from: SC.headAnchor(FG, sd * 0.42, 0.32, 0.003), path: [[sd * 0.02, 0.03, 0.04], [sd * 0.026, 0.08, 0.08], [sd * 0.01, 0.13, 0.09], [sd * -0.012, 0.16, 0.06]], r: 0.016, color: 0x26301e });
   // a crest of plumes in the owner's colour from the helm's crown to the nape
   // (long and swept back like a blade)
-  W.plume(K, { at: SC.headAnchor(FG, 0.2, 1.25, 0.004), dir: [0, 0.42, -1], len: 0.42, w: 0.026, n: lod === 2 ? 1 : lod ? 2 : 3, spread: 0.06, droop: 0.2, team: true });
+  W.plume(K, { at: SC.headAnchor(FG, 0.2, 1.25, 0.004), dir: [0, 0.42, -1], len: 0.42, w: 0.026, n: lod === 2 ? 1 : lod ? 2 : 6, spread: 0.1, droop: 0.2, team: true });
   // one great wing-case pauldron of chitin on the leading (left) shoulder; the glaive's shoulder bare to swing
   W.elytron(F, { side: 1, len: 0.17, w: 0.06, lift: 0.024, ps: PS, rim: true });
-  // a short hard mantle of dark hide over the shoulders and back (not a cloak: the Archer's is the long one)
-  C.hunterCape(F, { len: 0.15, span: 150, spread: 0.08, rag: 0.02, cols: 9, folds: 3, foldAmp: 0.004, zones: [{ u0: -1, u1: 1, t0: 0, t1: 1, mat: HM.hide(0x2c2a22) }], lining: HM.wool(0x24221c), seed: 9, curve: 0.1 });
+  // a short hard mantle of dark hide over the shoulders and back (not a cloak: the Archer's is the long one); [court7]
+  // brought round over the fronts of both shoulders (the owner wants capes over the shoulders), the hem rising steeply
+  // to the front edges so it opens at the chest where his armour shows
+  C.hunterCape(F, { len: 0.17, span: 176, spread: 0.08, hang: 0.3, rag: 0.02, cols: 9, folds: 3, foldAmp: 0.004, zones: [{ u0: -1, u1: 1, t0: 0, t1: 1, mat: HM.hide(0x2c2a22) }], lining: HM.wool(0x24221c), seed: 9, curve: 0.62, cleanFront: true });
   C.beltKit(F, { y: belt, pouches: 1 });
+  // (LOD 0) a hardened bracer on the glaive arm, and a vine of moonsilver engraved down the crescent's dark core
+  W.bracer(K, FG, { bone: 'farm_R', t0: 0.38, t1: 0.9 });
+  W.inlay(K, { bone: 'gun', z0: 0.69, z1: 0.93, y: (z) => 0.012 + 0.045 * Math.sin((z - 0.66) / 0.3 * Math.PI), ps: PS, thick: 0.0061 });
   // the moon-bladed glaive and the wing-case shield strapped along the left forearm, its lacquered face the owner's
   W.glaive(K, { bone: 'gun', ps: PS, team: M.dye('cord') });
   W.leafShield(K, { bone: 'farm_L', pos: [0.045 * Hh, d.elbowY - 0.08 * Hh - F.J.farm_L[1], 0.0], rot: [0, Math.PI - 0.85, 0], len: 0.27, w: 0.052, ps: PS });

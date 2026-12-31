@@ -126,7 +126,10 @@ try {
       const tc = it.team !== undefined ? new THREE.Color(it.team) : team, yaw = it.yaw || 0, lod = it.lod === undefined ? (v.lod === undefined ? defLod : v.lod) : it.lod;
       const iclip = it.clip && kind.clips[it.clip] ? it.clip : clip, it_t = it.t === undefined ? t : it.t;
       const ifr = it.clip || it.t !== undefined ? RIG.frameOf(kind, iclip, phaseOf(iclip, it_t)) : fr, y = it.y === undefined ? FLY : it.y;
-      const ich = it.ch ? kind.channels.map((n) => (it.ch[n] != null ? it.ch[n] : 0)) : ch;
+      let ich = it.ch ? kind.channels.map((n) => (it.ch[n] != null ? it.ch[n] : 0)) : ch;
+      // (it.via: the weight of the model's 'via' pose over the item's blend, as actors.js passes a change of clip
+      // through it [court7]; carried in the hit's slot)
+      if (it.via > 0 && kind.clips.via && RIG.hitSlot(kind)) { const c12 = new Float32Array(12); ich.forEach((x, i) => { c12[i] = x; }); c12[RIG.HIT_CH] = RIG.frameOf(kind, 'via', 0); c12[RIG.HIT_CH + 1] = it.via; ich = c12; }
       const [fb, wb] = blendOf(idx, iclip, it_t, v, it);
       main[lod].push(it.x, y, it.z, yaw, ifr, fb, wb, bits, tc, 1, cut, v.damage || 0, 0, 0.37, ich);
       const sl = v.shadowLod !== undefined ? v.shadowLod : Math.min(2, lod + 1);

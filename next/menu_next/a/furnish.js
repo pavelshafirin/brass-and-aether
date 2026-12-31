@@ -8,6 +8,7 @@ import { bakeTex } from './bake.js';
 import { mergeGeometries, mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js';
 import { riverX, riverW, SITE, WATER_Y } from './layout.js';
 import { PAVE, SHELF, FRONT } from './streets.js';
+import { makeWires } from './wires.js';
 
 // (async: between its parts, whenever 40 ms have gone, the page gets a frame; the menu's interface is up meanwhile)
 export async function makeFurnish(ctx, city) {
@@ -38,6 +39,7 @@ export async function makeFurnish(ctx, city) {
   const brick = triplanar(new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.92, vertexColors: true }), brickT, 0.9), slate = new THREE.MeshStandardMaterial({ color: 0x3a3f46, roughness: 0.75 });
   const dryM = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 1, vertexColors: true });
   const cloth = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.95, vertexColors: true, side: THREE.DoubleSide });
+  const LINES = [];
   const box = (m, w, h, d, x, y, z, yaw = 0, cast = true) => { const o = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), m); o.position.set(x, y, z); o.rotation.y = yaw; o.castShadow = cast; o.receiveShadow = true; group.add(o); return o; };
   // a brick box with its own shade of brick (old walls are never one colour)
   const bbox = (w, h, d, x, y, z, yaw) => { const o = box(brick, w, h, d, x, y, z, yaw); const g = o.geometry, n = g.attributes.position.count, cc = new THREE.Color().setHSL(0.03 + R() * 0.03, 0.35 + R() * 0.15, 0.22 + R() * 0.1), col = new Float32Array(n * 3);
@@ -64,7 +66,7 @@ export async function makeFurnish(ctx, city) {
         bbox(0.48, h, 0.42, x, g + h / 2, z, r.yaw); const ro = box(slate, 0.56, 0.04, 0.5, x, g + h + 0.03, z, r.yaw); ro.rotation.set(0, r.yaw, 0); ro.rotateX(-0.25); }
       // washing out in some yards: a line from the back wall to the house, sheets and shirts pegged along it
       if (R() < 0.3) { const [x0, z0] = P(um, vb + 0.05), [x1, z1] = P(um + (R() - 0.5) * 0.3, -r.hz - 0.05), gy = Math.min(H(x0, z0), y0) + 1.05, L = Math.hypot(x1 - x0, z1 - z0), yaw = Math.atan2(x1 - x0, z1 - z0);
-        box(rope, 0.01, 0.01, L, (x0 + x1) / 2, gy, (z0 + z1) / 2, yaw, false);
+        LINES.push(x0, gy, z0, x1, gy, z1);
         for (let k = 0, d = 0.12; k < 6 && d < L - 0.15; k++) { const w = 0.12 + R() * 0.2, x = x0 + (x1 - x0) * (d + w / 2) / L, z = z0 + (z1 - z0) * (d + w / 2) / L, c = WASH[(R() * WASH.length) | 0];
           const o = box(c, 0.006, 0.14 + R() * 0.16, w, x, gy - 0.1, z, yaw + (R() - 0.5) * 0.15, true); o.position.y = gy - o.geometry.parameters.height / 2; d += w + 0.04; } }
     }
@@ -253,11 +255,14 @@ export async function makeFurnish(ctx, city) {
       for (let i0 = 6; i0 < S.pts.length - 6; i0 += 10 + Math.floor(R() * 6)) { if (R() < 0.15) continue; const p = S.pts[i0], tx = p.tx, tz = p.tz, half = FRONT - 0.05, h = p.y + (0.92 + 0.45) * 1.15 + R() * 0.2;
         const ax = p.x + tz * half, az = p.z - tx * half, bx = p.x - tz * half, bz = p.z + tx * half, L = 2 * half, yaw = Math.atan2(bx - ax, bz - az), sag = 0.18;
         const at = (f) => [ax + (bx - ax) * f, h - sag * 4 * f * (1 - f), az + (bz - az) * f];
-        for (let i = 0; i < 6; i++) { const [x0, y0, z0] = at(i / 6), [x1, y1, z1] = at((i + 1) / 6); vbox(0x8a7e68, 0.008, 0.008, Math.hypot(x1 - x0, y1 - y0, z1 - z0), (x0 + x1) / 2, (y0 + y1) / 2, (z0 + z1) / 2, yaw, -Math.atan2(y1 - y0, L / 6)); }
+        for (let i = 0; i < 6; i++) LINES.push(...at(i / 6), ...at((i + 1) / 6));
         for (let f = 0.12; f < 0.88; f += 0.1 + R() * 0.06) { const w = 0.1 + R() * 0.16, [x, y, z] = at(f + w / L / 2), hh = 0.12 + R() * 0.18; vbox(WC[(R() * WC.length) | 0], w, hh, 0.006, x, y - hh / 2, z, yaw + Math.PI / 2 + (R() - 0.5) * 0.2); f += w / L; }
       } } }
   if (VG.length) { const m = new THREE.Mesh(mergeGeometries(VG, false), new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.9, vertexColors: true, side: THREE.DoubleSide })); m.castShadow = m.receiveShadow = true; m.name = 'street things'; group.add(m); }
+  // (the washing lines as ribbons that keep a pixel and a quarter and fade as they thin, wires.js: as boxes a
+  // hundredth of a tile thick they broke into crawling dashes)
   const res = await mergeStaticSliced(group, [], pause);
+  if (LINES.length) group.add(makeWires(LINES, { color: 0x8a7e68, width: 0.012, opacity: 0.85 }));
   await slice();
   // ---- pools of light on the ground: under every lamp low enough to throw one (small and warm, brightest under the
   // lamp), under each lit ground-floor window a faint spill on the pavement, and (ctx.lightPools) whatever else asks
@@ -277,13 +282,47 @@ export async function makeFurnish(ctx, city) {
     // slowly from their middle, and follow the moon: nothing by day, little at dusk)
     fragmentShader: `uniform float uI, uMoon; varying vec2 vU; varying vec4 vC; void main(){ float r = length(vU), k = vC.b > vC.r ? 2.0 : 5.0, a = (exp(-r * r * k) - exp(-k)) / (1.0 - exp(-k)) * vC.a * (vC.b > vC.r ? uMoon : uI); if (a < 0.002) discard; gl_FragColor = vec4(vC.rgb * a, a); }` }));
   pool.frustumCulled = false; pool.renderOrder = 1; group.add(pool);
+  // (pools asked for once the kinds are in, the works' furnace mouths: a second draw of the same material)
+  const more = [];
+  const addPools = (sp) => { if (!sp.length) return; const g = new THREE.InstancedBufferGeometry(); g.copy(new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2));
+    const a = new Float32Array(sp.length * 4), c = new Float32Array(sp.length * 4); sp.forEach((p, i) => { a.set(p.slice(0, 4), i * 4); c.set(p.slice(4, 8), i * 4); });
+    g.setAttribute('aP', new THREE.InstancedBufferAttribute(a, 4)); g.setAttribute('aC', new THREE.InstancedBufferAttribute(c, 4)); g.instanceCount = sp.length;
+    const m = new THREE.Mesh(g, pool.material); m.frustumCulled = false; m.renderOrder = 1; group.add(m); more.push(m); };
+  // ---- light thrown on the house fronts: every street lamp within a couple of tiles of a row lights the wall behind
+  // it (a soft oval, brightest level with the lamp, fading up and out), and every lit ground-floor window sheds a glow
+  // on the wall round itself and down to the pavement. Additive cards standing a hair off the wall, as the pools: no
+  // real lights, one draw. x y z (the light's spot on the wall), yaw (the wall's outward normal), size, r g b strength.
+  const walls = [];
+  for (const [lx, ly, lz] of ctx.lampSpots || []) {
+    for (const r of city.rows) { if (!r.hx) continue; const c = Math.cos(r.yaw), sn = Math.sin(r.yaw), dx = lx - r.x, dz = lz - r.z, u = dx * c - dz * sn, v = dx * sn + dz * c;
+      if (Math.abs(u) > r.hx + 0.3 || v < r.hz - 0.05 || v - r.hz > 2.6) continue;
+      const d = v - r.hz, x = r.x + u * c + (r.hz + 0.03) * sn, z = r.z - u * sn + (r.hz + 0.03) * c;
+      walls.push([x, ly - 0.15, z, Math.atan2(sn, c), 1.1 + d * 0.5, 1.0, 0.62, 0.3, 0.9 / (1 + d * d * 0.6)]); break; } }
+  for (const r of city.rows) { if (!r.hx) continue; const c = Math.cos(r.yaw), sn = Math.sin(r.yaw), W = 1.1 * 1.15, n = Math.max(1, Math.round(2 * r.hx / W));
+    for (let i = 0; i < n; i++) { if (R() < 0.45) continue; const u = -r.hx + (i + 0.5) * 2 * r.hx / n + (i % 2 ? -0.28 : 0.28), x = r.x + u * c + (r.hz + 0.03) * sn, z = r.z - u * sn + (r.hz + 0.03) * c;
+      walls.push([x, r.y + 0.55, z, Math.atan2(sn, c), 0.6, 1.0, 0.68, 0.34, 0.5]); } }
+  let wall = null;
+  if (walls.length) {
+    const NW = walls.length, wg = new THREE.InstancedBufferGeometry(); wg.copy(new THREE.PlaneGeometry(1, 1));
+    const wa = new Float32Array(NW * 4), wb = new Float32Array(NW * 4), wc = new Float32Array(NW * 4);
+    walls.forEach((p, i) => { wa.set(p.slice(0, 4), i * 4); wb.set([p[4], 0, 0, 0], i * 4); wc.set(p.slice(5, 9), i * 4); });
+    wg.setAttribute('aP', new THREE.InstancedBufferAttribute(wa, 4)); wg.setAttribute('aS', new THREE.InstancedBufferAttribute(wb, 4)); wg.setAttribute('aC', new THREE.InstancedBufferAttribute(wc, 4)); wg.instanceCount = NW;
+    wall = new THREE.Mesh(wg, new THREE.ShaderMaterial({ uniforms: PU, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, fog: false,
+      vertexShader: `attribute vec4 aP, aS, aC; varying vec2 vU; varying vec4 vC; void main(){ vU = position.xy * 2.0; vC = aC;
+        float s = aS.x; vec3 t = vec3(cos(aP.w), 0.0, -sin(aP.w));
+        // (taller below the light than above: the light falls down the wall to the pavement)
+        vec3 p = aP.xyz + t * position.x * s * 2.0 + vec3(0.0, (position.y < 0.0 ? 1.4 : 0.9) * position.y * s * 2.0, 0.0);
+        gl_Position = projectionMatrix * viewMatrix * vec4(p, 1.0); }`,
+      fragmentShader: `uniform float uI; varying vec2 vU; varying vec4 vC; void main(){ float r = length(vU), a = (exp(-r * r * 4.0) - exp(-4.0)) / (1.0 - exp(-4.0)) * vC.a * uI * 1.4; if (a < 0.002) discard; gl_FragColor = vec4(vC.rgb * a, a); }` }));
+    wall.frustumCulled = false; wall.renderOrder = 1; group.add(wall);
+  }
   // detail(on): the street's furniture shown only when the camera is down among it; from the home views and across the
   // river a lamp post is a pixel wide, and the furniture's forty-odd draws (with their shadows) buy nothing there. The
   // pools of light stay.
   // (and its shadows only close among it: cast: false)
-  const casts = new Map(); group.traverse((o) => { if (o.isMesh && o !== pool) casts.set(o, o.castShadow); });
+  const casts = new Map(); group.traverse((o) => { if (o.isMesh && o !== pool && o !== wall && !more.includes(o)) casts.set(o, o.castShadow); });
   let was = null;
-  const detail = (on, cast = true) => { const k = on + '' + cast; if (k === was) return; was = k; for (const c of group.children) if (c !== pool) c.visible = on; for (const [o, c] of casts) o.castShadow = c && cast; };
-  return { group, merged: res, pools: N, detail, update(L) { PU.uI.value = 0.02 + L.night * 0.2; PU.uMoon.value = L.night * L.night * 0.16; } };
+  const detail = (on, cast = true) => { const k = on + '' + cast; if (k === was) return; was = k; for (const c of group.children) if (c !== pool && c !== wall && !more.includes(c)) c.visible = on; for (const [o, c] of casts) o.castShadow = c && cast; };
+  return { group, merged: res, pools: N, detail, addPools, update(L) { PU.uI.value = 0.02 + L.night * 0.34; PU.uMoon.value = L.night * L.night * 0.16; } };
 }
 function rng(seed) { let a = seed >>> 0; return () => { a = (a + 0x6D2B79F5) | 0; let t = Math.imul(a ^ (a >>> 15), 1 | a); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }; }

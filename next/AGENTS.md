@@ -166,6 +166,8 @@ a mask gives 1 for each errand spoiled, in order; a camp carried out sends its f
   `antiBuilding` ignores the armour of buildings. Upgrades are mostly `dmgPct` / percentage effects (`_effects`).
 * `weapon` names the projectile or visual type and the default sound (`rifle`, `flame`, `autocannon`, `cannon`,
   `thorn`, ...). Visuals by weapon are in `handleEvent` (`game.js`) and the shot drawing in its rendering section.
+* Attack cycle: `pre` (wind-up before the blow or shot leaves; the unit stands, a move order calls it off) and `post`
+  (recovery after it; a new order waits) in seconds, both inside `cd` (`strike` / `atk_step`; the page gets `["wind", id, tid, ticks]`).
 * `massive: true` (Landship, Mossback Behemoth, Elder Dragon; the Syndicate's rail kinds count too) tramples a
   Thornwall it walks into (`fields.js`).
 * A unit's id (`"walker"`, `"sentinel"`, ...) can differ from its display `name` ("Steam Walker", "Thornspear").
@@ -246,15 +248,29 @@ armour), so fully researched Riflemen no longer outgrow Walkers and plate.
   `detection` and `flare_think` (the Concord's Signal Flare: over shown cloak at home, and every 3 minutes at the enemy's
   tech), `worker_safety` (workers run from raids, and fight Veilblades a detector shows), `army_control` (which calls
   `regroup_think`: an attacking army stops to mend after a costly fight), `harass_think`, `drop_think` (Dropship raids
-  for plans with `drops`) and `micro`. What each level does is in `LEVELS` and `SKILL`. Units with an entry in
-  `ai.role` (scout, raid, flee, wounded, det, drop, or any tag of your own such as `"script"`) are left alone by the
+  for plans with `drops`) and `micro`. What each level does is in `LEVELS` and `SKILL`. `LEVELS` `mass` is the smallest
+  main attack by game minute (`mass_ok`: also near the cap, with an edge, after timers, against a spent enemy; the army
+  waits in a gather area that grows with it, `gather_r`); `probe` (Normal's first under-size wave) and `spare` (Hard: no town halls before 11:30). Units with an entry in
+  `ai.role` (scout, raid, flee, wounded, det, drop, shell, or any tag of your own such as `"script"`) are left alone by the
   army orders. A subclass can override
   `attack_target(cx, cy)` (where the army goes: returns `{x, y}`) and `defend_point(thr, able)` (where it defends:
   returns `[x, y]`). `hunt_think` sends a strike group after an exposed enemy's last buildings whatever else the army
   is doing, and hunting parties once every enemy is beaten (`finish_check`). `behind()` puts army and a tower before greed (and holds the
   expansion) while the enemy army it saw outweighs its own, or a scout saw a rush (`rush_seen`: three Barracks or
-  Glades on one hall before 6:00). Shelled from beyond sight (`Player.shelled`, set in `damage` by units of range 8
-  or more), a squad of the nearest troops at home goes to where the shells came from. Above easy each game picks an
+  Glades on one hall before 6:00). Hit from beyond its reach while not attacking (`outranged`: a seen enemy of range
+  7.5 or more with nothing of ours in reach of it, or `Player.shelled`, set in `damage` by unseen units of range 8 or
+  more), after `SKILL` `shell_react` seconds the body under fire closes with the guns if it outweighs what was seen
+  about them (supply and `est_power`), else, at home and only when the army itself is hit, steps back out of their reach (to ground walked to from home,
+  off the mining lines; with no such place it closes after all) and moves the rally there for 25 s (`rp_off`, read by
+  `rally_point`; buildings still keep clear of the rally's own place, `_rp_base`); defending, it only closes, or sends
+  a strike group of the nearest (those already fighting too) if it outweighs the guns' escort. A defence that
+  outweighs the attack by a third goes on through it to guns standing back from it (`stat.through`). Workers whose
+  halls are all worked out of their main resource go to the nearest patch within 100 tiles with no known enemy
+  building by it (`far_res`; an easy player only every 20 s). Otherwise (no body under fire) a squad of the nearest
+  troops goes where the shells came from. Against cloaked raiders: the first detector at a base stands where it sees
+  the mining line of the main resource (`line_mid`, `line_spot`, `line_uncovered`; squeezed in with `spot_loose` when
+  the base is full), workers flee unseen killers to a finished detector, losses to them (`Player.ghost`, after `SKILL`
+  `ghost_wait`) keep an easy player's attention for 45 s, and a second raid brings a gun tower to that line. Above easy each game picks an
   opening from `game.rng` (`this.opening`, set in `tac_init`): standard (half the games), greedy (second base on an
   early timer, no blind minimum army before 6:00) or aggressive (a timing push at 10-14 army supply by 4:30, workers
   capped at 13 and no second base until it goes: `open_cap`). A hard player that scouts a second enemy hall before
@@ -336,9 +352,10 @@ it names the first tick, the entities or parts that differ and the fields with b
 * `node dev/soak.js . TF 4 10 [seed]`: a headless AI game (about 2 s per game minute for two players).
 * `node dev/bench.js`: movement scenarios.
 * `node dev/aiwatch.js suite|scen|ladder|run ...`: the computer players under watch. `suite` plays AI games on every
-  map and ranks what went wrong (stuck units and where, idle armies, damage from aircraft or cloaked units never
+  map and ranks what went wrong (stuck units and where, their unit-seconds apart from workers waiting at a busy patch, idle armies, damage from aircraft or cloaked units never
   answered, time to anti-air and detectors, idle workers, supply blocks, float, bad building spots, stalemates);
-  `scen` scripts an opponent (air raid, cloaked raid, mines, a massed unit, a turtle, a drop, a boss) against the AI
+  `scen` scripts an opponent (air raid, cloaked raid, mines, a massed unit, a turtle, a drop, a boss, guns that outrange the army at its rally: `shell` with an escort the defence answers, `outrange` with
+  none, for `outranged` itself) against the AI
   in seat 0 and prints pass / fail with numbers; `ladder` gives win rates between levels; `run --verbose` traces one
   game. Its header lists the options. Tick cost there is CPU time, so it holds on a busy machine.
 * `node dev/duel.js . table | duel A B | matrix | roles | static`: unit balance. Equal-cost (or `--supply`) armies
@@ -441,7 +458,7 @@ it names the first tick, the entities or parts that differ and the fields with b
   snapshot: at most every `TRACK_SEND` ticks, only cells an enemy marked, only where that player sees the ground now,
   only when new or changed (`[tile, packed, ...]`, packing in the section's header; usually absent, ~60 bytes a second
   per player). The page draws its own and its allies' tracks from their positions, so never send those. They fade over
-  `TRACK_LIFE` (24 s; `LIFE` in `tracks.js`, keep the two equal). Cloaked units, aircraft and rail cars leave none.
+  `TRACK_LIFE` (24 s; `LIFE` in `tracks.js`, keep the two equal). Cloaked units, aircraft, rail cars and units with `noTracks` (the Court's fey on foot) leave none.
   `node dev/tracks.js . FB 4 8` checks that no player is ever sent a cell outside its vision; `node dev/soak.js . FB
   4 10 99 --snap` measures snapshot sizes.
 * **The simulation must be deterministic** (online play is lockstep): no `Math.random`, `Math.sin` and the like,

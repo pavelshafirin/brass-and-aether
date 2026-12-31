@@ -388,7 +388,7 @@ export async function makeLand(stage, o = {}) {
   group.add(trees.group);
   await tick('trees');
 
-  stage.scene.add(group);
+  group.name = 'land'; stage.scene.add(group);
   return {
     group, heightAt, mask, PATHS, trees, grass, groundMasks: GM,
     update(t, L) { grassU.uTime.value = t; U.uGlow.value = L.glow; water.update(t, L); },

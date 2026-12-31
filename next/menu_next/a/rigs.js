@@ -184,7 +184,8 @@ export function makeRigs(stage, o = {}) {
     let drawn = 0, shadows = 0;
     for (const a of list) {
       // (cx: left out while the Codex looks past it at its subject, muster.js)
-      const K = kinds.get(a.key); if (!K || a.hidden || a.cx || !K.main.length) continue;
+      // (n-menu-c hook: fade, 0..1, what the Codex's line of sight is fading out, muster.js / fade.js)
+      const K = kinds.get(a.key); if (!K || a.hidden || a.cx || !K.main.length || (a.fade != null && a.fade < 0.02)) continue;
       const kd = K.kind, B = kd.bound, ds = kd.drawScale || 1;
       _s.center.set(a.x, a.y + B.sphere.y * ds, a.z); _s.radius = B.sphere.r * ds;
       const inView = frustum.intersectsSphere(_s);
@@ -208,7 +209,7 @@ export function makeRigs(stage, o = {}) {
       const fr = RIG.frameOf(kd, c, ph);
       // (clip2, mix: a second clip blended over the first, by weight; its phase runs with the clock)
       const c2 = a.clip2 && a.mix > 0.001 && kd.clips[a.clip2] ? a.clip2 : null, fr2 = c2 ? RIG.frameOf(kd, c2, (now * a.rate / kd.clips[c2].dur + a.seed * 7) % 1) : fr, wb = c2 ? a.mix : 0;
-      const fk = K.born ? Math.min(1, (t0 - K.born) / FADE) : 1;
+      const fk = (K.born ? Math.min(1, (t0 - K.born) / FADE) : 1) * (a.fade == null ? 1 : a.fade);
       if (inView) { K.main[lod].push(a.x, a.y, a.z, a.yaw, fr, fr2, wb, a.bits, a.tc, a.op * fk, 1, 0, 0, a.seed, a.ch || null); drawn++; }
       if (inShadow && fk > 0.5) { K.shad[Math.min(2, lod + 1)].push(a.x, a.y, a.z, a.yaw, fr, fr2, wb, a.bits, a.tc, 1, 1, 0, 0, a.seed, a.ch || null); shadows++; }
     }

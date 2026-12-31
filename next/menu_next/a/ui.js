@@ -31,10 +31,10 @@ const COLOR_NAMES = ['Red', 'Blue', 'Green', 'Yellow', 'Purple', 'Teal'];
 
 export function makeUI(api) {
   const store = (() => { try { return JSON.parse(localStorage.getItem('ba_menu_next') || '{}'); } catch (e) { return {}; } })();
-  const S = Object.assign({ side: 'concord', name: 'Commander', music: true, vol: { sfx: 0.6, ui: 0.6, music: 0.5 }, view: '3d', q: 'high', light: 'auto', bars: 'hurt', lock: true,
+  const S = Object.assign({ side: 'concord', name: 'Commander', music: true, vol: { sfx: 0.6, ui: 0.6, music: 0.5 }, view: '3d', q: 'high', light: 'auto', bars: 'enemy', lock: true,
     motion: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'reduced' : 'full', map: 'CF', hc: 0, myColor: null,
     seats: [{ ai: true, name: 'Automaton I', faction: 'court', level: 'normal', team: null, color: null }], mission: 'CX', diff: 'normal', ally: 'ai', allyColor: null, lessons: 0,
-    codexTab: 'concord', codexSub: 'units', codexSel: 'walker' }, store);
+    codexTab: 'concord', codexSub: 'units', codexSel: 'walker', codexFold: false }, store);
   if (!['basics', 'concord', 'court'].includes(S.codexTab)) S.codexTab = 'concord';
   if (!['units', 'buildings', 'research'].includes(S.codexSub)) S.codexSub = 'units';
   // the settings the game shares, read from its keys (they win over the menu's own copy)
@@ -43,7 +43,7 @@ export function makeUI(api) {
     if (n && n.trim()) S.name = n.trim().slice(0, 20);
     S.view = v === 'oblique' || v === 'topdown' ? v : '3d';
     if (['auto', 'full', 'simple', 'off'].includes(l)) S.light = l;
-    if (b) S.bars = b === 'all' ? 'all' : 'hurt';
+    if (b) S.bars = b === 'all' || b === 'sel' ? b : 'enemy';      // (the old default 'hurt' is the new default)
     if (k) S.lock = k !== '0';
     if (m) S.music = m !== '0';
     S.vol = Object.assign({}, S.vol);
@@ -72,6 +72,11 @@ export function makeUI(api) {
   const SIZE = { skirmish: 'wide', coop: 'wide', online: 'narrow', tutorial: 'narrow', settings: 'narrow', codex: 'list' };
 
   const ui = document.getElementById('ui');
+  // The Codex's card (the kind's numbers) stands in the list's own panel, under the list, never over the scene: the
+  // kind on show is framed in the whole part of the window between the column and that panel, so nothing of the
+  // interface can come in front of it at any window size or with any length of text (owner's note 50: the card over
+  // the subject). It folds to its name line with one click or the I key, and stays as it was left.
+  const CARD = `<section class="codexcard empty" aria-live="polite"><button class="cfold" title="Show or hide the details (I)" aria-label="Show or hide the details"><svg viewBox="0 0 12 12" aria-hidden="true"><path d="M2 4.5l4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.5"/></svg></button><div class="cb"></div></section>`;
   ui.innerHTML = `
   <nav class="rail" aria-label="Menu">
     <button class="mark" data-go="home" title="Brass &amp; Aether"><span>Brass</span> <i>&amp;</i> <span>Aether</span></button>
@@ -81,8 +86,9 @@ export function makeUI(api) {
       <button class="mus" aria-pressed="true" title="Music on or off (M)"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M7 15.5a2.5 2.5 0 1 1-2.5-2.5H7V3l10-1.5v11a2.5 2.5 0 1 1-2.5-2.5H17" fill="none" stroke="currentColor" stroke-width="1.6"/></svg><span>Music</span></button>
     </div>
   </nav>
-  ${ORDER.map((p) => `<aside class="panel ${p} ${SIZE[p]}" data-page="${p}" aria-label="${TITLE[p]}"><header class="ph"><h2>${TITLE[p]}</h2><button class="back" data-go="home" title="Close (Esc)" aria-label="Close">✕</button></header><div class="pb"></div><footer class="pf"></footer></aside>`).join('')}
-  <aside class="panel codexcard" data-page="codex" aria-live="polite"><div class="cb"></div></aside>
+  ${ORDER.map((p) => `<aside class="panel ${p} ${SIZE[p]}" data-page="${p}" aria-label="${TITLE[p]}"><header class="ph"><h2>${TITLE[p]}</h2><button class="back" data-go="home" title="Close (Esc)" aria-label="Close">✕</button></header><div class="pb"></div>${p === 'codex' ? CARD : ''}<footer class="pf"></footer></aside>`).join('')}
+  <div class="turnhint" hidden>Drag to turn · double-click to reset</div>
+  <div class="turngauge" aria-hidden="true"><i></i><b></b></div>
   <div class="modal" hidden></div>`;
 
   // ---------------------------------------------------------------- the column: name and music
@@ -90,6 +96,22 @@ export function makeUI(api) {
   function setSide(s, quiet) { S.side = s; save(); document.body.dataset.side = s; if (!quiet) api.setSide(s); }
   const mus = $('.mus', ui); const setMus = () => { mus.setAttribute('aria-pressed', String(S.music)); mus.querySelector('span').textContent = S.music ? 'Music' : 'Muted'; };
   mus.onclick = () => { S.music = !S.music; save(); setMus(); };
+  // (the Codex's card folded or open, as the player left it)
+  // (the first time the Codex shows a kind, a small hint that it can be turned, until it has been)
+  const hint = $('.turnhint', ui), setHint = () => { const fr = freeRect(); hint.style.left = ((fr.x0 + fr.x1) / 2 * 100).toFixed(2) + '%'; hint.hidden = !(page === 'codex' && !S.codexTurned && S.codexTab !== 'basics' && S.codexSub !== 'research'); };
+  const turned = () => { if (S.codexTurned) return; S.codexTurned = true; save(); setHint(); };
+  // (while the view is turned round a kind, a thin gauge under it of how far it turns: the whole circle along the
+  // track, the arc it may turn through lit on it, and where it is now; it fades in while turning and out after)
+  const gEl = $('.turngauge', ui), gArc = $('i', gEl), gAt = $('b', gEl); let gOn = false;
+  const gauge = (g) => { const on = !!(g && g.active && page === 'codex');
+    if (on !== gOn) { gOn = on; gEl.classList.toggle('on', on); if (on) gEl.dataset.idle = ''; }
+    // (nothing written while it is out of sight: a style changed every frame costs the page a restyle every frame)
+    if (!g || (!on && gEl.dataset.idle)) return; gEl.dataset.idle = on ? '' : '1'; const fr = freeRect(), pc = (a) => (50 + 50 * Math.max(-1, Math.min(1, Math.atan2(Math.sin(a), Math.cos(a)) / Math.PI))).toFixed(2) + '%';
+    gEl.style.left = ((fr.x0 + fr.x1) / 2 * 100).toFixed(2) + '%';
+    if (g.arc) { gArc.style.left = pc(g.arc[0]); gArc.style.right = (100 - parseFloat(pc(g.arc[1]))).toFixed(2) + '%'; } else { gArc.style.left = '0%'; gArc.style.right = '0%'; }
+    gAt.style.left = pc(g.at); };
+  const cardEl = $('.codexcard', ui), setFold = () => { cardEl.classList.toggle('shut', !!S.codexFold); $('.cfold', cardEl).setAttribute('aria-expanded', String(!S.codexFold)); };
+  $('.cfold', cardEl).onclick = () => { S.codexFold = !S.codexFold; save(); setFold(); }; setFold();
   function refreshNames() { const ni = $('.who .nm', ui); if (document.activeElement !== ni) ni.value = S.name; }
   // the commander's name, changed where it is shown (Enter or leaving the field keeps it; Esc puts it back)
   { const ni = $('.who .nm', ui);
@@ -139,7 +161,7 @@ export function makeUI(api) {
   function go(p, o = {}) {
     if (p === page && !o.force) return;
     const was = page; page = p;
-    document.body.dataset.page = p;
+    document.body.dataset.page = p; if (p !== 'codex') hint.hidden = true;
     $$('.rail .item', ui).forEach((b) => b.setAttribute('aria-current', String(b.dataset.go === p)));
     if (p !== 'home') renderPage(p);
     api.go(p, was);
@@ -152,9 +174,10 @@ export function makeUI(api) {
     if (typing || e.ctrlKey || e.metaKey || e.altKey) return;
     if (/^[1-6]$/.test(e.key) && !e.target.closest('.seat')) { go(ORDER[+e.key - 1]); return; }
     if (e.key === 'm' || e.key === 'M') { mus.click(); return; }
+    if (page === 'codex' && (e.key === 'i' || e.key === 'I')) { $('.cfold', cardEl).click(); return; }
     if (page === 'home' && (e.key === 'ArrowDown' || e.key === 'ArrowUp')) { const bs = $$('.rail .item', ui), i = bs.indexOf(document.activeElement); bs[(i + (e.key === 'ArrowDown' ? 1 : bs.length - 1) + (i < 0 ? 1 : 0)) % bs.length].focus(); e.preventDefault(); }
     if (page === 'codex' && (e.key === 'ArrowDown' || e.key === 'ArrowUp')) { const rs = $$('.panel.codex .entry', ui), i = rs.findIndex((r) => r.classList.contains('on')); const n = rs[Math.max(0, Math.min(rs.length - 1, i + (e.key === 'ArrowDown' ? 1 : -1)))]; if (n) { n.click(); n.focus(); } e.preventDefault(); }
-    if (page === 'codex' && (e.key === 'ArrowLeft' || e.key === 'ArrowRight') && S.codexTab !== 'basics') { const ts = ['units', 'buildings', 'research'], i = ts.indexOf(S.codexSub); S.codexSub = ts[(i + (e.key === 'ArrowRight' ? 1 : 2)) % 3]; save(); renderPage('codex'); e.preventDefault(); }
+    if (page === 'codex' && e.shiftKey && (e.key === 'ArrowLeft' || e.key === 'ArrowRight') && S.codexTab !== 'basics') { const ts = ['units', 'buildings', 'research'], i = ts.indexOf(S.codexSub); S.codexSub = ts[(i + (e.key === 'ArrowRight' ? 1 : 2)) % 3]; save(); renderPage('codex'); e.preventDefault(); }
     if (e.key === 'Enter' && !e.target.closest('button') && page !== 'home') { const p = $(`.panel.${page} .pf .primary`, ui); if (p) p.click(); }
   });
 
@@ -312,12 +335,12 @@ export function makeUI(api) {
       pb.innerHTML = '<div class="scol">' + field('Commander name', `<input class="name" maxlength="20" value="${esc(S.name)}">`)
         + `<h4>Battle</h4>` + field('View', seg('view', [['3d', '3D'], ['oblique', 'Oblique 2D'], ['topdown', 'Top-down 2D']], S.view))
         + field('Lighting', seg('light', [['auto', 'Auto'], ['full', 'Full'], ['simple', 'Simple'], ['off', 'Off']], S.light))
-        + field('Health bars', seg('bars', [['all', 'Always'], ['hurt', 'When hurt or selected']], S.bars))
+        + field('Health bars', seg('bars', [['enemy', 'Enemies always, mine when hurt'], ['all', 'All always'], ['sel', 'Only when hurt or selected']], S.bars))
         + `<div class="field two"><label class="tog"><input type="checkbox" class="lock" ${S.lock ? 'checked' : ''}><span>Keep the cursor inside the game</span></label><button class="ghost full">Fullscreen</button></div>`
         + '</div><div class="scol">' + `<h4>Sound</h4>` + [['sfx', 'Effects'], ['ui', 'Voices and alerts'], ['music', 'Music']].map(([k, l]) => `<label class="slide"><span>${l}</span><input type="range" min="0" max="1" step="0.05" value="${v[k]}" data-vol="${k}"><output>${Math.round(v[k] * 100)}</output></label>`).join('')
         + `<label class="tog"><input type="checkbox" class="mon" ${S.music ? 'checked' : ''}><span>Music on</span></label>`
         + `<h4>Menu</h4>` + field('Camera', seg('motion', [['full', 'Travels'], ['reduced', 'Cuts']], S.motion))
-        + field('Time of day', seg('hour', [['clock', 'Your clock'], ['day', 'Day'], ['dusk', 'Dusk'], ['night', 'Night']], S.hour || 'clock'))
+        + field('Time of day', seg('hour', [['cycle', 'Cycle'], ['day', 'Day'], ['dusk', 'Dusk'], ['night', 'Night']], !S.hour || S.hour === 'clock' ? 'cycle' : S.hour))
         + field('Scene detail', seg('q', [['high', 'High'], ['low', 'Low']], S.q === 'low' || S.q === 'high' ? S.q : api.quality), 'Takes effect the next time the menu opens.') + '</div>';
       pf.innerHTML = `<button class="ghost reset">Restore defaults</button>`;
       $('.name', el).onchange = (e) => { S.name = e.target.value.trim() || 'Commander'; save(); refreshNames(); };
@@ -328,7 +351,7 @@ export function makeUI(api) {
       $('.lock', el).onchange = (e) => { S.lock = e.target.checked; save(); }; $('.mon', el).onchange = (e) => { S.music = e.target.checked; save(); setMus(); };
       $('.full', el).onclick = () => { if (document.fullscreenElement) document.exitFullscreen(); else document.documentElement.requestFullscreen().catch(() => toast('Fullscreen was blocked by the browser.')); };
       $$('[data-vol]', el).forEach((r) => r.oninput = () => { S.vol[r.dataset.vol] = +r.value; r.nextElementSibling.textContent = Math.round(r.value * 100); save(); });
-      $('.reset', el).onclick = () => { Object.assign(S, { view: '3d', light: 'auto', bars: 'hurt', lock: true, vol: { sfx: 0.6, ui: 0.6, music: 0.5 }, music: true }); save(); saveView(); setMus(); renderPage('settings'); };
+      $('.reset', el).onclick = () => { Object.assign(S, { view: '3d', light: 'auto', bars: 'enemy', lock: true, vol: { sfx: 0.6, ui: 0.6, music: 0.5 }, music: true }); save(); saveView(); setMus(); renderPage('settings'); };
     }
     pb.scrollTop = keep;
   }
@@ -362,14 +385,16 @@ export function makeUI(api) {
     pf.innerHTML = '';
     $$('[data-tab]', el).forEach((b) => b.onclick = () => { S.codexTab = b.dataset.tab; save(); renderPage('codex'); });
     $$('[data-sub]', el).forEach((b) => b.onclick = () => { S.codexSub = b.dataset.sub; save(); renderPage('codex'); });
-    $$('[data-u]', el).forEach((b) => b.onclick = () => { S.codexSel = b.dataset.u; save(); showUnit(b.dataset.u); $$('.entry', el).forEach((q) => q.classList.toggle('on', q === b)); });
-    $$('[data-b]', el).forEach((b) => b.onclick = () => { S.codexSel = 'b:' + b.dataset.b; save(); showBld(b.dataset.b); $$('.entry', el).forEach((q) => q.classList.toggle('on', q === b)); });
+    $$('[data-u]', el).forEach((b) => b.onclick = () => { S.codexSel = b.dataset.u; save(); showUnit(b.dataset.u); $$('.entry', el).forEach((q) => q.classList.toggle('on', q === b)); b.scrollIntoView({ block: 'nearest' }); });
+    $$('[data-b]', el).forEach((b) => b.onclick = () => { S.codexSel = 'b:' + b.dataset.b; save(); showBld(b.dataset.b); $$('.entry', el).forEach((q) => q.classList.toggle('on', q === b)); b.scrollIntoView({ block: 'nearest' }); });
     $$('[data-r]', el).forEach((b) => b.onclick = () => { showRes(b.dataset.r); $$('.entry', el).forEach((q) => q.classList.toggle('on', q === b)); });
     const card = $('.codexcard', ui);
     if (tab !== 'basics' && sub === 'units') { const shown = (q) => (!api.hasModel || api.hasModel(q)) && !(D.units[q].tags || []).includes('air'), k = D.units[S.codexSel] && D.units[S.codexSel].faction === tab ? S.codexSel : (units(tab).find(([q]) => shown(q)) || units(tab)[0])[0]; S.codexSel = k; const b = $(`[data-u="${k}"]`, el); if (b) b.classList.add('on'); showUnit(k); }
     else if (tab !== 'basics' && sub === 'buildings') { const s = String(S.codexSel || ''), k = s.startsWith('b:') && D.buildings[s.slice(2)] && D.buildings[s.slice(2)].faction === tab ? s.slice(2) : D.factions[tab].hall; const b = $(`[data-b="${k}"]`, el); if (b) b.classList.add('on'); showBld(k); }
     else if (tab !== 'basics' && sub === 'research') { const r = researchOf(tab)[0]; const b = r && $(`[data-r="${r}"]`, el); if (b) { b.classList.add('on'); showRes(r); } }
     else { card.classList.add('empty'); $('.cb', card).innerHTML = ''; api.codex(null); }
+    { const on = $('.entry.on', el); if (on) on.scrollIntoView({ block: 'nearest' }); }
+    setHint();
   }
   function stat(l, v) { return v === undefined || v === null || v === '' ? '' : `<div><dt>${l}</dt><dd>${v}</dd></div>`; }
   function showUnit(k) {
@@ -455,10 +480,10 @@ export function makeUI(api) {
 
   // ---------------------------------------------------------------- per frame: panels in and out
   // A panel is up within a frame or two of the click (a 0.12 s fade), whatever the camera is doing behind it.
-  const pres = {}; [...$$('[data-page]', ui)].forEach((e) => { pres[e.dataset.page + (e.classList.contains('codexcard') ? '+' : '')] = 0; });
+  const pres = {}; [...$$('[data-page]', ui)].forEach((e) => { pres[e.dataset.page] = 0; });
   function update(dt) {
     for (const el of $$('aside[data-page]', ui)) {
-      const key = el.dataset.page + (el.classList.contains('codexcard') ? '+' : ''), on = el.dataset.page === page;
+      const key = el.dataset.page, on = el.dataset.page === page;
       const p = pres[key] = Math.max(0, Math.min(1, pres[key] + (on ? dt / 0.12 : -dt / 0.1)));
       el.style.opacity = (p * p * (3 - 2 * p)).toFixed(3); el.style.visibility = p > 0.001 ? 'visible' : 'hidden';
       el.inert = !on;
@@ -466,19 +491,19 @@ export function makeUI(api) {
   }
   // Where the scene's subject should stand across the screen (0 left, 1 right): the middle of the part of the view
   // that the menu column and the page's panel leave open, so whatever the window's shape nothing that matters is
-  // under the interface. (The Codex's card stands low in that part; the kind on show is framed above it.)
+  // under the interface. (The Codex's card is in its list's panel, so in the Codex this is freeRect's middle too.)
   function focusX(p = page) {
     const W = innerWidth || 1, r = $('.rail', ui).getBoundingClientRect(), el = p !== 'home' && $(`.panel.${p}`, ui);
     const L = r.right, R = el ? el.getBoundingClientRect().left : W;
     return Math.max(0.2, Math.min(0.8, (L + Math.max(L + 40, R)) / 2 / W));
   }
   // The largest part of the window the interface leaves open in the Codex, in fractions of it ({ x0, y0, x1, y1 }): the
-  // column and the list cut the view's sides, the card then cuts what is left, keeping the larger part. The scene frames
+  // column and the list's panel (with the card in it) cut the view's sides, keeping the larger part. The scene frames
   // the kind on show in it (muster.js). Measured afresh on each call, so a card just filled counts at once; when it
   // changes by itself (the window, the card's text reflowing as a font comes) the window gets a 'menulayout' event.
   function freeRect() {
     const W = innerWidth || 1, Hh = innerHeight || 1; let r = { x0: 0, y0: 0, x1: W, y1: Hh };
-    const obs = [...$$('.rail, .panel.codex, .panel.codexcard', ui)].map((e) => e.getBoundingClientRect()).filter((b) => b.width > 4 && b.height > 4);
+    const obs = [...$$('.rail, .panel.codex', ui)].map((e) => e.getBoundingClientRect()).filter((b) => b.width > 4 && b.height > 4);
     const cut = (b) => { if (b.right <= r.x0 || b.left >= r.x1 || b.bottom <= r.y0 || b.top >= r.y1) return;
       const opts = [{ ...r, x1: Math.min(r.x1, b.left) }, { ...r, x0: Math.max(r.x0, b.right) }, { ...r, y1: Math.min(r.y1, b.top) }, { ...r, y0: Math.max(r.y0, b.bottom) }]
         .filter((o) => o.x1 - o.x0 > 40 && o.y1 - o.y0 > 40);
@@ -489,7 +514,7 @@ export function makeUI(api) {
   { let last = null; const check = () => { const r = freeRect();
       if (last && Math.abs(r.x0 - last.x0) + Math.abs(r.x1 - last.x1) + Math.abs(r.y0 - last.y0) + Math.abs(r.y1 - last.y1) > 0.004) dispatchEvent(new CustomEvent('menulayout', { detail: r }));
       last = r; };
-    if (window.ResizeObserver) { const ro = new ResizeObserver(check); $$('.rail, .panel.codex, .panel.codexcard', ui).forEach((e) => ro.observe(e)); } else addEventListener('resize', check); }
+    if (window.ResizeObserver) { const ro = new ResizeObserver(check); $$('.rail, .panel.codex', ui).forEach((e) => ro.observe(e)); } else addEventListener('resize', check); }
   // a window resized: the lobby's map pictures are drawn for their size
   let rsT = 0; addEventListener('resize', () => { clearTimeout(rsT); rsT = setTimeout(() => { if (page === 'skirmish') renderPage(page); }, 200); });
   // back from a battle (#at=<page>&side=<faction>): the side just played
@@ -504,7 +529,7 @@ export function makeUI(api) {
     if (page !== 'codex') go('codex'); else renderPage('codex');
     const el = $(`[data-${b ? 'b' : 'u'}="${id}"]`, ui); if (el) el.click();
   }
-  return { S, go, update, get page() { return page; }, setSide, toast, codexOpen, focusX, freeRect };
+  return { S, go, update, get page() { return page; }, setSide, toast, codexOpen, focusX, freeRect, turned, gauge };
 }
 
 // ---------------------------------------------------------------- a map drawn the way the atlas would: hill shading

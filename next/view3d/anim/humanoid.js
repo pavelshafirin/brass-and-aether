@@ -346,7 +346,9 @@ export const PROPS = {
   launcher: { bone: 'gun', grips: { R: { p: [0, -0.035, 0], thumb: 1 }, L: { p: [0, -0.03, 0.12], thumb: 1 } },
     rest: [0, -0.035, -0.1], mouth: [0, 0.0, 0.28], venturi: [0, 0.0, -0.27], breech: [0, 0.02, -0.25] },
   lance: { bone: 'gun', grips: { R: { p: [0, 0, 0], thumb: 1 }, L: { p: [0, 0.0, 0.14], thumb: 1 } }, nozzle: [0, 0, 0.34], hose: [0, -0.01, -0.06] },
-  longgun: { bone: 'gun', grips: { R: { p: [0, -0.01, 0], thumb: 1 }, L: { p: [0, -0.016, 0.14], thumb: 1 } },
+  // (R's slide [concord5, 27 Dec]: the right hand holds the grounded gun by the fore-end at rest, ORDER_GRIP, and slides
+  // down to the wrist of the stock as it comes up: the grip checks accept it anywhere along that line)
+  longgun: { bone: 'gun', grips: { R: { p: [0, -0.01, 0], thumb: 1, slide: [0, 0.15] }, L: { p: [0, -0.016, 0.14], thumb: 1 } },
     butt: [0, -0.024, -0.17], muzzle: [0, 0.012, 0.53], bolt: [0, 0.018, 0.05], bipod: [0, -0.02, 0.4], scope: [0, 0.04, 0.08] },
   pick: { bone: 'gun', grips: { R: { p: [0, 0, 0], thumb: 1 }, L: { p: [0, 0, -0.12], thumb: 1 } }, head: [0, 0, 0.1], len: 0.26 },
   sack: { bone: 'gun', grips: { R: { p: [0.0, 0.0, 0.0], thumb: 1 } } },
@@ -361,9 +363,8 @@ export const PROPS = {
   torch: { bone: 'prop_R', grips: { R: { p: [0, 0, 0], thumb: 1 } }, nozzle: [0, 0, 0.12] },
   injector: { bone: 'prop_R', grips: { R: { p: [0, 0, 0], thumb: 1 } }, nozzle: [0, 0, 0.09] },
   lantern: { bone: 'lantern_2', note: 'hangs from the staff hook on lantern_1 (the cord) and lantern_2 (the lantern)' },
-  // reverse grip: the blade leaves the little-finger side and lies back along the forearm, edge out
-  blade_L: { bone: 'prop_L', grips: { L: { p: [0, 0, 0], thumb: 1 } }, tip: [0, 0.1, -0.21] },
-  blade_R: { bone: 'prop_R', grips: { R: { p: [0, 0, 0], thumb: 1 } }, tip: [0, 0.1, -0.21] },
+  // the Veilblade's sabre (court_war.js sabre): an ordinary grip, the blade along +z, its edge toward -y
+  sabre: { bone: 'prop_R', grips: { R: { p: [0, 0, 0], thumb: 1 } }, tip: [0, 0.075, 0.47], pommel: [0, 0, -0.1] },
   tank: { bone: 'pack', box: [0.17, 0.3, 0.1], at: [0, 0.03, -0.02] },
   knapsack: { bone: 'pack', box: [0.15, 0.13, 0.06], at: [0, -0.02, 0] },
   quiver: { bone: 'pack', box: [0.05, 0.24, 0.05], at: [-0.03, 0.02, 0], tilt: 25 },
@@ -373,7 +374,7 @@ export const PROPS = {
   sets: {
     rifle: ['rifle', 'knapsack'], rocket: ['launcher', 'rockets'], medic: ['injector', 'satchel'], flame: ['lance', 'tank'],
     engineer: ['wrench', 'pick', 'hammer', 'torch', 'sack'], sniper: ['longgun', 'knapsack'], bow: ['bow', 'quiver'],
-    spear: ['spear'], glaive: ['glaive'], oracle: ['staff', 'lantern'], storm: ['staff'], weaver: ['staff'], blades: ['blade_L', 'blade_R'],
+    spear: ['spear'], glaive: ['glaive'], oracle: ['staff', 'lantern'], storm: ['staff'], weaver: ['staff'], blades: ['sabre'],
     // the engineer's tools change with the clip (events().show names the ones to draw)
   },
 };
@@ -1494,8 +1495,19 @@ function sloped(B, p, extra = 0) {
   const q = Q.mul(C.q, Q.mul(Q.y(PI - 12 * D), Q.x(-50 * D - extra)));
   return placeAt(q, pp(p, [0, -0.01, 0.12]), at(B, 'clav_R', [-0.0 * p.h, 0.04 * p.h, -0.0 * p.h]));
 }
+// [concord5, 27 Dec] the long gun grounded at the order: butt on the ground outside and a little ahead of the right foot
+// (clear of the chest when the idle's weight shift sways him towards it), muzzle up, leaning in a touch towards the shoulder, the sights facing forward; the right hand holds it on the fore-end
+// (ORDER_GRIP, the gun's own frame) a little above where the arm hangs, so the forearm runs nearly along the barrel
+const ORDER_GRIP = [0, 0.004, 0.15];
+function orderedGun(B, p, st) {
+  const H = p.h, a = st.feet.R.ankle;
+  const q = Q.mul(Q.mul(Q.z(-3 * D), Q.x(3 * D)), Q.mul(Q.y(PI), Q.x(-90 * D)));
+  return placeAt(q, pp(p, PROPS.longgun.butt), [a[0] - 0.115 * H, 0.012 * H, a[2] + 0.08 * H]);
+}
 const SNIPER = {
-  strike: [0, 0.56],
+  // [windup] the whole cooldown (was [0, 0.56]): after the bolt he lifts his eye from the sight and lets the muzzle
+  // drop (u 0.6 - 0.72), and in the wind-up (data pre 0.3) settles back into the aim (0.86 - 0.97) before the shot
+  strike: [0, 1],
   onGun: (n, u) => n === 'idle' ? { R: true } : n === 'attack' ? { L: true, R: u < 0.15 || u > 0.56 } : /run|walk|jog|turn/.test(n) ? {} : { L: true, R: true },
   ready(B, p, u, t) {
     const br = breath(t, 0.2);
@@ -1506,8 +1518,9 @@ const SNIPER = {
   },
   attack(B, p, u, t) {
     const k = kick(t, 0.03, 0.15) + 0.3 * kick(t - 0.1, 0.08, 0.25), br = keys(u, [[0, 0.4], [0.6, 0.8], [0.85, 0.4], [1, 0.4]]);
+    const low = win(u, 0.6, 0.72, 0.86, 0.97);     // [windup] off the aim between shots, back on it in the wind-up
     sniperKneel(B, p, k, br);
-    let F = sniperFrame(B, p, k, 0);
+    let F = sniperFrame(B, p, k, low * 18 * D);
     F = fitGun(B, p, F, 'longgun', { roll: { L: 0.3 }, pole: { L: [0.3, -1, 0.1] } });
     B.setW('gun', F.q, F.p);
     const C = B.world('chest'), g = (pt) => V.add(F.p, Q.rot(F.q, pp(p, pt))), ax = Q.rot(F.q, [0, 0, 1]), side = Q.rot(F.q, [-1, 0, 0]);
@@ -1516,21 +1529,29 @@ const SNIPER = {
     const R = path(u, [[0, grip, ax], [0.16, grip, ax], [0.22, bolt, side], [0.27, boltUp, side], [0.34, boltBack, side], [0.42, boltUp, side], [0.47, bolt, side], [0.54, grip, ax], [1, grip, ax]]);
     armIK(B, 'R', R.p, R.a, Q.rot(C.q, [-0.8, -0.5, -0.4]), { grip: true });
     B.set('action', Q.z(-60 * D * win(u, 0.22, 0.27, 0.42, 0.47)), [0, 0, -0.035 * p.h * win(u, 0.27, 0.34, 0.36, 0.42)]);
-    rifleHead(B, p, k * 0.8, 0);
+    rifleHead(B, p, k * 0.8 + low * 1.6, 0);
   },
   idle(B, p, u, t, v) {
     const H = p.h, plan = idlePlan(v, p.fey), sh = loopKeys(u, plan.shift), br = breath(t), dr = drift(u, v + 19);
-    stand(B, p, { L: [0.07 * H, 0.015 * H, 0.25], R: [-0.07 * H, 0, 0.3], shift: sh });
+    const st = stand(B, p, { L: [0.07 * H, 0.015 * H, 0.25], R: [-0.07 * H, 0, 0.3], shift: sh });
     // (the gun comes up to the eye and down again over 1.1 s each way: quicker, the left hand flew to the fore-stock)
     const gw = win(u, plan.gesture[0], plan.gesture[0] + 0.07 * plan.r, plan.gesture[1] - 0.07 * plan.r, plan.gesture[1]);
     torso(B, Q.mul(Q.z(sh * 2.5 * D), Q.mul(Q.x(1 * D + dr * D), Q.y(-gw * 25 * D))), Q.mul(Q.x(-1.5 * D - br * 1.5 * D), Q.mul(Q.z(-sh * 1.5 * D), Q.y(-gw * 15 * D))));
     clav(B, 'L', br * 1.5 * D); clav(B, 'R', br * 1.5 * D + 4 * D);
     // the gesture: the gun brought up to the eye to scan the distance (a standing aim, panning slowly)
-    const Fs = sloped(B, p), Fa = placeAt(Q.y(-gw * 40 * D + Math.sin(TAU * u * 6) * 3 * D * gw), pp(p, PROPS.longgun.butt), pocket(B, p));
+    // [concord5, 27 Dec: the owner saw the sloped gun's butt hang through the right thigh while he stood] at rest the gun
+    // is grounded, butt down beside the right foot, the right hand on the barrel (orderedGun); the gesture lifts it from
+    // there, swung out in front on the way so the butt clears the hip, the hand sliding down to the wrist of the stock
+    const Fs = orderedGun(B, p, st), Fa = placeAt(Q.y(-gw * 40 * D + Math.sin(TAU * u * 6) * 3 * D * gw), pp(p, PROPS.longgun.butt), pocket(B, p));
     const F = mixF(Fs, Fa, smooth(gw));
+    F.p = V.add(F.p, Q.rot(B.world('chest').q, [0, 0.03 * H * Math.sin(PI * smooth(gw)), 0.14 * H * Math.sin(PI * smooth(gw))]));
     B.setW('gun', F.q, F.p);
     const g = (pt) => V.add(F.p, Q.rot(F.q, pp(p, pt))), ax = Q.rot(F.q, [0, 0, 1]);
-    armIK(B, 'R', g(PROPS.longgun.grips.R.p), ax, Q.rot(B.world('chest').q, [-0.6, -1, -0.2]), { grip: true });
+    // (the hand on the grounded barrel: its fist turned half way towards the front, the barrel along the fingers' line
+    // rather than through a fist held across it, or the wrist bends a right angle; dev/anim_humanoid.js: wrist)
+    // (the hand reaches the stock's wrist early in the lift: sliding down with the gun half raised bent the wrist square)
+    const kR = smooth(clamp(gw * 1.6)), axR = V.norm(V.lerp(V.norm(V.add(ax, Q.rot(B.world('chest').q, [0, 0, 0.9]))), ax, kR));
+    armIK(B, 'R', g(V.lerp(ORDER_GRIP, PROPS.longgun.grips.R.p, kR)), axR, Q.rot(B.world('chest').q, V.lerp([-0.4, -1, -0.7], [-0.6, -1, -0.2], kR)), { grip: true });
     armIK(B, 'L', V.lerp(at(B, 'clav_L', [0.11 * H, -0.36 * H, 0.03 * H]), g(PROPS.longgun.grips.L.p), smooth(gw)), V.norm(V.lerp([0, 0, 1], ax, smooth(gw))), Q.rot(B.world('chest').q, [0.6, -1, -0.4]));
     if (gw > 0.01) rifleHead(B, p, 0, 0); else headLook(B, loopKeys(u, plan.look), loopKeys(u, plan.lookP) + 0.02, 0, 0.45);
     if (gw > 0 && gw < 1) { const hq = Q.slerp(Q.ypr(loopKeys(u, plan.look), loopKeys(u, plan.lookP) + 0.02, 0), B.world('head').q, smooth(gw)); B.setW('head', hq); }
@@ -1611,13 +1632,68 @@ function proneAim(B, p, k = 0, br = 0, u = 0) {
   B.setW('neck', Q.slerp(B.world('chest').q, want, 0.5)); B.setW('head', want);
 }
 
+// [court6] ---------------------------------------------------------------- the Court's hunters crouch and scan
+// (30 Dec, the owner: the Archer and the Veilblade, standing still, now and then crouch and look round to the sides;
+// smooth, weighted, the feet planted.) Per action set and idle take: u0..u1 the share of the loop it fills; kneel 1:
+// down on the right knee (the right foot taken back as she sinks, lifted, never slid), 0: a low half-crouch on both
+// feet, the right heel up, depth (of H) how far the hips go down; side the first look's side
+const CROUCH_PLAN = {
+  bow: [{ u0: 0.08, u1: 0.5, kneel: 0, depth: 0.17, side: 1 }, { u0: 0.3, u1: 0.95, kneel: 1, side: -1 }, { u0: 0.12, u1: 0.74, kneel: 0, depth: 0.21, side: -1 }],
+  blades: [{ u0: 0.06, u1: 0.56, kneel: 1, side: 1 }, { u0: 0.42, u1: 0.98, kneel: 0, depth: 0.25, side: -1 }, { u0: 0.52, u1: 0.98, kneel: 1, side: -1 }],
+};
+// where in a crouch the loop's u is: k (0 standing .. 1 down), look (-1..1, + to her left) and lookP (radians: a little
+// down on the far look). Down over a fifth or a quarter, eased in and out; the scan a slow turn to one side, a hold,
+// through the middle to the other, a hold, back; up over a fifth or a quarter.
+function crouchScan(u, c) {
+  const x = clamp((u - c.u0) / (c.u1 - c.u0), -0.01, 1.01), kn = c.kneel || 0;
+  if (x <= 0 || x >= 1) return { k: 0, look: 0, lookP: 0, kneel: kn, depth: c.depth };
+  const k = kn ? win(x, 0.02, 0.26, 0.74, 0.98) : win(x, 0.0, 0.22, 0.76, 0.98), s = c.side || 1;
+  const look = keys(x, [[0, 0], [0.24, 0], [0.36, s], [0.47, s * 0.95], [0.6, -s * 0.85], [0.7, -s * 0.9], [0.8, 0], [1, 0]]);
+  const lookP = keys(x, [[0, 0], [0.3, 0], [0.4, -4 * D], [0.5, -2 * D], [0.64, -5 * D], [0.74, -3 * D], [0.82, 0], [1, 0]]);
+  return { k, look, lookP, kneel: kn, depth: c.depth };
+}
+// the lower body of it, from a standing stance st ({ L, R }: [x, z, toe-out] as stand() takes them, and the stance's
+// own crouch, pelYaw and pelPitch, so that it starts from the very pose the clip stands in) and its weight shift: the feet stay where they stand (the kneeling one stepped back, lifted on the way), the hips go down and back,
+// the weight over the left foot, the right heel up (on the ball, toes bent, for the kneel nearly upright)
+function hunterCrouch(B, p, st, sh, k, c) {
+  const H = p.h, d = p.dim, kn = c.kneel || 0, ks = smooth(k);
+  const c0 = st.crouch || 0, y0 = st.pelYaw || 0, p0 = st.pelPitch || 0;
+  if (!kn) return stand(B, p, { L: st.L, R: st.R, shift: lerp(sh, 0.2, ks), crouch: c0 + ks * (c.depth || 0.2) * H, heel: { L: 0, R: ks * 0.9 },
+    pelYaw: y0 * (1 - 0.5 * ks), pelPitch: p0 + ks * 12 * D, base: [0, 0, -ks * 0.04 * H] });
+  // the kneel: from the standing solution, the right foot goes back as the body sinks (one movement, the foot lifted
+  // through it as kneelLower's), lands on its ball with the toes bent, and the knee comes down beside the left heel;
+  // the left foot stays where it stood, its knee folding forward over it; the hips settle over the right knee
+  const s0 = stand(B, p, { L: st.L, R: st.R, shift: sh, crouch: c0, pelYaw: y0, pelPitch: p0 }), kr = 0.034 * H, ay = d.ah * 1.25 + 0.04 * H;
+  const kneeR = [st.R[0] + 0.01 * H, kr, st.L[1] - 0.075 * H];
+  const aR1 = [kneeR[0], ay, kneeR[2] - Math.sqrt(Math.max(0, d.l2 * d.l2 * 0.995 - (ay - kneeR[1]) ** 2))];
+  // (the foot's travel done by two thirds of the way down, lifted through it; then it stays put on its ball while the
+  // knee goes on down)
+  const fs = smoother(ks * 1.5), lift = Math.pow(Math.max(0, Math.sin(PI * fs)), 0.5) * 0.035 * H;
+  let ankR = V.add(V.lerp(s0.feet.R.ankle, aR1, fs), [0, lift, 0]);
+  const qR = Q.slerp(s0.feet.R.q, Q.mul(Q.y(-0.15), Q.x(62 * D)), fs), tR = Q.slerp(s0.feet.R.toe, Q.y(-0.15), fs);
+  const pelQ = Q.slerp(s0.pelQ, Q.mul(Q.y(-0.12), Q.x(5 * D)), ks);
+  const base = V.lerp(s0.base, [kneeR[0] * 0.4, kr + d.l1 * Math.cos(12 * D) - 0.004 * H, kneeR[2] + d.l1 * Math.sin(12 * D)], ks * (c.depth ? 1 : 1));
+  const ankL = s0.feet.L.ankle;
+  for (let pass = 0; pass < 3; pass++) {
+    B.set('root'); B.setW('pelvis', pelQ, base);
+    // (the knees' poles from where stand() had them, turned to the kneel's as she sinks: no swing at the start)
+    legIK(B, 'L', ankL, s0.feet.L.q, s0.feet.L.toe, V.lerp(legPole(p, Q.y((st.L[2] + 0.1) * 1.2 + y0 * 0.4)), legPole(p, Q.y(0.3)), ks));
+    legIK(B, 'R', ankR, qR, tR, V.lerp(legPole(p, Q.y(-(st.R[2] + 0.1) * 1.2 + y0 * 0.4)), Q.rot(Q.y(-0.15), [0, -0.3, 1]), ks));
+    // (a knee or a toe below the ground lifts the hips or the foot: two passes settle both)
+    const up = Math.max(0, kr * 0.95 - B.world('shin_R').p[1], kr * 0.95 - B.world('shin_L').p[1]), t = B.world('toe_R'), toeY = V.add(t.p, Q.rot(t.q, [0, -d.ballY, d.tt - d.bb]))[1];
+    if (up < 1e-4 && toeY > -1e-4) break;
+    base[1] += up; if (toeY < 0) ankR = V.add(ankR, [0, -toeY, 0]);
+  }
+  return { base, pelQ };
+}
 // ---------------------------------------------------------------- Briar Archer: the bow
 // Ready: side-on to the mark at full draw, the string hand anchored at the corner of the mouth, the bow arm straight
 // and steady. attack (cd 0.95, the loose at phase 0, the sheet's timing): the string snaps forward and the drawing hand
 // flies back past the ear, the bow hand rolls with the follow-through; 0.05-0.30 the right hand goes back over the
 // shoulder to the quiver; 0.30-0.50 brings an arrow down and nocks it; 0.50-0.80 raises the bow and draws to the
-// cheek; held to the end (the ready frame). Idle: the bow low in the left hand; glances along it, plucks the string,
-// shades the eyes to scan. Runs light, the bow low, the right arm swinging.
+// cheek; held to the end (the ready frame). Idle ([court6] 30 Dec): the bow level at the trail in the left hand; once
+// a loop a hunter's crouch and a slow look to each side (crouchScan); in the long take she also checks and plucks the
+// string. Runs light, the bow low, the right arm swinging.
 // (26 Dec: a wide, low draw, the knees bent and the weight forward over the front foot: a sniper's stance, not a
 // bowman's at the butts)
 const BOW_STANCE = { L: [0.075, 0.13, 0.5], R: [-0.1, -0.12, 1.4], shift: 0.18, yaw: -62 * D, crouch: 0.055 };
@@ -1717,31 +1793,53 @@ const BOW = {
     }
   },
   idle(B, p, u, t, v) {
-    const H = p.h, plan = idlePlan(v, p.fey), sh = loopKeys(u, plan.shift), br = breath(t), dr = drift(u, v + 23);
-    stand(B, p, { L: [0.095 * H, 0.03 * H, 0.25], R: [-0.09 * H, -0.01 * H, 0.35], shift: sh });
-    const gw = win(u, plan.gesture[0], plan.gesture[0] + 0.03 * plan.r, plan.gesture[1] - 0.03 * plan.r, plan.gesture[1]);
-    torso(B, Q.mul(Q.z(sh * 2.5 * D), Q.x(dr * D)), Q.mul(Q.x(-2 * D - br * 1.5 * D), Q.z(-sh * 1.5 * D)));
+    const H = p.h, plan = idlePlan(v, p.fey), br = breath(t), dr = drift(u, v + 23);
+    // [court6] (30 Dec, the owner: "have the archer hold more horizontally in their normal state. have them croutch and
+    // look around to the sides occasionally when standing still") once a loop (every 8 to 12 s; each soldier's loop
+    // starts at its own point, so a squad never sinks together) she goes down into a hunter's crouch, looks slowly to
+    // one side and the other, and rises; the rest of the loop she stands at ease with the bow at the trail
+    const cs = crouchScan(u, CROUCH_PLAN.bow[v % 3]), k = cs.k;
+    const sh = loopKeys(u, plan.shift) * (1 - smooth(k * 2));
+    const ST = { L: [0.095 * H, 0.03 * H, 0.25], R: [-0.09 * H, -0.01 * H, 0.35] };
+    hunterCrouch(B, p, ST, sh, k, cs);
+    const gw = v === 0 ? win(u, plan.gesture[0], plan.gesture[0] + 0.03 * plan.r, plan.gesture[1] - 0.03 * plan.r, plan.gesture[1]) : 0;
+    // the trunk leans over the thighs as the hips sink (the weight kept over the feet), and turns with the look
+    const lk = cs.look;
+    torso(B, Q.mul(Q.y(lk * 12 * D), Q.mul(Q.z(sh * 2.5 * D), Q.x(dr * D + k * (cs.kneel ? 8 : 16) * D))), Q.mul(Q.y(lk * 16 * D), Q.mul(Q.x(-2 * D - br * 1.5 * D + k * 6 * D), Q.z(-sh * 1.5 * D))));
     clav(B, 'L', br * 1.5 * D); clav(B, 'R', br * 1.5 * D);
-    // (26 Dec) the bow held out from her side and canted, so it breaks her outline from above instead of hiding
-    // against the legs. The bow low in the left hand. The gestures: (take 1) the right hand shades the eyes and she scans, then plucks the
-    // string; (takes 0 and 2) she lifts the bow before her and checks the string, running her fingers down it from the
-    // upper tip to the lower while she looks it over, and plucks it at the end
-    const chk = v !== 1 ? gw : 0;
+    // The gesture (take 0 only, after the crouch): she lifts the bow before her and checks the string, running her
+    // fingers down it from the upper tip to the lower while she looks it over, and plucks it at the end
     const g0 = plan.gesture[0], g1 = plan.gesture[1], span = g1 - g0;
-    const shade = v === 1 ? win(u, g0, g0 + 0.03 * plan.r, g1 - 0.07 * plan.r, g1 - 0.04 * plan.r) : 0;
     const r0 = g0 + 0.3 * span, r1 = g1 - 0.06 * plan.r, run = smooth((u - r0) / Math.max(0.03, r1 - r0));
-    headLook(B, loopKeys(u, plan.look) * (1 - gw) + Math.sin(TAU * u * 5) * 0.4 * shade - 0.25 * chk, loopKeys(u, plan.lookP) - 0.05 * shade + chk * (0.3 - 0.12 * run), 0, 0.45);
-    const low = at(B, 'clav_L', [0.2 * H, -0.3 * H, 0.11 * H + dr * 0.01 * H]), up = at(B, 'chest', [0.05 * H, 0.06 * H, 0.22 * H]);
-    const G = { p: V.lerp(low, up, chk), axis: V.norm(V.lerp([0.75, 0.55, 0.7], Q.rot(B.world('chest').q, [-0.15, 1, 0.25]), chk)) };
-    armIK(B, 'L', G.p, G.axis, Q.rot(B.world('chest').q, [0.6, -0.6, -0.6]));
+    headLook(B, loopKeys(u, plan.look) * (1 - gw) * (1 - smooth(k * 3)) + lk * 62 * D - 0.25 * gw, loopKeys(u, plan.lookP) * (1 - smooth(k * 3)) + cs.lookP + gw * (0.3 - 0.12 * run), 0, 0.45);
+    // At the trail (the bow's resting carry): the bow arm hangs nearly straight a little out from the side, the bow
+    // level along her side in the fist, its upper limb ahead and a touch down and in, the string up, the lower limb out
+    // past her hip behind, clear of the legs and the cape. In the crouch it comes forward over the left knee, level (kneeling),
+    // or (the half-crouch, both thighs up, where a level bow her height would reach back into the cape) stands upright
+    // on its lower tip beside the left knee, as a hunter leans on a long bow
+    const C = B.world('chest').q, P0 = B.world('pelvis').q, kneeL = B.world('shin_L').p;
+    const trail = at(B, 'clav_L', [0.175 * H, -0.3 * H, 0.1 * H + dr * 0.006 * H]), trailAx = Q.rot(C, V.norm([-0.2, -0.16, 1]));
+    const upAx = Q.rot(P0, V.norm([0.1, 1, 0.12])), tipL = V.len(pp(p, [0, 0.013, 0.352]));
+    const down = cs.kneel ? V.add(kneeL, Q.rot(P0, [0.01 * H, 0.075 * H, 0.05 * H])) : V.add([kneeL[0], 0.006 * H, kneeL[2]], V.add(Q.rot(P0, [0.07 * H, 0, 0.09 * H]), V.mul(upAx, tipL)));
+    const downAx = cs.kneel ? Q.rot(P0, V.norm([-0.3, -0.05, 1])) : upAx;
+    const kh = smooth(k * 1.15), lift = at(B, 'chest', [0.06 * H, 0.12 * H, 0.27 * H]);
+    // (the upright bow turns up early, before the hand comes down: its foot never swings through the ground)
+    const ka = cs.kneel ? kh : smooth(k * 2.2);
+    // (and for the string check the bow comes up before it turns upright, so its lower limb never sweeps the legs)
+    const G = { p: V.lerp(V.lerp(trail, down, kh), lift, smooth(gw * 1.7)), axis: V.norm(V.lerp(V.lerp(trailAx, downAx, ka), Q.rot(C, [-0.15, 1, 0.25]), smooth((gw - 0.35) / 0.65))) };
+    // (neither tip below the ground: as the bow turns upright the hand rises enough to keep its foot on the ground)
+    const tipLow = Math.min(V.add(G.p, V.mul(G.axis, tipL))[1], V.add(G.p, V.mul(G.axis, -tipL))[1]) - 0.004 * H;
+    if (tipLow < 0) G.p = V.add(G.p, [0, -tipLow, 0]);
+    // (free: false: the elbow's free swing flipped it over as the bow turned upright)
+    armIK(B, 'L', G.p, G.axis, Q.rot(C, [0.6, -0.6, -0.6]), { free: false });
     B.set('prop_L');
-    const pluck = win(u, g1 - 0.05 * plan.r, g1 - 0.03 * plan.r, g1 - 0.015 * plan.r, g1);
-    const onStr = v !== 1 ? win(u, g0 + 0.15 * span, r0, r1, g1 - 0.05 * plan.r) : 0;
-    const brow = at(B, 'head', [0.0, 0.09 * H, 0.1 * H]), hang0 = at(B, 'clav_R', [-0.11 * H, -0.36 * H, 0.04 * H]);
-    const str = at(B, 'prop_L', pp(p, [0, 0.05, lerp(0.14, -0.14, run)]));
-    let rp = V.lerp(hang0, brow, shade); rp = V.lerp(rp, str, onStr); rp = V.lerp(rp, nockRest(B, p), pluck);
-    // (free: false: the hand rising to shade the eyes flipped the elbow over on the way)
-    armIK(B, 'R', rp, V.norm(V.lerp(V.lerp([0, 0, 1], [1, 0, 0.3], shade), Q.rot(B.world('prop_L').q, [0, 0, 1]), onStr)), Q.rot(B.world('chest').q, [-0.7, -0.6, -0.3]), { free: false });
+    // the right hand: hanging at ease; in the crouch down on the right knee (half-crouch) or resting on the left (kneeling)
+    const pluck = gw ? win(u, g1 - 0.05 * plan.r, g1 - 0.03 * plan.r, g1 - 0.015 * plan.r, g1) : 0;
+    const onStr = gw ? win(u, g0 + 0.15 * span, r0, r1, g1 - 0.05 * plan.r) : 0;
+    const hang0 = at(B, 'clav_R', [-0.11 * H, -0.36 * H, 0.04 * H]), str = at(B, 'prop_L', pp(p, [0, 0.05, lerp(0.14, -0.14, run)]));
+    const rest = cs.kneel ? V.add(kneeL, Q.rot(P0, [-0.045 * H, 0.04 * H, -0.03 * H])) : V.add(B.world('shin_R').p, Q.rot(P0, [0.0, 0.045 * H, 0.01 * H]));
+    let rp = V.lerp(hang0, rest, kh); rp = V.lerp(rp, str, onStr); rp = V.lerp(rp, nockRest(B, p), pluck);
+    armIK(B, 'R', rp, V.norm(V.lerp(V.lerp([0, 0, 1], Q.rot(P0, [0.3, 0, 1]), kh), Q.rot(B.world('prop_L').q, [0, 0, 1]), onStr)), Q.rot(C, [-0.7, -0.6, -0.3]), { free: false });
     B.set('prop_R');
     setBowString(B, p, V.add(nockRest(B, p), V.mul([0, 0, -0.01 * H], pluck)));
   },
@@ -1972,7 +2070,13 @@ const GLAIVE = {
     // shouldered: the haft over the right shoulder, the blade up behind; the gesture brings it down before him, blade
     // forward and up, and he looks along it
     const C = B.world('chest').q, shR = B.headAt('uarm_R');
-    const g0 = V.add(shR, Q.rot(C, [0.025 * H, -0.15 * H, 0.09 * H])), d0 = Q.rot(C, V.norm([-0.08, 0.62, -0.78]));
+    // ([court6] 30 Dec, the owner: "the spear clips though their sholder at rest". The haft went up and back from a
+    // fist just before the shoulder, through the deltoid. Now the fist is lower and further forward, before the chest,
+    // and the haft rises from it to lie ON the top of the shoulder, the blade high behind it, clear of head and arm)
+    // (the haft sloped 50 degrees, tangent to the shoulder's front-top a fist's breadth out from the joint: so it lies on
+    // the shoulder, not in it, and the fist is where that line comes down before the chest)
+    const sl = 50 * D, d0 = Q.rot(C, V.norm([-0.03, Math.sin(sl), -Math.cos(sl)])), rest = V.add(shR, Q.rot(C, [0, Math.cos(sl) * 0.072 * H, Math.sin(sl) * 0.072 * H]));
+    const g0 = V.sub(rest, V.mul(d0, 0.2 * H));
     const g1 = V.add(shR, Q.rot(C, [0.05 * H, -0.24 * H, 0.1 * H])), d1 = Q.rot(C, V.norm([0.25, 0.55, 0.8]));
     // (the blade's flat turned to face forward and up while shouldered, so the crescent shows broad from the game
     // camera instead of edge-on)
@@ -2173,76 +2277,140 @@ const STORM = {
   fey: true, feyProp: 'staff', whip: (clip, u) => (clip === 'attack' || clip === 'cast_call') && u * 3 > 0.3 && u * 3 < 1.5,
 };
 
-// ---------------------------------------------------------------- Veilblade: two blades, low and fast
-// Crouched (0.56 tall, the torso pitched 30 deg), the blades reverse-grip along the forearms. attack (cd 1.5, the cut
-// at ev 0.1): blades drawn back and crossed high (anticipation, 0.15 s), scissored across the front in two crossing
-// arcs, the torso whipping through a half turn, back to the crouch by 0.5 and held. Idle: crouched, a blade flipped in
-// the hand, the head turning in sharp stops; once a loop rises to full height to look. blink (Mirror Step, 0.4 s):
+// ---------------------------------------------------------------- Veilblade: one long sabre (n-design, 27 Dec)
+// (27 Dec, the owner: "give them one larger curved sword": the two reversed blades are gone.) One long curved sabre in
+// the right hand (court_war.js sabre: blade along the grip's +z, about her leg's length). At rest and on the run it is
+// carried low and back, its point trailing behind her right heel; the left hand is free. The stance is lighter than the
+// old crouch, the weight on one leg. attack (cd 1.5; the strike is its first 0.68, 1.0 s, the cut landing at 0.2 of
+// the cooldown, 0.3 s in): a drawn cut. The wind-up raises the blade over the right shoulder while the chest coils
+// right and the free hand reaches toward the mark; the cut falls diagonally from high right to low left with the body
+// turning through it (the chest from 45 deg right to 55 deg left over the hips) and a half step in; the follow-
+// through ends low at her left, and she recovers to the low guard. Idle: weight on one leg, the blade low; once a
+// loop she rises, lifts the blade before her face and looks along its edge, and lowers it. blink (Mirror Step, 0.4 s):
 // gathers low and springs (the view dissolves it into motes).
-const BLADE_STANCE = { L: [0.08, 0.1, 0.35], R: [-0.08, -0.1, 0.6], shift: 0.0, yaw: -12 * D, crouch: 0.12 };
+const SABRE_STANCE = { L: [0.06, 0.08, 0.25], R: [-0.07, -0.07, 0.5], shift: 0.0, yaw: -14 * D, crouch: 0.025 };
+// (the right hand's carry, in the chest's frame (H): beside and a little behind the hip, the blade back and down)
+const SABRE_LOW = { p: [-0.19, -0.24, 0.03], a: [-0.6, -0.7, -0.38] };
 function bladeBody(B, p, o = {}) {
-  stand(B, p, stanceCfg(p, BLADE_STANCE, { crouch: (BLADE_STANCE.crouch - (o.rise || 0) * 0.11) * p.h, shift: o.shift || 0, base: o.base, pelPitch: 14 * D * (1 - (o.rise || 0)) }));
-  B.set('spine', Q.mul(Q.y(6 * D + (o.twist || 0) * 0.4), Q.x(12 * D * (1 - (o.rise || 0)))));
-  B.set('chest', Q.mul(Q.y(4 * D + (o.twist || 0) * 0.6), Q.x(6 * D * (1 - (o.rise || 0)) - (o.br || 0) * D)));
-  clav(B, 'L', 0, 6 * D); clav(B, 'R', 0, 6 * D);
+  const r = o.rise || 0;
+  stand(B, p, stanceCfg(p, SABRE_STANCE, { crouch: (SABRE_STANCE.crouch + (o.crouch || 0) - r * 0.04) * p.h, shift: o.shift || 0, base: o.base, pelPitch: 6 * D * (1 - r) }));
+  B.set('spine', Q.mul(Q.y(6 * D + (o.twist || 0) * 0.4), Q.x(8 * D * (1 - r) + (o.lean || 0) * 0.5)));
+  B.set('chest', Q.mul(Q.y(4 * D + (o.twist || 0) * 0.6), Q.x(4 * D * (1 - r) - (o.br || 0) * D + (o.lean || 0) * 0.5)));
+  clav(B, 'L', 0, 4 * D); clav(B, 'R', 0, 4 * D);
 }
-function guardHands(B, p, k = 0) {
+// the sabre hand to a point (chest frame, H) with the blade along a direction (chest frame); the left hand to its own
+function sabreHand(B, p, pos, axis, pole) {
   const H = p.h, C = B.world('chest');
-  armIK(B, 'L', at(B, 'chest', [0.08 * H, -0.08 * H, 0.17 * H]), Q.rot(C.q, [0.2, 0.9, 0.3]), Q.rot(C.q, [0.8, -0.8, -0.3]));
-  armIK(B, 'R', at(B, 'chest', [-0.1 * H, -0.14 * H, 0.12 * H]), Q.rot(C.q, [-0.2, 0.9, 0.3]), Q.rot(C.q, [-0.8, -0.8, -0.3]));
+  // (not o.grip: the wrist keeps within 45 deg of the forearm and the blade gives way, as a real wrist would; the
+  // keys below are set so it rarely has to)
+  armIK(B, 'R', at(B, 'chest', V.mul(pos, H)), Q.rot(C.q, V.norm(axis)), Q.rot(C.q, pole || [-0.8, -0.5, -0.4]), { free: false });
+}
+function freeHand(B, p, pos, pole) {
+  const H = p.h, C = B.world('chest');
+  armIK(B, 'L', at(B, 'chest', V.mul(pos, H)), Q.rot(C.q, [0.1, 0.3, 1]), Q.rot(C.q, pole || [0.8, -0.6, -0.2]));
+}
+const GUARD_L = [0.1, -0.17, 0.15];
+function guardHands(B, p) {
+  sabreHand(B, p, SABRE_LOW.p, SABRE_LOW.a);
+  freeHand(B, p, GUARD_L);
   B.set('prop_L'); B.set('prop_R');
 }
 const BLADES = {
-  strike: [0, 0.55],
-  ev: 0.1,
+  strike: [0, 0.68],
+  ev: 0.2,
   ready(B, p, u, t) { bladeBody(B, p, { br: breath(t, 0.35) }); guardHands(B, p); headLook(B, 0, 4 * D); },
-  attack(B, p, u, t) {
-    const H = p.h;
-    const draw = win(u, -0.01, 0.0, 0.07, 0.1) + win(u, 0.97, 1.0, 1.1, 1.2), cut = win(u, 0.07, 0.12, 0.25, 0.5);
-    const twist = keys(u, [[0, 0], [0.08, 35 * D], [0.14, -85 * D], [0.3, -60 * D], [0.55, 0], [1, 0]]);
-    bladeBody(B, p, { twist, shift: cut * 0.6, rise: cut * 0.35, base: [0, 0, cut * 0.08 * H] });
-    const C = B.world('chest');
-    // the hands: drawn up high before the face (clear of the shoulders, where the arm folded over itself), then swept
-    // across the front in crossing arcs
-    const s = keys(u, [[0, 0], [0.07, -1], [0.1, -0.3], [0.14, 1], [0.3, 0.6], [0.5, 0], [1, 0]]);
-    for (const [S, sd] of SIDES) {
-      // (the guard and its elbows are guardHands', the ready pose, so the cut leaves it and comes back to it)
-      const back = at(B, 'chest', [sd * 0.02 * H, 0.28 * H, 0.1 * H]), front = at(B, 'chest', [sd * -0.3 * H, -0.02 * H, 0.26 * H]);
-      const guard = at(B, 'chest', S === 'L' ? [0.08 * H, -0.08 * H, 0.17 * H] : [-0.1 * H, -0.14 * H, 0.12 * H]);
-      const hp = s < 0 ? V.lerp(guard, back, -s) : V.lerp(guard, front, s), g = 1 - Math.min(1, Math.abs(s) * 3);
-      armIK(B, S, hp, Q.rot(C.q, [sd * 0.2, 0.9, 0.3]), Q.rot(C.q, V.lerp([sd * 0.8, -0.6, -0.4], [sd * 0.8, -0.8, -0.3], g)));
-    }
+  attack(B, p, u0, t) {
+    // (the keys below are written for a cut at 0.14; played through this map the first moments stay near the guard,
+    // where the engine eases the strike in from the ready pose, and the cut lands at 0.2: 0.3 s)
+    const H = p.h, MAP = [[0, 0], [0.08, 0.03], [0.14, 0.08], [0.2, 0.14], [0.68, 0.6], [1, 1]];
+    let u = u0; for (let i = 0; i < MAP.length - 1; i++) if (u0 <= MAP[i + 1][0]) { u = lerp(MAP[i][1], MAP[i + 1][1], (u0 - MAP[i][0]) / (MAP[i + 1][0] - MAP[i][0])); break; }
+    const twist = keys(u, [[0, 0], [0.08, -45 * D], [0.115, -5 * D], [0.14, 30 * D], [0.2, 55 * D], [0.34, 40 * D], [0.5, 8 * D], [0.6, 0], [1, 0]]);
+    const step = keys(u, [[0, 0], [0.08, -0.2], [0.14, 1], [0.24, 1], [0.5, 0.2], [0.6, 0], [1, 0]]);
+    bladeBody(B, p, { twist, shift: -0.4 * Math.max(0, -step) + 0.6 * Math.max(0, step), crouch: 0.04 * Math.max(0, step), lean: 10 * D * Math.max(0, step), base: [0, 0, Math.max(0, step) * 0.06 * H] });
+    // the sabre's hand and blade through the cut (chest frame): wind-up over the right shoulder, the diagonal fall
+    // across the front, the follow-through low at the left, back to the low carry
+    const R = path(u, [
+      [0, SABRE_LOW.p, SABRE_LOW.a],
+      [0.04, [-0.24, 0.04, -0.03], [-0.45, -0.3, -0.84]],
+      [0.08, [-0.25, 0.33, -0.03], [-0.3, 0.1, -0.95]],
+      [0.115, [-0.16, 0.2, 0.22], [-0.4, 0.45, 0.8]],
+      [0.14, [0.0, -0.06, 0.32], [0.5, -0.15, 0.85]],
+      [0.2, [0.17, -0.22, 0.16], [0.6, -0.55, -0.2]],
+      [0.3, [0.12, -0.24, 0.14], [0.45, -0.6, -0.3]],
+      // (the recovery brings the blade back round the front, its point down, to the right side: not through her)
+      [0.36, [0.08, -0.14, 0.24], [0.85, 0.0, 0.5]],
+      [0.42, [-0.05, -0.08, 0.26], [-0.25, 0.1, 0.96]],
+      [0.52, [-0.16, -0.16, 0.14], [-0.7, -0.2, 0.2]],
+      [0.6, SABRE_LOW.p, SABRE_LOW.a],
+      [1, SABRE_LOW.p, SABRE_LOW.a]]);
+    // (the elbow out to the side at the top of the wind-up, under the arm through the cut: a pole that stays well off
+    // the shoulder-to-hand line, so the elbow never flips between frames)
+    const pole = path(u, [[0, [0, 0, 0], [-0.8, -0.5, -0.4]], [0.04, [0, 0, 0], [-1, -0.3, 0.1]], [0.08, [0, 0, 0], [-1, -0.15, 0.05]], [0.14, [0, 0, 0], [-0.5, -0.8, 0.1]], [0.3, [0, 0, 0], [-0.5, -0.8, 0.1]], [0.6, [0, 0, 0], [-0.8, -0.5, -0.4]], [1, [0, 0, 0], [-0.8, -0.5, -0.4]]]).a;
+    sabreHand(B, p, R.p, R.a, pole);
+    const Lh = path(u, [[0, GUARD_L, [0, 0, 1]], [0.08, [0.08, -0.02, 0.3], [0, 0, 1]], [0.14, [0.17, -0.2, -0.02], [0, 0, 1]], [0.3, [0.16, -0.22, 0.0], [0, 0, 1]], [0.6, GUARD_L, [0, 0, 1]], [1, GUARD_L, [0, 0, 1]]]);
+    freeHand(B, p, Lh.p);
     B.set('prop_L'); B.set('prop_R');
-    headLook(B, 0, 6 * D);
+    headLook(B, -twist * 0.5, 6 * D);
   },
   idle(B, p, u, t, v) {
-    const H = p.h, plan = idlePlan(v, p.fey), sh = loopKeys(u, plan.shift), br = breath(t, 0.3);
-    const rise = win(u, plan.gesture[0], plan.gesture[0] + 0.04 * plan.r, plan.gesture[1] - 0.05 * plan.r, plan.gesture[1]);
-    bladeBody(B, p, { shift: sh * 0.6, rise, br });
-    guardHands(B, p);
-    // a blade flipped in the right hand now and then
-    const flip = win(fract(u * 4), 0.6, 0.65, 0.72, 0.78);
-    B.set('prop_R', Q.z(flip * TAU * 0.999 * smooth((fract(u * 4) - 0.6) / 0.18)));
-    // the head in sharp stops, like a cat
+    const plan = idlePlan(v, p.fey), sh = loopKeys(u, plan.shift), br = breath(t, 0.3);
+    // once a loop: she rises, lifts the blade before her face, looks along its edge and lowers it
+    const g0 = plan.gesture[0], g1 = plan.gesture[1], rise = win(u, g0, g0 + 0.04 * plan.r, g1 - 0.05 * plan.r, g1);
+    // [court6] (30 Dec, the owner: "make a simillar standing behavior for the veilblades") once a loop she drops lower
+    // and coils: down on one knee with the sabre laid across the raised knee, or a deep crouch with the sabre low behind
+    // her and the free hand's fingers on the ground; she scans slowly side to side, the weight easing over and back,
+    // and rises. The gesture (the blade lifted before her face) has its own part of the loop
+    const cs = crouchScan(u, CROUCH_PLAN.blades[v % 3]), k = cs.k, kh = smooth(k * 1.15), lk = cs.look;
+    bladeBody(B, p, { shift: 0.55 + sh * 0.45, rise, br });
+    if (k > 0) {
+      const cfg = stanceCfg(p, SABRE_STANCE);
+      // (a slow sway of the weight inside the crouch: over and back once)
+      const sway = cs.kneel ? 0 : 0.35 * Math.sin(PI * smooth((u - CROUCH_PLAN.blades[v % 3].u0) / (CROUCH_PLAN.blades[v % 3].u1 - CROUCH_PLAN.blades[v % 3].u0)) * 2) * k;
+      hunterCrouch(B, p, { L: cfg.L, R: cfg.R, crouch: (SABRE_STANCE.crouch - rise * 0.04) * p.h, pelYaw: cfg.pelYaw, pelPitch: 6 * D * (1 - rise) }, 0.55 + sh * 0.45 + sway, k, cs);
+      B.set('spine', Q.mul(Q.y(6 * D + lk * 12 * D), Q.x(8 * D + k * (cs.kneel ? 10 : 20) * D)));
+      B.set('chest', Q.mul(Q.y(4 * D + lk * 16 * D), Q.x(4 * D - br * D + k * 8 * D)));
+    }
+    const gw = g1 - g0, lift = win(u, g0, g0 + 0.4 * gw, g1 - 0.4 * gw, g1);   // (slow enough for the idle's 6 frames a second)
+    sabreHand(B, p, V.lerp(SABRE_LOW.p, [-0.07, -0.02, 0.22], lift), V.lerp(SABRE_LOW.a, [0.05, 0.95, 0.25], lift), [-0.8, -0.6, 0]);
+    freeHand(B, p, V.lerp([0.13, -0.26, 0.04], GUARD_L, 0.3 + 0.2 * sh));
+    B.set('prop_L'); B.set('prop_R');
+    if (kh > 0) {
+      const C = B.world('chest').q, P0 = B.world('pelvis').q, kneeL = B.world('shin_L').p, H = p.h;
+      // kneeling: the sabre across the raised knee, its point out to her left, the free hand on the knee beside it;
+      // crouching: the sabre held low behind her, flat, the free hand's fingers to the ground before her
+      const lowP = cs.kneel ? V.add(kneeL, Q.rot(P0, [-0.06 * H, 0.05 * H, 0.03 * H])) : at(B, 'chest', V.mul([-0.2, -0.22, -0.06], H));
+      // (in the hips' frame: the chest pitches far forward in the crouch, and its 'back and down' points up)
+      const lowA = cs.kneel ? Q.rot(P0, V.norm([1, 0.05, 0.25])) : Q.rot(P0, V.norm([-0.45, -0.3, -0.85]));
+      const R0 = B.world('prop_R'), aR = Q.rot(R0.q, [0, 0, 1]);
+      armIK(B, 'R', V.lerp(R0.p, lowP, kh), V.norm(V.lerp(aR, lowA, kh)), Q.rot(C, [-0.8, -0.5, -0.4]), { free: false });
+      const L0 = B.world('prop_L').p, lowL = cs.kneel ? V.add(kneeL, Q.rot(P0, [0.03 * H, 0.06 * H, 0.0])) : V.add([0, 0.055 * H, 0], Q.rot(P0, [0.06 * H, 0, 0.2 * H]));
+      armIK(B, 'L', V.lerp(L0, lowL, kh), Q.rot(C, [0.1, 0.3, 1]), Q.rot(C, [0.8, -0.6, -0.2]));
+    }
+    B.set('prop_L'); B.set('prop_R');
+    // the head in sharp stops, like a cat; on the blade while it is raised; in the crouch the slow scan
     const steps = [[0, 0], [0.1, 0], [0.11, 0.5], [0.24, 0.5], [0.25, -0.2], [0.42, -0.2], [0.43, -0.6], [0.55, -0.6], [0.56, 0.2], [0.7, 0.2], [0.71, 0.65], [0.84, 0.65], [0.85, 0], [1, 0]];
-    headLook(B, keys(u, steps), 4 * D - rise * 6 * D, 0, 0.6);
+    const calm = 1 - smooth(k * 3);
+    headLook(B, keys(u, steps) * (1 - lift) * calm - 0.15 * lift + lk * 64 * D, 4 * D - rise * 4 * D - lift * 6 * D + cs.lookP, 0, 0.6);
   },
   carry(B, p, G) {
     gaitTorso(B, p, G, { yawK: 0.5, lean: 10 * D });
-    freeArms(B, p, G, 1.1);
+    freeArms(B, p, G, 1.1, { skip: { R: 1 } });
+    // the sabre trails low behind her right hip, the hand swinging a little with the stride
+    const sw = Math.cos(TAU * (G.ph - 0.04));
+    sabreHand(B, p, [SABRE_LOW.p[0], SABRE_LOW.p[1] + 0.02, SABRE_LOW.p[2] - 0.04 - 0.035 * sw], [-0.55, -0.55, -0.62]);
     B.set('prop_L'); B.set('prop_R');
   },
   clips: {
     blink(B, p, u, t) {
       const H = p.h, g = keys(u, [[0, 0], [0.4, 1], [0.6, 1.1], [0.75, -0.3], [1, 0]]);
-      bladeBody(B, p, { base: [0, -Math.max(0, g) * 0.03 * H, 0], rise: Math.max(0, -g) * 0.8 });
+      bladeBody(B, p, { base: [0, -Math.max(0, g) * 0.03 * H, 0], crouch: Math.max(0, g) * 0.06, rise: Math.max(0, -g) * 0.8 });
       guardHands(B, p);
       headLook(B, 0, 10 * D * Math.max(0, g));
     },
   },
   clipInfo: { blink: { dur: 0.4, loop: false } },
   events(clip, u) { const n = clip.split(':')[0]; return n === 'blink' ? { dissolve: smooth(u / 0.4), form: smooth((u - 0.5) / 0.5) } : {}; },
-  fey: true,
+  fey: true, feyProp: 'sabre',
 };
 // fey deaths: sag to the knees (and onto the grounded spear or staff), then fade into petals (events: fade). Take 2
 // is the cloak death: struck, the body turns away from the blow and the free arm draws the cape round, down onto both
@@ -2268,6 +2436,14 @@ function feyDeath(B, p, t, v, set) {
     hang(B, p, 'L', -sag * 5 * D, { elbow: 18 * D }); hang(B, p, 'R', -sag * 5 * D, { elbow: 18 * D });
   }
   if (set.feyProp === 'glaive') glaiveDrop(B, p, t);
+  if (set.feyProp === 'sabre') {
+    // (n-design) the sabre's hilt loosens in the hanging hand and its point comes to rest on the ground before her
+    // (held as it was, it pointed down through the ground once she knelt)
+    const W0 = B.world('prop_R') || B.set('prop_R'), len = 0.47 * propScale(p), sa = clamp((W0.p[1] - 0.02 * p.h) / len, 0, 0.95);
+    const hz = V.norm([-0.35, 0, 1]), dir = [hz[0] * Math.sqrt(1 - sa * sa), -sa, hz[2] * Math.sqrt(1 - sa * sa)];
+    const y = V.norm(V.sub([0, 1, 0], V.mul(dir, V.dot([0, 1, 0], dir)))), qt = Q.basis(V.cross(y, dir), y, dir);
+    B.setW('prop_R', Q.slerp(W0.q, qt, smooth((t - 0.1) / 0.35)), W0.p);
+  }
   headLook(B, v === 2 ? slump * 0.3 : 0, v === 1 ? -slump * 30 * D : sag * 30 * D, 0, 0.5);
 }
 // the glaive let go: from the guard's low hold it drops, the blade first, and lies on the ground before him (and the
@@ -2295,6 +2471,10 @@ function cloakDeath(B, p, t, set) {
     const base = [-0.14 * H, 0, 0.16 * H], up = V.norm([0.05, 1, -0.1]);
     staffAt(B, p, V.add(base, V.mul(up, 0.45 * H)), up);
     wrap('L', smooth((t - 0.05) / 0.3));
+  } else if (set.feyProp === 'sabre') {
+    // (n-design: the sabre stays in the right hand, which drops to her side; the left draws the cape round)
+    wrap('L', smooth((t - 0.04) / 0.3));
+    hang(B, p, 'R', -fold * 10 * D, { elbow: 20 * D + fold * 40 * D });
   } else {
     wrap('R', smooth((t - 0.04) / 0.3));
     hang(B, p, 'L', -fold * 10 * D, { elbow: 20 * D + fold * 40 * D });
@@ -2339,7 +2519,7 @@ export function clipInfo(clip, p) {
     return { dur: a.dur * span, loop: false, name, ev: clamp(((a.ev || 0) - W[0]) / span), window: W };
   }
   let c = (set.clipInfo && set.clipInfo[name]) || CLIPS[name] || { dur: 1, loop: false };
-  if (name === 'death' && set.fey) c = { dur: 1.2, loop: false, variants: 3 };
+  if (name === 'death' && set.fey && set.kneelDeath) c = { dur: 1.2, loop: false, variants: 3 };
   let dur = c.dur;
   // the idle's takes: one long (12 s) and two short fidgets (8 s), whole numbers of breaths (breath(): 4 s) so they loop
   if (name === 'idle' && c === CLIPS.idle) dur = IDLE_DUR[(+clip.split(':')[1] || 0) % IDLE_DUR.length];
@@ -2403,7 +2583,9 @@ function hitClip(B, p, u, t, set) {
 
 // Deaths, built from key poses on a body that falls under gravity (1 tile = 2.5 m, so g = 3.9 tiles/s^2):
 //  0 crumple: the knees go, he drops onto them, then folds forward onto his front and side;
-//  1 spun: hit high on the right, spun round to the right, a stagger, down onto his front;
+//  1 spun: hit high on the right, spun round to the right, a stagger, down onto his front ([court6] 31 Dec: the right
+//    hip straight and the left arm flung past the head at the end: flexed, they pointed into the ground under the prone
+//    body and the ground clamp held the whole figure up at a third of its height);
 //  2 stagger: hit in the body, he doubles over and staggers back, the right knee goes to the ground, he kneels a moment
 //    with a hand to the wound while the rifle slips from the other, then topples forward onto his front.
 // Channels: pelvis position (x, y, z in H), pelvis yaw / pitch / roll, spine and chest pitch / yaw / roll, head
@@ -2436,8 +2618,8 @@ const DEATHS = [
     cpitch: [[0, 0], [0.1, -8], [0.4, 10], [1.0, 10], [1.2, -4], [1.4, 0]], cyaw: [[0, 0], [0.1, -25], [0.4, -15], [1.0, 0]], croll: [[0, 0], [0.1, 15], [0.5, 8], [1.2, 0]],
     hpitch: [[0, 0], [0.1, -20], [0.4, 15], [1.0, 20], [1.15, -30], [1.35, -20]], hyaw: [[0, 0], [0.1, -20], [0.5, 0], [1.15, 50], [1.4, 60]], hroll: [[0, 0], [0.4, 10], [1.2, 15]],
     lLflex: [[0, 5], [0.3, 25], [0.55, 10], [0.9, 30], [1.15, 0], [1.4, -5]], lLabd: [[0, 4], [0.5, 10], [1.2, 12]], lLtw: [[0, 0], [1.2, 5]], lLknee: [[0, 8], [0.3, 40], [0.55, 20], [0.9, 50], [1.2, 10], [1.4, 15]], lLank: [[0, 0], [1.2, 35]],
-    lRflex: [[0, 5], [0.3, 0], [0.6, 40], [0.9, 50], [1.2, 30], [1.4, 35]], lRabd: [[0, 4], [1.2, 15]], lRtw: [[0, 0], [1.2, 20]], lRknee: [[0, 8], [0.3, 20], [0.6, 70], [0.9, 80], [1.2, 70], [1.4, 80]], lRank: [[0, 0], [1.2, 40]],
-    aLflex: [[0, 20], [0.15, 60], [0.5, 40], [0.9, 80], [1.12, 120], [1.4, 110]], aLabd: [[0, 10], [0.2, 40], [0.9, 30], [1.3, 25]], aLtw: [[0, 0], [1.2, 30]], aLel: [[0, 40], [0.2, 20], [0.9, 60], [1.15, 30], [1.4, 40]],
+    lRflex: [[0, 5], [0.3, 0], [0.6, 40], [0.9, 50], [1.15, 18], [1.4, 0]], lRabd: [[0, 4], [1.2, 15]], lRtw: [[0, 0], [1.2, 20]], lRknee: [[0, 8], [0.3, 20], [0.6, 70], [0.9, 80], [1.2, 55], [1.4, 45]], lRank: [[0, 0], [1.2, 40]],
+    aLflex: [[0, 20], [0.15, 60], [0.5, 40], [0.9, 80], [1.12, 125], [1.4, 150]], aLabd: [[0, 10], [0.2, 40], [0.9, 30], [1.3, 25]], aLtw: [[0, 0], [1.2, 30]], aLel: [[0, 40], [0.2, 20], [0.9, 60], [1.15, 30], [1.4, 40]],
     aRflex: [[0, 20], [0.1, -30], [0.4, -10], [0.9, 20], [1.15, 10], [1.4, 0]], aRabd: [[0, 10], [0.1, 50], [0.5, 30], [1.2, 15]], aRtw: [[0, 0], [1.2, -20]], aRel: [[0, 40], [0.1, 10], [0.6, 40], [1.2, 20]],
   } },
   { dur: 2.4, plant: 0.3, drop: [0.62, 0.95, [0.1, 0.015, 0.3], [90, 25, 80]], keys: {
@@ -2507,6 +2689,9 @@ function deathClip(B, p, t, v, set, o) {
   // the dropped weapon falls and lands
   out = applyPose(B.S, out);
   if (set.drop) dropProp(B, p, t, Dk.drop, set, out);
+  // ([court6] the fey's weapon from the hand that held it: the glaive or spear on its own bone, the bow in the left
+  // hand, the sabre and the staff in the right)
+  else if (set.fey) dropProp(B, p, t, Dk.drop, set, out, { glaive: 'gun', spear: 'gun', sabre: 'prop_R', staff: 'prop_R' }[set.feyProp] || 'prop_L');
   // keep every part above the ground
   const W = fk(B.S, out);
   let low = 0;
@@ -2514,19 +2699,19 @@ function deathClip(B, p, t, v, set, o) {
   out.root = { q: Q.id(), t: [0, -low, 0] };
   return out;
 }
-function dropProp(B, p, t, drop, set, out) {
+function dropProp(B, p, t, drop, set, out, bone = 'gun') {
   const [t0, t1, land, rot] = drop, H = p.h;
-  if (!out.gun) return;
+  if (!out[bone]) return;
   // where the gun was in the ready pose at t0, falling to the ground beside the body by t1
-  const W = fk(B.S, out), g0 = W.gun;
+  const W = fk(B.S, out), g0 = W[bone];
   const k = clamp((t - t0) / (t1 - t0)), fall = k * k;
   const pw = t < t0 ? g0.p : V.lerp(g0.p, [land[0], land[1] + 0.0, land[2]], fall);
   const bounceY = t > t1 ? 0.01 * Math.exp(-(t - t1) * 12) * Math.abs(Math.sin((t - t1) * 30)) : 0;
   pw[1] += bounceY;
   const qEnd = Q.ypr(rot[1] * D, (rot[0] - 90) * D, rot[2] * D), qw = t < t0 ? g0.q : Q.slerp(g0.q, qEnd, smooth(k));
-  // express in the chest's frame (the gun bone's parent)
-  const C = W.chest, off = B.rest.gun.off;
-  out.gun = { q: Q.mul(Q.conj(C.q), qw), t: V.sub(Q.rot(Q.conj(C.q), V.sub(pw, C.p)), off) };
+  // express in the parent's frame (the chest for the gun bone; [court6] the hand for a held prop)
+  const C = W[B.S.bones[B.S.index[bone]].parent], off = B.rest[bone].off;
+  out[bone] = { q: Q.mul(Q.conj(C.q), qw), t: V.sub(Q.rot(Q.conj(C.q), V.sub(pw, C.p)), off) };
 }
 // a pose's locals as plain data
 function snapshot(B) { const o = {}; for (const n of Object.keys(B.L)) o[n] = { q: B.L[n].q.slice(), t: B.L[n].t.slice() }; return o; }
@@ -2578,6 +2763,7 @@ function skelFor(p) { const key = JSON.stringify(p); let s = skelCache.get(key);
 // when the clip names none), aimYaw, aimPitch (radians) }.
 export function pose(clip, phase, p, o = {}) {
   p = preset(p);
+  if (clip.startsWith('via:')) return viaPose(clip.slice(4), p, o);
   if (clip.split(':')[0] === 'strike') return strikePose(phase, p, o);
   // per-call style options (how a rifle is carried on the run, how much the run bounds) override the preset's
   if (o.carry !== undefined || o.bound !== undefined || o.cadence !== undefined) {
@@ -2623,7 +2809,11 @@ export function pose(clip, phase, p, o = {}) {
   } else if (name === 'hit') {
     if (set.hit) { set.hit(B, p, u, t); packLag(B, p, null); skirts(B, p, null); } else out = hitClip(B, p, u, t, set);
   } else if (name === 'death') {
-    if (set.fey) { feyDeath(B, p, t, v, set); packLag(B, p, null); skirts(B, p, null); }
+    // ([court6] 30 Dec, the owner: "make sure court infantry actually falls to the ground in their death animations".
+    // The fey sank to their knees and faded there. Now they fall as the Concord's do, struck, staggering, down and
+    // settling on the ground, the weapon let go to lie beside them, and only then fade (events: fade). feyDeath, the
+    // kneeling death, is kept for a set that asks for it with kneelDeath)
+    if (set.fey && set.kneelDeath) { feyDeath(B, p, t, v, set); packLag(B, p, null); skirts(B, p, null); }
     else out = deathClip(B, p, t, v, set, o);
   } else if (set.clips && set.clips[name]) {
     set.clips[name](B, p, u, t, info.dur); packLag(B, p, null); skirts(B, p, null);
@@ -2640,6 +2830,19 @@ export function pose(clip, phase, p, o = {}) {
   }
   applyPose(S, out);
   return applyAim(S, out, o.aimYaw || 0, o.aimPitch || 0);
+}
+// [court7] 'via:<clip>@<phase>': the pose a change of clip passes through (actors.js blends the old clip into it over
+// the first half of the change and it into the new clip over the second). The engine blends two clips by mixing their
+// bones' model-space matrices, so a weapon moves on a straight line from where one clip holds it to where the other
+// does, and that line can cut through a leg (the Archer's bow going from her side at rest to the run, the Thornspear's
+// glaive from the ready into the run): through this pose the weapon goes round instead. The upper body is the named
+// clip's at that phase (a pose that holds the weapon clear: the bow raised to the ready, the glaive lifted), the legs
+// and hips the first idle's stance, so the figure stands square for the instant it passes through it.
+const VIA_LEGS = /^(root|pelvis|thigh_|shin_|foot_|toe_|skirt)/;
+function viaPose(spec, p, o) {
+  const [c, ph] = spec.split('@'), A = pose(c, +ph || 0, p, { ...o, seed: 0 }), L = pose('idle:0', 0, p, { ...o, seed: 0 });
+  for (const n in L) if (VIA_LEGS.test(n)) A[n] = L[n];
+  return A;
 }
 // 'strike': one blow or shot from the ready pose back to it, for the engine's attack (MODELS.md: `attack.hit` lands
 // on the shot and 'ready' is held for the rest of the cooldown). It is the set's attack loop over the window
@@ -2661,6 +2864,15 @@ function strikePose(phase, p, o) {
 // to the rig's: walk (the slow gait: formations, arriving) and jog (the double-time at the game's speed) blended by
 // speed through meta.gaits; turn_l / turn_r led by the head; hit; three idles and three deaths (picked by seed).
 // `dist` is in the model's own tiles; the engine multiplies it by the draw scale. o.fps: idle frames a second.
+// [concord6] A pose a model authors itself with the solver's tools (the Siege Mortar's crewman, who sits, stands and
+// loads where no clip set goes): fn(B, T) sets bones parents first (T: { Q, V, armIK, legIK }); every bone it leaves
+// alone gets its rest. Returns what pose() returns.
+export function compose(p, fn) {
+  p = preset(p); const S = skelFor(p), B = Builder(S);
+  fn(B, { Q, V, armIK, legIK });
+  for (const b of S.bones) if (!B.L[b.name]) B.set(b.name);
+  return applyPose(S, snapshot(B));
+}
 // the presets models built their clips from (by the preset's name, or o.id), so tools can measure what is drawn: a
 // one-skin figure's own proportions rather than the named preset's (dev/anim_humanoid.js --model)
 export const MODEL_PRESETS = {}, MODEL_MAPS = {};
@@ -2695,6 +2907,9 @@ export function infantryClips(p, o = {}) {
     clips.ready = { dur: info('ready').dur, loop: true, fps: o.strike.readyFps || 6 };
     map.attack = 'strike'; map.ready = 'ready';
   }
+  // [court7] o.via: '<rig clip>@<phase>', the pose a change of clip passes through (viaPose; actors.js uses a model's
+  // 'via' clip when it has one)
+  if (o.via) { clips.via = { dur: 1, loop: false, frames: 2 }; map.via = 'via:' + o.via; }
   MODEL_MAPS[o.id || p.name] = map;
   return { clips, map, gaits, ds };
 }
@@ -2709,7 +2924,8 @@ export function events(clip, phase, p) {
   if (clip.split(':')[0] === 'strike') { phase = strikePhase(phase, p); clip = 'attack'; }
   const name = clip.split(':')[0];
   const e = set.events ? set.events(clip, phase, p) : {};
-  if (name === 'death' && set.fey) e.fade = smooth((phase * 1.2 - 0.55) / 0.6);
+  // ([court6] fallen first: the fade from 1.45 s, when the body has settled on the ground, to 2.15 s)
+  if (name === 'death' && set.fey) e.fade = set.kneelDeath ? smooth((phase * 1.2 - 0.55) / 0.6) : smooth((phase * 2.2 - 1.45) / 0.7);
   return e;
 }
 // the largest distance of each hand from its grip, for the checks: L the off hand on a two-handed weapon's fore-grip

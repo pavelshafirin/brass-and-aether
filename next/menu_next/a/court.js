@@ -132,7 +132,7 @@ export function makeCourt(ctx) {
   for (let i = 0; i < 50; i++) { const z = -30 + R() * 70, x = riverX(z) + (R() - 0.5) * riverW(z) * 2.2; glows.add(x, -0.3 + R() * 1.2, z, 0xd8ff90, 0.12, 2); }
 
   B.build(group);
-  ctx.scene.add(group);
+  group.name = 'court'; ctx.scene.add(group);
   const WP = wellLight.position.clone(), WC = wellLight.color.clone(), cWood = new THREE.Color(0xc8f0d0), cTown = new THREE.Color(0xffc488);
   // p, t: the camera and what it looks at; town: on the Concord's side of the river
   const stopLight = (p, t, town) => { const d = p.distanceTo(t);

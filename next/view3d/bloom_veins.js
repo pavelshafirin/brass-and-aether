@@ -3,7 +3,7 @@
 export const PX = 8;                 // canvas pixels per tile
 
 // The veins themselves (on the worker's OffscreenCanvas, or the page's canvas): makeVeins(w, h, canvas) ->
-// { setSources(list, blocked), step(dt) -> whether it drew, busy }
+// { setSources(list, blocked), step(dt) -> whether it drew, busy, rect (what that picture changed) }
 export function makeVeins(w, h, canvas) {
   const rng = (seed) => { let a = (seed * 2654435761) >>> 0 || 1; return () => { a = (a + 0x6D2B79F5) | 0; let t = Math.imul(a ^ (a >>> 15), 1 | a); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }; };
   const cx = canvas.getContext('2d');
@@ -68,7 +68,15 @@ export function makeVeins(w, h, canvas) {
   // the sources by id: { tree, born, gone } (clock times). A new building's veins grow out from it at VEIN_RATE
   // tiles a second; a lost one's are drawn back toward it the same way, its tips first
   const VEIN_RATE = 3.5, src = new Map(), trees = new Map();
-  let drawnAt = -1, animating = false, drew = false;
+  let drawnAt = -1, animating = false, drew = false, full = true, rect = null;
+  // a tree's box in canvas pixels: its segments and blobs, widened by the widest stroke and its blur
+  function treeBox(t) {
+    let x0 = 1e9, z0 = 1e9, x1 = -1e9, z1 = -1e9;
+    for (const sg of t.segs) { x0 = Math.min(x0, sg[0], sg[2]); x1 = Math.max(x1, sg[0], sg[2]); z0 = Math.min(z0, sg[1], sg[3]); z1 = Math.max(z1, sg[1], sg[3]); }
+    for (const b of t.blobs) { x0 = Math.min(x0, b[0] - b[2]); x1 = Math.max(x1, b[0] + b[2]); z0 = Math.min(z0, b[1] - b[2]); z1 = Math.max(z1, b[1] + b[2]); }
+    const m = 2.5;   // (tiles: half the widest halo stroke, about 0.34 x 3.5 / 2, and three blur radii of half a tile)
+    return [(x0 - m) * PX, (z0 - m) * PX, (x1 + m) * PX, (z1 + m) * PX];
+  }
   function setSources(list, blk) {
     // list: [[id, x, z, building half size, reach]] (tiles); blk: what veins go round (one byte a tile)
     const k = list.map((s) => s[0] + ':' + Math.round(s[1] * 2) + ':' + Math.round(s[2] * 2)).sort().join(',');
@@ -99,12 +107,23 @@ export function makeVeins(w, h, canvas) {
     cx.globalCompositeOperation = 'source-over'; cx.filter = 'none'; cx.fillStyle = '#000'; cx.fillRect(0, 0, canvas.width, canvas.height);
     cx.globalCompositeOperation = 'lighter'; cx.lineCap = 'round';
     let busy = false; const L = [];
+    // (what changed since the last picture: the trees whose drawn length moved, or that went: their boxes, in canvas
+    // pixels; the page uploads that rectangle alone, bloom.js)
+    let bx0 = 1e9, by0 = 1e9, bx1 = -1e9, by1 = -1e9;
+    const touch = (t) => { const b = t.bb || (t.bb = treeBox(t)); bx0 = Math.min(bx0, b[0]); by0 = Math.min(by0, b[1]); bx1 = Math.max(bx1, b[2]); by1 = Math.max(by1, b[3]); };
     for (const [id, o] of src) {
       let len = (clock - o.born) * VEIN_RATE;
-      if (o.gone) { len = Math.min(len, o.tree.r - (clock - o.gone) * VEIN_RATE); if (len <= 0) { src.delete(id); continue; } busy = true; }
+      if (o.gone) { len = Math.min(len, o.tree.r - (clock - o.gone) * VEIN_RATE); if (len <= 0) { src.delete(id); touch(o.tree); continue; } busy = true; }
       if (len < o.tree.r) busy = true;
+      const shown = Math.min(len, o.tree.r);
+      if (shown !== o.drawn) { o.drawn = shown; touch(o.tree); }
       L.push([o.tree, len]);
     }
+    rect = full ? null : bx1 < bx0 ? [0, 0, 0, 0] : (() => {
+      const x0 = Math.max(0, Math.floor(bx0)), y0 = Math.max(0, Math.floor(by0)), x1 = Math.min(canvas.width, Math.ceil(bx1)), y1 = Math.min(canvas.height, Math.ceil(by1));
+      return [x0, y0, Math.max(0, x1 - x0), Math.max(0, y1 - y0)];
+    })();
+    full = false;
     // G: the halo, wide and soft; B: the clumps of moss and flowers; R: the vein, sharp, tapering
     cx.filter = 'blur(' + (PX * 0.5) + 'px)'; cx.strokeStyle = 'rgb(0,110,0)';
     for (const [t, len] of L) for (const [x1, z1, x2, z2, w1, , d0] of t.segs) { if (d0 > len) continue; cx.lineWidth = (w1 * 3.5 + 0.3) * PX; cx.beginPath(); cx.moveTo(x1 * PX, z1 * PX); cx.lineTo(x2 * PX, z2 * PX); cx.stroke(); }
@@ -118,5 +137,6 @@ export function makeVeins(w, h, canvas) {
   }
   // (the veins drawn again while any of them is growing or going, ten times a second); true when it drew
   function step(dt) { clock += dt; drew = false; if (animating && clock - drawnAt >= 0.1) { drawnAt = clock; animating = drawVeins(); } return drew; }
-  return { setSources, step, get busy() { return animating; } };
+  // rect: what the last picture changed, [x, y, w, h] in canvas pixels, or null for the whole (the first picture)
+  return { setSources, step, get busy() { return animating; }, get rect() { return rect; }, whole() { full = true; animating = true; drawnAt = -1e9; } };
 }

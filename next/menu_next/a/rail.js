@@ -6,6 +6,7 @@
 import * as K from '../../view3d_demo/kit.js';
 import { builder, frame } from './build.js';
 import { SITE, INCLINE, crestX, along } from './layout.js';
+import { makeWires } from './wires.js';
 const THREE = K.THREE, M = K.M, TAU = Math.PI * 2;
 export const GAUGE = 0.6;
 
@@ -64,8 +65,8 @@ export function makeRail(ctx) {
       if (Math.hypot(ax + dx * t - tg.x, az + dz * t - tg.z) < 5) { linkPoles(i, mi); linkPoles(mi, i + 1); continue; } }
     linkPoles(i, i + 1);
   }
-  const wg = new THREE.BufferGeometry(); wg.setAttribute('position', new THREE.Float32BufferAttribute(wires, 3));
-  const wl = new THREE.LineSegments(wg, new THREE.LineBasicMaterial({ color: 0x15161a, transparent: true, opacity: 0.75 })); group.add(wl);
+  // (ribbons that keep at least a pixel and a quarter and fade as they thin: wires.js; gl lines broke into crawling dashes)
+  const wl = makeWires(wires, { color: 0x15161a, width: 0.016, opacity: 0.9 }); group.add(wl);
 
   // ---- the tunnel portal: a dressed-stone face with a horseshoe arch, a keystone dated 1851, buttresses and wing
   // walls holding back the hill, and the dark bore behind it
@@ -107,8 +108,7 @@ export function makeRail(ctx) {
   }
   const slope = Math.atan2(ay - by, bx - ax);
   // the rope: from the sheave down each track to its tub (two lines, re-strung each frame)
-  const ropeG = new THREE.BufferGeometry(); ropeG.setAttribute('position', new THREE.Float32BufferAttribute(new Float32Array(12), 3));
-  const rope = new THREE.LineSegments(ropeG, new THREE.LineBasicMaterial({ color: 0x2a2620 })); rope.frustumCulled = false; group.add(rope);
+  const rope = makeWires(new Float32Array(12), { color: 0x2a2620, width: 0.025 }); rope.frustumCulled = false; group.add(rope);
   const tub = () => { const g = new THREE.Group(), body = new THREE.Group(); g.add(body);
     K.mesh(K.box(0.55, 0.32, 0.4, 0.02), M.plate({ color: 0x4a4440 }), { pos: [0, 0.3, 0], parent: body });
     K.mesh(K.box(0.5, 0.06, 0.36, 0.01), mat.coal, { pos: [0, 0.46, 0], parent: body });
@@ -135,16 +135,16 @@ export function makeRail(ctx) {
   const aditAt = new THREE.Vector3(adX, by, adZ);
 
   B.build(group);
-  ctx.scene.add(group);
-  const pos = ropeG.attributes.position, sheaveP = new THREE.Vector3(ax + 1.4, ay + 1.6, az);
+  group.name = 'rail'; ctx.scene.add(group);
+  const ropeP = new Float32Array(12), sheaveP = new THREE.Vector3(ax + 1.4, ay + 1.6, az);
   return {
     group, aditAt, poles, moving: tubs,
     update(t) {
       const k = inclineK(t);
       [k, 1 - k].forEach((kk, i) => { const off = i ? 0.55 : -0.55, s = 0.04 + kk * 0.9, x = K.lerp(bx, ax, s), y = K.lerp(by, ay, s), z = az + off;
         tubs[i].position.set(x, y, z); tubs[i].rotation.z = slope;
-        pos.setXYZ(i * 2, sheaveP.x, sheaveP.y, z * 0.3 + az * 0.7); pos.setXYZ(i * 2 + 1, x - 0.3, y + 0.22, z); });
-      pos.needsUpdate = true;
+        ropeP.set([sheaveP.x, sheaveP.y, z * 0.3 + az * 0.7, x - 0.3, y + 0.22, z], i * 6); });
+      rope.set(ropeP);
     },
   };
 }

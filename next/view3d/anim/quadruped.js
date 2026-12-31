@@ -285,7 +285,10 @@ export const PRESETS = {
     stab: 0.5, bounce: 0.5, lag: 2.2, rigid: true, tailRun: 0.1, earsRun: 0,
     // (the blow reaches furthest with the head's sweep; the stomp's splash covers the rest)
     attack: { clip: 'attackSlam', dur: 1.8, measure: 'slam', reach: 1.55 }, deathDur: 3.4, death: 'building', thud: 0.03, hit: 'quake', hitDur: 1.0,
-    idle: { dur: 20, acts: ['chew', 'look', 'headlift', 'shift', 'chew', 'blink', 'look'], plans: [['chew', 'look', 'headlift', 'shift', 'blink'], ['shift', 'chew', 'blink', 'look', 'headlift'], ['headlift', 'blink', 'chew', 'shift', 'look']] }, tailWag: 0.3,
+    // ([beasts6] it stood dead still from the game camera: deep slow breaths that lift the shell, a weight shift you
+    // can see, the head swinging wider, and in every plan a shake that rattles the moss on its back)
+    idle: { dur: 20, acts: ['chew', 'look', 'headlift', 'shift', 'chew', 'blink', 'look', 'shake'], plans: [['chew', 'look', 'shake', 'shift', 'headlift'], ['shift', 'headlift', 'chew', 'look', 'shake'], ['shake', 'look', 'chew', 'shift', 'headlift']] }, tailWag: 0.6,
+    idleK: { breath: 2.4, sway: 2.2, head: 1.5 },
     extras: [
       // three saplings rooted on the shell (the front crag's left flank, its right flank, the rear crag's left), swaying
       // with the beast's motion and a slow wind (models/behemoth.js hangs their trunks and crowns on these)
@@ -327,7 +330,7 @@ export const PRESETS = {
     turn: { use: 'crawl', deg: 50, lift: 0.08 },
     stab: 0.3, bounce: 1, lag: 0.8, tailRun: 0, earsRun: 0, hopStretch: 0.93,
     // (each landing of the hop comes down heavily onto the hands and belly: thud)
-    attack: { clip: 'attackSpit', dur: 1.15, measure: 'spit' }, deathDur: 1.5, death: 'back', thud: 0.03,
+    attack: { clip: 'attackSpit', dur: 1.15, measure: 'spit' }, deathDur: 2.2, death: 'back', thud: 0.03,
     idle: { dur: 16, acts: ['blink', 'shift', 'tongue', 'look', 'blink', 'tongue', 'look', 'croak'], plans: [['croak', 'blink', 'tongue', 'shift'], ['look', 'croak', 'shift', 'tongue'], ['tongue', 'shift', 'croak', 'blink']] }, tailWag: 0,
     extras: [
       { name: 'throat', parent: 'head', from: ['jaw', 0.45], off: [0, -0.02, 0], dir: [0, -1, 0], len: 0.04, kind: 'scale' },
@@ -1137,19 +1140,23 @@ function idleState(p, phase, o) {
   const tired = (o && o.tired) || 0;
   // breathing: a whole number of breaths per loop (a resting dog ~20 a minute, a big beast fewer; faster tired)
   const nb = Math.max(2, Math.round(T * (big ? 0.18 : toad ? 0.45 : 0.33) * (1 + tired * 1.5)));
-  const br = Math.sin(TAU * nb * u), brA = (p.breath || 0.035) * (1 + 0.6 * tired) * Lb;
+  // ([beasts6] p.idleK: { breath, sway, head }, how much larger a kind's breathing, weight shifts and head wander are
+  // drawn: the Behemoth's, true to its mass, read as standing dead still from the game camera)
+  const IK = p.idleK || {};
+  const br = Math.sin(TAU * nb * u), brA = (p.breath || 0.035) * (1 + 0.6 * tired) * Lb * (IK.breath || 1);
   st.belly = -brA * 0.5 * (1 + br);
   // (the chest rises with each breath too: from above the flanks swell and the back lifts)
   st.body.y = brA * (big ? 0.3 : 0.45) * br;
   // weight shifts: a slow figure over the legs (one sway per loop, two pitches), small; a big beast leans more
-  const ws = (k, a) => Math.sin(TAU * k * u + seed * 1.7 + a), sw = big ? 1.3 : 1;
-  st.body.x = 0.012 * Lb * ws(1, 0) * sw; st.body.z = 0.01 * Lb * ws(2, 1); st.body.roll = -0.025 * ws(1, 0.4) * sw; st.body.pitch = 0.012 * ws(2, 2);
+  const ws = (k, a) => Math.sin(TAU * k * u + seed * 1.7 + a), sw = (big ? 1.3 : 1) * (IK.sway || 1);
+  st.body.x = 0.012 * Lb * ws(1, 0) * sw; st.body.z = 0.01 * Lb * ws(2, 1) * Math.sqrt(sw); st.body.roll = -0.025 * ws(1, 0.4) * sw; st.body.pitch = 0.012 * ws(2, 2) * Math.sqrt(sw);
   st.body.y += -0.008 * Lb * (1 + ws(2, 0.3)) - tired * 0.02 * Lb;
   // the head wanders: keys every few seconds, picked by the seed, closing on itself
   const nk = Math.round(T / 2.6), hk = [], pk = [];
   for (let i = 0; i <= nk; i++) { const j = i % nk; hk.push([i / nk, (hash(seed, 100 + j) * 2 - 1) * 0.45]); pk.push([i / nk, (hash(seed, 200 + j) * 2 - 1) * 0.12]); }
-  st.neck.yaw = keysLoop(u, hk) * 0.5 * (toad ? 0.3 : 1); st.head.yaw = keysLoop(u, hk) * 0.6 * (toad ? 0.3 : 1);
-  st.neck.pitch = keysLoop(u, pk) + 0.1 * tired; st.head.pitch = -keysLoop(u, pk) * 0.4;
+  const hw = IK.head || 1;
+  st.neck.yaw = keysLoop(u, hk) * 0.5 * (toad ? 0.3 : 1) * hw; st.head.yaw = keysLoop(u, hk) * 0.6 * (toad ? 0.3 : 1) * hw;
+  st.neck.pitch = keysLoop(u, pk) * hw + 0.1 * tired; st.head.pitch = -keysLoop(u, pk) * 0.4;
   if (toad) st.body.yaw = keysLoop(u, hk) * 0.15;
   st.head.level = 0.3;
   st.jaw = toad ? 0 : 0.08 * tired * (0.5 + 0.5 * br);
@@ -1460,28 +1467,34 @@ function attackState(p, clip, u, o) {
     for (const leg of ['LH', 'RH']) { const a = legs[leg].tip, b = add(a, [0, 0, 0.15 * Lb]), dl = leg === 'LH' ? 0 : 0.04; if (t < h + 0.25) stepTo(legs[leg], a, b, t, h + 0.0 + dl, h + 0.16 + dl, 0.1 * Lb); else stepTo(legs[leg], b, a, t, h + 0.45 + dl, h + 0.7 + dl, 0.03 * Lb); }
     st.tailBase = { pitch: 0.6 * tp - 0.2 * w, yaw: 0.4 * toss };
   } else if (clip === 'attackSlam') {
-    // The Behemoth's blow, from standing (the ready pose): the wind-up, 22% of the clip: the forequarters rear (the
-    // shell tilting back 12 degrees, the forefeet 0.35 up) while the head lifts and cocks to the left; a moment's
-    // hold at the top; the strike in under a tenth of the clip: the forefeet crash down and the neck sweeps the head
-    // down and across to the right at the target; the ground takes the weight (the shell drops past its rest and
-    // bounces back), the sweep runs on past its end, and it all settles into the stance.
-    // (keys in time order: the top of the wind-up at 0.42 s, before the hold that leads into the strike at h)
-    const rear = keys(t, [[0, 0], [0.1, 0], [0.42, 1], [h - 0.07, 1.04], [h, 0], [T, 0]]), Rr = Math.max(0, rear);
-    const thump = keys(t, [[0, 0], [h, 0], [h + 0.07, 1], [h + 0.18, -0.35], [h + 0.32, 0.12], [h + 0.5, 0], [T, 0]]);
-    const S = keys(t, [[0, 0], [0.1, 0], [0.42, -1], [h - 0.06, -1.05], [h + 0.03, 1], [h + 0.12, 1.15], [h + 0.42, 0.15], [h + 0.75, 0], [T, 0]]);
-    const up = Math.max(0, -S), dn = Math.max(0, S);
-    st.body.pitch = -0.21 * rear + 0.03 * thump; st.body.z = -0.04 * Lb * Rr; st.body.y = 0.04 * Lb * Rr - 0.05 * Lb * thump; st.hipPitch = 0.12 * Rr;
+    // The Behemoth's blow, from standing (the ready pose). [beasts6] 30 Dec, the owner: "behemoth attack is too subtle
+    // looks like it's doing nothing": everything here is sized to read from the game camera, 24 tiles off and above.
+    // The wind-up (0.1 to 0.45 s, a quarter of the clip as the engine plays it): the weight rocks back onto the
+    // haunches and the forequarters rear (the shell tilting back about 24 degrees, the forefeet 0.7 up and reaching),
+    // the neck drawn back and up with the head cocked to the left, the tail lifting to balance; a moment's hold at the
+    // top, trembling. The strike in 0.1 s: the forefeet crash down and the neck drives the horned head down and across
+    // to the right at the target. The mass takes the blow: the shell drops well past its rest and bounces, rocks side to
+    // side (a damped roll, three swings) and the head runs on past its mark. The recovery (to 1.3 s): it hauls the head
+    // up, blows, and settles square into its stance before it can walk on.
+    const rear = keys(t, [[0, 0], [0.1, 0], [0.38, 0.92], [0.45, 1], [h - 0.1, 1.04], [h - 0.03, 0.5], [h, 0], [T, 0]]), Rr = Math.max(0, rear);
+    const thump = keys(t, [[0, 0], [h, 0], [h + 0.06, 1], [h + 0.18, -0.45], [h + 0.32, 0.2], [h + 0.48, -0.06], [h + 0.65, 0], [T, 0]]);
+    const S = keys(t, [[0, 0], [0.1, 0], [0.42, -1], [h - 0.08, -1.08], [h + 0.02, 1], [h + 0.1, 1.2], [h + 0.45, 0.35], [h + 0.8, 0.05], [1.3, 0], [T, 0]]);
+    const up = Math.max(0, -S), dn = Math.max(0, S), dt = t - h;
+    // (the rock of the mass after the blow: a damped roll, about 2 swings a second, gone in 0.8 s; a tremble at the top)
+    const rock = dt > 0 ? Math.exp(-dt / 0.28) * Math.sin(TAU * 2.1 * dt) : 0, quiver = 0.012 * Math.sin(TAU * 9 * t) * env(t, 0.38, 0.05, 0.05, h - 0.03);
+    st.body.pitch = -0.42 * rear + 0.06 * thump + quiver; st.body.z = -0.07 * Lb * Rr; st.body.y = 0.05 * Lb * Rr - 0.09 * Lb * thump; st.hipPitch = 0.22 * Rr;
     // (the sweep is wide: from the game camera, behind and above, the shell hides a head that stays in front of it, so
     // the head must clear the shell's rim, out to the left as it cocks and across to the right as it strikes)
-    st.body.roll = 0.05 * S; st.body.yaw = -0.06 * S;
-    st.neck.pitch = -0.4 * up + 0.5 * dn + 0.1 * thump; st.neck.yaw = -0.62 * S; st.head.pitch = -0.2 * up + 0.25 * dn; st.head.yaw = -0.3 * S; st.head.level = 0;
-    st.jaw = 0.5 * env(t, h - 0.15, 0.1, 0.25, h + 0.4);
+    st.body.roll = 0.06 * S + 0.07 * rock; st.body.yaw = -0.07 * S; st.body.x = 0.02 * Lb * rock;
+    st.neck.pitch = -0.62 * up + 0.8 * dn + 0.15 * thump; st.neck.yaw = -0.62 * S; st.head.pitch = -0.3 * up + 0.35 * dn; st.head.yaw = -0.3 * S; st.head.roll = -0.15 * S; st.head.level = 0;
+    // (the jaw: a bellow at the top of the rear, then the blow; a snort as it settles)
+    st.jaw = 0.7 * env(t, 0.25, 0.15, 0.2, h - 0.02) + 0.3 * env(t, h + 0.05, 0.1, 0.25, h + 0.5) + 0.25 * env(t, 0.95, 0.1, 0.15, 1.3);
     for (const leg of ['LF', 'RF']) {
       const a = legs[leg].tip, sg = SIDE[leg[0]];
-      legs[leg].tip = [a[0] + sg * 0.03 * Rr, p.pad + 0.35 * Rr, a[2] + 0.12 * r.legF * Rr];
-      legs[leg].contact = Rr < 0.005; legs[leg].meta = p.fore.dir[2] * D2R - 0.5 * Rr; legs[leg].toe = 0.2 * Rr;
+      legs[leg].tip = [a[0] + sg * 0.05 * Rr, p.pad + 0.7 * Rr, a[2] + 0.2 * r.legF * Rr];
+      legs[leg].contact = Rr < 0.005; legs[leg].meta = p.fore.dir[2] * D2R - 0.8 * Rr; legs[leg].toe = 0.3 * Rr;
     }
-    st.tailBase = { pitch: -0.2 * Rr + 0.3 * Math.max(0, thump), yaw: 0 };
+    st.tailBase = { pitch: -0.45 * Rr + 0.5 * Math.max(0, thump), yaw: 0.25 * rock };
   } else if (clip === 'stomp') {
     // the slam: ready with the forequarters reared (the shell tilted back about 12 degrees, the forefeet 0.35 up),
     // down hard at the hit, the ground takes the weight (a dip and a little rebound), settles 0.5 s, rears again.
@@ -1717,6 +1730,19 @@ function deathState(p, u, o) {
     const lp = fore && !back ? smooth((u - 0.05) / 0.25) : limp;
     ls.free = lp; ls.freeTip = rel; ls.contact = lp < 0.05 && !go; ls.meta = fore ? p.fore.dir[2] * D2R - 0.5 * lp : null; ls.toe = 0.4 * lp;
     if (!fore) ls.metaAdd = 0.45 * limp;
+  }
+  // [beasts6] the Bog Spitter's death throe (an earlier review: its death was weak): struck, it rears up gagging, head
+  // thrown back, jaws wide, the throat ballooning and the bladder flaring as the last glob chokes it; it goes over onto
+  // its back with a bounce, and there the legs kick at the air, slower and weaker, the throat sagging empty
+  if (p.id === 'toad') {
+    const gag = env(u, 0, 0.08, 0.14, 0.34), kickT = env(u, 0.62, 0.04, 0.12, 0.97), fade = 1 - smooth((u - 0.62) / 0.36);
+    st.body.pitch -= 0.45 * gag; st.body.y += 0.06 * Lb * gag; st.neck.pitch -= 0.7 * gag; st.head.pitch -= 0.35 * gag;
+    st.jaw = Math.max(st.jaw, 1.1 * gag); st.throat = 0.2 + 1.1 * gag * (0.85 + 0.15 * Math.sin(u * 90)); st.bladder = 0.15 * gag;
+    st.body.y += 0.03 * Lb * Math.max(0, Math.sin(PI * clamp((u - 0.68) / 0.1)));
+    for (const leg of LEGS) {
+      const ls = st.legs[leg], fore = leg[1] === 'F', ph = u * (fore ? 26 : 21) + (leg[0] === 'L' ? 0 : 1.7) + (fore ? 0.9 : 0);
+      if (ls.freeTip) ls.freeTip = add(ls.freeTip, [0, 0.12 * Lb * kickT * fade * Math.max(0, Math.sin(ph)), (fore ? 0.05 : -0.08) * Lb * kickT * fade * Math.sin(ph)]);
+    }
   }
   return st;
 }

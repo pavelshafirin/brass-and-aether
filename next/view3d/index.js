@@ -26,7 +26,10 @@ import { makeScenery } from './scenery.js';
 import { makeOverlay, unitHeight, bldHeight, AIR_ALT } from './overlay.js';
 import * as stub from './actors_stub.js';
 import { K, ENV, setRenderer, builtParts, dress } from './props.js';
+import { bloomRenderer } from './bloom.js';   // (n-quad: the veins' picture written in parts)
+import { sendRects } from './upload.js';
 import { prepare as envPrepare } from './env/prepare.js';
+import { makeNightGlow } from './nightglow.js';   // [n-fx]
 
 const T = 32;
 // (asked for first, so a module not written yet costs no console error)
@@ -52,20 +55,38 @@ function makeFog(w, h) {
   return { tex, cur, data, first: true, ver: -1, easing: true,
     // eased toward what the player sees now (a quarter second) and has ever seen; uploaded only when it moved;
     // nothing to do once it has arrived until the page's fog changes (G.fogVer: a new sight from the worker)
-    update(G, dt) {
+    // (only the rows that changed are sent, sendRows: the whole texture went up nearly every frame while units walked)
+    update(G, dt, renderer) {
       if (!this.easing && this.ver === G.fogVer) return;
       this.ver = G.fogVer;
-      const vis = G.vis, ex = G.explored, n = w * h, k = this.first ? 1 : Math.min(1, dt * 7);
+      const vis = G.vis, ex = G.explored, k = this.first ? 1 : Math.min(1, dt * 7);
+      // (the texels that moved, by blocks of 16 x 16; each row of blocks sent as rectangles over its runs of changed
+      // blocks: sight changes at the rims of the moving units' circles, a small part of the map, but rows or spans
+      // joined across the map took most of it every frame)
+      const BW = Math.ceil(w / 16), dirty = this.dirty || (this.dirty = new Uint8Array(BW * Math.ceil(h / 16)));
       let moved = false;
-      for (let i = 0; i < n; i++) {
-        const tv = vis[i] ? 1 : 0, te = ex[i] ? 1 : 0;
-        let a = cur[i * 2], b = cur[i * 2 + 1];
-        if (a !== tv) { a += (tv - a) * k; if (Math.abs(a - tv) < 0.01) a = tv; cur[i * 2] = a; const v = (a * 255) | 0; if (data[i * 2] !== v) { data[i * 2] = v; moved = true; } }
-        if (b !== te) { b += (te - b) * k; if (Math.abs(b - te) < 0.01) b = te; cur[i * 2 + 1] = b; const v = (b * 255) | 0; if (data[i * 2 + 1] !== v) { data[i * 2 + 1] = v; moved = true; } }
+      for (let y = 0; y < h; y++) {
+        const by = (y >> 4) * BW;
+        for (let x = 0, i = y * w; x < w; x++, i++) {
+          const tv = vis[i] ? 1 : 0, te = ex[i] ? 1 : 0;
+          let a = cur[i * 2], b = cur[i * 2 + 1];
+          if (a === tv && b === te) continue;
+          let ch = false;
+          if (a !== tv) { a += (tv - a) * k; if (Math.abs(a - tv) < 0.01) a = tv; cur[i * 2] = a; const v = (a * 255) | 0; if (data[i * 2] !== v) { data[i * 2] = v; ch = true; } }
+          if (b !== te) { b += (te - b) * k; if (Math.abs(b - te) < 0.01) b = te; cur[i * 2 + 1] = b; const v = (b * 255) | 0; if (data[i * 2 + 1] !== v) { data[i * 2 + 1] = v; ch = true; } }
+          if (ch) { dirty[by + (x >> 4)] = 1; moved = true; }
+        }
+      }
+      const rects = [];
+      if (moved) for (let r = 0, BH = Math.ceil(h / 16); r < BH; r++) for (let c = 0; c < BW; c++) {
+        if (!dirty[r * BW + c]) continue;
+        let e = c; while (e + 1 < BW && dirty[r * BW + e + 1]) e++;
+        for (let q = c; q <= e; q++) dirty[r * BW + q] = 0;
+        const x0 = c * 16, y0 = r * 16; rects.push(x0, y0, Math.min(w, (e + 1) * 16) - x0, Math.min(h, y0 + 16) - y0); c = e;
       }
       this.first = false;
       this.easing = moved;
-      if (moved) tex.needsUpdate = true;
+      if (moved && !sendRects(renderer, tex, rects)) tex.needsUpdate = true;
     } };
 }
 
@@ -244,6 +265,11 @@ async function start(G, canvas, opt = {}) {
   // (the ground's textures are painted in a worker meanwhile; the map build takes a moment: let the page draw the
   // 2D view's frame first)
   const layers = groundLayers(themeOf(G.theme), 1);
+  // (the theme's trees and rocks begin now, in their workers, beside the ground's: they were begun only once the ground
+  // was up, and on a first visit their painting is the longest part of the loading; more() waits for them)
+  const envFP = { k: 0 };
+  const envP = envPrepare(themeOf(G.theme), { renderer: stage.renderer, lods: [1, 2], workers: 3, maxTex: { high: 1024, medium: 512, low: 256 }[stage.tierName] || 512, onProgress: (k) => { envFP.k = k; if (S && S.G === G) S.load.fP = k * 0.9; } })
+    .catch((e) => { console.warn('3D view: environment prepare', e); return null; });
   await new Promise((r) => setTimeout(r, 0));
   const t0 = performance.now();
   const extra = { tracks: co && co.tracks, roads: co && co.roads, overlay: ovU };
@@ -254,7 +280,7 @@ async function start(G, canvas, opt = {}) {
   if (G !== S0) { stage.dispose(); return; }
   const terrain = makeTerrain(stage, map, Object.assign({ pre }, extra));
   const t1 = performance.now();
-  setRenderer(stage.renderer);
+  setRenderer(stage.renderer); bloomRenderer(stage.renderer);
   const scenery = makeScenery(stage, terrain, map, { blocked: (x, y) => !!(G.blocked && G.blocked[y * G.w + x]) });
   cam.setGround(terrain.heightAt, terrain.hMin, terrain.hMax);
   const fx = fxMod ? fxMod.makeFx(stage, { heightAt: terrain.heightAt, surfaceAt: (x, z) => fxSurface(x, z), data: GAME_DATA }) : null;
@@ -278,8 +304,10 @@ async function start(G, canvas, opt = {}) {
   if (G !== S0) { for (const o of [overlay, actors, fx, scenery, terrain]) if (o && o.dispose) o.dispose(); stage.dispose(); return; }
   const buildMs = performance.now() - t0;
   S = { G, canvas, stage, cam, terrain, scenery, actors, fx, overlay, fog, quality: want, tod: null, gy: null, bloomVer: -1, ready: readyOf(G),
-    probe: want === 'auto' ? newProbe() : null, times: [], buildMs, t0, last: performance.now(), load: { props: false, nM: 0, dM: 0, fP: 0 } };
+    probe: want === 'auto' ? newProbe() : null, times: [], buildMs, t0, last: performance.now(), load: { props: false, nM: 0, dM: 0, fP: envFP.k * 0.9 }, envP };
   overlay.hasModel = (k) => !actors.kinds || actors.kinds.has(k);
+  // [n-fx] the pools of light on the ground at dusk and night (nightglow.js; ?nightglow=0: none, to measure them)
+  if (!/[?&]nightglow=0\b/.test(location.search) && terrain.setNightGlow) { S.nightGlow = makeNightGlow(G.w, G.h, { heightAt: terrain.heightAt }); terrain.setNightGlow(S.nightGlow.tex); }
   if (HITCH) { HITCH.attach(S); Promise.all([import('./gpumem.js'), import('./rig.js')]).then(([gm, RIG]) => HITCH.modules({ gpuMemory: gm.gpuMemory, RIG, bakery: bakeryMod })); }
   stage.onTier.push((n, TT) => onTier(S, n, TT));
   S.gameT = 0; S.lastTick = G.tick; S.tickAt = performance.now();
@@ -314,10 +342,15 @@ async function more(s, t1) {
   // the theme's trees, rocks and their textures made ready in the environment's workers (or taken from the browser's
   // cache or view3d/env/baked/), so prebuild only has to look them up
   preload();
-  const envSt = await envPrepare(themeOf(G.theme), { renderer: stage.renderer, lods: [1, 2], workers: 3, maxTex: { high: 1024, medium: 512, low: 256 }[stage.tierName] || 512, onProgress: (k) => { load.fP = k * 0.9; } }).catch((e) => { console.warn('3D view: environment prepare', e); return null; });
+  const envSt = await s.envP;
   if (!live()) return;
   if (envSt) console.info('3D view: environment props ready in ' + (envSt.ms.total | 0) + ' ms (painted ' + envSt.painted + ', baked ' + envSt.baked + ', from cache ' + envSt.fromCache + ', from files ' + envSt.fromFiles + ', ' + envSt.workers + ' workers)');
+  const tPb = performance.now();
   await scenery.prebuild((f) => { load.fP = 0.9 + 0.1 * f; });
+  s.prebuildMs = performance.now() - tPb;
+  if (!live()) return;
+  // (the clock already running, warmNow: the props' programs a few a frame, out of sight, before any is shown)
+  if (s.load.early) await warmPartsLate(s);
   if (!live()) return;
   load.props = true; load.fP = 1; scenery.setTier(stage.T);
   const t2 = performance.now();
@@ -333,11 +366,13 @@ async function more(s, t1) {
   await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
   if (!live()) return;
   const t4 = performance.now();
-  const w = await warmUp(s);
+  // (after the cap, warmNow, the clock has started: what came since is warmed a kind a frame, out of sight, not in one
+  // frame that holds the battle)
+  const w = s.load.early ? await warmLate(s, s.load.early) : await warmUp(s);
   load.warming = false;
   if (!live()) return;
   load.done = true; s.buildMs = performance.now() - s.t0;
-  console.info(`3D view: everything loaded in ${s.buildMs | 0} ms (props ${(t2 - t1) | 0}, models ${(t3 - t1) | 0} (${bakeSrc()}), detail layers ${(t4 - t3) | 0}, warm-up ${w.ms | 0} ms: ${w.programs} programs compiled, ${w.total} in all, detail arrays' ${w.freed | 0} MB let go on the page); ${scenery.nTrees} trees`);
+  console.info(`3D view: everything loaded in ${s.buildMs | 0} ms (props ${(t2 - t1) | 0} of which their build ${s.prebuildMs | 0}, models ${(t3 - t1) | 0} (${bakeSrc()}), detail layers ${(t4 - t3) | 0}, warm-up ${w.ms | 0} ms: ${w.programs} programs compiled, ${w.total} in all, detail arrays' ${w.freed | 0} MB let go on the page); ${scenery.nTrees} trees`);
   s.ready.done();
 }
 
@@ -357,21 +392,25 @@ const DETAIL_WAIT = 20000;
 let RIGM = null;
 import('./rig.js').then((m) => { RIGM = m; }).catch(() => {});
 function detailIn() { return !RIGM || !RIGM.detailReady || RIGM.detailReady(); }
+// the props' materials, each once as an instanced and as a plain (merged) mesh at (x, y, z): a group to add to the scene
+function warmParts(x, y, z) {
+  const tmp = new THREE.Group(), seen = new Set(), m4 = new THREE.Matrix4().makeTranslation(x, y, z);
+  for (const part of builtParts()) {
+    if (!part || !part.material || !part.geometry) continue;
+    const ca = part.geometry.attributes.color, k = part.material.uuid + '|' + (part.depthMaterial ? part.depthMaterial.uuid : '') + '|' + (ca ? ca.itemSize : 0);
+    if (seen.has(k)) continue;
+    seen.add(k);
+    const im = dress(new THREE.InstancedMesh(part.geometry, part.material, 1), part); im.setMatrixAt(0, m4);
+    const pm = dress(new THREE.Mesh(part.geometry, part.material), part); pm.position.set(x, y, z);
+    for (const o of [im, pm]) { o.castShadow = true; o.frustumCulled = false; tmp.add(o); }
+  }
+  return tmp;
+}
 function warmUp(s) {
   return new Promise((res) => {
     const { stage, actors, terrain, cam } = s, scene = stage.scene, r = stage.renderer, t0 = performance.now(), p0 = (r.info.programs || []).length;
     const x = cam.st.tx, z = cam.st.tz, y = terrain.heightAt(x, z);
-    // the props' materials, each once as an instanced and as a plain (merged) mesh at the camera's aim
-    const tmp = new THREE.Group(), seen = new Set(), m4 = new THREE.Matrix4().makeTranslation(x, y, z);
-    for (const part of builtParts()) {
-      if (!part || !part.material || !part.geometry) continue;
-      const ca = part.geometry.attributes.color, k = part.material.uuid + '|' + (part.depthMaterial ? part.depthMaterial.uuid : '') + '|' + (ca ? ca.itemSize : 0);
-      if (seen.has(k)) continue;
-      seen.add(k);
-      const im = dress(new THREE.InstancedMesh(part.geometry, part.material, 1), part); im.setMatrixAt(0, m4);
-      const pm = dress(new THREE.Mesh(part.geometry, part.material), part); pm.position.set(x, y, z);
-      for (const o of [im, pm]) { o.castShadow = true; o.frustumCulled = false; tmp.add(o); }
-    }
+    const tmp = warmParts(x, y, z);
     scene.add(tmp);
     if (actors.warm) actors.warm(x, y, z);
     if (s.overlay && s.overlay.warm) s.overlay.warm();
@@ -400,6 +439,79 @@ function warmUp(s) {
 // a program made is kept for the battle: three.js destroys one when the last material using it is disposed, and a
 // material made again later (a refilled effects buffer, a pass rebuilt) then compiled it anew
 function pinPrograms(r) { for (const p of r.info.programs || []) if (!p.__pinned) { p.__pinned = true; p.usedTimes++; } }
+// ==== quality change: the warm-up in steps (n-quad) ====
+// A new profile chosen in Settings during a battle needs its programs (shadows on or off, alpha-to-coverage, the
+// post passes), and three.js compiles each one synchronously on the page's thread: in one frame, as at loading, that
+// held the page 2 s on a quiet machine and 32 s on a busy one, the veil frozen and the game deaf. Here the frames go
+// on: each draws only a few groups of things (by material: what selects a program) with everything else hidden, so
+// each compiles a few programs, and the veil counts them; the number of groups a frame takes follows how long the last
+// frame took (one at a time when a program takes long). A last frame with everything shown catches any program a
+// combination asks for (one frame, as warmUp, but by then all is compiled). A newer choice (Cancel on the veil puts
+// the old quality back, whose programs are kept: pinPrograms) supersedes one under way.
+let warmGen = 0;
+function warmStaged(s, onStep) {
+  if (s.warmStop) s.warmStop();
+  const gen = ++warmGen;
+  return new Promise((res) => {
+    const { stage, actors, terrain, cam } = s, scene = stage.scene, r = stage.renderer, t0 = performance.now(), progs = () => (r.info.programs || []).length, p0 = progs();
+    const x = cam.st.tx, z = cam.st.tz, y = terrain.heightAt(x, z);
+    const tmp = warmParts(x, y, z);
+    scene.add(tmp);
+    if (s.overlay && s.overlay.warm) s.overlay.warm();
+    const drawable = (o) => o.isMesh || o.isPoints || o.isLine || o.isSprite;
+    // the groups, made at the first staged frame (the actors' warm instances are in the scene by then)
+    let groups = null, gi = 0, per = 1, last = false, fT = 0;
+    const key = (o) => (Array.isArray(o.material) ? o.material.map((m) => m.uuid).join(',') : o.material ? o.material.uuid : '') + '|' + (o.isInstancedMesh ? 'i' : o.isBatchedMesh ? 'b' : '') + (o.castShadow ? 'c' : '') + (o.customDepthMaterial ? o.customDepthMaterial.uuid : '');
+    let over = false;
+    const finish = (cancelled) => {
+      if (over) return; over = true;
+      if (s.warmStop === stop) { s.warmStop = null; s.preRender = null; s.postRender = null; }
+      if (cancelled && actors.warm) actors.warm(null);
+      scene.remove(tmp);
+      for (const o of tmp.children) if (o.isInstancedMesh) o.dispose();
+      if (!cancelled) pinPrograms(r);
+      res({ ms: performance.now() - t0, programs: progs() - p0, total: progs(), cancelled });
+    };
+    const stop = () => finish(true);
+    s.warmStop = stop;
+    const arm = () => {
+      if (actors.warm) actors.warm(x, y, z);          // (one instance of every kind, in every role, in the next frame)
+      let shown = [], culled = [];
+      s.preRender = () => {
+        if (gen !== warmGen) return;
+        if (!groups) {
+          const by = new Map();
+          scene.traverse((o) => { if (!drawable(o)) return; const k = key(o); let g = by.get(k); if (!g) by.set(k, g = []); g.push(o); });
+          groups = [...by.values()];
+        }
+        const on = new Set(); if (!last) for (let k = gi; k < Math.min(groups.length, gi + per); k++) for (const o of groups[k]) on.add(o);
+        scene.traverse((o) => {
+          const v = last || !drawable(o) || on.has(o);
+          if (o.visible !== v) { shown.push([o, o.visible]); o.visible = v; }
+          if (v && o.frustumCulled) { culled.push(o); o.frustumCulled = false; }
+        });
+        fT = performance.now();
+      };
+      s.postRender = () => {
+        const ms = performance.now() - fT;
+        for (const [o, v] of shown) o.visible = v;
+        for (const o of culled) o.frustumCulled = true;
+        shown = []; culled = [];
+        if (gen !== warmGen) { finish(true); return; }
+        if (last) { finish(false); return; }
+        gi += per;
+        // (about 50 ms a frame: more groups while they come cheap, down to one when a program is slow. [qa8] Was a
+        // tenth of a second with doubling under 40 ms: frames of 200 to 390 ms in a change on FB at 1280x720, as a
+        // doubled step met a run of new programs)
+        per = ms > 60 ? Math.max(1, per >> 1) : ms < 20 ? Math.min(64, per * 2) : per;
+        if (gi >= groups.length) last = true;
+        if (onStep) onStep(Math.min(gi, groups.length), groups.length, progs() - p0);
+        arm();
+      };
+    };
+    arm();
+  });
+}
 // a promise per game, settled by more() once everything is in and warm
 function readyOf(G) { let done; const p = new Promise((r) => { done = r; }); return { p, done, G }; }
 // The loading screen's cap reached with models still coming (a slow or busy machine): what is in is warmed now, so the
@@ -407,10 +519,49 @@ function readyOf(G) { let done; const p = new Promise((r) => { done = r; }); ret
 // warm-up, more() goes on). Resolves at once when the view is ready or no warm-up can run.
 async function warmNow() {
   const s = S;
-  if (!s || s.load.done || s.load.warming || !s.load.props) return false;
+  // (what is in, even before the props: a busy machine's loading can pass the cap with the props still painting, and
+  // the battle then opened with nothing warmed; the props and the models that come later are warmed in steps, more())
+  if (!s || s.load.done || s.load.warming) return false;
   s.load.warming = true;
-  try { await warmUp(s); } finally { s.load.warming = false; }
+  try { await warmUp(s); s.load.early = new Set(s.actors.kinds ? s.actors.kinds.keys() : []); } finally { s.load.warming = false; }
   return true;
+}
+// The props' materials after warmNow (the battle under way), as warmUp shows them (warmParts), under the ground where
+// nothing shows, a group of a material or two a frame: three.js compiles a program at an object's first draw, so each
+// frame compiles a few, not all in one
+async function warmPartsLate(s) {
+  const { stage, cam } = s, scene = stage.scene;
+  const tmp = warmParts(cam.st.tx, -1e4, cam.st.tz), by = new Map();
+  for (const o of tmp.children) { const k = o.material.uuid; if (!by.has(k)) by.set(k, []); by.get(k).push(o); o.visible = false; }
+  scene.add(tmp);
+  const nextFrame = () => new Promise((res) => requestAnimationFrame(() => res()));
+  let prev = null;
+  for (const g of by.values()) {
+    if (S !== s) break;
+    if (prev) for (const o of prev) o.visible = false;
+    for (const o of g) o.visible = true;
+    prev = g;
+    await nextFrame(); await nextFrame();
+  }
+  scene.remove(tmp);
+  for (const o of tmp.children) if (o.isInstancedMesh) o.dispose();
+  pinPrograms(stage.renderer);
+}
+// The models that came after warmNow (the battle under way): each kind drawn once in every role and level of detail,
+// under the ground where nothing shows, one kind a frame, so its programs (most kinds need none new: they share the
+// rig's) are compiled a few at a time instead of all in one frame when more() finishes
+async function warmLate(s, before) {
+  const { actors, stage, cam } = s, r = stage.renderer, t0 = performance.now(), progs = () => (r.info.programs || []).length, p0 = progs();
+  const late = actors.kinds ? [...actors.kinds.keys()].filter((k) => !before.has(k)) : [];
+  const nextFrame = () => new Promise((res) => requestAnimationFrame(() => res()));
+  for (const k of late) {
+    if (S !== s) break;
+    actors.warm(cam.st.tx, -1e4, cam.st.tz, new Set([k]));
+    await nextFrame(); await nextFrame();
+  }
+  pinPrograms(r);
+  const freed = RIGM && RIGM.releaseDetail ? RIGM.releaseDetail() : 0;
+  return { ms: performance.now() - t0, programs: progs() - p0, total: progs(), freed };
 }
 // V3.prepare (see the header): what the page's loading gate waits for
 async function prepare(kinds, onProgress) {
@@ -439,7 +590,7 @@ function stop() {
   msgStyle(false);
   if (!S) return;
   const s = S; S = null;
-  for (const k of ['overlay', 'actors', 'fx', 'scenery', 'terrain']) if (s[k] && s[k].dispose) s[k].dispose();
+  for (const k of ['overlay', 'actors', 'fx', 'scenery', 'terrain', 'nightGlow']) if (s[k] && s[k].dispose) s[k].dispose();
   s.stage.dispose();
 }
 function resize() {
@@ -499,7 +650,7 @@ function frame(now, dt) {
   S.gameT += gdt;
   ENV.uTime.value = now / 1000; ENV.uNight.value = st.night.value;
   syncCam(dt);
-  if (G.vis) S.fog.update(G, dt);
+  if (G.vis) S.fog.update(G, dt, st.renderer);
   if (G.bloomVer !== S.bloomVer) { S.bloomVer = G.bloomVer; if (G.bloom) { S.terrain.setBloom(G.bloom); S.scenery.setBloom(G.bloom); } }
   const ents = visibleEnts(G);
   // the Bloom's veins grow from the buildings that spread it (terrain.js / bloom.js), and its tiles ease in and out
@@ -513,6 +664,7 @@ function frame(now, dt) {
   { let key = 0, n = 0; for (const e of ents) if (e.isBld) { key = (key * 31 + e.id * 7 + (e.w | 0)) | 0; n++; }
     if (key !== S.wearKey || n !== S.wearN) { S.wearKey = key; S.wearN = n;
       S.terrain.setWear(ents.filter((e) => e.isBld).map((e) => { const x = e.x / T, z = e.y / T, r = (e.w || 2) / 2; return [x - r, z - r, x + r, z + r]; })); } }
+  if (S.nightGlow && st.night.value > 0.05) S.nightGlow.update(ents, S.actors, now);   // [n-fx]
   for (const e of ents) aimFields(e);
   dropped(ents, now);
   UNITS.length = 0; for (const e of ents) if (!e.isRes) UNITS.push(e);
@@ -540,6 +692,7 @@ function frame(now, dt) {
   cam.camera.position.add(shake);
   const r0 = performance.now(), tq = S.probe ? gpuTimerBegin() : null;
   if (S.preRender) S.preRender();
+  if (st.setHaze) st.setHaze(cloakHazes(G), now / 1000);   // [cloak haze]
   st.render();
   if (S.postRender) S.postRender();
   if (S.probe) { S.probe.last = performance.now() - r0; if (tq) gpuTimerEnd(tq, S.probe.last); }
@@ -701,9 +854,37 @@ function toScreen(x, y) {
 // corner. Zoomed in that changes nothing (OFF_MAX is larger); zoomed out the camera goes that much farther past.
 const OFF_MAX = 0.22, OFF_RAMP = 0.5, GRID_X = 16, GRID_Y = 10, BASE_IN = 10;
 let held = null, offLim = OFF_MAX;                   // (the last allowed aim, [x, z] tiles; the limit last used)
-function clampCam() {
+function clampCam(soft = 0) {
   if (!S) return false;
   syncCam();
+  const want = [S.cam.st.tx, S.cam.st.tz], to = allowedAim(want, held, soft);
+  held = to;
+  if (to === want) return true;
+  const G = S.G, z = G.cam.z, hud = typeof hudPx === 'function' ? hudPx() : 0;
+  G.cam.x = to[0] * T - innerWidth / 2 / z; G.cam.y = to[1] * T - (innerHeight - hud) / 2 / z;
+  return true;
+}
+// [qa8] A wheel zoom holds the ground under the cursor, and near an edge the limit above changes with the zoom (the
+// BASE_IN share), so clamping every frame of the zoom's easing pulled the camera by up to 70 px. game.js asks once a
+// wheel step where the zoom will end: the aim that keeps the cursor's ground at the target zoom, and how far the
+// target zoom's own limit moves it (zoomPlan: [dx, dz] tiles, zero when it is allowed). The easing then holds the
+// ground and adds that correction in step with the zoom (so a forbidden anchor is given up smoothly, never as a jump),
+// and the limit is applied softly (clampCam(soft)) until the camera has settled.
+function zoomPlan(g, mx, my, zTo) {
+  if (!S || !g) return [0, 0];
+  const G = S.G, c0 = { x: G.cam.x, y: G.cam.y, z: G.cam.z }, hud = typeof hudPx === 'function' ? hudPx() : 0;
+  syncCam();
+  const ox = G.cam.x + innerWidth / 2 / G.cam.z, oy = G.cam.y + (innerHeight - hud) / 2 / G.cam.z;
+  G.cam.z = zTo; G.cam.x = ox - innerWidth / 2 / zTo; G.cam.y = oy - (innerHeight - hud) / 2 / zTo;
+  dragTo(g, mx, my);
+  syncCam();
+  const want = [S.cam.st.tx, S.cam.st.tz], to = allowedAim(want, held, 0);
+  G.cam.x = c0.x; G.cam.y = c0.y; G.cam.z = c0.z; syncCam();
+  return [to[0] - want[0], to[1] - want[1]];
+}
+// the allowed aim nearest the wanted one (from the camera's zoom, pitch and yaw as they stand), the same array if it is
+// allowed; soft: that much more share past the edge is let be (while a zoom settles)
+function allowedAim(want, from, soft) {
   const G = S.G, c = S.cam, st = c.st, W = st.W, PH = st.H - st.hud, ty = st.ty;
   const off = [];
   for (let j = 0; j < GRID_Y; j++) for (let i = 0; i < GRID_X; i++) {
@@ -724,7 +905,7 @@ function clampCam() {
     return o / n;
   };
   const mx = mw / 2, mz = mh / 2, bx = Math.min(BASE_IN, mx), bz = Math.min(BASE_IN, mz);
-  const lim = offLim = Math.max(OFF_MAX, share(mx, mz) + 0.02, share(bx, bz) + 0.005, share(mw - bx, bz) + 0.005, share(bx, mh - bz) + 0.005, share(mw - bx, mh - bz) + 0.005);
+  const lim = offLim = Math.max(OFF_MAX, share(mx, mz) + 0.02, share(bx, bz) + 0.005, share(mw - bx, bz) + 0.005, share(bx, mh - bz) + 0.005, share(mw - bx, mh - bz) + 0.005) + soft;
   const ok = (x, z) => share(x, z) <= lim;
   // the farthest point from a (allowed) toward b that is still allowed
   const reach = (a, b) => {
@@ -733,14 +914,13 @@ function clampCam() {
     for (let i = 0; i < 16; i++) { const m = (lo + hi) / 2; if (ok(a[0] + (b[0] - a[0]) * m, a[1] + (b[1] - a[1]) * m)) lo = m; else hi = m; }
     return [a[0] + (b[0] - a[0]) * lo, a[1] + (b[1] - a[1]) * lo];
   };
-  const want = [st.tx, st.tz];
   let to;
   if (ok(want[0], want[1])) to = want;
   else {
     // from the last allowed aim (or the map's middle) toward the wanted one, then along the rim: what is left of the
     // move less its part straight outward (the rim's way from the share's slope there), brought back onto the rim
     // from just inside it; a few rounds of that reach the nearest point after a long jump (a minimap click)
-    let x = reach(held && ok(held[0], held[1]) ? held : [mx, mz], want);
+    let x = reach(from && ok(from[0], from[1]) ? from : [mx, mz], want);
     for (let it = 0; it < 8; it++) {
       const e = 0.2, gx = share(x[0] + e, x[1]) - share(x[0] - e, x[1]), gz = share(x[0], x[1] + e) - share(x[0], x[1] - e), gl = Math.hypot(gx, gz);
       if (gl < 1e-9) break;
@@ -755,11 +935,7 @@ function clampCam() {
     }
     to = x;
   }
-  held = to;
-  if (to === want) return true;
-  const z = G.cam.z, hud = typeof hudPx === 'function' ? hudPx() : 0;
-  G.cam.x = to[0] * T - innerWidth / 2 / z; G.cam.y = to[1] * T - (innerHeight - hud) / 2 / z;
-  return true;
+  return to;
 }
 // the share of the play area that shows ground past the map's edge, as the limits count it (dev/camera3d.js)
 function offShare() {
@@ -822,6 +998,34 @@ function pickEnt(wx, wy, ok) {
   return best;
 }
 const P = [0, 0, 0];
+// [cloak haze] An enemy's cloaked unit that no detector of ours reveals, standing on ground we see, is drawn as a faint
+// heat haze only (stage.setHaze): a player who watches closely sees something pass, never what or whose. Only where
+// it is and how tall its kind stands are read: no outline, colour, bar, selection or minimap mark (entVisible stays
+// false for it, so picking, the minimap and the actors never see it). Not a burrowed unit (bit 18: under the ground)
+// nor a building (a Landmine). At most 8, the nearest the middle of the view first.
+const HAZES = [], HZM = new Map();
+function cloakHazes(G) {
+  HAZES.length = 0;
+  for (const e of G.ents.values()) {
+    if (e.isBld || e.isRes || !(e.fl & (1 << 16)) || (e.fl & (1 << 18)) || isAlly(e.owner) || (e.det & (1 << G.me))) continue;
+    if (!isVisible(e.x, e.y)) continue;
+    const x = e.x / T, z = e.y / T, gy = S.terrain.heightAt(x, z) + (e.air ? AIR_ALT : 0), h = topOf(e) * 1.1;
+    const p = S.cam.project(x, gy + h * 0.5, z, P);
+    if (p[2] >= 1 || p[0] < -60 || p[1] < -60 || p[0] > innerWidth + 60 || p[1] > innerHeight + 60) continue;
+    const q = S.cam.project(x, gy + h, z, P2);
+    // (how fast it moves, eased over a quarter second: standing, the haze is fainter than on the move, as heat over a
+    // road shows most where something passes. Sent in the phase's slot: phase + 8 x the strength in hundredths)
+    const now = performance.now(), m = HZM.get(e.id) || { x: e.x, y: e.y, t: now, v: 0 };
+    const ddt = Math.max(1, now - m.t), inst = Math.hypot(e.x - m.x, e.y - m.y) / ddt * 1000;
+    m.v += (Math.min(inst, 200) - m.v) * (1 - Math.exp(-ddt / 250)); m.x = e.x; m.y = e.y; m.t = now; m.seen = now; HZM.set(e.id, m);
+    const k = 0.45 + 0.55 * Math.min(1, m.v / 45);
+    HAZES.push([p[0], p[1], Math.max(14, Math.abs(p[1] - q[1]) * 1.35), (e.id % 17) * 0.37 + 8 * Math.round(k * 100)]);
+  }
+  if (HZM.size > 64) for (const [id, m] of HZM) if (performance.now() - m.seen > 5000) HZM.delete(id);
+  if (HAZES.length > 8) { const cx = innerWidth / 2, cy = innerHeight / 2; HAZES.sort((a, b) => Math.hypot(a[0] - cx, a[1] - cy) - Math.hypot(b[0] - cx, b[1] - cy)); }
+  return HAZES;
+}
+const P2 = [0, 0, 0];
 function screenAt(e) { const x = e.x / T, z = e.y / T; return S.cam.project(x, S.terrain.heightAt(x, z) + topOf(e) * 0.5, z, P); }
 function inScreenBox(e, d, pad) {
   if (!S) return false;
@@ -848,27 +1052,49 @@ function fields(fd) { if (S && S.fx && S.fx.fields) S.fx.fields(fd); }
 function setQuality(q) {
   if (!S) return;
   const s = S, name = q === 'auto' ? 'high' : q;
+  const was = s.quality;
   s.quality = q;
   s.probe = q === 'auto' ? newProbe() : null;
-  if (s.stage.profile && s.stage.profile.name === name) { s.stage.setTier(name); s.W = 0; resize(); return; }
-  applyingVeil(true);
-  // (two frames for the veil to be shown before the page's thread is held)
-  requestAnimationFrame(() => requestAnimationFrame(() => {
-    if (S !== s) { applyingVeil(false); return; }
-    s.reprofile = true; s.stage.fixProfile(name); s.reprofile = false;
-    s.stage.detailTier = s.stage.tierName;
-    s.W = 0; resize();
-    if (!s.load.done) { applyingVeil(false); return; }       // (still loading: the warm-up at its end covers it)
-    warmUp(s).then((w) => { console.info(`3D view: quality ${q}: ${w.programs} programs compiled in ${w.ms | 0} ms`); applyingVeil(false); });
-  }));
+  if (s.stage.profile && s.stage.profile.name === name) {
+    // (back to the profile in place: a change under way is called off, its veil taken down)
+    if (s.applying) { if (s.warmStop) s.warmStop(); s.applying = null; applyingVeil(false); }
+    s.stage.setTier(name); s.W = 0; resize(); return;
+  }
+  // (the quality to go back to on Cancel: the one before the first of a run of changes)
+  const back = s.applying ? s.applying.back : was;
+  s.applying = { back };
+  s.reprofile = true; s.stage.fixProfile(name); s.reprofile = false;
+  // [qa8] the detail layers keep their size (High 512, else 256: actors.js detailSize) for the rest of the battle,
+  // as the automatic steps do: at a new size every layer is made anew and the arrays go up whole, 186 MB in one
+  // frame of 480 ms on the way back to High (49 MB, 120 ms, to Medium), with seconds of 100-180 ms frames refilling
+  // the layers. The size costs graphics memory, not looks at the game camera; the next battle loads at the new one.
+  const detailTier = s.stage.detailTier;
+  s.W = 0; resize();
+  if (!s.load.done) { s.stage.detailTier = detailTier; s.applying = null; applyingVeil(false); return; }       // (still loading: the warm-up at its end covers it)
+  applyingVeil(true, back);
+  const a = s.applying;
+  warmStaged(s, (i, n, p) => applyingVeil(true, back, i / n, p)).then((w) => {
+    if (w.cancelled) return;
+    s.stage.detailTier = detailTier;
+    console.info(`3D view: quality ${q}: ${w.programs} programs compiled in ${w.ms | 0} ms`);
+    if (s.applying === a) { s.applying = null; applyingVeil(false); }
+  });
 }
-function applyingVeil(on) {
+// the veil over the picture while a quality change compiles (the picture under it shows a few things at a time), with
+// how far it is and a Cancel that puts the quality before back (game.js's setting too: V3B.setQuality)
+function applyingVeil(on, back, f = 0, programs = 0) {
   let v = document.getElementById('v3d-applying');
   if (on && !v) {
-    v = document.createElement('div'); v.id = 'v3d-applying'; v.textContent = 'Applying quality…';
-    v.style.cssText = 'position:fixed;inset:0;display:flex;align-items:center;justify-content:center;z-index:50;background:rgba(10,8,6,0.55);color:#f3dc9a;font:600 20px "Alegreya Sans",system-ui,sans-serif;pointer-events:none';
+    v = document.createElement('div'); v.id = 'v3d-applying';
+    v.style.cssText = 'position:fixed;inset:0;display:flex;flex-direction:column;gap:14px;align-items:center;justify-content:center;z-index:50;background:rgba(10,8,6,0.92);color:#f3dc9a;font:600 20px "Alegreya Sans",system-ui,sans-serif;pointer-events:none';
+    v.innerHTML = '<div class="t">Applying quality…</div><div style="width:260px;height:6px;border:1px solid rgba(201,162,90,0.6);border-radius:3px"><div class="b" style="height:100%;width:0;background:#c9a25a"></div></div>'
+      + '<button type="button" style="pointer-events:auto;font:600 15px inherit;font-family:inherit;padding:4px 16px;color:#f3dc9a;background:rgba(40,30,18,0.9);border:1px solid rgba(201,162,90,0.7);border-radius:3px;cursor:pointer">Cancel</button>';
     document.body.appendChild(v);
-  } else if (!on && v) v.remove();
+  } else if (!on && v) { v.remove(); return; }
+  if (!v) return;
+  if (back) v.querySelector('button').onclick = () => { if (typeof V3B !== 'undefined' && V3B.setQuality) V3B.setQuality(back); else setQuality(back); };
+  v.querySelector('.t').textContent = 'Applying quality… ' + Math.round(f * 100) + '%' + (programs ? ' (' + programs + ' shaders)' : '');
+  v.querySelector('.b').style.width = Math.round(f * 100) + '%';
 }
 
 function tier() { return S ? S.stage.tierName : null; }
@@ -901,7 +1127,7 @@ function timing() {
 }
 // a building's Bloom reach (tiles) from the data, or 0
 const BLOOM_R = (kind) => { const D = globalThis.GAME_DATA, b = D && D.buildings && D.buildings[kind]; return (b && b.bloom) || 0; };
-export const V3 = { start, stop, frame, prepare, warmNow, toWorld, toScreen, clampCam, offShare, offLim: () => offLim, grab, dragTo, axes: () => (S ? S.cam.axes() : null),
+export const V3 = { start, stop, frame, prepare, warmNow, toWorld, toScreen, clampCam, zoomPlan, offShare, offLim: () => offLim, grab, dragTo, axes: () => (S ? S.cam.axes() : null),
   // turning the view (game.js Alt+drag: pixels dragged, right and down; Alt+Backspace, the compass), and where it stands (degrees)
   turn: (dx, dy) => { if (S) S.cam.turn(dx * TURN_DEG, dy * TURN_DEG); }, resetTurn: () => { if (S) S.cam.resetTurn(); }, setView: (yaw, pitch) => { if (S) S.cam.setView(yaw, pitch); },
   view: () => (S ? { yaw: S.cam.st.yaw * 180 / Math.PI, pitch: S.cam.st.pitch * 180 / Math.PI, yawT: S.cam.st.yawT * 180 / Math.PI, pitchT: S.cam.st.pitchT * 180 / Math.PI, turned: S.cam.turned() } : null), pickEnt, inScreenBox, onScreen, screenAt: (e) => (S ? [...screenAt(e)] : null), minimapFrame, event, fields, setQuality, tier, timing, opening, get S() { return S && S.load.done ? S : null; }, loading: () => !!(S && !S.load.done) };   // (V3.S, for the dev tools, once everything is loaded)

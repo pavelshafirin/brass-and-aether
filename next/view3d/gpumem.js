@@ -48,7 +48,7 @@ export function gpuMemory(stage, o = {}) {
   // keeps one GL buffer per attribute object, and the rig's batches share one kind's vertex attributes (and their
   // instance attributes) among the geometries of a LOD's materials
   const geos = new Set(), bufs = new Set();
-  const buf = (a) => { if (!a || bufs.has(a)) return 0; bufs.add(a); const d = a.isInterleavedBufferAttribute ? a.data : a; if (d !== a) { if (bufs.has(d)) return 0; bufs.add(d); } return d.array ? d.array.byteLength : 0; };
+  const buf = (a) => { if (!a || bufs.has(a)) return 0; bufs.add(a); const d = a.isInterleavedBufferAttribute ? a.data : a; if (d !== a) { if (bufs.has(d)) return 0; bufs.add(d); } return d.array ? d.array.byteLength : d.isGLBufferAttribute ? d.count * d.itemSize * d.elementSize : 0; };   // (GL buffers: scenery.js's pools)
   stage.scene.traverse((ob) => {
     if (ob.geometry && !geos.has(ob.geometry)) {
       geos.add(ob.geometry); let b = 0;

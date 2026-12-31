@@ -3,7 +3,7 @@
 // textures named by key), textures as records (tex.js serialTex).
 import { THREE, envMat } from './common.js';
 import { texture } from './tex.js';
-import { vapour } from './resources.js';
+import { vapour, motes } from './resources.js';
 
 const enc = (v) => {
   if (v && v.isTexture) return { $t: v.userData.key };
@@ -46,7 +46,7 @@ export function partsFromSerial(s, snowU) {
     if (p.index) g.setIndex(new THREE.BufferAttribute(p.index, 1));
     if (p.bs) g.boundingSphere = new THREE.Sphere(new THREE.Vector3(p.bs[0], p.bs[1], p.bs[2]), p.bs[3]);
     if (p.bb) g.boundingBox = new THREE.Box3(new THREE.Vector3(p.bb[0], p.bb[1], p.bb[2]), new THREE.Vector3(p.bb[3], p.bb[4], p.bb[5]));
-    const m = p.mat.special === 'vapour' ? vapour() : envMat(p.mat.key, dec(p.mat.p, snowU), dec(p.mat.f, snowU));
+    const m = p.mat.special === 'vapour' ? vapour() : p.mat.special === 'motes' ? motes() : envMat(p.mat.key, dec(p.mat.p, snowU), dec(p.mat.f, snowU));
     if (p.mat.f && p.mat.f.imp) m.shadowSide = THREE.DoubleSide;
     return { geometry: g, material: m, castShadow: p.castShadow, wind: p.wind, depthMaterial: m.userData.depth || null, cutout: p.cutout };
   });

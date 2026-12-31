@@ -209,6 +209,16 @@ export async function makeLife(ctx) {
       if (i === 0 && c.chimney) { const v = c.chimney.clone(); c.root.localToWorld(v); trainSmoke.set(v, c.root.visible ? 1 : 0); } });
     if (!cars[0].root.visible) trainSmoke.set(null, 0);
   });
+  // the engine's headlamp sweeping the track ahead at dusk and night: a long additive fan of light laid on the line in
+  // front of it (moved with the engine each frame; no real light), brightest near the lamp, widening and fading out
+  const beamU = { uI: { value: 0 } };
+  const beam = new THREE.Mesh(new THREE.PlaneGeometry(1, 1, 1, 8).rotateX(-Math.PI / 2).translate(0, 0, 0.5), new THREE.ShaderMaterial({ uniforms: beamU, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, fog: false,
+    vertexShader: `varying vec2 vU; void main(){ vU = vec2(position.x * 2.0, position.z); vec3 p = vec3(position.x * mix(1.0, 3.4, position.z), 0.0, position.z * 11.0); gl_Position = projectionMatrix * modelViewMatrix * vec4(p, 1.0); }`,
+    fragmentShader: `uniform float uI; varying vec2 vU; void main(){ float a = (1.0 - smoothstep(0.35, 1.0, abs(vU.x))) * pow(1.0 - vU.y, 1.6) * smoothstep(0.0, 0.06, vU.y) * uI; if (a < 0.002) discard; gl_FragColor = vec4(vec3(1.0, 0.8, 0.5) * a, a); }` }));
+  beam.frustumCulled = false; beam.renderOrder = 1; beam.visible = false; scene.add(beam);
+  jobs.push(() => { const e = cars[0].root; beam.visible = e.visible && beamU.uI.value > 0.01; if (!beam.visible) return;
+    beam.position.copy(e.position); beam.position.y -= 0.12; beam.rotation.set(e.rotation.x * 0.5, e.rotation.y, 0); beam.translateZ(cars[0].len * 0.45); });
+  train.beamU = beamU;
   ctx.train = train; ctx.trainCars = cars;
   // a second airship on passage, crossing the vale high from the south-west to the north-east and round again
   // (on a great round of its own, high, crossing the vale from the south-west to the north-east and coming back far
@@ -223,6 +233,7 @@ export async function makeLife(ctx) {
   return {
     actors, walkers, wolves, engs, squad, tend, foundry, grove, well, flyer, cars, shrine, shrooms, behemoth, way,
     update(t, L) {
+      train.beamU.uI.value = Math.max(0, L.night - 0.3) * 0.5;
       for (const j of jobs) j(t);
       for (const a of actors) if (a.root.visible) a.update(t, Object.assign({ night: L.night, active: 1 }, a.st));
     },

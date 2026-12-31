@@ -43,11 +43,11 @@ const SETTINGS = [
   { sep: 'Battle' },
   { k: 'ba.view', label: 'View', hint: 'Also the \\ key in battle.', opts: [['oblique', 'Oblique'], ['topdown', 'Top-down']], def: 'oblique' },
   { k: 'ba.light', label: 'Lighting', hint: 'Auto steps down after sustained slow frames.', opts: [['auto', 'Auto'], ['full', 'Full'], ['simple', 'Simple'], ['off', 'Off']], def: 'auto' },
-  { k: 'ba.hpbars', label: 'Health bars', hint: 'Hold Alt in battle for every bar.', opts: [['all', 'Always'], ['hurt', 'Hurt or selected']], def: 'hurt' },
+  { k: 'ba.hpbars', label: 'Health bars', hint: 'Hold Alt in battle for every bar.', opts: [['enemy', 'Enemies always'], ['all', 'All always'], ['sel', 'Hurt or selected']], def: 'enemy' },
   { k: 'ba_lock', label: 'Keep cursor inside the game', hint: 'Locks the pointer so edge scrolling works on any screen.', opts: [['1', 'On'], ['0', 'Off']], def: '1' },
   { act: 'fullscreen', label: 'Fullscreen', hint: 'Unlocks every hotkey (Ctrl+number and the like).' },
 ];
-const setting = (k) => { const s = SETTINGS.find((x) => x.k === k); return store.get(k, s ? s.def : null); };
+const setting = (k) => { const s = SETTINGS.find((x) => x.k === k), v = store.get(k, s ? s.def : null); return k === 'ba.hpbars' && v === 'hurt' ? 'enemy' : v; };   // (the old default, 'hurt', is the new default)
 const reducedMotion = () => { const v = setting('ba_reduce'); return v === 'on' || (v === 'auto' && matchMedia('(prefers-reduced-motion: reduce)').matches); };
 
 // ---------------------------------------------------------------------------------------------------------- scene

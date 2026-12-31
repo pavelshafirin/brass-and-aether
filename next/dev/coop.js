@@ -128,7 +128,9 @@ if (o.one) {
       const ch = cp.fork(__filename, pass.concat(["--one", lv, String(seed)]), { stdio: ["ignore", "ignore", "inherit", "ipc"] });
       let got = false;
       ch.on("message", (r) => { got = true; res.push(r); });
-      ch.on("exit", () => { if (!got) res.push({ level: lv, seed, facs: "?", result: "ERROR", destroyed: 0, escaped: 0, bonus: 0, time: "?", secs: 0, outposts: 0, alive: "", supply: "", avg_ms: 0, worst_ms: 0, maxUnits: 0, nan: 0, err: "the game's process died" }); running--; if (next >= jobs.length && !running) done(); else pump(); });
+      // (a child that dies without a result: its stack, if it threw, is on stderr; the exit code and signal say whether it
+      // was killed from outside, e.g. SIGKILL from the out-of-memory killer, rather than failing in the game)
+      ch.on("exit", (code, sig) => { if (!got) res.push({ level: lv, seed, facs: "?", result: "ERROR", destroyed: 0, escaped: 0, bonus: 0, time: "?", secs: 0, outposts: 0, alive: "", supply: "", avg_ms: 0, worst_ms: 0, maxUnits: 0, nan: 0, err: `the game's process died (exit code ${code}, signal ${sig})` }); running--; if (next >= jobs.length && !running) done(); else pump(); });
     }
   };
   pump();

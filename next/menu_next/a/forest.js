@@ -7,6 +7,8 @@
 import * as THREE from 'three';
 import { FAMILIES, ENV, build as envBuild } from '../../view3d/env/index.js';
 import { prepare } from '../../view3d/env/prepare.js';
+// (n-menu-c hook: the Codex's line of sight fades what it leaves out, fade.js)
+import { makeFader, fadeMesh, fadePut, FADE_MIN } from './fade.js';
 import { SITE, riverX, riverW, treeLineX, PATH_V, ROAD, polyDist, inCourtView, courtViewAt, COURT_WAY, COURT_GLADES, COURT_EYES, COURT_VIEW_OPEN, nearCourtLens, inCoopView, inStage, crestX, RAIL } from './layout.js';
 
 const TAU = Math.PI * 2;
@@ -138,19 +140,21 @@ export function makeForest(ctx, stage, o = {}) {
         // the impostor's pictures want mipmaps: without them the far wood shimmers into noise
         if (lod === 2) for (const p of parts) for (const t of [p.material.map, p.material.userData && p.material.userData.nrm]) if (t && t.isTexture && !t.generateMipmaps) { t.generateMipmaps = true; t.minFilter = THREE.LinearMipmapLinearFilter; t.needsUpdate = true; }
         if (lod === 2) for (const p of parts) nearestView(p.material);
-        // each texture sent to the graphics card on its own, a slice of time each
-        for (const p of parts) for (const t of Object.values(p.material).concat(Object.values(p.material.userData || {}))) if (t && t.isTexture && !uploaded.has(t)) { uploaded.add(t); await slice(); stage.renderer.initTexture(t); }
+        // each texture sent to the graphics card on its own, a slice of time each (unless the card is held for the worker
+        // that compiles the kit's programs, stage.hold: main.js warmUp sends them all once it has done)
+        for (const p of parts) for (const t of Object.values(p.material).concat(Object.values(p.material.userData || {}))) if (t && t.isTexture && !uploaded.has(t) && !stage.hold) { uploaded.add(t); await slice(); stage.renderer.initTexture(t); }
         s.levels.push(parts.map((p, pi) => {
           const im = new THREE.InstancedMesh(p.geometry, p.material, s.items.length + (lod === 2 && s.far ? s.far.items.length : 0)); im.name = s.kind + s.v + ':' + lod + ':' + pi;
           im.castShadow = false; im.receiveShadow = true; if (p.depthMaterial) im.customDepthMaterial = p.depthMaterial;
           im.frustumCulled = false; im.userData.noAO = !!p.cutout; im.userData.cast = p.castShadow; im.count = 0; group.add(im);
           if (ctx.patch) ctx.patch(im);
           darken(im.material, s.kind);
+          if (lod < 2) fadeMesh(im);   // (n-menu-c hook, fade.js)
           return im;
         }));
       }
       // a shadow-casting copy of the middle level, for the trees near the camera's target
-      if (s.fam === 'trees') s.cast = s.levels[1].map((im) => { const c = new THREE.InstancedMesh(im.geometry, im.material, s.items.length); c.castShadow = im.userData.cast; c.receiveShadow = true; c.customDepthMaterial = im.customDepthMaterial; c.frustumCulled = false; c.userData.noAO = im.userData.noAO; c.count = 0; group.add(c); return c; });
+      if (s.fam === 'trees') s.cast = s.levels[1].map((im) => { const c = new THREE.InstancedMesh(im.geometry, im.material, s.items.length); c.castShadow = im.userData.cast; c.receiveShadow = true; c.customDepthMaterial = im.customDepthMaterial; c.frustumCulled = false; fadeMesh(c); c.userData.noAO = im.userData.noAO; c.count = 0; group.add(c); return c; });
       s.mats = s.items.map((t) => m4.compose(P.set(t.x, heightAt(t.x, t.z) - 0.12 * t.s, t.z), q.setFromEuler(e3.set(t.lean, t.rot, t.lean * 0.6)), Sv.set(t.s, t.s * (0.92 + (t.s % 0.16)), t.s)).clone());
       s.tri = s.levels.map((ims) => ims.reduce((a, im) => a + (im.geometry.index ? im.geometry.index.count : im.geometry.attributes.position.count) / 3, 0));
       s.ready = true;
@@ -165,12 +169,14 @@ export function makeForest(ctx, stage, o = {}) {
   // kind's shadow was a draw call of its own)
   const SOFT = new Set(['fern', 'flowers', 'mushrooms', 'reeds']);
   let lastKey = '', st = { tris: 0, calls: 0 };
+  const FADER = makeFader();   // (n-menu-c hook, fade.js)
   // (full trees cast shadows only where the camera looks: a set whose nearest full tree is far from the target, beside
   // the camera at the edge of the frame, would add a shadow draw per part for shadows nobody sees well)
   function update(camera, target, t) {
     ENV.uTime.value = t; ENV.uNight.value = stage.look ? stage.look.night : 0.6;
     const cp = camera.position, key = cp.x.toFixed(1) + ',' + cp.y.toFixed(1) + ',' + cp.z.toFixed(1) + ',' + (target ? target.x.toFixed(0) + target.z.toFixed(0) : '') + (cone ? 'c' + cone.c.x.toFixed(1) + cone.c.z.toFixed(1) : '');
-    if (key === lastKey) return; lastKey = key;
+    // (n-menu-c hook: and while anything is still fading, fade.js)
+    if (key === lastKey && !FADER.busy) return; lastKey = key; FADER.begin(); const fnow = t;
     let tris = 0, calls = 0;
     // In a close-up (the Codex) nothing grows between the camera and what it looks at: trees and ferns on that line
     // are left out, so a unit at the forest's edge is seen and not the fern in front of the lens.
@@ -190,18 +196,19 @@ export function makeForest(ctx, stage, o = {}) {
         const d = Math.hypot(cp.x - it.x, cp.y - heightAt(it.x, it.z), cp.z - it.z) / Math.max(1, it.s * 0.8) / (it.elder ? 5 : 1);   // (an elder is six times a tree's size)
         let l = d < L[0] ? 0 : d < L[1] ? 1 : 2;
         if (l === 2 && s.fam !== 'trees') return;              // (ground cover is not drawn far off)
-        if (it.gone || ((it.fam = s.fam) && ((near && inWay(it)) || inCone(it)))) return;
-        if (l === 1 && s.cast && target && Math.hypot(it.x - target.x, it.z - target.z) < SHADOW_R) { for (const im of s.cast) im.setMatrixAt(cc.n, s.mats[i]); cc.n++; return; }
+        // (n-menu-c hook: what the line of sight leaves out fades over a quarter of a second, fade.js)
+        if (it.gone) return; it.fam = s.fam; const f = l === 2 ? 1 : FADER.step(it, (near && inWay(it)) || inCone(it), fnow); if (f < FADE_MIN) return;
+        if (l === 1 && s.cast && target && Math.hypot(it.x - target.x, it.z - target.z) < SHADOW_R) { for (const im of s.cast) fadePut(im, cc.n, s.mats[i], f); cc.n++; return; }
         if (l === 0 && target) t0 = Math.min(t0, Math.hypot(it.x - target.x, it.z - target.z));
         if (l === 2) { const tg = s.farTo || s; if (!tg.ready) return; for (const im of tg.levels[2]) im.setMatrixAt(tg.n2, s.mats[i]); tg.n2++; return; }
-        for (const im of s.levels[l]) im.setMatrixAt(cnt[l], s.mats[i]);
+        for (const im of s.levels[l]) fadePut(im, cnt[l], s.mats[i], f);
         cnt[l]++;
       });
       s.levels.forEach((ims, l) => l < 2 && ims.forEach((im) => { im.count = cnt[l]; im.visible = cnt[l] > 0; im.castShadow = l === 0 && im.userData.cast && t0 < 14 && !SOFT.has(s.kind); im.instanceMatrix.needsUpdate = true; if (cnt[l]) { tris += s.tri[l] / ims.length * cnt[l]; calls++; } }));
       if (s.cast) for (const im of s.cast) { im.count = cc.n; im.visible = cc.n > 0; im.instanceMatrix.needsUpdate = true; if (cc.n) { tris += s.tri[1] / s.cast.length * cc.n; calls++; } }
     }
     for (const s of sets.values()) if (s.ready && s.levels[2]) { const n = s.n2; for (const im of s.levels[2]) { im.count = n; im.visible = n > 0; im.castShadow = false; im.instanceMatrix.needsUpdate = true; if (n) { tris += s.tri[2] / s.levels[2].length * n; calls++; } } }
-    st = { tris: Math.round(tris), calls };
+    st = { tris: Math.round(tris), calls }; FADER.end();
   }
   // the land's old list form ([kind, x, z, scale, yaw]) for what grows at the trees' feet (court.js)
   const place = trees.map((t) => [0, t.x, t.z, t.s / 1.6, t.rot]);

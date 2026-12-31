@@ -45,12 +45,6 @@ export const meta = {
   // (MODELS.md idleLong: left alone, it lies down to rest (lieDown: the forequarters first, then the hind), then sleeps;
   // any activity gets it up again (getUp: front first), from its sleep too
   idleLong: [{ after: 30, enter: 'lieDown', loop: 'rest', exit: 'getUp' }, { after: 80, loop: 'sleep', exit: 'getUp', blend: 2, wake: 0.35 }],
-  // 'rider': the howdah archers' draw, 0 at rest to 1 fully drawn (the drawing arm swings back along the line of the shot, about 150 degrees and
-  // the archer leans back a little); the page sets it from the time since the riders last loosed (riderT): ease up to 1
-  // over the draw, snap to 0 at the loose
-  channels: ['rider'],
-  drivers: [{ bone: 'drawL', channel: 'rider', axis: [0, 1, 0], rate: 2.6 }, { bone: 'drawR', channel: 'rider', axis: [0, 1, 0], rate: -2.6 },
-    { bone: 'seatL', channel: 'rider', axis: [0, 0, 1], rate: 0.08 }, { bone: 'seatR', channel: 'rider', axis: [0, 0, 1], rate: -0.08 }],
   id: 'behemoth', name: 'Mossback Behemoth', kind: 'unit', faction: 'court', class: 'large', radius: 1.15, height: 1.6, speed: SPEED,
   stride: QUAD.stride(CL.walk.rig, P), clips,
   // (how far ahead of the centre the blow's head sweep reaches; the stamp's splash covers the rest)
@@ -274,55 +268,23 @@ function girth(K, z, width, mat, lod) {
   K.skin(geom(K, pos, nor, uv, idx), mat, () => ({ body: 1 }), { label: 'behemoth.harness' });
   return rims;
 }
-// A seated archer of the Court (a stand-in until the Court's one-skin people exist, as the Concord's crew figures):
-// plain solids, about 300 triangles, kneeling and looking out to its side, a bow held up in front, hooded and cloaked
-// in the owner's colour. In the model's rest space about its seat bone's head; f: the way it faces (+1 left, -1 right)
-function archer(K, bone, mat, lod) {
-  const T = K.THREE, B = BONE[bone], o = B.head, f = B.tail[0] > o[0] ? 1 : -1, sg = lod <= 0 ? 7 : 5;
-  const P = (dx, dy, dz = 0) => [o[0] + f * dx, o[1] + dy, o[2] + dz];
-  const flat = (g, at) => toCell(g, 'dress', at), TUNIC = [0.25, 0.25], CLOAK = [0.75, 0.25], HOOD = [0.5, 0.62], SKIN = [0.25, 0.88], WOOD = [0.75, 0.88];
-  const put = (g, at, pos, q, scale) => K.mesh(flat(g, at), mat, { bone, space: 'model', pos, q, scale, label: 'behemoth.archers' });
-  const seg = (a, b, r0, r1, at) => { const d = new T.Vector3(b[0] - a[0], b[1] - a[1], b[2] - a[2]), Lg = d.length(); put(new T.CylinderGeometry(r1, r0, Lg, sg, 1, false), at, [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2, (a[2] + b[2]) / 2], new T.Quaternion().setFromUnitVectors(new T.Vector3(0, 1, 0), d.normalize())); };
-  if (lod >= 2) { seg(P(0, 0.02), P(0.005, 0.25), 0.08, 0.035, CLOAK); put(new T.SphereGeometry(0.045, 5, 3), HOOD, P(0.01, 0.29)); return; }
-  put(new T.SphereGeometry(0.085, sg, 4), TUNIC, P(0.03, 0.035), null, [1.15, 0.45, 0.95]);                 // the folded legs
-  seg(P(0, 0.04), P(0.01, 0.22), 0.06, 0.05, TUNIC);                                                       // the body
-  seg(P(-0.005, 0.1), P(0.005, 0.25), 0.075, 0.03, CLOAK);                                                 // the cloak, muted moss
-  put(new T.SphereGeometry(0.04, sg, 5), SKIN, P(0.012, 0.285), null, [0.9, 1, 0.9]);                       // the head
-  put(new T.SphereGeometry(0.047, sg, 5, 0, PI * 2, 0, PI * 0.62), HOOD, P(-0.004, 0.292), new T.Quaternion().setFromEuler(new T.Euler(0, 0, f * 0.35)));
-  seg(P(0.0, 0.2, 0.045), P(0.14, 0.17, 0.03), 0.018, 0.015, TUNIC);                                       // the bow arm, out in front
-  // the drawing arm, on its own bone (drawL / drawR, turned by the 'rider' channel): at rest its hand on the string by
-  // the bow; drawn, swung back past the chest to the ear
-  const dput = (g, at, pos, q) => K.mesh(flat(g, at), mat, { bone: 'draw' + bone.slice(4), space: 'model', pos, q, label: 'behemoth.archers' });
-  { const a = P(0.0, 0.2, 0.0), b = P(0.12, 0.19, 0.025), d = new T.Vector3(b[0] - a[0], b[1] - a[1], b[2] - a[2]), Lg = d.length();
-    dput(new T.CylinderGeometry(0.015, 0.018, Lg, sg, 1, false), TUNIC, [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2, (a[2] + b[2]) / 2], new T.Quaternion().setFromUnitVectors(new T.Vector3(0, 1, 0), d.normalize())); }
-  const bow = new T.CatmullRomCurve3([P(0.13, -0.02, 0.03), P(0.17, 0.08, 0.03), P(0.18, 0.17, 0.03), P(0.17, 0.26, 0.03), P(0.13, 0.36, 0.03)].map((p) => new T.Vector3(...p)));
-  K.mesh(flat(new T.TubeGeometry(bow, lod <= 0 ? 10 : 6, 0.007, 3, false), WOOD), mat, { bone, space: 'model', label: 'behemoth.archers' });
-}
+// The war harness (27 Dec, the owner: "remove people from ... behemoth": the wicker howdah and its two archers went;
+// 30 Dec: "the platform on top of the behemoth is unnecessary": the grown bark saddle, its thorns and its saddle-cloth
+// went too). The back is the beast's own: the mossed crags and the hollow between them. The owner's colour is carried
+// by the girth straps (build), the chevrons painted on the crags (behemoth_art.js shellPaint) and the Court's standard,
+// its pole lashed under the straps and standing out of the moss of the hollow.
 function howdah(K, lod, mGear, mCloth, mBark) {
   const T = K.THREE, H = BONE.howdah.head, Lq = (a, b, c) => (lod <= 0 ? a : lod === 1 ? b : c);
   const on = (g, mat, pos, q) => K.mesh(g, mat, { bone: 'howdah', space: 'model', pos, q, label: 'behemoth.howdah' });
-  // the deck: woven wicker on a frame of poles, lashed into the saddle
-  on(toCell(K.box(0.62, 0.05, 0.4, 0.015), 'wicker'), mGear, [H[0], H[1] - 0.025, H[2]]);
-  const corners = [[0.29, 0.18], [-0.29, 0.18], [-0.29, -0.18], [0.29, -0.18]];
-  for (const [x, z] of corners) on(toCell(new T.CylinderGeometry(0.013, 0.016, 0.2, Lq(5, 4, 3)), 'bark'), mBark, [H[0] + x, H[1] + 0.1, H[2] + z]);
-  for (let i = 0; i < 4; i++) {
-    const [ax, az] = corners[i], [bx, bz] = corners[(i + 1) % 4], Lr = Math.hypot(bx - ax, bz - az);
-    on(toCell(new T.CylinderGeometry(0.011, 0.011, Lr, Lq(5, 3, 3)), 'bark'), mBark, [H[0] + (ax + bx) / 2, H[1] + 0.19, H[2] + (az + bz) / 2], new T.Quaternion().setFromUnitVectors(new T.Vector3(0, 1, 0), new T.Vector3(bx - ax, 0, bz - az).normalize()));
-  }
-  // the side panels in the owner's colour, hanging from the rail over the deck's edge
-  const panels = [];
-  for (const sg of [1, -1]) panels.push({ sprite: 'panel', hang: true, root: [H[0] + sg * 0.3, H[1] + 0.195, H[2]], ax: [sg * 0.12, -1, 0], wv: [0, 0, sg], n: [sg, 0, 0], L: 0.3, W: 0.38 });
-  for (const sg of [1, -1]) panels.push({ sprite: 'panel', hang: true, root: [H[0], H[1] + 0.195, H[2] + sg * 0.19], ax: [0, -1, sg * 0.12], wv: [-sg, 0, 0], n: [0, 0, sg], L: 0.26, W: 0.6 });
-  cards(K, panels, mCloth, () => ({ howdah: 1 }), 'howdah');
   // the banner's pole and the banner streaming from its top on the pennant bones
-  const pb = BONE.pennant0.head, top = [pb[0], pb[1] + 0.04, pb[2]];
-  on(toCell(new T.CylinderGeometry(0.011, 0.014, top[1] - H[1], Lq(5, 4, 3)), 'bark'), mBark, [pb[0], (top[1] + H[1]) / 2, pb[2]]);
+  // (the pole's foot sunk a little into the shell where it stands, now that no saddle stands under it)
+  const pb = BONE.pennant0.head, top = [pb[0], pb[1] + 0.04, pb[2]], sy = A.shellY(pb[0], pb[2]), foot = sy == null ? H[1] : sy - 0.03;
+  on(toCell(new T.CylinderGeometry(0.013, 0.017, top[1] - foot, Lq(5, 4, 3)), 'bark'), mBark, [pb[0], (top[1] + foot) / 2, pb[2]]);
   const cols = [BONE.pennant0.head, BONE.pennant1.head, BONE.pennant1.tail], bones = ['pennant0', 'pennant0', 'pennant1'], [x0, y0, x1, y1] = A.SPRITES.banner;
   const pos = [], nor = [], uv = [], idx = [], wb = [];
   cols.forEach((c, i) => { for (const [dy, v] of [[0, 0], [-0.2, 1]]) { pos.push(c[0], c[1] + dy + 0.02, c[2]); nor.push(1, 0, 0); uv.push(x0 + (x1 - x0) * (i / 2), 1 - (y0 + (y1 - y0) * v)); wb.push(i === 1 ? { pennant0: 0.5, pennant1: 0.5 } : { [bones[i]]: 1 }); } });
   for (let i = 0; i < 2; i++) { const a = i * 2, b = a + 1, c = a + 2, d = a + 3; idx.push(a, b, c, b, d, c); }
   K.skin(geom(K, pos, nor, uv, idx), mCloth, (i) => wb[i], { label: 'behemoth.howdah' });
-  archer(K, 'seatL', mGear, lod); archer(K, 'seatR', mGear, lod);
 }
 
 // ------------------------------------------------------------------ build
@@ -331,6 +293,8 @@ export function build(K, { lod }) {
   const L = Math.max(0, lod), Lq = (a, b, c) => (L <= 0 ? a : L === 1 ? b : c);
   for (const b of SK.bones) {
     if (b.parent === null) continue;
+    // (the rig's seats and draw arms carried the howdah's two archers; 27 Dec, the owner: no riders on the beast)
+    if (/^(seat|draw)[LR]$/.test(b.name)) continue;
     const ph = BONE[b.parent].head;
     K.bone(b.name, { parent: b.parent, pos: [b.head[0] - ph[0], b.head[1] - ph[1], b.head[2] - ph[2]] });
   }
@@ -359,8 +323,8 @@ export function build(K, { lod }) {
   loft(K, ISLANDS.tail, Lq(14, 8, 5), Lq(11, 8, 5), mHide, W.tail, { label: 'tail' });
   shell(K, Lq(48, 28, 14), Lq(14, 7, 4), mShell);
   growth(K, L, mPlant, mBark);
-  // the harness: two girth straps round the shell and the belly, either side of the howdah, a drop hanging from each
-  // where it crosses the rim; the howdah with its panels, banner and archers
+  // the harness: two girth straps round the shell and the belly, either side of the hollow, a drop hanging from each
+  // where it crosses the rim; the standard
   const drops = [];
   for (const z of [0.2, -0.32]) for (const r of girth(K, z, 0.16, mGear, L)) drops.push({ sprite: 'drop', hang: true, root: [r[0] + Math.sign(r[0]) * 0.012, r[1], z], ax: [Math.sign(r[0]) * 0.15, -1, 0], wv: [0, 0, Math.sign(r[0])], n: [Math.sign(r[0]), 0, 0], L: 0.42, W: 0.22 });
   if (L <= 1) cards(K, drops, mCloth, () => ({ body: 1 }), 'harness');
@@ -382,38 +346,10 @@ export function pose(Pz, clip, phase) {
     if (v.s) { if (typeof v.s === 'number') b.scale.multiplyScalar(v.s); else b.scale.set(b.scale.x * v.s[0], b.scale.y * v.s[1], b.scale.z * v.s[2]); }
     if (clip === 'turn_l' && name === 'root' && v.q) { const q = b.quaternion, n = Math.hypot(q.y, q.w) || 1; q.multiply(new Pz.K.THREE.Quaternion(0, -q.y / n, 0, q.w / n)); }
   }
-  // dying, the howdah breaks loose as the beast rolls onto its side: torn half out of its lashings it slews and tips
-  // the other way, hanging off the shell (its archers go with it)
+  // dying, the standard (on the howdah bone) is wrenched askew as the beast rolls onto
+  // its side, slewing and tipping the other way
   if (clip === 'death' && Pz.B.howdah) {
     const k = Math.min(1, Math.max(0, (phase - QUAD.FALL_HIT) / 0.3)), s = k * k * (3 - 2 * k), H = Pz.B.howdah;
-    H.rotateZ(-0.55 * s); H.rotateY(0.35 * s); H.rotateX(0.2 * s); H.position.x += 0.12 * s; H.position.y -= 0.06 * s;
-    throwRiders(Pz, phase);
-  }
-}
-// the archers thrown clear as the beast goes over: lifted out of their seats as it starts to topple, they fly out past
-// the howdah's edge, the far one further and later, turning over, and land on the ground beside it, lying as they
-// fell. Placed in model space and put back into their seats' frames, so they start exactly where they sat (the
-// beast's roll carries the howdah down to its left, so they land past it on that side; without this the right-hand
-// one was rolled into the ground under the shell, the left one pinned under the howdah).
-const THROW = { seatL: { t0: 0.24, t1: 0.52, out: [-0.2, 0, 0.16], up: 0.16, spin: 1 }, seatR: { t0: 0.28, t1: 0.6, out: [-0.34, 0, -0.14], up: 0.22, spin: -1 } };
-function throwRiders(Pz, phase) {
-  const T = Pz.K.THREE;
-  for (const name in THROW) {
-    const B = Pz.B[name], c = THROW[name]; if (!B || phase <= c.t0) continue;
-    const k = Math.min(1, (phase - c.t0) / (c.t1 - c.t0));
-    const seat = Pz.world(name), par = Pz.world('howdah'), hw = new T.Vector3().setFromMatrixPosition(par);
-    const p0 = new T.Vector3(), q0 = new T.Quaternion(), sc = new T.Vector3(); seat.decompose(p0, q0, sc);
-    // (where it lands: past the howdah as it is now, on the ground; the flight an arc over the straight line)
-    const land = new T.Vector3(hw.x + c.out[0], 0.05, hw.z + c.out[2]);
-    const e = k * k * (3 - 2 * k), pos = p0.clone().lerp(land, e); pos.y += c.up * 4 * k * (1 - k);
-    // turning over in the air, to lie flat at the end: its head out away from the beast along the ground (its up axis
-    // laid level, pointing out past the howdah), turned about that axis onto its back or side. (The turn was a fixed
-    // Euler triple before, which left the right-hand archer's up axis 55 degrees from the vertical: from the game
-    // camera it landed still sitting, and the left one head-down in the ground)
-    const lay = new T.Vector3(-0.95, 0, 0.3 * c.spin).normalize();
-    const lie = new T.Quaternion().setFromAxisAngle(lay, c.spin * 1.2).multiply(new T.Quaternion().setFromUnitVectors(new T.Vector3(0, 1, 0), lay));
-    const q = q0.clone().slerp(lie, e);
-    const local = new T.Matrix4().copy(par).invert().multiply(new T.Matrix4().compose(pos, q, sc));
-    local.decompose(B.position, B.quaternion, new T.Vector3());
+    H.rotateZ(-0.3 * s); H.rotateY(0.2 * s); H.rotateX(0.1 * s);
   }
 }

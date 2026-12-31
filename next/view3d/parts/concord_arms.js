@@ -212,10 +212,10 @@ export function gunMount(K, bone, o = {}) {
 // The infantry rifle, a Martini-type breech-loader: walnut butt with a brass butt plate, the steel receiver box with
 // its lever behind the trigger guard (the lever drops the block), the forestock with two bands, barrel, foresight,
 // ladder rear sight and a leather sling hanging between its swivels. o.long gives the Marksman's: a heavier barrel,
-// 0.70 long, a brass telescope along its left side, a cheek piece. Origin: the right hand on the wrist of the stock.
+// 0.70 long, a telescope high over the barrel on ring mounts, a cheek piece. Origin: the right hand on the wrist of the stock.
 // Its length is the rig's at prop scale 1 (0.51): built into a figure of the rig's soldier preset (0.61 tall) with
 // o.m = a uniform scale of preset.h / 0.7 it is 0.445 tiles, the length G.7 asks for.
-// o: { length (0.51; long 0.70), long, sling (true), bolt (a turning bolt on the receiver's right in place of the
+// o: { length (0.51; long 0.70), long, sling (true), slingMat (the sling's material), bolt (a turning bolt on the receiver's right in place of the
 // lever: moving.bolt, origin at the bolt's axis over the wrist, the handle out to -x), brake (a muzzle brake with side
 // ports), bright (the infantryman's: a stock of light oiled wood, barrel bands and nose cap in brass, and the sling of whitened buff
 // leather drawn at LOD 1 too, as the regiments pipeclayed theirs; from the game camera a dark rifle on a dark coat did
@@ -224,7 +224,7 @@ export function gunMount(K, bone, o = {}) {
 // sockets: muzzle, fore (left hand), butt (the shoulder), grip (origin), slingA / slingB.
 export function rifle(K, bone, o = {}) {
   const P = part(K, bone, o, o.long ? 'longRifle' : 'rifle'), { THREE, m, lod } = P;
-  const band = o.bright ? m.brass : m.steel, buff = o.bright ? K.M.hide({ color: 0xe6dcc4, rough: 0.75 }) : m.leather;
+  const band = o.bright ? m.brass : m.steel, buff = o.slingMat || (o.bright ? K.M.hide({ color: 0xe6dcc4, rough: 0.75 }) : m.leather);
   const stock = o.bright ? K.M.wood({ color: 0xb08250, rough: 0.5 }) : m.walnut;
   const zb = o.long ? -0.17 : -0.15, L = o.length || (o.long ? 0.70 : 0.51), zr = 0.03, zm = zb + L, bR = o.long ? 0.0075 : 0.006;
   // butt: a loft from the butt plate to the wrist
@@ -244,10 +244,19 @@ export function rifle(K, bone, o = {}) {
     P.add(new THREE.TorusGeometry(0.011, 0.0018, 3, 8, PI), m.steel, { pos: [0, -0.017, -0.012], rot: [0, PI / 2, 0] });
   }
   if (o.long) {
-    // the telescope: a long brass tube in two rings along the barrel's left, eyepiece over the wrist
-    P.add(K.cyl(0.006, 0.006, L * 0.6, P.seg(10, 4)), m.brass, { pos: [-0.012, 0.016, zr + L * 0.18], rot: Z });
-    if (lod < 2) { P.add(K.cyl(0.008, 0.007, 0.03, P.seg(10, 4)), m.brass, { pos: [-0.012, 0.016, zr + L * 0.48], rot: Z }); P.add(K.cyl(0.0075, 0.0075, 0.02, P.seg(10, 4)), m.brass, { pos: [-0.012, 0.016, zr - L * 0.11], rot: Z }); }
-    if (lod === 0) for (const z of [zr + 0.04, zr + L * 0.32]) P.add(new THREE.BoxGeometry(0.014, 0.006, 0.008), m.dark, { pos: [-0.006, 0.012, z] });
+    // the telescope: a long tube of blued steel with brass ends, carried high over the barrel on two ring mounts (a
+    // shade to the left, as the period's were, clear of the bolt on the right), the objective's bell forward over the
+    // fore end and the eyepiece's cup over the wrist (30 Dec, the owner: the sight belongs on the Marksman's rifle and
+    // must read: from the game camera a thin brass line along the barrel's side did not)
+    const sx = -0.005, sy = 0.03, sr = 0.0085, z0 = zr - L * 0.1, z1 = zr + L * 0.5;
+    P.add(K.cyl(sr, sr, z1 - z0, P.seg(12, 6)), m.dark, { pos: [sx, sy, (z0 + z1) / 2], rot: Z });
+    P.add(K.lathe([[sr, 0], [sr * 1.5, 0.03], [sr * 1.55, 0.05], [sr * 1.3, 0.052]], P.seg(12, 6)), m.brass, { pos: [sx, sy, z1 - 0.002], rot: Z });
+    P.add(K.lathe([[sr * 1.25, 0], [sr * 1.3, 0.004], [sr * 1.05, 0.028], [sr, 0.03]], P.seg(12, 6)), m.brass, { pos: [sx, sy, z0 - 0.026], rot: Z });
+    for (const z of [zr + 0.035, zr + L * 0.33]) {
+      if (lod < 2) P.add(K.cyl(sr * 1.25, sr * 1.25, 0.01, P.seg(10, 5)), m.brass, { pos: [sx, sy, z], rot: Z });
+      P.add(new THREE.BoxGeometry(0.008, sy - 0.006, 0.01), m.dark, { pos: [sx * 0.5, (sy + 0.006) / 2, z] });
+    }
+    if (lod === 0) P.add(K.cyl(0.0035, 0.0035, 0.012, 6), m.brass, { pos: [sx, sy + sr + 0.004, zr + L * 0.18] });
   }
   // the lever: from its pivot at the front of the trigger guard back along the wrist; or the bolt: a cylinder along
   // the receiver's top with its handle and knob out to the right

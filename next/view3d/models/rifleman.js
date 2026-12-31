@@ -25,7 +25,7 @@ const P0 = SF.preset(FG), PS = P0.h / 0.7;
 const RUN_DUR = H.clipInfo('run', P0).dur, RUN_DIST = H.stride('run', P0);
 
 // the rig's locomotion (walk and jog by speed), turns, hit, three idles and three deaths
-const IC = H.infantryClips(P0, { death: 2, idleFps: 6 });
+const IC = H.infantryClips(P0, { via: 'attack@0', death: 2, idleFps: 6 });
 export const meta = {
   variants: SD.variants(KIND),
   id: 'rifleman', name: 'Rifleman', kind: 'unit', faction: 'concord', class: 'infantry',
@@ -47,7 +47,7 @@ export function build(K, { lod, options = {} }) {
   K.bone('case', { parent: 'gun', pos: [0, 0.012 * PS, 0.035 * PS] });
   SF.skin(K, FG, lod, { name: 'rifleman', paint: DR.paint, outline });
   if (!outline) SD.faces(K, FG, lod, KIND);
-  SD.kepi(K, FG, lod);
+  SD.kepi(K, FG, lod, { low: true });
   // ---- the knapsack and the rolled blanket on it, rigid on the chest, against the back of the skin
   if (lod < 2) {
     const L0 = FG.lods[0], cy = J.chest[1] + 0.025; let zb = 0;

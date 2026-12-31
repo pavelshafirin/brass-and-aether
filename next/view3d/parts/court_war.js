@@ -8,7 +8,7 @@
 //   import * as W from '../parts/court_war.js';
 //   W.warBow(K, { bone: 'prop_L', string: 'string', length, ps })   W.warArrow(K, { bone: 'arrow', length })
 //   W.warQuiver(K, { bone: 'pack', ... })   W.glaive(K, { bone: 'gun', ps, team })   W.leafShield(K, { bone: 'farm_L', ... })
-//   W.elytron(F, { side, ... })   W.twinBlade(K, { bone: 'prop_R', ps })
+//   W.elytron(F, { side, ... })   W.twinBlade(K, { bone: 'prop_R', ps })   W.sabre(K, { bone: 'prop_R', ps, team })
 //
 // Every triangle is tallied under 'court.<builder>'. Hue is in vertex colours over the kit's descriptors, as in
 // court_mat.js; the owner's colour is the descriptor's `team`.
@@ -147,7 +147,8 @@ export function warQuiver(K, o = {}) {
     B.add(K.cyl(r * 1.26, r * 1.22, 0.028, L(lod, 8, 6), lod > 0), W.chitin(), { pos: [0, len - 0.012, 0], color: WAR.chitinHi });
     B.add(K.cyl(r * 0.9, r * 1.0, 0.03, L(lod, 8, 6), lod > 0), W.chitin(), { pos: [0, 0.012, 0], color: WAR.chitinHi });
   }
-  const n = L(lod, Math.min(3, o.arrows || 7), 2, 2);
+  // (LOD 0: the close view shows a full quiver, every shaft fletched)
+  const n = L(lod, Math.min(9, o.arrows || 7), 2, 2);
   for (let i = 0; i < n; i++) {
     const a = i / n * TAU + 0.4, x = Math.cos(a) * r * 0.55, z = Math.sin(a) * r * 0.55, top = len + 0.05 + (i % 3) * 0.012, lean = 1.25;
     B.add(sweep(K, [[x, len * 0.5, z], [x * lean, top, z * lean]], 0.0038, { seg: 3, steps: 1, cap: false }), W.horn(), { color: 0x3a3026 });
@@ -289,4 +290,130 @@ export function twinBlade(K, o = {}) {
   B.add(bladeGeo(K, lod ? out.filter((_, i) => i % 2 === 0) : out, 0.005 * s), W.edge(), {});
   if (lod < 1) { const core = [P(-0.002, -0.05), P(0.022, -0.085), P(0.068, -0.155), P(0.112, -0.235), P(0.1, -0.235), P(0.06, -0.17), P(0.022, -0.115), P(-0.006, -0.07)]; B.add(bladeGeo(K, core, 0.009 * s), W.horn(), { color: 0x1c1814 }); }
   B.flush({ bone: o.bone || 'prop_R', label: LAB('twinBlade') });
+}
+
+// ---------------------------------------------------------------- the Veilblade's sabre
+// sabre(K, { bone ('prop_R'), ps, team }): (27 Dec, the owner: "one larger curved sword") one long single-edged blade,
+// about the length of her leg, held in the right hand in an ordinary grip: the blade along +z from the palm (the
+// thumb's way), its edge toward -y (the fingers' side, as a sword's edge lines up with the knuckles) and the whole
+// blade curving back toward +y as it goes out, the sabre's sweep. A long grip for a hand and a half, bound in dark
+// leather over a bone core with a pommel of bone, a crescent guard of black horn. The blade's body is dark horn with a
+// dark fuller; the moonsilver of the cutting edge shows as a broad pale band along the convex side and at the point
+// (the one bright line that reads from the game camera), the spine a thin pale line. 300 / 110 / 34.
+export const SABRE = { grip: -0.075, blade: 0.05, point: 0.47 };
+export function sabre(K, o = {}) {
+  const lod = K.lod | 0, W = warMats(K), s = o.ps || 1, B = new Batch(K), bone = o.bone || 'prop_R';
+  const z0 = SABRE.blade, z1 = SABRE.point, n = L(lod, 11, 5, 3);
+  // the blade's middle line and its width along its length (u 0 at the guard, 1 at the point)
+  const mid = (u) => 0.075 * u * u, wid = (u) => 0.036 * (1 - 0.25 * u) * (u > 0.82 ? Math.sqrt(Math.max(0, (1 - u) / 0.18)) : 1) + 0.002;
+  const zz = (u) => z0 + (z1 - z0) * u;
+  // (the point is clipped toward the spine: the edge sweeps up to meet the back's line near its end)
+  const edgeY = (u) => mid(u) - wid(u) * (u > 0.82 ? 0.5 + 0.9 * (u - 0.82) : 0.5), backY = (u) => mid(u) + wid(u) * 0.5;
+  const us = Array.from({ length: n + 1 }, (_, i) => i / n);
+  const P = (y, z) => [y * s, z * s];
+  const outline = [...us.map((u) => P(edgeY(u), zz(u))), ...us.slice(0, -1).reverse().map((u) => P(backY(u), zz(u)))];
+  B.add(bladeGeo(K, outline, 0.006 * s), W.edge(), {});
+  if (lod < 2) {
+    // the dark body: from the back to two fifths of the way to the edge, thicker than the moonsilver so the edge band
+    // shows on both faces; its own darker fuller along the middle at LOD 0
+    const ub = us.filter((u) => u < 0.9), core = [...ub.map((u) => P(backY(u) - 0.0015, zz(u))), ...ub.slice().reverse().map((u) => P(lerp(backY(u), edgeY(u), 0.6), zz(u)))];
+    B.add(bladeGeo(K, core, 0.0105 * s), W.horn(), { color: 0x1a1714 });
+    if (lod === 0) {
+      const uf = us.filter((u) => u > 0.05 && u < 0.7), ful = [...uf.map((u) => P(backY(u) - wid(u) * 0.18, zz(u))), ...uf.slice().reverse().map((u) => P(backY(u) - wid(u) * 0.42, zz(u)))];
+      B.add(bladeGeo(K, ful, 0.0125 * s), W.chitin(), { color: 0x0c0d0c });
+      // the guard's crescent and a thorn of bone at the blade's root
+      B.add(sweep(K, [[0, -0.034 * s, 0.03 * s], [0, -0.012 * s, 0.045 * s], [0, 0.02 * s, 0.046 * s], [0, 0.04 * s, 0.032 * s]], (t) => (0.007 + 0.004 * Math.sin(t * PI)) * s, { seg: 5, steps: 6, cap: false }), W.chitin(), { color: WAR.chitinHi });
+    } else B.add(sweep(K, [[0, -0.03 * s, 0.035 * s], [0, 0.035 * s, 0.035 * s]], 0.009 * s, { seg: 4, steps: 1, cap: false }), W.chitin(), { color: WAR.chitinHi });
+  }
+  // the grip, bound in leather, ridged by the binding's turns at LOD 0; the bone pommel
+  const gz = SABRE.grip * s;
+  B.add(sweep(K, [[0, 0, gz], [0, 0.002 * s, 0], [0, 0, 0.042 * s]], (t) => (0.0105 + (lod === 0 ? 0.0012 * Math.abs(Math.sin(t * PI * 7)) : 0)) * s, { seg: L(lod, 6, 3, 3), steps: L(lod, 14, 1, 1), cap: false }), W.leather(), { color: 0x1c1712 });
+  if (lod < 2) B.add(sweep(K, [[0, 0, gz], [0, -0.004 * s, gz - 0.02 * s], [0, -0.012 * s, gz - 0.032 * s]], [0.014 * s, 0.004 * s], { seg: L(lod, 6, 4), steps: L(lod, 3, 2), cap: true }), W.bone(), { color: WAR.bone });
+  // a tassel of the owner's colour from the pommel (o.team), so the blade's hand shows its side
+  if (o.team && lod < 2) B.add(strip(K, [[0, -0.01 * s, gz - 0.03 * s], [0, -0.03 * s, gz - 0.05 * s], [0, -0.05 * s, gz - 0.06 * s]], 0.012 * s, { steps: L(lod, 3, 1), side: [1, 0, 0] }), o.team, {});
+  B.flush({ bone, label: LAB('sabre') });
+  return { sockets: { point: [0, mid(1) * s, z1 * s], grip: [0, 0, 0] } };
+}
+
+// ---------------------------------------------------------------- close-view detail (LOD 0 only, 27 Dec)
+// (the owner: "increase the detail on court infantry units in the zoomed in version": the Court's people have a LOD 0
+// budget of 7000 (kit.js 'infantry-fine'), drawn only near: the closest zoom and the Codex. These pieces are built at
+// LOD 0 alone, so the game camera's levels are untouched.)
+
+// the skin's radius round a limb bone at a fraction t along it (from the fitted LOD 0 mesh: the vertices that bone
+// mostly carries, their distance from its line), so a bracer or a cuff fits the arm it is on
+export function limbRadius(FG, bone, t) {
+  const m = FG.lods[0], bi = m.bones.indexOf(bone); if (bi < 0) return 0.02;
+  const P = m.position, J = m.joints, Wt = m.weights, child = { farm_L: 'hand_L', farm_R: 'hand_R', uarm_L: 'farm_L', uarm_R: 'farm_R', shin_L: 'foot_L', shin_R: 'foot_R', thigh_L: 'shin_L', thigh_R: 'shin_R' }[bone];
+  // the bone's line from the vertices themselves: their weighted ends along the limb (the mesh's rest pose)
+  const pts = [];
+  for (let i = 0; i < P.length / 3; i++) for (let k = 0; k < 4; k++) if (J[i * 4 + k] === bi && Wt[i * 4 + k] > 0.75) pts.push([P[i * 3], P[i * 3 + 1], P[i * 3 + 2]]);
+  if (pts.length < 8) return 0.02;
+  // the limb's line: the vertices' principal axis (the rest pose may hold the arms out from the body), from the end
+  // nearer the body (t 0) to the far end (t 1)
+  const n = pts.length, mu = [0, 1, 2].map((k) => pts.reduce((a, p) => a + p[k], 0) / n), C = [[0, 0, 0], [0, 0, 0], [0, 0, 0]];
+  for (const p of pts) for (let i = 0; i < 3; i++) for (let j = 0; j < 3; j++) C[i][j] += (p[i] - mu[i]) * (p[j] - mu[j]);
+  let ax = [0, -1, 0]; for (let it = 0; it < 30; it++) { const v = [0, 1, 2].map((i) => C[i][0] * ax[0] + C[i][1] * ax[1] + C[i][2] * ax[2]), l = Math.hypot(...v) || 1; ax = v.map((x) => x / l); }
+  // (pointing away from the body's middle: outward or down)
+  if (ax[0] * Math.sign(mu[0] || 1) < -0.3 || (Math.abs(ax[0]) < 0.3 && ax[1] > 0)) ax = ax.map((x) => -x);
+  const pr = pts.map((p) => (p[0] - mu[0]) * ax[0] + (p[1] - mu[1]) * ax[1] + (p[2] - mu[2]) * ax[2]), lo = Math.min(...pr), hi = Math.max(...pr), at = lo + (hi - lo) * t;
+  let band = []; for (let w = 0.08; band.length < 6 && w < 0.4; w += 0.04) band = pts.filter((p, i) => Math.abs(pr[i] - at) < (hi - lo) * w);
+  if (band.length < 4) return 0.02;
+  const c = [0, 1, 2].map((k) => mu[k] + ax[k] * at);
+  const r = Math.max(...band.map((p) => { const d = [p[0] - c[0], p[1] - c[1], p[2] - c[2]], along = d[0] * ax[0] + d[1] * ax[1] + d[2] * ax[2]; return Math.hypot(d[0] - ax[0] * along, d[1] - ax[1] * along, d[2] - ax[2] * along); }));
+  return { r, c, ax, child };
+}
+// bracer(K, FG, { bone ('farm_L'), t0, t1 (along the forearm, 0 the elbow), team }): a hardened-hide bracer laced over
+// the forearm: a flared sleeve of dark leather, its edges rolled, a ridge of chitin down its back with three horn
+// studs, crossed lacing on the inside. Rigid on the forearm. LOD 0 only. About 260 triangles.
+export function bracer(K, FG, o = {}) {
+  if ((K.lod | 0) !== 0) return;
+  const W = warMats(K), bone = o.bone || 'farm_L', B = new Batch(K), T = K.THREE, t0 = o.t0 ?? 0.38, t1 = o.t1 ?? 0.9;
+  const a = limbRadius(FG, bone, t0), b = limbRadius(FG, bone, t1); if (!a.c || !b.c) return;
+  // a frame round the forearm: ax along it, dor toward its back (up for an arm held out, outward for one that hangs)
+  const sd = bone.endsWith('_L') ? 1 : -1, ax = a.ax, perp = (v) => { const d = v[0] * ax[0] + v[1] * ax[1] + v[2] * ax[2], w = [v[0] - ax[0] * d, v[1] - ax[1] * d, v[2] - ax[2] * d], l = Math.hypot(...w) || 1; return w.map((x) => x / l); };
+  const dor = perp(Math.abs(ax[1]) < 0.7 ? [0, 1, 0] : [sd, 0, 0]), sid = [ax[1] * dor[2] - ax[2] * dor[1], ax[2] * dor[0] - ax[0] * dor[2], ax[0] * dor[1] - ax[1] * dor[0]];
+  const ctr = (t) => [lerp(a.c[0], b.c[0], t), lerp(a.c[1], b.c[1], t), lerp(a.c[2], b.c[2], t)], rad = (t) => lerp(a.r, b.r, t);
+  const on = (t, q, k) => { const c = ctr(t), r = rad(t) * k; return [c[0] + (dor[0] * Math.cos(q) + sid[0] * Math.sin(q)) * r, c[1] + (dor[1] * Math.cos(q) + sid[1] * Math.sin(q)) * r, c[2] + (dor[2] * Math.cos(q) + sid[2] * Math.sin(q)) * r]; };
+  const g = 1.12, n = 10, rows = 4, pos = [], idx = [];
+  for (let j = 0; j <= rows; j++) { const t = j / rows; for (let k = 0; k <= n; k++) pos.push(...on(t, k / n * TAU, g * (1 + 0.08 * Math.sin(t * PI)))); }
+  for (let j = 0; j < rows; j++) for (let k = 0; k < n; k++) { const i = j * (n + 1) + k; idx.push(i, i + 1, i + n + 1, i + 1, i + n + 2, i + n + 1); }
+  const sl = new T.BufferGeometry(); sl.setAttribute('position', new T.Float32BufferAttribute(pos, 3)); sl.setIndex(idx); sl.computeVertexNormals();
+  B.add(sl.toNonIndexed(), W.leather(), { color: 0x3a2c20 });
+  // the rolled edges
+  const qa = new T.Quaternion().setFromUnitVectors(new T.Vector3(0, 0, 1), new T.Vector3(...ax));
+  for (const t of [0, 1]) { const tg = new T.TorusGeometry(rad(t) * g * 1.02, 0.0018, 3, n); tg.applyQuaternion(qa); tg.translate(...ctr(t)); B.add(tg, W.leather(), { color: 0x2a2018 }); }
+  // the chitin ridge down the back of the forearm and its three studs
+  B.add(sweep(K, [on(0.02, 0, g * 1.02), on(0.5, 0, g * 1.12), on(0.98, 0, g * 1.02)], 0.0032, { seg: 4, steps: 4, flat: 0.5, up: dor, cap: false }), W.chitin(), { color: WAR.chitinHi });
+  for (let k = 0; k < 3; k++) B.add(new T.SphereGeometry(0.0024, 4, 2), W.bone(), { pos: on(0.2 + k * 0.3, 0, g * 1.2), color: WAR.bone });
+  // the lacing: crossed thongs on the inside of the arm
+  for (let k = 0; k < 4; k++) { const t = 0.12 + k * 0.25; B.add(sweep(K, [on(t - 0.07, PI - 0.25, g * 1.03), on(t + 0.07, PI + 0.25, g * 1.03)], 0.0011, { seg: 3, steps: 1, cap: false }), W.sinew(), { color: WAR.sinew }); B.add(sweep(K, [on(t - 0.07, PI + 0.25, g * 1.03), on(t + 0.07, PI - 0.25, g * 1.03)], 0.0011, { seg: 3, steps: 1, cap: false }), W.sinew(), { color: WAR.sinew }); }
+  B.flush({ bone, label: LAB('bracer'), m: new K.THREE.Matrix4().copy(K.restWorld(bone)).invert() });
+}
+// cord(K, { bone, pts (model space), r, color, mat }): a braided cord of two strands twisted round each other along a
+// path, rigid on a bone (a cape's tie, a lantern's cord, a binding). LOD 0 only. About 60 triangles per turn.
+export function cord(K, o = {}) {
+  if ((K.lod | 0) !== 0) return;
+  const W = warMats(K), T = K.THREE, B = new Batch(K), r = o.r || 0.0022, path = new T.CatmullRomCurve3(o.pts.map((p) => new T.Vector3(...p)));
+  const len = path.getLength(), turns = Math.max(2, Math.round(len / (r * 10))), N = turns * 5;
+  for (const ph of [0, PI]) {
+    const pts = [];
+    for (let i = 0; i <= N; i++) { const t = i / N, p = path.getPointAt(t), tg = path.getTangentAt(t), up = Math.abs(tg.y) > 0.9 ? new T.Vector3(1, 0, 0) : new T.Vector3(0, 1, 0), nx = new T.Vector3().crossVectors(tg, up).normalize(), ny = new T.Vector3().crossVectors(nx, tg), q = ph + t * turns * TAU;
+      pts.push(p.clone().addScaledVector(nx, Math.cos(q) * r * 0.55).addScaledVector(ny, Math.sin(q) * r * 0.55)); }
+    B.add(new T.TubeGeometry(new T.CatmullRomCurve3(pts), N, r * 0.6, 3, false), o.mat || W.sinew(), { color: o.color ?? WAR.sinew });
+  }
+  B.flush({ bone: o.bone || 'chest', label: LAB('cord'), m: new K.THREE.Matrix4().copy(K.restWorld(o.bone || 'chest')).invert() });
+}
+// inlay(K, { bone, z0, z1, y (z => y: the line's height in the blade's plane), w, ps }): a vine engraved into a blade
+// and filled with pale moonsilver, both faces: a wavy line along the blade with small leaves off it. In the prop's
+// frame (the blade in the y-z plane, its faces toward +-x). LOD 0 only.
+export function inlay(K, o = {}) {
+  if ((K.lod | 0) !== 0) return;
+  const W = warMats(K), B = new Batch(K), s = o.ps || 1, n = 18, th = o.thick ?? 0.0066;
+  for (const sx of [1, -1]) {
+    const pts = []; for (let i = 0; i <= n; i++) { const t = i / n, z = lerp(o.z0, o.z1, t); pts.push([sx * th * s, (o.y(z) + 0.004 * Math.sin(t * 18)) * s, z * s]); }
+    B.add(strip(K, pts, (o.w || 0.0022) * s, { steps: n, side: [0, 1, 0] }), W.edge(), {});
+    for (let i = 2; i < n - 1; i += 3) { const p = pts[i], d = i % 2 ? 1 : -1; B.add(strip(K, [p, [p[0], p[1] + d * 0.007 * s, p[2] + 0.006 * s]], (o.w || 0.0022) * s * 1.4, { steps: 1, side: [0, 1, 0] }), W.edge(), {}); }
+  }
+  B.flush({ bone: o.bone || 'prop_R', label: LAB('inlay') });
 }

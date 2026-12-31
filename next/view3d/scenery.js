@@ -1,11 +1,13 @@
 // Props on the map: where they stand (from the map data, as the 2D painter places them), instanced per chunk and
-// entry, culled by chunk, at three levels of detail by the camera's distance (env LOD_DIST: trees are two-triangle
-// impostors at the far one). What each prop looks like comes from the registry (props.js, the environment art).
+// entry, culled by chunk, at LOD 1 ([trees6]: the whole view one kind; trees two-triangle impostors only past FAR_LOD,
+// and as every tree's shadow). What each prop looks like comes from the registry (props.js, the environment art).
 // Resources (coal seams, aether vents) are entities: they follow the snapshot and show how much is left. Near the
 // camera, on High and Medium, the open ground gets tufts of grass and small stones.
 import * as THREE from 'three';
+import { sendChanged } from './upload.js';
 import { getProp, isBuilt, dress, fits, railTrack, UNDER, ROCKS, CLIFFKIT, LOD_DIST } from './props.js';
 import { impostorBatch } from './env/index.js';
+const FAR_LOD = 150;           // [trees6] (tiles, camera to chunk) where trees become impostors: only a low camera's horizon
 import { CH, Q, FOREST, ROCK, CLIFF, WATER, BRIDGE, GROUND } from './terrain.js';
 
 const T = 32;
@@ -87,76 +89,159 @@ function mergeArrays(items) {
   }
   return { names, A, size, norm, org, idx, nV: V, nI: I };
 }
+// The pools live on the GPU (WebGL2 buffers of our own, three.GLBufferAttribute): a piece is written straight into
+// them (bufferSubData from its own arrays, no copy kept on the page), and a pool that fills grows there, its contents
+// copied buffer to buffer by the GPU (copyBufferSubData). Kept as page arrays and given to three.js, a pool that grew
+// (or was made again) went up whole in one frame, 10 to 30 MB, a few times a minute while the camera scrolled
+// (dev/hitch3d.js --scenario scroll); now a frame sends only the pieces new to it, and a pool's spare room costs
+// graphics memory alone (the driver clears it), so pools are made with plenty. Writes use the COPY_WRITE_BUFFER
+// binding, which three.js never touches (an ELEMENT_ARRAY_BUFFER bind would change whatever vertex array is bound).
+let GL = null;
+const GLT = (gl, A) => (A === Float32Array ? gl.FLOAT : A === Uint32Array ? gl.UNSIGNED_INT : A === Int32Array ? gl.INT : A === Uint16Array ? gl.UNSIGNED_SHORT
+  : A === Int16Array ? gl.SHORT : A === Uint8Array ? gl.UNSIGNED_BYTE : gl.BYTE);
+let ZERO = new Uint8Array(1 << 16), SCR = new Uint32Array(1 << 14);
+const zeros = (n) => { if (ZERO.length < n) ZERO = new Uint8Array(n * 2); return ZERO.subarray(0, n); };
+function glBuf(gl, bytes) { const b = gl.createBuffer(); gl.bindBuffer(gl.COPY_WRITE_BUFFER, b); gl.bufferData(gl.COPY_WRITE_BUFFER, Math.max(4, bytes), gl.DYNAMIC_DRAW); return b; }
+// an index buffer: WebGL2 types a buffer by the first target it is bound to, and one first bound to a copy target can
+// never be an index buffer (its draws fail, INVALID_OPERATION), so it is first bound as one, with no vertex array bound
+// (the bound vertex array keeps its index buffer) and the one three.js had bound put back
+function glIndexBuf(gl, bytes) {
+  const b = gl.createBuffer(), vao = gl.getParameter(gl.VERTEX_ARRAY_BINDING);
+  gl.bindVertexArray(null); gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, b); gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, Math.max(4, bytes), gl.DYNAMIC_DRAW);
+  gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, null); gl.bindVertexArray(vao);
+  gl.bindBuffer(gl.COPY_WRITE_BUFFER, b);    // (as glBuf leaves it: bound for writing)
+  return b;
+}
+// a pool: its buffers (attribute name -> { b, sz, bpe, A, norm }, and the index), room for cv vertices and ci indices
+function makePool(gl, f, cv, ci) {
+  const P = { cv, ci, topV: 0, topI: 0, freeV: [], freeI: [], at: new Map(), att: {}, ib: null };
+  const add = (k, A, sz, norm) => { P.att[k] = { A, sz, norm, bpe: A.BYTES_PER_ELEMENT, b: glBuf(gl, cv * sz * A.BYTES_PER_ELEMENT) }; };
+  for (const k of f.names) add(k, f.A[k].constructor, f.size[k], f.norm[k]);
+  add('aOrigin', Float32Array, 3, false);
+  P.ib = glIndexBuf(gl, ci * 4);
+  poolStats.MB += poolBytes(P) / 1048576;
+  return P;
+}
+const poolBytes = (P) => { let b = P.ci * 4; for (const k in P.att) b += P.cv * P.att[k].sz * P.att[k].bpe; return b; };
+// the geometry three.js draws: attributes over the pool's buffers (made again when the buffers change, so its
+// vertex-array state is set up anew)
+const BIG = new THREE.Sphere(new THREE.Vector3(), 1e7);
+function poolGeo(gl, P) {
+  const g = new THREE.BufferGeometry();
+  for (const k in P.att) { const a = P.att[k]; g.setAttribute(k, new THREE.GLBufferAttribute(a.b, GLT(gl, a.A), a.sz, a.bpe, P.cv, a.norm)); }
+  g.setIndex(new THREE.GLBufferAttribute(P.ib, gl.UNSIGNED_INT, 1, 4, P.ci));
+  g.boundingSphere = BIG;            // (never culled by its bounds: the meshes are not frustum-culled, and there is no array to measure)
+  g.userData.pool = P;
+  return g;
+}
+// grown in place to cv / ci: new buffers, the old contents copied over on the GPU, the old buffers let go
+function growPool(gl, geo, P, cv, ci) {
+  const R = gl.COPY_READ_BUFFER, W = gl.COPY_WRITE_BUFFER;
+  for (const k in P.att) {
+    const a = P.att[k], nb = glBuf(gl, cv * a.sz * a.bpe);
+    gl.bindBuffer(R, a.b); gl.copyBufferSubData(R, W, 0, 0, P.topV * a.sz * a.bpe);
+    a.old = a.b; a.b = nb;
+  }
+  const ni = glIndexBuf(gl, ci * 4); gl.bindBuffer(R, P.ib); gl.copyBufferSubData(R, W, 0, 0, P.topI * 4); const oldI = P.ib; P.ib = ni;
+  gl.bindBuffer(R, null); gl.bindBuffer(W, null);
+  P.cv = cv; P.ci = ci;
+  // (the old geometry's buffers: three.js deletes those it has seen at dispose; any it never drew, here)
+  geo.dispose();
+  for (const k in P.att) { gl.deleteBuffer(P.att[k].old); P.att[k].old = null; }
+  gl.deleteBuffer(oldI);
+  poolStats.grown++; poolStats.MB += poolBytes(P) / 1048576;
+  return poolGeo(gl, P);
+}
+// (the pools made and grown, with their bytes on the GPU: dev/hitch3d.js reads them through resStats.pools)
+const poolStats = { made: 0, grown: 0, MB: 0, log: [] };   // (log: at each growth [attributes, room, top, in view, parked, free, pieces, the piece])
 // pieces (mergeArrays results of one material) into a mesh's geometry, kept as a pool: each piece (a chunk's share
 // at a level, a seam's or vent's parts) has its own place in the buffers and is written and uploaded only when it
 // comes in. A piece that leaves has its triangles made empty (its index range zeroed, a few bytes) and stays parked
 // where it is, so it comes back by restoring its indices alone; parked pieces are put out only when a new one needs
 // their room. Filled whole each time (every piece in view written and uploaded again whenever one came or went), a
 // scrolling camera re-uploaded the merged props in view on every chunk it crossed: with the seams and vents about
-// 15 GB in a 17-minute game (dev/hitch3d.js). The pool is made with twice the room the pieces need, so a jump of the
+// 15 GB in a 17-minute game (dev/hitch3d.js). The pool is made with six times the room the pieces need, so a jump of the
 // camera to another part of the map fits the new view beside the old one and uploads that alone. Returns the geometry
 // (a new one when the pool had to be made again, else geo itself).
-function fillMerged(geo, pieces) {
+//
+// budget (optional, shared by the meshes filled in one frame): { bytes, short }. A piece new to the pool is written
+// only while bytes last; one left out sets short, and the caller fills again next frame. While short, no piece is
+// parked, so what was shown stays until what replaces it is in (a chunk changing its level of detail shows both for a
+// frame or two rather than neither). A jump of the camera across the map wrote and uploaded the whole new view in one
+// frame, 30 to 55 MB (dev/hitch3d.js's largest frames); now a few MB a frame over a few frames.
+function fillMerged(geo, pieces, budget = null) {
+  const gl = GL, W = gl.COPY_WRITE_BUFFER;
   const f = pieces[0];
   let P = geo && geo.userData.pool;
-  const want = new Set(pieces), G = geo && geo.attributes, X = geo && geo.index.array;
-  const upV = [], upI = [];
+  const want = new Set(pieces);
   // a range taken from a free list (first fit), or from the top of the pool, or null
   const take = (free, n, top) => {
     for (let k = 0; k < free.length; k++) { const r = free[k]; if (r[1] >= n) { const o = r[0]; r[0] += n; r[1] -= n; if (!r[1]) free.splice(k, 1); return o; } }
     return P[top] + n <= P[top === 'topV' ? 'cv' : 'ci'] ? (P[top] += n) - n : null;
   };
+  // (a range given back joins its free neighbours: left apart, the free room was cut into pieces too small for a new
+  // chunk's share, and a pool three-quarters empty grew: dev/hitch3d.js resStats.pools.log)
   const give = (free, o, n, top) => {
-    if (o + n === P[top]) { P[top] = o; } else free.push([o, n]);
+    free.push([o, n]);
     free.sort((a, b) => a[0] - b[0]);
     for (let k = free.length - 1; k > 0; k--) { const a = free[k - 1], b = free[k]; if (a[0] + a[1] === b[0]) { a[1] += b[1]; free.splice(k, 1); } }
     const l = free[free.length - 1]; if (l && l[0] + l[1] === P[top]) { P[top] = l[0]; free.pop(); }
   };
   const write = (q, sl) => {
-    for (const k of f.names) { const d = G[k].array, sz = f.size[k]; if (q.A[k] && q.size[k] === sz) d.set(q.A[k], sl.v * sz); else d.fill(0, sl.v * sz, (sl.v + q.nV) * sz); }
-    G.aOrigin.array.set(q.org, sl.v * 3);
-    upV.push([sl.v, q.nV]);
-  };
-  const index = (q, sl) => { for (let i = 0; i < q.nI; i++) X[sl.i + i] = q.idx[i] + sl.v; upI.push([sl.i, q.nI]); };
-  if (P) {
-    // (leaving: parked, triangles emptied)
-    for (const [q, sl] of P.at) if (sl.on && !want.has(q)) { sl.on = false; X.fill(0, sl.i, sl.i + q.nI); upI.push([sl.i, q.nI]); }
-    for (const q of pieces) {
-      let sl = P.at.get(q);
-      if (sl) { if (!sl.on) { sl.on = true; index(q, sl); } continue; }
-      let v = take(P.freeV, q.nV, 'topV'), i = v == null ? null : take(P.freeI, q.nI, 'topI');
-      if (i == null && v != null) give(P.freeV, v, q.nV, 'topV');
-      if (v == null || i == null) {
-        // (no room: the parked pieces put out, then tried again)
-        for (const [pq, ps] of P.at) if (!ps.on) { P.at.delete(pq); give(P.freeV, ps.v, pq.nV, 'topV'); give(P.freeI, ps.i, pq.nI, 'topI'); }
-        v = take(P.freeV, q.nV, 'topV'); i = v == null ? null : take(P.freeI, q.nI, 'topI');
-        if (i == null && v != null) give(P.freeV, v, q.nV, 'topV');
-        if (v == null || i == null) { P = null; break; }            // (still none: the pool made again below)
-      }
-      sl = { v, i, on: true }; P.at.set(q, sl); write(q, sl); index(q, sl);
+    for (const k of f.names) {
+      const a = P.att[k]; gl.bindBuffer(W, a.b);
+      if (q.A[k] && q.size[k] === a.sz) gl.bufferSubData(W, sl.v * a.sz * a.bpe, q.A[k]); else gl.bufferSubData(W, sl.v * a.sz * a.bpe, zeros(q.nV * a.sz * a.bpe));
     }
-  }
+    gl.bindBuffer(W, P.att.aOrigin.b); gl.bufferSubData(W, sl.v * 12, q.org);
+  };
+  const index = (q, sl) => {
+    if (SCR.length < q.nI) SCR = new Uint32Array(q.nI * 2);
+    const X = SCR.subarray(0, q.nI); for (let i = 0; i < q.nI; i++) X[i] = q.idx[i] + sl.v;
+    gl.bindBuffer(W, P.ib); gl.bufferSubData(W, sl.i * 4, X);
+  };
+  const unindex = (q, sl) => { gl.bindBuffer(W, P.ib); gl.bufferSubData(W, sl.i * 4, zeros(q.nI * 4)); };
   if (!P) {
     let V = 0, I = 0; for (const q of pieces) { V += q.nV; I += q.nI; }
-    if (geo) geo.dispose();
-    const cv = Math.max(1024, Math.ceil(V * 2)), ci = Math.max(1536, Math.ceil(I * 2));
-    geo = new THREE.BufferGeometry();
-    for (const k of f.names) geo.setAttribute(k, new THREE.BufferAttribute(new f.A[k].constructor(cv * f.size[k]), f.size[k], f.norm[k]).setUsage(THREE.DynamicDrawUsage));
-    geo.setAttribute('aOrigin', new THREE.BufferAttribute(new Float32Array(cv * 3), 3).setUsage(THREE.DynamicDrawUsage));
-    geo.setIndex(new THREE.BufferAttribute(new Uint32Array(ci), 1).setUsage(THREE.DynamicDrawUsage));
-    P = geo.userData.pool = { cv, ci, topV: 0, topI: 0, freeV: [], freeI: [], at: new Map() };
-    const G2 = geo.attributes, X2 = geo.index.array;
-    for (const q of pieces) {
-      const sl = { v: P.topV, i: P.topI, on: true }; P.topV += q.nV; P.topI += q.nI; P.at.set(q, sl);
-      for (const k of f.names) { const d = G2[k].array, sz = f.size[k]; if (q.A[k] && q.size[k] === sz) d.set(q.A[k], sl.v * sz); else d.fill(0, sl.v * sz, (sl.v + q.nV) * sz); }
-      G2.aOrigin.array.set(q.org, sl.v * 3);
-      for (let i = 0; i < q.nI; i++) X2[sl.i + i] = q.idx[i] + sl.v;
-    }
-    geo.setDrawRange(0, P.topI);
-    return geo;                                  // (a new geometry: uploaded whole at its first draw)
+    // (room for six times the first view: spare room costs only graphics memory, and a pool that grows is copied on the GPU)
+    P = makePool(gl, f, Math.max(16384, Math.ceil(V * 6)), Math.max(49152, Math.ceil(I * 6)));
+    poolStats.made++;
+    geo = poolGeo(gl, P);
   }
-  if (upV.length) for (const k in G) { const a = G[k]; for (const [o, n] of upV) a.addUpdateRange(o * a.itemSize, n * a.itemSize); a.needsUpdate = true; }
-  if (upI.length) { for (const [o, n] of upI) geo.index.addUpdateRange(o, n); geo.index.needsUpdate = true; }
+  // (the bytes a piece costs to write: its vertices in every attribute, its origins and its indices)
+  let vb = 12; for (const k of f.names) vb += P.att[k].sz * P.att[k].bpe;
+  let park = true;
+  if (budget) { let need = 0; for (const q of pieces) { const sl = P.at.get(q); need += sl ? (sl.on ? 0 : q.nI * 4) : q.nV * vb + q.nI * 4; } if (need > budget.bytes || budget.short) park = false; }
+  // (leaving: parked, triangles emptied. While short, only the pieces of chunks still in view at another level stay
+  // shown: kept on as well, every piece the camera passed while it scrolled for a few seconds stayed in the pool, which
+  // filled and grew: dev/hitch3d.js --scenario scroll)
+  const wantC = park ? null : new Set(pieces.map((q) => q.ck));
+  const keep = budget && budget.keep;
+  for (const [q, sl] of P.at) if (sl.on && !want.has(q) && (park || !q.ck || !(wantC.has(q.ck) || (keep && keep.has(q.ck))))) { sl.on = false; unindex(q, sl); }
+  for (const q of pieces) {
+    let sl = P.at.get(q);
+    if (budget) {
+      const cost = sl ? (sl.on ? 0 : q.nI * 4) : q.nV * vb + q.nI * 4;
+      if (cost) { if (budget.bytes <= 0) { budget.short = true; continue; } budget.bytes -= cost; }
+    }
+    if (sl) { if (!sl.on) { sl.on = true; index(q, sl); } continue; }
+    let v = take(P.freeV, q.nV, 'topV'), i = v == null ? null : take(P.freeI, q.nI, 'topI');
+    if (i == null && v != null) give(P.freeV, v, q.nV, 'topV');
+    if (v == null || i == null) {
+      // (no room: the parked pieces put out, then tried again)
+      for (const [pq, ps] of P.at) if (!ps.on) { P.at.delete(pq); give(P.freeV, ps.v, pq.nV, 'topV'); give(P.freeI, ps.i, pq.nI, 'topI'); }
+      v = take(P.freeV, q.nV, 'topV'); i = v == null ? null : take(P.freeI, q.nI, 'topI');
+      if (i == null && v != null) give(P.freeV, v, q.nV, 'topV');
+      if (v == null || i == null) {
+        // (still none: the pool grows, twice as large, on the GPU)
+        { let on = 0, off = 0, fv = 0; for (const [pq, ps] of P.at) { if (ps.on) on += pq.nV; else off += pq.nV; } for (const r of P.freeV) fv += r[1];
+          poolStats.log.push([f.names.length, P.cv, P.topV, on, off, fv, pieces.length, q.nV]); if (poolStats.log.length > 30) poolStats.log.shift(); }
+        geo = growPool(gl, geo, P, Math.max(P.cv * 2, P.topV + q.nV * 4), Math.max(P.ci * 2, P.topI + q.nI * 4));
+        v = take(P.freeV, q.nV, 'topV'); i = take(P.freeI, q.nI, 'topI');
+      }
+    }
+    sl = { v, i, on: true }; P.at.set(q, sl); write(q, sl); index(q, sl);
+  }
+  gl.bindBuffer(W, null);
   geo.setDrawRange(0, P.topI);
   return geo;
 }
@@ -201,6 +286,7 @@ function impDepth(mat, push) {
 }
 
 export function makeScenery(stage, terrain, map, opt = {}) {
+  GL = stage.renderer.getContext();
   const { w, h, ter, lev } = map, theme = terrain.theme, F = terrain.F, heightAt = terrain.heightAt;
   const group = new THREE.Group(); group.name = 'scenery'; stage.scene.add(group);
   const R = rng((map.seed | 0) + 17), ns = (map.seed | 0) % 997;
@@ -426,21 +512,32 @@ export function makeScenery(stage, terrain, map, opt = {}) {
       }
     }
     const out = new Map();
-    for (const [mk, g] of by) out.set(mk, { part: g.part, cast: g.cast, q: mergeArrays([...g.items.values()]) });
+    // (each piece knows its chunk: a pool parks the pieces of chunks gone from view even while it is short, fillMerged)
+    for (const [mk, g] of by) { const q = mergeArrays([...g.items.values()]); q.ck = c; out.set(mk, { part: g.part, cast: g.cast, q }); }
     if (whole) (c.mg || (c.mg = {}))[key] = out;
     return out;
   }
   // the merged meshes of a role for the chunks in view: one per material, refilled from the chunks' kept arrays
   const mergedMeshes = { main: new Map(), shadow: new Map() };
-  function fillMergedSet(chunksAt, role, into) {
+  function fillMergedSet(chunksAt, role, into, budget = null) {
     const by = new Map();
-    for (const [c, lod] of chunksAt) for (const [mk, e] of chunkMerge(c, lod, role)) { let l = by.get(mk); if (!l) by.set(mk, l = { e, pieces: [] }); if (e.q.nV) l.pieces.push(e.q); }
+    for (const [c, lod] of chunksAt) {
+      // (a chunk's merge not made yet is made only while the frame's time for it lasts (MERGE_MS, nearest chunks first):
+      // a row of chunks coming into view made them all in one frame, 40-60 ms of vertex transforms while scrolling,
+      // dev/hitch3d.js --scenario scroll; the rest wait for the next frames, and what those chunks showed stays)
+      if (budget && !(c.mg && c.mg[role + lod])) {
+        if (budget.t0 == null) budget.t0 = performance.now();
+        if (performance.now() - budget.t0 > MERGE_MS) { budget.short = true; (budget.keep || (budget.keep = new Set())).add(c); continue; }
+      }
+      for (const [mk, e] of chunkMerge(c, lod, role)) { let l = by.get(mk); if (!l) by.set(mk, l = { e, pieces: [] }); if (e.q.nV) l.pieces.push(e.q); }
+    }
     const set = mergedMeshes[role];
-    for (const [mk, m] of set) if (!by.has(mk) || !by.get(mk).pieces.length) m.visible = false;
+    // (while short, a material none of whose chunks was made this frame keeps showing what it had)
+    if (!(budget && budget.short)) for (const [mk, m] of set) if (!by.has(mk) || !by.get(mk).pieces.length) m.visible = false;
     for (const [mk, { e, pieces }] of by) {
       if (!pieces.length) continue;
       let m = set.get(mk);
-      const geo = fillMerged(m && m.geometry, pieces);
+      const geo = fillMerged(m && m.geometry, pieces, budget);
       if (!m) {
         m = dress(new THREE.Mesh(geo, e.part.material), e.part);
         m.castShadow = e.cast; m.receiveShadow = role === 'main'; m.frustumCulled = false; m.matrixAutoUpdate = false; m.name = 'merged:' + e.part.material.name;
@@ -448,6 +545,16 @@ export function makeScenery(stage, terrain, map, opt = {}) {
       } else m.geometry = geo;
       m.visible = true;
     }
+  }
+  // the merged meshes filled with a budget of bytes a frame (fillMerged): what is left over is filled in the frames
+  // after (mergeLeft, update()), nearest chunks first
+  const MERGE_BYTES = 2 << 20, MERGE_MS = 6;
+  let mergeLeft = null;
+  function fillMergesBudgeted(sel) {
+    const near1 = sel.slice().sort((a, b) => a[0].d - b[0].d), bud = { bytes: MERGE_BYTES, short: false };
+    fillMergedSet(near1, 'main', batchGroup, bud);
+    fillMergedSet(near1.filter(([, lod]) => lod < 2), 'shadow', shadGroup, bud);
+    mergeLeft = bud.short ? sel : null;
   }
   function fill(sel) {
     const by = new Map(), shad = new Map();
@@ -467,10 +574,11 @@ export function makeScenery(stage, terrain, map, opt = {}) {
     }
     fillSet(by, batches, batchGroup, 'main');
     fillSet(shad, shadBatches, shadGroup, 'shadow');
-    fillMergedSet(sel, 'main', batchGroup);
-    fillMergedSet(sel.filter(([, lod]) => lod < 2), 'shadow', shadGroup);
+    fillMergesBudgeted(sel);
     still(group);
-    if (imp) { imp.main.count = nImp; imp.shad.count = nSh; for (const m of [imp.main, imp.shad]) { m.instanceMatrix.needsUpdate = true; m.geometry.attributes.aImpI.needsUpdate = true; } }
+    // (only what changed: the chunks keep their order, so a refill mostly rewrites what the buffers already hold; the
+    // whole buffers went up at every refill)
+    if (imp) { imp.main.count = nImp; imp.shad.count = nSh; for (const m of [imp.main, imp.shad]) if (m.count) { sendChanged(m.instanceMatrix, m.count * 16); const a = m.geometry.attributes.aImpI; sendChanged(a, m.count * a.itemSize); } }
   }
   // The impostors of the map's trees, batched (env impostorBatch: every species' far views in one atlas, one draw call):
   // the far trees drawn (and their shadows), and the shadows of all nearer trees, cast by a second mesh that is shown
@@ -543,7 +651,8 @@ export function makeScenery(stage, terrain, map, opt = {}) {
   // to nine instances each, a vent's five parts in each of its three shapes; merged they are about ten. Refilled only
   // when a seam or vent comes into view, leaves it or changes stage, into the meshes kept by material, which upload
   // only the seams new to them (fillMerged's pool); see syncResources for what counts as a change.)
-  const resMerged = new Map(), resStats = { fills: 0, added: 0, gone: 0, stage: 0, view: 0, held: 0 };
+  const slow = {};
+  const resMerged = new Map(), resStats = { fills: 0, added: 0, gone: 0, stage: 0, view: 0, held: 0, pools: poolStats, slow };
   function fillResources() {
     resStats.fills++;
     const by = new Map();
@@ -598,6 +707,7 @@ export function makeScenery(stage, terrain, map, opt = {}) {
   // RES_IN, before it shows); changes are gathered for at least RES_EVERY ms (RES_VIEW for a seam only coming into or
   // leaving the margin); and the meshes are pools (fillMerged): a refill writes and uploads only the seams new to the
   // view or changed in stage, the others keep their place. resStats counts the refills and why.
+  const VENT_FULL = 2250, VENT_LOW = 0.3;   // [n-fx] (sim_bundle.js VENT_AMOUNT)
   const RES_GONE = 3000, RES_IN = 10, RES_OUT = 20, RES_EVERY = 250, RES_VIEW = 1000;
   let resDirty = false, resView = false, resAt = -1e9;
   function syncResources(ents) {
@@ -609,16 +719,28 @@ export function makeScenery(stage, terrain, map, opt = {}) {
       // (a seam's variant is its depletion stage, plus 4 x its layout, plus 16 for half of them: mirrored end for end.
       // The layout steps round the four with the seam's tile, so neighbours in a base's row or arc differ)
       const tx = e.x >> 5, ty = e.y >> 5, lay = (tx + 2 * ty + ((map.seed | 0) & 3)) & 3;
-      const frac = Math.max(0, Math.min(1, e.hp / e.maxhp)), stageN = coal ? (frac > 0.67 ? 0 : frac > 0.33 ? 1 : frac > 0.02 ? 2 : 3) + lay * 4 + (hash(tx, ty, 77) < 0.5 ? 16 : 0) : e.id % 3;
+      // [n-fx] (a vent's variant: its layout, by id, plus 3 x its stage: full, low under VENT_LOW of what it began with,
+      // spent at nothing left. Measured against the sim's VENT_AMOUNT, not the first amount seen: maxhp is the amount
+      // when the page first saw it, and a vent first scouted half drunk would read as full)
+      const frac = Math.max(0, Math.min(1, e.hp / (coal ? e.maxhp : Math.max(e.maxhp, VENT_FULL))));
+      const stageN = coal ? (frac > 0.67 ? 0 : frac > 0.33 ? 1 : frac > 0.02 ? 2 : 3) + lay * 4 + (hash(tx, ty, 77) < 0.5 ? 16 : 0) : e.id % 3 + 3 * (e.hp <= 0 ? 2 : frac < VENT_LOW ? 1 : 0);
       const r = res.get(e.id);
-      if (r) r.seenAt = tNow;
+      if (r) { r.seenAt = tNow; r.frac = frac; }
       if (r && r.stage === stageN) continue;
       const x = e.x / T, z = e.y / T, parts = getProp(e.kind, { theme, variant: stageN, lod: 1 });
-      res.set(e.id, { kind: e.kind, stage: stageN, light: parts.lights && parts.lights[0], x, z, y: heightAt(x, z), rot: (coal && e.h > e.w ? Math.PI / 2 : 0) + (coal ? (hash(tx, ty, 78) - 0.5) * 0.22 : 0), g: { position: { y: heightAt(x, z) } }, seenAt: tNow, inView: r ? r.inView : false });
+      res.set(e.id, { kind: e.kind, stage: stageN, light: parts.lights && parts.lights[0], x, z, y: heightAt(x, z), rot: (coal && e.h > e.w ? Math.PI / 2 : 0) + (coal ? (hash(tx, ty, 78) - 0.5) * 0.22 : 0), g: { position: { y: heightAt(x, z) } }, seenAt: tNow, frac, inView: r ? r.inView : false });
       if (r) resStats.stage++; else resStats.added++;
       dirty = true;
     }
-    for (const [id, r] of res) if (!seen.has(id)) { if (tNow - r.seenAt > RES_GONE) { res.delete(id); dirty = true; resStats.gone++; } else resStats.held++; }
+    // [n-fx] (a coal seam is taken off the map when its last coal is dug, so its worked-out stage never showed and the
+    // seam simply vanished: one that goes while it was down to its last third (r.frac) stays as the worked-out mine,
+    // boarded up, no heap: it reads as empty. It is low, and walked over as the open ground it now is.)
+    for (const [id, r] of res) if (!seen.has(id) && !r.dead) {
+      if (tNow - r.seenAt <= RES_GONE) { resStats.held++; continue; }
+      if (r.kind === 'coal' && r.frac < 0.2) { const st = r.stage - (r.stage % 4) + 3; r.dead = true; r.stage = st; r.m = null; r.mq = null; const parts = getProp('coal', { theme, variant: st, lod: 1 }); r.light = parts.lights && parts.lights[0]; }
+      else res.delete(id);
+      dirty = true; resStats.gone++;
+    }
     let sig = '', need = false;
     for (const [id, r] of res) {
       resSph.center.set(r.x, r.y + 1, r.z); resSph.radius = r.inView ? RES_OUT : RES_IN; r.inView = frustum.intersectsSphere(resSph); if (r.inView) sig += id + ',';
@@ -685,10 +807,16 @@ export function makeScenery(stage, terrain, map, opt = {}) {
     // (and what can appear later without a chunk asking: every stage of a coal seam and layout of a vent, the Bloom's
     // plants: so their materials are among those the battle's warm-up compiles, index.js warmUp)
     for (let v = 0; v < 4; v++) add('coal', { theme, variant: v, lod: 1 });
-    for (let v = 0; v < 3; v++) add('vent', { theme, variant: v, lod: 1 });
+    for (let v = 0; v < 9; v++) add('vent', { theme, variant: v, lod: 1 });   // [n-fx] (three layouts at three stages)
     for (const k of bloomKinds) for (let v = 0; v < 3; v++) add('under', { theme, variant: ui(k) * 4 + v, lod: 1 });
     let i = 0;
-    for (const [kind, o] of want.values()) { getProp(kind, o); tick(++i / want.size); await new Promise((r) => setTimeout(r, 0)); }
+    // (several to a slice of the page's time: yielding after every one, the loading waited a frame or more per prop,
+    // hundreds of them, ten to twenty seconds on a busy machine)
+    let t0 = performance.now();
+    for (const [kind, o] of want.values()) {
+      getProp(kind, o); tick(++i / want.size);
+      if (performance.now() - t0 > 12) { await new Promise((r) => setTimeout(r, 0)); t0 = performance.now(); }
+    }
     makeImp(); selSig = ''; for (const c of chunks) c.mg = null;   // (far trees now impostors: the kept merges go)
   }
   // the Bloom's ground cover: moss-loving plants on the Court's living ground (small flowers that glow a little at
@@ -711,7 +839,8 @@ export function makeScenery(stage, terrain, map, opt = {}) {
         if (!force && p.k === e) return; p.k = e; ch = true;
         o.position.set(p.x, p.y - (1 - e) * 0.1, p.z); o.rotation.set(0, p.rot, 0, 'YXZ'); o.scale.set(p.sx * e + 1e-4, p.sy * e + 1e-4, p.s * e + 1e-4); o.updateMatrix(); im.setMatrixAt(i, o.matrix);
       });
-      if (ch) im.instanceMatrix.needsUpdate = true;
+      // (only the plants that changed go up: sendChanged)
+      if (ch) sendChanged(im.instanceMatrix, ps.length * 16);
     }
   }
   function layBloom() {
@@ -723,6 +852,23 @@ export function makeScenery(stage, terrain, map, opt = {}) {
       if (hash(x, y, 71) > bloomK) continue;
       const px = x + 0.15 + hash(x, y, 72) * 0.7, pz = y + 0.15 + hash(y, x, 73) * 0.7, s = (bloomKinds[0] === 'bush' ? 0.35 : 0.45) + hash(x, y, 74) * 0.3;
       list.push({ kind: 'under', variant: ui(pick(bloomKinds, hash(x, y, 75))) * 4 + ((hash(x, y, 76) * 3) | 0), x: px, z: pz, y: heightAt(px, pz) - 0.02, rot: hash(x, y, 77) * 6.3, s, sy: s, sx: s, ti: y * w + x });
+    }
+    // [n-fx] the fringe: along each side of a Bloom tile that faces open ground, a low row of small plants (toadstools
+    // and flowers, where the theme has them) a fifth to a third of a tile inside the edge, so the border reads as a
+    // living hem from the game camera rather than a line. Small, and not every side, so it is a fringe, not a hedge.
+    const frK = bloomKinds.filter((k) => k !== 'bush' && k !== 'fern');
+    if (frK.length) for (let y = 1; y < h - 1; y++) for (let x = 1; x < w - 1; x++) {
+      const i = y * w + x;
+      if (!bloomArr[i] || ter[i] !== GROUND || (opt.blocked && opt.blocked(x, y))) continue;
+      for (const [dx, dy, sd] of [[1, 0, 1], [-1, 0, 2], [0, 1, 3], [0, -1, 4]]) {
+        const j = i + dy * w + dx; if (bloomArr[j] || ter[j] !== GROUND) continue;
+        const n = hash(x, y, 80 + sd) < 0.55 ? 2 : 1;
+        for (let k = 0; k < n; k++) {
+          const t = (k + 0.2 + hash(x * 3 + k, y, 90 + sd) * 0.6) / n, inset = 0.2 + hash(x, y * 3 + k, 95 + sd) * 0.14;
+          const px = dx ? x + 0.5 + dx * (0.5 - inset) : x + t, pz = dy ? y + 0.5 + dy * (0.5 - inset) : y + t, s = 0.24 + hash(x + k, y, 99 + sd) * 0.14;
+          list.push({ kind: 'under', variant: ui(pick(frK, hash(x + k, y, 101 + sd))) * 4 + ((hash(x, y + k, 102 + sd) * 3) | 0), x: px, z: pz, y: heightAt(px, pz) - 0.02, rot: hash(x, y, 103 + sd + k) * 6.3, s, sy: s * 0.8, sx: s, ti: i });
+        }
+      }
     }
     instance(list, 1, bloomG); still(bloomG);
     bloomG.traverse((m) => { if (m.isInstancedMesh) m.castShadow = false; });
@@ -739,8 +885,8 @@ export function makeScenery(stage, terrain, map, opt = {}) {
     // each frame: the Bloom's eased presence per tile, and whether it is changing
     bloomGrow(cur, busy) { bloomCur = cur; if (busy) growBloom(false); },
     update(cam, ents, camera, night = 0) {
-      // the level of detail of each chunk by its distance from the camera (env LOD_DIST), less fine on lower tiers
-      const p = camera.position, k = near.lodK || 1;
+      // the level of detail of each chunk by its distance from the camera ([trees6] see below)
+      const p = camera.position;
       for (const c of chunks) c.d = Math.max(0, Math.hypot(c.cx - p.x, c.cy - p.y, c.cz - p.z) - CH * 0.7);
       if (queue.size || !chunks.settled) { chunks.sort((a, b) => a.d - b.d); queue.clear(); }   // (nearest first)
       camera.updateMatrixWorld(); pv.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse); frustum.setFromProjectionMatrix(pv);
@@ -758,22 +904,33 @@ export function makeScenery(stage, terrain, map, opt = {}) {
         if (!frustum.intersectsBox(cbox)) { c.inSel = false; continue; }
         // (one on screen that the meshes lack: filled at once; else the changes wait for FILL_EVERY)
         if (c.filled !== fillGen) { cbox.min.set(c.cx - CH / 2 - 3, c.cy - 4, c.cz - CH / 2 - 3); cbox.max.set(c.cx + CH / 2 + 3, c.cy + 10, c.cz + CH / 2 + 3); if (frustum.intersectsBox(cbox)) need = true; }
-        const d = c.d, l0 = c.inSel ? c.lod : -1, at = (i) => LOD_DIST[i] * k * (l0 < 0 ? 1 : l0 > i ? 0.9 : 1.1);
-        let lod = d < at(0) ? 0 : d < at(1) ? 1 : 2;
+        // [trees6] every chunk in view at LOD 1, at every zoom and on every tier, but those past FAR_LOD (the
+        // horizon of a low, zoomed-out camera, trees a few pixels tall). LOD 2 by distance made the far trees
+        // impostors and LOD 0 the nearest chunks: from the game camera a wood was a patchwork of two or three kinds
+        // that disagreed in colour, light and outline (the impostors 64 pixels a view, darker, smeared), and each
+        // zoom step moved the seams through it (owner's note 92). Real LOD 1 trees to the far zoom cost about a
+        // million more triangles on High and no measurable frame time (dev/env3d.js forest, the 1080p game at the
+        // farthest zoom); LOD 0 stays for the gallery and the menu. The impostors still throw every tree's shadow.
+        const d = c.d, l0 = c.inSel ? c.lod : -1, far = FAR_LOD * (l0 === 2 ? 0.9 : 1.1);
+        let lod = d < far ? 1 : 2;
         c.inSel = true; c.lod = lod;
         if (!c.ok || !c.ok[lod]) { if (lacks(c, lod)) lod = lod !== 1 && (c.ok && c.ok[1] || !lacks(c, 1)) ? 1 : -1; if (lod >= 0) (c.ok || (c.ok = []))[lod] = true; }
         if (lod < 0) continue;
         sel.push([c, lod]); sig += c.cx + ',' + c.cz + ':' + lod + ';';
       }
-      if (performance.now() - covAt > 500) { covAt = performance.now(); cover(); }
+      // (each part's time when it is long, in resStats.slow: what a long scenery.update was, for dev/hitch3d.js)
+      let tp = performance.now();
+      const lap = (name) => { const t = performance.now(), ms = t - tp; tp = t; if (ms > 6) { const e = slow[name] || (slow[name] = [0, 0, 0]); e[0]++; e[1] = Math.max(e[1], Math.round(ms)); e[2] += Math.round(ms); } };
+      lap('select');
+      if (performance.now() - covAt > 500) { covAt = performance.now(); cover(); lap('cover'); }
       if (sig !== selSig && (need || !selSig || performance.now() - fillAt > FILL_EVERY)) {
-        selSig = sig; fillAt = performance.now(); fillGen++; for (const [c] of sel) c.filled = fillGen; fill(sel);
-      }
-      if (queue.size) drain(6);
+        selSig = sig; fillAt = performance.now(); fillGen++; for (const [c] of sel) c.filled = fillGen; fill(sel); lap('fill');
+      } else if (mergeLeft) { fillMergesBudgeted(mergeLeft); lap('merge left'); }  // (its new meshes are made still as they are made)
+      if (queue.size) { drain(6); lap('drain'); }
       chunks.settled = !queue.size;
-      if (!near.at || Math.hypot(cam.tx - near.at[0], cam.tz - near.at[1]) > 5) layNear(cam.tx, cam.tz);
-      if (bloomDirty && performance.now() - bloomAt > 400) { bloomAt = performance.now(); layBloom(); }
-      syncResources(ents);
+      if (!near.at || Math.hypot(cam.tx - near.at[0], cam.tz - near.at[1]) > 5) { layNear(cam.tx, cam.tz); lap('layNear'); }
+      if (bloomDirty && performance.now() - bloomAt > 400) { bloomAt = performance.now(); layBloom(); lap('layBloom'); }
+      syncResources(ents); lap('resources');
       placeLights(cam, night);
     },
     resStats,

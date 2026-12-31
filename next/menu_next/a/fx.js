@@ -93,7 +93,8 @@ export function makeGlows() {
               i = smoothstep(0.2, 0.9, sin(uTime * 1.1 + ph * 3.0) * 0.5 + 0.5) * uGlow * 1.6 * smoothstep(0.25, 0.7, uNight); }   // (fireflies come out at dusk)
             else if (kind > 0.5 && kind < 1.5) i = (0.75 + 0.25 * sin(uTime * 1.3 + ph)) * (0.35 + uGlow * 0.9) * (0.3 + 0.7 * uNight);   // (a fey light is faint by day)
             else if (kind > 2.5) i = (0.85 + 0.1 * sin(uTime * 13.0 + ph) + 0.05 * sin(uTime * 23.0 + ph * 2.0)) * (0.4 + uNight * 0.8);
-            else i = 0.3 + uNight * 0.85;
+            // (a lamp is lit at dusk by its own lamplighter: each at its own moment as the light fails, out again at dawn)
+            else { float th = 0.2 + fract(ph * 0.6180339) * 0.3; i = mix(0.03, 0.3 + uNight * 0.85, smoothstep(th - 0.04, th + 0.04, uNight)); }
             vec4 mvPosition = viewMatrix * vec4(p, 1.0);
             gl_Position = projectionMatrix * mvPosition;
             gl_PointSize = aS.x * uH * projectionMatrix[1][1] * 0.5 / max(-mvPosition.z, 0.1);
@@ -126,7 +127,24 @@ export function makeGlows() {
 export function makeLamps() {
   const mk = (color, day, night) => { const m = new THREE.MeshStandardMaterial({ color: 0x15120e, roughness: 0.3, metalness: 0.1, emissive: color, emissiveIntensity: day }); m.userData.r = [day, night]; return m; };
   const L = { window: mk(0xffb45a, 0.4, 2.6), windowDim: mk(0xff9a40, 0.15, 0.9), gas: mk(0xffd08a, 0.8, 5), fire: mk(0xff6a1a, 2.5, 5), fey: mk(0x9dffc8, 0.6, 3.5), moon: mk(0xbfe0ff, 0.8, 3.2), signalR: mk(0xff3a20, 2, 5), signalG: mk(0x5aff9a, 2, 5) };
-  L.update = (Lk) => { for (const k in L) if (L[k].userData && L[k].userData.r) { const [d, n] = L[k].userData.r; L[k].emissiveIntensity = K.lerp(d, n, Lk.night) * (k === 'fey' || k === 'moon' ? 0.5 + Lk.glow * 0.7 : 1); } };
+  // windows, house lamps and gas lamps come on one by one as the light fails and go out one by one at dawn: each lit
+  // where its place in the world (a cell of a metre and a half) draws its moment, between the first dimming of the
+  // day and dusk; the merged meshes have nothing per window, so the place stands for it (the fog's world position)
+  const ON = { value: 0 };
+  for (const k of ['window', 'windowDim', 'gas']) {
+    const m = L[k];
+    m.onBeforeCompile = (sh) => {
+      sh.uniforms.uLampOn = ON;
+      sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nuniform float uLampOn;')
+        .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
+        #ifdef USE_FOG
+        { vec3 cell = floor(vFogW * 0.7); float th = 0.18 + fract(sin(dot(cell, vec3(12.9898, 78.233, 37.719))) * 43758.5453) * 0.32;
+          totalEmissiveRadiance *= mix(0.25, 1.0, smoothstep(th - 0.04, th + 0.04, uLampOn)); }
+        #endif`);
+    };
+    m.customProgramCacheKey = () => 'menu-lamp-on';
+  }
+  L.update = (Lk) => { ON.value = Lk.night; for (const k in L) if (L[k].userData && L[k].userData.r) { const [d, n] = L[k].userData.r; L[k].emissiveIntensity = K.lerp(d, n, Lk.night) * (k === 'fey' || k === 'moon' ? 0.5 + Lk.glow * 0.7 : 1); } };
   return L;
 }
 

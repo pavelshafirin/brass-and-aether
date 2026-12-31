@@ -11,6 +11,7 @@
 // Over the picture (the 2D canvas above the 3D one, in screen pixels): health, energy and construction bars, the
 // production bubble over your working buildings, the rally flag, and the placement ghost's block while the building's own model (drawn by actors.js) is still loading.
 import * as THREE from 'three';
+import { sendChanged } from './upload.js';
 import { unitHeight, bldHeight, AIR_ALT } from './actors_stub.js';
 const rallyOf = (e) => !e.isBld ? null : typeof FB !== 'undefined' ? FB.rallyOf(e) : (e.extra && e.extra.r) || null;
 
@@ -205,7 +206,9 @@ export function makeOverlay(stage, terrain, cam, uniforms) {
     plotM.compose(plotP.set((xa + xb) / 2, (ya + yb) / 2, (za + zb) / 2), plotQ, plotS.set(L, 1, 1)); strings.setMatrixAt(strings.count++, plotM);
     plotE.order = 'XYZ';
   };
-  const plotsDone = () => { for (const m of [pegs, seeds, strings]) m.instanceMatrix.needsUpdate = true; };
+  // (only the plots laid, and only when they changed: the three whole buffers, 480 matrices each, went up every frame,
+  // empty or not, the largest share of all the game's uploads)
+  const plotsDone = () => { for (const m of [pegs, seeds, strings]) if (m.count) sendChanged(m.instanceMatrix, m.count * 16); };
   const plotsSeen = new Set();
   // (a plot whose building has been laid out is not staked any more: the site's own fence and scaffold stand there.
   // The worker keeps its build order through the whole construction, so the string used to stay over the site and
@@ -523,10 +526,11 @@ export function makeOverlay(stage, terrain, cam, uniforms) {
       groundMarks(now);
       const need = (typeof TUT !== 'undefined' && TUT.active()) || !!G.coop;
       worldCanvas(now, need);
-      // (only what was laid this frame is uploaded)
-      for (const k of ['position', 'aCol', 'aE']) { const a = geo.attributes[k]; a.clearUpdateRanges(); if (n) { a.addUpdateRange(0, n * a.itemSize); a.needsUpdate = true; } }
+      // (only what was laid this frame, and of that only what differs from the frame before, is uploaded: the marks
+      // are in map coordinates, so a still selection costs nothing however the camera moves; sendChanged)
+      if (n) for (const k of ['position', 'aCol', 'aE']) sendChanged(geo.attributes[k], n * geo.attributes[k].itemSize);
       geo.setDrawRange(0, n);
-      for (const k of ['iA', 'iC', 'iArc']) { const a = rGeo.attributes[k]; a.clearUpdateRanges(); if (nR) { a.addUpdateRange(0, nR * a.itemSize); a.needsUpdate = true; } }
+      if (nR) for (const k of ['iA', 'iC', 'iArc']) sendChanged(rGeo.attributes[k], nR * rGeo.attributes[k].itemSize);
       rGeo.instanceCount = nR; rMesh.visible = nR > 0; mesh.visible = n > 0;
       // (the renderer is left on the canvas, never handed back the target it had: after a resize or a tier change that
       // is the frame's old target, already disposed, and binding it again would quietly rebuild it, a whole multisampled
@@ -573,7 +577,9 @@ export function makeOverlay(stage, terrain, cam, uniforms) {
         const bw = Math.round((e.isBld ? e.w * T * 0.62 : Math.max(18, Math.min(60, e.r * 2.3))) * Math.max(0.55, Math.min(1.6, k)));
         // (an aircraft seen from the steep game camera covers the ground round its point, wings and all: the bar goes
         // past the near half of its span, else it lies across the body)
-        const top = P[1] - 10 - (e.air && spanOf ? spanOf(e) * k * T * 0.5 : 0), en = e.ab && e.ab.energy && e.owner === G.me ? e.ab.energy[0] / e.ab.energy[1] : 0;
+        // ([qa8] the landed Dragon too: its bar lay across its back, wings and tail spread round its point as in flight)
+        const wide = e.air || (!e.isBld && typeof D !== 'undefined' && D.units[e.kind] && D.units[e.kind].flight);
+        const top = P[1] - 10 - (wide && spanOf ? spanOf(e) * k * T * 0.5 : 0), en = e.ab && e.ab.energy && e.owner === G.me ? e.ab.energy[0] / e.ab.energy[1] : 0;
         ctx.globalAlpha = ba;
         R.hpBar(ctx, P[0], top, bw, f, e.maxhp, en, barH(e), e.isBld && typeof bldWhole === 'function' ? bldWhole(e) : null);
         ctx.globalAlpha = 1;

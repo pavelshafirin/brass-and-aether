@@ -1,5 +1,5 @@
 // Gyrocopter (Brass Concord): an 1890s flying machine, fragile and daring. An open frame of ash and steel tube braced
-// with wire, the pilot in the open on a wicker seat, a small flash boiler behind him with its stack, a shaft up to
+// with wire, a closed copper cockpit with a glazed nose (no figures: 30 Dec), a small flash boiler behind it with its stack, a shaft up to
 // a rotor of four fabric blades with their ribs showing, a pusher propeller at the tail behind a fabric rudder in the
 // owner's colour, two bicycle wheels and a tail skid; the rocket racks and the chin gun bolted on. Built on the model
 // contract (MODELS.md) with the Concord parts library. See roster/concord.md, "Gyrocopter".
@@ -55,9 +55,17 @@ function state(clip, phase, o) {
     s.p = 0.22 + 0.03 * Math.sin(2 * w) + 0.015 * Math.sin(3 * w + 1); s.r = 0.055 * Math.sin(w) + 0.02 * Math.sin(3 * w + 0.4);
     s.yaw = 0.035 * Math.sin(w + 0.7); s.y = 0.03 * Math.sin(2 * w + 0.5) + 0.012 * Math.sin(5 * w); s.spin = phase * SPIN * 2;
   }
-  else if (clip === 'attack') { s.p = 0.1; s.spin = phase * 10 * PI; s.flash = phase < 0.1 ? 1 - phase / 0.1 : 0; s.recoil = phase < 0.15 ? 1 - phase / 0.15 : 0;
-    // the burst kicks the light airframe: nose up and back a little, a shiver through it, settling for the next
-    const kk = Math.exp(-phase * 9); s.p -= 0.06 * kk; s.y = 0.012 * kk * Math.sin(phase * TAU * 6); s.r = 0.015 * kk * Math.sin(phase * TAU * 4); }
+  else if (clip === 'attack') {
+    // [beasts6] (earlier reviews: the attack was too weak to read.) A strafing burst, one cooldown: through the last
+    // quarter the pilot dips the nose onto the mark (the wind-up); at phase 0 the chin gun hammers out three rounds in a
+    // fifth of a second, each a flash and a hard recoil, and the light airframe is kicked nose-up, rocked and shaken
+    // by them; it settles over the next half and dips again for the next burst. The rotor is driven hard throughout.
+    const pulse = (c, w) => Math.max(0, 1 - Math.abs(phase - c) / w), burst = Math.max(pulse(0, 0.06), pulse(0.09, 0.05), pulse(0.18, 0.05));
+    const dip = phase > 0.68 ? smooth((phase - 0.68) / 0.27) : 1 - smooth(phase / 0.45), kk = phase < 0.03 ? smooth(phase / 0.03) : Math.exp(-(phase - 0.03) * 6.5);
+    s.spin = phase * 12 * PI; s.flash = burst; s.recoil = burst;
+    s.p = 0.08 + 0.2 * dip - 0.2 * kk; s.y = 0.05 * kk + 0.015 * kk * Math.sin(phase * TAU * 8);
+    s.r = 0.07 * kk * Math.sin(phase * TAU * 4.5); s.yaw = 0.035 * kk * Math.sin(phase * TAU * 7 + 0.5);
+  }
   else if (clip === 'rockets') { s.p = 0.0; s.spin = phase * 22 * PI; s.rk = phase < 0.03 ? 1 - phase / 0.03 : smooth((phase - 0.45) / 0.22); s.y = -0.02 * Math.exp(-phase * 8); }
   else if (clip === 'death') {
     // hit, it spins round its mast, noses over and falls to the ground (fly below), the rotor slowing; a blade
@@ -75,7 +83,7 @@ export function pose(P, clip, phase, o) {
   B.body.rotation.set(s.p, s.yaw, s.r);
   B.rotor.rotation.y = s.spin;
   B.tail_rotor.rotation.z = s.spin * 2.3;
-  B.gun.position.z -= 0.02 * s.recoil;
+  B.gun.position.z -= 0.045 * s.recoil;
   B.flash.scale.setScalar(Math.max(1e-4, s.flash));
   B.scarf.rotation.x = -0.3 + 0.25 * Math.sin(phase * TAU * 6);
   // the rockets: the fired pair (1 and 3) gone off the rails and slid back on from the rack
@@ -93,7 +101,7 @@ export function build(K, { lod }) {
   const seg = (n, min = 3) => Math.max(min, Math.round(n * [1, 0.5, 0.3][lod]));
   const mFlash = M.glow(0xffb050, 3, { ao: 0 });
   const mAsh = M.wood({ color: 0xa88454, rough: 0.7 }), mTube = M.iron({ color: 0x2e333a, metal: 0.85, rough: 0.38 }), mFab = M.cloth(0xa08c66), mTC = M.cloth(0xb0a898, { team: 0.9 });   // (the blades' linen doped a tan: undoped, the four pale blades were a white cross over the owner's ring from the game camera)
-  const mCopper = M.copper({ rough: 0.5 }), mWicker = M.wood({ color: 0x8a6a3a, rough: 0.9 });
+  const mCopper = M.copper({ rough: 0.5 });
   K.layer('gyro.disc', { alpha: true, albedo: (c, S) => {
     const h = S / 2, g = c.createRadialGradient(h, h, 0, h, h, h);
     g.addColorStop(0, 'rgba(210,200,170,0)'); g.addColorStop(0.15, 'rgba(210,200,170,0.07)'); g.addColorStop(0.62, 'rgba(210,200,170,0.1)');
@@ -115,7 +123,6 @@ export function build(K, { lod }) {
   K.bone('flash', { parent: 'gun', pos: [0, 0, 0.2] });
   const RK = [[0.17, 0.08], [0.21, 0.08], [-0.17, 0.08], [-0.21, 0.08]];
   RK.forEach(([x, z], i) => K.bone('rocket_' + (i + 1), { parent: 'body', pos: [x, -0.1, z] }));
-  K.bone('pilot', { parent: 'body', pos: [0, -0.04, 0.14] });
   K.bone('blade', { parent: 'rotor' });
   K.bone('scarf', { parent: 'body', pos: [0, 0.38, 0.12] });
   const Bd = C.part(K, 'body', {}, 'body'), on = (b) => C.part(K, b, {}, b);
@@ -139,18 +146,24 @@ export function build(K, { lod }) {
   rod([0, -0.08, -0.02], [0, MAST + 0.06, -0.02], 0.02, mTube, 6);
   for (const [x, z] of [[0.12, -0.1], [-0.12, -0.1], [0, 0.12]]) rod([x, -0.1, z], [0, MAST - 0.05, -0.02], 0.007, mTube, 4);
   Bd.add(C.cbox(K, 0.07, 0.06, 0.07, 0), m.dark, { pos: [0, 0.0, -0.02] });
-  // the pilot on a wicker seat, in the open, with a stick
-  Bd.add(C.cbox(K, 0.17, 0.035, 0.15, 0), mWicker, { pos: [0, -0.06, 0.14] });
-  Bd.add(C.cbox(K, 0.17, 0.14, 0.025, 0), mWicker, { pos: [0, 0.01, 0.065], rot: [-0.2, 0, 0] });
-  C.figCrew(K, 'pilot', { seat: true, name: 'plt', pose: 'hold' });
-  // his goggles (brass rims, dark glass) and their strap, on the figure's head bone
+  // the cockpit: a closed nacelle of riveted copper (30 Dec, the owner: no figures on the machines; the open wicker seat
+  // with its pilot became a shut cockpit), its nose glazed with a framed windscreen and a round port each side, a band
+  // of the owner's colour round its waist, a brass rim where it meets the boiler; the stick and seat are inside
+  const glass = M.glass({ color: 0x5a6e78, emissive: 0xffc070, glow: 0.02, night: 0.6 });
+  const np = (L2 ? [[0, 0], [0.09, 0.06], [0.1, 0.2], [0.05, 0.33], [0, 0.36]] : [[0, 0], [0.06, 0.012], [0.092, 0.06], [0.104, 0.15], [0.098, 0.23], [0.075, 0.3], [0.04, 0.343], [0, 0.36]]);
+  Bd.add(K.lathe(np, seg(14, 6)), mCopper, { pos: [0, -0.035, -0.02], rot: [PI / 2, 0, 0], scale: [1, 1, 1.12] });
+  Bd.add(K.cyl(0.108, 0.108, 0.04, seg(14, 6), true), mTC, { pos: [0, -0.035, 0.12], rot: [PI / 2, 0, 0], scale: [1, 1, 1.12] });
   if (!L2) {
-    const Hd = C.part(K, 'plt.head', {}, 'goggles'), gy = 0.075, gz = 0.048;
-    for (const sx of [-1, 1]) { Hd.add(K.cyl(0.014, 0.014, 0.012, 8), m.brass, { pos: [sx * 0.019, gy, gz], rot: [PI / 2, 0, 0], uv: false }); if (L0) Hd.add(new THREE.CircleGeometry(0.011, 8), m.dark, { pos: [sx * 0.019, gy, gz + 0.007], uv: false }); }
-    if (L0) Hd.add(new THREE.TorusGeometry(0.038, 0.004, 3, 10), m.leather || m.dark, { pos: [0, gy, 0.01], rot: [PI / 2, 0, 0], scale: [1, 1.25, 1], uv: false });
+    // the windscreen: a raked pane over the nose's top in a brass frame, and the round ports in the flanks
+    Bd.add(C.cbox(K, 0.13, 0.085, 0.01, 0), glass, { pos: [0, 0.05, 0.235], rot: [-0.85, 0, 0] });
+    Bd.add(C.cbox(K, 0.13, 0.008, 0.012, 0), m.brass, { pos: [0, 0.07, 0.212], rot: [-0.85, 0, 0] });
+    for (const sx of [-1, 1]) {
+      Bd.add(K.cyl(0.03, 0.03, 0.01, seg(10, 6)), glass, { pos: [sx * 0.098, -0.02, 0.16], rot: [0, 0, PI / 2] });
+      if (L0) Bd.add(new THREE.TorusGeometry(0.031, 0.005, 4, 10), m.brass, { pos: [sx * 0.103, -0.02, 0.16], rot: [0, PI / 2, 0], uv: false });
+    }
+    if (L0) Bd.add(new THREE.TorusGeometry(0.075, 0.006, 4, 14), m.brass, { pos: [0, -0.035, 0.01], scale: [1, 1.12, 1], uv: false });
   }
-  if (!L2) rod([0, -0.08, 0.28], [0, 0.08, 0.27], 0.006, m.dark, 4);
-  // the flash boiler behind him: a small copper drum with its stack (raked back), the engine and the shafts
+  // the flash boiler behind the cockpit: a small copper drum with its stack (raked back), the engine and the shafts
   Bd.add(K.cyl(0.065, 0.07, 0.2, seg(12, 6)), mCopper, { pos: [0, 0.0, -0.17] });
   Bd.add(K.cyl(0.02, 0.02, 0.22, seg(8, 4), true), m.dark, { pos: [0, 0.17, -0.21], rot: [-0.35, 0, 0] });
   Bd.add(C.cbox(K, 0.08, 0.06, 0.08, 0), m.dark, { pos: [0.0, -0.08, -0.26] });
@@ -201,7 +214,7 @@ export function build(K, { lod }) {
   const Tr = on('tail_rotor');
   Tr.add(C.cbox(K, 0.03, 0.26, 0.012, 0), mAsh, { rot: [0, 0.3, 0] });
   Tr.add(K.cyl(0.015, 0.015, 0.03, 6), m.brass, { rot: [PI / 2, 0, 0], uv: false });
-  // the pilot's scarf streaming back (the owner's colour)
+  // a pennant of the owner's colour streaming back from the mast's head (on the bone the pilot's scarf had)
   if (!L2) { const Sc = on('scarf'); Sc.add(C.cbox(K, 0.035, 0.005, 0.18, 0), mTC, { pos: [0.012, 0, -0.09], rot: [0, 0.12, 0] }); if (L0) Sc.add(C.cbox(K, 0.03, 0.005, 0.13, 0), mTC, { pos: [-0.015, -0.01, -0.065], rot: [0.15, -0.15, 0] }); }
   K.light({ bone: 'flash', pos: [0, 0, 0.05], color: 0xffb060, size: 0.6, day: 0.6, night: 0.8, when: 'shot' });
   K.emit('muzzle', { bone: 'flash', pos: [0, 0, 0.02], dir: [0, 0, 1], when: 'shot', size: [0.08, 0.3], color: 0xfff0c0 });

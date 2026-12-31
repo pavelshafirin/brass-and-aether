@@ -8,6 +8,8 @@ import * as WOOD from './models/wood.js';
 import { rigSource, unitScale } from './cast.js';
 import { standIn } from '../../view3d/actors.js';
 import { SITE, riverX, riverW, PATH_V, inCourtPlace, COURT_GLADES, STAGES, inStage } from './layout.js';
+import { FADE_S } from './fade.js';
+import { makeWires } from './wires.js';
 
 const TAU = Math.PI * 2;
 // Where the giants stand: forward at the water along the Court's bank, a dead white one now and then. Fixed by the
@@ -95,7 +97,7 @@ export async function makeWatchers(ctx, rigs, stage, data) {
     fragmentShader: `uniform float uGlow; varying float vA; varying vec3 vC; void main(){ vec2 d = gl_PointCoord - 0.5; float a = smoothstep(0.5, 0.1, length(d)) * vA; if (a < 0.01) discard; gl_FragColor = vec4(vC * a * (0.6 + uGlow * 1.6), a); }` });
   const eyePts = new THREE.Points(eg, eyeM); eyePts.frustumCulled = false; group.add(eyePts);
   // ---- mist on the water and between the trunks: soft drifting sheets facing the camera
-  const mistTex = puffTex(), MU = { uTime: { value: 0 }, uCol: { value: new THREE.Color(0x8a90a8) }, map: { value: mistTex }, uA: { value: 1 }, uCP: { value: new THREE.Vector3() }, uCC: { value: new THREE.Vector3() }, uCR: { value: 0 } };
+  const mistTex = puffTex(), MU = { uTime: { value: 0 }, uCol: { value: new THREE.Color(0x8a90a8) }, map: { value: mistTex }, uA: { value: 1 }, uCP: { value: new THREE.Vector3() }, uCC: { value: new THREE.Vector3() }, uCR: { value: 0 }, uCF: { value: 0 } };
   const N = ctx.low ? 200 : 560, mg = new THREE.InstancedBufferGeometry(); mg.copy(new THREE.PlaneGeometry(1, 1));
   // in layers (lying on the ground between the trunks, at head height, among the lower boughs), so the depth of the
   // wood reads; the ground layer long and low and reaching well in, and banks of it lying in the glades
@@ -113,15 +115,16 @@ export async function makeWatchers(ctx, rigs, stage, data) {
     mo.set([x, y, z, R()], n * 4); ms.set([w, h], n * 2); n++; }
   mg.setAttribute('aO', new THREE.InstancedBufferAttribute(mo, 4)); mg.setAttribute('aS', new THREE.InstancedBufferAttribute(ms, 2)); mg.instanceCount = n;
   const mistM = new THREE.ShaderMaterial({ uniforms: MU, transparent: true, depthWrite: false, fog: false,
-    vertexShader: `attribute vec4 aO; attribute vec2 aS; uniform float uTime; uniform vec3 uCP, uCC; uniform float uCR; varying vec2 vUv; varying float vA;
+    vertexShader: `attribute vec4 aO; attribute vec2 aS; uniform float uTime; uniform vec3 uCP, uCC; uniform float uCR, uCF; varying vec2 vUv; varying float vA;
       void main(){ vUv = uv; vec3 right = vec3(viewMatrix[0][0], viewMatrix[1][0], viewMatrix[2][0]);
         vec3 c = aO.xyz + vec3(sin(uTime * 0.03 + aO.w * 20.0) * 1.5, 0.0, cos(uTime * 0.025 + aO.w * 9.0) * 1.2);
         vec3 p = c + right * position.x * aS.x + vec3(0.0, 1.0, 0.0) * position.y * aS.y;
         vec4 mv = viewMatrix * vec4(p, 1.0); gl_Position = projectionMatrix * mv;
         float zc = -(viewMatrix * vec4(c, 1.0)).z;   // (the sheet's middle: the whole sheet fades and folds as one)
         vA = smoothstep(2.0, 9.0, zc) * (1.0 - smoothstep(48.0, 75.0, zc)) * (0.5 + 0.5 * sin(uTime * 0.05 + aO.w * 30.0));
-        // (none across the Codex's line of sight: a sheet near the line from its lens to its subject fades out)
-        if (uCR > 0.0) { vec3 ab = uCC - uCP; float k = clamp(dot(c - uCP, ab) / dot(ab, ab), 0.0, 1.15); vA *= smoothstep(uCR + aS.x * 0.5, uCR + aS.x * 0.5 + 2.5, length(uCP + ab * k - c)); }
+        // (none across the Codex's line of sight: a sheet near the line from its lens to its subject fades out, and the
+        // clearing itself comes and goes over a quarter of a second, uCF, so the mist never pops)
+        if (uCF > 0.0) { vec3 ab = uCC - uCP; float k = clamp(dot(c - uCP, ab) / dot(ab, ab), 0.0, 1.15); vA *= mix(1.0, smoothstep(uCR + aS.x * 0.5, uCR + aS.x * 0.5 + 2.5, length(uCP + ab * k - c)), uCF); }
         // (a sheet too faint to see, too near, too far or breathing out, is folded to nothing: it costs no pixels. Far off
         // the fog shader's own wood mist carries the depth, so the sheets are only for the near and middle distance.)
         if (vA < 0.02) gl_Position = vec4(2.0, 2.0, 2.0, 1.0); }`,
@@ -174,12 +177,11 @@ export async function makeWatchers(ctx, rigs, stage, data) {
     for (let i = 0; i < spokes; i++) { const a = i / spokes * TAU; pts.push(...at(a, 0.05), ...at(a, rad * (0.9 + R2() * 0.2))); }
     for (let k = 1; k <= rings; k++) for (let i = 0; i < spokes; i++) { const a = i / spokes * TAU, b = (i + 1) / spokes * TAU, r = rad * k / rings; pts.push(...at(a, r * (0.95 + R2() * 0.1)), ...at(b, r * (0.92 + R2() * 0.1))); }
     pts.push(...at(1.2, rad), wx, wy + 2.6, wz + 1.6, ...at(-1.9, rad), wx, wy - 2.2, wz - 1.4);
-    const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pts, 3));
-    const web = new THREE.LineSegments(g, new THREE.LineBasicMaterial({ color: 0xb8c8d8, transparent: true, opacity: 0.32, depthWrite: false })); group.add(web);
+    // (threads as ribbons that fade as they thin, wires.js: gl lines crawled)
+    const web = makeWires(pts, { color: 0xb8c8d8, width: 0.006, opacity: 0.45 }); group.add(web);
     const coc = new THREE.Mesh(new THREE.SphereGeometry(1, 10, 8).scale(0.22, 0.55, 0.22), new THREE.MeshStandardMaterial({ color: 0xa8a898, roughness: 0.9 }));
     coc.position.set(wx + 0.6, wy - 0.4, wz - 2.4); group.add(coc);
-    const thread = new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(wx + 0.6, wy + 2.4, wz - 2.4), new THREE.Vector3(wx + 0.6, wy + 0.15, wz - 2.4)]);
-    group.add(new THREE.Line(thread, web.material)); }
+    group.add(makeWires([wx + 0.6, wy + 2.4, wz - 2.4, wx + 0.6, wy + 0.15, wz - 2.4], { color: 0xb8c8d8, width: 0.006, opacity: 0.45 })); }
   // ---- will-o'-the-wisps drifting at the edge and over the water's margin
   for (let i = 0; i < 24; i++) { const z = -60 + R() * 110, x = bank(z) - 1 + R() * 8; glows.add(x, H(x, z) + 0.8 + R() * 1.2, z, R() < 0.5 ? 0x9dffd0 : 0xa8c8ff, 0.45 + R() * 0.3, 2); }
   // ---- a shape that crosses a gap between the trunks every so often and is gone
@@ -191,11 +193,14 @@ export async function makeWatchers(ctx, rigs, stage, data) {
     const k = c / 4.5; shade.hidden = false; shade.op = Math.min(1, k / 0.18, (1 - k) / 0.18); shade.x = x + Math.sin(k * 3) * 0.3; shade.z = z0 - 3 + k * 6; shade.y = H(shade.x, shade.z); shade.yaw = 0; shade.phase = (k * 6 / 1.6) % 1;
   }
   stage.scene.add(group);
+  let coneOn = false, coneT = 0;
   const api = {
     archers, prowl, group,
     // the Codex's line of sight ({ p, c, r } or null): the mist keeps off it (muster.js)
-    keepClear(cone) { MU.uCR.value = cone ? cone.r : 0; if (cone) { MU.uCP.value.copy(cone.p); MU.uCC.value.copy(cone.c); } },
+    // (the last line of sight is kept while the clearing fades back, update())
+    keepClear(cone) { coneOn = !!cone; if (cone) { MU.uCR.value = cone.r; MU.uCP.value.copy(cone.p); MU.uCC.value.copy(cone.c); } },
     update(t, L) {
+      { const dt = Math.min(0.1, Math.max(0, t - coneT)); coneT = t; MU.uCF.value = Math.max(0, Math.min(1, MU.uCF.value + (coneOn ? 1 : -1) * dt / FADE_S)); }
       prowlAt(t); shadeAt(t);
       if (curtain) { const c = stage.camera.position; curtain.visible = c.x < bank(c.z) + 3; }
       EU.uTime.value = t; EU.uGlow.value = L.glow; EU.uH.value = stage.H;

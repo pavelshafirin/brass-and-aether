@@ -1,18 +1,20 @@
 // (The motion meta here, IC, stride, speed, gaits and the rig's clips in meta.clips and CLIP, is the infantry motion author's: humanoid.js infantryClips.)
 // (attack and ready, where the kind fights: infantryClips({ strike }), the attack being the rig's 'strike': one blow or shot
 // from the ready pose back to it, its `hit` on the shot, and ready held between shots.)
-// The Veilblade of the Verdant Court (view3d/roster/court.md): the cloaked assassin. Read from the game camera (26
-// Dec, after the owner's note that the Court's people should look dangerous): a lean woman low in a crouch, hooded,
-// a black lacquer half mask with two feathered antennae rising from the brow, a moth-wing cloak of dusk-grey wool lined
-// in the owner's colour that spreads wide behind her, a scarf of the owner's colour, and two long curved blades of
-// moonsilver reversed along her forearms.
+// The Veilblade of the Verdant Court (view3d/roster/court.md): the cloaked assassin. Redesigned 27 Dec after the
+// owner's note ("give them one larger curved sword, black cape instead of the robe. I dont like the veil on the
+// sides, make a hood instead"): a lean woman in fitted dark leathers under a black cape to mid-calf, split up the
+// back so its halves part over her legs in the run, lined in a deep dye of the owner's colour with a band of it down
+// the front edges and a clasp of it at the throat; a deep black hood (no flare at the sides), a pale bone half mask
+// in its shadow with two points of pale light for eyes; one long curved sabre in her right hand (court_war.js sabre),
+// carried low and back, drawn for a diagonal cut with the whole body turning through it (humanoid.js, the 'blades'
+// set).
 //
 // The body: one painted skin (view3d/parts/skin_figure.js on the female base, dressed by skin_court.js), the rig's
 // assassin preset with the 'blades' set. Painted on it: the face with pointed ears, its lower half veiled in dark
 // cloth up to the nose, cropped dark hair, a fitted dark tunic to mid-thigh with long sleeves, a team sash under the
-// belt, hide bracers on both forearms, dark leggings with shin wraps, soft boots. Added here: the hood raised over the
-// head (court_hunt.js hoodUp), the mask and antennae, the moth-wing cloak (hunterCape), the scarf, two pouches, the
-// blades (court_war.js twinBlade).
+// belt, hide bracers on both forearms, dark leggings with shin wraps, soft boots. Added here: the cape
+// (court_hunt.js hunterCape), the hood (hoodUp), the mask and eyes, the clasp, two pouches, the sabre.
 //   viewer.html?m=veilblade          opts={"outline":1}: flat black (DESIGN.md L1)
 import * as H from '../anim/humanoid.js';
 import * as SF from '../parts/skin_figure.js';
@@ -39,12 +41,14 @@ const P0 = SF.preset(FG), PS = P0.h / 0.7;
 const info = (c) => H.clipInfo(c, P0);
 
 // the rig's locomotion (walk and jog by speed), turns, hit, three idles and three deaths
-const IC = H.infantryClips(P0, { id: KIND, death: 0, idleFps: 6, strike: { fps: 60, readyFps: 10 } });   // (the cut's arcs need 60 a second: dev/anim_humanoid.js bake error)
+// (deathFps 20: the Court's deaths are the falling ones since 30 Dec; at 12 a second the first fifth of a second, the
+// hands leaving the weapon, lost a sixth of the height between baked frames)
+const IC = H.infantryClips(P0, { via: 'strike@0.2', id: KIND, death: 0, deathFps: 20, idleFps: 10, strike: { fps: 60, readyFps: 10 } });   // (the cut's arcs need 60 a second: dev/anim_humanoid.js bake error)
 // the cut on the run: the cooldown, the strides in it, where the hit falls, and the strike's own length and hit time
 const SI = info('strike'), MV = { cd: 1.5, strides: { attack_move_slow: 2, attack_move: 3, attack_move_fast: 4 }, hit: 0.75, sdur: SI.dur, shit: SI.ev * SI.dur };
 export const meta = {
   variants: SC.variants(),
-  id: 'veilblade', name: 'Veilblade', kind: 'unit', faction: 'court', class: 'infantry',
+  id: 'veilblade', name: 'Veilblade', kind: 'unit', faction: 'court', class: 'infantry-fine',
   radius: 0.3, height: 0.75,
   stride: IC.clips.jog.dist, speed: P0.speed, gaits: IC.gaits,
   clips: {
@@ -69,31 +73,67 @@ const CLIP = Object.assign(IC.map, { cast_mirror: 'blink' });
 export function build(K, { lod, options = {} }) {
   if (lod < 0) lod = 0;
   const outline = !!options.outline;
-  if (outline) SD.outline(K);
+  if (outline) SD.outline(K, options.outline === 2);
   SF.bones(K, FG);
   SF.skin(K, FG, lod, { name: 'veilblade', paint: DR.paint, outline });
   if (!outline) SC.faces(K, FG, lod, DR);
   const F = SF.context(K, FG, KIND); F.huntCloth = [];
-  const HM = C.huntMats(K), team = SC.wornDye(K), d = F.d, Hh = F.H, belt = d.hipY + 0.03 * Hh;
-  // (26 Dec) the moth: a cloak cut like a moth's folded wings, broad over the shoulders and swept back to two long
-  // scalloped points, of dusk-grey wool with the owner's colour on its lining (seen as it opens in the run and the cut);
-  // the hood raised over a half mask of black lacquer, its brow drawn up into two long feathered antennae sweeping back
-  const wing = HM.wool(0x3e4036), lining = team;
-  const cape = C.hunterCape(F, { len: 0.36, span: 200, rag: 0.09, spread: 0.85, curve: -0.25, cols: 11, folds: 3, zones: [{ u0: -1, u1: 1, t0: 0, t1: 1, mat: wing }], lining, seed: 29 });
-  const hood = C.hoodUp(F, { mat: wing, lining: HM.wool(0x24261e), size: 1.04 });
+  const HM = C.huntMats(K), WM = W.warMats(K), team = SC.wornDye(K), d = F.d, Hh = F.H, belt = d.hipY + 0.03 * Hh;
+  // (27 Dec, the owner: "black cape instead of the robe ... I dont like the veil on the sides, make a hood instead")
+  // The cape: black wool from the shoulders to mid-calf, split up the back from the hips so its two halves part over
+  // the legs in the run (each half hangs on its own cloak chain), lined in the owner's colour, with a narrow band of
+  // it down the front edges: from above, a black shape with a line of colour at its edges and a flash of it when the
+  // halves open. The clasp at the throat is a disc of the owner's colour on a bone ring
+  // (matte: the wool's sheen caught the blue of the sky and from the game camera the black read as navy; and (30 Dec)
+  // noRim: the engine's rim of the owner's colour on grazing surfaces (rig.js) turned it navy from above too)
+  const black = K.M.custom({ name: 'vb.blackwool', color: 0x141416, layer: C.lay(K, 'cloth'), bump: 1.4, rough: 1, rep: [6, 6], sheen: 0, noRim: true }), deep = SC.wornDye(K, { shade: 0.28 }), slit = 0.05;
+  C.hunterCape(F, { len: 0.62, span: 142, off: 0.03, drop: 0.05, rag: 0.03, spread: 0.32, curve: 0.18, hang: 0.6, cols: 10, folds: 5, foldAmp: 0.013,
+    zones: [{ u0: -1, u1: -0.94, t0: 0, t1: 1, mat: team }, { u0: -0.94, u1: -slit, t0: 0, t1: 1, mat: black }, { u0: -slit, u1: slit, t0: 0, t1: 0.42, mat: black },
+      { u0: slit, u1: 0.94, t0: 0, t1: 1, mat: black }, { u0: 0.94, u1: 1, t0: 0, t1: 1, mat: team }],
+    lining: deep, cut: true, seed: 29 });
+  // the hood: deep, close to the skull (no flare over the ears), its brow drawn forward so the face lies in its
+  // shadow; the roll round the opening is the owner's colour
+  // (30 Dec: the face in shadow from the front: the brow drawn further forward and the inside of the hood a near
+  // black, only the roll at the opening in the owner's colour)
+  C.hoodUp(F, { mat: black, lining: team, inner: K.M.custom({ name: 'vb.hoodinside', color: 0x070708, layer: C.lay(K, 'cloth'), rough: 1, rep: [4, 4], noRim: true }), size: 1.08, ears: 0, open: 118, brow: 0.7 });
   if (!outline) {
-    const lac = [0.07, 0.075, 0.07], sheen = [0.2, 0.22, 0.2];
-    SC.warMask(K, FG, lod, { cols: lod === 0 ? 14 : lod === 1 ? 8 : 4, rows: lod === 0 ? 4 : 2, span: 1.2, lo: [[0, -0.2], [0.5, -0.1], [1.2, 0.0]], hi: [[0, 0.45], [0.5, 0.5], [1.2, 0.35]],
-      off: (th, ph) => 0.0032 + 0.0015 * Math.exp(-((th / 0.2) ** 2)),
-      col: (th, ph) => { const e = Math.exp(-(((Math.abs(th) - 0.34) / 0.16) ** 2) - ((ph - 0.08) / 0.09) ** 2), r = Math.exp(-(((ph - 0.3) / 0.08) ** 2)); return lac.map((v, k) => (v + (sheen[k] - v) * r) * (1 - 0.7 * Math.min(1, e * 1.5))); } });
+    // a half mask of pale bone over the brow and cheeks under the hood (the lower face veiled dark in the paint), dark
+    // eye slits, and in them two points of pale green light that show at night
+    const bone = [0.74, 0.71, 0.63], shade = [0.5, 0.47, 0.41];
+    SC.warMask(K, FG, lod, { cols: lod === 0 ? 24 : lod === 1 ? 8 : 4, rows: lod === 0 ? 8 : 2, span: 1.15, lo: [[0, -0.16], [0.5, -0.08], [1.15, 0.0]], hi: [[0, 0.42], [0.5, 0.4], [1.15, 0.3]],
+      off: (th, ph) => 0.0032 + 0.0018 * Math.exp(-((th / 0.2) ** 2)),
+      col: (th, ph) => {
+        const e = Math.exp(-(((Math.abs(th) - 0.34) / 0.15) ** 2) - ((ph - 0.08) / 0.05) ** 2), cheek = Math.exp(-(((Math.abs(th) - 0.55) / 0.08) ** 2) - ((ph + 0.02) / 0.03) ** 2);
+        // (LOD 0's finer grid carries the carving: a groove down the brow's middle and thin dark lines under the eyes)
+        const groove = Math.exp(-((th / 0.03) ** 2)) * (ph > 0.15 ? 1 : 0), tear = Math.exp(-(((Math.abs(th) - 0.3) / 0.025) ** 2)) * (ph < 0.02 && ph > -0.12 ? 1 : 0);
+        const k = Math.min(1, e * 1.6), c = bone.map((v, i) => v + (shade[i] - v) * (Math.abs(th) > 0.9 ? 0.6 : 0) - 0.18 * cheek - 0.25 * groove - 0.3 * tear);
+        // (30 Dec: in the hood's shadow: the brow of the mask nearly dark under the cowl's edge, the cheeks dim, so that
+        // from the front the face is a shape in the dark, not a lit mask)
+        const hs = 0.3 + 0.32 * Math.min(1, Math.max(0, (0.36 - ph) / 0.5));
+        return c.map((v) => v * (1 - 0.94 * k) * hs);
+      } });
+    if (lod < 2) {
+      const eyes = new C.Batch(K), glow = K.M.glow(0xc8ffd8, 0.15, { night: 2.4, color: 0x9ab8a0 });
+      for (const sd of [1, -1]) eyes.add(new K.THREE.SphereGeometry(0.0042 * Hh / 0.7, lod === 0 ? 6 : 4, lod === 0 ? 4 : 3), glow, { pos: SC.headAnchor(FG, sd * 0.34, 0.08, 0.004), scale: [1.3, 0.45, 0.5] });
+      eyes.flush({ bone: 'head', label: 'eyes', m: new K.THREE.Matrix4().copy(K.restWorld('head')).invert() });
+    }
   }
-  for (const sd of [1, -1]) W.plume(K, { at: SC.headAnchor(FG, sd * 0.35, 0.42, 0.012), dir: [sd * 0.35, 0.55, -1], len: 0.16, w: 0.011, n: 1, droop: 0.15, color: 0x2a2a24 });
-  // the scarf in the owner's colour, wound round the neck over the cape
-  C.hunterCape(F, { len: 0.075, span: 180, off: 0.036, rag: 0.014, spread: 0.07, cols: 8, zones: [{ u0: -1, u1: 1, t0: 0, t1: 1, mat: team }], lining: team, seed: 31, label: 'scarf' });
+  // the clasp at the throat
+  if (lod < 2) {
+    const cl = new C.Batch(K), y = d.shY + 0.02 * Hh, r = F.ring('torso', y), z = r.c[2] + r.rf + 0.035 * Hh;
+    cl.add(new K.THREE.CylinderGeometry(0.016 * Hh, 0.016 * Hh, 0.006 * Hh, lod === 0 ? 10 : 6), team, { pos: [0, y, z], rot: [Math.PI / 2, 0, 0] });
+    if (lod === 0) cl.add(new K.THREE.TorusGeometry(0.017 * Hh, 0.0035 * Hh, 4, 12), WM.bone(), { pos: [0, y, z + 0.002 * Hh], color: W.WAR.bone });
+    cl.flush({ bone: 'chest', label: 'clasp', m: new K.THREE.Matrix4().copy(K.restWorld('chest')).invert() });
+  }
   C.beltKit(F, { y: belt, pouches: 2 });
-  // the twin blades: long crescents of horn edged in moonsilver, held reversed along the forearms, their points past
-  // the elbows
-  W.twinBlade(K, { bone: 'prop_L', ps: PS * 1.05 }); W.twinBlade(K, { bone: 'prop_R', ps: PS * 1.05 });
+  // (LOD 0) a hardened bracer on the sword arm (the other's is painted), a braided cord from the clasp to each edge of the cape, and a vine of
+  // moonsilver engraved along the sabre's fuller
+  W.bracer(K, FG, { bone: 'farm_R', t0: 0.4, t1: 0.88 });
+  { const y = d.shY + 0.02 * Hh, r = F.ring('torso', y), z = r.c[2] + r.rf + 0.03 * Hh;
+    for (const sd of [1, -1]) W.cord(K, { bone: 'chest', pts: [[0, y, z], [sd * 0.035 * Hh, y - 0.012 * Hh, z - 0.004 * Hh], [sd * 0.07 * Hh, y - 0.006 * Hh, z - 0.02 * Hh]], r: 0.0042 * Hh / 0.7 }); }
+  W.inlay(K, { bone: 'prop_R', z0: 0.09, z1: 0.36, y: (z) => { const u = (z - W.SABRE.blade) / (W.SABRE.point - W.SABRE.blade); return 0.075 * u * u + 0.007; }, ps: PS * 1.05, thick: 0.0069 });
+  // the sabre in her right hand; its scabbard is not worn (it is drawn when she is seen)
+  W.sabre(K, { bone: 'prop_R', ps: PS * 1.05, team });
   return { data: { cloth: F.huntCloth } };
 }
 

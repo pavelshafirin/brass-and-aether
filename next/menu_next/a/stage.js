@@ -7,9 +7,9 @@
 // post-processing, smaller shadows and a lower pixel ratio.
 import * as THREE from 'three';
 import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
-import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
+import { makeSmooth } from './smooth.js';
 
 // ---- the fog, replaced in three's own shader chunks so every material gets it. Distance haze plus a layer that is
 // densest low down (mist in the river valley, thinning up the slopes), coloured like the sky's horizon in the
@@ -19,7 +19,7 @@ THREE.ShaderChunk.fog_pars_vertex = '#ifdef USE_FOG\nvarying float vFogDepth; va
 THREE.ShaderChunk.fog_vertex = '#ifdef USE_FOG\nvFogDepth = - mvPosition.z; vFogW = cameraPosition + transpose(mat3(viewMatrix)) * mvPosition.xyz;\n#endif';
 THREE.ShaderChunk.fog_pars_fragment = `#ifdef USE_FOG
 uniform vec3 fogColor; varying float vFogDepth; varying vec3 vFogW;
-uniform vec3 uFogW, uFogE, uFogSun, uFogSunDir; uniform vec4 uFogP;
+uniform vec3 uFogW, uFogE, uFogSun, uFogSunDir, uRimDir; uniform vec4 uFogP, uRim;
 #ifdef FOG_EXP2
 uniform float fogDensity;
 #else
@@ -27,6 +27,16 @@ uniform float fogNear; uniform float fogFar;
 #endif
 #endif`;
 THREE.ShaderChunk.fog_fragment = `#ifdef USE_FOG
+#if defined(STANDARD) && !defined(USE_ALPHATEST)
+// moonlight on the rims: at night the edges of roofs, walls and crowns that face the moon catch a thin cold light, so
+// the town's and the wood's shapes read against the dark without lifting the whole night (uRim: colour, strength)
+if (uRim.w > 0.0) { vec3 rv = normalize(vViewPosition), rmd = normalize((viewMatrix * vec4(uRimDir, 0.0)).xyz);
+  float rf = pow(1.0 - clamp(dot(normal, rv), 0.0, 1.0), 4.0);
+  // (faded where it changes faster than a pixel can hold: fine relief and far edges would only sparkle; not on the
+  // cut-out leaves either, whose cards face every way)
+  rf *= 1.0 - smoothstep(0.15, 0.5, fwidth(rf));
+  gl_FragColor.rgb += uRim.rgb * uRim.w * rf * clamp(dot(normal, rmd) + 0.25, 0.0, 1.0) * (0.25 + diffuseColor.rgb); }
+#endif
 { vec3 fr = vFogW - cameraPosition; float fl = length(fr); vec3 fd = fr / max(fl, 1e-4);
   float hb = uFogP.z, dy = fr.y;
   float h0 = exp(-hb * (cameraPosition.y - uFogP.w));
@@ -97,6 +107,7 @@ void menuMist(float fl) {
   THREE.ShaderChunk.lights_fragment_begin = THREE.ShaderChunk.lights_fragment_begin.replace(a, a + '\t\t#ifdef USE_FOG\n\t\tdirectLight.color *= menuDapple();\n\t\t#endif\n'); }
 export const FOG_U = { uFogW: { value: new THREE.Color() }, uFogE: { value: new THREE.Color() }, uFogSun: { value: new THREE.Color() },
   uFogSunDir: { value: new THREE.Vector3(-1, 0.2, 0) }, uFogP: { value: new THREE.Vector4(0.004, 0.02, 0.35, 0) },
+  uRim: { value: new THREE.Vector4(0.55, 0.68, 1.0, 0) }, uRimDir: { value: new THREE.Vector3(0.78, 0.36, -0.52).normalize() },
   uCanopy: { value: null }, uLeaves: { value: null }, uCanopyR: { value: new THREE.Vector4(0, 0, 1, 1) }, uDap: { value: new THREE.Vector4(0, 9, 0, 0.16) },
   uMist: { value: new THREE.Vector4(0, 0, 1.6, 0.03) }, uMistC: { value: new THREE.Color() }, uSmokeC: { value: new THREE.Color() } };
 // Give a material the fog's uniforms. Its own onBeforeCompile (foliage, grass, ground...) still runs first, and its
@@ -163,6 +174,12 @@ const NIGHT = {
     zenW: 0x16245a, zenE: 0x08102c, horW: 0x3a4c78, horE: 0x2c4672, low: 0x14161e, fogW: 0x405068, fogE: 0x3c5a78, fogSun: 0x7090a8,
     fog: [0.0016, 0.008, 0.5, 0.0], exposure: 1.75, env: 0.7, night: 1.0, stars: 1.0, glow: 1.0 },
 };
+// Dawn, for the day's cycle only (no still, no setting of its own): the sun low in the east-south-east over the
+// Court's wood, the east's horizon warm and the west still night-blue, the lamps going out, the mist at its thickest
+const DAWN_HOME = { sunDir: [0.86, 0.1, 0.34], sun: 0xffb08a, sunI: 1.7, moonI: 0.25, sky: 0x7a84b4, ground: 0x363238, hemiI: 0.9,
+  zenW: 0x18244e, zenE: 0x2c3e78, horW: 0x4a5684, horE: 0xe8a080, low: 0x1e1e28, fogW: 0x4c5674, fogE: 0x8e7c88, fogSun: 0xe89878,
+  fog: [0.0014, 0.006, 0.5, 0.0], exposure: 1.4, env: 0.85, night: 0.55, stars: 0.3, glow: 0.6, mist: 0.7 };
+const DAWN = { home: DAWN_HOME, concord: Object.assign({}, DAWN_HOME, { sunI: 1.9, hemiI: 0.95 }), court: Object.assign({}, DAWN_HOME, { sunI: 1.6, glow: 0.75 }) };
 export const HOURS = { day: DAY, dusk: DUSK, night: NIGHT };
 // (the old names, for tools that ask for a look by side)
 export const LOOKS = { concord: DAY.concord, home: DAY.home, court: DAY.court, dusk: DUSK.concord, night: NIGHT.home };
@@ -175,16 +192,62 @@ export function mixLook(a, b, k) {
   for (const c of COLS) o[c] = new THREE.Color(a[c]).lerp(new THREE.Color(b[c]), k);
   return o;
 }
-// The hour: ?time=day|dusk|night in the address, else the menu's setting (localStorage ba_menu_hour), else the
-// player's own clock (day from seven to five, dusk until eight and before seven, night between).
+// The hour: ?time=day|dusk|night|cycle in the address, else the menu's setting (localStorage ba_menu_hour: an hour pins
+// the light; 'cycle', the default, runs the day's cycle from the hour of the player's own clock: day from seven to
+// five, dusk until eight and before seven, night between).
 export function hourByClock(d = new Date()) { const h = d.getHours() + d.getMinutes() / 60; return h >= 7 && h < 17 ? 'day' : (h >= 17 && h < 20) || (h >= 5 && h < 7) ? 'dusk' : 'night'; }
 const Q_TIME = typeof location !== 'undefined' && new URLSearchParams(location.search).get('time');
 let stored = null; try { stored = localStorage.getItem('ba_menu_hour'); } catch (e) { /* (no storage: the clock) */ }
-let HOUR = HOURS[Q_TIME] ? Q_TIME : HOURS[stored] ? stored : hourByClock();
+const okHour = (h) => !!HOURS[h] || h === 'cycle';
+let HOUR = okHour(Q_TIME) ? Q_TIME : okHour(stored) ? stored : 'cycle';
+// (getHour: the hour pinned, or 'cycle'; startHour: the hour the light starts at, the still's)
 export const getHour = () => HOUR;
-export function setHour(h) { HOUR = HOURS[h] ? h : hourByClock(); }
+export const startHour = () => (HOUR === 'cycle' ? hourByClock() : HOUR);
+export function setHour(h) { HOUR = okHour(h) ? h : 'cycle'; }
 // side: -1 .. 1 (the Concord .. the Court); 0 is the wide view's light
-export function lookFor(side, hour = HOUR) { const T = HOURS[hour] || DAY; return side < 0 ? mixLook(T.home, T.concord, -side) : mixLook(T.home, T.court, side); }
+// ---- the day's cycle (owner's note 93: a full day in three minutes, every place readable at every moment). The hours
+// are keys on a loop (u, 0 .. 1): day, dusk, night, dawn, and back to day; between two keys the look is blended with
+// an ease that comes to rest at each key, so the light keeps moving and never steps. The sun's way is a turn of its
+// direction (east at dawn, south-west by day, west at dusk); at dusk and at dawn the light that casts the shadows
+// hands over between the sun and the moon (night's direction is the moon's): it fades out, turns while dark, and
+// comes back, so no shadow ever jumps.
+export const CYCLE_S = 180;
+// (night is held between two keys: the first contact sheet (30 Dec) gave it a few seconds and dawn most of the dark)
+export const CYCLE_KEYS = [[0.0, 'day'], [0.28, 'dusk'], [0.46, 'night'], [0.68, 'night'], [0.87, 'dawn']];
+const hourTable = (h) => (h === 'dawn' ? DAWN : HOURS[h]);
+const ease = (k) => k * k * k * (k * (k * 6 - 15) + 10);
+const _da = new THREE.Vector3(), _db = new THREE.Vector3(), _qa = new THREE.Quaternion();
+function turnDir(a, b, k) {
+  _da.set(...a).normalize(); _db.set(...b).normalize();
+  _qa.setFromUnitVectors(_da, _db); const q = new THREE.Quaternion().slerp(_qa, k);
+  return _da.clone().applyQuaternion(q);
+}
+// where on the loop an hour stands (the cycle starts there, so the still shown while loading is its first frame)
+export const cycleAt = (h) => { const k = CYCLE_KEYS.find((x) => x[1] === h); return k ? k[0] : 0; };
+export function cycleLook(side, u) {
+  u = ((u % 1) + 1) % 1;
+  let i = CYCLE_KEYS.length - 1; while (i > 0 && CYCLE_KEYS[i][0] > u) i--;
+  const A = CYCLE_KEYS[i], B = CYCLE_KEYS[(i + 1) % CYCLE_KEYS.length], span = ((B[0] - A[0]) + 1) % 1 || 1;
+  const k = ease(Math.min(1, ((u - A[0] + 1) % 1) / span));
+  const la = lookFor(side, A[1]), lb = lookFor(side, B[1]), L = mixLook(la, lb, k);
+  // (the hand-over between sun and moon: at dusk to night and night to dawn the shadow light's strength dips to
+  // nothing at the middle of the blend, where its direction swaps; the fog's glow toward it dips with it)
+  // (the moon travels too: from the east-north-east, where it rose at dusk, round to the south-east by dawn, over the
+  // half of the loop it is up; at night it is the light that casts the shadows, so they turn with it, slowly)
+  const nu = ((u - 0.57 + 1.5) % 1) - 0.5, mq = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), -nu * 2.2);
+  const md = new THREE.Vector3(...MOONLIT).normalize().applyQuaternion(mq); md.y = Math.max(0.12, md.y + 0.25 - Math.abs(nu) * 0.9); md.normalize();
+  L.moonDir = [md.x, md.y, md.z];
+  const swap = (A[1] === 'night') !== (B[1] === 'night');
+  if (swap) {
+    const dip = Math.min(1, Math.abs(k - 0.5) / 0.32), d = dip * dip * (3 - 2 * dip), nightSide = (A[1] === 'night') === (k < 0.5);
+    L.sunDir = nightSide ? L.moonDir.slice() : (k < 0.5 ? la.sunDir : lb.sunDir).slice(); L.sunI *= d; L.fogSun.multiplyScalar(0.25 + 0.75 * d); L.swapDip = d;
+  } else if (A[1] === 'night') L.sunDir = L.moonDir.slice();
+  else { const v = turnDir(la.sunDir, lb.sunDir, k); L.sunDir = [v.x, v.y, v.z]; }
+  L.mist = (la.mist != null ? la.mist : 0.42 + 0.25 * la.night) * (1 - k) + (lb.mist != null ? lb.mist : 0.42 + 0.25 * lb.night) * k;
+  L.cycleU = u;
+  return L;
+}
+export function lookFor(side, hour = HOUR) { const T = hourTable(hour) || DAY; return side < 0 ? mixLook(T.home, T.concord, -side) : mixLook(T.home, T.court, side); }
 
 const SKY_VS = `varying vec3 vDir; void main(){ vDir = position; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); gl_Position.z = gl_Position.w; }`;
 const SKY_FS = `varying vec3 vDir;
@@ -238,6 +301,8 @@ void main(){
   gl_FragColor = vec4(c, 1.0);
 }`;
 
+const RIM = (() => { try { const v = new URLSearchParams(location.search).get('rim'); return v != null && v !== '' && isFinite(+v) ? +v : 1; } catch (e) { return 1; } })();
+const qp = (k) => { try { return new URLSearchParams(location.search).get(k); } catch (e) { return null; } };
 export function makeStage(canvas, opt = {}) {
   const q = opt.q || 'high', low = q === 'low';
   let W = opt.w || innerWidth, H = opt.h || innerHeight;
@@ -264,7 +329,7 @@ export function makeStage(canvas, opt = {}) {
   const envScene = new THREE.Scene();
   envScene.add(new THREE.Mesh(new THREE.SphereGeometry(50, 32, 16), skyMat));
   const pmrem = new THREE.PMREMGenerator(renderer);
-  let envRT = null, envAt = -1e9;
+  let envRT = null, envAt = -1e9, pmremKeep = null;
 
   const hemi = new THREE.HemisphereLight(0xffffff, 0x444444, 1);
   const sun = new THREE.DirectionalLight(0xffffff, 3);
@@ -276,19 +341,28 @@ export function makeStage(canvas, opt = {}) {
   const moon = new THREE.DirectionalLight(0xa8c0ff, 0.5);           // no shadows: the sun's carry the shapes
   scene.add(hemi, sun, sun.target, moon, moon.target);
 
-  let composer = null, bloom = null;
+  // The chain (not on Low): the scene into a multisampled target (High; Medium none), the temporal pass (smooth.js:
+  // the anti-flicker treatment, with the see-through things drawn after it), bloom, tone mapping. Every pass works in
+  // one target, the composer's first, and none swaps: before 28 Dec the chain swapped its two targets every frame and
+  // only one was multisampled, so every other frame had no anti-aliasing and all edges blinked.
+  let composer = null, bloom = null, smooth = null;
   if (!low) {
-    const rt = new THREE.WebGLRenderTarget(W * PR, H * PR, { type: THREE.HalfFloatType, samples: med ? 0 : 4 });   // Medium: no multisampling, a fifth of the frame's memory
-    composer = new EffectComposer(renderer, rt);
-    composer.renderTarget2.samples = 0;   // only the scene's own pass needs multisampling; the ping-pong copy does not
+    smooth = makeSmooth(renderer, scene, camera, { samples: med ? 0 : 4, w: W * PR, h: H * PR, moveJit: qp('movejit') ? +qp('movejit') : med ? 0.5 : 0 });   // Medium: no multisampling, a fifth of the frame's memory
+    composer = new EffectComposer(renderer, smooth.late);
+    // (both of the composer's targets are the late one: it starts reading from its second, a clone with a depth of its own)
+    composer.renderTarget2.dispose(); composer.renderTarget2 = composer.readBuffer = composer.writeBuffer = smooth.late;
     composer.setPixelRatio(PR); composer.setSize(W, H);
-    composer.addPass(new RenderPass(scene, camera));
+    composer.addPass(smooth);
     bloom = new UnrealBloomPass(new THREE.Vector2(W, H), 0.26, 0.45, 1.6);   // (only what is brighter than lit white: lamps, windows, the sun)
+    bloom.needsSwap = false;
+    if (qp('bloom') === '0') bloom.enabled = false;   // (a switch for measuring what the bloom adds to the flicker)
     composer.addPass(bloom);
-    composer.addPass(new OutputPass());
+    const out = new OutputPass(); out.needsSwap = false;
+    composer.addPass(out);
   }
 
-  const stage = { THREE, scene, camera, renderer, composer, sun, moon, hemi, bloom, dome, skyU, q, look: null, get W() { return W; }, get H() { return H; } };
+  const stage = { THREE, scene, camera, renderer, composer, smooth, sun, moon, hemi, bloom, dome, skyU, q, look: null, get W() { return W; }, get H() { return H; } };
+  stage.moonDir = MOON_DIR.clone();
   const focusP = new THREE.Vector3(), tmpC = new THREE.Color(), tmpM = new THREE.Color(), SMOKE = new THREE.Color(0x3a3430);
   let shadowR = 30;
 
@@ -299,7 +373,9 @@ export function makeStage(canvas, opt = {}) {
     const d = new THREE.Vector3(...L.sunDir).normalize();
     stage.sunDir = d;
     sun.color.copy(L.sun); sun.intensity = L.sunI;
-    moon.intensity = L.moonI * 0.55; moon.position.copy(MOON_DIR).multiplyScalar(100);
+    if (L.moonDir) stage.moonDir.set(...L.moonDir).normalize(); else stage.moonDir.copy(MOON_DIR);
+    skyU.moonDir.value.copy(stage.moonDir); FOG_U.uRimDir.value.copy(stage.moonDir);
+    moon.intensity = L.moonI * 0.55; moon.position.copy(stage.moonDir).multiplyScalar(100);
     hemi.color.copy(L.sky); hemi.groundColor.copy(L.ground); hemi.intensity = L.hemiI;
     for (const k of ['zenW', 'zenE', 'horW', 'horE', 'low']) skyU[k].value.copy(L[k]);
     skyU.sunCol.value.copy(L.sun); skyU.sunDir.value.copy(d); skyU.sunI.value = L.sunI; skyU.stars.value = L.stars;
@@ -312,13 +388,24 @@ export function makeStage(canvas, opt = {}) {
     FOG_U.uMist.value.set(low ? 0 : (L.mist != null ? L.mist : 0.42 + 0.25 * L.night), low ? 0 : (L.smoke != null ? L.smoke : 0.45), 1.7, 0.02);
     FOG_U.uMistC.value.copy(fc(tmpM.copy(L.fogE).lerp(L.sky, 0.4).multiplyScalar(1.05 + L.night * 0.25)));
     FOG_U.uSmokeC.value.copy(fc(tmpM.copy(L.fogW).lerp(SMOKE, 0.55)));
+    FOG_U.uRim.value.w = L.night * L.night * 0.6 * RIM;
     renderer.toneMappingExposure = L.exposure;
     const key = L.sunI.toFixed(2) + L.stars.toFixed(2) + L.horW.getHexString() + L.horE.getHexString();
-    if (key !== stage.envKey && (force || now - envAt > 0.35)) {
+    // (while the day's cycle runs the light is always changing: re-baked every second and a half, never a step to see)
+    // (not while the card is held for the worker that compiles the kit's programs: main.js bakes it once that is done)
+    if (!stage.hold && key !== stage.envKey && (force || now - envAt > (L.cycleU != null ? 1.5 : 0.35))) {
       stage.envKey = key; envAt = now;
       if (envRT) envRT.dispose();
       envRT = pmrem.fromScene(envScene, 0.03);
       scene.environment = envRT.texture;
+      // (three's PMREM bake draws its backdrop with a material it makes and throws away each time, and its program went
+      // with it: while the day's cycle re-bakes the sky every second and a half, a program was linked each time. One
+      // like it, compiled once for a target as the bake's are, keeps that program alive, so every bake finds it.)
+      if (!pmremKeep) {
+        pmremKeep = new THREE.Mesh(new THREE.BoxGeometry(), new THREE.MeshBasicMaterial({ name: 'PMREM.Background', side: THREE.BackSide, depthWrite: false, depthTest: false }));
+        const prev = renderer.getRenderTarget(), tm = renderer.toneMapping; renderer.toneMapping = THREE.NoToneMapping; renderer.setRenderTarget(envRT);
+        renderer.compile(pmremKeep, new THREE.PerspectiveCamera(90, 1, 0.1, 100)); renderer.setRenderTarget(prev); renderer.toneMapping = tm;
+      }
     }
     scene.environmentIntensity = L.env;
   };
@@ -333,8 +420,14 @@ export function makeStage(canvas, opt = {}) {
     const lp = focusP.clone().applyMatrix4(mi); lp.x = Math.round(lp.x / texel) * texel; lp.y = Math.round(lp.y / texel) * texel; lp.applyMatrix4(m);
     sun.target.position.copy(lp); sun.position.copy(lp).addScaledVector(sd, 180);
     sun.target.updateMatrixWorld();
-    moon.target.position.copy(lp); moon.target.updateMatrixWorld(); moon.position.copy(lp).addScaledVector(MOON_DIR, 100);
+    moon.target.position.copy(lp); moon.target.updateMatrixWorld(); moon.position.copy(lp).addScaledVector(stage.moonDir, 100);
   };
+  // the temporal pass on or off (?taa=0 starts with it off; the measuring tool compares)
+  stage.setTAA = (on) => { if (smooth) { smooth.on = !!on; smooth.valid = false; } };
+  Object.defineProperty(stage, 'taa', { get: () => smooth });
+  Object.defineProperty(stage, 'taaOn', { get: () => !!(smooth && smooth.on) });
+  // (the target the scene's programs are compiled for: warmUp in main.js)
+  stage.sceneTarget = () => smooth ? smooth.scene : null;
   stage.setSize = (w, h) => {
     W = w; H = h;
     renderer.setSize(w, h, false);

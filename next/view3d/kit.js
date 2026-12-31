@@ -411,7 +411,13 @@ export function xform(o = {}) {
 
 // ---- triangle budgets per class (DESIGN.md section 3): [LOD 0, LOD 1, LOD 2]
 export const BUDGET = {
-  infantry: [4000, 1000, 300], medium: [9000, 2500, 700], large: [16000, 5000, 1500],
+  infantry: [4000, 1000, 300],
+  // (27 Dec, the owner: "increase the detail on court infantry units in the zoomed in version ... a bit longer loading
+  // is ok"): the Court's people (Archer, Thornspear, Veilblade, Stormcaller, Oracle, Sprig) spend more at LOD 0, the
+  // level drawn only when the camera is close (the closest zoom, the Codex); the levels the game camera draws stay
+  // the infantry's
+  'infantry-fine': [7000, 1000, 300],
+  medium: [9000, 2500, 700], large: [16000, 5000, 1500],
   boss: [24000, 8000, 2500], giant: [30000, 10000, 3000],          // Landship and Dragon; the Cinder Colossus
   'building-small': [14000, 4000, 1200], 'building-large': [30000, 8000, 2500], 'building-huge': [45000, 14000, 4000],   // size 1-2, 3-4, 6-8
 };

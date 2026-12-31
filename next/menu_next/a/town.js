@@ -156,7 +156,7 @@ export function makeTown(ctx) {
 
   B.build(group);
   shop.meshes = group.children.filter((o) => o.isMesh && shop.mats.has(o.material));
-  ctx.scene.add(group);
+  group.name = 'town'; ctx.scene.add(group);
   return {
     group, flags, benchAt, shopView: shop.view, mastTop, moving: [sheave, shop.shaft],
     update(t, L, camera) {

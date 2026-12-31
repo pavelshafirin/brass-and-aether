@@ -17,13 +17,14 @@
 //              as a garbage collection, with its size; Firefox has no such measure (dev/hitch3d.js reads its GC log)
 //   longtask   PerformanceObserver 'longtask' entries where supported (Chromium; Firefox has none)
 // window.HITCH.report() returns everything as plain data (dev/hitch3d.js reads it); HITCH.reset() starts again.
-const GAP = 50;
+// (?hitchgap=33 keeps the gaps over 33 ms too: a frame missed at 30 fps; the scenario runs of dev/hitch3d.js use it)
+const GAP = +(new URLSearchParams(location.search).get('hitchgap') || 50);
 const now = () => performance.now();
 // the page's classic-script globals (let / const: not properties of the window), read by name in the global scope
 const glob = (name) => { try { return (0, eval)(name); } catch (e) { return undefined; } };
 const R = {
   t0: now(), frames: 0, gaps: [], hist: [0, 0, 0, 0, 0, 0], longtasks: [], samples: [], totals: {}, glTot: {}, glBy: {}, bufBy: {}, msgTot: {},
-  snapGaps: [], lastSnap: 0, programs: 0, progSeen: new Set(), progList: [], counts: { over50: 0, over100: 0, over200: 0, over500: 0 },
+  snapGaps: [], lastSnap: 0, programs: 0, label: '', progSeen: new Set(), progList: [], counts: { over50: 0, over100: 0, over200: 0, over500: 0 },
 };
 // what ran since the last animation frame
 let cur = newBin(), depth = 0;
@@ -115,8 +116,15 @@ const UP = { texImage2D: 1, texSubImage2D: 1, texImage3D: 1, texSubImage3D: 1, c
 function bytesOfUp(name, a) {
   // (bufferSubData(target, offset, array, start, count): a range of the array, not all of it)
   if (name === 'bufferSubData' && a[2] && a[2].BYTES_PER_ELEMENT) return (typeof a[4] === 'number' && a[4] > 0 ? a[4] : a[2].length - (a[3] || 0)) * a[2].BYTES_PER_ELEMENT;
+  // (texSubImage2D(target, level, x, y, w, h, format, type, array, offset): a block of the array, sent with a row
+  // length; counting the whole array made the fog's 16-tile blocks look like the whole texture each time)
+  if (name === 'texSubImage2D' && a.length >= 9 && ArrayBuffer.isView(a[8]) && typeof a[4] === 'number') {
+    const ch = { 0x1903: 1, 0x8227: 2, 0x1907: 3, 0x1908: 4 }[a[6]] || 4;
+    return Math.min(a[8].byteLength, a[4] * a[5] * ch * a[8].BYTES_PER_ELEMENT);
+  }
   for (let i = a.length - 1; i >= 0; i--) { const v = a[i]; if (v && (ArrayBuffer.isView(v) || v instanceof ArrayBuffer)) return v.byteLength; if (v && v.width && v.height && typeof v !== 'number') return v.width * v.height * 4; }
-  return typeof a[1] === 'number' && name === 'bufferData' ? a[1] : 0;
+  // (bufferData with a size only allocates: nothing crosses to the GPU; scenery.js's pools are made and grown so)
+  return 0;
 }
 let glDone = null;
 function wrapGL(gl) {
@@ -127,7 +135,9 @@ function wrapGL(gl) {
       // (and by the wrapped call it came from)
       const w = k + ' in ' + (names[names.length - 1] || '-'), P = R.glBy[w] || (R.glBy[w] = [0, 0, 0]); P[0]++; P[1] += b; P[2] += ms;
       // (buffers by the size of the array behind them: a size often names its owner, e.g. 4096 x 4 floats)
-      if (UP[k] === 2) { const arr = a[2] && a[2].BYTES_PER_ELEMENT ? a[2] : a[1]; const z = k + ' ' + (arr && arr.BYTES_PER_ELEMENT ? arr.constructor.name + '[' + arr.length + ']' : String(arr)); const Z = R.bufBy[z] || (R.bufBy[z] = [0, 0]); Z[0]++; Z[1] += b; } } };
+      if (UP[k] === 2) { const arr = a[2] && a[2].BYTES_PER_ELEMENT ? a[2] : a[1]; const z = k + ' ' + (arr && arr.BYTES_PER_ELEMENT ? arr.constructor.name + '[' + arr.length + ']' : String(arr)); const Z = R.bufBy[z] || (R.bufBy[z] = [0, 0]); Z[0]++; Z[1] += b; }
+      // (this frame's large ones by kind and size, kept with a gap: what a big frame sent)
+      if (b > 262144) { const z = k + ' ' + (UP[k] === 2 ? ((a[2] && a[2].BYTES_PER_ELEMENT ? a[2] : a[1]) || {}).constructor.name + '[' + (((a[2] && a[2].BYTES_PER_ELEMENT ? a[2] : a[1]) || {}).length) + ']' : ''), B = cur.big || (cur.big = {}); B[z] = (B[z] || 0) + b; } } };
   }
   const time = (k, field, msField) => { const f = gl[k]; if (typeof f !== 'function') return; gl[k] = function (...a) { const t = now(); try { return f.apply(gl, a); } finally { const ms = now() - t; cur.gl[field]++; if (msField) cur.gl[msField] += ms; const T = R.glTot[k] || (R.glTot[k] = [0, 0, 0]); T[0]++; T[2] += ms; } }; };
   time('generateMipmap', 'mip', 'mipMs'); time('compileShader', 'compile', null); time('linkProgram', 'link', 'linkMs'); time('readPixels', 'read', 'readMs');
@@ -184,6 +194,7 @@ import * as THREE from 'three';
       if (v && this.array && this.array.length > 65536) {
         const at = (new Error().stack || '').split('\n').slice(1, 4).map((l) => l.replace(/^.*\/(view3d\/)?/, '').replace(/\?v=[^:]*/, '')).join(' < ');
         const D = R.marked || (R.marked = {}), e = D[at] || (D[at] = [0, 0]); e[0]++; e[1] += this.array.byteLength;
+        const M = cur.marked || (cur.marked = {}); M[at] = (M[at] || 0) + this.array.byteLength;
       }
     } catch (e) { /* */ }
     dsc.set.call(this, v);
@@ -236,7 +247,7 @@ function tick(t) {
       const ph = {}; for (const [k, v] of Object.entries(cur.ph)) if (v[0] >= 1) ph[k] = [+v[0].toFixed(1), v[1], +v[2].toFixed(1)];
       const gl = {}; for (const [k, v] of Object.entries(cur.gl)) if (v) gl[k] = +(+v).toFixed(1);
       const G = glob('G');
-      R.gaps.push({ at: Math.round(t - R.t0), gap: Math.round(gap), acc: +cur.top.toFixed(1), tick: G ? G.tick : null, ph, gl, msg: cur.msg, heapDrop: cur.heapDrop, gc: cur.gcs || 0, prog: cur.programsNew || 0,
+      R.gaps.push({ at: Math.round(t - R.t0), gap: Math.round(gap), acc: +cur.top.toFixed(1), tick: G ? G.tick : null, ph, gl, msg: cur.msg, heapDrop: cur.heapDrop, gc: cur.gcs || 0, prog: cur.programsNew || 0, label: R.label, big: cur.big || null, marked: cur.marked || null,
         bake: cur.bake.filter((b) => b[3] >= 2).slice(0, 12).map((b) => [b[0], b[1], +b[3].toFixed(1)]), loading: !!(globalThis.V3 && V3.loading && V3.loading()) });
       if (R.gaps.length > 4000) R.gaps.splice(0, 2000);
     }
@@ -254,7 +265,8 @@ function tick(t) {
 // the bytes of painted layers kept on the page, the entity count, and the bakery's tally
 function sample(t) {
   const o = { at: Math.round(t - R.t0), heap: mem() ? +(mem() / 1048576).toFixed(1) : null, allocMB: +(allocB / 1048576).toFixed(1), tier: S && S.stage ? S.stage.tierName : null };
-  const gz = mozGC(); if (gz) o.gcN = gz.gcNumber != null ? gz.gcNumber : gz.majorGCCount;
+  const gz = mozGC(); if (gz) { o.gcN = gz.gcNumber != null ? gz.gcNumber : gz.majorGCCount; o.gc = {}; for (const k in gz) if (typeof gz[k] === 'number' || typeof gz[k] === 'boolean') o.gc[k] = gz[k]; }
+  try { const z = performance.mozMemory && performance.mozMemory.zone; if (z) { o.zone = {}; for (const k in z) if (typeof z[k] === 'number') o.zone[k] = z[k]; } } catch (e) { /* */ }
   const G = glob('G'); if (G && G.ents) { o.ents = G.ents.size; o.tick = G.tick; }
   if (S && S.stage) {
     const i = S.stage.renderer.info; o.tex = i.memory.textures; o.geo = i.memory.geometries; o.progs = i.programs ? i.programs.length : 0;
@@ -265,7 +277,7 @@ function sample(t) {
   if (bakeryM) { const st = bakeryM.getBakery().stats; o.bakery = { bin: st.bin, idb: st.idb, worker: st.worker, page: st.page, shipped: st.layers.shipped, painted: st.layers.painted }; }
   if (S && S.actors && S.actors.stats) { try { const a = S.actors.stats(); o.actors = { kinds: a.kinds, inst: a.instances != null ? a.instances : a.n }; } catch (e) { /* */ } }
   if (S && S.fx && S.fx.stats) { try { o.fx = S.fx.stats(); } catch (e) { /* */ } }
-  if (S && S.scenery && S.scenery.resStats) o.res = Object.assign({}, S.scenery.resStats);
+  if (S && S.scenery && S.scenery.resStats) o.res = JSON.parse(JSON.stringify(S.scenery.resStats));
   // what the scene holds, by its top-level groups (objects with a geometry, and distinct geometries), against the
   // renderer's count of geometries on the GPU: a geometry uploaded and no longer in the scene but never disposed is
   // the difference (a leak, or a cache)
@@ -308,4 +320,6 @@ function report() {
 // the moment the game's clock started (dev/hitch3d.js calls it): the report splits the loading tail from the rest
 function markStart() { R.clock = Math.round(now() - R.t0); }
 function reset() { R.t0 = now(); R.frames = 0; R.gaps = []; R.hist = [0, 0, 0, 0, 0, 0]; R.longtasks = []; R.totals = {}; R.glTot = {}; R.glBy = {}; R.bufBy = {}; R.disposed = {}; R.marked = {}; R.msgTot = {}; R.snapGaps = []; R.lastSnap = 0; for (const k in R.counts) R.counts[k] = 0; }
-window.HITCH = { setTier, report, reset, markStart, sample: () => sample(now()), R };
+// (a scripted player's action now under way: each gap carries it, so a report can say what the player was doing)
+function mark(label) { R.label = String(label || ''); return R.label; }
+window.HITCH = { setTier, report, reset, markStart, mark, sample: () => sample(now()), R };

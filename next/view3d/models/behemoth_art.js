@@ -414,8 +414,17 @@ export function shellPaint(u, v) {
   // painted shade: the seams' depth, and the rim's underside dark
   c = mul(c, 0.82 + 0.3 * Math.max(0, n[1]) - 0.15 * (1 - smooth(pl.edge / 0.02)));
   if (t > 0.985) c = mix3(c, C.plateDk, 0.7);
+  // [beasts6] the owner's chevrons (L6, 30 Dec: the saddle-cloth gone, the colour read from above on the back itself):
+  // a broad V daubed over each crag, its point forward, the arms running back and out down the flanks; the paint laid
+  // over horn and moss alike, its edges ragged and flaking. Two big shapes the game camera reads as the owner's.
+  let chev = 0;
+  for (const u of H.humps) {
+    const dx = Math.abs(p[0] - u.x * 0.4), dz = p[2] - u.z, e = dz - (0.1 - 0.62 * dx), w = 0.08 + 0.015 * (nb - 0.5);
+    const arm = 1 - smooth((dx - 0.42) / 0.06);
+    chev = Math.max(chev, smooth((w - Math.abs(e)) / 0.012) * arm);
+  }
   // (the paint worn: flaking where the noise is low)
-  const tk = ring * smooth((fbm(q, 70) - 0.3) / 0.1);
+  const tk = Math.max(ring, chev) * smooth((fbm(q, 70) - 0.3) / 0.1);
   if (tk > 0) c = mix3(c, [0.86, 0.84, 0.8], tk);
   return { c: c.map((v) => clamp(v)), h: clamp(0.5 + rise * 0.3 + 0.2 * (mossK > 0.5 ? m - 0.5 : 0)), t: tk };
 }

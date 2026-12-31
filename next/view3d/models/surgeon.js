@@ -1,56 +1,111 @@
 // (The motion meta here, IC, stride, speed, gaits and the rig's clips in meta.clips and CLIP, is the infantry motion author's: humanoid.js infantryClips.)
 // The Field Surgeon of the Brass Concord (view3d/roster/concord.md, "Field Surgeon", G.5 [FIG-T], G.7's period rule):
-// heals infantry, 8 a second, with the aether injector. Not a fighter: no gun. Read from the game camera: the only
-// figure in a long off-white coat (to the knee, swinging on the rig's skirt bones), a low white surgeon's cap with a
-// red cross, a short cape over the shoulders in the team colour, a team-colour armband and collar, the brown satchel at the right hip on a strap across the chest, and in
-// the right hand the brass injector with its green-lit vial.
+// heals infantry, 8 a second, with the aether injector. Not a fighter: no gun. A nursing sister of the field hospitals
+// (27 Dec, the owner: "make the surgeon female"). Read from the game camera: one dress in the owner's colour from the
+// shoulders to mid-calf with a white apron over its front, a full white cap with a red cross, the red cross again on
+// the apron's bib, a white Red Cross brassard, the brown satchel at the right hip on a strap across the chest, and in
+// the right hand the brass injector with its green-lit vial. (30 Dec, the owner: "surgeon shoulder wrap around is
+// confusing, I want the model to read as more coherent, the skirt also looks disconnected": the tippet went, and the
+// skirt now starts at the waist as the bodice's own surface and follows the hips before it widens.)
 //
-// The body: one painted skin (view3d/parts/skin_figure.js on the human_body base, dressed by skin_dress.js),
-// the soldier preset. Painted on it: the face (the shared face variants), the off-white linen coat with collar and
-// cuffs in the team colour, the armband with its white cross on the left upper arm, team-colour trousers, black boots.
-// Added here: the coat's skirt to the knee (body.js skirt on the rig's skirt bones, since a long coat hangs between the
-// legs), the low white cap with its red cross fitted to the head (skin_dress.js headRing), small round spectacles at
-// the eyes (LOD 0), the satchel (on the rig's `pack` bone where PROPS.satchel puts it) with its strap, and the injector
-// on `prop_R` (PROPS.injector: grip at the origin, nozzle at 0.09 along +z): a pistol grip, a brass barrel and needle,
-// the vial in a cage on top (a 'motes' emitter and a small light), the rubber bulb behind on a bone of its own (`bulb`)
-// that the thumb squeezes on the rig's events().bulb.
+// The body: one painted skin (view3d/parts/skin_figure.js on the female base, human_body_f, dressed by
+// skin_dress.js), the soldier preset with narrower shoulders, a narrower waist and fuller hips (the girths below), a
+// slightly smaller head. Painted on it: her face (skin_dress.js FACES.lady: the hair drawn back from a centre parting
+// and pinned up under the cap), the bodice in the owner's colour with a white collar and cuffs, the apron's bib with
+// its cross, its straps over the shoulders crossed on the back and its waistband, the brassard, dark stockings and
+// tall laced boots. Added here: the skirt and the apron's skirt (sheets from the waistband on the rig's skirt bones,
+// since a long skirt hangs between the legs), the cap fitted to the head (skin_dress.js headRing)
+// with the knot of hair under its back, small round spectacles at the eyes (LOD 0), the satchel (on the rig's
+// `pack` bone where PROPS.satchel puts it) with its strap, and the injector on `prop_R` (PROPS.injector: grip at the
+// origin, nozzle at 0.09 along +z): a pistol grip, a brass barrel and needle, the vial in a cage on top (a 'motes'
+// emitter and a small light), the rubber bulb behind on a bone of its own (`bulb`) that the thumb squeezes on the rig's
+// events().bulb.
 //
 // Clips: idle (variant 0: hands behind the back, a vial changed from the satchel), walk (the run at the pace rule),
 // work = heal (1 s: the injector held out at the patient, the bulb pumped twice; the engine plays 'work' while the
-// simulation marks him working, snapshot bit 64, as he heals: a heal is no shot), tend (kneeling over a patient,
+// simulation marks her working, snapshot bit 64, as she heals: a heal is no shot), tend (kneeling over a patient,
 // 2 s), death (the crumple).
 import * as H from '../anim/humanoid.js';
 import * as SF from '../parts/skin_figure.js';
 import * as SD from '../parts/skin_dress.js';
 import * as BODY from '../parts/body.js';
 import { mats } from '../parts/concord.js';
-import { hunterCape } from '../parts/court_hunt.js';
 
 const PI = Math.PI;
 const KIND = 'surgeon';
-// the one skin in the Field Surgeon's dress (view3d/parts/skin_dress.js): a long linen coat with the owner's colour at
-// the collar and cuffs, trousers in the owner's colour, black boots, no belt; the armband on the left arm painted
-// (the owner's colour, a white cross); the cap, spectacles, satchel and its strap and the injector are add-ons below
+// the one skin in the Field Surgeon's dress (view3d/parts/skin_dress.js): the bodice in the owner's colour, white collar
+// and cuffs, dark stockings and tall boots, no belt; the apron's bib, straps and waistband and the brassard painted
+// (extra, below); the skirts, the cap, the knot of hair, spectacles, satchel and its strap and the injector are add-ons below
+const WAIST = 0.345, BIB = [0.47, 0.034];          // the apron's waistband (its tie) and its bib's top and half width
 const DR = SD.dress({
-  face: 'moustache', coat: { col: [201, 195, 180], collar: 'team', cuffs: 'team', hem: 0.2, buttons: 4, straps: false },
-  trousers: 'team', legs: { kind: 'boots', top: 0.1 }, belt: null, cap: SD.Y.cap,
+  face: 'lady', coat: { col: 'team', collar: [232, 228, 216], cuffs: [232, 228, 216], hem: 0.3, buttons: 0, straps: false },
+  trousers: [42, 40, 48], legs: { kind: 'boots', top: 0.16 }, boots: [36, 28, 24], belt: null, cap: SD.Y.cap,
   extra: (p, n, region, side, out) => {
-    // a short tippet over the shoulders in the owner's colour, as the army's nursing sisters wore (from the game
-    // camera the Surgeon was a white cap on white shoulders, his colour only on the collar, cuffs and armband): from
-    // the collar down over the shoulder caps, its hem a hand above the armband, a dark line of stitching along it
-    if ((region === 'trunk' || region === 'arm') && p[1] > 0.452 && p[1] < SD.Y.collarLo + 0.001) {
-      out.c = SD.COL.light; out.team = 1; out.shade = (0.9 + 0.1 * n[1]) * (p[1] < 0.457 ? 0.72 : 1); return;
+    const [x, y, z] = p, ax = Math.abs(x), W = SD.COL.white, lit = 0.9 + 0.1 * n[1] + 0.04 * n[2];
+    if (region === 'trunk') {
+      // the apron's bib on the chest, a red cross on it, and its straps over the shoulders crossing on the back; the
+      // waistband round the waist where the skirt and its apron hang from (30 Dec, the owner: the tippet was confusing,
+      // the skirt disconnected: one dress of the owner's colour, one white apron over it)
+      const bw = BIB[1] + (BIB[0] - y) * 0.06;
+      if (z > 0 && y > WAIST && y < BIB[0] && ax < bw) {
+        out.c = W; out.team = 0; out.shade = lit * (ax > bw - 0.003 ? 0.85 : 1);
+        const cy = 0.425;
+        if ((Math.abs(x) < 0.0045 && Math.abs(y - cy) < 0.014) || (Math.abs(y - cy) < 0.0045 && Math.abs(x) < 0.014)) { out.c = [176, 34, 30]; out.shade = lit; }
+        return;
+      }
+      if (z > 0 && y > WAIST && y < BIB[0] && ax < bw + 0.004) { out.shade *= 0.75; return; }
+      const strap = (x0, y0, x1, y1) => { const dx = x1 - x0, dy = y1 - y0, t = ((x - x0) * dx + (y - y0) * dy) / (dx * dx + dy * dy); return t > -0.05 && t < 1.05 ? Math.abs((x - x0) * dy - (y - y0) * dx) / Math.hypot(dx, dy) : 1; };
+      const sx = Math.sign(x) || 1;
+      const dS = z > 0 ? strap(sx * (BIB[1] - 0.004), BIB[0] - 0.002, sx * 0.05, 0.52) : strap(sx * 0.05, 0.52, -sx * 0.04, WAIST);
+      if (dS < 0.0055) { out.c = W; out.team = 0; out.shade = lit; return; }
+      if (dS < 0.0075) out.shade *= 0.8;
+      if (Math.abs(y - WAIST) < 0.007) { out.c = W; out.team = 0; out.shade = lit * (Math.abs(y - WAIST) > 0.005 ? 0.8 : 1); return; }
     }
-    // the armband round the left upper arm, the owner's colour with a white cross on its outer side
-    if (region !== 'arm' || side < 0 || p[1] < 0.41 || p[1] > 0.44) return;
-    out.c = SD.COL.light; out.team = 1; out.shade = 0.92 + 0.08 * n[1];
-    const ax = p[0] - 0.078, az = p[2] + 0.005, a = Math.atan2(az, ax), u = a * 0.03, v = p[1] - 0.425;
-    if (Math.abs(a) < 0.6 && ((Math.abs(u) < 0.0035 && Math.abs(v) < 0.011) || (Math.abs(v) < 0.0035 && Math.abs(u) < 0.011))) { out.c = SD.COL.white; out.team = 0; }
+    // the Red Cross brassard round the left upper arm: white with the red cross on its outer side
+    if (region !== 'arm' || side < 0 || y < 0.41 || y > 0.44) return;
+    out.c = W; out.team = 0; out.shade = 0.92 + 0.08 * n[1];
+    const bx = x - 0.078, bz = z + 0.005, a = Math.atan2(bz, bx), u = a * 0.03, v = y - 0.425;
+    if (Math.abs(a) < 0.6 && ((Math.abs(u) < 0.0035 && Math.abs(v) < 0.011) || (Math.abs(v) < 0.0035 && Math.abs(u) < 0.011))) out.c = [176, 34, 30];
     if (Math.abs(v) > 0.013) out.shade *= 0.8;
   },
 });
-const FG = SD.figure(KIND, DR);
+// her figure: the female base; shoulders narrower than the men's heroic 1.08, the waist (spine) and chest slighter, the
+// hips and thighs fuller, the arms finer, a little shorter
+const H0 = SF.presetOf(KIND);
+// Her face's modelling (30 Dec, the owner: "the face looks a bit too round and undetailed"), on the base head's field
+// (base space: the eyes at y 0.572, x 0.012; the nose's tip at 0.559; the mouth at 0.55; the chin at 0.537), measured
+// along the profile: the base's mouth and chin stood some 18 mm (in a life-size head) ahead of the brow, a muzzle,
+// and its nose barely left the line. So the brow and the forehead under the cap come forward, the mouth and chin
+// go back until the lips sit on the line from the nose's tip to the chin, and the nose stands out from a shallow
+// root to a defined tip with the nostrils' wings beside it; cheekbones, the eyes' sockets, the lips' two rolls and the
+// hollow over the chin are modelled small. The jaw is a little narrower below the cheekbones (fey). The head is
+// drawn with more columns and rings over the face at LOD 0 so the profile carries these (from LOD 1 on she is a few
+// pixels: the usual head).
+const g = (a, s) => Math.exp(-((a / s) ** 2)), sm1 = (t) => Math.max(0, Math.min(1, t)), ss = (t) => { t = sm1(t); return t * t * (3 - 2 * t); };
+const FACE = { key: 'surgeon4', out: (p) => {
+  const [x, y, z] = p, ax = Math.abs(x), fz = ss((z - 0.008) / 0.016);
+  if (fz <= 0) return 0;
+  // the nose: a ridge rising from its root between the eyes to the tip, narrow at the bridge and fuller at the tip;
+  // the wings either side of the tip; under it the face goes back to the lip
+  const t = ss((0.5745 - y) / 0.0145), ridge = 0.0020 * t * t * g(x, 0.0024 + 0.0014 * t) * ss((y - 0.5568) / 0.0022);
+  const tip = 0.0007 * g(x, 0.0034) * g(y - 0.5592, 0.0021), wings = 0.0007 * g(ax - 0.0046, 0.0022) * g(y - 0.5575, 0.0018);
+  return fz * (ridge + tip + wings
+    + 0.0016 * g(ax, 0.02) * g(y - 0.5845, 0.0075)                     // the forehead forward
+    + 0.0009 * g(ax - 0.0105, 0.0055) * g(y - 0.5795, 0.0018)          // the brows' ridges over the eyes
+    - 0.0012 * g(ax - 0.0118, 0.0046) * g(y - 0.5722, 0.0026)          // the eyes set in their sockets
+    + 0.0008 * g(ax - 0.0205, 0.0055) * g(y - 0.5640, 0.0032)          // the cheekbones
+    - 0.0019 * g(ax, 0.013) * ss((0.5585 - y) / 0.006) * ss((y - 0.531) / 0.006)   // the mouth and chin back: no muzzle
+    + 0.0004 * g(x, 0.0075) * g(y - 0.5523, 0.0010)                    // the upper lip's roll
+    - 0.0003 * g(x, 0.0078) * g(y - 0.5505, 0.0005)                    // the lips' parting
+    + 0.0005 * g(x, 0.0068) * g(y - 0.5486, 0.0011)                    // the lower lip, fuller
+    - 0.0006 * g(x, 0.007) * g(y - 0.5452, 0.0013)                     // the hollow over the chin
+    + 0.0011 * g(x, 0.0085) * g(y - 0.5405, 0.0024));                  // the chin, rounded, not jutting
+} };
+const FG = SD.figure(KIND, DR, { fey: 0.07, sculpt: FACE, facePage: { th: 1.15, y0: 0.526, y1: 0.596 }, headRes: [[26, 13, 2.6, 3.6, 0.8, -0.17, 0.48], [10, 5, 0.5, 0], [5, 3, 0.3, 0]], build: 'f', preset: { h: H0.h * 1.02, shoulder: 0.95, leg: H0.leg * 0.97 },
+  girth: { spine: 1.02, chest: 1.08, pelvis: 1.34, neck: 1.0, uarm_L: 1.2, uarm_R: 1.2, farm_L: 1.16, farm_R: 1.16, thigh_L: 1.3, thigh_R: 1.3, shin_L: 1.22, shin_R: 1.22 } });
 const P0 = SF.preset(FG);
+// (for the tools that look at her face without a browser)
+export const _figure = { FG, DR };
 const PS = P0.h / 0.7;                 // the rig's prop scale (PROPS are for a 0.70 figure)
 const D = P0.dim, Hh = D.H;
 const RUN_DUR = H.clipInfo('run', P0).dur, RUN_DIST = H.stride('run', P0);
@@ -59,7 +114,8 @@ const info = (c) => H.clipInfo(c, P0);
 // the rig's locomotion (walk and jog by speed), turns, hit, three idles and three deaths
 const IC = H.infantryClips(P0, { death: 0, idleFps: 6 });
 export const meta = {
-  variants: SD.variants(KIND),
+  // (her own face only: the shared variants are men's faces)
+  variants: [],
   id: 'surgeon', name: 'Field Surgeon', kind: 'unit', faction: 'concord', class: 'infantry',
   radius: 0.30, height: 0.68,
   stride: IC.clips.jog.dist, speed: P0.speed, gaits: IC.gaits,
@@ -71,37 +127,98 @@ export const meta = {
 };
 const CLIP = Object.assign(IC.map, { work: 'attack', tend: 'tend' });
 
+// The skin's section at a height: the widest extent of the trunk and the legs there (the arms left out), at rest
+function section(y) {
+  const m = FG.lods[0]; let x1 = 0, z0 = 1, z1 = -1;
+  for (let t = 0; t < m.isl.length; t++) {
+    if (m.isl[t].startsWith('arm') || m.isl[t] === 'head' || m.isl[t] === 'face') continue;
+    for (let k = 0; k < 3; k++) {
+      const i = m.index[t * 3 + k]; if (Math.abs(m.position[i * 3 + 1] - y) > 0.006) continue;
+      x1 = Math.max(x1, Math.abs(m.position[i * 3])); z0 = Math.min(z0, m.position[i * 3 + 2]); z1 = Math.max(z1, m.position[i * 3 + 2]);
+    }
+  }
+  return { rx: x1, cz: (z0 + z1) / 2, rf: (z1 - z0) / 2, rb: (z1 - z0) / 2 };
+}
+const HEM = 0.135;                     // the skirt's hem, mid-calf
+// the skirt (all round) and the apron (the front, from side seam to side seam, a little shorter) as sheets of rings
+// from the waist down; skinned to the trunk at the waist and to the skirt bones below the hips
+function skirt(K, F, lod, mat, apronMat) {
+  const THREE = K.THREE, d = F.d, Hh = F.H;
+  const ts = lod === 0 ? [0, 0.1, 0.22, 0.4, 0.6, 0.8, 1] : [0, 0.3, 1];
+  const nA = lod === 0 ? 20 : lod === 1 ? 10 : 7;
+  const top = section(WAIST), hip = section(0.31);
+  const ring = (t, a0, a1, n, out, closed) => {
+    const y = WAIST + (HEM - WAIST) * t, k = Math.min(1, Math.max(0, (WAIST - y) / (WAIST - 0.31))), ks = k * k * (3 - 2 * k);
+    // fitted down to the hips, then the bell: wider at the sides and back than at the front, as a skirt over a petticoat
+    const bell = Math.max(0, (0.31 - y) / (0.31 - HEM)), b = Math.pow(bell, 1.3);
+    const rx = lerp(top.rx, hip.rx, ks) + 0.003 + out + 0.036 * b, rf = lerp(top.rf, hip.rf, ks) + 0.004 + 0.012 * ks + out + 0.014 * Math.sqrt(bell) + 0.022 * b, rb = lerp(top.rb, hip.rb, ks) + 0.004 + out + 0.036 * b;
+    const cz = lerp(top.cz, hip.cz, ks) - 0.008 * b, pts = [];
+    for (let i = 0; i < n; i++) {
+      const a = a0 + (a1 - a0) * i / (closed ? n : n - 1), sn = Math.sin(a), co = Math.cos(a);
+      // a few soft folds round the bell, deeper toward the hem
+      const f = 1 + 0.03 * b * Math.sin(a * 7 + 0.6);
+      pts.push([sn * rx * f, y, cz + co * (co >= 0 ? rf : rb) * f]);
+    }
+    return pts;
+  };
+  const w = (i, x, y, z) => {
+    const base = F.weights.torso(i, x, y, z), k = sm((d.hipY + 0.025 * Hh - y) / (0.08 * Hh));
+    if (k <= 0) return base;
+    const a = Math.atan2(x, z - top.cz), c = Math.cos(a), sn = Math.sin(a);
+    const sk = { skirt_F: Math.max(0, c) ** 2, skirt_B: Math.max(0, -c) ** 2, skirt_L: Math.max(0, sn) ** 2, skirt_R: Math.max(0, -sn) ** 2 };
+    const o = {}; for (const n in base) o[n] = base[n] * (1 - 0.85 * k);
+    for (const n in sk) if (sk[n] > 0.01) o[n] = (o[n] || 0) + sk[n] * 0.85 * k;
+    const l = Object.entries(o).sort((p, q) => q[1] - p[1]).slice(0, 4), tot = l.reduce((s2, e) => s2 + e[1], 0);
+    return Object.fromEntries(l.map(([n, v]) => [n, v / tot]));
+  };
+  K.skin(BODY.sheet(THREE, ts.map((t) => ring(t, 0, 2 * PI, nA, 0, true))), mat, w, { label: 'skirt' });
+  if (lod < 2) {
+    const tA = ts.map((t) => t * 0.9), nB = lod === 0 ? 11 : 5;
+    // (inward: true: sheet() turns an open strip by its own centre, which for an arc in front of the body would face
+    // it inward; this turns it outward, the side the kit draws)
+    K.skin(BODY.sheet(THREE, tA.map((t) => ring(t, -1.15, 1.15, nB, 0.0035, false)), { open: true, inward: true }), apronMat, w, { label: 'apron' });
+  }
+  // the waistband: the apron's tie, a narrow white band laid over the seam where bodice, skirt and apron meet
+  // (not at LOD 2: there the skirt's top and the painted band are one line)
+  if (lod === 2) return;
+  const bw = 0.006, nW = lod === 0 ? 18 : 8, bandRing = (y, o) => { const r = section(WAIST); return Array.from({ length: nW }, (_, i) => { const a = i / nW * 2 * PI; return [Math.sin(a) * (r.rx + o), y, r.cz + Math.cos(a) * (r.rf + o)]; }); };
+  K.skin(BODY.sheet(THREE, [bandRing(WAIST + bw, 0.0015), bandRing(WAIST, 0.0075), bandRing(WAIST - bw, 0.003)]), apronMat, w, { label: 'waistband' });
+}
+const lerp = (a, b, k) => a + (b - a) * k, sm = (v) => { v = Math.min(1, Math.max(0, v)); return v * v * (3 - 2 * v); };
+
 export function build(K, { lod, options = {} }) {
   if (options.outline) SD.outline(K);                                     // (L1: every material flat black)
   const M = K.M, m = mats(K), L0 = lod === 0, THREE = K.THREE;
+  T3 = THREE;
   const coat = M.cloth(0xc9c3b4, { rough: 0.9, bump: 1.1 }), TC = M.cloth({ team: 1, rough: 0.9, bump: 1.2 });
   const leather = M.hide({ color: 0x5a3a22, rough: 0.55 }), white = M.cloth(0xf2efe6, { rough: 0.85 }), red = m.red, brass = M.brass({ rough: 0.35 });
   // ---- the body and the coat
   SF.bones(K, FG);
   SF.skin(K, FG, lod, { name: 'surgeon', paint: DR.paint, outline: !!options.outline });
-  if (!options.outline) SD.faces(K, FG, lod, KIND, DR.spec.cap);
   const F = SF.context(K, FG, KIND);
-  // the long coat's skirt, on the rig's skirt bones (a long coat cannot be the skin: it hangs between the legs)
-  BODY.skirt(F, { mat: coat, len: 0.2, flare: 0.04 });
+  // the dress's skirt and the apron over its front, on the rig's skirt bones (a long skirt cannot be the skin: it hangs
+  // between the legs); both start AT the waistband as the bodice's own surface, follow the hips and only then widen
+  // gently to mid-calf, so the bodice, waist and skirt are one silhouette from shoulder to hem
+  skirt(K, F, lod, M.custom({ ...TC, side: 'double' }), M.custom({ ...white, side: 'double' }));
   K.bone('bulb', { parent: 'prop_R' });
-  // the tippet made a short cape (26 Dec, when the ring under units went: painted on the shoulders it was a thin band
-  // the game camera barely saw): the nursing sisters' pelerine in the owner's colour, lined with the coat's linen,
-  // over the shoulders to the upper arm and open at the front, so from above the medic is a white cap in a ring of
-  // his colour over a white coat. (court_hunt.js's cape, its hem cut straight; it rides the chest)
-  hunterCape(F, { len: 0.16, span: 160, off: 0.022, drop: 0.012, spread: 0.18, rag: 0, curve: 0.35, cols: 11, folds: 3, foldAmp: 0.006,
-    zones: [{ u0: -1, u1: 1, t0: 0, t1: 1, mat: TC }], lining: lod < 2 ? coat : undefined, seed: 4, label: 'tippet' });
 
-  // ---- the cap: low, round, soft white linen, a little fuller at the crown, a red cross on the front (TC band at LOD 0/1)
+  // ---- the cap: the nursing sisters' soft white linen cap, low and full at the crown, a ribbon of the owner's colour
+  // round it, a red cross on the front, her hair in a knot under its back
   const R = SD.headRing(FG), hh = 0.11;
-  const cy = R.y - 0.003, crown = R.top + 0.012, cz = R.cz, rx = R.rx * 1.07, rz = R.rz * 1.07;
+  const cy = R.y - 0.003, crown = R.top + 0.006, cz = R.cz, rx = R.rx * 1.07, rz = R.rz * 1.07;
   const seg = lod === 0 ? 12 : lod === 1 ? 8 : 6;
-  const prof = (lod === 0 ? [[1.0, 0], [1.03, 0.35], [1.06, 0.7], [0.9, 0.95], [0, 1]] : lod === 1 ? [[1.0, 0], [1.05, 0.65], [0, 1]] : [[1.0, 0], [1.02, 0.9], [0, 1]]).map(([r, t]) => [r, cy + t * (crown - cy)]);
+  const prof = (lod === 0 ? [[1.0, 0], [1.1, 0.3], [1.16, 0.55], [1.02, 0.85], [0, 1]] : lod === 1 ? [[1.0, 0], [1.14, 0.55], [0, 1]] : [[1.0, 0], [1.12, 0.6], [0, 1]]).map(([r, t]) => [r, cy + t * (crown - cy)]);
   const cap = { bone: 'head', space: 'model', label: 'cap' };
   K.mesh(K.lathe(prof, seg), white, { ...cap, pos: [0, 0, cz], scale: [rx, 1, rz] });
   if (lod < 2) K.mesh(K.cyl(1, 1, 0.12 * hh, seg, true), TC, { ...cap, pos: [0, cy + 0.07 * hh, cz], scale: [rx * 1.02, 1, rz * 1.02] });
+  // her hair pinned up in a knot at the back of the head, under the cap's rim
+  if (lod < 2) {
+    const RB = SD.headRing(FG, 0.57);
+    K.mesh(K.ball(0.017, lod === 0 ? 8 : 6, lod === 0 ? 6 : 4), M.hide({ color: 0x3b261a, rough: 0.7 }), { ...cap, pos: [0, RB.y + 0.006, RB.cz - RB.rz * 1.02], scale: [1.15, 0.95, 0.85] });
+  }
   // the cross on the front of the crown
   const fz = cz + rz * 1.04, fy = cy + 0.32 * hh;
-  // (not at LOD 2, where it is under a pixel: its triangles went to the tippet)
+  // (not at LOD 2, where it is under a pixel)
   if (lod < 2) {
     K.mesh(K.box(0.05 * hh, 0.16 * hh, 0.02 * hh, 0), red, { ...cap, pos: [0, fy, fz], rot: [-0.12, 0, 0] });
     K.mesh(K.box(0.16 * hh, 0.05 * hh, 0.02 * hh, 0), red, { ...cap, pos: [0, fy, fz], rot: [-0.12, 0, 0] });
@@ -109,8 +226,8 @@ export function build(K, { lod, options = {} }) {
   // spectacles: two wire rims before the eyes (LOD 0)
   if (L0) {
     const e = SD.eyeAt(FG), ez = e[2] + 0.006;
-    for (const s of [1, -1]) K.mesh(K.torus(0.0068, 0.0009, 3, 8), brass, { bone: 'head', space: 'model', pos: [s * e[0], e[1], ez], label: 'spectacles' });
-    K.mesh(K.box(e[0] * 0.9, 0.0011, 0.0011, 0), brass, { bone: 'head', space: 'model', pos: [0, e[1] + 0.002, ez + 0.001], label: 'spectacles' });
+    for (const s of [1, -1]) K.mesh(K.torus(0.0068, 0.0006, 3, 10), brass, { bone: 'head', space: 'model', pos: [s * e[0], e[1], ez], label: 'spectacles' });
+    K.mesh(K.box(e[0] * 0.9, 0.0008, 0.0008, 0), brass, { bone: 'head', space: 'model', pos: [0, e[1] + 0.002, ez + 0.001], label: 'spectacles' });
   }
 
   // (the armband is painted: skin_dress extra, above)
@@ -130,7 +247,7 @@ export function build(K, { lod, options = {} }) {
     const lift = 0.02 * Hh;
     const pts = [sat, ring(D.spineY, -0.9, lift), ring(D.chestY, 0.1, lift), ring(D.chestY + 0.06 * Hh, 0.65, lift),
       [0.07 * Hh * F.g, D.shY + 0.035 * Hh, -0.01 * Hh], ring(D.chestY + 0.04 * Hh, PI - 0.6, lift), ring(D.chestY - 0.03 * Hh, PI + 0.1, lift), ring(D.spineY, PI + 0.9, lift), sat];
-    K.skin(K.tube(pts, 0.008 * Hh, { seg: L0 ? 24 : 10, radial: 3 }), leather, F.weights.torso, { label: 'strap' });
+    K.skin(K.tube(pts, 0.008 * Hh, { seg: L0 ? 18 : 10, radial: 3 }), leather, F.weights.torso, { label: 'strap' });
   }
 
   // ---- the injector on prop_R: grip at the origin, the barrel forward along +z to the needle at 0.09 (PS)
@@ -143,12 +260,33 @@ export function build(K, { lod, options = {} }) {
   K.mesh(K.cyl(0.009 * PS, 0.009 * PS, 0.045 * PS, L0 ? 8 : 5, lod > 0), vial, ix({ pos: [0, 0.03 * PS, 0.032 * PS], rot: [PI / 2, 0, 0], label: 'vial' }));
   if (L0) for (const e of [-1, 1]) K.mesh(K.cyl(0.011 * PS, 0.011 * PS, 0.006 * PS, 8), brass, ix({ pos: [0, 0.03 * PS, (0.032 + e * 0.024) * PS], rot: [PI / 2, 0, 0] }));
   // the bulb behind the barrel (its own bone: squeezed on the pump)
-  if (lod < 2) K.mesh(K.ball(0.014 * PS, L0 ? 8 : 5, L0 ? 6 : 4), m.rubber, { bone: 'bulb', pos: [0, 0.014 * PS, -0.03 * PS], scale: [1, 1, 1.3], label: 'injector' });
+  if (lod < 2) K.mesh(K.ball(0.014 * PS, L0 ? 6 : 5, L0 ? 5 : 4), m.rubber, { bone: 'bulb', pos: [0, 0.014 * PS, -0.03 * PS], scale: [1, 1, 1.3], label: 'injector' });
   K.emit('motes', { bone: 'prop_R', pos: [0, 0.012 * PS, 0.095 * PS], rate: { attack: 6, heal: 6, tend: 4 }, size: [0.015, 0.03], life: 0.6, color: 0x9dffb0 });
   K.light({ bone: 'prop_R', pos: [0, 0.03 * PS, 0.032 * PS], color: 0x7cf2a0, size: 0.18, day: 0.05, night: 0.45 });
   K.socket('heal', { bone: 'prop_R', pos: [0, 0.012 * PS, 0.095 * PS] });
   return { data: {} };
 }
+
+// The skirt's front panel kept ahead of the forward thigh: the rig hangs it from the thighs but drags it back in a run,
+// and a long skirt's front then let the knee through. Where the panel leans less far forward than the thigh (plus a
+// margin for the cloth's ease), it is turned forward about the hips' cross axis by the difference.
+function frontClear(P) {
+  const T = T3, B = P.B.skirt_F; if (!T || !B) return;
+  const Wp = P.world('pelvis'), fwd = new T.Vector3().setFromMatrixColumn(Wp, 2).normalize(), side = new T.Vector3().setFromMatrixColumn(Wp, 0).normalize();
+  const pos = (n) => new T.Vector3().setFromMatrixPosition(P.world(n));
+  let f = -1;
+  for (const S of ['L', 'R']) f = Math.max(f, pos('shin_' + S).sub(pos('thigh_' + S)).normalize().dot(fwd));
+  const Ws = P.world('skirt_F'), down = new T.Vector3().setFromMatrixColumn(Ws, 1).normalize().negate(), g = down.dot(fwd);
+  const need = Math.asin(Math.min(0.95, Math.max(-0.95, f))) + 0.16, have = Math.asin(Math.min(0.95, Math.max(-0.95, g)));
+  if (have >= need) return;
+  // turning about the hips' side axis by -d moves the panel's down axis toward the front
+  const qw = new T.Quaternion().setFromRotationMatrix(Ws), ax = side.clone().applyQuaternion(qw.clone().invert());
+  const q1 = new T.Quaternion().setFromAxisAngle(ax, -(need - have)), q2 = new T.Quaternion().setFromAxisAngle(ax, need - have);
+  // (which sense is forward depends on the bone's frame: take the one that brings the panel forward)
+  const test = (q) => down.clone().applyQuaternion(qw.clone().invert()).applyQuaternion(q).applyQuaternion(qw).dot(fwd);
+  B.quaternion.multiply(test(q1) > test(q2) ? q1 : q2);
+}
+let T3 = null;
 
 export function pose(P, clip, phase) {
   const rc = CLIP[clip] || 'idle:0', out = H.pose(rc, phase, P0, { seed: 0 });
@@ -158,7 +296,9 @@ export function pose(P, clip, phase) {
     B.quaternion.set(r.q[0], r.q[1], r.q[2], r.q[3]);
     B.position.set(B.userData.p0.x + r.t[0], B.userData.p0.y + r.t[1], B.userData.p0.z + r.t[2]);
   }
-  SD.skirtSwing(P, H, rc, phase, P0);
+  // (the front panel kept close to the thighs: with the usual lag the leg swinging forward came through the apron)
+  SD.skirtSwing(P, H, rc, phase, P0, { lag: 0.03, gain: 1.45 });
+  frontClear(P);
   // the bulb squeezed flat on the rig's pump (events().bulb, 0..1)
   const b = P.B.bulb;
   if (b) { const k = H.events(rc, phase, P0).bulb || 0; b.scale.set(1 + 0.25 * k, 1 - 0.45 * k, 1); }

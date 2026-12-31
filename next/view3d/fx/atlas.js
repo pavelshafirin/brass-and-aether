@@ -125,11 +125,18 @@ export function paintParticles() {
   // ---- tiles drawn with canvas paths (white on clear; the glow is the canvas's shadow blur)
   const draw = (tile, fn) => { const ox = (tile % PN) * PS, oy = Math.floor(tile / PN) * PS; cx.save(); cx.beginPath(); cx.rect(ox, oy, PS, PS); cx.clip(); cx.translate(ox + PS / 2, oy + PS / 2); cx.scale(PS / 2, PS / 2); fn(cx); cx.restore(); };
   const grey = (v, a = 1) => `rgba(${v * 255 | 0},${v * 255 | 0},${v * 255 | 0},${a})`;
-  // an arrow, point up: a pale shaft, a dark iron head, a pale fletching
+  // an arrow, point up, filling its quad's width (the quad is a narrow strip, about a tenth of a tile across: drawn as a
+  // thin line down its middle the shaft was a hundredth of a tile wide and never seen): a pale shaft with a dark rim,
+  // so it shows over snow as well as grass, a dark iron head, and a broad pale fletching at the tail
   draw(TILE.ARROW, (c) => {
-    c.fillStyle = grey(0.62); c.fillRect(-0.028, -0.82, 0.056, 1.5);
-    c.fillStyle = grey(0.35); c.beginPath(); c.moveTo(0, 0.98); c.lineTo(0.1, 0.62); c.lineTo(-0.1, 0.62); c.closePath(); c.fill();
-    c.fillStyle = grey(0.95); for (const s of [-1, 1]) { c.beginPath(); c.moveTo(0, -0.5); c.lineTo(0.14 * s, -0.72); c.lineTo(0.14 * s, -0.95); c.lineTo(0, -0.8); c.closePath(); c.fill(); }
+    c.fillStyle = grey(0.1, 0.8); c.fillRect(-0.36, -0.86, 0.72, 1.56);
+    c.fillStyle = grey(0.72); c.fillRect(-0.17, -0.84, 0.34, 1.5);
+    c.fillStyle = grey(0.1, 0.85); c.beginPath(); c.moveTo(0, 1); c.lineTo(0.62, 0.56); c.lineTo(-0.62, 0.56); c.closePath(); c.fill();
+    c.fillStyle = grey(0.42); c.beginPath(); c.moveTo(0, 0.9); c.lineTo(0.38, 0.62); c.lineTo(-0.38, 0.62); c.closePath(); c.fill();
+    for (const s of [-1, 1]) {
+      c.fillStyle = grey(0.1, 0.75); c.beginPath(); c.moveTo(0, -0.34); c.lineTo(0.98 * s, -0.66); c.lineTo(0.98 * s, -1); c.lineTo(0, -0.86); c.closePath(); c.fill();
+      c.fillStyle = grey(0.92); c.beginPath(); c.moveTo(0.1 * s, -0.44); c.lineTo(0.84 * s, -0.7); c.lineTo(0.84 * s, -0.94); c.lineTo(0.1 * s, -0.82); c.closePath(); c.fill();
+    }
   });
   // a thorn: a dark curved spike with barbs
   draw(TILE.THORN, (c) => {

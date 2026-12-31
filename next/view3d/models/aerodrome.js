@@ -162,7 +162,8 @@ export function build(K, { lod }) {
     K.mesh(K.cyl(0.08, 0.08, 0.22, L2 ? 6 : 12).rotateZ(PI / 2), m.dark, { bone: 'drum', pos: [0, 0, 0], label: 'drum' });
     if (!L2) K.mesh(K.box(0.24, 0.02, 0.02, 0), m.brass, { bone: 'drum', pos: [0, 0.08, 0], label: 'drum' });
     if (!L2) b.bar([MX + 0.38, 0.28, MZ + 0.05], [MX, MH - 0.1, MZ], 0.008, m.dark, { bone: mast, label: 'cable' });
-    C.figCrew(K, mast, { grow: C.CREW, ghost: L2, name: 'winchman', pos: [MX + 0.42, 0, MZ + 0.24], rot: [0, PI, 0], pose: 'hold' });
+    // (30 Dec, the owner: no figures; the winchman at the brake went, the brake lever stands alone)
+    if (!L2) K.mesh(K.box(0.02, 0.22, 0.02, 0), m.dark, { bone: mast, pos: [MX + 0.42, 0.44, MZ + 0.08], rot: [0.35, 0, 0], label: 'winch' });
   }
 
   // ---- the moored ship: the Transport Dirigible itself (models/dropship.js, a LOD coarser than the building), hung
@@ -200,10 +201,11 @@ export function build(K, { lod }) {
     K.mesh(new THREE.CylinderGeometry(r1, r0, 0.12, L2 ? 4 : 8, 1, true).rotateZ(PI / 2).translate(0.06 + i * 0.12, 0, 0), i % 2 ? m.cream : m.paint, { bone: 'sock', side: 'double', label: 'windsock' });
   }
 
-  // ---- the yard: a lamp at the gate, crates, a second hand at the hangar doors
+  // ---- the yard: a lamp at the gate, crates and barrels
   C.lampG(K, kit, { pos: [0.55, 0, 1.62], name: 'lamp' });
   if (!L2) { C.crate(K, kit, { pos: [0.75, 0, -1.6], name: 'crateA' }); C.barrel(K, kit, { pos: [0.66, 0, -1.35], name: 'barrelA' }); }
-  C.figCrew(K, kit, { grow: C.CREW, ghost: L2, name: 'groundman', pos: [0.72, 0, 1.4], rot: [0, -0.9, 0], pose: 'rest' });
+  // (30 Dec, the owner: no figures) where the second hand stood at the doors, a barrel and a crate set down by them
+  if (!L2) { C.barrel(K, kit, { pos: [0.74, 0, 1.38], name: 'barrelB' }); C.crate(K, kit, { pos: [0.92, 0, 1.18], name: 'crateB' }); }
 
   // ---- construction
   C.site(K, site, { what: 'trench', w: HW - 0.2, d: HD - 0.2, pos: [HX, 0, 0], name: 'trench' });

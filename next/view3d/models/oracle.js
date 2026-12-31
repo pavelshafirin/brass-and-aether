@@ -29,10 +29,10 @@ const P0 = SF.preset(FG), PS = P0.h / 0.7;
 const info = (c) => H.clipInfo(c, P0);
 
 // the rig's locomotion (walk and jog by speed), turns, hit, three idles and three deaths
-const IC = H.infantryClips(P0, { id: KIND, death: 0, idleFps: 5 });
+const IC = H.infantryClips(P0, { id: KIND, death: 0, deathFps: 20, idleFps: 5 });
 export const meta = {
   variants: SC.variants(),
-  id: 'oracle', name: 'Lumen Oracle', kind: 'unit', faction: 'court', class: 'infantry',
+  id: 'oracle', name: 'Lumen Oracle', kind: 'unit', faction: 'court', class: 'infantry-fine',
   radius: 0.3, height: 0.8,
   stride: IC.clips.jog.dist, speed: P0.speed, gaits: IC.gaits,
   clips: {
@@ -50,7 +50,7 @@ const CLIP = Object.assign(IC.map, { cast_thornwall: 'cast_wall', cast_bloomheal
 export function build(K, { lod, options = {} }) {
   if (lod < 0) lod = 0;
   const outline = !!options.outline;
-  if (outline) SD.outline(K);
+  if (outline) SD.outline(K, options.outline === 2);
   SF.bones(K, FG);
   SF.skin(K, FG, lod, { name: 'oracle', paint: DR.paint, outline });
   if (!outline) SC.faces(K, FG, lod, DR);
@@ -61,16 +61,26 @@ export function build(K, { lod, options = {} }) {
   BODY.skirt(F, { mat: HM.wool(0xa6a882), len: 0.47, flare: 0.055 });
   // the dark mantle to the elbows, its lower third and lining in the owner's worn wool; the hood thrown back
   const tb = 0.66;
-  C.hunterCape(F, { len: 0.27, span: 160, off: 0.034, rag: 0.025, spread: 0.3, zones: [{ u0: -1, u1: 1, t0: 0, t1: tb, mat: mantle }, { u0: -1, u1: 1, t0: tb, t1: 1, mat: team }], lining: team, seed: 13 });
+  C.hunterCape(F, { len: 0.27, span: 160, off: 0.026, rag: 0.025, spread: 0.3, zones: [{ u0: -1, u1: 1, t0: 0, t1: tb, mat: mantle }, { u0: -1, u1: 1, t0: tb, t1: 1, mat: team }], lining: team, seed: 13 });
   // the hood up (her ash-silver hair read as a bald white head from the game camera), lined in the owner's wool
-  C.hoodUp(F, { mat: mantle, lining: team });
+  // (27 Dec, the owner: "remove the things on the side of the head of the lumen oracle": the hood's room for the
+  // pointed ears stood out at her cheeks like two flaps; now it falls close round the face, and the crown above stays)
+  C.hoodUp(F, { mat: mantle, lining: team, ears: 0, size: 0.98 });
   C.beltKit(F, { y: belt + 0.01 * Hh, pouches: 1, sash: team });
+  // (LOD 0) a braided girdle-cord over the sash, knotted at the front with two hanging ends, and the cord of the
+  // mantle's collar
+  if (lod === 0) {
+    const r = F.ring('torso', belt + 0.012 * Hh), pts = [];
+    for (let k = 0; k <= 16; k++) { const a = -2.6 + k / 16 * 5.2; pts.push([Math.sin(a) * (r.rx + 0.016 * Hh), belt + 0.012 * Hh + 0.004 * Hh * Math.cos(a * 2), r.c[2] + Math.cos(a) * (r.rf + 0.016 * Hh)]); }
+    W.cord(K, { bone: 'pelvis', pts, r: 0.0042 * Hh / 0.7 });
+    for (const sd of [1, -1]) W.cord(K, { bone: 'pelvis', pts: [[sd * 0.006 * Hh, belt + 0.01 * Hh, r.c[2] + r.rf + 0.02 * Hh], [sd * 0.012 * Hh, belt - 0.06 * Hh, r.c[2] + r.rf + 0.03 * Hh], [sd * 0.016 * Hh, belt - 0.12 * Hh, r.c[2] + r.rf + 0.03 * Hh]], r: 0.0036 * Hh / 0.7 });
+  }
   // (26 Dec) the moon crown: a crescent of pale gold-white horn tines rising behind the hood like a halo, so that from
   // above she is the crowned one of the three
   // (later on 26 Dec: half as tall again and spread wider, the middle tines curving back over the crown, so that her
   // outline from the game camera is a crowned head as the Stormcaller's is an antlered one)
   for (let i = 0; i < 7; i++) {
-    if (lod > 0 ? i % 2 : i === 0 || i === 6) continue;   // (five tines, four further off)
+    if (lod > 0 ? i % 2 : false) continue;   // (seven tines close, the outer pair the smallest; four further off)
     const u = (i - 3) / 3, th = Math.PI - u * 1.4, len = 0.1 + 0.08 * (1 - Math.abs(u));
     W.horn(K, { from: SC.headAnchor(FG, th, 0.75 - 0.25 * Math.abs(u), 0.012), path: [[u * 0.02, len * 0.5, -0.016], [u * 0.05, len, -0.03 + 0.012 * Math.abs(u)]], r: 0.0105, mat: 'bone', color: 0xece2bc, seg: [3, 3, 3], steps: [3, 2, 1] });
   }

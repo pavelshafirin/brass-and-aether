@@ -197,6 +197,9 @@ const SIDES = [['L', 1], ['R', -1]];
 
 // ---------------------------------------------------------------------------------------------------------------- wingbeat
 // The stroke: +1 at the top of the beat, -1 at the bottom. ph 0 is the top; the downstroke takes `down` of the beat.
+// [beasts6] the depth of the lazy beats between a flier's bouts of full ones (a fraction of its amp): deep enough to
+// read as beating from the game camera, so no airborne loop ever holds its wings still
+const LAZY = 0.5;
 export function stroke(ph, down) { ph = fr(ph); return ph < down ? Math.cos(PI * ph / down) : -Math.cos(PI * (ph - down) / (1 - down)); }
 // how hard the wing is loaded (0..1, the middle of the downstroke) and how flexed (0..1, early in the upstroke)
 export const downLoad = (ph, down) => { ph = fr(ph); return ph < down ? Math.sin(PI * ph / down) : 0; };
@@ -457,15 +460,18 @@ function birdState(clip, ph, p, o) {
       break;
     }
     case 'cruise': case 'idle': {
-      // the travelling clip: a bout of beats, then a long glide (idle: slower, fewer beats, the head busier)
+      // the travelling clip: a bout of full beats, then lazy shallow ones (idle: slower, fewer full beats, the head
+      // busier). [beasts6] The wings never stop in the air: the 'glide' between bouts was held wings, and a bird hovering
+      // over one spot (the engine plays this clip whenever it is airborne, moving or not) looked to stop beating at
+      // random (owner, 30 Dec); now the bout ebbs into a beat of LAZY times the depth and swells again
       const beats = clip === 'idle' ? p.idleBeats : p.cruiseBeats, n = p[clip === 'idle' ? 'idleLen' : 'cruiseLen'], x = ph * n;
-      const fl = flap(fr(x), p.amp * (clip === 'idle' ? 0.85 : 1)), gl = birdGlideWing(p);
+      const fl = flap(fr(x), p.amp * (clip === 'idle' ? 0.85 : 1)), gl = flap(fr(x), p.amp * LAZY, p.glideMid);
       // glide in after the last downstroke, rise into the first upstroke again before the loop closes
       const g = x < beats - 0.5 ? 0 : x < beats ? sst((x - beats + 0.5) / 0.5) : x < n - 0.45 ? 1 : 1 - sst((x - n + 0.45) / 0.45);
       st.wL = mixState(fl, gl, g); st.wR = mixState(fl, gl, g);
       for (const [w, s] of [[st.wL, 1], [st.wR, -1]]) w.elev += 0.025 * g * lnoise(seed + (s > 0 ? 1 : 2), ph, 2 * n);
-      st.bob = (1 - g) * -p.bob * stroke(x - 0.06, p.down) + g * 0.015 * lnoise(seed + 3, ph, n);
-      st.pitch = (1 - g) * 0.035 * stroke(x - 0.22, p.down);
+      st.bob = (1 - 0.6 * g) * -p.bob * stroke(x - 0.06, p.down) + g * 0.015 * lnoise(seed + 3, ph, n);
+      st.pitch = (1 - 0.6 * g) * 0.035 * stroke(x - 0.22, p.down);
       st.roll = 0.05 * lnoise(seed + 4, ph, Math.max(2, Math.round(n / 2)));
       st.fan = 0.25 + 0.2 * g; st.tailTwist = 0.08 * lnoise(seed + 5, ph, n); st.tailUp = (1 - g) * TC * stroke(x - 0.3, p.down);
       look(Math.max(2, Math.round(n / 1.5)), clip === 'idle' ? p.lookAmp : p.lookAmp * 0.4);
@@ -1149,7 +1155,7 @@ CLIPS.moth = {
 // the tips travelling about 100 degrees
 PRESETS.glimmerwing = {
   rig: 'moth', kind: 'glimmerwing', span: 2.1, fw: 0.95, hip: 0.12, alt: 3.5, beat: 1.2, down: 0.52, amp: 0.85, mid: 0.2, pron: 0.3, sup: 0.45,
-  bob: 0.07, flapBeats: 5, flapGlide: 0.6, idleBeats: 12, idleGlide: 1.2, hoverBeats: 2, perchLen: 16, speed: 2.0, radius: 0.85, cd: 3.2,
+  bob: 0.07, flapBeats: 5, flapGlide: 0, idleBeats: 12, idleGlide: 1.2, hoverBeats: 2, perchLen: 16, speed: 2.0, radius: 0.85, cd: 3.2,
 };
 
 // the moon moth (models/glimmerwing.js): no sac (the legs tucked, the dust cast by the wings), the tails set wide apart
@@ -1174,10 +1180,12 @@ function dragonSkeleton(p) {
   B('body', 'root', P3(0, Hc, 0), P3(0, Hc, 0.2));
   B('spH1', 'body', P3(0, Hc, 0), P3(0, Hc, -0.33));
   B('spH2', 'spH1', P3(0, Hc, -0.33), P3(0, Hc - 0.01, -0.65));
-  B('spC1', 'body', P3(0, Hc, 0), P3(0, Hc + 0.01, 0.33));
-  B('spC2', 'spC1', P3(0, Hc + 0.01, 0.33), P3(0, Hc + 0.03, 0.65));
+  // ([dragon6] the back rises from the hips to the withers, so it stands forward-leaning over its deep chest)
+  const WR = p.withers || 0;
+  B('spC1', 'body', P3(0, Hc, 0), P3(0, Hc + 0.01 + WR * 0.45, 0.33));
+  B('spC2', 'spC1', P3(0, Hc + 0.01 + WR * 0.45, 0.33), P3(0, Hc + 0.03 + WR, 0.65));
   // the neck: rising from the withers in an S, level through the middle, the head carried a little down and forward
-  const NK = p.neckK || 1, nk = [[0, 0.05, 0.62], [0, 0.2, 0.9], [0, 0.36, 1.15], [0, 0.46, 1.42], [0, 0.5, 1.68], [0, 0.46, 1.93]].map((q) => [0, Hc + 0.05 + (q[1] - 0.05) * NK, 0.62 + (q[2] - 0.62) * NK]);
+  const NK = p.neckK || 1, nk = [[0, 0.05, 0.62], [0, 0.2, 0.9], [0, 0.36, 1.15], [0, 0.46, 1.42], [0, 0.5, 1.68], [0, 0.46, 1.93]].map((q) => [0, Hc + 0.05 + WR + (q[1] - 0.05) * NK, 0.62 + (q[2] - 0.62) * NK]);
   for (let i = 0; i < 5; i++) B('neck' + (i + 1), i ? 'neck' + i : 'spC2', P3(...nk[i]), P3(...nk[i + 1]));
   const hd = nk[5];
   B('head', 'neck5', P3(...hd), P3(hd[0], hd[1] - 0.08, hd[2] + p.headL));
@@ -1185,10 +1193,10 @@ function dragonSkeleton(p) {
   B('mouth', 'head', P3(hd[0], hd[1] - 0.12, hd[2] + p.headL * 0.97), P3(hd[0], hd[1] - 0.12, hd[2] + p.headL * 1.12));
   // the tail: eight links, the first ones sloping down from the hips
   let tp = [0, Hc - 0.01, -0.65];
-  for (let i = 0; i < 8; i++) { const nx = [0, tp[1] - (i < 4 ? 0.04 : 0.005), tp[2] - p.tail / 8]; B('tail' + (i + 1), i ? 'tail' + i : 'spH2', P3(...tp), P3(...nx)); tp = nx; }
+  for (let i = 0; i < 8; i++) { const nx = [0, tp[1] - (i < 4 ? (p.tailDroop ?? 0.04) : 0.005), tp[2] - p.tail / 8]; B('tail' + (i + 1), i ? 'tail' + i : 'spH2', P3(...tp), P3(...nx)); tp = nx; }
   // wings: the shoulder high on the narrow withers, the arm out along +x, the fingers fanned from the wrist (the
   // shoulder scales with the body; the arm and fingers are the preset's own lengths)
-  const S = P3(p.shX || 0.3, Hc + (p.shY || 0.34), 0.5), y = S[1], z0 = S[2];
+  const S = P3(p.shX || 0.3, Hc + WR * 0.8 + (p.shY || 0.34), 0.5), y = S[1], z0 = S[2];
   const E = [S[0] + p.hum, y, z0 - 0.04], Wr = [E[0] + p.fore, y, z0 + 0.02], W2 = [Wr[0] + 0.1, y, z0 + 0.02];
   B.pair('hum', 'spC1', S, E);
   B.pair('fore', 'hum_', E, Wr);
@@ -1199,9 +1207,25 @@ function dragonSkeleton(p) {
     B.pair('f' + (i + 1) + 'a', 'wrist_', W2, m);
     B.pair('f' + (i + 1) + 'b', 'f' + (i + 1) + 'a_', m, t);
   });
+  // legs: p.legs 'under' ([dragon6]) sets them under the shoulders and hips, a crouched powerful stance: the upper
+  // arm back and down to an elbow tucked by the ribs, the forearm forward to a wrist under the chin's line; the thigh
+  // forward and down to a knee by the belly, the shin back to a high hock. Otherwise the older sprawl, a monitor
+  // lizard's stance, elbows and knees out wide
+  const LW = p.legW || 1, LP = (x, y2, z) => P3(x * LW, y2, z);
+  if (p.legs === 'under') {
+    const ys = Hc + WR * 0.9;
+    B.pair('armU', 'spC2', LP(0.17, ys - 0.04, 0.5), LP(0.27, ys - 0.3, 0.36));
+    B.pair('armL', 'armU_', LP(0.27, ys - 0.3, 0.36), LP(0.27, 0.1, 0.58));
+    B.pair('hand', 'armL_', LP(0.27, 0.1, 0.58), LP(0.28, 0.02, 0.65));
+    B.pair('ftoes', 'hand_', LP(0.28, 0.02, 0.65), LP(0.3, 0.0, 0.87));
+    B.pair('thigh', 'spH2', LP(0.18, Hc - 0.05, -0.55), LP(0.28, 0.27, -0.36));
+    B.pair('shin', 'thigh_', LP(0.28, 0.27, -0.36), LP(0.28, 0.15, -0.72));
+    B.pair('foot', 'shin_', LP(0.28, 0.15, -0.72), LP(0.29, 0.03, -0.66));
+    B.pair('htoes', 'foot_', LP(0.29, 0.03, -0.66), LP(0.31, 0.0, -0.42));
+    return { bones: B.bones, rig: 'dragon' };
+  }
   // legs (rest: standing low and sprawled, a monitor lizard's stance): the upper limbs out to the sides near level,
   // elbows and knees out wide, the lower limbs down to feet planted wide of the body
-  const LW = p.legW || 1, LP = (x, y2, z) => P3(x * LW, y2, z);
   B.pair('armU', 'spC2', LP(0.13, Hc - 0.06, 0.55), LP(0.48, Hc - 0.06, 0.42));
   B.pair('armL', 'armU_', LP(0.48, Hc - 0.06, 0.42), LP(0.47, 0.1, 0.6));
   B.pair('hand', 'armL_', LP(0.47, 0.1, 0.6), LP(0.48, 0.02, 0.68));
@@ -1278,8 +1302,11 @@ function applyDragon(P, p, st, o) {
   // swing down and forward from the tuck for the ground)
   const fly = {}, bq = P.world('body').q, bx = (s, v) => qrot(bq, [v[0] * s, v[1], v[2]]);
   for (const [S, s] of SIDES) {
-    const aims = [['armU', [0.25, -0.55, -0.8]], ['armL', [0.05, -0.2, 1]], ['hand', [0, 0.5, -0.85]], ['ftoes', [0, 0.85, -0.5]],
-      ['thigh', [0.3, -0.3, -0.9]], ['shin', [0.06, 0.05, -1]], ['foot', [0, 0.25, -1]], ['htoes', [0, 0.8, -0.6]]];
+    // ([beasts6] the forefeet folded back and a little out, the claws curled back along the forearm: aimed up and in,
+    // as they were, the toes rose into the wing's root and, halfway through a take-off or a landing, the right foot
+    // passed through the left arm. Legs under the body ([dragon6]) tuck in closer still, under the wing's downstroke)
+    const UN = p.legs === 'under', aims = [['armU', [UN ? 0.12 : 0.3, -0.55, -0.8]], ['armL', [UN ? 0.06 : 0.22, -0.3, 1]], ['hand', [0.12, -0.05, -1]], ['ftoes', [0.08, 0.35, -0.93]],
+      ['thigh', UN ? [0.3, -0.5, -0.8] : [0.3, -0.3, -0.9]], ['shin', [0.06, 0.05, -1]], ['foot', [0, 0.25, -1]], ['htoes', [0, 0.8, -0.6]]];
     for (const [n, d] of aims) { P.aim(n + S, bx(s, d), bx(s, [1, 0, 0]), [1, 0, 0]); fly[n + S] = P.out[n + S].q; }
     for (const [n] of aims) { const q = qslerp(QI, fly[n + S], tk * (1 - 0.8 * rc)); fly[n + S] = q; P.set(n + S, q); }
   }
@@ -1287,6 +1314,9 @@ function applyDragon(P, p, st, o) {
   if (stand > 0 && st.feet) {
     const keep = {}, hq = P.world('body').q, fwd = qrot(hq, [0, 0, 1]), yawQ = R.yawL(Math.atan2(fwd[0], fwd[2]));
     const rootP = P.world('root').p;
+    // (the poles: elbows and knees out wide for the sprawl; for legs under the body ([dragon6]) the elbow points back and
+    // the knee forward, only a little out)
+    const PL = p.legs === 'under' ? [0.3, 1] : [1, 0.35];
     for (const [S, s] of SIDES) {
       for (const leg of ['F', 'H']) {
         const ft = st.feet[S + leg]; if (!ft) continue;
@@ -1295,13 +1325,13 @@ function applyDragon(P, p, st, o) {
           // the hock above and behind the toes, the foot bone steep, the knee forward
           const mh = v3.len(v3.sub(P.by['foot' + S].tail, P.by['foot' + S].head)), lift = ft[1] > 0.02 ? ft[3] || 0 : 0;
           const hock = v3.add(T, qrot(yawQ, [0, mh * Math.cos(0.35 + lift), -mh * Math.sin(0.35 + lift)]));
-          ik2(P, 'thigh' + S, 'shin' + S, hock, v3.add(qrot(yawQ, [s, 0.3, 0]), v3.mul(fwd, 0.35)), [-1, 0, 0]);
+          ik2(P, 'thigh' + S, 'shin' + S, hock, v3.add(qrot(yawQ, [s * PL[0], 0.3, 0]), v3.mul(fwd, PL[1])), [-1, 0, 0]);
           P.aim('foot' + S, v3.sub(T, hock), qrot(yawQ, [1, 0, 0]), [1, 0, 0]);
           P.hold('htoes' + S, qm(yawQ, R.fwd(-(ft[4] || 0))));
         } else {
           const mh = v3.len(v3.sub(P.by['hand' + S].tail, P.by['hand' + S].head)), lift = ft[3] || 0;
           const wr = v3.add(T, qrot(yawQ, [0, mh * Math.cos(0.4 + lift), -mh * Math.sin(0.4 + lift)]));
-          ik2(P, 'armU' + S, 'armL' + S, wr, v3.add(qrot(yawQ, [s, 0.3, 0]), v3.mul(fwd, -0.35)), [1, 0, 0]);
+          ik2(P, 'armU' + S, 'armL' + S, wr, v3.add(qrot(yawQ, [s * PL[0], 0.3, 0]), v3.mul(fwd, -PL[1])), [1, 0, 0]);
           P.aim('hand' + S, v3.sub(T, wr), qrot(yawQ, [1, 0, 0]), [1, 0, 0]);
           P.hold('ftoes' + S, qm(yawQ, R.fwd(-(ft[4] || 0))));
         }
@@ -1334,10 +1364,12 @@ function dragonState(clip, ph, p, o) {
       // bank: a gliding turn (o.bank, default 0.45): rolled into it, head leading round, tail swinging wide
       const nb = clip === 'flap' ? p.flapBeats : clip === 'idle' ? p.idleBeats : clip === 'bank' ? 0 : p.cruiseBeats;
       const n = clip === 'flap' ? p.flapBeats : clip === 'idle' ? p.idleLen : clip === 'bank' ? 3 : p.cruiseLen, x = ph * n;
-      const fl = dragonBeatWing(fr(x), p), gl = dragonGlide(p);
+      // ([beasts6] in the air the 'glide' is lazy shallow beats, not held wings: see the bird's cruise; the banked turn
+      // alone still holds them, it is short and moving)
+      const fl = dragonBeatWing(fr(x), p), gl = clip === 'bank' ? dragonGlide(p) : dragonBeatWing(fr(x), p, p.amp * LAZY);
       const g = nb >= n ? 0 : nb === 0 ? 1 : x < nb - 0.5 ? 0 : x < nb ? sst((x - nb + 0.5) / 0.5) : x < n - 0.45 ? 1 : 1 - sst((x - n + 0.45) / 0.45);
       st.wL = mixState(fl, gl, g); st.wR = mixState(fl, gl, g);
-      beatBody(fr(x), p.bob, 1 - g);
+      beatBody(fr(x), p.bob, clip === 'bank' ? 1 - g : 1 - 0.6 * g);
       for (const [w, s] of [[st.wL, 1], [st.wR, -1]]) { w.elev += 0.03 * g * lnoise(seed + (s > 0 ? 1 : 2), ph, Math.max(2, Math.round(n))); w.billow += 0.05 * g * lnoise(seed + 7, ph, Math.round(2 * n) || 2); }
       const calm = o.calm ? 0 : 1, sl = sway(Math.max(2, Math.round(n / 2)), 0.06 * calm);
       st.tailY = sl; if (!st.tailV) st.tailV = Array(8).fill(0);
@@ -1414,17 +1446,21 @@ function dragonState(clip, ph, p, o) {
       // fire in the air (cooldown 1.2): the chest swells and the neck draws back and up, then the head is thrust
       // down and the jaws open wide as the fire pours (CLIPS.dragon.attack.at), sweeping a little, and close; one
       // easy wingbeat carries it through the cycle
-      const hit = CLIPS.dragon.attack.at, bph = ph;
+      const hit = CLIPS.dragon.attack.hit, bph = ph;
       const w = dragonBeatWing(bph, p, p.amp * 0.75);
       st.wL = w; st.wR = Object.assign({}, w); beatBody(bph, p.bob * 0.7);
-      const draw = keys(ph, [[0, 0], [0.06, 0.25], [hit - 0.03, 1], [hit + 0.04, 0.1], [0.5, 0], [1, 0]]), fire = win(ph, hit - 0.03, hit + 0.02, 0.72, 0.85);
+      // ([dragon6] on the simulation's cycle: the wind-up over 0 to hit (0.35 s), the neck drawn up and back in an S with
+      // the nose raised and the chest filling (the ember seams swell: dragon.js), the release at hit, the S straightened
+      // and the head thrust forward and down with the jaws wide, held while the fire pours, and the recovery to the
+      // carried neck by 0.75; the same draw as the landed breath's)
+      const draw = keys(ph, [[0, 0], [0.08, 0.35], [hit - 0.02, 1], [hit + 0.04, 0], [1, 0]]), fire = win(ph, hit - 0.02, hit + 0.03, 0.58, 0.72);
       // (p.breathK: how far the neck draws back and the head is thrown, the chest swells, the jaws gape)
       const bk = p.breathK || 1;
-      // (the dart: as the fire leaves, the drawn-back S straightens and the head is thrown forward at the target; the
+      // (the thrust: as the fire leaves, the drawn-back S straightens and the head is thrown forward at the target; the
       // page turns the neck and head toward it through the 'aim' channel)
-      const dart = keys(ph, [[0, 0], [hit - 0.03, 0], [hit + 0.02, 1], [hit + 0.14, 0.6], [0.65, 0], [1, 0]]);
-      st.neckLift += (0.55 * draw - 0.35 * fire - 0.15 * dart) * bk; st.neckS = (0.6 * draw - 0.9 * dart) * bk; st.hp = (0.3 * draw - 0.6 * fire) * bk;
-      st.chestT += 0.04 * draw * bk * bk; st.jaw = Math.min(1.3, (0.95 * fire + 0.1 * draw) * Math.sqrt(bk)); st.hy = 0.12 * Math.sin((ph - hit) * TAU * 1.5) * fire;
+      const dart = keys(ph, [[0, 0], [hit - 0.02, 0], [hit + 0.03, 1], [hit + 0.12, 0.85], [0.6, 0.6], [0.75, 0], [1, 0]]);
+      st.neckLift += 0.8 * draw - 0.25 * dart; st.neckS = 1.0 * draw - 0.5 * dart; st.hp = 0.4 * draw - 0.55 * dart;
+      st.chestT += 0.04 * draw * bk * bk; st.jaw = Math.min(1.3, (0.95 * fire + 0.12 * draw) * Math.sqrt(bk)); st.hy = 0.1 * Math.sin((ph - hit) * TAU * 1.5) * fire;
       st.tailY = sway(2, 0.05);
       break;
     }
@@ -1462,7 +1498,7 @@ function dragonGround(clip, ph, p, o, st, ALT) {
       if (q < duty) { F[2] += sweep * (0.5 - q / duty); }
       else {
         const u = (q - duty) / (1 - duty), e = sst(u);
-        F[2] += sweep * (-0.5 + e); F[1] += 0.22 * k * Math.pow(Math.sin(PI * u), 0.8) * (f[1] === 'F' ? 1 : 0.8); F[3] = 0.5 * Math.sin(PI * u); F[4] = -0.6 * Math.sin(PI * Math.min(1, u * 1.3));
+        F[2] += sweep * (-0.5 + e); F[1] += 0.22 * k * Math.pow(Math.sin(PI * u), 0.8) * (f[1] === 'F' ? 1 : 0.55);   // ([dragon6] the hind foot lower: its knee stays under the hip) F[3] = 0.5 * Math.sin(PI * u); F[4] = -0.6 * Math.sin(PI * Math.min(1, u * 1.3));
         rollT += (f[0] === 'L' ? -1 : 1) * Math.sin(PI * u);          // the body rolls off the lifted foot
       }
       bob += Math.cos(TAU * (q / duty) * 0.5) * (q < duty ? 1 : 0);
@@ -1475,7 +1511,7 @@ function dragonGround(clip, ph, p, o, st, ALT) {
     st.neckLift = 0.15 + 0.06 * Math.sin(TAU * 2 * ph - 0.6); st.neckY = -0.1 * Math.sin(TAU * (ph - 0.25)); st.hy = (o.look || 0) + 0.1 * lnoise(seed + 5, ph, 2);
     st.tailY = Array.from({ length: 8 }, (_, i) => 0.07 * (0.5 + i * 0.12) * Math.sin(TAU * (ph - 0.1 - i * 0.07)));
     st.tailLift = 0.15; st.tailV = Array.from({ length: 8 }, (_, i) => (i < 3 ? 0.01 : -0.03) + 0.015 * Math.sin(TAU * 2 * (ph - i * 0.05)));
-    for (const w of [st.wL, st.wR]) { w.fold = 0.97; w.elev = 0.03 * Math.sin(TAU * 2 * (ph - 0.15)); }
+    for (const w of [st.wL, st.wR]) { w.fold = 0.97; w.elev = 0.14 + 0.03 * Math.sin(TAU * 2 * (ph - 0.15)); }   // ([dragon6] carried a little high, clear of the thighs' swing)
     return st;
   }
   if (clip === 'perch') {
@@ -1499,12 +1535,11 @@ function dragonGround(clip, ph, p, o, st, ALT) {
   }
   if (clip === 'breath' || clip === 'roar') {
     const roar = clip === 'roar', hit = CLIPS.dragon[clip].hit;
-    // breath (cooldown 2.2): the chest swells for 0.6 s (the seams glow), the neck rears back, then the head is thrown
-    // forward and the jaws pour fire; roar: it rears on its hind legs, wings flung up and spread, jaws wide
-    // (the breath's flame is at phase 0 and the clip loops: the neck rears through the end of the loop and is thrown
-    // forward over the first eighth; the roar's beat is in its middle)
-    const draw = roar ? keys(ph, [[0, 0], [hit - 0.05, 1], [hit + 0.05, 0.2], [0.8, 0], [1, 0]]) : keys(ph, [[0, 1], [0.12, 0.15], [0.5, 0], [0.75, 0.35], [1, 1]]);
-    const out = roar ? win(ph, hit - 0.04, hit + 0.03, 0.78, 0.9) : win(ph, 0, 0.1, 0.62, 0.8);
+    // breath (the attack's cycle, 1.2 s): the chest swells over the 0.35 s wind-up (the seams glow), the neck rears
+    // back, then at hit the head is thrown forward and the jaws pour fire, closing by 0.75; roar: it rears on its hind
+    // legs, wings flung up and spread, jaws wide (its beat is in its middle)
+    const draw = roar ? keys(ph, [[0, 0], [hit - 0.05, 1], [hit + 0.05, 0.2], [0.8, 0], [1, 0]]) : keys(ph, [[0, 0], [0.05, 0.15], [hit - 0.02, 1], [hit + 0.07, 0.15], [0.6, 0], [1, 0]]);
+    const out = roar ? win(ph, hit - 0.04, hit + 0.03, 0.78, 0.9) : win(ph, hit - 0.02, hit + 0.05, 0.6, 0.75);
     // (the breath: the neck rears back in an S as the chest fills, then is thrown forward nearly level, the head a
     // little down, the jaws wide: the fire goes out ahead of it, not into the ground at its feet)
     st.chestT = 0.05 * k * draw; st.neckLift = (roar ? 0.5 : 0.9) * draw + (roar ? 0.6 : 0.05) * out; st.neckS = (roar ? 0.7 : 1.0) * draw;
@@ -1531,7 +1566,9 @@ function dragonGround(clip, ph, p, o, st, ALT) {
     st.crouch = 0.9 * c; st.roll = sd * 0.35 * c; st.bob = -(p.hip * k - 0.34) * c;
     // (the legs splay out under the falling weight rather than folding through the ground)
     st.stand = 1; st.tuck = 0; st.feet = {};
-    for (const f in home) st.feet[f] = [home[f][0] * (1 + 0.55 * c), home[f][1], home[f][2] * (1 + 0.1 * c)];
+    // ([dragon6] the forefoot on the side the spread wing falls to reaches forward, not out under the wing's arm)
+    const dnS = sd * (p.deathWingSide ?? 1) > 0 ? 'R' : 'L';
+    for (const f in home) { const under = f === dnS + 'F'; st.feet[f] = [home[f][0] * (1 + (under ? 0.15 : 0.55) * c), home[f][1], home[f][2] * (1 + 0.1 * c) + (under ? 0.3 * k * c : 0)]; }
     st.neckLift = -0.15 * hd + 0.3 * bump(ph, 0, 0.3); st.neckY = sd * 0.4 * hd; st.hp = -0.1 * hd; st.stab = 0.6 * (1 - hd); st.jaw = 0.3 * hd;
     st.chestT = -0.03 * k * ramp(ph, 0.8, 1);
     st.tailY = Array.from({ length: 8 }, (_, i) => sd * 0.1 * c * (i / 7));
@@ -1581,9 +1618,11 @@ function dragonDeath(ph, p, o, st, ALT) {
   st.tuck = 1; st.reach = 0;
   st.tailV = Array.from({ length: 8 }, (_, i) => 0.1 * Math.sin(ph * 25 - i * 0.7) * (1 - f) * 0.5);
   st.tailY = Array.from({ length: 8 }, (_, i) => sd * -0.05 * f * (i / 7));
-  // (the legs reach for the ground in the last moments of the fall, splayed, the feet turned with the body)
+  // (the legs reach for the ground in the last moments of the fall, splayed, the feet turned with the body; legs set
+  // under the body ([dragon6]) splay as wide as the old sprawl's did. The footholds are in the root's frame, which
+  // already carries fx and fz: adding them again sent the feet a body length off in the skid, legs through each other)
   const legsOut = (yaw, fx, fz) => { const H0 = dragonFeet(p), yq = R.yawL(yaw), o2 = {};
-    for (const f in H0) { const q = qrot(yq, [H0[f][0] * 1.5, 0, H0[f][2] * 1.1]); o2[f] = [q[0] + fx, H0[f][1], q[2] + fz]; } return o2; };
+    for (const f in H0) { const q = qrot(yq, [H0[f][0] * (p.legs === 'under' ? 2.5 : 1.5), 0, H0[f][2] * 1.1]); o2[f] = [q[0], H0[f][1], q[2]]; } return o2; };
   // (in the air they only swing down from the tuck; the feet are set on the ground at the impact itself, where the
   // slam hides the change: blending the tucked limbs into the planted ones in the air turns them through each other)
   if (ph < imp) { st.reach = 0.5 * sst(1 - st.alt / (1.4 * k)); const sp = sst(1 - st.alt / (0.8 * k)); if (sp > 0) { st.stand = sp; st.tuck = 1 - sp; st.feet = legsOut(st.yaw, st.fx, st.fz); } }
@@ -1630,12 +1669,15 @@ CLIPS.dragon = {
   dive: { dur: 1, loop: true, note: 'the stoop (hold)' },
   pullOut: { dur: 1.8, loop: false, note: 'out of a dive and climbing' },
   sweep: { dur: 0, loop: false, hit: 0.18, note: 'Inferno Sweep: a hard-beating low pass, fire from hit for 1.6 s' },
-  attack: { dur: 1.2, loop: true, at: 0.3, hit: 0, note: 'fire in the air: phase 0 the flame leaves the jaws' },
+  // ([dragon6] the simulation's attack cycle: a wind-up of 0.35 s before the shot and 0.55 s after it in the 1.2 s
+  // cooldown, so the flame leaves the jaws at 0.35 / 1.2 of the clip, its declared hit, and the recovery ends by 0.75;
+  // no `at`: pose() would shift the loop's phase by it, which the old clips used to put their flame at phase 0)
+  attack: { dur: 1.2, loop: true, hit: 0.29, note: 'fire in the air: wind-up to hit, the flame leaves the jaws at hit, recovery to 0.75' },
   hit: { dur: 0.6, loop: false, note: 'flinch in the air' },
   death: { dur: 4.5, loop: false, hit: 0.5, note: 'shot down: falls, impact at hit, skids, lies still' },
   walk: { dur: 0, loop: true, note: 'landed: a lateral-sequence walk, stride p.stride' },
   perch: { dur: 0, loop: true, note: 'landed idle' },
-  breath: { dur: 2.2, loop: true, at: 0.3, hit: 0, note: 'landed fire breath: phase 0 the flame; the chest swells before' },
+  breath: { dur: 1.2, loop: true, hit: 0.29, note: 'landed fire breath: the chest swells and the neck rears to hit, the flame at hit, recovery to 0.75' },
   roar: { dur: 1.2, loop: false, hit: 0.35, note: 'rears on its hind legs, wings flung up' },
   land: { dur: 1.6, loop: false, note: 'from flying height to standing' },
   takeOff: { dur: 1.6, loop: false, note: 'from standing to flying height' },
@@ -1645,8 +1687,11 @@ CLIPS.dragon = {
 // flies at 3.9; 0.6 beats a second
 // (the bull: the body at 1.25 the first cut's, a barrel of a trunk under a long S of neck and a tail of one and a
 // quarter body lengths; wings of span about 7.2 on four long fingers; a slow heavy beat that heaves the whole trunk)
+// ([dragon6] hip 0.6 with the withers 0.08 higher, the legs set under the body ('under'), the tail drooping to a heavy
+// counterweight, a longer head, and the wings' furl (foldA, searched for: the wrist beside the neck's root, the fingers
+// laid back along the flank to the hip, clear of the thighs' swing) instead of the bundles standing over the back)
 PRESETS.dragon = {
-  rig: 'dragon', kind: 'dragon', snake: 1, span: 7.5, scale: 1.25, hip: 0.5, foldA: [1.12, -0.821, 1.045, 0.173, 1.204, 0.026, 0.339, -0.419, -0.202], glideSweep: -0.12, glideFlex: 0.0, headL: 0.72, tail: 2.6, neckK: 1.0, shX: 0.14, shY: 0.16, legW: 1,
+  rig: 'dragon', kind: 'dragon', snake: 1, span: 7.5, scale: 1.25, hip: 0.6, withers: 0.08, legs: 'under', tailDroop: 0.06, foldA: [0.628, -0.324, 0.762, 0.276, 0.045, 0.202, 0.472, -1.178, 0.021], glideSweep: -0.12, glideFlex: 0.0, headL: 0.82, tail: 2.6, neckK: 1.0, shX: 0.14, shY: 0.16, legW: 1,
   hum: 0.62, fore: 0.95, fingers: [[0.3, 1.6], [-0.3, 2.0], [-0.95, 1.95], [-1.6, 1.7]],
   fwd: 0.55, tipDn: 0.32, upClose: 0.65, cup: 0.4, breathK: 1.6,
   // (alt: the model's meta.fly; the page flies a model that lands at fly x its draw scale (1.15), so 3.0 puts the body
@@ -1654,7 +1699,9 @@ PRESETS.dragon = {
   // length below it on the screen)
   alt: 3.0, low: 1.2, beat: 0.65, down: 0.6, amp: 0.95, mid: 0.12, flex: 1.35, bob: 0.32,
   flapBeats: 2, cruiseBeats: 2, cruiseLen: 6, idleBeats: 2, idleLen: 9, idleLaps: 1, idleR: 1.8, hoverBeats: 2, sweepBeats: 2,
-  stride: 2.2, duty: 0.66, walkSpeed: 1.7, perchLen: 9, speed: 3.1, radius: 1.1, cd: 1.2,
+  // ([beasts6] the stride shortened from 2.2, longer than the trunk itself: each hind foot landed in its forefoot's
+  // arm; three feet down 70% of the time, a slow heavy walk)
+  stride: 1.6, duty: 0.7, walkSpeed: 1.7, perchLen: 9, speed: 3.1, radius: 1.1, cd: 1.2,
 };
 
 // foot slide over a walking clip: each foot's world position while it is planted (in the ground's frame, the body
