@@ -68,7 +68,7 @@ function bellTent(lit, old) {
     for (let i = 0; i < NP; i++) {
       const g = new T.LatheGeometry(prof, lod === 2 ? 10 : 2, i / NP * Math.PI * 2, Math.PI * 2 / NP);
       const k = 0.9 + ((i * 37) % 11) / 110;
-      K.mesh(g, canvas, { bone: 'b', color: new T.Color(k * 0.84, k * 0.79, k * 0.68).getHex() });   // (linen, cream to grey: never paper white)
+      K.mesh(g, canvas, { bone: 'b', color: new T.Color(k * 0.76, k * 0.72, k * 0.6).getHex() });   // (army canvas, a drab linen: never paper white)
       if (lod < 2) K.mesh(new T.LatheGeometry(prof.map((v) => new T.Vector2(v.x * 1.006 + 0.002, v.y)), 1, i / NP * Math.PI * 2 - 0.012, 0.024), m.clothDrab, { bone: 'b' });
     }
     // the hem: mud-splashed, darker, a band round the foot of the wall, and above it the rain's tide line
@@ -296,3 +296,107 @@ export const telegraph = still('telegraph', 'Telegraph office', 'building-large'
   }
 });
 telegraph.tips = [-0.33, -0.11, 0.11, 0.33].map((u) => [TG.mx + u, 3.55 + 0.1, TG.mz]);
+
+// ---- the town's own grand and working buildings (plan.js PIECES): the station with its platform canopy, the goods
+// shed, the airship shed, the observation post at the bridgehead, the Exchange on the square, the chapel and the pub.
+// Sizes in model units (the town draws them at BLD_SCALE: a unit is 1.15 tiles); the front faces +z.
+const front = (K, n, w, h, z, ops, kind, extra = {}) => { const bw = w / n; for (let i = 0; i < n; i++) C.wall(K, 'b', { w: bw, h, kind, pos: [-w / 2 + bw * (i + 0.5), 0, z], quoins: i === 0 || i === n - 1, openings: ops(i), ...extra }); };
+const back = (K, n, w, h, z, ops, kind, extra = {}) => { const bw = w / n; for (let i = 0; i < n; i++) C.wall(K, 'b', { w: bw, h, kind, pos: [-w / 2 + bw * (i + 0.5), 0, z], rot: [0, PI, 0], quoins: i === 0 || i === n - 1, openings: ops(i), ...extra }); };
+const ends = (K, w, d, h, ops, kind, extra = {}) => { for (const s of [-1, 1]) C.wall(K, 'b', { w: d, h, kind, pos: [s * w / 2, 0, 0], rot: [0, s * PI / 2, 0], quoins: false, openings: ops(s), ...extra }); };
+const sash = (x, y = 0.3) => ({ kind: 'window', x, y, head: 'gauged', fill: { type: 'sash' } });
+const arch = (x, y = 0.3, w = 0.42, h = 0.8) => ({ kind: 'window', x, y, w, h, head: 'arch', fill: { type: 'arched' } });
+
+// the station: a long two-storey brick building, the booking hall's arched windows to the town, and on the platform
+// side a cast-iron canopy on columns with a valanced edge, lamps under it
+export const station = still('station', 'Railway station', 'building-huge', 6, 2.6, (K) => {
+  K.bone('b'); const m = C.mats(K), lod = K.lod, W = 5.2, D = 1.5, H = 1.9;
+  front(K, 5, W, H, D / 2, (i) => i === 2 ? [{ kind: 'door', x: 0, y: 0, fill: { type: 'double' } }, sash(0, 1.15)] : [arch(0, 0.25), sash(0, 1.15)], 'brick', { strings: [0.95] });
+  back(K, 5, W, H, -D / 2, (i) => [i === 2 ? { kind: 'door', x: 0, y: 0, fill: { type: 'double' } } : arch(0, 0.25), sash(0, 1.15)], 'brick', { strings: [0.95] });
+  ends(K, W, D, H, () => lod === 2 ? [] : [sash(0, 1.15)], 'brick');
+  C.roof(K, 'b', { type: 'hip', w: W, d: D, pos: [0, H, 0], pitch: 30, tc: false });
+  for (const x of [-1.6, 1.6]) C.stack(K, 'b', { type: 'S', height: 0.5, pos: [x, H + 0.3, 0] });
+  // the canopy over the platform (+z): a lean-to of glass and iron on a row of columns, fretted valance along its edge
+  const cz = D / 2, cd = 1.4, ch = 1.15, cw = W + 1.6;
+  K.mesh(K.box(cw, 0.05, cd, 0), m.dark, { bone: 'b', pos: [0, ch + 0.12, cz + cd / 2], rot: [0.12, 0, 0] });
+  K.mesh(K.box(cw, 0.14, 0.03, 0), m.cream, { bone: 'b', pos: [0, ch - 0.02, cz + cd] });
+  for (let i = 0; i <= 5; i++) { const x = -cw / 2 + 0.2 + i * (cw - 0.4) / 5; K.mesh(K.cyl(0.035, 0.045, ch, K.seg(8, 4)), m.dark, { bone: 'b', pos: [x, ch / 2, cz + cd - 0.12] });
+    if (i % 2) K.light({ bone: 'b', pos: [x, ch - 0.15, cz + cd * 0.6], color: K.PAL.gas || K.PAL.fire, size: 1.2, day: 0, night: 1 }); }
+  K.mesh(K.box(0.5, 0.5, 0.06, 0), m.cream, { bone: 'b', pos: [0, H - 0.1, D / 2 + 0.06] });           // (the clock's dial)
+  K.mesh(K.box(0.04, 0.2, 0.02, 0), m.dark, { bone: 'b', pos: [0, H - 0.05, D / 2 + 0.1] });
+});
+// the goods shed: a long single-storey shed of brick, the line running in through it under a slate roof, big boarded
+// doors on its yard side, a timber loading dock along it
+export const goodsshed = still('goodsshed', 'Goods shed', 'building-huge', 6, 1.8, (K) => {
+  K.bone('b'); const m = C.mats(K), W = 6.0, D = 2.1, H = 1.25;
+  front(K, 4, W, H, D / 2, (i) => i === 1 || i === 2 ? [{ kind: 'door', x: 0, y: 0, w: 0.95, h: 1.0, fill: { type: 'sliding' } }] : [arch(0, 0.35, 0.36, 0.6)], 'brick');
+  back(K, 4, W, H, -D / 2, () => [arch(0, 0.35, 0.36, 0.6)], 'brick');
+  ends(K, W, D, H, () => [{ kind: 'door', x: 0, y: 0, w: 1.0, h: 1.05, fill: { type: 'ledged' } }], 'brick');
+  C.roof(K, 'b', { type: 'gable', w: W, d: D, pos: [0, H, 0], pitch: 30, tc: false });
+  K.mesh(K.box(W - 0.4, 0.35, 0.6, 0), m.woodDark || m.wood, { bone: 'b', pos: [0, 0.17, D / 2 + 0.3] });
+  for (let i = 0; i < 3; i++) K.mesh(K.box(0.4, 0.3, 0.3, 0), m.wood, { bone: 'b', pos: [-2 + i * 1.6, 0.5, D / 2 + 0.35], rot: [0, i * 0.4, 0] });
+});
+// the airship shed on the ridge: a riveted iron vault on brick side walls, its end open to the airfield (a dirigible
+// fits it), a gantry over the mouth
+export const hangar = still('hangar', 'Airship shed', 'building-huge', 10, 5, (K) => {
+  K.bone('b'); const m = C.mats(K), W = 7.6, D = 10.6, H = 1.6;
+  for (const s of [-1, 1]) for (let i = 0; i < 5; i++) C.wall(K, 'b', { w: D / 5, h: H, pos: [s * W / 2, 0, -D / 2 + D / 10 + i * D / 5], rot: [0, s * PI / 2, 0], quoins: false, openings: [arch(0, 0.4, 0.5, 0.8)] });
+  C.wall(K, 'b', { w: W, h: H, pos: [0, 0, -D / 2], rot: [0, PI, 0], openings: [{ kind: 'door', x: 0, y: 0, w: 1.0, h: 1.1, fill: { type: 'sliding' } }] });
+  // (the vault along z: roof() vaults along x, so it is turned)
+  C.roof(K, 'b', { type: 'vault', w: D, d: W, pos: [0, H, 0], rot: [0, PI / 2, 0] });
+  C.lattice(K, 'b', { a: [-W / 2, H + 0.1, D / 2], b: [W / 2, H + 0.1, D / 2], depth: 0.35, bar: 0.03 });
+  for (const s of [-1, 1]) K.mesh(K.box(0.3, 0.3, 0.3, 0), m.stone, { bone: 'b', pos: [s * (W / 2 - 0.15), H + 0.15, D / 2] });
+  K.light({ bone: 'b', pos: [0, H - 0.3, D / 2 - 0.4], color: K.PAL.fire, size: 2, day: 0, night: 1 });
+});
+// the observation post at the bridgehead: a timber tower on four legs, braced, its platform walled with sandbags and
+// roofed with planks against shrapnel, a ladder up one side
+export const op = still('op', 'Observation post', 'building-large', 2, 2.6, (K) => {
+  K.bone('b'); const m = C.mats(K), w = 1.3, h = 1.8;
+  for (const sx of [-1, 1]) for (const sz of [-1, 1]) K.mesh(K.box(0.1, h, 0.1, 0), m.wood, { bone: 'b', pos: [sx * w / 2, h / 2, sz * w / 2] });
+  for (const sz of [-1, 1]) for (const y of [0.5, 1.2]) K.mesh(K.box(w, 0.05, 0.05, 0), m.wood, { bone: 'b', pos: [0, y, sz * w / 2], rot: [0, 0, sz * 0.5] });
+  K.mesh(K.box(w + 0.2, 0.08, w + 0.2, 0), m.woodDark || m.wood, { bone: 'b', pos: [0, h, 0] });
+  for (let s = 0; s < 4; s++) C.sandbags(K, 'b', { length: w, rows: 3, pos: [Math.sin(s * PI / 2) * w / 2, h + 0.04, Math.cos(s * PI / 2) * w / 2], rot: [0, s * PI / 2, 0] });
+  K.mesh(K.box(w + 0.3, 0.06, w + 0.3, 0), m.wood, { bone: 'b', pos: [0, h + 0.75, 0], rot: [0.06, 0, 0] });
+  for (const sx of [-1, 1]) for (const sz of [-1, 1]) K.mesh(K.box(0.06, 0.55, 0.06, 0), m.wood, { bone: 'b', pos: [sx * w / 2, h + 0.45, sz * w / 2] });
+  C.ladder(K, 'b', { height: h, pos: [0, 0, -w / 2 - 0.08] });
+  K.mesh(K.cyl(0.03, 0.04, 0.35, K.seg(8, 2)), m.brass, { bone: 'b', pos: [0.2, h + 0.5, w / 2], rot: [1.3, 0, 0] });
+});
+// the Exchange on the square: ashlar, a portico of four columns under a pediment, tall windows, a parapet
+export const exchange = still('exchange', 'The Exchange', 'building-huge', 5, 2.8, (K) => {
+  K.bone('b'); const m = C.mats(K), W = 4.2, D = 2.8, H = 2.0;
+  front(K, 5, W, H, D / 2, (i) => i === 2 ? [{ kind: 'door', x: 0, y: 0, fill: { type: 'double' } }] : [{ kind: 'window', x: 0, y: 0.35, w: 0.42, h: 1.05, head: 'arch', fill: { type: 'sash' } }], 'ashlar', { strings: [1.45] });
+  back(K, 5, W, H, -D / 2, () => [sash(0, 0.4), sash(0, 1.4)], 'ashlar');
+  ends(K, W, D, H, () => [sash(0, 0.4), sash(0, 1.4)], 'ashlar');
+  C.roof(K, 'b', { type: 'hip', w: W, d: D, pos: [0, H, 0], pitch: 22, tc: false });
+  const pz = D / 2 + 0.55;
+  K.mesh(K.box(2.3, 0.18, 1.1, 0), m.stone, { bone: 'b', pos: [0, 0.09, D / 2 + 0.5] });
+  for (let i = 0; i < 4; i++) K.mesh(K.cyl(0.09, 0.11, H - 0.25, K.seg(14, 4)), m.stone, { bone: 'b', pos: [-0.9 + i * 0.6, 0.18 + (H - 0.25) / 2, pz + 0.3] });
+  K.mesh(K.box(2.3, 0.18, 1.0, 0), m.stone, { bone: 'b', pos: [0, H + 0.02, D / 2 + 0.5] });
+  C.roof(K, 'b', { type: 'gable', w: 2.3, d: 1.0, pos: [0, H + 0.11, D / 2 + 0.5], rot: [0, PI / 2, 0], pitch: 22, tc: false, gables: false });
+  K.light({ bone: 'b', pos: [0, 0.9, D / 2 + 0.3], color: K.PAL.fire, size: 1.3, day: 0, night: 0.9 });
+});
+// the chapel: a tall gabled hall of brick with long arched windows, a bellcote on its front gable, a porch
+export const chapel = still('chapel', 'Chapel', 'building-large', 4, 3.2, (K) => {
+  K.bone('b'); const m = C.mats(K), W = 2.6, D = 4.0, H = 1.7;
+  C.wall(K, 'b', { w: W, h: H, pos: [0, 0, D / 2], openings: [{ kind: 'door', x: 0, y: 0, fill: { type: 'double' } }, { kind: 'window', x: 0, y: 1.0, w: 0.6, h: 0.6, head: 'arch', fill: { type: 'arched' } }] });
+  C.wall(K, 'b', { w: W, h: H, pos: [0, 0, -D / 2], rot: [0, PI, 0], openings: [arch(0, 0.5, 0.5, 1.0)] });
+  for (const s of [-1, 1]) for (let i = 0; i < 4; i++) C.wall(K, 'b', { w: D / 4, h: H, pos: [s * W / 2, 0, -D / 2 + D / 8 + i * D / 4], rot: [0, s * PI / 2, 0], quoins: false, openings: [arch(0, 0.35, 0.34, 1.0)] });
+  C.roof(K, 'b', { type: 'gable', w: D, d: W, pos: [0, H, 0], rot: [0, PI / 2, 0], pitch: 45, tc: false });
+  const ap = H + (W / 2) * Math.tan(45 * PI / 180);
+  K.mesh(K.box(0.4, 0.5, 0.25, 0), m.brick, { bone: 'b', pos: [0, ap + 0.1, D / 2 - 0.05] });
+  K.mesh(K.cyl(0.1, 0.12, 0.16, K.seg(10, 2)), m.brass, { bone: 'b', pos: [0, ap + 0.2, D / 2 - 0.05] });
+  C.roof(K, 'b', { type: 'gable', w: 0.5, d: 0.35, pos: [0, ap + 0.35, D / 2 - 0.05], rot: [0, PI / 2, 0], pitch: 45, tc: false, gables: false });
+  K.light({ bone: 'b', pos: [0, 0.9, D / 2 - 0.4], color: K.PAL.fire, size: 1.4, day: 0, night: 0.8 });
+});
+// the pub on its corner: three storeys, a canted corner with the door in it, a sign on an iron bracket, lit windows
+export const pub = still('pub', 'Public house', 'building-large', 3, 3, (K) => {
+  K.bone('b'); const m = C.mats(K), W = 2.4, D = 1.6, H = 2.4;
+  front(K, 3, W, H, D / 2, (i) => [i === 0 ? { kind: 'door', x: 0, y: 0, fill: { type: 'panelled', step: true } } : { kind: 'window', x: 0, y: 0.2, w: 0.6, h: 0.5, head: 'lintel', fill: { type: 'casement' } }, sash(0, 1.0), sash(0, 1.75)], 'brick', { strings: [0.82, 1.6] });
+  back(K, 3, W, H, -D / 2, () => [sash(0, 1.0)], 'brick');
+  ends(K, W, D, H, (s) => s < 0 ? [{ kind: 'window', x: 0, y: 0.2, w: 0.6, h: 0.5, head: 'lintel', fill: { type: 'casement' } }, sash(0, 1.0), sash(0, 1.75)] : [], 'brick', { strings: [0.82, 1.6] });
+  C.roof(K, 'b', { type: 'hip', w: W, d: D, pos: [0, H, 0], pitch: 32, tc: false });
+  C.stack(K, 'b', { type: 'S', height: 0.6, pos: [W / 2 - 0.3, H + 0.25, 0] });
+  K.mesh(K.box(0.04, 0.04, 0.45, 0), m.dark, { bone: 'b', pos: [-W / 2 + 0.25, 1.15, D / 2 + 0.22] });
+  K.mesh(K.box(0.04, 0.42, 0.34, 0), m.red, { bone: 'b', pos: [-W / 2 + 0.25, 0.92, D / 2 + 0.3] });
+  K.mesh(K.box(W, 0.18, 0.03, 0), m.dark, { bone: 'b', pos: [0, 0.82, D / 2 + 0.07] });   // (the fascia board)
+  K.light({ bone: 'b', pos: [0, 0.5, D / 2 + 0.25], color: K.PAL.fire, size: 1.6, day: 0.1, night: 1 });
+});

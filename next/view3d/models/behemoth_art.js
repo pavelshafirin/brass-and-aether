@@ -77,7 +77,9 @@ function pillar(s, top, knee, ankle, r, back) {
   const g = s === 'L' ? 1 : -1, X = (p, dx = 0) => [p[0] * g + dx * g, p[1], p[2]];
   const fx = ankle[0], fz = ankle[2] + 0.03;
   return [
-    R(X(add(top, [-0.04, 0.12, 0])), r * 1.05, r * 1.1, r * 1.1), R(X(add(top, [0, -0.02, 0])), r * 1.22, r * 1.2, r * 1.25),
+    // ([beasts8] the first ring a little lower and further in than it was (-0.04, 0.12, at 1.05 to 1.1 r): the hind
+    // legs' rims stood out of the narrowing rump, open, as the thigh swung)
+    R(X(add(top, [-0.08, 0.08, 0])), r * 0.98, r * 1.02, r * 1.02), R(X(add(top, [0, -0.02, 0])), r * 1.22, r * 1.2, r * 1.25),
     // the elbow (fore) a knob of bone jutting behind, the knee (hind) jutting in front, a roll of slack skin sagging
     // under each; the wrist (the forefoot's knee) and the hock a knob, the leg pinched a little above them
     R(X(mix3(top, knee, 0.55)), r * 1.12, r * 1.08, r * 1.12), R(X(add(knee, [0, 0.03, 0])), r * 1.0, r * (back ? 1.3 : 0.98), r * (back ? 0.98 : 1.32)),

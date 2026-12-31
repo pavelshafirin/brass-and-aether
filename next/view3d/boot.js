@@ -35,6 +35,13 @@ const V3B = (() => {
   try { quality = localStorage.getItem(QKEY) || "auto"; } catch (e) { /* default */ }
   // (?quality=high|medium|low|auto: that setting for this visit, not saved; for the dev tools' pictures of each tier)
   if (["auto", "high", "medium", "low"].includes(q.get("quality"))) quality = q.get("quality");
+  // [qa9] Settings' Smoothing (the temporal pass, "ba.taa") and Sharpness ("ba.sharp", 0..1): ?taa= and ?sharp= say for
+  // this visit; a change in Settings is saved and applied at once (no program is compiled: stage.js setTAA, setSharp)
+  const num = (v) => (v != null && v !== "" && isFinite(+v) ? Math.max(0, Math.min(1, +v)) : null);
+  let smooth = true, sharp = 0.35;
+  try { smooth = localStorage.getItem("ba.taa") !== "0"; sharp = num(localStorage.getItem("ba.sharp")) ?? 0.35; } catch (e) { /* defaults */ }
+  if (q.get("taa") != null) smooth = q.get("taa") !== "0";
+  if (num(q.get("sharp")) != null) sharp = num(q.get("sharp"));
   let mod = null, loading = null, failed = false, game = null, ready = false, cv = null, lost = 0;
   const listeners = [];
 
@@ -106,6 +113,7 @@ const V3B = (() => {
       await m.start(G, canvas3d(), { quality, progress: (f, what) => { if (api.onProgress) api.onProgress(f, what); } });
       if (game !== G || !want) return;
       ready = true; apply();
+      if (m.setSmooth) { m.setSmooth(smooth); m.setSharp(sharp); }     // [qa9] (a choice made since the page loaded)
     } catch (err) {
       console.error(err); failed = true;
       if (typeof showMsg === "function") showMsg("The 3D view could not start: " + (err && err.message || err), "bad");
@@ -155,6 +163,20 @@ const V3B = (() => {
       quality = ["auto", "high", "medium", "low"].includes(v) ? v : "auto";
       try { localStorage.setItem(QKEY, quality); } catch (e) { /* */ }
       if (mod && ready) mod.setQuality(quality);
+    },
+    // [qa9] Smoothing on / off and Sharpness 0..1 (see above)
+    get smooth() { return smooth; },
+    get sharp() { return sharp; },
+    setSmooth(on) {
+      smooth = !!on;
+      try { localStorage.setItem("ba.taa", smooth ? "1" : "0"); } catch (e) { /* */ }
+      if (mod && ready && mod.setSmooth) mod.setSmooth(smooth);
+    },
+    setSharp(v) {
+      if (num(v) == null) return;
+      sharp = num(v);
+      try { localStorage.setItem("ba.sharp", String(sharp)); } catch (e) { /* */ }
+      if (mod && ready && mod.setSharp) mod.setSharp(sharp);
     },
     cycleQuality() { const L = ["auto", "high", "medium", "low"]; api.setQuality(L[(L.indexOf(quality) + 1) % L.length]); },
     qualityLabel() {

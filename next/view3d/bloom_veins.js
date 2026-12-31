@@ -16,7 +16,9 @@ export function makeVeins(w, h, canvas) {
   // distance along the tree from the building (for growing it out and drawing it back) and a brightness.
   const OC = 2, ow = w * OC, occ = new Int32Array(w * OC * h * OC);   // which tree a half tile's vein belongs to (id + 1)
   let blocked = null;
-  const isBlocked = (x, z) => { if (x < 0.5 || z < 0.5 || x > w - 0.5 || z > h - 0.5) return true; return !!(blocked && blocked[(z | 0) * w + (x | 0)]); };
+  // (veins run right up to the map's edge: past it the ground's shader mirrors them, as the land is mirrored; they
+  // used to stop half a tile short, which left a bare band along the edge)
+  const isBlocked = (x, z) => { if (x < 0.02 || z < 0.02 || x > w - 0.02 || z > h - 0.02) return true; return !!(blocked && blocked[(z | 0) * w + (x | 0)]); };
   function tree(id, seed, x0, z0, rb, r) {
     const R = rng(seed), segs = [], blobs = [], me = id + 1, mine = [];
     const rr = (a, b) => a + R() * (b - a);
@@ -30,7 +32,9 @@ export function makeVeins(w, h, canvas) {
         cv = cv * 0.82 + rr(-0.13, 0.13);
         const out = Math.atan2(z - z0, x - x0), off = Math.atan2(Math.sin(out - a), Math.cos(out - a));
         a += cv + off * (lvl ? 0.012 : 0.06);
-        // feel ahead a tile: turn to the nearest clear heading, or stop
+        // feel ahead a tile: turn to the nearest clear heading, or stop. At the map's edge it stops, without turning:
+        // turned there it ran along the edge in a straight line (the ground's shader mirrors it on past the edge)
+        { const ex = x + Math.cos(a) * 0.9, ez = z + Math.sin(a) * 0.9; if (ex < 0 || ez < 0 || ex > w || ez > h) break; }
         let ok = false;
         for (const t of [0, 0.35, -0.35, 0.7, -0.7, 1.1, -1.1]) {
           const b = a + t * (cv >= 0 ? 1 : -1);
@@ -38,7 +42,16 @@ export function makeVeins(w, h, canvas) {
         }
         if (!ok) break;
         const nx = x + Math.cos(a) * l, nz = z + Math.sin(a) * l;
-        if (Math.hypot(nx - x0, nz - z0) > reach) break;
+        if (Math.hypot(nx - x0, nz - z0) > reach) {
+          // at the Bloom's edge a vein ends in a few fine rootlets fanning out, feeling ahead of the spread
+          if (lvl < 3) for (let f = 0, nf = 2 + ((R() * 2) | 0); f < nf; f++) {
+            let fx = x, fz = z, fa = a + rr(-0.7, 0.7), fd = 0;
+            const fl = rr(0.5, 1.3);
+            while (fd < fl) { const st = 0.2; fa += rr(-0.25, 0.25); const gx = fx + Math.cos(fa) * st, gz = fz + Math.sin(fa) * st; if (isBlocked(gx, gz)) break;
+              segs.push([fx, fz, gx, gz, 0.035 * (1 - fd / fl) + 0.012, 0.035 * (1 - (fd + st) / fl) + 0.012, d0 + d + fd, lit * 0.7]); fx = gx; fz = gz; fd += st; }
+          }
+          break;
+        }
         // another building's vein here: run into it and stop (the two trees join up)
         const oi = occAt(nx, nz); if (oi >= 0 && occ[oi] && occ[oi] !== me) joined = true;
         const k = Math.pow(Math.max(0, 1 - (d + l) / len), 0.6), wob = 0.7 + 0.6 * (0.5 + 0.5 * Math.sin((d0 + d) * fq + ph));

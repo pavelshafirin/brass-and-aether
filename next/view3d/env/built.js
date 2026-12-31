@@ -84,15 +84,21 @@ const box = (w, h, d, at, r) => place(new THREE.BoxGeometry(w, h, d), { p: at, r
 // that much further down: set per build from o.rise)
 const DECK = 0.15, BED0 = -1.3;
 let BED = BED0, RISE = 0, WATER = -0.06;    // (WATER: the river's surface under the bridge, from o.water)
-function railing(parts, tm, wc, L, W, lod, R, broken) {
+// each flank's parapet stretch along the span, [x0, x1] (z < 0 first), or null where the bank runs up beside the deck
+// (o.sides, from terrain.js); without it both flanks the whole span
+const sidesOf = (o, L) => o.sides || [[-L / 2, L / 2], [-L / 2, L / 2]];
+function railing(parts, tm, wc, L, W, lod, R, broken, sides) {
   // posts every tile on both edges, a top rail and a mid rail; a few rails gone on an old bridge
-  for (const z of [-W / 2 + 0.06, W / 2 - 0.06]) {
-    const n = Math.max(1, Math.round(L / (lod === 2 ? 2 : 1)));            // far: a post every two tiles, one rail
-    for (let i = 0; i <= n; i++) { const x = -L / 2 + i * L / n; parts.add(tm, beam([x, DECK - 0.2, z], [x, DECK + 0.5, z], 0.11, 0.11), { color: aged(wc) }); }
+  for (const [si, z] of [[0, -W / 2 + 0.06], [1, W / 2 - 0.06]]) {
+    const ext = sides ? sides[si] : [-L / 2, L / 2];
+    if (!ext) continue;
+    const Ls = ext[1] - ext[0], xs = ext[0];
+    const n = Math.max(1, Math.round(Ls / (lod === 2 ? 2 : 1)));            // far: a post every two tiles, one rail
+    for (let i = 0; i <= n; i++) { const x = xs + i * Ls / n; parts.add(tm, beam([x, DECK - 0.2, z], [x, DECK + 0.5, z], 0.11, 0.11), { color: aged(wc) }); }
     // (rails heavy enough to draw a line along the deck at the game's distance; the top one is the palest, sun on it)
     for (const [y, k, c] of [[DECK + 0.47, 1, 1.12], [DECK + 0.25, lod ? 0 : 1, 1]]) {
       if (!k) continue;
-      for (let i = 0; i < n; i++) { if (broken && lod < 2 && R() < 0.12) continue; const x0 = -L / 2 + i * L / n, x1 = x0 + L / n; parts.add(tm, beam([x0, y, z], [x1, y + (R() - 0.5) * 0.02, z], 0.09, 0.1), { color: (p) => aged(wc)(p).map((v) => v * c) }); }
+      for (let i = 0; i < n; i++) { if (broken && lod < 2 && R() < 0.12) continue; const x0 = xs + i * Ls / n, x1 = x0 + Ls / n; parts.add(tm, beam([x0, y, z], [x1, y + (R() - 0.5) * 0.02, z], 0.09, 0.1), { color: (p) => aged(wc)(p).map((v) => v * c) }); }
     }
   }
 }
@@ -118,7 +124,7 @@ function bridgeWood(parts, th, lod, R, v, o) {
     for (const z of zs) parts.add(tm, beam([x, DECK - 0.4, z], [x + (R() - 0.5) * 0.05, BED, z * 1.12], 0.18, 0.18), { color: (p) => mixc([0.25, 0.27, 0.2], aged(wc, 0.5)(p), smooth((p.y + 0.7 + RISE) * 3)) });
     if (lod < 2) { parts.add(tm, beam([x + 0.1, DECK - 0.5, zs[0]], [x + 0.1, BED + 0.3, zs[zs.length - 1]], 0.06, 0.14, new V(1, 0, 0)), { color: aged(wc, 0.5) }); parts.add(tm, beam([x - 0.1, BED + 0.3, zs[0]], [x - 0.1, DECK - 0.5, zs[zs.length - 1]], 0.06, 0.14, new V(1, 0, 0)), { color: aged(wc, 0.5) }); }
   }
-  railing(parts, tm, wc, L, W, lod, R, true);
+  railing(parts, tm, wc, L, W, lod, R, true, sidesOf(o, L));
   underShade(parts, th, L, W);
   // wheel runs: two lines of planks laid lengthwise over the cross planks, paler and worn smooth, and a kerb log
   // inside each rail
@@ -139,9 +145,12 @@ function bridgeWood(parts, th, lod, R, v, o) {
     }
     // the deck's end beam, and a newel post at each corner, taller than the rails, capped
     parts.add(tm, beam([sx * L / 2, DECK - 0.08, -W / 2], [sx * L / 2, DECK - 0.08, W / 2], 0.26, 0.2), { color: aged(wc, 0.4) });
-    for (const z of [-W / 2 + 0.06, W / 2 - 0.06]) {
-      parts.add(tm, beam([sx * (L / 2 + 0.05), BED + 0.8, z], [sx * (L / 2 + 0.05), DECK + 0.78, z], 0.2, 0.2), { color: aged(wc, 0.35) });
-      parts.add(tm, box(0.27, 0.07, 0.27, [sx * (L / 2 + 0.05), DECK + 0.81, z]), { color: aged(wc, 0.1) });
+    // (at the ends of each flank's railing, not past them on the bank, where units walk beside the bridge)
+    for (const [si, z] of [[0, -W / 2 + 0.06], [1, W / 2 - 0.06]]) {
+      const ext = sidesOf(o, L)[si]; if (!ext) continue;
+      const xn = (sx < 0 ? ext[0] : ext[1]) - sx * 0.08;
+      parts.add(tm, beam([xn, BED + 0.8, z], [xn, DECK + 0.78, z], 0.2, 0.2), { color: aged(wc, 0.35) });
+      parts.add(tm, box(0.27, 0.07, 0.27, [xn, DECK + 0.81, z]), { color: aged(wc, 0.1) });
     }
     if (lod < 2) for (let k = 0; k < 5; k++) { const z = (k / 4 - 0.5) * (W + 0.4); parts.add(stoneMat(th), box(0.5 + R() * 0.2, 0.35, 0.55 + R() * 0.2, [xf - sx * 0.05, BED + 0.6 + R() * 0.1, z], [R() * 0.3, R(), R() * 0.3]), { color: stoneCol(th).map((c) => c * (0.6 + R() * 0.2)) }); }
   }
@@ -183,16 +192,22 @@ function bridgeStone(parts, th, lod, R, v, o) {
   // (the parapets are what reads from the game's camera: high and broad enough to draw two pale lines along the road,
   // their coping the palest stone, in the sun; posts stand up out of them every tile and a half, so the line has a
   // rhythm and does not read as a kerb)
-  const pm = stoneBare(th);
-  for (const z of [-W / 2 + 0.18, W / 2 - 0.18]) {
-    parts.add(pm, box(L + 1, 0.62, 0.36, [0, DECK + 0.31, z]), { color: sc });
-    parts.add(pm, box(L + 1.04, 0.1, 0.48, [0, DECK + 0.67, z]), { color: sc.map((c) => Math.min(1, c * 1.22)) });
-    const np = Math.max(2, Math.round((L + 1) / 1.5));
-    if (lod < 2) for (let i = 0; i <= np; i++) parts.add(pm, box(0.42, 0.16, 0.56, [-(L + 1) / 2 + i * (L + 1) / np, DECK + 0.78, z]), { color: sc.map((c) => Math.min(1, c * 1.12)) });
+  // (they stand at the deck's very edge, 0.26 thick (terrain.js BR_INSET), and only over the river, L long: the deck
+  // is drawn wider than the crossing's tiles so that no body walking it reaches them, and on past the river's ends
+  // they stood on the bank, where units walk beside the bridge)
+  const pm = stoneBare(th), sides = sidesOf(o, L);
+  for (const [si, z] of [[0, -W / 2 + 0.13], [1, W / 2 - 0.13]]) {
+    const ext = sides[si]; if (!ext) continue;
+    const Ls = ext[1] - ext[0], xm = (ext[0] + ext[1]) / 2;
+    parts.add(pm, box(Ls, 0.62, 0.26, [xm, DECK + 0.31, z]), { color: sc });
+    parts.add(pm, box(Ls + 0.04, 0.1, 0.36, [xm, DECK + 0.67, z + Math.sign(z) * 0.05]), { color: sc.map((c) => Math.min(1, c * 1.22)) });
+    const np = Math.max(2, Math.round(Ls / 1.5));
+    if (lod < 2) for (let i = 0; i <= np; i++) parts.add(pm, box(0.42, 0.16, 0.42, [ext[0] + 0.21 + i * (Ls - 0.42) / np, DECK + 0.78, z + Math.sign(z) * 0.07]), { color: sc.map((c) => Math.min(1, c * 1.12)) });
   }
   for (let i = 1; i < n; i++) {
     const x = -L / 2 + i * (span + pier) - pier / 2;
     for (const sz of [-1, 1]) {
+      const ext = sides[sz < 0 ? 0 : 1]; if (!ext || x < ext[0] + 0.3 || x > ext[1] - 0.3) continue;
       parts.add(pm, box(pier + 0.3, DECK + 0.62 - arches[0][1], 0.75, [x, (DECK + 0.62 + arches[0][1]) / 2, sz * (W / 2 + 0.3)]), { color: sc.map((c) => c * 0.97) });
       parts.add(pm, box(pier + 0.4, 0.1, 0.85, [x, DECK + 0.67, sz * (W / 2 + 0.27)]), { color: sc.map((c) => Math.min(1, c * 1.22)) });
     }
@@ -209,7 +224,7 @@ function bridgeStone(parts, th, lod, R, v, o) {
   // (wheel tracks: one pair down the middle of a narrow road, a pair each side of a wide one)
   const lanes = W > 6.5 ? [-W * 0.24, W * 0.24] : [0];
   parts.add(setts, road, { color: (p) => { const rut = Math.max(...lanes.map((l) => Math.exp(-(((Math.abs(p.z - l) - 0.55) / 0.28) ** 2)))), m = 0.88 + 0.24 * (Math.sin(p.x * 2.3 + p.z * 1.1) * Math.sin(p.x * 0.9 - p.z * 2.7) * 0.5 + 0.5); return sc.map((c) => c * rk * m * (1 - 0.25 * rut)); } });
-  for (const z of [-W / 2 + 0.4, W / 2 - 0.4]) parts.add(sm, box(L + 1, 0.06, 0.2, [0, DECK + 0.03, z]), { color: sc.map((c) => c * 0.9) });
+  for (const z of [-W / 2 + 0.36, W / 2 - 0.36]) parts.add(sm, box(L + 1, 0.06, 0.2, [0, DECK + 0.03, z]), { color: sc.map((c) => c * 0.9) });
   abutments(parts, th, L, W, lod, R);
 }
 // the river under a bridge, on its surface (WATER): dark straight under the deck, seen through the arches and between
@@ -239,15 +254,17 @@ function underShade(parts, th, L, W) {
 }
 // masonry abutments' show above the ground: an end pier at each corner of the bridge, and wing walls splayed back
 // along the embanked road from it, stepping down (stone and iron bridges)
+// (all of it low, a kerb's height over the road at most: it stands on the banks beside the bridge's ends, where units
+// walk, and a pier there a man's height tall, and wing walls to his chest, were walked through)
 function abutments(parts, th, L, W, lod, R) {
   const sm = stoneMat(th), sc = stoneCol(th);
   for (const sx of [-1, 1]) for (const sz of [-1, 1]) {
     const x = sx * (L / 2 + 0.55), z = sz * (W / 2 - 0.05);
-    parts.add(sm, box(0.62, DECK + 0.78 - BED, 0.62, [x, (DECK + 0.78 + BED) / 2, z]), { color: (p) => mixc(sc, [0.2, 0.22, 0.17], smooth((-0.25 - RISE - p.y) * 2.5) * 0.6) });
-    parts.add(sm, box(0.74, 0.1, 0.74, [x, DECK + 0.83, z]), { color: sc.map((c) => c * 1.1) });
-    if (lod < 2) parts.add(sm, box(0.4, 0.14, 0.4, [x, DECK + 0.95, z]), { color: sc.map((c) => c * 1.05) });
+    parts.add(sm, box(0.62, DECK + 0.1 - BED, 0.62, [x, (DECK + 0.1 + BED) / 2, z]), { color: (p) => mixc(sc, [0.2, 0.22, 0.17], smooth((-0.25 - RISE - p.y) * 2.5) * 0.6) });
+    parts.add(sm, box(0.7, 0.06, 0.7, [x, DECK + 0.13, z]), { color: sc.map((c) => c * 1.1) });
+    void lod;
     // the wing wall: two lengths, each lower, angled out from the road
-    let x0 = x + sx * 0.3, z0 = z + sz * 0.05, top = DECK + 0.45;
+    let x0 = x + sx * 0.3, z0 = z + sz * 0.05, top = DECK + 0.05;
     for (let k = 0; k < 2; k++) {
       const len = 0.9, a = 0.38, x1 = x0 + sx * Math.cos(a) * len, z1 = z0 + sz * Math.sin(a) * len, hgt = top - (DECK - 0.7 - RISE);
       parts.add(sm, box(len + 0.08, hgt, 0.3, [(x0 + x1) / 2, top - hgt / 2, (z0 + z1) / 2], [0, -sx * sz * a, 0]), { color: sc.map((c) => c * 0.95) });
@@ -271,22 +288,26 @@ function bridgeIron(parts, th, lod, R, v, o) {
   const nx = Math.round(L / (lod ? 2 : 1));
   if (lod < 2) for (let i = 0; i <= nx; i++) parts.add(im, box(0.1, 0.22, W, [-L / 2 + i * L / nx, DECK - 0.19, 0]), { color: rusty(0.6) });
   // two Warren trusses as the sides: top and bottom chords, diagonals and verticals
-  const H = 0.85, panels = Math.max(3, Math.round(L / (lod === 2 ? 2.8 : 1.4)));       // far: half the panels
-  for (const z of [-W / 2, W / 2]) {
-    parts.add(im, box(L, 0.14, 0.16, [0, DECK + 0.02, z]), { color: rusty(0.5) });
-    parts.add(im, box(L - 0.6, 0.12, 0.2, [0, DECK + H, z]), { color: rusty(0.4) });
+  // (each flank's truss only over its own stretch: sidesOf)
+  const H = 0.85, sides = sidesOf(o, L);
+  for (const [si, z] of [[0, -W / 2], [1, W / 2]]) {
+    const ext = sides[si]; if (!ext) continue;
+    const Ls = ext[1] - ext[0], xs = ext[0], xm0 = (ext[0] + ext[1]) / 2, panels = Math.max(2, Math.round(Ls / (lod === 2 ? 2.8 : 1.4)));       // far: half the panels
+    parts.add(im, box(Ls, 0.14, 0.16, [xm0, DECK + 0.02, z]), { color: rusty(0.5) });
+    parts.add(im, box(Ls - 0.6, 0.12, 0.2, [xm0, DECK + H, z]), { color: rusty(0.4) });
     for (let i = 0; i < panels; i++) {
-      const x0 = -L / 2 + 0.3 + i * (L - 0.6) / panels, x1 = x0 + (L - 0.6) / panels, xm = (x0 + x1) / 2;
+      const x0 = xs + 0.3 + i * (Ls - 0.6) / panels, x1 = x0 + (Ls - 0.6) / panels, xm = (x0 + x1) / 2;
       const d1 = beam([x0, DECK + 0.05, z], [xm, DECK + H, z], 0.1, 0.07, new V(0, 0, 1)), d2 = beam([xm, DECK + H, z], [x1, DECK + 0.05, z], 0.1, 0.07, new V(0, 0, 1));
       parts.add(im, d1, { color: rusty(0.5) }); parts.add(im, d2, { color: rusty(0.5) });
       if (lod === 0) parts.add(im, beam([xm, DECK + 0.05, z], [xm, DECK + H, z], 0.05, 0.05), { color: rusty(0.5) });
     }
     // the end posts slope down to the deck
-    if (lod < 2) parts.add(im, beam([-L / 2, DECK + 0.05, z], [-L / 2 + 0.3, DECK + H, z], 0.14, 0.12, new V(0, 0, 1)), { color: rusty(0.4) });
-    if (lod < 2) parts.add(im, beam([L / 2, DECK + 0.05, z], [L / 2 - 0.3, DECK + H, z], 0.14, 0.12, new V(0, 0, 1)), { color: rusty(0.4) });
+    if (lod < 2) parts.add(im, beam([ext[0], DECK + 0.05, z], [ext[0] + 0.3, DECK + H, z], 0.14, 0.12, new V(0, 0, 1)), { color: rusty(0.4) });
+    if (lod < 2) parts.add(im, beam([ext[1], DECK + 0.05, z], [ext[1] - 0.3, DECK + H, z], 0.14, 0.12, new V(0, 0, 1)), { color: rusty(0.4) });
   }
-  // overhead bracing between the top chords (high enough for every unit: 1.0 above the deck)
-  if (lod < 2) for (let i = 1; i < panels; i += 2) { const x = -L / 2 + 0.3 + i * (L - 0.6) / panels; parts.add(im, box(0.08, 0.08, W, [x, DECK + H, 0]), { color: rusty(0.4) }); }
+  // overhead bracing between the top chords (high enough for every unit: 1.0 above the deck), where both flanks have one
+  const panels = Math.max(3, Math.round(L / (lod === 2 ? 2.8 : 1.4)));
+  if (lod < 2 && sides[0] && sides[1]) for (let i = 1; i < panels; i += 2) { const x = -L / 2 + 0.3 + i * (L - 0.6) / panels; if (x < Math.max(sides[0][0], sides[1][0]) + 0.3 || x > Math.min(sides[0][1], sides[1][1]) - 0.3) continue; parts.add(im, box(0.08, 0.08, W, [x, DECK + H, 0]), { color: rusty(0.4) }); }
   underShade(parts, th, L, W);
   // masonry piers under long spans, and abutments
   const np = Math.max(0, Math.round(L / 8) - 1);
@@ -500,7 +521,7 @@ const built = new Map();
 export function reset() { built.clear(); }
 export function build(K, o = {}) {
   const kind = o.kind || 'fence', lod = o.lod === undefined ? 1 : Math.min(2, o.lod), v = (o.variant || 0) % KINDS[kind].variants, th = o.theme || 'temperate', seed = o.seed === undefined ? 1 : o.seed;
-  const key = [kind, lod, v, th, seed, o.span || 0, o.width || 0, o.rise || 0, o.water === undefined ? '' : o.water.toFixed(2)].join('|');
+  const key = [kind, lod, v, th, seed, o.span || 0, o.width || 0, o.rise || 0, o.water === undefined ? '' : o.water.toFixed(2), o.sides ? JSON.stringify(o.sides.map((v) => v && v.map((x) => +x.toFixed(2)))) : ''].join('|');
   if (built.has(key)) return built.get(key);
   const R = rng(seed * 4447 + v * 389 + kind.length * 7 + kind.charCodeAt(0)), parts = new Parts(), lights = [];
   RISE = kind.startsWith('bridge') ? o.rise || 0 : 0; BED = BED0 - RISE; WATER = o.water === undefined ? -0.06 - RISE : o.water;

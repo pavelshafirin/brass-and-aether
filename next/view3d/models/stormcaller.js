@@ -63,11 +63,14 @@ export function build(K, { lod, options = {} }) {
   // the storm mantle: near-black wool from the shoulders to the calves, frayed at the hem, lined in a dark weathered
   // grey; over it the capelet in the owner's worn wool, round the shoulders and down to the shoulder blades
   const storm = HM.wool(0x26292e);
-  C.hunterCape(F, { len: 0.58, span: 122, rag: 0.06, spread: 0.26, drop: 0.06, cols: 8, zones: [{ u0: -1, u1: 1, t0: 0, t1: 1, mat: storm }], lining: HM.wool(0x34363a), seed: 17 });
+  if (options.cape !== 'none') C.hunterCape(F, { len: 0.58, span: 70, armOut: -0.04, off: 0.006, hug: 0.012, rag: 0.06, spread: 0.26, drop: 0.06, cols: 8, zones: [{ u0: -1, u1: 1, t0: 0, t1: 1, mat: storm }], lining: HM.wool(0x34363a), seed: 17 });
   // (the capelet just outside the mantle over the shoulders and falling in with it against the arms, rounded by its
   //  columns, its hem waved by a few broad folds: on eight columns, standing off the shoulders, it read as a red box
   //  from the side)
-  C.hunterCape(F, { len: 0.19, span: 150, off: 0.048, rag: 0.04, spread: 0.1, curve: 0.3, hang: 0.55, cleanFront: true, cols: 12, rows: [[0, 0.15, 0.45, 0.75, 1], [0, 0.5, 1]], folds: 4, foldAmp: 0.006, zones: [{ u0: -1, u1: 1, t0: 0, t1: 1, mat: team }], lining: HM.wool(0x3a3430), seed: 19, label: 'capelet' });
+  // ([archer8] 30 Dec, the owner: "the cape is still on the sides of their shoulders": closed round the base of the neck at
+  // the throat and parting below it, court_hunt.js hunterCape's vee, so it lies over the tops of the shoulders)
+  // ([archer10] hug 0.011, was 0.008: a little off the skin, so the raised arms of the casts do not come through it)
+  if (options.cape !== 'none') C.hunterCape(F, { len: 0.19, span: 180, vee: 0.5, off: 0.002, hug: 0.011, armOut: -0.01, armFollow: 0.8, rag: 0.03, spread: 0, curve: 0.3, hang: 0.55, cleanFront: true, cols: 12, rows: [[0, 0.15, 0.45, 0.75, 1], [0, 0.5, 1]], folds: 4, foldAmp: 0.006, zones: [{ u0: -1, u1: 1, t0: 0, t1: 1, mat: team }], lining: HM.wool(0x3a3430), seed: 19, label: 'capelet' });
   // his long dark hair falling behind to the shoulders, bound with the band the antlers spring from
   SC.hairFall(K, FG, lod, DR);
   SC.headBand(K, FG, lod);

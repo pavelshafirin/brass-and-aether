@@ -16,6 +16,8 @@
 // the frame itself only draws the chunks on screen, one drawImage each, over the terrain and under everything else
 // (in the oblique view too: the ground is drawn 1:1 with the map; trees standing in front are cut out of the chunk).
 // At dusk and night the ink is graded like the terrain (LIGHT.groundRatio), so the marks keep their contrast.
+// The 3D view reads the same record (_cells) and lays its own prints, at each kind's stride and size, only zoomed in and
+// never on the Court's Bloom (view3d/fx.js trackCell, FEET).
 "use strict";
 const TRACKS = (() => {
   const T = 32, CH = 4, LIFE = 24000, HOLD = 0.15, REFRESH = 2000, DIRTY_GAP = 400, BUDGET = 2, WEAR_MS = 6000;

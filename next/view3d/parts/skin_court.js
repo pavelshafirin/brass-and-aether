@@ -125,7 +125,8 @@ const VARS = {
 };
 export function variants() { return Object.keys(VARS).map((s) => ({ name: 'fey_' + s, group: 'face', weight: 1, none: 2 })); }
 export function faces(K, FG, lod, DR) {
-  if (lod > 0) return;
+  // (a designed head, face.js, is one person's: no fair-haired or painted variants of it)
+  if (lod > 0 || DR.spec.head) return;
   // fair: the whole head (the hair is on it); paint: the face's front only
   SF.shell(K, FG, lod, { name: 'sc.' + DR.id + '.fair', variant: 'fey_fair', paint: (p, n) => head(p, n, VARS.fair(DR.face)), select: (p) => p[1] > 0.522 });
   SF.shell(K, FG, lod, { name: 'sc.' + DR.id + '.paint', variant: 'fey_paint', paint: (p, n) => head(p, n, VARS.paint(DR.face)),
@@ -280,7 +281,7 @@ export function dress(spec) {
   const beltY = Y.belt + 0.004;
   function paint(p, n, region, side) {
     const [x, y, z] = p, ax = Math.abs(x), up = n[1];
-    if (region === 'head' && y > 0.512) return head(p, n, F0);
+    if (region === 'head' && y > (S.head ? 0.505 : 0.512)) return S.head ? S.head.paint(p, n) : head(p, n, F0);        // (S.head: a designed head, face.js)
     let c, team = 0, h = 0, shade = 0.9 + 0.1 * up + 0.04 * n[2], cloth;
     const sleeve = region === 'arm', rNeck = Math.hypot(x, z + 0.006);
     const vNeck = tunic.neck === 'v' && z > 0.01 && ax < (y - 0.462) * 0.45 && y > 0.462;
@@ -365,6 +366,13 @@ export function dress(spec) {
     const out = { c, team, h, shade, cloth };
     if (S.extra) S.extra(p, n, region, side, out);
     out.c = mul(out.c, out.shade * (0.94 + 0.1 * noise(p, 220)));
+    // [faces10] under a designed head the skin of the neck's foot and the open throat passes into the face's own
+    // paint (its tone, its shading, no mottle): the body's skin, mottled and shaded on another rule, met it at a hard
+    // step across the neck
+    if (S.head && out.cloth === 'skin' && y > 0.475 && region !== 'arm') {
+      const k = sm((y - 0.475) / 0.03) * sm((0.052 - Math.hypot(x, z + 0.003)) / 0.012);
+      if (k > 0) { const f = S.head.paint(p, n); out.c = mix(out.c, f.c, k); out.h = out.h * (1 - k) + (f.h || 0) * k; }
+    }
     return { c: out.c, team: out.team, h: out.h };
   }
   const cloth = {
@@ -394,9 +402,11 @@ export function dress(spec) {
 const HEAD_S = 1.07;
 const SLIGHT = 0.9, slight = (g) => { const r = {}; for (const k in g || {}) r[k] = g[k] * SLIGHT; return r; };
 export function figure(kind, DR, o = {}) {
-  const H0 = SF.presetOf(kind);
-  return SF.figure({
-    build: o.build || 'm', ears: o.ears ?? 1, fey: o.fey ?? 0.07, hair: { key: DR.face.hair.style, lift: hairLift(DR.face.hair.style) },
+  const H0 = SF.presetOf(kind), HD = DR.spec.head || null;
+  const FG = SF.figure({
+    build: o.build || 'm', ears: HD ? 0 : o.ears ?? 1, fey: HD ? 0 : o.fey ?? 0.07, hair: HD ? HD.hair : { key: DR.face.hair.style, lift: hairLift(DR.face.hair.style) },
+    // [faces8] a designed head (face.js, the dress's `head`): its form, its mesh and its face on a page of its own
+    face: HD, facePage: HD ? HD.page : undefined,
     // (the Court's build against the Concord's, read from the game camera: about 6% taller than its own preset, longer
     // in the leg, narrower through the shoulder and hip, the head a little smaller; the girths of the models' own
     // overrides are taken down by SLIGHT too)
@@ -413,6 +423,8 @@ export function figure(kind, DR, o = {}) {
     scale: { head: { s: HEAD_S }, hand_L: { s: 1.06 }, hand_R: { s: 1.06 }, foot_L: { a: 1.06, c: 1.08 }, foot_R: { a: 1.06, c: 1.08 }, toe_L: { c: 1.08 }, toe_R: { c: 1.08 } },
     swell: DR.swell, fist: 1, cloth: DR.cloth,
   });
+  SF.FIGURES.set(kind, { FG, DR });
+  return FG;
 }
 
 // the cloth bones the rig does not drive (court_hunt.js's, remembered as F.huntCloth) swung from rest: hanging and
@@ -421,6 +433,7 @@ export function swingCloth(P, clip, phase, cloth, out) {
   const w = phase * 2 * Math.PI, moving = clip === 'walk' || clip === 'jog' || clip === 'run';
   for (const n of cloth || []) {
     const B = P.B[n]; if (!B || out[n]) continue;
+    if (/3$/.test(n)) continue;   // (the chain's third link, court_hunt.js ensureCloak: it carries on its second's line)
     const two = /2$/.test(n), sd = /_L/.test(n) ? 1 : -1;
     let rx = 0.03 * Math.sin(w + (two ? 0.8 : 0)), rz = 0;
     if (moving) { rx = (clip === 'walk' ? 0.5 : 1) * (two ? 0.22 : 0.42) + 0.08 * Math.sin(2 * w + (two ? 1 : 0)); rz = sd * 0.06 * Math.sin(w * 2 + 0.5); }
@@ -497,8 +510,239 @@ export function hairLocks(F, FG, lod, DR, o = {}) {
     const lifted = surf.map((p, k) => [p[0] + out[0] * 0.003 * H * (1 + k * 0.4), p[1], p[2] + out[2] * 0.003 * H * (1 + k * 0.4)]);
     const free = [0.35, 0.7, 1].map((t) => [last[0] * (1 + 0.5 * t) + out[0] * off * t + curl * t * t, last[1] - len * t, last[2] + out[2] * off * Math.min(1, t * 1.6) - 0.004 * H * t]);
     const pts = [...lifted, ...free], w = (o.w || 0.016) * H * (0.8 + 0.4 * R());
-    const g = strip(K, pts, (t) => w * (1 - 0.75 * t * t) * (t < 0.08 ? 0.6 + 5 * t : 1), { steps: L(lod, 14, 4), cols: lod === 0 ? 2 : 1, cup: 0.35, side: [Math.cos(th), 0, -Math.sin(th)] });
+    const g = strip(K, pts, (t) => w * (1 - 0.75 * t * t) * (t < 0.08 ? 0.6 + 5 * t : 1), { steps: L(lod, o.steps || 14, 4), cols: lod === 0 ? 2 : 1, cup: 0.35, side: [Math.cos(th), 0, -Math.sin(th)] });
     K.skin(g, mat, wts, { label: 'hair' });
   }
   return bones;
 }
+
+// [faces9] Long loose hair in a few large masses (the Archer's; 30 Dec, the owner: the face and hair must be "a more
+// believable design"; the nine thin locks before this were flat boards from the side and one slab from behind). Each
+// mass is a broad ribbon with a body: domed across (its middle stands off the head by its thickness, its edges turn
+// in under their neighbours), wrapped round the skull where it lies on it and cupped round the neck where it hangs,
+// swelling over the nape and drawn to a blunt end. Three of them, each two strands with a shallow groove between:
+// one down the middle of the back from the crown and one over each of its edges, starting right behind the ear's
+// rim, so the ears stand clear in front of the hair. They lie on the hair-covered
+// skull WITHOUT the ear (hair passes behind an ear, not over it). Colour: the kind's hair colour in the shade, with
+// lighter strokes along the strands (vertex colours; the grain layer runs along the ribbon). On the head above the
+// nape; below it on the two hair bones (hair_L, hair_R on the chest) that swingCloth streams back in the run.
+// Returns the bones made. o: { drop (H below the nape the longest falls), off (H the fall stands off the back), seed }.
+// LOD 0 three masses of seven corners across (288 triangles, the hanging part seen from both sides), LOD 1 three
+// of three across (36), none at LOD 2 (the painted hair).
+export function hairMasses(F, FG, lod, DR, o = {}) {
+  const { K, H } = F, THREE = K.THREE, map = SF.headMap(FG), R = rng(o.seed || 11), HD = DR.spec.head, O = [0, 0.566, 0.002];
+  const ny = map(SF.headPoint(FG, Math.PI, -0.5).p)[1], nz = map(SF.headPoint(FG, Math.PI, -0.5).p)[2], J = F.J.chest, bones = [];
+  for (const [S, s] of [['L', 1], ['R', -1]]) {
+    const at = [s * 0.03 * H, ny, nz - 0.01 * H];
+    K.bone('hair_' + S, { parent: 'chest', pos: [at[0] - J[0], at[1] - J[1], at[2] - J[2]] });
+    F.J['hair_' + S] = at; bones.push('hair_' + S);
+  }
+  if (lod === 2) return bones;
+  // the skull under the hair at a direction, out by off along the direction from the head's middle, the ear taken off
+  const skull = (th, ph, off) => {
+    let p = SF.headPoint(FG, th, ph).p;
+    if (HD && HD.lm.ear && Math.abs(p[0]) > 0.018) { let z0 = p[2], e = 0; for (let k = 0; k < 3; k++) { e = HD.lm.ear(z0, p[1])[0]; z0 = p[2] + 0.25 * e; } if (e > 0) p = [p[0] - Math.sign(p[0]) * e, p[1], z0]; }
+    const d = [p[0] - O[0], p[1] - O[1], p[2] - O[2]], l = Math.hypot(...d) || 1;
+    return [p[0] + d[0] / l * off, p[1] + d[1] / l * off, p[2] + d[2] / l * off];
+  };
+  const c = DR.face.hair.col, hi = [Math.min(255, c[0] * 1.9 + 6), Math.min(255, c[1] * 1.8 + 4), Math.min(255, c[2] * 1.7 + 3)];
+  const matOf = (side) => K.M.custom({ name: 'court.hairmass.' + c.join('_') + (side ? '.2' : ''), color: (Math.round(hi[0]) << 16) | (Math.round(hi[1]) << 8) | Math.round(hi[2]), rough: 0.62, bump: 1.2, layer: lay(K, 'grain'), rep: [2, 3], side: side ? 'double' : 'front' });
+  const wts = (i, x, y) => { const k = sm((ny + 0.01 * H - y) / (0.05 * H)), l = sm(0.5 + x / (0.05 * H)); return { head: 1 - k, hair_L: k * l, hair_R: k * (1 - l) }; };
+  const dome = (u) => Math.pow(Math.max(0, 1 - u * u), 0.6), nc = lod === 0 ? 6 : 2, sc = H / 0.7;
+  // a mass: th (the angle of its middle at the root), rows on the head [phi, the angle it turns to by there, half
+  // width (radians), tiles off the skull at its edge, thickness], then the fall: len, w (half width at the end), out;
+  // part: where across it (-1..1) the shallow groove between its two strands runs
+  const MASSES = [
+    { th: Math.PI, part: 0.06, head: [[0.86, 0, 0.30, -0.0012, 0.0016], [0.56, 0, 0.54, 0.0006, 0.0046], [0.24, 0, 0.68, 0.001, 0.0064], [-0.02, 0, 0.74, 0.0012, 0.0068], [-0.2, 0, 0.72, 0.0016, 0.0064]], len: 1, w: 1.04, out: 0.5, sway: 0 },
+    ...[1, -1].map((s) => ({ th: s * 2.3, part: -0.3 * s, head: [[0.74, 0, 0.2, -0.001, 0.0016], [0.48, 0.02, 0.36, 0.003, 0.0048], [0.2, 0.04, 0.4, 0.0042, 0.0062], [-0.02, 0.04, 0.39, 0.0046, 0.0062], [-0.2, 0.04, 0.37, 0.0048, 0.0058]], len: 0.95, w: 1.12, out: 0.62, sway: s * 0.7 })),
+  ];
+  const strokes = (u, m, v) => 0.5 + 0.5 * sm((Math.sin(u * 5.3 + m * 2.1 + 0.9 * Math.sin(v * 2.6 + m)) - 0.25) / 0.7);
+  MASSES.forEach((M, mi) => {
+    const rows = [], sgn = Math.sign(M.th) || 1, hr = lod === 0 ? M.head : [M.head[0], M.head[2], M.head[4]];
+    const lobe = (u) => (lod === 0 ? 1 - 0.24 * Math.exp(-(((u - M.part) / 0.16) ** 2)) : 1);
+    for (const [ph, turn, al, off, tk] of hr) rows.push({ free: 0, pts: Array.from({ length: nc + 1 }, (_, k) => { const u = k / nc * 2 - 1; return map(skull(M.th + sgn * turn + u * al, ph, Math.abs(u) === 1 ? Math.min(off, -0.0004) + (off > 0 ? 0.3 * off : 0) : off + tk * dome(u) * lobe(u))); }) });
+    // the fall: from the last row on the head, down and a little out, cupped round the neck and back
+    const last = rows[rows.length - 1].pts, C0 = last[nc / 2], Sx = [last[nc][0] - last[0][0], 0, last[nc][2] - last[0][2]], sl = Math.hypot(...Sx) || 1, S = Sx.map((v) => v / sl), w0 = sl / 2;
+    let N = [-S[2], 0, S[0]]; { const mo = map(O); if (N[0] * (C0[0] - mo[0]) + N[2] * (C0[2] - mo[2]) < 0) N = N.map((v) => -v); }
+    // (the hair leaves the head at the back of the skull, where it is widest, and hangs from there: its length is
+    //  measured from the nape all the same)
+    const len = (C0[1] - ny) + (o.drop || 0.2) * H * M.len * (0.94 + 0.12 * R()), off = (o.off ?? 0.03) * H * M.out, tkL = hr[hr.length - 1][4] * sc, nf = lod === 0 ? 4 : 1;
+    for (let j = 1; j <= nf; j++) {
+      // [faces10] (the falls overlap at their edges and keep their width to the hem, so from behind they hang as one
+      //  curtain: narrowed at the hem and longest in their middles, they had parted into three pointed tails; their
+      //  edges shaded less down the fall, where a dark edge drew the parting between them)
+      const t = j / nf, w = w0 * (1 + 0.16 * Math.sin(Math.PI * Math.min(1, t * 1.4)) - (1 - M.w) * Math.pow(t, 1.6)) * (j === nf ? 0.97 : 1), tk = tkL * (1 - 0.6 * t) * (j === nf ? 0.4 : 1);
+      const ob = off * (Math.min(1, t * 1.7) - 0.3 * t * t), Cc = [C0[0] + N[0] * ob + S[0] * M.sway * 0.02 * H * t * t, C0[1] - len * t, C0[2] + N[2] * ob + S[2] * M.sway * 0.02 * H * t * t - 0.004 * H * t];
+      // (the hem broken: each lock's end a little longer or shorter than its neighbour's, the whole a level line)
+      const hem = (k) => { const v = Math.sin((k + 1) * 12.9898 + mi * 78.233) * 43758.5453; return v - Math.floor(v); };
+      rows.push({ free: 1, pts: Array.from({ length: nc + 1 }, (_, k) => { const u = k / nc * 2 - 1, b = tk * dome(u) * lobe(u) - 0.22 * w * u * u * (1 - 0.5 * t); return [Cc[0] + S[0] * w * u + N[0] * b, Cc[1] - (j === nf ? H * (0.002 + 0.009 * hem(k)) : 0), Cc[2] + S[2] * w * u + N[2] * b]; }) });
+    }
+    // two pieces: the part on the head (seen from outside only) and the hanging part (from both sides), sharing a row
+    const piece = (r0, r1, side) => {
+      const pos = [], uv = [], col = [], idx = [], W = nc + 1;
+      for (let i = r0; i <= r1; i++) rows[i].pts.forEach((p, k) => {
+        const u = k / nc * 2 - 1, v = i / (rows.length - 1), s = strokes(u, mi * 1.7, v * 6), root = 0.62 + 0.38 * sm(v / 0.3), edge = 1 - (0.3 - 0.2 * sm((v - 0.35) / 0.3)) * u * u;
+        const kk = (0.3 + 0.62 * s * s) * root * edge * (0.86 + 0.14 * lobe(u));
+        pos.push(...p); uv.push(k / nc, v * 2); col.push(kk * (0.74 + 0.26 * s), kk * (0.72 + 0.28 * s), kk * (0.72 + 0.28 * s));
+      });
+      for (let i = 0; i < r1 - r0; i++) for (let k = 0; k < nc; k++) { const q = i * W + k; idx.push(q, q + W, q + 1, q + 1, q + W, q + W + 1); }
+      const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2)); g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3)); g.setIndex(idx);
+      // (wound to face out from the head)
+      { const a = rows[r0].pts[0], b2 = rows[r0].pts[nc], c2 = rows[r0 + 1].pts[0], n = [(c2[1] - a[1]) * (b2[2] - a[2]) - (c2[2] - a[2]) * (b2[1] - a[1]), (c2[2] - a[2]) * (b2[0] - a[0]) - (c2[0] - a[0]) * (b2[2] - a[2]), (c2[0] - a[0]) * (b2[1] - a[1]) - (c2[1] - a[1]) * (b2[0] - a[0])], mo = map(O);
+        if (n[0] * (a[0] - mo[0]) + n[1] * (a[1] - mo[1]) + n[2] * (a[2] - mo[2]) < 0) { const ix = g.index.array; for (let t = 0; t < ix.length; t += 3) { const x = ix[t + 1]; ix[t + 1] = ix[t + 2]; ix[t + 2] = x; } } }
+      g.computeVertexNormals();
+      K.skin(g, matOf(side), wts, { label: 'hair' });
+    };
+    piece(0, hr.length - 1, 0); piece(hr.length - 1, rows.length - 1, 1);
+  });
+  return bones;
+}
+
+// [faces8, faces9] The hunter's horned brow band (the Archer's; 30 Dec, the owner: "make archers horn things on their
+// head a headband/brace. it can go behind their hair on the back", then: "I also don't want the backwards horns gone,
+// add them to the headband"): a strap of russet leather round the brow at the hairline, rising a little over the
+// temples and running back above the ears until the loose hair covers it, and on each temple a horn mounted ON it:
+// its root bound to the strap with a band of dark hide and two lashings of sinew, and from there a slim horn swept
+// back along the head beside the hair: a tapering curve with a ridge along its upper side and a darker, worn tip,
+// under half as thick and as long as the horns she had (they stuck out like handles), ending level with the back of
+// the skull. One geometry a side with its colours in the vertices. o: { y (the band's height at the brow, base space),
+// w (its width), reach (radians from the front it runs to), at (the angle of the horns' mounts) }.
+// LOD 0 about 410 triangles, LOD 1 the strap and three-sided horns (48), LOD 2 the horns alone (24).
+export function browBand(K, FG, lod, o = {}) {
+  const THREE = K.THREE, map = SF.headMap(FG), reach = o.reach || 2.05, y0 = o.y || 0.5952, w = o.w || 0.0054, a0 = o.at || 1.24;
+  // the band's middle line: its height by the angle from the front, and the place on the head at that height
+  const yOf = (a) => y0 - 0.0015 * sm(a / 0.6) - 0.007 * sm((a - 0.9) / 1.1);
+  const atB = (th, y, off) => {
+    let lo = -0.3, hi = 1.2; for (let k = 0; k < 24; k++) { const c = (lo + hi) / 2; if (SF.headPoint(FG, th, c).p[1] < y) lo = c; else hi = c; }
+    const { p, n } = SF.headPoint(FG, th, (lo + hi) / 2); return { b: [p[0] + n[0] * off, p[1] + n[1] * off, p[2] + n[2] * off], n };
+  };
+  const at = (th, y, off) => map(atB(th, y, off).b);
+  if (lod < 2) {
+    // a strip round the head: rows across it [share of the half width up or down, tiles off the head]
+    const pos = [], idx = [], n = lod === 0 ? 22 : 6, rows = lod === 0 ? [[-1, 0.0002], [-0.55, 0.0014], [0.55, 0.0014], [1, 0.0002]] : [[-1, 0.0009], [1, 0.0009]], R = rows.length;
+    for (let i = 0; i <= n; i++) { const th = -reach + 2 * reach * i / n, a = Math.abs(th), hw = w * (1 - 0.35 * sm((a - 1.5) / 0.5)) / 2; for (const [v, off] of rows) pos.push(...at(th, yOf(a) + v * hw, off)); }
+    // (wound to face out from the head: the strap is seen from outside only)
+    const cen = map([0, 0.566, 0.002]), flip = (() => { const a = pos.slice(0, 3), b = pos.slice(3, 6), c = pos.slice(R * 3, R * 3 + 3), n = [(b[1] - a[1]) * (c[2] - a[2]) - (b[2] - a[2]) * (c[1] - a[1]), (b[2] - a[2]) * (c[0] - a[0]) - (b[0] - a[0]) * (c[2] - a[2]), (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0])]; return n[0] * (a[0] - cen[0]) + n[1] * (a[1] - cen[1]) + n[2] * (a[2] - cen[2]) < 0; })();
+    for (let i = 0; i < n; i++) for (let r = 0; r + 1 < R; r++) { const q = i * R + r; if (flip) idx.push(q, q + R, q + 1, q + 1, q + R, q + R + 1); else idx.push(q, q + 1, q + R, q + 1, q + R + 1, q + R); }
+    const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setIndex(idx); g.computeVertexNormals();
+    K.mesh(g, K.M.custom({ name: 'court.browband', color: 0x6a4127, rough: 0.7 }), { bone: 'head', space: 'model', label: 'browband' });
+  }
+  // the horns, their collars and lashings: rings of corners along a curve, the first corner of each ring on the ridge
+  const BONE = [1, 0.95, 0.82], HIDE = [0.19, 0.125, 0.085], SINEW = [0.56, 0.42, 0.26], WORN = [0.34, 0.25, 0.18];
+  const mat = K.M.custom({ name: 'court.bandhorn', color: 0xefe6cc, rough: 0.46, layer: lay(K, 'grain'), bump: 0.4, rep: [1, 3] });
+  for (const sd of [1, -1]) {
+    const B = atB(sd * a0, yOf(a0), 0.0032), ng = lod === 0 ? 5 : 3, pos = [], col = [], uv = [], idx = [];
+    const P = (dx, dy, dz) => new THREE.Vector3(B.b[0] + sd * dx, B.b[1] + dy, B.b[2] + dz);
+    const curve = new THREE.CatmullRomCurve3([P(-0.0012, -0.0016, 0.0042), P(0, 0, 0), P(0.0030, 0.0060, -0.012), P(0.0052, 0.0112, -0.028), P(0.0052, 0.0142, -0.044), P(0.0036, 0.0148, -0.057)], false, 'centripetal');
+    const t0 = curve.getUtoTmapping(0, 0.0045), out = new THREE.Vector3(sd * 0.75, 0.66, 0).normalize();
+    // rings [where along the curve 0..1 (from the mount), radius, colour]
+    const rad = (t) => 0.0046 * Math.pow(1 - t, 0.72) * (1 + 0.1 * Math.sin(Math.PI * Math.min(1, t * 2.2))) + 0.00035;
+    // (the root is the horn's own pale bone with a thin band of hide at its foot and two lashings round it: a dark
+    //  collar there read, end on from the front, as a stump on each temple)
+    const rings = lod === 0
+      ? [[-0.012, 0.0004, BONE], [-0.01, 0.0046, HIDE], [0.012, 0.0049, HIDE], [0.013, rad(0.013), BONE], [0.04, rad(0.04), BONE], [0.041, rad(0.041) + 0.0005, SINEW], [0.056, rad(0.056) + 0.0005, SINEW], [0.057, rad(0.057), BONE], [0.075, rad(0.075), BONE], [0.076, rad(0.076) + 0.0005, SINEW], [0.091, rad(0.091) + 0.0005, SINEW], [0.092, rad(0.092), BONE],
+        [0.3, rad(0.3), BONE], [0.52, rad(0.52), BONE], [0.72, rad(0.72), [0.8, 0.73, 0.6]], [0.88, rad(0.88), WORN], [1, 0.0003, WORN]]
+      : lod === 1 ? [[0, 0.0048, BONE], [0.12, rad(0.12), BONE], [0.6, rad(0.6) * 1.1, BONE], [1, 0.0003, WORN]] : [[0, 0.0052, BONE], [0.5, rad(0.5) * 1.15, BONE], [1, 0.0004, WORN]];
+    rings.forEach(([t, r, c], i) => {
+      const u = t0 + (1 - t0) * Math.max(0, t), C = curve.getPoint(Math.min(1, u)), T = curve.getTangent(Math.min(1, Math.max(0.001, u)));
+      if (t < 0) C.addScaledVector(T, t * 0.07);
+      const U = out.clone().addScaledVector(T, -out.dot(T)).normalize(), S = new THREE.Vector3().crossVectors(T, U);
+      for (let k = 0; k < ng; k++) {
+        const a = 2 * Math.PI * k / ng, rr = r * (k === 0 && lod === 0 && c !== HIDE && c !== SINEW && t > 0.1 ? 1.3 : 1), q = C.clone().addScaledVector(U, Math.cos(a) * rr).addScaledVector(S, Math.sin(a) * rr * 0.86);
+        pos.push(...map([q.x, q.y, q.z])); uv.push(k / ng, t * 2); const lt = k === 0 ? 1.06 : k === 1 || k === ng - 1 ? 0.96 : 0.84; col.push(Math.min(1, c[0] * lt), Math.min(1, c[1] * lt), Math.min(1, c[2] * lt));
+      }
+      if (i > 0) for (let k = 0; k < ng; k++) { const a = (i - 1) * ng + k, b = (i - 1) * ng + (k + 1) % ng, c2 = a + ng, d = b + ng; if (sd > 0) idx.push(a, c2, b, b, c2, d); else idx.push(a, b, c2, b, d, c2); }
+    });
+    const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2)); g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3)); g.setIndex(idx); g.computeVertexNormals();
+    K.mesh(g, mat, { bone: 'head', space: 'model', label: 'bandhorn' });
+  }
+}
+// [faces10] The hunter's horn circlet (the Archer's; 30 Dec, the owner: "The archer headware make it one solid piece
+// instead of a band and make the things going backwards longer"): ONE carved piece of horn, a half-crown that sits on
+// the brow and the temples and runs on back past them into two long swept prongs, the band and the prongs the same
+// piece (no strap, no lashings, nothing stuck on). It is one sweep of a carved section along one line: from the tip
+// of the left prong forward over the ear and the temple, round the brow, and back to the tip of the right; flat and
+// low where it lies on the head, thickening and rounding at the temple where it leaves the head, tapering to a point
+// behind it, high enough over the hair that it is seen from straight ahead as two points rising behind the head.
+// Along its outer face a carved ridge with a line of inlay, so it reads as worked. Its colours are in the vertices
+// (the horn paler at the root, darker at the tips: paler further at LOD 1 and 2, where a prong is a pixel or two wide
+// and its pale length is all that shows of it). o: { design: one of CIRCLETS }.
+// LOD 0 a section of eleven corners on 21 rings (440 triangles), LOD 1 three corners on 11 (60), LOD 2 three on 7 (36).
+export const CIRCLETS = {
+  // pale horn darkening to the tips, a dark inlaid groove; a plain band rising to prongs swept back and up
+  horn: { y0: 0.5935, drop: 0.0052, h: 0.0080, t: 0.0024, peak: 0, tip: [0.0205, 0.6235, -0.080], mid: [0.0262, 0.6045, -0.031], rr: 0.0042, blade: 1,
+    col: [0.92, 0.85, 0.69], tipC: [0.34, 0.25, 0.18], inlay: [0.24, 0.17, 0.12] },
+  // black bog oak with a pale bone inlay, a leaf's point over the brow, the prongs higher and pale at their tips
+  oak: { y0: 0.5945, drop: 0.0058, h: 0.0072, t: 0.0024, peak: 0.0075, tip: [0.0185, 0.6285, -0.073], mid: [0.0258, 0.6075, -0.030], rr: 0.0035, blade: 1,
+    col: [0.25, 0.18, 0.13], tipC: [0.78, 0.72, 0.58], inlay: [0.88, 0.83, 0.68] },
+  // pale bone inlaid with the Court's green, the prongs flat blades, long and low, swept straight back
+  blade: { y0: 0.5930, drop: 0.0048, h: 0.0088, t: 0.0022, peak: 0.0025, tip: [0.0225, 0.6145, -0.083], mid: [0.0268, 0.6015, -0.032], rr: 0.0042, blade: 0.5,
+    col: [0.90, 0.86, 0.74], tipC: [0.55, 0.47, 0.36], inlay: [0.17, 0.38, 0.27] },
+};
+export function hornCirclet(K, FG, lod, o = {}) {
+  const THREE = K.THREE, map = SF.headMap(FG), D = Object.assign({}, CIRCLETS[o.design || 'horn'], o), aT = 1.28;
+  const atB = (th, y, off) => {
+    let lo = -0.3, hi = 1.2; for (let k = 0; k < 24; k++) { const c = (lo + hi) / 2; if (SF.headPoint(FG, th, c).p[1] < y) lo = c; else hi = c; }
+    const { p, n } = SF.headPoint(FG, th, (lo + hi) / 2); return { b: [p[0] + n[0] * off, p[1] + n[1] * off, p[2] + n[2] * off], n };
+  };
+  // the line, the right half (+x) from the brow's middle to the tip: on the head round the brow to the temple (its
+  // height falling by drop), then free of it over the ear and the hair to the tip
+  const yb = (a) => D.y0 - D.drop * sm(a / aT);
+  const pts = [];
+  for (let k = 0; k <= 8; k++) { const a = aT * k / 8; pts.push(atB(a, yb(a), D.t * 0.55).b); }
+  { const e = atB(1.72, yb(aT) + 0.0035, 0.0045).b; pts.push(e); }
+  pts.push(D.mid, [(D.mid[0] + D.tip[0]) / 2 + 0.0004, (D.mid[1] + D.tip[1]) / 2 + 0.0008, (D.mid[2] + D.tip[2]) / 2], D.tip);
+  const curve = new THREE.CatmullRomCurve3(pts.map((p) => new THREE.Vector3(...p)), false, 'centripetal');
+  // the temple's place along the line (where the piece leaves the head)
+  const len = curve.getLength(), lens = curve.getLengths(400), uT = (() => { const L8 = pts.slice(0, 9).reduce((s, p, i) => (i ? s + Math.hypot(p[0] - pts[i - 1][0], p[1] - pts[i - 1][1], p[2] - pts[i - 1][2]) : 0), 0); return L8 / len; })();
+  const NR = lod === 0 ? 11 : lod === 1 ? 6 : 4;
+  // (rings spaced evenly along the line, a little closer toward the tip, where it turns and narrows)
+  const us = Array.from({ length: NR }, (_, i) => { const x = i / (NR - 1); return x * (1.15 - 0.15 * x); });
+  // the section: [out along N, up along B] in units of the half thickness and half height; which corners are inlay
+  const SEC = lod === 0 ? [[0.82, 0, 1], [0.86, 0.13, 1], [0.98, 0.22, 0], [0.62, 0.52, 0], [0.05, 0.95, 0], [-1, 0.45, 0], [-1, -0.45, 0], [0.05, -0.95, 0], [0.62, -0.52, 0], [0.98, -0.22, 0], [0.86, -0.13, 1]]
+    : [[1, 0, 0], [-0.8, 0.9, 0], [-0.8, -0.9, 0]];
+  // (LOD 0: a groove carved along the middle of the outer face between two raised lips, the inlay laid in it: the
+  //  groove's three corners take the inlay's colour; the section's last corner closes onto the first)
+  const ns = SEC.length, half = [];
+  let N = null;
+  for (let i = 0; i < NR; i++) {
+    const u = us[i], t = curve.getUtoTmapping(u), P = curve.getPoint(t), T = curve.getTangent(t).normalize();
+    if (!N) { N = new THREE.Vector3(0, 0.15, 1).normalize(); }
+    // (the frame carried along the line: the outward direction turned with the tangent, never twisting)
+    N.addScaledVector(T, -N.dot(T)).normalize();
+    const B = new THREE.Vector3().crossVectors(N, T).normalize(); if (B.y < 0) B.negate();
+    const free = sm((u - uT) / 0.12), tipT = Math.max(0, (u - uT) / (1 - uT));
+    // half height and half thickness: the band's flat section, rounding into the prong's, tapering to the tip
+    const taper = Math.pow(Math.max(0, 1 - tipT), 0.8), peak = D.peak * Math.exp(-((u / 0.07) ** 2));
+    const hh = ((D.h * (1 - free) + D.rr * 2 * D.blade * free) * (i === NR - 1 ? 0.06 : taper) + peak) / 2;
+    const ht = ((D.t * (1 - free) + D.rr * 2 * free) * (i === NR - 1 ? 0.06 : taper)) / 2;
+    const lift = peak / 2;
+    const ring = [];
+    for (const [a, b, inl] of SEC) {
+      const q = P.clone().addScaledVector(N, a * ht).addScaledVector(B, b * hh + lift * (b > 0 ? 1 : 0.0));
+      const dark = sm((tipT - (lod === 0 ? 0.55 : 0.75)) / (lod === 0 ? 0.45 : 0.25)), base = D.col.map((c, k) => c + (D.tipC[k] - c) * dark);
+      const lit = a > 0.5 ? 1.04 : a < -0.5 ? 0.8 : 0.94;
+      const c = inl && lod === 0 && tipT < 0.75 ? D.inlay : base.map((x) => Math.min(1, x * lit));
+      ring.push({ p: [q.x, q.y, q.z], c });
+    }
+    half.push(ring);
+  }
+  // both halves (the left the right's mirror), the brow's middle ring shared
+  const pos = [], col = [], idx = [], rows = [];
+  const putRow = (ring, sx) => { const base = pos.length / 3; for (const { p, c } of ring) { pos.push(...map([p[0] * sx, p[1], p[2]])); col.push(...c); } return base; };
+  for (let i = NR - 1; i >= 1; i--) rows.push(putRow(half[i], -1));
+  for (let i = 0; i < NR; i++) rows.push(putRow(half[i], 1));
+  for (let r = 0; r + 1 < rows.length; r++) for (let k = 0; k < ns; k++) {
+    const a = rows[r] + k, b = rows[r] + (k + 1) % ns, c = rows[r + 1] + (k + 1) % ns, d = rows[r + 1] + k;
+    idx.push(a, b, c, a, c, d);
+  }
+  const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3)); g.setIndex(idx);
+  // (wound to face out: tested on the brow's middle ring against the outward direction)
+  { const r0 = rows[NR - 1], A0 = pos.slice(r0 * 3, r0 * 3 + 3), B0 = pos.slice((r0 + 1) * 3, (r0 + 1) * 3 + 3), C0 = pos.slice((r0 + ns + 1) * 3, (r0 + ns + 1) * 3 + 3);
+    const u = [B0[0] - A0[0], B0[1] - A0[1], B0[2] - A0[2]], w = [C0[0] - A0[0], C0[1] - A0[1], C0[2] - A0[2]], n = [u[1] * w[2] - u[2] * w[1], u[2] * w[0] - u[0] * w[2], u[0] * w[1] - u[1] * w[0]];
+    if (n[2] < 0) { const ix = g.index.array; for (let t = 0; t < ix.length; t += 3) { const x = ix[t + 1]; ix[t + 1] = ix[t + 2]; ix[t + 2] = x; } } }
+  g.computeVertexNormals();
+  K.mesh(g, K.M.custom({ name: 'court.circlet', color: 0xffffff, rough: 0.4, layer: lay(K, 'grain'), bump: 0.35, rep: [1, 4] }), { bone: 'head', space: 'model', label: 'circlet' });
+  return { uT, len };
+}
+const cl01 = (v) => (v < 0 ? 0 : v > 1 ? 1 : v);

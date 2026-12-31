@@ -127,7 +127,7 @@ window.GAME_DATA = {
    "tags": [
     "infantry"
    ],
-   "hotkey": "K",
+   "hotkey": "T",
    "weapon": "rocket",
    "requires": [
     "academy"
@@ -196,7 +196,7 @@ window.GAME_DATA = {
    "tags": [
     "infantry"
    ],
-   "hotkey": "M",
+   "hotkey": "S",
    "weapon": "sniper",
    "targets": "both",
    "requires": [
@@ -214,7 +214,7 @@ window.GAME_DATA = {
     }
    },
    "autoToggle": true,
-   "desc": "Elephant-gun marksman with extreme range; hits ground and air, with a large bonus against infantry: the answer to casters, Veilblades and other costly foot troops, and useless in a brawl. Snipe (X): aim 1.5s, then 150 damage to a unit (not buildings) that partly pierces armour. Taking damage spoils the aim. Steel-Core Rounds make its rifle partly pierce armour and Snipe ignore it. Ghillie Suits unlock Camouflage (V). Auto-attack can be switched off (O).",
+   "desc": "Elephant-gun marksman with extreme range; hits ground and air, with a large bonus against infantry: the answer to casters, Veilblades and other costly foot troops, and useless in a brawl. Snipe (X): aim 1.5s, then 150 damage to a unit (not buildings) that partly pierces armour. Taking damage spoils the aim. Steel-Core Rounds make its rifle partly pierce armour and Snipe ignore it. Ghillie Suits unlock Camouflage (V). Auto-attack can be switched off (C).",
    "camo": {
     "duration": 15,
     "cooldown": 45,
@@ -292,10 +292,10 @@ window.GAME_DATA = {
    "armor": 8,
    "speed": 1.9,
    "radius": 1.1,
-   "dmg": 40,
+   "dmg": 42,
    "splash": 0.7,
    "range": 6,
-   "cd": 2.0,
+   "cd": 1.4,
    "pre": 0,
    "post": 0,
    "sight": 10,
@@ -303,12 +303,12 @@ window.GAME_DATA = {
     "mech",
     "heavy"
    ],
-   "hotkey": "I",
+   "hotkey": "T",
    "weapon": "cannon",
    "requires": [
     "works"
    ],
-   "desc": "Tracked land-battleship. Heavy armour and a shell-firing cannon in a rotating turret that keeps firing while the hull drives, forwards or in reverse; its blast tears up lines of infantry and lighter machines. Needs Rocketeers, heavy beasts or aircraft to stop it: it cannot shoot up. Slow to turn; drives forwards or in reverse, whichever is quicker.",
+   "desc": "Tracked land-battleship. Heavy armour and a shell-firing cannon in a rotating turret that keeps firing while the hull drives, forwards or in reverse; each shell strikes one target hard, and its small blast hurts only what stands right against the mark. Needs Rocketeers, heavy beasts or aircraft to stop it: it cannot shoot up. Slow to turn; drives forwards or in reverse, whichever is quicker.",
    "targets": "ground",
    "turn": 1.1,
    "reverse": true,
@@ -320,7 +320,8 @@ window.GAME_DATA = {
    "turretTurn": 3.2,
    "faction": "concord",
    "ap": "light",
-   "accel": 1.5
+   "accel": 1.5,
+   "splashFall": 1.5
   },
   "mortar": {
    "name": "Siege Mortar",
@@ -349,12 +350,12 @@ window.GAME_DATA = {
     "mech",
     "heavy"
    ],
-   "hotkey": "M",
+   "hotkey": "S",
    "weapon": "mortar",
    "requires": [
     "works"
    ],
-   "desc": "Steam-hauled siege engine with a great mortar that outranges every tower. Shells land where they were aimed (a marker shows everyone) and hurt friend and foe alike; they do extra damage to buildings and ignore their armour, pierce armour completely right where they land and partly in the rest of the blast. Attack Ground (G): the nearest ready mortar fires one shell at a spot. Auto-attack can be switched off (O). Cannot fire up close, and helpless alone.",
+   "desc": "Steam-hauled siege engine with a great mortar that outranges every tower. Shells land where they were aimed (a marker shows everyone) and hurt friend and foe alike; they do extra damage to buildings and ignore their armour, pierce armour completely right where they land and partly in the rest of the blast. Attack Ground (F): the nearest ready mortar fires one shell at a spot. Auto-attack can be switched off (C). Cannot fire up close, and helpless alone.",
    "targets": "ground",
    "faction": "concord",
    "groundAttack": true,
@@ -421,7 +422,7 @@ window.GAME_DATA = {
    ],
    "hotkey": "T",
    "capacity": 8,
-   "desc": "Armoured blimp carrying up to 8 supply of ground units: one Ironclad fills it (it counts as 8). Right-click it with units, or right-click units with it, to load. Unload (U) at a spot, or click a passenger in the panel. Afterburner (B): a short burst of speed.",
+   "desc": "Armoured blimp carrying up to 8 supply of ground units: one Ironclad fills it (it counts as 8). Right-click it with units, or right-click units with it, to load. Unload (F) at a spot, or click a passenger in the panel. Afterburner (B): a short burst of speed.",
    "faction": "concord",
    "boost": {
     "mult": 1.7,
@@ -442,7 +443,6 @@ window.GAME_DATA = {
    "speed": 1.4,
    "radius": 1.3,
    "dmg": 50,
-   "splash": 0.9,
    "range": 6.5,
    "cd": 2.2,
    "pre": 0.4,
@@ -453,7 +453,7 @@ window.GAME_DATA = {
     "air",
     "heavy"
    ],
-   "hotkey": "Z",
+   "hotkey": "D",
    "weapon": "cannon",
    "targets": "ground",
    "ap": "light",
@@ -469,7 +469,7 @@ window.GAME_DATA = {
     "works",
     "dock"
    ],
-   "desc": "Flying battleship. Its fixed bow cannon needs the ship turned toward the target. Research Flak Turret at the Airship Dock to add a dorsal anti-air gun that fires in any direction. Self-Destruct (D): explodes after 4s, hurting everything nearby, friend or foe.",
+   "desc": "Flying battleship. Its fixed bow cannon strikes one target at a time (no blast) and needs the ship turned toward the target. Research Flak Turret at the Airship Dock to add a dorsal anti-air gun that fires in any direction. Self-Destruct (D): explodes after 4s, hurting everything nearby, friend or foe.",
    "turn": 2.0,
    "faction": "concord",
    "accel": 1.4,
@@ -577,15 +577,15 @@ window.GAME_DATA = {
    "name": "Briar Archer",
    "cost": [
     0,
-    50
+    75
    ],
-   "supply": 1,
-   "time": 20,
-   "hp": 65,
-   "armor": 0,
+   "supply": 1.5,
+   "time": 26,
+   "hp": 90,
+   "armor": 1,
    "speed": 3.0,
    "radius": 0.32,
-   "dmg": 4.8,
+   "dmg": 7.0,
    "range": 4.75,
    "cd": 0.95,
    "pre": 0.2,
@@ -598,31 +598,34 @@ window.GAME_DATA = {
    "weapon": "thorn",
    "targets": "both",
    "hotkey": "R",
-   "desc": "Elf archer with briar-thorn arrows. Quick, light shots at ground and air. Faster than Riflemen (more so on your Bloom) but a little shorter-ranged: pick the fights, don't trade evenly. With Patient Hunter (Glade Court), an archer that holds its fire for two shots' worth of time looses an empowered arrow for 1.5x damage: hit, step back, hit again.",
+   "desc": "Elf archer with briar-thorn arrows. Quick shots at ground and air; a thorn-woven jerkin turns a little of every blow. Dearer and tougher than a Rifleman: a Court line is fewer bows, each worth more. Faster than Riflemen (more so on your Bloom) but a little shorter-ranged: pick the fights, don't trade evenly. With Patient Hunter (Glade Court), an archer that holds its fire for two shots' worth of time looses an empowered arrow for 1.5x damage from 2 tiles further off: hit from beyond reach, step back, hit again.",
    "faction": "court",
    "empower": {
     "idleCd": 2,
     "mult": 1.5,
-    "research": "patientHunter"
+    "research": "patientHunter",
+    "range": 2
    },
-   "noTracks": true
+   "noTracks": true,
+   "mend": 1.5,
+   "load": 1
   },
   "sentinel": {
    "name": "Thornspear",
    "cost": [
     0,
-    75
+    110
    ],
-   "supply": 1,
-   "time": 21,
-   "hp": 105,
+   "supply": 1.5,
+   "time": 28,
+   "hp": 160,
    "armor": 2,
-   "speed": 2.65,
+   "speed": 2.8,
    "radius": 0.34,
-   "dmg": 6.5,
+   "dmg": 9.5,
    "bonus": {
-    "mech": 3,
-    "beast": 2
+    "mech": 4.5,
+    "beast": 3
    },
    "range": 1.4,
    "cd": 0.8,
@@ -636,9 +639,11 @@ window.GAME_DATA = {
    "weapon": "melee",
    "targets": "ground",
    "hotkey": "E",
-   "desc": "Fey warrior with a long briar spear: quick thrusts from just beyond arm's reach, with bonus damage to machines and beasts. It stops Spiders, Walkers, wolves and boars and holds the line for the archers; against Riflemen it is an even trade, and they can step back and shoot (it is a little slower than them off the Bloom). Flame, shells and lightning burn it down. Cannot hit air.",
+   "desc": "Fey warrior with a long briar spear, dear and hardy (a Court line has fewer of them than the Concord has Riflemen): quick thrusts from just beyond arm's reach, with bonus damage to machines and beasts. It stops Spiders, Walkers, wolves and boars and holds the line for the archers; against Riflemen it is an even trade, and they can step back and shoot (it is a little slower than them off the Bloom). Flame, shells and lightning burn it down. Cannot hit air.",
    "faction": "court",
-   "noTracks": true
+   "noTracks": true,
+   "mend": 1.5,
+   "load": 1
   },
   "oracle": {
    "name": "Lumen Oracle",
@@ -660,7 +665,7 @@ window.GAME_DATA = {
     "infantry",
     "fey"
    ],
-   "hotkey": "O",
+   "hotkey": "E",
    "requires": [
     "sanctum"
    ],
@@ -730,7 +735,7 @@ window.GAME_DATA = {
     "range": 8,
     "cooldown": 18
    },
-   "desc": "Permanently cloaked raider from the Nightshade Bower: it preys on workers, casters and stragglers where the enemy has no detection, and loses a straight fight once it is seen. Mirror Step (F): blinks up to 8 tiles. Aimed further, into the dark or at a cliff, rock or water, it lands on the nearest open ground it can see towards the spot.",
+   "desc": "Permanently cloaked raider from the Nightshade Bower: it preys on workers, casters and stragglers where the enemy has no detection, and loses a straight fight once it is seen. Mirror Step (V): blinks up to 8 tiles. Aimed further, into the dark or at a cliff, rock or water, it lands on the nearest open ground it can see towards the spot.",
    "faction": "court"
   },
   "stormcaller": {
@@ -888,10 +893,10 @@ window.GAME_DATA = {
    "armor": 1,
    "speed": 2.4,
    "radius": 0.42,
-   "dmg": 12,
+   "dmg": 11,
    "bonus": {
-    "heavy": 4,
-    "air": 6
+    "heavy": 7,
+    "air": 7
    },
    "range": 5,
    "cd": 1.15,
@@ -936,7 +941,7 @@ window.GAME_DATA = {
    ],
    "weapon": "sting",
    "targets": "ground",
-   "hotkey": "X",
+   "hotkey": "T",
    "charges": 1,
    "desc": "Cloud of giant hornets. Fast, cheap air raiders that only attack the ground; their stings ignore armour.",
    "faction": "court",
@@ -957,14 +962,14 @@ window.GAME_DATA = {
    "armor": 2,
    "speed": 4.2,
    "radius": 0.7,
-   "dmg": 15,
+   "dmg": 9,
    "bonus": {
-    "air": 38
+    "air": 44
    },
    "range": 0.7,
    "cd": 2.0,
-   "pre": 0,
-   "post": 0,
+   "pre": 0.3,
+   "post": 0.3,
    "sight": 10,
    "tags": [
     "beast",
@@ -978,7 +983,7 @@ window.GAME_DATA = {
     "eyrie",
     "den"
    ],
-   "desc": "Huge, fast raptor. Against ground targets it never hovers: it must make a diving pass through its target to strike with its talons, then circle round for another pass. Against aircraft it closes in and claws like any brawler, and that is where its strength lies: its talons tear aircraft apart (53 a strike) but only rake ground targets (15). Hatched at Brood Hollows (needs a Skyroot Eyrie and a Primal Den).",
+   "desc": "Huge, fast raptor. Against ground targets it never hovers: it must make a diving pass through its target to strike with its talons, then circle round for another pass. Against aircraft it closes in and claws like any brawler, and that is where its strength lies: its talons tear aircraft apart (53 a strike) but only rake ground targets (9), though it comes round for the next pass quickly. Hatched at Brood Hollows (needs a Skyroot Eyrie and a Primal Den).",
    "faction": "court",
    "glide": {
     "turn": 2.4
@@ -997,14 +1002,16 @@ window.GAME_DATA = {
    "armor": 6,
    "speed": 1.7,
    "radius": 1.15,
-   "dmg": 48,
+   "dmg": 74,
    "splash": 1.0,
    "bonus": {
-    "structure": 30
+    "structure": 30,
+    "mech": 36
    },
+   "noBossBonus": true,
    "range": 1.0,
-   "cd": 1.8,
-   "pre": 0.5,
+   "cd": 2.2,
+   "pre": 1.0,
    "post": 0.8,
    "sight": 9,
    "tags": [
@@ -1013,21 +1020,23 @@ window.GAME_DATA = {
    ],
    "weapon": "stomp",
    "targets": "ground",
-   "hotkey": "H",
+   "hotkey": "G",
    "charges": 3,
    "requires": [
     "den",
     "shrine"
    ],
    "regen": 3,
-   "desc": "Living hill of moss and muscle. Smashes an area with each blow that partly pierces armour, ignores the armour of buildings and regenerates on Bloom. Bark Ward: the first hit it takes wraps it in living bark that soaks up to 160 damage for 2 seconds (then 30 seconds to regrow). Stomp (T): shakes the ground, hurting nearby enemy ground units and throwing back all but the heaviest. Up to 2 Briar Archers can climb onto its back and shoot from there (they can't climb down). Costs 3 charges.",
+   "desc": "Living hill of moss and muscle. Each blow is slow and heavy: it halts, rears for a second and brings it down, smashing an area, partly piercing armour and crushing machines (all but a Landship's hull). It ignores the armour of buildings and regenerates on Bloom. Bark Ward: the first hit it takes wraps it in living bark that soaks up to 160 damage for 2 seconds (then 30 seconds to regrow). Stomp (T): rears up and stamps, shaking the ground, hurting nearby enemy ground units and throwing back all but the heaviest. Up to 2 Briar Archers can climb onto its back and shoot from there (they can't climb down). Costs 3 charges.",
    "faction": "court",
    "antiBuilding": true,
    "stomp": {
     "radius": 2.6,
-    "dmg": 18,
+    "dmg": 22,
     "push": 2.2,
-    "cooldown": 15
+    "cooldown": 15,
+    "delay": 0.7,
+    "post": 0.45
    },
    "howdah": {
     "capacity": 2,
@@ -1045,7 +1054,8 @@ window.GAME_DATA = {
     "Massive: tramples Thornwalls"
    ],
    "ap": "light",
-   "massive": true
+   "massive": true,
+   "settle": 0.3
   },
   "thornweaver": {
    "name": "Thornweaver",
@@ -1193,7 +1203,8 @@ window.GAME_DATA = {
     "duration": 5,
     "cooldown": 30,
     "ap": "light",
-    "hotkey": "E"
+    "hotkey": "T",
+    "speed": 6
    },
    "landed": {
     "armor": 10,
@@ -1219,7 +1230,7 @@ window.GAME_DATA = {
     "Landed: armour 10, heavy fire breath (light piercing) (ground only), Roar",
     "Massive: tramples Thornwalls"
    ],
-   "desc": "Hatched from a Dragon Roost fed with Sprigs. In the air it sweeps along with real momentum, breathes fire at ground and air targets and quickens the attacks of allies nearby; Inferno Sweep (E) swoops up to 8 tiles toward a spot and sets the ground ablaze, burning enemy ground units for 5s (30s cooldown). Land (F) and it gains armour and a far stronger fire breath against ground targets, and can Roar (R) to weaken the attacks of every enemy close by; take off again to fly.",
+   "desc": "Hatched from a Dragon Roost fed with Sprigs. In the air it sweeps along with real momentum, breathes fire at ground and air targets and quickens the attacks of allies nearby; Inferno Sweep (T) swoops up to 8 tiles toward a spot at twice its flying speed, setting the ground ablaze under it as it goes and burning enemy ground units for 5s (30s cooldown). Land (F) and it gains armour and a far stronger fire breath against ground targets, and can Roar (R) to weaken the attacks of every enemy close by; take off again to fly.",
    "massive": true
   },
   "landship": {
@@ -1237,7 +1248,7 @@ window.GAME_DATA = {
    "speed": 1.15,
    "radius": 1.45,
    "dmg": 85,
-   "splash": 1.2,
+   "splash": 0.9,
    "bonus": {
     "structure": 85
    },
@@ -1260,7 +1271,7 @@ window.GAME_DATA = {
     "atkPct": 25,
     "speedPct": 15,
     "repair": 4,
-    "hotkey": "E"
+    "hotkey": "F"
    },
    "turn": 0.55,
    "reverse": true,
@@ -1345,9 +1356,10 @@ window.GAME_DATA = {
     "Boiler Overdrive (E): allies nearby attack and move faster, machines repaired",
     "Massive: tramples Thornwalls"
    ],
-   "desc": "A land battleship rolled out of a Landship Slipway: a slow, enormously armoured siege engine (only armour-piercing weapons really hurt it) that drives forwards or in reverse. Its great bow cannon (aimed by turning the whole hull) pierces all armour and does double damage to buildings; flamethrowers on each flank roast anything that swarms it, and two turrets aft shoot at aircraft. Boiler Overdrive (E): for 10s your units within 7 tiles attack 25% faster and move 15% faster, and machines among them are repaired (45s cooldown). Engineers can repair it.",
+   "desc": "A land battleship rolled out of a Landship Slipway: a slow, enormously armoured siege engine (only armour-piercing weapons really hurt it) that drives forwards or in reverse. Its great bow cannon (aimed by turning the whole hull) pierces all armour and does double damage to buildings; flamethrowers on each flank roast anything that swarms it, and two turrets aft shoot at aircraft. Boiler Overdrive (F): for 10s your units within 7 tiles attack 25% faster and move 15% faster, and machines among them are repaired (45s cooldown). Engineers can repair it.",
    "unpushable": true,
-   "massive": true
+   "massive": true,
+   "splashFall": 1
   },
   "engine": {
    "name": "Nightrail Engine",
@@ -1802,7 +1814,7 @@ window.GAME_DATA = {
     "engineer"
    ],
    "dropoff": true,
-   "hotkey": "H",
+   "hotkey": "C",
    "desc": "The civic heart of your settlement. Trains Engineers, receives resources and researches Pressure Mines. Fires a Signal Flare (F) anywhere: 8 s of sight and cloak detection in 7 tiles. Must stand 3 tiles clear of coal and vents.",
    "research": [
     "mines"
@@ -1938,7 +1950,7 @@ window.GAME_DATA = {
      150
     ],
     "time": 45,
-    "hotkey": "U",
+    "hotkey": "R",
     "slot": 10,
     "requiresAny": [
      "works"
@@ -2050,7 +2062,7 @@ window.GAME_DATA = {
    "requires": [
     "academy"
    ],
-   "hotkey": "M",
+   "hotkey": "R",
    "desc": "Shooting club for the finest shots in the regiment. Unlocks the Marksman at the Barracks.",
    "research": [
     "camo",
@@ -2100,7 +2112,7 @@ window.GAME_DATA = {
    "requires": [
     "barracks"
    ],
-   "hotkey": "O",
+   "hotkey": "W",
    "desc": "Tall stone lookout with a great telescope. Very long sight that sees over cliffs onto high ground, and detects invisible units. No weapons.",
    "detect": 12,
    "faction": "concord"
@@ -2117,7 +2129,7 @@ window.GAME_DATA = {
    "size": 1,
    "sight": 2,
    "requiresResearch": "mines",
-   "hotkey": "L",
+   "hotkey": "X",
    "dmg": 59.5,
    "splash": 1.4,
    "ap": "full",
@@ -2172,7 +2184,7 @@ window.GAME_DATA = {
    ],
    "dropoff": true,
    "bloom": 14,
-   "hotkey": "H",
+   "hotkey": "C",
    "desc": "The heart of a Court settlement: a great tree with the Wardens' hall grown into it. Grows Sprigs, spreads Bloom far around it, takes in Aetherium, and coal once it has grown Coal Roots.",
    "addon": {
     "name": "Grow Coal Roots",
@@ -2241,7 +2253,7 @@ window.GAME_DATA = {
    "size": 3,
    "sight": 9,
    "needsBloom": true,
-   "hotkey": "M",
+   "hotkey": "F",
    "requires": [
     "glade"
    ],
@@ -2340,7 +2352,7 @@ window.GAME_DATA = {
    "size": 3,
    "sight": 10,
    "needsBloom": true,
-   "hotkey": "Y",
+   "hotkey": "E",
    "requires": [
     "hollow"
    ],
@@ -2353,7 +2365,7 @@ window.GAME_DATA = {
      150
     ],
     "time": 60,
-    "hotkey": "U",
+    "hotkey": "R",
     "slot": 10,
     "requiresAny": [
      "sanctum"
@@ -2394,7 +2406,7 @@ window.GAME_DATA = {
    "size": 2,
    "sight": 9,
    "needsBloom": true,
-   "hotkey": "N",
+   "hotkey": "B",
    "dmg": 11,
    "range": 7,
    "cd": 0.8,
@@ -2440,7 +2452,7 @@ window.GAME_DATA = {
    "requires": [
     "aerodrome"
    ],
-   "hotkey": "K",
+   "hotkey": "Z",
    "desc": "Gantry and gas-works for the great airships. Required for Dreadnought Zeppelins.",
    "research": [
     "flakTurret"
@@ -2459,7 +2471,7 @@ window.GAME_DATA = {
    "size": 3,
    "sight": 9,
    "needsBloom": true,
-   "hotkey": "O",
+   "hotkey": "X",
    "requires": [
     "sanctum"
    ],
@@ -2546,10 +2558,10 @@ window.GAME_DATA = {
      350
     ],
     "time": 120,
-    "hotkey": "L",
+    "hotkey": "C",
     "desc": "Rivet on the armour, mount the guns and fire the boilers: after 2 minutes the Slipway rolls out the Landship (needs 8 free supply)."
    },
-   "desc": "Gantries and a launching cradle for a land battleship. Once built, Complete the Landship (L) to finish the hull; the Slipway then becomes the Landship. One Landship at a time; every player is warned when a Slipway is finished."
+   "desc": "Gantries and a launching cradle for a land battleship. Once built, Complete the Landship (C) to finish the hull; the Slipway then becomes the Landship. One Landship at a time; every player is warned when a Slipway is finished."
   },
   "spire": {
    "name": "Ancient Spire",
@@ -2769,7 +2781,7 @@ window.GAME_DATA = {
     150
    ],
    "time": 60,
-   "hotkey": "L",
+   "hotkey": "S",
    "effect": {
     "units": [
      "rifleman",
@@ -2840,7 +2852,7 @@ window.GAME_DATA = {
     "tag": "mech",
     "splashPct": 50
    },
-   "desc": "+50% splash radius for Ironclads, Siege Mortars and Dreadnoughts."
+   "desc": "+50% splash radius for Ironclads and Siege Mortars."
   },
   "mines": {
    "name": "Pressure Mines",
@@ -2849,7 +2861,7 @@ window.GAME_DATA = {
     100
    ],
    "time": 54,
-   "hotkey": "L",
+   "hotkey": "T",
    "effect": {},
    "desc": "Engineers can bury Landmines (B → L)."
   },
@@ -2938,7 +2950,7 @@ window.GAME_DATA = {
     75
    ],
    "time": 60,
-   "hotkey": "P",
+   "hotkey": "F",
    "effect": {
     "tag": "beast",
     "speedPct": 15
@@ -3059,12 +3071,12 @@ window.GAME_DATA = {
     125
    ],
    "time": 70,
-   "hotkey": "P",
+   "hotkey": "G",
    "requires": [
     "sanctum"
    ],
    "effect": {},
-   "desc": "Briar Archers: an archer that holds its fire for two shots' worth of time (twice its reload) looses an empowered arrow for 1.5x damage (a glowing arrow shows it is ready). The answer to machines: hit, step back out of reach, hit again."
+   "desc": "Briar Archers: an archer that holds its fire for two shots' worth of time (twice its reload) looses an empowered arrow for 1.5x damage from 2 tiles further off than her normal reach (a glowing arrow shows it is ready; normal arrows keep the normal reach). The answer to machines: hit, step back out of reach, hit again."
   },
   "venomGlands": {
    "name": "Venom Glands",
@@ -3154,7 +3166,7 @@ window.GAME_DATA = {
     125
    ],
    "time": 80,
-   "hotkey": "H",
+   "hotkey": "F",
    "requires": [
     "sanctum"
    ],
@@ -3162,10 +3174,10 @@ window.GAME_DATA = {
     "units": [
      "sentinel"
     ],
-    "hp": 15,
+    "hp": 25,
     "armor": 1
    },
-   "desc": "Thornspears: +15 maximum health and +1 armour."
+   "desc": "Thornspears: +25 maximum health and +1 armour."
   },
   "shadowdance": {
    "name": "Shadowdance",

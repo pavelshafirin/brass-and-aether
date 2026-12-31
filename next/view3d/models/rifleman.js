@@ -33,7 +33,7 @@ export const meta = {
   stride: IC.clips.jog.dist, speed: P0.speed, gaits: IC.gaits,
   clips: {
     ...IC.clips,
-    attack: { dur: H.clipInfo('attack', P0).dur, loop: true, fps: 30 },
+    attack: { dur: H.clipInfo('attack', P0).dur, loop: true, fps: 30, hit: H.clipInfo('attack', P0).ev || 0 },   // (the shot at the loop's start)
   },
 };
 const CLIP = { ...IC.map, attack: 'attack' };

@@ -110,10 +110,12 @@ select.lvl { font-family: inherit; font-size: 14px; padding: 4px 6px; border-rad
 #hud { position: absolute; left: 0; right: 0; bottom: 0; height: 200px; display: flex; gap: 0; padding: 0 0 0 0; pointer-events: none; }
 #hud > * { pointer-events: auto; }
 #mmWrap { flex: none; width: 202px; height: 200px; padding: 12px 12px 8px 10px; }   /* hud: the chart at x 10, y 12 (hud3d layout mm) */
-/* the 3D view's compass on the chart's top right corner (game.js compass): its needle points north as the view is
-   turned; a click sets the view back. Brass on the Concord's HUD, silver and leaf on the Court's */
+/* the 3D view's compass (game.js compass): its needle points north as the view is turned; a click sets the view back.
+   Brass on the Concord's HUD, silver and leaf on the Court's. [qa10] It stands above the chart, over its right end, in
+   the row of the idle-worker and army buttons (#quick: 10-50 px over the HUD): on the chart's corner it hid a piece of
+   the map (owner's note 134) */
 #mmWrap { position: relative; }
-#compass { position: absolute; right: 14px; top: 14px; width: 34px; height: 34px; padding: 0; border: 0; border-radius: 50%; background: none; cursor: pointer; filter: drop-shadow(0 1px 2px #000a); }
+#compass { position: absolute; right: 12px; top: -47px; width: 34px; height: 34px; padding: 0; border: 0; border-radius: 50%; background: none; cursor: pointer; filter: drop-shadow(0 1px 2px #000a); }
 #compass svg { width: 100%; height: 100%; display: block; }
 #compass .cp-ring { fill: #2a1d10; stroke: #c9a45a; stroke-width: 2; }
 #compass .cp-face { fill: #1b130bdd; stroke: #6b5128; stroke-width: 1; }
@@ -190,12 +192,16 @@ select.lvl { font-family: inherit; font-size: 14px; padding: 4px 6px; border-rad
 .menuPanel .vol input { flex: 1; padding: 0; }
 .menuPanel .vol { white-space: nowrap; }
 .menuPanel .vol button { min-width: 48px; padding: 3px 8px; }
+.menuPanel .vol.off { opacity: .5; }   /* [qa9] Sharpness while Smoothing is off */
 .small { font-size: 13px; }
 .row.center { justify-content: center; }
 #over .panel { text-align: center; width: auto; padding: 30px 50px; }
 #over .row { margin-bottom: 0; }
 #over h1 { font-family: "Cinzel"; font-size: 56px; margin: 0 0 20px; color: var(--brass-l); text-shadow: 0 3px 4px #000; }
 
+/* the pointer's readout (?cursorinfo, game.js PTR): top left, where nothing else is; never in the mouse's way */
+#ptrInfo { position: absolute; left: 6px; top: 6px; z-index: 60; pointer-events: none; white-space: pre; font: 12px/1.35 "Fira Sans", system-ui, sans-serif;
+  color: #e8dcc0; background: #000a; border: 1px solid #c39a4544; border-radius: 3px; padding: 4px 7px; }
 /* game-drawn cursor used while the real one is locked to the window */
 #vcursor { position: fixed; left: 0; top: 0; width: 26px; height: 26px; pointer-events: none; z-index: 1000; will-change: transform;
   background: no-repeat center/contain url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 26 26'%3E%3Cpath d='M2 2 L2 21 L7 16 L11 24 L14.5 22.5 L10.5 14.5 L18 14.5 Z' fill='%23ecd08a' stroke='%23241608' stroke-width='1.6' stroke-linejoin='round'/%3E%3Cpath d='M4 5.5 L4 16 L7 13' fill='none' stroke='%23fff6' stroke-width='1'/%3E%3C/svg%3E"); }

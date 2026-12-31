@@ -16,6 +16,7 @@
 // keeps a block of slots at its start that is rewritten every frame (put()): things that follow a unit or change
 // each frame (status marks, the Thornwall, auras) without a second draw call.
 import * as THREE from 'three';
+import { DECAL_ROWS } from './atlas.js';
 
 const TAU = Math.PI * 2;
 const rnd = Math.random;
@@ -311,7 +312,7 @@ export function makeParticles(shared, atlas, cap, frameSlots) {
 const DVS = /* glsl */`
 uniform float uTime; uniform vec3 uSun, uSunDir, uSky, uGnd;
 attribute vec4 d0, d1, d2, d3, d4, d5, d6;
-varying vec2 vUv; varying float vA, vFogDepth, vGlow; varying vec3 vCol, vGlowC, vLight; varying vec2 vQ;
+varying vec2 vUv; varying float vA, vFogDepth, vGlow; varying vec3 vCol, vGlowC, vLight; varying vec2 vQ, vWXZ;
 void main() {
   float age = uTime - d1.x;
   if (age < 0.0 || age >= d1.y) { gl_Position = vec4(0.0, 0.0, 2.0, 1.0); return; }
@@ -327,9 +328,10 @@ void main() {
   else { fu = u - 1.0; if (v < 1.0) { fv = v; hA = h10; hB = h20; hC = h11; hD = h21; } else { fv = v - 1.0; hA = h11; hB = h21; hC = h12; hD = h22; } }
   float h = mix(mix(hA, hB, fu), mix(hC, hD, fu), fv);
   vec3 wpos = vec3(d0.x + o.x, h + 0.025, d0.y - o.y);
+  // (the atlas: 4 tiles across, DECAL_ROWS down: fx/atlas.js paintDecals)
   float tile = d4.y, tx = mod(tile, 4.0), ty = floor(tile / 4.0 + 0.001);
-  vUv = vec2((tx + (q.x * 0.5 + 0.5) * 0.99 + 0.005) / 4.0, 1.0 - (ty + 1.0) / 4.0 + ((q.y * 0.5 + 0.5) * 0.99 + 0.005) / 4.0);
-  vQ = q;
+  vUv = vec2((tx + (q.x * 0.5 + 0.5) * 0.99 + 0.005) / 4.0, 1.0 - (ty + 1.0) / DECAL_ROWS + ((q.y * 0.5 + 0.5) * 0.99 + 0.005) / DECAL_ROWS);
+  vQ = q; vWXZ = wpos.xz;
   vA = d4.z * (d1.z > 0.0 ? smoothstep(0.0, d1.z, age) : 1.0) * (1.0 - smoothstep(d1.y - d1.w, d1.y, age));
   vGlow = d5.w * (d4.w > 0.0 ? exp(-age / d4.w) : 0.0) * (0.8 + 0.2 * sin(uTime * 7.0 + d0.x * 3.0) * sin(uTime * 4.3 + d0.y));
   vCol = d5.rgb; vGlowC = d6.rgb;
@@ -340,19 +342,36 @@ void main() {
 }`;
 const DFS = /* glsl */`
 uniform sampler2D uDecal; uniform vec3 uFogCol; uniform float uFogNear, uFogFar;
-varying vec2 vUv; varying float vA, vFogDepth, vGlow; varying vec3 vCol, vGlowC, vLight; varying vec2 vQ;
+varying vec2 vUv; varying float vA, vFogDepth, vGlow; varying vec3 vCol, vGlowC, vLight; varying vec2 vQ, vWXZ;
+#ifdef TRACK
+// tracks in the snow (their own mesh): faded out as the camera pulls back (uTrackK, from the zoom: fx.js), and where
+// the Court's Bloom has the ground (tBloom's eased presence, terrain.js / bloom.js) only a faint pressed trail in the
+// moss: the Bloom thaws the snow, so a snow print has no place there (painted in the snow's colour it stood out on the
+// moss as a pale blue smudge, the reverse of a hollow), but with no mark at all an army crossing the Bloom left none
+uniform sampler2D tBloom; uniform vec2 mapSize; uniform float uTrackK;
+#endif
 void main() {
   vec4 tx = texture2D(uDecal, vUv);
   float a = tx.a * vA * smoothstep(1.0, 0.94, max(abs(vQ.x), abs(vQ.y)));
+#ifdef TRACK
+  // on the Bloom the snow print gives way to a faint pressed trail: the moss laid flat where feet and wheels went, a
+  // darker green hollow only (no pushed-up rim, which on the moss read as a pale smudge), a third as strong
+  float bk = smoothstep(0.12, 0.55, texture2D(tBloom, vWXZ / mapSize).r);
+  a *= uTrackK * mix(1.0, 0.38 * smoothstep(0.5, 0.38, dot(tx.rgb, vec3(0.33))), bk);
+#endif
   float fog = smoothstep(uFogNear, uFogFar, vFogDepth);
   vec3 c = mix(tx.rgb * vCol * vLight, uFogCol, fog);
+#ifdef TRACK
+  c = mix(c, mix(vec3(0.018, 0.034, 0.014) * vLight, uFogCol, fog), bk);
+#endif
   float lum = dot(tx.rgb, vec3(0.33));
   vec3 g = vGlowC * vGlow * tx.a * smoothstep(0.25, 0.04, lum) * smoothstep(0.75, 0.05, length(vQ)) * (1.0 - fog);
   if (a < 0.003 && vGlow < 0.001) discard;
   gl_FragColor = vec4(c * a + g * vA, a);
 }`;
 
-export function makeDecals(shared, atlas, cap, heightAt) {
+// (track: the tracks' own mesh, { tBloom, mapSize, k } uniforms: see TRACK in DFS)
+export function makeDecals(shared, atlas, cap, heightAt, track = null) {
   const geo = new THREE.InstancedBufferGeometry();
   const G = 4, pos = [], idx = [];
   for (let j = 0; j <= G; j++) for (let i = 0; i <= G; i++) pos.push(i / G * 2 - 1, j / G * 2 - 1, 0);
@@ -363,13 +382,14 @@ export function makeDecals(shared, atlas, cap, heightAt) {
   for (let i = 0; i < 7; i++) { const a = new Float32Array(cap * 4), b = new THREE.InstancedBufferAttribute(a, 4); b.setUsage(THREE.DynamicDrawUsage); geo.setAttribute('d' + i, b); arr.push(a); att.push(b); }
   geo.instanceCount = 0;
   const mat = new THREE.ShaderMaterial({
-    uniforms: Object.assign({ uDecal: { value: atlas } }, shared), vertexShader: DVS, fragmentShader: DFS,
+    uniforms: Object.assign({ uDecal: { value: atlas } }, shared, track ? { tBloom: track.tBloom, mapSize: track.mapSize, uTrackK: track.k } : {}), vertexShader: DVS, fragmentShader: DFS,
+    defines: Object.assign({ DECAL_ROWS: DECAL_ROWS.toFixed(1) }, track ? { TRACK: 1 } : {}),
     transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -4,
     blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.OneMinusSrcAlphaFactor,
     blendSrcAlpha: THREE.ZeroFactor, blendDstAlpha: THREE.OneFactor,
   });
   const mesh = new THREE.Mesh(geo, mat);
-  mesh.frustumCulled = false; mesh.renderOrder = 5; mesh.userData.noAO = true; mesh.name = 'fx-decals';
+  mesh.frustumCulled = false; mesh.renderOrder = track ? 4 : 5; mesh.userData.noAO = true; mesh.name = track ? 'fx-tracks' : 'fx-decals';
   let born = 0, sent = 0;
   const AL = slots(0, cap, 64, () => shared.uTime.value);
   const [D0, D1, D2, D3, D4, D5, D6] = arr;

@@ -62,7 +62,7 @@ export const meta = {
   clips: {
     ...IC.clips,
     carry: { dur: info('run_carry').dur, loop: true, frames: 14, dist: H.stride('carry', P0) },
-    attack: { dur: info('attack').dur, loop: true, fps: 24 },
+    attack: { dur: info('attack').dur, loop: true, fps: 24, hit: info('attack').ev || 0 },   // (the wrench lands at the loop's start)
     work: { dur: info('work_build').dur, loop: true, fps: 24 },
     work_coal: { dur: info('work_coal').dur, loop: true, fps: 24 },
     work_build: { dur: info('work_build').dur, loop: true, fps: 24 },

@@ -827,7 +827,8 @@ export function makeScenery(stage, terrain, map, opt = {}) {
   // (where the theme has no flowers or ferns, a sparse scatter of small bushes; never the snow theme's drifts or ice)
   const bloomKinds = ['flowers', 'fern', 'mushrooms', 'flowers'].filter((k) => fits('undergrowth', k, theme));
   if (!bloomKinds.length) bloomKinds.push('bush');
-  const bloomK = bloomKinds[0] === 'bush' ? 0.06 : 0.16;
+  // (bushes, where the theme has nothing smaller: few, and on snow fewer still, where each is a dark speck on the white)
+  const bloomK = bloomKinds[0] === 'bush' ? (theme === 'snow' ? 0.035 : 0.06) : 0.16;
   let bloomArr = null, bloomAt = 0, bloomDirty = false, bloomCur = null, bloomPl = [];
   // a plant's size by its tile's presence: it starts once the tile is a third in, full by the time it is all there
   function growBloom(force) {
@@ -853,18 +854,19 @@ export function makeScenery(stage, terrain, map, opt = {}) {
       const px = x + 0.15 + hash(x, y, 72) * 0.7, pz = y + 0.15 + hash(y, x, 73) * 0.7, s = (bloomKinds[0] === 'bush' ? 0.35 : 0.45) + hash(x, y, 74) * 0.3;
       list.push({ kind: 'under', variant: ui(pick(bloomKinds, hash(x, y, 75))) * 4 + ((hash(x, y, 76) * 3) | 0), x: px, z: pz, y: heightAt(px, pz) - 0.02, rot: hash(x, y, 77) * 6.3, s, sy: s, sx: s, ti: y * w + x });
     }
-    // [n-fx] the fringe: along each side of a Bloom tile that faces open ground, a low row of small plants (toadstools
-    // and flowers, where the theme has them) a fifth to a third of a tile inside the edge, so the border reads as a
-    // living hem from the game camera rather than a line. Small, and not every side, so it is a fringe, not a hedge.
+    // [n-fx] the fringe: by a Bloom tile's side that faces open ground, now and then a small plant (toadstools and
+    // flowers, where the theme has them) somewhere in the outer part of the tile, so the rim the ground's shader draws
+    // (view3d/bloom.js) has a few plants in it. (Two to a side, each the same fifth of a tile in, they stood in rows
+    // along the tiles' sides: from the game camera a dotted line round the patch, an interface line, not growth.)
     const frK = bloomKinds.filter((k) => k !== 'bush' && k !== 'fern');
     if (frK.length) for (let y = 1; y < h - 1; y++) for (let x = 1; x < w - 1; x++) {
       const i = y * w + x;
       if (!bloomArr[i] || ter[i] !== GROUND || (opt.blocked && opt.blocked(x, y))) continue;
       for (const [dx, dy, sd] of [[1, 0, 1], [-1, 0, 2], [0, 1, 3], [0, -1, 4]]) {
         const j = i + dy * w + dx; if (bloomArr[j] || ter[j] !== GROUND) continue;
-        const n = hash(x, y, 80 + sd) < 0.55 ? 2 : 1;
+        const n = hash(x, y, 80 + sd) < 0.4 ? 1 : 0;
         for (let k = 0; k < n; k++) {
-          const t = (k + 0.2 + hash(x * 3 + k, y, 90 + sd) * 0.6) / n, inset = 0.2 + hash(x, y * 3 + k, 95 + sd) * 0.14;
+          const t = 0.15 + hash(x * 3 + k, y, 90 + sd) * 0.7, inset = 0.25 + hash(x, y * 3 + k, 95 + sd) * 0.55;
           const px = dx ? x + 0.5 + dx * (0.5 - inset) : x + t, pz = dy ? y + 0.5 + dy * (0.5 - inset) : y + t, s = 0.24 + hash(x + k, y, 99 + sd) * 0.14;
           list.push({ kind: 'under', variant: ui(pick(frK, hash(x + k, y, 101 + sd))) * 4 + ((hash(x, y + k, 102 + sd) * 3) | 0), x: px, z: pz, y: heightAt(px, pz) - 0.02, rot: hash(x, y, 103 + sd + k) * 6.3, s, sy: s * 0.8, sx: s, ti: i });
         }

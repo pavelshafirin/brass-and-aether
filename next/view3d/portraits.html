@@ -133,8 +133,12 @@ try {
     // flight from any angle a picture can take its wings are a thin dark line)
     const lander = !!(kind.clips.land && kind.clips.takeOff), FLY = meta.fly || 0, air = (!!d.air || FLY > 0) && !lander;
     // the clip: a flyer in flight, anything else at rest; a flyer's wings at their fullest of a few moments of the beat
-    const clip = air && kind.clips.fly ? 'fly' : 'idle', C = kind.clips[clip] || { dur: 1 };
-    const phases = air ? [0, 0.125, 0.25, 0.375, 0.5, 0.625, 0.75, 0.875] : [Math.min(0.99, 0.6 / (C.dur || 1))];
+    // (a kind may ask for its own moment and a closer crop, meta.portrait {clip, ph, zoom}: the Stinger Swarm, a cloud
+    // that reads as a grey scatter whole, is cropped to its dense core, the nearest insects
+    // large in front)
+    const PP = meta.portrait || {};
+    const clip = PP.clip && kind.clips[PP.clip] ? PP.clip : air && kind.clips.fly ? 'fly' : 'idle', C = kind.clips[clip] || { dur: 1 };
+    const phases = PP.ph !== undefined ? [PP.ph] : air ? [0, 0.125, 0.25, 0.375, 0.5, 0.625, 0.75, 0.875] : [Math.min(0.99, 0.6 / (C.dur || 1))];
     const bb = kind.bound.box, ctr = bb.getCenter(new THREE.Vector3()), size = kind.bound.size;
     const rad = Math.max(size.x, size.y, size.z) * 0.62 + 0.05;
     // the camera: the model's front toward the right of the picture; a building seen a little higher than a unit
@@ -197,7 +201,7 @@ try {
     const rmax = Math.max(...rowMass); let c0 = 0, c1 = bh - 1; while (rowMass[c0] < rmax * 0.25) c0++; while (rowMass[c1] < rmax * 0.25) c1--;
     const coreH = c1 - c0 + 1;
     for (const [A, n, fill, outline, tall] of [[AL, LPX, LFILL, false, TALL_L], [AS, SPX, SFILL, true, TALL_S]]) {
-      const win = bld ? bh : Math.round(Math.min(bh, Math.max(bw, coreH * tall))), side = Math.max(bw, win) / fill;
+      const win = bld ? bh : Math.round(Math.min(bh, Math.max(bw, coreH * tall))), side = Math.max(bw, win) / fill / (PP.zoom || 1);
       let top = y0;
       if (win < bh) top = y0 + Math.max(0, Math.min(bh - win, c0 - Math.round(win * 0.04)));
       const wcy = win < bh ? top + win / 2 : cy;

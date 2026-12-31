@@ -6,19 +6,22 @@
 // its guides, the piston rod into the cylinder; a fly-ball governor on the cylinder's back, a sight port in the
 // cylinder's flank over its core; a broken boiler drum lies almost wholly buried behind; two old lamp posts at the
 // front, a bare mast at the back. Pitted iron and verdigris, moss in the joints, vines up the pedestal.
-// Unheld it sits still: the wheel stopped, the governor's balls hanging, the lamps and port dead grey glass, a grey rag
-// furled on the mast. Held (variant `held`, clip `held`, as the Ancient Spire: actors.js INSTANCE gives the bit and the
+// Unheld it idles (the owner, 30 Dec: "relic engines are too dark, and too unnoticable"): pale weathered iron and bright
+// verdigris rather than near-black metal, so it stands off the ground by day; the flywheel turning over slowly (a turn in
+// twelve seconds, the rods and the governor with it), a thread of steam from the cylinder, and the old engine's own
+// amber light still in its lamps and behind the sight port, a warm point that reads at night; a grey rag furled on the
+// mast. (Amber is the minimap's mark for a relic nobody holds, game.js minimapBase.) Held (variant `held`, clip `held`, as the Ancient Spire: actors.js INSTANCE gives the bit and the
 // clip while the snapshot's extra.ctrl names a holder, and draws it in the holder's colour), the wheel turns, the
 // crosshead runs, the governor spins with its balls flung out, the lamps and the core burn in the holder's colour, a
 // pennant in that colour flies from the mast and motes rise from the port as it yields its tribute.
-// Clips: idle (unheld: still), held (loop, 4 s: two turns of the wheel, the pennant flying).
+// Clips: idle (unheld, loop, 12 s: one slow turn of the wheel), held (loop, 4 s: two turns of the wheel, the pennant flying).
 import * as C from '../parts/concord.js';
 
 export const meta = {
   id: 'relic', name: 'Relic Engine', kind: 'building', faction: 'neutral', class: 'building-small', size: 2,
   radius: 0.9, height: 1.8,
   clips: {
-    idle: { dur: 6, loop: true, fps: 8 },
+    idle: { dur: 12, loop: true, fps: 8 },
     held: { dur: 4, loop: true, fps: 20 },
   },
   variants: ['held'],
@@ -31,13 +34,13 @@ const MAST = [0.62, 0, -0.62];
 
 export function pose(P, clip, phase, o) {
   const B = P.B, held = clip === 'held', t = (o && o.t) || 0;
-  const a = held ? -phase * TAU * 2 : 0.6;                       // stopped with the crank a little past the top
+  const a = held ? -phase * TAU * 2 : 0.6 - phase * TAU;          // unheld: one slow turn a loop (12 s)
   B.wheel.rotation.z = a;
   const px = W[0] + CR * Math.cos(a), py = W[1] + CR * Math.sin(a), xh = px + Math.sqrt(LC * LC - (py - W[1]) ** 2);
   B.conrod.position.x = px; B.conrod.position.y = py; B.conrod.rotation.z = Math.atan2(W[1] - py, xh - px);
   B.xhead.position.x = xh;
-  B.gov.rotation.y = held ? phase * TAU * 6 : 0.4;
-  const f = held ? 0.95 : 0.15;
+  B.gov.rotation.y = held ? phase * TAU * 6 : phase * TAU * 2;
+  const f = held ? 0.95 : 0.3;
   B.govL.rotation.z = f; B.govR.rotation.z = -f;
   for (let i = 0; i < 3; i++) B['pen' + i].rotation.y = held ? 0.3 * Math.sin(phase * TAU * 3 - i * 0.9) * (1 + i * 0.4) : 0;
 }
@@ -45,16 +48,22 @@ export function pose(P, clip, phase, o) {
 export function build(K, { lod }) {
   const THREE = K.THREE, M = K.M, L0 = lod === 0, L2 = lod === 2, m = C.mats(K);
   const seg = (n, min = 4) => Math.max(min, Math.round(n * [1, 0.5, 0.28][lod]));
-  const iron = M.plate({ color: 0x4c4844, metal: 0.45, rough: 0.75 }), ironD = M.custom({ name: 'relic.iron', color: 0x34302c, metal: 0.5, rough: 0.7, layer: 'metal', bump: 0.8 });
-  const bronze = M.custom({ name: 'relic.bronze', color: 0x5f8a72, rough: 0.55, metal: 0.55, layer: 'metal', bump: 0.5 });
-  const bronzeD = M.custom({ name: 'relic.bronzeD', color: 0x3e5a48, rough: 0.6, metal: 0.5, layer: 'metal', bump: 0.5 });
-  const stone = M.stone({ color: 0x9c9482, rough: 0.95 }), stoneD = M.stone({ color: 0x77705f, rough: 1 });
-  const earth = M.custom({ name: 'relic.earth', color: 0x4a4034, rough: 1, metal: 0 }), turf = M.custom({ name: 'relic.turf', color: 0x44522e, rough: 1, metal: 0 });
-  const moss = M.custom({ name: 'relic.moss', color: 0x3a4824, rough: 1, metal: 0 }), vine = M.custom({ name: 'relic.vine', color: 0x2c3a1c, rough: 0.9, metal: 0 });
-  const dead = M.custom({ name: 'relic.dead', color: 0x50565a, rough: 0.25, metal: 0.3, grime: 0.4 }), rag = M.cloth(0x6e6a60);
+  // (pale: at 0x4c4844 iron and 0x5f8a72 bronze, half metal, the engine was a dark lump on any ground from the game's camera)
+  const iron = M.plate({ color: 0x8a847c, metal: 0.3, rough: 0.7 }), ironD = M.custom({ name: 'relic.iron', color: 0x625c55, metal: 0.35, rough: 0.65, layer: 'metal', bump: 0.8 });
+  const bronze = M.custom({ name: 'relic.bronze', color: 0x86c4a2, rough: 0.5, metal: 0.4, layer: 'metal', bump: 0.5 });
+  const bronzeD = M.custom({ name: 'relic.bronzeD', color: 0x5e9478, rough: 0.55, metal: 0.4, layer: 'metal', bump: 0.5 });
+  // (the paving round it is most of what the game's camera sees: M.stone's colour multiplies its texture, which is
+  // already mid grey, so the paving is near white here to read as pale worn flags rather than a dark octagon)
+  const stone = M.stone({ color: 0xf2eadb, rough: 0.95 }), stoneD = M.stone({ color: 0xe0d6c0, rough: 1 });
+  // (the mound covers most of it from above: at 0x4a4034 earth and 0x44522e turf it stayed a dark lump on snow and sand
+  // even with the metal lightened, so the spoil is a paler, drier earth)
+  const earth = M.custom({ name: 'relic.earth', color: 0x7a6a54, rough: 1, metal: 0 }), turf = M.custom({ name: 'relic.turf', color: 0x66763f, rough: 1, metal: 0 });
+  const moss = M.custom({ name: 'relic.moss', color: 0x56683a, rough: 1, metal: 0 }), vine = M.custom({ name: 'relic.vine', color: 0x2c3a1c, rough: 0.9, metal: 0 });
+  // (the lamps unheld: the engine's own amber, faint by day and a clear warm point by night)
+  const dead = M.custom({ name: 'relic.dead', color: 0x8a6a30, rough: 0.25, metal: 0.1, emissive: 0xffb040, glow: 0.35, night: 2.2, flat: true, grime: 0, ao: 0 }), rag = M.cloth(0x8a857a);
   const live = M.custom({ name: 'relic.live', color: 0xffffff, team: 0.8, rough: 0.1, emissive: 0xffffff, teamGlow: true, glow: 0.9, night: 2.8, flat: true, grime: 0, ao: 0 });
   const pen = M.cloth({ color: 0x8a8a8a, team: 1 });
-  const ember = M.custom({ name: 'relic.ember', color: 0x6a3a22, rough: 0.25, metal: 0.2, emissive: 0xff7a30, glow: 0.12, night: 1.4, grime: 0.3 });
+  const ember = M.custom({ name: 'relic.ember', color: 0x8a5a2a, rough: 0.25, metal: 0.1, emissive: 0xff9a38, glow: 0.6, night: 2.4, flat: true, grime: 0, ao: 0 });
   K.bone('base');
   K.bone('wheel', { pos: W });
   K.bone('conrod', { pos: [W[0] + CR, W[1], ZC] });
@@ -108,8 +117,8 @@ export function build(K, { lod }) {
   add(Bs, K.cyl(0.08, 0.08, 0.03, seg(12, 6)), bronze, { rot: [PI / 2, 0, 0], pos: [0.7, CY + 0.02, ZC + CYR - 0.005] });
   // (unheld, the core still smoulders behind the port: a low amber glow at night and a little of it spilled on the
   // cylinder and the bed, so the old engine keeps its shape in the dark instead of sinking into a black lump)
-  add(Bs, new THREE.CircleGeometry(0.06, seg(12, 6)), ember, { pos: [0.7, CY + 0.02, ZC + CYR + 0.012], unless: 'held' });
-  K.light({ bone: 'base', pos: [0.7, CY + 0.02, ZC + CYR + 0.12], color: 0xff8a3a, size: 0.9, day: 0, night: 0.45, flicker: 0.25, unless: 'held' });
+  add(Bs, new THREE.CircleGeometry(0.075, seg(12, 6)), ember, { pos: [0.7, CY + 0.02, ZC + CYR + 0.012], unless: 'held' });
+  K.light({ bone: 'base', pos: [0.7, CY + 0.02, ZC + CYR + 0.12], color: 0xff9a3a, size: 1.1, day: 0.12, night: 0.9, flicker: 0.2, unless: 'held' });
   add(Bs, new THREE.CircleGeometry(0.06, seg(12, 6)), live, { pos: [0.7, CY + 0.02, ZC + CYR + 0.012], variant: 'held' });
   // the mound: spoil heaped over the cylinder's far end and the bed, turf and moss on it
   // (domes, lumped by a little noise, so nothing reaches below the ground)
@@ -146,6 +155,7 @@ export function build(K, { lod }) {
     if (!L2) for (let i = 0; i < 4; i++) { const a = i / 4 * TAU + PI / 4; Bs.rod([x + Math.cos(a) * 0.065, h + 0.02, z + Math.sin(a) * 0.065], [x + Math.cos(a) * 0.02, h + 0.17, z + Math.sin(a) * 0.02], 0.005, bronzeD, { seg: 3 }); }
     add(Bs, K.cyl(0.001, 0.04, 0.05, seg(8, 4)), bronzeD, { pos: [x, h + 0.19, z] });
     K.light({ bone: 'base', pos: [x, h + 0.08, z], color: 0xffffff, team: true, size: 0.9, day: 0.15, night: 1, variant: 'held' });
+    K.light({ bone: 'base', pos: [x, h + 0.08, z], color: 0xffb048, size: 0.8, day: 0.08, night: 0.7, flicker: 0.12, unless: 'held' });
   }
   Bs.rod([MAST[0], 0, MAST[2]], [MAST[0], 1.66, MAST[2]], 0.02, ironD, { seg: 5 });
   add(Bs, K.ball(0.035, 6, 4), bronze, { pos: [MAST[0], 1.69, MAST[2]] });
@@ -154,4 +164,5 @@ export function build(K, { lod }) {
   K.light({ bone: 'base', pos: [0.7, CY + 0.02, ZC + CYR + 0.1], color: 0xffffff, team: true, size: 1.2, day: 0.2, night: 1, variant: 'held' });
   K.emit('motes', { bone: 'base', pos: [0.7, CY + 0.06, ZC + CYR + 0.05], rate: 4, life: 2.5, speed: 0.05, spread: 0.1, rise: 0.5, size: [0.03, 0.01], color: 0xffffff, team: true, alpha: 0.8, variant: 'held' });
   K.emit('steam', { bone: 'base', pos: [CYL[0] + 0.02, CY + 0.1, ZC], rate: 1.5, life: 1.2, size: [0.04, 0.15], variant: 'held' });
+  K.emit('steam', { bone: 'base', pos: [CYL[0] + 0.02, CY + 0.1, ZC], rate: 0.5, life: 1.6, size: [0.03, 0.12], unless: 'held' });
 }

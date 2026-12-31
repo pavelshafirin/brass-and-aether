@@ -5,6 +5,7 @@
 import * as K from '../../view3d_demo/kit.js';
 import { builder, frame } from './build.js';
 import { SITE, riverX, riverW, WATER_Y } from './layout.js';
+import { BRIDGE } from './plan.js';
 import { halfBelowHigh } from './layout.js';
 import { makeDeadland } from './deadland.js';
 const THREE = K.THREE, M = K.M, TAU = Math.PI * 2;
@@ -13,24 +14,30 @@ export function makeValley(ctx) {
   const { heightAt, glows, lamps, smoke } = ctx, B = builder(), group = new THREE.Group(), R = K.rng(23);
   const mat = { stone: M.stone({ color: 0x9a9284 }), stoneD: M.stone({ color: 0x7e776c }), wood: M.wood(), woodD: M.wood({ color: 0x4e3524 }), dark: M.darkIron(), brass: M.brass(),
     canvas: M.cloth(0xc8bc9c), canvasD: M.cloth(0x9a8e70), moss: M.moss(), red: M.paint(0x8a2a22, { rough: 0.6 }), white: M.paint(0xd8d4c8, { rough: 0.8, metal: 0 }),
+    // (the watch-stones are rough field stones, not dressed blocks: the ashlar layer read as brick pillars close up)
+    rock: M.moss({ color: 0x9a948a, rough: 0.95, bump: 6 }),   // (the demo kit's mottle and rough maps: weathered, no courses)
     gravel: new THREE.MeshStandardMaterial({ color: 0x7a7266, roughness: 1, map: K.tex('mottle', 2, 2), bumpMap: K.tex('rough', 2, 2), bumpScale: 3 }) };
 
-  // ---- the bridge: three segmental arches on two piers with cutwaters, a gravel deck between low parapets
-  const bz = SITE.bridge.z, x0 = -3.2, x1 = 15.2, deck = 1.5, wD = 2.6;
-  { const sh = new THREE.Shape([new THREE.Vector2(x0, -2.2), new THREE.Vector2(x1, -2.2), new THREE.Vector2(x1, deck), new THREE.Vector2(x0, deck)]);
-    const spans = [[0.4, 4.4], [5.4, 8.6], [9.6, 13.6]];
-    for (const [a, b] of spans) { const c = (a + b) / 2, r = (b - a) / 2, h = new THREE.Path(); h.moveTo(a, -2.2); h.lineTo(a, -0.4); h.absarc(c, -0.4, r, Math.PI, 0, true); h.lineTo(b, -2.2); h.lineTo(a, -2.2); sh.holes.push(h); }
-    const g = new THREE.ExtrudeGeometry(sh, { depth: wD, bevelEnabled: false, curveSegments: 18 }); g.translate(0, 0, -wD / 2);
-    B.geo(mat.stone, g, { p: [0, 0, bz], uv: 1.3 });
-    // voussoirs ringing each arch face, a string course, parapets with coping
-    for (const [a, b] of spans) { const c = (a + b) / 2, r = (b - a) / 2;
-      for (let k = 0; k <= 14; k++) { const an = Math.PI - k / 14 * Math.PI; for (const sz of [-1, 1]) B.box(mat.stoneD, 0.28, 0.4, 0.08, { p: [c + Math.cos(an) * (r + 0.18), -0.4 + Math.sin(an) * (r + 0.18), bz + sz * (wD / 2 + 0.02)], r: [0, 0, an - Math.PI / 2], uv: 1.3 }); } }
-    for (const sz of [-1, 1]) { B.box(mat.stoneD, x1 - x0 + 0.2, 0.12, 0.12, { p: [(x0 + x1) / 2, deck - 0.05, bz + sz * (wD / 2 + 0.03)] });
-      B.box(mat.stone, x1 - x0, 0.42, 0.22, { p: [(x0 + x1) / 2, deck + 0.21, bz + sz * (wD / 2 - 0.11)], uv: 1.3 });
-      B.box(mat.stoneD, x1 - x0 + 0.04, 0.07, 0.28, { p: [(x0 + x1) / 2, deck + 0.45, bz + sz * (wD / 2 - 0.11)] }); }
+  // ---- the old stone bridge on the High Street's axis: four arches on three piers with cutwaters; the river arch
+  // nearest the Court's bank is down (plan.js BRIDGE.gap), so the deck stops short at a broken edge on either side
+  const bz = SITE.bridge.z, x0 = BRIDGE.x0, x1 = BRIDGE.x1, deck = BRIDGE.deck, wD = 3.2, [gA, gB] = BRIDGE.gap;
+  { const spans = [[-6.4, -2.0], [-1.0, 3.6], [4.6, 9.2], [10.2, 14.8]], cy = (a, b) => deck - 0.5 - (b - a) / 2;
+    for (const [s0, s1] of [[x0, gA], [gB, x1]]) {
+      const sh = new THREE.Shape([new THREE.Vector2(s0, -2.4), new THREE.Vector2(s1, -2.4), new THREE.Vector2(s1, deck), new THREE.Vector2(s0, deck)]);
+      for (const [a, b] of spans) { if (a < s0 || b > s1) continue; const c = (a + b) / 2, r = (b - a) / 2, y = cy(a, b), h = new THREE.Path(); h.moveTo(a, -2.4); h.lineTo(a, y); h.absarc(c, y, r, Math.PI, 0, true); h.lineTo(b, -2.4); h.lineTo(a, -2.4); sh.holes.push(h); }
+      const g = new THREE.ExtrudeGeometry(sh, { depth: wD, bevelEnabled: false, curveSegments: 18 }); g.translate(0, 0, -wD / 2);
+      B.geo(mat.stone, g, { p: [0, 0, bz], uv: 1.3 });
+      // parapets with coping and a string course, along what stands
+      for (const sz of [-1, 1]) { B.box(mat.stoneD, s1 - s0 + 0.2, 0.12, 0.12, { p: [(s0 + s1) / 2, deck - 0.05, bz + sz * (wD / 2 + 0.03)] });
+        B.box(mat.stone, s1 - s0, 0.42, 0.22, { p: [(s0 + s1) / 2, deck + 0.21, bz + sz * (wD / 2 - 0.11)], uv: 1.3 });
+        B.box(mat.stoneD, s1 - s0 + 0.04, 0.07, 0.28, { p: [(s0 + s1) / 2, deck + 0.45, bz + sz * (wD / 2 - 0.11)] }); }
+      B.box(mat.gravel, s1 - s0, 0.04, wD - 0.44, { p: [(s0 + s1) / 2, deck + 0.02, bz] });
+    }
+    // voussoirs ringing each standing arch's faces
+    for (const [a, b] of spans) { if (a > gA - 0.1 && b < gB + 0.1) continue; const c = (a + b) / 2, r = (b - a) / 2, y = cy(a, b);
+      for (let k = 0; k <= 14; k++) { const an = Math.PI - k / 14 * Math.PI; for (const sz of [-1, 1]) B.box(mat.stoneD, 0.28, 0.4, 0.08, { p: [c + Math.cos(an) * (r + 0.18), y + Math.sin(an) * (r + 0.18), bz + sz * (wD / 2 + 0.02)], r: [0, 0, an - Math.PI / 2], uv: 1.3 }); } }
     // cutwaters on the upstream (north) side of the piers, pointed into the current
-    for (const px of [4.9, 9.1]) { B.geo(mat.stone, new THREE.CylinderGeometry(0.01, 0.75, 2.8, 4, 1), { p: [px, -0.8, bz - wD / 2 - 0.35], r: [0, Math.PI / 4, 0], s: [1, 1, 0.8], uv: 1.3 }); }
-    B.box(mat.gravel, x1 - x0, 0.04, wD - 0.44, { p: [(x0 + x1) / 2, deck + 0.02, bz] });
+    for (const px of [-1.5, 4.1, 9.7]) { B.geo(mat.stone, new THREE.CylinderGeometry(0.01, 0.75, 3.2, 4, 1), { p: [px, -0.8, bz - wD / 2 - 0.35], r: [0, Math.PI / 4, 0], s: [1, 1, 0.8], uv: 1.3 }); }
     // the sentry box at the Concord end, the waystone at the Court's
     const sb = frame(x0 - 1.4, heightAt(x0 - 1.4, bz + 2.1), bz + 2.1, Math.PI / 2);
     B.box(mat.wood, 0.75, 1.25, 0.75, { p: [0, 0.62, 0], m: sb, uv: [1, 1] }); B.box(new THREE.MeshStandardMaterial({ color: 0x0c0c0e, roughness: 1 }), 0.55, 0.95, 0.05, { p: [0, 0.6, 0.38], m: sb });
@@ -41,7 +48,7 @@ export function makeValley(ctx) {
     B.box(lamps.fey, 0.04, 0.9, 0.02, { p: [ws[0] - 0.13, wy + 0.85, ws[1] + 0.06], r: [0.04, 0.4, -0.05] });
     glows.add(ws[0] - 0.2, wy + 0.95, ws[1] + 0.1, 0x9dffc8, 1.0, 1);
     // gas lamps on the Concord's half of the bridge only: the border is where the lamps stop
-    for (const lx of [x0 + 0.6, 5.2]) for (const sz of [-1, 1]) { const ly = deck + 0.45, lz = bz + sz * (wD / 2 - 0.11);
+    for (const lx of [x0 + 0.6, gA - 1.2]) for (const sz of [-1, 1]) { const ly = deck + 0.45, lz = bz + sz * (wD / 2 - 0.11);
       B.cyl(mat.dark, 0.03, 0.04, 1.1, 8, { p: [lx, ly + 0.55, lz] }); B.cyl(lamps.gas, 0.07, 0.05, 0.14, 6, { p: [lx, ly + 1.17, lz] }); B.cyl(mat.dark, 0.01, 0.1, 0.06, 6, { p: [lx, ly + 1.27, lz] });
       glows.add(lx, ly + 1.18, lz, 0xffc070, 1.0, 0); }
   }
@@ -53,8 +60,8 @@ export function makeValley(ctx) {
     const g = K.box(0.55, h, 0.32, 0.1, 3), p = g.attributes.position, n = K.noise2(80 + i, 4);
     for (let k = 0; k < p.count; k++) { const px = p.getX(k), py = p.getY(k), pz = p.getZ(k), f = 0.85 + n(px * 4 + 3, py * 3 + pz * 4) * 0.3; p.setXYZ(k, px * f * (1 - (py / h + 0.5) * 0.2), py, pz * f); }
     g.computeVertexNormals();
-    if (fallen) B.geo(mat.stoneD, g, { p: [x, y + 0.15, z], r: [Math.PI / 2 - 0.1, a, 0] });
-    else B.geo(mat.stoneD, g, { p: [x, y + h / 2 - 0.15, z], r: [(R() - 0.5) * 0.18, a + Math.PI / 2, (R() - 0.5) * 0.18] });
+    if (fallen) B.geo(mat.rock, g, { p: [x, y + 0.15, z], r: [Math.PI / 2 - 0.1, a, 0] });
+    else B.geo(mat.rock, g, { p: [x, y + h / 2 - 0.15, z], r: [(R() - 0.5) * 0.18, a + Math.PI / 2, (R() - 0.5) * 0.18] });
   }
   // ---- the command post, facing north up the valley
   const post = frame(kn.x, ky, kn.z, Math.PI);
@@ -117,7 +124,7 @@ function mapTex() {
   g.fillStyle = '#2f6a3a'; for (const [x, z] of [[27, -14], [25.5, 16]]) { g.beginPath(); g.arc(X(x), Z(z), 10, 0, TAU); g.fill(); }
   g.strokeStyle = '#8a2a22'; g.lineWidth = 4; g.beginPath(); g.moveTo(X(-8), Z(30)); g.quadraticCurveTo(X(0), Z(10), X(10), Z(-2)); g.stroke();
   g.beginPath(); g.moveTo(X(10), Z(-2)); g.lineTo(X(5), Z(-2)); g.moveTo(X(10), Z(-2)); g.lineTo(X(9), Z(3)); g.stroke();
-  g.font = 'italic 28px serif'; g.fillStyle = '#2a2420'; g.fillText('Wealdmere Vale', X(-14), Z(56)); g.font = '20px serif'; g.fillText('Holloway Works', X(-56), Z(-20)); g.fillText('the Old Wood', X(26), Z(-40));
+  g.font = 'italic 28px serif'; g.fillStyle = '#2a2420'; g.font = '20px serif'; g.fillText('Holloway Works', X(-56), Z(-20)); g.fillText('the Old Wood', X(26), Z(-40));
   g.strokeStyle = '#2a2420'; g.lineWidth = 2; g.strokeRect(10, 10, 1004, 620);
   const t = new THREE.CanvasTexture(halfBelowHigh(c)); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 8; return t;
 }

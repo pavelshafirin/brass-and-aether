@@ -30,6 +30,7 @@ function withQuery(q, more) { q = q || ""; return more ? (q ? q + (q.endsWith("?
 async function startGame(o = {}) {
   const [w, h] = (o.size || "1440x900").split("x").map(Number);
   const b = await launch({ port: o.port || 9301, width: w, height: h });
+  if (o.preload) await b.preload(o.preload);      // (a module caller's script run before the page's own, as dev/film3d.js)
   // wait on conditions, not fixed times: a loaded machine can take seconds over each step
   const until = async (expr, what) => { for (let i = 0; i < 450; i++) { if (await b.eval(expr)) return; await b.wait(200); } throw new Error("timed out waiting for " + what); };
   if (o.launch) {

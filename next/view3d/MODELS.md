@@ -72,6 +72,8 @@ export function pose(P, clip, phase, o) {
 | `fly` | flyers: body centre above the ground, tiles (concord.md G.7); every flyer gets a ground shadow. The model's origin is drawn at that height, so its ground is `fly` below the origin: the bake's below-the-ground warning measures from there (at rest, and for every clip but `death` by its lowest bone pivot), and a flyer needs no `walk` clip. Clips may leave the flying height (a stoop, a fall): the culling sphere covers every clip's frames, so nothing more is needed. A flyer that lands (the Elder Dragon: clips `land` and `takeOff` both present) is a *lander*: its clips carry the body between the sky and the ground, so it is always placed at `fly` x its bake `scale` x its drawn scale (its feet then meet the ground in its ground clips, and it flies that much higher), and the engine reads ground or air from the snapshot (`fl` bit 23 landed, bit 29 held down): on the ground it plays `idle` / `walk` / its attack clip and never the flying `hit` flinch, dies with `deathLanded` if it has one; `land` / `takeOff` play over the simulation's transition (`ab.flight`) or as one-shots when roots drag it down or let go. Any other flyer held down by roots is eased to the ground until its lowest point touches, and back up. Dying, every flyer with a `death` clip is placed as a lander is (`fly` x `scale` x drawn scale), so a death clip that falls `fly` of the model's own units ends on the ground at any drawn scale, and the effects layer's `fall` does not drop it as well |
 | `attackClip` | `{ ground, air }`: the clip played for an attack by whether the target flies (a Roc: `{ ground: 'stoop', air: 'attack' }`). Chosen at each shot and kept until the next, so a long one-shot (a 3.5 s stoop) is not swapped halfway. The target counts as flying by the shot event's own end point (the drawn unit nearest it, when the event is this shot's), else by `e.aimAir` when the client sets it (a choice made with neither known is made again over the next few frames), else the `targetAir(e)` option of `makeActors`, else `e.aimH` over 1.5 tiles. Give the clip a `hit` phase (as `attack.hit`) to have its blow land on the shot; without one the clip starts at the shot |
 | `attackHold` | `true`: a continuous attack (the Flame Trooper's jet). While the shots keep coming (no further apart than the cooldown and 0.15 s; a pause longer than the cooldown and 0.4 s starts a new burst) the clip `attack_hold` (looping; else `attack`, wrapped) plays as one burst, moving or not, its phase running on from the burst's first shot (its `hit` on that shot) instead of restarting at each; after the last shot `ready` is held a second (standing), then the unit stands at ease |
+| `windSeg` | `{ w0, first }`: an attack clip that winds up at its end (see actors.js WIND_SEG): `w0` the phase where the wind-up starts (held between shots); `first` a clip of its own (with a `hit`) played for a wind-up begun from an idle, out of a fight (the Briar Archer's `drawIn`: up out of her crouch and drawing in one movement). |
+| `flinch` | `false`: the kind never plays its `hit` clip (the owner, 30 Dec: no animations on damage taken). Keep the clip baked if the kind has a `via`: they share a blend slot. |
 | `idleLong` | optional `[{ after, enter, loop, exit, blend, wake }]`: what a unit does when left alone (a beast that sits, lies down, sleeps). It is calm from the last time it moved, fired, cast, worked, had an order or was hit; each stage begins `after` s into the calm, times 0.8 .. 1.3 by the instance's seed so a pack settles one by one, and plays `enter` once, then its looping `loop` (in place of the idle). A stage without `enter` fades in over `blend` s (default 1). On any activity the stage's `exit` plays first (from where `enter` got to, if it was still sitting down), run through in 0.4 s when the unit is already walking (the simulation does not wait for it) and in 0.15 s when it is hit or fires; a stage without `exit` is left over a `wake` s crossfade (default 0.5), and an exit that does not begin from the loop's own pose fades in over it. The Dire Wolf: `[{ after: 20, enter: 'sitDown', loop: 'sit', exit: 'stand' }, { after: 60, loop: 'sleep', exit: 'stand', blend: 1.5, wake: 0.35 }]` (it stands up from its sleep too) |
 | `trackWidth` | tracked or wheeled units: tiles between the sides (for `trackL` / `trackR`) |
 | `treadRate` | tracked units: detail repeats per tile of belt, the `rep[1]` of their `M.tread` (default 1) |
@@ -284,6 +286,41 @@ plus the fields below where they apply.
 **Per-instance inputs.** The rigs take continuous per-instance inputs (`look`, `aimYaw`, `bank`, `climb`). Baked
 clips cannot carry these. Turn them with drivers instead (`meta.drivers` on the rig's bones, fed by channels), or
 bake a few values as separate clips.
+
+**Cloth on the humanoid rig: the cloak chain and the cape.** `parts/court_hunt.js` `hunterCape(F, o)` lays a cape or
+a mantle on a figure and skins it; `anim/humanoid.js` swings it.
+
+* The cloak hangs on two chains of three links each, `cloak_L1..3` and `cloak_R1..3`, made by `hunterCape` when the
+  kind's rig set has none. Each tick of a pose, `cloak()` hangs each link by gravity (a little with its parent), lets
+  the clip stream or sway it (`clothLag` in an action set: the cloak answering a jolt a beat late), then pushes it out
+  of capsules round the trunk, the hips, the thighs and the shins (`cloakColliders`, `cloakPush`; radii in `CLOAK_R`,
+  set so that the rest pose touches none), only up and back, never sideways through a leg, and lays a link that
+  would end under the ground along it (`floor`). A link keeps its parent's turn about its own line, so the two sides
+  stay one sheet when the chest turns.
+* The cape's weights (`wts` in `hunterCape`) are one smooth field: the chest at the collar and down the middle of the
+  back, the clavicles over the shoulders, the upper arm at the shoulder's point (`armRide`) and down a short mantle's
+  flap (`armFollow`), the chain link by link below the shoulder blades, and where the cloth lies on the skin an
+  average of the skin's own weights round the point. `weights: 'v8'` gives a cape the weights it had before that
+  field (the skin's weights under each vertex by a ray, two links of the chain): the Oracle's, Thornspear's and
+  Veilblade's capes are cut for those, and the smooth field put them inside the body more often.
+* `pin: [{ a, b, r }]`: capsules in the rest pose (the model's frame) for something strapped on over the cape, a quiver
+  or a pack. Under them the cloth keeps to the chest and does not swing through the strapped thing; it swings free from
+  their edges. The Archer pins her cloak under her quiver, its line taken from `BOW_QUIVER`.
+* Measure with `node dev/cloth3d.mjs --kinds a,b [--parts 1] [--edges clip@frame]` (cloth vertices inside the body
+  or under the ground, edges stretched past 1.35x, per clip and per part) and `node dev/joints3d.mjs` (joint angles
+  past what a body can do).
+* The war bow (`court_war.js warBow`: `length`, `nock`, `draw` and `flex`, how far the rig pulls the string and turns
+  the limbs at the full draw, so the string is made to leave the belly where it will then): measure the string against
+  the limbs with `node dev/bow3d.mjs` (every frame of every clip: string points on the target's side of a limb, past a
+  tip, how far it stays off the belly, how far the drawn string leaves the bow's plane; `--look out.jpg --at
+  clip@phase,... [--red 1]` draws the bow alone, whole and both tips close, without a browser).
+
+**The Archer's quiver and arrow** (`BOW_QUIVER` in `anim/humanoid.js`: `pos`, `rot` in the pack bone's frame, `len` of
+the quiver, `arrow` the arrow's length, `out` how far the arrows stand above its mouth; all times the prop scale). The
+model builds the quiver (`warQuiver`), its standing arrows and the cloak's `pin` from it, and the shot reaches into
+it: the string hand takes the next arrow by the shaft above the mouth, draws it out forward over the shoulder, turns
+it onto the line of the shot and lays it on the string (`bowShot`, timeline `BOW_T`). Change the quiver there and
+the model and the clip follow; keep `len + out` about `arrow`, or the arrows float in it or sink.
 
 **Imports.** A model imports only relative paths (`../kit.js`, `../anim/...`), never the bare `three`: models are
 also baked in workers, which have no import map. Use `K.THREE` for three.js.

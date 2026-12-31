@@ -1229,6 +1229,24 @@ const GLSL_FRAG_PARS = /* glsl */`
 precision highp sampler2DArray;
 uniform sampler2DArray uDetA, uDetB;
 uniform float uTime, uNight, uDebug, uLeafy, uUnit;
+#ifdef RIG_SEE
+// The last step of a see-through unit (role 'see', drawn premultiplied: blend One, OneMinusSrcAlpha), on the colour
+// as it goes out. Anything but a seen Veilblade (vt 0): its colour times its alpha, the plain blend it always had.
+// A seen Veilblade (vt 1; the owner's note 149: "make the details of the visible veilblade model more prominent ...
+// while keeping it somewhat transparent"): it is near-black wool, and a quarter of the ground laid over it lifted
+// its blacks to a mid grey on snow and to an olive smear on grass, so hood, folds and blade went to one pale ghost.
+// So: its own light and dark pulled apart a little (about a mid-dark pivot), its alpha raised where the picture
+// changes fast across it (an edge of the hood, a fold, the blade: what the eye reads detail from), and the ground
+// behind it kept at 0.65 of what plain blending would let through, dimmed like a smoked glass rather than laid over
+// the figure; broad cloth stays see-through, so it still reads as cloaked beside a solid unit.
+void rigSeeOut(inout vec4 c, float vt) {
+  if (vt < 0.5) { c.rgb *= c.a; return; }
+  float l = max(dot(c.rgb, vec3(0.2126, 0.7152, 0.0722)), 1e-4);
+  c.rgb *= pow(l / 0.25, 0.25);
+  c.a = clamp(c.a + 0.45 * smoothstep(0.01, 0.06, fwidth(sqrt(l))), 0.0, 1.0);
+  c.rgb *= c.a; c.a = 1.0 - (1.0 - c.a) * 0.65;
+}
+#endif
 uniform vec2 uDith; uniform float uMark, uBumpBand;
 varying vec2 vRigUv;
 varying vec4 vRigCol, vRigPbr, vRigInst;
@@ -1319,6 +1337,9 @@ function rigMaterial(kind, variant) {
   if (variant === 'ghost' || variant === 'ghostCut') { m.defines = variant === 'ghost' ? { RIG_BLEND: '', RIG_GHOST: '' } : { RIG_BLEND: '', RIG_GHOST: '', RIG_CUTOUT: '' }; m.depthFunc = THREE.LessEqualDepth; }
   // a see-through unit (batch role 'see': cloaked, or a body fading out), drawn the same way over its own depth pass
   if (variant === 'see' || variant === 'seeCut') { m.defines = variant === 'see' ? { RIG_BLEND: '', RIG_SEE: '' } : { RIG_BLEND: '', RIG_SEE: '', RIG_CUTOUT: '' }; m.depthFunc = THREE.LessEqualDepth; }
+  // (premultiplied by rigSeeOut, which also sets how much of what lies behind is kept: the same blend as before for
+  // anything but a seen Veilblade)
+  if (variant === 'see' || variant === 'seeCut') { m.blending = THREE.CustomBlending; m.blendSrc = THREE.OneFactor; m.blendDst = THREE.OneMinusSrcAlphaFactor; m.blendSrcAlpha = THREE.OneFactor; m.blendDstAlpha = THREE.OneMinusSrcAlphaFactor; }
   if (variant === 'cutout') { m.defines = { RIG_CUTOUT: '' }; cutoutMode(m); CUTOUTS.add(m); }
   if (variant === 'blend') m.defines = { RIG_BLEND: '' };
   if (inside) { m.defines = { RIG_INSIDE: '' }; m.shadowSide = THREE.BackSide; }   // (shadows cast as from a one-sided material: no new acne)
@@ -1408,9 +1429,14 @@ function rigMaterial(kind, variant) {
         #ifdef RIG_SEE
           // a see-through unit (role 'see'): opacity 0..1 is a body fading out, evenly (its alpha, set below); 2 + a is
           // a cloaked unit as its own side sees it: a cool glass of about a, lit at its outline (below)
-          float rigSee = vRigInst.x > 1.5 ? vRigInst.x - 2.0 : vRigInst.x, rigCloak = step(1.5, vRigInst.x);
+          // 4 + a a Veilblade seen (an enemy's a detector shows, or one uncloaked) and 6 + a its own side's cloaked
+          // one (actors.js): the seen Veilblade's look (rigVt, below and rigSeeOut), the own one cooled half as much
+          float rigSee = vRigInst.x - 2.0 * floor(vRigInst.x * 0.5);
+          float rigVt = step(3.5, vRigInst.x), rigCloak = step(1.5, vRigInst.x) * (1.0 - rigVt) + step(5.5, vRigInst.x);
           // (its own colours kept, only cooled a little: washed toward grey and halved, the team colour no longer read)
-          diffuseColor.rgb = mix(rigBase, rigBase * vec3(0.8, 0.88, 1.0), rigCloak);
+          diffuseColor.rgb = mix(rigBase, rigBase * vec3(0.8, 0.88, 1.0), rigCloak * (1.0 - 0.5 * rigVt));
+          // (a seen Veilblade's creases darker: the baked occlusion counts 0.6 more, so its folds hold under the glass)
+          diffuseColor.rgb *= mix(1.0, mix(1.0, vRigPbr.w, 0.6), rigVt);
           diffuseColor.a = rigSee;
         #endif
         #ifdef RIG_A2C
@@ -1463,12 +1489,24 @@ function rigMaterial(kind, variant) {
         #ifdef RIG_SEE
         // cloaked: a heat-haze shimmer drifts up through the body (soft bands of noise in its own space) and a cool
         // light runs round its outline, so the unit reads as a glassy figure and not as a faded or chequered one
-        if (rigCloak > 0.5) {
+        if (rigCloak > 0.5 && rigVt < 0.5) {
           float rigRim = pow(1.0 - abs(dot(normal, normalize(vViewPosition))), 2.0);
           float rigSh = smoothstep(0.35, 0.8, rigNoise(vRigPos * vec3(6.0, 3.5, 6.0) + vec3(0.0, -uTime * 1.6, uTime * 0.3)));
           diffuseColor.a = clamp(0.12 + rigSee * (0.5 + 0.5 * rigSh) + rigRim * 0.6, 0.0, 0.9);
           // (the light round its outline half in its team's colour: its own side tells whose it is at a glance)
           totalEmissiveRadiance = totalEmissiveRadiance * 0.6 + mix(vec3(0.5, 0.75, 1.0), vRigTeam * 1.3, 0.55) * (rigRim * 0.7 + rigSh * 0.05) * (0.6 + 0.4 * uNight);
+        }
+        // a seen Veilblade (either side's): its outline nearly solid, so the silhouette stays crisp, and thin bright
+        // bands drift up through it, a little clearer where they pass: "cloaked" told by that motion and by the ground
+        // through its broad cloth, not by greying the whole figure (the owner's own: its outline faintly in its colour)
+        if (rigVt > 0.5) {
+          float rigRe = 1.0 - abs(dot(normal, normalize(vViewPosition)));
+          diffuseColor.a = mix(diffuseColor.a, 1.0, 0.85 * smoothstep(0.35, 0.9, rigRe));
+          float rigSh = rigNoise(vRigPos * vec3(9.0, 4.0, 9.0) + vec3(0.0, -uTime * 1.3, uTime * 0.4));
+          float rigBand = smoothstep(0.55, 0.8, rigSh) * (1.0 - smoothstep(0.8, 0.95, rigSh));
+          totalEmissiveRadiance += mix(vec3(0.55, 0.75, 1.0), vRigTeam, 0.5 * rigCloak) * rigBand * 0.06 * (0.7 + 0.6 * uNight);
+          diffuseColor.a -= rigBand * 0.12;
+          totalEmissiveRadiance += vRigTeam * pow(rigRe, 3.0) * 0.12 * rigCloak;
         }
         #endif
         // the construction cut glows along its edge: on walls only (a floor or a ledge lying just under the cut is
@@ -1483,6 +1521,8 @@ function rigMaterial(kind, variant) {
           totalEmissiveRadiance += vec3(1.0, 0.62, 0.25) * 1.1 * smoothstep(0.035, 0.0, vRigInst.w - vRigPos.y) * (1.0 - smoothstep(0.5, 0.85, rigUp)) * (gl_FrontFacing ? 1.0 : 0.4);
         }
         #endif`)
+      // (after the tone mapping and the fog: the see-through step works on the colour as it goes out)
+      .replace('#include <dithering_fragment>', '#include <dithering_fragment>\n#ifdef RIG_SEE\n  rigSeeOut(gl_FragColor, rigVt);\n#endif')
       .replace('#include <aomap_fragment>', /* glsl */`
         { float ambientOcclusion = vRigPbr.w;
           reflectedLight.indirectDiffuse *= ambientOcclusion;

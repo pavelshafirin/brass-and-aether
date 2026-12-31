@@ -87,7 +87,9 @@ export function build(K, { lod, options = {} }) {
   // (matte: the wool's sheen caught the blue of the sky and from the game camera the black read as navy; and (30 Dec)
   // noRim: the engine's rim of the owner's colour on grazing surfaces (rig.js) turned it navy from above too)
   const black = K.M.custom({ name: 'vb.blackwool', color: 0x141416, layer: C.lay(K, 'cloth'), bump: 1.4, rough: 1, rep: [6, 6], sheen: 0, noRim: true }), deep = SC.wornDye(K, { shade: 0.28 }), slit = 0.05;
-  C.hunterCape(F, { len: 0.62, span: 142, off: 0.03, drop: 0.05, rag: 0.03, spread: 0.32, curve: 0.18, hang: 0.6, cols: 10, folds: 5, foldAmp: 0.013,
+  // ([archer10] on the weights it was cut for, court_hunt.js 'v8': on the smooth field it lay inside her more often,
+  // by dev/cloth3d.mjs)
+  C.hunterCape(F, { weights: 'v8', len: 0.62, span: 142, off: 0.03, drop: 0.05, rag: 0.03, spread: 0.32, curve: 0.18, hang: 0.6, cols: 10, folds: 5, foldAmp: 0.013,
     zones: [{ u0: -1, u1: -0.94, t0: 0, t1: 1, mat: team }, { u0: -0.94, u1: -slit, t0: 0, t1: 1, mat: black }, { u0: -slit, u1: slit, t0: 0, t1: 0.42, mat: black },
       { u0: slit, u1: 0.94, t0: 0, t1: 1, mat: black }, { u0: 0.94, u1: 1, t0: 0, t1: 1, mat: team }],
     lining: deep, cut: true, seed: 29 });

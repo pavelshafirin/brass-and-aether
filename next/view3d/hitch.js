@@ -50,7 +50,7 @@ export function wrap(fn, name) {
 function wrapIn(obj, key, name) { if (obj && typeof obj[key] === 'function') obj[key] = wrap(obj[key], name || key); }
 
 // ---- the game page's own functions (classic script globals)
-const PAGE = ['onMsg', 'snapIn', 'frame', 'frameScreen', 'drawMinimap', 'minimapBase', 'renderTop', 'renderPanel', 'renderGroups', 'renderQuick', 'renderCard',
+const PAGE = ['onMsg', 'snapIn', 'frame', 'frameWork', 'frameShow', 'frameScreen', 'drawMinimap', 'minimapBase', 'renderTop', 'renderPanel', 'renderGroups', 'renderQuick', 'renderCard',
   'onMouseMove', 'entAt', 'applyFog', 'handleEvent', 'sfxAt', 'showMsg', 'clockStep', 'walked', 'onSnap', 'computeFog', 'fogPictures', 'refreshBloom', 'decodeBloom',
   'startGame', 'paintTerrain', 'terrainWorker', 'hudTheme', 'coopStart', 'computeBlocked'];
 function wrapPage() {
@@ -164,7 +164,7 @@ export function attach(s) {
     [s.terrain, ['setBloom', 'setWear', 'bloomTick', 'setBloomSources'], 'v3.terrain.'], [s.fog, ['update'], 'v3.fog.'],
   ]) if (o) for (const k of ks) wrapIn(o, k, p + k);
 }
-export function attachV3(V3) { for (const k of ['frame', 'event', 'pickEnt', 'fields', 'toWorld']) wrapIn(V3, k, 'v3.' + k); }
+export function attachV3(V3) { for (const k of ['frame', 'frameA', 'frameB', 'event', 'pickEnt', 'fields', 'toWorld']) wrapIn(V3, k, 'v3.' + k); }
 // (for dev/hitch3d.js --stress: a quality step forced from outside)
 export function setTier(name) { if (S && S.stage) { S.stage.setTier(name); return S.stage.tierName; } return null; }
 export function modules(m) { gpuMem = m.gpuMemory; RIGm = m.RIG; bakeryM = m.bakery; }

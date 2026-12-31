@@ -52,7 +52,8 @@ warm.close = () => { if (warm.w) warm.w.postMessage({ close: 1 }); warm.w = null
 const bg = document.createElement('div'); bg.className = 'stillbg boot'; document.body.prepend(bg);
 { const veil = document.querySelector('.loading'), kept = veil && veil.style.backgroundImage;
   bg.style.backgroundImage = kept && kept.startsWith('url("data:') ? kept : `url(stills/home-${hourNow()}.webp), url(stills/home.jpg)`; }
-const stillFor = (p, side) => `url(stills/${['skirmish', 'online', 'codex'].includes(p) ? `${p}-${side}` : p}.jpg)`;
+// (Multiplayer and Settings stay on the home view, plan.js STOPS: their still is the home's)
+const stillFor = (p, side) => `url(stills/${p === 'online' || p === 'settings' ? 'home' : ['skirmish', 'codex'].includes(p) ? `${p}-${side}` : p}.jpg)`;
 
 const [DATA, MAPS] = await Promise.all([fetch('../../data.json').then((r) => r.json()), fetch('maps.json').then((r) => r.json())]);
 mark('data');

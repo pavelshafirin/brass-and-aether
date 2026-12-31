@@ -69,7 +69,11 @@ export function build(K, { lod, options = {} }) {
   // a short hard mantle of dark hide over the shoulders and back (not a cloak: the Archer's is the long one); [court7]
   // brought round over the fronts of both shoulders (the owner wants capes over the shoulders), the hem rising steeply
   // to the front edges so it opens at the chest where his armour shows
-  C.hunterCape(F, { len: 0.17, span: 176, spread: 0.08, hang: 0.3, rag: 0.02, cols: 9, folds: 3, foldAmp: 0.004, zones: [{ u0: -1, u1: 1, t0: 0, t1: 1, mat: HM.hide(0x2c2a22) }], lining: HM.wool(0x24221c), seed: 9, curve: 0.62, cleanFront: true });
+  // ([archer8] 30 Dec, the owner: "the cape is still on the sides of their shoulders": closed round the base of the neck at
+  // the throat and parting below it, court_hunt.js hunterCape's vee, so it lies over the tops of the shoulders)
+  // ([archer10] on the weights it was cut for, court_hunt.js 'v8': on the smooth field it lay inside him more often,
+  // by dev/cloth3d.mjs)
+  if (options.cape !== 'none') C.hunterCape(F, { weights: 'v8', len: 0.17, span: 180, vee: 0.5, off: 0.002, hug: 0.008, armOut: -0.01, armFollow: 0.8, spread: 0.03, hang: 0.3, rag: 0.02, cols: 9, folds: 3, foldAmp: 0.004, zones: [{ u0: -1, u1: 1, t0: 0, t1: 1, mat: HM.hide(0x2c2a22) }], lining: HM.wool(0x24221c), seed: 9, curve: 0.62, cleanFront: true });
   C.beltKit(F, { y: belt, pouches: 1 });
   // (LOD 0) a hardened bracer on the glaive arm, and a vine of moonsilver engraved down the crescent's dark core
   W.bracer(K, FG, { bone: 'farm_R', t0: 0.38, t1: 0.9 });

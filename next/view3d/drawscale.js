@@ -11,12 +11,17 @@
 export const CLASS_SCALE = { small: 1.5, medium: 1.1, capital: 1.15 };
 
 // kinds that are not what their class (below) would make them
-export const KIND_SCALE = { spider: 1.3, ironclad: 0.9, spitter: 1.3, wolf: 0.9, roc: 1.3, glimmerwing: 1.3, duskowl: 1.6, swarm: 1.4 };
+export const KIND_SCALE = { spider: 1.3, ironclad: 0.9, spitter: 1.3, wolf: 0.9, roc: 1.3, glimmerwing: 1.3, duskowl: 1.6, swarm: 1.7, dragon: 0.85 };
 // (the Spitter: a pony's bulk; at 1.1 it read as a big dog. The Wolf: its sculpted body is long; at 1.5 a pack of eight
 // was eight horses, at 0.9 eight keep to their rings. The Court's flyers: at 1.1 they were specks beside the Dragon and
 // the Dreadnought, and the hornets of the Swarm barely showed. The Dusk Owl, 30 Dec, the owner: "make the owl bigger": at
 // 1.6 it spans about 2.6 tiles, the largest of the Court's flyers after the Dragon, a carrier of troops a size above the
-// Roc; its radius in the data, 0.7, is unchanged, so its drawing outgrows its ring and its collision.)
+// Roc; its radius in the data, 0.7, is unchanged, so its drawing outgrows its ring and its collision. The Elder Dragon,
+// 31 Dec: the Stinger Swarm's new small wasps were too faint to find at game zoom at 1.4; at 1.7 each is about 0.16 tile,
+// still far under the old hornets' 0.44 (the owner: "way to big ... small silluets or even dots (if it portreys it well)")
+// 30 Dec, the owner: "dragon a bit smaller", then "even smaller dragon": 0.85 instead of the capital class's 1.15, 26%
+// smaller, judged beside the Landship, a Heartgrove and a line of Archers: still the Court's boss and the biggest flier
+// but the Dreadnought, no longer a blanket over the units under it.)
 
 const MEDIUM = new Set(['walker', 'mortar', 'gyro', 'balloon', 'dropship', 'boar', 'spitter', 'duskowl', 'glimmerwing', 'swarm', 'roc', 'thornweaver', 'courier']);
 const CAPITAL = new Set(['dreadnought', 'landship', 'behemoth', 'dragon', 'colossus']);

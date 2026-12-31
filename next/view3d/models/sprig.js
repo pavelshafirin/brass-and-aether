@@ -58,7 +58,7 @@ export const meta = {
     idle: { dur: 5, loop: true, fps: 6 },
     walk: { dur: 0.5, loop: true, frames: 8, dist: 1.0 },
     carry: { dur: 0.5, loop: true, frames: 8, dist: 1.0 },
-    attack: { dur: 1.3, loop: true, fps: 12 },
+    attack: { dur: 1.3, loop: true, fps: 12, hit: 0.29 },   // (the hook's cut, between 0.25 and 0.31 below)
     work: { dur: 1.2, loop: true, fps: 10 },
     work_coal: { dur: 1.0, loop: true, fps: 12 },
     work_aether: { dur: 2.0, loop: true, fps: 6 },

@@ -7,6 +7,8 @@
 import * as THREE from 'three';
 import { WIND } from '../../view3d_demo/kit.js';
 import { HEAPS, PONDS, TIMBER } from './layout.js';
+import { CRATERS, GRID } from './plan.js';
+import { blobGeo } from './country.js';
 const TAU = Math.PI * 2;
 function rnd(seed) { let a = seed >>> 0; return () => { a = (a + 0x6D2B79F5) | 0; let t = Math.imul(a ^ (a >>> 15), 1 | a); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }; }
 
@@ -19,8 +21,10 @@ export function makeDeadland(ctx) {
   const RAILS = [];
   { const pos = [], col = [], idx = []; let base = 0;
     const cShale = new THREE.Color(0x4a4743), cBurnt = new THREE.Color(0x6a4632), cSlag = new THREE.Color(0x232120), cAsh = new THREE.Color(0x9a958a), cRust = new THREE.Color(0x6e4428), c = new THREE.Color();
-    HEAPS.forEach(([hx, hz, hr, hh], hi) => {
-      const NR = 26, NA = 72, seed = R() * 100, yaw = R() * TAU, along = hr > 5.5 ? 1.3 + R() * 0.3 : 1.05 + R() * 0.15, top = 0.22 + R() * 0.08;
+    HEAPS.forEach(([hx, hz, hr0, hh0], hi) => {
+      // (long and narrow, run out away from the works' yard along the line the tubs come up: seen across the valley a
+      // round heap read as a cone, a volcano)
+      const hr = hr0 * 0.68, hh = hh0 * 0.8, NR = 26, NA = 72, seed = R() * 100, yaw = Math.atan2(hz + 55, hx + 50) + Math.PI + (R() - 0.5) * 0.5, along = 2.2 + R() * 0.5, top = 0.34 + R() * 0.1;
       const lobes = [...Array(4)].map(() => [R() * TAU, 0.15 + R() * 0.2, 0.3 + R() * 0.4]);
       // (built up from the lowest ground under it: a heap at the cutting's edge stood on its middle's height and hung out
       // over the drop as a thin shell)
@@ -51,8 +55,41 @@ export function makeDeadland(ctx) {
       base += (NR + 1) * NA;
       // the tip rail: up the long end's slope from the foot to the crown's far edge, for the bigger heaps
       // (the heap's surface along the rail, from the same shape: the track lies on it)
-      if (hr > 5.5) RAILS.push({ hx, hz, hh, yaw, g0, len: hr * reach(yaw), top, surf: (d) => Math.max(H(hx + Math.cos(yaw) * d, hz + Math.sin(yaw) * d), g0) + hh * profile(Math.abs(d) / (hr * reach(yaw))) });
+      if (hr0 > 4.5) RAILS.push({ hx, hz, hh, yaw, g0, len: hr * reach(yaw), top, surf: (d) => Math.max(H(hx + Math.cos(yaw) * d, hz + Math.sin(yaw) * d), g0) + hh * profile(Math.abs(d) / (hr * reach(yaw))) });
     });
+    // ---- the shell craters on the flats (plan.js CRATERS: the ground holds their bowls): the lip of earth thrown up
+    // round each (a hand's height on a yard-wide crater: a big lip read as a toy's ring), highest just outside the bowl and ragged, more of it on the side away from the river the shells came
+    // over, dark damp earth down its inner face, the churned spoil fading into the flats, and clods of it flung out
+    // round (painted on the ground they read as flat dark ovals). Built into the tips' mesh: no draw call of its own.
+    { const RC = rnd(1917), CLOD = blobGeo(17), c2 = new THREE.Color();
+      const cIn = new THREE.Color(0x16130f), cMid = new THREE.Color(0x2b2723), cLip = new THREE.Color(0x45403a), cOut = new THREE.Color(0x3b3833);
+      // (the ground mesh is a grid of 0.75 tiles on High, coarser below, too coarse for a bowl a yard or two across: the
+      // crater is its own surface, never under the ground's: each point at least a hair over the ground mesh as it is drawn)
+      const step = ctx.low ? 1.5 : ctx.q === 'medium' ? 1.0 : 0.75, gH = (i, j) => H(GRID.X0 + i * step, GRID.Z0 + j * step);
+      const drawn = (x, z) => { const u = (x - GRID.X0) / step, v = (z - GRID.Z0) / step, i = Math.floor(u), j = Math.floor(v), fx = u - i, fz = v - j;
+        return fx + fz <= 1 ? gH(i, j) + (gH(i + 1, j) - gH(i, j)) * fx + (gH(i, j + 1) - gH(i, j)) * fz : gH(i + 1, j + 1) + (gH(i, j + 1) - gH(i + 1, j + 1)) * (1 - fx) + (gH(i + 1, j) - gH(i + 1, j + 1)) * (1 - fz); };
+      const UA = [0, 0.2, 0.4, 0.6, 0.8, 0.95, 1.08, 1.22, 1.38, 1.55], NA = 24;
+      CRATERS.forEach(([cx, cz, r], ci) => { const wet = (ci * 0.618) % 1 < 0.42, U = wet ? UA.filter((u) => u >= 0.3) : UA, b0 = pos.length / 3, ph = [RC() * TAU, RC() * TAU, RC() * TAU];
+        let G0 = 0; for (let k = 0; k < 12; k++) G0 += H(cx + Math.cos(k / 12 * TAU) * r * 1.7, cz + Math.sin(k / 12 * TAU) * r * 1.7) / 12;
+        const D = Math.min(0.32, 0.22 * r), L = 0.065 * r;
+        for (let i = 0; i < U.length; i++) for (let j = 0; j < NA; j++) { const a = j / NA * TAU, u = U[i], w = 1 + 0.09 * Math.sin(a * 3 + ph[0]) + 0.06 * Math.sin(a * 5 + ph[1]);
+          // (more of the lip on the side away from the river, where the shells came from)
+          const far = 1 + 0.35 * Math.max(0, -Math.cos(a)), rr = r * u * (u > 1 ? 1 + (far - 1) * 0.5 : 1) * w, x = cx + Math.cos(a) * rr, z = cz + Math.sin(a) * rr;
+          const rag = 0.75 + 0.5 * (0.5 + 0.5 * Math.sin(a * 7 + ph[2]) * Math.sin(a * 2 + ph[0]));
+          // (the bowl from the ground's mean level round it, the lip and the spoil from the ground under them: on a slope a lip
+          // built on the mean stood off the falling side as a wall)
+          const base = G0 + (drawn(x, z) - G0) * Math.min(1, Math.max(0, (u - 0.85) / 0.6));
+          let y = u < 0.95 ? G0 - D * (1 - (u / 0.95) ** 2) : base + L * far * rag * Math.sin(Math.PI * Math.min(1, (u - 0.95) / 0.6)) ** 0.8;
+          y = i === U.length - 1 ? drawn(x, z) - 0.03 : Math.max(y, drawn(x, z) + 0.015);
+          pos.push(x, y, z);
+          c2.copy(u < 0.5 ? cIn.clone().lerp(cMid, u / 0.5) : u < 1.05 ? cMid.clone().lerp(cLip, (u - 0.5) / 0.55) : cLip.clone().lerp(cOut, (u - 1.05) / 0.5)).multiplyScalar(0.75 + RC() * 0.5); col.push(c2.r, c2.g, c2.b); }
+        for (let i = 0; i < U.length - 1; i++) for (let j = 0; j < NA; j++) { const a = b0 + i * NA + j, b = b0 + i * NA + (j + 1) % NA, c = a + NA, d = b + NA; idx.push(a, b, c, b, d, c); }
+        // the clods: lumps of earth and broken stone thrown out round it
+        for (let k = 0; k < 6 + (r * 4 | 0); k++) { const a = RC() * TAU, rr = r * (1.2 + RC() * RC() * 1.5) * (1 + 0.35 * Math.max(0, -Math.cos(a))), x = cx + Math.cos(a) * rr, z = cz + Math.sin(a) * rr, s = 0.04 + RC() * 0.07, y = Math.max(H(x, z), drawn(x, z)) + s * 0.2;
+          const l0 = pos.length / 3, lp = CLOD.attributes.position; c2.copy(RC() < 0.3 ? new THREE.Color(0x58534c) : cLip).multiplyScalar(0.7 + RC() * 0.4);
+          const sx = s * (0.8 + RC() * 0.5), sy = s * (0.45 + RC() * 0.3), sz = s * (0.8 + RC() * 0.5);
+          for (let q = 0; q < lp.count; q++) { pos.push(x + lp.getX(q) * sx, y + lp.getY(q) * sy, z + lp.getZ(q) * sz); col.push(c2.r, c2.g, c2.b); }
+          for (const q of CLOD.index.array) idx.push(l0 + q); } }); }
     const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3)); g.setIndex(idx); g.computeVertexNormals();
     // (a grit texture in the colour: lumps of clinker and ash, through the vertex colours)
     const cv = document.createElement('canvas'); cv.width = cv.height = 256; const q = cv.getContext('2d'), Rq = rnd(9);

@@ -8,6 +8,7 @@
 import * as THREE from 'three';
 import { riverX, riverW, crestX, SITE, COURT_GLADES, STAGES, HEAPS, PONDS, COURT_VIEW_OPEN } from './layout.js';
 import { CARRIAGE, PAVE, CROSS } from './streets.js';
+import { offsetLine, CRATERS } from './plan.js';
 
 export const GX0 = -114, GX1 = 58, GZ0 = -120, GZ1 = 92, GRES = 4;
 export function makeGroundTex() {
@@ -86,7 +87,10 @@ export function makeGroundTex() {
       c = vec4(col, clamp(h, 0.0, 1.0));`),
     // cinder and black grit round the works, bare dark earth under the old trees
     cinder: T(`float b = pn(uv * 160.0, 160.0), d = pf(uv, 32.0, 3); float lump = sm(0.7, 0.8, b);
-      c = vec4(vec3(0.13, 0.12, 0.12) * (0.7 + d * 0.5) + vec3(0.12, 0.08, 0.05) * lump * 0.5, d * 0.5 + lump * 0.5);`),
+      // (slag grit and ash, a dark grey but never black: by day under a low sun it read as a black mat, 30 Dec;
+      // rusty clinker lumps in it, and pale ash in flecks where it has dried)
+      float ash = sm(0.82, 0.9, pn(uv * 90.0 + 7.0, 90.0));
+      c = vec4(vec3(0.25, 0.235, 0.22) * (0.7 + d * 0.5) + vec3(0.16, 0.09, 0.05) * lump * 0.6 + vec3(0.18) * ash, d * 0.5 + lump * 0.5);`),
   };
 }
 
@@ -112,47 +116,92 @@ export function paintGround(M, { city, giants, rng, PATHS }) {
   const line = (g, pts, wd, a = 1) => { g.globalAlpha = a; g.lineWidth = wd; g.beginPath(); pts.forEach((p, i) => { const x = p.x ?? p[0], z = p.z ?? p[1]; i ? g.lineTo(x, z) : g.moveTo(x, z); }); g.stroke(); g.globalAlpha = 1; };
   const rect = (g, x, z, yaw, x0, x1, z0, z1) => { g.save(); g.translate(x, z); g.rotate(-yaw); g.fillRect(x0, z0, x1 - x0, z1 - z0); g.restore(); };
   const disc = (g, x, z, r, a = 1) => { g.globalAlpha = a; g.beginPath(); g.arc(x, z, r, 0, Math.PI * 2); g.fill(); g.globalAlpha = 1; };
-  // the town: cobbles only in the carriageways, flags on the pavements; behind each row its paved yard, then the
-  // bank down to the lane between the streets (grass and the lane's trodden earth). A row paints its pavement and the
-  // whole width of the street in front of it, so a street with houses on one side only is still a whole street.
-  for (const inst of city.rows.concat(city.works.filter((w) => w.street))) {
+  // the town: the network of plan.js painted as it is laid: flags on the pavements, cobbles in the carriageways (setts
+  // in the back lanes, trodden earth on the roads and tracks, a worn path through the wood), drawn widest first so each
+  // junction's carriageway runs through the pavements of the street it meets
+  const P = PATHS.plan, pl = (r) => r.d.p;
+  for (const r of P.roads) if (r.pave) { flag.globalAlpha = 1; flag.lineCap = 'butt'; line(flag, pl(r), 2 * r.pw); flag.lineCap = 'round'; }
+  for (const r of P.roads) {
+    if (r.kind === 'main' || r.kind === 'street') { blur(cob, 0.1); line(cob, pl(r), 2 * r.hw + 0.1); blur(cob, 0); flag.globalCompositeOperation = 'destination-out'; line(flag, pl(r), 2 * r.hw); flag.globalCompositeOperation = 'source-over'; }
+    else if (r.kind === 'lane') { blur(sett, 0.15); line(sett, pl(r), 2 * r.hw, 0.9); blur(sett, 0); blur(mud, 0.3); line(mud, pl(r), 0.5, 0.5); blur(mud, 0); }
+    else if (r.kind === 'road' || r.kind === 'track') { blur(mud, 0.25); line(mud, pl(r), 2 * r.hw, 0.9); blur(mud, 0); blur(wet, 0.1); for (const o of [-0.5, 0.5]) line(wet, offsetLine(r.pts, o, 1), 0.18, 0.35); blur(wet, 0); }
+    else if (r.kind === 'path') { blur(mud, 0.35); line(mud, pl(r), 2 * r.hw, 0.6); blur(mud, 0); }
+  }
+  // (a random sequence of its own for the wear, so the draws after it (the allotments' places) are unchanged)
+  const RW = (() => { let q = 918273; return () => (q = (Math.imul(q, 1664525) + 1013904223) >>> 0) / 4294967296; })();
+  // the wear of traffic on the cobbled streets (late-Victorian town streets were never clean stone): two pairs of wheel
+  // tracks, one to a side of the way, dark and polished where the iron tyres run, a dirtier line between each pair where
+  // the horses walk, and the gutters along both kerbs damp, with water lying in the low places now and then. Each
+  // painted in short lengths of its own strength, so no track reads as a ruled line.
+  { const broken = (g, pts, wd, a0, a1, step = 1.4) => { for (let i = 0; i < pts.length - 1; i++) { if (RW() < 0.12) continue; line(g, [pts[i], pts[i + 1]], wd * (0.8 + RW() * 0.4), a0 + RW() * (a1 - a0)); } g.globalAlpha = 1; };
+    for (const r of P.roads) { if (r.kind !== 'main' && r.kind !== 'street') continue; const hw = r.hw;
+      blur(damp, 0.08);
+      for (const sd of [-1, 1]) { for (const o of [hw * 0.5 - 0.32, hw * 0.5 + 0.32]) broken(damp, offsetLine(r.pts, sd * o, 1.2), 0.2, 0.22, 0.42);
+        broken(damp, offsetLine(r.pts, sd * hw * 0.5, 1.6), 0.34, 0.08, 0.2); broken(damp, offsetLine(r.pts, sd * (hw - 0.12), 1.0), 0.26, 0.45, 0.7); }
+      blur(damp, 0); blur(wet, 0.1);
+      for (const sd of [-1, 1]) for (const [x, z] of offsetLine(r.pts, sd * (hw - 0.16), 3)) if (RW() < 0.12) disc(wet, x, z, 0.14 + RW() * 0.22, 0.55 + RW() * 0.25);
+      blur(wet, 0); } }
+  // the railway's cess on both sides of the ballast: a drain dug along the foot of the bed, wet and dark
+  if (PATHS.rail) { const rp = PATHS.rail.filter((p, i) => i % 2 === 0);
+    for (const sd of [-1, 1]) { const pts = rp.map((p) => [p.x - p.dz * sd * 2.0, p.z + p.dx * sd * 2.0]);
+      blur(damp, 0.2); line(damp, pts, 0.6, 0.65); blur(damp, 0); blur(wet, 0.08);
+      for (let i = 0; i < pts.length - 1; i++) if (RW() < 0.45) line(wet, [pts[i], pts[i + 1]], 0.22, 0.5 + RW() * 0.3);
+      wet.globalAlpha = 1; blur(wet, 0); } }
+  // behind each row its paved yard, damp at the foot of every wall
+  for (const inst of city.rows) {
     const hx = inst.hx || 1.15, hz = inst.hz || 1.15;
-    flag.globalAlpha = 1; rect(flag, inst.x, inst.z, inst.yaw, -hx, hx, hz - 0.1, hz + PAVE);
-    if (inst.street) { blur(cob, 0.15); rect(cob, inst.x, inst.z, inst.yaw, -hx - 0.05, hx + 0.05, hz + PAVE + 0.12, hz + PAVE + 2 * CARRIAGE); blur(cob, 0); }
     flag.globalAlpha = 0.5; rect(flag, inst.x, inst.z, inst.yaw, -hx + 0.1, hx - 0.1, -hz - 1.3, -hz); flag.globalAlpha = 1;
     blur(damp, 0.25); damp.globalAlpha = 0.9; damp.lineWidth = 0.55; damp.save(); damp.translate(inst.x, inst.z); damp.rotate(-inst.yaw); damp.strokeRect(-hx, -hz, 2 * hx, 2 * hz); damp.restore(); damp.globalAlpha = 1; blur(damp, 0);
   }
-  // the high street's carriageway between its rows and on up to the square
-  if (PATHS.street) { blur(cob, 0.15); line(cob, PATHS.street, 2 * CARRIAGE + 0.2); blur(cob, 0); }
-  // footpaths worn up the bank from the valley to the town's rim, zigzagging where it is steep, and one along its foot
-  for (const [z0, dir] of [[-36, 1], [-2, -1], [30, 1], [58, -1]]) { const pts = []; let x = -9, z = z0;
-    for (let k = 0; k < 9; k++) { pts.push([x, z]); x -= 2.1 + R() * 0.6; z += dir * (k % 2 ? 2.6 : -1.2) + (R() - 0.5) * 0.8; }
-    blur(mud, 0.12); line(mud, pts, 0.42, 0.75); blur(mud, 0); PATHS.foot = (PATHS.foot || []).concat([pts]); }
-  { const pts = []; for (let z = -60; z <= 80; z += 4) pts.push([-11.2 + Math.sin(z * 0.21) * 0.8, z]); blur(mud, 0.12); line(mud, pts, 0.38, 0.55); blur(mud, 0); PATHS.foot.push(pts); }
-  // the lanes behind: trodden earth along the middle of each bank between two hill streets, and steep setts up the
-  // cross streets between the levels
-  const ST = city.streets || [];
-  for (let i = 0; i + 1 < 4 && i + 1 < ST.length; i++) { const A = ST[i].pts, B = ST[i + 1].pts, pts = [];
-    for (const p of A) { const q = B.find((b) => Math.abs(b.z - p.z) < 0.26); if (q) pts.push([(p.x + q.x) / 2, p.z]); }
-    blur(mud, 0.3); line(mud, pts, 0.9, 0.7); blur(mud, 0); }
-  for (const zc of CROSS) { const pts = ST.slice(0, 4).map((S) => { const p = S.pts.find((q) => Math.abs(q.z - zc) < 0.26); return p ? [p.x, p.z] : null; }).filter(Boolean);
-    if (pts.length > 1) { pts.unshift([pts[0][0] + 3, pts[0][1]]); blur(sett, 0.15); line(sett, pts, 2.0); blur(sett, 0); } }
+  // the ground inside the blocks: no lawn in a works town. Behind and between the rows trodden earth and ash, the
+  // yards themselves in setts and broken flags, worn bare where the alleys run; a few sick tufts of grass left in the
+  // corners only (the gaps the noise leaves)
+  for (const inst of city.rows) { const hx = inst.hx || 1.15, hz = inst.hz || 1.15;
+    blur(mud, 0.9); mud.globalAlpha = 0.8; rect(mud, inst.x, inst.z, inst.yaw, -hx - 1.2, hx + 1.2, -hz - 4.6, hz + 0.2); mud.globalAlpha = 1; blur(mud, 0);
+    blur(cin, 1.2); cin.globalAlpha = 0.35; rect(cin, inst.x, inst.z, inst.yaw, -hx - 0.8, hx + 0.8, -hz - 4, -hz); cin.globalAlpha = 1; blur(cin, 0);
+    blur(sett, 0.2); sett.globalAlpha = 0.75; rect(sett, inst.x, inst.z, inst.yaw, -hx + 0.05, hx - 0.05, -hz - 1.6, -hz); sett.globalAlpha = 1; blur(sett, 0);
+    for (let i = 0; i < 3; i++) { const u = (R() - 0.5) * 2 * hx, v = -hz - 1 - R() * 3; const c = Math.cos(inst.yaw), sn = Math.sin(inst.yaw);
+      blur(wet, 0.15); disc(wet, inst.x + u * c + v * sn, inst.z - u * sn + v * c, 0.15 + R() * 0.35, 0.6); blur(wet, 0); } }
+  // the river's margins: ground darkened and soaked for a tile or two above the water (wider on the shelving inner
+  // banks), the Concord's side fouled with slag and mud where the town's carts tip
+  { const side = (s, o) => { const pts = []; for (let z = -110; z <= 100; z += 1) pts.push([riverX(z) + s * (riverW(z) + o), z]); return pts; };
+    for (const s of [-1, 1]) { blur(damp, 0.8); line(damp, side(s, 0.7), 2.2, 0.85); blur(damp, 0); blur(mud, 0.6); line(mud, side(s, 0.3), 1.2, s < 0 ? 0.8 : 0.5); blur(mud, 0); }
+    for (let i = 0; i < 30; i++) { const z = -60 + R() * 120, x = riverX(z) - riverW(z) - 0.5 - R() * 2; blur(cin, 0.6); disc(cin, x, z, 0.5 + R() * 1.2, 0.7); blur(cin, 0); } }
+  // the shell craters: a ring of thrown-out earth, water standing in each
+  // (their lips and clods are deadland.js's; here the churned ground round them, the bowl's floor damp and dark, and
+  // water standing only in some, at the bottom: every one full to the brim read as a flat dark oval)
+  { let i = 0; for (const [x, z, r] of CRATERS) { blur(mud, 0.5); disc(mud, x, z, r * 1.6, 0.85); blur(mud, 0); blur(damp, 0.3); disc(damp, x, z, r * 0.7, 0.55); blur(damp, 0);
+    if ((i++ * 0.618) % 1 < 0.42) { blur(wet, 0.1); disc(wet, x, z, r * 0.42, 0.85); blur(wet, 0); } } }   // (the same craters as deadland.js leaves open at the bottom)
+  // the Court's bank opposite them scorched where the shells fell short and the fires took: burnt patches between the
+  // water and the briar wall, and a few beyond it (a hash of its own, so the draws after these are unchanged)
+  { const hs = (i) => { const v = Math.sin(i * 127.1 + 311.7) * 43758.5453; return v - Math.floor(v); };
+    for (let i = 0; i < 26; i++) { const z = -19 + hs(i) * 38, x = riverX(z) + riverW(z) + 0.6 + Math.pow(hs(i + 50), 1.4) * 8;
+      blur(cin, 0.9); disc(cin, x, z, 0.8 + hs(i + 150) * 1.6, 0.45 + 0.3 * hs(i + 100)); blur(cin, 0); } }
+  // a path worn along the floodplain behind the earthworks, where the patrols walk
+  { const pts = []; for (let z = -56; z <= 48; z += 4) pts.push([-12.6 + Math.sin(z * 0.21) * 0.25, z]); blur(mud, 0.12); line(mud, pts, 0.55, 0.6); blur(mud, 0); PATHS.foot = [pts]; }
   // allotments: in open ground the rows have left, beds of dug earth in parallel strips, a path down the middle
-  { const occupied = (x, z, r) => city.rows.some((w) => Math.hypot(w.x - x, w.z - z) < r + w.hx) || city.works.some((w) => Math.hypot(w.x - x, w.z - z) < r + (w.r || 1.5));
+  { const occupied = (x, z, r) => P.roadGap(x, z, { pave: true }) < r || !P.freeOfBlocks(x, z, r) || P.reserved(x, z, r);
     city.allot = [];
-    for (let t = 0; t < 260 && city.allot.length < 9; t++) { const x = -106 + R() * 66, z = -58 + R() * 144; if (x > crestX(z) - 6 || occupied(x, z, 3.2)) continue;
+    for (let t = 0; t < 400 && city.allot.length < 10; t++) { const x = -82 + R() * 56, z = -48 + R() * 100; if (occupied(x, z, 3.2)) continue;
       const w = 3 + R() * 2, d = 4 + R() * 2.5, yaw = R() < 0.5 ? 0 : Math.PI / 2; city.allot.push({ x, z, w, d, yaw });
       for (let k = -d / 2 + 0.3; k < d / 2 - 0.3; k += 0.62) { mud.globalAlpha = 0.85; rect(mud, x, z, yaw, -w / 2, -0.25, k, k + 0.4); rect(mud, x, z, yaw, 0.25, w / 2, k, k + 0.4); } mud.globalAlpha = 1; } }
   for (const inst of city.works) { const r = inst.r || 1.5; blur(damp, 0.3); damp.globalAlpha = 0.8; damp.lineWidth = 0.6; damp.beginPath(); damp.arc(inst.x, inst.z, r, 0, Math.PI * 2); damp.stroke(); damp.globalAlpha = 1; blur(damp, 0); }
-  // the Hall's square in setts, a ring of flags round it
-  if (city.hall) { blur(sett, 0.3); sett.fillRect(city.hall.x + 2, city.hall.z - 6, 11, 12); blur(sett, 0); flag.globalAlpha = 1; flag.lineWidth = 1.2; flag.strokeRect(city.hall.x + 2, city.hall.z - 6, 11, 12); }
-  // the camp: churned mud over the tent lines and the vehicle park, duckboard paths left to the meshes
-  if (city.camp) { const C = city.camp; blur(mud, 1.2); mud.fillRect(C.x - 9, C.z - 15.5, 18, 30.5); blur(mud, 0); cob.globalCompositeOperation = 'destination-out'; blur(cob, 1); cob.fillRect(C.x - 10, C.z - 16, 20, 32); blur(cob, 0); cob.globalCompositeOperation = 'source-over';
-    for (let i = 0; i < 26; i++) disc(wet, C.x + (R() - 0.5) * 16, C.z + (R() - 0.5) * 24, 0.4 + R() * 0.9, 0.8);
-    // the lanes between the tent lines and the horse lines trodden to wet slop
-    for (const dx of [-4.1, 0, 4.1, 8.2]) { wet.globalAlpha = 0.4; wet.lineWidth = 0.7; wet.beginPath(); wet.moveTo(C.x + dx, C.z - 14); wet.lineTo(C.x + dx + (R() - 0.5), C.z - 2); wet.stroke(); wet.globalAlpha = 1; } }
-  // the works: cinder and black grit over the yards, between the stacks, round the coal heaps
-  blur(cin, 1.4); cin.fillRect(-62, -40, 26, 30); blur(cin, 0);
+  // the open places: the square in setts with a ring of flags, the parade ground in flags, the drill yard's gravel
+  // (the drill yard's own), the camp's churned mud, the works' and the rail yard's cinder, the gun park's mud
+  const Q = (id) => P.reserves.find((q) => q.id === id), fillQ = (g, q, m = 0) => g.fillRect(q.x - q.w / 2 - m, q.z - q.d / 2 - m, q.w + 2 * m, q.d + 2 * m);
+  { const q = Q('square'); blur(sett, 0.2); fillQ(sett, q); blur(sett, 0); flag.globalAlpha = 1; flag.lineWidth = 1.0; flag.strokeRect(q.x - q.w / 2, q.z - q.d / 2, q.w, q.d);
+    // (a market square is worn and stained, not swept stone: soft drifts of grime where the carts stand and turn, the
+    // setts darker round the edge where the dirt is swept to, and a little water lying where they have sunk)
+    blur(damp, 1.0); for (let i = 0; i < 16; i++) disc(damp, q.x + (RW() - 0.5) * q.w * 0.9, q.z + (RW() - 0.5) * q.d * 0.9, 0.8 + RW() * 2.2, 0.1 + RW() * 0.2);
+    blur(damp, 0.4); damp.globalAlpha = 0.35; damp.lineWidth = 0.7; damp.strokeRect(q.x - q.w / 2 + 1.2, q.z - q.d / 2 + 1.2, q.w - 2.4, q.d - 2.4); damp.globalAlpha = 1; blur(damp, 0);
+    blur(wet, 0.15); for (let i = 0; i < 5; i++) disc(wet, q.x + (RW() - 0.5) * q.w * 0.8, q.z + (RW() - 0.5) * q.d * 0.8, 0.2 + RW() * 0.35, 0.6); blur(wet, 0); }
+  { const q = Q('parade'); blur(flag, 0.2); flag.globalAlpha = 0.85; fillQ(flag, q, -0.5); flag.globalAlpha = 1; blur(flag, 0); blur(sett, 0.2); sett.lineWidth = 0.8; sett.strokeRect(q.x - q.w / 2, q.z - q.d / 2, q.w, q.d); blur(sett, 0); }
+  if (city.camp) { const q = Q('camp'), C = city.camp; blur(mud, 1.0); fillQ(mud, q, 0.5); blur(mud, 0);
+    for (let i = 0; i < 26; i++) disc(wet, C.x + (R() - 0.5) * 12, C.z - 5 + (R() - 0.5) * 11, 0.3 + R() * 0.7, 0.8);
+    // the lanes between the tent lines trodden to wet slop
+    for (const dx of [-3.75, 0, 3.75]) { wet.globalAlpha = 0.4; wet.lineWidth = 0.7; wet.beginPath(); wet.moveTo(C.x + dx, C.z - 10.5); wet.lineTo(C.x + dx + (R() - 0.5), C.z + 0.5); wet.stroke(); wet.globalAlpha = 1; } }
+  blur(cin, 1.4); fillQ(cin, Q('works'), 1); fillQ(cin, Q('yard'), 0.5); blur(cin, 0);
+  blur(mud, 0.8); fillQ(mud, Q('gunpark'), 0.6); blur(mud, 0); { const q = Q('airfield'); blur(mud, 2); mud.globalAlpha = 0.45; fillQ(mud, q, -2); mud.globalAlpha = 1; blur(mud, 0); }
   // The dead land: the Concord eating the country. The valley floor under its cliff, once wood and meadow down to the
   // river, is cinder, slag grit and bare trodden earth now, oil-dark where the carts stand, water lying in the ruts and
   // in stagnant pools; only a ragged fringe of sickly grass is left along the water, facing the living wood across it.
@@ -186,8 +235,6 @@ export function paintGround(M, { city, giants, rng, PATHS }) {
   for (let i = 0; i < 140; i++) { const r = city.rows[(R() * city.rows.length) | 0]; if (!r || !r.street) continue; const u = (R() - 0.5) * 2 * r.hx, v = r.hz + PAVE + (R() < 0.4 ? 0.2 : 0.3 + R() * 2 * CARRIAGE), c = Math.cos(r.yaw), sn = Math.sin(r.yaw);
     disc(wet, r.x + u * c + v * sn, r.z - u * sn + v * c, 0.18 + R() * 0.45, 0.6 + R() * 0.4); }
   wet.globalAlpha = 0.65; for (const off of [-0.55, 0.55]) { const road = (PATHS.road || []).map((p, i, a) => { const n = a[Math.min(i + 1, a.length - 1)], q = a[Math.max(i - 1, 0)], dx = n.x - q.x, dz = n.z - q.z, L = Math.hypot(dx, dz) || 1; return [p.x - dz / L * off, p.z + dx / L * off]; }); line(wet, road, 0.22, 0.6); } wet.globalAlpha = 1;
-  // the quay: dressed stone along the Concord's side of the river by the bridge
-  flag.globalAlpha = 1; for (let z = 6; z <= 44; z += 0.5) { const x = riverX(z) - riverW(z); flag.fillRect(x - 2.6, z, 2.6, 0.55); }
   // the wood: leaf litter from the water's edge in, bare dark earth under the giants
   blur(lit, 1); { const pts = []; for (let z = -120; z <= 92; z += 2) pts.push([riverX(z) + riverW(z) + 0.9, z]); pts.push([GX1, 92], [GX1, -120]); poly(lit, pts); } blur(lit, 0);
   for (const g of giants || []) { blur(cin, 1.2); disc(cin, g.x, g.z, 4.2, 0.85); blur(cin, 0); }

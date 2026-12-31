@@ -21,7 +21,10 @@ export const TILE = {
 export const DTILE = {
   SCORCH: 0, SCORCH2: 1, SCORCH3: 2, CRATER: 3, OIL: 4, ACID: 5, RUBBLE: 6, WRECK: 7,
   BOOT: 8, PAW: 9, HOOF: 10, RUT: 11, TREAD: 12, WALKER: 13, PAD: 14, BLOOM: 15,
+  SPIDER: 16,
 };
+// (4 tiles across, DECAL_ROWS down: a fifth row was added for the spider's leg tips; gpu.js reads it)
+export const DECAL_ROWS = 5;
 
 // ---- numbers and noise (self-contained: the effects do not depend on the model kit)
 const clamp = (v, a = 0, b = 1) => Math.min(b, Math.max(a, v));
@@ -125,10 +128,15 @@ export function paintParticles() {
   // ---- tiles drawn with canvas paths (white on clear; the glow is the canvas's shadow blur)
   const draw = (tile, fn) => { const ox = (tile % PN) * PS, oy = Math.floor(tile / PN) * PS; cx.save(); cx.beginPath(); cx.rect(ox, oy, PS, PS); cx.clip(); cx.translate(ox + PS / 2, oy + PS / 2); cx.scale(PS / 2, PS / 2); fn(cx); cx.restore(); };
   const grey = (v, a = 1) => `rgba(${v * 255 | 0},${v * 255 | 0},${v * 255 | 0},${a})`;
+  // (draw() paints in the canvas's own frame, y down, so its +y is the tile's bottom, and the texture puts the canvas's
+  // top at the strip's leading end: a streak (mode 1) shows the tile's top at its head. drawUp() paints with y up, as
+  // pix() does, for the tiles that fly point first: drawn with draw() the arrow, the thorn and the rocket all flew
+  // tail first, fletching or fins leading (the owner: "archers arrow projectile faces the wrong direction"))
+  const drawUp = (tile, fn) => draw(tile, (c) => { c.scale(1, -1); fn(c); });
   // an arrow, point up, filling its quad's width (the quad is a narrow strip, about a tenth of a tile across: drawn as a
   // thin line down its middle the shaft was a hundredth of a tile wide and never seen): a pale shaft with a dark rim,
   // so it shows over snow as well as grass, a dark iron head, and a broad pale fletching at the tail
-  draw(TILE.ARROW, (c) => {
+  drawUp(TILE.ARROW, (c) => {
     c.fillStyle = grey(0.1, 0.8); c.fillRect(-0.36, -0.86, 0.72, 1.56);
     c.fillStyle = grey(0.72); c.fillRect(-0.17, -0.84, 0.34, 1.5);
     c.fillStyle = grey(0.1, 0.85); c.beginPath(); c.moveTo(0, 1); c.lineTo(0.62, 0.56); c.lineTo(-0.62, 0.56); c.closePath(); c.fill();
@@ -139,7 +147,7 @@ export function paintParticles() {
     }
   });
   // a thorn: a dark curved spike with barbs
-  draw(TILE.THORN, (c) => {
+  drawUp(TILE.THORN, (c) => {
     c.fillStyle = grey(0.55); c.beginPath(); c.moveTo(0, 0.98); c.quadraticCurveTo(0.12, 0.1, 0.09, -0.9); c.lineTo(-0.09, -0.9); c.quadraticCurveTo(-0.1, 0.1, 0, 0.98); c.fill();
     for (const [y, s] of [[0.25, 1], [-0.15, -1], [-0.5, 1]]) { c.beginPath(); c.moveTo(0.06 * s, y); c.lineTo(0.24 * s, y + 0.2); c.lineTo(0.05 * s, y + 0.1); c.fill(); }
     c.fillStyle = grey(0.95, 0.9); c.fillRect(-0.015, -0.6, 0.03, 1.3);
@@ -196,7 +204,7 @@ export function paintParticles() {
     }
   });
   draw(TILE.EYE, (c) => { c.shadowColor = '#fff'; c.shadowBlur = 8; c.strokeStyle = grey(1); c.lineWidth = 0.08; c.beginPath(); c.moveTo(-0.85, 0); c.quadraticCurveTo(0, 0.75, 0.85, 0); c.quadraticCurveTo(0, -0.75, -0.85, 0); c.stroke(); c.fillStyle = grey(1); c.beginPath(); c.arc(0, 0, 0.22, 0, 7); c.fill(); });
-  draw(TILE.ROCKET, (c) => { c.fillStyle = grey(0.75); c.fillRect(-0.1, -0.6, 0.2, 1.2); c.fillStyle = grey(0.45); c.beginPath(); c.moveTo(-0.1, 0.6); c.lineTo(0, 0.92); c.lineTo(0.1, 0.6); c.fill(); for (const s of [-1, 1]) { c.beginPath(); c.moveTo(0.1 * s, -0.3); c.lineTo(0.28 * s, -0.7); c.lineTo(0.1 * s, -0.6); c.fill(); } });
+  drawUp(TILE.ROCKET, (c) => { c.fillStyle = grey(0.75); c.fillRect(-0.1, -0.6, 0.2, 1.2); c.fillStyle = grey(0.45); c.beginPath(); c.moveTo(-0.1, 0.6); c.lineTo(0, 0.92); c.lineTo(0.1, 0.6); c.fill(); for (const s of [-1, 1]) { c.beginPath(); c.moveTo(0.1 * s, -0.3); c.lineTo(0.28 * s, -0.7); c.lineTo(0.1 * s, -0.6); c.fill(); } });
   draw(TILE.FEATHER, (c) => { c.fillStyle = grey(0.9); c.beginPath(); c.ellipse(0, 0, 0.22, 0.85, 0.15, 0, 7); c.fill(); c.strokeStyle = grey(0.5); c.lineWidth = 0.03; c.beginPath(); c.moveTo(0, -0.95); c.lineTo(0.05, 0.8); c.stroke(); });
   draw(TILE.BOLT, (c) => { c.shadowColor = '#fff'; c.shadowBlur = 10; c.strokeStyle = grey(1); c.lineWidth = 0.08; c.beginPath(); c.moveTo(0.1, 0.95); c.lineTo(-0.2, 0.15); c.lineTo(0.15, 0.05); c.lineTo(-0.1, -0.95); c.stroke(); });
   const tex = new THREE.CanvasTexture(cv);
@@ -209,8 +217,8 @@ export function paintParticles() {
 // ---- the decal atlas: colour and coverage, seen from above
 const DS = 256, DN = 4;
 export function paintDecals() {
-  const cv = document.createElement('canvas'); cv.width = cv.height = DS * DN;
-  const cx = cv.getContext('2d'), img = cx.createImageData(DS * DN, DS * DN), D = img.data;
+  const cv = document.createElement('canvas'); cv.width = DS * DN; cv.height = DS * DECAL_ROWS;
+  const cx = cv.getContext('2d'), img = cx.createImageData(DS * DN, DS * DECAL_ROWS), D = img.data;
   const pix = (tile, fn) => {
     const ox = (tile % DN) * DS, oy = Math.floor(tile / DN) * DS;
     for (let j = 0; j < DS; j++) for (let i = 0; i < DS; i++) {
@@ -255,9 +263,16 @@ export function paintDecals() {
   pix(DTILE.BOOT, press((x, y) => Math.min(ell(x, y, 0, 0.25, 0.3, 0.5) * 0.3, ell(x, y, 0, -0.55, 0.24, 0.25) * 0.24)));
   pix(DTILE.PAW, press((x, y) => Math.min(ell(x, y, 0, -0.2, 0.36, 0.3) * 0.3, ...[[-0.38, 0.25], [-0.13, 0.45], [0.13, 0.45], [0.38, 0.25]].map(([a, b]) => ell(x, y, a, b, 0.13, 0.16) * 0.13))));
   pix(DTILE.HOOF, press((x, y) => Math.min(ell(x, y, -0.18, 0.05, 0.17, 0.5) * 0.17, ell(x, y, 0.18, 0.05, 0.17, 0.5) * 0.17)));
-  pix(DTILE.RUT, press((x, y) => Math.min(Math.abs(x + 0.55) - 0.13, Math.abs(x - 0.55) - 0.13) + (Math.abs(y) > 0.98 ? 1 : 0)));
-  pix(DTILE.TREAD, press((x, y) => Math.min(Math.abs(x + 0.55) - 0.28, Math.abs(x - 0.55) - 0.28) + (Math.abs(y) > 0.98 ? 1 : 0) + (Math.abs(((y * 8 + 100) % 1) - 0.5) < 0.12 ? 0.08 : 0)));
+  // (ruts are laid as overlapping strips, one per tile crossed (fx.js trackCell): at full strength to their ends the
+  // overlaps showed as darker blocks every tile, a dashed line; each strip fades out over its last fifth instead)
+  const taper = (f) => (x, y) => { const v = f(x, y); v[3] *= smooth(1.0, 0.62, Math.abs(y)); return v; };
+  pix(DTILE.RUT, taper(press((x, y) => Math.min(Math.abs(x + 0.55) - 0.13, Math.abs(x - 0.55) - 0.13))));
+  // (a belt's rut as wide as the belt: at 0.18 the dark floor of each rut was 0.19 tiles under the Ironclad's 0.27 tile
+  // belts, two thin lines behind a broad tank; 0.22 gives a floor of 0.28 tiles at its size, the rim outside the belt)
+  pix(DTILE.TREAD, taper(press((x, y) => Math.min(Math.abs(x + 0.55) - 0.22, Math.abs(x - 0.55) - 0.22) + (Math.abs(((y * 8 + 100) % 1) - 0.5) < 0.12 ? 0.08 : 0))));
   pix(DTILE.WALKER, press((x, y) => Math.min(ell(x, y, 0, -0.35, 0.3, 0.3) * 0.3, ...[-0.5, 0, 0.5].map((a) => ell(x, y, Math.sin(a) * 0.55, -0.35 + Math.cos(a) * 0.65, 0.12, 0.28) * 0.12))));
+  // a spider's step: the tips of its eight legs, four a side in a slight arc, small sharp holes (one decal a step)
+  pix(DTILE.SPIDER, press((x, y) => Math.min(...[-0.72, -0.25, 0.25, 0.72].flatMap((b) => [-1, 1].map((s) => ell(x, y, s * (0.62 - Math.abs(b) * 0.18), b, 0.09, 0.12) * 0.09)))));
   pix(DTILE.PAD, press((x, y) => Math.min(ell(x, y, 0, -0.15, 0.55, 0.5) * 0.5, ...[-0.6, -0.2, 0.2, 0.6].map((a) => ell(x, y, a * 0.9, 0.5 - Math.abs(a) * 0.25, 0.16, 0.17) * 0.16))));
   // the Bloom taking a patch: moss and small flowers spreading from the middle
   { const R = rng(31), fl = Array.from({ length: 40 }, () => { const a = R() * 6.28, d = Math.sqrt(R()) * 0.8; return [Math.cos(a) * d, Math.sin(a) * d, 0.025 + R() * 0.035, R()]; });

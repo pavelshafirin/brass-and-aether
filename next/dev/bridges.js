@@ -53,7 +53,13 @@ function across(g, S, b) {
 }
 for (const id of ids) {
   const g = new Game([["A", false, "concord", 0], ["B", false, "court", 1]], () => {}, () => {}, 7, id);
-  for (const e of [...g.ents.values()]) if (!e.is_res && !e.is_bld) g.ents.delete(e.id);
+  for (const e of [...g.ents.values()]) if (!e.is_res && (!e.is_bld || e.owner >= 2)) g.ents.delete(e.id);
+  // (a co-op map's hostile seat goes, buildings and all, and its director with it: its tower posts by a bridge shot
+  // members of the group, who then counted as left behind)
+  g.coop = null;
+  // (and with the director gone the ordinary rule would call the game over the moment the hostile seat has nothing
+  // left, after which every order is refused: this is a walking test, nobody wins it)
+  g.check_end = () => {};
   const S = MAPS[id].size, rows = [];
   for (const b of bridges(g, S)) {
     const w = across(g, S, b);
@@ -74,7 +80,7 @@ for (const id of ids) {
       }
       const got = us.filter((u) => Math.hypot(u.x - tx, u.y - ty) < 8 * T).length;
       const ls = us[us.length - 1], lsOk = Math.hypot(ls.x - tx, ls.y - ty) < 8 * T;
-      res.push(`${got}/${us.length} in ${last < 0 ? ">60" : (last / TICK).toFixed(1)}s${lsOk ? "" : " (Landship stuck)"}`);
+      res.push(`${got}/${us.length} in ${last < 0 ? ">60" : (last / TICK).toFixed(1)}s${lsOk ? "" : " (Landship stuck)"}${us.some((u) => u.dead) ? ` (${us.filter((u) => u.dead).length} killed)` : ""}`);
       for (const u of us) g.ents.delete(u.id);
     }
     rows.push(`  bridge at ${b.x.toFixed(0)},${b.y.toFixed(0)} (${b.n} tiles, ${w.len.toFixed(0)} long): ${res.join("; back ")}`);

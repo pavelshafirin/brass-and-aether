@@ -12,7 +12,7 @@
 // The body: one painted skin (view3d/parts/skin_figure.js on the female base, dressed by skin_court.js), the rig's
 // archer preset, wide-legged. Painted on it: the face with pointed ears, black hair, a tunic of dark
 // hide to mid-thigh laced at the throat, the sleeves rolled (a hide bracer on the bow arm), a dark sash, the quiver's
-// strap across the chest, dark leggings and boots. Added here: the hair's locks (skin_court.js hairLocks; 27 Dec: black,
+// strap across the chest, dark leggings and boots. Added here: the hair's masses (skin_court.js hairMasses; 27 Dec: black,
 // no ponytail), the horned tufts, the capelet and the cloak with its hood thrown back (court_hunt.js hunterCape, hem cut as a swallow-tail),
 // the belt's pouch, the war bow, the arrow and the long black quiver (court_war.js).
 //   viewer.html?m=archer        opts={"outline":1}: flat black (DESIGN.md L1)
@@ -20,31 +20,65 @@ import * as H from '../anim/humanoid.js';
 import * as SF from '../parts/skin_figure.js';
 import * as SC from '../parts/skin_court.js';
 import * as SD from '../parts/skin_dress.js';
+import * as FACE from '../parts/face.js';
 import * as C from '../parts/court.js';
 import * as W from '../parts/court_war.js';
 
 const KIND = 'archer';
 const L2 = (lod) => (lod === 0 ? 3 : lod === 1 ? 2 : 1), L3 = (lod, a, b, c) => (lod === 0 ? a : lod === 1 ? b : c);
-const DR = SC.dress({ id: KIND, skin: [214, 162, 132], eyes: [86, 104, 62], hair: { col: [20, 18, 22], style: 'long' },
+// Her head (30 Dec, the owner: "the archer and surgeon don't look good ... try to make a more believable design"): a
+// designed head (view3d/parts/face.js), a lean fey hunter: a narrow jaw and a small firm chin, high cheekbones with the
+// plane falling in under them, a long narrow nose, narrowed eyes tilted up at their outer corners under long brows
+// that rise to the temples, an easy mouth; very dark brown hair drawn back off the brow.
+// Her hunter's paint (30 Dec, the owner: "the archer face paint, lets not have it just be rectangles"): marks shaped
+// to the face and put on with a brush (FACE.brush: a stroke that swells and tapers, uneven at its edge), light
+// enough that the eyes and brows stay the strongest things in the face. Four designs, PAINT chooses:
+//   falcon  a hunting bird's malar stripe: from under the outer half of the eye down the cheek, tapering, and a
+//           short wing from the eye's outer corner back to the temple
+//   thorns  three thorn ticks over the outer brow, a line narrowing down the nose's bridge, a dot under each eye
+//   sweep   one broad dry stroke along the cheekbone from beside the nose to the temple, and a stroke on the chin
+//   talons  three claw strokes raked down each cheek from the cheekbone, and a tick between the brows
+const WOAD = [36, 58, 48], MADDER = [138, 44, 36], MOSS = [42, 80, 58], MOSS_D = [30, 76, 54];
+const PAINTS = {
+  falcon: (x, y, sd) => [WOAD, 0.8 * Math.max(FACE.brush(x, y, [0.0138, 0.5699], [0.0172, 0.5640], [0.0160, 0.5552], 0.0015, 0.00025, { belly: 0.12, wm: 0.0017, seed: sd }),
+    FACE.brush(x, y, [0.0186, 0.5729], [0.0228, 0.5731], [0.0266, 0.5762], 0.0010, 0.0002, { belly: 0.2, seed: sd + 4 }))],
+  thorns: (x, y, sd) => [MADDER, 0.78 * Math.max(...[0.0112, 0.0152, 0.0190].map((bx, i) => FACE.brush(x, y, [bx, 0.5822 + 0.0004 * i - 0.9 * Math.max(0, bx - 0.0155) * 0.3], [bx + 0.0008, 0.5842], [bx + 0.0022 + 0.0004 * i, 0.5868 + 0.0006 * i], 0.00085, 0.0001, { belly: 0.1, seed: sd + i, dry: 0.15 })),
+    FACE.brush(x, y, [0, 0.5768], [0, 0.570], [0, 0.5622], 0.0010, 0.0002, { belly: 0.15, seed: 3 }), SM((0.00095 - Math.hypot(x - 0.0119, y - 0.5668)) / 0.0004))],
+  // (31 Dec, the owner: "make the face paint a bit more prominent": the sweep wider and longer, a deeper green laid
+  //  on fuller, cleaner at its edge and less dry, so that from the game's camera it shows as a touch of colour)
+  sweep: (x, y, sd) => [MOSS_D, 0.86 * Math.max(FACE.brush(x, y, [0.0058, 0.5667], [0.0192, 0.5624], [0.0294, 0.5748], 0.0007, 0.00035, { belly: 0.5, wm: 0.0026, seed: sd, dry: 0.5, edge: 0.6 }),
+    FACE.brush(x, y, [0, 0.5450], [0, 0.5415], [0, 0.5378], 0.0011, 0.0003, { belly: 0.2, seed: 5, edge: 0.6 }))],
+  talons: (x, y, sd) => [WOAD, 0.78 * Math.max(...[0, 1, 2].map((i) => FACE.brush(x, y, [0.0146 + 0.0027 * i, 0.5662 + 0.0007 * i], [0.0150 + 0.0029 * i, 0.5610], [0.0128 + 0.0031 * i, 0.5532 + 0.0022 * i], 0.00095, 0.00015, { belly: 0.15, seed: sd + i })),
+    FACE.brush(x, y, [0, 0.5812], [0, 0.5795], [0, 0.5778], 0.0007, 0.0002, { belly: 0.3, seed: 9 }))],
+};
+const PAINT = 'sweep';
+const CIRCLET = 'horn';
+const HEAD = FACE.make({ id: KIND, skin: [212, 164, 136], eyes: [96, 118, 66], hair: { col: [44, 31, 24], style: 'back' }, brow: [34, 26, 22], browK: 1.0,
+  lip: [158, 100, 92], lipTint: 0.4, blush: 0.1, jaw: 0.2, chinW: 0.0085, cheek: 0.0017, hollow: 0.0014,
+  tilt: 0.0007, lidU: 0.0020, lidL: 0.0012, arch: 0.0015, browY: 0.5788, point: 1,
+  noseW: [[0.556, 0.0038], [0.559, 0.0041], [0.5625, 0.0033], [0.568, 0.0028], [0.5735, 0.0032]], ala: 0.003, alaX: 0.0047,
+  upper: 0.0012, lower: 0.0016, lipU: 0.0024, lipL: 0.0031, mouthW: 0.0098, turn: -0.0001,
+  // (the two sides by the same brush, not the same stroke: a hand does not repeat itself)
+  mark: (x, y) => PAINTS[PAINT](Math.abs(x), y, x < 0 ? 11 : 1) });
+const DR = SC.dress({ id: KIND, head: HEAD, skin: [214, 162, 132], eyes: [86, 104, 62], hair: { col: [44, 31, 24], style: 'long' },
   tunic: { col: [52, 50, 40], hem: 0.24, sleeve: 'rolled', neck: 'laced', lace: [196, 168, 122], trim: [62, 44, 30], flare: 0.3 }, sash: [40, 34, 28], bracer: { side: 1 }, strap: { col: [70, 50, 34], a: [0.05, 0.505], b: [-0.075, 0.345] },
-  legs: { col: [46, 46, 38], boots: { col: [40, 32, 26], top: 0.105 } },
-  // (30 Dec) the hunter's paint: a band of soot and green across the eyes from temple to temple, the eyes themselves
-  // left clear, and two fine lines from it down each cheek; from above it gives the open face the dark eye-line the
-  // owl mask had
-  facePaint: (x, y, z, dx, dy) => {
-    const ax = Math.abs(x), band = SM((0.0048 - Math.abs(dy - 0.0008)) / 0.0012) * SM((0.03 - ax) / 0.004) * SM((ax - 0.0035) / 0.002);
-    const eye = SM((1 - Math.hypot(dx / 0.0056, (dy - 0.0001) / 0.0024)) / 0.25);
-    const lines = SM((0.0007 - Math.abs(dx - 0.002 + 0.12 * (dy + 0.004))) / 0.0004) * SM((-dy - 0.003) / 0.001) * SM((dy + 0.016) / 0.003);
-    return [[26, 32, 24], 0.88 * Math.max(band * (1 - eye), lines)];
-  } });
+  legs: { col: [46, 46, 38], boots: { col: [40, 32, 26], top: 0.105 } } });
 const SM = (x) => (x <= 0 ? 0 : x >= 1 ? 1 : x * x * (3 - 2 * x));
 const FG = SC.figure(KIND, DR, { build: 'f', preset: { stance: 1.25 }, girth: { thigh_L: 1.44, thigh_R: 1.44, shin_L: 1.38, shin_R: 1.38, uarm_L: 1.44, uarm_R: 1.44, farm_L: 1.36, farm_R: 1.36, pelvis: 1.28, spine: 1.28, chest: 1.28 } });
 const P0 = SF.preset(FG), PS = P0.h / 0.7;
+// (30 Dec, the owner: "test a version with their cape being longer too") The cloak's length, for him to choose: 'knee'
+// (to just above the knee, as she had it) or 'long' (to mid-calf: the swallow-tail's points to the calf, the notch
+// between them to the back of the knee). The model's option `cape` overrides it (viewer.html?m=archer&opts={"cape":"long"}).
+// (30 Dec, the owner: "go with the longer cape.")
+export const CAPE = 'long';
+const CLOAK = { knee: { len: 0.42, spread: 0.32, notch: 0.42 }, long: { len: 0.6, spread: 0.3, notch: 0.3 } };
 
 // the rig's locomotion (walk and jog by speed), turns, hit, three idles and three deaths
 // (deathFps 20: the Court's deaths are the falling ones since 30 Dec; at 12 a second the first fifth of a second, the
 // hands leaving the weapon, lost a sixth of the height between baked frames)
-const IC = H.infantryClips(P0, { via: 'ready@0', id: KIND, death: 0, deathFps: 20, idleFps: 10, strike: { fps: 30, readyFps: 10 } });
+// (the via, the pose a change of clip passes through: the bow held up before her at the shot's SET, the legs the crouch's,
+// so that she settles from the stance into the crouch in two movements, the hips first, and the bow goes round the legs)
+const IC = H.infantryClips(P0, { via: 'attack@' + H.BOW_T.set, id: KIND, death: 0, deathFps: 20, idleFps: 10, strike: { fps: 30, readyFps: 10 } });
 export const meta = {
   variants: SC.variants(),
   id: 'archer', name: 'Briar Archer', kind: 'unit', faction: 'court', class: 'infantry-fine',
@@ -52,9 +86,16 @@ export const meta = {
   stride: IC.clips.jog.dist, speed: P0.speed, gaits: IC.gaits,
   clips: {
     ...IC.clips,
+    drawIn: { dur: H.BOW_IN.dur, loop: false, fps: 30, hit: H.BOW_IN.hit },
   },
+  // (30 Dec, the owner: "we dont need animations on damage taken (like in the archer for instance)": she never plays
+  // her 'hit'; it stays baked only because its blend slot also carries the 'via' pose, actors.js)
+  flinch: false,
+  // the shot's wind-up begins at the bow's SET (humanoid.js BOW_T): actors.js plays it from there into the loose
+  // and a wind-up begun from rest plays 'drawIn' (up out of the crouch and drawing in one movement) into the loose
+  windSeg: { w0: H.BOW_T.set, first: 'drawIn' },
 };
-const CLIP = IC.map;
+const CLIP = { ...IC.map, drawIn: 'drawIn' };
 
 export function build(K, { lod, options = {} }) {
   if (lod < 0) lod = 0;
@@ -63,35 +104,62 @@ export function build(K, { lod, options = {} }) {
   SF.bones(K, FG);
   SF.skin(K, FG, lod, { name: 'archer', paint: DR.paint, outline });
   if (!outline) SC.faces(K, FG, lod, DR);
-  // (27 Dec, the owner: "give her black hair and make it not be a pony tail") black hair worn long and loose, falling
-  // from under the crest over the nape to the shoulder blades
-  // (30 Dec, the owner wants it real hair, not one rigid sheet: overlapping locks that stir and stream back in the run)
+  // (27 Dec, the owner: "give her black hair and make it not be a pony tail"; 30 Dec: real hair, not one rigid sheet,
+  // and a believable head) long loose hair, a very dark brown, in five large masses with a body of their own that lie
+  // on the skull from the crown, pass behind the pointed ears and fall over the hood's roll to the shoulder blades;
+  // they stir and stream back in the run (skin_court.js hairMasses)
   const F = SF.context(K, FG, KIND); F.huntCloth = [];
-  F.huntCloth.push(...SC.hairLocks(F, FG, lod, DR, { n: 9, span: 1.1, drop: 0.19, seed: 7 }));
+  F.huntCloth.push(...SC.hairMasses(F, FG, lod, DR, { drop: 0.19, seed: 7 }));
   const HM = C.huntMats(K), team = SC.wornDye(K), d = F.d, Hh = F.H, belt = d.hipY + 0.03 * Hh;
-  // (30 Dec, the owner: "lets not have the mask covering their face, but I like the horns going backwards though, make
-  // them slightly bigger and remove the top strip going backwards") no mask and no crest: an open face with the
-  // hunter's paint across the eyes (painted on the skin, DR.facePaint), and the two horned tufts of bone swept back
-  // from the brow, longer and thicker than they were
-  for (const sd of [1, -1]) W.horn(K, { from: SC.headAnchor(FG, sd * 0.72, 0.52, 0.002), path: [[sd * 0.012, 0.02, -0.034], [sd * 0.025, 0.034, -0.088], [sd * 0.032, 0.036, -0.146]], r: 0.0135, mat: 'bone', color: 0xcfc2a4, seg: [5, 3, 3], steps: [5, 3, 1] });
-  // the long hunting cloak in the owner's worn colour, to the knee, thrown back off the bow arm
-  // (cut as a swallow-tail: two long points behind and a deep notch between them, which flare in the run and the draw)
-  C.hunterCape(F, { len: 0.42, span: 175, spread: 0.32, rag: 0.03, cols: 9, zones: [{ u0: -1, u1: 1, t0: 0, t1: 1, mat: team }], lining: HM.wool(0x24221c), seed: 5, curve: 0.75,
-    hem: (u) => 1 - 0.42 * Math.exp(-((u / 0.16) ** 2)) + 0.12 * Math.exp(-(((Math.abs(u) - 0.42) / 0.15) ** 2)) });
-  // (30 Dec, the owner: "make archer's cape cover their shoulders") a hooded capelet over both shoulders and the upper
-  // arms, falling at the back into the swallow-tail; the hood thrown back over it
-  C.hunterCape(F, { len: 0.15, span: 170, off: 0.016, drop: 0.01, spread: 0.12, rag: 0.012, cols: 11, folds: 5, foldAmp: 0.005, curve: 0.25, hang: 0.6, rows: [[0, 0.1, 0.3, 0.55, 0.8, 1], [0, 0.4, 1]], zones: [{ u0: -1, u1: 1, t0: 0, t1: 1, mat: team }], lining: HM.wool(0x24221c), seed: 9, label: 'capelet' });
-  C.hoodDown(F, { mat: team });
+  // (30 Dec, the owner: "make archers horn things on their head a headband/brace", "I also don't want the backwards
+  // horns gone", then: "make it one solid piece instead of a band and make the things going backwards longer") one
+  // carved horn circlet: a half-crown on the brow and temples that runs on back into two long prongs swept back over
+  // her hair, band and prongs one piece (skin_court.js hornCirclet; CIRCLET chooses among its designs)
+  SC.hornCirclet(K, FG, lod, { design: CIRCLET });
+  // the hunting cloak in the owner's worn colour, hung from behind the shoulders so that it falls down her back behind
+  // the arms (30 Dec: at 175 deg it came round over the arms and read from above as cloth on the sides of her shoulders),
+  // cut as a swallow-tail: two long points behind and a deep notch between them, which flare in the run and the draw.
+  // Its length is CAPE's (the owner's choice; options.cape in the viewer shows the other). (30 Dec, the owner: "i dont
+  // like how the cape makes the archer's shoulders look very large") it hangs from the back only (span 70: its edges
+  // behind the shoulder blades, armOut -0.04: inside the shoulders' points), thin and close (off 0.006 H, shallow
+  // folds), so it falls straight down her back and never stands out past her arms
+  // ([archer9] the quiver is strapped on over the cloak: its line on the back in the rest pose, under which the cloth
+  // is held to the back (hunterCape's pin) instead of swinging out through it)
+  const QV = { pos: H.BOW_QUIVER.pos, rot: H.BOW_QUIVER.rot, length: H.BOW_QUIVER.len * PS };   // (the rig reaches into it: humanoid.js BOW_QUIVER)
+  const qv = (yy) => { const v = new K.THREE.Vector3(0, yy, 0).applyEuler(new K.THREE.Euler(...QV.rot)); return [F.J.pack[0] + QV.pos[0] + v.x, F.J.pack[1] + QV.pos[1] + v.y, F.J.pack[2] + QV.pos[2] + v.z]; };
+  const pin = F.J.pack && options.pin !== 'off' ? [{ a: qv(0), b: qv(QV.length), r: 0.03 * PS }] : [];
+  const cl = CLOAK[(options.cape in CLOAK) ? options.cape : CAPE], caped = options.cape !== 'none';   // ('none': bare shoulders, for measuring)
+  if (caped) C.hunterCape(F, { pin, len: cl.len, span: 70, armOut: -0.04, off: 0.006, foldAmp: 0.005, hug: 0.012, hang: 0.8, spread: cl.spread, rag: 0.03, cols: 9, zones: [{ u0: -1, u1: 1, t0: 0, t1: 1, mat: team }], lining: HM.wool(0x24221c), seed: 5, curve: 0.5,
+    hem: (u) => 1 - cl.notch * Math.exp(-((u / 0.16) ** 2)) + 0.12 * Math.exp(-(((Math.abs(u) - 0.42) / 0.15) ** 2)) });
+  // (30 Dec, the owner: "make archer's cape cover their shoulders"; 30 Dec: "the cape is still on the sides of their
+  // shoulders") a mantle over both shoulders and the tops of the upper arms, closed round the base of the neck at the
+  // throat and parting a little below it, falling at the back over the cloak; the hood thrown back over it. Thin and
+  // close on the skin (hug 0.008 H, off 0.002 H, no flare), short (0.1 H: it ends on the deltoid), and its sides go
+  // with the upper arms (armFollow), so the caped shoulders are her own shoulders' width (measured from the front:
+  // within about 8 to 11% of the bare figure, crouched, standing and running), not a padded line
+  // ([archer10] its front is one closed edge round the base of the throat: the hem rises to the collar over the front
+  // quarter on each side (o.hem), and the two sides meet there instead of parting in a V; the flaps' two points on her
+  // chest read as two red tags)
+  // ([fig13] hug 0.013 H, was 0.009: the mantle laid a little closer over the shoulders goes into her less often at
+  //  the draw, 10,434 cloth vertex-frames inside the body, the cloak's and the mantle's, against 11,528, its worst
+  //  stretch kept under 1.95; the 9,006 it had before armBack, which cost a 4x tear at the back of the drawing shoulder,
+  //  was not reached: lifting the cloth behind the shoulder or a wider stand-off put more of it inside)
+  if (caped) C.hunterCape(F, { pin, len: 0.1, span: 180, vee: 0.06, hem: (u) => { const k = Math.min(1, Math.max(0, (Math.abs(u) - 0.5) / 0.42)); return 1 - 0.8 * k * k * (3 - 2 * k); }, off: 0.002, hug: 0.013, armOut: -0.02, armFollow: 1, armBack: 0.3, weltBlur: 2, drop: 0, spread: 0, rag: 0.006, cols: 11, folds: 5, foldAmp: 0.003, curve: 0.3, hang: 0.9, cleanFront: true, rows: [[0, 0.1, 0.3, 0.55, 0.8, 1], [0, 0.4, 1]], zones: [{ u0: -1, u1: 1, t0: 0, t1: 1, mat: team }], lining: HM.wool(0x24221c), seed: 9, label: 'capelet' });
+  if (caped) C.hoodDown(F, { mat: team });
   C.beltKit(F, { y: belt, pouches: 1 });
   // (LOD 0) a hardened bracer on the bow arm (the string's guard), and the shoulder's quiver strap's cord
   W.bracer(K, FG, { bone: 'farm_L', t0: 0.35, t1: 0.9 });
   // the great bow of horn and living wood, nearly her height, and the long black-fletched arrows
-  W.warBow(K, { bone: 'prop_L', string: 'string', length: 0.74 * PS, nock: [0, 0.075 * PS, 0.01 * PS] });
-  if (F.has('arrow') && lod < 2) W.warArrow(K, { bone: 'arrow', length: 0.44 * PS });
+  // (options.noGear: no bow, arrows or quiver, for measuring the shoulders' outline; never in the game)
+  if (!options.noGear) W.warBow(K, { bone: 'prop_L', string: 'string', length: 0.74 * PS, nock: [0, 0.075 * PS, 0.01 * PS] });
+  if (F.has('arrow') && lod < 2 && !options.noGear) W.warArrow(K, { bone: 'arrow', length: H.BOW_QUIVER.arrow * PS });
+  // (30 Dec, the owner: "the archers exta damage shot being ready ... make it a glowing arrow held ready in their bow")
+  // the nocked arrow's two ends, where the effects layer lays its glow while her empowered shot is ready (fx.js)
+  K.socket('arrowNock', { bone: 'arrow', pos: [0, 0, 0.04 * PS] }); K.socket('arrowHead', { bone: 'arrow', pos: [0, 0, (H.BOW_QUIVER.arrow - 0.01) * PS] });
   // where her arrows leave: the bow's arrow rest at the grip (the bow's frame: the string at +y, so the shot flies to
   // -y), tagged with her weapon for the effects' muzzle picker (no flash: a bow has none)
   K.emit('muzzle', { bone: 'prop_L', pos: [0, -0.012 * PS, 0.004 * PS], dir: [0, -1, 0], when: 'shot', size: [0, 0], weapon: 'thorn' });
-  W.warQuiver(K, { bone: 'pack', pos: [0.0, -0.12, -0.05], rot: [0.3, 0, 0.45], length: 0.26 * PS, arrows: 8 });
+  if (!options.noGear) W.warQuiver(K, { bone: 'pack', pos: QV.pos, rot: QV.rot, length: QV.length, arrows: 6, out: (H.BOW_QUIVER.out - 0.012) * PS });
   return { data: { cloth: F.huntCloth } };
 }
 

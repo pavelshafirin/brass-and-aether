@@ -125,9 +125,14 @@ function initLobby() {
   $("mBack").onclick = () => toggleMenu(false);
   $("mFull").onclick = () => { goFullscreen(); toggleMenu(false); };
   $("mLock").onclick = () => { LOCK.setPref(!LOCK.pref); toggleMenu(true); };
+  $("mLockSpeed").oninput = (e) => { LOCK.setSpeed(+e.target.value); $("mLockSpeedV").textContent = "×" + LOCK.speed.toFixed(2); };
+  $("mPtrInfo").onclick = () => { PTR.set(!PTR.on); toggleMenu(true); };
   $("mView").onclick = () => { V3B.cycle(); toggleMenu(true); };                                   // view3d: top-down, oblique, 3D
   $("mQ3d").onclick = () => { V3B.cycleQuality(); toggleMenu(true); };                              // view3d
   $("mLight").onclick = () => { LIGHT.cycleQuality(); toggleMenu(true); };
+  // [qa9] the 3D picture's smoothing and its sharpening, at once and saved (view3d/boot.js)
+  $("mSmooth").onclick = () => { V3B.setSmooth(!V3B.smooth); toggleMenu(true); };
+  $("mSharp").oninput = (e) => { V3B.setSharp(+e.target.value); };
   $("mBars").onclick = () => { BARS.mode = BARS.MODES[(BARS.MODES.indexOf(BARS.mode) + 1) % BARS.MODES.length]; try { localStorage.setItem("ba.hpbars", BARS.mode); } catch (e) {} toggleMenu(true); };
   $("mVol").value = SFX.volume;
   $("mVol").oninput = (e) => { SFX.setVolume(+e.target.value); };
@@ -206,24 +211,90 @@ function connect(online) {
     showPanel("connect");
   };
 }
-// Guests see the host's game a little late. Drawing units ahead of the host's positions (tried) makes them swing about
-// whenever their path turns, so a guest's own units only turn to face the click at once, until the host's answer
-// shows them moving; everything drawn stays where the host says it is.
+// An order's answer before the game's. Online every command waits for the input delay, and drawing units ahead of the
+// host's positions there (tried) made them swing about whenever their path turned, so online the ordered units only
+// turn to face the click at once, until the game's answer shows them moving; everything drawn stays where the game
+// says it is.
+// Alone the wait is short but still felt: the next tick (up to 33 ms) and the drawing clock's margin behind the newest
+// snapshot (clockStep, about 45 ms) before the first step shows: 60-110 ms from the click, more in long frames. So
+// alone a unit also starts to creep at once, along the straight line to where the game will send it (its own spot
+// in the group, as spread_goals in the simulation keeps a compact group's shape), at its speed (units start at full
+// speed in the game too), easing off as it nears a third of a tile ahead (so it never stops short of the game's
+// answer with a jolt). Once the game's own positions show it moving,
+// that small lead is let go only as the unit goes on (a quarter of each step it makes: it looks a little slower for a
+// moment, and does not step back unless the game's way leaves backward); if the game does not move it (refused, already there, a Stop), the lead slides
+// back at 3 px a second, too slowly to be seen. The units' true positions are not
+// touched: only where they are drawn (e.x, e.y after SNAPENTS.place), so nothing in the game itself can differ.
+const PRED = { MAX: 10, GIVE: 0.25, SLIDE: 3, WAIT: 0.4 };
 function predictMove(ids, wx, wy) {
-  if (!ws || !ws.remote || !G) return;
-  const now = performance.now();
+  if (!G || !ws) return;
+  const alone = !ws.remote && !G.ld, now = performance.now();
+  const us = [];
   for (const id of ids) {
     const e = G.ents.get(id);
-    if (!e || e.isBld || e.owner !== G.me || !(D.units[e.kind].speed > 0)) continue;
-    e.pred = { tx: wx, ty: wy, t0: now };
+    if (!e || e.isBld || e.owner !== G.me || !(D.units[e.kind].speed > 0) || (e.fl & 16)) continue;
+    us.push(e);
+  }
+  // each unit's own goal, as the simulation will pick it for a compact group (spread_goals): the formation kept,
+  // squeezed round the click; a loose group packs round the click, which the line to the click itself serves well
+  const n = us.length;
+  let cx = 0, cy = 0; for (const e of us) { cx += e.tx ?? e.x; cy += e.ty ?? e.y; }
+  cx /= n || 1; cy /= n || 1;
+  let spread = 0; for (const e of us) spread = Math.max(spread, Math.hypot((e.tx ?? e.x) - cx, (e.ty ?? e.y) - cy));
+  const keep = n > 1 && spread < 5 * T && Math.hypot(wx - cx, wy - cy) > spread + T, f = Math.min(0.8, Math.sqrt(n) * 0.55 * T / Math.max(spread, 1));
+  for (const e of us) {
+    const sx = e.tx ?? e.x, sy = e.ty ?? e.y;
+    const gx = keep ? wx + (sx - cx) * f : wx, gy = keep ? wy + (sy - cy) * f : wy;
+    const old = e.pred, d = Math.hypot(gx - sx, gy - sy);
+    e.pred = { tx: gx, ty: gy, t0: now, creep: alone && d > T && (e.air || lineOpen(sx, sy, gx, gy)), sx, sy, ux: (gx - sx) / (d || 1), uy: (gy - sy) / (d || 1),
+      ox: old ? old.ox || 0 : 0, oy: old ? old.oy || 0 : 0, bx: old ? old.ox || 0 : 0, by: old ? old.oy || 0 : 0, go: false, lt: now, still: !(Math.hypot(e.vx || 0, e.vy || 0) > 0.3 * D.units[e.kind].speed * T) };
   }
 }
+// whether the straight way is open ground as far as this player knows (else the game's path leaves another way, round
+// the cliff, water or building, and a start along the straight line would be taken back)
+function lineOpen(x0, y0, x1, y1) {
+  const b = G.blocked, n = Math.ceil(Math.hypot(x1 - x0, y1 - y0) / (T / 2));
+  for (let i = 1; i <= n; i++) {
+    const tx = Math.floor((x0 + (x1 - x0) * i / n) / T), ty = Math.floor((y0 + (y1 - y0) * i / n) / T);
+    if (tx < 0 || ty < 0 || tx >= G.w || ty >= G.h) return false;
+    const v = b[ty * G.w + tx];
+    if (v && v !== 4 && v !== 6) return false;          // (ramps and bridges are walked; rock, water, cliffs, woods, buildings not)
+  }
+  return true;
+}
+// a Stop or Hold Position: any lead the drawn units have is let go (gently, as when the game moves them)
+function predictStop(ids) { for (const id of ids || []) { const e = G && G.ents.get(id); if (e && e.pred) { e.pred.creep = false; e.pred.go = true; } } }
 function predict(e, now) {
-  const p = e.pred, t = (now - p.t0) / 1000, spd = (D.units[e.kind].speed || 0) * T;
-  // hand back once the host shows it heading for the click (or after a while)
+  now = performance.now();                  // (the click's own clock: a frame's time can be from before the click)
+  const p = e.pred, t = Math.max(0, now - p.t0) / 1000, dt = Math.max(0, Math.min(0.1, (now - p.lt) / 1000)), spd = (D.units[e.kind].speed || 0) * T;
+  p.lt = now;
+  // the game's answer: its own drawn position moving off along the way (or a while without one)
   const vx = e.vx || 0, vy = e.vy || 0, v = Math.hypot(vx, vy), dx = p.tx - e.x, dy = p.ty - e.y, d = Math.hypot(dx, dy) || 1;
-  if (t > Math.min(1, (G.predLag || 0.3) + 0.3) || (v > 0.3 * spd && (vx * dx + vy * dy) / (v * d) > 0.5)) { e.pred = null; return; }
-  if (Math.hypot(p.tx - e.x, p.ty - e.y) > 4) e.face = Math.atan2(p.ty - e.y, p.tx - e.x);
+  // (a unit that stood still: walking off at a fair pace any way, as it may round a wall; an idle unit's shuffles
+  // are slower than that)
+  const answered = v > 0.3 * spd && (p.still || (vx * dx + vy * dy) / (v * d) > 0.5) || (e.x - p.sx) * p.ux + (e.y - p.sy) * p.uy > 0.5;
+  if (!p.go && (answered || t > (p.creep ? PRED.WAIT : Math.min(1, (G.predLag || 0.3) + 0.3)))) { p.go = true; p.gt = now; p.f0 = p.pf; }
+  if (!p.go && p.creep) {
+    // (on top of what is left of an order's lead just before, fading: a quick second click never jumps a unit back)
+    const k = PRED.MAX * (1 - Math.exp(-spd * t / PRED.MAX)), f = Math.exp(-dt / 0.3);
+    p.bx *= f; p.by *= f;
+    p.ox = p.bx + p.ux * k; p.oy = p.by + p.uy * k;
+  } else if (p.ox || p.oy) {
+    // let go of the lead: a part of the game's own step this frame, and a slow slide
+    const L = Math.hypot(p.ox, p.oy), step = p.px == null ? 0 : Math.hypot(e.x - p.px, e.y - p.py);
+    const k = Math.max(0, L - step * PRED.GIVE - PRED.SLIDE * dt) / L;
+    p.ox *= k; p.oy *= k;
+    if (L * k < 0.05) p.ox = p.oy = 0;
+  }
+  p.px = e.x; p.py = e.y;
+  e.x += p.ox; e.y += p.oy;
+  if (!p.go) { if (Math.hypot(p.tx - e.x, p.ty - e.y) > 4) e.face = Math.atan2(p.ty - e.y, p.tx - e.x); p.pf = e.face; }
+  else if (p.f0 != null && now - p.gt < 150) {
+    // the facing handed back over a few frames, not in one: the game's way can leave at another angle than the click's
+    let da = e.face - p.f0; while (da > Math.PI) da -= 2 * Math.PI; while (da < -Math.PI) da += 2 * Math.PI;
+    e.face = p.f0 + da * (now - p.gt) / 150;
+  }
+  if (p.go && !p.ox && !p.oy && now - p.gt >= 150) e.pred = null;
 }
 // leaving a room: a guest goes back to its own in-browser lobby
 function leaveRoom() {
@@ -972,16 +1043,28 @@ function toggleMenu(show, keepPaused) {
     $("mapInfo").textContent = !mi ? "" : `Map: ${mi.name} (${mi.teams ? "2v2" : mi.players === 2 ? "1v1" : `${mi.players} players`})` +
       (mi.blind ? ` · code ${mi.code} (enter it in the lobby to play this exact map again)` : "") + (allies.length ? ` · Allied with ${allies.join(", ")}` : "");
     // against computer players the open menu already holds the game: this button closes the menu and leaves it paused
-    // (the Paused banner shows; F10 or the Pause key resumes)
+    // (the Paused banner shows; Esc, F10 or the Pause key resumes)
     $("mPause").textContent = !soloGame() && G.paused ? "Resume Game" : "Pause Game";
-    $("mPause").title = soloGame() ? "Close the menu and keep the game paused. F10 or the Pause key resumes." : "";
+    $("mPause").title = soloGame() ? "Close the menu and keep the game paused. Esc (twice: the menu, then back) or the Pause key resumes." : "";
     $("mPause").disabled = G.over;
     $("mSurrender").disabled = G.defeated || G.over;
     $("mManual").textContent = (G.faction === "court" ? "Codex" : "Field Manual") + " (?)";   // (the Court's is the Codex: manual.js)
     $("mFull").textContent = document.fullscreenElement ? "Exit Fullscreen" : "Fullscreen (unlocks all hotkeys)";
     $("mLock").textContent = "Keep cursor inside the game: " + (LOCK.pref ? "On" : "Off");
+    // (said in the menu, since it decides how the pointer feels: the lock's pointer is drawn by the game and can only
+    // follow the hand a frame late; the system's own never trails, and needs no lock in full screen)
+    $("mLockNote").textContent = LOCK.pref
+      ? "On: the pointer cannot leave the game, so the view scrolls at every edge, even beside a second screen. The game then draws the pointer itself, and it can lag behind your hand a little, more in a big battle. Recommended: Off, and play in Fullscreen."
+      : "Off (recommended): the pointer is your system's own and never lags. Play in Fullscreen and the screen's edges scroll the view. With a second screen beside this one the pointer can cross onto it: the view then scrolls only a moment and waits for it to come back.";
+    $("mLockSpeed").value = LOCK.speed; $("mLockSpeedV").textContent = "×" + LOCK.speed.toFixed(2);
+    $("mLockSpeed").disabled = !LOCK.pref; $("mLockSpeedL").classList.toggle("off", !LOCK.pref);
+    $("mPtrInfo").textContent = "Pointer readout: " + (PTR.on ? "On" : "Off");
     $("mView").textContent = "View: " + V3B.name() + " (\\)";                                         // view3d
     $("mQ3d").textContent = V3B.qualityLabel(); $("mQ3d").classList.toggle("hidden", !V3B.want);         // view3d
+    // [qa9] (the sharpening is the smoothing pass's: without it the slider has nothing to do)
+    $("mSmooth").textContent = "Smoothing: " + (V3B.smooth ? "On" : "Off"); $("mSmooth").classList.toggle("hidden", !V3B.want);
+    $("mSharp").value = V3B.sharp; $("mSharp").disabled = !V3B.smooth; $("mSharpL").classList.toggle("hidden", !V3B.want);
+    $("mSharpL").classList.toggle("off", !V3B.smooth);
     $("mLight").textContent = LIGHT.label();
     $("mBars").textContent = "Health bars: " + BARS.LABEL[BARS.mode];
     LOCK.release();   // use the real cursor inside menus (sliders etc.)
@@ -1026,7 +1109,7 @@ function isAlly(o) {
 function isFriend(o) { return o !== G.me && isAlly(o); }        // an ally, not ourselves
 
 // Smooth motion: the page shows the game a moment behind the simulation, on the simulation's own clock. Snapshots
-// (15 a second alone, 30 online) wait in G.sq until the drawing clock G.kR (in game ticks) reaches their tick, and
+// (30 a second) wait in G.sq until the drawing clock G.kR (in game ticks) reaches their tick, and
 // are applied then (positions, flags, health, events, removals, fog, all at once, so what is drawn agrees with
 // itself); between the last applied snapshot and the next waiting one every unit is drawn at the point on the line
 // between them that the clock has reached, and turned likewise. The clock runs at the game's speed, just far enough
@@ -1046,6 +1129,20 @@ function snapIn(m) {
 function clockStep(now, rdt) {
   const hz = G.hz || 30, wall = now * hz / 1000, q = G.sq || [];
   if (G.newK == null) return G.tick || 0;
+  // [qa10] paused, or waiting for a player who fell behind: the game stands still, and so does the clock, just where
+  // it was (held back to the newest snapshot, every unit carried on a little stepped back once). Left running, it kept
+  // reaching past the last snapshot, carried every moving unit on along its velocity, then jumped back by the 8-tick
+  // rule below: units in motion rocked back and forth all through a pause (owner's note 124). It runs on again from
+  // the same tick when a snapshot that is neither paused nor stalled comes in, with its window of leads begun afresh
+  // (the pause's ever-shrinking leads would otherwise read as a two-second jump back).
+  const still = (m) => !!(m.pz || m.lw);
+  if ((G.paused || G.lagHeld) && !q.some((m) => !still(m))) {
+    if (G.kHold == null) G.kHold = G.kR ?? G.newK;
+    while (q.length && (G.lastK == null || q[0].k <= G.kHold || q[0].k <= G.lastK)) onSnap(q.shift());
+    G.leadWin = null; G.kR = G.kHold;
+    return G.kHold;
+  }
+  if (G.kHold != null) { G.pOff = G.kHold - wall; G.kHold = null; }
   const lead = G.newK - wall, win = G.leadWin || (G.leadWin = []);
   win.push(now, lead);
   while (win.length > 2 && win[0] < now - 2000) win.splice(0, 2);
@@ -1081,12 +1178,13 @@ function onSnap(m) {
   if (m.fv && m.fv.g) fogView(m.fv);
   if (m.bl) decodeBloom(m.bl);
   NETX.lag(m);                                       // waiting for a player who fell behind (online)
+  G.lagHeld = !!m.lw;                                // (the drawing clock holds meanwhile: clockStep)
   if (m.ld) G.ld = m.ld;                             // input delay and turn buffer (online): how long FB waits
   if ((m.pz || null) !== G.paused) {
     G.paused = m.pz || null;
     const pb = $("pauseBanner");
     pb.classList.toggle("hidden", !G.paused);
-    pb.innerHTML = G.paused ? "Paused<small>by " + esc(G.paused) + " · Menu (F10) to resume</small>" : "";
+    pb.innerHTML = G.paused ? "Paused<small>by " + esc(G.paused) + " · Menu (Esc) to resume</small>" : "";
   }
   if (!G.defeated && !G.defeatPending && !G.over && m.p[G.me] && !m.p[G.me].alive) { G.defeatPending = true; setTimeout(() => G && !G.over && showDefeat(), 600); }
   // entities hit by their own side since the last snapshot (you attacking your own building): no alert for those
@@ -1881,6 +1979,7 @@ document.addEventListener("contextmenu", (e) => { if (G && !(e.target && e.targe
 function onMouseMove(ev) {
   if (MANUAL.isOpen()) return;                       // reading the Field Manual: no edge scrolling under it
   if (!G) return;
+  if (ev.isTrusted) PTR.moved(ev);                   // (the readout's count: ?cursorinfo)
   G.mouse.x = ev.clientX; G.mouse.y = ev.clientY; G.mouse.in = true; G.mouse.out = null;
   G.mouse.canvas = ev.target === canvas;
   if (G.drag) { G.drag.x1 = ev.clientX; G.drag.y1 = ev.clientY; }
@@ -1917,14 +2016,20 @@ function compass() {
 $("compass").onclick = (ev) => { ev.preventDefault(); if (V3B.on && V3B.mod.resetTurn) V3B.mod.resetTurn(); };
 function turnCursor(on) { canvas.style.cursor = on ? "none" : ""; const v = $("vcursor"); if (v) v.style.visibility = on ? "hidden" : ""; }
 // If the cursor can't be locked (e.g. embedded browsers), leaving the window through an edge keeps
-// scrolling that way until the pointer comes back, like a trapped cursor pushing on the edge.
+// scrolling that way until the pointer comes back, like a trapped cursor pushing on the edge; in full screen, out
+// through a side only for OUT_MS (frameWork)
+const OUT_MS = 600;
 document.documentElement.addEventListener("mouseleave", (ev) => {
   if (!G || LOCK.locked) return;
   G.mouse.in = false;
   const m = G.mouse, M = 70;
-  const dx = m.x <= M ? -1 : m.x >= innerWidth - M ? 1 : 0;
-  const dy = m.y <= M ? -1 : m.y >= innerHeight - M ? 1 : 0;
-  m.out = dx || dy ? { dx, dy } : null;
+  // which way it went: by where the event says it left (a fast pointer leaves from well inside: at 60 moves a second
+  // the last one seen can be a hundred pixels from the edge, and the view then did not scroll at all), else by the
+  // last place it was seen
+  const side = (v, max) => (v <= M ? -1 : v >= max - M ? 1 : 0);
+  const ex = ev.clientX, ey = ev.clientY, has = Number.isFinite(ex) && Number.isFinite(ey) && (ex <= 0 || ey <= 0 || ex >= innerWidth - 1 || ey >= innerHeight - 1);
+  const dx = side(has ? ex : m.x, innerWidth), dy = side(has ? ey : m.y, innerHeight);
+  m.out = dx || dy ? { dx, dy, t: performance.now() } : null;
 });
 addEventListener("blur", () => { if (G) { G.mouse.in = false; G.mouse.out = null; } });
 canvas.addEventListener("mouseleave", () => { if (G) G.mouse.canvas = false; });
@@ -2043,7 +2148,7 @@ function orderSound(col) {
   const mine = mySelected(), units = mine.filter((e) => !e.isBld), k = units.length ? activeKind(units) : null, info = k && entInfo(k);
   SFX.order(k, info && info.tags, col === "#ff5040" ? "atk" : "mov", !units.length);
 }
-function cmd(m) { send(Object.assign({ t: "cmd" }, m)); }
+function cmd(m) { if (m.c === "stop" || m.c === "hold") predictStop(m.ids); send(Object.assign({ t: "cmd" }, m)); }
 
 function smartCommand(wx, wy, t, shift) {
   const q = !!shift;
@@ -2263,7 +2368,7 @@ addEventListener("keydown", (ev) => {
   if (k === "Escape") {
     if (G.mode) G.mode = null;
     else if (G.menu !== "main") G.menu = "main";
-    else { const btn = currentButtons().find((b) => b && b.hotkey === "Escape" && (b.act === "cancel" || b.act === "cancelBuild")); if (btn) pressButton(btn, ev.shiftKey); }
+    else { const btn = currentButtons().find((b) => b && b.hotkey === "Escape" && (b.act === "cancel" || b.act === "cancelBuild")); if (btn) pressButton(btn, ev.shiftKey); else toggleMenu(); }   // (nothing to back out of: the menu, as F10, which is far from the left hand)
     return;
   }
   // a command-card hotkey of the current selection always wins over the camera and selection keys below
@@ -2274,12 +2379,15 @@ addEventListener("keydown", (ev) => {
   }
   if (code === "Backquote") { ev.preventDefault(); selectIdleEngineer(ctrl); return; }
   if (k === "Tab") { ev.preventDefault(); G.subIdx = (G.subIdx || 0) + 1; G.cardSig = ""; selSound(); return; }
+  // Q: every unit of the selected kinds on the screen, as a double-click or Ctrl+click on a unit does (owner's note
+  // 116: from all over the map it pulled in far-off guards and workers); Shift+Q: from the whole map
   if ((k === "q" || k === "Q") && !ctrl) {
-    const kinds = new Set(mySelected().map(famKind));
-    if (kinds.size) { setSel([...G.ents.values()].filter((e) => e.owner === G.me && kinds.has(famKind(e)) && !(e.fl & 16)).map((e) => e.id)); return; }
+    const kinds = new Set(mySelected().map(famKind)), all = ev.shiftKey;
+    if (kinds.size) { setSel([...G.ents.values()].filter((e) => e.owner === G.me && kinds.has(famKind(e)) && !(e.fl & 16) && (all || onScreen(e))).map((e) => e.id)); return; }
   }
   if ((k === "z" || k === "Z") && !ctrl) { setSel(myArmy().map((e) => e.id)); return; }
-  if (k === "Backspace" && ev.altKey) { ev.preventDefault(); if (V3B.on && V3B.mod.resetTurn) V3B.mod.resetTurn(); return; }   // view3d: the view's own direction and tilt again
+  // view3d: the view's own direction and tilt again (Shift+Space, in reach of the left hand; Alt+Backspace as before)
+  if ((k === "Backspace" && ev.altKey) || (k === " " && ev.shiftKey)) { ev.preventDefault(); if (V3B.on && V3B.mod.resetTurn) V3B.mod.resetTurn(); return; }
   if (k === " " || k === "Backspace") {
     ev.preventDefault();
     // Space jumps to the latest attack alert (again: the one before), Backspace (or Space with none) to your halls
@@ -2369,40 +2477,66 @@ $("armyBtn").onclick = () => { if (G) setSel(myArmy().map((e) => e.id)); };
 
 // =====================================================================================
 // Cursor lock: keeps the mouse inside the game window so screen-edge scrolling works when windowed.
-// While locked the OS cursor is hidden; we move a drawn cursor with the raw mouse deltas and
+// While locked the OS cursor is hidden; we move a drawn cursor with the mouse deltas and
 // re-dispatch every mouse event to whatever element sits under that drawn cursor.
 // =====================================================================================
 const LOCK = (() => {
-  // (off unless turned on: while locked the pointer is #vcursor, drawn by the page, which trails the hand by a frame or
-  // two, more in a long frame; unlocked it is the system's own cursor (CURSORS). Full screen keeps the pointer on the
-  // screen's edges for scrolling anyway, and a pointer leaving a window still scrolls that way: m.out)
-  let pref = false, locked = false, x = 0, y = 0, hoverEl = null, downEl = null;
+  // (off unless turned on: while locked the pointer is #vcursor, drawn by the page, and a page can only show it with
+  // its next frame; unlocked it is the system's own cursor (CURSORS), which waits for nothing. Full screen keeps the
+  // pointer on the screen's edges for scrolling anyway, and a pointer leaving a window still scrolls that way: m.out.
+  // The owner plays with the lock on, for edge scrolling, and "cursor is slow when it's kept in game" (Dec 2026): in a
+  // big battle a frame took 20-45 ms and the drawn cursor was shown at the end of it. So everything on the way from the mouse to the drawn cursor is kept off that path: the move handler places it
+  // and tells the game where it is, nothing more; what is under it is looked up once a frame; and while frames are
+  // long the frame's work waits until the cursor has been painted (PACE below).)
+  let pref = false, locked = false, x = 0, y = 0, hoverEl = null, downEl = null, lastEl = null, faked = false;
+  // the drawn cursor's own speed: its travel per count of mouse movement, times this. The browser's movement under a
+  // lock should be the desktop's own (as far as is known, Firefox on X11 re-centres the real pointer and reports how
+  // far it got, and on Wayland passes on the compositor's accelerated motion; unadjustedMovement, the raw kind, is
+  // never asked for), so 1 should match the desktop's pointer. Not measured: a headless browser cannot lock a pointer.
+  // The setting is for where it does not match
+  let speed = 1, fx = 0, fy = 0;
+  // (30 Dec) until then the new menu saved this option as on for everyone who opened it, whatever they had chosen, so
+  // a stored "1" says nothing about the player's wish: it is put back to off once (ba_lock_v2 marks that it was done;
+  // the menu does the same, whichever page opens first), and only a choice made after that counts
+  try { if (localStorage.getItem("ba_lock_v2") !== "1") { localStorage.setItem("ba_lock", "0"); localStorage.setItem("ba_lock_v2", "1"); } } catch (e) { }
   try { pref = localStorage.getItem("ba_lock") === "1"; } catch (e) { }
+  try { const v = parseFloat(localStorage.getItem("ba_lock_speed")); if (v >= 0.4 && v <= 3) speed = v; } catch (e) { }
   const cur = $("vcursor");
   function request(cx, cy) {
     if (!pref || locked || !canvas.requestPointerLock) return;
-    x = cx; y = cy;
+    x = fx = cx; y = fy = cy;
     try {
       const p = canvas.requestPointerLock();
       if (p && p.catch) p.catch(() => { });
     } catch (e) { }
   }
-  function release() { if (document.pointerLockElement) document.exitPointerLock(); }
+  // (the dev tools' pretended lock ends a moment later, as a real one does: the click that opened a menu is still ours)
+  function release() { if (faked) setTimeout(() => { if (faked) setLocked(false); }, 0); if (document.pointerLockElement) document.exitPointerLock(); }
   function setPref(v) {
     pref = v;
     try { localStorage.setItem("ba_lock", v ? "1" : "0"); } catch (e) { }
     if (!v) release();
   }
-  let warned = false;
+  function setSpeed(v) {
+    speed = Math.max(0.4, Math.min(3, +v || 1));
+    try { localStorage.setItem("ba_lock_speed", String(speed)); } catch (e) { }
+  }
+  let warned = false, told = false;
   document.addEventListener("pointerlockerror", () => {
     if (G && !warned) { warned = true; showMsg("This browser won't lock the cursor here. Use Menu → Fullscreen to keep it on screen.", ""); }
   });
-  document.addEventListener("pointerlockchange", () => {
-    locked = document.pointerLockElement === canvas;
+  function setLocked(on) {
+    locked = on; faked = false;
     cur.classList.toggle("hidden", !locked);
-    if (locked) place();
+    if (locked) { fx = x; fy = y; lastEl = null; place(); }
+    // (said once: the setting may have been saved long ago, or by the menu's old default, and it changes how the
+    // pointer feels)
+    if (locked && G && !told) { told = true; showMsg("The pointer is kept inside the game window and drawn by the game. Menu → Settings turns that off.", ""); }
     else if (hoverEl) { if (hoverEl.onmouseleave) hoverEl.onmouseleave(); hoverEl = null; }
-  });
+  }
+  document.addEventListener("pointerlockchange", () => setLocked(document.pointerLockElement === canvas));
+  // (whole pixels: the cursor's art stays crisp; the position itself keeps its fractions, so a slow hand at a speed
+  // below 1 still gets there)
   function place() { cur.style.transform = `translate(${x}px, ${y}px)`; }
   let moveQueued = false;
   function under() {
@@ -2427,23 +2561,29 @@ const LOCK = (() => {
   // cursor position. Calling our handlers ourselves works the same in every browser, unlike re-dispatching events.
   for (const type of ["mousemove", "mousedown", "mouseup", "wheel", "contextmenu", "click", "auxclick", "dblclick"]) {
     addEventListener(type, (ev) => {
-      if (!locked || !ev.isTrusted) return;
+      if (!locked || !(ev.isTrusted || (faked && type === "mousemove"))) return;
       ev.stopImmediatePropagation();
       ev.preventDefault();
-      if (type === "mousemove" && G && G.turn && G.turn.moved) { turnMove(ev.movementX, ev.movementY); return; }   // view3d: (turning)
+      if (type === "mousemove" && G && G.turn && G.turn.moved) { PTR.moved(ev); turnMove(ev.movementX, ev.movementY); return; }   // view3d: (turning)
       if (type === "mousemove") {
-        x = Math.max(0, Math.min(innerWidth - 1, x + ev.movementX));
-        y = Math.max(0, Math.min(innerHeight - 1, y + ev.movementY));
+        fx = Math.max(0, Math.min(innerWidth - 1, fx + ev.movementX * speed));
+        fy = Math.max(0, Math.min(innerHeight - 1, fy + ev.movementY * speed));
+        x = Math.round(fx); y = Math.round(fy);
         place();
-        // fast mice send hundreds of moves a second: look up what's under the cursor once per frame
-        if (!moveQueued) { moveQueued = true; requestAnimationFrame(() => { moveQueued = false; if (!locked) return; const el = under(); hover(el); onMouseMove(fake(ev, el)); }); }
+        PTR.moved(ev);
+        // the game hears where the pointer is at once (the frame that follows reads it: the hover ring, the selection
+        // box, edge and drag scrolling; it used to hear a frame later, from the callback below). What element is under
+        // the cursor changes only as it crosses the interface's edges: looked up once a frame, the last one stands in
+        onMouseMove(fake(ev, lastEl || canvas));
+        // (a turn of the view has just begun: the cursor goes back to where the drag started and waits there)
+        if (G && G.turn && G.turn.moved) { x = fx = G.turn.x; y = fy = G.turn.y; place(); }
+        if (!moveQueued) { moveQueued = true; requestAnimationFrame(() => { moveQueued = false; if (!locked) return; const el = lastEl = under(); hover(el); if (G) G.mouse.canvas = el === canvas; }); }
         return;
       }
-      const el = under();
+      const el = lastEl = under();
       const f = fake(ev, el);
       hover(el);
-      if (type === "mousemove") onMouseMove(f);
-      else if (type === "mousedown") {
+      if (type === "mousedown") {
         downEl = el;
         if (el === canvas) onCanvasDown(f);
         else if (el === mm) onMinimapDown(f);
@@ -2459,8 +2599,149 @@ const LOCK = (() => {
       else if (type === "contextmenu") { const g = el.closest && el.closest(".grp, .cbtn"); if (g && g.oncontextmenu) g.oncontextmenu(f); }
     }, { capture: true, passive: false });
   }
-  return { request, release, setPref, get pref() { return pref; }, get locked() { return locked; },
+  return { request, release, setPref, setSpeed, get pref() { return pref; }, get locked() { return locked; }, get speed() { return speed; },
+    // for the dev tools only (a headless browser's page never has the focus a real lock needs): the locked mode with no
+    // lock under it, so the browser's own mouse events, and a tool's made-up ones, drive the drawn cursor as a locked
+    // pointer's would
+    dev(on, cx, cy) { if (on) { x = cx ?? x; y = cy ?? y; } faked = false; setLocked(!!on); faked = !!on; },
     setTarget(t) { if (!locked) return; cur.classList.toggle("target", t === "attack"); cur.classList.toggle("tmove", t === "move" || t === "patrol" || t === "rally" || t === "gather" || t === "repair"); cur.classList.toggle("tability", t === "ability"); } };
+})();
+
+// =====================================================================================
+// The pointer's timing: what the frame loop does for the drawn cursor (PACE), and the readout (PTR, ?cursorinfo)
+// =====================================================================================
+// A page shows what it draws once per frame, in this order: mouse moves are handed over, the frame callback runs, and
+// then the page is painted. The game's frame is that callback, so the drawn cursor (LOCK) was painted only after the
+// frame's work: 20-45 ms late in a big battle, measured, on top of the frame it had waited for. While the pointer is
+// locked and frames are long, the frame's work is therefore put off until just after the paint (a message to
+// ourselves): the cursor goes to the screen with the position it had a millisecond ago, then the world is drawn, and
+// that picture is shown with the next paint, which is when the long frame would have shown it anyway (the paint
+// follows the work at once: the display's tick it missed is still waiting). Frames shorter than the display's own
+// interval are left in the callback, where they reach the screen a tick sooner. Nothing changes while the pointer is
+// the system's own: that one never waits for the page.
+const PACE = (() => {
+  const ch = new MessageChannel();
+  let job = null, half = null, cost = 0, costA = 0, costB = 0, late = false, aT = 0, lastT = 0, iv = 1000 / 60, ivWin = Infinity, ivT = 0, wholeT = 0;
+  const ease = (v, x) => v + (x - v) * 0.1;
+  // the cost of a whole frame, done in one go: whether frames are long is judged by these only (a frame's parts
+  // done apart cost a little more each, the scene's buffers waiting on the picture just shown, and counting them
+  // kept a 13 ms frame split for good once it had begun). While frames are split, one in two seconds is done whole.
+  function settle(a, z) {
+    cost = ease(cost, z - a); wholeT = z;
+    // (on above 15 ms, a frame that misses a 60 Hz tick; off again below 12, so it does not flap about the mark)
+    late = late ? cost > 12 : cost > 15;
+  }
+  // the whole frame at once (in the frame callback, or in one task after the paint); its two parts timed apart
+  function run(now, inTask) {
+    const a = performance.now();
+    const h = frameWork(now, true), m = performance.now();
+    if (h) frameShow(h[0], h[1]);
+    const z = performance.now();
+    if (h) { costA = ease(costA, m - a); costB = ease(costB, z - m); }
+    settle(a, z);
+    PTR.frame(a, z, inTask);
+  }
+  // Whether to split this frame (and so paint the pointer twice in it). Not by default: measured in a 200-unit fight
+  // with the pointer kept inside (headless Firefox, four sizes and qualities), every split frame cost the world far
+  // more than the paint between: each part waits for the next display tick, and the parts run slower apart (the scene's
+  // buffers wait on the picture just shown). At 2560x1440 High the pointer moved 40 times a second instead of 29, but
+  // the world was drawn 19 times instead of 29; at 1280x720 High 58 and 30 instead of 48 and 48. So by default the drawn
+  // pointer moves at the world's own steady rate, painted fresh (under 2 ms old: the work comes after the paint).
+  // ?cursorsplit=1 splits every long frame, ?cursorsplit=auto only where the display's ticks say the split is free.
+  function wantSplit() {
+    if (!PACE.split || !V3B.on || !V3B.mod.frameA || !costA || !costB) return false;
+    if (PACE.split === 1) return true;
+    if (performance.now() - wholeT > 2000) return false;
+    // (each part starts just after a paint, a millisecond or two into a display tick)
+    const n = (x) => Math.ceil((x + 2) / iv - 0.05), extra = (n(costA) + n(costB) - n(costA + costB)) * iv;
+    return extra <= 0.2 * (costA + costB);
+  }
+  ch.port1.onmessage = () => {
+    const j = job; job = null;
+    if (!j || !G) { half = null; return; }
+    if (j.part === "all") { run(j.now, true); return; }
+    if (j.part === "A") {
+      aT = performance.now();
+      half = frameWork(j.now, true);
+      const m = performance.now();
+      if (half) costA = ease(costA, m - aT);
+      else { settle(aT, m); PTR.frame(aT, m, true); }       // (no 3D view: the frame was whole)
+      return;
+    }
+    const h = half; half = null;
+    if (!h) return;
+    const b = performance.now();
+    frameShow(h[0], h[1]);
+    const z = performance.now();
+    costB = ease(costB, z - b);
+    PTR.frame(aT, z, true);
+  };
+  return {
+    // one tick of the frame loop: true if the work was put off (or is still waiting from a tick before)
+    tick(now) {
+      // the display's own interval: the shortest gap between two ticks in the last few seconds (kept while every gap
+      // is long: a slow stretch says nothing about the screen)
+      if (lastT) { const g = now - lastT; if (g > 3) ivWin = Math.min(ivWin, g); }
+      lastT = now;
+      if (now - ivT > 4000) { if (ivWin < 25) iv = ivWin; ivWin = Infinity; ivT = now; }
+      if (job) { PTR.painted(); return true; }
+      if (half) { job = { part: "B" }; ch.port2.postMessage(0); PTR.painted(); return true; }   // the second part, after this paint
+      if (!(late && LOCK.locked) || PACE.off) { run(now, false); return false; }
+      job = { now, part: wantSplit() ? "A" : "all" }; ch.port2.postMessage(0); PTR.painted();
+      return true;
+    },
+    off: /[?&]cursorfirst=0\b/.test(location.search),         // (for comparing the two orders: dev tools)
+    split: (() => { const m = /[?&]cursorsplit=(1|auto)\b/.exec(location.search); return m ? (m[1] === "1" ? 1 : "auto") : 0; })(),
+    get deferred() { return late && LOCK.locked && !PACE.off; }, get cost() { return cost; },
+    get splitting() { return late && LOCK.locked && !PACE.off && wantSplit(); },
+    get parts() { return [Math.round(costA), Math.round(costB), +iv.toFixed(1)]; },
+  };
+})();
+// The readout (?cursorinfo on the game page's address, or Menu → Settings → Pointer readout; kept for the next visit):
+// a few lines in the top left corner, in plain words, for a player to read back when the pointer feels wrong: which
+// pointer is in force, frames, mouse moves, how long a move waits before the page can show anything for it, and how
+// long an order waits. Its numbers are gathered whether it shows or not (a handful of additions per frame).
+const PTR = (() => {
+  let on = false, el = null, lastShow = 0, pend = 0, lastStart = 0;
+  try { on = localStorage.getItem("ba_cursorinfo") === "1"; } catch (e) { }
+  { const m = /[?&]cursorinfo(?:=([01]))?\b/.exec(location.search); if (m) { on = m[1] !== "0"; try { localStorage.setItem("ba_cursorinfo", on ? "1" : "0"); } catch (e) { } } }
+  const W = 5000;                                   // the readout looks back this far (ms)
+  const gaps = [], waits = [], moves = [];          // [time, value] pairs, flat; moves: times
+  const trim = (a, t, n) => { let i = 0; while (i < a.length && a[i] < t - W) i += n; if (i) a.splice(0, i); };
+  function wait(t) { if (pend) { waits.push(t, t - pend); pend = 0; } }
+  function show(t) {
+    if (!el) { el = document.createElement("div"); el.id = "ptrInfo"; $("game").appendChild(el); }
+    trim(gaps, t, 2); trim(waits, t, 2); trim(moves, t, 1);
+    const span = Math.min(W, t - (gaps[0] ?? t)) || 1;
+    let worst = 0; for (let i = 1; i < gaps.length; i += 2) worst = Math.max(worst, gaps[i]);
+    let ws = 0, wm = 0; for (let i = 1; i < waits.length; i += 2) { ws += waits[i]; wm = Math.max(wm, waits[i]); }
+    const wn = waits.length / 2, ld = G.ld, hz = G.hz || 30, online = ld ? Math.round((ld[0] + ld[1]) * 1000 / hz) : 0;
+    const full = !!document.fullscreenElement;
+    const mode = LOCK.locked ? `drawn by the game (kept inside, speed ${LOCK.speed.toFixed(2)})${PACE.deferred ? (PACE.splitting ? ", painted before and halfway through the frame" : ", painted before the frame") : ""}`
+      : LOCK.pref ? "the system's (kept inside is ON: starts with your next click on the battlefield)" : "the system's own";
+    el.textContent = `Pointer: ${mode}\n`
+      + `Keep cursor inside: ${LOCK.pref ? "on" : "off"} · locked now: ${LOCK.locked ? "yes" : "no"} · full screen: ${full ? "yes" : "no"} · window ${innerWidth}x${innerHeight}\n`
+      + `Frames: ${Math.round(gaps.length / 2 / span * 1000)} a second, the longest wait between two in 5 s: ${Math.round(worst)} ms (a frame's work: ${Math.round(PACE.cost)} ms)\n`
+      + `Mouse: ${Math.round(moves.length / span * 1000)} moves a second · ${LOCK.locked ? "the drawn pointer" : "what the game draws for a move (ring, box)"} waits ${wn ? Math.round(ws / wn) : "?"} ms (at worst ${Math.round(wm)}) for the page, then for the screen\n`
+      + `Orders: ${online ? "" : "units set off at the click (drawn a step ahead), "}the game's own answer seen about ${Math.round(1500 / hz + online + (G.lead || 0) + (gaps.length ? span / gaps.length : 0))} ms after the click (${online ? `online delay ${online}, ` : ""}the picture runs ${G.lead || 0} ms behind the game)`;
+  }
+  return {
+    get on() { return on; },
+    set(v) { on = !!v; try { localStorage.setItem("ba_cursorinfo", on ? "1" : "0"); } catch (e) { } if (el) el.classList.toggle("hidden", !on); },
+    // a real mouse move (from onMouseMove, or from LOCK while it holds the pointer)
+    moved(ev) { const t = performance.now(); moves.push(t); if (!pend) pend = Math.min(t, ev.timeStamp || t); if (moves.length > 6000) moves.splice(0, 3000); },
+    // the page is about to be painted with the pointer's news but without this frame's work (PACE)
+    painted() { wait(performance.now()); },
+    // a frame's work, from a to z; inTask: done after the paint, so the moves waited only for the paint
+    frame(a, z, inTask) {
+      if (lastStart) gaps.push(a, a - lastStart);
+      lastStart = a;
+      if (!inTask) wait(z);
+      if (gaps.length > 4000) gaps.splice(0, 2000);
+      if (waits.length > 4000) waits.splice(0, 2000);
+      if (on && G && z - lastShow > 500) { lastShow = z; show(z); }
+    },
+  };
 })();
 
 // =====================================================================================
@@ -2801,7 +3082,7 @@ function bossEvent(ev) {
     // clouds lie along that line (data inferno.spacing apart, inferno.radius across, inferno.duration long), so the
     // client lays the same patches from the event, each catching light as the streak passes over it
     const [, id, x1, y1, x2, y2] = ev, sp = (D.units.dragon && D.units.dragon.inferno) || {};
-    const len = Math.hypot(x2 - x1, y2 - y1), sweep = 650, now = performance.now();
+    const len = Math.hypot(x2 - x1, y2 - y1), sweep = sp.speed ? len / (sp.speed * T) * 1000 : 650, now = performance.now();   // (the streak keeps pace with the Dragon: data inferno.speed)
     const e = G.ents.get(id); if (e) e.fireT = now;
     G.decals.push({ kind: "inferno", x: (x1 + x2) / 2, y: (y1 + y2) / 2, span: len / 2, x1, y1, x2, y2, t: now, life: sweep + 1100, sweep });
     const n = Math.max(1, Math.round(len / ((sp.spacing || 1.2) * T)) + 1), dur = (sp.duration || 5) * 1000;
@@ -2913,11 +3194,11 @@ function currentButtons() {
       slots[14] = { kind: "back", icon: R.icon("back"), hotkey: "Escape", name: "Back", act: "back" };
       return slots;
     }
-    slots[0] = { kind: "move", icon: R.icon("move"), hotkey: "M", name: "Move", desc: "Move to a location, ignoring enemies.", act: "target", cmd: "move" };
+    slots[0] = { kind: "move", icon: R.icon("move"), hotkey: "W", name: "Move", desc: "Move to a location, ignoring enemies.", act: "target", cmd: "move" };
     slots[1] = { kind: "stop", icon: R.icon("stop"), hotkey: "S", name: "Stop", desc: "Drop every order, the queued ones too, and stand still. Units still fire at enemies that come into range.", act: "stop" };   // [qa7] it had no tooltip text
     slots[2] = { kind: "hold", icon: R.icon("hold"), hotkey: "H", name: "Hold Position", desc: "Stay put and fire only at enemies in range.", act: "hold" };
     slots[3] = { kind: "attack", icon: R.icon("attack"), hotkey: "A", name: "Attack", desc: "Attack a target, or attack-move: engage anything met on the way.", act: "target", cmd: "amove" };
-    if (units.some((e) => !isWorker(e))) slots[4] = { kind: "patrolCmd", icon: R.icon("patrolCmd"), hotkey: "P", name: "Patrol", desc: "Walk back and forth between here and the chosen spot, attacking enemies met on the way.", act: "target", cmd: "patrol" };
+    if (units.some((e) => !isWorker(e))) slots[4] = { kind: "patrolCmd", icon: R.icon("patrolCmd"), hotkey: "E", name: "Patrol", desc: "Walk back and forth between here and the chosen spot, attacking enemies met on the way.", act: "target", cmd: "patrol" };
     const act = activeUnits(units);
     const ak = activeKind(units), ad = D.units[ak] || {};
     if (hasEng && (ad.tags || []).includes("worker")) {
@@ -2928,10 +3209,10 @@ function currentButtons() {
       slots[10] = { kind: "build", icon: R.icon("build"), hotkey: "B", name: court ? "Grow" : "Build",
         desc: court ? "Choose a building. The Sprig walks there and turns into it." : "Open the construction menu.", act: "menu" };
     }
-    if (ad.groundAttack) slots[6] = { kind: "groundCmd", icon: R.icon("groundCmd"), hotkey: "G", name: "Attack Ground", desc: "Fire one shell at a spot on the ground: the nearest ready mortar in the selection takes the shot. Press again for the next mortar.", act: "target", cmd: "ground", cd: abilCd(act, "shot") };
+    if (ad.groundAttack) slots[6] = { kind: "groundCmd", icon: R.icon("groundCmd"), hotkey: "F", name: "Attack Ground", desc: "Fire one shell at a spot on the ground: the nearest ready mortar in the selection takes the shot. Press again for the next mortar.", act: "target", cmd: "ground", cd: abilCd(act, "shot") };
     if (ad.autoToggle) {
       const on = act.some((e) => !(e.fl & (1 << 22)));
-      slots[10] = { kind: "autoCmd", icon: R.icon("autoCmd"), hotkey: "O", name: on ? "Auto-Attack: On" : "Auto-Attack: Off", auto: on, act: "autoatk",
+      slots[10] = { kind: "autoCmd", icon: R.icon("autoCmd"), hotkey: "C", name: on ? "Auto-Attack: On" : "Auto-Attack: Off", auto: on, act: "autoatk",
         desc: "Toggle whether these units open fire by themselves. When off they only shoot at targets you order them to attack (attack-move still engages)." };
     }
     if (ad.stomp) slots[7] = { kind: "stompCmd", icon: R.icon("stompCmd"), hotkey: "T", name: "Stomp", act: "stomp", cd: abilCd(act, "stomp"), locked: !act.some((e) => !(e.ab && e.ab.stomp && e.ab.stomp[0] > 0)),
@@ -2947,24 +3228,24 @@ function currentButtons() {
       slots[slot] = { kind: icon, icon: R.icon(icon), hotkey, name, desc: desc + (sp.energy ? ` Costs ${sp.energy} energy.` : ""), act: "target", cmd: key,
         cd: abilCd(act, key), needRes, locked: !!needRes, poor: !needRes && sp.energy && !energyOk(sp.energy) };
     };
-    if (ad.entangle) castBtn("entangle", 7, "entangleCmd", "E", "Entangle", `Roots every enemy ground unit within ${ad.entangle.radius} tiles for ${ad.entangle.duration}s. Range ${ad.entangle.range}.`);
+    if (ad.entangle) castBtn("entangle", 7, "entangleCmd", "R", "Entangle", `Roots every enemy ground unit within ${ad.entangle.radius} tiles for ${ad.entangle.duration}s. Range ${ad.entangle.range}.`);
     if (ad.bloomheal) castBtn("bloomheal", 5, "bloomCmd", "B", "Healing Bloom", `Grows a patch of Bloom ${ad.bloomheal.radius} tiles across that heals your units inside by ${ad.bloomheal.hps} a second for ${ad.bloomheal.duration}s. The Bloom then slowly withers. Range ${ad.bloomheal.range}.`);
-    if (ad.wispmark) castBtn("wispmark", 6, "markCmd", "W", "Wisp Mark", `Marks an enemy unit: you see everything within ${ad.wispmark.radius} tiles of it for ${ad.wispmark.duration}s. Range ${ad.wispmark.range}.`);
+    if (ad.wispmark) castBtn("wispmark", 6, "markCmd", "G", "Wisp Mark", `Marks an enemy unit: you see everything within ${ad.wispmark.radius} tiles of it for ${ad.wispmark.duration}s. Range ${ad.wispmark.range}.`);
     if (ad.thornwall) castBtn("thornwall", 8, "wallCmd", "F", "Thornwall", `Raises a ring of briars ${ad.thornwall.radius} tiles in radius that no ground unit can pass (yours too) for ${ad.thornwall.duration}s; units standing there are pushed out to the nearer side. Aircraft fly over it, nothing can attack it, and massive units (Landship, Mossback Behemoth, a landed Dragon) trample it. Range ${ad.thornwall.range}.`);
-    if (ad.lightning) { const lt = ad.lightning, np = lt.pulses || 1; castBtn("lightning", 5, "lightningCmd", "L", "Call Lightning", `After a ${lt.delay}s warning every player can see, a storm strikes everything within ${lt.radius} tiles, friend and foe, ${np > 1 ? `${np} times over ${Math.round((np - 1) * (lt.every || 0.5) * 10) / 10}s` : "once"} (${lt.dmg} damage in all; walk out to take less). Storms don't stack: a unit is struck by one storm at a time. Buildings are spared. Range ${lt.range}.`); }
+    if (ad.lightning) { const lt = ad.lightning, np = lt.pulses || 1; castBtn("lightning", 5, "lightningCmd", "C", "Call Lightning", `After a ${lt.delay}s warning every player can see, a storm strikes everything within ${lt.radius} tiles, friend and foe, ${np > 1 ? `${np} times over ${Math.round((np - 1) * (lt.every || 0.5) * 10) / 10}s` : "once"} (${lt.dmg} damage in all; walk out to take less). Storms don't stack: a unit is struck by one storm at a time. Buildings are spared. Range ${lt.range}.`); }
     if (ad.roots) castBtn("roots", 7, "rootsCmd", "R", "Grasping Roots", `Roots every enemy ground unit within ${ad.roots.radius} tiles for ${ad.roots.duration}s. With Deep Roots (Heartwood Shrine) aircraft are caught too and dragged to the ground, where anything can hit them.`);
-    if (ad.blight) castBtn("blight", 8, "blightCmd", "B", "Blight", `A poison cloud ${ad.blight.radius} tiles across eats at every enemy inside for ${ad.blight.duration}s, ignoring armour.`);
-    if (ad.mirror) slots[7] = { kind: "mirrorCmd", icon: R.icon("mirrorCmd"), hotkey: "F", name: "Mirror Step", desc: `Blink up to ${ad.mirror.range} tiles. Aimed further, into the dark or at a cliff, rock or water, it lands on the nearest open ground you can see towards the spot.`, act: "target", cmd: "mirror", cd: abilCd(act, "mirror"), locked: !act.some((e) => !(e.ab && e.ab.mirror && e.ab.mirror[0] > 0)) };
+    if (ad.blight) castBtn("blight", 8, "blightCmd", "X", "Blight", `A poison cloud ${ad.blight.radius} tiles across eats at every enemy inside for ${ad.blight.duration}s, ignoring armour.`);
+    if (ad.mirror) slots[7] = { kind: "mirrorCmd", icon: R.icon("mirrorCmd"), hotkey: "V", name: "Mirror Step", desc: `Blink up to ${ad.mirror.range} tiles. Aimed further, into the dark or at a cliff, rock or water, it lands on the nearest open ground you can see towards the spot.`, act: "target", cmd: "mirror", cd: abilCd(act, "mirror"), locked: !act.some((e) => !(e.ab && e.ab.mirror && e.ab.mirror[0] > 0)) };
     if (ad.burrow) {
       const under = act.every((e) => e.fl & (1 << 18));
       slots[7] = { kind: "burrowCmd", icon: R.icon("burrowCmd"), hotkey: "B", name: under ? "Surface" : "Burrow", desc: "Tunnel underground: invisible unless detected, slower, can't attack. The first bite after surfacing does double damage.", act: "burrow" };
     }
     if (ad.boost) slots[8] = { kind: "boostCmd", icon: R.icon("boostCmd"), hotkey: "B", name: "Afterburner", desc: `+70% speed for ${ad.boost.duration}s.`, act: "boost", cd: abilCd(act, "boost"), locked: !act.some((e) => !(e.ab && e.ab.boost && e.ab.boost[0] > 0)) };
     if (ad.veil) slots[8] = { kind: "veilCmd", icon: R.icon("veilCmd"), hotkey: "V", name: "Veil", desc: `Turns invisible for ${ad.veil.duration} seconds (${ad.veil.cooldown}s cooldown). Detectors still see it.`, act: "veil", cd: abilCd(act, "veil"), locked: !act.some((e) => !(e.ab && e.ab.veil && e.ab.veil[0] > 0)) };
-    if (ad.selfDestruct) slots[9] = { kind: "sdCmd", icon: R.icon("sdCmd"), hotkey: "D", name: "Self-Destruct", desc: `Explodes after ${ad.selfDestruct.fuse} seconds, dealing heavy damage to everything nearby, friend or foe.`, act: "selfdestruct", cd: abilCd(act, "fuse") };
+    if (ad.selfDestruct) slots[9] = { kind: "sdCmd", icon: R.icon("sdCmd"), hotkey: "X", name: "Self-Destruct", desc: `Explodes after ${ad.selfDestruct.fuse} seconds, dealing heavy damage to everything nearby, friend or foe.`, act: "selfdestruct", cd: abilCd(act, "fuse") };
     if (act.some((e) => D.units[e.kind].capacity)) {
       const load = act.reduce((a, e) => a + ((e.fl >> 9) & 15), 0);
-      slots[7] = { kind: "unload", icon: R.icon("unload"), hotkey: "U", name: "Unload", desc: "Fly to a spot and set down all passengers, one at a time. Click a passenger in the panel to drop just that one. (Load by right-clicking the dirigible with ground units, or right-clicking a unit with the dirigible.)",
+      slots[7] = { kind: "unload", icon: R.icon("unload"), hotkey: "F", name: "Unload", desc: "Fly to a spot and set down all passengers, one at a time. Click a passenger in the panel to drop just that one. (Load by right-clicking the dirigible with ground units, or right-clicking a unit with the dirigible.)",
         act: "target", cmd: "unload", locked: load === 0 };
     }
     if (act.some((e) => e.kind === "sniper")) {
@@ -2983,7 +3264,7 @@ function currentButtons() {
       slots[7] = { kind: "miteCmd", icon: R.icon("miteCmd"), hotkey: "F", name: "Assemble Clockwork Mite", cost: mt.cost,
         desc: `Build a mite inside the aerostat (${mt.time}s each, up to ${mt.max}). Stored: ${stored}, in progress: ${queued}. Right-click to toggle auto-assembly.`,
         act: "mite", locked: full, poor: !costOk(mt.cost), auto: act.some((e) => D.units[e.kind].mites && (e.fl & (1 << 27))), autoAct: "miteauto", cd: abilCd(act, "mite") };
-      slots[8] = { kind: "dropCmd", icon: R.icon("dropCmd"), hotkey: "D", name: "Drop Mites", desc: "Release all stored mites onto the ground below.", act: "drop", locked: stored === 0 };
+      slots[8] = { kind: "dropCmd", icon: R.icon("dropCmd"), hotkey: "R", name: "Drop Mites", desc: "Release all stored mites onto the ground below.", act: "drop", locked: stored === 0 };
     }
     bossUnitButtons(slots, act, ad);     // Dragon: Land / Take Off, Roar; Sprigs: Sacrifice to the Roost
     // shown whatever unit type the card is on: it stims every rifleman, flame trooper and rocketeer selected
@@ -3059,7 +3340,7 @@ function currentButtons() {
       needAny: ok ? null : cv.requiresAny, locked: !ok, poor: !costOk(cv.cost), act: "convert" };
   }
   if (d.boss) bossBldButtons(slots, b, d);          // Complete the Landship
-  if (d.trains || d.brood) slots[13] = { kind: "rally", icon: R.icon("rally"), hotkey: "Y", name: "Set Rally Point", desc: "New units gather here. Rally workers onto a resource to start gathering automatically.", act: "target", cmd: "rally" };
+  if (d.trains || d.brood) slots[13] = { kind: "rally", icon: R.icon("rally"), hotkey: "X", name: "Set Rally Point", desc: "New units gather here. Rally workers onto a resource to start gathering automatically.", act: "target", cmd: "rally" };
   if (b.extra && b.extra.q) slots[14] = { kind: "cancel", icon: R.icon("cancel"), hotkey: "Escape", name: "Cancel Last", desc: "Cancel the last item in the queue (full refund).", act: "cancel" };
   return slots;
 }
@@ -3328,11 +3609,19 @@ function traitsHtml(e, info, inline) {
   if ((info.tags || []).includes("heavy")) chip("Heavy", "Big and heavy: can't be shoved aside (e.g. by a Behemoth's Stomp).");
   if (info.detect) chip("Detector " + info.detect, `Reveals cloaked, burrowed and camouflaged enemies within ${info.detect} tiles.`, "det");
   if (info.cloaked) chip("Cloaked", "Permanently invisible: enemies need a detector to see or hit it.");
-  if (!e.isBld && info.dmg && info.targets) chip(info.targets === "both" ? "Hits ground & air" : info.targets === "air" ? "Hits air only" : "Ground only", "What its main attack can target.");
+  // [qa9] what all its weapons can target: the Landship's aft turrets, a Rocketeer's or Dreadnought's anti-air weapon
+  // (and a researched one) hit air though the main attack does not; the chip said "Ground only" beside them
+  if (!e.isBld && info.dmg && info.targets) {
+    const tg = new Set([info.targets]);
+    for (const w of info.weapons || []) if (w.targets) tg.add(w.targets);
+    for (const k of ["aa", "aaUp"]) { const w = info[k]; if (w && typeof w === "object" && w.dmg && (!w.upgrade || (P && P.ups.includes(w.upgrade)))) tg.add("air"); }
+    const both = tg.has("both") || (tg.has("ground") && tg.has("air"));
+    chip(both ? "Hits ground & air" : info.targets === "air" ? "Hits air only" : "Ground only", both && info.targets !== "both" ? `Its main attack hits ${info.targets} only; its other weapons hit ${info.targets === "air" ? "ground" : "air"}.` : "What its attacks can target.");
+  }
   for (const t of info.traits || []) chip(t, t, "txt");
   // temporary states
   const fl = e.fl || 0;
-  if (info.empower && (fl & (1 << 21))) chip("Empowered shot ready", `The next arrow deals ×${info.empower.mult} damage${info.empower.ap ? " and pierces " + info.empower.ap + " armour" : ""}.`, "buff");
+  if (info.empower && (fl & (1 << 21))) chip("Empowered shot ready", `The next arrow deals ×${info.empower.mult} damage${info.empower.ap ? " and pierces " + info.empower.ap + " armour" : ""}${info.empower.range ? ", and flies " + info.empower.range + " tiles further" : ""}.`, "buff");
   if (fl & 32) chip("Tonic", "Laudanum Tonic: faster movement and attacks.", "buff");
   if (fl & (1 << 25)) chip("Slowed", "Moves 40% slower.", "debuff");
   if (fl & (1 << 24)) chip("Entangled", "Held in place by roots.", "debuff");
@@ -4423,6 +4712,13 @@ function drawParticles(dt, vis, pass) {
   }
   if (upd) parts.length = w;
 }
+// the second part of a 3D frame (frameWork): the scene drawn (unless done already), then the screen part over it
+function frameShow(now, dt, drawn) {
+  if (!G || !V3B.on) return;
+  if (!drawn) V3B.mod.frameB(now, dt);
+  const dragBox = G.drag && (Math.abs(G.drag.x1 - G.drag.x0) > 4 || Math.abs(G.drag.y1 - G.drag.y0) > 4);
+  frameScreen(now, dt, ctx, dragBox, TUT.active() || !!G.coop || dragBox || (G.mode && G.mode.type === "target"));
+}
 // The walk clock of a ground unit, from the ground it is drawn covering (not from time or its nominal speed), so its
 // legs, treads and wheels keep pace with it whatever slows or speeds it: a crowd, a slow, an attack-move halt,
 // the Bloom, Stim, a late snapshot. e.walk: ground covered in the oblique art's real px (a tile north-south is 1 / S
@@ -4441,6 +4737,11 @@ function walked(e, dt) {
 function frame(now) {
   requestAnimationFrame(frame);
   if (!G) return;
+  PACE.tick(now);                           // (the frame's work: now, or just after the paint while the drawn cursor needs it)
+}
+// The frame's work. With split set (PACE) and the 3D view up, only its first part: the game brought to the drawing
+// clock and the scene updated; it returns what frameShow, the second part (the picture drawn, the screen part), needs.
+function frameWork(now, split) {
   G.loop = true;
   compass();                                // view3d
   const rdt = Math.max(0, Math.min(1000, now - lastFrame)), dt = Math.min(0.05, rdt / 1000);
@@ -4451,7 +4752,10 @@ function frame(now) {
   // there pans at full speed) and eases out when released
   const m = G.mouse;
   const edge = (m.in || LOCK.locked) && !mmDrag && !G.drag && !G.turn && document.hasFocus();
-  const out = !LOCK.locked && m.out && document.hasFocus() ? m.out : null;
+  // (a full-screen game's pointer gone out through a side is on another screen, as on a desk of two side by side: the
+  // view scrolls only for a moment then, not until it comes back. Out through the top, it is over the browser's own
+  // bar that slides down in full screen, and the view goes on scrolling up as from the edge itself)
+  const out = !LOCK.locked && m.out && document.hasFocus() && !(m.out.dx && document.fullscreenElement && now - m.out.t > OUT_MS) ? m.out : null;
   const px = (G.keys.ArrowRight || (edge && m.x >= innerWidth - 5) || (out && out.dx > 0) ? 1 : 0) - (G.keys.ArrowLeft || (edge && m.x <= 4) || (out && out.dx < 0) ? 1 : 0);
   const py = (G.keys.ArrowDown || (edge && m.y >= innerHeight - 5) || (out && out.dy > 0) ? 1 : 0) - (G.keys.ArrowUp || (edge && m.y <= 4) || (out && out.dy < 0) ? 1 : 0);
   const pv = G.panV || (G.panV = [0, 0]), acc = Math.min(1, dt * 7);
@@ -4504,8 +4808,8 @@ function frame(now) {
     SNAPENTS.place(e, nq, kR, hz, R.TAU);       // (snapents.js)
     if (e.windK != null) { if (kR < e.windK + 15) e.windRel = now + (e.windK - kR) * 1000 / hz; else e.windK = null; }   // [windup] (handleEvent)
     if (e.isBld) continue;
+    if (e.pred) predict(e, now);            // (before walked: the legs keep pace with a predicted start too)
     if (!e.air) walked(e, Math.min(0.25, rdt / 1000));
-    if (e.pred) predict(e, now);
   }
   const [mwx, mwy] = toWorld(m.x, m.y);
   G.hover = m.in && m.canvas ? entAt(mwx, mwy) : null;
@@ -4516,10 +4820,10 @@ function frame(now) {
     G.targets = G.targets.filter((m) => now - m.t0 < m.dur);
     G.storms = G.storms.filter((s) => now - s.t0 < s.warn + s.dur + 800);
     G.markers = G.markers.filter((mk) => now - mk.t < (mk.ent ? 700 : 500));
+    if (split && V3B.mod.frameA) { if (!V3B.mod.frameA(now, dt)) return [now, dt]; V3B.mod.frameB(now, dt); frameShow(now, dt, true); return null; }
     V3B.mod.frame(now, dt);
-    const dragBox = G.drag && (Math.abs(G.drag.x1 - G.drag.x0) > 4 || Math.abs(G.drag.y1 - G.drag.y0) > 4);
-    frameScreen(now, dt, ctx, dragBox, TUT.active() || !!G.coop || dragBox || (G.mode && G.mode.type === "target"));
-    return;
+    frameShow(now, dt, true);
+    return null;
   }
   if (V3B.want) {                           // view3d: wanted but not up yet (its ground still loading on a slow or
     // busy machine): a plain dark field with a note, never the 2D map below (a player saw the old top-down art for
@@ -5024,7 +5328,8 @@ function minimapBase(mctx, s) {
   }
   for (const e of G.ents.values()) {
     if (e.isRes || !entVisible(e)) continue;
-    mctx.fillStyle = e.neutral ? (e.extra && e.extra.ctrl != null ? myColor(e.extra.ctrl) : (e.kind === "relic" ? "#e8c050" : "#b080e0")) : myColor(e.owner);
+    if (e.kind === "relic") { (G.relicMM || (G.relicMM = new Map())).set(e.id, { x: e.x, y: e.y, ctrl: e.extra && e.extra.ctrl != null ? e.extra.ctrl : null }); continue; }
+    mctx.fillStyle = e.neutral ? (e.extra && e.extra.ctrl != null ? myColor(e.extra.ctrl) : "#b080e0") : myColor(e.owner);
     if (e.isBld) {
       mctx.fillRect(e.ox * T * s, e.oy * T * s, e.w * T * s, e.h * T * s);
       mctx.strokeStyle = isFriend(e.owner) ? "#d8f0ff" : "#000"; mctx.lineWidth = 0.6; mctx.strokeRect(e.ox * T * s, e.oy * T * s, e.w * T * s, e.h * T * s);   // allies' outlined light
@@ -5036,6 +5341,21 @@ function minimapBase(mctx, s) {
       mctx.fillStyle = c; mctx.fillRect(e.x * s - r / 2, e.y * s - r / 2, r, r);
       if (G.sel.has(e.id)) { mctx.fillStyle = "rgba(255,255,255,.85)"; mctx.fillRect(e.x * s - 0.6, e.y * s - 0.6, 1.2, 1.2); }
     }
+  }
+  // Relic Engines: a mark of their own over everything (the owner: "too unnoticable on the minimap"; a 2 x 2 tile square
+  // was three pixels of yellow): a diamond in a dark ring, amber while nobody holds it, the holder's colour once held;
+  // where it was last seen, a little dimmer while out of sight
+  // (5.2 px across on any map was lost among the orange vents of a volcanic map: a little larger, and a pale hairline
+  // outside the dark ring so it holds on dark ground as well as on snow)
+  if (G.relicMM) for (const [id, r] of G.relicMM) {
+    const live = G.ents.get(id), seen = live && entVisible(live), x = r.x * s, y = r.y * s, R = 6.2;
+    mctx.globalAlpha = seen ? 1 : 0.7;
+    mctx.beginPath(); mctx.arc(x, y, R + 2.4, 0, Math.PI * 2); mctx.lineWidth = 0.8; mctx.strokeStyle = "rgba(255,240,200,.55)"; mctx.stroke();
+    mctx.beginPath(); mctx.arc(x, y, R + 2, 0, Math.PI * 2); mctx.fillStyle = "rgba(0,0,0,.6)"; mctx.fill();
+    mctx.lineWidth = 1.2; mctx.strokeStyle = r.ctrl != null ? myColor(r.ctrl) : "#ffd060"; mctx.beginPath(); mctx.arc(x, y, R, 0, Math.PI * 2); mctx.stroke();
+    mctx.beginPath(); mctx.moveTo(x, y - R * 0.7); mctx.lineTo(x + R * 0.55, y); mctx.lineTo(x, y + R * 0.7); mctx.lineTo(x - R * 0.55, y); mctx.closePath();
+    mctx.fillStyle = r.ctrl != null ? myColor(r.ctrl) : "#ffc840"; mctx.fill(); mctx.lineWidth = 0.8; mctx.strokeStyle = "#1a1208"; mctx.stroke();
+    mctx.globalAlpha = 1;
   }
 }
 function minimapLive(now, s) {
@@ -5469,7 +5789,8 @@ function siegeHud() {
     let stat = "", note = "", cls = ["wait", "live", "won", "lost"][s] + (i === nx ? " next" : "");
     if (s === 0) {
       const left = t0 - G.tick;
-      stat = left <= co.warn * coHz() ? `in ${coClock(left)}` : coClock(t0);
+      // [qa9] (a clock time reads "at 3:44": bare, it read as a countdown that stood still, then turned into "in 0:13")
+      stat = left <= co.warn * coHz() ? `in ${coClock(left)}` : `at ${coClock(t0)}`;
       if (left <= co.warn * coHz()) cls += " soon";
     } else if (s === 1) {
       if (o.kind === "hold") { stat = coClock(t1 - G.tick); note = `<small>raze it before the timer runs out${n1 >= 0 ? `: ${n1}% left` : ""}</small>`; }

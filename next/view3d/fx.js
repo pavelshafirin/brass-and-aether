@@ -28,9 +28,9 @@ const clamp = (v, a = 0, b = 1) => Math.min(b, Math.max(a, v));
 
 // ---- quality tiers: how many of each thing may live at once, how many are spawned (mult), soft particles
 export const TIERS = {
-  high: { mult: 1, cap: 24576, frame: 2048, decals: 4096, debris: 2048, soft: 1 },
-  medium: { mult: 0.7, cap: 16384, frame: 1536, decals: 3072, debris: 1024, soft: 1 },
-  low: { mult: 0.42, cap: 8192, frame: 1024, decals: 1536, debris: 512, soft: 0 },
+  high: { mult: 1, cap: 24576, frame: 2048, decals: 4096, tracks: 6144, debris: 2048, soft: 1 },
+  medium: { mult: 0.7, cap: 16384, frame: 1536, decals: 3072, tracks: 4096, debris: 1024, soft: 1 },
+  low: { mult: 0.42, cap: 8192, frame: 1024, decals: 1536, tracks: 2048, debris: 512, soft: 0 },
 };
 
 // ---- presets: the look of each kind of particle (colours in sRGB hex, turned linear here; glow: brightness)
@@ -41,6 +41,23 @@ function P_(o) {
   const c0 = o.c0 !== undefined ? lin(o.c0, o.glow || 1) : [1, 1, 1], c1 = o.c1 !== undefined ? lin(o.c1, o.glow1 !== undefined ? o.glow1 : o.glow || 1) : c0;
   return Object.assign({ mode: 0, life: [1, 1], size: [0.3, 0.3], fin: 0, fout: 0.6 }, o, { c0, c1 });
 }
+// [fig12] the Archer's loosed arrow: for its first ARROW_HANDOFF seconds a shaft the size of the one she held (the
+// arrow sprite at ARROW_REAL of its game width), fading in the game-camera arrow over it meanwhile
+const ARROW_HANDOFF = 0.1, ARROW_REAL = 0.22;
+// [fig13] How far the Archer's loosed arrow is enlarged depends on how near the camera is (the owner: up close it was
+// as long as her arm and several times thicker than the one on her string, and pale where hers is dark). At the
+// game's own zoom and further out (a tile about 41 pixels of a screen 1080 high round the Archer; the close zoom 110) it is the game-camera
+// arrow, pale and as large as it always was, so it shows on dark grass, Bloom and snow alike (her own dark arrow at its
+// true size, a pixel across there, was lost on every ground; the coordinator, 31 Dec). From ARROW_NEAR[0] pixels a
+// tile it blends, size and colour together, toward her own arrow, which it is from ARROW_NEAR[1] on (the close zoom).
+const ARROW_NEAR = [50, 100];
+// The empowered shot's glow (the owner: "glowing arrow instead of orb") does not follow the shaft: it is its full
+// size at the game's zoom and further out, where it must be told from a plain arrow at a glance, and from GLOW_PPT
+// pixels a tile in it keeps about the size on screen it had there, so up close it does not swell into a ball.
+const GLOW_PPT = 44;
+// (her arrow's own colour: the dark shaft of court_war.js's warArrow, its black fletching and horn head)
+const ARROW_DARK = lin(0x3a3026, 1);
+const mixLin = (a, b, f) => [0, 1, 2].map((i) => a[i] + (b[i] - a[i]) * f);
 const PR = {
   smoke: P_({ tile: TILE.SMOKE, tiles: 8, life: [2.6, 4.6], size: [0.45, 1.8], sj: 0.7, g: 0.3, drag: 1.3, wind: 1, c0: 0x4a443e, c1: 0x7a746c, a: 0.7, fin: 0.05, fout: 0.4, spin: 0.6, flags: 4 }),
   smokeLight: P_({ tile: TILE.SMOKE, tiles: 8, life: [1.6, 3], size: [0.25, 1.1], sj: 0.4, g: 0.18, drag: 2.2, wind: 1, c0: 0xb6b0a6, c1: 0xcfcac2, a: 0.7, fin: 0.05, fout: 0.35, spin: 0.4, flags: 4 }),
@@ -118,10 +135,16 @@ export function makeFx(stage, opts = {}) {
   const shared = makeShared();
   const atlasP = paintParticles(), atlasD = paintDecals();
   let Q = TIERS.medium, tier = 'medium';
-  let P, DC, DB;
+  let P, DC, DB, DT;
+  // prints and ruts have a mesh of their own (DT), so they fade with the zoom (uTrackK: the owner, "zooming out tracks
+  // ... look different and strange in the zoom out, lets just make them only visible on the zoom-in case") and give way
+  // on the Bloom to a faint pressed trail (the terrain's tBloom, passed in as opts.bloom: terrain.shared); a print a stride rather than one
+  // per tile, so they need a budget of their own (TIERS .tracks: the oldest go first when it runs out)
+  const trackU = { tBloom: (opts.bloom && opts.bloom.tBloom) || { value: null }, mapSize: (opts.bloom && opts.bloom.mapSize) || { value: new THREE.Vector2(1, 1) }, k: { value: 1 } };
+  let zoomK = 1;
   const group = new THREE.Group(); group.name = 'fx'; scene.add(group);
   function build() {
-    if (P) { group.remove(P.mesh, DC.mesh, DB.mesh); P.dispose(); DC.dispose(); DB.dispose(); }
+    if (P) { group.remove(P.mesh, DC.mesh, DB.mesh, DT.mesh); P.dispose(); DC.dispose(); DB.dispose(); DT.dispose(); }
     P = makeParticles(shared, atlasP.tex, Q.cap, Q.frame);
     // a budget for battle smoke: in a big fight every blast, shell and death left its smoke and together they stood
     // over the middle of the fight as one grey cloud that hid it (at night a violet haze). The more smoke has been born
@@ -136,8 +159,9 @@ export function makeFx(stage, opts = {}) {
       return emit0(pr, x, y, z, vx, vy, vz, t0, sc, o);
     };
     DC = makeDecals(shared, atlasD.tex, Q.decals, heightAt);
+    DT = makeDecals(shared, atlasD.tex, Q.tracks, heightAt, trackU);
     DB = makeDebris(shared, Q.debris);
-    group.add(DC.mesh, DB.mesh, P.mesh);
+    group.add(DT.mesh, DC.mesh, DB.mesh, P.mesh);
     shared.uSoft.value = Q.soft;
   }
   let smokeLoad = 0;          // smoke puffs born lately (decays by half every 1.5 s of game time)
@@ -345,6 +369,13 @@ export function makeFx(stage, opts = {}) {
     const cur = now < shakeT ? 0 : shakeA * Math.exp(-(now - shakeT) * 7);
     if (amount * k > cur * Math.exp(-(t - now) * 7)) { shakeA = amount * k; shakeT = t; }
   }
+  // [fig13] screen pixels a tile covers at p from the camera, on a screen 1080 pixels high (null without a perspective
+  // camera: the shot's things then keep their game-camera size)
+  function pxPerTile(p) {
+    const cam = shared.cam; if (!cam || !cam.isPerspectiveCamera) return null;
+    const d = Math.hypot(cam.position.x - p[0], cam.position.y - p[1], cam.position.z - p[2]);
+    return d > 1e-3 ? 1080 / (2 * Math.tan(cam.fov * Math.PI / 360) * d) : null;
+  }
   // a line of puffs along a path p(t) from t = 0 to T, every `every` seconds, each born when the shot passes
   function trailAlong(pr, path, T, every, t0, sc, o) {
     const m = Math.max(2, Math.round(T / every * Math.max(0.5, Q.mult)));
@@ -489,7 +520,7 @@ export function makeFx(stage, opts = {}) {
       case 'autocannon': {
         if (tg.air && sh && FLAK.has(sh.kind)) {
           for (let k = 0; k < 2; k++) {
-            const tk = t + k * 0.1, m2 = muzReal && k ? ctx.muzzle(sh.id, w) || m : m, hx = hit[0] + (rnd() - 0.5) * 1.1, hy = hit[1] + rr(-0.2, 0.6), hz = hit[2] + (rnd() - 0.5) * 1.1;
+            const tk = t + k * 0.1, m2 = muzReal && k ? ctx.muzzle(sh.id, w, hit[0], hit[2]) || m : m, hx = hit[0] + (rnd() - 0.5) * 1.1, hy = hit[1] + rr(-0.2, 0.6), hz = hit[2] + (rnd() - 0.5) * 1.1;
             muzzleFlash(m2, w, ang, tk);
             const T = Math.max(0.1, Math.hypot(hx - m2[0], hy - m2[1], hz - m2[2]) / 26);
             emitS(PR.tracer, m2[0], m2[1], m2[2], (hx - m2[0]) / T, (hy - m2[1]) / T, (hz - m2[2]) / T, tk, 1.2, { life: T, c0: lin(0xffb060, 9) });
@@ -499,7 +530,7 @@ export function makeFx(stage, opts = {}) {
         }
         for (let k = 0; k < 2; k++) {
           // the model's barrels take turns (ctx.muzzle hands out the next each call); without a model, two offsets
-          const tk = t + k * 0.08, real = muzReal, m2 = real ? (k === 0 ? m : ctx.muzzle(sh.id, w) || m) : [m[0] + sideX * (k ? 0.12 : -0.12), m[1], m[2] + sideZ * (k ? 0.12 : -0.12)];
+          const tk = t + k * 0.08, real = muzReal, m2 = real ? (k === 0 ? m : ctx.muzzle(sh.id, w, hit[0], hit[2]) || m) : [m[0] + sideX * (k ? 0.12 : -0.12), m[1], m[2] + sideZ * (k ? 0.12 : -0.12)];
           muzzleFlash(m2, w, ang, tk);
           // (a light cannon: a thicker, warmer streak than a rifle's and a small bright burst where it lands, still well
           // short of a tank shell)
@@ -637,22 +668,52 @@ export function makeFx(stage, opts = {}) {
       }
       case 'thorn': {
         const kind = sh && sh.kind, weaver = kind === 'thornweaver', tower = kind === 'thornspitter';
+        // (an Archer whose empowered arrow was showing up to the shot: est's empT, set while the flag stood)
+        const es = sh && sh.id != null ? est.get(sh.id) : null, emp = kind === 'archer' && !!es && es.empT !== undefined && now - es.empT < 0.3;
         const vol = tower ? 3 : 1;
+        // [fig12] (31 Dec: the flying arrow must leave from the nocked arrow's place and along its line) The Archer's
+        // arrow leaves from the arrow on her string, as the pose of the loose holds it: its head at the nocked arrow's
+        // head (the 'arrowHead' socket) and, for its first tenth of a second, a shaft of the nocked arrow's own length
+        // and weight (aLen, from 'arrowNock'), which the arrow drawn for the game's camera, heavier and longer, takes
+        // over from in flight. It left from the bow's grip at that size: an arrow twice the one she held, its
+        // fletching where the head had been.
+        let m0 = m, aLen = 0;
+        if (kind === 'archer' && ctx.sock && sh && sh.id != null) {
+          const ah = ctx.sock(sh.id, 'arrowHead', true), an = ah && ctx.sock(sh.id, 'arrowNock', true);
+          if (ah && an) { m0 = ah; aLen = Math.hypot(ah[0] - an[0], ah[1] - an[1], ah[2] - an[2]) + 0.03; }
+        }
+        // [fig13] the Archer's arrow as this camera needs it (ARROW_NEAR): e how far it is the game-camera arrow (1 at
+        // the game's zoom and out: pale, 1 / ARROW_REAL as wide as hers; 0 up close: her own size and dark colour), kw
+        // and kl its width and length over hers; gk the plain trail's size, gg the empowered glow's (GLOW_PPT)
+        const ppt = pxPerTile(m0), realL = aLen || 0.45, sm = (x) => x * x * (3 - 2 * x);
+        const e = !aLen || !ppt ? 1 : sm(Math.max(0, Math.min(1, (ARROW_NEAR[1] - ppt) / (ARROW_NEAR[1] - ARROW_NEAR[0]))));
+        const kw = 1 + (1 / ARROW_REAL - 1) * e, kl = 1 + (0.6 / realL - 1) * e;
+        const arrC = mixLin(ARROW_DARK, PR.arrow.c0, Math.sqrt(e)), gk = 0.3 + 0.7 * e, gg = !ppt ? 1 : Math.min(1, GLOW_PPT / ppt);
         for (let k = 0; k < vol; k++) {
           const tk = t + k * 0.07, hx = hit[0] + (k ? (rnd() - 0.5) * 0.3 : 0), hz = hit[2] + (k ? (rnd() - 0.5) * 0.3 : 0);
           // (shown slower than an arrow flies, about 11 tiles a second, and in a visible arc: at 20 it crossed the field
           // in four frames and was never seen from the game's camera)
-          const T = Math.max(0.22, d / (weaver ? 12 : 11)), L = lob(m, [hx, hit[1], hz], T, d * 0.09);
+          const m = m0, T = Math.max(0.22, d / (weaver ? 12 : 11)), L = lob(m, [hx, hit[1], hz], T, d * 0.09);
           const stick = tg.ground || tg.mat === 'wood' || tg.mat === 'stone' ? 1.4 : tg.mat === 'metal' ? 0.45 : 0.8;
           // (an arrow is a real shaft for the camera, about two thirds of a tile long and a tenth across, pale with a dark
           // rim and a pale fletching (fx/atlas.js), lit, no glow, so it shows over grass and snow alike; with green motes
           // trailing a volley read as a light show, and drawn as a hair down its strip it was not seen at all (the owner,
           // 30 Dec: "I cannot see the arrow of the archer in game ... I want some small visual of the projectile"))
-          P.emit(weaver || tower ? PR.thorn : PR.arrow, m[0], m[1], m[2], L.v[0], L.v[1], L.v[2], tk, (weaver || tower ? 0.85 : 0.95) * SS, { life: T + stick, g: L.g, stop: T, streak: weaver || tower ? -0.48 : -0.6 });
+          if (weaver || tower || !aLen) P.emit(weaver || tower ? PR.thorn : PR.arrow, m[0], m[1], m[2], L.v[0], L.v[1], L.v[2], tk, (weaver || tower ? 0.85 : 0.95) * SS, { life: T + stick, g: L.g, stop: T, streak: weaver || tower ? -0.48 : -0.6 });
+          else {
+            // (her arrow at the size this camera needs: from the nocked arrow's place at its own size, the enlarged one
+            //  faded in over ARROW_HANDOFF where it is enlarged at all)
+            const big = kw > 1.15;
+            P.emit(PR.arrow, m[0], m[1], m[2], L.v[0], L.v[1], L.v[2], tk, 0.95 * SS * ARROW_REAL * kw, { life: T + stick, g: L.g, stop: T, streak: -realL * kl, c0: arrC, fin: big ? Math.min(0.5, ARROW_HANDOFF / (T + stick)) : 0 });
+            if (big) P.emit(PR.arrow, m[0], m[1], m[2], L.v[0], L.v[1], L.v[2], tk, 0.95 * SS * ARROW_REAL, { life: Math.min(T, ARROW_HANDOFF * 1.6), g: L.g, streak: -aLen, c0: ARROW_DARK, fout: 0.45 });
+          }
           // (its trail: a short soft pale line behind the shaft for the whole flight, faint, so a volley is seen in the
           // air from the game's camera without glowing (at 0.6 and fading from half way it was not seen at all; at 1.3
           // fading from 15 % of the way it was still hard to find))
-          if (!weaver && !tower) emitS(PR.bullet, m[0], m[1], m[2], L.v[0], L.v[1], L.v[2], tk, 1.1, { life: T, g: L.g, c0: lin(0xfff4dc, 1.9), streak: 0.06, fout: 0.4 });
+          if (!weaver && !tower) emitS(PR.bullet, m[0], m[1], m[2], L.v[0], L.v[1], L.v[2], tk, 1.1 * (aLen ? gk : 1), { life: T, g: L.g, c0: lin(0xfff4dc, 1.9), streak: 0.06 * (aLen ? gk : 1), fout: 0.4 });
+          // (the empowered arrow, loosed from the glowing nock: it flies glowing, a green trail behind it, and flares where
+          // it strikes)
+          if (emp) { emitS(PR.bullet, m[0], m[1], m[2], L.v[0], L.v[1], L.v[2], tk, 2.4 * gg, { life: T, g: L.g, c0: C.fey, streak: 0.12 * gg, fout: 0.2 }); trailAlong(PR.mote, L.at, T, 0.03, tk, 0.5 * gg, { c0: C.fey, life: 0.4 }); P.emit(PR.mote, hx, hit[1], hz, 0, 0.4, 0, tk + T, 1.6, { c0: C.fey, life: 0.35 }); }
           if (weaver || tower) trailAlong(PR.mote, L.at, T, 0.05, tk, 0.45, { c0: C.fey, life: 0.3 });
           impact(hx, hit[1], hz, tg.mat, 0.1, tk + T);
           if (tg.mat !== 'metal') for (let i = 0, kk = n0(1.5); i < kk; i++) P.emit(PR.leaf, hx, hit[1], hz, (rnd() - 0.5) * 1.5, rr(0.5, 1.5), (rnd() - 0.5) * 1.5, tk + T, 0.7, { gy: H(hx, hz) });
@@ -667,6 +728,16 @@ export function makeFx(stage, opts = {}) {
         const T = Math.max(0.3, d / 9), L = lob(m, hit, T, Math.max(0.8, d * 0.25));
         P.emit(PR.glob, m[0], m[1], m[2], L.v[0], L.v[1], L.v[2], t, 1, { life: T, g: L.g });
         P.emit(PR.hot, m[0], m[1], m[2], L.v[0], L.v[1], L.v[2], t, 0.32, { life: T, g: L.g, c0: lin(0x58c018, 1.6), tile: TILE.FIREBALL });
+        // a modest sickly glow round it (the owner: "add a bit of glow to bog spitter attack projectile"): a soft
+        // yellow-green halo a little over twice the glob's size, faint by day and somewhat stronger by night, so the
+        // glob reads as venom in flight without turning into a bright ball; and by night a faint green light on the
+        // ground under it, carried along the arc as a row of short-lived pools
+        { const nk = shared.uNight.value;
+          P.emit(PR.glow, m[0], m[1], m[2], L.v[0], L.v[1], L.v[2], t, 0.5, { life: T, g: L.g, c0: lin(0xa8d838, 0.32 + 0.38 * nk), fin: 0.05, fout: 0.92 });
+          if (nk > 0.05) {
+            const st = Math.max(3, Math.round(T / 0.06));
+            for (let i = 0; i < st; i++) { const ti = i / st * T, p = L.at(ti), gy = H(p[0], p[2]), up = p[1] - gy; if (up > 3) continue; P.emit(PR.pool, p[0], gy + 0.04, p[2], 0, 0, 0, t + ti, 0.9 + up * 0.25, { c0: lin(0x78c028, 0.3 * nk * (1 - up / 3.5)), life: T / st * 2.2, gy, fin: 0.3, fout: 0.5 }); }
+          } }
         for (let i = 0, k = n(2); i < k; i++) { const dd = dir(0.6); P.emit(PR.drop, m[0], m[1], m[2], dd[0] * 1.2 + L.v[0] * 0.2, dd[1], dd[2] * 1.2 + L.v[2] * 0.2, t, 1, { c0: C.bog, gy: H(m[0], m[2]) }); }
         // a short wet trail: drips falling off it along the first part of the arc only
         trailAlong(PR.drop, (ti) => L.at(ti), T, 0.05, t, 1, { c0: C.bog, life: 0.35 });
@@ -1291,7 +1362,7 @@ export function makeFx(stage, opts = {}) {
       for (let i = 0, k = n(10); i < k; i++) { const a = rnd() * TAU, d = rr(0, 2); P.emit(kind === 'dragon' ? PR.dust : PR.smoke, x + Math.cos(a) * d, gy + 0.3, z + Math.sin(a) * d, 0, 0.6, 0, now + rnd() * 0.3, 1.4, { gy }); } },
     inferno(ev) {
       const [, id, px1, py1, px2, py2] = ev, x1 = px1 / PX, z1 = py1 / PX, x2 = px2 / PX, z2 = py2 / PX;
-      const sp = (unitData('dragon') && unitData('dragon').inferno) || {}, len = Math.hypot(x2 - x1, z2 - z1), sweep = 0.65;
+      const sp = (unitData('dragon') && unitData('dragon').inferno) || {}, len = Math.hypot(x2 - x1, z2 - z1), sweep = sp.speed ? len / sp.speed : 0.65;   // (the fire front travels at the Dragon's own speed along the line: data inferno.speed, tiles a second)
       const N = Math.max(1, Math.round(len / (sp.spacing || 1.2)) + 1), dur = sp.duration || 5, rad = sp.radius || 1.3;
       // the streak races along the line, then each patch it crossed burns on
       // (a wide sweep: the streak is a band about two burning patches wide, not a thread)
@@ -1743,8 +1814,43 @@ export function makeFx(stage, opts = {}) {
   const est = new Map();            // per entity: what the effects remember between frames
   let fd = [];
   const FL = { cloak: 1 << 16, root: 1 << 24, slow: 1 << 25, shred: 1 << 26, boost: 1 << 28, weak: 1 << 30, landed: 1 << 23, empower: 1 << 21, tonic: 32, aim: 256, work: 64, moved: 1 };
-  const TRACKS = { wolf: DTILE.PAW, spitter: DTILE.PAW, boar: DTILE.HOOF, mortar: DTILE.RUT, ironclad: DTILE.TREAD, landship: DTILE.TREAD, walker: DTILE.WALKER, spider: DTILE.PAD, behemoth: DTILE.PAD, dragon: DTILE.PAD };
-  function trackTile(kind) { const u = unitData(kind); if (!u) return -1; const tg = u.tags || []; if ((tg.includes('air') && !u.flight) || tg.includes('rail') || u.noTracks) return -1; return kind in TRACKS ? TRACKS[kind] : tg.includes('infantry') || tg.includes('fey') ? DTILE.BOOT : tg.includes('beast') ? DTILE.PAW : DTILE.TREAD; }
+  // prints: the style of each kind as tracks.js has it (0 boots, 1 paws, 2 hooves, 3 wheel ruts, 4 track ruts, 5 the
+  // Walker's feet, 6 spider legs, 7 great pads), and per style how a print is laid in the 3D view, in units of the
+  // walker's radius R: the decal's width w and length l (the print fills about half to three quarters of it), the step
+  // from one print to the next along the way, and how far left and right of the line the feet fall. Measured against the
+  // models as drawn (drawscale.js), top-down beside their own prints: a Rifleman's boot about 0.15 tile, the Walker's
+  // three-toed foot 0.35, the Behemoth's pad about 0.33 with its feet 0.38 either side of its line (at one print per tile
+  // crossed and 1.5 x R, the Behemoth's were 1.8-tile blots: the owner, "behemoth tracks in snow are way too big"); ruts
+  // the decal's width across both (the texture's ruts at +-0.55 of its half width): the Mortar's driving wheels 0.44
+  // either side, the Ironclad's belts 0.46, the Landship's 0.6
+  const TRACK_STYLE = { wolf: 1, spitter: 1, boar: 2, mortar: 3, ironclad: 4, landship: 4, walker: 5, spider: 6, mite: 6, behemoth: 7, dragon: 7 };
+  const FEET = [
+    { tile: DTILE.BOOT, w: 0.45, l: 0.48, step: 0.95, lat: 0.15, mirror: true },
+    { tile: DTILE.PAW, w: 0.36, l: 0.36, step: 0.85, lat: 0.2 },
+    { tile: DTILE.HOOF, w: 0.32, l: 0.34, step: 0.75, lat: 0.24 },
+    { tile: DTILE.RUT, w: 2.6, rut: true },
+    { tile: DTILE.TREAD, w: 1.45, rut: true },
+    { tile: DTILE.WALKER, w: 0.7, l: 0.7, step: 1.25, lat: 0.36 },
+    { tile: DTILE.SPIDER, w: 2.6, l: 1.4, step: 0.8, lat: 0 },
+    { tile: DTILE.PAD, w: 0.48, l: 0.48, step: 0.55, lat: 0.32 },
+  ];
+  function trackStyle(kind) { const u = unitData(kind); if (!u) return -1; const tg = u.tags || []; if ((tg.includes('air') && !u.flight) || tg.includes('rail') || u.noTracks) return -1; return kind in TRACK_STYLE ? TRACK_STYLE[kind] : tg.includes('infantry') || tg.includes('fey') ? 0 : tg.includes('beast') ? 1 : 4; }
+  // the prints of one stretch of a walker's way: from (x0, z0) to (x1, z1), its style st and radius R; prints fall at
+  // whole steps along the line (the same for every stretch of it, so stretches join), left and right in turn; ruts are
+  // one strip the stretch's length
+  // (pad: how far a rut strip runs past the stretch's ends; trackCell's stretches are each a tile's piece of a line
+  // through a rounded point at a rounded heading, so they are padded to overlap rather than show as dashes)
+  function layPrints(x0, z0, x1, z1, st, R, surf, age, pad = 0.06) {
+    const F = FEET[st], dx = x1 - x0, dz = z1 - z0, L = Math.hypot(dx, dz);
+    if (!F || L < 1e-3) return;
+    const c = dx / L, s = dz / L, hd = Math.atan2(dz, dx);
+    if (F.rut) { api.track((x0 + x1) / 2, (z0 + z1) / 2, hd, F.tile, F.w * R, surf, L + pad, age); return; }
+    const step = F.step * R, lat = F.lat * R, q0 = x0 * c + z0 * s;
+    for (let n = Math.ceil(q0 / step); n * step < q0 + L; n++) {
+      const u = n * step - q0, side = n & 1 ? 1 : -1;
+      api.track(x0 + c * u - s * lat * side, z0 + s * u + c * lat * side, hd, F.tile, F.w * R * (F.mirror ? side : 1), surf, F.l * R, age);
+    }
+  }
   let lastSync = [];
   function sync(ents, c) {
     if (c) ctx = c;
@@ -1918,7 +2024,7 @@ export function makeFx(stage, opts = {}) {
   // their mipmaps and the cocoon's two textures (256 x 256)
   function gpuMB() {
     const tx = (t) => { const im = t && t.image; return im && im.width ? im.width * im.height * 4 * 4 / 3 : 0; };
-    const b = P.cap * 8 * 16 + DC.cap * 7 * 16 + DB.cap * 6 * 16 + CC.mesh.instanceMatrix.array.length * 4 * 4 / 3 + tx(atlasP.tex) + tx(atlasD.tex) + 2 * 256 * 256 * 4 * 4 / 3;
+    const b = P.cap * 8 * 16 + DC.cap * 7 * 16 + DT.cap * 7 * 16 + DB.cap * 6 * 16 + CC.mesh.instanceMatrix.array.length * 4 * 4 / 3 + tx(atlasP.tex) + tx(atlasD.tex) + 2 * 256 * 256 * 4 * 4 / 3;
     return +(b / 1048576).toFixed(2);
   }
   function runEmitterLike(s, key, dt, rate, fn) { s[key] = (s[key] || 0) + dt * rate * Q.mult; while (s[key] >= 1) { s[key] -= 1; fn(now - rnd() * dt); } }
@@ -1970,6 +2076,7 @@ export function makeFx(stage, opts = {}) {
     debris(x, gy2 + 0.05, z, n0(4), 'turf', t, 0.45, G.clod, 1.2);
     shake(x, gy2, z, 0.006);
   }
+  const ARROW_GLOW = lin(0xe8ffd8, 6);
   const STATUS_C = { root: lin(0x5a8a30), slow: lin(0x80c8ff, 1.4), shred: lin(0xa0ff50, 3), tonic: lin(0xc080ff, 1.4), weak: lin(0xff6040, 3), cloak: lin(0xa8d8ff, 1.2) };
   // the unit a Marksman aims Snipe at: of the units hostile to him in reach, the one nearest his line of sight
   function snipeTarget(e, cx, cz) {
@@ -2020,7 +2127,25 @@ export function makeFx(stage, opts = {}) {
       P.put(TILE.RING, 2, e.x, gy + 0.05, e.z, rad * 2.2, STATUS_C.cloak, 0.05 + 0.025 * Math.sin(now * 3 + e.id), 1, now * 0.4);
       runEmitterLike(s, 'ck', dt, 2, (t) => { const a = rnd() * TAU, hh = rr(0.1, 1) * (e.h || 1); P.emit(PR.mote, e.x + Math.cos(a) * rad * 0.8, e.y + hh, e.z + Math.sin(a) * rad * 0.8, 0, 0.25, 0, t, 0.6, { c0: lin(0xc8e4ff, 1.2), life: 0.5 }); });
     }
-    if (fl & FL.empower) P.put(TILE.MOTE, 0, e.x + cx * 0.2, e.y + e.h * 0.7, e.z + cz * 0.2, 0.3, C.fey, 0.8 + 0.2 * Math.sin(now * 9), 1);
+    // Patient Hunter's empowered arrow ready (30 Dec, the owner: "the archers exta damage shot being ready is currently
+    // marked by a random glowing orb next to them, make it a glowing arrow held ready in their bow"): the arrow on her
+    // string glows, shaft and head, in the Court's green, a soft halo round it that breathes, a brighter point at the
+    // head, now and then a mote drifting off it; seen from the game's camera by day and at night (the night's own glow
+    // is kept lower so it does not bloom into a lamp). Gone the moment she looses: the flag clears with the shot, and
+    // that shot's arrow flies glowing (the 'thorn' shot, s.empT). A kind without the sockets (a stand-in) shows nothing.
+    if (fl & FL.empower) {
+      s.empT = now;
+      const a = ctx.sock && ctx.sock(e.id, 'arrowNock'), b = a && ctx.sock(e.id, 'arrowHead');
+      if (a && b) {
+        const nk = shared.uNight.value, pulse = 0.85 + 0.15 * Math.sin(now * 5 + e.id), g = (1 - 0.45 * nk) * pulse;
+        const dx = b[0] - a[0], dy = b[1] - a[1], dz = b[2] - a[2];
+        P.put(TILE.BEAM, 4, a[0], a[1], a[2], 0.05, C.fey.map((v) => v * 0.55 * g), 0.9, 1, 0, dx, dy, dz);
+        P.put(TILE.BEAM, 4, a[0], a[1], a[2], 0.016, ARROW_GLOW.map((v) => v * g), 1, 1, 0, dx, dy, dz);
+        P.put(TILE.GLOW, 0, b[0], b[1], b[2], 0.22, C.fey.map((v) => v * 0.6 * g), 0.9, 1);
+        P.put(TILE.GLOW, 0, a[0] + dx * 0.5, a[1] + dy * 0.5, a[2] + dz * 0.5, 0.42, C.fey.map((v) => v * 0.16 * g), 0.7, 1);
+        runEmitterLike(s, 'em', dt, 3, (t) => { const f = rnd(); P.emit(PR.mote, a[0] + dx * f, a[1] + dy * f, a[2] + dz * f, 0, rr(0.1, 0.3), 0, t, 0.35, { c0: C.fey, life: 0.6 }); });
+      }
+    }
     // Snipe's aim: a red line from the rifle to the target, following it as it walks until the shot. The snapshot does
     // not say whom the Marksman aims at: the enemy nearest his line of sight when the aim begins is taken and kept
     // (a fixed line along his facing stayed on the spot where the target had been)
@@ -2078,22 +2203,14 @@ export function makeFx(stage, opts = {}) {
       else if (e.kind === 'dragon' && (fl & FL.landed)) runEmitterLike(s, 'ex', dt, 1.5, (t) => P.emit(PR.smoke, e.x + cx * e.r * 1.1, e.y + e.h * 0.5, e.z + cz * e.r * 1.1, cx * 0.3, 0.3, cz * 0.3, t, 0.3, { a: 0.5, gy }));
       else if (air && tg.includes('mech') && e.kind !== 'gyro') runEmitterLike(s, 'ex', dt, 2, (t) => P.emit(PR.smokeLight, e.x - cx * e.r * 1.2, e.y + e.h * 0.4, e.z - cz * e.r * 1.2, -cx * 0.3, 0.1, -cz * 0.3, t, 0.4, { a: 0.4 }));
     }
-    // prints in snow and mud: one per stride, alternating sides (ruts: one at a time behind the wheels)
+    // prints in snow and mud, laid stretch by stretch along the way it walked (layPrints)
     if (!air) {
-      const dx = e.x - s.lx, dz = e.z - s.lz, dd = Math.hypot(dx, dz);
-      const tile = trackTile(e.kind), stride = tile === DTILE.RUT || tile === DTILE.TREAD ? rad * 0.9 : Math.max(0.18, rad * 0.6);
-      if (dd > 3) { s.lx = e.x; s.lz = e.z; }
-      else if (dd >= stride && tile >= 0) {
+      const dx = e.x - s.lx, dz = e.z - s.lz, dd = Math.hypot(dx, dz), st = trackStyle(e.kind);
+      if (dd > 3 || st < 0) { s.lx = e.x; s.lz = e.z; }
+      else if (dd >= 0.5) {
         const surf = surfaceAt(e.x, e.z);
-        // (left to the client when it lays its own from tracks.js through track())
-        if ((surf === 'snow' || surf === 'mud' || surf === 'sand') && now - extTrack > 30) {
-          const hd = Math.atan2(dz, dx), rot = -hd - Math.PI / 2, ruts = tile === DTILE.RUT || tile === DTILE.TREAD;
-          s.side = -s.side;
-          const off = ruts ? 0 : rad * 0.28 * s.side, px = e.x - Math.sin(hd) * off, pz = e.z + Math.cos(hd) * off;
-          const sz = ruts ? rad * 1.7 : Math.max(0.12, rad * 0.42);
-          const st = TRACK_LOOK[surf];
-          DC.add(tile, ruts ? (e.x + s.lx) / 2 : px, ruts ? (e.z + s.lz) / 2 : pz, sz, rot, now, st.life, { sz: ruts ? dd * 1.15 : sz * 1.3, alpha: st.a, col: st.col, fin: 0, fout: st.life * 0.4 });
-        }
+        // (left to the client when it lays its own from tracks.js through trackCell())
+        if ((surf === 'snow' || surf === 'mud' || surf === 'sand') && now - extTrack > 30) { const u = unitData(e.kind); layPrints(s.lx, s.lz, e.x, e.z, st, (u && u.radius) || 0.3, surf, 0); }
         s.lx = e.x; s.lz = e.z;
       }
     }
@@ -2118,7 +2235,17 @@ export function makeFx(stage, opts = {}) {
       const grow = clamp((now - f.born) / 0.6), wither = f.broke ? clamp((now - (f.brokeT || now) - 0.3) / 0.8) : clamp(1 - (f.end - now) / 0.8);
       const flat = f.broke ? clamp((now - (f.brokeT || now)) / 0.35) : 0, k = Math.min(grow, 1 - wither);
       BR.field({ x: f.x, z: f.z, gy: f.gy, r: f.r, grow, flat, path: f.path || null, wither, t: now, seed: f.id || 1, h: H });
-      P.put(TILE.VINES, 2, f.x, f.gy + 0.03, f.z, (f.r + 0.5) * 2, lin(0x2a2014), 0.75 * Math.max(grow, 0.3), 0, f.id || 0);
+      // (the churned ground ends at the field's edge: at r + 0.5 it ran half a tile under the units held against it)
+      P.put(TILE.VINES, 2, f.x, f.gy + 0.03, f.z, (f.r + 0.08) * 2, lin(0x2a2014), 0.75 * Math.max(grow, 0.3), 0, f.id || 0);
+      // the footprint's edge: a band of dark, wet, broken soil under the root line, laid as a chain of dark spots each on
+      // the ground under it (one flat ring at the middle's height sank into rising ground and stood over falling ground)
+      { const R = f.r - 0.12, nd = Math.max(24, Math.round(R * TAU / 0.13)), ek = Math.max(grow, 0.2) * (1 - 0.6 * wither);
+        if (!f.edgeY || f.edgeY.length !== nd) { f.edgeY = []; for (let j = 0; j < nd; j++) { const a = j / nd * TAU; f.edgeY.push(H(f.x + Math.cos(a) * R, f.z + Math.sin(a) * R)); } }
+        for (let j = 0; j < nd; j++) { const a = j / nd * TAU; P.put(TILE.GLOW, 2, f.x + Math.cos(a) * R, f.edgeY[j] + 0.035, f.z + Math.sin(a) * R, 0.46, lin(0x140c06), 0.8 * ek, 0); }
+        // by night the dark band sank into the dark ground (a black clump on black moss): a faint fey glimmer runs along
+        // the field's edge instead, the Oracle's light in the briars, low enough to stay a line and not a glowing disc
+        const nk = shared.uNight.value * ek;
+        if (nk > 0.02) for (let j = 0; j < nd; j++) { const a = (j + 0.5) / nd * TAU, Rg = f.r - 0.04; P.put(TILE.GLOW, 2, f.x + Math.cos(a) * Rg, f.edgeY[j] + 0.05, f.z + Math.sin(a) * Rg, 0.3, lin(0x8ee090, 0.22 * nk * (0.85 + 0.15 * Math.sin(now * 1.7 + j * 0.9))), 1, 1); } }
       P.put(TILE.SOFTRING, 2, f.x, f.gy + 0.04, f.z, f.r * 2.25, lin(0x70c050, 0.12 * k * nightK), 1, 1);
     }
     BR.end();
@@ -2199,10 +2326,24 @@ export function makeFx(stage, opts = {}) {
     hatch: (x, z, scale = 1, owner = null, flyer = false) => hatch(x, z, undefined, scale, owner, flyer),
     // a print or rut, looked up by the ground under it (the caller's surface is only a fallback): in snow a soft,
     // shallow, slightly blue shadow with a pale pushed-up rim; in mud dark and wet; in sand a faint dent
-    track(x, z, heading, tile, size, surf) {
+    // one tile of the page's record of tracks in the snow (tracks.js: tile tx, tz; a: its packed mark, heading, style,
+    // size, where in the tile it was crossed; age: seconds since): the prints of the walker's way through that tile
+    trackCell(tx, tz, a, age = 0) {
+      const st = (a >> 4) & 7, R = Math.max(1, (a >> 7) & 7) / 5, hd = (a & 15) / 16 * TAU, c = Math.cos(hd), s = Math.sin(hd);
+      const px = tx + (((a >> 13) & 7) * 4 + 2) / 32, pz = tz + (((a >> 16) & 7) * 4 + 2) / 32;
+      // the stretch of the line through (px, pz) along (c, s) that lies in the tile
+      let u0 = -2, u1 = 2;
+      if (Math.abs(c) > 1e-6) { const p = (tx - px) / c, q = (tx + 1 - px) / c; u0 = Math.max(u0, Math.min(p, q)); u1 = Math.min(u1, Math.max(p, q)); }
+      if (Math.abs(s) > 1e-6) { const p = (tz - pz) / s, q = (tz + 1 - pz) / s; u0 = Math.max(u0, Math.min(p, q)); u1 = Math.min(u1, Math.max(p, q)); }
+      if (u1 > u0) layPrints(px + c * u0, pz + s * u0, px + c * u1, pz + s * u1, st, R, 'snow', age, 0.4);
+    },
+    // (size: the decal's width, tiles; len: its length along the way, size * 1.3 if not given; age: seconds since it
+    // was made, for a print laid late)
+    track(x, z, heading, tile, size, surf, len, age = 0) {
       const g = surfaceAt(x, z) || surf || 'snow', st = TRACK_LOOK[g] || TRACK_LOOK[surf] || TRACK_LOOK.snow;
       extTrack = now;
-      DC.add(tile, x, z, size, -heading - Math.PI / 2, now, st.life, { sz: size * 1.3, alpha: st.a, col: st.col, fout: st.life * 0.4 });
+      if (age >= st.life) return;
+      DT.add(tile, x, z, size, -heading - Math.PI / 2, now - age, st.life, { sz: len || size * 1.3, alpha: st.a, col: st.col, fout: st.life * 0.4 });
     },
     decal: (tile, x, z, size, rot, life, o) => DC.add(tile, x, z, size, rot, now, life, o || {}),
     // advance to game time `t` (seconds); dt is the frame's share of game time (0 while paused); camera for facing
@@ -2238,8 +2379,13 @@ export function makeFx(stage, opts = {}) {
         }
       }
       stateFrame(dt);
-      P.upload(); DC.upload(); DB.upload();
+      // the tracks' fade with the zoom (zoom(): the client's zoom, 0.55 far .. 1.7 near, 1.12 its default): whole from
+      // 1.02 in, gone from 0.82 out, smoothly between (the client eases its zoom, so a wheel step never pops them)
+      trackU.k.value = smooth01((zoomK - 0.82) / 0.2);
+      P.upload(); DC.upload(); DB.upload(); DT.upload(); if (trackU.k.value <= 0.003) DT.mesh.visible = false;
     },
+    // the camera's zoom as the client has it (G.zoom): the tracks show only zoomed in (see trackU)
+    zoom(z) { zoomK = z; },
     // the camera shake to add this frame (tiles): only the biggest blasts make one, and it is slight
     shake(out = new THREE.Vector3()) {
       const a = now < shakeT ? 0 : shakeA * Math.exp(-(now - shakeT) * 7);
@@ -2257,12 +2403,12 @@ export function makeFx(stage, opts = {}) {
         drawn: { particles: P.drawn, decals: DC.drawn, debris: DB.drawn }, cocoons: CC.mesh.count, gpuMB: gpuMB(), triangles: P.drawn * 2 + DC.drawn * 32 + DB.drawn * 20 + CC.mesh.count * 120 };
     },
     // the clock starts again from zero after clear(), as a new game or a replay seek does
-    clear() { shakeA = 0; now = 0; shared.uTime.value = 0; P.clear(); DC.clear(); DB.clear(); timed.length = 0; storms.length = 0; markList.length = 0; pings.length = 0; fields = []; marks.clear(); est.clear(); emitters.clear(); hatches.length = 0; hatchWait.length = 0; growing.length = 0; CC.begin(); CC.end(); BR.begin(); BR.end(); RT.begin(); RT.end(); SW.clear(); rootBursts.length = 0; },
-    dispose() { scene.remove(group); P.dispose(); DC.dispose(); DB.dispose(); CC.dispose(); BR.dispose(); RT.dispose(); SW.dispose(); atlasP.tex.dispose(); atlasD.tex.dispose(); },
+    clear() { shakeA = 0; now = 0; shared.uTime.value = 0; P.clear(); DC.clear(); DB.clear(); DT.clear(); timed.length = 0; storms.length = 0; markList.length = 0; pings.length = 0; fields = []; marks.clear(); est.clear(); emitters.clear(); hatches.length = 0; hatchWait.length = 0; growing.length = 0; CC.begin(); CC.end(); BR.begin(); BR.end(); RT.begin(); RT.end(); SW.clear(); rootBursts.length = 0; },
+    dispose() { scene.remove(group); P.dispose(); DC.dispose(); DB.dispose(); DT.dispose(); CC.dispose(); BR.dispose(); RT.dispose(); SW.dispose(); atlasP.tex.dispose(); atlasD.tex.dispose(); },
     atlas: { particles: atlasP.canvas, decals: atlasD.canvas },
     // for the gallery and tools: the presets and building blocks
     overdrawMaterial: () => overdrawMaterial(P.mesh.material), particleMesh: () => P.mesh,
-    _: { PR, C, explosion, impact, sparks, groundBurst, lightningBolt, healBeam, arc, burningGround, bloomPatch, flare, collapse, died, stomp, flash, pool, P: () => P, DC: () => DC, DB: () => DB },
+    _: { PR, C, explosion, impact, sparks, groundBurst, lightningBolt, healBeam, arc, burningGround, bloomPatch, flare, collapse, died, stomp, flash, pool, P: () => P, DC: () => DC, DB: () => DB, DT: () => DT },
   };
   return api;
 }

@@ -16,6 +16,7 @@ import { unitHeight, bldHeight, AIR_ALT } from './actors_stub.js';
 const rallyOf = (e) => !e.isBld ? null : typeof FB !== 'undefined' ? FB.rallyOf(e) : (e.extra && e.extra.r) || null;
 
 const T = 32, TAU = Math.PI * 2;
+const RING_K = { dragon: 0.85 / 1.15 };   // (the selection ring of a kind drawn smaller than its class: see the rings below)
 const PA = [0, 0, 0], PB = [0, 0, 0];   // (scratch for drawScreen's projections: no arrays made per bar per frame)
 const SHADE_U = [0, 0, 0, 0.34], SHADE_B = [0, 0, 0, 0.5];
 const STAND_U = [0.04, 0.04, 0.04, 0.45], STAND_B = [0.06, 0.05, 0.04, 0.32];   // (a kind whose model is still coming: groundMarks)
@@ -276,10 +277,12 @@ export function makeOverlay(stage, terrain, cam, uniforms) {
     // No ring under an unselected unit (the owner: "the thick circles under units are not good, they have to be
     // visible without"): its side reads from its own paint (rig.js gives the team paint a little light of its own).
     // A selected unit gets a thin crisp ring in the selection colour, hugging the ground (fainter under an aircraft,
-    // whose ring lies on the ground far below it); the unit under the cursor a thin one, red for an enemy's
+    // whose ring lies on the ground far below it); the unit under the cursor a thin one, red for an enemy's. (RING_K: a
+    // kind drawn smaller than its sim radius suggests, the ring follows the drawing: the Elder Dragon, drawn at 0.85
+    // instead of the capital class's 1.15, view3d/drawscale.js)
     for (const e of vis) {
       if (e.isBld || e.isRes) continue;
-      const x = e.x / T, z = e.y / T, r = e.r / T, ak = e.air ? 0.6 : 1;
+      const x = e.x / T, z = e.y / T, r = e.r / T * (RING_K[e.kind] || 1), ak = e.air ? 0.6 : 1;
       if (G.sel.has(e.id)) iring(x, z, r + 0.1, 0.035, rgba(selCol(e), 0.95 * ak));
       else if (G.hover === e) iring(x, z, r + 0.1, 0.03, e.owner >= 0 && e.owner !== me && !isAlly(e.owner) ? [1, 0.3, 0.24, 0.9 * ak] : [1, 1, 1, 0.6 * ak]);
     }
@@ -333,11 +336,15 @@ export function makeOverlay(stage, terrain, cam, uniforms) {
       if (e.isBld || !Array.isArray(e.extra) || !e.extra.length) continue;
       let x = e.x / T, z = e.y / T, k = 0;
       const last = e.extra.length - 1;
-      for (const [c, ox0, oy0, kind] of e.extra) {
+      for (const [c, ox0, oy0, kind, tid] of e.extra) {
         let ox = ox0, oy = oy0;
-        const key = e.id * 64 + k;
-        if (typeof isVisible !== 'function' || isVisible(ox, oy)) orderSeen.set(key, [ox, oy, now]);
-        else { const m = orderSeen.get(key); if (m) { ox = m[0]; oy = m[1]; m[2] = now; } }
+        // only an order on a unit or building (tid: the simulation's order_point) is held where its target was last
+        // seen; a move, attack-move or patrol into the fog goes to the spot clicked, which is the player's own
+        // knowledge (keyed by the waypoint, a new order into the fog drew to the old order's spot: note 112)
+        if (tid) {
+          if (typeof isVisible !== 'function' || isVisible(ox, oy)) orderSeen.set(tid, [ox, oy, now]);
+          else { const m = orderSeen.get(tid); if (m) { ox = m[0]; oy = m[1]; m[2] = now; } }
+        }
         const c0 = ORDER_COL[c] || [255, 255, 255, 0.8], col = rgba([c0[0], c0[1], c0[2], c0[3] * oa]), tx = ox / T, tz = oy / T;
         line(x, z, tx, tz, ow, col, dash, -t * 0.45);
         if (c === 'b' && kind) plot(kind, tx, tz);
@@ -434,7 +441,7 @@ export function makeOverlay(stage, terrain, cam, uniforms) {
       ghostMat.color.set(ok ? 0x90ff90 : 0xff7060); ghost.visible = !api.placeModel;
     }
   }
-  const orderSeen = new Map();     // unit id * 64 + waypoint -> [x, y, when]: where an order's target was last seen
+  const orderSeen = new Map();     // target id -> [x, y, when]: where an order's target was last seen
   // ---- aiming an ability or Attack Ground: the exact area it will hit follows the cursor on the ground, and the cast
   // range round each selected caster that can cast it. Outside every caster's range the area is drawn dimmed and red
   // (the order is still given: the caster walks into range first). AIM: the command -> the data key on the caster

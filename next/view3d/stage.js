@@ -394,7 +394,8 @@ function makeTAA(renderer, scene, camera) {
   const mat = new THREE.ShaderMaterial({ uniforms: U, vertexShader: QUAD_VS, fragmentShader: TAA_FS, depthTest: false, depthWrite: false });
   // (0.35 when still: at 0.1 the owner found the picture smooth but blurry; side by side with the pass off, 0.25 was
   // still soft and 0.4 as crisp on buildings with no halo to see. ?sharp=0..1 on the page tries another value.)
-  const SHARP = (() => { try { const v = new URLSearchParams(location.search).get('sharp'); return v != null && v !== '' && isFinite(+v) ? Math.max(0, Math.min(1, +v)) : 0.35; } catch (e) { return 0.35; } })();
+  // [qa9] Settings' Sharpness (localStorage "ba.sharp") when the URL does not say; stage.setSharp changes it in play
+  const SHARP = (() => { try { const num = (v) => v != null && v !== '' && isFinite(+v) ? Math.max(0, Math.min(1, +v)) : null; return num(new URLSearchParams(location.search).get('sharp')) ?? num(localStorage.getItem('ba.sharp')) ?? 0.35; } catch (e) { return 0.35; } })();
   // (the result, as it goes on to the late target and the screen, a little sharpened: the blend of jittered frames is
   // as soft as a 2 x 2 box filter; the history itself is kept unsharpened, or it would sharpen again every frame)
   const copy = new THREE.ShaderMaterial({ uniforms: { t: { value: null }, texel: U.texel, sharp: { value: SHARP }, sharpMove: { value: 0.2 }, moving: { value: 0 }, hzP: HZ.hzP, hzT: HZ.hzT, hzA: HZ.hzA, hzN: { value: 0 } }, vertexShader: QUAD_VS, depthTest: false, depthWrite: false,
@@ -575,7 +576,8 @@ export function makeStage(canvas, camOrOpt = {}) {
   // [temporal pass] made once, with the passes, for a profile that has it (taaObj); `taa` is it while it runs (a tier
   // step or setTAA only switches it: no material is made or dropped). ?taa=0 on the page starts with it off.
   let taa = null, taaObj = null, texPass = null;
-  let taaWanted = (() => { try { return new URLSearchParams(location.search).get('taa') !== '0'; } catch (e) { return true; } })();
+  // [qa9] (else Settings' Smoothing, localStorage "ba.taa": "0" off; the URL's ?taa=0 / ?taa=1 for this visit first)
+  let taaWanted = (() => { try { const v = new URLSearchParams(location.search).get('taa'); return v != null ? v !== '0' : localStorage.getItem('ba.taa') !== '0'; } catch (e) { return true; } })();
   const size = { w: 1, h: 1, ratio: 1 };
   function dropChain() {
     // (every pass of the old chain goes with it: their materials and full-screen quads too, not only the targets; and
@@ -700,6 +702,10 @@ export function makeStage(canvas, camOrOpt = {}) {
   stage.onTier = [];
   // [temporal pass] a switch: nothing is made or dropped (its programs stay compiled from the warm-up frame)
   stage.setTAA = (on) => { taaWanted = !!on; if (T) syncPasses(); };
+  stage.getTAA = () => taaWanted;
+  // [qa9] Settings' Sharpness, at once: only the copy pass's uniform (no program changes)
+  stage.getSharp = () => (taaObj ? taaObj.copy.uniforms.sharp.value : null);
+  stage.setSharp = (v) => { if (taaObj && isFinite(+v)) taaObj.copy.uniforms.sharp.value = Math.max(0, Math.min(1, +v)); };
   // [cloak haze] the hazes to draw this frame: [x, y, half height] in screen pixels (y down) and a phase each, at most
   // 8 (index.js, for an enemy's undetected cloaked units on ground this player sees); t the clock in seconds
   stage.setHaze = (list, t) => {

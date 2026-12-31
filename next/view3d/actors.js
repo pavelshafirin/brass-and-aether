@@ -62,6 +62,10 @@ const LOD_EVERY = 4;                            // frames between LOD choices pe
 const BUDGET_LOW = 0.85, PUSH_UP = 1.0, PUSH_DOWN = 0.004, PUSH_MAX = 6, PROTECT = 3, UNIT_SHARE = 0.4;
 const TURN_HOLD = 0.15;                         // s: a turn-in-place clip stays on this long after the facing stops turning
 const LUNGE_MAX = 0.6, LUNGE_IN = 0.25;          // tiles, s: a melee blow drawn reaching its target (drawOffset)
+// px, and times the unit's speed in a frame: a step longer than PLACE_MAX is a jump (shown at once: a blink, a
+// unit coming out of a transport); a shorter one over PLACE_K times what its legs carry it is a placement, eased
+const PLACE_MAX = 96, PLACE_K = 3;
+const LEAD_RAMP = 0.35;    // s: a halted heavy beast setting off again comes up to the simulation's pace over this (haltClip)
 const SKID_TURN = 2.1, SKID_BACK = 0.4, SKID_FOLLOW = 3;         // rad, s: a skid begins on a reversal this sharp; the way back after it
 const UNFOLD = 0.3;                             // s: a hatched beast growing from 0.6 of its size to full
 const AIR_TURN = 5.0, AIR_LAG = 0.35;           // rad/s: an aircraft's drawn turn when its data gives none; s: the drawn
@@ -99,15 +103,22 @@ const HURRY = 0.15;                             // s: a pose begun before the un
 // shot leaves, it recovers for post s; the page's 'wind' event marks the start, game.js handleEvent). The attack clip
 // is laid on that cycle (windClip): the part of the clip before its blow (`hit`) plays over the wind-up so that the
 // blow lands on the release, the rest over the recovery, each time-scaled within WIND_RATE; a clip with too little
-// before its blow is reached by the crossfade from what played before. A wind-up with no shot by WIND_LATE s after
-// its release was called off (a move order): the clip is let go over the usual blend. WIND_SEG: a kind whose clip
+// before its blow is reached by the crossfade from what played before. A wind-up the simulation calls off (its
+// 'unwind' event: event()), or with no shot by WIND_LATE s after its release, is let go over the usual blend. WIND_SEG: a kind whose clip
 // winds up at its end and starts again at its blow (its last and first poses the same: the Briar Archer's strike
 // runs loose, nock, draw), as the phase w0 where the wind-up starts, held between shots in place of 'ready'.
+// A diving pass at ground prey (the Roc: the simulation's glide_attack, its `diving` bit 18 of fl, set about
+// DIVE_LEAD s before the strike): the ground attack clip (meta.attackClip ground, the stoop) from DIVE_FROM s before
+// its rake, quickened, and held DIVE_HOLD s short of the rake (the talons reaching) till the shot, when attackClip
+// plays the rake and the climb from it (the strike comes 0.6 to 1.7 s after the bit is set, as the bird lines up).
+// Before, the stoop began at its rake on the shot, so no dive was ever seen.
+const DIVE_LEAD = 0.6, DIVE_FROM = 1.0, DIVE_HOLD = 0.06;
 const WIND_RATE = [0.6, 1.6], WIND_LATE = 0.3, WIND_CANCEL = 0.1, WIND_FIT = 1.3;
 // (the Rifleman's loop: lever, cartridge, rifle lowered, then raised to the shoulder (0.74 - 0.84) and the aim held; the
 // Rocketeer's strike: reload with the tube lowered, shouldered from 0.85; the Marksman's: bolt, eye off the sight,
 // settled back into the aim from 0.86 (humanoid.js SNIPER)
-const WIND_SEG = { archer: { w0: 0.67 }, rifleman: { w0: 0.74 }, rocketeer: { w0: 0.85 }, sniper: { w0: 0.86 } };
+// (a model may give its own as meta.windSeg: the Archer's, from humanoid.js BOW_T)
+const WIND_SEG = { rifleman: { w0: 0.74 }, rocketeer: { w0: 0.85 }, sniper: { w0: 0.86 } };
 // [court7] A change of clip on a figure that carries a long weapon (a model with a 'via' clip: humanoid.js viaPose) goes
 // through that pose: the old clip blends into it over the first half of VIA_BLEND s and it into the new clip over the
 // second, each eased. The shader mixes the two clips' bone matrices, so on a plain blend the weapon runs on a straight
@@ -413,7 +424,7 @@ export function makeActors(stage, opt = {}) {
     const e = {
       kind: baked, stand, main: [0, 1, 2].map((l) => RIG.makeBatch(baked, l, 'main')), shad: [0, 1, 2].map((l) => RIG.makeBatch(baked, l, 'shadow')),
       vGroups: RIG.variantGroups(baked.meta),
-      reach: baked.meta.reach || 0, aaTurret: !!((info(gameKind) || {}).aa && (info(gameKind) || {}).aa.turret), multiW: !!((info(gameKind) || {}).weapons || []).length, wClips: weaponClips(info(gameKind), baked.clips), aaCh: (info(gameKind) || {}).aa && (info(gameKind) || {}).aa.turret ? (baked.meta.aaChannel || (baked.channels.includes('aim0') ? 'aim0' : 'aim')) : null, flakClip: (info(gameKind) || {}).aa && (info(gameKind) || {}).aa.turret && baked.clips.attack_flak ? 'attack_flak' : null, rootMotion: baked.rootMotion || null,
+      reach: baked.meta.reach || 0, rooted: !!baked.meta.rooted, aaTurret: !!((info(gameKind) || {}).aa && (info(gameKind) || {}).aa.turret), multiW: !!((info(gameKind) || {}).weapons || []).length, wClips: weaponClips(info(gameKind), baked.clips), aaCh: (info(gameKind) || {}).aa && (info(gameKind) || {}).aa.turret ? (baked.meta.aaChannel || (baked.channels.includes('aim0') ? 'aim0' : 'aim')) : null, flakClip: (info(gameKind) || {}).aa && (info(gameKind) || {}).aa.turret && baked.clips.attack_flak ? 'attack_flak' : null, rootMotion: baked.rootMotion || null,
       inst, instCh, instAtk: (INSTANCE[gameKind] && INSTANCE[gameKind].atk) || null, instClip: (INSTANCE[gameKind] && INSTANCE[gameKind].clip) || null, instC: { now: 0, data: info(gameKind) || {}, mine: mineSide, ent: (id) => { const o = actors.get(id); return o ? o.e : null; }, a: null },
       // (a model that lands: its 'land' and 'takeOff' carry the body between the flying height and the ground, and its
       // ground clips stand below its origin, so it is always placed at the flying height: the Dragon)
@@ -424,7 +435,7 @@ export function makeActors(stage, opt = {}) {
       // toward as far as it goes, not wrung round to)
       aimMax: baked.meta.aimMax > 0 ? baked.meta.aimMax : (INSTANCE[gameKind] && INSTANCE[gameKind].aimMax) || null,
       via: C.via ? RIG.frameOf(baked, 'via', 0) : -1,   // [court7] the pose a change of clip passes through (VIA_BLEND)
-      idles, vars, events, states, hasHit: !!C.hit, hitSlot: RIG.hitSlot(baked), chCode, chArg, wrap: baked.meta.trackWrap || TRACK_WRAP, ds: 1,
+      idles, vars, events, states, hasHit: !!C.hit && baked.meta.flinch !== false, hitSlot: RIG.hitSlot(baked), chCode, chArg, wrap: baked.meta.trackWrap || TRACK_WRAP, ds: 1,
       // motion rigs (MODELS.md): the blow's phase in the attack and a 'ready' clip to hold between shots; turn-in-place
       // clips by the sign of their turn; gaits by speed
       hit: C.attack && baked.meta.clips.attack && baked.meta.clips.attack.hit != null ? baked.meta.clips.attack.hit : -1, ready: !!C.ready,
@@ -432,13 +443,17 @@ export function makeActors(stage, opt = {}) {
       hold: !!baked.meta.attackHold,
       // [windup] the attack cycle (data pre, post) for windClip; none for a held attack, one fired on the move, a kind
       // that chooses its clip per shot (INSTANCE atk) or one without an attack clip
-      wind: (() => { const d = info(gameKind) || {}; return d.pre > 0 && !d.fireOnMove && !baked.meta.attackHold && C.attack && !(INSTANCE[gameKind] && INSTANCE[gameKind].atk) && !isBld(gameKind) ? { pre: d.pre, post: d.post || 0, cd: d.cd || 1, seg: WIND_SEG[gameKind] || null } : null; })(),
+      halt: baked.meta.halt && C.halt_0 ? baked.meta.halt : null,
+      wind: (() => { const d = info(gameKind) || {}; return d.pre > 0 && !d.fireOnMove && !baked.meta.attackHold && C.attack && !(INSTANCE[gameKind] && INSTANCE[gameKind].atk) && !isBld(gameKind) ? { pre: d.pre, post: d.post || 0, cd: d.cd || 1, seg: baked.meta.windSeg || WIND_SEG[gameKind] || null } : null; })(),
       // (meta.idleLong: [{ after, enter, loop, exit, blend, wake }], the stages whose clips the model has)
       idleLong: (baked.meta.idleLong || []).filter((S) => S && C[S.loop]).map((S) => ({ after: S.after || 0, loop: S.loop, enter: C[S.enter] ? S.enter : null, exit: C[S.exit] ? S.exit : null, blend: S.blend || 0, wake: S.wake || 0 })).sort((x, y) => x.after - y.after),
       // the attack clip by what is attacked (meta.attackClip: { ground, air }, e.g. a Roc's stoop at ground targets),
       // and each attack clip's blow phase
       atkRule: baked.meta.attackClip || null, dmgAt: baked.meta.damagedAt != null ? baked.meta.damagedAt : 0.5,
       hitOf: Object.fromEntries(Object.keys(C).map((n) => [n, baked.meta.clips[n] && baked.meta.clips[n].hit != null ? baked.meta.clips[n].hit : -1])),
+      // (a clip's held top of its wind-up, [from, to] in phases (meta clips windHold): windClip stretches it to fill a
+      // wind-up longer than the clip's own)
+      windHold: Object.fromEntries(Object.keys(C).filter((n) => baked.meta.clips[n] && baked.meta.clips[n].windHold).map((n) => [n, baked.meta.clips[n].windHold])),
       turnPos: null, turnNeg: null, turnPosA: 0, turnNegA: 0,
       gaits: (baked.meta.gaits || []).filter((g) => C[g.clip]).map((g) => ({ clip: g.clip, speed: g.speed, dist: C[g.clip].dist || 1 })),
       // blows on the move baked at several speeds (meta.moveStrikes: [{ clip, speed }], tiles/s), blended as the gaits
@@ -608,8 +623,22 @@ export function makeActors(stage, opt = {}) {
       yaw = f - Math.atan2(dy, dx); if (yaw > Math.PI || yaw < -Math.PI) yaw = Math.atan2(Math.sin(yaw), Math.cos(yaw));
       pitch = Math.atan2(th - (a.y - a.g) - K.kind.bound.height * K.ds * 0.75, Math.max(0.1, Math.sqrt(dx * dx + dy * dy) / T));
     }
-    const k = Math.min(1, sec * 8);
-    a.aimV += (yaw - a.aimV) * k; a.pitchV += (pitch - a.pitchV) * k;
+    const k = Math.min(1, sec * 8), d = (e.isBld || isBld(e.kind)) && e.face != null ? info(e.kind) : null;
+    // The frame a shot is made the aim holds still: the shot leaves from the muzzle as it was drawn (fx takes it from
+    // the pose of the frame before), and a first shot at a mark the view learns of only with the shot (a Watcher's, a
+    // Thornspitter's: the simulation sends no target for them) swung the gun a quarter of the way round in the shot's
+    // own frame, so the spore came out of the air 13 px off the muzzle. The pose catches up from the next frame on.
+    if (a.aimHold) { a.aimHold = false; if (!(d && d.turn)) return; }
+    if (!(d && d.turn)) a.aimV += (yaw - a.aimV) * k;
+    a.pitchV += (pitch - a.pitchV) * k;
+    // A turreted tower (data turn: Gatling and Cannon Towers, the Blockhouse, the Keep): its guns are where the
+    // simulation has turned them (its facing, which it turns at that rate and fires along only once the guns bear), not
+    // swung onto each shot as it comes: the guns snapped round at the first shot of a fight and the shell left from where
+    // the muzzle had been. Followed a little faster than they turn, so the drawn guns never lag a shot.
+    if (d && d.turn) {
+      const ty = Math.atan2(Math.sin(a.face - e.face), Math.cos(a.face - e.face)), dv = Math.atan2(Math.sin(ty - a.aimV), Math.cos(ty - a.aimV)), mx = d.turn * 1.5 * sec + 0.004;
+      a.aimV = Math.atan2(Math.sin(a.aimV + Math.max(-mx, Math.min(mx, dv * Math.min(1, sec * 20)))), Math.cos(a.aimV + Math.max(-mx, Math.min(mx, dv * Math.min(1, sec * 20)))));
+    }
   }
   // the time of the last shot (ms): fireT, or for a kind with an INSTANCE atk rule a free anti-air turret's shot
   // (aaT: game.js and event() set it instead of fireT for the Dreadnought's flak), whichever is later
@@ -702,21 +731,82 @@ export function makeActors(stage, opt = {}) {
     if (c.loop) { if (Math.abs(dur - W.cd) > 0.1) return null; const w = Math.min(0.9, W.pre / dur); return { h, w0: h + 1 - w, wrap: true, dur, own: true }; }
     return { h, w0: 0, wrap: false, dur, own: false };
   }
+  // The halt (meta.halt: the Behemoth's clips halt_0.. from quadruped.js haltState): a heavy beast that was walking at
+  // its full stride when the simulation stopped it (to strike, it stands for data settle first; or at the end of a
+  // move) pulls up over the clip rather than cross-fading from mid-stride into a stand, its feet planted. It starts
+  // the clip of the stride's phase just passed, part way in where that clip's stride (its root's travel, haltRoot)
+  // reaches the phase it is at, so its first frame is the walk's own pose; the body carries on by the clip's travel
+  // (drawOffset: a.leadX / leadZ, kept while it stands and walked off as it sets off again). True while it plays.
+  function haltRoot(H, t) { const v = 2 * H.dist / H.brake; return t < H.brake ? v * (t - t * t / (2 * H.brake)) : H.dist; }
+  // the body carried on by the halt's clip to this moment (map tiles: the model's own times its drawn scale), as the lead
+  // past the simulation's place; set by drawOffset for the frame it draws, so the place and the pose are of one time
+  function haltLead(a, e, K, now) {
+    const H = K.halt, t = Math.min(haltTime(a, K, now), K.kind.clips['halt_' + a.haltK].dur), tr = (haltRoot(H, t) - a.haltS0) * (K.ds || 1);
+    a.leadX = a.haltP0[0] + a.haltD[0] * tr - a.e.x / T; a.leadZ = a.haltP0[1] + a.haltD[1] * tr - a.e.y / T;
+  }
+  // The halt's own time (s into its clip). A Stomp ordered on the walk (meta.halt.stomp: haltStomp_.., the brake
+  // flowing into the rear) is timed by its cast: the stamp, the clip's hit, on the cast event's time plus the game's
+  // data stomp.delay, the time between the first frame and the stamp stretched or squeezed by the few hundredths the
+  // clip was begun part way in or after the event.
+  function haltTime(a, K, now) {
+    const t = (now - a.haltT) / 1000;
+    if (a.haltC === 'halt') return t;
+    const n = a.haltC + '_' + a.haltK, hc = hitPh(K, n) * K.kind.clips[n].dur, rt = (now - a.haltCast) / 1000, D = a.haltDelay, s0 = a.haltS, t0 = a.haltT0;
+    return rt >= D ? hc + rt - D : t0 + Math.max(0, rt - s0) * (hc - t0) / Math.max(0.05, D - s0);
+  }
+  function haltClip(e, a, K, C, now, moving) {
+    const H = K.halt;
+    if (moving || e.deathT || a.dead) { a.haltT = 0; return false; }
+    // (a Stomp's cast under way: the halt that rears, from its start or switched to in its first frames)
+    const sd = H.stomp && e.castT && e.castAb === 'stomp' && now - e.castT < 1000 ? castDelay(K, 'stomp') : 0;
+    const toStomp = () => { a.haltC = H.stomp; a.haltCast = e.castT; a.haltDelay = sd; a.haltT0 = Math.max(0, (now - a.haltT) / 1000); a.haltS = Math.max(0, (now - e.castT) / 1000); };
+    if (!a.haltT) {
+      // (only from the full stride: the amble, at least most of the way up to its speed)
+      const v = (a.wvPrev || 0) / T;
+      if (a.cClip !== 'walk' || !(v > 0.7 * ((info(e.kind) || {}).speed || 9)) || a.gW > 0.3 || !(now - a.haltEnd > 1500 || !a.haltEnd)) return false;
+      // (the stride's phase now: the last frame's and this frame's last bit of ground, which the walk has not shown)
+      const ph = (((a.cPhase + (a.dWalk || 0) / (C.walk.dist || 1)) % 1) + 1) % 1, k = Math.floor(ph * H.n) % H.n, c = C['halt_' + k];
+      if (!c) return false;
+      // the clip's travel to the phase it is at (the stride is the walk clip's, model tiles); then the time into it
+      const sIn = Math.min(H.dist * 0.98, (ph - k / H.n) * (C.walk.dist || 1)), v0 = 2 * H.dist / H.brake;
+      const t0 = H.brake * (1 - Math.sqrt(Math.max(0, 1 - 2 * sIn / (v0 * H.brake))));
+      a.haltT = now - t0 * 1000; a.haltK = k; a.haltS0 = haltRoot(H, t0); a.haltD = [Math.cos(e.face || 0), Math.sin(e.face || 0)];
+      // (anchored where it is drawn now: whatever the simulation's place still does after this, the body goes by the clip)
+      a.haltP0 = [e.x / T + (a.leadX || 0), e.y / T + (a.leadZ || 0)]; a.blendNext = 0.03; a.haltC = 'halt';
+      if (sd > 0 && C[H.stomp + '_' + k]) toStomp();
+    } else if (sd > 0 && a.haltC === 'halt' && now - a.haltT < 80 && C[H.stomp + '_' + a.haltK]) toStomp();
+    const n = a.haltC + '_' + a.haltK, t = haltTime(a, K, now), u = t / C[n].dur;
+    haltLead(a, e, K, now);
+    // (a plain halt hands over to a cast once braked; the Stomp's own plays to its end)
+    if (u >= 1 || (a.haltC === 'halt' && e.castT && now - e.castT < 3000 && t >= H.brake)) { a.haltEnd = now; a.haltT = 0; return false; }
+    a.cClip = n; a.cPhase = u; return true;
+  }
   function windClip(e, a, K, C, now, sinceShot, moving0) {
     // (an aircraft is always moving: its attack plays out whole, as its casts do)
     const W = K.wind, st = shotTime(e, K) || 0, R = WIND_RATE, moving = moving0 && !a.air;
     // the wind-up under way: begun since the last shot, its release not long past, not called off by a move
     if (e.windT && e.windT > st && a.windX !== e.windT && now < e.windRel + WIND_LATE * 1000) {
-      if (moving && now - e.windT > WIND_CANCEL * 1000) { a.windX = e.windT; return false; }
+      if ((moving && now - e.windT > WIND_CANCEL * 1000) || (a.wSeq && a.uwSeq === a.wSeq)) { a.windX = e.windT; return false; }
       // the clip: by what is attacked where the kind has a rule (meta.attackClip: the Spitter's at aircraft)
       let n = 'attack';
+      // (a model's first draw, meta.windSeg.first: the Archer up out of her crouch and drawing in one movement, for a
+      // wind-up begun from rest; a crossfade from the crouch to the shot's own wind-up was a snap)
+      if (W.seg && W.seg.first && C[W.seg.first] && /^idle/.test(a.clip || '') && sinceShot > W.cd + 0.4) n = W.seg.first;
       if (K.atkRule) { const t = e.windTg >= 0 ? actors.get(e.windTg) : null, m = t && t.air ? K.atkRule.air : K.atkRule.ground; if (m && C[m] && hitPh(K, m) >= 0) n = m; }
       if (!C[n]) return null;
       const S = windSeg(K, C, n), pre = Math.max(0.02, (e.windMs || W.pre * 1000) / 1000);
       if (!S) return null;
       const wd = (S.wrap ? 1 - S.w0 + S.h : S.h - S.w0) * S.dur, r = wd > 0 ? Math.min(R[1], Math.max(R[0], wd / pre)) : 1;
-      const rem = Math.max(0, (e.windRel - now) / 1000), H = S.wrap ? 1 + S.h : S.h;
-      let u = Math.max(S.w0, H - rem * r / S.dur);
+      const rem = Math.max(0, (e.windRel - now) / 1000), H = S.wrap ? 1 + S.h : S.h, MH = !S.wrap && K.windHold[n];
+      let u;
+      if (MH && pre > wd) {
+        // [sync2] a wind-up longer than the clip's own (the Behemoth's slam: the owner found it "basically instant"): the
+        // rise slowed by up to 1/WIND_RATE[0] with half the time to spare, the strike at its own speed on the release,
+        // and the top (windHold) held for whatever is left, so the movement fills the wind-up whatever its length in data
+        const [ha, hb] = MH, rise = (ha - S.w0) * S.dur, strike = (S.h - hb) * S.dur, spare = pre - wd;
+        const rs = Math.min(rise / R[0], rise + spare * 0.5), hs = Math.max(0.01, pre - rs - strike), el = Math.max(0, pre - rem);
+        u = el < rs ? S.w0 + (ha - S.w0) * el / rs : rem > strike ? ha + (hb - ha) * Math.min(1, (el - rs) / hs) : S.h - rem / S.dur;
+      } else u = Math.max(S.w0, H - rem * r / S.dur);
       if (u >= 1) u -= Math.floor(u);
       // (the crossfade into it from what played before: finished before the release, quick for a quick blow)
       if (a.windS !== e.windT) {
@@ -728,6 +818,8 @@ export function makeActors(stage, opt = {}) {
       a.cClip = n; a.cPhase = u; a.windN = n; return true;
     }
     if (!st || sinceShot > W.cd + 0.4 + W.post) return false;
+    // (a blow struck with no wind-up before it, the Roc's dive at ground prey, is attackClip's)
+    if (!(e.windT && e.windT <= st && st - e.windT < (e.windMs || W.pre * 1000) + 600)) return null;
     // after the release: the clip from its blow on (the one this shot chose: attackOf)
     const n = attackOf(e, a, K);
     if (n.endsWith('_move') || !C[n]) return null;
@@ -751,6 +843,28 @@ export function makeActors(stage, opt = {}) {
     if (S.wrap && !a.air && sinceShot < W.cd + 0.4) { a.cClip = n; a.cPhase = S.w0 - Math.floor(S.w0); return true; }
     if (K.ready && sinceShot < W.cd + 0.4) { a.cClip = 'ready'; a.cPhase = ((now / 1000 + a.seed * 3) / C.ready.dur) % 1; return true; }
     return false;
+  }
+  function diveClip(e, a, K, C, now, sinceShot) {
+    const n = K.atkRule && K.atkRule.ground, c = n && C[n];
+    if (!a.air || !c || !(e.fl & (1 << 18)) || e.deathT || sinceShot < 0.3) { a.diveT = 0; return false; }
+    // [sync2] (the owner: "rocs dive attack paths are pretty useless now") The stoop from flying height (the clip's
+    // meta `dive`: the wings snapping in from the glide) through the prey and up, paced by how far the prey still is:
+    // the strike comes when its edge is within reach (glide_attack: range + 0.4 tiles), so the time left is that gap
+    // over the bird's speed, and the clip is run toward its rake over it (within 0.5 to 2.5 times its own speed: the
+    // bird lines up and turns), held a hair short of the rake only if the strike is late. Before, the clip started
+    // mid-fall a tile below the flying height and could hang for a second before the rake.
+    const D = c.dur, h = Math.max(0, hitPh(K, n)), mc = K.kind.meta.clips[n], hold = h - DIVE_HOLD / D;
+    if (!a.diveT) { a.diveT = now; a.diveN = now; a.diveU = mc && mc.dive != null ? mc.dive : Math.max(0, h - DIVE_FROM / D); }
+    const dt = Math.min(0.1, Math.max(0, (now - a.diveN) / 1000)); a.diveN = now;
+    const tg = e.tgt != null ? actors.get(e.tgt) : null, d = info(e.kind) || {};
+    let rem = DIVE_LEAD;
+    if (tg && tg.e && d.speed > 0) {
+      const td = info(tg.e.kind) || {}, reach = (d.range || 0) + 0.4 + (d.radius || 0.5) + (td.radius || 0.3);
+      rem = Math.max(0, (Math.hypot(a.x - tg.x, a.z - tg.z) - reach) / d.speed);
+    }
+    const rate = rem > 0.02 ? (hold - a.diveU) / rem : 2.5 / D;
+    a.diveU = Math.min(hold, a.diveU + dt * Math.min(2.5 / D, Math.max(0.5 / D, rate)));
+    a.cClip = n; a.cPhase = Math.max(0, a.diveU); a.inAtk = true; return true;
   }
   // the attack clip, while a shot's clip plays or the aim is held (units and armed buildings alike): true if it set one
   function attackClip(e, a, K, C, now, sinceShot, moving) {
@@ -784,7 +898,11 @@ export function makeActors(stage, opt = {}) {
         // (the next blow's wind-up: the standing one, whatever the last was)
         const sn = an.endsWith('_move') ? an.slice(0, -5) : an, SH = C[sn] && hitPh(K, sn) >= 0 ? hitPh(K, sn) : AH, sd = C[sn] ? C[sn].dur : dur;
         const lead = sinceShot - (a.cd - SH * sd);
-        if (lead >= 0 || !K.ready) { a.cClip = C[sn] ? sn : an; a.cPhase = lead >= 0 ? Math.min(SH, lead / sd) : 0; return true; }
+        // (a turret still turning onto its mark fires only once it bears (the Ironclad: 12 frames late on a mark off to
+        // the side), so the blow is not brought up to its moment before the gun bears: held a little short of it)
+        let top = SH;
+        if (e.turret != null && e.tgt != null) { const t = actors.get(e.tgt); if (t && t.e && Math.abs(Math.atan2(Math.sin(Math.atan2(t.e.y - e.y, t.e.x - e.x) - e.turret), Math.cos(Math.atan2(t.e.y - e.y, t.e.x - e.x) - e.turret))) > 0.12) top = SH * 0.6; }
+        if (lead >= 0 || !K.ready) { a.cClip = C[sn] ? sn : an; a.cPhase = lead >= 0 ? Math.min(top, lead / sd) : 0; return true; }
         a.cClip = 'ready'; a.cPhase = ((now / 1000 + a.seed * 3) / C.ready.dur) % 1; return true;
       }
       // Between blows on the move (MODELS.md ready_move): the moving stance, its phase from the ground covered as the
@@ -839,8 +957,10 @@ export function makeActors(stage, opt = {}) {
     if (!(h > 0) || !CC) return (memo[key] = 0);
     const spec = ab && K.instC.data && K.instC.data[ab], delay = spec && spec.delay > 0 ? spec.delay : 0;
     const lead = mc && mc.lead != null ? mc.lead : CAST_LEAD;
-    return (memo[key] = Math.max(0, h * CC.dur - delay - lead));
+    // (on a game delay the release is put on the effect itself: the Stomp's feet land as the knock does)
+    return (memo[key] = Math.max(0, h * CC.dur - (delay > 0 ? delay : lead)));
   }
+  function castDelay(K, ab) { const spec = ab && K.instC.data && K.instC.data[ab]; return spec && spec.delay > 0 ? spec.delay : 0; }
   // a kind's own state clip (INSTANCE clip: the Aerostat assembling, a transport loading, the Afterburner, the Roost
   // hatching, the Spire held): true if it set one
   function instClipOf(e, a, K, C, now) {
@@ -939,14 +1059,18 @@ export function makeActors(stage, opt = {}) {
     if (a.skidT && C.skid) { a.cClip = 'skid'; a.cPhase = Math.min(1, (now - a.skidT) / 1000 / C.skid.dur); return; }
     const st0 = shotTime(e, K), sinceShot = st0 ? Math.max(0, now - st0) / 1000 : 99, moving = !!(e.fl & 1) && a.wv > WALK_MIN;
     if (K.idleLong.length && longIdle(e, a, K, C, now, sinceShot, moving)) return;
+    // (a halt before a cast too: the Stomp ordered on the walk brakes, planted, for the halt's braking, then rears)
+    if (K.halt && haltClip(e, a, K, C, now, moving)) return;
     if (e.castT) {
       const c = e.castAb && C['cast_' + e.castAb] ? 'cast_' + e.castAb : C.cast ? 'cast' : null;
       // (a flyer's cast plays out whole: an aircraft is always moving, and the Inferno Sweep is itself a swoop)
       if (c) {
         const sk = castSkip(K, c, e.castAb), f0 = (sk + (now - e.castT) / 1000) / C[c].dur, f = a.air ? f0 : hurry(a, f0, e.castT, now);
-        if (f >= 0 && f < 1) { a.cClip = c; a.cPhase = f; a.castFast = sk > 0; return; }
+        // (a cast that waits for its effect starts from the clip's beginning, or near it: the usual blend then)
+        if (f >= 0 && f < 1) { a.cClip = c; a.cPhase = f; a.castFast = sk > 0 && !castDelay(K, e.castAb); return; }
       }
     }
+    if (diveClip(e, a, K, C, now, sinceShot)) return;
     if (attackClip(e, a, K, C, now, sinceShot, moving)) { if (K.strikes.length > 1 && K.strikes.some((s) => s.clip === a.cClip)) strike(a, K); return; }
     if (a.air && C.fly) { a.cClip = 'fly'; a.cPhase = ((now / 1000 + a.seed * 5) / C.fly.dur) % 1; return; }
     // a worker carrying coal back (fl bit 4, snapshot `e.carry && e.ctype === "coal"`): its 'carry' clip (the loaded
@@ -988,7 +1112,7 @@ export function makeActors(stage, opt = {}) {
       x: 0, y: 0, z: 0, g: 0, wx: 0, wy: 0, wz: 0, yaw: 0, op: 1, sinkY: 0, inView: false, inShadow: false, hidden: false,
       lod: -1, cClip: 'idle', cPhase: 0, clip: null, frame: 0, prev: null, prevFrame: 0, blendT: 0, blendD: BLEND, castFast: false,
       dWalk: 0, dYaw: 0, turnT: 0, turnPh: 0, turnClip: null, gPh: 0, gB: 0, gW: -1, gClip: null, gName: 'walk', state: 'idle', seqName: null, seqSeg: 0, seqT: 0,
-      evClip: null, evPh: 0, hitSeen: 0, hitStart: 0, hitW: 0, hitF: 0, aimV: 0, pitchV: 0, aaV: 0, aaP: 0,
+      evClip: null, evPh: 0, hitSeen: 0, hitStart: 0, hitW: 0, hitF: 0, aimV: 0, pitchV: 0, aaV: 0, aaP: 0, aimHold: false,
       fallK: 0, viaW: 0, viaH: 0, viaOn: false, dead: 0, dieT: 0, gone: 0, death: null, deathAt: 0, seen: 0, fxH: null, muzzleI: 0, dropFrom: null, ev: null, gBits: null, offX: 0, offZ: 0, lunge: 0, lungeTo: null, skidT: 0, skid0: null, fastT: 0, fastF: 0, popT: 0, atkT: null, atkName: null, atkUnk: 0, holdShot: 0, burstT: 0, calmT: now, ilCur: -1, ilSeg: 0, ilPh: 0, ilLast: 0, blendNext: 0, windX: 0, windS: 0, windN: null, recX: 0, seqK: 1,
     };
     // a unit the simulation has just dropped (a 'drop' event near it within the last second: the Aerostat's
@@ -1089,7 +1213,7 @@ export function makeActors(stage, opt = {}) {
     if (a.fxH && FXL) for (const h of a.fxH) FXL.emitters.remove(h);
     a.fxH = null; a.st = null; a.clip = null; a.prev = null; a.cClip = 'idle'; a.cPhase = 0; a.evClip = null; a.seqName = null; a.seqSeg = 0;
     a.turnClip = null; a.gClip = null; a.gW = -1; a.gBits = null; a.bits = 0; a.atkT = null; a.atkName = null; a.muzI = null; a.muzzleI = 0;
-    a.aimV = 0; a.pitchV = 0; a.aaV = 0; a.aaP = 0; a.ch.fill(0); a.lod = -1; a.frame = 0; a.prevFrame = 0;
+    a.aimV = 0; a.pitchV = 0; a.aimHold = false; a.aaV = 0; a.aaP = 0; a.ch.fill(0); a.lod = -1; a.frame = 0; a.prevFrame = 0;
   }
   // an aircraft kind (its data: tags 'air'), and whether it flies now: not while it is on the ground (onGround)
   function airState(a, e, d) {
@@ -1164,15 +1288,38 @@ export function makeActors(stage, opt = {}) {
     // measured here), each side's ground covered (tracks, wheels) and the turn rate (steering), the place, deaths
     for (let i = list.length - 1; i >= 0; i--) {
       const a = list[i], e = a.e, K = a.K;
-      const dx = e.x - a.px, dy = e.y - a.py, step = Math.sqrt(dx * dx + dy * dy), jump = step > 48;
+      const dx = e.x - a.px, dy = e.y - a.py, step = Math.sqrt(dx * dx + dy * dy), jump = step > PLACE_MAX;
+      // [sync2] a ground unit the simulation set down a little way off in one tick (pushed clear of a crowd or a wall:
+      // a Rifleman 42 px, a Boar 75 px seen in AI games) is eased there over SKID_BACK rather than shown jumping or
+      // running a stride in a frame: the step is taken into the drawn offset (drawOffset lets it go) and not walked
+      const placed = !jump && !a.bld && !a.airKind && a.seen && step > 12 && step > PLACE_K * ((info(e.kind) || {}).speed || 3) * T * sec;
+      if (placed) { a.offX -= dx / T; a.offZ -= dy / T; }
       a.px = e.x; a.py = e.y;
-      a.wv = e.wv != null ? e.wv : jump ? 0 : step / sec;
+      a.wv = e.wv != null && !placed ? e.wv : jump || placed ? 0 : step / sec;
       // distance walked is kept in the MODEL's tiles (ground covered divided by the kind's drawn scale): a figure drawn
       // at 1.5 covers 1.5 times its stride per cycle, so clip phases, gait blends and wheel or track turns that divide
       // by a clip's `dist` stay planted at every drawn scale (before, feet slid by the scale's excess over 1)
       const w0 = a.walked, wds = (K && K.ds) || 1;
-      a.walked = e.walk != null ? e.walk / T / wds : a.walked + (jump ? 0 : step / T / wds);
-      a.dWalk = jump ? 0 : Math.max(0, a.walked - w0);
+      // (game.js's walk clock counts a placement as walked: what it counted then is kept off for good, walkAdj)
+      if (e.walk != null) { a.walked = e.walk / T / wds - (a.walkAdj || 0); if (placed) { a.walkAdj = (a.walkAdj || 0) + a.walked - w0; a.walked = w0; } }
+      else a.walked += jump || placed ? 0 : step / T / wds;
+      a.dWalk = jump || placed ? 0 : Math.max(0, a.walked - w0);
+      // (a halted heavy beast's body carried on past its place (haltClip): walked off as it sets off again, its pace
+      // rising from a standstill over the first strides while the simulation's runs at once; what it has not covered is
+      // walked by the clips, so its feet stay planted. Sideways or backwards, it is let go more slowly.)
+      if ((a.leadX || a.leadZ) && !a.haltT) {
+        const lx = a.leadX, lz = a.leadZ;
+        if (step > 0.01 && !jump && !placed) {
+          if (!a.leadMv) a.leadMv = now;
+          const ux = dx / step, uz = dy / step, along = lx * ux + lz * uz, ramp = Math.min(1, (now - a.leadMv) / 1000 / LEAD_RAMP);
+          const take = Math.max(0, Math.min(along, step / T * (1 - ramp)));
+          a.leadX -= ux * take; a.leadZ -= uz * take; a.walked -= take / wds; a.dWalk = Math.max(0, a.dWalk - take / wds);
+          const k = Math.exp(-sec * 2); a.leadX -= (lx - ux * along) * (1 - k); a.leadZ -= (lz - uz * along) * (1 - k);
+          if (ramp >= 1) { a.leadX *= Math.exp(-sec * 4); a.leadZ *= Math.exp(-sec * 4); }
+          if (Math.abs(a.leadX) + Math.abs(a.leadZ) < 0.003) a.leadX = a.leadZ = 0;
+        } else a.leadMv = 0;
+      }
+      if (!jump && !placed) { a.wvPrev = a.wvLast; a.wvLast = a.wv; }
       if (!a.bld && (e.fl & 1) && a.wv > WALK_MIN) { if (!a.mvT) a.mvT = now; } else a.mvT = 0;
       // an aircraft landing or taking off (onGround; kept as it was once dead, for its death clip). A model that lands
       // shows the change: by the flight transition the snapshot carries (ab.flight, clipOf), else, held down by roots
@@ -1220,7 +1367,7 @@ export function makeActors(stage, opt = {}) {
       }
       // the end of a death: after the effects layer's timing, else after the death clip and FADE
       const kd = K.kind;
-      a.op = 1; a.sinkY = 0; a.fallK = 0; a.collK = 0; a.cloak = false;
+      a.op = 1; a.sinkY = 0; a.fallK = 0; a.collK = 0; a.cloak = false; a.veil = false;
       const dT = e.deathT || a.dead;
       if (!dT && a.death) a.death = null;                 // (back from the dead: a replay seek, a test)
       if (dT) {
@@ -1248,13 +1395,13 @@ export function makeActors(stage, opt = {}) {
           a.op = 1 - Math.min(1, Math.max(0, el - dDur) / FADE);
           if (a.dead && el > dDur + FADE) { remove(a); continue; }
         }
-      } else if (SEEN_OP[e.kind] && (!(e.fl & (1 << 16)) || !mineSide(e.owner))) a.op = SEEN_OP[e.kind];   // [veil] a cloaker seen: always a little see-through
+      } else if (SEEN_OP[e.kind] && (!(e.fl & (1 << 16)) || !mineSide(e.owner))) { a.op = SEEN_OP[e.kind]; a.veil = true; }   // [veil] a cloaker seen: always a little see-through
       else if (e.fl & (1 << 16)) { a.op = CLOAK_OP[e.kind] || (kd.meta.cloakOp != null ? kd.meta.cloakOp : 0.35); a.cloak = a.op < 0.999; }   // cloaked: seen by its own side, faintly
       // (unless its model says otherwise: a Landmine is always cloaked, and its owner must find it at a glance)
       n++;
       a.hidden = !!(e.fl & 16) && !e.deathT;               // inside a transport or a building
       let x = e.x / T, z = e.y / T;
-      if (!a.bld && !a.air && !jump && (K.reach || kd.clips.skid || a.offX || a.offZ)) { const o = drawOffset(a, e, K, x, z, now, sec); x += o[0]; z += o[1]; }
+      if (!a.bld && !a.air && !jump && (K.reach || kd.clips.skid || a.offX || a.offZ || a.leadX || a.leadZ || a.haltT)) { const o = drawOffset(a, e, K, x, z, now, sec); x += o[0]; z += o[1]; }
       const g = heightAt(x, z);
       // An aircraft flies at its height; on the ground (onGround) a model that lands stays placed there (its clips carry
       // the body down), any other is eased down until its lowest point touches (a Roc dragged down by roots) and back
@@ -1385,16 +1532,10 @@ export function makeActors(stage, opt = {}) {
         a.clip = a.gW >= 0 ? a.gName : clip;
       }
       a.frame = fr;
-      // a hit: the 'hit' clip blended in over what plays, rising and falling over its length
+      // no flinch on a hit: the owner wants none ("we dont need animations on damage taken", play-test 30 Dec), so a
+      // kind's baked 'hit' clips are never blended in; the flash on a big hit stays (hitFlash), and the hit's slot
+      // (rig.js hitSlot) still carries the via pose of a crossfade
       a.hitW = 0;
-      // (a model that lands flinches in the air only: its 'hit' is a flying pose, which would lift it off the ground)
-      if (K.hasHit && e.hitT && !e.deathT && !a.dead && !(K.lands && (a.gnd || a.cClip === 'land' || a.cClip === 'takeOff'))) {
-        // (each hit takes the next of the kind's hit variants, hit / hit_v1 ..., from the instance's own one, so a
-        // beast hit twice flinches two ways)
-        if (e.hitT !== a.hitSeen) { a.hitSeen = e.hitT; a.hitStart = now; const v = K.vars.hit; a.hitN = (a.hitN || 0) + 1; a.hitClip = v ? v[(Math.floor(a.seed * 977) + a.hitN) % v.length] : 'hit'; }
-        const hc = kd.clips[a.hitClip] ? a.hitClip : 'hit', k = (now - a.hitStart) / 1000 / kd.clips[hc].dur;
-        if (k < 1) { a.hitW = Math.sin(Math.PI * k); a.hitF = RIG.frameOf(kd, hc, k); }
-      }
       if (a.prev && now - a.blendT > a.blendD * 1000) a.prev = null;
     }
     let t4 = performance.now(); acc.clip += t4 - t3;
@@ -1420,7 +1561,7 @@ export function makeActors(stage, opt = {}) {
       }
       if (!K.hitSlot && a.hitW > wb) { wb = a.hitW; fb = a.hitF; }   // (no slot of its own: the hit borrows the blend)
       if ((K.aims && e.turret == null) || K.aaTurret) aimOf(e, a, K, sec, now);
-      let ch = kd.channels.length ? channels(e, a, K) : null;
+      let ch = kd.channels.length ? channels(e, a, K, now) : null;
       // the hit's own slot (rig.js hitSlot: channels 10 and 11 carry its frame and weight)
       if (K.hitSlot) { ch = a.ch; ch[RIG.HIT_CH] = a.hitW > 0 ? a.hitF : a.viaW > 0 ? K.via : 0; ch[RIG.HIT_CH + 1] = a.hitW > 0 ? a.hitW : a.viaW; }
       const yaw = Math.PI / 2 - a.face, bits = kd.meta.variants ? variantBits(e, a, kd) : 0;
@@ -1451,10 +1592,11 @@ export function makeActors(stage, opt = {}) {
           continue;
         }
         // see-through (cloaked, or a body at the end of its fade): its own batches (rig.js role 'see', made the first
-        // time one of the kind is see-through), with the opacity as 2 + op for a cloak (the shader's glass look)
+        // time one of the kind is see-through), with the opacity as 2 + op for a cloak (the shader's glass look), 4 + op for
+        // a Veilblade seen and 6 + op for one cloaked as its own side sees it (the seen Veilblade's look: rig.js rigSeeOut)
         if (op < 0.999) {
           if (!K.see) { K.see = [0, 1, 2].map((l) => RIG.makeBatch(K.kind, l, 'see', 4)); for (const b of K.see) root.add(b.group); }
-          K.see[lod].push(a.x, a.y, a.z, yaw, a.frame, fb, wb, bits, a.team, a.cloak ? 2 + op : op, built, damage, flash, iseed, ch);
+          K.see[lod].push(a.x, a.y, a.z, yaw, a.frame, fb, wb, bits, a.team, a.cloak ? (CLOAK_OP[e.kind] ? 6 : 2) + op : a.veil ? 4 + op : op, built, damage, flash, iseed, ch);
         } else K.main[lod].push(a.x, a.y, a.z, yaw, a.frame, fb, wb, bits, a.team, op, built, damage, flash, iseed, ch);
         drawn++; byLod[lod]++;
         if (fx) fx.add(kd, a.frame, a.x, a.y, a.z, yaw, a.state, tSec, a.bld && a.state !== 'attack' ? workOf(e) : a.state, ch, e.fireT ? (now - e.fireT) / 1000 : 99, lod, a.team, a);
@@ -1466,7 +1608,9 @@ export function makeActors(stage, opt = {}) {
         }
       }
       if (place) continue;
-      if (a.inShadow && op > 0.75) K.shad[Math.min(2, lod + q.shadowLod)].push(a.x, a.y, a.z, yaw, a.frame, fb, wb, bits, a.team, 1, built, 0, 0, iseed, ch);
+      // (a Veilblade seen, its own side's cloaked one or an enemy's detected, casts its shadow: at its 0.75 it fell just
+      // under the bar for one, and without it the figure floated, half lost on the ground it is drawn over)
+      if (a.inShadow && (op > 0.75 || a.veil || (a.cloak && CLOAK_OP[e.kind]))) K.shad[Math.min(2, lod + q.shadowLod)].push(a.x, a.y, a.z, yaw, a.frame, fb, wb, bits, a.team, 1, built, 0, 0, iseed, ch);
       if (FXL && K.emitters.length) feedEmitters(a, K, tSec, night);
     }
     let t5 = performance.now(); acc.fill += t5 - t4;
@@ -1517,12 +1661,12 @@ export function makeActors(stage, opt = {}) {
   // + counter-clockwise from above, smoothed: TURN_LAG), 'walk' (tiles walked, wrapped the
   // same way), 'climb' (tiles/s up, at most 3 either way: a driver's rate turns it into an angle), 'damage' (0 whole ..
   // 1 destroyed) and 'built' (construction 0..1): a roof that sags as the building is hurt; anything else from opt.channels(e, name). Codes worked out per kind at install (no names compared here).
-  function channels(e, a, K) {
+  function channels(e, a, K, now) {
     const out = a.ch, code = K.chCode, arg = K.chArg, f = a.face, names = K.kind.channels;   // (turrets aim from the drawn facing)
     for (let i = 0; i < code.length; i++) {
       let v = 0;
       switch (code[i]) {
-        case 1: v = e.turret != null ? f - e.turret : K.aaCh === 'aim' ? a.aaV : a.aimV; break;
+        case 1: v = e.turret != null ? f - turretAt(e, now) : K.aaCh === 'aim' ? a.aaV : a.aimV; break;
         case 2: { const t = e.turrets && e.turrets[arg[i]]; v = t != null ? f - t : K.aaCh === names[i] ? a.aaV : 0; break; }
         case 3: v = K.aaCh === 'aim' ? a.aaP : e.pitch != null ? e.pitch : a.pitchV; break;   // (the flak's own, when it turns on aim)
         case 4: v = (e.pitches && e.pitches[arg[i]]) || 0; break;
@@ -1541,6 +1685,32 @@ export function makeActors(stage, opt = {}) {
       if (K.aimMax && (code[i] === 1 || code[i] === 2)) out[i] = out[i] > K.aimMax ? K.aimMax : out[i] < -K.aimMax ? -K.aimMax : out[i];
     }
     return out;
+  }
+  // The channels for the pose a shot is shown with (muzzle()): the last frame's, with the turrets' aim set where the
+  // simulation has its guns at the shot (code 1 and 2: e.turret, e.turrets), as this frame will draw them.
+  // [sync5] A turret's bearing as drawn (e.turret, the simulation's): on a shot of its main gun, for SHOT_BEAR s,
+  // exactly on the shot's mark. The simulation fires once the gun is within 0.12 rad (7 degrees) of its mark and turns
+  // it the rest of the way on the next tick, at 6 degrees a tick for the Ironclad: the first shell from rest left the
+  // muzzle with the barrel still up to 7 degrees short of the target. The rest of the swing is shown with the shot.
+  const SHOT_BEAR = 0.07;
+  function turretAt(e, now) {
+    const t = e.turret;
+    if (t == null || e.shotX == null || !e.shotT || !(now - e.shotT < SHOT_BEAR * 1000) || e.shotW !== (info(e.kind) || {}).weapon) return t;
+    const b = Math.atan2(e.shotY - e.y, e.shotX - e.x), d = Math.atan2(Math.sin(b - t), Math.cos(b - t));
+    return Math.abs(d) < 0.2 ? b : t;
+  }
+  const _shotCh = [];
+  function shotCh(a) {
+    const K = a.K, e = a.e, code = K.chCode;
+    if (!a.ch || !code || !e || (e.turret == null && !e.turrets)) return a.ch;
+    _shotCh.length = a.ch.length;
+    for (let i = 0; i < a.ch.length; i++) {
+      let v = a.ch[i];
+      const t = code[i] === 1 ? turretAt(e, performance.now()) : code[i] === 2 && e.turrets ? e.turrets[K.chArg[i]] : null;
+      if (t != null) { v = a.face - t; if (v > Math.PI || v < -Math.PI) v = Math.atan2(Math.sin(v), Math.cos(v)); if (K.aimMax) v = Math.max(-K.aimMax, Math.min(K.aimMax, v)); }
+      _shotCh[i] = v;
+    }
+    return _shotCh;
   }
   // Where a ground unit is drawn off its simulated place (tiles, returned as [dx, dz]; it may also set a.face):
   // * a melee lunge (meta.reach: how far ahead of its centre the blow reaches, tiles, as drawn): the simulation keeps
@@ -1578,8 +1748,12 @@ export function makeActors(stage, opt = {}) {
     }
     // after a skid: back to the simulated place
     if (a.offX || a.offZ) { const k = Math.exp(-sec * 3 / SKID_BACK); a.offX *= k; a.offZ *= k; if (Math.abs(a.offX) + Math.abs(a.offZ) < 0.002) a.offX = a.offZ = 0; ox = a.offX; oz = a.offZ; }
-    // the lunge
-    if (K.reach) {
+    // a halted heavy beast's body, carried on past its place (haltClip)
+    if (a.haltT && K.halt) haltLead(a, e, K, now);
+    if (a.leadX || a.leadZ) { ox += a.leadX; oz += a.leadZ; x += a.leadX; z += a.leadZ; }
+    // the lunge (not for a kind whose blow is struck from planted feet, meta.rooted: its clip carries the reach, and
+    // the whole beast drawn on toward its target slid its planted feet over the ground)
+    if (K.reach && !K.rooted) {
       let goal = 0, dx = 0, dz = 0, room = 0;
       // [windup] (a kind with an attack cycle reaches in over its wind-up, toward what it winds up at, and draws back
       // over its recovery)
@@ -1657,7 +1831,7 @@ export function makeActors(stage, opt = {}) {
     return F.lift * size * Math.pow(k, F.pow) / (1 + F.again * (a.flRep || 0));
   }
   // a socket's place in the world for an entity drawn this frame or the last (null if unknown)
-  const _sock = {}, _off = [0, 0];
+  const _sock = {}, _off = [0, 0], _sockV = new THREE.Vector3();
   function socket(id, name, out = {}) {
     const a = actors.get(id), K = a && a.K;
     return K && a.clip ? RIG.socketWorld(K.kind, name, a.frame, a.wx, a.wy, a.wz, a.yaw, out) : null;
@@ -1748,8 +1922,22 @@ export function makeActors(stage, opt = {}) {
       // only one side's flame ever looked right)
       muzzle(id, w, tx, tz) {
         const a = actors.get(id); if (!a || !a.K || !a.clip) return null;
+        // [sync2] the pose to take the muzzle from. A shot is applied before the actors are posed for the frame it shows
+        // in, so a.frame is the last frame's pose; at a fast blow (a Spitter's head thrown up, a Boar's tusks) the shot
+        // left 20 to 30 px (close zoom) from where the head is drawn with it. The clip lands its blow (hit) on the shot,
+        // so while the attack clip runs up to its blow, or just past it, the blow's own pose is the one shown with it.
+        const hc = a.evClip, hh = hc ? a.K.hitOf[hc] : -1, dph = hh >= 0 ? ((hh - a.evPh) % 1 + 1) % 1 : 1;
+        let frame = hh >= 0 && (dph < 0.3 || dph > 0.95) ? RIG.frameOf(a.K.kind, hc, hh) : a.frame;
+        // (a first shot from rest, a tower's or a Quillspire's: the last pose is the idle's or the stance's, but the
+        // attack clip comes in at its blow on this very shot; its blow's pose, not the idle's, 9 to 25 px off at close
+        // zoom. Main weapon only: a second gun's shot does not play the attack clip.)
+        if (frame === a.frame && !/^attack/.test(hc || '') && !a.K.instAtk && a.K.kind.clips.attack && a.K.hitOf.attack >= 0 && (!w || w === (info(a.kindName) || {}).weapon)) frame = RIG.frameOf(a.K.kind, 'attack', a.K.hitOf.attack);
+        // [sync5] (a turret, too, as the simulation has it at the shot: it fires only once its gun bears, but the last
+        // frame drawn the turret was still swinging on; the Ironclad's first shell from rest left 5 to 12 degrees off
+        // the target's bearing, from where the muzzle had been a frame before. The pose shown with the shot has it.)
+        const ch = shotCh(a);
         // (no muzzle emitters: the model's socket named 'muzzle', if it has one: the Dragon's mouth, a Boar's)
-        if (!a.K.muzzles.length) { const S = a.K.kind.sockets && a.K.kind.sockets.muzzle; if (!S) return null; const v = bonePoint(a.K.kind, a.frame, S.b, S.pos, a.x, a.y, a.z, a.yaw, a.ch, new THREE.Vector3()); return [v.x, v.y, v.z]; }
+        if (!a.K.muzzles.length) { const S = a.K.kind.sockets && a.K.kind.sockets.muzzle; if (!S) return null; const v = bonePoint(a.K.kind, frame, S.b, S.pos, a.x, a.y, a.z, a.yaw, ch, new THREE.Vector3()); return [v.x, v.y, v.z]; }
         const all = a.K.muzzles, wn = w || a.e.shotW, K = a.K;
         let set = wn ? (K.muzW || (K.muzW = new Map())).get(wn) : null;
         if (wn && !set) { set = all.filter((m) => m.weapon === wn); if (!set.length) set = all; K.muzW.set(wn, set); }
@@ -1760,15 +1948,26 @@ export function makeActors(stage, opt = {}) {
         if (set.spread && tx != null) {
           let best = null, bd = 1e9;
           for (const M of set) {
-            const v = bonePoint(a.K.kind, a.frame, M.b, M.pos, a.x, a.y, a.z, a.yaw, a.ch, new THREE.Vector3()), d = Math.hypot(v.x - tx, v.z - tz);
+            const v = bonePoint(a.K.kind, frame, M.b, M.pos, a.x, a.y, a.z, a.yaw, ch, new THREE.Vector3()), d = Math.hypot(v.x - tx, v.z - tz);
             if (d < bd) { bd = d; best = v; }
           }
           return [best.x, best.y, best.z];
         }
         const mi = a.muzI || (a.muzI = {}), key = set === all ? '' : wn, i = mi[key] = (mi[key] || 0) + 1;
         const M = set[(i - 1) % set.length];
-        const v = bonePoint(a.K.kind, a.frame, M.b, M.pos, a.x, a.y, a.z, a.yaw, a.ch, new THREE.Vector3());
+        const v = bonePoint(a.K.kind, frame, M.b, M.pos, a.x, a.y, a.z, a.yaw, ch, new THREE.Vector3());
         return [v.x, v.y, v.z];
+      },
+      // a model socket's place now (the Archer's nocked arrow, for the glow of her empowered shot), null if the kind has none
+      // (atShot: in the pose the shot is shown with, as muzzle() takes it, while the attack clip is at its blow, where the
+      // last frame drawn may still be the draw or already the reach for the next arrow; a hair before the blow itself, on
+      // whose frame a loosed arrow is already the next one, back in the quiver)
+      sock(id, name, atShot) {
+        const a = actors.get(id); if (!a || !a.K || !a.clip || a.K.stand) return null;
+        const S = a.K.kind.sockets && a.K.kind.sockets[name]; if (!S) return null;
+        let frame = a.frame;
+        if (atShot) { const hc = a.evClip, hh = hc ? a.K.hitOf[hc] : -1, dph = hh >= 0 ? ((hh - a.evPh) % 1 + 1) % 1 : 1; if (hh >= 0 && (dph < 0.3 || dph > 0.95)) frame = RIG.frameOf(a.K.kind, hc, ((hh - 0.012) % 1 + 1) % 1); }
+        const v = bonePoint(a.K.kind, frame, S.b, S.pos, a.x, a.y, a.z, a.yaw, a.ch, _sockV); return [v.x, v.y, v.z];
       },
       target(x, z, tid) {
         const a = tid != null ? actors.get(tid) : null; if (!a || !a.K) return null;
@@ -1849,6 +2048,14 @@ export function makeActors(stage, opt = {}) {
       if (best) { best.morphT = pn; if (best.vanT) best.sinkT = pn; }
       return;
     }
+    // [windup] the simulation's wind-ups as they start and as they are called off (sim atk_off: a new order, the mark
+    // gone at the release, a Stomp, a knock): counted here in the events' own order, so that windClip lets go of a
+    // wind-up called off at once, even an aircraft's (whose moving tells nothing), and never of one begun after it
+    if (ev[0] === 'wind' || ev[0] === 'unwind') {
+      const a = actors.get(ev[1]); if (!a) return;
+      if (ev[0] === 'wind') a.wSeq = (a.wSeq || 0) + 1; else a.uwSeq = a.wSeq || 0;
+      return;
+    }
     if (ev[0] === 'roar' || ev[0] === 'inferno' || ev[0] === 'flight') {
       const a = actors.get(ev[1]); if (!a) return;
       const pn = performance.now(), r = a.ev || (a.ev = {});
@@ -1859,6 +2066,7 @@ export function makeActors(stage, opt = {}) {
     if (ev[0] !== 'shot') return;
     const a = actors.get(ev[1]); if (!a) return;
     a.e.shotX = ev[5]; a.e.shotY = ev[6]; a.e.shotT = performance.now(); a.e.shotW = ev[2];
+    a.aimHold = true;      // (aimOf: the aim holds still in the shot's own frame)
     // (whether it was aimed at an aircraft: the drawn unit nearest the shot's end, for attackOf; null if none is near)
     let sAir = null, sd = (1.5 * T) ** 2;
     if (a.K && a.K.atkRule) for (const o of list) { if (o === a || o.bld || o.dead) continue; const dx = o.e.x - ev[5], dy = o.e.y - ev[6], d = dx * dx + dy * dy; if (d < sd) { sd = d; sAir = o.air; } }

@@ -1,22 +1,16 @@
-# The border at dusk: a main menu you travel through
+# The river line: a main menu you travel through
 
-A prototype of a new main menu for Brass & Aether. It shares nothing with the current `menu.js`: one continuous
-place, the frontier valley of Wealdmere at dusk, and every page of the menu is a spot in it. The Brass Concord's
-works town stands on the western ridge (`city.js`: the game's own Town Hall on its square, Barracks by the drill
-yard, Tenements stepping up the ridge, Aether Pumps on the slopes, a second Foundry in the works quarter, a vehicle
-park of Ironclads, Walkers and a Siege Mortar, soldiers round the camp's fires; and, from the Concord parts library, terraces, tenements and
-shops with lit windows and smoking chimneys, a mill with its stacks, gasholders, cranes and coal heaps, an army camp of
-bell tents with cook fires, a gun park of field guns and Walkers and Ironclads under tarpaulins, the airship mast with
-its moored dirigible, the telegraph office, the drill yard, the engineers' workshop); the Verdant Court's old wood
-rises across the river (`forest.js`, the environment props' trees with their impostors, crowded to the water, with
-reeds at the margin; `models/ancient.js`, giant old oaks, split oaks and dead white trees standing forward at the
-water; `watchers.js`, what watches the town from it: still archers among the trunks and on boughs,
-eyes in the dark, glints and breath that give the archers away on a second look, a wolf moving behind the ferns, a
-shape that crosses a gap between the trunks and is gone, a curtain of dark a few trees in, mist in layers, shafts of
-light, will-o'-the-wisps, a ring of standing stones with a faint light, a spider's web and a cocoon, rune-stones,
-toadstool rings, fallen trunks with fungi and lanterns; the Bloom creeps to the bank; from the Court's side the Heart Grove and its lit paths); the
-Nightrail Syndicate's line runs up the valley under the cliff and into a tunnel. The sun has set behind the ridge, so
-the Concord stands against the afterglow and the forest faces the moonrise.
+A new main menu for Brass & Aether: one continuous place, the border river where the two powers face each other in a
+pause in hostilities, and every page of the menu is a spot in it. The layout is the owner's choice of 29 Dec
+(concept A of the grey-box demos): the river is the front. On the west bank the Brass Concord's earthworks, gun park
+(field guns and machines under tarpaulins, pointed across), observation post and a pontoon bridgehead left half-built;
+behind them its town climbs the slope on a grid of streets (the High Street running down through the square to the
+bridge, cross streets, terrace streets of workers' rows, the station and rail yard on the line, the works and
+gasholders at the north edge, the camp, drill yard and parade ground to the south, the airfield on the ridge). The old
+stone bridge between the banks is broken. On the east bank the Verdant Court's thorn palisade and watch-trees, and the
+wood deepening behind them, the old road carrying on from the bridge through the stone ring to the Heart Grove.
+
+`plan.js` is the site plan (see "The plan" below); `layout.js` keeps the older names the scene's parts read.
 
 Open `menu_next/a/index.html` from a web server at the repository root (`python3 -m http.server`). `?q=low` is the
 light version (no post-processing, a third fewer trees, half the grass and figures, 1024 shadows, pixel ratio 0.85).
@@ -32,10 +26,10 @@ each place is framed in the middle of what the column and the panel leave open (
 
 | Key | Entry | Place behind it | What the panel does |
 |---|---|---|---|
-| | (home) | the valley from the south, always the Concord's view | nothing: the column alone |
-| 1 | Play | the commander's knoll (Court: the war-glade) | the skirmish lobby: your faction, the commanders (one row each: colour, faction, skill or handicap, team), the maps as thumbnails, the chosen map large with its starts, name, size and players, a map number for the generated map only, Recent battles, Begin battle |
+| | (home) | the river line from over the east bank, both banks, the bridge and the town's streets; always the Concord's view | nothing: the column alone |
+| 1 | Play | the broken bridge and the gun park from the Concord's bank (Court: the war-glade) | the skirmish lobby: your faction, the commanders (one row each: colour, faction, skill or handicap, team), the maps as thumbnails, the chosen map large with its starts, name, size and players, a map number for the generated map only, Recent battles, Begin battle |
 | 2 | Multiplayer | the telegraph office (Court: the moonwell) | name, host (a room name) or join by code; the room itself opens on the game page (launch.js), in the same lobby layout |
-| 3 | Co-op missions | the tunnel cutting | mission, faction, difficulty, ally (automaton or a friend, which opens an online room), the two commanders with their colours, the briefing, Begin |
+| 3 | Co-op missions | the rail yard and goods shed (Court: the stone ring) | mission, faction, difficulty, ally (automaton or a friend, which opens an online room), the two commanders with their colours, the briefing, Begin |
 | 4 | Tutorial | the drill yard (Court: the training ring) | the twelve lessons, Begin or Continue |
 | 5 | Codex | each kind in its own place in the world (muster.js) | Basics; Brass Concord; Verdant Court. A faction's tab: its description, then Units, Buildings and Research (only the two playable factions' kinds); the kind's card with the numbers in the same panel under the list (folds with its chevron or I, remembered), so the kind on show has the whole view between the column and the panel |
 | 6 | Settings | the workshop (Court: the loom) | name, view (3D by default), lighting, health bars, cursor lock, fullscreen, volumes, music, camera travel or cut, time of day, scene detail |
@@ -47,10 +41,8 @@ files (baked models, their detail layers, the scenery's textures) into the brows
 
 ## The Codex's view
 
-Each kind stands in its place in the world, one entry a kind in `layout.js` `ANCHORS` (its place, facing, first bearing and eye height, the radius it needs clear, a flyer's height, the caption, and the arc the view may turn through; read by `muster.js`: the Concord's soldiers on the drill yard, machines in the gun
-park and on the proving ground, aircraft over the airfield, buildings on Foundry Lane; the Court's people at the
-forest's edge, beasts at the edge and in the Grove's clearing, fliers over the Grove, buildings half into the wood's
-edge). The card is in the list's panel, so the kind is framed in the whole view between the column and the panel
+Each kind stands in its place in the world, one entry a kind in `layout.js` `ANCHORS`, made of two tables: the plan's lots (`plan.js` `CODEX_LOTS`: its place, facing, the radius it needs clear, a flyer's height, the caption, and `piece`, the set piece standing there, which `muster.js` puts away while the kind is shown, `city.js` `pieces`) and the Codex's views (`layout.js` `CODEX_VIEWS`: first bearing and eye height, chosen with `dev/codexstage.js --search`, and the arc the view may turn through, `--arcs`). Read by `muster.js`. The places: the Town Hall on the square, the Barracks and the Lodge by the drill yard, the soldiers on the parade ground, the foundries and the Works in the works, aircraft over the airfield, towers on the earthworks, heavy machines on the river flats; the Court's buildings in their clearings, beasts in the war-glade and the pen, flyers at the roost trees, the Dragon at its roost.
+The card is in the list's panel, so the kind is framed in the whole view between the column and the panel
 (`ui.freeRect()`), centred and filling about 0.7 of it, by its measured silhouette (never by hand-set sizes, so a
 changed model frames itself). The player turns the view round it (drag, Left/Right, Shift+Up/Down, double-click back;
 `muster.orbit`): framed from every bearing from a table of silhouette fits round it, blended; whatever comes between is
@@ -75,8 +67,10 @@ picks each kind's first bearing (`VIEWS`).
   accent colour is the allegiance's light: lamp brass for the Concord, moon green for the Court.
 * **Panels stand on the right, the column on the left.** The camera's view offset puts each place's subject in the
   middle of the open part between them, so nothing that matters is under the interface.
-* **The camera is the transition.** Moving between pages is a short eased flight (1.1 to 3.4 s by distance, rising
-  in an arc over long ways), interruptible: a new choice mid-way bends the path from wherever the camera is. Panels
+* **The camera is the transition.** Moving between pages is a short eased flight by one rule (`plan.js` `TRAVEL`:
+  0.5 s and a second for every 90 tiles of the way, between 0.6 and 1.6 s, on the least arc over the way that keeps a
+  tile and a half clear of the ground, the water and every building; farther than 150 tiles a half-second dissolve
+  instead), interruptible: a new choice mid-way bends the path from wherever the camera is. Panels
   come in at once (a 0.12 s fade), whatever the camera is doing. With reduced motion (the system setting, or Settings) the
   camera cuts behind a 0.15 s dim.
 
@@ -138,9 +132,47 @@ that casts the shadows hands over between sun and moon it fades to nothing, turn
 The loop starts at the hour of the player's clock, whose still (`stills/home-<hour>.webp`) the page opened on. Lamps,
 windows and the kit's lit panes come on one by one as the light fails and go out one by one at dawn (each draws its
 moment from where it is: `fx.js` `makeLamps`, `main.js` `patchRig`, the glow points in `fx.js`), with no light added
-or taken away, so nothing is compiled as they switch. `?cycle=<seconds>` sets the loop's length (30 for films at six
+or taken away, so nothing is compiled as they switch. A lamp's pool on the setts and its light on the wall behind come
+on with the lamp itself (furnish.js gives each pool the lamp's place and draws the same moment); about a quarter of the
+kit's windows stay dark all night and the rest burn brighter or dimmer (`patchRig`). `?cycle=<seconds>` sets the loop's length (30 for films at six
 times the speed, 0 to hold); `SETCYCLE(u)` and `CYCLE()` in the console put the loop where you want it and say where
 it is.
+
+## The plan
+
+`plan.js` is plain JavaScript (no three.js), shared by the scene and by Node. It holds the river (`riverX`, `riverW`,
+`riverBend`: a meander with its width changing, a channel toward the outer bank, shallows and a gravel bar on the
+inner), the land before anything is built (`natural`: the floodplain, three river terraces whose edges wander and push
+out in spurs, the ridge, the hills, two streams' gullies) and the height field with the streets, yards and the line
+graded into it (cut and fill: a street levels its carriageway, pavements and the row in front of the yards, and
+`furnish.js` holds the shelf's edge with a retaining wall where it is steep). Then the street network (`ROAD_DEFS`:
+kind main | street | road | track | path | rail, carriageway and pavement widths), the open places (`RESERVES`), the set
+pieces (`PIECES`, each with the model `city.js` puts there), the rows of houses laid on lots along the streets (fronts
+to the pavement, end gables to the side streets at corners, a ginnel every two or three rows, the floor at the higher
+end of the front so no door is buried, a plinth down to the ground where the street falls away), the lamps (in rows at
+the kerb and at the corners of every junction the network finds), the telegraph poles, the camp, the routes that move
+(`life.js` walks them: people on pavements, carts in their lane, patrols on their own bank, Sprigs on the wood's
+paths), the camera's stops (`STOPS`), the Court's places (`COURT`) and the Codex's zones (`CODEX_ZONES`). `layout.js` `ANCHORS` is the
+Codex's table, one row per kind (62): spot, facing, the clear radius the kind needs and a caption; `check.mjs --codex`
+measures each spot (`clearRadius`: out to the first footprint, lamp, post, Court structure or ground above the eye at
+every bearing) against it.
+
+`check()` walks every route every half tile against every footprint, lamp, pole and fire (people 0.17 tiles clear,
+carts 0.5, the train 1.0) and every lamp, pole and footprint against every carriageway: `node menu_next/a/tools/check.mjs`
+(`--all` every conflict, `--travel` the travel times between the stops) must print `0 conflicts`. In the page
+`CHECK()` runs it and `?check` draws every route with a red post at each conflict. `PLAN` is the plan.
+
+## The country
+
+`fields.js` (plain JavaScript, read by Node too) plans the country round the town from the plan's land: enclosed
+fields below the head dyke (`moorLevel`) on the ridge and the north hills, each with its use and colour (pasture, hay
+meadow, rough grazing, a ploughed strip), their boundaries (dry-stone walls higher up, hedges lower down, a gap for a
+gate), hedgerow trees, small woods down the hollows, gorse and scrub on the moor's edge, lone thorns on the moor, and
+the streams traced from springs down the steepest way to the river or the town's edge (`cutStreams` cuts their beds
+into the height field before the ground is made). `land.js` paints the fields and the moor into the ground (`tUse`)
+and plants the trees, `forest.js` the scrub (as view3d/env bushes), `country.js` builds the walls, hedges and the
+streams' water. The ridge's and the north hills' form (spurs, tors, gritstone benches, the quarry, the hill over the
+tunnel) is `plan.js` `natural`; the spoil tips are `deadland.js`'s.
 
 ## The ground
 
@@ -162,7 +194,11 @@ the real models from `view3d/models/`, the Briar Archer the parts gallery's (mar
 the kit's stand-in (`view3d/actors.js`: a capsule for a unit, a block for a building), and its Codex card says so.
 Point an id in `RIG_MODELS` at a new model module and the Codex shows it in its place. The town's buildings and
 machines are model modules too (`models/houses.js`, `models/works.js`), as are the wood's small things
-(`models/wood.js`). The walking figures of `life.js` are still the demo kit's.
+(`models/wood.js`). The townsfolk on the pavements are the menu's own (`models/folk.js`: a townswoman and a
+townsman built on the game's figure parts and infantry motion; their rig key is their export's name, so the bake worker
+finds them); soldiers walk only on the patrols, the camp, the yard and the front. The train (the game's rail kinds, in
+a railway livery) runs out of the tunnel, brakes to a stand at the station for sixteen seconds and pulls away
+(`life.js`; `TRAIN.atStation()` puts it at the platform for pictures); the menu opens with it standing there.
 
 ## What remains
 

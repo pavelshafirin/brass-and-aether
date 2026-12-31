@@ -17,8 +17,9 @@ const TAU = Math.PI * 2;
 export function giantSpots() {
   const R = rng(4242), out = [];
   // (the elders of view3d/env: 14 to 21 tiles tall with crowns as wide, so they stand well apart, their trunks a few
-  // tiles back from the water; not nearer the home view's camera than z 28, where they would wall off the valley)
-  for (let z = -80; z < 28; z += 12 + R() * 6) {
+  // tiles back from the water; none south of the broken bridge, where from the home view, looking up the river from
+  // the south, the nearest stood as tall as the frame and walled off the Court's half of it)
+  for (let z = -80; z < -2; z += 12 + R() * 6) {
     const e = 5 + R() * 4, x = riverX(z) + riverW(z) + e, k = R(), kind = k < 0.18 ? 'elder_ghost' : k < 0.42 ? 'elder_split' : k < 0.62 ? 'elder_leaning' : 'elder_buttress';
     if (Math.hypot(x - SITE.wolves.x, z - SITE.wolves.z) < 5 || Math.hypot(x - SITE.moonwell.x, z - SITE.moonwell.z) < 8 || inCourtPlace(x, z, 5) || COURT_GLADES.some(([gx, gz, gr]) => Math.hypot(x - gx, z - gz) < gr + 11)) continue;   // (an elder's crown is ten tiles across: none over a Court page's view)
     out.push({ kind, x, z, s: 0.8 + R() * 0.15, yaw: Math.PI + (R() - 0.5) * 0.9 });
@@ -204,7 +205,10 @@ export async function makeWatchers(ctx, rigs, stage, data) {
       prowlAt(t); shadeAt(t);
       if (curtain) { const c = stage.camera.position; curtain.visible = c.x < bank(c.z) + 3; }
       EU.uTime.value = t; EU.uGlow.value = L.glow; EU.uH.value = stage.H;
-      MU.uTime.value = t; MU.uCol.value.copy(L.fogE).lerp(L.sky, 0.3).multiplyScalar(0.9 + L.night * 0.2); MU.uA.value = 0.1 + 0.9 * L.night;   // (by day only a thin haze over the water)
+      MU.uTime.value = t; MU.uCol.value.copy(L.fogE).lerp(L.sky, 0.3).multiplyScalar(0.9 + L.night * 0.2); const cIn = stage.camera.position.x > bank(stage.camera.position.z) + 3;
+      // (by day only a thin haze over the water; seen from inside the wood, the Court's own pages, the camera looks
+      // through dozens of sheets and by day they laid a milky veil over the whole view: thinner there until dusk)
+      MU.uA.value = (0.1 + 0.9 * L.night) * (cIn ? 0.3 + 0.7 * L.night : 1);
       SU.uTime.value = t; SU.uCol.value.setRGB(0.6, 0.8, 1.0).lerp(new THREE.Color(L.sun), 1 - L.night); SU.uA.value = 0.6 + L.glow * 0.8;
     },
   };

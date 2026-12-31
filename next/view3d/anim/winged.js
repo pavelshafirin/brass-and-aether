@@ -272,7 +272,11 @@ function birdSkeleton(p) {
 const W0 = { elev: 0, sweep: 0, twist: 0, lagE: 0, lagW: 0, tip: 0, flex: 0, fold: 0, spread: 1, curl: 0, slot: 0, trail: 0 };
 function birdFlapWing(ph, p, amp = p.amp, mid = p.mid, k = {}) {
   const d = k.down || p.down, st = stroke(ph, d), stE = stroke(ph - p.lag[0], d), stW = stroke(ph - p.lag[1], d);
-  const dl = downLoad(ph, d), ux = upFlex(ph + 0.03, d), fl = k.flex === undefined ? p.flex : k.flex;
+  // ([beasts8] a shallow beat folds the wing in its upstroke only as far as its depth asks: the lazy beats between bouts
+  // (LAZY) folded the hand right back at half the stroke, so a hovering bird spent most of its time in the full fold,
+  // the hand and its primaries turned back under the arm like a piece apart from the wing (owner: "owl wing flap got
+  // messed up, it detaches from it some times"))
+  const dl = downLoad(ph, d), ux = upFlex(ph + 0.03, d), fl = (k.flex === undefined ? p.flex : k.flex) * Math.min(1, amp / p.amp);
   return {
     elev: mid + amp * st, lagE: amp * 0.55 * (stE - st), lagW: amp * 0.8 * (stW - stE),
     sweep: -(k.fwd === undefined ? p.fwd : k.fwd) * dl + (0.12 - (p.upFwd || 0)) * fl * ux, twist: 0.06 * dl - 0.04 * ux,
@@ -789,9 +793,11 @@ export const PRESETS = {
   duskowl: {
     rig: 'bird', kind: 'duskowl', span: 1.62, body: 0.62, bodyR: 0.13, bodyW: 0.12, hip: 0.46, neck: 0.01, neckUp: 0.3, headDown: 0.2, headL: 0.26, headR: 0.13, tail: 0.3, tailW: 0.4, panniers: true,
     lid: { x: 0.2, y: 0.4435, z: -0.01 },
+    // ([beasts8] flex 0.6, upFwd 0.12: an owl's upstroke half-folds the wing, the wrist a little back; the Roc's full fold
+    // (the hand turned right back, the wrists thrown forward) on the larger owl read as the hand coming away from the wing)
     arm: [0.26, 0.33, 0.17, 0.3], fan: [0.12, -0.02, -0.15, -0.28, -0.41, -0.54], primL: [0.8, 0.93, 1, 0.97, 0.9, 0.8], chord: 0.62, leg: [0.12, 0.2, 0.2, 0.12],
-    alt: 3.4, low: 1.6, beat: 1.0, down: 0.62, amp: 1.0, mid: 0.1, glideMid: 0.06, fwd: 0.2, flex: 1.0, pron: 0.14, sup: 0.18, lag: [0.07, 0.13],
-    l5: true, bob: 0.08, upFwd: 0.28, tailCounter: 0.25, breath: 0.012, bankMax: 0.5, fidgets: true, tuckK: [0.6, 0.7, 0.5],
+    alt: 3.4, low: 1.6, beat: 1.0, down: 0.62, amp: 1.0, mid: 0.1, glideMid: 0.06, fwd: 0.2, flex: 0.6, pron: 0.14, sup: 0.18, lag: [0.07, 0.13],
+    l5: true, bob: 0.08, upFwd: 0.12, tailCounter: 0.25, breath: 0.012, bankMax: 0.5, fidgets: true, tuckK: [0.6, 0.7, 0.5],
     flapBeats: 2, idleBeats: 2, idleLen: 18, idleLaps: 2, idleR: 0.9, cruiseBeats: 3, cruiseLen: 6, hoverBeats: 3, hoverPitch: 0.85, takeBeats: 3,
     perchPitch: 0.6, perchLen: 18, lookAmp: 1.9, speed: 3.4, radius: 0.7,
   },
@@ -1747,6 +1753,8 @@ function swarmSkeleton(p) {
   for (let i = 0; i < swN(p); i++) {
     const c = swarmRest(i, swN(p)), L = p.len;
     B('h' + i, 'root', c, v3.add(c, [0, 0, L * 0.35]));
+    // (p.mini: small insects, one bone each: a body, its wing blur rigid on it; nothing on them is big enough to see bend)
+    if (p.mini) continue;
     B('h' + i + 'g', 'h' + i, v3.add(c, [0, 0, -L * 0.12]), v3.add(c, [0, -L * 0.08, -L * 0.62]));
     B('h' + i + 'wL', 'h' + i, v3.add(c, [0.012, L * 0.12, L * 0.05]), v3.add(c, [p.span * 0.5, L * 0.14, -L * 0.15]));
     B('h' + i + 'wR', 'h' + i, v3.add(c, [-0.012, L * 0.12, L * 0.05]), v3.add(c, [-p.span * 0.5, L * 0.14, -L * 0.15]));
@@ -1861,17 +1869,24 @@ function swarmPose(clip, ph, p, o) {
 function swarmBallPos(i, u, p, seed, n, D) {
   const h = (k) => hash(seed * 31 + i, k), layer = i % 3, ny = [-1, 0, 1][layer];
   const a0 = i * 2.39996 + h(1) * 0.4, turn = [1, -1, 1][layer] * 0.35 * Math.sin(TAU * u);   // (the layers sway against each other)
-  const r = p.ballR * [0.85, 1, 0.8][layer] * (0.75 + 0.3 * h(3));
-  const home = [Math.cos(a0 + turn) * r, ny * p.ballH + 0.03 * (h(4) - 0.5), Math.sin(a0 + turn) * r];
+  // (p.core: a dense core thinning to stragglers, so a cloud of small insects has a shape at the game camera: the
+  // distance out drawn toward the middle, one in eleven flung wide; the height falls off with it, a lens of insects)
+  const rc = p.core ? 0.1 + 0.95 * Math.pow(h(3), 1.8) + (i % 11 === 5 ? 0.3 : 0) : 1;
+  const r = p.ballR * [0.85, 1, 0.8][layer] * (p.core ? rc : 0.75 + 0.3 * h(3));
+  const home = [Math.cos(a0 + turn) * r, ny * p.ballH * (p.core ? 0.35 + 0.65 * Math.min(1, rc) : 1) + 0.03 * (h(4) - 0.5), Math.sin(a0 + turn) * r];
   const m = Math.max(1, Math.round([5, 7, 9, 11, 6, 8, 10, 13, 4, 12, 3, 14][i % 12] * D / 6)),   // (each its own number of darts a loop)
     dart = (x) => { const f = fr(x), j = Math.floor(x); return j + sst(clamp(f / (0.35 + 0.2 * h(6)))); };
   // (each dart carries the hornet about a third of the way round its wander circle to a new place, K whole turns a
   // loop so the loop closes; a whole turn a dart would bring it back where it was, a loop too quick for the eye and
   // for the baked frames)
   const K = Math.max(1, Math.round(m * 0.3));
-  const ang = h(7) * TAU + TAU * K / m * (dart(u * m + h(8)) - dart(h(8))) * (h(9) < 0.5 ? 1 : -1);
+  // (when the darts fall: a seeded offset; among many small insects, those sharing a number of darts are set apart by the
+  // the loop shared out evenly, so no two dart in step by chance)
+  const o8 = p.mini ? fr(Math.floor(i / 12) / Math.ceil(n / 12) + 0.02 * h(8)) : h(8);
+  const ang = h(7) * TAU + TAU * K / m * (dart(u * m + o8) - dart(o8)) * (h(9) < 0.5 ? 1 : -1);
   const w = p.wander * (0.7 + 0.6 * h(10));
-  const tr = (k) => 0.01 * lnoise(seed * 31 + i + 300 + k, u, Math.max(4, Math.round(D * 10)));
+  // (p.weave: small insects weave as well as tremble, a quicker wobble of a few of their own lengths)
+  const tr = (k) => (p.tremble || 0.01) * lnoise(seed * 31 + i + 300 + k, u, Math.max(4, Math.round(D * 10))) + (p.weave || 0) * lnoise((seed * 31 + i) * 3 + 600 + k, u, Math.max(4, Math.round(D * (p.weaveHz || 3))));
   return [home[0] + Math.cos(ang) * w + tr(0), home[1] + 0.4 * w * Math.sin(ang * 2) + tr(1), home[2] + Math.sin(ang) * w + tr(2)];
 }
 function swarmCloudPose(P, clip, ph, p, o, ALT) {
@@ -1883,9 +1898,11 @@ function swarmCloudPose(P, clip, ph, p, o, ALT) {
   };
   const posAt = (i, u) => {
     const own = swarmBallPos(i, fr(u), p, seed, NH, atk ? 1 : move ? p.moveLen : p.idleLen), h = hash(seed * 31 + i, 21), sh = shared(fr(u), 0.012 * i + 0.02 * h);
-    let q = v3.mul(own, sh.s);
-    // (in flight a teardrop along the course: round at the front, drawn to a point behind)
-    if (move) { const z = q[2] * 1.7, k = clamp(1 + Math.min(0, z) / 0.95, 0.25, 1); q = [q[0] * k, q[1] * k, z + 0.05]; }
+    // (attacking, the cloud draws in tight over its prey: p.tight of its size)
+    let q = v3.mul(own, sh.s * (atk ? p.tight || 1 : 1));
+    // (in flight a teardrop along the course: round at the front, drawn to a point behind; p.stretch, 1.7 by default,
+    // how long it draws out)
+    if (move) { const z = q[2] * (p.stretch || 1.7), k = clamp(1 + Math.min(0, z) / (0.95 * (p.stretch || 1.7) / 1.7), 0.25, 1); q = [q[0] * k, q[1] * k, z + 0.05]; }
     return v3.add(q, sh.c);
   };
   for (let i = 0; i < NH; i++) {
@@ -1936,6 +1953,7 @@ function swarmCloudPose(P, clip, ph, p, o, ALT) {
     // in a frame as its tiny climb changes sign)
     pitch += clamp(Math.atan2(vel[1], flat + 0.06) * 0.5, -0.5, 0.5);
     P.set(name, qm(R.yawL(yaw), R.pitchUp(pitch), R.rollR(roll)), v3.sub(pos, rest));
+    if (p.mini) continue;
     P.set(name + 'g', R.tailUp(-curl));
     const dead = clip === 'death' ? sst(clamp((ph - 0.1) / 0.5)) : 0, sh = 0.07 * Math.sin(ph * TAU * Math.max(1, Math.round(D * 13.3)) + i * 1.7) * (1 - dead);
     for (const [S, s] of SIDES) P.set(name + 'w' + S, qm(R.raise(s, 0.1 + sh - 0.5 * dead), R.back(s, 0.25 * dead)));
@@ -1971,4 +1989,12 @@ CLIPS.swarm = {
 };
 // a tight ball of nine big hornets sharing its motion (p.cloud), mandibles on bones (p.mand)
 // (hornets 0.44 long, 0.52 across the wings: at 0.36 the ball read as a few brown specks at the game camera)
-PRESETS.swarm = { rig: 'swarm', kind: 'swarm', len: 0.44, span: 0.52, alt: 3.0, idleLen: 6, moveLen: 4, stream: 1.0, speed: 4.4, radius: 0.4, cd: 0.5, cloud: true, mand: true, breathe: 0.12, n: 9, ballR: 0.4, ballH: 0.15, wander: 0.07 };
+// [beasts8] The owner, 30 Dec: "stinger swarm wasps are way to big, we dont need to dispaly the whole swarm, it cam be
+// small silluets or even dots". Small insects (p.mini: one bone each), 0.07 long as authored (0.1
+// drawn, a soldier's hand; at the game camera a dark dot of two or three pixels in a pale fleck of wing), in the same
+// ball: the cloud reads by its many specks, its weaving and its shape, drawn out to a comet in flight (stretch) and
+// drawn in tight over its prey (tight). (At 0.055 long and forty of them the cloud all but vanished at the game zoom.)
+// Second pass, the lead: still "a scatter of thin grey specks" at the game camera. Now sixty-four, 0.08 long (about 0.13
+// drawn with the sting), solid dark with an amber band, a dense core thinning to stragglers (core), a quicker weave and
+// tremble so the cloud shimmers (weaveHz, tremble).
+PRESETS.swarm = { rig: 'swarm', kind: 'swarm', len: 0.08, span: 0.1, alt: 3.0, idleLen: 6, moveLen: 4, stream: 1.0, speed: 4.4, radius: 0.4, cd: 0.5, cloud: true, mini: true, breathe: 0.14, n: 64, ballR: 0.38, ballH: 0.16, wander: 0.08, weave: 0.03, weaveHz: 4, tremble: 0.016, core: true, tight: 0.62, stretch: 2.2 };

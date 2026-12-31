@@ -5,8 +5,12 @@
 //   Sprigs tending the Bloom before the Heart Grove; the Moonwell in its glade; a transport dirigible moored at the mast swinging to the wind
 //   and another on its round over the ridge; and, every so often, the Nightrail coming out of the tunnel.
 // Every actor comes from cast.js, so real models replace the stand-ins without touching this file.
+import { dressGreat, greatUpdate } from './greatlight.js';
+import { palisadeX, riverX, riverW, GROVE_SIZE, COURT_LANDMARKS } from './plan.js';
 import * as K from '../../view3d_demo/kit.js';
 import { make, TEAM, hasRig, rigSource, unitScale } from './cast.js';
+import * as FOLK from './models/folk.js';
+const FOLK_SRC = new URL('./models/folk.js', import.meta.url).href;
 import { standIn } from '../../view3d/actors.js';
 import { SITE, COURT_WAY, smoothPath, along } from './layout.js';
 const THREE = K.THREE, TAU = Math.PI * 2;
@@ -19,7 +23,7 @@ export async function makeLife(ctx) {
     // (sc: the size the rig draws the kind at; every instance of a kind is drawn at its kind's scale, 1.15 unless the
     // actor asks for a kind of its own at another size (o.key, o.size: children), so the stride is measured at that size
     // or the feet slide)
-    const key = o.key || 'm:' + id, src = rigSource(id, ctx.data, standIn), sc = o.size || (src.building ? 1.15 : unitScale(id, ctx.data));
+    const key = FOLK[id] ? id : o.key || 'm:' + id, src = FOLK[id] ? { load: FOLK[id], src: FOLK_SRC, kind: null } : rigSource(id, ctx.data, standIn), sc = o.size || (src.building ? 1.15 : unitScale(id, ctx.data));
     ctx.rigs.load(key, src.load, { kind: o.key ? null : src.kind, kindId: id, src: o.key ? (src.src || new URL('../../view3d/models/' + id + '.js', import.meta.url).href) : src.src, scale: sc, lodPx: src.building ? [700, 150] : [240, 50] });
     const inst = ctx.rigs.add(key, { team, clip: 'idle', seed: Math.random() }), root = new THREE.Object3D();
     let lt = null, ld = 0, v = 0;
@@ -41,7 +45,7 @@ export async function makeLife(ctx) {
       inst.clip2 = st.clip2 && C[st.clip2] ? st.clip2 : null; inst.mix = st.mix || 0;
     } };
   };
-  const add = async (id, team, o = {}) => { const a = ctx.rigs && hasRig(id) ? rigActor(id, team, o) : await make(id, team, o); scene.add(a.root); a.st = { anim: 'idle', dist: 0 }; a.scale = o.scale || 1; a.root.scale.setScalar(a.scale); actors.push(a); if (!a.rig) ctx.patch(a.root); return a; };
+  const add = async (id, team, o = {}) => { const a = ctx.rigs && (hasRig(id) || FOLK[id]) ? rigActor(id, team, o) : await make(id, team, o); scene.add(a.root); a.st = { anim: 'idle', dist: 0 }; a.scale = o.scale || 1; a.root.scale.setScalar(a.scale); actors.push(a); if (!a.rig) ctx.patch(a.root); return a; };
   const put = (a, x, z, yaw, dy = 0) => { a.root.position.set(x, heightAt(x, z) + dy, z); a.root.rotation.y = yaw; };
   const yawTo = (dx, dz) => Math.atan2(dx, dz);
   const jobs = [];      // (t) => void, run every frame
@@ -49,17 +53,33 @@ export async function makeLife(ctx) {
   // ---- buildings with models: the Steam Foundry in the works, the Heart Grove at the forest's edge
   const foundry = await add('foundry', TEAM.concord); put(foundry, SITE.foundry.x, SITE.foundry.z, SITE.foundry.yaw);
   foundry.st = { active: 1 };
-  const grove = await add('heartgrove', TEAM.court, { scale: 1.25 }); put(grove, SITE.grove.x, SITE.grove.z, SITE.grove.yaw, -0.05);
+  // (the Heart Grove three times the game's size, the east bank's landmark over the crowns (plan.js COURT_LANDMARKS);
+  // a kind of its own at that size. The Codex shows the game's size on the same spot: this one is put away meanwhile,
+  // as the town's set pieces are, muster.js)
+  const grove = await add('heartgrove', TEAM.court, { key: 'm:heartgrove_great', size: GROVE_SIZE }); put(grove, SITE.grove.x, SITE.grove.z, SITE.grove.yaw, -0.05);
   grove.st = { active: 1 };
+  if (ctx.city && ctx.city.pieces && grove.inst) ctx.city.pieces.grove = grove.inst;
+  // the Court's other tall things: the Skyroot Eyrie and the Quillspires, the watch trees along its palisade
+  for (const q of COURT_LANDMARKS) { const a = await add(q.kind, TEAM.court, { key: 'm:' + q.kind + '_great', size: q.size }); put(a, q.x, q.z, q.yaw, -0.05); a.st = { active: 1 }; q.actor = a; }
+  // (and their night is the menu's own, greatlight.js: the crown dark and its own, a living glow, cloth dimmed, the
+  // galleries' lamps lighting what is near them; the page adds the lamps' halos and the light at their feet)
+  const at = (a) => ({ x: a.root.position.x, y: a.root.position.y, z: a.root.position.z, yaw: a.root.rotation.y });
+  // (the watchers' lanterns on them, hung against the trunk on the side the home view sees, so that at night they read
+  // as the Court's own posts across the wood as the town's lamps do across the water: on a Quillspire one at the cord
+  // where its cloth hangs and one at its foot, on the Eyrie two up its trunk and one at its foot. Honey-gold, the
+  // colour of the Grove's lamps: the wood's fey light is green-white and sinks into the moonlit blue at a distance)
+  const greatLanterns = (q) => { const E = [3, 64], g = heightAt(q.x, q.z), dl = Math.hypot(E[0] - q.x, E[1] - q.z), dx = (E[0] - q.x) / dl, dz = (E[1] - q.z) / dl;
+    const on = (h, r, side, s) => [q.x + dx * r - dz * side, g + h, q.z + dz * r + dx * side, s, 0xffc27a, false, 0.6 + s * 0.6];
+    return q.kind === 'eyrie' ? [on(2.4, 0.95, 0.4, 0.8), on(5.2, 0.7, -0.5, 0.7), on(0.9, 1.6, -0.3, 0.6)] : [on(5.9, 0.3, 0.1, 0.75), on(0.9, 0.9, 0.3, 0.6)]; };
+  const great = ctx.rigs ? Promise.all([
+    dressGreat(ctx.rigs, 'm:heartgrove_great', at(grove), { crown: [0, 3.6, -0.2, 1.4], bloom: 11, rimWall: 2, rim: 0.6, cloth: ['heartgrove.banner', 'heartgrove.awning'] }),
+    // (the Eyrie and the Quillspires stand out of the mist into clear air: the sky's fill a little raised on them and
+    // the moon on their bark, so they are not black cut-outs; the Eyrie's moon-lights lit)
+    ...COURT_LANDMARKS.map((q) => dressGreat(ctx.rigs, 'm:' + q.kind + '_great', at(q.actor), q.kind === 'eyrie' ? { fill: 0.8, rimWall: 3, rim: 0.6, minNight: 0.2, lamp: 1.4, extra: greatLanterns(q) } : { fill: 0.6, rimWall: 3, rim: 0.6, team: 0xe4ffc8, extra: greatLanterns(q), vane: 0.28, lamp: 0.4 })),
+  ]).catch((e) => { console.warn('menu: the great landmarks keep the game\'s night', e); return []; }) : Promise.resolve([]);
   // the Moonwell in its glade, its front step toward the way in from the river (the Court's Online page looks at it)
   const well = await add('moonwell', TEAM.court); put(well, SITE.moonwell.x, SITE.moonwell.z, -0.85, -0.04);
   well.st = { active: 1 };
-
-  // ---- the walker patrol: a loop up the west bank and back, two machines a little apart
-  const loop = smoothPath([[-4, 36], [-5.2, 14], [-5.6, -8], [-4.2, -18], [-1.8, -14], [-0.8, 4], [-1.2, 26], [-2.6, 40], [-4, 36]], 0.4);
-  const LL = loop[loop.length - 1].s;
-  const walkers = [await add('walker', TEAM.concord), await add('walker', TEAM.concord)];
-  jobs.push((t) => walkers.forEach((w, i) => { const s = ((t * 1.25 + 60 - i * 5.5) % LL + LL) % LL, p = along(loop, s); put(w, p.x, p.z, yawTo(p.dx, p.dz)); w.st = { anim: 'walk', dist: t * 1.25 - i * 5.5 + 100, speed: 1.25 }; }));
 
   // ---- wolves on their rock: three watching across the river, one pacing behind them
   const W = SITE.wolves, wolves = [];
@@ -86,60 +106,37 @@ export async function makeLife(ctx) {
   jobs.push((t) => { squad.forEach((r, i) => { const row = Math.floor(i / 2), sd = i % 2 ? 0.3 : -0.3, s = ((t * 1.0 - row * 0.75) % SL + SL) % SL, p = along(sq, s);
       put(r, p.x - p.dz * sd, p.z + p.dx * sd, yawTo(p.dx, p.dz)); r.st = { anim: 'walk', dist: t * 1.0 }; });
     const s = ((t * 1.0 + 1.4) % SL + SL) % SL, p = along(sq, s); put(sgt, p.x, p.z, yawTo(p.dx, p.dz)); sgt.st = { anim: 'walk', dist: t + 0.3 }; });
-  // people going home along the high street at dusk: engineers off shift, a surgeon, soldiers on a pass; each walks
-  // to the end of the street and back at their own pace, on their own side of it
-  { const folk = [];
-    for (const [id, sd, sp, ph] of [['engineer', -1.6, 0.8, 0], ['engineer', 1.5, 0.7, 7], ['surgeon', -1.4, 0.65, 13], ['rifleman', 1.7, 0.9, 4], ['engineer', -1.8, 0.75, 19], ['rifleman', 1.4, 0.85, 23]])
-      folk.push([await add(id, TEAM.concord), sd, sp, ph]);
-    const X0 = -37, X1 = -60, LL = X0 - X1;
-    jobs.push((t) => folk.forEach(([a, sd, sp, ph]) => { const c = ((t * sp + ph) % (2 * LL) + 2 * LL) % (2 * LL), back = c > LL, x = back ? X1 + (c - LL) : X0 - c, z = 2 + (x + 36) * 0.03 + sd;
-      put(a, x, z, back ? Math.PI / 2 : -Math.PI / 2); a.st = { anim: 'walk', dist: t * sp + ph }; })); }
-  // the hill streets: a few people on the pavements of each, walking a stretch of it and back, at their own pace
-  if (ctx.city && ctx.city.streets) for (const [si, z0] of [[0, 24], [1, 26], [1, 38], [1, -30], [2, 30], [0, -28], [3, 20]]) { const St = ctx.city.streets[si]; if (!St || low && si > 1) continue;
-    const ids = ['engineer', 'surgeon', 'engineer', 'rifleman'];
-    for (let k = 0; k < (low ? 2 : 5); k++) { const a = await add(ids[(si + k) % ids.length], TEAM.concord), sd = (k % 2 ? 1 : -1) * (1.3 + (k % 3) * 0.15), sp = 0.45 + k * 0.09, ph = k * 7.3 + si * 5, LL = 22;
-      jobs.push((t) => { const c = ((t * sp + ph) % (2 * LL) + 2 * LL) % (2 * LL), back = c > LL, z = z0 + (back ? 2 * LL - c : c) - LL / 2, p = St.pts[Math.max(0, Math.min(St.pts.length - 1, Math.round((z - St.pts[0].z) / 0.5)))];
-        put(a, p.x + p.tz * sd, p.z - p.tx * sd, yawTo(p.tx * (back ? -1 : 1), p.tz * (back ? -1 : 1))); a.root.position.y = p.y; a.st = { anim: 'walk', dist: t * sp + ph }; }); } }
-  // the near hill streets, close to: people standing at their doors talking (two or three facing in, one turned to
-  // speak), children running up the pavement and back, a carter leading a loaded cart up the setts at a walk, a woman
-  // with a basket stopped at a shop. Each stands on its own side of the street at its own depth.
-  if (ctx.city && ctx.city.streets && !low) { const R = K.rng(808);
-    const onSt = (St, z, sd) => { const p = St.pts[Math.max(0, Math.min(St.pts.length - 1, Math.round((z - St.pts[0].z) / 0.5)))]; return { x: p.x + p.tz * sd, z: p.z - p.tx * sd, y: p.y, tx: p.tx, tz: p.tz }; };
-    for (const [si, zs] of [[1, [21, 26.5, 31, 36]], [0, [20, 27, 33]]]) { const St = ctx.city.streets[si]; if (!St) continue;
-      // talkers: a ring of two or three at a door
-      for (const z0 of zs) { const sd = (R() < 0.5 ? -1 : 1) * 1.3, n = 2 + (R() < 0.4 ? 1 : 0), ids = ['engineer', 'surgeon', 'engineer', 'rifleman'];
-        for (let k = 0; k < n; k++) { const a = await add(ids[(k + si + Math.round(z0)) % ids.length], TEAM.concord), ang = k / n * TAU + R() * 0.5, p = onSt(St, z0 + Math.cos(ang) * 0.32, sd + Math.sin(ang) * 0.32), c = onSt(St, z0, sd);
-          put(a, p.x, p.z, yawTo(c.x - p.x, c.z - p.z) + (R() - 0.5) * 0.5); a.root.position.y = p.y; a.st = { anim: 'idle' }; } }
-      // children: two or three, half size, at a run up the pavement and back, one a little behind the other
-      for (let k = 0; k < 3; k++) { const a = await add('engineer', TEAM.concord, { key: 'child', size: 0.78 }), sd = (k === 2 ? -1 : 1) * (1.2 + k * 0.12), sp = 1.5, ph = k * 0.9 + si * 4, LL = 9, z0 = zs[1];
-        jobs.push((t) => { const c = ((t * sp + ph) % (2 * LL) + 2 * LL) % (2 * LL), back = c > LL, z = z0 + (back ? 2 * LL - c : c) - LL / 2, p = onSt(St, z, sd);
-          put(a, p.x, p.z, yawTo(p.tx * (back ? -1 : 1), p.tz * (back ? -1 : 1))); a.root.position.y = p.y; a.st = { anim: 'walk', dist: t * sp + ph, speed: sp }; }); }
-    }
-    // the carter: a cart from the camp's lines led up the middle of the second hill street and back, slowly
-    const St = ctx.city.streets[1];
-    if (St && ctx.rigs.kinds.get('wagon')) { const cart = ctx.rigs.add('wagon', { team: 0x5a4a3a, seed: 0.4 }), man = await add('engineer', TEAM.concord), sp = 0.55, LL = 20, z0 = 28;
-      jobs.push((t) => { const c = ((t * sp + 5) % (2 * LL) + 2 * LL) % (2 * LL), back = c > LL, s = (back ? 2 * LL - c : c), dir = back ? -1 : 1, z = z0 + s - LL / 2, p = onSt(St, z, 0.35), q = onSt(St, z - dir * 0.95, 0.35);
-        put(man, p.x + p.tz * 0.28, p.z - p.tx * 0.28, yawTo(p.tx * dir, p.tz * dir)); man.root.position.y = p.y; man.st = { anim: 'walk', dist: t * sp, speed: sp };
-        cart.x = q.x; cart.z = q.z; cart.y = q.y; cart.yaw = yawTo(q.tx * dir, q.tz * dir); }); }
-  }
-  // a dog at the heels of the first of them: the wolf's model drawn small and brown, trotting a little ahead and to the side
-  if (ctx.rigs && hasRig('wolf')) {
-    const src = rigSource('wolf', ctx.data, standIn), DS = 0.55; ctx.rigs.load('dog', src.load, { src: new URL('../../view3d/models/wolf.js', import.meta.url).href, scale: DS, lodPx: [240, 50] });   // (its own bake, kept in this browser)
-    const dog = ctx.rigs.add('dog', { team: 0x6a4a30, clip: 'walk', seed: 0.3 }), X0 = -37, X1 = -60, LL = X0 - X1;
-    jobs.push((t) => { const c = ((t * 0.8 + 0.6) % (2 * LL) + 2 * LL) % (2 * LL), back = c > LL, x = back ? X1 + (c - LL) : X0 - c, z = 2 + (x + 36) * 0.03 - 1.6 + 0.45 + 0.15 * Math.sin(t * 1.3);
-      dog.x = x; dog.z = z; dog.y = heightAt(x, z); dog.yaw = back ? Math.PI / 2 : -Math.PI / 2;
-      const k = ctx.rigs.kinds.get('dog'), w = k && k.kind.clips.walk; dog.clip = 'walk'; dog.phase = w ? ((t * 0.8) / ((w.dist || 1.4) * DS)) % 1 : null; }); }
-  // a Cinder Hauler (a steam tractor with a load on its back) grinding up the road from the valley to the town and back
-  if (PATHS.road) { const rd = PATHS.road.filter((p) => p.x < -3), RLn = rd.length, h = await add('hauler', TEAM.concord), SP = 0.9;
-    const cum = [0]; for (let i = 1; i < RLn; i++) cum.push(cum[i - 1] + Math.hypot(rd[i].x - rd[i - 1].x, rd[i].z - rd[i - 1].z)); const LR = cum[RLn - 1];
-    const at = (s) => { let i = 1; while (i < RLn - 1 && cum[i] < s) i++; const a = rd[i - 1], b = rd[i], k = (s - cum[i - 1]) / Math.max(1e-6, cum[i] - cum[i - 1]); return { x: a.x + (b.x - a.x) * k, z: a.z + (b.z - a.z) * k, dx: b.x - a.x, dz: b.z - a.z }; };
-    jobs.push((t) => { const c = ((t * SP) % (2 * LR + 8) + 2 * LR + 8) % (2 * LR + 8);
-      if (c < LR) { const p = at(c); put(h, p.x + p.dz * 0.04, p.z - p.dx * 0.04, yawTo(p.dx, p.dz)); h.st = { anim: 'walk', dist: t * SP }; }
-      else if (c < LR + 4) h.st = { anim: 'idle' };
-      else if (c < 2 * LR + 4) { const p = at(2 * LR + 4 - c); put(h, p.x - p.dz * 0.04, p.z + p.dx * 0.04, yawTo(-p.dx, -p.dz)); h.st = { anim: 'walk', dist: t * SP }; }
-      else h.st = { anim: 'idle' }; }); }
+  // ---- everyone who moves through the town and along the banks walks a route of plan.js: people on the pavements,
+  // carts and lorries in their lane, patrols on their own bank, Sprigs on the wood's paths. Each route is laid on the
+  // street network and walked by check() against every building, lamp and pole, so nobody passes through anything.
+  // pingpong: to the end, a pause, and back along its other side; loop: round and round.
+  { const P = PATHS.plan, R = K.rng(808);
+    // (the pavements' walkers are townsfolk, men and women (models/folk.js); soldiers only on the patrols, the camp,
+    // the yard and the front)
+    const cast = { walker: ['townswoman', 'townsman', 'townsman', 'townswoman', 'townsman'], patrol: ['rifleman'], vehicle: ['hauler'] };
+    // (each mover's place at time t is the plan's, P.moverAt: the same the moving check walks, so what is drawn is what
+    // was checked: each on its own side of its line, none passing through another or through anything that stands)
+    for (const m of P.movers) { const r = m.r;
+      if (low && r.kind === 'walker' && R() < 0.5) continue;
+      const court = r.pts[0][0] > 0, ids = court ? (r.kind === 'patrol' ? ['archer'] : ['sprig']) : cast[r.kind] || cast.walker, team = court ? TEAM.court : TEAM.concord, sp = r.speed;
+      const id = ids[m.k % ids.length], a = await add(id, FOLK[id] ? 0x4a4038 : team);
+      jobs.push((t) => { const q = P.moverAt(m, t); put(a, q.x, q.z, yawTo(q.hx, q.hz)); a.st = q.walking ? { anim: 'walk', dist: t * sp, speed: sp } : { anim: 'idle' }; });
+    } }
   // sentries: two at the bridge's Concord end
-  for (const [x, z, yaw] of [[-5.6, SITE.bridge.z - 1.3, Math.PI / 2], [-5.6, SITE.bridge.z + 1.5, Math.PI / 2 + 0.3]]) { const r = await add('rifleman', TEAM.concord); put(r, x, z, yaw); }
+  for (const [x, z, yaw] of [[-11.2, SITE.bridge.z - 2.4, Math.PI / 2], [-11.2, SITE.bridge.z + 2.6, Math.PI / 2 + 0.3]]) { const r = await add('rifleman', TEAM.concord); put(r, x, z, yaw); }
+  // and along the front, at ease but watching: the Concord's on the trench's firing step facing the water, the Court's
+  // archers behind the palisade and at the stone gate facing them back (the pause in hostilities told by how they stand)
+  // (the Concord's on the step at the trench's front face, 4.7 back from the water, head and shoulders over the parapet;
+  // a pair at the gun park's river side, one at each end of the guns; a marksman with his glass at the observation post
+  // and an engineer at its foot. The Court's on the platforms of the three watch-trees, furnish.js, high enough to see
+  // over their own wall, and two at the stone gate; each side turned a little towards the nearest of the other's.)
+  const step = (z) => riverX(z) - riverW(z) - 4.7;
+  for (const z of [-46, -30, -14, 36]) { const r = await add('rifleman', TEAM.concord); put(r, step(z), z, Math.PI / 2 + (z > 0 ? -0.2 : 0.2)); }
+  for (const z of [9, 20]) { const r = await add('rifleman', TEAM.concord); put(r, -15.4, z, Math.PI / 2 + (z > 15 ? -0.25 : 0.15)); }
+  { const op = SITE.op, s = await add('sniper', TEAM.concord), e = await add('engineer', TEAM.concord); put(s, op.x + 1.5, op.z - 0.4, Math.PI / 2 - 0.1); put(e, op.x + 0.6, op.z + 1.7, Math.PI / 2 + 0.6); }
+  for (const [z, dx] of [[-4.4, 1.6], [4.6, 1.4], [-26, 1.3], [33, 1.3]]) { const a = await add('archer', TEAM.court); put(a, palisadeX(z) + dx, z, -Math.PI / 2 + (z > 0 ? 0.2 : -0.2)); }
+  // (the platform stands hP 4.2 up the trunk, 0.06 thick: furnish.js; the archer a little off the trunk, riverward)
+  for (const z of [-34, 9, 41]) { const x = palisadeX(z) + 4.6 - 0.55, a = await add('archer', TEAM.court); put(a, x, z + 0.3, -Math.PI / 2 + (z > 0 ? 0.15 : -0.15), 4.26 + heightAt(x + 0.55, z) - heightAt(x, z + 0.3)); }
 
   // ---- Sprigs tending the Bloom before the Grove, and two on the path
   const G = SITE.grove, R = K.rng(9);
@@ -165,7 +162,7 @@ export async function makeLife(ctx) {
   // bank, high over the crowns; it beats its wings to climb and now and then to keep its way, and glides between,
   // the two blended so the wings never jump. Its loop keeps well south of the Court's Codex stage and its corridor.
   const owl = await add('duskowl', TEAM.court);
-  { const W = [[46, -24], [31, -29], [14, -21], [0, -8], [-4, 8], [6, 24], [22, 33], [40, 31], [51, 14], [52, -8]];
+  { const W = [[46, -24], [31, -29], [19, -21], [13, -8], [12, 8], [17, 24], [27, 33], [40, 31], [51, 14], [52, -8]];   // (its own side only: over its bank, never across the water: 30 Dec)
     // a closed Catmull-Rom curve through W, resampled by length
     const N = W.length, raw = [];
     for (let i = 0; i < N; i++) for (let k = 0; k < 24; k++) { const t = k / 24, t2 = t * t, t3 = t2 * t, P = (j) => W[(j + N) % N];
@@ -187,26 +184,46 @@ export async function makeLife(ctx) {
 
   // ---- a dirigible on its round over the valley (the moored one rides at the mast: city.js)
   const flyer = ctx.rigs.add('airship', { team: 0x3a5a8c, shadow: false });
-  jobs.push((t) => { const a = t * 0.028 + 1, cx = -24, cz = -12, rx = 20, rz = 46;
-    flyer.x = cx + Math.cos(a) * rx; flyer.z = cz + Math.sin(a) * rz; flyer.y = 19 + Math.sin(a * 2) * 1.5; flyer.yaw = Math.atan2(-Math.sin(a) * rx, Math.cos(a) * rz); });
+  jobs.push((t) => { const a = t * 0.022 + 1, cx = -58, cz = -10, rx = 26, rz = 42;   // (over the town and the ridge: never over the water)
+    flyer.x = cx + Math.cos(a) * rx; flyer.z = cz + Math.sin(a) * rz; flyer.y = 25 + Math.sin(a * 2) * 1.5; flyer.yaw = Math.atan2(-Math.sin(a) * rx, Math.cos(a) * rz); });
 
   // ---- the Nightrail: out of the tunnel and down the valley every so often; go() sends the next one now
-  const cars = [await add('engine', TEAM.syndicate), await add('wagon', TEAM.syndicate), await add('gunwagon', TEAM.syndicate), await add('wagon', TEAM.syndicate)];
+  // (in a railway's livery, deep green-black, not the Syndicate's violet: it stands at the town's own station)
+  const LIVERY = 0x26332a, cars = [await add('engine', LIVERY), await add('wagon', LIVERY), await add('gunwagon', LIVERY), await add('wagon', LIVERY)];
   const rp = PATHS.rail, RL = rp[rp.length - 1].s, sTun = rp.find((p) => p.z < SITE.tunnel.z).s, SPEED = 4.2, GAP = 0.3;
+  // (the cars are the game's rail kinds drawn by rigs.js, which give no length: each is as long as its footprint's
+  // diameter in data.json; without it the train's places were NaN and it was never drawn)
+  for (const c of cars) if (!(c.len > 0)) { const u = ctx.data && ctx.data.units && ctx.data.units[c.id]; c.len = u && u.radius ? u.radius * 1.9 : 2.4; }
   const offs = []; { let o = 0; for (const c of cars) { offs.push(o + c.len / 2); o += c.len + GAP; } }
   const trainSmoke = ctx.trainSmoke;
-  const train = { t0: 1, every: 34, go(t, delay = 1.2) { train.t0 = t + delay; } };   // (a train every half minute: the line is never long empty)
-  jobs.push((t) => {
+  // (the train calls at the station: out of the tunnel at speed, braking to a stand with its middle at the platform,
+  // standing there a while blowing off steam, then away, gathering speed, and on down the valley; the brakes and the
+  // pull away are eased, the same acceleration each way)
+  const TL = offs[offs.length - 1] + cars[cars.length - 1].len / 2, st = rp.reduce((b, p) => Math.hypot(p.x + 26.4, p.z + 9) < Math.hypot(b.x + 26.4, b.z + 9) ? p : b, rp[0]);
+  const H0 = sTun + 6, HS = Math.min(H0 - 12, st.s - TL / 2), ACC = 0.75, DB = SPEED * SPEED / (2 * ACC), TB = SPEED / ACC;
+  const TA = Math.max(0, (H0 - HS - DB) / SPEED), STAND = 16, TOUT = (HS - 2 + TL + DB) / SPEED + TB;
+  // the distance run at dt seconds from the tunnel (and whether it stands)
+  const run = (dt) => { if (dt < TA) return [dt * SPEED, 1];
+    if (dt < TA + TB) { const u = dt - TA; return [TA * SPEED + SPEED * u - ACC * u * u / 2, 1 - u / TB]; }
+    if (dt < TA + TB + STAND) return [H0 - HS, 0];
+    const u = dt - TA - TB - STAND; return [H0 - HS + (u < TB ? ACC * u * u / 2 : DB + (u - TB) * SPEED), Math.min(1, u / TB)]; };
+  // (the menu opens with the train standing at the platform: it is in the first view, and its shadows' programs are
+  // made with everything else before the first frame rather than the first time it comes out of the tunnel)
+  const train = { t0: -(TA + TB + 4), every: TA + TB + STAND + TOUT + 4, tNow: 0, go(t, delay = 1.2) { train.t0 = t + delay; },
+    // (for the pictures: the train standing at the platform a few seconds into its stand)
+    atStation() { train.t0 = train.tNow - (TA + TB + 3); } };
+  jobs.push((t) => { train.tNow = t;
     let dt = t - train.t0; if (dt > train.every) { train.t0 += train.every * Math.floor(dt / train.every); dt = t - train.t0; }
-    const head = sTun + 6 - dt * SPEED;       // (it starts a little inside the tunnel and runs south: s decreasing)
+    const [ran, pull] = run(Math.max(0, dt)), head = H0 - ran;       // (it starts a little inside the tunnel and runs south: s decreasing)
     cars.forEach((c, i) => { const sc = head + offs[i]; c.root.visible = dt >= 0 && sc > 2 && sc < sTun + 14;
       if (!c.root.visible) return;
       const f = along(rp, sc - c.len * 0.35), b = along(rp, sc + c.len * 0.35), y = (heightAt(f.x, f.z) + heightAt(b.x, b.z)) / 2;
       const fy = f.y !== undefined ? f.y : y, by = b.y !== undefined ? b.y : y;
       c.root.position.set((f.x + b.x) / 2, (fy + by) / 2 + 0.2, (f.z + b.z) / 2); c.root.rotation.set(0, Math.atan2(f.x - b.x, f.z - b.z), 0);
       c.root.rotation.x = -Math.atan2(fy - by, c.len * 0.7);
-      c.st = { dist: dt * SPEED };
-      if (i === 0 && c.chimney) { const v = c.chimney.clone(); c.root.localToWorld(v); trainSmoke.set(v, c.root.visible ? 1 : 0); } });
+      c.st = { dist: ran };
+      // (standing, the engine only simmers: a thin plume; working hard as it pulls away, a thick one)
+      if (i === 0 && c.chimney) { const v = c.chimney.clone(); c.root.localToWorld(v); trainSmoke.set(v, c.root.visible ? 0.3 + 0.7 * pull : 0); } });
     if (!cars[0].root.visible) trainSmoke.set(null, 0);
   });
   // the engine's headlamp sweeping the track ahead at dusk and night: a long additive fan of light laid on the line in
@@ -218,21 +235,23 @@ export async function makeLife(ctx) {
   beam.frustumCulled = false; beam.renderOrder = 1; beam.visible = false; scene.add(beam);
   jobs.push(() => { const e = cars[0].root; beam.visible = e.visible && beamU.uI.value > 0.01; if (!beam.visible) return;
     beam.position.copy(e.position); beam.position.y -= 0.12; beam.rotation.set(e.rotation.x * 0.5, e.rotation.y, 0); beam.translateZ(cars[0].len * 0.45); });
-  train.beamU = beamU;
+  train.beamU = beamU; train.cars = cars;
   ctx.train = train; ctx.trainCars = cars;
-  // a second airship on passage, crossing the vale high from the south-west to the north-east and round again
+  // a second airship on passage, high over the Concord's own country (every flier keeps to its side: 30 Dec, its round
+  // used to carry it over the wood), coming down the ridge from the north and round behind the hills
   // (on a great round of its own, high, crossing the vale from the south-west to the north-east and coming back far
   // out behind the hills, so it is never seen to start or stop: it used to fly a straight line and jump back)
   if (ctx.rigs && ctx.rigs.kinds.has('airship')) { const ship = ctx.rigs.add('airship', { x: 0, y: 30, z: 0, yaw: 0, team: 0x3a5a8c, shadow: false });
-    jobs.push((t) => { const a = t * 0.0105 + 2.2, rx = 150, rz = 170, cx = -30, cz = -10, c = Math.cos(a), sn = Math.sin(a), u = 0.6, cu = Math.cos(u), su = Math.sin(u);
+    jobs.push((t) => { const a = t * 0.0105 + 2.2, rx = 58, rz = 170, cx = -96, cz = -10, c = Math.cos(a), sn = Math.sin(a), u = 0.12, cu = Math.cos(u), su = Math.sin(u);
       // (an ellipse turned by u, so its near side runs from the south-west to the north-east over the valley)
       const ex = c * rx, ez = sn * rz, dx = -sn * rx, dz = c * rz;
       ship.x = cx + ex * cu - ez * su; ship.z = cz + ex * su + ez * cu; ship.y = 31 + Math.sin(a * 3) * 1.5 + Math.sin(t * 0.2) * 0.4;
       ship.yaw = Math.atan2(dx * cu - dz * su, dx * su + dz * cu) + Math.PI / 2; }); }
 
   return {
-    actors, walkers, wolves, engs, squad, tend, foundry, grove, well, flyer, cars, shrine, shrooms, behemoth, way,
+    great, actors, walkers: [], wolves, engs, squad, tend, foundry, grove, well, flyer, cars, shrine, shrooms, behemoth, way,
     update(t, L) {
+      greatUpdate(L);
       train.beamU.uI.value = Math.max(0, L.night - 0.3) * 0.5;
       for (const j of jobs) j(t);
       for (const a of actors) if (a.root.visible) a.update(t, Object.assign({ night: L.night, active: 1 }, a.st));

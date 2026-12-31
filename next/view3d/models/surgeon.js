@@ -28,17 +28,30 @@
 import * as H from '../anim/humanoid.js';
 import * as SF from '../parts/skin_figure.js';
 import * as SD from '../parts/skin_dress.js';
+import * as FACE from '../parts/face.js';
 import * as BODY from '../parts/body.js';
 import { mats } from '../parts/concord.js';
 
 const PI = Math.PI;
 const KIND = 'surgeon';
+// Her head (30 Dec, the owner: "the face looks a bit too round and undetailed", then "the archer and surgeon don't look
+// good ... try to make a more believable design"): a designed head (view3d/parts/face.js), a woman of forty who has
+// not slept: a longer straight nose, a firmer jaw and chin than the Archer's, heavy upper lids and the shadow under
+// the eyes, the fold from the nose's wing, thin lips barely redder than the skin, level brows; brown hair parted in
+// the middle and drawn down over the temples to the knot under the cap.
+const HEAD = FACE.make({ id: KIND, skin: [214, 166, 140], eyes: [92, 84, 66], hair: { col: [70, 46, 32], style: 'pinned' }, brow: [58, 40, 30], browK: 1.1,
+  lip: [164, 98, 92], lipTint: 0.5, blush: 0.12, tired: 1, hood: 0.0005, fold: 0.0004, trough: 0.0006, lidU: 0.0019, tilt: 0.0001,
+  arch: 0.0007, browY: 0.5777, browRidge: 0.0007, jaw: 0.07, chinW: 0.0122, hollow: 0.0007, cheek: 0.0012,
+  upper: 0.0009, lower: 0.0012, lipU: 0.0021, lipL: 0.0028, turn: -0.0005, mouthW: 0.0098, meshCols: 0.74, meshTop: 1 });
 // the one skin in the Field Surgeon's dress (view3d/parts/skin_dress.js): the bodice in the owner's colour, white collar
 // and cuffs, dark stockings and tall boots, no belt; the apron's bib, straps and waistband and the brassard painted
 // (extra, below); the skirts, the cap, the knot of hair, spectacles, satchel and its strap and the injector are add-ons below
+// ([fig11] 31 Dec, the owner: "surgeon neck seems too long": the neck rebuilt under her designed head is a little
+// slimmer than the base's, and a slim neck over a low collar read long; her collar now stands as a uniform's does, a
+// little higher at the throat and higher still at the nape)
 const WAIST = 0.345, BIB = [0.47, 0.034];          // the apron's waistband (its tie) and its bib's top and half width
 const DR = SD.dress({
-  face: 'lady', coat: { col: 'team', collar: [232, 228, 216], cuffs: [232, 228, 216], hem: 0.3, buttons: 0, straps: false },
+  head: HEAD, face: 'lady', coat: { col: 'team', collar: [232, 228, 216], cuffs: [232, 228, 216], hem: 0.3, buttons: 0, straps: false, collarHi: 0.5248, collarBack: 0.005 },
   trousers: [42, 40, 48], legs: { kind: 'boots', top: 0.16 }, boots: [36, 28, 24], belt: null, cap: SD.Y.cap,
   extra: (p, n, region, side, out) => {
     const [x, y, z] = p, ax = Math.abs(x), W = SD.COL.white, lit = 0.9 + 0.1 * n[1] + 0.04 * n[2];
@@ -72,36 +85,7 @@ const DR = SD.dress({
 // her figure: the female base; shoulders narrower than the men's heroic 1.08, the waist (spine) and chest slighter, the
 // hips and thighs fuller, the arms finer, a little shorter
 const H0 = SF.presetOf(KIND);
-// Her face's modelling (30 Dec, the owner: "the face looks a bit too round and undetailed"), on the base head's field
-// (base space: the eyes at y 0.572, x 0.012; the nose's tip at 0.559; the mouth at 0.55; the chin at 0.537), measured
-// along the profile: the base's mouth and chin stood some 18 mm (in a life-size head) ahead of the brow, a muzzle,
-// and its nose barely left the line. So the brow and the forehead under the cap come forward, the mouth and chin
-// go back until the lips sit on the line from the nose's tip to the chin, and the nose stands out from a shallow
-// root to a defined tip with the nostrils' wings beside it; cheekbones, the eyes' sockets, the lips' two rolls and the
-// hollow over the chin are modelled small. The jaw is a little narrower below the cheekbones (fey). The head is
-// drawn with more columns and rings over the face at LOD 0 so the profile carries these (from LOD 1 on she is a few
-// pixels: the usual head).
-const g = (a, s) => Math.exp(-((a / s) ** 2)), sm1 = (t) => Math.max(0, Math.min(1, t)), ss = (t) => { t = sm1(t); return t * t * (3 - 2 * t); };
-const FACE = { key: 'surgeon4', out: (p) => {
-  const [x, y, z] = p, ax = Math.abs(x), fz = ss((z - 0.008) / 0.016);
-  if (fz <= 0) return 0;
-  // the nose: a ridge rising from its root between the eyes to the tip, narrow at the bridge and fuller at the tip;
-  // the wings either side of the tip; under it the face goes back to the lip
-  const t = ss((0.5745 - y) / 0.0145), ridge = 0.0020 * t * t * g(x, 0.0024 + 0.0014 * t) * ss((y - 0.5568) / 0.0022);
-  const tip = 0.0007 * g(x, 0.0034) * g(y - 0.5592, 0.0021), wings = 0.0007 * g(ax - 0.0046, 0.0022) * g(y - 0.5575, 0.0018);
-  return fz * (ridge + tip + wings
-    + 0.0016 * g(ax, 0.02) * g(y - 0.5845, 0.0075)                     // the forehead forward
-    + 0.0009 * g(ax - 0.0105, 0.0055) * g(y - 0.5795, 0.0018)          // the brows' ridges over the eyes
-    - 0.0012 * g(ax - 0.0118, 0.0046) * g(y - 0.5722, 0.0026)          // the eyes set in their sockets
-    + 0.0008 * g(ax - 0.0205, 0.0055) * g(y - 0.5640, 0.0032)          // the cheekbones
-    - 0.0019 * g(ax, 0.013) * ss((0.5585 - y) / 0.006) * ss((y - 0.531) / 0.006)   // the mouth and chin back: no muzzle
-    + 0.0004 * g(x, 0.0075) * g(y - 0.5523, 0.0010)                    // the upper lip's roll
-    - 0.0003 * g(x, 0.0078) * g(y - 0.5505, 0.0005)                    // the lips' parting
-    + 0.0005 * g(x, 0.0068) * g(y - 0.5486, 0.0011)                    // the lower lip, fuller
-    - 0.0006 * g(x, 0.007) * g(y - 0.5452, 0.0013)                     // the hollow over the chin
-    + 0.0011 * g(x, 0.0085) * g(y - 0.5405, 0.0024));                  // the chin, rounded, not jutting
-} };
-const FG = SD.figure(KIND, DR, { fey: 0.07, sculpt: FACE, facePage: { th: 1.15, y0: 0.526, y1: 0.596 }, headRes: [[26, 13, 2.6, 3.6, 0.8, -0.17, 0.48], [10, 5, 0.5, 0], [5, 3, 0.3, 0]], build: 'f', preset: { h: H0.h * 1.02, shoulder: 0.95, leg: H0.leg * 0.97 },
+const FG = SD.figure(KIND, DR, { build: 'f', preset: { h: H0.h * 1.02, shoulder: 0.95, leg: H0.leg * 0.97 },
   girth: { spine: 1.02, chest: 1.08, pelvis: 1.34, neck: 1.0, uarm_L: 1.2, uarm_R: 1.2, farm_L: 1.16, farm_R: 1.16, thigh_L: 1.3, thigh_R: 1.3, shin_L: 1.22, shin_R: 1.22 } });
 const P0 = SF.preset(FG);
 // (for the tools that look at her face without a browser)
@@ -116,7 +100,10 @@ const IC = H.infantryClips(P0, { death: 0, idleFps: 6 });
 export const meta = {
   // (her own face only: the shared variants are men's faces)
   variants: [],
-  id: 'surgeon', name: 'Field Surgeon', kind: 'unit', faction: 'concord', class: 'infantry',
+  // (class: the fine infantry's budget at LOD 0, the level drawn only when the camera is close: her designed head
+  //  (30 Dec, the owner allows "a bit longer loading ... if it helps ... deliver more detail") took her past the
+  //  infantry's 4000 there; she is kept under 4600. The levels the game camera draws are the infantry's either way)
+  id: 'surgeon', name: 'Field Surgeon', kind: 'unit', faction: 'concord', class: 'infantry-fine',
   radius: 0.30, height: 0.68,
   stride: IC.clips.jog.dist, speed: P0.speed, gaits: IC.gaits,
   clips: {
@@ -202,31 +189,38 @@ export function build(K, { lod, options = {} }) {
   skirt(K, F, lod, M.custom({ ...TC, side: 'double' }), M.custom({ ...white, side: 'double' }));
   K.bone('bulb', { parent: 'prop_R' });
 
-  // ---- the cap: the nursing sisters' soft white linen cap, low and full at the crown, a ribbon of the owner's colour
-  // round it, a red cross on the front, her hair in a knot under its back
-  const R = SD.headRing(FG), hh = 0.11;
-  const cy = R.y - 0.003, crown = R.top + 0.006, cz = R.cz, rx = R.rx * 1.07, rz = R.rz * 1.07;
+  // ---- the cap: the nursing sisters' soft white linen cap: a fitted band sitting ON her hair a little back from the
+  // hairline (the hair's edge shows under it all round), set level with a slight tilt to the back, and a full gathered
+  // crown wider than the band; a ribbon of the owner's colour round the band, a red cross on the front of the crown,
+  // lying on the cloth; her hair in a knot under its back
+  // (30 Dec: once her hair had a mass of its own the old cap sat small and perched on the back of the head, with its
+  //  cross standing clear above it; 31 Dec: its crown a little lower, a soft cap and not a chef's)
+  const hsc = (SD.headRing(FG, 0.6).y - SD.headRing(FG, 0.56).y) / 0.04;          // model units per base unit on the head
+  const R = SD.headRing(FG, 0.5975), tilt = -0.17;
+  const cy = R.y, cz = R.cz - 0.002 * hsc, rx = R.rx, rz = R.rz, capTop = Math.max(0.025 * hsc, R.top - cy + 0.0036 * hsc);
   const seg = lod === 0 ? 12 : lod === 1 ? 8 : 6;
-  const prof = (lod === 0 ? [[1.0, 0], [1.1, 0.3], [1.16, 0.55], [1.02, 0.85], [0, 1]] : lod === 1 ? [[1.0, 0], [1.14, 0.55], [0, 1]] : [[1.0, 0], [1.12, 0.6], [0, 1]]).map(([r, t]) => [r, cy + t * (crown - cy)]);
-  const cap = { bone: 'head', space: 'model', label: 'cap' };
-  K.mesh(K.lathe(prof, seg), white, { ...cap, pos: [0, 0, cz], scale: [rx, 1, rz] });
-  if (lod < 2) K.mesh(K.cyl(1, 1, 0.12 * hh, seg, true), TC, { ...cap, pos: [0, cy + 0.07 * hh, cz], scale: [rx * 1.02, 1, rz * 1.02] });
+  // the profile: [radius (the head's ring 1), height above the band's foot]
+  const PF = lod === 0 ? [[1.035, -0.004], [1.06, 0.002], [1.065, 0.008], [1.2, 0.0125], [1.27, 0.019], [1.2, 0.0255], [0.8, 0.0295], [0, 0.0305]] : lod === 1 ? [[1.04, -0.004], [1.065, 0.008], [1.26, 0.018], [0.8, 0.0295], [0, 0.0305]] : [[1.05, -0.004], [1.24, 0.017], [0, 0.0305]];
+  const kY = capTop / (0.0305 * hsc), prof = PF.map(([r, y]) => [r, y * hsc * (y > 0.008 ? kY : 1)]);
+  const cap = { bone: 'head', space: 'model', label: 'cap' }, capAt = (y, z) => [0, cy + y * Math.cos(tilt) - z * Math.sin(tilt), cz + z * Math.cos(tilt) + y * Math.sin(tilt)];
+  K.mesh(K.lathe(prof, seg), white, { ...cap, pos: [0, cy, cz], rot: [tilt, 0, 0], scale: [rx, 1, rz] });
+  if (lod < 2) K.mesh(K.cyl(1, 1, 0.0045 * hsc, seg, true), TC, { ...cap, pos: capAt(0.0045 * hsc, 0), rot: [tilt, 0, 0], scale: [rx * 1.075, 1, rz * 1.075] });
   // her hair pinned up in a knot at the back of the head, under the cap's rim
   if (lod < 2) {
     const RB = SD.headRing(FG, 0.57);
-    K.mesh(K.ball(0.017, lod === 0 ? 8 : 6, lod === 0 ? 6 : 4), M.hide({ color: 0x3b261a, rough: 0.7 }), { ...cap, pos: [0, RB.y + 0.006, RB.cz - RB.rz * 1.02], scale: [1.15, 0.95, 0.85] });
+    K.mesh(K.ball(0.017, lod === 0 ? 8 : 6, lod === 0 ? 6 : 4), M.hide({ color: 0x3b261a, rough: 0.7 }), { ...cap, pos: [0, RB.y + 0.004, RB.cz - RB.rz * 1.04], scale: [1.15, 0.95, 0.85] });
   }
-  // the cross on the front of the crown
-  const fz = cz + rz * 1.04, fy = cy + 0.32 * hh;
+  // the cross on the front of the crown, lying on the cloth where the crown is fullest
   // (not at LOD 2, where it is under a pixel)
   if (lod < 2) {
-    K.mesh(K.box(0.05 * hh, 0.16 * hh, 0.02 * hh, 0), red, { ...cap, pos: [0, fy, fz], rot: [-0.12, 0, 0] });
-    K.mesh(K.box(0.16 * hh, 0.05 * hh, 0.02 * hh, 0), red, { ...cap, pos: [0, fy, fz], rot: [-0.12, 0, 0] });
+    const yc = 0.0178 * hsc * kY, rc = 1.272, lean = tilt - 0.03, at = capAt(yc, rz * rc + 0.0006 * hsc), a = 0.0092 * hsc, t = 0.0031 * hsc, d = 0.0014 * hsc;
+    K.mesh(K.box(t, a, d, 0), red, { ...cap, pos: at, rot: [lean, 0, 0] });
+    K.mesh(K.box(a, t, d, 0), red, { ...cap, pos: at, rot: [lean, 0, 0] });
   }
   // spectacles: two wire rims before the eyes (LOD 0)
   if (L0) {
     const e = SD.eyeAt(FG), ez = e[2] + 0.006;
-    for (const s of [1, -1]) K.mesh(K.torus(0.0068, 0.0006, 3, 10), brass, { bone: 'head', space: 'model', pos: [s * e[0], e[1], ez], label: 'spectacles' });
+    for (const s of [1, -1]) K.mesh(K.torus(0.0068, 0.0006, 3, 12), brass, { bone: 'head', space: 'model', pos: [s * e[0], e[1], ez], label: 'spectacles' });
     K.mesh(K.box(e[0] * 0.9, 0.0008, 0.0008, 0), brass, { bone: 'head', space: 'model', pos: [0, e[1] + 0.002, ez + 0.001], label: 'spectacles' });
   }
 

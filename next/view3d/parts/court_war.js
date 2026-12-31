@@ -57,74 +57,154 @@ function bladeGeo(K, pts, thick, bevel = 0) {
 
 // ---------------------------------------------------------------- the great war bow
 // warBow(K, { bone ('prop_L'), string (the rig's string bone), limbs ([top, bottom]: the rig's limb bones, if it has
-// them), length (tiles, tip to tip), nock ([x, y, z]: the string bone's rest in the bow's frame), team }): a horn-and-
-// sinew recurve nearly as tall as the archer, drawn as it is when strung. Limbs along +-z, the string toward +y (the
-// archer). (26 Dec, the owner: "strung the wrong way": the limbs swept away from the archer and the tips stood
-// beyond the grip, an unstrung bow's shape with a string pulled into a V across it.) Now: the grip is the point
-// furthest from the string (the brace, the nock's y: about a fist and thumb on a bow this size); each working limb
-// bends toward the archer, its belly (the string side) concave, out to the string groove where the string touches
-// it; past the groove the tips recurve away from the archer and the string lies along their belly to the nock in
-// the tip. Value, not bulk, makes it read from above: pale horn limbs with a dark back of sinew, bone tips, a bright
-// string. The rig bends the limbs further toward the archer as the string is drawn (humanoid.js setBowString).
-// 560 / 190 / 60.
+// them), length (tiles, tip to tip), nock ([x, y, z]: the string bone's rest in the bow's frame), draw (how far the
+// rig pulls the string at the full draw, tiles), flex (how far each limb turns toward the archer then, degrees), team }):
+// a horn-and-sinew recurve nearly as tall as the archer, drawn as it is when strung. Limbs along +-z, the string toward
+// +y (the archer). (26 Dec, the owner: "strung the wrong way": the limbs swept away from the archer and the tips stood
+// beyond the grip, an unstrung bow's shape with a string pulled into a V across it.) The grip is the point furthest from
+// the string (the brace, the nock's y); each working limb bends toward the archer, its belly (the string side) concave;
+// the last fifth recurves gently away from the archer, ending in a small bone overlay with the nock cut in it. Value,
+// not bulk, makes it read from above: pale horn limbs with a dark back of sinew, bone tips, a bright string. The rig
+// bends the limbs further toward the archer as the string is drawn (humanoid.js setBowString).
+// (31 Dec, the owner: "the bowstring still goes in front of the bow on the tips". The limbs and the string were swept
+// along Catmull-Rom curves resampled by length into 12 and 2 pieces in all: the recurve became a knee, and the string
+// three rings, tip, nock, tip, a straight line across the hooks whatever points it was given. Now both are tubes with a
+// ring at every point they are given, the recurve gentler, and the string laid as a real one lies: from the nock in the
+// tip overlay along a groove on the belly of the recurve, leaving it where the belly curves away from its line, then
+// straight to the nock point; at the full draw it leaves the belly nearer the tip (it peels off the recurve as the
+// limbs flex). dev/bow3d.mjs checks every frame of every clip.)
+// 420 / 120 / 60.
 export function warBow(K, o = {}) {
   const lod = K.lod | 0, W = warMats(K), Ln = o.length || 0.7, h = Ln / 2, bone = o.bone || 'prop_L', B = new Batch(K), u = h / 0.35;
-  const nock = o.nock || [0, 0.075, 0.01], brace = nock[1], grooveT = 0.8;
-  // the limb's centre line (t = 0 at the grip, 1 at the tip): the riser straight, the working limb rising toward the
-  // string as a curve concave on the archer's side, reaching the string's line at the groove; the recurve then turns
-  // the last fifth away from the archer
-  const lp = (z) => {
-    const t = Math.abs(z) / h, w = clamp((t - 0.12) / (grooveT - 0.12), 0, 1), r = smooth((t - grooveT) / (1 - grooveT));
-    return [0, (brace - 0.009 * u) * w ** 1.7 - 0.14 * h * r ** 1.3, z * (1 - 0.05 * r)];
-  };
-  const n = L(lod, 8, 4, 3), pts = []; for (let i = -n; i <= n; i++) pts.push(lp(i / n * h));
-  // broad across (x), thin through (y); (26 Dec: a quarter of the earlier doubling taken back, "slightly too thick")
-  const wid = (t) => { const a = Math.abs(t - 0.5) * 2; return (0.028 * (1 - a * 0.5) + (a < 0.16 ? 0.007 : 0)) * u; };
-  B.add(sweep(K, pts, wid, { seg: L(lod, 5, 3, 3), steps: L(lod, 12, 6, 5), flat: 0.42, up: [0, 1, 0], cap: lod === 0 }), W.horn(), { color: WAR.paleHorn });
+  const nock = o.nock || [0, 0.075, 0.01], brace = nock[1], ps = brace / 0.075, G = 0.78, RC = 0.13;
+  const draw = o.draw || 0.252 * ps, flex = (o.flex === undefined ? 14 : o.flex) * PI / 180, hingeT = 0.12;
+  // broad across (x), thin through (y), by the distance from the grip (tau 0 at the grip, 1 at the tip); (26 Dec: a
+  // quarter of the earlier doubling taken back, "slightly too thick") ([archer9] 30 Dec, the owner: "lets also make the
+  // bow a bit more slender and elaborate. remove the claw from it's front") slim limbs, 0.0175 across at the fades
+  // tapering to 0.008 at the tips, a narrow handle between them
+  const wid = (a) => (a < 0.1 ? 0.0115 : lerp(0.0175, 0.008, smooth((a - 0.14) / 0.86)) * smooth((a - 0.06) / 0.1) + 0.0115 * (1 - smooth((a - 0.06) / 0.1))) * u;
+  const FLAT = 0.5, half = (a) => wid(a) * FLAT, rS = 0.0021 * u;
+  // the limb's centre line, s from -1 (the bottom tip) to 1 (the top): the riser straight, the working limb rising toward
+  // the string as a curve concave on the archer's side all the way out, and from G the recurve turning away from the
+  // archer, gently at first and most at the tip (it leaves the limb's line along it, so there is no knee)
+  let A = brace;
+  const cl = (s) => { const t = Math.abs(s), q = t > G ? ((t - G) / (1 - G)) ** 2 : 0, w = Math.max(0, (t - hingeT) / (1 - hingeT));
+    return [0, A * w ** 1.7 - RC * h * q, Math.sign(s) * t * h * (1 - 0.05 * q)]; };
+  // (the normal toward the archer's side: the line runs toward +z on both limbs, so it is the same turn of it on both)
+  const nrm = (s) => { const e = 0.002, a = cl(s - e), b = cl(s + e), dz = b[2] - a[2], dy = b[1] - a[1], l = Math.hypot(dz, dy) || 1; return [0, dz / l, -dy / l]; };
+  const off = (s, d) => { const c = cl(s), n = nrm(s); return [c[0], c[1] + n[1] * d, c[2] + n[2] * d]; };
+  const belly = (s, d = 0) => off(s, half(Math.abs(s)) + rS * 0.85 + d);
+  // the brace: the limbs' height set so the string's line, nock to the point where it leaves the belly, runs level
+  for (let it = 0; it < 6; it++) { let top = -1; for (let t = 0.6; t <= 0.99; t += 0.005) top = Math.max(top, belly(t)[1]); A += nock[1] - top; }
+  // where the string leaves the belly: of the belly between the recurve's start and the nock in the tip, the point that,
+  // seen from the nock point P, stands furthest toward the archer (the line from P to it has the rest of the belly on
+  // its far side, the target's). At rest from the braced nock; at the full draw from the drawn nock, against the limb
+  // turned by the flex about its hinge as the skinning turns it (the turn blended in along the limb)
+  const T_SEAT = 0.962, bend = (t) => smooth((t - hingeT) / 0.6);
+  const flexed = (p, sd) => { const t = Math.abs(p[2]) / h, w = bend(t), a = flex * w * sd, hz = sd * hingeT * h, y = p[1], z = p[2] - hz;
+    return [p[0], y * Math.cos(a) + z * Math.sin(a), hz + (-y * Math.sin(a) + z * Math.cos(a))]; };
+  const leave = (P, sd, fl) => { let best = G, bv = 1e9;
+    for (let t = G - 0.12; t <= T_SEAT + 1e-9; t += 0.002) { let b = belly(sd * t); if (fl) b = flexed(b, sd); const v = Math.atan2(P[1] - b[1], Math.abs(b[2] - P[2])); if (v < bv) { bv = v; best = t; } }
+    return best; };
+  const drawn = [nock[0], nock[1] + draw, nock[2]];
+  // the limb: a ring at each of these, the recurve sampled closely
+  const ts = L(lod, [0, 0.12, 0.35, 0.56, 0.72, 0.83, 0.9, 0.95, 1], [0, 0.3, 0.7, 0.86, 1], [0, 0.4, 0.8, 1]);
+  const ss = [...ts.slice(1).reverse().map((t) => -t), ...ts];
+  B.add(tube(K, ss.map(cl), ss.map((s) => wid(Math.abs(s))), { seg: L(lod, 5, 3, 3), flat: FLAT }), W.horn(), { color: WAR.paleHorn });
   // the back: dark sinew laid along the face away from the archer, so the pale horn of the belly and edges reads
   // against a dark line
-  if (lod < 2) for (const sd of [1, -1]) {
-    const bp = []; for (let i = 1; i <= n; i++) { const p = lp(sd * i / n * h * 0.985); bp.push([p[0], p[1] - 0.0062 * u, p[2]]); }
-    B.add(strip(K, bp, (t) => 0.019 * u * (1 - 0.45 * t), { steps: L(lod, 8, 4), side: [1, 0, 0] }), W.sinew(), { color: WAR.horn });
+  if (lod === 0) for (const sd of [1, -1]) {
+    const bp = []; for (const t of ts) if (t > 0.05 && t < 0.95) bp.push(off(sd * t, -half(t) - 0.0005 * u));
+    B.add(strip(K, bp, (t) => 0.0105 * u * (1 - 0.5 * t), { steps: L(lod, 8, 4), side: [1, 0, 0] }), W.sinew(), { color: WAR.horn });
   }
   if (lod < 2) {
-    // the riser's wrap: sinew bound round the grip
-    B.add(sweep(K, [[0, 0, -0.055 * u], [0, 0.002, 0.055 * u]], 0.0155 * u, { seg: L(lod, 7, 5), steps: 1, cap: lod === 0 }), W.sinew(), { color: WAR.sinew });
-    // the thorn: a curved spike of bone from the riser's back (away from the archer), raking forward and up
-    B.add(sweep(K, [[0, -0.012, 0.02], [0, -0.04, 0.05], [0, -0.058, 0.1]].map((p) => p.map((v) => v * u)), [0.008 * u, 0.0006], { seg: L(lod, 5, 3), steps: L(lod, 5, 2), cap: false }), W.bone(), { color: WAR.bone });
+    // the handle: a narrow grip wrapped in dark hide, a small shelf of horn above the hand for the arrow, and a binding
+    // of dark cord at each end of it, where the limbs' fades begin
+    B.add(sweep(K, [[0, 0, -0.05 * u], [0, 0.001, 0.05 * u]], 0.0105 * u, { seg: L(lod, 7, 5), steps: 1, cap: lod === 0 }), W.leather(), { color: WAR.leather });
+    if (lod === 0) B.add(sweep(K, [[0.004 * u, -0.004 * u, 0.05 * u], [0.012 * u, -0.002 * u, 0.056 * u], [0.004 * u, 0.004 * u, 0.064 * u]], [0.0045 * u, 0.002 * u], { seg: 4, steps: 2, cap: true }), W.horn(), { color: WAR.hornHi });
+    if (lod === 0) for (const sd of [1, -1]) { const z = sd * 0.062 * u, c = cl(z / h);
+      B.add(sweep(K, [[0, c[1], z - 0.0024 * u], [0, c[1], z + 0.0024 * u]], 0.0118 * u, { seg: 5, steps: 1, cap: false }), W.sinew(), { color: WAR.horn }); }
+    // ([archer10] the Court's hand on it, at the close view; at the game's zoom it is still a slender bar) along each
+    // limb's belly one clean carved line of dark horn inlaid in the pale, from the fade to where the string meets the
+    // limb, tapering to a point. ([fig11] the turns of cord at the fades and the spiral round the grip, under the hand,
+    // gave their triangles to the limbs' recurves and the string's groove)
+    if (lod === 0) for (const sd of [1, -1]) {
+      const vp = []; for (let i = 0; i <= 9; i++) vp.push(off(sd * lerp(0.17, 0.74, i / 9), half(lerp(0.17, 0.74, i / 9)) + 0.0006 * u));
+      B.add(strip(K, vp, (t) => 0.0034 * u * (1 - 0.55 * t), { steps: 2, side: [1, 0, 0] }), W.horn(), { color: WAR.horn });
+    }
   }
-  // the tips: bone, carrying on the recurve's line past the nock (from above, a pale fleck at each end)
+  // the tips: a small overlay of bone over the last of each limb, a little proud of the horn, rounded off past the end
+  // along the recurve's line; the nock is cut in it where the string's loop sits (from above, a pale fleck at each end)
   for (const sd of [1, -1]) {
-    const tp = lp(sd * h), back = lp(sd * h * 0.94);
-    const d = [tp[0] - back[0], tp[1] - back[1], tp[2] - back[2]], dl = Math.hypot(...d) || 1, e = d.map((v) => v / dl), s = 0.05 * u;
-    B.add(sweep(K, [tp, [0, tp[1] + e[1] * s * 0.6, tp[2] + e[2] * s * 0.6], [0, tp[1] + e[1] * s - 0.006 * u, tp[2] + e[2] * s]], [0.0085 * u, 0.0012], { seg: L(lod, 5, 3, 3), steps: L(lod, 4, 2, 1), cap: false }), W.bone(), { color: WAR.bone });
+    const tt = L(lod, [0.925, 0.965, 1], [0.93, 1], [0.94, 1]), p = tt.map((t) => cl(sd * t)), e = p[p.length - 1].map((v, i) => v - p[p.length - 2][i]), el = Math.hypot(...e) || 1;
+    const end = p[p.length - 1].map((v, i) => v + e[i] / el * 0.009 * u), r = tt.map((t, i) => wid(t) * (i === 0 ? 1.04 : 1.2));
+    B.add(tube(K, [...p, end], [...r, wid(1) * 0.45], { seg: L(lod, 4, 3, 3), flat: 0.62, cap: lod === 0 ? 'end' : false }), W.bone(), { color: WAR.bone });
   }
   // the limbs bend with the draw: each limb's vertices follow its bone more the further out they are (the riser stays
   // in the hand)
   const lb = (o.limbs || ['limb_T', 'limb_B']).filter((x) => K.bones.some((y) => y.name === x));
   const V3 = K.THREE.Vector3, m = K.restWorld(bone), inv = m.clone().invert();
-  const bend = (z) => smooth((Math.abs(z) / h - 0.12) / 0.6);
-  const limbW = (x, y, z, rest) => { const q = new V3(x, y, z).applyMatrix4(inv), w = bend(q.z); return lb.length === 2 ? { [rest]: 1 - w + 0.0001, [q.z > 0 ? lb[0] : lb[1]]: w } : { [rest]: 1 }; };
+  const limbW = (x, y, z, rest) => { const q = new V3(x, y, z).applyMatrix4(inv), w = bend(Math.abs(q.z) / h); return lb.length === 2 ? { [rest]: 1 - w + 0.0001, [q.z > 0 ? lb[0] : lb[1]]: w } : { [rest]: 1 }; };
   if (lb.length === 2) B.skin({ K, bone }, (i, x, y, z) => limbW(x, y, z, bone), { label: LAB('warBow') });
   else B.flush({ bone, label: LAB('warBow') });
-  // the string: from each tip along the recurve's belly to the groove, then straight to the nock (the string bone)
-  const top = lp(h), bot = lp(-h), gT = lp(grooveT * h), gB = lp(-grooveT * h);
-  gT[1] = gB[1] = brace;
-  const strB = o.string === undefined ? 'string' : o.string;
-  const sg = sweep(K, [top, gT, nock, gB, bot], 0.0024 * u, { seg: 3, steps: 4, cap: false, tension: 0 });
+  // the string: its loop round each tip in the nock, along the belly's groove to where it leaves the limb at rest, then
+  // straight to the nock point (the string bone). Each point on it is the limb's from the nock in the tip down to where
+  // the string leaves the belly at the full draw (tF); nearer the grip it is shared between the limb and the string
+  // bone by its distance along the string from that point, so as the string comes back it lifts off the belly from tF
+  // toward the tip in a straight line, and the contact shortens as the limbs flex
+  const strB = o.string === undefined ? 'string' : o.string, sp = [], st = [];
+  for (const sd of [1, -1]) {
+    const t0 = leave(nock, sd, false), tF = Math.max(t0, leave(drawn, sd, true)), n = L(lod, 4, 1, 1), run = [];
+    for (let i = 0; i <= n; i++) { const t = lerp(T_SEAT, t0, i / n); run.push([belly(sd * t), t]); }
+    // seated: the string ends sunk into the overlay's nock, a hair past the seat, so it is seen to go into the tip
+    run.unshift([belly(sd * (T_SEAT + 0.012), -rS * 1.6), T_SEAT + 0.012]);
+    const side = { tF, pF: belly(sd * tF), run };
+    if (sd > 0) { for (const [p, t] of run) { sp.push(p); st.push([t, side]); } sp.push(nock); st.push([0, side]); }
+    else for (const [p, t] of run.reverse()) { sp.push(p); st.push([t, side]); }
+  }
+  const sg = tube(K, sp, sp.map(() => rS), { seg: 3, cap: false });
   paintVC(K, sg, 0xf4efe2);
   if (strB && K.bones.some((x) => x.name === strB)) {
+    // each vertex by its ring (seg + 1 vertices a ring): the ring's own point on the string and which side it is on
+    const R = 4, dist3 = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
+    const ringW = sp.map((p, k) => {
+      const [t, sd] = st[k], rest = new V3(...p).applyMatrix4(m), lw = limbW(rest.x, rest.y, rest.z, bone);
+      if (p === nock) return { [strB]: 1 };
+      if (t >= sd.tF) return lw;
+      const a = clamp(dist3(p, sd.pF) / (dist3(nock, sd.pF) || 1)), out = {};
+      for (const k2 in lw) out[k2] = lw[k2] * (1 - a); out[strB] = (out[strB] || 0) + a; return out;
+    });
     sg.applyMatrix4(m);
-    const gw = [new V3(...gT).applyMatrix4(m), new V3(...gB).applyMatrix4(m)], nw = new V3(...nock).applyMatrix4(m);
-    K.skin(sg, W.string(), (i, x, y, z) => {
-      const p = new V3(x, y, z), dd = Math.min(p.distanceTo(gw[0]), p.distanceTo(gw[1])), dn = p.distanceTo(nw), w = dd / (dd + dn + 1e-6);
-      const q = p.clone().applyMatrix4(inv), r = limbW(x, y, z, bone);
-      // (past the groove the string is the limb's: it goes wherever the limb's tip goes)
-      const out = {}; for (const k in r) out[k] = r[k] * (1 - w); out[strB] = (out[strB] || 0) + w; if (Math.abs(q.z) > grooveT * h) { for (const k in out) out[k] = 0; Object.assign(out, limbW(x, y, z, bone)); }
-      return out;
-    }, { label: LAB('warBow') });
+    K.skin(sg, W.string(), (i) => ringW[Math.floor(i / R)], { label: LAB('warBow') });
   } else K.mesh(sg, W.string(), { bone, label: LAB('warBow') });
-  return { sockets: { nock, top, bottom: bot } };
+  return { sockets: { nock, top: cl(1), bottom: cl(-1) } };
+}
+
+// a tube with a ring at each point it is given (unlike sweep, which resamples its curve by length into `steps` pieces):
+// pts, rad [per point], o: { seg, flat (squash through the up direction), up, cap (true, or 'end': the last end only) }
+function tube(K, pts, rad, o = {}) {
+  const T = K.THREE, seg = o.seg || 5, fy = 1 - (o.flat || 0), up = o.up || [0, 1, 0], pos = [], nor = [], uv = [], idx = [];
+  const sub = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]], cr = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]], nz = (a) => { const l = Math.hypot(...a) || 1; return a.map((x) => x / l); };
+  let len = 0, pB = null;
+  pts.forEach((P, i) => {
+    const Tn = nz(sub(pts[Math.min(pts.length - 1, i + 1)], pts[Math.max(0, i - 1)]));
+    let Bv = cr(Tn, up); if (Math.hypot(...Bv) < 1e-4) Bv = pB || cr(Tn, [1, 0, 0]); Bv = nz(Bv); if (pB && Bv[0] * pB[0] + Bv[1] * pB[1] + Bv[2] * pB[2] < 0) Bv = Bv.map((x) => -x); pB = Bv;
+    const N = nz(cr(Bv, Tn)), r = rad[i]; if (i) len += Math.hypot(...sub(P, pts[i - 1]));
+    for (let k = 0; k <= seg; k++) { const a = k / seg * TAU, c = Math.cos(a), s = Math.sin(a);
+      pos.push(P[0] + (Bv[0] * c + N[0] * s * fy) * r, P[1] + (Bv[1] * c + N[1] * s * fy) * r, P[2] + (Bv[2] * c + N[2] * s * fy) * r);
+      const n = nz([Bv[0] * c + N[0] * s / fy, Bv[1] * c + N[1] * s / fy, Bv[2] * c + N[2] * s / fy]); nor.push(...n); uv.push(k / seg, len); }
+  });
+  const Wd = seg + 1;
+  for (let i = 0; i + 1 < pts.length; i++) for (let k = 0; k < seg; k++) { const a = i * Wd + k, b = a + 1, c = a + Wd, d = c + 1; idx.push(a, c, b, b, c, d); }
+  if (o.cap) for (const end of o.cap === 'end' ? [1] : [0, 1]) {
+    const i = end ? pts.length - 1 : 0, P = pts[i], Tn = nz(end ? sub(P, pts[i - 1]) : sub(pts[0], pts[1])), st = pos.length / 3;
+    for (let k = 0; k <= seg; k++) { const j = (i * Wd + k) * 3; pos.push(pos[j], pos[j + 1], pos[j + 2]); nor.push(...Tn); uv.push(0.5, 0.5); }
+    pos.push(...P); nor.push(...Tn); uv.push(0.5, 0.5);
+    const c = st + Wd; for (let k = 0; k < seg; k++) end ? idx.push(c, st + k, st + k + 1) : idx.push(c, st + k + 1, st + k);
+  }
+  const g = new T.BufferGeometry();
+  g.setAttribute('position', new T.Float32BufferAttribute(pos, 3)); g.setAttribute('normal', new T.Float32BufferAttribute(nor, 3)); g.setAttribute('uv', new T.Float32BufferAttribute(uv, 2)); g.setIndex(idx);
+  return g;
 }
 
 // warArrow(K, { bone, length }): a long war arrow along +z from the nock: a dark shaft, a barbed head of black horn with a
@@ -138,7 +218,7 @@ export function warArrow(K, o = {}) {
   B.flush({ bone: o.bone || 'arrow', label: LAB('warArrow') });
 }
 
-// warQuiver(K, { bone ('pack'), pos, rot, length, arrows }): a long quiver of black hide over a horn frame, slung high,
+// warQuiver(K, { bone ('pack'), pos, rot, length, arrows, out (how far the shafts stand above the mouth, 0.05) }): a long quiver of black hide over a horn frame, slung high,
 // a fan of black-fletched arrows standing well out of it (from above, a spray of dark feathers over the shoulder).
 export function warQuiver(K, o = {}) {
   const lod = K.lod | 0, W = warMats(K), len = o.length || 0.3, r = o.r || 0.03, B = new Batch(K);
@@ -150,7 +230,7 @@ export function warQuiver(K, o = {}) {
   // (LOD 0: the close view shows a full quiver, every shaft fletched)
   const n = L(lod, Math.min(9, o.arrows || 7), 2, 2);
   for (let i = 0; i < n; i++) {
-    const a = i / n * TAU + 0.4, x = Math.cos(a) * r * 0.55, z = Math.sin(a) * r * 0.55, top = len + 0.05 + (i % 3) * 0.012, lean = 1.25;
+    const a = i / n * TAU + 0.4, x = Math.cos(a) * r * 0.55, z = Math.sin(a) * r * 0.55, top = len + (o.out ?? 0.05) + (i % 3) * 0.012, lean = 1.25;
     B.add(sweep(K, [[x, len * 0.5, z], [x * lean, top, z * lean]], 0.0038, { seg: 3, steps: 1, cap: false }), W.horn(), { color: 0x3a3026 });
     if (lod < 2) for (let k = 0; k < (lod ? 1 : 2); k++) B.add(strip(K, [[x * lean, top - 0.085, z * lean], [x * lean * 1.02, top + 0.004, z * lean * 1.02]], (t) => 0.012 * (0.4 + 0.6 * Math.sin(t * PI * 0.8 + 0.3)), { steps: 1, side: [Math.cos(a + k * 1.6), 0, Math.sin(a + k * 1.6)] }), W.plume(), { color: WAR.fletch });
   }

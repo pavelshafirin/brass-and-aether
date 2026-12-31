@@ -418,6 +418,10 @@ export function makeMuster(ctx, rigs, data) {
   function show(sel, now = 0, camera = null) {
     if (sel !== shown) { shown = sel; const k = shownId();
       for (const h of Object.values(homes)) if (h.own && h.inst) { h.inst.hidden = h.id !== k; if (h.shared) continue; if (h.id === k) rigs.need0('m:' + h.id); else rigs.drop0('m:' + h.id); }
+      // (the set piece standing on the kind's place, the Town Hall on the square, the airship shed on the airfield, is
+      // put away while the kind is shown there, and back when it is not: city.js pieces, layout.js ANCHORS piece)
+      const pcs = (ctx.city && ctx.city.pieces) || {}, own = k && homes[k] && homes[k].own && homes[k].anchor && homes[k].anchor.piece;
+      for (const [id, inst] of Object.entries(pcs)) if (inst) inst.hidden = id === own;
       if (!k) { clearCone(); if (stages.key) stages.key(null); } }
     const h = shown && homes[shownId()]; if (!h || !h.inst || !camera) { fadeBack(now); return; }
     // the sway, and an action every eleven seconds (a flyer keeps its flying clip between)

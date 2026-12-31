@@ -190,12 +190,15 @@ if (U.oracle.thornwall && U.oracle.thornwall.radius) {
     }
     const before = us.map((u) => [u.x - 32 * T, u.y - 30 * T]);
     const f = raise(g, 32, 30, 0);
+    // they are shoved out over a third of a second (the knock-back's slide, knock_step), never a jump
+    let step = 0, pv = us.map((u) => [u.x, u.y]);
+    for (let t = 0; t < 12; t++) { g.step(); us.forEach((u, i) => { step = Math.max(step, Math.hypot(u.x - pv[i][0], u.y - pv[i][1])); pv[i] = [u.x, u.y]; }); }
     const deep = inside(g, us);
     let same = 0;
     us.forEach((u, i) => { const [bx, by] = before[i]; if ((u.x - f.x) * bx + (u.y - f.y) * by > 0) same++; });
     run(g, 1);
-    check("pushout", !!f && deep <= 0.01 && same === us.length && inside(g, us) <= 1,
-          `12 units (6 ours, 6 enemies) where it rose: all out at once (deepest ${deep.toFixed(1)} px), ${same}/12 on their own side; no "Can't raise"`);
+    check("pushout", !!f && deep <= 0.01 && same === us.length && inside(g, us) <= 1 && step <= 14,
+          `12 units (6 ours, 6 enemies) where it rose: all out in 0.4 s (deepest ${deep.toFixed(1)} px), sliding (biggest step a tick ${step.toFixed(1)} px), ${same}/12 on their own side; no "Can't raise"`);
   };
   SCENES.massive = () => {
     // a Behemoth, a Landship and a landed Dragon walk into an enemy field and break it; an airborne Dragon flies over
@@ -233,6 +236,7 @@ if (U.oracle.thornwall && U.oracle.thornwall.radius) {
     const g2 = arena([[32, 20, 10, 20]]);         // rock east of x = 32: the field half on it
     const r = spawn(g2, "rifleman", 1, 31.4, 30);
     const f2 = raise(g2, 32, 30, 0);
+    for (let t = 0; t < 12; t++) g2.step();          // (shoved out over a third of a second)
     check("ground", !f1 && !!f2 && g2.pos_free(r.x, r.y) && inside(g2, [r]) <= 0.01,
           `on rock: ${f1 ? "RAISED" : "refused"}; half on rock: ${f2 ? "raised" : "REFUSED"}, the Rifleman standing there put at (${(r.x / T).toFixed(1)}, ${(r.y / T).toFixed(1)}) on open ground`);
   };

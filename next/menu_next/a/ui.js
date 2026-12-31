@@ -31,7 +31,7 @@ const COLOR_NAMES = ['Red', 'Blue', 'Green', 'Yellow', 'Purple', 'Teal'];
 
 export function makeUI(api) {
   const store = (() => { try { return JSON.parse(localStorage.getItem('ba_menu_next') || '{}'); } catch (e) { return {}; } })();
-  const S = Object.assign({ side: 'concord', name: 'Commander', music: true, vol: { sfx: 0.6, ui: 0.6, music: 0.5 }, view: '3d', q: 'high', light: 'auto', bars: 'enemy', lock: true,
+  const S = Object.assign({ side: 'concord', name: 'Commander', music: true, vol: { sfx: 0.6, ui: 0.6, music: 0.5 }, view: '3d', q: 'high', light: 'auto', bars: 'enemy', lock: false,
     motion: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'reduced' : 'full', map: 'CF', hc: 0, myColor: null,
     seats: [{ ai: true, name: 'Automaton I', faction: 'court', level: 'normal', team: null, color: null }], mission: 'CX', diff: 'normal', ally: 'ai', allyColor: null, lessons: 0,
     codexTab: 'concord', codexSub: 'units', codexSel: 'walker', codexFold: false }, store);
@@ -39,12 +39,14 @@ export function makeUI(api) {
   if (!['units', 'buildings', 'research'].includes(S.codexSub)) S.codexSub = 'units';
   // the settings the game shares, read from its keys (they win over the menu's own copy)
   const LS = { get: (k) => { try { return localStorage.getItem(k); } catch (e) { return null; } }, set: (k, v) => { try { localStorage.setItem(k, v); } catch (e) { } } };
+  // (the lock option was once saved as on by this menu itself: it is put back to off once, as game.js does; see LOCK there)
+  if (LS.get('ba_lock_v2') !== '1') { LS.set('ba_lock', '0'); LS.set('ba_lock_v2', '1'); }
   { const n = LS.get('ba_name'), v = LS.get(VIEW_KEY), l = LS.get('ba.light'), b = LS.get('ba.hpbars'), k = LS.get('ba_lock'), m = LS.get('ba_music');
     if (n && n.trim()) S.name = n.trim().slice(0, 20);
     S.view = v === 'oblique' || v === 'topdown' ? v : '3d';
     if (['auto', 'full', 'simple', 'off'].includes(l)) S.light = l;
     if (b) S.bars = b === 'all' || b === 'sel' ? b : 'enemy';      // (the old default 'hurt' is the new default)
-    if (k) S.lock = k !== '0';
+    if (k) S.lock = k === '1';                                     // (off unless chosen, as the game reads it: game.js LOCK)
     if (m) S.music = m !== '0';
     S.vol = Object.assign({}, S.vol);
     for (const [bus, key] of Object.entries(GAME_KEYS.vol)) { const x = parseFloat(LS.get(key)); if (!isNaN(x)) S.vol[bus] = Math.min(1, Math.max(0, x)); } }
@@ -75,15 +77,15 @@ export function makeUI(api) {
   // The Codex's card (the kind's numbers) stands in the list's own panel, under the list, never over the scene: the
   // kind on show is framed in the whole part of the window between the column and that panel, so nothing of the
   // interface can come in front of it at any window size or with any length of text (owner's note 50: the card over
-  // the subject). It folds to its name line with one click or the I key, and stays as it was left.
-  const CARD = `<section class="codexcard empty" aria-live="polite"><button class="cfold" title="Show or hide the details (I)" aria-label="Show or hide the details"><svg viewBox="0 0 12 12" aria-hidden="true"><path d="M2 4.5l4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.5"/></svg></button><div class="cb"></div></section>`;
+  // the subject). It folds to its name line with one click or the F key (left-hand keys only: owner's note 123), and stays as it was left.
+  const CARD = `<section class="codexcard empty" aria-live="polite"><button class="cfold" title="Show or hide the details (F)" aria-label="Show or hide the details"><svg viewBox="0 0 12 12" aria-hidden="true"><path d="M2 4.5l4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.5"/></svg></button><div class="cb"></div></section>`;
   ui.innerHTML = `
   <nav class="rail" aria-label="Menu">
     <button class="mark" data-go="home" title="Brass &amp; Aether"><span>Brass</span> <i>&amp;</i> <span>Aether</span></button>
     <div class="items">${ORDER.map((p, i) => `<button class="item ${p === 'skirmish' ? 'first' : ''}" data-go="${p}" aria-current="false" title="${LABEL[p]} (${i + 1})"><span>${LABEL[p]}</span></button>`).join('')}</div>
     <div class="railfoot">
       <label class="who"><span class="lbl">Commander</span><input class="nm" maxlength="20" spellcheck="false" aria-label="Commander name"></label>
-      <button class="mus" aria-pressed="true" title="Music on or off (M)"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M7 15.5a2.5 2.5 0 1 1-2.5-2.5H7V3l10-1.5v11a2.5 2.5 0 1 1-2.5-2.5H17" fill="none" stroke="currentColor" stroke-width="1.6"/></svg><span>Music</span></button>
+      <button class="mus" aria-pressed="true" title="Music on or off (V)"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M7 15.5a2.5 2.5 0 1 1-2.5-2.5H7V3l10-1.5v11a2.5 2.5 0 1 1-2.5-2.5H17" fill="none" stroke="currentColor" stroke-width="1.6"/></svg><span>Music</span></button>
     </div>
   </nav>
   ${ORDER.map((p) => `<aside class="panel ${p} ${SIZE[p]}" data-page="${p}" aria-label="${TITLE[p]}"><header class="ph"><h2>${TITLE[p]}</h2><button class="back" data-go="home" title="Close (Esc)" aria-label="Close">✕</button></header><div class="pb"></div>${p === 'codex' ? CARD : ''}<footer class="pf"></footer></aside>`).join('')}
@@ -93,7 +95,9 @@ export function makeUI(api) {
 
   // ---------------------------------------------------------------- the column: name and music
   // (S.side is the faction last chosen in a lobby: the places behind the panels follow it; the home view does not)
-  function setSide(s, quiet) { S.side = s; save(); document.body.dataset.side = s; if (!quiet) api.setSide(s); }
+  // (the Codex follows the allegiance: a Court player opening it found the Concord's Steam Walker standing in the Court's
+  // dais glade; the other faction is a tab away)
+  function setSide(s, quiet) { if (S.side !== s && S.codexTab !== 'basics') S.codexTab = s; S.side = s; save(); document.body.dataset.side = s; if (!quiet) api.setSide(s); }
   const mus = $('.mus', ui); const setMus = () => { mus.setAttribute('aria-pressed', String(S.music)); mus.querySelector('span').textContent = S.music ? 'Music' : 'Muted'; };
   mus.onclick = () => { S.music = !S.music; save(); setMus(); };
   // (the Codex's card folded or open, as the player left it)
@@ -173,8 +177,8 @@ export function makeUI(api) {
     if (e.key === 'Escape') { if (!$('.modal', ui).hidden) { closeModal(); return; } if (typing) { e.target.blur(); return; } if (page !== 'home') go('home'); return; }
     if (typing || e.ctrlKey || e.metaKey || e.altKey) return;
     if (/^[1-6]$/.test(e.key) && !e.target.closest('.seat')) { go(ORDER[+e.key - 1]); return; }
-    if (e.key === 'm' || e.key === 'M') { mus.click(); return; }
-    if (page === 'codex' && (e.key === 'i' || e.key === 'I')) { $('.cfold', cardEl).click(); return; }
+    if (e.key === 'v' || e.key === 'V') { mus.click(); return; }
+    if (page === 'codex' && (e.key === 'f' || e.key === 'F')) { $('.cfold', cardEl).click(); return; }
     if (page === 'home' && (e.key === 'ArrowDown' || e.key === 'ArrowUp')) { const bs = $$('.rail .item', ui), i = bs.indexOf(document.activeElement); bs[(i + (e.key === 'ArrowDown' ? 1 : bs.length - 1) + (i < 0 ? 1 : 0)) % bs.length].focus(); e.preventDefault(); }
     if (page === 'codex' && (e.key === 'ArrowDown' || e.key === 'ArrowUp')) { const rs = $$('.panel.codex .entry', ui), i = rs.findIndex((r) => r.classList.contains('on')); const n = rs[Math.max(0, Math.min(rs.length - 1, i + (e.key === 'ArrowDown' ? 1 : -1)))]; if (n) { n.click(); n.focus(); } e.preventDefault(); }
     if (page === 'codex' && e.shiftKey && (e.key === 'ArrowLeft' || e.key === 'ArrowRight') && S.codexTab !== 'basics') { const ts = ['units', 'buildings', 'research'], i = ts.indexOf(S.codexSub); S.codexSub = ts[(i + (e.key === 'ArrowRight' ? 1 : 2)) % 3]; save(); renderPage('codex'); e.preventDefault(); }
@@ -336,7 +340,7 @@ export function makeUI(api) {
         + `<h4>Battle</h4>` + field('View', seg('view', [['3d', '3D'], ['oblique', 'Oblique 2D'], ['topdown', 'Top-down 2D']], S.view))
         + field('Lighting', seg('light', [['auto', 'Auto'], ['full', 'Full'], ['simple', 'Simple'], ['off', 'Off']], S.light))
         + field('Health bars', seg('bars', [['enemy', 'Enemies always, mine when hurt'], ['all', 'All always'], ['sel', 'Only when hurt or selected']], S.bars))
-        + `<div class="field two"><label class="tog"><input type="checkbox" class="lock" ${S.lock ? 'checked' : ''}><span>Keep the cursor inside the game</span></label><button class="ghost full">Fullscreen</button></div>`
+        + `<div class="field two"><label class="tog" title="On: the pointer cannot leave the game, so the view scrolls at every edge, even beside a second screen; the game then draws the pointer itself, and it can lag behind your hand a little, more in a big battle. Off (recommended): your system's own pointer, which never lags; play in Fullscreen and the screen's edges scroll the view."><input type="checkbox" class="lock" ${S.lock ? 'checked' : ''}><span>Keep the cursor inside the game (the game then draws the pointer, which can lag; recommended: off, with Fullscreen)</span></label><button class="ghost full">Fullscreen</button></div>`
         + '</div><div class="scol">' + `<h4>Sound</h4>` + [['sfx', 'Effects'], ['ui', 'Voices and alerts'], ['music', 'Music']].map(([k, l]) => `<label class="slide"><span>${l}</span><input type="range" min="0" max="1" step="0.05" value="${v[k]}" data-vol="${k}"><output>${Math.round(v[k] * 100)}</output></label>`).join('')
         + `<label class="tog"><input type="checkbox" class="mon" ${S.music ? 'checked' : ''}><span>Music on</span></label>`
         + `<h4>Menu</h4>` + field('Camera', seg('motion', [['full', 'Travels'], ['reduced', 'Cuts']], S.motion))
@@ -351,7 +355,7 @@ export function makeUI(api) {
       $('.lock', el).onchange = (e) => { S.lock = e.target.checked; save(); }; $('.mon', el).onchange = (e) => { S.music = e.target.checked; save(); setMus(); };
       $('.full', el).onclick = () => { if (document.fullscreenElement) document.exitFullscreen(); else document.documentElement.requestFullscreen().catch(() => toast('Fullscreen was blocked by the browser.')); };
       $$('[data-vol]', el).forEach((r) => r.oninput = () => { S.vol[r.dataset.vol] = +r.value; r.nextElementSibling.textContent = Math.round(r.value * 100); save(); });
-      $('.reset', el).onclick = () => { Object.assign(S, { view: '3d', light: 'auto', bars: 'enemy', lock: true, vol: { sfx: 0.6, ui: 0.6, music: 0.5 }, music: true }); save(); saveView(); setMus(); renderPage('settings'); };
+      $('.reset', el).onclick = () => { Object.assign(S, { view: '3d', light: 'auto', bars: 'enemy', lock: false, vol: { sfx: 0.6, ui: 0.6, music: 0.5 }, music: true }); save(); saveView(); setMus(); renderPage('settings'); };
     }
     pb.scrollTop = keep;
   }

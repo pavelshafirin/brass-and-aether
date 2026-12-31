@@ -41,7 +41,7 @@ async function run(size) {
     if (only.includes("minimap")) {
       // for each order: the same world point ordered on the main view and on the minimap leaves the same record
       // (queue kinds, the page's patrol note); Shift-queued orders on the minimap queue like the main view's
-      for (const [name, key, btn] of [["move", null, 2], ["amove", "a", 0], ["patrol", "p", 0]]) {
+      for (const [name, key, btn] of [["move", null, 2], ["amove", "a", 0], ["patrol", "e", 0]]) {
         const res = {};
         for (const where of ["main", "mini"]) {
           await selMine(); await b.wait(500);
@@ -94,7 +94,7 @@ async function run(size) {
       await selMine(); await b.wait(300); await b.key("a"); await b.wait(150); await b.click(640, 340, 0); await b.wait(300);
       say((await orders()).mode == null, tag("a plain click issues one order and disarms"));
       // patrol and an area ability: patrol by key with Shift
-      await selMine(); await b.wait(300); await shiftDown(); await b.key("p"); await b.wait(150);
+      await selMine(); await b.wait(300); await shiftDown(); await b.key("e"); await b.wait(150);
       await b.click(600, 320, 0); await b.wait(200); await shiftUp(); await b.wait(300);
       say((await orders()).mode == null, tag("patrol disarms when Shift is let go"));
       // building placements: engineers, B, the first building, three placements with Shift, release

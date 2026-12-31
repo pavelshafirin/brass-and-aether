@@ -25,7 +25,7 @@
 // right-triangulated irregular network (simplify() below) keeps every node whose dropping would move the surface by
 // more than GROUND_ERR, and cliffs, ramps and banks keep their full grid, while open ground is a few large
 // triangles. Meshes of 64 x 64 nodes (frustum-culled by three.js).
-import { makeBloom } from './bloom.js';
+import { makeBloom, bloomUniforms, BLOOM_FS_PARS, BLOOM_FS, BLOOM_FS_NORMAL, BLOOM_FS_EMIT } from './bloom.js';
 import * as THREE from 'three';
 import { groundLayers, macroTex, waterNormals, TILE_SPAN } from './textures.js';
 import { buildBridge, dress } from './props.js';
@@ -45,15 +45,15 @@ const GROUND_FS_PARS = `
 precision highp sampler2DArray;
 uniform sampler2DArray tAlb, tNrm;
 uniform sampler2D tMacro, tOver, tBloom, tVein, tWear, tGCol, tGMat, tGNrm, tGCliff, tNight; uniform float uNightGlow;
-uniform vec3 uBloomMoss, uBloomVein; uniform float uVeinK, uThaw;
 uniform vec4 overRect;
 uniform vec2 mapSize;
-uniform float uNight, uTime, uSpan, uDetail, uPatchK, uWearK, uVeinN, uDetBand;   // ([smooth: n-prof] uDetBand)
+uniform float uNight, uTime, uSpan, uDetail, uPatchK, uWearK, uDetBand;   // ([smooth: n-prof] uDetBand)
 uniform vec4 uCliff, uRamp; uniform vec3 uLipCol, uLedgeCol;
 uniform vec3 uPatchCol, uWearCol;
+uniform vec4 uRelic[4]; uniform float uRelicN;
 varying vec2 vG; varying vec3 vWP;
 vec4 vMat; vec3 vWN; float vAO;
-vec3 gNw; float gBloom; float gVein; float gFr = 0.0; float gFlw = 0.0; float gPud = 0.0; float gHeat = 0.0;
+vec3 gNw; float gBloom; float gVein; float gFr = 0.0; float gFlw = 0.0; float gPud = 0.0; float gHeat = 0.0;${BLOOM_FS_PARS}
 vec4 layer(vec2 uv0, vec2 uv1, float k, float L) {
   return mix(texture(tAlb, vec3(uv0, L)), texture(tAlb, vec3(uv1, L)), k);
 }`;
@@ -194,114 +194,46 @@ const GROUND_FS_MAP = `
       jn *= smoothstep(0.25, 0.6, texture2D(tMacro, vWP.xz * 1.9 + 0.4).g);
       base *= mix(1.0, (1.0 - jn * 0.3) * (0.86 + 0.28 * fl), road);
     } }
-  // the Court's Bloom (view3d/bloom.js): veins that run out from the buildings that spread it, thick at the building
-  // and tapering outward, with clumps of moss along them and a soft tint of living ground under them, strongest
-  // deep inside the patch. Its presence is eased tile by tile: the veins show from a low presence, the tint and moss
-  // from a high one, so a patch grows veins first and recedes the same way. (The veins were contour lines of a noise:
-  // small closed loops all over a base, a contour map.)
-  vec2 bt = texture2D(tBloom, vWP.xz / mapSize).rg;
-  vec3 bvn = texture2D(tVein, vWP.xz / mapSize).rgb;
-  float sideK = 1.0 - wt.z * 0.7;
-  // [n-fx] The edge (the owner: "the edge of bloom is unclear"; and before, "no coloured edge, subtle"). A player must
-  // see at a glance where the Bloom ends, since the Court builds only on it. So the edge is one line, where the eased
-  // presence crosses a half (on the tiles' edges: the presence is one texel a tile), broken by a middle and a fine
-  // noise into a ragged, natural border a fifth of a tile either way, and drawn crisp (a pixel or two wide at any zoom,
-  // fwidth) rather than as the long soft fade it was. Inside, the ground changes material at once: darker, mossier,
-  // with the small flowers and fungi of a fringe just inside it and the veins thinning to fine tips at it; outside,
-  // the map's own ground untouched. No line of colour is drawn along it: the change of ground is the edge.
-  float eF = bt.r + (texture2D(tMacro, vWP.xz * 0.55 + 0.13).g - 0.5) * 0.26 + (texture2D(tMacro, vWP.xz * 2.4 + 0.71).r - 0.5) * 0.14;
-  float eW = clamp(fwidth(eF) * 0.8, 0.012, 0.12);
-  float gIn = smoothstep(0.5 - eW, 0.5 + eW, eF) * sideK;
-  // (how far in from the edge: 0 at it, 1 a half tile or more in; the fringe lives in the first part of it)
-  float eIn = smoothstep(0.5, 0.85, eF);
-  float pv = gIn;
-  gBloom = gIn;
-  // (the vein's edge broken by moss: a fine noise eats into it, so it is never a line of constant width; toward the
-  // edge it thins to a fine tip and ends there)
-  float vbrk = texture2D(tMacro, vWP.xz * 0.45).g;
-  gVein = smoothstep(0.22 + 0.3 * (1.0 - eIn), 0.7 + 0.12 * (1.0 - eIn), bvn.r * (0.6 + 0.8 * vbrk)) * gIn;
-  float by = dot(base, vec3(0.2126, 0.7152, 0.0722));
-  vec3 moss = mix(vec3(by), base, 1.25) * vec3(0.86, 1.04, 0.84) * (0.92 + alb.g * 0.16);
-  base = mix(base, max(moss, vec3(0.0)), clamp(gIn * (0.5 + 0.3 * bt.g) + bvn.g * pv * 0.2, 0.0, 0.8) * (1.0 - uThaw));
-  // (the theme's own living colour, in the halo of the veins and over the whole patch, a little more deep inside)
-  vec3 lv = uBloomMoss * (0.75 + 0.5 * alb.g);
-  base = mix(base, lv, clamp(bvn.g * pv * 0.35 + gIn * (0.3 + 0.16 * bt.g), 0.0, 0.55) * (1.0 - uThaw));
-  // (living ground is darker and softer than the open ground round it: the step in value is what the eye finds first)
-  base *= 1.0 - 0.14 * gIn * (1.0 - uThaw);
-  // the fringe: a band just inside the edge of fine moss cushions with small pale flowers and fungus caps in it
-  float frB = gIn * (1.0 - smoothstep(0.55, 0.72, eF));
-  float frS = smoothstep(0.62, 0.7, texture2D(tMacro, vWP.xz * 2.9 + 0.37).g) * frB;
-  base = mix(base, lv * 0.62, frB * 0.35 * (1.0 - uThaw));
-  // On snow the Bloom is life breaking through it: the snow thawed back to the Bloom's edge, baring warm brown earth
-  // with moss in drifts round the veins and small flowers in the moss; the melt line is the edge, ragged and crisp,
-  // with a little wet, greyer snow outside it and a few islands of old snow well inside. (It used to thin out toward
-  // the edge so the patch faded rather than ended: where the Bloom ended could not be told.) (Dark earth in hard-edged blobs read as tar spilled
-  // on the snow, near black at night; tinted into the snow as on the meadows, it read as murky green stains.)
-  float thaw = 0.0, thawM = 0.0;
-  if (uThaw > 0.0) {
-    float tn = texture2D(tMacro, vWP.xz / 3.7 + 0.29).g * 0.55 + texture2D(tMacro, vWP.xz / 1.1).r * 0.3 + texture2D(tMacro, vWP.xz * 0.6 + 0.17).b * 0.15;
-    // how far the thaw has got: deep in the patch and round the veins most, nothing at its edge
-    // [n-fx] (the thaw ends at the Bloom's edge, crisp: its melt line is the edge. A few islands of old snow are left
-    // inside, but only well in from the edge, so they never blur it; and a hand's width of wet, greyer snow outside it)
-    float isle = smoothstep(0.6, 0.7, texture2D(tMacro, vWP.xz / 4.3 + 0.61).g * 0.8 + texture2D(tMacro, vWP.xz / 1.2).r * 0.2) * smoothstep(0.75, 1.0, eF) * (1.0 - 0.6 * smoothstep(0.4, 1.0, bt.g)) * (1.0 - bvn.g);
-    thaw = gIn * (1.0 - isle * smoothstep(0.4, 0.6, tn)) * uThaw;
-    float wet = (1.0 - gIn) * smoothstep(0.32, 0.5, eF) * uThaw * sideK * 0.8;     // the wet snow round it
-    thawM = smoothstep(0.5, 0.66, texture2D(tMacro, vWP.xz / 1.3 + 0.37).g * 0.55 + texture2D(tMacro, vWP.xz * 2.3).r * 0.3 + bvn.g * 0.12 + bvn.r * 0.12) * (0.6 + 0.4 * texture2D(tMacro, vWP.xz * 4.1).g);
-    vec3 earth = vec3(0.17, 0.115, 0.075) * (0.75 + 0.5 * alb.g) * (0.8 + 0.4 * texture2D(tMacro, vWP.xz * 1.7).r);
-    // On the bare earth: last year's grass, flattened and bleached by the snow, in drifts of straw streaked along the
-    // way it lay; moss cushions in drifts and round the veins, dark green with lighter tips; meltwater standing in
-    // the hollows, dark and still; and flowers in small clusters, one kind to a cluster, big enough to see from the
-    // game's camera. (One brown with green halos round the veins read as a ploughed field from above.)
-    float straw = smoothstep(0.5, 0.64, texture2D(tMacro, vWP.xz / 6.0 + 0.11).r + (texture2D(tMacro, vWP.xz / 1.6 + 0.3).b - 0.5) * 0.4) * (1.0 - thawM);
-    vec3 strawC = vec3(0.34, 0.27, 0.15) * (0.65 + 0.7 * texture2D(tMacro, vec2(vWP.x * 0.9, vWP.z * 0.25) + 0.2).g);
-    thawM *= 0.5 + 0.5 * smoothstep(0.3, 0.62, texture2D(tMacro, vWP.xz * 0.7 + 0.13).g);   // (cushions, not a band along the vein)
-    vec3 mossC = mix(vec3(0.05, 0.08, 0.026), vec3(0.11, 0.15, 0.045), smoothstep(0.45, 0.75, texture2D(tMacro, vWP.xz * 0.45 + 0.6).g)) * (0.8 + 0.4 * alb.g);
-    float pud = smoothstep(0.64, 0.69, texture2D(tMacro, vWP.xz / 5.0 + 0.47).r * 0.85 + texture2D(tMacro, vWP.xz / 1.3).g * 0.15) * thaw * (1.0 - thawM) * (1.0 - straw * 0.6);
-    base = mix(base, base * vec3(0.7, 0.72, 0.74), wet * 0.75);
-    base = mix(base, mix(mix(earth, strawC, straw * 0.8), mossC, thawM), thaw);
-    base = mix(base, vec3(0.03, 0.036, 0.042), pud * 0.85);
-    gPud = pud;
-    // (the wet rim of the earth, darker for a hand's width, where the snow last lay)
-    base *= 1.0 - 0.18 * clamp(thaw * (1.0 - thaw) * 4.0, 0.0, 1.0) - 0.12 * frB * uThaw;
-    // flowers: snowdrop white, crocus lilac, celandine gold
-    float fd = smoothstep(0.42, 0.62, texture2D(tMacro, vWP.xz / 2.1 + 0.83).r + bvn.b * 0.3);
-    float fcl = smoothstep(0.6, 0.67, texture2D(tMacro, vWP.xz * 0.7 + 0.31).r), fsp = smoothstep(0.55, 0.64, texture2D(tMacro, vWP.xz * 1.3 + 0.7).g);
-    gFlw = fcl * fsp * thaw * fd * (1.0 - pud) * (1.0 - straw * 0.5);
-    float fk = fract(floor(vWP.x * 1.7 + 0.3) * 0.37 + floor(vWP.z * 1.7 + 0.6) * 0.61);
-    base = mix(base, fk < 0.4 ? vec3(0.93, 0.94, 0.9) : fk < 0.75 ? vec3(0.62, 0.42, 0.86) : vec3(0.98, 0.82, 0.2), gFlw);
+  // the Relic Engines' precincts (uRelic: x, z and outer radius in tiles; uRelicN how many): the old engine stands in a
+  // round court of flagstones laid in rings, worn and half grown over by the ground's own cover, a kerb of longer stones
+  // at its edge and a line of dark soil outside it. (The owner: "relic engines too dark / unnoticeable". The engine on
+  // its pad was a small dark thing on any ground from the game's camera, on snow most of all; the court gives the place
+  // the size of an objective in the ground's own light, by day and night alike, without a beacon over it.)
+  for (int i = 0; i < 4; i++) {
+    if (float(i) >= uRelicN) break;
+    vec2 d = vWP.xz - uRelic[i].xy; float R = uRelic[i].z, r = length(d);
+    if (r > R + 0.3 || r < 0.85) continue;
+    float edge = r + (texture2D(tMacro, vWP.xz / 1.1 + 0.7).g - 0.5) * 0.08;
+    float inside = 1.0 - smoothstep(R - 0.03, R + 0.03, edge);
+    float kerb = smoothstep(R - 0.46, R - 0.42, r);
+    // (courses 0.36 tiles deep; stones about 0.45 long, the kerb's 0.6; each course's joints offset from the last)
+    float cw = 0.36, ci = floor((r - 0.85) / cw), cf = fract((r - 0.85) / cw);
+    float n = max(8.0, floor(6.2832 * r / mix(0.45, 0.6, kerb)));
+    float sa = (atan(d.y, d.x) / 6.2832 + 0.5) * n + fract(sin(ci * 17.31 + float(i) * 3.7) * 4375.85), si = floor(sa), sf = fract(sa);
+    float h = fract(sin(dot(vec2(ci + kerb * 9.0, si), vec2(12.9898, 78.233))) * 43758.5453);
+    float jr = kerb > 0.5 ? min(R - r, r - (R - 0.44)) : min(cf, 1.0 - cf) * cw, ja = min(sf, 1.0 - sf) * 6.2832 * r / n;
+    float joint = 1.0 - smoothstep(0.01, 0.03, min(jr, ja));
+    // (the cover creeps in from the edge and in patches, less over the kerb; here and there a stone of it gone; weathered
+    // stone a little darker than the bare earth round buildings and taking some of the ground's own colour, so it reads
+    // as old paving in that country rather than a pale disc laid on it)
+    float gone = step(h, 0.12) * kerb;
+    float cov = smoothstep(0.48, 0.7, texture2D(tMacro, vWP.xz / 1.7 + 0.23).r + 0.3 * smoothstep(0.3, 1.0, r / R) - 0.2 * kerb + gone);
+    vec3 stone = vec3(0.17, 0.16, 0.145) * (0.7 + 0.55 * h) * (0.86 + 0.28 * mac.r) * mix(1.0, 0.8, kerb * step(0.6, h));
+    stone = mix(stone, base * 0.7, 0.2);
+    stone *= 1.0 - 0.65 * joint * (0.6 + 0.4 * texture2D(tMacro, vWP.xz * 1.3).g);
+    base = mix(base, stone, inside * (1.0 - cov));
+    base *= 1.0 - 0.4 * smoothstep(R - 0.02, R + 0.03, edge) * (1.0 - smoothstep(R + 0.05, R + 0.2, edge));
   }
-  float clump = smoothstep(0.25, 0.75, bvn.b) * gBloom * smoothstep(0.3, 0.6, texture2D(tMacro, vWP.xz / 2.3).g + alb.g * 0.3);
-  // (on thawed snow the clumps are the thaw's own moss, broken by a fine noise: one smooth green of the meadow's moss
-  // spread there read as a painted field)
-  clump *= mix(1.0, thaw * smoothstep(0.35, 0.6, texture2D(tMacro, vWP.xz * 2.3).r + 0.15), uThaw);
-  base = mix(base, mix(lv * 0.85, vec3(0.085, 0.13, 0.04) * (0.75 + 0.5 * alb.g), uThaw), clump * 0.75);
-  // (small flowers in the clumps: pale specks in a fine noise)
-  float fl = smoothstep(0.72, 0.8, texture2D(tMacro, vWP.xz * 0.9).r) * clump;
-  base = mix(base, mix(vec3(0.75, 0.72, 0.55), vec3(0.7, 0.5, 0.75), step(0.5, fract(vWP.x * 3.1 + vWP.z * 1.7))), fl * 0.7);
-  // [n-fx] (the fringe's specks: pale flowers and buff fungus caps, small and close set, in the band just inside the
-  // edge; they hold a little cool light at night: GROUND_FS_EMIT)
-  gFr = frS * (1.0 - gPud);
-  base = mix(base, mix(vec3(0.82, 0.8, 0.68), vec3(0.62, 0.5, 0.36), step(0.55, fract(floor(vWP.x * 5.0) * 0.37 + floor(vWP.z * 5.0) * 0.61))), gFr * 0.75);
-  // the vein: a dark, wet green, here and there grown over by the moss round it (one tone across: a lighter crown
-  // read as two thin lines, like a ski track, on snow); how strongly it shows is the theme's (uVeinK)
-  vec3 bvc = mix(uBloomVein, lv * 0.75, smoothstep(0.35, 0.75, vbrk) * 0.3) * (0.8 + 0.4 * alb.g);
-  // (on thawed ground a pale living root, lighter than the earth it runs over, so it shows by day and by night)
-  bvc = mix(bvc, mix(vec3(0.3, 0.27, 0.17), vec3(0.2, 0.3, 0.1), thawM) * (0.85 + 0.3 * alb.g), uThaw * thaw);
-  base = mix(base, bvc, gVein * uVeinK);
-  diffuseColor.rgb = base * mix(1.0, vAO, 0.9);`;
-const GROUND_FS_NORMAL = `
+${BLOOM_FS}`;
+const GROUND_FS_NORMAL = `${BLOOM_FS_NORMAL}
   normal = normalize((viewMatrix * vec4(normalize(mix(gNw, vec3(0.0, 1.0, 0.0), gPud)), 0.0)).xyz);`;
 const GROUND_FS_EMIT = `
-  totalEmissiveRadiance += vec3(0.45, 0.8, 0.4) * gVein * smoothstep(0.55, 1.0, texture2D(tVein, vWP.xz / mapSize).r) * (0.004 + uNight * uVeinN);
-  // [n-fx] (the fringe's flowers and caps at the Bloom's edge: a very faint cool glow at night, no line)
-  totalEmissiveRadiance += vec3(0.55, 0.85, 0.75) * gFr * uNight * 0.05;
+${BLOOM_FS_EMIT}
   // [n-fx] the pools of light that lamps, windows, forges, the Court's lanterns and glowing things and the aether vents
   // throw on the ground round them (nightglow.js; stored as square roots), falling on the ground's own colour, only as
   // it gets dark (uNight: none by day, some at dusk, full at night)
   { vec3 ngl = texture2D(tNight, vWP.xz / mapSize).rgb; ngl *= ngl * 2.0;
     totalEmissiveRadiance += diffuseColor.rgb * ngl * uNightGlow * smoothstep(0.2, 1.0, uNight); }
-  // (the thawed ground's flowers hold a little light at night, as the Court's blossom does)
-  totalEmissiveRadiance += vec3(0.9, 0.85, 0.7) * gFlw * uNight * 0.08;
   // the banks of lava lit by its heat, red and flickering slowly, more telling at night (gHeat: 0 away from lava)
   totalEmissiveRadiance += vec3(1.0, 0.3, 0.05) * gHeat * gHeat * gHeat * (0.06 + 0.22 * uNight) * (0.82 + 0.18 * sin(uTime * 0.6 + vWP.x * 0.45 + vWP.z * 0.3));`;
 // what overlay.js draws on the ground this frame (rings, lines, markers), laid over the lit ground: premultiplied
@@ -320,9 +252,6 @@ export function overlayUniforms() {
 const PATCH = { temperate: [0.24, [112, 96, 66]], autumn: [0.22, [116, 90, 60]], snow: [0.0, [150, 154, 164]], desert: [0.26, [176, 132, 92]], volcanic: [0.2, [70, 58, 52]] };
 // round buildings: how much of the worn layer shows, and the colour trodden in (snow: trampled, grey-blue snow)
 const WEAR = { snow: [0.25, [182, 190, 204]] };
-// the Bloom's moss and veins by theme: a living green that reads on each ground (on snow the moss of the thawed earth,
-// on ash and sand a stronger green than the meadows need)
-const BLOOM_C = { temperate: [0x3c6a24, 0x1e4a26], autumn: [0x56682a, 0x2a4a22], snow: [0x4a7032, 0x2f4a2a], desert: [0x667a2e, 0x2c5a22], volcanic: [0x3a5a22, 0x1c3a1a] };
 const CLIFF_LOOK = {
   temperate: { k: [5.5, 1.7, 0.0, 0.8], lip: 0x4a3a26, ledge: 0x6a7a3a },
   autumn: { k: [5.5, 1.7, 0.0, 0.8], lip: 0x4e3622, ledge: 0x8a6a34 },
@@ -334,24 +263,21 @@ const CLIFF_LOOK = {
 // 4 packed sand),
 // how much of the ground's cover keeps the crown]
 const RAMP_LOOK = { temperate: [0.3, 0.07, 0, 0.6], autumn: [0.3, 0.07, 0, 0.5], snow: [0.3, 0.08, 1, 0.8], desert: [0.3, 0.09, 4, 0.0], volcanic: [0.3, 0.06, 3, 0.0] };
+// the outer radius of a Relic Engine's court of flagstones, tiles (its pad, the model's, is 0.93)
+const RELIC_COURT = 2.35;
 function groundMaterial(theme, shared) {
   const L = groundLayers(theme, 1);
   const m = new THREE.MeshStandardMaterial({ roughness: 0.93, metalness: 0 });
   const PK = PATCH[theme] || PATCH.temperate, WK = WEAR[theme] || [1, PK[1]];
   const U = { tAlb: { value: L.alb }, tNrm: { value: L.nrm }, tMacro: { value: macroTex() }, uSpan: { value: TILE_SPAN }, uDetail: { value: 1 }, uDetBand: { value: 0.65 },
     uPatchK: { value: PK[0] }, uPatchCol: { value: new THREE.Color(PK[1][0] / 255, PK[1][1] / 255, PK[1][2] / 255) },
-    // (the Bloom's veins glow at night: half as much on snow, where they stood out over the pale ground like a contour map)
-    uVeinN: { value: theme === 'snow' ? 0.03 : theme === 'volcanic' ? 0.015 : 0.045 },
-    // (how strongly the Bloom's veins show over the moss: on dark volcanic ground any green reads lighter than the ground)
-    uVeinK: { value: theme === 'volcanic' ? 0.72 : theme === 'desert' ? 0.5 : 0.6 },
-    // the Bloom's own colours by theme: its moss and its veins (sRGB here, linear in the shader)
-    // (on snow the Bloom thaws the snow rather than tinting it)
-    uThaw: { value: theme === 'snow' ? 1 : 0 },
-    uBloomMoss: { value: new THREE.Color(BLOOM_C[theme] ? BLOOM_C[theme][0] : BLOOM_C.temperate[0]) }, uBloomVein: { value: new THREE.Color(BLOOM_C[theme] ? BLOOM_C[theme][1] : BLOOM_C.temperate[1]) },
+    // the Bloom's look by theme (view3d/bloom.js)
+    ...bloomUniforms(theme),
     // the cliffs by theme (GROUND_FS_MAP): beds to a tile of height, joints to a tile along the face, how much the
     // ledges hold (snow, sand, ash), how strongly the lip shows; the lip's soil and the ledges' cover (sRGB)
     uCliff: { value: new THREE.Vector4(...(CLIFF_LOOK[theme] || CLIFF_LOOK.temperate).k) }, uLipCol: { value: new THREE.Color((CLIFF_LOOK[theme] || CLIFF_LOOK.temperate).lip) }, uLedgeCol: { value: new THREE.Color((CLIFF_LOOK[theme] || CLIFF_LOOK.temperate).ledge) },
     uRamp: { value: new THREE.Vector4(...(RAMP_LOOK[theme] || RAMP_LOOK.temperate)) },
+    uRelic: { value: [0, 1, 2, 3].map(() => new THREE.Vector4()) }, uRelicN: { value: 0 },
     uWearK: { value: WK[0] }, uWearCol: { value: new THREE.Color(WK[1][0] / 255, WK[1][1] / 255, WK[1][2] / 255) } };
   m.userData.U = U;
   m.onBeforeCompile = (sh) => {
@@ -800,18 +726,63 @@ export function makeTerrain(stage, map, extra = {}) {
   // (the environment art's bridges: built along x over their span, deck top at 0.15, turned onto the crossing. The
   // span is the river's width under it, banks to banks; past them the ground is an embanked road up to the deck
   // (terrain_field.js), which the bridge's abutments and wing walls hold)
+  // The deck is drawn wider than the crossing's tiles, its parapets (rails, trusses) standing outside the reach of
+  // every body that walks it (the owner: "edjes of bridges have walls that can be walked through"). A unit's centre
+  // keeps to the bridge's tiles, but its body reaches past their edge: measured walking a mixed group over every
+  // bridge of every fixed map both ways (a headless walk like dev/bridges.js), the sim's bodies reach up to 0.32 tiles past it for Riflemen,
+  // 0.40 Wolves, 0.55 the Walker, 0.36 the Landship, and drawn larger than their rings (drawscale.js) up to about 0.6.
+  // So each parapet's inner face stands BR_REACH past the tiles' edge: the deck is widened by that and by the
+  // parapet's own thickness (BR_INSET, per the bridge's build: env/built.js) on each side. (Ironclads and Behemoths,
+  // wedged, are let slide with only their centre on the tiles and hang up to 1.1 over the water: that the view cannot
+  // honestly fence; it is the simulation's try_move.)
+  const BR_REACH = 0.6, BR_INSET = { wood: 0.12, stone: 0.26, iron: 0.1 };
   const bridgeGroup = new THREE.Group();
+  // [qa10] the deck carries the ground's marks too (selection and hover rings, order lines, markers, aim areas):
+  // overlay.js paints them into one texture that only the ground and water shaders laid over themselves, so a unit
+  // on a raised deck had its rings drawn on the river under the bridge, out of sight (owner's note 115). Each opaque
+  // bridge material gets a copy that lays the same texture over the deck's upward faces (aDeck, below: not the rails'
+  // or a parapet's tops, nor the piers), by the environment shader's own world position and normal (env/common.js
+  // vEWP, vEWN).
+  const deckMats = new Map();
+  const deckMarks = (mat) => {
+    if (!mat || mat.transparent || !mat.userData || !mat.userData.U || !mat.onBeforeCompile) return mat;
+    let m = deckMats.get(mat); if (m) return m;
+    m = mat.clone(); m.userData = mat.userData;
+    const prev = mat.onBeforeCompile, key = mat.customProgramCacheKey ? mat.customProgramCacheKey() : '';
+    m.onBeforeCompile = (sh, r) => {
+      prev.call(m, sh, r);
+      sh.uniforms.tOver = shared.tOver; sh.uniforms.overRect = shared.overRect;
+      sh.vertexShader = sh.vertexShader
+        .replace('#include <common>', '#include <common>\nattribute float aDeck; varying float vDeck;')
+        .replace('#include <begin_vertex>', '#include <begin_vertex>\n vDeck = aDeck;');
+      sh.fragmentShader = sh.fragmentShader
+        .replace('#include <common>', '#include <common>\nuniform sampler2D tOver; uniform vec4 overRect; varying float vDeck;')
+        .replace('#include <dithering_fragment>', '#include <dithering_fragment>\n if (vDeck > 0.5 && normalize(vEWN).y > 0.6) { vec3 vWP = vEWP;' + OVER_FS + ' }');
+    };
+    m.customProgramCacheKey = () => key + '+marks';
+    deckMats.set(mat, m); return m;
+  };
   for (const b of bridges) {
     // (raised by b.rise over the river, the deck's height there: terrain_field.js deckY)
-    const s0 = b.s0, s1 = b.s1, span = s1 - s0, width = b.b1 - b.b0, g = new THREE.Group(), pm = (s0 + s1) / 2, sm = (b.b0 + b.b1) / 2;
+    const s0 = b.s0, s1 = b.s1, span = s1 - s0, width = b.b1 - b.b0 + 2 * (BR_REACH + (BR_INSET[PT.bridge] ?? 0.26)), g = new THREE.Group(), pm = (s0 + s1) / 2, sm = (b.b0 + b.b1) / 2;
     const gy = (b.y0 + b.y1) / 2 + (b.rise || 0) - 0.15;
     // (the water's or the ice's surface under the middle, in the bridge's own height: its shade is laid on it)
     const wq = Math.min(N - 1, Math.max(0, Math.round((b.cy + b.uy * pm) * Q) * nw + Math.round((b.cx + b.ux * pm) * Q))), water = F.wY[wq] > -50 ? F.wY[wq] - gy : undefined;
-    for (const part of buildBridge(PT.bridge, theme, span, width, 0, b.rise || 0, water)) {
+    // (each flank's parapet only where water lies beside it: terrain_field.js findBridges sides)
+    const sides = (b.sides || [null, null]).map((v) => v && [Math.max(-span / 2, v[0] - pm), Math.min(span / 2, v[1] - pm)]).map((v) => v && v[1] - v[0] > 0.8 ? v : null);
+    for (const part of buildBridge(PT.bridge, theme, span, width, 0, b.rise || 0, water, b.sides ? sides : undefined)) {
       // bent to the deck's hump (deckY), every vertex by its place along the span
       let geo = part.geometry;
-      if (b.hump) { geo = geo.clone(); const P3 = geo.attributes.position; for (let i = 0; i < P3.count; i++) P3.setY(i, P3.getY(i) + bridgeHump(b, P3.getX(i))); geo.computeVertexNormals(); }
-      const m = dress(new THREE.Mesh(geo, part.material), Object.assign({}, part, { geometry: geo }));
+      // (aDeck: 1 on the walking surface, the deck's top at 0.15 and what lies flat on it, so the marks (deckMarks)
+      // are laid there and not over the rails' or a parapet's tops)
+      const mark = deckMarks(part.material) !== part.material;
+      if (b.hump || mark) {
+        geo = geo.clone(); const P3 = geo.attributes.position, dk = new Float32Array(P3.count);
+        for (let i = 0; i < P3.count; i++) { const y = P3.getY(i); dk[i] = y > 0.07 && y < 0.25 ? 1 : 0; if (b.hump) P3.setY(i, y + bridgeHump(b, P3.getX(i))); }
+        if (mark) geo.setAttribute('aDeck', new THREE.BufferAttribute(dk, 1));
+        if (b.hump) geo.computeVertexNormals();
+      }
+      const m = dress(new THREE.Mesh(geo, deckMarks(part.material)), Object.assign({}, part, { geometry: geo }));
       if (part.material.transparent) m.renderOrder = 3;      // (the shade veiled over the water: after the water)
       g.add(m);
     }
@@ -954,12 +925,17 @@ export function makeTerrain(stage, map, extra = {}) {
       if (m[q + 2] > 128) return 'rock';
       if (m[q + 1] > 102) return 'dirt';
       if (m[q + 3] > 102) return 'gravel';
-      // (snow the Bloom has thawed, a tile or more inside its patch: mud, so prints there are dark prints in the
-      // earth, not snow prints over it)
-      if (theme === 'snow' && BL.cur[tz * w + tx] > 0.5 && BL.tex.image.data[(tz * w + tx) * 2 + 1] > 60) return 'mud';
+      // (snow inside the Bloom is wet and thawing all over its patch (view3d/bloom.js): mud underfoot. This read the
+      // patch's depth at the wrong place in the texture's bytes, from when only its inner part was thawed)
+      if (theme === 'snow' && BL.cur[tz * w + tx] > 0.5) return 'mud';
       return GROUND_NAME[theme];
     },
     // the buildings' footprints [x0, y0, x1, y1] (tiles): worn under them and fading out over two tiles round them
+    // the Relic Engines' courts of flagstones round them (GROUND_FS_MAP): [[x, z], ...] in tiles, up to four
+    setRelics(list) {
+      const U = gMat.userData.U; U.uRelicN.value = Math.min(4, list.length);
+      list.slice(0, 4).forEach(([x, z], i) => U.uRelic.value[i].set(x, z, RELIC_COURT, 0));
+    },
     setWear(list) {
       wearData.fill(0);
       for (const [x0, y0, x1, y1] of list) {

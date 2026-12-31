@@ -65,9 +65,15 @@ const AX = { head: [0, -0.004], trunk: [0, -0.006], arm: [0.078, -0.005], leg: [
 // unrolled rather than laid over the chest (going out from the neck over a shoulder the surface goes on down the
 // side, so v falls with the distance). Measured (texels two places share): this lean gives the fewest; the head and
 // limbs do best upright
-const KR = globalThis.SF_KR || { head: 0, trunk: -0.5, arm: 0, leg: 0 };
-function raw(region, side, p) {
-  const a = AX[region], cx = a[0] * side, cz = a[1], dx = p[0] - cx, dz = p[2] - cz, r = Math.hypot(dx, dz), v = p[1] + KR[region] * r;
+const KR = globalThis.SF_KR || { head: 0, trunk: -0.5, arm: 0, leg: 0 }, HEAD_FOOT_LEAN = globalThis.SF_HFL || { m: 0.5, f: -0.3 };
+function raw(region, side, p, B) {
+  const a = AX[region], cx = a[0] * side, cz = a[1], dx = p[0] - cx, dz = p[2] - cz, r = Math.hypot(dx, dz);
+  // [fig13] (the head's island leans too at the neck's foot, where the neck spreads into the shoulders' slope: upright
+  //  there, the slope's rise outward folded the projection over itself behind the neck, and two places shared texels,
+  //  the paint of one torn into the other. Texels so shared on the head's island, measured: the man's 281 (the
+  //  Rifleman) leaning 0.5, none; the woman's neck is slimmer and folds the other way, 2,645 (the Oracle, most of them
+  //  the pointed ears', which no lean helps) leaning -0.3, 2,335; leaning the trunk's harder anywhere made more)
+  const v = p[1] + KR[region] * r - (region === 'head' && B ? (HEAD_FOOT_LEAN[B.build] || 0) * r * sm((0.535 - p[1]) / 0.012) : 0);
   // the head and trunk: u 0.5 at the front, the seam down the back; a limb: u 0.5 on its outer side, the seam on the
   // side facing the body, where the arm and the other leg hide it
   if (region === 'head' || region === 'trunk') return [0.5 + Math.atan2(dx, dz) / (2 * Math.PI), v];
@@ -81,17 +87,24 @@ function vrOf(B) {
   for (let t = 0; t < L.tris; t++) {
     const region = REG[B.parts[L.part[t]]] || 'trunk';
     for (let k = 0; k < 3; k++) {
-      const v = L.idx[t * 3 + k], p = [L.pos[v * 3], L.pos[v * 3 + 1], L.pos[v * 3 + 2]], y = raw(region, p[0] >= 0 ? 1 : -1, p)[1];
+      const v = L.idx[t * 3 + k], p = [L.pos[v * 3], L.pos[v * 3 + 1], L.pos[v * 3 + 2]], y = raw(region, p[0] >= 0 ? 1 : -1, p, B)[1];
       const r = VR[region] || (VR[region] = [1e9, -1e9]); r[0] = Math.min(r[0], y); r[1] = Math.max(r[1], y);
     }
   }
   VRS.set(B, VR); return VR;
 }
-function proj(region, side, p, B = HB) { const q = raw(region, side, p), r = vrOf(B)[region]; return [q[0], (q[1] - r[0]) / (r[1] - r[0])]; }
+function proj(region, side, p, B = HB) { const q = raw(region, side, p, B), r = vrOf(B)[region]; return [q[0], (q[1] - r[0]) / (r[1] - r[0])]; }
 const islOf = (region, side) => (region === 'arm' || region === 'leg' ? region + (side > 0 ? '1' : '_1') : region);
-// island (u, v) to page (u, v) (v up, as mesh UVs): u from -0.03 to 1.09 across the island (room for the seam's wrap)
+// island (u, v) to page (u, v) (v up, as mesh UVs): u from -0.03 to 1.09 across the island (room for the seam's wrap).
+// [fig13] The head's and the trunk's islands span their page's whole width, and the layers repeat across it, so there
+// u 0..1 is the page's width exactly and a triangle across the seam, its corners on the low side taken past 1, reads
+// the paint of the page's other edge, which is that very place. Their seam triangles reach up to 0.16 past the seam
+// (the coarse levels' more), where the old room ended at 0.09: the rest sampled the page's other edge, unpainted,
+// and a thin pale sliver ran down the nape from the hair to the collar. (The limbs' islands share a page, half and
+// half, so they keep the room, and a seam triangle there leans whichever way overflows least.)
+const PERIODIC = (isl) => isl === 'head' || isl === 'trunk';
 function toPage(isl, uv) {
-  const [, x0, y0, x1, y1] = ISL[isl], U = (uv[0] + 0.03) / 1.12, V = Math.max(0, Math.min(1, uv[1])) * 0.96 + 0.02;
+  const [, x0, y0, x1, y1] = ISL[isl], U = PERIODIC(isl) ? uv[0] : (uv[0] + 0.03) / 1.12, V = Math.max(0, Math.min(1, uv[1])) * 0.96 + 0.02;
   return [x0 + (x1 - x0) * U, 1 - (y1 - (y1 - y0) * V)];
 }
 
@@ -172,16 +185,24 @@ function fieldLow(F, th) { const u = (th + Math.PI) / (2 * Math.PI) * F.nt, i = 
 // the Court's finer jaw (fey: how much narrower below the cheekbones), the hair's mass standing off the skull (hair(p):
 // tiles out at the skin's place p), the Court's ear drawn out to its point
 function headAt(F, th, ph, look = NOLOOK) {
+  // (a designed head is the same on both sides: the sculpt's field is not quite, and a face shows it)
+  if (look.face && th < 0) { const q = headAt(F, -th, ph, look); return [2 * F.O[0] - q[0], q[1], q[2]]; }
   let r = fieldAt(F, th, ph)[0];
   const c = Math.cos(ph), d = [Math.sin(th) * c, Math.sin(ph), Math.cos(th) * c];
   let p = [F.O[0] + d[0] * r, F.O[1] + d[1] * r, F.O[2] + d[2] * r];
   if (look.fey) { const k = 1 - look.fey * Math.max(0, Math.min(1, (0.558 - p[1]) / 0.018)) * Math.max(0, Math.min(1, (p[2] + 0.01) / 0.02)); p[0] = F.O[0] + (p[0] - F.O[0]) * k; }
+  // [faces8] a designed face (view3d/parts/face.js): the front of the head rebuilt on the field's large forms (the
+  // field blurred: fine features of the sculpt gone, the skull's masses left) with the face's own modelling
+  if (look.face) {
+    const FS = blurred(F.raw || F, look.face.smooth), env = FACE_ENV.get(FS) || (FACE_ENV.set(FS, { at: (t, f) => { const q = fieldAt(FS, t, f)[0], cf = Math.cos(f); return [FS.O[0] + Math.sin(t) * cf * q, FS.O[1] + Math.sin(f) * q, FS.O[2] + Math.cos(t) * cf * q]; } }), FACE_ENV.get(FS));
+    p = look.face.shape(p, d, env.at(th, ph), env);
+  }
   if (look.hair) { const h = look.hair(p); if (h > 0) p = [p[0] + d[0] * h, p[1] + d[1] * h, p[2] + d[2] * h]; }
   // [concord6] a kind's own modelling of the face: tiles out (or in) along the direction at the skin's place p
   if (look.sculpt) { const h = look.sculpt(p); if (h) p = [p[0] + d[0] * h, p[1] + d[1] * h, p[2] + d[2] * h]; }
   return look.ears ? earTip(p, look.ears) : p;
 }
-const NOLOOK = {};
+const NOLOOK = {}, FACE_ENV = new Map();
 function headNormal(F, th, ph, look) {
   const e = 0.004, et = e / Math.max(0.08, Math.cos(ph));
   const a = sub(headAt(F, th + et, ph, look), headAt(F, th - et, ph, look)), b = sub(headAt(F, th, ph + e, look), headAt(F, th, ph - e, look));
@@ -196,6 +217,10 @@ function warp(a, b, n, dens) {
 // the cut: the body's triangles whose middle lies above it are the head's. On the neck, above the stand collar's top
 // (skin_dress.js Y.collarHi 0.523) and below the jaw
 const CUT = 0.527;
+// [faces10] Under a designed face (faceMesh) the cut is lower, at the foot of the neck: the base's neck is a handful of
+// large triangles of three parts (collar, torso, neck) whose normals the reshaping rebuilds from those triangles, and
+// lit it in patches with a hard kink where they met the head's rings; the neck is built there instead (neckGrid)
+const NECK_CUT = 0.507;
 // by level of detail: columns round the head and rings up it, and how much denser each is over the face (LOD 1, seen
 // from above at the game's camera, keeps the crown and the back of the head round)
 // (NB: the blur, in the field's cells, of the field the vertices' normals are taken from: a triangle as coarse as the
@@ -203,19 +228,23 @@ const CUT = 0.527;
 //  over a cheek-wide triangle reads as a smudge; EAR: columns and rings drawn to the ears, for the Court's points)
 const HEAD_RES = [[20, 10, 1.4, 1.0], [10, 5, 0.5, 0], [5, 3, 0.3, 0]], NB = [1.6, 3.2, 5], EAR = [[2, 2, 1], [0.8, 0.5, 0], [0, 0, 0]];
 const BLURRED = new Map();
-function blurred(F, sg) { const k = F.O.join() + ':' + sg; if (!BLURRED.has(k)) BLURRED.set(k, Object.assign({}, F, { R: blurField(F.R, F.nt, F.np, sg) })); return BLURRED.get(k); }
+function blurred(F, sg) { if (!sg) return F; const k = F.O.join() + ':' + sg; if (!BLURRED.has(k)) BLURRED.set(k, Object.assign({}, F, { R: blurField(F.R, F.nt, F.np, sg), raw: F.raw || F })); return BLURRED.get(k); }
 const HEADS = new Map();
+// the figures by kind, as their dress modules made them ({ FG, DR }): for the tools that look at a head without a
+// browser (dev/facelook.mjs)
+export const FIGURES = new Map();
 function withHead(B, build, look) {
   const key = build + ':' + (look.key || ''); if (HEADS.has(key)) return HEADS.get(key);
   const F = HF[build], hb = B.bones.indexOf('head'), nb = B.bones.indexOf('neck'), hp = B.parts.indexOf('head');
   const thOf = (p) => Math.atan2(p[0] - F.O[0], p[2] - F.O[2]), phOf = (p) => Math.atan2(p[1] - F.O[1], Math.hypot(p[0] - F.O[0], p[2] - F.O[2]));
   const lods = B.lods.map((L, li) => {
-    const P = (i) => [L.pos[i * 3], L.pos[i * 3 + 1], L.pos[i * 3 + 2]];
+    const P = (i) => [L.pos[i * 3], L.pos[i * 3 + 1], L.pos[i * 3 + 2]], faceL = !!(look.face && look.face.mesh[li]);
     // 1. the body without its head, and the edge the cut leaves (one loop round the neck)
     const keep = [], cutT = new Uint8Array(L.tris);
     for (let t = 0; t < L.tris; t++) {
       const v = [L.idx[t * 3], L.idx[t * 3 + 1], L.idx[t * 3 + 2]], c = [0, 1, 2].map((k) => (L.pos[v[0] * 3 + k] + L.pos[v[1] * 3 + k] + L.pos[v[2] * 3 + k]) / 3);
-      if (c[1] > CUT && Math.abs(c[0]) < 0.06) cutT[t] = 1; else keep.push(t);
+      // (under a designed face also the neck's column down to NECK_CUT, not the shoulders' slope beside it)
+      if ((c[1] > CUT && Math.abs(c[0]) < 0.06) || (faceL && c[1] > NECK_CUT && Math.hypot(c[0], c[2] - NECK.zc) < NECK.cutR)) cutT[t] = 1; else keep.push(t);
     }
     const half = new Map();
     for (const t of keep) for (let k = 0; k < 3; k++) { const a = L.idx[t * 3 + k], b = L.idx[t * 3 + (k + 1) % 3]; half.set(a + ',' + b, 1); }
@@ -230,6 +259,11 @@ function withHead(B, build, look) {
     if (turn < 0) { loop.reverse(); lth.reverse(); }
     let k0 = 0; for (let k = 1; k < loop.length; k++) if (lth[k] < lth[k0]) k0 = k;
     const bl = loop.slice(k0).concat(loop.slice(0, k0)), bth = bl.map((i) => thOf(P(i))), bph = bl.map((i) => phOf(P(i)));
+    if (faceL) {
+      // (the body's own neck under the cut, for the neck's fit: the corners of the triangles taken off, below the jaw)
+      const nv = new Set(); for (let t = 0; t < L.tris; t++) if (cutT[t]) for (let k = 0; k < 3; k++) { const i = L.idx[t * 3 + k]; if (L.pos[i * 3 + 1] < 0.534) nv.add(i); }
+      return faceMesh(B, L, li, F, look, { keep, bl, bth, bph, hb, nb, hp, thOf, phOf, P, nv: [...nv], np: B.parts.indexOf('neck') });
+    }
     // 2. the head's rings: columns denser over the face, rings denser from the chin to the brow; the first ring just
     //    above the cut's highest point near each column
     const [NT0, NR, CW, RW, CWW = 0.95, RC = -0.2, RWW = 0.6] = (look.res || HEAD_RES)[li], [EC, ER, EN] = look.ears ? EAR[li] : [0, 0, 0], NT = NT0 + 2 * EN, FN = blurred(F, NB[li]);
@@ -263,8 +297,13 @@ function withHead(B, build, look) {
     for (const t of keep) { idx.push(L.idx[t * 3], L.idx[t * 3 + 1], L.idx[t * 3 + 2]); part.push(L.part[t]); }
     const tri = (a, b, c) => {
       const A = pos.slice(a * 3, a * 3 + 3), Bq = pos.slice(b * 3, b * 3 + 3), C = pos.slice(c * 3, c * 3 + 3), n = (() => { const u = sub(Bq, A), w = sub(C, A); return [u[1] * w[2] - u[2] * w[1], u[2] * w[0] - u[0] * w[2], u[0] * w[1] - u[1] * w[0]]; })();
+      // (out as the corners' own normals face, where they agree with the triangle's plane: on the neck, well below the
+      //  head's centre, the direction from the centre points mostly down, and a steep triangle at the nape was judged
+      //  by a slight tilt, turned inside out and culled, a sliver of the sky showing down the back of the neck [fig13];
+      //  the direction from the centre where they do not)
+      const s3 = [0, 1, 2].map((q) => nrm[a * 3 + q] + nrm[b * 3 + q] + nrm[c * 3 + q]), dn = (n[0] * s3[0] + n[1] * s3[1] + n[2] * s3[2]) / (Math.hypot(...n) * Math.hypot(...s3) + 1e-15);
       const m = [(A[0] + Bq[0] + C[0]) / 3 - F.O[0], 0, (A[2] + Bq[2] + C[2]) / 3 - F.O[2]], o = [m[0], (A[1] + Bq[1] + C[1]) / 3 - F.O[1], m[2]];
-      if (n[0] * o[0] + n[1] * o[1] + n[2] * o[2] < 0) idx.push(a, c, b); else idx.push(a, b, c);
+      if (Math.abs(dn) > 0.25 ? dn < 0 : n[0] * o[0] + n[1] * o[1] + n[2] * o[2] < 0) idx.push(a, c, b); else idx.push(a, b, c);
       part.push(hp);
     };
     {
@@ -283,10 +322,240 @@ function withHead(B, build, look) {
     return Object.assign({}, L, { pos: Float32Array.from(pos), nrm: Float32Array.from(nrm), bi: Uint8Array.from(bi), bw: Uint8Array.from(bw), key: Int32Array.from(key),
       idx: Uint32Array.from(idx), part: Uint8Array.from(part), tris: idx.length / 3, verts, uv: null, head0: first, rim: bl });
   });
-  const out = Object.assign({}, B, { lods }); HEADS.set(key, out); return out;
+  const out = Object.assign({}, B, { lods, build }); HEADS.set(key, out); return out;
+}
+// [faces10] The neck under a designed face, from the cut at its foot (NECK_CUT) to a ring just under the jaw, where
+// the face's grid takes over: one smooth column of skin on a grid of its own (NECK: columns round, rings up), so it is
+// lit evenly from the jaw to the collar. Its form: the base's own neck and the head's surface just under the jaw,
+// fitted by a smooth surface round an upright axis (its distance from the axis in a few terms of the angle round it
+// and the height), and on it only what a neck has: the two soft cords from behind the ears down to the notch between
+// the collarbones, and the hollow of that notch. The corners' normals are that surface's own; their weights pass from
+// the body's at the foot to the head's at the top. Returns the top ring (bl, bth, bph: the corners and their angles
+// round the head's centre, rising from the back) for the face's grid, the triangles, and the end of the neck's corners.
+const sm = (x) => (x <= 0 ? 0 : x >= 1 ? 1 : x * x * (3 - 2 * x));
+const NECK = { cols: 20, rings: 4, zc: -0.003, cutR: 0.026, cord: 0.0007, notch: 0.001 };
+function neckGrid(L, F, look, C, A) {
+  const { pos, nrm, bi, bw, key } = A, TAU = 2 * Math.PI, P = C.P, zc = NECK.zc;
+  const thN = (p) => Math.atan2(p[0], p[2] - zc), rN = (p) => Math.hypot(p[0], p[2] - zc);
+  // 1. the fit: r(theta, y) = sum over m 0..3, k 0..2 of c * cos(m theta) * Y^k (the same on both sides)
+  const data = [];
+  const add = (p, w) => data.push([thN(p), p[1], rN(p), w]);
+  for (const i of C.nv) add(P(i), 1);
+  for (const i of C.bl) add(P(i), 1);
+  const phY = (th, y) => { let a = fieldLow(F, th) + 0.01, b = 0.4; if (headAt(F, th, a, look)[1] > y) return null; for (let k = 0; k < 22; k++) { const c = (a + b) / 2; if (headAt(F, th, c, look)[1] < y) a = c; else b = c; } return (a + b) / 2; };
+  for (let k = 0; k < 48; k++) { const th = -Math.PI + TAU * (k + 0.5) / 48; for (const y of [0.531, 0.535]) { const ph = phY(th, y); if (ph !== null) add(headAt(F, th, ph, look), 3); } }
+  const NM = 4, NY = 3, NP = NM * NY, Yn = (y) => (Math.min(0.54, Math.max(0.5, y)) - 0.52) / 0.015;
+  const basis = (th, y) => { const out = [], Y = Yn(y); for (let m = 0; m < NM; m++) for (let k = 0; k < NY; k++) out.push(Math.cos(m * th) * Y ** k); return out; };
+  const M = Array.from({ length: NP }, () => new Float64Array(NP + 1));
+  for (const [th, y, r, w] of data) { const b = basis(th, y); for (let i = 0; i < NP; i++) { for (let j = 0; j < NP; j++) M[i][j] += w * b[i] * b[j]; M[i][NP] += w * b[i] * r; } }
+  for (let i = 0; i < NP; i++) M[i][i] += 1e-9;
+  for (let i = 0; i < NP; i++) { let p = i; for (let r = i + 1; r < NP; r++) if (Math.abs(M[r][i]) > Math.abs(M[p][i])) p = r; [M[i], M[p]] = [M[p], M[i]];
+    for (let r = 0; r < NP; r++) if (r !== i) { const f = M[r][i] / M[i][i]; for (let c = i; c <= NP; c++) M[r][c] -= f * M[i][c]; } }
+  const cf = M.map((row, i) => row[NP] / row[i]);
+  // the cords (from behind the ear, |theta| 1.85 at 0.538, to beside the notch, 0.3 at 0.506) and the notch's hollow
+  const cordTh = (y) => 0.3 + 1.55 * sm((y - 0.506) / 0.032);
+  const R = (th, y) => { const b = basis(th, y); let r = 0; for (let i = 0; i < NP; i++) r += cf[i] * b[i];
+    r += NECK.cord * Math.exp(-(((Math.abs(th) - cordTh(y)) / 0.22) ** 2)) * sm((y - 0.504) / 0.005) * sm((0.541 - y) / 0.006);
+    r -= NECK.notch * Math.exp(-((th / 0.3) ** 2)) * Math.exp(-(((y - 0.507) / 0.005) ** 2));
+    return r; };
+  const S = (th, y) => { const r = R(th, y); return [r * Math.sin(th), y, zc + r * Math.cos(th)]; };
+  const nS = (th, y) => { const a = sub(S(th + 1e-3, y), S(th - 1e-3, y)), b = sub(S(th, y + 1e-4), S(th, y - 1e-4)); let n = nrmz([b[1] * a[2] - b[2] * a[1], b[2] * a[0] - b[0] * a[2], b[0] * a[1] - b[1] * a[0]]);
+    if (n[0] * Math.sin(th) + n[2] * Math.cos(th) < 0) n = n.map((x) => -x); return n; };
+  // 2. the foot: the cut's corners in rising angle round the neck; their height by angle, and their weights
+  const foot = C.bl.map((i) => ({ i, th: thN(P(i)), y: P(i)[1] })).sort((a, b) => a.th - b.th);
+  const footAt = (th) => { const n = foot.length; let k = foot.findIndex((f) => f.th > th); if (k < 0) k = n; const a = foot[(k - 1 + n) % n], b = foot[k % n];
+    let s = b.th - a.th, d = th - a.th; s -= Math.floor(s / TAU) * TAU; d -= Math.floor(d / TAU) * TAU; const f = s > 1e-9 ? d / s : 0;
+    // (the rings rise from the highest of the foot within a column's reach: a corner of the shoulder's slope standing
+    //  above the first ring folded the triangle between them)
+    let y = a.y + (b.y - a.y) * f; for (const q of foot) { let e = q.th - th; e -= Math.round(e / TAU) * TAU; if (Math.abs(e) < TAU / NECK.cols * 1.3) y = Math.max(y, q.y); }
+    return { y, near: [[a.i, 1 - f], [b.i, f]] }; };
+  // (the foot's corners that stand up the neck, at the shoulder's slope, laid on the neck's surface: off it, in or
+  //  out, they zigzagged against the first ring and folded a sliver inside out, a dark crack down the neck's side)
+  // (with the base's other corners at the same place: its parts meet on seams of doubled corners, and moving one
+  //  of the two opened a crack along the seam)
+  const twins = new Map(); for (let i = 0; i < L.verts; i++) { const kq = [0, 1, 2].map((q) => Math.round(L.pos[i * 3 + q] * 1e5)).join(); if (!twins.has(kq)) twins.set(kq, []); twins.get(kq).push(i); }
+  for (const f of foot) { const k = sm((f.y - NECK_CUT - 0.003) / 0.006); if (k > 0) { const q = S(f.th, f.y), p = P(f.i), kq = [0, 1, 2].map((c) => Math.round(p[c] * 1e5)).join();
+    for (const i of twins.get(kq) || [f.i]) for (let c = 0; c < 3; c++) pos[i * 3 + c] = p[c] + (q[c] - p[c]) * k; } }
+  for (const f of foot) { const n = nS(f.th, f.y), i = f.i; nrm.splice(i * 3, 3, ...nrmz([nrm[i * 3] + n[0], nrm[i * 3 + 1] + n[1], nrm[i * 3 + 2] + n[2]])); }
+  const top = (th) => 0.5285 + 0.006 * sm((Math.abs(th) - 0.9) / 1.0);
+  // 3. the corners: rings over the foot, the last the top
+  const NE = NECK.cols, NR = NECK.rings, rings = [];
+  for (let j = 1; j <= NR; j++) {
+    const ring = [];
+    for (let k = 0; k < NE; k++) {
+      const th = -Math.PI + TAU * k / NE, ft = footAt(th), t = j / NR, y = ft.y + (top(th) - ft.y) * t, p = S(th, y), i = pos.length / 3;
+      pos.push(...p); nrm.push(...nS(th, y)); key.push(A.nk());
+      // (the weights: the foot's below, between its two corners either side as the ring's place is, so the fitting's
+      //  girth moves the first ring as it moves the foot; the head's above)
+      const W = new Map(), tw = sm(t);
+      for (const [fi, ff] of ft.near) for (let q = 0; q < 4; q++) { const b = L.bi[fi * 4 + q], w = L.bw[fi * 4 + q] / 255 * (1 - tw) * ff; if (w > 0) W.set(b, (W.get(b) || 0) + w); }
+      const d = sub(p, F.O), wh = fieldAt(F, Math.abs(Math.atan2(d[0], d[2])), Math.atan2(d[1], Math.hypot(d[0], d[2])))[1];
+      W.set(C.hb, (W.get(C.hb) || 0) + tw * wh); W.set(C.nb, (W.get(C.nb) || 0) + tw * (1 - wh));
+      const top4 = [...W.entries()].sort((a, b) => b[1] - a[1]).slice(0, 4), sw = top4.reduce((a, e) => a + e[1], 0) || 1;
+      const ws = top4.map((e) => Math.round(e[1] / sw * 255)); ws[0] += 255 - ws.reduce((a, b) => a + b, 0);
+      for (let q = 0; q < 4; q++) { bi.push(q < top4.length ? top4[q][0] : 0); bw.push(q < top4.length ? ws[q] : 0); }
+      ring.push(i);
+    }
+    rings.push(ring);
+  }
+  // 4. the triangles: the rows' corners rise in angle and in height alike, so one winding serves them all; it is
+  //    chosen by the rings' quads, which face plainly out from the axis (a test per triangle turned some of the
+  //    foot's, which lean over onto the shoulder's slope or under the throat, inside out)
+  const idx = [], at = (i) => pos.slice(i * 3, i * 3 + 3);
+  let flip = 0;
+  { let v = 0; for (let k = 0; k < NE; k++) { const A0 = at(rings[0][k]), u = sub(at(rings[0][(k + 1) % NE]), A0), w = sub(at(rings[1][(k + 1) % NE]), A0), n = [u[1] * w[2] - u[2] * w[1], u[2] * w[0] - u[0] * w[2], u[0] * w[1] - u[1] * w[0]];
+    v += n[0] * A0[0] + n[2] * (A0[2] - zc); } flip = v < 0; }
+  const tri = (a, b, c) => { if (flip) idx.push(a, c, b); else idx.push(a, b, c); };
+  { const ia = foot.map((f) => f.i), ta = foot.map((f) => f.th), ib = rings[0], tb = ib.map((_, k) => -Math.PI + TAU * k / NE), na = ia.length;
+    const Aa = (k) => ta[k % na] + TAU * Math.floor(k / na), Bt = (k) => tb[k % NE] + TAU * Math.floor(k / NE);
+    // (both rows from the back: the foot's first corner may lie past the grid's first column)
+    let a = 0, b = 0; while (a < na || b < NE) { if (a < na && (b >= NE || Aa(a + 1) <= Bt(b + 1))) { tri(ia[a % na], ia[(a + 1) % na], ib[b % NE]); a++; } else { tri(ia[a % na], ib[(b + 1) % NE], ib[b % NE]); b++; } } }
+  for (let j = 0; j + 1 < NR; j++) for (let k = 0; k < NE; k++) { const a = rings[j][k], b = rings[j][(k + 1) % NE], c = rings[j + 1][(k + 1) % NE], d = rings[j + 1][k]; tri(a, b, c); tri(a, c, d); }
+  // 5. the top ring for the face's grid, in rising angle round the head's centre from the back
+  const T = rings[NR - 1].map((i) => { const d = sub(at(i), F.O); return { i, th: Math.atan2(d[0], d[2]), ph: Math.atan2(d[1], Math.hypot(d[0], d[2])) }; }).sort((a, b) => a.th - b.th);
+  return { bl: T.map((t) => t.i), bth: T.map((t) => t.th), bph: T.map((t) => t.ph), idx, end: pos.length / 3 };
+}
+// [faces8] The head of a designed face (face.js), LOD li, on the face's own grid (look.face.mesh[li].grid): columns
+// from the middle of the face round to the back of the head, the same on both sides, and rings from under the jaw to
+// the top of the forehead. A face's column stands at a place across the face ({ x }: the nose's side, the eye's
+// corners, the mouth's corner), the others at an angle round the head ({ th }); a ring lies at a height ({ y(angle) }:
+// the lips' line, the lids, the brow, the jaw's edge), and reaches only as far round as it is wanted ({ to }: the
+// mouth's rings stop at the cheek, the ear's behind the ear), so the corners are spent where the features are and the
+// triangles' edges run along them. Both halves are triangulated alike (a face that is the same on both sides is not
+// lit crooked), and every corner's normal is the mesh's own: the surface's slope at a point is finer than this mesh
+// and lit it in smudges. Above the grid a few rings close the crown.
+function faceMesh(B, L, li, F, look, C) {
+  const { keep, hb, nb, hp, thOf, phOf, P } = C, G = look.face.mesh[li].grid, TAU = 2 * Math.PI;
+  const pos = Array.from(L.pos), nrm = Array.from(L.nrm), bi = Array.from(L.bi), bw = Array.from(L.bw), key = Array.from(L.key);
+  let nk = Math.max(...L.key) + 1;
+  const first = pos.length / 3, mir = new Map();
+  // the neck from the cut at its foot to a ring under the jaw (neckGrid); the head's grid is zipped to that ring
+  const NG = neckGrid(L, F, look, C, { pos, nrm, bi, bw, key, nk: () => nk++ }), { bl, bth, bph } = NG;
+  // the cut's height round the head (as above), on a fine fan of directions
+  const NE = 96, envA = [];
+  for (let i = 0; i < NE; i++) {
+    const t = -Math.PI + TAU * i / NE; let m = -2; const w = Math.PI / 24 * 1.6;
+    for (let k = 0; k < bl.length; k++) {
+      const k1 = (k + 1) % bl.length; let d = t - bth[k], s = bth[k1] - bth[k];
+      d -= Math.floor(d / TAU) * TAU; s -= Math.floor(s / TAU) * TAU;
+      if (d <= s) m = Math.max(m, bph[k] + (bph[k1] - bph[k]) * (s > 1e-9 ? d / s : 0));
+      let e = bth[k] - t; e -= Math.round(e / TAU) * TAU; if (Math.abs(e) < w) m = Math.max(m, bph[k]);
+    }
+    envA.push(Math.max(m + 0.025, fieldLow(F, t)));
+  }
+  // (the higher of the two sides: the grid is the same on both)
+  const env1 = (t) => { const u = (t + Math.PI) / TAU * NE, i = Math.floor(u), f = u - i; return envA[((i % NE) + NE) % NE] * (1 - f) + envA[(((i + 1) % NE) + NE) % NE] * f; };
+  const env = (t) => Math.max(env1(t), env1(-t));
+  const put = (p, th, ph) => {
+    const w = fieldAt(F, Math.abs(th), ph)[1], i = pos.length / 3;
+    pos.push(...p); nrm.push(0, 1, 0); key.push(nk++);
+    const wh = Math.round(w * 255); bi.push(hb, nb, 0, 0); bw.push(wh, 255 - wh, 0, 0);
+    return i;
+  };
+  // a corner at (th >= 0, ph) and its twin on the other side (itself on the middle line)
+  const add = (th, ph) => {
+    const p = headAt(F, th, ph, look), i = put(p, th, ph);
+    if (th < 1e-6 || th > Math.PI - 1e-6) { pos[i * 3] = F.O[0]; mir.set(i, i); return i; }
+    const j = put([2 * F.O[0] - p[0], p[1], p[2]], -th, ph); mir.set(i, j); mir.set(j, i); return i;
+  };
+  // the direction whose place on the head is at height y: at the angle th, or (a face's column) at x across the face
+  const phAt = (th, y) => { let a = env(th), b = 1.45; if (headAt(F, th, a, look)[1] >= y) return a; for (let k = 0; k < 22; k++) { const c = (a + b) / 2; if (headAt(F, th, c, look)[1] < y) a = c; else b = c; } return (a + b) / 2; };
+  const NC = G.cols.length, NR = G.rings.length, V = [], TH = [], PH = [];
+  for (let k = 0; k < NC; k++) {
+    const col = G.cols[k]; V.push([]); TH.push([]); PH.push([]);
+    let last = -9;
+    for (let j = 0; j < NR; j++) {
+      const R = G.rings[j]; if ((R.to ?? NC - 1) < k) { V[k].push(-1); TH[k].push(0); PH[k].push(0); continue; }
+      let th = col.th ?? Math.min(col.cap ?? 9, Math.atan(col.x / 0.036)), ph;
+      if (R.y) {
+        ph = phAt(th, R.y(th));
+        if (col.x !== undefined && col.x > 0) for (let it = 0; it < 6; it++) { const p = headAt(F, th, ph, look); th = Math.min(col.cap ?? 9, Math.max(0, th + (col.x - (p[0] - F.O[0])) / Math.max(0.01, Math.hypot(p[0] - F.O[0], p[2] - F.O[2])))); ph = phAt(th, R.y(th)); }
+      } else { const e = env(th), up = phAt(th, G.rings[j + 1].y(th)); ph = e + (up - e) * R.f; }
+      ph = Math.max(ph, last + 0.006); last = ph;
+      V[k].push(add(th, ph)); TH[k].push(th); PH[k].push(ph);
+    }
+  }
+  const idx = [], part = [];
+  for (const t of keep) { idx.push(L.idx[t * 3], L.idx[t * 3 + 1], L.idx[t * 3 + 2]); part.push(L.part[t]); }
+  for (let t = 0; t < NG.idx.length; t += 3) { idx.push(NG.idx[t], NG.idx[t + 1], NG.idx[t + 2]); part.push(C.np >= 0 ? C.np : hp); }
+  const nt0 = idx.length / 3;
+  const at = (i) => pos.slice(i * 3, i * 3 + 3);
+  const tri = (a, b, c) => {
+    const A = at(a), Bq = at(b), Cq = at(c), u = sub(Bq, A), w = sub(Cq, A), n = [u[1] * w[2] - u[2] * w[1], u[2] * w[0] - u[0] * w[2], u[0] * w[1] - u[1] * w[0]];
+    const o = [(A[0] + Bq[0] + Cq[0]) / 3 - F.O[0], (A[1] + Bq[1] + Cq[1]) / 3 - F.O[1], (A[2] + Bq[2] + Cq[2]) / 3 - F.O[2]];
+    if (n[0] * o[0] + n[1] * o[1] + n[2] * o[2] < 0) idx.push(a, c, b); else idx.push(a, b, c);
+    part.push(hp);
+  };
+  // (a triangle and its twin on the other side)
+  const tri2 = (a, b, c) => { tri(a, b, c); tri(mir.get(a), mir.get(b), mir.get(c)); };
+  // the strip between two neighbouring columns: their corners zipped by ring; where both have the next ring a quad,
+  // cut along its shorter diagonal
+  for (let k = 0; k + 1 < NC; k++) {
+    const A = [], Bc = []; for (let j = 0; j < NR; j++) { if (V[k][j] >= 0) A.push([j, V[k][j]]); if (V[k + 1][j] >= 0) Bc.push([j, V[k + 1][j]]); }
+    let a = 0, b = 0;
+    while (a < A.length - 1 || b < Bc.length - 1) {
+      const ja = a < A.length - 1 ? A[a + 1][0] : 1e9, jb = b < Bc.length - 1 ? Bc[b + 1][0] : 1e9;
+      if (ja < jb) { tri2(A[a][1], A[a + 1][1], Bc[b][1]); a++; }
+      else if (jb < ja) { tri2(A[a][1], Bc[b + 1][1], Bc[b][1]); b++; }
+      else {
+        const q = [A[a][1], A[a + 1][1], Bc[b + 1][1], Bc[b][1]], d0 = Math.hypot(...sub(at(q[0]), at(q[2]))), d1 = Math.hypot(...sub(at(q[1]), at(q[3])));
+        if (d0 <= d1) { tri2(q[0], q[1], q[2]); tri2(q[0], q[2], q[3]); } else { tri2(q[0], q[1], q[3]); tri2(q[1], q[2], q[3]); }
+        a++; b++;
+      }
+    }
+  }
+  // a ring of the grid as a closed row in rising angle from the back (-PI)
+  const row = (j) => { const i = [V[NC - 1][j]], th = [-Math.PI]; for (let k = NC - 2; k >= 1; k--) { i.push(mir.get(V[k][j])); th.push(-TH[k][j]); } for (let k = 0; k <= NC - 2; k++) { i.push(V[k][j]); th.push(TH[k][j]); } return { i, th }; };
+  // two closed rows of corners in rising angle, zipped: the next triangle takes the corner whose angle comes first
+  const zip = (ia, ta, ib, tb) => {
+    const na = ia.length, nb2 = ib.length, A = (k) => ta[k % na] + TAU * Math.floor(k / na), Bt = (k) => tb[k % nb2] + TAU * Math.floor(k / nb2);
+    let a = 0, b = 0;
+    while (a < na || b < nb2) {
+      if (a < na && (b >= nb2 || A(a + 1) <= Bt(b + 1))) { tri(ia[a % na], ia[(a + 1) % na], ib[b % nb2]); a++; }
+      else { tri(ia[a % na], ib[(b + 1) % nb2], ib[b % nb2]); b++; }
+    }
+  };
+  // (the same for two rows that are alike on both sides: the half from the face's middle to the back, and its twin)
+  const zipSym = (Ra, Rb) => {
+    const half = (R) => { const i = [], th = []; for (let k = 0; k < R.i.length; k++) if (R.th[k] > -1e-6) { i.push(R.i[k]); th.push(Math.max(0, R.th[k])); } i.push(R.i[0]); th.push(Math.PI); return { i, th }; };
+    const A = half(Ra), Bh = half(Rb); let a = 0, b = 0;
+    while (a < A.i.length - 1 || b < Bh.i.length - 1) {
+      if (a < A.i.length - 1 && (b >= Bh.i.length - 1 || A.th[a + 1] <= Bh.th[b + 1])) { tri2(A.i[a], A.i[a + 1], Bh.i[b]); a++; }
+      else { tri2(A.i[a], Bh.i[b + 1], Bh.i[b]); b++; }
+    }
+  };
+  { const R0 = row(0); zip(bl, bth, R0.i, R0.th); }
+  // the crown: rings of evenly spaced corners between the grid's top ring and the pole
+  let top = row(NR - 1); const phTop = (th) => { const a = Math.abs(th); let k = 0; while (k < NC - 2 && TH[k + 1][NR - 1] < a) k++; const t0 = TH[k][NR - 1], t1 = TH[k + 1][NR - 1], f = t1 > t0 ? Math.min(1, Math.max(0, (a - t0) / (t1 - t0))) : 0; return PH[k][NR - 1] + (PH[k + 1][NR - 1] - PH[k][NR - 1]) * f; };
+  for (const [f, n] of G.crown) {
+    const R = { i: [], th: [] }, hv = [];
+    for (let k = 0; k <= n / 2; k++) { const th = Math.PI * k / (n / 2), e = phTop(th); hv.push([add(th, e + (Math.PI / 2 - e) * f), th]); }
+    R.i.push(hv[n / 2][0]); R.th.push(-Math.PI);
+    for (let k = n / 2 - 1; k >= 1; k--) { R.i.push(mir.get(hv[k][0])); R.th.push(-hv[k][1]); }
+    for (let k = 0; k < n / 2; k++) { R.i.push(hv[k][0]); R.th.push(hv[k][1]); }
+    zipSym(top, R); top = R;
+  }
+  { const pole = add(0, Math.PI / 2); for (let i = 0; i < top.i.length; i++) tri(top.i[i], top.i[(i + 1) % top.i.length], pole); }
+  // the normals: each head corner's from the triangles round it, by their angles at it (the neck's corners keep the
+  // neck's own smooth surface's)
+  {
+    const acc = new Float64Array(pos.length);
+    for (let t = nt0; t < idx.length / 3; t++) {
+      const v = [idx[t * 3], idx[t * 3 + 1], idx[t * 3 + 2]], Q = v.map(at), u = sub(Q[1], Q[0]), w = sub(Q[2], Q[0]);
+      const n = nrmz([u[1] * w[2] - u[2] * w[1], u[2] * w[0] - u[0] * w[2], u[0] * w[1] - u[1] * w[0]]);
+      for (let c = 0; c < 3; c++) {
+        const e1 = nrmz(sub(Q[(c + 1) % 3], Q[c])), e2 = nrmz(sub(Q[(c + 2) % 3], Q[c])), ang = Math.acos(Math.max(-1, Math.min(1, e1[0] * e2[0] + e1[1] * e2[1] + e1[2] * e2[2])));
+        for (let q = 0; q < 3; q++) acc[v[c] * 3 + q] += n[q] * ang;
+      }
+    }
+    for (let i = NG.end; i < pos.length / 3; i++) { const n = nrmz([acc[i * 3], acc[i * 3 + 1], acc[i * 3 + 2]]); if (mir.get(i) === i) n[0] = 0; nrm.splice(i * 3, 3, ...nrmz(n)); }
+  }
+  const verts = pos.length / 3;
+  return Object.assign({}, L, { pos: Float32Array.from(pos), nrm: Float32Array.from(nrm), bi: Uint8Array.from(bi), bw: Uint8Array.from(bw), key: Int32Array.from(key),
+    idx: Uint32Array.from(idx), part: Uint8Array.from(part), tris: idx.length / 3, verts, uv: null, head0: first, rim: C.bl });
 }
 export function figure(spec = {}) {
-  const P = H.preset(spec.preset || 'rifleman'), SK = H.skeleton(P), look = { ears: spec.ears || 0, fey: spec.fey || 0, hair: spec.hair && spec.hair.lift, sculpt: spec.sculpt && spec.sculpt.out, res: spec.headRes, key: [spec.ears || 0, spec.fey || 0, spec.hair ? spec.hair.key : '', spec.sculpt ? spec.sculpt.key : '', spec.headRes ? JSON.stringify(spec.headRes) : ''].join() };
+  const P = H.preset(spec.preset || 'rifleman'), SK = H.skeleton(P), look = { ears: spec.ears || 0, fey: spec.fey || 0, hair: spec.hair && spec.hair.lift, sculpt: spec.sculpt && spec.sculpt.out, res: spec.headRes, face: spec.face || null, key: [spec.face ? spec.face.key : '', spec.ears || 0, spec.fey || 0, spec.hair ? spec.hair.key : '', spec.sculpt ? spec.sculpt.key : '', spec.headRes ? JSON.stringify(spec.headRes) : ''].join() };
   const HB = withHead(BODIES[spec.build || 'm'], spec.build || 'm', look);
   // 1. in base space: the hands closed, the cloth draped (drape(), below), the swells along the normals
   const pre = Object.assign({}, HB, { lods: HB.lods.map((L) => {
@@ -312,6 +581,7 @@ export function figure(spec = {}) {
   });
   const FG = { P, SK, B: shaped, base: HB, build: spec.build || 'm', lods: [], head: { F: HF[spec.build || 'm'], look }, fp: spec.facePage || null };
   for (let k = 0; k < 3; k++) FG.lods.push(unwrap(HB, HB.lods[k], shaped.lods[k], k === 0 ? spec.facePage : null));
+  FG.arms = armPlanes(HB);
   return FG;
 }
 // ---- cloth over the body: the anatomy smoothed away where the clothes cover it, the cloth hanging. Each garment is a
@@ -391,6 +661,38 @@ function fist(p, k) {
   const a = -side * Math.min(1.7, (kn - p[1]) / 0.012) * k, c = Math.cos(a), s = Math.sin(a), ox = 0.078 * side - side * 0.006, dx = p[0] - ox, dy = p[1] - kn;
   return [ox + dx * c - dy * s, kn + dx * s + dy * c, p[2]];
 }
+// [fig13] Where the painters are told a point is on the arm and where on the trunk. A texel's region was its
+// triangle's, so whatever a painter puts across the shoulder (the Rifleman's shoulder strap and cross strap, the
+// Engineer's braces, a cape's edge, a sleeve's top) ended on the base's own seam between the two parts, a zigzag of
+// its triangles' edges, torn up close. Near that seam the painters are now told by a plane fitted to it (each side's
+// own: through the seam's corners at the shoulder, facing the arm), so the line lies smooth across the triangles; elsewhere, by the
+// triangle as before. ({ c, n, r }: the seam's middle, the plane's normal, the seam's reach from its middle)
+function armPlanes(HB) {
+  const L = HB.lods[0], key = (i) => [0, 1, 2].map((q) => Math.round(L.pos[i * 3 + q] * 1e5)).join(), E = new Map(), out = {};
+  for (let t = 0; t < L.tris; t++) {
+    const r = REG[HB.parts[L.part[t]]] || 'trunk'; if (r !== 'arm' && r !== 'trunk') continue;
+    for (let k = 0; k < 3; k++) {
+      const a = L.idx[t * 3 + k], b = L.idx[t * 3 + (k + 1) % 3], ka = key(a), kb = key(b), e = ka < kb ? ka + '|' + kb : kb + '|' + ka;
+      if (!E.has(e)) E.set(e, { r: new Set(), v: [a, b] }); E.get(e).r.add(r);
+    }
+  }
+  for (const side of [1, -1]) {
+    const pts = [], arm = [0, 0, 0]; let na = 0;
+    for (const { r, v } of E.values()) if (r.size === 2) for (const i of v) if (L.pos[i * 3] * side > 0.02 && L.pos[i * 3 + 1] > 0.4) pts.push([L.pos[i * 3], L.pos[i * 3 + 1], L.pos[i * 3 + 2]]);
+    for (let t = 0; t < L.tris; t++) if (REG[HB.parts[L.part[t]]] === 'arm') for (let k = 0; k < 3; k++) { const i = L.idx[t * 3 + k]; if (L.pos[i * 3] * side > 0) { for (let q = 0; q < 3; q++) arm[q] += L.pos[i * 3 + q]; na++; } }
+    if (pts.length < 6 || !na) continue;
+    const c = [0, 1, 2].map((q) => pts.reduce((a, p) => a + p[q], 0) / pts.length), C = [[0, 0, 0], [0, 0, 0], [0, 0, 0]];
+    for (const p of pts) for (let i = 0; i < 3; i++) for (let j = 0; j < 3; j++) C[i][j] += (p[i] - c[i]) * (p[j] - c[j]);
+    // (the plane's normal: the covariance's least direction, the cross of its two greatest, found by power iteration)
+    const mv = (M, v) => M.map((row) => row[0] * v[0] + row[1] * v[1] + row[2] * v[2]);
+    const big = (M) => { let v = [0.6, 0.5, 0.4]; for (let it = 0; it < 80; it++) v = nrmz(mv(M, v)); return v; };
+    const e1 = big(C), l1 = mv(C, e1).reduce((a, x, i) => a + x * e1[i], 0), C2 = C.map((row, i) => row.map((x, j) => x - l1 * e1[i] * e1[j])), e2 = big(C2);
+    let n = nrmz([e1[1] * e2[2] - e1[2] * e2[1], e1[2] * e2[0] - e1[0] * e2[2], e1[0] * e2[1] - e1[1] * e2[0]]);
+    const ac = arm.map((x) => x / na); if ((ac[0] - c[0]) * n[0] + (ac[1] - c[1]) * n[1] + (ac[2] - c[2]) * n[2] < 0) n = n.map((x) => -x);
+    out[side] = { c, n, r: Math.max(...pts.map((p) => Math.hypot(p[0] - c[0], p[1] - c[1], p[2] - c[2]))) };
+  }
+  return out;
+}
 // one LOD's mesh with its own UVs: each triangle on its region's island, the vertices of triangles across a seam
 // copied at u + 1; p0 (the base's place) kept per vertex for the painters
 function unwrap(HB, L0, L, fp) {
@@ -415,20 +717,27 @@ function unwrap(HB, L0, L, fp) {
     let island = islOf(region, side);
     if (fp && island === 'head') {
       const c = [1, 2].map((q) => (L0.pos[vs[0] * 3 + q] + L0.pos[vs[1] * 3 + q] + L0.pos[vs[2] * 3 + q]) / 3);
-      if (c[0] > fp.y0 && c[0] < fp.y1 && Math.abs(Math.atan2(cx - AX.head[0], c[1] - AX.head[1])) < fp.th) island = 'face';
+      // (every corner on the page: a triangle chosen by its middle put corners past the page's edge, and the page's
+      //  last texels were drawn out across the cheek in streaks)
+      if (c[0] > fp.y0 && c[0] < fp.y1 && vs.every((v) => { const y = L0.pos[v * 3 + 1]; return y > fp.y0 && y < fp.y1 && Math.abs(Math.atan2(L0.pos[v * 3] - AX.head[0], L0.pos[v * 3 + 2] - AX.head[1])) < fp.th; })) island = 'face';
     }
     const us = vs.map((v) => proj(region, side, [L0.pos[v * 3], L0.pos[v * 3 + 1], L0.pos[v * 3 + 2]], HB)[0]);
     const wrap = Math.max(...us) - Math.min(...us) > 0.5;
-    for (let k = 0; k < 3; k++) index.push(vert(vs[k], island, region, side, wrap && us[k] < 0.5 ? 1 : 0));
+    // (on an island with room at its sides, the way that overflows it least: the high side's corners taken below 0,
+    //  or the low side's past 1. A designed head has an edge on the seam itself, at the back of the head: a triangle
+    //  on the low side of it took its seam corners down to 0, where one pushed up past 1 left a dark line down the nape;
+    //  the head's island now repeats, [fig13], and either way reads the same paint)
+    const low = wrap && !PERIODIC(island) && -Math.min(...us.map((u) => (u > 0.5 ? u - 1 : u))) - 0.03 < Math.max(...us.map((u) => (u < 0.5 ? u + 1 : u))) - 1.09;
+    for (let k = 0; k < 3; k++) index.push(vert(vs[k], island, region, side, low ? (us[k] > 0.5 ? -1 : 0) : wrap && us[k] < 0.5 ? 1 : 0));
     isl.push(island); hd.push(vs.some((v) => v >= L0.head0) ? 1 : 0);
   }
   return { position, normal, uv, uvh, joints, weights, p0, n0, index, isl, hd, bones: HB.bones };
 }
 // the face page's place of a point: the head's projection (u round, the height) over the selected front, the page's
-// edges kept for the corners of the triangles at the selection's edge (selected by their middles)
+// edges kept clear by a few texels (every corner of a face-page triangle is inside the selection)
 function facePage(fp, u, b) {
-  const U = 0.5 + (u[0] - 0.5) * Math.PI / fp.th, V = (b[1] - fp.y0) / (fp.y1 - fp.y0), m = 0.07;
-  return [m + (1 - 2 * m) * U, m + (1 - 2 * m) * Math.max(-0.05, Math.min(1.05, V))];
+  const U = 0.5 + (u[0] - 0.5) * Math.PI / fp.th, V = (b[1] - fp.y0) / (fp.y1 - fp.y0), m = 0.02;
+  return [m + (1 - 2 * m) * U, m + (1 - 2 * m) * V];
 }
 
 // ---- the rig's bones as the model's
@@ -581,57 +890,120 @@ function raster(nm, page, S) {
   const key = nm + page + S; if (RAST.has(key)) return RAST.get(key);
   const { FG } = PAINTERS.get(nm), m = FG.lods[0];
   const P = new Float32Array(S * S * 3), N = new Float32Array(S * S * 3), R = new Int8Array(S * S).fill(-1), SD = new Int8Array(S * S);
-  const RN = ['head', 'trunk', 'arm', 'leg'];
-  for (let t = 0; t < m.isl.length; t++) {
+  // (each texel's triangle and its column as that triangle's corners place it, past the page's edge on a repeating
+  //  island: the painter samples inside a texel through them, below)
+  const T = new Int32Array(S * S).fill(-1), UX = new Int16Array(S * S);
+  const RN = ['head', 'trunk', 'arm', 'leg'], TR = new Map();
+  const tri = (t) => {
+    let q = TR.get(t); if (q) return q;
     const isl = m.isl[t], fh = isl === 'face' && page === 'limbs';     // (the face page's triangles on the head's island too)
-    if (ISL[isl][0] !== page && !fh) continue;
     const region = isl === 'head' || isl === 'face' ? 'head' : isl === 'trunk' ? 'trunk' : isl.startsWith('arm') ? 'arm' : 'leg', side = isl.endsWith('_1') ? -1 : 1;
     const v = [m.index[t * 3], m.index[t * 3 + 1], m.index[t * 3 + 2]];
     const UV = fh ? m.uvh : m.uv, X = v.map((i) => UV[i * 2] * S), Y = v.map((i) => (1 - UV[i * 2 + 1]) * S);
-    const x0 = Math.max(0, Math.floor(Math.min(...X))), x1 = Math.min(S - 1, Math.ceil(Math.max(...X))), y0 = Math.max(0, Math.floor(Math.min(...Y))), y1 = Math.min(S - 1, Math.ceil(Math.max(...Y)));
-    const den = (Y[1] - Y[2]) * (X[0] - X[2]) + (X[2] - X[1]) * (Y[0] - Y[2]); if (Math.abs(den) < 1e-9) continue;
+    const den = (Y[1] - Y[2]) * (X[0] - X[2]) + (X[2] - X[1]) * (Y[0] - Y[2]);
+    // (on a repeating island a seam triangle's texels past the page's edge are painted at its other edge, where the
+    //  repeat reads them)
+    q = { region, side, v, X, Y, den, per: PERIODIC(fh ? 'head' : isl) }; TR.set(t, q); return q;
+  };
+  // the base's place and normal at (px, py) on the page in triangle t, or null outside it (out: [p, n] written to P, N
+  // at k when given, else returned)
+  const at = (t, px, py, k, o) => {
+    const { v, X, Y, den } = tri(t);
+    const a = ((Y[1] - Y[2]) * (px - X[2]) + (X[2] - X[1]) * (py - Y[2])) / den, b = ((Y[2] - Y[0]) * (px - X[2]) + (X[0] - X[2]) * (py - Y[2])) / den, c = 1 - a - b;
+    if (a < -0.02 || b < -0.02 || c < -0.02) return false;
+    const PP = o ? o.p : P, NN = o ? o.n : N, kk = o ? 0 : k;
+    for (let q = 0; q < 3; q++) {
+      PP[kk * 3 + q] = a * m.p0[v[0] * 3 + q] + b * m.p0[v[1] * 3 + q] + c * m.p0[v[2] * 3 + q];
+      NN[kk * 3 + q] = a * m.n0[v[0] * 3 + q] + b * m.n0[v[1] * 3 + q] + c * m.n0[v[2] * 3 + q];
+    }
+    // on the rebuilt head the painter is given the field's own surface and normal at the texel's direction, not the
+    // flat triangle's (the ear's point, drawn out of the field, keeps the triangle's)
+    if (m.hd[t]) {
+      const F = FG.head.F, d = [PP[kk * 3] - F.O[0], PP[kk * 3 + 1] - F.O[1], PP[kk * 3 + 2] - F.O[2]], th = Math.atan2(d[0], d[2]), ph = Math.atan2(d[1], Math.hypot(d[0], d[2]));
+      const lk = Object.assign({}, FG.head.look, { ears: 0 }), q = headAt(F, th, ph, lk), E = FG.head.look.ears;
+      // (only where the field's point is the texel's own: on the neck below the ear the direction from the head's
+      //  centre meets the ear, whose paint the neck then wore. [fig12] every figure, not only those with a face page:
+      //  the kinds on the older head wore dark marks down the side of the neck under the ear)
+      const near = Math.hypot(...sub(q, [PP[kk * 3], PP[kk * 3 + 1], PP[kk * 3 + 2]])) < 0.0015;
+      if (near && ph > fieldLow(F, th) && (!E || Math.hypot(...sub(earTip(q, E), q)) < 1e-4)) { PP.set(q, kk * 3); NN.set(headNormal(F, th, ph, lk), kk * 3); }
+    }
+    return true;
+  };
+  // the region the painter is told (above, armPlanes): near the shoulder's seam by the side of its plane the point is
+  // on; on the trunk and the head the side by the point's own x, not the triangle's middle
+  const regAt = (region, side, x, y, z) => {
+    if (region !== 'arm' && region !== 'trunk') return [region, region === 'head' ? (x >= 0 ? 1 : -1) : side];
+    const sd = x >= 0 ? 1 : -1, A = FG.arms && FG.arms[sd];
+    if (A && Math.hypot(x - A.c[0], y - A.c[1], z - A.c[2]) < A.r * 1.4) return [(x - A.c[0]) * A.n[0] + (y - A.c[1]) * A.n[1] + (z - A.c[2]) * A.n[2] > 0 ? 'arm' : 'trunk', sd];
+    return [region, region === 'trunk' ? sd : side];
+  };
+  for (let t = 0; t < m.isl.length; t++) {
+    const isl = m.isl[t], fh = isl === 'face' && page === 'limbs';
+    if (ISL[isl][0] !== page && !fh) continue;
+    const { region, side, X, Y, den, per } = tri(t); if (Math.abs(den) < 1e-9) continue;
+    const x0 = per ? Math.floor(Math.min(...X)) : Math.max(0, Math.floor(Math.min(...X))), x1 = per ? Math.ceil(Math.max(...X)) : Math.min(S - 1, Math.ceil(Math.max(...X))), y0 = Math.max(0, Math.floor(Math.min(...Y))), y1 = Math.min(S - 1, Math.ceil(Math.max(...Y)));
     for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) {
-      const px = x + 0.5, py = y + 0.5;
-      const a = ((Y[1] - Y[2]) * (px - X[2]) + (X[2] - X[1]) * (py - Y[2])) / den, b = ((Y[2] - Y[0]) * (px - X[2]) + (X[0] - X[2]) * (py - Y[2])) / den, c = 1 - a - b;
-      if (a < -0.02 || b < -0.02 || c < -0.02) continue;
-      const k = y * S + x;
-      for (let q = 0; q < 3; q++) {
-        P[k * 3 + q] = a * m.p0[v[0] * 3 + q] + b * m.p0[v[1] * 3 + q] + c * m.p0[v[2] * 3 + q];
-        N[k * 3 + q] = a * m.n0[v[0] * 3 + q] + b * m.n0[v[1] * 3 + q] + c * m.n0[v[2] * 3 + q];
-      }
-      // on the rebuilt head the painter is given the field's own surface and normal at the texel's direction, not the
-      // flat triangle's (the ear's point, drawn out of the field, keeps the triangle's)
-      if (m.hd[t]) {
-        const F = FG.head.F, d = [P[k * 3] - F.O[0], P[k * 3 + 1] - F.O[1], P[k * 3 + 2] - F.O[2]], th = Math.atan2(d[0], d[2]), ph = Math.atan2(d[1], Math.hypot(d[0], d[2]));
-        const lk = Object.assign({}, FG.head.look, { ears: 0 }), q = headAt(F, th, ph, lk), E = FG.head.look.ears;
-        // (a face-page figure only where the field's point is the texel's own: on the neck below the ear the direction
-        //  from the head's centre meets the ear, whose paint the neck then wore)
-        const near = !FG.fp || Math.hypot(...sub(q, [P[k * 3], P[k * 3 + 1], P[k * 3 + 2]])) < 0.0015;
-        if (near && ph > fieldLow(F, th) && (!E || Math.hypot(...sub(earTip(q, E), q)) < 1e-4)) { P.set(q, k * 3); N.set(headNormal(F, th, ph, lk), k * 3); }
-      }
-      R[k] = RN.indexOf(region); SD[k] = side;
+      const k = y * S + (per ? ((x % S) + S) % S : x);
+      if (!at(t, x + 0.5, y + 0.5, k)) continue;
+      const rs = regAt(region, side, P[k * 3], P[k * 3 + 1], P[k * 3 + 2]);
+      R[k] = RN.indexOf(rs[0]); SD[k] = rs[1]; T[k] = t; UX[k] = x;
     }
   }
-  const out = { P, N, R, SD, RN }; RAST.set(key, out); return out;
+  const out = { P, N, R, SD, RN, T, UX, at, tri, regAt }; RAST.set(key, out); return out;
 }
+// [fig13] Edges anti-aliased: a texel whose colour differs from a neighbour's (a region's edge: a beard's, a strap's,
+// a collar's) is painted again as the mean of AA x AA points inside it, each on its own triangle (the texel's, or a
+// neighbour's where the point lies past the texel's own), so the edge is drawn where it lies on the body and not cut
+// to whole texels, the stair steps it had up close. About one texel in eight is an edge's: the painting takes about
+// three times as long (done once, when the layers are shipped), the layers a few per cent more bytes.
+const AA = 4, AA_D = 10, NB3 = [0, 1, -1];
 function paintPage(nm, page, ctx, S, mode) {
   const { o } = PAINTERS.get(nm), F = raster(nm, page, S), img = ctx.createImageData(S, S), D = img.data, has = new Uint8Array(S * S);
+  const val = (r) => (mode === 'albedo' ? r.c : mode === 'team' ? [Math.round((r.team || 0) * 255)] : [Math.max(0, Math.min(255, Math.round(128 + (r.h || 0) * 100)))]);
+  const put = (k, c) => { if (c.length === 3) { D[k * 4] = c[0]; D[k * 4 + 1] = c[1]; D[k * 4 + 2] = c[2]; } else D[k * 4] = D[k * 4 + 1] = D[k * 4 + 2] = c[0]; D[k * 4 + 3] = 255; };
   for (let k = 0; k < S * S; k++) {
     if (F.R[k] < 0) continue;
     const p = [F.P[k * 3], F.P[k * 3 + 1], F.P[k * 3 + 2]], n = nrmz([F.N[k * 3], F.N[k * 3 + 1], F.N[k * 3 + 2]]);
-    const r = o.paint(p, n, F.RN[F.R[k]], F.SD[k]);
-    if (mode === 'albedo') { D[k * 4] = r.c[0]; D[k * 4 + 1] = r.c[1]; D[k * 4 + 2] = r.c[2]; }
-    else if (mode === 'team') { const t = Math.round((r.team || 0) * 255); D[k * 4] = D[k * 4 + 1] = D[k * 4 + 2] = t; }
-    else { const h = Math.round(128 + (r.h || 0) * 100); D[k * 4] = D[k * 4 + 1] = D[k * 4 + 2] = Math.max(0, Math.min(255, h)); }
-    D[k * 4 + 3] = 255; has[k] = 1;
+    put(k, val(o.paint(p, n, F.RN[F.R[k]], F.SD[k]))); has[k] = 1;
   }
-  // spread past the islands' edges, four texels
+  // the edges' texels, found on the first painting, then painted again from points inside them
+  const edge = [];
+  for (let y = 0; y < S; y++) for (let x = 0; x < S; x++) {
+    const k = y * S + x; if (!has[k]) continue;
+    for (const [dx, dy] of [[1, 0], [0, 1], [-1, 0], [0, -1]]) {
+      const X = x + dx, Y = y + dy; if (X < 0 || Y < 0 || X >= S || Y >= S) continue;
+      const j = Y * S + X; if (!has[j]) continue;
+      if (Math.abs(D[k * 4] - D[j * 4]) + Math.abs(D[k * 4 + 1] - D[j * 4 + 1]) + Math.abs(D[k * 4 + 2] - D[j * 4 + 2]) > AA_D) { edge.push(k); break; }
+    }
+  }
+  const sp = { p: new Float64Array(3), n: new Float64Array(3) }, res = [];
+  for (const k of edge) {
+    const x = k % S, y = (k - x) / S, acc = [0, 0, 0]; let w = 0;
+    for (let i = 0; i < AA; i++) for (let j = 0; j < AA; j++) {
+      const fx = (i + 0.5) / AA, fy = (j + 0.5) / AA;
+      // (the texel's own triangle, else a neighbour's, in the column that triangle's corners give it)
+      let ok = false, side = F.SD[k], reg = F.R[k];
+      for (const dy of NB3) { for (const dx of NB3) {
+        const Y = y + dy, X = x + dx; if (Y < 0 || Y >= S) continue;
+        const j2 = Y * S + ((X % S) + S) % S; if (F.T[j2] < 0) continue;
+        if (F.at(F.T[j2], F.UX[j2] - dx + fx, y + fy, 0, sp)) { const q = F.tri(F.T[j2]), rs = F.regAt(q.region, q.side, sp.p[0], sp.p[1], sp.p[2]); ok = true; side = rs[1]; reg = F.RN.indexOf(rs[0]); break; }
+      } if (ok) break; }
+      if (!ok) continue;
+      const c = val(o.paint([sp.p[0], sp.p[1], sp.p[2]], nrmz([sp.n[0], sp.n[1], sp.n[2]]), F.RN[reg], side));
+      for (let q = 0; q < c.length; q++) acc[q] += c[q]; w++;
+    }
+    if (w) res.push([k, acc.slice(0, mode === 'albedo' ? 3 : 1).map((a) => Math.round(a / w))]);
+  }
+  for (const [k, c] of res) put(k, c);
+  // spread past the islands' edges, four texels (round the side on a repeating island's rows)
+  const WR = new Uint8Array(S), wr = (y) => WR[y];
+  for (const i in ISL) if (ISL[i][0] === page && PERIODIC(i)) for (let y = Math.floor(ISL[i][2] * S); y < ISL[i][4] * S; y++) WR[y] = 1;
   for (let it = 0; it < 4; it++) {
     const nx = has.slice();
     for (let y = 0; y < S; y++) for (let x = 0; x < S; x++) {
       const k = y * S + x; if (has[k]) continue;
       for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
-        const X = x + dx, Y = y + dy; if (X < 0 || Y < 0 || X >= S || Y >= S) continue;
+        let X = x + dx; const Y = y + dy; if (wr(y)) X = (X + S) % S; if (X < 0 || Y < 0 || X >= S || Y >= S) continue;
         const j = Y * S + X; if (!has[j]) continue;
         D[k * 4] = D[j * 4]; D[k * 4 + 1] = D[j * 4 + 1]; D[k * 4 + 2] = D[j * 4 + 2]; D[k * 4 + 3] = 255; nx[k] = 1; break;
       }

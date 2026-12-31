@@ -33,8 +33,13 @@ THREE.ShaderChunk.fog_fragment = `#ifdef USE_FOG
 if (uRim.w > 0.0) { vec3 rv = normalize(vViewPosition), rmd = normalize((viewMatrix * vec4(uRimDir, 0.0)).xyz);
   float rf = pow(1.0 - clamp(dot(normal, rv), 0.0, 1.0), 4.0);
   // (faded where it changes faster than a pixel can hold: fine relief and far edges would only sparkle; not on the
-  // cut-out leaves either, whose cards face every way)
+  // cut-out leaves either, whose cards face every way. The kit's cut-outs cut without alphaTest and so take it: on the
+  // great Court landmarks it outlined every mass of the Heart Grove's crown and its banners in pale blue-white, a
+  // floodlit look at night, and they take it only as far as MENU_RIM_K says (greatlight.js))
   rf *= 1.0 - smoothstep(0.15, 0.5, fwidth(rf));
+  #ifdef MENU_RIM_K
+  rf *= MENU_RIM_K;
+  #endif
   gl_FragColor.rgb += uRim.rgb * uRim.w * rf * clamp(dot(normal, rmd) + 0.25, 0.0, 1.0) * (0.25 + diffuseColor.rgb); }
 #endif
 { vec3 fr = vFogW - cameraPosition; float fl = length(fr); vec3 fd = fr / max(fl, 1e-4);
@@ -85,15 +90,16 @@ float menuDapple() {
 // than the one before (kept under the crowns: reaching up through the whole height it paled the tall trees seen from
 // above by day, so they looked dead). Over the Concord's side a brown smoke haze lies low over the dead land and the ridge. Both gather with
 // the distance the ray runs, so the near is clear and keeps its contrast.
-uniform vec4 uMist; uniform vec3 uMistC, uSmokeC;
+uniform vec4 uMist; uniform vec3 uMistC, uSmokeC; uniform float uMistN;
 void menuMist(float fl) {
   if (uMist.x + uMist.y <= 0.0) return;
   float bx = 7.7 + 4.0 * sin(vFogW.z * 0.032 + 0.4) + 1.3 * sin(vFogW.z * 0.087 + 2.1) + 0.6 * sin(vFogW.z * 0.05 + 1.0);
-  float wood = smoothstep(bx + 0.5, bx + 6.0, vFogW.x), town = smoothstep(bx - 7.0, bx - 13.0, vFogW.x);
+  float wood = smoothstep(bx + 7.0, bx + 12.5, vFogW.x),   // (from behind the palisade: the wall stands clear in front of the mist)
+    town = smoothstep(bx - 7.0, bx - 13.0, vFogW.x);
   if (wood > 0.0 && uMist.x > 0.0) {
     vec2 tc = (vFogW.xz - uCanopyR.xy) * uCanopyR.zw; float gy = texture2D(uCanopy, tc).g * 40.0 - 4.0, up = max(vFogW.y - gy, 0.0);
     float bank = texture2D(uLeaves, vFogW.xz * 0.011 + vec2(uDap.z * 0.0035, uDap.z * 0.002)).r;
-    float m = wood * (1.0 - exp(-fl * uMist.w)) * uMist.x * (exp(-up / uMist.z) * (0.45 + 1.1 * bank) + 0.15 * exp(-up / 3.5));
+    float m = wood * (1.0 - exp(-max(fl - uMistN, 0.0) * uMist.w)) * uMist.x * (exp(-up / uMist.z) * (0.45 + 1.1 * bank) + 0.15 * exp(-up / 3.5));
     gl_FragColor.rgb = mix(gl_FragColor.rgb, uMistC, clamp(m, 0.0, 0.8));
   }
   if (town > 0.0 && uMist.y > 0.0) {
@@ -109,7 +115,7 @@ export const FOG_U = { uFogW: { value: new THREE.Color() }, uFogE: { value: new 
   uFogSunDir: { value: new THREE.Vector3(-1, 0.2, 0) }, uFogP: { value: new THREE.Vector4(0.004, 0.02, 0.35, 0) },
   uRim: { value: new THREE.Vector4(0.55, 0.68, 1.0, 0) }, uRimDir: { value: new THREE.Vector3(0.78, 0.36, -0.52).normalize() },
   uCanopy: { value: null }, uLeaves: { value: null }, uCanopyR: { value: new THREE.Vector4(0, 0, 1, 1) }, uDap: { value: new THREE.Vector4(0, 9, 0, 0.16) },
-  uMist: { value: new THREE.Vector4(0, 0, 1.6, 0.03) }, uMistC: { value: new THREE.Color() }, uSmokeC: { value: new THREE.Color() } };
+  uMist: { value: new THREE.Vector4(0, 0, 1.6, 0.03) }, uMistC: { value: new THREE.Color() }, uSmokeC: { value: new THREE.Color() }, uMistN: { value: 0 } };
 // Give a material the fog's uniforms. Its own onBeforeCompile (foliage, grass, ground...) still runs first, and its
 // program cache key keeps telling such materials apart.
 export function patchFog(m) {
@@ -137,19 +143,20 @@ const DAY = {
     fog: [0.0007, 0.003, 0.55, 0.0], exposure: 1.05, env: 0.85, night: 0.18, stars: 0.0, glow: 0.3 },
   // the Court by day: the afternoon sun higher and more to the south, through the canopy; the shade under the trees is
   // filled by light that has come through leaves (a green-gold sky light and a mossy bounce), so it reads green and warm,
-  // never blue-black; the haze between the trunks is pollen gold
-  court: { sunDir: [-0.42, 0.5, 0.62], sun: 0xffd898, sunI: 3.7, moonI: 0.0, sky: 0xc4d898, ground: 0x6a7438, hemiI: 1.35,
+  // never blue-black, but dark: a paler, stronger fill washed the shade out to a flat milky green (owner, 30 Dec); the
+  // haze between the trunks is pollen gold
+  court: { sunDir: [-0.42, 0.5, 0.62], sun: 0xffd898, sunI: 3.7, moonI: 0.0, sky: 0xaccc88, ground: 0x5a6830, hemiI: 1.15,
     zenW: 0x4a7cc8, zenE: 0x4070b8, horW: 0xf0d8a8, horE: 0xc0d0c4, low: 0x5a6448, fogW: 0xd8d0a0, fogE: 0xb4c4a0, fogSun: 0xffe0a0,
-    fog: [0.0006, 0.0025, 0.55, 0.0], exposure: 1.08, env: 0.8, night: 0.08, stars: 0.0, glow: 0.35 },
+    fog: [0.0006, 0.0025, 0.55, 0.0], exposure: 1.08, env: 0.72, night: 0.08, stars: 0.0, glow: 0.35 },
 };
 const DUSK = {
   // the sun just under the ridge, lamps and windows lit, the last of the light on the wood's crowns
   concord: { sunDir: [-0.86, 0.15, -0.22], sun: 0xffa060, sunI: 3.1, moonI: 0.15, sky: 0x8c86b8, ground: 0x4a3a34, hemiI: 1.0,
-    zenW: 0x2e4488, zenE: 0x152050, horW: 0xffa058, horE: 0x5a6290, low: 0x2a2228, fogW: 0xc08a68, fogE: 0x5a5c7c, fogSun: 0xff9a50,
-    fog: [0.0012, 0.005, 0.55, 0.0], exposure: 1.45, env: 0.95, night: 0.6, stars: 0.25, glow: 0.45 },
+    zenW: 0x2e4488, zenE: 0x152050, horW: 0xffa058, horE: 0x5a6290, low: 0x2a2228, fogW: 0xa08078, fogE: 0x5a5c7c, fogSun: 0xf09a60,
+    fog: [0.0008, 0.0032, 0.55, 0.0], exposure: 1.4, env: 0.95, night: 0.6, stars: 0.25, glow: 0.45 },
   home: { sunDir: [-0.9, 0.12, -0.1], sun: 0xff9858, sunI: 2.8, moonI: 0.25, sky: 0x8480b4, ground: 0x463a36, hemiI: 1.0,
-    zenW: 0x2c4286, zenE: 0x141e4c, horW: 0xff9a56, horE: 0x585e8c, low: 0x28222a, fogW: 0xbc8668, fogE: 0x58607e, fogSun: 0xff9450,
-    fog: [0.0012, 0.005, 0.55, 0.0], exposure: 1.5, env: 0.95, night: 0.65, stars: 0.3, glow: 0.55 },
+    zenW: 0x2c4286, zenE: 0x141e4c, horW: 0xff9a56, horE: 0x585e8c, low: 0x28222a, fogW: 0x9c7e76, fogE: 0x58607e, fogSun: 0xec9460,
+    fog: [0.0008, 0.0032, 0.55, 0.0], exposure: 1.42, env: 0.95, night: 0.65, stars: 0.3, glow: 0.55 },
   // the Court at dusk: the wood's own lights coming on under a violet sky, the moon rising behind it
   // (its home looks west, into the afterglow: the glow kept to a rose band low over the ridge, the haze between the
   // trunks violet-grey, not orange)
@@ -178,8 +185,8 @@ const NIGHT = {
 // Court's wood, the east's horizon warm and the west still night-blue, the lamps going out, the mist at its thickest
 const DAWN_HOME = { sunDir: [0.86, 0.1, 0.34], sun: 0xffb08a, sunI: 1.7, moonI: 0.25, sky: 0x7a84b4, ground: 0x363238, hemiI: 0.9,
   zenW: 0x18244e, zenE: 0x2c3e78, horW: 0x4a5684, horE: 0xe8a080, low: 0x1e1e28, fogW: 0x4c5674, fogE: 0x8e7c88, fogSun: 0xe89878,
-  fog: [0.0014, 0.006, 0.5, 0.0], exposure: 1.4, env: 0.85, night: 0.55, stars: 0.3, glow: 0.6, mist: 0.7 };
-const DAWN = { home: DAWN_HOME, concord: Object.assign({}, DAWN_HOME, { sunI: 1.9, hemiI: 0.95 }), court: Object.assign({}, DAWN_HOME, { sunI: 1.6, glow: 0.75 }) };
+  fog: [0.001, 0.0042, 0.5, 0.0], exposure: 1.4, env: 0.85, night: 0.55, stars: 0.3, glow: 0.6, mist: 0.7 };
+const DAWN = { home: DAWN_HOME, concord: Object.assign({}, DAWN_HOME, { sunI: 1.9, hemiI: 0.95 }), court: Object.assign({}, DAWN_HOME, { sunI: 1.0, sun: 0xe8b0a0, glow: 0.75 }) };
 export const HOURS = { day: DAY, dusk: DUSK, night: NIGHT };
 // (the old names, for tools that ask for a look by side)
 export const LOOKS = { concord: DAY.concord, home: DAY.home, court: DAY.court, dusk: DUSK.concord, night: NIGHT.home };
@@ -243,7 +250,7 @@ export function cycleLook(side, u) {
     L.sunDir = nightSide ? L.moonDir.slice() : (k < 0.5 ? la.sunDir : lb.sunDir).slice(); L.sunI *= d; L.fogSun.multiplyScalar(0.25 + 0.75 * d); L.swapDip = d;
   } else if (A[1] === 'night') L.sunDir = L.moonDir.slice();
   else { const v = turnDir(la.sunDir, lb.sunDir, k); L.sunDir = [v.x, v.y, v.z]; }
-  L.mist = (la.mist != null ? la.mist : 0.42 + 0.25 * la.night) * (1 - k) + (lb.mist != null ? lb.mist : 0.42 + 0.25 * lb.night) * k;
+  L.mist = (la.mist != null ? la.mist : 0.24 + 0.55 * la.night) * (1 - k) + (lb.mist != null ? lb.mist : 0.24 + 0.55 * lb.night) * k;
   L.cycleU = u;
   return L;
 }
@@ -384,10 +391,24 @@ export function makeStage(canvas, opt = {}) {
     FOG_U.uFogW.value.copy(fc(L.fogW)); FOG_U.uFogE.value.copy(fc(L.fogE)); FOG_U.uFogSun.value.copy(fc(L.fogSun)).multiplyScalar(0.6);
     FOG_U.uFogSunDir.value.copy(d); FOG_U.uFogP.value.set(...L.fog);
     // the wood's mist and the works' smoke: the wood's the colour of the hour's air there, pale as the sky lights it
-    // (gold-green by day, violet-grey at dusk, moonlit blue at night), the smoke a brown grey
-    FOG_U.uMist.value.set(low ? 0 : (L.mist != null ? L.mist : 0.42 + 0.25 * L.night), low ? 0 : (L.smoke != null ? L.smoke : 0.45), 1.7, 0.02);
-    FOG_U.uMistC.value.copy(fc(tmpM.copy(L.fogE).lerp(L.sky, 0.4).multiplyScalar(1.05 + L.night * 0.25)));
-    FOG_U.uSmokeC.value.copy(fc(tmpM.copy(L.fogW).lerp(SMOKE, 0.55)));
+    // (gold-green by day, violet-grey at dusk, moonlit blue at night), the smoke a brown grey, thinner at dusk (owner, 30 Dec:
+    // dusk was "a heavy orange haze": the smoke took the sunset's fog colour over the whole town)
+    // The wood's mist is thin by day and thickens towards night: seen from above the trees (the home view) a day mist
+    // lay in the gaps between the crowns like snow.
+    FOG_U.uMist.value.set(low ? 0 : (L.mist != null ? L.mist : 0.24 + 0.55 * L.night), low ? 0 : (L.smoke != null ? L.smoke : 0.32 - 0.1 * Math.max(0, 1 - Math.abs(L.night - 0.6) / 0.4)), 2.2, 0.024);
+    // (by day the wood's mist is a haze in the depth only: it begins some twenty tiles out, so what is near keeps its
+    // darks and its greens, and it takes the colour of the shade under the leaves, not of the open sky. Owner, 30 Dec:
+    // the Court's pages by day looked milky. Measured: with every light off, the wood still stood at a pale grey-green,
+    // the mist laid over everything from the camera out; mixed in linear light, a tenth of a pale colour lifts the
+    // blacks to a third of white. At dusk and night it comes in close again, the wood's own character after dark.)
+    FOG_U.uMistN.value = 24 * Math.max(0, 1 - L.night * 1.6);
+    // (after dark a deeper blue than the moonlit air it was: a pale mist laid the whole wood under one glowing sheet
+    // from the home view, crowns, landmarks and the Court's lamps all sunk in it, while the town across the water stood
+    // clear; owner, 31 Dec: the Court's side read as dark silhouettes at night. Its amount is kept, so the night is no
+    // clearer, only the wood is not lit from inside by its own mist)
+    FOG_U.uMistC.value.copy(fc(tmpM.copy(L.fogE).lerp(L.sky, 0.4).multiplyScalar((0.8 + L.night * 0.5) * (1 - 0.38 * L.night * L.night))));
+    if (globalThis.NOFOG) { FOG_U.uFogP.value.set(0, 0, 0, 0); FOG_U.uMist.value.set(0, 0, 2.2, 0); }   // (NOFOG: the plan seen from above, clear; after the mist is set, or it came back)
+    FOG_U.uSmokeC.value.copy(fc(tmpM.copy(L.fogW).lerp(SMOKE, 0.72)));
     FOG_U.uRim.value.w = L.night * L.night * 0.6 * RIM;
     renderer.toneMappingExposure = L.exposure;
     const key = L.sunI.toFixed(2) + L.stars.toFixed(2) + L.horW.getHexString() + L.horE.getHexString();

@@ -254,10 +254,16 @@ export function dress(spec) {
   const F0 = FACES[S.face] || FACES.moustache;
   const colOf = (c) => (c === 'team' ? [COL.light, 1] : [c, 0]);
   const cuffTop = coat.rolled ? 0.37 : Y.cuff + 0.016, cuffLo = coat.rolled ? 0.355 : Y.cuff - 0.004;
+  // the collar's top: Y.collarHi, or the coat's own (coat.collarHi at the throat, coat.collarBack more at the nape: a
+  // stand collar sits higher behind than in front)
+  const collarTop = (p) => (coat.collarHi === undefined ? Y.collarHi : coat.collarHi + (coat.collarBack || 0) * (1 - Math.cos(Math.atan2(p[0], p[2] + 0.006))) / 2);
   function paint(p, n, region, side) {
-    const [x, y, z] = p, ax = Math.abs(x), up = n[1];
+    const [x, y, z] = p, ax = Math.abs(x), up = n[1], CH = collarTop(p);
     let c, team = 0, h = 0, shade = 0.9 + 0.1 * up + 0.04 * n[2];
-    if (region === 'head' && y > Y.collarHi + 0.002) return face(p, n, F0, S.cap);
+    if (region === 'head' && y > CH + 0.002) return S.head ? S.head.paint(p, n) : face(p, n, F0, S.cap);   // (S.head: a designed head, face.js)
+    // [faces10] (under a designed head the collar's top passes into the neck's skin over a few texels, not at one
+    //  height: there the neck is the head's own grid, finely painted, and a hard line round it showed every texel's step)
+    const toFace = S.head && region === 'head' ? sm((y - CH - 0.0006) / 0.0014) : 0;
     const sleeve = region === 'arm', rNeck = Math.hypot(x, z + 0.006);
     let cloth = 'coat';
     if (sleeve && y < cuffLo) cloth = 'skin';
@@ -330,6 +336,7 @@ export function dress(spec) {
     const out = { c, team, h, shade, cloth };
     if (S.extra) S.extra(p, n, region, side, out);
     out.c = mul(out.c, out.shade * (0.94 + 0.1 * noise(p, 220)));
+    if (toFace > 0) { const f = S.head.paint(p, n); out.c = mix(out.c, f.c, toFace); out.team *= 1 - toFace; out.h = out.h * (1 - toFace) + (f.h || 0) * toFace; }
     return { c: out.c, team: out.team, h: out.h };
   }
   // the hang that goes with it, and the steps of the same skin (collar, belt, cuffs, the legs' tops)
@@ -340,7 +347,7 @@ export function dress(spec) {
   };
   function swell(p) {
     const y = p[1], ax = Math.abs(p[0]); let d = 0;
-    if (coat.collar && y > 0.49 && y < Y.collarHi + 0.002) d = Math.max(d, 0.0035 * sm((0.031 - Math.hypot(p[0], p[2] + 0.006)) / 0.002) * sm((Y.collarHi - y) / 0.003));
+    if (coat.collar && y > 0.49 && y < collarTop(p) + 0.002) d = Math.max(d, 0.0035 * sm((0.031 - Math.hypot(p[0], p[2] + 0.006)) / 0.002) * sm((collarTop(p) - y) / 0.003));
     if (S.belt && ax < 0.12) d = Math.max(d, 0.0018 * band(y, Y.belt - Y.beltW, Y.belt + Y.beltW, 0.0015));
     if (!coat.rolled && ax > 0.055 && y > Y.cuff - 0.01 && y < Y.cuff + 0.02) d = Math.max(d, 0.0028 * band(y, Y.cuff - 0.004, Y.cuff + 0.016, 0.002));
     if (coat.rolled && ax > 0.055 && y > 0.35 && y < 0.375) d = Math.max(d, 0.0035 * band(y, 0.355, 0.37, 0.002));
@@ -417,14 +424,18 @@ function eyeY(FG) { const c = SF.slice(FG, EY, (q) => q[2] > 0.025); return c.re
 // 0.95, limbs about a third thicker than the base, hands 1.2 and feet 1.15-1.2 times
 export function figure(kind, DR, o = {}) {
   const H0 = SF.presetOf(kind);
-  return SF.figure({
+  const FG = SF.figure({
     preset: Object.assign({ preset: kind, h: H0.h * 1.04, head: H0.head * 1.22, leg: H0.leg * 0.95, shoulder: (H0.shoulder || 1) * 1.08, stance: 1.15 }, o.preset || {}),
     girth: Object.assign({ uarm_L: 1.4, uarm_R: 1.4, farm_L: 1.34, farm_R: 1.34, thigh_L: 1.38, thigh_R: 1.38, shin_L: 1.34, shin_R: 1.34, pelvis: 1.18, spine: 1.24, chest: 1.2, neck: 1.2 }, o.girth || {}),
     scale: { head: { s: 1.3 }, hand_L: { s: 1.2 }, hand_R: { s: 1.2 }, foot_L: { a: 1.15, c: 1.2, t: [0, 0.004, 0] }, foot_R: { a: 1.15, c: 1.2, t: [0, 0.004, 0] }, toe_L: { c: 1.2, t: [0, 0.004, 0.006] }, toe_R: { c: 1.2, t: [0, 0.004, 0.006] } },
     swell: DR.swell, fist: 1, cloth: DR.cloth, build: o.build,
     fey: o.fey, sculpt: o.sculpt, headRes: o.headRes,          // [concord6] a face's own modelling (the Surgeon's)
-    facePage: o.facePage,                                        // the face on a page of its own at LOD 0 (skin_figure.js FACE PAGE)
+    // [faces8] a designed head (face.js, the dress's `head`): its form, its hair's mass, its mesh
+    face: DR.spec.head || undefined, hair: DR.spec.head ? DR.spec.head.hair : undefined,
+    facePage: DR.spec.head ? DR.spec.head.page : o.facePage,                                        // the face on a page of its own at LOD 0 (skin_figure.js FACE PAGE)
   });
+  SF.FIGURES.set(kind, { FG, DR });
+  return FG;
 }
 // L1's flat black: every material the build asks for from here on
 // ([court6] mark: the capes (court_hunt.js hunterCape) in flat magenta on the black figure, for measuring how much of

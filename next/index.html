@@ -14,6 +14,8 @@
   else if (/[#&]join=/.test(h)) F.door = "join";
   else F.door = "away";
   document.documentElement.classList.add("front-" + F.door);
+  // (?cursorinfo here is kept for the game page, which the menu opens without this address: the pointer's readout, game.js PTR)
+  var ci = /[?&]cursorinfo(?:=([01]))?\b/.exec(q); if (ci) try { localStorage.setItem("ba_cursorinfo", ci[1] === "0" ? "0" : "1"); } catch (e) { }
   if (F.door === "away") location.replace("menu_next/a/");
 })();
 </script>
@@ -354,8 +356,8 @@ html.menu-ready #cine .menu { opacity: 1; }
           <li><b>Left-click / drag</b> select · <b>Right-click</b> move, attack, mine, repair</li>
           <li><b>A</b> attack-move · <b>S</b> stop · <b>H</b> hold · <b>B</b> build (with Engineers)</li>
           <li><b>Ctrl+1–9</b> set group · <b>1–9</b> recall · <b>Shift+1–9</b> add · <b>Double-click</b> select type</li>
-          <li><b>Arrows / screen edge / middle-drag</b> scroll · <b>Wheel</b> zoom · <b>Space</b> last attack alert · <b>Backspace</b> home</li>
-          <li><b>Ctrl+F1–F8</b> save camera · <b>F1–F8</b> jump · <b>`</b> idle worker · <b>Z</b> whole army · <b>F10</b> menu · <b>Enter</b> chat</li>
+          <li><b>Arrows / screen edge / middle-drag</b> scroll · <b>Wheel</b> zoom · <b>Space</b> last attack alert, else home</li>
+          <li><b>Ctrl+F1–F8</b> save camera · <b>F1–F8</b> jump · <b>`</b> idle worker · <b>Z</b> whole army · <b>Esc</b> menu · <b>Enter</b> chat</li>
           <li><b>Tab</b> cycle which unit type's abilities are shown · <b>Q</b> select all of the selected types · <b>Right-click a friend</b> follow it</li>
         </ul>
         <div class="factions">
@@ -394,7 +396,7 @@ html.menu-ready #cine .menu { opacity: 1; }
       <div class="res"><canvas id="icoAether" width="22" height="22"></canvas><span id="rAether">0</span></div>
       <div class="res supply"><canvas id="icoSupply" width="22" height="22"></canvas><span id="rSupply">0/0</span></div>
       <div class="res clock" id="clock">0:00</div>
-      <button id="menuBtn" class="dark small">Menu (F10)</button>
+      <button id="menuBtn" class="dark small">Menu (Esc)</button>
     </div>
     <div id="pauseBanner" class="hidden">Paused</div>
     <div id="countdown" class="hidden"></div>
@@ -411,7 +413,7 @@ html.menu-ready #cine .menu { opacity: 1; }
       <div id="armyBtn" class="qbtn" title="Select your whole army (Z)"><canvas width="48" height="48"></canvas><b>0</b></div>
     </div>
     <div id="hud">
-      <div id="mmWrap"><canvas id="minimap" width="200" height="200"></canvas><button id="compass" class="hidden" title="North. Click (or Alt+Backspace): the view's own direction again. Alt+drag turns the view."><svg viewBox="-20 -20 40 40" aria-hidden="true"><circle class="cp-ring" r="17.5"/><circle class="cp-face" r="15"/><g id="compassNeedle"><path class="cp-n" d="M0,-13 L4,0 L-4,0 Z"/><path class="cp-s" d="M0,13 L4,0 L-4,0 Z"/><circle class="cp-pin" r="1.8"/></g></svg></button></div>
+      <div id="mmWrap"><canvas id="minimap" width="200" height="200"></canvas><button id="compass" class="hidden" title="North. Click (or Shift+Space): the view's own direction again. Alt+drag turns the view."><svg viewBox="-20 -20 40 40" aria-hidden="true"><circle class="cp-ring" r="17.5"/><circle class="cp-face" r="15"/><g id="compassNeedle"><path class="cp-n" d="M0,-13 L4,0 L-4,0 Z"/><path class="cp-s" d="M0,13 L4,0 L-4,0 Z"/><circle class="cp-pin" r="1.8"/></g></svg></button></div>
       <div id="centre">
         <div id="groups"></div>
         <div id="selinfo"></div>
@@ -430,16 +432,21 @@ html.menu-ready #cine .menu { opacity: 1; }
         <button id="mSurrender" class="dark">Surrender</button>
         <button id="mLeave" class="dark">Leave Game</button>
         <p class="muted small">Hotkeys: Ctrl+1–9 set group, 1–9 select, Shift+1–9 add ·
-          Ctrl+F1–F8 save camera, F1–F8 jump · <b>`</b> idle worker (Ctrl+` all) · <b>Z</b> army · <b>Tab</b> next unit type · <b>Q</b> same types ·
-          <b>Space</b> last attack alert · <b>Backspace</b> home · <b>\</b> top-down / oblique / 3D view · hold <b>Alt</b> for every health bar (when they show only on hurt or selected units).
+          Ctrl+F1–F8 save camera, F1–F8 jump · <b>`</b> idle worker (Ctrl+` all) · <b>Z</b> army · <b>Tab</b> next unit type · <b>Q</b> same types on screen (Shift+Q whole map) ·
+          <b>Space</b> last attack alert, else home · <b>Shift+Space</b> straighten the 3D view · <b>Esc</b> this menu · <b>\</b> top-down / oblique / 3D view · hold <b>Alt</b> for every health bar (when they show only on hurt or selected units).
           Browsers reserve some Ctrl shortcuts; fullscreen lets the game use them.</p>
       </div>
       <div class="panel fpanel menuPanel hidden" id="menuSettings">
         <h2>Settings</h2>
         <button id="mFull" class="dark">Fullscreen (unlocks all hotkeys)</button>
-        <button id="mLock" class="dark">Keep cursor inside the game: On</button>
+        <button id="mLock" class="dark">Keep cursor inside the game: Off</button>
+        <p id="mLockNote" class="muted small"></p>
+        <label class="vol" id="mLockSpeedL" title="How far the game's own pointer travels for the same movement of the mouse while it is kept inside the game. 1 is meant to match your desktop's pointer">Pointer speed <input id="mLockSpeed" type="range" min="0.4" max="3" step="0.05"> <span id="mLockSpeedV">×1.00</span></label>
+        <button id="mPtrInfo" class="dark" title="A few lines in the top left corner: which pointer is in force, frames, mouse moves and delays. For reporting a pointer that feels wrong">Pointer readout: Off</button>
         <button id="mView" class="dark">View: Oblique (\)</button>
         <button id="mQ3d" class="dark hidden">3D quality: Auto</button>
+        <button id="mSmooth" class="dark hidden" title="The 3D picture's temporal smoothing: steadier edges and fine detail; Off is a little crisper and shimmers more">Smoothing: On</button>
+        <label class="vol hidden" id="mSharpL" title="How much the smoothed 3D picture is sharpened">Sharpness <input id="mSharp" type="range" min="0" max="1" step="0.05"></label>
         <button id="mLight" class="dark">Lighting: Auto</button>
         <button id="mBars" class="dark">Health bars: Enemies always</button>
         <label class="vol">Sound volume <input id="mVol" type="range" min="0" max="1" step="0.05"></label>

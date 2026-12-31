@@ -50,7 +50,9 @@ class LocalSocket {
   }
   send(text) {
     if (this.worker) this.worker.postMessage(text);
-    else if (this.server) { try { this.server.receive(JSON.parse(text)); } catch (e) { console.warn(e); } }
+    // (handed over after this call returns, as a worker would: a page that sends and then notes what it is waiting
+    // for, launch.js's first(), would otherwise get the answer before it notes it)
+    else if (this.server) queueMicrotask(() => { try { this.server.receive(JSON.parse(text)); } catch (e) { console.warn(e); } });
   }
   // remote players hosted by this page's server (online games)
   openRemote(key, deliver) {

@@ -474,6 +474,20 @@ function findBridges(map, tracks) {
     }
     if (!(wa1 - wa0 >= 1.5)) { wa0 = u0; wa1 = u1; }
     if (!(wa1 - wa0 >= 1.5)) { wa0 = a0 - 0.7; wa1 = a1 + 0.7; }
+    // on each flank, the stretch along the deck with nothing walkable beside it for a tile and a half: only there may a
+    // parapet stand (terrain.js, env/built.js). A river meets a crossing at a slant, or narrows, and the bank runs up
+    // beside the deck on one side over part of the span; units walk that bank right against the deck's edge, and a
+    // parapet laid the span's whole length on both sides was walked through there (the owner: "edjes of bridges have
+    // walls that can be walked through")
+    const openAt = (p, sd0, sg) => { for (const k of [0.25, 0.75, 1.25, 1.75]) for (const dp of [-0.6, -0.3, 0, 0.3, 0.6]) { const sd = sd0 + sg * k, x = Math.floor(mx + ux * (p + dp) - uy * sd), y = Math.floor(my + uy * (p + dp) + ux * sd); if (x < 0 || y < 0 || x >= w || y >= h) continue; const tt = ter[y * w + x]; if (tt !== WATER && tt !== BRIDGE) return true; } return false; };
+    // (the longest unbroken run of such places, a little short of where the bank begins at each end)
+    const sides = [[b0, -1], [b1, 1]].map(([sd0, sg]) => {
+      let best = null, run = null;
+      for (let p = a0; p <= a1 + 1e-6; p += 0.25) {
+        if (!openAt(p, sd0, sg)) { run = run ? [run[0], p] : [p, p]; if (!best || run[1] - run[0] > best[1] - best[0]) best = run.slice(); } else run = null;
+      }
+      return best && best[1] - best[0] >= 1.4 ? [best[0] + 0.2, best[1] - 0.2] : null;
+    });
     // the banks' levels at the two ends
     const endLev = (sgn) => { for (let r = 0; r < 14; r += 0.5) { const x = Math.floor(mx + ux * sgn * ((sgn > 0 ? a1 : -a0) + r)), y = Math.floor(my + uy * sgn * ((sgn > 0 ? a1 : -a0) + r)); if (x < 0 || y < 0 || x >= w || y >= h) break; const tt = ter[y * w + x]; if (tt !== WATER && tt !== BRIDGE) return lev[y * w + x]; } return lev[t0]; };
     const l0 = endLev(-1), l1 = endLev(1);
@@ -482,7 +496,7 @@ function findBridges(map, tracks) {
     const A0 = a0 - 0.7, A1 = a1 + 0.7, W0 = Math.max(A0, wa0), W1 = Math.min(A1, wa1);
     // (s0, s1: the built bridge's ends, the river's width under it, banks to banks: terrain.js builds it over these)
     out.push({ tiles, cx: mx, cy: my, ux, uy, a0: A0, a1: A1, b0, b1, wa0: W0, wa1: W1, width: bw, y0: l0 * LH + 0.07, y1: l1 * LH + 0.07,
-      s0: Math.max(A0, W0 - 0.3), s1: Math.min(A1, W1 + 0.3), rise: BR_RISE, ramp: BR_RAMP, hump });
+      s0: Math.max(A0, W0 - 0.3), s1: Math.min(A1, W1 + 0.3), rise: BR_RISE, ramp: BR_RAMP, hump, sides });
   }
   return out;
 }

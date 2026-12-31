@@ -328,6 +328,7 @@ function handicap_pct(v) {
   const x = typeof v === "number" ? v : Number(v);
   return Number.isFinite(x) ? Math.min(MAX_HANDICAP, Math.max(0, Math.round(x / 5) * 5)) : 0;
 }
+const KNOCK_TICKS = 10;    // a Stomp's knock-back slides over this many ticks (a third of a second: knock_step)
 const ATK_KEEP = new Set(["amove", "patrol", "hold", "attack", "ground", "snipe", "cast"]);     // (set_order)
 function minr_of(u) { return (u.data.minRange ?? 0) * T; }     // a weapon's minimum range, px
 const PROJ_SPEED = { "grenade": 9, "mortar": 6, "rocket": 13, "cannon": 18, "glimmer": 7 };
@@ -1633,8 +1634,14 @@ class Ent {
     this.od_until = 0; this.od_m = 1; this.od_s = 1; this.fom_t = 0;
     // attack cycle (data pre / post, seconds, inside cd): atk_ph 1 winding up (the blow or shot not yet away), 2
     // recovering after it (held: a new order waits); atk_n ticks left in that phase; atk_tg the target's id (null: a
-    // spot on the ground at atk_gx, atk_gy); atk_o the order it was struck under (strike / atk_step)
-    this.atk_ph = 0; this.atk_n = 0; this.atk_tg = null; this.atk_gx = 0; this.atk_gy = 0; this.atk_o = null;
+    // spot on the ground at atk_gx, atk_gy); atk_o the order it was struck under (strike / atk_step); atk_w, while a
+    // striker settles before its wind-up (data settle), the wind-up's own ticks: the page is told when atk_n falls to it
+    this.atk_ph = 0; this.atk_n = 0; this.atk_w = 0; this.atk_tg = null; this.atk_gx = 0; this.atk_gy = 0; this.atk_o = null;
+    // the Behemoth's Stomp (stomp_begin): stp_ph 1 rearing up (the ground not yet struck), 2 settling after it, stp_n
+    // ticks left in that phase; the unit stands throughout. kb_*: a knock-back under way on a unit thrown by a Stomp
+    // or caught where a Thornwall rises (px a tick along x and y, ticks left; kb_f: the field's own shove, which the
+    // field lets through: knock_step), so it slides over a third of a second rather than jumping
+    this.stp_ph = 0; this.stp_n = 0; this.kb_vx = 0; this.kb_vy = 0; this.kb_n = 0; this.kb_f = false;
     this.flare_cd = 0;                 // a Town Hall's Signal Flare: seconds until the next one
     this.alarm_t = -1e9;               // tick of the last Alarm that moved this unit
     // non-None defaults
@@ -1731,6 +1738,11 @@ const GROUP_PATH_JOIN = 4 * 32;    // px: how near where the way was found a uni
 const GROUP_PATH_MIN = 60;         // tile points: shorter ways are cheap to find, and a band on one line jams at bends: not shared
 const REVEAL_AFTER = 60 * 30;      // ticks without a finished town hall before a player is shown to its enemies
 const GATE_MAX = 6 * 32;       // how far out from a corner a path's gate reaches at most (path_gates), px
+// unit directions every 22.5 degrees but the four axes (body_free; written out: the simulation's maths must not
+// depend on the engine's cos and sin)
+const BODY_RING = [[0.9239, 0.3827], [0.7071, 0.7071], [0.3827, 0.9239], [-0.3827, 0.9239], [-0.7071, 0.7071], [-0.9239, 0.3827],
+  [-0.9239, -0.3827], [-0.7071, -0.7071], [-0.3827, -0.9239], [0.3827, -0.9239], [0.7071, -0.7071], [0.9239, -0.3827]];
+const BODY_ALL = [[1, 0], [0, 1], [-1, 0], [0, -1], ...BODY_RING];
 const SIZE2_R = 0.6, SIZE3_R = 1.2;    // radius (tiles) from which a ground unit is size 2 / size 3
 const _SAT = new Int32Array((MAP_MAX + 1) * (MAP_MAX + 1));     // summed-area table of blocked tiles
 let _as_gen = 0;
@@ -1977,6 +1989,9 @@ class Game {
     e.done = done;
     e.progress = done ? 1.0 : 0.0;
     e.hp = done ? e.maxhp : Math.max(1, e.maxhp * 0.1);
+    // a turreted tower's guns (data turn) start at the bearing the 3D view draws them at rest (south), so that the view,
+    // which shows the guns where this turns them, has them swing from there onto the first mark and fire as they bear
+    if (d["turn"]) e.face = 1.5708;
     if (kind === "pump") {
       const v = this.vent_at(ox, oy);
       e.vent = v ? v.id : null;
@@ -2105,7 +2120,13 @@ class Game {
 
   stat_range(e) {
     const base = e.data["range"] ?? 0;
-    return (base + sum(this._effects(e), (f) => f["range"] ?? 0)) * T;
+    // Patient Hunter: while her empowered arrow is nocked an Archer looses it from further off (data empower.range,
+    // extra tiles), on her own targeting and on orders alike; once it has flown her reach is the normal one again, so
+    // on attack-move she closes in as any shooter does, and on Hold or idle she stands and waits for the next one.
+    // She never backs off to the long reach: nothing here makes a unit step away from a target it can still hit.
+    const em = e.data.empower;
+    const ex = em && em.range && this.empower_ready(e) ? em.range : 0;
+    return (base + ex + sum(this._effects(e), (f) => f["range"] ?? 0)) * T;
   }
 
   stat_speed(e) {
@@ -2307,19 +2328,32 @@ class Game {
         }
       }
       for (const kk of [2, 3]) {
-        const f = new Uint8Array(W * H);
+        const f = new Uint8Array(W * H), sqr = new Uint8Array(W * H);
         for (let y = 0; y + kk <= H; y++) {
           for (let x = 0; x + kk <= W; x++) {
             const n = _SAT[(y + kk) * W1 + x + kk] - _SAT[y * W1 + x + kk] - _SAT[(y + kk) * W1 + x] + _SAT[y * W1 + x];
             if (n) continue;
+            sqr[y * W + x] = 1;
             for (let yy = y; yy < y + kk; yy++) for (let xx = x; xx < x + kk; xx++) f[yy * W + xx] = 1;
           }
         }
         this.fits[kk] = f;
+        this.fits["s" + kk] = sqr;       // the free k x k squares by their top left tile (fit_step)
         this.fits["b" + kk] = f.map((v) => 1 - v);      // the same as a blocking grid, for astar
       }
     }
     return this.fits[k];
+  }
+
+  // can a size-k body step from tile (ax, ay) to the next tile (bx, by)? Only if one free k x k square covers both:
+  // two free squares that meet only at a corner, between two rocks, cover tiles side by side that no body can pass
+  // between (a path through them sent an Ironclad back and forth at such a pinch for good)
+  fit_step(ax, ay, bx, by, k) {
+    const sqr = this.fits["s" + k];
+    const x0 = Math.max(0, Math.max(ax, bx) - k + 1), x1 = Math.min(W - k, Math.min(ax, bx));
+    const y0 = Math.max(0, Math.max(ay, by) - k + 1), y1 = Math.min(H - k, Math.min(ay, by));
+    for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) if (sqr[y * W + x]) return true;
+    return false;
   }
 
   // nearest tile a size-k unit can stand on (nearest_free for k = 1)
@@ -2436,7 +2470,8 @@ class Game {
           const sc = soft.get(ni);
           if (sc !== undefined) ng += sc;
         }
-        if (nofit && nofit[ni]) {
+        // (a step between two tiles it fits on that no one free square covers is as bad as a tile it doesn't fit on)
+        if (nofit && (nofit[ni] || (!nofit[cur] && !this.fit_step(cx, cy, nx, ny, k)))) {
           if (Math.max(Math.abs(nx - sx0), Math.abs(ny - sy0)) > 5) continue;
           ng += c * 4;
         }
@@ -2767,9 +2802,27 @@ class Game {
     if (!(this.pos_free(x, y) && this.pos_free(x + m, y) && this.pos_free(x - m, y) && this.pos_free(x, y + m) && this.pos_free(x, y - m))) return false;
     if (k > 1) {
       const q = m * 0.7;
-      return this.pos_free(x + q, y + q) && this.pos_free(x - q, y + q) && this.pos_free(x + q, y - q) && this.pos_free(x - q, y - q);
+      if (!(this.pos_free(x + q, y + q) && this.pos_free(x - q, y + q) && this.pos_free(x + q, y - q) && this.pos_free(x - q, y - q))) return false;
+      // and no water anywhere round the circle (every 22.5 degrees: with only the diagonals, a water tile's corner
+      // between two of them came 0.45 tile into an Ironclad's hull, over a bridge's parapet); all within the free
+      // k x k square, so a path through fitting tiles stays walkable
+      for (const [dx, dy] of BODY_RING) if (this.water_at(x + dx * m, y + dy * m)) return false;
     }
     return true;
+  }
+
+  water_at(x, y) {
+    const tx = fdiv(x, T), ty = fdiv(y, T);
+    return tx >= 0 && ty >= 0 && tx < W && ty < H && this.terrain[ty * W + tx] === WATER;
+  }
+
+  water_clear(x, y, r) {
+    // how far a big body reaches before water (16 directions, quarter-tile steps; r when there is none under it)
+    let c = r;
+    for (const [dx, dy] of BODY_ALL) {
+      for (let d = 4; d < c; d += 4) if (this.water_at(x + dx * d, y + dy * d)) { c = d; break; }
+    }
+    return c;
   }
 
   try_move(u, nx, ny) {
@@ -2788,13 +2841,20 @@ class Game {
     // (u.wriggle_t: a big unit that keeps failing to get anywhere gets the second pass for a moment too, so an awkward
     // corner can never hold it for good)
     const passes = k > 1 && this.body_free(u.x, u.y, u.r, k) && !(u.wriggle_t > 0) ? 1 : 2;
+    // (a big unit's centre-only moves keep its body off the water: no nearer to it than a free body's margin, or than
+    // it is now if it is nearer already. Its centre could otherwise reach a bridge deck's edge with the hull hanging a
+    // tile over the water, through the parapet. Cliff and ramp corners are left to the old wriggle, which a big
+    // unit needs to work its way off an awkward corner and which shows nothing as plain as a hull over water.)
+    const m = k > 1 ? Math.min(Math.max(u.r * 0.8, (k - 1) * T / 2 + 1), k * T / 2 - 4) : 0;
+    const clear0 = k > 1 && passes === 2 ? Math.min(this.water_clear(u.x, u.y, u.r), m) : 0;
+    const centre_ok = (x, y) => this.pos_free(x, y) && (k === 1 || clear0 === 0 || this.water_clear(x, y, u.r) >= clear0);
     for (let pass = 0; pass < passes; pass++) {     // (self.body_free, lambda x, y, r: self.pos_free(x, y))
       for (const [cx, cy] of cands) {
-        if (pass === 0 ? this.body_free(cx, cy, u.r, k) : this.pos_free(cx, cy)) {
+        if (pass === 0 ? this.body_free(cx, cy, u.r, k) : centre_ok(cx, cy)) {
           // a sideways slide that gets it almost nowhere (it is walking along a wall from inside the wall's margin)
           // is no move at all: it crept along, counted as blocked and planned the same route again, for good.
           // When its centre can take the whole step, a small unit does that instead.
-          if (pass === 0 && passes === 2 && (cx !== nx || cy !== ny) && this.pos_free(nx, ny)
+          if (pass === 0 && passes === 2 && (cx !== nx || cy !== ny) && centre_ok(nx, ny)
               && Math.abs(cx - u.x) + Math.abs(cy - u.y) < 0.25 * (Math.abs(nx - u.x) + Math.abs(ny - u.y))) {
             u.x = nx; u.y = ny;
             return;
@@ -2867,10 +2927,7 @@ class Game {
     // which follows the blow (a Marksman whose Snipe called off its rifle shot lost a third of its shots to
     // Veilblades). During the recovery after a blow the order is taken but waits until the recovery ends
     // (atk_step), so turning to run costs a moment, as in the RTS games the owner knows.
-    if (u.atk_ph === 1 && !(order && ATK_KEEP.has(order.t))) {
-      u.atk_ph = 0; u.atk_n = 0; u.atk_o = null;
-      u.cd = Math.min(u.cd, 0);
-    }
+    if (u.atk_ph === 1 && !(order && ATK_KEEP.has(order.t))) this.atk_off(u);
     u.snipe_t = null;
     u.charging = false;
     this.refund_build(u, old);
@@ -3231,7 +3288,7 @@ Object.assign(Game.prototype, {
       this.give(u, { t: "ground", x: x, y: y }, q);
     } else if (c === "stomp") {
       for (const u of units) {
-        if (truthy(u.data.stomp) && u.abil_cd <= 0 && !u.illusion) this.stomp(u);
+        if (truthy(u.data.stomp) && u.abil_cd <= 0 && !u.illusion && !u.stp_ph) this.stomp_begin(u);
       }
     } else if (c === "autoatk") {
       // toggle auto-attack (mortars, marksmen): all off if any of them still has it on, otherwise all on
@@ -4634,8 +4691,12 @@ Object.assign(Game.prototype, {
     u.working = false;
     const ox = u.x, oy = u.y;
     if (u.data.boss && this.boss_tick(u, ox, oy)) return;       // landing / take-off, momentum, aura, extra guns (game_e.js)
-    // winding up for a blow, or recovering after one: the unit stands (its order, a new one too, waits)
-    const held = u.atk_ph > 0 && this.atk_step(u);
+    // thrown by a Stomp, or shoved out by a rising Thornwall: it slides (knock_step) and does nothing else until it comes to rest
+    const kb0 = u.kb_n > 0;
+    if (kb0) this.knock_step(u);
+    // winding up for a blow, or recovering after one, or rearing for a Stomp and settling after it: the unit stands
+    // (its order, a new one too, waits)
+    const held = kb0 || (u.stp_ph > 0 && this.stomp_step(u)) || (u.atk_ph > 0 && this.atk_step(u));
     const o = u.order;
     let t = held ? "busy" : o ? o.t : null;
     const is_fighter = (u.data.dmg ?? 0) > 0 && !this.is_worker(u);
@@ -4734,7 +4795,8 @@ Object.assign(Game.prototype, {
       u.diving = false;
     }
     const moved = DM.hypot(u.x - ox, u.y - oy);
-    u.moved = moved > 0.3;
+    // (thrown or shoved it slides on its feet, not walking: the page draws no gait for it, knock_step)
+    u.moved = moved > 0.3 && !(u.kb_n > 0 || kb0);
     // a heavy vehicle loses its momentum only when it actually stops (at its crawling start it covers well under
     // u.moved's 0.3 px a tick, and counting that as stopped kept it from ever getting up to speed)
     if (u.data.accel && moved < 0.05) {
@@ -4927,9 +4989,61 @@ Object.assign(Game.prototype, {
     return [(best[1] + 0.5) * T, (best[2] + 0.5) * T];
   },
 
+  stomp_begin(u) {
+    // The Stomp is a whole action, as the attack is (strike): the Behemoth stops, rears up for data stomp.delay s,
+    // comes down (stomp: the knock lands as the feet do), and settles for stomp.post s before it may walk or strike
+    // again. The page plays the rearing from the cast event sent now (its clip's stamp put on the delay, as a
+    // Stormcaller's call is: view3d/actors.js castSkip). A wind-up of a blow under way is called off for it (the weapon
+    // ready again, as set_order does), a blow's recovery cut short. Nothing calls the Stomp off once begun.
+    const sp = u.data.stomp;
+    if (u.atk_ph === 1) this.atk_off(u);
+    u.atk_ph = 0; u.atk_n = 0; u.atk_w = 0; u.atk_o = null;
+    u.abil_cd = sp.cooldown;
+    u.stp_ph = 1;
+    u.stp_n = Math.max(1, Math.round((sp.delay ?? 0) * TICK)) + 1;   // (+1: begun from handle_cmd, this tick's step counts down too)
+    u.path = [];
+    u.path_goal = null;
+    u.fire_tick = this.tick;
+    this.events.push(["cast", u.id, "stomp"]);
+  },
+
+  stomp_step(u) {
+    // One tick of a Stomp under way (update_unit): true while the Behemoth is held by it.
+    u.fire_tick = this.tick;           // in a fight (orca_velocity): it does not step aside meanwhile
+    if (--u.stp_n > 0) return true;
+    if (u.stp_ph === 1) {
+      this.stomp(u);
+      u.stp_ph = 2;
+      u.stp_n = Math.round((u.data.stomp.post ?? 0) * TICK);
+      if (u.stp_n > 0) return true;
+    }
+    u.stp_ph = 0;
+    return false;
+  },
+
+  knock_step(u) {
+    // One tick of a knock-back (stomp): the unit is carried along its velocity, which falls off to nothing, in small
+    // steps through try_move (as a walk is), so cliffs, water, buildings and the map's edge stop it where they stand
+    // and it never ends inside one; whatever it runs into ends the slide.
+    const n = u.kb_n, f = n / KNOCK_TICKS;                   // (linear fall-off: the first tick the fastest)
+    const dx = u.kb_vx * f, dy = u.kb_vy * f;
+    const k = Math.max(1, Math.ceil(Math.max(Math.abs(dx), Math.abs(dy)) / 6));
+    for (let i = 0; i < k; i++) {
+      const x0 = u.x, y0 = u.y, tx = u.x + dx / k, ty = u.y + dy / k;
+      this.try_move(u, tx, ty);
+      // stopped short (a wall, a cliff, a building): the slide ends there, no creeping along the obstacle
+      if (Math.abs(u.x - tx) + Math.abs(u.y - ty) > 0.5) { u.kb_n = 0; break; }
+      if (u.x === x0 && u.y === y0) { u.kb_n = 0; break; }
+    }
+    if (u.kb_n > 0) u.kb_n -= 1;
+    if (u.kb_n === 0) u.kb_f = false;
+    u.path = [];
+    u.path_goal = null;
+  },
+
   stomp(u) {
-    // Mossback Behemoth's Stomp: every enemy ground unit close by takes a knock; all but the heavy ones are
-    // thrown back (pushed step by step, so nobody ends up inside a cliff or a building)
+    // Mossback Behemoth's Stomp, as its feet come down (stomp_step): every enemy ground unit close by takes a knock;
+    // all but the heavy ones are thrown back, sliding over KNOCK_TICKS (knock_step)
     const sp = u.data.stomp;
     const r = sp.radius * T;
     for (const e of [...this.ents.values()]) {          // (runs from handle_cmd, before this tick's spatial hash)
@@ -4940,14 +5054,16 @@ Object.assign(Game.prototype, {
       if ((e.data.tags ?? []).includes("heavy")) continue;
       const a = d > 0.5 ? DM.atan2(e.y - u.y, e.x - u.x) : this.rng.uniform(0, 6.283);
       const dist = sp.push * T * (1.0 - 0.4 * Math.min(1, d / r));     // closer in, thrown further
-      for (let k = 0; k < 8; k++) this.try_move(e, e.x + DM.cos(a) * dist / 8, e.y + DM.sin(a) * dist / 8);
+      // the speed of the first tick of a slide that falls off linearly to nothing over KNOCK_TICKS and covers dist
+      const v0 = 2 * dist / (KNOCK_TICKS + 1);
+      // a blow it was winding up is lost (it is thrown off its feet): the weapon is ready again once it stands
+      if (e.atk_ph === 1) this.atk_off(e);
+      e.kb_vx = DM.cos(a) * v0; e.kb_vy = DM.sin(a) * v0; e.kb_n = KNOCK_TICKS;
       e.path = [];
       e.path_goal = null;
     }
     u.fired = 0.4;
-    u.abil_cd = sp.cooldown;
     this.events.push(["stomp", u.id, Math.round(u.x), Math.round(u.y), Math.round(r)]);
-    this.events.push(["cast", u.id, "stomp"]);
   },
 
   stat_dmg_mult(u) {
@@ -4988,7 +5104,9 @@ Object.assign(Game.prototype, {
         for (const e of this.query(z.x, z.y, z.r + T)) {
           if (e.owner === z.owner && !e.is_bld && !e.air && !e.dead && !e.illusion && e.hp < e.maxhp
               && DM.hypot(e.x - z.x, e.y - z.y) <= z.r) {
-            e.hp = Math.min(e.maxhp, e.hp + z.hps * 0.5);
+            // (data mend: a body worth more than one of its kind used to be heals that much faster, so the Court's
+            // fewer, tougher foot soldiers are mended as fast in proportion as the many lighter ones were)
+            e.hp = Math.min(e.maxhp, e.hp + z.hps * 0.5 * (e.data.mend ?? 1));
             if ((this.tick % P20(20)) === 0) this.events.push(["heal", e.id, e.id]);
           }
         }
@@ -5311,19 +5429,33 @@ Object.assign(Game.prototype, {
     const pre = u.data.fireOnMove || u.inside ? 0 : Math.round((u.data.pre ?? 0) * sc / DT);
     u.atk_o = u.order;
     if (pre > 0) {
-      u.atk_ph = 1; u.atk_n = pre;
+      // A heavy striker that arrives walking first comes to a stand (data settle, seconds) and only then winds up,
+      // so the halt reads before the blow (the Behemoth): the settle is part of the wind-up for every rule (a move
+      // order calls it off, it stands), but the page is told of the wind-up only when the wind-up itself begins.
+      const st = u.moved && u.data.settle ? Math.round(u.data.settle * sc / DT) : 0;
+      u.atk_ph = 1; u.atk_n = pre + st; u.atk_w = st > 0 ? pre : 0;
       u.atk_tg = tg.id; u.atk_gx = tg.x; u.atk_gy = tg.y;
-      u.cd = this.stat_cd(u);            // the cycle starts now: the next one can begin a whole cd from here
+      u.cd = this.stat_cd(u) + st * DT;  // the cycle starts now: the next one can begin a whole cd from the wind-up
       u.fire_tick = this.tick;           // in a fight (orca_velocity)
       u.path = [];
       u.path_goal = null;
       // the page plays the wind-up from this: [wind, attacker, target (-1: the ground), ticks until the release]
-      this.events.push(["wind", u.id, tg.id ?? -1, pre]);
+      if (!st) this.events.push(["wind", u.id, tg.id ?? -1, pre]);
       return true;
     }
     this.fire(u, tg);
     this.atk_recover(u, sc);
     return false;
+  },
+
+  atk_off(u) {
+    // A wind-up called off (a new order, the mark gone at the release, a Stomp, a knock): no blow, and the weapon is
+    // ready again at once, so the next attack pays a whole wind-up from its start (strike sets cd a whole cycle from
+    // there: nothing comes sooner than it would have). The page is told, so that it lets the wind-up's clip go at
+    // once instead of playing it out to a blow that never comes (an aircraft never looks as if it stopped walking).
+    u.atk_ph = 0; u.atk_n = 0; u.atk_w = 0; u.atk_o = null;
+    u.cd = Math.min(u.cd, 0);
+    this.events.push(["unwind", u.id]);
   },
 
   atk_recover(u, sc) {
@@ -5351,7 +5483,12 @@ Object.assign(Game.prototype, {
         if (u.data.turret) u.aimed = true;
       }
       u.fire_tick = this.tick;
-      if (--u.atk_n > 0) return true;
+      --u.atk_n;
+      if (u.atk_w && u.atk_n === u.atk_w) {       // settled (strike): the wind-up proper begins
+        u.atk_w = 0;
+        this.events.push(["wind", u.id, u.atk_tg ?? -1, u.atk_n]);
+      }
+      if (u.atk_n > 0) return true;
       // the release: the blow lands if the target is still within reach and a short leash (it may have stepped off
       // during the wind-up: a melee one by a quarter tile or so, a shot by a tile); else it is a miss, the weapon is
       // ready again and the unit closes in for another try (a slow brute misses a target that keeps walking away)
@@ -5380,8 +5517,7 @@ Object.assign(Game.prototype, {
         this.atk_recover(u, sc);
         return true;
       }
-      u.atk_ph = 0; u.atk_n = 0;
-      u.cd = Math.min(u.cd, 0);
+      this.atk_off(u);
       return false;
     }
     if (--u.atk_n > 0) return true;
@@ -5400,9 +5536,15 @@ Object.assign(Game.prototype, {
     u.path_goal = null;
     const ta = DM.atan2(tg.y - u.y, tg.x - u.x);
     const d = this.edge_dist(u, tg);
-    // after a strike it flies on straight until well clear, then comes round for the next pass, so each hit
-    // needs a real run at the target (which can sidestep a Roc that can't turn tightly enough)
-    if (u.glide_out && d > (tg.air ? 3 : 4.5) * T) u.glide_out = false;   // after a ground strike it climbs well away first
+    // after a strike it flies on straight until clear, then comes round for the next pass, so each hit needs a real
+    // run at the target (which can sidestep a Roc that can't turn tightly enough). After a ground strike it climbs
+    // away only as far as its talons need to be ready again when it is back: it turns once the half-circle round
+    // (at the far turning rate below) and the run in take as long as the cooldown left, and at least 2 tiles out.
+    // (It used to climb 4.5 tiles away before turning and came back 7 tiles round: a pass took twice the cooldown.)
+    if (u.glide_out) {
+      const v = this.stat_speed(u), back = Math.PI / (u.data.glide.turn * 1.6) + d / v;
+      if (tg.air ? d > 3 * T : d > 2 * T && u.cd <= back) u.glide_out = false;
+    }
     if (!u.glide_out) {
       // a little looser turning when far away so it lines up a run instead of orbiting; on the final dive
       // at ground prey it homes in hard, so only the fastest units can slip it
@@ -5449,6 +5591,7 @@ Object.assign(Game.prototype, {
       splash = 0;
     }
     a.fired = 0.3;
+    const sfall = w == null ? (a.data.splashFall ?? 0) : 0;      // the main weapon's splash falloff (splash_at)
     let ap = this.stat_ap(a, w);
     if (w == null && this.empower_ready(a)) {
       dmg *= a.data.empower.mult;              // Patient Hunter: the first arrow after a pause hits twice as hard
@@ -5457,7 +5600,7 @@ Object.assign(Game.prototype, {
     a.shot_tick = this.tick;
     // bonus damage by the target's tags; damage research (and a Roar) scale it like the base damage. Everything
     // else caught in a splash gets the bonus that fits its own tags (bon), not the first target's.
-    const bon = [bonus, a.data.dmg ? this.stat_dmg(a) / a.data.dmg : 1];
+    const bon = [bonus, a.data.dmg ? this.stat_dmg(a) / a.data.dmg : 1, !!a.data.noBossBonus];
     let extra = this.bonus_vs(bon, t);
     if (a.illusion) {
       dmg = extra = 0;
@@ -5509,20 +5652,20 @@ Object.assign(Game.prototype, {
       const delay = DELAYED[weapon];
       this.events.push(["warn", Math.round(t.x), Math.round(t.y), Math.round(splash || T), Math.trunc(delay * 1000)]);
       this.projectiles.push({"t": delay, "tid": null, "x": t.x, "y": t.y, "dmg": dmg, "extra": extra, "splash": splash,
-                             "owner": a.owner, "w": weapon, "air": t.air, "ap": ap, "ff": ff, "src": a, "core": core, "nobld": false, "bon": bon});
+                             "owner": a.owner, "w": weapon, "air": t.air, "ap": ap, "ff": ff, "src": a, "core": core, "nobld": false, "bon": bon, "sf": sfall});
     } else if (Object.prototype.hasOwnProperty.call(PROJ_SPEED, weapon)) {
       const dist = DM.hypot(ax - a.x, ay - a.y);
       const tt = Math.max(0.15, dist / (PROJ_SPEED[weapon] * T));
       const homing = (weapon === "rocket" || weapon === "cannon" || weapon === "glimmer" || t.owner === a.owner || t.air) && t.id != null;
       this.projectiles.push({"t": tt, "tid": homing ? t.id : null, "x": homing ? t.x : ax, "y": homing ? t.y : ay,
                              "dmg": dmg, "extra": extra, "splash": splash, "owner": a.owner,
-                             "w": weapon, "air": t.air, "ap": ap, "ff": ff, "src": a, "core": core, "nobld": false, "bon": bon});
+                             "w": weapon, "air": t.air, "ap": ap, "ff": ff, "src": a, "core": core, "nobld": false, "bon": bon, "sf": sfall});
     } else {
       if (t.id != null) {
         this.damage(t, dmg + extra, a.owner, core ? "full" : ap, a);
       }
       if (splash > 0) {
-        this.splash_at(t.x, t.y, splash, dmg, extra, a.owner, t, t.air, ap, ff, a, core, false, a.illusion ? null : bon);
+        this.splash_at(t.x, t.y, splash, dmg, extra, a.owner, t, t.air, ap, ff, a, core, false, a.illusion ? null : bon, sfall);
       }
       const ch = a.data.chain;
       if (truthy(ch) && t.id != null && dmg > 0) {
@@ -5554,7 +5697,9 @@ Object.assign(Game.prototype, {
 
   bonus_vs(bon, t) {
     // The bonus damage a weapon's table (bon = [bonus by tag, multiplier]) does to t: "structure" for buildings,
-    // a unit's own tags otherwise, "air" for anything in the air.
+    // a unit's own tags otherwise, "air" for anything in the air. A weapon whose unit is marked noBossBonus (the
+    // Mossback Behemoth's blow against machines) does none of it to a boss: with it three Behemoths beat a Landship.
+    if (bon[2] && !t.is_bld && t.data.boss) return 0;
     const tags = (t.is_bld ? ["structure"] : Array.from(t.data.tags ?? [])).concat(t.air ? ["air"] : []);
     let extra = 0;
     for (const k of Object.keys(bon[0])) {
@@ -5563,12 +5708,14 @@ Object.assign(Game.prototype, {
     return extra * bon[1];
   },
 
-  splash_at(x, y, radius, dmg, extra, owner, primary, air, ap = "none", ff = false, attacker = null, core = 0, no_bld = false, bon = null) {
+  splash_at(x, y, radius, dmg, extra, owner, primary, air, ap = "none", ff = false, attacker = null, core = 0, no_bld = false, bon = null, fall = 0) {
     // Area damage on the same layer (ground splash never hits aircraft and vice versa).
     // Normally only enemies (allies are spared like your own); friendly-fire weapons (mortars, lightning) hurt
     // everyone. Within `core` px of the middle the blast pierces armour fully (a mortar shell's direct hit); no_bld
     // spares buildings (lightning). With `bon` (a weapon's bonus table, see bonus_vs) each victim takes the bonus
-    // for its own tags; without it they all take `extra`.
+    // for its own tags; without it they all take `extra`. The blast is full within half the radius and half beyond,
+    // unless the weapon gives a falloff (data splashFall, `fall`): then it falls as (1 - d / radius) ^ fall from the
+    // middle, so only what stands right against the mark takes much (an Ironclad's shell).
     for (const e of this.query(x, y, radius + 3 * T)) {
       if (e === primary || (!ff && this.allied(owner, e.owner)) || e.owner < 0 || e.dead || e.hidden || e.kind === "mine") {
         continue;
@@ -5578,7 +5725,7 @@ Object.assign(Game.prototype, {
       }
       const d = e.is_bld ? this.rect_dist(x, y, e) : Math.max(0, DM.hypot(e.x - x, e.y - y) - e.r);
       if (d <= radius) {
-        const f = d <= radius * 0.5 ? 1.0 : 0.5;
+        const f = fall > 0 ? DM.pow(1 - d / radius, fall) : d <= radius * 0.5 ? 1.0 : 0.5;
         this.damage(e, (dmg + (bon ? this.bonus_vs(bon, e) : extra)) * f, owner, core && d <= core ? "full" : ap, attacker);
       }
     }
@@ -5612,7 +5759,7 @@ Object.assign(Game.prototype, {
       if (pr.splash > 0) {
         this.events.push(["boom", Math.round(x), Math.round(y), Math.round(pr.splash)]);
         this.splash_at(x, y, pr.splash, pr.dmg, pr.extra, pr.owner, primary, pr.air,
-                       pr.ap ?? "none", pr.ff ?? false, pr.src ?? null, pr.core ?? 0, pr.nobld ?? false, pr.bon ?? null);
+                       pr.ap ?? "none", pr.ff ?? false, pr.src ?? null, pr.core ?? 0, pr.nobld ?? false, pr.bon ?? null, pr.sf ?? 0);
       } else {
         this.events.push(["boom", Math.round(x), Math.round(y), 10]);
       }
@@ -6509,7 +6656,10 @@ Object.assign(Game.prototype, {
     }
     if (t === "attack" || t === "gather" || t === "repair") {
       const e = this.ents.get(o.id);
-      return e ? [{"attack": "a", "gather": "g", "repair": "r"}[t], Math.round(e.x), Math.round(e.y)] : null;
+      // (the target's id last: the page draws the line to where it last SAW a target that is now in the fog, and
+      // straight to a point order's spot, which gives nothing away; [qa10] without it a new move into the fog kept
+      // ending at the last point seen, owner's note 112)
+      return e ? [{"attack": "a", "gather": "g", "repair": "r"}[t], Math.round(e.x), Math.round(e.y), 0, e.id] : null;
     }
     if (t === "build") {
       const sz = BLDS[o.kind].size;
@@ -7135,26 +7285,46 @@ Object.assign(Game.prototype, {
   },
 
   boss_sweep(u) {
-    // fly the sweep line; each fire patch lights as the dragon passes its spot (all the rest after 4s, should it
-    // swing wide). Patches are ground fire clouds (update_clouds): they burn enemy ground units for a few seconds.
-    const inf = u.data.inferno || UNITS[u.kind].inferno, sw = u.bs.sweep;
+    // Fly the sweep line at the speed of its fire front (data inferno.speed, tiles/s, about twice the Dragon's
+    // cruise): the Dragon rides the front, each patch lighting under it as it passes, so the fire never runs ahead of
+    // it or trails behind, and the sweep doubles as a short burst of speed. A slow (or anything else that cuts its flight speed) slows
+    // the front by the same share. Patches are ground fire clouds (update_clouds): they burn enemy ground units for a
+    // few seconds.
+    const inf = u.data.inferno || UNITS[u.kind].inferno, sw = u.bs.sweep, bs = u.bs;
     if (!u.air) {                 // dragged out of the sky by roots: the sweep is over
       u.bs.sweep = null;
       return;
     }
     sw.t += DT;
-    this.fly_to(u, sw.x2, sw.y2, T * 0.5);
+    bs.flew = this.tick;
     const ux = sw.x2 - sw.x1, uy = sw.y2 - sw.y1, L = Math.max(1, sw.len);
-    const along = ((u.x - sw.x1) * ux + (u.y - sw.y1) * uy) / L;
+    const base = (u.data.speed || UNITS[u.kind].speed || 1) * T;
+    const v = (inf.speed ?? 6) * T * Math.min(1.5, this.stat_speed(u) / base);
+    sw.f = Math.min(L, (sw.f ?? 0) + v * DT);
+    const want = DM.atan2(uy, ux);
+    u.face = this.turn_toward(u.face, want, 6.0);           // swings onto the line at once: the dash is its heading
+    u.x = Math.min(Math.max(sw.x1 + ux / L * sw.f, 4), W * T - 4);
+    u.y = Math.min(Math.max(sw.y1 + uy / L * sw.f, 4), H * T - 4);
+    bs.vx = ux / L * v;
+    bs.vy = uy / L * v;
+    const along = sw.f;
     const step = sw.n > 1 ? L / (sw.n - 1) : 0;
-    while (sw.k < sw.n && (sw.k * step <= along + 0.3 * T || sw.t > 4)) {
+    while (sw.k < sw.n && (sw.k * step <= along + 0.3 * T || sw.f >= L)) {
       const f = sw.n > 1 ? sw.k / (sw.n - 1) : 0;
       const px = sw.x1 + ux * f, py = sw.y1 + uy * f, r = inf.radius * T;
-      // (no per-patch event: the client draws the patches from the "inferno" event and data spacing/radius/duration)
+      // (no per-patch event: the client draws the patches from the "inferno" event and data spacing/radius/duration/
+      // speed: the front moves at inferno.speed from the start of the line)
       this.clouds.push({ x: px, y: py, r: r, t: inf.duration, dps: inf.dps * this.stat_dmg_mult(u), owner: u.owner, kind: "fire", ap: inf.ap ?? "none" });
       sw.k += 1;
     }
-    if (sw.k >= sw.n) u.bs.sweep = null;
+    if (sw.k >= sw.n) {
+      // the burst ends with the fire: it pulls up at the end of the line, coming out of it at a third of its cruising
+      // speed, over the spot it aimed at (carried on at cruise it overshot its prey and spent seconds coming round:
+      // 12 Bog Spitters kept half their value against it where they used to keep none)
+      const m = DM.hypot(bs.vx, bs.vy), vmax = this.stat_speed(u) / 3;
+      if (m > vmax) { bs.vx *= vmax / m; bs.vy *= vmax / m; }
+      u.bs.sweep = null;
+    }
   },
 
   boss_overdrive(u) {
@@ -7481,7 +7651,7 @@ const FIELD_COST = 30;            // path cost of a tile under a field (a plain 
 
 Object.assign(Game.prototype, {
   field_ignores(e) {
-    return e.air || e.is_bld || e.is_res || e.dead || e.inside || e.hidden || !!e.data.massive || !!e.data.rail;
+    return e.air || e.is_bld || e.is_res || e.dead || e.inside || e.hidden || !!e.data.massive || !!e.data.rail || (e.kb_f && e.kb_n > 0);
   },
 
   field_at(x, y, r) {
@@ -7508,10 +7678,20 @@ Object.assign(Game.prototype, {
     for (const e of this.ents.values()) {
       if (this.field_ignores(e) || DM.hypot(e.x - x, e.y - y) >= r + e.r) continue;
       this.fields.push(f);              // (counted while it finds a spot, so it isn't pushed into this one)
+      const x0 = e.x, y0 = e.y;
       this.field_push(e, f, true);
       this.fields.pop();
       e.path = [];
       e.path_goal = null;
+      // the briars shove it there over a third of a second (knock_step), not in one tick: back where it stood, it
+      // slides to the spot found, the field letting it through meanwhile (field_ignores: kb_f)
+      const dx = e.x - x0, dy = e.y - y0;
+      if (DM.hypot(dx, dy) > 4) {
+        e.x = x0; e.y = y0;
+        const v0 = 2 / (KNOCK_TICKS + 1);
+        e.kb_vx = dx * v0; e.kb_vy = dy * v0; e.kb_n = KNOCK_TICKS; e.kb_f = true;
+        if (e.atk_ph === 1) this.atk_off(e);
+      }
     }
     this.fields.push(f);
     this.field_dirty = true;
@@ -8440,15 +8620,20 @@ const PLANS = {
 const COURT_PLANS = {
   // the fey host: archers and Thornspears (id "sentinel") backed by Oracles, Stormcallers and Glimmerwings
   "fey": {
-    "build": [["glade", 9], ["glade", 13], ["thornspitter", 18], ["sanctum", 21], ["moonwell", 23], ["glade", 26], ["watcher", 28], ["nightbower", 32],
-              ["shrine", 40]],      // (the Nightbower trains the Veilblades)
-    "research": ["feyWeapons", "patientHunter", "bloomsong", "wispLanterns", "blightbloom", "feyArmor",
-                 "heartwoodSap", "heartwoodBark", "graspingRoots", "farsight", "shadowdance"],
-    "mix": {"glade": [["archer", 4], ["sentinel", 2], ["veilblade", 1]],
-            "moonwell": [["oracle", 2], ["stormcaller", 2], ["thornweaver", 1]]},
+    // (a Brood Hollow and the Primal Den for Bog Spitters, the host's answer to plate: without them the fey host met
+    // the Concord's Ironclads and Landship with arrows alone and won none of 24 games against hard Automatons)
+    "build": [["glade", 9], ["glade", 13], ["thornspitter", 18], ["sanctum", 21], ["moonwell", 23], ["glade", 26], ["watcher", 28], ["hollow", 30],
+              ["den", 33], ["nightbower", 38], ["shrine", 44]],      // (the Nightbower trains the Veilblades)
+    // (weapons, armour, reach and Venom Glands first: with Healing Bloom, Wisp Mark, Blight and the Thornweavers' Sap
+    // ahead of Barkskin Charms, the host spent 850 on its casters' spells before its first point of armour, its army
+    // was a third smaller than the beast tide's at twelve minutes, and its Spitters never pierced plate)
+    "research": ["feyWeapons", "patientHunter", "feyArmor", "farsight", "venomGlands", "heartwoodBark", "blightbloom",
+                 "wispLanterns", "bloomsong", "graspingRoots", "heartwoodSap", "shadowdance"],
+    "mix": {"glade": [["archer", 5], ["sentinel", 3], ["veilblade", 0.5]],
+            "moonwell": [["oracle", 1], ["stormcaller", 2], ["thornweaver", 0.5]]},
     "casters": {"oracle": 1, "stormcaller": 2, "thornweaver": 2},
     "expand": 0.8,
-    "hatch": [],
+    "hatch": [["spitter", 3], ["swarm", 0.5]],
   },
   // the beast tide: hatched in bursts from a cluster of Brood Hollows (the Eyrie only unlocks the flyers there)
   "beast": {
@@ -8457,17 +8642,17 @@ const COURT_PLANS = {
               ["glade", 40], ["moonwell", 44], ["sanctum", 52], ["shrine", 60]],      // late: the Shrine unlocks the Mossback Behemoth
     "research": ["boarCharge", "beastWeapons", "venomGlands", "packInstinct", "feyArmor"],
     "expand": 0.85,
-    "mix": {},
-    "hatch": [["wolf", 3], ["boar", 3], ["spitter", 2], ["swarm", 1], ["behemoth", 1], ["roc", 1]],
+    "mix": {"glade": [["archer", 3], ["sentinel", 1]]},
+    "hatch": [["wolf", 2], ["boar", 2], ["spitter", 4], ["swarm", 1], ["behemoth", 1], ["roc", 0.5]],
   },
   "mixed": {
     "build": [["glade", 9], ["hollow", 12], ["thornspitter", 19], ["den", 22], ["sanctum", 24], ["moonwell", 26], ["watcher", 28], ["eyrie", 34],
               ["shrine", 48]],
-    "research": ["feyWeapons", "boarCharge", "beastWeapons", "patientHunter", "wispLanterns", "feyArmor", "venomGlands", "bloomsong"],
+    "research": ["feyWeapons", "venomGlands", "boarCharge", "beastWeapons", "feyArmor", "patientHunter", "farsight", "wispLanterns", "bloomsong"],
     "expand": 0.8,
-    "mix": {"glade": [["archer", 3], ["sentinel", 2]], "moonwell": [["oracle", 1], ["stormcaller", 1]]},
+    "mix": {"glade": [["archer", 4], ["sentinel", 2]], "moonwell": [["oracle", 1], ["stormcaller", 1]]},
     "casters": {"oracle": 1, "stormcaller": 1},
-    "hatch": [["wolf", 2], ["boar", 3], ["spitter", 2], ["behemoth", 1], ["roc", 1]],
+    "hatch": [["wolf", 1], ["boar", 2], ["spitter", 3], ["behemoth", 1], ["roc", 0.5]],
   },
 };
 
@@ -8601,6 +8786,7 @@ class AI {
     }
     const mine = [];
     for (const e of g.ents.values()) if (e.owner === me) mine.push(e);
+    if (this.concede_think(mine)) return;
     let halls = mine.filter(e => e.kind === "hall" && e.done);
     if (!halls.length) {
       halls = mine.filter(e => e.kind === "hall");
@@ -8893,6 +9079,36 @@ class AI {
   }
 
   // ------------------------------------------------------------------
+  // A computer player whose army is down to a sixth of its enemies' (2500 or more), and whose economy is broken too
+  // (town halls lost or few workers left), for 45 s on end after 12:00, surrenders, as a person would. Whole games
+  // between computer players ran into their time limit in 10 of 11 cases with one side holding 10 000 army value
+  // against next to nothing: the winner razed building after building of a base spread over five sites (a Court's
+  // over its Bloom) for five minutes and more, and a player who had beaten one waited as long for the victory screen.
+  // (From 2500, not 4000: normal Automatons, whose armies are smaller, sat out the clock in 6 of 21 time-outs beside
+  // an enemy with no army, no workers and a town hall or none.) Not in co-op, not for a seat a person owns (one driven
+  // by "auto"), and not while an ally is still in the game.
+  concede_think(mine) {
+    const g = this.g, me = this.pidx, p = g.players[me];
+    if (!p.ai || g.coop || g.tick < TICKS(720) || g.players.some(q => q.idx !== me && q.alive && g.allied(me, q.idx))) return false;
+    const val = (e) => (e.data.cost ? e.data.cost[0] + e.data.cost[1] : 0) / (e.data.pack || 1);
+    let own = 0, foe = 0, workers = 0, halls = 0;
+    for (const e of g.ents.values()) {
+      if (e.dead) continue;
+      if (e.owner === me) {
+        if (e.is_bld) { if (e.done && truthy(e.data.townhall)) halls += 1; }
+        else if (g.is_worker(e)) workers += 1;
+        else own += val(e);
+      } else if (e.owner >= 0 && !e.is_bld && !g.is_worker(e) && g.players[e.owner] && g.players[e.owner].alive && !g.allied(me, e.owner)) foe += val(e);
+    }
+    this.peak_halls = Math.max(this.peak_halls ?? 0, halls);
+    const beaten = foe >= 2500 && own * 6 < foe && (halls < this.peak_halls || workers < 12);
+    if (!beaten) { this.cede_t = null; return false; }
+    if (this.cede_t == null) this.cede_t = g.tick;
+    if (g.tick - this.cede_t < TICKS(45)) return false;
+    this.cmd({ c: "surrender" });
+    return true;
+  }
+
   // Every town hall is gone: put a new one up at the best free base while there is a worker and the money for it,
   // and go on fighting with what is left (a beaten Automaton used to stand still until the last building fell).
   no_hall(mine) {
@@ -9172,13 +9388,20 @@ class AI {
       }
       if (!owls.length && hol.length && g.reqs_met(this.pidx, UNITS.duskowl.requires ?? null) && !this._pressed && teq(reserve, [0, 0])
           && (p.coal < UNITS.duskowl.cost[0] || p.aether < UNITS.duskowl.cost[1])) reserve = UNITS.duskowl.cost.slice();
-      const fighters = army.filter(u => u.kind !== "duskowl" && truthy(u.data.dmg) && !(this.role && this.role.has(u.id)));
+      const fighters = army.filter(u => u.kind !== "duskowl" && truthy(u.data.dmg) && !u.inside && !(this.role && this.role.has(u.id)));
       if (fighters.length) {
         const f = this.mode === "attack" && this.army_c ? { x: this.army_c[0], y: this.army_c[1] } : this.fight;
         const lead = f ? minBy(fighters, u => DM.hypot(u.x - f.x, u.y - f.y)) : maxBy(fighters, u => u.data["hp"]);
+        // (a plain move to where the lead is, not a move onto it: an Owl is a transport, and an Owl sent onto one of
+        // ours picks it up. Sent after the army that way, each Owl swallowed one fighter after another, up to eight,
+        // and was shot down with them: a hard Court lost twenty Archers at once so, unseen by any enemy gun)
         for (const o of owls) {
           if (this.role.has(o.id)) continue;
-          if (!(truthy(o.order) && o.order.t === "follow" && o.order.id === lead.id)) this.cmd({c: "move", ids: [o.id], x: lead.x, y: lead.y, tid: lead.id});
+          if (o.cargo && o.cargo.length) this.cmd({c: "unload", ids: [o.id], x: o.x, y: o.y});
+          else if (DM.hypot(o.x - lead.x, o.y - lead.y) > 3 * T
+                   && !(truthy(o.order) && o.order.t === "move" && DM.hypot(o.order.x - lead.x, o.order.y - lead.y) < 3 * T)) {
+            this.cmd({c: "move", ids: [o.id], x: lead.x, y: lead.y});
+          }
         }
       }
     }
@@ -9396,10 +9619,14 @@ class AI {
       this.boss_abilities(boss);
       return reserve;
     }
-    // (the Court starts sooner: its road to the Dragon is longer, and the hatching itself takes minutes. Not at a
-    // fixed ten minutes and sixty supply but once it can afford it: two bases working, fifty supply, and not
-    // under pressure; the bosses came out after most games were decided)
-    if (this.level === "easy" || g.tick < TICKS(court ? 420 : 480) || p.used < 50 || this._pressed || this._behind
+    // (not at a fixed ten minutes and sixty supply but once it can afford it: two bases working, fifty supply, and not
+    // under pressure. The Court not before 14:00: its road to the Dragon (Eyrie, Shrine, Moonlit Roost, Roost and the
+    // Sprigs fed to it, 2000-2500 in all) started at 7:00 took that much out of its army in the very minutes the
+    // Concord's Landship came out, and the Dragon came at 16:00-17:00, after the game was decided; begun at 14:00 the
+    // Court won 5 of 15 decided games against hard Concord Automatons where it had won 3 of 13. The Concord from 8:00:
+    // begun at 12:00 its Landship came out at about 15:00, but the 1450 stayed in its army through the middle game and
+    // the Court won 7 of 36 hard games instead of 12)
+    if (this.level === "easy" || g.tick < TICKS(court ? 840 : 480) || p.used < 50 || this._pressed || this._behind
         || count(mine, e => e.is_bld && e.done && truthy(e.data.townhall)) < 2) return reserve;
     const save = (c) => (teq(reserve, [0, 0]) ? c.slice() : reserve);
     const site = mine.find(e => e.is_bld && e.kind === bk);
@@ -9638,7 +9865,11 @@ class AI {
     // Heartgrove, while the main's coal, worked by more engineers than the Court's vents, runs dry as soon)
     // (not for a rush, whose coal goes into its first attack)
     const concord = g.players[this.pidx].faction === "concord" && !!(this.sk && this.sk.fog) && this.strat !== "rush";
-    if (ex && g.tick > TICKS(ex * (1 + 1.2 * (n - 1)) * (concord && n === 1 ? 0.85 : 1))) {
+    // (the Court's third and fourth Heartgroves sooner: a base gives the Court only its three vents' Aetherium, which
+    // its Sprigs drink dry in about eight minutes, where a Concord base gives its coal as well, so a Court on the
+    // Concord's timetable saw its income fall from 10:00 as the main ran dry, and the Concord's pull away)
+    const court = g.players[this.pidx].faction === "court" && !!(this.sk && this.sk.fog);
+    if (ex && g.tick > TICKS(ex * (1 + (court ? 0.8 : 1.2) * (n - 1)) * (concord && n === 1 ? 0.85 : 1))) {
       // (on the clock, once the bases we hold are nearly fully worked: a fourth base at eight minutes with a
       // handful of soldiers was an invitation)
       const fac = FACTIONS[g.players[this.pidx].faction];
@@ -9650,7 +9881,7 @@ class AI {
     }
     // (an easy Automaton only when it is all but due anyway: a learner's second base comes late)
     const start = ex ? ex * (this.sk && this.sk.lapse && this.level === "easy" ? 0.9 : 0.45) : 420;
-    if (g.tick > TICKS(start) && n < (ex ? 5 : 3) && this.main_left(halls) < 2600) return true;
+    if (g.tick > TICKS(start) && n < (ex ? 5 : 3) && this.main_left(halls) < (court && n >= 2 ? 1800 * n : 2600)) return true;
     // (the Concord's coal lies in patches that run dry one by one: with two bases or more, fewer than eight patches
     // left at its finished halls and none going up, the next base is due, whatever the clock says)
     if (ex && n >= 2 && g.players[this.pidx].faction === "concord" && n === count(halls, h => h.done) && this.live_patches(halls) < 8) return true;
@@ -10109,6 +10340,31 @@ class AI {
     return Math.sqrt(a * h);
   }
 
+  // Our army against an enemy army known by its kinds, as a pair [ours, theirs] on the scale of power(): each side's
+  // damage a second is what it does to the other's mix of health (after armour, piercing, tag bonuses and splash, as
+  // the counter table reckons it, _shot), not its raw damage. (By raw damage alone a hard Court counted a Concord army
+  // of Riflemen, Flame Troopers and Marksmen at a third of its weight against Archers and Thornspears, the infantry
+  // their bonuses are for, set out with what looked like twice the strength, and lost two armies in three that way.)
+  pow_vs(field, kinds) {
+    const g = this.g, ours = {}, ohp = {};
+    for (const u of field) { ours[u.kind] = (ours[u.kind] ?? 0) + 1; ohp[u.kind] = (ohp[u.kind] ?? 0) + u.hp; }
+    const avg = (d, hp) => {           // d's damage a second over a mix of health by kind
+      let s = 0, n = 0;
+      for (const k in hp) { if (!UNITS[k] || hp[k] <= 0) continue; s += hp[k] * _shot(d, UNITS[k]); n += hp[k]; }
+      return n ? s / n : 0;
+    };
+    const thp = {};
+    let th = 0, td = 0, mh = 0, md = 0;
+    for (const k in kinds) { if (UNITS[k]) { thp[k] = kinds[k] * UNITS[k].hp; th += thp[k]; } }
+    for (const u of field) {
+      mh += u.hp;
+      if (!(u.data.dmg > 0 || u.data.lightning)) continue;
+      md += avg(u.data, thp) * (u.data.dmg ? g.stat_dmg(u) / u.data.dmg : 1);
+    }
+    for (const k in kinds) { const d = UNITS[k]; if (d && (d.dmg > 0 || d.lightning)) td += kinds[k] * avg(d, ohp); }
+    return [Math.sqrt(md * mh), Math.sqrt(td * th)];
+  }
+
   // The army has fallen far behind the workforce (hard Automatons, from 3:00 to 12:00): more workers, halls and tech
   // wait for soldiers. (A hard Automaton put its money into a second hall at 2:45, twenty-six workers and towers, and
   // met a normal Court's 19 supply of beasts at 6:00 with 3; it lost more of the games it should have won by greed
@@ -10159,10 +10415,12 @@ class AI {
   }
 
   stage(k) {
-    // the stage of the game: later on, high-tech units count for more and the cheapest for less
+    // the stage of the game: later on, high-tech units count for more and the cheapest for less (for the Court only
+    // its Dire Wolves: its Archers and Bog Spitters are its line to the end, where a fading weight on them filled its
+    // late army with single Behemoths and Thornweavers that lost to the Concord's mixes at equal value)
     const d = UNITS[k], c = d.cost[0] + d.cost[1], mins = this.g.tick / TICK / 60;
     if (c >= 300) return Math.min(3, 1 + Math.max(0, mins - 8) * 0.12);
-    if (c <= 100) return Math.max(0.45, 1 - Math.max(0, mins - 12) * 0.04);
+    if (c <= (d.faction === "court" ? 60 : 100)) return Math.max(0.45, 1 - Math.max(0, mins - 12) * 0.04);
     return 1;
   }
 
@@ -11589,6 +11847,10 @@ class AI {
     return now - this.det_wait_t < TICKS(150);
   }
 
+  // How much more than its own estimate says it needs before it sets out against the army it has seen (1: as
+  // estimated; see CourtAI.wary).
+  wary() { return 1; }
+
   ready_to_attack(field, fsup) {
     const g = this.g, now = g.tick, p = g.players[this.pidx];
     if (now < (this.calm_until ?? 0)) return false;
@@ -11598,7 +11860,7 @@ class AI {
     if (t && !t.done) {
       // (a timing push the enemy army we saw lately would beat stays home, like any other wave)
       const ea = this.sk.fog && this.sk.retreat ? this.enemy_army(90) : null;
-      if (ea && ea.sup >= 8 && fsup < 60 && this.power(field) < 0.9 * (this.sk.edge ?? 1) * this.est_power(ea.kinds)) {
+      if (ea && ea.sup >= 8 && fsup < 60 && this.pow_vs(field, ea.kinds).reduce((a, b) => a - 0.9 * (this.sk.edge ?? 1) * this.wary() * b) < 0) {
         if (now > TICKS(t.by + 150)) t.done = true;
         return false;
       }
@@ -11625,7 +11887,7 @@ class AI {
       // after a long wait goes regardless
       const ea = this.enemy_est();
       // (nor any army after eight quiet minutes: two cautious Automatons, each believing the other stronger, both sat)
-      if (ea.sup >= 8 && this.power(field) < 0.8 * (this.sk.edge ?? 1) * this.est_power(ea.kinds)
+      if (ea.sup >= 8 && this.pow_vs(field, ea.kinds).reduce((a, b) => a - 0.8 * (this.sk.edge ?? 1) * this.wary() * b) < 0
           && !(fsup >= 60 && quiet0 > TICKS(330)) && !(fsup >= 30 && quiet0 > TICKS(480))) return false;
     }
     // an easy Automaton attacks now and then, not whenever it can (its waves are small and die)
@@ -11640,7 +11902,7 @@ class AI {
     // the enemy army we last saw is much weaker than ours
     if (this.sk.fog && fsup >= 16 && mo) {
       const ea = this.enemy_army(60);
-      if (ea.sup > 0 && this.power(field) > 2.2 * this.est_power(ea.kinds)) { this.go_why = this.go_why || "weak"; return true; }
+      if (ea.sup > 0 && this.pow_vs(field, ea.kinds).reduce((a, b) => a - 2.2 * b) > 0) { this.go_why = this.go_why || "weak"; return true; }
     }
     // no enemy army seen for two minutes and a while since the last wave, with an army of some size: the enemy is
     // likely spent, so go and look rather than wait at home for a full wave (a late game against a broken player
@@ -11693,9 +11955,9 @@ class AI {
     // army they were meant to mass.)
     const ea = this.enemy_est();
     if (now > TICKS(840) && fsup >= Math.max(20, 0.3 * need) && this.known.size
-        && (this.enemy_army(120).sup === 0 || this.power(field) >= 3 * this.est_power(ea.kinds))) { this.go_why = "unseen"; return true; }
+        && (this.enemy_army(120).sup === 0 || this.pow_vs(field, ea.kinds).reduce((a, b) => a - 3 * b) >= 0)) { this.go_why = "unseen"; return true; }
     if (fsup < 0.7 * need) return false;
-    if (ea.sup >= 6 && this.power(field) >= 1.8 * this.est_power(ea.kinds)) { this.go_why = "edge"; return true; }
+    if (ea.sup >= 6 && this.pow_vs(field, ea.kinds).reduce((a, b) => a - 1.8 * this.wary() * b) >= 0) { this.go_why = "edge"; return true; }
     if (now > TICKS(600) && this.known.size && this.enemy_army(120).sup === 0) { this.go_why = "unseen"; return true; }
     return false;
   }
@@ -12323,7 +12585,7 @@ class AI {
     if (!mode) return false;
     // (the enemy we saw lately is beaten: press on instead)
     const ea = this.enemy_army(45);
-    if (!costly && ea.sup > 0 && this.power(field) > 2.5 * this.est_power(ea.kinds)) return false;
+    if (!costly && ea.sup > 0 && this.pow_vs(field, ea.kinds).reduce((a, b) => a - 2.5 * b) > 0) return false;
     const [rx, ry] = this.rally_point(home);
     const [x, y] = mode === "home" ? [rx, ry] : this.advance_point(c[0], c[1], rx, ry, 6, field.every(u => u.air), 0);
     this.regroup = { t0: now, x, y, home: mode === "home", wave: this.wave };
@@ -12980,7 +13242,7 @@ const TIMINGS = {
             { name: "boilers", research: "mechWeapons", sup: 28, by: 600 }],
   "air":   [{ name: "gyros", units: { gyro: 6 }, sup: 20, by: 540 }, { name: "dreadnought", units: { dreadnought: 1 }, sup: 30, by: 720 }],
   "rush":  [{ name: "rush", sup: 8, by: 240 }, { name: "rush+", sup: 12, by: 300 }],
-  "fey":   [{ name: "hunters", research: "patientHunter", sup: 22, by: 540 }, { name: "spears", units: { sentinel: 8 }, sup: 24, by: 520 },
+  "fey":   [{ name: "hunters", research: "patientHunter", sup: 22, by: 540 }, { name: "spears", units: { sentinel: 6 }, sup: 24, by: 520 },
             { name: "storm", units: { stormcaller: 2 }, sup: 26, by: 600 }],
   "beast": [{ name: "charge", research: "boarCharge", sup: 18, by: 420 }, { name: "wolves", units: { wolf: 12 }, sup: 16, by: 330 },
             { name: "spitters", units: { spitter: 5 }, sup: 24, by: 540 }],
@@ -13031,7 +13293,7 @@ function _shot(a, b) {
   for (const [w, f] of ws) {
     let dmg = w.dmg;
     const bonus = w.bonus ?? a.bonus ?? {};
-    for (const t of (b.tags ?? [])) dmg += bonus[t] ?? 0;
+    if (!(a.noBossBonus && b.boss)) for (const t of (b.tags ?? [])) dmg += bonus[t] ?? 0;
     const ap = w.ap ?? a.ap ?? "none";
     const arm = ap === "full" ? 0 : (ap === "light" ? (b.armor ?? 0) / 2 : (b.armor ?? 0));
     let dps = Math.max(0.5, dmg / (1 + ARMOR_PCT * Math.max(0, arm))) / (w.cd ?? a.cd ?? 1);     // as armor_mult
@@ -13086,6 +13348,13 @@ function TICKS(seconds) {
 class CourtAI extends AI {
   static PLANS = COURT_PLANS;
 
+  // The Court sets out only on a clearer edge than its estimate asks for. Its waves met the Concord's longer guns
+  // (Riflemen 5, Rocketeers 6.5, Marksmen 11 against the Archer's 4.75), towers and Surgeons at home: in 56 Court waves
+  // of hard games, Court timing pushes sent at 0.9-1.2 times the true enemy army killed 0.44 of what they lost, and
+  // "edge" waves at 1.2-1.8 times 0.91, where the Concord's at the same odds killed 1.3-1.8 times their losses; the
+  // Court's army then sat a war behind. (Not a co-op ally: the missions are tuned as they are.)
+  wary() { return this.co_me == null ? 1.3 : 1; }
+
   think() {
     const g = this.g, me = this.pidx;
     const p = g.players[me];
@@ -13094,6 +13363,7 @@ class CourtAI extends AI {
     }
     const mine = [];
     for (const e of g.ents.values()) if (e.owner === me) mine.push(e);
+    if (this.concede_think(mine)) return;
     const groves = mine.filter(e => e.kind === "heartgrove");
     if (!groves.length) {
       this.no_hall(mine);
@@ -13316,6 +13586,7 @@ class CourtAI extends AI {
         }
       }
     }
+    this.land_answer(mine, army, hol, home, reserve);
     this.riders(army);
     this.build_watch(sprigs);
     this.worker_safety(mine, sprigs, army);
@@ -13323,6 +13594,36 @@ class CourtAI extends AI {
     this.army_control(mine, army, home);
     this.harass_think(army, home);
     this.micro(army, home);                // spells, the wounded, focus fire, kiting: in the one fight it watches
+  }
+
+  land_answer(mine, army, hol, home, reserve) {
+    // The Landship: the Court's arrows and spears barely scratch its plate, and in a mixed army it was the Concord's
+    // hammer from 12:00 on (a quarter of its army's value at 14:00, almost never lost; with it an army beat Court
+    // armies a third bigger than itself). Its answer is the Stinger Swarm, which pierces all armour and which the
+    // Landship's two guns cannot shoot down fast enough. Once a Landship or its Slipway has been seen, a flight of
+    // Swarms is hatched (with a Hollow and the Den first, if this plan has none), and they go for the Landship
+    // whenever it comes near, past whatever screens it.
+    const g = this.g, p = g.players[this.pidx];
+    if (this.level === "easy") return;
+    const ships = this.foes.filter(e => e.kind === "landship" && !e.dead);
+    const n = Math.max(ships.length, count(this.seen.values(), s => s.kind === "landship"));
+    if (!n && !any(this.known.values(), k => k.kind === "slipway")) return;
+    const sw = army.filter(u => u.kind === "swarm");
+    const d = UNITS.swarm, counts = this.counts || {};
+    if (sw.length < 14 * Math.max(1, n) && !this._pressed) {
+      if (!g.reqs_met(this.pidx, d.requires ?? null)) {
+        const k = !counts["hollow"] ? "hollow" : !counts["den"] ? "den" : null;
+        if (k && p.coal >= BLDS[k].cost[0] + reserve[0] && p.aether >= BLDS[k].cost[1] + reserve[1]) this.build(k, home);
+      } else if (hol.length && Math.max(...hol.map(b => b.charges)) >= d.charges && p.coal - reserve[0] >= d.cost[0]
+                 && p.aether - reserve[1] >= d.cost[1] && p.used + d.supply <= p.cap && this.army_room() >= d.supply) {
+        this.cmd({c: "hatch", ids: hol.map(b => b.id), kind: "swarm"});
+      }
+    }
+    for (const s of ships) {
+      const go = sw.filter(u => DM.hypot(u.x - s.x, u.y - s.y) < 16 * T && !this.role.has(u.id)
+                                && !(truthy(u.order) && u.order.t === "attack" && u.order.id === s.id));
+      if (go.length >= 4) this.cmd({c: "attack", ids: go.map(u => u.id), tid: s.id});
+    }
   }
 
   riders(army) {
@@ -13676,7 +13977,7 @@ class CourtAI extends AI {
 
 // (the raid is meant to be beaten by the five Riflemen the lessons ask for, even standing idle at home)
 const TUT_RAID = ["wolf", "wolf", "wolf", "wolf", "wolf"];
-const TUT_GUARDS = ["archer", "archer", "sentinel", "sentinel"];
+const TUT_GUARDS = ["archer", "archer", "sentinel"];      // (two Thornspears before the Court's foot soldiers grew dearer and tougher)
 const TUT_HASTE = 2.5, TUT_TRAIN = 1.5;
 
 // the lessons (as public/tutorial.js numbers them, from 0) after which the student has each thing
@@ -14040,6 +14341,10 @@ function coop_run(k) {
   const d = k % 2 ? -1 : 1;
   return [{ track: 0, dir: d, cars, escort, hp }, { track: 1, dir: -d, cars, escort, hp }];
 }
+// The mission tables count units as they were written; a kind that has since grown dearer and tougher is sent in
+// smaller numbers of the same worth (spawn_group): the Court's foot soldiers cost half as much again, so two of them
+// stand for three. (A hard co-op game the commanders used to win was lost with the tables' full counts.)
+const COOP_WORTH = { archer: 2 / 3, sentinel: 2 / 3 };
 // What marches on each base in wave k: growing and more mixed, with aircraft from the fifth and Veilblades (unseen
 // without a detector) from the sixth.
 function coop_wave(k) {
@@ -14188,7 +14493,7 @@ class CoopDirector {
     const g = this.g, ids = [];
     let i = 0;
     for (const kind of Object.keys(counts)) {
-      const want = counts[kind] * mult, n = Math.max(want >= 0.4 ? 1 : 0, Math.round(want));
+      const want = counts[kind] * mult * (COOP_WORTH[kind] ?? 1), n = Math.max(want >= 0.4 ? 1 : 0, Math.round(want));
       for (let k = 0; k < n; k++, i++) {
         const a = i * 2.4, r = 0.75 * Math.sqrt(i);
         let x = (cx + DM.cos(a) * r) * T, y = (cy + DM.sin(a) * r) * T;
@@ -17344,7 +17649,11 @@ const LocalServer = (() => {
         }
         if (r.ls) after_turn(r, k, list);
         if (r.replay && g.tick >= r.replay.ticks && !r.replay_done) replay_end(r);
-        send_now = g.tick % 2 === 0 || r.humans().length > 1;     // 15 a second alone (the client carries motion on), every tick with others
+        // every tick, alone too: the page draws the game a little behind its newest snapshot (game.js clockStep), and
+        // that margin is a snapshot interval and a bit; at 15 a second it held every order's visible answer and the
+        // whole picture a tick (33 ms) later than needed. A snapshot costs the worker about half a millisecond and the
+        // page about two (measured with 180 units in a fight), so the fresher picture is worth it
+        send_now = true;
       } else {
         r.idle = (r.idle ?? 0) + 1;
         send_now = r.idle % 10 === 0;

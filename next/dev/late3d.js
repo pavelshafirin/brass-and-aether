@@ -140,6 +140,9 @@ const PAGE = `window.LATE3D = (() => {
         const on = `G.sel = new Set(${JSON.stringify(a)}); (() => { const p = toScreen(${Math.round(x + 150)}, ${Math.round(y - 60)}); G.mode = {type:'target', cmd:'ground'}; G.mouse.in = true; G.mouse.canvas = true; G.mouse.x = p[0]; G.mouse.y = p[1]; })()`;
         await ev(on + "; 1"); await b.wait(500);
         return [[[x - 30, y - 100], [x + 210, y + 210]], { on, off: "G.sel = new Set(); G.mode = null", undo: "G.sel = new Set(); G.mode = null" }]; }, 3, 300],
+      // (the Stinger Swarm's wing blur, the one blended part of a unit's own model: forty faint fans over the cloud, which
+      // flies at 3 tiles, so the region reaches up the screen from the spot)
+      ["the Stinger Swarm's wing blur", "late", async ([x, y]) => { await spawn("swarm", 3, 0, x, y); await b.wait(2500); return [[[x - 60, y - 150], [x + 60, y + 10]]]; }, 4, 300],
       ["lamps and hearth glows at night", "late", async () => {
         await ev(`for (let i = 0; i < 4 && OV.tod !== 'night'; i++) OV.cycleTod(); 1`); await b.wait(2500);
         return [[[hx - 160, hy - 160], [hx + 160, hy + 120]], { undo: "for (let i = 0; i < 4 && OV.tod !== 'day'; i++) OV.cycleTod()" }]; }, 4, 300, true],

@@ -8,20 +8,22 @@ import * as THREE from 'three';
 import * as YARD from './models/yard.js';
 import { SITE, riverX, riverW } from './layout.js';
 import { BLD_SCALE as S } from './city.js';
+import { PIECES } from './plan.js';
 import { mergeStatic } from './merge.js';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 
 const TAU = Math.PI * 2;
 // the telegraph office in its own frame (models/works.js TG: 2.5 by 1.7, drawn at S); u along its front, v out of it
 export const OFFICE = { W: 2.5, D: 1.7 };
 export function officeAt(u, v) { const sg = SITE.signal, c = Math.cos(sg.yaw), sn = Math.sin(sg.yaw); return [sg.x + S * (u * c + v * sn), sg.z + S * (-u * sn + v * c)]; }
 // the drill yard's hut (town.js): its middle and its frame (front toward +z)
-export const HUT = { x: SITE.drill.x + 1, z: SITE.drill.z - 7.8, w: 7.2, d: 2.6 };
+export const HUT = { x: SITE.drill.x + 1, z: SITE.drill.z - 7.0, w: 7.2, d: 2.6 };   // (the hut is gone: its props stand at the yard's north edge)
 
 // the Knoll's picket fire and the lineman's hut lamp at the cutting, where main.js lays their light on the ground
 // (it builds the pools before this file's things are made)
 export const FIRE = { x: SITE.knoll.x + 1.2, z: SITE.knoll.z - 6.4 };
 export const HUT_LAMP = { x: SITE.tunnel.x - 5.0, z: SITE.tunnel.z + 12.3 };
-export function yardPools(H) { return [[FIRE.x, H(FIRE.x, FIRE.z) + 0.05, FIRE.z, 3.4, 1.0, 0.55, 0.22, 2.8], [HUT_LAMP.x + 0.9, H(HUT_LAMP.x + 0.9, HUT_LAMP.z) + 0.05, HUT_LAMP.z, 1.8, 1.0, 0.66, 0.3, 1.8]]; }
+export function yardPools(H) { return [...PIECES.filter((q) => q.name === 'a picket fire').map((q) => [q.x, H(q.x, q.z) + 0.05, q.z, 2.2, 1.0, 0.55, 0.22, 2.2]), [FIRE.x, H(FIRE.x, FIRE.z) + 0.05, FIRE.z, 3.4, 1.0, 0.55, 0.22, 2.8], [HUT_LAMP.x + 0.9, H(HUT_LAMP.x + 0.9, HUT_LAMP.z) + 0.05, HUT_LAMP.z, 1.8, 1.0, 0.66, 0.3, 1.8]]; }
 
 export function makeYards(ctx) {
   const { heightAt: H, rigs, scene, lamps, glows, smoke } = ctx, R = rng(911), group = new THREE.Group(); group.name = 'yards';
@@ -86,28 +88,36 @@ export function makeYards(ctx) {
   cur = site();
   // (a camp fire for a dozen men, not a brew-up: from the Knoll's stop the fire is a few yards off and must read as fire,
   // its flames standing up out of the logs, not a glow on the grass)
-  { const { x, z } = FIRE, y = H(x, z), f = 1.7;
+  const ember = new THREE.MeshStandardMaterial({ color: 0x200804, emissive: 0xff5a14, emissiveIntensity: 2.2, roughness: 0.9 });
+  const flame = (c, op) => new THREE.MeshBasicMaterial({ color: c, transparent: true, opacity: op, blending: THREE.AdditiveBlending, depthWrite: false, fog: false });
+  const FL = [flame(0xff6a1a, 0.75), flame(0xffb040, 0.8), flame(0xffe2a0, 0.85)];
+  function campfire(x, z, f, glowK = 1) { const y = H(x, z);
     for (let i = 0; i < 11; i++) { const a = i / 11 * TAU + R() * 0.25; const o = new THREE.Mesh(new THREE.DodecahedronGeometry((0.11 + R() * 0.05) * f, 0), stone); o.position.set(x + Math.cos(a) * 0.42 * f, y + 0.05, z + Math.sin(a) * 0.42 * f); o.rotation.set(R() * 3, R() * 3, R() * 3); o.scale.y = 0.7; o.castShadow = o.receiveShadow = true; cur.add(o); }
     cyl(ash, 0.38 * f, 0.4 * f, 0.03, x, y + 0.015, z);
     for (let i = 0; i < 5; i++) { const a = i / 5 * TAU + 0.4; cyl(woodD, 0.045 * f, 0.05 * f, 0.62 * f, x + Math.cos(a) * 0.13 * f, y + 0.16, z + Math.sin(a) * 0.13 * f, 1.05, -a + Math.PI / 2, 0, 6); }
-    const ember = new THREE.MeshStandardMaterial({ color: 0x200804, emissive: 0xff5a14, emissiveIntensity: 2.2, roughness: 0.9 });
     cyl(ember, 0.16 * f, 0.2 * f, 0.06, x, y + 0.05, z, 0, 0, 0, 10);
-    // the flames: tongues of light, brightest at the root, leaning a little with the draught
-    const flame = (c, op) => new THREE.MeshBasicMaterial({ color: c, transparent: true, opacity: op, blending: THREE.AdditiveBlending, depthWrite: false, fog: false });
-    const fl = [flame(0xff6a1a, 0.75), flame(0xffb040, 0.8), flame(0xffe2a0, 0.85)];
+    // the flames: tongues of light, brightest at the root, leaning a little with the draught (one mesh per colour)
+    const G3 = [[], [], []], o = new THREE.Object3D();
+    const cone = (k, w, h, n, px, py, pz, rx, ry, rz) => { o.position.set(px, py, pz); o.rotation.set(rx, ry, rz); o.updateMatrix(); G3[k].push(new THREE.ConeGeometry(w, h, n, 1, true).applyMatrix4(o.matrix)); };
     for (let i = 0; i < 7; i++) { const a = R() * TAU, r = (i ? 0.1 + R() * 0.12 : 0) * f, h = (0.5 + R() * 0.45) * f * (i ? 0.8 : 1.15), w = (0.09 + R() * 0.05) * f;
-      const o = new THREE.Mesh(new THREE.ConeGeometry(w, h, 6, 1, true), fl[i % 3]); o.position.set(x + Math.cos(a) * r, y + 0.1 + h / 2, z + Math.sin(a) * r); o.rotation.set((R() - 0.5) * 0.3, R() * 3, (R() - 0.5) * 0.3 + 0.08); o.renderOrder = 3; cur.add(o);
-      const inner = new THREE.Mesh(new THREE.ConeGeometry(w * 0.5, h * 0.6, 5, 1, true), fl[2]); inner.position.set(o.position.x, y + 0.1 + h * 0.3, o.position.z); inner.renderOrder = 4; cur.add(inner); }
+      const px = x + Math.cos(a) * r, pz = z + Math.sin(a) * r;
+      cone(i % 3, w, h, 6, px, y + 0.1 + h / 2, pz, (R() - 0.5) * 0.3, R() * 3, (R() - 0.5) * 0.3 + 0.08);
+      cone(2, w * 0.5, h * 0.6, 5, px, y + 0.1 + h * 0.3, pz, 0, 0, 0); }
+    G3.forEach((gs, k) => { if (!gs.length) return; const m = new THREE.Mesh(mergeGeometries(gs, false), FL[k]); m.renderOrder = 3 + (k === 2); cur.add(m); });
+    glows.add(x, y + 0.35, z, 0xff8a30, 1.5 * glowK, 3); glows.add(x + 0.05, y + 0.6, z - 0.04, 0xffb050, 0.9 * glowK, 3); glows.add(x - 0.08, y + 0.2, z + 0.06, 0xff6020, 1.1 * glowK, 3);
+    if (smoke) smoke.add(x, y + 1.2, z, { rate: 0.9, life: 6, rise: 0.5, size: [0.15, 1.2], spread: 0.1, dark: 0.35, alpha: 0.35 });
+    return y; }
+  // the picket fires along both banks (plan.js PIECES 'a picket fire'): smaller, a log or two beside each
+  { const knoll = cur; for (const pc of PIECES.filter((q) => q.name === 'a picket fire')) { cur = site(); campfire(pc.x, pc.z, 1.15, 0.8); cyl(woodD, 0.09, 0.1, 1.0, pc.x - 0.95, H(pc.x, pc.z) + 0.09, pc.z + 0.3, Math.PI / 2, 0.5, 0, 8); } cur = knoll; }
+  { const { x, z } = FIRE, f = 1.7, y = campfire(x, z, f);
     // the crane: two forked sticks and a bar, the kettle hung over the flame
     for (const s2 of [-1, 1]) cyl(wood, 0.022, 0.026, 1.25, x + s2 * 0.5 * f, y + 0.62, z, 0, 0, s2 * 0.05, 5);
     cyl(iron, 0.014, 0.014, 1.05 * f, x, y + 1.22, z, 0, 0, Math.PI / 2, 5);
     cyl(iron, 0.004, 0.004, 0.2, x + 0.3, y + 1.12, z, 0, 0, 0, 4);
     const kt = new THREE.Mesh(new THREE.SphereGeometry(0.13, 12, 8).scale(1, 0.8, 1), iron); kt.position.set(x + 0.3, y + 0.95, z); kt.castShadow = true; cur.add(kt);
-    glows.add(x, y + 0.35, z, 0xff8a30, 1.5, 3); glows.add(x + 0.05, y + 0.6, z - 0.04, 0xffb050, 0.9, 3); glows.add(x - 0.08, y + 0.2, z + 0.06, 0xff6020, 1.1, 3);
-    if (smoke) smoke.add(x, y + 1.2, z, { rate: 0.9, life: 6, rise: 0.5, size: [0.15, 1.2], spread: 0.1, dark: 0.35, alpha: 0.35 });
     cyl(woodD, 0.13, 0.14, 1.3, x - 1.35, y + 0.12, z - 0.2, Math.PI / 2, 0.2, 0, 10);
     put('goods', x + 1.7, z + 0.4, 2.2);
-    put('handcart', SITE.knoll.x - 4.0, SITE.knoll.z - 7.6, 1.2); }
+    put('handcart', SITE.knoll.x + 2.4, SITE.knoll.z + 2.2, 1.2); }
 
   // ---- the cutting: the lineman's hut on the bank by the line (brick, a slate lean-to roof, a stovepipe, its lamp
   // lit over the door), a platelayers' trolley on the cess with tools on it, and the signal wires on their stakes
@@ -152,10 +162,10 @@ export function makeYards(ctx) {
     box(sg.x, sg.z, yaw, OFFICE.W / 2 * S, OFFICE.D / 2 * S, 7);
     box(HUT.x, HUT.z, 0, HUT.w / 2, 1.3, 10);
     for (const r of (ctx.city && ctx.city.rows) || []) if (r.hx) box(r.x, r.z, r.yaw, r.hx, r.hz, Math.max(2, Math.round(r.hx * 1.2)));
-    // the near ground of the Knoll's and the Cutting's views (cams.js): the bank and the turf in the frame's foot were a
+    // the near ground of the Knoll's view (cams.js; the Cutting's went with the old layout): the bank and the turf in the frame's foot were a
     // plain wash of colour; tufts and loose stones in the wedge the camera looks down, thicker near it
     const stones = [], near = [];
-    for (const [px, pz, tx, tz, n] of [[SITE.knoll.x + 6.5, SITE.knoll.z + 9, -14, 12, 170], [SITE.tunnel.x + 7, SITE.tunnel.z + 30, SITE.tunnel.x - 0.5, SITE.tunnel.z + 3, 220]]) {
+    for (const [px, pz, tx, tz, n] of [[SITE.knoll.x + 6.5, SITE.knoll.z + 9, -14, 12, 170]]) {
       const yaw = Math.atan2(tx - px, tz - pz);
       for (let i = 0; i < n; i++) { const d = 2.5 + Math.pow(R(), 1.6) * 20, a = yaw + (R() - 0.5) * 1.1 * (1 - d / 40), x = px + Math.sin(a) * d, z = pz + Math.cos(a) * d;
         const m = ctx.mask ? ctx.mask.at(x, z) : [0, 0, 0, 0];

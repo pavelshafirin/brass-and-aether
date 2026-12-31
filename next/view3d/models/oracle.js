@@ -61,7 +61,11 @@ export function build(K, { lod, options = {} }) {
   BODY.skirt(F, { mat: HM.wool(0xa6a882), len: 0.47, flare: 0.055 });
   // the dark mantle to the elbows, its lower third and lining in the owner's worn wool; the hood thrown back
   const tb = 0.66;
-  C.hunterCape(F, { len: 0.27, span: 160, off: 0.026, rag: 0.025, spread: 0.3, zones: [{ u0: -1, u1: 1, t0: 0, t1: tb, mat: mantle }, { u0: -1, u1: 1, t0: tb, t1: 1, mat: team }], lining: team, seed: 13 });
+  // ([archer8] 30 Dec, the owner: "the cape is still on the sides of their shoulders": closed round the base of the neck at
+  // the throat and parting below it, court_hunt.js hunterCape's vee, so it lies over the tops of the shoulders)
+  // ([archer10] on the weights it was cut for, court_hunt.js 'v8', and a little more off the skin: on the smooth field
+  // her mantle went into her arms and shoulders nearly three times as often, by dev/cloth3d.mjs)
+  if (options.cape !== 'none') C.hunterCape(F, { weights: 'v8', len: 0.27, span: 180, vee: 0.55, off: 0.002, hug: 0.011, armOut: -0.01, armFollow: 0.8, rag: 0.025, spread: 0.04, hang: 0.75, zones: [{ u0: -1, u1: 1, t0: 0, t1: tb, mat: mantle }, { u0: -1, u1: 1, t0: tb, t1: 1, mat: team }], lining: team, seed: 13 });
   // the hood up (her ash-silver hair read as a bald white head from the game camera), lined in the owner's wool
   // (27 Dec, the owner: "remove the things on the side of the head of the lumen oracle": the hood's room for the
   // pointed ears stood out at her cheeks like two flaps; now it falls close round the face, and the crown above stays)

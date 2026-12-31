@@ -269,6 +269,9 @@ export const PRESETS = {
   // seats and a pennant (2 lagging bones).
   behemoth: {
     id: 'behemoth', name: 'Mossback Behemoth', mass: 6000, pad: 0.03, radius: 1.15, shell: true,
+    // pulling up from its amble to strike (haltState): braking over the simulation's 0.3 s settle, the hind feet
+    // brought in under it to rear on
+    halt: { dur: 0.55, brake: 0.3, gait: 'amble' },
     // lying down and getting up (lieDown, getUp): slow, the forequarters well ahead of the hind
     lie: { lieDown: 2.4, getUp: 1.9, downW: { F: [0.04, 0.5], H: [0.38, 0.96] }, upW: { F: [0.0, 0.5], H: [0.32, 0.96] } },
     hind: { at: [0.44, -0.62], seg: [0.38, 0.33, 0.09, 0.07], dir: [10, -6, 3], splay: [24, 0, 0], toe: 4, track: 0.60, sacrum: [0.30, -0.02], foot: 'pillar', panto: 0.4, pole: [0.25, 0, 1] },
@@ -355,10 +358,18 @@ export const CLIPS = {
   // blows struck on the run (the engine's attack_move, played by time over one cooldown): the preset's run gait
   // (p.lunge) carries the legs and the body, the strike is laid over it (lungeState)
   lungeBite: { kind: 'act', loop: true, lunge: true }, goreRun: { kind: 'act', loop: true, lunge: true },
-  death: { kind: 'once', loop: false }, skid: { kind: 'once', loop: false },
+  death: { kind: 'once', loop: false }, skid: { kind: 'once', loop: false }, halt: { kind: 'once', loop: false },
+  // the Behemoth's Stomp ordered on the walk: the halt's braking flowing straight into the rear (haltStompState)
+  haltStomp: { kind: 'once', loop: false },
 };
 // when the blow lands in each attack (seconds from the clip's start, the ready pose)
-const HIT_AT = { attackBite: 0.2, attackGore: 0.48, attackSlam: 0.55, attackSpit: 0.32, stomp: 0.75 };
+// ... except the clips in FROM_START, played once from their start like a cast: the Behemoth's Stomp (the game rears
+// it up for data stomp.delay s and puts the knock on the stamp; started at the stamp, as it was, the knock came first
+// and the clip ended rearing up again)
+const FROM_START = new Set(['stomp', 'haltStomp']);
+// (haltStomp: its stamp on the game's data stomp.delay, 0.7 s, from the order that stopped the walk: HALT_STOMP)
+const HALT_STOMP = { hit: 0.7, dur: 1.2 };
+const HIT_AT = { attackBite: 0.2, attackGore: 0.48, attackSlam: 0.75, attackSpit: 0.32, stomp: 0.75, haltStomp: HALT_STOMP.hit };
 
 // ---------------------------------------------------------------- skeleton
 const memo = new WeakMap();
@@ -507,12 +518,16 @@ export function clipInfo(clip, p) {
   if (c.kind === 'gait' || c.kind === 'turn') { const g = gaitOf(p, clip); return g ? { dur: g.dur, loop: true, stride: g.stride, speed: g.speed, gait: g.use, turn: g.turn || 0 } : null; }
   const dur = clip === 'idle' ? p.idle.dur : clip === 'rest' ? 12 : clip === 'sleep' ? 14 : clip === 'sit' ? 10 : clip === 'sitDown' ? 1.1
     : clip === 'lieDown' || clip === 'getUp' ? ((p.lie || {})[clip] || (clip === 'lieDown' ? 1.6 : 1.1))
-    : clip === 'skid' ? p.skid.dur : clip === 'hit' ? (p.hitDur || 0.4 * Math.pow(p.mass / 60, 0.12)) : clip === 'death' ? p.deathDur : clip === 'stomp' ? 1.8 : p.attack.dur;
+    : clip === 'skid' ? p.skid.dur : clip === 'halt' ? p.halt.dur : clip === 'haltStomp' ? HALT_STOMP.dur : clip === 'hit' ? (p.hitDur || 0.4 * Math.pow(p.mass / 60, 0.12)) : clip === 'death' ? p.deathDur : clip === 'stomp' ? 1.25 : p.attack.dur;   // (the Stomp: its stamp at 0.75 s on the game's data stomp.delay, its settling on stomp.post)
   const o = { dur, loop: c.loop, stride: 0, speed: 0 };
   // (the skid carries the body on: the root's own motion, from rootMotion)
   if (clip === 'skid') { const e = rootMotion('skid', 1, p); o.dist = e.z; o.turn = e.yaw; o.speed = p.skid.from; }
+  // (the halt carries the body on as it brakes: haltRoot)
+  if (clip === 'halt' || clip === 'haltStomp') { o.dist = haltRoot(p, p.halt.dur); o.speed = gaitOf(p, p.halt.gait).speed; }
   // the blow at phase 0 (see stateOf); ready: the phase of the held ready pose, between the recovery and the wind-up
   if (HIT_AT[clip] !== undefined) { o.hit = 0; o.ready = 1 - HIT_AT[clip] / dur; }
+  // (the Stomp is played once from its start, standing, to its stamp at hit and the settling after: FROM_START)
+  if (FROM_START.has(clip)) { o.hit = HIT_AT[clip] / dur; delete o.ready; }
   return o;
 }
 // the gait for a ground speed: walk below Froude 0.5, trot (or amble) below ~2.5, gallop (or hop) above
@@ -536,6 +551,8 @@ export function clipsOf(p) {
   if (p.id === 'wolf') c.push('sitDown', 'sit');
   if (p.lie) c.push('lieDown', 'getUp');
   if (p.skid) c.push('skid');
+  if (p.halt) c.push('halt');
+  if (p.halt && p.id === 'behemoth') c.push('haltStomp');
   if (p.lunge) c.push(p.lunge.clip);
   return c;
 }
@@ -597,6 +614,158 @@ function skidState(p, u, o) {
     if (!w) { w = anchor(S.length - 1); ls.contact = true; }
     ls.tip = toRoot(P, [w[0], ls.contact ? p.pad : w[1], w[2]]);
     if (!ls.contact) ls.tip[1] = w[1];
+  }
+  return st;
+}
+
+// The halt (p.halt: { dur, brake, gait }): a heavy beast pulling up from its gait to stand, begun at the gait's phase
+// o.phase0 (an engine bakes a few and starts the nearest, so the first frame is the gait's own pose). The body brakes
+// evenly over `brake` s (haltRoot: the root's travel, forward; the engine draws the body on by it), the gait carried
+// on by the ground covered so the planted feet stay put and the swinging ones land; a foot that would lift meanwhile
+// stays down. Then the hind feet are brought in under it (the trailing one first), as a beast about to rear sets
+// them; the fore feet stay where they landed. The weight carries forward over the forelegs as it brakes (the chest
+// dips, the head nods on) and settles back (a dip of the whole body), so the stop reads as mass, not a cut.
+export function haltRoot(p, t) {
+  const k = p.halt, v = gaitOf(p, k.gait).speed, tb = k.brake;
+  return t < tb ? v * (t - t * t / (2 * tb)) : v * tb / 2;
+}
+function haltPlan(p, ph0, o, stomp) {
+  return once(p, (stomp ? 'haltStomp' : 'halt') + ph0, () => {
+    // per foot, in the ground's frame (the root's at t = 0; z forward): where it is planted (W), and its step (from A
+    // at t0 to B at t1) home, under the stopped body
+    const k = p.halt, g = gaitOf(p, k.gait), tb = k.brake, N = 48, r = rig(p).info, Lb = r.L, S = haltRoot(p, tb), plan = {};
+    const at = (t) => gaitState(p, k.gait, ph0 + haltRoot(p, t) / g.stride, o, null, true);
+    const home = (leg) => [r.tip[leg][0], p.pad, r.tip[leg][2] + S];
+    const G0 = at(0), late = [];
+    for (const leg of LEGS) {
+      const l0 = G0.legs[leg], W = [l0.tip[0], l0.contact ? p.pad : l0.tip[1], l0.tip[2]];
+      // (the gait's next change for this foot while it brakes: a swinging one lands, a planted one would lift)
+      let tc = -1;
+      for (let i = 1; i <= N && tc < 0; i++) { const t = tb * i / N; if (at(t).legs[leg].contact !== l0.contact) tc = t; }
+      if (!l0.contact) {
+        // in the air at the stop: its swing goes on, but comes down under the body rather than a stride ahead
+        plan[leg] = { A: W, t0: 0, t1: Math.max(stomp ? 0.1 : 0.16, tc < 0 ? tb : tc), B: home(leg), air: true };
+      } else if (tc >= 0) {
+        // a trailing foot the gait was about to lift: it steps up under the body as it would have
+        plan[leg] = { A: W, t0: tc, t1: tc + 0.24, B: home(leg) };
+      } else {
+        plan[leg] = { A: W, t0: 9, t1: 9, B: W };
+        const off = Math.hypot(W[0] - home(leg)[0], W[2] - home(leg)[2]);
+        // squared up after: the hind feet, which it rears on, whenever they are off their place; a forefoot too when
+        // the stride left it more than a little ahead or behind (a short corrective step in the halt's last third:
+        // [sync5] the forefeet stood a tenth of a tile apart, one ahead of the other, through the blow that followed)
+        if (off > 0.04 * Lb) late.push({ leg, z: W[2] - home(leg)[2], hind: leg[1] === 'H' });
+      }
+    }
+    // the hind feet first, the one furthest back first
+    late.sort((a, b) => (b.hind - a.hind) || (a.z - b.z));
+    if (stomp) {
+      // (before a Stomp the hind feet are set under it while it brakes, the forefeet still bearing the weight, so both
+      // are down for the rear (plan.lift); the forefeet lift where they are and the rear sets them square. A foot in
+      // the air from the stride comes down soon, by 0.2 s; a trailing hind foot the stride was about to lift is placed
+      // with the others, as early as it can be)
+      for (const leg of LEGS) if (plan[leg].air) plan[leg].t1 = Math.min(plan[leg].t1, 0.2);
+      for (const leg of ['LH', 'RH']) { const P = plan[leg]; if (P.air) continue; else if (P.t1 < 9) { P.t0 = P.t1 = 9; P.B = P.A; late.unshift({ leg, z: -9, hind: true }); } }
+      // (a hind foot is set under it as early as it can be with no more than two feet off the ground at once, as in the
+      // amble itself, and done before the lift; one that does not fit is set under it after the stamp, the forefeet down)
+      const up = (t) => LEGS.filter((l) => plan[l].t1 < 9 && t > plan[l].t0 - 0.01 && t < plan[l].t1 + 0.01).length;
+      let after = HALT_STOMP.hit + 0.1;
+      for (const L of late) {
+        if (!L.hind) continue;
+        const P = plan[L.leg], D = 0.13; let t0 = 0.03, ok = false;
+        for (; t0 + D <= HALT_STOMP_LIFT_MAX - 0.02; t0 += 0.01) { let n = 0; for (let x = t0; x <= t0 + D; x += 0.01) n = Math.max(n, up(x)); if (n <= 1) { ok = true; break; } }
+        if (ok) { P.t0 = t0; P.t1 = t0 + D; } else { P.t0 = after; P.t1 = after + 0.22; after += 0.14; }
+        P.B = home(L.leg);
+      }
+      // (the rear lifts the forefeet once the hind feet are down: at HALT_STOMP_LIFT, a little later when the stride
+      // left two feet in the air and a hind one still has to be set under it)
+      plan.lift = HALT_STOMP_LIFT;
+      for (const leg of ['LH', 'RH']) if (plan[leg].t1 < HALT_STOMP.hit) plan.lift = Math.max(plan.lift, plan[leg].t1 + 0.02);
+      // (a forefoot left trailing, which the body would pull out of reach as it brakes, goes up first, as soon as no more
+      // than one other foot is in the air: plan[leg].lift)
+      for (const leg of ['LF', 'RF']) {
+        const P = plan[leg]; P.lift = plan.lift;
+        if (P.air || P.A[2] - home(leg)[2] > -0.12 * Lb) continue;
+        for (let t = 0.12; t < plan.lift; t += 0.01) { let n = 0; for (let x = t; x <= plan.lift; x += 0.01) n = Math.max(n, up(x)); if (n <= 1) { P.lift = t; break; } }
+      }
+      return plan;
+    }
+    let t0 = tb * 0.45;
+    for (const L of late) {
+      const P = plan[L.leg];
+      if (L.hind) { P.t0 = Math.max(t0, 0.06); P.t1 = P.t0 + 0.22; t0 = P.t0 + 0.1; }
+      else { P.t0 = Math.max(t0, k.dur * 2 / 3 - 0.01); P.t1 = Math.min(P.t0 + 0.17, k.dur - 0.01); t0 = P.t0 + 0.1; }
+      P.B = home(L.leg);
+    }
+    return plan;
+  });
+}
+function haltState(p, u, o) {
+  // (o.tSec: the time itself, past the halt's end too, for haltStompState's steps after the stamp)
+  const k = p.halt, T = k.dur, t = o && o.tSec != null ? o.tSec : clamp(u) * T, tb = k.brake, g = gaitOf(p, k.gait), r = rig(p).info, Lb = r.L;
+  const ph0 = frac((o && o.phase0) || 0), s = haltRoot(p, t), stomp = !!(o && o.stompPlan), plan = haltPlan(p, ph0, o, stomp);
+  const G = gaitState(p, k.gait, ph0 + haltRoot(p, Math.min(t, tb)) / g.stride, o, null, true), st = standState(p);
+  // from the gait's carriage to the standing one as it brakes
+  const w = smooth(t / (tb + 0.12)), mixN = (a, b) => (a || 0) + ((b || 0) - (a || 0)) * w;
+  for (const f of ['x', 'y', 'z', 'pitch', 'yaw', 'roll']) st.body[f] = mixN(G.body[f], 0);
+  for (const f of ['flex', 'bend', 'twist']) st.spine[f] = mixN(G.spine[f], 0);
+  st.neck = { pitch: mixN(G.neck.pitch, 0), yaw: mixN(G.neck.yaw, 0) };
+  st.head = { pitch: mixN(G.head.pitch, 0), yaw: mixN(G.head.yaw, 0), roll: 0, level: mixN(G.head.level, 0) };
+  st.jaw = mixN(G.jaw, 0); st.tailBase = { pitch: mixN((G.tailBase || {}).pitch, 0), yaw: mixN((G.tailBase || {}).yaw, 0) };
+  if (G.ears) st.ears = G.ears;
+  // the weight: on over the forelegs while it brakes, then down and back as it settles
+  // (before a Stomp the rear takes the weight back instead: no settle, no nod; haltStompState)
+  const brake = env(t, 0, tb * 0.5, 0.2, tb + 0.2), settle = stomp ? 0 : env(t, tb * 0.7, 0.1, 0.2, T + 0.05);
+  st.body.z += (stomp ? 0.01 : 0.035) * Lb * brake; st.body.pitch += 0.05 * brake; st.body.y -= 0.018 * Lb * settle;
+  if (!stomp) { st.neck.pitch += 0.12 * env(t, tb * 0.3, 0.15, 0.25, T); st.head.pitch -= 0.06 * env(t, tb * 0.5, 0.12, 0.2, T); }
+  st.spine.flex += 0.04 * settle;
+  for (const leg of LEGS) {
+    const P = plan[leg], ls = st.legs[leg];
+    if (P.air) {
+      // the swing it was in, eased onto its new landing place (its height carries on from where it was)
+      const q = clamp(t / P.t1), e = smooth(q), A = P.A, B = P.B;
+      ls.tip = [lerp(A[0], B[0], e), lerp(A[1], B[1], e) + 0.05 * Lb * Math.sin(PI * q) * (1 - q * 0.3), lerp(A[2], B[2], e)];
+      ls.contact = q >= 1; if (q < 1) { ls.swing = q; ls.toe = 0.3 * Math.sin(PI * q); }
+    } else {
+      stepTo(ls, P.A, P.B, t, P.t0, P.t1, 0.05 * Lb);
+      if (t <= P.t0 || t >= P.t1) { ls.contact = true; ls.tip[1] = p.pad; }
+    }
+    ls.tip = [ls.tip[0], ls.tip[1], ls.tip[2] - s];
+  }
+  return st;
+}
+
+// The Stomp ordered on the walk (haltStomp, baked at the halt's stride phases as halt is): the halt's braking with its
+// feet planted, the hind feet set under the body meanwhile (haltPlan's stomp timing), and the rear begun as the brake
+// ends (HALT_STOMP_LIFT) with no stand between, so it flows from stride to stamp in one movement. The upper body is
+// the Stomp's own (attackState 'stomp', its clock shifted so its stamp falls on HALT_STOMP.hit, its rear re-timed to
+// lift at HALT_STOMP_LIFT) over the halt's carriage; the forefeet lift from wherever the stride planted them and come
+// down square under the shoulders on the stamp, so no corrective step is needed after.
+const HALT_STOMP_LIFT = 0.28, HALT_STOMP_LIFT_MAX = 0.38;
+// the Behemoth's blow (attackSlam): how far ahead the forefeet come down and the shoulders go on, of the body's length
+const SLAM_STEP = 0.2, SLAM_SURGE = 0.1;
+function haltStompState(p, u, o) {
+  const T = HALT_STOMP.dur, t = clamp(u) * T, r = rig(p).info;
+  const sh = HIT_AT.stomp - HALT_STOMP.hit, top = 1.55, h = HIT_AT.stomp, ts = t + sh, lift = haltPlan(p, frac((o && o.phase0) || 0), o, true).lift + sh;
+  const st = haltState(p, 0, Object.assign({}, o, { stompPlan: true, tSec: t }));
+  // (the rear in the Stomp's own time: the weight still forward on the forelegs as it brakes, then up from the lift)
+  const REAR = [[0, 0], [lift - 0.08, -0.05], [lift, 0], [h - 0.15, top], [h - 0.08, top * 1.02], [h, 0], [h + 0.08, -0.06], [h + 0.3, 0], [1.25, 0]];
+  const S = attackState(p, 'stomp', clamp(ts / 1.25), Object.assign({}, o, { stompRear: REAR }));
+  const R = Math.max(0, keys(ts, REAR));
+  for (const f of ['y', 'z', 'pitch']) st.body[f] += S.body[f];
+  st.hipPitch = (st.hipPitch || 0) + (S.hipPitch || 0);
+  st.neck.pitch += S.neck.pitch; st.head.pitch += S.head.pitch; st.head.level = Math.max(st.head.level || 0, S.head.level * smooth(t / 0.3));
+  st.jaw = Math.max(st.jaw || 0, S.jaw); st.tailBase = { pitch: (st.tailBase.pitch || 0) + S.tailBase.pitch, yaw: st.tailBase.yaw || 0 };
+  // the forefeet: from where the halt has them (planted, or landing from the stride) up and across to their place
+  // under the shoulders, as high as the Stomp lifts them, set down there on the stamp
+  const plan = haltPlan(p, frac((o && o.phase0) || 0), o, true);
+  for (const leg of ['LF', 'RF']) {
+    const ls = st.legs[leg], a = ls.tip, sg = SIDE[leg[0]], hm = [r.tip[leg][0], p.pad, r.tip[leg][2]], lf = plan[leg].lift + sh;
+    if (ts < lf) continue;
+    // (a trailing forefoot lifted early (plan lift) is held a little up until the rear takes it)
+    const q = smooth(clamp((ts - lf) / (h - 0.12 - lf))), Rl = Math.max(R, lf < lift - 0.005 ? 0.15 * smooth(clamp((ts - lf) / 0.08)) * (1 - smooth(clamp((ts - h + 0.1) / 0.1))) : 0), air = Rl > 0.005;
+    ls.tip = [lerp(a[0], hm[0], q) + sg * 0.03 * R, air ? p.pad + 0.35 * Rl : p.pad, lerp(a[2], hm[2], q) + 0.12 * r.legF * R];
+    ls.contact = !air; ls.meta = p.fore.dir[2] * D2R - 0.5 * Rl; ls.toe = 0.2 * Rl;
   }
   return st;
 }
@@ -1469,16 +1638,17 @@ function attackState(p, clip, u, o) {
   } else if (clip === 'attackSlam') {
     // The Behemoth's blow, from standing (the ready pose). [beasts6] 30 Dec, the owner: "behemoth attack is too subtle
     // looks like it's doing nothing": everything here is sized to read from the game camera, 24 tiles off and above.
-    // The wind-up (0.1 to 0.45 s, a quarter of the clip as the engine plays it): the weight rocks back onto the
-    // haunches and the forequarters rear (the shell tilting back about 24 degrees, the forefeet 0.7 up and reaching),
-    // the neck drawn back and up with the head cocked to the left, the tail lifting to balance; a moment's hold at the
-    // top, trembling. The strike in 0.1 s: the forefeet crash down and the neck drives the horned head down and across
+    // The wind-up (0.1 to 0.45 s): the weight rocks back onto the haunches and the forequarters rear (the shell
+    // tilting back about 24 degrees, the forefeet 0.7 up and reaching), the neck drawn back and up with the head cocked
+    // to the left, the tail lifting to balance; then the top held, trembling, to h - 0.1 ([sync2] 31 Dec: 0.2 s of it,
+    // the clip's windHold, which the engine stretches to fill a longer wind-up in data, so the stop reads: the owner
+    // found the attack "basically instant ... requiring no stops"). The strike in 0.1 s: the forefeet crash down and the neck drives the horned head down and across
     // to the right at the target. The mass takes the blow: the shell drops well past its rest and bounces, rocks side to
-    // side (a damped roll, three swings) and the head runs on past its mark. The recovery (to 1.3 s): it hauls the head
-    // up, blows, and settles square into its stance before it can walk on.
+    // side (a damped roll, three swings) and the head runs on past its mark. The recovery: it hauls the head
+    // up, blows, and settles square into its stance (by h + 0.95) before it can walk on.
     const rear = keys(t, [[0, 0], [0.1, 0], [0.38, 0.92], [0.45, 1], [h - 0.1, 1.04], [h - 0.03, 0.5], [h, 0], [T, 0]]), Rr = Math.max(0, rear);
     const thump = keys(t, [[0, 0], [h, 0], [h + 0.06, 1], [h + 0.18, -0.45], [h + 0.32, 0.2], [h + 0.48, -0.06], [h + 0.65, 0], [T, 0]]);
-    const S = keys(t, [[0, 0], [0.1, 0], [0.42, -1], [h - 0.08, -1.08], [h + 0.02, 1], [h + 0.1, 1.2], [h + 0.45, 0.35], [h + 0.8, 0.05], [1.3, 0], [T, 0]]);
+    const S = keys(t, [[0, 0], [0.1, 0], [0.42, -1], [h - 0.08, -1.08], [h + 0.02, 1], [h + 0.1, 1.2], [h + 0.45, 0.35], [h + 0.75, 0.05], [h + 0.95, 0], [T, 0]]);
     const up = Math.max(0, -S), dn = Math.max(0, S), dt = t - h;
     // (the rock of the mass after the blow: a damped roll, about 2 swings a second, gone in 0.8 s; a tremble at the top)
     const rock = dt > 0 ? Math.exp(-dt / 0.28) * Math.sin(TAU * 2.1 * dt) : 0, quiver = 0.012 * Math.sin(TAU * 9 * t) * env(t, 0.38, 0.05, 0.05, h - 0.03);
@@ -1488,11 +1658,18 @@ function attackState(p, clip, u, o) {
     st.body.roll = 0.06 * S + 0.07 * rock; st.body.yaw = -0.07 * S; st.body.x = 0.02 * Lb * rock;
     st.neck.pitch = -0.62 * up + 0.8 * dn + 0.15 * thump; st.neck.yaw = -0.62 * S; st.head.pitch = -0.3 * up + 0.35 * dn; st.head.yaw = -0.3 * S; st.head.roll = -0.15 * S; st.head.level = 0;
     // (the jaw: a bellow at the top of the rear, then the blow; a snort as it settles)
-    st.jaw = 0.7 * env(t, 0.25, 0.15, 0.2, h - 0.02) + 0.3 * env(t, h + 0.05, 0.1, 0.25, h + 0.5) + 0.25 * env(t, 0.95, 0.1, 0.15, 1.3);
+    st.jaw = 0.7 * env(t, 0.25, 0.15, 0.2, h - 0.02) + 0.3 * env(t, h + 0.05, 0.1, 0.25, h + 0.5) + 0.25 * env(t, h + 0.4, 0.1, 0.15, h + 0.75);
+    // [sync5] the reach of the blow, from planted hind feet (the owner: the lunge "slides" the body; the engine no longer
+    // draws the whole beast toward its target, meta.rooted): the forefeet, up in the rear, come down a long step
+    // ahead (SLAM_STEP) with the shoulders thrown on after them (SLAM_SURGE), the hind feet where they were; in the
+    // recovery each forefoot is lifted and set back under the shoulders in turn, the body drawn back with them
+    const fwd = keys(t, [[0, 0], [0.3, 0], [h - 0.03, 1], [h + 0.5, 1], [h + 0.86, 0], [T, 0]]);
+    st.body.z += SLAM_SURGE * Lb * fwd;
     for (const leg of ['LF', 'RF']) {
-      const a = legs[leg].tip, sg = SIDE[leg[0]];
-      legs[leg].tip = [a[0] + sg * 0.05 * Rr, p.pad + 0.7 * Rr, a[2] + 0.2 * r.legF * Rr];
-      legs[leg].contact = Rr < 0.005; legs[leg].meta = p.fore.dir[2] * D2R - 0.8 * Rr; legs[leg].toe = 0.3 * Rr;
+      const a = legs[leg].tip, sg = SIDE[leg[0]], dl = leg === 'LF' ? 0 : 0.14, t0 = h + 0.5 + dl, t1 = t0 + 0.22;
+      const back = clamp((t - t0) / (t1 - t0)), st0 = t < h ? fwd : 1 - smooth(back);
+      legs[leg].tip = [a[0] + sg * 0.05 * Rr, p.pad + 0.7 * Rr + 0.07 * Lb * Math.sin(PI * back), a[2] + 0.2 * r.legF * Rr + SLAM_STEP * Lb * st0];
+      legs[leg].contact = Rr < 0.005 && (back <= 0 || back >= 1); legs[leg].meta = p.fore.dir[2] * D2R - 0.8 * Rr; legs[leg].toe = 0.3 * Rr + 0.25 * Math.sin(PI * back);
     }
     st.tailBase = { pitch: -0.45 * Rr + 0.5 * Math.max(0, thump), yaw: 0.25 * rock };
   } else if (clip === 'stomp') {
@@ -1500,7 +1677,7 @@ function attackState(p, clip, u, o) {
     // down hard at the hit, the ground takes the weight (a dip and a little rebound), settles 0.5 s, rears again.
     // The Stomp ability starts standing, rears higher (0.55) and throws the head up.
     const big = clip === 'stomp', top = big ? 1.55 : 1;
-    const rear = big ? keys(t, [[0, 0], [0.12, -0.08], [h - 0.15, top], [h - 0.08, top * 1.02], [h, 0], [h + 0.08, -0.06], [h + 0.3, 0], [T, 0]])
+    const rear = o && o.stompRear ? keys(t, o.stompRear) : big ? keys(t, [[0, 0], [0.12, -0.08], [h - 0.15, top], [h - 0.08, top * 1.02], [h, 0], [h + 0.08, -0.06], [h + 0.3, 0], [T, 0]])
       : keys(t, [[0, 1], [h - 0.06, 1.02], [h, 0], [h + 0.08, -0.06], [h + 0.5, 0], [h + 0.62, 0], [T - 0.25, 1], [T, 1]]);
     const R = Math.max(0, rear), thump = env(t, h, 0.03, 0.3, h + 0.45);
     st.body.pitch = -0.21 * rear; st.body.z = -0.04 * Lb * R; st.body.y = 0.04 * Lb * R - 0.03 * Lb * thump;
@@ -1786,7 +1963,7 @@ function stateOf(p, clip, phase, o, noSecondary) {
   const c = CLIPS[clip]; if (!c) throw new Error('unknown clip ' + clip);
   // the attacks are authored from the ready pose (blow at HIT_AT seconds) but played, like every rig library's
   // looping attack, with the blow at phase 0 (view3d/anim/README.md, "The moment of the blow")
-  if (HIT_AT[clip] !== undefined) phase = (phase + HIT_AT[clip] / clipInfo(clip, p).dur) % 1;
+  if (HIT_AT[clip] !== undefined && !FROM_START.has(clip)) phase = (phase + HIT_AT[clip] / clipInfo(clip, p).dur) % 1;
   let st;
   if (c.kind === 'gait') { if (!p.gaits[clip]) throw new Error(p.id + ' has no ' + clip); st = gaitState(p, clip, phase, o, null, true); }
   // turning on the spot: walking footfalls with the paws stepping round the body's centre (the engine turns the
@@ -1807,6 +1984,8 @@ function stateOf(p, clip, phase, o, noSecondary) {
   else if (clip === 'hit') st = hitState(p, clamp(phase), o);
   else if (clip === 'death') st = deathState(p, clamp(phase), o);
   else if (clip === 'skid') st = skidState(p, clamp(phase), o);
+  else if (clip === 'halt') st = haltState(p, clamp(phase), o);
+  else if (clip === 'haltStomp') st = haltStompState(p, clamp(phase), o);
   else if (c.lunge) st = lungeState(p, clip, frac(phase), o);
   else st = attackState(p, clip, c.loop ? frac(phase) : clamp(phase), o);
   if (o && o.look && c.kind !== 'gait') { st.neck.yaw += o.look * 0.45; st.head.yaw += o.look * 0.55; }

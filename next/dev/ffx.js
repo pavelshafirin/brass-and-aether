@@ -187,6 +187,9 @@ async function launch(opt = {}) {
   const b = {
     logs,
     async goto(url) { await send("browsingContext.navigate", { context: ctx, url, wait: "complete" }); },
+    // run a script in every page this browser opens from now on, before the page's own scripts (a function's source
+    // text, "() => { ... }"): dev/film3d.js puts the page on its virtual clock this way
+    async preload(fnSource) { await send("script.addPreloadScript", { functionDeclaration: fnSource }); },
     // the value of a JavaScript expression in the page (promises are awaited); must be JSON-serialisable
     async eval(expr) {
       const r = await send("script.evaluate", {
@@ -202,6 +205,8 @@ async function launch(opt = {}) {
       fs.writeFileSync(file, Buffer.from(r.data, "base64"));
     },
     async wait(ms) { await new Promise((r) => setTimeout(r, ms)); },
+    // the page's viewport in CSS pixels (a layout check at several screen sizes in one browser)
+    async viewport(width, height) { await send("browsingContext.setViewport", { context: ctx, viewport: { width, height } }); },
     async move(x, y) { await send("input.performActions", { context: ctx, actions: [{ type: "pointer", id: "m", parameters: { pointerType: "mouse" }, actions: [{ type: "pointerMove", x: Math.round(x), y: Math.round(y) }] }] }); },
     async click(x, y, button = 0) {
       await send("input.performActions", { context: ctx, actions: [{ type: "pointer", id: "m", parameters: { pointerType: "mouse" },

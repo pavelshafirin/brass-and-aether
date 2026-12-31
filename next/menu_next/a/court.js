@@ -116,6 +116,19 @@ export function makeCourt(ctx) {
   let nr = 0;
   for (const [, x, z, s] of trees.place) { if (nr > (low ? 20 : 60)) break; if (x < treeLineX(z) + 12 && z > -60 && z < 50 && R() < 0.35) { ring(x, z, 6 + (R() * 6 | 0), 0.7 * s); nr++; } }
   ring(SITE.grove.x - 3.5, SITE.grove.z + 3, 9, 1.0); ring(SITE.grove.x - 4, SITE.grove.z - 4, 7, 0.8);
+  // ---- the Court's lit hollows: its people live in the old trees, and at night a lamp burns at a door in the roots or
+  // hangs from a low bough, honey-gold as the Heart Grove's windows, so that the wood is lived in after dark as the town
+  // is, a lamp showing here and there between the crowns (owner, 31 Dec: the Court's side read as dark silhouettes at
+  // night). Sparse and dim, and each comes on at its own moment as the town's lamps do (fx.js glows, a lamp's kind);
+  // the ones at a door throw a little light on the ground (main.js adds them to the pools).
+  const hollows = [];
+  { const ok = ([, x, z, s]) => x > treeLineX(z) + 3 && z > -78 && z < 56 && s > 0.85 && !inStage(x, z, 1.5);
+    const n = trees.place.filter(ok).length, want = low ? 22 : 46, RH = K.rng(83);
+    for (const t of trees.place) { if (!ok(t) || RH() > want / Math.max(n, 1)) continue; const [, x, z, s] = t, g = heightAt(x, z);
+      const dl = Math.hypot(3 - x, 64 - z), dx = (3 - x) / dl, dz = (64 - z) / dl, side = (RH() - 0.5) * 0.8, hung = RH() < 0.35;
+      const r = hung ? 1.1 + RH() * 0.9 : 0.42 * s + 0.15, h = hung ? 2.6 + RH() * 1.8 : 0.45 + RH() * 0.5, lx = x + (dx - dz * side) * r, lz = z + (dz + dx * side) * r;
+      glows.add(lx, g + h, lz, hung ? 0xffd49a : 0xffb262, hung ? 1.0 : 0.9, 0);
+      if (!hung) hollows.push([lx, heightAt(lx, lz) + 0.05, lz, 1.5, 1.0, 0.62, 0.3, 0.55]); } }
   K.scatter(new THREE.CylinderGeometry(0.012, 0.018, 0.1, 5), mat.stem, stems, group).castShadow = false;
   K.scatter(new THREE.SphereGeometry(0.045, 8, 5, 0, TAU, 0, Math.PI / 2), mat.cap, caps, group).castShadow = false;
 
@@ -141,6 +154,6 @@ export function makeCourt(ctx) {
     const dx = p.x - t.x, dz = p.z - t.z, L = Math.hypot(dx, dz) || 1;
     wellLight.position.set(t.x + (dx * 0.45 - dz * 0.3) / L * Math.min(d, 6) * 0.6, t.y + 3.2, t.z + (dz * 0.45 + dx * 0.3) / L * Math.min(d, 6) * 0.6);
     wellLight.color.copy(town ? cTown : cWood); wellLight.distance = 14; wellLight.userData.k = town ? 1.25 : 2.0; };
-  return { group, stopLight, update(t, L) { PU.uTime.value = t; PU.uNight.value = L.night; PU.uSky.value.copy(L.zenE).lerp(L.horE, 0.3); PU.uHor.value.copy(L.ground).multiplyScalar(0.35); wellLight.intensity = Math.max(0, L.night - 0.3) * 9 * (wellLight.userData.k ?? 1);
+  return { group, stopLight, hollows, update(t, L) { PU.uTime.value = t; PU.uNight.value = L.night; PU.uSky.value.copy(L.zenE).lerp(L.horE, 0.3); PU.uHor.value.copy(L.ground).multiplyScalar(0.35); wellLight.intensity = Math.max(0, L.night - 0.3) * 9 * (wellLight.userData.k ?? 1);
     for (const m of [mat.cap]) m.emissiveIntensity = K.lerp(m.userData.r[0], m.userData.r[1], L.night) * (0.5 + L.glow * 0.6); } };
 }

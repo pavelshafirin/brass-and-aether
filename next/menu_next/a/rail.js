@@ -1,8 +1,6 @@
-// The railways: the Nightrail Syndicate's line up the valley (ballast, sleepers, rails, telegraph poles and wires
-// beside it, a home signal before the tunnel, the tunnel portal in the north hill), and the Concord's rope-worked
-// incline from the coal seam at the cliff foot up to the works (two tracks, rope rollers, two coal tubs that pass
-// each other, an adit into the seam, the coal stockpile). The incline's timing is exported so the winding house's
-// sheave turns with it.
+// The railway: the line up the west bank behind the town's front (ballast, sleepers, rails, telegraph poles and wires
+// beside it, a home signal before the tunnel, the tunnel portal in the north hill). (The incline's timing is still
+// exported for what reads it; the incline itself went with the cliff.)
 import * as K from '../../view3d_demo/kit.js';
 import { builder, frame } from './build.js';
 import { SITE, INCLINE, crestX, along } from './layout.js';
@@ -30,7 +28,19 @@ export function inclineS(t) { const c = (INC.wait + INC.run) * 2, n = Math.floor
 
 export function makeRail(ctx) {
   const { heightAt, PATHS, glows, smoke, lamps, low } = ctx, B = builder(), group = new THREE.Group(), R = K.rng(77);
-  const mat = { ballast: new THREE.MeshStandardMaterial({ color: 0x6e6860, roughness: 1, map: K.tex('mottle', 1, 1), bumpMap: K.tex('rough', 1, 1), bumpScale: 4 }),
+  // ballast: broken stone, angular chips of grey limestone and darker slag packed together, soot-dark between them,
+  // painted here (a mottled grey read as flat colour up close); its own height is its bump
+  const ballastTex = (() => { const S = 256, cv = document.createElement('canvas'); cv.width = cv.height = S; const g = cv.getContext('2d'), RB = K.rng(41);
+    g.fillStyle = '#2c2a27'; g.fillRect(0, 0, S, S);
+    for (let i = 0; i < 2600; i++) { const cx = RB() * S, cy = RB() * S, r = 2.2 + RB() * 3.2, n = 5 + (RB() * 3 | 0), a0 = RB() * TAU, k = RB();
+      const v = k < 0.12 ? 50 + RB() * 25 : 95 + RB() * 70, warm = (RB() - 0.4) * 10;
+      for (const [dx, dy] of [[0, 0], [S, 0], [-S, 0], [0, S], [0, -S]]) { if (cx + dx < -8 || cx + dx > S + 8 || cy + dy < -8 || cy + dy > S + 8) continue;
+        g.beginPath(); for (let j = 0; j < n; j++) { const a = a0 + j / n * TAU + (RB() - 0.5) * 0.5, rr = r * (0.7 + RB() * 0.45); const x = cx + dx + Math.cos(a) * rr, y = cy + dy + Math.sin(a) * rr; j ? g.lineTo(x, y) : g.moveTo(x, y); }
+        g.closePath(); g.fillStyle = `rgb(${v + warm | 0},${v | 0},${v - warm * 0.6 - 4 | 0})`; g.fill();
+        g.fillStyle = 'rgba(255,255,255,0.10)'; g.beginPath(); g.arc(cx + dx - r * 0.25, cy + dy - r * 0.25, r * 0.45, 0, TAU); g.fill(); } }
+    const t = new THREE.CanvasTexture(cv); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.anisotropy = 4; t.colorSpace = THREE.SRGBColorSpace; return t; })();
+  const ballastBump = ballastTex.clone(); ballastBump.colorSpace = THREE.NoColorSpace;
+  const mat = { ballast: new THREE.MeshStandardMaterial({ color: 0xb8b2a8, roughness: 1, map: ballastTex, bumpMap: ballastBump, bumpScale: 3 }),
     sleeper: M.wood({ color: 0x4a3a2c }), rail: M.steel({ rough: 0.4 }), dark: M.darkIron(), iron: M.iron(), stone: M.stone({ color: 0x8e887c }), brick: M.brick({ color: 0x8a6a60 }),
     wood: M.wood(), woodD: M.wood({ color: 0x4e3524 }), white: M.paint(0xd8d4c8, { rough: 0.8, metal: 0 }), red: M.paint(0xa83024, { rough: 0.6 }), coal: new THREE.MeshStandardMaterial({ color: 0x141416, roughness: 0.5, metalness: 0.2, map: K.tex('mottle', 3, 3) }),
     tunnel: new THREE.MeshStandardMaterial({ color: 0x0a0a0c, roughness: 1, side: THREE.BackSide }) };
@@ -42,11 +52,9 @@ export function makeRail(ctx) {
   const slG = new THREE.BoxGeometry(1.1, 0.06, 0.12); slG.rotateY(Math.PI / 2);
   const sleepers = K.scatter(slG, mat.sleeper, sl, group); sleepers.castShadow = false;
   for (const sd of [-1, 1]) B.geo(mat.rail, sweep(rail, [[sd * GAUGE / 2 - 0.025, 0.16], [sd * GAUGE / 2 - 0.025, 0.21], [sd * GAUGE / 2 + 0.025, 0.21], [sd * GAUGE / 2 + 0.025, 0.16]], true), { uv: 1 });
-  // telegraph poles every ten tiles on the cliff side of the line, four wires between them, sagging
-  const wires = [], poles = [];
-  for (let s = rail[0].s + 6; s < rail[rail.length - 1].s - 4; s += 10) { const p = along(rail, s), x = p.x + p.dz * 2.4, z = p.z - p.dx * 2.4, y = heightAt(x, z); poles.push([x, y, z, Math.atan2(p.dx, p.dz)]); }
-  // and up the road to the telegraph office on the cliff
-  for (let i = 0; i < PATHS.road.length && PATHS.road[i].x < -8; i += 18) { const p = PATHS.road[i], x = p.x - p.dz * 1.9, z = p.z + p.dx * 1.9; poles.push([x, heightAt(x, z), z, Math.atan2(p.dx, p.dz), 1]); }
+  // telegraph poles (plan.js): every ten tiles along the line on its town side, and from the line up the High Street's
+  // south pavement to the telegraph office; four wires between them, sagging
+  const wires = [], poles = ctx.PATHS.plan.poles.map((p) => [p.x, heightAt(p.x, p.z), p.z, p.a, p.grp]);
   const tips = poles.map(([x, y, z, a]) => { const H = 2.7;
     B.cyl(mat.woodD, 0.045, 0.07, H, 7, { p: [x, y + H / 2, z] });
     B.box(mat.woodD, 0.9, 0.07, 0.08, { p: [x, y + H - 0.2, z], r: [0, a, 0] });
@@ -97,54 +105,41 @@ export function makeRail(ctx) {
     glows.add(br.x, br.y + 0.5, br.z, 0xff7020, 1.3, 3); smoke.add(br.x, br.y + 0.5, br.z, { rate: 0.8, life: 4, rise: 0.4, size: [0.1, 0.8], dark: 0.4, alpha: 0.3 });
   }
 
-  // ---- the incline: two tracks down the cut in the cliff, rope rollers between the rails, the tubs
-  const [ax, az, ay] = INCLINE.top, [bx, bz] = INCLINE.foot, inc = PATHS.incline, by = inc[inc.length - 1].y;
-  const incG = (off) => inc.map((p) => ({ x: p.x, y: p.y, z: p.z + off, dx: (bx - ax) / INC.L, dz: 0 }));
-  const IG = 0.42;
-  for (const off of [-0.55, 0.55]) {
-    const pth = incG(off);
-    for (const sd of [-1, 1]) B.geo(mat.rail, sweep(pth, [[sd * IG / 2 - 0.02, 0.12], [sd * IG / 2 - 0.02, 0.16], [sd * IG / 2 + 0.02, 0.16], [sd * IG / 2 + 0.02, 0.12]], true), { uv: 1 });
-    for (let k = 0; k < pth.length; k += 1) { const p = pth[k]; B.box(mat.sleeper, 0.1, 0.05, 0.7, { p: [p.x, p.y + 0.09, p.z] }); if (k % 6 === 3) B.cyl(mat.iron, 0.035, 0.035, 0.14, 8, { p: [p.x, p.y + 0.15, p.z], r: [Math.PI / 2, 0, 0] }); }
-  }
-  const slope = Math.atan2(ay - by, bx - ax);
-  // the rope: from the sheave down each track to its tub (two lines, re-strung each frame)
-  const rope = makeWires(new Float32Array(12), { color: 0x2a2620, width: 0.025 }); rope.frustumCulled = false; group.add(rope);
-  const tub = () => { const g = new THREE.Group(), body = new THREE.Group(); g.add(body);
-    K.mesh(K.box(0.55, 0.32, 0.4, 0.02), M.plate({ color: 0x4a4440 }), { pos: [0, 0.3, 0], parent: body });
-    K.mesh(K.box(0.5, 0.06, 0.36, 0.01), mat.coal, { pos: [0, 0.46, 0], parent: body });
-    for (const sx of [-0.17, 0.17]) for (const sz of [-0.21, 0.21]) K.mesh(K.cyl(0.07, 0.07, 0.04, 12), M.darkIron(), { pos: [sx, 0.12, sz], rot: [Math.PI / 2, 0, 0], parent: body });
-    group.add(g); return g; };
-  const tubs = [tub(), tub()];
-  // the adit into the seam: a timbered mouth set in the cliff foot beside the incline, a short track out of it, a
-  // stockpile of coal and a tub on the stub
-  const adZ = INCLINE.foot[1] - 4.5; let adX = INCLINE.foot[0];
-  while (heightAt(adX - 0.25, adZ) < by + 1.5 && adX > INCLINE.foot[0] - 12) adX -= 0.25;
-  { const y = by, m = frame(adX + 0.15, y, adZ, Math.PI / 2);
-    for (const sx of [-0.55, 0.55]) B.box(mat.woodD, 0.16, 1.25, 0.16, { p: [sx, 0.62, 0], m });
-    B.box(mat.woodD, 1.45, 0.18, 0.2, { p: [0, 1.3, 0], m }); B.box(new THREE.MeshStandardMaterial({ color: 0x050506, roughness: 1 }), 0.95, 1.2, 0.3, { p: [0, 0.6, -0.2], m });
-    B.box(mat.woodD, 1.6, 0.1, 0.12, { p: [0, 1.45, 0.05], m });
-    const lp = new THREE.Vector3(0.75, 1.2, 0.2).applyMatrix4(m); B.cyl(lamps.gas, 0.04, 0.04, 0.08, 6, { p: [lp.x, lp.y, lp.z] }); glows.add(lp.x, lp.y, lp.z, 0xffb060, 0.7, 3);
-    const stub = []; for (let k = 0; k <= 12; k++) stub.push({ x: adX + 0.3 + k * 0.4, y: heightAt(adX + 0.3 + k * 0.4, adZ), z: adZ, dx: 1, dz: 0 });
-    for (const sd of [-1, 1]) B.geo(mat.rail, sweep(stub, [[sd * IG / 2 - 0.02, 0.06], [sd * IG / 2 - 0.02, 0.1], [sd * IG / 2 + 0.02, 0.1], [sd * IG / 2 + 0.02, 0.06]], true), { uv: 1 });
-    for (const p of stub) B.box(mat.sleeper, 0.08, 0.04, 0.6, { p: [p.x, p.y + 0.03, p.z] });
-    // the stockpile, coal tipped from the tubs, and a shovel stuck in it
-    const cx = INCLINE.foot[0] + 2.2, cz = adZ + 1.2, cy = heightAt(cx, cz);
-    B.geo(mat.coal, new THREE.ConeGeometry(1.5, 1.0, 14, 3), { p: [cx, cy + 0.42, cz], s: [1.3, 1, 1] });
-    B.beam(mat.woodD, [cx - 0.6, cy + 0.6, cz + 0.6], [cx - 0.95, cy + 1.25, cz + 0.95], 0.03, { round: true });
-  }
-  const aditAt = new THREE.Vector3(adX, by, adZ);
+  // ---- the yard's furniture: a water tower on the town side of the line (a riveted iron tank on a brick base, its
+  // leather bag hanging from the swung-back arm), the signal box at the yard's throat (a brick base with the locking
+  // room's small windows, the glazed cabin over it, a hipped slate roof, the stair at its end), and a buffer stop at the
+  // end of each siding (a timber beam on rail-built struts, painted red)
+  { const P = PATHS.plan, H = heightAt;
+    { const x = -27.4, z = -22, y = H(x, z) - 0.1, m = frame(x, y, z, 0);
+      B.box(mat.brick, 1.7, 1.5, 1.7, { p: [0, 0.75, 0], m });
+      B.box(mat.stone, 1.85, 0.12, 1.85, { p: [0, 1.56, 0], m });
+      B.box(mat.dark, 1.9, 1.0, 1.9, { p: [0, 2.12, 0], m });
+      for (let i = 0; i < 5; i++) B.box(mat.iron, 1.94, 0.04, 1.94, { p: [0, 1.7 + i * 0.22, 0], m });
+      B.box(mat.dark, 0.12, 0.12, 1.5, { p: [0.95, 2.3, 0], r: [0, 0, 0], m });
+      B.cyl(mat.dark, 0.09, 0.12, 1.4, 8, { p: [0.95, 1.6, 0.72], m });
+      B.cyl(mat.dark, 0.06, 0.06, 2.6, 6, { p: [-0.6, 1.3, 1.0], m }); }
+    { const x = -26.4, z = -15.2, y = H(x, z) - 0.1, m = frame(x, y, z, Math.PI / 2);
+      B.box(mat.brick, 2.4, 1.0, 1.3, { p: [0, 0.5, 0], m });
+      for (const u of [-0.7, 0, 0.7]) B.box(mat.dark, 0.3, 0.32, 0.04, { p: [u, 0.62, 0.66], m });
+      B.box(mat.woodD, 2.5, 0.9, 1.4, { p: [0, 1.45, 0], m });
+      B.box(mat.white, 2.3, 0.08, 1.42, { p: [0, 1.12, 0], m });
+      for (let k = -4; k <= 4; k++) B.box(mat.white, 0.05, 0.55, 1.44, { p: [k * 0.27, 1.5, 0], m });
+      B.box(mat.dark, 2.34, 0.5, 1.36, { p: [0, 1.5, 0], m });
+      B.roof(mat.dark, 2.5, 1.4, 1.9, 0.5, 0.18, { m });
+      B.box(mat.woodD, 0.5, 0.06, 1.2, { p: [1.55, 0.55, 0], r: [0, 0, -0.75], m });
+      B.box(mat.woodD, 0.6, 0.06, 0.6, { p: [1.45, 1.02, 0.4], m }); }
+    for (const id of ['siding', 'spur']) { const r = P.road[id], p = r.d.p, [ax, az] = p[p.length - 2], [bx, bz] = p[p.length - 1], L = Math.hypot(bx - ax, bz - az), dx = (bx - ax) / L, dz = (bz - az) / L;
+      const x = bx - dx * 0.3, z = bz - dz * 0.3, m = frame(x, H(x, z), z, Math.atan2(dx, dz));
+      B.box(mat.red, 1.0, 0.22, 0.2, { p: [0, 0.42, 0], m });
+      for (const u of [-0.3, 0.3]) { B.box(mat.rail, 0.06, 0.06, 0.8, { p: [u, 0.25, -0.35], r: [-0.55, 0, 0], m }); B.box(mat.rail, 0.06, 0.4, 0.06, { p: [u, 0.22, 0], m }); }
+      B.box(mat.sleeper, 1.2, 0.08, 0.3, { p: [0, 0.04, -0.6], m }); } }
+  // (the incline went with the cliff)
+  const tubs = [], aditAt = new THREE.Vector3(-400, 0, -400);
 
   B.build(group);
   group.name = 'rail'; ctx.scene.add(group);
-  const ropeP = new Float32Array(12), sheaveP = new THREE.Vector3(ax + 1.4, ay + 1.6, az);
   return {
     group, aditAt, poles, moving: tubs,
-    update(t) {
-      const k = inclineK(t);
-      [k, 1 - k].forEach((kk, i) => { const off = i ? 0.55 : -0.55, s = 0.04 + kk * 0.9, x = K.lerp(bx, ax, s), y = K.lerp(by, ay, s), z = az + off;
-        tubs[i].position.set(x, y, z); tubs[i].rotation.z = slope;
-        ropeP.set([sheaveP.x, sheaveP.y, z * 0.3 + az * 0.7, x - 0.3, y + 0.22, z], i * 6); });
-      rope.set(ropeP);
-    },
+    update() {},
   };
 }

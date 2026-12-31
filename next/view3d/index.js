@@ -121,10 +121,8 @@ function fxSurface(x, z) {
   return s;
 }
 // tracks in the snow: the page's record (tracks.js: our units' marks, and the enemy's only where the simulation says
-// we saw them pass) read for the tiles marked since the last look, each laid as one ground mark (fx.track) where it
-// was crossed, turned the way the walker went; the style codes are tracks.js's (boots, paws, hooves, wheel ruts,
-// track ruts, the Walker's feet, spider legs, great pads)
-const TRACK_TILE = ['BOOT', 'PAW', 'HOOF', 'RUT', 'TREAD', 'WALKER', 'WALKER', 'PAD'];
+// we saw them pass) read for the tiles marked since the last look, each laid as the prints of the walker's way through
+// that tile (fx.trackCell: at the kind's stride and size, turned the way it went)
 function prints(now) {
   if (!S.fx || !S.fx.track || !fxMod || typeof TRACKS === 'undefined' || !TRACKS.on || now - (S.trT || 0) < 100) return;
   S.trT = now;
@@ -132,10 +130,7 @@ function prints(now) {
   for (let i = 0; i < W * H; i++) {
     const t = tm[i]; if (t <= seen[i]) continue;
     seen[i] = t; if (gnow - t > 20000) continue;
-    const a = ta[i], st = (a >> 4) & 7, sz = Math.max(1, (a >> 7) & 7) / 5, tx = i % W, ty = (i / W) | 0;
-    const x = tx + (((a >> 13) & 7) * 4 + 2) / 32, z = ty + (((a >> 16) & 7) * 4 + 2) / 32, hd = (a & 15) / 16 * Math.PI * 2;
-    const rut = st === 3 || st === 4, size = rut ? sz * 2.2 : Math.max(0.35, sz * 1.5);
-    S.fx.track(x, z, hd, fxMod.DTILE[TRACK_TILE[st]], size, 'snow');
+    S.fx.trackCell(i % W, (i / W) | 0, ta[i], (gnow - t) / 1000);
   }
 }
 // What the snapshot tells the models beyond place and facing (AGENTS.md, snapshot notes): the main gun's target
@@ -202,7 +197,10 @@ function fxCtx() {
   const a = S.actors.fxCtx({ me: mine.me, isAlly, visible: mine.visible, color: mine.color });
   return Object.assign({}, a, {
     ent: (id) => a.ent(id) || mine.ent(id),
-    muzzle: (id, w) => a.muzzle(id, w) || mine.muzzle(id, w),   // (w: the shot's weapon, so a multi-weapon model flashes from the gun that fired)
+    // (w: the shot's weapon, so a multi-weapon model flashes from the gun that fired; tx, tz: the target's place, so a
+    //  model whose barrels of one weapon point apart (the Landship's two flame sponsons) fires from the one facing it.
+    //  [fig13] They were dropped here, and the sponsons took turns: every other jet left the far side across the hull)
+    muzzle: (id, w, tx, tz) => a.muzzle(id, w, tx, tz) || mine.muzzle(id, w),
     target: (x, z, tid) => a.target(x, z, tid) || mine.target(x, z, tid),
   });
 }
@@ -283,7 +281,7 @@ async function start(G, canvas, opt = {}) {
   setRenderer(stage.renderer); bloomRenderer(stage.renderer);
   const scenery = makeScenery(stage, terrain, map, { blocked: (x, y) => !!(G.blocked && G.blocked[y * G.w + x]) });
   cam.setGround(terrain.heightAt, terrain.hMin, terrain.hMax);
-  const fx = fxMod ? fxMod.makeFx(stage, { heightAt: terrain.heightAt, surfaceAt: (x, z) => fxSurface(x, z), data: GAME_DATA }) : null;
+  const fx = fxMod ? fxMod.makeFx(stage, { bloom: terrain.shared, heightAt: terrain.heightAt, surfaceAt: (x, z) => fxSurface(x, z), data: GAME_DATA }) : null;
   const mk = actorsMod ? actorsMod.makeActors : stub.makeActors;
   const actors = mk(stage, { heightAt: terrain.heightAt, data: GAME_DATA, quality: stage.tierName, teamColor: (o) => myColor(o), me: G.me, isAlly, channels: actorChannel, variants: actorVariants, fx: fx || undefined,
     unitScale: (k) => drawScale(k, D.units) });
@@ -422,6 +420,7 @@ function warmUp(s) {
     };
     s.postRender = () => {
       s.postRender = null; s.preRender = null;
+      otherPath(s);
       for (const o of shown) o.visible = false;
       for (const o of culled) o.frustumCulled = true;
       scene.remove(tmp);
@@ -435,6 +434,17 @@ function warmUp(s) {
     frame(performance.now(), 0);
     if (s.postRender) s.postRender();       // (were the frame not drawn)
   });
+}
+// [qa9] Settings' Smoothing switches the temporal pass in play (stage.js setTAA), and the picture without it draws the
+// see-through things with the rest and runs the fog and occlusion passes in the chain: other programs (11 on high,
+// a 14.6 s freeze the first time it was switched off in a battle). Every warm-up frame is drawn a second time the
+// other way, so both are compiled behind the loading screen.
+function otherPath(s) {
+  const st = s.stage;
+  if (!st.setTAA || !st.getTAA || !st.T || !st.T.taa) return;
+  const on = st.getTAA();
+  st.setTAA(!on);
+  try { st.render(); } finally { st.setTAA(on); }
 }
 // a program made is kept for the battle: three.js destroys one when the last material using it is disposed, and a
 // material made again later (a refilled effects buffer, a pass rebuilt) then compiled it anew
@@ -493,6 +503,7 @@ function warmStaged(s, onStep) {
         fT = performance.now();
       };
       s.postRender = () => {
+        otherPath(s);                                  // [qa9] (both ways of drawing: see otherPath)
         const ms = performance.now() - fT;
         for (const [o, v] of shown) o.visible = v;
         for (const o of culled) o.frustumCulled = true;
@@ -586,7 +597,7 @@ async function prepare(kinds, onProgress) {
 }
 
 function stop() {
-  S0 = null;
+  S0 = null; loose = null;      // [qa9] (a zoom's loosened edge limit is not carried into the next battle)
   msgStyle(false);
   if (!S) return;
   const s = S; S = null;
@@ -599,6 +610,7 @@ function resize() {
   if (S.W === W && S.H === H && S.dpr === devicePixelRatio) return;
   S.W = W; S.H = H; S.dpr = devicePixelRatio;
   S.stage.setSize(W, H);
+  return true;
 }
 
 const PLACE_ID = -2e9;    // (the placement ghost's entity: an id no entity or fog memory has)
@@ -637,11 +649,17 @@ function syncCam(dt = 0) {
   if (dt > 0) S.cam.ease(dt);                    // (a turn of the view, eased: camera.js)
   S.cam.update(G.cam, innerWidth, innerHeight, hud, S.gy);
 }
-function frame(now, dt) {
+// A frame in two parts, which the game page may run as two tasks with a paint between them (game.js PACE: while the
+// pointer is drawn by the page and frames are long, so the pointer moves twice in such a frame): frameA brings the
+// scene up to date (camera, fog, actors, effects, scenery), frameB draws it and the marks over it. Nothing the page
+// does between the two changes what frameB draws (snapshots wait for the next frame's clock; the camera is the one
+// frameA set).
+function frame(now, dt) { frameA(now, dt); frameB(now, dt); }
+function frameA(now, dt) {
   if (!S) return;
   const G = S.G, st = S.stage, cam = S.cam;
   const f0 = performance.now();
-  resize();
+  const sized = resize();
   if (OV.tod !== S.tod) { S.tod = OV.tod; st.setLight(lightFor(S.tod, G.theme)); }
   st.time.value = now / 1000;
   // the game's own clock for effects and props (stands still while the game is paused or stalled)
@@ -663,7 +681,8 @@ function frame(now, dt) {
   // the ground worn round buildings: laid again when the set of buildings seen changes
   { let key = 0, n = 0; for (const e of ents) if (e.isBld) { key = (key * 31 + e.id * 7 + (e.w | 0)) | 0; n++; }
     if (key !== S.wearKey || n !== S.wearN) { S.wearKey = key; S.wearN = n;
-      S.terrain.setWear(ents.filter((e) => e.isBld).map((e) => { const x = e.x / T, z = e.y / T, r = (e.w || 2) / 2; return [x - r, z - r, x + r, z + r]; })); } }
+      S.terrain.setWear(ents.filter((e) => e.isBld).map((e) => { const x = e.x / T, z = e.y / T, r = (e.w || 2) / 2; return [x - r, z - r, x + r, z + r]; }));
+      if (S.terrain.setRelics) S.terrain.setRelics(ents.filter((e) => e.kind === 'relic').map((e) => [e.x / T, e.y / T])); } }
   if (S.nightGlow && st.night.value > 0.05) S.nightGlow.update(ents, S.actors, now);   // [n-fx]
   for (const e of ents) aimFields(e);
   dropped(ents, now);
@@ -681,11 +700,24 @@ function frame(now, dt) {
       S.unitsOnly.push(g);
     } }
   S.actors.sync(S.unitsOnly, now);   // (resources are scenery's)
-  S.actors.update(now, dt, cam.camera);
-  if (S.fx) { const c = S.ctx || (S.ctx = fxCtx()); S.fx.sync(ents, c); prints(now); S.fx.update(S.gameT, gdt, cam.camera); }
+  // [qa10] paused (or held for a player who fell behind: game.js clockStep), the figures hold still too: their clock
+  // stops where the pause found it (breathing, a gait mid-stride, a turret's sway) and is the page's clock again
+  // after (the events' times are the page's clock: game.js fireT, hitT, ...), so an idle loop steps on by the pause's
+  // length on resuming, and a clip caught mid-way ends there; the world's own motion (water, wind in the trees) goes on. Owner's note 124.
+  const held = !!(G.paused || G.lagHeld);
+  if (held && S.heldAt == null) S.heldAt = now; else if (!held) S.heldAt = null;
+  S.actors.update(held ? S.heldAt : now, held ? 0 : dt, cam.camera);
+  if (S.fx) { const c = S.ctx || (S.ctx = fxCtx()); S.fx.sync(ents, c); prints(now); if (S.fx.zoom) S.fx.zoom(S.G.zoom || 1.12); S.fx.update(S.gameT, gdt, cam.camera); }
   if (S.load.props) S.scenery.update(cam.st, ents, cam.camera, st.night.value);
   S.overlay.update(now);
   st.fitShadow(cam.groundQuad(S.gy, false), S.terrain.hMin, S.terrain.hMax);
+  S.aMs = performance.now() - f0;
+  return !!sized;           // (a canvas just resized is blank until drawn: then frameB must follow in the same task)
+}
+function frameB(now, dt) {
+  if (!S) return;
+  const G = S.G, st = S.stage, cam = S.cam;
+  const f0 = performance.now();
   // (the effects' camera shake, for this picture only: picking keeps the steady camera)
   const shake = S.shakeV || (S.shakeV = new THREE.Vector3());
   shake.set(0, 0, 0); if (S.fx && S.fx.shake) S.fx.shake(shake);
@@ -703,7 +735,7 @@ function frame(now, dt) {
   ctx.setTransform(devicePixelRatio, 0, 0, devicePixelRatio, 0, 0);
   S.overlay.drawScreen(ctx, now, topOf, spanOf);
   if (!S.load.done && (!S.load.props || shownWaiting(now))) loadingMark(ctx);
-  const ms = performance.now() - f0;
+  const ms = (S.aMs || 0) + performance.now() - f0;          // (the two parts' work, not the paint between them)
   S.times.push(ms); if (S.times.length > 120) S.times.shift();
   if (S.probe) probe(now, dt);
 }
@@ -854,10 +886,31 @@ function toScreen(x, y) {
 // corner. Zoomed in that changes nothing (OFF_MAX is larger); zoomed out the camera goes that much farther past.
 const OFF_MAX = 0.22, OFF_RAMP = 0.5, GRID_X = 16, GRID_Y = 10, BASE_IN = 10;
 let held = null, offLim = OFF_MAX;                   // (the last allowed aim, [x, z] tiles; the limit last used)
+// [qa9] Zooming in never pushes the camera: the limit shrinks as the zoom grows (the BASE_IN share), so a wheel step in
+// near an edge often could not hold the cursor's ground. During a zoom in the limit is the loosest of the start zoom's,
+// the target's and the share where the hold ends (loose.lim, a share; up to LOOSE_OVER more than the target's own, so
+// zooming in again and again on ground past the edge cannot fill the picture with it), and it stays so while the
+// camera rests there. The next move of the camera by any other means (a pan, a drag, the minimap: the plain
+// clampCam(0)) brings the zoom's own limit back over LOOSE_MS, never as a jump: each frame the camera goes the share of
+// the way to the strict answer that a smoothstep in time says (shrinking the limit itself instead stepped up to 78 px,
+// as the way the allowed aim is found changes when the last one falls outside).
+const LOOSE_MS = 500, LOOSE_OVER = 0.18;
+let loose = null, wantShare = 0;                     // { lim, t0: when the easing back began, or 0; f: its smoothstep so far }
+function looseFloor() { return loose ? loose.lim : 0; }
 function clampCam(soft = 0) {
   if (!S) return false;
   syncCam();
-  const want = [S.cam.st.tx, S.cam.st.tz], to = allowedAim(want, held, soft);
+  const want = [S.cam.st.tx, S.cam.st.tz];
+  let to;
+  if (loose && (loose.t0 || soft === 0)) {
+    const now = performance.now();
+    if (!loose.t0) { loose.t0 = now; loose.f = 0; }
+    const k = Math.min(1, (now - loose.t0) / LOOSE_MS), f = k * k * (3 - 2 * k), step = (f - loose.f) / Math.max(1e-6, 1 - loose.f);
+    const a = allowedAim(want, held, soft, loose.lim), b = allowedAim(want, held, soft, 0);
+    loose.f = f;
+    if (k >= 1) { loose = null; to = b; }
+    else to = a === want && b === want ? want : [a[0] + (b[0] - a[0]) * step, a[1] + (b[1] - a[1]) * step];
+  } else to = allowedAim(want, held, soft, looseFloor());
   held = to;
   if (to === want) return true;
   const G = S.G, z = G.cam.z, hud = typeof hudPx === 'function' ? hudPx() : 0;
@@ -874,17 +927,27 @@ function zoomPlan(g, mx, my, zTo) {
   if (!S || !g) return [0, 0];
   const G = S.G, c0 = { x: G.cam.x, y: G.cam.y, z: G.cam.z }, hud = typeof hudPx === 'function' ? hudPx() : 0;
   syncCam();
+  // [qa9] the limit where the zoom starts (a zoom in may keep it: see loose above)
+  const fl = looseFloor(), zin = zTo > c0.z + 1e-6;
+  if (zin) allowedAim([S.cam.st.tx, S.cam.st.tz], held, 0, fl);
+  const lim0 = offLim;
   const ox = G.cam.x + innerWidth / 2 / G.cam.z, oy = G.cam.y + (innerHeight - hud) / 2 / G.cam.z;
   G.cam.z = zTo; G.cam.x = ox - innerWidth / 2 / zTo; G.cam.y = oy - (innerHeight - hud) / 2 / zTo;
   dragTo(g, mx, my);
   syncCam();
-  const want = [S.cam.st.tx, S.cam.st.tz], to = allowedAim(want, held, 0);
+  const want = [S.cam.st.tx, S.cam.st.tz];
+  // (a zoom in shows only ground the start showed, but toward an edge a larger share of the picture is past it, so
+  // even the start's limit would push there: the share where the zoom ends is let be too, within LOOSE_OVER)
+  let fl1 = fl;
+  if (zin) { allowedAim(want, held, 0, 0); fl1 = Math.max(fl, lim0, Math.min(offLim + LOOSE_OVER, wantShare)); }
+  const to = allowedAim(want, held, 0, fl1);
+  if (zin) loose = { lim: fl1, t0: 0 };              // (kept while the camera rests where the zoom ends)
   G.cam.x = c0.x; G.cam.y = c0.y; G.cam.z = c0.z; syncCam();
   return [to[0] - want[0], to[1] - want[1]];
 }
 // the allowed aim nearest the wanted one (from the camera's zoom, pitch and yaw as they stand), the same array if it is
 // allowed; soft: that much more share past the edge is let be (while a zoom settles)
-function allowedAim(want, from, soft) {
+function allowedAim(want, from, soft, floor = 0) {
   const G = S.G, c = S.cam, st = c.st, W = st.W, PH = st.H - st.hud, ty = st.ty;
   const off = [];
   for (let j = 0; j < GRID_Y; j++) for (let i = 0; i < GRID_X; i++) {
@@ -905,8 +968,9 @@ function allowedAim(want, from, soft) {
     return o / n;
   };
   const mx = mw / 2, mz = mh / 2, bx = Math.min(BASE_IN, mx), bz = Math.min(BASE_IN, mz);
-  const lim = offLim = Math.max(OFF_MAX, share(mx, mz) + 0.02, share(bx, bz) + 0.005, share(mw - bx, bz) + 0.005, share(bx, mh - bz) + 0.005, share(mw - bx, mh - bz) + 0.005) + soft;
+  const lim = offLim = Math.max(OFF_MAX, share(mx, mz) + 0.02, share(bx, bz) + 0.005, share(mw - bx, bz) + 0.005, share(bx, mh - bz) + 0.005, share(mw - bx, mh - bz) + 0.005, floor) + soft;
   const ok = (x, z) => share(x, z) <= lim;
+  wantShare = share(want[0], want[1]);
   // the farthest point from a (allowed) toward b that is still allowed
   const reach = (a, b) => {
     if (ok(b[0], b[1])) return b;
@@ -1098,6 +1162,9 @@ function applyingVeil(on, back, f = 0, programs = 0) {
 }
 
 function tier() { return S ? S.stage.tierName : null; }
+// [qa9] Settings' Smoothing and Sharpness (boot.js): switches only, no program is made (stage.js setTAA, setSharp)
+function setSmooth(on) { if (S && S.stage.setTAA) S.stage.setTAA(on); }
+function setSharp(v) { if (S && S.stage.setSharp) S.stage.setSharp(v); }
 // A step of tier, automatic or chosen: within the profile (stage.js) it changes only what needs no new program; the
 // actors keep the profile's shadows and the effects keep their buffers (fx.setQuality's density step)
 function onTier(s, n, TT) {
@@ -1127,9 +1194,9 @@ function timing() {
 }
 // a building's Bloom reach (tiles) from the data, or 0
 const BLOOM_R = (kind) => { const D = globalThis.GAME_DATA, b = D && D.buildings && D.buildings[kind]; return (b && b.bloom) || 0; };
-export const V3 = { start, stop, frame, prepare, warmNow, toWorld, toScreen, clampCam, zoomPlan, offShare, offLim: () => offLim, grab, dragTo, axes: () => (S ? S.cam.axes() : null),
+export const V3 = { start, stop, frame, frameA, frameB, prepare, warmNow, toWorld, toScreen, clampCam, zoomPlan, offShare, offLim: () => offLim, loose: () => [loose && loose.lim, loose && loose.t0, wantShare], grab, dragTo, axes: () => (S ? S.cam.axes() : null),
   // turning the view (game.js Alt+drag: pixels dragged, right and down; Alt+Backspace, the compass), and where it stands (degrees)
   turn: (dx, dy) => { if (S) S.cam.turn(dx * TURN_DEG, dy * TURN_DEG); }, resetTurn: () => { if (S) S.cam.resetTurn(); }, setView: (yaw, pitch) => { if (S) S.cam.setView(yaw, pitch); },
-  view: () => (S ? { yaw: S.cam.st.yaw * 180 / Math.PI, pitch: S.cam.st.pitch * 180 / Math.PI, yawT: S.cam.st.yawT * 180 / Math.PI, pitchT: S.cam.st.pitchT * 180 / Math.PI, turned: S.cam.turned() } : null), pickEnt, inScreenBox, onScreen, screenAt: (e) => (S ? [...screenAt(e)] : null), minimapFrame, event, fields, setQuality, tier, timing, opening, get S() { return S && S.load.done ? S : null; }, loading: () => !!(S && !S.load.done) };   // (V3.S, for the dev tools, once everything is loaded)
+  view: () => (S ? { yaw: S.cam.st.yaw * 180 / Math.PI, pitch: S.cam.st.pitch * 180 / Math.PI, yawT: S.cam.st.yawT * 180 / Math.PI, pitchT: S.cam.st.pitchT * 180 / Math.PI, turned: S.cam.turned() } : null), pickEnt, inScreenBox, onScreen, screenAt: (e) => (S ? [...screenAt(e)] : null), minimapFrame, event, fields, setQuality, setSmooth, setSharp, tier, timing, opening, get S() { return S && S.load.done ? S : null; }, loading: () => !!(S && !S.load.done) };   // (V3.S, for the dev tools, once everything is loaded)
 window.V3 = V3;
 if (HITCH) HITCH.attachV3(V3);

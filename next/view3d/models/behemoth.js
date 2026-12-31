@@ -24,15 +24,22 @@ const CL = {
   hit: { rig: 'hit', seed: 0 }, hit_v1: { rig: 'hit', seed: 2 }, death: { rig: 'death', seed: 0 },
   turn_l: { rig: 'turnInPlace' }, rest: { rig: 'rest' }, sleep: { rig: 'sleep' }, lieDown: { rig: 'lieDown' }, getUp: { rig: 'getUp' },
 };
+// the halt from the amble (quadruped.js haltState), begun at sixteen phases of the stride: the engine starts the one
+// its stride has just reached (actors.js), so the first frame is the walk's own pose and no foot slides into it
+const HALTS = 16;
+for (let i = 0; i < HALTS; i++) CL['halt_' + i] = { rig: 'halt', phase0: i / HALTS };
+// the Stomp ordered on the walk (quadruped.js haltStompState): the halt flowing into the rear and the stamp, at the
+// same sixteen phases, so the brake hands over to the rear with no crossfade and no stand between (actors.js haltClip)
+for (let i = 0; i < HALTS; i++) CL['haltStomp_' + i] = { rig: 'haltStomp', phase0: i / HALTS };
 // frames a second per clip (30 where not listed; a variant, idle_v1, as its clip): the fewest that keep the linear
 // blend between baked frames within about 5% of the body's length of the true pose (node dev/anim_quadruped.js bake
 // --model behemoth --target 0.05); idles at 6 or under, rests at 2, quick strikes and fast gaits at 30 or more
-const FPS = { idle: 3, walk: 10, walkslow: 10, cast_stomp: 15, hit: 8, death: 6, turn_l: 8, rest: 2, sleep: 2, lieDown: 15, getUp: 15 };
+const FPS = { idle: 3, walk: 10, walkslow: 10, cast_stomp: 15, halt: 20, haltStomp: 20, hit: 8, death: 6, turn_l: 8, rest: 2, sleep: 2, lieDown: 15, getUp: 15 };
 // (the rig's clips by name, for dev/anim_quadruped.js bake)
 export const RIGCLIPS = CL;
 const clips = {};
 for (const [name, c] of Object.entries(CL)) {
-  const i = QUAD.clipInfo(c.rig, P), fps = FPS[name.replace(/_v\d$/, '')] || 30;
+  const i = QUAD.clipInfo(c.rig, P), fps = FPS[name.replace(/_v\d$/, '').replace(/^(halt|haltStomp)_\d+$/, '$1')] || 30;
   clips[name] = c.hold !== undefined ? { dur: 1, loop: true, frames: 2 } : { dur: i.dur * (c.k || 1), loop: !!i.loop && c.from === undefined, frames: Math.max(8, Math.min(240, Math.round(i.dur * fps))) };
   if (i.stride && c.hold === undefined) clips[name].dist = i.stride;
   if (i.turn) clips[name].turn = i.turn;
@@ -40,6 +47,10 @@ for (const [name, c] of Object.entries(CL)) {
 }
 // (the moment its chest strikes the ground, for the effects' thud)
 clips.death.hit = QUAD.FALL_HIT;
+// [sync2] the slam's top, held trembling from 0.45 s to 0.1 s before the blow (quadruped.js attackSlam): the engine
+// stretches it to fill a wind-up in data longer than the clip's own (actors.js windClip), so the rear lasts the whole
+// stop. (The clip starts at the rig's t = 0, the ready stance: its phase is t over the rig's length.)
+{ const T = QUAD.clipInfo('attackSlam', P).dur, h = (1 - QUAD.clipInfo('attackSlam', P).ready) * T; clips.attack.windHold = [0.45 / T, (h - 0.1) / T]; }
 
 export const meta = {
   // (MODELS.md idleLong: left alone, it lies down to rest (lieDown: the forequarters first, then the hind), then sleeps;
@@ -49,8 +60,14 @@ export const meta = {
   stride: QUAD.stride(CL.walk.rig, P), clips,
   // (how far ahead of the centre the blow's head sweep reaches; the stamp's splash covers the rest)
   reach: P.attack.reach,
+  // ([sync5] the blow is struck from planted hind feet, its reach in the clip itself: the forefeet come down a step
+  // ahead with the shoulders after them; the engine does not draw the whole body on toward the target)
+  rooted: true,
   gaits: [{ clip: 'walkslow', speed: P.gaits.walk.speed }, { clip: 'walk', speed: P.gaits.amble.speed }],
   aoPose: ['idle', 0],
+  // the halt (actors.js): its clips halt_0.. by the walk's phase they start at, how far the body carries on as it
+  // brakes (model tiles) and over how long
+  halt: { n: HALTS, dist: QUAD.haltRoot(P, P.halt.dur), brake: P.halt.brake, stomp: 'haltStomp' },
 };
 
 // ------------------------------------------------------------------ skin weights from the rig's bones
@@ -124,6 +141,25 @@ function loft(K, isl, rows, cols, mat, weights, o = {}) {
   for (let j = 0; j < rows; j++) for (let i = 0; i < cols; i++) {
     const a = j * (cols + 1) + i, b = a + 1, c = a + cols + 1, d = c + 1;
     if (mir > 0) idx.push(a, b, c, b, d, c); else idx.push(a, c, b, b, c, d);
+  }
+  // [beasts8] o.cap0: close the island's first ring with a shallow dome. The legs' tubes began open at the shoulder
+  // and the hip, inside the trunk at rest; a leg swung forward or back, or the body rolled in the stomp, lifted the open
+  // rim clear of the hide, and from the game camera (or from below) one looked into the tube and through it to the
+  // ground (owner: "top of behemoth's legs is transparent"). A low dome (a fifth of the rim's radius, so a foreleg's
+  // does not rise through the back), skinned like its rim.
+  if (o.cap0) {
+    // (the rim's texels kept off the page's very edge too: it shows now, at the top of the stump)
+    for (let i = 0; i <= cols; i++) uv[i * 2 + 1] = Math.max(uv[i * 2 + 1], 0.008);
+    const n0 = cols + 1, c0 = [0, 0, 0], c1 = [0, 0, 0];
+    for (let i = 0; i < cols; i++) for (let k = 0; k < 3; k++) { c0[k] += P[i][k] / cols; c1[k] += P[n0 + i][k] / cols; }
+    let ax = [c0[0] - c1[0], c0[1] - c1[1], c0[2] - c1[2]]; const al = Math.hypot(...ax) || 1; ax = ax.map((v) => v / al);
+    let rad = 0; for (let i = 0; i < cols; i++) rad += Math.hypot(P[i][0] - c0[0], P[i][1] - c0[1], P[i][2] - c0[2]) / cols;
+    const tip = pos.length / 3; pos.push(c0[0] + ax[0] * rad * 0.2, c0[1] + ax[1] * rad * 0.2, c0[2] + ax[2] * rad * 0.2);
+    // (its texel a little way down the leg's own island: the first ring lies on the page's edge, which bleeds the
+    // neighbouring paint in as a dark red wound)
+    const rr = Math.min(2, rows) * (cols + 1); let u0 = 0; for (let i = 0; i < cols; i++) u0 += uv[i * 2] / cols;
+    nor.push(...ax); uv.push(u0, uv[rr * 2 + 1]); ss.push(sAt[0]);
+    for (let i = 0; i < cols; i++) { if (mir > 0) idx.push(tip, i + 1, i); else idx.push(tip, i, i + 1); }
   }
   K.skin(geom(K, pos, nor, uv, idx), mat, (i, x, y, z) => weights(x, y, z, ss[i]), { label: 'behemoth.' + (o.label || isl.chain) });
 }
@@ -317,8 +353,8 @@ export function build(K, { lod }) {
     const m = side === 'R';
     eye(K, side, L);
     loft(K, ISLANDS.horn, Lq(11, 7, 4), Lq(8, 6, 4), mHead, W.head, { mirror: m, label: 'horns' });
-    loft(K, ISLANDS.fore, Lq(22, 12, 6), Lq(13, 9, 6), mHide, W['fore' + side], { mirror: m, label: 'legs', relief: L <= 0 });
-    loft(K, ISLANDS.hind, Lq(22, 12, 6), Lq(13, 9, 6), mHide, W['hind' + side], { mirror: m, label: 'legs', relief: L <= 0 });
+    loft(K, ISLANDS.fore, Lq(22, 12, 6), Lq(13, 9, 6), mHide, W['fore' + side], { mirror: m, label: 'legs', relief: L <= 0, cap0: true });
+    loft(K, ISLANDS.hind, Lq(22, 12, 6), Lq(13, 9, 6), mHide, W['hind' + side], { mirror: m, label: 'legs', relief: L <= 0, cap0: true });
   }
   loft(K, ISLANDS.tail, Lq(14, 8, 5), Lq(11, 8, 5), mHide, W.tail, { label: 'tail' });
   shell(K, Lq(48, 28, 14), Lq(14, 7, 4), mShell);
@@ -338,7 +374,7 @@ export function build(K, { lod }) {
 export function pose(Pz, clip, phase) {
   const c = CL[clip] || CL.idle;
   const ph = c.hold !== undefined ? c.hold : c.from !== undefined ? ((c.from + phase) % 1 + 1) % 1 : c.reverse ? 1 - phase : phase;
-  const res = QUAD.pose(c.rig, ph, P, { seed: c.seed || 0 });
+  const res = QUAD.pose(c.rig, ph, P, { seed: c.seed || 0, phase0: c.phase0 || 0 });
   for (const name in res) {
     const b = Pz.B[name], v = res[name]; if (!b) continue;
     if (v.t) { b.position.x += v.t[0]; b.position.y += v.t[1]; b.position.z += v.t[2]; }

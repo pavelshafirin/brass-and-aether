@@ -6,118 +6,34 @@ import * as K from '../../view3d_demo/kit.js';
 import { makeTree } from '../../view3d_demo/models/tree.js';
 import { bakeTex, bakeArray } from './bake.js';
 import { makeGroundTex, makeGroundMasks } from './ground.js';
-import { planStreets, SHELF } from './streets.js';
+import { planStreets } from './streets.js';
+import { riverBend } from './plan.js';
+import { makeFields, cutStreams, moorLevel } from './fields.js';
+import { smooth as smooth3 } from './plan.js';
+import { makePlan, heightAt as planHeight, natural as planNatural, GRID, BRIDGE } from './plan.js';
 import { WATER_Y, PLATEAU, riverX, riverW, crestX, treeLineX, SITE, RAIL, ROAD, STREET, INCLINE, PATH_V, COURT_GLADES, smoothPath, COURT_VIEW_OPEN } from './layout.js';
 const THREE = K.THREE, TAU = Math.PI * 2, { clamp, smooth, lerp } = K;
 
-// ---- the height field: a grid every half tile over the whole valley, bilinear in between
-const X0 = -112, X1 = 112, Z0 = -176, Z1 = 128, ST = 0.5, NX = Math.round((X1 - X0) / ST) + 1, NZ = Math.round((Z1 - Z0) / ST) + 1;
-const HG = new Float32Array(NX * NZ);
-export function heightAt(x, z) {
-  const fx = clamp((x - X0) / ST, 0, NX - 1.001), fz = clamp((z - Z0) / ST, 0, NZ - 1.001), i = Math.floor(fx), j = Math.floor(fz), u = fx - i, v = fz - j, o = j * NX + i;
-  return lerp(lerp(HG[o], HG[o + 1], u), lerp(HG[o + NX], HG[o + NX + 1], u), v);
-}
-const nA = K.noise2(11, 64), nB = K.noise2(12, 64), nC = K.noise2(13, 64);
-// the land before anything is built on it
-function natural(x, z) {
-  let y = (K.fbm(nA, x * 0.045 + 50, z * 0.045 + 50, 4) - 0.5) * 0.9;
-  const rx = riverX(z), cx = crestX(z);
-  // the west ridge: a talus slope, then the cliff, then the plateau, then hills far to the west. The face is cut by
-  // gullies and pushed out in spurs (the cliff's width and its foot wander), so it reads as weathered rock, not a wall.
-  const gul = K.fbm(nC, z * 0.22, 3.7, 3), foot = cx + 6.5 + gul * 5;
-  if (x < foot) {
-    let t = clamp((foot - x) / (foot - cx));
-    t = clamp(t + (K.fbm(nB, z * 0.5, x * 0.08, 2) - 0.5) * 0.25 * Math.sin(Math.PI * t));
-    const prof = t < 0.38 ? 0.15 * smooth(t / 0.38) : 0.15 + 0.85 * Math.pow(smooth((t - 0.38) / 0.62), 0.8);
-    const rock = (K.fbm(nB, x * 0.3, z * 0.3, 3) - 0.5) * 1.3 * Math.sin(Math.PI * clamp(t * 1.3 - 0.15));
-    y = lerp(y, PLATEAU + y * 0.6, prof) + rock;
-    if (x < cx) y = PLATEAU + (K.fbm(nB, x * 0.06, z * 0.06, 3) - 0.5) * 0.8 + smooth((-62 - x) / 40) * (8 + K.fbm(nC, x * 0.03, z * 0.03, 4) * 16);
-  }
-  // the east bank rises gently into the forest, and into wooded hills further off
-  const e = x - rx;
-  if (e > 6) y += 3.2 * smooth((e - 6) / 36) + smooth((e - 40) / 50) * (4 + K.fbm(nC, x * 0.025 + 7, z * 0.025, 4) * 18);
-  // the hill that closes the valley to the north: a long wooded shoulder of the ridge reaching east toward the
-  // river, with rock breaking through; the railway goes through it
-  { const ux = x + 20, uz = z + 128, along = ux * 0.94 + uz * 0.34, across = -ux * 0.34 + uz * 0.94;
-    const dn = Math.hypot(along / 1.9, across), hn = K.fbm(nB, x * 0.05 + 3, z * 0.05, 4);
-    y = Math.max(y, (19 + hn * 12) * smooth(1 - dn / 34) + (K.fbm(nC, x * 0.15, z * 0.15, 3) - 0.5) * 3 * smooth(1 - dn / 40)); }
-  // and the far south opens to a plain, lower
-  // the river's bed: shelving banks, a deeper middle
-  const dr = Math.abs(x - rx), w = riverW(z);
-  if (dr < w + 4) { const bed = WATER_Y - 0.25 - 0.9 * smooth(1 - dr / w); y = lerp(bed, Math.max(y, 0.12), smooth((dr - w + 0.6) / 3.4)); }
-  return y;
-}
-// paths graded into the ground: each sample of the path pushes the cells round it toward the path's height, fully
-// within w0 and fading out by w1. The nearest sample wins, so where two paths cross the nearer one sets the height.
-function grade(path, w0, w1, skip) {
-  const D = new Float32Array(NX * NZ).fill(1e9), T = new Float32Array(NX * NZ), R = Math.ceil(w1 / ST) + 1;
-  for (const p of path) {
-    if (skip && skip(p)) continue;
-    const ci = Math.round((p.x - X0) / ST), cj = Math.round((p.z - Z0) / ST);
-    for (let j = Math.max(0, cj - R); j <= Math.min(NZ - 1, cj + R); j++) for (let i = Math.max(0, ci - R); i <= Math.min(NX - 1, ci + R); i++) {
-      const d = Math.hypot(X0 + i * ST - p.x, Z0 + j * ST - p.z), o = j * NX + i;
-      if (d < D[o]) { D[o] = d; T[o] = p.y; }
-    }
-  }
-  for (let o = 0; o < HG.length; o++) if (D[o] < w1) HG[o] = lerp(T[o], HG[o], smooth((D[o] - w0) / (w1 - w0)));
-}
-// level a round pad (a yard, a knoll's top) to y, fading over `fade` tiles
-function pad(cx, cz, r, y, fade = 3) {
-  for (let j = 0; j < NZ; j++) { const z = Z0 + j * ST; if (Math.abs(z - cz) > r + fade) continue;
-    for (let i = 0; i < NX; i++) { const x = X0 + i * ST, d = Math.hypot(x - cx, z - cz); if (d < r + fade) { const o = j * NX + i; HG[o] = lerp(y, HG[o], smooth((d - r) / fade)); } } }
-}
+// ---- the height field: plan.js's (the natural valley with the streets, yards, the line and the bridge's approaches
+// graded into it), a grid every half tile, bilinear in between
+const { X0, X1, Z0, Z1 } = GRID;
+export const heightAt = planHeight;
+const natural = planNatural;
 export const PATHS = {};
+// is (x, z) clear of the town's streets, buildings and open places by r (trees, stumps and stones keep off them)
+export function townClear(x, z, r = 1) { const P = PATHS.plan; if (!P || x > 0) return true; return P.roadGap(x, z, { pave: true }) > r && P.freeOfBlocks(x, z, r) && !P.reserved(x, z, r * 0.5); }
 // (a row at a time, the page given a frame whenever 40 ms have gone: the menu's interface is up while this runs)
 async function buildHeights(pause) {
-  let t = performance.now();
-  for (let j = 0; j < NZ; j++) { for (let i = 0; i < NX; i++) HG[j * NX + i] = natural(X0 + i * ST, Z0 + j * ST); if (performance.now() - t > 40) { await pause(); t = performance.now(); } }
-  // the commander's knoll: a rounded rise with a flat top, the old watch-stones on it
-  const kn = SITE.knoll;
-  for (let j = 0; j < NZ; j++) for (let i = 0; i < NX; i++) { const x = X0 + i * ST, z = Z0 + j * ST, d = Math.hypot((x - kn.x) * 1.1, z - kn.z); if (d < 16) HG[j * NX + i] += 2.6 * smooth(1 - d / 15) * (0.85 + K.fbm(nB, x * 0.2, z * 0.2, 2) * 0.3); }
-  pad(kn.x, kn.z, 3.2, heightAt(kn.x, kn.z), 3.5);
-  // the town's streets, each levelled into the hillside as a shelf (streets.js); between two shelves the ground keeps
-  // its slope, a bank the yards and the lane climb
-  if (!NO_STREETS) { const st = planStreets(natural); grade(st.flatMap((S) => S.pts), SHELF, SHELF + 1.9); PATHS.streets = st; }
-  // the quay: the Concord bank by the bridge cut back to a level stone apron a little above the water (furnish.js
-  // builds its wall along the water's edge), fading out at the wall's face so the river bed is not lifted
-  { const q = []; for (let z = 4; z <= 46; z += 0.5) q.push({ x: riverX(z) - riverW(z) - 2.4, z, y: WATER_Y + 1.15 }); grade(q, 1.9, 2.6); PATHS.quay = q; }
-  // the town's yards on the plateau
-  pad(SITE.foundry.x, SITE.foundry.z, 7, PLATEAU, 3); pad(SITE.drill.x, SITE.drill.z, 7.5, PLATEAU, 3); pad(SITE.mast.x, SITE.mast.z, 6, PLATEAU, 4);
-  pad(SITE.winding.x, SITE.winding.z, 3.2, PLATEAU, 2); pad(SITE.signal.x, SITE.signal.z, 2.4, PLATEAU, 2); pad(SITE.showC.x, SITE.showC.z, 3, PLATEAU, 2);
-  // the railway: its level taken from the ground along it, smoothed out to an easy grade, never near the water
-  const rail = smoothPath(RAIL, 0.5);
-  const raw = rail.map((p) => natural(p.x, p.z));
-  rail.forEach((p, i) => { let s = 0, n = 0; for (let k = -40; k <= 40; k++) { const v = raw[clamp(i + k, 0, raw.length - 1)]; s += v; n++; } p.y = Math.max(0.35, Math.min(s / n, p.z < -60 ? 1.6 : 3)); });
-  // (into the tunnel it keeps the grade of its approach rather than climbing the hill)
-  const tI = rail.findIndex((p) => p.z < SITE.tunnel.z + 6);
-  for (let i = tI; i < rail.length; i++) rail[i].y = rail[tI].y;
-  grade(rail, 2.0, 5.0, (p) => p.z < SITE.tunnel.z - 2);
-  PATHS.rail = rail;
-  // the pithead's yard at the cliff foot, at the railway's level
-  const railAtPit = rail.reduce((b, p) => Math.abs(p.z - SITE.pithead.z) < Math.abs(b.z - SITE.pithead.z) ? p : b);
-  pad(SITE.pithead.x, SITE.pithead.z, 3.5, railAtPit.y, 2.5);
-  // the incline: a straight cut down the cliff face
-  const inc = []; const [ax, az, ay] = INCLINE.top, [bx, bz, by] = INCLINE.foot;
-  for (let k = 0; k <= 60; k++) { const t = k / 60; inc.push({ x: lerp(ax, bx, t), z: lerp(az, bz, t), y: lerp(ay, railAtPit.y + 0.05, t) }); }
-  grade(inc, 1.6, 3.4); PATHS.incline = inc;
-  // the road: graded by hand down the cliff, over the bridge (which it does not touch: the bridge spans), into the forest
-  const road = smoothPath(ROAD.map(([x, z]) => [x, z]), 0.5);
-  const ys = ROAD.map((r) => r[2]);
-  road.forEach((p) => { let bi = 0, bd = 1e9; ROAD.forEach((r, i) => { const d = Math.hypot(r[0] - p.x, r[1] - p.z); if (d < bd) { bd = d; bi = i; } });
-    // height: interpolate the hand-graded values of the two nearest road points, or follow the ground
-    const i2 = bi + (bi < ROAD.length - 1 && (bi === 0 || Math.hypot(ROAD[bi + 1][0] - p.x, ROAD[bi + 1][1] - p.z) < Math.hypot(ROAD[bi - 1][0] - p.x, ROAD[bi - 1][1] - p.z)) ? 1 : -1);
-    const a = ROAD[bi], b = ROAD[clamp(i2, 0, ROAD.length - 1)], da = Math.hypot(a[0] - p.x, a[1] - p.z), db = Math.hypot(b[0] - p.x, b[1] - p.z), k = da / (da + db || 1);
-    const ya = isNaN(a[2]) ? natural(p.x, p.z) : a[2], yb = isNaN(b[2]) ? natural(p.x, p.z) : b[2];
-    p.y = lerp(ya, yb, k); });
-  const onBridge = (p) => p.x > -3.5 && p.x < 15 && Math.abs(p.z - SITE.bridge.z) < 3;
-  grade(road, 1.5, 3.6, onBridge);
-  PATHS.road = road;
-  const street = smoothPath(STREET, 0.5); street.forEach((p) => { p.y = PLATEAU; }); grade(street, 2, 3.5); PATHS.street = street;
-  PATHS.pathV = smoothPath(PATH_V, 0.5);
+  const P = await makePlan(pause);
+  // the paths the older parts read: the line with its level, the High Street over the bridge and on along the old
+  // road, the High Street alone, the path to the war-glade
+  const withY = (r) => smoothPath(r.pts, 0.5).map((p) => { const d = Math.hypot(p.x - r.pts[0][0], p.z - r.pts[0][1]); return Object.assign(p, { y: heightAt(p.x, p.z) }); });
+  PATHS.rail = smoothPath(P.road.rail.pts, 0.5); { const r = P.road.rail; PATHS.rail.forEach((p) => { let best = 1e9, bi = 0; r.d.p.forEach(([x, z], i) => { const d = Math.abs(z - p.z) + Math.abs(x - p.x); if (d < best) { best = d; bi = i; } }); p.y = r.ys[bi]; }); }
+  PATHS.road = smoothPath(ROAD.map(([x, z]) => [x, z]), 0.5).map((p) => Object.assign(p, { y: Math.abs(p.z) < 3 && p.x > BRIDGE.x0 && p.x < BRIDGE.x1 ? BRIDGE.deck : heightAt(p.x, p.z) }));
+  PATHS.street = withY(P.road.high); PATHS.pathV = withY({ pts: PATH_V }); PATHS.incline = []; PATHS.plan = P; window.PLAN_BUILT = P; PATHS.streets = planStreets(P);
 }
-
 // ---- painting masks over the core of the map: R trodden dirt and roads, G the Bloom, B ballast and gravel, A coal dust
-const MX0 = -72, MX1 = 56, MZ0 = -120, MZ1 = 80, MRES = 4;           // 4 texels a tile
+const MX0 = -116, MX1 = 72, MZ0 = -100, MZ1 = 72, MRES = 4;           // 4 texels a tile
 function buildMasks() {
   const w = (MX1 - MX0) * MRES, h = (MZ1 - MZ0) * MRES;
   const mk = () => { const c = document.createElement('canvas'); c.width = w; c.height = h; const g = c.getContext('2d'); g.setTransform(MRES, 0, 0, MRES, -MX0 * MRES, -MZ0 * MRES); g.lineCap = g.lineJoin = 'round'; return [c, g]; };
@@ -135,8 +51,12 @@ function buildMasks() {
   gR.filter = 'none';
   // gravel and ballast: the railway, the incline, the drill square
   gB.filter = `blur(${MRES * 0.4}px)`;
-  line(gB, PATHS.rail, 3.4); line(gB, PATHS.incline, 2.6);
+  // (not over the hill the line goes through in its tunnel: the ballast stops at the portal)
+  line(gB, PATHS.rail.filter((p) => p.z > SITE.tunnel.z), 3.4); line(gB, PATHS.incline, 2.6);
   gB.fillStyle = '#fff'; gB.fillRect(SITE.drill.x - 6.5, SITE.drill.z - 5.5, 13, 11);
+  // gravel bars on the inside of each bend, where the river drops what it carries: widest at the bend's middle
+  for (let z = -100; z < 72; z += 0.5) { const b = riverBend(z); if (Math.abs(b) < 0.25) continue; const sd = Math.sign(b), x = riverX(z) + sd * (riverW(z) - 0.6), wd = 1.2 + 2.6 * (Math.abs(b) - 0.25);
+    gB.globalAlpha = 0.55; gB.fillRect(Math.min(x, x + sd * wd), z, wd, 0.55); gB.globalAlpha = 1; }
   gB.filter = 'none';
   // coal dust round the pithead, the coal stage and the foundry's coal heaps
   gA.filter = `blur(${MRES * 1.2}px)`;
@@ -173,6 +93,8 @@ export async function makeLand(stage, o = {}) {
   NO_STREETS = !!o.noStreets;
   const low = o.q === 'low', group = new THREE.Group(), R = K.rng(17), T = [performance.now()], pause = () => new Promise((r) => requestAnimationFrame(() => setTimeout(r, 0))), tick = (n) => { console.log('land ' + n + ' ' + Math.round(performance.now() - T[T.length - 1]) + ' ms'); return pause().then(() => { T.push(performance.now()); }); };
   await buildHeights(pause); await tick('heights');
+  // the country round the town (fields.js): its streams cut into the ground before the ground is made
+  const F = await makeFields(PATHS.plan, pause); cutStreams(F); await tick('fields');
   const mask = buildMasks(); await tick('masks');
   // ---- textures, all tiling and made here
   const B = (size, body, srgb) => bakeTex(stage.renderer, size, body, srgb);
@@ -192,7 +114,22 @@ export async function makeLand(stage, o = {}) {
   const SL = ['dirt', 'grav', 'rock', 'bloom', 'cob', 'sett', 'flag', 'mud', 'lit', 'cin', 'moss', 'earth'];
   const tSurf = bakeArray(stage.renderer, 512, [dirtT, gravT, rockT, bloomT, GT.cobble, GT.setts, GT.flags, GT.mud, GT.litter, GT.cinder, GT.moss, GT.earth]);
   const macroT = B(256, `c.rgb = vec3(pf(uv, 8.0, 4), pf(uv + 0.37, 32.0, 3), pf(uv + 0.61, 16.0, 3));`, false);
-  const U = { tSurf: { value: tSurf }, tMacro: { value: macroT }, tMask: { value: mask.tex },
+  // the land's use, painted from the fields (fields.js): rgb the colour a field's grass takes (0.5 is the grass
+  // itself: pasture, a hay meadow gone pale, rush-grown rough grazing, a ploughed strip), alpha the moor above the head
+  // dyke; two texels a tile over the whole height field
+  const useT = (() => { const S = 2, W = (X1 - X0) * S, H = (Z1 - Z0) * S, d = new Uint8Array(W * H * 4);
+    for (let j = 0; j < H; j++) for (let i = 0; i < W; i++) { const x = X0 + (i + 0.5) / S, z = Z0 + (j + 0.5) / S, o = (j * W + i) * 4; d[o] = d[o + 1] = d[o + 2] = 128;
+      d[o + 3] = x < riverX(z) - riverW(z) - 4 ? 255 * smooth3(moorLevel(x, z) - 1.5, moorLevel(x, z) + 1.2, heightAt(x, z)) : 0; }
+    const inQuad = (q, x, z) => { let c = false; for (let a = 0, b = 3; a < 4; b = a++) { const [xa, za] = q[a], [xb, zb] = q[b]; if ((za > z) !== (zb > z) && x < (xb - xa) * (z - za) / (zb - za) + xa) c = !c; } return c; };
+    for (const f of F.fields) { const xs = f.poly.map((p) => p[0]), zs = f.poly.map((p) => p[1]);
+      for (let j = Math.max(0, Math.floor((Math.min(...zs) - Z0) * S)); j < Math.min(H, Math.ceil((Math.max(...zs) - Z0) * S)); j++)
+        for (let i = Math.max(0, Math.floor((Math.min(...xs) - X0) * S)); i < Math.min(W, Math.ceil((Math.max(...xs) - X0) * S)); i++) {
+          const x = X0 + (i + 0.5) / S, z = Z0 + (j + 0.5) / S; if (!inQuad(f.poly, x, z)) continue; const o = (j * W + i) * 4;
+          // (a ploughed strip in furrows a tile apart, across the slope)
+          const fu = f.use === 'plough' ? 0.85 + 0.3 * Math.abs(Math.sin((x * Math.cos(f.furrow) + z * Math.sin(f.furrow)) * Math.PI)) : 1;
+          for (let k = 0; k < 3; k++) d[o + k] = Math.min(255, 128 * f.tint[k] * fu); d[o + 3] = 0; } }
+    const t = new THREE.DataTexture(d, W, H, THREE.RGBAFormat); t.magFilter = t.minFilter = THREE.LinearFilter; t.needsUpdate = true; return t; })();
+  const U = { tUse: { value: useT }, uUse: { value: new THREE.Vector4(X0, Z0, 1 / (X1 - X0), 1 / (Z1 - Z0)) }, tSurf: { value: tSurf }, tMacro: { value: macroT }, tMask: { value: mask.tex },
     uMask: { value: new THREE.Vector4(MX0, MZ0, 1 / (MX1 - MX0), 1 / (MZ1 - MZ0)) }, uGlow: { value: 0.5 }, uFey: { value: new THREE.Color(K.PAL.fey) },
     tGM0: { value: GM.tex[0] }, tGM1: { value: GM.tex[1] }, uGM: { value: GM.uv }, uBump: { value: 0.045 },
     // the Court's glade, where its home looks out of the wood: eye and unit direction (layout.js inCourtView)
@@ -205,7 +142,7 @@ export async function makeLand(stage, o = {}) {
       .replace('#include <begin_vertex>', '#include <begin_vertex>\nvWP = position; vWN = normal;');
     sh.fragmentShader = sh.fragmentShader.replace('#include <common>', `#include <common>
       uniform sampler2D tMacro, tMask; uniform mediump sampler2DArray tSurf; uniform vec4 uMask; uniform float uGlow; uniform vec3 uFey;
-      uniform sampler2D tGM0, tGM1;
+      uniform sampler2D tGM0, tGM1, tUse; uniform vec4 uUse;
       ${SL.map((n, i) => `#define S_${n} ${i}.0`).join('\n')}
       #define SURF(l, uv) texture(tSurf, vec3(uv, l))
       uniform vec4 uGM, uGlade; uniform vec3 uGladeC[4]; uniform float uBump;
@@ -227,6 +164,17 @@ export async function makeLand(stage, o = {}) {
         g *= mix(vec3(0.78, 0.84, 0.72), vec3(1.12, 1.06, 0.86), mac.r);
         g = mix(g, g * vec3(0.92, 0.86, 0.7) * 1.08, smoothstep(4.0, 5.8, vWP.y) * 0.6);
         g = mix(g, g * vec3(0.7, 0.85, 0.85), smoothstep(14.0, 28.0, vWP.x) * 0.7);
+        // the land's use (fields.js): each field's own colour; above the head dyke the moor, never a lawn: heather
+        // dark and brown-purple, dead bracken rust in swathes, pale moor grass and bilberry in drifts between
+        // (the west bank's grass is a northern upland's, greyed and yellowed, not a lawn's green)
+        g = mix(g, vec3(dot(g, vec3(0.35, 0.5, 0.15))) * vec3(1.08, 1.0, 0.7), 0.35 * smoothstep(-12.0, -30.0, vWP.x));
+        { vec4 lu = texture2D(tUse, (vWP.xz - uUse.xy) * uUse.zw); g *= lu.rgb * 2.0;
+          float mo = smoothstep(0.15, 0.85, lu.a + (nz - 0.5) * 0.35);
+          float m1 = texture2D(tMacro, wuv * 0.07 + 0.4).g, m2 = texture2D(tMacro, wuv * 0.19 + 0.1).r, m3 = texture2D(tMacro, wuv * 1.3).b;
+          vec3 hth = mix(vec3(0.07, 0.055, 0.05), vec3(0.15, 0.085, 0.045), smoothstep(0.48, 0.64, m1));
+          hth = mix(hth, vec3(0.2, 0.19, 0.09), smoothstep(0.52, 0.7, m2) * 0.8);
+          hth *= 0.75 + 0.5 * m3;
+          g = mix(g, hth, mo); }
         // mud along the water
         float wet = 1.0 - smoothstep(${(WATER_Y + 0.05).toFixed(2)}, ${(WATER_Y + 0.75).toFixed(2)}, vWP.y + (nz - 0.5) * 0.3);
         // rock where the ground is steep: the cliff in strata, sampled along the face (two planes, blended)
@@ -313,6 +261,7 @@ export async function makeLand(stage, o = {}) {
         float streak = smoothstep(0.55, 0.8, texture2D(tMacro, vec2(face.x * 0.45, face.y * 0.025)).g);
         float ledge = smoothstep(0.6, 0.74, normalize(vWN).y + (texture2D(tMacro, wuv * 0.9).b - 0.5) * 0.3);   // (rock shows in bands where the bank is steepest)
         vec3 grit = rk * vec3(0.56, 0.54, 0.52) * (1.0 - 0.45 * streak);
+        grit = mix(grit, vec3(dot(grit, vec3(0.3, 0.45, 0.25))), 0.55);   // (gritstone weathers grey, not sandstone orange)
         grit = mix(grit, rough * 0.8, ledge * 0.85);
         float stp = steep * (1.0 - kmd * 0.85);   // (a footpath worn into the bank stays a path)
         col = mix(col, grit, stp); gH = mix(gH, dot(rk, vec3(0.4)) + streak * -0.2, stp);
@@ -369,7 +318,9 @@ export async function makeLand(stage, o = {}) {
   const rocks = [[], [], []];
   for (let i = 0; i < 260; i++) {
     const z = -95 + R() * 175; let x, s;
-    if (i < 170) { x = crestX(z) + 4 + R() * 8; s = 0.25 + R() * R() * 1.3; }          // talus under the cliff
+    // rock breaking through where the slope steepens: along the edges of the terraces, most on the ridge's
+    if (i < 170) { const e = [-16.5, -41, -60, -83, -83, -86][i % 6]; x = e + (R() - 0.5) * (e < -80 ? 9 : 4); s = (e < -80 ? 0.5 : 0.25) + R() * R() * (e < -80 ? 1.8 : 0.9);
+      if (!townClear(x, z, 1.2)) continue; }
     else if (i < 215) { x = treeLineX(z) - 2 + R() * 14; s = 0.3 + R() * R() * 1.6; }   // mossy stones in the wood's edge
     else { x = -14 + R() * 30; s = 0.15 + R() * R() * 0.7; }
     const m = mask.at(x, z); if (m[0] > 0.15 || m[2] > 0.1 || Math.abs(x - riverX(z)) < riverW(z) + 1.5) continue;
@@ -384,13 +335,13 @@ export async function makeLand(stage, o = {}) {
   const grass = low ? null : makeGrass(mask, grassU, R); if (grass) group.add(grass);
   await tick('grass');
   // ---- trees
-  const trees = makeForest(mask, low, R, o.trees === false);
+  const trees = makeForest(mask, low, R, o.trees === false, F);
   group.add(trees.group);
   await tick('trees');
 
   group.name = 'land'; stage.scene.add(group);
   return {
-    group, heightAt, mask, PATHS, trees, grass, groundMasks: GM,
+    group, heightAt, mask, PATHS, trees, grass, groundMasks: GM, fields: F,
     update(t, L) { grassU.uTime.value = t; U.uGlow.value = L.glow; water.update(t, L); },
   };
 }
@@ -398,7 +349,7 @@ export async function makeLand(stage, o = {}) {
 // ---- the river's surface. The sky is drawn analytically, so the water can reflect it exactly at no cost; shallows
 // show the bed through, the middle is dark and reflective, the surface ripples as it flows south.
 function makeWater(stage, low) {
-  const pts = [], idx = [], dep = [], N = 300, M = 10;
+  const pts = [], idx = [], dep = [], N = 300, M = 24;   // (M 24 across: with 10 the shallows' edge followed the coarse mesh in a hard wavy line, seen from the home view)
   for (let j = 0; j <= N; j++) { const z = -176 + j * (304 / N), cx = riverX(z), w = riverW(z) + 3.6;
     for (let i = 0; i <= M; i++) { const x = cx - w + (2 * w) * i / M; pts.push(x, WATER_Y, z); dep.push(WATER_Y - heightAt(x, z)); } }
   for (let j = 0; j < N; j++) for (let i = 0; i < M; i++) { const a = j * (M + 1) + i, b = a + 1, c = a + M + 1, d = c + 1; idx.push(a, c, b, b, c, d); }
@@ -428,13 +379,24 @@ function makeWater(stage, low) {
         float a0 = vn(p + vec2(0.0, -t * 0.9)) + vn(p * 2.3 + vec2(3.0, -t * 1.7)) * 0.5;
         float ax = vn(p + vec2(e, -t * 0.9)) + vn((p + vec2(e, 0.0)) * 2.3 + vec2(3.0, -t * 1.7)) * 0.5;
         float az = vn(p + vec2(0.0, e - t * 0.9)) + vn((p + vec2(0.0, e)) * 2.3 + vec2(3.0, -t * 1.7)) * 0.5;
-        vec3 n = normalize(vec3(-(ax - a0) / e * 0.06, 1.0, -(az - a0) / e * 0.06));
+        // (over the shallows and the bars the water breaks into riffles: rougher and quicker; in the channel it runs smooth)
+        float sh = 1.0 - smoothstep(0.12, 0.7, vD), rip = 0.06 * (1.0 + 1.6 * sh);
+        vec3 n = normalize(vec3(-(ax - a0) / e * rip, 1.0, -(az - a0) / e * rip));
         vec3 v = normalize(vW - cameraPosition), r = reflect(v, n); r.y = abs(r.y);
         float fr = 0.03 + 0.97 * pow(1.0 - max(dot(-v, n), 0.0), 5.0);
-        vec3 deep = vec3(0.025, 0.04, 0.045), shallow = vec3(0.16, 0.14, 0.1);
-        vec3 body = mix(shallow, deep, smoothstep(0.0, 0.9, vD));
+        // the water's own colour by its depth: the gravel showing through pale and greenish over the shallows and the
+        // bars, peaty green-brown over the middle depths, near black in the channel by the cut bank
+        vec3 deep = vec3(0.012, 0.025, 0.028), mid = vec3(0.05, 0.075, 0.055), shallow = vec3(0.2, 0.21, 0.14);
+        vec3 body = mix(shallow, mid, smoothstep(0.02, 0.45, vD)); body = mix(body, deep, smoothstep(0.5, 1.3, vD));
         vec3 col = mix(body * (0.4 + sunI * 0.12), sky(r), clamp(fr * 1.1, 0.0, 1.0));
         float alpha = smoothstep(0.0, 0.35, vD) * 0.9 + 0.08 * smoothstep(0.0, 0.05, vD);
+        // foam: white water breaking over the bridge's fallen stones and torn into streaks downstream of them, and a
+        // little where the riffles are quickest
+        { float fz = vW.z - 0.5, fx = smoothstep(3.6, 5.0, vW.x) * smoothstep(10.2, 8.8, vW.x);
+          float near = fx * (smoothstep(-1.2, 0.0, fz) * exp(-max(fz, 0.0) / 2.5)) * (0.5 + 0.5 * vn(vec2(vW.x * 0.9, 3.0)));
+          float streak = vn(vec2(vW.x * 3.4, vW.z * 0.5 - t * 2.2)) * 0.7 + vn(vec2(vW.x * 7.0, vW.z * 1.4 - t * 3.1)) * 0.3;
+          float foam = 0.6 * near * smoothstep(0.62 - near * 0.12, 0.9, streak) + sh * 0.25 * smoothstep(0.8, 0.97, vn(p * 3.0 + vec2(0.0, -t * 2.4)));
+          col = mix(col, vec3(0.5, 0.52, 0.5) * (0.3 + sunI * 0.3 + uMoonI * 0.12), clamp(foam, 0.0, 0.7)); alpha = max(alpha, clamp(foam, 0.0, 0.7)); }
         // a faint pale edge where the water laps the bank
         col += vec3(0.3, 0.28, 0.25) * (1.0 - smoothstep(0.0, 0.08, vD)) * 0.25 * smoothstep(-0.02, 0.0, vD);
         gl_FragColor = vec4(col, alpha);
@@ -505,7 +467,7 @@ function makeGrass(mask, U, R) {
 // ---- trees. A handful of grown trees (view3d_demo's oak) are each instanced in patches: the bark as one instanced
 // mesh, the leaf cards of every tree of that kind in the patch as another. The Court's forest is old: its trees are
 // taller and broader, darker leaved, mossy; the Concord's side has few trees left, and stumps where the rest were.
-function makeForest(mask, low, R, noTrees) {
+function makeForest(mask, low, R, noTrees, F) {
   // (each kind is grown twice: in full for the trees the views come near, and with one level of branching less, a
   // fifth of the leaf cards, for the deep forest and far slopes that are only ever seen through haze)
   const grow = (k, depth) => { const t = makeTree(K, k.seed, { color: k.color, height: k.h, depth }), bark = [], fol = t.children.find((c) => c.isInstancedMesh);
@@ -520,16 +482,19 @@ function makeForest(mask, low, R, noTrees) {
   const NEAR = [[SITE.grove.x, SITE.grove.z], [SITE.moonwell.x, SITE.moonwell.z], [SITE.wolves.x, SITE.wolves.z], [14, SITE.bridge.z]];
   // (the Online page looks at the moonwell from the west-south-west: keep that line of sight open, as a glade would be)
   const segDist = (x, z, ax, az, bx, bz) => { const dx = bx - ax, dz = bz - az, k = K.clamp(((x - ax) * dx + (z - az) * dz) / (dx * dx + dz * dz), 0, 1); return Math.hypot(x - ax - dx * k, z - az - dz * k); };
-  const ok = (x, z, clear = 1) => { const m = mask.at(x, z); return m[0] < 0.08 && m[2] < 0.05 && Math.abs(x - riverX(z)) > riverW(z) + 2.5 &&
+  const ok = (x, z, clear = 1, town = 1.2) => { const m = mask.at(x, z); return townClear(x, z, town) && m[0] < 0.08 && m[2] < 0.05 && Math.abs(x - riverX(z)) > riverW(z) + 2.5 &&
     Math.hypot(x - SITE.grove.x, z - SITE.grove.z) > 9 * clear && Math.hypot(x - SITE.moonwell.x, z - SITE.moonwell.z) > 6 * clear && segDist(x, z, SITE.moonwell.x, SITE.moonwell.z, SITE.moonwell.x - 10, SITE.moonwell.z + 9) > 4.8 * clear && Math.hypot(x - SITE.knoll.x, z - SITE.knoll.z) > 9; };
   // (the old forest east of the tree line is forest.js's: real trees from view3d/env, placed and drawn there)
   // a few outliers on the valley floor, along the river, and singly on the ridge
   for (let i = 0; i < 40; i++) { const z = -100 + R() * 190, x = riverX(z) + (R() < 0.5 ? -1 : 1) * (riverW(z) + 3 + R() * 6); if (ok(x, z) && Math.abs(x - SITE.knoll.x) + Math.abs(z - SITE.knoll.z) > 12) place.push([3 + (i % 2), x, z, 0.75 + R() * 0.35, R() * TAU]); }
-  for (let i = 0; i < 26; i++) { const z = -90 + R() * 160, x = crestX(z) - 30 - R() * 40; if (ok(x, z)) place.push([8 + (i % 2), x, z, 0.7 + R() * 0.3, R() * TAU]); }
-  // woods on the north hill's slopes, thinning to the top
-  for (let i = 0; i < 110; i++) { const x = -60 + R() * 75, z = -160 + R() * 50, y = heightAt(x, z); if (y < 3 || y > 26 || R() < y / 40 || x - riverX(z) > -6 && x - riverX(z) < 6) continue; if (ok(x, z)) place.push([(i % 3 ? 3 + (i % 2) : 1) + 5, x, z, 0.9 + R() * 0.5, R() * TAU]); }
-  // a stand of trees north of the town, round the mast's lane, and in the gardens behind the terraces
-  for (let i = 0; i < 14; i++) { const x = -60 + R() * 14, z = -30 + R() * 50; if (ok(x, z)) place.push([3 + (i % 2), x, z, 0.65 + R() * 0.3, R() * TAU]); }
+  // the country's (fields.js): small woods down the hollows, trees standing in the hedges, a few thorns on the moor
+  for (const [x, z, s] of F.copses) if (ok(x, z)) place.push([8 + (R() < 0.5 ? 1 : 0), x, z, s, R() * TAU]);
+  for (const [x, z, s] of F.trees) if (ok(x, z)) place.push([3 + (R() < 0.5 ? 1 : 0), x, z, s, R() * TAU]);
+  // woods on the north hill's slopes east of the line, toward the river, thinning to the top
+  for (let i = 0; i < 60; i++) { const x = -20 + R() * 35, z = -160 + R() * 50, y = heightAt(x, z); if (y < 3 || y > 26 || R() < y / 40 || x - riverX(z) > -6 && x - riverX(z) < 6) continue; if (ok(x, z)) place.push([(i % 3 ? 3 + (i % 2) : 1) + 5, x, z, 0.9 + R() * 0.5, R() * TAU]); }
+  // trees along the two streams' gullies, and here and there in the gardens behind the rows
+  for (let i = 0; i < 30; i++) { const x = -88 + R() * 70, z = (i % 2 ? -70 + 3 * Math.sin(x * 0.07 + 1) : 63 + 2.5 * Math.sin(x * 0.06 + 2)) + (R() - 0.5) * 6; if (ok(x, z)) place.push([3 + (i % 2), x, z, 0.65 + R() * 0.3, R() * TAU]); }
+  for (let i = 0; i < 18; i++) { const x = -70 + R() * 40, z = -45 + R() * 80; if (ok(x, z, 1, 2.2)) place.push([3 + (i % 2), x, z, 0.65 + R() * 0.3, R() * TAU]); }
   const CS = 32, cells = new Map();
   for (const p of (noTrees ? [] : place)) { const key = p[0] + ':' + Math.floor(p[1] / CS) + ',' + Math.floor(p[2] / CS); if (!cells.has(key)) cells.set(key, []); cells.get(key).push(p); }
   const group = new THREE.Group(), o = new THREE.Object3D(), mT = new THREE.Matrix4(), mC = new THREE.Matrix4(), q = new THREE.Quaternion(), v = new THREE.Vector3(), col = new THREE.Color();
@@ -552,7 +517,7 @@ function makeForest(mask, low, R, noTrees) {
   // stumps where the Concord has felled: on the ridge's edge and on the valley side below the town
   const stumpG = new THREE.CylinderGeometry(0.22, 0.3, 0.35, 9); stumpG.translate(0, 0.17, 0);
   const st = [];
-  for (let i = 0; i < 40; i++) { const z = -60 + R() * 90, x = crestX(z) - 4 - R() * 26; if (ok(x, z, 0) && mask.at(x, z)[0] < 0.05) st.push({ p: [x, heightAt(x, z) - 0.05, z], s: 0.7 + R() * 0.8, r: [(R() - 0.5) * 0.1, R() * 6, (R() - 0.5) * 0.1] }); }
+  for (let i = 0; i < 60; i++) { const z = -70 + R() * 130, x = i < 40 ? -10.5 - R() * 9 : -84 - R() * 20; if (ok(x, z, 0) && mask.at(x, z)[0] < 0.05) st.push({ p: [x, heightAt(x, z) - 0.05, z], s: 0.7 + R() * 0.8, r: [(R() - 0.5) * 0.1, R() * 6, (R() - 0.5) * 0.1] }); }
   K.scatter(stumpG, K.M.bark({ rep: [1, 1] }), st, group);
   const kt = kinds.map((k) => [k.bark.map((b) => (b.geometry.index ? b.geometry.index.count : b.geometry.attributes.position.count) / 3 + ":" + b.material.color.getHexString()), k.fol.count * 6]);
   return { group, count: place.length, tris, place, kt, perKind: place.reduce((a, p) => (a[p[0]] = (a[p[0]] || 0) + 1, a), {}) };

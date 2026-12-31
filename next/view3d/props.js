@@ -53,8 +53,10 @@ register('cliff', (K, { theme, variant = 0, lod = 0, seed = 1 }) => build('rocks
 register('coal', (K, { theme, variant = 0, lod = 0 }) => build('resources', { kind: 'coal', variant, lod: lod3(lod), theme }));
 register('vent', (K, { theme, variant = 0, lod = 0 }) => build('resources', { kind: 'vent', variant, lod: lod3(lod), theme }));
 const BRIDGE_KIND = { wood: 'bridge_wood', stone: 'bridge_stone', iron: 'bridge_iron' };
-export function buildBridge(material, theme, span, width, lod = 0, rise = 0, water) {
-  return build('built', { kind: BRIDGE_KIND[material] || 'bridge_stone', theme, span, width, rise, water, lod: lod3(lod), seed: Math.round(span * 10 + width) });
+// (sides: for each flank, z < 0 then z > 0, the stretch [x0, x1] along the span its parapet runs, or null for none: a
+// flank with the bank beside it over part of the span gets its parapet only over the water: terrain.js)
+export function buildBridge(material, theme, span, width, lod = 0, rise = 0, water, sides) {
+  return build('built', { kind: BRIDGE_KIND[material] || 'bridge_stone', theme, span, width, rise, water, sides, lod: lod3(lod), seed: Math.round(span * 10 + width) });
 }
 export function railTrack(points, theme, lod = 1) { return track(points, { theme, lod }); }
 

@@ -83,7 +83,7 @@ const TUT = (() => {
       marks: () => mine("engineer").filter((e) => !(e.fl & 4) && !(orders.mine && orders.mine.has(e.id))).concat(near("coal", 3)),
       done: () => (orders.mine && orders.mine.size >= 3) || mine("engineer").filter((e) => e.fl & 4).length >= 3 },
     { title: "The camera",
-      text: () => `Move the camera with the ${key("arrow keys")}, the screen edge, or by dragging with the middle mouse button; the wheel zooms. ${key("Backspace")} jumps back home. In the 3D view, hold ${key("Alt")} and drag to turn the view; ${key("Alt+Backspace")} turns it back.`,
+      text: () => `Move the camera with the screen edge, by dragging with the middle mouse button, or with the ${key("arrow keys")}; the wheel zooms. ${key("Space")} jumps back home. In the 3D view, hold ${key("Alt")} and drag to turn the view; ${key("Shift+Space")} turns it back.`,
       enter: () => { camStart = { x: G.cam.x, y: G.cam.y }; },
       done: () => Math.hypot(G.cam.x - camStart.x, G.cam.y - camStart.y) > 6 * T },
     { title: "More Engineers",

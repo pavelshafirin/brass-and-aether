@@ -30,7 +30,9 @@ export const meta = {
     idle: { dur: ci('glide').dur, loop: true, fps: 6, rig: 'glide' },
     fly: { dur: ci('cruise').dur, loop: true, fps: 15 },
     attack: { dur: ci('attack').dur, loop: true, fps: 24, hit: ci('attack').hit },
-    stoop: { dur: ci('stoop').dur, loop: false, fps: 24, hit: ci('stoop').hit },
+    // (dive: where the engine starts the stoop on a diving pass, the wings snapping in from the glide at flying height,
+    // 0.72 of the way through its entry: actors.js diveClip)
+    stoop: { dur: ci('stoop').dur, loop: false, fps: 24, hit: ci('stoop').hit, dive: P0.stoopT.entry * 0.72 / ci('stoop').dur },
     hit: { dur: ci('hit').dur, loop: false, fps: 15 },
     death: { dur: ci('death').dur, loop: false, fps: 30 },
   },

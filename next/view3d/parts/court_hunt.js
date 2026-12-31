@@ -88,6 +88,13 @@ function onBone(F, g, mat, bone, label, o = {}) {
   const J = F.J[bone]; g.translate(-J[0], -J[1], -J[2]);
   F.K.mesh(g, mat, Object.assign({ bone, label }, o));
 }
+// (the same, with no step where a fifth influence gives way to a fourth: every share less the fifth's, so one that
+// drops out of the four has come down to nothing first. [fig12] a welt whose rings mix two hem vertices' weights,
+// eight influences between them, had its rings jump where the cut moved from one to the next)
+function top4soft(w) {
+  const e = Object.entries(w).filter(([, v]) => v > 1e-4).sort((a, b) => b[1] - a[1]), cut = e.length > 4 ? e[4][1] : 0;
+  return top4(Object.fromEntries(e.slice(0, 4).map(([k, v]) => [k, v - cut])));
+}
 function onBoneBatch(F, B, bone, label) { const J = F.J[bone]; B.flush({ bone, label, m: new F.K.THREE.Matrix4().makeTranslation(-J[0], -J[1], -J[2]) }); }
 // at most four influences, normalised
 function top4(w) {
@@ -108,9 +115,10 @@ function ensureBone(F, name, parent, head, tail) {
 function ensureCloak(F) {
   const { H, J } = F, c = J.chest;
   for (const [S, s] of SIDES) {
-    const h1 = [c[0] + s * 0.07 * H, c[1] + 0.1 * H, c[2] - 0.08 * H], t1 = [h1[0], h1[1] - 0.2 * H, h1[2]], t2 = [t1[0], t1[1] - 0.22 * H, t1[2]];
+    const h1 = [c[0] + s * 0.07 * H, c[1] + 0.1 * H, c[2] - 0.08 * H], t1 = [h1[0], h1[1] - 0.2 * H, h1[2]], t2 = [t1[0], t1[1] - 0.22 * H, t1[2]], t3 = [t2[0], t2[1] - 0.2 * H, t2[2]];
     ensureBone(F, 'cloak_' + S + '1', 'chest', h1, t1);
     ensureBone(F, 'cloak_' + S + '2', 'cloak_' + S + '1', t1, t2);
+    ensureBone(F, 'cloak_' + S + '3', 'cloak_' + S + '2', t2, t3);
   }
 }
 // weights along a chain of bones (each bone's head to tail at rest), from `root` at its start: a vertex takes the
@@ -131,7 +139,7 @@ function chainWeights(F, chain, root) {
   };
 }
 
-// [court6] 31 Dec (the owner: "the capes start below and far away from the shoulders"): the cloth's top laid on the
+// [court6] 30 Dec (the owner: "the capes start below and far away from the shoulders"): the cloth's top laid on the
 // figure's own skin. The fitted LOD 0 skin (skin_figure.js context: F.skinMesh) as a soup of the trunk's (the neck's
 // foot with it) and the arms' triangles near the shoulders; a ray from inside the upper chest out through a point of the cape finds
 // the skin's outer surface there (the farthest crossing: an arm's far side, not its near one).
@@ -170,7 +178,7 @@ function farHit(parts, o, d, lod, maxT = Infinity) {
       const qx = sy * e1z - sz * e1y, qy = sz * e1x - sx * e1z, qz = sx * e1y - sy * e1x, v = f * (d[0] * qx + d[1] * qy + d[2] * qz);
       if (v < 0 || u + v > 1) continue;
       const t = f * (e2x * qx + e2y * qy + e2z * qz);
-      if (t > 1e-6 && t < maxT && (sb === null || t > sb.t)) sb = { t, a: T[k], S };
+      if (t > 1e-6 && t < maxT && (sb === null || t > sb.t)) sb = { t, a: T[k], b: T[k + 1], c: T[k + 2], u, v, S };
     }
     if (sb && (best === null || sb.t > best.t)) best = sb;
   }
@@ -180,11 +188,11 @@ function farHit(parts, o, d, lod, maxT = Infinity) {
 // ---------------------------------------------------------------- the cape (and cloak, mantle, capelet)
 // hunterCape(F, { len (H below the shoulder), span (degrees each side of the back's middle: 90 to the sides, 150 nearly
 // closed at the front), off (H off the body), drop (H the hem stands off the back), spread (how much wider at the hem),
-// rag (H: the ragged hem's tongues), curve (how much the hem rises toward the front edges, 0.3), hang (how much of the
+// rag (H: the ragged hem's tongues), armOut (H the fall stands out past the shoulder's point, 0.05), hug (H off the skin where the top lies on it, 0.03), armFollow (the share of the upper arm a short mantle's sides go with, 0), vee (a mantle: closed at the throat, parting below by vee radians each side), curve (how much the hem rises toward the front edges, 0.3), hang (how much of the
 // stand-off the cloth gives back below the shoulder, against the arm, 0.5), cols (columns at LOD 0), rows ([LOD 0's t
 // down the cape, LOD 1's]), folds (the folds' count a radian round the back, 6; fewer for a narrow capelet's few
 // columns, which would alias more and read as facets), foldAmp (H, the folds' depth: 0.011 at LOD 0), zones: [{ u0, u1, t0, t1, mat }] (u -1..1 across, t 0..1 down: panels and
-// borders of different cloth), lining (a material: a second sheet inside), seed, label }): a cape of wool or hide
+// borders of different cloth), lining (a material: a second sheet inside), weights ('v8': the weights before the smooth field, below), pin ([{ a, b, r }]: capsules in the rest pose, a quiver or pack strapped on over it, under which the cloth keeps to the back), armBack (the arm's share behind the shoulder's joint, as a part of the rest), armBackW (H, how far behind it that is reached, 0.05), weltBlur (rings: the hem's welt's weights blurred along it), seed, label }): a cape of wool or hide
 // from the shoulders, open at the front, its hem cut into ragged tongues. It hangs on the rig's cloak chains
 // (cloak_L1/L2, cloak_R1/R2; made here when the kind's set has none, and swung by hunterPose). Triangles, 15 x 5 cells
 // outside and lining: 192 / 48 / 8. Returns { surf(u, t, lift), weights, top, len }.
@@ -192,7 +200,7 @@ export function hunterCape(F, o = {}) {
   const { K, d, H, lod } = F;
   ensureCloak(F);
   const len = (o.len ?? 0.3) * H, span = (o.span ?? 110) * PI / 180, off = (o.off ?? 0.028) * H, drop = (o.drop ?? 0.04) * H, spread = o.spread ?? 0.22;
-  const rag = (o.rag ?? 0.035) * H, seed = o.seed || 3, top = d.shY + 0.028 * H, armX = d.shX + 0.05 * H * F.gl;
+  const rag = (o.rag ?? 0.035) * H, seed = o.seed || 3, top = d.shY + 0.028 * H, armX = d.shX + (o.armOut ?? 0.05) * H * F.gl;   // ([archer8] o.armOut: how far out past the shoulder's point the fall stands, H)
   // (27 Dec: LOD 0, the close view's level, has the room for half as many columns again and nine rows, so the folds
   // round and the hem curves instead of breaking into facets; the game camera's LOD 1 is as it was)
   const nc = L(lod, Math.round((o.cols || 13) * 1.6), 7, 3), ts = o.rows && lod < 2 ? o.rows[lod].slice() : lod === 0 ? [0, 0.06, 0.15, 0.27, 0.4, 0.54, 0.68, 0.83, 1] : lod === 1 ? [0, 0.08, 0.5, 1] : [0, 1];
@@ -210,7 +218,8 @@ export function hunterCape(F, o = {}) {
   const nr = F.ring('torso', yHi), neck = F.TORSO[F.TORSO.length - 2];
   const surf0 = (u, t, lift = 0) => {
     if (t <= 0) {
-      const a = u * Math.min(span, 2.9), c = Math.cos(a), s = Math.sin(a), R = neck.rx * 1.15 + off * 0.5;   // ([court6] 2.9, was 2.6: the collar closes to a narrow V at the throat)
+      // ([court6] 2.9, was 2.6: the collar closes to a narrow V at the throat; [archer8] a mantle (o.vee) closes it)
+      const a = u * Math.min(span, o.vee != null ? PI - 0.03 : 2.9), c = Math.cos(a), s = Math.sin(a), R = neck.rx * 1.15 + off * 0.5;
       // ([court6] at the neck's foot on the skin: 0.045 H over the shoulder joints at the back and sides, down to the
       // notch of the throat in front; the torso ring it had stood at the top of the chest, so the cape began there)
       return [s * (R + lift), d.shY + 0.045 * H + (c < 0 ? c * 0.03 * H : 0), nr.c[2] - c * (neck.rb * 1.1 + off * 0.5 + lift) + (c < 0 ? -c * 0.012 * H : 0)];
@@ -218,7 +227,11 @@ export function hunterCape(F, o = {}) {
     // the hem curved (longest down the back, rising toward the front edges) and uneven, so that it is cloth, not a box
     // (o.hem(u): the hem's own cut on top of that, e.g. a swallow-tail's two long points and the notch between)
     const hc = (1 - (o.curve ?? 0.3) * u * u + (lod === 0 ? 0.06 * edgeK(u) * (hash(Math.round((u + 1) * 7), seed + 5) - 0.5) : 0)) * (o.hem ? o.hem(u) : 1);
-    const a = u * span, y = top - t * len * hc - (t >= 0.999 ? rag * tongue(u) : 0), r = F.ring('torso', clamp(y, yLo, yHi)), sp = 1 + t * spread;
+    // ([archer8] o.vee: a mantle, closed round the base of the neck at the throat and parting below it in a narrow
+    // inverted V, o.vee radians each side at the hem, so it lies over the tops of both shoulders and across the top of
+    // the chest instead of hanging from the sides of the shoulders; the owner, 30 Dec: "the cape is still on the sides
+    // of their shoulders")
+    const a = u * (o.vee != null ? Math.min(span, PI - 0.03 - o.vee * t) : span), y = top - t * len * hc - (t >= 0.999 ? rag * tongue(u) : 0), r = F.ring('torso', clamp(y, yLo, yHi)), sp = 1 + t * spread;
     // over the shoulders: narrower at the top and lower at the sides (the slope from the neck to the shoulder's point),
     // so the cape rounds over them; below the upper arm it falls straight, clear of the arms
     const dt = 0.12 * H / Math.max(len, 0.05 * H), k = smooth(t / dt), c = Math.cos(a), s = Math.sin(a);
@@ -244,10 +257,29 @@ export function hunterCape(F, o = {}) {
   const soup = capeSoup(F), hug = (o.hug ?? 0.03) * H, yA = d.shY - 0.1 * H;
   const origin = (y) => { const yo = Math.min(y, yA); return [0, yo, F.ring('torso', clamp(yo, yLo, yHi)).c[2]]; };
   // the skin's own weights where a ray from inside meets it (the hit triangle's first corner), for the cloth lying on it
+  // ([archer9] a smooth average of the skin's weights round the point: every skin vertex near it, by a bell of its
+  // distance (0.022 H wide), so that the cloth's weights run on from vertex to vertex as the skin's do. They were the
+  // weights of the one skin triangle a ray met, its first corner's: neighbours differed by half, and the cloth between
+  // them was pulled out into spikes whenever an arm moved. The forearm and hand are left out: a hanging arm beside
+  // the cloth is no part of the shoulder it lies on)
+  const skinVerts = (() => {
+    if (!soup) return null;
+    const S0 = soup.find((S) => S.lod === -1 && S.w); if (!S0) return null;
+    if (S0._verts) return S0._verts;
+    const seen = new Set(S0.t), vs = [];
+    for (const a of seen) { const w = S0.w(a), o2 = {}; let sum = 0; for (const n in w) if (!/^(farm|hand)_/.test(n) && F.J[n]) { o2[n] = w[n]; sum += w[n]; } if (sum > 0.3) vs.push([S0.p[a * 3], S0.p[a * 3 + 1], S0.p[a * 3 + 2], o2, sum]); }
+    return (S0._verts = vs);
+  })();
   const skinW = (p) => {
-    const A = origin(p[1]), v = [p[0] - A[0], p[1] - A[1], p[2] - A[2]], l = Math.hypot(v[0], v[1], v[2]) || 1;
-    const hit = soup ? farHit(soup, A, v.map((x) => x / l), lod, l * 1.5 + 0.03 * H) : null;
-    return hit && hit.S.w ? hit.S.w(hit.a) : null;
+    if (!skinVerts) return null;
+    const sg = 0.022 * H, w = {}; let sum = 0, near = Infinity;
+    for (const v of skinVerts) { const d2 = (v[0] - p[0]) ** 2 + (v[1] - p[1]) ** 2 + (v[2] - p[2]) ** 2; if (d2 < near) near = d2; }
+    // (the bell centred on the nearest skin's distance, so a cloth standing off the skin still finds it)
+    const d0 = Math.sqrt(near);
+    for (const v of skinVerts) { const dd = Math.hypot(v[0] - p[0], v[1] - p[1], v[2] - p[2]) - d0; if (dd > 3 * sg) continue; const k = Math.exp(-((dd / sg) ** 2)); for (const n in v[3]) w[n] = (w[n] || 0) + k * v[3][n] / v[4]; sum += k; }
+    if (sum <= 0) return null;
+    for (const n in w) w[n] /= sum;
+    return w;
   };
   // (the top, from the collar down to tS, 0.09 H under the top: its rays swept evenly from the collar's direction to
   // the shoulder's, so that it has points all over the trapezius and the top of the shoulder; a row straight from the
@@ -268,26 +300,76 @@ export function hunterCape(F, o = {}) {
     const on = hit.t + hug, g = smooth((d.shY - 0.01 * H - q[1]) / (0.16 * H)), r = on + Math.max(0, dist - on) * g + lift;
     return [A[0] + dir[0] * r, A[1] + dir[1] * r, A[2] + dir[2] * r];
   };
-  const wts = (i, x, y, z) => {
+  // [archer9] (30 Dec, the owner: "the cloak ... seems to split into little shreds in some animations") The weights are
+  // one smooth field over the cloth. They were taken, where the top lies on the skin, from the skin triangle under each
+  // vertex: neighbours a few millimetres apart got the chest, the clavicle, the upper arm or even the forearm in
+  // different shares, and as soon as an arm moved the cloth between them was pulled out into spikes (edges 5 to 15 times
+  // their length in the Archer's shot). Now: the chest at the collar and down the middle of the back; the clavicles
+  // over the shoulders; the upper arm at the shoulder's point (o.armRide, so the deltoid does not rise through the
+  // cloth) and, for a short mantle, down the flap that lies on it (o.armFollow); and from below the shoulder blades the
+  // cloak's chain, link by link, the left and the right side's blended across the back. Every share changes over a
+  // hand's breadth or more, never between two neighbours.
+  const cy1 = F.J.cloak_L1[1] - 0.2 * H, cy2 = cy1 - 0.22 * H;
+  let wts = (i, x, y, z) => {
+    const ax = Math.abs(x), S = x > 0 ? 'L' : 'R', side = smooth(ax / (0.08 * H)), sL = smooth(0.5 + x / (0.16 * H));
+    // the chain's share: none at the collar, all of it from a quarter of the height down (the middle of the back a
+    // little later than the sides, so the cloth lies on the spine's line); a mantle's front and sides (o.vee) stay the
+    // body's, only what falls behind the shoulders is the chain's
+    const k1 = smooth((top - 0.015 * H - y) / (0.2 * H)), k2 = smooth((top - 0.16 * H - y) / (0.14 * H));
+    let a = k1 * (0.6 + 0.4 * side) + k1 * 0.4 * (1 - side) * k2;
+    if (o.vee != null) a *= smooth((nr.c[2] - 0.005 * H - z) / (0.05 * H));
+    // (o.pin: [{ a, b, r }] capsules in the rest pose, a quiver or a pack strapped on over the cloak: under them the
+    // cloth is held to the back and keeps to the chest; it swings free from their edges)
+    for (const pn of o.pin || []) { const ab = [pn.b[0] - pn.a[0], pn.b[1] - pn.a[1], pn.b[2] - pn.a[2]], tt = clamp(((x - pn.a[0]) * ab[0] + (y - pn.a[1]) * ab[1] + (z - pn.a[2]) * ab[2]) / (ab[0] ** 2 + ab[1] ** 2 + ab[2] ** 2), 0, 1);
+      a *= smooth((Math.hypot(x - pn.a[0] - ab[0] * tt, y - pn.a[1] - ab[1] * tt, z - pn.a[2] - ab[2] * tt) - pn.r) / (pn.r * 1.2)); }
+    const l2 = smooth((cy1 + 0.05 * H - y) / (0.1 * H)), l3 = smooth((cy2 + 0.05 * H - y) / (0.1 * H));
+    // the body's share between the chest and the clavicles
+    const cl = F.J.clav_L ? smooth((ax - 0.03 * H) / Math.max(0.02 * H, d.shX - 0.04 * H)) * (1 - smooth((d.shY - 0.05 * H - y) / (0.12 * H))) : 0, b = 1 - a;
+    const w = { chest: b * (1 - cl), ['clav_' + S]: b * cl,
+      cloak_L1: a * sL * (1 - l2), cloak_L2: a * sL * l2 * (1 - l3), cloak_L3: a * sL * l3, cloak_R1: a * (1 - sL) * (1 - l2), cloak_R2: a * (1 - sL) * l2 * (1 - l3), cloak_R3: a * (1 - sL) * l3 };
+    // the upper arm: riding at the shoulder's point, and a mantle's flap going with the arm it lies on
+    const ride = (o.armRide ?? 0.35) * smooth((ax - 0.55 * d.shX) / (0.45 * d.shX)) * smooth((y - (d.shY - 0.1 * H)) / (0.09 * H));
+    const fol = (o.armFollow ?? 0) * smooth((ax - 0.5 * d.shX) / (0.5 * d.shX)) * smooth((d.shY + 0.02 * H - y) / (0.07 * H));
+    // (o.armBack: the arm's share behind the shoulder's joint, as a part of what it is in front and over the top. The
+    // drawing arm pulled back turns the upper arm a long way about the shoulder, and a mantle that rode with it at the
+    // back of the shoulder was torn from the part that keeps to the back: [fig12] the Archer's mantle stretched 3 to 4
+    // times there at the full draw. Behind the joint it lies on the shoulder blade, which the clavicle carries)
+    const bk = F.J['uarm_' + S] && o.armBack != null ? lerp(1, o.armBack, smooth((F.J['uarm_' + S][2] - z) / ((o.armBackW ?? 0.05) * H))) : 1;
+    const ua = F.J['uarm_' + S] ? 1 - (1 - ride * bk) * (1 - fol * bk) : 0;
+    if (ua > 0) { for (const n in w) w[n] *= 1 - ua; w['uarm_' + S] = ua; }
+    for (const n in w) if (!F.J[n]) delete w[n];
+    // where it lies on the skin, over the trapezius and the tops of the shoulders, it takes the skin's own weights, so
+    // the shoulder that moves under it carries it; they give way to the field above by a hand's breadth under the
+    // shoulder line
+    const gs = smooth((d.shY - 0.015 * H - y) / (0.08 * H)), sw = gs < 1 ? skinW([x, y, z]) : null;
+    if (!sw) return top4(w);
+    const m = {}; for (const n in w) m[n] = w[n] * gs; for (const n in sw) if (F.J[n]) m[n] = (m[n] || 0) + sw[n] * (1 - gs);
+    return top4(m);
+  };
+  // ([archer10] o.weights 'v8': the weights as they were before the smooth field, the skin's own under the cloth
+  // where it lies on it (a ray from inside to the skin triangle under the vertex) and the two upper links of the chain
+  // below. Kept for the kinds whose cloth the field made worse by the measure (dev/cloth3d.mjs): their capes are cut
+  // for those weights)
+  const skinW8 = (p) => {
+    const A = origin(p[1]), v = [p[0] - A[0], p[1] - A[1], p[2] - A[2]], l = Math.hypot(v[0], v[1], v[2]) || 1;
+    const hit = soup ? farHit(soup, A, v.map((x) => x / l), lod, l * 1.5 + 0.03 * H) : null;
+    return hit && hit.S.w ? hit.S.w(hit.a) : null;
+  };
+  const wts8 = (i, x, y, z) => {
     const k = smooth((top - y) / Math.max(len, 0.05 * H)), c2 = smooth((top - 0.2 * H - y) / (0.2 * H)), side = smooth(Math.abs(x) / (0.08 * H)), a = k * (0.55 + 0.45 * side), sL = smooth(0.5 + x / (0.08 * H));
-    // [court6] the body's share: the chest at the collar and down the back, the clavicles over the shoulders (a fifth
-    // of it the upper arm's at the shoulder's point), so the top lies with the shoulders as they rise and roll
     const ax = Math.abs(x), cl = F.J.clav_L ? smooth((ax - 0.035 * H) / Math.max(0.01 * H, d.shX - 0.05 * H)) * (1 - smooth((d.shY - 0.04 * H - y) / (0.1 * H))) : 0;
     const ua = cl * 0.2 * smooth((ax - 0.75 * d.shX) / (0.3 * d.shX)), S = x > 0 ? 'L' : 'R', b = 1 - a;
     const w0 = { chest: b * (1 - cl), ['clav_' + S]: b * (cl - ua), ['uarm_' + S]: b * ua, cloak_L1: a * (1 - c2) * sL, cloak_L2: a * c2 * sL, cloak_R1: a * (1 - c2) * (1 - sL), cloak_R2: a * c2 * (1 - sL) };
-    // (where it lies on the skin, over the shoulders and the arms' tops, it takes the skin's own weights there, so that
-    // a shoulder or an arm moving under it carries it instead of pushing through; from the shoulder's point down,
-    // the weights above take over)
-    const gs = smooth((d.shY - 0.03 * H - y) / (0.14 * H)), sw = gs < 1 ? skinW([x, y, z]) : null;
+    const gs = smooth((d.shY - 0.03 * H - y) / (0.14 * H)), sw = gs < 1 ? skinW8([x, y, z]) : null;
     if (!sw) return top4(w0);
     const w = {}; for (const n in w0) w[n] = w0[n] * gs; for (const n in sw) if (F.J[n]) w[n] = (w[n] || 0) + sw[n] * (1 - gs);
-    // ([court7] over the shoulder's point the cloth also rides on the upper arm, up to o.armRide (0.35) of it at the
-    // point: with the skin's weights alone the deltoid rose through the cloth when the arms went overhead (the casts,
-    // the full draw), leaving the cloth under the shoulder)
     const ride = (o.armRide ?? 0.35) * smooth((ax - 0.6 * d.shX) / (0.4 * d.shX)) * (1 - gs) * (1 - smooth((d.shY - 0.06 * H - y) / (0.08 * H)));
     if (ride > 0 && F.J['uarm_' + S]) { for (const n in w) w[n] *= 1 - ride; w['uarm_' + S] = (w['uarm_' + S] || 0) + ride; }
+    const fol = (o.armFollow ?? 0) * smooth((ax - 0.7 * d.shX) / (0.3 * d.shX)) * smooth((d.shY - 0.01 * H - y) / (0.05 * H));
+    if (fol > 0 && F.J['uarm_' + S]) { for (const n in w) w[n] *= 1 - fol; w['uarm_' + S] = (w['uarm_' + S] || 0) + fol; }
     return top4(w);
   };
+  if (o.weights === 'v8') wts = wts8;
   let zones = o.zones || [{ u0: -1, u1: 1, t0: 0, t1: 1, mat: o.mat || huntMats(K).wool(0x6a5a44) }];
   // [court6] (the measuring view: every cape in one flat marker colour, skin_dress.js outline(K, true))
   if (K._capeMark) { zones = zones.map((z) => ({ ...z, mat: K._capeMark })); if (o.lining) o = { ...o, lining: K._capeMark }; }
@@ -309,11 +391,26 @@ export function hunterCape(F, o = {}) {
   for (const z of o.lining ? (o.cut ? zones.map((z) => ({ ...z, mat: o.lining })) : [{ u0: -1, u1: 1, t0: 0, t1: 1, mat: o.lining }]) : zones) K.skin(sheet(z, -0.003 * H, inn), z.mat, wts, { label });
   // (LOD 0) the hem turned and stitched: a thin rolled welt along the bottom edge of each panel that reaches it, so
   // the close view shows a finished edge, not the cut of a single sheet
+  // ([archer10] laid on the cloth's outside, its own radius off the surface: centred in the sheet, half of it lay
+  // under the cloth, inside the arm or the chest wherever the cloth lies on them)
   if (lod === 0 && o.hemRoll !== false) for (const z of zones) {
     if (z.t1 < 0.999) continue;
     const n = Math.max(3, Math.round((z.u1 - z.u0) / 2 * (nc - 1)) * 2), pts = [];
-    for (let k = 0; k <= n; k++) { const q = surf(lerp(z.u0, z.u1, k / n), 1, 0.0012 * H); pts.push(new K.THREE.Vector3(q[0], q[1] + 0.002 * H, q[2])); }
-    K.skin(new K.THREE.TubeGeometry(new K.THREE.CatmullRomCurve3(pts), n * 2, 0.0035 * H, 4, false), z.mat, wts, { label });
+    for (let k = 0; k <= n; k++) { const q = surf(lerp(z.u0, z.u1, k / n), 1, 0.0035 * H); pts.push(new K.THREE.Vector3(q[0], q[1] + 0.002 * H, q[2])); }
+    // ([archer9] each ring of the welt takes the weights of its own centre on the hem: taken vertex by vertex, the
+    // four corners of a ring 2 mm across could differ, and the welt frayed)
+    // ([fig12] o.weltBlur, rings: and then blurred along the welt, a bell that many rings wide each side, so that they change from ring to ring
+    // as smoothly as along the hem's edge: weighed afresh at every ring, 7 mm apart, each met the steps of the ragged
+    // hem and the turns of the arm's share between two of the sheet's columns at full strength, and the Archer's
+    // mantle's welt stretched 4 times at the back of the drawing shoulder while the cloth beside it held. Carried from
+    // the hem's own vertices instead, it left the body it lies on and went in under the skin. Not for every kind: the
+    // Thornspear's mantle, cut for the older weights, went deeper into the body with it)
+    const curve = new K.THREE.CatmullRomCurve3(pts), nr2 = n * 2;
+    const raw = Array.from({ length: nr2 + 1 }, (_, j) => { const c = curve.getPointAt(j / nr2); return wts(0, c.x, c.y - 0.002 * H, c.z); });
+    const sg = o.weltBlur || 0, ringW = !sg ? raw : raw.map((_, j) => { const m = {}; let ss = 0;
+      for (let i = Math.max(0, j - 3 * sg); i <= Math.min(nr2, j + 3 * sg); i++) { const k = Math.exp(-(((i - j) / sg) ** 2) / 2); ss += k; for (const b in raw[i]) m[b] = (m[b] || 0) + raw[i][b] * k; }
+      for (const b in m) m[b] /= ss; return top4soft(m); });
+    K.skin(new K.THREE.TubeGeometry(curve, n * 2, 0.0035 * H, 4, false), z.mat, (i) => ringW[Math.min(n * 2, Math.floor(i / 5))], { label });
   }
   if (soup) soup.push(...laid);
   return { surf, weights: wts, top, len };

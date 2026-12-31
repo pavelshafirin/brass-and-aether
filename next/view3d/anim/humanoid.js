@@ -300,8 +300,10 @@ const CLOTH = {
   hood: { parent: 'head', rel: true, at: [0, 0.07, -0.06], dir: [0, -0.4, -1], len: 0.1 },
   cloak_L1: { parent: 'chest', rel: true, at: [0.07, 0.1, -0.08], dir: [0, -1, 0], len: 0.2 },
   cloak_L2: { parent: 'cloak_L1', from: 'tail', dir: [0, -1, 0], len: 0.22 },
+  cloak_L3: { parent: 'cloak_L2', from: 'tail', dir: [0, -1, 0], len: 0.2 },
   cloak_R1: { parent: 'chest', rel: true, at: [-0.07, 0.1, -0.08], dir: [0, -1, 0], len: 0.2 },
   cloak_R2: { parent: 'cloak_R1', from: 'tail', dir: [0, -1, 0], len: 0.22 },
+  cloak_R3: { parent: 'cloak_R2', from: 'tail', dir: [0, -1, 0], len: 0.2 },
   mantle_1: { parent: 'chest', rel: true, at: [0, 0.12, -0.07], dir: [0, -1, -0.2], len: 0.12 },
   mantle_2: { parent: 'mantle_1', from: 'tail', dir: [0, -1, 0], len: 0.12 },
   pennant_1: { parent: 'gun', rel: true, at: [0, 0.03, 1.0], dir: [0, -1, 0], len: 0.05 },
@@ -323,8 +325,12 @@ const CLOTH = {
   scarf_B3: { parent: 'scarf_B2', from: 'tail', dir: [0, -0.4, -1], len: 0.18 },
   scarf_B4: { parent: 'scarf_B3', from: 'tail', dir: [0, -0.4, -1], len: 0.18 },
 };
+const CLOAK_BONES = ['cloak_L1', 'cloak_L2', 'cloak_L3', 'cloak_R1', 'cloak_R2', 'cloak_R3'];
 const SET_EXTRAS = {
-  bow: ['arrow', 'limb_T', 'limb_B', 'hood', 'cloak_L1', 'cloak_L2', 'cloak_R1', 'cloak_R2'],
+  // ([archer9] the Archer's cloak hangs on the rig's cloak chains, three links a side, posed by cloth() below: gravity,
+  // the body in the way, the ground. The other caped kinds' chains are still court_hunt.js's own, swung with the
+  // chest (skin_court.js swingCloth): their capes wrap round the arms, which the chain's colliders do not know yet)
+  bow: ['arrow', 'limb_T', 'limb_B', 'hood', ...CLOAK_BONES],
   spear: ['pennant_1', 'pennant_2', 'mantle_1', 'mantle_2'],
   glaive: ['mantle_1', 'mantle_2'],
   oracle: ['skirt_F2', 'skirt_B2', 'stole_F1', 'stole_F2', 'stole_B1', 'stole_B2', 'lantern_1', 'lantern_2'],
@@ -478,9 +484,14 @@ function armIK(B, S, grip, axis, pole, o = {}) {
     fdir = V.norm(V.sub(k.E, k.J));
   }
   B.setW('uarm_' + S, Q.aim(DOWN, BACK, V.sub(k.J, sh), k.w));
-  const fq = Q.aim(DOWN, BACK, V.sub(k.E, k.J), k.w);
+  // ([archer9] the forearm's untwisted frame is the upper arm's turned about the elbow's hinge by the bend. It was aimed
+  // with the same pole as the upper arm, which is the hinge's frame only for a small bend: past a right angle that
+  // frame comes out turned half round, and the half of the hand's twist given to the forearm was then half of the wrong
+  // turn: an arm folded at the draw or reaching over the shoulder had its forearm wrung 120 deg one way and its wrist
+  // 60 back)
+  const uq = B.world('uarm_' + S).q, fq = Q.mul(Q.fromTo(Q.rot(uq, DOWN), V.sub(k.E, k.J)), uq);
   // the forearm takes half the hand's twist about its own axis (pronation turns the radius, not the wrist)
-  const rel = Q.mul(Q.conj(fq), handQ), tw = Q.twist(rel, DOWN);
+  const rel = Q.mul(Q.conj(fq), handQ); let tw = Q.twist(rel, DOWN); if (tw[3] < 0) tw = tw.map((x) => -x);
   B.setW('farm_' + S, Q.mul(fq, Q.slerp(Q.id(), tw, 0.5)));
   // a hand that is not holding anything keeps its wrist within 45 deg of the forearm's line (the palm gives way, not
   // the wrist); a hand on a weapon (o.grip) stays on its grip
@@ -1085,13 +1096,95 @@ function kneelLower(B, p, k, o = {}) {
 Q.fromTo = (a, b) => { a = V.norm(a); b = V.norm(b); const c = V.dot(a, b); if (c < -0.9999) return Q.axis(Math.abs(a[0]) < 0.9 ? V.cross(a, [1, 0, 0]) : V.cross(a, [0, 1, 0]), PI); const x = V.cross(a, b); return Q.norm([x[0], x[1], x[2], 1 + c]); };
 // cloth chains and pendulums: each link hangs under gravity, part-way along its parent (so a cloak lies on the back),
 // with the stream of a run (a world vector) and a sway taken more by the later links
-const CHAINS = [['cloak_L1', 'cloak_L2'], ['cloak_R1', 'cloak_R2'], ['mantle_1', 'mantle_2'], ['pennant_1', 'pennant_2'], ['stole_F1', 'stole_F2'], ['stole_B1', 'stole_B2'],
+const CHAINS = [['cloak_L1', 'cloak_L2', 'cloak_L3'], ['cloak_R1', 'cloak_R2', 'cloak_R3'], ['mantle_1', 'mantle_2'], ['pennant_1', 'pennant_2'], ['stole_F1', 'stole_F2'], ['stole_B1', 'stole_B2'],
   ['scarf_A1', 'scarf_A2', 'scarf_A3', 'scarf_A4'], ['scarf_B1', 'scarf_B2', 'scarf_B3', 'scarf_B4'], ['lantern_1', 'lantern_2'], ['hood']];
 const CLOTH_BODY = { cloak: 0.75, mantle: 0.85, stole: 0.8, scarf: 0.2, pennant: 0, lantern: 0, hood: 0.9 };
+// [archer9] (30 Dec, the owner on the Archer: "the cloak clips through the body and seems to split into little shreds
+// in some animations") The cloak's chains, three links down each side of the back. Each link hangs by gravity (a little
+// with its parent, so the cloth keeps some of the back's line), streams and sways as the clip says, and then gives way
+// to what is in its way: the trunk, the hips, the thighs and the calves as capsules (their radii set so that the rest
+// pose, where court_hunt.js lays the cloth just off the skin, touches none of them), pushed out the way cloth goes, up
+// and back and never sideways through a leg, and the ground, along which a link that reaches it lies, back from her
+// heels. A link keeps its parent's turn about its own line: the chest's heading goes down the whole sheet, so both
+// sides stay one cloth when she stands side-on to shoot (they were set in the world's frame, and the two halves
+// crossed through each other at every turn of the chest).
+const CLOAK_RUN = { a0: 14, a1: 20, flap: 6 };
+const CLOAK_R = { trunk: 0.074, hips: 0.072, thigh: 0.064, shin: 0.046, margin: 0.006 };
+function cloakColliders(B, p) {
+  const H = p.h, C = B.world('chest'), Pv = B.world('pelvis'), caps = [];
+  caps.push([B.headAt('spine'), V.add(C.p, Q.rot(C.q, [0, 0.11 * H, 0])), CLOAK_R.trunk * H]);
+  caps.push([V.add(Pv.p, Q.rot(Pv.q, [-0.035 * H, -0.01 * H, -0.012 * H])), V.add(Pv.p, Q.rot(Pv.q, [0.035 * H, -0.01 * H, -0.012 * H])), CLOAK_R.hips * H]);
+  for (const [S] of SIDES) {
+    const hip = B.world('thigh_' + S).p, knee = B.world('shin_' + S).p, ank = B.world('foot_' + S).p;
+    caps.push([hip, knee, CLOAK_R.thigh * H], [knee, ank, CLOAK_R.shin * H]);
+  }
+  // the way out for cloth: back from the chest (level), and the chest's own side-to-side line, along which it is never pushed
+  let nb = Q.rot(C.q, [0, 0, -1]); nb = [nb[0], 0, nb[2]];
+  if (V.len(nb) < 0.25) { nb = Q.rot(C.q, [0, -1, 0]); nb = [nb[0], 0, nb[2]]; }   // (fallen: back is along the body, toward the feet)
+  nb = V.len(nb) > 1e-4 ? V.norm(nb) : [0, 0, -1];
+  let sx = Q.rot(C.q, [1, 0, 0]); sx = V.norm(V.sub(sx, V.mul(nb, V.dot(sx, nb))));
+  return { caps, nb, sx, H };
+}
+function cloakPush(K, pt, margin) {
+  let moved = pt;
+  for (const [a, b, r] of K.caps) {
+    const ab = V.sub(b, a), t = clamp(V.dot(V.sub(moved, a), ab) / (V.dot(ab, ab) || 1), 0, 1), q = V.add(a, V.mul(ab, t)), dv = V.sub(moved, q), dist = V.len(dv), depth = r + margin - dist;
+    if (depth <= 0) continue;
+    // (out along the capsule's own normal with the sideways part taken off and a lean to the back and up: a cloak
+    // slides down a back and over a calf, it does not part round a thigh)
+    let n = dist > 1e-5 ? V.mul(dv, 1 / dist) : K.nb;
+    n = V.sub(n, V.mul(K.sx, V.dot(n, K.sx) * 0.85)); n = V.add(n, V.add(V.mul(K.nb, 0.35), [0, 0.1, 0]));
+    n = V.norm(n);
+    // (softly at first touch, so a link grazing a limb does not twitch)
+    moved = V.add(moved, V.mul(n, depth * smooth(depth / (0.02 * K.H)) * 1.15));
+  }
+  return moved;
+}
+function cloak(B, p, c, ch) {
+  const K = cloakColliders(B, p), H = p.h, side = ch[0].includes('_R') ? -1 : 1, floor = 0.012 * H;
+  for (let i = 0; i < ch.length; i++) {
+    if (!B.rest[ch[i]]) break;
+    const n = ch[i], r = B.rest[n], restDir = V.norm(V.sub(r.b.tail, r.b.head)), f = (i + 1) / ch.length;
+    const par = B.world(r.parent), along = Q.rot(par.q, restDir), hp = B.headAt(n), L = V.len(V.sub(r.b.tail, r.b.head));
+    const sway = Math.sin(TAU * (c.t * 0.37 + i * 0.13 + side * 0.06)) * 0.05 * c.idle * f;
+    let dir = V.add(V.lerp([0, -1, 0], along, i === 0 ? 0.3 : 0.45), V.mul(c.stream, 0.6 + 0.6 * f));
+    dir = V.add(dir, V.add(V.mul(K.sx, sway), V.mul(K.nb, sway * 0.4)));
+    if (c.lag) dir = V.add(dir, V.mul(c.lag, 0.5 + 0.5 * f));
+    dir = V.norm(dir);
+    // [fig12] (31 Dec: in the run the cloak "lifts and swings to the bow side as a lifted flap"; from the game's camera it
+    // stood up beside her head) In a run or a walk the link goes back from straight down by no more than CLOAK_RUN's
+    // angle for its place down the chain, at the run's full stream: each link took its parent's line and the stream on
+    // top of it, so the stream added up link by link and the hem stood out level behind her shoulders. The angle comes
+    // and goes with the stride a beat late (c.flap), so the sheet rides the run's rhythm instead of standing still in the
+    // air. (Below about 35 deg a hem behind her never shows above her shoulders from the game's camera.)
+    const sh = Math.hypot(c.stream[0], c.stream[2]);
+    if (sh > 0.05) {
+      const lim = (CLOAK_RUN.a0 + CLOAK_RUN.a1 * f + CLOAK_RUN.flap * f * (c.flap || 0)) * D, ang = Math.acos(clamp(-dir[1], -1, 1));
+      if (ang > lim) {
+        let hz = [dir[0], 0, dir[2]]; hz = V.len(hz) > 1e-4 ? V.norm(hz) : V.norm([c.stream[0], 0, c.stream[2]]);
+        dir = V.add(V.mul(hz, Math.sin(lim)), [0, -Math.cos(lim), 0]);
+      }
+    }
+    // the body in the way: the link's middle and its end, twice over
+    for (let it = 0; it < 2; it++) for (const k of [0.5, 1]) {
+      const pt = V.add(hp, V.mul(dir, L * k)), q = cloakPush(K, pt, CLOAK_R.margin * H);
+      if (q !== pt) dir = V.norm(V.sub(q, hp));
+    }
+    // the ground: a link that would end under it lies on it instead, pointing where it was going, or back from her
+    if (hp[1] + dir[1] * L < floor) {
+      const y = clamp((floor - hp[1]) / L, -1, 1); let flat = [dir[0], 0, dir[2]];
+      flat = V.add(flat, V.mul(K.nb, 0.3 + (V.len(flat) < 0.2 ? 1 : 0)));
+      flat = V.len(flat) > 1e-6 ? V.norm(flat) : K.nb;
+      dir = V.add(V.mul(flat, Math.sqrt(1 - y * y)), [0, y, 0]);
+    }
+    B.setW(n, Q.mul(Q.fromTo(along, dir), par.q));
+  }
+}
 function cloth(B, p, c) {
   for (const ch of CHAINS) {
     if (!B.rest[ch[0]]) continue;
     const kind = ch[0].replace(/_.*/, ''), body = CLOTH_BODY[kind] || 0;
+    if (kind === 'cloak') { cloak(B, p, c, ch); continue; }
     for (let i = 0; i < ch.length; i++) {
       if (!B.rest[ch[i]]) break;
       const n = ch[i], r = B.rest[n], restDir = V.norm(V.sub(r.b.tail, r.b.head)), f = (i + 1) / ch.length;
@@ -1114,11 +1207,15 @@ function cloth(B, p, c) {
     }
   }
 }
-// what the cloth sees of the clip: the stream of air in a run, the swing of a pendulum, idle sway
+// what the cloth sees of the clip: the stream of air in a run, the swing of a pendulum, idle sway. ([archer8] the run's
+// stream about 45 deg back, was nearly level: seen from the game's high camera a cloak streaming out level stood up
+// beside the head like wings and widened the shoulders; the owner, 30 Dec: "the cape makes the archer's shoulders
+// look very large")
 function clothCtx(B, G, t, kind) {
   const C = B.world('chest');
-  if (G && G.kind === 'run') { const b = bounce(G, null, 0.15); return { t, idle: 0.3, stream: V.add(Q.rot(Q.y(0), [0, 0.25 + 0.1 * b, -1.25]), [0, 0, 0]), swing: [0, 0, -0.25 + 0.2 * Math.cos(TAU * G.ph * 2)] }; }
-  if (G) return { t, idle: 0.6, stream: [0, 0, -0.25], swing: [0, 0, 0.12 * Math.cos(TAU * (G.ph * 2 - 0.25))] };
+  // (flap: the stride's lift of the cloth, a beat after the body's own: up as she comes down onto a foot)
+  if (G && G.kind === 'run') { const b = bounce(G, null, 0.15); return { t, idle: 0.3, stream: [0, 0.1 + 0.05 * b, -0.75], flap: bounce(G, null, 0.3), swing: [0, 0, -0.25 + 0.2 * Math.cos(TAU * G.ph * 2)] }; }
+  if (G) return { t, idle: 0.6, stream: [0, 0, -0.25], flap: bounce(G, null, 0.3), swing: [0, 0, 0.12 * Math.cos(TAU * (G.ph * 2 - 0.25))] };
   return { t, idle: kind === 'whip' ? 3 : 1, stream: kind === 'whip' ? [0.2 * Math.sin(t * 9), 0.3, -0.6] : [0, 0, -0.02], swing: [0.03 * Math.sin(t * 1.3), 0, 0.03 * Math.cos(t * 0.9)] };
 }
 
@@ -1633,12 +1730,11 @@ function proneAim(B, p, k = 0, br = 0, u = 0) {
 }
 
 // [court6] ---------------------------------------------------------------- the Court's hunters crouch and scan
-// (30 Dec, the owner: the Archer and the Veilblade, standing still, now and then crouch and look round to the sides;
+// (30 Dec, the owner: the Veilblade (and then the Archer: hers is BOW's own since 30 Dec), standing still, now and then crouch and look round to the sides;
 // smooth, weighted, the feet planted.) Per action set and idle take: u0..u1 the share of the loop it fills; kneel 1:
 // down on the right knee (the right foot taken back as she sinks, lifted, never slid), 0: a low half-crouch on both
 // feet, the right heel up, depth (of H) how far the hips go down; side the first look's side
 const CROUCH_PLAN = {
-  bow: [{ u0: 0.08, u1: 0.5, kneel: 0, depth: 0.17, side: 1 }, { u0: 0.3, u1: 0.95, kneel: 1, side: -1 }, { u0: 0.12, u1: 0.74, kneel: 0, depth: 0.21, side: -1 }],
   blades: [{ u0: 0.06, u1: 0.56, kneel: 1, side: 1 }, { u0: 0.42, u1: 0.98, kneel: 0, depth: 0.25, side: -1 }, { u0: 0.52, u1: 0.98, kneel: 1, side: -1 }],
 };
 // where in a crouch the loop's u is: k (0 standing .. 1 down), look (-1..1, + to her left) and lookP (radians: a little
@@ -1687,40 +1783,113 @@ function hunterCrouch(B, p, st, sh, k, c) {
   return { base, pelQ };
 }
 // ---------------------------------------------------------------- Briar Archer: the bow
-// Ready: side-on to the mark at full draw, the string hand anchored at the corner of the mouth, the bow arm straight
-// and steady. attack (cd 0.95, the loose at phase 0, the sheet's timing): the string snaps forward and the drawing hand
-// flies back past the ear, the bow hand rolls with the follow-through; 0.05-0.30 the right hand goes back over the
-// shoulder to the quiver; 0.30-0.50 brings an arrow down and nocks it; 0.50-0.80 raises the bow and draws to the
-// cheek; held to the end (the ready frame). Idle ([court6] 30 Dec): the bow level at the trail in the left hand; once
-// a loop a hunter's crouch and a slow look to each side (crouchScan); in the long take she also checks and plucks the
-// string. Runs light, the bow low, the right arm swinging.
-// (26 Dec: a wide, low draw, the knees bent and the weight forward over the front foot: a sniper's stance, not a
-// bowman's at the butts)
-const BOW_STANCE = { L: [0.075, 0.13, 0.5], R: [-0.1, -0.12, 1.4], shift: 0.18, yaw: -62 * D, crouch: 0.055 };
-function bowBody(B, p, k = 0, br = 0, draw = 1) {
-  stand(B, p, stanceCfg(p, BOW_STANCE));
-  B.set('spine', Q.mul(Q.y(-8 * D), Q.mul(Q.x(7 * D), Q.z(-3 * D))));
-  B.set('chest', Q.mul(Q.y(-10 * D - k * 3 * D), Q.mul(Q.x(-1 * D - br * 0.8 * D), Q.z(-4 * D))));
-  clav(B, 'L', -3 * D * draw, 4 * D); clav(B, 'R', 4 * D * draw, -8 * D * draw);
+// [archer8] (30 Dec, the owner's notes 113 and 146: "a more hunter crouching down to look around look so lower crouch,
+// keeping tho bow horisontally. another idle animation could be something like a test draw into the ground without
+// firing"; "archer's stance when firing does not look good, the way she's standing is strange")
+// The shot is archery form as it is taught: side-on to the mark, the feet a shoulder's width apart on the line to it,
+// the front foot's toes turned a little toward it, knees soft, the spine upright; the bow arm straight out with its
+// shoulder low; the string drawn to an anchor at the corner of the jaw, the drawing elbow high and in line behind the
+// arrow, the head turned over the bow shoulder to the mark. On the loose the fingers let go, the hand runs back along
+// the jaw and the bow, held loose, tips forward; she holds the follow-through a beat before she reaches for the next
+// arrow. Standing still she is a hunter stalking: down in a low crouch on the balls of her feet, the left foot ahead,
+// the bow flat across her knees with an arrow on the string, scanning slowly to each side; now and then (two takes in
+// three) she angles the bow at the ground before her, draws partway, holds, and lets the string back without loosing.
+// She runs light, the bow carried forward in the left hand, the right arm swinging free.
+//
+// The shot's timeline, in the attack's phase (the strike window is the whole loop, so the baked clip's phase is this
+// one): the loose at LOOSE (the clip's hit: actors.js lays it on the simulation's shot), the follow-through held to
+// FOLLOW, the hand back over the shoulder at the quiver by QUIVER, the arrow out by OUT and on the string by NOCK; at
+// SET the string hooked and the bow coming up (the wind-up starts here: archer.js meta.windSeg, and it is held between
+// shots); drawn to the anchor by ANCHOR and held there into the loose. The wind-up, SET round to LOOSE, is 0.30 s of the
+// 0.95 s loop, the simulation's pre is 0.2 s: played at 1.5x, inside actors.js WIND_RATE.
+export const BOW_T = { loose: 0.06, follow: 0.17, quiver: 0.34, out: 0.45, nock: 0.64, set: 0.74, anchor: 0.96 };
+// [archer9] the quiver on her back, in the pack bone's frame (archer.js builds it from this), and the arrow: lengths
+// times the prop scale. The arrow stands in it point down, its fletched end `out` above the mouth among the others
+// ([archer10] a short quiver, its mouth a hand lower at the nape, the arrows standing half out of it, their fletching
+// over her shoulder: with her arm's reach (the mouth above the shoulder) the hand cannot carry the fletching much more
+// than 0.2 from the mouth; in the long quiver, out 0.09, the whole 0.4 of the arrow had to come up through it, and the
+// pull threw the arm overhead)
+export const BOW_QUIVER = { pos: [-0.026, -0.069, -0.034], rot: [0.3, 0, 0.45], len: 0.2, arrow: 0.4, out: 0.2 };
+// the shooting stance (the mark straight ahead at +z; feet [x, z] in H and the toes' turn as stand() takes it, the
+// knees' direction, the pelvis's turn): side-on, the shoulders' line on the mark
+const BOW_FEET = { L: [0.05, 0.1, -64 * D], R: [-0.03, -0.105, 98 * D], kneeL: -78 * D, kneeR: -102 * D, crouch: 0.02, shift: 0.08, yaw: -74 * D };
+// the stalking crouch (facing ahead): the left foot forward, the right back on its ball, the hips down by DEPTH (of H)
+// and tipped forward over the thighs
+const CROUCH = { L: [0.05, 0.1, 0.18], R: [-0.07, -0.095, 0.42], kneeL: 0.1, kneeR: -0.22, depth: 0.235, pitch: 15 * D, yaw: -14 * D, heelR: 0.75 };
+function feetStand(B, p, f, extra = {}) {
+  const H = p.h;
+  const r = stand(B, p, { L: [f.L[0] * H, f.L[1] * H, f.L[2]], R: [f.R[0] * H, f.R[1] * H, f.R[2]], shift: f.shift || 0, crouch: (f.crouch || 0) * H, pelYaw: f.yaw || 0, pelPitch: f.pitch || 0, ...extra });
+  // (the knees over the toes: stand()'s own poles assume toes turned out a little, not side-on)
+  for (const [S] of SIDES) legIK(B, S, r.feet[S].ankle, r.feet[S].q, r.feet[S].toe, legPole(p, Q.y(S === 'L' ? f.kneeL : f.kneeR)));
+  return r;
 }
-// the bow hand's grip, at arm's length toward the mark (raise 0 down by the side .. 1 up on the line of fire)
+// [archer9] (30 Dec, the owner: "the firing animation would benefit from some more body movement. it's basically
+// entirely rigid now") The body at the shot, as one action through the whole of her. m: dr the draw (0..1: the hips and
+// shoulders turning the last of the way side-on, the chest opening, the drawing shoulder blade squeezed back, the knees
+// straightening as the weight settles on both feet), br the breath (held full at the anchor), k the loose's kick (the
+// torso easing toward the mark as the string goes, the bow shoulder pushing), ease the slack after it (the knees soften,
+// the hips come a little open, the weight back on the rear foot while she reaches for the next arrow), sway a slow drift
+function bowBody(B, p, m) {
+  const { dr = 1, br = 0, k = 0, ease = 0, sway = 0, reach = 0 } = m;
+  // ([archer10] the legs take part: the knees give a little with the loose and soften while she reaches, straightening
+  // under the draw; the weight goes onto the front foot with the shot and back onto the rear one for the next arrow.
+  // At a third of this the legs stood like posts)
+  feetStand(B, p, { ...BOW_FEET, yaw: BOW_FEET.yaw + (9 * ease - 2 * dr + 2.5 * k) * D, crouch: BOW_FEET.crouch + 0.034 * ease - 0.014 * dr + 0.022 * k, shift: BOW_FEET.shift - 0.2 * ease + 0.07 * dr + 0.16 * k + 0.05 * sway });
+  // (the shoulders turned onto the line, the spine upright and a little back from the bow at the full draw, forward
+  // with the loose)
+  B.set('spine', Q.mul(Q.y((-7 + 3 * ease - 2 * dr) * D), Q.mul(Q.x((1 + 2.5 * ease - 1.5 * dr) * D), Q.z((-1.5 + 2.2 * dr - 3 * k + 1.2 * ease + sway) * D))));
+  B.set('chest', Q.mul(Q.y((-8 + 5 * ease - 5 * dr + 2.5 * k) * D), Q.mul(Q.x((-2 - 2.2 * br + 3 * ease - 1.5 * dr + 1.5 * k) * D), Q.z((-1 + 1.8 * dr - 2.5 * k) * D))));
+  // the bow shoulder held down and pushed at the mark; the drawing shoulder down and its blade pulled back toward the
+  // spine as the draw comes, let go with the string
+  clav(B, 'L', (-4 + 2 * ease - 1.5 * br) * D, (2 + 5 * k) * D); clav(B, 'R', (3 * dr + 3 * ease + 9 * reach) * D, (4 * ease - 13 * dr - 6 * reach) * D);
+}
+// the bow hand's grip toward the mark (raise 0: the arm half down before her .. 1: straight out on the line of fire)
 function bowGrip(B, p, raise = 1, roll = 0) {
-  const sh = B.headAt('uarm_L'), d = p.dim, reach = (d.a1 + d.a2) * 0.97 + d.palm * 0.6;
-  const aimDir = V.norm([0.0, 0.02, 1]), lowDir = V.norm([0.25, -1, 0.35]);
-  const dir = V.norm(V.lerp(lowDir, aimDir, smooth(raise)));
-  return { p: V.add(sh, V.mul(dir, reach)), axis: V.norm(V.add(Q.rot(Q.z(-roll), [0, 1, 0]), V.mul(dir, -0.15))) };
+  const sh = B.headAt('uarm_L'), d = p.dim, reach = (d.a1 + d.a2) * 0.985 + d.palm * 0.75;
+  const aimDir = V.norm([0.0, 0.03, 1]), lowDir = V.norm([-0.05, -0.75, 0.75]);
+  const dir = V.norm(V.lerp(lowDir, aimDir, smooth(raise))), r = reach * lerp(0.84, 1, smooth(raise));
+  // (canted a few degrees, the upper limb to the right, as a hunter holds a long bow)
+  return { p: V.add(sh, V.mul(dir, r)), axis: V.norm(V.add(Q.rot(Q.z(-roll + 6 * D), [0, 1, 0]), V.mul(dir, -0.12))) };
 }
-// the anchor: (26 Dec) a war bow's long draw, the string hand drawn back past the cheek to the ear, so the full draw
-// reads from above as one long line from the bow fist through the elbow
-function bowAnchor(B, p) { return at(B, 'head', [-0.045 * p.h, 0.035 * p.h, 0.005 * p.h]); }
+// the bow arm to its grip: the elbow turned out and back (its point away from the string's path, so the string
+// clears the forearm), the hand behind the handle, the handle in the web of the thumb (BOW_HAND turns the fist
+// about the handle from a hammer's hold, knuckles to the side, to an archer's, the knuckles at a slant)
+// ([archer9] the bow carried flat lies with its upper limb to her right, the bow hand over it palm down, as a
+// right-handed archer cants a bow; it lay the other way, the hand under it palm up and turned 120 deg from rest)
+const FLAT_AX = [-1, 0.05, 0.12];
+const BOW_HAND = -0.55, FLAT_ROLL = 0.5;   // (FLAT_ROLL: the hand's turn about the handle of the bow carried flat)
+function bowArm(B, p, G, k = 1, roll0 = 0, pole0 = null) {
+  const pole = Q.rot(B.world('chest').q, pole0 ? V.lerp(pole0, [0.1, -0.45, -1], k) : [0.1, -0.45, -1]);
+  armIK(B, 'L', G.p, G.axis, pole, { free: false, grip: true, roll: lerp(roll0, BOW_HAND, k) });
+  B.set('prop_L');
+  // [fig11] (31 Dec, the owner: "the bowstring still goes in front of the bow on the tips") the bow turned in the hand
+  // about its own length so that its plane holds the anchor: an archer draws the string straight back in the plane of
+  // the bow. With the hand's slant alone the anchor lay 34 deg out of that plane, so the drawn string ran from each
+  // tip out sideways across the front of the limb and the arrow crossed the bow at a slant. Turned by the anchor (not
+  // the string itself) so the bow keeps its turn through the loose and the reach for the next arrow
+  const Wp = B.world('prop_L'), a = Q.rot(Q.conj(Wp.q), V.sub(bowAnchor(B, p), Wp.p));
+  if (k > 0 && a[1] > 0.05 * p.h) B.set('prop_L', Q.z(k * Math.atan2(-a[0], a[1])));
+}
+// the anchor: the string hand's hook under the corner of the jaw, below the ear, the arrow under the eye (a long bow
+// is drawn to the ear: with the string that far back the drawing elbow can come round behind the arrow's line
+// instead of standing straight up over the shoulder)
+// (the anchor in the head's frame, of H; the drawing elbow's pole in the world: with this figure's short forearm the
+// elbow cannot lie level behind the arrow, the hand being nearer the shoulder than the forearm is long; of the places
+// it can be, this one keeps the upper arm about 37 deg above level and the forearm within 11 deg of the arrow's line.
+// Straight back, as it was asked for, the solver stood the upper arm on end, 64 to 80 deg up)
+export const BOW_FORM = { anchor: [-0.05, -0.008, -0.012], pole: [-0.3, 0.35, -1] };
+function bowAnchor(B, p) { return at(B, 'head', V.mul(BOW_FORM.anchor, p.h)); }
 // The string's nock, and the limbs with it: a bow's limbs store the draw by bending, so the further the string is
-// pulled from its brace the further each limb's tip comes round toward the archer (about 14 deg at the full draw to
-// the ear), and on the loose they spring back with the string
+// pulled from its brace the further each limb's tip comes round toward the archer (about 14 deg at the full draw), and
+// on the loose they spring back with the string
 function setBowString(B, p, pos) {
   if (!B.rest.string) return;
   B.setW('string', B.world('prop_L').q, pos);
   if (!B.rest.limb_T) return;
-  const f = clamp(V.len(V.sub(pos, nockRest(B, p))) / (0.36 * p.h), 0, 1.15), a = 14 * D * f;
+  // ([fig11] a string let go overshoots its brace toward the mark and the limbs with it: the way it went, by the side of
+  // the bow's plane it is on)
+  const d = V.sub(pos, nockRest(B, p)), fwd = Q.rot(Q.conj(B.world('prop_L').q), d)[1] < 0;
+  const f = clamp(V.len(d) / (0.36 * p.h), 0, 1.15) * (fwd ? -1 : 1), a = 14 * D * f;
   B.set('limb_T', Q.x(-a)); B.set('limb_B', Q.x(a));
 }
 // an arrow the clip does not show (the rig's arrow bone is never hidden, only placed: left at rest it stuck out of
@@ -1730,138 +1899,264 @@ function stowArrow(B, p) {
   B.setW('arrow', W.q, V.add(W.p, Q.rot(W.q, pp(p, [0.014, 0.012, -0.13]))));
 }
 function nockRest(B, p) { const W = B.world('prop_L'); return V.add(W.p, Q.rot(W.q, pp(p, BOW_NOCK))); }
+// the nocked arrow: from the string's nock over the bow hand's side of the riser, on the shelf above the hand
+function arrowLine(B, p) {
+  const s = B.world('string'), W = B.world('prop_L'), g = V.add(W.p, Q.rot(W.q, pp(p, [0.011, 0, 0.02])));
+  return { p: s.p, d: V.norm(V.sub(g, s.p)) };
+}
 function arrowAt(B, p, show) {
-  if (!B.rest.arrow) return;
-  const s = B.world('string'), W = B.world('prop_L');
-  if (!show) return;
-  // the arrow lies on the bow hand's side of the riser, on the knuckles at the arrow rest, not through the bow
-  const g = V.add(W.p, Q.rot(W.q, pp(p, [0.013, 0, 0.018])));
-  const dir = V.norm(V.sub(g, s.p));
-  B.setW('arrow', Q.fromTo([0, 0, 1], dir), s.p);
+  if (!B.rest.arrow || !show) return;
+  const A = arrowLine(B, p);
+  B.setW('arrow', Q.fromTo([0, 0, 1], A.d), A.p);
+}
+// [archer9] (30 Dec, the owner: "hands do very unreal contortions to fire the bow") The string hand. A hand hooks a
+// string with its fingers across it, its thumb along it: the thumb toward the bow's upper limb (up at the shot, to
+// her left over the flat-held bow of the crouch), the back of the hand flat and in line with the forearm, which lies
+// behind the arrow. It was set thumb down whatever the bow's lie, the forearm and wrist turned 170 deg between them
+// to get there. The string sits in the fingers' hook, HOOK from the palm's centre (the hand's frame, for the right
+// hand), not in the fist. `axis` overrides the thumb's line (the reach to the quiver).
+const HOOK = [0.012, -0.02, 0], HAND_TWIST = 62 * D;
+function stringHand(B, p, hook, pole, o = {}) {
+  const want = o.axis || Q.rot(B.world('prop_L').q, [0, 0, 1]);
+  let g = hook, axis = want;
+  for (let it = 0; it < 3; it++) {
+    armIK(B, 'R', g, axis, pole, { grip: true, free: false });
+    // The forearm turns the hand only so far (about 85 deg each way from where the thumb lies with the arm simply
+    // bent). The thumb's line is the string's as far as that allows and no further: asked for more (the string hand
+    // over a bow held flat, the reach back to the quiver) the wrist would be wrung round, which is what a contortion is
+    const e = B.world('farm_R').p, w = B.world('hand_R').p, f = V.norm(V.sub(w, e)), r = restAxis(B);
+    const a = V.sub(want, V.mul(f, V.dot(want, f)));
+    if (V.len(a) > 0.05) {
+      let th = Math.atan2(V.dot(V.cross(r, V.norm(a)), f), V.dot(r, V.norm(a)));
+      // (a sine of the asked turn: all of a small one, at most HAND_TWIST, and none of one that asks for the hand
+      // turned right over, so it never jumps from one side to the other as the bow comes round)
+      const tc = HAND_TWIST * Math.sin(th);
+      axis = Q.rot(Q.axis(f, tc), r);
+    } else axis = r;
+    g = V.sub(hook, Q.rot(B.world('hand_R').q, V.mul(HOOK, p.h)));
+  }
+  armIK(B, 'R', g, axis, pole, { grip: true, free: false });
+  B.set('prop_R');
+  return V.add(B.world('prop_R').p, Q.rot(B.world('hand_R').q, V.mul(HOOK, p.h)));
+}
+// the thumb's line that leaves the forearm untwisted: square to the forearm, in the plane of the bent arm, on the
+// shoulder's side (where the thumb lies when a hanging arm bends at the elbow)
+function restAxis(B) {
+  const sh = B.world('uarm_R').p, e = B.world('farm_R').p, w = B.world('hand_R').p, f = V.norm(V.sub(w, e)), v = V.sub(sh, e), t = V.sub(v, V.mul(f, V.dot(v, f)));
+  return V.len(t) > 1e-4 ? V.norm(t) : Q.rot(B.world('chest').q, [0, 0, 1]);
+}
+// the drawing arm to a point on the string (the idle's hold and test draw, the first draw)
+function drawArm(B, p, pt, pole) { return stringHand(B, p, pt, pole); }
+// the elbow's pole at the draw: behind her along the arrow and up, so the elbow sits high and behind the arrow's line
+const DRAW_POLE = BOW_FORM.pole;
+// a point through keys [[u, v] ...] without a stop at each (Catmull-Rom): the hand's way to the quiver and round to
+// the string is one sweep, not five moves
+function sweepKeys(u, list) {
+  let i = 0; while (i < list.length - 2 && u > list[i + 1][0]) i++;
+  const a = list[Math.max(0, i - 1)][1], b = list[i][1], c = list[i + 1][1], d = list[Math.min(list.length - 1, i + 2)][1], t = clamp((u - list[i][0]) / (list[i + 1][0] - list[i][0]));
+  return b.map((_, j) => 0.5 * (2 * b[j] + (c[j] - a[j]) * t + (2 * a[j] - 5 * b[j] + 4 * c[j] - d[j]) * t * t + (3 * b[j] - a[j] - 3 * c[j] + d[j]) * t * t * t));
+}
+// one moment of the shot: u the attack's phase (BOW_T), t seconds for the small motion of a held aim
+function bowShot(B, p, u, t, hold = 0) {
+  const H = p.h, T = BOW_T, PS = propScale(p), since = u >= T.loose ? (u - T.loose) * p.cd : 9, k = hold ? 0 : kick(since, 0.02, 0.16);
+  // how far the string is drawn, how high the bow is held
+  const draw = hold || u < T.loose ? 1 : u < T.set ? 0 : smoother((u - T.set) / (T.anchor - T.set));
+  const raise = hold ? 1 : keys(u, [[0, 1], [T.follow, 1], [T.quiver, 0.7], [T.nock, 0.62], [T.set, 0.74], [T.anchor, 1], [1, 1]]);
+  // the slack between the follow-through and the next draw, the breath (let go with the string, drawn with it)
+  const ease = hold ? 0 : win(u, T.follow - 0.05, T.quiver, T.nock, T.anchor - 0.06);
+  const br = hold ? 0.75 + 0.25 * breath(t) : u < T.loose ? 1 : u < T.set ? 1 - smooth((u - T.loose) / 0.1) : smooth((u - T.set) / (T.anchor - T.set));
+  const sway = hold ? Math.sin(t * 0.9) + 0.4 * Math.sin(t * 2.1 + 1) : 0;
+  // (reach: the right shoulder lifted and drawn back toward the quiver while the hand is at it, for the pull)
+  const reach = hold ? 0 : win(u, T.follow, T.quiver - 0.02, T.out, T.out + 0.08);
+  bowBody(B, p, { dr: Math.max(draw, hold || u < T.follow ? 1 - smooth((u - T.loose) / (T.follow - T.loose)) * 0.55 : 0), br, k, ease, sway: sway * 0.5, reach });
+  // the head on the mark over the bow shoulder, settled to the string at the anchor; down at the bow and the arrow
+  // while it is nocked; in a long hold a glance along the shaft now and then
+  const nk = hold ? 0.12 * win(t % 4, 1.6, 1.9, 2.5, 2.9) : win(u, T.out + 0.03, T.nock - 0.04, T.nock + 0.03, T.set + 0.06);
+  headLook(B, 20 * D * nk + sway * 0.4 * D, (2 + 17 * nk - 2 * draw) * D, (-5 * (1 - nk) - 3 * draw + 2 * k) * D, 0.45);
+  // the bow arm: on the line through the loose, pushed at the mark as the string goes; the bow, held loose in the
+  // fingers, rocks forward on the shot and is caught as the arm lowers a little for the next arrow
+  const tip = hold ? 0 : win(u, T.loose, T.loose + 0.035, T.follow - 0.02, T.follow + 0.1);
+  const G = bowGrip(B, p, raise);
+  G.axis = V.norm(V.add(G.axis, [0, 0, 0.4 * tip]));
+  G.p = V.add(G.p, [0, 0.004 * H * k, 0.012 * H * k]);
+  if (hold) G.p = V.add(G.p, [0.002 * H * Math.sin(t * 2.3), 0.002 * H * Math.sin(t * 1.9) - 0.002 * H * breath(t), 0]);
+  bowArm(B, p, G, 1);
+  const C = B.world('chest'), anc = bowAnchor(B, p), nock = nockRest(B, p), aim = V.norm(V.sub(G.p, anc));
+  // the quiver's mouth and line (the pack rides the chest), and the next arrow's place in it
+  const qq = Q.mul(C.q, Q.mul(Q.x(BOW_QUIVER.rot[0]), Q.mul(Q.y(BOW_QUIVER.rot[1]), Q.z(BOW_QUIVER.rot[2])))), qa = Q.rot(qq, [0, 1, 0]);
+  const qbase = V.add(B.headAt('pack'), V.add(Q.rot(C.q, BOW_QUIVER.pos), Q.rot(qq, [0.008 * PS, 0, 0.012 * PS])));
+  const slot = V.add(qbase, V.mul(qa, BOW_QUIVER.arrow * PS));   // (the nock of the arrow standing in the quiver)
+  const sh = B.headAt('uarm_R'), reachR = (p.dim.a1 + p.dim.a2) * 0.97;
+  const within = (q) => { const v = V.sub(q, sh), l = V.len(v); return l > reachR ? V.add(sh, V.mul(v, reachR / l)) : q; };
+  // the string hand's way: the loose (the fingers let go and the hand runs back along the jaw under the ear), up and
+  // back over the shoulder to the next arrow's fletched end, up along the quiver's line with it, round in front of
+  // the chest and down onto the string
+  const fly = V.add(V.add(anc, V.mul(aim, -0.085 * H)), Q.rot(C.q, [-0.012 * H, 0.004 * H, 0.012 * H]));
+  // ([archer10] a compact draw from the quiver: the hand over the shoulder to the fletching, the arrow drawn out of the
+  // mouth up and forward along its own line (the hand ends beside the top of her head, the shortest pull that frees the
+  // point), then the hand comes straight down past the cheek to the string while the arrow turns point up and over onto
+  // the line of the shot. The pull went straight up the quiver's line with the arm thrown overhead and the arrow swung
+  // round point down across her chest)
+  const mouth = V.sub(slot, V.mul(qa, BOW_QUIVER.out * PS)), fwd = Q.rot(C.q, [0.25, 0, 1]);
+  // (the hand takes the shaft just under the fletching, grip from the nock, a little to the outside of the quiver: so
+  // the pull that frees the point is the arrow's length less the grip, which her arm can give. Taken just above the
+  // mouth, by the shoulder, the elbow folded shut and the wrist bent back past what it can do, dev/joints3d.mjs)
+  const grip = (BOW_QUIVER.out - 0.12) * PS;
+  const grab = within(V.add(V.add(mouth, V.mul(qa, 0.12 * PS)), Q.rot(C.q, [-0.04 * PS, 0, 0.02 * PS]))), lift = V.norm(V.add(V.mul(qa, 0.6), V.mul(fwd, 0.6)));
+  const pull = within(V.add(mouth, V.mul(lift, BOW_QUIVER.arrow * PS - grip + 0.01 * PS)));
+  const round = V.add(V.lerp(pull, nock, 0.5), Q.rot(C.q, [-0.01 * H, 0.02 * H, 0.05 * H]));
+  let rp, pole, armK = 0;
+  if (hold || u >= T.set || u < T.loose) { rp = V.lerp(nock, anc, draw); pole = DRAW_POLE; }
+  else {
+    rp = sweepKeys(u, [[T.loose, anc], [T.loose + 0.04, fly], [T.follow, V.add(fly, V.mul(aim, -0.01 * H))], [T.quiver, grab], [T.out, pull], [(T.out + T.nock) / 2, round], [T.nock, nock], [T.set, nock]]);
+    // (the elbow from behind the arrow up and forward over the shoulder for the reach, and back)
+    armK = win(u, T.follow - 0.04, T.quiver - 0.05, T.out + 0.04, T.nock);
+    pole = V.norm(V.lerp(DRAW_POLE, Q.rot(C.q, [-0.75, 0.35, -0.2]), armK));
+  }
+  // (reaching back, the thumb lies up the quiver's line and out, as a hand takes an arrow from behind its shoulder;
+  // asked to keep the string's line there, the forearm was wrung round 176 deg)
+  const hook = stringHand(B, p, rp, pole, armK > 0 ? { axis: V.norm(V.lerp(Q.rot(B.world('prop_L').q, [0, 0, 1]), Q.rot(C.q, [0.3, 0.8, -0.5]), armK)) } : {});
+  // (the string taken up by the fingers over a moment as the arrow is nocked, not jumped to them)
+  // ([fig11] the loose: the string springs past its brace toward the mark and back, twice, the limbs with it, a 15 Hz
+  // twang dying in a quarter of a second; drawn, the limbs bend with it, setBowString)
+  const twang = !hold && since < 0.3 ? 0.022 * H * Math.exp(-since / 0.05) * Math.cos(TAU * since / 0.066) : 0;
+  const rest = twang ? V.add(nockRest(B, p), Q.rot(B.world('prop_L').q, [0, -twang, 0])) : nockRest(B, p);
+  setBowString(B, p, hold || u < T.loose ? hook : u >= T.nock ? V.lerp(nockRest(B, p), hook, smooth((u - T.nock) / 0.05)) : rest);
+  // The arrow, accounted for at every moment: on the string from the nock to the loose (the loosed arrow flies from
+  // there: the effects take over at the hit); then it is the next one, standing in the quiver among the others until
+  // the hand closes on its shaft above the mouth; drawn out forward and up over her shoulder; turned point toward the
+  // mark as the hand comes down past her cheek, laid on the bow, and the fingers slide back along it to the nock
+  if (hold || u >= T.nock || u < T.loose) arrowAt(B, p, true);
+  else if (u <= T.quiver) B.setW('arrow', Q.fromTo([0, 0, 1], V.mul(qa, -1)), slot);
+  else {
+    // (while its point is in the quiver it lies on the line from the hand through the mouth; out, it turns point up
+    // a little and toward the mark, and down onto the line of the shot, each step under a right angle so the turn goes
+    // that way round; it never stands on end before her, nor crosses her body point down)
+    const A = arrowLine(B, p), kn = smoother((u - T.out) / (T.nock - T.out)), up = Q.rot(C.q, [0, 1, 0]);
+    const inQ = V.norm(V.sub(mouth, hook)), outD = V.mul(lift, -1);
+    const back = V.norm(V.add(V.add(V.mul(outD, 0.25), V.mul(up, 0.5)), V.mul(A.d, 0.8))), over = V.norm(V.add(V.mul(up, 0.18), A.d));
+    const q = (d) => Q.fromTo([0, 0, 1], d);
+    const qd = u <= T.out ? q(inQ) : kn < 0.25 ? Q.slerp(q(outD), q(back), smooth(kn / 0.25)) : kn < 0.5 ? Q.slerp(q(back), q(over), smooth((kn - 0.25) / 0.25)) : Q.slerp(q(over), q(A.d), smooth((kn - 0.5) / 0.3));
+    // (held by the shaft, grip ahead of the nock; where the arm's reach falls short of the pull the shaft slides up
+    // through the fingers the rest of the way, so that the point is at the mouth as the pull ends; as it turns, the
+    // fingers run back along it to the fletching, and it is laid on the string from there)
+    const ko = smooth((u - T.quiver) / (T.out - T.quiver)), miss = Math.max(0, BOW_QUIVER.arrow * PS - grip - V.len(V.sub(pull, mouth)));
+    const dir = Q.rot(qd, [0, 0, 1]), at0 = V.add(hook, V.mul(dir, -((grip + miss * ko) * (1 - smooth(kn / 0.45)) + 0.03 * PS * smooth(kn / 0.45))));
+    B.setW('arrow', qd, kn > 0.75 ? V.lerp(at0, A.p, smooth((kn - 0.75) / 0.25)) : at0);
+  }
+}
+// The idle takes (12 s each, three whole breaths, so they loop): the scan's schedule of looks (-1 .. 1, + to her left) with uneven holds,
+// and the test draw's window (null: none in that take). Each soldier's loop starts at its own point, so a squad never
+// moves together.
+const STALK = [
+  { look: [[0, 0.1], [0.06, 0.15], [0.12, 0.85], [0.24, 0.8], [0.3, 0.35], [0.36, 0.3], [0.44, -0.75], [0.5, -0.8], [0.56, -0.2], [0.8, -0.15], [0.86, 0.55], [0.94, 0.5], [1, 0.1]], draw: [0.58, 0.8] },
+  { look: [[0, -0.2], [0.07, -0.85], [0.18, -0.9], [0.24, -0.3], [0.33, 0.2], [0.4, 0.95], [0.47, 0.9], [0.52, 0.6], [0.6, 0.65], [0.66, 0], [0.74, -0.55], [0.86, -0.5], [0.93, -0.1], [1, -0.2]], draw: null },
+  { look: [[0, 0.3], [0.03, 0.3], [0.1, 0.0], [0.32, -0.05], [0.4, -0.7], [0.5, -0.75], [0.56, 0.1], [0.62, 0.9], [0.72, 0.85], [0.78, 0.2], [0.9, 0.25], [1, 0.3]], draw: [0.1, 0.32] },
+];
+// the test draw's course in its window x (0..1): w the bow turned down and toward the ground (and the body turned
+// with it), d how far the string comes back (about half a draw), held, eased forward again
+function testDraw(x) {
+  if (x <= 0 || x >= 1) return { w: 0, d: 0 };
+  return { w: win(x, 0, 0.2, 0.82, 1), d: keys(x, [[0, 0], [0.24, 0], [0.42, 0.55], [0.56, 0.58], [0.7, 0.06], [1, 0]]) };
+}
+// [archer8] The first shot from the crouch (the rig's clip 'drawIn', the archer's meta.windSeg.first: actors.js plays it
+// for a wind-up begun while she stood at rest): one movement up out of the crouch into the stance, the bow coming up
+// from across her knees onto the line as she turns side-on, the string drawn as it arrives, anchored at HIT, where
+// the shot's own loop takes over. Its length is set so that the whole of it, quickened to the most actors.js allows
+// (WIND_RATE 1.6), fits the simulation's 0.2 s wind-up: a hunter springing up to shoot.
+export const BOW_IN = { dur: 0.36, hit: 0.9, rise: 0.62, raise: [0.08, 0.7], draw: 0.42 };
+function bowDrawIn(B, p, u) {
+  const H = p.h, I = BOW_IN, kb = smoother(u / I.rise), kr = smoother((u - I.raise[0]) / (I.raise[1] - I.raise[0])), kd = smoother((u - I.draw) / (I.hit - I.draw));
+  const mf = (a, b) => [lerp(a[0], b[0], kb), lerp(a[1], b[1], kb), lerp(a[2], b[2], kb)];
+  // the feet: the left pivots on its ball toward the side-on stance, the right lifted a little as it comes round
+  feetStand(B, p, { L: mf(CROUCH.L, BOW_FEET.L), R: mf(CROUCH.R, BOW_FEET.R), kneeL: lerp(CROUCH.kneeL, BOW_FEET.kneeL, kb), kneeR: lerp(CROUCH.kneeR, BOW_FEET.kneeR, kb),
+    crouch: lerp(CROUCH.depth, BOW_FEET.crouch - 0.012, kb), shift: (BOW_FEET.shift + 0.05) * kb, yaw: lerp(CROUCH.yaw, BOW_FEET.yaw - 2 * D, kb), pitch: CROUCH.pitch * (1 - kb) },
+  { heel: { L: 0, R: CROUCH.heelR * (1 - kb) }, lift: { L: 0, R: 0.9 * Math.sin(PI * kb) } });
+  // (ending in the shot's own body at the full draw, bowBody({ dr: 1, br: 1 }); on the way up the chest leads the hips
+  // a little and the breath is drawn)
+  B.set('spine', Q.slerp(Q.x(12 * D), Q.mul(Q.y(-9 * D), Q.mul(Q.x(-0.5 * D), Q.z(0.7 * D))), kb));
+  B.set('chest', Q.slerp(Q.x(-6 * D), Q.mul(Q.y(-13 * D), Q.mul(Q.x(-5.7 * D), Q.z(0.8 * D))), smooth(u / (I.rise * 0.85))));
+  clav(B, 'L', -5.5 * D * kb, lerp(4, 2, kb) * D); clav(B, 'R', 3 * D * kd, lerp(6, -13, kd) * D);
+  headLook(B, 0, lerp(6, 0, kb) * D, -8 * D * kb, 0.45);
+  // the bow: from across her knees (the idle's hold, where the knee is now) up onto the line of fire
+  const Py = Q.y(lerp(CROUCH.yaw, BOW_FEET.yaw, kb)), kneeL = B.world('shin_L').p;
+  const flat = V.add(kneeL, Q.rot(Q.y(CROUCH.yaw), [-0.03 * H, 0.075 * H, 0.07 * H])), flatAx = Q.rot(Q.y(CROUCH.yaw), V.norm(FLAT_AX));
+  const A = bowGrip(B, p, 1);
+  bowArm(B, p, { p: V.lerp(flat, A.p, kr), axis: V.norm(V.lerp(flatAx, A.axis, kr)) }, kr, FLAT_ROLL, [0.6, -0.7, -0.4]);
+  const nk = nockRest(B, p), anc = bowAnchor(B, p);
+  const hook = stringHand(B, p, V.lerp(nk, anc, kd), V.norm(V.lerp(Q.rot(B.world('pelvis').q, [-0.8, -0.5, -0.2]), DRAW_POLE, kr)));
+  setBowString(B, p, V.lerp(nk, hook, smooth(kd / 0.06)));
+  arrowAt(B, p, true);
 }
 const BOW = {
-  strike: [-0.05, 0.8],
-  ready(B, p, u, t) {
-    const br = breath(t);
-    bowBody(B, p, 0, br);
-    headLook(B, 0, 2 * D, -6 * D, 0.5);
-    const G = bowGrip(B, p, 1);
-    armIK(B, 'L', G.p, G.axis, Q.rot(B.world('chest').q, [0.3, -1, -0.6]));
-    const anc = bowAnchor(B, p);
-    // (solved as the attack's draw ends, grip and elbow alike, so the held draw and the drawn arrow are one pose)
-    armIK(B, 'R', anc, Q.rot(B.world('chest').q, [0, -1, 0]), Q.rot(B.world('chest').q, [-1, 0.2, -0.6]), { grip: true, free: false });
-    B.set('prop_L'); B.set('prop_R');
-    setBowString(B, p, at(B, 'prop_R', [0, 0, 0]));
+  strike: [0, 1],
+  clips: { drawIn(B, p, u) { bowDrawIn(B, p, u); } },
+  ev: BOW_T.loose,
+  clipInfo: { idle: { dur: 12, loop: true, variants: 3 }, drawIn: { dur: BOW_IN.dur, loop: false, ev: BOW_IN.hit } },
+  ready(B, p, u, t) { bowShot(B, p, 0, t, 1); },
+  // the cloak answers the shot a beat late: it swings on after the loose's jolt toward the mark and settles; on the
+  // rise out of the crouch it hangs back below her
+  clothLag(n, u, p) {
+    if (n === 'attack') { const ts = (u - BOW_T.loose) * p.cd - 0.07; return ts > 0 ? [0, 0, 0.16 * Math.exp(-ts / 0.22) * Math.sin(TAU * ts / 0.46)] : null; }
+    if (n === 'drawIn') return [0, 0, -0.14 * Math.sin(PI * clamp(u / BOW_IN.hit))];
+    return null;
+  },
+  attack(B, p, u) { bowShot(B, p, u, 0, 0); },
+  idle(B, p, u, t, v) {
+    const H = p.h, S = STALK[v % 3], br = breath(t), dr = drift(u, v + 23);
+    const td = S.draw ? testDraw((u - S.draw[0]) / (S.draw[1] - S.draw[0])) : { w: 0, d: 0 }, w = td.w;
+    // the scan: the head leads, the chest and spine follow less; the weight drifts toward the side she looks to
+    const lk = loopKeys(u, S.look) * (1 - w), sh = 0.25 * lk + 0.08 * dr;
+    // (down a little deeper and up again with the breath and the drift, never still)
+    feetStand(B, p, { ...CROUCH, depth: undefined, crouch: CROUCH.depth - 0.006 * br - 0.008 * dr - 0.05 * w, shift: sh, yaw: CROUCH.yaw - 24 * D * w, pitch: CROUCH.pitch - 4 * D * w }, { heel: { L: 0, R: CROUCH.heelR } });
+    torso(B, Q.mul(Q.y(lk * 9 * D - 10 * D * w), Q.mul(Q.z(-sh * 3 * D), Q.x(12 * D + dr * 1.2 * D))), Q.mul(Q.y(lk * 14 * D - 16 * D * w), Q.mul(Q.x(-6 * D - br * 1.5 * D - 4 * D * w), Q.z(sh * 1.5 * D))));
+    clav(B, 'L', br * 1.2 * D, 4 * D); clav(B, 'R', br * 1.2 * D, 6 * D - 8 * D * td.d);
+    // the head: the look (a little down on the far sides, the eyes on the ground ahead between), or on the arrow's
+    // point at the ground in the test draw
+    headLook(B, lk * 58 * D + -14 * D * w, (6 + 4 * Math.abs(lk)) * D + 14 * D * w + dr * 1.5 * D, -lk * 4 * D, 0.45);
+    // The bow flat across the front of her knees in the left hand, the upper limb to her left and a little forward,
+    // the string toward her with the arrow on it, its point ahead; in the test draw turned down at the ground ahead and
+    // canted upright, as if to shoot there
+    const P = B.world('pelvis'), Py = Q.y(CROUCH.yaw - 24 * D * w), kneeL = B.world('shin_L').p;
+    const flat = V.add(kneeL, Q.rot(Py, [-0.03 * H, 0.075 * H + 0.004 * H * dr, 0.07 * H]));
+    const flatAx = Q.rot(Py, V.norm(FLAT_AX));
+    const sL = B.headAt('uarm_L'), gnd = V.add([0, 0, 0], Q.rot(Py, [0.05 * H, 0, 0.75 * H]));
+    const dDir = V.norm(V.sub(gnd, sL)), reach = (p.dim.a1 + p.dim.a2) * 0.9;
+    // (canted well over, as a crouching archer holds a long bow: upright, its lower tip went into the ground by her
+    // foot; to her left, the side the upper limb lies to in the flat carry, so the bow turns the short way)
+    const upP = V.norm(V.sub([0, 1, 0], V.mul(dDir, V.dot([0, 1, 0], dDir)))), rgt = V.norm(V.cross(dDir, [0, 1, 0]));
+    const downP = V.add(sL, V.mul(dDir, reach)), downAx = V.norm(V.add(upP, V.mul(rgt, 0.75)));
+    const G = { p: V.lerp(flat, downP, smooth(w)), axis: V.norm(V.lerp(flatAx, downAx, smooth(w))) };
+    // (neither tip below the ground: the hand rises as much as it must)
+    const tipL = V.len(pp(p, [0, 0.013, 0.352])), low = Math.min(G.p[1] + G.axis[1] * tipL, G.p[1] - G.axis[1] * tipL) - 0.006 * H;
+    if (low < 0) G.p = V.add(G.p, [0, -low, 0]);
+    bowArm(B, p, G, w, FLAT_ROLL, [0.6, -0.7, -0.4]);
+    // the right hand on the string at the nock, ready to draw; in the test draw it draws partway toward the jaw
+    const nk = nockRest(B, p), anc = bowAnchor(B, p);
+    const hook = drawArm(B, p, V.lerp(nk, anc, td.d), V.norm(V.lerp(Q.rot(P.q, [-0.8, -0.5, -0.2]), DRAW_POLE, w)));
+    setBowString(B, p, V.lerp(nk, hook, smooth(td.d / 0.06)));
     arrowAt(B, p, true);
   },
-  attack(B, p, u, t) {
-    const H = p.h, k = kick(t, 0.02, 0.1);
-    const draw = keys(u, [[0, 1], [0.03, 0], [0.5, 0], [0.8, 1], [1, 1]]), raise = keys(u, [[0, 1], [0.12, 1], [0.32, 0.78], [0.5, 0.84], [0.7, 1], [1, 1]]);
-    bowBody(B, p, k, 0, draw);
-    headLook(B, 0, 2 * D, -6 * D * draw, 0.5);
-    // the bow arm holds the aim through the loose (follow-through), the bow kicking forward in the open hand, then
-    // lowers while she takes the next arrow
-    const G = bowGrip(B, p, raise, k * 12 * D);
-    G.axis = V.norm(V.add(G.axis, V.mul(Q.rot(B.world('chest').q, [0, 0, 1]), k * 0.35)));
-    armIK(B, 'L', G.p, G.axis, Q.rot(B.world('chest').q, [0.3, -1, -0.6]));
-    B.set('prop_L');
-    const C = B.world('chest'), anc = bowAnchor(B, p), nock = nockRest(B, p), aim = V.norm(V.sub(G.p, anc));
-    // the loose: the string hand flies straight back off the cheek along the arrow's line, a little out from the face
-    const fly = V.add(V.add(anc, V.mul(aim, -0.09 * H)), Q.rot(C.q, [-0.035 * H, 0.005 * H, 0]));
-    const quiver = at(B, 'chest', [-0.07 * H, 0.27 * H, -0.09 * H]), out = at(B, 'chest', [-0.08 * H, 0.3 * H, -0.03 * H]);
-    const R = path(u, [[0, anc, Q.rot(C.q, [0, -1, 0])], [0.05, fly, Q.rot(C.q, [0, -1, 0])], [0.12, fly, Q.rot(C.q, [0, -1, 0])],
-      // (and through backward on the way up to the quiver, the fingers reaching behind her: from palm-down to palm-up
-      // straight the hand's axis passed through nothing and the wrist snapped over by more than 100 degrees)
-      [0.19, V.lerp(fly, quiver, 0.5), Q.rot(C.q, [0, 0, -1])], [0.26, quiver, [0, 1, 0]],
-      // (turned through forward on the way: from thumb-up to thumb-down straight would pass through no axis at all, and
-      // the hand flipped there)
-      [0.32, out, [0, 1, 0]], [0.39, V.lerp(out, nock, 0.5), Q.rot(C.q, [0.2, 0, 1])], [0.46, nock, Q.rot(C.q, [0, -1, 0])], [0.52, nock, Q.rot(C.q, [0, -1, 0])], [0.8, anc, Q.rot(C.q, [0, -1, 0])], [1, anc, Q.rot(C.q, [0, -1, 0])]]);
-    // while drawing, the hand stays on the line from the bow to the anchor
-    let rp = R.p;
-    if (u >= 0.52 && u <= 0.8) { const nk = nockRest(B, p); rp = V.lerp(nk, anc, smoother((u - 0.52) / 0.28)); }
-    // (free: false: after the loose the elbow flipped from below the arm to above it as the hand flew back)
-    armIK(B, 'R', rp, R.a, Q.rot(C.q, [-1, 0.2, -0.6]), { grip: true, free: false });
-    B.set('prop_R');
-    setBowString(B, p, u >= 0.5 ? at(B, 'prop_R', [0, 0, 0]) : nockRest(B, p));
-    // the arrow: on the string from the nock until the loose; in the hand from the quiver, its point trailing down into
-    // the quiver as it comes out, then swung forward to lie toward the bow as it is nocked
-    if (u >= 0.46 || u < 0.001) arrowAt(B, p, true);
-    else if (u > 0.26) {
-      const hp = at(B, 'prop_R', [0, 0, 0]), down = V.norm(V.sub(quiver, out)), fwd = V.norm(V.sub(G.p, nock));
-      const dir = V.norm(V.lerp(down, fwd, smoother((u - 0.3) / 0.15)));
-      B.setW('arrow', Q.fromTo([0, 0, 1], dir), hp);
-    }
-  },
-  idle(B, p, u, t, v) {
-    const H = p.h, plan = idlePlan(v, p.fey), br = breath(t), dr = drift(u, v + 23);
-    // [court6] (30 Dec, the owner: "have the archer hold more horizontally in their normal state. have them croutch and
-    // look around to the sides occasionally when standing still") once a loop (every 8 to 12 s; each soldier's loop
-    // starts at its own point, so a squad never sinks together) she goes down into a hunter's crouch, looks slowly to
-    // one side and the other, and rises; the rest of the loop she stands at ease with the bow at the trail
-    const cs = crouchScan(u, CROUCH_PLAN.bow[v % 3]), k = cs.k;
-    const sh = loopKeys(u, plan.shift) * (1 - smooth(k * 2));
-    const ST = { L: [0.095 * H, 0.03 * H, 0.25], R: [-0.09 * H, -0.01 * H, 0.35] };
-    hunterCrouch(B, p, ST, sh, k, cs);
-    const gw = v === 0 ? win(u, plan.gesture[0], plan.gesture[0] + 0.03 * plan.r, plan.gesture[1] - 0.03 * plan.r, plan.gesture[1]) : 0;
-    // the trunk leans over the thighs as the hips sink (the weight kept over the feet), and turns with the look
-    const lk = cs.look;
-    torso(B, Q.mul(Q.y(lk * 12 * D), Q.mul(Q.z(sh * 2.5 * D), Q.x(dr * D + k * (cs.kneel ? 8 : 16) * D))), Q.mul(Q.y(lk * 16 * D), Q.mul(Q.x(-2 * D - br * 1.5 * D + k * 6 * D), Q.z(-sh * 1.5 * D))));
-    clav(B, 'L', br * 1.5 * D); clav(B, 'R', br * 1.5 * D);
-    // The gesture (take 0 only, after the crouch): she lifts the bow before her and checks the string, running her
-    // fingers down it from the upper tip to the lower while she looks it over, and plucks it at the end
-    const g0 = plan.gesture[0], g1 = plan.gesture[1], span = g1 - g0;
-    const r0 = g0 + 0.3 * span, r1 = g1 - 0.06 * plan.r, run = smooth((u - r0) / Math.max(0.03, r1 - r0));
-    headLook(B, loopKeys(u, plan.look) * (1 - gw) * (1 - smooth(k * 3)) + lk * 62 * D - 0.25 * gw, loopKeys(u, plan.lookP) * (1 - smooth(k * 3)) + cs.lookP + gw * (0.3 - 0.12 * run), 0, 0.45);
-    // At the trail (the bow's resting carry): the bow arm hangs nearly straight a little out from the side, the bow
-    // level along her side in the fist, its upper limb ahead and a touch down and in, the string up, the lower limb out
-    // past her hip behind, clear of the legs and the cape. In the crouch it comes forward over the left knee, level (kneeling),
-    // or (the half-crouch, both thighs up, where a level bow her height would reach back into the cape) stands upright
-    // on its lower tip beside the left knee, as a hunter leans on a long bow
-    const C = B.world('chest').q, P0 = B.world('pelvis').q, kneeL = B.world('shin_L').p;
-    const trail = at(B, 'clav_L', [0.175 * H, -0.3 * H, 0.1 * H + dr * 0.006 * H]), trailAx = Q.rot(C, V.norm([-0.2, -0.16, 1]));
-    const upAx = Q.rot(P0, V.norm([0.1, 1, 0.12])), tipL = V.len(pp(p, [0, 0.013, 0.352]));
-    const down = cs.kneel ? V.add(kneeL, Q.rot(P0, [0.01 * H, 0.075 * H, 0.05 * H])) : V.add([kneeL[0], 0.006 * H, kneeL[2]], V.add(Q.rot(P0, [0.07 * H, 0, 0.09 * H]), V.mul(upAx, tipL)));
-    const downAx = cs.kneel ? Q.rot(P0, V.norm([-0.3, -0.05, 1])) : upAx;
-    const kh = smooth(k * 1.15), lift = at(B, 'chest', [0.06 * H, 0.12 * H, 0.27 * H]);
-    // (the upright bow turns up early, before the hand comes down: its foot never swings through the ground)
-    const ka = cs.kneel ? kh : smooth(k * 2.2);
-    // (and for the string check the bow comes up before it turns upright, so its lower limb never sweeps the legs)
-    const G = { p: V.lerp(V.lerp(trail, down, kh), lift, smooth(gw * 1.7)), axis: V.norm(V.lerp(V.lerp(trailAx, downAx, ka), Q.rot(C, [-0.15, 1, 0.25]), smooth((gw - 0.35) / 0.65))) };
-    // (neither tip below the ground: as the bow turns upright the hand rises enough to keep its foot on the ground)
-    const tipLow = Math.min(V.add(G.p, V.mul(G.axis, tipL))[1], V.add(G.p, V.mul(G.axis, -tipL))[1]) - 0.004 * H;
-    if (tipLow < 0) G.p = V.add(G.p, [0, -tipLow, 0]);
-    // (free: false: the elbow's free swing flipped it over as the bow turned upright)
-    armIK(B, 'L', G.p, G.axis, Q.rot(C, [0.6, -0.6, -0.6]), { free: false });
-    B.set('prop_L');
-    // the right hand: hanging at ease; in the crouch down on the right knee (half-crouch) or resting on the left (kneeling)
-    const pluck = gw ? win(u, g1 - 0.05 * plan.r, g1 - 0.03 * plan.r, g1 - 0.015 * plan.r, g1) : 0;
-    const onStr = gw ? win(u, g0 + 0.15 * span, r0, r1, g1 - 0.05 * plan.r) : 0;
-    const hang0 = at(B, 'clav_R', [-0.11 * H, -0.36 * H, 0.04 * H]), str = at(B, 'prop_L', pp(p, [0, 0.05, lerp(0.14, -0.14, run)]));
-    const rest = cs.kneel ? V.add(kneeL, Q.rot(P0, [-0.045 * H, 0.04 * H, -0.03 * H])) : V.add(B.world('shin_R').p, Q.rot(P0, [0.0, 0.045 * H, 0.01 * H]));
-    let rp = V.lerp(hang0, rest, kh); rp = V.lerp(rp, str, onStr); rp = V.lerp(rp, nockRest(B, p), pluck);
-    armIK(B, 'R', rp, V.norm(V.lerp(V.lerp([0, 0, 1], Q.rot(P0, [0.3, 0, 1]), kh), Q.rot(B.world('prop_L').q, [0, 0, 1]), onStr)), Q.rot(C, [-0.7, -0.6, -0.3]), { free: false });
-    B.set('prop_R');
-    setBowString(B, p, V.add(nockRest(B, p), V.mul([0, 0, -0.01 * H], pluck)));
-  },
   carry(B, p, G) {
-    // (26 Dec) a hunter's lope, low and leaning in, the bow held before her in the left hand with an arrow nocked and
-    // the right hand on the string at the nock, ready to draw: both hands low and forward, steadied against the gait
-    const run = G.kind === 'run' ? 1 : 0, sw = Math.cos(TAU * (G.ph - 0.04)), b = bounce(G, p);
-    gaitTorso(B, p, G, { lean: run * 6 * D, yawK: 0.5 });
-    const C = B.world('chest'), H = p.h;
-    const gp = at(B, 'clav_L', [0.07 * H, -0.27 * H + run * 0.04 * H + b * 0.003 * H, 0.17 * H + sw * 0.015 * H]);
-    armIK(B, 'L', gp, Q.rot(C.q, V.norm([-0.35, 0.55, 0.8])), Q.rot(C.q, [0.6, -0.6, -0.4]));
+    // a light run with the bow in one hand: the bow arm carried forward and bent, steadied against the gait (it moves
+    // only a little), the bow along her left side, upper limb forward and up, the arrow held to the grip; the right
+    // arm swings free; the torso leans into the run and turns against the hips
+    const run = G.kind === 'run' ? 1 : 0, sw = Math.cos(TAU * (G.ph - 0.04)), b = bounce(G, p), H = p.h;
+    gaitTorso(B, p, G, { lean: run * 11 * D, yawK: 0.9 });
+    const C = B.world('chest');
+    const gp = at(B, 'clav_L', [0.09 * H + 0.006 * H * sw, -0.27 * H + run * 0.02 * H + b * 0.004 * H, 0.14 * H + sw * 0.02 * H]);
+    armIK(B, 'L', gp, Q.rot(C.q, V.norm([0.16, 0.9, 1])), Q.rot(C.q, [0.6, -0.7, -0.4]));
     B.set('prop_L');
-    const nk = nockRest(B, p), W = B.world('prop_L');
-    armIK(B, 'R', V.add(nk, Q.rot(W.q, [0, 0.012 * H, 0])), Q.rot(W.q, [0, 0, 1]), Q.rot(C.q, [-0.7, -0.7, -0.2]), { free: false });
+    freeArms(B, p, G, 1.1, { skip: { L: true } });
     B.set('prop_R');
-    setBowString(B, p, nk); arrowAt(B, p, true);
+    setBowString(B, p, nockRest(B, p));
+    stowArrow(B, p);
   },
   events(clip, u) {
     const n = clip.split(':')[0];
-    if (n === 'attack') return { arrow: u >= 0.26 || u < 0.001 ? 1 : 0, draw: keys(u, [[0, 1], [0.03, 0], [0.52, 0], [0.8, 1], [1, 1]]) };
+    if (n === 'attack') return { arrow: u >= BOW_T.quiver || u < BOW_T.loose ? 1 : 0, draw: u < BOW_T.loose ? 1 : u < BOW_T.set ? 0 : smoother((u - BOW_T.set) / (BOW_T.anchor - BOW_T.set)) };
     if (n === 'ready') return { arrow: 1, draw: 1 };
-    return { arrow: 0, draw: 0 };
+    return { arrow: 1, draw: 0 };
   },
   fey: true,
 };
@@ -2583,7 +2878,7 @@ function hitClip(B, p, u, t, set) {
 
 // Deaths, built from key poses on a body that falls under gravity (1 tile = 2.5 m, so g = 3.9 tiles/s^2):
 //  0 crumple: the knees go, he drops onto them, then folds forward onto his front and side;
-//  1 spun: hit high on the right, spun round to the right, a stagger, down onto his front ([court6] 31 Dec: the right
+//  1 spun: hit high on the right, spun round to the right, a stagger, down onto his front ([court6] 30 Dec: the right
 //    hip straight and the left arm flung past the head at the end: flexed, they pointed into the ground under the prone
 //    body and the ground clamp held the whole figure up at a third of its height);
 //  2 stagger: hit in the body, he doubles over and staggers back, the right knee goes to the ground, he kneels a moment
@@ -2825,7 +3120,7 @@ export function pose(clip, phase, p, o = {}) {
     // every bone the clip left alone gets its rest, parents first, so the cloth can see where its parents are
     for (const b of S.bones) if (!B.L[b.name] && b.name !== 'arrow') B.set(b.name);
     if (B.rest.arrow && !B.L.arrow) stowArrow(B, p);
-    cloth(B, p, clothCtx(B, G, t, ck));
+    { const cx = clothCtx(B, G, t, ck); if (set.clothLag) cx.lag = set.clothLag(name, u, p); cloth(B, p, cx); }
     out = snapshot(B);
   }
   applyPose(S, out);

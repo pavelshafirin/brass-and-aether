@@ -6,6 +6,7 @@ import { makeStage, lookFor, cycleLook, cycleAt, startHour, CYCLE_S, patchTree, 
 import { markMoving, smoothCutout, smoothTextures } from './smooth.js';
 import { bakeTex, deferBakes, runBakes } from './bake.js';
 import { makeLand } from './land.js';
+import { makeCountry } from './country.js';
 import { makeSmoke, makeGlows, makeLamps, makeTrail, makeBirds, makeRiverLights } from './fx.js';
 import { makeTown } from './town.js';
 import { makeRail, inclineS } from './rail.js';
@@ -13,6 +14,7 @@ import { makeValley } from './valley.js';
 import { makeCourt } from './court.js';
 import { makeGlades } from './glades.js';
 import { makeLife } from './life.js';
+import { greatSolo } from './greatlight.js';
 import { makeCams } from './cams.js';
 import { makeFlags } from './flags.js';
 import { findModels, hasRig, UNFINISHED } from './cast.js';
@@ -27,8 +29,10 @@ import { gpuMemory } from '../../view3d/gpumem.js';
 import { mergeStaticSliced } from './merge.js';
 import { paintGround } from './ground.js';
 import { makeFurnish } from './furnish.js';
+import { makeSquare } from './square.js';
 import { makeYards, yardPools } from './yards.js';
 import { SITE, PLATEAU, riverX, riverW, WATER_Y, COURT_GLADES, GLADE_SHROOMS, nearCourtLens } from './layout.js';
+import { palisadeX } from './plan.js';
 const THREE = K.THREE, qs = new URLSearchParams(location.search);
 // boot stages: each logged with its time, and shown on the title screen as a line filling under the title; after each
 // one the page gets a frame to paint it (a few milliseconds), so the title over its still is never a frozen screen
@@ -73,8 +77,16 @@ const patchRig = (m) => {
   m.onBeforeCompile = function (sh, r) {
     prev.call(this, sh, r);
     if (!sh.vertexShader.includes(RIG_GLOW)) { if (!patchRig.warned) { patchRig.warned = 1; console.warn('menu: the kit\'s night glow has changed; windows light all at once'); } return; }
-    sh.vertexShader = sh.vertexShader.replace(RIG_GLOW, `float rigOnTh = 0.2 + fract(sin(dot(floor(position * 1.7), vec3(12.9898, 78.233, 37.719))) * 43758.5453) * 0.3;
-  float glow = mix(aMisc.y, aMisc.z, uNight * smoothstep(rigOnTh - 0.04, rigOnTh + 0.04, uNight)) / 16.0 * fl;`);
+    // (and not every window is lit at night: about a quarter stay dark all night, rooms nobody is in, and the rest
+    // burn a little brighter or dimmer, a lamp turned up or down; the place is the instance's in the world, so two
+    // copies of one house are not lit alike)
+    sh.vertexShader = sh.vertexShader.replace(RIG_GLOW, `vec3 rigP = position;
+  #ifdef USE_INSTANCING
+  rigP = (instanceMatrix * vec4(position, 1.0)).xyz;
+  #endif
+  vec3 rigC = floor(rigP * 1.7); float rigOnTh = 0.2 + fract(sin(dot(rigC, vec3(12.9898, 78.233, 37.719))) * 43758.5453) * 0.3;
+  float rigH = fract(sin(dot(rigC, vec3(39.3468, 11.135, 83.155))) * 24634.6345), rigK = step(0.26, rigH) * (0.65 + 0.6 * fract(rigH * 7.13));
+  float glow = mix(aMisc.y, aMisc.z, uNight * rigK * smoothstep(rigOnTh - 0.04, rigOnTh + 0.04, uNight)) / 16.0 * fl;`);
   };
   m.customProgramCacheKey = () => key + '|on';
 };
@@ -93,13 +105,14 @@ const valeEarly = Promise.all(VALE_KINDS.map((id) => { const s = rigSource(id, D
 const land = await makeLand(stage, { q: Q, trees: false, noStreets: qs.get('nostreets') !== null }); await tick('land');
 const lamps = makeLamps(), glows = makeGlows(), smoke = makeSmoke(), trainSmoke = makeTrail();
 const ctx = { q: Q, renderer: stage.renderer, scene: stage.scene, heightAt: land.heightAt, PATHS: land.PATHS, mask: land.mask, trees: land.trees, lamps, glows, smoke, low: Q === 'low', inclineS, patch: patchTree, trainSmoke };
+const country = makeCountry(ctx, land.fields); await tick('country');
 // (?nogiants, ?nostreets: leave the elders or the street plan out, to find what is slow or hangs at boot)
 const GIANTS = qs.get('nogiants') !== null ? [] : giantSpots(); window.GIANTS = GIANTS; window.STREETS = land.PATHS.streets; const H0 = land.heightAt;
 // the warm lamps low over the ground, for the pools of light they throw (furnish.js)
 ctx.lampSpots = []; { const add0 = glows.add.bind(glows); glows.add = (x, y, z, c, sz, k = 0) => { if (!k && (new THREE.Color(c).r > 0.8)) ctx.lampSpots.push([x, y, z]); return add0(x, y, z, c, sz, k); }; }
 // (the wood's plan now: where its trees stand is all the rest needs; its shapes are made ready in workers while the
 // town goes up, and put up a set at a time between frames: forest.dress)
-const forest = makeForest(ctx, stage, { extra: land.trees.place, giants: GIANTS, clear: (x, z, r) => GIANTS.some((g) => Math.hypot(x - g.x, z - g.z) < 4.5 + r) }); ctx.trees = forest;
+const forest = makeForest(ctx, stage, { extra: land.trees.place, scrub: land.fields.gorse, giants: GIANTS, clear: (x, z, r) => GIANTS.some((g) => Math.hypot(x - g.x, z - g.z) < 4.5 + r) }); ctx.trees = forest;
 const dressed = forest.dress(); dressed.catch((e) => { window.ERR = 'forest: ' + e; }); await tick('forest');
 // the wood's canopy for the light through the leaves (stage.js, menuDapple): R how closed the crowns are overhead, from
 // where the trees of the Court's bank stand and how big they are; G the ground's height. Half a tile a texel.
@@ -135,8 +148,13 @@ const rail = makeRail(ctx); ctx.rail = rail; await tick('rail');
   }
   ctx.lightPools.push(...yardPools(H0));
   for (const [x, z] of GLADE_SHROOMS) ctx.lightPools.push([x, H0(x, z) + 0.06, z, 1.7, 0.8, 1.0, 0.55, 2.0]);
+  // (the standing-stone gate on the old road: a faint cold light in its stones and on the ground between them, so at
+  // night the Court's way through its wall is found across the water)
+  { const gx = palisadeX(SITE.bridge.z), gz = SITE.bridge.z; ctx.lightPools.push([gx + 0.5, H0(gx, gz) + 0.06, gz, 3.0, 0.55, 0.9, 0.8, 0.55]);
+    for (const sz of [-1, 1]) for (let i = 0; i < 5; i++) { const z = gz + sz * 2.9 + (R() - 0.5) * 0.3; glows.add(gx - 0.38, H0(gx, z) + 0.4 + i * 0.42, z, 0x9dffd0, 0.035 + R() * 0.03, 1); } }
   for (let i = 0; i < 260; i++) { const z = -70 + R() * 130, x = riverX(z) + riverW(z) + 2 + R() * 24; glows.add(x, H0(x, z) + 0.04, z, 0x9dffb0, 0.05 + R() * 0.04, 1); } }
 const furnish = await makeFurnish(ctx, city); stage.scene.add(furnish.group); await tick('furnish');
+stage.scene.add(makeSquare(ctx, ctx.PATHS.plan).group);
 const valley = makeValley(ctx); await tick('valley');
 const court = makeCourt(ctx); const glades = makeGlades(ctx); ctx.glades = glades; await tick('court');
 const life = await makeLife(ctx); for (const a of life.actors) if (!a.root.name) a.root.name = 'life'; await tick('life');
@@ -146,7 +164,14 @@ const flags = makeFlags(ctx, town.flags.concat([valley.flag])); stage.scene.add(
   window.MERGED = { town: await mergeStaticSliced(town.group, town.moving, pause), rail: await mergeStaticSliced(rail.group, rail.moving, pause), valley: await mergeStaticSliced(valley.group, [], pause), court: await mergeStaticSliced(court.group, [], pause) }; }
 patchTree(stage.scene);
 const H = land.heightAt, g = (x, z, dy = 0) => H(x, z) + dy, V = (x, y, z) => new THREE.Vector3(x, y, z);
-const cams = makeCams(stage, H, { benchAt: town.benchAt, shopView: town.shopView });
+const cams = makeCams(stage, H, { benchAt: town.benchAt, shopView: town.shopView, plan: land.PATHS.plan });
+// the plan's check (plan.js; tools/check.mjs runs it in Node): CHECK() in the console, ?check draws every route (vehicles
+// orange, people blue, patrols red, the train grey) and marks each conflict with a red post
+window.PLAN = land.PATHS.plan; window.CHECK = () => { const c = window.PLAN.check(); console.log('menu check ' + c.conflicts + ' conflicts'); return c; };
+if (qs.get('check') !== null) { const c = window.CHECK(), g = new THREE.Group(), col = { vehicle: 0xff9a30, walker: 0x40a0ff, patrol: 0xff3030, train: 0x909090 };
+  for (const r of window.PLAN.routes) { const P = r.d.p.map(([x, z]) => new THREE.Vector3(x, H(x, z) + 0.25, z)); g.add(new THREE.Line(new THREE.BufferGeometry().setFromPoints(P), new THREE.LineBasicMaterial({ color: col[r.kind] || 0xffffff }))); }
+  for (const b of c.bad) { const m = new THREE.Mesh(new THREE.CylinderGeometry(0.15, 0.15, 6, 6), new THREE.MeshBasicMaterial({ color: 0xff0000 })); m.position.set(b.x, H(b.x, b.z) + 3, b.z); g.add(m); }
+  stage.scene.add(g); }
 
 // ---------------------------------------------------------------- the Codex: where each kind can be met in the vale
 // Every unit and building of data.json has a home in the vale (muster.js); the Codex takes the camera there, close and
@@ -166,6 +191,18 @@ await city.lit; await tick('city lit');
 { const sp = []; for (const inst of city.works || []) { const K2 = rigs.kinds.get(inst.key); if (!K2) continue;
     for (const l of K2.lights) { const w = rigs.worldOf(K2, inst, l), g = H0(w.x, w.z), h = w.y - g; if (h < 5) sp.push([w.x, g + 0.05, w.z, 1.6 + h * 0.5, 1.0, 0.45, 0.14, 1.3]); } }
   furnish.addPools(sp); window.FURNACE_POOLS = sp.length; }
+// the Court's great landmarks' lamps (greatlight.js): a halo at each, a pool of their light on the glade's ground under
+// the low ones, and a warm haze in the mist at the Heart Grove's foot
+{ const sp = [], kinds = await life.great;
+  for (const K2 of kinds) { if (!K2 || !K2.great) continue;
+    for (const l of K2.great.lamps) { const g = H0(l.x, l.z), h = l.y - g;
+      glows.add(l.x, l.y, l.z, l.c.getHex(), l.halo || Math.min(0.9, 0.3 + l.s * 0.35), l.fey ? 1 : 0);
+      if (h < 4) sp.push([l.x, g + 0.05, l.z, 1.4 + h * 0.6 + l.s * 0.8, l.c.r, l.c.g * 0.8, l.c.b * 0.5, 0.7]); } }
+  // (and a lantern under each of the palisade's watch-trees, on the river side, with its light on the ground below)
+  sp.push(...(court.hollows || []));
+  for (const [x, y, z] of furnish.watch || []) { const lx = x - 0.85, lz = z + 0.25; glows.add(lx, y - 0.45, lz, 0xffc27a, 1.1, 0); sp.push([lx, H0(lx, lz) + 0.05, lz, 3.2, 1.0, 0.62, 0.3, 0.6]); }
+  const G = SITE.grove; if (kinds[0] && kinds[0].great) { const g = H0(G.x, G.z); glows.add(G.x, g + 1.4, G.z, 0xffb070, 3.2, 0); sp.push([G.x, g + 0.05, G.z, 9, 1.0, 0.6, 0.3, 0.35]); }
+  furnish.addPools(sp); window.GREAT_LAMPS = kinds.map((K2) => K2 && K2.great ? K2.great.lamps.length : 0); }
 // the town's lamps, the bridge's and the quay's in the river (those within sight of the water: the near half of the town)
 const riverLights = makeRiverLights((ctx.lampSpots || []).filter(([x]) => x > -70).map(([x, y, z]) => [x, y, z, 1.0, 0.62, 0.3]), WATER_Y);
 stage.scene.add(smoke.build(), glows.build(), trainSmoke.mesh, birds.mesh, riverLights.mesh); patchTree(stage.scene); await tick('fx');
@@ -222,7 +259,7 @@ const stopOf = (p) => cams.stopFor(p, p === 'home' ? 'concord' : ui.S.side);
 // A stop is framed for the interface on screen now: its subject in the middle of what the menu column and the page's
 // panel leave open (ui.focusX), at any window size. o.cut: a quick dim instead of a journey (a faction changed in a
 // lobby: the backdrop swaps behind the panel, which stays up)
-function goStop(s, o) { cams.go(Object.assign({}, s, { fx: ui.focusX() }), now, o); lightTo = lightFor(s); fogTo = 1; }
+function goStop(s, o) { cams.go(Object.assign({}, s, { fx: ui.focusX(s.fxHome ? 'home' : undefined) }), now, o); lightTo = lightFor(s); fogTo = 1; }
 // (a stop may also open the exposure a little, ev, as a photographer would for a subject in the dark: the Moonwell)
 function lightFor(stop) { evTo = stop.ev && getHour() !== 'day' ? stop.ev : 1; return stop.light === 'half' ? -0.55 : stop.light; }
 // The day's cycle (stage.js cycleLook): CYC.u0 is where on the loop the clock's zero stands, so the loop starts at the
@@ -324,6 +361,7 @@ function cull() {
   demoShadowsFor(stage.camera.position.distanceTo(cams.cur.t) < 30);
   // (the Codex's muster only on its page, and only the kind on show: near the parade every kind is a batch of its own)
   muster.show(ui.page === 'codex' ? codexSel : null, now, stage.camera);
+  greatSolo(ui.page === 'codex' ? codexSel : null);
   const cam = stage.camera, ppu = stage.H / (2 * Math.tan(cam.fov * Math.PI / 360));
   { const p = cam.position; let d = 1e9; for (const s of townLamps) { const q = (p.x - s[0]) ** 2 + (p.z - s[2]) ** 2; if (q < d) d = q; }
     furnish.detail(Math.sqrt(d) < 18 && p.y - H0(p.x, p.z) < 16, Math.sqrt(d) < 14); yards.near(p); glades.near(p);
@@ -355,7 +393,7 @@ function draw(t, show = true) {
   // (a long frame's two halves, for the start-up measurements: window.SLOW)
   const t2 = performance.now(); if (t2 - t0 > 80) window.SLOW.push(['frame: update ' + Math.round(t1 - t0) + ', render (new programs, geometries, textures ' + [RI.programs ? RI.programs.length - n0[0] : 0, RI.memory.geometries - n0[1], RI.memory.textures - n0[2]] + ')', Math.round(t0), Math.round(t2 - t1)]);
 }
-addEventListener('resize', () => { stage.setSize(innerWidth, innerHeight); cams.refx(ui.focusX()); });
+addEventListener('resize', () => { stage.setSize(innerWidth, innerHeight); const s = ui.page !== 'codex' && stopOf(ui.page); cams.refx(ui.focusX(s && s.fxHome ? 'home' : undefined)); });
 
 // the live loop, or (for the film) frames drawn on demand at given times. A page asked for in the address is settled
 // (the camera's cut, the light, the smoke rising) by stepping the world without drawing it: drawing those frames cost
@@ -506,7 +544,7 @@ window.TRIS = () => { const out = {}; let calls = {};
   return { out, lg }; };
 window.HEIGHT = H; window.GMASK = land.groundMasks;
 // for the picture tools: look from any point at any other in a side's light (VIEW([x,y,z], [x,y,z], 'court'))
-window.VIEW = (p, t, side = 'concord', fov = 40) => { const s = { p: V(...p), t: V(...t), fov, fx: 0.5, light: side === 'court' ? 1 : -1 }; cams.go(s, now); lightTo = lightFor(s); };
+window.VIEW = (p, t, side = 'concord', fov = 40, fx = 0.5, light = side === 'court' ? 1 : -1) => { const s = { p: V(...p), t: V(...t), fov, fx, light }; cams.go(s, now); lightTo = lightFor(s); };
 // what one whole frame draws, shadow passes and post-processing included
 window.COUNT = () => { const i = stage.renderer.info; i.autoReset = false; i.reset(); frame(now + 1 / 60, 1 / 60); const r = { calls: i.render.calls, tris: i.render.triangles, shadows: stage.renderer.shadowMap.enabled }; i.autoReset = true; return r; };
 // what each part of the scene costs in a whole frame: drawn once without it (life's actors counted together)

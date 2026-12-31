@@ -49,8 +49,8 @@ export const MATCH = {
   behemoth: [['rifleman', 'walker', 'ironclad', 'boar'], ['rocketeer', 'swarm', 'gyro', 'landship']],
 };
 export const KEYS = [
-  ['Left-click / drag', 'select'], ['Right-click', 'move, attack, mine, repair'], ['A', 'attack-move'], ['S', 'stop'], ['H', 'hold position'], ['B', 'build (with workers)'],
-  ['Ctrl + 1–9', 'set a group'], ['1–9', 'recall a group'], ['Shift + 1–9', 'add to a group'], ['Double-click', 'select all of a type'],
-  ['Arrows / screen edge / middle-drag', 'scroll'], ['Wheel', 'zoom'], ['Space', 'last attack alert'], ['Backspace', 'home'], ['F1–F8 / Ctrl + F1–F8', 'camera places'],
-  ['`', 'next idle worker'], ['Z', 'whole army'], ['Tab', 'next unit type’s abilities'], ['Q', 'all of the selected types'], ['F10 / Esc', 'menu'], ['Enter', 'chat'], ['\\', 'top-down / oblique view'],
+  ['Left-click / drag', 'select'], ['Right-click', 'move, attack, mine, repair'], ['A', 'attack-move'], ['S', 'stop'], ['H', 'hold position'], ['W', 'move'], ['E', 'patrol'], ['B', 'build (with workers)'],
+  ['Ctrl + 1–9', 'set a group'], ['1–9', 'recall a group'], ['Shift + 1–9', 'add to a group'], ['Double-click / Ctrl + click', 'select all of a type on screen'],
+  ['Arrows / screen edge / middle-drag', 'scroll'], ['Wheel', 'zoom'], ['Space', 'last attack alert, else home'], ['Shift + Space', 'straighten the 3D view'], ['F1–F8 / Ctrl + F1–F8', 'camera places'],
+  ['`', 'next idle worker'], ['Z', 'whole army'], ['Tab', 'next unit type’s abilities'], ['Q', 'the selected types on screen'], ['Shift + Q', 'the selected types, whole map'], ['Esc', 'menu'], ['Enter', 'chat'], ['\\', 'top-down / oblique view'],
 ];

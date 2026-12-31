@@ -27,7 +27,7 @@ export const meta = {
     idle: { dur: 8, loop: true, fps: 15 },
     // the walk runs by ground covered (dist per cycle), so its pace follows the game's speed (data.json), whatever it is
     walk: { dur: 1, loop: true, frames: 32, dist: 1.5 },
-    attack: { dur: 0.45, loop: true, fps: 60 },
+    attack: { dur: 0.45, loop: true, fps: 60, hit: 0 },   // (both guns' shot)
     death: { dur: 1.6, loop: false, fps: 30 },
   },
 };
@@ -56,9 +56,11 @@ function hullR(z) {
 
 // ------------------------------------------------------------------ the motion (pure functions of the clip state)
 // st: { clip, t (s into the clip), dist (tiles walked, for the walk), k (death progress 0..1) }
+// (both guns fire together on the shot: the simulation makes one shot a cooldown, and with the right gun half a cycle
+// behind, every other tracer left a gun that had not yet recoiled, 7 frames before its kick and flash)
 const gunEnv = (t, sd, on) => {           // 0..1 recoil envelope of one gun, and which shot it is
   if (!on) return { e: 0, ph: 1, n: 0 };
-  const x = t / SHOT + (sd > 0 ? 0.5 : 0) + 1e-4, n = Math.floor(x), ph = x - n;
+  const x = t / SHOT + 1e-4, n = Math.floor(x), ph = x - n;
   const e = ph < 0.08 ? ph / 0.08 : Math.exp(-(ph - 0.08) * 6);
   return { e, ph, n };
 };

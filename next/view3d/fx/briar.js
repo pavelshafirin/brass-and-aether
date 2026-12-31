@@ -82,18 +82,27 @@ function clumpGeometry() {
   return geo;
 }
 
-// where the clumps of a field of radius r stand: [x, z (from the centre), how far out (0..1), rim?, the outward
-// angle], the rim first, then the inside on a sunflower spiral
+// where the clumps of a field of radius r stand: [x, z (from the centre), how far out (0..1), ring (0 the root line,
+// 1 the rim, 2 the second rim, 3 the inside), the outward angle]
+// The edge is drawn where the simulation's edge is (a body stops with its rim at r: fields.js field_push): the rim's
+// clumps stand far enough in, and are narrow enough, that their stems end at r and do not spill over it; at r itself a
+// line of root crowns laid almost flat on the ground, dark woody stems radiating, so the footprint has a hard, dark
+// edge from the game's camera. (The rim stood at r - 0.1 leaning out, its stems and thorns reaching 0.6 past the edge,
+// over the units held against it, and the field's edge read as a soft haze: the owner, "thornwall edges are not clear
+// enough".) Behind the rim a second, taller ring, then the inside on a sunflower spiral.
 function layout(r, R) {
-  const spots = [], nRim = Math.max(10, Math.round(TAU * r / 0.36));
-  for (let i = 0; i < nRim; i++) {
-    const a = (i + (R() - 0.5) * 0.4) / nRim * TAU, rr = r - 0.1 + (R() - 0.5) * 0.1;
-    spots.push([Math.cos(a) * rr, Math.sin(a) * rr, rr / r, true, a]);
-  }
-  const ri = r - 0.42, nIn = Math.max(1, Math.round(Math.PI * ri * ri / 0.22));
+  const spots = [];
+  const ring = (k, rr0, gap, jit) => {
+    const n = Math.max(8, Math.round(TAU * rr0 / gap)), a0 = R() * TAU;
+    for (let i = 0; i < n; i++) { const a = a0 + (i + (R() - 0.5) * 0.4) / n * TAU, rr = rr0 + (R() - 0.5) * jit; spots.push([Math.cos(a) * rr, Math.sin(a) * rr, rr / r, k, a]); }
+  };
+  ring(0, r - 0.22, 0.27, 0.03);
+  ring(1, r - 0.44, 0.3, 0.05);
+  if (r > 1.0) ring(2, r - 0.8, 0.36, 0.08);
+  const ri = r - 1.05, nIn = ri > 0.1 ? Math.max(1, Math.round(Math.PI * ri * ri / 0.24)) : 0;
   for (let i = 0; i < nIn; i++) {
     const d = ri * Math.sqrt((i + 0.5) / nIn), a = i * GOLD + R() * 0.3;
-    spots.push([Math.cos(a) * d, Math.sin(a) * d, d / r, false, a]);
+    spots.push([Math.cos(a) * d, Math.sin(a) * d, d / r, 3, a]);
   }
   return spots;
 }
@@ -129,14 +138,17 @@ export function makeBriars(cap = 900) {
       let spots = lay0.get(o.seed + ':' + o.r); if (!spots) { spots = layout(o.r, R); lay0.set(o.seed + ':' + o.r, spots); if (lay0.size > 64) lay0.delete(lay0.keys().next().value); }
       const Rv = rng(o.seed + 23);
       for (let i = 0; i < spots.length && n < cap; i++) {
-        const [dx, dz, d, rim, a] = spots[i], sc = (rim ? 0.9 : 1) * (0.85 + Rv() * 0.35), rot = Rv() * TAU, ph = Rv() * 6, moss = Rv();
+        const [dx, dz, d, ring, a] = spots[i], rim = ring <= 1, root = ring === 0, rot = Rv() * TAU, ph = Rv() * 6, moss = Rv();
+        // (spread: how far its stems reach out round it; the root crowns low and wide, the rim narrow so its stems end
+        // at the edge, the second rim the tallest)
+        const sc = (0.85 + Rv() * 0.3) * (root ? 0.5 : ring === 1 ? 0.62 : ring === 2 ? 0.9 : 1), tall = root ? 0.12 : ring === 1 ? 1.25 : ring === 2 ? 1.12 : 1;
         const x = o.x + dx, z = o.z + dz;
         // rising: from the middle outward, each clump a little behind the one inside it, so the thicket grows rather
         // than pops
         const g = Math.min(1, Math.max(0, o.grow * 1.5 - d * 0.5));
         const gs = g * g * (3 - 2 * g), sway = Math.sin(o.t * 1.3 + ph) * 0.04 * (1 - o.flat);
         // trampled: in the walker's path crushed flat along its way; off it bent aside, away from the path
-        let la = rim ? a : Math.atan2(dz, dx), lay = (rim ? 0.22 : 0.05) + sway, sy = 1;
+        let la = rim ? a : Math.atan2(dz, dx), lay = (root ? 0 : ring === 1 ? 0.06 : 0.05) + (root ? 0 : sway), sy = 1;
         if (o.flat > 0) {
           if (o.path) {
             const [px, pz] = o.path, across = dx * -pz + dz * px;
@@ -147,12 +159,13 @@ export function makeBriars(cap = 900) {
         const sag = 1 - 0.35 * o.wither, gy = o.h ? o.h(x, z) : o.gy;
         M.makeTranslation(x, gy - 0.05, z).multiply(A.makeRotationY(-la));
         M.multiply(A.makeRotationZ(-lay));
-        M.multiply(A.makeRotationY(rot)).multiply(A.makeScale(sc * (0.6 + 0.4 * gs), Math.max(0.02, gs) * sc * sag * sy, sc * (0.6 + 0.4 * gs)));
+        M.multiply(A.makeRotationY(rot)).multiply(A.makeScale(sc * (0.6 + 0.4 * gs), Math.max(0.02, gs) * Math.max(sc, 0.62) * tall * sag * sy, sc * (0.6 + 0.4 * gs)));
         mesh.setMatrixAt(n, M);
         // withered: toward dry grey-brown; standing, some clumps a little mossier than others, so the thicket is not
         // one flat dark mass
         const w = Math.min(1, o.wither + o.flat * 0.35);
         if (w > 0.02) { ta[n * 4] = 0.2; ta[n * 4 + 1] = 0.16; ta[n * 4 + 2] = 0.1; ta[n * 4 + 3] = w * 0.8; }
+        else if (root) { ta[n * 4] = 0.035; ta[n * 4 + 1] = 0.025; ta[n * 4 + 2] = 0.015; ta[n * 4 + 3] = 0.5; }   // (the root line darkest, wet with soil)
         else { ta[n * 4] = 0.1; ta[n * 4 + 1] = 0.13; ta[n * 4 + 2] = 0.05; ta[n * 4 + 3] = moss * 0.45; }
         n++;
       }

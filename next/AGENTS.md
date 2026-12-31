@@ -161,13 +161,20 @@ a mask gives 1 for each errand spoiled, in order; a camp carried out sends its f
 * Distances in data are **tiles**, in the sim **pixels** (`T` = 32 px per tile). `speed` is tiles/s (`stat_speed`
   returns px/s), `radius` and `range` are tiles, `cd` is seconds between shots, `time` is build seconds.
 * Damage: `dmg` per shot, `bonus` per tag of whatever is hit (each splash victim by its own tags, scaled by damage
-  research like `dmg`), `splash` radius in tiles. Armour: damage taken = 1 / (1 + 0.1 × armour) (`armor_mult`), so
+  research like `dmg`), `splash` radius in tiles (full damage within half of it and half beyond, or, with `splashFall`,
+  falling as (1 - d / radius) ^ splashFall from the middle: the Ironclad's small, steep blast). Armour: damage taken = 1 / (1 + 0.1 × armour) (`armor_mult`), so
   every point is +10% effective health; `ap: "light"` halves the armour that counts, `"full"` ignores it, and
   `antiBuilding` ignores the armour of buildings. Upgrades are mostly `dmgPct` / percentage effects (`_effects`).
 * `weapon` names the projectile or visual type and the default sound (`rifle`, `flame`, `autocannon`, `cannon`,
   `thorn`, ...). Visuals by weapon are in `handleEvent` (`game.js`) and the shot drawing in its rendering section.
 * Attack cycle: `pre` (wind-up before the blow or shot leaves; the unit stands, a move order calls it off) and `post`
   (recovery after it; a new order waits) in seconds, both inside `cd` (`strike` / `atk_step`; the page gets `["wind", id, tid, ticks]`).
+  `settle` (the Behemoth): a striker that arrives walking first stands that long before the wind-up (and its wind event) begins.
+* Court foot soldiers (Briar Archer, Thornspear) are dearer and tougher than the Concord's: 1.5 supply each (value per
+  supply as before, so the computer players' supply-based sizes still mean the same strength), `load` 1 in transports,
+  and `mend` 1.5 (Healing Bloom mends them that much faster). At equal cost a Court line has about two thirds of the
+  bodies of a Concord one. An Archer's empowered arrow (Patient Hunter, `empower`) flies `empower.range` tiles past
+  her normal reach (`stat_range` while it is nocked).
 * `massive: true` (Landship, Mossback Behemoth, Elder Dragon; the Syndicate's rail kinds count too) tramples a
   Thornwall it walks into (`fields.js`).
 * A unit's id (`"walker"`, `"sentinel"`, ...) can differ from its display `name` ("Steam Walker", "Thornspear").
@@ -187,25 +194,25 @@ Small arms (rifles, arrows, gatlings, bites) are held off by armour; `ap` and ta
 | Marksman (sniper) | range 11 caster killer (Snipe) | stormcaller, oracle, thornweaver, veilblade, glimmerwing | anything that reaches it |
 | Clockwork Spider | fast raider, anti-infantry melee | flamer, rocketeer, marksman, mortar, casters, workers | walker, thornspear, boar, ironclad |
 | Steam Walker | armoured skirmisher, mobile anti-air | rifleman, archer, flamer, spider, wolf, all aircraft | rocketeer, ironclad, thornspear, lightning, venom (even with the boar) |
-| Ironclad | main battle tank, splash | all light ground, walker | rocketeer, behemoth, venom spitter, every aircraft |
+| Ironclad | main battle tank, small blast that falls off fast (`splashFall`), quick-firing | all light ground, walker | rocketeer, behemoth, venom spitter, every aircraft |
 | Siege Mortar | siege, range 11; shells lead a moving target a little, with scatter (`MORTAR_LEAD`, ...) | towers and buildings (untouched), standing clumps | everything that gets close (equal-cost Riflemen, Archers, Wolves keep about half), air |
 | Gyrocopter | air raider; Sky Rockets against aircraft | ground-only units, swarm, glimmerwing, workers | rifleman, walker, archer, spitter, roc, towers |
-| Dreadnought | capital airship (Flak Turret for AA) | all ground-only units | roc, gyro, walker and spitter masses |
+| Dreadnought | capital airship, bow cannon hits one target (no splash; Flak Turret for AA) | all ground-only units | roc, gyro, walker and spitter masses |
 | Aerostat (balloon), Observation Tower | detectors | | |
-| Landship | boss: siege and tank | every ground army, the Dragon | rocketeer, stinger swarm; slow enough to walk away from |
-| Briar Archer | core ranged, fast, anti-air | rocketeer, aircraft but the Dragon, wolf, spitter | flamer, ironclad, walker, thornspear, boar, behemoth |
-| Thornspear (sentinel) | line holder, bonus vs machines and beasts | spider, walker, wolf, boar, spitter, rocketeer | flamer, ironclad, lightning, behemoth, air |
+| Landship | boss: siege and tank | every ground army, the Dragon | rocketeer, stinger swarm, narrowly Bog Spitters with Venom; slow enough to walk away from |
+| Briar Archer | core ranged, fast, anti-air; dear and tough; empowered shot from 2 tiles further | rocketeer, aircraft but the Dragon, wolf | flamer, ironclad, walker, thornspear, boar, behemoth |
+| Thornspear (sentinel) | line holder, bonus vs machines and beasts; dear and tough | spider, walker, wolf, boar, spitter, rocketeer | flamer, ironclad, lightning, behemoth, air |
 | Lumen Oracle | support: Thornwall force field, heal, mark | | marksman, raiders |
 | Stormcaller | area damage in pulses (storms never stack, light piercing) | clumps behind a front line (as support: 10 Archers + 2 Stormcallers about match 20 Archers) | wolf, spider, marksman, air, and any army on its own |
 | Thornweaver | crowd control (roots, blight) | supports; roots pin aircraft with Deep Roots | everything alone |
 | Veilblade | cloaked assassin | workers, casters, anything without a detector | everything once detected |
 | Dire Wolf | fast swarm raider | rocketeer, marksman, mortar, stormcaller, spider | flamer, rifleman, archer, thornspear, walker, boar |
 | Thornback Boar | armoured charger | flamer, spider, rocketeer, wolf (even with rifleman and walker) | thornspear, massed archers, ironclad, spitter, behemoth, air |
-| Bog Spitter | ranged anti-air and anti-armour | all aircraft, flamer, boar; walker, ironclad, behemoth with Venom | rifleman, archer, thornspear, lightning |
+| Bog Spitter | ranged anti-air and anti-armour | all aircraft, flamer, boar; walker, ironclad, behemoth with Venom (and narrowly the Landship) | rifleman, archer, thornspear, lightning |
 | Stinger Swarm | air melee, pierces all armour, ground only | ironclad, mortar, behemoth, landship | anything that shoots up |
 | Roc | air superiority, diving raider | gyro, dreadnought, glimmerwing, swarm | rifleman, archer, walker, spitter |
 | Glimmerwing | air siege, range 9 | buildings, towers, ground-only units | all anti-air |
-| Mossback Behemoth | capital beast: splash, siege, tank | all light ground, walker, ironclad, boar, towers | rocketeer, stinger swarm, every aircraft, landship |
+| Mossback Behemoth | capital beast: splash, siege, tank; slow heavy blows (settle, 1 s wind-up) | all light ground, walker, ironclad (its +36 against machines), boar, towers | rocketeer, stinger swarm, every aircraft; the Landship only narrowly now (dev/duel.js matrix: 3 Behemoths beat one Landship, but on 19% more value) |
 | Dusk Owl, Quillspire | detectors (owl: transport) | | |
 | Elder Dragon | boss: flying splash | everything at equal cost but the Landship | narrowly: walker, spitter, upgraded rifleman or rocketeer masses |
 
@@ -213,7 +220,8 @@ Static defence beats its own cost in basic troops (about three quarters of it su
 Mortars and Marksmen out-range it, Glimmerwings and Behemoths break it. Gatling Tower: air and light ground; Cannon
 Tower: machines and heavy beasts; Stormbough (id `thornspitter`, an old storm-struck tree that strikes with lightning arcs): ground; Quillspire: air and detection. Known soft spots (100 of 102
 `roles` rows hold): Flame Troopers lose to small packs of unresearched Wolves (they hold at the largest test size and with
-research), and a lone caster army proves little in an attack-move test (Marksmen beat Thornweavers only without
+research), Briar Archers beat Bog Spitters clearly only with research (+28; +9 without, so the row is not in `ROLES`),
+and a lone caster army proves little in an attack-move test (Marksmen beat Thornweavers only without
 research; the
 Stormcaller has no rows: the owner decided its storms are support for a mixed army, not an army of their own). Research is flat on purpose (three weapon tiers; armour research counts double on units with 3 or more
 armour), so fully researched Riflemen no longer outgrow Walkers and plate.
@@ -244,7 +252,8 @@ armour), so fully researched Riflemen no longer outgrow Walkers and plate.
   in online games send the same messages.
 * **New order behaviour:** `update_unit` in the `game_c.js` section dispatches on `u.order.t`.
 * **AI behaviour:** the `ai.js` section. The AI only acts through `this.cmd({...})`, the same commands as a player.
-  `think()` runs economy, build order, production (with `caster_need`: a minimum of the plan's `casters`), then
+  `think()` first asks `concede_think` (a computer player surrenders a lost game: after 12:00, an army under a sixth
+  of the enemy's and its economy broken, for 45 s; never in co-op, on a person's seat or with an ally alive), then runs economy, build order, production (with `caster_need`: a minimum of the plan's `casters`), then
   `detection` and `flare_think` (the Concord's Signal Flare: over shown cloak at home, and every 3 minutes at the enemy's
   tech), `worker_safety` (workers run from raids, and fight Veilblades a detector shows), `army_control` (which calls
   `regroup_think`: an attacking army stops to mend after a costly fight), `harass_think`, `drop_think` (Dropship raids
@@ -384,6 +393,9 @@ it names the first tick, the entities or parts that differ and the fields with b
   BiDi over Node's WebSocket). Opens a page, evaluates JavaScript in it, takes PNG screenshots, prints the console.
   Also a module (`launch()` → `goto`, `eval`, `shot`, `click`, `drag`, `key`). Each concurrent user needs its own
   `--port`.
+* `node dev/film3d.js --base http://localhost:8000/ --port 9504 --dev --eval "js" --secs 8 --zoom game|close --follow
+  "FILM.ent(id)" [--night 1] --out dir`: films at real speed whatever the load: the page on a virtual clock (one tick, one
+  frame, one PNG per 1/30 s; ffmpeg joins them). As a module for scripted scenes (`open`, `page`, `run`, `film`, `encode`).
 * `node dev/play.js --base http://localhost:8000/ --map CF --ais 1 --auto --secs 120 --shot out.png`: starts a real
   game in headless Firefox and screenshots it. `--auto` makes a hard computer player drive your own seat too (the
   server's `start` message takes `auto: true`), so the page shows a real battle. `--eval` runs in the page as soon
@@ -471,6 +483,24 @@ it names the first tick, the entities or parts that differ and the fields with b
   maps. Rivers are `water` polylines with `bridges` laid across them (a bridge at least 5 tiles wide, 6-7 where it
   crosses on a slant); water is never painted inside a base's, ramp's or structure's keep circle, so keep rivers
   clear of those or they get an unplanned ford.
+* **The pointer** (`game.js`: `LOCK`, `PACE`, `PTR`, `CURSORS`). Unlocked, the pointer is the system's own, with the
+  game's art as CSS cursors on `#view` (`CURSORS`, class `c-<state>` chosen once a frame): it never waits for the page.
+  "Keep cursor inside the game" (`ba_lock`, off unless chosen; the menu's Settings and the game's write the same key)
+  locks the pointer and the game draws `#vcursor` itself, which a page can only show with its next paint. So nothing
+  heavy goes on the way from a mouse move to that cursor: the move handler places it and tells the game where it is,
+  and while frames are long `PACE` puts the frame's work off until just after the paint (`frame` → `PACE.tick` →
+  `frameWork`; measured in a 200-unit fight: the cursor's age at the paint from 18 ms, at worst 65, to under 2).
+  The frame can also run as two tasks with a paint between (`frameWork(now, true)` → view3d `frameA`, then
+  `frameShow` → `frameB`; `?cursorsplit=1|auto`, `PACE.wantSplit`), so the cursor moves twice in a long frame; off
+  by default, as measured it cost the world's frame rate a third for that.
+  `?cursorinfo` (or Menu → Settings → Pointer readout) shows the readout `PTR` keeps: which pointer, frames, moves,
+  waits. A headless browser cannot lock a pointer (its page never has the focus): `LOCK.dev(true, x, y)` is the locked
+  mode with no lock under it, for tools.
+* **An order's answer.** Alone, the worker sends a snapshot every tick (the drawing clock's margin is a snapshot
+  interval and a bit), and a moved unit starts to creep toward its goal on the page at the click (`predictMove`,
+  `predict`: drawn positions only, at most 10 px ahead, let go as the game's own motion arrives). Online, units only
+  turn to the click until the game's answer. Measure with a click test, not by eye: the order's tick, the snapshot's
+  arrival, the first frame drawing it moved.
 * `config.js` holds the TURN relay settings used for online play. Leave it alone unless asked.
 * The rework lives on the `rework` branch; `main` is what GitHub Pages serves, so don't push to it unless the owner
   asks. Keep one commit per coherent change, with a message that says what changed in the game.
