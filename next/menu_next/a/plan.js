@@ -510,8 +510,32 @@ export async function makePlan(pause = async () => {}) {
   for (const pc of PIECES) pc.y = heightAt(pc.x, pc.z);
 
   // ---- the check's registries
-  const roadGap = (x, z, o = {}) => { let best = 1e9; for (const g of P.segs) { if (o.skip === g.road) continue; if (o.kinds && !o.kinds.includes(g.road.kind)) continue; if (Math.abs(g.ax - x) > 12 && Math.abs(g.bx - x) > 12) continue;
-    const [d] = segDist(x, z, g.ax, g.az, g.bx, g.bz); const v = d - (o.pave ? g.road.pw : g.road.hw); if (v < best) best = v; } return best; };
+  // (only the segments with an end within 12 tiles across of x count. They are found through a grid of 12-tile
+  // cells, each listing the segments with an end in its column and any part in its row, searched row by row outward
+  // from z until no farther row can hold a nearer road, rather than by walking every segment: this was the plan's
+  // costliest call, half its time, which the menu's first picture waits for. Built again if a segment is added)
+  const SEGC = 12, segGrid = new Map(); let segN = -1, stamp = 0, wMax = 0, rowLo = 0, rowHi = 0;
+  const segIndex = () => { segGrid.clear(); segN = P.segs.length; wMax = 0; rowLo = 1e9; rowHi = -1e9;
+    for (const g of P.segs) { wMax = Math.max(wMax, g.road.pw || 0, g.road.hw || 0);
+      const r0 = Math.floor(Math.min(g.az, g.bz) / SEGC), r1 = Math.floor(Math.max(g.az, g.bz) / SEGC); rowLo = Math.min(rowLo, r0); rowHi = Math.max(rowHi, r1);
+      for (const c of new Set([Math.floor(g.ax / SEGC), Math.floor(g.bx / SEGC)])) for (let r = r0; r <= r1; r++) { const k = c * 4096 + r; if (!segGrid.has(k)) segGrid.set(k, []); segGrid.get(k).push(g); } } };
+  const roadGap = (x, z, o = {}) => { if (segN !== P.segs.length) segIndex();
+    let best = 1e9; const c0 = Math.floor(x / SEGC), z0 = Math.floor(z / SEGC), q = ++stamp;
+    const row = (r) => { for (let c = c0 - 1; c <= c0 + 1; c++) for (const g of segGrid.get(c * 4096 + r) || []) {
+      if (g.q === q) continue; g.q = q;   // (a segment in two cells met once)
+      if (o.skip === g.road) continue; if (o.kinds && !o.kinds.includes(g.road.kind)) continue; if (Math.abs(g.ax - x) > 12 && Math.abs(g.bx - x) > 12) continue;
+      // (segDist's distance, worked out here without the pair it returns: no garbage a call)
+      const dx = g.bx - g.ax, dz = g.bz - g.az, L = dx * dx + dz * dz || 1e-9, t = clamp(((x - g.ax) * dx + (z - g.az) * dz) / L);
+      const v = Math.hypot(x - g.ax - t * dx, z - g.az - t * dz) - (o.pave ? g.road.pw : g.road.hw); if (v < best) best = v; } };
+    row(z0);
+    // (row z0 + k is at least (k - 1) * SEGC + the part of z0's row on that side away: no nearer once that, less the
+    // widest road, passes the best so far)
+    for (let k = 1; z0 - k >= rowLo || z0 + k <= rowHi; k++) {
+      const gap = Math.min(z - z0 * SEGC, (z0 + 1) * SEGC - z) + (k - 1) * SEGC;
+      if (gap - wMax > best) break;
+      if (z0 - k >= rowLo) row(z0 - k); if (z0 + k <= rowHi) row(z0 + k);
+    }
+    return best; };
   const reserved = (x, z, m = 0) => RESERVES.find((q) => inRect(q, x, z, m));
   const freeOfBlocks = (x, z, m = 0) => !P.blocks.some((b) => Math.abs(b.x - x) < b.w + b.d + 2 && Math.abs(b.z - z) < b.w + b.d + 2 && inRect(b, x, z, m));
   P.roadGap = roadGap; P.reserved = reserved; P.freeOfBlocks = freeOfBlocks;

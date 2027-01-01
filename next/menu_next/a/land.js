@@ -91,7 +91,13 @@ let NO_STREETS = false;
 // (async: between its steps the page gets a frame, so the menu's interface, up before the scene, never waits long)
 export async function makeLand(stage, o = {}) {
   NO_STREETS = !!o.noStreets;
-  const low = o.q === 'low', group = new THREE.Group(), R = K.rng(17), T = [performance.now()], pause = () => new Promise((r) => requestAnimationFrame(() => setTimeout(r, 0))), tick = (n) => { console.log('land ' + n + ' ' + Math.round(performance.now() - T[T.length - 1]) + ' ms'); return pause().then(() => { T.push(performance.now()); }); };
+  const low = o.q === 'low', group = new THREE.Group(), R = K.rng(17), T = [performance.now()], W = { ms: 0, n: 0 },
+    // (a yield to the page's other work, its input and its painting, not a wait for a frame: on a first visit the
+    // worker compiling the kit's programs holds the graphics card, frames came a tenth of a second apart, and the
+    // height field's few seconds of work took half a minute waiting for them. The interface still paints whenever
+    // the card lets it; the work no longer waits for that)
+    pause = () => { const t = performance.now(); W.n++; return new Promise((r) => setTimeout(() => { W.ms += performance.now() - t; r(); }, 0)); },
+    tick = (n) => { console.log('land ' + n + ' ' + Math.round(performance.now() - T[T.length - 1]) + ' ms (waited ' + Math.round(W.ms) + ' ms in ' + W.n + ' pauses)'); W.ms = W.n = 0; return pause().then(() => { T.push(performance.now()); }); };
   await buildHeights(pause); await tick('heights');
   // the country round the town (fields.js): its streams cut into the ground before the ground is made
   const F = await makeFields(PATHS.plan, pause); cutStreams(F); await tick('fields');

@@ -199,6 +199,9 @@ const GROUND_FS_MAP = `
   // at its edge and a line of dark soil outside it. (The owner: "relic engines too dark / unnoticeable". The engine on
   // its pad was a small dark thing on any ground from the game's camera, on snow most of all; the court gives the place
   // the size of an objective in the ground's own light, by day and night alike, without a beacon over it.)
+  // (gCourt, gPreC: how much of this point is bare paving and the ground's colour before it, for the lamps' pool at
+  // night in GROUND_FS_EMIT)
+  float gCourt = 0.0; vec3 gPreC = vec3(0.0);
   for (int i = 0; i < 4; i++) {
     if (float(i) >= uRelicN) break;
     vec2 d = vWP.xz - uRelic[i].xy; float R = uRelic[i].z, r = length(d);
@@ -221,6 +224,7 @@ const GROUND_FS_MAP = `
     vec3 stone = vec3(0.17, 0.16, 0.145) * (0.7 + 0.55 * h) * (0.86 + 0.28 * mac.r) * mix(1.0, 0.8, kerb * step(0.6, h));
     stone = mix(stone, base * 0.7, 0.2);
     stone *= 1.0 - 0.65 * joint * (0.6 + 0.4 * texture2D(tMacro, vWP.xz * 1.3).g);
+    { float ck = inside * (1.0 - cov); if (ck > gCourt) { gCourt = ck; gPreC = base; } }
     base = mix(base, stone, inside * (1.0 - cov));
     base *= 1.0 - 0.4 * smoothstep(R - 0.02, R + 0.03, edge) * (1.0 - smoothstep(R + 0.05, R + 0.2, edge));
   }
@@ -233,7 +237,12 @@ ${BLOOM_FS_EMIT}
   // throw on the ground round them (nightglow.js; stored as square roots), falling on the ground's own colour, only as
   // it gets dark (uNight: none by day, some at dusk, full at night)
   { vec3 ngl = texture2D(tNight, vWP.xz / mapSize).rgb; ngl *= ngl * 2.0;
-    totalEmissiveRadiance += diffuseColor.rgb * ngl * uNightGlow * smoothstep(0.2, 1.0, uNight); }
+    // (on a Relic Engine's paving the pool is as strong as on the ground the court was laid over: the flags' dark
+    // weathered stone took nearly all of the lamps' light off snow and sand, where the pool had been the place's mark at
+    // night. The stone's own colour is scaled up rather than replaced, so its joints and worn faces still show in the
+    // light; 0.18 is about the paving's own brightness, so on grass or ash, no brighter than it, nothing changes.)
+    vec3 nAlb = diffuseColor.rgb * mix(1.0, clamp(dot(gPreC, vec3(0.2126, 0.7152, 0.0722)) / 0.18, 1.0, 4.0), gCourt);
+    totalEmissiveRadiance += nAlb * ngl * uNightGlow * smoothstep(0.2, 1.0, uNight); }
   // the banks of lava lit by its heat, red and flickering slowly, more telling at night (gHeat: 0 away from lava)
   totalEmissiveRadiance += vec3(1.0, 0.3, 0.05) * gHeat * gHeat * gHeat * (0.06 + 0.22 * uNight) * (0.82 + 0.18 * sin(uTime * 0.6 + vWP.x * 0.45 + vWP.z * 0.3));`;
 // what overlay.js draws on the ground this frame (rings, lines, markers), laid over the lit ground: premultiplied
@@ -243,6 +252,18 @@ const OVER_FS = `
       // [smooth: n-prof] the marks move with their units: their pixels keep only a short history in the stage's
       // temporal pass (stage.js TAA: alpha above 1 says how much of the pixel is a mark)
       gl_FragColor.a = max(gl_FragColor.a, 1.0 + min(1.0, 4.0 * o.a)); } }`;
+
+// the same over water. Open water is drawn see-through, premultiplied, over the river bed (its alpha how much of the
+// bed it covers): the ground's way, alpha raised over 1 to flag a mark to the temporal pass, gave the bed a negative
+// weight in the blend (the target holds values over 1), and every mark on a river came out ringed in black along its
+// soft edge. Here the mark is laid over the water's colour and cover in the same premultiplied way, and the flag is
+// left to the river bed under it, which carries the same marks and keeps it through the blend. Ice and lava, opaque,
+// take the ground's way.
+const OVER_FS_WATER = `
+  if (gl_FragColor.a > 0.999) {${OVER_FS} }
+  else { vec2 ou = (vWP.xz - overRect.xy) / overRect.zw;
+    if (ou.x > 0.0 && ou.y > 0.0 && ou.x < 1.0 && ou.y < 1.0) { vec4 o = texture2D(tOver, ou);
+      gl_FragColor.rgb = gl_FragColor.rgb * (1.0 - o.a) + o.rgb * 1.15; gl_FragColor.a += o.a * (1.0 - gl_FragColor.a); } }`;
 
 export function overlayUniforms() {
   return { tOver: { value: null }, overRect: { value: new THREE.Vector4(0, 0, 1, 1) } };
@@ -426,7 +447,7 @@ function waterMaterial(kind, PT, shared) {
       .replace('#include <map_fragment>', WATER_FS_MAP).replace('#include <normal_fragment_maps>', WATER_FS_NORMAL)
       .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\n' + WATER_FS_EMIT)
       .replace('#include <opaque_fragment>', WATER_FS_OUT)
-      .replace('#include <dithering_fragment>', '#include <dithering_fragment>' + OVER_FS);
+      .replace('#include <dithering_fragment>', '#include <dithering_fragment>' + OVER_FS_WATER);
   };
   if (k === 0) Object.assign(m, { blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.OneMinusSrcAlphaFactor, blendSrcAlpha: THREE.OneFactor, blendDstAlpha: THREE.OneMinusSrcAlphaFactor });
   m.customProgramCacheKey = () => 'water-' + k;
@@ -743,6 +764,16 @@ export function makeTerrain(stage, map, extra = {}) {
   // bridge material gets a copy that lays the same texture over the deck's upward faces (aDeck, below: not the rails'
   // or a parapet's tops, nor the piers), by the environment shader's own world position and normal (env/common.js
   // vEWP, vEWN).
+  // The deck's end stands a little above the embanked road (terrain_field.js lays the road 0.02 under the deck, the
+  // paving and the end beam a little over it), and a timber deck's planks have gaps between them: a ring or an order
+  // line across them was laid on the road and on the deck's top but not on the faces between, which at a south end
+  // face the camera, so it showed a break there (and the two pieces offset by the step). So the marks are laid over
+  // every face of the walking surface between the heights DECK_RISER (0.08 and 0.19 in the bridge's frame, before the
+  // hump: from below where the road meets the deck to 0.04 over the deck's top), upward or not: a step's face takes
+  // the mark where it crosses, a short riser joining the two pieces. (Not higher: the rails' and parapets' feet stand
+  // on the deck, and a mark climbing them would read as paint; not lower: a mark down the side of the bridge's mass
+  // over the water would hang like a curtain.)
+  const DECK_RISER = [0.08, 0.19];
   const deckMats = new Map();
   const deckMarks = (mat) => {
     if (!mat || mat.transparent || !mat.userData || !mat.userData.U || !mat.onBeforeCompile) return mat;
@@ -753,11 +784,11 @@ export function makeTerrain(stage, map, extra = {}) {
       prev.call(m, sh, r);
       sh.uniforms.tOver = shared.tOver; sh.uniforms.overRect = shared.overRect;
       sh.vertexShader = sh.vertexShader
-        .replace('#include <common>', '#include <common>\nattribute float aDeck; varying float vDeck;')
-        .replace('#include <begin_vertex>', '#include <begin_vertex>\n vDeck = aDeck;');
+        .replace('#include <common>', '#include <common>\nattribute vec2 aDeck; varying float vDeck; varying float vDeckY;')
+        .replace('#include <begin_vertex>', '#include <begin_vertex>\n vDeck = aDeck.x; vDeckY = aDeck.y;');
       sh.fragmentShader = sh.fragmentShader
-        .replace('#include <common>', '#include <common>\nuniform sampler2D tOver; uniform vec4 overRect; varying float vDeck;')
-        .replace('#include <dithering_fragment>', '#include <dithering_fragment>\n if (vDeck > 0.5 && normalize(vEWN).y > 0.6) { vec3 vWP = vEWP;' + OVER_FS + ' }');
+        .replace('#include <common>', '#include <common>\nuniform sampler2D tOver; uniform vec4 overRect; varying float vDeck; varying float vDeckY;\n#define DECK_RISER0 ' + DECK_RISER[0].toFixed(3) + '\n#define DECK_RISER1 ' + DECK_RISER[1].toFixed(3))
+        .replace('#include <dithering_fragment>', '#include <dithering_fragment>\n if (vDeck > 0.5 && (normalize(vEWN).y > 0.6 || (vDeckY > DECK_RISER0 && vDeckY < DECK_RISER1))) { vec3 vWP = vEWP;' + OVER_FS + ' }');
     };
     m.customProgramCacheKey = () => key + '+marks';
     deckMats.set(mat, m); return m;
@@ -773,13 +804,14 @@ export function makeTerrain(stage, map, extra = {}) {
     for (const part of buildBridge(PT.bridge, theme, span, width, 0, b.rise || 0, water, b.sides ? sides : undefined)) {
       // bent to the deck's hump (deckY), every vertex by its place along the span
       let geo = part.geometry;
-      // (aDeck: 1 on the walking surface, the deck's top at 0.15 and what lies flat on it, so the marks (deckMarks)
-      // are laid there and not over the rails' or a parapet's tops)
+      // (aDeck: x 1 on the walking surface, the deck's top at 0.15 and what lies flat on it, so the marks (deckMarks)
+      // are laid there and not over the rails' or a parapet's tops; y the height in the bridge's frame before the hump,
+      // for the step's faces)
       const mark = deckMarks(part.material) !== part.material;
       if (b.hump || mark) {
-        geo = geo.clone(); const P3 = geo.attributes.position, dk = new Float32Array(P3.count);
-        for (let i = 0; i < P3.count; i++) { const y = P3.getY(i); dk[i] = y > 0.07 && y < 0.25 ? 1 : 0; if (b.hump) P3.setY(i, y + bridgeHump(b, P3.getX(i))); }
-        if (mark) geo.setAttribute('aDeck', new THREE.BufferAttribute(dk, 1));
+        geo = geo.clone(); const P3 = geo.attributes.position, dk = new Float32Array(P3.count * 2);
+        for (let i = 0; i < P3.count; i++) { const y = P3.getY(i); dk[i * 2] = y > 0.07 && y < 0.25 ? 1 : 0; dk[i * 2 + 1] = y; if (b.hump) P3.setY(i, y + bridgeHump(b, P3.getX(i))); }
+        if (mark) geo.setAttribute('aDeck', new THREE.BufferAttribute(dk, 2));
         if (b.hump) geo.computeVertexNormals();
       }
       const m = dress(new THREE.Mesh(geo, deckMarks(part.material)), Object.assign({}, part, { geometry: geo }));

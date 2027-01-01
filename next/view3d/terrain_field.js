@@ -16,6 +16,12 @@ const BR_RISE = 0.95, BR_RAMP = 3.0;
 // crown, timber and iron decks have a slight camber. Its slope is what shows the deck's height from the high camera:
 // the half toward the sun lit, the other half in shade (terrain.js bends the built bridge to the same curve)
 const BR_HUMP = { stone: 0.45, wood: 0.14, iron: 0.1 };
+// how far each style's deck runs on past the river's banks at its full height before the embanked road (env/built.js:
+// a stone bridge's mass and its paved road reach half a tile onto each bank; timber and iron decks end at the bank).
+// deckY holds the deck's height that far before ramping down, so the road meets the deck's end level: it began to fall
+// at the bank, and at the end of a stone bridge's paving the road lay a tenth of a tile below it, a step that broke
+// every ring and order line laid across it, with the feet of units walking there sunk into the paving.
+const BR_OVER = { stone: 0.5, wood: 0, iron: 0 };
 
 // The 2D painter's palette (render.js THEMES), sRGB 0..255, per level 0..2
 const P = {
@@ -381,7 +387,7 @@ function buildField(map, bridges) {
       const x = i / Q, y = j / Q, p = (x - b.cx) * b.ux + (y - b.cy) * b.uy, sd = -(x - b.cx) * b.uy + (y - b.cy) * b.ux;
       if (p > b.wa0 - 0.3 && p < b.wa1 + 0.3) continue;
       // (along the road the embankment runs on past the patch as far as the ramp reaches)
-      const e0 = Math.min(b.a0, b.s0 - (b.ramp || 0)), e1 = Math.max(b.a1, b.s1 + (b.ramp || 0));
+      const e0 = Math.min(b.a0, b.s0 - (b.over || 0) - (b.ramp || 0)), e1 = Math.max(b.a1, b.s1 + (b.over || 0) + (b.ramp || 0));
       const out = Math.max(b.b0 - sd, sd - b.b1, e0 - p, p - e1, 0), k = 1 - sstep(0, 1.1, out);
       if (k <= 0) continue;
       const q = j * nw + i, top = deckY(b, x, y) - 0.02;
@@ -396,7 +402,7 @@ function buildField(map, bridges) {
 // the river; the deck spans from bank to bank at the banks' height, a little longer than the patch so it rests on
 // both banks.
 function findBridges(map, tracks) {
-  const hump = BR_HUMP[P[themeOf(map.theme)].bridge] || 0;
+  const hump = BR_HUMP[P[themeOf(map.theme)].bridge] || 0, over = BR_OVER[P[themeOf(map.theme)].bridge] || 0;
   const { w, h, ter, lev } = map, seen = new Uint8Array(w * h), out = [];
   for (let t0 = 0; t0 < w * h; t0++) {
     if (ter[t0] !== BRIDGE || seen[t0]) continue;
@@ -496,15 +502,15 @@ function findBridges(map, tracks) {
     const A0 = a0 - 0.7, A1 = a1 + 0.7, W0 = Math.max(A0, wa0), W1 = Math.min(A1, wa1);
     // (s0, s1: the built bridge's ends, the river's width under it, banks to banks: terrain.js builds it over these)
     out.push({ tiles, cx: mx, cy: my, ux, uy, a0: A0, a1: A1, b0, b1, wa0: W0, wa1: W1, width: bw, y0: l0 * LH + 0.07, y1: l1 * LH + 0.07,
-      s0: Math.max(A0, W0 - 0.3), s1: Math.min(A1, W1 + 0.3), rise: BR_RISE, ramp: BR_RAMP, hump, sides });
+      s0: Math.max(A0, W0 - 0.3), s1: Math.min(A1, W1 + 0.3), rise: BR_RISE, ramp: BR_RAMP, over, hump, sides });
   }
   return out;
 }
 // the deck's height at a point on a bridge (linear from end to end), raised by b.rise over the built span s0..s1 and
-// ramped down to the banks over b.ramp past each end (the ramps are the embanked road: buildField raises the ground)
+// b.over past each end (the deck's own reach onto the bank), and ramped down to the banks over b.ramp beyond (the ramps are the embanked road: buildField raises the ground)
 function deckY(b, x, y) {
   const p = (x - b.cx) * b.ux + (y - b.cy) * b.uy, f = clamp((p - b.a0) / (b.a1 - b.a0));
-  const up = b.rise ? b.rise * sstep(b.s0 - b.ramp, b.s0, p) * (1 - sstep(b.s1, b.s1 + b.ramp, p)) : 0;
+  const o = b.over || 0, up = b.rise ? b.rise * sstep(b.s0 - o - b.ramp, b.s0 - o, p) * (1 - sstep(b.s1 + o, b.s1 + o + b.ramp, p)) : 0;
   return b.y0 + (b.y1 - b.y0) * f + up + bridgeHump(b, p - (b.s0 + b.s1) / 2);
 }
 // the hump at a distance x along the deck from mid-span: a parabola, nothing past the built ends

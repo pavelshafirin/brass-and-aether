@@ -211,7 +211,7 @@ export function gunMount(K, bone, o = {}) {
 // which reads blue and glossy from above.
 // The infantry rifle, a Martini-type breech-loader: walnut butt with a brass butt plate, the steel receiver box with
 // its lever behind the trigger guard (the lever drops the block), the forestock with two bands, barrel, foresight,
-// ladder rear sight and a leather sling hanging between its swivels. o.long gives the Marksman's: a heavier barrel,
+// ladder rear sight and a leather sling hanging between its swivels; o.bayonet fixes a socket bayonet. o.long gives the Marksman's: a heavier barrel,
 // 0.70 long, a telescope high over the barrel on ring mounts, a cheek piece. Origin: the right hand on the wrist of the stock.
 // Its length is the rig's at prop scale 1 (0.51): built into a figure of the rig's soldier preset (0.61 tall) with
 // o.m = a uniform scale of preset.h / 0.7 it is 0.445 tiles, the length G.7 asks for.
@@ -274,6 +274,16 @@ export function rifle(K, bone, o = {}) {
   if (o.brake) {
     P.add(K.cyl(bR * 1.6, bR * 1.6, 0.035, P.seg(8, 4)), m.iron, { pos: [0, 0.006, zm - 0.012], rot: Z });
     if (lod === 0) for (const s of [-1, 1]) for (const k of [0, 1]) P.add(new THREE.BoxGeometry(0.003, 0.005, 0.007), m.black, { pos: [s * bR * 1.55, 0.006, zm - 0.02 + k * 0.014] });
+  }
+  // ([fig15] o.bayonet: the socket bayonet fixed, a bright three-edged steel spike as long as a third of the rifle
+  // beside the muzzle, on a socket round the barrel (not at LOD 2, over its triangle budget). The owner asked for weapons that read from the game camera; the
+  // rifle at the order or the port is end-on or under the body from above, and a pale spike past the muzzle is the
+  // part of it that shows, as a glint over the shoulder.)
+  if (o.bayonet) {
+    const bl = 0.165, by = -0.0085;
+    if (lod < 2) P.add(K.cyl(0.0085, 0.0085, 0.024, P.seg(8, 5)), m.steel, { pos: [0, 0.002, zm - 0.008], rot: Z });
+    if (lod < 2) P.add(cbox(K, 0.004, 0.007, 0.012, 0), m.steel, { pos: [0, by + 0.003, zm + 0.004] });
+    if (lod < 2) P.add(K.cyl(0.0006, 0.0042, bl, 3), m.steel, { pos: [0, by, zm + 0.008 + bl / 2], rot: Z });
   }
   // the sling, hanging in a slack curve between the band swivel and the butt swivel
   const sA = [0, -0.018, zm - 0.24], sB = [0, -0.055, zb + 0.05];

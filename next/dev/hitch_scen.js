@@ -117,6 +117,59 @@ S.dragon = async (c) => {
   c.mark("dragon:done");
 };
 
+// 3b. the Elder Dragon's flight changes one by one (the owner's note 70: "lots of lag when I made the dragon take off"):
+// spawned on the wing and left to arrive, then its first landing and first take-off after load (by the F key on the
+// selected Dragon, as a player does), a second landing and take-off, its breath on a crowd from the air and landed,
+// a take-off among 150 units on screen, and one at night; the camera following it. Each step labelled "fl:..."
+S.flights = async (c) => {
+  const me = await c.ev(ME);
+  await c.ev(`(cmd({ c: "dev", ai: false }), 1)`);
+  const foe = await c.ev(`[...new Set([...G.ents.values()].filter((e) => e.owner >= 0 && e.owner !== G.me && e.isBld).map((e) => e.owner))][0] ?? 1`);
+  // (a field toward the middle of the map, open ground, a little way out of our base)
+  const fx = me.hx + (me.mw / 2 - me.hx) * 0.35, fy = me.hy + (me.mh / 2 - me.hy) * 0.35;
+  c.mark("fl:spawn");
+  await c.ev(`(cmd({ c: "dev", spawn: "dragon", boss: true, x: ${fx}, y: ${fy} }), centerOn(${fx}, ${fy}), 1)`);
+  await c.wait(3000);
+  const id = await c.ev(`(() => { const d = [...G.ents.values()].find((e) => e.kind === "dragon" && e.owner === G.me); return d ? d.id : null; })()`);
+  if (id == null) { c.mark("fl:none"); return; }
+  const follow = async (ms) => { for (let t = 0; t < ms; t += 250) { await c.ev(`(() => { const d = G.ents.get(${id}); if (d) centerOn(d.x, d.y); return 1; })()`); await c.wait(250); } };
+  const landed = () => c.ev(`(() => { const d = G.ents.get(${id}); return !!(d && (d.fl & (1 << 23))); })()`);
+  // the F key on the selected Dragon (game.js's command card: Land / Take Off)
+  const flip = async (lab, want) => { if (!(await c.ev(`!!G.ents.get(${id})`))) { console.log("  " + lab + ": the Dragon is dead"); return; } await c.ev(`(setSel([${id}]), 1)`); await c.wait(300); c.mark(lab); await c.b.key("f"); await follow(5000);
+    const ok = (await landed()) === want; if (!ok) { await c.ev(`(cmd({ c: "flight", ids: [${id}] }), 1)`); await follow(4000); }
+    console.log("  " + lab + (ok ? ": done by the key" : ": the key missed, by the command: " + ((await landed()) === want ? "done" : "FAILED"))); };
+  c.mark("fl:arrive"); await follow(8000);
+  await flip("fl:land 1", true);
+  await flip("fl:takeoff 1 (first)", false);
+  c.mark("fl:fly"); await c.ev(`(cmd({ c: "move", ids: [${id}], x: ${fx + 200}, y: ${fy + 100} }), 1)`); await follow(5000);
+  await flip("fl:land 2", true);
+  await flip("fl:takeoff 2", false);
+  // the breath on a crowd: from the air, then landed (its landed breath is another weapon). The crowd cannot shoot up
+  // (Flame Troopers and Dire Wolves), so the Dragon lives through it and the take-offs after it are real ones
+  const crowd = async (dx) => c.ev(`(() => { const d = G.ents.get(${id}); if (!d) return 0;
+    cmd({ c: "dev", spawn: "flamer", n: 20, owner: ${foe}, x: d.x + ${dx}, y: d.y + 40 }); cmd({ c: "dev", spawn: "wolf", n: 20, owner: ${foe}, x: d.x + ${dx}, y: d.y - 40 }); return 1; })()`);
+  c.mark("fl:crowd spawn"); await crowd(170); await c.ev(`cmd({ c: "dev", as: ${foe}, cmd: { c: "stop", ids: [...G.ents.values()].filter((e) => e.owner === ${foe} && !e.isBld).map((e) => e.id) } })`).catch(() => 0); await follow(1500);
+  c.mark("fl:breath air"); await c.ev(`(() => { const d = G.ents.get(${id}); if (d) cmd({ c: "amove", ids: [${id}], x: d.x + 170, y: d.y }); return 1; })()`); await follow(7000);
+  await flip("fl:land 3 (fight)", true);
+  c.mark("fl:crowd spawn 2"); await crowd(110); await follow(1000);
+  c.mark("fl:breath landed"); await c.ev(`(() => { const d = G.ents.get(${id}); if (d) cmd({ c: "amove", ids: [${id}], x: d.x + 110, y: d.y }); return 1; })()`); await follow(8000);
+  // 150 units of ours round it, idle, both sides' kinds, then a take-off among them
+  c.mark("fl:150 spawn");
+  await c.ev(`(() => { const d = G.ents.get(${id}); if (!d) return 0; const ks = ["rifleman", "flamer", "walker", "spider", "ironclad", "archer", "sentinel", "wolf", "boar", "spitter"];
+    ks.forEach((k, i) => { const a = i / ks.length * Math.PI * 2; cmd({ c: "dev", spawn: k, n: 15, x: d.x + Math.cos(a) * 190, y: d.y + Math.sin(a) * 150 }); }); return 1; })()`);
+  await follow(6000);
+  if (!(await landed())) await flip("fl:land 4 (crowd)", true);
+  await flip("fl:takeoff 3 (150 units)", false);
+  await flip("fl:land 5 (crowd)", true);
+  await flip("fl:takeoff 4 (150 units)", false);
+  // at night
+  c.mark("fl:night"); await c.ev(`(typeof OV !== "undefined" && OV.setTod ? OV.setTod("night") : 0, 1)`); await follow(5000);
+  await flip("fl:land 6 (night)", true);
+  await flip("fl:takeoff 5 (night)", false);
+  c.mark("fl:day"); await c.ev(`(typeof OV !== "undefined" && OV.setTod ? OV.setTod(null) : 0, 1)`); await follow(4000);
+  c.mark("fl:done");
+};
+
 // 4. everything first used in play: each combat kind of both sides spawned for both seats facing each other (its
 // first sight, walk, attack, hit and death), the casters' abilities, a big fight, the time of day turned
 S.firsts = async (c) => {
@@ -162,6 +215,54 @@ S.firsts = async (c) => {
   c.mark("firsts:night"); await c.ev(`(typeof OV !== "undefined" && OV.setTod ? OV.setTod("night") : 0, 1)`); await c.wait(5000);
   c.mark("firsts:day"); await c.ev(`(typeof OV !== "undefined" && OV.setTod ? OV.setTod(null) : 0, 1)`); await c.wait(5000);
   c.mark("firsts:done");
+};
+
+// 4b. other things done for the first time in a game, one at a time with a quiet moment between (each step labelled
+// "ev:..."): the Landship's first shot, a Dreadnought's death, a Thornwall, a storm, a Stomp, a building's collapse,
+// enemy tracks in the snow (on a snow map), the lamps lit at night, and long camera jumps to each corner of the map (the
+// far scenery coming into view at that quality). Nothing of these kinds is on the field before its step.
+S.events = async (c) => {
+  const me = await c.ev(ME);
+  await c.ev(`(cmd({ c: "dev", ai: false }), cmd({ c: "dev", give: { coal: 90000, aether: 90000 } }), 1)`);
+  const foe = await c.ev(`[...new Set([...G.ents.values()].filter((e) => e.owner >= 0 && e.owner !== G.me && e.isBld).map((e) => e.owner))][0] ?? 1`);
+  const fx = me.hx + (me.mw / 2 - me.hx) * 0.4, fy = me.hy + (me.mh / 2 - me.hy) * 0.4;
+  const at = (x, y) => c.ev(`(centerOn(${x}, ${y}), 1)`);
+  const mine = (k) => `[...G.ents.values()].filter((e) => e.owner === G.me && e.kind === ${JSON.stringify(k)}).map((e) => e.id)`;
+  const theirs = (k) => `[...G.ents.values()].filter((e) => e.owner === ${foe} && e.kind === ${JSON.stringify(k)}).map((e) => e.id)`;
+  const spawn = (k, n, owner, x, y, boss) => c.ev(`(cmd({ c: "dev", spawn: ${JSON.stringify(k)}, n: ${n}, owner: ${owner}, x: ${x}, y: ${y}${boss ? ", boss: true" : ""} }), 1)`);
+  // (the field cleared of everything spawned so far: the next step's kinds alone on it; killed by a heavy spawn of
+  // the other side would add deaths to the step, so each step uses a new patch of ground instead)
+  // (a house put up now by our workers, for the collapse step later: a game starts with the town hall alone)
+  await c.ev(`(() => { const ws = [...G.ents.values()].filter((e) => e.owner === G.me && (e.kind === "engineer" || e.kind === "sprig")), k = ${JSON.stringify(me.fac)} === "court" ? "lanternshroom" : "tenement";
+    const hx = Math.floor(${me.hx} / T), hy = Math.floor(${me.hy} / T); ws.slice(0, 6).forEach((w, i) => { const a = i * 1.05; cmd({ c: "build", ids: [w.id], kind: k, tx: hx + Math.round(Math.cos(a) * 7), ty: hy + Math.round(Math.sin(a) * 7) }); }); return 1; })()`);
+  let step = 0; const patch = () => { const k = step++, a = k * 2.1; return [fx + Math.cos(a) * 180 * (1 + k * 0.15), fy + Math.sin(a) * 140 * (1 + k * 0.15)]; };
+  await at(fx, fy); await c.wait(4000);
+  { const [x, y] = patch(); await at(x, y); c.mark("ev:landship spawn"); await spawn("landship", 1, "G.me", x - 140, y, true); await c.wait(6000);
+    await spawn("ironclad", 4, foe, x + 220, y, false); await c.wait(500);
+    c.mark("ev:landship first shot"); await c.ev(`(cmd({ c: "amove", ids: ${mine("landship")}, x: ${x + 220}, y: ${y} }), cmd({ c: "dev", as: ${foe}, cmd: { c: "stop", ids: ${theirs("ironclad")} } }), 1)`); await c.wait(9000); }
+  { const [x, y] = patch(); await at(x, y); c.mark("ev:dreadnought spawn"); await spawn("dreadnought", 1, foe, x + 60, y, false); await spawn("walker", 12, "G.me", x - 120, y, false); await spawn("rifleman", 25, "G.me", x - 120, y + 80, false); await c.wait(5000);
+    c.mark("ev:dreadnought death"); await c.ev(`(cmd({ c: "attack", ids: ${mine("walker")}.concat(${mine("rifleman")}), tid: ${theirs("dreadnought")}[0] }), 1)`); await c.wait(14000); }
+  { const [x, y] = patch(); await at(x, y); c.mark("ev:casters spawn"); await spawn("oracle", 1, "G.me", x - 60, y, false); await spawn("stormcaller", 2, "G.me", x - 60, y + 60, false); await spawn("behemoth", 1, "G.me", x - 60, y - 70, false); await spawn("rifleman", 12, foe, x + 150, y, false); await c.wait(5000);
+    await c.ev(`(cmd({ c: "dev", as: ${foe}, cmd: { c: "stop", ids: ${theirs("rifleman")} } }), 1)`);
+    c.mark("ev:thornwall"); await c.ev(`(cmd({ c: "thornwall", ids: ${mine("oracle")}, x: ${x + 70}, y: ${y} }), 1)`); await c.wait(4000);
+    c.mark("ev:storm"); await c.ev(`(cmd({ c: "lightning", ids: ${mine("stormcaller")}, x: ${x + 150}, y: ${y} }), 1)`); await c.wait(5000);
+    c.mark("ev:stomp"); await c.ev(`(() => { const t = [...G.ents.values()].find((e) => e.owner === ${foe} && !e.isBld); cmd({ c: "stomp", ids: ${mine("behemoth")}, x: t ? t.x : ${x + 150}, y: t ? t.y : ${y}, tid: t ? t.id : null }); return 1; })()`); await c.wait(6000); }
+  { // a building of ours brought down by the other side's rocketeers (the smallest one we have)
+    const b = await c.ev(`(() => { const bs = [...G.ents.values()].filter((e) => e.owner === G.me && e.isBld && !(D.buildings[e.kind] || {}).townhall).sort((a, b) => a.maxhp - b.maxhp); const e = bs[0]; return e ? [e.id, e.x, e.y] : null; })()`);
+    if (b) { await at(b[1], b[2]); c.mark("ev:collapse spawn"); await spawn("rocketeer", 30, foe, b[1] + 160, b[2], false); await c.wait(2000);
+      c.mark("ev:building collapse"); await c.ev(`(cmd({ c: "dev", as: ${foe}, cmd: { c: "attack", ids: ${theirs("rocketeer")}, tid: ${b[0]} } }), 1)`); await c.wait(16000); } }
+  { // the other side's units walking across ground we see (enemy tracks in the snow, snapshot tr, on a snow map)
+    const [x, y] = patch(); await at(x, y); await spawn("ironclad", 6, foe, x + 200, y - 100, false); await spawn("wolf", 10, foe, x + 200, y + 60, false); await c.wait(2500);
+    c.mark("ev:enemy tracks"); await c.ev(`(cmd({ c: "dev", as: ${foe}, cmd: { c: "move", ids: ${theirs("ironclad")}.concat(${theirs("wolf")}), x: ${x - 250}, y: ${y} } }), 1)`); await c.wait(9000); }
+  c.mark("ev:dusk"); await c.ev(`(typeof OV !== "undefined" && OV.setTod ? OV.setTod("dusk") : 0, 1)`); await c.wait(5000);
+  c.mark("ev:night lamps"); await c.ev(`(typeof OV !== "undefined" && OV.setTod ? OV.setTod("night") : 0, 1)`); await c.wait(6000);
+  c.mark("ev:day"); await c.ev(`(typeof OV !== "undefined" && OV.setTod ? OV.setTod(null) : 0, 1)`); await c.wait(4000);
+  // long jumps: each corner of the map, then the middle, then home (a minimap click's jump)
+  const m = 6 * 32;
+  for (const [nm, x, y] of [["NW", m, m], ["NE", me.mw - m, m], ["SE", me.mw - m, me.mh - m], ["SW", m, me.mh - m], ["middle", me.mw / 2, me.mh / 2], ["home", me.hx, me.hy]]) {
+    c.mark("ev:jump " + nm); await at(x, y); await c.wait(4000);
+  }
+  c.mark("ev:done");
 };
 
 // 5. a quality change in Settings during a battle (behind its veil): down to low, back to high

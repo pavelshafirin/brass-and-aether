@@ -161,6 +161,9 @@ window.API = {
   async prebake(o = {}) {
     const recs = new Map();
     for (const th of o.themes) { const st = await prepare(th, { renderer, cache: false, baked: false, keep: true, workers: o.workers || 3 }); for (const r of st.records) recs.set(r.key, r); }
+    // (and the props other pages ask for outside a theme's own list, o.extra = [{ theme, items }]: the menu's wood has
+    // bare trees and the elders in a temperate valley, whose impostors were otherwise baked on every first visit)
+    for (const ex of o.extra || []) { const st = await prepare(ex.theme, { items: ex.items, renderer, cache: false, baked: false, keep: true, workers: o.workers || 3 }); for (const r of st.records) recs.set(r.key, r); }
     const enc = async (w, h, fill, type) => { const c = new OffscreenCanvas(w, h), x = c.getContext('2d'), im = x.createImageData(w, h); fill(im.data); x.putImageData(im, 0, 0);
       const b = await c.convertToBlob(type === 'jpg' ? { type: 'image/jpeg', quality: 0.9 } : { type: 'image/png' }); return await new Promise((ok) => { const fr = new FileReader(); fr.onload = () => ok(fr.result.split(',')[1]); fr.readAsDataURL(b); }); };
     const files = [], tex = {};

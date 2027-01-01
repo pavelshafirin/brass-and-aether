@@ -120,7 +120,12 @@ The menu's own models (the town's, the wood's) are shipped baked in `baked/` (`t
 first visit reads them instead of baking forty models in the browser; each is used only while its hash matches the
 model files (`baked/manifest.json`), so after editing a model run `node menu_next/a/tools/shipbakes.js` again or that
 model is baked in the browser as before. The console's `boot menu <step> <ms>` lines and `window.BOOT` give the
-timeline; `window.GAPS` every gap between frames over 50 ms.
+timeline; `window.GAPS` every gap between frames over 50 ms. `node menu_next/a/tools/firstvisit.js --base ... --port ...` times a first visit (an empty
+profile and an empty graphics-driver shader cache) and a second one at each quality: the still, the live scene, the
+last freeze, the programs linked, bytes and peak memory, with the load average. On a first visit the twelve kit
+programs' links in the worker are the long pole (about 100 s at load 30, five to twelve seconds each; Firefox links
+every context's programs one after another, so nothing else compiles meanwhile); on a second visit, with the driver's
+cache warm, the land and the page's own compiling are.
 
 ## Day and night
 

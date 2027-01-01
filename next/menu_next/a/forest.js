@@ -161,7 +161,7 @@ export function makeForest(ctx, stage, o = {}) {
   // (eight workers where the machine has the cores: the far trees' impostors are baked on a first visit, and they are
   // most of the wait)
   const prepared = prepare('temperate', { items, maxTex: ctx.q === 'high' ? 1024 : 512, workers: Math.max(2, Math.min(8, (navigator.hardwareConcurrency || 4) - 2)) })
-    .then((st) => { console.log('boot forest prepared ' + JSON.stringify({ ms: Math.round(performance.now() - t0p), split: Object.fromEntries(Object.entries(st.ms).map(([k, v]) => [k, Math.round(v)])), painted: st.painted, cache: st.fromCache, files: st.fromFiles, baked: st.baked })); })
+    .then((st) => { console.log('boot forest prepared ' + JSON.stringify({ ms: Math.round(performance.now() - t0p), split: Object.fromEntries(Object.entries(st.ms).map(([k, v]) => [k, Math.round(v)])), painted: st.painted, cache: st.fromCache, files: st.fromFiles, baked: st.baked, bakedKeys: st.bakedKeys })); })
     .catch((e) => { console.warn('forest: prepare failed, building on the page', e); });
   // (a yield to the page's other work and its painting, not a whole frame: a frame each would stretch the dressing over
   // hundreds of frames)

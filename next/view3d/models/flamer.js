@@ -119,12 +119,13 @@ function tanks(K, m, lod, team) {
 
 // The respirator's air hose: ribbed black rubber from under the snout canister, down across the chest, over the left
 // shoulder and back to the top of the pack. Skinned to the head at the mask, to the chest along the body and to the
-// pack at its end, so it bends at the neck as he turns his head.
+// pack at its end, so it bends at the neck as he turns his head. ([fig15] It crosses the chest and the shoulder close
+// in by the collar: laid farther out, his left upper arm came through it as he fell, up to 11 vertices a frame.)
 function airHose(K, F, m, lod, mask) {
   if (lod > 0) return;
   const { d, H } = F, ch = F.ring('torso', d.shY - 0.06 * H), pk = F.J.pack, o = mask.outlet;
-  const pts = [o, [0.018, o[1] - 0.04 * H, o[2] - 0.008], [0.06 * H, d.shY - 0.02 * H, ch.c[2] + ch.rf + 0.012 * H],
-    [d.shX * 0.72, d.shY + 0.045 * H, -0.01 * H], [0.07 * H, pk[1] + 0.12 * H, pk[2] - 0.02 * H], [0.06 * H, pk[1] + 0.09 * H, pk[2] - 0.06 * H]];
+  const pts = [o, [0.018, o[1] - 0.04 * H, o[2] - 0.008], [0.038 * H, d.shY - 0.02 * H, ch.c[2] + ch.rf + 0.012 * H],
+    [d.shX * 0.55, d.shY + 0.05 * H, -0.01 * H], [0.07 * H, pk[1] + 0.12 * H, pk[2] - 0.02 * H], [0.06 * H, pk[1] + 0.09 * H, pk[2] - 0.06 * H]];
   MK.corrugated(K, pts, 0.008 * PS, m.rubber, (u) => u < 0.12 ? { head: 1 } : u < 0.3 ? { head: 1 - (u - 0.12) / 0.18, chest: (u - 0.12) / 0.18 } : u < 0.75 ? { chest: 1 } : { chest: 1 - (u - 0.75) / 0.25, pack: (u - 0.75) / 0.25 },
     { segs: 20, radial: 4, ribs: 10, label: 'airhose' });
 }

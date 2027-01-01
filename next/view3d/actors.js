@@ -71,6 +71,14 @@ const UNFOLD = 0.3;                             // s: a hatched beast growing fr
 const AIR_TURN = 5.0, AIR_LAG = 0.35;           // rad/s: an aircraft's drawn turn when its data gives none; s: the drawn
                                                 // heading never falls further behind than this (the turn speeds up)
 const TURN_LAG = 0.25, TURN_MAX = 8;          // the 'turn' channel's smoothing (s) and its limit (rad/s)
+// A big ground body's drawn heading. The simulation turns most ground kinds with no turn rate of their own (data turn)
+// at once: a Behemoth setting off after a blow swung 36 degrees in one frame, and reversing 116, a whirl no 2.5-tile
+// beast makes. From HEAVY_R tiles of radius up (a Boar, a Walker) the drawn heading follows the simulation's, eased
+// over HEAVY_TAU s and held to HEAVY_CAP rad/s at HEAVY_R, slower as the body grows (by radius^-1.5: a Behemoth about
+// 190 deg/s); turning where it stands, no faster than HEAVY_STEP times its turn clip's own pace, so the planted steps
+// carry the turn (and faster on the move when far off its way, HEAVY_REV). A wind-up still turns it onto its mark by the release ([windup] below), and kinds the simulation
+// already turns at their own rate (data turn: the Landship, the Ironclad) are seldom held by it.
+const HEAVY_R = 0.45, HEAVY_CAP = 12.5, HEAVY_TAU = 0.07, HEAVY_STEP = 3, HEAVY_REV = 1.7;
 const AIR_BANK = 0.65;                          // its 'steer' turning at that full rate (a model banks fully at about 0.6)
 const BLEND = 0.2;                              // s: a new clip fades in over the old one
 // Casts on the beat. The simulation announces a cast when it takes effect (the Thornwall stands, the heal lands), so
@@ -444,6 +452,8 @@ export function makeActors(stage, opt = {}) {
       // [windup] the attack cycle (data pre, post) for windClip; none for a held attack, one fired on the move, a kind
       // that chooses its clip per shot (INSTANCE atk) or one without an attack clip
       halt: baked.meta.halt && C.halt_0 ? baked.meta.halt : null,
+      // (a big body's drawn turn, HEAVY_*: its cap moving and standing, rad/s, and its easing, s; null for small ones)
+      heavy: null,
       wind: (() => { const d = info(gameKind) || {}; return d.pre > 0 && !d.fireOnMove && !baked.meta.attackHold && C.attack && !(INSTANCE[gameKind] && INSTANCE[gameKind].atk) && !isBld(gameKind) ? { pre: d.pre, post: d.post || 0, cd: d.cd || 1, seg: baked.meta.windSeg || WIND_SEG[gameKind] || null } : null; })(),
       // (meta.idleLong: [{ after, enter, loop, exit, blend, wake }], the stages whose clips the model has)
       idleLong: (baked.meta.idleLong || []).filter((S) => S && C[S.loop]).map((S) => ({ after: S.after || 0, loop: S.loop, enter: C[S.enter] ? S.enter : null, exit: C[S.exit] ? S.exit : null, blend: S.blend || 0, wake: S.wake || 0 })).sort((x, y) => x.after - y.after),
@@ -467,6 +477,11 @@ export function makeActors(stage, opt = {}) {
       const tc = baked.meta.clips[nm]; if (!C[nm] || !tc || !tc.turn) continue;
       if (tc.turn > 0) { e.turnPos = nm; e.turnPosA = tc.turn; } else { e.turnNeg = nm; e.turnNegA = -tc.turn; }
     }
+    { const d = info(gameKind) || {}, r = d.radius || 0;
+      if (r >= HEAVY_R && !isBld(gameKind) && !(d.tags || []).includes('air')) {
+        const cap = HEAVY_CAP * Math.pow(HEAVY_R / r, 1.5), tn = e.turnPos || e.turnNeg, ta = e.turnPos ? e.turnPosA : e.turnNegA;
+        e.heavy = { cap, still: tn && C[tn].dur ? Math.min(cap, HEAVY_STEP * ta / C[tn].dur) : cap, tau: HEAVY_TAU * Math.sqrt(r / HEAVY_R) };
+      } }
     for (const b of e.main) root.add(b.group);
     for (const b of e.shad) shadowRoot.add(b.group);
     // (their matrices made once, here: see root above)
@@ -601,13 +616,16 @@ export function makeActors(stage, opt = {}) {
   // from the facing to what it shoots at (e.aimX / e.aimY in map px, or opt.aimAt(e) -> { x, y, h }; the game sets
   // neither today, so there the angle stays 0: the simulation faces the unit to its target), held for a cooldown and a second after the shot, then eased back to 0; 'pitch' the
   // elevation to it (e.aimH: tiles above the ground there). Eased so the body does not snap.
+  const pitchOf = (a, K, th, dx, dy) => Math.atan2(th - (a.y - a.g) - K.kind.bound.height * K.ds * 0.75, Math.max(0.1, Math.sqrt(dx * dx + dy * dy) / T));
   function aimOf(e, a, K, sec, now) {
     let tx = null, ty = null, th = 0;
     // a free anti-air turret (data aa.turret: the Dreadnought's and the gun wagon's flak) aims at its own marks only
     // (aaA, the bearing of its last flak shot, for 4 s), not where the main guns fire: aaV / aaP, fed to the channel
     // K.aaCh (channels())
     if (K.aaTurret) {
-      const on = e.aaT && now - e.aaT < 4000 && e.aaA != null, yaw = on ? Math.atan2(Math.sin(a.face - e.aaA), Math.cos(a.face - e.aaA)) : 0, k = Math.min(1, sec * 4);
+      // ([sync6] on the flak's shot, its bearing: the simulation turns it onto each mark at once, and the eased turret's
+      // first shot left from a barrel still swinging round)
+      const on = e.aaT && now - e.aaT < 4000 && e.aaA != null, yaw = on ? Math.atan2(Math.sin(a.face - e.aaA), Math.cos(a.face - e.aaA)) : 0, k = on && now - e.aaT < SHOT_BEAR * 1000 ? 1 : Math.min(1, sec * 4);
       // (the short way round: the flak swings through a full circle)
       const dv = Math.atan2(Math.sin(yaw - a.aaV), Math.cos(yaw - a.aaV)); a.aaV = Math.atan2(Math.sin(a.aaV + dv * k), Math.cos(a.aaV + dv * k));
       a.aaP += ((on ? 0.5 : 0) - a.aaP) * k;
@@ -621,7 +639,7 @@ export function makeActors(stage, opt = {}) {
     if (tx != null) {
       const f = a.face, dx = tx - e.x, dy = ty - e.y;   // (from the drawn facing: an aircraft's lags the simulation's)
       yaw = f - Math.atan2(dy, dx); if (yaw > Math.PI || yaw < -Math.PI) yaw = Math.atan2(Math.sin(yaw), Math.cos(yaw));
-      pitch = Math.atan2(th - (a.y - a.g) - K.kind.bound.height * K.ds * 0.75, Math.max(0.1, Math.sqrt(dx * dx + dy * dy) / T));
+      pitch = pitchOf(a, K, th, dx, dy);
     }
     const k = Math.min(1, sec * 8), d = (e.isBld || isBld(e.kind)) && e.face != null ? info(e.kind) : null;
     // The frame a shot is made the aim holds still: the shot leaves from the muzzle as it was drawn (fx takes it from
@@ -636,6 +654,9 @@ export function makeActors(stage, opt = {}) {
     // swung onto each shot as it comes: the guns snapped round at the first shot of a fight and the shell left from where
     // the muzzle had been. Followed a little faster than they turn, so the drawn guns never lag a shot.
     if (d && d.turn) {
+      const g = markAt(a, -1, e.face, now);
+      // ([sync6] on a shot, put on its mark: markAt)
+      if (g !== e.face) { a.aimV = Math.atan2(Math.sin(a.face - g), Math.cos(a.face - g)); a.pitchV = pitch; return; }
       const ty = Math.atan2(Math.sin(a.face - e.face), Math.cos(a.face - e.face)), dv = Math.atan2(Math.sin(ty - a.aimV), Math.cos(ty - a.aimV)), mx = d.turn * 1.5 * sec + 0.004;
       a.aimV = Math.atan2(Math.sin(a.aimV + Math.max(-mx, Math.min(mx, dv * Math.min(1, sec * 20)))), Math.cos(a.aimV + Math.max(-mx, Math.min(mx, dv * Math.min(1, sec * 20)))));
     }
@@ -1108,7 +1129,7 @@ export function makeActors(stage, opt = {}) {
       id: e.id, e, idx: list.length, st: null, kindName: e.kind, K: kinds.get(e.kind) || null, seed: ((e.id * 0.6180339) % 1 + 1) % 1,
       bld: !!e.isBld || isBld(e.kind), airKind: false, air: false, gnd: false, alt: -1, trT: 0, trClip: null, trSeen: 0, workX: null, workY: null, morphT: 0, vanT: 0, sinkT: 0, workC: null, workK: null, cd: d.cd || 1,
       owner: e.owner, team: team(e.owner), px: e.x, py: e.y, walked: 0, wv: 0, mvT: 0, face: e.isBld || isBld(e.kind) ? BLD_FACE : e.face || 0,
-      trackL: 0, trackR: 0, steer: 0, turnR: 0, climb: 0, yPrev: null, ch: new Float32Array(12), bits: 0,
+      trackL: 0, trackR: 0, steer: 0, turnR: 0, faceV: 0, climb: 0, yPrev: null, ch: new Float32Array(12), bits: 0,
       x: 0, y: 0, z: 0, g: 0, wx: 0, wy: 0, wz: 0, yaw: 0, op: 1, sinkY: 0, inView: false, inShadow: false, hidden: false,
       lod: -1, cClip: 'idle', cPhase: 0, clip: null, frame: 0, prev: null, prevFrame: 0, blendT: 0, blendD: BLEND, castFast: false,
       dWalk: 0, dYaw: 0, turnT: 0, turnPh: 0, turnClip: null, gPh: 0, gB: 0, gW: -1, gClip: null, gName: 'walk', state: 'idle', seqName: null, seqSeg: 0, seqT: 0,
@@ -1348,8 +1369,21 @@ export function makeActors(stage, opt = {}) {
       // moment before the release, so the blow or shot leaves along the facing drawn
       else if (!jump && K && K.wind && e.windT && e.windRel > now && now - e.windT < 3000 && a.windX !== e.windT) {
         const k = Math.min(1, sec / Math.max(sec, (e.windRel - now) / 1000 - 0.04));
-        dFace *= k; f = a.face + dFace; f = Math.atan2(Math.sin(f), Math.cos(f));
+        dFace *= k; f = a.face + dFace; f = Math.atan2(Math.sin(f), Math.cos(f)); a.faceV = dFace / sec;
       }
+      // (a big body: its drawn turn eased in and out, HEAVY_*; its rate kept in a.faceV)
+      else if (!jump && !placed && K && K.heavy && !a.dead && !e.deathT) {
+        // (on the move the body travels the simulation's new way at once: the further its drawn facing is from that,
+        // the faster it is turned, up to HEAVY_REV times its cap reversing, so it is seen walking backwards briefly)
+        const H = K.heavy, mv = (e.fl & 1) && a.wv > WALK_MIN, off = Math.abs(dFace);
+        const cap = mv ? H.cap * (1 + (HEAVY_REV - 1) * Math.max(0, Math.min(1, (off - 0.8) / 2.0))) : H.still;
+        const want = Math.max(-cap, Math.min(cap, dFace / H.tau)), acc = cap / H.tau * sec;
+        a.faceV += Math.max(-acc, Math.min(acc, want - a.faceV));
+        let d = a.faceV * sec;
+        if (d * dFace <= 0 && Math.abs(dFace) < 1e-3) { d = dFace; a.faceV = 0; }
+        else if (Math.abs(d) > Math.abs(dFace) && d * dFace > 0) { d = dFace; a.faceV = dFace / sec; }
+        dFace = d; f = a.face + d; f = Math.atan2(Math.sin(f), Math.cos(f));
+      } else a.faceV = 0;
       a.face = f;
       a.dYaw = -dFace;                                     // yaw = pi / 2 - face: + is counter-clockwise seen from above
       if (!K) { if (a.dead) remove(a); continue; }
@@ -1666,8 +1700,8 @@ export function makeActors(stage, opt = {}) {
     for (let i = 0; i < code.length; i++) {
       let v = 0;
       switch (code[i]) {
-        case 1: v = e.turret != null ? f - turretAt(e, now) : K.aaCh === 'aim' ? a.aaV : a.aimV; break;
-        case 2: { const t = e.turrets && e.turrets[arg[i]]; v = t != null ? f - t : K.aaCh === names[i] ? a.aaV : 0; break; }
+        case 1: v = e.turret != null ? f - turretAt(e, now, a) : K.aaCh === 'aim' ? a.aaV : a.aimV; break;
+        case 2: { const t = e.turrets && markAt(a, arg[i], e.turrets[arg[i]], now); v = t != null ? f - t : K.aaCh === names[i] ? a.aaV : 0; break; }
         case 3: v = K.aaCh === 'aim' ? a.aaP : e.pitch != null ? e.pitch : a.pitchV; break;   // (the flak's own, when it turns on aim)
         case 4: v = (e.pitches && e.pitches[arg[i]]) || 0; break;
         case 5: out[i] = a.trackL; continue;
@@ -1692,21 +1726,54 @@ export function makeActors(stage, opt = {}) {
   // exactly on the shot's mark. The simulation fires once the gun is within 0.12 rad (7 degrees) of its mark and turns
   // it the rest of the way on the next tick, at 6 degrees a tick for the Ironclad: the first shell from rest left the
   // muzzle with the barrel still up to 7 degrees short of the target. The rest of the swing is shown with the shot.
-  const SHOT_BEAR = 0.07;
-  function turretAt(e, now) {
-    const t = e.turret;
-    if (t == null || e.shotX == null || !e.shotT || !(now - e.shotT < SHOT_BEAR * 1000) || e.shotW !== (info(e.kind) || {}).weapon) return t;
-    const b = Math.atan2(e.shotY - e.y, e.shotX - e.x), d = Math.atan2(Math.sin(b - t), Math.cos(b - t));
-    return Math.abs(d) < 0.2 ? b : t;
+  // [sync6] The same for every gun that turns: each turret of a kind with several (code 2, e.turrets: the Landship's
+  // and the Colossus's mounts, fired once within 0.2 rad of their mark), a turreted tower's guns (data turn: fired
+  // within 0.2 rad, drawn through aimV) and a free anti-air turret (the flak's aaV, eased toward each new mark). Each
+  // shot's mark is kept per gun (shotMark: a.mk[slot] = [ms, bearing from the shot's start to its end]; slot -1 the
+  // main gun, else the mount's index), so a mount's shot no longer borrows the last shot of another.
+  const SHOT_BEAR = 0.07, SHOT_SNAP = 0.45;
+  function shotMark(a, ev, t) {
+    const e = a.e, d = info(e.kind) || {}, b = Math.atan2(ev[6] - ev[4], ev[5] - ev[3]);
+    let slot = -1;
+    if (ev[2] !== d.weapon && d.weapons && e.turrets) {
+      // (mounts of one weapon: the one whose mount (data mount, tiles, hull frame) is nearest the shot's start, else
+      // the one bearing nearest its line)
+      let bd = Infinity;
+      const c = Math.cos(e.face || 0), sn = Math.sin(e.face || 0);
+      for (let i = 0; i < d.weapons.length && i < e.turrets.length; i++) {
+        const w = d.weapons[i]; if (!w.turret || (w.weapon || w.id) !== ev[2] || e.turrets[i] == null) continue;
+        const dd = w.mount ? Math.hypot(e.x + (w.mount[0] * c - w.mount[1] * sn) * T - ev[3], e.y + (w.mount[0] * sn + w.mount[1] * c) * T - ev[4])
+          : Math.abs(Math.atan2(Math.sin(b - e.turrets[i]), Math.cos(b - e.turrets[i])));
+        if (dd < bd) { bd = dd; slot = i; }
+      }
+      if (slot < 0) return;
+    } else if (ev[2] !== d.weapon) return;
+    const mk = a.mk || (a.mk = []); mk[slot + 1] = [t, b];
   }
+  // a gun's bearing as drawn: t, or on its shot's mark for SHOT_BEAR s after the shot
+  function markAt(a, slot, t, now) {
+    const m = a.mk && a.mk[slot + 1];
+    if (t == null || !m || !(now - m[0] < SHOT_BEAR * 1000)) return t;
+    const d = Math.atan2(Math.sin(m[1] - t), Math.cos(m[1] - t));
+    return Math.abs(d) < SHOT_SNAP ? m[1] : t;
+  }
+  function turretAt(e, now, a) { return a ? markAt(a, -1, e.turret, now) : e.turret; }
   const _shotCh = [];
   function shotCh(a) {
-    const K = a.K, e = a.e, code = K.chCode;
-    if (!a.ch || !code || !e || (e.turret == null && !e.turrets)) return a.ch;
+    const K = a.K, e = a.e, code = K.chCode, now = performance.now();
+    if (!a.ch || !code || !e) return a.ch;
+    const tower = e.turret == null && (a.bld || isBld(e.kind)) && (info(e.kind) || {}).turn;
+    if (e.turret == null && !e.turrets && !tower && !(K.aaTurret && e.aaT && now - e.aaT < SHOT_BEAR * 1000)) return a.ch;
     _shotCh.length = a.ch.length;
     for (let i = 0; i < a.ch.length; i++) {
-      let v = a.ch[i];
-      const t = code[i] === 1 ? turretAt(e, performance.now()) : code[i] === 2 && e.turrets ? e.turrets[K.chArg[i]] : null;
+      let v = a.ch[i], t = null;
+      if (code[i] === 1 && e.turret != null) t = turretAt(e, now, a);
+      else if (code[i] === 1 && tower) t = markAt(a, -1, a.face - v, now);
+      else if (code[i] === 2 && e.turrets) t = markAt(a, K.chArg[i], e.turrets[K.chArg[i]], now);
+      // (a tower's gun lifted to the shot's mark too: the Keep's long barrel left its first shell from a level gun)
+      else if (code[i] === 3 && tower && e.turret == null && e.pitch == null && K.aaCh !== 'aim' && e.shotX != null && now - e.shotT < SHOT_BEAR * 1000) v = pitchOf(a, K, 0, e.shotX - e.x, e.shotY - e.y);
+      // (the flak: on its shot's bearing, aaA)
+      if ((code[i] === 1 || code[i] === 2) && K.aaTurret && K.aaCh === K.kind.channels[i] && e.aaT && now - e.aaT < SHOT_BEAR * 1000 && e.aaA != null) t = e.aaA;
       if (t != null) { v = a.face - t; if (v > Math.PI || v < -Math.PI) v = Math.atan2(Math.sin(v), Math.cos(v)); if (K.aimMax) v = Math.max(-K.aimMax, Math.min(K.aimMax, v)); }
       _shotCh[i] = v;
     }
@@ -2066,6 +2133,7 @@ export function makeActors(stage, opt = {}) {
     if (ev[0] !== 'shot') return;
     const a = actors.get(ev[1]); if (!a) return;
     a.e.shotX = ev[5]; a.e.shotY = ev[6]; a.e.shotT = performance.now(); a.e.shotW = ev[2];
+    shotMark(a, ev, a.e.shotT);
     a.aimHold = true;      // (aimOf: the aim holds still in the shot's own frame)
     // (whether it was aimed at an aircraft: the drawn unit nearest the shot's end, for attackOf; null if none is near)
     let sAir = null, sd = (1.5 * T) ** 2;

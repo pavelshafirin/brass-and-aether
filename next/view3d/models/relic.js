@@ -145,17 +145,71 @@ export function build(K, { lod }) {
   add(Bs, new THREE.CylinderGeometry(0.26, 0.26, 0.9, seg(16, 6), 1, false, 0, PI), iron, { rot: [0, 0.15, PI / 2], order: 'YXZ', pos: [0.05, 0, -0.6] });
   if (!L2) { add(Bs, new THREE.CylinderGeometry(0.275, 0.275, 0.05, seg(16, 6), 1, false, 0, PI), ironD, { rot: [0, 0.15, PI / 2], order: 'YXZ', pos: [-0.36, 0, -0.54] }); add(Bs, dome(0.2, 1.6, 0.5, 0.8, 477), moss, { pos: [0.2, 0.2, -0.62] }); }
 
-  // ---- the lamps at the front (dead grey glass, or the holder's light), the mast at the back with rag or pennant
+  // ---- the lamps at the front, the mast at the back with rag or pennant
+  // Two old street lamps of the engine's age: a cast-iron post (a moulded foot, a tapering shaft with a collar, the
+  // lamplighter's ladder bar under the head), a verdigrised gas fitter holding a globe of smoky glass by its neck, the
+  // globe in a cage of four iron straps and a band round its waist, a domed cap with its vent and a ring to lift it by.
+  // (They were bare orange balls on wires, which read as toys up close.) By day the glass is dull, dark and grimed,
+  // showing the sky a little; at night it glows amber through the grime, brightest at the mantle in its heart (a small
+  // hot point of light at the globe's centre). Held, the globe and its mantle burn in the holder's colour, day and night.
+  // (the globe in three zones, the same glass by day: at night its waist, level with the mantle, burns brighter and
+  // whiter than its crown and its neck, so the light reads as coming from a point inside and not from a painted ball;
+  // the zones meet under the cage's two rings, which hide the step between them)
+  const glassU = M.custom({ name: 'relic.globe', color: 0x76786c, rough: 0.22, metal: 0.4, emissive: 0xffc468, glow: 0.03, night: 1.1, grime: 0.35, ao: 0.3 });
+  const glassC = M.custom({ name: 'relic.globeC', color: 0x76786c, rough: 0.22, metal: 0.4, emissive: 0xffe0a0, glow: 0.03, night: 1.8, grime: 0.35, ao: 0.3 });
+  const glassH = M.custom({ name: 'relic.globeH', color: 0xb0b0b0, team: 0.6, rough: 0.2, metal: 0.3, emissive: 0xffffff, teamGlow: true, glow: 0.5, night: 1.3, grime: 0.2, ao: 0.3 });
+  const glassHC = M.custom({ name: 'relic.globeHC', color: 0xb0b0b0, team: 0.6, rough: 0.2, metal: 0.3, emissive: 0xffffff, teamGlow: true, glow: 0.7, night: 2.4, grime: 0.2, ao: 0.3 });
+  const GR = 0.072, GY = 0.115;       // the globe's radius, its centre over the post's top
+  // (the globe's outline, bottom neck to top neck: a sphere drawn in to the fitter below and the cap above)
+  // (zone 0 the neck to below the waist, 1 the waist, 2 above it to the top neck; latitudes in radians)
+  const ZB = [-PI / 2 + 0.42, -0.42, 0.42, PI / 2 - 0.5];
+  const globe = (zn) => { const pr = [], a0 = ZB[zn], a1 = ZB[zn + 1], n = Math.max(2, Math.round((L0 ? 12 : 6) * (a1 - a0) / (ZB[3] - ZB[0])));
+    for (let i = 0; i <= n; i++) { const a = a0 + (a1 - a0) * i / n; pr.push([GR * Math.cos(a), GY + GR * Math.sin(a)]); }
+    if (zn === 0) pr.unshift([0, pr[0][1] - 0.004]); if (zn === 2) pr.push([0, pr[pr.length - 1][1] + 0.002]); return K.lathe(pr, seg(16, 6)); };
   for (const sx of [-1, 1]) {
-    const x = sx * 0.7, z = 0.55, h = 0.78;
-    Bs.rod([x, 0, z], [x, h, z], 0.022, ironD, { seg: 5 });
-    add(Bs, C.cbox(K, 0.1, 0.03, 0.1, 0), bronzeD, { pos: [x, h, z] });
-    add(Bs, (L2 ? C.cbox(K, 0.1, 0.1, 0.1, 0) : K.ball(0.06, seg(10, 5), seg(8, 4))), dead, { pos: [x, h + 0.08, z], unless: 'held' });
-    add(Bs, (L2 ? C.cbox(K, 0.1, 0.1, 0.1, 0) : K.ball(0.06, seg(10, 5), seg(8, 4))), live, { pos: [x, h + 0.08, z], variant: 'held' });
-    if (!L2) for (let i = 0; i < 4; i++) { const a = i / 4 * TAU + PI / 4; Bs.rod([x + Math.cos(a) * 0.065, h + 0.02, z + Math.sin(a) * 0.065], [x + Math.cos(a) * 0.02, h + 0.17, z + Math.sin(a) * 0.02], 0.005, bronzeD, { seg: 3 }); }
-    add(Bs, K.cyl(0.001, 0.04, 0.05, seg(8, 4)), bronzeD, { pos: [x, h + 0.19, z] });
-    K.light({ bone: 'base', pos: [x, h + 0.08, z], color: 0xffffff, team: true, size: 0.9, day: 0.15, night: 1, variant: 'held' });
-    K.light({ bone: 'base', pos: [x, h + 0.08, z], color: 0xffb048, size: 0.8, day: 0.08, night: 0.7, flicker: 0.12, unless: 'held' });
+    const x = sx * 0.7, z = 0.55, h = 0.78, top = [x, h, z];
+    const at = (dy) => [x, h + dy, z];
+    if (L2) {
+      Bs.rod([x, 0, z], [x, h, z], 0.022, ironD, { seg: 5 });
+      add(Bs, C.cbox(K, 0.12, 0.12, 0.12, 0), dead, { pos: at(GY), unless: 'held' });
+      add(Bs, C.cbox(K, 0.12, 0.12, 0.12, 0), live, { pos: at(GY), variant: 'held' });
+      add(Bs, K.cone(0.06, 0.05, 4), bronzeD, { pos: at(GY + 0.085) });
+    } else {
+      // the post: a moulded foot, the shaft tapering to a collar under the head, a ring half way up
+      add(Bs, K.lathe([[0.06, 0], [0.06, 0.025], [0.05, 0.035], [0.046, 0.06], [0.036, 0.075], [0.03, 0.11], [0.024, 0.125], [0, 0.125]], seg(12, 6)), ironD, { pos: [x, 0, z] });
+      add(Bs, K.cyl(0.015, 0.021, h - 0.15, seg(10, 5)), ironD, { pos: [x, 0.125 + (h - 0.15) / 2, z] });
+      add(Bs, K.cyl(0.024, 0.024, 0.02, seg(10, 5)), ironD, { pos: [x, 0.42, z] });
+      add(Bs, K.lathe([[0, -0.03], [0.018, -0.03], [0.026, -0.018], [0.02, -0.004], [0.026, 0.004], [0, 0.004]], seg(10, 5)), ironD, { pos: [x, h - 0.02, z] });
+      // the ladder bar across under the head, its ends turned down
+      add(Bs, K.box(0.17, 0.012, 0.012, 0), ironD, { pos: [x, h - 0.075, z] });
+      if (L0) for (const e of [-1, 1]) add(Bs, K.box(0.012, 0.03, 0.012, 0), ironD, { pos: [x + e * 0.08, h - 0.087, z] });
+      // the gas fitter: a cup that flares to the globe's neck, a lip round it
+      add(Bs, K.lathe([[0.012, -0.02], [0.02, -0.005], [0.03, 0.012], [0.033, 0.03], [GR * 0.62, 0.05], [GR * 0.66, 0.058]], seg(12, 6)), bronzeD, { pos: top, side: 'double' });
+      if (L0) add(Bs, K.torus(GR * 0.66, 0.005, 4, seg(16, 8)), bronzeD, { pos: at(0.058), rot: [PI / 2, 0, 0] });
+      // the globe (unheld: the engine's own amber through grimed glass; held: the holder's colour)
+      for (let zn = 0; zn < 3; zn++) {
+        add(Bs, globe(zn), zn === 1 ? glassC : glassU, { pos: top, unless: 'held' });
+        add(Bs, globe(zn), zn === 1 ? glassHC : glassH, { pos: top, variant: 'held' });
+      }
+      // the cage: four straps from the fitter's lip over the globe to the cap, two rings round it above and below the waist
+      for (let i = 0; i < 4; i++) {
+        const a = i / 4 * TAU + PI / 4, c = Math.cos(a), s2 = Math.sin(a), R = GR + 0.005;
+        const pts = [[GR * 0.66, 0.058], [R * 0.88, GY - R * 0.47], [R, GY], [R * 0.88, GY + R * 0.47], [R * 0.45, GY + R * 0.9], [0.02, GY + GR + 0.012]];
+        add(Bs, K.tube(pts.map(([r, y]) => [x + c * r, h + y, z + s2 * r]), 0.0045, { seg: L0 ? 16 : 6, radial: L0 ? 4 : 3 }), ironD);
+      }
+      for (const la of [ZB[1], ZB[2]]) add(Bs, K.torus(GR * Math.cos(la) + 0.005, 0.0055, 4, seg(20, 8)), ironD, { pos: at(GY + GR * Math.sin(la)), rot: [PI / 2, 0, 0] });
+      // the cap: a shallow dome over the top neck, the vent's little chimney with its hat, a ring to lift it by
+      add(Bs, K.lathe([[0, -0.004], [0.042, -0.004], [0.046, 0.002], [0.036, 0.016], [0.018, 0.028], [0, 0.03]], seg(12, 6)), bronzeD, { pos: at(GY + GR + 0.008) });
+      add(Bs, K.cyl(0.011, 0.013, 0.025, seg(8, 4)), bronzeD, { pos: at(GY + GR + 0.05) });
+      add(Bs, K.lathe([[0, -0.002], [0.024, -0.002], [0.02, 0.006], [0, 0.014]], seg(10, 5)), bronzeD, { pos: at(GY + GR + 0.063) });
+      if (L0) add(Bs, K.torus(0.011, 0.0028, 4, 10), ironD, { pos: at(GY + GR + 0.087) });
+    }
+    // the light: a soft glow round the globe and the mantle's hot point in its heart (the mantle's is too faint to
+    // throw a pool of its own on the ground: nightglow.js takes lamps over 0.25 at night)
+    K.light({ bone: 'base', pos: at(GY), color: 0xffffff, team: true, size: 0.9, day: 0.15, night: 1, variant: 'held' });
+    K.light({ bone: 'base', pos: at(GY), color: 0xffffff, team: true, size: 0.3, day: 0.2, night: 0.25, variant: 'held' });
+    K.light({ bone: 'base', pos: at(GY), color: 0xffb048, size: 0.8, day: 0, night: 0.7, flicker: 0.12, unless: 'held' });
+    K.light({ bone: 'base', pos: at(GY), color: 0xffe2a8, size: 0.28, day: 0, night: 0.25, flicker: 0.2, unless: 'held' });
   }
   Bs.rod([MAST[0], 0, MAST[2]], [MAST[0], 1.66, MAST[2]], 0.02, ironD, { seg: 5 });
   add(Bs, K.ball(0.035, 6, 4), bronze, { pos: [MAST[0], 1.69, MAST[2]] });

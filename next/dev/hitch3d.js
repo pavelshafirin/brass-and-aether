@@ -10,7 +10,8 @@
 //     --head s   the "loading tail": the first s seconds after the clock starts, reported apart (default 60)
 //     --burn n   n processes each spinning a core for the whole game (a busy machine)
 //     --scenario a,b  instead of the camera's wandering, a player's actions (dev/hitch_scen.js: build, scroll, dragon,
-//                firsts), each step labelled; gaps over --gap ms (default 33 with a scenario) are then also reported
+//                flights: the Dragon landing and taking off one change at a time, firsts, events: other first-time
+//                happenings and long camera jumps, quality), each step labelled; gaps over --gap ms (default 33 with a scenario) are then also reported
 //                by step. A --dev game; --dev alone makes one without a scenario
 //     --stress   at game 120 s dusk, 180 s night, 300 s the quality step to low, 420 s back to high (what remakes programs)
 //     --still    leave the camera where the game puts it (by default it scrolls or jumps every few seconds, as a player's)

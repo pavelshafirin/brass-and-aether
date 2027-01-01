@@ -160,7 +160,7 @@ const court = makeCourt(ctx); const glades = makeGlades(ctx); ctx.glades = glade
 const life = await makeLife(ctx); for (const a of life.actors) if (!a.root.name) a.root.name = 'life'; await tick('life');
 const yards = makeYards(ctx);
 const flags = makeFlags(ctx, town.flags.concat([valley.flag])); stage.scene.add(flags.group);
-{ const pause = () => new Promise((r) => requestAnimationFrame(() => setTimeout(r, 0)));
+{ const pause = () => new Promise((r) => setTimeout(r, 0));   // (a yield, not a frame: land.js makeLand says why)
   window.MERGED = { town: await mergeStaticSliced(town.group, town.moving, pause), rail: await mergeStaticSliced(rail.group, rail.moving, pause), valley: await mergeStaticSliced(valley.group, [], pause), court: await mergeStaticSliced(court.group, [], pause) }; }
 patchTree(stage.scene);
 const H = land.heightAt, g = (x, z, dy = 0) => H(x, z) + dy, V = (x, y, z) => new THREE.Vector3(x, y, z);

@@ -16,7 +16,8 @@ import * as HOUSES from './models/houses.js';
 
 // (async: between its parts, whenever 40 ms have gone, the page gets a frame; the menu's interface is up meanwhile)
 export async function makeFurnish(ctx, city) {
-  const pause = () => new Promise((r) => requestAnimationFrame(() => setTimeout(r, 0)));
+  // (a yield, not a frame: land.js makeLand says why)
+  const pause = () => new Promise((r) => setTimeout(r, 0));
   let tS = performance.now(); const slice = async () => { if (performance.now() - tS > 40) { await pause(); tS = performance.now(); } };
   const { heightAt: H } = ctx, group = new THREE.Group(); group.name = 'furnish';
   const R = rng(321);

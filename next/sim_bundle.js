@@ -8408,7 +8408,7 @@ Object.assign(Game.prototype, {
   arrived_by_contact(u, o, d) {
     if (o.g == null) return false;
     const zone = Math.max(2.5 * T, 4 * u.r);
-    if (d > zone) return false;
+    if (d > zone || !this.in_crowd_reach(u, o)) return false;
     for (const e of this.query(u.x, u.y, u.r + 2 * T)) {
       if (e === u || e.arr_g !== o.g || e.dead || e.order || e.is_bld) continue;
       if (DM.hypot(e.x - u.x, e.y - u.y) <= u.r + e.r + 3) return true;
@@ -8501,6 +8501,30 @@ Object.assign(Game.prototype, {
     return false;
   },
 
+  // Could u, standing here, be at the edge of its group's crowd round the point clicked? The crowd fills the ground
+  // round that point (o.gr: as far as the group's bodies reach packed, or its spots' spread when that is wider). It
+  // stands looser than packed and piles up on the side its late comers come from, so its edge may be about twice as
+  // far out; beyond that a unit touching an arrived friend has only met a straggler. (The limit used to be twice the
+  // crowd's reach plus the unit's own size and a tile, from its centre: the late comers of a group crossing a bridge
+  // stopped one behind the other until the last stood eight tiles short, on the deck.)
+  in_crowd_reach(u, o) {
+    if (o.gr == null || o.g == null) return true;
+    return sq(o.cx - u.x) + sq(o.cy - u.y) <= sq(2 * o.gr + u.r);
+  },
+
+  // Is a unit of u's own group move still on its way behind u (farther from the point clicked, within a dozen tiles)?
+  // A unit that never steps aside (the Landship) must not stop short of its spot then: it would wall its own late
+  // comers out of the crowd, and at a bridge's or a gap's mouth shut the way for good. It presses on instead (the
+  // crowd makes way for it) and stops at the crowd's edge only as the last to come.
+  group_behind(u, o) {
+    const du = sq(o.cx - u.x) + sq(o.cy - u.y);
+    for (const e of this.query(u.x, u.y, 12 * T)) {
+      if (e === u || e.dead || !e.order || e.order.g !== o.g) continue;
+      if (sq(o.cx - e.x) + sq(o.cy - e.y) > du) return true;
+    }
+    return false;
+  },
+
   // touching (or nearly) a unit that has already arrived from the same group move?
   touches_arrived(u, g) {
     for (const e of this.query(u.x, u.y, u.r + 2 * T)) {
@@ -8525,14 +8549,15 @@ Object.assign(Game.prototype, {
     if (u.gw_t > this.tick) return false;                    // backing out of a friend's way (head_on): orca_yield moves it
     if (this.move_to(u, o.x, o.y, arrive)) return true;
     const d = DM.hypot(o.x - u.x, o.y - u.y);
-    if (this.arrived_by_contact(u, o, d)) return true;
+    const wall = u.data.unpushable && o.g != null && this.group_behind(u, o);     // (it must not stop short: see there)
+    if (!wall && this.arrived_by_contact(u, o, d)) return true;
     // progress is measured along the way it is going (round a wall, through a gap), not as the crow flies: a unit
     // working its way to a gap off to the side is getting somewhere even if no closer to the goal yet
     const dp = this.path_left(u, d);
     if (o._bd == null || dp < o._bd - 0.75) { o._bd = dp; o._np = 0; }
     else o._np += 1;
     const big = Math.max(1.5 * T, 3 * u.r);
-    if (o._np > TICK * 0.5 && d < big) return true;            // pressed against the crowd at the goal
+    if (o._np > TICK * 0.5 && d < big && !wall) return true;   // pressed against the crowd at the goal
     if (o._np === TICK && this.head_on(u, o)) {
       // nose to nose with a friend coming the other way that neither can get past (two big bodies in a gap): the
       // one that gives way stands aside for a moment, as an idle unit would, backing out if it must
@@ -8549,13 +8574,11 @@ Object.assign(Game.prototype, {
     // for a lone move; otherwise (queueing at a gap, jostled along a wall on the way) try a fresh path, and give up
     // only after a few tries
     if (o._np <= TICK * 0.5) return false;                   // (all that follows waits for half a second without progress)
-    const at_crowd = o.g == null || this.touches_arrived(u, o.g);
+    const at_crowd = o.g == null || (!wall && this.touches_arrived(u, o.g) && this.in_crowd_reach(u, o));
     // held up against its group's crowd anywhere within the crowd's reach round the point clicked: a big army's late
     // comers (the slow heavy ones) find the crowd's edge many tiles from their own spots, which are inside it, and
-    // pressing on into it gets them nowhere. (Twice the crowd's packed radius: a crowd that arrived from a march
-    // stands looser than packed, and spills round rocks.)
-    if (o._np > TICK * 0.5 && o.gr != null && at_crowd && o.g != null
-        && Math.sqrt(sq(o.cx - u.x) + sq(o.cy - u.y)) <= 2 * o.gr + 2 * u.r + T) return true;
+    // pressing on into it gets them nowhere.
+    if (o.gr != null && o.g != null && at_crowd) return true;
     if (o._np > TICK * 1.5 && d < 4 * T && at_crowd) return true;
     if (o._np > TICK * 2.5) {
       o._np = 0; o._bd = dp; o._tries = (o._tries || 0) + 1;

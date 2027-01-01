@@ -144,6 +144,9 @@ export function build(K, { lod, options = {} }) {
   //  the draw, 10,434 cloth vertex-frames inside the body, the cloak's and the mantle's, against 11,528, its worst
   //  stretch kept under 1.95; the 9,006 it had before armBack, which cost a 4x tear at the back of the drawing shoulder,
   //  was not reached: lifting the cloth behind the shoulder or a wider stand-off put more of it inside)
+  // ([fig14] reached by the body instead: the cloak's capsules a little fuller (humanoid.js CLOAK_R) and the quiver a
+  //  little farther off her back (BOW_QUIVER), 4,676 at LOD 0 and 2,594 at LOD 1, was 3,755. Riding the cloth under the
+  //  quiver's strap on the pack bone took the quiver out of it too but tore the mantle at the loose, 2.9x)
   if (caped) C.hunterCape(F, { pin, len: 0.1, span: 180, vee: 0.06, hem: (u) => { const k = Math.min(1, Math.max(0, (Math.abs(u) - 0.5) / 0.42)); return 1 - 0.8 * k * k * (3 - 2 * k); }, off: 0.002, hug: 0.013, armOut: -0.02, armFollow: 1, armBack: 0.3, weltBlur: 2, drop: 0, spread: 0, rag: 0.006, cols: 11, folds: 5, foldAmp: 0.003, curve: 0.3, hang: 0.9, cleanFront: true, rows: [[0, 0.1, 0.3, 0.55, 0.8, 1], [0, 0.4, 1]], zones: [{ u0: -1, u1: 1, t0: 0, t1: 1, mat: team }], lining: HM.wool(0x24221c), seed: 9, label: 'capelet' });
   if (caped) C.hoodDown(F, { mat: team });
   C.beltKit(F, { y: belt, pouches: 1 });

@@ -59,7 +59,7 @@ export function build(K, { lod, options = {} }) {
     K.mesh(K.cyl(0.022, 0.022, w * 1.25, lod === 0 ? 10 : 6, true), blanket, { bone: 'chest', space: 'model', pos: [0, cy + hh / 2 + 0.02, c[2] + 0.004], rot: [0, 0, Math.PI / 2], label: 'bedroll' });
   }
   // ---- the rifle on the gun bone, its lever on the rig's action
-  const R = rifle(K, 'gun', { m: new THREE.Matrix4().makeScale(PS, PS, PS), bright: true });
+  const R = rifle(K, 'gun', { m: new THREE.Matrix4().makeScale(PS, PS, PS), bright: true, bayonet: true });
   LEVER = R.bones.lever;
   const mz = R.sockets.muzzle, mp = mz.pos;
   if (!outline) {

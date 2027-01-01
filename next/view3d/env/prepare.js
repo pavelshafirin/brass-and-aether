@@ -107,6 +107,7 @@ export async function prepare(theme, o = {}) {
   st.ms.textures = performance.now() - t0; prog(0.7);
   // 3. impostors not found anywhere: baked in the workers, from the tree's LOD 0 and its real textures
   const imps = [...new Set(left.filter((k) => k.startsWith('imp:')).map((k) => k.slice(4, -2)))];
+  st.bakedKeys = imps;    // (which: a shipped file a page needs and lacks, for its log)
   if (imps.length) {
     const rec = new Map(records.map((r) => [r.key, r]));
     const lod0 = new Map(); items.forEach((it, i) => { if (it.family === 'trees' && it.o.lod === 0) lod0.set([it.o.kind, it.o.variant, it.o.theme, it.o.seed].join('|'), res[i]); });

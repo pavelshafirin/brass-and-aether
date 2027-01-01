@@ -666,14 +666,24 @@ function haltPlan(p, ph0, o, stomp) {
       // with the others, as early as it can be)
       for (const leg of LEGS) if (plan[leg].air) plan[leg].t1 = Math.min(plan[leg].t1, 0.2);
       for (const leg of ['LH', 'RH']) { const P = plan[leg]; if (P.air) continue; else if (P.t1 < 9) { P.t0 = P.t1 = 9; P.B = P.A; late.unshift({ leg, z: -9, hind: true }); } }
+      // ([sync6] a hind foot in the air from the stride comes down by HS_AIR_HIND s when the other hind foot still has
+      // to be set under it: that one then steps during the brake, while only a forefoot is still landing, and slower
+      // (HS_STEP), not squeezed into 0.13 s between the landings and the rear, where it read as a skip; its planted
+      // feet slipped up to 0.031 tile over the clip, now 0.008)
+      let early = false;
+      if (late.some((L) => L.hind)) for (const leg of ['LH', 'RH']) if (plan[leg].air && plan[leg].t1 > HS_AIR_HIND) { plan[leg].t1 = HS_AIR_HIND; early = true; }
       // (a hind foot is set under it as early as it can be with no more than two feet off the ground at once, as in the
       // amble itself, and done before the lift; one that does not fit is set under it after the stamp, the forefeet down)
       const up = (t) => LEGS.filter((l) => plan[l].t1 < 9 && t > plan[l].t0 - 0.01 && t < plan[l].t1 + 0.01).length;
       let after = HALT_STOMP.hit + 0.1;
       for (const L of late) {
         if (!L.hind) continue;
-        const P = plan[L.leg], D = 0.13; let t0 = 0.03, ok = false;
-        for (; t0 + D <= HALT_STOMP_LIFT_MAX - 0.02; t0 += 0.01) { let n = 0; for (let x = t0; x <= t0 + D; x += 0.01) n = Math.max(n, up(x)); if (n <= 1) { ok = true; break; } }
+        // (0.13 s; HS_STEP when that time was made for it above and it fits, the earliest it can start)
+        const P = plan[L.leg]; let t0 = 0.03, ok = false, D = 0;
+        for (const d of early ? [HS_STEP, 0.13] : [0.13]) {
+          for (t0 = 0.03; t0 + d <= HALT_STOMP_LIFT_MAX - 0.02; t0 += 0.01) { let n = 0; for (let x = t0; x <= t0 + d; x += 0.01) n = Math.max(n, up(x)); if (n <= 1) { ok = true; break; } }
+          if (ok) { D = d; break; }
+        }
         if (ok) { P.t0 = t0; P.t1 = t0 + D; } else { P.t0 = after; P.t1 = after + 0.22; after += 0.14; }
         P.B = home(L.leg);
       }
@@ -742,6 +752,7 @@ function haltState(p, u, o) {
 // lift at HALT_STOMP_LIFT) over the halt's carriage; the forefeet lift from wherever the stride planted them and come
 // down square under the shoulders on the stamp, so no corrective step is needed after.
 const HALT_STOMP_LIFT = 0.28, HALT_STOMP_LIFT_MAX = 0.38;
+const HS_AIR_HIND = 0.12, HS_STEP = 0.16;     // s: haltPlan's stomp: an air hind foot down by, and the other's step then
 // the Behemoth's blow (attackSlam): how far ahead the forefeet come down and the shoulders go on, of the body's length
 const SLAM_STEP = 0.2, SLAM_SURGE = 0.1;
 function haltStompState(p, u, o) {

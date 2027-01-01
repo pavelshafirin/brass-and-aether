@@ -56,7 +56,9 @@ const save = (name, url) => { const f = path.join(out, name); fs.writeFileSync(f
       // the atlases and impostors as files the game loads instead of painting and baking
       const dir = path.join(__dirname, "../view3d/env/baked");
       fs.rmSync(dir, { recursive: true, force: true }); fs.mkdirSync(dir, { recursive: true });
-      const r = await b.eval(`API.prebake(${JSON.stringify({ themes: THEMES })})`);
+      // (the menu's wood, menu_next/a/forest.js: bare trees, crimson ones and the four elders stand in its temperate valley)
+      const extra = [{ theme: "temperate", items: ["bare", "crimson", "elder_buttress", "elder_split", "elder_leaning", "elder_ghost"].flatMap((kind) => [0, 1].flatMap((variant) => [0, 1, 2].map((lod) => ({ family: "trees", o: { kind, variant, lod, theme: "temperate", seed: 1 } })))) }];
+      const r = await b.eval(`API.prebake(${JSON.stringify({ themes: THEMES, extra })})`);
       let bytes = 0;
       for (const [f, b64] of r.files) { const buf = Buffer.from(b64, "base64"); fs.writeFileSync(path.join(dir, f), buf); bytes += buf.length; }
       fs.writeFileSync(path.join(dir, "manifest.json"), JSON.stringify(r.manifest));

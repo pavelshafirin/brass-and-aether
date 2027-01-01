@@ -98,12 +98,14 @@ void main(){ vec3 d = normalize(vDir); float h = d.y;
 // "a blur to players who cant see them"). Up to 8 at once, as screen ellipses (index.js picks them, stage.setHaze);
 // done in the full-screen pass that already reads the picture: the temporal pass's copy to the screen, or without it
 // the fog pass, so it costs one loop that ends at once when there is none, and it never enters the pass's history.
-const HZ = { hzP: { value: Array.from({ length: 8 }, () => new THREE.Vector4()) }, hzT: { value: 0 }, hzA: { value: 1 } };
+const HZ = { hzP: { value: Array.from({ length: 8 }, () => new THREE.Vector4()) }, hzT: { value: 0 }, hzA: { value: 1 }, hzK: { value: new THREE.Vector2(0.13, 0.05) } };
 const HAZE_GLSL = `
-uniform vec4 hzP[8]; uniform float hzN, hzT, hzA;
+uniform vec4 hzP[8]; uniform float hzN, hzT, hzA; uniform vec2 hzK;
+// ([fig14] and hzL, the light it throws: a multiplier's offset, set by hazeAt)
+float hzL;
 // at a pixel: the shift of what is seen through the haze (xy, in uv) and how much haze there is (z)
 vec3 hazeAt(vec2 uv) {
-  vec3 o = vec3(0.0);
+  vec3 o = vec3(0.0); hzL = 0.0;
   for (int i = 0; i < 8; i++) {
     if (float(i) >= hzN) break;
     vec4 h = hzP[i];                   // centre (uv), half height (uv), a phase of its own + 8 x strength (hundredths)
@@ -121,6 +123,15 @@ vec3 hazeAt(vec2 uv) {
     // filmed at the closest zoom, the picture changed by a level or two from frame to frame where she walked)
     o.xy += w * k * h.z * vec2(a * 0.22 / hzA, b * 0.12);
     o.z = max(o.z, w * k);
+    // ([fig14] the owner: "a blur to players who cant see them"; at the game's zoom the shift alone could not be found
+    // on snow, at night or on any even ground: moving a plain picture changes nothing. So the bands of the ripple
+    // also bend a little light, a few percent brighter and darker in turn as they rise, most in the figure's middle
+    // and on the move: a glassy shimmer the eye finds when it looks there, never a shape or a colour)
+    // ([fig15] strengths hzK, 0.13 and 0.05: filmed standing at game zoom on grass, the picture over her changed from
+    // frame to frame by about half a level on average against a twentieth beside her, a soft oval with no edge; at
+    // 0.18 it began to read as a patch of its own)
+    float c2 = w * w * k;
+    hzL += c2 * (hzK.x * a + hzK.y * b) * (1.0 - 0.35 * abs(v.x));
   }
   return o;
 }`;
@@ -148,7 +159,8 @@ void main() {
   // [cloak haze] (without the temporal pass: the picture read through the haze, shifted and softened)
   vec3 hz = hazeAt(vUv);
   if (hz.z > 0.0) { vec2 u = vUv + hz.xy, e = hz.xy.yx * vec2(1.6, -1.6) + vec2(0.0015 * hz.z / hzA, 0.0);
-    c.rgb = mix(c.rgb, (texture2D(tColor, u).rgb * 2.0 + texture2D(tColor, u + e).rgb + texture2D(tColor, u - e).rgb) * 0.25, min(1.0, hz.z * 1.5)); }
+    c.rgb = mix(c.rgb, (texture2D(tColor, u).rgb * 2.0 + texture2D(tColor, u + e).rgb + texture2D(tColor, u - e).rgb) * 0.25, min(1.0, hz.z * 1.5));
+    c.rgb = c.rgb * (1.0 + hzL) + 0.012 * max(hzL, 0.0); }
   float d = texture2D(tDepth, vUv).x;
   if (d >= 1.0) { gl_FragColor = vec4(c.rgb, keepA > 0.5 ? c.a : 1.0); return; }
   vec4 vp = projInv * vec4(vUv * 2.0 - 1.0, d * 2.0 - 1.0, 1.0);
@@ -192,7 +204,7 @@ class FogPass extends Pass {
       projInv: { value: new THREE.Matrix4() }, viewInv: { value: new THREE.Matrix4() },
       mapSize: { value: new THREE.Vector2(1, 1) }, unseenK: { value: 1 }, hazeK: { value: 0.2 }, fogOn: { value: 0 },
       hazeCol: { value: new THREE.Color() }, camPos: { value: new THREE.Vector3() }, keepA: { value: 0 },
-      hzP: HZ.hzP, hzT: HZ.hzT, hzA: HZ.hzA, hzN: { value: 0 },   // [cloak haze]
+      hzP: HZ.hzP, hzT: HZ.hzT, hzA: HZ.hzA, hzK: HZ.hzK, hzN: { value: 0 },   // [cloak haze]
     };
     this.material = new THREE.ShaderMaterial({ uniforms: this.uniforms, vertexShader: 'varying vec2 vUv; void main(){ vUv = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }',
       fragmentShader: FOG_FS, depthTest: false, depthWrite: false });
@@ -398,7 +410,7 @@ function makeTAA(renderer, scene, camera) {
   const SHARP = (() => { try { const num = (v) => v != null && v !== '' && isFinite(+v) ? Math.max(0, Math.min(1, +v)) : null; return num(new URLSearchParams(location.search).get('sharp')) ?? num(localStorage.getItem('ba.sharp')) ?? 0.35; } catch (e) { return 0.35; } })();
   // (the result, as it goes on to the late target and the screen, a little sharpened: the blend of jittered frames is
   // as soft as a 2 x 2 box filter; the history itself is kept unsharpened, or it would sharpen again every frame)
-  const copy = new THREE.ShaderMaterial({ uniforms: { t: { value: null }, texel: U.texel, sharp: { value: SHARP }, sharpMove: { value: 0.2 }, moving: { value: 0 }, hzP: HZ.hzP, hzT: HZ.hzT, hzA: HZ.hzA, hzN: { value: 0 } }, vertexShader: QUAD_VS, depthTest: false, depthWrite: false,
+  const copy = new THREE.ShaderMaterial({ uniforms: { t: { value: null }, texel: U.texel, sharp: { value: SHARP }, sharpMove: { value: 0.2 }, moving: { value: 0 }, hzP: HZ.hzP, hzT: HZ.hzT, hzA: HZ.hzA, hzK: HZ.hzK, hzN: { value: 0 } }, vertexShader: QUAD_VS, depthTest: false, depthWrite: false,
     fragmentShader: `uniform sampler2D t; uniform vec2 texel; uniform float sharp, sharpMove, moving; varying vec2 vUv;
 ${HAZE_GLSL}
 void main(){
@@ -423,6 +435,7 @@ void main(){
   if (c.a >= 0.0 && c.a < (moving > 0.5 ? 1.5 : 9.5)) s = clamp(s, lo, hi);
   s = clamp(s + sharpMove * moving * L, min(s, lo), max(s, hi));
   s = mix(s, (c.rgb * 2.0 + n) / 6.0, min(1.0, hz.z * 1.5));   // [cloak haze]
+  if (hz.z > 0.0) s = s * (1.0 + hzL) + 0.012 * max(hzL, 0.0);
   gl_FragColor = vec4(s, 1.0); }` });
   const quad = new FullScreenQuad(mat), cquad = new FullScreenQuad(copy);
   const T = { U, mat, copy, hist: [], late: null, i: 0, n: 0, valid: false, prevVP: new THREE.Matrix4(), saveP: new THREE.Matrix4(), saveI: new THREE.Matrix4(), jitInv: new THREE.Matrix4(), jit: [0, 0], lateN: 0 };
@@ -708,6 +721,8 @@ export function makeStage(canvas, camOrOpt = {}) {
   stage.setSharp = (v) => { if (taaObj && isFinite(+v)) taaObj.copy.uniforms.sharp.value = Math.max(0, Math.min(1, +v)); };
   // [cloak haze] the hazes to draw this frame: [x, y, half height] in screen pixels (y down) and a phase each, at most
   // 8 (index.js, for an enemy's undetected cloaked units on ground this player sees); t the clock in seconds
+  // (the light the haze's ripples bend, brighter and darker: the two strengths, for tuning from the console)
+  stage.hazeLight = HZ.hzK.value;
   stage.setHaze = (list, t) => {
     const n = Math.min(8, list.length), W = size.w || 1, H = size.h || 1;
     for (let i = 0; i < n; i++) { const h = list[i]; HZ.hzP.value[i].set(h[0] / W, 1 - h[1] / H, h[2] / H, h[3]); }

@@ -939,7 +939,6 @@ function rifleLoadFrame(B, p) {
   return placeAt(q, pp(p, PROPS.rifle.butt), at(B, 'pelvis', [-0.12 * H, 0.03 * H, 0.05 * H]));
 }
 const RIFLE = {
-  turnCarry: 'port',
   // (on the move both hands are on it at the port, the Rifleman's carry; at the trail only the right)
   onGun: (n, u, p) => n === 'idle' ? {} : n === 'attack' ? { L: true, R: u < 0.15 || u > 0.8 } : /run|walk|jog|turn/.test(n) ? (p && p.carry === 'port') || /turn/.test(n) ? { L: true, R: true } : { R: true } : { L: true, R: true },
   ready(B, p, u, t) {
@@ -1109,7 +1108,11 @@ const CLOTH_BODY = { cloak: 0.75, mantle: 0.85, stole: 0.8, scarf: 0.2, pennant:
 // sides stay one cloth when she stands side-on to shoot (they were set in the world's frame, and the two halves
 // crossed through each other at every turn of the chest).
 const CLOAK_RUN = { a0: 14, a1: 20, flap: 6 };
-const CLOAK_R = { trunk: 0.074, hips: 0.072, thigh: 0.064, shin: 0.046, margin: 0.006 };
+// ([fig14] each capsule a little fuller, and a margin of 1% of her height, was trunk 0.074, hips 0.072, thigh 0.064, shin
+// 0.046, margin 0.006: the cloak's sides lie round her hips and thighs wider than the chain's two lines, and in the
+// crouch of her idles and at the ready the thighs came back into them; cloth inside the body, cloak and mantle, at LOD
+// 0 10,434 vertex-frames -> 4,676 (dev/cloth3d.mjs), the sheet still hanging within a finger of where it did)
+const CLOAK_R = { trunk: 0.08, hips: 0.085, thigh: 0.08, shin: 0.05, margin: 0.01 };
 function cloakColliders(B, p) {
   const H = p.h, C = B.world('chest'), Pv = B.world('pelvis'), caps = [];
   caps.push([B.headAt('spine'), V.add(C.p, Q.rot(C.q, [0, 0.11 * H, 0])), CLOAK_R.trunk * H]);
@@ -1809,7 +1812,9 @@ export const BOW_T = { loose: 0.06, follow: 0.17, quiver: 0.34, out: 0.45, nock:
 // over her shoulder: with her arm's reach (the mouth above the shoulder) the hand cannot carry the fletching much more
 // than 0.2 from the mouth; in the long quiver, out 0.09, the whole 0.4 of the arrow had to come up through it, and the
 // pull threw the arm overhead)
-export const BOW_QUIVER = { pos: [-0.026, -0.069, -0.034], rot: [0.3, 0, 0.45], len: 0.2, arrow: 0.4, out: 0.2 };
+// ([fig14] it stands a little farther off her back, z -0.048, was -0.034: the mantle over the drawing shoulder rises with
+// it at the draw and went into the quiver's mouth, 14 of its vertices a frame at the ready; now none)
+export const BOW_QUIVER = { pos: [-0.026, -0.069, -0.048], rot: [0.3, 0, 0.45], len: 0.2, arrow: 0.4, out: 0.2 };
 // the shooting stance (the mark straight ahead at +z; feet [x, z] in H and the toes' turn as stand() takes it, the
 // knees' direction, the pelvis's turn): side-on, the shoulders' line on the mark
 const BOW_FEET = { L: [0.05, 0.1, -64 * D], R: [-0.03, -0.105, 98 * D], kneeL: -78 * D, kneeR: -102 * D, crouch: 0.02, shift: 0.08, yaw: -74 * D };
@@ -2827,7 +2832,9 @@ export function clipInfo(clip, p) {
 // ---------------------------------------------------------------- turning on the spot
 // The body turns at a steady rate (the engine turns the root); each foot in turn lifts and is set down turned
 // further, so a planted foot keeps its place on the ground. phase = angle turned / stride('turn_l').
-function turnLower(B, p, ph, dir) {
+// the bones a turn in place takes from its own stepping (turnLower); the rest stay as at rest
+const LOWER = /^(root|pelvis|thigh_|shin_|foot_|toe_)/;
+function turnLower(B, p, ph, dir, rest) {
   const d = p.dim, H = d.H, Th = PI / 2, duty = 0.62, w = d.hipX * 1.05, feet = {};
   for (const [S, s] of SIDES) {
     // the leading foot (on the side turned toward) steps first
@@ -2843,10 +2850,13 @@ function turnLower(B, p, ph, dir) {
     feet[S] = f; f.lift = lift;
   }
   const yaw = 0, shift = Math.sin(TAU * ph) * 0.5 * dir;
-  const pelQ = Q.mul(Q.y(yaw), Q.z(-shift * 3 * D));
-  const base = [shift * 0.02 * H, 0, 0.004 * H];
+  // (rest: the hips as the rest pose holds them, { q, p }: a turn from rest keeps their set and height, only swaying
+  // over the stepping feet, so the body above them is the rest pose's)
+  const pelQ = Q.mul(rest ? rest.q : Q.y(yaw), Q.z(-shift * 3 * D));
+  const base = rest ? [rest.p[0] + shift * 0.02 * H, 0, rest.p[2]] : [shift * 0.02 * H, 0, 0.004 * H];
   const room = hipRoom(B, p, feet, pelQ, base, { L: 0.985, R: 0.985 });
   base[1] = Math.min(room.L, room.R) - p.crouch - 0.004 * H;
+  if (rest) base[1] = Math.min(base[1] + p.crouch, rest.p[1]);
   B.set('root'); B.setW('pelvis', pelQ, base);
   for (const [S, s] of SIDES) legIK(B, S, feet[S].ankle, feet[S].q, feet[S].toe, legPole(p, feet[S].q));
   return { g: gaitParams('walk', p), ph, c: Math.cos(TAU * ph), sn: Math.sin(TAU * ph), yawP: 0, roll: 0, pitchP: 0, kind: 'walk', feet };
@@ -3082,10 +3092,23 @@ export function pose(clip, phase, p, o = {}) {
     packLag(B, p, G); skirts(B, p, G);
   } else if (name === 'turn_l' || name === 'turn_r') {
     const dir = name === 'turn_l' ? 1 : -1;
-    G = turnLower(B, p, u, dir);
-    // the rifle comes in to the port for the turn (held out at the trail it swings like a stick)
-    const pc = set.turnCarry ? preset({ ...p, preset: p.name, carry: set.turnCarry }) : p;
-    if (set.carry) set.carry(B, pc, G); else { gaitTorso(B, p, G); freeArms(B, p, G, 0.3); }
+    // [fig14] A turn in place is played from rest (actors.js: a unit standing that turns to face), so the arms, the
+    // weapon and the props stay as the rest pose holds them, and only the hips and the feet step round: the Rifleman
+    // brought his rifle up to the port for every turn and grounded it again (the muzzle 0.43 off its place at rest),
+    // the Archer's bow, the Thornspear's spear and the Marksman's rifle swung as far. The upper body is the first take
+    // of the idle at its start, before any gesture; the turn's hips carry it, so hands and weapon move as one.
+    // (set.turnCarry: a carry for the turn instead, as the rifle had: 'port')
+    if (set.idle && !set.turnCarry) {
+      set.idle(B, p, 0, 0, 0);
+      const up = {}; for (const n in B.L) if (!LOWER.test(n)) up[n] = B.L[n];
+      const pw = B.world('pelvis');
+      G = turnLower(B, p, u, dir, { q: pw.q, p: pw.p });
+      for (const b of S.bones) if (!LOWER.test(b.name) && (up[b.name] || B.L[b.name])) { const l = up[b.name] || B.L[b.name]; B.set(b.name, l.q, l.t); }
+    } else {
+      G = turnLower(B, p, u, dir);
+      const pc = set.turnCarry ? preset({ ...p, preset: p.name, carry: set.turnCarry }) : p;
+      if (set.carry) set.carry(B, pc, G); else { gaitTorso(B, p, G); freeArms(B, p, G, 0.3); }
+    }
     // the turn is led by the eyes: the head is 25 deg into the turn, the chest 10, the hips follow with the feet
     B.set('spine', Q.mul(Q.y(dir * 4 * D), B.L.spine.q), B.L.spine.t);
     B.set('chest', Q.mul(Q.y(dir * 6 * D), B.L.chest.q), B.L.chest.t);
@@ -3235,7 +3258,8 @@ export function gripError(clip, phase, p, out, W) {
   W = W || fk(S, out);
   const G = W.gun, P = PROPS[two], d = p.dim, res = {};
   // which hands are meant to be on it: the sets that let go of it say so
-  const on = set.onGun ? set.onGun(name, phase, p) : { L: true, R: true };
+  // (a turn in place holds it as at rest: pose(), [fig14])
+  const on = set.onGun ? set.onGun(/^turn/.test(name) && set.idle && !set.turnCarry ? 'idle' : name, phase, p) : { L: true, R: true };
   for (const [Sd, s] of SIDES) {
     if (!on[Sd] || !P.grips[Sd]) continue;
     const palm = W['prop_' + Sd].p;
