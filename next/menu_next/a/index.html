@@ -7,8 +7,9 @@
 <link rel="stylesheet" href="style.css">
 <link rel="preload" href="fonts/FiraSans-Book.otf" as="font" type="font/otf" crossorigin>
 <link rel="preload" href="fonts/NotoSerifDisplay-Italic.ttf" as="font" type="font/ttf" crossorigin>
-<script src="../../logos.js"></script>
 <script type="importmap">{"imports":{"three":"../../view3d/lib/three.module.js","three/addons/":"../../view3d/lib/jsm/"}}</script>
+<!-- (after the import map: a module loaded before it would make the browser ignore the map) -->
+<script type="module" src="../../logos.js"></script>
 </head>
 <body data-page="home" data-side="concord">
 <canvas id="scene" aria-hidden="true"></canvas>

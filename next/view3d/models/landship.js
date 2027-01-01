@@ -77,6 +77,9 @@ export const meta = {
   // the main gun elevates only (the hull turns to aim it); the anti-air turrets follow their own turrets (data.json
   // weapons 2 and 3: the port and starboard Aft Anti-Air Turrets), which the engine passes as aim2 / aim3 and
   // pitch2 / pitch3; the hubs of each side's sprocket and idler turn with its ground covered
+  // (the bow gun's drawn lay held to 4 degrees down: it sits low in the bow, and further down it ran into the hull's
+  // nose, 3 cm at 10 degrees and 14 at 40; meta.pitchLim, which clamps the 'pitch' channel only)
+  pitchLim: [-0.075, 0.3],
   drivers: [{ bone: 'gun', channel: 'pitch', axis: [1, 0, 0], rate: -1 },
     { bone: 'aa_p', channel: 'aim2', axis: [0, 1, 0], rate: 1 }, { bone: 'aa_s', channel: 'aim3', axis: [0, 1, 0], rate: 1 },
     { bone: 'aa_p_guns', channel: 'pitch2', axis: [1, 0, 0], rate: -1 }, { bone: 'aa_s_guns', channel: 'pitch3', axis: [1, 0, 0], rate: -1 },

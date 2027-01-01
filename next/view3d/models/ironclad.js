@@ -59,6 +59,9 @@ export const meta = {
     death: { dur: 2.4, loop: false, fps: 30 },
   },
   aim: [{ bone: 'hullYaw', share: 1 }, { bone: 'hull', share: -1 }, { bone: 'turret', share: 1 }],
+  // (the gun's drawn lay held to 8 degrees down: further down, onto a mark near its own hull as the view reckons the
+  // angle, the barrel ran into the hull's deck and engine house, 3 cm at 10 degrees and 30 at 40; meta.pitchLim)
+  pitchLim: [-0.14, 0.3],
   drivers: [{ bone: 'gun', channel: 'pitch', axis: [1, 0, 0], rate: -1 }],
   channels: ['aim', 'pitch', 'trackL', 'trackR'],
   trackWidth: 2 * TX, treadRate: REP, trackWrap: WRAP,

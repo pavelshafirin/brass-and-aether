@@ -271,7 +271,7 @@ function addHang(K, g, h0, h1, a0 = 0, a1 = 1) {
   g.setAttribute('aHang', new T.BufferAttribute(H, 1)); g.setAttribute('aAcross', new T.BufferAttribute(A, 1));
 }
 // banner(K, o): a peeled withy rod across the top, hung from a cord, team cloth with a swallow-tail, a pale
-// border and the Court sigil. o: { w (0.3), h (0.6), team, tail (notch depth, 0.18 of h), sigil (true), border
+// border and the Court's crest (crest.js) on a pale roundel. o: { w (0.3), h (0.6), team, tail (notch depth, 0.18 of h), sigil (true), border
 // (true), cords (true: a V of cord up to the hang point), lod }. Hangs from sockets.hang at the origin.
 // Returns { root, sockets: { hang, rodL, rodR }, moving: { cloth: [meshes] }, wave(t, wind) }.
 export function banner(K, o = {}) {
@@ -312,13 +312,13 @@ export function banner(K, o = {}) {
     }
     for (const g of pg) { paintVC(K, g, col(K, 0xe8dcbc)); addHang(K, g, y0, y0 - h); hangSkin(K, root, g, pale, chain, { shadow: false }); }
   }
-  // the sigil: a pale disc on both faces in the upper third
+  // the crest: a round card on both faces in the upper third, square on the cloth whatever its shape
   if (o.sigil !== false && lod < 2) {
     const s = w * 0.62;
     for (const off of [0.002, -0.002]) {
       const g = new T.PlaneGeometry(s, s, L(lod, 4, 2), L(lod, 4, 2)); g.translate(0, y0 - h * 0.36, off); if (off < 0) { g.rotateY(PI); g.translate(0, 0, 0); const P = g.attributes.position; for (let i = 0; i < P.count; i++) P.setZ(i, off); }
       paintVC(K, g, col(K, 0xffffff)); addHang(K, g, y0, y0 - h);
-      hangSkin(K, root, g, M.sigil(0xf0e6c8), chain, { shadow: false });
+      hangSkin(K, root, g, M.crest(), chain, { shadow: false });
     }
   }
   return done(root, { sockets: { hang: [0, 0, 0], rodL: [-w / 2, top, 0], rodR: [w / 2, top, 0] }, bones: { cloth: chain.bones }, cloth: chain });

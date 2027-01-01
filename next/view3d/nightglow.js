@@ -33,6 +33,7 @@ export function makeNightGlow(w, h, o = {}) {
   const src = new Map();       // key -> { sig, pools: [[x, z, r, cr, cg, cb]], box: [x0, z0, x1, z1] (texels) }
   const v = new THREE.Vector3(), c = new THREE.Color(), tc = new THREE.Color();
   let at = -1e9, first = true;
+  const queue = [], BUDGET = 3;
   const stats = { repaints: 0, texels: 0 };
 
   // the pools of one building: each of its model's steady lamps (not those lit only at a shot, nor the fires of its
@@ -92,6 +93,10 @@ export function makeNightGlow(w, h, o = {}) {
     tex, stats, PX,
     // ents: what the page shows (index.js visibleEnts); actors: the actor layer (for each building's model and team)
     update(ents, actors, now) {
+      // (boxes left over from the last look painted first, a few milliseconds a frame: the first look paints every
+      // lit building on the map at once, 70 ms in one frame at dusk on a busy machine, dev/hitch3d.js; it now runs by
+      // day too, index.js, so dusk finds the texture painted)
+      if (queue.length) { const t0 = performance.now(); while (queue.length && performance.now() - t0 < BUDGET) repaint(queue.shift()); return; }
       if (now - at < EVERY || !bonePoint) return;
       at = now;
       const seen = new Set(), dirty = [];
@@ -118,7 +123,8 @@ export function makeNightGlow(w, h, o = {}) {
         const s = { sig, pools, box: boxOf(pools) }; src.set(key, s); dirty.push(s.box);
       }
       for (const [key, s] of src) if (!seen.has(key)) { src.delete(key); dirty.push(s.box); }
-      for (const b of dirty) repaint(b);
+      const t0 = performance.now();
+      for (const b of dirty) { if (performance.now() - t0 < BUDGET) repaint(b); else queue.push(b); }
       first = false;
     },
     dispose() { tex.dispose(); },

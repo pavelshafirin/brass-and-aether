@@ -98,9 +98,9 @@ void main(){ vec3 d = normalize(vDir); float h = d.y;
 // "a blur to players who cant see them"). Up to 8 at once, as screen ellipses (index.js picks them, stage.setHaze);
 // done in the full-screen pass that already reads the picture: the temporal pass's copy to the screen, or without it
 // the fog pass, so it costs one loop that ends at once when there is none, and it never enters the pass's history.
-const HZ = { hzP: { value: Array.from({ length: 8 }, () => new THREE.Vector4()) }, hzT: { value: 0 }, hzA: { value: 1 }, hzK: { value: new THREE.Vector2(0.13, 0.05) } };
+const HZ = { hzP: { value: Array.from({ length: 8 }, () => new THREE.Vector4()) }, hzT: { value: 0 }, hzA: { value: 1 }, hzK: { value: new THREE.Vector4(0.4, 0.15, 0.52, 0.17) }, hzG: { value: 8 } };
 const HAZE_GLSL = `
-uniform vec4 hzP[8]; uniform float hzN, hzT, hzA; uniform vec2 hzK;
+uniform vec4 hzP[8]; uniform float hzN, hzT, hzA; uniform vec4 hzK;
 // ([fig14] and hzL, the light it throws: a multiplier's offset, set by hazeAt)
 float hzL;
 // at a pixel: the shift of what is seen through the haze (xy, in uv) and how much haze there is (z)
@@ -127,13 +127,29 @@ vec3 hazeAt(vec2 uv) {
     // on snow, at night or on any even ground: moving a plain picture changes nothing. So the bands of the ripple
     // also bend a little light, a few percent brighter and darker in turn as they rise, most in the figure's middle
     // and on the move: a glassy shimmer the eye finds when it looks there, never a shape or a colour)
-    // ([fig15] strengths hzK, 0.13 and 0.05: filmed standing at game zoom on grass, the picture over her changed from
-    // frame to frame by about half a level on average against a twentieth beside her, a soft oval with no edge; at
-    // 0.18 it began to read as a patch of its own)
+    // ([fig16] strengths hzK, 0.4 and 0.15, now on the picture as seen (the output pass, below): filmed standing at game
+    // zoom on snow and at night; at 1.0 the bands read as a glittering patch of their own, at 0.13 (tuned while the light
+    // was still crushed by the tone curve) nothing could be found on snow)
     float c2 = w * w * k;
     hzL += c2 * (hzK.x * a + hzK.y * b) * (1.0 - 0.35 * abs(v.x));
   }
   return o;
+}`;
+// ([fig17] the output pass's own curve: a colour of the linear picture as it will be seen, for the haze's measure of the
+// ground round it)
+const HZ_SEEN = `
+vec3 hzSeen(vec3 c) {
+#if defined(NEUTRAL_TONE_MAPPING)
+  c = NeutralToneMapping(c);
+#elif defined(ACES_FILMIC_TONE_MAPPING)
+  c = ACESFilmicToneMapping(c);
+#elif defined(AGX_TONE_MAPPING)
+  c = AgXToneMapping(c);
+#endif
+#ifdef SRGB_TRANSFER
+  c = sRGBTransferOETF(vec4(c, 1.0)).rgb;
+#endif
+  return c;
 }`;
 const FOG_FS = `
 uniform sampler2D tColor, tDepth, tFog;
@@ -160,7 +176,7 @@ void main() {
   vec3 hz = hazeAt(vUv);
   if (hz.z > 0.0) { vec2 u = vUv + hz.xy, e = hz.xy.yx * vec2(1.6, -1.6) + vec2(0.0015 * hz.z / hzA, 0.0);
     c.rgb = mix(c.rgb, (texture2D(tColor, u).rgb * 2.0 + texture2D(tColor, u + e).rgb + texture2D(tColor, u - e).rgb) * 0.25, min(1.0, hz.z * 1.5));
-    c.rgb = c.rgb * (1.0 + hzL) + 0.012 * max(hzL, 0.0); }
+    }
   float d = texture2D(tDepth, vUv).x;
   if (d >= 1.0) { gl_FragColor = vec4(c.rgb, keepA > 0.5 ? c.a : 1.0); return; }
   vec4 vp = projInv * vec4(vUv * 2.0 - 1.0, d * 2.0 - 1.0, 1.0);
@@ -435,7 +451,6 @@ void main(){
   if (c.a >= 0.0 && c.a < (moving > 0.5 ? 1.5 : 9.5)) s = clamp(s, lo, hi);
   s = clamp(s + sharpMove * moving * L, min(s, lo), max(s, hi));
   s = mix(s, (c.rgb * 2.0 + n) / 6.0, min(1.0, hz.z * 1.5));   // [cloak haze]
-  if (hz.z > 0.0) s = s * (1.0 + hzL) + 0.012 * max(hzL, 0.0);
   gl_FragColor = vec4(s, 1.0); }` });
   const quad = new FullScreenQuad(mat), cquad = new FullScreenQuad(copy);
   const T = { U, mat, copy, hist: [], late: null, i: 0, n: 0, valid: false, prevVP: new THREE.Matrix4(), saveP: new THREE.Matrix4(), saveI: new THREE.Matrix4(), jitInv: new THREE.Matrix4(), jit: [0, 0], lateN: 0 };
@@ -570,6 +585,19 @@ export function makeStage(canvas, camOrOpt = {}) {
   envScene.add(new THREE.Mesh(new THREE.SphereGeometry(50, 32, 16), skyMat));
   const pmrem = new THREE.PMREMGenerator(renderer);
   let envRT = null;
+  // (each hour's environment map made once and kept, by preset name: made at every change of the hour, the switch to
+  // dusk or night drew the sky into a cube and blurred it in the frame of the change, 50 to 100 ms on a busy machine,
+  // dev/hitch3d.js --scenario jumps. stage.prepareLights makes the ones a map can use while it loads; a few MB each.)
+  const envCache = new Map();
+  const skyTo = (L) => {
+    skyU.zenith.value.copy(L.zenith); skyU.horizon.value.copy(L.horizon); skyU.low.value.copy(L.low);
+    skyU.sunCol.value.copy(L.sun); skyU.sunDir.value.copy(new THREE.Vector3(...L.sunDir).normalize()); skyU.sunI.value = L.sunI;
+  };
+  const envFor = (name, L) => {
+    let rt = typeof name === 'string' ? envCache.get(name) : null;
+    if (!rt) { skyTo(L); rt = pmrem.fromScene(envScene, 0.02); if (typeof name === 'string') envCache.set(name, rt); }
+    return rt;
+  };
 
   const hemi = new THREE.HemisphereLight(0xffffff, 0x444444, 1);
   const sun = new THREE.DirectionalLight(0xffffff, 3);
@@ -585,7 +613,7 @@ export function makeStage(canvas, camOrOpt = {}) {
   // size or the samples change (buildTargets). Before, every resize and quality step made the whole chain anew, and
   // three.js gives a remade ShaderMaterial new shader ids, so every pass compiled again (dev/hitch3d.js: the fog,
   // occlusion, bloom's eight and output programs after each step).
-  let sceneRT = null, composer = null, fogPass = null, ao = null, bloom = null, clean = null, tier = null, T = null, passesFor = null;
+  let sceneRT = null, composer = null, fogPass = null, out = null, ao = null, bloom = null, clean = null, tier = null, T = null, passesFor = null;
   // [temporal pass] made once, with the passes, for a profile that has it (taaObj); `taa` is it while it runs (a tier
   // step or setTAA only switches it: no material is made or dropped). ?taa=0 on the page starts with it off.
   let taa = null, taaObj = null, texPass = null;
@@ -653,7 +681,29 @@ export function makeStage(canvas, camOrOpt = {}) {
       composer.addPass(ao);
     }
     if (P.bloom) { clean = new CleanPass(); composer.addPass(clean); bloom = new UnrealBloomPass(new THREE.Vector2(w, h), 0.28, 0.5, 1.05); composer.addPass(bloom); }
-    composer.addPass(new OutputPass());
+    // [cloak haze] the light the haze's ripples bend is laid on here, after the tone mapping and the sRGB curve, as a
+    // change of the picture as it is seen. ([fig16] It was laid on in the linear picture, before the tone mapping: the
+    // Neutral curve's shoulder flattens everything above about 0.8 to a sixteenth of its slope, so on sunlit snow a
+    // ripple of 9 % came out as half a level, and at night the sRGB curve halved it again: the haze could not be found
+    // on snow or in the dark, only on mid-toned grass.) Its shift and softening stay in the linear passes.
+    out = new OutputPass();
+    Object.assign(out.uniforms, { hzP: HZ.hzP, hzT: HZ.hzT, hzA: HZ.hzA, hzK: HZ.hzK, hzG: HZ.hzG, hzN: { value: 0 } });
+    out.material.fragmentShader = out.material.fragmentShader.replace('varying vec2 vUv;', 'varying vec2 vUv;\nuniform float hzG;\n' + HAZE_GLSL + HZ_SEEN)
+      .replace(/\}\s*$/, `
+      // (the change in proportion to the seen brightness, hzK.z of it, and a fixed part, hzK.w, so dark ground still
+      // shimmers; a narrow margin is kept below white so snow does not clip into a flat patch. [fig18] Stronger where the
+      // ground round her is busy (hzG x the spread of four samples a dozen pixels round the pixel, as a share of their
+      // brightness): a ripple that showed on even snow at 5 levels was lost in the grass's own mottling at 8. Filmed at
+      // game zoom with the camera still, tuned so that snow, grass, grass at night and the Bloom read alike: a glassy
+      // crawl found by looking at the spot, no pale patch (the mean level under her changes by under half a level).)
+      if (hzN > 0.0) { hazeAt(vUv); if (hzL != 0.0) {
+        vec2 o = vec2(0.012, 0.02);
+        vec3 Y = vec3(0.299, 0.587, 0.114);
+        float l0 = dot(hzSeen(texture2D(tDiffuse, vUv + o).rgb), Y), l1 = dot(hzSeen(texture2D(tDiffuse, vUv - o).rgb), Y), l2 = dot(hzSeen(texture2D(tDiffuse, vUv + vec2(o.x, -o.y)).rgb), Y), l3 = dot(hzSeen(texture2D(tDiffuse, vUv - vec2(o.x, -o.y)).rgb), Y);
+        float lum = (l0 + l1 + l2 + l3) * 0.25, ct = (abs(l0 - lum) + abs(l1 - lum) + abs(l2 - lum) + abs(l3 - lum)) * 0.25 / max(lum, 0.04);
+        gl_FragColor.rgb = clamp(gl_FragColor.rgb + hzL * (1.0 + hzG * min(ct, 0.25)) * (gl_FragColor.rgb * hzK.z + hzK.w) * (1.0 - 0.5 * smoothstep(0.85, 1.0, gl_FragColor.rgb)), 0.0, 1.0); } }
+    }`);
+    composer.addPass(out);
     passesFor = P;
   }
   function build() {
@@ -721,14 +771,17 @@ export function makeStage(canvas, camOrOpt = {}) {
   stage.setSharp = (v) => { if (taaObj && isFinite(+v)) taaObj.copy.uniforms.sharp.value = Math.max(0, Math.min(1, +v)); };
   // [cloak haze] the hazes to draw this frame: [x, y, half height] in screen pixels (y down) and a phase each, at most
   // 8 (index.js, for an enemy's undetected cloaked units on ground this player sees); t the clock in seconds
-  // (the light the haze's ripples bend, brighter and darker: the two strengths, for tuning from the console)
+  // (the light the haze's ripples bend, brighter and darker, for tuning from the console: hazeLight x, y the two
+  // strengths, z, w the share of the seen brightness and the fixed part; hazeGain.value the busy ground's boost)
   stage.hazeLight = HZ.hzK.value;
+  stage.hazeGain = HZ.hzG;
   stage.setHaze = (list, t) => {
     const n = Math.min(8, list.length), W = size.w || 1, H = size.h || 1;
     for (let i = 0; i < n; i++) { const h = list[i]; HZ.hzP.value[i].set(h[0] / W, 1 - h[1] / H, h[2] / H, h[3]); }
     HZ.hzT.value = t; HZ.hzA.value = W / H;
     if (taaObj) taaObj.copy.uniforms.hzN.value = taa ? n : 0;
     if (fogPass) fogPass.uniforms.hzN.value = taa ? 0 : n;
+    if (out) out.uniforms.hzN.value = n;
   };
   Object.defineProperty(stage, 'taa', { get: () => taa });
   // (the see-through things are drawn after the temporal pass, from their own layer; their shadows still fall: the
@@ -758,16 +811,26 @@ export function makeStage(canvas, camOrOpt = {}) {
     const d = new THREE.Vector3(...L.sunDir).normalize();
     sun.color.copy(L.sun); sun.intensity = L.sunI;
     hemi.color.copy(L.sky); hemi.groundColor.copy(L.ground); hemi.intensity = L.hemiI;
-    skyU.zenith.value.copy(L.zenith); skyU.horizon.value.copy(L.horizon); skyU.low.value.copy(L.low);
-    skyU.sunCol.value.copy(L.sun); skyU.sunDir.value.copy(d); skyU.sunI.value = L.sunI;
     renderer.toneMappingExposure = L.exposure;
-    if (envRT) envRT.dispose();
-    envRT = pmrem.fromScene(envScene, 0.02);
+    if (envRT && ![...envCache.values()].includes(envRT)) envRT.dispose();
+    envRT = envFor(typeof name === 'string' && LIGHTS[name] ? name : !name ? 'day' : null, L);
+    skyTo(L);
     scene.environment = envRT.texture;
     scene.environmentIntensity = L.env;
-    night.value = L.night;
+    // (the lamps, windows and fey lights come on, or go out, over about a second rather than in one frame:
+    // stage.easeNight, each frame; the first light of a stage at once)
+    if (stage.nightTo == null || solo) night.value = L.night;
+    stage.nightTo = L.night;
     stage.sunDir = d;
     if (solo) stage.focus(focusAt);
+  };
+  // (dt in seconds: the whole way from day to night in about a second)
+  stage.easeNight = (dt) => { const t = stage.nightTo; if (t == null || night.value === t) return; const d = t - night.value, m = Math.max(0, dt) * 1.1; night.value = Math.abs(d) <= m ? t : night.value + Math.sign(d) * m; };
+  // the environment maps of these hours made now (behind the loading screen), so a change of the hour in play only
+  // swaps them
+  stage.prepareLights = (names) => {
+    for (const n of names) if (typeof n === 'string' && LIGHTS[n] && !envCache.has(n)) envFor(n, mixLight(LIGHTS[n], LIGHTS[n], 0));
+    if (stage.light) skyTo(stage.light);
   };
   // the stand-alone stage: a square shadow box of side 2 x shadowBox round the focus, and an orbit camera (az, el in
   // degrees; az 0 looks at a model's front, which faces +z; dist in tiles)
@@ -862,7 +925,8 @@ export function makeStage(canvas, camOrOpt = {}) {
   stage.dispose = () => {
     if (taaObj) taaObj.dispose();
     dropChain();
-    if (envRT) envRT.dispose();
+    if (envRT && ![...envCache.values()].includes(envRT)) envRT.dispose();
+    for (const rt of envCache.values()) rt.dispose();
     pmrem.dispose();
     renderer.dispose();
   };

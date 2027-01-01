@@ -4,7 +4,7 @@
 import json
 UNITS = {
     "engine": {"name": "Nightrail Engine", "faction": "syndicate", "cost": [400, 300], "supply": 6, "time": 1, "hp": 800, "armor": 3,
-               "speed": 2.0, "radius": 1.4, "dmg": 5, "range": 5.5, "cd": 0.5, "sight": 9, "tags": ["mech", "heavy", "rail"],
+               "speed": 2.0, "radius": 1.4, "dmg": 5, "range": 5.5, "cd": 0.5, "pre": 0, "post": 0, "sight": 9, "tags": ["mech", "heavy", "rail"],
                "hotkey": "", "weapon": "gatling", "targets": "both", "turret": True, "turretTurn": 5, "armoredAsBuilding": True, "unpushable": True, "rail": True,
                "desc": "The Syndicate's armoured aether locomotive. Wreck it and the whole train is lost; let it reach the far tunnel and it escapes.",
                "traits": ["Runs on rails: cannot be stopped, slowed or pushed", "Armoured like a building: siege weapons hit it at full strength", "Light gatling against anything close"]},
@@ -14,7 +14,7 @@ UNITS = {
               "desc": "A tank wagon of smuggled aether. Crack it open before the train is gone and both commanders share the salvage.",
               "traits": ["Unarmed", "Destroyed: coal and aether for both commanders"]},
     "gunwagon": {"name": "Gun Wagon", "faction": "syndicate", "cost": [250, 150], "supply": 4, "time": 1, "hp": 500, "armor": 3,
-                 "speed": 2.0, "radius": 1.2, "dmg": 18, "splash": 0.5, "range": 7, "cd": 2.2, "sight": 10, "tags": ["mech", "heavy", "rail"],
+                 "speed": 2.0, "radius": 1.2, "dmg": 18, "splash": 0.5, "range": 7, "cd": 2.2, "pre": 0, "post": 0, "sight": 10, "tags": ["mech", "heavy", "rail"],
                  "hotkey": "", "weapon": "cannon", "targets": "ground", "ap": "light", "turret": True, "turretTurn": 3.2,
                  "aa": {"dmg": 7, "range": 7, "cd": 0.5, "weapon": "mg", "turret": True},
                  "armoredAsBuilding": True, "unpushable": True, "rail": True,
@@ -28,9 +28,12 @@ UNITS = {
     # (the Great Bombard fires a homing "cannon" shell, not a "mortar": a mortar's shell lands as splash only, and
     # splash finds a large building once for every hash cell it spans, so the Keep would take each shell several times)
     "colossus": {"name": "Cinder Colossus", "faction": "syndicate", "cost": [3000, 2000], "supply": 30, "time": 1, "hp": 22000, "armor": 7,
-                 "speed": 0.55, "radius": 2.4, "dmg": 110, "splash": 2.0, "bonus": {"structure": 230}, "range": 12, "cd": 4.2, "sight": 20, "elevated": True,
+                 "speed": 0.55, "radius": 2.4, "dmg": 110, "splash": 2.0, "bonus": {"structure": 230}, "range": 12, "cd": 4.2, "pre": 0, "post": 0, "sight": 20, "elevated": True,
                  "tags": ["mech", "heavy", "rail"], "hotkey": "", "weapon": "cannon", "targets": "ground", "ap": "light", "apCore": 0.6, "antiBuilding": True,
                  "turret": True, "turretTurn": 0.9, "armoredAsBuilding": True, "unpushable": True, "rail": True, "boss": True,
+                 # (its hull turns at turn rad/s: the SiegeDirector walks it round the Causeway's bends no faster; the Great
+                 # Bombard has its own turret)
+                 "turn": 0.4,
                  # the base armament first; then the modules the SiegeDirector may bolt on for a game (coop_siege.js
                  # section: SIEGE_MODULES, pick_modules), each weapon marked with its module and silent without it. The
                  # weapons' order is fixed (the snapshot's ab.wa / wt / wf and the 3D model's aim channels follow it).
@@ -53,7 +56,7 @@ UNITS = {
                  "traits": ["Boss: drives the Causeway and cannot be stopped, only destroyed", "Armoured like a building: siege weapons hit it at full strength",
                             "Great Bombard: long-range shells, double damage to buildings", "Autocannon sponsons either side, furnace vents at the prow, a flak battery aft"]},
     "hauler": {"name": "Cinder Hauler", "faction": "syndicate", "cost": [200, 100], "supply": 4, "time": 1, "hp": 700, "armor": 4,
-               "speed": 1.5, "radius": 1.25, "dmg": 0, "sight": 7, "tags": ["mech", "heavy", "rail"], "hotkey": "", "armoredAsBuilding": True, "unpushable": True, "rail": True,
+               "speed": 1.5, "radius": 1.25, "dmg": 0, "sight": 7, "tags": ["mech", "heavy", "rail"], "hotkey": "", "armoredAsBuilding": True, "unpushable": True, "rail": True, "turn": 1.2,
                "desc": "A tracked steam hauler on the Combine's supply roads, carrying parts and powder from its quarries to the Colossus. Its cargo is bound for the Cinderworks.",
                "traits": ["Unarmed", "Keeps to its road: cannot be stopped or pushed, only destroyed"]},
 }

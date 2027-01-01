@@ -1,5 +1,12 @@
 {
  "tile": 32,
+ "projSpeed": {
+  "grenade": 9,
+  "mortar": 6,
+  "rocket": 13,
+  "cannon": 18,
+  "glimmer": 12
+ },
  "resources": {
   "coal": {
    "name": "Coal",
@@ -1055,7 +1062,8 @@
    ],
    "ap": "light",
    "massive": true,
-   "settle": 0.3
+   "settle": 0.3,
+   "turn": 2.4
   },
   "thornweaver": {
    "name": "Thornweaver",
@@ -1175,11 +1183,6 @@
    "turn": 2.6,
    "hotkey": "",
    "boss": true,
-   "inertia": {
-    "accel": 2.0,
-    "turn": 1.9,
-    "grip": 2.4
-   },
    "aura": {
     "radius": 6,
     "cdPct": 15
@@ -1220,17 +1223,15 @@
     "targets": "ground",
     "turn": 2.0,
     "accel": 1.0,
-    "aura": null,
-    "inertia": null
+    "aura": null
    },
    "traits": [
     "Boss: one at a time",
-    "Flies with momentum",
-    "In the air: fire at ground and air (light piercing), allies nearby attack 15% faster, Inferno Sweep",
+    "In the air: fire at ground and air (light piercing), allies nearby attack 15% faster, Inferno Sweep (burns friend and foe on the ground)",
     "Landed: armour 10, heavy fire breath (light piercing) (ground only), Roar",
     "Massive: tramples Thornwalls"
    ],
-   "desc": "Hatched from a Dragon Roost fed with Sprigs. In the air it sweeps along with real momentum, breathes fire at ground and air targets and quickens the attacks of allies nearby; Inferno Sweep (T) swoops up to 8 tiles toward a spot at twice its flying speed, setting the ground ablaze under it as it goes and burning enemy ground units for 5s (30s cooldown). Land (F) and it gains armour and a far stronger fire breath against ground targets, and can Roar (R) to weaken the attacks of every enemy close by; take off again to fly.",
+   "desc": "Hatched from a Dragon Roost fed with Sprigs. In the air it flies like the great airships, turning at its own pace, breathes fire at ground and air targets and quickens the attacks of allies nearby; Inferno Sweep (T) swoops up to 8 tiles toward a spot at twice its flying speed, setting the ground ablaze under it as it goes and burning every ground unit in its path for 5s, friend and foe alike (30s cooldown). Land (F) and it gains armour and a far stronger fire breath against ground targets, and can Roar (R) to weaken the attacks of every enemy close by; take off again to fly.",
    "massive": true
   },
   "landship": {
@@ -1546,6 +1547,7 @@
    "unpushable": true,
    "rail": true,
    "boss": true,
+   "turn": 0.4,
    "weapons": [
     {
      "name": "Port Sponson",
@@ -1790,6 +1792,7 @@
    "armoredAsBuilding": true,
    "unpushable": true,
    "rail": true,
+   "turn": 1.2,
    "desc": "A tracked steam hauler on the Combine's supply roads, carrying parts and powder from its quarries to the Colossus. Its cargo is bound for the Cinderworks.",
    "traits": [
     "Unarmed",

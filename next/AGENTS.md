@@ -177,6 +177,13 @@ a mask gives 1 for each errand spoiled, in order; a camp carried out sends its f
   her normal reach (`stat_range` while it is nocked).
 * `massive: true` (Landship, Mossback Behemoth, Elder Dragon; the Syndicate's rail kinds count too) tramples a
   Thornwall it walks into (`fields.js`).
+* `turn` (rad/s) gives a body a turn rate; everything else turns at once. Ground: Ironclad 1.1 (`turret`, `reverse`),
+  Landship 0.55 (`reverse`), Mossback Behemoth 2.4; the Siege of Bellwether's Colossus 0.4 (its Great Bombard is a
+  `turret`) and Hauler 1.2, turned round the roads' bends by the `SiegeDirector`. Air: Dreadnought 2.0, Elder Dragon
+  2.6. A ground one stands and turns when more than 0.45 rad off its way (`steer`), and one without `turret` strikes
+  only when facing its mark within 0.15 rad (a melee one with a wind-up: 0.6, the wind-up turning it the rest;
+  `attack`), keeps the mark it is turning to (`turning_to`) and strikes nothing behind it at the release. The 3D view draws these at the simulation's facing (`HEAVY_TURN_TAU` in
+  `view3d/actors.js`) and eases only the instant turners' bodies.
 * A unit's id (`"walker"`, `"sentinel"`, ...) can differ from its display `name` ("Steam Walker", "Thornspear").
   `grep '"name"'` in `data.json` to map one to the other.
 
@@ -253,7 +260,7 @@ armour), so fully researched Riflemen no longer outgrow Walkers and plate.
 * **New order behaviour:** `update_unit` in the `game_c.js` section dispatches on `u.order.t`.
 * **AI behaviour:** the `ai.js` section. The AI only acts through `this.cmd({...})`, the same commands as a player.
   `think()` first asks `concede_think` (a computer player surrenders a lost game: after 12:00, an army under a sixth
-  of the enemy's and its economy broken, for 45 s; never in co-op, on a person's seat or with an ally alive), then runs economy, build order, production (with `caster_need`: a minimum of the plan's `casters`), then
+  of the enemy's and its economy broken, for 45 s; never in co-op, on a person's seat or with an ally alive), then runs economy, build order, production (with `caster_need`: a minimum of the plan's `casters`; the Court keeps at most `COURT_CASTER_CAP` of each caster, `CourtAI.caster_cap`), then
   `detection` and `flare_think` (the Concord's Signal Flare: over shown cloak at home, and every 3 minutes at the enemy's
   tech), `worker_safety` (workers run from raids, and fight Veilblades a detector shows), `army_control` (which calls
   `regroup_think`: an attacking army stops to mend after a costly fight), `harass_think`, `drop_think` (Dropship raids
@@ -272,7 +279,9 @@ armour), so fully researched Riflemen no longer outgrow Walkers and plate.
   about them (supply and `est_power`), else, at home and only when the army itself is hit, steps back out of their reach (to ground walked to from home,
   off the mining lines; with no such place it closes after all) and moves the rally there for 25 s (`rp_off`, read by
   `rally_point`; buildings still keep clear of the rally's own place, `_rp_base`); defending, it only closes, or sends
-  a strike group of the nearest (those already fighting too) if it outweighs the guns' escort. A defence that
+  a strike group of the nearest (those already fighting too) if it outweighs the guns' escort. When nothing of that
+  answers, a squad of the nearest ground troops goes after unseen guns (role `det`, 25 s), but only guns within reach
+  of its buildings or the rally and only a squad half again what was seen about them. A defence that
   outweighs the attack by a third goes on through it to guns standing back from it (`stat.through`). Workers whose
   halls are all worked out of their main resource go to the nearest patch within 100 tiles with no known enemy
   building by it (`far_res`; an easy player only every 20 s). Otherwise (no body under fire) a squad of the nearest

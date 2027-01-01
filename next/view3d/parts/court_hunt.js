@@ -196,6 +196,14 @@ function farHit(parts, o, d, lod, maxT = Infinity) {
 // from the shoulders, open at the front, its hem cut into ragged tongues. It hangs on the rig's cloak chains
 // (cloak_L1/L2, cloak_R1/R2; made here when the kind's set has none, and swung by hunterPose). Triangles, 15 x 5 cells
 // outside and lining: 192 / 48 / 8. Returns { surf(u, t, lift), weights, top, len }.
+// ([storm1] 31 Dec, for a great mantle all round a figure, each opt-in: open(t) (radians each side of the front
+// middle where the mantle is open at t, in place of vee's straight parting: a cope's fronts), colsL ([LOD 0, 1, 2]
+// columns, for a sheet all round that needs more than a cape's), sideBlend (H, how wide the sides pass from the chain's
+// back to the body's front, 0.05), armFall (H below the shoulder over which armFollow dies away), fronts ([a0, a1]:
+// radians from the front's middle; a mantle all round hangs its fronts on the rig's front chains, cloakF_L1.. and
+// cloakF_R1.., humanoid.js frontCloak, passing to the back's chains between a0 and a1 round the sides; frontTop, H under
+// the top where the fronts' chains begin to take it, 0.1), frontOut (H the front stands off farther at the hem), trunk (the body's share passing from the chest down the
+// spine to the pelvis toward the hips))
 export function hunterCape(F, o = {}) {
   const { K, d, H, lod } = F;
   ensureCloak(F);
@@ -203,7 +211,7 @@ export function hunterCape(F, o = {}) {
   const rag = (o.rag ?? 0.035) * H, seed = o.seed || 3, top = d.shY + 0.028 * H, armX = d.shX + (o.armOut ?? 0.05) * H * F.gl;   // ([archer8] o.armOut: how far out past the shoulder's point the fall stands, H)
   // (27 Dec: LOD 0, the close view's level, has the room for half as many columns again and nine rows, so the folds
   // round and the hem curves instead of breaking into facets; the game camera's LOD 1 is as it was)
-  const nc = L(lod, Math.round((o.cols || 13) * 1.6), 7, 3), ts = o.rows && lod < 2 ? o.rows[lod].slice() : lod === 0 ? [0, 0.06, 0.15, 0.27, 0.4, 0.54, 0.68, 0.83, 1] : lod === 1 ? [0, 0.08, 0.5, 1] : [0, 1];
+  const nc = o.colsL ? o.colsL[Math.min(lod, 2)] : L(lod, Math.round((o.cols || 13) * 1.6), 7, 3), ts = o.rows && lod < 2 ? o.rows[lod].slice() : lod === 0 ? [0, 0.06, 0.15, 0.27, 0.4, 0.54, 0.68, 0.83, 1] : lod === 1 ? [0, 0.08, 0.5, 1] : [0, 1];
   const yLo = F.TORSO[0].y, yHi = d.shY - 0.01 * H;
   // [court6] (the outside: rows down the top's 0.09 H, three at LOD 0 (LOD 1 has no room in its budget), so the cloth rounds over the shoulder
   // instead of cutting under its curve from the collar to the shoulder's point; the lining, unseen there, keeps its rows)
@@ -231,7 +239,7 @@ export function hunterCape(F, o = {}) {
     // inverted V, o.vee radians each side at the hem, so it lies over the tops of both shoulders and across the top of
     // the chest instead of hanging from the sides of the shoulders; the owner, 30 Dec: "the cape is still on the sides
     // of their shoulders")
-    const a = u * (o.vee != null ? Math.min(span, PI - 0.03 - o.vee * t) : span), y = top - t * len * hc - (t >= 0.999 ? rag * tongue(u) : 0), r = F.ring('torso', clamp(y, yLo, yHi)), sp = 1 + t * spread;
+    const a = u * (o.open ? Math.min(span, PI - 0.03 - o.open(t)) : o.vee != null ? Math.min(span, PI - 0.03 - o.vee * t) : span), y = top - t * len * hc - (t >= 0.999 ? rag * tongue(u) : 0), r = F.ring('torso', clamp(y, yLo, yHi)), sp = 1 + t * spread;
     // over the shoulders: narrower at the top and lower at the sides (the slope from the neck to the shoulder's point),
     // so the cape rounds over them; below the upper arm it falls straight, clear of the arms
     const dt = 0.12 * H / Math.max(len, 0.05 * H), k = smooth(t / dt), c = Math.cos(a), s = Math.sin(a);
@@ -241,7 +249,9 @@ export function hunterCape(F, o = {}) {
     const RX = (Math.max(r.rx, armX) * lerp(0.82, 1, k) + off * hang) * sp, fold = lod < 2 ? (o.foldAmp ?? (lod === 0 ? 0.011 : 0.007)) * H * Math.sin(a * (o.folds ?? 6) + seed) * smooth(t * 1.5) : 0;
     // (LOD 0: a second, finer set of folds between the big ones, deepening toward the hem as cloth hangs)
     const fold2 = lod === 0 ? 0.35 * (o.foldAmp ?? 0.011) * H * Math.sin(a * (o.folds ?? 6) * 2.3 + seed * 1.7) * smooth((t - 0.2) / 0.8) : 0;
-    const RB = r.rb + off + t * drop + fold + fold2, RF = r.rf + off + (fold + fold2) * 0.5;
+    // ([storm1] o.frontOut, H: a mantle all round stands off the front more and more down its length, clear of the
+    // thighs and the knees in a stride; cut to the ring of the hips, its fronts lay flat against the legs)
+    const RB = r.rb + off + t * drop + fold + fold2, RF = r.rf + off + (fold + fold2) * 0.5 + (o.frontOut ? o.frontOut * H * smooth((t - 0.1) / 0.6) : 0);
     const x = s * RX, z = r.c[2] - c * (c > 0 ? RB : RF), yy = y - 0.07 * H * s * s * (1 - k);
     const nx = s, nz = -c, nl = Math.hypot(nx, nz) || 1;
     return [x + nx / nl * lift, yy, z + nz / nl * lift];
@@ -317,19 +327,27 @@ export function hunterCape(F, o = {}) {
     // body's, only what falls behind the shoulders is the chain's
     const k1 = smooth((top - 0.015 * H - y) / (0.2 * H)), k2 = smooth((top - 0.16 * H - y) / (0.14 * H));
     let a = k1 * (0.6 + 0.4 * side) + k1 * 0.4 * (1 - side) * k2;
-    if (o.vee != null) a *= smooth((nr.c[2] - 0.005 * H - z) / (0.05 * H));
+    let af = 0;
+    if (o.fronts && F.J.cloakF_L1) {
+      // ([storm1] the fronts on their own chains: the back's share round the back, the fronts' round the front, passing
+      // from one to the other across the sides; the yoke over the shoulders stays the body's)
+      const an = Math.atan2(ax, z - nr.c[2]), fr = 1 - smooth((an - o.fronts[0]) / (o.fronts[1] - o.fronts[0]));
+      af = smooth((top - (o.frontTop ?? 0.1) * H - y) / (0.18 * H)) * fr; a *= 1 - fr;
+    } else if (o.vee != null) a *= smooth((nr.c[2] - 0.005 * H - z) / ((o.sideBlend ?? 0.05) * H));
     // (o.pin: [{ a, b, r }] capsules in the rest pose, a quiver or a pack strapped on over the cloak: under them the
     // cloth is held to the back and keeps to the chest; it swings free from their edges)
     for (const pn of o.pin || []) { const ab = [pn.b[0] - pn.a[0], pn.b[1] - pn.a[1], pn.b[2] - pn.a[2]], tt = clamp(((x - pn.a[0]) * ab[0] + (y - pn.a[1]) * ab[1] + (z - pn.a[2]) * ab[2]) / (ab[0] ** 2 + ab[1] ** 2 + ab[2] ** 2), 0, 1);
       a *= smooth((Math.hypot(x - pn.a[0] - ab[0] * tt, y - pn.a[1] - ab[1] * tt, z - pn.a[2] - ab[2] * tt) - pn.r) / (pn.r * 1.2)); }
     const l2 = smooth((cy1 + 0.05 * H - y) / (0.1 * H)), l3 = smooth((cy2 + 0.05 * H - y) / (0.1 * H));
     // the body's share between the chest and the clavicles
-    const cl = F.J.clav_L ? smooth((ax - 0.03 * H) / Math.max(0.02 * H, d.shX - 0.04 * H)) * (1 - smooth((d.shY - 0.05 * H - y) / (0.12 * H))) : 0, b = 1 - a;
+    const cl = F.J.clav_L ? smooth((ax - 0.03 * H) / Math.max(0.02 * H, d.shX - 0.04 * H)) * (1 - smooth((d.shY - 0.05 * H - y) / (0.12 * H))) : 0, b = 1 - a - af;
     const w = { chest: b * (1 - cl), ['clav_' + S]: b * cl,
       cloak_L1: a * sL * (1 - l2), cloak_L2: a * sL * l2 * (1 - l3), cloak_L3: a * sL * l3, cloak_R1: a * (1 - sL) * (1 - l2), cloak_R2: a * (1 - sL) * l2 * (1 - l3), cloak_R3: a * (1 - sL) * l3 };
+    if (af > 0) { const f1 = F.J.cloakF_L1[1] - 0.2 * H, f2 = f1 - 0.22 * H, m2 = smooth((f1 + 0.05 * H - y) / (0.1 * H)), m3 = smooth((f2 + 0.05 * H - y) / (0.1 * H));
+      Object.assign(w, { cloakF_L1: af * sL * (1 - m2), cloakF_L2: af * sL * m2 * (1 - m3), cloakF_L3: af * sL * m3, cloakF_R1: af * (1 - sL) * (1 - m2), cloakF_R2: af * (1 - sL) * m2 * (1 - m3), cloakF_R3: af * (1 - sL) * m3 }); }
     // the upper arm: riding at the shoulder's point, and a mantle's flap going with the arm it lies on
     const ride = (o.armRide ?? 0.35) * smooth((ax - 0.55 * d.shX) / (0.45 * d.shX)) * smooth((y - (d.shY - 0.1 * H)) / (0.09 * H));
-    const fol = (o.armFollow ?? 0) * smooth((ax - 0.5 * d.shX) / (0.5 * d.shX)) * smooth((d.shY + 0.02 * H - y) / (0.07 * H));
+    const fol = (o.armFollow ?? 0) * smooth((ax - 0.5 * d.shX) / (0.5 * d.shX)) * smooth((d.shY + 0.02 * H - y) / (0.07 * H)) * (o.armFall ? 1 - smooth((d.shY - 0.05 * H - y) / (o.armFall * H)) : 1);
     // (o.armBack: the arm's share behind the shoulder's joint, as a part of what it is in front and over the top. The
     // drawing arm pulled back turns the upper arm a long way about the shoulder, and a mantle that rode with it at the
     // back of the shoulder was torn from the part that keeps to the back: [fig12] the Archer's mantle stretched 3 to 4
@@ -337,6 +355,9 @@ export function hunterCape(F, o = {}) {
     const bk = F.J['uarm_' + S] && o.armBack != null ? lerp(1, o.armBack, smooth((F.J['uarm_' + S][2] - z) / ((o.armBackW ?? 0.05) * H))) : 1;
     const ua = F.J['uarm_' + S] ? 1 - (1 - ride * bk) * (1 - fol * bk) : 0;
     if (ua > 0) { for (const n in w) w[n] *= 1 - ua; w['uarm_' + S] = ua; }
+    // ([storm1] o.trunk: a long mantle's body share goes down the trunk with it, from the chest to the pelvis by the
+    // hips, so that the hips and the belly do not come through it when the chest turns or leans on them)
+    if (o.trunk && w.chest) { const k = o.trunk * smooth((F.J.chest[1] - y) / Math.max(0.02 * H, F.J.chest[1] - d.hipY)), c0 = w.chest; w.chest = c0 * (1 - k); w.spine = (w.spine || 0) + c0 * k * (1 - k); w.pelvis = (w.pelvis || 0) + c0 * k * k; }
     for (const n in w) if (!F.J[n]) delete w[n];
     // where it lies on the skin, over the trapezius and the tops of the shoulders, it takes the skin's own weights, so
     // the shoulder that moves under it carries it; they give way to the field above by a hand's breadth under the
@@ -356,16 +377,22 @@ export function hunterCape(F, o = {}) {
     return hit && hit.S.w ? hit.S.w(hit.a) : null;
   };
   const wts8 = (i, x, y, z) => {
-    const k = smooth((top - y) / Math.max(len, 0.05 * H)), c2 = smooth((top - 0.2 * H - y) / (0.2 * H)), side = smooth(Math.abs(x) / (0.08 * H)), a = k * (0.55 + 0.45 * side), sL = smooth(0.5 + x / (0.08 * H));
+    // ([fig16] o.frontChest (H): a mantle brought down over the collarbones keeps its front to the chest: no share of the
+    // chain's swing (nor, below, of the arm's) over this breadth in front of the shoulders' joints. The flaps hung from the
+    // chain as the back does, and long enough to show from the front they were torn from the chest by every swing)
+    const zj = F.J['uarm_' + (x > 0 ? 'L' : 'R')], fr = o.frontChest && zj ? smooth((z - zj[2] - 0.01 * H) / (o.frontChest * H)) : 0;
+    const k = smooth((top - y) / Math.max(len, 0.05 * H)), c2 = smooth((top - 0.2 * H - y) / (0.2 * H)), side = smooth(Math.abs(x) / (0.08 * H)), a = k * (0.55 + 0.45 * side) * (1 - fr), sL = smooth(0.5 + x / (0.08 * H));
     const ax = Math.abs(x), cl = F.J.clav_L ? smooth((ax - 0.035 * H) / Math.max(0.01 * H, d.shX - 0.05 * H)) * (1 - smooth((d.shY - 0.04 * H - y) / (0.1 * H))) : 0;
     const ua = cl * 0.2 * smooth((ax - 0.75 * d.shX) / (0.3 * d.shX)), S = x > 0 ? 'L' : 'R', b = 1 - a;
     const w0 = { chest: b * (1 - cl), ['clav_' + S]: b * (cl - ua), ['uarm_' + S]: b * ua, cloak_L1: a * (1 - c2) * sL, cloak_L2: a * c2 * sL, cloak_R1: a * (1 - c2) * (1 - sL), cloak_R2: a * c2 * (1 - sL) };
-    const gs = smooth((d.shY - 0.03 * H - y) / (0.14 * H)), sw = gs < 1 ? skinW8([x, y, z]) : null;
+    // (and the front, o.frontChest, the smooth chest and clavicles' shares, not the skin's under it: the pectoral's
+    // triangles differ from their neighbours by the arm's share, which shredded the long front flaps in the swing)
+    const gs = Math.max(fr, smooth((d.shY - 0.03 * H - y) / (0.14 * H))), sw = gs < 1 ? skinW8([x, y, z]) : null;
     if (!sw) return top4(w0);
     const w = {}; for (const n in w0) w[n] = w0[n] * gs; for (const n in sw) if (F.J[n]) w[n] = (w[n] || 0) + sw[n] * (1 - gs);
     const ride = (o.armRide ?? 0.35) * smooth((ax - 0.6 * d.shX) / (0.4 * d.shX)) * (1 - gs) * (1 - smooth((d.shY - 0.06 * H - y) / (0.08 * H)));
     if (ride > 0 && F.J['uarm_' + S]) { for (const n in w) w[n] *= 1 - ride; w['uarm_' + S] = (w['uarm_' + S] || 0) + ride; }
-    const fol = (o.armFollow ?? 0) * smooth((ax - 0.7 * d.shX) / (0.3 * d.shX)) * smooth((d.shY - 0.01 * H - y) / (0.05 * H));
+    const fol = (o.armFollow ?? 0) * smooth((ax - 0.7 * d.shX) / (0.3 * d.shX)) * smooth((d.shY - 0.01 * H - y) / (0.05 * H)) * (1 - fr);
     if (fol > 0 && F.J['uarm_' + S]) { for (const n in w) w[n] *= 1 - fol; w['uarm_' + S] = (w['uarm_' + S] || 0) + fol; }
     return top4(w);
   };
@@ -414,6 +441,65 @@ export function hunterCape(F, o = {}) {
   }
   if (soup) soup.push(...laid);
   return { surf, weights: wts, top, len };
+}
+// [fig18] hunterYoke(F, { mat, edge, clasp, w (H, each lappet's breadth at the shoulder), low (H under the shoulder line
+// where they meet), gap (H between them there), lift (H off what it lies on), edgeR (H, the pale welt's radius) }): the
+// front of a short mantle as a piece of its own. (31 Dec, the owner: the Thornspear "looks as if he wears none" from the
+// front: the mantle's front flaps, longer, tore at 9 to 21 times their length in the swing, being the cape chain's and
+// the arm's at once.) Two lappets of the mantle's hide come forward over the shoulders from the shoulder line, where they
+// lie on the mantle, over the collarbones and down to meet, nearly, under the throat, with a toggle of bone between
+// them; each is the chest's and the collarbone's only (no share of the cape's chain or of the upper arm), so the swing
+// of the back never pulls them. Laid on the skin (or the mantle already laid) by the cape's own rays; a pale welt along
+// each lappet's outer edge, so the dark hide reads over the dark tunic. Call after hunterCape. Triangles, both lappets
+// with welts and toggle: 316 / 24 / 4.
+export function hunterYoke(F, o = {}) {
+  const { K, d, H, lod } = F, T = K.THREE, soup = capeSoup(F); if (!soup) return;
+  const yA = d.shY - 0.1 * H, zA = F.ring('torso', yA).c[2], A = [0, yA, zA], nr = F.ring('torso', d.shY - 0.01 * H);
+  // (the far levels have no room for the welt's tube: LOD 1 draws the lappet's outer fifth as a band of the pale
+  // edge's own, LOD 2 only that band)
+  const lift = (o.lift ?? 0.005) * H, nS = L(lod, 10, 3, 1), label = o.label || LAB('hunterYoke');
+  const vs = lod === 0 ? [-0.5, -0.2, 0.15, 0.5] : [-0.5, -0.3, 0.5], band = lod === 0 ? 0 : 1;
+  // the surface along a ray from inside the upper chest toward q: the farthest crossing (the mantle's outside where it
+  // is there, else the skin), lift off it
+  const onBody = (q) => { const v = [q[0] - A[0], q[1] - A[1], q[2] - A[2]], l = Math.hypot(v[0], v[1], v[2]) || 1, dir = v.map((x) => x / l), hit = farHit(soup, A, dir, lod, l * 1.5 + 0.03 * H);
+    const r = hit ? hit.t + lift : l; return [A[0] + dir[0] * r, A[1] + dir[1] * r, A[2] + dir[2] * r]; };
+  // rigid on the chest and the collarbone: the collarbone's share from the middle of the shoulder outward
+  const wts = (i, x, y, z) => { const S = x > 0 ? 'L' : 'R', cl = F.J['clav_' + S] ? 0.85 * smooth((Math.abs(x) - 0.3 * d.shX) / (0.4 * d.shX)) : 0; return top4({ chest: 1 - cl, ['clav_' + S]: cl }); };
+  const out = (p) => [p[0], p[1] - (d.shY - 0.05 * H), p[2] - zA];
+  const wide = (o.w ?? 0.065) * H, low = (o.low ?? 0.08) * H, gap = (o.gap ?? 0.012) * H;
+  for (const [, sd] of SIDES) {
+    // the lappet's middle line: from the top of the shoulder (over the mantle, a little behind the joint) forward over
+    // the point of the collarbone and down to the meeting under the throat; a quadratic through three points
+    const f0 = F.ring('torso', d.shY - 0.02 * H), fl = F.ring('torso', d.shY - low);
+    const P0 = [sd * 0.6 * d.shX, d.shY + 0.03 * H, nr.c[2] - 0.2 * nr.rb], P1 = [sd * 0.5 * d.shX, d.shY - 0.01 * H, f0.c[2] + f0.rf],
+      P2 = [sd * (gap / 2 + wide * 0.32), d.shY - low, fl.c[2] + fl.rf];
+    const mid = (s) => [0, 1, 2].map((k) => (1 - s) * (1 - s) * P0[k] + 2 * s * (1 - s) * P1[k] + s * s * P2[k]);
+    const rows = [], outEdge = [];
+    for (let i = 0; i <= nS; i++) {
+      const s = i / nS, m = mid(s), m2 = mid(Math.min(1, s + 0.01)), m1 = mid(Math.max(0, s - 0.01));
+      const tg = [m2[0] - m1[0], m2[1] - m1[1], m2[2] - m1[2]], nv = [m[0] - A[0], m[1] - A[1], m[2] - A[2]];
+      let ac = [tg[1] * nv[2] - tg[2] * nv[1], tg[2] * nv[0] - tg[0] * nv[2], tg[0] * nv[1] - tg[1] * nv[0]]; const al = Math.hypot(...ac) || 1; ac = ac.map((x) => x / al);
+      // (across, v: -0.5 the outer edge, toward the arm and down the chest, +0.5 the edge along the neck; narrowing to
+      // the meeting, its end cut square)
+      if (ac[1] < 0) ac = ac.map((x) => -x);
+      const w = wide * lerp(1, 0.62, s);
+      const row = vs.map((v) => onBody([m[0] + ac[0] * v * w, m[1] + ac[1] * v * w, m[2] + ac[2] * v * w]));
+      rows.push(row); outEdge.push(row[0].slice());
+    }
+    if (lod < 2) K.skin(gridGeo(K, rows.map((r) => r.slice(band)), out), o.mat, wts, { label });
+    if (band && o.edge) K.skin(gridGeo(K, rows.map((r) => r.slice(0, 2)), out), o.edge, wts, { label, color: o.edgeColor });
+    // the welt: a pale cord stitched along the outer edge, standing its own radius off the surface
+    if (lod === 0 && o.edge) {
+      const r = (o.edgeR ?? 0.0042) * H, pts = outEdge.map((p) => { const n = [p[0] - A[0], p[1] - A[1], p[2] - A[2]], l = Math.hypot(...n); return new T.Vector3(p[0] + n[0] / l * r * 0.6, p[1] + n[1] / l * r * 0.6, p[2] + n[2] / l * r * 0.6); });
+      K.skin(new T.TubeGeometry(new T.CatmullRomCurve3(pts), 14, r, 3, false), o.edge, wts, { label, color: o.edgeColor });
+    }
+  }
+  // the toggle: a short bar of bone across the meeting, on the chest
+  if (lod === 0 && o.clasp) {
+    const fl = F.ring('torso', d.shY - low), c = onBody([0, d.shY - low, fl.c[2] + fl.rf]), r = 0.006 * H;
+    const g = new T.CylinderGeometry(r, r, gap + 0.035 * H, 7, 1); g.rotateZ(PI / 2); g.translate(c[0], c[1], c[2] + r * 0.5);
+    K.skin(g, o.clasp, () => ({ chest: 1 }), { label, color: o.claspColor });
+  }
 }
 // (head pieces are built in the head bone's own frame, as body.js's F.headInfo gives it: y0 and hh from the bone; z0,
 // when given (skin_figure.js context), the skull's middle forward of the bone)

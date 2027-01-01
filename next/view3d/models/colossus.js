@@ -52,7 +52,9 @@ const STK = [[-0.40, -1.0, 2.15], [0.0, -0.78, 2.35], [0.40, -1.0, 2.05]];   // 
 const SPON = [1.62, 1.42, 0.30];                                // sponsons (x, y, z)
 const FLK = [0, FH.top, -1.30];                                 // flak battery
 const MOR = [-0.48, DK, -1.74], MAST = [0.98, DK, -1.80];        // the mortar tub, the ranging mast's foot
-const ROK = [0, 3.44, -0.34];                                   // the rocket mount on the conning tower's roof
+const ROK = [0, 3.5, -0.34], ROK_UP = 0.06;                       // the rocket mount on the conning tower's roof, raised
+// ROK_UP on its pedestal: the simulation trains it all round, and level with the roof the boxes' low back ends ran
+// 3 cm into the roof's fittings when trained abeam and astern
 const COIL = [0.98, DK, -0.30], CAGE = [-1.10, DK, -0.98];        // the arc coil, the heart cage
 const JIB = [0.26, 3.0, -2.48];                                 // the censer's swivel at the jib's end
 const BOGIES = [['FL', 1, 1], ['FR', -1, 1], ['RL', 1, -1], ['RR', -1, -1]];
@@ -435,7 +437,7 @@ export function build(K, { lod }) {
   const vr = { variant: 'rockets' };
   {
     const Rk = C.part(K, 'rockets', {}, 'rok');
-    add(Rk, K.cyl(0.2, 0.24, 0.2, seg(14, 6)), cast, { pos: [0, 0.1, 0], ...vr });
+    add(Rk, K.cyl(0.2, 0.24, 0.2 + ROK_UP, seg(14, 6)), cast, { pos: [0, (0.2 - ROK_UP) / 2, 0], ...vr });
     add(Rk, C.cbox(K, 0.6, 0.08, 0.18, 0), dark, { pos: [0, 0.27, 0], ...vr });
     for (const sx of [1, -1]) {
       const q = { pos: [sx * 0.36, 0.42, 0.02], rot: [-0.38, 0, 0] };

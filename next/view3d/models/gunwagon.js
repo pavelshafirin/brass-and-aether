@@ -12,7 +12,11 @@ const PI = Math.PI, TAU = PI * 2;
 const clamp = (v, a = 0, b = 1) => Math.min(b, Math.max(a, v));
 const smooth = (k) => { k = clamp(k); return k * k * (3 - 2 * k); };
 const RT = 0.155, G = 0.47, WD = 0.24, BZ = 0.75, FY = 0.46, ROOF = 1.12;
-const TUR = [0, ROOF, 0.32], FLK = [0, ROOF - 0.12, -0.72];
+// The turret and the flak gun-house both turn the full circle in play (the simulation turns each onto its own marks,
+// all round the car), so they are set far enough apart, and the gun-house high enough on its pedestal, that the
+// cannon swings under the gun-house's floor and stops short of its pedestal at every bearing (they stood 1.04 apart
+// with the house level with the barrel, which ran 7 cm into it when laid aft and 11 at 16 degrees down).
+const TUR = [0, ROOF, 0.4], FLK_UP = 0.1, FLK = [0, ROOF - 0.12 + FLK_UP, -0.87];
 
 // A light four-wheel bogie for rolling stock that comes ten at a time (the library's bogie is a hero part): plate
 // side frames outside the wheels with axle boxes and a leaf spring over each, the bolster across the middle, two axles
@@ -49,6 +53,10 @@ export const meta = {
     death: { dur: 2.5, loop: false, fps: 30 },
   },
   aim: [{ bone: 'turret', share: 1 }],
+  // (the view asks up to 42 degrees down for a mark at the car's side; laid that low the barrel ran into the roof and
+  // under the flak pedestal aft, so the drawn lay is held to 8 degrees down, and level at most: it fires at ground
+  // only; a mark closer in is shot from the muzzle at that lay)
+  pitchLim: [-0.14, 0.02],
   drivers: [{ bone: 'gun', channel: 'pitch', axis: [1, 0, 0], rate: -1 }, { bone: 'flak', channel: 'aim0', axis: [0, 1, 0], rate: 1 }],
   channels: ['aim', 'pitch', 'aim0', 'walk', 'steer'],
   trackWrap: 64,
@@ -117,7 +125,8 @@ export function build(K, { lod }) {
   if (!L2) {
     // the roof: a hatch, a periscope, the owner's colour slapped on the fighting deck's edge, ammunition lockers aft
     add(Bd, K.cyl(0.1, 0.1, 0.03, seg(12, 6)), m.dark, { pos: [0, ROOF + 0.015, -0.12] });
-    add(Bd, C.cbox(K, 0.04, 0.1, 0.04, 0), m.dark, { pos: [0.24, ROOF + 0.05, 0.75] });
+    // (the periscope low on the roof's front corner, under the cannon's sweep)
+    add(Bd, C.cbox(K, 0.04, 0.05, 0.04, 0), m.dark, { pos: [0.3, ROOF + 0.025, 0.84] });
     add(Bd, C.cbox(K, 0.8, 0.02, 0.05, 0), tc, { pos: [0, ROOF - 0.11, -0.33] });
     for (const sd of [1, -1]) add(Bd, C.cbox(K, 0.16, 0.12, 0.3, 0), ox, { pos: [sd * 0.27, ROOF - 0.06, -0.85] });
     // the stencilled number on each flank, rivet lines along the plate seams, a ladder at the back, couplings
@@ -145,8 +154,8 @@ export function build(K, { lod }) {
   add(C.part(K, 'flash', {}, 'fl'), K.ball(0.08, 6, 4), flash, { scale: [1, 1, 1.8] });
   // the flak gun-house: a pedestal and turntable, the raked shield with a lit sight slit, cheeks and a roof plate (the
   // owner's colour on its rim), the twin barrels through the shield's slot; at its back the steam servo that lays it (a
-  // cylinder, its gear case and the steam pipe down into the deck) where a gunner stood before
-  add(Fk, K.cyl(0.07, 0.12, 0.32, seg(12, 6), L2), m.dark, { pos: [0, 0.16, 0] });
+  // cylinder, its gear case and the steam pipe down into the turntable) where a gunner stood before
+  add(Fk, K.cyl(0.07, 0.12, 0.32 + FLK_UP, seg(12, 6), L2), m.dark, { pos: [0, (0.32 - FLK_UP) / 2, 0] });
   add(Fk, K.cyl(0.17, 0.17, 0.04, seg(14, 6)), black, { pos: [0, 0.3, 0.02] });
   add(Fk, L2 ? new THREE.PlaneGeometry(0.4, 0.26) : C.cbox(K, 0.4, 0.26, 0.02, 0), black, { pos: [0, 0.42, 0.18], rot: [-0.2, 0, 0], ...(L2 ? { side: "double" } : {}) });
   for (const sd of [1, -1]) box(Fk, 0.02, 0.22, 0.3, black, [sd * 0.19, 0.42, 0.03]);
@@ -156,7 +165,7 @@ export function build(K, { lod }) {
   if (!L2) {
     box(Fk, 0.1, 0.1, 0.06, gmB, [0.1, 0.42, -0.16]);
     for (const sd of [1, -1]) add(Fk, K.cyl(0.054, 0.054, 0.012, seg(10, 5)), gmB, { pos: [sd * 0.08, 0.42, -0.2], rot: [0, 0, PI / 2] });
-    Fk.rod([-0.06, 0.42, -0.2], [-0.06, 0.12, -0.14], 0.012, m.steel, { seg: 4 });
+    Fk.rod([-0.06, 0.42, -0.2], [-0.05, 0.31, -0.12], 0.012, m.steel, { seg: 4 });
   }
   for (const sd of [1, -1]) add(Fg, K.cyl(0.018, 0.018, 0.5, 6), m.dark, { rot: [PI / 2, 0, 0], pos: [sd * 0.06, 0, 0.25] });
   if (!L2) for (const sd of [1, -1]) add(Fg, K.cyl(0.028, 0.028, 0.14, 6), m.steel, { rot: [PI / 2, 0, 0], pos: [sd * 0.06, 0, 0.2] });

@@ -368,10 +368,12 @@ const L = (k, x, z, yaw, clear, where, o = {}) => ({ kind: k, x, z, yaw, clear, 
 export const CODEX_LOTS = [
   // ---- the Concord: buildings
   L('hall', -50, -11.5, 0, 10, 'On the square', { piece: 'hall' }),
-  L('tenement', -55, 1, Math.PI / 2, 6, 'On the corner of the square'),
+  // (the Tenement on the Exchange's lot at the square's corner, the Exchange put away while it is shown: at -55, 1 it
+  // stood in the High Street's carriageway (owner's note 191); the town has no empty plot nearer)
+  L('tenement', -62.5, -5.2, Math.PI / 2, 6, 'On the corner of the square', { piece: 'exchange' }),
   L('academy', -33, 47, -Math.PI / 2, 8, 'At the head of the parade ground'),
   L('barracks', -58, 38, Math.PI, 8, 'By the drill yard', { piece: 'barracks' }),
-  L('lodge', -68.5, 23, Math.PI / 2, 8, 'Beside the butts of the drill yard'),
+  L('lodge', -58.5, 26, 0, 8, 'At the end of the drill yard'),   // (at -68.5, 23 it stood in Hill Street)
   L('foundry', -59.5, -52, 0, 10, 'In the works', { piece: 'mill2' }),
   L('heavyfoundry', -52, -70, 0, 10, 'Behind the works, under the north hill'),
   L('works', -40, -51, 0, 8, 'In the works', { piece: 'mill1' }),
@@ -381,8 +383,10 @@ export const CODEX_LOTS = [
   L('dock', -101, -27, 0, 8, 'At the airfield’s mast', { piece: 'mast' }),
   L('slipway', -12, -64, Math.PI / 2, 10, 'On the river flats north of the town'),
   L('watchtower', -18.8, -6, 0, 6, 'At the bridgehead', { piece: 'op' }),
-  L('tower', -16, -23, Math.PI / 2, 6, 'On the earthworks by the river'),
-  L('cannontower', -13, 40, Math.PI / 2, 6, 'On the earthworks by the river'),
+  // (between the line road and the yard siding where they part, the observation post put away while it is shown: at -16,
+  // -23 it stood half on the line road, the siding a step behind it)
+  L('tower', -17.2, -9.5, Math.PI / 2, 6, 'At the bridgehead', { piece: 'op' }),
+  L('cannontower', -11.5, 40, Math.PI / 2, 6, 'On the earthworks by the river'),
   // ---- the Concord: units
   L('rifleman', -47, 46.5, 2.07, 3.5, 'On the parade ground'),
   L('flamer', -42, 46.5, 2.07, 3.5, 'On the parade ground'),
@@ -391,29 +395,31 @@ export const CODEX_LOTS = [
   L('surgeon', -37, 51.5, 2.07, 3.5, 'On the parade ground'),
   L('engineer', -28, -58, 2.07, 3.5, 'At the works’ gate'),
   L('mite', -30, -66, 2.07, 3.5, 'At the edge of the works'),
-  L('spider', -55, 26, 2.07, 3.5, 'In the drill yard'),
-  L('walker', -61, 30, 2.07, 5, 'In the drill yard'),
+  L('spider', -53.5, 26.5, 2.07, 3.5, 'In the drill yard'),
+  L('walker', -59, 30, 2.07, 5, 'In the drill yard'),
   L('mortar', -15, 27, Math.PI / 2, 5, 'At the end of the gun park'),
   L('ironclad', -14.5, 40, Math.PI / 2, 7, 'On the river flats behind the earthworks'),
   L('landship', -12, 58, Math.PI / 2, 7, 'On the river flats south of the town'),
-  L('gyro', -92, -12, 1.5, 3.5, 'Over the airfield', { fly: 2.2 }),
-  L('balloon', -109, -32, 1.5, 5, 'Over the airfield', { fly: 2.2 }),
-  L('dropship', -90, -28, 1.5, 7, 'Over the airfield', { fly: 3.5 }),
-  L('dreadnought', -118, -22, 1.5, 7, 'Over the ridge by the airfield', { fly: 3.5 }),
+  L('gyro', -92, -12, 1.5, 3.5, 'Over the airfield', { fly: 5 }),
+  // (the Aerostat high over the airfield, seen from further back and above with a wider lens, the town, the river and the
+  // wood spread out under it (owner's note 188): lens and fill replace the Codex's own for a kind, muster.js)
+  L('balloon', -109, -32, 1.5, 5, 'High over the airfield', { fly: 16, lens: { fov: 50, el: 0.3 }, fill: 0.3 }),
+  L('dropship', -90, -28, 1.5, 7, 'Over the airfield', { fly: 6 }),
+  L('dreadnought', -118, -22, 1.5, 7, 'Over the ridge by the airfield', { fly: 8 }),
   // ---- the Court: buildings
   L('heartgrove', 55, -12, -2, 10, 'The Heart Grove, deep in the wood', { piece: 'grove' }),
   L('moonwell', 33, 21, -2, 8, 'At the moonwell', { piece: 'moonwell' }),
   L('glade', 41, -12, -2, 8, 'On the moss dais in its glade'),
   L('sanctum', 50, 26, -2, 8, 'In a clearing behind the loom'),
-  L('shrine', 45, 3, -2, 8, 'Between the loom and the Heart Grove'),
+  L('shrine', 50, 3, -2, 8, 'Between the loom and the Heart Grove'),   // (where the scene's own Shrine stands, layout.js SITE, which the Codex shows: at 45, 3 the lot lay on the path)
   L('nightbower', 36, -43, -2, 8, 'In the dark of the wood'),
   L('hollow', 45, -49, -2, 8, 'Beside the beasts’ pen'),
   L('den', 56, -52, -2, 8, 'Beside the beasts’ pen'),
   L('eyrie', 56, 30, -2, 8, 'By the roost trees'),
   L('mooneyrie', 57, 6, -2, 8, 'By the roost trees'),
   L('roost', 84, 16, -2, 8, 'The Dragon’s roost'),
-  L('lanternshroom', 33, -12, -2, 6, 'At the wood’s edge'),
-  L('thornspitter', 32, 12, -2, 6, 'Behind the thorn palisade'),
+  L('lanternshroom', 34, -12, -2, 6, 'At the wood’s edge'),
+  L('thornspitter', 35.5, 11.5, -2, 6, 'Behind the thorn palisade'),
   L('watcher', 22, -40, -2, 6, 'Behind the thorn palisade'),
   // ---- the Court: units
   L('oracle', 30, 0, -1.95, 3.5, 'In the stone ring'),
@@ -427,14 +433,19 @@ export const CODEX_LOTS = [
   L('boar', 27, -32, -1.95, 3.5, 'In the war-glade'),
   L('spitter', 36, -22, -1.95, 3.5, 'In the war-glade'),
   L('behemoth', 50, -32, -1.95, 7, 'In the beasts’ pen'),
-  L('glimmerwing', 63, 8, -1.95, 5, 'At the roost trees', { fly: 2.2 }),
-  L('swarm', 64, 23, -1.95, 3.5, 'At the roost trees', { fly: 2.2 }),
-  L('roc', 54, 17, -1.95, 5, 'At the roost trees', { fly: 2.2 }),
-  L('duskowl', 43, 35, -1.95, 5, 'Over the training ring', { fly: 2.2 }),
-  L('dragon', 84, 16, -1.95, 19, 'Over its roost', { fly: 5 }),
+  L('glimmerwing', 63, 8, -1.95, 5, 'Over the roost trees', { fly: 4.5 }),
+  L('swarm', 64, 23, -1.95, 3.5, 'Over the roost trees', { fly: 3.5 }),
+  L('roc', 54, 17, -1.95, 5, 'Over the roost trees', { fly: 5.5 }),
+  L('duskowl', 43, 35, -1.95, 5, 'Over the training ring', { fly: 5 }),
+  L('dragon', 84, 16, -1.95, 19, 'Over its roost', { fly: 7 }),
 ];
 // (the circles the plan keeps clear: a row, lamp or pole may not stand within a lot's clear radius)
-export const codexHit = (x, z, m = 0) => CODEX_LOTS.find((q) => Math.hypot(x - q.x, z - q.z) < q.clear + m);
+// (as they were when the town was laid out: a kind moved since keeps its old circle here. The rows are laid one after
+// another from one random sequence, so moving a single circle laid every house of the town afresh, the home views and
+// every other kind's surroundings with them; the old circles are open ground the town has always had)
+const MOVED = { tenement: [-55, 1], lodge: [-68.5, 23], tower: [-16, -23], cannontower: [-13, 40], walker: [-61, 30], spider: [-55, 26], shrine: [45, 3], lanternshroom: [33, -12], thornspitter: [32, 12] };
+const KEEP_LOTS = CODEX_LOTS.map((q) => MOVED[q.kind] ? { ...q, x: MOVED[q.kind][0], z: MOVED[q.kind][1], piece: null } : q);
+export const codexHit = (x, z, m = 0) => KEEP_LOTS.find((q) => Math.hypot(x - q.x, z - q.z) < q.clear + m);
 
 export const CODEX_ZONES = {
   // the Concord's
@@ -485,7 +496,9 @@ export async function makePlan(pause = async () => {}) {
   for (const q of RESERVES) if (q.id !== 'airfield') padRect(q, townLevel(q.x, q.z, 5), 3);
   padRect(RESERVES.find((q) => q.id === 'airfield'), natural(-100, -22), 5);
   // (a level stand for each building the Codex shows on its own lot: a yard or a glade, faded into the slope round it)
-  for (const q of CODEX_LOTS) if (q.bld && !q.piece) padRect({ x: q.x, z: q.z, w: q.clear - 3, d: q.clear - 3, yaw: 0 }, heightAt(q.x, q.z), 4);
+  // (the stands as they were laid, KEEP_LOTS, and then one under each building moved since, on its new lot)
+  for (const q of KEEP_LOTS) if (q.bld && !q.piece) padRect({ x: q.x, z: q.z, w: q.clear - 3, d: q.clear - 3, yaw: 0 }, heightAt(q.x, q.z), 4);
+  for (const q of CODEX_LOTS) if (q.bld && !q.piece && MOVED[q.kind]) padRect({ x: q.x, z: q.z, w: q.clear - 3, d: q.clear - 3, yaw: 0 }, heightAt(q.x, q.z), 4);
   const samples = (r) => r.d.p.map(([x, z], i) => ({ x, z, y: r.ys[i] }));
   // (not inside the hill: the line runs on under it in the tunnel)
   grade(samples(P.road.rail).filter((p) => p.z > RAIL_CLIMB.z1 - 0.5), 1.8, 4.5); grade(samples(P.road.siding), 1.6, 3.5);
@@ -507,6 +520,11 @@ export async function makePlan(pause = async () => {}) {
   // the bridge's approaches: the High Street ramps up to the deck at the west abutment, the old road at the east
   grade(densify([[-16, 0], [BRIDGE.x0, 0]], 0.5).p.map(([x, z]) => ({ x, z, y: lerp(townLevel(-16, 0), BRIDGE.deck, smooth(-16, BRIDGE.x0, x)) })), 2.6, 5);
   grade(densify([[BRIDGE.x1, 0], [BRIDGE.x1 + 7, 0]], 0.5).p.map(([x, z]) => ({ x, z, y: lerp(BRIDGE.deck, natural(BRIDGE.x1 + 7, 0), smooth(BRIDGE.x1, BRIDGE.x1 + 7, x)) })), 2.4, 4.5);
+  // (and a small level patch under each unit the Codex shows on the ground, a trodden spot faded into the ground round
+  // it within its clear circle: on the wood's hummocks and the drill yard's slope a foot of a four- or six-legged kind
+  // was sunk a tenth of a tile or hung over a dip (owner's note 187, the Steam Walker); after the roads and the bridge's
+  // ramps, which grade over what is near them)
+  for (const q of CODEX_LOTS) if (!q.bld && q.fly == null && q.kind !== 'dragon') padRect({ x: q.x, z: q.z, w: q.clear * 0.5 - 0.2, d: q.clear * 0.5 - 0.2, yaw: 0 }, heightAt(q.x, q.z), 1.5);
   for (const pc of PIECES) pc.y = heightAt(pc.x, pc.z);
 
   // ---- the check's registries

@@ -159,7 +159,10 @@ const SHEET_JS = `(window.SHEET = { c: null, n: 0, add(url, i, cols, tw, th, lab
           m = ms.find((x) => x.err) || Object.assign({}, ms[0], { vis: Math.min(...ms.map((x) => x.vis)), lum: avg(ms, "lum"), dx: avg(rest, "dx"), dy: avg(rest, "dy"), fill: avg(rest, "fill"), wide: avg(rest, "wide"),
             stray: Math.max(...rest.map((x) => Math.hypot(x.dx, x.dy))), acts: ms.length - rest.length, sep: avg(ms, "sep"), ov, card: ub.card });
           if (!m.err) m.lim = Math.max(m.fill, m.wide);
-          const ok = !m.err && m.vis >= LIM.vis && Math.abs(m.dx) <= LIM.c && Math.abs(m.dy) <= LIM.c && m.lim >= LIM.lo && m.fill <= LIM.hi && m.wide <= LIM.wide && m.sep >= LIM.sep && m.ov === 0;
+          // (a kind whose anchor asks for a smaller fill, the Aerostat's wide view with the scene under it, is held to that
+          // instead: at least four fifths of it)
+          const want = await b.eval(`((MUSTER.homes['${k}'] || {}).anchor || {}).fill || 0`), lo = want ? Math.min(LIM.lo, want * 0.8) : LIM.lo;
+          const ok = !m.err && m.vis >= LIM.vis && Math.abs(m.dx) <= LIM.c && Math.abs(m.dy) <= LIM.c && m.lim >= lo && m.fill <= LIM.hi && m.wide <= LIM.wide && m.sep >= LIM.sep && m.ov === 0;
           if (!ok) fails++;
           const line = m.err ? `${k}: ${m.err}` : `${k}: vis ${m.vis.toFixed(3)} dx ${m.dx.toFixed(3)} dy ${m.dy.toFixed(3)} fill ${m.fill.toFixed(2)} wide ${m.wide.toFixed(2)} lim ${m.lim.toFixed(2)} sep ${m.sep.toFixed(3)} ov ${m.ov.toFixed(3)} lum ${m.lum.toFixed(0)} stray ${m.stray.toFixed(2)}${m.acts ? " acts " + m.acts : ""}`;
           console.log(`${size} ${HOUR} ${fac} ${ok ? "PASS" : "FAIL"} ${line}`); all.push({ size, hour: HOUR, fac, k, ok, m });

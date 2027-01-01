@@ -265,6 +265,74 @@ S.events = async (c) => {
   c.mark("ev:done");
 };
 
+// 6. the camera moved far at once and across the whole map (owner's notes 60 and 72: freezes "moving screen around"):
+// jumps corner to corner (a minimap click, a hotkey: each corner first seen, then seen again), steady scrolling with an
+// arrow key from one side of the map to the other and back, middle-button drags across it, then night falling (the
+// lamps coming on) and a jump at night. Each step labelled "jumps:..."; dev/hitch3d.js prints per step the frames over
+// 33 / 50 / 100 ms, the worst, the largest upload in one frame and the scenery's longest update.
+S.jumps = async (c) => {
+  const me = await c.ev(ME);
+  await c.ev(`(cmd({ c: "dev", ai: false }), 1)`);
+  const at = (x, y) => c.ev(`(centerOn(${x}, ${y}), 1)`);
+  const cam = () => c.ev(`[G.cam.x, G.cam.y]`);
+  const m = 6 * 32, W = me.mw, H = me.mh;
+  await at(me.hx, me.hy); await c.wait(3000);
+  const P = { NW: [m, m], NE: [W - m, m], SE: [W - m, H - m], SW: [m, H - m], mid: [W / 2, H / 2], N: [W / 2, m], S: [W / 2, H - m], E: [W - m, H / 2], Wst: [m, H / 2] };
+  // (corner to corner across the diagonals first: the farthest jumps, every corner new; then the same again, seen before)
+  for (const [round, list] of [["", ["NW", "SE", "NE", "SW", "mid", "N", "S", "E", "Wst"]], [" again", ["NW", "SE", "NE", "SW"]]]) {
+    for (const k of list) { c.mark("jumps:jump" + round + " " + k); await at(...P[k]); await c.wait(2500); }
+  }
+  c.mark("jumps:jump home"); await at(me.hx, me.hy); await c.wait(2500);
+  // steady scrolling with an arrow key from the west edge to the east and back, along the middle and a third down
+  for (const [y, lab] of [[H / 2, "middle"], [H / 3, "third"]]) {
+    c.mark("jumps:settle"); await at(m, y); await c.wait(2000);
+    for (const [k, dir] of [["ArrowRight", 1], ["ArrowLeft", -1]]) {
+      c.mark("jumps:scroll " + (dir > 0 ? "east" : "west") + " " + lab);
+      await c.ev(`(G.keys[${JSON.stringify(k)}] = true, 1)`);
+      let last = null;
+      for (let i = 0; i < 120; i++) { await c.wait(250); const p = await cam(); if (last && Math.abs(p[0] - last[0]) < 1) break; last = p; }
+      await c.ev(`(G.keys[${JSON.stringify(k)}] = false, 1)`);
+    }
+  }
+  // middle-button drags across the map, back to back, west to east and back
+  c.mark("jumps:settle"); await at(m, H * 0.6); await c.wait(2000);
+  for (const dir of [1, -1]) {
+    c.mark("jumps:drag " + (dir > 0 ? "east" : "west"));
+    let last = null;
+    for (let i = 0; i < 60; i++) {
+      const x0 = c.W * (dir > 0 ? 0.85 : 0.15), x1 = c.W * (dir > 0 ? 0.15 : 0.85), y0 = c.H * 0.45;
+      await c.b.act([{ type: "pointer", id: "m", parameters: { pointerType: "mouse" }, actions: [{ type: "pointerMove", x: Math.round(x0), y: Math.round(y0) }, { type: "pointerDown", button: 1 },
+        { type: "pointerMove", x: Math.round(x1), y: Math.round(y0), duration: 700 }, { type: "pointerUp", button: 1 }] }]);
+      const p = await cam(); if (last && Math.abs(p[0] - last[0]) < 1) break; last = p;
+    }
+  }
+  // night: the lamps coming on, then a jump at night (the lights placed anew) and back to day
+  c.mark("jumps:settle"); await at(me.hx, me.hy); await c.wait(2000);
+  c.mark("jumps:dusk"); await c.ev(`(typeof OV !== "undefined" && OV.setTod ? OV.setTod("dusk") : 0, 1)`); await c.wait(4000);
+  c.mark("jumps:night lamps"); await c.ev(`(typeof OV !== "undefined" && OV.setTod ? OV.setTod("night") : 0, 1)`); await c.wait(5000);
+  c.mark("jumps:jump at night"); await at(...P.SE); await c.wait(2500); await at(...P.NW); await c.wait(2500);
+  c.mark("jumps:day"); await c.ev(`(typeof OV !== "undefined" && OV.setTod ? OV.setTod(null) : 0, 1)`); await c.wait(3000);
+  c.mark("jumps:done");
+};
+
+// 7. the first sight of every kind either side of this game can field (the players' factions, as the 3D view's
+// loading prepares them: view3d/index.js more()), one at a time beside the camera, each step "kinds:<kind>": what
+// went up to the GPU for it shows in the per-step table (largest upload in a frame)
+S.kinds = async (c) => {
+  const me = await c.ev(ME);
+  await c.ev(`(cmd({ c: "dev", ai: false }), 1)`);
+  const kinds = await c.ev(`(() => { const fs = new Set(G.players.map((p) => p && p.faction).filter(Boolean));
+    return Object.keys(D.units).filter((k) => fs.has(D.units[k].faction) && !D.units[k].boss).concat(Object.keys(D.units).filter((k) => fs.has(D.units[k].faction) && D.units[k].boss)); })()`);
+  const x = me.hx + (me.mw / 2 - me.hx) * 0.3, y = me.hy + (me.mh / 2 - me.hy) * 0.3;
+  await c.ev(`(centerOn(${x}, ${y}), 1)`); await c.wait(3000);
+  let i = 0;
+  for (const k of kinds) {
+    const a = i++ * 0.9, px = x + Math.cos(a) * 120, py = y + Math.sin(a) * 90;
+    c.mark("kinds:" + k); await c.ev(`(cmd({ c: "dev", spawn: ${JSON.stringify(k)}, n: 1, owner: G.me, x: ${px}, y: ${py}, boss: !!D.units[${JSON.stringify(k)}].boss }), 1)`); await c.wait(1500);
+  }
+  c.mark("kinds:done");
+};
+
 // 5. a quality change in Settings during a battle (behind its veil): down to low, back to high
 S.quality = async (c) => {
   for (const q of ["low", "high", "medium", "high"]) {

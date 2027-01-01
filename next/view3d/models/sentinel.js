@@ -73,7 +73,12 @@ export function build(K, { lod, options = {} }) {
   // the throat and parting below it, court_hunt.js hunterCape's vee, so it lies over the tops of the shoulders)
   // ([archer10] on the weights it was cut for, court_hunt.js 'v8': on the smooth field it lay inside him more often,
   // by dev/cloth3d.mjs)
-  if (options.cape !== 'none') C.hunterCape(F, { weights: 'v8', len: 0.17, span: 180, vee: 0.5, off: 0.002, hug: 0.008, armOut: -0.01, armFollow: 0.8, spread: 0.03, hang: 0.3, rag: 0.02, cols: 9, folds: 3, foldAmp: 0.004, zones: [{ u0: -1, u1: 1, t0: 0, t1: 1, mat: HM.hide(0x2c2a22) }], lining: HM.wool(0x24221c), seed: 9, curve: 0.62, cleanFront: true });
+  if (options.cape !== 'none') C.hunterCape(F, { weights: 'v8', len: 0.17, span: 180, vee: 0.5, off: 0.002, hug: 0.008, armOut: -0.01, armFollow: 0.8, spread: 0.03, hang: 0.3, rag: 0.02, cols: 9, folds: 3, foldAmp: 0.004, zones: [{ u0: -1, u1: 1, t0: 0, t1: 1, mat: HM.hide(0x2c2a22) }], lining: HM.wool(0x24221c), seed: 9, curve: 0.5, cleanFront: true, frontChest: 0.04, rows: [[0, 0.06, 0.15, 0.27, 0.4, 0.54, 0.68, 0.83, 1], [0, 0.5, 1]] });
+  // ([fig18] LOD 1 cut to two rows down the mantle, was three: 24 triangles for the front's lappets within the 1000)
+  // ([fig18] 31 Dec, the owner: from the front he looked as if he wore no mantle. Its front now comes over the
+  // shoulders as two lappets of the same hide, meeting under the throat at a toggle of bone, rigid on the chest and
+  // collarbones; a welt of pale sinew along their lower edges, the glaive's grip binding, so the dark hide reads)
+  if (options.cape !== 'none' && options.yoke !== 'none') { const WM = W.warMats(K); C.hunterYoke(F, { mat: HM.hide(0x2c2a22), edge: WM.sinew(), edgeColor: W.WAR.sinew, clasp: WM.bone(), claspColor: W.WAR.bone }); }
   C.beltKit(F, { y: belt, pouches: 1 });
   // (LOD 0) a hardened bracer on the glaive arm, and a vine of moonsilver engraved down the crescent's dark core
   W.bracer(K, FG, { bone: 'farm_R', t0: 0.38, t1: 0.9 });

@@ -18,7 +18,27 @@ process.exitCode = c.conflicts ? 1 : 0;
 if (process.argv.includes('--codex')) { const { CODEX_LOTS } = await import('../plan.js'); let full = 0;
   for (const q of CODEX_LOTS) { const c = P.clearRadius(q.x, q.z, 24, q.bld ? (q.clear - 2) / 4 : 0.5, q), ok = c.r >= q.clear && (!q.bld || c.step <= 0.3 || q.piece);
     if (ok) full++; if (!ok || process.argv.includes('--all')) console.log(`  ${q.kind}: clear ${c.r.toFixed(2)} of ${q.clear}, step ${c.step.toFixed(2)} at ${q.x}, ${q.z}${c.by ? ' (' + c.by + ')' : ''}`); }
-  console.log(`codex: ${full} of ${CODEX_LOTS.length} kinds in their own place with the full clear circle`); }
+  console.log(`codex: ${full} of ${CODEX_LOTS.length} kinds in their own place with the full clear circle`);
+  // (and a building's plot: its footprint, at the Codex's scale, 1.15, clear of every carriageway, pavement, path and
+  // rail, of the water and of the scene's own footprints (its set piece apart), the ground under it stepping 0.35 at most
+  // (owner's note 191: the Tenement stood in the High Street))
+  const { inRect, riverX, riverW, heightAt } = await import('../plan.js'), fs = await import('fs');
+  const D = JSON.parse(fs.readFileSync(new URL('../../../data.json', import.meta.url))); let plots = 0, nb = 0;
+  for (const q of CODEX_LOTS) { const d = D.buildings[q.kind]; if (!d) continue; nb++;
+    const s = d.size * 1.15 / 2, c = Math.cos(q.yaw), sn = Math.sin(q.yaw); let road = 9, lo = 9, hi = -9, wet = 9, blk = null;
+    for (let i = -4; i <= 4; i++) for (let j = -4; j <= 4; j++) { const u = i / 4 * s, v = j / 4 * s, x = q.x + u * c + v * sn, z = q.z - u * sn + v * c, h = heightAt(x, z);
+      road = Math.min(road, P.roadGap(x, z, { pave: true })); wet = Math.min(wet, Math.abs(x - riverX(z)) - riverW(z)); lo = Math.min(lo, h); hi = Math.max(hi, h);
+      if (!blk) { const b = P.blocks.find((b) => !(q.piece && b.id === q.piece) && inRect(b, x, z, 0)); if (b) blk = b.name; } }
+    const ok = road >= 0 && wet > 0.5 && !blk && (hi - lo <= 0.35 || q.piece);
+    if (ok) plots++; if (!ok || process.argv.includes('--all')) console.log(`  ${q.kind} plot: road ${road.toFixed(2)}, water ${wet.toFixed(1)}, step ${(hi - lo).toFixed(2)}${blk ? ', in ' + blk : ''}`); }
+  console.log(`codex: ${plots} of ${nb} buildings on a plot of their own (off the roads, rails and water, level enough)`); if (plots < nb) process.exitCode = 1;
+  // (a unit on the ground on level ground: under its body the ground steps 0.1 at most, or a foot is sunk or hangs: the
+  // Steam Walker's left foot was 0.11 in the drill yard's slope (owner's note 187))
+  let lev = 0, nu = 0;
+  for (const q of CODEX_LOTS) { const d = D.units[q.kind]; if (!d || q.fly != null) continue; nu++; const s = (d.radius || 0.4) * 1.3 + 0.2; let lo = 9, hi = -9;
+    for (let i = -4; i <= 4; i++) for (let j = -4; j <= 4; j++) { const h = heightAt(q.x + i / 4 * s, q.z + j / 4 * s); lo = Math.min(lo, h); hi = Math.max(hi, h); }
+    if (hi - lo <= 0.1) lev++; if (hi - lo > 0.1 || process.argv.includes('--all')) console.log(`  ${q.kind} ground: step ${(hi - lo).toFixed(2)} under its body`); }
+  console.log(`codex: ${lev} of ${nu} units on the ground on level ground`); if (lev < nu) process.exitCode = 1; }
 // --moving [secs]: every mover of life.js (plan.js P.movers, by P.moverAt) sampled every half second through `secs`
 // (240: the longest cycle is under that) against every footprint, lamp, pole and fire and against every other mover
 if (process.argv.includes('--moving')) { const i = process.argv.indexOf('--moving'), secs = +process.argv[i + 1] || 240, m = P.moving(secs), all = process.argv.includes('--all');

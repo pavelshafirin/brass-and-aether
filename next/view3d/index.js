@@ -346,6 +346,8 @@ async function more(s, t1) {
   const tPb = performance.now();
   await scenery.prebuild((f) => { load.fP = 0.9 + 0.1 * f; });
   s.prebuildMs = performance.now() - tPb;
+  // (the environment maps of every hour, so the change to dusk or night in play does not make them: stage.js)
+  if (stage.prepareLights) stage.prepareLights(['day', 'dusk', 'night'].map((t) => lightFor(t, G.theme)));
   if (!live()) return;
   // (the clock already running, warmNow: the props' programs a few a frame, out of sight, before any is shown)
   if (s.load.early) await warmPartsLate(s);
@@ -370,7 +372,7 @@ async function more(s, t1) {
   load.warming = false;
   if (!live()) return;
   load.done = true; s.buildMs = performance.now() - s.t0;
-  console.info(`3D view: everything loaded in ${s.buildMs | 0} ms (props ${(t2 - t1) | 0} of which their build ${s.prebuildMs | 0}, models ${(t3 - t1) | 0} (${bakeSrc()}), detail layers ${(t4 - t3) | 0}, warm-up ${w.ms | 0} ms: ${w.programs} programs compiled, ${w.total} in all, detail arrays' ${w.freed | 0} MB let go on the page); ${scenery.nTrees} trees`);
+  console.info(`3D view: everything loaded in ${s.buildMs | 0} ms (props ${(t2 - t1) | 0} of which their build ${s.prebuildMs | 0} and the merged scenery ${scenery.prepStats ? scenery.prepStats.ms + ' ms, ' + scenery.prepStats.MB + ' MB on the GPU' : '-'}, models ${(t3 - t1) | 0} (${bakeSrc()}), detail layers ${(t4 - t3) | 0}, warm-up ${w.ms | 0} ms: ${w.programs} programs compiled, ${w.total} in all, detail arrays' ${w.freed | 0} MB let go on the page); ${scenery.nTrees} trees`);
   s.ready.done();
 }
 
@@ -661,6 +663,7 @@ function frameA(now, dt) {
   const f0 = performance.now();
   const sized = resize();
   if (OV.tod !== S.tod) { S.tod = OV.tod; st.setLight(lightFor(S.tod, G.theme)); }
+  if (st.easeNight) st.easeNight(dt);
   st.time.value = now / 1000;
   // the game's own clock for effects and props (stands still while the game is paused or stalled)
   if (G.tick !== S.lastTick) { S.lastTick = G.tick; S.tickAt = now; }
@@ -683,7 +686,7 @@ function frameA(now, dt) {
     if (key !== S.wearKey || n !== S.wearN) { S.wearKey = key; S.wearN = n;
       S.terrain.setWear(ents.filter((e) => e.isBld).map((e) => { const x = e.x / T, z = e.y / T, r = (e.w || 2) / 2; return [x - r, z - r, x + r, z + r]; }));
       if (S.terrain.setRelics) S.terrain.setRelics(ents.filter((e) => e.kind === 'relic').map((e) => [e.x / T, e.y / T])); } }
-  if (S.nightGlow && st.night.value > 0.05) S.nightGlow.update(ents, S.actors, now);   // [n-fx]
+  if (S.nightGlow) S.nightGlow.update(ents, S.actors, now);   // [n-fx] (by day too: painted before dusk, nightglow.js)
   for (const e of ents) aimFields(e);
   dropped(ents, now);
   UNITS.length = 0; for (const e of ents) if (!e.isRes) UNITS.push(e);
@@ -1082,7 +1085,14 @@ function cloakHazes(G) {
     const now = performance.now(), m = HZM.get(e.id) || { x: e.x, y: e.y, t: now, v: 0 };
     const ddt = Math.max(1, now - m.t), inst = Math.hypot(e.x - m.x, e.y - m.y) / ddt * 1000;
     m.v += (Math.min(inst, 200) - m.v) * (1 - Math.exp(-ddt / 250)); m.x = e.x; m.y = e.y; m.t = now; m.seen = now; HZM.set(e.id, m);
-    const k = 0.45 + 0.55 * Math.min(1, m.v / 45);
+    // ([fig17] and by how much of the ground round her this player sees, as the fog's edge shades it: her haze, about a
+    // tile and a half across, faded out as she nears the edge of sight, so it never shows over ground the player cannot
+    // see. Nine points, the tile she stands on and eight a tile and a quarter round it)
+    let seen = 1; for (let i = 0; i < 8; i++) if (isVisible(e.x + Math.cos(i * 0.785) * 40, e.y + Math.sin(i * 0.785) * 40)) seen++;
+    // ([fig18] 0.4 standing to 0.7 on the move, was 0.45 to 1: filmed with the camera still at game zoom, on the move
+    // her ripple changed the picture by 20 to 38 levels at the 95th percentile from frame to frame, a glitter that
+    // found her at a glance; standing, 5 to 8)
+    const k = (0.4 + 0.3 * Math.min(1, m.v / 45)) * seen / 9;
     HAZES.push([p[0], p[1], Math.max(14, Math.abs(p[1] - q[1]) * 1.35), (e.id % 17) * 0.37 + 8 * Math.round(k * 100)]);
   }
   if (HZM.size > 64) for (const [id, m] of HZM) if (performance.now() - m.seen > 5000) HZM.delete(id);

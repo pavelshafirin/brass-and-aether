@@ -484,7 +484,10 @@ export function build(K, { lod }) {
   };
   const wWt = (x, Sd) => {
     const ax = Math.abs(x), eb = H('hum' + Sd)[0], el = H('fore' + Sd)[0], wr = H('hand' + Sd)[0];
-    const kb = sm(eb - 0.07, eb + 0.02, ax), ke = sm(el - 0.03, el + 0.03, ax), kw = sm(wr - 0.025, wr + 0.025, ax);
+    // (the root: the wing's surface where it leaves the body follows the body, and takes up the humerus's turn over
+    // the next 0.09 out, a short soft shoulder; ending at the body's surface, the root swung its trailing edge out of
+    // the flank with the arm's twist and sweep, up to 0.05-0.1 of the model's units in a wingbeat and a stoop)
+    const kb = sm(eb - 0.01, eb + 0.09, ax), ke = sm(el - 0.03, el + 0.03, ax), kw = sm(wr - 0.025, wr + 0.025, ax);
     const o = { body: 1 - kb, ['hum' + Sd]: kb * (1 - ke), ['fore' + Sd]: ke * (1 - kw), ['hand' + Sd]: kw };
     for (const k in o) if (o[k] < 1e-4) delete o[k];
     return o;

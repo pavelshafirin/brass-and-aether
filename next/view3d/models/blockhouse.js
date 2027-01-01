@@ -18,7 +18,7 @@ const PI = Math.PI, TAU = PI * 2;
 const clamp = (v, a = 0, b = 1) => Math.min(b, Math.max(a, v));
 const smooth = (k) => { k = clamp(k); return k * k * (3 - 2 * k); };
 const lerp = (a, b, t) => a + (b - a) * t;
-const W = 1.2, D = 1.0, H = 0.85, CUP = [0, H + 0.1, 0.25], MAST = [-0.95, 0, -0.85];
+const W = 1.2, D = 1.0, H = 0.85, RISE = 0.08, CUP = [0, H + 0.1 + RISE, 0.25], MAST = [-0.95, 0, -0.85];
 
 export const meta = {
   id: 'blockhouse', name: 'Syndicate Blockhouse', kind: 'building', faction: 'syndicate', class: 'building-large', size: 3, radius: 1.35, height: 2.4,
@@ -29,6 +29,9 @@ export const meta = {
   },
   variants: C.DMG.slice(),
   aim: ['turret'],
+  // (the lay swept clean of the roof's sandbags, ventilators, stove pipe and stores all round, down to 7 degrees: see
+  // build's RISE; a mark closer than the range is shot from the muzzle at that lay)
+  pitchLim: [-0.12, 0.35],
   drivers: [{ bone: 'gun', channel: 'pitch', axis: [1, 0, 0], rate: -1 }],
   channels: ['aim', 'pitch'],
 };
@@ -96,9 +99,9 @@ export function build(K, { lod }) {
     const tar = M.custom({ name: 'blockhouse.tar', color: 0x34322e, rough: 0.85, layer: 'rough', bump: 1 });
     add(Bs, C.cbox(K, 2 * W - 0.1, 0.01, 2 * D - 0.1, 0), tar, { pos: [0, H + 0.105, 0] });
     if (!L2) {
-      for (const [x, z] of [[0.75, -0.55], [-0.55, -0.45]]) { add(Bs, K.cyl(0.05, 0.05, 0.16, seg(10, 6)), iron, { pos: [x, H + 0.19, z] }); add(Bs, K.cyl(0.08, 0.06, 0.05, seg(10, 6)), iron, { pos: [x, H + 0.29, z] }); }
-      add(Bs, K.cyl(0.03, 0.03, 0.45, seg(8, 5)), m.dark, { pos: [0.95, H + 0.33, 0.55] });
-      add(Bs, K.cyl(0.05, 0.03, 0.05, seg(8, 5)), m.dark, { pos: [0.95, H + 0.57, 0.55] });
+      for (const [x, z] of [[0.75, -0.55], [-0.45, -0.78]]) { add(Bs, K.cyl(0.05, 0.05, 0.16, seg(10, 6)), iron, { pos: [x, H + 0.19, z] }); add(Bs, K.cyl(0.08, 0.06, 0.05, seg(10, 6)), iron, { pos: [x, H + 0.29, z] }); }
+      add(Bs, K.cyl(0.03, 0.03, 0.45, seg(8, 5)), m.dark, { pos: [0.96, H + 0.33, 0.8] });
+      add(Bs, K.cyl(0.05, 0.03, 0.05, seg(8, 5)), m.dark, { pos: [0.96, H + 0.57, 0.8] });
       add(Bs, C.cbox(K, 0.34, 0.05, 0.26, 0.01), iron, { pos: [-0.75, H + 0.135, 0.3] });
       add(Bs, C.cbox(K, 0.3, 0.01, 0.02, 0), m.dark, { pos: [-0.75, H + 0.162, 0.3] });
       for (let k = 0; k < 5; k++) add(Bs, C.cbox(K, 0.16, 0.08, 0.1, 0.006), m.woodDark || m.wood, { pos: [0.55 + (k % 3) * 0.17, H + 0.15 + Math.floor(k / 3) * 0.08, -0.1 + (k % 2) * 0.02], rot: [0, (k % 2) * 0.1, 0] });
@@ -116,7 +119,9 @@ export function build(K, { lod }) {
     for (const [x, z, a, l] of [[0, -D + 0.08, 0, 2 * W - 0.2], [-W + 0.08, 0, PI / 2, 2 * D - 0.2], [W - 0.08, 0, PI / 2, 2 * D - 0.2], [-0.75, D - 0.08, 0, 0.7], [0.75, D - 0.08, 0, 0.7]])
       C.sandbags(K, 'base', { length: l, rows: 2, pos: [x, H + 0.1, z], rot: [0, a, 0] });
   } else for (const [x, z, w, d] of [[0, -D + 0.08, 2 * W, 0.14], [-W + 0.08, 0, 0.14, 2 * D], [W - 0.08, 0, 0.14, 2 * D]]) add(Bs, C.cbox(K, w, 0.1, d, 0), m.canvas, { pos: [x, H + 0.15, z] });
-  // the cupola, its band in the owner's colour, the gun
+  // the cupola, its band in the owner's colour, the gun; it turns on a low iron ring RISE over the roof (on the roof
+  // itself the gun's lay was level with the sandbags, the ventilators and the stove pipe, and ran 4 cm into them)
+  add(Bs, K.cyl(0.38, 0.42, RISE + 0.02, seg(20, 8)), iron, { pos: [CUP[0], H + 0.1 + RISE / 2 - 0.01, CUP[2]] });
   add(Tu, K.cyl(0.36, 0.4, 0.3, seg(20, 8)), iron, { pos: [0, 0.15, 0] });
   add(Tu, new THREE.SphereGeometry(0.36, seg(20, 8), seg(8, 3), 0, TAU, 0, PI / 2), iron, { pos: [0, 0.3, 0], scale: [1, 0.45, 1] });
   add(Tu, K.cyl(0.405, 0.405, 0.07, seg(20, 8), true), tc, { pos: [0, 0.22, 0] });

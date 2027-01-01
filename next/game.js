@@ -246,7 +246,10 @@ function predictMove(ids, wx, wy) {
     const sx = e.tx ?? e.x, sy = e.ty ?? e.y;
     const gx = keep ? wx + (sx - cx) * f : wx, gy = keep ? wy + (sy - cy) * f : wy;
     const old = e.pred, d = Math.hypot(gx - sx, gy - sy);
-    e.pred = { tx: gx, ty: gy, t0: now, creep: alone && d > T && (e.air || lineOpen(sx, sy, gx, gy)), sx, sy, ux: (gx - sx) / (d || 1), uy: (gy - sy) / (d || 1),
+    // (a body that turns slowly, data turn: the Behemoth, the Ironclad, the Landship, turns where it stands before it
+    // sets off more than 0.45 rad off its way, so it neither swings to the click at once nor creeps ahead then)
+    const turn = !!D.units[e.kind].turn, off = Math.abs(Math.atan2(Math.sin(Math.atan2(gy - sy, gx - sx) - (e.face || 0)), Math.cos(Math.atan2(gy - sy, gx - sx) - (e.face || 0))));
+    e.pred = { tx: gx, ty: gy, t0: now, creep: alone && d > T && (e.air || lineOpen(sx, sy, gx, gy)) && !(turn && off > 0.45), turn, sx, sy, ux: (gx - sx) / (d || 1), uy: (gy - sy) / (d || 1),
       ox: old ? old.ox || 0 : 0, oy: old ? old.oy || 0 : 0, bx: old ? old.ox || 0 : 0, by: old ? old.oy || 0 : 0, go: false, lt: now, still: !(Math.hypot(e.vx || 0, e.vy || 0) > 0.3 * D.units[e.kind].speed * T) };
   }
 }
@@ -288,7 +291,7 @@ function predict(e, now) {
   }
   p.px = e.x; p.py = e.y;
   e.x += p.ox; e.y += p.oy;
-  if (!p.go) { if (Math.hypot(p.tx - e.x, p.ty - e.y) > 4) e.face = Math.atan2(p.ty - e.y, p.tx - e.x); p.pf = e.face; }
+  if (!p.go) { if (!p.turn && Math.hypot(p.tx - e.x, p.ty - e.y) > 4) e.face = Math.atan2(p.ty - e.y, p.tx - e.x); p.pf = e.face; }
   else if (p.f0 != null && now - p.gt < 150) {
     // the facing handed back over a few frames, not in one: the game's way can leave at another angle than the click's
     let da = e.face - p.f0; while (da > Math.PI) da -= 2 * Math.PI; while (da < -Math.PI) da += 2 * Math.PI;
@@ -1196,6 +1199,9 @@ function onSnap(m) {
     debris, built: consDone, refit: refitDone, anim: () => Math.random() * 5,
   });
   for (const id of gone.keys()) G.sel.delete(id);
+  // a unit that has gone aboard a transport (or onto a howdah) leaves the selection that moment: it is not drawn, and
+  // the command card must not offer its buttons (the simulation would refuse its orders anyway: handle_cmd)
+  for (const id of G.sel) { const e = G.ents.get(id); if (e && carried(e)) { G.sel.delete(id); G.cardSig = ""; G.panelSig = ""; } }
   // [windup] the snapshots' stride in ticks (2 alone, 1 online): a wind-up's release is timed by it (handleEvent)
   if (G.lastK != null && m.k > G.lastK) G.kStep = Math.min(4, m.k - G.lastK);
   G.snapT = now; G.lastK = m.k;
@@ -1348,7 +1354,7 @@ function localSight() {
   const visAir = G.visAir;
   const lev = G.levels, { eye, need } = sightLevels();
   for (const e of G.ents.values()) {
-    if (!isAlly(e.owner) || G.defeated) continue;        // our own and our allies' sight
+    if (!isAlly(e.owner) || G.defeated || (e.fl & 16)) continue;   // our own and our allies' sight (not from inside a transport or a mine: update_vision)
     const info = entInfo(e.kind);
     const sr = (e.isBld && e.extra && e.extra.p !== undefined) ? 4 : info.sight;
     const tx = Math.floor(e.x / T), ty = Math.floor(e.y / T);
@@ -1381,7 +1387,7 @@ function localSight() {
   if (!G.defeated) {
     const ours = [], theirs = [];
     for (const e of G.ents.values()) {
-      if (e.isBld || e.isRes || e.air || e.owner == null || e.owner < 0) continue;
+      if (e.isBld || e.isRes || e.air || e.owner == null || e.owner < 0 || (e.fl & 16)) continue;
       (isAlly(e.owner) ? ours : theirs).push(e);
     }
     if (ours.length && theirs.length) for (const o of theirs) for (const e of ours) {
@@ -1712,9 +1718,10 @@ function handleEvent(ev) {
     // a shooter hidden in the fog
     const ml = MUZZLE_LIGHT[w];
     if (ml && isVisible(x1, y1)) { const [mx, my] = at(14); LIGHT.flash(mx, my, y1 + 4, ml[0], ml[1], ml[2], ml[3]); }
-    const speeds = { grenade: 9, mortar: 6, rocket: 13, cannon: 18, glimmer: 7 };
-    if (speeds[w]) {
-      const dur = Math.max(0.15, dist / (speeds[w] * T));
+    // (the shells and casts this view draws flying, at the simulation's own speeds, data projSpeed)
+    const spd = w === "grenade" || w === "mortar" || w === "rocket" || w === "cannon" || w === "glimmer" ? D.projSpeed[w] : 0;
+    if (spd) {
+      const dur = Math.max(0.15, dist / (spd * T));
       const [ox, oy] = ob ? ob.o : td || [x1, y1], arc = w === "mortar" || w === "grenade" || w === "glimmer";   // (lobbed shots land on the ground)
       G.shots.push({ w, x1: ox, y1: oy, x2: arc ? x2 : hx, y2: arc ? y2 : hy, t0: now, dur: dur * 1000, ang, tid: ev[7], hz: ob && !arc ? ob.hz : 0 });      // tid: a homing orb follows it
       if (w === "mortar" || w === "cannon") { const [mx, my] = at(16); for (let i = 0; i < 4; i++) smoke(mx, my, 5, false); }
@@ -2119,9 +2126,13 @@ function boxSelect(d, add) {
   if (!list.length && !add) list = [...G.ents.values()].filter((e) => !e.isRes && entVisible(e) && inBox(e, 8)).slice(0, 1);
   setSel(add ? [...G.sel, ...list.map((e) => e.id)] : list.map((e) => e.id));
 }
+// A unit hidden inside a transport, a howdah or a building (fl bit 16) that is not a worker in a mine or a pump: it
+// cannot be selected, picked or ordered until it comes out. (A gatherer inside is hidden for a moment and comes out
+// by itself; one already selected stays so, and an order calls it out: set_order in sim_bundle.js.)
+function carried(e) { return !e.isBld && !!(e.fl & 16) && !(Array.isArray(e.extra) && e.extra.some((o) => o[0] === "g")); }
 function setSel(ids) {
   G.subIdx = 0;
-  G.sel = new Set(ids.slice(0, 60));
+  G.sel = new Set(ids.filter((id) => { const e = G.ents.get(id); return !e || !carried(e); }).slice(0, 60));
   G.menu = "main";
   G.mode = null;
   selSound();
@@ -2409,7 +2420,11 @@ addEventListener("keydown", (ev) => {
       showMsg("Added to group " + d + ".", "good");
       return;
     }
-    const ids = (G.groups[d] || []).filter((id) => G.ents.has(id));
+    // (a member aboard a transport stays in the group, and is selected with it again once it is set down; while
+    // it rides, recalling the group neither selects it nor centres on it. A group wholly aboard selects nothing)
+    const all = (G.groups[d] || []).filter((id) => G.ents.has(id));
+    const ids = all.filter((id) => !carried(G.ents.get(id)));
+    if (all.length && !ids.length) { setSel([]); showMsg("Group " + d + " is aboard a transport.", ""); return; }
     if (ids.length) {
       const now = performance.now();
       if (G.lastGroup.d === d && now - G.lastGroup.t < 400) {
@@ -2883,7 +2898,7 @@ function bossUnitButtons(slots, act, ad) {
   if (ad.flight) {
     const landed = act.every((e) => e.fl & (1 << 23)), busy = act.some((e) => e.ab && e.ab.flight);
     slots[7] = { kind: landed ? "takeoffCmd" : "landCmd", icon: R.icon(landed ? "takeoffCmd" : "landCmd"), hotkey: ad.flight.hotkey, name: landed ? "Take Off" : "Land", act: "flight", locked: busy, busy,
-      desc: landed ? `Take to the air (${ad.flight.time}s): fire at ground and air targets, flight with momentum, and allies within ${ad.aura.radius} tiles attack ${ad.aura.cdPct}% faster.`
+      desc: landed ? `Take to the air (${ad.flight.time}s): fire at ground and air targets, faster flight, and allies within ${ad.aura.radius} tiles attack ${ad.aura.cdPct}% faster.`
         : `Settle on the ground (${ad.flight.time}s): armour ${ad.landed.armor}, a far stronger fire breath against ground targets (range ${ad.landed.range}, wide splash) and Roar. It can't hit aircraft there.` };
   }
   if (ad.roar) {
@@ -2896,7 +2911,7 @@ function bossUnitButtons(slots, act, ad) {
     // shown only while airborne (not landed, not in a landing / take-off transition)
     const inf = ad.inferno, flying = act.filter((e) => !(e.fl & (1 << 23)) && !(e.ab && e.ab.flight));
     if (flying.length) slots[9] = { kind: "infernoCmd", icon: R.icon("infernoCmd"), hotkey: inf.hotkey, name: "Inferno Sweep", act: "target", cmd: "inferno", cd: abilCd(flying, "inferno"),
-      desc: `In the air only. The Dragon swoops up to ${inf.length} tiles toward the spot, setting the ground ablaze: the fire burns enemy ground units for ${inf.duration}s (${inf.dps} damage a second). ${inf.cooldown}s cooldown.`,
+      desc: `In the air only. The Dragon swoops up to ${inf.length} tiles toward the spot, setting the ground ablaze: the fire burns every ground unit in it, yours and your allies' as well as the enemy's, for ${inf.duration}s (${inf.dps} damage a second). ${inf.cooldown}s cooldown.`,
       locked: !flying.some((e) => !(e.ab && e.ab.inferno && e.ab.inferno[0] > 0)) };
   }
   if (ad.overdrive) {

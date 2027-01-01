@@ -11,7 +11,8 @@
 //     --burn n   n processes each spinning a core for the whole game (a busy machine)
 //     --scenario a,b  instead of the camera's wandering, a player's actions (dev/hitch_scen.js: build, scroll, dragon,
 //                flights: the Dragon landing and taking off one change at a time, firsts, events: other first-time
-//                happenings and long camera jumps, quality), each step labelled; gaps over --gap ms (default 33 with a scenario) are then also reported
+//                happenings and long camera jumps, jumps: corner-to-corner jumps, scrolling and dragging across the map,
+//                the lamps at night, quality), each step labelled; gaps over --gap ms (default 33 with a scenario) are then also reported
 //                by step. A --dev game; --dev alone makes one without a scenario
 //     --stress   at game 120 s dusk, 180 s night, 300 s the quality step to low, 420 s back to high (what remakes programs)
 //     --still    leave the camera where the game puts it (by default it scrolls or jumps every few seconds, as a player's)
@@ -122,6 +123,15 @@ function print(res) {
       const w = gs.reduce((x, y) => (y.gap > x.gap ? y : x)), c = causeOf(w);
       const ph = Object.entries(w.ph || {}).sort((x, y) => (y[1][2] ?? y[1][0]) - (x[1][2] ?? x[1][0])).slice(0, 4).map(([n, v]) => n + " " + (v[2] ?? v[0])).join(", ");
       L.push(`    ${k.padEnd(26)} ${String(gs.filter((g) => g.gap > 33).length).padStart(3)} ${String(gs.filter((g) => g.gap > 50).length).padStart(3)} ${String(gs.filter((g) => g.gap > 100).length).padStart(3)}  worst ${String(w.gap).padStart(4)} ms: ${c.cause.slice(0, 120)} [${ph}]` + (w.gl && w.gl.up ? ` up ${(w.gl.up / 1048576).toFixed(1)} MB` : "") + (w.prog ? ` ${w.prog} progs` : ""));
+    }
+  }
+  // (every frame of each step, from the page's own count: the largest upload in one frame and the scenery's longest
+  // update hold on a busy machine, where the times do not)
+  if (R.byLabel && Object.keys(R.byLabel).length) {
+    L.push("  every frame by step: frames, over 33 / 50 / 100 ms, worst ms, largest upload in a frame KB, uploads MB, scenery's longest update ms (its parts' longest)");
+    for (const [k, e] of Object.entries(R.byLabel)) {
+      const parts = Object.entries(e.scParts || {}).filter(([, v]) => v >= 2).sort((x, y) => y[1] - x[1]).slice(0, 4).map(([n, v]) => n + " " + v).join(", ");
+      L.push(`    ${k.padEnd(26)} ${String(e.n).padStart(5)} ${String(e.o33).padStart(4)} ${String(e.o50).padStart(4)} ${String(e.o100).padStart(4)} ${String(e.worst).padStart(5)} ${String(Math.round(e.upMax / 1024)).padStart(7)} ${(e.up / 1048576).toFixed(1).padStart(7)} ${String(e.scMax).padStart(6)}${parts ? "  (" + parts + ")" : ""}`);
     }
   }
   L.push(summarize(R, `the first ${head} s of play (loading tail)`, (g) => clockTick(g) > 0 && clockTick(g) < head * hz));

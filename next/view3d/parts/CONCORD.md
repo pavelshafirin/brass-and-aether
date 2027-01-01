@@ -30,7 +30,7 @@ C.name(K, bone, o) -> { name, bone, sockets, bones, pose?, drive?, info: { tris 
 
 Detail layers the kit does not have are registered by the library with `K.layer`: `concord.bond` (English bond),
 `concord.track` (track links), `concord.disc` (a spinning propeller), `concord.veil` (gauge glass), `concord.lattice`
-(girder cards at LOD 1 and 2), `concord.banner` (cloth with the team mask).
+(girder cards at LOD 1 and 2), `concord.banner.<kind>.<aspect>` (cloth with the team mask and the crest of crest.js, one layer per cloth shape).
 
 ## Builders
 

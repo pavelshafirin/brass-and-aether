@@ -18,6 +18,7 @@
 // margin): roots, forecourt and the crown's masses all stay within FOOT of the centre.
 import { layer } from '../kit.js';
 import * as C from '../parts/court.js';
+import { paintCrest } from '../parts/crest.js';
 
 export const meta = {
   id: 'heartgrove', name: 'Heart Grove', kind: 'building', faction: 'court', class: 'building-large', size: 4,
@@ -183,13 +184,14 @@ function bannerPaint(c, S, mode) {
   c.strokeStyle = not(GOLD); c.lineWidth = 7; c.beginPath(); c.moveTo(9, 0); c.lineTo(9, H); c.moveTo(W - 9, 0); c.lineTo(W - 9, H); c.stroke();
   c.lineWidth = 3; c.beginPath(); c.moveTo(0, H - 6); c.lineTo(W / 2, H * 0.84 - 6); c.lineTo(W, H - 6); c.stroke();
   c.fillStyle = team(0.55); c.fillRect(0, 0, W, 34); c.fillStyle = not(GOLD); c.fillRect(0, 34, W, 5);
-  // the Court's sigil: a tree in a ring, roots below, a leaf at either side
-  const cx = W / 2, cy = 150;
-  c.strokeStyle = not(CREAM); c.fillStyle = not(CREAM); c.lineWidth = 6;
-  c.beginPath(); c.arc(cx, cy, 44, 0, TAU); c.stroke();
-  c.lineWidth = 7; c.beginPath(); c.moveTo(cx, cy + 40); c.lineTo(cx, cy - 6); c.stroke();
-  for (const [dx, dy, r] of [[0, -16, 20], [-18, -2, 14], [18, -2, 14]]) { c.beginPath(); c.arc(cx + dx, cy + dy, r, 0, TAU); c.fill(); }
-  c.lineWidth = 4; for (const s of [-1, 1]) { c.beginPath(); c.moveTo(cx, cy + 28); c.quadraticCurveTo(cx + s * 10, cy + 40, cx + s * 26, cy + 36); c.stroke(); }
+  // the Court's crest (crest.js, the interface's art) on a pale roundel: the cloth is painted in a 128 x 512 box and
+  // hung about 0.29 as wide as long, so a box unit across is 1.16 units down on the cloth, and the crest is drawn that
+  // much taller here to be round there
+  const cx = W / 2, cy = 150, dW = 96, dH = dW * 4 * 0.29;
+  c.beginPath(); c.ellipse(cx, cy, dW * 0.53, dH * 0.53, 0, 0, TAU); c.fillStyle = not('#e6dcc0'); c.fill();
+  c.lineWidth = 2; c.strokeStyle = not('#4a3a22'); c.stroke();
+  paintCrest(c, 'court', cx - dW / 2, cy - dH / 2, dW, dH, A ? {} : { mask: '#000' });
+  c.fillStyle = not(CREAM);
   for (let i = 0; i < 4; i++) { const y = 240 + i * 46; c.beginPath(); c.moveTo(cx, y - 14); c.quadraticCurveTo(cx + 13, y, cx, y + 14); c.quadraticCurveTo(cx - 13, y, cx, y - 14); c.fill(); }
   c.restore(); c.restore();
 }

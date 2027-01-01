@@ -252,6 +252,15 @@ function tick(t) {
       if (R.gaps.length > 4000) R.gaps.splice(0, 2000);
     }
   }
+  // (per step of a scenario, every frame counted, not only the long ones: the largest upload in one frame, the
+  // scenery's longest update, the frames over 33 / 50 / 100 ms: counts that hold on a busy machine beside the times)
+  if (last && R.label) {
+    const L = R.byLabel || (R.byLabel = {}), e = L[R.label] || (L[R.label] = { n: 0, worst: 0, o33: 0, o50: 0, o100: 0, upMax: 0, up: 0, scMax: 0, scParts: {}, gcs: 0 });
+    const gap = t - last, sc = cur.ph['v3.scenery.update'];
+    e.n++; if (gap > e.worst) e.worst = Math.round(gap); if (gap > 33) e.o33++; if (gap > 50) e.o50++; if (gap > 100) e.o100++;
+    e.up += cur.gl.up; if (cur.gl.up > e.upMax) e.upMax = cur.gl.up; if (sc && sc[0] > e.scMax) e.scMax = +sc[0].toFixed(1); e.gcs += cur.gcs || 0;
+    for (const k in cur.ph) if (k.startsWith('v3.scenery.') && k !== 'v3.scenery.update') e.scParts[k.slice(11)] = Math.max(e.scParts[k.slice(11)] || 0, +cur.ph[k][0].toFixed(1));
+  }
   // (uploads in play, after the clock: the total and the largest frames, with what was being called)
   { const G = glob('G'); if (R.clock && G && G.tick > 0 && cur.gl.up) {
     R.upPlay = (R.upPlay || 0) + cur.gl.up;
@@ -315,11 +324,14 @@ start();
 function report() {
   const tot = Object.entries(R.totals).map(([k, v]) => [k, +v[0].toFixed(0), v[1], +v[2].toFixed(1), +v[3].toFixed(0)]).sort((a, b) => b[1] - a[1]);
   return { ua: navigator.userAgent, secs: Math.round((now() - R.t0) / 1000), frames: R.frames, hist: R.hist, counts: R.counts, gaps: R.gaps, longtaskOn: !!R.longtaskOn, longtasks: R.longtasks,
-    samples: R.samples, clock: R.clock, pointer: { queue: PTR.q, toFrame: PTR.paint }, totals: tot, gl: R.glTot, glBy: R.glBy, bufBy: R.bufBy, disposed: R.disposed || {}, marked: R.marked || {}, msgs: R.msgTot, snapGaps: R.snapGaps, programs: R.programs, progList: R.progList, heapAPI: !!performance.memory, upPlay: R.upPlay || 0, upTop: R.upTop || [] };
+    samples: R.samples, clock: R.clock, pointer: { queue: PTR.q, toFrame: PTR.paint }, totals: tot, gl: R.glTot, glBy: R.glBy, bufBy: R.bufBy, disposed: R.disposed || {}, marked: R.marked || {}, msgs: R.msgTot, snapGaps: R.snapGaps, programs: R.programs, progList: R.progList, heapAPI: !!performance.memory, upPlay: R.upPlay || 0, upTop: R.upTop || [], byLabel: R.byLabel || {} };
 }
 // the moment the game's clock started (dev/hitch3d.js calls it): the report splits the loading tail from the rest
 function markStart() { R.clock = Math.round(now() - R.t0); }
 function reset() { R.t0 = now(); R.frames = 0; R.gaps = []; R.hist = [0, 0, 0, 0, 0, 0]; R.longtasks = []; R.totals = {}; R.glTot = {}; R.glBy = {}; R.bufBy = {}; R.disposed = {}; R.marked = {}; R.msgTot = {}; R.snapGaps = []; R.lastSnap = 0; for (const k in R.counts) R.counts[k] = 0; }
 // (a scripted player's action now under way: each gap carries it, so a report can say what the player was doing)
+// a part of a wrapped call timed by its owner (scenery.update's steps): shown under its own name, and taken out of the
+// caller's own time so a long frame's cause names the part
+function part(name, ms) { addPh(name, ms); if (kids.length) kids[kids.length - 1] += ms; }
 function mark(label) { R.label = String(label || ''); return R.label; }
-window.HITCH = { setTier, report, reset, markStart, mark, sample: () => sample(now()), R };
+window.HITCH = { setTier, report, reset, markStart, mark, part, sample: () => sample(now()), R };

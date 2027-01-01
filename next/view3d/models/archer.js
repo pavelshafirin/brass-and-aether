@@ -115,7 +115,10 @@ export function build(K, { lod, options = {} }) {
   // horns gone", then: "make it one solid piece instead of a band and make the things going backwards longer") one
   // carved horn circlet: a half-crown on the brow and temples that runs on back into two long prongs swept back over
   // her hair, band and prongs one piece (skin_court.js hornCirclet; CIRCLET chooses among its designs)
-  SC.hornCirclet(K, FG, lod, { design: CIRCLET });
+  // ([fig17] 31 Dec, the owner: "make archer headware a little thicker": the band's thickness off the head 0.0024 ->
+  // 0.0031 and the prongs' radius 0.0042 -> 0.0053, about 30 % and 26 %; the same course over the head and the same
+  // height of band, its inner face still on the skin and hair, so it reads as a solid piece from the game camera)
+  SC.hornCirclet(K, FG, lod, { design: CIRCLET, t: 0.0031, rr: 0.0053 });
   // the hunting cloak in the owner's worn colour, hung from behind the shoulders so that it falls down her back behind
   // the arms (30 Dec: at 175 deg it came round over the arms and read from above as cloth on the sides of her shoulders),
   // cut as a swallow-tail: two long points behind and a deep notch between them, which flare in the run and the draw.

@@ -304,6 +304,14 @@ const CLOTH = {
   cloak_R1: { parent: 'chest', rel: true, at: [-0.07, 0.1, -0.08], dir: [0, -1, 0], len: 0.2 },
   cloak_R2: { parent: 'cloak_R1', from: 'tail', dir: [0, -1, 0], len: 0.22 },
   cloak_R3: { parent: 'cloak_R2', from: 'tail', dir: [0, -1, 0], len: 0.2 },
+  // ([storm1] a great mantle's two fronts, a chain down each side of the chest's front, just off the body: posed by
+  // frontCloak() below, which lays them over the thighs and the forearms)
+  cloakF_L1: { parent: 'chest', rel: true, at: [0.075, 0.08, 0.1], dir: [0, -1, 0], len: 0.2 },
+  cloakF_L2: { parent: 'cloakF_L1', from: 'tail', dir: [0, -1, 0], len: 0.22 },
+  cloakF_L3: { parent: 'cloakF_L2', from: 'tail', dir: [0, -1, 0], len: 0.2 },
+  cloakF_R1: { parent: 'chest', rel: true, at: [-0.075, 0.08, 0.1], dir: [0, -1, 0], len: 0.2 },
+  cloakF_R2: { parent: 'cloakF_R1', from: 'tail', dir: [0, -1, 0], len: 0.22 },
+  cloakF_R3: { parent: 'cloakF_R2', from: 'tail', dir: [0, -1, 0], len: 0.2 },
   mantle_1: { parent: 'chest', rel: true, at: [0, 0.12, -0.07], dir: [0, -1, -0.2], len: 0.12 },
   mantle_2: { parent: 'mantle_1', from: 'tail', dir: [0, -1, 0], len: 0.12 },
   pennant_1: { parent: 'gun', rel: true, at: [0, 0.03, 1.0], dir: [0, -1, 0], len: 0.05 },
@@ -334,7 +342,9 @@ const SET_EXTRAS = {
   spear: ['pennant_1', 'pennant_2', 'mantle_1', 'mantle_2'],
   glaive: ['mantle_1', 'mantle_2'],
   oracle: ['skirt_F2', 'skirt_B2', 'stole_F1', 'stole_F2', 'stole_B1', 'stole_B2', 'lantern_1', 'lantern_2'],
-  storm: ['skirt_F2', 'skirt_B2', 'mantle_1'],
+  // ([storm1] 31 Dec: the Stormcaller's one great mantle hangs at the back on the rig's cloak chains, posed by cloth()
+  // below against his body and the ground; its front and sides below the hips ride the skirt bones over his thighs)
+  storm: ['skirt_F2', 'skirt_B2', 'mantle_1', ...CLOAK_BONES, 'cloakF_L1', 'cloakF_L2', 'cloakF_L3', 'cloakF_R1', 'cloakF_R2', 'cloakF_R3'],
   weaver: ['skirt_F2', 'skirt_B2'],
   blades: ['hood', 'scarf_A1', 'scarf_A2', 'scarf_A3', 'scarf_A4', 'scarf_B1', 'scarf_B2', 'scarf_B3', 'scarf_B4'],
   flame: ['mantle_1'],
@@ -352,8 +362,8 @@ export const PROPS = {
   launcher: { bone: 'gun', grips: { R: { p: [0, -0.035, 0], thumb: 1 }, L: { p: [0, -0.03, 0.12], thumb: 1 } },
     rest: [0, -0.035, -0.1], mouth: [0, 0.0, 0.28], venturi: [0, 0.0, -0.27], breech: [0, 0.02, -0.25] },
   lance: { bone: 'gun', grips: { R: { p: [0, 0, 0], thumb: 1 }, L: { p: [0, 0.0, 0.14], thumb: 1 } }, nozzle: [0, 0, 0.34], hose: [0, -0.01, -0.06] },
-  // (R's slide [concord5, 27 Dec]: the right hand holds the grounded gun by the fore-end at rest, ORDER_GRIP, and slides
-  // down to the wrist of the stock as it comes up: the grip checks accept it anywhere along that line)
+  // (R's slide [concord5, 27 Dec]: a right hand that slides along the stock's wrist: the grip checks accept it anywhere
+  // along that line)
   longgun: { bone: 'gun', grips: { R: { p: [0, -0.01, 0], thumb: 1, slide: [0, 0.15] }, L: { p: [0, -0.016, 0.14], thumb: 1 } },
     butt: [0, -0.024, -0.17], muzzle: [0, 0.012, 0.53], bolt: [0, 0.018, 0.05], bipod: [0, -0.02, 0.4], scope: [0, 0.04, 0.08] },
   pick: { bone: 'gun', grips: { R: { p: [0, 0, 0], thumb: 1 }, L: { p: [0, 0, -0.12], thumb: 1 } }, head: [0, 0, 0.1], len: 0.26 },
@@ -803,7 +813,7 @@ function freeArms(B, p, G, k = 1, opt = {}) {
     const sw = S === 'L' ? sL : sR;     // +1: arm forward
     const flex = (sw > 0 ? g.armFlex : g.armBack) * sw * k * (1 - 0.4 * load);
     const elbow = g.elbow + g.elbowAmp * (0.5 + 0.5 * sw) * k;
-    const abd = (g.kind === 'run' ? 10 : 8) * D + p.girth * 3 * D;
+    const abd = (g.kind === 'run' ? 10 : 8) * D + p.girth * 3 * D + (opt.abd || 0);
     armFK(B, S, flex, abd, (g.kind === 'run' ? -12 : -6) * D * s * 0 + 10 * D, elbow, g.kind === 'run' ? 10 * D : 4 * D, -10 * D);
   }
 }
@@ -940,7 +950,7 @@ function rifleLoadFrame(B, p) {
 }
 const RIFLE = {
   // (on the move both hands are on it at the port, the Rifleman's carry; at the trail only the right)
-  onGun: (n, u, p) => n === 'idle' ? {} : n === 'attack' ? { L: true, R: u < 0.15 || u > 0.8 } : /run|walk|jog|turn/.test(n) ? (p && p.carry === 'port') || /turn/.test(n) ? { L: true, R: true } : { R: true } : { L: true, R: true },
+  onGun: (n, u, p) => n === 'idle' ? { L: true, R: true } : n === 'attack' ? { L: true, R: u < 0.15 || u > 0.8 } : /run|walk|jog|turn/.test(n) ? (p && p.carry === 'port') || /turn/.test(n) ? { L: true, R: true } : { R: true } : { L: true, R: true },
   ready(B, p, u, t) {
     const br = breath(t);
     rifleAimBody(B, p, { breath: br });
@@ -983,20 +993,22 @@ const RIFLE = {
     B.set('spine', Q.mul(Q.z(sh * 2.5 * D), Q.x(1 * D + dr * 0.6 * D + gw * 6 * D)));
     B.set('chest', Q.mul(Q.x(-1.5 * D - br * 1.5 * D + gw * 4 * D), Q.z(-sh * 1.5 * D)));
     clav(B, 'L', br * 1.5 * D, 0); clav(B, 'R', br * 1.5 * D + 2 * D, 0);
-    // the grounded rifle: butt by the right toe, leaning a little forward
-    const butt = [-0.115 * H, 0.012 * H, 0.06 * H];
-    const Fo = placeAt(Q.mul(Q.x(-90 * D + 6 * D), Q.z(PI)), pp(p, PROPS.rifle.butt), V.add(butt, [0, 0.02 * H, 0]));
-    // ...or up at the port in front of the chest, the breech turned to the eye
-    const Fp = { p: at(B, 'chest', [-0.06 * H, -0.12 * H, 0.15 * H]), q: Q.mul(B.world('chest').q, Q.mul(Q.y(-30 * D), Q.mul(Q.x(-50 * D), Q.z(70 * D)))) };
+    // at the ready across the body: the right hand at the wrist of the stock before the right hip, the left on the
+    // fore-stock, the muzzle to the front left, a little up: the port carry, lower and flatter. ([fig16] It stood grounded upright by the right foot, order arms:
+    // from the game camera, high and above, an upright rifle is seen end-on and against the figure, a few pixels that
+    // read as nothing (the owner's note 42). Laid across, it is the figure's longest line, across the light ground.)
+    const P = B.world('pelvis'), dirO = Q.rot(P.q, V.norm([0.8, 0.1, 0.58]));
+    const Fo = placeAt(Q.aim([0, 0, 1], [0, 1, 0], dirO, Q.rot(P.q, [-0.25, 1, 0.1])), pp(p, PROPS.rifle.grips.R.p), at(B, 'pelvis', [-0.1 * H, 0.075 * H, 0.13 * H]));
+    // ...and the gesture, checking the lock: the same carry brought up a hand's breadth before the belt, the muzzle a
+    // little higher and the gun rolled so the lock turns up to the eye. ([fig17] It went up to the port before the
+    // chest, the breech to the eye, a half turn from the low carry: the right wrist bent square on the way, 114 deg,
+    // and the forearm jumped.)
+    const dirP = Q.rot(P.q, V.norm([0.72, 0.32, 0.6]));
+    const Fp = placeAt(Q.aim([0, 0, 1], [0, 1, 0], dirP, Q.rot(P.q, [-0.6, 1, 0.1])), pp(p, PROPS.rifle.grips.R.p), at(B, 'pelvis', [-0.085 * H, 0.15 * H, 0.15 * H]));
     const F = mixF(Fo, Fp, smooth(gw));
-    B.setW('gun', F.q, F.p);
-    const C = B.world('chest'), gp = (pt) => V.add(F.p, Q.rot(F.q, pp(p, pt))), ax = Q.rot(F.q, [0, 0, 1]);
-    // grounded, the right hand holds the barrel near the muzzle; at the port, the wrist of the stock
-    const rg = V.lerp(gp([0, 0, 0.2]), gp(PROPS.rifle.grips.R.p), smooth(gw));
-    const errR = armIK(B, 'R', rg, V.lerp(ax, ax, 0), Q.rot(C.q, [-0.7, -0.6, -0.4]));
-    const hangL = at(B, 'clav_L', [0.11 * H, -0.36 * H, 0.03 * H + dr * 0.01 * H]);
-    const lg = V.lerp(hangL, gp(PROPS.rifle.grips.L.p), smooth(gw));
-    armIK(B, 'L', lg, V.norm(V.lerp([0, 0, 1], ax, smooth(gw))), Q.rot(C.q, [0.6, -0.4, -0.7]));
+    // (both hands on it throughout: at the ready and at the port alike, the right at the wrist, the left on the fore-stock)
+    const C = B.world('chest');
+    const errR = holdGun(B, p, F, 'rifle', { slide: { L: 0.19 }, pole: { R: Q.rot(C.q, [-0.4, -1, -0.15]), L: Q.rot(C.q, [0.3, -1, -0.2]) }, thumb: { L: 1, R: 1 } }).R;
     B.set('action', Q.x(-30 * D * win(u, plan.gesture[0] + 0.07 * plan.r, plan.gesture[0] + 0.09 * plan.r, plan.gesture[0] + 0.12 * plan.r, plan.gesture[0] + 0.14 * plan.r)));
     const look = loopKeys(u, plan.look), lp = loopKeys(u, plan.lookP);
     headLook(B, look * (1 - gw) + gw * -0.35, lp + gw * 0.45 + 0.02, sh * -2 * D, 0.45);
@@ -1096,7 +1108,8 @@ Q.fromTo = (a, b) => { a = V.norm(a); b = V.norm(b); const c = V.dot(a, b); if (
 // cloth chains and pendulums: each link hangs under gravity, part-way along its parent (so a cloak lies on the back),
 // with the stream of a run (a world vector) and a sway taken more by the later links
 const CHAINS = [['cloak_L1', 'cloak_L2', 'cloak_L3'], ['cloak_R1', 'cloak_R2', 'cloak_R3'], ['mantle_1', 'mantle_2'], ['pennant_1', 'pennant_2'], ['stole_F1', 'stole_F2'], ['stole_B1', 'stole_B2'],
-  ['scarf_A1', 'scarf_A2', 'scarf_A3', 'scarf_A4'], ['scarf_B1', 'scarf_B2', 'scarf_B3', 'scarf_B4'], ['lantern_1', 'lantern_2'], ['hood']];
+  ['scarf_A1', 'scarf_A2', 'scarf_A3', 'scarf_A4'], ['scarf_B1', 'scarf_B2', 'scarf_B3', 'scarf_B4'], ['lantern_1', 'lantern_2'], ['hood'],
+  ['cloakF_L1', 'cloakF_L2', 'cloakF_L3'], ['cloakF_R1', 'cloakF_R2', 'cloakF_R3']];
 const CLOTH_BODY = { cloak: 0.75, mantle: 0.85, stole: 0.8, scarf: 0.2, pennant: 0, lantern: 0, hood: 0.9 };
 // [archer9] (30 Dec, the owner on the Archer: "the cloak clips through the body and seems to split into little shreds
 // in some animations") The cloak's chains, three links down each side of the back. Each link hangs by gravity (a little
@@ -1183,11 +1196,66 @@ function cloak(B, p, c, ch) {
     B.setW(n, Q.mul(Q.fromTo(along, dir), par.q));
   }
 }
+// [storm1] (31 Dec, the owner: "lets make it more a large mantle all around him") A great mantle's two fronts, the
+// Stormcaller's: a chain down each side of his chest's front, posed as cloak() poses the back's (gravity, a little of
+// the chest's line, the body in the way, the ground) but with the way out for cloth forward instead of back, and his arms
+// in the way too. An arm, or a thigh stepping forward, lifts the front over it (pushed forward and up, never back into
+// him), so the fronts drape over the forearms at rest and fall back as the arms go up for the storm; a run's or the
+// cast's stream carries them a quarter as far as the back, which flies while the fronts keep to him.
+// (floor, H: the fronts stand off the chain's line, in front of it, by up to a tenth of his height; fallen on his face
+// the line must stay that far up or the cloth beyond it goes into the ground)
+const CLOAKF = { arm: 0.058, farm: 0.05, stream: 0.25, lean: 0.35, floor: 0.1 };
+function frontCloak(B, p, c, ch) {
+  const K = cloakColliders(B, p), H = p.h, floor = CLOAKF.floor * H;
+  K.nb = V.mul(K.nb, -1);
+  // (the arms: pushed out of them forward and up, whatever side of the arm the link is on: cloth lies over a forearm)
+  const arms = [];
+  for (const [S] of SIDES) {
+    const sh = B.world('uarm_' + S).p, el = B.world('farm_' + S).p, wr = B.world('hand_' + S).p;
+    arms.push([sh, el, CLOAKF.arm * H], [el, wr, CLOAKF.farm * H]);
+  }
+  const over = (pt) => {
+    let q = pt;
+    for (const [a, b, r] of arms) {
+      const ab = V.sub(b, a), t = clamp(V.dot(V.sub(q, a), ab) / (V.dot(ab, ab) || 1), 0, 1), cpt = V.add(a, V.mul(ab, t)), dv = V.sub(q, cpt), dist = V.len(dv), depth = r + CLOAK_R.margin * H - dist;
+      if (depth <= 0) continue;
+      // out the arm's near side that faces forward and up: the normal turned toward the chest's front
+      let n = dist > 1e-5 ? V.mul(dv, 1 / dist) : K.nb;
+      n = V.norm(V.add(n, V.add(V.mul(K.nb, 1.2 * Math.max(0, -V.dot(n, K.nb)) + CLOAKF.lean), [0, 0.2, 0])));
+      // (how far along n until the point leaves the capsule: the capsule's own radius, not the depth along the normal)
+      const along = V.dot(n, dv), need = -along + Math.sqrt(Math.max(0, along * along - (dist * dist - (r + CLOAK_R.margin * H) ** 2)));
+      q = V.add(q, V.mul(n, need * smooth(need / (0.02 * H)) * 1.05));
+    }
+    return q;
+  };
+  for (let i = 0; i < ch.length; i++) {
+    if (!B.rest[ch[i]]) break;
+    const n = ch[i], r = B.rest[n], restDir = V.norm(V.sub(r.b.tail, r.b.head)), f = (i + 1) / ch.length;
+    const par = B.world(r.parent), along = Q.rot(par.q, restDir), hp = B.headAt(n), L = V.len(V.sub(r.b.tail, r.b.head));
+    const sway = Math.sin(TAU * (c.t * 0.37 + i * 0.13 + 0.3)) * 0.04 * c.idle * f;
+    let dir = V.add(V.lerp([0, -1, 0], along, i === 0 ? 0.3 : 0.45), V.mul(c.stream, (0.6 + 0.6 * f) * CLOAKF.stream));
+    dir = V.add(dir, V.add(V.mul(K.sx, sway), V.mul(K.nb, sway * 0.4)));
+    if (c.lag) dir = V.add(dir, V.mul(c.lag, (0.5 + 0.5 * f) * CLOAKF.stream));
+    dir = V.norm(dir);
+    for (let it = 0; it < 2; it++) for (const k of [0.35, 0.7, 1]) {
+      const pt = V.add(hp, V.mul(dir, L * k)), q = over(cloakPush(K, pt, CLOAK_R.margin * H));
+      if (q !== pt) dir = V.norm(V.sub(q, hp));
+    }
+    if (hp[1] + dir[1] * L < floor) {
+      const y = clamp((floor - hp[1]) / L, -1, 1); let flat = [dir[0], 0, dir[2]];
+      flat = V.add(flat, V.mul(K.nb, 0.3 + (V.len(flat) < 0.2 ? 1 : 0)));
+      flat = V.len(flat) > 1e-6 ? V.norm(flat) : K.nb;
+      dir = V.add(V.mul(flat, Math.sqrt(1 - y * y)), [0, y, 0]);
+    }
+    B.setW(n, Q.mul(Q.fromTo(along, dir), par.q));
+  }
+}
 function cloth(B, p, c) {
   for (const ch of CHAINS) {
     if (!B.rest[ch[0]]) continue;
     const kind = ch[0].replace(/_.*/, ''), body = CLOTH_BODY[kind] || 0;
     if (kind === 'cloak') { cloak(B, p, c, ch); continue; }
+    if (kind === 'cloakF') { frontCloak(B, p, c, ch); continue; }
     for (let i = 0; i < ch.length; i++) {
       if (!B.rest[ch[i]]) break;
       const n = ch[i], r = B.rest[n], restDir = V.norm(V.sub(r.b.tail, r.b.head)), f = (i + 1) / ch.length;
@@ -1350,7 +1418,9 @@ const MEDIC = {
   },
   clips: {
     tend(B, p, u, t) {
-      kneelLower(B, p, 1);
+      // [fig16] on both knees, upright over the patient: kneeling on one, the raised left thigh came through the top of
+      // her skirt at the hip crease (22 cloth vertices a frame inside it); the hem is kept off the ground by surgeon.js
+      kneelLower(B, p, 1, { both: 1, base: [0, 0.05 * p.h, 0.02 * p.h] });
       torso(B, Q.mul(Q.y(6 * D), Q.x(14 * D)), Q.mul(Q.x(12 * D + breath(t) * D), Q.y(4 * D)));
       clav(B, 'L'); clav(B, 'R');
       const pump = kick(fract(t) , 0.05, 0.12), pat = [0.0, 0.08 * p.h, 0.4 * p.h];
@@ -1359,6 +1429,9 @@ const MEDIC = {
       headLook(B, 0, 35 * D);
     },
   },
+  // [fig16] on the move the arms swing a little wider than a soldier's: at his width her hands passed through the bell of
+  // the skirt at the sides at every swing (6 cloth vertices a frame inside, dev/cloth3d.mjs)
+  carry(B, p, G) { gaitTorso(B, p, G); freeArms(B, p, G, 1, { abd: 13 * D }); },
   clipInfo: { tend: { dur: 2, loop: true } },
   alias: { heal: 'attack' },
   events(clip, u) { return clip === 'attack' || clip === 'heal' || clip === 'tend' ? { bulb: Math.max(win(u, 0, 0.03, 0.08, 0.2), win(u, 0.45, 0.48, 0.53, 0.65)), vial: 1 } : { vial: 0.3 }; },
@@ -1595,20 +1668,11 @@ function sloped(B, p, extra = 0) {
   const q = Q.mul(C.q, Q.mul(Q.y(PI - 12 * D), Q.x(-50 * D - extra)));
   return placeAt(q, pp(p, [0, -0.01, 0.12]), at(B, 'clav_R', [-0.0 * p.h, 0.04 * p.h, -0.0 * p.h]));
 }
-// [concord5, 27 Dec] the long gun grounded at the order: butt on the ground outside and a little ahead of the right foot
-// (clear of the chest when the idle's weight shift sways him towards it), muzzle up, leaning in a touch towards the shoulder, the sights facing forward; the right hand holds it on the fore-end
-// (ORDER_GRIP, the gun's own frame) a little above where the arm hangs, so the forearm runs nearly along the barrel
-const ORDER_GRIP = [0, 0.004, 0.15];
-function orderedGun(B, p, st) {
-  const H = p.h, a = st.feet.R.ankle;
-  const q = Q.mul(Q.mul(Q.z(-3 * D), Q.x(3 * D)), Q.mul(Q.y(PI), Q.x(-90 * D)));
-  return placeAt(q, pp(p, PROPS.longgun.butt), [a[0] - 0.115 * H, 0.012 * H, a[2] + 0.08 * H]);
-}
 const SNIPER = {
   // [windup] the whole cooldown (was [0, 0.56]): after the bolt he lifts his eye from the sight and lets the muzzle
   // drop (u 0.6 - 0.72), and in the wind-up (data pre 0.3) settles back into the aim (0.86 - 0.97) before the shot
   strike: [0, 1],
-  onGun: (n, u) => n === 'idle' ? { R: true } : n === 'attack' ? { L: true, R: u < 0.15 || u > 0.56 } : /run|walk|jog|turn/.test(n) ? {} : { L: true, R: true },
+  onGun: (n, u) => n === 'idle' ? { L: true, R: true } : n === 'attack' ? { L: true, R: u < 0.15 || u > 0.56 } : /run|walk|jog|turn/.test(n) ? {} : { L: true, R: true },
   ready(B, p, u, t) {
     const br = breath(t, 0.2);
     sniperKneel(B, p, 0, br);
@@ -1633,26 +1697,23 @@ const SNIPER = {
   },
   idle(B, p, u, t, v) {
     const H = p.h, plan = idlePlan(v, p.fey), sh = loopKeys(u, plan.shift), br = breath(t), dr = drift(u, v + 19);
-    const st = stand(B, p, { L: [0.07 * H, 0.015 * H, 0.25], R: [-0.07 * H, 0, 0.3], shift: sh });
+    stand(B, p, { L: [0.07 * H, 0.015 * H, 0.25], R: [-0.07 * H, 0, 0.3], shift: sh });
     // (the gun comes up to the eye and down again over 1.1 s each way: quicker, the left hand flew to the fore-stock)
     const gw = win(u, plan.gesture[0], plan.gesture[0] + 0.07 * plan.r, plan.gesture[1] - 0.07 * plan.r, plan.gesture[1]);
     torso(B, Q.mul(Q.z(sh * 2.5 * D), Q.mul(Q.x(1 * D + dr * D), Q.y(-gw * 25 * D))), Q.mul(Q.x(-1.5 * D - br * 1.5 * D), Q.mul(Q.z(-sh * 1.5 * D), Q.y(-gw * 15 * D))));
     clav(B, 'L', br * 1.5 * D); clav(B, 'R', br * 1.5 * D + 4 * D);
     // the gesture: the gun brought up to the eye to scan the distance (a standing aim, panning slowly)
-    // [concord5, 27 Dec: the owner saw the sloped gun's butt hang through the right thigh while he stood] at rest the gun
-    // is grounded, butt down beside the right foot, the right hand on the barrel (orderedGun); the gesture lifts it from
-    // there, swung out in front on the way so the butt clears the hip, the hand sliding down to the wrist of the stock
-    const Fs = orderedGun(B, p, st), Fa = placeAt(Q.y(-gw * 40 * D + Math.sin(TAU * u * 6) * 3 * D * gw), pp(p, PROPS.longgun.butt), pocket(B, p));
+    // [fig16] At rest now cradled across the body (note 42: grounded upright, the long rifle was seen end-on from the
+    // game camera and read as nothing): the stock's wrist in the right hand before the right hip, the fore-end lying
+    // along the left forearm, the long barrel out past the left elbow, nearly level and a little forward, a hunter's
+    // carry. It is the figure's longest line, near twice the Rifleman's low diagonal, so the two do not mix up.
+    const Pq = B.world('pelvis').q, dirS = Q.rot(Pq, V.norm([0.93, 0.1, 0.36]));
+    const Fs = placeAt(Q.aim([0, 0, 1], [0, 1, 0], dirS, Q.rot(Pq, [-0.1, 1, 0.15])), pp(p, PROPS.longgun.grips.R.p), at(B, 'pelvis', [-0.085 * H, 0.1 * H, 0.14 * H]));
+    const Fa = placeAt(Q.y(-gw * 40 * D + Math.sin(TAU * u * 6) * 3 * D * gw), pp(p, PROPS.longgun.butt), pocket(B, p));
     const F = mixF(Fs, Fa, smooth(gw));
-    F.p = V.add(F.p, Q.rot(B.world('chest').q, [0, 0.03 * H * Math.sin(PI * smooth(gw)), 0.14 * H * Math.sin(PI * smooth(gw))]));
-    B.setW('gun', F.q, F.p);
-    const g = (pt) => V.add(F.p, Q.rot(F.q, pp(p, pt))), ax = Q.rot(F.q, [0, 0, 1]);
-    // (the hand on the grounded barrel: its fist turned half way towards the front, the barrel along the fingers' line
-    // rather than through a fist held across it, or the wrist bends a right angle; dev/anim_humanoid.js: wrist)
-    // (the hand reaches the stock's wrist early in the lift: sliding down with the gun half raised bent the wrist square)
-    const kR = smooth(clamp(gw * 1.6)), axR = V.norm(V.lerp(V.norm(V.add(ax, Q.rot(B.world('chest').q, [0, 0, 0.9]))), ax, kR));
-    armIK(B, 'R', g(V.lerp(ORDER_GRIP, PROPS.longgun.grips.R.p, kR)), axR, Q.rot(B.world('chest').q, V.lerp([-0.4, -1, -0.7], [-0.6, -1, -0.2], kR)), { grip: true });
-    armIK(B, 'L', V.lerp(at(B, 'clav_L', [0.11 * H, -0.36 * H, 0.03 * H]), g(PROPS.longgun.grips.L.p), smooth(gw)), V.norm(V.lerp([0, 0, 1], ax, smooth(gw))), Q.rot(B.world('chest').q, [0.6, -1, -0.4]));
+    F.p = V.add(F.p, Q.rot(B.world('chest').q, [0, 0.02 * H * Math.sin(PI * smooth(gw)), 0.05 * H * Math.sin(PI * smooth(gw))]));
+    // (both hands stay on it, cradled and raised: holdGun fits the gun to the hands' reach as the aim does)
+    holdGun(B, p, F, 'longgun', { pole: { R: Q.rot(B.world('chest').q, [-0.6, -1, -0.4]), L: Q.rot(B.world('chest').q, [0.4, -1, -0.5]) }, thumb: { L: 1, R: 1 } });
     if (gw > 0.01) rifleHead(B, p, 0, 0); else headLook(B, loopKeys(u, plan.look), loopKeys(u, plan.lookP) + 0.02, 0, 0.45);
     if (gw > 0 && gw < 1) { const hq = Q.slerp(Q.ypr(loopKeys(u, plan.look), loopKeys(u, plan.lookP) + 0.02, 0), B.world('head').q, smooth(gw)); B.setW('head', hq); }
   },
@@ -3002,6 +3063,13 @@ function deathClip(B, p, t, v, set, o) {
   let low = 0;
   for (const [n, v, rr] of SOLID) { const w = W[n]; if (!w) continue; const y = w.p[1] + Q.rot(w.q, V.mul(v, H))[1] - rr * H; low = Math.min(low, y); }
   out.root = { q: Q.id(), t: [0, -low, 0] };
+  // ([storm1] a great mantle (a set with the fronts' chains, frontCloak) falls with him: its chains hang, give way to
+  // his body and lie on the ground, back and fronts, instead of keeping to his chest as he goes down on them)
+  if (B.rest.cloakF_L1) {
+    for (const b of B.S.bones) { const l = out[b.name]; if (l) B.set(b.name, l.q, l.t); }
+    cloth(B, p, clothCtx(B, null, t, null));
+    for (const ch of CHAINS) for (const n of ch) if (B.rest[n] && B.L[n]) out[n] = { q: B.L[n].q.slice(), t: B.L[n].t.slice() };
+  }
   return out;
 }
 function dropProp(B, p, t, drop, set, out, bone = 'gun') {

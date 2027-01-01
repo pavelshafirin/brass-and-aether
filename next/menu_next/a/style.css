@@ -166,26 +166,50 @@ select { padding: 0.4rem 0.5rem; } select option { background: #1a1c22; } select
 .tprog { margin: 0 0 0.7rem; font-size: 1rem; color: var(--dim); } .tprog b { color: var(--txt); font-weight: 500; } .tprog em { font: italic 1.1rem var(--serif); color: var(--txt); }
 .tprog.done b { color: var(--acc); }
 
-/* codex: Basics and the two factions; in a faction its description, then Units, Buildings and Research */
-.tabs { display: flex; gap: 0.15rem; margin: -0.3rem 0 1.1rem; border-bottom: 1px solid var(--rule); flex-wrap: wrap; }
-.tabs button { display: flex; align-items: center; gap: 0.4rem; background: none; border: 0; padding: 0.5rem 0.65rem 0.6rem; color: var(--dim); font-size: 1.05rem; border-bottom: 2px solid transparent; margin-bottom: -1px; }
+/* codex: Basics and the two factions; in a faction its description, then Units, Buildings and Research.
+   Laid out as an index beside its page: the list in a column of its own against the menu column, the kind's card in a
+   panel at the right edge, the kind on show in the open part between them (ui.js freeRect frames it there). Both
+   columns are sized by the window's width (about a fifth each), the type by the root size like everything else. */
+.panel.codex { left: calc(var(--rail) + var(--gap)); right: auto; bottom: var(--gap); width: clamp(19.5rem, 21vw, 30rem); }
+.panel.codex .ph { padding: 0.9rem 1.4rem 0.8rem; }
+.panel.codex .pb { display: flex; flex-direction: column; overflow: hidden; padding: 0.9rem 1.4rem 0; }
+.panel.codex .clist { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; overflow-y: auto; scrollbar-width: thin; scrollbar-color: rgba(255, 255, 255, 0.2) transparent; }
+.tabs { display: flex; gap: 0.15rem; margin: -0.3rem 0 1rem; border-bottom: 1px solid var(--rule); flex-wrap: nowrap; flex: none; }
+.tabs button { display: flex; align-items: center; gap: 0.4rem; background: none; border: 0; padding: 0.5rem 0.6rem 0.6rem; color: var(--dim); font-size: 1.05rem; white-space: nowrap; border-bottom: 2px solid transparent; margin-bottom: -1px; }
 .tabs button svg { width: 1.4rem; height: 1.4rem; }
 .tabs button:hover { color: var(--txt); } .tabs button[aria-selected="true"] { color: var(--txt); border-color: var(--acc); }
-.fdesc { display: flex; gap: 0.9rem; align-items: flex-start; margin-bottom: 1rem; } .fdesc svg { width: 3rem; height: 3rem; }
+.fdesc { display: flex; gap: 0.9rem; align-items: flex-start; margin-bottom: 1rem; flex: none; } .fdesc svg { width: 3rem; height: 3rem; }
 .fdesc h3 { font: italic 400 1.6rem/1.15 var(--serif); margin: 0 0 0.3rem; } .fdesc p { margin: 0; font-size: 0.95rem; color: var(--dim); }
-.subtabs { display: flex; background: rgba(0, 0, 0, 0.3); border: 1px solid var(--rule); border-radius: 0.35rem; padding: 0.2rem; gap: 0.15rem; margin-bottom: 0.8rem; }
-.subtabs button { flex: 1; background: none; border: 0; border-radius: 0.25rem; padding: 0.5rem; color: var(--dim); font: 600 1rem var(--cond); letter-spacing: 0.08em; text-transform: uppercase; }
+.panel.codex .fdesc p { display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-orient: vertical; overflow: hidden; }
+.subtabs { display: flex; flex: none; background: rgba(0, 0, 0, 0.3); border: 1px solid var(--rule); border-radius: 0.35rem; padding: 0.2rem; gap: 0.15rem; margin-bottom: 0.7rem; }
+.subtabs button { flex: 1; background: none; border: 0; border-radius: 0.25rem; padding: 0.5rem 0.3rem; color: var(--dim); font: 600 1rem var(--cond); letter-spacing: 0.08em; text-transform: uppercase; white-space: nowrap; }
 .subtabs button:hover { color: var(--txt); } .subtabs button[aria-selected="true"] { background: var(--acc2); color: var(--txt); box-shadow: inset 0 0 0 1px var(--acc); }
-.entries { display: flex; flex-direction: column; }
-.entry { text-align: left; background: none; border: 0; padding: 0.5rem 0.7rem; border-radius: 0.2rem; display: flex; flex-direction: column; }
-.entry b { font-weight: 500; font-size: 1.02rem; } .entry span { color: var(--dim); font-size: 0.85rem; } .entry:hover { background: var(--ink2); }
-.entry.on { background: var(--acc2); box-shadow: inset 2px 0 0 var(--acc); }
+/* the list: a row for each kind (its portrait, name and one line), ruled apart, run edge to edge of the panel; it
+   scrolls by itself (the wheel over it moves only it), fading at an edge it can still go to */
+.entries { flex: 1 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; margin: 0 -1.4rem; padding: 0 0 0.8rem; border-top: 1px solid var(--rule);
+  scrollbar-width: thin; scrollbar-color: rgba(255, 255, 255, 0.3) transparent; scroll-padding: 2rem 0; }
+.entries.down { mask-image: linear-gradient(to bottom, #000 calc(100% - 3.2rem), transparent); }
+.entries.up { mask-image: linear-gradient(to bottom, transparent, #000 2.2rem); }
+.entries.up.down { mask-image: linear-gradient(to bottom, transparent, #000 2.2rem, #000 calc(100% - 3.2rem), transparent); }
+.entry { --pic: 2.8rem; box-sizing: border-box; width: 100%; display: grid; grid-template-columns: var(--pic) minmax(0, 1fr); grid-template-rows: 1fr 1fr; column-gap: 0.85rem; row-gap: 0.05rem;
+  text-align: left; background: none; border: 0; border-left: 0.2rem solid transparent; border-bottom: 1px solid rgba(255, 255, 255, 0.07); padding: 0.42rem 1.2rem 0.42rem 1.2rem; color: var(--txt); transition: background 0.12s; }
+.entry .pic { grid-row: 1 / 3; width: var(--pic); height: var(--pic); border-radius: 0.25rem; background: rgba(0, 0, 0, 0.28) center / 100% no-repeat;
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.1); }
+.entry b { align-self: end; font: 500 1rem/1.2 var(--sans); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.entry small { align-self: start; font-size: max(13px, 0.78rem); line-height: 1.3; color: var(--dim); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.entry:hover { background: rgba(255, 255, 255, 0.055); } .entry:hover .pic { box-shadow: inset 0 0 0 1px var(--acc3); }
+.entry:focus-visible { outline: none; box-shadow: inset 0 0 0 2px var(--acc3); }
+/* the kind on show: the accent's bar and tint, its name in the accent, its portrait ringed */
+.entry.on { background: linear-gradient(90deg, var(--acc2), rgba(255, 255, 255, 0.025) 80%); border-left-color: var(--acc); }
+.entry.on b { color: var(--acc); } .entry.on small { color: rgba(236, 230, 218, 0.8); } .entry.on .pic { box-shadow: inset 0 0 0 1px var(--acc); }
 .basics p { font-size: 0.95rem; } .keys { display: grid; grid-template-columns: auto 1fr; gap: 0.3rem 1rem; font-size: 0.92rem; margin: 0; } .keys dt { color: var(--acc); font-weight: 500; } .keys dd { margin: 0; color: var(--dim); }
-/* the Codex's card: in the list's panel under the list (never over the scene), folding to its name line */
-.panel.codex .pb { min-height: 9rem; }
-.codexcard { position: relative; flex: 0 1 auto; max-height: 62%; overflow: auto; padding: 1rem 1.8rem 1.1rem; border-top: 1px solid var(--rule); background: rgba(0, 0, 0, 0.22); scrollbar-width: thin; scrollbar-color: rgba(255, 255, 255, 0.2) transparent; }
+.basics { padding-bottom: 1rem; }
+/* the Codex's card: a panel of its own at the right edge, as tall as its text, folding to its name line */
+.panel.cardp { width: clamp(19rem, 22vw, 30rem); overflow: hidden; }
+.panel.cardp:has(> .codexcard.empty) { display: none; }
+.codexcard { position: relative; flex: 0 1 auto; min-height: 0; overflow: auto; padding: 1.2rem 1.6rem 1.3rem; scrollbar-width: thin; scrollbar-color: rgba(255, 255, 255, 0.2) transparent; }
 .codexcard.empty { display: none; }
-.cfold { position: absolute; top: 0.8rem; right: 1.2rem; background: none; border: 1px solid transparent; border-radius: 0.3rem; color: var(--dim); padding: 0.35rem 0.45rem; line-height: 0; }
+.cfold { position: absolute; top: 0.9rem; right: 1rem; background: none; border: 1px solid transparent; border-radius: 0.3rem; color: var(--dim); padding: 0.35rem 0.45rem; line-height: 0; }
 .cfold svg { width: 0.9rem; height: 0.9rem; transition: transform 0.15s; } .cfold:hover { color: var(--txt); border-color: var(--rule); }
 body[data-page="codex"] canvas { cursor: grab; } body.turning canvas { cursor: grabbing; }
 .turnhint { position: absolute; bottom: 1.6rem; transform: translateX(-50%); padding: 0.4rem 0.9rem; border-radius: 1rem; background: rgba(11, 12, 17, 0.62); color: var(--dim); font-size: 0.85rem; pointer-events: none !important; white-space: nowrap; }
@@ -194,14 +218,15 @@ body[data-page="codex"] canvas { cursor: grab; } body.turning canvas { cursor: g
 .turngauge i { position: absolute; top: 0; bottom: 0; background: var(--dim); border-radius: 1px; }
 .turngauge b { position: absolute; top: -2px; width: 6px; height: 6px; margin-left: -3px; border-radius: 50%; background: var(--txt); }
 .codexcard.shut .cfold svg { transform: rotate(180deg); } .codexcard.shut .cb > :not(.eyebrow):not(h3) { display: none; } .codexcard.shut h3 { margin-bottom: 0; }
-.codexcard .eyebrow { display: flex; align-items: center; gap: 0.4rem; color: var(--acc); }
+.codexcard .eyebrow { display: flex; align-items: center; gap: 0.4rem; color: var(--acc); padding-right: 2rem; }
 .codexcard h3 { font: italic 400 2.1rem/1.1 var(--serif); margin: 0.3rem 0 0.15rem; } .codexcard .role { color: var(--acc); margin: 0 0 0.9rem; }
-.stats { display: grid; grid-template-columns: repeat(4, 1fr); gap: 0.6rem 0.5rem; margin: 0 0 0.9rem; padding: 0.8rem 0; border-top: 1px solid var(--rule); border-bottom: 1px solid var(--rule); }
-.stats dt { font: 600 0.7rem var(--cond); letter-spacing: 0.12em; text-transform: uppercase; color: var(--dim); } .stats dd { margin: 0.15rem 0 0; font-size: 1.15rem; font-weight: 500; } .stats small { font-size: 0.72rem; color: var(--dim); font-weight: 400; }
+.stats { display: grid; grid-template-columns: repeat(auto-fill, minmax(5.4rem, 1fr)); gap: 0.6rem 0.5rem; margin: 0 0 0.9rem; padding: 0.8rem 0; border-top: 1px solid var(--rule); border-bottom: 1px solid var(--rule); }
+.stats dt { font: 600 max(11px, 0.72rem) var(--cond); letter-spacing: 0.12em; text-transform: uppercase; color: var(--dim); } .stats dd { margin: 0.15rem 0 0; font-size: 1.15rem; font-weight: 500; } .stats small { font-size: max(11px, 0.72rem); color: var(--dim); font-weight: 400; }
 .stats div:first-child { grid-column: span 2; }
 .desc { font-size: 0.95rem; } .src { color: var(--dim); margin: 0.5rem 0 0; }
 .vs { display: grid; grid-template-columns: 1fr 1fr; gap: 0.8rem; } .vs.one { grid-template-columns: 1fr; } .vs h5 { color: var(--dim); margin: 0 0 0.4rem; } .vs span { display: inline-block; font-size: 0.88rem; padding: 0.12rem 0.45rem; margin: 0 0.25rem 0.25rem 0; border-radius: 0.2rem; background: var(--ink2); }
 .vs div:first-child span { box-shadow: inset 2px 0 0 #8fd18a; } .vs div:last-child span { box-shadow: inset 2px 0 0 #ff9c84; } .vs.one span { box-shadow: inset 2px 0 0 var(--acc); }
+body[data-page="codex"] .toast { left: 50%; }
 
 /* settings */
 .slide { display: grid; grid-template-columns: 10rem 1fr 2.4rem; align-items: center; gap: 0.7rem; margin-bottom: 0.7rem; font-size: 1rem; }
@@ -235,20 +260,22 @@ body.leaving #ui { opacity: 0; transition: opacity 0.2s; }
 .racts { display: flex; justify-content: space-between; gap: 0.7rem; }
 /* a short window: a slimmer column */
 @media (max-height: 700px) { .mark { margin-bottom: 1.4rem; } .item { padding: 0.55rem 1.3rem; } .item.first { margin-bottom: 0.5rem; } }
-/* a small window: the Codex's card a little tighter, the faction's description to two lines, so the list keeps room */
-@media (max-width: 1199px), (max-height: 699px) {
-  .codexcard { padding: 0.8rem 1.2rem 0.9rem; } .cfold { right: 0.8rem; }
-  .codexcard h3 { font-size: 1.6rem; } .codexcard .role { margin-bottom: 0.5rem; }
-  .codexcard .stats { gap: 0.35rem 0.4rem; margin-bottom: 0.5rem; padding: 0.5rem 0; } .codexcard .stats dd { font-size: 1rem; }
-  .panel.codex .fdesc p { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+/* a short window (the root size never goes under 14 px, so at 1280 x 720 the type is larger for the window than on a
+   big screen): the Codex's faction description to two lines, its rows and card tighter, so the list keeps ten rows */
+@media (max-height: 860px) {
+  .panel.codex .fdesc { margin-bottom: 0.7rem; } .panel.codex .fdesc p { -webkit-line-clamp: 2; } .panel.codex .fdesc svg { width: 2.4rem; height: 2.4rem; } .panel.codex .fdesc h3 { font-size: 1.35rem; margin-bottom: 0.15rem; }
+  .panel.codex .tabs { margin-bottom: 0.7rem; } .panel.codex .tabs button { padding: 0.4rem 0.45rem 0.5rem; font-size: 0.95rem; } .panel.codex .pb { padding-top: 0.7rem; }
+  .subtabs button { font-size: 0.92rem; letter-spacing: 0.05em; padding: 0.42rem 0.2rem; }
+  .entry { --pic: 2.5rem; padding-top: 0.3rem; padding-bottom: 0.3rem; }
+  .codexcard { padding: 0.9rem 1.2rem 1rem; } .cfold { right: 0.7rem; top: 0.7rem; } .codexcard h3 { font-size: 1.6rem; } .codexcard .role { margin-bottom: 0.5rem; }
+  .codexcard .stats { gap: 0.35rem 0.4rem; margin-bottom: 0.6rem; padding: 0.5rem 0; } .codexcard .stats dd { font-size: 1rem; }
 }
-/* a short window: the list keeps room for a few entries beside the card (the faction's description is in its tab's
-   name and the Basics; each entry one line; the tabs on one line) */
-@media (max-height: 760px) {
-  .panel.codex .fdesc { display: none; } .panel.codex .entry span { display: none; } .panel.codex .entry { padding: 0.35rem 0.7rem; }
-  .panel.codex .tabs { flex-wrap: nowrap; margin-bottom: 0.7rem; } .panel.codex .tabs button { padding: 0.4rem 0.45rem 0.5rem; font-size: 0.95rem; white-space: nowrap; }
-  .panel.codex .pb { padding-top: 1rem; padding-bottom: 0.6rem; } .codexcard { max-height: 56%; } .codexcard .role { margin-bottom: 0.4rem; }
-}
+/* a narrow window (under 1200 px: three columns would leave the kind a sliver): the Codex's card under its list in the
+   same column, the list the upper part, so the kind keeps the whole view right of that column */
+@media (max-width: 1199px) {
+  .panel.codex:has(~ .panel.cardp > .codexcard:not(.empty)) { bottom: calc(44% + var(--gap) / 2); }
+  .panel.codex .fdesc { display: none; }
+  .panel.cardp { left: calc(var(--rail) + var(--gap)); right: auto; top: calc(56% + var(--gap) / 2); bottom: var(--gap); max-height: none; width: clamp(19.5rem, 21vw, 30rem); }
 }
 /* a window up to 860 px tall, or wider than 3:2 (the type grows with the window, so a 16:9 one is as short in it at any size): the lobbies' map list in three columns of small thumbnails (the chosen map is shown large
    beside it, with its whole name), so the panel fits without scrolling inside it down to 1280 x 720 */

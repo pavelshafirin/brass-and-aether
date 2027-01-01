@@ -74,14 +74,14 @@ export const CODEX_VIEWS = {
   rocketeer: { az: -1.43, el: 0.2 },
   surgeon: { az: -1.43, el: 0.2 },
   sniper: { az: -1.43, el: 0.2 },
-  spider: { az: -1.43, el: 0.4 },
-  walker: { az: 0.82, el: 0.2 },
-  ironclad: { az: -1.88, el: 0.2 },
+  spider: { az: -2.33, el: 0.2 },
+  walker: { az: -1.43, el: 0.2 },
+  ironclad: { az: -1.43, el: 0.4 },
   mortar: { az: -1.43, el: 0.4 },
   gyro: { az: -1.88, el: 0.16 },
   dropship: { az: -1.43, el: 0.36 },
   dreadnought: { az: -1.88, el: 0.16 },
-  balloon: { az: -2.33, el: 0.16 },
+  balloon: { az: -1.57, el: 0.3 },
   mite: { az: -1.43, el: 0.4 },
   landship: { az: -1.88, el: 0.26 },
   hall: { az: 0.5, el: 0.3 },
@@ -93,7 +93,7 @@ export const CODEX_VIEWS = {
   heavyfoundry: { az: 0.05, el: 0.3 },
   works: { az: 0.5, el: 0.3 },
   tower: { az: 1.171, el: 0.3 },
-  lodge: { az: 0.721, el: 0.3 },
+  lodge: { az: 0.95, el: 0.3 },
   aerodrome: { az: 0.5, el: 0.3 },
   watchtower: { az: 1.4, el: 0.3 },
   mine: { az: 0.5, el: 0.3 },
@@ -106,7 +106,7 @@ export const CODEX_VIEWS = {
   oracle: { az: 1.57, el: 0.2 },
   veilblade: { az: 2.92, el: 0.2 },
   stormcaller: { az: 1.57, el: 0.4 },
-  glimmerwing: { az: 2.02, el: 0.16 },
+  glimmerwing: { az: 4.72, el: 0.16 },
   wolf: { az: 2.02, el: 0.2 },
   boar: { az: 1.57, el: 0.4 },
   spitter: { az: 1.57, el: 0.2 },
@@ -125,14 +125,14 @@ export const CODEX_VIEWS = {
   den: { az: -1.95, el: 0.3 },
   eyrie: { az: -2.4, el: 0.3 },
   mooneyrie: { az: -1.5, el: 0.3 },
-  thornspitter: { az: -1.5, el: 0.5 },
+  thornspitter: { az: -1.05, el: 0.3 },
   watcher: { az: 1.65, el: 0.3 },
-  shrine: { az: -2.15, el: 0.3 },
+  shrine: { az: -1.95, el: 0.3 },
   nightbower: { az: -3.75, el: 0.3 },
   roost: { az: -1.95, el: 0.3 },
 };
 export const ANCHORS = Object.fromEntries(CODEX_LOTS.map((q) => { const v = CODEX_VIEWS[q.kind] || {};
-  return [q.kind, { x: q.x, z: q.z, yaw: q.yaw, az: v.az ?? null, el: v.el ?? null, arc: v.arc, clear: q.clear, fly: q.fly, piece: q.piece, where: q.where }]; }));
+  return [q.kind, { x: q.x, z: q.z, yaw: q.yaw, az: v.az ?? null, el: v.el ?? null, arc: v.arc, clear: q.clear, fly: q.fly, piece: q.piece, where: q.where, lens: q.lens, fill: q.fill }]; }));
 // is (x, z) on a stage or in the corridor its camera looks along (r: a margin)
 export function inStage(x, z, r = 0) {
   for (const s of Object.values(STAGES)) if (Math.hypot(x - s.x, z - s.z) < s.r + r) return true;

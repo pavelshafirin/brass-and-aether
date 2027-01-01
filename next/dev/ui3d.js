@@ -1,9 +1,10 @@
 // Checks of the page's interface in a real game (headless Firefox, the 3D view, real mouse and key events through
 // dev/ffx.js): orders given on the minimap record the same lines as on the main view, Shift-queued orders end their
 // armed command when Shift is let go, the health bar default, and the middle panel fitting the deck for every kind
-// of both factions and for big selections. Exit code 1 on any FAIL.
+// of both factions and for big selections, and that units aboard a transport cannot be selected, picked or ordered
+// by any path (cargo: the first size only). Exit code 1 on any FAIL.
 //   node dev/ui3d.js [--base http://127.0.0.1:8365/] [--port 9580] [--sizes 1280x720,1366x768,1920x1080,2560x1440]
-//                    [--only minimap,shift,bars,panel] [--shots dir]
+//                    [--only minimap,shift,bars,panel,cargo] [--shots dir]
 "use strict";
 const path = require("path");
 const fs = require("fs");
@@ -12,11 +13,12 @@ const a = process.argv.slice(2), o = {};
 for (let i = 0; i < a.length; i += 2) o[a[i].replace(/^--/, "")] = a[i + 1];
 const base = o.base || "http://127.0.0.1:8365/", port = +(o.port || 9580);
 const sizes = (o.sizes || "1280x720,1366x768,1920x1080,2560x1440").split(",");
-const only = (o.only || "minimap,shift,bars,panel").split(",");
+const only = (o.only || "minimap,shift,bars,panel,cargo").split(",");
 const shots = o.shots || null;
 if (shots) fs.mkdirSync(shots, { recursive: true });
 const SHIFT = "";
 let fails = 0;
+const FACTION_SHIP = { concord: ["dropship", "rifleman"], court: ["duskowl", "archer"] };
 const say = (ok, what, extra) => { if (!ok) fails++; console.log((ok ? "PASS " : "FAIL ") + what + (extra ? "  " + extra : "")); };
 
 async function run(size) {
@@ -169,6 +171,67 @@ async function run(size) {
         await b.wait(300);
         await b.shot(path.join(shots, `${size}_broodhollow.png`), { x: 0, y: Math.round(+size.split("x")[1] * 0.78), width: +size.split("x")[0], height: Math.round(+size.split("x")[1] * 0.22) });
       }
+    }
+    if (only.includes("cargo") && size === sizes[0]) {
+      // Units aboard a transport (the owner: "units in transports hover under them and can be selected"): a
+      // Transport Dirigible takes four Riflemen and an Engineer that were selected and in control groups; then every
+      // selection path is tried on them (real mouse and keys where the page has them) and an order sent for them as
+      // a selection kept from before boarding would send it.
+      const ship = FACTION_SHIP[await ev(`return G.faction`)];
+      // (the units that board are exactly the ones spawned here, told apart by their ids: the Riflemen left at home by the
+      // earlier cases sometimes stood within reach of the ship and were counted as boarding, so the case failed by chance)
+      const ids = await ev(`const h=G.ents.get(TH), F=G.faction==='court'; window.UI3D_BEFORE=new Set(G.ents.keys()); cmd({c:'dev',spawn:'${ship[0]}',n:1,x:h.x+330,y:h.y-40});
+        cmd({c:'dev',spawn:'${ship[1]}',n:4,x:h.x+330,y:h.y+60}); cmd({c:'dev',spawn:F?'sprig':'engineer',n:1,x:h.x+380,y:h.y+60}); return 1`);
+      await b.wait(1500);
+      const got = await ev(`const fresh=(e)=>!window.UI3D_BEFORE.has(e.id)&&e.owner===G.me;
+        const s=[...G.ents.values()].find(e=>fresh(e)&&e.kind==='${ship[0]}'), r=[...G.ents.values()].filter(e=>fresh(e)&&(e.kind==='${ship[1]}'||isWorker(e))).map(e=>e.id);
+        const out=${mine}.filter(e=>!r.includes(e.id)).map(e=>e.id); G.groups[7]=r.slice(); G.groups[8]=r.concat([out[0]]); setSel(r); return {s:s.id, r, out}`);
+      const R = JSON.stringify(got.r), aboardSel = `${R}.filter(id=>G.sel.has(id)).length`;
+      await ev(`cmd({c:'board',ids:${R},tid:${got.s}}); return 1`);
+      let inside = 0;
+      for (let i = 0; i < 60 && inside < got.r.length; i++) { await b.wait(500); inside = await ev(`return ${R}.filter(id=>{const e=G.ents.get(id);return e&&(e.fl&16)}).length`); }
+      say(inside === got.r.length, tag(`cargo: all ${got.r.length} aboard`), `${inside}`);
+      say(await ev(`return ${aboardSel}`) === 0, tag("cargo: dropped from the selection on boarding"), `left in selection ${await ev(`return ${aboardSel}`)}, card ${await ev(`return mySelected().map(e=>e.kind).join(',')`)}`);
+      // an order for them (a selection kept from before boarding): the simulation must refuse it, and they stay inside
+      await ev(`cmd({c:'move',ids:${R}.concat([${got.s}]),x:G.ents.get(TH).x+520,y:G.ents.get(TH).y-200}); return 1`);
+      await b.wait(2500);
+      say(await ev(`return ${R}.every(id=>{const e=G.ents.get(id);return e&&(e.fl&16)})`), tag("cargo: an order for carried units leaves them inside"));
+      await ev(`centerOn(G.ents.get(${got.s}).x, G.ents.get(${got.s}).y); return 1`); await b.wait(600);
+      if (shots) await b.shot(path.join(shots, `${size}_cargo_flight.png`));
+      // where they would be drawn: the ship as drawn, and the ground under it (a carried unit's x, y are the ship's)
+      const pts = await ev(`const s=G.ents.get(${got.s}); return [V3B.mod.screenAt(s).slice(0,2), toScreen(s.x,s.y)]`);
+      const picked = async () => ev(`return ${aboardSel}`);
+      let n = 0;
+      for (const [x, y] of pts) { await b.click(x, y); await b.wait(250); n += await picked(); await b.move(x, y); await b.wait(300); n += await ev(`return G.hover&&${R}.includes(G.hover.id)?1:0`); }
+      say(n === 0, tag("cargo: click and hover on the ship and the ground under it"), `${n}`);
+      const [gx, gy] = pts[1];
+      await b.drag(gx - 140, gy - 160, gx + 140, gy + 120); await b.wait(300);
+      say(await picked() === 0, tag("cargo: drag box over the ship"), `${await picked()} ${await ev(`return [...G.sel].map(id=>G.ents.get(id)&&G.ents.get(id).kind).join(',')`)}`);
+      // double-click and Q on one of the Riflemen left at home, with the ship on the screen too
+      await ev(`const u=G.ents.get(${got.out[0]}); centerOn((u.x+G.ents.get(${got.s}).x)/2,(u.y+G.ents.get(${got.s}).y)/2); return 1`); await b.wait(600);
+      const up = await ev(`return V3B.mod.screenAt(G.ents.get(${got.out[0]})).slice(0,2)`);
+      await b.click(up[0], up[1]); await b.click(up[0], up[1]); await b.wait(300); const dbl = await picked();
+      await b.click(up[0], up[1]); await b.wait(200); await b.key("q"); await b.wait(300); const qk = await picked();
+      await b.key("z"); await b.wait(300); const zk = await picked();
+      await ev(`$("armyBtn").onclick(); return 1`); const ab = await picked();
+      await b.key("`"); await b.wait(300); const idle = await picked();
+      await ev(`setSel([${got.s}].concat(${R})); return 1`); const ss = await picked();
+      await b.key("\uE004"); /* Tab */ await b.wait(200); const tab = await ev(`return mySelected().filter(e=>${R}.includes(e.id)).length`);
+      say(dbl + qk + zk + ab + idle + ss + tab === 0, tag("cargo: double-click, Q, Z, army button, idle key, setSel, Tab"), JSON.stringify({ dbl, qk, zk, ab, idle, ss, tab }));
+      // control groups: 7 holds only carried units, 8 also one at home; neither selects a carried one, 8 centres on home
+      const cam0 = await ev(`return [G.cam.x,G.cam.y]`);
+      await b.key("7"); await b.wait(300); const g7 = await ev(`return G.sel.size`);
+      await b.key("8"); await b.wait(150); await b.key("8"); await b.wait(400);
+      const g8 = await ev(`return {n:G.sel.size, home:G.sel.has(${got.out[0]}), c:(()=>{const u=G.ents.get(${got.out[0]}), p=V3B.mod.screenAt(u); return Math.round(Math.hypot(p[0]-innerWidth/2, p[1]-(innerHeight-hudPx())/2))})()}`);
+      const kept = await ev(`return G.groups[7].length===${got.r.length}&&G.groups[8].length===${got.r.length + 1}`);
+      say(g7 === 0 && g8.n === 1 && g8.home && g8.c < 200 && kept, tag("cargo: control groups (kept; recall selects and centres on the unit outside only)"), JSON.stringify({ g7, g8, kept, cam0 }));
+      // set down: the group selects them again
+      await ev(`cmd({c:'unload',ids:[${got.s}],x:G.ents.get(${got.s}).x,y:G.ents.get(${got.s}).y}); return 1`);
+      let outN = 0;
+      for (let i = 0; i < 60 && outN < got.r.length; i++) { await b.wait(500); outN = await ev(`return ${R}.filter(id=>{const e=G.ents.get(id);return e&&!(e.fl&16)}).length`); }
+      await b.key("7"); await b.wait(300);
+      say(outN === got.r.length && await ev(`return ${aboardSel}`) === got.r.length, tag("cargo: after unloading, group 7 selects them again"), `${outN} out, ${await ev(`return ${aboardSel}`)} selected`);
+      if (shots) await b.shot(path.join(shots, `${size}_cargo_unloaded.png`));
     }
     const errs = b.logs.filter((l) => /^\[(error|exception)\]/i.test(l) && !/model\]/.test(l));
     say(errs.length === 0, tag("no console errors"), errs.slice(0, 2).join(" | ").slice(0, 200));

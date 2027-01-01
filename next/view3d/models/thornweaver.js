@@ -8,8 +8,7 @@
 // The forelegs are its casting limbs: thicker than the others, root-tipped, carried raised before the face with a
 // faint web of fey light strung between them (the thorns are flung from the web); for Grasping Roots it rears and
 // drives them down into the ground. The owner's colour is a woven mantle laid over the abdomen's back (a cloth
-// folium), dyed cords wound round the knees and a pennant of dyed silk on a thorn spine standing up from the
-// front of the abdomen (its standard); never on the bark.
+// folium) and dyed cords wound round the knees; never on the bark.
 //
 // Motion is the crawler rig (view3d/anim/crawler.js, preset 'thornweaver'): walks on six with the forelegs up,
 // attack (thorn), roots, blight, hit, death (the legs curl in).
@@ -150,26 +149,9 @@ export function build(K, { lod }) {
     put(g, mMantle, 'abdomen', 0xffffff);
     // (the hourglass's own faint light in the owner's hue: a woven mark, not a lamp)
     if (lod < 2) K.mesh(K.ball(0.018, 6, 3).scale(1, 0.25, 1.5), K.M.custom({ name: 'thornweaver.hourglass', color: 0x000000, team: 0.4, emissive: 0xffffff, teamGlow: true, glow: 0.06, night: 0.5 }), { bone: 'abdomen', space: 'model', pos: at(0.52, -0.3, 0.046), rot: [0, 0, 0.3] });
-    // the standard (26 Dec: without the ring under it the mantle alone, lying flat in the moss, told its side poorly at
-    // night): a thorn spine grown up out of the moss at the front of the abdomen, raked back, a crook at its top from
-    // which hangs a swallow-tailed pennant of the owner's dyed silk. Upright, so the camera sees its face at any
-    // heading; it rides the abdomen, so it sways with the walk
-    {
-      const base = at(0.2, 0.55, -0.01), top = add(base, [0.03, 0.46, -0.13]), crook = add(top, [-0.01, -0.02, -0.07]);
-      put(tube([base, lerp3(base, top, 0.55), top, crook], [0.022, 0.007], { steps: Lz(6, 3, 2), seg: Lz(6, 4, 3) }), bark, 'abdomen', dark(legC, 0.75));
-      const silk = M.dye('cloth', [1, 1]), W = 0.22, nu = Lz(4, 2, 1), nv = Lz(5, 3, 1), pos = [], uv = [], idx = [];
-      // (hung from the spine's upper third: its leading edge on the spine, the fly streaming back and drooping, the
-      // fly's end cut into a swallowtail)
-      const p0 = lerp3(base, top, 0.97), p1 = lerp3(base, top, 0.36);
-      for (let i = 0; i <= nu; i++) for (let j = 0; j <= nv; j++) {
-        const u = i / nu, v = j / nv, lead = lerp3(p0, p1, v);
-        const tail = u * W * (1 - 0.22 * Math.sin(PI * v) * (u > 0.7 ? 1 : 0)), droop = u * u * 0.06, wave = Math.sin(u * PI * 1.5) * 0.022;
-        pos.push(lead[0] + wave, lead[1] - droop, lead[2] - tail); uv.push(u, v);
-      }
-      for (let i = 0; i < nu; i++) for (let j = 0; j < nv; j++) { const a = i * (nv + 1) + j, b = a + nv + 1; idx.push(a, b, a + 1, a + 1, b, b + 1); }
-      const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2)); g.setIndex(idx); g.computeVertexNormals();
-      put(g, silk, 'abdomen');
-    }
+    // ([fig17] 31 Dec, the owner: "remove flag on the back of thornweaver": the standard, a thorn spine up from the
+    // front of the abdomen with a swallow-tailed pennant of dyed silk hung from it, is gone; the mantle, the hourglass's
+    // glow and the knee cords carry the owner's colour)
   }
   // the spinnerets and a trailing thread
   put(tube([H('spin1'), T('spin1')], [0.035, 0.02], { steps: 2 }), bark, 'spin1', dark(legC, 0.7));

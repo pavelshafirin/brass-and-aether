@@ -74,10 +74,12 @@ export function makeUI(api) {
   const SIZE = { skirmish: 'wide', coop: 'wide', online: 'narrow', tutorial: 'narrow', settings: 'narrow', codex: 'list' };
 
   const ui = document.getElementById('ui');
-  // The Codex's card (the kind's numbers) stands in the list's own panel, under the list, never over the scene: the
-  // kind on show is framed in the whole part of the window between the column and that panel, so nothing of the
-  // interface can come in front of it at any window size or with any length of text (owner's note 50: the card over
-  // the subject). It folds to its name line with one click or the F key (left-hand keys only: owner's note 123), and stays as it was left.
+  // The Codex is laid out as a book's index beside its page: the list of kinds in a column of its own next to the menu
+  // column, the kind's card (its numbers) in a panel at the window's right edge, and the kind itself on show in the
+  // open part between them. Neither ever stands over the scene: the kind is framed in the part of the window the
+  // three leave open (freeRect), so nothing of the interface can come in front of it at any window size or with any
+  // length of text (owner's note 50: the card over the subject). The card folds to its name line with one click or
+  // the F key (left-hand keys only: owner's note 123), and stays as it was left.
   const CARD = `<section class="codexcard empty" aria-live="polite"><button class="cfold" title="Show or hide the details (F)" aria-label="Show or hide the details"><svg viewBox="0 0 12 12" aria-hidden="true"><path d="M2 4.5l4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.5"/></svg></button><div class="cb"></div></section>`;
   ui.innerHTML = `
   <nav class="rail" aria-label="Menu">
@@ -88,7 +90,8 @@ export function makeUI(api) {
       <button class="mus" aria-pressed="true" title="Music on or off (V)"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M7 15.5a2.5 2.5 0 1 1-2.5-2.5H7V3l10-1.5v11a2.5 2.5 0 1 1-2.5-2.5H17" fill="none" stroke="currentColor" stroke-width="1.6"/></svg><span>Music</span></button>
     </div>
   </nav>
-  ${ORDER.map((p) => `<aside class="panel ${p} ${SIZE[p]}" data-page="${p}" aria-label="${TITLE[p]}"><header class="ph"><h2>${TITLE[p]}</h2><button class="back" data-go="home" title="Close (Esc)" aria-label="Close">✕</button></header><div class="pb"></div>${p === 'codex' ? CARD : ''}<footer class="pf"></footer></aside>`).join('')}
+  ${ORDER.map((p) => `<aside class="panel ${p} ${SIZE[p]}" data-page="${p}" aria-label="${TITLE[p]}"><header class="ph"><h2>${TITLE[p]}</h2><button class="back" data-go="home" title="Close (Esc)" aria-label="Close">✕</button></header><div class="pb"></div><footer class="pf"></footer></aside>`).join('')}
+  <aside class="panel cardp" data-page="codex" aria-label="The kind on show">${CARD}</aside>
   <div class="turnhint" hidden>Drag to turn · double-click to reset</div>
   <div class="turngauge" aria-hidden="true"><i></i><b></b></div>
   <div class="modal" hidden></div>`;
@@ -368,36 +371,79 @@ export function makeUI(api) {
   };
   const researchOf = (f) => { const out = []; for (const b of Object.values(D.buildings)) if (b.faction === f) for (const r of b.research || []) if (D.upgrades[r] && !out.includes(r)) out.push(r); return out; };
   const atOf = (r) => Object.entries(D.buildings).find(([, b]) => (b.research || []).includes(r));
+  // The kinds' portraits in the list: the game's own pictures, baked from the models (hud/kinds_L.webp and kinds.json,
+  // dev/portraits.js), fetched the first time the Codex opens. Each atlas cell holds the kind in black team paint and,
+  // below it, the light that paint returns; it is painted here in the faction's accent by the rule the game uses for a
+  // seat's colour (kindpics.js teamPaint, in linear light), once per kind, and kept as a small blob URL.
+  const HUD = '../../hud/', PICS = new Map(); let atlas = null;
+  const LIN = new Float32Array(256); for (let i = 0; i < 256; i++) { const v = i / 255; LIN[i] = v <= 0.04045 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4); }
+  const enc = (v) => Math.round(255 * (v <= 0.0031308 ? Math.max(0, v) * 12.92 : 1.055 * Math.pow(Math.min(1, v), 1 / 2.4) - 0.055));
+  function teamPaint(hex) {   // (kindpics.js teamPaint: luminance held to 0.15, a yellow kept lighter, a little dulled)
+    const n = parseInt(hex.slice(1), 16); let r = LIN[(n >> 16) & 255], g = LIN[(n >> 8) & 255], b = LIN[n & 255];
+    const sm = (a, c, x) => { const t = Math.max(0, Math.min(1, (x - a) / (c - a))); return t * t * (3 - 2 * t); }, tx = Math.max(r, g, 1e-4);
+    const y = sm(0.25, 0.45, Math.min(r, g) / tx) * (1 - sm(0.08, 0.25, b / tx)) * (r >= g ? 1 : 0); g += (Math.max(g, r * 0.68) - g) * y;
+    const l = 0.2126 * r + 0.7152 * g + 0.0722 * b, k = Math.min(1, (0.15 + 0.35 * y) / Math.max(l, 1e-4), (0.45 + 0.35 * y) / Math.max(r, g, b, 1e-4)); r *= k; g *= k; b *= k;
+    const L2 = 0.2126 * r + 0.7152 * g + 0.0722 * b; return [L2 + (r - L2) * 0.925, L2 + (g - L2) * 0.925, L2 + (b - L2) * 0.925];
+  }
+  const PAINT = { concord: '#e8b46a', court: '#9fe2c0' };
+  function loadAtlas() {
+    if (!atlas) atlas = fetch(HUD + 'kinds.json').then((r) => r.json()).then((j) => new Promise((res, rej) => {
+      const i = new Image(); i.onload = () => res({ j, i }); i.onerror = () => rej(new Error('no portraits')); i.src = `${HUD}kinds_L.${j.ext}?v=${j.stamp || j.v}`; }))
+      .catch((e) => { console.warn('[codex] ' + e.message + ': the list without portraits'); return null; });
+    return atlas;
+  }
+  function portrait(A, kind, f) {
+    const key = kind + f; if (PICS.has(key)) return PICS.get(key);
+    const { j, i } = A, n = j.L, at = j.kinds[kind]; if (at == null) return null;
+    const cx = (at % j.cols) * n, cy = Math.floor(at / j.cols) * n, c = document.createElement('canvas'); c.width = n; c.height = n * 2;
+    const x = c.getContext('2d', { willReadFrequently: true }); x.drawImage(i, cx, cy, n, n, 0, 0, n, n); x.drawImage(i, cx, cy + j.rows * n, n, n, 0, n, n, n);
+    const im = x.getImageData(0, 0, n, n * 2), d = im.data, M = n * n * 4, P = teamPaint(PAINT[f] || '#999999');
+    for (let p = 0; p < M; p += 4) { if (!d[p + 3]) continue; for (let ch = 0; ch < 3; ch++) { const m = d[M + p + ch] / 255; d[p + ch] = enc(LIN[d[p + ch]] + 2 * m * m * P[ch]); } }
+    x.putImageData(im, 0, 0); const o = document.createElement('canvas'); o.width = o.height = n; o.getContext('2d').drawImage(c, 0, 0);
+    const pr = new Promise((res) => o.toBlob((bl) => res(bl ? URL.createObjectURL(bl) : null), 'image/webp', 0.92)); PICS.set(key, pr); return pr;
+  }
+  // (the rows drawn before their pictures get them as each is made; a row drawn later gets its picture at once)
+  function fillPics(el) {
+    const todo = $$('.entry .pic[data-k]', el).filter((p) => p.dataset.k); if (!todo.length) return;
+    loadAtlas().then((A) => { if (!A) return; for (const p of todo) { const u = portrait(A, p.dataset.k, p.dataset.f); if (u) u.then((url) => { if (url) { p.style.backgroundImage = `url(${url})`; p.classList.add('has'); } }); } });
+  }
+  // (the list's scroll shows as a soft fade at an edge it can still go to, set on scroll, never per frame)
+  function edges(sc) { const t = sc.scrollTop > 2, b = sc.scrollTop + sc.clientHeight < sc.scrollHeight - 2; sc.classList.toggle('up', t); sc.classList.toggle('down', b); }
   function renderCodex(el) {
     const pb = $('.pb', el), pf = $('.pf', el), tab = S.codexTab, sub = S.codexSub;
     const units = (f) => Object.entries(D.units).filter(([, u]) => u.faction === f);
     const blds = (f) => Object.entries(D.buildings).filter(([, b]) => b.faction === f);
-    const tabs = [['basics', 'Basics'], ['concord', 'Brass Concord'], ['court', 'Verdant Court']];
+    const tabs = [['basics', 'Basics', 'Basics'], ['concord', 'Concord', FA.concord], ['court', 'Court', FA.court]];
+    // a row: the kind's portrait, its name, and one short line (its role; a building's first sentence; where a research is made)
+    const row = (attr, k, pic, name, line) => `<button class="entry" ${attr}="${k}" aria-current="false"><i class="pic" data-k="${pic}" data-f="${tab}" aria-hidden="true"></i><b>${esc(name)}</b><small>${esc(line)}</small></button>`;
     let body = '';
     if (tab === 'basics') body = `<div class="basics"><h4>Controls</h4><dl class="keys">${KEYS.map(([k, v]) => `<dt>${esc(k)}</dt><dd>${esc(v)}</dd>`).join('')}</dl>
       <h4>Damage and armour</h4><p>Each point of armour is ten per cent more effective health. Armour-piercing weapons halve or ignore it; tag bonuses are the anti-armour tools.</p></div>`;
     else {
-      const fd = (D.factions && D.factions[tab]) || {};
-      const list = sub === 'units' ? units(tab).map(([k, u]) => `<button class="entry" data-u="${k}"><b>${esc(u.name)}</b><span>${esc(ROLES[k] || '')}</span></button>`)
-        : sub === 'buildings' ? blds(tab).map(([k, b]) => `<button class="entry" data-b="${k}"><b>${esc(b.name)}</b><span>${esc((b.desc || '').split('. ')[0])}</span></button>`)
-        : researchOf(tab).map((k) => { const u = D.upgrades[k], at = atOf(k); return `<button class="entry" data-r="${k}"><b>${esc(u.name || k)}</b><span>${esc(at ? at[1].name : '')}</span></button>`; });
+      const fd = (D.factions && D.factions[tab]) || {}, rs = researchOf(tab);
+      const list = sub === 'units' ? units(tab).map(([k, u]) => row('data-u', k, k, u.name, ROLES[k] || ''))
+        : sub === 'buildings' ? blds(tab).map(([k, b]) => row('data-b', k, k, b.name, (b.desc || '').split('. ')[0].replace(/\.$/, '')))
+        : rs.map((k) => { const u = D.upgrades[k], at = atOf(k); return row('data-r', k, at ? at[0] : '', u.name || k, at ? 'at the ' + at[1].name : ''); });
       body = `<div class="fdesc">${crest(tab, 44)}<div><h3>${esc(FA[tab])}</h3><p>${esc(fd.desc || '')} The ${esc(FA[tab])} ${esc(BLURB[tab][0])}</p></div></div>
-        <nav class="subtabs" role="tablist">${[['units', 'Units'], ['buildings', 'Buildings'], ['research', 'Research']].map(([k, n]) => `<button role="tab" data-sub="${k}" aria-selected="${k === sub}">${n}</button>`).join('')}</nav>
-        <div class="entries">${list.join('')}</div>`;
+        <nav class="subtabs" role="tablist">${[['units', 'Units'], ['buildings', 'Buildings'], ['research', 'Research']].map(([k, nm]) => `<button role="tab" data-sub="${k}" aria-selected="${k === sub}">${nm}</button>`).join('')}</nav>
+        <div class="entries" role="list" aria-label="${esc(FA[tab])}: ${sub}">${list.join('')}</div>`;
     }
-    pb.innerHTML = `<nav class="tabs" role="tablist">${tabs.map(([k, n]) => `<button role="tab" data-tab="${k}" aria-selected="${k === tab}">${k !== 'basics' ? crest(k, 22) : ''}<span>${n}</span></button>`).join('')}</nav><div class="clist">${body}</div>`;
+    pb.innerHTML = `<nav class="tabs" role="tablist">${tabs.map(([k, n, full]) => `<button role="tab" data-tab="${k}" aria-selected="${k === tab}" title="${full}">${k !== 'basics' ? crest(k, 22) : ''}<span>${n}</span></button>`).join('')}</nav><div class="clist">${body}</div>`;
     pf.innerHTML = '';
+    const pick = (b) => { $$('.entry', el).forEach((q) => { q.classList.toggle('on', q === b); q.setAttribute('aria-current', String(q === b)); }); b.scrollIntoView({ block: 'nearest' }); };
     $$('[data-tab]', el).forEach((b) => b.onclick = () => { S.codexTab = b.dataset.tab; save(); renderPage('codex'); });
     $$('[data-sub]', el).forEach((b) => b.onclick = () => { S.codexSub = b.dataset.sub; save(); renderPage('codex'); });
-    $$('[data-u]', el).forEach((b) => b.onclick = () => { S.codexSel = b.dataset.u; save(); showUnit(b.dataset.u); $$('.entry', el).forEach((q) => q.classList.toggle('on', q === b)); b.scrollIntoView({ block: 'nearest' }); });
-    $$('[data-b]', el).forEach((b) => b.onclick = () => { S.codexSel = 'b:' + b.dataset.b; save(); showBld(b.dataset.b); $$('.entry', el).forEach((q) => q.classList.toggle('on', q === b)); b.scrollIntoView({ block: 'nearest' }); });
-    $$('[data-r]', el).forEach((b) => b.onclick = () => { showRes(b.dataset.r); $$('.entry', el).forEach((q) => q.classList.toggle('on', q === b)); });
+    $$('[data-u]', el).forEach((b) => b.onclick = () => { S.codexSel = b.dataset.u; save(); showUnit(b.dataset.u); pick(b); });
+    $$('[data-b]', el).forEach((b) => b.onclick = () => { S.codexSel = 'b:' + b.dataset.b; save(); showBld(b.dataset.b); pick(b); });
+    $$('[data-r]', el).forEach((b) => b.onclick = () => { showRes(b.dataset.r); pick(b); });
+    const sc = $('.entries', el); if (sc) sc.onscroll = () => edges(sc);
     const card = $('.codexcard', ui);
-    if (tab !== 'basics' && sub === 'units') { const shown = (q) => (!api.hasModel || api.hasModel(q)) && !(D.units[q].tags || []).includes('air'), k = D.units[S.codexSel] && D.units[S.codexSel].faction === tab ? S.codexSel : (units(tab).find(([q]) => shown(q)) || units(tab)[0])[0]; S.codexSel = k; const b = $(`[data-u="${k}"]`, el); if (b) b.classList.add('on'); showUnit(k); }
-    else if (tab !== 'basics' && sub === 'buildings') { const s = String(S.codexSel || ''), k = s.startsWith('b:') && D.buildings[s.slice(2)] && D.buildings[s.slice(2)].faction === tab ? s.slice(2) : D.factions[tab].hall; const b = $(`[data-b="${k}"]`, el); if (b) b.classList.add('on'); showBld(k); }
-    else if (tab !== 'basics' && sub === 'research') { const r = researchOf(tab)[0]; const b = r && $(`[data-r="${r}"]`, el); if (b) { b.classList.add('on'); showRes(r); } }
+    if (tab !== 'basics' && sub === 'units') { const shown = (q) => (!api.hasModel || api.hasModel(q)) && !(D.units[q].tags || []).includes('air'), k = D.units[S.codexSel] && D.units[S.codexSel].faction === tab ? S.codexSel : (units(tab).find(([q]) => shown(q)) || units(tab)[0])[0]; S.codexSel = k; const b = $(`[data-u="${k}"]`, el); if (b) pick(b); showUnit(k); }
+    else if (tab !== 'basics' && sub === 'buildings') { const s = String(S.codexSel || ''), k = s.startsWith('b:') && D.buildings[s.slice(2)] && D.buildings[s.slice(2)].faction === tab ? s.slice(2) : D.factions[tab].hall; const b = $(`[data-b="${k}"]`, el); if (b) pick(b); showBld(k); }
+    else if (tab !== 'basics' && sub === 'research') { const r = researchOf(tab)[0]; const b = r && $(`[data-r="${r}"]`, el); if (b) { pick(b); showRes(r); } }
     else { card.classList.add('empty'); $('.cb', card).innerHTML = ''; api.codex(null); }
-    { const on = $('.entry.on', el); if (on) on.scrollIntoView({ block: 'nearest' }); }
+    if (sc) edges(sc);
+    fillPics(el);
     setHint();
   }
   function stat(l, v) { return v === undefined || v === null || v === '' ? '' : `<div><dt>${l}</dt><dd>${v}</dd></div>`; }
@@ -484,30 +530,33 @@ export function makeUI(api) {
 
   // ---------------------------------------------------------------- per frame: panels in and out
   // A panel is up within a frame or two of the click (a 0.12 s fade), whatever the camera is doing behind it.
-  const pres = {}; [...$$('[data-page]', ui)].forEach((e) => { pres[e.dataset.page] = 0; });
+  // (by element: the Codex has two panels, its list and its card)
+  // (a panel at rest, fully in or out, is not written again: a style set every frame costs the page a restyle)
+  const panels = $$('aside[data-page]', ui), pres = new Map(panels.map((e) => [e, -1]));
   function update(dt) {
-    for (const el of $$('aside[data-page]', ui)) {
-      const key = el.dataset.page, on = el.dataset.page === page;
-      const p = pres[key] = Math.max(0, Math.min(1, pres[key] + (on ? dt / 0.12 : -dt / 0.1)));
+    for (const el of panels) {
+      const on = el.dataset.page === page, was = pres.get(el), p = Math.max(0, Math.min(1, Math.max(0, was) + (on ? dt / 0.12 : -dt / 0.1))); pres.set(el, p);
+      if (p === was) continue;
       el.style.opacity = (p * p * (3 - 2 * p)).toFixed(3); el.style.visibility = p > 0.001 ? 'visible' : 'hidden';
       el.inert = !on;
     }
   }
   // Where the scene's subject should stand across the screen (0 left, 1 right): the middle of the part of the view
   // that the menu column and the page's panel leave open, so whatever the window's shape nothing that matters is
-  // under the interface. (The Codex's card is in its list's panel, so in the Codex this is freeRect's middle too.)
+  // under the interface. (In the Codex, with its list on the left and its card on the right, it is freeRect's middle.)
   function focusX(p = page) {
+    if (p === 'codex') { const f = freeRect(); return Math.max(0.2, Math.min(0.8, (f.x0 + f.x1) / 2)); }
     const W = innerWidth || 1, r = $('.rail', ui).getBoundingClientRect(), el = p !== 'home' && $(`.panel.${p}`, ui);
     const L = r.right, R = el ? el.getBoundingClientRect().left : W;
     return Math.max(0.2, Math.min(0.8, (L + Math.max(L + 40, R)) / 2 / W));
   }
   // The largest part of the window the interface leaves open in the Codex, in fractions of it ({ x0, y0, x1, y1 }): the
-  // column and the list's panel (with the card in it) cut the view's sides, keeping the larger part. The scene frames
+  // column, the list's panel and the card's panel cut the view's sides, keeping the larger part each time. The scene frames
   // the kind on show in it (muster.js). Measured afresh on each call, so a card just filled counts at once; when it
   // changes by itself (the window, the card's text reflowing as a font comes) the window gets a 'menulayout' event.
   function freeRect() {
     const W = innerWidth || 1, Hh = innerHeight || 1; let r = { x0: 0, y0: 0, x1: W, y1: Hh };
-    const obs = [...$$('.rail, .panel.codex', ui)].map((e) => e.getBoundingClientRect()).filter((b) => b.width > 4 && b.height > 4);
+    const obs = [...$$('.rail, .panel.codex, .panel.cardp', ui)].map((e) => e.getBoundingClientRect()).filter((b) => b.width > 4 && b.height > 4);
     const cut = (b) => { if (b.right <= r.x0 || b.left >= r.x1 || b.bottom <= r.y0 || b.top >= r.y1) return;
       const opts = [{ ...r, x1: Math.min(r.x1, b.left) }, { ...r, x0: Math.max(r.x0, b.right) }, { ...r, y1: Math.min(r.y1, b.top) }, { ...r, y0: Math.max(r.y0, b.bottom) }]
         .filter((o) => o.x1 - o.x0 > 40 && o.y1 - o.y0 > 40);
@@ -518,7 +567,7 @@ export function makeUI(api) {
   { let last = null; const check = () => { const r = freeRect();
       if (last && Math.abs(r.x0 - last.x0) + Math.abs(r.x1 - last.x1) + Math.abs(r.y0 - last.y0) + Math.abs(r.y1 - last.y1) > 0.004) dispatchEvent(new CustomEvent('menulayout', { detail: r }));
       last = r; };
-    if (window.ResizeObserver) { const ro = new ResizeObserver(check); $$('.rail, .panel.codex', ui).forEach((e) => ro.observe(e)); } else addEventListener('resize', check); }
+    if (window.ResizeObserver) { const ro = new ResizeObserver(check); $$('.rail, .panel.codex, .panel.cardp', ui).forEach((e) => ro.observe(e)); } else addEventListener('resize', check); }
   // a window resized: the lobby's map pictures are drawn for their size
   let rsT = 0; addEventListener('resize', () => { clearTimeout(rsT); rsT = setTimeout(() => { if (page === 'skirmish') renderPage(page); }, 200); });
   // back from a battle (#at=<page>&side=<faction>): the side just played

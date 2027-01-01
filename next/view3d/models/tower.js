@@ -1,5 +1,5 @@
 // The Gatling Tower (Brass Concord, view3d/roster/concord.md "Gatling Tower"): base defence. A round brick drum 1.35
-// across on a battered fieldstone plinth, an iron band at 0.7, the armoured parapet in the owner's colour to 1.22; on
+// across on a battered fieldstone plinth, an iron band at 0.7, the armoured parapet in the owner's colour to 1.17; on
 // the plank deck a ring mount (its toothed base ring under the turntable, the traverse worm biting on it) with the
 // gatling under its shield, the Broadwell drum on top feeding it by gravity. No gunner shows: the gun is worked by
 // clockwork, and what makes it a working post rather than an ornament is its machinery: the gear case behind the
@@ -27,8 +27,14 @@ const clamp = (v, a = 0, b = 1) => Math.min(b, Math.max(a, v));
 // Tower's model builds the same (imports these), so the two look the same where the one hands over to the other
 export const REFIT = { w: 1.62, d: 1.62, h: 1.34, pos: [0, 0, 0], off: 0.08, derrick: [-0.68, -0.68], mast: 0.85, boom: 0.95, seed: 53, name: 'rf' };
 export const REFIT_UP = [0, 0.06, 0.16];
-const RD = 0.675, PL = 0.15, DECK = 0.92, PAR = 1.22, MR = 0.3, MH = 0.27;  // drum radius, plinth, deck, parapet top, mount
+const RD = 0.675, PL = 0.15, DECK = 0.92, PAR = 1.17, MR = 0.3, MH = 0.27;  // drum radius, plinth, deck, parapet top, mount
 const GL = 0.55, CL = 0.2;                                                   // the gatling's barrels and breech casing
+// The mount stands on a short iron pedestal (LIFT) and the parapet is a little lower than it was (1.22), so that the
+// barrels clear the coping when the gun lies level and at the usual depressions (the trunnion was level with the coping
+// and the barrels ran through it at every bearing); the gun cannot depress further than the coping lets it
+// (meta.pitchLim, measured by sweeping the gun round against the parapet: 8 degrees, a mark about 7 tiles off), and the colours fly from a staff clamped outside the parapet,
+// out of the gun's reach (its barrels swept through the staff and the flag at high elevation).
+const LIFT = 0.12;
 export const meta = {
   id: 'tower', name: 'Gatling Tower', kind: 'building', faction: 'concord', class: 'building-small', size: 2, radius: 0.85, height: 1.5,
   clips: {
@@ -38,6 +44,7 @@ export const meta = {
     refit: { dur: 1, loop: false, frames: 41 },
   },
   aim: ['mt.turret'],
+  pitchLim: [-0.139, 1.22],
   drivers: [{ bone: 'gun', channel: 'pitch', axis: [1, 0, 0], rate: -1 }],
   channels: ['aim', 'pitch'],
   variants: C.DMG.slice(),
@@ -117,7 +124,10 @@ export function build(K, { lod }) {
   K.mesh(K.box(0.2, 0.012, 0.2, 0), m.woodDark, { bone: deck, pos: [-0.36, DECK + 0.006, -0.2], label: 'hatch' });
 
   // ---- the gun: ring mount, gatling, clockwork drive, boiler, locker, lamp
-  const mt = C.gunMount(K, gunset, { radius: MR, height: MH, shield: true, seat: false, shieldH: MH * 1.8, pos: [0, DECK, 0.04], name: 'mt' });
+  // the pedestal: a riveted iron drum under the base ring, bolted to the deck
+  K.mesh(K.cyl(MR + 0.02, MR + 0.05, LIFT, L2 ? 10 : K.seg(28, 14)), m.dark, { bone: gunset, pos: [0, DECK + LIFT / 2, 0.04], label: 'pedestal' });
+  if (L0) for (let i = 0; i < 12; i++) { const a = i / 12 * TAU; K.mesh(K.ball(0.007, 4, 3), m.steel, { bone: gunset, pos: [Math.sin(a) * (MR + 0.048), DECK + 0.012, 0.04 + Math.cos(a) * (MR + 0.048)], label: 'pedestal' }); }
+  const mt = C.gunMount(K, gunset, { radius: MR, height: MH, shield: true, seat: false, shieldH: MH * 1.8, pos: [0, DECK + LIFT, 0.04], name: 'mt' });
   K.bone('gun', { parent: mt.sockets.trunnion.bone, pos: mt.sockets.trunnion.pos });
   C.gatling(K, 'gun', { length: GL, crankSide: 1, pos: [0, 0, CL * 0.45], name: 'gat' });
   K.bone('flash', { parent: 'gun', pos: [0, -0.034, CL * 0.45 + GL + 0.03] });
@@ -203,8 +213,11 @@ export function build(K, { lod }) {
   K.emit('steam', { bone: 'mt.turret', pos: [BX + 0.03, 0.47, BZ - 0.02], rate: { idle: 0.3, attack: 3 }, built: [1, 1], life: 1.2, size: [0.03, 0.18], speed: 0.2, rise: 0.2 });
   K.emit('steamjet', { bone: 'mt.turret', pos: [BX + 0.05, 0.15, BZ + 0.05], dir: [0.6, 0, 0.8], rate: 10, damage: [0.6, 1], life: 0.6, size: [0.02, 0.12], label: 'boiler venting' });
   K.emit('hurtsmoke', { bone: par, pos: [0.2, 0.1, 0.55], rate: 1.2, life: 3, size: [0.08, 0.4], damage: [0.6, 1] });
-  // the colours on a staff at the back of the parapet
-  C.banner(K, par, { kind: 'flag', pole: 0.7, w: 0.56, h: 0.35, segments: 4, pos: [-0.42, ph, -0.42], unless: 'dmg4', name: 'flag' });
+  // the colours on a staff clamped to the parapet's outer face at the back left, flying outward (off the tower, out of
+  // the gun's sweep); two iron clamps hold it to the parapet
+  { const a = -PI * 0.75, r = RD + 0.06, fx = Math.sin(a) * r, fz = Math.cos(a) * r;
+    C.banner(K, par, { kind: 'flag', pole: 0.7 + ph * 0.6, w: 0.56, h: 0.35, segments: 4, pos: [fx, ph * 0.4, fz], rot: [0, a - PI / 2, 0], unless: 'dmg4', name: 'flag' });
+    for (const y of [ph * 0.5, ph * 0.9]) K.mesh(K.box(0.02, 0.018, 0.07, 0), m.dark, { bone: par, pos: [Math.sin(a) * (RD + 0.04), y, Math.cos(a) * (RD + 0.04)], rot: [0, a, 0], unless: 'dmg4', label: 'flag clamps' }); }
   // the plot: the building owns its whole footprint, so its ground is paved or trodden out to the edge and bounded
   C.plot(K, 'root', { stager: S, flag: false, size: 2, ground: 'earth', edge: 'kerb', gate: 0, edgeBone: yard, name: 'plot' });
   // damage loud from the game camera by 35 % health, near ruin by 15 % (parts/concord_town.js ruin)

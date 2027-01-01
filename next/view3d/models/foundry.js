@@ -134,7 +134,7 @@ export function build(K, { lod, heavy = false }) {
     glass: M.glass({ color: 0x7a8a98, metal: 1, rough: 0.1, grime: 0 }),
     // (LOD 2's windows are flush with the wall, not recessed: darker glass stands in for the recess's shade)
     glassFlush: M.glass({ color: 0x1c2026, metal: 0.2, rough: 0.75, grime: 0, glow: 0 }),   // (matt, and dark by day: flush glass caught the sky and the lamp glow the recess hides)
-    flag: M.cloth({ side: 'double' }),
+    flag: C.bannerCloth(K, 'flag', FW / FH), crest: C.crestCard(K),
     furnace: M.custom({ name: 'furnace', color: 0x080504, rough: 1, layer: FURNACE, emissive: 0xffffff, glow: 1.4, night: 2.8, flicker: 0.6, grime: 0, ao: 0 }),
     grime: M.custom({ name: 'grime', color: 0xffffff, rough: 1, layer: GRIME, alpha: 'blend', grime: 0, ao: 0.5 }),
   };
@@ -282,11 +282,26 @@ export function build(K, { lod, heavy = false }) {
       for (let i = 0; i < P.count; i++) { const px = P.getX(i), py = P.getY(i); P.setZ(i, P.getZ(i) + 0.012 * Math.sin(px * 26 + 1) * K.smooth(-py / len) + 0.006 * Math.sin(py * 9)); }
       g.computeVertexNormals();
     }
+    const g0 = g.clone();   // (put moves the geometry itself: the crest below is laid on the cloth's own shape)
     put(g, mt.cloth, { p: [x, yt - 0.015, z], parent: F });
     if (!L1) return;
     put(B(w, 0.022, 0.016), mt.brass, { p: [x, yt - 0.07, z + 0.006], parent: F });
     put(B(w, 0.012, 0.016), mt.brass, { p: [x, yt - len * 0.78, z + 0.008], parent: F });
-    put(cylZ(0.065, 0.012, L0 ? 10 : 6), mt.brass, { p: [x, yt - len * 0.42, z + 0.016], parent: F });
+    // the crest (crest.js) on a round card, where a plain brass boss was: a small grid laid on the cloth's front face
+    // (each point lifted to the cloth under it, found on the cloth's front triangles, and a hair proud of it)
+    const cg = new THREE.PlaneGeometry(w * 0.72, w * 0.72, L0 ? 4 : 1, L0 ? 4 : 1), cP = cg.attributes.position, gP = g0.attributes.position, gi = g0.index;
+    const front = (px, py) => { let best = -1; const n = gi ? gi.count : gP.count;
+      for (let t = 0; t < n; t += 3) {
+        const [a, b, c] = [0, 1, 2].map((k) => (gi ? gi.getX(t + k) : t + k)), A = [gP.getX(a), gP.getY(a), gP.getZ(a)], Bq = [gP.getX(b), gP.getY(b), gP.getZ(b)], Cq = [gP.getX(c), gP.getY(c), gP.getZ(c)];
+        const d = (Bq[1] - Cq[1]) * (A[0] - Cq[0]) + (Cq[0] - Bq[0]) * (A[1] - Cq[1]); if (Math.abs(d) < 1e-9) continue;
+        const l1 = ((Bq[1] - Cq[1]) * (px - Cq[0]) + (Cq[0] - Bq[0]) * (py - Cq[1])) / d, l2 = ((Cq[1] - A[1]) * (px - Cq[0]) + (A[0] - Cq[0]) * (py - Cq[1])) / d, l3 = 1 - l1 - l2;
+        if (l1 < -1e-6 || l2 < -1e-6 || l3 < -1e-6) continue;
+        best = Math.max(best, l1 * A[2] + l2 * Bq[2] + l3 * Cq[2]);
+      }
+      return best; };
+    for (let i = 0; i < cP.count; i++) cP.setZ(i, front(cP.getX(i), cP.getY(i) - len * 0.42 + 0.015) + 0.002);
+    cg.computeVertexNormals();
+    put(cg, mt.crest, { p: [x, yt - len * 0.42, z], parent: F });
   }
   // a gas lamp on an iron post; returns the lantern's position for its halo
   function lampPost(x, z, h = 0.82) {

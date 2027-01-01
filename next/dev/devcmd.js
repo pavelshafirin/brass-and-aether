@@ -24,6 +24,12 @@ const nop = () => {};
   ok(g.ents.size === n0 + 4 && [...g.ents.values()].filter(e => e.kind === "ironclad" && e.owner === 1).length === 4, "spawn: 4 Ironclads for the other seat");
   g.handle_cmd(0, { c: "dev", spawn: "landship" });
   ok(![...g.ents.values()].some(e => e.kind === "landship"), "a boss only with boss: true");
+  { const h = [...g.ents.values()].find(e => e.owner === 1 && e.is_bld && e.data.townhall), nb = g.ents.size;
+    g.handle_cmd(0, { c: "dev", place: "cannontower", owner: 1, x: h.x + 8 * 32, y: h.y - 8 * 32 });
+    const tw = [...g.ents.values()].find(e => e.kind === "cannontower" && e.owner === 1);
+    ok(g.ents.size === nb + 1 && tw && tw.done && tw.hp === tw.maxhp, "place: a finished Cannon Tower for the other seat");
+    g.handle_cmd(0, { c: "dev", place: "cannontower", owner: 1, x: tw.x, y: tw.y });
+    ok(g.ents.size === nb + 1, "place: not on top of another building"); }
   g.handle_cmd(0, { c: "dev", research: "infWeapons" });
   ok((g.players[0].lvl.infWeapons ?? 0) >= 1, "research: done at once");
   g.handle_cmd(1, { c: "dev", give: { coal: 1000 } });

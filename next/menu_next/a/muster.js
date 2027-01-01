@@ -16,7 +16,10 @@ import { SITE, RAIL, STAGES, ANCHORS } from './layout.js';
 import { makeStages } from './codexstage.js';
 import { makeFader } from './fade.js';
 
-const TEAMS = { concord: 0x3a5a8c, court: 0x5e3a58, syndicate: 0x5a3a7a, neutral: 0x8a8070 };
+// (the Court's in a deep moss green: its plum, 0x5e3a58, painted cloaks and harness a dusty mauve, and the game's outline
+// of the owner's colour (view3d/rig.js: the team colour at full strength where the outline turns away) came out a pale
+// lilac round every edge (owner's notes 182, 183); the wood's own archers, watchers.js, wear a dark green)
+const TEAMS = { concord: 0x3a5a8c, court: 0x2a4a30, syndicate: 0x5a3a7a, neutral: 0x8a8070 };
 const V3 = (x, y, z) => new THREE.Vector3(x, y, z), UP = V3(0, 1, 0);
 
 export function makeMuster(ctx, rigs, data) {
@@ -49,6 +52,12 @@ export function makeMuster(ctx, rigs, data) {
     const d = U[h.id] || B[h.id], src = rigSource(h.id, data, standIn), air = !h.building && (d.tags || []).includes('air');
     h.air = air; h.model = src.model && !UNFINISHED.has(h.id); h.unfinished = UNFINISHED.has(h.id); h.r = h.building ? d.size / 2 : (d.radius || 0.4); h.team = TEAMS[d.faction] || TEAMS.neutral;
     h.y = H(h.x, h.z);
+    // (a building stands at the lowest ground under its footprint, its base set into the slope on the high side rather than
+    // standing off the ground on the low one: at its middle's height a building on a slope showed daylight under a corner)
+    // (no more than 0.35 down: a kind on a steeper lot is for the plot's check, tools/check.mjs --codex, not for burying)
+    if (h.building && h.world) { const s = d.size * 0.575, c = Math.cos(h.yaw), sn = Math.sin(h.yaw), y0 = h.y;
+      for (const [u, v] of [[-1, -1], [1, -1], [-1, 1], [1, 1], [0, -1], [0, 1], [-1, 0], [1, 0]]) h.y = Math.min(h.y, H(h.x + s * (u * c + v * sn), h.z + s * (-u * sn + v * c)) - 0.02);
+      h.y = Math.max(h.y, y0 - 0.35); }
     // (a Court building stands in a clearing of its own: the trees on its footprint are not grown)
     if (h.world && h.building && (U[h.id] || B[h.id]).faction === 'court' && ctx.trees && ctx.trees.clearAround) ctx.trees.clearAround(h.x, h.z, h.anchor ? h.anchor.clear : B[h.id].size * 0.75 + 1.2);
     // (the Foundry, the Grove, the Moonwell, the Shrine and the Behemoth already stand in the scene, life.js: the Codex
@@ -70,6 +79,7 @@ export function makeMuster(ctx, rigs, data) {
       if (live && live.inst) { h.inst = live.inst; h.live = true; h.x = live.inst.x; h.y = live.inst.y; h.z = live.inst.z; h.yaw = live.inst.yaw; h.clip0 = live.inst.clip; }
       else { h.inst = rigs.add('m:' + h.id, { x: h.x, y: h.y + (h.lift || 0), z: h.z, yaw: h.yaw, team: h.team, clip, hidden: h.id !== shownId() }); h.own = true; h.clip0 = clip; }
       if (!h.inst.hidden && !h.shared) rigs.need0('m:' + h.id);
+      { const z = K.kind.bound.size; h.long = !h.air && z.z > 1.4 * z.y && z.z > 1.25 * z.x; }
       const sc = K.kind.drawScale || 1, mt = K.kind.meta || {}; h.h = (K.kind.bound.height > 0.05 ? K.kind.bound.height : mt.height || 1) * sc; h.R = K.kind.bound.radius * sc;
       // (flat: a building much lower than it is wide, a plate on the ground, the Pressure Mine (height 0.71 of its radius;
       // the next lowest, the Dragon Roost, 0.79, the Sanctum 0.83); lit and set off as one, codexstage.js)
@@ -212,7 +222,8 @@ export function makeMuster(ctx, rigs, data) {
   // the open part's height it should fill, and how much of its width at most
   // (about 0.7 of the open part's limiting side, so the kind is plainly the subject and its surroundings still show)
   const FILL = { unit: 0.68, building: 0.7 }, WIDE = 0.8, BOB = 0.07;
-  function lensFor(h) { return h.building ? { fov: 34, el: 0.3 } : h.air ? { fov: 32, el: 0.16 } : { fov: h.h > 1.6 ? 32 : 30, el: h.h > 1.6 ? 0.26 : 0.2 }; }
+  // (a kind's anchor may ask for its own lens and fill: the Aerostat, a wide view with the scene under it, plan.js)
+  function lensFor(h) { if (h.anchor && h.anchor.lens) return h.anchor.lens; return h.building ? { fov: 34, el: 0.3 } : h.air ? { fov: 32, el: 0.16 } : { fov: h.h > 1.6 ? 32 : 30, el: h.h > 1.6 ? 0.26 : 0.2 }; }
   // Fitting the camera to the subject (fitAt below): start from its model's bounds, then draw its silhouette and move the
   // camera nearer or further and the aim up, down or across until it fills FILL of the open part's height (no more than
   // WIDE of its width) and its middle is the open part's middle. A flyer's box is grown by its bob (show: BOB up and
@@ -234,7 +245,7 @@ export function makeMuster(ctx, rigs, data) {
   // from a bearing near by, to start from (then one or two rounds do).
   function fitAt(h, az, el, fr, now, seed) {
     const fx = (fr.x0 + fr.x1) / 2, fy = (fr.y0 + fr.y1) / 2, fw = fr.x1 - fr.x0, fh = fr.y1 - fr.y0, { fov } = lensFor(h);
-    const ht = h.h || (h.building ? 2 : 0.8), R = Math.max(0.3, Math.hypot(h.R || h.r, ht / 2)), fill = h.building ? FILL.building : FILL.unit;
+    const ht = h.h || (h.building ? 2 : 0.8), R = Math.max(0.3, Math.hypot(h.R || h.r, ht / 2)), fill = h.anchor && h.anchor.fill || (h.building ? FILL.building : FILL.unit);
     let c = seed ? seed.c.clone() : V3(h.x, h.y + (h.lift || 0) + ht * 0.5, h.z), d = seed ? seed.d : R / Math.tan(fov * Math.PI / 360) / (fill * fh) * 1.1;
     const dir = V3(Math.sin(az) * Math.cos(el), Math.sin(el), Math.cos(az) * Math.cos(el));
     let p = c.clone().addScaledVector(dir, d), t = aim(p, c, fov, fy), miss = !(h.inst && rigs.kinds.get('m:' + h.id) && rigs.kinds.get('m:' + h.id).main.length);
@@ -251,14 +262,19 @@ export function makeMuster(ctx, rigs, data) {
         // middle; the action's reach, a lunge or a wingbeat, stays inside the open part about that middle: if it would
         // not, the subject is taken smaller rather than pushed off the middle)
         const mx = b.mx, my = b.my, bw = b.x1 - b.x0, bh = b.y1 - b.y0;
-        const kRest = Math.max(bh / (fill * fh), bw / (WIDE * fw)), kAct = Math.max(Math.max(mx - b.ox0, b.ox1 - mx) / (0.485 * fw), Math.max(my - b.oy0, b.oy1 - my) / (0.47 * fh));
-        // (an action that reaches so far that, kept in the picture, it would take the kind a sixth smaller than its rest
+        const kRest = Math.max(bh / (fill * fh), bw / (WIDE * fw)), kAct = Math.max(Math.max(mx - b.ox0, b.ox1 - mx) / (0.46 * fw), Math.max(my - b.oy0, b.oy1 - my) / (0.47 * fh));
+        // (an action that reaches so far that, kept in the picture, it would take the kind a ninth smaller than its rest
         // poses (the new Veilblade's leap, the Boar's charge) is not played in the Codex: the kind is the subject, taken
         // at its size, and its action is seen in play; measured, so a changed model decides for itself)
-        if (!h.air && !h.noAct && kAct > kRest * 1.2) { h.noAct = true; it--; continue; }
+        // (a sixth until the open part narrowed between the list and the card: the Rifleman and the Rocketeer came out filling
+        // 0.52 of its height instead of 0.68)
+        if (!h.air && !h.noAct && kAct > kRest * 1.12) { h.noAct = true; it--; continue; }
+        // (across, the reach is kept to 0.46 of the open part's width either side of its middle, not 0.485: with the list
+        // and the card on either side the part is narrow, and the last few per cent were measured under a panel, the Wolf's
+        // 0.04, the Dragon's and the Glimmerwing's)
         // (the idle's reach, rx: kept in the open part, across always (beyond it is the panel: a Dire Wolf's tail swept
         // under it in a narrow window), up and down taking the kind no more than a seventh smaller)
-        const kIdle = Math.max(Math.max(mx - b.rx0, b.rx1 - mx) / (0.485 * fw), Math.min(kRest * 1.15, Math.max(my - b.ry0, b.ry1 - my) / (0.47 * fh)));
+        const kIdle = Math.max(Math.max(mx - b.rx0, b.rx1 - mx) / (0.46 * fw), Math.min(kRest * 1.15, Math.max(my - b.ry0, b.ry1 - my) / (0.47 * fh)));
         const k = Math.max(kRest, kAct, kIdle);
         c.addScaledVector(right, (mx - fx) * Wd).addScaledVector(up, (fy - my) * Hd);
         if (Math.abs(k - 1) < 0.04 && Math.abs(mx - fx) < 0.01 && Math.abs(my - fy) < 0.01) break;
@@ -272,7 +288,10 @@ export function makeMuster(ctx, rigs, data) {
     if (h.view) return h.view;
     const fr = freeRect(), fx = (fr.x0 + fr.x1) / 2, fy = (fr.y0 + fr.y1) / 2, { fov } = lensFor(h), { az, el } = bearing(h);
     // (a unit turns three-quarters to the camera's first bearing; a building stands as it was built)
-    if (!h.building && !h.live) h.yaw = az - 0.55;
+    // (a long-bodied kind, a Wolf, a Boar, a tank, turned further, about sixty degrees: at thirty it came almost head-on,
+    // a long animal foreshortened to a big head on a stub of a body, not the beast the game shows from above and aside
+    // (owner's note 185))
+    if (!h.building && !h.live) h.yaw = az - (TURN[h.id] ?? (h.long ? 1.05 : 0.55));
     h.tries = h.tries || 0;
     // (its batches made now if they are not yet, so it is measured and framed in one go, not framed twice)
     if (h.inst && !h.shared) rigs.need0('m:' + id);
@@ -411,6 +430,12 @@ export function makeMuster(ctx, rigs, data) {
   // (the Marksman shown kneeling on his aim, as he fights, rather than in his idle, which brings the rifle up to scan
   // and swings it wide once in sixteen seconds: framed to keep that in, he was a speck in a narrow window)
   const SHOW_CLIP = { duskowl: 'idle', roc: 'idle', sniper: 'ready' };
+  // (a kind turned other than three-quarters to the camera: the Rifleman's idle has him bring his rifle up across his
+  // body to look it over, and turned three-quarters that swing reached across the narrow open part between the list and
+  // the card, so he was framed to half its height (0.49) to keep it clear of them; turned a little the other way the
+  // swing goes towards the camera and he fills 0.66. The Veilblade's cape flares out across the same way: turned
+  // further, side-on, it flares towards the camera and she fills 0.63-0.70 instead of 0.49)
+  const TURN = { rifleman: -0.3, veilblade: 1.05 };
   // (the Stinger Swarm's and the Roc's attacks are dives, which on the stage went through the deck, and framed to stay in
   // the picture they made the bird a speck: they only fly)
   // (the Dragon's breath sweeps its whole body forward and down: framed to keep that in, the Dragon was a speck)
@@ -427,7 +452,9 @@ export function makeMuster(ctx, rigs, data) {
     // the sway, and an action every eleven seconds (a flyer keeps its flying clip between)
     const K = rigs.kinds.get('m:' + h.id); if (!h.live) h.inst.yaw = h.yaw + Math.sin(now * 2 * Math.PI / 22) * swayOf(h);
     if (K && h.world && !h.live) { const C = K.kind.clips, act = !h.building && !NO_ACT.has(h.id) && !h.noAct && ACT.find((a) => C[a]), cyc = (now % 11), dur = act ? C[act].dur : 0;
-      if (act && cyc > 6 && cyc < 6 + Math.min(3.2, dur * Math.max(1, Math.round(1.6 / dur)))) { h.inst.clip = act; h.inst.phase = ((cyc - 6) / dur) % 1; } else { h.inst.clip = h.clip0; h.inst.phase = null; } }
+      if (act && cyc > 6 && cyc < 6 + Math.min(3.2, dur * Math.max(1, Math.round(1.6 / dur)))) { h.inst.clip = act; h.inst.phase = ((cyc - 6) / dur) % 1; } else { h.inst.clip = h.clip0; h.inst.phase = null; }
+      // (the dev tools' hold: one clip at one phase, to look at a pose close up)
+      if (h.hold) { h.inst.clip = C[h.hold[0]] ? h.hold[0] : h.clip0; h.inst.phase = h.hold[1]; } }
     // (a flyer bobs a little on the air; the Concord's turntable turns with its subject)
     if (h.air) h.inst.y = h.y + (h.lift || 0) + Math.sin(now * 0.9) * 0.07;
     if (stages.key) stages.key(h.world ? h : null, Math.max(h.h || 1, (h.R || 0.5) * 2), ctx.look && ctx.look(), camera, (U[h.id] || B[h.id]).faction);

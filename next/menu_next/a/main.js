@@ -71,11 +71,17 @@ deferBakes(); BOOT0.warm.start(); stage.hold = true;   // (stage.hold: no sky li
 // The kit's models (the town's rows and works, the game's kinds): their windows and lamps come on one by one at dusk and
 // go out one by one at dawn, each at the moment its place in the model draws (the kit lights every pane together).
 const RIG_GLOW = 'float glow = mix(aMisc.y, aMisc.z, uNight) / 16.0 * fl;';
+// The kit's two outline lights on a unit (view3d/rig.js): the faint rim of its owner's colour and the moonlight on its
+// outline at night. Both are light the surface gives off, set for the game's tone mapping (neutral, exposure 1 to 1.6);
+// the menu's (ACES, which takes exposure / 0.6, at 1.05 to 1.85) gave them about twice that, a pale veil of the team's
+// colour round every unit close up in the Codex, lilac on the Court's (owner's notes 182, 183). Here they are halved.
+const RIG_RIM = ['rigRimT * (0.14 + 0.2 * uNight)', 'vec3(0.55, 0.68, 1.0) * (uUnit > 0.5 ? 0.45 : 0.3) * rigMoon'], RIM_K = '0.5';
 const patchRig = (m) => {
   patchFog(m);
   const prev = m.onBeforeCompile, key = m.customProgramCacheKey();
   m.onBeforeCompile = function (sh, r) {
     prev.call(this, sh, r);
+    for (const t of RIG_RIM) { if (sh.fragmentShader.includes(t)) sh.fragmentShader = sh.fragmentShader.replace(t, t + ' * ' + RIM_K); else if (!patchRig.rimWarned && sh.fragmentShader.includes('rigRim')) { patchRig.rimWarned = 1; console.warn('menu: the kit\'s outline light has changed; not halved'); } }
     if (!sh.vertexShader.includes(RIG_GLOW)) { if (!patchRig.warned) { patchRig.warned = 1; console.warn('menu: the kit\'s night glow has changed; windows light all at once'); } return; }
     // (and not every window is lit at night: about a quarter stay dark all night, rooms nobody is in, and the rest
     // burn a little brighter or dimmer, a lamp turned up or down; the place is the instance's in the world, so two
@@ -237,7 +243,7 @@ for (const o of [...(town.moving || []), ...(rail.moving || []), flags.group, bi
   stage.scene.traverse((o) => { for (const m of [].concat(o.material || [])) for (const key of ['map', 'bumpMap', 'roughnessMap', 'normalMap', 'emissiveMap', 'alphaMap']) if (m[key]) m[key] = one(m[key]); }); }
 let codexSel = null;
 function codex(id, side) {
-  codexSel = id;
+  codexSel = id; window.CODEX_SEL = id;   // (read by tools/codexlist.js)
   if (ui.page !== 'codex') return {};
   const kid = id && id.startsWith('b:') ? id.slice(2) : id, h = kid && muster.homes[kid];
   if (!h) { goStop(cams.stopFor('codex', side)); return {}; }
@@ -519,7 +525,7 @@ window.SETHOUR = (h) => { setHour(h); if (getHour() === 'cycle') { CYC.u0 = cycl
 // (tools: the cycle put at a point of its loop, u 0 .. 1, and held there or let run: films, the contact sheet)
 window.SETCYCLE = (u, run = false) => { setHour('cycle'); CYC.u0 = u; CYC.t0 = now; if (!run) CYC.S = 0; else if (!CYC.S) CYC.S = CYCLE_S; stage.setLook(lookNow(), now, true); return u; };
 window.CYCSPEED = (k) => { const u = cycleU(); CYC.S = CYCLE_S / k; CYC.u0 = u; CYC.t0 = now; return CYC.S; };
-window.CYCLE = () => ({ u: ((cycleU() % 1) + 1) % 1, S: CYC.S, hour: getHour() }); window.WOOD = forest; window.UI = ui; window.RIGS = rigs; window.MUSTER = muster; window.CAMS = cams; window.STAGE = stage; window.TRAIN = ctx.train;
+window.CYCLE = () => ({ u: ((cycleU() % 1) + 1) % 1, S: CYC.S, hour: getHour() }); window.WOOD = forest; window.UI = ui; window.RIGS = rigs; window.MUSTER = muster; window.CAMS = cams; window.STAGE = stage; window.TRAIN = ctx.train; window.HEIGHTAT = H;
 window.FILM = { start() { manual = true; }, frame(dt) { frame(now + dt, dt); }, ui, now: () => now };
 window.STATS = () => ({ rigs: rigs.stats(), calls: stage.renderer.info.render.calls, tris: stage.renderer.info.render.triangles, forest: forest.stats() });
 // frame cost, from a quiet start: n frames of the whole loop (scene, camera, interface), synchronised with the GPU

@@ -331,7 +331,13 @@ function handicap_pct(v) {
 const KNOCK_TICKS = 10;    // a Stomp's knock-back slides over this many ticks (a third of a second: knock_step)
 const ATK_KEEP = new Set(["amove", "patrol", "hold", "attack", "ground", "snipe", "cast"]);     // (set_order)
 function minr_of(u) { return (u.data.minRange ?? 0) * T; }     // a weapon's minimum range, px
-const PROJ_SPEED = { "grenade": 9, "mortar": 6, "rocket": 13, "cannon": 18, "glimmer": 7 };
+// shots that fly (tiles a second, data.json projSpeed, which the page's effects read too, so a drawn shell lands on the
+// tick its damage does): fire sends them off and update_projectiles lands them max(0.15, distance / speed) s later.
+// PROJ_HOMING ones follow their target (a missile, a cast); the rest (shells lobbed at a spot) land where they were
+// aimed. Every other weapon (bullets, arrows, venom, spores, fire) deals its damage at the release; the page draws
+// those as a short streak.
+const PROJ_SPEED = DATA["projSpeed"];
+const PROJ_HOMING = new Set(["rocket", "cannon", "glimmer"]);
 // the Siege Mortar's aim at a moving target (fire, game_d.js): the share of the lead it takes, scatter (px) per px
 // the target moves while the shell flies and per px of range, and the distance (tiles) inside which a target
 // coming at it is not led
@@ -1907,7 +1913,8 @@ class Game {
 
   dev_cmd(pidx, m) {
     // The development command (see the constructor's opts.dev): {c: "dev", give: {coal, aether}}, {c: "dev", spawn:
-    // kind, n, x, y, owner} (n up to 50, owner any seat, at x, y in px or by the seat's town hall; a boss only with boss: true), {c: "dev",
+    // kind, n, x, y, owner} (n up to 50, owner any seat, at x, y in px or by the seat's town hall; a boss only with boss: true),
+    // {c: "dev", place: kind, x, y, owner} (a finished building centred near x, y px, where it may stand), {c: "dev",
     // research: id} (every tier), {c: "dev", ai: false} (the computer players stand down: they stop thinking, their
     // units keep the orders they have; ai: true wakes them) and {c: "dev", as: seat, cmd: {...}} (any ordinary command
     // given as another seat, so a test can stage a fight the computer player would not have chosen: it pulls its
@@ -1940,6 +1947,14 @@ class Game {
           const [tx, ty] = air ? [Math.floor(x / T), Math.floor(y / T)] : this.nearest_free(Math.floor(x / T) + (i % 5) - 2, Math.floor(y / T) + fdiv(i, 5) - 2);
           this.spawn_unit(m.spawn, ow, (tx + 0.5) * T, (ty + 0.5) * T);
         }
+      }
+    }
+    if (has(BLDS, m.place) && m.x != null && m.y != null) {
+      const ow = m.owner != null ? Math.trunc(num(m.owner)) : pidx, sz = BLDS[m.place].size;
+      const tx = Math.round(num(m.x) / T - sz / 2), ty = Math.round(num(m.y) / T - sz / 2);
+      if (ow >= 0 && ow < this.players.length && this.can_place(m.place, tx, ty, ow)) {
+        this.place_building(m.place, ow, tx, ty, true);
+        this.update_supply();
       }
     }
     if (has(UPS, m.research)) {
@@ -2687,7 +2702,6 @@ class Game {
     }
     if (u.air) {
       // aircraft fly straight over cliffs, water and buildings
-      if (u.data.inertia) return this.fly_to(u, gx, gy, arrive);     // the dragon flies with momentum (game_e.js)
       let step = this.stat_speed(u) * DT;
       if (u.data["turn"]) {
         step *= this.steer(u, DM.atan2(gy - u.y, gx - u.x), d);
@@ -2946,7 +2960,7 @@ class Game {
     u.path_pending = false;
     u.stuck = 0;
     if (order == null || order["t"] !== "gather") {
-      if (u.hidden) {
+      if (u.hidden && !u.inside) {        // (a carried unit stays hidden whatever it is told: handle_cmd)
         u.hidden = false;
         if (u.gs === "in_pump") {
           // called out of an Aether Pump: step out beside it (it stands on the vent, which blocks movement)
@@ -2996,7 +3010,11 @@ Object.assign(Game.prototype, {
         ids.push(i);
       }
     }
-    let units = ids.filter(i => !this.ents.get(i).is_bld).map(i => this.ents.get(i));
+    // A unit aboard a transport (or on a howdah) takes no orders of its own: it is ordered through its carrier
+    // (unload, unload one). An order would wake it inside (set_order calls a hidden unit out), and it was then drawn,
+    // picked and selected under the carrier it was still riding (the owner's note: "units in transports hover under
+    // them and can be selected"). A page's selection kept from before boarding sent exactly such orders.
+    let units = ids.filter(i => !this.ents.get(i).is_bld && !this.ents.get(i).inside).map(i => this.ents.get(i));
     const blds = ids.filter(i => this.ents.get(i).is_bld).map(i => this.ents.get(i));
     if (c === "patrol") {
       // walk back and forth between here and the spot, fighting anything met on the way
@@ -4690,7 +4708,7 @@ Object.assign(Game.prototype, {
     if (u.fired > 0) u.fired -= DT;
     u.working = false;
     const ox = u.x, oy = u.y;
-    if (u.data.boss && this.boss_tick(u, ox, oy)) return;       // landing / take-off, momentum, aura, extra guns (game_e.js)
+    if (u.data.boss && this.boss_tick(u, ox, oy)) return;       // landing / take-off, the Inferno Sweep, aura, extra guns (game_e.js)
     // thrown by a Stomp, or shoved out by a rising Thornwall: it slides (knock_step) and does nothing else until it comes to rest
     const kb0 = u.kb_n > 0;
     if (kb0) this.knock_step(u);
@@ -5073,8 +5091,10 @@ Object.assign(Game.prototype, {
   },
 
   update_clouds() {
-    // Blight (kind undefined) and the dragon's Inferno fire (kind "fire": ground units only, can kill, a unit in
-    // several overlapping patches burns only once per pulse)
+    // Blight (kind undefined: enemy ground units) and the dragon's Inferno fire (kind "fire": every ground unit in
+    // it, friend or foe, the caster's own and its allies' as hard as the enemy's, but never the Dragon that breathed it
+    // (c.src), which may land in its own fire; can kill; a unit in several overlapping patches burns only once per
+    // pulse). (A burn of one's own or an ally's unit gives no kill credit and no "under attack" alert: damage.)
     const pulse = (this.tick % P20(10)) === 0;
     const burnt = pulse ? new Set() : null;
     for (const c of this.clouds) {
@@ -5082,10 +5102,10 @@ Object.assign(Game.prototype, {
       if (pulse) {
         const fire = c.kind === "fire";
         for (const e of this.query(c.x, c.y, c.r + T)) {
-          if (this.hostile(c.owner, e.owner) && !e.is_bld && !e.dead
+          if ((fire ? e.owner >= 0 : this.hostile(c.owner, e.owner)) && !e.is_bld && !e.dead
               && DM.hypot(e.x - c.x, e.y - c.y) <= c.r) {
             if (fire) {
-              if (e.air || e.hidden || burnt.has(e.id)) continue;
+              if (e.air || e.hidden || e.id === c.src || burnt.has(e.id)) continue;
               burnt.add(e.id);
               this.damage(e, c.dps * 0.5, c.owner, c.ap ?? "none");
               continue;
@@ -5295,9 +5315,12 @@ Object.assign(Game.prototype, {
       if (!cand && aa) {          // nothing the main gun can hit: aircraft for the anti-air gun
         cand = this.acquire(u, chase ? sight : aa.range * T, true);
       }
-      // switch only for a clearly better target (no flicker between two equal ones)
+      // switch only for a clearly better target (no flicker between two equal ones). A body that turns slowly (data
+      // turn, no turret) keeps the mark it is turning to while that stays in reach, unless the new one is of a more
+      // urgent kind (a threat for a worker): a Behemoth between two foes on opposite sides, the more wounded one
+      // changing as other fire spread over them, swung half round and back and struck a third as often.
       if (cand && cand !== tg && (!tg || this.target_score(u, cand, this.edge_dist(u, cand), rng) <
-          this.target_score(u, tg, this.edge_dist(u, tg), rng) - T)) {
+          this.target_score(u, tg, this.edge_dist(u, tg), rng) - (this.turning_to(u, tg, rng) ? 4 * T : T))) {
         tg = cand;
         u.target = cand.id;
       }
@@ -5314,6 +5337,14 @@ Object.assign(Game.prototype, {
     }
     this.attack(u, tg, true);
     return true;
+  },
+
+  // True while u's body (data turn, no turret: the Behemoth, the Landship) is still turning to tg, which is in its
+  // reach: it strikes only once it faces it (attack).
+  turning_to(u, tg, rng) {
+    if (!u.data.turn || u.data.turret || u.air) return false;
+    const reach = rng <= 1.5 * T ? rng + 2 + 0.15 * u.r : rng;
+    return this.edge_dist(u, tg) <= reach && Math.abs(this.angdiff(u.face, DM.atan2(tg.y - u.y, tg.x - u.x))) >= 0.15;
   },
 
   attack(u, tg, keep_order = false) {
@@ -5381,7 +5412,10 @@ Object.assign(Game.prototype, {
         } else {
           u.raim = null;
           u.face = this.turn_toward(u.face, ta, u.data.turn);
-          aligned = Math.abs(this.angdiff(u.face, ta)) < 0.15;
+          // (a melee striker with a wind-up, the Behemoth, may rear up while the last 0.6 rad of the turn is still
+          // to go: the wind-up turns it the rest of the way (atk_step), well before the blow. Made to square up
+          // within 0.15 rad first, two Behemoths lost to ten Thornspears 0-4 in dev/duel.js, a counter they won 4-0)
+          aligned = Math.abs(this.angdiff(u.face, ta)) < (rng0 <= 1.5 * T && (u.data.pre ?? 0) > 0 ? 0.6 : 0.15);
         }
       } else if (u.data.turret) {
         const tr = u.data.turretTurn;
@@ -5510,8 +5544,12 @@ Object.assign(Game.prototype, {
       // its mark fell (or slipped away) during the wind-up: the shot or blow goes to another foe already in reach,
       // as a nocked arrow would (in a big fight a fifth of all wind-ups lost their mark to someone else's shot)
       if (!hit) hit = this.acquire(u, melee ? reach : rng0);
+      // (a body that turns slowly, data turn and no turret, strikes only what is before it: a Behemoth's blow does not
+      // land behind it, nor does it whirl round in the moment of the blow)
+      const slow = u.data.turn && !u.data.turret;
+      if (hit && hit !== tg && slow && Math.abs(this.angdiff(u.face, DM.atan2(hit.y - u.y, hit.x - u.x))) > 0.6) hit = null;
       if (hit) {
-        if (hit !== tg) { u.target = hit.id; u.face = DM.atan2(hit.y - u.y, hit.x - u.x); }
+        if (hit !== tg) { u.target = hit.id; if (!slow) u.face = DM.atan2(hit.y - u.y, hit.x - u.x); }
         this.fire(u, hit);
         u.cd = keep;
         this.atk_recover(u, sc);
@@ -5656,7 +5694,7 @@ Object.assign(Game.prototype, {
     } else if (Object.prototype.hasOwnProperty.call(PROJ_SPEED, weapon)) {
       const dist = DM.hypot(ax - a.x, ay - a.y);
       const tt = Math.max(0.15, dist / (PROJ_SPEED[weapon] * T));
-      const homing = (weapon === "rocket" || weapon === "cannon" || weapon === "glimmer" || t.owner === a.owner || t.air) && t.id != null;
+      const homing = (PROJ_HOMING.has(weapon) || t.owner === a.owner || t.air) && t.id != null;
       this.projectiles.push({"t": tt, "tid": homing ? t.id : null, "x": homing ? t.x : ax, "y": homing ? t.y : ay,
                              "dmg": dmg, "extra": extra, "splash": splash, "owner": a.owner,
                              "w": weapon, "air": t.air, "ap": ap, "ff": ff, "src": a, "core": core, "nobld": false, "bon": bon, "sf": sfall});
@@ -5756,12 +5794,13 @@ Object.assign(Game.prototype, {
       if (pr.w === "lightning") {
         this.events.push(["bolt", Math.round(x), Math.round(y)]);
       }
+      // (the weapon rides along: the page plays that weapon's own impact for it)
       if (pr.splash > 0) {
-        this.events.push(["boom", Math.round(x), Math.round(y), Math.round(pr.splash)]);
+        this.events.push(["boom", Math.round(x), Math.round(y), Math.round(pr.splash), pr.w]);
         this.splash_at(x, y, pr.splash, pr.dmg, pr.extra, pr.owner, primary, pr.air,
                        pr.ap ?? "none", pr.ff ?? false, pr.src ?? null, pr.core ?? 0, pr.nobld ?? false, pr.bon ?? null, pr.sf ?? 0);
       } else {
-        this.events.push(["boom", Math.round(x), Math.round(y), 10]);
+        this.events.push(["boom", Math.round(x), Math.round(y), 10, pr.w]);
       }
     }
     this.projectiles = keep;
@@ -6875,8 +6914,8 @@ Object.assign(Game.prototype, {
 // * Court: Sprigs grow a Dragon Roost (Heartwood Shrine + Moonlit Eyrie), then are sacrificed into it (at least
 //   hatch.min, up to hatch.extra more to hurry it, with diminishing returns). The Roost gives way to the Dragon.
 //   The Dragon lands and takes off (data "flight"): its data is swapped for the "landed" profile on the ground, so
-//   every stat_* helper reads the right armour, speed and breath weapon. In the air it flies with momentum and
-//   quickens nearby allies (aura) and can make an Inferno Sweep (data "inferno": a line of burning ground, fire
+//   every stat_* helper reads the right armour, speed and breath weapon. In the air it flies like the other big
+//   aircraft (at its speed, turning at its turn rate, stopping where it is told) and quickens nearby allies (aura) and can make an Inferno Sweep (data "inferno": a line of burning ground, fire
 //   clouds in update_clouds); on the ground it can Roar, weakening every enemy close by (Game.roar_mult).
 // * The Landship's Boiler Overdrive (data "overdrive") hastens allies near it for a while (Ent od_until/od_m/od_s,
 //   read by stat_cd via haste_mult and by stat_speed) and patches up machines.
@@ -6885,7 +6924,7 @@ Object.assign(Game.prototype, {
 //   ordinary weapon, aimed by turning the hull) it carries independent guns ("weapons": flamers with fixed side arcs
 //   and anti-air turrets), each with its own cooldown, target and turret angle (boss_weapons).
 // Hooks elsewhere: Ent fields (bs, haste_until/haste_m, weak_until/weak_m), stat_cd / stat_dmg / stat_dmg_mult,
-// move_to (fly_to), handle_cmd (boss_allow, boss_cmd), update_building (update_boss_building), update_unit
+// handle_cmd (boss_allow, boss_cmd), update_building (update_boss_building), update_unit
 // (boss_tick, the "sacrifice" order), update_supply (Sprigs inside a Roost), snapshot (boss_flags, boss_extra,
 // boss_abil).
 
@@ -6903,7 +6942,7 @@ function boss_landed_data(kind) {
 
 Object.assign(Game.prototype, {
   boss_new_state(e) {
-    return { mode: e.data.flight ? (e.air ? "air" : "ground") : null, tr: 0, to: null, vx: 0, vy: 0, flew: -9,
+    return { mode: e.data.flight ? (e.air ? "air" : "ground") : null, tr: 0, to: null,
              roar_cd: 0, roar_t: -9999, main_t: -9999, cd_prev: null, w: null,
              inferno_cd: 0, sweep: null, od_cd: 0, od_t: 0,
              sprigs: 0, hatch: 0, started: false, ann: false };
@@ -7156,16 +7195,12 @@ Object.assign(Game.prototype, {
         u.path = [];
         u.path_goal = null;
         u.target = null;
-        if (bs.mode === "air") this.boss_coast(u, 2.5);                  // gliding down to a stop
         if (bs.tr <= 0) this.boss_set_mode(u, bs.to);
         u.moved = DM.hypot(u.x - ox, u.y - oy) > 0.3;
         return true;
       }
       u.air = bs.mode === "air" && u.ground_t <= 0;                      // (vines may have dragged it down)
-      if (bs.mode === "air") {
-        if (bs.flew !== this.tick - 1) this.boss_coast(u, 1.0);          // not steered last tick: momentum carries it on
-        if ((this.tick + u.id) % P20(10) === 0) this.boss_aura(u);
-      }
+      if (bs.mode === "air" && (this.tick + u.id) % P20(10) === 0) this.boss_aura(u);
     }
     this.boss_weapons(u);
     return false;
@@ -7176,7 +7211,6 @@ Object.assign(Game.prototype, {
     bs.mode = mode;
     bs.tr = 0;
     bs.to = null;
-    bs.vx = bs.vy = 0;
     bs.w = null;
     u.spd_f = 0.15;
     u.trk_s = undefined;                  // its tracks' style and size are read again from the body it now has (tracks.js)
@@ -7193,47 +7227,6 @@ Object.assign(Game.prototype, {
       u.data = UNITS[u.kind];
       u.air = u.ground_t <= 0;
     }
-  },
-
-  fly_to(u, gx, gy, arrive) {
-    // Flight with momentum (data "inertia": accel = seconds to full speed, turn = rad/s, grip = how fast the
-    // velocity swings round to the new heading). Brakes to stop at the goal. Returns true on arrival.
-    const bs = u.bs || (u.bs = this.boss_new_state(u));
-    const inr = u.data.inertia;
-    bs.flew = this.tick;
-    const vmax = this.stat_speed(u), acc = vmax / inr.accel;
-    const dx = gx - u.x, dy = gy - u.y, d = DM.hypot(dx, dy);
-    const want = DM.atan2(dy, dx);
-    if (d > 2) u.face = this.turn_toward(u.face, want, inr.turn);
-    const off = Math.abs(this.angdiff(u.face, want));
-    const sp = DM.hypot(bs.vx, bs.vy);
-    let goal = Math.min(vmax, Math.sqrt(2 * acc * 0.8 * Math.max(0, d - arrive)));    // brake in time for the spot
-    goal *= 0.4 + 0.6 * Math.max(0, DM.cos(Math.min(off, Math.PI / 2)));             // ease off while banking round
-    const ns = sp < goal ? Math.min(goal, sp + acc * DT) : Math.max(goal, sp - acc * 1.6 * DT);
-    // the velocity only gradually follows the heading, so it swings wide through turns
-    const k = Math.min(1, inr.grip * DT);
-    let vx = bs.vx + (DM.cos(u.face) * ns - bs.vx) * k, vy = bs.vy + (DM.sin(u.face) * ns - bs.vy) * k;
-    const m = DM.hypot(vx, vy);
-    if (m > 1e-6) { vx *= ns / m; vy *= ns / m; }
-    bs.vx = vx; bs.vy = vy;
-    u.x = Math.min(Math.max(u.x + vx * DT, 4), W * T - 4);
-    u.y = Math.min(Math.max(u.y + vy * DT, 4), H * T - 4);
-    return DM.hypot(gx - u.x, gy - u.y) <= Math.max(arrive, 1);
-  },
-
-  boss_coast(u, brake) {
-    // no one steering: keep drifting the way it was going, slowing down
-    const bs = u.bs, sp = DM.hypot(bs.vx, bs.vy);
-    if (!u.air || sp < 0.5) {
-      bs.vx = bs.vy = 0;
-      return;
-    }
-    const inr = u.data.inertia || UNITS[u.kind].inertia;
-    const dec = (u.data.speed || 1) * T / inr.accel * brake * DT;
-    const ns = Math.max(0, sp - dec);
-    bs.vx *= ns / sp; bs.vy *= ns / sp;
-    u.x = Math.min(Math.max(u.x + bs.vx * DT, 4), W * T - 4);
-    u.y = Math.min(Math.max(u.y + bs.vy * DT, 4), H * T - 4);
   },
 
   boss_aura(u) {
@@ -7288,15 +7281,14 @@ Object.assign(Game.prototype, {
     // Fly the sweep line at the speed of its fire front (data inferno.speed, tiles/s, about twice the Dragon's
     // cruise): the Dragon rides the front, each patch lighting under it as it passes, so the fire never runs ahead of
     // it or trails behind, and the sweep doubles as a short burst of speed. A slow (or anything else that cuts its flight speed) slows
-    // the front by the same share. Patches are ground fire clouds (update_clouds): they burn enemy ground units for a
-    // few seconds.
+    // the front by the same share. Patches are ground fire clouds (update_clouds): they burn the ground units in them for a
+    // few seconds, whoever owns them (friend or foe), the Dragon itself aside.
     const inf = u.data.inferno || UNITS[u.kind].inferno, sw = u.bs.sweep, bs = u.bs;
     if (!u.air) {                 // dragged out of the sky by roots: the sweep is over
       u.bs.sweep = null;
       return;
     }
     sw.t += DT;
-    bs.flew = this.tick;
     const ux = sw.x2 - sw.x1, uy = sw.y2 - sw.y1, L = Math.max(1, sw.len);
     const base = (u.data.speed || UNITS[u.kind].speed || 1) * T;
     const v = (inf.speed ?? 6) * T * Math.min(1.5, this.stat_speed(u) / base);
@@ -7305,8 +7297,6 @@ Object.assign(Game.prototype, {
     u.face = this.turn_toward(u.face, want, 6.0);           // swings onto the line at once: the dash is its heading
     u.x = Math.min(Math.max(sw.x1 + ux / L * sw.f, 4), W * T - 4);
     u.y = Math.min(Math.max(sw.y1 + uy / L * sw.f, 4), H * T - 4);
-    bs.vx = ux / L * v;
-    bs.vy = uy / L * v;
     const along = sw.f;
     const step = sw.n > 1 ? L / (sw.n - 1) : 0;
     while (sw.k < sw.n && (sw.k * step <= along + 0.3 * T || sw.f >= L)) {
@@ -7314,17 +7304,12 @@ Object.assign(Game.prototype, {
       const px = sw.x1 + ux * f, py = sw.y1 + uy * f, r = inf.radius * T;
       // (no per-patch event: the client draws the patches from the "inferno" event and data spacing/radius/duration/
       // speed: the front moves at inferno.speed from the start of the line)
-      this.clouds.push({ x: px, y: py, r: r, t: inf.duration, dps: inf.dps * this.stat_dmg_mult(u), owner: u.owner, kind: "fire", ap: inf.ap ?? "none" });
+      this.clouds.push({ x: px, y: py, r: r, t: inf.duration, dps: inf.dps * this.stat_dmg_mult(u), owner: u.owner, kind: "fire", ap: inf.ap ?? "none", src: u.id });
       sw.k += 1;
     }
-    if (sw.k >= sw.n) {
-      // the burst ends with the fire: it pulls up at the end of the line, coming out of it at a third of its cruising
-      // speed, over the spot it aimed at (carried on at cruise it overshot its prey and spent seconds coming round:
-      // 12 Bog Spitters kept half their value against it where they used to keep none)
-      const m = DM.hypot(bs.vx, bs.vy), vmax = this.stat_speed(u) / 3;
-      if (m > vmax) { bs.vx *= vmax / m; bs.vy *= vmax / m; }
-      u.bs.sweep = null;
-    }
+    // the burst ends with the fire: it stops at the end of the line, over the spot it aimed at, and is flown on from
+    // there like any aircraft
+    if (sw.k >= sw.n) u.bs.sweep = null;
   },
 
   boss_overdrive(u) {
@@ -8322,7 +8307,9 @@ Object.assign(Game.prototype, {
     if (vx * vx + vy * vy < 25) return;
     const a = DM.atan2(vy, vx);
     if (u.data.turn) {
-      const back = Math.abs(this.angdiff(u.face, a)) > Math.PI / 2;
+      // (one that never drives backwards, data reverse, backs up only a quick step aside: a Behemoth walking back to
+      // its spot turns to walk there)
+      const back = (u.data.reverse || keep) && Math.abs(this.angdiff(u.face, a)) > Math.PI / 2;
       u.face = this.turn_toward(u.face, back ? a + Math.PI : a, u.data.turn * 0.5);
     } else if (!keep) u.face = a;
   },
@@ -8640,6 +8627,9 @@ const PLANS = {
   },
 };
 
+// the most of each caster a Court Automaton keeps (CourtAI.caster_cap); the plans' "casters" minimums stay within it
+const COURT_CASTER_CAP = { "stormcaller": 1, "oracle": 1, "thornweaver": 1 };
+
 const COURT_PLANS = {
   // the fey host: archers and Thornspears (id "sentinel") backed by Oracles, Stormcallers and Glimmerwings
   "fey": {
@@ -8654,7 +8644,7 @@ const COURT_PLANS = {
                  "wispLanterns", "bloomsong", "graspingRoots", "heartwoodSap", "shadowdance"],
     "mix": {"glade": [["archer", 5], ["sentinel", 3], ["veilblade", 0.5]],
             "moonwell": [["oracle", 1], ["stormcaller", 2], ["thornweaver", 0.5]]},
-    "casters": {"oracle": 1, "stormcaller": 2, "thornweaver": 2},
+    "casters": {"oracle": 1, "stormcaller": 1, "thornweaver": 1},
     "expand": 0.8,
     "hatch": [["spitter", 3], ["swarm", 0.5]],
   },
@@ -9405,11 +9395,14 @@ class AI {
       for (const id of this.owl_ids) if (!g.ents.has(id)) { this.owl_ids.delete(id); this.owls_lost = (this.owls_lost ?? 0) + 1; }
       for (const o of owls) this.owl_ids.add(o.id);
       const hol = (this.owls_lost ?? 0) >= 2 ? [] : mine.filter(b => b.is_bld && b.done && truthy(b.data.brood) && b.charges >= 1);
-      if (!owls.length && hol.length && g.reqs_met(this.pidx, UNITS.duskowl.requires ?? null) && p.coal >= UNITS.duskowl.cost[0]
+      // (an Owl still in its cocoon counts: asked for again at every think until the first one hatched, a hard Court
+      // had 2-7 Owls at 12:00 in a third of its games, 200 each, flying with the army and shot down with it)
+      const egg = mine.some(b => b.is_bld && b.cocoons && b.cocoons.some(c => c.k === "duskowl"));
+      if (!owls.length && !egg && hol.length && g.reqs_met(this.pidx, UNITS.duskowl.requires ?? null) && p.coal >= UNITS.duskowl.cost[0]
           && p.aether >= UNITS.duskowl.cost[1] && p.cap - p.used >= UNITS.duskowl.supply) {
         this.cmd({c: "hatch", ids: hol.map(b => b.id), kind: "duskowl"});
       }
-      if (!owls.length && hol.length && g.reqs_met(this.pidx, UNITS.duskowl.requires ?? null) && !this._pressed && teq(reserve, [0, 0])
+      if (!owls.length && !egg && hol.length && g.reqs_met(this.pidx, UNITS.duskowl.requires ?? null) && !this._pressed && teq(reserve, [0, 0])
           && (p.coal < UNITS.duskowl.cost[0] || p.aether < UNITS.duskowl.cost[1])) reserve = UNITS.duskowl.cost.slice();
       const fighters = army.filter(u => u.kind !== "duskowl" && truthy(u.data.dmg) && !u.inside && !(this.role && this.role.has(u.id)));
       if (fighters.length) {
@@ -9638,6 +9631,8 @@ class AI {
     const court = p.faction === "court";
     const kind = court ? "dragon" : "landship", bk = court ? "roost" : "slipway";
     const boss = mine.find(e => e.kind === kind && !e.dead);
+    // (those stepped out of their own Dragon's fire, fire_step, go back to the army's orders after a moment)
+    for (const [id, r] of this.role) if (r.r === "fire" && g.tick - r.t > TICKS(1.5)) this.role.delete(id);
     if (boss) {
       this.boss_abilities(boss);
       return reserve;
@@ -9714,11 +9709,10 @@ class AI {
       const near = count(foes, e => (e.data.dmg ?? 0) > 0 && DM.hypot(e.x - u.x, e.y - u.y) < r + 4 * T);
       if (own >= 3 && near >= 3) { this.boss_try.overdrive = now; this.cmd({c: "overdrive", ids: [u.id]}); }
     }
+    if (u.kind === "dragon") this.fire_step(u);
     if (u.kind === "dragon" && u.bs.mode === "air" && ready("inferno")) {
-      const sp = u.data.inferno;
-      // (a sweep from the dragon toward the spot: aim at a clump within its length)
-      const best = this.clump(foes, u.x, u.y, (sp.range ?? sp.length ?? 8) * T * 0.8, (sp.radius ?? 2.5) * T, null, { ground: true });
-      if (best && best[0] >= 300 && best[3] >= 3) { this.boss_try.inferno = now; this.cmd({c: "inferno", ids: [u.id], x: best[1], y: best[2]}); return; }
+      const aim = this.inferno_aim(u, foes);
+      if (aim) { this.boss_try.inferno = now; this.cmd({c: "inferno", ids: [u.id], x: aim[0], y: aim[1]}); return; }
     }
     if (u.kind !== "dragon") return;
     let gnd = 0, air = 0;
@@ -9734,6 +9728,64 @@ class AI {
       this.cmd({c: "flight", ids: [u.id]});
     } else if (gnd >= 3 && u.bs.roar_cd <= 0) {
       this.cmd({c: "roar", ids: [u.id]});
+    }
+  }
+
+  inferno_aim(u, foes) {
+    // Where to sweep the Inferno, or null. Its fire burns every ground unit in the line, ours and our allies' as hard
+    // as the enemy's, so each candidate line is weighed as boss_inferno will lay it (from the Dragon toward the spot,
+    // inferno.length tiles at most, patches of inferno.radius): toward the best enemy clump, and the same line turned
+    // 25 and 50 degrees either way. Enemies count where they stand; friends where they stand and where they will be
+    // in 2 s at their present pace (walking into the fire as it burns). A line is cast only if it catches 3 enemies
+    // and 300 of their value, and what it would burn of ours is under a fifth of that.
+    const g = this.g, inf = u.data.inferno, rad = inf.radius * T, len = inf.length * T;
+    const c = this.clump(foes, u.x, u.y, (inf.range ?? inf.length ?? 8) * T * 0.8, Math.max(rad, 2.5 * T), null, { ground: true });
+    if (!c || c[0] < 300 || c[3] < 3) return null;
+    const near = g.query(u.x, u.y, len + rad + 4 * T);
+    const friends = near.filter(e => e !== u && !e.is_bld && !e.is_res && !e.air && !e.dead && !e.hidden && e.owner >= 0 && g.allied(this.pidx, e.owner));
+    const enemies = foes.filter(e => !e.is_bld && !e.air && !e.dead && !e.hidden);
+    const seg = (x1, y1, x2, y2, px, py) => {
+      const vx = x2 - x1, vy = y2 - y1, l2 = vx * vx + vy * vy, f = l2 > 0 ? Math.max(0, Math.min(1, ((px - x1) * vx + (py - y1) * vy) / l2)) : 0;
+      return DM.hypot(px - x1 - vx * f, py - y1 - vy * f);
+    };
+    const d0 = Math.max(3 * T, Math.min(len, DM.hypot(c[1] - u.x, c[2] - u.y))), a0 = DM.atan2(c[2] - u.y, c[1] - u.x);
+    let best = null;
+    for (const da of [0, 0.44, -0.44, 0.87, -0.87]) {
+      const x2 = u.x + DM.cos(a0 + da) * d0, y2 = u.y + DM.sin(a0 + da) * d0;
+      let ev = 0, en = 0, fv = 0;
+      for (const e of enemies) if (seg(u.x, u.y, x2, y2, e.x, e.y) <= rad + e.r) { ev += this.value(e); en += 1; }
+      if (en < 3 || ev < 300) continue;
+      for (const e of friends) {
+        const mv = e.cv_tick != null && e.cv_tick >= g.tick - 2;
+        const fx = mv ? e.x + e.cvx * 2 : e.x, fy = mv ? e.y + e.cvy * 2 : e.y;
+        if (seg(u.x, u.y, x2, y2, e.x, e.y) <= rad + e.r + 0.5 * T || seg(u.x, u.y, x2, y2, fx, fy) <= rad + e.r + 0.5 * T) fv += this.value(e);
+      }
+      if (fv >= 0.2 * ev) continue;
+      if (!best || ev - 2 * fv > best[0]) best = [ev - 2 * fv, x2, y2];
+    }
+    return best ? [best[1], best[2]] : null;
+  }
+
+  fire_step(u) {
+    // our ground units standing in a fire our Dragon laid (it burns friend and foe alike) step out of it sideways, to
+    // the near edge of the line, and are left to that for a moment (role "fire") before the army's orders take them on
+    const g = this.g, now = g.tick;
+    const fires = g.clouds.filter(c => c.kind === "fire" && c.src === u.id && c.t > 0.5);
+    if (!fires.length) return;
+    const sw = { x1: fires[0].x, y1: fires[0].y, x2: fires[fires.length - 1].x, y2: fires[fires.length - 1].y };
+    const lx = sw.x2 - sw.x1, ly = sw.y2 - sw.y1, L = DM.hypot(lx, ly) || 1, nx = -ly / L, ny = lx / L;
+    const out = [];
+    for (const e of g.query((sw.x1 + sw.x2) / 2, (sw.y1 + sw.y2) / 2, L / 2 + 3 * T)) {
+      if (e.owner !== this.pidx || e === u || e.is_bld || e.is_res || e.air || e.dead || e.hidden || this.role.has(e.id) && this.role.get(e.id).r !== "fire") continue;
+      if (!fires.some(c => DM.hypot(e.x - c.x, e.y - c.y) <= c.r + e.r)) continue;
+      const side = (e.x - sw.x1) * nx + (e.y - sw.y1) * ny >= 0 ? 1 : -1, r = fires[0].r + e.r + 0.5 * T;
+      const along = Math.max(0, Math.min(L, (e.x - sw.x1) * lx / L + (e.y - sw.y1) * ly / L));
+      out.push([e, sw.x1 + lx / L * along + nx * side * r, sw.y1 + ly / L * along + ny * side * r]);
+    }
+    for (const [e, x, y] of out) {
+      if (this.role.has(e.id)) continue;
+      this.role.set(e.id, { r: "fire", t: now });
+      this.cmd({c: "move", ids: [e.id], x: Math.max(T, Math.min((W - 1) * T, x)), y: Math.max(T, Math.min((H - 1) * T, y))});
     }
   }
 
@@ -10136,7 +10188,7 @@ class AI {
     this.known = new Map();          // enemy buildings seen: id -> {id, kind, owner, x, y, th, def, det, t}
     this.seen = new Map();           // enemy units seen: id -> {kind, owner, x, y, t}
     this.kinds_t = {};               // when each enemy unit / building kind was last seen
-    this.role = new Map();           // units with a job of their own: id -> {r: scout|det|rguard|lguard|spire|wounded, t, x, y}
+    this.role = new Map();           // units with a job of their own: id -> {r: scout|det|rguard|lguard|spire|wounded|fire, t, x, y}
     this.touched = new Map();        // id -> tick of the last micro order (the army orders leave it alone a moment)
     this.ugoal = new Map();          // id -> [x, y] of the last army order, so it isn't repeated every think
     this.mode = "home";              // home | gather | attack | defend
@@ -12071,17 +12123,29 @@ class AI {
       // shells come from instead of standing under them (they took 27k of value a suite for free, mostly buildings
       // shelled while the army waited). Only a squad, for 25 s (role "det"): sending the whole army out left the base
       // open to a Landship or a Dragon, and the boss scenario went from 6 of 8 to 2 of 8.
+      // Only for guns that reach our buildings or the rally, and only a squad that outweighs what was seen about them: shells on a
+      // raid party or on troops far out (Marksmen behind the Concord's army, its towers) sent a squad every 10 s to
+      // the enemy's army or base, where it died; it was the Court's biggest single loss in hard games, 1500 a game
+      // from 9:00 to 16:00 (2500 for the mixed host), the Concord's almost nothing.
       const sh = g.players[this.pidx].shelled;
-      if (!shelled_answer && !big && sh && now - sh[2] < TICKS(4) && this.mode !== "attack" && sk.fog && !(this.shell_t > now - TICKS(10))) {
-        const pick = [];
-        let s = 0;
-        const need = Math.max(6, fsup / 3);
+      if (!shelled_answer && !big && sh && now - sh[2] < TICKS(4) && this.mode !== "attack" && sk.fog && !(this.shell_t > now - TICKS(10))
+          && (mine.some(b => b.is_bld && DM.hypot(b.x - sh[0], b.y - sh[1]) < 14 * T) || DM.hypot(rx - sh[0], ry - sh[1]) < 16 * T)) {
+        const pick = [], kinds = {};
+        let s = 0, esup = 0;
+        for (const v of this.seen.values()) {
+          const d = UNITS[v.kind];
+          if (now - v.t > TICKS(20) || !d || (d.tags ?? []).includes("worker") || !((d.dmg ?? 0) > 0) || DM.hypot(v.x - sh[0], v.y - sh[1]) > 10 * T) continue;
+          kinds[v.kind] = (kinds[v.kind] ?? 0) + 1;
+          esup += d.supply ?? 1;
+        }
+        if (!esup) { kinds.sniper = 2; esup = 4; }
+        const need = Math.max(6, fsup / 3, 1.5 * esup);
         for (const u of sortedBy(field.filter(u => !busy(u) && !u.air && (u.data.dmg ?? 0) > 0 && (u.data.targets ?? "both") !== "air"),
                                  u => DM.hypot(u.x - sh[0], u.y - sh[1]))) {
           if (s >= need) break;
           pick.push(u); s += u.data.supply;
         }
-        if (s >= 4) {
+        if (s >= 4 && s >= need && this.power(pick) >= 1.2 * this.est_power(kinds)) {
           this.shell_t = now;
           this.stat.shelled = (this.stat.shelled ?? 0) + 1;
           for (const u of pick) this.role.set(u.id, { r: "det", t: now });
@@ -12331,12 +12395,14 @@ class AI {
       const u = g.ents.get(id);
       if (!u || u.dead || now - r.t > TICKS(r.back ? 6 : 14) || (!r.back && DM.hypot(u.x - r.x, u.y - r.y) < 2 * T && !this.engaged(u))) this.role.delete(id);
     }
-    // who was hit since the last look (units of the army and buildings)
+    // who was hit by the enemy since the last look (units of the army and buildings): a unit whose last wound came
+    // from its own side or an ally (an Inferno Sweep's fire laid through it, its own splash) is not under the guns'
+    // fire, so a human ally's Dragon burning our army near an enemy Marksman does not send it at the Marksman
     const hp0 = this.hp_seen || (this.hp_seen = new Map()), hit = [], fs = new Set(field);
     for (const e of mine) {
       if (!(e.is_bld || fs.has(e))) continue;
       const h = hp0.get(e.id);
-      if (h != null && e.hp < h - 0.5) hit.push(e);
+      if (h != null && e.hp < h - 0.5 && !(e.last_by != null && e.last_by >= 0 && !g.hostile(e.last_by, e.owner))) hit.push(e);
       hp0.set(e.id, e.hp);
     }
     if (hp0.size > 4 * mine.length + 200) this.hp_seen = null;
@@ -13266,7 +13332,7 @@ const TIMINGS = {
   "air":   [{ name: "gyros", units: { gyro: 6 }, sup: 20, by: 540 }, { name: "dreadnought", units: { dreadnought: 1 }, sup: 30, by: 720 }],
   "rush":  [{ name: "rush", sup: 8, by: 240 }, { name: "rush+", sup: 12, by: 300 }],
   "fey":   [{ name: "hunters", research: "patientHunter", sup: 22, by: 540 }, { name: "spears", units: { sentinel: 6 }, sup: 24, by: 520 },
-            { name: "storm", units: { stormcaller: 2 }, sup: 26, by: 600 }],
+            { name: "storm", units: { stormcaller: 1 }, sup: 26, by: 600 }],
   "beast": [{ name: "charge", research: "boarCharge", sup: 18, by: 420 }, { name: "wolves", units: { wolf: 12 }, sup: 16, by: 330 },
             { name: "spitters", units: { spitter: 5 }, sup: 24, by: 540 }],
   "mixed": [{ name: "charge", research: "boarCharge", sup: 22, by: 480 }, { name: "fey+1", research: "feyWeapons", sup: 26, by: 560 }],
@@ -13665,9 +13731,33 @@ class CourtAI extends AI {
     }
   }
 
+  // How many of each caster the Court keeps at most (with those in the queues). Casters are support, worth their
+  // price only as a few in an army of fighters: in the battle lab, the real 12:00 and 14:00 armies of 36 hard games
+  // (19-30% of their value in Stormcallers, Oracles, Thornweavers and Owls, the Moonwell training casters for as long
+  // as it had money) lost 1.3-1.4 times what they killed against the Concord's at equal value, with the computer's
+  // own casting, a scripted one or none alike (a Stormcaller's storms and bolts did 0.54 of its price in damage a
+  // fight, an Archer 0.93, a Bog Spitter 1.02). Held to two Stormcallers the armies still lost 1.3 to 1; with one of
+  // each caster, the rest of the value in the army's own fighters, 1.1 (none at all: 1.0).
+  caster_cap(k) {
+    const cap = COURT_CASTER_CAP[k];
+    if (cap == null) return true;
+    const g = this.g;
+    if (!this._ccap || this._ccap.t !== g.tick) {
+      const n = {};
+      for (const e of g.ents.values()) {
+        if (e.owner !== this.pidx) continue;
+        if (e.is_bld) { for (const q of e.queue) if (!q.res && !q.conv && !q.addon && COURT_CASTER_CAP[q.k] != null) n[q.k] = (n[q.k] ?? 0) + 1; }
+        else if (!e.illusion && COURT_CASTER_CAP[e.kind] != null) n[e.kind] = (n[e.kind] ?? 0) + 1;
+      }
+      this._ccap = { t: g.tick, n };
+    }
+    return (this._ccap.n[k] ?? 0) < cap;
+  }
+
   produce_from(b, mix, reserve, home) {
     const g = this.g, p = this.g.players[this.pidx];
-    let opts = mix.filter(([k, w]) => UNITS[k] && g.reqs_met(this.pidx, UNITS[k].requires ?? null) && (b.data.trains ?? []).includes(k));
+    let opts = mix.filter(([k, w]) => UNITS[k] && g.reqs_met(this.pidx, UNITS[k].requires ?? null) && (b.data.trains ?? []).includes(k)
+                                      && this.caster_cap(k));
     // (a caster the plan wants and lacks comes first, even one the counter weights left out of the mix)
     const cast = this.caster_need((b.data.trains ?? []).filter(k => UNITS[k] && g.reqs_met(this.pidx, UNITS[k].requires ?? null)));
     if (cast) {
@@ -15995,7 +16085,7 @@ class SiegeDirector extends CoopDirector {
           continue;
         }
         const [x, y, a] = coop_track_at(rd, cs);
-        e.x = x; e.y = y; e.face = a; e.moved = true;
+        e.x = x; e.y = y; e.face = g.turn_toward(e.face, a, e.data.turn || 9); e.moved = true;      // (turning at its rate)
         if (!e.order || e.order.t !== "hold") e.order = { t: "hold" };
         e.oq = []; e.path = []; e.path_goal = null;
       }
@@ -16286,7 +16376,8 @@ class SiegeDirector extends CoopDirector {
       else if (A.s >= rd.len) A.halt = true;
       else A.s += SIEGE_WALK * T * DT;
       const [x, y, a] = coop_track_at(rd, Math.min(rd.len, A.s));
-      e.x = x; e.y = y; e.face = a; e.moved = !A.halt;
+      // (its hull swings round the Causeway's bends at its own rate, data turn, as the page draws it)
+      e.x = x; e.y = y; e.face = g.turn_toward(e.face, a, e.data.turn || 9); e.moved = !A.halt;
     }
     if (!e.order || e.order.t !== "hold") e.order = { t: "hold" };
     e.oq = []; e.path = []; e.path_goal = null;

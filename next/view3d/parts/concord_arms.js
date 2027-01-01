@@ -225,16 +225,20 @@ export function gunMount(K, bone, o = {}) {
 export function rifle(K, bone, o = {}) {
   const P = part(K, bone, o, o.long ? 'longRifle' : 'rifle'), { THREE, m, lod } = P;
   const band = o.bright ? m.brass : m.steel, buff = o.slingMat || (o.bright ? K.M.hide({ color: 0xe6dcc4, rough: 0.75 }) : m.leather);
-  const stock = o.bright ? K.M.wood({ color: 0xb08250, rough: 0.5 }) : m.walnut;
-  const zb = o.long ? -0.17 : -0.15, L = o.length || (o.long ? 0.70 : 0.51), zr = 0.03, zm = zb + L, bR = o.long ? 0.0075 : 0.006;
+  // ([fig18] the infantryman's at the far levels, the game camera's: on sunlit grass the light stock was the grass's own
+  // tone and the dark barrel its shadows, so the rifle at rest did not read where it did on snow. There, the stock a
+  // paler wood and a quarter thicker, the barrel a third thicker in pale polished steel: a bright line along it)
+  const far = o.bright && lod > 0, fs = far ? 1.25 : 1;
+  const stock = o.bright ? K.M.wood({ color: far ? 0xcfa46c : 0xb08250, rough: 0.5 }) : m.walnut;
+  const zb = o.long ? -0.17 : -0.15, L = o.length || (o.long ? 0.70 : 0.51), zr = 0.03, zm = zb + L, bR = (o.long ? 0.0075 : 0.006) * (far ? 1.35 : 1);
   // butt: a loft from the butt plate to the wrist
-  P.add(K.loft([{ p: [0, -0.03, zb], rx: 0.011, ry: 0.032, n: 3 }, { p: [0, -0.016, zb + 0.06], rx: 0.01, ry: 0.024, n: 3 }, { p: [0, -0.004, -0.01], rx: 0.008, ry: 0.012, n: 2.5 }], { seg: P.seg(10, 4) }), stock);
+  P.add(K.loft([{ p: [0, -0.03, zb], rx: 0.011 * fs, ry: 0.032, n: 3 }, { p: [0, -0.016, zb + 0.06], rx: 0.01 * fs, ry: 0.024 * fs, n: 3 }, { p: [0, -0.004, -0.01], rx: 0.008 * fs, ry: 0.012 * fs, n: 2.5 }], { seg: P.seg(10, 4) }), stock);
   if (lod < 2) P.add(new THREE.BoxGeometry(0.023, 0.065, 0.004), m.brass, { pos: [0, -0.03, zb - 0.001] });
   if (o.long && lod < 2) P.add(cbox(K, 0.006, 0.02, 0.05, 0.002), m.walnut, { pos: [-0.012, -0.012, zb + 0.06] });
   // receiver and the forestock with its bands, the barrel, sights
   P.add(cbox(K, 0.016, 0.03, zr + 0.02, lod < 2 ? 0.003 : 0), m.dark, { pos: [0, -0.002, (zr - 0.02) / 2] });
-  P.add(K.loft([{ p: [0, -0.008, zr], rx: 0.009, ry: 0.012, n: 3 }, { p: [0, -0.006, zm - 0.12], rx: 0.007, ry: 0.009, n: 3 }], { seg: P.seg(8, 4) }), stock);
-  P.add(K.cyl(bR, bR * 0.85, zm - zr, P.seg(8, 4)), m.iron, { pos: [0, 0.006, (zm + zr) / 2], rot: Z });
+  P.add(K.loft([{ p: [0, -0.008, zr], rx: 0.009 * fs, ry: 0.012 * fs, n: 3 }, { p: [0, -0.006, zm - 0.12], rx: 0.007 * fs, ry: 0.009 * fs, n: 3 }], { seg: P.seg(8, 4) }), stock);
+  P.add(K.cyl(bR, bR * 0.85, zm - zr, P.seg(8, 4)), far ? K.M.steel({ color: 0xe2e6ea, metal: 0.5, rough: 0.3 }) : m.iron, { pos: [0, 0.006, (zm + zr) / 2], rot: Z });
   if (lod < 2) for (const z of [zm - 0.13, zm - 0.24]) P.add(K.cyl(0.0105, 0.0105, o.bright ? 0.012 : 0.008, 6), band, { pos: [0, -0.002, z], rot: Z });
   // (the nose cap where the forestock ends under the barrel, in brass)
   if (o.bright && lod < 2) P.add(K.cyl(0.0095, 0.0095, 0.014, 6), band, { pos: [0, -0.004, zm - 0.115], rot: Z });

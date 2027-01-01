@@ -72,13 +72,14 @@ const AIR_TURN = 5.0, AIR_LAG = 0.35;           // rad/s: an aircraft's drawn tu
                                                 // heading never falls further behind than this (the turn speeds up)
 const TURN_LAG = 0.25, TURN_MAX = 8;          // the 'turn' channel's smoothing (s) and its limit (rad/s)
 // A big ground body's drawn heading. The simulation turns most ground kinds with no turn rate of their own (data turn)
-// at once: a Behemoth setting off after a blow swung 36 degrees in one frame, and reversing 116, a whirl no 2.5-tile
-// beast makes. From HEAVY_R tiles of radius up (a Boar, a Walker) the drawn heading follows the simulation's, eased
-// over HEAVY_TAU s and held to HEAVY_CAP rad/s at HEAVY_R, slower as the body grows (by radius^-1.5: a Behemoth about
+// at once (the Behemoth too, before it had one: setting off after a blow it swung 36 degrees in one frame, and reversing
+// 116, a whirl no 2.5-tile beast makes). From HEAVY_R tiles of radius up (a Boar, a Walker) the drawn heading follows the simulation's, eased
+// over HEAVY_TAU s and held to HEAVY_CAP rad/s at HEAVY_R, slower as the body grows (by radius^-1.5: a 1.15-tile body about
 // 190 deg/s); turning where it stands, no faster than HEAVY_STEP times its turn clip's own pace, so the planted steps
 // carry the turn (and faster on the move when far off its way, HEAVY_REV). A wind-up still turns it onto its mark by the release ([windup] below), and kinds the simulation
-// already turns at their own rate (data turn: the Landship, the Ironclad) are seldom held by it.
-const HEAVY_R = 0.45, HEAVY_CAP = 12.5, HEAVY_TAU = 0.07, HEAVY_STEP = 3, HEAVY_REV = 1.7;
+// already turns at their own rate (data turn: the Behemoth, the Landship, the Ironclad) follow it closely instead:
+// eased over HEAVY_TURN_TAU s only, held to no less than twice their rate.
+const HEAVY_R = 0.45, HEAVY_CAP = 12.5, HEAVY_TAU = 0.07, HEAVY_STEP = 3, HEAVY_REV = 1.7, HEAVY_TURN_TAU = 0.03;
 const AIR_BANK = 0.65;                          // its 'steer' turning at that full rate (a model banks fully at about 0.6)
 const BLEND = 0.2;                              // s: a new clip fades in over the old one
 // Casts on the beat. The simulation announces a cast when it takes effect (the Thornwall stands, the heal lands), so
@@ -432,7 +433,7 @@ export function makeActors(stage, opt = {}) {
     const e = {
       kind: baked, stand, main: [0, 1, 2].map((l) => RIG.makeBatch(baked, l, 'main')), shad: [0, 1, 2].map((l) => RIG.makeBatch(baked, l, 'shadow')),
       vGroups: RIG.variantGroups(baked.meta),
-      reach: baked.meta.reach || 0, rooted: !!baked.meta.rooted, aaTurret: !!((info(gameKind) || {}).aa && (info(gameKind) || {}).aa.turret), multiW: !!((info(gameKind) || {}).weapons || []).length, wClips: weaponClips(info(gameKind), baked.clips), aaCh: (info(gameKind) || {}).aa && (info(gameKind) || {}).aa.turret ? (baked.meta.aaChannel || (baked.channels.includes('aim0') ? 'aim0' : 'aim')) : null, flakClip: (info(gameKind) || {}).aa && (info(gameKind) || {}).aa.turret && baked.clips.attack_flak ? 'attack_flak' : null, rootMotion: baked.rootMotion || null,
+      reach: baked.meta.reach || 0, rooted: !!baked.meta.rooted, pitches: baked.channels.includes('pitch'), pitchLim: baked.meta.pitchLim || null, aaTurret: !!((info(gameKind) || {}).aa && (info(gameKind) || {}).aa.turret), multiW: !!((info(gameKind) || {}).weapons || []).length, wClips: weaponClips(info(gameKind), baked.clips), aaCh: (info(gameKind) || {}).aa && (info(gameKind) || {}).aa.turret ? (baked.meta.aaChannel || (baked.channels.includes('aim0') ? 'aim0' : 'aim')) : null, flakClip: (info(gameKind) || {}).aa && (info(gameKind) || {}).aa.turret && baked.clips.attack_flak ? 'attack_flak' : null, rootMotion: baked.rootMotion || null,
       inst, instCh, instAtk: (INSTANCE[gameKind] && INSTANCE[gameKind].atk) || null, instClip: (INSTANCE[gameKind] && INSTANCE[gameKind].clip) || null, instC: { now: 0, data: info(gameKind) || {}, mine: mineSide, ent: (id) => { const o = actors.get(id); return o ? o.e : null; }, a: null },
       // (a model that lands: its 'land' and 'takeOff' carry the body between the flying height and the ground, and its
       // ground clips stand below its origin, so it is always placed at the flying height: the Dragon)
@@ -481,6 +482,9 @@ export function makeActors(stage, opt = {}) {
       if (r >= HEAVY_R && !isBld(gameKind) && !(d.tags || []).includes('air')) {
         const cap = HEAVY_CAP * Math.pow(HEAVY_R / r, 1.5), tn = e.turnPos || e.turnNeg, ta = e.turnPos ? e.turnPosA : e.turnNegA;
         e.heavy = { cap, still: tn && C[tn].dur ? Math.min(cap, HEAVY_STEP * ta / C[tn].dur) : cap, tau: HEAVY_TAU * Math.sqrt(r / HEAVY_R) };
+        // (a kind the simulation turns at its own rate, data turn, is drawn where the simulation has it: only a light
+        // smoothing, never held below twice that rate, so the pivot seen is the one the game plays)
+        if (d.turn > 0) e.heavy = { cap: Math.max(cap, 2 * d.turn), still: Math.max(e.heavy.still, 2 * d.turn), tau: HEAVY_TURN_TAU };
       } }
     for (const b of e.main) root.add(b.group);
     for (const b of e.shad) shadowRoot.add(b.group);
@@ -634,7 +638,7 @@ export function makeActors(stage, opt = {}) {
     if (e.aimX != null && e.fireT && now - e.fireT < (a.cd + 1) * 1000) { tx = e.aimX; ty = e.aimY; th = e.aimH || 0; }
     else if (opt.aimAt) { const t = opt.aimAt(e); if (t) { tx = t.x; ty = t.y; th = t.h || 0; } }
     // (else where its last shot went: a tower's 'shot' events, see event(); the simulation sends no target for buildings)
-    if (tx == null && e.shotX != null && now - e.shotT < (a.cd + 1) * 1000) { tx = e.shotX; ty = e.shotY; }
+    if (tx == null && e.shotX != null && now - e.shotT < (a.cd + 1) * 1000) { tx = e.shotX; ty = e.shotY; th = e.shotH || 0; }
     let yaw = 0, pitch = 0;
     if (tx != null) {
       const f = a.face, dx = tx - e.x, dy = ty - e.y;   // (from the drawn facing: an aircraft's lags the simulation's)
@@ -1158,7 +1162,7 @@ export function makeActors(stage, opt = {}) {
       // model. Its own clip, emitters, variant and muzzle state go with the old kind
       else if (a.kindName !== drawKind(e)) rekind(a, e, drawKind(e));
       // (what event() noted is kept on the actor too, as the client may hand a new entity object with each snapshot)
-      if (a.e !== e && a.ev) { if (e.shotT == null && a.ev.shotT != null) { e.shotX = a.ev.shotX; e.shotY = a.ev.shotY; e.shotT = a.ev.shotT; e.shotW = a.ev.shotW; e.shotAir = a.ev.shotAir; } if (e.aaT == null && a.ev.aaT != null) { e.aaT = a.ev.aaT; e.aaA = a.ev.aaA; } if (e.mainT == null && a.ev.mainT != null) e.mainT = a.ev.mainT; if (e.wT == null && a.ev.wT != null) e.wT = a.ev.wT; if (e.castT == null && a.ev.castT != null) { e.castT = a.ev.castT; e.castAb = a.ev.castAb; } }
+      if (a.e !== e && a.ev) { if (e.shotT == null && a.ev.shotT != null) { e.shotX = a.ev.shotX; e.shotY = a.ev.shotY; e.shotT = a.ev.shotT; e.shotW = a.ev.shotW; e.shotAir = a.ev.shotAir; e.shotH = a.ev.shotH; } if (e.aaT == null && a.ev.aaT != null) { e.aaT = a.ev.aaT; e.aaA = a.ev.aaA; } if (e.mainT == null && a.ev.mainT != null) e.mainT = a.ev.mainT; if (e.wT == null && a.ev.wT != null) e.wT = a.ev.wT; if (e.castT == null && a.ev.castT != null) { e.castT = a.ev.castT; e.castAb = a.ev.castAb; } }
       a.e = e; a.seen = seen; a.vanT = 0;
       // (calm since: the last time the unit moved, fired, worked, had an order or saw its own fire, cast or hit within
       // the second; for long idles, kept here for every unit, on screen or not)
@@ -1702,7 +1706,11 @@ export function makeActors(stage, opt = {}) {
       switch (code[i]) {
         case 1: v = e.turret != null ? f - turretAt(e, now, a) : K.aaCh === 'aim' ? a.aaV : a.aimV; break;
         case 2: { const t = e.turrets && markAt(a, arg[i], e.turrets[arg[i]], now); v = t != null ? f - t : K.aaCh === names[i] ? a.aaV : 0; break; }
-        case 3: v = K.aaCh === 'aim' ? a.aaP : e.pitch != null ? e.pitch : a.pitchV; break;   // (the flak's own, when it turns on aim)
+        case 3: v = K.aaCh === 'aim' ? a.aaP : e.pitch != null ? e.pitch : a.pitchV;   // (the flak's own, when it turns on aim)
+          // (meta.pitchLim [lo, hi]: the gun's drawn elevation held where it clears its own parapet; a mark closer in is
+          // shot from the muzzle at the limit, as a gun on a wall cannot bear on its own foot)
+          if (K.pitchLim) v = Math.min(K.pitchLim[1], Math.max(K.pitchLim[0], v));
+          break;
         case 4: v = (e.pitches && e.pitches[arg[i]]) || 0; break;
         case 5: out[i] = a.trackL; continue;
         case 6: out[i] = a.trackR; continue;
@@ -2139,7 +2147,13 @@ export function makeActors(stage, opt = {}) {
     let sAir = null, sd = (1.5 * T) ** 2;
     if (a.K && a.K.atkRule) for (const o of list) { if (o === a || o.bld || o.dead) continue; const dx = o.e.x - ev[5], dy = o.e.y - ev[6], d = dx * dx + dy * dy; if (d < sd) { sd = d; sAir = o.air; } }
     a.e.shotAir = sAir;
-    const r = a.ev || (a.ev = {}); r.shotX = ev[5]; r.shotY = ev[6]; r.shotT = a.e.shotT; r.shotW = ev[2]; r.shotAir = sAir;
+    // (and for a gun that pitches, how high its mark flies: the drawn body nearest the shot's end, if it is an aircraft,
+    // so a tower's gun elevates onto an aircraft overhead; the simulation sends no target height for buildings, and
+    // without this a Gatling Tower's gun stayed depressed as for a ground mark while it shot a Gyrocopter above it)
+    let sH = 0;
+    if (a.K && a.K.pitches) { let hd = (1.5 * T) ** 2, near = null; for (const o of list) { if (o === a || o.bld || o.dead) continue; const dx = o.e.x - ev[5], dy = o.e.y - ev[6], d = dx * dx + dy * dy; if (d < hd) { hd = d; near = o; } } if (near && near.air) sH = Math.max(0, near.y - near.g); }
+    a.e.shotH = sH;
+    const r = a.ev || (a.ev = {}); r.shotX = ev[5]; r.shotY = ev[6]; r.shotT = a.e.shotT; r.shotW = ev[2]; r.shotAir = sAir; r.shotH = sH;
     // a free anti-air turret's shot (as game.js marks it: aaT / aaA instead of fireT)
     const d = info(a.e.kind) || {};
     if (d.weapons && d.weapons.length) { if (ev[2] === d.weapon) a.e.mainT = r.mainT = a.e.shotT; else { (a.e.wT || (a.e.wT = {}))[ev[2]] = a.e.shotT; r.wT = a.e.wT; } }

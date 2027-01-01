@@ -6,7 +6,8 @@
 // the foot, slit windows lit at night, a corbelled gun platform at the top with a crenellated parapet, and on it
 // "Prudence", the garrison's modern breech-loader: a heavy turntable, a high shield in the garrison's colour, the long
 // barrel with its jacket, recoil cylinders and breech (the `aim` channel turns it, `pitch` lifts the gun). The
-// garrison's colours fly from a tall staff. The garrison's seat colour is the owner's paint (teal in the mission).
+// garrison's colours (the crest cloth) fly from a tall flagstaff on the north bastion behind the keep, over the keep's
+// crown from the game camera and out of the gun's reach. The garrison's seat colour is the owner's paint (teal in the mission).
 // `attack` (1.6 s): shot, recoil, smoke. Damage by stages (variants dmg1..dmg4 from 0.2, 0.4, 0.6, 0.8): soot licking
 // up the keep from its windows; a bastion's parapet breached with its rubble below and a shed afire; the keep's
 // windows dark, merlons shot away and fires in the yard (parts/concord_town.js ruin); the gate's doors blown in, the
@@ -17,38 +18,46 @@ import * as C from '../parts/concord.js';
 const PI = Math.PI, TAU = PI * 2;
 const clamp = (v, a = 0, b = 1) => Math.min(b, Math.max(a, v));
 const smooth = (k) => { k = clamp(k); return k * k * (3 - 2 * k); };
-const RO = 2.8, RI = 2.0, WH = 1.35, KR = 0.95, KH = 3.3;    // the star's points and re-entrants, wall height; the keep
+const RO = 2.8, RI = 2.0, WH = 1.35, KR = 0.95, KH = 3.3, RISE = 0.12;    // the star's points and re-entrants, wall height; the keep
+// the colours' flagstaff: on the rampart of the north bastion (the point at 25/16 pi), 2.05 from the keep's axis, its
+// foot on the rampart's turf, its top over the gun's highest reach; FN segments of cloth
+const FA = 25 / 16 * PI, FR = 2.05, FN = 4;
+const FLAG = { x: Math.cos(FA) * FR, z: Math.sin(FA) * FR, foot: WH - 0.05, pole: 5.0 - (WH - 0.05) };
 
 export const meta = {
   id: 'citadel', name: 'Bellwether Keep', kind: 'building', faction: 'neutral', class: 'building-huge', size: 6, radius: 2.85, height: 5.0,
   clips: { idle: { dur: 6, loop: true, fps: 10 }, attack: { dur: 1.6, loop: true, fps: 24, hit: 0 }, death: { dur: 2.2, loop: false, fps: 24 } },
   variants: C.DMG.slice(),
   aim: ['prudence'],
+  // (the lay swept clean of the merlons all round down to 11 degrees, see build's RISE; a mark closer in is shot from
+  // the muzzle at that lay)
+  pitchLim: [-0.19, 0.35],
   drivers: [{ bone: 'gun', channel: 'pitch', axis: [1, 0, 0], rate: -1 }],
   channels: ['aim', 'pitch'],
 };
 
 export function pose(P, clip, phase, o) {
   const B = P.B, t = (o && o.t) || 0;
-  for (let i = 0; i < 3; i++) B['col' + i].rotation.y = 0.2 * Math.sin(t * 2.5 - i) * (1 + i * 0.4);
+  // the colours wave in every clip, on the clock (as before), each segment a little behind the one nearer the staff
+  for (let k = 0; k < FN; k++) { const b = B['flag.flag' + k]; if (b) b.rotation.y = 0.22 * Math.sin(t * 2.5 - k * 0.9) * (k ? 1 : 0.5); }
   if (clip === 'attack') { const u = phase * 1.6, r = u < 0.04 ? u / 0.04 : u < 0.14 ? 1 : 1 - smooth((u - 0.14) / 0.6); B.barrel.position.z -= 0.25 * r; B.flash.scale.setScalar(u < 0.08 ? 1 - u / 0.08 : 1e-4); }
   else B.flash.scale.setScalar(1e-4);
-  if (clip === 'death') { const f = smooth(phase / 0.7); B.prudence.rotation.z = 0.45 * f; B.prudence.position.y -= 0.7 * f; B.gun.rotation.x = 0.35 * f; B.col0.rotation.x = 1.2 * smooth((phase - 0.2) / 0.6); }
+  if (clip === 'death') { const f = smooth(phase / 0.7); B.prudence.rotation.z = 0.45 * f; B.prudence.position.y -= 0.7 * f; B.gun.rotation.x = 0.35 * f; if (B['flag.flag0']) B['flag.flag0'].position.y -= FLAG.pole * 0.75 * smooth((phase - 0.2) / 0.6); }
 }
 
 export function build(K, { lod }) {
   const THREE = K.THREE, M = K.M, L0 = lod === 0, L2 = lod === 2, m = C.mats(K);
   const seg = (n, min = 4) => Math.max(min, Math.round(n * [1, 0.5, 0.28][lod]));
   const lime = M.stone({ color: 0xcfc6b0, rough: 0.9 }), limeD = M.stone({ color: 0xb4ab96, rough: 0.92 }), turf = M.custom({ name: 'turf', color: 0x5e7040, rough: 1, metal: 0 });
-  const paint = m.platePaint, cloth = M.cloth(), flash = M.glow(0xffc070, 3, { ao: 0 }), win = M.lamp(K.PAL.lamp, 0.05, 1.8);
+  const paint = m.platePaint, flash = M.glow(0xffc070, 3, { ao: 0 }), win = M.lamp(K.PAL.lamp, 0.05, 1.8);
   const gm = M.iron({ color: 0x4a4c50, metal: 0.7, rough: 0.45 });
   K.bone('base');
-  K.bone('prudence', { parent: 'base', pos: [0, KH + 0.12, 0] });
+  // (the gun platform turns on a drum RISE over the keep's top, and the merlons stand 0.06 lower: level with them, the
+  // barrel ran 6 cm into the merlons at any depression and swept through the old flagstaff on the keep; meta.pitchLim)
+  K.bone('prudence', { parent: 'base', pos: [0, KH + 0.12 + RISE, 0] });
   K.bone('gun', { parent: 'prudence', pos: [0, 0.42, 0.05] });
   K.bone('barrel', { parent: 'gun' });
   K.bone('flash', { parent: 'barrel', pos: [0, 0, 1.75] });
-  K.bone('col0', { parent: 'base', pos: [-0.62, KH + 1.75, -0.62] });
-  for (let i = 1; i < 3; i++) K.bone('col' + i, { parent: 'col' + (i - 1), pos: [0, 0, -0.24] });
   const Bs = C.part(K, 'base', {}, 'base');
   const add = (P, g, mat, t) => P.add(g, mat, { uv: false, ...t });
   const stone = (P, g, mat, t) => P.add(g, mat, { uv: 1.5, ...t });
@@ -98,7 +107,7 @@ export function build(K, { lod }) {
   const nm = L2 ? 0 : 16;
   for (let i = 0; i < nm; i++) {
     const a = i / nm * TAU, gone = i % 4 === 1 ? 'dmg3' : i % 4 === 3 ? 'dmg4' : undefined;
-    stone(Bs, C.cbox(K, 0.22, 0.22, 0.14, 0), lime, { pos: [Math.cos(a) * (KR + 0.13), KH + 0.33, Math.sin(a) * (KR + 0.13)], rot: [0, -a + PI / 2, 0], unless: gone });
+    stone(Bs, C.cbox(K, 0.22, 0.22, 0.14, 0), lime, { pos: [Math.cos(a) * (KR + 0.13), KH + 0.27, Math.sin(a) * (KR + 0.13)], rot: [0, -a + PI / 2, 0], unless: gone });
     if (gone) stone(Bs, C.cbox(K, 0.2, 0.07, 0.14, 0), limeD, { pos: [Math.cos(a) * (KR + 0.13), KH + 0.25, Math.sin(a) * (KR + 0.13)], rot: [0, -a + PI / 2 + 0.2, 0.15], variant: gone });
   }
   if (L0) for (let i = 0; i < 20; i++) { const a = (i + 0.5) / 20 * TAU; add(Bs, C.cbox(K, 0.08, 0.14, 0.1, 0), limeD, { pos: [Math.cos(a) * (KR + 0.06), KH - 0.32, Math.sin(a) * (KR + 0.06)], rot: [0, -a + PI / 2, 0] }); }
@@ -125,12 +134,22 @@ export function build(K, { lod }) {
   add(Gn, K.lathe([[0, -0.4], [0.13, -0.4], [0.13, 0.35], [0.11, 0.45], [0.09, 0.5], [0.085, 1.55], [0.11, 1.6], [0.11, 1.7], [0.07, 1.7]], seg(16, 6)), gm, { rot: [PI / 2, 0, 0] });
   if (!L2) { add(Gn, K.cyl(0.135, 0.135, 0.06, seg(16, 6), true), m.brass, { rot: [PI / 2, 0, 0], pos: [0, 0, -0.2] }); add(Gn, new THREE.TorusGeometry(0.1, 0.012, 4, seg(12, 6)), m.brass, { rot: [0, PI / 2, 0], pos: [0.16, 0, -0.32] }); }
   add(C.part(K, 'flash', {}, 'fl'), K.ball(0.16, 6, 4), flash, { scale: [1, 1, 1.8] });
-  // the colours on a tall staff on the gun platform
-  Bs.rod([-0.62, KH + 0.2, -0.62], [-0.62, KH + 1.8, -0.62], 0.028, m.wood, { seg: 5, unless: 'dmg4' });
-  Bs.rod([-0.62, KH + 0.2, -0.62], [-0.6, KH + 0.75, -0.6], 0.028, m.wood, { seg: 5, variant: 'dmg4' });
-  if (!L2) add(Bs, K.ball(0.045, 6, 4), m.brass, { pos: [-0.62, KH + 1.82, -0.62], unless: 'dmg4' });
-  for (let i = 0; i < 3; i++) add(C.part(K, 'col' + i, {}, 'c' + i), C.cbox(K, 0.006, 0.5, 0.24, 0), cloth, { pos: [0, -0.25, -0.12], unless: 'dmg4' });
-  if (!L2) add(Bs, C.cbox(K, 0.5, 0.01, 0.3, 0), cloth, { pos: [-0.35, KH + 0.24, -0.5], rot: [0, 0.6, 0], variant: 'dmg4' });
+  add(Bs, K.cyl(0.6, 0.64, RISE + 0.04, seg(24, 8)), gm, { pos: [0, KH + 0.12 + RISE / 2 - 0.02, 0] });
+  // the colours: the crest cloth on a tall flagstaff on the rampart of the north bastion, behind the keep. A staff
+  // anywhere on the keep's top stood in the gun's sweep (the barrel reaches 1.86 from the keep's axis at every bearing,
+  // from 11 degrees down to 20 up, so nothing fixed can rise through the keep's battlements), and one on the turning
+  // platform swung round with the gun; here it is 2.0 out, clear of the muzzle all round, and tall enough (its top
+  // at FLAG.top, over the gun's highest reach) to fly over the keep's crown from the game camera. The flag streams
+  // outward, away from the keep. Shot down at the fourth stage: a stump, the colours fallen on the rampart.
+  { const { x, z, pole, foot } = FLAG, out = Math.atan2(-z, x);   // (the flag's +x turned to point away from the keep)
+    C.banner(K, 'base', { kind: 'flag', pole, w: 0.8, h: 0.52, segments: FN, pos: [x, foot, z], rot: [0, out, 0], unless: 'dmg4', name: 'flag' });
+    Bs.rod([x, foot - 0.02, z], [x, foot + pole, z], 0.024, m.wood, { seg: seg(8, 5), r2: 0.038, unless: 'dmg4' });
+    if (!L2) add(Bs, K.ball(0.045, 6, 4), m.brass, { pos: [x, foot + pole + 0.02, z], unless: 'dmg4' });
+    // its foot: a stone block on the rampart, and two iron stays out to either side along the rampart
+    stone(Bs, C.cbox(K, 0.2, 0.14, 0.2, 0), limeD, { pos: [x, foot + 0.05, z], rot: [0, out, 0] });
+    if (!L2) for (const sd of [1, -1]) Bs.rod([x, foot + 0.9, z], [x + sd * z / FR * 0.42, foot + 0.01, z - sd * x / FR * 0.42], 0.008, m.dark, { seg: 3, unless: 'dmg4' });
+    Bs.rod([x, foot - 0.02, z], [x + 0.03, foot + 0.55, z + 0.02], 0.038, m.wood, { seg: 5, variant: 'dmg4' });
+    if (!L2) { const g = new THREE.PlaneGeometry(0.62, 0.4); g.rotateX(-PI / 2); add(Bs, g, C.bannerCloth(K, 'flag', 0.8 / 0.52), { pos: [x * 0.9 + 0.15, foot + 0.02, z * 0.9], rot: [0.05, out + 0.5, 0], side: 'double', variant: 'dmg4' }); } }
   K.light({ bone: 'flash', color: 0xffc070, size: 1.6, when: 'shot' });
   K.light({ bone: 'base', pos: [0, 1.0, gz + 0.45], color: K.PAL.lamp, size: 0.7, day: 0, night: 0.9, label: 'gate lanterns' });
   K.light({ bone: 'base', pos: [0, 2.0, 0], color: K.PAL.lamp, size: 1.4, day: 0, night: 0.5, label: 'keep windows', unless: 'dmg3' });

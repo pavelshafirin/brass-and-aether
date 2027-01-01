@@ -14,6 +14,10 @@
 //   node dev/env3d.js giants [--views menu,game,lods] [--light dusk] [--theme autumn]
 //        the Court's elders beside a Heart Grove and Riflemen (view3d/env/giants.html), with triangles per LOD
 //   node dev/env3d.js all       everything above for every theme
+//   node dev/env3d.js --check   no browser: whether view3d/env/baked/manifest.json is current, the version the game
+//        works out from its sources (view3d/env/prepare.js version(): tex.js, trees.js, common.js) and every file it
+//        lists present; exits 1 naming what is stale (a stale manifest makes every first visit paint and bake every
+//        prop texture and impostor in its workers instead of loading the files: unseen for four days in December)
 // Common options: --base http://localhost:8328/ (a server in the repository root) --port 9515 (ffx) --out dir
 // Prints a table of triangles per variant and LOD, and any page error.
 "use strict";
@@ -21,6 +25,37 @@ const path = require("path"), fs = require("fs");
 const { launch } = require(path.join(__dirname, "ffx.js"));
 const a = process.argv.slice(2), mode = a[0] && !a[0].startsWith("--") ? a[0] : "sheets", o = {};
 for (let i = 0; i < a.length; i++) if (a[i].startsWith("--")) { const v = a[i + 1]; if (v === undefined || v.startsWith("--")) o[a[i].slice(2)] = true; else { o[a[i].slice(2)] = v; i++; } }
+if (o.check || mode === "check") {
+  // (the same hash as prepare.js version(): FNV-1a over the UTF-16 code units of each source's text, in this order)
+  const env = path.join(__dirname, "../view3d/env"), SRC = ["tex.js", "trees.js", "common.js"];
+  let h = 0x811c9dc5;
+  for (const f of SRC) { const t = fs.readFileSync(path.join(env, f), "utf8"); for (let i = 0; i < t.length; i++) { h ^= t.charCodeAt(i); h = Math.imul(h, 16777619); } }
+  const want = (h >>> 0).toString(36), mf = path.join(env, "baked/manifest.json");
+  let man = null; try { man = JSON.parse(fs.readFileSync(mf, "utf8")); } catch (e) { /* */ }
+  const bad = [];
+  if (!man) bad.push("no manifest: view3d/env/baked/manifest.json missing or unreadable");
+  else {
+    if (man.version !== want) {
+      // (which sources changed since the manifest was last written, by git, when it can tell)
+      let why = "";
+      try {
+        const { execSync } = require("child_process"), git = (c) => execSync("git " + c, { cwd: env, stdio: ["ignore", "pipe", "ignore"] }).toString().trim();
+        const at = git("log -1 --format=%H -- baked/manifest.json");
+        const ch = SRC.filter((f) => git("diff --name-only " + at + " -- " + f) || git("status --porcelain -- " + f));
+        why = ch.length ? "; changed since the manifest was written (" + git("log -1 --format=%h -- baked/manifest.json") + "): " + ch.join(", ") : "";
+      } catch (e) { /* not a git checkout */ }
+      bad.push("manifest version " + man.version + ", sources " + want + why);
+    }
+    const files = new Set();
+    for (const v of Object.values(man.tex || {})) for (const f of JSON.stringify(v).match(/[\w.-]+\.(?:jpg|png|webp|bin)/g) || []) files.add(f);
+    const miss = [...files].filter((f) => !fs.existsSync(path.join(env, "baked", f)));
+    if (miss.length) bad.push(miss.length + " listed files missing: " + miss.slice(0, 8).join(", ") + (miss.length > 8 ? " ..." : ""));
+    if (!bad.length) console.log("env baked: fresh (version " + want + ", " + Object.keys(man.tex || {}).length + " textures, " + files.size + " files)");
+  }
+  for (const b of bad) console.log("stale env baked: " + b);
+  if (bad.length) console.log("  (regenerate: node dev/env3d.js prebake --base <server> --port <ffx>)");
+  process.exit(bad.length ? 1 : 0);
+}
 const base = o.base || "http://localhost:8328/", out = o.out || path.join(process.cwd(), "env3d-out");
 const THEMES = (o.themes || "temperate,autumn,snow,desert,volcanic").split(",");
 fs.mkdirSync(out, { recursive: true });

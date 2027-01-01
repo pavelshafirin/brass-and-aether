@@ -1,23 +1,22 @@
 // (The motion meta here, IC, stride, speed, gaits and the rig's clips in meta.clips and CLIP, is the infantry motion author's: humanoid.js infantryClips.)
 // The Stormcaller of the Verdant Court (view3d/roster/court.md): the area caster, storms in pulses. Read from the game
-// camera: a tall, heavy, broad-shouldered bearded man in a dark weathered mantle that the wind keeps pulling at, a capelet of the owner's colour
-// over his shoulders, a stag's antlers on a hide cap, and the lightning-scarred bough held as the storm's focus (the
+// camera: a tall, heavy, broad-shouldered bearded man wrapped in one great dark mantle that the wind keeps pulling at, its yoke
+// and borders in the owner's colour, a stag's antlers on a hide cap, and the lightning-scarred bough held as the storm's focus (the
 // only light he carries, a violet glow in its fork).
 //
 // The body: one painted skin (view3d/parts/skin_figure.js on the male base, dressed by skin_court.js), the rig's
 // caster preset with the 'storm' set (heavier and broader than the Oracle). Painted on it: the face with pointed ears
 // (in the skin), long near-black hair (its mass standing off the skull in the skin), a robe of slate wool from the throat (laced) to the ankles with long sleeves, a
-// belt and a sash of dark hide. Added here: the robe's long skirt on the rig's skirt bones (the legs move under it),
-// the long storm mantle of near-black wool, frayed and ragged at its hem, the capelet in the owner's worn wool
-// (skin_court.js wornDye), the hair falling behind to the shoulders and the hide band binding it that the antlers
+// belt and a sash of dark hide. Added here: the great mantle of near-black wool from the shoulders to the middle of the
+// shins all round him, its yoke, front edges and hem in the owner's worn wool (skin_court.js wornDye), the hair falling behind to the shoulders and the hide band binding it that the antlers
 // spring from (skin_court.js hairFall, headBand), the antlers with their hawk feathers, the pouches, the scarred staff with a pale stone in its
-// fork (court_hunt.js). The cloth is swung harder than the other Court figures': wind at a stand, whipping as he calls.
+// fork (court_hunt.js). The mantle hangs on the rig's cloak chains, back and fronts (humanoid.js cloth, frontCloak),
+// and whips behind him as he calls.
 //   viewer.html?m=stormcaller          opts={"outline":1}: flat black (DESIGN.md L1)
 import * as H from '../anim/humanoid.js';
 import * as SF from '../parts/skin_figure.js';
 import * as SC from '../parts/skin_court.js';
 import * as SD from '../parts/skin_dress.js';
-import * as BODY from '../parts/body.js';
 import * as C from '../parts/court.js';
 import * as W from '../parts/court_war.js';
 
@@ -57,20 +56,25 @@ export function build(K, { lod, options = {} }) {
   if (!outline) SC.faces(K, FG, lod, DR);
   const F = SF.context(K, FG, KIND); F.huntCloth = [];
   const HM = C.huntMats(K), team = SC.wornDye(K), d = F.d, Hh = F.H, belt = d.hipY + 0.03 * Hh;
-  // the robe's skirt from the hips to the ankles, on the skirt bones, its wool the painted robe's
-  // (30 Dec: falling nearly straight, a man's long robe; flared, its bell over a narrow waist read as a gown)
-  BODY.skirt(F, { mat: HM.wool(0x40444a), len: 0.47, flare: 0.035 });
-  // the storm mantle: near-black wool from the shoulders to the calves, frayed at the hem, lined in a dark weathered
-  // grey; over it the capelet in the owner's worn wool, round the shoulders and down to the shoulder blades
-  const storm = HM.wool(0x26292e);
-  if (options.cape !== 'none') C.hunterCape(F, { len: 0.58, span: 70, armOut: -0.04, off: 0.006, hug: 0.012, rag: 0.06, spread: 0.26, drop: 0.06, cols: 8, zones: [{ u0: -1, u1: 1, t0: 0, t1: 1, mat: storm }], lining: HM.wool(0x34363a), seed: 17 });
-  // (the capelet just outside the mantle over the shoulders and falling in with it against the arms, rounded by its
-  //  columns, its hem waved by a few broad folds: on eight columns, standing off the shoulders, it read as a red box
-  //  from the side)
-  // ([archer8] 30 Dec, the owner: "the cape is still on the sides of their shoulders": closed round the base of the neck at
-  // the throat and parting below it, court_hunt.js hunterCape's vee, so it lies over the tops of the shoulders)
-  // ([archer10] hug 0.011, was 0.008: a little off the skin, so the raised arms of the casts do not come through it)
-  if (options.cape !== 'none') C.hunterCape(F, { len: 0.19, span: 180, vee: 0.5, off: 0.002, hug: 0.011, armOut: -0.01, armFollow: 0.8, rag: 0.03, spread: 0, curve: 0.3, hang: 0.55, cleanFront: true, cols: 12, rows: [[0, 0.15, 0.45, 0.75, 1], [0, 0.5, 1]], folds: 4, foldAmp: 0.006, zones: [{ u0: -1, u1: 1, t0: 0, t1: 1, mat: team }], lining: HM.wool(0x3a3430), seed: 19, label: 'capelet' });
+  // ([storm1] 31 Dec, the owner: "stormcaller cape and skirt does not look good. lets make it more a large mantle all
+  // around him": the robe's skirt, the back-only storm mantle and the capelet over it, three pieces that read as
+  // unrelated, are gone.) One great mantle of heavy wool instead: laid on the shoulders and closed at the throat, it
+  // wraps him front, sides and back to the middle of the shins, fuller at the hem, in deep soft folds; open down the
+  // front (court_hunt.js hunterCape's open: a cope's fronts), its edges lying over the forearms and lifted with them, so
+  // the staff comes out between them. The owner's colour in big shapes from above: the yoke over the shoulders, and a
+  // band down both front edges and round the hem; the lining a dark shade of it, showing where the fronts part.
+  // Cloth: the back on the rig's cloak chains (humanoid.js cloth(): it hangs, streams and gives way to his legs and the
+  // ground), the sides and fronts below the hips on the skirt bones over his thighs, the cloth over the arms with them.
+  const storm = HM.wool(0x26292e), lining = SC.wornDye(K, { shade: 0.5 });
+  const body = storm, ty = 0.17, te = 0.955, th = 0.94;
+  const zones = lod === 2 ? [{ u0: -1, u1: 1, t0: 0, t1: ty, mat: team }, { u0: -1, u1: 1, t0: ty, t1: 1, mat: body }]
+    : [{ u0: -1, u1: 1, t0: 0, t1: ty, mat: team }, { u0: -1, u1: -te, t0: ty, t1: 1, mat: team }, { u0: te, u1: 1, t0: ty, t1: 1, mat: team },
+      ...(lod === 0 ? [{ u0: -te, u1: te, t0: ty, t1: th, mat: body }, { u0: -te, u1: te, t0: th, t1: 1, mat: team }] : [{ u0: -te, u1: te, t0: ty, t1: 1, mat: body }])];
+  if (options.cape !== 'none') C.hunterCape(F, { len: 0.66, span: 180, vee: 0, open: (t) => 0.03 + 0.25 * Math.min(1, Math.max(0, (t - 0.07) / 0.35)) ** 1.2,
+    off: 0.006, hug: 0.012, armOut: 0.065, hang: 0.1, spread: 0.28, frontOut: 0.09, drop: 0.1, rag: 0.012, cleanFront: true, curve: 0.16, folds: 9, foldAmp: 0.024,
+    colsL: [33, 12, 8], rows: [[0, 0.05, 0.12, 0.2, 0.3, 0.42, 0.55, 0.69, 0.84, 1], [0, ty, 0.5, 1]], hemRoll: false,
+    fronts: [0.9, 2.5], frontTop: 0.1, armFollow: 0.6, armFall: 0.12, armBack: 0.35, trunk: 1,
+    zones, lining, seed: 17 });
   // his long dark hair falling behind to the shoulders, bound with the band the antlers spring from
   SC.hairFall(K, FG, lod, DR);
   SC.headBand(K, FG, lod);
@@ -121,21 +125,6 @@ export function pose(P, clip, phase, o) {
     const r = out[n]; B.quaternion.set(r.q[0], r.q[1], r.q[2], r.q[3]);
     B.position.set(B.userData.p0.x + r.t[0], B.userData.p0.y + r.t[1], B.userData.p0.z + r.t[2]);
   }
-  SD.skirtSwing(P, H, CLIP[clip] || 'idle:0', phase, P0);
   const cloth = ((o && o.data) || P.data || {}).cloth;
   SC.swingCloth(P, clip, phase, cloth, out);
-  // the wind in his cloth: at a stand the mantle hangs close and stirs in gusts; as he calls the storm (0.3 to 1.5 s of
-  // the 3 s cast) it whips out behind him, then drops back as the strikes fall
-  const w = phase * 2 * Math.PI, name = (CLIP[clip] || 'idle').split(':')[0];
-  for (const n of cloth || []) {
-    const B = P.B[n]; if (!B || out[n]) continue;
-    const two = /2$/.test(n), sd = /_L/.test(n) ? 1 : -1;
-    if (name === 'idle' || name === 'ready') {
-      const g = 0.5 + 0.5 * Math.sin(w * 3 + 0.7) * Math.sin(w * 2);
-      B.rotation.set(0.02 + 0.08 * g + 0.03 * Math.sin(w * 7 + (two ? 1.1 : 0)), 0, sd * 0.03 * g);
-    } else if (name === 'attack' || name === 'cast_call') {
-      const t = phase * 3, k = Math.max(0, Math.min(1, (t - 0.3) / 0.3)) * Math.max(0, Math.min(1, (1.7 - t) / 0.3));
-      B.rotation.set(0.1 + k * ((two ? 0.4 : 0.6) + 0.14 * Math.sin(t * 19 + (two ? 1.3 : 0))), 0, sd * (0.04 + k * 0.12 * Math.sin(t * 13 + 0.4)));
-    }
-  }
 }

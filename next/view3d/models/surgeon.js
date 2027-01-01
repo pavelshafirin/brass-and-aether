@@ -280,6 +280,26 @@ function frontClear(P) {
   const test = (q) => down.clone().applyQuaternion(qw.clone().invert()).applyQuaternion(q).applyQuaternion(qw).dot(fwd);
   B.quaternion.multiply(test(q1) > test(q2) ? q1 : q2);
 }
+// [fig16] The hem kept above the ground: kneeling on both knees to tend, she sits low and the panels hanging from her
+// hips reached below the ground. A panel whose hem (at the standing hem's distance from its root) would go under is
+// turned up about the axis across its fall until the hem just clears the ground, as a skirt spreads where it meets it.
+function hemFloor(P) {
+  const T = T3; if (!T) return;
+  const py = new T.Vector3().setFromMatrixPosition(P.world('pelvis')).y, rest = P0.dim.hipY * 0.985;
+  for (const n of ['skirt_F', 'skirt_B', 'skirt_L', 'skirt_R']) {
+    const B = P.B[n]; if (!B) continue;
+    const W = P.world(n), o = new T.Vector3().setFromMatrixPosition(W), down = new T.Vector3().setFromMatrixColumn(W, 1).normalize().negate();
+    const len = Math.max(0.05, o.y - py + rest - HEM), want = (0.006 - o.y) / len;
+    if (o.y + down.y * len >= 0.006 || want <= -0.999) continue;
+    // the turn that brings the down axis's height from down.y to want, about the horizontal axis across its fall
+    const flat = new T.Vector3(down.x, 0, down.z); if (flat.lengthSq() < 1e-8) flat.set(0, 0, 1); flat.normalize();
+    const ax = new T.Vector3(0, 1, 0).cross(flat).normalize(), d = Math.acos(Math.max(-1, Math.min(1, -down.y))) - Math.acos(Math.max(-1, Math.min(1, -want)));
+    const qw = new T.Quaternion().setFromRotationMatrix(W), axL = ax.clone().applyQuaternion(qw.clone().invert());
+    const q1 = new T.Quaternion().setFromAxisAngle(axL, d), q2 = new T.Quaternion().setFromAxisAngle(axL, -d);
+    const lift = (q) => down.clone().applyQuaternion(qw.clone().invert()).applyQuaternion(q).applyQuaternion(qw).y;
+    B.quaternion.multiply(lift(q1) > lift(q2) ? q1 : q2);
+  }
+}
 let T3 = null;
 
 export function pose(P, clip, phase) {
@@ -292,7 +312,7 @@ export function pose(P, clip, phase) {
   }
   // (the front panel kept close to the thighs: with the usual lag the leg swinging forward came through the apron)
   SD.skirtSwing(P, H, rc, phase, P0, { lag: 0.03, gain: 1.45 });
-  frontClear(P);
+  frontClear(P); hemFloor(P);
   // the bulb squeezed flat on the rig's pump (events().bulb, 0..1)
   const b = P.B.bulb;
   if (b) { const k = H.events(rc, phase, P0).bulb || 0; b.scale.set(1 + 0.25 * k, 1 - 0.45 * k, 1); }

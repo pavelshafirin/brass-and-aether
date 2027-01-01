@@ -462,7 +462,61 @@ export function makeFx(stage, opts = {}) {
     }
     return best ? best.id : null;
   }
+  // A shot that flies in the simulation (data projSpeed: shells, rockets, the Glimmerwing's cast) is drawn flying for the simulation's own time: fire there sends it off max(0.15, distance / speed) s ahead
+  // and update_projectiles counts that down a tick at a time from the tick it left, so its damage lands k - 1 ticks
+  // after the shot, k the ticks the count takes to pass zero. (Each effect used to keep its own speed: the
+  // Glimmerwing's cloud reached its mark up to 0.4 s after the bite, an arrow 0.4 s after the wound.)
+  const SIM_DT = 1 / 30, PSPEED = DATA.projSpeed || {};
+  // (floor: the shortest flight; the Colossus's siege mortars, SiegeDirector.lob_shell, take 0.5 s, every other 0.15)
+  function simFlight(w, ev, floor = 0.15) {
+    const sp = PSPEED[w]; if (!sp) return 0;
+    let tt = Math.max(floor, Math.hypot(ev[5] - ev[3], ev[6] - ev[4]) / (sp * PX)), k = 0;
+    do { tt -= SIM_DT; k++; } while (tt > 0);
+    return (k - 1) * SIM_DT;
+  }
+  // Arrows, the Bog Spitter's venom and the Quillspire's spores deal their damage in the simulation at the release (a
+  // flight there would change who beats whom), so they are drawn as a quick streak that reaches the target as drawn
+  // a moment later: about 33 tiles a second and never more than 0.15 s, so the health bar never drops much before the
+  // arrow or the gob is seen to strike (drawn at 8-11 tiles a second they struck 0.3-0.45 s after the wound).
+  const QUICK_SPEED = 33, QUICK_MAX = 0.15;
+  const quickFlight = (d) => Math.max(0.03, Math.min(QUICK_MAX, d / QUICK_SPEED));
+  // Its landing is the simulation's 'boom' at that tick, which names the weapon: the flight drawn from the shot leaves
+  // its impact here (expectLanding), and the boom plays it where the shot really came down (a homing one on its target
+  // as it stands then) and then, in place of the plain blast every landing used to add (a fireball under the
+  // Glimmerwing's cast, a second blast beside a shell's own). The boom closest to the time the flight was drawn to
+  // end takes it.
+  const flights = [];
+  function expectLanding(w, tLand, x, z, tid, land) { if (flights.length > 300) flights.shift(); flights.push({ w, tLand, x, z, tid, land }); }
+  function landingOf(w, X, Z) {
+    let bi = -1, bs = 1e9;
+    for (let i = flights.length - 1; i >= 0; i--) {
+      const f = flights[i]; if (now - f.tLand > 3) { flights.splice(i, 1); continue; }
+      if (f.w !== w) continue;
+      const e = f.tid != null ? ent(f.tid) : null;
+      if (Math.hypot(f.x - X, f.z - Z) > 3 && !(e && Math.hypot(e.x - X, e.z - Z) < 3)) continue;
+      const sc = Math.abs(f.tLand - now); if (sc < bs) { bs = sc; bi = i; }
+    }
+    return bi < 0 ? null : flights.splice(bi, 1)[0];
+  }
+  // where a shot lands on what stands there: its height on the body (a homing shot's target by id)
+  const landY = (X, Z, tid) => targetOf(X, Z, tid).y;
+  // the Glimmerwing's cast biting where it landed: a soft pale flash and a ring of light, no burst (a fiery bloom here
+  // read as an explosion), and the cloud settled over the target, haze and motes hanging there and drifting up for
+  // about a second and a half after the bite
+  function glimmerBite(X, Y, Z) {
+    const nk = shared.uNight.value, dk = 1 - nk, gy = H(X, Z), cw = lin(0xe0ffe8, 3 + 2 * dk), ms = 1 + 0.35 * dk, t = now;
+    flash(X, Y + 0.1, Z, 0.6, lin(0xe0fff0, 3), t, 0.1);
+    pool(X, Z, 2, lin(0x90e8c8, 0.8), 0.5, t, gy);
+    P.emit(PR.ringGlow, X, gy + 0.04, Z, 0, 0, 0, t, 1, { s0: 0.4, s1: 2, c0: lin(0xc8ffe0, 1.2), life: 0.5 });
+    for (let i = 0; i < 2; i++) P.emit(PR.haze, X + (rnd() - 0.5) * 0.4, Y - 0.1, Z + (rnd() - 0.5) * 0.4, 0, 0.15, 0, t + i * 0.1, 1, { life: 1.5, drag: 0, g: 0, c0: lin(0xb4f0d4, 1.2), add: 0.5 - 0.25 * dk, a: 0.3 + 0.2 * dk, s0: 1.1, s1: 1.6, fin: 0.1, fout: 0.4 });
+    for (let i = 0, k = n(20); i < k; i++) { const a = rnd() * TAU, r0 = rr(0.1, 0.6); P.emit(PR.mote, X + Math.cos(a) * r0, Y + rr(-0.3, 0.3), Z + Math.sin(a) * r0, -Math.sin(a) * 0.2, rr(0.05, 0.25), Math.cos(a) * 0.2, t + rnd() * 0.3, rr(1.6, 2.4) * ms, { c0: rnd() < 0.6 ? cw : lin(0xffffff, 4 + 2 * dk), life: rr(1.2, 1.8), g: 0 }); }
+  }
+  // the dev tools' record of when each drawn shot lands (globalThis.FX_TRACE, an array a test puts there):
+  // ['fly', weapon, attacker, target, the effects' clock at the shot, drawn flight in s], for the first round of a shot
+  let flyEv = null;
+  function traceFly(T) { const tr = globalThis.FX_TRACE; if (tr && flyEv) { tr.push(['fly', flyEv[2], flyEv[1], flyEv[7] ?? null, now, T]); flyEv = null; } }
   function shotBody(ev, aid, w, x1, z1, x2, z2, tid, sh, ang, ca, sa) {
+    flyEv = ev;
     if (tid == null) tid = aimedAt(x2, z2, aid);
     // (a marksman's shot ends on its target as drawn now: the sim's event carries where the target stood when the shot
     // was decided, and a walking target had moved on, so the white tracer ended in the empty ground beside it)
@@ -479,7 +533,8 @@ export function makeFx(stage, opts = {}) {
         // to 45 tiles a second to be seen, read as a shell, and twenty of them as a light show)
         muzzleFlash(m, w, ang);
         for (let i = 0, k = n(2); i < k; i++) P.emit(PR.smokeLight, m[0] + ca * 0.08, m[1], m[2] + sa * 0.08, ca * rr(0.6, 1.4), rr(0, 0.25), sa * rr(0.6, 1.4), t + i * 0.03, 0.3, { gy: H(m[0], m[2]), a: 0.5, life: rr(0.8, 1.3) });
-        const T = Math.max(0.06, d3 / 65), v = toward(d3 / T);   // (65 tiles a second: see PR.bullet)
+        const T = Math.max(0.05, d3 / 90), v = toward(d3 / T);   // (90 tiles a second, see PR.bullet: the damage is dealt as it leaves, so at 65 the round reached its mark 80 ms after the wound at full range)
+        traceFly(T);
         emitS(PR.bullet, m[0], m[1], m[2], v[0], v[1], v[2], t, 1, { life: T });
         impact(hit[0], hit[1], hit[2], tg.mat, 0.1, t + T);
         // the reload (1.3 s): a wisp curling from the barrel while the bolt is worked, the spent case thrown out
@@ -497,7 +552,8 @@ export function makeFx(stage, opts = {}) {
           for (let k = 0; k < 3; k++) {
             const tk = t + k * 0.07, hx = hit[0] + (rnd() - 0.5) * 0.9, hy = hit[1] + rr(-0.2, 0.5), hz = hit[2] + (rnd() - 0.5) * 0.9;
             muzzleFlash(m, w, ang, tk);
-            const T = Math.max(0.08, Math.hypot(hx - m[0], hy - m[1], hz - m[2]) / 30);
+            const T = Math.max(0.06, Math.hypot(hx - m[0], hy - m[1], hz - m[2]) / 80);      // (at 30 the burst came a quarter second after the hit)
+            traceFly(T);
             emitS(PR.tracer, m[0], m[1], m[2], (hx - m[0]) / T, (hy - m[1]) / T, (hz - m[2]) / T, tk, 1, { life: T });
             flakBurst(hx, hy, hz, tk + T, 1);
           }
@@ -509,7 +565,8 @@ export function makeFx(stage, opts = {}) {
           const hx = hit[0] + (rnd() - 0.5) * j, hy = hit[1] + (rnd() - 0.5) * j * 0.6, hz = hit[2] + (rnd() - 0.5) * j;
           muzzleFlash(m, w, ang, tk);
           // (rounds as thin quick streaks, a little warmer than a rifle's: a gun's tracer belt)
-          const T = Math.max(0.06, Math.hypot(hx - m[0], hy - m[1], hz - m[2]) / 60), vx = (hx - m[0]) / T, vy = (hy - m[1]) / T, vz = (hz - m[2]) / T;
+          const T = Math.max(0.05, Math.hypot(hx - m[0], hy - m[1], hz - m[2]) / 100), vx = (hx - m[0]) / T, vy = (hy - m[1]) / T, vz = (hz - m[2]) / T;
+          traceFly(T);
           emitS(PR.bullet, m[0], m[1], m[2], vx, vy, vz, tk, 1.2, { life: T, c0: lin(0xffd8a0, 2.6) });
           if (rnd() < 0.6 * Q.mult) P.emit(PR.casing, m[0] - ca * 0.15, m[1] - 0.05, m[2] - sa * 0.15, sideX * rr(1.2, 2) - ca * 0.5, rr(1.5, 2.5), sideZ * rr(1.2, 2) - sa * 0.5, tk, 0.8, { gy: H(m[0], m[2]) });
           impact(hx, hy, hz, tg.mat, 0.1, tk + T);
@@ -522,7 +579,8 @@ export function makeFx(stage, opts = {}) {
           for (let k = 0; k < 2; k++) {
             const tk = t + k * 0.1, m2 = muzReal && k ? ctx.muzzle(sh.id, w, hit[0], hit[2]) || m : m, hx = hit[0] + (rnd() - 0.5) * 1.1, hy = hit[1] + rr(-0.2, 0.6), hz = hit[2] + (rnd() - 0.5) * 1.1;
             muzzleFlash(m2, w, ang, tk);
-            const T = Math.max(0.1, Math.hypot(hx - m2[0], hy - m2[1], hz - m2[2]) / 26);
+            const T = Math.max(0.06, Math.hypot(hx - m2[0], hy - m2[1], hz - m2[2]) / 80);
+            traceFly(T);
             emitS(PR.tracer, m2[0], m2[1], m2[2], (hx - m2[0]) / T, (hy - m2[1]) / T, (hz - m2[2]) / T, tk, 1.2, { life: T, c0: lin(0xffb060, 9) });
             flakBurst(hx, hy, hz, tk + T, 1.4);
           }
@@ -534,7 +592,8 @@ export function makeFx(stage, opts = {}) {
           muzzleFlash(m2, w, ang, tk);
           // (a light cannon: a thicker, warmer streak than a rifle's and a small bright burst where it lands, still well
           // short of a tank shell)
-          const T = Math.max(0.05, Math.hypot(hit[0] - m2[0], hit[2] - m2[2]) / 70), v = [(hit[0] - m2[0]) / T, (hit[1] - m2[1]) / T, (hit[2] - m2[2]) / T];
+          const T = Math.max(0.05, Math.hypot(hit[0] - m2[0], hit[2] - m2[2]) / 95), v = [(hit[0] - m2[0]) / T, (hit[1] - m2[1]) / T, (hit[2] - m2[2]) / T];
+          traceFly(T);
           emitS(PR.bullet, m2[0], m2[1], m2[2], v[0], v[1], v[2], tk, 2, { life: T, c0: lin(0xffc890, 3.5), streak: 0.012 });
           P.emit(PR.casing, m2[0] - ca * 0.2, m2[1], m2[2] - sa * 0.2, sideX * (k ? 2 : -2), 2.2, sideZ * (k ? 2 : -2), tk, 1.3, { gy: H(m2[0], m2[2]) });
           const hx = hit[0] + (rnd() - 0.5) * 0.15, hz = hit[2] + (rnd() - 0.5) * 0.15;
@@ -547,7 +606,7 @@ export function makeFx(stage, opts = {}) {
       }
       case 'broadside': case 'cannon': {
         // (the Colossus's main gun is the Great Bombard; its broadside guns, a module, fire ordinary cannon shells)
-        if (w === 'cannon' && sh && sh.kind === 'colossus') { bombard(sh, m, hit, ang, t); break; }
+        if (w === 'cannon' && sh && sh.kind === 'colossus') { bombard(sh, m, hit, ang, t, simFlight('cannon', ev)); break; }
         muzzleFlash(m, w, ang);
         // the Landship's main gun rocks the ground under its bow: the blast's shock, no stones
         if (sh && sh.kind === 'landship') groundShock(m[0] + ca * 0.5, m[2] + sa * 0.5, 1.6, t, ang, 0.7, false);
@@ -555,14 +614,17 @@ export function makeFx(stage, opts = {}) {
         for (let i = 0, k = n(6); i < k; i++) { const sp = rr(2, 5), spr = (rnd() - 0.5) * 0.8; P.emit(PR.smokeLight, m[0], m[1], m[2], Math.cos(ang + spr) * sp, rr(0, 0.6), Math.sin(ang + spr) * sp, t + rnd() * 0.04, rr(0.6, 1), { drag: 3.5, gy: H(m[0], m[2]) }); }
         const gyM = H(m[0], m[2]);
         if (m[1] - gyM < 1.6) for (let i = 0, k = n(3); i < k; i++) { const [fx, fz] = flat(); P.emit(PR.dust, m[0] + ca * 0.4, gyM + 0.1, m[2] + sa * 0.4, fx * 1.5 + ca, 0.2, fz * 1.5 + sa, t, 0.6, { gy: gyM, a: 0.5 }); }
-        const T = Math.max(0.15, d3 / 18), L = lob(m, hit, T, d * 0.04);
+        const T = simFlight('cannon', ev), L = lob(m, hit, T, d * 0.04);
+        traceFly(T);
         P.emit(PR.hot, m[0], m[1], m[2], L.v[0], L.v[1], L.v[2], t, 0.8, { life: T, g: L.g });
         emitS(PR.tracer, m[0], m[1], m[2], L.v[0], L.v[1], L.v[2], t, 1.5, { life: T, g: L.g, c0: lin(0xffa040, 5), streak: 0.03 });
         trailAlong(PR.trail, L.at, T, 0.03, t, 0.5, { a: 0.5, life: 0.7 });
         const sp = w === 'broadside' ? 0.7 : (unitData(sh && sh.kind) || bldData(sh && sh.kind) || {}).splash;
         // (a tank shell's blast at the game camera: 0.6 to 1.1 tiles by the gun's splash; at 0.35-0.5 it was a spark)
-        explosion(hit[0], hit[1], hit[2], Math.max(0.6, (sp || 0.5) * 0.9), { delay: T, crater: (sp || 0) >= 1, mat: tg.mat === 'metal' ? 'metal' : undefined });
-        if (tg.mat) impact(hit[0], hit[1], hit[2], tg.mat, 0.8, t + T);
+        // (the blast where the shell lands, when it lands: the boom, expectLanding)
+        expectLanding('cannon', t + T, x2, z2, tid, (X, Z) => { const tg1 = targetOf(X, Z, tid), Y = tg1.y;
+          explosion(X, Y, Z, Math.max(0.6, (sp || 0.5) * 0.9), { crater: (sp || 0) >= 1, mat: tg1.mat === 'metal' ? 'metal' : undefined });
+          if (tg1.mat) impact(X, Y, Z, tg1.mat, 0.8, now); });
         break;
       }
       case 'mortar': case 'grenade': {
@@ -572,7 +634,8 @@ export function makeFx(stage, opts = {}) {
         // whistle's arc, seen from above as a line that lingers), a ring closing on the spot it falls toward
         for (let i = 0, k = n(big ? 7 : 2); i < k; i++) P.emit(PR.smokeLight, m[0], m[1], m[2], ca * rr(0, 0.8) + (rnd() - 0.5) * 0.8, rr(2, 4.5), sa * rr(0, 0.8) + (rnd() - 0.5) * 0.8, t + rnd() * 0.05, big ? rr(0.8, 1.2) : 0.5, { drag: 2.5 });
         if (big) { const gyM = H(m[0], m[2]); for (let i = 0, k = n(5); i < k; i++) { const [fx, fz] = flat(); P.emit(PR.dust, m[0] + fx * 0.3, gyM + 0.08, m[2] + fz * 0.3, fx * 2.2, 0.15, fz * 2.2, t, 0.7, { gy: gyM, a: 0.5, drag: 4 }); } }
-        const T = Math.max(0.5, d / (big ? 6 : 9)), gp = [x2, gyT + 0.1, z2], L = lob(m, gp, T, big ? Math.max(2.5, d * 0.45) : d * 0.2);
+        const T = simFlight(w, ev, sh && sh.kind === 'colossus' ? 0.5 : 0.15), gp = [x2, gyT + 0.1, z2], L = lob(m, gp, T, big ? Math.max(2.5, d * 0.45) : d * 0.2);
+        traceFly(T);
         P.emit(PR.shell, m[0], m[1], m[2], L.v[0], L.v[1], L.v[2], t, big ? 1.1 : 0.7, { life: T, g: L.g });
         P.emit(PR.hot, m[0], m[1], m[2], L.v[0], L.v[1], L.v[2], t, 0.35, { life: T, g: L.g, c0: lin(0xffc060, 5) });
         trailAlong(PR.trail, L.at, T, big ? 0.025 : 0.05, t, big ? 0.28 : 0.35, big ? { a: 0.42, life: 1.6, s1: 0.32 } : { a: 0.35 });
@@ -581,9 +644,9 @@ export function makeFx(stage, opts = {}) {
           P.emit(PR.ringGlow, x2, gyT + 0.05, z2, 0, 0, 0, t, 1, { s0: 3.2, s1: 0.6, life: T, c0: lin(0xff8040, 1.5), tile: TILE.TARGET });
         }
         const sp = (unitData(sh && sh.kind) || {}).splash || (big ? 1.4 : 0.6);
-        explosion(x2, gyT + 0.05, z2, sp * (big ? 0.8 : 0.6), { delay: T });
-        // a heavy shell buries itself before it bursts: a column of earth thrown up and falling back round the crater
-        if (big) earthColumn(x2, z2, sp * 0.8, t + T);
+        // (the burst with the boom, expectLanding; a heavy shell buries itself before it bursts: a column of earth
+        // thrown up and falling back round the crater)
+        expectLanding(w, t + T, x2, z2, null, (X, Z) => { explosion(X, H(X, Z) + 0.05, Z, sp * (big ? 0.8 : 0.6)); if (big) earthColumn(X, Z, sp * 0.8, now); });
         break;
       }
       case 'rocket': {
@@ -594,7 +657,8 @@ export function makeFx(stage, opts = {}) {
         flash(bx, m[1], bz, 0.35 * SS, lin(0xffb060, 3), t, 0.05);
         for (let i = 0, k = n(6); i < k; i++) { const spr = (rnd() - 0.5) * 0.9, sp = rr(2, 4.5); P.emit(PR.smokeLight, bx, m[1], bz, -Math.cos(ang + spr) * sp, rr(0, 0.5), -Math.sin(ang + spr) * sp, t + rnd() * 0.03, rr(0.7, 1.1) * SS, { drag: 3.5, gy: gyB }); }
         for (let i = 0, k = n(3); i < k; i++) { const spr = (rnd() - 0.5) * 1.2, sp = rr(1.5, 3); P.emit(PR.dust, bx - ca * 0.2, gyB + 0.06, bz - sa * 0.2, -Math.cos(ang + spr) * sp, 0.2, -Math.sin(ang + spr) * sp, t + 0.02, 0.6 * SS, { gy: gyB, a: 0.6, drag: 4 }); }
-        const T = Math.max(0.15, d3 / 13), v = toward(d3 / T);
+        const T = simFlight('rocket', ev), v = toward(d3 / T);
+        traceFly(T);
         P.emit(PR.rocket, m[0], m[1], m[2], v[0], v[1], v[2], t, 1, { life: T });
         P.emit(PR.hot, m[0], m[1], m[2], v[0], v[1], v[2], t, 0.9, { life: T, c0: lin(0xffc060, 9) });
         P.emit(PR.glow, m[0], m[1], m[2], v[0], v[1], v[2], t, 1.1, { life: T, c0: lin(0xff9a40, 1.6), fout: 1 });
@@ -611,10 +675,11 @@ export function makeFx(stage, opts = {}) {
         }
         // the burst is shaped: a small blast, and a jet of fire and sparks driven on through the target along the
         // rocket's flight
-        explosion(hit[0], hit[1], hit[2], 0.48, { delay: T, crater: false, mat: tg.mat === 'metal' ? 'metal' : undefined });
         const u = [v[0] / (d3 / T), v[1] / (d3 / T), v[2] / (d3 / T)];
-        for (let i = 0, k = n(5); i < k; i++) { const s = rr(3, 6), j = 0.35; P.emit(PR.jet, hit[0], hit[1], hit[2], (u[0] + (rnd() - 0.5) * j) * s, (u[1] + rnd() * j) * s, (u[2] + (rnd() - 0.5) * j) * s, t + T, rr(1.2, 1.8), { gy: gyT, life: rr(0.15, 0.25), streak: 0.06 }); }
-        for (let i = 0, k = n(8); i < k; i++) { const s = rr(4, 9), j = 0.6; P.emit(PR.spark, hit[0], hit[1], hit[2], (u[0] + (rnd() - 0.5) * j) * s, (u[1] + rnd() * j) * s, (u[2] + (rnd() - 0.5) * j) * s, t + T, 1.2, { gy: gyT }); }
+        expectLanding('rocket', t + T, x2, z2, tid, (X, Z) => { const tg1 = targetOf(X, Z, tid), Y = tg1.y, gy1 = H(X, Z);
+          explosion(X, Y, Z, 0.48, { crater: false, mat: tg1.mat === 'metal' ? 'metal' : undefined });
+          for (let i = 0, k = n(5); i < k; i++) { const s = rr(3, 6), j = 0.35; P.emit(PR.jet, X, Y, Z, (u[0] + (rnd() - 0.5) * j) * s, (u[1] + rnd() * j) * s, (u[2] + (rnd() - 0.5) * j) * s, now, rr(1.2, 1.8), { gy: gy1, life: rr(0.15, 0.25), streak: 0.06 }); }
+          for (let i = 0, k = n(8); i < k; i++) { const s = rr(4, 9), j = 0.6; P.emit(PR.spark, X, Y, Z, (u[0] + (rnd() - 0.5) * j) * s, (u[1] + rnd() * j) * s, (u[2] + (rnd() - 0.5) * j) * s, now, 1.2, { gy: gy1 }); } });
         break;
       }
       case 'sniper': case 'snipe': {
@@ -642,7 +707,9 @@ export function makeFx(stage, opts = {}) {
         const big = sh && (sh.kind === 'landship' || sh.kind === 'colossus'), J = big ? 1.5 : 1;
         P.emit(PR.glow, m[0], m[1], m[2], 0, 0, 0, t, 0.5 * SS * J, { c0: lin(0xffa040, 2.5), life: 0.22 });
         pool(m[0] + ca * d * 0.6, m[2] + sa * d * 0.6, (1 + d * 0.35) * J, lin(0xff7a30, 0.75), 0.3, t);
-        const K = 2.2, Tr = 0.32, need = d3 * K / (1 - Math.exp(-K * Tr)), up0 = (hit[1] - m[1]) / d3;
+        // (Tr: the jet's head reaches the target in that time; the burn is dealt as the trigger is pulled, so at 0.32 s the
+        // fire was seen arriving a third of a second after the wound)
+        const K = 2.2, Tr = 0.12, need = d3 * K / (1 - Math.exp(-K * Tr)), up0 = (hit[1] - m[1]) / d3;
         // the rod: streaks drawn along their flight, long while fast and shrinking as the fuel slows and spreads
         for (let i = 0, k = n(6); i < k; i++) {
           const ti = (i + rnd()) * 0.045, spr = (rnd() - 0.5) * 0.07, sp = need * rr(0.95, 1.06);
@@ -660,7 +727,7 @@ export function makeFx(stage, opts = {}) {
         }
         if (rnd() < 0.7 * Q.mult) { const f = rr(0.3, 0.8); P.emit(PR.shimmer, m[0] + (hit[0] - m[0]) * f, m[1] + 0.35, m[2] + (hit[2] - m[2]) * f, 0, 0.9, 0, t + 0.1, J, { gy: gyT }); }
         // what it touches burns: tongues of flame standing on the ground, embers
-        for (let i = 0, k = n(3); i < k; i++) P.emit(PR.flame, hit[0] + (rnd() - 0.5) * 0.5, gyT + 0.02, hit[2] + (rnd() - 0.5) * 0.5, 0, 0, 0, t + 0.2 + rnd() * 0.15, rr(1, 1.6) * J, { gy: gyT });
+        for (let i = 0, k = n(3); i < k; i++) P.emit(PR.flame, hit[0] + (rnd() - 0.5) * 0.5, gyT + 0.02, hit[2] + (rnd() - 0.5) * 0.5, 0, 0, 0, t + 0.1 + rnd() * 0.15, rr(1, 1.6) * J, { gy: gyT });
         for (let i = 0, k = n0(2); i < k; i++) P.emit(PR.ember, hit[0], hit[1], hit[2], (rnd() - 0.5) * 1.5, rr(0.5, 1.5), (rnd() - 0.5) * 1.5, t + 0.3, 1);
         // the scorched patch: blackened ground under the jet's far end, glowing a moment (one about every second of fire)
         if (rnd() < 0.3) { const f = rr(0.7, 1.05); groundMark(pick([DTILE.SCORCH, DTILE.SCORCH3]), m[0] + (x2 - m[0]) * f + (rnd() - 0.5) * 0.4, m[2] + (z2 - m[2]) * f + (rnd() - 0.5) * 0.4, rr(0.6, 0.9) * J, t + 0.3, 22, { glow: 0.6, glowT: 1.2, alpha: 0.7, fout: 8 }); }
@@ -690,10 +757,13 @@ export function makeFx(stage, opts = {}) {
         const kw = 1 + (1 / ARROW_REAL - 1) * e, kl = 1 + (0.6 / realL - 1) * e;
         const arrC = mixLin(ARROW_DARK, PR.arrow.c0, Math.sqrt(e)), gk = 0.3 + 0.7 * e, gg = !ppt ? 1 : Math.min(1, GLOW_PPT / ppt);
         for (let k = 0; k < vol; k++) {
-          const tk = t + k * 0.07, hx = hit[0] + (k ? (rnd() - 0.5) * 0.3 : 0), hz = hit[2] + (k ? (rnd() - 0.5) * 0.3 : 0);
-          // (shown slower than an arrow flies, about 11 tiles a second, and in a visible arc: at 20 it crossed the field
-          // in four frames and was never seen from the game's camera)
-          const m = m0, T = Math.max(0.22, d / (weaver ? 12 : 11)), L = lob(m, [hx, hit[1], hz], T, d * 0.09);
+          // (a Thornspitter's volley: the later thorns leave a little after the first and fly a little faster, so the
+          // whole volley strikes by the time the first does, when the wound was dealt plus quickFlight)
+          const tk = t + k * 0.03, hx = hit[0] + (k ? (rnd() - 0.5) * 0.3 : 0), hz = hit[2] + (k ? (rnd() - 0.5) * 0.3 : 0);
+          // (quickFlight: the wound is dealt at the release, so the arrow must strike within a few frames; it keeps a
+          // shallow arc and its shaft and trail, so it reads as an arrow loosed and not as a line drawn at once)
+          const m = m0, T = Math.max(0.03, quickFlight(d) - k * 0.03), L = lob(m, [hx, hit[1], hz], T, d * 0.035);
+          traceFly(T);
           const stick = tg.ground || tg.mat === 'wood' || tg.mat === 'stone' ? 1.4 : tg.mat === 'metal' ? 0.45 : 0.8;
           // (an arrow is a real shaft for the camera, about two thirds of a tile long and a tenth across, pale with a dark
           // rim and a pale fletching (fx/atlas.js), lit, no glow, so it shows over grass and snow alike; with green motes
@@ -710,7 +780,7 @@ export function makeFx(stage, opts = {}) {
           // (its trail: a short soft pale line behind the shaft for the whole flight, faint, so a volley is seen in the
           // air from the game's camera without glowing (at 0.6 and fading from half way it was not seen at all; at 1.3
           // fading from 15 % of the way it was still hard to find))
-          if (!weaver && !tower) emitS(PR.bullet, m[0], m[1], m[2], L.v[0], L.v[1], L.v[2], tk, 1.1 * (aLen ? gk : 1), { life: T, g: L.g, c0: lin(0xfff4dc, 1.9), streak: 0.06 * (aLen ? gk : 1), fout: 0.4 });
+          if (!weaver && !tower) emitS(PR.bullet, m[0], m[1], m[2], L.v[0], L.v[1], L.v[2], tk, 1.1 * (aLen ? gk : 1), { life: T, g: L.g, c0: lin(0xfff4dc, 1.9), streak: 0.025 * (aLen ? gk : 1), fout: 0.4 });
           // (the empowered arrow, loosed from the glowing nock: it flies glowing, a green trail behind it, and flares where
           // it strikes)
           if (emp) { emitS(PR.bullet, m[0], m[1], m[2], L.v[0], L.v[1], L.v[2], tk, 2.4 * gg, { life: T, g: L.g, c0: C.fey, streak: 0.12 * gg, fout: 0.2 }); trailAlong(PR.mote, L.at, T, 0.03, tk, 0.5 * gg, { c0: C.fey, life: 0.4 }); P.emit(PR.mote, hx, hit[1], hz, 0, 0.4, 0, tk + T, 1.6, { c0: C.fey, life: 0.35 }); }
@@ -725,7 +795,10 @@ export function makeFx(stage, opts = {}) {
         // flies; a wet splash where it lands, and on armour a sizzle that lingers
         // (a compact glob of dark, saturated bog-green: lit like a wet thing, with only a small glow at its heart; the
         // big additive pale-green ball it was read washed out and far too large)
-        const T = Math.max(0.3, d / 9), L = lob(m, hit, T, Math.max(0.8, d * 0.25));
+        // (quickFlight: the venom burns at the release in the simulation, so the gob is thrown flat and fast and its
+        // splash comes as it lands)
+        const T = quickFlight(d), L = lob(m, hit, T, Math.min(0.5, d * 0.06));
+        traceFly(T);
         P.emit(PR.glob, m[0], m[1], m[2], L.v[0], L.v[1], L.v[2], t, 1, { life: T, g: L.g });
         P.emit(PR.hot, m[0], m[1], m[2], L.v[0], L.v[1], L.v[2], t, 0.32, { life: T, g: L.g, c0: lin(0x58c018, 1.6), tile: TILE.FIREBALL });
         // a modest sickly glow round it (the owner: "add a bit of glow to bog spitter attack projectile"): a soft
@@ -750,7 +823,8 @@ export function makeFx(stage, opts = {}) {
         break;
       }
       case 'spore': {
-        const T = Math.max(0.3, d / 8), L = lob(m, hit, T, d * 0.1);
+        const T = quickFlight(d), L = lob(m, hit, T, d * 0.03);     // (quickFlight: dealt at the release)
+        traceFly(T);
         P.emit(PR.haze, m[0], m[1], m[2], L.v[0], L.v[1], L.v[2], t, 0.18, { life: T, g: L.g, c0: C.spore, a: 0.9, s0: 0.35, s1: 0.4 });
         P.emit(PR.glow, m[0], m[1], m[2], L.v[0], L.v[1], L.v[2], t, 0.5, { life: T, g: L.g, c0: lin(0xffe0a0, 1.2) });
         trailAlong(PR.mote, L.at, T, 0.05, t, 0.6, { c0: lin(0xffe8a0, 2), life: 0.6 });
@@ -759,27 +833,31 @@ export function makeFx(stage, opts = {}) {
       }
       case 'glimmer': {
         // the moon moth's cast: not a bolt but a drifting cloud of the motes its wings shed (the model's own 'motes'
-        // emitters, #e0ffe8 to white), loose and slow, that settles over the target and glimmers there as it bites
+        // emitters, #e0ffe8 to white) that rides to its mark and settles over it as it bites. It flies for the
+        // simulation's own time (simFlight, 12 tiles a second) and, as the simulation's cast does, follows its mark: the
+        // cloud's head is laid each frame on the line to where the target is drawn then, so it bites a walking target
+        // and not the ground it left. The bite (glimmerBite) comes with the landing's boom.
         // (by day the motes are brighter and larger and the haze denser and a cooler mint: added to bright ground, the
         // pale motes vanished and the cast could not be seen at the game camera; by night as before)
         const nk = shared.uNight.value, dk = 1 - nk;
-        const T = Math.max(0.7, d / 5), L = lob(m, hit, T, Math.max(0.6, d * 0.1)), cw = lin(0xe0ffe8, 3 + 2 * dk), ms = 1 + 0.35 * dk;
-        for (let i = 0, k = n(40); i < k; i++) {
-          // (each mote leaves a little later and a little off the cloud's line: the cloud is loose and strung out)
-          const dt0 = rnd() * 0.25, o = dir(1), sp = rr(0.1, 0.3);
-          P.emit(PR.mote, m[0] + o[0] * 0.35, m[1] + o[1] * 0.35, m[2] + o[2] * 0.35, L.v[0] + o[0] * sp, L.v[1] + o[1] * sp, L.v[2] + o[2] * sp, t + dt0, rr(1.6, 2.6) * ms, { c0: rnd() < 0.7 ? cw : lin(0xffffff, 4 + 2 * dk), life: T, g: L.g, drag: 0 });
-        }
-        P.emit(PR.glow, m[0], m[1], m[2], L.v[0], L.v[1], L.v[2], t, 1.6, { life: T, g: L.g, c0: lin(0xa0f0d0, 0.6) });
-        // the dust itself: a pale shimmering haze the motes ride in, so the cast reads as a cloud and not single sparks
-        for (let i = 0; i < 4; i++) { const dt0 = i * 0.06; P.emit(PR.haze, m[0], m[1], m[2], L.v[0], L.v[1], L.v[2], t + dt0, 1, { life: T + 0.5, stop: T, g: L.g, drag: 0, c0: lin(0xb4f0d4, 1.2), add: 0.5 - 0.25 * dk, a: 0.35 + 0.25 * dk, s0: 0.5, s1: 1.3 }); }
-        // the cloud settled over the target: the same haze hanging there a second and more, thinning as it rises
-        for (let i = 0; i < 2; i++) P.emit(PR.haze, hit[0] + (rnd() - 0.5) * 0.4, hit[1] - 0.1, hit[2] + (rnd() - 0.5) * 0.4, 0, 0.15, 0, t + T + i * 0.1, 1, { life: 1.5, drag: 0, g: 0, c0: lin(0xb4f0d4, 1.2), add: 0.5 - 0.25 * dk, a: 0.3 + 0.2 * dk, s0: 1.1, s1: 1.6, fin: 0.1, fout: 0.4 });
-        // settled: the motes hang round the target, drifting up slowly, for about a second and a half
-        for (let i = 0, k = n(20); i < k; i++) { const a = rnd() * TAU, r0 = rr(0.1, 0.6); P.emit(PR.mote, hit[0] + Math.cos(a) * r0, hit[1] + rr(-0.3, 0.3), hit[2] + Math.sin(a) * r0, -Math.sin(a) * 0.2, rr(0.05, 0.25), Math.cos(a) * 0.2, t + T + rnd() * 0.3, rr(1.6, 2.4) * ms, { c0: rnd() < 0.6 ? cw : lin(0xffffff, 4 + 2 * dk), life: rr(1.2, 1.8), g: 0 }); }
-        // (where it bites: a soft pale flash and a ring of light, no burst: a fiery bloom here read as an explosion)
-        flash(hit[0], hit[1] + 0.1, hit[2], 0.6, lin(0xe0fff0, 3), t + T, 0.1);
-        pool(hit[0], hit[2], 2, lin(0x90e8c8, 0.8), 0.5, t + T, gyT);
-        P.emit(PR.ringGlow, hit[0], gyT + 0.04, hit[2], 0, 0, 0, t + T, 1, { s0: 0.4, s1: 2, c0: lin(0xc8ffe0, 1.2), life: 0.5 });
+        const T = simFlight('glimmer', ev), cw = lin(0xe0ffe8, 3 + 2 * dk), ms = 1 + 0.35 * dk, apex = Math.max(0.5, d * 0.08);
+        traceFly(T);
+        const e0 = tid != null ? ent(tid) : null, base = (e) => (e.y !== undefined ? e.y : H(e.x, e.z)), off = e0 ? hit[1] - base(e0) : 0;
+        const at = (f) => {
+          const e = tid != null ? ent(tid) : null, tx = e ? e.x : hit[0], tz = e ? e.z : hit[2], ty = e ? base(e) + off : hit[1];
+          return [m[0] + (tx - m[0]) * f, m[1] + (ty - m[1]) * f + apex * 4 * f * (1 - f), m[2] + (tz - m[2]) * f];
+        };
+        // the cloud gathering at the wings as it leaves
+        for (let i = 0, k = n(14); i < k; i++) { const o = dir(1), sp = rr(0.2, 0.6); P.emit(PR.mote, m[0] + o[0] * 0.3, m[1] + o[1] * 0.3, m[2] + o[2] * 0.3, o[0] * sp, o[1] * sp, o[2] * sp, t + rnd() * 0.08, rr(1.6, 2.6) * ms, { c0: rnd() < 0.7 ? cw : lin(0xffffff, 4 + 2 * dk), life: rr(0.25, 0.45), g: 0, drag: 2 }); }
+        // the cloud in flight: a soft glow at its head, the haze it rides in, and motes shed loose round it, left
+        // hanging and fading behind as a short strung-out trail
+        addTimed({ t0: t, dur: T, rate: 48 * Math.max(0.5, Q.mult), fn: (tt, f) => {
+          const p = at(f);
+          P.emit(PR.glow, p[0], p[1], p[2], 0, 0, 0, tt, 1.5, { life: 0.07, c0: lin(0xa0f0d0, 0.7) });
+          if (rnd() < 0.35) P.emit(PR.haze, p[0], p[1], p[2], 0, 0.1, 0, tt, 1, { life: 0.4, drag: 0, g: 0, c0: lin(0xb4f0d4, 1.2), add: 0.5 - 0.25 * dk, a: 0.3 + 0.25 * dk, s0: 0.7, s1: 1.1, fin: 0.1, fout: 0.6 });
+          for (let i = 0; i < 2; i++) { const o = dir(1), r0 = rr(0.05, 0.4), sp = rr(0.05, 0.3); P.emit(PR.mote, p[0] + o[0] * r0, p[1] + o[1] * r0, p[2] + o[2] * r0, o[0] * sp, o[1] * sp + 0.1, o[2] * sp, tt, rr(1.6, 2.6) * ms, { c0: rnd() < 0.7 ? cw : lin(0xffffff, 4 + 2 * dk), life: rr(0.25, 0.5), g: 0, drag: 1 }); }
+        } });
+        expectLanding('glimmer', t + T, x2, z2, tid, (X, Z) => glimmerBite(X, landY(X, Z, tid), Z));
         break;
       }
       case 'arc': arcShot(m, hit, tg, t, muzReal && !!(ctx.ownFlash && ctx.ownFlash(aid))); break;
@@ -939,7 +1017,7 @@ export function makeFx(stage, opts = {}) {
     const step = (tt, f) => {
       if (id != null && ctx.muzzle && real) { const mm = ctx.muzzle(id, w); if (mm) m = mm; }
       const dx = hit[0] - m[0], dy = hit[1] - m[1], dz = hit[2] - m[2], d3 = Math.hypot(dx, dy, dz) + 1e-3, ux = dx / d3, uy = dy / d3, uz = dz / d3;
-      const K = 2.2, Tr = 0.34, need = d3 * K / (1 - Math.exp(-K * Tr));
+      const K = 2.2, Tr = 0.12, need = d3 * K / (1 - Math.exp(-K * Tr));      // (reaching the target as the burn is dealt: at 0.34 s it came a third of a second late)
       P.emit(PR.glow, m[0], m[1], m[2], 0, 0, 0, tt, 0.9 * J, { c0: lin(0xffb050, 3), life: 0.08 });
       // the rod: white-hot streaks out of the mouth
       for (let i = 0; i < 2; i++) { const s0 = (rnd() - 0.5) * 0.06, sp = need * rr(0.95, 1.05); P.emit(PR.jet, m[0], m[1], m[2], (ux - uz * s0) * sp, uy * sp + rr(0, 0.3), (uz + ux * s0) * sp, tt + rnd() * 0.02, rr(0.9, 1.1) * J, { gy: gyT, c0: lin(0xfff8e0, 5) }); }
@@ -947,14 +1025,14 @@ export function makeFx(stage, opts = {}) {
       for (let i = 0; i < 3; i++) { const spr = (rnd() - 0.5) * (big ? 0.3 : 0.22), c = Math.cos(spr), sn = Math.sin(spr), sp = need * rr(0.8, 1.05); P.emit(PR.stream, m[0], m[1], m[2], (ux * c - uz * sn) * sp, uy * sp + rr(-0.2, 0.3), (ux * sn + uz * c) * sp, tt + rnd() * 0.02, rr(0.85, 1.15) * J, { gy: gyT, life: rr(0.45, 0.65) }); }
       // soot off the far half, fire standing where it lands, a pool of light
       if (rnd() < 0.5) { const g = rr(0.5, 1); P.emit(PR.soot, m[0] + dx * g, m[1] + dy * g + 0.3, m[2] + dz * g, ux * 0.4, rr(0.8, 1.4), uz * 0.4, tt + 0.15 + g * 0.2, rr(1, 1.6), { gy: gyT, flags: 20, a: 0.6, life: rr(1, 1.6) }); }
-      if (rnd() < 0.6) P.emit(PR.flame, hit[0] + (rnd() - 0.5) * 1.2, gyT + 0.02, hit[2] + (rnd() - 0.5) * 1.2, 0, 0, 0, tt + 0.25, rr(1.4, 2.2) * (big ? 1.3 : 1), { gy: gyT });
-      if (rnd() < 0.25) P.emit(PR.ember, hit[0], gyT + 0.3, hit[2], (rnd() - 0.5) * 2, rr(1, 2.5), (rnd() - 0.5) * 2, tt + 0.3, 1.2);
+      if (rnd() < 0.6) P.emit(PR.flame, hit[0] + (rnd() - 0.5) * 1.2, gyT + 0.02, hit[2] + (rnd() - 0.5) * 1.2, 0, 0, 0, tt + 0.12, rr(1.4, 2.2) * (big ? 1.3 : 1), { gy: gyT });
+      if (rnd() < 0.25) P.emit(PR.ember, hit[0], gyT + 0.3, hit[2], (rnd() - 0.5) * 2, rr(1, 2.5), (rnd() - 0.5) * 2, tt + 0.15, 1.2);
       if (f === 0) pool(m[0] + dx * 0.6, m[2] + dz * 0.6, 2 + d3 * 0.4, lin(0xff7a30, 1), dur, tt);
     };
     step(now, 0);
     addTimed({ dur, rate: 36, fn: step });
-    explosion(hit[0], hit[1], hit[2], big ? 1.1 : 0.8, { delay: 0.3, mat: 'none', crater: false, shake: big });
-    burningGround(hit[0], hit[2], big ? 1.1 : 0.9, big ? 2.5 : 1.8, now + 0.3);
+    explosion(hit[0], hit[1], hit[2], big ? 1.1 : 0.8, { delay: 0.12, mat: 'none', crater: false, shake: big });
+    burningGround(hit[0], hit[2], big ? 1.1 : 0.9, big ? 2.5 : 1.8, now + 0.12);
   }
   // a heavy blow's ground shock ([groundShock]: the Mossback Behemoth's stomp, the Thornback Boar's gore, the
   // Landship's main gun): the hit carried by the ground, for blows whose animation the body hides. A ring of dust
@@ -1002,7 +1080,7 @@ export function makeFx(stage, opts = {}) {
   // the Colossus's Great Bombard, the biggest gun in the game: a long tongue of fire and smoke out of the barrel, a
   // pressure ring racing over the ground under it, a shell you can follow, and at the far end a blast with a crater,
   // a column of earth and a shock that rolls out wide
-  function bombard(sh, m, hit, ang, t) {
+  function bombard(sh, m, hit, ang, t, T) {
     const ca = Math.cos(ang), sa = Math.sin(ang), gyM = H(m[0], m[2]), gyT = H(hit[0], hit[2]);
     flash(m[0] + ca * 0.9, m[1], m[2] + sa * 0.9, 1.5, lin(0xffc070, 4), t, 0.08);
     P.emit(PR.glow, m[0] + ca * 1.2, m[1], m[2] + sa * 1.2, 0, 0, 0, t, 2.6, { c0: lin(0xff9a50, 1.3), life: 0.2 });
@@ -1015,7 +1093,10 @@ export function makeFx(stage, opts = {}) {
     groundShock(m[0] + ca * 1.4, m[2] + sa * 1.4, 2.6, t, ang, 1, false);
     // the shell: a dark slug in a hot glow with a heat streak, and a thick trail
     const d3 = Math.hypot(hit[0] - m[0], hit[1] - m[1], hit[2] - m[2]), d = Math.hypot(hit[0] - m[0], hit[2] - m[2]);
-    const T = Math.max(0.3, d3 / 16), L = lob(m, hit, T, d * 0.06);
+    // (T: the simulation's flight, simFlight; the far end's blast is drawn here whole, so its boom is taken with nothing
+    // more to add)
+    const L = lob(m, hit, T, d * 0.06);
+    expectLanding('cannon', t + T, hit[0], hit[2], null, () => {});
     P.emit(PR.shell, m[0], m[1], m[2], L.v[0], L.v[1], L.v[2], t, 2.6, { life: T, g: L.g });
     P.emit(PR.hot, m[0], m[1], m[2], L.v[0], L.v[1], L.v[2], t, 1.4, { life: T, g: L.g, c0: lin(0xffa040, 4) });
     P.emit(PR.tracer, m[0], m[1], m[2], L.v[0], L.v[1], L.v[2], t, 3, { life: T, g: L.g, c0: lin(0xffa040, 4), streak: 0.04 });
@@ -1028,7 +1109,7 @@ export function makeFx(stage, opts = {}) {
     for (let i = 0, k = n(7); i < k; i++) { const d = dir(1), sp = rr(1.5, 4); P.emit(PR.fire, hit[0] + d[0] * 0.3, gyT + 0.4 + Math.abs(d[1]) * 0.4, hit[2] + d[2] * 0.3, d[0] * sp, Math.abs(d[1]) * sp, d[2] * sp, tH + rnd() * 0.04, rr(2.2, 3.2), { c0: lin(0xffe0a0, 4), life: rr(0.2, 0.3) }); }
     for (let i = 0, k = n(26); i < k; i++) { const a = i / k * TAU + rnd() * 0.2, sp = rr(6, 10); DB.add(hit[0], gyT + 0.3, hit[2], Math.cos(a) * sp, rr(1.5, 3.5), Math.sin(a) * sp, tH + rnd() * 0.04, rr(3, 4.5), [rr(0.1, 0.2), rr(0.06, 0.12), rr(0.08, 0.16)], rr(4, 12), lin(pick([0x5a4632, 0x6e6a60, 0x4a3a2a, 0x3a3634])), gyT, { bounce: 0.25 }); }
     for (let i = 0, k = n(30); i < k; i++) { const a = rnd() * TAU, sp = rr(5, 9); P.emit(PR.clod, hit[0], gyT + 0.2, hit[2], Math.cos(a) * sp, rr(1, 3), Math.sin(a) * sp, tH, 1.4, { gy: gyT, life: rr(0.8, 1.2) }); }
-    explosion(hit[0], gyT + 0.1, hit[2], R, { delay: T + 0.12, shake: false });
+    explosion(hit[0], gyT + 0.1, hit[2], R, { delay: T, shake: false });
     earthColumn(hit[0], hit[2], R, t + T);
     groundShock(hit[0], hit[2], R * 1.6, t + T + 0.05, ang, 1.2, true);
     P.emit(PR.shock, hit[0], gyT + 0.06, hit[2], 0, 0, 0, t + T + 0.15, 1, { s0: 2, s1: 16, life: 1.1, a: 0.5, c0: lin(0xd8ccb0) });
@@ -1236,7 +1317,13 @@ export function makeFx(stage, opts = {}) {
   // ---- events by name (the snapshot's ev arrays; game.js handleEvent has the same list)
   const EV = {
     shot,
-    boom(ev) { const [, x, y, r] = ev; const X = x / PX, Z = y / PX; if (!visible(X, Z)) return;
+    boom(ev) { const [, x, y, r, w] = ev; const X = x / PX, Z = y / PX;
+      // a flying shot's landing (the simulation names the weapon): the impact its drawn flight left for it, or, for one
+      // never drawn (fired out of sight), the Glimmerwing's bite or the plain blast
+      const fl = w && PSPEED[w] ? landingOf(w, X, Z) : null;
+      if (!visible(X, Z)) return;
+      if (fl) { fl.land(X, Z); return; }
+      if (w === 'glimmer') { glimmerBite(X, landY(X, Z, null), Z); return; }
       // (a Dreadnought's Self-Destruct comes as a boom where the ship is, its fuse run out: the ship's own blast)
       const sd = r / PX >= 2 ? lastSync.find((e0) => e0.kind === 'dreadnought' && e0.ab && e0.ab.fuse && Math.hypot(e0.x / PX - X, e0.y / PX - Z) < 1.5) : null;
       if (sd) { const e = ent(sd.id); sdIds.set(sd.id, now); selfDestruct(e ? e.x : X, e && e.y !== undefined ? e.y : H(X, Z) + 3, e ? e.z : Z, r / PX, ctx.color && sd.owner != null ? lin(ctx.color(sd.owner)) : null, e ? e.face || 0 : 0); return; }
@@ -2313,7 +2400,7 @@ export function makeFx(stage, opts = {}) {
   const api = {
     group, TILE, DTILE, emitters: emitterApi,
     // the simulation's events, as game.js gets them; ctx: see FX.md
-    event(ev, c) { if (c) ctx = c; const f = EV[ev[0]]; if (f) f(ev); },
+    event(ev, c) { if (c) ctx = c; if (globalThis.FX_TRACE && (ev[0] === 'shot' || ev[0] === 'boom')) globalThis.FX_TRACE.push(['ev', now].concat(ev)); const f = EV[ev[0]]; if (f) f(ev); },
     // the client's entity list, every frame (positions interpolated): drives burning buildings, statuses, exhaust...
     sync,
     // the snapshot's Thornwall list (snapshot.fd) whenever it comes

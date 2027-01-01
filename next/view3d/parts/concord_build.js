@@ -6,6 +6,7 @@
 // Frames: a wall runs along x, its face toward +z, standing on y = 0; windows and doors have their origin at the
 // bottom centre of the opening on the wall's face; a roof's origin is the middle of the wall tops (y = 0 the eaves).
 import { SPEC, V, part, qUp, cbox, rivetLine, stripe, move } from './concord_core.js';
+import { paintCrest } from './crest.js';
 const TAU = Math.PI * 2, PI = Math.PI;
 
 // ================================================================ [WIN]
@@ -608,10 +609,8 @@ export function bunting(K, bone, o = {}) {
 // flies one) }. bones: flag0.. (each turns about y: pose(B, t) waves them in a travelling wave).
 export function banner(K, bone, o = {}) {
   const kind = o.kind || 'hang', P = part(K, bone, o, kind === 'flag' ? 'flag' : 'banner'), { THREE, m, lod } = P;
-  bannerLayer(K);
-  const cloth = bannerMat(K);
   if (kind === 'hang') {
-    const w = o.w || 0.3, h = o.h || 0.5, nx = lod === 0 ? 8 : lod === 1 ? 4 : 1, ny = lod === 0 ? 6 : 2;
+    const w = o.w || 0.3, h = o.h || 0.5, cloth = bannerMat(K, 'hang', w / h), nx = lod === 0 ? 8 : lod === 1 ? 4 : 1, ny = lod === 0 ? 6 : 2;
     // the bar and its brackets off the wall (wall at z = 0)
     P.rod([-w / 2 - 0.03, 0, 0.06], [w / 2 + 0.03, 0, 0.06], 0.006, m.dark, { seg: P.seg(6, 4) });
     if (lod < 2) for (const s of [-1, 1]) { P.rod([s * w / 2, 0, 0], [s * w / 2, 0, 0.06], 0.005, m.dark, { seg: 4 }); if (lod === 0) P.add(K.ball(0.01, 6, 4), m.brass, { pos: [s * (w / 2 + 0.035), 0, 0.06] }); }
@@ -629,7 +628,7 @@ export function banner(K, bone, o = {}) {
     return P.done();
   }
   // the flag on its staff
-  const H = o.pole || 1.2, w = o.w || 0.36, h = o.h || 0.24, nb = o.segments || 5;
+  const H = o.pole || 1.2, w = o.w || 0.36, h = o.h || 0.24, nb = o.segments || 5, cloth = o.pennant ? null : bannerMat(K, 'flag', w / h);
   P.rod([0, 0, 0], [0, H, 0], 0.012, m.dark, { seg: P.seg(8, 4), r2: 0.008 });
   // (the finial and the foot are a few pixels from the game camera: full only at LOD 0)
   if (lod < 2) P.add(lod === 0 ? K.ball(0.02, 8, 6) : K.ball(0.02, 4, 2), m.brass, { pos: [0, H + 0.015, 0] });
@@ -653,23 +652,52 @@ export function banner(K, bone, o = {}) {
   P.sock('top', [0, H, 0]);
   return P.done({ pose, bones: P.bones });
 }
-// the banner cloth: team colour (the team mask) with a cream border and the brass gear in the middle
-function bannerLayer(K) {
+// The banner cloth: the owner's colour (the team mask) with a cream border and the Concord's crest (crest.js, the same
+// art as the interface's) on a cream roundel. The texture is stretched over the whole cloth, so the crest is painted
+// squeezed by the cloth's shape (aspect = width / height) and is round on the cloth; a layer for each shape, the
+// aspect rounded to a step of 4% (so no crest is more than 2% out of round). A flag carries it in its middle, a hanging banner in its upper part, above the
+// swallowtail. The crest keeps its own colours out of the team mask: brass and red read on every player's colour, and
+// the cream roundel and the cog's dark rim part it from a field of like colour (the gold player's).
+function bannerLayer(K, kind, aspect) {
+  const q = Math.round(Math.log(aspect) / Math.log(1.04)), a = Math.pow(1.04, q), name = 'concord.banner.' + kind + '.' + q;
   const paint = (ctx, S, team) => {
+    // the border: the same width on the cloth on every side (a twentieth of its shorter side)
+    const bw = 0.05 * Math.min(a, 1), bx = bw / a, by = bw;
     ctx.fillStyle = team ? '#000' : '#e8dfc6'; ctx.fillRect(0, 0, S, S);
-    ctx.fillStyle = team ? '#fff' : '#fff'; ctx.fillRect(S * 0.07, S * 0.05, S * 0.86, S * 0.9);
-    // the gear (painted brass on the albedo, outside the team mask)
-    const cx = S / 2, cy = S * 0.42, R = S * 0.26, T = 12;
-    ctx.beginPath();
-    for (let i = 0; i < T * 4; i++) { const a = i / (T * 4) * TAU, r = (i % 4 < 2) ? R : R * 0.8; i ? ctx.lineTo(cx + Math.cos(a) * r, cy + Math.sin(a) * r) : ctx.moveTo(cx + Math.cos(a) * r, cy + Math.sin(a) * r); }
-    ctx.closePath(); ctx.fillStyle = team ? '#000' : '#c9a14a'; ctx.fill();
-    ctx.beginPath(); ctx.arc(cx, cy, R * 0.55, 0, TAU); ctx.fillStyle = team ? '#fff' : '#fff'; ctx.fill();
-    ctx.beginPath(); ctx.arc(cx, cy, R * 0.18, 0, TAU); ctx.fillStyle = team ? '#000' : '#c9a14a'; ctx.fill();
+    ctx.fillStyle = '#fff'; ctx.fillRect(S * bx, S * by, S * (1 - 2 * bx), S * (1 - 2 * by));
+    // the crest: D across on the cloth (as a fraction of its height), at (cx, cy) in the texture
+    const D = kind === 'flag' ? 0.68 : 0.8 * a, cx = 0.5, cy = kind === 'flag' ? 0.5 : Math.max(D * 0.62, 0.38);
+    const dw = D / a * S, dh = D * S, x = cx * S - dw / 2, y = cy * S - dh / 2;
+    // the roundel under it, a little wider than the cog's teeth
+    ctx.beginPath(); ctx.ellipse(cx * S, cy * S, dw * 0.53, dh * 0.53, 0, 0, TAU); ctx.fillStyle = team ? '#000' : '#e8dfc6'; ctx.fill();
+    ctx.lineWidth = Math.max(1, dh * 0.012); ctx.strokeStyle = team ? '#000' : '#5a4328'; ctx.stroke();
+    paintCrest(ctx, 'concord', x, y, dw, dh, team ? { mask: '#000' } : {});
   };
-  K.layer('concord.banner', { albedo: (c, S) => paint(c, S, false), team: (c, S) => paint(c, S, true) });
+  K.layer(name, { albedo: (c, S) => paint(c, S, false), team: (c, S) => paint(c, S, true) });
+  return name;
 }
-let banMat = null;
-function bannerMat(K) { return banMat || (banMat = K.M.custom({ name: 'banner', color: 0xffffff, rough: 0.95, layer: 'concord.banner', team: 1, side: 'double' })); }
+const banMat = new Map();
+// bannerCloth(K, kind ('flag' | 'hang'), aspect): the cloth material of a flag or banner of that shape, for a model
+// that builds its own cloth (its UVs 0..1 over the whole cloth, v = 1 at the top)
+export function bannerCloth(K, kind, aspect) { return bannerMat(K, kind, aspect); }
+// crestCard(K): the Concord's crest on a cream roundel as a round cut-out card (map a square 0..1 onto it), for a
+// crest fixed on something that is not a flag of bannerCloth's
+export function crestCard(K) {
+  if (banMat.has('crest')) return banMat.get('crest');
+  const layer = K.layer('concord.crest', { alpha: true, albedo: (ctx, S) => {
+    ctx.clearRect(0, 0, S, S);
+    ctx.beginPath(); ctx.arc(S / 2, S / 2, S * 0.49, 0, TAU); ctx.fillStyle = '#e8dfc6'; ctx.fill();
+    ctx.lineWidth = S * 0.012; ctx.strokeStyle = '#5a4328'; ctx.beginPath(); ctx.arc(S / 2, S / 2, S * 0.482, 0, TAU); ctx.stroke();
+    paintCrest(ctx, 'concord', S * 0.05, S * 0.05, S * 0.9, S * 0.9);
+  } });
+  banMat.set('crest', K.M.custom({ name: 'crest', color: 0xffffff, rough: 0.9, layer, alpha: 'cutout', side: 'double' }));
+  return banMat.get('crest');
+}
+function bannerMat(K, kind, aspect) {
+  const name = bannerLayer(K, kind, aspect);
+  if (!banMat.has(name)) banMat.set(name, K.M.custom({ name: name.slice(8), color: 0xffffff, rough: 0.95, layer: name, team: 1, side: 'double' }));
+  return banMat.get(name);
+}
 
 // ================================================================ hazard stripes
 // hazard(K, w, h, pitch): the painted half of a hazard-striped panel w x h (in its xy plane, centred), as one flat

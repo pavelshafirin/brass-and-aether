@@ -25,7 +25,7 @@ const PI = Math.PI, TAU = PI * 2;
 const clamp = (v, a = 0, b = 1) => Math.min(b, Math.max(a, v));
 const ease = (k) => { k = clamp(k); return k * k * (3 - 2 * k); };
 // (TOP and the door are tall for the men as the game draws them: a Rifleman, about 0.95, stands under the deck)
-const A = 0.75, CUT = 0.2, PL = 0.12, TOP = 1.05, CR = 0.375, GL = 0.56, TRAVEL = 0.15;
+const A = 0.75, CUT = 0.2, PL = 0.12, TOP = 1.05, CR = 0.375, GL = 0.56, TRAVEL = 0.15, RISE = 0.07, LIP = 0.04;
 export const meta = {
   id: 'cannontower', name: 'Cannon Tower', kind: 'building', faction: 'concord', class: 'building-small', size: 2, radius: 0.85, height: 1.47,
   clips: {
@@ -37,6 +37,8 @@ export const meta = {
   },
   refitSwap: 0.35,
   aim: ['turret'],
+  // (the lay swept clean of the parapet and the hoist all round: see build's RISE)
+  pitchLim: [-0.14, 0.35],
   drivers: [{ bone: 'gun', channel: 'pitch', axis: [1, 0, 0], rate: -1 }],
   channels: ['aim', 'pitch'],
   variants: C.DMG.slice(),
@@ -74,7 +76,10 @@ export function build(K, { lod }) {
   const scaf = S.strike('scaffold', 0.05, 0.88);
   // the conversion's sheeting (tower.js REFIT), struck once the cupola is on
   RS.refitSheet(K, 'root', REFIT);
-  K.bone('turret', { parent: cup, pos: [0, TOP, 0] });
+  // (the cupola turns on a low iron drum, RISE above the deck: on the deck itself its gun's trunnions were barely over the
+  // coping, and the barrel ran 5 cm into the parapet and the hoist's winch at a level lay, 30 cm into the casing at a
+  // depression onto a mark at the foot; meta.pitchLim)
+  K.bone('turret', { parent: cup, pos: [0, TOP + RISE, 0] });
   K.bone('rock', { parent: 'turret' });
   K.bone('gun', { parent: 'rock', pos: [0, 0.15, CR - 0.14] });
   K.bone('cage', { parent: hoist, pos: [A - CUT / 2 + 0.04, 0, A - CUT / 2 + 0.04] });
@@ -92,9 +97,9 @@ export function build(K, { lod }) {
   K.mesh(ext(ring(A + 0.012, CUT + 0.005, 0.02), 0.06), m.iron, { bone: casing, pos: [0, 0.5 - PL, 0], label: 'belt' });
   K.mesh(ext(ring(A + 0.01, CUT + 0.004, 0.02), 0.09), m.paint, { bone: casing, pos: [0, 0.56 - PL, 0], label: 'belt' });
   if (L0) for (let i = 0; i < 4; i++) for (let j = -3; j <= 3; j++) { const a = i * PI / 2, x = j * 0.1; K.mesh(K.ball(0.008, 4, 3), m.dark, { bone: casing, pos: [Math.cos(a) * x + Math.sin(a) * (A + 0.014), 0.53 - PL, -Math.sin(a) * x + Math.cos(a) * (A + 0.014)], label: 'belt' }); }
-  K.mesh(ext(ring(A + 0.01, CUT, 0.08), 0.08), m.stoneDark, { bone: casing, pos: [0, TOP - PL, 0], label: 'parapet' });
+  K.mesh(ext(ring(A + 0.01, CUT, 0.08), 0.08), m.stoneDark, { bone: casing, pos: [0, TOP - PL - LIP, 0], label: 'parapet' });
   // the coping painted in the owner's colour: a square ring round the top, the tower's outline from the game camera
-  K.mesh(ext(ring(A + 0.02, CUT + 0.005, 0.11), 0.025), m.paint, { bone: casing, pos: [0, TOP - PL + 0.08, 0], label: 'parapet' });
+  K.mesh(ext(ring(A + 0.02, CUT + 0.005, 0.11), 0.025), m.paint, { bone: casing, pos: [0, TOP - PL - LIP + 0.08, 0], label: 'parapet' });
   const slit = M.lamp(K.PAL.lamp, 0.05, 0.6, { color: 0x15110c });
   K.mesh(boxUV(K.box(0.58, 1.0, 0.04, 0), C.SPEC.uv.stone), m.fieldstone, { bone: casing, pos: [0, 0.5 - PL, A + 0.01], label: 'door' });
   C.door(K, casing, { type: 'ledged', w: 0.45, h: 0.9, pos: [0, -PL + 0.02, A + 0.032], step: false, name: 'doorF' });
@@ -153,6 +158,7 @@ export function build(K, { lod }) {
   C.rubbleHeap(K, yard, { pos: [0.8, 0, -0.1], r: 0.16, h: 0.1, seed: 3, name: 'breachHeap' });
   // the flagged deck and the cupola's brass race
   K.mesh(new THREE.ShapeGeometry(outline(THREE, A - 0.08, CUT * 0.9)).rotateX(-PI / 2), m.setts, { bone: deck, pos: [0, TOP + 0.002, 0], label: 'deck' });
+  K.mesh(K.cyl(CR + 0.01, CR + 0.04, RISE, L2 ? 6 : K.seg(32, 16), L2), m.iron, { bone: cup, pos: [0, TOP + RISE / 2, 0], label: 'drum' });
   K.mesh(new THREE.TorusGeometry(CR + 0.02, 0.014, L2 ? 3 : 4, L2 ? 8 : K.seg(32, 16)).rotateX(PI / 2), m.brass, { bone: deck, pos: [0, TOP + 0.01, 0], label: 'race' });
 
   // ---- the cupola: iron dome with rivet rows, the owner's band round its skirt and roundel on its roof, the slit, hatch
@@ -186,7 +192,7 @@ export function build(K, { lod }) {
 
   // ---- the shell hoist up the south-east corner: two rails, the winch at the top, the cage (broken off at 3)
   {
-    const cx = A - CUT / 2 + 0.03, n = [Math.SQRT1_2, 0, Math.SQRT1_2], t = [Math.SQRT1_2, 0, -Math.SQRT1_2], H = TOP + 0.12;
+    const cx = A - CUT / 2 + 0.03, n = [Math.SQRT1_2, 0, Math.SQRT1_2], t = [Math.SQRT1_2, 0, -Math.SQRT1_2], H = TOP + 0.03;   // (the winch just over the deck, under the gun's lay: it stood in the barrel's way at the south-east)
     for (const s of [-1, 1]) K.mesh(K.box(0.02, H, 0.02, 0), m.dark, { bone: hoist, pos: [cx + t[0] * s * 0.08, H / 2, cx + t[2] * s * 0.08], unless: 'dmg3', label: 'hoist' });
     for (const s of [-1, 1]) K.mesh(K.box(0.02, 0.3, 0.02, 0), m.dark, { bone: hoist, pos: [cx + t[0] * s * 0.08, 0.15, cx + t[2] * s * 0.08], variant: 'dmg3', label: 'hoist' });
     K.mesh(K.cyl(0.035, 0.035, 0.18, L2 ? 6 : K.seg(10, 6)), m.iron, { bone: hoist, pos: [cx - 0.06, H + 0.02, cx - 0.06], rot: [0, -PI / 4, PI / 2], unless: 'dmg3', label: 'winch' });

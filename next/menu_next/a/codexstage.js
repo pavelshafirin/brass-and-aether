@@ -15,6 +15,13 @@ const PALE_BACK = new Set([]), DARK_BACK = new Set([]);
 // (and the Court's darkest, the Veilblade in its black and the Swarm, by day only: the day's darker backdrop swallowed them,
 // sep 0.09; at dusk and at night the key lights them against the dark)
 const PALE_BY_DAY = new Set(['veilblade', 'swarm']);
+// (and the kinds dark and low against the wood's floor, brown bark and hide on brown leaf litter, or dark against the
+// trees behind: their rim light from behind is stronger, drawing their backs and legs and lighting the ground just behind
+// them. The upright backdrop card cannot darken the ground such a kind is seen against without meeting it along a line
+// (owner's note 184), and lighting what is behind it does more than darkening it. From dev/codexstage.js's sep once the
+// owner's-colour outline was halved: the Thornweaver 0.07, the Boar and the Wolf 0.09; that outline at its old strength
+// was the pale lilac edge round every Court kind (owner's note 183))
+const BACKLIT = { thornweaver: 3, eyrie: 3, boar: 2, wolf: 2, roost: 2, glade: 2, hollow: 2, dragon: 2, landship: 1.5 };
 
 export function makeStages(ctx) {
   const group = new THREE.Group(), out = { group }; group.name = 'codex-light';
@@ -29,7 +36,11 @@ export function makeStages(ctx) {
   const c2 = document.createElement('canvas'); c2.width = c2.height = 128;
   { const g = c2.getContext('2d'), gr = g.createRadialGradient(64, 64, 4, 64, 64, 64);
     gr.addColorStop(0, 'rgba(255,255,255,1)'); gr.addColorStop(0.6, 'rgba(255,255,255,0.88)'); gr.addColorStop(1, 'rgba(255,255,255,0)'); g.fillStyle = gr; g.fillRect(0, 0, 128, 128);
-    const v = g.createLinearGradient(0, 0, 0, 128); v.addColorStop(0, 'rgba(0,0,0,1)'); v.addColorStop(0.55, 'rgba(0,0,0,1)'); v.addColorStop(0.88, 'rgba(0,0,0,0)');
+    const v = g.createLinearGradient(0, 0, 0, 128); v.addColorStop(0, 'rgba(0,0,0,1)'); v.addColorStop(0.6, 'rgba(0,0,0,1)'); v.addColorStop(0.8, 'rgba(0,0,0,0)');
+    g.globalCompositeOperation = 'destination-in'; g.fillStyle = v; g.fillRect(0, 0, 128, 128); }
+  // (the pale one standing on the ground too: its round faded out over the lowest part the same way, so where the card
+  // meets the ground there is nothing of it left to draw an edge)
+  { const g = c.getContext('2d'), v = g.createLinearGradient(0, 0, 0, 128); v.addColorStop(0, 'rgba(0,0,0,1)'); v.addColorStop(0.6, 'rgba(0,0,0,1)'); v.addColorStop(0.8, 'rgba(0,0,0,0)');
     g.globalCompositeOperation = 'destination-in'; g.fillStyle = v; g.fillRect(0, 0, 128, 128); }
   const T1 = new THREE.CanvasTexture(c), T2 = new THREE.CanvasTexture(c2);
   const veil = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), new THREE.MeshBasicMaterial({ map: T1, transparent: true, depthWrite: false, fog: false, toneMapped: false }));
@@ -58,18 +69,26 @@ export function makeStages(ctx) {
     // (the Concord's kinds stand on dark ground, the proving ground's and the lane's: the key's cone opened wide and soft
     // so it lights a pool of the ground round the kind as well, and a dark machine's lower outline stands against that)
     const pool = faction !== 'court' && !h.air; key.angle = Math.min(pool ? 1.1 : 0.9, Math.atan((size * 0.75 + 1) / d) * (pool ? 2.1 : 1.3)); key.penumbra = pool ? 0.95 : 0.7;
-    // (by day the Court's kinds stood in the wood's sunlit green and melted into it: the key a little stronger then, the
-    // kind in sun against the darker backdrop below)
-    key.intensity = (faction === 'court' ? 56 : 60) * ((faction === 'court' ? 0.45 : 0.25) + (faction === 'court' ? 0.7 : 0.9) * dark) * (1 + d / 12);
+    // How much light the key and the rim give is set as a share of the scene's own light where the kind stands (its
+    // sun, or the moon at night, look.sunI): what falls on the kind, not a lamp's power (a spot gives I / d^1.2 at d).
+    // They were set as powers and chased separation: by day the Court's key and rim together gave its kinds twice the
+    // sun's light, and at night eight times the moon's, the Court's greens and leathers washed out to chalk, the skin
+    // white (owner's note 183). Now the key is a little under half the sun by day and about the moon's own at night, a
+    // modelling light, and what sets the kind off from behind is the backdrop and a thin rim.
+    const sunI = look && look.sunI != null ? look.sunI : 3, toE = (l) => Math.pow(Math.max(1, l.position.distanceTo(l.target.position)), 1.2) / 0.85;
+    key.intensity = sunI * (faction === 'court' ? 0.5 + 0.5 * dark : 0.4 + 1.0 * dark) * toE(key);
     // (the rim from behind and above, a little to the other side: a thin bright edge on the outline)
     const rb = Math.atan2(_d.x, _d.z) + Math.PI - 0.6;
     rim.position.set(x + Math.sin(rb) * d, y + 1.5 + size * 0.5, z + Math.cos(rb) * d); rim.target.position.set(x, y, z); rim.target.updateMatrixWorld();
     rim.color.set(faction === 'court' ? 0xcfe6ff : 0xffe8c8); rim.distance = d * 2.6; rim.angle = Math.min(0.9, Math.atan((size * 0.75 + 1) / d) * 1.3);
-    // (the Concord's big dark kinds, the works and the Landship, against the town's own soot and brick: a stronger rim,
-    // their roofs and stacks drawn out of what is behind)
-    // (and by day both rims stronger than they were: the Concord's dark machines against the sunlit yard, the Court's
-    // buildings against the meadow, sep 0.08 to 0.09)
-    rim.intensity = (faction === 'court' ? 40 * (0.6 + 0.55 * dark) : 75 * (0.6 + 0.55 * dark)) * (1 + d / 12) * (faction !== 'court' && size > 3 ? 1.6 : 1);
+    // (a thin edge: a third to two fifths of the sun's light by day from behind, about the moon's at night; the Concord's big dark
+    // kinds, the works and the Landship, against the town's own soot and brick a little more, their roofs and stacks drawn
+    // out of what is behind)
+    // (at night four times that: by the moon alone every kind's edge and the ground just behind it were as dark as what
+    // stood round them, and half the Codex measured under 0.1 apart from its background (dev/codexstage.js, sep 0.05-0.09,
+    // the Den's bones, the works' brick, the Mine on the gravel); a moonlit edge and a pale patch of lit ground behind the
+    // kind, the kind itself no brighter, its key still about the moon's)
+    rim.intensity = sunI * (faction === 'court' ? 0.62 + 0.6 * dark : 0.58 + 0.8 * dark) * (faction !== 'court' && size > 3 ? 1.5 : 1) * Math.max(BACKLIT[h.id] || 1, 1 + 3 * dark) * toE(rim);
     // (the backdrop, facing the camera: dark for the Court and for the kinds in DARK_BACK, close behind the kind; pale
     // otherwise, as far again behind it as its size, a little larger than it)
     const dk = faction === 'court' ? !(PALE_BACK.has(h.id) || (dark < 0.4 && PALE_BY_DAY.has(h.id))) : DARK_BACK.has(h.id);
@@ -96,7 +115,16 @@ export function makeStages(ctx) {
       // (dimmer as the light goes: at night, lit by the key alone, a pale round was a glare filling the picture)
       apron.material.color.setHex(0xc9bfa6).multiplyScalar(1 - 0.55 * dark); apron.visible = true; }
     else apron.visible = false;
-    veil.quaternion.copy(camera.quaternion);
+    // (the card stands upright on the ground behind the kind, turned to the camera about the vertical only, its foot
+    // where its texture has faded to nothing: turned with the camera's tilt it leaned back and met the ground along a
+    // straight line, the ground beyond it darkened with a ruled edge right behind the kind (owner's note 184). A flyer's
+    // card, high off the ground, still faces the camera whole. Its foot is a fifth of its height below the ground, where the fade
+    // ends, so its dark middle is close behind the kind and not high over it)
+    if (!h.air) {
+      const vx = veil.position.x, vz = veil.position.z, sy = veil.scale.y, g = ctx.heightAt ? Math.min(ctx.heightAt(vx, vz), ctx.heightAt(x, z)) : h.inst.y;
+      veil.position.y = g + sy * 0.3;
+      veil.rotation.set(0, Math.atan2(camera.position.x - vx, camera.position.z - vz), 0);
+    } else veil.quaternion.copy(camera.quaternion);
     veil.visible = true;
   };
   // (the dev tool's measure of what is seen: the backdrop off, so a dark part of the kind before the dark backdrop is not

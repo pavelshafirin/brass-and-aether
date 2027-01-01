@@ -8,8 +8,17 @@
 // so drawn in the kind's second draw call. Nothing here is 'blend' (a third call): the hornet's wing blur and the
 // lantern halo are left to FX (K.light) instead.
 import { lay } from './court_tex.js';
+import { paintCrest } from './crest.js';
 
 const cache = new WeakMap();
+function crestLayer(K) {
+  return K.layer('court.crest', { alpha: true, albedo: (ctx, S) => {
+    ctx.clearRect(0, 0, S, S);
+    ctx.beginPath(); ctx.arc(S / 2, S / 2, S * 0.49, 0, Math.PI * 2); ctx.fillStyle = '#e6dcc0'; ctx.fill();
+    ctx.lineWidth = S * 0.012; ctx.strokeStyle = '#4a3a22'; ctx.beginPath(); ctx.arc(S / 2, S / 2, S * 0.482, 0, Math.PI * 2); ctx.stroke();
+    paintCrest(ctx, 'court', S * 0.05, S * 0.05, S * 0.9, S * 0.9);
+  } });
+}
 export function mats(K) {
   if (cache.has(K)) return cache.get(K);
   const C = (name, o) => K.M.custom(Object.assign({ name: 'court.' + name, color: 0xffffff }, o));
@@ -88,6 +97,9 @@ export function mats(K) {
     // carved runes: dark by day, lit at night; a cutout decal on the stone
     rune: (color, day = 0.35, night = 2.6) => card('rune', 'rune', { color: 0x000000, emissive: color, glow: day, night, rough: 0.6, ao: 0 }),
     sigil: (color = 0xf0e6c8) => card('sigil', 'sigil', { color, rough: 0.8 }),
+    // the Court's crest (crest.js, the same art as the interface's) painted on a pale linen roundel with a dark seam:
+    // a round card for banners, its own colours (the roundel parts it from the owner's colour on any player's cloth)
+    crest: () => C('crest', { layer: crestLayer(K), alpha: 'cutout', side: 'double', rough: 0.9, grime: 0, ao: 0.6 }),
     // crystal: faceted, lit from within (team: 0..1 of the owner's colour)
     crystal: (color, team = 0) => C('crystal', { color, team, rough: 0.08, emissive: color, glow: 0.3, night: 1.6, flat: true, grime: 0, ao: 0.3 }),
   };

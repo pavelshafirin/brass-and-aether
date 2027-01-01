@@ -1,6 +1,7 @@
-// Flags: cloth that waves in the same wind as the trees, painted with the faction's crest (logos.js, the game's own
-// crests). A flag of kind 'side' flies the allegiance the player has chosen and changes with it.
+// Flags: cloth that waves in the same wind as the trees, painted with the faction's crest (view3d/parts/crest.js, the
+// art the interface and the models' flags draw too). A flag of kind 'side' flies the allegiance the player has chosen and changes with it.
 import * as K from '../../view3d_demo/kit.js';
+import { paintCrest } from '../../view3d/parts/crest.js';
 const THREE = K.THREE;
 const FIELD = { concord: ['#7a1f1a', '#5a1512', '#c9a24a'], court: ['#1d3a2c', '#132a20', '#9fd8a8'] };
 function flagTex(f) {
@@ -8,8 +9,7 @@ function flagTex(f) {
   const gr = g.createLinearGradient(0, 0, 0, 160); gr.addColorStop(0, a); gr.addColorStop(1, b); g.fillStyle = gr; g.fillRect(0, 0, 256, 160);
   g.fillStyle = edge; g.fillRect(0, 0, 256, 6); g.fillRect(0, 154, 256, 6);
   const tex = new THREE.CanvasTexture(c); tex.colorSpace = THREE.SRGBColorSpace; tex.anisotropy = 4;
-  if (typeof LOGO === 'function') { const img = new Image(); img.onload = () => { g.drawImage(img, 128 - 62, 80 - 62, 124, 124); tex.needsUpdate = true; };
-    img.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(LOGO(f, 124).replace('<svg', '<svg xmlns="http://www.w3.org/2000/svg"')); }
+  paintCrest(g, f, 128 - 62, 80 - 62, 124, 124);
   return tex;
 }
 export function makeFlags(ctx, list) {
