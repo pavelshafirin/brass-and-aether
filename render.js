@@ -2772,7 +2772,7 @@ const R = (() => {
     circle(ctx, 0, 0, 5, metal(ctx, -1, -1, 5, C.brass, C.brassLight, C.brassDark), "#3d2b0e", 1);
     circle(ctx, 0, 0, 2.6, `rgba(120,230,255,${0.6 + 0.3 * Math.sin(t * 3)})`);
     propeller(ctx, -17, 0, 5, t, 3);
-    const stored = (fl >> 18) & 7;
+    const stored = (fl >> 13) & 7;     // (Mites stored: fl bits 13-15)
     for (let i = 0; i < stored; i++) { const a = -Math.PI / 2 + (i - 2) * 0.45; circle(ctx, Math.cos(a) * 12, Math.sin(a) * 12 + 22, 1.8, C.brass, "#2a1d0a", 0.6); }
   }
   function mite(ctx, col, t, fl, anim) {
@@ -4534,11 +4534,15 @@ const R = (() => {
   }
   // A health bar: dark frame, fill green / amber / red by health, a notch every 50 hit points on big pools so a
   // Behemoth's bar reads differently from a Sprig's, and the energy bar under it. Width grows with the unit's size.
-  function hpBar(ctx, x, top, w, f, maxhp, energy, h) {
+  // whole: what the colour follows when it is not the fill (a building site fills as it is built, coloured by the
+  // damage it has taken: game.js bldWhole), so an untouched site's short bar is green, not red.
+  function hpBar(ctx, x, top, w, f, maxhp, energy, h, whole) {
     h = h || 3;
+    const cf = whole == null ? f : whole;
     const bx = Math.round(x - w / 2) + 0.5, by = Math.round(top) + 0.5;
-    ctx.fillStyle = "rgba(10,8,6,.8)"; ctx.fillRect(bx - 1.5, by - 1.5, w + 3, h + 3 + (energy ? 3 : 0));
-    ctx.fillStyle = f > 0.6 ? "#58cf4c" : f > 0.3 ? "#e8c040" : "#e2452f";
+    const fr = h <= 2 ? 1 : 1.5;                        // (a thin unit bar gets a thin frame too)
+    ctx.fillStyle = "rgba(10,8,6,.8)"; ctx.fillRect(bx - fr, by - fr, w + 2 * fr, h + 2 * fr + (energy ? 3 : 0));
+    ctx.fillStyle = cf > 0.6 ? "#58cf4c" : cf > 0.3 ? "#e8c040" : "#e2452f";
     ctx.fillRect(bx, by, w * Math.max(0, f), h);
     ctx.fillStyle = "rgba(255,255,255,.28)"; ctx.fillRect(bx, by, w * Math.max(0, f), 1);
     const step = w * 50 / maxhp;
@@ -5728,7 +5732,7 @@ const R = (() => {
       return smoke;
     }
     if (kind === "thornspitter") {
-      // Thornspitter: a gnarled briar grown as a tower: a twisted woody stalk bristling with thorns, crowned by an armoured
+      // Stormbough (id thornspitter; this 2D art is still the older briar tower): a gnarled briar grown as a tower: a twisted woody stalk bristling with thorns, crowned by an armoured
       // seed-pod head that turns to its target and spits volleys of thorns; its sap veins glow in the owner's colour
       const by = s - 8, top = 10, f = extra.face || 0, fire = shotAge < 0.35 ? 1 - shotAge / 0.35 : (extra.fl & 2) && (t * 3) % 1 < 0.3 ? 0.6 : 0;
       ellipse(ctx, c + 12, by - 1, 26, 8, "rgba(0,0,0,.3)");

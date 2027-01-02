@@ -3,11 +3,14 @@
 //   node dev/aiwatch.js suite [--maps CF,IE,TF,FB,HX,WL] [--seeds 1,2,3] [--minutes 30] [--levels hard] [--jobs 6]
 //       AI-vs-AI games on every map; prints the problems found, ranked by how often they occur.
 //   node dev/aiwatch.js scen [--names airharass,cloak,...] [--seeds 1,2] [--levels hard] [--facs concord,court]
-//       scripted opponents (air harassment, cloaked raiders, mines, a massed unit, a turtle, a drop, a boss) against
+//       scripted opponents (a learner who never attacks early, air harassment, cloaked raiders, mines, a massed unit, a turtle, a drop, a boss, a fleet of
+//       Dreadnoughts) against
 //       the AI in seat 0; prints pass / fail with the numbers behind each verdict.
-//   node dev/aiwatch.js ladder [--pairs hard:normal,normal:easy] [--games 12] [--maps CF,IE] [--minutes 30]
+//   node dev/aiwatch.js ladder [--pairs hard:normal,normal:easy] [--games 12] [--maps CF,IE] [--minutes 30] [--facs concord,court] [--seed0 100] [--strats mech,mech]
 //       win rates between levels (factions and seats alternate).
 //   node dev/aiwatch.js report results.json        (print the report for a suite saved with --out)
+//   node dev/aiwatch.js levels results.json ...    (how each level played and attacked, for a ladder saved with --out: first attack,
+//       bank at 5/10/15 min, supply blocked, idle production, workers, second base, army; also printed after a ladder)
 //   node dev/aiwatch.js run --map CF --n 2 --seed 1 --minutes 30 --levels hard,hard --facs concord,court [--scenario x] [--verbose]
 //       one game; prints its result as JSON (the other modes run this in child processes).
 // Common: --dir <repo> (default: the parent of dev/), --json (raw results), --jobs N (parallel games, default 6).
@@ -15,7 +18,8 @@
 // What it watches (sampled once a game second):
 //   stuck      units holding a move / attack / build / gather order that have not moved a tile for 15 s (not fighting)
 //   idle_foe   armed units idle away from home with an enemy fighter in view
-//   free hits  damage taken from attackers the player never hurt back (by kind: aircraft, cloaked, outranged, towers)
+//   free hits  damage taken from attackers the player never hurt back (by kind: aircraft, cloaked, outranged, towers),
+//              until the player is beaten (beaten_at)
 //   reaction   seconds from first seeing an armed enemy aircraft / a cloaked enemy to owning anti-air / a detector
 //   economy    idle worker time, supply-blocked time, resource float, when each further base finished
 //   placement  buildings put down beside ramps or bridges, or in a mining lane; ground units walled in
@@ -36,6 +40,56 @@ function parseArgs(argv) {
 }
 
 // ------------------------------------------------------------------------------------------------ one game
+// Takes one skill of a level away from one computer player, to measure what it is worth (ladder --pairs
+// hard~kite:hard). A SKILL key or a LEVELS key falls back to Normal's value; "scout" scouts as Normal does; "init"
+// picks the opening and the first scout as Normal; "micro", "harass", "drops", "flare", "safety", "relics",
+// "detection", "adapt_build" switch that part of think() off; "stratw" (see runGame) picks the plan by Normal's weights;
+// "plan=rush" (see runGame) makes that player play the rush plan (or any plan of its faction's by name); "flee=0" (any
+// SKILL key) sets that value.
+function ablate(ai, off) {
+  const SK = SIM.SKILL, LV = SIM.LEVELS;
+  const meth = { micro: "micro", harass: "harass_think", drops: "drop_think", flare: "flare_think", safety: "worker_safety",
+                 relics: "relics_think", detection: "detection", adapt_build: "adapt_build" };
+  for (const k of off) {
+    if (/^op(standard|greedy|aggressive)$/.test(k)) {
+      // "hard~opaggressive": that opening in every game (its timing as tac_init sets it)
+      const f = ai.tac_init, op = k.slice(2);
+      ai.tac_init = function () {
+        if (this.sk) return; f.call(this);
+        if (op === "aggressive" && this.opening !== op) this.timing = { name: "early", sup: Math.round(this.g.rng.uniform(10, 14)), by: 270 };
+        else if (this.opening === "aggressive" && op !== "aggressive") { const T0 = SIM.TIMINGS && SIM.TIMINGS[this.strat]; this.timing = T0 ? Object.assign({}, this.g.rng.choice(T0)) : null; }
+        this.opening = this.stat.opening = op;
+      };
+    } else if (/^\w+=[-\w.]+$/.test(k) && k.split("=")[0] in SK.hard) {
+      // "hard~flee=0": that SKILL value instead of the level's own
+      const [kk, v] = k.split("="), f = ai.tac_init;
+      const val = v === "true" ? true : v === "false" ? false : isNaN(Number(v)) ? v : Number(v);
+      ai.tac_init = function () { if (this.sk) return; f.call(this); this.sk = Object.assign({}, this.sk, { [kk]: val }); this.tok = this.sk.burst; };
+    } else if (meth[k]) {
+      const m = meth[k];
+      ai[m] = m === "detection" || m === "adapt_build" ? function () { return arguments[m === "detection" ? 5 : 2] ?? [0, 0]; } : function () {};
+    } else if (k === "scout") {
+      const f = ai.scout_think;
+      ai.scout_think = function (...a) { const l = this.level; this.level = "normal"; try { return f.apply(this, a); } finally { this.level = l; } };
+    } else if (k === "init") {
+      const f = ai.tac_init;
+      ai.tac_init = function () { if (this.sk) return; const l = this.level; this.level = "normal"; f.call(this); this.level = l; this.sk = SK[l]; this.tok = this.sk.burst; };
+    } else if (k in LV.normal || k === "wcap") {
+      const c = ai.cfg = Object.assign({}, ai.cfg);
+      if (k === "period") ai.period = Math.round(ai.period * LV.normal.period / c.period);
+      if (LV.normal[k] === undefined) delete c[k]; else c[k] = LV.normal[k];
+    } else if (k in SK.hard || k === "apm") {
+      const f = ai.tac_init;
+      ai.tac_init = function () {
+        if (this.sk) return; f.call(this);
+        const s = this.sk = Object.assign({}, this.sk);
+        for (const kk of k === "apm" ? ["apm", "burst"] : [k]) { if (SK.normal[kk] === undefined) delete s[kk]; else s[kk] = SK.normal[kk]; }
+        this.tok = s.burst;
+      };
+    } else throw new Error("ablate: unknown skill " + k);
+  }
+}
+
 function runGame(opt) {
   const dir = path.resolve(opt.dir || path.join(__dirname, ".."));
   const map = opt.map || "CF", n = Number(opt.n || 2), minutes = Number(opt.minutes || 30), seed0 = Number(opt.seed || 1);
@@ -44,7 +98,7 @@ function runGame(opt) {
   let seed = seed0 >>> 0;
   Math.random = () => { seed = (seed * 1664525 + 1013904223) >>> 0; return seed / 4294967296; };
   vm.runInThisContext(fs.readFileSync(path.join(dir, "sim_bundle.js"), "utf8"), { filename: "sim_bundle.js" });
-  const { Game, AI, CourtAI, MAPS } = globalThis.SIM;
+  const SIM = globalThis.SIM, { Game, AI, CourtAI, MAPS } = SIM;
   const T = 32, TICK = 30;
   const levels = String(opt.levels || "hard").split(",");
   const facsArg = opt.facs ? String(opt.facs).split(",") : null;
@@ -68,7 +122,21 @@ function runGame(opt) {
   for (let i = 0; i < n; i++) {
     if (scen && i > 0 && scen.opp === "dummy") { ais.push(null); continue; }
     const lvl = scen && i > 0 ? (scen.oppLevel || "normal") : lv[i];
-    ais.push(new (facs[i] === "court" ? CourtAI : AI)(g, i, lvl, strats[i] || null));
+    // "hard~kite~micro": a level with some of what sets it above Normal taken away (see ablate)
+    const [lv0, ...off] = String(lvl).split("~");
+    let st = strats[i] || null;
+    if (off.includes("stratw") && !st && facs[i] !== "court") {
+      // the plan picked by Normal's weights, from a draw of our own (the game's own draws then differ, as any change)
+      const w = SIM.STRAT_W, ks = Object.keys(AI.PLANS), tot = ks.reduce((s, k) => s + (w[k] ?? 1), 0);
+      let r = (((seed0 * 2654435761 + i * 40503) >>> 0) / 4294967296) * tot;
+      st = ks.find(k => (r -= (w[k] ?? 1)) < 0) || ks[0];
+    }
+    // ("normal~plan=rush": that plan, for the faction that has it)
+    const pk = off.find(k => k.startsWith("plan="));
+    if (pk && !st && (facs[i] === "court" ? CourtAI : AI).PLANS[pk.slice(5)]) st = pk.slice(5);
+    const ai = new (facs[i] === "court" ? CourtAI : AI)(g, i, lv0, st);
+    if (off.length) { ablate(ai, off.filter(k => k !== "stratw" && !k.startsWith("plan="))); ai.lvtag = lvl; }
+    ais.push(ai);
   }
   g.ai = ais.filter(a => a);
   const BLDS = GAME_DATA.buildings, UNITS = GAME_DATA.units, FACTIONS = GAME_DATA.factions;
@@ -78,13 +146,15 @@ function runGame(opt) {
 
   // ---- observers
   const P = g.players.map((p, i) => ({
-    idx: i, faction: p.faction, level: ais[i] ? ais[i].level : "dummy", strat: ais[i] ? ais[i].strat : "-",
-    stuck: [], stuck_s: 0, idle_foe_s: 0, away_idle_s: 0,
+    idx: i, faction: p.faction, level: ais[i] ? (ais[i].lvtag || ais[i].level) : "dummy", strat: ais[i] ? ais[i].strat : "-",
+    stuck: [], stuck_s: 0, stuck_q_s: 0, stuck_w_s: 0, idle_why: {}, idle_min: [], idle_foe_s: 0, idle_foe_by: {}, away_idle_s: 0,
     worker_s: 0, worker_idle_s: 0, idle_by: {}, blocked_s: 0, float_main: 0, float_tech: 0, float_n: 0, float_hi_s: 0,
     bases: [], near_ramp: [], in_lane: [], boxed_s: 0, boxed: [],
     air_seen: null, aa_at: null, cloak_seen: null, det_at: null, aa_share_sum: 0, aa_share_n: 0,
     att_idle_s: 0, attack_s: 0, modes: {}, peak_sup: 0, last_dmg: 0, dead_at: null, had_hall: false, nohall_at: null, beaten_at: null,
     workers_lost: 0, blds_lost: 0,
+    // (level behaviour, for the levels table: first attack, bank, workers and army at set minutes, idle production)
+    first_att: null, att_win: [0, 0], at: {}, prod_idle_s: 0, prod_s: 0,
   }));
   const dealt = new Map();        // "owner:targetId" -> damage that owner did to that entity
   const taken = new Map();        // "victimOwner:attackerId" -> {dmg, kind, air, cloak, bld, owner, range}
@@ -96,9 +166,18 @@ function runGame(opt) {
     if (!(d > 0) || t.owner < 0 || src_owner == null || src_owner < 0 || !this.hostile(src_owner, t.owner)) return;
     P[src_owner].last_dmg = this.tick;
     if (!t.is_bld && isWorker(t)) lastHit.set(t.id, this.tick);
+    // first attack: 300 damage within 20 s by army units in the victim's base (within 30 tiles of one of its halls)
+    const pa = P[src_owner];
+    if (pa.first_att == null && attacker && !attacker.is_bld && !isWorker(attacker) && (hallCache[t.owner] || []).some(h => Math.hypot(h.x - t.x, h.y - t.y) < 30 * T)) {
+      const w = Math.floor(this.tick / (20 * TICK));
+      if (pa.att_win[0] !== w) pa.att_win = [w, 0];
+      pa.att_win[1] += d;
+      if (pa.att_win[1] >= 300) pa.first_att = mins(this.tick);
+    }
     const k1 = src_owner + ":" + t.id;
     dealt.set(k1, (dealt.get(k1) || 0) + d);
-    if (attacker && attacker.id != null) {
+    // (not once the victim is beaten: then the hits are a base being finished off, not an army standing under fire)
+    if (attacker && attacker.id != null && P[t.owner].beaten_at == null) {
       const k2 = t.owner + ":" + attacker.id;
       let r = taken.get(k2);
       if (!r) {
@@ -106,6 +185,9 @@ function runGame(opt) {
         taken.set(k2, r);
       }
       r.dmg += d;
+      // (by what the victim was doing: its army's mode, and buildings apart)
+      const md = (t.is_bld ? "bld:" : "") + (ais[t.owner] ? ais[t.owner].mode : "-");
+      (r.by = r.by || {})[md] = (r.by[md] || 0) + d;
       if (this.cloaked(attacker) && !this.detected_by(t.owner, attacker)) r.cloak = true;
     }
   };
@@ -129,14 +211,19 @@ function runGame(opt) {
     }
     return false;
   };
+  const hallCache = [];           // each player's town halls, as of the last sample
   const hallsOf = (i) => { const out = []; for (const e of g.ents.values()) if (e.owner === i && e.is_bld && e.data.townhall) out.push(e); return out; };
   const events = [];
   const log = (s) => { if (opt.verbose) console.error(`[${mins(g.tick)}] ${s}`); };
 
   function sample() {
     const now = g.tick;
-    const byOwner = P.map(() => []);
-    for (const e of g.ents.values()) if (e.owner >= 0 && !e.dead) byOwner[e.owner].push(e);
+    for (let i = 0; i < P.length; i++) hallCache[i] = hallsOf(i);
+    const byOwner = P.map(() => []), resAll = [], resOk = P.map(() => null);
+    for (const e of g.ents.values()) {
+      if (e.owner >= 0 && !e.dead) byOwner[e.owner].push(e);
+      if (e.is_res && !e.dead && !(e.amount <= 0)) resAll.push(e);
+    }
     // beaten: one town hall at most and under 10 supply of army, while an enemy has 60 or more (a recovery resets it)
     const armySup = byOwner.map(l => l.reduce((s, e) => s + (armed(e) ? (e.data.supply || 0) : 0), 0));
     for (const ps of P) {
@@ -185,7 +272,20 @@ function runGame(opt) {
         if (u.is_bld) continue;
         if (u.hidden || u.inside != null) { track.delete(u.id); continue; }
         const w = isWorker(u);
-        if (w) { ps.worker_s += 1; if (u.order == null) { ps.worker_idle_s += 1; const rr = ai && ai.role && ai.role.get(u.id); const k = rr ? rr.r : "none"; ps.idle_by[k] = (ps.idle_by[k] || 0) + 1; } }
+        if (w) {
+          ps.worker_s += 1;
+          if (u.order == null) {
+            ps.worker_idle_s += 1; const rr = ai && ai.role && ai.role.get(u.id); const k = rr ? rr.r : "none"; ps.idle_by[k] = (ps.idle_by[k] || 0) + 1;
+            // (why, and when: a role of the AI's; no finished hall; nothing left to gather at any finished hall; the
+            // attention of an easy or normal player lapsed; else idle with work at hand)
+            // (dry: no patch of its main resource left at any finished hall: coal for the Concord, vents for the Court)
+            const mk = g.players[ps.idx].faction === "court" ? "vent" : "coal";
+            if (resOk[ps.idx] == null) resOk[ps.idx] = hallsOf(ps.idx).some(h => h.done && resAll.some(r => r.kind === mk && Math.hypot(r.x - h.x, r.y - h.y) < 12 * T));
+            const why = rr ? rr.r : !hallsOf(ps.idx).length ? "nohall" : !resOk[ps.idx] ? "dry" : ai && ai.sk && ai.sk.lapse && ai.lap_on === false ? "lapse" : "spare";
+            ps.idle_why[why] = (ps.idle_why[why] || 0) + 1;
+            const mn = Math.floor(now / (60 * TICK)); ps.idle_min[mn] = (ps.idle_min[mn] || 0) + 1;
+          }
+        }
         const arm = armed(u);
         if (arm) { sup += u.data.supply || 0; if (g.can_engage(u, { air: true })) aa += u.data.supply || 0; }
         // stuck: wants to go somewhere, isn't fighting, hasn't moved a tile for 15 s
@@ -199,6 +299,9 @@ function runGame(opt) {
         if (!wants || Math.hypot(u.x - tr.x, u.y - tr.y) > T) { tr.x = u.x; tr.y = u.y; tr.t0 = now; tr.rep = false; }
         else if (now - tr.t0 >= 15 * TICK) {
           ps.stuck_s += 1;
+          // (split: workers waiting their turn at a busy patch, other workers, and the rest)
+          if (o.t === "gather" && u.gres != null && g.ents.get(u.gres) && g.edge_dist(u, g.ents.get(u.gres)) < 1.6 * T) ps.stuck_q_s += 1;
+          else if (w) ps.stuck_w_s += 1;
           if (!tr.rep) {
             tr.rep = true;
             const tg = o.id != null ? g.ents.get(o.id) : null;
@@ -221,7 +324,12 @@ function runGame(opt) {
         }
         if (arm && o == null && u.target == null && farFromHome(u)) {
           const sight = (u.data.sight || 8) * T;
-          if (enemies.some(e => armed(e) && Math.hypot(e.x - u.x, e.y - u.y) < sight && g.visible_to(ps.idx, e))) ps.idle_foe_s += 1;
+          if (enemies.some(e => armed(e) && Math.hypot(e.x - u.x, e.y - u.y) < sight && g.visible_to(ps.idx, e))) {
+            ps.idle_foe_s += 1;
+            // (which units, in which role of the AI's, in which mode of its army)
+            const rr = ai && ai.role && ai.role.get(u.id), k = u.kind + "/" + (rr ? rr.r : "-") + "/" + (ai ? ai.mode : "-");
+            ps.idle_foe_by[k] = (ps.idle_foe_by[k] || 0) + 1;
+          }
           else if (ai.mode !== "attack" && !(ai.role && ai.role.has(u.id))) {
             const [rx, ry] = ai.rally_point(halls[0] || u);
             if (Math.hypot(u.x - rx, u.y - ry) > 30 * T) ps.away_idle_s += 1;
@@ -243,6 +351,17 @@ function runGame(opt) {
       // economy
       const main = FACTIONS[p.faction].main === "coal" ? p.coal : p.aether, tech = FACTIONS[p.faction].main === "coal" ? p.aether : p.coal;
       if (p.used >= p.cap && p.cap < 200 && main >= 100) ps.blocked_s += 1;
+      // production buildings with nothing in their queue while there is money for a unit (150 of the main
+      // resource; a Brood Hollow: with its charges full): idle by neglect, not for want of money
+      for (const b of mine) {
+        if (!b.is_bld || !b.done || b.data.townhall) continue;
+        if (b.data.trains && b.data.trains.length) { ps.prod_s += 1; if (main >= 150 && !(b.queue && b.queue.length)) ps.prod_idle_s += 1; }
+        else if (b.data.brood) { ps.prod_s += 1; if (main >= 150 && b.charges >= b.data.brood.max - 1e-6) ps.prod_idle_s += 1; }
+      }
+      for (const m of [5, 6, 10, 15, 20]) {
+        if (ps.at[m] || now < m * 60 * TICK) continue;
+        ps.at[m] = { coal: Math.round(p.coal), aether: Math.round(p.aether), workers: mine.filter(e => !e.is_bld && isWorker(e)).length, army: sup, used: p.used, cap: p.cap };
+      }
       if (now > 5 * 60 * TICK) { ps.float_main += main; ps.float_tech += tech; ps.float_n += 1; if (main > 1000) ps.float_hi_s += 1; }
       ps.modes[ai.mode] = (ps.modes[ai.mode] || 0) + 1;
       if (ai.mode === "attack") { ps.attack_s += 1; if (now - ps.last_dmg > 60 * TICK && now - (ai.attack_t || 0) > 90 * TICK) ps.att_idle_s += 1; }
@@ -279,7 +398,7 @@ function runGame(opt) {
 
   // ---- scenario plumbing
   const ctx = {
-    g, ais, P, T, TICK, W, H, UNITS, BLDS, mins, armed, isWorker, opt, log, me: 0, opp: 1, notes: {},
+    g, ais, P, T, TICK, W, H, UNITS, BLDS, mins, armed, isWorker, opt, log, me: 0, opp: 1, notes: {}, taken, dealt,
     home: (i) => hallsOf(i)[0],
     units: (i, f) => { const out = []; for (const e of g.ents.values()) if (e.owner === i && !e.is_bld && !e.dead && (!f || f(e))) out.push(e); return out; },
     blds: (i, f) => { const out = []; for (const e of g.ents.values()) if (e.owner === i && e.is_bld && !e.dead && (!f || f(e))) out.push(e); return out; },
@@ -342,7 +461,7 @@ function runGame(opt) {
   for (const e of g.ents.values()) if (!Number.isFinite(e.x) || !Number.isFinite(e.y)) nan++;
 
   // ---- free hits: attackers that did real damage to a player who never hurt them back
-  const free = P.map(() => ({}));
+  const free = P.map(() => ({})), free_by = P.map(() => ({}));
   for (const r of taken.values()) {
     if (r.dmg < 120 || r.kind === "mine") continue;
     const back = dealt.get(r.victim + ":" + r.id) || 0;
@@ -353,6 +472,7 @@ function runGame(opt) {
     const cls = r.cloak ? "cloaked" : r.air ? "air" : r.bld ? "tower" : "siege";
     const k = cls + ":" + r.kind;
     free[r.victim][k] = Math.round((free[r.victim][k] || 0) + r.dmg);
+    for (const md in r.by || {}) free_by[r.victim][md] = Math.round((free_by[r.victim][md] || 0) + r.by[md]);
   }
   const res = {
     map, n, seed: seed0, ticks: g.tick, minutes: mins(g.tick), winner: over ? over.winner : null, winners: over ? over.winners : null,
@@ -373,15 +493,19 @@ function runGame(opt) {
         mined: p.mined.map(Math.round), peak_sup: ps.peak_sup,
         army_sup: mine.filter(armed).reduce((s, e) => s + (e.data.supply || 0), 0), workers: mine.filter(e => !e.is_bld && isWorker(e)).length,
         halls: halls.length, res_left: Math.round(left), mode: ai ? ai.mode : null, threshold: ai ? ai.threshold : null,
-        stuck: ps.stuck, stuck_s: ps.stuck_s, idle_foe_s: ps.idle_foe_s, away_idle_s: ps.away_idle_s,
+        stuck: ps.stuck, stuck_s: ps.stuck_s, stuck_q_s: ps.stuck_q_s, stuck_w_s: ps.stuck_w_s, idle_why: ps.idle_why, idle_min: ps.idle_min, idle_foe_by: ps.idle_foe_by, idle_foe_s: ps.idle_foe_s, away_idle_s: ps.away_idle_s,
         worker_idle: ps.worker_s ? +(ps.worker_idle_s / ps.worker_s).toFixed(4) : 0, idle_by: ps.idle_by, blocked_s: ps.blocked_s,
         float_main: ps.float_n ? Math.round(ps.float_main / ps.float_n) : 0, float_tech: ps.float_n ? Math.round(ps.float_tech / ps.float_n) : 0, float_hi_s: ps.float_hi_s,
         bases: ps.bases, near_ramp: ps.near_ramp, in_lane: ps.in_lane, boxed_s: ps.boxed_s, boxed: ps.boxed,
         air_react: ps.air_seen == null ? null : (ps.aa_at == null ? -1 : Math.round((ps.aa_at - ps.air_seen) / TICK)),
         aa_share: ps.aa_share_n ? +(ps.aa_share_sum / ps.aa_share_n).toFixed(2) : null,
         cloak_react: ps.cloak_seen == null ? null : (ps.det_at == null ? -1 : Math.max(0, Math.round((ps.det_at - ps.cloak_seen) / TICK))),
-        att_idle_s: ps.att_idle_s, attack_s: ps.attack_s, modes: ps.modes, free: free[i], workers_lost: ps.workers_lost,
+        first_att: ps.first_att, at: ps.at, prod_idle_s: ps.prod_idle_s, prod_idle: ps.prod_s ? +(ps.prod_idle_s / ps.prod_s).toFixed(3) : 0,
+        att_idle_s: ps.att_idle_s, attack_s: ps.attack_s, modes: ps.modes, free: free[i], free_by: free_by[i], workers_lost: ps.workers_lost,
         summary: ai && ai.summary ? ai.summary() : null,
+        // (how often the army answered guns out of its reach: AI.outranged, the shelled squad, the defence through to the guns)
+        shell: ai && ai.stat ? Object.fromEntries(["outranged", "shell_in", "shell_back", "shell_strike", "shelled", "through"].map(k => [k, ai.stat[k] || 0])) : null,
+        waves: ai && ai.stat ? (ai.cw && ai.wave_close ? (ai.wave_close(), ai.stat.waves) : ai.stat.waves) || [] : [],
       };
     }),
   };
@@ -448,7 +572,7 @@ function raidScenario(what, at) {
       const near = out.filter(u => Math.hypot(u.x - S.tx, u.y - S.ty) < 14 * ctx.T);
       if (S.phase === 1 && (near.length || (what !== "drop" && out.some(u => u.order == null)))) {
         S.phase = 2; S.arrive = t;
-        ctx.log(`${what} raid arrives`);
+        ctx.log(`${what} raid arrives (mining line ${Math.round(S.tx / ctx.T)},${Math.round(S.ty / ctx.T)}; halls ${ctx.blds(ctx.me, b => b.data.townhall).map(b => Math.round(b.x / ctx.T) + "," + Math.round(b.y / ctx.T)).join(" ")})`);
       }
       if (S.phase === 2) {
         // the raiders hunt workers (re-ordered every 2 s, like a player keeping them on the mining line)
@@ -472,10 +596,15 @@ function raidScenario(what, at) {
         S.fled_max = Math.max(S.fled_max, fled);
         if (!live.length && S.dead_t == null) { S.dead_t = t; S.w1 = ws.length; ctx.log(`${what} raid wiped out`); }
         if (S.dead_t != null && t - S.dead_t >= 40) {
-          S.back = ctx.workers(ctx.me).filter(w => w.order && w.order.t === "gather").length / Math.max(1, ctx.workers(ctx.me).length);
+          // (at work: gathering, or building and repairing, which an Automaton with money piled up by the raid does
+          // with a third of its workers; S.gath: gathering only)
+          const atw = (w) => w.order && ["gather", "build", "repair"].includes(w.order.t);
+          S.back = ctx.workers(ctx.me).filter(atw).length / Math.max(1, ctx.workers(ctx.me).length);
+          S.gath = ctx.workers(ctx.me).filter(w => w.order && w.order.t === "gather").length / Math.max(1, ctx.workers(ctx.me).length);
+          if (ctx.opt.verbose) { const h = {}; for (const w of ctx.workers(ctx.me)) { const r = ctx.ais[0] && ctx.ais[0].role.get(w.id); const k = (w.order ? w.order.t : "idle") + (r ? "/" + r.r : ""); h[k] = (h[k] || 0) + 1; } ctx.log(`  workers 40 s after: ${JSON.stringify(h)}`); }
           ctx.done = true;
         }
-        if (t - S.arrive > 240) { S.timeout = true; S.w1 = ws.length; S.back = ws.filter(w => w.order && w.order.t === "gather").length / Math.max(1, ws.length); ctx.done = true; }
+        if (t - S.arrive > 240) { S.timeout = true; S.w1 = ws.length; S.back = ws.filter(w => w.order && ["gather", "build", "repair"].includes(w.order.t)).length / Math.max(1, ws.length); S.gath = ws.filter(w => w.order && w.order.t === "gather").length / Math.max(1, ws.length); ctx.done = true; }
       }
     },
     verdict(ctx, res) {
@@ -487,18 +616,51 @@ function raidScenario(what, at) {
       // not possible, so compare head counts, which understates a little)
       const lostW = ctx.P[ctx.me].workers_lost - S.wl0;
       const blds = S.b0 - countLosses(ctx).blds;
-      const out = { kill_s, raiders_left: live.length + "/" + S.n0, workers_lost: lostW, of: S.w0, fled_max: S.fled_max || 0, back_gathering: +(S.back ?? 0).toFixed(2),
+      const out = { kill_s, raiders_left: live.length + "/" + S.n0, workers_lost: lostW, of: S.w0, fled_max: S.fled_max || 0, back_gathering: +(S.gath ?? 0).toFixed(2), back_at_work: +(S.back ?? 0).toFixed(2),
                     blds_lost: Math.max(0, blds), air_react: me.air_react, cloak_react: me.cloak_react, alive: g.players[0].alive };
       // (the raiders are fearless and always on the nearest worker, harsher than a player's raid: the bar is that the
-      // raid is destroyed in good time, no more than half the workers die and the rest are back at work after)
+      // raid is destroyed in good time, no more than half the workers die and the rest are back at work after: 40 s
+      // after the raid's end, gathering, building or repairing)
       const limit = what === "cloak" ? 120 : 75;
       out.pass = g.players[0].alive && kill_s >= 0 && kill_s <= limit && lostW <= Math.max(6, S.w0 * 0.5) && (S.back ?? 0) >= 0.8;
       if (what === "cloak") out.pass = out.pass && me.cloak_react != null && me.cloak_react >= 0 && me.cloak_react <= 75;
+      // (an easy Automaton may be slow and lose workers, but not be helpless: raid destroyed within 150 s, a detector
+      // within 90 s, at most four in five workers lost, most of the rest back at work)
+      if (what === "cloak" && String(me.level).split("~")[0] === "easy")
+        out.pass = g.players[0].alive && kill_s >= 0 && kill_s <= 150 && lostW <= Math.max(10, S.w0 * 0.8) && (S.back ?? 0) >= 0.7
+                   && me.cloak_react != null && me.cloak_react >= 0 && me.cloak_react <= 90;
       return out;
     },
   };
 }
 const SCENARIOS = {
+  // a learner in seat 1, a person still finding their way: builds slowly (an Automaton whose attention keeps lapsing:
+  // idle buildings, late housing, no research before 15:00) and never attacks before 10:00. The level under test
+  // should not kill it before 12:00 if it is easy, nor before 10:00 if normal; a hard one should kill it, but not
+  // before 11:30 (its early pressure may hurt; the killing blow waits for a real army) and by 15:00.
+  learner: {
+    oppLevel: "easy",
+    setup(ctx) {
+      const ai = ctx.ais[1], f = ai.tac_init, ra = ai.ready_to_attack;
+      ai.tac_init = function () {
+        if (this.sk) return; f.call(this);
+        this.sk = Object.assign({}, this.sk, { lapse: [20, 40, 20, 40], house_late: 1, research_at: 900 });
+        // (its own first attack is a big one, 26 supply, as easy Automatons' was: with the easy level's small first
+        // wave it sent its few defenders out at 10:00 and lost its base to whatever came next)
+        this.timing = null; this.threshold = 26;
+      };
+      ai.ready_to_attack = function (...a) { return ctx.g.tick >= 600 * ctx.TICK && ra.apply(this, a); };
+    },
+    tick(ctx) {
+      if (!ctx.g.players[1].alive || ctx.g.tick > 20 * 60 * ctx.TICK) ctx.done = true;
+    },
+    verdict(ctx, res) {
+      const me = res.players[0], lv = String(me.level).split("~")[0], dead = res.players[1].dead_at;
+      const out = { killed_at: dead, first_attack: me.first_att, alive: ctx.g.players[0].alive };
+      out.pass = lv === "easy" ? (dead == null || dead >= 12) : lv === "normal" ? (dead == null || dead >= 10) : dead != null && dead >= 11.5 && dead <= 15;
+      return out;
+    },
+  },
   // a group of aircraft goes for the workers at 5:30
   airharass: raidScenario("air", 330),
   // cloaked Veilblades go for the workers at 6:00
@@ -647,6 +809,211 @@ const SCENARIOS = {
       return out;
     },
   },
+  // Dreadnoughts fly at the AI's base once its army reaches 40 supply (or at 12:00), a quarter of that army's supply
+  // (as 35 supply of airships against 150; at least two, or --fleet n): it should bring anti-air that can reach them,
+  // or pull back under its towers, not stand under them and die
+  fleet: {
+    setup(ctx) { ctx.S = { phase: 0 }; },
+    tick(ctx) {
+      const S = ctx.S, g = ctx.g, t = sec(ctx);
+      const oh = ctx.home(1), mh = ctx.home(0);
+      const sup = ctx.units(0, ctx.armed).reduce((s, u) => s + (u.data.supply || 0), 0);
+      if (S.phase === 0 && t >= 300 && (sup >= 40 || t >= 720)) {
+        if (!oh || !mh) { ctx.done = true; return; }
+        const n = Number(ctx.opt.fleet || Math.max(2, Math.round(sup * 0.25 / 6)));
+        S.phase = 1;
+        // (from the enemy's base, seen on the way in, so the AI has the time a scouted fleet gives)
+        S.ships = ctx.spawn(1, "dreadnought", n, oh.x, oh.y);
+        S.lost0 = g.players[0].lost; S.t0 = t;
+        S.sup0 = ctx.units(0, ctx.armed).reduce((s, u) => s + (u.data.supply || 0), 0);
+        S.comp0 = {};
+        for (const u of ctx.units(0, ctx.armed)) S.comp0[u.kind] = (S.comp0[u.kind] || 0) + 1;
+      }
+      if (S.phase === 1 && Math.round(t) % 5 === 0) {
+        const live = ctx.alive(S.ships), tgt = ctx.home(0);
+        if (tgt && live.length) ctx.cmd(1, { c: "amove", ids: live.filter(u => u.order == null).map(u => u.id), x: tgt.x, y: tgt.y });
+        if (!live.length && S.dead_t == null) S.dead_t = t;
+        if (S.dead_t != null || t - S.t0 > 360 || !g.players[0].alive) ctx.done = true;
+      }
+    },
+    verdict(ctx, res) {
+      const S = ctx.S, g = ctx.g;
+      if (S.phase < 1) return { pass: false, why: "ended before the fleet came", alive: g.players[0].alive, winner: res.winner };
+      const left = ctx.alive(S.ships).length, dead = S.ships.length - left;
+      const comp = {};
+      for (const u of ctx.units(0, ctx.armed)) comp[u.kind] = (comp[u.kind] || 0) + 1;
+      // (damage, in health, the fleet did to us and we to it: the rest of the game goes on meanwhile)
+      const hurt = Math.round(S.ships.reduce((s, u) => s + ((ctx.taken.get("0:" + u.id) || {}).dmg || 0), 0));
+      const hit = Math.round(S.ships.reduce((s, u) => s + (ctx.dealt.get("0:" + u.id) || 0), 0));
+      const out = { at: +(S.t0 / 60).toFixed(1), army_sup: S.sup0, comp0: S.comp0, ships_dead: dead + "/" + S.ships.length, kill_s: S.dead_t != null ? Math.round(S.dead_t - S.t0) : -1,
+                    fleet_dmg: hurt, dmg_to_fleet: hit, lost: Math.round(g.players[0].lost - S.lost0), comp1: comp, alive: g.players[0].alive };
+      // (the bar: most of the fleet shot down, and the fleet did no more than twice the damage it took)
+      out.pass = g.players[0].alive && dead >= Math.ceil(S.ships.length * 2 / 3) && hurt <= 2 * hit;
+      return out;
+    },
+  },
+  // guns that outrange the army: from 8:00, once the AI's army stands massed at home (12 supply or more, not
+  // attacking), three Marksmen and two Mortars (against a Court: three Glimmerwings) with two Riflemen (Archers) on Hold
+  // Position appear 10.5 tiles beyond its rally, so they shell the army where it gathers. The army should answer within
+  // a few seconds of the first shot, either by hurting the guns (closing with them) or by leaving their reach (for 3 s
+  // at least), and not stand under them: answered within 6 s (9 s at easy), and under a fifth of the army's value lost in
+  // the first 30 s.
+  shell: {
+    setup(ctx) { ctx.S = { phase: 0 }; },
+    tick(ctx) {
+      const S = ctx.S, g = ctx.g, t = sec(ctx), ai = ctx.ais[0], T = ctx.T;
+      if (S.phase === 0 && t >= 480 && Math.round(t * 30) % 30 === 0) {
+        const mh = ctx.home(0);
+        if (!mh || !ai) { ctx.done = true; return; }
+        if (t > 1080) { ctx.done = true; return; }
+        const army = ctx.units(0, u => ctx.armed(u) && !ctx.isWorker(u) && !u.air);
+        const sup = army.reduce((s, u) => s + (u.data.supply || 0), 0);
+        if (ai.mode === "attack" || sup < 12) return;
+        const [rx, ry] = ai.rally_point(mh);
+        const near = army.filter(u => Math.hypot(u.x - rx, u.y - ry) < 8 * T);
+        if (near.reduce((s, u) => s + (u.data.supply || 0), 0) < 8) return;
+        let a = Math.atan2(ry - mh.y, rx - mh.x);
+        if (Math.hypot(rx - mh.x, ry - mh.y) < 2 * T) a = Math.atan2(ctx.H * T / 2 - mh.y, ctx.W * T / 2 - mh.x);
+        const [tx, ty] = g.nearest_free(Math.floor((rx + Math.cos(a) * 10.5 * T) / T), Math.floor((ry + Math.sin(a) * 10.5 * T) / T));
+        const gx = (tx + 0.5) * T, gy = (ty + 0.5) * T;
+        const court = g.players[ctx.opp].faction === "court";
+        S.guns = court ? ctx.spawn(ctx.opp, "glimmerwing", 3, gx, gy) : ctx.spawn(ctx.opp, "sniper", 3, gx, gy).concat(ctx.spawn(ctx.opp, "mortar", 2, gx, gy));
+        S.escort = ctx.spawn(ctx.opp, court ? "archer" : "rifleman", 2, gx + Math.cos(a) * 1.5 * T, gy + Math.sin(a) * 1.5 * T);
+        ctx.cmd(ctx.opp, { c: "hold", ids: S.guns.concat(S.escort).map(u => u.id) });
+        S.phase = 1; S.t0 = t; S.gx = gx; S.gy = gy; S.mode0 = ai.mode; S.sup0 = sup;
+        S.val0 = army.reduce((s, u) => s + u.data.cost[0] + u.data.cost[1], 0);
+        S.lost0 = g.players[0].lost; S.hp0 = new Map(S.guns.map(u => [u.id, u.hp]));
+        ctx.log(`shell: ${S.guns.length} guns at ${tx},${ty}, rally ${Math.round(rx / T)},${Math.round(ry / T)}, army ${sup} supply (${near.length} units at the rally), mode ${ai.mode}`);
+        return;
+      }
+      if (S.phase !== 1) return;
+      const guns = ctx.alive(S.guns);
+      if (t - S.t0 <= 30) S.lost = g.players[0].lost - S.lost0;      // (lost in the first 30 s)
+      // first shot: a gun with a target
+      if (S.hit_t == null && guns.some(u => u.target != null)) S.hit_t = t;
+      if (S.hit_t != null && S.ans_t == null) {
+        const hurt = S.guns.some(u => u.dead || !g.ents.has(u.id)) || S.guns.reduce((s, u) => s + S.hp0.get(u.id) - Math.max(0, u.hp), 0) > 0.25 * S.guns[0].maxhp;
+        const rr = (u) => g.stat_range(u) + 1.5 * T;
+        const inreach = guns.some(gu => ctx.units(0, v => !v.air && !ctx.isWorker(v) && Math.hypot(v.x - gu.x, v.y - gu.y) < rr(gu)).length > 0);
+        S.out_t = inreach ? null : (S.out_t ?? t);
+        if (hurt || (S.out_t != null && t - S.out_t >= 3)) { S.ans_t = hurt ? t : S.out_t; S.how = hurt ? "closed" : "stepped back"; ctx.log(`shell: answered (${S.how}) after ${(S.ans_t - S.hit_t).toFixed(1)} s`); }
+      }
+      if (ctx.opt.verbose && Math.round(t * 30) % 90 === 0) {
+        const ai0 = ctx.ais[0], rr = (u) => g.stat_range(u) + 1.5 * T;
+        const inr = ctx.units(0, v => !v.air && !ctx.isWorker(v) && guns.some(gu => Math.hypot(v.x - gu.x, v.y - gu.y) < rr(gu)));
+        ctx.log(`  shell ${(t - S.t0).toFixed(0)} s: guns ${guns.length} hp ${guns.map(u => Math.round(u.hp)).join(",")}, escort ${ctx.alive(S.escort).length}, ours in reach ${inr.length} (${inr.filter(v => v.order).map(v => v.order.t).join(",")}), lost ${Math.round(g.players[0].lost - S.lost0)}, mode ${ai0.mode}, shell roles ${[...ai0.role.values()].filter(r => r.r === "shell").length}`);
+      }
+      if (t - S.t0 > 60 || !guns.length || !g.players[0].alive) {
+        S.end_t = t; S.guns_left = guns.length; ctx.done = true;
+      }
+    },
+    verdict(ctx, res) {
+      const S = ctx.S, g = ctx.g, lv = String(res.players[0].level).split("~")[0];
+      if (S.phase < 1) return { pass: false, why: "the army never stood massed at home from 8:00 to 18:00", alive: g.players[0].alive };
+      const ans = S.hit_t == null ? 0 : S.ans_t == null ? -1 : +(S.ans_t - S.hit_t).toFixed(1);
+      const out = { army: S.sup0, mode: S.mode0, fired: S.hit_t != null, answer_s: ans, how: S.how || null, guns_left: `${S.guns_left}/${S.guns.length}`,
+                    lost: Math.round(S.lost || 0), of: S.val0 };
+      out.pass = ans >= 0 && ans <= (lv === "easy" ? 9 : 6) && (S.lost || 0) < 0.2 * S.val0;
+      return out;
+    },
+  },
+  // guns harassing the army's rally from beyond its reach, with no attack beside them (shell, above, brings enough
+  // that the defence takes over; this one is for AI.outranged): from 8:00, once the army stands massed at home, two
+  // Marksmen and a Mortar (against a Court: two Glimmerwings) on Hold Position appear 9.5-11 tiles out from its rally,
+  // where no building of its own is within 13 tiles (so home_threat never sees them; after a minute without such a
+  // place, anywhere), edging nearer while nothing is in their reach. After 45 s the guns still alive
+  // walk home. Measured: seconds from the first shot to the answer (closed: the guns hurt; stepped back: nothing of the
+  // army in their reach for 3 s; stood: neither within 20 s), losses in the first 30 s, seconds from the guns dying or
+  // leaving until three quarters of the army stand at the rally again (or the army has gone to attack), and the
+  // unit-seconds the army spent idle more than 10 tiles from the rally in that time. Pass: answered within the level's
+  // SKILL shell_react + 3 s, never stood, back within 60 s.
+  outrange: {
+    setup(ctx) { ctx.S = { phase: 0, idle_s: 0 }; },
+    tick(ctx) {
+      const S = ctx.S, g = ctx.g, t = sec(ctx), ai = ctx.ais[0], T = ctx.T;
+      if (S.phase === 0 && t >= 480 && Math.round(t * 30) % 30 === 0) {
+        const mh = ctx.home(0);
+        if (!mh || !ai || t > 1080) { if (t > 1080 || !mh) ctx.done = true; return; }
+        const army = ctx.units(0, u => ctx.armed(u) && !ctx.isWorker(u) && !u.air);
+        const sup = army.reduce((s, u) => s + (u.data.supply || 0), 0);
+        if ((ai.mode !== "home" && ai.mode !== "gather") || sup < 12) return;
+        const [rx, ry] = ai.rally_point(mh);
+        const near = army.filter(u => Math.hypot(u.x - rx, u.y - ry) < 8 * T);
+        if (near.reduce((s, u) => s + (u.data.supply || 0), 0) < 8) return;
+        const court = g.players[ctx.opp].faction === "court", reach = (court ? 9 : 11) - 0.5;
+        const blds = ctx.blds(0);
+        let a0 = Math.atan2(ry - mh.y, rx - mh.x);
+        if (Math.hypot(rx - mh.x, ry - mh.y) < 2 * T) a0 = Math.atan2(ctx.H * T / 2 - mh.y, ctx.W * T / 2 - mh.x);
+        let spot = null;
+        for (const da of [0, 0.35, -0.35, 0.7, -0.7]) for (const d of [10, 10.5, 9.5, 11]) {
+          if (spot) break;
+          const [tx, ty] = g.nearest_free(Math.floor((rx + Math.cos(a0 + da) * d * T) / T), Math.floor((ry + Math.sin(a0 + da) * d * T) / T));
+          const x = (tx + 0.5) * T, y = (ty + 0.5) * T;
+          // (after a minute without such a place, one in sight of its buildings: then the guns count as an attack)
+          if ((S.no_spot || 0) < 60 && blds.some(b => Math.abs(b.x - x) < 13.5 * T && Math.abs(b.y - y) < 13.5 * T)) continue;
+          if (near.filter(u => Math.hypot(u.x - x, u.y - y) < reach * T).length < 2) continue;
+          spot = [x, y];
+        }
+        if (!spot) { S.no_spot = (S.no_spot || 0) + 1; return; }
+        const [gx, gy] = spot;
+        S.guns = court ? ctx.spawn(ctx.opp, "glimmerwing", 2, gx, gy) : ctx.spawn(ctx.opp, "sniper", 2, gx, gy).concat(ctx.spawn(ctx.opp, "mortar", 1, gx, gy));
+        ctx.cmd(ctx.opp, { c: "hold", ids: S.guns.map(u => u.id) });
+        S.phase = 1; S.t0 = t; S.rx = rx; S.ry = ry; S.sup0 = sup; S.body = near; S.by_blds = (S.no_spot || 0) >= 60;
+        S.val0 = army.reduce((s, u) => s + u.data.cost[0] + u.data.cost[1], 0);
+        S.lost0 = g.players[0].lost; S.hp0 = new Map(S.guns.map(u => [u.id, u.hp]));
+        ctx.log(`outrange: ${S.guns.length} guns at ${Math.round(gx / T)},${Math.round(gy / T)}, rally ${Math.round(rx / T)},${Math.round(ry / T)}, army ${sup} supply (${near.length} at the rally)`);
+        return;
+      }
+      if (S.phase < 1) return;
+      const guns = ctx.alive(S.guns), opp_home = ctx.home(ctx.opp);
+      if (t - S.t0 <= 30) S.lost = g.players[0].lost - S.lost0;
+      if (S.hit_t == null && guns.some(u => u.target != null)) S.hit_t = t;
+      // (nothing in reach where they stand, the army having shifted: the guns edge a tile and a half nearer every 6 s)
+      const k6 = Math.round((t - S.t0) * 30);
+      if (S.hit_t == null && guns.length && k6 > 0 && k6 <= 30 * 30) {
+        if (k6 % 180 === 0) {
+          const ids = guns.map(u => u.id), cx = guns.reduce((s, u) => s + u.x, 0) / guns.length, cy = guns.reduce((s, u) => s + u.y, 0) / guns.length;
+          const d = Math.hypot(S.rx - cx, S.ry - cy) || 1;
+          ctx.cmd(ctx.opp, { c: "move", ids, x: cx + (S.rx - cx) / d * 1.5 * T, y: cy + (S.ry - cy) / d * 1.5 * T });
+        } else if (k6 % 180 === 90) ctx.cmd(ctx.opp, { c: "hold", ids: guns.map(u => u.id) });
+      }
+      if (S.hit_t != null && S.ans_t == null && S.how == null) {
+        const hurt = guns.length < S.guns.length || S.guns.reduce((s, u) => s + S.hp0.get(u.id) - Math.max(0, u.hp), 0) > 0.25 * S.guns[0].maxhp;
+        const rr = (u) => g.stat_range(u) + 1.5 * T;
+        const inreach = guns.some(gu => ctx.units(0, v => !v.air && !ctx.isWorker(v) && Math.hypot(v.x - gu.x, v.y - gu.y) < rr(gu)).length > 0);
+        S.out_t = inreach ? null : (S.out_t ?? t);
+        if (hurt || (S.out_t != null && t - S.out_t >= 3)) { S.ans_t = hurt ? t : S.out_t; S.how = hurt ? "closed" : "stepped back"; }
+        else if (t - S.hit_t > 20) S.how = "stood";
+      }
+      if (ctx.opt.verbose && S.how == null && S.hit_t != null && Math.round(t * 30) % 15 === 0) {
+        const ss = ai.sh_seen, inr = ctx.units(0, v => !v.air && !ctx.isWorker(v) && guns.some(gu => Math.hypot(v.x - gu.x, v.y - gu.y) < g.stat_range(gu) + 1.5 * T));
+        ctx.log(`  outrange ${(t - S.hit_t).toFixed(1)} s: mode ${ai.mode}, noticed ${ss ? ((g.tick - ss[2]) / 30).toFixed(1) + " s ago" : "no"}, checks ${ai.stat.outranged || 0}, ours in reach ${inr.length} (${inr.map(v => v.order ? v.order.t : "-").join(",")}), guns ${guns.map(u => u.target != null ? "firing" : "-").join(",")}`);
+      }
+      // (the guns still alive after 45 s walk home: they have done their harassing)
+      if (S.phase === 1 && t - S.t0 >= 45 && guns.length && opp_home && !S.left) { S.left = true; ctx.cmd(ctx.opp, { c: "move", ids: guns.map(u => u.id), x: opp_home.x, y: opp_home.y }); }
+      if (S.phase === 1 && (!guns.length || (S.left && !guns.some(gu => Math.hypot(gu.x - S.rx, gu.y - S.ry) < 16 * T)))) { S.phase = 2; S.gone_t = t; S.gone_how = guns.length ? "left" : "died"; }
+      if (S.phase === 1 && t - S.t0 > 150) { S.phase = 2; S.gone_t = t; S.gone_how = "stayed"; }
+      if (S.phase === 2 && Math.round(t * 30) % 30 === 0) {
+        const body = ctx.alive(S.body);
+        if (ai.mode === "attack") { S.back_s = Math.round(t - S.gone_t); S.back_how = "attack"; ctx.done = true; return; }
+        const at = body.filter(u => Math.hypot(u.x - S.rx, u.y - S.ry) < 10 * T);
+        for (const u of body) if (u.order == null && u.target == null && Math.hypot(u.x - S.rx, u.y - S.ry) >= 10 * T) S.idle_s += 1;
+        if (!body.length || at.length >= 0.75 * body.length) { S.back_s = Math.round(t - S.gone_t); S.back_how = "rally"; ctx.done = true; return; }
+        if (t - S.gone_t > 90) { S.back_s = -1; ctx.done = true; }
+      }
+      if (!g.players[0].alive) ctx.done = true;
+    },
+    verdict(ctx, res) {
+      const S = ctx.S, g = ctx.g, lv = String(res.players[0].level).split("~")[0];
+      if (S.phase < 1) return { pass: false, why: "the army never stood massed at home where guns could reach it unseen by its buildings", no_spot: S.no_spot || 0, alive: g.players[0].alive };
+      const ans = S.hit_t == null ? 0 : S.ans_t == null ? -1 : +(S.ans_t - S.hit_t).toFixed(1);
+      const react = ((globalThis.SIM.SKILL[lv] || {}).shell_react ?? 2) + 3;
+      const out = { army: S.sup0, fired: S.hit_t != null, answer_s: ans, how: S.how || null, guns: S.gone_how || null, lost: Math.round(S.lost || 0), of: S.val0,
+                    back_s: S.back_s ?? null, back: S.back_how || null, idle_away_s: S.idle_s, by_blds: S.by_blds || undefined };
+      out.pass = S.hit_t != null && ans >= 0 && ans <= react && S.how !== "stood" && S.back_s != null && S.back_s >= 0 && S.back_s <= 60;
+      return out;
+    },
+  },
   // the enemy's boss unit walks in at 11:00 with a small escort
   boss: {
     setup(ctx) { ctx.S = { phase: 0 }; },
@@ -696,7 +1063,7 @@ function runMany(jobs, par, onDone) {
         cp.execFile(process.execPath, args, { maxBuffer: 64 << 20 }, (err, stdout, stderr) => {
           live--; done++;
           let r = null;
-          try { r = JSON.parse(stdout.trim().split("\n").pop()); } catch (e) { r = { err: "no result: " + (err ? err.message : "") + stderr.slice(-2000), job }; }
+          try { r = JSON.parse(stdout.trim().split("\n").pop()); } catch (e) { r = { err: "no result: " + (err ? err.message + ` (exit code ${err.code}, signal ${err.signal})` : "") + stderr.slice(-2000), job }; }
           r.job = job;
           results[i] = r;
           if (onDone) onDone(r, done, jobs.length);
@@ -710,6 +1077,92 @@ function runMany(jobs, par, onDone) {
 
 const avg = (a) => a.length ? a.reduce((s, x) => s + x, 0) / a.length : 0;
 const med = (a) => { if (!a.length) return null; const b = a.slice().sort((x, y) => x - y); return b[b.length >> 1]; };
+
+// How each level plays, as medians over every seat of that level in the games given (the levels table): first attack
+// (minutes; a game without one counts as its length), bank (main / tech resource) at 5, 10 and 15 minutes, seconds
+// supply-blocked, the share of production-building time with an empty queue and 150 of the main resource in hand (a
+// Brood Hollow: full of charges), workers at 5 and 10, the second base (minutes, of the seats that had one), army
+// supply at 6 and 10.
+function levelTable(rs) {
+  const by = {};
+  for (const r of rs) for (const pl of r.players || []) {
+    const lv = String(pl.level).split("~")[0];
+    const o = by[lv] = by[lv] || { n: 0, att: [], bank: { 5: [], 10: [], 15: [] }, blk: [], idle: [], w5: [], w10: [], b2: [], a6: [], a10: [] };
+    o.n++;
+    const main = pl.faction === "court" ? "aether" : "coal", tech = pl.faction === "court" ? "coal" : "aether";
+    o.att.push(pl.first_att ?? r.minutes);
+    for (const m of [5, 10, 15]) if (pl.at && pl.at[m]) o.bank[m].push([pl.at[m][main], pl.at[m][tech]]);
+    o.blk.push(pl.blocked_s); o.idle.push(Math.round(100 * (pl.prod_idle ?? 0)));
+    if (pl.at && pl.at[5]) o.w5.push(pl.at[5].workers);
+    if (pl.at && pl.at[10]) o.w10.push(pl.at[10].workers);
+    if (pl.at && pl.at[6]) o.a6.push(pl.at[6].army);
+    if (pl.at && pl.at[10]) o.a10.push(pl.at[10].army);
+    if (pl.bases && pl.bases[1] != null) o.b2.push(pl.bases[1]); else o.nob2 = (o.nob2 || 0) + 1;
+  }
+  const bank = (l) => l.length ? `${med(l.map(x => x[0]))}/${med(l.map(x => x[1]))}` : "-";
+  const rows = [["level", "seats", "1st attack", "bank 5", "bank 10", "bank 15", "blocked s", "idle prod $ %", "workers 5", "workers 10", "2nd base", "army 6", "army 10"]];
+  for (const lv of ["easy", "normal", "hard", "cheater"]) {
+    const o = by[lv]; if (!o) continue;
+    rows.push([lv, o.n, med(o.att), bank(o.bank[5]), bank(o.bank[10]), bank(o.bank[15]), med(o.blk), med(o.idle), med(o.w5), med(o.w10), `${med(o.b2)}${o.nob2 ? ` (${o.nob2} never)` : ""}`, med(o.a6), med(o.a10)].map(String));
+  }
+  // and per level and faction: coal and aether mined a minute, and banked at 10 minutes and at the end
+  const bf = {};
+  for (const r of rs) for (const pl of r.players || []) {
+    if (!pl.mined || !r.minutes) continue;
+    const k = String(pl.level).split("~")[0] + " " + pl.faction, o = bf[k] = bf[k] || { mc: [], ma: [], b10: [], end: [] };
+    o.mc.push(Math.round(pl.mined[0] / r.minutes)); o.ma.push(Math.round(pl.mined[1] / r.minutes));
+    if (pl.at && pl.at[10]) o.b10.push([pl.at[10].coal, pl.at[10].aether]);
+    o.end.push([pl.coal, pl.aether]);
+  }
+  const rows2 = [["level faction", "seats", "coal mined/min", "aether mined/min", "bank 10 coal/aether", "bank end coal/aether"]];
+  for (const lv of ["easy", "normal", "hard", "cheater"]) for (const f of ["concord", "court"]) {
+    const o = bf[lv + " " + f]; if (!o) continue;
+    rows2.push([lv + " " + f, o.mc.length, med(o.mc), med(o.ma), bank(o.b10), bank(o.end)].map(String));
+  }
+  const fmt = (rr) => { const wd = rr[0].map((_, i) => Math.max(...rr.map(r => String(r[i]).length))); return rr.map(r => r.map((c, i) => String(c).padStart(wd[i])).join("  ")).join("\n"); };
+  return fmt(rows) + "\n\n" + fmt(rows2);
+}
+
+// How each level attacks (from the AI's wave log, stat.waves): waves a game, median supply sent by phase of the
+// game, the share of waves that died (lost over 70% of their value, killed under 30% of it: "suicides"), the share of
+// the supply sent that reached the body more than 20 s after it arrived ("trickle"), the share that pulled out, what it
+// believed the enemy had against what stood there, and army supply at 10, 15 and 20 minutes. Piecemeal: the share of
+// the supply that came into combat in a group under a quarter of the wave or over 15 s after the body met the enemy;
+// alone dead: members that died with fewer than 3 friends within 8 tiles, away from the body; spread: seconds between
+// the 10th and 90th percentile of the times the units that set out together came into combat. (n): seats or waves.
+// Under need: the share of waves that set out under 0.9 of the level's minimum attack for the minute (LEVELS "mass"),
+// with why each went (timing push, cap, edge, unseen enemy, base run dry, finishing).
+function waveTable(rs) {
+  const by = {};
+  for (const r of rs) for (const pl of r.players || []) {
+    const lv = String(pl.level).split("~")[0];
+    const o = by[lv] = by[lv] || { seats: 0, n: 0, ph: [[], [], []], sui: 0, arr: 0, late: 0, sent: 0, ret: 0, known: [], actual: [], a10: [], a15: [], a20: [], peak: [], esup: 0, piece: 0, iso: 0, spread: [], under: 0, why: {} };
+    o.seats++;
+    for (const w of pl.waves || []) {
+      const m = w.t / 30 / 60;           // (ticks: 30 a second)
+      o.n++; o.ph[m < 8 ? 0 : m < 14 ? 1 : 2].push(w.sup);
+      if (w.lost > 0.7 * w.val && w.killed < 0.3 * w.val) o.sui++;
+      if (w.ret) o.ret++;
+      if (w.need && w.sup0 < 0.9 * w.need) { o.under++; o.why[w.why || "?"] = (o.why[w.why || "?"] || 0) + 1; }
+      o.esup += w.esup ?? 0; o.piece += w.piece ?? 0; o.iso += w.iso ?? 0;
+      if (w.spread != null) o.spread.push(w.spread);
+      if (w.arrived) { o.arr++; o.late += w.late; o.sent += w.sup; o.known.push(w.known); o.actual.push(w.actual); }
+    }
+    for (const [k, mm] of [["a10", 10], ["a15", 15], ["a20", 20]]) if (pl.at && pl.at[mm]) o[k].push(pl.at[mm].army);
+    if (pl.peak_sup != null) o.peak.push(pl.peak_sup);
+  }
+  const pc = (a, b) => b ? Math.round(100 * a / b) : "-";
+  const rows = [["level", "seats", "waves/seat", "size 0-8", "8-14", "14+", "suicide %", "trickle %", "piecemeal %", "alone dead/wave", "spread s", "pulled out %", "known/actual", "army 10", "15", "20", "peak sup", "under need (why)"]];
+  for (const lv of ["easy", "normal", "hard", "cheater"]) {
+    const o = by[lv]; if (!o) continue;
+    const nn = (l) => l.length ? `${med(l)} (${l.length})` : "-";
+    rows.push([lv, o.seats, (o.n / o.seats).toFixed(1), ...o.ph.map(nn), pc(o.sui, o.n), pc(o.late, o.sent), pc(o.piece, o.esup), o.n ? (o.iso / o.n).toFixed(2) : "-", med(o.spread), pc(o.ret, o.n),
+               `${med(o.known)}/${med(o.actual)}`, nn(o.a10), nn(o.a15), nn(o.a20), nn(o.peak),
+               o.n ? `${pc(o.under, o.n)}% ` + Object.entries(o.why).map(([k, v]) => k + ":" + v).join(",") : "-"].map(String));
+  }
+  const wd = rows[0].map((_, i) => Math.max(...rows.map(r => String(r[i]).length)));
+  return rows.map(r => r.map((c, i) => String(c).padStart(wd[i])).join("  ")).join("\n");
+}
 
 function report(results) {
   const games = results.filter(r => r && !r.job_err);
@@ -743,7 +1196,10 @@ function report(results) {
     const hit = list.filter(p => val(p) > 0);
     rows.push({ name, share: hit.length / Math.max(1, list.length), text: `${name}: ${hit.length}/${list.length} player-games, ${fmt(hit)}` });
   };
-  add("stuck units (>15 s with a move/attack/build/gather order)", pl, p => p.stuck.filter(s => !s.q).length, h => `${h.reduce((s, p) => s + p.stuck.filter(s => !s.q).length, 0)} episodes (and ${h.reduce((s, p) => s + p.stuck.filter(s => s.q).length, 0)} waits at a busy patch), ${h.reduce((s, p) => s + p.stuck_s, 0)} unit-seconds`);
+  add("stuck units (>15 s with a move/attack/build/gather order)", pl, p => p.stuck.filter(s => !s.q).length, h => `${h.reduce((s, p) => s + p.stuck.filter(s => !s.q).length, 0)} episodes (and ${h.reduce((s, p) => s + p.stuck.filter(s => s.q).length, 0)} waits at a busy patch), ${h.reduce((s, p) => s + p.stuck_s - (p.stuck_q_s || 0), 0)} unit-seconds `
+    // (unit-seconds without the waits at a busy patch, which once swelled this row fourfold in a game where one Sprig
+    // was stuck and forty queued at their patches; the waits' own unit-seconds after the comma)
+    + `(+ ${h.reduce((s, p) => s + (p.stuck_q_s || 0), 0)} waiting at a patch, ${h.reduce((s, p) => s + (p.stuck_w_s || 0), 0)} of the rest workers)`);
   add("idle beside an enemy fighter, away from home", pl, p => p.idle_foe_s >= 20 ? 1 : 0, h => `${h.reduce((s, p) => s + p.idle_foe_s, 0)} unit-seconds`);
   add("army units parked far from home and rally (not attacking)", pl, p => p.away_idle_s >= 60 ? 1 : 0, h => `${h.reduce((s, p) => s + p.away_idle_s, 0)} unit-seconds`);
   add("free hits taken (attacker never hurt back)", pl, p => Object.keys(p.free).length, h => {
@@ -821,7 +1277,7 @@ async function main() {
     for (const nm of names) for (const lvl of levels) for (const f of facs) for (const of of ["concord", "court"]) for (const s of seeds) {
       if (nm === "cloak" && of !== "court") continue;          // (Veilblades are the Court's)
       if (nm === "mines" && of !== "concord") continue;
-      jobs.push(Object.assign({}, base, { map: mapsS[s % mapsS.length], n: 2, seed: s, minutes: o.minutes || (nm === "turtle" ? 30 : 20), levels: lvl, facs: f + "," + of, scenario: nm, mass: o.mass || null, strats: o.strats || null }));
+      jobs.push(Object.assign({}, base, { map: mapsS[s % mapsS.length], n: 2, seed: s, minutes: o.minutes || (nm === "turtle" ? 30 : 20), levels: lvl, facs: f + "," + of, scenario: nm, mass: o.mass || null, fleet: o.fleet || null, strats: o.strats || null }));
     }
     const rs = await runMany(jobs, par, tick);
     process.stderr.write("\n");
@@ -844,11 +1300,14 @@ async function main() {
     const pairs = String(o.pairs || "hard:normal,normal:easy,hard:easy,cheater:hard").split(",").map(s => s.split(":"));
     const games = Number(o.games || 12);
     const maps = String(o.maps || "CF,IE,WL").split(",");
-    const fpairs = [["concord", "court"], ["court", "concord"], ["concord", "concord"], ["court", "court"]];
+    // (--facs concord,court: only that pairing, each faction in each seat and on each side in turn)
+    const fpairs = o.facs ? [String(o.facs).split(","), String(o.facs).split(",").reverse()] : [["concord", "court"], ["court", "concord"], ["concord", "concord"], ["court", "court"]];
     const jobs = [];
-    for (const [a, b] of pairs) for (let k = 0; k < games; k++) {
-      const swap = k % 2 === 1, fp = fpairs[(k >> 1) % 4];
-      jobs.push(Object.assign({}, base, { map: maps[k % maps.length], n: 2, seed: 100 + k, minutes: o.minutes || 35, levels: swap ? b + "," + a : a + "," + b, facs: fp.join(","), pair: a + ":" + b, swap: swap ? 1 : null }));
+    // (--k0 12 --games 12: the second half of a 24-game ladder, the same games as there)
+    const k0 = Number(o.k0 || 0);
+    for (const [a, b] of pairs) for (let k = k0; k < k0 + games; k++) {
+      const swap = k % 2 === 1, fp = fpairs[(k >> 1) % fpairs.length];
+      jobs.push(Object.assign({}, base, { map: maps[k % maps.length], n: 2, seed: Number(o.seed0 || 100) + k, minutes: o.minutes || 35, levels: swap ? b + "," + a : a + "," + b, facs: fp.join(","), pair: a + ":" + b, swap: swap ? 1 : null, strats: o.strats || null }));
     }
     const rs = await runMany(jobs, par, tick);
     process.stderr.write("\n");
@@ -865,7 +1324,22 @@ async function main() {
       s.len.push(r.minutes);
     }
     for (const k in by) { const s = by[k]; console.log(`${k}: ${s.a} - ${s.b} (draws ${s.draw}, errors ${s.err}), median ${med(s.len)} min`); }
+    // wins by faction in games between the two factions, for each pairing of levels
+    const fw = {};
+    for (const r of rs) {
+      if (!r.players || r.winner == null || r.players[0].faction === r.players[1].faction) continue;
+      const k = r.job.pair, s = fw[k] = fw[k] || {};
+      for (const pl of r.players) { const t = s[pl.faction] = s[pl.faction] || [0, 0]; t[1]++; if (pl.idx === r.winner) t[0]++; }
+    }
+    for (const k in fw) console.log(`${k} by faction: ` + Object.entries(fw[k]).map(([f, [w, n]]) => `${f} ${w}/${n}`).join(", "));
     console.log(`avg tick ${avg(rs.filter(r => r.avg_ms).map(r => r.avg_ms)).toFixed(2)} ms`);
+    console.log("\nhow each level played (medians; bank = main/tech resource):\n" + levelTable(rs));
+    console.log("\nhow each level attacked (army waves; size in supply, medians):\n" + waveTable(rs));
+  } else if (mode === "levels") {
+    // node dev/aiwatch.js levels out.json [more.json ...]: the levels table for saved ladder or suite results
+    const rs = [];
+    for (const f of o._.slice(1)) rs.push(...JSON.parse(fs.readFileSync(f, "utf8")));
+    console.log(levelTable(rs) + "\n\n" + waveTable(rs));
   } else {
     console.error("modes: suite | scen | ladder | run");
     process.exit(2);

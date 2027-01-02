@@ -16,7 +16,7 @@ async function coopGame(o) {
   const { launch } = require("./ffx.js");
   const [w, h] = (o.size || "1440x900").split("x").map(Number);
   const b = await launch({ port: Number(o.port || 9301), width: w, height: h });
-  await b.goto(o.base || "http://localhost:8000/");
+  await b.goto((o.base || "http://localhost:8000/") + "?lobby=old");          // (the root hands over to the new menu)
   await b.eval(`(localStorage.setItem("ba.view", "topdown"), document.getElementById("nameInput").value = "Tester", document.getElementById("connectBtn").click(), 1)`);
   await b.wait(800);
   await b.eval(`(document.getElementById("coopBtn").click(), 1)`);

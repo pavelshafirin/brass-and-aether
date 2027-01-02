@@ -2,7 +2,8 @@
 // (blocks ground units, pushes out whoever stands there, broken by massive units, ignored by aircraft, walked round).
 // Small scripted scenes on a flat field, each printed with its numbers and PASS / FAIL.
 //   node dev/casters.js [dir] [names...]        names: storm, stack, stagger, walkout, walkin, block, walkround, path,
-//                                               pushout, massive, air, ground, aicast, snap (default: all)
+//                                               pushout, massive, air, ground, aicast, snap, dragonfly, inferno,
+//                                               aiinferno (default: all)
 "use strict";
 const fs = require("fs"), path = require("path"), vm = require("vm");
 const argv = process.argv.slice(2);
@@ -190,12 +191,15 @@ if (U.oracle.thornwall && U.oracle.thornwall.radius) {
     }
     const before = us.map((u) => [u.x - 32 * T, u.y - 30 * T]);
     const f = raise(g, 32, 30, 0);
+    // they are shoved out over a third of a second (the knock-back's slide, knock_step), never a jump
+    let step = 0, pv = us.map((u) => [u.x, u.y]);
+    for (let t = 0; t < 12; t++) { g.step(); us.forEach((u, i) => { step = Math.max(step, Math.hypot(u.x - pv[i][0], u.y - pv[i][1])); pv[i] = [u.x, u.y]; }); }
     const deep = inside(g, us);
     let same = 0;
     us.forEach((u, i) => { const [bx, by] = before[i]; if ((u.x - f.x) * bx + (u.y - f.y) * by > 0) same++; });
     run(g, 1);
-    check("pushout", !!f && deep <= 0.01 && same === us.length && inside(g, us) <= 1,
-          `12 units (6 ours, 6 enemies) where it rose: all out at once (deepest ${deep.toFixed(1)} px), ${same}/12 on their own side; no "Can't raise"`);
+    check("pushout", !!f && deep <= 0.01 && same === us.length && inside(g, us) <= 1 && step <= 14,
+          `12 units (6 ours, 6 enemies) where it rose: all out in 0.4 s (deepest ${deep.toFixed(1)} px), sliding (biggest step a tick ${step.toFixed(1)} px), ${same}/12 on their own side; no "Can't raise"`);
   };
   SCENES.massive = () => {
     // a Behemoth, a Landship and a landed Dragon walk into an enemy field and break it; an airborne Dragon flies over
@@ -233,6 +237,7 @@ if (U.oracle.thornwall && U.oracle.thornwall.radius) {
     const g2 = arena([[32, 20, 10, 20]]);         // rock east of x = 32: the field half on it
     const r = spawn(g2, "rifleman", 1, 31.4, 30);
     const f2 = raise(g2, 32, 30, 0);
+    for (let t = 0; t < 12; t++) g2.step();          // (shoved out over a third of a second)
     check("ground", !f1 && !!f2 && g2.pos_free(r.x, r.y) && inside(g2, [r]) <= 0.01,
           `on rock: ${f1 ? "RAISED" : "refused"}; half on rock: ${f2 ? "raised" : "REFUSED"}, the Rifleman standing there put at (${(r.x / T).toFixed(1)}, ${(r.y / T).toFixed(1)}) on open ground`);
   };
@@ -248,7 +253,9 @@ if (U.oracle.thornwall && U.oracle.thornwall.radius) {
                     spawn(g, "stormcaller", 0, 28, 28), spawn(g, "stormcaller", 0, 28, 32)];
       const fx = retreat ? 35 : 40;                  // chasers start close behind a retreat
       const foes = block(g, foeKind, 1, fx, 30, n, 0.8);
-      if (extra) foes.push(spawn(g, extra, 1, fx + 1, 30));
+      // (the extra one already on the chase, facing west: a unit is put down facing anywhere, and a Behemoth, which
+      // turns at its own rate, data turn, stood turning for up to 1.3 s and fell behind the chase it is meant to lead)
+      if (extra) { const x = spawn(g, extra, 1, fx + 1, 30); x.face = Math.PI; foes.push(x); }
       cmd(g, 1, { c: "amove", ids: foes.map((u) => u.id), x: 20 * T, y: 30 * T });
       if (retreat) { cmd(g, 0, { c: "move", ids: ours.map((u) => u.id), x: 12 * T, y: 30 * T }); ai.retreat_t = g.tick; }
       const home = { x: 10 * T, y: 30 * T };
@@ -284,6 +291,89 @@ if (U.oracle.thornwall && U.oracle.thornwall.radius) {
     for (let t = 0; t < (TW.duration + 1) * TICK; t++) { g.step(); take(); }
     check("snap", sent >= 2 && sent <= TW.duration / 2 + 3 && g.fields.length === 0,
           `one field over ${TW.duration + 1}s of snapshots: fd sent in ${sent} of ${n}, ${bytes} bytes in all`);
+  };
+}
+
+// ------------------------------------------------------------------------------------------------ the Dragon
+{
+  const INF = U.dragon.inferno;
+  const dragon = (g, pidx, tx, ty) => { const d = spawn(g, "dragon", pidx, tx, ty); d.face = 0; d.tface = 0; return d; };
+  SCENES.dragonfly = () => {
+    // the Dragon in the air flies like the other big aircraft: no run-up, no coasting past where it is sent, and it
+    // stands still the tick it is told to stop (it used to fly with momentum: a run-up of 2 s and a glide past the goal)
+    const g = arena(), d = dragon(g, 0, 20, 30), sp = g.stat_speed(d);
+    cmd(g, 0, { c: "move", ids: [d.id], x: 40 * T, y: 30 * T });
+    const x0 = d.x; run(g, 1); const first = (d.x - x0) / sp;            // share of a second's full-speed flight made in the first second
+    let past = 0; run(g, 8, () => { past = Math.max(past, d.x - 40 * T); });
+    const off = Math.hypot(d.x - 40 * T, d.y - 30 * T);
+    cmd(g, 0, { c: "move", ids: [d.id], x: 10 * T, y: 30 * T }); run(g, 1);
+    cmd(g, 0, { c: "stop", ids: [d.id] }); const sx = d.x, sy = d.y; run(g, 2);
+    const drift = Math.hypot(d.x - sx, d.y - sy);
+    check("dragonfly", first > 0.9 && past <= 2 && off <= 0.6 * T && drift <= 0.5,
+          `first second ${Math.round(first * 100)}% of full speed, ${(past / T).toFixed(2)} tiles past the goal, stopped ${(off / T).toFixed(2)} tiles from it; after Stop it moved ${(drift / T).toFixed(2)} tiles`);
+  };
+  // the fire's own damage: hp lost inside update_clouds only (no one else is armed here or the fight is held off)
+  const burnOnly = (g) => { const lost = new Map(), oc = g.update_clouds.bind(g);
+    g.update_clouds = () => { const hp = new Map(); for (const e of g.ents.values()) hp.set(e.id, e.hp); oc();
+      for (const e of g.ents.values()) { const h = hp.get(e.id); if (h != null && e.hp < h) lost.set(e.id, (lost.get(e.id) || 0) + h - e.hp); } };
+    return lost; };
+  SCENES.inferno = () => {
+    // Inferno Sweep burns every ground unit in its line, the Dragon's own side's as hard as the enemy's: not aircraft,
+    // not buildings, not the Dragon that breathed it (landed in its own fire), and a unit where two patches overlap
+    // burns once a pulse
+    const g = arena(), d = dragon(g, 0, 18, 30);             // (the line: 8 tiles, 18 to 26)
+    const own = block(g, "sentinel", 0, 23, 30, 2, 0.6), foe = block(g, "sentinel", 1, 25.5, 30, 2, 0.6);
+    const roc = spawn(g, "roc", 0, 24, 30), bld = g.place_building("watcher", 0, 20, 29, true);
+    for (const e of [...own, ...foe, roc, bld]) { e.hp = e.maxhp = 5000; }
+    cmd(g, 0, { c: "hold", ids: [...own, roc].map((u) => u.id) }); cmd(g, 1, { c: "hold", ids: foe.map((u) => u.id) });
+    for (const e of [...own, ...foe, roc]) e.data = Object.assign({}, e.data, { dmg: 0 });       // (no one shoots: only the fire hurts)
+    d.data = Object.assign({}, d.data, { dmg: 0 }); g.boss_weapons = () => {};          // (nor the Dragon, landed or not)
+    const lost = burnOnly(g);
+    cmd(g, 0, { c: "inferno", ids: [d.id], x: 34 * T, y: 30 * T });
+    let landed = false;
+    run(g, 2.5, (i) => { if (!landed && !d.bs.sweep && i > 5) { landed = true; cmd(g, 0, { c: "move", ids: [d.id], x: 21.5 * T, y: 30 * T }); } });
+    cmd(g, 0, { c: "flight", ids: [d.id] }); run(g, INF.duration);
+    const o = own.map((u) => lost.get(u.id) || 0), f = foe.map((u) => lost.get(u.id) || 0);
+    const one = INF.dps * 0.5;                          // a pulse's burn before armour
+    const pulses = Math.max(...f) / (one * g.armor_mult(foe[0], INF.ap ?? "none", null));
+    check("inferno", Math.min(...o) > 0 && Math.abs(sum(o) - sum(f)) <= 0.05 * sum(f) && !(lost.get(roc.id) > 0) && !(lost.get(bld.id) > 0)
+          && !(lost.get(d.id) > 0) && pulses <= INF.duration * 2 + 1,
+          `own Thornspears lost ${fmt(o)}, enemy ${fmt(f)}; own Roc ${Math.round(lost.get(roc.id) || 0)}, own Quillspire ${Math.round(lost.get(bld.id) || 0)}, the Dragon (landed in it: ${d.bs.mode}) ${Math.round(lost.get(d.id) || 0)}; most burnt: ${pulses.toFixed(1)} pulses in ${INF.duration}s (patches overlap, ${INF.duration * 2} pulses at most)`);
+  };
+  // (and a computer player whose army is burnt by its own side's or an ally's fire next to an enemy long-range gun it
+  // cannot reach does not take the fire for shelling from that gun (AI.outranged), while a wound from the enemy there
+  // is taken so: the burn is a wound whose last_by is not hostile, as a pulse of update_clouds gives)
+  const SC0 = SCENES.inferno;
+  SCENES.inferno = () => {
+    SC0();
+    const g = arena(), ai = new SIM.CourtAI(g, 0, "hard"); ai.tac_init();
+    const ours = block(g, "sentinel", 0, 24, 30, 4, 0.7), gun = spawn(g, "sniper", 1, 33, 30);
+    ai.foes = [gun];
+    const look = () => ai.outranged(ours, () => false, 20 * T, 30 * T, false, ours);
+    look(); for (const u of ours) g.damage(u, INF.dps * 0.5, 0, INF.ap ?? "none"); look(); look();
+    const burnt = ai.sh_seen, hp = Math.round(sum(ours.map((u) => u.maxhp - u.hp)));
+    g.damage(ours[0], 10, 1, "none"); look();
+    check("inferno", burnt == null && ai.sh_seen != null,
+          `burnt ${hp} hp in all beside an enemy Marksman 9 tiles off: taken for shelling ${burnt ? "yes" : "no"}; one wound from the enemy: ${ai.sh_seen ? "yes" : "no"}`);
+  };
+  SCENES.aiinferno = () => {
+    // the Court AI's Dragon: with its own army between it and the enemy it does not sweep through its own; with the
+    // line clear it does, and none of ours is burnt
+    const play = (ownInLine) => {
+      const g = arena(), d = dragon(g, 0, 20, 30);
+      const ai = new SIM.CourtAI(g, 0, "hard"); ai.tac_init(); ai.foes = [];
+      const foes = block(g, "rifleman", 1, 27, 30, 9, 0.7);
+      const ours = ownInLine ? block(g, "sentinel", 0, 24.5, 30, 6, 0.7) : block(g, "sentinel", 0, 24.5, 24, 6, 0.7);
+      for (const e of [...foes, ...ours]) e.data = Object.assign({}, e.data, { dmg: 0 });
+      cmd(g, 0, { c: "hold", ids: ours.map((u) => u.id) }); cmd(g, 1, { c: "hold", ids: foes.map((u) => u.id) });
+      const lost = burnOnly(g);
+      let casts = 0; const oh = g.handle_cmd.bind(g); g.handle_cmd = (pi, m) => { if (pi === 0 && m.c === "inferno") casts++; return oh(pi, m); };
+      for (let t = 0; t < 6 * TICK; t++) { if (t % 10 === 0) { ai.foes = foes.filter((e) => !e.dead); ai.boss_abilities(d); } g.step(); }
+      return { casts, ours: sum(ours.map((u) => lost.get(u.id) || 0)), foes: sum(foes.map((u) => lost.get(u.id) || 0)) };
+    };
+    const a = play(true), b = play(false);
+    check("aiinferno", a.casts === 0 && b.casts >= 1 && b.ours === 0 && b.foes > 0,
+          `own Thornspears in the line: ${a.casts} sweep(s), ours burnt ${Math.round(a.ours)}; line clear: ${b.casts} sweep(s), enemy burnt ${Math.round(b.foes)}, ours ${Math.round(b.ours)}`);
   };
 }
 

@@ -89,12 +89,34 @@ const MANUAL = (() => {
   };
 
   // ---- small builders ----
+  // R.icon draws a unit at a scale set by its collision radius and a building by its footprint, so a small drawing
+  // (the Sprig: a little floating sprite with a basket, an Engineer, a Rifleman) came out a speck beside a Boar or a
+  // Glimmerwing. Here every unit and building picture is measured and drawn again so that what is painted fills about
+  // the same share of its box (up to twice its own size); research and command icons already fill theirs.
+  const fitted = (kind, col, px) => {
+    const c = R.icon(kind, col, px), d = D();
+    if (!d.units[kind] && !d.buildings[kind]) return c;
+    let x0 = px, y0 = px, x1 = -1, y1 = -1;
+    try {
+      const a = c.getContext("2d").getImageData(0, 0, px, px).data;
+      for (let y = 0; y < px; y++) for (let x = 0; x < px; x++) if (a[(y * px + x) * 4 + 3] > 24) { if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; }
+    } catch (e) { return c; }
+    if (x1 < 0) return c;
+    const big = Math.max(x1 - x0 + 1, y1 - y0 + 1), z = Math.min(2, 0.86 * px / big);
+    if (z < 1.08) return c;
+    const n = Math.round(px * z), b = R.icon(kind, col, n), k = n / px;
+    const cx = (x0 + x1 + 1) / 2 * k, cy = (y0 + y1 + 1) / 2 * k;
+    const o = document.createElement("canvas"); o.width = o.height = px;
+    o.getContext("2d").drawImage(b, Math.round(px / 2 - cx), Math.round(px / 2 - cy));
+    return o;
+  };
   const icon = (kind, faction, size = 40) => {
-    try { const c = R.icon(kind, COL[faction] || "#888", size * 2); const i = new Image(); i.src = c.toDataURL(); i.width = i.height = size; i.alt = ""; return i.outerHTML; }
+    try { const c = fitted(kind, COL[faction] || "#888", size * 2); const i = new Image(); i.src = c.toDataURL(); i.width = i.height = size; i.alt = ""; return i.outerHTML; }
     catch (e) { return `<span class="mIcoX" style="width:${size}px;height:${size}px"></span>`; }
   };
   const icoCache = {};
-  const ico = (kind, faction, size) => icoCache[kind + size] || (icoCache[kind + size] = icon(kind, faction, size));
+  // (keyed by which pictures R.icon gives: the 3D view's, made from the models (kindpics.js), or the 2D drawings)
+  const ico = (kind, faction, size) => { const k = kind + size + (window.KPIC && KPIC.on() ? "/3d" : ""); return icoCache[k] || (icoCache[k] = icon(kind, faction, size)); };
   const nameOf = (k) => { const d = D(); return (d.units[k] || d.buildings[k] || d.upgrades[k] || {}).name || k; };
   const facOf = (k) => { const d = D(); const x = d.units[k] || d.buildings[k]; return x ? x.faction : upFaction()[k]; };
   let UPF = null;
@@ -161,18 +183,21 @@ const MANUAL = (() => {
   }
 
   // ---- the pages ----
-  const KEYS = `
+  // what the sheet is called: the Court's battles read it as the Codex (dress, below)
+  const bookName = () => sheet.dataset.faction === "court" ? "Codex" : "Field Manual";
+  const KEYS = () => `
     <h3>Commanding your army</h3>
     <ul class="mKeys">
       <li><b>Left-click / drag</b> select · <b>Right-click</b> move, attack, mine, repair · <b>Right-click a friend</b> follow it</li>
       <li><b>A</b> attack-move · <b>S</b> stop · <b>H</b> hold position · <b>B</b> build (with workers) · <b>Shift</b> queue orders</li>
       <li><b>Ctrl+1–9</b> set group · <b>1–9</b> recall · <b>Shift+1–9</b> add · <b>Double-click</b> select all of a type on screen</li>
-      <li><b>Tab</b> cycle which unit type's abilities are shown · <b>Q</b> select all of the selected types · <b>Z</b> whole army · <b>\`</b> idle worker (Ctrl+\` all)</li>
-      <li><b>Arrows / screen edge / middle-drag</b> scroll · <b>Wheel</b> zoom · <b>Space</b> last attack alert · <b>Backspace</b> home</li>
-      <li><b>Ctrl+F1–F8</b> save camera · <b>F1–F8</b> jump · <b>?</b> this Field Manual · <b>F10</b> Field Office (menu, pause) · <b>Enter</b> chat · hold <b>Alt</b> for every health bar</li>
+      <li><b>Tab</b> cycle which unit type's abilities are shown · <b>Q</b> select all of the selected types on screen (<b>Shift+Q</b> the whole map) · <b>Z</b> whole army · <b>\`</b> idle worker (Ctrl+\` all)</li>
+      <li><b>Arrows / screen edge / middle-drag</b> scroll · <b>Wheel</b> zoom · <b>Space</b> last attack alert, else home</li>
+      <li><b>Alt+drag</b> turn the view (3D) · <b>Shift+Space</b> or the compass by the minimap: reset</li>
+      <li><b>Ctrl+F1–F8</b> save camera · <b>F1–F8</b> jump · <b>?</b> this ${bookName()} · <b>Esc</b> Field Office (menu, pause) · <b>Enter</b> chat · hold <b>Alt</b> for every health bar</li>
     </ul>`;
   function basics() {
-    return `${KEYS}
+    return `${KEYS()}
     <h3>How a battle works</h3>
     <div class="mCols">
       <div><h4>Economy</h4><p>Both sides live on two resources: <b>coal</b> from seams and <b>aether</b> (the Court calls it Aetherium) from vents.
@@ -214,7 +239,7 @@ const MANUAL = (() => {
       <div class="mCols">
         <div><h4>Economy and the Bloom</h4><ul>
           <li><b>Sprigs</b> drink Aetherium straight from the vents (3 to a vent is ideal) and dig coal, which the Court spends on tech. A Heart Grove takes coal only once it has grown <b>Coal Roots</b>.</li>
-          <li>Court buildings grow only on living <b>Bloom</b>. Heart Groves, Lanternshrooms and <b>Bloom Bulbs</b> spread it; if a Bulb dies, the Bloom it fed withers.</li>
+          <li>Court buildings grow only on living <b>Bloom</b>. Heart Groves and Lanternshrooms spread it, and a Sprig can give itself to seed a patch for a while; where no source feeds it, Bloom withers.</li>
           <li>Court ground units move <b>30% faster</b> on their own Bloom, and Behemoths regenerate on it. A Sprig can also give itself to the Bloom (F) for a patch that lasts 50s.</li></ul></div>
         <div><h4>Sprigs become the buildings</h4><ul>
           <li>A Sprig that plants a building turns into it, so every building costs a worker: grow more Sprigs than you think.</li>
@@ -232,7 +257,7 @@ const MANUAL = (() => {
   // somewhere else) and its research as small icons. Buildings that only need a hall stand beside it, as in a legend.
   const TREE = {
     concord: { root: "hall", side: ["tenement", "pump", "mine"], parent: { heavyfoundry: "works", cannontower: "tower", mine: "hall" }, refit: { heavyfoundry: "foundry", cannontower: "tower" } },
-    court: { root: "heartgrove", side: ["lanternshroom", "bulb"], parent: { mooneyrie: "eyrie", roost: "shrine" }, refit: { mooneyrie: "eyrie" } },
+    court: { root: "heartgrove", side: ["lanternshroom"], parent: { mooneyrie: "eyrie", roost: "shrine" }, refit: { mooneyrie: "eyrie" } },
   };
   function tree(f) {
     const d = D(), B = d.buildings, cfg = TREE[f];
@@ -317,7 +342,9 @@ const MANUAL = (() => {
       svg.innerHTML = `<g class="${court ? "court" : "concord"}">${pipe}${links}${joints}${heads}</g>`;
       // shrink to fit the sheet's width rather than scroll sideways
       const k = Math.min(1, (wrap.clientWidth - 4) / T.scrollWidth);
-      if (k < 1) { T.style.transform = `scale(${k})`; wrap.style.height = T.scrollHeight * k + "px"; }
+      // (the wrap's height is a border-box: its padding and edge go on top, or the last row is cut off)
+      const cs = getComputedStyle(wrap), edge = ["paddingTop", "paddingBottom", "borderTopWidth", "borderBottomWidth"].reduce((a, q) => a + (parseFloat(cs[q]) || 0), 0);
+      if (k < 1) { T.style.transform = `scale(${k})`; wrap.style.height = T.scrollHeight * k + edge + "px"; }
     }
   }
   const logo = (f, size) => (typeof LOGO === "function" ? LOGO(f, size) : "");
@@ -345,12 +372,12 @@ const MANUAL = (() => {
   }
   function unitsPage() {
     const d = D();
-    const grid = (f) => `<h3 class="mFacH ${f}">${logo(f, 30)}${FNAME[f]}</h3><div class="mGrid">${UNITS(f).map((k) => `<button type="button" class="mCard ${f}" data-unit="${k}">${ico(k, f, 48)}<b>${esc(d.units[k].name)}</b><small>${esc(ROLES[k].role)}</small></button>`).join("")}</div>`;
+    const grid = (f) => `<h3 class="mFacH ${f}">${logo(f, 30)}${FNAME[f]}</h3><div class="mGrid">${UNITS(f).map((k) => `<button type="button" class="mCard ${f}" data-unit="${k}">${ico(k, f, 60)}<b>${esc(d.units[k].name)}</b><small>${esc(ROLES[k].role)}</small></button>`).join("")}</div>`;
     return `<p class="mHint">Open a unit for its numbers, where it comes from and its matchups against both factions.</p>${grid("concord")}${grid("court")}`;
   }
   function buildingsPage() {
     const d = D();
-    const grid = (f) => `<h3 class="mFacH ${f}">${logo(f, 30)}${FNAME[f]}</h3><div class="mGrid">${BLD(f).map((k) => `<button type="button" class="mCard ${f}" data-bld="${k}">${ico(k, f, 48)}<b>${esc(d.buildings[k].name)}</b><small>${cost(d.buildings[k].cost, f)}</small></button>`).join("")}</div>`;
+    const grid = (f) => `<h3 class="mFacH ${f}">${logo(f, 30)}${FNAME[f]}</h3><div class="mGrid">${BLD(f).map((k) => `<button type="button" class="mCard ${f}" data-bld="${k}">${ico(k, f, 60)}<b>${esc(d.buildings[k].name)}</b><small>${cost(d.buildings[k].cost, f)}</small></button>`).join("")}</div>`;
     return `<p class="mHint">Open a building for its numbers, what it needs, what it makes and what it unlocks.</p>${grid("concord")}${grid("court")}`;
   }
   function buildingPage(k) {
@@ -453,7 +480,7 @@ const MANUAL = (() => {
     const close = sheet.querySelector("#howtoClose");
     sheet.innerHTML = "";
     sheet.classList.add("manual"); sheet.classList.remove("panel");
-    sheet.innerHTML = `<div class="mSheet panel"><div class="mHead"><h2>Field Manual</h2><nav class="mTabs" role="tablist">${TABS.map(([k, n]) => `<button type="button" role="tab" data-tab="${k}">${k === "concord" || k === "court" ? logo(k, 20) : ""}${n}</button>`).join("")}</nav></div><div class="mBody" tabindex="0"></div></div>`;
+    sheet.innerHTML = `<div class="mSheet fpanel"><div class="mHead"><h2>Field Manual</h2><nav class="mTabs" role="tablist">${TABS.map(([k, n]) => `<button type="button" role="tab" data-tab="${k}">${k === "concord" || k === "court" ? logo(k, 20) : ""}${n}</button>`).join("")}</nav></div><div class="mBody" tabindex="0"></div></div>`;
     sheet.querySelector(".mHead").appendChild(close);
     body = sheet.querySelector(".mBody");
     const go = (st) => { hist.push(cur); render(st); };
@@ -480,15 +507,26 @@ const MANUAL = (() => {
     requestAnimationFrame(() => wires(body));
   }
   const show = (t) => { hist = []; render({ tab: t }); };
+  // the sheet is dressed as the panels of the battle it is opened from (style.css: #howto[data-faction]): brass and
+  // iron for the Concord, greenwood and moonstones for the Court, where it is the Codex
+  const dress = () => {
+    const g = document.getElementById("game"), f = (g && g.dataset.faction) === "court" ? "court" : "concord";
+    if (sheet.dataset.faction === f) return;
+    sheet.dataset.faction = f;
+    const h = sheet.querySelector(".mHead h2"); if (h) h.textContent = f === "court" ? "Codex" : "Field Manual";
+    sheet.setAttribute("aria-label", f === "court" ? "Codex" : "Field Manual");
+    if (body && body.innerHTML && cur.tab === "basics" && !cur.unit && !cur.bld) render(cur);   // (its key list names the sheet)
+  };
   // the lobby's button (menu.js) toggles the "open" class; anything that opens it lands here through the observer
   new MutationObserver(() => {
     if (!sheet.classList.contains("open")) return;
     if (!built) build();
+    dress();
     if (!body.innerHTML) render(cur);
     requestAnimationFrame(() => wires(body));
   }).observe(sheet, { attributes: true, attributeFilter: ["class"] });
   return {
-    open(t) { if (!built) build(); sheet.classList.add("open"); if (t) show(t); else if (!body.innerHTML) render(cur); sheet.querySelector(".mBody").focus(); },
+    open(t) { if (!built) build(); dress(); sheet.classList.add("open"); if (t) show(t); else if (!body.innerHTML) render(cur); sheet.querySelector(".mBody").focus(); },
     close() { sheet.classList.remove("open"); const b = document.getElementById("howtoBtn"); if (b) b.setAttribute("aria-expanded", "false"); },
     toggle(t) { this.isOpen() ? this.close() : this.open(t); },
     isOpen: () => sheet.classList.contains("open"),

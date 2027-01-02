@@ -118,6 +118,9 @@ const AUD = (() => {
     if (/^(complete|ready|research|good|capture|go$)/.test(name)) return ["notice", -21];
     if (/^(error|poor|supply)/.test(name)) return ["refusal", -24];
     if (/^(click|command|rally|place_|count|chat|ping)/.test(name)) return ["tick", -28];
+    // a bow is the quietest weapon on the field: well under the small arms, or a volley of archers stood out over a
+    // whole fight (the owner: "too loud")
+    if (name === "atk_archer") return ["bow", -30];
     return ["light", -25];
   }
   // ---- rendering ----

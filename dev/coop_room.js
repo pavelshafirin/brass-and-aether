@@ -1,7 +1,9 @@
 // Co-op room test: the lobby server with two human clients and a third knocking (as an online room has: the host's
 // page plus guests relayed to the same LocalServer), no browser. Checks that the mode and difficulty are the host's
-// alone, that a co-op room holds two commanders, that both get the same room and mission data, and that the game
-// starts for both with the hostile third seat and no Automaton when two humans play.
+// alone, that a co-op room holds two commanders, that both get the same room and mission data, that the game
+// starts for both with the hostile third seat and no Automaton when two humans play, and how a mission ends when its
+// humans give up: one who surrenders while the other plays on drops out; with no human commander left (surrendered,
+// or gone and replaced by an Automaton), the mission is lost.
 //   node dev/coop_room.js [dir]
 "use strict";
 const fs = require("fs"), path = require("path"), vm = require("vm");
@@ -89,11 +91,36 @@ setTimeout(() => {
   setTimeout(() => {
     const say = host.got.filter((m) => m.t === "s").flatMap((m) => m.ev).filter((ev) => ev[0] === "coop" && ev[1] === "say").map((ev) => ev[2]);
     ok(say.some((t) => /Automaton takes over Brunel/.test(t)), "when the guest leaves, an Automaton takes over their forces");
-    host.send({ t: "leave" });
-    console.log(fails ? `${fails} FAILED` : "all passed");
-    process.exit(fails ? 1 : 0);
+    // the host, the last human commander, surrenders: the mission is lost at once, whatever the Automaton is doing
+    host.send({ t: "cmd", c: "surrender" });
+    setTimeout(() => {
+      const ov = host.last.over;
+      ok(!!ov && ov.coop && ov.coop.won === false && /No commander/.test(ov.coop.why), "the last human commander surrenders: the mission is lost");
+      host.send({ t: "leave" });
+      surrender_pair();
+    }, 1600);          // (the end is checked once a second)
   }, 1500);
   return;
   console.log(fails ? `${fails} FAILED` : "all passed");
   process.exit(fails ? 1 : 0);
 }, 6500);
+
+// two humans: one surrenders and the mission goes on; the other surrenders too and it is lost
+function surrender_pair() {
+  const a = client("Dido"), b = client("Euclid");
+  a.send({ t: "create", name: "Pair" }); b.send({ t: "join", id: a.last.room.id });
+  a.send({ t: "mode", mode: "coop" }); a.send({ t: "start" }); a.send({ t: "ready" }); b.send({ t: "ready" });
+  setTimeout(() => {
+    b.send({ t: "cmd", c: "surrender" });
+    setTimeout(() => {
+      ok(!a.last.over, "one of two humans surrenders: the mission goes on");
+      a.send({ t: "cmd", c: "surrender" });
+      setTimeout(() => {
+        ok(!!a.last.over && a.last.over.coop && a.last.over.coop.won === false, "the second surrenders too: the mission is lost");
+        a.send({ t: "leave" }); b.send({ t: "leave" });
+        console.log(fails ? `${fails} FAILED` : "all passed");
+        process.exit(fails ? 1 : 0);
+      }, 1600);
+    }, 1600);
+  }, 4500);
+}

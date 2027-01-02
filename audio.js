@@ -25,8 +25,8 @@ const SFX = (() => {
   // ---- voice limiting ----
   // the shortest time between two plays of the same sound, in seconds (default 0.03)
   const MIN_GAP = { flame: 0.12, mg: 0.05, sniper: 0.05, rifle: 0.035, gatling: 0.05, autocannon: 0.04, melee: 0.06, boom: 0.04, grenade: 0.05, rocket: 0.05, cannon: 0.05, mortar: 0.06, wrench: 0.12,
-    atk_walker: 0.1, atk_spider: 0.06, atk_mite: 0.04, atk_sprig: 0.05, atk_sentinel: 0.06, atk_thornweaver: 0.05, atk_gyro: 0.08, atk_dreadnought: 0.08, atk_archer: 0.04, atk_tower: 0.12, atk_cannontower: 0.1, atk_thornspitter: 0.08, atk_watcher: 0.08, glimmer: 0.08, dragonfire: 0.12, breath: 0.12,
-    thorn: 0.04, acid: 0.06, spore: 0.05, bite: 0.05, gore: 0.06, sting: 0.04, talon: 0.06, stomp: 0.1, chain: 0.05, lightning: 0.1, bolt: 0.08, heal: 0.25, blade: 0.05,
+    atk_walker: 0.1, atk_spider: 0.06, atk_mite: 0.04, atk_sprig: 0.05, atk_sentinel: 0.06, atk_thornweaver: 0.05, atk_gyro: 0.08, atk_dreadnought: 0.08, atk_archer: 0.04, atk_tower: 0.12, atk_cannontower: 0.1, atk_watcher: 0.08, glimmer: 0.08, dragonfire: 0.12, breath: 0.12,
+    thorn: 0.04, acid: 0.06, spore: 0.05, bite: 0.05, gore: 0.06, sting: 0.04, talon: 0.06, stomp: 0.1, chain: 0.05, arc: 0.06, lightning: 0.1, bolt: 0.08, heal: 0.25, blade: 0.05,
     die_infantry: 0.07, die_fey: 0.07, die_beast: 0.07, die_mech: 0.06, die_air: 0.08, build_concord: 0.09, build_court: 0.12, klaxon: 0.1,
     error: 0.15, poor: 0.3, supply: 1.5, command: 0.05, click: 0.03, alarm_base: 2, alarm_army: 2, ping: 0.3, good: 0.25 };
   // how many of one sound may ring at once (default 4), and of everything on the battlefield
@@ -95,14 +95,32 @@ const SFX = (() => {
     return r;
   }
 
+  // The context is made at the first click or key (browsers let sound start only after one), or on arrival (below).
   function init() {
-    if (live) { if (live.ctx.state === "suspended") live.ctx.resume(); return; }
+    if (live) { live.held = false; if (live.ctx.state === "suspended") live.ctx.resume().catch(() => {}); return; }
     const AC = window.AudioContext || window.webkitAudioContext;
     if (!AC) return;
-    live = makeRig(new AC());
+    try { live = makeRig(new AC()); } catch (e) { console.warn("sound:", e); return; }
     if (typeof MUSIC !== "undefined") MUSIC.attach(live);
   }
-  if (typeof addEventListener === "function") { addEventListener("pointerdown", init); addEventListener("keydown", init); }
+  // (in the capture phase: a handler that stops the event cannot keep it from the sound)
+  if (typeof addEventListener === "function") { addEventListener("pointerdown", init, true); addEventListener("keydown", init, true); }
+  // The game page opened by the menu's Begin (launch.js) is a new page, with no click of its own yet. Where the
+  // browser says sound may start without one (navigator.getAutoplayPolicy: Firefox, where it depends on the player's
+  // autoplay setting), or cannot say (Chromium, which lets a page start sound after a click on a page of the same
+  // site it was opened from), the context is made at once, so the battle and its music begin with sound. One that
+  // comes up suspended anyway is `held`: nothing is scheduled on it (fire), so what happened meanwhile does not all
+  // sound at once when the first click or key resumes it (init); the music waits the same way (music.js tick).
+  function arrive() {
+    if (live) return;
+    try { if (navigator.getAutoplayPolicy && navigator.getAutoplayPolicy("audiocontext") !== "allowed") return; } catch (e) { /* unknown: try */ }
+    init();
+    if (!live) return;
+    if (live.ctx.state !== "running") {
+      live.held = true;
+      live.ctx.addEventListener("statechange", () => { if (live.ctx.state === "running") live.held = false; });
+    }
+  }
 
   // ---- the helpers below all write to the strip of the sound being made (`out`) on the rig `cur` ----
   let ac = null, out = null, cur = null, pv = 1, tEnd = 0;
@@ -544,7 +562,17 @@ const SFX = (() => {
     // Sprig: a small wooden thwack
     atk_sprig(t, g) { wood(t, 0.5 * g, 430); noise(t, 0.04, "bandpass", 1100, 700, 0.25 * g, 2); },
     // Briar Archer: the bowstring's twang and the arrow leaving
-    atk_archer(t, g) { pluck(t, 196, 0.3 * g, "lute"); noise(t, 0.1, "bandpass", 2400, 5200, 0.22 * g, 1.6, 0.01); wood(t, 0.15 * g, 520); },
+    // the Briar Archer's bow: a soft, damped thrum of the string (low, no ringing note), a dry tick of the release, a
+    // little creak of the limb, and the faint airy hiss of the arrow going; about a tenth of a second and quiet, so a
+    // volley patters instead of ringing as a chord (built by measurement: dev/audio.js; it was a plucked lute note with
+    // a bright hiss and a wood knock, tonal and harsh)
+    atk_archer(t, g) {
+      noise(t, 0.055, "lowpass", 620, 240, 0.55 * g, 0.8, 0.002);
+      tone(t, "sine", 112, 80, 0.06, 0.32 * g, 0.002);
+      noise(t, 0.012, "bandpass", 1300, 1200, 0.16 * g, 1.4, 0.001);
+      noise(t + 0.006, 0.03, "bandpass", 560, 520, 0.07 * g, 5, 0.004);
+      noise(t + 0.012, 0.08, "bandpass", 1900, 1300, 0.05 * g, 0.8, 0.02);
+    },
     // Thornspear: the spear's thrust (a swish) and the hit
     atk_sentinel(t, g) { noise(t, 0.09, "bandpass", 1800, 3600, 0.25 * g, 1.2, 0.02); noise(t + 0.08, 0.06, "lowpass", 900, 250, 0.5 * g); wood(t + 0.08, 0.3 * g, 300); },
     // Thornweaver: a heavier volley of thorns from a creaking briar
@@ -578,14 +606,6 @@ const SFX = (() => {
       clank(t + 0.78, 0.4 * g, 380);
       noise(t + 0.7, 0.12, "lowpass", 900, 300, 0.25 * g, 0.8, 0.01);
     },
-    // Thornspitter: the pod swells and spits a fistful of thorns with a wet pop, the stalk creaking as it recoils
-    atk_thornspitter(t, g) {
-      noise(t, 0.09, "lowpass", 700, 160, 0.7 * g, 1.2, 0.01);
-      tone(t, "sine", 210, 70, 0.11, 0.45 * g, 0.004);
-      gurgle(t + 0.01, 0.35 * g, 2);
-      for (let i = 0; i < 3; i++) defs.thorn(t + 0.03 + i * 0.03, g * 0.6);
-      creak(t + 0.08, g * 0.45, 110, 0.16);
-    },
     // Quillspire: a volley of barbed quills flung skyward, each a sharp whip through the air
     atk_watcher(t, g) {
       creak(t, g * 0.35, 150, 0.1, 240);
@@ -618,6 +638,9 @@ const SFX = (() => {
     // Stormcaller's lightning: the air charging up, then the bolt
     lightning(t, g) { voice(t, { type: "sawtooth", f0: 80, f1: 900, dur: 1.3, gain: 0.14 * g, ftype: "bandpass", filt: 1100, q: 1.5, am: [60, 0.5], attack: 0.9 }); crackle(t + 0.4, 0.4 * g, 8, 0.9); noise(t, 1.3, "lowpass", 200, 500, 0.12 * g, 0.7, 0.9); },
     bolt(t, g) { crack(t, 1.2 * g, 4500); noise(t, 0.09, "highpass", 5000, 2500, 0.9 * g, 0.7, 0.001); noise(t + 0.02, 1.3, "lowpass", 1600, 100, 1.2 * g, 0.7, 0.004); tone(t, "sine", 85, 36, 0.6, 0.5 * g, 0.003); noise(t + 0.3, 1.2, "bandpass", 260, 120, 0.25 * g, 0.8, 0.2); },
+    // the storm-struck tree's arc: a dry crack and a short electric buzz (a tenth of a second), no thunder: quieter and
+    // far shorter than the Stormcaller's strike, as it fires every 0.8 s
+    arc(t, g) { crack(t, 1.0 * g, 5200); noise(t, 0.04, "highpass", 6000, 3500, 0.5 * g, 0.7, 0.0008); voice(t + 0.008, { type: "sawtooth", f0: 118, f1: 104, dur: 0.12, gain: 0.07 * g, ftype: "bandpass", filt: 2200, q: 2.5, am: [180, 0.8], attack: 0.003 }); noise(t + 0.01, 0.1, "bandpass", 2600, 1800, 0.12 * g, 2.5, 0.002); tone(t, "sine", 160, 70, 0.07, 0.18 * g, 0.001); },
     chain(t, g) { for (let i = 0; i < 5; i++) noise(t + i * 0.025, 0.03, "bandpass", 3600, 2200, 0.3 * g, 0.8); tone(t, "square", 1700, 1100, 0.12, 0.04 * g); tone(t, "sine", 240, 120, 0.1, 0.12 * g, 0.002); },
     entangle(t, g) { noise(t, 0.6, "bandpass", 300, 900, 0.5 * g, 1.5, 0.05); creak(t, 0.8 * g, 70, 0.5, 160); for (let i = 0; i < 6; i++) wood(t + 0.08 + i * 0.07, 0.3 * g, 500 + i * 60); },
     blight(t, g) { noise(t, 1.1, "bandpass", 1800, 500, 0.3 * g, 1.2, 0.2); voice(t, { type: "sawtooth", f0: 140, f1: 90, dur: 1.0, gain: 0.08 * g, filt: 600, am: [13, 0.8], attack: 0.2 }); gurgle(t + 0.2, 0.5 * g, 6); },
@@ -720,7 +743,6 @@ const SFX = (() => {
     b_slipway(t, g) { for (let i = 0; i < 3; i++) clank(t + i * 0.22, g, 180 + i * 15); hiss(t + 0.7, g, 0.6, 4500); },
     b_heartgrove(t, g) { [262, 330, 392, 523].forEach((f, i) => { pluck(t + i * 0.18, f, 0.3 * g, "harp"); bell(t + i * 0.18, f * 2, 0.04 * g, 1.6); }); noise(t, 1.5, "lowpass", 600, 200, 0.1 * g, 0.7, 0.3); },
     b_lanternshroom(t, g) { for (let i = 0; i < 4; i++) tone(t + i * 0.09, "sine", 600 + i * 150, 900 + i * 150, 0.25, 0.08 * g, 0.03); },
-    b_bulb(t, g) { tone(t, "sine", 300, 700, 0.18, 0.12 * g, 0.03); },
     b_glade(t, g) { [659, 784, 988, 1175].forEach((f, i) => flute(t + i * 0.12, 0.5 * g, f, f, i === 3 ? 0.5 : 0.14)); rustle(t, 0.5 * g, 0.6); },
     b_moonwell(t, g) { gurgle(t, g, 4); bell(t + 0.3, 523, 0.1 * g, 2); bell(t + 0.5, 784, 0.07 * g, 2); },
     b_sanctum(t, g) { [880, 1320, 1760].forEach((f, i) => bell(t + i * 0.25, f, 0.1 * g, 1.8)); },
@@ -791,28 +813,29 @@ const SFX = (() => {
   // over small arms, unit voices under all combat, notices over ticks) however its recipe above happens to add up.
   // Measured, not tuned by ear: `node dev/audio.js levels` renders every sound, compares its loudest 100 ms with its
   // family's target (dev/audio.html, family()) and prints this table. Run it again after changing or adding sounds.
-  const LEVEL = {rifle: -15, sniper: -14, snipe: -15, gatling: -13, mg: -14, autocannon: -14, cannon: -10, mortar: -14, rocket: -2, grenade: -6, flame: 2, dragonfire: -4,
-    breath: -5, melee: -6, wrench: -6, boom: -13, atk_walker: -11, atk_spider: -9, atk_mite: 3, atk_sprig: -2, atk_archer: -8, atk_sentinel: -1, atk_thornweaver: -1,
-    atk_gyro: -14, atk_dreadnought: -11, atk_landship: -11, atk_tower: -12, atk_cannontower: -10, atk_thornspitter: -9, atk_watcher: -1, glimmer: -5, blade: -7, acid: 3, spore: -10, bite: -3, gore: -10, sting: 3, talon: -6, stomp: -11,
-    ward: -1, wardbreak: -4, lightning: 8, bolt: -12, chain: -4, entangle: 3, blight: -4, bloomheal: -9, heal: 1, mark: 2, morph: 1, mitedrop: -4, roar: -6,
-    emerge_dragon: -5, emerge_landship: -5, sacrifice: -5, overdrive: -9, touchdown: -13, klaxon: -6, die_infantry: -7, die_fey: -5, die_beast: -7, die_mech: -13,
-    die_air: -12, die_building: -11, die_grove: -4, die_thornwall: -3, die_dragon: -7, die_landship: -13, build_concord: -9, build_court: -4, b_hall: -8, b_tenement: -4,
-    b_pump: -4, b_barracks: -9, b_academy: -2, b_foundry: -12, b_heavyfoundry: -12, b_works: -3, b_tower: 2, b_cannontower: -6, b_lodge: -6, b_aerodrome: -1,
-    b_watchtower: -5, b_mine: 2, b_dock: -3, b_slipway: -6, b_heartgrove: -8, b_lanternshroom: 3, b_bulb: 3, b_glade: -6, b_moonwell: -4, b_sanctum: -7, b_hollow: 3,
-    b_den: -3, b_eyrie: 1, b_mooneyrie: -3, b_watcher: -6, b_shrine: -7, b_nightbower: -4, b_thornwall: 3, b_roost: -2, b_spire: -7, b_relic: -6, b_court: -7,
-    b_concord: -5, click: 2, command: 4, command_atk: 1, rally: 1, place_concord: -8, place_court: -5, complete_concord: -4, complete_court: -5, ready_court: -3,
-    research_concord: -6, research_court: -6, research: -6, complete: 1, capture: -4, error: -2, poor: -2, supply: -5, alarm_army: -4, alert: -6, ping: -4,
-    count: -7, go: -3, chat: 2, victory: -4, defeat: -5, sel_engineer: -6, mov_engineer: -4, chg_engineer: -7, sel_rifleman: 2, mov_rifleman: 2, chg_rifleman: -6,
-    sel_flamer: 1, mov_flamer: -5, chg_flamer: -1, mov_rocketeer: -2, chg_rocketeer: 2, sel_surgeon: 3, mov_surgeon: 3, chg_surgeon: 3, sel_sniper: 4, mov_sniper: 5,
-    chg_sniper: 2, sel_mite: 2, mov_mite: 1, chg_mite: 3, chg_spider: 1, sel_walker: -9, mov_walker: -8, chg_walker: -4, sel_ironclad: -7, mov_ironclad: -8,
-    chg_ironclad: -7, sel_mortar: -7, mov_mortar: -7, chg_mortar: -6, sel_gyro: -5, mov_gyro: -5, chg_gyro: -4, sel_dropship: -7, mov_dropship: -9, chg_dropship: -8,
-    sel_dreadnought: -10, mov_dreadnought: -9, chg_dreadnought: -9, mov_balloon: -1, chg_balloon: -1, sel_landship: -10, mov_landship: -10, chg_landship: -10,
-    mov_sprig: -6, chg_sprig: 4, sel_archer: -6, mov_archer: -7, chg_archer: -8, sel_sentinel: -8, mov_sentinel: -6, chg_sentinel: -9, sel_oracle: -7, mov_oracle: -6,
-    chg_oracle: -8, sel_veilblade: -3, mov_veilblade: 11, chg_veilblade: -3, sel_stormcaller: -4, mov_stormcaller: -2, chg_stormcaller: -4, sel_thornweaver: -1,
-    mov_thornweaver: 4, chg_thornweaver: 4, mov_glimmerwing: 2, sel_wolf: -2, chg_wolf: -11, sel_boar: 2, mov_boar: -4, chg_boar: -6, sel_spitter: 2, mov_spitter: 4,
-    chg_spitter: 7, sel_swarm: -2, mov_swarm: -2, chg_swarm: -5, sel_roc: 2, mov_roc: 1, chg_roc: -1, sel_behemoth: -6, mov_behemoth: -9, chg_behemoth: -9,
-    sel_duskowl: -6, mov_duskowl: -6, chg_duskowl: -6, sel_dragon: -5, mov_dragon: -3, chg_dragon: -13, sel_mech: -8, mov_mech: -8, chg_mech: -2, sel_infantry: 1,
-    mov_infantry: 1, sel_beast: -2, mov_beast: 1, chg_beast: -4, sel_fey: -5, mov_fey: -6, chg_fey: -6};
+  const LEVEL = {rifle: -13, sniper: -14, snipe: -15, gatling: -13, mg: -14, autocannon: -12, cannon: -10, mortar: -14, rocket: -3, grenade: -6, flame: 2, dragonfire: -4, 
+    breath: -4, melee: -6, wrench: -5, boom: -15, atk_walker: -12, atk_spider: -12, atk_mite: 1, atk_sprig: -2, atk_archer: -7, atk_sentinel: -1, atk_thornweaver: -1, 
+    atk_gyro: -14, atk_dreadnought: -11, atk_landship: -11, atk_tower: -13, atk_cannontower: -10, atk_watcher: -2, glimmer: -5, blade: -8, 
+    thorn: -2, acid: 2, spore: -8, bite: -2, gore: -10, sting: 3, talon: -7, stomp: -12, ward: -1, wardbreak: -4, lightning: 7, bolt: -14, arc: -21, chain: -5, 
+    entangle: 5, blight: -4, bloomheal: -7, heal: 1, mark: 2, morph: 1, mitedrop: -5, roar: -6, emerge_dragon: -5, emerge_landship: -5, takeoff: 3, sacrifice: -5, 
+    overdrive: -9, touchdown: -12, klaxon: -6, die_infantry: -7, die_fey: -6, die_beast: -7, die_mech: -13, die_air: -12, die_building: -11, die_grove: -4, 
+    die_thornwall: -4, die_dragon: -8, die_landship: -13, build_concord: -9, build_court: -4, b_hall: -8, b_tenement: -4, b_pump: -4, b_barracks: -9, b_academy: -2, 
+    b_foundry: -13, b_heavyfoundry: -12, b_works: -3, b_tower: 2, b_cannontower: -6, b_lodge: -6, b_aerodrome: -1, b_watchtower: -6, b_mine: 2, b_dock: -3, 
+    b_slipway: -7, b_heartgrove: -8, b_lanternshroom: 3, b_glade: -6, b_moonwell: -4, b_sanctum: -7, b_hollow: 3, b_den: -3, b_mooneyrie: -3, b_thornspitter: 1, 
+    b_watcher: -6, b_shrine: -7, b_nightbower: -4, b_thornwall: 3, b_roost: -2, b_spire: -7, b_relic: -6, b_court: -7, b_concord: -5, click: 2, command: 4, 
+    command_atk: 1, rally: 1, place_concord: -7, place_court: -5, complete_concord: -4, complete_court: -4, ready_court: -3, research_concord: -6, research_court: -6, 
+    research: -6, complete: 1, capture: -4, error: -2, poor: -2, supply: -6, alarm_army: -4, alert: -7, ping: -5, count: -7, go: -3, chat: 2, victory: -4, defeat: -5, 
+    sel_engineer: -6, mov_engineer: -4, chg_engineer: -7, sel_rifleman: 2, mov_rifleman: 2, chg_rifleman: -6, sel_flamer: 2, mov_flamer: -6, chg_flamer: 1, 
+    sel_rocketeer: 2, mov_rocketeer: 2, chg_rocketeer: 2, sel_surgeon: 3, mov_surgeon: 1, chg_surgeon: 3, sel_sniper: 4, mov_sniper: 4, sel_mite: 2, mov_mite: 2, 
+    chg_mite: 4, sel_spider: -1, mov_spider: -1, chg_spider: 1, sel_walker: -9, mov_walker: -9, chg_walker: -5, sel_ironclad: -7, mov_ironclad: -8, chg_ironclad: -7, 
+    sel_mortar: -7, mov_mortar: -7, chg_mortar: -6, sel_gyro: -5, mov_gyro: -4, chg_gyro: -4, sel_dropship: -7, mov_dropship: -9, chg_dropship: -8, sel_dreadnought: -10, 
+    mov_dreadnought: -9, chg_dreadnought: -9, chg_balloon: -2, sel_landship: -10, mov_landship: -10, chg_landship: -10, mov_sprig: -6, chg_sprig: 4, sel_archer: -6, 
+    mov_archer: -7, chg_archer: -7, sel_sentinel: -8, mov_sentinel: -6, chg_sentinel: -9, sel_oracle: -7, mov_oracle: -6, chg_oracle: -8, sel_veilblade: -1, 
+    mov_veilblade: 11, chg_veilblade: -4, sel_stormcaller: -4, mov_stormcaller: -2, chg_stormcaller: -4, sel_thornweaver: -1, mov_thornweaver: 3, chg_thornweaver: 5, 
+    mov_glimmerwing: 2, sel_wolf: -2, chg_wolf: -11, sel_boar: 5, mov_boar: -4, chg_boar: -6, sel_spitter: 1, mov_spitter: 4, chg_spitter: 5, sel_swarm: -2, 
+    mov_swarm: -2, chg_swarm: -5, mov_roc: 1, chg_roc: -1, sel_behemoth: -6, mov_behemoth: -8, chg_behemoth: -9, sel_duskowl: -5, mov_duskowl: -6, chg_duskowl: -6, 
+    sel_dragon: -5, mov_dragon: -2, chg_dragon: -13, sel_mech: -8, mov_mech: -8, chg_mech: -2, sel_infantry: 1, chg_infantry: -2, sel_beast: -2, mov_beast: 2, 
+    chg_beast: -4, sel_fey: -5, mov_fey: -6, chg_fey: -6};
   const LEVEL_LIN = {};
   for (const k in LEVEL) LEVEL_LIN[k] = Math.pow(10, LEVEL[k] / 20);
 
@@ -848,7 +871,7 @@ const SFX = (() => {
   // The live door: throttles, polyphony caps and density compensation, then emit().
   // o: { size, pan, lp, bus, delay (seconds from now), vary }
   function fire(name, gain, o) {
-    if (!live || !defs[name]) return 0;
+    if (!live || live.held || !defs[name]) return 0;
     o = o || {};
     const bus = o.bus || (UI.has(name) || isVoice(name) ? "ui" : "sfx");
     if (VOL[bus] <= 0) return 0;
@@ -973,7 +996,7 @@ const SFX = (() => {
   if (typeof document !== "undefined") document.addEventListener("click", (e) => { if (e.target.closest && e.target.closest("#lobby button, #menu button, #over button")) fire("click", 1); });
 
   const has = (name) => !!defs[name];
-  return { play, at, select, order, built, ready, message, death, stinger, setVolume, has, init, emit, makeRig, makeReverb, pluckBuf, busGain,
+  return { play, at, select, order, built, ready, message, death, stinger, setVolume, has, init, arrive, emit, makeRig, makeReverb, pluckBuf, busGain,
     get volume() { return VOL.sfx; }, vol: (bus) => VOL[bus], get rig() { return live; },
     names: () => Object.keys(defs), LEVEL, busOf: (name) => (UI.has(name) || isVoice(name) ? "ui" : "sfx") };
 })();

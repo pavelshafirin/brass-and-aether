@@ -7,13 +7,19 @@ window.LOCAL_SIM = true;
 if (/[?&]mockroom\b/.test(location.search)) document.write('<script src="sim/mockroom.js"><\/script>');
 
 class LocalSocket {
+  static hops = [];
   constructor() {
     this.readyState = 0;
     this.onopen = this.onmessage = this.onclose = null;
     this.remotes = new Map();                 // key -> deliver(jsonText)
     const deliver = (data) => {
       if (typeof data === "string") { if (this.onmessage) this.onmessage({ data }); }
-      else if (data && this.remotes.has(data.from)) this.remotes.get(data.from)(data.d);
+      else if (data && data.fv) { if (this.onmessage) this.onmessage({ data: data.text, fv: data.fv }); }   // a snapshot and its sight grid
+      else if (data && this.remotes.has(data.from)) {
+        // how long the host's turns waited for this page's main thread (ms; p2p.js's host panel reads it)
+        if (data.ts) { const h = LocalSocket.hops; h.push(performance.timeOrigin + performance.now() - data.ts); if (h.length > 300) h.shift(); }
+        this.remotes.get(data.from)(data.d);
+      }
     };
     const opened = () => { this.readyState = 1; if (this.onopen) this.onopen(); };
     try {
@@ -37,20 +43,22 @@ class LocalSocket {
     const start = () => {
       const s = document.createElement("script");
       s.src = (window.SIM_DIR ?? "sim/") + "sim_bundle.js";
-      s.onload = () => { this.server = new window.SIM.LocalServer((m) => deliver(JSON.stringify(m))); opened(); };
+      s.onload = () => { this.server = new window.SIM.LocalServer((m) => { const text = m.__raw || JSON.stringify(m); deliver(m.__fv ? { text, fv: m.__fv } : text); }); opened(); };
       document.head.appendChild(s);
     };
     if (window.GAME_DATA) start(); else fetch("data.json").then((r) => r.json()).then((d) => { window.GAME_DATA = d; start(); });
   }
   send(text) {
     if (this.worker) this.worker.postMessage(text);
-    else if (this.server) { try { this.server.receive(JSON.parse(text)); } catch (e) { console.warn(e); } }
+    // (handed over after this call returns, as a worker would: a page that sends and then notes what it is waiting
+    // for, launch.js's first(), would otherwise get the answer before it notes it)
+    else if (this.server) queueMicrotask(() => { try { this.server.receive(JSON.parse(text)); } catch (e) { console.warn(e); } });
   }
   // remote players hosted by this page's server (online games)
   openRemote(key, deliver) {
     this.remotes.set(key, deliver);
     if (this.worker) this.worker.postMessage({ open: key });
-    else if (this.server) this.servers.set(key, new window.SIM.LocalServer((m) => deliver(JSON.stringify(m))));
+    else if (this.server) this.servers.set(key, new window.SIM.LocalServer((m) => deliver(m.__raw || JSON.stringify(m)), { remote: true }));
   }
   sendRemote(key, text) {
     if (this.worker) this.worker.postMessage({ to: key, d: text });

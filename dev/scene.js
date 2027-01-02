@@ -25,7 +25,7 @@ const { launch } = require("./ffx.js");
   const b = await launch({ port: Number(o.port || 9301), width: w, height: h });
   let code = 0;
   try {
-    await b.goto((o.base || "http://localhost:8000/"));
+    await b.goto((o.base || "http://localhost:8000/") + "?lobby=old");          // (the root hands over to the new menu)
     // no worker: LocalSocket falls back to the simulation on the page, whose Game we can then speed up and reach
     await b.eval(`(window.Worker = undefined, 1)`);
     await b.eval(`(document.getElementById("nameInput").value = "Tester", document.getElementById("connectBtn").click(), 1)`);

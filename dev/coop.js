@@ -106,7 +106,7 @@ if (o.one) {
         if (o.mission === "CS") {
           const P = r.plan;
           console.log(`${lv.padEnd(7)} seed ${String(r.seed).padStart(2)} ${r.facs}  ${r.result.padEnd(10)} errands ${r.errands || "?"}  ` +
-                      (P ? `attack: hull ${P.hp} armour ${P.armor} ward ${P.ward} shells x${P.dmg.toFixed(2)} range +${P.range} bands ${P.bands} escort ${P.escort}  armies ${r.armies.join("/")} at ${r.colAt}; fought ${r.fight}s, colossus ${r.col}% left, keep ${r.keep}%  `
+                      (P ? `attack: modules ${(P.mods || []).join("+") || "none"} hull ${P.hp} armour ${P.armor} bands ${P.bands} escort ${P.escort}  armies ${r.armies.join("/")} at ${r.colAt}; fought ${r.fight}s, colossus ${r.col}% left, keep ${r.keep}%  `
                          : "no assault  ") + `time ${r.time}  alive ${r.alive}  tick ${r.avg_ms} ms (worst ${r.worst_ms})  units ${r.maxUnits}  nan ${r.nan}`);
           if (r.err) { console.log(r.err); bad++; }
           if (r.nan) bad++;
@@ -128,7 +128,9 @@ if (o.one) {
       const ch = cp.fork(__filename, pass.concat(["--one", lv, String(seed)]), { stdio: ["ignore", "ignore", "inherit", "ipc"] });
       let got = false;
       ch.on("message", (r) => { got = true; res.push(r); });
-      ch.on("exit", () => { if (!got) res.push({ level: lv, seed, facs: "?", result: "ERROR", destroyed: 0, escaped: 0, bonus: 0, time: "?", secs: 0, outposts: 0, alive: "", supply: "", avg_ms: 0, worst_ms: 0, maxUnits: 0, nan: 0, err: "the game's process died" }); running--; if (next >= jobs.length && !running) done(); else pump(); });
+      // (a child that dies without a result: its stack, if it threw, is on stderr; the exit code and signal say whether it
+      // was killed from outside, e.g. SIGKILL from the out-of-memory killer, rather than failing in the game)
+      ch.on("exit", (code, sig) => { if (!got) res.push({ level: lv, seed, facs: "?", result: "ERROR", destroyed: 0, escaped: 0, bonus: 0, time: "?", secs: 0, outposts: 0, alive: "", supply: "", avg_ms: 0, worst_ms: 0, maxUnits: 0, nan: 0, err: `the game's process died (exit code ${code}, signal ${sig})` }); running--; if (next >= jobs.length && !running) done(); else pump(); });
     }
   };
   pump();

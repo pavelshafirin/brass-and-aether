@@ -81,7 +81,8 @@ function lobbyGears() {
 }
 
 function initLobby() {
-  lobbyGears();
+  if (LAUNCH.away) return;                 // (handing over to the new menu: nothing to start here)
+  if (!LAUNCH.on) lobbyGears();
   let saved = "";
   try { saved = localStorage.getItem("ba_name") || ""; } catch (e) { }
   $("nameInput").value = saved;
@@ -120,12 +121,19 @@ function initLobby() {
   $("mManual").onclick = () => { toggleMenu(false); MANUAL.open(); };
   $("mPause").onclick = () => { if (soloGame()) toggleMenu(false, true); else { send({ t: "pause" }); toggleMenu(false); } };
   $("mSettings").onclick = () => menuPage("settings");
-  $("mBack").onclick = () => menuPage("main");
+  // (the settings are changed in the middle of a battle: their button goes straight back to it, Escape to the menu)
+  $("mBack").onclick = () => toggleMenu(false);
   $("mFull").onclick = () => { goFullscreen(); toggleMenu(false); };
   $("mLock").onclick = () => { LOCK.setPref(!LOCK.pref); toggleMenu(true); };
-  $("mView").onclick = () => { OV.toggle(); toggleMenu(true); };
+  $("mLockSpeed").oninput = (e) => { LOCK.setSpeed(+e.target.value); $("mLockSpeedV").textContent = "×" + LOCK.speed.toFixed(2); };
+  $("mPtrInfo").onclick = () => { PTR.set(!PTR.on); toggleMenu(true); };
+  $("mView").onclick = () => { V3B.cycle(); toggleMenu(true); };                                   // view3d: top-down, oblique, 3D
+  $("mQ3d").onclick = () => { V3B.cycleQuality(); toggleMenu(true); };                              // view3d
   $("mLight").onclick = () => { LIGHT.cycleQuality(); toggleMenu(true); };
-  $("mBars").onclick = () => { BARS.all = !BARS.all; try { localStorage.setItem("ba.bars", BARS.all ? "all" : "hurt"); } catch (e) {} toggleMenu(true); };
+  // [qa9] the 3D picture's smoothing and its sharpening, at once and saved (view3d/boot.js)
+  $("mSmooth").onclick = () => { V3B.setSmooth(!V3B.smooth); toggleMenu(true); };
+  $("mSharp").oninput = (e) => { V3B.setSharp(+e.target.value); };
+  $("mBars").onclick = () => { BARS.mode = BARS.MODES[(BARS.MODES.indexOf(BARS.mode) + 1) % BARS.MODES.length]; try { localStorage.setItem("ba.hpbars", BARS.mode); } catch (e) {} toggleMenu(true); };
   $("mVol").value = SFX.volume;
   $("mVol").oninput = (e) => { SFX.setVolume(+e.target.value); };
   // two-step confirmation inside the menu (native confirm() popups are blocked in some browsers)
@@ -140,7 +148,9 @@ function initLobby() {
     if (G.defeated || G.over) leave();
     else confirmClick(ev.currentTarget, "Leave Game", leave);
   };
-  if (saved) connect();
+  // sent by the new menu (or an invite link): launch.js drives the lobby's messages itself, under its own screen
+  if (LAUNCH.on) LAUNCH.begin();
+  else if (saved) connect();
   // online games hosted by others viewing the page come and go: keep the list current
   if (typeof NET !== "undefined") {
     NET.onChange(() => { if (ws && !ws.remote && !roomState) renderRooms(lastRooms); if (roomState && !G) renderRoom(roomState); });
@@ -180,35 +190,118 @@ function connect(online) {
   $("netStatus").textContent = online ? `Joining ${online.host}'s game…` : "";
   if (online) ws.onstatus = (t) => { $("netStatus").textContent = t; };
   ws.onopen = () => send({ t: "hello", name });
-  ws.onmessage = (ev) => onMsg(typeof ev.data === "string" ? JSON.parse(ev.data) : ev.data);
+  ws.onmessage = (ev) => {
+    const m = typeof ev.data === "string" ? JSON.parse(ev.data) : ev.data;
+    if (ev.fv && m.fv) m.fv.g = ev.fv;          // a snapshot's sight grid comes beside its text (local.js)
+    onMsg(m);
+  };
   ws.onclose = (ev) => {
+    const inGame = !!G;
+    if (LAUNCH.on) LAUNCH.dropped = true;    // (endGame below is the line going, not the player leaving)
     if (G) endGame();
-    if (online) { connect(); alertLobby((ev && ev.reason) || "Disconnected from the game."); return; }   // back to our own lobby
+    if (online) {
+      const why = (ev && ev.reason) || "Disconnected from the game.";
+      // lost in the middle of a game: try once to rejoin it (the host gives the seat back, with the game as it is now)
+      if (inGame && !online.retried && !/dropped you/.test(why)) { online.retried = true; $("connStatus").textContent = why + " Trying to rejoin…"; LAUNCH.say(why + " Trying to rejoin…"); setTimeout(() => connect(online), 2000); return; }
+      if (LAUNCH.on) { LAUNCH.lost(why); return; }
+      connect(); alertLobby(why); return;    // back to our own lobby
+    }
+    if (LAUNCH.on) { LAUNCH.lost("The game's simulation stopped."); return; }
     $("connStatus").textContent = "Disconnected from the server.";
     showPanel("connect");
   };
 }
-// Guests see the host's game a little late. Drawing units ahead of the host's positions (tried) makes them swing about
-// whenever their path turns, so a guest's own units only turn to face the click at once, until the host's answer
-// shows them moving; everything drawn stays where the host says it is.
+// An order's answer before the game's. Online every command waits for the input delay, and drawing units ahead of the
+// host's positions there (tried) made them swing about whenever their path turned, so online the ordered units only
+// turn to face the click at once, until the game's answer shows them moving; everything drawn stays where the game
+// says it is.
+// Alone the wait is short but still felt: the next tick (up to 33 ms) and the drawing clock's margin behind the newest
+// snapshot (clockStep, about 45 ms) before the first step shows: 60-110 ms from the click, more in long frames. So
+// alone a unit also starts to creep at once, along the straight line to where the game will send it (its own spot
+// in the group, as spread_goals in the simulation keeps a compact group's shape), at its speed (units start at full
+// speed in the game too), easing off as it nears a third of a tile ahead (so it never stops short of the game's
+// answer with a jolt). Once the game's own positions show it moving,
+// that small lead is let go only as the unit goes on (a quarter of each step it makes: it looks a little slower for a
+// moment, and does not step back unless the game's way leaves backward); if the game does not move it (refused, already there, a Stop), the lead slides
+// back at 3 px a second, too slowly to be seen. The units' true positions are not
+// touched: only where they are drawn (e.x, e.y after SNAPENTS.place), so nothing in the game itself can differ.
+const PRED = { MAX: 10, GIVE: 0.25, SLIDE: 3, WAIT: 0.4 };
 function predictMove(ids, wx, wy) {
-  if (!ws || !ws.remote || !G) return;
-  const now = performance.now();
+  if (!G || !ws) return;
+  const alone = !ws.remote && !G.ld, now = performance.now();
+  const us = [];
   for (const id of ids) {
     const e = G.ents.get(id);
-    if (!e || e.isBld || e.owner !== G.me || !(D.units[e.kind].speed > 0)) continue;
-    e.pred = { tx: wx, ty: wy, t0: now };
+    if (!e || e.isBld || e.owner !== G.me || !(D.units[e.kind].speed > 0) || (e.fl & 16)) continue;
+    us.push(e);
+  }
+  // each unit's own goal, as the simulation will pick it for a compact group (spread_goals): the formation kept,
+  // squeezed round the click; a loose group packs round the click, which the line to the click itself serves well
+  const n = us.length;
+  let cx = 0, cy = 0; for (const e of us) { cx += e.tx ?? e.x; cy += e.ty ?? e.y; }
+  cx /= n || 1; cy /= n || 1;
+  let spread = 0; for (const e of us) spread = Math.max(spread, Math.hypot((e.tx ?? e.x) - cx, (e.ty ?? e.y) - cy));
+  const keep = n > 1 && spread < 5 * T && Math.hypot(wx - cx, wy - cy) > spread + T, f = Math.min(0.8, Math.sqrt(n) * 0.55 * T / Math.max(spread, 1));
+  for (const e of us) {
+    const sx = e.tx ?? e.x, sy = e.ty ?? e.y;
+    const gx = keep ? wx + (sx - cx) * f : wx, gy = keep ? wy + (sy - cy) * f : wy;
+    const old = e.pred, d = Math.hypot(gx - sx, gy - sy);
+    // (a body that turns slowly, data turn: the Behemoth, the Ironclad, the Landship, turns where it stands before it
+    // sets off more than 0.45 rad off its way, so it neither swings to the click at once nor creeps ahead then)
+    const turn = !!D.units[e.kind].turn, off = Math.abs(Math.atan2(Math.sin(Math.atan2(gy - sy, gx - sx) - (e.face || 0)), Math.cos(Math.atan2(gy - sy, gx - sx) - (e.face || 0))));
+    e.pred = { tx: gx, ty: gy, t0: now, creep: alone && d > T && (e.air || lineOpen(sx, sy, gx, gy)) && !(turn && off > 0.45), turn, sx, sy, ux: (gx - sx) / (d || 1), uy: (gy - sy) / (d || 1),
+      ox: old ? old.ox || 0 : 0, oy: old ? old.oy || 0 : 0, bx: old ? old.ox || 0 : 0, by: old ? old.oy || 0 : 0, go: false, lt: now, still: !(Math.hypot(e.vx || 0, e.vy || 0) > 0.3 * D.units[e.kind].speed * T) };
   }
 }
+// whether the straight way is open ground as far as this player knows (else the game's path leaves another way, round
+// the cliff, water or building, and a start along the straight line would be taken back)
+function lineOpen(x0, y0, x1, y1) {
+  const b = G.blocked, n = Math.ceil(Math.hypot(x1 - x0, y1 - y0) / (T / 2));
+  for (let i = 1; i <= n; i++) {
+    const tx = Math.floor((x0 + (x1 - x0) * i / n) / T), ty = Math.floor((y0 + (y1 - y0) * i / n) / T);
+    if (tx < 0 || ty < 0 || tx >= G.w || ty >= G.h) return false;
+    const v = b[ty * G.w + tx];
+    if (v && v !== 4 && v !== 6) return false;          // (ramps and bridges are walked; rock, water, cliffs, woods, buildings not)
+  }
+  return true;
+}
+// a Stop or Hold Position: any lead the drawn units have is let go (gently, as when the game moves them)
+function predictStop(ids) { for (const id of ids || []) { const e = G && G.ents.get(id); if (e && e.pred) { e.pred.creep = false; e.pred.go = true; } } }
 function predict(e, now) {
-  const p = e.pred, t = (now - p.t0) / 1000, spd = (D.units[e.kind].speed || 0) * T;
-  // hand back once the host shows it heading for the click (or after a while)
+  now = performance.now();                  // (the click's own clock: a frame's time can be from before the click)
+  const p = e.pred, t = Math.max(0, now - p.t0) / 1000, dt = Math.max(0, Math.min(0.1, (now - p.lt) / 1000)), spd = (D.units[e.kind].speed || 0) * T;
+  p.lt = now;
+  // the game's answer: its own drawn position moving off along the way (or a while without one)
   const vx = e.vx || 0, vy = e.vy || 0, v = Math.hypot(vx, vy), dx = p.tx - e.x, dy = p.ty - e.y, d = Math.hypot(dx, dy) || 1;
-  if (t > Math.min(1, (G.predLag || 0.3) + 0.3) || (v > 0.3 * spd && (vx * dx + vy * dy) / (v * d) > 0.5)) { e.pred = null; return; }
-  if (Math.hypot(p.tx - e.x, p.ty - e.y) > 4) e.face = Math.atan2(p.ty - e.y, p.tx - e.x);
+  // (a unit that stood still: walking off at a fair pace any way, as it may round a wall; an idle unit's shuffles
+  // are slower than that)
+  const answered = v > 0.3 * spd && (p.still || (vx * dx + vy * dy) / (v * d) > 0.5) || (e.x - p.sx) * p.ux + (e.y - p.sy) * p.uy > 0.5;
+  if (!p.go && (answered || t > (p.creep ? PRED.WAIT : Math.min(1, (G.predLag || 0.3) + 0.3)))) { p.go = true; p.gt = now; p.f0 = p.pf; }
+  if (!p.go && p.creep) {
+    // (on top of what is left of an order's lead just before, fading: a quick second click never jumps a unit back)
+    const k = PRED.MAX * (1 - Math.exp(-spd * t / PRED.MAX)), f = Math.exp(-dt / 0.3);
+    p.bx *= f; p.by *= f;
+    p.ox = p.bx + p.ux * k; p.oy = p.by + p.uy * k;
+  } else if (p.ox || p.oy) {
+    // let go of the lead: a part of the game's own step this frame, and a slow slide
+    const L = Math.hypot(p.ox, p.oy), step = p.px == null ? 0 : Math.hypot(e.x - p.px, e.y - p.py);
+    const k = Math.max(0, L - step * PRED.GIVE - PRED.SLIDE * dt) / L;
+    p.ox *= k; p.oy *= k;
+    if (L * k < 0.05) p.ox = p.oy = 0;
+  }
+  p.px = e.x; p.py = e.y;
+  e.x += p.ox; e.y += p.oy;
+  if (!p.go) { if (!p.turn && Math.hypot(p.tx - e.x, p.ty - e.y) > 4) e.face = Math.atan2(p.ty - e.y, p.tx - e.x); p.pf = e.face; }
+  else if (p.f0 != null && now - p.gt < 150) {
+    // the facing handed back over a few frames, not in one: the game's way can leave at another angle than the click's
+    let da = e.face - p.f0; while (da > Math.PI) da -= 2 * Math.PI; while (da < -Math.PI) da += 2 * Math.PI;
+    e.face = p.f0 + da * (now - p.gt) / 150;
+  }
+  if (p.go && !p.ox && !p.oy && now - p.gt >= 150) e.pred = null;
 }
 // leaving a room: a guest goes back to its own in-browser lobby
 function leaveRoom() {
+  if (G && !G.over) NETX.autoSave();          // (asked before leaving: the answer comes ahead of the leave)
   roomState = null;
   send({ t: "leave" });
   if (ws && ws.remote) setTimeout(() => connect(), 300);
@@ -234,6 +327,7 @@ function titleMood(r) {
 function hpMul(owner) { const p = G && G.players && G.players[owner]; return p && p.hc ? 1 - p.hc / 100 : 1; }
 
 function onMsg(m) {
+  if (LAUNCH.on && LAUNCH.msg(m)) return;     // (the new menu's front door: a refusal while it sets up a room is its own)
   switch (m.t) {
     case "welcome":
       me.id = m.id; me.name = m.name; showPanel("browser");
@@ -248,28 +342,36 @@ function onMsg(m) {
     case "room":
       roomState = m; if (!G) { showPanel("roomPanel"); renderRoom(m); }
       // hosting in the browser edition: show the game to everyone else viewing this page
-      if (typeof NET !== "undefined" && !ws.remote && ws.openRemote && m.host === m.you)
+      if (typeof NET !== "undefined" && !ws.remote && ws.openRemote && m.host === m.you && !LAUNCH.private)
         NET.advertise({ id: m.id, name: m.name, host: me.name, n: m.slots.length, started: !!m.started }, ws);
       break;
-    case "start": startGame(m); if (typeof NET !== "undefined" && NET.hosting) NET.update({ started: true }); break;
-    case "s": if (G) snapIn(m); break;
+    case "start": startGame(m); if (typeof NET !== "undefined" && NET.hosting) NET.update({ started: true }); if (ws && ws.gm) ws.gm.retried = false; break;
+    case "s": {
+      // every snapshot keeps its rows, even with no game on the page; a new game's first one is made whole
+      SNAPENTS.take(m, () => send({ t: "snapd", full: 1 }));
+      if (G) { snapIn(m.d && !G.snapWhole ? SNAPENTS.whole(m) : m); G.snapWhole = true; }
+    } break;
     case "msg":
       if (G) {
-        showMsg(m.text, m.good ? "good" : "bad");
-        SFX.message(m, G.faction);                            // a boss is coming, a building done, research, a refusal...
+        if (showMsg(m.text, m.good ? "good" : "bad"))
+          SFX.message(m, G.faction);                            // a boss is coming, a building done, research, a refusal...
       } else alertLobby(m.text);
       break;
     case "snd": if (G && m.k === "ready") SFX.ready(m.kind, G.faction); break;
     case "tut": TUT.event(m); break;
     case "chat": addChat(m); SFX.play("chat"); break;
+    case "replay": NETX.onReplay(m); break;           // (online play extras: the end of this file)
+    case "desync": NETX.onDesync(m); break;
     case "over": if (G) {
+      NETX.autoSave();
+      G.overSecs = m.secs;                               // the clock stops where the result card's battle length says
       gameOver(m.winners ? (m.winners.includes(G.me) ? G.me : (m.winners.length ? m.winners[0] : -1)) : m.winner); showStats(m);
       if (m.coop) coopOver(m);
       if (TUT.active()) TUT.over(m.winners ? m.winners.includes(G.me) : m.winner === G.me);
     } break;
   }
 }
-function alertLobby(text) { $("connStatus").textContent = text; addChat({ from: "Club", text }); }
+function alertLobby(text) { if (LAUNCH.on && LAUNCH.say(text)) return; $("connStatus").textContent = text; addChat({ from: "Club", text }); }
 
 let lastRooms = [];
 function renderRooms(rooms) {
@@ -322,7 +424,7 @@ function renderRoom(r) {
   // one row per seat, its settings in columns: faction, team, then handicap (commanders) or skill (automatons)
   r.slots.forEach((s, i) => {
     const mine = s.cid === r.you, mayEdit = mine || (s.ai && host);
-    const d = document.createElement("div"); d.className = "slot"; d.setAttribute("role", "listitem"); d.style.borderColor = COLORS[i];
+    const d = document.createElement("div"); d.className = "slot"; d.setAttribute("role", "listitem"); d.style.borderColor = COLORS[Number.isInteger(s.color) ? s.color : i];
     const who = document.createElement("div"); who.className = "who";
     who.innerHTML = `<span class="nm" title="${esc(s.name)}">${esc(s.name)}</span>` + (s.cid === r.host ? '<span class="tag role">HOST</span>' : "") +
       (s.ai ? '<span class="tag role">AI</span>' : "") + (mine ? '<span class="tag role">YOU</span>' : "");
@@ -406,7 +508,7 @@ function drawMapPreview(r) {
   // sharp on any screen: one canvas pixel per device pixel of its box
   const px = Math.round((cv.clientWidth || 264) * (window.devicePixelRatio || 1));
   if (cv.width !== px || cv.height !== px) cv.width = cv.height = px;
-  R.mapPreview(cv, pv, { colors: COLORS, owner: mapOwners(r), tracks: r.coop && r.coop.tracks, roads: r.coop && r.coop.roads, marks: r.coop && r.coop.marks });
+  R.mapPreview(cv, pv, { colors: r.slots.map((s, i) => COLORS[Number.isInteger(s.color) ? s.color : i]).concat(COLORS.slice(r.slots.length)), owner: mapOwners(r), tracks: r.coop && r.coop.tracks, roads: r.coop && r.coop.roads, marks: r.coop && r.coop.marks });
   cv.setAttribute("aria-label", `Map preview: ${pv.starts.length} starts`);
   if (mapBig && mapBig.isConnected) showMapBig(r);       // the large view follows the room
 }
@@ -425,7 +527,7 @@ function showMapBig(r) {
   const css = Math.max(264, Math.min(innerWidth - 40, innerHeight - 110, 880)), px = Math.round(css * (window.devicePixelRatio || 1));
   cv.style.width = cv.style.height = css + "px";
   if (cv.width !== px) cv.width = cv.height = px;
-  R.mapPreview(cv, r.preview, { colors: COLORS, owner: mapOwners(r), tracks: r.coop && r.coop.tracks, roads: r.coop && r.coop.roads, marks: r.coop && r.coop.marks });
+  R.mapPreview(cv, r.preview, { colors: r.slots.map((s, i) => COLORS[Number.isInteger(s.color) ? s.color : i]).concat(COLORS.slice(r.slots.length)), owner: mapOwners(r), tracks: r.coop && r.coop.tracks, roads: r.coop && r.coop.roads, marks: r.coop && r.coop.marks });
   cv.setAttribute("aria-label", `Map: ${cur ? cur.name : r.map}`);
   const key = (mark, text) => `<span style="white-space:nowrap">${mark} ${text}</span>`;
   mapBig.lastChild.innerHTML = `<b style="font:700 17px var(--f-display,serif);letter-spacing:.06em;color:#e8c46a">${esc(cur ? cur.name : "")}</b>`
@@ -472,50 +574,16 @@ function showCountdown(text, small) {
   el.textContent = text;
   if (text && !small) { el.classList.remove("pop"); void el.offsetWidth; el.classList.add("pop"); }
 }
-// The HUD is dressed after the faction played (style.css #game[data-faction]): painted panel textures made once here.
-// Concord: dark riveted iron plate with brushed streaks, rust and brass patina. Court: fissured living bark with moss.
-const hudTex = {};
+// hud: the HUD is dressed after the faction played: style.css #game[data-faction] styles the panels' contents, and
+// hudframes.js paints the frames round them (brass bezels on japanned plate, or a living branch round heartwood)
 function hudTheme(fac) {
   $("game").dataset.faction = fac;
-  if (!hudTex[fac]) {
-    const S = 256, cv = document.createElement("canvas"); cv.width = cv.height = S;
-    const c = cv.getContext("2d"), img = c.createImageData(S, S), d = img.data;
-    // tileable value noise
-    const rnd = (x, y, s) => { const n = Math.sin(x * 127.1 + y * 311.7 + s * 74.7) * 43758.5453; return n - Math.floor(n); };
-    const vn = (x, y, p, s) => {
-      const xi = Math.floor(x), yi = Math.floor(y), xf = x - xi, yf = y - yi, u = xf * xf * (3 - 2 * xf), v = yf * yf * (3 - 2 * yf);
-      const g = (i, j) => rnd(((xi + i) % p + p) % p, ((yi + j) % p + p) % p, s);
-      return (g(0, 0) * (1 - u) + g(1, 0) * u) * (1 - v) + (g(0, 1) * (1 - u) + g(1, 1) * u) * v;
-    };
-    for (let y = 0; y < S; y++) for (let x = 0; x < S; x++) {
-      const i = (y * S + x) * 4;
-      let r, g, b;
-      if (fac === "court") {
-        // bark: long vertical fibres and dark fissures, moss creeping in the cracks
-        const fib = vn(x / 3, y / 40, S / 3, 1) * 0.6 + vn(x / 9, y / 70, Math.round(S / 9), 2) * 0.4;
-        const fis = Math.pow(Math.abs(vn(x / 14, y / 90, Math.round(S / 14), 3) - 0.5) * 2, 0.6);
-        const moss = Math.max(0, vn(x / 24, y / 24, Math.round(S / 24), 4) - 0.55) * 2.2 * (1 - fis);
-        const l = 0.35 + fib * 0.45 * fis + fis * 0.25;
-        r = 74 * l + 20; g = 52 * l + 16; b = 34 * l + 10;
-        r = r * (1 - moss) + 58 * moss; g = g * (1 - moss) + 86 * moss; b = b * (1 - moss) + 34 * moss;
-      } else {
-        // iron plate: brushed horizontal grain, mottled tarnish, a little rust and brass bloom
-        const br = vn(x / 40, y / 1.5, Math.round(S / 40), 1) * 0.5 + vn(x / 7, y / 0.8, Math.round(S / 7), 2) * 0.2;
-        const mot = vn(x / 32, y / 32, Math.round(S / 32), 3), rust = Math.max(0, vn(x / 20, y / 20, Math.round(S / 20), 5) - 0.6) * 2.5;
-        const pat = Math.max(0, vn(x / 48, y / 48, Math.round(S / 48), 6) - 0.55) * 1.6;      // faint brass bloom
-        const l = 0.55 + br * 0.35 + (mot - 0.5) * 0.35;
-        r = 50 * l; g = 45 * l; b = 40 * l;
-        r = r * (1 - rust * 0.5) + 70 * rust * 0.5; g = g * (1 - rust * 0.5) + 40 * rust * 0.5; b = b * (1 - rust * 0.5) + 22 * rust * 0.5;
-        r += pat * 22; g += pat * 16; b += pat * 4;
-      }
-      d[i] = r; d[i + 1] = g; d[i + 2] = b; d[i + 3] = 255;
-    }
-    c.putImageData(img, 0, 0);
-    hudTex[fac] = cv.toDataURL("image/jpeg", 0.85);
-  }
-  $("game").style.setProperty("--hud-tex", `url(${hudTex[fac]})`);
+  HUDFRAME.setFaction(fac);
 }
 function startGame(m) {
+  NETX.newGame();
+  send({ t: "snapd", on: 1 });   // snapshots as deltas from here (snapents.js; the simulation's own copy on this machine)
+  FB.reset();
   LIGHT.reset();           // (the lighting setting "auto" starts at full again)
   if (mapBig) mapBig.remove();
   $("lobby").classList.add("hidden");
@@ -531,8 +599,12 @@ function startGame(m) {
     faction: (m.players[m.you] && m.players[m.you].faction) || "concord", bloom: new Uint8Array(w * h), bloomTrue: new Uint8Array(w * h), bloomVer: 0,
     ents: new Map(), sel: new Set(), groups: {}, lastGroup: { d: -1, t: 0 },
     cam: { x: 0, y: 0, z: 1 }, camInit: false,
-    vis: new Uint8Array(w * h), visAir: new Uint8Array(w * h), explored: new Uint8Array(w * h), blocked: new Uint8Array(w * h),
-    ghosts: new Map(), particles: [], shots: [], decals: [], dying: [], markers: [], pings: [], targets: [], beams: [], bolts: [], storms: [], fields: [], subIdx: 0,
+    vis: new Uint8Array(w * h), visAir: new Uint8Array(w * h), explored: new Uint8Array(w * h),
+    // where nothing may be placed, as this player knows it: worked out when read (placing a building, the 3D
+    // view's scenery), at most once a snapshot, rather than for every snapshot
+    _blocked: new Uint8Array(w * h), blockedDirty: true,
+    get blocked() { if (this.blockedDirty) { this.blockedDirty = false; computeBlocked(); } return this._blocked; },
+    ghosts: new Map(), razed: new Set(), patrols: new Map(), particles: [], shots: [], decals: [], dying: [], markers: [], pings: [], targets: [], beams: [], bolts: [], storms: [], fields: [], subIdx: 0,
     mode: null, menu: "main", pl: null, tick: 0, snapT: 0, over: false,
     keys: {}, mouse: { x: innerWidth / 2, y: innerHeight / 2, in: false, canvas: false }, drag: null, pan: null, lastClick: { t: 0, id: 0 },
     lastAttackAlert: -99999, hover: null, cardSig: "", idleIdx: 0, hallIdx: 0,
@@ -551,8 +623,14 @@ function startGame(m) {
     if (mine) for (const k in D.buildings) if (D.buildings[k].faction === mine.faction) list.push([k, myColor(G.me), true, (D.buildings[k].size || 2) * T]);
     OV.prebakeKinds(list);
   }
-  paintTerrain(true);
-  terrainWorker();                         // (started now: ready for the first switch of view)
+  // (in the 3D view the 2D ground is not painted at the start: on a big map that was a 2.5 to 5.6 s block on the
+  // page and 64 MB or more kept for a picture nobody sees. A stand-in of one pixel holds its place; the real one is
+  // painted by the worker the first time a 2D view draws the ground (drawGround), or at once on a map the minimap
+  // cannot draw without it)
+  if (V3B.want && w === h) { G.terrainCanvas = document.createElement("canvas"); G.terrainCanvas.width = G.terrainCanvas.height = 1; G.terrainLazy = true; }
+  else paintTerrain(true);
+  terrainWorker();
+  const built3d = V3B.gameStart(G);         // view3d: the map built in 3D if the 3D view is chosen                         // (started now: ready for the first switch of view)
   coopStart(m);                            // a co-op mission: its rails onto the ground, its objective panel
   // minimap layers: full-colour terrain (inside vision) over a greyed-out copy (outside vision)
   const mk = () => { const c = document.createElement("canvas"); c.width = c.height = 200; return c; };
@@ -590,12 +668,74 @@ function startGame(m) {
   $("pauseBanner").classList.add("hidden");
   // the server holds the clock until everyone has loaded, then counts down from 3
   G.countdown = "wait";
+  G.loadF = 0;                              // (how far the loading has come, 0..1, for the old lobby's line; the front door's bar has its own steps, launch.js)
   showCountdown("Preparing the battlefield…", true);
-  if (m.tutorial) TUT.start(); else TUT.stop();
+  V3B.onProgress = (f, what) => { G.loadF = Math.max(G.loadF || 0, 0.25 * f); if (G.countdown === "wait") showCountdown("Preparing the battlefield… " + Math.round(f * 100) + "% (" + what + ")", true); };   // view3d
+  if (m.tutorial) TUT.start(m.lesson || 0); else TUT.stop();
   MUSIC.setState("game");
-  send({ t: "ready" });
+  const g0 = G;
+  G.loadT0 = performance.now(); G.loadDone = 0;
+  Promise.resolve(built3d).catch(() => {}).then(() => loadWait(g0)).then(() => { if (G === g0) send({ t: "ready" }); });   // view3d: after the 3D map is built
   if (!loopRunning) { loopRunning = true; requestAnimationFrame(frame); }
   prewarmBuildings();
+}
+// The whole battlefield before the clock (view3d; owner's note of 26 Dec: "load the models before the game begins").
+// The 3D ground is up in seconds, but the models of every kind the game can show (all players' factions' whole
+// rosters, a mission's own kinds, the map's neutral works) and the theme's trees and rocks come after it, and a
+// battle that began then showed stand-ins and popping trees, and stalled when a new kind first appeared. So every
+// page, in every game, tells the server it has loaded only when all of it is in (V3.opening().done), or after
+// LOAD_CAP ms, so a slow machine still gets in; the server holds the clock for everyone meanwhile (its own cap is a
+// little longer, server.js) and shows the others whom they wait for. Only when the ticks begin changes: the
+// simulation is the same.
+const LOAD_CAP = 44000;
+function openingState() {
+  if (!V3B.want || !V3B.on || !V3B.mod || !V3B.mod.opening) return null;
+  return V3B.mod.opening();
+}
+// The one question the gate asks: a promise that settles when the view is wholly prepared for play: the 3D view's
+// own V3.prepare (every model, the mission's kinds, the neutrals and the props, the detail layers and the shaders'
+// warm-up). The bar is fed meanwhile by openingState (V3.opening's f, which counts the warm-up's share).
+function viewReady(g0) {
+  // (the view's own promise, V3.prepare: every model, the detail layers and the shaders' warm-up; or this game over,
+  // or the 3D view given up)
+  return new Promise((res) => {
+    let asked = false;
+    const p = () => {
+      if (G !== g0 || !V3B.want) return res();
+      if (!asked && V3B.mod && V3B.mod.prepare) { asked = true; V3B.mod.prepare().then(res, res); }
+      setTimeout(p, 100);
+    };
+    p();
+  });
+}
+// a line for the loading screen: what is still coming
+function openingLine() {
+  const o = openingState();
+  if (!o) return "";
+  if (o.done) return G && G.waitNames && G.waitNames.length ? "Waiting for " + G.waitNames.join(", ") + "…" : "Ready.";
+  if (o.warming || o.layers) return "Preparing the shaders…";
+  if (!o.props) return "Growing the trees and setting the rocks… " + Math.round(o.fP * 100) + "%";
+  if (o.nM) return "Bringing in the models: " + o.dM + " of " + o.nM;
+  return "Bringing in the models…";
+}
+function loadWait(g0) {
+  let over = false;
+  // the bar and the line under it, while the view gets ready
+  const show = () => {
+    if (over || G !== g0) return;
+    const o = openingState();
+    if (o) {
+      // the ground was the first quarter; the props and every model the rest (as the view counts them)
+      G.loadF = Math.max(G.loadF || 0, 0.25 + 0.75 * Math.min(1, o.f));
+      if (G.countdown === "wait") showCountdown(openingLine(), true);
+    }
+    setTimeout(show, 100);
+  };
+  show();
+  // (the cap covers the fetching only: at the cap, what is in is still warmed before the page says it is ready, V3.warmNow,
+  // so the battle never opens on a burst of shader compiles)
+  const cap = new Promise((res) => setTimeout(res, LOAD_CAP)).then(() => (G === g0 && V3B.want && V3B.mod && V3B.mod.warmNow ? V3B.mod.warmNow() : null)).catch(() => {});
+  return Promise.race([viewReady(g0), cap]).then(() => { over = true; if (G === g0) { G.loadF = 1; G.loadDone = performance.now(); } });
 }
 // The ground: painted once per game, and again when the view changes (the oblique view paints the faces of cliffs
 // that face the camera as walls and stands its trees up; oblique/view.js lends the painter the trees), when the
@@ -659,6 +799,7 @@ function useTerrain(key, t) {
   }
 }
 function paintTerrain(sync) {
+  G.terrainLazy = false;
   const key = terrainKey(), keep = G.terrainKeep || (G.terrainKeep = new Map());
   if (keep.has(key)) { useTerrain(key, keep.get(key)); return; }
   const w = !sync && G.terrainCanvas && terrainWorker();
@@ -802,11 +943,12 @@ function drawGround(ctx, K, tx, ty, now) {
 // minute of re-baking; they are the same at the same zoom)
 OV.onChange((on) => {
   if (!G) return;
-  paintTerrain();
+  if (!G.terrainLazy) paintTerrain();        // (a 3D start's 2D ground is still to be painted at the first 2D frame)
+  if (V3B.quiet) return;                     // view3d: the 3D view turned the oblique one off under it
   showMsg(on ? "Oblique view (\\ for top-down)." : "Top-down view (\\ for oblique).", "");
 });
 // the lighting setting changing between full and the lighter modes grades the ground differently: repaint it once
-LIGHT.onGradeChange(() => { if (G && OV.on) paintTerrain(); });
+LIGHT.onGradeChange(() => { if (G && OV.on && !G.terrainLazy) paintTerrain(); });
 function prewarmBuildings() {
   // Each building's detailed body is baked the first time it is drawn (10-30 ms for the big ones), which would hitch
   // the frame where a new kind first goes up. Bake every player's faction buildings in their colour now, one per
@@ -828,6 +970,7 @@ function prewarmBuildings() {
 }
 
 function endGame() {
+  V3B.gameEnd();                            // view3d
   TUT.stop();
   MUSIC.setState("title");
   showCountdown("", false);
@@ -835,6 +978,7 @@ function endGame() {
   G = null;
   toggleMenu(false);
   $("game").classList.add("hidden");
+  if (LAUNCH.on) { LAUNCH.afterGame(); return; }      // back to the new menu, or (the line lost) its own screen
   $("lobby").classList.remove("hidden");
   if (roomState) { showPanel("roomPanel"); renderRoom(roomState); }
   else showPanel("browser");
@@ -855,8 +999,8 @@ function gameOver(winner) {
   const won = winner === G.me;
   if (!G.defeated) SFX.stinger(won ? "victory" : winner < 0 ? null : "defeat");
   $("overText").textContent = won ? "Victory!" : (winner < 0 ? "Stalemate" : "Defeat");
-  $("overText").style.color = won ? "#ecd08a" : "#ff8a6a";
-  $("overBtn").textContent = "Return to the Club";
+  $("overText").className = won ? "won" : (winner < 0 ? "even" : "lost");   // (style.css colours each in the faction's palette)
+  $("overBtn").textContent = "Back to the menu";
   $("watchBtn").classList.add("hidden");
   $("over").classList.remove("hidden");
   LOCK.release();
@@ -865,7 +1009,7 @@ function showDefeat() {
   G.defeated = true;
   SFX.stinger("defeat");
   $("overText").textContent = "Defeat";
-  $("overText").style.color = "#ff8a6a";
+  $("overText").className = "lost";
   $("overBtn").textContent = "Leave Battle";
   $("watchBtn").classList.remove("hidden");
   $("over").classList.remove("hidden");
@@ -902,16 +1046,30 @@ function toggleMenu(show, keepPaused) {
     $("mapInfo").textContent = !mi ? "" : `Map: ${mi.name} (${mi.teams ? "2v2" : mi.players === 2 ? "1v1" : `${mi.players} players`})` +
       (mi.blind ? ` · code ${mi.code} (enter it in the lobby to play this exact map again)` : "") + (allies.length ? ` · Allied with ${allies.join(", ")}` : "");
     // against computer players the open menu already holds the game: this button closes the menu and leaves it paused
-    // (the Paused banner shows; F10 or the Pause key resumes)
+    // (the Paused banner shows; Esc, F10 or the Pause key resumes)
     $("mPause").textContent = !soloGame() && G.paused ? "Resume Game" : "Pause Game";
-    $("mPause").title = soloGame() ? "Close the menu and keep the game paused. F10 or the Pause key resumes." : "";
+    $("mPause").title = soloGame() ? "Close the menu and keep the game paused. Esc (twice: the menu, then back) or the Pause key resumes." : "";
     $("mPause").disabled = G.over;
     $("mSurrender").disabled = G.defeated || G.over;
+    $("mManual").textContent = (G.faction === "court" ? "Codex" : "Field Manual") + " (?)";   // (the Court's is the Codex: manual.js)
     $("mFull").textContent = document.fullscreenElement ? "Exit Fullscreen" : "Fullscreen (unlocks all hotkeys)";
     $("mLock").textContent = "Keep cursor inside the game: " + (LOCK.pref ? "On" : "Off");
-    $("mView").textContent = "View: " + (OV.on ? "Oblique" : "Top-down") + " (\\)";
+    // (said in the menu, since it decides how the pointer feels: the lock's pointer is drawn by the game and can only
+    // follow the hand a frame late; the system's own never trails, and needs no lock in full screen)
+    $("mLockNote").textContent = LOCK.pref
+      ? "On: the pointer cannot leave the game, so the view scrolls at every edge, even beside a second screen. The game then draws the pointer itself, and it can lag behind your hand a little, more in a big battle. Recommended: Off, and play in Fullscreen."
+      : "Off (recommended): the pointer is your system's own and never lags. Play in Fullscreen and the screen's edges scroll the view. With a second screen beside this one the pointer can cross onto it: the view then scrolls only a moment and waits for it to come back.";
+    $("mLockSpeed").value = LOCK.speed; $("mLockSpeedV").textContent = "×" + LOCK.speed.toFixed(2);
+    $("mLockSpeed").disabled = !LOCK.pref; $("mLockSpeedL").classList.toggle("off", !LOCK.pref);
+    $("mPtrInfo").textContent = "Pointer readout: " + (PTR.on ? "On" : "Off");
+    $("mView").textContent = "View: " + V3B.name() + " (\\)";                                         // view3d
+    $("mQ3d").textContent = V3B.qualityLabel(); $("mQ3d").classList.toggle("hidden", !V3B.want);         // view3d
+    // [qa9] (the sharpening is the smoothing pass's: without it the slider has nothing to do)
+    $("mSmooth").textContent = "Smoothing: " + (V3B.smooth ? "On" : "Off"); $("mSmooth").classList.toggle("hidden", !V3B.want);
+    $("mSharp").value = V3B.sharp; $("mSharp").disabled = !V3B.smooth; $("mSharpL").classList.toggle("hidden", !V3B.want);
+    $("mSharpL").classList.toggle("off", !V3B.smooth);
     $("mLight").textContent = LIGHT.label();
-    $("mBars").textContent = "Health bars: " + (BARS.all ? "Always" : "When hurt or selected");
+    $("mBars").textContent = "Health bars: " + BARS.LABEL[BARS.mode];
     LOCK.release();   // use the real cursor inside menus (sliders etc.)
   }
 }
@@ -934,7 +1092,7 @@ function resize() {
   if (FOG_DOM) { overLayer.width = canvas.width; overLayer.height = canvas.height; overLayer.dirty = false; }
   if (G) { G.cam.z = UIK * G.zoom; clampCam(); }
 }
-function hudPx() { return 200 * UIK; }
+function hudPx() { return 184 * UIK; }   // (the console's deck starts 16 px below #hud's top: hudframes.js, hud3d_scene.js layout)
 resize();
 addEventListener("resize", () => { if (G) resize(); });
 
@@ -954,7 +1112,7 @@ function isAlly(o) {
 function isFriend(o) { return o !== G.me && isAlly(o); }        // an ally, not ourselves
 
 // Smooth motion: the page shows the game a moment behind the simulation, on the simulation's own clock. Snapshots
-// (15 a second alone, 30 online) wait in G.sq until the drawing clock G.kR (in game ticks) reaches their tick, and
+// (30 a second) wait in G.sq until the drawing clock G.kR (in game ticks) reaches their tick, and
 // are applied then (positions, flags, health, events, removals, fog, all at once, so what is drawn agrees with
 // itself); between the last applied snapshot and the next waiting one every unit is drawn at the point on the line
 // between them that the clock has reached, and turned likewise. The clock runs at the game's speed, just far enough
@@ -971,16 +1129,23 @@ function snapIn(m) {
   if (!G.loop || q.length > 24) { while (q.length) onSnap(q.shift()); onSnap(m); G.pOff = null; return; }
   q.push(m);
 }
-// next waiting snapshot's entities by id: [x, y, face, tface]
-function snapIndex(m) {
-  if (m.idx) return m.idx;
-  const ix = new Map();
-  for (const a of m.e) ix.set(a[0], a);
-  return (m.idx = ix);
-}
 function clockStep(now, rdt) {
   const hz = G.hz || 30, wall = now * hz / 1000, q = G.sq || [];
   if (G.newK == null) return G.tick || 0;
+  // [qa10] paused, or waiting for a player who fell behind: the game stands still, and so does the clock, just where
+  // it was (held back to the newest snapshot, every unit carried on a little stepped back once). Left running, it kept
+  // reaching past the last snapshot, carried every moving unit on along its velocity, then jumped back by the 8-tick
+  // rule below: units in motion rocked back and forth all through a pause (owner's note 124). It runs on again from
+  // the same tick when a snapshot that is neither paused nor stalled comes in, with its window of leads begun afresh
+  // (the pause's ever-shrinking leads would otherwise read as a two-second jump back).
+  const still = (m) => !!(m.pz || m.lw);
+  if ((G.paused || G.lagHeld) && !q.some((m) => !still(m))) {
+    if (G.kHold == null) G.kHold = G.kR ?? G.newK;
+    while (q.length && (G.lastK == null || q[0].k <= G.kHold || q[0].k <= G.lastK)) onSnap(q.shift());
+    G.leadWin = null; G.kR = G.kHold;
+    return G.kHold;
+  }
+  if (G.kHold != null) { G.pOff = G.kHold - wall; G.kHold = null; }
   const lead = G.newK - wall, win = G.leadWin || (G.leadWin = []);
   win.push(now, lead);
   while (win.length > 2 && win[0] < now - 2000) win.splice(0, 2);
@@ -988,7 +1153,7 @@ function clockStep(now, rdt) {
   const want = least - 0.25;
   if (G.pOff == null || Math.abs(want - G.pOff) > 8) G.pOff = want;
   else { const d = rdt * hz / 1000, err = want - G.pOff; G.pOff += Math.max(-0.25 * d, Math.min(0.08 * d, err)); }
-  const kR = wall + G.pOff;
+  const kR = G.kR = wall + G.pOff;
   // apply what the clock has reached (and at once anything at a tick already shown: a pause, the countdown)
   while (q.length && (G.lastK == null || q[0].k <= kR || q[0].k <= G.lastK)) onSnap(q.shift());
   G.lead = Math.round((G.newK - kR) * 1000 / hz);
@@ -998,85 +1163,56 @@ function onSnap(m) {
   const now = performance.now();
   G.tick = m.k; G.pl = m.p; G.me = m.you;
   const cd = m.wait ? "wait" : m.cd || 0;
+  G.waitNames = m.wait || null;           // (whom the server still waits for: the loading screen names them)
+  if (cd === "wait" && G.countdown === "wait" && G.loadDone && m.wait && m.wait.length) showCountdown("Waiting for " + m.wait.map(esc).join(", ") + " to load…", true);
   if (cd !== G.countdown) {
     const was = G.countdown;
     G.countdown = cd;
-    if (cd === "wait") showCountdown("Waiting for " + m.wait.map(esc).join(", ") + " to load…", true);
+    if (cd === "wait") showCountdown(G.loadDone ? "Waiting for " + m.wait.map(esc).join(", ") + " to load…" : openingLine() || "Preparing the battlefield…", true);
     else if (cd) { showCountdown(String(cd), false); SFX.play("count"); }
     else if (was) {
       showCountdown("", false);
       SFX.play("go");
       showMsg(G.faction === "court" ? "The battle begins. Drink Aetherium, grow Coal Roots and raise your host!" : "The battle begins. Mine coal, pump aether and choose your doctrine!", "good");
-      if (!document.fullscreenElement) setTimeout(() => G && showMsg("Tip: Menu → Fullscreen lets Ctrl+number group hotkeys work in every browser.", ""), 2500);
+      // (the tip waits until the opening announcements have gone: three lines at once reached down over the base)
+      if (!document.fullscreenElement) setTimeout(() => G && showMsg("Tip: Menu → Fullscreen lets Ctrl+number group hotkeys work in every browser.", ""), 9000);
     }
   }
+  if (m.fv && m.fv.g) fogView(m.fv);
   if (m.bl) decodeBloom(m.bl);
+  NETX.lag(m);                                       // waiting for a player who fell behind (online)
+  G.lagHeld = !!m.lw;                                // (the drawing clock holds meanwhile: clockStep)
+  if (m.ld) G.ld = m.ld;                             // input delay and turn buffer (online): how long FB waits
   if ((m.pz || null) !== G.paused) {
     G.paused = m.pz || null;
     const pb = $("pauseBanner");
     pb.classList.toggle("hidden", !G.paused);
-    pb.innerHTML = G.paused ? "Paused<small>by " + esc(G.paused) + " · Menu (F10) to resume</small>" : "";
+    pb.innerHTML = G.paused ? "Paused<small>by " + esc(G.paused) + " · Menu (Esc) to resume</small>" : "";
   }
   if (!G.defeated && !G.defeatPending && !G.over && m.p[G.me] && !m.p[G.me].alive) { G.defeatPending = true; setTimeout(() => G && !G.over && showDefeat(), 600); }
-  const seen = new Set(), gone = G.gone = new Map();
   // entities hit by their own side since the last snapshot (you attacking your own building): no alert for those
   const ownHit = new Set();
   for (const ev of m.ev) if (ev[0] === "ff") ownHit.add(ev[1]);
-  for (const a of m.e) {
-    const [id, kind, owner, x, y, hp, face, fl, extra, det, tface, ab] = a;
-    let e = G.ents.get(id);
-    if (!e) {
-      const info = entInfo(kind);
-      e = { id, kind, owner, x, y, tx: x, ty: y, tk: m.k, face, tf: face, hp, fl, extra, det: det || 0, ab: ab || null, anim: Math.random() * 5 };
-      e.turret = tface == null ? null : tface; e.ttf = e.turret;
-      e.isRes = kind === "coal" || kind === "vent";
-      e.isBld = !!D.buildings[kind];
-      e.neutral = !!(D.buildings[kind] && D.buildings[kind].neutral);
-      if (e.isRes) { e.w = kind === "coal" ? 2 : 3; e.h = kind === "coal" ? 1 : 3; e.maxhp = Math.max(1, hp); }
-      else if (e.isBld) { e.w = e.h = info.size; e.maxhp = info.hp; }
-      else { e.r = info.radius * T; e.maxhp = Math.max(1, Math.round(info.hp * hpMul(owner))); e.air = info.tags.includes("air"); }
-      G.ents.set(id, e);
-    } else {
-      if (!e.isBld && !e.isRes && m.k > e.tk) {
-        // its velocity between the last two snapshots (px/s), carried on only while the next snapshot is late;
-        // jumps (blink, unload) don't count
-        const cap = (entInfo(e.kind).speed || 0) * T * 1.6, ddt = (m.k - e.tk) / (G.hz || 30);
-        let vx = (x - e.tx) / ddt, vy = (y - e.ty) / ddt;
-        if (Math.hypot(vx, vy) > cap) vx = vy = 0;
-        e.vx = vx; e.vy = vy;
-      }
-      e.tx = x; e.ty = y; e.tk = m.k; e.tf = face;
-      if (tface != null) e.ttf = tface;
-      if (owner === G.me && hp < e.hp && !e.isRes && !ownHit.has(id)) underAttack(e);
-      if (hp < e.hp && !e.isRes) { if (e.isBld && hp < e.hp - 8 && Math.random() < 0.5) debris(x + (Math.random() - 0.5) * e.w * T * 0.6, y + (Math.random() - 0.5) * e.h * T * 0.4, 3); }
-      if (!e.isRes || isVisible(e.x, e.y)) e.hp = hp;     // remembered amount until scouted again
-      const built = e.isBld && e.extra && e.extra.p !== undefined && !(extra && extra.p !== undefined) && e.kind === kind;
-      e.fl = fl; e.extra = extra; e.owner = owner; e.det = det || 0;
-      if (built) consDone(e);
-      e.ab = ab || null;
-      if (e.kind !== kind) {
-        const was = e.kind;
-        e.kind = kind; const ni = entInfo(kind); if (ni) e.maxhp = e.isBld ? ni.hp : Math.max(1, Math.round(ni.hp * hpMul(owner)));
-        if (e.isBld && D.buildings[was] && D.buildings[was].convert && D.buildings[was].convert.to === kind) { e.refitT = now; refitDone(e); }   // a refit finished
-      }
-    }
-    if (e.isBld || e.isRes) { e.x = x; e.y = y; e.ox = Math.round(x / T - e.w / 2); e.oy = Math.round(y / T - e.h / 2); }
-    else { const inf = entInfo(e.kind); e.air = inf.tags.includes("air") && !(e.fl & (1 << 29)); }
-    seen.add(id);
-  }
-  for (const [id, e] of [...G.ents]) {
-    if (seen.has(id)) continue;
-    if (e.isRes && !isVisible(e.x, e.y)) continue;        // a mined-out patch stays on your map until you look again
-    G.ents.delete(id); G.sel.delete(id);
-    gone.set(id, e);                                      // (for this snapshot's "die" events: the oblique view's death poses)
-  }
+  // the entities (snapents.js: a whole snapshot or a delta, to the same effect)
+  const gone = G.gone = SNAPENTS.patch(G.ents, m, {
+    now, hz: G.hz || 30, me: G.me, D, info: entInfo, hpMul, visible: isVisible, ownHit, attacked: underAttack,
+    debris, built: consDone, refit: refitDone, anim: () => Math.random() * 5,
+  });
+  for (const id of gone.keys()) G.sel.delete(id);
+  // a unit that has gone aboard a transport (or onto a howdah) leaves the selection that moment: it is not drawn, and
+  // the command card must not offer its buttons (the simulation would refuse its orders anyway: handle_cmd)
+  for (const id of G.sel) { const e = G.ents.get(id); if (e && carried(e)) { G.sel.delete(id); G.cardSig = ""; G.panelSig = ""; } }
+  // [windup] the snapshots' stride in ticks (2 alone, 1 online): a wind-up's release is timed by it (handleEvent)
+  if (G.lastK != null && m.k > G.lastK) G.kStep = Math.min(4, m.k - G.lastK);
   G.snapT = now; G.lastK = m.k;
   if (m.co) coopSnap(m.co);
+  if (G.coop && G.coop.st && G.coop.st.md) siegeModules(G.coop.st);
   if (m.fd) thornFields(m.fd, now);
+  if (m.fd && V3B.on) V3B.mod.fields(m.fd);   // view3d: the Thornwalls for the 3D effects
   for (const ev of m.ev) handleEvent(ev);
   computeFog();
   TRACKS.fromSnap(m, G, isAlly);            // tracks in the snow: ours from our units, the enemy's from m.tr (tracks.js)
-  computeBlocked();
+  G.blockedDirty = true;                    // (computeBlocked on the next read of G.blocked)
   if (!G.camInit) {
     const hall = [...G.ents.values()].find((e) => isTownHall(e) && e.owner === G.me);
     if (hall) { centerOn(hall.x, hall.y); G.camInit = true; }
@@ -1116,7 +1252,7 @@ function refreshBloom(force) {
 }
 function computeBlocked() {
   // only what this player knows: terrain, resources, own buildings, and enemy buildings seen now or remembered
-  const b = G.blocked;
+  const b = G._blocked;
   b.set(G.terrain);
   const mark = (ox, oy, w, h) => { for (let y = oy; y < oy + h; y++) for (let x = ox; x < ox + w; x++) b[y * G.w + x] = 3; };
   for (const e of G.ents.values()) {
@@ -1162,20 +1298,70 @@ function forestNear(tx, ty, r) {
   return f[(y1 + 1) * W1 + x1 + 1] - f[y0 * W1 + x1 + 1] - f[(y1 + 1) * W1 + x0] + f[y0 * W1 + x0] > 0;
 }
 
+// Our sight as the simulation has it: our worker sends it after each vision pass (every few ticks), snapshot field
+// fv = {k, w, h} with a grid beside it, a byte a tile: 1 seen, 2 seen from the air, 4 explored (fog_view in
+// sim_bundle.js). Once it has come, the fog is drawn from it, and only when it comes, not worked out here.
+function fogView(fv) {
+  const g = fv.g, n = G.w * G.h;
+  if (fv.w !== G.w || fv.h !== G.h || g.length !== n) return;
+  if (!G.simVis) { G.simVis = new Uint8Array(n); G.simAir = new Uint8Array(n); }
+  const v = G.simVis, a = G.simAir, ex = G.explored;
+  for (let i = 0; i < n; i++) { const b = g[i]; v[i] = b & 1; a[i] = (b >> 1) & 1; if (b & 4) ex[i] = 1; }
+  G.simVisNew = true;
+}
 function computeFog() {
   const { w, h, vis, explored } = G;
+  if (G.simVis) {
+    // the simulation's sight: it changes every few ticks, and the fog pictures and the remembered buildings only
+    // then (or on defeat)
+    if (!G.simVisNew && G.fogDef === G.defeated && G.fogSoft) return;
+    G.simVisNew = false; G.fogDef = G.defeated;
+    if (G.defeated) { vis.fill(1); G.visAir.fill(1); } else { vis.set(G.simVis); G.visAir.set(G.simAir); }
+  } else localSight();
+  G.fogVer = (G.fogVer || 0) + 1;           // (the 3D view's fog texture eases toward a new one only then)
+  fogPictures();
+  fogGhosts();
+}
+// The simulation's height rule for sight (sight_levels in sim_bundle.js): a unit on a ramp sees from the highest level
+// next to it (eye), and ground within 1.5 tiles of a ramp is open to the ramp's own level (need), so a line at the
+// top of a ramp is seen from the slope below it.
+const RAMP_T = 4, CLIFF_T = 3;
+function sightLevels() {
+  if (G.sightLv) return G.sightLv;
+  const { w, h, terrain: ter, levels: level } = G, eye = Uint8Array.from(level), need = Uint8Array.from(level);
+  for (let i = 0; i < w * h; i++) {
+    if (ter[i] !== RAMP_T) continue;
+    const x = i % w, y = (i - x) / w, lv = level[i];
+    for (let ny = Math.max(0, y - 1); ny < Math.min(h, y + 2); ny++) for (let nx = Math.max(0, x - 1); nx < Math.min(w, x + 2); nx++) eye[i] = Math.max(eye[i], level[ny * w + nx]);
+    for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {        // (the sim's circle(1.5): the 3 x 3 square)
+      const px = x + dx, py = y + dy;
+      if (px < 0 || py < 0 || px >= w || py >= h) continue;
+      const j = py * w + px;
+      if (level[j] > lv && ter[j] !== CLIFF_T) need[j] = Math.min(need[j], lv);
+    }
+  }
+  return (G.sightLv = { eye, need });
+}
+// Our sight worked out on the page: only before the simulation's sight arrives (the countdown, and a game page
+// rejoined in lockstep until the next vision pass), since every seat is sent its sight grid. The same rules as
+// update_vision in sim_bundle.js: the height rule above, woodland, two tiles point-blank whatever the height. (The
+// simulation also shows, for 2 s, a unit that shoots one of ours from out of sight; the page has no record of that, and
+// by then the simulation's grid has come.)
+function localSight() {
+  const { w, h, vis } = G;
   vis.fill(G.defeated ? 1 : 0);
   G.visAir.fill(G.defeated ? 1 : 0);
   const visAir = G.visAir;
-  const lev = G.levels;
+  const lev = G.levels, { eye, need } = sightLevels();
   for (const e of G.ents.values()) {
-    if (!isAlly(e.owner) || G.defeated) continue;        // our own and our allies' sight
+    if (!isAlly(e.owner) || G.defeated || (e.fl & 16)) continue;   // our own and our allies' sight (not from inside a transport or a mine: update_vision)
     const info = entInfo(e.kind);
     const sr = (e.isBld && e.extra && e.extra.p !== undefined) ? 4 : info.sight;
     const tx = Math.floor(e.x / T), ty = Math.floor(e.y / T);
-    const ul = (e.air || info.elevated) ? 9 : lev[Math.max(0, Math.min(h - 1, ty)) * w + Math.max(0, Math.min(w - 1, tx))];
+    const ul = (e.air || info.elevated) ? 9 : eye[Math.max(0, Math.min(h - 1, ty)) * w + Math.max(0, Math.min(w - 1, tx))];
     const r2 = sr * sr;
-    // same rules as the server: you only see ground at or below your own height, and not past woodland
+    // same rules as the server: you only see ground at or below your own height (as sightLevels opens it), and not
+    // past woodland
     if (ul < 9 && forestNear(tx, ty, Math.ceil(sr))) {
       const { offs, par, hid } = losCircle(sr), ter = G.terrain;
       for (let k = 0; k < par.length; k++) {
@@ -1186,15 +1372,29 @@ function computeFog() {
           hd = hid[p] || (px >= 0 && px < w && py >= 0 && py < h && ter[py * w + px] === FOREST_T && lev[py * w + px] >= ul) ? 1 : 0;
         }
         hid[k] = hd;
-        if (x >= 0 && x < w && y >= 0 && y < h) { visAir[y * w + x] = 1; if (!hd && lev[y * w + x] <= ul) vis[y * w + x] = 1; }
+        if (x >= 0 && x < w && y >= 0 && y < h) { visAir[y * w + x] = 1; if (!hd && need[y * w + x] <= ul) vis[y * w + x] = 1; }
       }
       continue;
     }
     for (let y = Math.max(0, ty - sr); y <= Math.min(h - 1, ty + sr); y++) {
       for (let x = Math.max(0, tx - sr); x <= Math.min(w - 1, tx + sr); x++) {
         const dx = x - tx, dy = y - ty;
-        if (dx * dx + dy * dy <= r2) { visAir[y * w + x] = 1; if (lev[y * w + x] <= ul) vis[y * w + x] = 1; }
+        if (dx * dx + dy * dy <= r2) { visAir[y * w + x] = 1; if (need[y * w + x] <= ul) vis[y * w + x] = 1; }
       }
+    }
+  }
+  // point-blank: an enemy on the ground within two tiles (edge to edge) of one of our ground units is seen
+  if (!G.defeated) {
+    const ours = [], theirs = [];
+    for (const e of G.ents.values()) {
+      if (e.isBld || e.isRes || e.air || e.owner == null || e.owner < 0 || (e.fl & 16)) continue;
+      (isAlly(e.owner) ? ours : theirs).push(e);
+    }
+    if (ours.length && theirs.length) for (const o of theirs) for (const e of ours) {
+      if (Math.hypot(e.x - o.x, e.y - o.y) - (e.r || 0) - (o.r || 0) > 2 * T) continue;
+      const ox = Math.floor(o.x / T), oy = Math.floor(o.y / T);
+      if (ox >= 0 && ox < w && oy >= 0 && oy < h) { vis[oy * w + ox] = 1; visAir[oy * w + ox] = 1; }
+      break;
     }
   }
   // extra sight the server grants: Ancient Spires we hold, and units under our Wisp Mark
@@ -1209,6 +1409,9 @@ function computeFog() {
     if (e.isBld && e.extra && e.extra.ctrl != null && isAlly(e.extra.ctrl) && D.buildings[e.kind].watch) reveal(e.x, e.y, D.buildings[e.kind].watch.sight);
     if (e.markUntil > nowF && e.markBy != null && isAlly(e.markBy)) reveal(e.x, e.y, 4);
   }
+}
+function fogPictures() {
+  const { w, h, vis, explored } = G;
   refreshBloom(false);
   const px = G.fogImg.data;
   const unseen = G.blind ? 255 : 175;               // blind maps: unexplored ground is pitch black
@@ -1252,9 +1455,11 @@ function computeFog() {
   }
   G.visCtx.putImageData(G.visImg, 0, 0);
   G.unexCtx.putImageData(G.unexImg, 0, 0);
+}
+function fogGhosts() {
   // remembered enemy buildings
   for (const e of G.ents.values()) {
-    if (e.isBld && !isAlly(e.owner) && isVisible(e.x, e.y)) G.ghosts.set(e.id, { kind: e.kind, owner: e.owner, x: e.x, y: e.y, ox: e.ox, oy: e.oy, w: e.w, extra: e.extra });
+    if (e.isBld && !isAlly(e.owner) && isVisible(e.x, e.y) && !G.razed.has(e.id)) G.ghosts.set(e.id, { kind: e.kind, owner: e.owner, x: e.x, y: e.y, ox: e.ox, oy: e.oy, w: e.w, extra: e.extra });
   }
   for (const [id, g] of G.ghosts) if (!G.ents.has(id) && isVisible(g.x, g.y)) G.ghosts.delete(id);
 }
@@ -1269,18 +1474,23 @@ function entVisible(e) {
   if (e.isRes || e.neutral) return !G.blind || isExplored(Math.floor(e.x / T), Math.floor(e.y / T));   // blind maps: only once scouted
   // invisible (cloaked units, buried mines) unless one of our detectors reveals them
   if ((e.fl & (1 << 16)) && !(e.det & (1 << G.me))) return false;
+  // a player with no town hall for a minute is shown to its enemies (the server's expose_check)
+  if (G.pl && G.pl[e.owner] && G.pl[e.owner].ex) return true;
   if (e.air) { const tx = Math.floor(e.x / T), ty = Math.floor(e.y / T); return tx >= 0 && ty >= 0 && tx < G.w && ty < G.h && G.visAir[ty * G.w + tx] === 1; }
-  if (e.isBld) return isVisible(e.x, e.y) || [...Array(e.w * e.h).keys()].some((i) => G.vis[(e.oy + Math.floor(i / e.w)) * G.w + e.ox + (i % e.w)]);
+  if (e.isBld) { if (isVisible(e.x, e.y)) return true; for (let y = e.oy; y < e.oy + e.h; y++) for (let x = e.ox; x < e.ox + e.w; x++) if (G.vis[y * G.w + x]) return true; return false; }   // (asked for every building every frame: no array made for it)
   return !(e.fl & 16) && isVisible(e.x, e.y);
 }
 
 function underAttack(e) {
   const now = performance.now();
   MUSIC.excite(0.1, "hurt");
-  const sx = (e.x - G.cam.x) * G.cam.z, sy = (e.y - G.cam.y) * G.cam.z;
+  const [sx, sy] = toScreen(e.x, e.y);
   const onScreen = sx > 0 && sy > 0 && sx < innerWidth && sy < innerHeight - hudPx();
-  if (!onScreen && now - G.lastAttackAlert > 9000) {
-    G.lastAttackAlert = now;
+  // [qa7] one fight going on at one place is announced every 25 s, not every 9 (a raid on the base said so four
+  // times in half a minute); a hit somewhere else is still announced after 9 s
+  const la = G.lastAlertAt, same = la && Math.hypot(la[0] - e.x, la[1] - e.y) < 12 * T;
+  if (!onScreen && now - G.lastAttackAlert > (same ? 25000 : 9000)) {
+    G.lastAttackAlert = now; G.lastAlertAt = [e.x, e.y];
     SFX.play(e.isBld || isWorker(e) ? "alarm_base" : "alarm_army");
     showMsg((isWorker(e) ? "Your workers are under attack!" : (e.isBld ? "Your base is under attack!" : "Your forces are under attack!")) + " (Space to look)", "bad");
     G.pings.push({ x: e.x, y: e.y, t: now });
@@ -1354,7 +1564,14 @@ function spatial(x, y) {
   const d = Math.hypot(x - cx, y - cy) / Math.max(viewW(), viewH());
   return d > 1.4 ? 0 : Math.max(0.12, 1 - d * 0.75);
 }
-function sfxAt(name, x, y, size) { SFX.at(name, (x - G.cam.x) / viewW(), (y - G.cam.y) / viewH(), size); }
+function sfxAt(name, x, y, size) {
+  const a = V3B.on && V3B.mod.axes ? V3B.mod.axes() : null;
+  if (a) {                                  // view3d: placed across and down the turned screen, from the middle of the view
+    const dx = x - (G.cam.x + viewW() / 2), dy = y - (G.cam.y + viewH() / 2);
+    return SFX.at(name, 0.5 + (dx * a.right[0] + dy * a.right[1]) / viewW(), 0.5 + (dx * a.down[0] + dy * a.down[1]) / viewH(), size);
+  }
+  SFX.at(name, (x - G.cam.x) / viewW(), (y - G.cam.y) / viewH(), size);
+}
 // The Behemoth's Bark Ward while it is up: a shell of glowing bark plates and leaves round the beast, brighter when a
 // hit lands on it (its strength drops), thinning as it is worn down, sealing in when raised.
 function drawWard(e, t, now) {
@@ -1421,7 +1638,7 @@ const MUZZLE_LIGHT = {
   cannon: [80, "#ffb050", 1.3, 170], mortar: [60, "#ffb050", 1.1, 160], rocket: [44, "#ffb060", 0.8, 140], grenade: [30, "#ffb060", 0.6, 100],
   sniper: [40, "#ffd890", 0.8, 100], snipe: [64, "#fff0c8", 1.1, 160], flame: [70, "#ff9040", 1.1, 220],
   thorn: [24, "#b8ff70", 0.45, 110], acid: [28, "#b0ff60", 0.55, 120], spore: [24, "#ffe0a0", 0.45, 110], chain: [36, "#d8a8ff", 0.7, 140],
-  glimmer: [40, "#d0a8ff", 0.8, 180],
+  glimmer: [40, "#d0a8ff", 0.8, 180], arc: [56, "#d8ccff", 0.9, 150],
 };
 // a big hit (cannon and mortar shells, a bow gun, dragon fire, lightning, a stomp, a blast): what it hits flashes bright
 // for an instant (e.hitT: hitFlash, drawUnitBody). Small arms don't light their target up (the owner's call).
@@ -1441,10 +1658,33 @@ function thornFields(fd, now) {
   G.fields = fd.map(([id, x, y, r, left, dur, owner]) => ({ id, x, y, r, dur, owner, end: now + left, born: old.has(id) ? old.get(id).born : now - (dur - left) }));
 }
 function handleEvent(ev) {
+  // (a building dies once: a second 'die' for the same building, seen in play now and then, replayed its whole
+  // collapse in the 3D view over an intact model of it a few seconds after the first)
+  if (ev[0] === "die" && D.buildings[ev[2]]) { if (G.razed.has(ev[1])) return; G.razed.add(ev[1]); }
+  if (V3B.on) V3B.mod.event(ev);            // view3d: the 3D view's effects
   if (ev[0] === "coop") return coopEvent(ev);
   const now = performance.now();
+  if (ev[0] === "wind") {
+    // [windup] an attack's wind-up begins: ["wind", attacker, target (-1: the ground), ticks until the release]. The
+    // 3D view plays the attack clip so that its blow lands on the release (view3d/actors.js windClip): windK is the
+    // drawing clock's tick (G.kR) at which the release's snapshot will be applied, windRel its time (ms), kept on that
+    // clock each frame (frame loop). A snapshot carries every tick since the last one (two alone), so the wind-up may
+    // have begun a tick before this one, and its release's snapshot be one later or earlier: the release is expected at
+    // the mean of where it can fall (alone, a wind-up of an odd number of ticks lands a tick either side of it: the
+    // blow drawn up to 33 ms off; the earliest place instead was two ticks off half the time). No shot by then and a
+    // little after: it was called off (a move order), and the view lets the clip go.
+    const e = G.ents.get(ev[1]);
+    if (e) {
+      const n = ev[3], s = G.kStep || 1, hz = G.hz || 30;
+      let lag = 0; for (let i = 0; i < s; i++) lag += Math.ceil((n - i) / s) * s;
+      e.windT = now; e.windK = G.tick + lag / s; e.windRel = now + (e.windK - (G.kR ?? G.tick)) * 1000 / hz;
+      e.windMs = n * 1000 / hz; e.windTg = ev[2];
+    }
+    return;
+  }
   if (ev[0] === "shot") {
-    const [, aid, w, x1, y1, x2, y2] = ev;
+    // (the Colossus's broadside guns, a module of its, sound and look like any cannon on the 2D views)
+    const [, aid, w0, x1, y1, x2, y2] = ev, w = w0 === "broadside" ? "cannon" : w0;
     if (w === "mortar") {
       const dist0 = Math.hypot(x2 - x1, y2 - y1);
       G.targets.push({ x: x2, y: y2, t0: now, dur: Math.max(150, dist0 / (6 * T) * 1000) });
@@ -1478,12 +1718,22 @@ function handleEvent(ev) {
     // a shooter hidden in the fog
     const ml = MUZZLE_LIGHT[w];
     if (ml && isVisible(x1, y1)) { const [mx, my] = at(14); LIGHT.flash(mx, my, y1 + 4, ml[0], ml[1], ml[2], ml[3]); }
-    const speeds = { grenade: 9, mortar: 6, rocket: 13, cannon: 18, glimmer: 7 };
-    if (speeds[w]) {
-      const dur = Math.max(0.15, dist / (speeds[w] * T));
+    // (the shells and casts this view draws flying, at the simulation's own speeds, data projSpeed)
+    const spd = w === "grenade" || w === "mortar" || w === "rocket" || w === "cannon" || w === "glimmer" ? D.projSpeed[w] : 0;
+    if (spd) {
+      const dur = Math.max(0.15, dist / (spd * T));
       const [ox, oy] = ob ? ob.o : td || [x1, y1], arc = w === "mortar" || w === "grenade" || w === "glimmer";   // (lobbed shots land on the ground)
       G.shots.push({ w, x1: ox, y1: oy, x2: arc ? x2 : hx, y2: arc ? y2 : hy, t0: now, dur: dur * 1000, ang, tid: ev[7], hz: ob && !arc ? ob.hz : 0 });      // tid: a homing orb follows it
       if (w === "mortar" || w === "cannon") { const [mx, my] = at(16); for (let i = 0; i < 4; i++) smoke(mx, my, 5, false); }
+    } else if (w === "arc") {
+      // a quick forked bolt across the ground (the Stormbough): drawn with a new jag twice in its 150 ms, sparks,
+      // a flick of light and a small scorch where it lands, and a light at the target too at dusk and night
+      const [ox, oy] = at(10);
+      G.shots.push({ w, x1: ox, y1: oy, x2: hx, y2: hy, t0: now, dur: 150, seed: Math.random() * 1000 });
+      sparks(hx, hy, 9, "225,215,255");
+      addP({ type: "impact", x: hx, y: hy, life: 0, max: 0.12, r: 6 });
+      if (isVisible(x2, y2)) LIGHT.flash(hx, hy - 4, y2, 56, "#c8b8ff", 1, 160);
+      scorch(x2, y2, 8);
     } else if (w === "flame") {
       for (let i = 0; i < 7; i++) {
         const f = 0.2 + Math.random() * 0.9, sp = 60 + Math.random() * 60;
@@ -1531,7 +1781,7 @@ function handleEvent(ev) {
     if (e) { e.markUntil = now + dur; e.markBy = by; if (entVisible(e)) sfxAt("mark", e.x, e.y); }
   } else if (ev[0] === "warn") {
     const [, x, y, r, dur] = ev;
-    G.targets.push({ x, y, t0: now, dur, r, col: "lightning" });
+    G.targets.push({ x, y, t0: now, dur, r, col: ev[5] || "lightning" });     // (ev[5] "fire": the Colossus's rocket salvo)
   } else if (ev[0] === "storm") {
     // Call Lightning: the storm cloud over the spot, from the warning to its last pulse (R.stormCloud, R.stormGround)
     const [, x, y, r, warn, dur] = ev;
@@ -1612,6 +1862,9 @@ function handleEvent(ev) {
   } else if (ev[0] === "die") {
     const [, id, kind, x, y, owner] = ev;
     if (D.units[kind] && D.units[kind].boss) bossDied(kind, owner);
+    // a building seen to die is never remembered again: its entity may stay in the list a few snapshots after the
+    // event, and fogGhosts would put its intact memory back, which the 3D view then drew over its collapse
+    if (D.buildings[kind]) { G.razed.add(id); G.ghosts.delete(id); }
     if (!isVisible(x, y) && owner !== G.me) return;
     // the oblique view: a unit with oblique art plays its death pose where it fell (drawn in the depth-sorted pass)
     const was = G.gone && G.gone.get(id);
@@ -1648,19 +1901,27 @@ function handleEvent(ev) {
 function viewW() { return innerWidth / G.cam.z; }
 function viewH() { return innerHeight / G.cam.z; }
 function clampCam() {
+  if (V3B.on && V3B.mod.clampCam && V3B.mod.clampCam()) return;   // view3d: from the turned 3D view's footprint
   const c = G.cam;
   const M = 260;   // dead zone so the map edge can be brought toward the middle of the screen
   c.x = Math.max(-M, Math.min(G.w * T - viewW() + M, c.x));
   c.y = Math.max(-M, Math.min(G.h * T - viewH() + hudPx() / c.z + M, c.y));
 }
-function centerOn(x, y) { G.cam.x = x - viewW() / 2; G.cam.y = y - (innerHeight - hudPx()) / 2 / G.cam.z; clampCam(); }
-function toWorld(mx, my) { return [G.cam.x + mx / G.cam.z, G.cam.y + my / G.cam.z]; }
+function centerOnRaw(x, y) { G.cam.x = x - viewW() / 2; G.cam.y = y - (innerHeight - hudPx()) / 2 / G.cam.z; }
+function centerOn(x, y) { centerOnRaw(x, y); clampCam(); }
+function toWorld(mx, my) { if (V3B.on) return V3B.mod.toWorld(mx, my); return [G.cam.x + mx / G.cam.z, G.cam.y + my / G.cam.z]; }    // view3d: the ground under the pixel
+// map px -> screen px (on the ground)
+function toScreen(x, y) { if (V3B.on) return V3B.mod.toScreen(x, y); return [(x - G.cam.x) * G.cam.z, (y - G.cam.y) * G.cam.z]; }  // view3d
 
 function entAt(wx, wy) {
   let best = null, bd = 1e9;
   // the oblique view: whatever was drawn under the cursor, front-most first (aircraft where they fly, a unit by its
   // body, a building by its walls and roof); a pump sits on its vent, so the pump wins. Nothing drawn there: the
   // ground rules below (a resource's or building's footprint).
+  if (V3B.on) {                                     // view3d: what is drawn under the screen point that gave (wx, wy)
+    const e = V3B.mod.pickEnt(wx, wy, (o) => o.isRes || entVisible(o));
+    if (e !== undefined) return e;
+  }
   if (OV.on) {
     const e = OV.pick(wx, wy, (o) => G.ents.get(o.id) === o && (o.isRes || entVisible(o)));
     if (e && e.kind === "vent") { const p = [...G.ents.values()].find((o) => o.kind === "pump" && o.ox === e.ox && o.oy === e.oy && entVisible(o)); if (p) return p; }
@@ -1691,6 +1952,33 @@ function entAt(wx, wy) {
   return best;
 }
 
+// a right-click meant for boarding: one's own transport near the cursor, picked generously (its body as drawn, its
+// ground spot and shadow below it, and a margin round both), ahead of whatever ground unit stands under it, when the
+// selection holds someone who could board. Only the exact model used to count, and a click just under a hovering Dusk
+// Owl hit an Oracle or the ground and became a move (play-test, Dec 2026).
+function transportAt(sx, sy, wx, wy) {
+  const sel = mySelected();
+  if (!sel.some((e) => !e.isBld && !e.air)) return null;
+  let best = null, bd = 1e9;
+  for (const e of G.ents.values()) {
+    const d = e.owner === G.me && !e.isBld && e.air && D.units[e.kind] && D.units[e.kind].capacity;
+    if (!d || !entVisible(e) || !sel.some((u) => !u.isBld && !u.air && u.id !== e.id)) continue;
+    let dist, reach;
+    if (V3B.on && V3B.mod.screenAt) {
+      // on screen: from the ground spot up through the body (and a little over it), with a margin of the body's size
+      const g = toScreen(e.x, e.y), b = V3B.mod.screenAt(e);
+      if (!b) continue;
+      const rx = toScreen(e.x + e.r, e.y), rpx = Math.hypot(rx[0] - g[0], rx[1] - g[1]);
+      const tx = b[0] + (b[0] - g[0]) * 0.6, ty = b[1] + (b[1] - g[1]) * 0.6;
+      const vx = tx - g[0], vy = ty - g[1], L2 = vx * vx + vy * vy || 1;
+      const k = Math.max(0, Math.min(1, ((sx - g[0]) * vx + (sy - g[1]) * vy) / L2));
+      dist = Math.hypot(sx - (g[0] + vx * k), sy - (g[1] + vy * k)); reach = rpx + 18;
+    } else { dist = Math.hypot(e.x - wx, e.y - wy); reach = e.r + 18; }
+    if (dist < reach && dist < bd) { bd = dist; best = e; }
+  }
+  return best;
+}
+
 let mmDrag = false;
 canvas.addEventListener("contextmenu", (e) => e.preventDefault());
 document.addEventListener("contextmenu", (e) => { if (G && !(e.target && e.target.tagName === "INPUT")) e.preventDefault(); }, true);
@@ -1698,26 +1986,57 @@ document.addEventListener("contextmenu", (e) => { if (G && !(e.target && e.targe
 function onMouseMove(ev) {
   if (MANUAL.isOpen()) return;                       // reading the Field Manual: no edge scrolling under it
   if (!G) return;
+  if (ev.isTrusted) PTR.moved(ev);                   // (the readout's count: ?cursorinfo)
   G.mouse.x = ev.clientX; G.mouse.y = ev.clientY; G.mouse.in = true; G.mouse.out = null;
   G.mouse.canvas = ev.target === canvas;
   if (G.drag) { G.drag.x1 = ev.clientX; G.drag.y1 = ev.clientY; }
+  if (G.turn) turnMove(ev.clientX - G.turn.lx, ev.clientY - G.turn.ly, ev.clientX, ev.clientY);
   if (G.pan) {
-    G.cam.x = G.pan.cx - (ev.clientX - G.pan.x) / G.cam.z;
-    G.cam.y = G.pan.cy - (ev.clientY - G.pan.y) / G.cam.z;
+    if (G.pan.g && V3B.on) V3B.mod.dragTo(G.pan.g, ev.clientX, ev.clientY);   // view3d: the grabbed ground stays under the cursor
+    else {
+      G.cam.x = G.pan.cx - (ev.clientX - G.pan.x) / G.cam.z;
+      G.cam.y = G.pan.cy - (ev.clientY - G.pan.y) / G.cam.z;
+    }
     clampCam();
   }
   if (mmDrag) { const [wx, wy] = mmWorld(ev); centerOn(wx, wy); }
 }
 addEventListener("mousemove", onMouseMove);
+// view3d: an Alt+drag under way: past a few pixels it turns the view (right: the camera swings round so the near ground
+// follows the hand; down: steeper), with the cursor hidden. With the cursor locked the pointer's own movement drives it
+// and the drawn cursor stays where the drag began (LOCK below)
+function turnMove(dx, dy, x, y) {
+  const t = G.turn;
+  if (x != null) { t.lx = x; t.ly = y; }
+  if (!t.moved && (x == null || Math.hypot(x - t.x, y - t.y) > 4)) { t.moved = true; turnCursor(true); }
+  if (t.moved) V3B.mod.turn(dx, dy);
+}
+// view3d: the compass on the minimap's corner, shown in the 3D view only: its needle turned as north lies on the screen
+// (the camera's yaw: at -20 degrees north is 20 degrees right of straight up); a click sets the view back
+function compass() {
+  const el = $("compass"), v = V3B.on && V3B.mod.view ? V3B.mod.view() : null;
+  if (el.classList.contains("hidden") === !!v) el.classList.toggle("hidden", !v);
+  if (!v) return;
+  const r = Math.round(-v.yaw * 10) / 10;
+  if (el.rot !== r) { el.rot = r; $("compassNeedle").setAttribute("transform", `rotate(${r})`); }
+}
+$("compass").onclick = (ev) => { ev.preventDefault(); if (V3B.on && V3B.mod.resetTurn) V3B.mod.resetTurn(); };
+function turnCursor(on) { canvas.style.cursor = on ? "none" : ""; const v = $("vcursor"); if (v) v.style.visibility = on ? "hidden" : ""; }
 // If the cursor can't be locked (e.g. embedded browsers), leaving the window through an edge keeps
-// scrolling that way until the pointer comes back, like a trapped cursor pushing on the edge.
+// scrolling that way until the pointer comes back, like a trapped cursor pushing on the edge; in full screen, out
+// through a side only for OUT_MS (frameWork)
+const OUT_MS = 600;
 document.documentElement.addEventListener("mouseleave", (ev) => {
   if (!G || LOCK.locked) return;
   G.mouse.in = false;
   const m = G.mouse, M = 70;
-  const dx = m.x <= M ? -1 : m.x >= innerWidth - M ? 1 : 0;
-  const dy = m.y <= M ? -1 : m.y >= innerHeight - M ? 1 : 0;
-  m.out = dx || dy ? { dx, dy } : null;
+  // which way it went: by where the event says it left (a fast pointer leaves from well inside: at 60 moves a second
+  // the last one seen can be a hundred pixels from the edge, and the view then did not scroll at all), else by the
+  // last place it was seen
+  const side = (v, max) => (v <= M ? -1 : v >= max - M ? 1 : 0);
+  const ex = ev.clientX, ey = ev.clientY, has = Number.isFinite(ex) && Number.isFinite(ey) && (ex <= 0 || ey <= 0 || ex >= innerWidth - 1 || ey >= innerHeight - 1);
+  const dx = side(has ? ex : m.x, innerWidth), dy = side(has ? ey : m.y, innerHeight);
+  m.out = dx || dy ? { dx, dy, t: performance.now() } : null;
 });
 addEventListener("blur", () => { if (G) { G.mouse.in = false; G.mouse.out = null; } });
 canvas.addEventListener("mouseleave", () => { if (G) G.mouse.canvas = false; });
@@ -1725,22 +2044,34 @@ function onCanvasDown(ev) {
   if (!G) return;
   if (ev.isTrusted) LOCK.request(ev.clientX, ev.clientY);
   hideTip();
+  // view3d: Alt and a drag (the left button, or the right or middle where the desktop takes Alt+left) turns the 3D view.
+  // Nothing happens until the pointer moves; let go without moving and the click does what it does without Alt
+  if (V3B.on && V3B.mod.turn && ev.altKey && !G.turnReplay) { G.turn = { x: ev.clientX, y: ev.clientY, lx: ev.clientX, ly: ev.clientY, b: ev.button, ev, moved: false }; ev.preventDefault(); return; }
   const [wx, wy] = toWorld(ev.clientX, ev.clientY);
-  if (ev.button === 1) { G.pan = { x: ev.clientX, y: ev.clientY, cx: G.cam.x, cy: G.cam.y }; ev.preventDefault(); return; }
+  if (ev.button === 1) { G.pan = { x: ev.clientX, y: ev.clientY, cx: G.cam.x, cy: G.cam.y, g: V3B.on && V3B.mod.grab ? V3B.mod.grab(ev.clientX, ev.clientY) : null }; ev.preventDefault(); return; }   // view3d: (g)
   if (ev.button === 2) {
     if (G.mode) { G.mode = null; return; }
-    smartCommand(wx, wy, entAt(wx, wy), ev.shiftKey);
+    // (an enemy right under the cursor is still attacked, even beside one's own transport)
+    const t0 = entAt(wx, wy), tr = t0 && !t0.isRes && t0.owner >= 0 && !isAlly(t0.owner) ? null : transportAt(ev.clientX, ev.clientY, wx, wy);
+    smartCommand(wx, wy, tr || t0, ev.shiftKey);
     return;
   }
   if (ev.button !== 0) return;
   if (G.mode && G.mode.type === "build") { placeBuilding(wx, wy, ev.shiftKey); return; }
-  if (G.mode && G.mode.type === "target") { targetCommand(G.mode.cmd, wx, wy, entAt(wx, wy), ev.shiftKey); if (!ev.shiftKey) G.mode = null; return; }
+  if (G.mode && G.mode.type === "target") { targetCommand(G.mode.cmd, wx, wy, entAt(wx, wy), ev.shiftKey); if (!ev.shiftKey) G.mode = null; else if (G.mode) G.mode.shifted = true; return; }
   G.drag = { x0: ev.clientX, y0: ev.clientY, x1: ev.clientX, y1: ev.clientY };
 }
 canvas.addEventListener("mousedown", onCanvasDown);
 function onMouseUp(ev) {
   if (!G) return;
   mmDrag = false;
+  if (G.turn) {                                       // view3d: the end of an Alt+drag (or a plain Alt+click, done now)
+    const t = G.turn;
+    if (ev.button !== t.b) return;
+    G.turn = null; turnCursor(false);
+    if (t.moved) return;
+    G.turnReplay = true; try { onCanvasDown(t.ev); } finally { G.turnReplay = false; }
+  }
   if (ev.button === 1) G.pan = null;
   if (ev.button !== 0 || !G.drag) return;
   const d = G.drag; G.drag = null;
@@ -1748,6 +2079,7 @@ function onMouseUp(ev) {
   else boxSelect(d, ev.shiftKey);
 }
 addEventListener("mouseup", onMouseUp);
+const GIVE_UP = 260;     // [qa8] ms over which a wheel zoom gives up holding the cursor's ground that the edge limit forbids
 function onWheel(ev) {
   if (!G) return;
   ev.preventDefault();
@@ -1775,6 +2107,7 @@ function clickSelect(ev) {
   }
 }
 function onScreen(e) {
+  if (V3B.on) return V3B.mod.onScreen(e);           // view3d
   const sx = (e.x - G.cam.x) * G.cam.z, sy = (e.y - G.cam.y) * G.cam.z;
   return sx > -10 && sy > -10 && sx < innerWidth + 10 && sy < innerHeight - hudPx() + 10;
 }
@@ -1783,6 +2116,7 @@ function boxSelect(d, add) {
   const [bx, by] = toWorld(Math.max(d.x0, d.x1), Math.max(d.y0, d.y1));
   // (the oblique view: by where each was drawn, so a tall unit or an aircraft is caught where you see it)
   const inBox = (e, pad) => {
+    if (V3B.on) return V3B.mod.inScreenBox(e, d, pad);          // view3d: by where it is drawn on the screen
     const c = OV.on && OV.center(e);
     if (c) return c[0] + pad * 0.5 >= ax && c[0] - pad * 0.5 <= bx && c[1] + pad * 0.5 >= ay && c[1] - pad * 0.5 <= by;
     return e.x + pad >= ax && e.x - pad <= bx && e.y + pad >= ay && e.y - pad <= by;
@@ -1792,9 +2126,13 @@ function boxSelect(d, add) {
   if (!list.length && !add) list = [...G.ents.values()].filter((e) => !e.isRes && entVisible(e) && inBox(e, 8)).slice(0, 1);
   setSel(add ? [...G.sel, ...list.map((e) => e.id)] : list.map((e) => e.id));
 }
+// A unit hidden inside a transport, a howdah or a building (fl bit 16) that is not a worker in a mine or a pump: it
+// cannot be selected, picked or ordered until it comes out. (A gatherer inside is hidden for a moment and comes out
+// by itself; one already selected stays so, and an order calls it out: set_order in sim_bundle.js.)
+function carried(e) { return !e.isBld && !!(e.fl & 16) && !(Array.isArray(e.extra) && e.extra.some((o) => o[0] === "g")); }
 function setSel(ids) {
   G.subIdx = 0;
-  G.sel = new Set(ids.slice(0, 60));
+  G.sel = new Set(ids.filter((id) => { const e = G.ents.get(id); return !e || !carried(e); }).slice(0, 60));
   G.menu = "main";
   G.mode = null;
   selSound();
@@ -1821,7 +2159,7 @@ function orderSound(col) {
   const mine = mySelected(), units = mine.filter((e) => !e.isBld), k = units.length ? activeKind(units) : null, info = k && entInfo(k);
   SFX.order(k, info && info.tags, col === "#ff5040" ? "atk" : "mov", !units.length);
 }
-function cmd(m) { send(Object.assign({ t: "cmd" }, m)); }
+function cmd(m) { if (m.c === "stop" || m.c === "hold") predictStop(m.ids); send(Object.assign({ t: "cmd" }, m)); }
 
 function smartCommand(wx, wy, t, shift) {
   const q = !!shift;
@@ -1830,7 +2168,7 @@ function smartCommand(wx, wy, t, shift) {
   const units = sel.filter((e) => !e.isBld);
   if (!units.length) {
     const blds = sel.filter((e) => e.isBld && (D.buildings[e.kind].trains || D.buildings[e.kind].brood));   // Brood Hollows rally too
-    if (blds.length) { cmd({ c: "move", ids: blds.map((e) => e.id), x: wx, y: wy, tid: t ? t.id : null }); marker(wx, wy, "#ecd08a"); }
+    if (blds.length) { cmd({ c: "move", ids: blds.map((e) => e.id), x: wx, y: wy, tid: t ? t.id : null }); marker(wx, wy, "#ecd08a"); FB.rally(blds, wx, wy); }
     return;
   }
   const ids = units.map((e) => e.id);
@@ -1864,12 +2202,17 @@ function smartCommand(wx, wy, t, shift) {
   }
   if (t && engs.length && (t.kind === "coal" || t.kind === "vent" || (t.kind === "pump" && t.owner === G.me))) {
     let tid = t.id;
-    if (t.kind === "vent" && G.faction !== "court") { const p = [...G.ents.values()].find((e) => e.kind === "pump" && e.ox === t.ox && e.oy === t.oy); if (p) tid = p.id; }
-    cmd({ c: "gather", ids: engs, tid, q }); marker(t.x, t.y, "#5ff3e0");
+    let pt = t;
+    if (t.kind === "vent" && G.faction !== "court") { const p = [...G.ents.values()].find((e) => e.kind === "pump" && e.ox === t.ox && e.oy === t.oy); if (p) { tid = p.id; pt = p; } }
+    // one's own pump still being built: the Engineers finish it (a gather would be refused and leave the site idle)
+    const site = pt.kind === "pump" && pt.owner === G.me && !!pt.extra && pt.extra.p !== undefined;
+    cmd({ c: site ? "repair" : "gather", ids: engs, tid, q }); marker(t.x, t.y, site ? "#ecd08a" : "#5ff3e0");
     if (others.length) cmd({ c: "move", ids: others, x: wx, y: wy, q });
     return;
   }
-  if (t && engs.length && t.owner === G.me && t !== units[0] && needsRepair(t)) {
+  // only Engineers build and repair: a Court building grows on its own once its Sprig has turned into it, so Sprigs
+  // right-clicked onto one simply walk there
+  if (t && engs.length && t.owner === G.me && t !== units[0] && needsRepair(t) && units.some((e) => e.kind === "engineer")) {
     cmd({ c: "repair", ids: engs, tid: t.id, q }); marker(t.x, t.y, "#ecd08a");
     if (others.length) cmd({ c: "move", ids: others, x: wx, y: wy, q });
     return;
@@ -1888,14 +2231,20 @@ function targetCommand(c, wx, wy, t, shift) {
   const ids = sel.map((e) => e.id);
   if (c === "snipe") {
     if (t && !t.isRes && !t.isBld && t.owner >= 0) { cmd({ c: "snipe", ids, tid: t.id, q }); markerEnt(t, "#ff5040"); }
-    else { SFX.play("error"); showMsg("Snipe needs a unit as its target.", "bad"); }
+    else { SFX.play("error"); showMsg("Snipe needs an enemy unit as its target.", "bad"); }
     return;
   }
   if (c === "ground") { cmd({ c: "ground", ids, x: wx, y: wy, q }); marker(wx, wy, "#ff5040"); return; }
-  if (c === "patrol") { cmd({ c: "patrol", ids, x: wx, y: wy, q }); marker(wx, wy, "#ffd060"); return; }
+  if (c === "patrol") {
+    cmd({ c: "patrol", ids, x: wx, y: wy, q }); marker(wx, wy, "#ffd060");
+    // (the snapshot gives a patrol's far end only, like an attack-move's: the 3D view draws the way back to where
+    // each unit set out from this note, view3d/overlay.js)
+    for (const id of ids) { const e = G.ents.get(id); if (e) G.patrols.set(id, { x: Math.round(wx), y: Math.round(wy), ox: e.x, oy: e.y }); }
+    return;
+  }
   if (c === "wispmark") {
     if (t && !t.isRes && !t.isBld && t.owner >= 0 && !isAlly(t.owner)) { cmd({ c, ids, x: wx, y: wy, tid: t.id, q }); markerEnt(t, "#9fd0ff"); }
-    else { SFX.play("error"); showMsg("Wisp Mark needs an enemy unit as its target.", "bad"); }
+    else { SFX.play("error"); showMsg("Wisp Mark needs an enemy unit you can see.", "bad"); }
     return;
   }
   if (["entangle", "mirror", "lightning", "roots", "blight", "bloomheal", "thornwall", "inferno", "flare"].includes(c)) {
@@ -1906,7 +2255,12 @@ function targetCommand(c, wx, wy, t, shift) {
     else { SFX.play("error"); showMsg("Choose your Dragon Roost.", "bad"); }
     return;
   }
-  if (c === "unload") { cmd({ c: "unload", ids, x: wx, y: wy, q }); marker(wx, wy, "#7fff7f"); return; }
+  if (c === "unload") {
+    // [qa8] armed while something was aboard, clicked (on the map or the minimap) once all had left: say so, as the
+    // button does, rather than fly off with nothing (a queued one may yet have passengers by then)
+    if (!q && !mySelected().some((e) => D.units[e.kind] && D.units[e.kind].capacity && ((e.fl >> 9) & 15) > 0)) { SFX.play("error"); showMsg("Nothing to unload.", "bad"); return; }
+    cmd({ c: "unload", ids, x: wx, y: wy, q }); marker(wx, wy, "#7fff7f"); return;
+  }
   if (c === "convert") return;
   if (c === "amove") {
     // any unit or building under the cursor is attacked, your own included (even one of the selected units), but
@@ -1914,9 +2268,10 @@ function targetCommand(c, wx, wy, t, shift) {
     if (t && !t.isRes && t.owner >= 0 && !isFriend(t.owner)) { cmd({ c: "attack", ids, tid: t.id, q }); markerEnt(t, "#ff5040"); }
     else { cmd({ c: "amove", ids, x: wx, y: wy, q }); marker(wx, wy, "#ff5040"); if (!q) predictMove(ids, wx, wy); }
   } else if (c === "move") { cmd({ c: "move", ids, x: wx, y: wy, q }); marker(wx, wy, "#7fff7f"); if (!q) predictMove(ids, wx, wy); }
-  else if (c === "gather") { if (t && (t.isRes || t.kind === "pump")) smartCommand(wx, wy, t, shift); }
-  else if (c === "repair") { if (t && t.owner === G.me) { cmd({ c: "repair", ids, tid: t.id, q }); marker(t.x, t.y, "#ecd08a"); } }
-  else if (c === "rally") { cmd({ c: "move", ids, x: wx, y: wy, tid: t ? t.id : null }); marker(wx, wy, "#ecd08a"); }
+  // [qa7] an aimed Gather or Repair on the wrong thing (or on the minimap, which has no target) said nothing at all
+  else if (c === "gather") { if (t && (t.isRes || t.kind === "pump")) smartCommand(wx, wy, t, shift); else { SFX.play("error"); showMsg("Gather needs a resource as its target.", "bad"); } }
+  else if (c === "repair") { if (t && t.owner === G.me) { cmd({ c: "repair", ids, tid: t.id, q }); marker(t.x, t.y, "#ecd08a"); } else { SFX.play("error"); showMsg("Repair needs one of your own buildings or machines as its target.", "bad"); } }
+  else if (c === "rally") { cmd({ c: "move", ids, x: wx, y: wy, tid: t ? t.id : null }); marker(wx, wy, "#ecd08a"); FB.rally(mySelected().filter((e) => e.isBld), wx, wy); }
 }
 
 function placementOrigin(kind, wx, wy) {
@@ -1972,8 +2327,9 @@ function placeBuilding(wx, wy, keep) {
     eng = (G.mode.eng && G.ents.get(G.mode.eng)) || engs.find((e) => !(e.fl & 64)) || engs[0];
   }
   cmd({ c: "build", ids: [eng.id], kind, tx, ty, q: keep });
+  FB.site(kind, cx, cy);
   SFX.play("place_" + (G.faction === "court" ? "court" : "concord"));
-  if (keep) { G.mode.eng = engs.length > 1 ? null : eng.id; G.mode.placed = true; }
+  if (keep) { G.mode.eng = engs.length > 1 ? null : eng.id; G.mode.placed = G.mode.shifted = true; }
   marker(cx, cy, "#ecd08a", true);
   if (!keep) { G.mode = null; G.menu = "main"; }
 }
@@ -1981,9 +2337,10 @@ function placeBuilding(wx, wy, keep) {
 // keyboard
 addEventListener("keydown", (ev) => {
   if (!G) return;
-  // the Field Manual over the battle takes the keyboard while it is open (Escape closes it: menu.js); ? opens and closes it
+  // the Field Manual (the Court's Codex) over the battle takes the keyboard while it is open; ? opens and closes it,
+  // and Escape closes it (menu.js only closes the lobby's old how-to sheet)
   if (ev.key === "?" && !(document.activeElement && document.activeElement.tagName === "INPUT")) { ev.preventDefault(); MANUAL.toggle(); return; }
-  if (MANUAL.isOpen()) return;
+  if (MANUAL.isOpen()) { if (ev.key === "Escape") { ev.preventDefault(); MANUAL.close(); } return; }
   const chat = $("chatIn");
   if (document.activeElement === chat) {
     if (ev.key === "Enter") { if (chat.value.trim()) send({ t: "chat", text: chat.value.trim() }); chat.value = ""; chat.classList.add("hidden"); chat.blur(); }
@@ -1999,24 +2356,32 @@ addEventListener("keydown", (ev) => {
   if (k === "F10" || (k === "Escape" && !$("menu").classList.contains("hidden"))) { ev.preventDefault(); toggleMenu(); return; }
   if (k === "F9") { ev.preventDefault(); G.netInfo = !G.netInfo; return; }
   if (code === "Backslash" && !ctrl && !ev.altKey && ev.shiftKey) {     // (testing) the oblique view's hour: day, dusk, night, the map's own
-    ev.preventDefault(); const f = OV.cycleTod(); paintTerrain(); showMsg("Time of day: " + OV.tod + (f ? " (forced; Shift+\\ again to change)" : " (the map's own)"), ""); return;
+    ev.preventDefault(); const f = OV.cycleTod(); if (!G.terrainLazy) paintTerrain(); showMsg("Time of day: " + OV.tod + (f ? " (forced; Shift+\\ again to change)" : " (the map's own)"), ""); return;
   }
-  if (code === "Backslash" && !ctrl && !ev.altKey) { ev.preventDefault(); OV.toggle(); return; }     // top-down / oblique view
+  if (code === "Backslash" && !ctrl && !ev.altKey) { ev.preventDefault(); V3B.cycle(); return; }     // top-down / oblique / 3D view (view3d)
   if (k === "Pause") { send({ t: "pause" }); return; }
   // camera locations: Ctrl+F1..F8 (or Shift+F1..F8) saves, F1..F8 jumps
   const fk = /^F([1-8])$/.exec(k);
   if (fk) {
     ev.preventDefault();
     const n = +fk[1];
-    if (ctrl || ev.shiftKey) { G.cams[n] = [G.cam.x + viewW() / 2, G.cam.y + (innerHeight - hudPx()) / 2 / G.cam.z]; showMsg("Camera F" + n + " saved.", "good"); }
-    else if (G.cams[n]) centerOn(G.cams[n][0], G.cams[n][1]);
+    const v3 = V3B.on && V3B.mod.view ? V3B.mod.view() : null;     // view3d: (a turned 3D view is saved with the place)
+    if (ctrl || ev.shiftKey) { G.cams[n] = [G.cam.x + viewW() / 2, G.cam.y + (innerHeight - hudPx()) / 2 / G.cam.z, v3 && v3.yawT, v3 && v3.pitchT]; showMsg("Camera F" + n + " saved.", "good"); }
+    else if (G.cams[n]) { if (v3 && G.cams[n][2] != null) V3B.mod.setView(G.cams[n][2], G.cams[n][3]); centerOn(G.cams[n][0], G.cams[n][1]); }
     else showMsg("Press Ctrl+F" + n + " (or Shift+F" + n + ") to save this camera spot.", "");
     return;
   }
   if (!$("menu").classList.contains("hidden")) return;
   if (k === "Enter") { chat.classList.remove("hidden"); chat.focus(); ev.preventDefault(); return; }
   if (k.startsWith("Arrow")) { G.keys[k] = true; ev.preventDefault(); return; }
-  if (k === "Escape") { if (G.mode) G.mode = null; else if (G.menu !== "main") G.menu = "main"; return; }
+  // Escape: out of a placement or targeting mode, else back out of a sub-card, else the card's own Escape button
+  // (Cancel Last on a building's queue, Cancel Construction on a site), as their tooltips say
+  if (k === "Escape") {
+    if (G.mode) G.mode = null;
+    else if (G.menu !== "main") G.menu = "main";
+    else { const btn = currentButtons().find((b) => b && b.hotkey === "Escape" && (b.act === "cancel" || b.act === "cancelBuild")); if (btn) pressButton(btn, ev.shiftKey); else toggleMenu(); }   // (nothing to back out of: the menu, as F10, which is far from the left hand)
+    return;
+  }
   // a command-card hotkey of the current selection always wins over the camera and selection keys below
   // (Q, Z, Space, Backspace, `, Tab and the digits), whatever key the data gives a command
   if (!ctrl && !ev.altKey) {
@@ -2025,11 +2390,15 @@ addEventListener("keydown", (ev) => {
   }
   if (code === "Backquote") { ev.preventDefault(); selectIdleEngineer(ctrl); return; }
   if (k === "Tab") { ev.preventDefault(); G.subIdx = (G.subIdx || 0) + 1; G.cardSig = ""; selSound(); return; }
+  // Q: every unit of the selected kinds on the screen, as a double-click or Ctrl+click on a unit does (owner's note
+  // 116: from all over the map it pulled in far-off guards and workers); Shift+Q: from the whole map
   if ((k === "q" || k === "Q") && !ctrl) {
-    const kinds = new Set(mySelected().map(famKind));
-    if (kinds.size) { setSel([...G.ents.values()].filter((e) => e.owner === G.me && kinds.has(famKind(e)) && !(e.fl & 16)).map((e) => e.id)); return; }
+    const kinds = new Set(mySelected().map(famKind)), all = ev.shiftKey;
+    if (kinds.size) { setSel([...G.ents.values()].filter((e) => e.owner === G.me && kinds.has(famKind(e)) && !(e.fl & 16) && (all || onScreen(e))).map((e) => e.id)); return; }
   }
   if ((k === "z" || k === "Z") && !ctrl) { setSel(myArmy().map((e) => e.id)); return; }
+  // view3d: the view's own direction and tilt again (Shift+Space, in reach of the left hand; Alt+Backspace as before)
+  if ((k === "Backspace" && ev.altKey) || (k === " " && ev.shiftKey)) { ev.preventDefault(); if (V3B.on && V3B.mod.resetTurn) V3B.mod.resetTurn(); return; }
   if (k === " " || k === "Backspace") {
     ev.preventDefault();
     // Space jumps to the latest attack alert (again: the one before), Backspace (or Space with none) to your halls
@@ -2051,7 +2420,11 @@ addEventListener("keydown", (ev) => {
       showMsg("Added to group " + d + ".", "good");
       return;
     }
-    const ids = (G.groups[d] || []).filter((id) => G.ents.has(id));
+    // (a member aboard a transport stays in the group, and is selected with it again once it is set down; while
+    // it rides, recalling the group neither selects it nor centres on it. A group wholly aboard selects nothing)
+    const all = (G.groups[d] || []).filter((id) => G.ents.has(id));
+    const ids = all.filter((id) => !carried(G.ents.get(id)));
+    if (all.length && !ids.length) { setSel([]); showMsg("Group " + d + " is aboard a transport.", ""); return; }
     if (ids.length) {
       const now = performance.now();
       if (G.lastGroup.d === d && now - G.lastGroup.t < 400) {
@@ -2071,13 +2444,21 @@ function setGroup(d) {
 addEventListener("keyup", (ev) => {
   if (!G) return;
   G.keys[ev.key] = false;
+  if (ev.key === "Alt") ev.preventDefault();          // (else the browser's menu bar opens on letting go of Alt)
   // some hosts swallow the Ctrl+digit keydown but still deliver the keyup
   const dm = /^Digit([0-9])$/.exec(ev.code);
   if (dm && (ev.ctrlKey || ev.metaKey) && !(G.lastDigitDown && G.lastDigitDown.code === ev.code && performance.now() - G.lastDigitDown.t < 1500)) setGroup(+dm[1]);
-  // releasing shift ends a chain of queued building placements
-  if (ev.key === "Shift" && G.mode && G.mode.type === "build" && G.mode.placed) { G.mode = null; G.menu = "main"; }
+  if (ev.key === "Shift") endShiftMode();
 });
-addEventListener("blur", () => { if (G) G.keys = {}; });
+// Releasing Shift ends a chain of Shift-clicked orders (placements, attack-moves, patrols, area abilities): the armed
+// command stays armed only while Shift is held. The orders already queued stay in the units' queues.
+function endShiftMode() {
+  const m = G && G.mode;
+  if (!m || !(m.shifted || m.placed)) return;
+  G.mode = null;
+  if (m.type === "build") G.menu = "main";
+}
+addEventListener("blur", () => { if (G) { endShiftMode(); G.keys = {}; if (G.turn) { G.turn = null; turnCursor(false); } } });
 
 function idleWorkers() { return [...G.ents.values()].filter((e) => e.owner === G.me && isWorker(e) && !(e.fl & (1 | 16 | 64 | 4 | 8))); }
 function myArmy() { return [...G.ents.values()].filter((e) => e.owner === G.me && !e.isBld && !isWorker(e) && !(e.fl & 16)); }
@@ -2088,6 +2469,9 @@ function selectIdleEngineer(all) {
   const e = idle[G.idleIdx++ % idle.length];
   setSel([e.id]); centerOn(e.x, e.y);
 }
+// The pictures R.icon gives changed (the 3D view's pictures loaded, or the view switched: kindpics.js): draw every
+// panel that shows one again
+if (window.KPIC) KPIC.onChange = () => { if (G) { G.cardSig = ""; G.panelSig = ""; } for (const id of ["quick", "groups"]) if ($(id)) $(id).dataset.sig = ""; for (const c of document.querySelectorAll("#quick canvas")) c.dataset.k = ""; };
 // the idle-worker and army buttons over the minimap, with their counts (the idle one glows while anyone idles)
 function renderQuick() {
   const idle = idleWorkers().length, army = myArmy().length;
@@ -2108,37 +2492,66 @@ $("armyBtn").onclick = () => { if (G) setSel(myArmy().map((e) => e.id)); };
 
 // =====================================================================================
 // Cursor lock: keeps the mouse inside the game window so screen-edge scrolling works when windowed.
-// While locked the OS cursor is hidden; we move a drawn cursor with the raw mouse deltas and
+// While locked the OS cursor is hidden; we move a drawn cursor with the mouse deltas and
 // re-dispatch every mouse event to whatever element sits under that drawn cursor.
 // =====================================================================================
 const LOCK = (() => {
-  let pref = true, locked = false, x = 0, y = 0, hoverEl = null, downEl = null;      // (on unless turned off)
-  try { pref = localStorage.getItem("ba_lock") !== "0"; } catch (e) { }
+  // (off unless turned on: while locked the pointer is #vcursor, drawn by the page, and a page can only show it with
+  // its next frame; unlocked it is the system's own cursor (CURSORS), which waits for nothing. Full screen keeps the
+  // pointer on the screen's edges for scrolling anyway, and a pointer leaving a window still scrolls that way: m.out.
+  // The owner plays with the lock on, for edge scrolling, and "cursor is slow when it's kept in game" (Dec 2026): in a
+  // big battle a frame took 20-45 ms and the drawn cursor was shown at the end of it. So everything on the way from the mouse to the drawn cursor is kept off that path: the move handler places it
+  // and tells the game where it is, nothing more; what is under it is looked up once a frame; and while frames are
+  // long the frame's work waits until the cursor has been painted (PACE below).)
+  let pref = false, locked = false, x = 0, y = 0, hoverEl = null, downEl = null, lastEl = null, faked = false;
+  // the drawn cursor's own speed: its travel per count of mouse movement, times this. The browser's movement under a
+  // lock should be the desktop's own (as far as is known, Firefox on X11 re-centres the real pointer and reports how
+  // far it got, and on Wayland passes on the compositor's accelerated motion; unadjustedMovement, the raw kind, is
+  // never asked for), so 1 should match the desktop's pointer. Not measured: a headless browser cannot lock a pointer.
+  // The setting is for where it does not match
+  let speed = 1, fx = 0, fy = 0;
+  // (30 Dec) until then the new menu saved this option as on for everyone who opened it, whatever they had chosen, so
+  // a stored "1" says nothing about the player's wish: it is put back to off once (ba_lock_v2 marks that it was done;
+  // the menu does the same, whichever page opens first), and only a choice made after that counts
+  try { if (localStorage.getItem("ba_lock_v2") !== "1") { localStorage.setItem("ba_lock", "0"); localStorage.setItem("ba_lock_v2", "1"); } } catch (e) { }
+  try { pref = localStorage.getItem("ba_lock") === "1"; } catch (e) { }
+  try { const v = parseFloat(localStorage.getItem("ba_lock_speed")); if (v >= 0.4 && v <= 3) speed = v; } catch (e) { }
   const cur = $("vcursor");
   function request(cx, cy) {
     if (!pref || locked || !canvas.requestPointerLock) return;
-    x = cx; y = cy;
+    x = fx = cx; y = fy = cy;
     try {
       const p = canvas.requestPointerLock();
       if (p && p.catch) p.catch(() => { });
     } catch (e) { }
   }
-  function release() { if (document.pointerLockElement) document.exitPointerLock(); }
+  // (the dev tools' pretended lock ends a moment later, as a real one does: the click that opened a menu is still ours)
+  function release() { if (faked) setTimeout(() => { if (faked) setLocked(false); }, 0); if (document.pointerLockElement) document.exitPointerLock(); }
   function setPref(v) {
     pref = v;
     try { localStorage.setItem("ba_lock", v ? "1" : "0"); } catch (e) { }
     if (!v) release();
   }
-  let warned = false;
+  function setSpeed(v) {
+    speed = Math.max(0.4, Math.min(3, +v || 1));
+    try { localStorage.setItem("ba_lock_speed", String(speed)); } catch (e) { }
+  }
+  let warned = false, told = false;
   document.addEventListener("pointerlockerror", () => {
     if (G && !warned) { warned = true; showMsg("This browser won't lock the cursor here. Use Menu → Fullscreen to keep it on screen.", ""); }
   });
-  document.addEventListener("pointerlockchange", () => {
-    locked = document.pointerLockElement === canvas;
+  function setLocked(on) {
+    locked = on; faked = false;
     cur.classList.toggle("hidden", !locked);
-    if (locked) place();
+    if (locked) { fx = x; fy = y; lastEl = null; place(); }
+    // (said once: the setting may have been saved long ago, or by the menu's old default, and it changes how the
+    // pointer feels)
+    if (locked && G && !told) { told = true; showMsg("The pointer is kept inside the game window and drawn by the game. Menu → Settings turns that off.", ""); }
     else if (hoverEl) { if (hoverEl.onmouseleave) hoverEl.onmouseleave(); hoverEl = null; }
-  });
+  }
+  document.addEventListener("pointerlockchange", () => setLocked(document.pointerLockElement === canvas));
+  // (whole pixels: the cursor's art stays crisp; the position itself keeps its fractions, so a slow hand at a speed
+  // below 1 still gets there)
   function place() { cur.style.transform = `translate(${x}px, ${y}px)`; }
   let moveQueued = false;
   function under() {
@@ -2163,22 +2576,29 @@ const LOCK = (() => {
   // cursor position. Calling our handlers ourselves works the same in every browser, unlike re-dispatching events.
   for (const type of ["mousemove", "mousedown", "mouseup", "wheel", "contextmenu", "click", "auxclick", "dblclick"]) {
     addEventListener(type, (ev) => {
-      if (!locked || !ev.isTrusted) return;
+      if (!locked || !(ev.isTrusted || (faked && type === "mousemove"))) return;
       ev.stopImmediatePropagation();
       ev.preventDefault();
+      if (type === "mousemove" && G && G.turn && G.turn.moved) { PTR.moved(ev); turnMove(ev.movementX, ev.movementY); return; }   // view3d: (turning)
       if (type === "mousemove") {
-        x = Math.max(0, Math.min(innerWidth - 1, x + ev.movementX));
-        y = Math.max(0, Math.min(innerHeight - 1, y + ev.movementY));
+        fx = Math.max(0, Math.min(innerWidth - 1, fx + ev.movementX * speed));
+        fy = Math.max(0, Math.min(innerHeight - 1, fy + ev.movementY * speed));
+        x = Math.round(fx); y = Math.round(fy);
         place();
-        // fast mice send hundreds of moves a second: look up what's under the cursor once per frame
-        if (!moveQueued) { moveQueued = true; requestAnimationFrame(() => { moveQueued = false; if (!locked) return; const el = under(); hover(el); onMouseMove(fake(ev, el)); }); }
+        PTR.moved(ev);
+        // the game hears where the pointer is at once (the frame that follows reads it: the hover ring, the selection
+        // box, edge and drag scrolling; it used to hear a frame later, from the callback below). What element is under
+        // the cursor changes only as it crosses the interface's edges: looked up once a frame, the last one stands in
+        onMouseMove(fake(ev, lastEl || canvas));
+        // (a turn of the view has just begun: the cursor goes back to where the drag started and waits there)
+        if (G && G.turn && G.turn.moved) { x = fx = G.turn.x; y = fy = G.turn.y; place(); }
+        if (!moveQueued) { moveQueued = true; requestAnimationFrame(() => { moveQueued = false; if (!locked) return; const el = lastEl = under(); hover(el); if (G) G.mouse.canvas = el === canvas; }); }
         return;
       }
-      const el = under();
+      const el = lastEl = under();
       const f = fake(ev, el);
       hover(el);
-      if (type === "mousemove") onMouseMove(f);
-      else if (type === "mousedown") {
+      if (type === "mousedown") {
         downEl = el;
         if (el === canvas) onCanvasDown(f);
         else if (el === mm) onMinimapDown(f);
@@ -2194,17 +2614,228 @@ const LOCK = (() => {
       else if (type === "contextmenu") { const g = el.closest && el.closest(".grp, .cbtn"); if (g && g.oncontextmenu) g.oncontextmenu(f); }
     }, { capture: true, passive: false });
   }
-  return { request, release, setPref, get pref() { return pref; }, get locked() { return locked; },
-    setTarget(t) { cur.classList.toggle("target", t === "attack"); cur.classList.toggle("tmove", t === "move"); cur.classList.toggle("tability", t === "ability"); } };
+  return { request, release, setPref, setSpeed, get pref() { return pref; }, get locked() { return locked; }, get speed() { return speed; },
+    // for the dev tools only (a headless browser's page never has the focus a real lock needs): the locked mode with no
+    // lock under it, so the browser's own mouse events, and a tool's made-up ones, drive the drawn cursor as a locked
+    // pointer's would
+    dev(on, cx, cy) { if (on) { x = cx ?? x; y = cy ?? y; } faked = false; setLocked(!!on); faked = !!on; },
+    setTarget(t) { if (!locked) return; cur.classList.toggle("target", t === "attack"); cur.classList.toggle("tmove", t === "move" || t === "patrol" || t === "rally" || t === "gather" || t === "repair"); cur.classList.toggle("tability", t === "ability"); } };
 })();
+
+// =====================================================================================
+// The pointer's timing: what the frame loop does for the drawn cursor (PACE), and the readout (PTR, ?cursorinfo)
+// =====================================================================================
+// A page shows what it draws once per frame, in this order: mouse moves are handed over, the frame callback runs, and
+// then the page is painted. The game's frame is that callback, so the drawn cursor (LOCK) was painted only after the
+// frame's work: 20-45 ms late in a big battle, measured, on top of the frame it had waited for. While the pointer is
+// locked and frames are long, the frame's work is therefore put off until just after the paint (a message to
+// ourselves): the cursor goes to the screen with the position it had a millisecond ago, then the world is drawn, and
+// that picture is shown with the next paint, which is when the long frame would have shown it anyway (the paint
+// follows the work at once: the display's tick it missed is still waiting). Frames shorter than the display's own
+// interval are left in the callback, where they reach the screen a tick sooner. Nothing changes while the pointer is
+// the system's own: that one never waits for the page.
+const PACE = (() => {
+  const ch = new MessageChannel();
+  let job = null, half = null, cost = 0, costA = 0, costB = 0, late = false, aT = 0, lastT = 0, iv = 1000 / 60, ivWin = Infinity, ivT = 0, wholeT = 0;
+  const ease = (v, x) => v + (x - v) * 0.1;
+  // the cost of a whole frame, done in one go: whether frames are long is judged by these only (a frame's parts
+  // done apart cost a little more each, the scene's buffers waiting on the picture just shown, and counting them
+  // kept a 13 ms frame split for good once it had begun). While frames are split, one in two seconds is done whole.
+  function settle(a, z) {
+    cost = ease(cost, z - a); wholeT = z;
+    // (on above 15 ms, a frame that misses a 60 Hz tick; off again below 12, so it does not flap about the mark)
+    late = late ? cost > 12 : cost > 15;
+  }
+  // the whole frame at once (in the frame callback, or in one task after the paint); its two parts timed apart
+  function run(now, inTask) {
+    const a = performance.now();
+    const h = frameWork(now, true), m = performance.now();
+    if (h) frameShow(h[0], h[1]);
+    const z = performance.now();
+    if (h) { costA = ease(costA, m - a); costB = ease(costB, z - m); }
+    settle(a, z);
+    PTR.frame(a, z, inTask);
+  }
+  // Whether to split this frame (and so paint the pointer twice in it). Not by default: measured in a 200-unit fight
+  // with the pointer kept inside (headless Firefox, four sizes and qualities), every split frame cost the world far
+  // more than the paint between: each part waits for the next display tick, and the parts run slower apart (the scene's
+  // buffers wait on the picture just shown). At 2560x1440 High the pointer moved 40 times a second instead of 29, but
+  // the world was drawn 19 times instead of 29; at 1280x720 High 58 and 30 instead of 48 and 48. So by default the drawn
+  // pointer moves at the world's own steady rate, painted fresh (under 2 ms old: the work comes after the paint).
+  // ?cursorsplit=1 splits every long frame, ?cursorsplit=auto only where the display's ticks say the split is free.
+  function wantSplit() {
+    if (!PACE.split || !V3B.on || !V3B.mod.frameA || !costA || !costB) return false;
+    if (PACE.split === 1) return true;
+    if (performance.now() - wholeT > 2000) return false;
+    // (each part starts just after a paint, a millisecond or two into a display tick)
+    const n = (x) => Math.ceil((x + 2) / iv - 0.05), extra = (n(costA) + n(costB) - n(costA + costB)) * iv;
+    return extra <= 0.2 * (costA + costB);
+  }
+  ch.port1.onmessage = () => {
+    const j = job; job = null;
+    if (!j || !G) { half = null; return; }
+    if (j.part === "all") { run(j.now, true); return; }
+    if (j.part === "A") {
+      aT = performance.now();
+      half = frameWork(j.now, true);
+      const m = performance.now();
+      if (half) costA = ease(costA, m - aT);
+      else { settle(aT, m); PTR.frame(aT, m, true); }       // (no 3D view: the frame was whole)
+      return;
+    }
+    const h = half; half = null;
+    if (!h) return;
+    const b = performance.now();
+    frameShow(h[0], h[1]);
+    const z = performance.now();
+    costB = ease(costB, z - b);
+    PTR.frame(aT, z, true);
+  };
+  return {
+    // one tick of the frame loop: true if the work was put off (or is still waiting from a tick before)
+    tick(now) {
+      // the display's own interval: the shortest gap between two ticks in the last few seconds (kept while every gap
+      // is long: a slow stretch says nothing about the screen)
+      if (lastT) { const g = now - lastT; if (g > 3) ivWin = Math.min(ivWin, g); }
+      lastT = now;
+      if (now - ivT > 4000) { if (ivWin < 25) iv = ivWin; ivWin = Infinity; ivT = now; }
+      if (job) { PTR.painted(); return true; }
+      if (half) { job = { part: "B" }; ch.port2.postMessage(0); PTR.painted(); return true; }   // the second part, after this paint
+      if (!(late && LOCK.locked) || PACE.off) { run(now, false); return false; }
+      job = { now, part: wantSplit() ? "A" : "all" }; ch.port2.postMessage(0); PTR.painted();
+      return true;
+    },
+    off: /[?&]cursorfirst=0\b/.test(location.search),         // (for comparing the two orders: dev tools)
+    split: (() => { const m = /[?&]cursorsplit=(1|auto)\b/.exec(location.search); return m ? (m[1] === "1" ? 1 : "auto") : 0; })(),
+    get deferred() { return late && LOCK.locked && !PACE.off; }, get cost() { return cost; },
+    get splitting() { return late && LOCK.locked && !PACE.off && wantSplit(); },
+    get parts() { return [Math.round(costA), Math.round(costB), +iv.toFixed(1)]; },
+  };
+})();
+// The readout (?cursorinfo on the game page's address, or Menu → Settings → Pointer readout; kept for the next visit):
+// a few lines in the top left corner, in plain words, for a player to read back when the pointer feels wrong: which
+// pointer is in force, frames, mouse moves, how long a move waits before the page can show anything for it, and how
+// long an order waits. Its numbers are gathered whether it shows or not (a handful of additions per frame).
+const PTR = (() => {
+  let on = false, el = null, lastShow = 0, pend = 0, lastStart = 0;
+  try { on = localStorage.getItem("ba_cursorinfo") === "1"; } catch (e) { }
+  { const m = /[?&]cursorinfo(?:=([01]))?\b/.exec(location.search); if (m) { on = m[1] !== "0"; try { localStorage.setItem("ba_cursorinfo", on ? "1" : "0"); } catch (e) { } } }
+  const W = 5000;                                   // the readout looks back this far (ms)
+  const gaps = [], waits = [], moves = [];          // [time, value] pairs, flat; moves: times
+  const trim = (a, t, n) => { let i = 0; while (i < a.length && a[i] < t - W) i += n; if (i) a.splice(0, i); };
+  function wait(t) { if (pend) { waits.push(t, t - pend); pend = 0; } }
+  function show(t) {
+    if (!el) { el = document.createElement("div"); el.id = "ptrInfo"; $("game").appendChild(el); }
+    trim(gaps, t, 2); trim(waits, t, 2); trim(moves, t, 1);
+    const span = Math.min(W, t - (gaps[0] ?? t)) || 1;
+    let worst = 0; for (let i = 1; i < gaps.length; i += 2) worst = Math.max(worst, gaps[i]);
+    let ws = 0, wm = 0; for (let i = 1; i < waits.length; i += 2) { ws += waits[i]; wm = Math.max(wm, waits[i]); }
+    const wn = waits.length / 2, ld = G.ld, hz = G.hz || 30, online = ld ? Math.round((ld[0] + ld[1]) * 1000 / hz) : 0;
+    const full = !!document.fullscreenElement;
+    const mode = LOCK.locked ? `drawn by the game (kept inside, speed ${LOCK.speed.toFixed(2)})${PACE.deferred ? (PACE.splitting ? ", painted before and halfway through the frame" : ", painted before the frame") : ""}`
+      : LOCK.pref ? "the system's (kept inside is ON: starts with your next click on the battlefield)" : "the system's own";
+    el.textContent = `Pointer: ${mode}\n`
+      + `Keep cursor inside: ${LOCK.pref ? "on" : "off"} · locked now: ${LOCK.locked ? "yes" : "no"} · full screen: ${full ? "yes" : "no"} · window ${innerWidth}x${innerHeight}\n`
+      + `Frames: ${Math.round(gaps.length / 2 / span * 1000)} a second, the longest wait between two in 5 s: ${Math.round(worst)} ms (a frame's work: ${Math.round(PACE.cost)} ms)\n`
+      + `Mouse: ${Math.round(moves.length / span * 1000)} moves a second · ${LOCK.locked ? "the drawn pointer" : "what the game draws for a move (ring, box)"} waits ${wn ? Math.round(ws / wn) : "?"} ms (at worst ${Math.round(wm)}) for the page, then for the screen\n`
+      + `Orders: ${online ? "" : "units set off at the click (drawn a step ahead), "}the game's own answer seen about ${Math.round(1500 / hz + online + (G.lead || 0) + (gaps.length ? span / gaps.length : 0))} ms after the click (${online ? `online delay ${online}, ` : ""}the picture runs ${G.lead || 0} ms behind the game)`;
+  }
+  return {
+    get on() { return on; },
+    set(v) { on = !!v; try { localStorage.setItem("ba_cursorinfo", on ? "1" : "0"); } catch (e) { } if (el) el.classList.toggle("hidden", !on); },
+    // a real mouse move (from onMouseMove, or from LOCK while it holds the pointer)
+    moved(ev) { const t = performance.now(); moves.push(t); if (!pend) pend = Math.min(t, ev.timeStamp || t); if (moves.length > 6000) moves.splice(0, 3000); },
+    // the page is about to be painted with the pointer's news but without this frame's work (PACE)
+    painted() { wait(performance.now()); },
+    // a frame's work, from a to z; inTask: done after the paint, so the moves waited only for the paint
+    frame(a, z, inTask) {
+      if (lastStart) gaps.push(a, a - lastStart);
+      lastStart = a;
+      if (!inTask) wait(z);
+      if (gaps.length > 4000) gaps.splice(0, 2000);
+      if (waits.length > 4000) waits.splice(0, 2000);
+      if (on && G && z - lastShow > 500) { lastShow = z; show(z); }
+    },
+  };
+})();
+
+// =====================================================================================
+// Cursors. The pointer over the battlefield is the operating system's own (a hardware cursor): it moves with the
+// mouse at once, whatever the page is doing. A cursor drawn by the page (the locked mode's #vcursor, or anything on a
+// canvas) can only move when the page draws a frame, a frame or two behind the hand, and more while a frame is long:
+// "the cursor lags behind the motion" (owner, Dec 2026). So the game's cursor art is handed to the browser as CSS
+// cursors, made here once from the same shapes, each at 1x and 2x (image-set: sharp on high-density screens), at most
+// 32 CSS px (larger ones are refused or drawn in software by some browsers). frameScreen picks the state each frame.
+// =====================================================================================
+const CURSORS = (() => {
+  // [size, hotspot x, y, svg body (drawn in a size x size box)]
+  const ARROW = (fill, extra = "") => [26, 2, 2, `<path d='M2 2 L2 21 L7 16 L11 24 L14.5 22.5 L10.5 14.5 L18 14.5 Z' fill='${fill}' stroke='#241608' stroke-width='1.6' stroke-linejoin='round'/><path d='M4 5.5 L4 16 L7 13' fill='none' stroke='#fff6' stroke-width='1'/>${extra}`];
+  const RETICLE = (c) => `<circle cx='15' cy='15' r='9' fill='none' stroke='#241608' stroke-width='4'/><circle cx='15' cy='15' r='9' fill='none' stroke='${c}' stroke-width='2'/><path d='M15 1v8M15 21v8M1 15h8M21 15h8' stroke='#241608' stroke-width='4'/><path d='M15 2v7M15 21v7M2 15h7M21 15h7' stroke='${c}' stroke-width='2'/>`;
+  const MOVE = (c, k) => `<path d='M15 3l4 6h-8zM15 27l4-6h-8zM3 15l6 4v-8zM27 15l-6 4v-8z' fill='${c}' stroke='${k}' stroke-width='1.5' stroke-linejoin='round'/><circle cx='15' cy='15' r='2.2' fill='${c}' stroke='${k}'/>`;
+  const ART = {
+    arrow: ARROW("#ecd08a"),                                                                      // the game's own arrow
+    select: ARROW("#fff3c8"),                                // over something to select
+    foe: ARROW("#ff9a80"),                                                                        // over an enemy, nothing to send
+    attack: [30, 15, 15, RETICLE("#ff6a4a")],                                                     // attack, attack-move, snipe, fire at ground
+    move: [30, 15, 15, MOVE("#7dff6a", "#142a0a")],                                               // move, unload
+    patrol: [30, 15, 15, `<path d='M6.5 12a9 9 0 0 1 16-4' fill='none' stroke='#142a0a' stroke-width='4.5'/><path d='M6.5 12a9 9 0 0 1 16-4' fill='none' stroke='#7dff6a' stroke-width='2.2'/><path d='M23.5 18a9 9 0 0 1-16 4' fill='none' stroke='#142a0a' stroke-width='4.5'/><path d='M23.5 18a9 9 0 0 1-16 4' fill='none' stroke='#7dff6a' stroke-width='2.2'/><path d='M25 3l-1 8-7-3zM5 27l1-8 7 3z' fill='#7dff6a' stroke='#142a0a' stroke-width='1.2' stroke-linejoin='round'/><circle cx='15' cy='15' r='2' fill='#7dff6a' stroke='#142a0a'/>`],
+    rally: [28, 6, 26, `<path d='M6 26V3' stroke='#241608' stroke-width='3.6' stroke-linecap='round'/><path d='M6 26V3' stroke='#d8c8a0' stroke-width='1.6' stroke-linecap='round'/><path d='M7 4q6-2 12 1t8 0v9q-3 2-8-1t-12 1z' fill='#ecd08a' stroke='#241608' stroke-width='1.4' stroke-linejoin='round'/>`],
+    gather: [30, 15, 15, MOVE("#5ff3e0", "#0b2422")],                                             // send workers to coal or aether
+    repair: [30, 15, 15, `<circle cx='15' cy='15' r='10' fill='none' stroke='#241608' stroke-width='4'/><circle cx='15' cy='15' r='10' fill='none' stroke='#ecd08a' stroke-width='2'/><path d='M10 20l7-7M16.5 9.5a3.5 3.5 0 1 0 4 4l-2-.5-1.5-1.5z' fill='#ecd08a' stroke='#241608' stroke-width='1.2' stroke-linejoin='round' stroke-linecap='round'/>`],
+    ability: [30, 15, 15, `<circle cx='15' cy='15' r='10' fill='none' stroke='#101c30' stroke-width='4'/><circle cx='15' cy='15' r='10' fill='none' stroke='#90c8ff' stroke-width='2' stroke-dasharray='4 2.3'/><circle cx='15' cy='15' r='3' fill='#d8ecff' stroke='#101c30'/>`],
+    build: ARROW("#ecd08a", "<rect x='15' y='16' width='9' height='9' rx='1' fill='#8fe07a' stroke='#142a0a' stroke-width='1.4'/>"),   // placing: the ghost says where
+    nobuild: ARROW("#ecd08a", "<path d='M16 17l7 7M23 17l-7 7' stroke='#241608' stroke-width='4' stroke-linecap='round'/><path d='M16 17l7 7M23 17l-7 7' stroke='#ff6a4a' stroke-width='2' stroke-linecap='round'/>"),
+  };
+  // what the browser shows if it cannot use an image (an old browser, a refused image)
+  const SYS = { arrow: "default", select: "pointer", foe: "default", attack: "crosshair", move: "crosshair", patrol: "crosshair", rally: "crosshair", gather: "crosshair", repair: "crosshair", ability: "crosshair", build: "default", nobuild: "not-allowed" };
+  const url = (n, k) => { const [S, , , body] = ART[n]; return `url("data:image/svg+xml,${encodeURIComponent(`<svg xmlns='http://www.w3.org/2000/svg' width='${S * k}' height='${S * k}' viewBox='0 0 ${S} ${S}'>${body}</svg>`)}")`; };
+  let css = "";
+  for (const n of Object.keys(ART)) {
+    const [, hx, hy] = ART[n], at = `${hx} ${hy}, ${SYS[n]}`;
+    // (three spellings, the last one a browser understands wins: a plain image, then Chromium's and the standard
+    // image-set, whose 2x image is the same shape drawn at twice the pixels)
+    css += `#view.c-${n}, #view.c-${n}:active { cursor: ${url(n, 1)} ${at}; cursor: -webkit-image-set(${url(n, 1)} 1x, ${url(n, 2)} 2x) ${at}; cursor: image-set(${url(n, 1)} 1x, ${url(n, 2)} 2x) ${at}; }\n`;
+  }
+  // panning with the middle button, and the camera's turn (Alt + drag): the system's own hands
+  css += "#view.c-pan { cursor: grabbing; }\n";
+  const st = document.createElement("style"); st.id = "ba-cursors"; st.textContent = css; document.head.appendChild(st);
+  return { states: Object.keys(ART).concat(["pan"]) };
+})();
+// The cursor for this frame: an order being aimed (G.mode), a building being placed, a pan, else what the mouse is
+// over and what a right-click there would do with the selection (smartCommand)
+function cursorState() {
+  if (G.pan) return "pan";
+  const md = G.mode;
+  if (md && md.type === "build") { const pl = G.mouse.canvas && typeof placementOrigin === "function" ? placementOrigin(md.kind, ...toWorld(G.mouse.x, G.mouse.y)) : null; return pl && !canPlace(md.kind, pl[0], pl[1]) ? "nobuild" : "build"; }
+  const tc = md && md.type === "target" ? md.cmd : null;
+  if (tc === "amove" || tc === "snipe" || tc === "ground") return "attack";
+  if (tc === "move" || tc === "unload") return "move";
+  if (tc === "patrol") return "patrol";
+  if (tc === "rally") return "rally";
+  if (tc === "gather") return "gather";
+  if (tc === "repair") return "repair";
+  if (tc) return "ability";
+  const h = G.hover;
+  if (!h) return "arrow";
+  const sel = mySelected(), units = sel.filter((e) => !e.isBld);
+  if (!h.isRes && h.owner >= 0 && !isAlly(h.owner)) return units.length ? "attack" : "foe";
+  if (units.some(isWorker)) {
+    if (h.isRes || (h.kind === "pump" && h.owner === G.me)) return "gather";
+    if (h.owner === G.me && needsRepair(h) && units.some((e) => e.kind === "engineer") && h !== units[0]) return "repair";
+  }
+  return "select";
+}
 
 // minimap
 mm.addEventListener("contextmenu", (e) => e.preventDefault());
 function onMinimapDown(ev) {
   if (!G) return;
   const [wx, wy] = mmWorld(ev);
+  // [qa7] a right-click on the minimap while a building is being placed cancels the placement, as on the ground; it
+  // used to fall through to smartCommand and send the selected worker walking there instead
+  if (ev.button === 2 && G.mode && G.mode.type === "build") { G.mode = null; return; }
   if (ev.button === 2) { if (G.mode && G.mode.type === "target") { targetCommand(G.mode.cmd, wx, wy, null, ev.shiftKey); G.mode = null; } else smartCommand(wx, wy, null, ev.shiftKey); return; }
-  if (ev.button === 0 && G.mode && G.mode.type === "target") { targetCommand(G.mode.cmd, wx, wy, null, ev.shiftKey); if (!ev.shiftKey) G.mode = null; return; }
+  if (ev.button === 0 && G.mode && G.mode.type === "target") { targetCommand(G.mode.cmd, wx, wy, null, ev.shiftKey); if (!ev.shiftKey) G.mode = null; else if (G.mode) G.mode.shifted = true; return; }
   mmDrag = true; centerOn(wx, wy);
 }
 mm.addEventListener("mousedown", onMinimapDown);
@@ -2267,20 +2898,20 @@ function bossUnitButtons(slots, act, ad) {
   if (ad.flight) {
     const landed = act.every((e) => e.fl & (1 << 23)), busy = act.some((e) => e.ab && e.ab.flight);
     slots[7] = { kind: landed ? "takeoffCmd" : "landCmd", icon: R.icon(landed ? "takeoffCmd" : "landCmd"), hotkey: ad.flight.hotkey, name: landed ? "Take Off" : "Land", act: "flight", locked: busy, busy,
-      desc: landed ? `Take to the air (${ad.flight.time}s): fire at ground and air targets, flight with momentum, and allies within ${ad.aura.radius} tiles attack ${ad.aura.cdPct}% faster.`
+      desc: landed ? `Take to the air (${ad.flight.time}s): fire at ground and air targets, faster flight, and allies within ${ad.aura.radius} tiles attack ${ad.aura.cdPct}% faster.`
         : `Settle on the ground (${ad.flight.time}s): armour ${ad.landed.armor}, a far stronger fire breath against ground targets (range ${ad.landed.range}, wide splash) and Roar. It can't hit aircraft there.` };
   }
   if (ad.roar) {
     const landed = act.some((e) => (e.fl & (1 << 23)) && !(e.ab && e.ab.flight));
     slots[8] = { kind: "roarCmd", icon: R.icon("roarCmd"), hotkey: ad.roar.hotkey, name: "Roar", act: "roar", cd: abilCd(act, "roar"),
       desc: `Landed only. Every enemy within ${ad.roar.radius} tiles deals ${Math.round((1 - ad.roar.mult) * 100)}% less damage for ${ad.roar.duration}s.`,
-      locked: !landed || !act.some((e) => !(e.ab && e.ab.roar && e.ab.roar[0] > 0)) };
+      landed, locked: !landed || !act.some((e) => !(e.ab && e.ab.roar && e.ab.roar[0] > 0)) };
   }
   if (ad.inferno) {
     // shown only while airborne (not landed, not in a landing / take-off transition)
     const inf = ad.inferno, flying = act.filter((e) => !(e.fl & (1 << 23)) && !(e.ab && e.ab.flight));
     if (flying.length) slots[9] = { kind: "infernoCmd", icon: R.icon("infernoCmd"), hotkey: inf.hotkey, name: "Inferno Sweep", act: "target", cmd: "inferno", cd: abilCd(flying, "inferno"),
-      desc: `In the air only. The Dragon swoops up to ${inf.length} tiles toward the spot, setting the ground ablaze: the fire burns enemy ground units for ${inf.duration}s (${inf.dps} damage a second). ${inf.cooldown}s cooldown.`,
+      desc: `In the air only. The Dragon swoops up to ${inf.length} tiles toward the spot, setting the ground ablaze: the fire burns every ground unit in it, yours and your allies' as well as the enemy's, for ${inf.duration}s (${inf.dps} damage a second). ${inf.cooldown}s cooldown.`,
       locked: !flying.some((e) => !(e.ab && e.ab.inferno && e.ab.inferno[0] > 0)) };
   }
   if (ad.overdrive) {
@@ -2466,7 +3097,7 @@ function bossEvent(ev) {
     // clouds lie along that line (data inferno.spacing apart, inferno.radius across, inferno.duration long), so the
     // client lays the same patches from the event, each catching light as the streak passes over it
     const [, id, x1, y1, x2, y2] = ev, sp = (D.units.dragon && D.units.dragon.inferno) || {};
-    const len = Math.hypot(x2 - x1, y2 - y1), sweep = 650, now = performance.now();
+    const len = Math.hypot(x2 - x1, y2 - y1), sweep = sp.speed ? len / (sp.speed * T) * 1000 : 650, now = performance.now();   // (the streak keeps pace with the Dragon: data inferno.speed)
     const e = G.ents.get(id); if (e) e.fireT = now;
     G.decals.push({ kind: "inferno", x: (x1 + x2) / 2, y: (y1 + y2) / 2, span: len / 2, x1, y1, x2, y2, t: now, life: sweep + 1100, sweep });
     const n = Math.max(1, Math.round(len / ((sp.spacing || 1.2) * T)) + 1), dur = (sp.duration || 5) * 1000;
@@ -2578,11 +3209,11 @@ function currentButtons() {
       slots[14] = { kind: "back", icon: R.icon("back"), hotkey: "Escape", name: "Back", act: "back" };
       return slots;
     }
-    slots[0] = { kind: "move", icon: R.icon("move"), hotkey: "M", name: "Move", desc: "Move to a location, ignoring enemies.", act: "target", cmd: "move" };
-    slots[1] = { kind: "stop", icon: R.icon("stop"), hotkey: "S", name: "Stop", act: "stop" };
+    slots[0] = { kind: "move", icon: R.icon("move"), hotkey: "W", name: "Move", desc: "Move to a location, ignoring enemies.", act: "target", cmd: "move" };
+    slots[1] = { kind: "stop", icon: R.icon("stop"), hotkey: "S", name: "Stop", desc: "Drop every order, the queued ones too, stand still and stop shooting the current target: not for 6 seconds, unless it attacks. Other enemies that come into range are still fought.", act: "stop" };   // [qa7] it had no tooltip text
     slots[2] = { kind: "hold", icon: R.icon("hold"), hotkey: "H", name: "Hold Position", desc: "Stay put and fire only at enemies in range.", act: "hold" };
     slots[3] = { kind: "attack", icon: R.icon("attack"), hotkey: "A", name: "Attack", desc: "Attack a target, or attack-move: engage anything met on the way.", act: "target", cmd: "amove" };
-    if (units.some((e) => !isWorker(e))) slots[4] = { kind: "patrolCmd", icon: R.icon("patrolCmd"), hotkey: "P", name: "Patrol", desc: "Walk back and forth between here and the chosen spot, attacking enemies met on the way.", act: "target", cmd: "patrol" };
+    if (units.some((e) => !isWorker(e))) slots[4] = { kind: "patrolCmd", icon: R.icon("patrolCmd"), hotkey: "E", name: "Patrol", desc: "Walk back and forth between here and the chosen spot, attacking enemies met on the way.", act: "target", cmd: "patrol" };
     const act = activeUnits(units);
     const ak = activeKind(units), ad = D.units[ak] || {};
     if (hasEng && (ad.tags || []).includes("worker")) {
@@ -2593,10 +3224,10 @@ function currentButtons() {
       slots[10] = { kind: "build", icon: R.icon("build"), hotkey: "B", name: court ? "Grow" : "Build",
         desc: court ? "Choose a building. The Sprig walks there and turns into it." : "Open the construction menu.", act: "menu" };
     }
-    if (ad.groundAttack) slots[6] = { kind: "groundCmd", icon: R.icon("groundCmd"), hotkey: "G", name: "Attack Ground", desc: "Fire one shell at a spot on the ground: the nearest ready mortar in the selection takes the shot. Press again for the next mortar.", act: "target", cmd: "ground", cd: abilCd(act, "shot") };
+    if (ad.groundAttack) slots[6] = { kind: "groundCmd", icon: R.icon("groundCmd"), hotkey: "F", name: "Attack Ground", desc: "Fire one shell at a spot on the ground: the nearest ready mortar in the selection takes the shot. Press again for the next mortar.", act: "target", cmd: "ground", cd: abilCd(act, "shot") };
     if (ad.autoToggle) {
       const on = act.some((e) => !(e.fl & (1 << 22)));
-      slots[10] = { kind: "autoCmd", icon: R.icon("autoCmd"), hotkey: "O", name: on ? "Auto-Attack: On" : "Auto-Attack: Off", auto: on, act: "autoatk",
+      slots[10] = { kind: "autoCmd", icon: R.icon("autoCmd"), hotkey: "C", name: on ? "Auto-Attack: On" : "Auto-Attack: Off", auto: on, act: "autoatk",
         desc: "Toggle whether these units open fire by themselves. When off they only shoot at targets you order them to attack (attack-move still engages)." };
     }
     if (ad.stomp) slots[7] = { kind: "stompCmd", icon: R.icon("stompCmd"), hotkey: "T", name: "Stomp", act: "stomp", cd: abilCd(act, "stomp"), locked: !act.some((e) => !(e.ab && e.ab.stomp && e.ab.stomp[0] > 0)),
@@ -2608,28 +3239,28 @@ function currentButtons() {
     const castBtn = (key, slot, icon, hotkey, name, desc) => {
       const sp = ad[key]; if (!sp) return;
       const where = sp.research && Object.values(D.buildings).find((bd) => (bd.research || []).includes(sp.research));
-      const needRes = sp.research && !p.ups.includes(sp.research) ? D.upgrades[sp.research].name + " (" + (where ? where.name : "research") + ")" : null;
+      const needRes = sp.research && !p.ups.includes(sp.research) ? D.upgrades[sp.research].name + (where ? " (" + where.name + ")" : "") : null;
       slots[slot] = { kind: icon, icon: R.icon(icon), hotkey, name, desc: desc + (sp.energy ? ` Costs ${sp.energy} energy.` : ""), act: "target", cmd: key,
         cd: abilCd(act, key), needRes, locked: !!needRes, poor: !needRes && sp.energy && !energyOk(sp.energy) };
     };
-    if (ad.entangle) castBtn("entangle", 7, "entangleCmd", "E", "Entangle", `Roots every enemy ground unit within ${ad.entangle.radius} tiles for ${ad.entangle.duration}s. Range ${ad.entangle.range}.`);
+    if (ad.entangle) castBtn("entangle", 7, "entangleCmd", "R", "Entangle", `Roots every enemy ground unit within ${ad.entangle.radius} tiles for ${ad.entangle.duration}s. Range ${ad.entangle.range}.`);
     if (ad.bloomheal) castBtn("bloomheal", 5, "bloomCmd", "B", "Healing Bloom", `Grows a patch of Bloom ${ad.bloomheal.radius} tiles across that heals your units inside by ${ad.bloomheal.hps} a second for ${ad.bloomheal.duration}s. The Bloom then slowly withers. Range ${ad.bloomheal.range}.`);
-    if (ad.wispmark) castBtn("wispmark", 6, "markCmd", "W", "Wisp Mark", `Marks an enemy unit: you see everything within ${ad.wispmark.radius} tiles of it for ${ad.wispmark.duration}s. Range ${ad.wispmark.range}.`);
+    if (ad.wispmark) castBtn("wispmark", 6, "markCmd", "G", "Wisp Mark", `Marks an enemy unit: you see everything within ${ad.wispmark.radius} tiles of it for ${ad.wispmark.duration}s. Range ${ad.wispmark.range}.`);
     if (ad.thornwall) castBtn("thornwall", 8, "wallCmd", "F", "Thornwall", `Raises a ring of briars ${ad.thornwall.radius} tiles in radius that no ground unit can pass (yours too) for ${ad.thornwall.duration}s; units standing there are pushed out to the nearer side. Aircraft fly over it, nothing can attack it, and massive units (Landship, Mossback Behemoth, a landed Dragon) trample it. Range ${ad.thornwall.range}.`);
-    if (ad.lightning) { const lt = ad.lightning, np = lt.pulses || 1; castBtn("lightning", 5, "lightningCmd", "L", "Call Lightning", `After a ${lt.delay}s warning every player can see, a storm strikes everything within ${lt.radius} tiles, friend and foe, ${np > 1 ? `${np} times over ${Math.round((np - 1) * (lt.every || 0.5) * 10) / 10}s` : "once"} (${lt.dmg} damage in all; walk out to take less). Storms don't stack: a unit is struck by one storm at a time. Buildings are spared. Range ${lt.range}.`); }
+    if (ad.lightning) { const lt = ad.lightning, np = lt.pulses || 1; castBtn("lightning", 5, "lightningCmd", "C", "Call Lightning", `After a ${lt.delay}s warning every player can see, a storm strikes everything within ${lt.radius} tiles, friend and foe, ${np > 1 ? `${np} times over ${Math.round((np - 1) * (lt.every || 0.5) * 10) / 10}s` : "once"} (${lt.dmg} damage in all; walk out to take less). Storms don't stack: a unit is struck by one storm at a time. Buildings are spared. Range ${lt.range}.`); }
     if (ad.roots) castBtn("roots", 7, "rootsCmd", "R", "Grasping Roots", `Roots every enemy ground unit within ${ad.roots.radius} tiles for ${ad.roots.duration}s. With Deep Roots (Heartwood Shrine) aircraft are caught too and dragged to the ground, where anything can hit them.`);
-    if (ad.blight) castBtn("blight", 8, "blightCmd", "B", "Blight", `A poison cloud ${ad.blight.radius} tiles across eats at every enemy inside for ${ad.blight.duration}s, ignoring armour.`);
-    if (ad.mirror) slots[7] = { kind: "mirrorCmd", icon: R.icon("mirrorCmd"), hotkey: "F", name: "Mirror Step", desc: `Blink up to ${ad.mirror.range} tiles. Aimed further, into the dark or at a cliff, rock or water, it lands on the nearest open ground you can see towards the spot.`, act: "target", cmd: "mirror", cd: abilCd(act, "mirror"), locked: !act.some((e) => !(e.ab && e.ab.mirror && e.ab.mirror[0] > 0)) };
+    if (ad.blight) castBtn("blight", 8, "blightCmd", "X", "Blight", `A poison cloud ${ad.blight.radius} tiles across eats at every enemy inside for ${ad.blight.duration}s, ignoring armour.`);
+    if (ad.mirror) slots[7] = { kind: "mirrorCmd", icon: R.icon("mirrorCmd"), hotkey: "V", name: "Mirror Step", desc: `Blink up to ${ad.mirror.range} tiles. Aimed further, into the dark or at a cliff, rock or water, it lands on the nearest open ground you can see towards the spot.`, act: "target", cmd: "mirror", cd: abilCd(act, "mirror"), locked: !act.some((e) => !(e.ab && e.ab.mirror && e.ab.mirror[0] > 0)) };
     if (ad.burrow) {
       const under = act.every((e) => e.fl & (1 << 18));
       slots[7] = { kind: "burrowCmd", icon: R.icon("burrowCmd"), hotkey: "B", name: under ? "Surface" : "Burrow", desc: "Tunnel underground: invisible unless detected, slower, can't attack. The first bite after surfacing does double damage.", act: "burrow" };
     }
     if (ad.boost) slots[8] = { kind: "boostCmd", icon: R.icon("boostCmd"), hotkey: "B", name: "Afterburner", desc: `+70% speed for ${ad.boost.duration}s.`, act: "boost", cd: abilCd(act, "boost"), locked: !act.some((e) => !(e.ab && e.ab.boost && e.ab.boost[0] > 0)) };
     if (ad.veil) slots[8] = { kind: "veilCmd", icon: R.icon("veilCmd"), hotkey: "V", name: "Veil", desc: `Turns invisible for ${ad.veil.duration} seconds (${ad.veil.cooldown}s cooldown). Detectors still see it.`, act: "veil", cd: abilCd(act, "veil"), locked: !act.some((e) => !(e.ab && e.ab.veil && e.ab.veil[0] > 0)) };
-    if (ad.selfDestruct) slots[9] = { kind: "sdCmd", icon: R.icon("sdCmd"), hotkey: "D", name: "Self-Destruct", desc: `Explodes after ${ad.selfDestruct.fuse} seconds, dealing heavy damage to everything nearby, friend or foe.`, act: "selfdestruct", cd: abilCd(act, "fuse") };
+    if (ad.selfDestruct) slots[9] = { kind: "sdCmd", icon: R.icon("sdCmd"), hotkey: "X", name: "Self-Destruct", desc: `Explodes after ${ad.selfDestruct.fuse} seconds, dealing heavy damage to everything nearby, friend or foe.`, act: "selfdestruct", cd: abilCd(act, "fuse") };
     if (act.some((e) => D.units[e.kind].capacity)) {
       const load = act.reduce((a, e) => a + ((e.fl >> 9) & 15), 0);
-      slots[7] = { kind: "unload", icon: R.icon("unload"), hotkey: "U", name: "Unload", desc: "Fly to a spot and set down all passengers, one at a time. Click a passenger in the panel to drop just that one. (Load by right-clicking the dirigible with ground units, or right-clicking a unit with the dirigible.)",
+      slots[7] = { kind: "unload", icon: R.icon("unload"), hotkey: "F", name: "Unload", desc: "Fly to a spot and set down all passengers, one at a time. Click a passenger in the panel to drop just that one. (Load by right-clicking the dirigible with ground units, or right-clicking a unit with the dirigible.)",
         act: "target", cmd: "unload", locked: load === 0 };
     }
     if (act.some((e) => e.kind === "sniper")) {
@@ -2641,12 +3272,14 @@ function currentButtons() {
     }
     if (act.some((e) => D.units[e.kind].mites)) {
       const mt = D.units.balloon.mites;
-      const stored = act.reduce((a, e) => a + ((e.fl >> 18) & 7), 0), queued = act.reduce((a, e) => a + ((e.fl >> 21) & 7), 0);
-      const full = act.every((e) => !D.units[e.kind].mites || ((e.fl >> 18) & 7) + ((e.fl >> 21) & 7) >= mt.max);
+      // (Mites stored: fl bits 13-15; how many are queued: ab.mite[2])
+      const miteQ = (e) => (e.ab && e.ab.mite && e.ab.mite[2]) || 0;
+      const stored = act.reduce((a, e) => a + ((e.fl >> 13) & 7), 0), queued = act.reduce((a, e) => a + miteQ(e), 0);
+      const full = act.every((e) => !D.units[e.kind].mites || ((e.fl >> 13) & 7) + miteQ(e) >= mt.max);
       slots[7] = { kind: "miteCmd", icon: R.icon("miteCmd"), hotkey: "F", name: "Assemble Clockwork Mite", cost: mt.cost,
         desc: `Build a mite inside the aerostat (${mt.time}s each, up to ${mt.max}). Stored: ${stored}, in progress: ${queued}. Right-click to toggle auto-assembly.`,
         act: "mite", locked: full, poor: !costOk(mt.cost), auto: act.some((e) => D.units[e.kind].mites && (e.fl & (1 << 27))), autoAct: "miteauto", cd: abilCd(act, "mite") };
-      slots[8] = { kind: "dropCmd", icon: R.icon("dropCmd"), hotkey: "D", name: "Drop Mites", desc: "Release all stored mites onto the ground below.", act: "drop", locked: stored === 0 };
+      slots[8] = { kind: "dropCmd", icon: R.icon("dropCmd"), hotkey: "R", name: "Drop Mites", desc: "Release all stored mites onto the ground below.", act: "drop", locked: stored === 0 };
     }
     bossUnitButtons(slots, act, ad);     // Dragon: Land / Take Off, Roar; Sprigs: Sacrifice to the Roost
     // shown whatever unit type the card is on: it stims every rifleman, flame trooper and rocketeer selected
@@ -2665,7 +3298,7 @@ function currentButtons() {
     return slots;
   }
   if (d.dmg && d.range) {
-    slots[1] = { kind: "stop", icon: R.icon("stop"), hotkey: "S", name: "Stop", desc: "Stop shooting the current target. The defence goes back to firing at whatever enemy comes near.", act: "stop" };
+    slots[1] = { kind: "stop", icon: R.icon("stop"), hotkey: "S", name: "Stop", desc: "Stop shooting the current target: not for 6 seconds, unless it attacks. The defence still fires at any other enemy that comes near.", act: "stop" };
     slots[3] = { kind: "attack", icon: R.icon("attack"), hotkey: "A", name: "Attack", desc: "Pick a target for this defence to focus.", act: "target", cmd: "amove" };
   }
   if (d.brood) {
@@ -2722,32 +3355,35 @@ function currentButtons() {
       needAny: ok ? null : cv.requiresAny, locked: !ok, poor: !costOk(cv.cost), act: "convert" };
   }
   if (d.boss) bossBldButtons(slots, b, d);          // Complete the Landship
-  if (d.trains || d.brood) slots[13] = { kind: "rally", icon: R.icon("rally"), hotkey: "Y", name: "Set Rally Point", desc: "New units gather here. Rally workers onto a resource to start gathering automatically.", act: "target", cmd: "rally" };
+  if (d.trains || d.brood) slots[13] = { kind: "rally", icon: R.icon("rally"), hotkey: "X", name: "Set Rally Point", desc: "New units gather here. Rally workers onto a resource to start gathering automatically.", act: "target", cmd: "rally" };
   if (b.extra && b.extra.q) slots[14] = { kind: "cancel", icon: R.icon("cancel"), hotkey: "Escape", name: "Cancel Last", desc: "Cancel the last item in the queue (full refund).", act: "cancel" };
   return slots;
 }
 
 // shift: queue the order after the ones already given (as with shift-clicks on the map)
+// [qa8] one wording for a missing research, as the simulation says it ("Requires X research."), with where to get it
+function needResMsg(nr) { const m = /^(.*) \(([^)]*)\)$/.exec(nr); return m ? `Requires ${m[1]} research (${m[2]}).` : `Requires ${nr} research.`; }
 function pressButton(b, shift = false) {
   SFX.play("click", 0.7);
+  FB.press(b);
   const sel = mySelected();
   const ids = sel.map((e) => e.id), q = !!shift;
   if (b.act === "target") {
-    if (b.needRes) { SFX.play("error"); showMsg("Requires " + b.needRes + ".", "bad"); return; }
+    if (b.needRes) { SFX.play("error"); showMsg(needResMsg(b.needRes), "bad"); return; }
     if (b.poor && ["entangle", "lightning", "roots", "blight", "bloomheal", "wispmark", "thornwall"].includes(b.cmd)) { SFX.play("error"); showMsg("Not enough energy.", "bad"); return; }
     if (b.poor && b.cmd === "flare") { SFX.play("error"); showMsg("Not enough coal.", "bad"); return; }
-    if (b.locked) { SFX.play("error"); showMsg(b.cd ? "Not ready yet." : "Nothing to unload.", "bad"); return; }
+    if (b.locked) { SFX.play("error"); showMsg(b.cd ? b.name + " is not ready yet." : "Nothing to unload.", "bad"); return; }
     G.mode = { type: "target", cmd: b.cmd };
   }
   else if (b.act === "stop") cmd({ c: "stop", ids });
   else if (b.act === "hold") cmd({ c: "hold", ids, q });
   else if (b.act === "tonic") cmd({ c: "tonic", ids });
   else if (b.act === "camo") {
-    if (b.needRes) { SFX.play("error"); showMsg("Requires " + b.needRes + ".", "bad"); return; }
-    if (b.locked) { SFX.play("error"); showMsg("Camouflage is recharging.", "bad"); return; }
+    if (b.needRes) { SFX.play("error"); showMsg(needResMsg(b.needRes), "bad"); return; }
+    if (b.locked) { SFX.play("error"); showMsg("Camouflage is not ready yet.", "bad"); return; }
     cmd({ c: "camo", ids });
   }
-  else if (b.act === "mite") { if (b.locked) { SFX.play("error"); showMsg("This aerostat already has 5 mites.", "bad"); return; } cmd({ c: "mite", ids }); }
+  else if (b.act === "mite") { if (b.locked) { SFX.play("error"); showMsg(`Each aerostat can only have ${D.units.balloon.mites.max} mites at once (counting those already dropped).`, "bad"); return; } cmd({ c: "mite", ids }); }
   else if (b.act === "drop") { if (b.locked) { SFX.play("error"); showMsg("No mites stored.", "bad"); return; } cmd({ c: "drop", ids }); }
   else if (b.act === "menu") G.menu = "build";
   else if (b.act === "back") { G.menu = "main"; G.mode = null; }
@@ -2755,7 +3391,7 @@ function pressButton(b, shift = false) {
     const d = D.buildings[b.kind];
     if (!reqsMet(d.requires)) { SFX.play("error"); showMsg("Requires " + reqsText(d.requires) + ".", "bad"); return; }
     if (b.taken) { SFX.play("error"); showMsg(`Only one ${D.units[d.boss].name} at a time (counting one on the way).`, "bad"); return; }
-    if (b.needRes) { SFX.play("error"); showMsg("Requires " + b.needRes + " research.", "bad"); return; }
+    if (b.needRes) { SFX.play("error"); showMsg(needResMsg(b.needRes), "bad"); return; }
     if (!costOk(d.cost)) { SFX.play("error"); showMsg(G.pl[G.me].coal < d.cost[0] ? "Not enough coal." : "Not enough aether.", "bad"); return; }
     G.mode = { type: "build", kind: b.kind };
   } else if (b.act === "train") {
@@ -2763,9 +3399,11 @@ function pressButton(b, shift = false) {
     if (!reqsMet(u.requires)) { showMsg("Requires " + reqsText(u.requires) + ".", "bad"); return; }
     const bl = sel.filter((e) => e.isBld && (D.buildings[e.kind].trains || []).includes(b.kind));
     cmd({ c: "train", ids: bl.map((e) => e.id), kind: b.kind });
+    FB.queue(bl, b.kind);
   } else if (b.act === "research") {
-    if (b.needRes && !b.busy) { SFX.play("error"); showMsg("Requires " + b.needRes + ".", "bad"); return; }
+    if (b.needRes && !b.busy) { SFX.play("error"); showMsg(needResMsg(b.needRes), "bad"); return; }
     cmd({ c: "research", ids, kind: b.kind });
+    FB.queue(sel.filter((e) => e.isBld), b.kind);
   }
   else if (b.act === "autoatk") cmd({ c: "autoatk", ids: activeUnits(sel.filter((e) => !e.isBld)).map((e) => e.id) });
   else if (b.act === "bloomseed") {
@@ -2780,7 +3418,8 @@ function pressButton(b, shift = false) {
   }
   else if (b.act === "complete") { const ab = activeBld(sel); if (ab) cmd({ c: "complete", ids: [ab.id] }); }
   else if (["burrow", "boost", "selfdestruct", "veil", "flight", "roar", "stomp", "overdrive"].includes(b.act)) {
-    if (b.locked) { SFX.play("error"); showMsg("Not ready yet.", "bad"); return; }
+    // [qa8] the same words as the simulation's refusals. [qa7] say why: a flying Dragon's Roar (or one still settling) was "Not ready yet." with its cooldown run down
+    if (b.locked) { SFX.play("error"); showMsg(b.busy ? "Wait: it is still taking off or landing." : b.act === "roar" && !b.landed ? "The Dragon can only Roar while landed." : b.name + " is not ready yet.", "bad"); return; }
     cmd({ c: b.act, ids: activeUnits(sel.filter((e) => !e.isBld)).map((e) => e.id) });
   }
   else if (b.act === "addon") { const ab = activeBld(sel); if (ab) cmd({ c: "addon", ids: [ab.id] }); }
@@ -2824,6 +3463,7 @@ function renderCard() {
     if (TUT.hi(b)) d.classList.add("tuthi");             // the button the tutorial's current lesson points at
     if (b.autoAct) d.oncontextmenu = (ev) => { ev.preventDefault(); cmd({ c: b.autoAct, ids: mySelected().map((e) => e.id) }); };
     d.onclick = (ev) => pressButton(b, ev.shiftKey);
+    d.dataset.fb = FB.key(b);
     d.onmouseenter = () => showTip(d, b);
     d.onmouseleave = hideTip;
     el.appendChild(d);
@@ -2845,8 +3485,8 @@ function showTip(el, b) {
     const aeName = G.faction === "court" ? "Aetherium" : "aether";
     h += `<div class="cost">` + (b.cost[0] || !b.cost[1] ? `<span class="${p && p.coal < b.cost[0] ? "no" : ""}">⬢ ${b.cost[0]} coal</span>` : "") +
       (b.cost[1] ? `<span class="${p && p.aether < b.cost[1] ? "no" : ""}" style="color:#7ff">◆ ${b.cost[1]} ${aeName}</span>` : "") +
-      (b.supply ? `<span>⌂ ${b.supply}</span>` : "") + (tm ? `<span style="color:#e8d8b0">⏱ ${Math.round(tm)}s</span>` : "") + `</div>`;
-  } else if (tm) h += `<div class="cost"><span style="color:#e8d8b0">⏱ ${Math.round(tm)}s</span></div>`;
+      (b.supply ? `<span>⌂ ${b.supply}</span>` : "") + (tm ? `<span class="tm">⏱ ${Math.round(tm)}s</span>` : "") + `</div>`;
+  } else if (tm) h += `<div class="cost"><span class="tm">⏱ ${Math.round(tm)}s</span></div>`;
   if (b.stats) {
     const s = b.stats;
     h += `<div class="desc">HP ${s.hp} · Armour ${s.armor}` + (s.dmg ? ` · Dmg ${s.dmg}${s.splash ? " (splash)" : ""} · Range ${s.range}` : "") + (s.heal ? ` · Heals ${s.heal}/s` : "") + `</div>`;
@@ -2855,15 +3495,18 @@ function showTip(el, b) {
   if (b.needRes) h += `<div style="color:#ff8a6a">Requires research: ${esc(b.needRes)}</div>`;
   if (b.needAny) h += `<div style="color:#ff8a6a">Requires: ${b.needAny.map((r) => D.buildings[r].name).join(" or ")}</div>`;
   if (b.reqs && !reqsMet(b.reqs)) h += `<div style="color:#ff8a6a">Requires: ${reqsText(b.reqs)}</div>`;
+  if (b.taken) { const bn = D.units[D.buildings[b.kind].boss].name; h += `<div style="color:#ff8a6a">One ${esc(bn)} at a time: yours is alive, or a ${esc(b.name)} of yours is already standing for it.</div>`; }
   if (b.cd) h += `<div class="muted">Cooldown ${b.cd[1]}s${b.cd[0] > 0 ? " · ready in " + Math.ceil(b.cd[0]) + "s" : " · ready"}</div>`;
   if (b.autoAct) h += `<div class="muted">Right-click: auto-assemble ${b.auto ? "ON" : "off"}</div>`;
   if (b.busy && !b.cd) h += `<div class="muted">Researching…</div>`;
   tip.innerHTML = h;
   tip.classList.remove("hidden");
-  const r = el.getBoundingClientRect();
-  const W0 = innerWidth / UIK;
-  tip.style.left = Math.max(8, Math.min(W0 - 290, r.left / UIK - 120)) + "px";
-  tip.style.top = (r.top / UIK - tip.offsetHeight - 8) + "px";
+  // above the whole command card, not just above the key: a tip over the card's upper rows hid the keys beside the
+  // one pointed at (and on the right it stays clear of the screen's edge)
+  const r = el.getBoundingClientRect(), card = el.closest("#cmdcard");
+  const W0 = innerWidth / UIK, top = card ? Math.min(r.top, card.getBoundingClientRect().top) : r.top;
+  tip.style.left = Math.max(8, Math.min(W0 - tip.offsetWidth - 10, r.left / UIK - 120)) + "px";
+  tip.style.top = Math.max(4, top / UIK - tip.offsetHeight - 8) + "px";
 }
 function hideTip() { $("tooltip").classList.add("hidden"); }
 
@@ -2960,7 +3603,7 @@ function statsHtml(e, info) {
 }
 const AP_TXT = { light: "Armour piercing (light): armour counts half against it", full: "Armour piercing (full): ignores armour" };
 const WPN_NAME = { aa: "Anti-air gun", aaUp: "Anti-air rockets", snipe: "Snipe", lightning: "Call Lightning", stomp: "Stomp", blight: "Blight" };
-function traitsHtml(e, info) {
+function traitsHtml(e, info, inline) {
   const P = G.pl ? G.pl[e.owner] : null, chips = [];
   const chip = (txt, tip, cls) => chips.push(`<span class="trait${cls ? " " + cls : ""}" title="${esc(tip)}">${esc(txt)}</span>`);
   if (!e.isBld && info.dmg) {
@@ -2981,11 +3624,19 @@ function traitsHtml(e, info) {
   if ((info.tags || []).includes("heavy")) chip("Heavy", "Big and heavy: can't be shoved aside (e.g. by a Behemoth's Stomp).");
   if (info.detect) chip("Detector " + info.detect, `Reveals cloaked, burrowed and camouflaged enemies within ${info.detect} tiles.`, "det");
   if (info.cloaked) chip("Cloaked", "Permanently invisible: enemies need a detector to see or hit it.");
-  if (!e.isBld && info.dmg && info.targets) chip(info.targets === "both" ? "Hits ground & air" : info.targets === "air" ? "Hits air only" : "Ground only", "What its main attack can target.");
+  // [qa9] what all its weapons can target: the Landship's aft turrets, a Rocketeer's or Dreadnought's anti-air weapon
+  // (and a researched one) hit air though the main attack does not; the chip said "Ground only" beside them
+  if (!e.isBld && info.dmg && info.targets) {
+    const tg = new Set([info.targets]);
+    for (const w of info.weapons || []) if (w.targets) tg.add(w.targets);
+    for (const k of ["aa", "aaUp"]) { const w = info[k]; if (w && typeof w === "object" && w.dmg && (!w.upgrade || (P && P.ups.includes(w.upgrade)))) tg.add("air"); }
+    const both = tg.has("both") || (tg.has("ground") && tg.has("air"));
+    chip(both ? "Hits ground & air" : info.targets === "air" ? "Hits air only" : "Ground only", both && info.targets !== "both" ? `Its main attack hits ${info.targets} only; its other weapons hit ${info.targets === "air" ? "ground" : "air"}.` : "What its attacks can target.");
+  }
   for (const t of info.traits || []) chip(t, t, "txt");
   // temporary states
   const fl = e.fl || 0;
-  if (info.empower && (fl & (1 << 21))) chip("Empowered shot ready", `The next arrow deals ×${info.empower.mult} damage${info.empower.ap ? " and pierces " + info.empower.ap + " armour" : ""}.`, "buff");
+  if (info.empower && (fl & (1 << 21))) chip("Empowered shot ready", `The next arrow deals ×${info.empower.mult} damage${info.empower.ap ? " and pierces " + info.empower.ap + " armour" : ""}${info.empower.range ? ", and flies " + info.empower.range + " tiles further" : ""}.`, "buff");
   if (fl & 32) chip("Tonic", "Laudanum Tonic: faster movement and attacks.", "buff");
   if (fl & (1 << 25)) chip("Slowed", "Moves 40% slower.", "debuff");
   if (fl & (1 << 24)) chip("Entangled", "Held in place by roots.", "debuff");
@@ -2996,7 +3647,11 @@ function traitsHtml(e, info) {
     else if (cd > 0) chip(`Bark Ward regrows in ${Math.ceil(cd)}s`, "The next hit after it has regrown raises it again.", "");
   }
   if (fl & (1 << 30)) chip("Roared at", "Shaken by a Roar: deals less damage.", "debuff");
-  return chips.length ? `<div class="seltraits">${chips.join("")}</div>` : "";
+  if (!chips.length) return "";
+  // a few short tags ride at the end of the stats line; only a long list, or a trait in words, gets the column of its
+  // own beside it (one or two tags alone in that wide column floated in the middle of the panel: play-test, Dec 2026)
+  if (inline && chips.length <= 3 && !chips.some((c) => c.includes('class="trait txt"'))) return `<span class="seltraits inline">${chips.join("")}</span>`;
+  return `<div class="seltraits">${chips.join("")}</div>`;
 }
 // what the single-selection stats depend on beyond the entity itself: research, temporary states, auras
 function panelBuffSig(sel) {
@@ -3011,7 +3666,7 @@ function renderPanel() {
   // rebuild only when what it shows changes: replacing the elements under a press swallows the click
   const sig = JSON.stringify(sel.map((e) => [e.id, e.kind, Math.ceil(e.hp / (e.maxhp || 1) * 20), e.extra && e.extra.p, e.extra && e.extra.q && e.extra.q.map((q) => [q[0], Math.floor(q[1] / 5)]),
     e.extra && e.extra.qw, e.extra && e.extra.cc && e.extra.cc.length, e.extra && e.extra.ch != null && Math.floor(e.extra.ch * 4), e.ab && e.ab.cargo && e.ab.cargo.length,
-    e.ab && e.ab.energy && Math.floor(e.ab.energy[0] / 5), e.fl & (128 | 256 | (1 << 16) | (1 << 17) | (1 << 18) | (15 << 9)), e.isRes && e.hp, bossSig(e)])) + "|" + G.subIdx + "|" + G.faction + panelBuffSig(sel);
+    e.ab && e.ab.energy && Math.floor(e.ab.energy[0] / 5), e.fl & (128 | 256 | (1 << 16) | (1 << 17) | (1 << 18) | (15 << 9) | (7 << 13)), e.ab && e.ab.mite && e.ab.mite[2], e.isRes && e.hp, bossSig(e)])) + "|" + G.subIdx + "|" + G.faction + FB.sig() + panelBuffSig(sel);
   if (sig === G.panelSig) return;
   G.panelSig = sig;
   el.innerHTML = "";
@@ -3019,7 +3674,7 @@ function renderPanel() {
     el.innerHTML = G.faction === "court"
       ? `<div class="selmain"><div class="selname">The wood awaits, Warden</div>
       <div class="desc">Send Sprigs to drink Aetherium from the glowing vents (3 per vent) and a few to mine coal. Select a Sprig and press <b>B</b> to grow a building: the Sprig becomes it.
-      Court buildings must stand on your <b>Bloom</b>; it spreads from the Heart Grove, Lanternshrooms and Bloom Bulbs, and a Sprig can give itself to seed more (F). Your units move ${Math.round(((D.factions.court.bloomSpeed || 1.2) - 1) * 100)}% faster on Bloom.</div></div>`
+      Court buildings must stand on your <b>Bloom</b>; it spreads from the Heart Grove and Lanternshrooms, and a Sprig can give itself to seed more (F). Your units move ${Math.round(((D.factions.court.bloomSpeed || 1.2) - 1) * 100)}% faster on Bloom.</div></div>`
       : `<div class="selmain"><div class="selname">Awaiting orders, Commander</div>
       <div class="desc">Select Engineers and press <b>B</b> to build. Right-click coal to mine. Build an Aether Pump on a glowing vent to harvest Aether.
       Barracks → Royal Academy leads to the <b>Infantry</b> doctrine; Barracks → Steam Foundry → Engineering Works leads to the <b>Mechanised</b> doctrine.</div></div>`;
@@ -3034,7 +3689,8 @@ function renderPanel() {
     if (e.isRes) {
       pc.translate(48, 48);
       if (e.kind === "coal") R.coal(pc, 0, 0, 1, performance.now() / 1000, 1); else R.vent(pc, 0, 0, 1, performance.now() / 1000);
-    } else pc.drawImage(R.icon(e.kind, col, 96), 0, 0);
+    } else if (window.KPIC && KPIC.on() && KPIC.has(e.kind)) pc.drawImage(R.icon(e.kind, col, 84), 6, 7);   // (a picture from the model, kept inside the round frame)
+    else pc.drawImage(R.icon(e.kind, col, 96), 0, 0);
     el.appendChild(por);
     const m = document.createElement("div"); m.className = "selmain";
     let traits = "";
@@ -3047,11 +3703,13 @@ function renderPanel() {
         (isFriend(e.owner) ? ` <span class="tag ally">Ally</span>` : "") + `</div>`;
       h += `<div class="hpbar"><div style="width:${Math.min(100, 100 * e.hp / e.maxhp).toFixed(1)}%"></div></div><div class="selstats">${statsHtml(e, info)}`;
       if (e.ab && e.ab.energy) h += `<span class="st energy"><i>Energy</i> <b>${e.ab.energy[0]} / ${e.ab.energy[1]}</b></span>`;
+      traits = traitsHtml(e, info, true);
+      if (traits.startsWith('<span class="seltraits inline">')) { h += traits; traits = ""; }
       h += `</div>`;
-      traits = traitsHtml(e, info);
       if (info.capacity && e.owner === G.me) h += `<div class="selstats">Cargo: ${(e.fl >> 9) & 15} / ${info.capacity} supply</div>`;
       if (info.mites && e.owner === G.me) {
-        h += `<div class="selstats">Mites stored: ${(e.fl >> 18) & 7} / ${info.mites.max}${(e.fl >> 21) & 7 ? " (+" + ((e.fl >> 21) & 7) + " queued)" : ""}${e.fl & (1 << 27) ? " · auto-assembling" : ""}</div>`;
+        const mq = (e.ab && e.ab.mite && e.ab.mite[2]) || 0;
+        h += `<div class="selstats">Mites stored: ${(e.fl >> 13) & 7} / ${info.mites.max}${mq ? " (+" + mq + " queued)" : ""}${e.fl & (1 << 27) ? " · auto-assembling" : ""}</div>`;
         const mp = e.ab && e.ab.mite;
         if (mp) h += `<div class="selstats">Assembling mite</div><div class="hpbar prog"><div style="width:${(100 * (1 - mp[0] / mp[1])).toFixed(0)}%"></div></div>`;
       }
@@ -3071,9 +3729,10 @@ function renderPanel() {
         if (!busy) h += `<div class="desc" title="${esc(info.desc)}">${esc(info.desc)}</div>`;          // the passenger / cocoon row needs the room
       }
       m.innerHTML = h;
-      if (e.isBld && e.extra && e.extra.q && e.owner === G.me) {
+      const fbq = e.isBld && e.owner === G.me ? FB.queued(e) : [];
+      if (e.isBld && ((e.extra && e.extra.q) || fbq.length) && e.owner === G.me) {
         const q = document.createElement("div"); q.className = "queue";
-        e.extra.q.forEach(([k, pct], i) => {
+        ((e.extra && e.extra.q) || []).forEach(([k, pct], i) => {
           const it = document.createElement("div"); it.className = "qitem"; it.title = "Click to cancel";
           const c = document.createElement("canvas"); c.width = c.height = 48; c.getContext("2d").drawImage(R.icon(k, col), 0, 0);
           it.appendChild(c);
@@ -3081,6 +3740,12 @@ function renderPanel() {
           it.onclick = () => cmd({ c: "cancel", ids: [e.id], i });
           q.appendChild(it);
         });
+        // asked for, not yet in the game's queue (it takes the input delay to get there): shown at once, faded
+        for (const k of fbq) {
+          const it = document.createElement("div"); it.className = "qitem pending"; it.title = "Queued";
+          const c = document.createElement("canvas"); c.width = c.height = 48; c.getContext("2d").drawImage(R.icon(k, col), 0, 0);
+          it.appendChild(c); q.appendChild(it);
+        }
         m.appendChild(q);
       }
     }
@@ -3109,6 +3774,7 @@ function renderPanel() {
       });
       m.appendChild(q);
     }
+    fitPanel(el);
     return;
   }
   const grid = document.createElement("div"); grid.className = "multigrid";
@@ -3138,6 +3804,35 @@ function renderPanel() {
     grid.appendChild(c);
   }
   el.appendChild(grid);
+  fitGrid(el, grid, sorted.length);
+}
+// The middle panel is 147 px of the HUD's 1000 design px, whatever the window (the HUD scales with it). A crowded one
+// (a Brood Hollow with a queue, charges and a long description; a caster with cargo or cocoons) steps down through
+// tighter styles (#selinfo.fit1..3 in style.css: a smaller portrait and type, tighter rows, the description cut to
+// two lines and then one, in full in its tooltip) until nothing is past the panel's edge.
+function panelFits(el) {
+  const r = el.getBoundingClientRect(), pad = 0.75;
+  for (const c of el.querySelectorAll("*")) {
+    if (!c.offsetWidth && !c.offsetHeight) continue;
+    const b = c.getBoundingClientRect();
+    if (b.bottom > r.bottom + pad || b.right > r.right + pad) return false;
+  }
+  return true;
+}
+function fitPanel(el) {
+  for (const c of ["", "fit1", "fit2", "fit3"]) {
+    el.classList.remove("fit1", "fit2", "fit3");
+    if (c) el.classList.add(c);
+    if (panelFits(el)) return;
+  }
+}
+// a big selection: the cells shrink (40 px down to 16) until all of them fit the panel, rows and columns
+function fitGrid(el, grid, n) {
+  el.classList.remove("fit1", "fit2", "fit3");
+  const w = grid.clientWidth || 600, h = Math.max(30, el.clientHeight - 6);
+  let s = 40;
+  while (s > 16 && Math.floor(w / (s + 3)) * Math.floor(h / (s + 3)) < n) s--;
+  grid.style.setProperty("--mc", s + "px");
 }
 function renderGroups() {
   const el = $("groups");
@@ -3168,12 +3863,15 @@ function renderGroups() {
     el.appendChild(b);
   }
 }
-// online games: a small readout of the connection (on by default for guests, F9 toggles)
+// online games: a small lamp for the connection (good / laggy / reconnecting, details in its tooltip), and the full
+// technical read-out only for testing: ?netdebug in the address, or F9 (a play-test found the read-out, then on for
+// every guest, looked like a debugging overlay left in the game)
 function renderNet() {
   const el = $("netInfo");
-  if (G.netInfo === undefined) G.netInfo = !!(ws && ws.remote);
+  if (G.netInfo === undefined) G.netInfo = /[?&]netdebug\b/.test(location.search);
   let txt = "";
   if (ws && ws.remote && ws.stats) { const s0 = ws.stats(); G.predLag = ((s0.rtt || 450) + s0.buffer) / 1000; }
+  renderNetLamp();
   if (G.netInfo && ws && ws.remote && ws.stats) {
     const s = ws.stats();
     txt = `Online (${s.direct ? "direct link" : "via claude.ai"}) · orders reach the host in ${s.rtt || "?"} ms (round trip) · ${s.ups} updates/s · smoothing ${s.buffer} ms · freezes (>300 ms) in the last 30 s: ${s.stalls}, worst ${s.worst} ms · link: ${s.rtc}`;
@@ -3184,6 +3882,39 @@ function renderNet() {
   el.classList.toggle("hidden", !txt);
   el.textContent = txt;
 }
+function renderNetLamp() {
+  const el = $("netLamp");
+  if (!el) return;
+  let st = null, tip = "";
+  const waiting = !!G.netWait;                                 // the game is held for a player who fell behind (NETX.lag)
+  if (ws && ws.remote && ws.stats) {
+    const s = ws.stats();
+    if (s.rtc !== "connected" || ws.closed) { st = "down"; tip = "The link to the host is down: reconnecting…"; }
+    else {
+      // what a player feels: in a lockstep game an order is carried out after the input delay (s.buffer, ms), which
+      // grows with the round trip; at 4 ticks (133 ms) on a good link
+      const feel = s.lockstep ? s.buffer : s.rtt || 0;
+      const lag = waiting || feel > 280 || (s.rtt || 0) > 350 || s.stalls >= 3 || s.worst > 800;
+      st = lag ? "lag" : "ok";
+      tip = `${lag ? "Laggy" : "Connected"}: orders are carried out ${feel} ms after you give them (round trip ${s.rtt || "?"} ms)` + (s.stalls ? `, ${s.stalls} freeze${s.stalls === 1 ? "" : "s"} in the last 30 s` : "");
+    }
+  } else if (typeof NET !== "undefined" && NET.hostStats && NET.hostStats()) {
+    const s = NET.hostStats();
+    if (s.guests > 0 || waiting) {
+      st = waiting ? "lag" : "ok";
+      tip = waiting ? "Waiting for a player whose game has fallen behind" : `Hosting ${s.guests} guest${s.guests === 1 ? "" : "s"}: all connected`;
+    }
+  }
+  const label = { ok: "Online", lag: waiting ? "Waiting" : "Laggy", down: "Reconnecting" }[st] || "";
+  const key = st + label + tip;
+  if (el.dataset.key === key) return;
+  el.dataset.key = key;
+  el.classList.toggle("hidden", !st);
+  el.classList.toggle("lag", st === "lag");
+  el.classList.toggle("down", st === "down");
+  el.querySelector("span").textContent = label;
+  el.title = tip + " (F9: details)";
+}
 function renderTop() {
   renderNet();
   const p = G.pl && G.pl[G.me];
@@ -3192,16 +3923,39 @@ function renderTop() {
   $("rAether").textContent = p.aether;
   $("rSupply").textContent = p.used + "/" + p.cap;
   $("rSupply").parentElement.classList.toggle("warn", p.used >= p.cap && p.cap < 200);
-  const s = Math.floor(G.tick / (G.hz || 30));
+  $("rSupply").parentElement.style.setProperty("--f", p.cap ? Math.min(1, p.used / p.cap).toFixed(3) : 0);     // hud: the supply gauge
+  // hud: the console's idle lamp (lit while a finished production building of ours has nothing queued), the supply
+  // dial (in the red when supply is used up), and the deck lowered out of the way while nothing is selected
+  if (typeof HUDFRAME !== "undefined") {
+    let idle = false;
+    for (const e of G.ents.values()) {
+      if (e.owner !== G.me || !e.isBld || !e.extra || e.extra.p !== undefined) continue;
+      const b = D.buildings[e.kind];
+      if (b && b.trains && b.trains.length && !(e.extra.q && e.extra.q.length)) { idle = true; break; }
+    }
+    HUDFRAME.setState({ idle, capped: p.used >= p.cap && p.cap < 200, empty: !selected().length });
+  }
+  const s = G.overSecs != null ? G.overSecs : Math.floor(G.tick / (G.hz || 30));
   $("clock").textContent = Math.floor(s / 60) + ":" + String(s % 60).padStart(2, "0");
 }
+// A line already on screen is not stacked again: the same text arriving while it shows (two buildings grown on the
+// same tick, a refusal the page and the simulation both report, a warning repeated) refreshes that banner and counts
+// it ("x2") instead. Returns false for such a repeat, so its sound is not played twice either.
 function showMsg(text, cls) {
   const box = $("msgs");
-  const d = document.createElement("div"); d.textContent = text; if (cls) d.className = cls;
+  for (const o of box.children) {
+    if (o._text !== text || o._gone) continue;
+    o._n = (o._n || 1) + 1; o.textContent = text + "  \u00d7" + o._n;
+    clearTimeout(o._timer); o._timer = msgFade(o);
+    return false;
+  }
+  const d = document.createElement("div"); d.textContent = text; d._text = text; if (cls) d.className = cls;
   box.appendChild(d);
-  while (box.children.length > 4) box.firstChild.remove();
-  setTimeout(() => { d.style.opacity = 0; setTimeout(() => d.remove(), 700); }, 3200);
+  while (box.children.length > 3) box.firstChild.remove();
+  d._timer = msgFade(d);
+  return true;
 }
+function msgFade(d) { return setTimeout(() => { d._gone = true; d.style.opacity = 0; setTimeout(() => d.remove(), 700); }, 3200); }
 
 // =====================================================================================
 // Rendering
@@ -3216,15 +3970,18 @@ function markGlyph(e, t) {
   R.circle(ctx, e.x, y, 2.4, "#3a7ad0");
   R.ellipse(ctx, e.x, e.y + 2, e.r + 5, (e.r + 5) * 0.72, null, `rgba(150,210,255,${0.45 + 0.25 * Math.sin(t * 5)})`, 1.2);
 }
-// Tenement aura rings: show them clearly while one of your finished unit-producing buildings is selected, or while
-// placing one (or another Tenement)
-function auraHighlight() {
-  const trains = (k) => { const b = D.buildings[k]; return !!(b && b.trains && b.trains.length); };
-  if (G.mode && G.mode.type === "build") { const b = D.buildings[G.mode.kind]; if (b && (b.aura || trains(G.mode.kind))) return true; }
-  for (const id of G.sel) { const e = G.ents.get(id); if (e && e.isBld && e.owner === G.me && trains(e.kind) && !(e.extra && e.extra.p !== undefined)) return true; }
-  return false;
+// Tenement aura rings: a ring for every one of your Tenements filled a built-up base with overlapping circles, so
+// they show only while a Tenement is being placed (all of yours, faint, to see where the new one's reach falls) or
+// for a selected Tenement (when at most three are selected: a whole row selected would be the carpet again). The
+// ring is thin and faint; the one being placed is drawn a little clearer (auraRing's hl). Shared by the 3D overlay.
+function auraShown(e) {
+  if (G.mode && G.mode.type === "build" && D.buildings[G.mode.kind] && D.buildings[G.mode.kind].aura) return true;
+  if (!G.sel.has(e.id)) return false;
+  let n = 0;
+  for (const id of G.sel) { const o = G.ents.get(id); if (o && o.isBld && D.buildings[o.kind] && D.buildings[o.kind].aura && ++n > 3) return false; }
+  return true;
 }
-// a Tenement's reach: a soft ring round it (brighter, with a pulsing edge, while it matters: auraHighlight)
+// a Tenement's reach: a soft ring round it (hl: the one being placed, brighter, with a pulsing edge)
 const auraGrads = new Map();
 function auraRing(x, y, rr, hl, t) {
   // the soft fill (and the faint dashed ring) is a sprite made once per radius, look and scale, drawn at whole device
@@ -3279,11 +4036,31 @@ function hitFlash(e, col, now, t) {
   R.unit(ctx, e.kind, col, e.anim + e.id, e.fl, t + e.id * 0.37, e.turret != null ? e.turret - e.face : 0);
   ctx.globalCompositeOperation = op; ctx.globalAlpha = a;
 }
-// health bars show on everything by default (the owner's choice); the menu can switch them to "when hurt or selected",
-// where a bar shows while the thing is hurt, selected or under the cursor, or for everything while Alt is held
-// (a selection of more than 20 then shows only the hurt ones' bars, or a big army is a carpet of bars)
-const BARS = { all: (() => { try { return localStorage.getItem("ba.bars") !== "hurt"; } catch (e) { return true; } })() };
-function showBar(e) { return BARS.all || e.hp < e.maxhp || (G.sel.has(e.id) && G.sel.size <= 20) || G.hover === e || G.keys.Alt || (e.isBld && e.extra && e.extra.p !== undefined); }
+// Health bars, by default, only where they tell something (the owner's choice after a big fight drew a lattice of
+// bars): a unit's bar shows while it is hurt, selected (in a selection of 20 or fewer) or under the cursor, or for
+// everything while Alt is held; once healed to full it stays a moment, then fades. A building's bar shows while it is
+// hurt, selected, hovered or going up, as before. Settings (and the in-game menu) can switch to "All always" or to the old rule for everyone. (The key is
+// ba.hpbars: the old ba.bars had "all" saved by every visit to the menu's settings, so the new default would never
+// have reached anyone.) showBar returns the bar's opacity, 0 for none.
+// Three choices, ba.hpbars = "enemy" (the default: enemy units' bars always, ours and our allies' as above), "all" or
+// "sel" (only hurt, selected or hovered, the choice made before). The old default was stored as "hurt": it reads as
+// the new default.
+const BARS = { MODES: ["enemy", "all", "sel"], LABEL: { enemy: "Enemies always, mine when hurt", all: "All always", sel: "Only when hurt or selected" },
+  mode: (() => { try { const v = localStorage.getItem("ba.hpbars"); return v === "all" || v === "sel" ? v : "enemy"; } catch (e) { return "enemy"; } })() };
+const BAR_HOLD = 1500, BAR_FADE = 700;         // ms a unit's bar stays after it is healed to full, then fades out
+function showBar(e) {
+  if (BARS.mode === "all" || G.hover === e || G.keys.Alt) return 1;
+  if (BARS.mode === "enemy" && !e.isBld && e.owner >= 0 && e.owner !== G.me && !isAlly(e.owner) && !e.isRes) return 1;
+  if (e.isBld) return e.hp < e.maxhp || G.sel.has(e.id) || (e.extra && e.extra.p !== undefined) ? 1 : 0;
+  const now = performance.now();
+  if (e.hp < e.maxhp) { e._hurtT = now; return 1; }
+  if (G.sel.has(e.id) && G.sel.size <= 20) return 1;
+  if (!e._hurtT) return 0;
+  const a = 1 - (now - e._hurtT - BAR_HOLD) / BAR_FADE;
+  return a >= 1 ? 1 : a > 0 ? a : 0;
+}
+// a unit's bar height: thin (2 px; 3 for big units), so a crowd of them is a light hatching, not a lattice; buildings 4
+function barH(e) { return e.isBld ? 4 : e.r > 0.65 * T ? 3 : 2; }
 // a range ring on the ground: a soft fill fading to a dashed rim
 function rangeRing(x, y, r, rgb, a) {
   ctx.save();
@@ -3452,10 +4229,18 @@ function obBuilding(e, col, now, wq, rf) {
 }
 // damage: soot on the walls below two-thirds health, a smoking fire below half, a blaze below a quarter (in the
 // oblique view the fires sit on the front wall, which is where the eye looks for them)
+// How whole a building is (0..1). A site is given a tenth of its health when placed and the rest as it is built, so it
+// is measured against the health it would have had nobody hurt it: an untouched site shows no damage, an attacked one
+// does (view3d/health.js does the same for the 3D view; progress is rounded to a percent, hence the 0.6 of slack).
+function bldWhole(e) {
+  if (!e.maxhp) return 1;
+  const p = e.extra && e.extra.p != null && e.extra.p < 100 ? e.extra.p : null;
+  return Math.max(0, Math.min(1, e.hp / (p == null ? e.maxhp : e.maxhp * (0.1 + 0.9 * Math.max(0, p - 0.6) / 100))));
+}
 function bldDamage(e, s, dt) {
   // damage: soot on the walls below two-thirds health, a smoking fire below half, a blaze below a quarter;
   // the burning spots are fixed per building so the fire sits somewhere instead of wandering over it
-  const hf = e.hp / e.maxhp;
+  const hf = bldWhole(e);
   if (hf < 0.66 && !e.neutral && e.kind !== "mine") {
     const n = hf < 0.25 ? 3 : hf < 0.45 ? 2 : 1, sp = R.scorchSprite(e.id);
     ctx.globalAlpha = Math.min(0.85, (0.66 - hf) * 2.2);
@@ -3484,27 +4269,47 @@ function bldOver(e) {
   if (e._box) return Math.max(0, e.oy * T - e._box[1] - 8);
   return e.w * T * (OV.hasBld(e.kind) ? 0.9 : 0.75);
 }
-function satLabels(blds) {
-  for (const e of blds) {
-  const sat = e.owner === G.me && e.extra && e.extra.sat;
-  if (!sat || (!sat[1] && !sat[3])) continue;
+// the worker-count tag over a hall: workers on coal and on aether against how many saturate each, centred on cx, cy
+// (screen or map px of the current transform). The resource marks are drawn as shapes of a known width: as text
+// glyphs (U+2B22, U+25C6) they came from whatever fallback font the system had, drawn wider than measured, and the
+// coal mark covered the first digit. Also used by the 3D view's overlay (view3d/overlay.js).
+function satTag(ctx, cx, cy, sat) {
   const parts = [];
-  if (sat[1]) parts.push(["⬢", sat[0], sat[1], "#e6e0d4"]);
-  if (sat[3]) parts.push(["◆", sat[2], sat[3], "#8ff"]);
+  if (sat[1]) parts.push([0, sat[0], sat[1], "#e6e0d4"]);
+  if (sat[3]) parts.push([1, sat[2], sat[3], "#8ff"]);
+  if (!parts.length) return;
   ctx.save();
-  ctx.font = "bold 12px Cinzel, serif"; ctx.textBaseline = "middle";
-  const items = parts.map(([ic, n, full, c]) => ({ txt: `${ic} ${n}/${full}`, c, st: n > full ? "#ffb060" : n === full ? "#9f9" : "#fff" }));
-  const w = items.reduce((a, it) => a + ctx.measureText(it.txt).width + 12, 0);
-  let x = e.x - w / 2, y = e.oy * T - (OV.on ? bldOver(e) + 24 : 34);           // (clear of the health bar over the roof)
-  R.rrect(ctx, x - 4, y - 9, w + 4, 18, 5, "rgba(15,12,8,.72)", "rgba(236,208,138,.5)", 1);
+  ctx.font = "bold 12px Cinzel, serif"; ctx.textBaseline = "middle"; ctx.textAlign = "left";
+  const IW = 11, GAP = 4, SEP = 10;            // the mark's width, mark to digits, between the two counts
+  const items = parts.map(([ic, n, full, c]) => { const txt = n + "/" + full; return { ic, txt, c, st: n > full ? "#ffb060" : n === full ? "#9f9" : "#fff", w: IW + GAP + ctx.measureText(txt).width }; });
+  const w = items.reduce((a, it) => a + it.w, 0) + SEP * (items.length - 1);
+  let x = Math.round(cx - w / 2); const y = Math.round(cy);
+  R.rrect(ctx, x - 6, y - 9, w + 12, 18, 5, "rgba(15,12,8,.72)", "rgba(236,208,138,.5)", 1);
   for (const it of items) {
-    ctx.fillStyle = it.c; ctx.fillText(it.txt.slice(0, 1), x + 2, y);
-    const iw = ctx.measureText(it.txt.slice(0, 1) + " ").width;
-    ctx.fillStyle = it.st; ctx.fillText(it.txt.slice(2), x + 2 + iw, y);
-    x += ctx.measureText(it.txt).width + 12;
+    const mx = x + IW / 2;
+    ctx.beginPath();
+    if (it.ic === 0) for (let k = 0; k < 6; k++) { const a = Math.PI / 6 + k * Math.PI / 3; ctx[k ? "lineTo" : "moveTo"](mx + Math.cos(a) * 5.4, y + Math.sin(a) * 5.4); }   // a coal lump: a hexagon
+    else { ctx.moveTo(mx, y - 5.6); ctx.lineTo(mx + 4.6, y); ctx.lineTo(mx, y + 5.6); ctx.lineTo(mx - 4.6, y); }                                                     // aether: a crystal
+    ctx.closePath(); ctx.fillStyle = it.c; ctx.fill(); ctx.lineWidth = 1; ctx.strokeStyle = "rgba(0,0,0,.55)"; ctx.stroke();
+    ctx.fillStyle = it.st; ctx.fillText(it.txt, x + IW + GAP, y + 0.5);
+    x += it.w + SEP;
   }
   ctx.restore();
 }
+// a hall's counts for its tag (null for none). A Heart Grove without its Coal Roots has no coal count: its Sprigs
+// cannot bring coal there yet, and the "0/12" it showed read as if workers at the seams were not being counted.
+function hallSat(e) {
+  const sat = e.owner === G.me && e.extra && e.extra.sat;
+  if (!sat) return null;
+  const d = D.buildings[e.kind];
+  return d && d.addon && !(e.fl & (1 << 20)) ? [0, 0, sat[2], sat[3]] : sat;
+}
+function satLabels(blds) {
+  for (const e of blds) {
+    const sat = hallSat(e);
+    if (!sat || (!sat[1] && !sat[3])) continue;
+    satTag(ctx, e.x, e.oy * T - (OV.on ? bldOver(e) + 24 : 34), sat);           // (clear of the health bar over the roof)
+  }
 }
 // a unit's body (top-down art, or the oblique sprite), with its cloak shimmer and hit flash; to: the context (the
 // oblique view's silhouettes draw it into a scratch canvas)
@@ -3718,6 +4523,28 @@ function drawShots(now) {
       g.addColorStop(0, "rgba(255,255,230,.8)"); g.addColorStop(0.35, "rgba(190,255,150,.6)"); g.addColorStop(1, "rgba(120,60,200,0)");
       R.circle(ctx, x, y - hh, 8, g);
       if (Math.random() < 0.8) addP({ type: "smoke", x: x + (Math.random() - 0.5) * 6, y: y - hh, vx: 0, vy: -6, life: 0, max: 0.6, r: 1.5, gr: 3, col: [200, 255, 170] });
+    } else if (s.w === "arc") {
+      // two jags in its life (a new one at half way): few, large jags so the bolt has a shape, one strong fork toward
+      // the ground and two short dying branches; a soft violet glow round a pale core (lighter blending, so many at
+      // once brighten but the alphas stay low)
+      const a = 1 - p * 0.5, k = p < 0.5 ? 0 : 1;
+      let sd = s.seed + k * 97; const rnd = () => { sd = (sd * 9301 + 49297) % 233280; return sd / 233280 - 0.5; };
+      const L = Math.hypot(s.x2 - s.x1, s.y2 - s.y1), n = Math.max(3, Math.min(6, Math.round(L / 40))), j = Math.min(30, 8 + L * 0.12);
+      const pts = [[s.x1, s.y1]];
+      for (let i = 1; i < n; i++) { const f = i / n, w = j * Math.sin(f * Math.PI); pts.push([s.x1 + (s.x2 - s.x1) * f + rnd() * w * 2, s.y1 + (s.y2 - s.y1) * f + rnd() * w * 2]); }
+      pts.push([s.x2, s.y2]);
+      const lines = [pts];
+      const branch = (p0, len, segs) => { const b = [p0]; let q = p0; for (let i = 0; i < segs; i++) { q = [q[0] + rnd() * len, q[1] + (rnd() + 0.6) * len * 0.7]; b.push(q); } return b; };
+      lines.push(branch(pts[1 + Math.floor((rnd() + 0.5) * Math.max(1, n / 2))], 22, 3));
+      for (let b = 0; b < 2; b++) lines.push(branch(pts[1 + Math.floor((rnd() + 0.5) * (n - 1))], 10, 2));
+      ctx.save(); ctx.globalCompositeOperation = "lighter"; ctx.lineJoin = "round"; ctx.lineCap = "round";
+      for (const [col, wd] of [[`rgba(140,110,255,${0.22 * a})`, 12], [`rgba(190,170,255,${0.4 * a})`, 6], [`rgba(250,248,255,${0.95 * a})`, 3]]) {
+        lines.forEach((ln, li) => { ctx.beginPath(); ctx.moveTo(ln[0][0], ln[0][1]); for (let i = 1; i < ln.length; i++) ctx.lineTo(ln[i][0], ln[i][1]);
+          ctx.strokeStyle = col; ctx.lineWidth = wd * (li === 0 ? 1 : li === 1 ? 0.7 : 0.4); ctx.stroke(); });
+      }
+      // the knot where it leaves and the flash where it lands
+      for (const [x, y, r] of [[s.x1, s.y1, 9], [s.x2, s.y2, 12]]) { const g = ctx.createRadialGradient(x, y, 0, x, y, r); g.addColorStop(0, `rgba(255,255,255,${0.9 * a})`); g.addColorStop(0.4, `rgba(200,180,255,${0.5 * a})`); g.addColorStop(1, "rgba(140,110,255,0)"); R.circle(ctx, x, y, r, g); }
+      ctx.restore();
     } else if (s.w === "chainArc") {
       const a = 1 - p; ctx.beginPath(); ctx.moveTo(s.x1, s.y1);
       for (let k = 1; k < 6; k++) { const f = k / 6; ctx.lineTo(s.x1 + (s.x2 - s.x1) * f + (Math.random() - 0.5) * 10, s.y1 + (s.y2 - s.y1) * f + (Math.random() - 0.5) * 10); }
@@ -3827,6 +4654,7 @@ function effectLights(now) {
     const x = s.x1 + (s.x2 - s.x1) * p, y = s.y1 + (s.y2 - s.y1) * p;
     if (s.w === "glimmer") { const hh = Math.sin(p * Math.PI) * 40; if (isVisible(x, y)) LIGHT.add(x, y - hh, y, 52, "#c8ffa8", 0.75); }
     else if (s.w === "cannon" || s.w === "rocket") { const gy = y + (s.hz || 12); if (isVisible(x, gy)) LIGHT.add(x, y, gy, s.w === "cannon" ? 34 : 28, "#ffb050", 0.55, { glow: false }); }
+    else if (s.w === "arc" && isVisible(s.x2, s.y2)) for (const f of [0.15, 0.5, 0.85]) LIGHT.add(s.x1 + (s.x2 - s.x1) * f, s.y1 + (s.y2 - s.y1) * f - 6, s.y1 + (s.y2 - s.y1) * f, 44, "#d0c4ff", 0.6 * (1 - p));
     else if (s.w === "chainArc" && isVisible(s.x2, s.y2)) LIGHT.add(s.x2, s.y2 - 8, s.y2, 44, "#d8a8ff", 0.7 * (1 - p));
   }
   for (const b of G.beams) {
@@ -3899,6 +4727,13 @@ function drawParticles(dt, vis, pass) {
   }
   if (upd) parts.length = w;
 }
+// the second part of a 3D frame (frameWork): the scene drawn (unless done already), then the screen part over it
+function frameShow(now, dt, drawn) {
+  if (!G || !V3B.on) return;
+  if (!drawn) V3B.mod.frameB(now, dt);
+  const dragBox = G.drag && (Math.abs(G.drag.x1 - G.drag.x0) > 4 || Math.abs(G.drag.y1 - G.drag.y0) > 4);
+  frameScreen(now, dt, ctx, dragBox, TUT.active() || !!G.coop || dragBox || (G.mode && G.mode.type === "target"));
+}
 // The walk clock of a ground unit, from the ground it is drawn covering (not from time or its nominal speed), so its
 // legs, treads and wheels keep pace with it whatever slows or speeds it: a crowd, a slow, an attack-move halt,
 // the Bloom, Stim, a late snapshot. e.walk: ground covered in the oblique art's real px (a tile north-south is 1 / S
@@ -3917,7 +4752,13 @@ function walked(e, dt) {
 function frame(now) {
   requestAnimationFrame(frame);
   if (!G) return;
+  PACE.tick(now);                           // (the frame's work: now, or just after the paint while the drawn cursor needs it)
+}
+// The frame's work. With split set (PACE) and the 3D view up, only its first part: the game brought to the drawing
+// clock and the scene updated; it returns what frameShow, the second part (the picture drawn, the screen part), needs.
+function frameWork(now, split) {
   G.loop = true;
+  compass();                                // view3d
   const rdt = Math.max(0, Math.min(1000, now - lastFrame)), dt = Math.min(0.05, rdt / 1000);
   lastFrame = now;
   G.flashN = 0;
@@ -3925,50 +4766,94 @@ function frame(now) {
   // camera scroll: eases in over a quarter of a second (a nudge to the edge moves the view a little, holding it
   // there pans at full speed) and eases out when released
   const m = G.mouse;
-  const edge = (m.in || LOCK.locked) && !mmDrag && !G.drag && document.hasFocus();
-  const out = !LOCK.locked && m.out && document.hasFocus() ? m.out : null;
+  const edge = (m.in || LOCK.locked) && !mmDrag && !G.drag && !G.turn && document.hasFocus();
+  // (a full-screen game's pointer gone out through a side is on another screen, as on a desk of two side by side: the
+  // view scrolls only for a moment then, not until it comes back. Out through the top, it is over the browser's own
+  // bar that slides down in full screen, and the view goes on scrolling up as from the edge itself)
+  const out = !LOCK.locked && m.out && document.hasFocus() && !(m.out.dx && document.fullscreenElement && now - m.out.t > OUT_MS) ? m.out : null;
   const px = (G.keys.ArrowRight || (edge && m.x >= innerWidth - 5) || (out && out.dx > 0) ? 1 : 0) - (G.keys.ArrowLeft || (edge && m.x <= 4) || (out && out.dx < 0) ? 1 : 0);
   const py = (G.keys.ArrowDown || (edge && m.y >= innerHeight - 5) || (out && out.dy > 0) ? 1 : 0) - (G.keys.ArrowUp || (edge && m.y <= 4) || (out && out.dy < 0) ? 1 : 0);
   const pv = G.panV || (G.panV = [0, 0]), acc = Math.min(1, dt * 7);
   pv[0] += (px - pv[0]) * (px ? acc : Math.min(1, dt * 14)); pv[1] += (py - pv[1]) * (py ? acc : Math.min(1, dt * 14));
   if (Math.abs(pv[0]) < 0.01 && !px) pv[0] = 0;
   if (Math.abs(pv[1]) < 0.01 && !py) pv[1] = 0;
-  if (pv[0] || pv[1]) { const sp = 1100 * dt / G.zoom; G.cam.x += pv[0] * sp; G.cam.y += pv[1] * sp; }
-  // smooth zoom toward the wheel's target, about the point under the cursor
-  if (G.zoomT != null) {
-    const [ax, ay] = G.zoomAt || [innerWidth / 2, innerHeight / 2], [wx0, wy0] = toWorld(ax, ay);
-    G.zoom += (G.zoomT - G.zoom) * Math.min(1, dt * 16);
-    if (Math.abs(G.zoomT - G.zoom) < 0.002) { G.zoom = G.zoomT; G.zoomT = null; }
-    G.cam.z = UIK * G.zoom; G.cam.x = wx0 - ax / G.cam.z; G.cam.y = wy0 - ay / G.cam.z;
+  if (pv[0] || pv[1]) {
+    const sp = 1100 * dt / G.zoom, a = V3B.on && V3B.mod.axes ? V3B.mod.axes() : null;   // view3d: along the turned screen's axes
+    if (a) { G.cam.x += (pv[0] * a.right[0] + pv[1] * a.down[0]) * sp; G.cam.y += (pv[0] * a.right[1] + pv[1] * a.down[1]) * sp; }
+    else { G.cam.x += pv[0] * sp; G.cam.y += pv[1] * sp; }
   }
-  clampCam();
+  // smooth zoom toward the wheel's target, about the point under the cursor
+  // [qa8] view3d: the ground under the cursor is held from the first frame of a wheel step until the camera has
+  // settled (its height follows the land a moment after the zoom ends, which moved the ground under the cursor by up
+  // to 20 px). zoomPlan says where the step ends and how far the TARGET zoom's edge limit moves that end; that
+  // correction is eased in over GIVE_UP ms (a forbidden hold is given up smoothly, never as a jump), and the limit is
+  // soft meanwhile: clamping each frame by the zoom of the moment pulled the camera by up to 70 px near the edges.
+  // Any other move of the camera (keys, a drag, the minimap) ends the hold; after it, the limit stays a little soft
+  // while the camera rests (camRest), so the few px the limit's sampling differs by at the new spot are not pulled.
+  let P = G.zoomPlan;
+  if (P && (P.cx !== G.cam.x || P.cy !== G.cam.y || P.cz !== G.cam.z || pv[0] || pv[1] || (G.zoomT == null && now > P.until))) P = G.zoomPlan = null;
+  if (G.zoomT != null || P) {
+    const [ax, ay] = G.zoomAt || [innerWidth / 2, innerHeight / 2], v3 = V3B.on && V3B.mod.grab && V3B.mod.zoomPlan;
+    const [wx0, wy0] = v3 ? [0, 0] : toWorld(ax, ay);
+    if (v3 && G.zoomT != null && (!P || P.zT !== G.zoomT || P.ax !== ax || P.ay !== ay)) {
+      const g = V3B.mod.grab(ax, ay);
+      P = G.zoomPlan = g ? { g, zT: G.zoomT, ax, ay, t0: now, d: V3B.mod.zoomPlan(g, ax, ay, UIK * G.zoomT) } : null;
+    }
+    if (G.zoomT != null) {
+      G.zoom += (G.zoomT - G.zoom) * Math.min(1, dt * 16);
+      if (Math.abs(G.zoomT - G.zoom) < 0.002) { G.zoom = G.zoomT; G.zoomT = null; }
+    }
+    if (P) {
+      const k = Math.min(1, (now - P.t0) / GIVE_UP), f = k * k * (3 - 2 * k);
+      const ox = G.cam.x + innerWidth / 2 / G.cam.z, oy = G.cam.y + (innerHeight - hudPx()) / 2 / G.cam.z;
+      G.cam.z = UIK * G.zoom; centerOnRaw(ox, oy); V3B.mod.dragTo(P.g, ax, ay);   // (any turn of the camera)
+      G.cam.x += P.d[0] * T * f; G.cam.y += P.d[1] * T * f;
+      if (G.zoomT != null || k < 1) P.until = now + 500;
+      V3B.mod.clampCam(G.zoomT != null || k < 1 ? 1 : 0.02);
+      P.cx = G.cam.x; P.cy = G.cam.y; P.cz = G.cam.z; G.camRest = [G.cam.x, G.cam.y, G.cam.z];
+    } else if (v3) { const g3 = V3B.mod.grab(ax, ay), ox = G.cam.x + innerWidth / 2 / G.cam.z, oy = G.cam.y + (innerHeight - hudPx()) / 2 / G.cam.z; G.cam.z = UIK * G.zoom; centerOnRaw(ox, oy); V3B.mod.dragTo(g3, ax, ay); clampCam(); }
+    else { G.cam.z = UIK * G.zoom; G.cam.x = wx0 - ax / G.cam.z; G.cam.y = wy0 - ay / G.cam.z; clampCam(); }
+  } else if (G.camRest && V3B.on && V3B.mod.clampCam && G.camRest[0] === G.cam.x && G.camRest[1] === G.cam.y && G.camRest[2] === G.cam.z) V3B.mod.clampCam(0.02);
+  else { G.camRest = null; clampCam(); }
   // the game as of the drawing clock (clockStep): snapshots applied up to it, then every unit placed between the last
   // applied snapshot and the next waiting one (or carried on along its velocity for up to two ticks if that is late)
-  const hz = G.hz || 30, kR = clockStep(now, rdt), nq = G.sq && G.sq[0], nx = nq ? snapIndex(nq) : null, kB = nq ? nq.k : 0;
-  const turn = (a, b, f) => { let da = b - a; while (da > Math.PI) da -= R.TAU; while (da < -Math.PI) da += R.TAU; return a + da * f; };
+  const hz = G.hz || 30, kR = clockStep(now, rdt), nq = G.sq && G.sq[0];
   for (const e of G.ents.values()) {
     if (e.isRes) continue;
-    const b = nx && kB > e.tk ? nx.get(e.id) : null;
-    if (b) {
-      const f = Math.max(0, Math.min(1, (kR - e.tk) / (kB - e.tk)));
-      e.face = turn(e.tf, b[6], f);                               // tower turrets turn smoothly too
-      if (e.ttf != null && b[10] != null) e.turret = turn(e.ttf, b[10], f);
-      else if (e.ttf != null) e.turret = e.ttf;
-      if (e.isBld) continue;
-      if (Math.abs(b[3] - e.tx) > 3 * T || Math.abs(b[4] - e.ty) > 3 * T) { e.x = f < 1 ? e.tx : b[3]; e.y = f < 1 ? e.ty : b[4]; }   // a jump (blink, unload)
-      else { e.x = e.tx + (b[3] - e.tx) * f; e.y = e.ty + (b[4] - e.ty) * f; }
-    } else {
-      e.face = e.tf; if (e.ttf != null) e.turret = e.ttf;
-      if (e.isBld) continue;
-      const ahead = Math.max(0, Math.min(2, kR - e.tk)) / hz;
-      e.x = e.tx + (e.vx || 0) * ahead; e.y = e.ty + (e.vy || 0) * ahead;
-    }
+    SNAPENTS.place(e, nq, kR, hz, R.TAU);       // (snapents.js)
+    if (e.windK != null) { if (kR < e.windK + 15) e.windRel = now + (e.windK - kR) * 1000 / hz; else e.windK = null; }   // [windup] (handleEvent)
+    if (e.isBld) continue;
+    if (e.pred) predict(e, now);            // (before walked: the legs keep pace with a predicted start too)
     if (!e.air) walked(e, Math.min(0.25, rdt / 1000));
-    if (e.pred) predict(e, now);
   }
   const [mwx, mwy] = toWorld(m.x, m.y);
   G.hover = m.in && m.canvas ? entAt(mwx, mwy) : null;
+  if (V3B.on) {                             // view3d: the world drawn in 3D (view3d/index.js); the screen part is shared
+    // the lists the 2D world drawing below prunes as it goes: this branch returns before it, so they are pruned here
+    // (else a Mortar's warning ring, a storm or an order marker stayed on the 3D ground for the rest of the game)
+    G.decals = G.decals.filter((d) => now - d.t < (d.life || 30000));
+    G.targets = G.targets.filter((m) => now - m.t0 < m.dur);
+    G.storms = G.storms.filter((s) => now - s.t0 < s.warn + s.dur + 800);
+    G.markers = G.markers.filter((mk) => now - mk.t < (mk.ent ? 700 : 500));
+    if (split && V3B.mod.frameA) { if (!V3B.mod.frameA(now, dt)) return [now, dt]; V3B.mod.frameB(now, dt); frameShow(now, dt, true); return null; }
+    V3B.mod.frame(now, dt);
+    frameShow(now, dt, true);
+    return null;
+  }
+  if (V3B.want) {                           // view3d: wanted but not up yet (its ground still loading on a slow or
+    // busy machine): a plain dark field with a note, never the 2D map below (a player saw the old top-down art for
+    // most of a minute and then one game turned into another). V3B.want goes false if the 3D view fails for good,
+    // and the 2D views take over
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.fillStyle = "#0b0d11"; ctx.fillRect(0, 0, ctx.canvas.width, ctx.canvas.height);
+    const k = devicePixelRatio * (typeof UIK === "number" ? UIK : 1);
+    ctx.fillStyle = "rgba(226,214,186,0.85)"; ctx.textAlign = "center"; ctx.textBaseline = "middle";
+    ctx.font = Math.round(18 * k) + "px Georgia, serif";
+    ctx.fillText("Preparing the battlefield\u2026", ctx.canvas.width / 2, ctx.canvas.height * 0.42);
+    return;
+  }
 
+  if (G.terrainLazy) paintTerrain();        // (the first 2D frame after a start in 3D: its ground painted now, by the worker)
   const dpr = devicePixelRatio, z = G.cam.z, ft0 = performance.now();
   if (OV.on) { OV.beginFrame(z * dpr); OV.beginBoxes(); }
   const lit = LIGHT.begin(now);           // the oblique view lit by the hour (lighting.js): not by day, not top-down
@@ -4000,7 +4885,7 @@ function frame(now) {
 
   // Bloom: a luminous living net and wash laid over the ground, outlined by a rim on its true edge, with rising spore
   // motes (drawn under buildings and units; only the part on screen, as the layer is as big as the map)
-  if (G.bloomVer) {
+  if (G.bloomVer && G.terrainCanvas.width > 1) {     // (not over the 3D start's stand-in ground: its tint is the ground's)
     if (G.bloomDrawn !== G.bloomVer) { G.bloomDrawn = G.bloomVer; G.bloomLayer = R.bloomLayer(G.bloomCanvas, G.w, G.h, T, G.seed, G.terrainCanvas); }
     if (sw > 0 && sh > 0) R.bloomDraw(ctx, G.bloomLayer, T, sx, sy, sw, sh, now);
   }
@@ -4129,21 +5014,22 @@ function frame(now) {
     selFootprint(e, selCol(e), t);
   }
   if (G.hover && G.hover.isBld && !G.sel.has(G.hover.id) && entVisible(G.hover)) selFootprint(G.hover, "rgba(255,255,255,.5)", t);
-  // the reach of a selected or hovered defence (yours gold, anyone else's red)
+  // the reach of a selected or hovered defence (yours gold, anyone else's red; fainter with more than three selected,
+  // as in the 3D overlay)
+  const defSel = selected().filter((e) => e.isBld && D.buildings[e.kind] && D.buildings[e.kind].range).length;
   for (const e of new Set([...selected(), G.hover])) {
     if (!e || !e.isBld || !entVisible(e) || (e.extra && e.extra.p !== undefined)) continue;
     const rg = D.buildings[e.kind] && D.buildings[e.kind].range;
-    if (rg) rangeRing(e.x, e.y, rg * T, isAlly(e.owner) ? "255,220,120" : "255,90,70", G.sel.has(e.id) ? 1 : 0.6);
+    if (rg) rangeRing(e.x, e.y, rg * T, isAlly(e.owner) ? "255,220,120" : "255,90,70", G.sel.has(e.id) ? (defSel > 3 && G.hover !== e ? 0.4 : 1) : 0.6);
   }
   // buildings
   const blds = [...G.ents.values()].filter((e) => e.isBld && vis(e.x, e.y, e.w * T) && entVisible(e)).sort((a, b) => a.y - b.y);
-  // a faint ring round your own Tenements marks where their armour / production bonus reaches (only you see it);
-  // it shows clearly while a finished unit-producing building is selected or one (or another Tenement) is being placed
-  const auraHL = auraHighlight();
+  // a faint ring round your own Tenements marks where their armour / production bonus reaches (only you see it),
+  // while one is placed or selected (auraShown)
   for (const e of blds) {
     const au = D.buildings[e.kind].aura;
-    if (!au || e.owner !== G.me || (e.extra && e.extra.p !== undefined)) continue;
-    auraRing(e.x, e.y, au.radius * T, auraHL, t);
+    if (!au || e.owner !== G.me || (e.extra && e.extra.p !== undefined) || !auraShown(e)) continue;
+    auraRing(e.x, e.y, au.radius * T, false, t);
   }
   if (!OV.on) for (const e of blds) drawBld(e, now, t, dt);
   // over your town halls: workers on each resource / how many saturate it
@@ -4205,13 +5091,20 @@ function frame(now) {
   // health bars
   // (on everything, or only while hurt, selected or hovered: see showBar)
   for (const e of [...blds, ...units]) {
-    if (!showBar(e)) continue;
+    const ba = showBar(e);
+    if (!ba) continue;
     const f = e.hp / e.maxhp, cons = e.isBld && e.extra && e.extra.p !== undefined;
     const bw = e.isBld ? Math.round(e.w * T * 0.62) : Math.round(Math.max(18, Math.min(60, e.r * 2.3)));
     const top = e.isBld ? e.oy * T - 10 - bldOver(e) : e.y - unitTop(e) - 10 + (e.air ? Math.sin(t * 1.6 + e.id) * 1.5 : 0);
     const en = e.ab && e.ab.energy && e.owner === G.me ? e.ab.energy[0] / e.ab.energy[1] : 0;
-    R.hpBar(ctx, e.x, top, bw, f, e.maxhp, en, e.isBld || e.r > 0.65 * T ? 4 : 3);
+    ctx.globalAlpha = ba; R.hpBar(ctx, e.x, top, bw, f, e.maxhp, en, barH(e), e.isBld ? bldWhole(e) : null); ctx.globalAlpha = 1;
     if (cons) { ctx.fillStyle = "rgba(10,8,6,.8)"; ctx.fillRect(e.x - bw / 2 - 1, top + 5, bw + 2, 4); ctx.fillStyle = "#ecd08a"; ctx.fillRect(e.x - bw / 2, top + 6, bw * e.extra.p / 100, 2); }
+  }
+  // sites just placed, until the game's own plan for them shows (the input delay)
+  for (const st of FB.sites()) {
+    const sz = D.buildings[st.kind].size * T;
+    ctx.setLineDash([6, 4]); ctx.strokeStyle = "rgba(236,208,138,.85)"; ctx.lineWidth = 1.5; ctx.strokeRect(st.x - sz / 2, st.y - sz / 2, sz, sz); ctx.setLineDash([]);
+    ctx.fillStyle = "rgba(236,208,138,.08)"; ctx.fillRect(st.x - sz / 2, st.y - sz / 2, sz, sz);
   }
   for (const e of G.ents.values()) {
     if (e.owner !== G.me || !isWorker(e) || G.sel.has(e.id) || !Array.isArray(e.extra)) continue;
@@ -4245,8 +5138,9 @@ function frame(now) {
   }
   // rally lines
   for (const e of mySelected()) {
-    if (e.isBld && e.extra && e.extra.r) {
-      const [rx, ry] = e.extra.r;
+    const rp = e.isBld ? FB.rallyOf(e) : null;
+    if (rp) {
+      const [rx, ry] = rp;
       // a marching dashed line from the building to a flag in your colour planted at the rally point
       ctx.setLineDash([6, 6]); ctx.lineDashOffset = -now / 60;
       R.line(ctx, e.x, e.y, rx, ry, "rgba(0,0,0,.45)", 3); R.line(ctx, e.x, e.y, rx, ry, "rgba(236,208,138,.85)", 1.5);
@@ -4348,7 +5242,12 @@ function frame(now) {
   { const fms = performance.now() - ft0, st = OV.frameTime(fms); if (lit) LIGHT.watch(st, OV.baking, performance.now()); }
   if (OV.on) OV.bakeAhead();                // (what the frame left of its bake budget goes to baking ahead)  // (the world layer's cost, both views: OV.timing() in the console)
 
-  // screen space
+  frameScreen(now, dt, top, dragBox, topNeed);
+}
+// the frame's screen-space part, in every view: the drag box, the tutorial's and a mission's pointers, the cursor,
+// the target mode's label, the minimap and the HUD
+function frameScreen(now, dt, top, dragBox, topNeed) {
+  const dpr = devicePixelRatio, m = G.mouse;
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   top.setTransform(dpr, 0, 0, dpr, 0, 0);
   if (dragBox) {
@@ -4361,17 +5260,10 @@ function frame(now) {
     TUT.drawScreen(top, now);               // and its arrows
     coopDrawScreen(top, now);               // a co-op mission's pointers and objective panel
   }
-  // cursor
-  // cursor: red reticle to attack (an enemy under it with units selected, or attack-move), green for move-type
-  // orders, blue for an ability's target, a gold hand over things you can select (style.css: #view.c-*)
-  let cur = "";
-  const tc = G.mode && G.mode.type === "target" ? G.mode.cmd : null;
-  if (tc === "amove" || tc === "snipe" || tc === "ground") cur = "attack";
-  else if (tc === "move" || tc === "patrol" || tc === "rally" || tc === "unload" || tc === "gather" || tc === "repair") cur = "move";
-  else if (tc) cur = "ability";
-  else if (G.hover && !G.hover.isRes && !isAlly(G.hover.owner) && G.hover.owner >= 0 && mySelected().some((e) => !e.isBld)) cur = "attack";
-  else if (G.hover) cur = "select";
-  const cls = cur ? "c-" + cur : "";
+  // cursor: the system's own pointer, drawn by the operating system wherever the mouse is (CURSORS: the game's art as
+  // CSS cursors), its shape chosen here once a frame from what the mouse is over and the order being given
+  const cur = cursorState();
+  const cls = "c-" + cur;
   if (canvas.className !== cls) canvas.className = cls;
   LOCK.setTarget(cur);
   if (G.mode && G.mode.type === "target") {
@@ -4392,8 +5284,10 @@ function frame(now) {
 function drawMinimap(now) {
   const s = 200 / (G.w * T);
   const selK = G.sel.size + ":" + (G.sel.size ? G.sel.values().next().value : 0);
-  if (!G.mmBase || G.mmK !== G.lastK || G.mmSel !== selK || G.mmBloom !== G.bloomVer) {
-    G.mmK = G.lastK; G.mmSel = selK; G.mmBloom = G.bloomVer;
+  // the picture of the map, vision and every dot: redrawn for new snapshots at most four times a second (about
+  // 3 ms each time; every snapshot was 15 a second), and at once when the selection or the Bloom changes
+  if (!G.mmBase || (G.mmK !== G.lastK && !(now - G.mmT < 250)) || G.mmSel !== selK || G.mmBloom !== G.bloomVer) {
+    G.mmK = G.lastK; G.mmSel = selK; G.mmBloom = G.bloomVer; G.mmT = now;
     if (!G.mmBase) { G.mmBase = document.createElement("canvas"); G.mmBase.width = G.mmBase.height = 200; }
     minimapBase(G.mmBase.getContext("2d"), s);
   }
@@ -4449,7 +5343,8 @@ function minimapBase(mctx, s) {
   }
   for (const e of G.ents.values()) {
     if (e.isRes || !entVisible(e)) continue;
-    mctx.fillStyle = e.neutral ? (e.extra && e.extra.ctrl != null ? myColor(e.extra.ctrl) : (e.kind === "relic" ? "#e8c050" : "#b080e0")) : myColor(e.owner);
+    if (e.kind === "relic") { (G.relicMM || (G.relicMM = new Map())).set(e.id, { x: e.x, y: e.y, ctrl: e.extra && e.extra.ctrl != null ? e.extra.ctrl : null }); continue; }
+    mctx.fillStyle = e.neutral ? (e.extra && e.extra.ctrl != null ? myColor(e.extra.ctrl) : "#b080e0") : myColor(e.owner);
     if (e.isBld) {
       mctx.fillRect(e.ox * T * s, e.oy * T * s, e.w * T * s, e.h * T * s);
       mctx.strokeStyle = isFriend(e.owner) ? "#d8f0ff" : "#000"; mctx.lineWidth = 0.6; mctx.strokeRect(e.ox * T * s, e.oy * T * s, e.w * T * s, e.h * T * s);   // allies' outlined light
@@ -4461,6 +5356,21 @@ function minimapBase(mctx, s) {
       mctx.fillStyle = c; mctx.fillRect(e.x * s - r / 2, e.y * s - r / 2, r, r);
       if (G.sel.has(e.id)) { mctx.fillStyle = "rgba(255,255,255,.85)"; mctx.fillRect(e.x * s - 0.6, e.y * s - 0.6, 1.2, 1.2); }
     }
+  }
+  // Relic Engines: a mark of their own over everything (the owner: "too unnoticable on the minimap"; a 2 x 2 tile square
+  // was three pixels of yellow): a diamond in a dark ring, amber while nobody holds it, the holder's colour once held;
+  // where it was last seen, a little dimmer while out of sight
+  // (5.2 px across on any map was lost among the orange vents of a volcanic map: a little larger, and a pale hairline
+  // outside the dark ring so it holds on dark ground as well as on snow)
+  if (G.relicMM) for (const [id, r] of G.relicMM) {
+    const live = G.ents.get(id), seen = live && entVisible(live), x = r.x * s, y = r.y * s, R = 6.2;
+    mctx.globalAlpha = seen ? 1 : 0.7;
+    mctx.beginPath(); mctx.arc(x, y, R + 2.4, 0, Math.PI * 2); mctx.lineWidth = 0.8; mctx.strokeStyle = "rgba(255,240,200,.55)"; mctx.stroke();
+    mctx.beginPath(); mctx.arc(x, y, R + 2, 0, Math.PI * 2); mctx.fillStyle = "rgba(0,0,0,.6)"; mctx.fill();
+    mctx.lineWidth = 1.2; mctx.strokeStyle = r.ctrl != null ? myColor(r.ctrl) : "#ffd060"; mctx.beginPath(); mctx.arc(x, y, R, 0, Math.PI * 2); mctx.stroke();
+    mctx.beginPath(); mctx.moveTo(x, y - R * 0.7); mctx.lineTo(x + R * 0.55, y); mctx.lineTo(x, y + R * 0.7); mctx.lineTo(x - R * 0.55, y); mctx.closePath();
+    mctx.fillStyle = r.ctrl != null ? myColor(r.ctrl) : "#ffc840"; mctx.fill(); mctx.lineWidth = 0.8; mctx.strokeStyle = "#1a1208"; mctx.stroke();
+    mctx.globalAlpha = 1;
   }
 }
 function minimapLive(now, s) {
@@ -4475,11 +5385,14 @@ function minimapLive(now, s) {
   }
   G.pings = G.pings.filter((p) => now - p.t < 3000);
   for (const p of G.pings) {
-    const f = ((now - p.t) % 1000) / 1000;
+    // (a ping is stamped with performance.now() while a frame's own now is the frame's start, earlier by a long frame:
+    // a negative age gave a negative radius, which arc() throws on)
+    const f = (Math.max(0, now - p.t) % 1000) / 1000;
     mctx.beginPath(); mctx.arc(p.x * s, p.y * s, 4 + f * 14, 0, Math.PI * 2);
     mctx.strokeStyle = `rgba(${p.col || "255,70,50"},${1 - f})`; mctx.lineWidth = 2; mctx.stroke();
   }
   if (G.coop) coopMinimap(now, s);
+  if (V3B.on) { V3B.mod.minimapFrame(mctx, s); return; }          // view3d: the ground the 3D camera shows
   mctx.strokeStyle = "#fff"; mctx.lineWidth = 1;
   mctx.strokeRect(G.cam.x * s, G.cam.y * s, viewW() * s, (innerHeight - hudPx() + 10) / G.cam.z * s);
 }
@@ -4564,6 +5477,7 @@ function coopStart(m) {
   $("coopVoice").classList.add("hidden");
   if (!co) return;
   G.coop = { info: co, st: null, pings: [], hudT: 0, rail: new Uint8Array(G.w * G.h) };
+  coopFoldSetup();
   if (co.kind === "siege") { siegeStart(co); siegeHud(); return; }
   // no building on or beside the rails (the sim's rule, CoopDirector.rail)
   for (const tk of co.tracks) for (let i = 0; i + 1 < tk.pts.length; i++) {
@@ -4613,11 +5527,34 @@ function coopTargets() {
   if (st.b[2] != null) { const e = G.ents.get(st.b[2]); if (e) out.push([e.x, e.y, "bonus", "Courier", e]); }
   return out;
 }
+// The objectives panel at the top left is folded and unfolded by the small button in its title (remembered in
+// localStorage "ba_coop_fold"), and on a short window (under COOP_SHORT px, as 1280x720) it is condensed by itself
+// (style.css #coopPanel.compact): the Siege's panel took 240 x 410 px of a 720 p battlefield (play-test, Dec 2026).
+// Condensed, the Siege keeps the Colossus, the Keep, every errand on one line with the note of only the errand under
+// way; the Nightrail Run drops its pips.
+// Folded, either keeps the title, the timers and what is under way now.
+const COOP_SHORT = 820;
+function coopFoldSetup() {
+  const el = $("coopPanel");
+  let f = false; try { f = localStorage.getItem("ba_coop_fold") === "1"; } catch (e) { /* not kept */ }
+  el.classList.toggle("folded", f);
+  // (on the press, not the click: the panel's HTML is rewritten whenever a timer in it ticks, and a button replaced
+  // between press and release gets no click)
+  el.onpointerdown = (ev) => {
+    if (!ev.target.closest(".cofold") || ev.button !== 0) return;
+    ev.preventDefault(); ev.stopPropagation();
+    const on = !el.classList.contains("folded"); el.classList.toggle("folded", on);
+    try { localStorage.setItem("ba_coop_fold", on ? "1" : "0"); } catch (e) { /* not kept */ }
+    if (G && G.coop) G.coop.hudHtml = "";
+  };
+}
+const coopFoldBtn = () => `<button class="cofold" type="button" title="Fold or unfold the objectives" aria-label="Fold or unfold the objectives">${$("coopPanel").classList.contains("folded") ? "\u25B8" : "\u25BE"}</button>`;
 function coopHud() {
+  $("coopPanel").classList.toggle("compact", innerHeight < COOP_SHORT);
   if (G.coop.info.kind === "siege") { siegeHud(); coopHudMenu(G.coop.info); return; }
   const c = G.coop, co = c.info, st = c.st, el = $("coopPanel");
   const pips = (n, of, cls) => `<span class="pips ${cls}">` + Array.from({ length: of }, (_, i) => `<i class="${i < n ? "on" : ""}"></i>`).join("") + "</span>";
-  let h = `<div class="cotitle">${esc(co.title)}<span>${esc(co.levelName)}</span></div>`;
+  let h = `<div class="cotitle">${esc(co.title)}<span><i class="lvl">${esc(co.levelName)}</i>${coopFoldBtn()}</span></div>`;
   const d = st ? st.d : 0, x = st ? st.x : 0, b = st ? st.b : [0, 0, null, 0, 0];
   h += `<div class="coobj main${d >= co.need ? " done" : ""}"><b>Destroy the Nightrail trains</b><em>${d} / ${co.need}</em>${pips(d, co.need, "good")}</div>`;
   h += `<div class="coobj esc${x ? " hot" : ""}"><b>Trains that got through</b><em>${x} / ${co.lose}</em>${pips(x, co.lose, "bad")}</div>`;
@@ -4653,7 +5590,7 @@ function coopMinimap(now, s) {
   }
   c.pings = c.pings.filter((p) => now - p.t < p.dur);
   for (const p of c.pings) {
-    const f = ((now - p.t) % 1200) / 1200, col = CO_COL[p.kind] || CO_COL.train;
+    const f = (Math.max(0, now - p.t) % 1200) / 1200, col = CO_COL[p.kind] || CO_COL.train;   // (age >= 0: see minimapLive)
     mctx.beginPath(); mctx.arc(p.x * s, p.y * s, 3 + f * 13, 0, Math.PI * 2);
     mctx.strokeStyle = `rgba(${col},${1 - f})`; mctx.lineWidth = 2; mctx.stroke();
   }
@@ -4691,7 +5628,7 @@ function coopDrawWorld(ctx, now) {
     ctx.textAlign = "left";
   }
   for (const p of c.pings) {
-    const f = ((now - p.t) % 1200) / 1200, col = CO_COL[p.kind] || CO_COL.train;
+    const f = (Math.max(0, now - p.t) % 1200) / 1200, col = CO_COL[p.kind] || CO_COL.train;   // (age >= 0: see minimapLive)
     R.ellipse(ctx, p.x, p.y, 20 + f * 60, (20 + f * 60) * 0.7, null, `rgba(${col},${0.9 * (1 - f)})`, 3);
   }
   // the objective itself: a gold bracket round a live engine and the courier
@@ -4715,7 +5652,7 @@ function coopDrawScreen(ctx, now) {
   // an arrow at the edge of the view toward each thing that is off screen
   const vw = innerWidth, vh = innerHeight - hudPx(), cx0 = vw / 2, cy0 = vh / 2 + 16, z = G.cam.z;
   for (const [x, y, kind, label] of coopTargets()) {
-    const sx = (x - G.cam.x) * z, sy = (y - G.cam.y) * z;
+    const [sx, sy] = toScreen(x, y);
     if (sx > 30 && sx < vw - 30 && sy > 50 && sy < vh - 20) continue;
     const dx = sx - cx0, dy = sy - cy0, k = Math.min((vw / 2 - 54) / Math.max(1, Math.abs(dx)), (vh / 2 - 70) / Math.max(1, Math.abs(dy)));
     const px = cx0 + dx * k, py = cy0 + dy * k, ang = Math.atan2(dy, dx), col = CO_COL[kind], pul = 1 + 0.08 * Math.sin(now / 150);
@@ -4737,7 +5674,7 @@ function coopOver(m) {
   if (m.coop.kind === "siege") { siegeOver(m); if (G.coop) coopHud(); return; }
   const c = m.coop, el = $("overStats");
   $("overText").textContent = c.won ? "Mission Complete" : "Mission Failed";
-  $("overText").style.color = c.won ? "#ecd08a" : "#ff8a6a";
+  $("overText").className = c.won ? "won" : "lost";
   const mm = Math.floor(m.secs / 60), ss = String(m.secs % 60).padStart(2, "0");
   const cell = (label, val, cls) => `<div class="cocell${cls ? " " + cls : ""}"><b>${val}</b><span>${label}</span></div>`;
   el.innerHTML = `<p class="cowhy">${esc(c.why)}</p><p class="muted">${esc(c.title)} · ${esc(c.level)} · ${mm}:${ss}</p>` +
@@ -4753,12 +5690,19 @@ function coopOver(m) {
 }
 
 // ---- the Siege of Bellwether (the sim's SiegeDirector): start.coop.kind is "siege". Its panel (the Colossus's
-// progress, the Combine's errands with their timers and what each adds, the final attack as it stands), the Castellan's
-// voice (a portrait panel with her lines in turn), the roads, and the result. snapshot.co here: pg (built, per mille),
-// ta (the tick it marches), ob (an errand each: [state 0 wait / 1 live / 2 spoiled / 3 carried out, start tick, end
-// tick, n1, n2, n3, lead]), fa (the final attack: hull, armour, ward, shell damage %, extra range, war band, escort
-// supply), col ([id, % of the Causeway walked, halted, ward left] once it marches), keep ([id, hp, max]).
+// progress, the Combine's errands with their timers and how they stand), the Castellan's voice (a portrait panel with
+// her lines in turn), the roads, and the result. What a carried-out errand does is not explained anywhere: the
+// Colossus simply comes out carrying it. snapshot.co here: pg (built, per mille), ta (the tick it marches), ob (an
+// errand each: [state 0 wait / 1 live / 2 spoiled / 3 carried out, start tick, end tick, n1, n2, n3, lead]), col
+// ([id, % of the Causeway walked, halted, ward left] once it marches), keep ([id, hp, max]), md (the modules the
+// Colossus carries, once it marches: the 3D model's variant bits of the same names, siegeModules).
 const coHz = () => (G && G.hz) || 30;
+// the Colossus's modules on its model: e.variants (view3d/actors.js reads it), set after every snapshot (an enemy
+// lost to the fog comes back as a new entity)
+function siegeModules(st) {
+  const e = st.col && st.col !== -1 ? G.ents.get(st.col[0]) : null;
+  if (e && e.variants !== st.md) e.variants = st.md;
+}
 const SG_ICON = { hold: "▲", convoy: "■", camp: "⚑" };
 function siegeStart(co) {
   const c = G.coop;
@@ -4833,7 +5777,7 @@ function siegeTargets() {
 function siegeHud() {
   const c = G.coop, co = c.info, st = c.st, el = $("coopPanel");
   const bar = (f, cls) => `<span class="bar ${cls || ""}"><i style="width:${Math.round(Math.max(0, Math.min(1, f)) * 100)}%"></i></span>`;
-  let h = `<div class="cotitle">${esc(co.title)}<span>${esc(co.levelName)}</span></div>`;
+  let h = `<div class="cotitle">${esc(co.title)}<span><i class="lvl">${esc(co.levelName)}</i>${coopFoldBtn()}</span></div>`;
   if (!st) { if (h !== c.hudHtml) { c.hudHtml = h; el.innerHTML = h; } return; }
   // the machine: how far it is built and when it marches; then, once out, its hull and how far it has walked
   const col = st.col && st.col !== -1 ? G.ents.get(st.col[0]) : null;
@@ -4851,34 +5795,26 @@ function siegeHud() {
     const f = st.keep[1] / st.keep[2];
     h += `<div class="sgkeep${f < 0.5 ? " hot" : ""}"><b>${esc(co.keepName)}</b><em>${Math.round(f * 100)}%</em>${bar(f, "keep")}</div>`;
   }
-  // the errands: what each one is, when, how it stands, and what it adds to the attack (or what spoiling it denied)
+  // the errands: what each one is, when, and how it stands
   h += `<div class="sghead">The Combine's errands</div>`;
+  // (the next errand to begin: its note stays when the panel is condensed or folded)
+  let nx = -1; st.ob.forEach((r, i) => { if (r[0] === 0 && (nx < 0 || r[1] < st.ob[nx][1])) nx = i; });
   st.ob.forEach((r, i) => {
     const o = co.objs[i], [s, t0, t1, n1, n2, n3] = r;
-    let stat = "", note = "", cls = ["wait", "live", "won", "lost"][s];
+    let stat = "", note = "", cls = ["wait", "live", "won", "lost"][s] + (i === nx ? " next" : "");
     if (s === 0) {
       const left = t0 - G.tick;
-      stat = left <= co.warn * coHz() ? `in ${coClock(left)}` : coClock(t0);
+      // [qa9] (a clock time reads "at 3:44": bare, it read as a countdown that stood still, then turned into "in 0:13")
+      stat = left <= co.warn * coHz() ? `in ${coClock(left)}` : `at ${coClock(t0)}`;
       if (left <= co.warn * coHz()) cls += " soon";
-      note = `<small>adds: ${esc(o.gives)}</small>`;
     } else if (s === 1) {
       if (o.kind === "hold") { stat = coClock(t1 - G.tick); note = `<small>raze it before the timer runs out${n1 >= 0 ? `: ${n1}% left` : ""}</small>`; }
       else if (o.kind === "convoy") { stat = `${n1} on the road`; note = `<small>${n2} wrecked, ${n3} through</small>`; }
       else { stat = n1 === 2 ? `band ${n2}` : n1 === 1 ? "building" : "marching"; note = `<small>${n1 ? "raze the camp" : "stop the engineers"}${n1 === 2 ? ": it is mustering a war band" : ""}</small>`; }
-    } else if (s === 2) { stat = "spoiled"; note = `<small>${esc(o.denied)}</small>`; }
-    else {
-      stat = o.kind === "convoy" ? `${n3} of ${n1 + n2 + n3} through` : "carried out";
-      note = `<small>${esc(o.gives)}</small>`;
-    }
+    } else if (s === 2) stat = "spoiled";
+    else stat = o.kind === "convoy" ? `${n3} of ${n1 + n2 + n3} through` : "carried out";
     h += `<div class="sgobj ${cls}"><i>${SG_ICON[o.kind] || ""}</i><b>${esc(o.name)} <span>${esc(o.where)}</span></b><em>${stat}</em>${note}</div>`;
   });
-  // the final attack as it stands
-  const [hp, armor, ward, dmg, range, bands, escort] = st.fa, [hp0, armor0, range0] = co.base;
-  const row = (label, val, up) => `<span class="${up ? "up" : ""}"><b>${val}</b>${label}</span>`;
-  h += `<div class="sghead">The final attack</div><div class="sgfa">` +
-    row("hull", hp.toLocaleString("en"), hp > hp0) + row("armour", armor, armor > armor0) + row("Bombard range", range0 + range, range > 0) +
-    row("shells", dmg > 100 ? `+${dmg - 100}%` : "plain", dmg > 100) + row("Aether Ward", ward ? ward.toLocaleString("en") : "none", ward > 0) +
-    row("war band", bands || "none", bands > 0) + row("escort", `${escort} supply`, false) + `</div>`;
   if (h !== c.hudHtml) { c.hudHtml = h; el.innerHTML = h; }
 }
 function siegeMinimap(now, s) {
@@ -4891,7 +5827,7 @@ function siegeMinimap(now, s) {
   });
   c.pings = c.pings.filter((p) => now - p.t < p.dur);
   for (const p of c.pings) {
-    const f = ((now - p.t) % 1200) / 1200, col = CO_COL[p.kind] || CO_COL.train;
+    const f = (Math.max(0, now - p.t) % 1200) / 1200, col = CO_COL[p.kind] || CO_COL.train;   // (age >= 0: see minimapLive)
     mctx.beginPath(); mctx.arc(p.x * s, p.y * s, 3 + f * 13, 0, Math.PI * 2);
     mctx.strokeStyle = `rgba(${col},${1 - f})`; mctx.lineWidth = 2; mctx.stroke();
   }
@@ -4907,7 +5843,7 @@ function siegeMinimap(now, s) {
 function siegeDrawWorld(ctx, now) {
   const c = G.coop, st = c.st;
   for (const p of c.pings) {
-    const f = ((now - p.t) % 1200) / 1200, col = CO_COL[p.kind] || CO_COL.train;
+    const f = (Math.max(0, now - p.t) % 1200) / 1200, col = CO_COL[p.kind] || CO_COL.train;   // (age >= 0: see minimapLive)
     R.ellipse(ctx, p.x, p.y, 20 + f * 60, (20 + f * 60) * 0.7, null, `rgba(${col},${0.9 * (1 - f)})`, 3);
   }
   // the minute before it marches: chevrons running out of the gantry down the Causeway
@@ -4940,7 +5876,7 @@ function siegeDrawWorld(ctx, now) {
 function siegeOver(m) {
   const c = m.coop, el = $("overStats");
   $("overText").textContent = c.won ? "Mission Complete" : "Mission Failed";
-  $("overText").style.color = c.won ? "#ecd08a" : "#ff8a6a";
+  $("overText").className = c.won ? "won" : "lost";
   const mm = Math.floor(m.secs / 60), ss = String(m.secs % 60).padStart(2, "0");
   const cell = (label, val, cls) => `<div class="cocell${cls ? " " + cls : ""}"><b>${val}</b><span>${label}</span></div>`;
   const spoiled = c.objs.filter((o) => o[2] === "won").length;
@@ -4954,3 +5890,234 @@ function siegeOver(m) {
       `<td>${p.mined[0]}</td><td>${p.mined[1]}</td><td>${p.made}</td><td>${p.killed}</td><td>${p.lost}</td></tr>`).join("") + `</table>`;
   $("coopSay").innerHTML = "";
 }
+
+// =====================================================================================
+// Online play: lockstep extras (the waiting banner, desync reports, replays)
+// =====================================================================================
+// Online games run on every player's machine from the same commands (see p2p.js and the server.js section of
+// sim_bundle.js). The page hardly notices: its own worker makes its snapshots. What it adds: a banner while the game
+// waits for a player who has fallen behind (the host may drop them after a while), a report to save when two
+// machines' games disagree, and replays (the settings and every command: dev/replay.js re-runs one and checks it),
+// saved from the menu or the end screen and watched from the lobby.
+// =====================================================================================
+// Instant feedback: what a click shows before the game has it
+// =====================================================================================
+// Online games are lockstep: a command takes effect a few ticks after the click (the input delay) on every machine,
+// the host's own too. Everything the player sees or hears that the page can know by itself happens at the click:
+// selection, the order marker and the unit's spoken answer (marker, orderSound), units turning to the click
+// (predictMove), the button pressed, and here: a unit or research queued shows in the building's queue at once
+// (faded until the game's queue has it; if the game refuses, it says why and the faded one goes), a rally flag moves
+// at once, and a placed building's site stays marked until the worker's plan shows it. FB.life() is how long to wait
+// for the game's answer: the delay and the turn buffer (snapshot ld) and a margin.
+const FB = {
+  q: [],                   // {bids, kind, t, want}: queued, not yet in a building's queue
+  rp: new Map(),           // building id -> {x, y, t}: a rally point set, not yet in the snapshots
+  st: [],                  // {kind, x, y, t}: building sites placed
+  life() { const ld = G && G.ld; return ((ld ? ld[0] + ld[1] : 0) + 4) * (1000 / 30) + 250; },
+  qlen(e) { return (e && e.extra && Array.isArray(e.extra.q) ? e.extra.q.length : 0); },
+  queue(blds, kind) {
+    if (!blds.length) return;
+    const bids = blds.map((e) => e.id), now = performance.now();
+    FB.prune();          // [qa7] (else an earlier press the game already has counted twice: its want was never met)
+    const before = FB.q.filter((p) => p.bids.join() === bids.join()).length;
+    FB.q.push({ bids, kind, t: now, want: bids.reduce((a, id) => a + FB.qlen(G.ents.get(id)), 0) + before + 1 });
+    G.panelSig = null;
+  },
+  // what to show as queued on building e: those asked for it and not yet arrived (or refused: gone after life())
+  prune() {
+    const now = performance.now(), life = FB.life();
+    FB.q = FB.q.filter((p) => now - p.t < life && p.bids.reduce((a, id) => a + FB.qlen(G.ents.get(id)), 0) < p.want);
+  },
+  queued(e) {
+    FB.prune();
+    return FB.q.filter((p) => p.bids[0] === e.id || (p.bids.includes(e.id) && !G.sel.has(p.bids[0]))).map((p) => p.kind);
+  },
+  // [qa7] pruned here, every frame the panel is checked: pruned only while the panel was rebuilt, a faded item that the
+  // game refused or had already taken stayed on show until something else changed the panel
+  sig() { if (FB.q.length) FB.prune(); return FB.q.length ? "|fb" + FB.q.length : ""; },
+  rally(blds, x, y) { const now = performance.now(); for (const e of blds) FB.rp.set(e.id, { x, y, t: now }); },
+  rallyOf(e) {
+    const p = FB.rp.get(e.id), r = e.extra && e.extra.r;
+    if (p) {
+      if (performance.now() - p.t < FB.life() && !(r && Math.abs(r[0] - p.x) < 2 && Math.abs(r[1] - p.y) < 2)) return [p.x, p.y];
+      FB.rp.delete(e.id);
+    }
+    return r || null;
+  },
+  site(kind, x, y) { FB.st.push({ kind, x, y, t: performance.now() }); },
+  sites() { const now = performance.now(), life = FB.life() + 150; FB.st = FB.st.filter((s) => now - s.t < life); return FB.st; },
+  // the command card's button, pressed (by a click or its hotkey)
+  key(b) { return [b.act, b.kind, b.cmd, b.name].join("|"); },
+  press(b) {
+    const k = FB.key(b), el = [...document.querySelectorAll("#cmdcard .cbtn")].find((d) => d.dataset.fb === k);
+    if (!el) return;
+    el.classList.remove("pressed"); void el.offsetWidth; el.classList.add("pressed");
+    setTimeout(() => el.classList.remove("pressed"), 160);
+  },
+  reset() { FB.q = []; FB.rp.clear(); FB.st = []; },
+};
+
+// replays kept in this browser: IndexedDB "brass-aether", store "replays" ({id, date, map, names, ticks, rp}), ten at most
+const RSTORE = {
+  KEEP: 10,
+  db() {
+    if (!RSTORE._db) RSTORE._db = new Promise((res, rej) => {
+      const rq = indexedDB.open("brass-aether", 1);
+      rq.onupgradeneeded = () => rq.result.createObjectStore("replays", { keyPath: "id", autoIncrement: true });
+      rq.onsuccess = () => res(rq.result); rq.onerror = () => rej(rq.error);
+    });
+    return RSTORE._db;
+  },
+  async tx(mode, f) {
+    const db = await RSTORE.db();
+    return new Promise((res, rej) => { const t = db.transaction("replays", mode), st = t.objectStore("replays"); let out; Promise.resolve(f(st, (v) => { out = v; })).catch(rej); t.oncomplete = () => res(out); t.onerror = () => rej(t.error); });
+  },
+  req(r) { return new Promise((res, rej) => { r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); }); },
+  async put(rp) {
+    const names = (rp.spec.slots || []).map((s) => s.name).join(", ");
+    await RSTORE.tx("readwrite", async (st) => {
+      st.add({ date: rp.date || Date.now(), map: rp.spec.map, names, ticks: rp.ticks, rp });
+      const keys = await RSTORE.req(st.getAllKeys());
+      for (const k of keys.slice(0, Math.max(0, keys.length - RSTORE.KEEP))) st.delete(k);
+    });
+  },
+  // newest first, without the replays themselves
+  async list() {
+    const all = await RSTORE.tx("readonly", async (st, out) => out(await RSTORE.req(st.getAll())));
+    return all.map(({ id, date, map, names, ticks }) => ({ id, date, map, names, ticks })).reverse();
+  },
+  async get(id) { return RSTORE.tx("readonly", async (st, out) => out(((await RSTORE.req(st.get(id))) || {}).rp || null)); },
+};
+
+const NETX = {
+  // a file for the player to keep: JSON, downloaded at once
+  download(name, obj) {
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(new Blob([JSON.stringify(obj)], { type: "application/json" }));
+    a.download = name;
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+  },
+  stamp() { return new Date().toISOString().slice(0, 16).replace(/[:T]/g, "-"); },
+  file(rp) { return `brass-aether-replay-${(rp && rp.spec && rp.spec.map) || "game"}-${NETX.stamp()}.json`; },
+  wantReplay: false, wantAuto: false, last: null, autoDone: false, watching: false, watchNext: false,
+  // the Save Replay buttons: the one kept at the game's end if there is one, else the game so far
+  saveReplay() {
+    if (G && G.over && NETX.last) { NETX.download(NETX.file(NETX.last), NETX.last); return; }
+    NETX.wantReplay = true; send({ t: "replay" });
+  },
+  newGame() { NETX.last = null; NETX.autoDone = false; NETX.watching = NETX.watchNext; NETX.watchNext = false; },
+  // Every real game is kept as a replay at its end, or when the player leaves it (not the tutorial, not a replay
+  // being watched, not a game of under ten seconds): the last ten, in this browser (IndexedDB). Replays are the bug
+  // report format: the lobby's Recent Replays lists them to watch or save as a file.
+  autoSave() {
+    if (NETX.autoDone || NETX.watching || (typeof TUT !== "undefined" && TUT.active())) return;
+    NETX.autoDone = true; NETX.wantAuto = true;
+    send({ t: "replay" });
+  },
+  onReplay(m) {
+    if (NETX.wantAuto) {
+      NETX.wantAuto = false;
+      const rp = m.replay;
+      if (rp && rp.spec && !rp.spec.tutorial && rp.ticks >= 300) { NETX.last = rp; RSTORE.put(rp).catch((e) => console.warn("replay not kept", e)); }
+    }
+    if (!NETX.wantReplay) return;
+    NETX.wantReplay = false;
+    if (!m.replay) { if (G) showMsg("No replay to save.", "bad"); else alertLobby("No replay to save."); return; }
+    NETX.download(NETX.file(m.replay), m.replay);
+  },
+  // the lobby's list of the replays kept
+  async recent(box) {
+    box.innerHTML = "";
+    let list = [];
+    try { list = await RSTORE.list(); } catch (e) { box.textContent = "Replays can't be kept in this browser."; return; }
+    if (!list.length) { box.textContent = "No replays kept yet: every game you finish or leave is kept here (the last ten)."; return; }
+    for (const it of list) {
+      const row = document.createElement("div"); row.style.cssText = "display:flex;gap:6px;align-items:center;margin:3px 0";
+      const t = document.createElement("span"); t.style.flex = "1";
+      t.textContent = `${new Date(it.date).toLocaleString()} · ${it.map} · ${it.names} · ${Math.round(it.ticks / 30 / 60)} min`;
+      const w = document.createElement("button"); w.className = "dark small"; w.textContent = "Watch";
+      w.onclick = async () => { const rp = await RSTORE.get(it.id); if (ws && ws.remote) { alertLobby("Leave the online game first, then watch the replay."); return; } if (rp) { NETX.watchNext = true; send({ t: "watch", replay: rp }); } };
+      const sv = document.createElement("button"); sv.className = "dark small"; sv.textContent = "Save";
+      sv.onclick = async () => { const rp = await RSTORE.get(it.id); if (rp) NETX.download(NETX.file(rp), rp); };
+      row.append(t, w, sv); box.appendChild(row);
+    }
+  },
+  // a desync: a chat line with a button to save the report (the settings, the command log and both hashes)
+  onDesync(m) {
+    NETX.lastDesync = m.report;
+    console.warn("desync report", m.report);
+    const target = G ? $("chatlog") : $("lobbyChat");
+    if (!target) return;
+    const d = document.createElement("div");
+    d.innerHTML = `<b style="color:#ff8a6a">Desync:</b> the games parted at tick ${esc(m.report.tick)}. `;
+    const b = document.createElement("button"); b.className = "dark small"; b.textContent = "Save report";
+    b.onclick = () => NETX.download(`brass-aether-desync-${m.report.side}-${NETX.stamp()}.json`, m.report);
+    d.appendChild(b); target.appendChild(d);
+    setTimeout(() => d.remove(), 60000);
+  },
+  // the waiting banner (snapshot.lw: whom the game waits for; lwd: the host may drop them now)
+  lag(m) {
+    let el = $("lagBanner");
+    const key = m.lw ? m.lw.join(",") + (m.lwd ? "!" : "") : "";
+    if ((el && el.dataset.key) === key || (!el && !key)) return;
+    if (!el) {
+      el = document.createElement("div"); el.id = "lagBanner"; el.className = "hidden";
+      el.style.cssText = "position:absolute;left:50%;top:22%;transform:translateX(-50%);z-index:30;padding:10px 18px;background:rgba(20,14,8,.85);border:1px solid #b08d4a;border-radius:6px;color:#ecd08a;font:16px Cinzel,serif;text-align:center;pointer-events:auto";
+      $("game").appendChild(el);
+    }
+    el.dataset.key = key;
+    el.classList.toggle("hidden", !key);
+    G.netWait = !!key;
+    if (!key) { el.innerHTML = ""; return; }
+    el.innerHTML = "Waiting for " + m.lw.map(esc).join(", ") + "…<br><small>their game has fallen behind</small>";
+    if (m.lwd && roomState && roomState.host === roomState.you) {
+      const b = document.createElement("button"); b.className = "dark small"; b.textContent = "Drop them";
+      b.style.marginTop = "6px";
+      b.onclick = () => send({ t: "drop" });
+      el.appendChild(document.createElement("br")); el.appendChild(b);
+    }
+  },
+  // the lobby's "Watch a replay" and the menu's "Save replay" (added here: the page's markup is shared)
+  init() {
+    const row = $("roomName") && $("roomName").parentElement;
+    if (row && !$("watchReplayBtn")) {
+      const inp = document.createElement("input"); inp.type = "file"; inp.accept = ".json,application/json"; inp.style.display = "none";
+      const b = document.createElement("button"); b.id = "watchReplayBtn"; b.className = "dark small"; b.textContent = "Watch a Replay";
+      b.title = "Play back a saved replay (seen as the first commander saw it)";
+      b.onclick = () => inp.click();
+      inp.onchange = () => {
+        const f = inp.files && inp.files[0];
+        inp.value = "";
+        if (!f) return;
+        f.text().then((t) => {
+          let rp; try { rp = JSON.parse(t); } catch (e) { alertLobby("That file isn't a replay."); return; }
+          if (!rp || rp.v !== 1 || !rp.spec) { alertLobby("That file isn't a replay."); return; }
+          if (ws && ws.remote) { alertLobby("Leave the online game first, then watch the replay."); return; }
+          NETX.watchNext = true;
+          send({ t: "watch", replay: rp });
+        });
+      };
+      row.appendChild(b); row.appendChild(inp);
+      const rb = document.createElement("button"); rb.id = "recentReplaysBtn"; rb.className = "dark small"; rb.textContent = "Recent Replays";
+      const box = document.createElement("div"); box.id = "recentReplays"; box.className = "hidden";
+      box.style.cssText = "flex-basis:100%;max-height:220px;overflow:auto;font-size:13px;margin-top:4px";
+      rb.onclick = () => { box.classList.toggle("hidden"); if (!box.classList.contains("hidden")) NETX.recent(box); };
+      row.appendChild(rb); row.appendChild(box);
+    }
+    const leave = $("mLeave");
+    if (leave && !$("mReplay")) {
+      const b = document.createElement("button"); b.id = "mReplay"; b.className = "dark"; b.textContent = "Save Replay";
+      b.title = "Save this game so far (settings and every command) as a file: it can be watched again, and it is the best bug report";
+      b.onclick = () => { NETX.saveReplay(); };
+      leave.parentElement.insertBefore(b, leave);
+    }
+    const over = $("watchBtn");
+    if (over && !$("overReplay")) {
+      const b = document.createElement("button"); b.id = "overReplay"; b.className = "dark"; b.textContent = "Save Replay";
+      b.onclick = () => NETX.saveReplay();
+      over.parentElement.insertBefore(b, over);
+    }
+  },
+};
+if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", () => NETX.init()); else NETX.init();

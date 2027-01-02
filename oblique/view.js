@@ -777,7 +777,8 @@ const OV = (() => {
   function drawBuilding(ctx, e, col, now, o) {
     o = o || {};
     const d = OB.BUILDINGS[e.kind], n = (e.w || bdata(e.kind).size) * T, v = variantOf(d, e);
-    const hp = e.maxhp ? Math.max(0, Math.min(1, e.hp / e.maxhp)) : 1, dmg = o.ghost ? 0 : dmgOf(hp);
+    // (a site by the damage it has taken, not by its rising health: game.js bldWhole)
+    const hp = typeof bldWhole === "function" ? bldWhole(e) : e.maxhp ? Math.max(0, Math.min(1, e.hp / e.maxhp)) : 1, dmg = o.ghost ? 0 : dmgOf(hp);
     const X = e.ox * T, Y = e.oy * T;
     const cons = o.cons;
     if (cons != null) {

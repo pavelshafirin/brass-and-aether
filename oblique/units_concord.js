@@ -1586,7 +1586,7 @@
   // after the count drops) the rack's claws open and the mites fall. death: the envelope bursts and it drops.
   function balloonVar(e) {
     if (!e) return "";
-    const m = (e.fl >> 18) & 7, t = clock();
+    const m = (e.fl >> 13) & 7, t = clock();      // (Mites stored: fl bits 13-15)
     if (e._mt != null && m < e._mt) e._mdT = t;
     e._mt = m;
     return "m" + m + (e._mdT && t - e._mdT < 900 ? "d" : "");

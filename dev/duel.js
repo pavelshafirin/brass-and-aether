@@ -11,7 +11,8 @@
 //   --reps N (default 4, sides swapped every other one), --jobs N (parallel processes, default 8),
 //   --nodetect (cloaked units stay unseen), --json FILE (matrix results for later comparison),
 //   --diff FILE (matrix: show cells that changed against an earlier --json), --secs N (time limit, default 150),
-//   --no a,b (duel mode: leave these researches out, to see which one decides a match-up).
+//   --no a,b (duel mode: leave these researches out, to see which one decides a match-up),
+//   --only a,b (roles mode: only the rows with these kinds in them).
 // Both sides get a simple script for abilities (lightning, roots, stomp, snipe, tonic, overdrive, inferno ...), casters
 // start with full energy, and nobody kites: read the numbers as "a-move plus obvious spells".
 "use strict";
@@ -508,7 +509,9 @@ if (mode === "_worker") {
 } else if (mode === "roles") {
   // every intended counter at 1000, 1500 and 2500 of army value (a boss: its own price), upgrade levels 0 and 1
   const jobs = [], rows = [];
+  const onlyK = flags.only ? flags.only.split(",") : null;      // --only a,b: just the rows with these kinds in them
   for (const [w, losers] of Object.entries(ROLES)) for (const l of losers.split(" ")) {
+    if (onlyK && !onlyK.includes(w) && !onlyK.includes(l)) continue;
     const boss = U[w].boss || U[l].boss;
     const row = { w, l, at: [] };
     for (const ups of [0, 1]) for (const budget of boss ? [Math.max(unitCost(w), unitCost(l))] : [1000, 1500, 2500]) {

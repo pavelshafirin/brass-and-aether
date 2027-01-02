@@ -2,11 +2,62 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
+<!-- (dark from the very first frame, whichever door: the browser's own canvas too, before any style has come) -->
+<meta name="color-scheme" content="dark">
+<style>html { background: #0c0d12; }</style>
+<script>
+// The front door. The game's home is the new menu (menu_next/a/): this page opened with nothing to do hands over to it
+// before anything else loads. It is the game page when the menu sends a battle to start (#launch=, launch.js) or a
+// friend's invite link is opened (#join=CODE). ?lobby=old keeps the old lobby here (the dev tools that click its
+// buttons ask for it).
+(function () {
+  var q = location.search, h = location.hash, F = window.BA_FRONT = { door: "old" };
+  if (/[?&]lobby=old\b/.test(q)) return;
+  if (/^#launch=/.test(h)) F.door = "launch";
+  else if (/[#&]join=/.test(h)) F.door = "join";
+  else F.door = "away";
+  document.documentElement.classList.add("front-" + F.door);
+  // (?cursorinfo here is kept for the game page, which the menu opens without this address: the pointer's readout, game.js PTR)
+  var ci = /[?&]cursorinfo(?:=([01]))?\b/.exec(q); if (ci) try { localStorage.setItem("ba_cursorinfo", ci[1] === "0" ? "0" : "1"); } catch (e) { }
+  if (F.door === "away") { location.replace("menu_next/a/"); return; }
+})();
+</script>
+<!-- (the front door's first frame: only the dark page and the loading screen, whatever of the old lobby and the game's
+     screens is in the page, before any other style has come) -->
+<style>html.front-launch, html.front-join, html.front-away { background: #0c0d12; } html.front-away body { visibility: hidden; }
+html.front-launch:not(.ld-play) body > :not(.loading):not(#launch), html.front-join:not(.ld-play) body > :not(.loading):not(#launch) { visibility: hidden; }</style>
+<!-- (the loading screen's first frame, should one be drawn before loading.css has come: the dark ground only, never
+     its words unstyled. TWIN: the same line is in both pages' heads) -->
+<style>html { background: #0c0d12; } .loading { position: fixed; inset: 0; z-index: 900; background: radial-gradient(ellipse 70% 60% at 50% 46%, #17181f 0%, #0e0f14 55%, #08090c 100%); opacity: 0; } html.ld-cont .loading { opacity: 1; } .loading > * { visibility: hidden; }</style>
+<!-- (opened from the other page's loading screen (Begin, Back to the menu): the screen is up from this page's first
+     frame, whole, with its style and crests as the page before kept them (loading.js), since Firefox may draw a first
+     frame before the style sheets have come. TWIN: the same script is in both pages' heads) -->
+<script>(function () { try { var S = sessionStorage, c = JSON.parse(S.getItem("ba_ld_cont") || "null"); S.removeItem("ba_ld_cont");
+  if (!c || !(Date.now() - c.t < 15000) || (window.BA_FRONT && BA_FRONT.door === "old")) return;
+  document.documentElement.classList.add("ld-cont"); window.LD_CONT = c;
+  var css = S.getItem("ba_ld_css") || "", k = JSON.parse(S.getItem("ba_crests") || "null");
+  // (the crests and the words put in as the parser makes their places, before anything is drawn)
+  var ok = Array.isArray(k) && k.length === 2 && k.every(function (x) { return typeof x === "string" && /^<svg[\s>]/.test(x); });
+  var mo = new MutationObserver(function () { var w = document.querySelector(".loading .ld-what"); if (!w) return; mo.disconnect();
+    var s = document.querySelectorAll(".ld-crests [data-crest]"), b = document.querySelector(".ld-stage b");
+    if (ok && s.length === 2) { s[0].innerHTML = k[0]; s[1].innerHTML = k[1]; s[0].parentNode.style.transition = "none"; s[0].parentNode.classList.add("on"); }
+    if (b && typeof c.label === "string" && c.label) b.textContent = c.label.slice(0, 80); if (typeof c.what === "string") w.textContent = c.what.slice(0, 120); });
+  mo.observe(document.documentElement, { childList: true, subtree: true });
+  if (css) { var st = document.createElement("style"); st.textContent = css; document.head.appendChild(st); } } catch (e) { } })();</script>
+<link rel="stylesheet" href="menu_next/a/loading.css">
+<link rel="preload" href="menu_next/a/fonts/FiraSans-Book.otf" as="font" type="font/otf" crossorigin>
+<link rel="preload" href="menu_next/a/fonts/NotoSerifDisplay-Italic.ttf" as="font" type="font/ttf" crossorigin>
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Brass &amp; Aether</title>
 <link rel="icon" type="image/svg+xml" href="favicon.svg">
 <link rel="preconnect" href="https://fonts.googleapis.com">
-<link href="https://fonts.googleapis.com/css2?family=Cinzel:wght@500;700;900&family=IM+Fell+English:ital@0;1&family=Alegreya+Sans:wght@400;500;700;800&display=swap" rel="stylesheet">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<!-- The web faces of the game's own screens, not waited for: loaded as a style sheet once they come (a stylesheet link
+     held the first paint, the loading screen included, until Google answered, and an offline player waited out the
+     timeout). Meanwhile, and without them, the text is set in each stack's fallback (style.css: Georgia, serif); the
+     loading screen's own faces are local and preloaded above. -->
+<link rel="preload" as="style" href="https://fonts.googleapis.com/css2?family=Cinzel:wght@500;700;900&family=IM+Fell+English:ital@0;1&family=Alegreya+Sans:wght@400;500;700;800&display=swap" onload="this.onload=null;this.rel='stylesheet'">
+<noscript><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Cinzel:wght@500;700;900&family=IM+Fell+English:ital@0;1&family=Alegreya+Sans:wght@400;500;700;800&display=swap"></noscript>
 <link rel="stylesheet" href="style.css">
 <style>
 /* Title screen: a 2.39:1 cinematic frame between black letterbox bars; the menu rides over the frame's dark left side
@@ -24,7 +75,7 @@
   --parch: #bfa987;
   --dim: #8a7a62;
   --f-display: "Cinzel", "Trajan Pro", Georgia, serif;
-  --f-body: "IM Fell English", Georgia, serif;
+  --f-body: "Fell Figures", "IM Fell English", Georgia, serif;   /* (Fell's letters with lining figures: style.css) */
   --f-ui: "Alegreya Sans", "Gill Sans", "Segoe UI", sans-serif;
 }
 html, body { background: var(--night); }
@@ -257,6 +308,19 @@ html.menu-ready #cine .menu { opacity: 1; }
 </style>
 </head>
 <body>
+<!-- ============ FRONT DOOR: loading, refusals and online rooms for games sent by the new menu (launch.js) ============ -->
+<!-- The loading screen: the menu's own (loading.css, loading.js). TWIN: menu_next/a/index.html has the same block. -->
+<div class="loading">
+  <div class="ld-crests" aria-hidden="true"><span data-crest="concord"></span><i></i><span data-crest="court"></span></div>
+  <h1 class="ld-title">Brass <i>&amp;</i> Aether</h1>
+  <div class="bootbar" role="progressbar" aria-label="Loading" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><i></i></div>
+  <p class="ld-stage"><b>Opening the field</b><span>0%</span></p>
+  <p class="ld-what"></p>
+</div>
+<script>if (BA_FRONT.door === "old") document.currentScript.previousElementSibling.remove();</script>
+<script src="menu_next/a/loading.js"></script>
+<div id="launch" aria-live="polite"></div>
+
 <!-- ============ LOBBY ============ -->
 <div id="lobby" class="screen">
   <section id="cine" aria-label="Title screen">
@@ -336,8 +400,8 @@ html.menu-ready #cine .menu { opacity: 1; }
           <li><b>Left-click / drag</b> select · <b>Right-click</b> move, attack, mine, repair</li>
           <li><b>A</b> attack-move · <b>S</b> stop · <b>H</b> hold · <b>B</b> build (with Engineers)</li>
           <li><b>Ctrl+1–9</b> set group · <b>1–9</b> recall · <b>Shift+1–9</b> add · <b>Double-click</b> select type</li>
-          <li><b>Arrows / screen edge / middle-drag</b> scroll · <b>Wheel</b> zoom · <b>Space</b> last attack alert · <b>Backspace</b> home</li>
-          <li><b>Ctrl+F1–F8</b> save camera · <b>F1–F8</b> jump · <b>`</b> idle worker · <b>Z</b> whole army · <b>F10</b> menu · <b>Enter</b> chat</li>
+          <li><b>Arrows / screen edge / middle-drag</b> scroll · <b>Wheel</b> zoom · <b>Space</b> last attack alert, else home</li>
+          <li><b>Ctrl+F1–F8</b> save camera · <b>F1–F8</b> jump · <b>`</b> idle worker · <b>Z</b> whole army · <b>Esc</b> menu · <b>Enter</b> chat</li>
           <li><b>Tab</b> cycle which unit type's abilities are shown · <b>Q</b> select all of the selected types · <b>Right-click a friend</b> follow it</li>
         </ul>
         <div class="factions">
@@ -374,17 +438,18 @@ html.menu-ready #cine .menu { opacity: 1; }
     <div id="topbar">
       <div class="res"><canvas id="icoCoal" width="22" height="22"></canvas><span id="rCoal">0</span></div>
       <div class="res"><canvas id="icoAether" width="22" height="22"></canvas><span id="rAether">0</span></div>
-      <div class="res"><canvas id="icoSupply" width="22" height="22"></canvas><span id="rSupply">0/0</span></div>
+      <div class="res supply"><canvas id="icoSupply" width="22" height="22"></canvas><span id="rSupply">0/0</span></div>
       <div class="res clock" id="clock">0:00</div>
-      <button id="menuBtn" class="dark small">Menu (F10)</button>
+      <button id="menuBtn" class="dark small">Menu (Esc)</button>
     </div>
     <div id="pauseBanner" class="hidden">Paused</div>
     <div id="countdown" class="hidden"></div>
     <div id="netInfo" class="hidden"></div>
-    <div id="msgs"></div>
-    <div id="coopSay" aria-live="polite"></div>
-    <div id="coopPanel" class="hidden"></div>
-    <div id="coopVoice" class="hidden" aria-live="polite"><canvas width="92" height="92" aria-hidden="true"></canvas><div><div class="who"><span class="nm"></span><span class="ti"></span></div><p class="ln"></p></div></div>
+    <div id="netLamp" class="hidden"><i></i><span></span></div>
+    <!-- announcements: the game's short messages, then a mission's lines, in one column so they never overlap -->
+    <div id="annc"><div id="msgs"></div><div id="coopSay" aria-live="polite"></div></div>
+    <div id="coopPanel" class="fpanel hidden"></div>
+    <div id="coopVoice" class="fpanel hidden" aria-live="polite"><canvas width="92" height="92" aria-hidden="true"></canvas><div><div class="who"><span class="nm"></span><span class="ti"></span></div><p class="ln"></p></div></div>
     <div id="chatlog" class="chatlog ingame"></div>
     <input id="chatIn" class="hidden" maxlength="200" placeholder="Say something… (Enter to send, Esc to cancel)">
     <div id="quick">
@@ -392,48 +457,54 @@ html.menu-ready #cine .menu { opacity: 1; }
       <div id="armyBtn" class="qbtn" title="Select your whole army (Z)"><canvas width="48" height="48"></canvas><b>0</b></div>
     </div>
     <div id="hud">
-      <div id="mmWrap"><canvas id="minimap" width="200" height="200"></canvas></div>
+      <div id="mmWrap"><canvas id="minimap" width="200" height="200"></canvas><button id="compass" class="hidden" title="North. Click (or Shift+Space): the view's own direction again. Alt+drag turns the view."><svg viewBox="-20 -20 40 40" aria-hidden="true"><circle class="cp-ring" r="17.5"/><circle class="cp-face" r="15"/><g id="compassNeedle"><path class="cp-n" d="M0,-13 L4,0 L-4,0 Z"/><path class="cp-s" d="M0,13 L4,0 L-4,0 Z"/><circle class="cp-pin" r="1.8"/></g></svg></button></div>
       <div id="centre">
         <div id="groups"></div>
         <div id="selinfo"></div>
       </div>
       <div id="cmdcard"></div>
     </div>
-    <div id="tooltip" class="hidden"></div>
+    <div id="tooltip" class="fpanel hidden"></div>
     <div id="menu" class="overlay hidden">
-      <div class="panel menuPanel" id="menuMain">
+      <div class="panel fpanel menuPanel" id="menuMain">
         <h2>Field Office</h2>
         <button id="mResume" class="brass">Return to Battle</button>
-        <button id="mPause" class="brass">Pause Game</button>
-        <button id="mManual" class="brass">Field Manual (?)</button>
-        <button id="mSettings" class="brass">Settings…</button>
+        <button id="mPause" class="dark">Pause Game</button>
+        <button id="mManual" class="dark">Field Manual (?)</button>
+        <button id="mSettings" class="dark">Settings…</button>
         <p id="mapInfo" class="muted small"></p>
         <button id="mSurrender" class="dark">Surrender</button>
         <button id="mLeave" class="dark">Leave Game</button>
         <p class="muted small">Hotkeys: Ctrl+1–9 set group, 1–9 select, Shift+1–9 add ·
-          Ctrl+F1–F8 save camera, F1–F8 jump · <b>`</b> idle worker (Ctrl+` all) · <b>Z</b> army · <b>Tab</b> next unit type · <b>Q</b> same types ·
-          <b>Space</b> last attack alert · <b>Backspace</b> home · <b>\</b> top-down / oblique view · hold <b>Alt</b> for every health bar (when they show only on hurt or selected units).
+          Ctrl+F1–F8 save camera, F1–F8 jump · <b>`</b> idle worker (Ctrl+` all) · <b>Z</b> army · <b>Tab</b> next unit type · <b>Q</b> same types on screen (Shift+Q whole map) ·
+          <b>Space</b> last attack alert, else home · <b>Shift+Space</b> straighten the 3D view · <b>Esc</b> this menu · <b>\</b> top-down / oblique / 3D view · hold <b>Alt</b> for every health bar (when they show only on hurt or selected units).
           Browsers reserve some Ctrl shortcuts; fullscreen lets the game use them.</p>
       </div>
-      <div class="panel menuPanel hidden" id="menuSettings">
+      <div class="panel fpanel menuPanel hidden" id="menuSettings">
         <h2>Settings</h2>
-        <button id="mFull" class="brass">Fullscreen (unlocks all hotkeys)</button>
-        <button id="mLock" class="brass">Keep cursor inside the game: On</button>
-        <button id="mView" class="brass">View: Oblique (\)</button>
-        <button id="mLight" class="brass">Lighting: Auto</button>
-        <button id="mBars" class="brass">Health bars: Always</button>
+        <button id="mFull" class="dark">Fullscreen (unlocks all hotkeys)</button>
+        <button id="mLock" class="dark">Keep cursor inside the game: Off</button>
+        <p id="mLockNote" class="muted small"></p>
+        <label class="vol" id="mLockSpeedL" title="How far the game's own pointer travels for the same movement of the mouse while it is kept inside the game. 1 is meant to match your desktop's pointer">Pointer speed <input id="mLockSpeed" type="range" min="0.4" max="3" step="0.05"> <span id="mLockSpeedV">×1.00</span></label>
+        <button id="mPtrInfo" class="dark" title="A few lines in the top left corner: which pointer is in force, frames, mouse moves and delays. For reporting a pointer that feels wrong">Pointer readout: Off</button>
+        <button id="mView" class="dark">View: Oblique (\)</button>
+        <button id="mQ3d" class="dark hidden">3D quality: Auto</button>
+        <button id="mSmooth" class="dark hidden" title="The 3D picture's temporal smoothing: steadier edges and fine detail; Off is a little crisper and shimmers more">Smoothing: On</button>
+        <label class="vol hidden" id="mSharpL" title="How much the smoothed 3D picture is sharpened">Sharpness <input id="mSharp" type="range" min="0" max="1" step="0.05"></label>
+        <button id="mLight" class="dark">Lighting: Auto</button>
+        <button id="mBars" class="dark">Health bars: Enemies always</button>
         <label class="vol">Sound volume <input id="mVol" type="range" min="0" max="1" step="0.05"></label>
         <label class="vol">Voices &amp; alerts <input id="mVolU" data-vol="ui" type="range" min="0" max="1" step="0.05"></label>
         <label class="vol">Music volume <input id="mVolM" data-vol="music" type="range" min="0" max="1" step="0.05"> <button id="mMusic" class="dark small" type="button">On</button></label>
-        <button id="mBack" class="dark">Back</button>
+        <button id="mBack" class="brass">Return to Battle</button>
       </div>
     </div>
     <div id="over" class="overlay hidden">
-      <div class="panel">
+      <div class="panel fpanel">
         <h1 id="overText">Victory</h1>
         <div class="row center">
           <button id="watchBtn" class="dark hidden">Keep Watching</button>
-          <button id="overBtn" class="brass big">Return to the Club</button>
+          <button id="overBtn" class="brass big">Back to the menu</button>
         </div>
       </div>
     </div>
@@ -441,6 +512,7 @@ html.menu-ready #cine .menu { opacity: 1; }
 </div>
 
 <div id="vcursor" class="hidden"></div>
+<script type="importmap">{"imports":{"three":"./view3d/lib/three.module.js","three/addons/":"./view3d/lib/jsm/"}}</script>
 <script>window.SIM_DIR = "";</script>
 <script src="config.js"></script>
 <script src="data.js"></script>
@@ -466,12 +538,16 @@ html.menu-ready #cine .menu { opacity: 1; }
 <script src="oblique/view.js"></script>
 <script src="oblique/lighting.js"></script>
 <script src="tracks.js"></script>
+<script src="view3d/boot.js"></script>
+<script src="kindpics.js"></script>
+<script src="hudframes.js"></script>
+<script src="snapents.js"></script>
+<script src="launch.js"></script>
 <script src="game.js"></script>
 <script src="tutorial.js"></script>
-<script src="logos.js"></script>
+<script type="module" src="logos.js"></script>
 <script src="manual.js"></script>
-<!-- title screen: the three.js cinematic behind the menu and the menu's painted metal (menu.js) -->
-<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/0.159.0/three.min.js"></script>
-<script src="menu.js"></script>
+<!-- title screen: the three.js cinematic behind the menu and the menu's painted metal (menu.js); only for the old lobby -->
+<script>if (BA_FRONT.door === "old") document.write('<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/0.159.0/three.min.js"><\/script><script src="menu.js"><\/script>');</script>
 </body>
 </html>

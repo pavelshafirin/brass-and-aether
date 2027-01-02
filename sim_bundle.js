@@ -6,18 +6,21 @@
 // Loaded first; everything here is a plain global so the port reads close to the Python original.
 
 
-// --- seeded random (Python's random.Random stand-in). random.X(...) is the unseeded global, like Python's module.
+// --- seeded random (Python's random.Random stand-in). random.X(...) is the unseeded global, like Python's module: it
+// is for the lobby only (picking a "random" faction, a fresh seed). Everything in a game draws from that game's own
+// stream, game.rng, so every machine running the same game draws the same numbers (see "Determinism" in AGENTS.md).
+// The state is a plain field (s) so a game can be saved and restored mid-stream.
 function Rand(seed) {
   let s = (seed === undefined || seed === null ? (Math.random() * 4294967296) : seed) >>> 0;
   if (!s) s = 0x9e3779b9;
-  this.random = () => {               // mulberry32
-    s = (s + 0x6D2B79F5) >>> 0;
-    let t = s;
-    t = Math.imul(t ^ (t >>> 15), t | 1);
-    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
-    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-  };
+  this.s = s;
 }
+Rand.prototype.random = function () {     // mulberry32
+  const s = this.s = (this.s + 0x6D2B79F5) >>> 0;
+  let t = Math.imul(s ^ (s >>> 15), s | 1);
+  t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+  return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+};
 Rand.prototype.uniform = function (a, b) { return a + (b - a) * this.random(); };
 Rand.prototype.randint = function (a, b) { return a + Math.floor(this.random() * (b - a + 1)); };   // inclusive, like Python
 Rand.prototype.randrange = function (a, b) { if (b === undefined) { b = a; a = 0; } return a + Math.floor(this.random() * (b - a)); };
@@ -31,10 +34,186 @@ Rand.prototype.choices = function (pop, weights) {       // returns a one-elemen
 Rand.prototype.shuffle = function (arr) { for (let i = arr.length - 1; i > 0; i--) { const j = Math.floor(this.random() * (i + 1)); [arr[i], arr[j]] = [arr[j], arr[i]]; } };
 const random = new Rand();
 
+// --- deterministic maths. Every machine in an online game runs this simulation and must get bit-identical results,
+// but JavaScript engines are free to compute Math.sin, cos, atan2, exp, log, pow and hypot differently in the last
+// bits (V8 and SpiderMonkey do). DM has the same functions built only from + - * / and Math.sqrt / floor / abs /
+// round, which IEEE 754 fixes exactly, after the FreeBSD (fdlibm) algorithms: within an ulp or two of the exact
+// value, and the same everywhere. The simulation must use DM, never those Math functions (dev/det.js lint checks).
+const DM = (() => {
+  const PIO2_1 = 1.57079632673412561417e+00, PIO2_1T = 6.07710050650619224932e-11;   // pi/2 in two parts
+  const INVPIO2 = 6.36619772367581382433e-01, PI = 3.14159265358979311600e+00, PI_LO = 1.2246467991473531772e-16;
+  const TWO_PI = 6.283185307179586;
+  // sin and cos on [-pi/4, pi/4] of x + y (y: the tail left by the reduction)
+  function ksin(x, y) {
+    const z = x * x, v = z * x;
+    const r = 8.33333333332248946124e-03 + z * (-1.98412698298579493134e-04 + z * (2.75573137070700676789e-06 +
+              z * (-2.50507602534068634195e-08 + z * 1.58969099521155010221e-10)));
+    return x - ((z * (0.5 * y - v * r) - y) - v * -1.66666666666666324348e-01);
+  }
+  function kcos(x, y) {
+    const z = x * x, w = z * z;
+    const r = z * (4.16666666666666019037e-02 + z * (-1.38888888888741095749e-03 + z * 2.48015872894767294178e-05)) +
+              w * w * (-2.75573143513906633035e-07 + z * (2.08757232129817482790e-09 + z * -1.13596475577881948265e-11));
+    const hz = 0.5 * z, w1 = 1 - hz;
+    return w1 + (((1 - w1) - hz) + (z * r - x * y));
+  }
+  // x = n * pi/2 + (y0 + y1), |y0 + y1| <= pi/4; good to the last bit for |x| < 2^19 (angles here are small), and
+  // still deterministic beyond, where x is first brought into [-pi, pi]
+  let y0 = 0, y1 = 0;
+  function reduce(x) {
+    if (!(Math.abs(x) < 524288)) x = x - Math.round(x / TWO_PI) * TWO_PI;
+    const n = Math.round(x * INVPIO2);
+    const r = x - n * PIO2_1, w = n * PIO2_1T;
+    y0 = r - w; y1 = (r - y0) - w;
+    return n & 3;
+  }
+  function sin(x) {
+    if (Math.abs(x) <= 0.7853981633974483) return x === 0 ? x : ksin(x, 0);
+    if (!Number.isFinite(x)) return NaN;
+    switch (reduce(x)) {
+      case 0: return ksin(y0, y1);
+      case 1: return kcos(y0, y1);
+      case 2: return -ksin(y0, y1);
+      default: return -kcos(y0, y1);
+    }
+  }
+  function cos(x) {
+    if (Math.abs(x) <= 0.7853981633974483) return kcos(x, 0);
+    if (!Number.isFinite(x)) return NaN;
+    switch (reduce(x)) {
+      case 0: return kcos(y0, y1);
+      case 1: return -ksin(y0, y1);
+      case 2: return -kcos(y0, y1);
+      default: return ksin(y0, y1);
+    }
+  }
+  const ATANHI = [4.63647609000806093515e-01, 7.85398163397448278999e-01, 9.82793723247329054082e-01, 1.57079632679489655800e+00];
+  const ATANLO = [2.26987774529616870924e-17, 3.06161699786838301793e-17, 1.39033110312309984516e-17, 6.12323399573676603587e-17];
+  function atan(x) {
+    if (x !== x) return x;
+    const neg = x < 0;
+    let a = Math.abs(x), id;
+    if (a >= 7.37869762948382064640e+19) return neg ? -ATANHI[3] - ATANLO[3] : ATANHI[3] + ATANLO[3];
+    if (a < 0.4375) {
+      if (a < 7.450580596923828e-9) return x;
+      id = -1; a = x;
+    } else if (a < 1.1875) {
+      if (a < 0.6875) { id = 0; a = (2 * a - 1) / (2 + a); } else { id = 1; a = (a - 1) / (a + 1); }
+    } else if (a < 2.4375) { id = 2; a = (a - 1.5) / (1 + 1.5 * a); } else { id = 3; a = -1 / a; }
+    const z = a * a, w = z * z;
+    const s1 = z * (3.33333333333329318027e-01 + w * (1.42857142725034663711e-01 + w * (9.09088713343650656196e-02 +
+               w * (6.66107313738753120669e-02 + w * (4.97687799461593236017e-02 + w * 1.62858201153657823623e-02)))));
+    const s2 = w * (-1.99999999998764832476e-01 + w * (-1.11111104054623557880e-01 + w * (-7.69187620504482999495e-02 +
+               w * (-5.83357013379057348645e-02 + w * -3.65315727442169155270e-02))));
+    if (id < 0) return a - a * (s1 + s2);
+    const r = ATANHI[id] - ((a * (s1 + s2) - ATANLO[id]) - a);
+    return neg ? -r : r;
+  }
+  function atan2(y, x) {
+    if (x !== x || y !== y) return NaN;
+    if (y === 0) return (x > 0 || (x === 0 && 1 / x > 0)) ? y : (1 / y > 0 ? PI + PI_LO : -PI - PI_LO);   // like Math.atan2
+    if (x === 0) return y > 0 ? PIO2_1 + PIO2_1T : -PIO2_1 - PIO2_1T;
+    if (!Number.isFinite(x) || !Number.isFinite(y)) {
+      if (!Number.isFinite(y)) {
+        const q = !Number.isFinite(x) ? (x > 0 ? PI / 4 : 3 * PI / 4) : PI / 2;
+        return y > 0 ? q : -q;
+      }
+      return x > 0 ? (y > 0 ? 0 : -0) : (y > 0 ? PI : -PI);
+    }
+    const a = atan(Math.abs(y / x));
+    if (x > 0) return y < 0 ? -a : a;
+    const r = PI - (a - PI_LO);
+    return y < 0 ? -r : r;
+  }
+  // 2^k for integer k, built by doubling (exact) once at load
+  const P2 = new Float64Array(2100);
+  P2[1074] = 1;
+  for (let k = 1; k <= 1023; k++) P2[1074 + k] = P2[1073 + k] * 2;
+  for (let k = 1; k <= 1074; k++) P2[1074 - k] = P2[1075 - k] * 0.5;
+  const pow2 = (k) => (k > 1023 ? Infinity : k < -1074 ? 0 : P2[1074 + k]);
+  const LN2_HI = 6.93147180369123816490e-01, LN2_LO = 1.90821492927058770002e-10, INVLN2 = 1.44269504088896338700e+00;
+  function exp(x) {
+    if (x !== x) return x;
+    if (x > 709.782712893383973096) return Infinity;
+    if (x < -745.13321910194110842) return 0;
+    if (Math.abs(x) < 3.725290298461914e-9) return 1 + x;
+    const k = Math.round(x * INVLN2);
+    const hi = x - k * LN2_HI, lo = k * LN2_LO, r = hi - lo, t = r * r;
+    const c = r - t * (1.66666666666666019037e-01 + t * (-2.77777777770155933842e-03 + t * (6.61375632143793436117e-05 +
+              t * (-1.65339022054652515390e-06 + t * 4.13813679705723846039e-08))));
+    const y = 1 - ((lo - (r * c) / (2 - c)) - hi);
+    // scale in two steps so that neither factor over- or underflows on the way
+    const k1 = k >> 1;
+    return y * pow2(k1) * pow2(k - k1);
+  }
+  const SQRT2 = 1.4142135623730951;
+  function log(x) {
+    if (x !== x || x < 0) return NaN;
+    if (x === 0) return -Infinity;
+    if (x === Infinity) return x;
+    // x = m * 2^k with m in [sqrt(2)/2, sqrt(2)): exact steps by powers of two
+    let k = 0, m = x;
+    while (m >= 1.8446744073709552e19) { m *= 5.421010862427522e-20; k += 64; }
+    while (m < 5.421010862427522e-20) { m *= 1.8446744073709552e19; k -= 64; }
+    while (m >= SQRT2) { m *= 0.5; k += 1; }
+    while (m < SQRT2 / 2) { m *= 2; k -= 1; }
+    const f = m - 1, s = f / (2 + f), z = s * s, w = z * z;
+    const t1 = w * (3.999999999940941908e-01 + w * (2.222219843214978396e-01 + w * 1.531383769920937332e-01));
+    const t2 = z * (6.666666666666735130e-01 + w * (2.857142874366239149e-01 + w * (1.818357216161805012e-01 + w * 1.479819860511658591e-01)));
+    const R = t2 + t1, hfsq = 0.5 * f * f;
+    return k * LN2_HI - ((hfsq - (s * (hfsq + R) + k * LN2_LO)) - f);
+  }
+  function pow(x, y) {
+    if (y === 0) return 1;
+    if (Number.isInteger(y) && Math.abs(y) <= 64) {
+      // by squaring: exact for small integers (10^n for rounding), the same everywhere for the rest
+      let n = Math.abs(y), b = x, r = 1;
+      while (n > 0) { if (n & 1) r *= b; b *= b; n = Math.floor(n / 2); }
+      return y < 0 ? 1 / r : r;
+    }
+    if (y === 0.5) return Math.sqrt(x);
+    if (y === 1.5) return x * Math.sqrt(x);
+    if (x < 0) return NaN;
+    if (x === 0) return y > 0 ? 0 : Infinity;
+    return exp(y * log(x));
+  }
+  const hypot = (x, y) => Math.sqrt(x * x + y * y);
+  return { sin, cos, atan, atan2, exp, log, pow, hypot, PI };
+})();
+
 // --- arithmetic with Python semantics
 function pmod(a, b) { return ((a % b) + b) % b; }                 // Python % (result has the sign of b)
 function fdiv(a, b) { return Math.floor(a / b); }                 // Python //
-function rnd(x, n) { const k = Math.pow(10, n || 0); return Math.round(x * k) / k; }   // round(x, n)
+function sq(x) { return x * x; }                                  // x ** 2, which engines may round differently
+// round(x, n); the powers of ten from a table (the same exact values DM.pow gives: snapshots call this thousands of times)
+const RND_K = [1, 10, 100, 1000, 10000, 100000];
+// Player i's sight for its page, once per vision pass (every few ticks): the snapshot's fv = {k, w, h} (k: the tick
+// the sight was worked out) with a grid of one byte a tile beside it, 1 = seen, 2 = seen from the air (aircraft are
+// visible there), 4 = explored, put on the snapshot as the hidden field __fv (not enumerable: JSON leaves it out;
+// worker.js transfers it alongside the snapshot's text). Null when nothing is new for this page. The memo belongs to
+// whoever sends that page its snapshots and stands for what the page has (explored ground too), so it outlives a
+// game restored after a desync; the page draws its fog from this rather than working sight out from the units.
+function fog_view(g, i, memo, snap) {
+  delete snap.fv;
+  delete snap.__fv;
+  if (!(i >= 0 && i < g.players.length) || !g.vision || !g.vision[i] || !g.vision_v) return;
+  let m = memo[i];
+  if (m && m.v === g.vision_v) return;
+  if (!m) m = memo[i] = { v: 0, ex: new Uint8Array(W * H) };
+  m.v = g.vision_v;
+  const v = g.vision[i], a = g.vision_air[i], ex = m.ex, out = new Uint8Array(W * H);
+  for (let k = 0; k < out.length; k++) {
+    if (v[k]) ex[k] = 1;
+    out[k] = v[k] | (a[k] << 1) | (ex[k] << 2);
+  }
+  snap.fv = { "k": g.vision_k, "w": W, "h": H };
+  Object.defineProperty(snap, "__fv", { value: out, enumerable: false, configurable: true });
+}
+function rnd(x, n) { const k = RND_K[n || 0] ?? DM.pow(10, n || 0); return Math.round(x * k) / k; }
+// [qa8] a cooldown's seconds left for the page, up to the tenth: shown 0 only when the simulation would accept the press
+const ABIL_NAME = { entangle: "Entangle", mirror: "Mirror Step", lightning: "Call Lightning", roots: "Grasping Roots", blight: "Blight",
+                    bloomheal: "Healing Bloom", thornwall: "Thornwall", wispmark: "Wisp Mark", bloomseed: "Give to the Bloom" };
+function cd_up(x) { return x > 0 ? Math.ceil(x * 10) / 10 : 0; }
 function radians(d) { return d * Math.PI / 180; }
 // float()/int() of a command argument: a finite number or it throws (handle_cmd's caller catches)
 function num(v) { const x = typeof v === "number" ? v : Number(v); if (v === null || v === undefined || v === "" || !Number.isFinite(x)) throw new Error("bad number"); return x; }
@@ -72,6 +251,29 @@ function mapGet(m, k, d) { return m.has(k) ? m.get(k) : d; }      // dict.get(k,
 function inc(obj, k, by) { obj[k] = (obj[k] || 0) + (by === undefined ? 1 : by); }   // d[k] = d.get(k, 0) + by on a plain object
 
 // --- heapq on arrays of tuples (arrays compared with cmp)
+// A*'s open list: a binary heap in typed arrays, ordered by (f, tile index) exactly as heappush / heappop order
+// [f, index] pairs, so paths are the same; it saves allocating a pair for every push (three times faster)
+let _HK = new Float64Array(1 << 16), _HV = new Int32Array(1 << 16), _HN = 0;
+function _hless(i, j) { return _HK[i] < _HK[j] || (_HK[i] === _HK[j] && _HV[i] < _HV[j]); }
+function _hpush(k, v) {
+  if (_HN === _HK.length) { const k2 = new Float64Array(_HN * 2), v2 = new Int32Array(_HN * 2); k2.set(_HK); v2.set(_HV); _HK = k2; _HV = v2; }
+  let i = _HN++; _HK[i] = k; _HV[i] = v;
+  while (i > 0) { const p = (i - 1) >> 1; if (_hless(i, p)) { const tk = _HK[i], tv = _HV[i]; _HK[i] = _HK[p]; _HV[i] = _HV[p]; _HK[p] = tk; _HV[p] = tv; i = p; } else break; }
+}
+function _hpop() {
+  const top = _HV[0]; _HN--;
+  if (_HN > 0) {
+    _HK[0] = _HK[_HN]; _HV[0] = _HV[_HN]; let i = 0;
+    for (;;) {
+      const l = 2 * i + 1, r = l + 1; let m = i;
+      if (l < _HN && _hless(l, m)) m = l;
+      if (r < _HN && _hless(r, m)) m = r;
+      if (m === i) break;
+      const tk = _HK[i], tv = _HV[i]; _HK[i] = _HK[m]; _HV[i] = _HV[m]; _HK[m] = tk; _HV[m] = tv; i = m;
+    }
+  }
+  return top;
+}
 function heappush(h, item) {
   h.push(item); let i = h.length - 1;
   while (i > 0) { const p = (i - 1) >> 1; if (cmp(h[i], h[p]) < 0) { [h[i], h[p]] = [h[p], h[i]]; i = p; } else break; }
@@ -126,8 +328,23 @@ function handicap_pct(v) {
   const x = typeof v === "number" ? v : Number(v);
   return Number.isFinite(x) ? Math.min(MAX_HANDICAP, Math.max(0, Math.round(x / 5) * 5)) : 0;
 }
+const KNOCK_TICKS = 10;    // a Stomp's knock-back slides over this many ticks (a third of a second: knock_step)
+const ATK_KEEP = new Set(["amove", "patrol", "hold", "attack", "ground", "snipe", "cast"]);     // orders to fight (set_order)
+// Stop (stop_fire): for this many seconds a unit or tower passes over the enemies it was shooting, unless one of them
+// hurts it or a friend within STOP_NEAR tiles of it (spare_end)
+const STOP_PASS = 6, STOP_NEAR = 6;
 function minr_of(u) { return (u.data.minRange ?? 0) * T; }     // a weapon's minimum range, px
-const PROJ_SPEED = { "grenade": 9, "mortar": 6, "rocket": 13, "cannon": 18, "glimmer": 7 };
+// shots that fly (tiles a second, data.json projSpeed, which the page's effects read too, so a drawn shell lands on the
+// tick its damage does): fire sends them off and update_projectiles lands them max(0.15, distance / speed) s later.
+// PROJ_HOMING ones follow their target (a missile, a cast); the rest (shells lobbed at a spot) land where they were
+// aimed. Every other weapon (bullets, arrows, venom, spores, fire) deals its damage at the release; the page draws
+// those as a short streak.
+const PROJ_SPEED = DATA["projSpeed"];
+const PROJ_HOMING = new Set(["rocket", "cannon", "glimmer"]);
+// the Siege Mortar's aim at a moving target (fire, game_d.js): the share of the lead it takes, scatter (px) per px
+// the target moves while the shell flies and per px of range, and the distance (tiles) inside which a target
+// coming at it is not led
+const MORTAR_LEAD = 0.25, MORTAR_SCAT_V = 0.5, MORTAR_SCAT_R = 0.05, MORTAR_CLOSE = 6;
 const DELAYED = { "lightning": 1.4 };     // strikes that land a fixed time after the warning
 // each armour point adds 10% to a unit's effective health: damage taken = 1 / (1 + 0.1 x armour), so 5 armour
 // takes two thirds and 10 armour half, and every point is worth the same on a light unit as on a heavy one
@@ -233,12 +450,12 @@ const _SYM_PTS = {
   // six turns of 60 degrees round the centre (a round map: the corners beyond the ring are water, lava on a volcanic map)
   "rot6": (S, x, y) => {
     const C = S / 2, dx = x - C, dy = y - C;
-    return [0, 1, 2, 3, 4, 5].map((k) => { const a = k * Math.PI / 3, c = Math.cos(a), sn = Math.sin(a); return [C + dx * c - dy * sn, C + dx * sn + dy * c]; });
+    return [0, 1, 2, 3, 4, 5].map((k) => { const a = k * Math.PI / 3, c = DM.cos(a), sn = DM.sin(a); return [C + dx * c - dy * sn, C + dx * sn + dy * c]; });
   },
   // three turns of 120 degrees round the centre (round like rot6, for three players)
   "rot3": (S, x, y) => {
     const C = S / 2, dx = x - C, dy = y - C;
-    return [0, 1, 2].map((k) => { const a = k * 2 * Math.PI / 3, c = Math.cos(a), sn = Math.sin(a); return [C + dx * c - dy * sn, C + dx * sn + dy * c]; });
+    return [0, 1, 2].map((k) => { const a = k * 2 * Math.PI / 3, c = DM.cos(a), sn = DM.sin(a); return [C + dx * c - dy * sn, C + dx * sn + dy * c]; });
   },
 };
 // resource layouts round a hall: [angle from `face` (degrees), distance (tiles)] for each vent (3x3) and coal patch (2x1)
@@ -250,22 +467,22 @@ const LAYOUTS = {
   "half": { vent: [[16, 9.9], [46, 9.7]], coal: [[74, 7.1], [97, 7.1], [84, 9.3], [107, 9.3]] },
 };
 function _wob(x, y) {
-  return (Math.sin(x * 0.37 + 1.3) * Math.cos(y * 0.29 + 0.6) + Math.sin((x + y) * 0.21 + 2.1) * 0.6 + Math.sin((x - y) * 0.47 + 0.4) * 0.4) / 2;
+  return (DM.sin(x * 0.37 + 1.3) * DM.cos(y * 0.29 + 0.6) + DM.sin((x + y) * 0.21 + 2.1) * 0.6 + DM.sin((x - y) * 0.47 + 0.4) * 0.4) / 2;
 }
 function _in_shape(sh, x, y) {
   const j = sh.j ? sh.j * _wob(x, y) : 0;
-  if (sh.c) return Math.hypot(x - sh.c[0], y - sh.c[1]) <= sh.c[2] + j;
+  if (sh.c) return DM.hypot(x - sh.c[0], y - sh.c[1]) <= sh.c[2] + j;
   if (sh.s) {
     const [x0, y0, x1, y1, r] = sh.s, dx = x1 - x0, dy = y1 - y0, L = dx * dx + dy * dy;
     const t = L ? Math.max(0, Math.min(1, ((x - x0) * dx + (y - y0) * dy) / L)) : 0;
-    return Math.hypot(x - x0 - dx * t, y - y0 - dy * t) <= r + j;
+    return DM.hypot(x - x0 - dx * t, y - y0 - dy * t) <= r + j;
   }
   if (sh.r) return x >= sh.r[0] - j && x <= sh.r[2] + j && y >= sh.r[1] - j && y <= sh.r[3] + j;
   if (sh.l) {
     for (let k = 0; k + 1 < sh.l.length; k++) {
       const [x0, y0] = sh.l[k], [x1, y1] = sh.l[k + 1], dx = x1 - x0, dy = y1 - y0, L = dx * dx + dy * dy;
       const t = L ? Math.max(0, Math.min(1, ((x - x0) * dx + (y - y0) * dy) / L)) : 0;
-      if (Math.hypot(x - x0 - dx * t, y - y0 - dy * t) <= sh.w + j) return true;
+      if (DM.hypot(x - x0 - dx * t, y - y0 - dy * t) <= sh.w + j) return true;
     }
     return false;
   }
@@ -276,7 +493,7 @@ function _in_shape(sh, x, y) {
       const [xa, ya] = sh.p[a], [xb, yb] = sh.p[b], dx = xb - xa, dy = yb - ya, L = dx * dx + dy * dy;
       if ((ya > y) !== (yb > y) && x < dx * (y - ya) / dy + xa) inside = !inside;
       const t = L ? Math.max(0, Math.min(1, ((x - xa) * dx + (y - ya) * dy) / L)) : 0;
-      de = Math.min(de, Math.hypot(x - xa - dx * t, y - ya - dy * t));
+      de = Math.min(de, DM.hypot(x - xa - dx * t, y - ya - dy * t));
     }
     return inside ? de > -j : de <= j;
   }
@@ -291,6 +508,59 @@ function _shape_box(sh) {
   }
   if (sh.s) { const [x0, y0, x1, y1, r] = sh.s; return [Math.min(x0, x1) - r - m, Math.min(y0, y1) - r - m, Math.max(x0, x1) + r + m, Math.max(y0, y1) + r + m]; }
   return [sh.r[0] - m, sh.r[1] - m, sh.r[2] + m, sh.r[3] + m];
+}
+
+// Sealed pockets: small areas of walkable ground that rock, water or cliffs close off completely, so nothing can ever
+// walk in or out. nearest_free (a transport unloading beside a cliff, a unit leaving a building, a Mirror Step) could
+// still put a ground unit down in one, where it paced for good. They are turned into blocked ground of the kind that
+// encloses them (the commonest blocking terrain on their rim), so the map is drawn as what it is. Connected the way
+// ground pathing moves: 4 ways, since a diagonal step past a blocked corner is refused. The ground the starts stand
+// on is the main area; a pocket holding a resource, a spire, a relic or a base is a design error, not a pocket, and is
+// left as it is. Only terrain is read (buildings and resources come and go), and there is no randomness.
+// Returns the number of tiles filled.
+function _seal_pockets(S, terrain, starts, things, bases) {
+  const walk = (i) => !BLOCKING.includes(terrain[i]);
+  const comp = new Int32Array(S * S).fill(-1), main = new Set(), mark = new Uint8Array(S * S);
+  for (const [ox, oy, w, h] of things) for (let y = oy; y < oy + h; y++) for (let x = ox; x < ox + w; x++) mark[y * S + x] = 1;
+  for (const [bx, by] of bases) for (let y = Math.floor(by) - 3; y <= Math.floor(by) + 3; y++) for (let x = Math.floor(bx) - 3; x <= Math.floor(bx) + 3; x++) if (x >= 0 && y >= 0 && x < S && y < S) mark[y * S + x] = 1;
+  const lists = [];
+  for (let i = 0; i < S * S; i++) {
+    if (comp[i] >= 0 || !walk(i)) continue;
+    const c = lists.length, q = [i];
+    comp[i] = c;
+    let keep = false;
+    for (let h = 0; h < q.length; h++) {
+      const j = q[h], x = j % S, y = Math.floor(j / S);
+      if (mark[j]) keep = true;
+      for (let di = 0; di < 4; di++) {
+        const nx = x + DIRS[di][0], ny = y + DIRS[di][1];
+        if (nx < 0 || ny < 0 || nx >= S || ny >= S) continue;
+        const k = ny * S + nx;
+        if (comp[k] < 0 && walk(k)) { comp[k] = c; q.push(k); }
+      }
+    }
+    lists.push({ q, keep });
+  }
+  for (const [x, y] of starts) { const c = comp[y * S + x]; if (c >= 0) main.add(c); }
+  let n = 0;
+  lists.forEach((l, c) => {
+    if (main.has(c) || l.keep) return;
+    const votes = new Map();
+    for (const j of l.q) {
+      const x = j % S, y = Math.floor(j / S);
+      for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
+        const nx = x + dx, ny = y + dy;
+        if (nx < 0 || ny < 0 || nx >= S || ny >= S) continue;
+        const t = terrain[ny * S + nx];
+        if (BLOCKING.includes(t)) votes.set(t, (votes.get(t) || 0) + 1);
+      }
+    }
+    let kind = ROCK, best = 0;
+    for (const t of [ROCK, CLIFF, WATER, FOREST]) if ((votes.get(t) || 0) > best) { best = votes.get(t); kind = t; }
+    for (const j of l.q) terrain[j] = kind;
+    n += l.q.length;
+  });
+  return n;
 }
 
 function build_fixed_map(id) {
@@ -334,13 +604,13 @@ function build_fixed_map(id) {
   // ---- bases (all copies) and their resources
   const bases = [], res = [], halls = [];
   for (const b of spec.bases) {
-    const face = b.face != null ? b.face : Math.atan2(b.y - C, b.x - C) * 180 / Math.PI;
+    const face = b.face != null ? b.face : DM.atan2(b.y - C, b.x - C) * 180 / Math.PI;
     const lay = LAYOUTS[b.lay || "std"], sg = b.flip ? -1 : 1;
     const own = [];
     const put = (list, kind, w, h) => {
       for (const [a, r] of list) {
         const ang = radians(face + sg * a);
-        const rect = [kind, Math.round(b.x + Math.cos(ang) * r - w / 2), Math.round(b.y + Math.sin(ang) * r - h / 2), w, h, b.lv];
+        const rect = [kind, Math.round(b.x + DM.cos(ang) * r - w / 2), Math.round(b.y + DM.sin(ang) * r - h / 2), w, h, b.lv];
         if (own.some((o) => _overlap(rect, o, 0))) errors.push(`resources overlap at base ${b.x},${b.y}`);
         else own.push(rect);
       }
@@ -357,7 +627,7 @@ function build_fixed_map(id) {
     }
     for (let k = 0; k < NI; k++) {
       const [x, y] = img(b.x, b.y, k);
-      if (!bases.some((o) => Math.hypot(o.x - x, o.y - y) < 1)) bases.push({ x, y, lv: b.lv, tag: b.tag || "far" });
+      if (!bases.some((o) => DM.hypot(o.x - x, o.y - y) < 1)) bases.push({ x, y, lv: b.lv, tag: b.tag || "far" });
     }
   }
   for (const b of bases) halls.push(["hall", Math.round(b.x - 2), Math.round(b.y - 2), 4, 4, b.lv]);
@@ -389,10 +659,10 @@ function build_fixed_map(id) {
   // ---- ramps
   const ramps = [];
   for (const [x0, y0, x1, y1, w] of spec.ramps) {
-    const a = Math.atan2(y1 - y0, x1 - x0), len = Math.hypot(x1 - x0, y1 - y0);
+    const a = DM.atan2(y1 - y0, x1 - x0), len = DM.hypot(x1 - x0, y1 - y0);
     let start = null, mid = null;
     for (let r = 0; r <= len + 8 && !mid; r += 0.25) {
-      const x = x0 + Math.cos(a) * r, y = y0 + Math.sin(a) * r;
+      const x = x0 + DM.cos(a) * r, y = y0 + DM.sin(a) * r;
       if (!inside(Math.floor(x), Math.floor(y), 0)) break;
       const t = terrain[Math.floor(y) * S + Math.floor(x)];
       if (t === CLIFF && start === null) start = [x, y];
@@ -415,7 +685,7 @@ function build_fixed_map(id) {
   const keep = new Uint8Array(S * S);
   const keep_circle = (cx, cy, r) => {
     for (let y = Math.floor(cy - r); y <= cy + r; y++) for (let x = Math.floor(cx - r); x <= cx + r; x++) {
-      if (inside(x, y, 0) && (x + 0.5 - cx) ** 2 + (y + 0.5 - cy) ** 2 <= r * r) keep[y * S + x] = 1;
+      if (inside(x, y, 0) && sq(x + 0.5 - cx) + sq(y + 0.5 - cy) <= r * r) keep[y * S + x] = 1;
     }
   };
   for (const b of bases) keep_circle(b.x, b.y, 11.5);
@@ -494,7 +764,7 @@ function build_fixed_map(id) {
     spec.trails.forEach((sh, k) => {
       for (const [ex, ey] of [sh.l[0], sh.l[sh.l.length - 1]]) {
         let best = -1, bd = Infinity;
-        for (let i = 0; i < S * S; i++) if (trail_t[i] === k + 1) { const d = Math.hypot(i % S + 0.5 - ex, Math.floor(i / S) + 0.5 - ey); if (d < bd) { bd = d; best = i; } }
+        for (let i = 0; i < S * S; i++) if (trail_t[i] === k + 1) { const d = DM.hypot(i % S + 0.5 - ex, Math.floor(i / S) + 0.5 - ey); if (d < bd) { bd = d; best = i; } }
         let ok = false;
         if (best >= 0) for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
           const nx = best % S + dx, ny = Math.floor(best / S) + dy;
@@ -506,6 +776,7 @@ function build_fixed_map(id) {
   }
   // mains first (in the map's own order), then the other bases
   const order = mains.concat(bases.filter((b) => b.tag !== "main"));
+  _seal_pockets(S, terrain, starts.map(([x, y]) => [x + 2, y + 2]), things.map((t) => t.slice(1)), order.map((b) => [b.x, b.y]));
   return { terrain, level, res: res.map((r) => r.slice(0, 5)), starts, spires: SP.map((t) => [t[1], t[2]]), relics: RL.map((t) => [t[1], t[2]]),
            bases: order.map((b) => [b.x, b.y]), tags: order.map((b) => b.tag), ramps, errors };
 }
@@ -532,8 +803,8 @@ function _sym_ops(sym, S) {
 function _arc(cx, cy, r, a0, a1, n, wob = 0) {
   const out = [];
   for (let k = 0; k <= n; k++) {
-    const a = radians(a0 + (a1 - a0) * k / n), rr = r + wob * (Math.cos(a * 2) * 0.45 + Math.cos(a * 6) * 0.35 + Math.cos(a * 10) * 0.2);
-    out.push([cx + Math.cos(a) * rr, cy + Math.sin(a) * rr]);
+    const a = radians(a0 + (a1 - a0) * k / n), rr = r + wob * (DM.cos(a * 2) * 0.45 + DM.cos(a * 6) * 0.35 + DM.cos(a * 10) * 0.2);
+    out.push([cx + DM.cos(a) * rr, cy + DM.sin(a) * rr]);
   }
   return out;
 }
@@ -879,19 +1150,19 @@ function gen_map(seed, map_id = "IE") {
       const a0 = rng.uniform(0, 6.283);
       for (let k = 0; k < 4; k++) {
         // out towards the edge: each main about 14 tiles from the nearest side, so its plateau backs onto the edge
-        const a = a0 + k * Math.PI / 2 + rng.uniform(-0.35, 0.35), r = (C - 14) / Math.max(Math.abs(Math.cos(a)), Math.abs(Math.sin(a))) - rng.uniform(0, 1.5);
-        const mx = C + Math.cos(a) * r, my = C + Math.sin(a) * r;
+        const a = a0 + k * Math.PI / 2 + rng.uniform(-0.35, 0.35), r = (C - 14) / Math.max(Math.abs(DM.cos(a)), Math.abs(DM.sin(a))) - rng.uniform(0, 1.5);
+        const mx = C + DM.cos(a) * r, my = C + DM.sin(a) * r;
         mains.push([mx, my]);
         const na = a + Math.PI + rng.uniform(-0.3, 0.3);
-        others.push([mx + Math.cos(na) * 26, my + Math.sin(na) * 26]);
+        others.push([mx + DM.cos(na) * 26, my + DM.sin(na) * 26]);
         // this player's relic: exactly as far from its main as every other player's is from theirs
         const ra = a + Math.PI + (rng.random() < 0.5 ? 1 : -1) * rng.uniform(0.7, 1.0);
-        relics.push([Math.round(mx + Math.cos(ra) * 30) - 1, Math.round(my + Math.sin(ra) * 30) - 1]);
+        relics.push([Math.round(mx + DM.cos(ra) * 30) - 1, Math.round(my + DM.sin(ra) * 30) - 1]);
       }
       // a few extra bases wherever there is room
       for (let k = 0; k < 40 && others.length < 7; k++) {
         const p = [rng.uniform(16, S - 16), rng.uniform(16, S - 16)];
-        if (mains.concat(others).every(([x, y]) => Math.hypot(x - p[0], y - p[1]) >= 26)) others.push(p);
+        if (mains.concat(others).every(([x, y]) => DM.hypot(x - p[0], y - p[1]) >= 26)) others.push(p);
       }
       spires = [[C - 1 + Math.round(rng.uniform(-6, 6)), C - 1 + Math.round(rng.uniform(-6, 6))]];
     }
@@ -904,12 +1175,12 @@ function gen_map(seed, map_id = "IE") {
     const inside = (x, y, m) => x >= m && y >= m && x < S - m && y < S - m;
     if (!M.concat(O).every(([x, y]) => inside(x, y, 12))) { why["r0"] = (why["r0"] || 0) + 1; continue; }
     // spires and relics are never right next to a start
-    if (spires.concat(relics).some(([sx, sy]) => M.some(([mx, my]) => Math.hypot(sx + 1 - mx, sy + 1 - my) < 24.8))) { why["r7"] = (why["r7"] || 0) + 1; continue; }
+    if (spires.concat(relics).some(([sx, sy]) => M.some(([mx, my]) => DM.hypot(sx + 1 - mx, sy + 1 - my) < 24.8))) { why["r7"] = (why["r7"] || 0) + 1; continue; }
     if (spec.sym === "none") {
       // keep bases apart from each other
       const B = M.concat(O);
       let crowd = false;
-      for (let i = 0; i < B.length; i++) for (let j = i + 1; j < B.length; j++) if (Math.hypot(B[i][0] - B[j][0], B[i][1] - B[j][1]) < 18) crowd = true;
+      for (let i = 0; i < B.length; i++) for (let j = i + 1; j < B.length; j++) if (DM.hypot(B[i][0] - B[j][0], B[i][1] - B[j][1]) < 18) crowd = true;
       if (crowd) { why["r1"] = (why["r1"] || 0) + 1; continue; }
     }
 
@@ -919,10 +1190,10 @@ function gen_map(seed, map_id = "IE") {
     const fr = [rng.uniform(0.07, 0.11), rng.uniform(0.05, 0.08), rng.uniform(0.12, 0.17)];
     const noise = (x, y) => {
       const [cx, cy] = ops.canon(x, y);
-      return (Math.sin(cx * fr[0] + ph[0]) * Math.cos(cy * fr[0] * 1.13 + ph[1]) + Math.sin((cx + cy) * fr[1] + ph[2]) * 0.7
-        + Math.sin(cx * fr[2] + ph[3]) * Math.sin(cy * fr[2] * 0.9 + ph[4]) * 0.5 + Math.sin((cx - cy) * fr[1] * 1.3 + ph[5]) * 0.6) / 2.8;
+      return (DM.sin(cx * fr[0] + ph[0]) * DM.cos(cy * fr[0] * 1.13 + ph[1]) + DM.sin((cx + cy) * fr[1] + ph[2]) * 0.7
+        + DM.sin(cx * fr[2] + ph[3]) * DM.sin(cy * fr[2] * 0.9 + ph[4]) * 0.5 + DM.sin((cx - cy) * fr[1] * 1.3 + ph[5]) * 0.6) / 2.8;
     };
-    const bump = (a, o) => (Math.sin(a * 2 + ph[6 + o]) + Math.sin(a * 3 + ph[7 + o]) / 2 + Math.sin(a * 5 + ph[8 + o]) / 3) / 1.83;
+    const bump = (a, o) => (DM.sin(a * 2 + ph[6 + o]) + DM.sin(a * 3 + ph[7 + o]) / 2 + DM.sin(a * 5 + ph[8 + o]) / 3) / 1.83;
 
     const uniq = (list) => { const out = []; for (const [x, y] of list) for (const p of ops.rects(x, y, 2, 2)) if (!out.some((q) => teq(q, p))) out.push(p); return out; };
     const fundM = spec.sym === "none" ? M : mains.map(([x, y]) => [x, y]);
@@ -930,11 +1201,11 @@ function gen_map(seed, map_id = "IE") {
     // ---- resources: per base a coal seam facing away from the middle and three vents beside it
     const res = [];
     const place_base_res = (bx, by, out) => {
-      const away = Math.atan2(by - C, bx - C) * 180 / Math.PI;
+      const away = DM.atan2(by - C, bx - C) * 180 / Math.PI;
       const arc = (angles, r, kind, w, h) => {
         for (const a of angles) {
           const ang = radians(away + a);
-          const ox = Math.round(bx + Math.cos(ang) * r - w / 2), oy = Math.round(by + Math.sin(ang) * r - h / 2);
+          const ox = Math.round(bx + DM.cos(ang) * r - w / 2), oy = Math.round(by + DM.sin(ang) * r - h / 2);
           const rect = [kind, ox, oy, w, h];
           if (out.every((o) => !_overlap(rect, o, 0))) out.push(rect);
         }
@@ -957,10 +1228,10 @@ function gen_map(seed, map_id = "IE") {
         const fx = x + 0.5, fy = y + 0.5;
         let L = 0;
         const n = noise(x, y);
-        if ((spec.style === "ridges" || spec.style === "wild") && n > 0.38 && M.concat(O).every(([bx, by]) => Math.hypot(fx - bx, fy - by) > 19)) L = 1;
-        for (const [bx, by] of O) if (Math.hypot(fx - bx, fy - by) < 15.5) L = 1;
+        if ((spec.style === "ridges" || spec.style === "wild") && n > 0.38 && M.concat(O).every(([bx, by]) => DM.hypot(fx - bx, fy - by) > 19)) L = 1;
+        for (const [bx, by] of O) if (DM.hypot(fx - bx, fy - by) < 15.5) L = 1;
         for (const [mx, my] of M) {
-          const d = Math.hypot(fx - mx, fy - my), a = Math.atan2(fy - my, fx - mx);
+          const d = DM.hypot(fx - mx, fy - my), a = DM.atan2(fy - my, fx - mx);
           if (d < 21 + bump(a, 0) * 2) L = Math.max(L, 1);
           if (d < 15.5 + bump(a, 3) * 0.8) L = 2;
         }
@@ -968,7 +1239,7 @@ function gen_map(seed, map_id = "IE") {
       }
     }
     // flatten the ground under and around every base's resources to that base's level, so no cliff or ramp touches them
-    const base_lv = (x, y) => (M.some(([mx, my]) => Math.hypot(x - mx, y - my) < 15) ? 2 : 1);
+    const base_lv = (x, y) => (M.some(([mx, my]) => DM.hypot(x - mx, y - my) < 15) ? 2 : 1);
     for (const [k, ox, oy, w, h] of res) {
       const lv = base_lv(ox + w / 2, oy + h / 2);
       for (let yy = oy - 2; yy < oy + h + 2; yy++) for (let xx = ox - 2; xx < ox + w + 2; xx++) if (inside(xx, yy, 0)) level[yy * S + xx] = lv;
@@ -998,22 +1269,22 @@ function gen_map(seed, map_id = "IE") {
     // the first cliff band met; carved on the fundamental bases and copied through the symmetry
     const ramps = [];
     const carve = (x0, y0, x1, y1) => {
-      const a = Math.atan2(y1 - y0, x1 - x0);
+      const a = DM.atan2(y1 - y0, x1 - x0);
       let start = null;
       for (let r = 3; r < 40; r += 0.25) {
-        const x = Math.trunc(x0 + Math.cos(a) * r), y = Math.trunc(y0 + Math.sin(a) * r);
+        const x = Math.trunc(x0 + DM.cos(a) * r), y = Math.trunc(y0 + DM.sin(a) * r);
         if (!inside(x, y, 1)) return;
         const t = terrain[y * S + x];
-        if (t === CLIFF && start === null) start = [x0 + Math.cos(a) * r, y0 + Math.sin(a) * r];
+        if (t === CLIFF && start === null) start = [x0 + DM.cos(a) * r, y0 + DM.sin(a) * r];
         if (start !== null && t !== CLIFF) {
-          const end = [x0 + Math.cos(a) * r, y0 + Math.sin(a) * r];
+          const end = [x0 + DM.cos(a) * r, y0 + DM.sin(a) * r];
           ramps.push([(start[0] + end[0]) / 2, (start[1] + end[1]) / 2]);
           return;
         }
       }
     };
     for (const [mx, my] of fundM) {
-      const near = minBy(O, ([bx, by]) => Math.hypot(bx - mx, by - my));
+      const near = minBy(O, ([bx, by]) => DM.hypot(bx - mx, by - my));
       carve(mx, my, near[0], near[1]);
       carve(mx, my, C, C);               // a second, outer exit from the high ground
     }
@@ -1022,7 +1293,7 @@ function gen_map(seed, map_id = "IE") {
     const ramp_tiles = [];
     for (const [rx, ry] of ramps) {
       for (let y = Math.trunc(ry) - 4; y < Math.trunc(ry) + 5; y++) for (let x = Math.trunc(rx) - 4; x < Math.trunc(rx) + 5; x++) {
-        if (inside(x, y, 0) && Math.hypot(x + 0.5 - rx, y + 0.5 - ry) < 2.9) for (const [px, py] of ops.pts(x, y)) if (inside(px, py, 0)) ramp_tiles.push(py * S + px);
+        if (inside(x, y, 0) && DM.hypot(x + 0.5 - rx, y + 0.5 - ry) < 2.9) for (const [px, py] of ops.pts(x, y)) if (inside(px, py, 0)) ramp_tiles.push(py * S + px);
       }
     }
     for (const i of ramp_tiles) if (terrain[i] === CLIFF) terrain[i] = RAMP;
@@ -1045,14 +1316,14 @@ function gen_map(seed, map_id = "IE") {
       // a clear lane out of each main towards the middle
       for (let k = 0; k < 14; k++) { const f = k / 13; protect.push([mx + (C - mx) * f * 0.8, my + (C - my) * f * 0.8, 3.5]); }
     }
-    const open = (x, y) => protect.every(([px, py, pr]) => (x + 0.5 - px) ** 2 + (y + 0.5 - py) ** 2 > pr * pr);
+    const open = (x, y) => protect.every(([px, py, pr]) => sq(x + 0.5 - px) + sq(y + 0.5 - py) > pr * pr);
     const paint = (x, y, kind) => {
       if (!inside(x, y, 0) || !open(x, y)) return;
       for (const [px, py] of ops.pts(x, y)) if (inside(px, py, 0) && terrain[py * S + px] === GROUND && level[py * S + px] === level[y * S + x]) terrain[py * S + px] = kind;
     };
     const blob = (cx, cy, r, kind) => {
       for (let y = Math.floor(cy - r) - 1; y <= cy + r + 1; y++) for (let x = Math.floor(cx - r) - 1; x <= cx + r + 1; x++) {
-        if ((x + 0.5 - cx) ** 2 + (y + 0.5 - cy) ** 2 <= r * r) paint(x, y, kind);
+        if (sq(x + 0.5 - cx) + sq(y + 0.5 - cy) <= r * r) paint(x, y, kind);
       }
     };
     const fx0 = 2, fx1 = spec.sym === "mirror4" ? C : S - 2, fy1 = spec.sym === "none" ? S - 2 : C;
@@ -1062,7 +1333,7 @@ function gen_map(seed, map_id = "IE") {
       const wob = rng.uniform(2, 4), wph = rng.uniform(0, 6.283);
       for (let y = 0; y < S; y++) for (let x = 0; x < S; x++) {
         const along = (x - y) / Math.SQRT2, across = (x + y - (S - 1)) / Math.SQRT2;
-        const c = Math.sin(along * 0.09 + wph) * wob;
+        const c = DM.sin(along * 0.09 + wph) * wob;
         if (Math.abs(across - c) < 2.4 && Math.abs(along) > 4 && Math.abs(Math.abs(along) - 34) > 4) paint(x, y, WATER);
       }
     }
@@ -1072,18 +1343,18 @@ function gen_map(seed, map_id = "IE") {
       // ramps, neutral structures and cliffs stay dry, so it is forded or broken there. Painted before woods and
       // rocks, which then grow along its banks. Where the uplands leave it too little room it is left out.
       const rr = new Rand(seed * 31 + attempt * 7 + 4);
-      const ang = rr.uniform(0, Math.PI), dx = Math.cos(ang), dy = Math.sin(ang);
+      const ang = rr.uniform(0, Math.PI), dx = DM.cos(ang), dy = DM.sin(ang);
       const wob = rr.uniform(4, 9), wfr = rr.uniform(0.035, 0.06), wph = rr.uniform(0, 6.283), half = rr.uniform(2.2, 2.9);
       const firm = M.map(([x, y]) => [x, y, 13]).concat(O.map(([x, y]) => [x, y, 10.5]), ALLR.map(([x, y]) => [x, y, 4.5]),
         SP.concat(RL).map(([x, y]) => [x + 1, y + 1, 4]), res.map(([k, ox, oy, w, h]) => [ox + w / 2, oy + h / 2, 3]));
       const lane = protect.slice(lanes_from), wet = [];
       for (let y = 0; y < S; y++) for (let x = 0; x < S; x++) {
         const fx = x + 0.5 - C, fy = y + 0.5 - C, along = fx * dx + fy * dy, across = -fx * dy + fy * dx;
-        const bend = Math.sin(along * wfr + wph) * wob + Math.sin(along * wfr * 2.3 + wph * 1.7) * wob * 0.3;
-        if (Math.abs(across - bend) >= half + 0.6 * Math.sin(along * 0.21 + wph)) continue;
+        const bend = DM.sin(along * wfr + wph) * wob + DM.sin(along * wfr * 2.3 + wph * 1.7) * wob * 0.3;
+        if (Math.abs(across - bend) >= half + 0.6 * DM.sin(along * 0.21 + wph)) continue;
         const i = y * S + x;
-        if (terrain[i] !== GROUND || !firm.every(([px, py, pr]) => (x + 0.5 - px) ** 2 + (y + 0.5 - py) ** 2 > pr * pr)) continue;
-        terrain[i] = lane.some(([px, py, pr]) => (x + 0.5 - px) ** 2 + (y + 0.5 - py) ** 2 <= pr * pr) ? BRIDGE : WATER;
+        if (terrain[i] !== GROUND || !firm.every(([px, py, pr]) => sq(x + 0.5 - px) + sq(y + 0.5 - py) > pr * pr)) continue;
+        terrain[i] = lane.some(([px, py, pr]) => sq(x + 0.5 - px) + sq(y + 0.5 - py) <= pr * pr) ? BRIDGE : WATER;
         wet.push(i);
       }
       if (wet.length < S * 2.5) for (const i of wet) terrain[i] = GROUND;
@@ -1129,7 +1400,7 @@ function gen_map(seed, map_id = "IE") {
       const keep = new Uint8Array(S * S);
       const kp = M.map(([x, y]) => [x, y, 12]).concat(O.map(([x, y]) => [x, y, 10]), ALLR.map(([x, y]) => [x, y, 4.5]),
         SP.concat(RL).map(([x, y]) => [x + 1, y + 1, 4]), res.map(([k, ox, oy, w, h]) => [ox + w / 2, oy + h / 2, 3]));
-      for (let y = 0; y < S; y++) for (let x = 0; x < S; x++) if (kp.some(([px, py, pr]) => (x + 0.5 - px) ** 2 + (y + 0.5 - py) ** 2 <= pr * pr)) keep[y * S + x] = 1;
+      for (let y = 0; y < S; y++) for (let x = 0; x < S; x++) if (kp.some(([px, py, pr]) => sq(x + 0.5 - px) + sq(y + 0.5 - py) <= pr * pr)) keep[y * S + x] = 1;
       _fill_slivers(S, terrain, keep);
     }
     // roads: every base gets a way in four tiles wide (the Landship needs three). Where none exists, the cheapest
@@ -1222,6 +1493,7 @@ function gen_map(seed, map_id = "IE") {
     if (!M.concat(O).every(([x, y]) => reach(x, y)) || !SP.concat(RL).every(([x, y]) => reach(x + 1, y + 1))) { why["r6"] = (why["r6"] || 0) + 1; continue; }
     // bases: the centre of every base's resource ring (mains first), where a town hall belongs
     gen_map.why = why;                 // (failed attempts before this one, for the dev pages)
+    _seal_pockets(S, terrain, starts.map(([x, y]) => [x + 2, y + 2]), things.map((t) => t.slice(1)), M.concat(O));
     return { terrain, level, res, starts, spires: SP, relics: RL, bases: M.concat(O).map(([x, y]) => [x, y]) };
   }
   throw new Error("map generation failed " + JSON.stringify(why));
@@ -1367,8 +1639,18 @@ class Ent {
     // boss units (game_e.js): their state object, and the dragon's aura / Roar marks on other units (tick until, mult)
     this.bs = null; this.haste_until = 0; this.haste_m = 1; this.weak_until = 0; this.weak_m = 1;
     // a Landship's Boiler Overdrive on nearby allies (tick until, attack-speed and move-speed multipliers);
-    // fom_t: seconds left during which a fire-on-the-move unit (Steam Walker) keeps its guns turned to tface
+    // fom_t: seconds left during which a fire-on-the-move unit without a turret keeps its guns turned to tface
     this.od_until = 0; this.od_m = 1; this.od_s = 1; this.fom_t = 0;
+    // attack cycle (data pre / post, seconds, inside cd): atk_ph 1 winding up (the blow or shot not yet away), 2
+    // recovering after it (held: a new order waits); atk_n ticks left in that phase; atk_tg the target's id (null: a
+    // spot on the ground at atk_gx, atk_gy); atk_o the order it was struck under (strike / atk_step); atk_w, while a
+    // striker settles before its wind-up (data settle), the wind-up's own ticks: the page is told when atk_n falls to it
+    this.atk_ph = 0; this.atk_n = 0; this.atk_w = 0; this.atk_tg = null; this.atk_gx = 0; this.atk_gy = 0; this.atk_o = null;
+    // the Behemoth's Stomp (stomp_begin): stp_ph 1 rearing up (the ground not yet struck), 2 settling after it, stp_n
+    // ticks left in that phase; the unit stands throughout. kb_*: a knock-back under way on a unit thrown by a Stomp
+    // or caught where a Thornwall rises (px a tick along x and y, ticks left; kb_f: the field's own shove, which the
+    // field lets through: knock_step), so it slides over a third of a second rather than jumping
+    this.stp_ph = 0; this.stp_n = 0; this.kb_vx = 0; this.kb_vy = 0; this.kb_n = 0; this.kb_f = false;
     this.flare_cd = 0;                 // a Town Hall's Signal Flare: seconds until the next one
     this.alarm_t = -1e9;               // tick of the last Alarm that moved this unit
     // non-None defaults
@@ -1384,6 +1666,7 @@ class Ent {
     this.cocoons = [];
     this.charges = 0.0;
     this.root_t = this.slow_t = this.charge_cd = this.shred_t = this.abil_cd = this.boost_t = 0.0;
+    this.raim = null;          // held by Grasping Roots: where its body would be turned to aim (attack)
     this.shred = 0;
     this.spd_f = 0.15;
     this.rooted = this.illusion = this.burrowed = this.ambush = this.charging = this.forced = false;
@@ -1399,6 +1682,17 @@ class Ent {
     this.stuck = 0;
     this.busy = 0.0;
     this.is_bld = this.is_res = this.hidden = this.dead = false;
+    // Fields set later in play (movement, fighting, abilities, the AI's marks), declared here so every entity has
+    // the same shape from the start: added one by one as they came up, they gave V8 hundreds of hidden classes, and
+    // the hot loops over units (avoidance, separate) kept being thrown out and compiled again. undefined, as before
+    // they were set, so nothing reads them any differently.
+    this.arr_g = this.arr_t = this.avoid_t = this.cv_tick = this.cvx = this.cvy = this.ff_k = this.fire_tick = undefined;
+    this.fom_id = this.gw_t = this.home = this.home_best = this.home_bt = this.home_face = this.home_off = undefined;
+    this.home_t = this.home_wait = this.homing = this.iv_tick = this.ivx = this.ivy = this.melee_t = this.ms_id = undefined;
+    this.ms_tick = this.ms_x = this.ms_y = this.mv_tick = this.s_home = this.s_mov = this.s_pm = this.s_static = undefined;
+    this.s_tick = this.sivx = this.sivy = this.steer_tick = this.svx = this.svy = this.sx = this.sy = this.turn_tick = undefined;
+    this.wedged = this.wriggle_t = this.yield_tick = undefined;
+    this.stop_ids = this.stop_t = this.spared_t = undefined;       // Stop's pass-over (stop_fire)
   }
 }
 
@@ -1424,6 +1718,10 @@ class Player {
     this.made = 0;        // units produced
     this.killed = 0;      // value (coal + aether) of enemy things destroyed
     this.lost = 0;        // value of own things lost
+    this.nohall_t = null; // tick since when it has had no finished town hall (null: it has one)
+    this.exposed = false; // shown to every enemy: no town hall for REVEAL_AFTER (check_end)
+    this.shelled = null;  // [x, y, tick]: where the last out-of-sight long-range fire on it came from (damage)
+    this.ghost = null;    // [x, y, tick, first tick]: where its units were last hurt by cloaked attackers it can't see
   }
 }
 
@@ -1439,6 +1737,22 @@ const _AS_CLOSED = new Int32Array(MAP_MAX * MAP_MAX);    // == _as_gen: node is 
 // Big ground units take up more than a tile: a unit's size class k (size_class) is the side of the square of free
 // tiles it needs (1, 2 or 3). fit_map(k)[tile] = 1 where some free k x k square covers the tile; paths for size k
 // keep to such tiles, so an Ironclad can't thread a one-tile gap and a Landship needs a three-tile road.
+const PACK_GAP = 3;            // px between neighbours' bodies at a group's goal (pack_goals)
+const SEP_ITERS = 3;           // passes of separate() over the pairs found touching (the first goes over every pair)
+const SEP_NEAR = 2;            // px: pairs this close to touching are gone over again too (a push may close the gap)
+const ASTAR_FAIL_TICKS = 5 * 30;   // how long a search that found no way is remembered (astar)
+const ASTAR_FAIL_LIMIT = 1500;     // the node limit of a search for a goal remembered as out of reach
+const ASTAR_BIG_LIMIT = 0.5;       // a size 2 or 3 body's node limit, as a share of the usual one
+const GROUP_PATH_TICKS = 3 * 30;   // how long a group's shared way is offered to the rest of it (group_path)
+const GROUP_PATH_JOIN = 4 * 32;    // px: how near where the way was found a unit must start to take it
+const GROUP_PATH_MIN = 60;         // tile points: shorter ways are cheap to find, and a band on one line jams at bends: not shared
+const REVEAL_AFTER = 60 * 30;      // ticks without a finished town hall before a player is shown to its enemies
+const GATE_MAX = 6 * 32;       // how far out from a corner a path's gate reaches at most (path_gates), px
+// unit directions every 22.5 degrees but the four axes (body_free; written out: the simulation's maths must not
+// depend on the engine's cos and sin)
+const BODY_RING = [[0.9239, 0.3827], [0.7071, 0.7071], [0.3827, 0.9239], [-0.3827, 0.9239], [-0.7071, 0.7071], [-0.9239, 0.3827],
+  [-0.9239, -0.3827], [-0.7071, -0.7071], [-0.3827, -0.9239], [0.3827, -0.9239], [0.7071, -0.7071], [0.9239, -0.3827]];
+const BODY_ALL = [[1, 0], [0, 1], [-1, 0], [0, -1], ...BODY_RING];
 const SIZE2_R = 0.6, SIZE3_R = 1.2;    // radius (tiles) from which a ground unit is size 2 / size 3
 const _SAT = new Int32Array((MAP_MAX + 1) * (MAP_MAX + 1));     // summed-area table of blocked tiles
 let _as_gen = 0;
@@ -1446,12 +1760,24 @@ let _as_gen = 0;
 
 // --------------------------------------------------------------------------- game
 class Game {
-  constructor(slots, send, broadcast, seed = null, map_id = "IE") {
+  constructor(slots, send, broadcast, seed = null, map_id = "IE", opts = null) {
     // slots: list of (name, is_ai[, faction[, team[, handicap %]]]). send(pidx, msg), broadcast(msg). Without a map (test pages)
     // the game is on the roomy Ironwood Expanse; the lobby always names one.
+    // opts.rseed: the seed of the game's random stream (game.rng). Every machine running this game must be given the
+    // same one (the host picks it); without one a fresh one is drawn.
     this.send = send; this.broadcast = broadcast;
+    this.rseed = opts && opts.rseed != null ? opts.rseed >>> 0 : random.randrange(4294967296) >>> 0;
+    this.rng = new Rand(this.rseed);
     if ((MAPS[MAP_ALIAS[map_id] || map_id] || {}).coop) slots = coop_slots(slots, MAP_ALIAS[map_id] || map_id);   // co-op: the hostile seat (coop.js)
     this.seed = seed != null ? seed : random.randrange(1e6);
+    // opts.dev: a development game, for filming and testing (the server sets it itself, only for a room with exactly
+    // one human seat and no remote players: game_spec). The "dev" command (dev_cmd) then works from that one human
+    // seat; in every other game, and from every other seat, it is refused and counted (dev_refused).
+    const humans = [];
+    slots.forEach((s, i) => { if (!s[1]) humans.push(i); });
+    this.dev_seat = opts && opts.dev === true && humans.length === 1 ? humans[0] : -1;
+    this.dev_refused = 0;
+    this.dev_ai_off = false;                   // set by the "dev" command: the computer players stand down
     map_id = MAP_ALIAS[map_id] || map_id;
     this.map_id = MAPS[map_id] ? map_id : "IE";
     // a fixed map looks the same every game too: the seed only picks the client's ground decoration there
@@ -1480,9 +1806,12 @@ class Game {
     this.projectiles = [];
     this.path_queue = [];
     this.path_now = 0;
+    this.group_paths = new Map();        // ways found for groups, by order group and size class (group_path)
+    this.path_fail = new Map();          // searches that found no way: size class, start block and goal -> tick (astar)
     this.over = false;
     this.speed = 1.0;
-    this.players = slots.map((sl, i) => new Player(i, sl[0], COLORS[i], sl[1], sl.length > 2 ? sl[2] : "concord"));
+    // (a seat's colour: the palette index the lobby settled, server.js seat_colors; cosmetic only, never read by the rules)
+    this.players = slots.map((sl, i) => new Player(i, sl[0], COLORS[Number.isInteger(sl[5]) && sl[5] >= 0 && sl[5] < COLORS.length ? sl[5] : i], sl[1], sl.length > 2 ? sl[2] : "concord"));
     // teams: fixed by seat on a team map (2v2), else whatever the lobby set (null = on nobody's side)
     const mspec = MAPS[this.map_id], np = slots.length;
     let teams = slots.map((sl) => (sl.length > 3 && Number.isInteger(sl[3]) ? sl[3] : null));
@@ -1514,7 +1843,7 @@ class Game {
       e.x = (ox + w / 2) * T; e.y = (oy + h / 2) * T;
       if (k === "coal") {
         // main-base patches are richer so each base holds the same total with 6 patches
-        const near_main = starts.some(([sx, sy]) => Math.hypot(e.x / T - (sx + 2), e.y / T - (sy + 2)) < 12);
+        const near_main = starts.some(([sx, sy]) => DM.hypot(e.x / T - (sx + 2), e.y / T - (sy + 2)) < 12);
         e.amount = near_main ? MAIN_COAL_AMOUNT : COAL_AMOUNT;
       } else {
         e.amount = VENT_AMOUNT;
@@ -1540,7 +1869,7 @@ class Game {
       }
       // workers start on the faction's main resource: coal for the Concord, Aetherium vents for the Court
       const kind = fac["main"] === "coal" ? "coal" : "vent";
-      const near = minBy([...this.ents.values()].filter((e) => e.kind === kind), (e) => Math.hypot(e.x - cx, e.y - cy));
+      const near = minBy([...this.ents.values()].filter((e) => e.kind === kind), (e) => DM.hypot(e.x - cx, e.y - cy));
       if (near) this.assign_gather(ws, near);
     }
     // neutral map structures: watch spires and capturable relic engines
@@ -1577,12 +1906,70 @@ class Game {
   }
 
   new_ent(kind, owner) {
+    this._bl_t = -1;                           // a new entity may be a building or a resource: _blds() lists again
     const e = new Ent();
     e.id = this.next_id;
     this.next_id += 1;
     e.kind = kind; e.owner = owner;
     this.ents.set(e.id, e);
     return e;
+  }
+
+  dev_cmd(pidx, m) {
+    // The development command (see the constructor's opts.dev): {c: "dev", give: {coal, aether}}, {c: "dev", spawn:
+    // kind, n, x, y, owner} (n up to 50, owner any seat, at x, y in px or by the seat's town hall; a boss only with boss: true),
+    // {c: "dev", place: kind, x, y, owner} (a finished building centred near x, y px, where it may stand), {c: "dev",
+    // research: id} (every tier), {c: "dev", ai: false} (the computer players stand down: they stop thinking, their
+    // units keep the orders they have; ai: true wakes them) and {c: "dev", as: seat, cmd: {...}} (any ordinary command
+    // given as another seat, so a test can stage a fight the computer player would not have chosen: it pulls its
+    // units out of a fight it judges lost). Anything from a game without the flag or from another seat is refused
+    // and counted.
+    if (this.dev_seat < 0 || pidx !== this.dev_seat) { this.dev_refused += 1; return; }
+    if (m.ai === false || m.ai === true) this.dev_ai_off = !m.ai;
+    if (m.as != null && m.cmd !== null && typeof m.cmd === "object" && !Array.isArray(m.cmd) && m.cmd.c !== "dev") {
+      const seat = Math.trunc(num(m.as));
+      if (seat >= 0 && seat < this.players.length) this.handle_cmd(seat, m.cmd);
+    }
+    const has = (o, k) => typeof k === "string" && Object.prototype.hasOwnProperty.call(o, k);
+    const isdict = (o) => o !== null && typeof o === "object" && !Array.isArray(o);
+    const p = this.players[pidx];
+    if (isdict(m.give)) {
+      p.coal += Math.min(100000, Math.max(0, num(m.give.coal ?? 0)));
+      p.aether += Math.min(100000, Math.max(0, num(m.give.aether ?? 0)));
+    }
+    if (has(UNITS, m.spawn) && (!UNITS[m.spawn].boss || m.boss === true)) {
+      const n = Math.min(50, Math.max(1, Math.trunc(num(m.n ?? 1))));
+      const ow = m.owner != null ? Math.trunc(num(m.owner)) : pidx;
+      if (ow >= 0 && ow < this.players.length) {
+        let x = m.x, y = m.y;
+        if (x == null || y == null) {
+          const h = first(this.ents.values(), e => e.owner === ow && e.is_bld && truthy(e.data.townhall));
+          x = h ? h.x + 4 * T : W * T / 2; y = h ? h.y + 4 * T : H * T / 2;
+        }
+        const air = (UNITS[m.spawn].tags ?? []).includes("air");
+        for (let i = 0; i < n; i++) {
+          const [tx, ty] = air ? [Math.floor(x / T), Math.floor(y / T)] : this.nearest_free(Math.floor(x / T) + (i % 5) - 2, Math.floor(y / T) + fdiv(i, 5) - 2);
+          this.spawn_unit(m.spawn, ow, (tx + 0.5) * T, (ty + 0.5) * T);
+        }
+      }
+    }
+    if (has(BLDS, m.place) && m.x != null && m.y != null) {
+      const ow = m.owner != null ? Math.trunc(num(m.owner)) : pidx, sz = BLDS[m.place].size;
+      const tx = Math.round(num(m.x) / T - sz / 2), ty = Math.round(num(m.y) / T - sz / 2);
+      if (ow >= 0 && ow < this.players.length && this.can_place(m.place, tx, ty, ow)) {
+        this.place_building(m.place, ow, tx, ty, true);
+        this.update_supply();
+      }
+    }
+    if (has(UPS, m.research)) {
+      const r = m.research;
+      if (UPS[r].tiers) p.lvl[r] = UPS[r].tiers; else p.ups.add(r);
+      for (const e of this.ents.values()) {
+        if (e.owner !== pidx || e.is_bld || e.is_res) continue;
+        const want = this.unit_maxhp(e);
+        if (want > e.maxhp) { e.hp += want - e.maxhp; e.maxhp = want; }
+      }
+    }
   }
 
   spawn_unit(kind, owner, x, y) {
@@ -1598,7 +1985,7 @@ class Game {
     if (owner >= 0 && this.tick > 0) {
       this.players[owner].made += 1;
     }
-    e.face = random.uniform(0, 6.28);
+    e.face = this.rng.uniform(0, 6.28);
     e.tface = e.face;
     e.rev = false;
     e.acq_t = pmod(e.id, 4);
@@ -1621,10 +2008,13 @@ class Game {
     e.done = done;
     e.progress = done ? 1.0 : 0.0;
     e.hp = done ? e.maxhp : Math.max(1, e.maxhp * 0.1);
+    // a turreted tower's guns (data turn) start at the bearing the 3D view draws them at rest (south), so that the view,
+    // which shows the guns where this turns them, has them swing from there onto the first mark and fire as they bear
+    if (d["turn"]) e.face = 1.5708;
     if (kind === "pump") {
       const v = this.vent_at(ox, oy);
       e.vent = v ? v.id : null;
-    } else if (kind !== "mine" && kind !== "bulb") {   // mines are buried and bulbs are tiny: neither blocks movement
+    } else if (kind !== "mine") {   // mines are buried: they do not block movement
       this.set_block(e, 2);
     }
     this.unstick_area(e);
@@ -1633,6 +2023,7 @@ class Game {
 
   set_block(e, v) {
     this.fit_dirty = true;
+    this.block_v = (this.block_v || 0) + 1;    // the blocking grid's version, for the computer players' caches
     for (let y = e.oy; y < e.oy + e.h; y++) {
       for (let x = e.ox; x < e.ox + e.w; x++) {
         this.block[y * W + x] = v ? v : this.base_block[y * W + x];
@@ -1662,7 +2053,7 @@ class Game {
     const x1 = x0 + e.w * T, y1 = y0 + e.h * T;
     const dx = Math.max(x0 - x, 0, x - x1);
     const dy = Math.max(y0 - y, 0, y - y1);
-    return Math.hypot(dx, dy);
+    return DM.hypot(dx, dy);
   }
 
   edge_dist(a, b) {
@@ -1672,7 +2063,7 @@ class Game {
     if (a.is_bld) {
       return this.rect_dist(b.x, b.y, a) - b.r;
     }
-    return Math.hypot(a.x - b.x, a.y - b.y) - a.r - b.r;
+    return DM.hypot(a.x - b.x, a.y - b.y) - a.r - b.r;
   }
 
   has_building(pidx, kind) {
@@ -1748,7 +2139,13 @@ class Game {
 
   stat_range(e) {
     const base = e.data["range"] ?? 0;
-    return (base + sum(this._effects(e), (f) => f["range"] ?? 0)) * T;
+    // Patient Hunter: while her empowered arrow is nocked an Archer looses it from further off (data empower.range,
+    // extra tiles), on her own targeting and on orders alike; once it has flown her reach is the normal one again, so
+    // on attack-move she closes in as any shooter does, and on Hold or idle she stands and waits for the next one.
+    // She never backs off to the long reach: nothing here makes a unit step away from a target it can still hit.
+    const em = e.data.empower;
+    const ex = em && em.range && this.empower_ready(e) ? em.range : 0;
+    return (base + ex + sum(this._effects(e), (f) => f["range"] ?? 0)) * T;
   }
 
   stat_speed(e) {
@@ -1886,7 +2283,7 @@ class Game {
   // ---------------------------------------------------------- pathfinding
   line_clear(x0, y0, x1, y1, body = null) {
     // body: a big ground unit whose whole body must fit all along the line (default: just the centre line)
-    const d = Math.hypot(x1 - x0, y1 - y0);
+    const d = DM.hypot(x1 - x0, y1 - y0);
     const n = Math.trunc(d / 10) + 1;
     const blk = this.block;
     const bk = body ? this.size_class(body) : 1;
@@ -1950,19 +2347,32 @@ class Game {
         }
       }
       for (const kk of [2, 3]) {
-        const f = new Uint8Array(W * H);
+        const f = new Uint8Array(W * H), sqr = new Uint8Array(W * H);
         for (let y = 0; y + kk <= H; y++) {
           for (let x = 0; x + kk <= W; x++) {
             const n = _SAT[(y + kk) * W1 + x + kk] - _SAT[y * W1 + x + kk] - _SAT[(y + kk) * W1 + x] + _SAT[y * W1 + x];
             if (n) continue;
+            sqr[y * W + x] = 1;
             for (let yy = y; yy < y + kk; yy++) for (let xx = x; xx < x + kk; xx++) f[yy * W + xx] = 1;
           }
         }
         this.fits[kk] = f;
+        this.fits["s" + kk] = sqr;       // the free k x k squares by their top left tile (fit_step)
         this.fits["b" + kk] = f.map((v) => 1 - v);      // the same as a blocking grid, for astar
       }
     }
     return this.fits[k];
+  }
+
+  // can a size-k body step from tile (ax, ay) to the next tile (bx, by)? Only if one free k x k square covers both:
+  // two free squares that meet only at a corner, between two rocks, cover tiles side by side that no body can pass
+  // between (a path through them sent an Ironclad back and forth at such a pinch for good)
+  fit_step(ax, ay, bx, by, k) {
+    const sqr = this.fits["s" + k];
+    const x0 = Math.max(0, Math.max(ax, bx) - k + 1), x1 = Math.min(W - k, Math.min(ax, bx));
+    const y0 = Math.max(0, Math.max(ay, by) - k + 1), y1 = Math.min(H - k, Math.min(ay, by));
+    for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) if (sqr[y * W + x]) return true;
+    return false;
   }
 
   // nearest tile a size-k unit can stand on (nearest_free for k = 1)
@@ -2003,7 +2413,7 @@ class Game {
     return n ? [sx / n, sy / n] : [(tx + 0.5) * T, (ty + 0.5) * T];
   }
 
-  astar(sx, sy, gx, gy, limit = Math.max(7000, Math.round(W * H * 0.4)), k = 1, soft = null) {    // (bigger maps search further)
+  astar(sx, sy, gx, gy, limit = null, k = 1, soft = null) {
     // returns a list of [tx, ty] tiles; k: the walker's size class (it keeps to tiles where it fits)
     // soft: optional Map tile index -> extra cost (tiles held by units that won't move aside, orca.js)
     // a big unit keeps to tiles it fits on, except close to where it starts: wedged in among buildings, it may
@@ -2016,17 +2426,34 @@ class Game {
     if (start === goal) {
       return [[gx, gy]];
     }
+    // How far to search (bigger maps search further). A goal a body can't reach is searched to the limit, and a unit
+    // sent there asks again every few ticks: tens of milliseconds each time for a big unit. So a failed search is
+    // remembered for a while (by size class, goal tile and the 8 x 8 block of the start), and until then only a
+    // short search is run, which still finds a way towards the goal's nearest reachable ground. Big bodies, whose
+    // every step checks the fit map, get a smaller limit from the start.
+    let fkey = -1, full = false;
+    if (limit === null) {
+      limit = Math.max(7000, Math.round(W * H * 0.4));
+      if (k > 1) limit = Math.round(limit * ASTAR_BIG_LIMIT);
+      fkey = ((k * 1024 + (sy >> 3) * 32 + (sx >> 3)) * MAP_MAX * MAP_MAX) + goal;
+      const ft = this.path_fail.get(fkey);
+      if (ft !== undefined && this.tick - ft < ASTAR_FAIL_TICKS) limit = Math.min(limit, ASTAR_FAIL_LIMIT);
+      else {
+        full = true;
+        if (ft !== undefined) this.path_fail.delete(fkey);
+      }
+    }
     // gs / came dicts and the closed set: typed arrays valid where the stamp equals this call's generation
     _as_gen += 1;
     if (_as_gen > 2000000000) { _AS_STAMP.fill(0); _AS_CLOSED.fill(0); _as_gen = 1; }
     const gen = _as_gen;
     const gsv = _AS_G, came = _AS_CAME, stamp = _AS_STAMP, closed = _AS_CLOSED;
     gsv[start] = 0.0; came[start] = -1; stamp[start] = gen;   // gs = {start: 0.0}; came = {}
-    const openh = [[0.0, start]];
+    _HN = 0; _hpush(0.0, start);
     let best = start, besth = 1e9;
     let n = 0;
-    while (openh.length && n < limit) {
-      const cur = heappop(openh)[1];
+    while (_HN && n < limit) {
+      const cur = _hpop();
       if (closed[cur] === gen) {
         continue;
       }
@@ -2062,7 +2489,8 @@ class Game {
           const sc = soft.get(ni);
           if (sc !== undefined) ng += sc;
         }
-        if (nofit && nofit[ni]) {
+        // (a step between two tiles it fits on that no one free square covers is as bad as a tile it doesn't fit on)
+        if (nofit && (nofit[ni] || (!nofit[cur] && !this.fit_step(cx, cy, nx, ny, k)))) {
           if (Math.max(Math.abs(nx - sx0), Math.abs(ny - sy0)) > 5) continue;
           ng += c * 4;
         }
@@ -2071,11 +2499,17 @@ class Game {
           came[ni] = cur;
           stamp[ni] = gen;
           hx = Math.abs(nx - gx); hy = Math.abs(ny - gy);
-          heappush(openh, [ng + Math.max(hx, hy) + 0.414 * Math.min(hx, hy), ni]);
+          _hpush(ng + Math.max(hx, hy) + 0.414 * Math.min(hx, hy), ni);
         }
       }
     }
     this.astar_nodes = n;
+    this.astar_found = best === goal;
+    if (full && best !== goal && n >= limit) {
+      // (forgotten entries are swept once there are many, oldest first: insertion order is the same everywhere)
+      if (this.path_fail.size >= 512) for (const [key, t] of this.path_fail) if (this.tick - t >= ASTAR_FAIL_TICKS) this.path_fail.delete(key);
+      this.path_fail.set(fkey, this.tick);
+    }
     const path = [];
     let c = best;
     while (c !== start) {
@@ -2090,11 +2524,21 @@ class Game {
     const gx = u.path_goal[0], gy = u.path_goal[1], k = this.size_class(u);
     // round units that won't step aside (and, once it has run into a wall of them, enemies): orca.js
     const soft = u.air ? null : this.field_soft(u, this.unit_wall_tiles(u));     // (and round Thornwalls: fields.js)
-    const tiles = this.astar(fdiv(u.x, T), fdiv(u.y, T), fdiv(gx, T), fdiv(gy, T), undefined, k, soft);
-    const pts = tiles.map(([tx, ty]) => this.fit_point(tx, ty, k));
-    // replace final tile centre with the exact goal if it is reachable from it
-    if (pts.length && (k > 1 ? this.body_free(gx, gy, u.r, k) : this.pos_free(gx, gy)) && fdiv(gx, T) === tiles[tiles.length - 1][0] && fdiv(gy, T) === tiles[tiles.length - 1][1]) {
-      pts[pts.length - 1] = [gx, gy];
+    // a group sent together shares one search (group_path)
+    const shared = u.air ? null : this.group_path(u, k, gx, gy, soft);
+    let pts = shared;
+    if (!pts) {
+      const tiles = this.astar(fdiv(u.x, T), fdiv(u.y, T), fdiv(gx, T), fdiv(gy, T), undefined, k, soft);
+      pts = tiles.map(([tx, ty]) => this.fit_point(tx, ty, k));
+      const o = u.order;
+      if (!u.air && this.astar_found && o && o.g != null && pts.length >= GROUP_PATH_MIN) {
+        if (this.group_paths.size >= 64) for (const [key, gp] of this.group_paths) if (this.tick - gp.t > GROUP_PATH_TICKS) this.group_paths.delete(key);
+        this.group_paths.set(o.g * 4 + k, { t: this.tick, x: u.x, y: u.y, pts: pts.slice() });
+      }
+      // replace final tile centre with the exact goal if it is reachable from it
+      if (pts.length && (k > 1 ? this.body_free(gx, gy, u.r, k) : this.pos_free(gx, gy)) && fdiv(gx, T) === tiles[tiles.length - 1][0] && fdiv(gy, T) === tiles[tiles.length - 1][1]) {
+        pts[pts.length - 1] = [gx, gy];
+      }
     }
     // string-pulling (for big units the whole body has to clear the straight line, not just its centre)
     const out = [];
@@ -2110,8 +2554,92 @@ class Game {
       [cx, cy] = pts[j];
       i = j + 1;
     }
+    if (!u.air) this.path_gates(u, out, k);
     u.path = out.length ? out : [[gx, gy]];
     u.path_pending = false;
+  }
+
+  // A group sent somewhere together goes the same way. The first of them (of each size class) to need a path
+  // searches for it, and the way it found (the tile points before string-pulling) is kept for a few seconds under
+  // the order's group id; the others that start near where it started take it instead of searching on their own:
+  // from the farthest of its first points they can see straight, along it to its point nearest their own goal, and
+  // on to that goal if they can see it from there. So a group doesn't split round both sides of a lake or a
+  // building because each found its own way, and a hundred units sent across the map cost one search, not a
+  // hundred. Returns the points to string-pull, or null to search as usual (no shared way, started too far from
+  // it, or the joins aren't in plain sight).
+  group_path(u, k, gx, gy, soft) {
+    const o = u.order;
+    if (!o || o.g == null) return null;
+    const sp = this.group_paths.get(o.g * 4 + k);
+    if (!sp || this.tick - sp.t > GROUP_PATH_TICKS || sq(sp.x - u.x) + sq(sp.y - u.y) > sq(GROUP_PATH_JOIN)) return null;
+    const P = sp.pts, big = k > 1 ? u : null;
+    const clear = (x0, y0, x1, y1) => this.line_clear(x0, y0, x1, y1, big)
+      && (soft === null || this.line_soft_clear(x0, y0, x1, y1, soft)) && this.field_line_clear(u, x0, y0, x1, y1);
+    let m = 0, bd = Infinity;
+    for (let i = 0; i < P.length; i++) {
+      const d = sq(P[i][0] - gx) + sq(P[i][1] - gy);
+      if (d < bd) { bd = d; m = i; }
+    }
+    if (!clear(P[m][0], P[m][1], gx, gy)) return null;
+    let j = Math.min(m, 6);
+    while (j >= 0 && !clear(u.x, u.y, P[j][0], P[j][1])) j--;
+    if (j < 0) return null;
+    const pts = P.slice(j, m + 1);
+    pts.push([gx, gy]);
+    return pts;
+  }
+
+  // Gates at the bends of a path. String-pulled, every waypoint at a bend sits right at the corner it turns round,
+  // so a band of units heading round a corner would all make for the same point and squeeze into single file
+  // there. Instead each bend becomes a gate: a line from the corner outward (along the bisector of the turn, away
+  // from its inside) as far as the ground stays open, up to GATE_MAX. A unit makes for the point of the gate in its
+  // own lane (its offset sideways from the line it is coming in on) and is past the bend once it crosses the
+  // gate, so a band rounds a corner as a band, outside lanes taking the wider line, as in StarCraft II / Stormgate.
+  // A waypoint with a gate: [x, y, bx, by, len, px, py, nx, ny]: (bx, by) the gate's direction, len its length,
+  // (px, py) the incoming lane's sideways direction scaled so that lane offset . (px, py) is the distance along
+  // the gate, (nx, ny) the forward normal (past the gate when (pos - corner) . n >= 0).
+  path_gates(u, out, k) {
+    for (let i = 0; i + 1 < out.length; i++) {
+      const c = out[i], pv = i ? out[i - 1] : [u.x, u.y], nx_ = out[i + 1];
+      let ax = c[0] - pv[0], ay = c[1] - pv[1], al = Math.sqrt(ax * ax + ay * ay);
+      let ox = nx_[0] - c[0], oy = nx_[1] - c[1], ol = Math.sqrt(ox * ox + oy * oy);
+      if (al < 1 || ol < 1) continue;
+      ax /= al; ay /= al; ox /= ol; oy /= ol;
+      // (a slight bend needs no gate; nor a U-turn, which has no outside to spread to)
+      if (Math.abs(ax * oy - ay * ox) < 0.17 || ax * ox + ay * oy < -0.9) continue;
+      let bx = ax - ox, by = ay - oy;
+      const bl = Math.sqrt(bx * bx + by * by);
+      bx /= bl; by /= bl;
+      let px = -ay, py = ax;
+      if (px * bx + py * by < 0) { px = -px; py = -py; }
+      const bp = px * bx + py * by;
+      if (bp < 0.3) continue;
+      let fx = ax + ox, fy = ay + oy;
+      const fl = Math.sqrt(fx * fx + fy * fy);
+      fx /= fl; fy /= fl;
+      // how far out the ground stays open (for a big unit: where its whole body fits)
+      let len = 0;
+      for (let t = 8; t <= GATE_MAX; t += 8) {
+        const x = c[0] + bx * t, y = c[1] + by * t;
+        if (!(k > 1 ? this.body_free(x, y, u.r, k) : this.pos_free(x, y))) break;
+        len = t;
+      }
+      len = Math.max(0, len - (k > 1 ? 0 : u.r));
+      // and the outer lanes must still see the next waypoint (or narrow the gate till they do)
+      while (len >= 16 && !this.line_clear(c[0] + bx * len, c[1] + by * len, nx_[0], nx_[1], k > 1 ? u : null)) len *= 0.5;
+      if (len < 16) continue;
+      out[i] = [c[0], c[1], bx, by, len, px / bp, py / bp, fx, fy];
+    }
+  }
+
+  // where u heads for at its next waypoint: the waypoint itself, or the point of its gate in u's lane (path_gates),
+  // after dropping gates it has already passed
+  gate_point(u) {
+    let w = u.path[0];
+    while (w.length > 2 && u.path.length > 1 && (u.x - w[0]) * w[7] + (u.y - w[1]) * w[8] >= 0) { u.path.shift(); w = u.path[0]; }
+    if (w.length <= 2 || u.path.length < 2) return w;
+    const t = Math.min(Math.max((u.x - w[0]) * w[5] + (u.y - w[1]) * w[6], 0), w[4]);
+    return [w[0] + w[2] * t, w[1] + w[3] * t];
   }
 
   process_paths() {
@@ -2146,7 +2674,7 @@ class Game {
     const spd = Math.max(this.stat_speed(u), 0.05);       // entangled/rooted units have no speed; avoid dividing by zero
     if (u.data["reverse"] && goal != null && !teq(u.rev_goal, goal)) {
       u.rev_goal = goal;
-      const gang = Math.atan2(goal[1] - u.y, goal[0] - u.x);
+      const gang = DM.atan2(goal[1] - u.y, goal[0] - u.x);
       const t_f = Math.abs(this.angdiff(u.face, gang)) / rate + dist / spd;
       const t_r = Math.abs(this.angdiff(u.face, gang + Math.PI)) / rate + dist / (spd * 0.7);
       u.rev = t_r < t_f;
@@ -2159,7 +2687,7 @@ class Game {
     if (off > 0.45) {
       return 0.0;            // turn on the spot first
     }
-    let f = (u.rev ? 0.7 : 1.0) * Math.cos(off);
+    let f = (u.rev ? 0.7 : 1.0) * DM.cos(off);
     if (u.data["accel"]) {
       u.spd_f = Math.min(1.0, u.spd_f + DT / u.data["accel"]);
       f *= u.spd_f;
@@ -2169,7 +2697,7 @@ class Game {
 
   move_to(u, gx, gy, arrive = 4.0) {
     // Steer u along a path toward (gx,gy). Returns True when within `arrive` px.
-    const d = Math.hypot(gx - u.x, gy - u.y);
+    const d = DM.hypot(gx - u.x, gy - u.y);
     if (d <= arrive) {
       return true;
     }
@@ -2178,26 +2706,25 @@ class Game {
     }
     if (u.air) {
       // aircraft fly straight over cliffs, water and buildings
-      if (u.data.inertia) return this.fly_to(u, gx, gy, arrive);     // the dragon flies with momentum (game_e.js)
       let step = this.stat_speed(u) * DT;
       if (u.data["turn"]) {
-        step *= this.steer(u, Math.atan2(gy - u.y, gx - u.x), d);
+        step *= this.steer(u, DM.atan2(gy - u.y, gx - u.x), d);
       }
       if (d <= step) {
         u.x = gx; u.y = gy;
       } else {
         if (!u.data["turn"]) {
-          u.face = Math.atan2(gy - u.y, gx - u.x);
+          u.face = DM.atan2(gy - u.y, gx - u.x);
         }
         u.x += (gx - u.x) / d * step;
         u.y += (gy - u.y) / d * step;
       }
       u.x = Math.min(Math.max(u.x, 4), W * T - 4);
       u.y = Math.min(Math.max(u.y, 4), H * T - 4);
-      return Math.hypot(gx - u.x, gy - u.y) <= arrive;
+      return DM.hypot(gx - u.x, gy - u.y) <= arrive;
     }
     const pg = u.path_goal;
-    if (pg && u.path.length && Math.hypot(pg[0] - gx, pg[1] - gy) < 20) {
+    if (pg && u.path.length && DM.hypot(pg[0] - gx, pg[1] - gy) < 20) {
       const k = this.size_class(u);
       u.path[u.path.length - 1] = (k > 1 ? this.body_free(gx, gy, u.r, k) : this.pos_free(gx, gy)) ? [gx, gy] : u.path[u.path.length - 1];
     } else if (!pg || pg[0] !== gx || pg[1] !== gy || (!u.path.length && !u.path_pending)) {
@@ -2223,12 +2750,12 @@ class Game {
     if (!u.path.length) {
       return false;
     }
-    const wx = u.path[0][0], wy = u.path[0][1];
+    const wp = this.gate_point(u), wx = wp[0], wy = wp[1];
     const dx = wx - u.x, dy = wy - u.y;
-    const dist = Math.hypot(dx, dy);
+    const dist = DM.hypot(dx, dy);
     let step = this.stat_speed(u) * DT;
     if (u.data["turn"] && dist > 0.01) {
-      step *= this.steer(u, Math.atan2(dy, dx), Math.hypot(gx - u.x, gy - u.y), [Math.round(gx), Math.round(gy)]);
+      step *= this.steer(u, DM.atan2(dy, dx), DM.hypot(gx - u.x, gy - u.y), [Math.round(gx), Math.round(gy)]);
       if (step <= 0) {
         u.turn_tick = this.tick;            // turning on the spot to set off: on its way, not standing about (orca_yield)
         return false;
@@ -2247,15 +2774,15 @@ class Game {
     if (free && dist <= step) { nx = wx; ny = wy; }           // unobstructed: land exactly on the waypoint
     if (dist > 0.01 && !u.data["turn"]) {
       // face where it is going (the avoidance velocity when it is really moving, else along the path)
-      const vs = Math.hypot(v.x, v.y);
-      u.face = vs * DT > step * 0.3 ? Math.atan2(v.y, v.x) : Math.atan2(dy, dx);
+      const vs = DM.hypot(v.x, v.y);
+      u.face = vs * DT > step * 0.3 ? DM.atan2(v.y, v.x) : DM.atan2(dy, dx);
     }
     const px = u.x, py = u.y;
     this.try_move(u, nx, ny);
     u.cvx = (u.x - px) / DT; u.cvy = (u.y - py) / DT; u.cv_tick = this.tick; u.steer_tick = this.tick;
     // waypoint reached: exactly (free walking) or near enough while being jostled round it (not the last one,
     // which is the goal itself: arriving there is the caller's arrive radius)
-    const left = Math.hypot(wx - u.x, wy - u.y);
+    const left = DM.hypot(wx - u.x, wy - u.y);
     if (left <= 0.5 || (!last && left <= Math.max(step, 6))) {
       u.path.shift();
       if (!u.path.length) {
@@ -2265,7 +2792,7 @@ class Game {
     if (u.wriggle_t > 0) u.wriggle_t -= 1;
     // blocked: it meant to go somewhere (after avoidance) and a wall or building stopped it. Units only held up by
     // the crowd (avoidance chose to wait) don't count, or they'd keep planning new routes round each other.
-    const meant = Math.hypot(nx - px, ny - py);
+    const meant = DM.hypot(nx - px, ny - py);
     if (meant > step * 0.3 && Math.abs(u.x - px) + Math.abs(u.y - py) < meant * 0.25) {
       // blocked (e.g. a building went up across a straight-line path): plan a fresh route
       u.blocked = (u.blocked || 0) + 1;
@@ -2281,7 +2808,7 @@ class Game {
       u.blocked = 0;
       if (u.wedged) u.wedged = Math.max(0, u.wedged - 0.02);
     }
-    return Math.hypot(gx - u.x, gy - u.y) <= arrive;
+    return DM.hypot(gx - u.x, gy - u.y) <= arrive;
   }
 
   body_free(x, y, r, k = 1) {
@@ -2293,9 +2820,27 @@ class Game {
     if (!(this.pos_free(x, y) && this.pos_free(x + m, y) && this.pos_free(x - m, y) && this.pos_free(x, y + m) && this.pos_free(x, y - m))) return false;
     if (k > 1) {
       const q = m * 0.7;
-      return this.pos_free(x + q, y + q) && this.pos_free(x - q, y + q) && this.pos_free(x + q, y - q) && this.pos_free(x - q, y - q);
+      if (!(this.pos_free(x + q, y + q) && this.pos_free(x - q, y + q) && this.pos_free(x + q, y - q) && this.pos_free(x - q, y - q))) return false;
+      // and no water anywhere round the circle (every 22.5 degrees: with only the diagonals, a water tile's corner
+      // between two of them came 0.45 tile into an Ironclad's hull, over a bridge's parapet); all within the free
+      // k x k square, so a path through fitting tiles stays walkable
+      for (const [dx, dy] of BODY_RING) if (this.water_at(x + dx * m, y + dy * m)) return false;
     }
     return true;
+  }
+
+  water_at(x, y) {
+    const tx = fdiv(x, T), ty = fdiv(y, T);
+    return tx >= 0 && ty >= 0 && tx < W && ty < H && this.terrain[ty * W + tx] === WATER;
+  }
+
+  water_clear(x, y, r) {
+    // how far a big body reaches before water (16 directions, quarter-tile steps; r when there is none under it)
+    let c = r;
+    for (const [dx, dy] of BODY_ALL) {
+      for (let d = 4; d < c; d += 4) if (this.water_at(x + dx * d, y + dy * d)) { c = d; break; }
+    }
+    return c;
   }
 
   try_move(u, nx, ny) {
@@ -2314,13 +2859,20 @@ class Game {
     // (u.wriggle_t: a big unit that keeps failing to get anywhere gets the second pass for a moment too, so an awkward
     // corner can never hold it for good)
     const passes = k > 1 && this.body_free(u.x, u.y, u.r, k) && !(u.wriggle_t > 0) ? 1 : 2;
+    // (a big unit's centre-only moves keep its body off the water: no nearer to it than a free body's margin, or than
+    // it is now if it is nearer already. Its centre could otherwise reach a bridge deck's edge with the hull hanging a
+    // tile over the water, through the parapet. Cliff and ramp corners are left to the old wriggle, which a big
+    // unit needs to work its way off an awkward corner and which shows nothing as plain as a hull over water.)
+    const m = k > 1 ? Math.min(Math.max(u.r * 0.8, (k - 1) * T / 2 + 1), k * T / 2 - 4) : 0;
+    const clear0 = k > 1 && passes === 2 ? Math.min(this.water_clear(u.x, u.y, u.r), m) : 0;
+    const centre_ok = (x, y) => this.pos_free(x, y) && (k === 1 || clear0 === 0 || this.water_clear(x, y, u.r) >= clear0);
     for (let pass = 0; pass < passes; pass++) {     // (self.body_free, lambda x, y, r: self.pos_free(x, y))
       for (const [cx, cy] of cands) {
-        if (pass === 0 ? this.body_free(cx, cy, u.r, k) : this.pos_free(cx, cy)) {
+        if (pass === 0 ? this.body_free(cx, cy, u.r, k) : centre_ok(cx, cy)) {
           // a sideways slide that gets it almost nowhere (it is walking along a wall from inside the wall's margin)
           // is no move at all: it crept along, counted as blocked and planned the same route again, for good.
           // When its centre can take the whole step, a small unit does that instead.
-          if (pass === 0 && passes === 2 && (cx !== nx || cy !== ny) && this.pos_free(nx, ny)
+          if (pass === 0 && passes === 2 && (cx !== nx || cy !== ny) && centre_ok(nx, ny)
               && Math.abs(cx - u.x) + Math.abs(cy - u.y) < 0.25 * (Math.abs(nx - u.x) + Math.abs(ny - u.y))) {
             u.x = nx; u.y = ny;
             return;
@@ -2384,8 +2936,16 @@ class Game {
     return true;
   }
 
-  set_order(u, order, keep_queue = false) {
+  set_order(u, order, keep_queue = false) {    // (ATK_KEEP: the orders that leave an attack's wind-up be)
     const old = u.order;
+    // A new order during the wind-up of an attack calls the blow off (no damage, and the weapon is ready again at
+    // once), unless it goes on fighting: attack-move, patrol or Hold Position (the computer players re-issue those
+    // to armies in a fight all the time), an attack on any target or the ground (focus fire switched targets under
+    // the wind-ups of a whole hard army: the new target is taken after this blow), or an ability (a Snipe, a cast),
+    // which follows the blow (a Marksman whose Snipe called off its rifle shot lost a third of its shots to
+    // Veilblades). During the recovery after a blow the order is taken but waits until the recovery ends
+    // (atk_step), so turning to run costs a moment, as in the RTS games the owner knows.
+    if (u.atk_ph === 1 && !(order && ATK_KEEP.has(order.t))) this.atk_off(u);
     u.snipe_t = null;
     u.charging = false;
     this.refund_build(u, old);
@@ -2397,6 +2957,14 @@ class Game {
     }
     u.order = order;
     if (order != null) u.arr_g = null;      // no longer standing where its last move put it (orca.js)
+    if (order != null && ATK_KEEP.has(order.t)) {
+      // an order to fight after a Stop (an attack, attack-move, patrol, Hold Position, a cast) ends its pass-over
+      // (stop_fire): it fights as it is told, and so do the archers on a beast's back, who take no orders of their
+      // own. A move does not: it says nothing of whom to shoot, and an Ironclad driving off after a Stop went
+      // straight back to shelling the target it was told to leave.
+      u.stop_ids = null;
+      if (u.data.howdah) for (const id of u.cargo) { const r = this.ents.get(id); if (r) r.stop_ids = null; }
+    }
     u.home = null; u.homing = 0; u.home_off = null;     // it stands somewhere new once this order is done (idle_home)
     u.target = null;
     u.path = [];
@@ -2404,7 +2972,7 @@ class Game {
     u.path_pending = false;
     u.stuck = 0;
     if (order == null || order["t"] !== "gather") {
-      if (u.hidden) {
+      if (u.hidden && !u.inside) {        // (a carried unit stays hidden whatever it is told: handle_cmd)
         u.hidden = false;
         if (u.gs === "in_pump") {
           // called out of an Aether Pump: step out beside it (it stands on the vent, which blocks movement)
@@ -2438,6 +3006,7 @@ Object.assign(Game.prototype, {
       }
     }
     const c = m.c ?? null;
+    if (c === "dev") { this.dev_cmd(pidx, m); return; }
     if (c === "tut") {                   // the tutorial page asking for the scripted enemy's next move
       if (this.tutorial && pidx !== this.tutorial.pidx) this.tutorial.event(m.ev);
       return;
@@ -2453,7 +3022,11 @@ Object.assign(Game.prototype, {
         ids.push(i);
       }
     }
-    let units = ids.filter(i => !this.ents.get(i).is_bld).map(i => this.ents.get(i));
+    // A unit aboard a transport (or on a howdah) takes no orders of its own: it is ordered through its carrier
+    // (unload, unload one). An order would wake it inside (set_order calls a hidden unit out), and it was then drawn,
+    // picked and selected under the carrier it was still riding (the owner's note: "units in transports hover under
+    // them and can be selected"). A page's selection kept from before boarding sent exactly such orders.
+    let units = ids.filter(i => !this.ents.get(i).is_bld && !this.ents.get(i).inside).map(i => this.ents.get(i));
     const blds = ids.filter(i => this.ents.get(i).is_bld).map(i => this.ents.get(i));
     if (c === "patrol") {
       // walk back and forth between here and the spot, fighting anything met on the way
@@ -2489,9 +3062,17 @@ Object.assign(Game.prototype, {
       }
       const goals = this.spread_goals(units, x, y);
       const gid = this.grp_seq = (this.grp_seq || 0) + 1;      // one id per order: arrival by contact (orca.js)
+      // how far the group's crowd at the goal reaches from the point clicked: its bodies packed tight, or its goals'
+      // spread when that is wider (a kept formation). A late comer that bumps into the crowd within it has arrived.
+      let ga = 0, gs = 0;
+      for (let k = 0; k < Math.min(units.length, goals.length); k++) {
+        ga += units[k].r * units[k].r;
+        gs = Math.max(gs, Math.sqrt(sq(goals[k][0] - x) + sq(goals[k][1] - y)));
+      }
+      const gr = Math.round(Math.max(Math.sqrt(ga / 0.8), gs));
       for (let k = 0; k < Math.min(units.length, goals.length); k++) {
         const u = units[k], [gx, gy] = goals[k];
-        this.give(u, { t: c, x: gx, y: gy, g: gid }, q);
+        this.give(u, { t: c, x: gx, y: gy, g: gid, cx: x, cy: y, gr: gr }, q);
       }
     } else if (c === "attack") {
       const t = this.ents.get(m.tid);
@@ -2502,6 +3083,7 @@ Object.assign(Game.prototype, {
         if (b !== t && b.data.dmg && b.done && this.can_hit(b, t)) {
           b.target = t.id;
           b.forced = true;
+          b.stop_ids = null;                 // told what to shoot again: a Stop's pass-over is over (stop_fire)
         }
       }
       for (const u of units) {
@@ -2525,12 +3107,22 @@ Object.assign(Game.prototype, {
             this.msg(pidx, "A pump sits on this vent.");
             return;
           }
-        } else if (!pump || pump.owner !== pidx || !pump.done) {
+        } else if (!pump || pump.owner !== pidx) {
           this.msg(pidx, "Build an Aether Pump on the vent first.");
           return;
         } else {
           t = pump;
         }
+      }
+      if (t.kind === "pump" && t.owner === pidx && !t.done) {
+        // a gather on one's own unfinished pump means "finish it": the page sends repair for this, but an older page
+        // or a guest's stray click must not leave the site waiting while its Engineers walk off to the coal
+        for (const u of units) {
+          if (u.kind === "engineer") {
+            this.give(u, { t: "repair", id: t.id }, q);
+          }
+        }
+        return;
       }
       if (!["coal", "pump", "vent"].includes(t.kind) || (t.kind === "pump" && (t.owner !== pidx || !t.done))) {
         return;
@@ -2687,7 +3279,7 @@ Object.assign(Game.prototype, {
           p.coal += Math.trunc(d.cost[0] * 0.75);
           p.aether += Math.trunc(d.cost[1] * 0.75);
           b.hp = 0;
-          if (d.faction === "court" && b.kind !== "bulb") {
+          if (d.faction === "court") {
             // the Sprig that became this building steps back out
             const [tx, ty] = this.nearest_free(Math.trunc(fdiv(b.x, T)), Math.trunc(fdiv(b.y, T)));
             this.spawn_unit(FACTIONS["court"]["worker"], pidx, (tx + 0.5) * T, (ty + 0.5) * T);
@@ -2722,12 +3314,12 @@ Object.assign(Game.prototype, {
       if (!cands.length) {
         return;
       }
-      const near = (u) => Math.hypot(u.x - x, u.y - y) < (u.data.minRange ?? 0) * T;
-      const u = minBy(cands, u => (near(u) ? 1e6 : 0) + Math.max(0, u.cd) * 1e3 + Math.hypot(u.x - x, u.y - y));
+      const near = (u) => DM.hypot(u.x - x, u.y - y) < (u.data.minRange ?? 0) * T;
+      const u = minBy(cands, u => (near(u) ? 1e6 : 0) + Math.max(0, u.cd) * 1e3 + DM.hypot(u.x - x, u.y - y));
       this.give(u, { t: "ground", x: x, y: y }, q);
     } else if (c === "stomp") {
       for (const u of units) {
-        if (truthy(u.data.stomp) && u.abil_cd <= 0 && !u.illusion) this.stomp(u);
+        if (truthy(u.data.stomp) && u.abil_cd <= 0 && !u.illusion && !u.stp_ph) this.stomp_begin(u);
       }
     } else if (c === "autoatk") {
       // toggle auto-attack (mortars, marksmen): all off if any of them still has it on, otherwise all on
@@ -2745,7 +3337,7 @@ Object.assign(Game.prototype, {
         let t = this.ents.get(m.tid);
         if (!t || t.is_bld || t.is_res || !this.hostile(pidx, t.owner) || !this.visible_to(pidx, t)) {
           t = minBy([...this.query(x, y, 2 * T)].filter(e => !e.is_bld && !e.is_res && this.hostile(pidx, e.owner) && !e.dead && this.visible_to(pidx, e)),
-                    e => Math.hypot(e.x - x, e.y - y));
+                    e => DM.hypot(e.x - x, e.y - y));
         }
         if (!t) {
           this.msg(pidx, "Wisp Mark needs an enemy unit you can see.");
@@ -2772,10 +3364,11 @@ Object.assign(Game.prototype, {
       }
       casters = ready;
       if (!casters.length) {
-        this.msg(pidx, "That ability is not ready.");
+        // [qa8] named as on its button, as the page says it
+        this.msg(pidx, (ABIL_NAME[c] || "That ability") + " is not ready yet.");
         return;
       }
-      const u = minBy(casters, e => Math.hypot(e.x - x, e.y - y));
+      const u = minBy(casters, e => DM.hypot(e.x - x, e.y - y));
       this.give(u, { t: "cast", ab: c, x: x, y: y, tid: tid }, q);
     } else if (c === "capture") {
       const r = this.ents.get(m.tid);
@@ -2793,7 +3386,7 @@ Object.assign(Game.prototype, {
       // halls, the one that is ready (each has its own cooldown)
       const b = first(blds, b => b.done && truthy(b.data.flare) && b.flare_cd <= 0);
       if (!b || !("x" in m) || !("y" in m)) {
-        if (blds.some(b => truthy(b.data.flare))) this.msg(pidx, "The Signal Flare is not ready yet.");
+        if (blds.some(b => truthy(b.data.flare))) this.msg(pidx, "Signal Flare is not ready yet.");
         return;
       }
       const fd = b.data.flare;
@@ -2898,15 +3491,15 @@ Object.assign(Game.prototype, {
     } else if (c === "snipe") {
       const t = this.ents.get(m.tid);
       if (!t || t.is_res || t.is_bld || this.allied(pidx, t.owner)) {
-        this.msg(pidx, "Snipe can only target enemy units.");
+        this.msg(pidx, "Snipe needs an enemy unit as its target.");
         return;
       }
       const ready = units.filter(u => u.kind === "sniper" && u.snipe_cd <= 0 && !(u.order && u.order.t === "snipe"));
       if (!ready.length) {
-        this.msg(pidx, "Snipe is not ready.");
+        this.msg(pidx, "Snipe is not ready yet.");
         return;
       }
-      const u = minBy(ready, e => Math.hypot(e.x - t.x, e.y - t.y));
+      const u = minBy(ready, e => DM.hypot(e.x - t.x, e.y - t.y));
       this.give(u, { t: "snipe", id: t.id }, q);
     } else if (c === "board") {
       const ship = this.ents.get(m.tid);
@@ -2956,22 +3549,25 @@ Object.assign(Game.prototype, {
       p.aether -= cv.cost[1];
       b.queue.push({ k: cv.to, t: cv.time, tot: cv.time, res: false, conv: true });
     } else if (c === "surrender") {
-      for (const e of this.ents.values()) {
-        if (e.owner === pidx) {
-          e.hp = 0;
-        }
+      // out at once, everything with it. (Setting hp to 0 alone and waiting for check_end failed whenever anything
+      // got hp back before cleanup: a Court building regrowing in its Bloom, a Concord building under construction;
+      // they lived on, went on training, and the game did not end.)
+      const p = this.players[pidx];
+      if (p && p.alive) {
+        p.alive = false;
+        this.broadcast({"t": "msg", "text": p.name + " has surrendered."});
+        this.wipe_out(pidx);
       }
     } else if (c === "stop") {
+      // every order dropped, the queued ones too, and whatever it was shooting at (stop_fire): the archers on a
+      // beast's back as well, and a tower stops shooting the target it was given or had picked
       for (const u of units) {
+        this.stop_fire(u);
         this.set_order(u, null);
+        if (u.data.howdah) for (const id of u.cargo) { const r = this.ents.get(id); if (r && !r.dead) this.stop_fire(r); }
       }
-      // a tower told to stop drops the target it was given (or had picked) and goes back to picking its own: it
-      // still shoots whatever comes near, but passes over the dropped target for a few seconds while anything else
-      // is in range (otherwise it would often pick the same enemy straight back)
       for (const b of blds) {
-        if (!b.data.dmg) continue;
-        if (b.target) { b.stop_id = b.target; b.stop_t = this.tick + TICKS(6); }
-        b.target = null; b.forced = false;
+        if (b.data.dmg) this.stop_fire(b);
       }
     } else if (c === "hold") {
       for (const u of units) {
@@ -3016,7 +3612,7 @@ Object.assign(Game.prototype, {
           const tx0 = Math.trunc(fdiv(u.x, T)), ty0 = Math.trunc(fdiv(u.y, T));
           for (let i = 0; i < u.mites; i++) {
             const [tx, ty] = this.nearest_free(tx0 + pmod(i, 3) - 1, ty0 + fdiv(i, 3) - 1);
-            const m_ = this.spawn_unit("mite", pidx, (tx + 0.5) * T + random.uniform(-5, 5), (ty + 0.5) * T + random.uniform(-5, 5));
+            const m_ = this.spawn_unit("mite", pidx, (tx + 0.5) * T + this.rng.uniform(-5, 5), (ty + 0.5) * T + this.rng.uniform(-5, 5));
             m_.life = m_.data.life ?? null;
             m_.parent = u.id;
           }
@@ -3051,34 +3647,16 @@ Object.assign(Game.prototype, {
     }
     const cx = sum(units, u => u.x) / n;
     const cy = sum(units, u => u.y) / n;
-    const spread = Math.max(...units.map(u => Math.hypot(u.x - cx, u.y - cy)));
+    const spread = Math.max(...units.map(u => DM.hypot(u.x - cx, u.y - cy)));
     let goals = [];
-    if (spread < 5 * T && Math.hypot(x - cx, y - cy) > spread + T) {
+    if (spread < 5 * T && DM.hypot(x - cx, y - cy) > spread + T) {
       // keep the formation, squeezed so the group still ends up close round the clicked point
       const f = Math.min(0.8, Math.sqrt(n) * 0.55 * T / Math.max(spread, 1));
       for (const u of units) {
         goals.push([x + (u.x - cx) * f, y + (u.y - cy) * f]);
       }
     } else {
-      // spiral packing around the point
-      let ring = 0, k = 0;   // eslint-disable-line no-unused-vars
-      const order = sortedBy(units, u => Math.hypot(u.x - x, u.y - y));
-      const pos = new Map();
-      const slots = [[0.0, 0.0]];
-      let r = 1;
-      while (slots.length < n) {
-        const cnt = Math.trunc(6 * r);
-        for (let i = 0; i < cnt; i++) {
-          const a = 2 * Math.PI * i / cnt;
-          slots.push([Math.cos(a) * r * 22, Math.sin(a) * r * 22]);
-        }
-        r += 1;
-      }
-      for (let i = 0; i < Math.min(order.length, slots.length); i++) {
-        const u = order[i], [ox, oy] = slots[i];
-        pos.set(u.id, [x + ox, y + oy]);
-      }
-      goals = units.map(u => pos.get(u.id));
+      goals = this.pack_goals(units, x, y);
     }
     // every ground unit's goal stays on the clicked tile's own patch of ground (same level, joined to it within a
     // few tiles), so a click beside a cliff doesn't send part of the group round to the other side of it
@@ -3092,7 +3670,7 @@ Object.assign(Game.prototype, {
         // the region's nearest tile to where it would have stood, spreading the group over tiles not yet taken
         let best = null;
         for (const i of reg.tiles) {
-          const d = Math.hypot((pmod(i, W) + 0.5) * T - gx, (fdiv(i, W) + 0.5) * T - gy) + (taken.get(i) ?? 0) * T;
+          const d = DM.hypot((pmod(i, W) + 0.5) * T - gx, (fdiv(i, W) + 0.5) * T - gy) + (taken.get(i) ?? 0) * T;
           if (best === null || d < best[0]) best = [d, i];
         }
         if (best) {
@@ -3108,6 +3686,58 @@ Object.assign(Game.prototype, {
       out.push([gx, gy]);
     }
     return out;
+  },
+
+  // Spots for a group round (x, y), sized to the bodies. Each unit in turn (those nearest the point first) takes, on the
+  // innermost ring of candidate spots round the point where its body clears every spot given out so far, the one
+  // nearest to where it stands now (so it keeps to its side of the crowd). A fixed spacing (it used to be 22 px)
+  // packed riflemen well but stacked an Ironclad's spot on its neighbours', so the big ones came last, shoving
+  // into the crowd until they gave up tiles short.
+  pack_goals(units, x, y) {
+    // (by distance only: putting the big bodies first packed tighter, but sat them in the middle, where in a
+    // corridor's mouth they held up the rest of their own group)
+    const order = units.slice().sort((a, b) => (sq(a.x - x) + sq(a.y - y)) - (sq(b.x - x) + sq(b.y - y)) || a.id - b.id);
+    const cell = 64, grid = new Map(), pos = new Map(), rings = [];
+    let rmin = Infinity;
+    for (const u of units) rmin = Math.min(rmin, u.r);
+    const fits = (px, py, r) => {
+      const cx = fdiv(px, cell), cy = fdiv(py, cell);
+      for (let gy = cy - 2; gy <= cy + 2; gy++) for (let gx = cx - 2; gx <= cx + 2; gx++) {
+        const l = grid.get(_gkey(gx, gy));
+        if (l) for (const q of l) if (sq(q[0] - px) + sq(q[1] - py) < sq(q[2] + r + PACK_GAP)) return false;
+      }
+      return true;
+    };
+    // ring k: candidates 6k px out, about 8 px apart
+    const ring = (k) => {
+      while (rings.length <= k) {
+        const m = rings.length, rr = m * 6, cnt = m ? Math.max(6, Math.floor(2 * Math.PI * rr / 8)) : 1, pts = [];
+        for (let i = 0; i < cnt; i++) pts.push(m ? [x + DM.cos(2 * Math.PI * i / cnt) * rr, y + DM.sin(2 * Math.PI * i / cnt) * rr] : [x, y]);
+        rings.push(pts);
+      }
+      return rings[k];
+    };
+    let low = 0;                                   // rings below this one are full even for the smallest body
+    for (const u of order) {
+      let got = null;
+      for (let k = low; !got && k < 400; k++) {
+        let bd = Infinity, any = false;
+        for (const c of ring(k)) {
+          if (k === low && !any && fits(c[0], c[1], rmin)) any = true;
+          if (!fits(c[0], c[1], u.r)) continue;
+          const d = sq(c[0] - u.x) + sq(c[1] - u.y);
+          if (d < bd) { bd = d; got = c; }
+        }
+        if (k === low && !any) low += 1;
+      }
+      if (!got) got = [x, y];
+      const q = [got[0], got[1], u.r];
+      const key = _gkey(fdiv(q[0], cell), fdiv(q[1], cell));
+      const l = grid.get(key);
+      if (l) l.push(q); else grid.set(key, [q]);
+      pos.set(u.id, [q[0], q[1]]);
+    }
+    return units.map(u => pos.get(u.id));
   },
 
   local_region(x, y, rad) {
@@ -3234,7 +3864,7 @@ Object.assign(Game.prototype, {
         console.warn(err);
       }
     }
-    for (const ai of (this.ai || [])) {
+    if (!this.dev_ai_off) for (const ai of (this.ai || [])) {       // (dev_ai_off: a development game's "dev" command)
       if (pmod(this.tick + ai.pidx * 7, ai.period) === 0) ai.think();
     }
     if (this.tick % P20(4) === 1 || this.tick < 3) this.update_vision();
@@ -3360,7 +3990,7 @@ Object.assign(Game.prototype, {
       u.path = [];
       u.path_goal = null;
       u.working = true;
-      u.face = Math.atan2(r.y - u.y, r.x - u.x);
+      u.face = DM.atan2(r.y - u.y, r.x - u.x);
       r.capn.set(u.owner, mapGet(r.capn, u.owner, 0) + 1);
     }
   },
@@ -3370,6 +4000,9 @@ Object.assign(Game.prototype, {
       if (b.data.neutral) this.update_neutral(b);
       return;
     }
+    // a building brought to 0 this tick waits for cleanup: it neither grows, heals nor produces (a Court building's
+    // living-wood healing used to raise it again first, so a surrendered Court player's town hall stood on at 2 hp)
+    if (b.hp != null && b.hp <= 0) return;
     if (!b.done) {
       if (b.data.faction === "court") {
         const rate = DT * this.speed * this.players[b.owner].haste / b.data.time;
@@ -3378,9 +4011,7 @@ Object.assign(Game.prototype, {
         if (b.progress >= 1.0) {
           b.done = true;
           if (b.data.brood) b.charges = 1.0;
-          if (b.kind !== "bulb") {
-            this.send(b.owner, { t: "msg", text: b.data.name + " has grown.", good: true, bk: b.kind });
-          }
+          this.send(b.owner, { t: "msg", text: b.data.name + " has grown.", good: true, bk: b.kind });
         }
       }
       return;
@@ -3440,8 +4071,9 @@ Object.assign(Game.prototype, {
           p.used += need;
         } else {
           if (!q.wait) {
-            const house = p.faction === "court" ? "Lanternshrooms" : "Tenements";
-            this.msg(b.owner, p.cap < MAX_SUPPLY ? `Production paused: not enough supply. Grow more ${house}.` : "Production paused: supply limit reached.");
+            // [qa8] Concord builds its Tenements (it said "Grow more Tenements")
+            const house = p.faction === "court" ? "Grow more Lanternshrooms" : "Build more Tenements";
+            this.msg(b.owner, p.cap < MAX_SUPPLY ? `Production paused: not enough supply. ${house}.` : "Production paused: supply limit reached.");
           }
           q.wait = true;
         }
@@ -3488,7 +4120,7 @@ Object.assign(Game.prototype, {
       if ((this.tick + b.id) % P20(2) === 0) {
         for (const e of this.query(b.x, b.y, T * 2)) {
           if (this.hostile(b.owner, e.owner) && !e.is_bld && !e.air && !e.hidden && !e.dead
-              && Math.hypot(e.x - b.x, e.y - b.y) <= e.r + T * 0.55) {
+              && DM.hypot(e.x - b.x, e.y - b.y) <= e.r + T * 0.55) {
             this.events.push(["boom", Math.round(b.x), Math.round(b.y), Math.round(b.data.splash * T)]);
             this.splash_at(b.x, b.y, b.data.splash * T, b.data.dmg, 0, b.owner, null, false, this.stat_ap(b), false, b);
             b.hp = 0;
@@ -3508,12 +4140,12 @@ Object.assign(Game.prototype, {
         }
       }
       if (!b.target && (this.tick + b.id) % P20(4) === 0) {
-        const t = this.acquire(b, this.stat_range(b), false, b.stop_t > this.tick ? b.stop_id : null);
+        const t = this.acquire(b, this.stat_range(b));
         b.target = t ? t.id : null;
       }
       if (b.target) {
         const t = this.ents.get(b.target);
-        const ta = Math.atan2(t.y - b.y, t.x - b.x);
+        const ta = DM.atan2(t.y - b.y, t.x - b.x);
         // turreted towers swing round to their target and only fire once the guns bear
         const turn = b.data.turn ?? null;
         if (turn) b.face = this.turn_toward(b.face, ta, turn);
@@ -3545,9 +4177,9 @@ Object.assign(Game.prototype, {
       let tgt = null;
       if (this.players[b.owner].faction === "court") {
         // the Court's main income is Aetherium: fill nearby vents (3 drinkers each) before coal
-        tgt = minBy(this.vents.filter(v => this.drinkable(v, u, "vent") && Math.hypot(v.x - b.x, v.y - b.y) < 13 * T
+        tgt = minBy(this.vents.filter(v => this.drinkable(v, u, "vent") && DM.hypot(v.x - b.x, v.y - b.y) < 13 * T
                                            && mapGet(this.gcount, v.id, 0) < 3),
-                    v => Math.hypot(v.x - b.x, v.y - b.y));
+                    v => DM.hypot(v.x - b.x, v.y - b.y));
       }
       tgt = tgt || this.best_patch(u, b, null, false);
       if (tgt) this.assign_gather([u], tgt);
@@ -3557,15 +4189,24 @@ Object.assign(Game.prototype, {
   spawn_tile(b, rx, ry, k = 1) {
     // Where a new unit steps out of building b: the free tile in the nearest ring round its footprint (on the
     // building's own level if possible), and within that ring the one closest to the rally point.
-    // (scans every entity: units spawned this tick are not in the spatial grid yet; spawning is rare)
+    // (scans every entity once, not the spatial grid: units spawned this tick are not in it yet)
     // Tiles already holding a ground unit are skipped, so units that appear together (a Hollow hatching several at
     // once) line up round the building instead of piling onto one tile and being shoved far apart.
     // A big unit (size class k > 1) steps out where it fits, if anywhere does within reach.
     const fit = k > 1 ? this.fit_map(k) : null;
     const lv = this.level[Math.floor(b.y / T) * W + Math.floor(b.x / T)];
+    // the ground units that could stand on a tile of the rings searched below (up to 14 tiles out), listed once
+    let near = null;
     const taken = (tx, ty) => {
+      if (near === null) {
+        near = [];
+        const x0 = (b.ox - 15) * T, x1 = (b.ox + b.w + 15) * T, y0 = (b.oy - 15) * T, y1 = (b.oy + b.h + 15) * T;
+        for (const e of this.ents.values()) {
+          if (!e.is_bld && !e.is_res && !e.air && !e.dead && !e.inside && e.x > x0 && e.x < x1 && e.y > y0 && e.y < y1) near.push(e);
+        }
+      }
       const cx = (tx + 0.5) * T, cy = (ty + 0.5) * T;
-      for (const e of this.ents.values()) if (!e.is_bld && !e.is_res && !e.air && !e.dead && !e.inside && Math.abs(e.x - cx) < T * 0.6 && Math.abs(e.y - cy) < T * 0.6) return true;
+      for (const e of near) if (Math.abs(e.x - cx) < T * 0.6 && Math.abs(e.y - cy) < T * 0.6) return true;
       return false;
     };
     for (let pass = fit ? -1 : 0; pass < 3; pass++) {
@@ -3577,7 +4218,7 @@ Object.assign(Game.prototype, {
             if (tx > b.ox - r && tx < b.ox + b.w + r - 1 && ty > b.oy - r && ty < b.oy + b.h + r - 1) continue;
             if (!this.tile_free(tx, ty) || (pass <= 0 && this.level[ty * W + tx] !== lv) || (pass < 2 && taken(tx, ty))) continue;
             if (pass < 0 && !fit[ty * W + tx]) continue;
-            const d = Math.hypot((tx + 0.5) * T - rx, (ty + 0.5) * T - ry);
+            const d = DM.hypot((tx + 0.5) * T - rx, (ty + 0.5) * T - ry);
             if (best === null || d < best[0]) best = [d, tx, ty];
           }
         }
@@ -3591,7 +4232,7 @@ Object.assign(Game.prototype, {
     let best = null, bd = maxd;
     for (const e of this.ents.values()) {
       if (e.kind === kind && e.amount > 0) {
-        const d = Math.hypot(e.x - x, e.y - y);
+        const d = DM.hypot(e.x - x, e.y - y);
         if (d < bd) { best = e; bd = d; }
       }
     }
@@ -3707,7 +4348,7 @@ Object.assign(Game.prototype, {
       const offs = new Int16Array(pts.length * 2), par = new Int32Array(pts.length);
       pts.forEach(([dx, dy], k) => {
         offs[2 * k] = dx; offs[2 * k + 1] = dy;
-        const d = Math.hypot(dx, dy);
+        const d = DM.hypot(dx, dy);
         if (d < 1.5) { par[k] = -1; return; }
         const f = (d - 1) / d;
         par[k] = at.get(Math.round(dx * f) * 1000 + Math.round(dy * f));
@@ -3730,9 +4371,40 @@ Object.assign(Game.prototype, {
     return f[(y1 + 1) * W1 + x1 + 1] - f[y0 * W1 + x1 + 1] - f[(y1 + 1) * W1 + x0] + f[y0 * W1 + x0];
   },
 
+  // Height for sight, worked out once per map from the terrain. A ramp tile counts as the lower level it leads down
+  // to (for paths and building), but it is no cliff to the eye: eye[i] is the level a unit standing on tile i looks
+  // from (on a ramp: the level at its top, so a unit walking up sees onto the ground it is climbing to), and need[i]
+  // the level a viewer must stand at to see tile i (the crest, the high ground touching a ramp, is open to the slope
+  // below it, so a unit at the foot looking up the ramp sees who stands at its top; a step further back the high
+  // ground still hides what is on it until the climb). Elsewhere both are the level.
+  // (Play-test, Dec 2026: units walked up a ramp into a line on Hold Position at its top, touching it, and died
+  // without ever seeing it.)
+  sight_levels() {
+    if (this._vlv) return this._vlv;
+    const level = this.level, ter = this.terrain, eye = Uint8Array.from(level), need = Uint8Array.from(level);
+    const c = this.circle(1.5);
+    for (let i = 0; i < W * H; i++) {
+      if (ter[i] !== RAMP) continue;
+      const x = i % W, y = (i - x) / W, lv = level[i];
+      for (let ny = Math.max(0, y - 1); ny < Math.min(H, y + 2); ny++) for (let nx = Math.max(0, x - 1); nx < Math.min(W, x + 2); nx++) {
+        eye[i] = Math.max(eye[i], level[ny * W + nx]);
+      }
+      for (let k = 0; k < c.length; k += 2) {
+        const px = x + c[k], py = y + c[k + 1];
+        if (px < 0 || py < 0 || px >= W || py >= H) continue;
+        const j = py * W + px;
+        if (level[j] > lv && ter[j] !== CLIFF) need[j] = Math.min(need[j], lv);
+      }
+    }
+    this._vlv = { eye, need };
+    return this._vlv;
+  },
+
   update_vision() {
-    // Per-player visibility. A unit sees tiles at or below its own height level only, and not past woodland on
-    // its own level or higher (aircraft and elevated buildings see over it).
+    // Per-player visibility. A unit sees tiles at or below its own height level only (ramps open to the eye:
+    // sight_levels), and not past woodland on its own level or higher (aircraft and elevated buildings see over it).
+    // Whatever stands within two tiles of a unit is seen whatever the height, and a unit that shoots at one from
+    // within its sight radius shows itself for a moment (see below).
     const np = this.players.length;
     const grids = [], agrids = [], dgrids = [];
     for (let k = 0; k < np; k++) {
@@ -3740,7 +4412,7 @@ Object.assign(Game.prototype, {
       agrids.push(new Uint8Array(W * H));     // where aircraft can be seen (no height rule)
       dgrids.push(new Uint8Array(W * H));     // where invisible things are revealed
     }
-    const level = this.level;
+    const level = this.level, { eye, need } = this.sight_levels();
     const done = new Set();
     for (const e of this.ents.values()) {
       if (e.owner < 0 || e.hidden) continue;
@@ -3761,7 +4433,7 @@ Object.assign(Game.prototype, {
       if (done.has(key)) continue;
       done.add(key);
       const g = grids[e.owner], ga = agrids[e.owner];
-      const lv = elevated ? 9 : level[Math.min(H - 1, Math.max(0, ty)) * W + Math.min(W - 1, Math.max(0, tx))];
+      const lv = elevated ? 9 : eye[Math.min(H - 1, Math.max(0, ty)) * W + Math.min(W - 1, Math.max(0, tx))];
       const ri = Math.ceil(sight);
       if (!elevated && this.forest_in(tx - ri, ty - ri, tx + ri, ty + ri)) {
         const { offs, par, hid } = this.los_circle(sight), ter = this.terrain;
@@ -3776,7 +4448,7 @@ Object.assign(Game.prototype, {
           if (0 <= x && x < W && 0 <= y && y < H) {
             const i = y * W + x;
             ga[i] = 1;
-            if (!h && level[i] <= lv) g[i] = 1;
+            if (!h && need[i] <= lv) g[i] = 1;
           }
         }
         continue;
@@ -3787,9 +4459,41 @@ Object.assign(Game.prototype, {
         if (0 <= x && x < W && 0 <= y && y < H) {
           const i = y * W + x;
           ga[i] = 1;
-          if (level[i] <= lv) g[i] = 1;
+          if (need[i] <= lv) g[i] = 1;
         }
       }
+    }
+    // Point-blank: nothing on the ground is hidden from a unit within two tiles of it (edge to edge), whatever the
+    // height between them (cloak keeps its own rule in visible_to), so a line holding the top of a ramp is seen by
+    // whoever comes up against it. Ground units are filed by 4-tile cells and each pair within reach marks the
+    // other's tile in both owners' sight.
+    const PB = 2 * T, cells = new Map();
+    for (const e of this.ents.values()) {
+      if (e.owner < 0 || e.owner >= np || e.hidden || e.is_bld || e.is_res || e.air || e.dead) continue;
+      const key = _gkey(fdiv(e.x, 128), fdiv(e.y, 128));
+      const l = cells.get(key);
+      if (l === undefined) cells.set(key, [e]); else l.push(e);
+    }
+    for (const e of this.ents.values()) {
+      if (e.owner < 0 || e.owner >= np || e.hidden || e.is_bld || e.is_res || e.air || e.dead) continue;
+      const cx = fdiv(e.x, 128), cy = fdiv(e.y, 128), g = grids[e.owner], ga = agrids[e.owner];
+      for (let y = cy - 1; y <= cy + 1; y++) for (let x = cx - 1; x <= cx + 1; x++) {
+        const l = cells.get(_gkey(x, y));
+        if (l === undefined) continue;
+        for (const o of l) {
+          if (!this.hostile(e.owner, o.owner) || this.edge_dist(e, o) > PB) continue;
+          const ox = Math.floor(o.x / T), oy = Math.floor(o.y / T);
+          if (0 <= ox && ox < W && 0 <= oy && oy < H) { g[oy * W + ox] = 1; ga[oy * W + ox] = 1; }
+        }
+      }
+    }
+    // Shot at from out of sight within the victim's sight radius (damage: rv_t, rv_p): the shooter's tile is shown
+    // to the victim's player for a moment, so it can shoot back or pull away instead of dying to something it cannot
+    // see. What fires from beyond that radius (a Mortar at range 11) or from cloak stays unseen.
+    for (const e of this.ents.values()) {
+      if (e.rv_t == null || e.rv_t < this.tick || e.dead || e.hidden || e.rv_p >= np) continue;
+      const ox = Math.floor(e.x / T), oy = Math.floor(e.y / T);
+      if (0 <= ox && ox < W && 0 <= oy && oy < H) { grids[e.rv_p][oy * W + ox] = 1; agrids[e.rv_p][oy * W + ox] = 1; }
     }
     // Ancient Spires: their holder sees far around them
     for (const e of this.ents.values()) {
@@ -3840,6 +4544,8 @@ Object.assign(Game.prototype, {
     this.vision = grids;
     this.vision_air = agrids;
     this.detect = dgrids;
+    this.vision_v = (this.vision_v || 0) + 1;   // (each page is sent its sight when this moves on: fog_view)
+    this.vision_k = this.tick;
   },
 
   cloaked(e) {
@@ -3854,6 +4560,8 @@ Object.assign(Game.prototype, {
 
   visible_to(pidx, e) {
     if (!this.allied(pidx, e.owner) && e.owner >= 0 && this.cloaked(e) && !this.detected_by(pidx, e)) return false;
+    // a player without a town hall for a while is shown to its enemies (check_end): all but what is cloaked
+    if (e.owner >= 0 && this.players[e.owner].exposed && !this.allied(pidx, e.owner)) return true;
     let g = this.vision[pidx];
     if (e.is_bld) {
       const x1 = e.ox + e.w - 1, y1 = e.oy + e.h - 1;
@@ -3888,20 +4596,60 @@ Object.assign(Game.prototype, {
     return this.can_hit(u, t) || (t.air && this.aa_weapon(u) != null && !u.burrowed);
   },
 
-  acquire(u, rad, only_air = false, avoid = null) {
+  stop_fire(e) {
+    // Stop: e (a unit, an archer on a beast's back, a tower) drops whatever it was shooting at, by every field that
+    // remembers a target (its attack order's, the one it picked, the mark of a gun firing on the move, its anti-air
+    // gun's, each of a boss's mounts), and passes over those enemies for STOP_PASS seconds (acquire, boss_acquire).
+    // Left to pick its own targets again as an idle unit, it took the one it was told to stop shooting straight
+    // back, a moment later (the owner's note: "pressing stop does not stop units that can shoot on the move from
+    // attacking their target", on a Dreadnought; every armed unit did the same). Any other enemy in reach is fair
+    // game at once; a spared one that hurts e or a friend near it is fair game again from then on (spare_end).
+    const ids = [];
+    const add = (id) => { if (id != null && !ids.includes(id) && this.ents.has(id)) ids.push(id); };
+    if (e.order && e.order.t === "attack") add(e.order.id);
+    add(e.target); add(e.fom_id); add(e.aa_tgt);
+    if (e.bs && e.bs.w) for (const st of e.bs.w) { add(st.tgt); st.tgt = null; }
+    e.target = null; e.forced = false; e.fom_id = undefined; e.aa_tgt = null;
+    const until = this.tick + TICKS(STOP_PASS);
+    e.stop_ids = ids.length ? ids : null;
+    e.stop_t = until;
+    for (const id of ids) { const t = this.ents.get(id); if (!(t.spared_t >= until)) t.spared_t = until; }
+  },
+
+  spare_end(a, t) {
+    // a, an enemy some of t's side were told to stop shooting (stop_fire), has hurt t: those of them within
+    // STOP_NEAR tiles of t (t itself, and archers on a beast's back) may shoot it again
+    const near = STOP_NEAR * T;
+    const drop = (f) => {
+      if (f && f.stop_ids && f.stop_t > this.tick && f.stop_ids.includes(a.id) && this.allied(f.owner, t.owner)) {
+        f.stop_ids = f.stop_ids.filter((id) => id !== a.id);
+      }
+    };
+    drop(t);
+    for (const f of this.query(t.x, t.y, near)) {
+      if (f === t || DM.hypot(f.x - t.x, f.y - t.y) > near) continue;
+      drop(f);
+      if (f.data && f.data.howdah) for (const id of f.cargo) drop(this.ents.get(id));
+    }
+  },
+
+  acquire(u, rad, only_air = false) {
     let best = null, bscore = 1e18;
     const rng = only_air ? (this.aa_weapon(u)?.range ?? 0) * T : this.stat_range(u);
+    const spare = u.stop_t > this.tick ? u.stop_ids : null;       // told to stop shooting these (stop_fire)
     for (const e of this.query(u.x, u.y, rad + 2 * T)) {
       if (!this.hostile(u.owner, e.owner) || e.dead || e.hidden) continue;
+      if (spare && spare.includes(e.id)) continue;
+      // the distance first: most of what the grid returns is out of reach, and the tests below cost more
+      const d = this.edge_dist(u, e);
+      if (d > rad) continue;
       if (only_air) {
         if (!e.air) continue;
       } else if (!this.can_hit(u, e)) {
         continue;
       }
       if (!this.visible_to(u.owner, e)) continue;
-      const d = this.edge_dist(u, e);
-      if (d > rad) continue;
-      const score = this.target_score(u, e, d, rng) + (e.id === avoid ? 1e9 : 0);   // avoid: only if nothing else
+      const score = this.target_score(u, e, d, rng);
       if (score < bscore) { best = e; bscore = score; }
     }
     return best;
@@ -4011,9 +4759,15 @@ Object.assign(Game.prototype, {
     if (u.fired > 0) u.fired -= DT;
     u.working = false;
     const ox = u.x, oy = u.y;
-    if (u.data.boss && this.boss_tick(u, ox, oy)) return;       // landing / take-off, momentum, aura, extra guns (game_e.js)
+    if (u.data.boss && this.boss_tick(u, ox, oy)) return;       // landing / take-off, the Inferno Sweep, aura, extra guns (game_e.js)
+    // thrown by a Stomp, or shoved out by a rising Thornwall: it slides (knock_step) and does nothing else until it comes to rest
+    const kb0 = u.kb_n > 0;
+    if (kb0) this.knock_step(u);
+    // winding up for a blow, or recovering after one, or rearing for a Stomp and settling after it: the unit stands
+    // (its order, a new one too, waits)
+    const held = kb0 || (u.stp_ph > 0 && this.stomp_step(u)) || (u.atk_ph > 0 && this.atk_step(u));
     const o = u.order;
-    let t = o ? o.t : null;
+    let t = held ? "busy" : o ? o.t : null;
     const is_fighter = (u.data.dmg ?? 0) > 0 && !this.is_worker(u);
     if (u.data.heal && !u.illusion && (t == null || t === "amove" || t === "hold")) {
       if (this.surgeon_work(u, t === "hold")) t = "busy";
@@ -4022,11 +4776,11 @@ Object.assign(Game.prototype, {
       const engaged = is_fighter && this.fight(u, t == null);
       if (t == null) this.idle_home(u, engaged);        // pushed aside while idle: back to its spot (orca.js)
     } else if (t === "move") {
-      if (this.move_done(u, o, Math.max(4, u.r * 0.5))) { u.arr_g = o.g; this.finish(u); }
+      if (this.move_done(u, o, Math.max(4, u.r * 0.5))) { u.arr_g = o.g; u.arr_t = this.tick; this.finish(u); }
     } else if (t === "amove") {
       const engaged = is_fighter && this.fight(u, true);
       if (!engaged) {
-        if (this.move_done(u, o, Math.max(4, u.r * 0.5))) { u.arr_g = o.g; this.finish(u); }
+        if (this.move_done(u, o, Math.max(4, u.r * 0.5))) { u.arr_g = o.g; u.arr_t = this.tick; this.finish(u); }
       }
     } else if (t === "patrol") {
       const engaged = is_fighter && this.fight(u, true);
@@ -4057,7 +4811,7 @@ Object.assign(Game.prototype, {
       if (!tg || tg.dead || tg.inside || tg.owner !== u.owner
           || this.cargo_load(u) + (tg.data.load ?? tg.data.supply) > (u.data.capacity ?? 0)) {
         this.finish(u);
-      } else if (Math.hypot(tg.x - u.x, tg.y - u.y) <= u.r + tg.r + 18) {
+      } else if (DM.hypot(tg.x - u.x, tg.y - u.y) <= u.r + tg.r + 18) {
         u.cargo.push(tg.id);
         this.set_order(tg, null);
         tg.inside = u.id;
@@ -4096,7 +4850,7 @@ Object.assign(Game.prototype, {
       u.cd2 -= DT;
       // a gun with an aim time (data aim, seconds: the Gyrocopter's Sky Rockets) fires only from a standstill,
       // once the craft has held still that long; any movement starts the count again
-      if (aa.aim) u.aim_t = Math.hypot(u.x - ox, u.y - oy) > 0.3 ? 0 : u.aim_t + DT;
+      if (aa.aim) u.aim_t = DM.hypot(u.x - ox, u.y - oy) > 0.3 ? 0 : u.aim_t + DT;
       if (u.cd2 <= 0 && (this.tick + u.id) % P20(2) === 0 && !(aa.aim && u.aim_t < aa.aim)) {
         let tg = u.aa_tgt ? (this.ents.get(u.aa_tgt) ?? null) : null;
         if (!tg || tg.dead || tg.hidden || !tg.air || this.edge_dist(u, tg) > aa.range * T || !this.visible_to(u.owner, tg)) {
@@ -4109,8 +4863,9 @@ Object.assign(Game.prototype, {
     if (u.diving && u.target == null && !(o && o.t === "attack")) {
       u.diving = false;
     }
-    const moved = Math.hypot(u.x - ox, u.y - oy);
-    u.moved = moved > 0.3;
+    const moved = DM.hypot(u.x - ox, u.y - oy);
+    // (thrown or shoved it slides on its feet, not walking: the page draws no gait for it, knock_step)
+    u.moved = moved > 0.3 && !(u.kb_n > 0 || kb0);
     // a heavy vehicle loses its momentum only when it actually stops (at its crawling start it covers well under
     // u.moved's 0.3 px a tick, and counting that as stopped kept it from ever getting up to speed)
     if (u.data.accel && moved < 0.05) {
@@ -4119,33 +4874,48 @@ Object.assign(Game.prototype, {
   },
 
   fire_on_move(u, ox, oy) {
-    // Units that shoot while walking (Steam Walkers, data fireOnMove): under any order (a move too, or while
-    // pinned in a crowd) whenever the guns are loaded, they shoot their target or whatever else is in range. The
-    // guns turn to the mark (tface) while the legs keep walking.
+    // Units that shoot while driving (the Ironclad, data fireOnMove): under any order (a move too, forwards or in
+    // reverse, or while pinned in a crowd) whenever the gun is loaded, it shoots its target or whatever else is in
+    // range. A turret (data turret) turns to the mark at its own rate (turretTurn) while the hull keeps driving and
+    // fires only once it bears; guns without one simply turn to the mark (tface) for the shot.
     if (u.illusion) return;
+    // attack() already laid the turret this tick (a target in reach under attack or attack-move): it fires there
+    if (u.data.turret && u.aimed) return;
     const rng = this.stat_range(u);
     const ok = (e) => e && !e.dead && !e.hidden && this.hostile(u.owner, e.owner) && this.can_hit(u, e)
                       && this.edge_dist(u, e) <= rng && this.visible_to(u.owner, e);
+    const lay = (e) => {
+      // turn the gun onto e; true when it bears
+      const ta = DM.atan2(e.y - u.y, e.x - u.x);
+      if (u.data.turret) {
+        const tr = u.data.turretTurn;
+        u.tface = tr ? this.turn_toward(u.tface ?? u.face, ta, tr) : ta;
+        u.aimed = true;
+        return Math.abs(this.angdiff(u.tface, ta)) < 0.12;
+      }
+      u.tface = ta;
+      u.fom_t = 0.6;
+      return true;
+    };
+    const m = u.fom_id != null ? (this.ents.get(u.fom_id) ?? null) : null;
     if (u.cd > 0) {
-      // reloading: the guns stay trained on the last mark while it is still in reach
-      const m = u.fom_id != null ? this.ents.get(u.fom_id) : null;
-      if (ok(m)) { u.tface = Math.atan2(m.y - u.y, m.x - u.x); u.fom_t = 0.6; }
+      // reloading: the gun stays trained on the last mark while it is still in reach
+      if (ok(m)) lay(m);
       return;
     }
     const o = u.order;
     let tg = o && o.t === "attack" ? (this.ents.get(o.id) ?? null) : null;
     if (!ok(tg)) tg = u.target ? (this.ents.get(u.target) ?? null) : null;
+    if (!ok(tg)) tg = m;          // (the mark a turret is still turning onto)
     if (!ok(tg)) tg = (this.tick + u.id) % P20(2) === 0 ? this.acquire(u, rng) : null;
     if (!tg) return;
-    u.tface = Math.atan2(tg.y - u.y, tg.x - u.x);
-    u.fom_t = 0.6;
     u.fom_id = tg.id;
-    this.fire(u, tg);
+    if (lay(tg)) this.fire(u, tg);
   },
 
   attack_ground(u, o) {
     // Shell a spot on the ground (mortars): walk into range, wait for the reload, fire one shell, done.
-    const d = Math.hypot(o.x - u.x, o.y - u.y);
+    const d = DM.hypot(o.x - u.x, o.y - u.y);
     const rng = this.stat_range(u), minr = (u.data.minRange ?? 0) * T;
     if (d > rng) {
       this.move_to(u, o.x, o.y, rng * 0.9);
@@ -4157,11 +4927,8 @@ Object.assign(Game.prototype, {
     }
     u.path = [];
     u.path_goal = null;
-    u.face = Math.atan2(o.y - u.y, o.x - u.x);
-    if (u.cd <= 0) {
-      this.fire(u, new GroundTarget(o.x, o.y));
-      this.finish(u);
-    }
+    u.face = DM.atan2(o.y - u.y, o.x - u.x);
+    if (u.cd <= 0 && !this.strike(u, new GroundTarget(o.x, o.y))) this.finish(u);    // (after a wind-up: atk_step)
   },
 
   cast(u, o) {
@@ -4181,7 +4948,7 @@ Object.assign(Game.prototype, {
       }
       x = tg.x; y = tg.y;
     }
-    const far = Math.hypot(x - u.x, y - u.y);
+    const far = DM.hypot(x - u.x, y - u.y);
     if (ab === "mirror") {
       // never walks first: blink to the spot, or as close towards it as open, visible ground within reach allows
       const spot = this.mirror_spot(u, x, y, spec.range * 0.98);
@@ -4198,7 +4965,7 @@ Object.assign(Game.prototype, {
     if (ab === "entangle") {
       for (const e of this.query(x, y, spec.radius * T + T)) {
         if (this.hostile(u.owner, e.owner) && !e.is_bld && !e.air && !e.dead
-            && Math.hypot(e.x - x, e.y - y) <= spec.radius * T) {
+            && DM.hypot(e.x - x, e.y - y) <= spec.radius * T) {
           e.root_t = spec.duration;
           e.path = [];
           e.path_goal = null;
@@ -4206,7 +4973,7 @@ Object.assign(Game.prototype, {
       }
       this.events.push(["entangle", Math.round(x), Math.round(y), Math.round(spec.radius * T)]);
     } else if (ab === "lightning") {
-      u.face = Math.atan2(y - u.y, x - u.x);
+      u.face = DM.atan2(y - u.y, x - u.x);
       u.fired = 0.4;
       this.events.push(["shot", u.id, "lightning", Math.round(u.x), Math.round(u.y), Math.round(x), Math.round(y)]);
       // a storm in pulses after the warning, friend and foe alike, sparing buildings; storms never stack (storms.js)
@@ -4215,7 +4982,7 @@ Object.assign(Game.prototype, {
       const air = !spec.airResearch || this.players[u.owner].ups.has(spec.airResearch);   // Deep Roots: aircraft too
       for (const e of this.query(x, y, spec.radius * T + T)) {
         if (this.hostile(u.owner, e.owner) && !e.is_bld && !e.dead && !e.hidden && (air || !e.air)
-            && Math.hypot(e.x - x, e.y - y) <= spec.radius * T) {
+            && DM.hypot(e.x - x, e.y - y) <= spec.radius * T) {
           e.root_t = spec.duration;
           e.path = [];
           e.path_goal = null;
@@ -4273,7 +5040,7 @@ Object.assign(Game.prototype, {
     const vis = this.vision[u.owner];
     const ux = u.x / T, uy = u.y / T;
     let gx = x / T, gy = y / T;
-    const d = Math.hypot(gx - ux, gy - uy);
+    const d = DM.hypot(gx - ux, gy - uy);
     if (d > range) { gx = ux + (gx - ux) / d * range; gy = uy + (gy - uy) / d * range; }
     const ok = (tx, ty) => this.tile_free(tx, ty) && vis[ty * W + tx] === 1;
     if (ok(Math.floor(gx), Math.floor(gy))) return [gx * T, gy * T];
@@ -4282,8 +5049,8 @@ Object.assign(Game.prototype, {
     for (let dy = -ri; dy <= ri; dy++) {
       for (let dx = -ri; dx <= ri; dx++) {
         const tx = tx0 + dx, ty = ty0 + dy;
-        if (Math.hypot(tx + 0.5 - ux, ty + 0.5 - uy) > range || !ok(tx, ty)) continue;
-        const s = Math.hypot(tx + 0.5 - gx, ty + 0.5 - gy);
+        if (DM.hypot(tx + 0.5 - ux, ty + 0.5 - uy) > range || !ok(tx, ty)) continue;
+        const s = DM.hypot(tx + 0.5 - gx, ty + 0.5 - gy);
         if (best === null || s < best[0]) best = [s, tx, ty];
       }
     }
@@ -4291,27 +5058,81 @@ Object.assign(Game.prototype, {
     return [(best[1] + 0.5) * T, (best[2] + 0.5) * T];
   },
 
+  stomp_begin(u) {
+    // The Stomp is a whole action, as the attack is (strike): the Behemoth stops, rears up for data stomp.delay s,
+    // comes down (stomp: the knock lands as the feet do), and settles for stomp.post s before it may walk or strike
+    // again. The page plays the rearing from the cast event sent now (its clip's stamp put on the delay, as a
+    // Stormcaller's call is: view3d/actors.js castSkip). A wind-up of a blow under way is called off for it (the weapon
+    // ready again, as set_order does), a blow's recovery cut short. Nothing calls the Stomp off once begun.
+    const sp = u.data.stomp;
+    if (u.atk_ph === 1) this.atk_off(u);
+    u.atk_ph = 0; u.atk_n = 0; u.atk_w = 0; u.atk_o = null;
+    u.abil_cd = sp.cooldown;
+    u.stp_ph = 1;
+    u.stp_n = Math.max(1, Math.round((sp.delay ?? 0) * TICK)) + 1;   // (+1: begun from handle_cmd, this tick's step counts down too)
+    u.path = [];
+    u.path_goal = null;
+    u.fire_tick = this.tick;
+    this.events.push(["cast", u.id, "stomp"]);
+  },
+
+  stomp_step(u) {
+    // One tick of a Stomp under way (update_unit): true while the Behemoth is held by it.
+    u.fire_tick = this.tick;           // in a fight (orca_velocity): it does not step aside meanwhile
+    if (--u.stp_n > 0) return true;
+    if (u.stp_ph === 1) {
+      this.stomp(u);
+      u.stp_ph = 2;
+      u.stp_n = Math.round((u.data.stomp.post ?? 0) * TICK);
+      if (u.stp_n > 0) return true;
+    }
+    u.stp_ph = 0;
+    return false;
+  },
+
+  knock_step(u) {
+    // One tick of a knock-back (stomp): the unit is carried along its velocity, which falls off to nothing, in small
+    // steps through try_move (as a walk is), so cliffs, water, buildings and the map's edge stop it where they stand
+    // and it never ends inside one; whatever it runs into ends the slide.
+    const n = u.kb_n, f = n / KNOCK_TICKS;                   // (linear fall-off: the first tick the fastest)
+    const dx = u.kb_vx * f, dy = u.kb_vy * f;
+    const k = Math.max(1, Math.ceil(Math.max(Math.abs(dx), Math.abs(dy)) / 6));
+    for (let i = 0; i < k; i++) {
+      const x0 = u.x, y0 = u.y, tx = u.x + dx / k, ty = u.y + dy / k;
+      this.try_move(u, tx, ty);
+      // stopped short (a wall, a cliff, a building): the slide ends there, no creeping along the obstacle
+      if (Math.abs(u.x - tx) + Math.abs(u.y - ty) > 0.5) { u.kb_n = 0; break; }
+      if (u.x === x0 && u.y === y0) { u.kb_n = 0; break; }
+    }
+    if (u.kb_n > 0) u.kb_n -= 1;
+    if (u.kb_n === 0) u.kb_f = false;
+    u.path = [];
+    u.path_goal = null;
+  },
+
   stomp(u) {
-    // Mossback Behemoth's Stomp: every enemy ground unit close by takes a knock; all but the heavy ones are
-    // thrown back (pushed step by step, so nobody ends up inside a cliff or a building)
+    // Mossback Behemoth's Stomp, as its feet come down (stomp_step): every enemy ground unit close by takes a knock;
+    // all but the heavy ones are thrown back, sliding over KNOCK_TICKS (knock_step)
     const sp = u.data.stomp;
     const r = sp.radius * T;
     for (const e of [...this.ents.values()]) {          // (runs from handle_cmd, before this tick's spatial hash)
       if (!this.hostile(u.owner, e.owner) || e.is_bld || e.is_res || e.air || e.dead || e.hidden) continue;
-      const d = Math.hypot(e.x - u.x, e.y - u.y);
+      const d = DM.hypot(e.x - u.x, e.y - u.y);
       if (d - e.r > r) continue;
       this.damage(e, sp.dmg * this.stat_dmg_mult(u), u.owner, this.stat_ap(u, sp), u);
       if ((e.data.tags ?? []).includes("heavy")) continue;
-      const a = d > 0.5 ? Math.atan2(e.y - u.y, e.x - u.x) : random.uniform(0, 6.283);
+      const a = d > 0.5 ? DM.atan2(e.y - u.y, e.x - u.x) : this.rng.uniform(0, 6.283);
       const dist = sp.push * T * (1.0 - 0.4 * Math.min(1, d / r));     // closer in, thrown further
-      for (let k = 0; k < 8; k++) this.try_move(e, e.x + Math.cos(a) * dist / 8, e.y + Math.sin(a) * dist / 8);
+      // the speed of the first tick of a slide that falls off linearly to nothing over KNOCK_TICKS and covers dist
+      const v0 = 2 * dist / (KNOCK_TICKS + 1);
+      // a blow it was winding up is lost (it is thrown off its feet): the weapon is ready again once it stands
+      if (e.atk_ph === 1) this.atk_off(e);
+      e.kb_vx = DM.cos(a) * v0; e.kb_vy = DM.sin(a) * v0; e.kb_n = KNOCK_TICKS;
       e.path = [];
       e.path_goal = null;
     }
     u.fired = 0.4;
-    u.abil_cd = sp.cooldown;
     this.events.push(["stomp", u.id, Math.round(u.x), Math.round(u.y), Math.round(r)]);
-    this.events.push(["cast", u.id, "stomp"]);
   },
 
   stat_dmg_mult(u) {
@@ -4321,8 +5142,10 @@ Object.assign(Game.prototype, {
   },
 
   update_clouds() {
-    // Blight (kind undefined) and the dragon's Inferno fire (kind "fire": ground units only, can kill, a unit in
-    // several overlapping patches burns only once per pulse)
+    // Blight (kind undefined: enemy ground units) and the dragon's Inferno fire (kind "fire": every ground unit in
+    // it, friend or foe, the caster's own and its allies' as hard as the enemy's, but never the Dragon that breathed it
+    // (c.src), which may land in its own fire; can kill; a unit in several overlapping patches burns only once per
+    // pulse). (A burn of one's own or an ally's unit gives no kill credit and no "under attack" alert: damage.)
     const pulse = (this.tick % P20(10)) === 0;
     const burnt = pulse ? new Set() : null;
     for (const c of this.clouds) {
@@ -4330,10 +5153,10 @@ Object.assign(Game.prototype, {
       if (pulse) {
         const fire = c.kind === "fire";
         for (const e of this.query(c.x, c.y, c.r + T)) {
-          if (this.hostile(c.owner, e.owner) && !e.is_bld && !e.dead
-              && Math.hypot(e.x - c.x, e.y - c.y) <= c.r) {
+          if ((fire ? e.owner >= 0 : this.hostile(c.owner, e.owner)) && !e.is_bld && !e.dead
+              && DM.hypot(e.x - c.x, e.y - c.y) <= c.r) {
             if (fire) {
-              if (e.air || e.hidden || burnt.has(e.id)) continue;
+              if (e.air || e.hidden || e.id === c.src || burnt.has(e.id)) continue;
               burnt.add(e.id);
               this.damage(e, c.dps * 0.5, c.owner, c.ap ?? "none");
               continue;
@@ -4351,8 +5174,10 @@ Object.assign(Game.prototype, {
       if (z.hps && (this.tick % P20(10)) === 0) {
         for (const e of this.query(z.x, z.y, z.r + T)) {
           if (e.owner === z.owner && !e.is_bld && !e.air && !e.dead && !e.illusion && e.hp < e.maxhp
-              && Math.hypot(e.x - z.x, e.y - z.y) <= z.r) {
-            e.hp = Math.min(e.maxhp, e.hp + z.hps * 0.5);
+              && DM.hypot(e.x - z.x, e.y - z.y) <= z.r) {
+            // (data mend: a body worth more than one of its kind used to be heals that much faster, so the Court's
+            // fewer, tougher foot soldiers are mended as fast in proportion as the many lighter ones were)
+            e.hp = Math.min(e.maxhp, e.hp + z.hps * 0.5 * (e.data.mend ?? 1));
             if ((this.tick % P20(20)) === 0) this.events.push(["heal", e.id, e.id]);
           }
         }
@@ -4374,7 +5199,7 @@ Object.assign(Game.prototype, {
     this.events.push(["boom", Math.round(u.x), Math.round(u.y), Math.round(r)]);
     for (const e of this.query(u.x, u.y, r + 3 * T)) {
       if (e === u || e.owner < 0 || e.dead || e.hidden) continue;
-      const dd = e.is_bld ? this.rect_dist(u.x, u.y, e) : Math.max(0, Math.hypot(e.x - u.x, e.y - u.y) - e.r);
+      const dd = e.is_bld ? this.rect_dist(u.x, u.y, e) : Math.max(0, DM.hypot(e.x - u.x, e.y - u.y) - e.r);
       if (dd <= r) this.damage(e, sd.dmg * (dd < r * 0.5 ? 1.0 : 0.5), u.owner, this.stat_ap(u, sd), u);
     }
     u.hp = 0;
@@ -4396,7 +5221,7 @@ Object.assign(Game.prototype, {
     }
     u.path = [];
     u.path_goal = null;
-    u.face = Math.atan2(tg.y - u.y, tg.x - u.x);
+    u.face = DM.atan2(tg.y - u.y, tg.x - u.x);
     if (u.snipe_t == null) u.snipe_t = sp.channel;
     u.working = true;
     u.snipe_t -= DT;
@@ -4428,11 +5253,16 @@ Object.assign(Game.prototype, {
         || (hd ? ship.cargo.length + 1 > cap : this.cargo_load(ship) + (u.data.load ?? u.data.supply) > cap)) {
       if (hd && ship && !ship.dead && ship.cargo.length >= cap) {
         this.msg(u.owner, "There's no more room on its back.");
+      } else if (!hd && ship && !ship.dead && ship.owner === u.owner && !u.air && ship.full_t !== this.tick) {
+        // [qa8] the ones left over when a group boards a full transport were left standing without a word (once a
+        // tick, however many are turned away)
+        ship.full_t = this.tick;
+        this.msg(u.owner, `The ${ship.data.name} is full.`);
       }
       this.finish(u);
       return;
     }
-    if (Math.hypot(ship.x - u.x, ship.y - u.y) <= ship.r + u.r + 14) {
+    if (DM.hypot(ship.x - u.x, ship.y - u.y) <= ship.r + u.r + 14) {
       ship.cargo.push(u.id);
       this.set_order(u, null);
       u.inside = ship.id;
@@ -4454,8 +5284,8 @@ Object.assign(Game.prototype, {
       this.finish(ship);
       return;
     }
-    const u = minBy(o.ids.map(id => this.ents.get(id)), e => Math.hypot(e.x - ship.x, e.y - ship.y));
-    if (Math.hypot(u.x - ship.x, u.y - ship.y) <= ship.r + u.r + 10) {
+    const u = minBy(o.ids.map(id => this.ents.get(id)), e => DM.hypot(e.x - ship.x, e.y - ship.y));
+    if (DM.hypot(u.x - ship.x, u.y - ship.y) <= ship.r + u.r + 10) {
       ship.path = [];
       ship.path_goal = null;
       return;
@@ -4488,8 +5318,8 @@ Object.assign(Game.prototype, {
     const u = this.ents.get(uid);
     if (!u) return;
     const [tx, ty] = this.nearest_free(Math.floor(ship.x / T), Math.floor(ship.y / T));
-    u.x = (tx + 0.5) * T + random.uniform(-6, 6);
-    u.y = (ty + 0.5) * T + random.uniform(-6, 6);
+    u.x = (tx + 0.5) * T + this.rng.uniform(-6, 6);
+    u.y = (ty + 0.5) * T + this.rng.uniform(-6, 6);
     u.inside = null;
     u.hidden = false;
     if (o.done1) this.finish(ship);
@@ -4497,9 +5327,9 @@ Object.assign(Game.prototype, {
 
   check_stuck(u, o) {
     // Arrive early when crowding near the goal prevents reaching it exactly.
-    const d = Math.hypot(o.x - u.x, o.y - u.y);
+    const d = DM.hypot(o.x - u.x, o.y - u.y);
     const lp = u.last_pos;
-    if (lp && Math.hypot(u.x - lp[0], u.y - lp[1]) < this.stat_speed(u) * DT * 0.3) {
+    if (lp && DM.hypot(u.x - lp[0], u.y - lp[1]) < this.stat_speed(u) * DT * 0.3) {
       u.stuck += 1;
     } else {
       u.stuck = Math.max(0, u.stuck - 1);
@@ -4536,9 +5366,12 @@ Object.assign(Game.prototype, {
       if (!cand && aa) {          // nothing the main gun can hit: aircraft for the anti-air gun
         cand = this.acquire(u, chase ? sight : aa.range * T, true);
       }
-      // switch only for a clearly better target (no flicker between two equal ones)
+      // switch only for a clearly better target (no flicker between two equal ones). A body that turns slowly (data
+      // turn, no turret) keeps the mark it is turning to while that stays in reach, unless the new one is of a more
+      // urgent kind (a threat for a worker): a Behemoth between two foes on opposite sides, the more wounded one
+      // changing as other fire spread over them, swung half round and back and struck a third as often.
       if (cand && cand !== tg && (!tg || this.target_score(u, cand, this.edge_dist(u, cand), rng) <
-          this.target_score(u, tg, this.edge_dist(u, tg), rng) - T)) {
+          this.target_score(u, tg, this.edge_dist(u, tg), rng) - (this.turning_to(u, tg, rng) ? 4 * T : T))) {
         tg = cand;
         u.target = cand.id;
       }
@@ -4555,6 +5388,14 @@ Object.assign(Game.prototype, {
     }
     this.attack(u, tg, true);
     return true;
+  },
+
+  // True while u's body (data turn, no turret: the Behemoth, the Landship) is still turning to tg, which is in its
+  // reach: it strikes only once it faces it (attack).
+  turning_to(u, tg, rng) {
+    if (!u.data.turn || u.data.turret || u.air) return false;
+    const reach = rng <= 1.5 * T ? rng + 2 + 0.15 * u.r : rng;
+    return this.edge_dist(u, tg) <= reach && Math.abs(this.angdiff(u.face, DM.atan2(tg.y - u.y, tg.x - u.x))) >= 0.15;
   },
 
   attack(u, tg, keep_order = false) {
@@ -4597,24 +5438,50 @@ Object.assign(Game.prototype, {
     } else if (d <= rng && d >= minr - 1) {
       u.path = [];
       u.path_goal = null;
-      const ta = Math.atan2(tg.y - u.y, tg.x - u.x);
+      // a melee attacker at its target stands its ground among its friends (orca_static): those still coming flow
+      // round it to the free side instead of shoving it off its spot
+      // (and keeps closing in to the spot it picked, striking as it goes: stopping at the edge of its reach would
+      // leave the ring wider and room on it for fewer)
+      let slot_step = false;
+      if (rng0 <= 1.5 * T && !u.air && !tg.is_bld) {
+        u.melee_t = this.tick;
+        if (u.ms_id === tg.id && u.ms_tick >= this.tick - 1) {
+          u.ms_tick = this.tick;
+          slot_step = sq(u.ms_x - u.x) + sq(u.ms_y - u.y) > 9;
+        } else { u.ms_id = tg.id; u.ms_x = u.x; u.ms_y = u.y; u.ms_tick = this.tick; }
+      }
+      const ta = DM.atan2(tg.y - u.y, tg.x - u.x);
       let aligned = true;
       if (u.data.turn && !u.data.turret) {
-        u.face = this.turn_toward(u.face, ta, u.data.turn);
-        aligned = Math.abs(this.angdiff(u.face, ta)) < 0.15;
+        if (u.root_t > 0) {
+          // held by Grasping Roots: the body stays as it was caught (a rooted Dreadnought swung from target to target
+          // inside its cage of roots: play-test, Dec 2026); its aim turns as the body would have, so it fires exactly
+          // as often as before
+          if (u.raim == null) u.raim = u.face;
+          u.raim = this.turn_toward(u.raim, ta, u.data.turn);
+          aligned = Math.abs(this.angdiff(u.raim, ta)) < 0.15;
+        } else {
+          u.raim = null;
+          u.face = this.turn_toward(u.face, ta, u.data.turn);
+          // (a melee striker with a wind-up, the Behemoth, may rear up while the last 0.6 rad of the turn is still
+          // to go: the wind-up turns it the rest of the way (atk_step), well before the blow. Made to square up
+          // within 0.15 rad first, two Behemoths lost to ten Thornspears 0-4 in dev/duel.js, a counter they won 4-0)
+          aligned = Math.abs(this.angdiff(u.face, ta)) < (rng0 <= 1.5 * T && (u.data.pre ?? 0) > 0 ? 0.6 : 0.15);
+        }
       } else if (u.data.turret) {
         const tr = u.data.turretTurn;
         u.tface = tr ? this.turn_toward(u.tface, ta, tr) : ta;
         aligned = Math.abs(this.angdiff(u.tface, ta)) < 0.12;
         u.aimed = true;
-      } else {
-        u.face = ta;
+      } else if (!(u.root_t > 0)) {
+        u.face = ta;             // (one held by roots keeps its facing; it needs none to fire)
       }
-      if (u.cd <= 0 && aligned) this.fire(u, tg);
+      if (u.cd <= 0 && aligned) this.strike(u, tg);
+      if (slot_step && !u.atk_ph) this.move_to(u, u.ms_x, u.ms_y, 0);
     } else if (d < minr) {
       // back away from target
-      const a = Math.atan2(u.y - tg.y, u.x - tg.x);
-      this.move_to(u, u.x + Math.cos(a) * T * 2, u.y + Math.sin(a) * T * 2);
+      const a = DM.atan2(u.y - tg.y, u.x - tg.x);
+      this.move_to(u, u.x + DM.cos(a) * T * 2, u.y + DM.sin(a) * T * 2);
     } else {
       if (tg.is_bld) {
         // approach nearest edge point
@@ -4622,9 +5489,129 @@ Object.assign(Game.prototype, {
         const gy = Math.min(Math.max(u.y, tg.oy * T - 2), (tg.oy + tg.h) * T + 2);
         this.move_to(u, gx, gy, 0);
       } else {
-        this.move_to(u, tg.x, tg.y, 0);
+        // a melee attacker closing in takes a free spot round the target (orca.js: melee_slot)
+        const melee = rng0 <= 1.5 * T && !u.air && !tg.air && d < 5 * T;
+        let slot = melee ? this.melee_slot(u, tg) : null;
+        if (melee && !slot && keep_order) {
+          // no room round it: one of its fellows close by that still has some, when fighting at will (an explicit
+          // attack order sticks to its target)
+          const alt = this.melee_alt(u, tg);
+          if (alt) { u.target = alt[0].id; slot = alt[1]; }
+        }
+        if (slot) this.move_to(u, slot[0], slot[1], 0);
+        else this.move_to(u, tg.x, tg.y, 0);
       }
     }
+  },
+
+  strike(u, tg) {
+    // The weapon is ready and bears on tg: start the attack cycle (data pre, post: seconds, both inside cd, so damage
+    // per second is unchanged). With a wind-up (pre) the unit stands, turned on its mark, and the shot or blow leaves
+    // only when it ends (atk_step); then it is held for the recovery (post) before it may move or pick another
+    // target. Units that fire on the move (the Ironclad), riders on a beast's back and attacks without a pre fire at
+    // once (with their post, if any). True when a wind-up started (the order is finished at the release).
+    const sc = u.data.cd ? this.stat_cd(u) / u.data.cd : 1;      // research and Stim quicken the whole cycle
+    const pre = u.data.fireOnMove || u.inside ? 0 : Math.round((u.data.pre ?? 0) * sc / DT);
+    u.atk_o = u.order;
+    if (pre > 0) {
+      // A heavy striker that arrives walking first comes to a stand (data settle, seconds) and only then winds up,
+      // so the halt reads before the blow (the Behemoth): the settle is part of the wind-up for every rule (a move
+      // order calls it off, it stands), but the page is told of the wind-up only when the wind-up itself begins.
+      const st = u.moved && u.data.settle ? Math.round(u.data.settle * sc / DT) : 0;
+      u.atk_ph = 1; u.atk_n = pre + st; u.atk_w = st > 0 ? pre : 0;
+      u.atk_tg = tg.id; u.atk_gx = tg.x; u.atk_gy = tg.y;
+      u.cd = this.stat_cd(u) + st * DT;  // the cycle starts now: the next one can begin a whole cd from the wind-up
+      u.fire_tick = this.tick;           // in a fight (orca_velocity)
+      u.path = [];
+      u.path_goal = null;
+      // the page plays the wind-up from this: [wind, attacker, target (-1: the ground), ticks until the release]
+      if (!st) this.events.push(["wind", u.id, tg.id ?? -1, pre]);
+      return true;
+    }
+    this.fire(u, tg);
+    this.atk_recover(u, sc);
+    return false;
+  },
+
+  atk_off(u) {
+    // A wind-up called off (a new order, the mark gone at the release, a Stomp, a knock): no blow, and the weapon is
+    // ready again at once, so the next attack pays a whole wind-up from its start (strike sets cd a whole cycle from
+    // there: nothing comes sooner than it would have). The page is told, so that it lets the wind-up's clip go at
+    // once instead of playing it out to a blow that never comes (an aircraft never looks as if it stopped walking).
+    u.atk_ph = 0; u.atk_n = 0; u.atk_w = 0; u.atk_o = null;
+    u.cd = Math.min(u.cd, 0);
+    this.events.push(["unwind", u.id]);
+  },
+
+  atk_recover(u, sc) {
+    const post = u.data.fireOnMove || u.inside ? 0 : Math.round((u.data.post ?? 0) * sc / DT);
+    u.atk_ph = post > 0 ? 2 : 0;
+    u.atk_n = post;
+  },
+
+  atk_step(u) {
+    // One tick of the attack cycle (update_unit, before the order): true while the unit is held by it.
+    // A melee striker keeps its footing and its spot round the target meanwhile, as attack() keeps them while it
+    // strikes (orca_static, melee_slot): otherwise friends pressing in shoved it off its prey in every pause.
+    if (u.melee_t >= this.tick - 1) {
+      u.melee_t = this.tick;
+      if (u.ms_tick >= this.tick - 1) u.ms_tick = this.tick;
+    }
+    if (u.atk_ph === 1) {
+      const tg = u.atk_tg != null ? (this.ents.get(u.atk_tg) ?? null) : null;
+      if (u.atk_tg != null && tg && !tg.dead) {
+        const ta = DM.atan2(tg.y - u.y, tg.x - u.x);
+        if (u.data.turret) u.tface = u.data.turretTurn ? this.turn_toward(u.tface, ta, u.data.turretTurn) : ta;
+        else if (u.root_t > 0) { /* held by roots: the body keeps its facing */ }
+        else if (u.data.turn) u.face = this.turn_toward(u.face, ta, u.data.turn);
+        else u.face = ta;
+        if (u.data.turret) u.aimed = true;
+      }
+      u.fire_tick = this.tick;
+      --u.atk_n;
+      if (u.atk_w && u.atk_n === u.atk_w) {       // settled (strike): the wind-up proper begins
+        u.atk_w = 0;
+        this.events.push(["wind", u.id, u.atk_tg ?? -1, u.atk_n]);
+      }
+      if (u.atk_n > 0) return true;
+      // the release: the blow lands if the target is still within reach and a short leash (it may have stepped off
+      // during the wind-up: a melee one by a quarter tile or so, a shot by a tile); else it is a miss, the weapon is
+      // ready again and the unit closes in for another try (a slow brute misses a target that keeps walking away)
+      const sc = u.data.cd ? this.stat_cd(u) / u.data.cd : 1;
+      const keep = u.cd;
+      const o = u.atk_o;
+      u.atk_o = null;
+      if (u.atk_tg == null) {
+        this.fire(u, new GroundTarget(u.atk_gx, u.atk_gy));
+        u.cd = keep;
+        this.atk_recover(u, sc);
+        if (u.order === o && o && o.t === "ground") this.finish(u);
+        return true;
+      }
+      const rng0 = this.stat_range(u), melee = rng0 <= 1.5 * T;
+      const reach = melee ? rng0 + 2 + 0.15 * u.r + Math.max(8, 0.25 * u.r) : rng0 + T;
+      let hit = tg && !tg.dead && !tg.hidden && !tg.inside && this.visible_to(u.owner, tg) && this.can_hit(u, tg)
+                && this.edge_dist(u, tg) <= reach ? tg : null;
+      // its mark fell (or slipped away) during the wind-up: the shot or blow goes to another foe already in reach,
+      // as a nocked arrow would (in a big fight a fifth of all wind-ups lost their mark to someone else's shot)
+      if (!hit) hit = this.acquire(u, melee ? reach : rng0);
+      // (a body that turns slowly, data turn and no turret, strikes only what is before it: a Behemoth's blow does not
+      // land behind it, nor does it whirl round in the moment of the blow)
+      const slow = u.data.turn && !u.data.turret;
+      if (hit && hit !== tg && slow && Math.abs(this.angdiff(u.face, DM.atan2(hit.y - u.y, hit.x - u.x))) > 0.6) hit = null;
+      if (hit) {
+        if (hit !== tg) { u.target = hit.id; if (!slow) u.face = DM.atan2(hit.y - u.y, hit.x - u.x); }
+        this.fire(u, hit);
+        u.cd = keep;
+        this.atk_recover(u, sc);
+        return true;
+      }
+      this.atk_off(u);
+      return false;
+    }
+    if (--u.atk_n > 0) return true;
+    u.atk_ph = 0;
+    return false;
   },
 
   glide_attack(u, tg) {
@@ -4636,11 +5623,17 @@ Object.assign(Game.prototype, {
     }
     u.path = [];
     u.path_goal = null;
-    const ta = Math.atan2(tg.y - u.y, tg.x - u.x);
+    const ta = DM.atan2(tg.y - u.y, tg.x - u.x);
     const d = this.edge_dist(u, tg);
-    // after a strike it flies on straight until well clear, then comes round for the next pass, so each hit
-    // needs a real run at the target (which can sidestep a Roc that can't turn tightly enough)
-    if (u.glide_out && d > (tg.air ? 3 : 4.5) * T) u.glide_out = false;   // after a ground strike it climbs well away first
+    // after a strike it flies on straight until clear, then comes round for the next pass, so each hit needs a real
+    // run at the target (which can sidestep a Roc that can't turn tightly enough). After a ground strike it climbs
+    // away only as far as its talons need to be ready again when it is back: it turns once the half-circle round
+    // (at the far turning rate below) and the run in take as long as the cooldown left, and at least 2 tiles out.
+    // (It used to climb 4.5 tiles away before turning and came back 7 tiles round: a pass took twice the cooldown.)
+    if (u.glide_out) {
+      const v = this.stat_speed(u), back = Math.PI / (u.data.glide.turn * 1.6) + d / v;
+      if (tg.air ? d > 3 * T : d > 2 * T && u.cd <= back) u.glide_out = false;
+    }
     if (!u.glide_out) {
       // a little looser turning when far away so it lines up a run instead of orbiting; on the final dive
       // at ground prey it homes in hard, so only the fastest units can slip it
@@ -4649,7 +5642,7 @@ Object.assign(Game.prototype, {
       u.face = this.turn_toward(u.face, ta, rate);
     }
     const step = this.stat_speed(u) * DT;
-    const nx = u.x + Math.cos(u.face) * step, ny = u.y + Math.sin(u.face) * step;
+    const nx = u.x + DM.cos(u.face) * step, ny = u.y + DM.sin(u.face) * step;
     u.x = Math.min(Math.max(nx, 4), W * T - 4);
     u.y = Math.min(Math.max(ny, 4), H * T - 4);
     if (u.x !== nx || u.y !== ny) u.glide_out = false;          // hit the map edge: turn back now
@@ -4687,6 +5680,7 @@ Object.assign(Game.prototype, {
       splash = 0;
     }
     a.fired = 0.3;
+    const sfall = w == null ? (a.data.splashFall ?? 0) : 0;      // the main weapon's splash falloff (splash_at)
     let ap = this.stat_ap(a, w);
     if (w == null && this.empower_ready(a)) {
       dmg *= a.data.empower.mult;              // Patient Hunter: the first arrow after a pause hits twice as hard
@@ -4695,7 +5689,7 @@ Object.assign(Game.prototype, {
     a.shot_tick = this.tick;
     // bonus damage by the target's tags; damage research (and a Roar) scale it like the base damage. Everything
     // else caught in a splash gets the bonus that fits its own tags (bon), not the first target's.
-    const bon = [bonus, a.data.dmg ? this.stat_dmg(a) / a.data.dmg : 1];
+    const bon = [bonus, a.data.dmg ? this.stat_dmg(a) / a.data.dmg : 1, !!a.data.noBossBonus];
     let extra = this.bonus_vs(bon, t);
     if (a.illusion) {
       dmg = extra = 0;
@@ -4715,7 +5709,30 @@ Object.assign(Game.prototype, {
       t.shred = Math.min(sh.max, t.shred + sh.armor);
       t.shred_t = sh.duration;
     }
-    this.events.push(["shot", a.id, weapon, Math.round(a.x), Math.round(a.y), Math.round(t.x), Math.round(t.y)].concat(weapon === "glimmer" && t.id != null ? [t.id] : []));
+    // a Mortar leads a moving target, as a gunner would: its shell is lobbed (6 tiles a second, not homing), so it aims
+    // a share (MORTAR_LEAD) of the way to where the target will be if it holds its course, and the shell scatters
+    // more the faster the target goes and the further it is (one standing still: no scatter). A target closing in inside MORTAR_CLOSE is not led
+    // (a gunner can't lay onto a charge). With the full lead, no scatter, 4 Mortars beat 28 Riflemen at equal cost.
+    // The shot event and so the page's falling shell and ground ring go to the very spot the shell will land:
+    // shells land where they were aimed.
+    let ax = t.x, ay = t.y;
+    if (weapon === "mortar" && !t.is_bld && t.id != null && t.cv_tick != null && t.cv_tick >= this.tick - 1) {
+      const spd = PROJ_SPEED[weapon] * T, d0 = DM.hypot(t.x - a.x, t.y - a.y);
+      const v = DM.hypot(t.cvx, t.cvy);
+      const closing = (a.x - t.x) * t.cvx + (a.y - t.y) * t.cvy > 0.5 * v * d0 && d0 < MORTAR_CLOSE * T;
+      let tt = Math.max(0.15, d0 / spd);
+      if (v > 1 && !closing) {
+        ax = t.x + t.cvx * tt * MORTAR_LEAD; ay = t.y + t.cvy * tt * MORTAR_LEAD;
+        tt = Math.max(0.15, DM.hypot(ax - a.x, ay - a.y) / spd);
+        ax = t.x + t.cvx * tt * MORTAR_LEAD; ay = t.y + t.cvy * tt * MORTAR_LEAD;
+      }
+      const sc = v > 1 ? MORTAR_SCAT_V * v * tt + MORTAR_SCAT_R * d0 : 0;      // (a target standing still is hit as before)
+      if (sc > 0.5) {
+        const ang = this.rng.uniform(0, 6.283), r = sc * Math.sqrt(this.rng.uniform(0, 1));
+        ax += DM.cos(ang) * r; ay += DM.sin(ang) * r;
+      }
+    }
+    this.events.push(["shot", a.id, weapon, Math.round(a.x), Math.round(a.y), Math.round(ax), Math.round(ay)].concat(weapon === "glimmer" && t.id != null ? [t.id] : []));
     const ff = truthy(a.data.friendlyFire);
     // projectile fields: ap = armour piercing, src = the attacker (anti-building and other per-attacker rules),
     // core = radius (px) round the impact where the blast pierces fully (mortar shells), nobld = spares buildings
@@ -4724,20 +5741,20 @@ Object.assign(Game.prototype, {
       const delay = DELAYED[weapon];
       this.events.push(["warn", Math.round(t.x), Math.round(t.y), Math.round(splash || T), Math.trunc(delay * 1000)]);
       this.projectiles.push({"t": delay, "tid": null, "x": t.x, "y": t.y, "dmg": dmg, "extra": extra, "splash": splash,
-                             "owner": a.owner, "w": weapon, "air": t.air, "ap": ap, "ff": ff, "src": a, "core": core, "nobld": false, "bon": bon});
+                             "owner": a.owner, "w": weapon, "air": t.air, "ap": ap, "ff": ff, "src": a, "core": core, "nobld": false, "bon": bon, "sf": sfall});
     } else if (Object.prototype.hasOwnProperty.call(PROJ_SPEED, weapon)) {
-      const dist = Math.hypot(t.x - a.x, t.y - a.y);
+      const dist = DM.hypot(ax - a.x, ay - a.y);
       const tt = Math.max(0.15, dist / (PROJ_SPEED[weapon] * T));
-      const homing = (weapon === "rocket" || weapon === "cannon" || weapon === "glimmer" || t.owner === a.owner || t.air) && t.id != null;
-      this.projectiles.push({"t": tt, "tid": homing ? t.id : null, "x": t.x, "y": t.y,
+      const homing = (PROJ_HOMING.has(weapon) || t.owner === a.owner || t.air) && t.id != null;
+      this.projectiles.push({"t": tt, "tid": homing ? t.id : null, "x": homing ? t.x : ax, "y": homing ? t.y : ay,
                              "dmg": dmg, "extra": extra, "splash": splash, "owner": a.owner,
-                             "w": weapon, "air": t.air, "ap": ap, "ff": ff, "src": a, "core": core, "nobld": false, "bon": bon});
+                             "w": weapon, "air": t.air, "ap": ap, "ff": ff, "src": a, "core": core, "nobld": false, "bon": bon, "sf": sfall});
     } else {
       if (t.id != null) {
         this.damage(t, dmg + extra, a.owner, core ? "full" : ap, a);
       }
       if (splash > 0) {
-        this.splash_at(t.x, t.y, splash, dmg, extra, a.owner, t, t.air, ap, ff, a, core, false, a.illusion ? null : bon);
+        this.splash_at(t.x, t.y, splash, dmg, extra, a.owner, t, t.air, ap, ff, a, core, false, a.illusion ? null : bon, sfall);
       }
       const ch = a.data.chain;
       if (truthy(ch) && t.id != null && dmg > 0) {
@@ -4748,12 +5765,12 @@ Object.assign(Game.prototype, {
           for (const e of this.query(cur.x, cur.y, ch.range * T + T)) {
             if (!hit.has(e.id) && this.hostile(a.owner, e.owner) && !e.dead && !e.hidden
                 && !e.is_bld && this.visible_to(a.owner, e)
-                && Math.hypot(e.x - cur.x, e.y - cur.y) <= ch.range * T) {
+                && DM.hypot(e.x - cur.x, e.y - cur.y) <= ch.range * T) {
               cands.push(e);
             }
           }
           const c0 = cur;
-          const nxt = minBy(cands, (e) => Math.hypot(e.x - c0.x, e.y - c0.y));
+          const nxt = minBy(cands, (e) => DM.hypot(e.x - c0.x, e.y - c0.y));
           if (!nxt) {
             break;
           }
@@ -4769,7 +5786,9 @@ Object.assign(Game.prototype, {
 
   bonus_vs(bon, t) {
     // The bonus damage a weapon's table (bon = [bonus by tag, multiplier]) does to t: "structure" for buildings,
-    // a unit's own tags otherwise, "air" for anything in the air.
+    // a unit's own tags otherwise, "air" for anything in the air. A weapon whose unit is marked noBossBonus (the
+    // Mossback Behemoth's blow against machines) does none of it to a boss: with it three Behemoths beat a Landship.
+    if (bon[2] && !t.is_bld && t.data.boss) return 0;
     const tags = (t.is_bld ? ["structure"] : Array.from(t.data.tags ?? [])).concat(t.air ? ["air"] : []);
     let extra = 0;
     for (const k of Object.keys(bon[0])) {
@@ -4778,12 +5797,14 @@ Object.assign(Game.prototype, {
     return extra * bon[1];
   },
 
-  splash_at(x, y, radius, dmg, extra, owner, primary, air, ap = "none", ff = false, attacker = null, core = 0, no_bld = false, bon = null) {
+  splash_at(x, y, radius, dmg, extra, owner, primary, air, ap = "none", ff = false, attacker = null, core = 0, no_bld = false, bon = null, fall = 0) {
     // Area damage on the same layer (ground splash never hits aircraft and vice versa).
     // Normally only enemies (allies are spared like your own); friendly-fire weapons (mortars, lightning) hurt
     // everyone. Within `core` px of the middle the blast pierces armour fully (a mortar shell's direct hit); no_bld
     // spares buildings (lightning). With `bon` (a weapon's bonus table, see bonus_vs) each victim takes the bonus
-    // for its own tags; without it they all take `extra`.
+    // for its own tags; without it they all take `extra`. The blast is full within half the radius and half beyond,
+    // unless the weapon gives a falloff (data splashFall, `fall`): then it falls as (1 - d / radius) ^ fall from the
+    // middle, so only what stands right against the mark takes much (an Ironclad's shell).
     for (const e of this.query(x, y, radius + 3 * T)) {
       if (e === primary || (!ff && this.allied(owner, e.owner)) || e.owner < 0 || e.dead || e.hidden || e.kind === "mine") {
         continue;
@@ -4791,9 +5812,9 @@ Object.assign(Game.prototype, {
       if (!!e.air !== !!air || (no_bld && e.is_bld)) {
         continue;
       }
-      const d = e.is_bld ? this.rect_dist(x, y, e) : Math.max(0, Math.hypot(e.x - x, e.y - y) - e.r);
+      const d = e.is_bld ? this.rect_dist(x, y, e) : Math.max(0, DM.hypot(e.x - x, e.y - y) - e.r);
       if (d <= radius) {
-        const f = d <= radius * 0.5 ? 1.0 : 0.5;
+        const f = fall > 0 ? DM.pow(1 - d / radius, fall) : d <= radius * 0.5 ? 1.0 : 0.5;
         this.damage(e, (dmg + (bon ? this.bonus_vs(bon, e) : extra)) * f, owner, core && d <= core ? "full" : ap, attacker);
       }
     }
@@ -4824,12 +5845,13 @@ Object.assign(Game.prototype, {
       if (pr.w === "lightning") {
         this.events.push(["bolt", Math.round(x), Math.round(y)]);
       }
+      // (the weapon rides along: the page plays that weapon's own impact for it)
       if (pr.splash > 0) {
-        this.events.push(["boom", Math.round(x), Math.round(y), Math.round(pr.splash)]);
+        this.events.push(["boom", Math.round(x), Math.round(y), Math.round(pr.splash), pr.w]);
         this.splash_at(x, y, pr.splash, pr.dmg, pr.extra, pr.owner, primary, pr.air,
-                       pr.ap ?? "none", pr.ff ?? false, pr.src ?? null, pr.core ?? 0, pr.nobld ?? false, pr.bon ?? null);
+                       pr.ap ?? "none", pr.ff ?? false, pr.src ?? null, pr.core ?? 0, pr.nobld ?? false, pr.bon ?? null, pr.sf ?? 0);
       } else {
-        this.events.push(["boom", Math.round(x), Math.round(y), 10]);
+        this.events.push(["boom", Math.round(x), Math.round(y), 10, pr.w]);
       }
     }
     this.projectiles = keep;
@@ -4862,6 +5884,7 @@ Object.assign(Game.prototype, {
     if (t.dead || t.owner < 0 || amount <= 0) {
       return;
     }
+    if (attacker && attacker.spared_t > this.tick && this.hostile(attacker.owner, t.owner)) this.spare_end(attacker, t);
     let dmg = Math.max(0.5, amount * this.armor_mult(t, ap, attacker));
     if (t.illusion) {
       dmg *= 2;
@@ -4887,6 +5910,29 @@ Object.assign(Game.prototype, {
     // "under attack" alert for it; once per entity a tick
     if (this.allied(src_owner, t.owner) && t.ff_k !== this.tick) { t.ff_k = this.tick; this.events.push(["ff", t.id]); }
     if (attacker && !t.is_bld && t.hp > 0) this.alarm(t, attacker);
+    // shelled from out of sight by something long-ranged (Mortar, Marksman): a player sees where the shells come
+    // from, and so may the computer players (AI.army_control sends the army there)
+    if (attacker && !attacker.is_bld && attacker.owner >= 0 && t.owner >= 0 && (attacker.data.range ?? 0) >= 8
+        && this.hostile(attacker.owner, t.owner) && !this.visible_to(t.owner, attacker)) {
+      this.players[t.owner].shelled = [attacker.x, attacker.y, this.tick];
+    }
+    // hurt by a cloaked attacker its player cannot see: a player sees where his units are being cut down, and so may
+    // the computer players (AI.detection puts a detector up there, AI.worker_safety pulls the workers away)
+    if (attacker && attacker.owner >= 0 && t.owner >= 0 && this.hostile(attacker.owner, t.owner) && this.cloaked(attacker)
+        && !this.detected_by(t.owner, attacker)) {
+      const gh = this.players[t.owner].ghost;
+      if (!gh || this.tick - gh[2] > 20 * TICK) this.players[t.owner].ghost = [t.x, t.y, this.tick, this.tick];   // [x, y, last, first]
+      else { gh[0] = t.x; gh[1] = t.y; gh[2] = this.tick; }
+    }
+    // shot at by a ground unit (or tower) it cannot see from within its own sight radius, uphill or from a wood: the
+    // shooter shows to the victim's player for 2 s from each shot (update_vision; a shot while shown so keeps it
+    // shown); never one in cloak
+    if (attacker && !attacker.dead && !attacker.air && attacker.owner >= 0 && t.owner >= 0 && this.hostile(attacker.owner, t.owner)
+        && !this.cloaked(attacker) && this.edge_dist(t, attacker) <= this.stat_sight(t)
+        && (!this.visible_to(t.owner, attacker) || (attacker.rv_t >= this.tick && attacker.rv_p === t.owner))) {
+      attacker.rv_t = this.tick + TICKS(2);
+      attacker.rv_p = t.owner;
+    }
     if (t.snipe_t != null && !t.is_bld) {
       t.snipe_t = null;          // taking a hit spoils the marksman's aim
       this.finish(t);
@@ -4901,10 +5947,10 @@ Object.assign(Game.prototype, {
     if (t.order || t.target != null || t.inside || !((t.data.speed ?? 0) > 0) || t.rooted || t.root_t > 0 || a.owner === t.owner
         || this.tick - (t.alarm_t ?? -1e9) < TICKS(10)) return;
     if (this.visible_to(t.owner, a) && this.can_engage(t, a) && this.edge_dist(t, a) <= this.stat_sight(t)) return;
-    const d = Math.hypot(t.x - a.x, t.y - a.y) || 1, ux = (t.x - a.x) / d, uy = (t.y - a.y) / d;
+    const d = DM.hypot(t.x - a.x, t.y - a.y) || 1, ux = (t.x - a.x) / d, uy = (t.y - a.y) / d;
     for (const f of [t].concat(this.query(t.x, t.y, 4 * T))) {
       if (f !== t && (f.owner !== t.owner || f.is_bld || f.dead || f.order || f.target != null || f.inside || !((f.data.speed ?? 0) > 0)
-                      || f.rooted || f.root_t > 0 || this.is_worker(f) !== this.is_worker(t) || Math.hypot(f.x - t.x, f.y - t.y) > 4 * T)) continue;
+                      || f.rooted || f.root_t > 0 || this.is_worker(f) !== this.is_worker(t) || DM.hypot(f.x - t.x, f.y - t.y) > 4 * T)) continue;
       f.alarm_t = this.tick;
       this.set_order(f, { t: "move", x: Math.max(2 * T, Math.min((W - 2) * T, f.x + ux * 5 * T)), y: Math.max(2 * T, Math.min((H - 2) * T, f.y + uy * 5 * T)) });
     }
@@ -4938,7 +5984,7 @@ Object.assign(Game.prototype, {
       if ((this.tick + u.id) % P20(8) === 0) {
         this.events.push(["heal", u.id, best.id]);
       }
-      u.face = Math.atan2(best.y - u.y, best.x - u.x);
+      u.face = DM.atan2(best.y - u.y, best.x - u.x);
       u.working = true;
       u.target = best.id;
     } else {
@@ -4947,9 +5993,26 @@ Object.assign(Game.prototype, {
     return true;
   },
 
+  _blds() {
+    // The buildings and resources, in entity order: listed once a tick (again after any entity is made) for the
+    // searches workers make every tick (drop-offs, patches, pumps on vents), which would otherwise go over every
+    // unit. Anything removed since is still listed: callers skip it with _live(e).
+    if (this._bl_t !== this.tick) {
+      this._bl_t = this.tick;
+      const l = this._bl = [];
+      for (const e of this.ents.values()) if (e.is_bld || e.is_res) l.push(e);
+    }
+    return this._bl;
+  },
+
+  _live(e) { return this.ents.get(e.id) === e; },
+
+  pump_on(v) { return any(this._blds(), (pp) => pp.kind === "pump" && pp.vent === v.id && this._live(pp)); },
+
   nearest_dropoff(u) {
     let best = null, bd = 1e18;
-    for (const e of this.ents.values()) {
+    for (const e of this._blds()) {
+      if (!e.is_bld || !this._live(e)) continue;
       const dr = e.is_bld ? (e.data.dropoff ?? null) : null;
       if (e.owner === u.owner && e.done && (dr === true || (truthy(dr) && dr === u.ctype))
           && !(u.ctype === "coal" && truthy(e.data.addon) && !e.addon)) {      // Court coal needs Coal Roots
@@ -4970,7 +6033,7 @@ Object.assign(Game.prototype, {
     const px = Math.min(Math.max(u.x, e.ox * T), (e.ox + e.w) * T);
     const py = Math.min(Math.max(u.y, e.oy * T), (e.oy + e.h) * T);
     const dx = u.x - px, dy = u.y - py;
-    const dd = Math.hypot(dx, dy) || 1.0;
+    const dd = DM.hypot(dx, dy) || 1.0;
     let gx = px + dx / dd * (u.r + 2), gy = py + dy / dd * (u.r + 2);
     if (!this.pos_free(gx, gy)) {
       // aim at the nearest free tile around the rect instead
@@ -4978,7 +6041,7 @@ Object.assign(Game.prototype, {
       for (let ty = e.oy - 1; ty < e.oy + e.h + 1; ty++) {
         for (let tx = e.ox - 1; tx < e.ox + e.w + 1; tx++) {
           if (this.tile_free(tx, ty)) {
-            const d = Math.hypot((tx + 0.5) * T - u.x, (ty + 0.5) * T - u.y);
+            const d = DM.hypot((tx + 0.5) * T - u.x, (ty + 0.5) * T - u.y);
             if (best == null || d < best[0]) {
               best = [d, tx, ty];
             }
@@ -5002,18 +6065,18 @@ Object.assign(Game.prototype, {
   best_patch(u, near, exclude = null, need_free = true) {
     // Least-crowded coal patch close to `near`, preferring ones nobody is mining right now.
     let best = null, bs = 1e18;
-    for (const c of this.ents.values()) {
-      if (c.kind !== "coal" || c.amount <= 0 || c.dead || c === exclude) {
+    for (const c of this._blds()) {
+      if (c.kind !== "coal" || c.amount <= 0 || c.dead || c === exclude || !this._live(c)) {
         continue;
       }
-      if (Math.hypot(c.x - near.x, c.y - near.y) > 9 * T) {
+      if (DM.hypot(c.x - near.x, c.y - near.y) > 9 * T) {
         continue;
       }
       const busy = this.miner_valid(c);
       if (need_free && busy) {
         continue;
       }
-      const sc = Math.max(0, mapGet(this.gcount, c.id, 0) - 1) * 3 * T + (busy ? 0.5 * T : 0) + Math.hypot(c.x - u.x, c.y - u.y);
+      const sc = Math.max(0, mapGet(this.gcount, c.id, 0) - 1) * 3 * T + (busy ? 0.5 * T : 0) + DM.hypot(c.x - u.x, c.y - u.y);
       if (sc < bs) {
         best = c;
         bs = sc;
@@ -5047,7 +6110,7 @@ Object.assign(Game.prototype, {
 
   assign_gather(workers, t) {
     // Spread a group of engineers over the patches (or pumps) around the clicked one.
-    for (const u of sortedBy(workers, (w) => Math.hypot(w.x - t.x, w.y - t.y))) {
+    for (const u of sortedBy(workers, (w) => DM.hypot(w.x - t.x, w.y - t.y))) {
       this.set_order(u, {"t": "gather", "id": t.id});
       u.gs = u.carry ? "to_drop" : "to_res";
       let target = t;
@@ -5059,8 +6122,8 @@ Object.assign(Game.prototype, {
       } else if ((t.kind === "pump" || t.kind === "vent") && mapGet(this.gcount, t.id, 0) >= 3) {
         // same base only: another vent/pump with room, otherwise (Court) a 4th drinker mines coal instead
         const cands = [];
-        for (const e of this.ents.values()) {
-          if (this.drinkable(e, u, t.kind) && Math.hypot(e.x - t.x, e.y - t.y) < 14 * T) {
+        for (const e of this._blds()) {
+          if (this._live(e) && this.drinkable(e, u, t.kind) && DM.hypot(e.x - t.x, e.y - t.y) < 14 * T) {
             cands.push(e);
           }
         }
@@ -5081,10 +6144,10 @@ Object.assign(Game.prototype, {
     if (kind === "pump") {
       ok = e.kind === "pump" && e.owner === u.owner && e.done;
     } else {
-      ok = e.kind === "vent" && e.amount > 0 && !any(this.ents.values(), (p) => p.kind === "pump" && p.vent === e.id);
+      ok = e.kind === "vent" && e.amount > 0 && !this.pump_on(e);
     }
-    return !!ok && any(this.ents.values(), (d) => d.owner === u.owner && d.is_bld && d.done && d.data.dropoff === true
-                       && Math.hypot(d.x - e.x, d.y - e.y) < 13 * T);
+    return !!ok && any(this._blds(), (d) => d.owner === u.owner && d.is_bld && d.done && d.data.dropoff === true
+                       && DM.hypot(d.x - e.x, d.y - e.y) < 13 * T && this._live(d));
   },
 
   gather(u) {
@@ -5113,7 +6176,7 @@ Object.assign(Game.prototype, {
           return;
         }
       }
-      if (res.kind === "vent" && (res.amount <= 0 || any(this.ents.values(), (pp) => pp.kind === "pump" && pp.vent === res.id))) {
+      if (res.kind === "vent" && (res.amount <= 0 || this.pump_on(res))) {
         this.finish(u);
         return;
       }
@@ -5168,11 +6231,11 @@ Object.assign(Game.prototype, {
             for (const v of this.vents) {
               if (v !== res && this.drinkable(v, u, "vent")
                   && count(v.users || [], (i) => this.ents.has(i)) < VENT_SLOTS
-                  && Math.hypot(v.x - res.x, v.y - res.y) < 14 * T) {
+                  && DM.hypot(v.x - res.x, v.y - res.y) < 14 * T) {
                 cands.push(v);
               }
             }
-            const alt = minBy(cands, (v) => Math.hypot(v.x - u.x, v.y - u.y));
+            const alt = minBy(cands, (v) => DM.hypot(v.x - u.x, v.y - u.y));
             if (alt) {
               this.retarget(u, alt);
             }
@@ -5186,8 +6249,8 @@ Object.assign(Game.prototype, {
           u.y = res.y;
         } else if ((this.tick + u.id) % P20(10) === 0) {
           const cands = [];
-          for (const e of this.ents.values()) {
-            if (this.drinkable(e, u, res.kind) && e !== res && Math.hypot(e.x - res.x, e.y - res.y) < 14 * T) {
+          for (const e of this._blds()) {
+            if (this._live(e) && this.drinkable(e, u, res.kind) && e !== res && DM.hypot(e.x - res.x, e.y - res.y) < 14 * T) {
               cands.push(e);
             }
           }
@@ -5199,7 +6262,7 @@ Object.assign(Game.prototype, {
       }
     } else if (u.gs === "mining") {
       u.working = true;
-      u.face = Math.atan2(res.y - u.y, res.x - u.x);
+      u.face = DM.atan2(res.y - u.y, res.x - u.x);
       u.gtimer -= DT;
       if (u.gtimer <= 0) {
         const amt = Math.min(COAL_TRIP, res.amount);
@@ -5214,7 +6277,7 @@ Object.assign(Game.prototype, {
       }
     } else if (u.gs === "drinking") {
       u.working = true;
-      u.face = Math.atan2(res.y - u.y, res.x - u.x);
+      u.face = DM.atan2(res.y - u.y, res.x - u.x);
       u.gtimer -= DT;
       if (u.gtimer <= 0) {
         const amt = Math.min(COURT_TRIP, res.amount);
@@ -5237,9 +6300,9 @@ Object.assign(Game.prototype, {
         u.hidden = false;
         // pop out on the side facing the nearest hall
         const drop = this.nearest_dropoff(u);
-        const ang = drop ? Math.atan2(drop.y - res.y, drop.x - res.x) : 1.57;
-        u.x = res.x + Math.cos(ang) * (res.w * T / 2 + u.r + 2);
-        u.y = res.y + Math.sin(ang) * (res.h * T / 2 + u.r + 2);
+        const ang = drop ? DM.atan2(drop.y - res.y, drop.x - res.x) : 1.57;
+        u.x = res.x + DM.cos(ang) * (res.w * T / 2 + u.r + 2);
+        u.y = res.y + DM.sin(ang) * (res.h * T / 2 + u.r + 2);
         if (!this.pos_free(u.x, u.y)) {
           const [tx, ty] = this.nearest_free(Math.trunc(fdiv(u.x, T)), Math.trunc(fdiv(u.y, T)));
           u.x = (tx + 0.5) * T;
@@ -5315,7 +6378,7 @@ Object.assign(Game.prototype, {
   construct(u, b) {
     if (this.approach_rect(u, b, T * 0.8)) {
       u.working = true;
-      u.face = Math.atan2(b.y - u.y, b.x - u.x);
+      u.face = DM.atan2(b.y - u.y, b.x - u.x);
       // power-building: n Engineers on one site build POWER_SPEED[n] times as fast for POWER_COST[n] times the price
       // (the extra paid as the work is done); the k-th Engineer this tick adds the k-th share, a 7th adds nothing
       if (b.build_tick !== this.tick) {
@@ -5373,7 +6436,7 @@ Object.assign(Game.prototype, {
                         : (this.edge_dist(u, t) <= reach || this.move_to(u, t.x, t.y, u.r + t.r + reach * 0.5));
     if (ok) {
       u.working = true;
-      u.face = Math.atan2(t.y - u.y, t.x - u.x);
+      u.face = DM.atan2(t.y - u.y, t.x - u.x);
       const amt = Math.min(t.maxhp - t.hp, (t.is_bld ? 12 : 7) * DT);
       const cost = t.data.cost ?? [0, 0];
       const frac = 0.25 * amt / t.maxhp;
@@ -5400,6 +6463,7 @@ Object.assign(Game.prototype, {
         if (e.moved || e.steer_tick === tk || e.yield_tick === tk || (e.s_tick === tk && (e.x !== e.sx || e.y !== e.sy))) e.mv_tick = 2 * tk + 1;
       }
     }
+    const pairs = [];          // the pairs found overlapping or nearly so (flat: a, b, a, b, ...)
     // grid keyed by the (cx, cy) cell; a numeric key ((cx + 512) * 1024 + (cy + 512)) instead of a tuple / string
     // (cells are 96 px, wider than the two biggest bodies side by side, so every overlapping pair is in
     // neighbouring cells; at most 64 per axis on the map, so the offset range is ample)
@@ -5433,77 +6497,106 @@ Object.assign(Game.prototype, {
           if (ag || (b.order && b.order.t === "gather") || a.air !== b.air) {
             continue;
           }
-          let dx = b.x - a.x, dy = b.y - a.y;
-          const d2 = dx * dx + dy * dy;
-          const rr = a.r + b.r;
-          if (d2 >= rr * rr) {
-            continue;
-          }
-          const d = Math.sqrt(d2) || 0.01;
-          if (d2 === 0) {
-            dx = random.uniform(-1, 1);
-            dy = random.uniform(-1, 1);
-          }
-          const ov = (rr - d) * 0.5;
-          // who gives way: the lighter body, by mass (push_mass); among one player's units whoever is walking
-          // shoulders aside whoever stands about (if not much heavier); a unit on Hold Position never gives way, to
-          // friend or foe, so units holding a choke can't be shoved aside; the Landship can't be pushed at all
-          let ma = this.push_mass(a), mb = this.push_mass(b);
-          const ah = !!(a.order && a.order.t === "hold"), bh = !!(b.order && b.order.t === "hold");
-          if (ah) ma = Infinity;
-          if (bh) mb = Infinity;
-          // a follower never shoves the unit it follows: it is the one put back
-          if (this.follows(a, b)) { ma = 1; mb = Infinity; }
-          else if (this.follows(b, a)) { ma = Infinity; mb = 1; }
-          if (this.hostile(a.owner, b.owner) && ma !== Infinity && mb !== Infinity) {
-            // Enemies never give way to each other: whoever moved into the other is the one put back (mass would let
-            // big units bully small ones out of the way in a fight). "Moved" is its latest move (walked, stepped
-            // aside, or was shoved there by its own side: wolves crowding round a rifleman shove each other into it,
-            // and it must not be shoved back for that), so a melee attacker that pressed in and now stands biting
-            // still counts as the one that came in. A move of its own this tick outranks a shove this tick; only two
-            // moves alike (both walking into each other) part evenly. Being put back by an enemy is no move.
-            const at = a.mv_tick ?? -1, bt = b.mv_tick ?? -1;
-            if (at !== bt) { ma = at > bt ? 1 : Infinity; mb = bt > at ? 1 : Infinity; }
-            else ma = mb = 1;
-          } else if (a.owner !== b.owner && ma !== Infinity && mb !== Infinity) {
-            ma = mb = 1;                      // allies jostle evenly
-          }
-          // (a unit walking back to its spot after making way doesn't count as walking: it shoulders nobody aside)
-          const am = a.moved && !a.homing, bm = b.moved && !b.homing;
-          if (a.owner === b.owner && am !== bm && ah === bh) {
-            // (but nothing small shoulders aside something far heavier than itself: riflemen file round an Ironclad)
-            if (am && ma * 2 >= mb) ma *= 4;
-            else if (bm && mb * 2 >= ma) mb *= 4;
-          }
-          // neither can give way (both holding, or holding against the Landship): leave them be; avoidance keeps
-          // walkers from making such overlaps in the first place
-          if (ma === Infinity && mb === Infinity && (ah || bh)) continue;
-          const wa = ma === mb ? 0.5 : ma === Infinity ? 0 : mb === Infinity ? 1 : mb / (ma + mb);
-          const wb = 1 - wa;
-          const nx = dx / d, ny = dy / d;
-          // a walker nudging a friend who stands about moves them to the side of its path, not along in front of it
-          // (straight ahead, the push points forward and the bystander would be bulldozed all the way)
-          let ax = nx, ay = ny, bx = nx, by = ny;
-          if (a.owner === b.owner && am !== bm) {
-            const m = am ? a : b, f = m.rev ? m.face + Math.PI : m.face;
-            const hx = Math.cos(f), hy = Math.sin(f);
-            const sx = am ? nx : -nx, sy = am ? ny : -ny;      // from the walker to the bystander
-            const side = (hx * sy - hy * sx) >= 0 ? 1 : -1, px = -hy * side, py = hx * side;
-            const ex = sx * 0.4 + px, ey = sy * 0.4 + py, el = Math.hypot(ex, ey) || 1;
-            if (am) { bx = ex / el; by = ey / el; } else { ax = -ex / el; ay = -ey / el; }
-          }
-          // between friends, a shove moves a unit no faster than it walks, so pushed units slide aside instead of
-          // popping (enemies, and bodies deep inside each other, are still put apart at once)
-          let da = ov * wa, db = ov * wb;
-          if (!this.hostile(a.owner, b.owner) && ov < 0.4 * Math.min(a.r, b.r)) {
-            da = Math.min(da, this.shove_pace(a)); db = Math.min(db, this.shove_pace(b));
-          }
-          const shove = a.owner === b.owner, st = 2 * tk;
-          if (da > 0) { this.try_move(a, a.x - ax * da, a.y - ay * da); if (shove && !(a.mv_tick > st)) a.mv_tick = st; }
-          if (db > 0) { this.try_move(b, b.x + bx * db, b.y + by * db); if (shove && !(b.mv_tick > st)) b.mv_tick = st; }
+          // aircraft on the move pass over and under each other (a flight stacks up as it flies, as in StarCraft and
+          // Stormgate) and spread out once they stop: only two at rest are put apart
+          if (a.air && (a.moved || b.moved)) continue;
+          if (this.sep_pair(a, b, tk, false) > 0 && a.owner === b.owner) pairs.push(a, b);
         }
       }
     }
+    // Pushing one pair apart can push one of them into a third: one pass in a fixed order leaves a packed crowd
+    // overlapping somewhere, and the overlap is handed on round the crowd tick after tick (bodies sitting deep
+    // inside each other). So the pairs of one player's units found touching or nearly touching are gone over
+    // again, a few times while any of them still overlaps deeply, and such overlaps are gone within the tick.
+    // Only the deep ones: going over light overlaps again would shove friends along at several times walking pace
+    // (shove_pace is per push), and enemies keep the first pass's rule of who is put back.
+    for (let it = 1; it < SEP_ITERS && pairs.length; it++) {
+      let any = false;
+      for (let i = 0; i < pairs.length; i += 2) if (this.sep_pair(pairs[i], pairs[i + 1], tk, true) === 2) any = true;
+      if (!any) break;
+    }
+  },
+
+  // Puts a and b apart if their bodies overlap (one push, split by who gives way); returns 2 if they overlapped,
+  // 1 if they are within SEP_NEAR px of touching, else 0. deep: only an overlap deeper than a light shove's
+  // (separate's later passes).
+  sep_pair(a, b, tk, deep) {
+    let dx = b.x - a.x, dy = b.y - a.y;
+    const d2 = dx * dx + dy * dy;
+    const rr = a.r + b.r;
+    if (d2 >= rr * rr) {
+      return d2 < (rr + SEP_NEAR) * (rr + SEP_NEAR) ? 1 : 0;
+    }
+    const d = Math.sqrt(d2) || 0.01;
+    if (d2 === 0) {
+      // two bodies on the very same spot: part them in a random direction, scaled to the length d stands for
+      // (unscaled, dx / d was up to 100, and the push threw a worker 13 tiles over a cliff into a closed pocket)
+      dx = this.rng.uniform(-1, 1);
+      dy = this.rng.uniform(-1, 1);
+      const l = Math.sqrt(dx * dx + dy * dy) || 1;
+      dx = dx / l * d; dy = dy / l * d;
+    }
+    const ov = (rr - d) * 0.5;
+    if (deep && ov < 0.4 * Math.min(a.r, b.r)) return 0;
+    // who gives way: the lighter body, by mass (push_mass); among one player's units whoever is walking
+    // shoulders aside whoever stands about (if not much heavier); a unit on Hold Position, at work, rooted or
+    // taking aim never gives way, to friend or foe (orca_static), so units holding a choke can't be shoved
+    // aside; the Landship can't be pushed at all
+    let ma = this.push_mass(a), mb = this.push_mass(b);
+    const foes = this.hostile(a.owner, b.owner);
+    const ah = !a.air && this.orca_static(a, foes), bh = !b.air && this.orca_static(b, foes);
+    if (ah) ma = Infinity;
+    if (bh) mb = Infinity;
+    // a follower never shoves the unit it follows: it is the one put back
+    if (this.follows(a, b)) { ma = 1; mb = Infinity; }
+    else if (this.follows(b, a)) { ma = Infinity; mb = 1; }
+    if (foes && ma !== Infinity && mb !== Infinity) {
+      // Enemies never give way to each other: whoever moved into the other is the one put back (mass would let
+      // big units bully small ones out of the way in a fight). "Moved" is its latest move (walked, stepped
+      // aside, or was shoved there by its own side: wolves crowding round a rifleman shove each other into it,
+      // and it must not be shoved back for that), so a melee attacker that pressed in and now stands biting
+      // still counts as the one that came in. A move of its own this tick outranks a shove this tick; only two
+      // moves alike (both walking into each other) part evenly. Being put back by an enemy is no move.
+      const at = a.mv_tick ?? -1, bt = b.mv_tick ?? -1;
+      if (at !== bt) { ma = at > bt ? 1 : Infinity; mb = bt > at ? 1 : Infinity; }
+      else ma = mb = 1;
+    } else if (a.owner !== b.owner && ma !== Infinity && mb !== Infinity) {
+      ma = mb = 1;                      // allies jostle evenly
+    }
+    // (a unit walking back to its spot after making way doesn't count as walking: it shoulders nobody aside)
+    const am = a.moved && !a.homing, bm = b.moved && !b.homing;
+    if (a.owner === b.owner && am !== bm && ah === bh) {
+      // (but nothing small shoulders aside something far heavier than itself: riflemen file round an Ironclad)
+      if (am && ma * 2 >= mb) ma *= 4;
+      else if (bm && mb * 2 >= ma) mb *= 4;
+    }
+    // neither can give way (both holding, or holding against the Landship): leave them be; avoidance keeps
+    // walkers from making such overlaps in the first place
+    if (ma === Infinity && mb === Infinity && (ah || bh)) return 0;
+    const wa = ma === mb ? 0.5 : ma === Infinity ? 0 : mb === Infinity ? 1 : mb / (ma + mb);
+    const wb = 1 - wa;
+    const nx = dx / d, ny = dy / d;
+    // a walker nudging a friend who stands about moves them to the side of its path, not along in front of it
+    // (straight ahead, the push points forward and the bystander would be bulldozed all the way)
+    let ax = nx, ay = ny, bx = nx, by = ny;
+    if (a.owner === b.owner && am !== bm) {
+      const m = am ? a : b, f = m.rev ? m.face + Math.PI : m.face;
+      const hx = DM.cos(f), hy = DM.sin(f);
+      const sx = am ? nx : -nx, sy = am ? ny : -ny;      // from the walker to the bystander
+      const side = (hx * sy - hy * sx) >= 0 ? 1 : -1, px = -hy * side, py = hx * side;
+      const ex = sx * 0.4 + px, ey = sy * 0.4 + py, el = DM.hypot(ex, ey) || 1;
+      if (am) { bx = ex / el; by = ey / el; } else { ax = -ex / el; ay = -ey / el; }
+    }
+    // between friends, a shove moves a unit no faster than it walks, so pushed units slide aside instead of
+    // popping (enemies, and bodies deep inside each other, are still put apart at once)
+    let da = ov * wa, db = ov * wb;
+    if (!this.hostile(a.owner, b.owner) && ov < 0.4 * Math.min(a.r, b.r)) {
+      da = Math.min(da, this.shove_pace(a)); db = Math.min(db, this.shove_pace(b));
+    }
+    const shove = a.owner === b.owner, st = 2 * tk;
+    if (da > 0) { this.try_move(a, a.x - ax * da, a.y - ay * da); if (shove && !(a.mv_tick > st)) a.mv_tick = st; }
+    if (db > 0) { this.try_move(b, b.x + bx * db, b.y + by * db); if (shove && !(b.mv_tick > st)) b.mv_tick = st; }
+    return 2;
   },
 
   // the most a friendly shove moves u in one push: a fraction of its walking step (a few pushes in one tick still
@@ -5532,7 +6625,9 @@ Object.assign(Game.prototype, {
         continue;
       }
       e.dead = true;
-      if (e.owner >= 0 && !e.illusion && !(e.is_bld && e.done === false && e.data.faction === "court" && e.hp > 0)) {
+      // [qa8] what wipe_out removed (surrender, defeat, leaving) was not lost in a fight nor destroyed by anyone: the
+      // result screen counted a surrendered player's whole base and army as "Lost"
+      if (e.owner >= 0 && !e.illusion && !e.wiped && !(e.is_bld && e.done === false && e.data.faction === "court" && e.hp > 0)) {
         const val = sum(e.data.cost ?? [0, 0]) / (!e.is_bld ? (e.data.pack ?? 1) : 1);
         this.players[e.owner].lost += val;
         if (e.last_by != null && 0 <= e.last_by && e.last_by < this.players.length && this.hostile(e.last_by, e.owner)) {
@@ -5567,23 +6662,27 @@ Object.assign(Game.prototype, {
     }
   },
 
+  // everything a player owns dies (marked dead too: hp 0 alone is undone by regrowth or building before cleanup)
+  wipe_out(pidx) {
+    for (const e of this.ents.values()) {
+      if (e.owner === pidx) { e.hp = 0; e.dead = true; e.wiped = true; }   // [qa8] wiped: kept out of lost/killed in cleanup
+    }
+  },
+
   check_end() {
     if (this.coop) return this.coop.check_end();       // a co-op mission ends by its objective (coop.js)
     if (this.over) {
       return;
     }
+    if (this.tick % 15 === 0) this.expose_check();
     for (const p of this.players) {
       if (!p.alive) {
         continue;
       }
-      if (!any(this.ents.values(), (e) => e.owner === p.idx && e.is_bld && e.kind !== "mine" && e.kind !== "bulb")) {
+      if (!any(this.ents.values(), (e) => e.owner === p.idx && e.is_bld && e.kind !== "mine")) {
         p.alive = false;
         this.broadcast({"t": "msg", "text": p.name + " has been defeated!"});
-        for (const e of [...this.ents.values()]) {
-          if (e.owner === p.idx) {
-            e.hp = 0;
-          }
-        }
+        this.wipe_out(p.idx);
       }
     }
     const alive = this.players.filter((p) => p.alive);
@@ -5599,6 +6698,34 @@ Object.assign(Game.prototype, {
     }
   },
 
+  // A player who has had no finished town hall for REVEAL_AFTER is shown to every enemy, all its buildings and
+  // units (cloaked ones still need a detector), until it has a hall again: the usual RTS rule that ends games
+  // already decided, where a beaten player hid on in a last outbuilding or two for the rest of the game. Everyone is
+  // told when it starts and when it ends. (Checked twice a second, from check_end.)
+  expose_check() {
+    let halls = null;
+    for (const p of this.players) {
+      if (!p.alive) { p.exposed = false; continue; }
+      if (halls === null) {
+        halls = new Set();
+        for (const e of this.ents.values()) if (e.is_bld && e.done && !e.dead && e.data.townhall && e.owner >= 0) halls.add(e.owner);
+      }
+      if (halls.has(p.idx)) {
+        p.nohall_t = null;
+        if (p.exposed) {
+          p.exposed = false;
+          this.broadcast({"t": "msg", "text": p.name + " has a town hall again and is hidden once more."});
+        }
+        continue;
+      }
+      if (p.nohall_t === null) p.nohall_t = this.tick;
+      if (!p.exposed && this.tick - p.nohall_t >= REVEAL_AFTER) {
+        p.exposed = true;
+        this.broadcast({"t": "msg", "text": p.name + " has had no town hall for a minute: everything they have left is revealed to their enemies."});
+      }
+    }
+  },
+
   // ---------------------------------------------------------- network
   start_msg() {
     return {"t": "start", "seed": this.seed, "w": W, "h": H, "hz": TICK,
@@ -5606,6 +6733,7 @@ Object.assign(Game.prototype, {
                     "theme": map_theme(this.map_id, this.seed),
                     "players": MAPS[this.map_id].players, "teams": !!MAPS[this.map_id].team_map},
             "tutorial": !!this.tutorial,
+            "lesson": this.tutorial ? this.tutorial.lesson : 0,
             "coop": this.coop ? this.coop.start_info() : null,
             "terrain": Array.from(this.terrain).join(""),
             "levels": Array.from(this.level).join(""),
@@ -5619,7 +6747,10 @@ Object.assign(Game.prototype, {
     }
     if (t === "attack" || t === "gather" || t === "repair") {
       const e = this.ents.get(o.id);
-      return e ? [{"attack": "a", "gather": "g", "repair": "r"}[t], Math.round(e.x), Math.round(e.y)] : null;
+      // (the target's id last: the page draws the line to where it last SAW a target that is now in the fog, and
+      // straight to a point order's spot, which gives nothing away; [qa10] without it a new move into the fog kept
+      // ending at the last point seen, owner's note 112)
+      return e ? [{"attack": "a", "gather": "g", "repair": "r"}[t], Math.round(e.x), Math.round(e.y), 0, e.id] : null;
     }
     if (t === "build") {
       const sz = BLDS[o.kind].size;
@@ -5630,13 +6761,13 @@ Object.assign(Game.prototype, {
 
   saturation(hall) {
     // [coal workers, coal full, main-vent workers, vents full] around a town hall, for the labels over it
-    const R2 = (12 * T) ** 2, court = hall.data.faction === "court";
+    const R2 = sq(12 * T), court = hall.data.faction === "court";
     let cw = 0, cf = 0, aw = 0, af = 0;
     for (const e of this.ents.values()) {
-      if ((e.x - hall.x) ** 2 + (e.y - hall.y) ** 2 > R2) continue;
+      if (sq(e.x - hall.x) + sq(e.y - hall.y) > R2) continue;
       if (e.kind === "coal" && e.amount > 0) {
         cf += 2; cw += mapGet(this.gcount, e.id, 0);
-      } else if (court && e.kind === "vent" && e.amount > 0 && !any(this.ents.values(), (pp) => pp.kind === "pump" && pp.vent === e.id)) {
+      } else if (court && e.kind === "vent" && e.amount > 0 && !this.pump_on(e)) {
         af += 3; aw += mapGet(this.gcount, e.id, 0);
       } else if (!court && e.kind === "pump" && e.owner === hall.owner && e.done) {
         const v = this.ents.get(e.vent);
@@ -5647,47 +6778,49 @@ Object.assign(Game.prototype, {
   },
 
   abil_state(e) {
+    // [qa8] cooldowns go out rounded UP to the tenth (cd_up): rounded to nearest, 0.04 s left showed as ready, and a
+    // press in that tick or two was refused with "not ready" while the button looked ready
     // Remaining/total seconds for abilities and timers the UI shows as cooldown sweeps.
     const ab = {};
     const d = e.data;
     if (truthy(d.snipe)) {
-      ab.snipe = [rnd(Math.max(0, e.snipe_cd), 1), d.snipe.cooldown];
+      ab.snipe = [cd_up(e.snipe_cd), d.snipe.cooldown];
     }
     if (truthy(d.camo)) {
-      ab.camo = [rnd(Math.max(0, e.camo_cd), 1), d.camo.cooldown];
+      ab.camo = [cd_up(e.camo_cd), d.camo.cooldown];
     }
     if (truthy(d.mites) && e.mite_q > 0) {
-      ab.mite = [rnd(d.mites.time - e.mite_t, 1), d.mites.time];
+      ab.mite = [rnd(d.mites.time - e.mite_t, 1), d.mites.time, e.mite_q];      // (seconds done, seconds each, how many queued)
     }
     if (e.life != null) {
       ab.life = [rnd(Math.max(0, e.life), 1), (e.illusion && truthy(d.mirror)) ? d.mirror.decoy : (d.life ?? 60)];
     }
     for (const key of ["entangle", "mirror", "boost", "lightning", "roots", "blight", "bloomheal", "wispmark", "thornwall", "veil", "stomp"]) {
       if (truthy(d[key])) {
-        ab[key] = [rnd(Math.max(0, e.abil_cd), 1), d[key].cooldown];
+        ab[key] = [cd_up(e.abil_cd), d[key].cooldown];
       }
     }
     if (truthy(d.energy) && e.energy != null) {
       ab.energy = [Math.trunc(e.energy), d.energy.max];
     }
     if (truthy(d.burrow)) {
-      ab.burrow = [rnd(Math.max(0, e.abil_cd), 1), 1];
+      ab.burrow = [cd_up(e.abil_cd), 1];
     }
     if (d.groundAttack) {
-      ab.shot = [rnd(Math.max(0, e.cd), 1), d.cd];        // reload shown on the Attack Ground button
+      ab.shot = [cd_up(e.cd), d.cd];        // reload shown on the Attack Ground button
     }
     if (d.barrier) {
       // Bark Ward: strength left while it is up (0 when down), and its regrowth; everyone sees a raised ward
-      ab.ward = [e.bar_t > 0 ? Math.ceil(e.bar_hp) : 0, rnd(Math.max(0, e.bar_cd || 0), 1), d.barrier.cooldown, d.barrier.absorb];
+      ab.ward = [e.bar_t > 0 ? Math.ceil(e.bar_hp) : 0, cd_up(e.bar_cd || 0), d.barrier.cooldown, d.barrier.absorb];
     }
     if (e.fuse != null) {
       ab.fuse = [rnd(e.fuse, 1), d.selfDestruct.fuse];
     }
     if (truthy(d.charge)) {
-      ab.charge = [rnd(Math.max(0, e.charge_cd), 1), d.charge.cooldown];
+      ab.charge = [cd_up(e.charge_cd), d.charge.cooldown];
     }
     if (truthy(d.flare) && e.owner >= 0) {
-      ab.flare = [rnd(Math.max(0, e.flare_cd), 1), d.flare.cooldown];
+      ab.flare = [cd_up(e.flare_cd), d.flare.cooldown];
     }
     if (e.cargo.length) {
       const cg = [];
@@ -5721,7 +6854,9 @@ Object.assign(Game.prototype, {
         if (e.snipe_t != null) fl |= 256;
         if (e.cargo.length) fl |= Math.min(15, Math.trunc(this.cargo_load(e))) << 9;
         if (e.burrowed || e.charging || e.diving) fl |= 1 << 18;
-        if (e.kind === "dreadnought" && this.aa_weapon(e)) fl |= 1 << 18;     // flak turret fitted
+        // an anti-air gun that comes with research, fitted: the Dreadnought's flak turret, the Gyrocopter's Sky
+        // Rockets, the Rocketeer's proximity fuses (the art shows the variant)
+        if ((e.data.aaUp || (e.data.aa && e.data.aa.upgrade)) && !e.data.mites && this.aa_weapon(e)) fl |= 1 << 18;
         if (e.ground_t > 0) fl |= 1 << 29;
         if (e.illusion) fl |= 1 << 19;
         if (e.root_t > 0) fl |= 1 << 24;
@@ -5729,7 +6864,10 @@ Object.assign(Game.prototype, {
         if (e.shred > 0) fl |= 1 << 26;
         if (e.boost_t > 0) fl |= 1 << 28;
         if (truthy(e.data.camo) && e.camo_cd <= 0 && this.players[e.owner].ups.has(e.data.camo.research)) fl |= 1 << 17;
-        if (truthy(e.data.mites)) fl |= (e.mites << 18) | (e.mite_q << 21) | (e.auto ? (1 << 27) : 0);
+        // Aerostat: Mites stored in bits 13-15 (they hang under it, everyone sees them), 20 one being assembled, 27
+        // auto-assembly; how many are queued is in ab.mite (abil_state). (They were in 18-23, where bits 18, 21, 22
+        // and 23 mean other things.)
+        if (truthy(e.data.mites)) fl |= (e.mites << 13) | (e.mite_q > 0 ? (1 << 20) : 0) | (e.auto ? (1 << 27) : 0);
         if (e.data.empower && this.empower_ready(e)) fl |= 1 << 21;       // archer: empowered arrow nocked
         if (e.noauto) fl |= 1 << 22;                                       // auto-attack switched off
         if (e.order && e.order.t === "build") fl |= 1 << 31;               // a worker off to build or building (the sign bit)
@@ -5758,8 +6896,11 @@ Object.assign(Game.prototype, {
           extra.p = Math.round(e.progress * 100);
         }
         if (e.queue.length) {
+          // what it is making (kind, % done), first the one in hand: a unit, a research, the Slipway's Landship
           extra.q = e.queue.map((q) => [q.k, Math.round((1 - q.t / q.tot) * 100)]);
           if (e.queue[0].wait) extra.qw = 1;
+          // a refit or conversion under way (the Foundry's heavy bay, the Cannon Tower, the Moonlit Roost): into what, % done
+          if (e.queue[0].conv) extra.cv = [e.queue[0].k, Math.round((1 - e.queue[0].t / e.queue[0].tot) * 100)];
         }
         if (e.rally) {
           extra.r = [Math.round(e.rally[0]), Math.round(e.rally[1])];
@@ -5794,12 +6935,16 @@ Object.assign(Game.prototype, {
       }
       ents.push([e.id, e.kind, e.owner, rnd(e.x, 1), rnd(e.y, 1), Math.max(1, Math.ceil(e.hp)),
                  rnd(e.face, 2), fl, extra, det,
-                 (!e.is_bld && (truthy(e.data.turret) || truthy(e.data.fireOnMove))) ? rnd(e.tface, 2) : null,   // fireOnMove: the walker's guns turn to their mark
-                 this.abil_state(e)]);
+                 (!e.is_bld && (truthy(e.data.turret) || truthy(e.data.fireOnMove))) ? rnd(e.tface, 2) : null,   // fireOnMove: the guns turn to their mark
+                 this.abil_state(e),
+                 // the main gun's target, for a kind whose guns are drawn aiming (a turret, several guns, an
+                 // anti-air gun, the Mortar's barrel): the 3D view lifts the barrels to it, from its own idea of how
+                 // high aircraft fly, and lays the Mortar onto it before its first shot
+                 !e.is_bld && e.target != null && (truthy(e.data.turret) || truthy(e.data.fireOnMove) || e.data.weapons || e.data.aa || e.data.aaUp || e.data.groundAttack) ? e.target : null]);
     }
     const pl = this.players.map((p) => ({"coal": Math.trunc(p.coal), "aether": Math.trunc(p.aether), "used": p.used, "cap": p.cap,
                                          "ups": [...p.ups].sort(), "lv": Object.assign({}, p.lvl),
-                                         "res": [...p.researching].sort(), "alive": p.alive}));
+                                         "res": [...p.researching].sort(), "alive": p.alive, "ex": p.exposed ? 1 : 0}));
     const ev = this.events;
     this.events = [];
     const snap = {"t": "s", "k": this.tick, "e": ents, "p": pl, "ev": ev};
@@ -5821,8 +6966,8 @@ Object.assign(Game.prototype, {
 // * Court: Sprigs grow a Dragon Roost (Heartwood Shrine + Moonlit Eyrie), then are sacrificed into it (at least
 //   hatch.min, up to hatch.extra more to hurry it, with diminishing returns). The Roost gives way to the Dragon.
 //   The Dragon lands and takes off (data "flight"): its data is swapped for the "landed" profile on the ground, so
-//   every stat_* helper reads the right armour, speed and breath weapon. In the air it flies with momentum and
-//   quickens nearby allies (aura) and can make an Inferno Sweep (data "inferno": a line of burning ground, fire
+//   every stat_* helper reads the right armour, speed and breath weapon. In the air it flies like the other big
+//   aircraft (at its speed, turning at its turn rate, stopping where it is told) and quickens nearby allies (aura) and can make an Inferno Sweep (data "inferno": a line of burning ground, fire
 //   clouds in update_clouds); on the ground it can Roar, weakening every enemy close by (Game.roar_mult).
 // * The Landship's Boiler Overdrive (data "overdrive") hastens allies near it for a while (Ent od_until/od_m/od_s,
 //   read by stat_cd via haste_mult and by stat_speed) and patches up machines.
@@ -5831,7 +6976,7 @@ Object.assign(Game.prototype, {
 //   ordinary weapon, aimed by turning the hull) it carries independent guns ("weapons": flamers with fixed side arcs
 //   and anti-air turrets), each with its own cooldown, target and turret angle (boss_weapons).
 // Hooks elsewhere: Ent fields (bs, haste_until/haste_m, weak_until/weak_m), stat_cd / stat_dmg / stat_dmg_mult,
-// move_to (fly_to), handle_cmd (boss_allow, boss_cmd), update_building (update_boss_building), update_unit
+// handle_cmd (boss_allow, boss_cmd), update_building (update_boss_building), update_unit
 // (boss_tick, the "sacrifice" order), update_supply (Sprigs inside a Roost), snapshot (boss_flags, boss_extra,
 // boss_abil).
 
@@ -5849,7 +6994,7 @@ function boss_landed_data(kind) {
 
 Object.assign(Game.prototype, {
   boss_new_state(e) {
-    return { mode: e.data.flight ? (e.air ? "air" : "ground") : null, tr: 0, to: null, vx: 0, vy: 0, flew: -9,
+    return { mode: e.data.flight ? (e.air ? "air" : "ground") : null, tr: 0, to: null,
              roar_cd: 0, roar_t: -9999, main_t: -9999, cd_prev: null, w: null,
              inferno_cd: 0, sweep: null, od_cd: 0, od_t: 0,
              sprigs: 0, hatch: 0, started: false, ann: false };
@@ -5894,7 +7039,7 @@ Object.assign(Game.prototype, {
       let room = hd.min + hd.extra - bs.sprigs - coming;
       const sprigs = sortedBy(units.filter((u) => this.is_worker(u) && u.data.faction === "court"
                                                   && !(u.order && u.order.t === "sacrifice" && u.order.id === b.id)),
-                              (u) => Math.hypot(u.x - b.x, u.y - b.y));
+                              (u) => DM.hypot(u.x - b.x, u.y - b.y));
       if (!sprigs.length) return;
       if (room <= 0) {
         this.msg(pidx, `The Roost can take no more Sprigs (${hd.min + hd.extra} at most).`);
@@ -5931,7 +7076,7 @@ Object.assign(Game.prototype, {
         if (bs.mode !== "ground" || bs.tr > 0) { flying = true; continue; }
         if (bs.roar_cd <= 0) this.boss_roar(u);
       }
-      if (flying) this.msg(pidx, "The Dragon can only Roar on the ground.");
+      if (flying) this.msg(pidx, "The Dragon can only Roar while landed.");
     } else if (c === "inferno") {
       // the flying dragon swoops along a line toward the spot, setting the ground ablaze behind it
       const x = num(m.x), y = num(m.y);
@@ -6094,7 +7239,7 @@ Object.assign(Game.prototype, {
       if (bs.sweep) {
         // Inferno Sweep under way: flies the line and nothing else
         this.boss_sweep(u);
-        u.moved = Math.hypot(u.x - ox, u.y - oy) > 0.3;
+        u.moved = DM.hypot(u.x - ox, u.y - oy) > 0.3;
         return true;
       }
       if (bs.tr > 0) {
@@ -6102,16 +7247,12 @@ Object.assign(Game.prototype, {
         u.path = [];
         u.path_goal = null;
         u.target = null;
-        if (bs.mode === "air") this.boss_coast(u, 2.5);                  // gliding down to a stop
         if (bs.tr <= 0) this.boss_set_mode(u, bs.to);
-        u.moved = Math.hypot(u.x - ox, u.y - oy) > 0.3;
+        u.moved = DM.hypot(u.x - ox, u.y - oy) > 0.3;
         return true;
       }
       u.air = bs.mode === "air" && u.ground_t <= 0;                      // (vines may have dragged it down)
-      if (bs.mode === "air") {
-        if (bs.flew !== this.tick - 1) this.boss_coast(u, 1.0);          // not steered last tick: momentum carries it on
-        if ((this.tick + u.id) % P20(10) === 0) this.boss_aura(u);
-      }
+      if (bs.mode === "air" && (this.tick + u.id) % P20(10) === 0) this.boss_aura(u);
     }
     this.boss_weapons(u);
     return false;
@@ -6122,9 +7263,9 @@ Object.assign(Game.prototype, {
     bs.mode = mode;
     bs.tr = 0;
     bs.to = null;
-    bs.vx = bs.vy = 0;
     bs.w = null;
     u.spd_f = 0.15;
+    u.trk_s = undefined;                  // its tracks' style and size are read again from the body it now has (tracks.js)
     if (mode === "ground") {
       u.data = boss_landed_data(u.kind);
       u.air = false;
@@ -6140,54 +7281,13 @@ Object.assign(Game.prototype, {
     }
   },
 
-  fly_to(u, gx, gy, arrive) {
-    // Flight with momentum (data "inertia": accel = seconds to full speed, turn = rad/s, grip = how fast the
-    // velocity swings round to the new heading). Brakes to stop at the goal. Returns true on arrival.
-    const bs = u.bs || (u.bs = this.boss_new_state(u));
-    const inr = u.data.inertia;
-    bs.flew = this.tick;
-    const vmax = this.stat_speed(u), acc = vmax / inr.accel;
-    const dx = gx - u.x, dy = gy - u.y, d = Math.hypot(dx, dy);
-    const want = Math.atan2(dy, dx);
-    if (d > 2) u.face = this.turn_toward(u.face, want, inr.turn);
-    const off = Math.abs(this.angdiff(u.face, want));
-    const sp = Math.hypot(bs.vx, bs.vy);
-    let goal = Math.min(vmax, Math.sqrt(2 * acc * 0.8 * Math.max(0, d - arrive)));    // brake in time for the spot
-    goal *= 0.4 + 0.6 * Math.max(0, Math.cos(Math.min(off, Math.PI / 2)));             // ease off while banking round
-    const ns = sp < goal ? Math.min(goal, sp + acc * DT) : Math.max(goal, sp - acc * 1.6 * DT);
-    // the velocity only gradually follows the heading, so it swings wide through turns
-    const k = Math.min(1, inr.grip * DT);
-    let vx = bs.vx + (Math.cos(u.face) * ns - bs.vx) * k, vy = bs.vy + (Math.sin(u.face) * ns - bs.vy) * k;
-    const m = Math.hypot(vx, vy);
-    if (m > 1e-6) { vx *= ns / m; vy *= ns / m; }
-    bs.vx = vx; bs.vy = vy;
-    u.x = Math.min(Math.max(u.x + vx * DT, 4), W * T - 4);
-    u.y = Math.min(Math.max(u.y + vy * DT, 4), H * T - 4);
-    return Math.hypot(gx - u.x, gy - u.y) <= Math.max(arrive, 1);
-  },
-
-  boss_coast(u, brake) {
-    // no one steering: keep drifting the way it was going, slowing down
-    const bs = u.bs, sp = Math.hypot(bs.vx, bs.vy);
-    if (!u.air || sp < 0.5) {
-      bs.vx = bs.vy = 0;
-      return;
-    }
-    const inr = u.data.inertia || UNITS[u.kind].inertia;
-    const dec = (u.data.speed || 1) * T / inr.accel * brake * DT;
-    const ns = Math.max(0, sp - dec);
-    bs.vx *= ns / sp; bs.vy *= ns / sp;
-    u.x = Math.min(Math.max(u.x + bs.vx * DT, 4), W * T - 4);
-    u.y = Math.min(Math.max(u.y + bs.vy * DT, 4), H * T - 4);
-  },
-
   boss_aura(u) {
     // the dragon on the wing: allied units close by attack faster (refreshed every half second)
     const au = u.data.aura;
     if (!truthy(au)) return;
     const R = au.radius * T;
     for (const e of this.query(u.x, u.y, R + T)) {
-      if (e !== u && e.owner === u.owner && !e.is_bld && !e.is_res && !e.dead && Math.hypot(e.x - u.x, e.y - u.y) <= R) {
+      if (e !== u && e.owner === u.owner && !e.is_bld && !e.is_res && !e.dead && DM.hypot(e.x - u.x, e.y - u.y) <= R) {
         e.haste_until = this.tick + P20(15);
         e.haste_m = 1 + au.cdPct / 100;
       }
@@ -6199,7 +7299,7 @@ Object.assign(Game.prototype, {
     const rr = u.data.roar, R = rr.radius * T;
     for (const e of this.ents.values()) {             // (a command: the spatial hash may be a tick old here)
       if (!this.hostile(u.owner, e.owner) || e.dead || e.is_res || e.hidden) continue;
-      const d = e.is_bld ? this.rect_dist(u.x, u.y, e) : Math.hypot(e.x - u.x, e.y - u.y) - e.r;
+      const d = e.is_bld ? this.rect_dist(u.x, u.y, e) : DM.hypot(e.x - u.x, e.y - u.y) - e.r;
       if (d <= R) {
         e.weak_until = this.tick + Math.round(rr.duration * TICK);
         e.weak_m = rr.mult;
@@ -6215,11 +7315,11 @@ Object.assign(Game.prototype, {
     // start an Inferno Sweep: a line from the dragon toward the spot (at most inferno.length tiles), set ablaze
     // patch by patch as the dragon flies along it
     const inf = u.data.inferno, bs = u.bs;
-    let dx = x - u.x, dy = y - u.y, d = Math.hypot(dx, dy);
-    if (d < 1) { dx = Math.cos(u.face); dy = Math.sin(u.face); d = 1; }
+    let dx = x - u.x, dy = y - u.y, d = DM.hypot(dx, dy);
+    if (d < 1) { dx = DM.cos(u.face); dy = DM.sin(u.face); d = 1; }
     const len = Math.min(inf.length * T, Math.max(3 * T, d));
     const x2 = Math.min(Math.max(u.x + dx / d * len, 4), W * T - 4), y2 = Math.min(Math.max(u.y + dy / d * len, 4), H * T - 4);
-    const L = Math.hypot(x2 - u.x, y2 - u.y);
+    const L = DM.hypot(x2 - u.x, y2 - u.y);
     bs.sweep = { x1: u.x, y1: u.y, x2: x2, y2: y2, len: L, n: Math.floor(L / (inf.spacing * T)) + 1, k: 0, t: 0 };
     bs.inferno_cd = inf.cooldown;
     u.target = null;
@@ -6230,25 +7330,37 @@ Object.assign(Game.prototype, {
   },
 
   boss_sweep(u) {
-    // fly the sweep line; each fire patch lights as the dragon passes its spot (all the rest after 4s, should it
-    // swing wide). Patches are ground fire clouds (update_clouds): they burn enemy ground units for a few seconds.
-    const inf = u.data.inferno || UNITS[u.kind].inferno, sw = u.bs.sweep;
+    // Fly the sweep line at the speed of its fire front (data inferno.speed, tiles/s, about twice the Dragon's
+    // cruise): the Dragon rides the front, each patch lighting under it as it passes, so the fire never runs ahead of
+    // it or trails behind, and the sweep doubles as a short burst of speed. A slow (or anything else that cuts its flight speed) slows
+    // the front by the same share. Patches are ground fire clouds (update_clouds): they burn the ground units in them for a
+    // few seconds, whoever owns them (friend or foe), the Dragon itself aside.
+    const inf = u.data.inferno || UNITS[u.kind].inferno, sw = u.bs.sweep, bs = u.bs;
     if (!u.air) {                 // dragged out of the sky by roots: the sweep is over
       u.bs.sweep = null;
       return;
     }
     sw.t += DT;
-    this.fly_to(u, sw.x2, sw.y2, T * 0.5);
     const ux = sw.x2 - sw.x1, uy = sw.y2 - sw.y1, L = Math.max(1, sw.len);
-    const along = ((u.x - sw.x1) * ux + (u.y - sw.y1) * uy) / L;
+    const base = (u.data.speed || UNITS[u.kind].speed || 1) * T;
+    const v = (inf.speed ?? 6) * T * Math.min(1.5, this.stat_speed(u) / base);
+    sw.f = Math.min(L, (sw.f ?? 0) + v * DT);
+    const want = DM.atan2(uy, ux);
+    u.face = this.turn_toward(u.face, want, 6.0);           // swings onto the line at once: the dash is its heading
+    u.x = Math.min(Math.max(sw.x1 + ux / L * sw.f, 4), W * T - 4);
+    u.y = Math.min(Math.max(sw.y1 + uy / L * sw.f, 4), H * T - 4);
+    const along = sw.f;
     const step = sw.n > 1 ? L / (sw.n - 1) : 0;
-    while (sw.k < sw.n && (sw.k * step <= along + 0.3 * T || sw.t > 4)) {
+    while (sw.k < sw.n && (sw.k * step <= along + 0.3 * T || sw.f >= L)) {
       const f = sw.n > 1 ? sw.k / (sw.n - 1) : 0;
       const px = sw.x1 + ux * f, py = sw.y1 + uy * f, r = inf.radius * T;
-      // (no per-patch event: the client draws the patches from the "inferno" event and data spacing/radius/duration)
-      this.clouds.push({ x: px, y: py, r: r, t: inf.duration, dps: inf.dps * this.stat_dmg_mult(u), owner: u.owner, kind: "fire", ap: inf.ap ?? "none" });
+      // (no per-patch event: the client draws the patches from the "inferno" event and data spacing/radius/duration/
+      // speed: the front moves at inferno.speed from the start of the line)
+      this.clouds.push({ x: px, y: py, r: r, t: inf.duration, dps: inf.dps * this.stat_dmg_mult(u), owner: u.owner, kind: "fire", ap: inf.ap ?? "none", src: u.id });
       sw.k += 1;
     }
+    // the burst ends with the fire: it stops at the end of the line, over the spot it aimed at, and is flown on from
+    // there like any aircraft
     if (sw.k >= sw.n) u.bs.sweep = null;
   },
 
@@ -6258,7 +7370,7 @@ Object.assign(Game.prototype, {
     const od = u.data.overdrive, R = od.radius * T;
     for (const e of this.ents.values()) {           // (also runs from handle_cmd, before this tick's spatial hash)
       if (e === u || e.is_bld || e.is_res || e.dead || e.inside || !this.allied(u.owner, e.owner)) continue;
-      if (Math.hypot(e.x - u.x, e.y - u.y) > R) continue;
+      if (DM.hypot(e.x - u.x, e.y - u.y) > R) continue;
       e.od_until = this.tick + P20(15);
       e.od_m = 1 + od.atkPct / 100;
       e.od_s = 1 + od.speedPct / 100;
@@ -6281,7 +7393,7 @@ Object.assign(Game.prototype, {
   weapon_mount(u, w) {
     // world position of a gun mounted at w.mount = [forward, right] tiles from the hull's centre
     if (!w.mount) return [u.x, u.y];
-    const cs = Math.cos(u.face), sn = Math.sin(u.face);
+    const cs = DM.cos(u.face), sn = DM.sin(u.face);
     return [u.x + (w.mount[0] * cs - w.mount[1] * sn) * T, u.y + (w.mount[0] * sn + w.mount[1] * cs) * T];
   },
 
@@ -6290,11 +7402,11 @@ Object.assign(Game.prototype, {
     const tgs = w.targets || "ground";
     if (tgs !== "both" && (tgs === "air") !== !!tg.air) return false;
     if (!this.visible_to(u.owner, tg)) return false;
-    const d = tg.is_bld ? this.rect_dist(mx, my, tg) : Math.hypot(tg.x - mx, tg.y - my) - tg.r;
+    const d = tg.is_bld ? this.rect_dist(mx, my, tg) : DM.hypot(tg.x - mx, tg.y - my) - tg.r;
     if (d > w.range * T) return false;
     if (w.dir != null && w.arc != null) {
       // fixed guns only cover their own arc (the flamethrowers: each its own flank)
-      const ta = Math.atan2(tg.y - my, tg.x - mx);
+      const ta = DM.atan2(tg.y - my, tg.x - mx);
       if (Math.abs(this.angdiff(u.face + w.dir, ta)) > w.arc) return false;
     }
     return true;
@@ -6302,9 +7414,11 @@ Object.assign(Game.prototype, {
 
   boss_acquire(u, w, mx, my) {
     let best = null, bscore = 1e18;
+    const spare = u.stop_t > this.tick ? u.stop_ids : null;       // told to stop shooting these (stop_fire)
     for (const e of this.query(mx, my, w.range * T + 2 * T)) {
       if (!this.boss_can_shoot(u, w, e, mx, my)) continue;
-      const d = e.is_bld ? this.rect_dist(mx, my, e) : Math.hypot(e.x - mx, e.y - my);
+      if (spare && spare.includes(e.id)) continue;
+      const d = e.is_bld ? this.rect_dist(mx, my, e) : DM.hypot(e.x - mx, e.y - my);
       const threat = (!e.is_bld && (e.data.dmg ?? 0) > 0) || (e.is_bld && e.data.dmg && e.done);
       const score = d + (threat ? 0 : (!e.is_bld ? 300 : 900));
       if (score < bscore) { best = e; bscore = score; }
@@ -6322,8 +7436,12 @@ Object.assign(Game.prototype, {
     const cdk = this.stat_cd(u) / (u.data.cd || 1);       // fire-rate research, haste... apply to every gun
     for (let i = 0; i < ws.length; i++) {
       const w = ws[i], st = bs.w[i];
+      // a module's gun (the Cinder Colossus's: coop_siege.js section) fires only when the module is fitted (u.mods);
+      // one with a mode of its own (lobbed, salvoes, chain lightning) is worked by the mission's director
+      if (w.module && !(u.mods && u.mods.includes(w.module))) continue;
       if (st.cd > 0) st.cd -= DT;
       const [mx, my] = this.weapon_mount(u, w);
+      if (w.mode) { if (this.coop && this.coop.module_gun) this.coop.module_gun(u, w, st, mx, my, cdk); continue; }
       let tg = st.tgt != null ? (this.ents.get(st.tgt) ?? null) : null;
       if (tg && !this.boss_can_shoot(u, w, tg, mx, my)) tg = null;
       if (!tg && (this.tick + u.id + i) % P20(3) === 0) tg = this.boss_acquire(u, w, mx, my);
@@ -6333,7 +7451,7 @@ Object.assign(Game.prototype, {
         st.ang = w.turret ? this.turn_toward(st.ang, u.face + (w.rest ?? 0), w.turret * 0.4) : u.face + (w.dir ?? 0);
         continue;
       }
-      const ta = Math.atan2(tg.y - my, tg.x - mx);
+      const ta = DM.atan2(tg.y - my, tg.x - mx);
       let aligned = true;
       if (w.turret) {
         st.ang = this.turn_toward(st.ang, ta, w.turret);
@@ -6385,17 +7503,18 @@ Object.assign(Game.prototype, {
     // dragon: roar cooldown, flight transition; guns: seconds since each fired (main gun first) and turret angles
     // relative to the hull, so the art can recoil and swing them
     const d = e.data, bs = e.bs;
-    if (truthy(d.roar)) ab.roar = [rnd(Math.max(0, bs.roar_cd), 1), d.roar.cooldown];
-    if (truthy(d.inferno)) ab.inferno = [rnd(Math.max(0, bs.inferno_cd), 1), d.inferno.cooldown];
+    if (truthy(d.roar)) ab.roar = [cd_up(bs.roar_cd), d.roar.cooldown];
+    if (truthy(d.inferno)) ab.inferno = [cd_up(bs.inferno_cd), d.inferno.cooldown];
     if (truthy(d.overdrive)) {
       ab.overdrive = [rnd(Math.max(0, bs.od_t), 1), d.overdrive.duration];        // active time left (art: the steam ring)
-      ab.overdriveCd = [rnd(Math.max(0, bs.od_cd), 1), d.overdrive.cooldown];     // cooldown (command button sweep)
+      ab.overdriveCd = [cd_up(bs.od_cd), d.overdrive.cooldown];     // cooldown (command button sweep)
     }
     if (bs.tr > 0) ab.flight = [rnd(bs.tr, 2), d.flight.time];
     if (d.weapons && d.weapons.length) {
       const age = (t) => rnd(Math.min(9.9, (this.tick - t) / TICK), 1);
       ab.wf = [age(bs.main_t)].concat(bs.w ? bs.w.map((st) => age(st.t)) : []);
       if (bs.w) ab.wa = bs.w.map((st) => rnd(this.angdiff(e.face, st.ang), 2));
+      if (bs.w) ab.wt = bs.w.map((st) => st.tgt ?? null);      // each mount's target (its pitch, in the 3D view)
     }
   },
 });
@@ -6412,17 +7531,19 @@ Object.assign(Game.prototype, {
 // player sees now and has not been sent in their present state: [tile, packed, tile, packed, ...] with packed =
 //   heading 0..15 (bits 0-3) | style (4-6) | size (7-9) | wear 1..7 (10-12) | x, y in the tile in 4 px (13-15, 16-18)
 //   | age in quarter seconds, at most 127 (19-25).
-// Cloaked walkers leave none (a Veilblade's footprints would give it away); nor do aircraft, rail cars or anything
-// carried.
+// Cloaked walkers leave none (a Veilblade's footprints would give it away); nor do aircraft, rail cars, anything
+// carried, or the Court's light-footed fey on foot (data noTracks: Briar Archers, Thornspears and the casters).
 const TRACK_LIFE = 24;                       // seconds a mark lasts (the page fades it over the same time)
 const TRACK_SEND = P20(5);                   // ticks between a player's track updates (a few times a second)
 const TRACK_WEAR = 6 * TICK;                 // marks this close together wear a tile further
 // mark styles: 0 boots, 1 paws, 2 hooves, 3 wheel ruts, 4 track ruts, 5 the Walker's feet, 6 spider legs, 7 great pads
-const TRACK_KIND = { "wolf": 1, "spitter": 1, "boar": 2, "mortar": 3, "ironclad": 4, "landship": 4, "walker": 5, "spider": 6, "mite": 6, "behemoth": 7 };
+const TRACK_KIND = { "wolf": 1, "spitter": 1, "boar": 2, "mortar": 3, "ironclad": 4, "landship": 4, "walker": 5, "spider": 6, "mite": 6, "behemoth": 7, "dragon": 7 };
 // (the page's tracks.js has the same rule for its own units: keep the two alike)
 function track_style(d, kind) {
   const tg = d["tags"] ?? [];
-  if (tg.includes("air") || tg.includes("rail")) return -1;
+  // (the "air" tag does not count for a kind that can land, the Dragon: whether it is flying now is for update_tracks,
+  // which skips whatever is airborne; noTracks: the light-footed fey)
+  if ((tg.includes("air") && !d["flight"]) || tg.includes("rail") || d["noTracks"]) return -1;
   if (kind in TRACK_KIND) return TRACK_KIND[kind];
   return tg.includes("infantry") || tg.includes("fey") ? 0 : tg.includes("beast") ? 1 : 4;
 }
@@ -6463,7 +7584,7 @@ Object.assign(Game.prototype, {
       if (first || e.hidden || !tk.snow[i] || dx * dx + dy * dy > 9 * T * T || this.cloaked(e)) continue;
       const t0 = tk.t[i], fresh = t0 > 0 && now - t0 < TRACK_WEAR;
       const wear = !fresh ? 1 : tk.u[i] === e.id ? (tk.a[i] >> 10) & 7 : Math.min(7, ((tk.a[i] >> 10) & 7) + 1);
-      const dir = pmod(Math.round(Math.atan2(dy, dx) / (2 * Math.PI) * 16), 16);
+      const dir = pmod(Math.round(DM.atan2(dy, dx) / (2 * Math.PI) * 16), 16);
       const qx = Math.min(7, Math.floor((e.x - tx * T) / 4)), qy = Math.min(7, Math.floor((e.y - ty * T) / 4));
       tk.a[i] = dir | (e.trk_s >> 3) << 4 | (e.trk_s & 7) << 7 | wear << 10 | qx << 13 | qy << 16;
       tk.t[i] = now; tk.o[i] = e.owner; tk.u[i] = e.id;
@@ -6525,13 +7646,13 @@ Object.assign(Game.prototype, {
       s.next += s.every;
       s.left -= 1;
       // a bolt for the page: the first in the middle, then here and there inside the storm
-      const a = random.uniform(0, 6.283), rr = s.k ? s.r * Math.sqrt(random.random()) * 0.8 : 0;
-      this.events.push(["bolt", Math.round(s.x + Math.cos(a) * rr), Math.round(s.y + Math.sin(a) * rr), s.k]);
+      const a = this.rng.uniform(0, 6.283), rr = s.k ? s.r * Math.sqrt(this.rng.random()) * 0.8 : 0;
+      this.events.push(["bolt", Math.round(s.x + DM.cos(a) * rr), Math.round(s.y + DM.sin(a) * rr), s.k]);
       s.k += 1;
       for (const e of this.query(s.x, s.y, s.r + 3 * T)) {
         if ((!s.ff && this.allied(s.owner, e.owner)) || e.owner < 0 || e.dead || e.hidden || e.air || e.kind === "mine") continue;
         if (s.nobld && e.is_bld) continue;
-        const d = e.is_bld ? this.rect_dist(s.x, s.y, e) : Math.max(0, Math.hypot(e.x - s.x, e.y - s.y) - e.r);
+        const d = e.is_bld ? this.rect_dist(s.x, s.y, e) : Math.max(0, DM.hypot(e.x - s.x, e.y - s.y) - e.r);
         if (d > s.r) continue;
         if (e.storm_nx > this.tick) continue;          // already struck by another storm this pulse: storms don't stack
         e.storm_nx = this.tick + s.every;
@@ -6545,7 +7666,7 @@ Object.assign(Game.prototype, {
   // don't call a second one onto it (it would add nothing)
   storm_over(pidx, x, y, secs = 0.6) {
     for (const s of this.storms) {
-      if (s.owner === pidx && Math.hypot(x - s.x, y - s.y) < s.r && (s.next - this.tick + (s.left - 1) * s.every) >= secs * TICK) return true;
+      if (s.owner === pidx && DM.hypot(x - s.x, y - s.y) < s.r && (s.next - this.tick + (s.left - 1) * s.every) >= secs * TICK) return true;
     }
     return false;
   },
@@ -6569,11 +7690,11 @@ const FIELD_COST = 30;            // path cost of a tile under a field (a plain 
 
 Object.assign(Game.prototype, {
   field_ignores(e) {
-    return e.air || e.is_bld || e.is_res || e.dead || e.inside || e.hidden || !!e.data.massive || !!e.data.rail;
+    return e.air || e.is_bld || e.is_res || e.dead || e.inside || e.hidden || !!e.data.massive || !!e.data.rail || (e.kb_f && e.kb_n > 0);
   },
 
   field_at(x, y, r) {
-    for (const f of this.fields) if (Math.hypot(x - f.x, y - f.y) < f.r + r - 0.25) return f;
+    for (const f of this.fields) if (DM.hypot(x - f.x, y - f.y) < f.r + r - 0.25) return f;
     return null;
   },
 
@@ -6583,7 +7704,7 @@ Object.assign(Game.prototype, {
     let open = 0;
     const tx0 = Math.floor((x - r) / T), tx1 = Math.floor((x + r) / T), ty0 = Math.floor((y - r) / T), ty1 = Math.floor((y + r) / T);
     for (let ty = ty0; ty <= ty1; ty++) for (let tx = tx0; tx <= tx1; tx++) {
-      if (Math.hypot((tx + 0.5) * T - x, (ty + 0.5) * T - y) <= r && this.tile_free(tx, ty)) open += 1;
+      if (DM.hypot((tx + 0.5) * T - x, (ty + 0.5) * T - y) <= r && this.tile_free(tx, ty)) open += 1;
     }
     if (open < 3) {
       this.msg(u.owner, "Can't raise a Thornwall there: no open ground.");
@@ -6594,12 +7715,22 @@ Object.assign(Game.prototype, {
     // whoever stands where it rises is pushed out to the nearer side, friend and foe (a massive unit there breaks it
     // on the next tick instead)
     for (const e of this.ents.values()) {
-      if (this.field_ignores(e) || Math.hypot(e.x - x, e.y - y) >= r + e.r) continue;
+      if (this.field_ignores(e) || DM.hypot(e.x - x, e.y - y) >= r + e.r) continue;
       this.fields.push(f);              // (counted while it finds a spot, so it isn't pushed into this one)
+      const x0 = e.x, y0 = e.y;
       this.field_push(e, f, true);
       this.fields.pop();
       e.path = [];
       e.path_goal = null;
+      // the briars shove it there over a third of a second (knock_step), not in one tick: back where it stood, it
+      // slides to the spot found, the field letting it through meanwhile (field_ignores: kb_f)
+      const dx = e.x - x0, dy = e.y - y0;
+      if (DM.hypot(dx, dy) > 4) {
+        e.x = x0; e.y = y0;
+        const v0 = 2 / (KNOCK_TICKS + 1);
+        e.kb_vx = dx * v0; e.kb_vy = dy * v0; e.kb_n = KNOCK_TICKS; e.kb_f = true;
+        if (e.atk_ph === 1) this.atk_off(e);
+      }
     }
     this.fields.push(f);
     this.field_dirty = true;
@@ -6614,12 +7745,12 @@ Object.assign(Game.prototype, {
     // every field. Pressing against it while walking, it never jumps further than a nudge along the edge.
     const k = this.size_class(e);
     const ok = (x, y) => (k > 1 ? this.body_free(x, y, e.r, k) : this.pos_free(x, y)) && !this.field_at(x, y, e.r);
-    const dx = e.x - f.x, dy = e.y - f.y, d = Math.hypot(dx, dy);
-    const a0 = d > 1 ? Math.atan2(dy, dx) : e.face + Math.PI;        // dead in the middle: back the way it faced
+    const dx = e.x - f.x, dy = e.y - f.y, d = DM.hypot(dx, dy);
+    const a0 = d > 1 ? DM.atan2(dy, dx) : e.face + Math.PI;        // dead in the middle: back the way it faced
     const out = f.r + e.r + 0.5;
     const turns = caught ? [0, 0.35, -0.35, 0.7, -0.7, 1.1, -1.1, 1.6, -1.6, 2.1, -2.1, 2.6, -2.6, 3.14] : [0, 0.25, -0.25, 0.5, -0.5];
     for (const da of turns) {
-      const x = f.x + Math.cos(a0 + da) * out, y = f.y + Math.sin(a0 + da) * out;
+      const x = f.x + DM.cos(a0 + da) * out, y = f.y + DM.sin(a0 + da) * out;
       if (ok(x, y)) { e.x = x; e.y = y; return true; }
     }
     if (!caught) return false;
@@ -6628,7 +7759,7 @@ Object.assign(Game.prototype, {
     for (let ty = cty - reach; ty <= cty + reach; ty++) for (let tx = ctx - reach; tx <= ctx + reach; tx++) {
       const x = (tx + 0.5) * T, y = (ty + 0.5) * T;
       if (!ok(x, y)) continue;
-      const s = Math.hypot(x - e.x, y - e.y);
+      const s = DM.hypot(x - e.x, y - e.y);
       if (best === null || s < best[0]) best = [s, x, y];
     }
     if (!best) return false;
@@ -6645,7 +7776,7 @@ Object.assign(Game.prototype, {
       if (f.t > 0) {
         for (const e of this.ents.values()) {
           if (e.air || e.dead || e.inside || e.is_bld || e.is_res || !(e.data.massive || e.data.rail)) continue;
-          if (Math.hypot(e.x - f.x, e.y - f.y) < f.r + e.r) { broke = true; break; }
+          if (DM.hypot(e.x - f.x, e.y - f.y) < f.r + e.r) { broke = true; break; }
         }
       }
       if (f.t > 0 && !broke) { keep.push(f); continue; }
@@ -6659,7 +7790,7 @@ Object.assign(Game.prototype, {
     for (const e of this.ents.values()) {
       if (this.field_ignores(e)) continue;
       for (const f of keep) {
-        if (Math.abs(e.x - f.x) < f.r + e.r && Math.abs(e.y - f.y) < f.r + e.r && Math.hypot(e.x - f.x, e.y - f.y) < f.r + e.r - 0.5) {
+        if (Math.abs(e.x - f.x) < f.r + e.r && Math.abs(e.y - f.y) < f.r + e.r && DM.hypot(e.x - f.x, e.y - f.y) < f.r + e.r - 0.5) {
           this.field_push(e, f);
           break;
         }
@@ -6671,7 +7802,7 @@ Object.assign(Game.prototype, {
     // a field raised across someone's route: plan it again round the field (one it has walked round, once the field
     // is gone, again the short way)
     for (const u of this.ents.values()) {
-      if (this.field_ignores(u) || !u.path || !u.path.length || Math.hypot(u.x - f.x, u.y - f.y) > 24 * T) continue;
+      if (this.field_ignores(u) || !u.path || !u.path.length || DM.hypot(u.x - f.x, u.y - f.y) > 24 * T) continue;
       let hit = gone && u.path.length > 1;
       let px = u.x, py = u.y;
       for (let i = 0; !hit && i < Math.min(u.path.length, 8); i++) {
@@ -6692,7 +7823,7 @@ Object.assign(Game.prototype, {
       const tx0 = Math.max(0, Math.floor((f.x - rr) / T)), tx1 = Math.min(W - 1, Math.floor((f.x + rr) / T));
       const ty0 = Math.max(0, Math.floor((f.y - rr) / T)), ty1 = Math.min(H - 1, Math.floor((f.y + rr) / T));
       for (let ty = ty0; ty <= ty1; ty++) for (let tx = tx0; tx <= tx1; tx++) {
-        if (Math.hypot((tx + 0.5) * T - f.x, (ty + 0.5) * T - f.y) >= rr) continue;
+        if (DM.hypot((tx + 0.5) * T - f.x, (ty + 0.5) * T - f.y) >= rr) continue;
         const i = ty * W + tx;
         out.set(i, (out.get(i) ?? 0) + FIELD_COST);
       }
@@ -6723,7 +7854,7 @@ function _seg_dist(cx, cy, x0, y0, x1, y1) {
   // distance from (cx, cy) to the segment (x0, y0)-(x1, y1)
   const dx = x1 - x0, dy = y1 - y0, l2 = dx * dx + dy * dy;
   const t = l2 > 0 ? Math.max(0, Math.min(1, ((cx - x0) * dx + (cy - y0) * dy) / l2)) : 0;
-  return Math.hypot(x0 + dx * t - cx, y0 + dy * t - cy);
+  return DM.hypot(x0 + dx * t - cx, y0 + dy * t - cy);
 }
 
 // ---- orca.js
@@ -6766,6 +7897,12 @@ const ORCA_TAU_YIELD = 2.0;
 
 function _det(ax, ay, bx, by) { return ax * by - ay * bx; }
 
+const ORCA_CELL = 32;          // px: the agents' grid for the neighbour search (orca_begin, orca_neighbours)
+const _ON_D = new Float64Array(16), _ON_B = new Array(16);    // the neighbour search's result (distance², agent)
+// the agents' grid: one cell per tile (ORCA_CELL = T), as linked lists in flat arrays (head of each cell, next of
+// each agent): looked up many thousand times a tick, where a Map of lists cost more than the search itself
+let _OG_HEAD = new Int32Array(0), _OG_NEXT = new Int32Array(0), _OG_AG = [];
+
 const WALL_COST = 24;          // extra path cost per tile next to a unit that won't step aside (unit_wall_tiles)
 // mark the tiles whose centre a walker of radius r can't reach without touching e's body
 function _wall_mark(soft, e, r) {
@@ -6774,22 +7911,36 @@ function _wall_mark(soft, e, r) {
   const y0 = Math.max(0, fdiv(e.y - R, T)), y1 = Math.min(H - 1, fdiv(e.y + R, T));
   for (let ty = y0; ty <= y1; ty++) for (let tx = x0; tx <= x1; tx++) {
     const cx = (tx + 0.5) * T, cy = (ty + 0.5) * T;
-    if ((cx - e.x) ** 2 + (cy - e.y) ** 2 <= R * R) soft.set(ty * W + tx, WALL_COST);
+    if (sq(cx - e.x) + sq(cy - e.y) <= R * R) soft.set(ty * W + tx, WALL_COST);
   }
 }
 
+// The half-planes of the linear programs below: line i is the point (px[i], py[i]) and the direction (dx[i], dy[i]);
+// the allowed side is to the left of the direction. Kept in two reused sets of flat arrays (one for orca_velocity's
+// lines, one for _lp3's projections) because objects for them made most of a big crowd's garbage: hundreds of
+// megabytes a second, and the collector's pauses were most of the worst ticks.
+function _lset(cap) { return { n: 0, px: new Float64Array(cap), py: new Float64Array(cap), dx: new Float64Array(cap), dy: new Float64Array(cap) }; }
+function _lput(S, px, py, dx, dy) {
+  if (S.n === S.px.length) {
+    for (const k of ["px", "py", "dx", "dy"]) { const a = new Float64Array(2 * S.n); a.set(S[k]); S[k] = a; }
+  }
+  const i = S.n++;
+  S.px[i] = px; S.py[i] = py; S.dx[i] = dx; S.dy[i] = dy;
+}
+const _OL = _lset(64), _OP = _lset(64);
+
 // RVO2 linearProgram1: best point on line `no` subject to lines[0..no-1] and |v| <= radius
-function _lp1(lines, no, radius, ox, oy, dirOpt, res) {
-  const L = lines[no];
-  const dot = L.px * L.dx + L.py * L.dy;
-  const disc = dot * dot + radius * radius - (L.px * L.px + L.py * L.py);
+function _lp1(S, no, radius, ox, oy, dirOpt, res) {
+  const PX = S.px, PY = S.py, DX = S.dx, DY = S.dy;
+  const Lpx = PX[no], Lpy = PY[no], Ldx = DX[no], Ldy = DY[no];
+  const dot = Lpx * Ldx + Lpy * Ldy;
+  const disc = dot * dot + radius * radius - (Lpx * Lpx + Lpy * Lpy);
   if (disc < 0) return false;                         // max speed circle fully invalidates line
   const sq = Math.sqrt(disc);
   let tl = -dot - sq, tr = -dot + sq;
   for (let i = 0; i < no; i++) {
-    const M = lines[i];
-    const den = _det(L.dx, L.dy, M.dx, M.dy);
-    const num = _det(M.dx, M.dy, L.px - M.px, L.py - M.py);
+    const den = _det(Ldx, Ldy, DX[i], DY[i]);
+    const num = _det(DX[i], DY[i], Lpx - PX[i], Lpy - PY[i]);
     if (Math.abs(den) <= ORCA_EPS) {
       if (num < 0) return false;                      // parallel and pointing away
       continue;
@@ -6799,56 +7950,55 @@ function _lp1(lines, no, radius, ox, oy, dirOpt, res) {
     if (tl > tr) return false;
   }
   let t;
-  if (dirOpt) t = (ox * L.dx + oy * L.dy) > 0 ? tr : tl;
+  if (dirOpt) t = (ox * Ldx + oy * Ldy) > 0 ? tr : tl;
   else {
-    t = L.dx * (ox - L.px) + L.dy * (oy - L.py);
+    t = Ldx * (ox - Lpx) + Ldy * (oy - Lpy);
     if (t < tl) t = tl; else if (t > tr) t = tr;
   }
-  res.x = L.px + t * L.dx; res.y = L.py + t * L.dy;
+  res.x = Lpx + t * Ldx; res.y = Lpy + t * Ldy;
   return true;
 }
 
 // RVO2 linearProgram2: velocity closest to (ox, oy) inside every half-plane and the speed circle;
-// returns the index of the first line that couldn't be satisfied (lines.length on success)
-function _lp2(lines, radius, ox, oy, dirOpt, res) {
+// returns the index of the first line that couldn't be satisfied (S.n on success)
+function _lp2(S, radius, ox, oy, dirOpt, res) {
   if (dirOpt) { res.x = ox * radius; res.y = oy * radius; }
-  else if (ox * ox + oy * oy > radius * radius) { const l = Math.hypot(ox, oy); res.x = ox / l * radius; res.y = oy / l * radius; }
+  else if (ox * ox + oy * oy > radius * radius) { const l = DM.hypot(ox, oy); res.x = ox / l * radius; res.y = oy / l * radius; }
   else { res.x = ox; res.y = oy; }
-  for (let i = 0; i < lines.length; i++) {
-    const L = lines[i];
-    if (_det(L.dx, L.dy, L.px - res.x, L.py - res.y) > 0) {
+  for (let i = 0; i < S.n; i++) {
+    if (_det(S.dx[i], S.dy[i], S.px[i] - res.x, S.py[i] - res.y) > 0) {
       const sx = res.x, sy = res.y;
-      if (!_lp1(lines, i, radius, ox, oy, dirOpt, res)) { res.x = sx; res.y = sy; return i; }
+      if (!_lp1(S, i, radius, ox, oy, dirOpt, res)) { res.x = sx; res.y = sy; return i; }
     }
   }
-  return lines.length;
+  return S.n;
 }
 
 // RVO2 linearProgram3: no velocity satisfies everything (a dense crowd): minimise the worst violation instead
-function _lp3(lines, begin, radius, res) {
+function _lp3(S, begin, radius, res) {
   let distance = 0;
-  for (let i = begin; i < lines.length; i++) {
-    const Li = lines[i];
-    if (_det(Li.dx, Li.dy, Li.px - res.x, Li.py - res.y) > distance) {
-      const proj = [];
+  const PX = S.px, PY = S.py, DX = S.dx, DY = S.dy, P = _OP;
+  for (let i = begin; i < S.n; i++) {
+    const Lipx = PX[i], Lipy = PY[i], Lidx = DX[i], Lidy = DY[i];
+    if (_det(Lidx, Lidy, Lipx - res.x, Lipy - res.y) > distance) {
+      P.n = 0;
       for (let j = 0; j < i; j++) {
-        const Lj = lines[j];
         let px, py;
-        const d = _det(Li.dx, Li.dy, Lj.dx, Lj.dy);
+        const d = _det(Lidx, Lidy, DX[j], DY[j]);
         if (Math.abs(d) <= ORCA_EPS) {
-          if (Li.dx * Lj.dx + Li.dy * Lj.dy > 0) continue;       // same direction
-          px = 0.5 * (Li.px + Lj.px); py = 0.5 * (Li.py + Lj.py);  // opposite direction
+          if (Lidx * DX[j] + Lidy * DY[j] > 0) continue;       // same direction
+          px = 0.5 * (Lipx + PX[j]); py = 0.5 * (Lipy + PY[j]);  // opposite direction
         } else {
-          const t = _det(Lj.dx, Lj.dy, Li.px - Lj.px, Li.py - Lj.py) / d;
-          px = Li.px + t * Li.dx; py = Li.py + t * Li.dy;
+          const t = _det(DX[j], DY[j], Lipx - PX[j], Lipy - PY[j]) / d;
+          px = Lipx + t * Lidx; py = Lipy + t * Lidy;
         }
-        let dx = Lj.dx - Li.dx, dy = Lj.dy - Li.dy;
-        const l = Math.hypot(dx, dy) || 1;
-        proj.push({ px, py, dx: dx / l, dy: dy / l });
+        let dx = DX[j] - Lidx, dy = DY[j] - Lidy;
+        const l = DM.hypot(dx, dy) || 1;
+        _lput(P, px, py, dx / l, dy / l);
       }
       const sx = res.x, sy = res.y;
-      if (_lp2(proj, radius, -Li.dy, Li.dx, true, res) < proj.length) { res.x = sx; res.y = sy; }
-      distance = _det(Li.dx, Li.dy, Li.px - res.x, Li.py - res.y);
+      if (_lp2(P, radius, -Lidy, Lidx, true, res) < P.n) { res.x = sx; res.y = sy; }
+      distance = _det(Lidx, Lidy, Lipx - res.x, Lipy - res.y);
     }
   }
 }
@@ -6861,18 +8011,32 @@ Object.assign(Game.prototype, {
       && !(e.order && e.order.t === "gather");
   },
 
-  // won't step aside for anybody
-  orca_static(e) {
-    return !!(e.data.unpushable || (e.order && e.order.t === "hold") || e.working || e.root_t > 0 || e.burrowed);
+  // won't step aside for anybody (foe: as far as an enemy body pressing on it is concerned, where a melee striker
+  // has no special footing: between enemies, whoever moved into the other is put back, see separate())
+  orca_static(e, foe = false) {
+    return !!(e.data.unpushable || (e.order && e.order.t === "hold") || e.working || e.root_t > 0 || e.burrowed
+      || (e.snipe_t != null && e.order && e.order.t === "snipe")             // a Marksman taking aim (Snipe)
+      || (!foe && e.melee_t >= this.tick - 2));                              // striking in melee (attack)
   },
 
   orca_begin() {
     const tk = this.tick;
     const cells = this.orca_cells = new Set();       // 128 px hash cells with someone walking (for orca_yield)
+    // the agents by ORCA_CELL px cell of where they stand now, in id order (orca_neighbours searches outwards in it)
+    if (_OG_HEAD.length !== W * H) _OG_HEAD = new Int32Array(W * H);
+    _OG_HEAD.fill(-1);
+    const head = _OG_HEAD, ag = _OG_AG;
+    ag.length = 0;
+    let rmax = 0;
     for (const e of this.ents.values()) {
       if (!this.orca_agent(e)) { e.s_tick = -1; continue; }
       e.s_tick = tk;
       e.sx = e.x; e.sy = e.y;
+      e.s_pm = this.push_mass(e);
+      if (e.r > rmax) rmax = e.r;
+      const ci = Math.min(Math.max(fdiv(e.y, ORCA_CELL), 0), H - 1) * W + Math.min(Math.max(fdiv(e.x, ORCA_CELL), 0), W - 1);
+      if (ag.length >= _OG_NEXT.length) { const nx = new Int32Array(2 * ag.length + 64); nx.set(_OG_NEXT); _OG_NEXT = nx; }
+      _OG_NEXT[ag.length] = head[ci]; head[ci] = ag.length; ag.push(e);
       const fresh = e.cv_tick === tk - 1;
       e.svx = fresh ? e.cvx : 0; e.svy = fresh ? e.cvy : 0;
       // walked last tick (on its own legs, not pushed), or is turning on the spot to set off (a vehicle on its way)
@@ -6885,6 +8049,45 @@ Object.assign(Game.prototype, {
       e.s_home = e.s_mov && !!e.homing;                 // walking back to its spot (idle_home): gives way to everyone
       if (e.s_mov) cells.add(_gkey(fdiv(e.x, 128), fdiv(e.y, 128)));
     }
+    this.orca_rmax = rmax;
+  },
+
+  // The (at most) ORCA_MAX_NEIGH agents nearest (x, y) within reach + their own radius, nearest first (ties by id),
+  // into _ON_B / _ON_D; returns how many. Searches the grid ring by ring outwards and stops as soon as no cell
+  // farther out can hold anyone nearer than the farthest kept (in a packed crowd that is a few dozen bodies, where
+  // a plain square query round the whole reach would visit hundreds).
+  orca_neighbours(u, x, y, reach) {
+    const C = ORCA_CELL, head = _OG_HEAD, next = _OG_NEXT, ag = _OG_AG, far = reach + this.orca_rmax, far2 = far * far, K = ORCA_MAX_NEIGH;
+    const cx = fdiv(x, C), cy = fdiv(y, C), kmax = Math.ceil(far / C) + 1, tk = this.tick;
+    const D = _ON_D, B = _ON_B;
+    let n = 0;
+    for (let k = 0; k <= kmax; k++) {
+      if (k >= 2) {
+        const inner = (k - 1) * C, i2 = inner * inner;      // every cell of ring k is at least this far away
+        if (i2 > far2 || (n >= K && D[n - 1] <= i2)) break;
+      }
+      for (let dy = -k; dy <= k; dy++) {
+        const edge = dy === -k || dy === k;
+        for (let dx = -k; dx <= k; dx += edge ? 1 : 2 * k) {
+          const gx = cx + dx, gy = cy + dy;
+          if (gx >= 0 && gy >= 0 && gx < W && gy < H) {
+            for (let i = head[gy * W + gx]; i >= 0; i = next[i]) {
+              const b = ag[i];
+              if (b === u || b.s_tick !== tk) continue;
+              const ex = b.sx - x, ey = b.sy - y, d2 = ex * ex + ey * ey, lim = reach + b.r;
+              if (d2 > lim * lim) continue;
+              if (n >= K && (d2 > D[K - 1] || (d2 === D[K - 1] && b.id > B[K - 1].id))) continue;
+              // insertion into the sorted list (dropping the farthest when full)
+              let j = n < K ? n++ : K - 1;
+              while (j > 0 && (D[j - 1] > d2 || (D[j - 1] === d2 && B[j - 1].id > b.id))) { D[j] = D[j - 1]; B[j] = B[j - 1]; j--; }
+              D[j] = d2; B[j] = b;
+            }
+          }
+          if (k === 0) break;
+        }
+      }
+    }
+    return n;
   },
 
   // a is following b (b never gives way to its own followers: they keep clear of it, it is not shoved about)
@@ -6895,12 +8098,12 @@ Object.assign(Game.prototype, {
   // A follower stands still when close to the unit it follows, or when it is near and touching it or a fellow
   // follower that is already standing (so a crowd of followers settles round the leader instead of jostling it).
   follow_close(u, tg) {
-    const d = Math.hypot(tg.x - u.x, tg.y - u.y), ar = u.r + (tg.r || 0) + 14;
+    const d = DM.hypot(tg.x - u.x, tg.y - u.y), ar = u.r + (tg.r || 0) + 14;
     if (d <= ar) return true;
     if (d > ar + Math.max(2.5 * T, 3 * u.r)) return false;
     for (const e of this.query(u.x, u.y, u.r + 2 * T)) {
       if (e === u || e.dead || e.is_bld || e.is_res || e.air !== u.air) continue;
-      const touch = Math.hypot(e.x - u.x, e.y - u.y) <= u.r + e.r + 4;
+      const touch = DM.hypot(e.x - u.x, e.y - u.y) <= u.r + e.r + 4;
       if (!touch) continue;
       if (e === tg) return true;
       if (this.follows(e, tg) && e.steer_tick !== this.tick && e.steer_tick !== this.tick - 1) return true;
@@ -6918,7 +8121,7 @@ Object.assign(Game.prototype, {
     // a unit walking back to its spot after making way is in nobody's way: it goes round friends standing or walking
     // (if they made way for it they would be pushed off their own spots, and walk back in turn, and so on)
     if (a.s_home !== b.s_home) return a.s_home ? 1 : 0;
-    let ma = this.push_mass(a), mb = this.push_mass(b);
+    let ma = a.s_pm, mb = b.s_pm;
     if (a.s_mov !== b.s_mov) {
       // a walker and a friend standing about: the walker keeps its line and the friend steps aside (and is shouldered
       // aside by separate() if it can't), as in StarCraft-style RTS movement. Avoiding idle friends instead makes
@@ -6942,32 +8145,30 @@ Object.assign(Game.prototype, {
     if (u.s_tick !== this.tick) return out;
     const x = u.sx, y = u.sy, vx = u.svx, vy = u.svy;
     const reach = u.r + 1.4 * T + vmax * ORCA_TAU;
-    const near = [];
-    let walker = false;
-    const fighting = yieldOnly && u.fire_tick > this.tick - 1.5 * TICK;
-    for (const b of this.query(x, y, reach + 1.5 * T)) {
-      if (b === u || b.s_tick !== this.tick || b.is_bld) continue;
-      const dx = b.sx - x, dy = b.sy - y;
-      const d2 = dx * dx + dy * dy, lim = reach + b.r;
-      if (d2 > lim * lim) continue;
-      if (yieldOnly) {
+    const nn = this.orca_neighbours(u, x, y, reach);
+    const near = _ON_B;                     // (its first nn: read before anything else asks for neighbours)
+    let walker = null;
+    if (yieldOnly) {
+      // the nearest friend among them walking its way (a walker farther off than the nearest few makes no demand on
+      // it yet: the lines below come from those few)
+      const fighting = u.fire_tick > this.tick - 1.5 * TICK;
+      for (let k = 0; k < nn; k++) {
+        const b = near[k];
         if (this.hostile(u.owner, b.owner) || this.follows(b, u)) continue;   // nor for its own followers
         // a big unit in the middle of a fight doesn't make way for much smaller friends who are fighting too (wolves
         // running round a Behemoth to get at the enemy): it would only lose its place and its aim; it still makes way
         // for friends on a plain move, and for its like (a wolf biting lets the next wolf through to its own target)
-        const passing = !fighting || (b.order && (b.order.t === "move" || b.order.t === "follow"))
-          || this.push_mass(b) * 2 >= this.push_mass(u);
-        if (b.s_mov && !b.s_home && passing && (!walker || d2 < walker[0])) walker = [d2, b];
+        const passing = !fighting || (b.order && (b.order.t === "move" || b.order.t === "follow")) || b.s_pm * 2 >= u.s_pm;
+        if (b.s_mov && !b.s_home && passing) { walker = b; break; }
       }
-      near.push([d2, b]);
     }
-    this.orca_walker = walker ? walker[1] : null;
-    if (!near.length || (yieldOnly && !walker)) return out;
-    near.sort((p, q) => p[0] - q[0]);
-    const lines = [];
+    this.orca_walker = walker;
+    if (!nn || (yieldOnly && !walker)) return out;
+    const lines = _OL;
+    lines.n = 0;
     const inv_dt = 1 / DT;
-    for (let k = 0; k < Math.min(near.length, ORCA_MAX_NEIGH); k++) {
-      const b = near[k][1];
+    for (let k = 0; k < nn; k++) {
+      const b = near[k];
       const share = this.orca_share(u, b);
       if (share <= 0) continue;
       const tau = b.s_static ? ORCA_TAU_STATIC : yieldOnly && b.s_mov ? ORCA_TAU_YIELD : ORCA_TAU;
@@ -7012,17 +8213,17 @@ Object.assign(Game.prototype, {
       } else {
         // already overlapping: get apart within this tick
         let wx = rvx - inv_dt * rpx, wy = rvy - inv_dt * rpy;
-        let wl = Math.hypot(wx, wy);
-        if (wl < ORCA_EPS) { wx = -rpx || 1; wy = -rpy; wl = Math.hypot(wx, wy); }
+        let wl = DM.hypot(wx, wy);
+        if (wl < ORCA_EPS) { wx = -rpx || 1; wy = -rpy; wl = DM.hypot(wx, wy); }
         const nx = wx / wl, ny = wy / wl;
         ldx = ny; ldy = -nx;
         ux = (R * inv_dt - wl) * nx; uy = (R * inv_dt - wl) * ny;
       }
-      lines.push({ px: vx + share * ux, py: vy + share * uy, dx: ldx, dy: ldy });
+      _lput(lines, vx + share * ux, vy + share * uy, ldx, ldy);
     }
-    if (!lines.length) return out;
+    if (!lines.n) return out;
     const fail = _lp2(lines, vmax, pvx, pvy, false, out);
-    if (fail < lines.length) _lp3(lines, fail, vmax, out);
+    if (fail < lines.n) _lp3(lines, fail, vmax, out);
     if (!Number.isFinite(out.x) || !Number.isFinite(out.y)) { out.x = 0; out.y = 0; }
     return out;
   },
@@ -7030,7 +8231,7 @@ Object.assign(Game.prototype, {
   // limit the change from last tick's velocity to accel top speeds per second
   orca_ease(u, v, vmax, accel) {
     if (u.s_tick !== this.tick) return;
-    const dx = v.x - u.svx, dy = v.y - u.svy, dl = Math.hypot(dx, dy), lim = vmax * accel * DT;
+    const dx = v.x - u.svx, dy = v.y - u.svy, dl = DM.hypot(dx, dy), lim = vmax * accel * DT;
     if (dl > lim) { v.x = u.svx + dx / dl * lim; v.y = u.svy + dy / dl * lim; }
   },
 
@@ -7052,7 +8253,7 @@ Object.assign(Game.prototype, {
       // on in front of a column only gets the unit carried along with it; separate() shoves it aside at contact)
       const w = this.orca_walker;
       if (w && !(u.gw_t > tk)) {
-        const wl = Math.hypot(w.svx, w.svy);
+        const wl = DM.hypot(w.svx, w.svy);
         if (wl > 1) {
           const hx = w.svx / wl, hy = w.svy / wl, along = v.x * hx + v.y * hy;
           if (along > 0) { v.x -= 0.8 * along * hx; v.y -= 0.8 * along * hy; }
@@ -7085,7 +8286,7 @@ Object.assign(Game.prototype, {
     if (u.air || u.hidden || u.inside || u.data.boss || u.s_tick !== this.tick) { u.home = null; return; }
     if (engaged || (u.steer_tick === this.tick && !u.homing)) { u.home = null; u.homing = 0; return; }
     if (!u.home) { u.home = [u.x, u.y]; u.home_face = u.face; u.home_t = this.tick; u.homing = 0; return; }
-    const [hx, hy] = u.home, d = Math.hypot(hx - u.x, hy - u.y);
+    const [hx, hy] = u.home, d = DM.hypot(hx - u.x, hy - u.y);
     const settle = () => { u.home = [u.x, u.y]; u.homing = 0; u.home_off = null; u.path = []; u.path_goal = null; };
     if (u.homing ? d <= 2 : d <= this.home_slack(u)) {
       if (u.homing) settle();
@@ -7104,7 +8305,7 @@ Object.assign(Game.prototype, {
       if (u.yield_tick > this.tick - 15) { u.home_off = this.tick; return; }
       for (const e of this.query(u.x, u.y, u.r + 2 * T)) {
         if (e === u || e.s_tick !== this.tick || !e.s_mov || e.homing || this.hostile(u.owner, e.owner)) continue;
-        if (Math.hypot(e.x - u.x, e.y - u.y) <= u.r + e.r + 1.2 * T) { u.home_wait = this.tick; u.home_off = this.tick; return; }
+        if (DM.hypot(e.x - u.x, e.y - u.y) <= u.r + e.r + 1.2 * T) { u.home_wait = this.tick; u.home_off = this.tick; return; }
       }
       if (u.home_wait > this.tick - 15) return;
       // someone else stands on the spot: wait for it to go. One that was pushed off its own spot too will go back to
@@ -7112,17 +8313,24 @@ Object.assign(Game.prototype, {
       // little way, each partly over another's spot, would otherwise wait on each other until they all gave up.
       for (const e of this.query(hx, hy, u.r + 2 * T)) {
         if (e === u || e.is_bld || e.is_res || e.air || e.dead || e.hidden) continue;
-        if (Math.hypot(e.x - hx, e.y - hy) >= u.r + e.r - 2) continue;
-        if (e.homing || (e.home && !e.order && e.owner === u.owner && Math.hypot(e.home[0] - e.x, e.home[1] - e.y) > this.home_slack(e))) continue;
+        if (DM.hypot(e.x - hx, e.y - hy) >= u.r + e.r - 2) continue;
+        if (e.homing || (e.home && !e.order && e.owner === u.owner && DM.hypot(e.home[0] - e.x, e.home[1] - e.y) > this.home_slack(e))) continue;
         return;
       }
       if (!this.pos_free(hx, hy)) { settle(); return; }
       u.homing = this.tick; u.home_best = d; u.home_bt = this.tick;
     }
-    // on its way back: give up if that takes long, or if it has stopped getting closer for a second (the crowd it
-    // goes round has it walking off elsewhere)
+    // on its way back: if it has stopped getting closer for a second (others walking back too are in its way, or the
+    // crowd it goes round has it walking off elsewhere) it stops and waits a moment before trying again; it gives up
+    // only when the whole time off its spot runs out (home_off above), so a crowd shoved aside all at once sorts
+    // itself back into place from the outside in instead of half of it settling wherever it stood
     if (d < u.home_best - 1) { u.home_best = d; u.home_bt = this.tick; }
-    if (this.tick - u.homing > 4 * TICK || this.tick - u.home_bt > 1.5 * TICK) { settle(); u.home_off = null; return; }
+    // (A group that has just arrived is still jostling into place as its late comers push in: one of it shoved off
+    // its spot and blocked on the way back takes where it stands, as the crowd will otherwise keep shuffling.)
+    if (this.tick - u.homing > 4 * TICK || this.tick - u.home_bt > 1.5 * TICK) {
+      if (u.arr_g != null && this.tick - u.arr_t < 10 * TICK) { settle(); u.home_off = null; return; }
+      u.homing = 0; u.home_wait = this.tick; return;
+    }
     if (this.home_step(u, hx, hy)) { settle(); u.home_off = null; }
   },
 
@@ -7130,7 +8338,7 @@ Object.assign(Game.prototype, {
   // round the neighbours by avoidance. A step that would take it farther from the spot is no step: it waits for the
   // crowd to clear rather than wander off round it. Returns true when there.
   home_step(u, hx, hy) {
-    const dx = hx - u.x, dy = hy - u.y, d = Math.hypot(dx, dy);
+    const dx = hx - u.x, dy = hy - u.y, d = DM.hypot(dx, dy);
     if (d <= 2) return true;
     if (!this.line_clear(u.x, u.y, hx, hy, this.size_class(u) > 1 ? u : null)) return this.move_to(u, hx, hy, 2);
     const sp = this.stat_speed(u);
@@ -7143,7 +8351,7 @@ Object.assign(Game.prototype, {
     this.try_move(u, u.x + v.x * DT, u.y + v.y * DT);
     u.cvx = (u.x - px) / DT; u.cvy = (u.y - py) / DT; u.cv_tick = this.tick; u.steer_tick = this.tick;
     this.face_motion(u, u.cvx, u.cvy, false);
-    return Math.hypot(hx - u.x, hy - u.y) <= 2;
+    return DM.hypot(hx - u.x, hy - u.y) <= 2;
   },
 
   // Turn a unit's body with a move it makes off its own path (stepping aside, walking back to its spot). A vehicle
@@ -7151,11 +8359,88 @@ Object.assign(Game.prototype, {
   // rather than sliding sideways; anyone else faces where it walks, unless `keep` (a quick sidestep, eyes front).
   face_motion(u, vx, vy, keep) {
     if (vx * vx + vy * vy < 25) return;
-    const a = Math.atan2(vy, vx);
+    const a = DM.atan2(vy, vx);
     if (u.data.turn) {
-      const back = Math.abs(this.angdiff(u.face, a)) > Math.PI / 2;
+      // (one that never drives backwards, data reverse, backs up only a quick step aside: a Behemoth walking back to
+      // its spot turns to walk there)
+      const back = (u.data.reverse || keep) && Math.abs(this.angdiff(u.face, a)) > Math.PI / 2;
       u.face = this.turn_toward(u.face, back ? a + Math.PI : a, u.data.turn * 0.5);
     } else if (!keep) u.face = a;
+  },
+
+  // Where a melee attacker closing in on tg should stand: a spot on the ring round it (bodies just touching), the
+  // free one nearest the side it comes from (or the one it picked before, while that stays free). Friends at the
+  // target (striking it, or on their way to a spot they picked this tick or the last) hold theirs, so attackers
+  // spread round their target instead of piling onto its near face behind each other, and those that come later
+  // go round to the far side, as in StarCraft-style surrounds. With the ring full (or no room on open ground) it
+  // returns null and the attacker presses in behind its friends as before.
+  melee_slot(u, tg) {
+    const R = tg.r + u.r + 2, tk = this.tick;
+    let dx = u.x - tg.x, dy = u.y - tg.y, dl = Math.sqrt(dx * dx + dy * dy);
+    if (dl < 1) { dx = 1; dy = 0; dl = 1; }
+    // spots taken round tg: unit vectors from its centre and the cosine of the gap each leaves for u's body
+    const taken = [], foes = [];
+    for (const e of this.query(tg.x, tg.y, R + 3 * T)) {
+      if (e === u || e === tg || e.dead || e.is_bld || e.is_res || e.hidden || e.air !== u.air) continue;
+      if (this.hostile(u.owner, e.owner)) { foes.push(e); continue; }
+      if (!this.allied(u.owner, e.owner)) continue;
+      let px, py;
+      if (e.ms_id === tg.id && e.ms_tick >= tk - 1) { px = e.ms_x; py = e.ms_y; }
+      else if (Math.sqrt(sq(e.x - tg.x) + sq(e.y - tg.y)) - e.r - tg.r <= 0.4 * T) { px = e.x; py = e.y; }
+      else continue;
+      const qx = px - tg.x, qy = py - tg.y, ql = Math.sqrt(qx * qx + qy * qy) || 1;
+      // (the angle a body of radius r takes on a ring of radius R, round its centre, is about 2 r / R)
+      taken.push([qx / ql, qy / ql, DM.cos(Math.min(Math.PI, (u.r + e.r + 2) / R))]);
+    }
+    // A spot is no use where another enemy's body stands, with no ground under it, or with another enemy across the
+    // way there (the far side of a target in a line or a crowd of its own: getting there means going round them all)
+    const free = (vx, vy) => {
+      for (const t of taken) if (vx * t[0] + vy * t[1] > t[2]) return false;
+      const x = tg.x + vx * R, y = tg.y + vy * R;
+      const sx = x - u.x, sy = y - u.y, sl2 = sx * sx + sy * sy || 1;
+      for (const e of foes) {
+        if (sq(e.x - x) + sq(e.y - y) < sq(e.r + u.r)) return false;
+        const f = Math.max(0, Math.min(1, ((e.x - u.x) * sx + (e.y - u.y) * sy) / sl2));
+        if (sq(u.x + sx * f - e.x) + sq(u.y + sy * f - e.y) < sq(e.r + u.r)) return false;
+      }
+      return this.pos_free(x, y) ? [x, y] : false;
+    };
+    if (u.ms_id === tg.id && u.ms_tick >= tk - 1) {
+      const qx = u.ms_x - tg.x, qy = u.ms_y - tg.y, ql = Math.sqrt(qx * qx + qy * qy) || 1;
+      const keep = free(qx / ql, qy / ql);
+      if (keep) { u.ms_tick = tk; return keep; }
+    }
+    // from the side it comes from, alternately a step further round either way
+    const step = Math.min(Math.PI / 3, (2 * u.r + 4) / R), cs = DM.cos(step), sn = DM.sin(step);
+    const n = Math.floor(Math.PI / step);
+    let ax = dx / dl, ay = dy / dl, bx = ax, by = ay;
+    for (let k = 0; k <= n; k++) {
+      let got = free(ax, ay);
+      if (!got && k > 0) got = free(bx, by);
+      if (got) { u.ms_id = tg.id; u.ms_x = got[0]; u.ms_y = got[1]; u.ms_tick = tk; return got; }
+      [ax, ay] = [ax * cs - ay * sn, ax * sn + ay * cs];
+      [bx, by] = [bx * cs + by * sn, -bx * sn + by * cs];
+    }
+    u.ms_id = null;
+    return null;
+  },
+
+  // For a melee attacker with no room round its target: the nearest enemy within a few tiles of it that has a free
+  // spot (and the spot), or null.
+  melee_alt(u, tg) {
+    const cand = [];
+    for (const e of this.query(tg.x, tg.y, 3 * T)) {
+      if (e === tg || e.dead || e.is_bld || e.is_res || e.hidden || e.air || !this.hostile(u.owner, e.owner)) continue;
+      if (!this.can_hit(u, e) || !this.visible_to(u.owner, e)) continue;
+      const dd = sq(e.x - u.x) + sq(e.y - u.y);
+      if (dd <= sq(6 * T)) cand.push([dd, e]);
+    }
+    cand.sort((p, q) => p[0] - q[0] || p[1].id - q[1].id);
+    for (let i = 0; i < Math.min(4, cand.length); i++) {
+      const slot = this.melee_slot(u, cand[i][1]);
+      if (slot) return [cand[i][1], slot];
+    }
+    return null;
   },
 
   // Group moves: a unit stops when it bumps into a unit from the same order that has already arrived, once it is
@@ -7164,10 +8449,10 @@ Object.assign(Game.prototype, {
   arrived_by_contact(u, o, d) {
     if (o.g == null) return false;
     const zone = Math.max(2.5 * T, 4 * u.r);
-    if (d > zone) return false;
+    if (d > zone || !this.in_crowd_reach(u, o)) return false;
     for (const e of this.query(u.x, u.y, u.r + 2 * T)) {
       if (e === u || e.arr_g !== o.g || e.dead || e.order || e.is_bld) continue;
-      if (Math.hypot(e.x - u.x, e.y - u.y) <= u.r + e.r + 3) return true;
+      if (DM.hypot(e.x - u.x, e.y - u.y) <= u.r + e.r + 3) return true;
     }
     return false;
   },
@@ -7194,8 +8479,13 @@ Object.assign(Game.prototype, {
 
   // Tiles round units that never move aside, for walkers of u's size: built once a tick per body size (and for u
   // alone if it is such a unit itself, so it doesn't steer round its own body).
+  //   A unit out to fight (attacking, attack-moving, patrolling, or idle and chasing) doesn't count its enemies'
+  // holders: they are what it walks up to, and counting them sent an attack-move at a line on Hold Position round
+  // the line's ends to hit it from behind.
   static_wall(u) {
-    const key = Math.round(u.r / 4);
+    const sz = Math.round(u.r / 4);
+    const fight = !(u.order && (u.order.t === "move" || u.order.t === "follow" || u.order.t === "gather" || u.order.t === "build"));
+    const key = fight ? sz + ":" + u.owner : sz + ":";
     if (this.sw_tick !== this.tick) { this.sw_tick = this.tick; this.sw_cache = new Map(); }
     const mine = this.orca_static(u) && !u.air;
     if (!mine && this.sw_cache.has(key)) return this.sw_cache.get(key);
@@ -7203,14 +8493,15 @@ Object.assign(Game.prototype, {
     for (const e of this.ents.values()) {
       if (e === u || e.is_bld || e.is_res || e.air || e.hidden || e.dead || e.inside) continue;
       if (!this.orca_static(e)) continue;
-      _wall_mark(soft, e, key * 4);
+      if (fight && this.hostile(u.owner, e.owner)) continue;
+      _wall_mark(soft, e, sz * 4);
     }
     if (!mine) this.sw_cache.set(key, soft);
     return soft;
   },
 
   line_soft_clear(x0, y0, x1, y1, soft) {
-    const d = Math.hypot(x1 - x0, y1 - y0);
+    const d = DM.hypot(x1 - x0, y1 - y0);
     const n = Math.trunc(d / 8) + 1;
     for (let i = 1; i <= n; i++) {
       const t = i / n;
@@ -7222,12 +8513,12 @@ Object.assign(Game.prototype, {
   // pressing against units that won't make way (a line on Hold Position, enemies), or queued up behind a unit of
   // the same order that already found such a line (so the column behind follows it round)?
   unit_wall_ahead(u, gx, gy, g) {
-    const hx = gx - u.x, hy = gy - u.y, hl = Math.hypot(hx, hy) || 1;
+    const hx = gx - u.x, hy = gy - u.y, hl = DM.hypot(hx, hy) || 1;
     for (const e of this.query(u.x, u.y, u.r + 2 * T)) {
       if (e === u || e.s_tick !== this.tick) continue;
       const leader = g != null && e.avoid_t > this.tick && e.order && e.order.g === g;
       if (!leader && !e.s_static && !this.hostile(u.owner, e.owner)) continue;
-      const dx = e.x - u.x, dy = e.y - u.y, dl = Math.hypot(dx, dy) || 1;
+      const dx = e.x - u.x, dy = e.y - u.y, dl = DM.hypot(dx, dy) || 1;
       if (dl <= u.r + e.r + 0.6 * T && (dx * hx + dy * hy) / (dl * hl) > 0.3) return true;
     }
     return false;
@@ -7236,17 +8527,41 @@ Object.assign(Game.prototype, {
   // Held up by a friend walking the other way (on another order), touching it head on, and the one of the two that
   // should give way: the lighter, or between equals the later made (so exactly one of them backs off, never both).
   head_on(u, o) {
-    const hx = u.ivx || 0, hy = u.ivy || 0, hl = Math.hypot(hx, hy);
+    const hx = u.ivx || 0, hy = u.ivy || 0, hl = DM.hypot(hx, hy);
     if (hl < 1) return false;
     for (const e of this.query(u.x, u.y, u.r + 2 * T)) {
       if (e === u || e.s_tick !== this.tick || !e.s_mov || e.s_home || e.s_static || e.owner !== u.owner) continue;
       if (o.g != null && e.order && e.order.g === o.g) continue;          // (its own group's crowd is not traffic)
-      const dx = e.x - u.x, dy = e.y - u.y, dl = Math.hypot(dx, dy) || 1;
+      const dx = e.x - u.x, dy = e.y - u.y, dl = DM.hypot(dx, dy) || 1;
       if (dl > u.r + e.r + 6 || (dx * hx + dy * hy) / (dl * hl) < 0.5) continue;        // not touching it, ahead
-      const el = Math.hypot(e.sivx, e.sivy);
+      const el = DM.hypot(e.sivx, e.sivy);
       if (el < 1 || (e.sivx * hx + e.sivy * hy) / (el * hl) > -0.3) continue;          // not coming the other way
       const mu = this.push_mass(u), me = this.push_mass(e);
       if (mu < me || (mu === me && u.id > e.id)) return true;
+    }
+    return false;
+  },
+
+  // Could u, standing here, be at the edge of its group's crowd round the point clicked? The crowd fills the ground
+  // round that point (o.gr: as far as the group's bodies reach packed, or its spots' spread when that is wider). It
+  // stands looser than packed and piles up on the side its late comers come from, so its edge may be about twice as
+  // far out; beyond that a unit touching an arrived friend has only met a straggler. (The limit used to be twice the
+  // crowd's reach plus the unit's own size and a tile, from its centre: the late comers of a group crossing a bridge
+  // stopped one behind the other until the last stood eight tiles short, on the deck.)
+  in_crowd_reach(u, o) {
+    if (o.gr == null || o.g == null) return true;
+    return sq(o.cx - u.x) + sq(o.cy - u.y) <= sq(2 * o.gr + u.r);
+  },
+
+  // Is a unit of u's own group move still on its way behind u (farther from the point clicked, within a dozen tiles)?
+  // A unit that never steps aside (the Landship) must not stop short of its spot then: it would wall its own late
+  // comers out of the crowd, and at a bridge's or a gap's mouth shut the way for good. It presses on instead (the
+  // crowd makes way for it) and stops at the crowd's edge only as the last to come.
+  group_behind(u, o) {
+    const du = sq(o.cx - u.x) + sq(o.cy - u.y);
+    for (const e of this.query(u.x, u.y, 12 * T)) {
+      if (e === u || e.dead || !e.order || e.order.g !== o.g) continue;
+      if (sq(o.cx - e.x) + sq(o.cy - e.y) > du) return true;
     }
     return false;
   },
@@ -7255,7 +8570,7 @@ Object.assign(Game.prototype, {
   touches_arrived(u, g) {
     for (const e of this.query(u.x, u.y, u.r + 2 * T)) {
       if (e === u || e.arr_g !== g || e.dead || e.order || e.is_bld) continue;
-      if (Math.hypot(e.x - u.x, e.y - u.y) <= u.r + e.r + 0.5 * T) return true;
+      if (DM.hypot(e.x - u.x, e.y - u.y) <= u.r + e.r + 0.5 * T) return true;
     }
     return false;
   },
@@ -7264,7 +8579,7 @@ Object.assign(Game.prototype, {
   path_left(u, d) {
     if (!u.path || !u.path.length) return d;
     let px = u.x, py = u.y, sum = 0;
-    for (const [x, y] of u.path) { sum += Math.hypot(x - px, y - py); px = x; py = y; }
+    for (const [x, y] of u.path) { sum += DM.hypot(x - px, y - py); px = x; py = y; }
     return sum;
   },
 
@@ -7274,15 +8589,16 @@ Object.assign(Game.prototype, {
   move_done(u, o, arrive) {
     if (u.gw_t > this.tick) return false;                    // backing out of a friend's way (head_on): orca_yield moves it
     if (this.move_to(u, o.x, o.y, arrive)) return true;
-    const d = Math.hypot(o.x - u.x, o.y - u.y);
-    if (this.arrived_by_contact(u, o, d)) return true;
+    const d = DM.hypot(o.x - u.x, o.y - u.y);
+    const wall = u.data.unpushable && o.g != null && this.group_behind(u, o);     // (it must not stop short: see there)
+    if (!wall && this.arrived_by_contact(u, o, d)) return true;
     // progress is measured along the way it is going (round a wall, through a gap), not as the crow flies: a unit
     // working its way to a gap off to the side is getting somewhere even if no closer to the goal yet
     const dp = this.path_left(u, d);
     if (o._bd == null || dp < o._bd - 0.75) { o._bd = dp; o._np = 0; }
     else o._np += 1;
     const big = Math.max(1.5 * T, 3 * u.r);
-    if (o._np > TICK * 0.5 && d < big) return true;            // pressed against the crowd at the goal
+    if (o._np > TICK * 0.5 && d < big && !wall) return true;   // pressed against the crowd at the goal
     if (o._np === TICK && this.head_on(u, o)) {
       // nose to nose with a friend coming the other way that neither can get past (two big bodies in a gap): the
       // one that gives way stands aside for a moment, as an idle unit would, backing out if it must
@@ -7298,7 +8614,12 @@ Object.assign(Game.prototype, {
     // stuck short of the goal: done if it is at the edge of its group's crowd there (a group move's late comers), or
     // for a lone move; otherwise (queueing at a gap, jostled along a wall on the way) try a fresh path, and give up
     // only after a few tries
-    const at_crowd = o.g == null || this.touches_arrived(u, o.g);
+    if (o._np <= TICK * 0.5) return false;                   // (all that follows waits for half a second without progress)
+    const at_crowd = o.g == null || (!wall && this.touches_arrived(u, o.g) && this.in_crowd_reach(u, o));
+    // held up against its group's crowd anywhere within the crowd's reach round the point clicked: a big army's late
+    // comers (the slow heavy ones) find the crowd's edge many tiles from their own spots, which are inside it, and
+    // pressing on into it gets them nowhere.
+    if (o.gr != null && o.g != null && at_crowd) return true;
     if (o._np > TICK * 1.5 && d < 4 * T && at_crowd) return true;
     if (o._np > TICK * 2.5) {
       o._np = 0; o._bd = dp; o._tries = (o._tries || 0) + 1;
@@ -7360,18 +8681,26 @@ const PLANS = {
   },
 };
 
+// the most of each caster a Court Automaton keeps (CourtAI.caster_cap); the plans' "casters" minimums stay within it
+const COURT_CASTER_CAP = { "stormcaller": 1, "oracle": 1, "thornweaver": 1 };
+
 const COURT_PLANS = {
   // the fey host: archers and Thornspears (id "sentinel") backed by Oracles, Stormcallers and Glimmerwings
   "fey": {
-    "build": [["glade", 9], ["glade", 13], ["thornspitter", 18], ["sanctum", 21], ["moonwell", 23], ["glade", 26], ["watcher", 28], ["nightbower", 32],
-              ["shrine", 40]],      // (the Nightbower trains the Veilblades)
-    "research": ["feyWeapons", "patientHunter", "bloomsong", "wispLanterns", "blightbloom", "feyArmor",
-                 "heartwoodSap", "heartwoodBark", "graspingRoots", "farsight", "shadowdance"],
-    "mix": {"glade": [["archer", 4], ["sentinel", 2], ["veilblade", 1]],
-            "moonwell": [["oracle", 2], ["stormcaller", 2], ["thornweaver", 1]]},
-    "casters": {"oracle": 1, "stormcaller": 2, "thornweaver": 2},
+    // (a Brood Hollow and the Primal Den for Bog Spitters, the host's answer to plate: without them the fey host met
+    // the Concord's Ironclads and Landship with arrows alone and won none of 24 games against hard Automatons)
+    "build": [["glade", 9], ["glade", 13], ["thornspitter", 18], ["sanctum", 21], ["moonwell", 23], ["glade", 26], ["watcher", 28], ["hollow", 30],
+              ["den", 33], ["nightbower", 38], ["shrine", 44]],      // (the Nightbower trains the Veilblades)
+    // (weapons, armour, reach and Venom Glands first: with Healing Bloom, Wisp Mark, Blight and the Thornweavers' Sap
+    // ahead of Barkskin Charms, the host spent 850 on its casters' spells before its first point of armour, its army
+    // was a third smaller than the beast tide's at twelve minutes, and its Spitters never pierced plate)
+    "research": ["feyWeapons", "patientHunter", "feyArmor", "farsight", "venomGlands", "heartwoodBark", "blightbloom",
+                 "wispLanterns", "bloomsong", "graspingRoots", "heartwoodSap", "shadowdance"],
+    "mix": {"glade": [["archer", 5], ["sentinel", 3], ["veilblade", 0.5]],
+            "moonwell": [["oracle", 1], ["stormcaller", 2], ["thornweaver", 0.5]]},
+    "casters": {"oracle": 1, "stormcaller": 1, "thornweaver": 1},
     "expand": 0.8,
-    "hatch": [],
+    "hatch": [["spitter", 3], ["swarm", 0.5]],
   },
   // the beast tide: hatched in bursts from a cluster of Brood Hollows (the Eyrie only unlocks the flyers there)
   "beast": {
@@ -7380,31 +8709,71 @@ const COURT_PLANS = {
               ["glade", 40], ["moonwell", 44], ["sanctum", 52], ["shrine", 60]],      // late: the Shrine unlocks the Mossback Behemoth
     "research": ["boarCharge", "beastWeapons", "venomGlands", "packInstinct", "feyArmor"],
     "expand": 0.85,
-    "mix": {},
-    "hatch": [["wolf", 3], ["boar", 3], ["spitter", 2], ["swarm", 1], ["behemoth", 1], ["roc", 1]],
+    "mix": {"glade": [["archer", 3], ["sentinel", 1]]},
+    "hatch": [["wolf", 2], ["boar", 2], ["spitter", 4], ["swarm", 1], ["behemoth", 1], ["roc", 0.5]],
   },
   "mixed": {
     "build": [["glade", 9], ["hollow", 12], ["thornspitter", 19], ["den", 22], ["sanctum", 24], ["moonwell", 26], ["watcher", 28], ["eyrie", 34],
               ["shrine", 48]],
-    "research": ["feyWeapons", "boarCharge", "beastWeapons", "patientHunter", "wispLanterns", "feyArmor", "venomGlands", "bloomsong"],
+    "research": ["feyWeapons", "venomGlands", "boarCharge", "beastWeapons", "feyArmor", "patientHunter", "farsight", "wispLanterns", "bloomsong"],
     "expand": 0.8,
-    "mix": {"glade": [["archer", 3], ["sentinel", 2]], "moonwell": [["oracle", 1], ["stormcaller", 1]]},
+    "mix": {"glade": [["archer", 4], ["sentinel", 2]], "moonwell": [["oracle", 1], ["stormcaller", 1]]},
     "casters": {"oracle": 1, "stormcaller": 1},
-    "hatch": [["wolf", 2], ["boar", 3], ["spitter", 2], ["behemoth", 1], ["roc", 1]],
+    "hatch": [["wolf", 1], ["boar", 2], ["spitter", 3], ["behemoth", 1], ["roc", 0.5]],
   },
 };
 
 
-// difficulty: how often it thinks, how big its economy gets, when it attacks, what it bothers with
+// difficulty: how often it thinks, how big its economy gets, when it attacks, what it bothers with.
+// army: the army supply it allows itself, [at 0:00, more each minute, more each minute after 8:00] (null: no limit);
+// attack_at: no attack before
+// this (seconds); sprigs / wcap: the most Sprigs a Court Automaton keeps / Engineers a Concord one keeps. (An easy
+// Concord's coal workers were seven a hall: it mined two thirds of what an easy Court did and won 7 of 47 against it;
+// with twelve, 22 of 47.) The levels are meant to feel different to play against (dev/aiwatch.js ladder prints how
+// each one played): an easy Automaton is a learner, slow and sloppy (SKILL.lapse), floating its money, its army
+// held to 1.8 supply a minute, its first attack a handful of units at about 6:15, then one every six minutes at
+// most; a normal one is competent but unhurried, its army limited early ([0, 4, 4]: 24 supply at six minutes,
+// where it had 20-22 unlimited and a hard Automaton beat it only two games in three; 4 more a minute after 8:00, so
+// about 88 at fifteen and 128 at twenty: at [-2, 3.6, 4] the allowance held its army at about 40 at ten minutes, under
+// the size its waves now mass to, "mass") and its first attack from 9:00 (from 6:30 its beasts killed a slow player at 7:47); a hard
+// one plays as tightly as it can.
 const LEVELS = {
-  "easy":    {"period": 30, "workers": 7,  "first_wave": 26, "wave_step": 10, "expand": null, "research": false, "tonic": false, "queue": 1, "delay": 8, "extra": false},
-  "normal":  {"period": 10, "workers": 14, "first_wave": 14, "wave_step": 8,  "expand": 330,  "research": true,  "tonic": true,  "queue": 2, "delay": 0, "extra": true},
-  "hard":    {"period": 5,  "workers": 16, "first_wave": 12, "wave_step": 6,  "expand": 240,  "research": true,  "tonic": true,  "queue": 2, "delay": 0, "extra": true},
-  "cheater": {"period": 5,  "workers": 18, "first_wave": 12, "wave_step": 6,  "expand": 240,  "research": true,  "tonic": true,  "queue": 2, "delay": 0, "extra": true},
+  "easy":    {"period": 30, "workers": 12, "first_wave": 6, "wave_step": 10, "expand": 600, "research": true, "tonic": false, "queue": 1, "delay": 8, "extra": false,
+              "army": [5, 1.8], "attack_at": 375, "sprigs": 18},
+  "normal":  {"period": 20, "workers": 14, "first_wave": 14, "wave_step": 12, "expand": 540,  "research": true,  "tonic": true,  "queue": 2, "delay": 0, "extra": true,
+              "wcap": 24, "sprigs": 22, "attack_at": 540, "army": [0, 4, 5],
+              "mass": [[10, 45], [13, 58], [17, 80], [22, 110]], "probe": true},
+  "hard":    {"period": 5,  "workers": 16, "first_wave": 12, "wave_step": 12, "expand": 240,  "research": true,  "tonic": true,  "queue": 2, "delay": 0, "extra": true,
+              "mass": [[8, 40], [10, 60], [14, 90], [18, 120], [22, 150]], "push": true, "spare": 11.5},
+  "cheater": {"period": 5,  "workers": 18, "first_wave": 12, "wave_step": 12, "expand": 240,  "research": true,  "tonic": true,  "queue": 2, "delay": 0, "extra": true,
+              "mass": [[8, 40], [10, 60], [14, 90], [18, 120], [22, 150]], "push": true},
 };
+// "mass": the smallest main attack a level sends, in army supply, by game minute ([minute, supply] points, a straight
+// line between them, flat before the first and after the last; see AI.mass_ok). Normal and hard Automatons spent their
+// armies in a stream of middling waves, and a player met 25-45 supply at 15 minutes where a good one has 80-120: now
+// the army masses at home and goes out big. "push": the plan's timing push (TIMINGS) goes at its own size, the early
+// pressure a hard Automaton may put on. "spare": the game minute before which its waves leave town halls
+// standing and it does not set out to finish anyone: its early pressure hurts, but a passive beginner was wiped out by
+// 9:00-10:00 by the first push and the waves behind it (the killing blow waits for a real army). "probe": the first wave, if
+// it sets out under the size the clock asks for (for the cap, an edge, a timer), is a probe: it pulls out of any fight it
+// is not clearly winning and comes home a minute after it got there (a normal Automaton's push at 9:00-10:00 traded
+// its army away, and a player met 37 supply at 15 minutes where 55-75 was wanted).
 
 // how often each strategy is picked (relative; others 1), for tuning the mix of openings
+// the free supply an Automaton keeps for each production building before it puts up a Tenement, under 40 supply (1.0
+// once, when a third and fourth Tenement at four minutes cost the first soldiers; with the Tenement's coal held back
+// as well, 1.4 cut the time hard Automatons sat at their cap in the first five minutes from 10-15 s a game to 0-4 s,
+// with the same army at five minutes)
+const HOUSE_EARLY = 1.4;
+
 const STRAT_W = { "bio": 1.1, "rush": 1, "mech": 1, "air": 0.9 };
+// a hard Automaton leans to the plans that win: against normal ones (48 games, three maps) its Infantry and Machine
+// plans won 9 of 12 and 4 of 6, the Sky Fleet 3 of 8 and the Rush 1 of 4. (The Sky Fleet rarer still: over 192 more
+// games against normal ones it won 2 of 8, and against hard ones 3 of 16.)
+const STRAT_W_HARD = { "bio": 1.4, "rush": 0.25, "mech": 1.3, "air": 0.15,
+                       // (the Court's: against hard Concord Automatons over 48 games the beast tide won 13 of 17, the
+                       // mixed host 3 of 19 and the fey host 1 of 12; the fey host lost most of its games at Normal too)
+                       "beast": 2.2, "mixed": 1, "fey": 0.6 };
 
 function _has(o, k) { return Object.prototype.hasOwnProperty.call(o, k); }   // `k in d` for a plain-object dict
 const _AIR_T = { air: true }, _GROUND_T = { air: false };      // stand-in targets for Game.can_engage
@@ -7435,7 +8804,8 @@ class AI {
     const P = this.constructor.PLANS;
     // a random strategy (weighted by STRAT_W)
     const keys = Object.keys(P);
-    this.strat = _has(P, strat) ? strat : random.choices(keys, keys.map(k => STRAT_W[k] ?? 1))[0];
+    const sw = this.level === "hard" || this.level === "cheater" ? STRAT_W_HARD : STRAT_W;
+    this.strat = _has(P, strat) ? strat : game.rng.choices(keys, keys.map(k => sw[k] ?? 1))[0];
     this.plan = P[this.strat];
     this.wave = 0;
     this.attacking = false;
@@ -7444,7 +8814,35 @@ class AI {
   }
 
   cmd(m) {
+    if (this.sk && this.sk.lapse && (m.c === "train" || m.c === "build" || m.c === "research" || m.c === "convert") && this.lapsed(m)) return;
     this.g.handle_cmd(this.pidx, m);
+  }
+
+  // An easy Automaton plays like someone still learning the game (SKILL.lapse): its attention comes and goes, and
+  // while it is elsewhere nothing new is trained, built or researched (its buildings run empty and the money piles
+  // up); its housing comes only when it is all but full, so it runs into its supply cap now and then; and research
+  // waits until late (research_at). Under attack it pays attention. (Co-op allies are left as they were: the
+  // missions' difficulty is tuned through their own levels.)
+  lapsed(m) {
+    const g = this.g, sk = this.sk, now = g.tick, p = g.players[this.pidx], L = sk.lapse;
+    if (this.co_me != null) return false;
+    if (this.lap_t == null) { this.lap_on = true; this.lap_t = now + TICKS(g.rng.uniform(L[0], L[1])); }
+    while (now >= this.lap_t) {
+      this.lap_on = !this.lap_on;
+      this.lap_t += TICKS(this.lap_on ? g.rng.uniform(L[0], L[1]) : g.rng.uniform(L[2], L[3]));
+    }
+    if (m.c === "research" && now < TICKS(sk.research_at ?? 0)) return true;
+    if (this._pressed) return false;
+    // (units being cut down by killers nobody sees bring its attention back, as the alerts would a player's: one
+    // whose attention lapsed for most of a minute left its Sprigs to Veilblades the whole time. It stays a while after
+    // the last loss, for the new workers and the detector: one that looked away the moment the killing stopped had
+    // no Sprig at all forty seconds after the raid, on 400 Aetherium)
+    const gh = p.ghost;
+    if (gh && now - gh[2] < TICKS(45) && now - gh[3] >= TICKS(sk.ghost_wait ?? 0)) return false;
+    if (!this.lap_on) return true;
+    const house = p.faction === "court" ? "lanternshroom" : "tenement";
+    if (m.c === "build" && m.kind === house && p.cap - p.used > (sk.house_late ?? 99)) return true;
+    return false;
   }
 
   think() {
@@ -7455,6 +8853,7 @@ class AI {
     }
     const mine = [];
     for (const e of g.ents.values()) if (e.owner === me) mine.push(e);
+    if (this.concede_think(mine)) return;
     let halls = mine.filter(e => e.kind === "hall" && e.done);
     if (!halls.length) {
       halls = mine.filter(e => e.kind === "hall");
@@ -7487,7 +8886,8 @@ class AI {
     // From the fourth to the tenth minute the army has to keep pace with the clock (the Court's first real push comes
     // at seven or eight): while it lags, soldiers and towers come before more engineers, tech buildings and research.
     const mins0 = g.tick / TICK / 60;
-    const lag = this._lag = !!(this.sk && this.sk.guard) && mins0 > 4 && mins0 < 10 && sum(army, u => u.data.supply) < 4.5 * (mins0 - 2.5);
+    const short = this.army_short(army, engs.length);
+    const lag = this._lag = short || (!!(this.sk && this.sk.guard) && mins0 > 4 && mins0 < 10 && sum(army, u => u.data.supply) < 4.5 * (mins0 - 2.5));
 
     // --- economy: idle engineers back to work, staff the pumps
     const on_pump = new Map();
@@ -7560,6 +8960,7 @@ class AI {
     // (an army lagging the clock holds the workforce back, but not below the places the bases we hold have: a fixed
     // twenty-six left a new base half worked from six to ten minutes)
     else if (lag) want = Math.min(want, Math.max(20 + 3 * Math.min(2, pumps.length), this._work));
+    want = Math.min(want, this.open_cap(), this.cfg["wcap"] ?? 1e9);
     // (each engineer from the hall whose base has the most free places, so it does not walk across the map to them)
     const room = (h) => { const b = first(bw, x => x.h === h); return b ? b.slots - b.miners.length - h.queue.length : -99; };
     const hroom = new Map(halls.map(h => [h.id, room(h)]));
@@ -7567,33 +8968,37 @@ class AI {
       if (halls.length > 1 && hroom.get(h.id) <= 0 && any(halls, x => hroom.get(x.id) > 0)) continue;
       // (while cloaked killers are among the engineers and no detector is up or going up, the coal goes to the
       // detector first: replacing the dead ate every coin, and one game never got its Observation Tower at all)
-      if (h.done && h.queue.length < this.cfg["queue"] && engs.length + sum(halls, x => x.queue.length) < (pressed ? Math.min(want, 12) : want)
+      if (h.done && h.queue.length < this.cfg["queue"] && engs.length + sum(halls, x => x.queue.length) < (pressed ? Math.min(want, 12) : short ? Math.min(want, 16) : want)
           && p.coal >= 50 + (this._det_need ? BLDS.watchtower.cost[0] : 0) + (this._gun_need ?? 0) && p.used < p.cap) {
         this.cmd({c: "train", ids: [h.id], kind: "engineer"});
       }
     }
 
+    this.resume_builds(mine, engs);
+
     // --- housing
     const prod = count(mine, e => ["barracks", "foundry", "heavyfoundry", "hall", "aerodrome"].includes(e.kind) && e.done);
-    const supply0 = p.used;        // (early on a smaller margin: a third and fourth Tenement at four minutes cost the first soldiers)
+    const supply0 = p.used;        // (the margin under 40 supply: HOUSE_EARLY)
     const building_tenement = (counts["tenement"] ?? 0) - count(mine, e => e.kind === "tenement" && e.done);
-    if (p.cap < 200 && p.cap - p.used < 2 + (supply0 < 40 ? 1.0 : 1.4) * prod && building_tenement < 1 + fdiv(prod, 4)) {
-      if (p.coal >= 100) {
-        this.build("tenement", home);
-      }
-    }
+    // (due and not affordable, the Tenement's coal is held back from soldiers and the build order below: spent on a
+    // third Barracks and its Riflemen, a hard Automaton sat at 20/20 with 15 coal at two and a half minutes)
+    const house_due = p.cap < 200 && p.cap - p.used < 2 + (supply0 < 40 ? HOUSE_EARLY : 1.4) * prod && building_tenement < 1 + fdiv(prod, 4);
+    const house_short = house_due && p.coal < BLDS.tenement.cost[0];
+    if (house_due && !house_short) this.build("tenement", home);
 
     // --- build order (when the enemy army we saw outweighs ours: production, housing and a defence first)
     const supply = p.used;
     const planned = {};
     let reserve = [0, 0];
     const behind = this._behind = this.behind(army);
-    if (behind || lag) this.defend_build(mine, home, "tower", counts, lag ? 3 : 2);
+    // (behind early with coal piling up, as when a rush comes: up to four towers, and more production below)
+    const flush = behind && g.tick < TICKS(540) && p.coal > 300;
+    if (behind || lag) this.defend_build(mine, home, "tower", counts, lag ? 3 : flush ? 4 : 2);
     // --- expand: on a timer, and early whenever the bases we hold run low (saving up for it first)
     const my_halls = mine.filter(e => e.kind === "hall");
     const army_sup = sum(army, u => u.data.supply);
     // (the second hall comes before the tech buildings: the Court has its second Heartgrove by five minutes)
-    const exp_due = this.expand_due(my_halls) && ((!pressed && (!behind || army_sup >= 6)) || this.main_left(my_halls) < 1500);
+    const exp_due = this.expand_due(my_halls) && ((!pressed && !short && (!behind || (army_sup >= 6 && !this.rush_seen()))) || this.main_left(my_halls) < 1500);
     const exp_first = exp_due && my_halls.length < 2;
     const urgent = this.urgent_need(mine, counts);
     if (urgent) {
@@ -7605,13 +9010,16 @@ class AI {
       planned[kind] = (planned[kind] ?? 0) + 1;
       if ((counts[kind] ?? 0) < planned[kind] && this.due(at, supply)) {
         const d = BLDS[kind];
-        if (behind && !truthy(d.trains)) break;
+        // (behind, only what trains soldiers, unless the money is there anyway: a hard Automaton on Riflemen alone sat on
+        // 600 coal and 900 aether for five minutes without the Academy or Foundry its plan needed, against beasts)
+        if (behind && !truthy(d.trains) && !(p.coal >= d.cost[0] + 250 && p.aether >= d.cost[1] + 150)) break;
         // (the second hall before more than two Barracks: a Foundry or an Aerodrome put up first kept it a minute
         // later than the Court's second Heartgrove)
         // (a rush keeps its barracks coming: held back for the hall, its first attack went out a minute late and lost)
         if (exp_first && kind !== "tower" && kind !== "pump" && !(kind === "barracks" && ((counts["barracks"] ?? 0) < 2 || this.strat === "rush"))) break;
         if (lag && !truthy(d.trains) && !["tower", "pump", "academy"].includes(kind)) break;
         if (this._gun_need && p.coal < d.cost[0] + this._gun_need) break;          // (a gun by a mining line first; see line_guard)
+        if (house_short && kind !== "tenement") break;                              // (housing first: see above)
         if (g.reqs_met(me, d.requires ?? null)) {
           reserve = d["cost"];
         }
@@ -7631,7 +9039,7 @@ class AI {
       this.build("pump", home);
     }
     // floating resources: add production
-    if (this.cfg["extra"] && p.coal > 700 && p.used < 190) {
+    if (this.cfg["extra"] && (p.coal > 700 || (flush && p.coal > 350)) && p.used < 190) {
       const ex_map = {"bio": "barracks", "rush": "barracks", "mech": "foundry", "air": "aerodrome"};
       let extra = _has(ex_map, this.strat) ? ex_map[this.strat] : "barracks";
       if (p.aether < 200 || !g.reqs_met(me, BLDS[extra].requires ?? null)) {
@@ -7692,6 +9100,7 @@ class AI {
     reserve = this.air_defence(mine, home, counts, reserve);
     reserve = this.detection(mine, army, home, "watchtower", "engineer", reserve);
     reserve = this.line_guard(mine, reserve);
+    if (house_short) reserve = [Math.max(reserve[0], BLDS.tenement.cost[0]), reserve[1]];      // (housing first, even pressed)
     this.line_guards(mine, army);
     this.flare_think(halls, home);
 
@@ -7699,6 +9108,7 @@ class AI {
     if (this.sk.adapt) {
       this.produce_all(mine, refit, reserve, home, army);
     }
+    let aroom = this.army_room();
     for (const b of (this.sk.adapt ? [] : mine)) {
       const mk = b.is_bld ? (b.data.counts ?? b.kind) : null;          // a Heavy Foundry uses the Foundry's mix
       if (b.is_bld && b.done && b !== refit && truthy(b.data.trains) && b.kind !== "hall" && b.queue.length < this.cfg["queue"]) {
@@ -7708,13 +9118,14 @@ class AI {
         }
         let k = this.next_unit.get(b.id);
         if (!opts.some(o => o[0] === k)) {
-          k = random.choices(opts.map(o => o[0]), opts.map(o => o[1]))[0];
+          k = this.g.rng.choices(opts.map(o => o[0]), opts.map(o => o[1]))[0];
           this.next_unit.set(b.id, k);
         }
         const d = UNITS[k];
-        if (p.coal - reserve[0] >= d["cost"][0] && p.aether - reserve[1] >= d["cost"][1]) {
+        if (p.coal - reserve[0] >= d["cost"][0] && p.aether - reserve[1] >= d["cost"][1] && aroom >= (d.supply ?? 0)) {
           this.cmd({c: "train", ids: [b.id], kind: k});
           this.next_unit.delete(b.id);
+          aroom -= d.supply ?? 0;
         }
         if (b.rally == null) {
           const [rx, ry] = this.rally_point(home);
@@ -7735,11 +9146,41 @@ class AI {
   }
 
   // ------------------------------------------------------------------
+  // A computer player whose army is down to a sixth of its enemies' (2500 or more), and whose economy is broken too
+  // (town halls lost or few workers left), for 45 s on end after 12:00, surrenders, as a person would. Whole games
+  // between computer players ran into their time limit in 10 of 11 cases with one side holding 10 000 army value
+  // against next to nothing: the winner razed building after building of a base spread over five sites (a Court's
+  // over its Bloom) for five minutes and more, and a player who had beaten one waited as long for the victory screen.
+  // (From 2500, not 4000: normal Automatons, whose armies are smaller, sat out the clock in 6 of 21 time-outs beside
+  // an enemy with no army, no workers and a town hall or none.) Not in co-op, not for a seat a person owns (one driven
+  // by "auto"), and not while an ally is still in the game.
+  concede_think(mine) {
+    const g = this.g, me = this.pidx, p = g.players[me];
+    if (!p.ai || g.coop || g.tick < TICKS(720) || g.players.some(q => q.idx !== me && q.alive && g.allied(me, q.idx))) return false;
+    const val = (e) => (e.data.cost ? e.data.cost[0] + e.data.cost[1] : 0) / (e.data.pack || 1);
+    let own = 0, foe = 0, workers = 0, halls = 0;
+    for (const e of g.ents.values()) {
+      if (e.dead) continue;
+      if (e.owner === me) {
+        if (e.is_bld) { if (e.done && truthy(e.data.townhall)) halls += 1; }
+        else if (g.is_worker(e)) workers += 1;
+        else own += val(e);
+      } else if (e.owner >= 0 && !e.is_bld && !g.is_worker(e) && g.players[e.owner] && g.players[e.owner].alive && !g.allied(me, e.owner)) foe += val(e);
+    }
+    this.peak_halls = Math.max(this.peak_halls ?? 0, halls);
+    const beaten = foe >= 2500 && own * 6 < foe && (halls < this.peak_halls || workers < 12);
+    if (!beaten) { this.cede_t = null; return false; }
+    if (this.cede_t == null) this.cede_t = g.tick;
+    if (g.tick - this.cede_t < TICKS(45)) return false;
+    this.cmd({ c: "surrender" });
+    return true;
+  }
+
   // Every town hall is gone: put a new one up at the best free base while there is a worker and the money for it,
   // and go on fighting with what is left (a beaten Automaton used to stand still until the last building fell).
   no_hall(mine) {
     const g = this.g, p = g.players[this.pidx], fac = FACTIONS[p.faction];
-    const anchor = mine.find(e => e.is_bld && e.kind !== "mine" && e.kind !== "bulb") || mine[0];
+    const anchor = mine.find(e => e.is_bld && e.kind !== "mine") || mine[0];
     if (!anchor) return;
     this.tac_init();
     this.intel(mine);
@@ -7758,7 +9199,7 @@ class AI {
     if (pmod(fdiv(g.tick, 20), 3) === 0 || this._cloak === undefined) {
       const mark = mine.filter(e => e.is_bld || !e.hidden);
       this._cloak = any(g.ents.values(), e => this.hostile(e.owner) && !e.dead && !e.is_res && g.cloaked(e)
-                        && any(mark, m => Math.hypot(e.x - m.x, e.y - m.y) < 16 * T));
+                        && any(mark, m => DM.hypot(e.x - m.x, e.y - m.y) < 16 * T));
       if (this._cloak) {
         this.seen_cloak = g.tick;
       }
@@ -7772,30 +9213,47 @@ class AI {
   // detectors before the first raid: cloak_expected)
   flare_think(halls, home) {
     const g = this.g, p = g.players[this.pidx], now = g.tick, fd = BLDS.hall.flare;
-    if (!fd || this.level === "easy" || !this.sk) return;
+    if (!fd || !this.sk) return;
+    // (an easy Automaton fires one only at killers it cannot see that have been at its units a while, never to look)
+    const easy = this.level === "easy", gh = p.ghost;
+    if (easy && !(gh && now - gh[2] < TICKS(6) && now - gh[3] >= TICKS(this.sk.ghost_wait ?? 0))) return;
     const ready = halls.filter(h => h.done && h.flare_cd <= 0 && h.data.flare);
-    // (the coal an Observation Tower needs comes first: it is the lasting answer, the flare the stopgap)
-    if (!ready.length || p.coal < fd.cost[0] + (this._det_need ? BLDS.watchtower.cost[0] : 0) || now < (this.flare_t ?? 0)) return;
+    if (!ready.length || p.coal < fd.cost[0] || now < (this.flare_t ?? 0)) return;
     const fire = (x, y, why) => {
-      this.cmd({c: "flare", ids: [minBy(ready, h => Math.hypot(h.x - x, h.y - y)).id], x, y});
+      this.cmd({c: "flare", ids: [minBy(ready, h => DM.hypot(h.x - x, h.y - y)).id], x, y});
       this.flare_t = now + TICKS(fd.duration);                  // (one at a time)
       this.stat["flare_" + why] = (this.stat["flare_" + why] ?? 0) + 1;
     };
     const mark = [];
     for (const e of g.ents.values()) if (e.owner === this.pidx && !e.hidden && !e.dead && (e.is_bld || g.is_worker(e) || (e.data.dmg ?? 0) > 0)) mark.push(e);
     const ghosts = (this.shimmer || []).filter(e => !e.dead && g.ents.has(e.id) && !g.detected_by(this.pidx, e) && ((e.data.dmg ?? 0) > 0 || e.data.lightning)
-                                                     && mark.some(m => Math.hypot(e.x - m.x, e.y - m.y) < 8 * T));
+                                                     && mark.some(m => DM.hypot(e.x - m.x, e.y - m.y) < 8 * T));
+    // (cloaked killers by our things: at once, whatever else the coal is saved for. Holding it back for the Observation
+    // Tower first cost a dozen workers: the tower takes half a minute to go up, and four Veilblades kill an Engineer
+    // a second)
     if (ghosts.length) {
       // (over the thickest knot of them)
-      const c = maxBy(ghosts, e => count(ghosts, o => Math.hypot(o.x - e.x, o.y - e.y) < 6 * T));
-      const knot = ghosts.filter(o => Math.hypot(o.x - c.x, o.y - c.y) < 6 * T);
-      fire(sum(knot, o => o.x) / knot.length, sum(knot, o => o.y) / knot.length, "cloak");
+      const c = maxBy(ghosts, e => count(ghosts, o => DM.hypot(o.x - e.x, o.y - e.y) < 6 * T));
+      const knot = ghosts.filter(o => DM.hypot(o.x - c.x, o.y - c.y) < 6 * T);
+      const kx = sum(knot, o => o.x) / knot.length, ky = sum(knot, o => o.y) / knot.length;
+      // (only once they are among workers or where a squad of ours can shoot: a flare fired as they walked past a
+      // building burnt out before they reached the mining line, and the next was a minute away)
+      const at = (m, r) => DM.hypot(m.x - kx, m.y - ky) < r * T;
+      if (mark.some(m => g.is_worker(m) && at(m, 5)) || count(mark, m => !g.is_worker(m) && (m.data.dmg ?? 0) > 0 && (!m.is_bld || m.done) && at(m, 7)) >= 5) {
+        fire(kx, ky, "cloak");
+      }
       return;
     }
-    // a look at their tech: from 3:30, every three minutes, when nothing presses and the coal is there
-    if (now < TICKS(210) || now < (this.flare_scout_t ?? 0) || this._pressed || this._behind || p.coal < 150 + fd.cost[0]) return;
+    if (easy) return;
+    // a look at their tech: from 3:30, every three minutes, when nothing presses and the coal is there (the coal an
+    // Observation Tower needs comes first: it is the lasting answer to the cloaked, the flare the stopgap)
+    if (now < TICKS(210) || now < (this.flare_scout_t ?? 0) || this._pressed || this._behind || p.coal < 150 + fd.cost[0]
+        + (this._det_need ? BLDS.watchtower.cost[0] : 0)) return;
+    // (against a Court, from five minutes on, the last ready flare is kept for its Veilblades: one spent on a look at
+    // 5:58 left the engineers blind to a raid at 6:50)
+    if (this.veil_foe() && ready.length < 2 && now > TICKS(300) && !this.det_cover()) return;
     const th = [...this.known.values()].filter(k => k.th && this.hostile(k.owner));
-    const tgt = th.length ? maxBy(th, k => Math.hypot(k.x - home.x, k.y - home.y)) : minBy(this.starts.filter(st => !st.seen), st => Math.hypot(st.x - home.x, st.y - home.y));
+    const tgt = th.length ? maxBy(th, k => DM.hypot(k.x - home.x, k.y - home.y)) : minBy(this.starts.filter(st => !st.seen), st => DM.hypot(st.x - home.x, st.y - home.y));
     if (!tgt) return;
     // (against a Court whose Bower we have not found, every two minutes and each time on another side of its hall:
     // one flare a little behind it saw the Bower in a third of the games, and the Veilblades came unannounced)
@@ -7803,8 +9261,63 @@ class AI {
     this.flare_scout_t = now + TICKS(hunt ? 120 : 180);
     const k = this.flare_k = (this.flare_k ?? -1) + 1;
     // (a little past the hall, away from us: the tech goes up behind it more often than in front)
-    const a = Math.atan2(tgt.y - home.y, tgt.x - home.x) + (hunt ? [0, 1.7, -1.7, 3.14][k % 4] : 0), r = hunt && k % 4 ? 8 : 3;
-    fire(tgt.x + Math.cos(a) * r * T, tgt.y + Math.sin(a) * r * T, "scout");
+    const a = DM.atan2(tgt.y - home.y, tgt.x - home.x) + (hunt ? [0, 1.7, -1.7, 3.14][k % 4] : 0), r = hunt && k % 4 ? 8 : 3;
+    fire(tgt.x + DM.cos(a) * r * T, tgt.y + DM.sin(a) * r * T, "scout");
+  }
+
+  // Where a detector goes when workers are dying to killers nobody sees near town hall hb (gh: Player.ghost, the last
+  // such loss): from the killing toward the hall, as far as it can stand and surely still show it;
+  // null when the hall is far from the killing or there is no room. (Put where the workers died, its builder was the
+  // next to die, and an easy Automaton's scaffold stood there unfinished while its mining line went.)
+  ghost_spot(kind, hb, gh, d) {
+    const dh = hb ? DM.hypot(hb.x - gh[0], hb.y - gh[1]) : 1e9;
+    if (dh > 16 * T) return null;
+    const a = DM.atan2(hb.y - gh[1], hb.x - gh[0]), r = Math.min(dh / T, Math.max(1.5, (d.detect ?? 8) - 5.5));
+    return this.spot_near(kind, gh[0] / T + DM.cos(a) * r, gh[1] / T + DM.sin(a) * r, 2);
+  }
+
+  // The middle of a town hall's mining line (half-way between the hall and its resources), where cloaked raiders go.
+  // (Its main resource's, where most of the workers are: with the coal on one side of a grove and the vents on the
+  // other, the middle of them all was the hall itself, and a Quillspire seen there missed both.)
+  line_mid(b) {
+    const all = this.res_near(b), main = FACTIONS[this.g.players[this.pidx].faction].main === "coal" ? "coal" : "vent";
+    const rs = all.some(r => r.kind === main) ? all.filter(r => r.kind === main) : all;
+    return rs.length ? [(b.x + sum(rs, r => r.x) / rs.length) / 2, (b.y + sum(rs, r => r.y) / rs.length) / 2] : [b.x, b.y];
+  }
+
+  // Where a detector at town hall b0 sees its mining line: beside the line on one side, then the other, then anywhere
+  // round its middle (with the first spot taken, one game waited three minutes for a detector while its engineers died)
+  line_spot(kind, b0) {
+    if (!this.res_near(b0).length) return null;
+    const m0 = this.line_mid(b0), a0 = DM.atan2(m0[1] - b0.y, m0[0] - b0.x);
+    for (const [da, dist, rad] of [[-0.8, 4.5, 5], [0.8, 4.5, 5], [0, 5, 7]]) {
+      const spot = this.spot_near(kind, b0.x / T + DM.cos(a0 + da) * dist, b0.y / T + DM.sin(a0 + da) * dist, rad);
+      if (spot) return spot;
+    }
+    // (a grown base with no sound spot there: a squeezed one that still sees the line's middle and two tiles round it)
+    return this.spot_near(kind, m0[0] / T, m0[1] / T, Math.max(3, (BLDS[kind].detect ?? 8) - 2), true);
+  }
+
+  // A finished hall of ours whose mining line no detector (built or going up) sees yet: the first detector the plan
+  // asks for goes there. (Put by the choke, an easy Court's one Quillspire stood eleven tiles from its vents while four
+  // Veilblades killed every Sprig on them, and its army stood among them blind.)
+  line_uncovered(kind) {
+    const g = this.g, d = BLDS[kind], reach = Math.max(3, (d.detect ?? 8) - 2) * T;
+    const towers = [];
+    for (const e of g.ents.values()) if (e.owner === this.pidx && e.is_bld && e.data.detect) towers.push(e);
+    return first(this.halls().filter(h => h.done), h => { const m = this.line_mid(h); return !towers.some(t => DM.hypot(t.x - m[0], t.y - m[1]) < reach); });
+  }
+
+  det_cover() {
+    // every finished town hall of ours has a finished detector building within 10 tiles
+    const g = this.g, me = this.pidx;
+    const halls = [], dets = [];
+    for (const e of g.ents.values()) {
+      if (e.owner !== me || !e.is_bld || !e.done) continue;
+      if (truthy(e.data.townhall)) halls.push(e);
+      else if (e.data.detect) dets.push(e);
+    }
+    return halls.every(h => dets.some(d => DM.hypot(d.x - h.x, d.y - h.y) < 10 * T));
   }
 
   cloak_expected() {
@@ -7816,15 +9329,17 @@ class AI {
     // (the Concord against a Court: a Bower or a Veilblade seen once is enough, however long ago, and from ten minutes
     // on it expects them anyway. Veilblades on the engineers of a player who never looked is the Court's game; one who
     // scouted the Bower, or has had ten minutes, should have a detector and a gun by every mining line)
-    if (this.veil_foe() && (this.veil_seen() || now > TICKS(600))) return true;
+    // (a Court against a Court from five minutes: its Quillspire is cheap and its workers had no other answer; one
+    // put up when the first Veilblade showed took 31 s, and the raid was over by then)
+    if (this.veil_foe() && (this.veil_seen() || now > TICKS(p.faction === "court" ? 300 : 600))) return true;
     const main = FACTIONS[p.faction].main === "coal" ? p.coal : p.aether;
     return this.level !== "easy" && now > TICKS(540) && main > 600;
   }
 
   veil_foe() {
-    // a Concord Automaton with a Court among its enemies (the Concord's own cloak is the Marksman's short Ghillie Suits)
+    // a Court among our enemies (the Concord's own cloak is the Marksman's short Ghillie Suits)
     const g = this.g;
-    return g.players[this.pidx].faction === "concord" && g.players.some((q, i) => q.faction === "court" && this.hostile(i));
+    return g.players.some((q, i) => q.faction === "court" && this.hostile(i));
   }
 
   veil_seen() {
@@ -7847,29 +9362,59 @@ class AI {
     const towers = mine.filter(e => e.kind === tower_kind);
     const pending = any(mine, e => !e.is_bld && truthy(e.order) && e.order.kind === tower_kind);
     const d = BLDS[tower_kind];
+    let started = false;
     // (a base is covered when a detector sees its mining line, where cloaked raiders go: the spot half-way between
     // the hall and the middle of its resources)
-    const mid = (b) => { const rs = this.res_near(b); return rs.length ? [(b.x + sum(rs, r => r.x) / rs.length) / 2, (b.y + sum(rs, r => r.y) / rs.length) / 2] : [b.x, b.y]; };
+    const mid = (b) => this.line_mid(b);
     const reach = Math.max(3, (d.detect ?? 8) - 3) * T;
-    const uncovered = bases.filter(b => { const m = mid(b); return !any(towers, t => Math.hypot(t.x - m[0], t.y - m[1]) < reach)
-                                                                    && count(towers, t => Math.hypot(t.x - b.x, t.y - b.y) < 14 * T) < 2; });   // (two tries a base)
+    const uncovered = bases.filter(b => { const m = mid(b); return !any(towers, t => DM.hypot(t.x - m[0], t.y - m[1]) < reach)
+                                                                    && count(towers, t => DM.hypot(t.x - b.x, t.y - b.y) < 14 * T) < 2; });   // (two tries a base)
     if ((uncovered.length || (threat && towers.length < bases.length + 1)) && !pending && g.reqs_met(this.pidx, d.requires ?? null)
         && p.coal >= d["cost"][0] && p.aether >= d["cost"][1]) {
       if (uncovered.length || threat) {
         // at a base without one: beside the mining line (where cloaked raiders go); else by the choke
-        const b0 = uncovered.length ? uncovered[0] : home, rs = this.res_near(b0);
+        const b0 = uncovered.length ? uncovered[0] : home;
         let spot = null;
-        if (uncovered.length && rs.length) {
-          // (beside the line on one side, then the other, then anywhere round its middle: with the first spot taken,
-          // one game waited three minutes for a detector while its engineers died)
-          const a0 = Math.atan2(sum(rs, r => r.y) / rs.length - b0.y, sum(rs, r => r.x) / rs.length - b0.x);
-          for (const [da, dist, rad] of [[-0.8, 4.5, 5], [0.8, 4.5, 5], [0, 5, 7]]) {
-            spot = this.spot_near(tower_kind, b0.x / T + Math.cos(a0 + da) * dist, b0.y / T + Math.sin(a0 + da) * dist, rad);
-            if (spot) break;
-          }
-        }
+        // (workers dying to killers nobody sees at that base: on the hall's far side from them, see ghost_spot)
+        const gh0 = p.ghost;
+        if (gh0 && g.tick - gh0[2] < TICKS(15)) spot = this.ghost_spot(tower_kind, b0, gh0, d);
+        if (!spot && uncovered.length) spot = this.line_spot(tower_kind, b0);
         if (spot) this.build_on(tower_kind, spot);
         else if (!uncovered.length || threat || pmod(g.tick, TICKS(20)) < this.period) this.build(tower_kind, b0);   // (no room there: anywhere near)
+        started = true;
+      }
+    }
+    // Being cut down by attackers nobody sees (Player.ghost, kept by damage()): a detector right where it happens, if
+    // none sees that spot yet. (An easy Automaton's two Quillspires went up by its halls while Veilblades killed every
+    // Sprig at a mining line out of their sight, and its army stood among them blind for a minute.) An easy one waits
+    // a little first (SKILL ghost_wait); every level gets there well inside a minute of the first loss.
+    const gh = p.ghost;
+    if (!started && gh && g.tick - gh[2] < TICKS(15) && g.tick - gh[3] >= TICKS(this.sk ? this.sk.ghost_wait ?? 0 : 0)
+        && !pending && g.reqs_met(this.pidx, d.requires ?? null) && p.coal >= d["cost"][0] && p.aether >= d["cost"][1]
+        && !towers.some(t => DM.hypot(t.x - gh[0], t.y - gh[1]) < reach)
+        && !mine.some(e => !e.is_bld && truthy(e.data.detect) && DM.hypot(e.x - gh[0], e.y - gh[1]) < 6 * T)) {
+      // (by the nearest town hall, on its far side from the killing: ghost_spot)
+      const hs = bases.length ? bases : [home];
+      const spot = this.ghost_spot(tower_kind, minBy(hs, b => DM.hypot(b.x - gh[0], b.y - gh[1])), gh, d)
+                   || this.spot_near(tower_kind, gh[0] / T, gh[1] / T, 5);
+      if (spot) this.build_on(tower_kind, spot);
+      else {
+        this.build(tower_kind, minBy(hs, b => DM.hypot(b.x - gh[0], b.y - gh[1])));
+      }
+      this.stat.ghost_det = (this.stat.ghost_det ?? 0) + 1;
+    }
+    // Raided again by killers nobody sees (workers lost to them a second time): a gun tower of our own beside that
+    // mining line too, so the next raid meets fire as soon as the detector shows it, soldiers or none. (One a base,
+    // and not for a raid that keeps going: only a new one counts.)
+    if (gh && gh[3] !== this.gh_first) { this.gh_first = gh[3]; this.gh_n = (this.gh_n ?? 0) + 1; }
+    const gun_kind = p.faction === "court" ? "thornspitter" : "tower", gd = BLDS[gun_kind];
+    if ((this.gh_n ?? 0) >= 2 && gh && g.tick - gh[2] < TICKS(30) && gd && g.reqs_met(this.pidx, gd.requires ?? null)
+        && p.coal >= gd.cost[0] && p.aether >= gd.cost[1] && !any(mine, e => !e.is_bld && e.order && e.order.t === "build" && e.order.kind === gun_kind)) {
+      const hb = minBy(bases, b => DM.hypot(b.x - gh[0], b.y - gh[1]));
+      const m = hb && this.line_mid(hb);
+      if (m && DM.hypot(hb.x - gh[0], hb.y - gh[1]) < 16 * T && !mine.some(e => e.is_bld && e.kind === gun_kind && DM.hypot(e.x - m[0], e.y - m[1]) < 7 * T)) {
+        const spot = this.line_spot(gun_kind, hb);
+        if (spot && this.build_on(gun_kind, spot)) this.stat.ghost_gun = (this.stat.ghost_gun ?? 0) + 1;
       }
     }
     // (cloaked enemies are here and a base has no detector yet: the coal for one is kept back, even under attack,
@@ -7878,8 +9423,9 @@ class AI {
     if (threat && worker_kind === "engineer" && pmod(g.tick, TICKS(5)) < this.period) {
       for (const t of towers) {
         if (t.done || mine.some(e => e.order && ((e.order.t === "repair" && e.order.id === t.id) || (e.order.t === "build" && e.order.bid === t.id)))) continue;
-        const w = minBy(mine.filter(e => e.kind === worker_kind && e.order && e.order.t === "gather" && !this.role.has(e.id)), e => Math.hypot(e.x - t.x, e.y - t.y));
-        if (w) this.cmd({c: "repair", ids: [w.id], tid: t.id});
+        // (two of them: one alone took half a minute, and was often the raiders' next victim)
+        const ws = sortedBy(mine.filter(e => e.kind === worker_kind && e.order && e.order.t === "gather" && !this.role.has(e.id)), e => DM.hypot(e.x - t.x, e.y - t.y)).slice(0, 2);
+        if (ws.length) this.cmd({c: "repair", ids: ws.map(w => w.id), tid: t.id});
         break;
       }
     }
@@ -7903,19 +9449,29 @@ class AI {
       for (const id of this.owl_ids) if (!g.ents.has(id)) { this.owl_ids.delete(id); this.owls_lost = (this.owls_lost ?? 0) + 1; }
       for (const o of owls) this.owl_ids.add(o.id);
       const hol = (this.owls_lost ?? 0) >= 2 ? [] : mine.filter(b => b.is_bld && b.done && truthy(b.data.brood) && b.charges >= 1);
-      if (!owls.length && hol.length && g.reqs_met(this.pidx, UNITS.duskowl.requires ?? null) && p.coal >= UNITS.duskowl.cost[0]
+      // (an Owl still in its cocoon counts: asked for again at every think until the first one hatched, a hard Court
+      // had 2-7 Owls at 12:00 in a third of its games, 200 each, flying with the army and shot down with it)
+      const egg = mine.some(b => b.is_bld && b.cocoons && b.cocoons.some(c => c.k === "duskowl"));
+      if (!owls.length && !egg && hol.length && g.reqs_met(this.pidx, UNITS.duskowl.requires ?? null) && p.coal >= UNITS.duskowl.cost[0]
           && p.aether >= UNITS.duskowl.cost[1] && p.cap - p.used >= UNITS.duskowl.supply) {
         this.cmd({c: "hatch", ids: hol.map(b => b.id), kind: "duskowl"});
       }
-      if (!owls.length && hol.length && g.reqs_met(this.pidx, UNITS.duskowl.requires ?? null) && !this._pressed && teq(reserve, [0, 0])
+      if (!owls.length && !egg && hol.length && g.reqs_met(this.pidx, UNITS.duskowl.requires ?? null) && !this._pressed && teq(reserve, [0, 0])
           && (p.coal < UNITS.duskowl.cost[0] || p.aether < UNITS.duskowl.cost[1])) reserve = UNITS.duskowl.cost.slice();
-      const fighters = army.filter(u => u.kind !== "duskowl" && truthy(u.data.dmg) && !(this.role && this.role.has(u.id)));
+      const fighters = army.filter(u => u.kind !== "duskowl" && truthy(u.data.dmg) && !u.inside && !(this.role && this.role.has(u.id)));
       if (fighters.length) {
         const f = this.mode === "attack" && this.army_c ? { x: this.army_c[0], y: this.army_c[1] } : this.fight;
-        const lead = f ? minBy(fighters, u => Math.hypot(u.x - f.x, u.y - f.y)) : maxBy(fighters, u => u.data["hp"]);
+        const lead = f ? minBy(fighters, u => DM.hypot(u.x - f.x, u.y - f.y)) : maxBy(fighters, u => u.data["hp"]);
+        // (a plain move to where the lead is, not a move onto it: an Owl is a transport, and an Owl sent onto one of
+        // ours picks it up. Sent after the army that way, each Owl swallowed one fighter after another, up to eight,
+        // and was shot down with them: a hard Court lost twenty Archers at once so, unseen by any enemy gun)
         for (const o of owls) {
           if (this.role.has(o.id)) continue;
-          if (!(truthy(o.order) && o.order.t === "follow" && o.order.id === lead.id)) this.cmd({c: "move", ids: [o.id], x: lead.x, y: lead.y, tid: lead.id});
+          if (o.cargo && o.cargo.length) this.cmd({c: "unload", ids: [o.id], x: o.x, y: o.y});
+          else if (DM.hypot(o.x - lead.x, o.y - lead.y) > 3 * T
+                   && !(truthy(o.order) && o.order.t === "move" && DM.hypot(o.order.x - lead.x, o.order.y - lead.y) < 3 * T)) {
+            this.cmd({c: "move", ids: [o.id], x: lead.x, y: lead.y});
+          }
         }
       }
     }
@@ -7934,13 +9490,13 @@ class AI {
         // (with the army that is out: the unit nearest its middle; defending against the cloaked at home, the one
         // nearest them, so the defenders can see what they shoot at; otherwise the sturdiest)
         const ac = this.mode === "attack" ? this.army_c : null;
-        const th = this.mode === "defend" && this._thr && (this.shimmer || []).some(e => Math.hypot(e.x - this._thr.x, e.y - this._thr.y) < 14 * T) ? this._thr : null;
-        const lead = ac ? minBy(fighters, u => Math.hypot(u.x - ac[0], u.y - ac[1]))
-                   : th ? minBy(fighters, u => Math.hypot(u.x - th.x, u.y - th.y)) : maxBy(fighters, u => u.data["hp"]);
+        const th = this.mode === "defend" && this._thr && (this.shimmer || []).some(e => DM.hypot(e.x - this._thr.x, e.y - this._thr.y) < 14 * T) ? this._thr : null;
+        const lead = ac ? minBy(fighters, u => DM.hypot(u.x - ac[0], u.y - ac[1]))
+                   : th ? minBy(fighters, u => DM.hypot(u.x - th.x, u.y - th.y)) : maxBy(fighters, u => u.data["hp"]);
         for (const sh of ships) {
           if (this.role.has(sh.id)) continue;            // (gone with a detachment)
           const cur = truthy(sh.order) && sh.order.t === "follow" ? g.ents.get(sh.order.id) : null;
-          if (!cur || (ac && Math.hypot(cur.x - ac[0], cur.y - ac[1]) > 12 * T) || (th && cur !== lead && Math.hypot(cur.x - th.x, cur.y - th.y) > 8 * T)) {
+          if (!cur || (ac && DM.hypot(cur.x - ac[0], cur.y - ac[1]) > 12 * T) || (th && cur !== lead && DM.hypot(cur.x - th.x, cur.y - th.y) > 8 * T)) {
             this.cmd({c: "move", ids: [sh.id], x: lead.x, y: lead.y, tid: lead.id});
           }
         }
@@ -7965,11 +9521,11 @@ class AI {
     // (the spot: three and a half tiles from the hall towards its resources, where the engineers crowd at the drop-off
     // and the line begins; its guns reach the hall's far side and most of the patches)
     const mid = (b) => { const rs = this.res_near(b).filter(r => r.amount > 0); if (!rs.length) return [b.x, b.y];
-                         const a = Math.atan2(sum(rs, r => r.y) / rs.length - b.y, sum(rs, r => r.x) / rs.length - b.x);
-                         return [b.x + Math.cos(a) * 3.5 * T, b.y + Math.sin(a) * 3.5 * T]; };
+                         const a = DM.atan2(sum(rs, r => r.y) / rs.length - b.y, sum(rs, r => r.x) / rs.length - b.x);
+                         return [b.x + DM.cos(a) * 3.5 * T, b.y + DM.sin(a) * 3.5 * T]; };
     const bare = mine.filter(b => b.is_bld && b.done && truthy(b.data.townhall) && (this.guard_tries.get(b.id) ?? 0) < 3
                                   && this.res_near(b).some(r => r.kind === "coal" && r.amount > 0)
-                                  && !guns.some(t => { const m = mid(b); return Math.hypot(t.x - m[0], t.y - m[1]) < 4 * T || Math.hypot(t.x - b.x, t.y - b.y) < 6.5 * T; }));
+                                  && !guns.some(t => { const m = mid(b); return DM.hypot(t.x - m[0], t.y - m[1]) < 4 * T || DM.hypot(t.x - b.x, t.y - b.y) < 6.5 * T; }));
     if (!bare.length) return reserve;
     if (p.coal < d.cost[0] || p.aether < d.cost[1]) {
       // (saved for once their cloak has been seen, before engineers, buildings and research too, and even with the
@@ -7985,9 +9541,9 @@ class AI {
     let spot = this.spot_near("tower", m[0] / T, m[1] / T, 2.5);
     if (!spot && rs.length) {
       // (or to either side of the line, as the detector)
-      const a0 = Math.atan2(sum(rs, r => r.y) / rs.length - b0.y, sum(rs, r => r.x) / rs.length - b0.x);
+      const a0 = DM.atan2(sum(rs, r => r.y) / rs.length - b0.y, sum(rs, r => r.x) / rs.length - b0.x);
       for (const da of [-0.9, 0.9]) {
-        spot = this.spot_near("tower", b0.x / T + Math.cos(a0 + da) * 3.5, b0.y / T + Math.sin(a0 + da) * 3.5, 2.5);
+        spot = this.spot_near("tower", b0.x / T + DM.cos(a0 + da) * 3.5, b0.y / T + DM.sin(a0 + da) * 3.5, 2.5);
         if (spot) break;
       }
     }
@@ -8030,10 +9586,10 @@ class AI {
       r.x = x; r.y = y;
       // (a raider shown anywhere about the base: at it, the nearest first; else back to the post when idle)
       const foe = minBy(this.foes.filter(e => !e.is_bld && !e.air && !g.is_worker(e) && ((e.data.dmg ?? 0) > 0) && g.can_engage(u, e)
-                                              && Math.hypot(e.x - x, e.y - y) < 12 * T), e => Math.hypot(e.x - u.x, e.y - u.y));
+                                              && DM.hypot(e.x - x, e.y - y) < 12 * T), e => DM.hypot(e.x - u.x, e.y - u.y));
       if (foe) {
         if (!(u.order && u.order.t === "attack" && u.order.id === foe.id)) this.cmd({ c: "attack", ids: [id], tid: foe.id });
-      } else if (!u.target && !(u.order && ["move", "amove"].includes(u.order.t)) && Math.hypot(u.x - x, u.y - y) > 2 * T) {
+      } else if (!u.target && !(u.order && ["move", "amove"].includes(u.order.t)) && DM.hypot(u.x - x, u.y - y) > 2 * T) {
         this.cmd({ c: "amove", ids: [id], x, y });
       }
     }
@@ -8045,7 +9601,7 @@ class AI {
     if (sum(army, u => u.data.supply ?? 0) < 8) return;
     for (const [bid, [x, y]] of posts) {
       for (let k = have.get(bid) ?? 0; k < 2 && field.length; k++) {
-        const u = minBy(field, u => (pref[u.kind] ?? 3) * 15 * T + Math.hypot(u.x - x, u.y - y));
+        const u = minBy(field, u => (pref[u.kind] ?? 3) * 15 * T + DM.hypot(u.x - x, u.y - y));
         field.splice(field.indexOf(u), 1);
         this.role.set(u.id, { r: "lguard", t: now, id: bid, x, y });
         this.cmd({ c: "amove", ids: [u.id], x, y });
@@ -8088,14 +9644,14 @@ class AI {
     if (!bases.length) {
       return null;
     }
-    let near = this._ramps.map(r => [r, minBy(bases, b => Math.hypot(r[0] - b.x, r[1] - b.y))]);
-    near = near.filter(([r, b]) => Math.hypot(r[0] - b.x, r[1] - b.y) < 18 * T);
+    let near = this._ramps.map(r => [r, minBy(bases, b => DM.hypot(r[0] - b.x, r[1] - b.y))]);
+    near = near.filter(([r, b]) => DM.hypot(r[0] - b.x, r[1] - b.y) < 18 * T);
     if (!near.length) {
       return null;
     }
-    const [[rx, ry], b] = maxBy(near, rb => Math.hypot(rb[0][0] - home.x, rb[0][1] - home.y));
-    const a = Math.atan2(b.y - ry, b.x - rx);
-    return [rx + Math.cos(a) * 5 * T, ry + Math.sin(a) * 5 * T];
+    const [[rx, ry], b] = maxBy(near, rb => DM.hypot(rb[0][0] - home.x, rb[0][1] - home.y));
+    const a = DM.atan2(b.y - ry, b.x - rx);
+    return [rx + DM.cos(a) * 5 * T, ry + DM.sin(a) * 5 * T];
   }
 
   // A build-order step is due at its supply count (later for easy AIs), or after a while regardless:
@@ -8129,14 +9685,20 @@ class AI {
     const court = p.faction === "court";
     const kind = court ? "dragon" : "landship", bk = court ? "roost" : "slipway";
     const boss = mine.find(e => e.kind === kind && !e.dead);
+    // (those stepped out of their own Dragon's fire, fire_step, go back to the army's orders after a moment)
+    for (const [id, r] of this.role) if (r.r === "fire" && g.tick - r.t > TICKS(1.5)) this.role.delete(id);
     if (boss) {
       this.boss_abilities(boss);
       return reserve;
     }
-    // (the Court starts sooner: its road to the Dragon is longer, and the hatching itself takes minutes. Not at a
-    // fixed ten minutes and sixty supply but once it can afford it: two bases working, fifty supply, and not
-    // under pressure; the bosses came out after most games were decided)
-    if (this.level === "easy" || g.tick < TICKS(court ? 420 : 480) || p.used < 50 || this._pressed || this._behind
+    // (not at a fixed ten minutes and sixty supply but once it can afford it: two bases working, fifty supply, and not
+    // under pressure. The Court not before 14:00: its road to the Dragon (Eyrie, Shrine, Moonlit Roost, Roost and the
+    // Sprigs fed to it, 2000-2500 in all) started at 7:00 took that much out of its army in the very minutes the
+    // Concord's Landship came out, and the Dragon came at 16:00-17:00, after the game was decided; begun at 14:00 the
+    // Court won 5 of 15 decided games against hard Concord Automatons where it had won 3 of 13. The Concord from 8:00:
+    // begun at 12:00 its Landship came out at about 15:00, but the 1450 stayed in its army through the middle game and
+    // the Court won 7 of 36 hard games instead of 12)
+    if (this.level === "easy" || g.tick < TICKS(court ? 840 : 480) || p.used < 50 || this._pressed || this._behind
         || count(mine, e => e.is_bld && e.done && truthy(e.data.townhall)) < 2) return reserve;
     const save = (c) => (teq(reserve, [0, 0]) ? c.slice() : reserve);
     const site = mine.find(e => e.is_bld && e.kind === bk);
@@ -8151,7 +9713,7 @@ class AI {
         if (want <= 0 && free.length > 20 && given + coming < hd.min + hd.extra) want = Math.min(3, hd.min + hd.extra - given - coming);
         const keep = 12;
         if (want > 0 && free.length > keep) {
-          const pick = sortedBy(free, e => Math.hypot(e.x - site.x, e.y - site.y)).slice(0, Math.min(want, free.length - keep));
+          const pick = sortedBy(free, e => DM.hypot(e.x - site.x, e.y - site.y)).slice(0, Math.min(want, free.length - keep));
           if (pick.length) this.cmd({c: "sacrifice", ids: pick.map(e => e.id), tid: site.id});
         }
         return reserve;
@@ -8197,20 +9759,19 @@ class AI {
     const foes = this.foes || [];
     if (ready("overdrive")) {
       const r = (u.data.overdrive.radius ?? 6) * T;
-      const own = count(g.ents.values(), e => e.owner === this.pidx && !e.is_bld && e !== u && (e.data.dmg ?? 0) > 0 && Math.hypot(e.x - u.x, e.y - u.y) < r);
-      const near = count(foes, e => (e.data.dmg ?? 0) > 0 && Math.hypot(e.x - u.x, e.y - u.y) < r + 4 * T);
+      const own = count(g.ents.values(), e => e.owner === this.pidx && !e.is_bld && e !== u && (e.data.dmg ?? 0) > 0 && DM.hypot(e.x - u.x, e.y - u.y) < r);
+      const near = count(foes, e => (e.data.dmg ?? 0) > 0 && DM.hypot(e.x - u.x, e.y - u.y) < r + 4 * T);
       if (own >= 3 && near >= 3) { this.boss_try.overdrive = now; this.cmd({c: "overdrive", ids: [u.id]}); }
     }
+    if (u.kind === "dragon") this.fire_step(u);
     if (u.kind === "dragon" && u.bs.mode === "air" && ready("inferno")) {
-      const sp = u.data.inferno;
-      // (a sweep from the dragon toward the spot: aim at a clump within its length)
-      const best = this.clump(foes, u.x, u.y, (sp.range ?? sp.length ?? 8) * T * 0.8, (sp.radius ?? 2.5) * T, null, { ground: true });
-      if (best && best[0] >= 300 && best[3] >= 3) { this.boss_try.inferno = now; this.cmd({c: "inferno", ids: [u.id], x: best[1], y: best[2]}); return; }
+      const aim = this.inferno_aim(u, foes);
+      if (aim) { this.boss_try.inferno = now; this.cmd({c: "inferno", ids: [u.id], x: aim[0], y: aim[1]}); return; }
     }
     if (u.kind !== "dragon") return;
     let gnd = 0, air = 0;
     for (const e of g.ents.values()) {
-      if (!this.hostile(e.owner) || e.dead || e.hidden || e.is_res || Math.hypot(e.x - u.x, e.y - u.y) > 8 * T) continue;
+      if (!this.hostile(e.owner) || e.dead || e.hidden || e.is_res || DM.hypot(e.x - u.x, e.y - u.y) > 8 * T) continue;
       if (e.is_bld) { if (e.data.dmg && e.done) gnd += 1; }
       else if (e.air) air += 1;
       else if ((e.data.dmg ?? 0) > 0) gnd += 1;
@@ -8221,6 +9782,64 @@ class AI {
       this.cmd({c: "flight", ids: [u.id]});
     } else if (gnd >= 3 && u.bs.roar_cd <= 0) {
       this.cmd({c: "roar", ids: [u.id]});
+    }
+  }
+
+  inferno_aim(u, foes) {
+    // Where to sweep the Inferno, or null. Its fire burns every ground unit in the line, ours and our allies' as hard
+    // as the enemy's, so each candidate line is weighed as boss_inferno will lay it (from the Dragon toward the spot,
+    // inferno.length tiles at most, patches of inferno.radius): toward the best enemy clump, and the same line turned
+    // 25 and 50 degrees either way. Enemies count where they stand; friends where they stand and where they will be
+    // in 2 s at their present pace (walking into the fire as it burns). A line is cast only if it catches 3 enemies
+    // and 300 of their value, and what it would burn of ours is under a fifth of that.
+    const g = this.g, inf = u.data.inferno, rad = inf.radius * T, len = inf.length * T;
+    const c = this.clump(foes, u.x, u.y, (inf.range ?? inf.length ?? 8) * T * 0.8, Math.max(rad, 2.5 * T), null, { ground: true });
+    if (!c || c[0] < 300 || c[3] < 3) return null;
+    const near = g.query(u.x, u.y, len + rad + 4 * T);
+    const friends = near.filter(e => e !== u && !e.is_bld && !e.is_res && !e.air && !e.dead && !e.hidden && e.owner >= 0 && g.allied(this.pidx, e.owner));
+    const enemies = foes.filter(e => !e.is_bld && !e.air && !e.dead && !e.hidden);
+    const seg = (x1, y1, x2, y2, px, py) => {
+      const vx = x2 - x1, vy = y2 - y1, l2 = vx * vx + vy * vy, f = l2 > 0 ? Math.max(0, Math.min(1, ((px - x1) * vx + (py - y1) * vy) / l2)) : 0;
+      return DM.hypot(px - x1 - vx * f, py - y1 - vy * f);
+    };
+    const d0 = Math.max(3 * T, Math.min(len, DM.hypot(c[1] - u.x, c[2] - u.y))), a0 = DM.atan2(c[2] - u.y, c[1] - u.x);
+    let best = null;
+    for (const da of [0, 0.44, -0.44, 0.87, -0.87]) {
+      const x2 = u.x + DM.cos(a0 + da) * d0, y2 = u.y + DM.sin(a0 + da) * d0;
+      let ev = 0, en = 0, fv = 0;
+      for (const e of enemies) if (seg(u.x, u.y, x2, y2, e.x, e.y) <= rad + e.r) { ev += this.value(e); en += 1; }
+      if (en < 3 || ev < 300) continue;
+      for (const e of friends) {
+        const mv = e.cv_tick != null && e.cv_tick >= g.tick - 2;
+        const fx = mv ? e.x + e.cvx * 2 : e.x, fy = mv ? e.y + e.cvy * 2 : e.y;
+        if (seg(u.x, u.y, x2, y2, e.x, e.y) <= rad + e.r + 0.5 * T || seg(u.x, u.y, x2, y2, fx, fy) <= rad + e.r + 0.5 * T) fv += this.value(e);
+      }
+      if (fv >= 0.2 * ev) continue;
+      if (!best || ev - 2 * fv > best[0]) best = [ev - 2 * fv, x2, y2];
+    }
+    return best ? [best[1], best[2]] : null;
+  }
+
+  fire_step(u) {
+    // our ground units standing in a fire our Dragon laid (it burns friend and foe alike) step out of it sideways, to
+    // the near edge of the line, and are left to that for a moment (role "fire") before the army's orders take them on
+    const g = this.g, now = g.tick;
+    const fires = g.clouds.filter(c => c.kind === "fire" && c.src === u.id && c.t > 0.5);
+    if (!fires.length) return;
+    const sw = { x1: fires[0].x, y1: fires[0].y, x2: fires[fires.length - 1].x, y2: fires[fires.length - 1].y };
+    const lx = sw.x2 - sw.x1, ly = sw.y2 - sw.y1, L = DM.hypot(lx, ly) || 1, nx = -ly / L, ny = lx / L;
+    const out = [];
+    for (const e of g.query((sw.x1 + sw.x2) / 2, (sw.y1 + sw.y2) / 2, L / 2 + 3 * T)) {
+      if (e.owner !== this.pidx || e === u || e.is_bld || e.is_res || e.air || e.dead || e.hidden || this.role.has(e.id) && this.role.get(e.id).r !== "fire") continue;
+      if (!fires.some(c => DM.hypot(e.x - c.x, e.y - c.y) <= c.r + e.r)) continue;
+      const side = (e.x - sw.x1) * nx + (e.y - sw.y1) * ny >= 0 ? 1 : -1, r = fires[0].r + e.r + 0.5 * T;
+      const along = Math.max(0, Math.min(L, (e.x - sw.x1) * lx / L + (e.y - sw.y1) * ly / L));
+      out.push([e, sw.x1 + lx / L * along + nx * side * r, sw.y1 + ly / L * along + ny * side * r]);
+    }
+    for (const [e, x, y] of out) {
+      if (this.role.has(e.id)) continue;
+      this.role.set(e.id, { r: "fire", t: now });
+      this.cmd({c: "move", ids: [e.id], x: Math.max(T, Math.min((W - 1) * T, x)), y: Math.max(T, Math.min((H - 1) * T, y))});
     }
   }
 
@@ -8240,17 +9859,20 @@ class AI {
     // (worked out once a think; always a spot on open ground, so nobody is sent to stand inside a building)
     const g = this.g;
     if (this._rp && this._rp_t === g.tick && this._rp_home === home.id) return this._rp;
+    // (moved back out of the reach of guns that shell it from afar: see outranged)
+    const off = this.rp_off;
+    if (off && g.tick < off[2] && off[3] === home.id) { this._rp = [off[0], off[1]]; this._rp_t = g.tick; this._rp_home = home.id; return this._rp; }
     let pt = this.choke(home);
     if (!pt) {
       const cx = W * T / 2, cy = H * T / 2;
-      const a = Math.atan2(cy - home.y, cx - home.x);
-      pt = [home.x + Math.cos(a) * 8 * T, home.y + Math.sin(a) * 8 * T];
+      const a = DM.atan2(cy - home.y, cx - home.x);
+      pt = [home.x + DM.cos(a) * 8 * T, home.y + DM.sin(a) * 8 * T];
     }
     if (!g.pos_free(pt[0], pt[1])) {
       const [tx, ty] = g.nearest_free(Math.floor(pt[0] / T), Math.floor(pt[1] / T));
       pt = [(tx + 0.5) * T, (ty + 0.5) * T];
     }
-    this._rp = pt; this._rp_t = g.tick; this._rp_home = home.id;
+    this._rp = this._rp_base = pt; this._rp_t = g.tick; this._rp_home = home.id;
     return pt;
   }
 
@@ -8260,10 +9882,33 @@ class AI {
     const halls = this.halls().filter(h => h.done);
     const cands = [];
     for (const c of g.ents.values()) {
-      if (c.kind === "coal" && c.amount > 0 && halls.some(h => Math.hypot(c.x - h.x, c.y - h.y) < 12 * T)) cands.push(c);
+      if (c.kind === "coal" && c.amount > 0 && halls.some(h => DM.hypot(c.x - h.x, c.y - h.y) < 12 * T)) cands.push(c);
     }
-    if (cands.length) return minBy(cands, c => mapGet(g.gcount, c.id, 0) * 8 * T + Math.hypot(c.x - e.x, c.y - e.y));
-    return g.nearest_res(e.x, e.y, "coal", 60 * T);
+    if (cands.length) return minBy(cands, c => mapGet(g.gcount, c.id, 0) * 8 * T + DM.hypot(c.x - e.x, c.y - e.y));
+    return g.nearest_res(e.x, e.y, "coal", 60 * T) || this.far_res(e, "coal");
+  }
+
+  // Work far from home once every hall's own patches of a kind are worked out: the nearest of that kind within 100
+  // tiles with no enemy building we know of beside it. (Late in long games whole workforces stood idle at dry bases,
+  // 40 Engineers for seven minutes in one, while coal lay untouched across the map; a worker carrying from far off
+  // still brings something in.) An easy player thinks of it only now and then.
+  far_res(e, kind) {
+    const g = this.g, now = g.tick;
+    const c = this._far;
+    if (c && c.t === now && c.kind === kind) return c.r;
+    if (this.level === "easy" && now < (this.far_t ?? 0)) return null;
+    this.far_t = now + TICKS(20);
+    let best = null, bd = 100 * T;
+    for (const r of g.ents.values()) {
+      if (r.kind !== kind || !(r.amount > 0)) continue;
+      const d = DM.hypot(r.x - e.x, r.y - e.y);
+      if (d >= bd) continue;
+      let bad = false;
+      for (const k of this.known.values()) if (DM.hypot(k.x - r.x, k.y - r.y) < 14 * T) { bad = true; break; }
+      if (!bad) { best = r; bd = d; }
+    }
+    this._far = { t: now, kind, r: best };
+    return best;
   }
 
   live_patches(halls) {
@@ -8307,9 +9952,9 @@ class AI {
       const src = maxBy(info, b => b.miners.length - b.slots), dst = minBy(info, b => b.miners.length - b.slots);
       const n = Math.min(src.miners.length - src.slots, dst.slots - dst.miners.length);
       if (src === dst || n <= 0 || !dst.patches.length) return;
-      const movers = sortedBy(src.miners, w => (mapGet(g.gcount, w.gres, 0) > 2 ? 0 : 20 * T) + (w.carry ? 10 * T : 0) + Math.hypot(w.x - dst.h.x, w.y - dst.h.y)).slice(0, n);
+      const movers = sortedBy(src.miners, w => (mapGet(g.gcount, w.gres, 0) > 2 ? 0 : 20 * T) + (w.carry ? 10 * T : 0) + DM.hypot(w.x - dst.h.x, w.y - dst.h.y)).slice(0, n);
       for (const w of movers) {
-        const tgt = minBy(dst.patches, c => mapGet(g.gcount, c.id, 0) * 8 * T + Math.hypot(c.x - dst.h.x, c.y - dst.h.y));
+        const tgt = minBy(dst.patches, c => mapGet(g.gcount, c.id, 0) * 8 * T + DM.hypot(c.x - dst.h.x, c.y - dst.h.y));
         this.cmd({c: "gather", ids: [w.id], tid: tgt.id});
         src.miners.splice(src.miners.indexOf(w), 1);
         dst.miners.push(w);
@@ -8323,7 +9968,7 @@ class AI {
     const g = this.g, kind = g.players[this.pidx].faction === "court" ? "vent" : "coal";
     let left = 0;
     for (const e of g.ents.values()) {
-      if (e.kind === kind && e.amount > 0 && halls.some(h => Math.hypot(e.x - h.x, e.y - h.y) < 13 * T)) left += e.amount;
+      if (e.kind === kind && e.amount > 0 && halls.some(h => DM.hypot(e.x - h.x, e.y - h.y) < 13 * T)) left += e.amount;
     }
     return left;
   }
@@ -8337,15 +9982,23 @@ class AI {
 
   expand_due(halls) {
     // Time for another base? On a timer (each further base sooner than it used to come), and in any case as soon as
-    // the bases we hold are running low. Easy Automatons only expand when they are running dry.
+    // the bases we hold are running low. Easy Automatons late (see start below).
     const g = this.g, n = halls.length;
     if (n >= 5 || this.expanding()) return false;
     const ex = this.cfg["expand"] && this.cfg["expand"] * (this.plan.expand ?? 1.0);
+    // (the openings: an aggressive one keeps its coal for the attack until it goes; a greedy one has its second base
+    // on an early timer, whether its workers fill the first or not)
+    if (this.opening === "aggressive" && this.timing && !this.timing.done && this.main_left(halls) >= 1500) return false;
+    if (this.opening === "greedy" && ex && n === 1 && g.tick > TICKS(ex * 0.6) && !this.foe_close()) return true;
     // (a Concord Automaton's second hall a little sooner: its first stood a minute later than the Court's second
     // Heartgrove, while the main's coal, worked by more engineers than the Court's vents, runs dry as soon)
     // (not for a rush, whose coal goes into its first attack)
     const concord = g.players[this.pidx].faction === "concord" && !!(this.sk && this.sk.fog) && this.strat !== "rush";
-    if (ex && g.tick > TICKS(ex * (1 + 1.2 * (n - 1)) * (concord && n === 1 ? 0.85 : 1))) {
+    // (the Court's third and fourth Heartgroves sooner: a base gives the Court only its three vents' Aetherium, which
+    // its Sprigs drink dry in about eight minutes, where a Concord base gives its coal as well, so a Court on the
+    // Concord's timetable saw its income fall from 10:00 as the main ran dry, and the Concord's pull away)
+    const court = g.players[this.pidx].faction === "court" && !!(this.sk && this.sk.fog);
+    if (ex && g.tick > TICKS(ex * (1 + (court ? 0.8 : 1.2) * (n - 1)) * (concord && n === 1 ? 0.85 : 1))) {
       // (on the clock, once the bases we hold are nearly fully worked: a fourth base at eight minutes with a
       // handful of soldiers was an invitation)
       const fac = FACTIONS[g.players[this.pidx].faction];
@@ -8355,8 +10008,9 @@ class AI {
       const full = fac.main === "coal" ? (this.sk && this.sk.fog && this._work != null ? 0.8 * this._work : 0.8 * this.cfg["workers"] * done) : 5 * done + 3;
       if (n === done && workers >= full) return true;
     }
-    const start = ex ? ex * 0.45 : 420;
-    if (g.tick > TICKS(start) && n < (ex ? 5 : 3) && this.main_left(halls) < 2600) return true;
+    // (an easy Automaton only when it is all but due anyway: a learner's second base comes late)
+    const start = ex ? ex * (this.sk && this.sk.lapse && this.level === "easy" ? 0.9 : 0.45) : 420;
+    if (g.tick > TICKS(start) && n < (ex ? 5 : 3) && this.main_left(halls) < (court && n >= 2 ? 1800 * n : 2600)) return true;
     // (the Concord's coal lies in patches that run dry one by one: with two bases or more, fewer than eight patches
     // left at its finished halls and none going up, the next base is due, whatever the clock says)
     if (ex && n >= 2 && g.players[this.pidx].faction === "concord" && n === count(halls, h => h.done) && this.live_patches(halls) < 8) return true;
@@ -8406,11 +10060,11 @@ class AI {
     const dist = this.ground_dist(home);
     let best = null;
     for (const [bx, by] of g.bases || []) {
-      if (halls.some(h => Math.hypot(h.x / T - bx, h.y / T - by) < 10)) continue;
-      if (foes.some(e => Math.hypot(e.x / T - bx, e.y / T - by) < 15)) continue;
+      if (halls.some(h => DM.hypot(h.x / T - bx, h.y / T - by) < 10)) continue;
+      if (foes.some(e => DM.hypot(e.x / T - bx, e.y / T - by) < 15)) continue;
       let value = 0;
       for (const r of g.ents.values()) {
-        if (r.is_res && r.amount > 0 && Math.hypot(r.x / T - bx, r.y / T - by) < 12.5) {
+        if (r.is_res && r.amount > 0 && DM.hypot(r.x / T - bx, r.y / T - by) < 12.5) {
           value += r.kind === (court ? "vent" : "coal") ? r.amount : r.amount * 0.35;
         }
       }
@@ -8427,7 +10081,7 @@ class AI {
     const s = BLDS[hall_kind].size;
     for (let ty = Math.round(best[2] - s / 2) - 5; ty <= Math.round(best[2] - s / 2) + 5; ty++) {
       for (let tx = Math.round(best[1] - s / 2) - 5; tx <= Math.round(best[1] - s / 2) + 5; tx++) {
-        const dd = Math.hypot(tx + s / 2 - best[1], ty + s / 2 - best[2]);
+        const dd = DM.hypot(tx + s / 2 - best[1], ty + s / 2 - best[2]);
         if (spot && dd >= spot[0]) continue;
         if (g.can_place(hall_kind, tx, ty, me)) spot = [dd, tx, ty];
       }
@@ -8456,7 +10110,7 @@ class AI {
           continue;
         }
         const busy = truthy(o) && o.t === "gather" && !spare.has(e.id) && !(mapGet(g.gcount, e.gres, 0) > 2);
-        const d = Math.hypot(e.x - near[0], e.y - near[1]) + (e.carry * 40) + (busy ? 8 * T : 0);
+        const d = DM.hypot(e.x - near[0], e.y - near[1]) + (e.carry * 40) + (busy ? 8 * T : 0);
         if (d < bd) {
           best = e; bd = d;
         }
@@ -8470,7 +10124,7 @@ class AI {
     let spot = null;
     if (kind === "pump") {
       const hl = this.halls();
-      const hdist = v => Math.min(...hl.map(h => Math.hypot(v.x - h.x, v.y - h.y)));
+      const hdist = v => Math.min(...hl.map(h => DM.hypot(v.x - h.x, v.y - h.y)));
       const cand = [];
       for (const e of g.ents.values()) if (e.kind === "vent" && e.amount > 0) cand.push([hdist(e), e]);
       cand.sort((a, b) => cmp(a[0], b[0]));          // stable, like sorted(key=)
@@ -8504,6 +10158,11 @@ class AI {
   }
 
   find_spot(kind, home) {
+    // (a detector sees a mining line first: see line_uncovered)
+    if (BLDS[kind].detect) {
+      const hb = this.line_uncovered(kind), sp = hb && this.line_spot(kind, hb);
+      if (sp) return sp;
+    }
     // (a search that found nothing is not repeated for a few seconds: it is the dearest thing an Automaton does)
     const now = this.g.tick, key = kind + ":" + home.id;
     this.no_spot = this.no_spot || new Map();
@@ -8518,11 +10177,11 @@ class AI {
     const s = BLDS[kind]["size"];
     const cx = W / 2, cy = H / 2;
     const hx = home.x / T, hy = home.y / T;
-    const a = Math.atan2(cy - hy, cx - hx);
+    const a = DM.atan2(cy - hy, cx - hx);
     const dist = kind === "tower" ? 3.5 : 6;
-    let bx = hx + Math.cos(a) * dist, by = hy + Math.sin(a) * dist;
+    let bx = hx + DM.cos(a) * dist, by = hy + DM.sin(a) * dist;
     const ch = ["tower", "watchtower"].includes(kind) ? this.choke(home) : null;
-    if (ch && Math.hypot(ch[0] / T - hx, ch[1] / T - hy) < 20) {
+    if (ch && DM.hypot(ch[0] / T - hx, ch[1] / T - hy) < 20) {
       bx = ch[0] / T; by = ch[1] / T;          // defences go up by the choke we guard
     }
     const res = [];
@@ -8532,10 +10191,10 @@ class AI {
     for (let dy = -20; dy < 21; dy++) {
       for (let dx = -20; dx < 21; dx++) {
         const tx = Math.trunc(bx + dx - s / 2), ty = Math.trunc(by + dy - s / 2);
-        cands.push([dx * dx + dy * dy + random.random(), tx, ty]);
+        cands.push([dx * dx + dy * dy + this.g.rng.random(), tx, ty]);
       }
     }
-    cands.sort(cmp);
+    cands.sort((p, q) => p[0] - q[0] || p[1] - q[1] || p[2] - q[2]);     // as cmp, without its generic walk
     let sealed = 0;
     for (const [, tx, ty] of cands) {
       if (!g.can_place(kind, tx, ty, this.pidx)) {
@@ -8583,7 +10242,7 @@ class AI {
     this.known = new Map();          // enemy buildings seen: id -> {id, kind, owner, x, y, th, def, det, t}
     this.seen = new Map();           // enemy units seen: id -> {kind, owner, x, y, t}
     this.kinds_t = {};               // when each enemy unit / building kind was last seen
-    this.role = new Map();           // units with a job of their own: id -> {r: scout|det|rguard|lguard|spire|wounded, t, x, y}
+    this.role = new Map();           // units with a job of their own: id -> {r: scout|det|rguard|lguard|spire|wounded|fire, t, x, y}
     this.touched = new Map();        // id -> tick of the last micro order (the army orders leave it alone a moment)
     this.ugoal = new Map();          // id -> [x, y] of the last army order, so it isn't repeated every think
     this.mode = "home";              // home | gather | attack | defend
@@ -8592,8 +10251,22 @@ class AI {
     this.aggr = 0;                   // how hard the enemy has been pressing us lately
     this.next_scout = TICKS(this.level === "hard" || this.level === "cheater" ? 40 : 75);
     const T0 = TIMINGS[this.strat];
-    this.timing = this.sk.timing && T0 ? Object.assign({}, random.choice(T0)) : null;
-    if (this.timing) this.timing.sup = Math.round(this.timing.sup * random.uniform(0.85, 1.2));
+    this.timing = this.sk.timing && T0 ? Object.assign({}, this.g.rng.choice(T0)) : null;
+    if (this.timing) this.timing.sup = Math.round(this.timing.sup * this.g.rng.uniform(0.85, 1.2));
+    // The opening: "standard", "greedy" (the second base early, on a thin army: a scout who sees it can punish it,
+    // see greed_seen) or "aggressive" (an early timed attack on fewer workers and no second base until it goes: weak
+    // if it is held, see rush_seen). See expand_due, behind, open_cap. A normal Automaton opens standard in two games
+    // of three, greedy in the third; a hard one always greedy, and it still turns to its army when its scout sees a
+    // bigger one (behind). (Hard against hard, 48 games each: greedy beat standard 32-16, aggressive and standard
+    // came out even. Against normal Automatons a greedy hard one won 64 of 96 where the old mix of half standard, a
+    // quarter greedy and a quarter aggressive won 53; the aggressive quarter won 4 of 12.)
+    this.opening = this.level === "easy" ? "standard" : this.level === "normal" ? this.g.rng.choice(["standard", "standard", "greedy"]) : "greedy";
+    if (this.opening === "aggressive") this.timing = { name: "early", sup: Math.round(this.g.rng.uniform(10, 14)), by: 270 };
+    this.stat.opening = this.opening;
+    // (and in half its games a hard one keeps the enemy busy with its first soldiers meanwhile: pressure_think. Not a
+    // co-op ally, whose missions are tuned as they are)
+    this.pressure = (this.level === "hard" || this.level === "cheater") && this.co_me == null && this.opening === "greedy" && this.g.rng.random() < 0.5;
+    if (this.pressure) this.stat.opening = "greedy+pressure";
     // where an enemy may live: on maps with fixed seats for the number of players a player knows the spawns in use;
     // on other mirrored maps every spawn that mirrors ours (not which is taken); on the blind map any base site,
     // furthest first
@@ -8611,11 +10284,11 @@ class AI {
         pts = [[S - x, y], [x, S - y], [S - x, S - y]];
       }
       if (spec.blind || !pts.length) {
-        pts = (g.bases || []).map(([bx, by]) => [(bx + 0.5) * T, (by + 0.5) * T]).filter(([px, py]) => Math.hypot(px - x, py - y) > 30 * T);
-        pts.sort((a, b) => Math.hypot(b[0] - x, b[1] - y) - Math.hypot(a[0] - x, a[1] - y));
+        pts = (g.bases || []).map(([bx, by]) => [(bx + 0.5) * T, (by + 0.5) * T]).filter(([px, py]) => DM.hypot(px - x, py - y) > 30 * T);
+        pts.sort((a, b) => DM.hypot(b[0] - x, b[1] - y) - DM.hypot(a[0] - x, a[1] - y));
       }
       for (const [px, py] of pts) {
-        if (!this.starts.some(s => Math.hypot(s.x - px, s.y - py) < 12 * T)) this.starts.push({ x: px, y: py, seen: false });
+        if (!this.starts.some(s => DM.hypot(s.x - px, s.y - py) < 12 * T)) this.starts.push({ x: px, y: py, seen: false });
       }
     }
     this.relic_ids = [];
@@ -8633,7 +10306,9 @@ class AI {
     const vis0 = g.vision[me];
     for (const e of g.ents.values()) {
       if (e.is_res || e.dead || e.hidden || !this.hostile(e.owner)) continue;
-      if (fog && !g.visible_to(me, e)) {
+      // (an Automaton that ignores the fog (easy) still cannot see the cloaked: counted among the foes, they made it
+      // think its soldiers had in hand Veilblades they could not shoot, so its workers kept mining while they died)
+      if ((fog || (!e.is_bld && g.cloaked(e))) && !g.visible_to(me, e)) {
         // an invisible unit in plain sight still shimmers (a player sees it, but can't target it)
         if (!e.is_bld && g.cloaked(e) && vis0[Math.floor(e.y / T) * W + Math.floor(e.x / T)]) this.shimmer.push(e);
         continue;
@@ -8684,19 +10359,42 @@ class AI {
   air_watch(mine) {
     const g = this.g, now = g.tick, lim = now - TICKS(200), ups = g.players[this.pidx].ups;
     let air = 0;
+    const akinds = {};
     for (const s of this.seen.values()) {
       const d = UNITS[s.kind];
-      if (s.t >= lim && d && (d.tags ?? []).includes("air") && ((d.dmg ?? 0) > 0)) air += d.supply ?? 1;
+      if (s.t >= lim && d && (d.tags ?? []).includes("air") && ((d.dmg ?? 0) > 0)) { air += d.supply ?? 1; akinds[s.kind] = (akinds[s.kind] ?? 0) + 1; }
     }
+    this.e_akinds = air ? { kinds: akinds, sup: air } : null;
+    this._aa_eff = new Map();
     let aa = 0;
     for (const e of mine) {
       if (e.is_bld) { if (e.done && e.data.dmg && _kind_aa(e.kind, ups)) aa += 2; }
-      else if (!g.is_worker(e) && _kind_aa(e.kind, ups)) aa += (e.data.supply ?? 1) * ((e.data.dmg ?? 0) > 0 && (e.data.targets ?? "both") !== "ground" ? 1 : 0.7);
+      // (each by how it fares against the aircraft we saw: forty Riflemen are no answer to six Dreadnoughts, whose
+      // armour turns their bullets, and counted as one they kept the Gyrocopters that are from being made)
+      else if (!g.is_worker(e) && _kind_aa(e.kind, ups)) aa += (e.data.supply ?? 1) * ((e.data.dmg ?? 0) > 0 && (e.data.targets ?? "both") !== "ground" ? 1 : 0.7)
+                                                             * Math.min(1.5, Math.max(0.15, DM.exp(this.aa_eff(e.kind) ?? 0)));
     }
     this.e_air = air; this.aa_sup = aa;
     // (a lone flyer is a scout or a nuisance; from two on it is a threat to answer)
     this.aa_deficit = air >= 3 ? Math.max(0, Math.min(1, (1.25 * air - aa) / (1.25 * air))) : 0;
     if (air >= 3 && this.air_first == null) this.air_first = now;
+  }
+
+  // How unit kind k trades against the enemy aircraft seen lately (counter_score; 0 when none were seen), cached a think.
+  aa_eff(k) {
+    if (!this.e_akinds) return 0;
+    if (!this._aa_eff) this._aa_eff = new Map();
+    let v = this._aa_eff.get(k);
+    if (v === undefined) { v = this.counter_score(k, this.e_akinds) ?? -2.5; this._aa_eff.set(k, v); }
+    return v;
+  }
+
+  // The enemy army we believe in: what we saw in the last minute and a half, or, when that is much less than what we
+  // saw in the last five minutes (no recent look), the older count: an army out of sight is not gone.
+  enemy_est() {
+    const e1 = this.enemy_army(90);
+    const e2 = this.enemy_army(300);
+    return e1.sup >= 0.7 * e2.sup ? e1 : e2;
   }
 
   enemy_army(secs) {
@@ -8771,6 +10469,59 @@ class AI {
     return Math.sqrt(a * h);
   }
 
+  // Our army against an enemy army known by its kinds, as a pair [ours, theirs] on the scale of power(): each side's
+  // damage a second is what it does to the other's mix of health (after armour, piercing, tag bonuses and splash, as
+  // the counter table reckons it, _shot), not its raw damage. (By raw damage alone a hard Court counted a Concord army
+  // of Riflemen, Flame Troopers and Marksmen at a third of its weight against Archers and Thornspears, the infantry
+  // their bonuses are for, set out with what looked like twice the strength, and lost two armies in three that way.)
+  pow_vs(field, kinds) {
+    const g = this.g, ours = {}, ohp = {};
+    for (const u of field) { ours[u.kind] = (ours[u.kind] ?? 0) + 1; ohp[u.kind] = (ohp[u.kind] ?? 0) + u.hp; }
+    const avg = (d, hp) => {           // d's damage a second over a mix of health by kind
+      let s = 0, n = 0;
+      for (const k in hp) { if (!UNITS[k] || hp[k] <= 0) continue; s += hp[k] * _shot(d, UNITS[k]); n += hp[k]; }
+      return n ? s / n : 0;
+    };
+    const thp = {};
+    let th = 0, td = 0, mh = 0, md = 0;
+    for (const k in kinds) { if (UNITS[k]) { thp[k] = kinds[k] * UNITS[k].hp; th += thp[k]; } }
+    for (const u of field) {
+      mh += u.hp;
+      if (!(u.data.dmg > 0 || u.data.lightning)) continue;
+      md += avg(u.data, thp) * (u.data.dmg ? g.stat_dmg(u) / u.data.dmg : 1);
+    }
+    for (const k in kinds) { const d = UNITS[k]; if (d && (d.dmg > 0 || d.lightning)) td += kinds[k] * avg(d, ohp); }
+    return [Math.sqrt(md * mh), Math.sqrt(td * th)];
+  }
+
+  // The army has fallen far behind the workforce (hard Automatons, from 3:00 to 12:00): more workers, halls and tech
+  // wait for soldiers. (A hard Automaton put its money into a second hall at 2:45, twenty-six workers and towers, and
+  // met a normal Court's 19 supply of beasts at 6:00 with 3; it lost more of the games it should have won by greed
+  // than by anything else.)
+  army_short(army, nw) {
+    if (!(this.sk && this.sk.guard)) return false;
+    const mins = this.g.tick / TICK / 60;
+    if (mins < 3 || mins > 12) return false;
+    const sup = sum(army, u => ((u.data.dmg ?? 0) > 0 || u.data.lightning) && !this.g.is_worker(u) ? u.data.supply : 0);
+    return sup < 0.7 * nw - 4;
+  }
+
+  // The army supply this level still allows itself now (LEVELS "army"; units in the queues count): an easy Automaton's
+  // army grows with the clock, not with its income, so a new player meets a small one.
+  army_room() {
+    const a = this.cfg["army"];
+    if (!a) return Infinity;
+    const g = this.g;
+    let sup = 0;
+    for (const e of g.ents.values()) {
+      if (e.owner !== this.pidx || e.illusion) continue;
+      if (e.is_bld) { for (const q of e.queue) if (!q.res && !q.conv && !q.addon && UNITS[q.k] && !(UNITS[q.k].tags ?? []).includes("worker")) sup += UNITS[q.k].supply ?? 0; }
+      else if (!g.is_worker(e)) sup += e.data.supply ?? 0;
+    }
+    const m = g.tick / TICK / 60;
+    return a[0] + a[1] * m + (a[2] ?? 0) * Math.max(0, m - 8) - sup;
+  }
+
   spend() {
     // one deliberate click from the attention budget
     if (this.tok < 1) return false;
@@ -8793,10 +10544,12 @@ class AI {
   }
 
   stage(k) {
-    // the stage of the game: later on, high-tech units count for more and the cheapest for less
+    // the stage of the game: later on, high-tech units count for more and the cheapest for less (for the Court only
+    // its Dire Wolves: its Archers and Bog Spitters are its line to the end, where a fading weight on them filled its
+    // late army with single Behemoths and Thornweavers that lost to the Concord's mixes at equal value)
     const d = UNITS[k], c = d.cost[0] + d.cost[1], mins = this.g.tick / TICK / 60;
     if (c >= 300) return Math.min(3, 1 + Math.max(0, mins - 8) * 0.12);
-    if (c <= 100) return Math.max(0.45, 1 - Math.max(0, mins - 12) * 0.04);
+    if (c <= (d.faction === "court" ? 60 : 100)) return Math.max(0.45, 1 - Math.max(0, mins - 12) * 0.04);
     return 1;
   }
 
@@ -8841,7 +10594,7 @@ class AI {
       if (ea && ea.sup >= 6) {
         const s = this.counter_score(k, ea);
         // (casters and artillery earn their place with spells and range, which the trade estimate doesn't see)
-        if (s != null && !((FOCUS_X[k] ?? 0) >= 1.8)) f *= Math.exp(0.6 * sk.adapt * s);
+        if (s != null && !((FOCUS_X[k] ?? 0) >= 1.8)) f *= DM.exp(0.6 * sk.adapt * s);
       }
       if (tm && !tm.done && tm.units && tm.units[k]) f *= 3;
       // an enemy behind towers: units made for buildings, or that outreach a tower, count for more
@@ -8901,14 +10654,14 @@ class AI {
       const pending = mine.some(e => !e.is_bld && truthy(e.order) && e.order.t === "build" && e.order.kind === tk);
       // (counted round the middle of the mining line: a tower at the choke doesn't cover the workers)
       const mid = (b) => { const rs = this.res_near(b); return rs.length ? [(b.x + sum(rs, r => r.x) / rs.length) / 2, (b.y + sum(rs, r => r.y) / rs.length) / 2] : [b.x, b.y]; };
-      const bare = bases.find(b => { const m = mid(b); return count(towers, t => Math.hypot(t.x - m[0], t.y - m[1]) < 7 * T) < (flying ? per : 1) && count(towers, t => Math.hypot(t.x - b.x, t.y - b.y) < 12 * T) < (flying ? per + 1 : 2); });
+      const bare = bases.find(b => { const m = mid(b); return count(towers, t => DM.hypot(t.x - m[0], t.y - m[1]) < 7 * T) < (flying ? per : 1) && count(towers, t => DM.hypot(t.x - b.x, t.y - b.y) < 12 * T) < (flying ? per + 1 : 2); });
       if (bare && !pending) {
         if (p.coal >= d.cost[0] && p.aether >= d.cost[1]) {
           // beside the mining line, where raiders go
           const rs = this.res_near(bare);
-          const a = rs.length ? Math.atan2(sum(rs, r => r.y) / rs.length - bare.y, sum(rs, r => r.x) / rs.length - bare.x) : 0;
-          const side = count(towers, t => Math.hypot(t.x - bare.x, t.y - bare.y) < 10 * T) ? -1.1 : 1.1;
-          const spot = this.spot_near(tk, bare.x / T + Math.cos(a + side) * 5.5, bare.y / T + Math.sin(a + side) * 5.5, 7);
+          const a = rs.length ? DM.atan2(sum(rs, r => r.y) / rs.length - bare.y, sum(rs, r => r.x) / rs.length - bare.x) : 0;
+          const side = count(towers, t => DM.hypot(t.x - bare.x, t.y - bare.y) < 10 * T) ? -1.1 : 1.1;
+          const spot = this.spot_near(tk, bare.x / T + DM.cos(a + side) * 5.5, bare.y / T + DM.sin(a + side) * 5.5, 7);
           if (spot) this.build_on(tk, spot);
         } else if (flying && teq(reserve, [0, 0])) reserve = d.cost.slice();
       }
@@ -8941,7 +10694,12 @@ class AI {
       if (b) return b;
     }
     if ((this.aa_deficit ?? 0) > 0.4) {
-      const b = towards([].concat(...Object.values(POOL[p.faction] ?? {})).filter(k => UNITS[k] && _kind_aa(k, p.ups)));
+      // (towards anti-air that fares clearly better against what flies than any we can make: the Aerodrome for
+      // Gyrocopters when the Walkers and Riflemen we have lose to the Dreadnoughts)
+      const aa = [].concat(...Object.values(POOL[p.faction] ?? {})).filter(k => UNITS[k] && (_kind_aa(k, p.ups) || _kind_aa(k)));
+      const have = aa.filter(k => this.can_make(k) && _kind_aa(k, p.ups));
+      const top = have.length ? Math.max(...have.map(k => this.aa_eff(k))) : -1e9;
+      const b = towards(aa.filter(k => this.aa_eff(k) > top + 0.4));
       if (b) return b;
     }
     return null;
@@ -8961,7 +10719,7 @@ class AI {
     let rs = this._res_near.get(hall.id);
     if (!rs) {
       rs = [];
-      for (const r of this.g.ents.values()) if (r.is_res && Math.hypot(r.x - hall.x, r.y - hall.y) < 12 * T) rs.push(r);
+      for (const r of this.g.ents.values()) if (r.is_res && DM.hypot(r.x - hall.x, r.y - hall.y) < 12 * T) rs.push(r);
       this._res_near.set(hall.id, rs);
     }
     return rs;
@@ -9000,8 +10758,20 @@ class AI {
     }
     for (const e of this._sc.res) if (_overlap(["", tx, ty, s, s], ["", e.ox, e.oy, e.w, e.h], 2)) return false;
     // the gathering place of the army stays open, and so does a spot a builder could not get to before
-    const rp = this._rp;
+    // (the rally's own place, not where it stands back from guns for a while: see outranged)
+    const rp = this._rp_base || this._rp;
     if (rp && Math.abs(tx + s / 2 - rp[0] / T) < s / 2 + 2.5 && Math.abs(ty + s / 2 - rp[1] / T) < s / 2 + 2.5) return false;
+    if (this.bad_spots && this.bad_spots.has(ty * W + tx)) return false;
+    return !this.lane_blocked(tx, ty, s) && this.site_reach(tx, ty, s);
+  }
+
+  // A place good enough for a small detector by a mining line, where spot_ok finds none in a grown base: no walkway
+  // round it (it walls nothing in: seals is asked after), a tile from resources rather than two, but still clear of
+  // the lanes the workers walk. (An easy Court's base had no sound spot within eleven tiles of its coal.)
+  spot_loose(tx, ty, s) {
+    const g = this.g;
+    for (let y = ty; y < ty + s; y++) for (let x = tx; x < tx + s; x++) if (x < 0 || y < 0 || x >= W || y >= H || no_build(g.terrain[y * W + x])) return false;
+    for (const e of g.ents.values()) if (e.is_res && Math.abs(e.x / T - tx) < 8 && Math.abs(e.y / T - ty) < 8 && _overlap(["", tx, ty, s, s], ["", e.ox, e.oy, e.w, e.h], 1)) return false;
     if (this.bad_spots && this.bad_spots.has(ty * W + tx)) return false;
     return !this.lane_blocked(tx, ty, s) && this.site_reach(tx, ty, s);
   }
@@ -9009,7 +10779,7 @@ class AI {
   site_reach(tx, ty, s) {
     // can a builder walk there from the nearest of our town halls without a long way round (a ledge beyond a cliff
     // may be close as the crow flies and far, or cut off, on foot)?
-    const h = minBy(this._sc && this._sc.t === this.g.tick ? this._sc.halls : this.halls(), b => Math.hypot(b.x / T - tx, b.y / T - ty));
+    const h = minBy(this._sc && this._sc.t === this.g.tick ? this._sc.halls : this.halls(), b => DM.hypot(b.x / T - tx, b.y / T - ty));
     if (!h) return true;
     const dist = this.ground_dist(h);
     let best = -1;
@@ -9020,7 +10790,26 @@ class AI {
         if (d >= 0 && (best < 0 || d < best)) best = d;
       }
     }
-    return best >= 0 && best <= 2.2 * Math.hypot(tx + s / 2 - h.x / T, ty + s / 2 - h.y / T) + 14;
+    return best >= 0 && best <= 2.2 * DM.hypot(tx + s / 2 - h.x / T, ty + s / 2 - h.y / T) + 14;
+  }
+
+  // A building left unfinished (its Engineer killed, fled from a raid or called away) gets the nearest Engineer back on
+  // it, unless enemy fighters are about it: nothing else ever went back, and a Tenement left at 85% counted as housing
+  // on the way, so none other was started and a hard Automaton sat at its cap for a minute.
+  resume_builds(mine, engs) {
+    const g = this.g, now = g.tick;
+    if (now < (this.resume_t ?? 0)) return;
+    this.resume_t = now + TICKS(3);
+    for (const b of mine) {
+      if (!b.is_bld || b.done || b.kind === "mine" || b.data.faction !== "concord") continue;
+      if (engs.some(w => w.order && ((w.order.t === "build" && w.order.bid === b.id) || (w.order.t === "repair" && w.order.id === b.id)))) continue;
+      if (this.foes.some(e => !g.is_worker(e) && (e.data.dmg ?? 0) > 0 && DM.hypot(e.x - b.x, e.y - b.y) < 10 * T)) continue;
+      const w = minBy(engs.filter(w => !w.hidden && w.inside == null && this.role.get(w.id) == null && !(w.order && ["build", "repair"].includes(w.order.t))),
+                      w => DM.hypot(w.x - b.x, w.y - b.y) + w.id * 1e-6);
+      if (!w) return;
+      this.cmd({c: "repair", ids: [w.id], tid: b.id});
+      this.stat.resumed = (this.stat.resumed ?? 0) + 1;
+    }
   }
 
   build_watch(workers) {
@@ -9034,7 +10823,7 @@ class AI {
       const j = this.jobs.get(w.id);
       if (!o || o.t !== "build" || ("bid" in o)) { if (j) this.jobs.delete(w.id); continue; }
       const sx = (o.tx + BLDS[o.kind].size / 2) * T, sy = (o.ty + BLDS[o.kind].size / 2) * T;
-      const d = Math.hypot(w.x - sx, w.y - sy);
+      const d = DM.hypot(w.x - sx, w.y - sy);
       if (!j || j.tx !== o.tx || j.ty !== o.ty) { this.jobs.set(w.id, { tx: o.tx, ty: o.ty, t: now, best: d, bt: now }); continue; }
       if (d < j.best - T) { j.best = d; j.bt = now; }
       // no nearer for 12 s (20 s on a long walk)
@@ -9048,22 +10837,26 @@ class AI {
   }
 
   open_ground(skip = null) {
-    // how many tiles of open ground (free of terrain and buildings) join up with the middle of the map, leaving out
-    // the rectangle `skip` = [tx, ty, s] (a building about to go up)
+    // how many tiles the largest stretch of open ground (free of terrain and buildings) has, leaving out the
+    // rectangle `skip` = [tx, ty, s] (a building about to go up). (The largest, not the one joining the middle of the
+    // map, which can be a pocket among rocks: see wide_ground.)
     const g = this.g, seen = new Uint8Array(W * H);
     if (skip) for (let y = skip[1]; y < skip[1] + skip[2]; y++) for (let x = skip[0]; x < skip[0] + skip[2]; x++) seen[y * W + x] = 1;
-    const [sx, sy] = g.nearest_free(W >> 1, H >> 1, 40);
-    if (seen[sy * W + sx]) return -1;
-    const q = [sy * W + sx];
-    seen[q[0]] = 1;
-    for (let h = 0; h < q.length; h++) {
-      const i = q[h], x = i % W;
-      if (x + 1 < W && !seen[i + 1] && !g.block[i + 1]) { seen[i + 1] = 1; q.push(i + 1); }
-      if (x > 0 && !seen[i - 1] && !g.block[i - 1]) { seen[i - 1] = 1; q.push(i - 1); }
-      if (i + W < W * H && !seen[i + W] && !g.block[i + W]) { seen[i + W] = 1; q.push(i + W); }
-      if (i >= W && !seen[i - W] && !g.block[i - W]) { seen[i - W] = 1; q.push(i - W); }
+    let best = 0;
+    const q = [];
+    for (let s0 = 0; s0 < W * H; s0++) {
+      if (seen[s0] || g.block[s0]) continue;
+      q.length = 0; q.push(s0); seen[s0] = 1;
+      for (let h = 0; h < q.length; h++) {
+        const i = q[h], x = i % W;
+        if (x + 1 < W && !seen[i + 1] && !g.block[i + 1]) { seen[i + 1] = 1; q.push(i + 1); }
+        if (x > 0 && !seen[i - 1] && !g.block[i - 1]) { seen[i - 1] = 1; q.push(i - 1); }
+        if (i + W < W * H && !seen[i + W] && !g.block[i + W]) { seen[i + W] = 1; q.push(i + W); }
+        if (i >= W && !seen[i - W] && !g.block[i - W]) { seen[i - W] = 1; q.push(i - W); }
+      }
+      if (q.length > best) best = q.length;
     }
-    return q.length;
+    return best;
   }
 
   wide_ground(skip = null) {
@@ -9084,24 +10877,28 @@ class AI {
         for (let yy = y; yy < y + 3; yy++) for (let xx = x; xx < x + 3; xx++) fit[yy * W + xx] = 1;
       }
     }
-    let start = -1;
-    for (let r = 0; r < 40 && start < 0; r++) {
-      for (let dy = -r; dy <= r && start < 0; dy++) for (let dx = -r; dx <= r; dx++) {
-        const x = (W >> 1) + dx, y = (H >> 1) + dy;
-        if (x >= 0 && y >= 0 && x < W && y < H && fit[y * W + x]) { start = y * W + x; break; }
+    // (the largest stretch of it, not the one nearest the middle of the map: on a generated map whose middle was a
+    // small pocket among rocks every building site "sealed" off that pocket's wide ground, and neither player could
+    // put up a single building all game)
+    const comp = new Int32Array(W * H);
+    let best = 0, bn = 0, nc = 0;
+    const q = [];
+    for (let s0 = 0; s0 < W * H; s0++) {
+      if (fit[s0] !== 1 || comp[s0]) continue;
+      nc++;
+      q.length = 0; q.push(s0); comp[s0] = nc;
+      for (let h = 0; h < q.length; h++) {
+        const i = q[h], x = i % W;
+        if (x + 1 < W && fit[i + 1] === 1 && !comp[i + 1]) { comp[i + 1] = nc; q.push(i + 1); }
+        if (x > 0 && fit[i - 1] === 1 && !comp[i - 1]) { comp[i - 1] = nc; q.push(i - 1); }
+        if (i + W < W * H && fit[i + W] === 1 && !comp[i + W]) { comp[i + W] = nc; q.push(i + W); }
+        if (i >= W && fit[i - W] === 1 && !comp[i - W]) { comp[i - W] = nc; q.push(i - W); }
       }
+      if (q.length > bn) { bn = q.length; best = nc; }
     }
-    if (start < 0) return [-1, fit];
-    const q = [start];
-    fit[start] = 2;
-    for (let h = 0; h < q.length; h++) {
-      const i = q[h], x = i % W;
-      if (x + 1 < W && fit[i + 1] === 1) { fit[i + 1] = 2; q.push(i + 1); }
-      if (x > 0 && fit[i - 1] === 1) { fit[i - 1] = 2; q.push(i - 1); }
-      if (i + W < W * H && fit[i + W] === 1) { fit[i + W] = 2; q.push(i + W); }
-      if (i >= W && fit[i - W] === 1) { fit[i - W] = 2; q.push(i - W); }
-    }
-    return [q.length, fit];
+    if (!best) return [-1, fit];
+    for (let i = 0; i < W * H; i++) if (comp[i] === best) fit[i] = 2;
+    return [bn, fit];
   }
 
   seals(tx, ty, s) {
@@ -9110,8 +10907,24 @@ class AI {
     // between a cliff and a row of buildings lets infantry through and strands every Ironclad behind it)? Compare the
     // open ground before and after. The building itself must stand beside the wide ground too, or what it makes
     // may never get out.
+    // The answer depends on the blocking grid alone, so it is kept until the grid changes (_seal: a candidate
+    // turned down is asked about again at every think while the AI waits to build).
     const g = this.g;
-    if (!this._open || this._open.t !== g.tick) this._open = { t: g.tick, n: this.open_ground(), w: this.wide_ground()[0] };
+    if (!this._seal || this._seal.v !== g.block_v || this._seal.b !== g.block) this._seal = { v: g.block_v, b: g.block, m: new Map(), n: null, w: null };
+    if (!this._open || this._open.t !== g.tick) {
+      const c = this._seal;
+      if (c.n === null) { c.n = this.open_ground(); c.w = this.wide_ground()[0]; }
+      this._open = { t: g.tick, n: c.n, w: c.w };
+    }
+    // (until the next tick _open may still be from before a building went up this tick: no caching then)
+    if (this._open.n !== this._seal.n || this._open.w !== this._seal.w) return this._seals(tx, ty, s);
+    const key = (ty * W + tx) * 8 + s;
+    let r = this._seal.m.get(key);
+    if (r === undefined) { r = this._seals(tx, ty, s); this._seal.m.set(key, r); }
+    return r;
+  }
+
+  _seals(tx, ty, s) {
     const after = this.open_ground([tx, ty, s]);
     if (after >= 0 && after < this._open.n - s * s - 3) return true;
     const [wn, wide] = this.wide_ground([tx, ty, s]);
@@ -9125,18 +10938,28 @@ class AI {
     return true;
   }
 
-  spot_near(kind, cx, cy, rmax = 8) {
-    // the sound spot for a building nearest to tile (cx, cy)
+  spot_near(kind, cx, cy, rmax = 8, loose = false) {
+    // the sound spot for a building nearest to tile (cx, cy) (loose: see spot_loose)
     const g = this.g, s = BLDS[kind].size;
-    const key = kind + "@" + Math.round(cx) + "," + Math.round(cy);
-    this.no_spot = this.no_spot || new Map();
-    if (g.tick < (this.no_spot.get(key) ?? 0)) return null;
-    this.no_spot.set(key, g.tick + TICKS(6));             // (asked again only after a while, found or not)
+    const key = kind + "@" + Math.round(cx) + "," + Math.round(cy) + (loose ? "L" + rmax : "");
+    // (asked again only after a while, found or not; but a spot found is given again meanwhile while it is still
+    // free: forgotten, the next call a moment later found nothing, and an easy Court whose order had been lost to a
+    // lapse of attention put its Quillspire up anywhere near the grove, far from the Sprigs that were dying)
+    this.spot_memo = this.spot_memo || new Map();
+    const memo = this.spot_memo.get(key);
+    if (memo && g.tick < memo[0]) return memo[1] && g.can_place(kind, memo[1][0], memo[1][1], this.pidx) ? memo[1] : null;
+    const found = this._spot_near(kind, cx, cy, rmax, loose);
+    this.spot_memo.set(key, [g.tick + TICKS(6), found]);
+    return found;
+  }
+
+  _spot_near(kind, cx, cy, rmax, loose) {
+    const g = this.g, s = BLDS[kind].size;
     const cands = [];
     for (let ty = Math.floor(cy - rmax); ty <= cy + rmax; ty++) {
       for (let tx = Math.floor(cx - rmax); tx <= cx + rmax; tx++) {
-        const d = Math.hypot(tx + s / 2 - cx, ty + s / 2 - cy);
-        if (d <= rmax && g.can_place(kind, tx, ty, this.pidx) && this.spot_ok(tx, ty, s)) cands.push([d, tx, ty]);
+        const d = DM.hypot(tx + s / 2 - cx, ty + s / 2 - cy);
+        if (d <= rmax && g.can_place(kind, tx, ty, this.pidx) && (loose ? this.spot_loose(tx, ty, s) : this.spot_ok(tx, ty, s))) cands.push([d, tx, ty]);
       }
     }
     cands.sort(cmp);
@@ -9159,43 +10982,89 @@ class AI {
   worker_safety(mine, workers, army) {
     const g = this.g, now = g.tick, sk = this.sk;
     const raiders = this.foes.concat(this.shimmer || []).filter(e => !e.is_bld && ((e.data.dmg ?? 0) > 0 || e.data.lightning));
+    // (a raid our soldiers and towers have in hand, by the same measure that keeps workers at work below, is no
+    // longer a danger: those who fled stood idle beside a tower for up to fifty seconds while it was being cleared up,
+    // the largest share of the idle worker time an aiwatch suite counted)
+    const held = new Map();
+    const in_hand = (x, y) => {
+      const k = Math.round(x / (4 * T)) * 4096 + Math.round(y / (4 * T));
+      let v = held.get(k);
+      if (v === undefined) {
+        const near = raiders.filter(e => !g.is_worker(e) && DM.hypot(e.x - x, e.y - y) < 13 * T);
+        const shown = near.filter(e => !this.shimmer || !this.shimmer.includes(e));
+        const def = mine.filter(u => (u.is_bld ? u.done && u.data.dmg : (u.data.dmg ?? 0) > 0 && !g.is_worker(u) && !u.inside)
+                                     && DM.hypot(u.x - x, u.y - y) < 14 * T && near.some(e => g.can_engage(u, e)));
+        v = !near.length || (shown.length === near.length && this.power(def) >= 1.2 * this.power(near));
+        held.set(k, v);
+      }
+      return v;
+    };
+    // (a patch at one of our finished halls with no armed enemy near it: where a worker who has fled works meanwhile)
+    let fhalls = null;
+    const safe_patch = (w) => {
+      if (!fhalls) fhalls = this.halls().filter(h => h.done);
+      const main = FACTIONS[g.players[this.pidx].faction].main === "coal" ? "coal" : "vent";
+      const ok = [];
+      for (const h of fhalls) for (const r of this.res_near(h)) {
+        if (r.kind === main && r.amount > 0 && g.ents.has(r.id) && !raiders.some(e => !g.is_worker(e) && DM.hypot(e.x - r.x, e.y - r.y) < 14 * T)) ok.push(r);
+      }
+      return minBy(ok, r => DM.hypot(r.x - w.x, r.y - w.y) + 3 * T * mapGet(g.gcount, r.id, 0));
+    };
     for (const [id, r] of this.role) {
       if (r.r !== "flee" && r.r !== "militia") continue;
       const w = g.ents.get(id);
-      const danger = r.r === "flee" ? raiders.some(e => !g.is_worker(e) && Math.hypot(e.x - r.fx, e.y - r.fy) < 13 * T) : (w && w.order && w.order.t === "attack");
-      if (!w || w.dead || (!danger && now - r.t > TICKS(3)) || now - r.t > TICKS(r.r === "flee" ? 50 : 15)) {
+      const danger = r.r === "flee" ? !in_hand(r.fx, r.fy) : (w && w.order && w.order.t === "attack");
+      // (back only once the place it fled from has been safe for a few seconds: raiders stepping in and out of reach
+      // sent the same workers off and back again every few seconds, and a third of those who died had just come back)
+      if (r.r === "flee") { if (danger) r.calm = null; else if (r.calm == null) r.calm = now; }
+      const calm = r.r === "flee" ? r.calm != null && now - r.calm > TICKS(5) : !danger;
+      if (!w || w.dead || (calm && now - r.t > TICKS(3)) || now - r.t > TICKS(r.r === "flee" ? 50 : 15)) {
         this.role.delete(id);
         if (w && !w.dead && !r.work) this.cmd({c: "stop", ids: [id]});         // idle: the economy puts it back to work
-      } else if (r.r === "flee" && !r.work && w.order == null && Math.hypot(w.x - r.x, w.y - r.y) > 4 * T) {
-        this.cmd({c: "move", ids: [id], x: r.x, y: r.y});
+      } else if (r.r === "flee" && !r.work && w.order == null) {
+        if (DM.hypot(w.x - r.x, w.y - r.y) > 4 * T) this.cmd({c: "move", ids: [id], x: r.x, y: r.y});
+        else {
+          // (safe where it fled to: it works at a patch out of the raiders' way rather than stand there; those who
+          // fled stood idle for half their time away)
+          const pt = safe_patch(w);
+          if (pt) { r.work = true; this.cmd({c: "gather", ids: [id], tid: pt.id}); }
+        }
       }
     }
-    if (!sk.flee || !raiders.length || !workers.length) return;
+    // (an easy Automaton, which otherwise leaves its workers at work in any raid, still pulls them away from killers
+    // it cannot see once they have been at it a while: it lost every worker of a mining line to four Veilblades)
+    const gh = g.players[this.pidx].ghost;
+    // (and keep them away for 20 s after the last such loss: they came back at once, the Veilblades still there, and an
+    // easy Court lost more Sprigs than it had at the start of the raid)
+    const ghost = !!gh && now - gh[2] < TICKS(20) && now - gh[3] >= TICKS(sk.ghost_wait ?? 0);
+    if (!(sk.flee || ghost) || !raiders.length || !workers.length) return;
     const halls = this.halls().filter(h => h.done);
     const soldiers = army.filter(u => (u.data.dmg ?? 0) > 0 && !u.inside);
     const towers = mine.filter(b => b.is_bld && b.done && b.data.dmg);
     const fighters = raiders.filter(e => !g.is_worker(e));
     // --- pests: one or two enemy workers (or a scout) with no soldier of ours near: a few workers see them off
     if (!fighters.length) {
-      const pests = raiders.filter(e => !e.air && workers.some(w => Math.hypot(w.x - e.x, w.y - e.y) < 5 * T) && halls.some(h => Math.hypot(h.x - e.x, h.y - e.y) < 11 * T));
+      const pests = raiders.filter(e => !e.air && workers.some(w => DM.hypot(w.x - e.x, w.y - e.y) < 5 * T) && halls.some(h => DM.hypot(h.x - e.x, h.y - e.y) < 11 * T));
       for (const e of pests.slice(0, 2)) {
         if (!(e.target != null || (e.order && ["attack", "build"].includes(e.order.t)))) continue;       // only ones up to mischief
-        if (soldiers.some(u => g.can_engage(u, e) && Math.hypot(u.x - e.x, u.y - e.y) < 12 * T)) continue;
+        if (soldiers.some(u => g.can_engage(u, e) && DM.hypot(u.x - e.x, u.y - e.y) < 12 * T)) continue;
         if (count(this.role.values(), r => r.r === "militia" && r.id === e.id) >= 2) continue;
-        const pick = sortedBy(workers.filter(w => !this.role.has(w.id) && w.hp > w.maxhp * 0.6 && w.order && w.order.t === "gather"), w => Math.hypot(w.x - e.x, w.y - e.y)).slice(0, 2);
+        const pick = sortedBy(workers.filter(w => !this.role.has(w.id) && w.hp > w.maxhp * 0.6 && w.order && w.order.t === "gather"), w => DM.hypot(w.x - e.x, w.y - e.y)).slice(0, 2);
         for (const w of pick) this.role.set(w.id, { r: "militia", t: now, id: e.id });
         if (pick.length) this.cmd({c: "attack", ids: pick.map(w => w.id), tid: e.id});
       }
       return;
     }
     // --- a raid on the workers
-    const near_w = (e) => { const reach = Math.max(4.5 * T, g.stat_range(e) + (sk.flee >= 2 ? 5 : 3.5) * T); return workers.filter(w => !w.hidden && Math.hypot(w.x - e.x, w.y - e.y) < reach); };
+    // (within a few tiles of the raiders' reach: a hard Automaton's workers once ran from soldiers ten tiles off who
+    // were busy with a building, and spent most of a minute walking across the map and back)
+    const near_w = (e) => { const reach = Math.max(4.5 * T, g.stat_range(e) + 3.5 * T); return workers.filter(w => !w.hidden && DM.hypot(w.x - e.x, w.y - e.y) < reach); };
     const hot = fighters.filter(e => near_w(e).length > 0);
     if (!hot.length) return;
     const cx = sum(hot, e => e.x) / hot.length, cy = sum(hot, e => e.y) / hot.length;
     // (nobody can shoot a cloaked raider no detector shows: against those the defence counts for nothing)
     const shown = new Set(this.foes.map(e => e.id));
-    const defenders = soldiers.concat(towers).filter(u => hot.some(e => shown.has(e.id) && g.can_engage(u, e)) && Math.hypot(u.x - cx, u.y - cy) < 9 * T);
+    const defenders = soldiers.concat(towers).filter(u => hot.some(e => shown.has(e.id) && g.can_engage(u, e)) && DM.hypot(u.x - cx, u.y - cy) < 9 * T);
     if (this.power(defenders) >= 1.2 * this.power(hot)) return;        // the defence has it in hand: keep working
     // (cloaked raiders shown by a detector or a flare, a few of them and no soldiers to meet them: the workers in
     // reach fight them, as the pests above. Running only helped where a safe hall was near, Veilblades outrun
@@ -9207,30 +11076,46 @@ class AI {
       for (const e of shown_cloak) {
         const want = Math.min(8, Math.ceil(e.hp / 13)) - count(this.role.values(), r => r.r === "militia" && r.id === e.id);
         if (want <= 0) continue;
-        const pick = sortedBy(workers.filter(w => !this.role.has(w.id) && !w.hidden && w.hp > w.maxhp * 0.5 && Math.hypot(w.x - e.x, w.y - e.y) < 8 * T),
-                              w => Math.hypot(w.x - e.x, w.y - e.y)).slice(0, want);
+        const pick = sortedBy(workers.filter(w => !this.role.has(w.id) && !w.hidden && w.hp > w.maxhp * 0.5 && DM.hypot(w.x - e.x, w.y - e.y) < 8 * T),
+                              w => DM.hypot(w.x - e.x, w.y - e.y)).slice(0, want);
         for (const w of pick) this.role.set(w.id, { r: "militia", t: now, id: e.id });
         if (pick.length) { this.cmd({c: "attack", ids: pick.map(w => w.id), tid: e.id}); n += pick.length; }
       }
       if (n) this.stat.militia = (this.stat.militia ?? 0) + n;
       if (shown_cloak.length === hot.length) return;
     }
-    const safe_halls = halls.filter(h => !fighters.some(e => Math.hypot(e.x - h.x, e.y - h.y) < 22 * T));
-    const safe_towers = towers.filter(b => hot.some(e => shown.has(e.id) && g.can_engage(b, e)) && !hot.some(e => Math.hypot(e.x - b.x, e.y - b.y) < 2 * T));
+    const safe_halls = halls.filter(h => !fighters.some(e => DM.hypot(e.x - h.x, e.y - h.y) < 22 * T));
+    const safe_towers = towers.filter(b => hot.some(e => shown.has(e.id) && g.can_engage(b, e)) && !hot.some(e => DM.hypot(e.x - b.x, e.y - b.y) < 2 * T));
     // soldiers who can deal with the raid and are not far: the workers run to them (they are on their way here too)
-    const guard = soldiers.filter(u => hot.some(e => g.can_engage(u, e)) && Math.hypot(u.x - cx, u.y - cy) < 36 * T);
+    const guard = soldiers.filter(u => hot.some(e => g.can_engage(u, e)) && DM.hypot(u.x - cx, u.y - cy) < 36 * T);
     const gc = guard.length >= 3 && this.power(guard) >= 0.6 * this.power(hot) ? this.centroid(guard) : null;
+    // (killers nobody sees: to a finished detector of ours near by, on its far side from them, where they show and the
+    // soldiers and a Quillspire can hit them. Scattered just away, the Veilblades, faster than any worker, ran them down
+    // one by one: an easy Court lost every Sprig of its mining line in twenty seconds)
+    const unseen = hot.some(e => !shown.has(e.id));
+    const dets = unseen ? mine.filter(b => b.is_bld && b.done && b.data.detect && DM.hypot(b.x - cx, b.y - cy) < 22 * T && DM.hypot(b.x - cx, b.y - cy) > 2.5 * T) : [];
     const ids = new Map();          // destination -> [x, y, ids]
     let fled = false;
+    // (a lone raider of little weight, an Archer or a Wolf on its own, puts to flight only the workers it can
+    // nearly reach: one scouting Archer sent the whole mining line of a hard Automaton twenty tiles away)
+    const small = sum(hot, e => e.data.supply ?? 1) <= 2 && !hot.some(e => e.data.splash);
     for (const e of hot) {
       for (const w of near_w(e)) {
         if (this.role.has(w.id)) continue;
+        // (nor, at easy, the builder of a detector: pulled away, it left the one thing that could stop the killing unbuilt)
+        if (this.level === "easy" && w.order && (w.order.t === "build" || w.order.t === "repair") && BLDS[w.order.kind ?? g.ents.get(w.order.id)?.kind]?.detect) continue;
         // (a normal Automaton only pulls those already being hit or right under the guns; a hard one all in reach)
-        if (sk.flee < 2 && w.hp >= w.maxhp && Math.hypot(w.x - e.x, w.y - e.y) > 3.5 * T) continue;
+        if (sk.flee < 2 && w.hp >= w.maxhp && DM.hypot(w.x - e.x, w.y - e.y) > 3.5 * T) continue;
+        if (sk.flee >= 2 && small && w.hp >= w.maxhp && DM.hypot(w.x - e.x, w.y - e.y) > g.stat_range(e) + 2 * T) continue;
         let x, y;
-        const sh = minBy(safe_halls, h => Math.hypot(h.x - w.x, h.y - w.y));
-        const stw = minBy(safe_towers, b => Math.hypot(b.x - w.x, b.y - w.y));
-        if (stw && Math.hypot(stw.x - w.x, stw.y - w.y) < 12 * T) { x = stw.x; y = stw.y + stw.r + T; }
+        const sh = minBy(safe_halls, h => DM.hypot(h.x - w.x, h.y - w.y));
+        const stw = minBy(safe_towers, b => DM.hypot(b.x - w.x, b.y - w.y));
+        const sdt = minBy(dets, b => DM.hypot(b.x - w.x, b.y - w.y));
+        if (stw && DM.hypot(stw.x - w.x, stw.y - w.y) < 12 * T) { x = stw.x; y = stw.y + stw.r + T; }
+        else if (sdt && DM.hypot(sdt.x - w.x, sdt.y - w.y) < 18 * T) {
+          const a = DM.atan2(sdt.y - cy, sdt.x - cx), [tx, ty] = g.nearest_free(Math.floor((sdt.x + DM.cos(a) * (sdt.r + 1.5 * T)) / T), Math.floor((sdt.y + DM.sin(a) * (sdt.r + 1.5 * T)) / T));
+          x = (tx + 0.5) * T; y = (ty + 0.5) * T;
+        }
         else if (gc) { x = gc[0]; y = gc[1]; }
         else if (sh) {
           // another base of ours: work there meanwhile
@@ -9244,10 +11129,11 @@ class AI {
             continue;
           }
         }
-        else if (hot.every(e => g.stat_speed(e) < g.stat_speed(w) * 0.95)) {
-          // nowhere safe to go, but the raiders are slow: just away from them
-          const a = Math.atan2(w.y - cy, w.x - cx);
-          const [tx, ty] = g.nearest_free(Math.floor((w.x + Math.cos(a) * 9 * T) / T), Math.floor((w.y + Math.sin(a) * 9 * T) / T));
+        else if (ghost || hot.every(e => g.stat_speed(e) < g.stat_speed(w) * 0.95)) {
+          // nowhere safe to go, but the raiders are slow (or killers nobody can see, who take one worker at a time:
+          // scattered, the rest live longer than at work beside them): just away from them
+          const a = DM.atan2(w.y - cy, w.x - cx);
+          const [tx, ty] = g.nearest_free(Math.floor((w.x + DM.cos(a) * 9 * T) / T), Math.floor((w.y + DM.sin(a) * 9 * T) / T));
           x = (tx + 0.5) * T; y = (ty + 0.5) * T;
         }
         else continue;        // nowhere safe and they are faster: it may as well go on working
@@ -9266,7 +11152,26 @@ class AI {
     const def = this.aa_deficit ?? 0;
     if (def <= 0) return opts;
     const ups = this.g.players[this.pidx].ups;
-    return opts.map(([k, w]) => [k, w * (_kind_aa(k, ups) ? 1 + 6 * def : 1 - 0.75 * def)]);
+    // (the anti-air that fares best against what flies gets the most of the boost: Gyrocopters, not Riflemen, against
+    // Dreadnoughts; Rocs, not Archers)
+    const aa = opts.filter(([k, w]) => _kind_aa(k, ups));
+    const best = aa.length ? Math.max(...aa.map(([k, w]) => this.aa_eff(k))) : 0;
+    // (anti-air that loses to what flies is held back like the rest: Walkers drawn for a timing push against
+    // Dreadnoughts were three in four of the army while the Gyrocopters that win stood unmade)
+    const out = opts.map(([k, w]) => {
+      if (!_kind_aa(k, ups)) return [k, w * (1 - 0.75 * def)];
+      const x = DM.exp(1.5 * (this.aa_eff(k) - best));
+      return [k, w * (1 + 6 * def * x - 0.75 * def * (1 - x))];
+    });
+    // an answer that wins takes about the deficit's share of production, whatever weight the plan gave it (offered
+    // only as a possible counter, the Gyrocopters from a new Aerodrome were one unit in ten)
+    if (best > 0.5) {
+      const top = out.filter(([k, w]) => _kind_aa(k, ups) && this.aa_eff(k) >= best - 0.3);
+      const rest = sum(out.filter(o => !top.includes(o)), o => o[1]), have = sum(top, o => o[1]);
+      const want = Math.min(0.8, def) / (1 - Math.min(0.8, def)) * rest;
+      if (top.length && have < want) for (const o of top) o[1] *= want / Math.max(1e-6, have);
+    }
+    return out;
   }
 
   behind(army) {
@@ -9277,7 +11182,71 @@ class AI {
     if (ea.sup >= 6 && ours < ea.sup * 0.9) return true;
     // early on, a minimum army whatever we've seen: an attack may be on its way unseen
     const mins = this.g.tick / TICK / 60;
+    // (more of one when a scout saw a rush coming: a hard Automaton on the air plan put its coal into a second hall
+    // and an Aerodrome at 4:00 with 9 Riflemen, and lost them all and the game to a normal one's 3-Barracks rush)
+    if (this.rush_seen() && ours < 5 * (mins - 1.5)) return true;
+    this.greed_seen();
+    // (a greedy opening skips the blind minimum till six minutes: that thin army is the risk it takes)
+    if (this.opening === "greedy" && mins < 6 && !this.foe_close()) return false;
     return mins > 3.5 && mins < 8 && ours < 3 * (mins - 2.5);
+  }
+
+  // The enemy main found close by (under 150 tiles' walk): a greedy opening is no gamble there but a gift to a rush.
+  // On the generated maps the mains are often 90 to 140 tiles apart (on the fixed two-player maps 200 and more), and
+  // a greedy hard Automaton that met a Normal one's rush there at 4:00 had two soldiers and an unfinished town hall
+  // (it lost 14 of 18 such games, against 3 of 36 on the fixed maps). Until the main is found, the nearest start it
+  // could be at stands in for it.
+  foe_close() {
+    if (this._foe_close != null) return this._foe_close;
+    const home = this.halls()[0], k = first(this.known.values(), (k) => k.th && this.hostile(k.owner));
+    if (!home) return false;
+    const walk = (x, y) => { const [tx, ty] = this.g.nearest_free(Math.floor(x / T), Math.floor(y / T) + 3); return this.ground_dist(home)[ty * W + tx]; };
+    if (!k) {
+      // (not found yet: as close as the nearest place it could be, a start no scout has seen; on a generated map
+      // there are several, so a scout that dies on the way keeps the opening careful)
+      return (this.starts || []).some((st) => !st.seen && DM.hypot(st.x - home.x, st.y - home.y) > 12 * T && (() => { const d = walk(st.x, st.y); return d >= 0 && d < 150; })());
+    }
+    const d = walk(k.x, k.y);
+    this._foe_close = d >= 0 && d < 150;
+    if (this._foe_close) this.stat.foe_close = this.g.tick;
+    return this._foe_close;
+  }
+
+  open_cap() {
+    // the workers an aggressive opening stops at until its attack goes (its coal goes into soldiers instead)
+    return this.opening === "aggressive" && this.timing && !this.timing.done ? 13 : 1e9;
+  }
+
+  greed_seen() {
+    // a scout has seen an enemy's second town hall before 4:30: its army is thin, so an early attack (a timing of
+    // 12 army supply, going within the next minute and a half) punishes it before the new base pays off
+    const g = this.g;
+    if (this._greed_t != null || g.tick > TICKS(270)) return;
+    const halls = new Map();
+    for (const k of this.known.values()) if (k.th) halls.set(k.owner, (halls.get(k.owner) ?? 0) + 1);
+    for (const n of halls.values()) {
+      if (n < 2) continue;
+      this._greed_t = g.tick;
+      this.stat.punish = g.tick;
+      this.timing = { name: "punish", sup: 12, by: Math.round(g.tick / TICK) + 60 };
+      return;
+    }
+  }
+
+  rush_seen() {
+    // a scout has seen an enemy with three or more Barracks (Glades) on one town hall before the sixth minute: its
+    // coal is going into an early attack, not its economy (remembered until the seventh minute)
+    const g = this.g;
+    if (g.tick > TICKS(420)) return false;
+    if (this._rush_t != null) return true;
+    if (g.tick > TICKS(360)) return false;
+    const prod = new Map(), halls = new Map();
+    for (const k of this.known.values()) {
+      if (k.th) halls.set(k.owner, (halls.get(k.owner) ?? 0) + 1);
+      else if (k.kind === "barracks" || k.kind === "glade") prod.set(k.owner, (prod.get(k.owner) ?? 0) + 1);
+    }
+    for (const [o, n] of prod) if (n >= 3 && (halls.get(o) ?? 0) <= 1) { this._rush_t = g.tick; return true; }
+    return false;
   }
 
   defend_build(mine, home, kind, counts, most = 2) {
@@ -9322,7 +11291,7 @@ class AI {
       if (cast) this.next_unit.set("all", cast);
       let k = this.next_unit.get("all");
       if (!opts.has(k)) {
-        k = random.choices([...opts.keys()], [...opts.values()])[0];
+        k = this.g.rng.choices([...opts.keys()], [...opts.values()])[0];
         this.next_unit.set("all", k);
       }
       let d = UNITS[k];
@@ -9332,10 +11301,11 @@ class AI {
         if (!(this._behind || this._pressed || this._lag)) return;
         const aff = [...opts.keys()].filter(kk => p.coal - reserve[0] >= UNITS[kk].cost[0] && p.aether - reserve[1] >= UNITS[kk].cost[1]);
         if (!aff.length) return;
-        k = random.choices(aff, aff.map(kk => opts.get(kk)))[0];
+        k = this.g.rng.choices(aff, aff.map(kk => opts.get(kk)))[0];
         d = UNITS[k];
       }
       if (p.used + (d.supply ?? 0) > p.cap) return;                 // no room (more housing is on its way)
+      if (this.army_room() < (d.supply ?? 0)) return;                // (the level's army limit)
       const b = minBy(free.filter(b => b.queue.length < this.cfg["queue"] && b.data.trains.includes(k)), b => b.queue.length);
       this.next_unit.delete("all");
       if (!b) return;
@@ -9409,7 +11379,7 @@ class AI {
       let best = null, bs = -1e9, avail = -1e9;
       for (const bk in pool) {
         for (const k of pool[bk]) {
-          let s = Math.log(this.stage(k));
+          let s = DM.log(this.stage(k));
           if (ea && ea.sup >= 6 && !((FOCUS_X[k] ?? 0) >= 1.8)) s += 0.6 * sk.adapt * (this.counter_score(k, ea) ?? 0);
           const ok = g.reqs_met(me, UNITS[k].requires ?? null) && (UNITS[k].charges ? g.has_building(me, "hollow")
             : Object.keys(BLDS).some(b => (BLDS[b].trains ?? []).includes(k) && g.has_building(me, b)));
@@ -9457,18 +11427,18 @@ class AI {
       }
       // found the enemy main: take a look round it, then go home
       if (this.scout_wp.length && this.scout_wp[0].look == null) {
-        let k = first(this.known.values(), k => Math.hypot(k.x - s.x, k.y - s.y) < 14 * T && k.kind !== "mine");
+        let k = first(this.known.values(), k => DM.hypot(k.x - s.x, k.y - s.y) < 14 * T && k.kind !== "mine");
         if (k && !k.th) {
           // a defence or outbuilding: their base is near; look round the spawn (or town hall) close to it
-          const st = minBy(this.starts, st => Math.hypot(st.x - k.x, st.y - k.y));
-          const th = first(this.known.values(), h => h.th && Math.hypot(h.x - k.x, h.y - k.y) < 30 * T);
-          k = th || (st && Math.hypot(st.x - k.x, st.y - k.y) < 30 * T ? { x: st.x, y: st.y } : k);
+          const st = minBy(this.starts, st => DM.hypot(st.x - k.x, st.y - k.y));
+          const th = first(this.known.values(), h => h.th && DM.hypot(h.x - k.x, h.y - k.y) < 30 * T);
+          k = th || (st && DM.hypot(st.x - k.x, st.y - k.y) < 30 * T ? { x: st.x, y: st.y } : k);
         }
         if (k) {
           if (this.stat.scouted < 0) this.stat.scouted = now;
           this.scout_wp = [0, 1, 2, 3].map(i => {
-            const a = Math.atan2(home.y - k.y, home.x - k.x) + 1.2 + i * 1.3;
-            return { x: k.x + Math.cos(a) * 8 * T, y: k.y + Math.sin(a) * 8 * T, look: true };
+            const a = DM.atan2(home.y - k.y, home.x - k.x) + 1.2 + i * 1.3;
+            return { x: k.x + DM.cos(a) * 8 * T, y: k.y + DM.sin(a) * 8 * T, look: true };
           });
           this.scout_wp.push({ x: home.x, y: home.y, look: true });
           this.cmd({ c: "move", ids: [s.id], x: this.scout_wp[0].x, y: this.scout_wp[0].y });
@@ -9479,14 +11449,14 @@ class AI {
       if (hurt) this.scout_wp = [{ x: home.x, y: home.y, look: true }];
       // (a waypoint it can't get to, e.g. walled off: after standing 6 s it goes on to the next)
       const sp = this.scout_pos;
-      if (!sp || sp.id !== s.id || Math.hypot(s.x - sp.x, s.y - sp.y) > T) this.scout_pos = { id: s.id, x: s.x, y: s.y, t: now };
+      if (!sp || sp.id !== s.id || DM.hypot(s.x - sp.x, s.y - sp.y) > T) this.scout_pos = { id: s.id, x: s.x, y: s.y, t: now };
       const held = sp && sp.id === s.id && now - sp.t > TICKS(6);
       if (held && this.scout_wp.length) { this.scout_wp.shift(); this.scout_pos = null; }
       if (!s.order || s.order.t !== "move" || hurt || held) {
         // a waypoint reached (or the way was blocked): on to the next
         while (this.scout_wp.length) {
           const w = this.scout_wp[0];
-          if (Math.hypot(w.x - s.x, w.y - s.y) < 5 * T || (w.st && this.starts.includes(w.st) && w.st.seen)) this.scout_wp.shift();
+          if (DM.hypot(w.x - s.x, w.y - s.y) < 5 * T || (w.st && this.starts.includes(w.st) && w.st.seen)) this.scout_wp.shift();
           else break;
         }
         if (!this.scout_wp.length) {
@@ -9509,24 +11479,24 @@ class AI {
                                    && this.value(u) <= 150 && !u.rooted && u.root_tr <= 0);
     if (cheap.length && !early) s = maxBy(cheap, u => u.data.speed - this.value(u) / 200);
     if (!s && (early || now < TICKS(600))) {
-      s = minBy(workers.filter(w => !w.carry && w.order && w.order.t === "gather" && !this.role.has(w.id)), w => Math.hypot(w.x - home.x, w.y - home.y));
+      s = minBy(workers.filter(w => !w.carry && w.order && w.order.t === "gather" && !this.role.has(w.id)), w => DM.hypot(w.x - home.x, w.y - home.y));
     }
     this.next_scout = now + TICKS(this.level === "normal" ? 150 : 90);
     if (!s) return;
     // where: spawns not yet seen (nearest first), then known enemy town halls and the free base sites near them
     const wp = [];
-    for (const st of sortedBy(this.starts.filter(st => !st.seen), st => Math.hypot(st.x - home.x, st.y - home.y))) wp.push({ x: st.x, y: st.y, st });
+    for (const st of sortedBy(this.starts.filter(st => !st.seen), st => DM.hypot(st.x - home.x, st.y - home.y))) wp.push({ x: st.x, y: st.y, st });
     const halls = [...this.known.values()].filter(k => k.th);
     if (halls.length) {
       const near = (g.bases || []).map(([bx, by]) => [(bx + 0.5) * T, (by + 0.5) * T])
-        .filter(([x, y]) => !halls.some(h => Math.hypot(h.x - x, h.y - y) < 8 * T) && !this.halls().some(h => Math.hypot(h.x - x, h.y - y) < 8 * T));
-      const main = minBy(halls, h => -Math.hypot(h.x - home.x, h.y - home.y));
-      for (const [x, y] of sortedBy(near, ([x, y]) => Math.hypot(x - main.x, y - main.y)).slice(0, 3)) wp.push({ x, y });
+        .filter(([x, y]) => !halls.some(h => DM.hypot(h.x - x, h.y - y) < 8 * T) && !this.halls().some(h => DM.hypot(h.x - x, h.y - y) < 8 * T));
+      const main = minBy(halls, h => -DM.hypot(h.x - home.x, h.y - home.y));
+      for (const [x, y] of sortedBy(near, ([x, y]) => DM.hypot(x - main.x, y - main.y)).slice(0, 3)) wp.push({ x, y });
       if (!early) wp.push({ x: main.x, y: main.y });
     }
     if (!wp.length) {
       for (const [bx, by] of (g.bases || [])) wp.push({ x: (bx + 0.5) * T, y: (by + 0.5) * T });
-      wp.sort((a, b) => Math.hypot(b.x - home.x, b.y - home.y) - Math.hypot(a.x - home.x, a.y - home.y));
+      wp.sort((a, b) => DM.hypot(b.x - home.x, b.y - home.y) - DM.hypot(a.x - home.x, a.y - home.y));
       wp.length = Math.min(wp.length, 4);
     }
     wp.push({ x: home.x, y: home.y, look: true });
@@ -9541,7 +11511,7 @@ class AI {
     if (now < (this.relic_t ?? 0)) return;
     this.relic_t = now + TICKS(2);
     const dist = this.ground_dist(home);
-    const gd = (e) => { const d = dist[Math.floor(e.y / T) * W + Math.floor(e.x / T)]; return d >= 0 ? d : Math.hypot(e.x - home.x, e.y - home.y) / T * 1.4; };
+    const gd = (e) => { const d = dist[Math.floor(e.y / T) * W + Math.floor(e.x / T)]; return d >= 0 ? d : DM.hypot(e.x - home.x, e.y - home.y) / T * 1.4; };
     const field = army.filter(u => !this.role.has(u.id) && (u.data.dmg ?? 0) > 0 && !u.air && !u.inside && !u.rooted);
     const fsup = sum(field, u => u.data.supply);
     const pressed = this._pressed;
@@ -9553,17 +11523,17 @@ class AI {
     const relics = this.relic_ids.map(id => g.ents.get(id)).filter(r => r);
     const mine_held = count(relics, r => r.ctrl === me);
     for (const r of sortedBy(relics, r => gd(r))) {
-      const near = this.foes.filter(e => !g.is_worker(e) && (e.data.dmg ?? 0) > 0 && Math.hypot(e.x - r.x, e.y - r.y) < 10 * T);
+      const near = this.foes.filter(e => !g.is_worker(e) && (e.data.dmg ?? 0) > 0 && DM.hypot(e.x - r.x, e.y - r.y) < 10 * T);
       const nsup = sum(near, e => e.data.supply ?? 1);
       const thieves = r.cap_p != null && r.cap_p !== me && this.hostile(r.cap_p);
       if (r.ctrl === me) {
         if (nsup > 0 || thieves) this.relic_alert = { x: r.x, y: r.y, sup: Math.max(nsup, 2), t: now };
         // hard: leave a guard at a held relic once the army can spare one
         if (sk.relics >= 3 && fsup >= 20 && !pressed && ![...this.role.values()].some(o => o.r === "rguard" && o.id === r.id)) {
-          const gu = minBy(field.filter(u => this.value(u) <= 150), u => Math.hypot(u.x - r.x, u.y - r.y));
+          const gu = minBy(field.filter(u => this.value(u) <= 150), u => DM.hypot(u.x - r.x, u.y - r.y));
           if (gu) {
-            const a = Math.atan2(home.y - r.y, home.x - r.x);
-            const [tx, ty] = g.nearest_free(Math.floor((r.x + Math.cos(a) * 2.5 * T) / T), Math.floor((r.y + Math.sin(a) * 2.5 * T) / T));
+            const a = DM.atan2(home.y - r.y, home.x - r.x);
+            const [tx, ty] = g.nearest_free(Math.floor((r.x + DM.cos(a) * 2.5 * T) / T), Math.floor((r.y + DM.sin(a) * 2.5 * T) / T));
             this.role.set(gu.id, { r: "rguard", t: now, id: r.id, x: (tx + 0.5) * T, y: (ty + 0.5) * T });
           }
         }
@@ -9571,7 +11541,7 @@ class AI {
       }
       if (capturing || !sk.relics || p.used < 20 || workers.length < 12 || now < TICKS(150)) continue;
       // far out: only with an army to cover it, unless it lies on our side of the map (nearer us than any enemy spawn)
-      const ours = this.starts.every(s => Math.hypot(s.x - r.x, s.y - r.y) > 1.2 * Math.hypot(home.x - r.x, home.y - r.y));
+      const ours = this.starts.every(s => DM.hypot(s.x - r.x, s.y - r.y) > 1.2 * DM.hypot(home.x - r.x, home.y - r.y));
       if (gd(r) > (sk.relics >= 2 ? (ours ? 140 : 115) : (ours ? 90 : 50)) || mine_held >= sk.relics) continue;
       if (gd(r) > 45 && (this.mode === "defend" || (fsup < 16 && !ours))) continue;
       if (nsup > 0) {
@@ -9584,7 +11554,7 @@ class AI {
       const want = sk.relics >= 3 ? 3 : 2;
       if (on.length >= want) continue;
       const free = workers.filter(w => w.order && w.order.t === "gather" && !w.carry && !this.role.has(w.id));
-      const pick = sortedBy(free, w => Math.hypot(w.x - r.x, w.y - r.y)).slice(0, want - on.length);
+      const pick = sortedBy(free, w => DM.hypot(w.x - r.x, w.y - r.y)).slice(0, want - on.length);
       if (pick.length) {
         this.cmd({ c: "capture", ids: pick.map(w => w.id), tid: r.id });
         // an escort for a far-off relic, when the army is at home and big enough to spare one
@@ -9597,10 +11567,10 @@ class AI {
       const spires = sortedBy(this.spire_ids.map(id => g.ents.get(id)).filter(s => s), s => gd(s)).slice(0, sk.spires + (now > TICKS(600) ? 1 : 0));
       for (const s of spires) {
         if (gd(s) > 70 || [...this.role.values()].some(o => o.r === "spire" && o.id === s.id)) continue;
-        const gu = minBy(field.filter(u => this.value(u) <= 125), u => Math.hypot(u.x - s.x, u.y - s.y));
+        const gu = minBy(field.filter(u => this.value(u) <= 125), u => DM.hypot(u.x - s.x, u.y - s.y));
         if (!gu) break;
-        const a = Math.atan2(home.y - s.y, home.x - s.x);
-        const [tx, ty] = g.nearest_free(Math.floor((s.x + Math.cos(a) * 1.8 * T) / T), Math.floor((s.y + Math.sin(a) * 1.8 * T) / T));
+        const a = DM.atan2(home.y - s.y, home.x - s.x);
+        const [tx, ty] = g.nearest_free(Math.floor((s.x + DM.cos(a) * 1.8 * T) / T), Math.floor((s.y + DM.sin(a) * 1.8 * T) / T));
         this.role.set(gu.id, { r: "spire", t: now, id: s.id, x: (tx + 0.5) * T, y: (ty + 0.5) * T });
       }
     }
@@ -9608,7 +11578,7 @@ class AI {
     for (const [id, r] of this.role) {
       if (r.r !== "rguard" && r.r !== "spire") continue;
       const u = g.ents.get(id);
-      if (u && !u.target && !(u.order && u.order.t === "move") && Math.hypot(u.x - r.x, u.y - r.y) > 1.5 * T) this.cmd({ c: "move", ids: [id], x: r.x, y: r.y });
+      if (u && !u.target && !(u.order && u.order.t === "move") && DM.hypot(u.x - r.x, u.y - r.y) > 1.5 * T) this.cmd({ c: "move", ids: [id], x: r.x, y: r.y });
     }
   }
 
@@ -9627,8 +11597,8 @@ class AI {
     let c = armed.length ? armed : us;
     if (c.length > 1) {
       // the biggest group of them (two raids at once are not answered half-way between the two)
-      const lead = maxBy(c, e => sum(c, f => Math.hypot(f.x - e.x, f.y - e.y) < 10 * T ? (f.data.supply ?? 1) : 0));
-      c = c.filter(f => Math.hypot(f.x - lead.x, f.y - lead.y) < 10 * T);
+      const lead = maxBy(c, e => sum(c, f => DM.hypot(f.x - e.x, f.y - e.y) < 10 * T ? (f.data.supply ?? 1) : 0));
+      c = c.filter(f => DM.hypot(f.x - lead.x, f.y - lead.y) < 10 * T);
     }
     return { units: us, sup: sum(armed, e => e.data.supply ?? 1), pow: this.power(armed),
              x: sum(c, e => e.x) / c.length, y: sum(c, e => e.y) / c.length };
@@ -9655,7 +11625,7 @@ class AI {
   need_width(units) {
     const g = this.g;
     let n = 0;
-    for (const u of units) if (!u.air) n += g.size_class(u) ** 2;
+    for (const u of units) if (!u.air) n += sq(g.size_class(u));
     return n <= 6 ? 0 : n <= 14 ? 3 : n <= 30 ? 4 : 5;
   }
 
@@ -9741,7 +11711,7 @@ class AI {
   advance_point(cx, cy, tx, ty, step, air, need = 0) {
     // a point `step` tiles from (cx, cy) along the way to (tx, ty) (on foot unless the army flies)
     if (air) {
-      const d = Math.hypot(tx - cx, ty - cy);
+      const d = DM.hypot(tx - cx, ty - cy);
       return d <= step * T ? [tx, ty] : [cx + (tx - cx) / d * step * T, cy + (ty - cy) / d * step * T];
     }
     const path = this.flow_path(cx, cy, tx, ty, step, need);
@@ -9765,15 +11735,15 @@ class AI {
     const post = at(path[Math.min(path.length - 1, j + 4)]);
     if (i <= 1) return post;                     // already in them: on through
     const pre = at(path[Math.max(0, i - 3)]);
-    if (!this.narrows || Math.hypot(this.narrows.x - pre[0], this.narrows.y - pre[1]) > 5 * T || now - this.narrows.seen > TICKS(10)) {
+    if (!this.narrows || DM.hypot(this.narrows.x - pre[0], this.narrows.y - pre[1]) > 5 * T || now - this.narrows.seen > TICKS(10)) {
       this.narrows = { x: pre[0], y: pre[1], t0: now };
     }
     this.narrows.seen = now;
     const waited = now - this.narrows.t0;
-    const beyond = this.foes.filter((e) => !g.is_worker(e) && !e.air && Math.hypot(e.x - post[0], e.y - post[1]) < 12 * T);
+    const beyond = this.foes.filter((e) => !g.is_worker(e) && !e.air && DM.hypot(e.x - post[0], e.y - post[1]) < 12 * T);
     if (beyond.length && this.power(beyond) > 0.5 * mp && waited < TICKS(15)) return pre;
     const sup = sum(core, (u) => u.data.supply), rad = (4 + Math.sqrt(core.length)) * T;
-    const near = sum(core.filter((u) => Math.hypot(u.x - pre[0], u.y - pre[1]) < rad), (u) => u.data.supply);
+    const near = sum(core.filter((u) => DM.hypot(u.x - pre[0], u.y - pre[1]) < rad), (u) => u.data.supply);
     if (near < sup * 0.75 && waited < TICKS(8)) return pre;
     return post;
   }
@@ -9781,17 +11751,20 @@ class AI {
   attack_target(cx, cy) {
     // the nearest enemy building we know of (town halls first, around defences), else where they may be
     const g = this.g, now = g.tick;
-    let best = null, bd = 1e18;
+    let best = null, bd = 1e18, spared = false;
+    const spare = this.cfg["spare"] && now < TICKS(this.cfg["spare"] * 60);
     for (const k of this.known.values()) {
       if (k.kind === "mine" || !this.hostile(k.owner)) continue;
       if (this.stall && this.stall.skip.get(k.id) > now) continue;          // (one the army could not hurt: see stalled)
-      const d = Math.hypot(k.x - cx, k.y - cy) * (k.th ? 0.8 : 1) + (k.def ? 5 * T : 0);
+      if (spare && k.th) { spared = true; continue; }                        // (LEVELS "spare")
+      const d = DM.hypot(k.x - cx, k.y - cy) * (k.th ? 0.8 : 1) + (k.def ? 5 * T : 0);
       if (d < bd) { bd = d; best = k; }
     }
     if (best) { this.search_t = null; return best; }
+    if (spared) return null;                       // (only town halls left that we know of, and too early: home)
     if (this.search_t == null) this.search_t = now;
     const st = this.starts.filter(s => !s.seen);
-    if (st.length) return minBy(st, s => Math.hypot(s.x - cx, s.y - cy));
+    if (st.length) return minBy(st, s => DM.hypot(s.x - cx, s.y - cy));
     // sweep the base sites we haven't looked at lately
     this.swept = this.swept || new Map();
     const vis = g.vision[this.pidx];
@@ -9800,7 +11773,7 @@ class AI {
       const key = by * W + bx;
       if (vis[Math.floor(by) * W + Math.floor(bx)]) this.swept.set(key, now);
       if (now - (this.swept.get(key) ?? -1e9) < TICKS(120)) continue;
-      const d = Math.hypot((bx + 0.5) * T - cx, (by + 0.5) * T - cy);
+      const d = DM.hypot((bx + 0.5) * T - cx, (by + 0.5) * T - cy);
       if (d < sd) { sd = d; site = { x: (bx + 0.5) * T, y: (by + 0.5) * T }; }
     }
     if (site && now - this.search_t < TICKS(this.finishing ? 45 : 150)) return site;
@@ -9808,7 +11781,7 @@ class AI {
     let e = null; bd = 1e18;
     for (const o of g.ents.values()) {
       if (!this.hostile(o.owner) || o.dead || o.is_res || o.kind === "mine") continue;
-      const d = Math.hypot(o.x - cx, o.y - cy) + (o.is_bld ? 0 : 20 * T);
+      const d = DM.hypot(o.x - cx, o.y - cy) + (o.is_bld ? 0 : 20 * T);
       if (d < bd) { bd = d; e = o; }
     }
     return e ? { x: e.x, y: e.y } : site;
@@ -9826,7 +11799,7 @@ class AI {
     this.fin_t = now + TICKS(3);
     const was = this.finishing;
     this.finishing = false;
-    if (!this.sk.fog || fsup < 12) return false;
+    if (!this.sk.fog || fsup < 12 || (this.cfg["spare"] && now < TICKS(this.cfg["spare"] * 60))) return false;
     const foes = g.players.filter(p => p.alive && this.hostile(p.idx));
     if (!foes.length) return false;
     const lim = now - TICKS(120);
@@ -9862,39 +11835,68 @@ class AI {
     const release = (h) => { for (const id of h.ids) this.role.delete(id); h.done = true; };
     // (enemy buildings a strike group may go for: not near the army's own target, nor another group's)
     const strike_targets = (h0) => [...this.known.values()].filter(k => this.hostile(k.owner) && k.kind !== "mine" && k.kind !== "thornwall"
-      && !(this.wave_tgt && Math.hypot(k.x - this.wave_tgt.x, k.y - this.wave_tgt.y) < 20 * T)
-      && !this.hunts.some(h => h !== h0 && h.bid != null && !h.done && Math.hypot(k.x - h.x, k.y - h.y) < 20 * T));
+      && !(this.wave_tgt && DM.hypot(k.x - this.wave_tgt.x, k.y - this.wave_tgt.y) < 20 * T)
+      && !this.hunts.some(h => h !== h0 && h.bid != null && !h.done && DM.hypot(k.x - h.x, k.y - h.y) < 20 * T));
     for (const h of this.hunts) {
       const units = h.ids.map(id => g.ents.get(id)).filter(u => u && !u.dead && u.owner === me);
-      if (!units.length || !this.finishing || this.mode !== "attack" || now - h.t0 > TICKS(h.bid != null ? 150 : 75)) { release(h); continue; }
+      // (a strike on an exposed player keeps on while that player is exposed, whatever the army is doing)
+      const on = h.ex != null ? g.players[h.ex].alive && g.players[h.ex].exposed && now - h.t0 <= TICKS(240)
+                              : this.finishing && this.mode === "attack" && now - h.t0 <= TICKS(h.bid != null ? 150 : 75);
+      if (!units.length || !on) { release(h); continue; }
       const c = this.centroid(units);
       if (h.bid != null) {
         // (a strike: on to the next building near it when its target is down; done when none is near, or it is spent)
         if (sum(units, u => u.data.supply) < h.sup0 * 0.5) { release(h); continue; }
         if (!this.known.has(h.bid)) {
-          const nx = minBy(strike_targets(h).filter(k => Math.hypot(k.x - c[0], k.y - c[1]) < 25 * T), k => Math.hypot(k.x - c[0], k.y - c[1]));
+          const pool = h.ex != null ? this.exposed_left(h.ex) : strike_targets(h).filter(k => DM.hypot(k.x - c[0], k.y - c[1]) < 25 * T);
+          const nx = minBy(pool, k => DM.hypot(k.x - c[0], k.y - c[1]));
           if (!nx) { release(h); continue; }
           h.bid = nx.id; h.x = nx.x; h.y = nx.y;
           this.cmd({ c: "amove", ids: units.map(u => u.id), x: h.x, y: h.y });
           continue;
         }
-      } else if (Math.hypot(c[0] - h.x, c[1] - h.y) < 4 * T) { this.cell_seen.set(h.cell, now); release(h); continue; }
+      } else if (DM.hypot(c[0] - h.x, c[1] - h.y) < 4 * T) { this.cell_seen.set(h.cell, now); release(h); continue; }
       const idle = units.filter(u => u.order == null);
       if (idle.length) this.cmd({ c: "amove", ids: idle.map(u => u.id), x: h.x, y: h.y });
     }
     this.hunts = this.hunts.filter(h => !h.done);
+    // An enemy shown to everyone for having lost its last town hall (Game.expose_check): a strike group goes for what
+    // it has left, whatever else the army is doing. (In games of three and more the winners were busy with each
+    // other, and a beaten player hung on for minutes in an outbuilding or two.)
+    if (now >= (this.ex_t ?? 0) && field.length) {
+      this.ex_t = now + TICKS(5);
+      for (const p of g.players) {
+        if (!p.alive || !p.exposed || !this.hostile(p.idx) || this.hunts.some(h => h.ex === p.idx)) continue;
+        const left = this.exposed_left(p.idx);
+        if (!left.length) continue;
+        const c = this.centroid(field);
+        const k0 = minBy(left, k => DM.hypot(k.x - c[0], k.y - c[1]));
+        const able = field.filter(u => (u.data.dmg ?? 0) > 0 && (u.data.targets ?? "both") !== "air" && !u.data.boss && !u.inside && !u.rooted);
+        const fsup = sum(field, u => u.data.supply), squad = [];
+        let sup = 0;
+        for (const u of sortedBy(able, u => DM.hypot(u.x - k0.x, u.y - k0.y))) {
+          if (sup >= Math.max(8, fsup / 3)) break;
+          squad.push(u); sup += u.data.supply;
+        }
+        if (sup < 3) continue;
+        for (const u of squad) this.role.set(u.id, { r: "hunt", t: now });
+        this.hunts.push({ ids: squad.map(u => u.id), x: k0.x, y: k0.y, bid: k0.id, t0: now, sup0: sup, ex: p.idx });
+        this.cmd({ c: "amove", ids: squad.map(u => u.id), x: k0.x, y: k0.y });
+        this.stat.ex_strikes = (this.stat.ex_strikes ?? 0) + 1;
+      }
+    }
     if (!this.finishing || this.mode !== "attack" || now < (this.hunt_t ?? 0)) return;
     this.hunt_t = now + TICKS(3);
     {
       const fsup = sum(field, u => u.data.supply), tgt = this.wave_tgt;
       const all = fsup + sum(this.hunts.filter(h => h.bid != null), h => h.sup0);
       if (tgt && count(this.hunts, h => h.bid != null) < (all >= 80 ? 2 : all >= 45 ? 1 : 0)) {
-        const far = maxBy(strike_targets(null), k => Math.hypot(k.x - tgt.x, k.y - tgt.y) * (k.th ? 2 : 1));
+        const far = maxBy(strike_targets(null), k => DM.hypot(k.x - tgt.x, k.y - tgt.y) * (k.th ? 2 : 1));
         if (far) {
           const squad = [];
           let sup = 0;
           for (const u of sortedBy(field.filter(u => !u.inside && !u.rooted && !u.data.boss && u.order && u.order.t === "amove" && u.target == null),
-                                   u => Math.hypot(u.x - far.x, u.y - far.y))) {
+                                   u => DM.hypot(u.x - far.x, u.y - far.y))) {
             if (sup >= all / 3) break;
             squad.push(u); sup += u.data.supply;
           }
@@ -9946,12 +11948,12 @@ class AI {
     if (!able.length) return;
     // the stalest cell (base sites count a minute staler), not one a party is on, nor where the army is going
     const tgt = this.wave_tgt;
-    const c0 = maxBy(this.cells.filter(c1 => !this.hunts.some(h => h.cell === c1.id) && !(tgt && Math.hypot(c1.x - tgt.x, c1.y - tgt.y) < 14 * T)),
+    const c0 = maxBy(this.cells.filter(c1 => !this.hunts.some(h => h.cell === c1.id) && !(tgt && DM.hypot(c1.x - tgt.x, c1.y - tgt.y) < 14 * T)),
                      c1 => now - (this.cell_seen.get(c1.id) ?? -TICKS(600)) + (c1.base ? TICKS(60) : 0));
     if (!c0 || now - (this.cell_seen.get(c0.id) ?? -TICKS(600)) < TICKS(45)) return;
     const squad = [];
     let sup = 0;
-    for (const u of sortedBy(able, u => -(u.data.speed ?? 0) * 100 + Math.hypot(u.x - c0.x, u.y - c0.y) / T)) {
+    for (const u of sortedBy(able, u => -(u.data.speed ?? 0) * 100 + DM.hypot(u.x - c0.x, u.y - c0.y) / T)) {
       if (sup >= 6) break;
       squad.push(u); sup += u.data.supply;
     }
@@ -9962,6 +11964,11 @@ class AI {
     this.stat.hunts = (this.stat.hunts ?? 0) + 1;
   }
 
+  // what an exposed enemy has left that a strike can raze (known to us: they are all shown)
+  exposed_left(pidx) {
+    return [...this.known.values()].filter(k => k.owner === pidx && k.kind !== "mine" && k.kind !== "thornwall");
+  }
+
   det_wait(now) {
     // true while cloaked enemies were seen lately, the army has no detector of its own yet and one can be had soon
     if (this.level === "easy" || !(now - (this.seen_cloak ?? -1e9) < TICKS(240)) || this.det_units > 0) { this.det_wait_t = null; return false; }
@@ -9969,54 +11976,118 @@ class AI {
     return now - this.det_wait_t < TICKS(150);
   }
 
+  // How much more than its own estimate says it needs before it sets out against the army it has seen (1: as
+  // estimated; see CourtAI.wary).
+  wary() { return 1; }
+
   ready_to_attack(field, fsup) {
     const g = this.g, now = g.tick, p = g.players[this.pidx];
     if (now < (this.calm_until ?? 0)) return false;
+    if (this.cfg["attack_at"] && now < TICKS(this.cfg["attack_at"])) return false;     // (an easy Automaton gives time)
     const t = this.timing;
+    this.go_why = null;
     if (t && !t.done) {
       // (a timing push the enemy army we saw lately would beat stays home, like any other wave)
       const ea = this.sk.fog && this.sk.retreat ? this.enemy_army(90) : null;
-      if (ea && ea.sup >= 8 && fsup < 60 && this.power(field) < 0.9 * this.est_power(ea.kinds)) {
+      if (ea && ea.sup >= 8 && fsup < 60 && this.pow_vs(field, ea.kinds).reduce((a, b) => a - 0.9 * (this.sk.edge ?? 1) * this.wary() * b) < 0) {
         if (now > TICKS(t.by + 150)) t.done = true;
         return false;
       }
       const met = (!t.research || this.has_up(t.research))
         && (!t.units || Object.keys(t.units).every(k => count(field, u => u.kind === k) >= t.units[k]));
-      if ((met && fsup >= t.sup * 0.8) || (now > TICKS(t.by) && fsup >= t.sup)) {
-        t.done = true; this.stat.timing = now;
+      if (((met && fsup >= t.sup * 0.8) || (now > TICKS(t.by) && fsup >= t.sup)) && (this.cfg["push"] || this.mass_ok(field, fsup))) {
+        t.done = true; this.stat.timing = now; this.go_why = "timing" + (this.go_why && this.go_why !== "mass" ? "+" + this.go_why : "");
         return true;
       }
       if (now > TICKS(t.by + 150)) t.done = true;        // it never came together: play on with ordinary waves
-      return fsup >= this.threshold * 1.6;
+      return fsup >= this.threshold * 1.6 && this.mass_ok(field, fsup);
     }
     // cloaked enemies about and a detector for the army on its way: wait for it (a while)
     if (this.det_wait(now)) return false;
     // every enemy beaten: out to finish them with what we have (finish_check)
-    if (this.finishing && fsup >= Math.max(12, this.threshold * 0.4)) return true;
+    if (this.finishing && fsup >= Math.max(12, this.threshold * 0.4)) { this.go_why = "finish"; return true; }
     const quiet0 = now - Math.max(this.last_wave_t ?? 0, this.attack_t ?? 0);
-    if (p.used >= 185) return true;
-    if (this.sk.fog && this.sk.retreat && quiet0 < TICKS(330)) {
-      // a wave that the enemy army we saw lately would beat stays home and grows (until it is big, or a long time passed)
-      const ea = this.enemy_army(90);
-      if (ea.sup >= 8 && this.power(field) < 0.8 * this.est_power(ea.kinds) && fsup < 60) return false;
+    if (p.used >= 185) { this.go_why = "cap"; return true; }
+    // (the main army goes out only at the size the clock asks for: see mass_ok; a base run dry is the exception)
+    const mo = this.mass_ok(field, fsup);
+    if (this.sk.fog && this.sk.retreat) {
+      // a wave that the enemy army we believe in would beat stays home and grows, however long since the last one (on
+      // a timer it went out at half size into armies twice its own and died a few units at a time); only a big army
+      // after a long wait goes regardless
+      const ea = this.enemy_est();
+      // (nor any army after eight quiet minutes: two cautious Automatons, each believing the other stronger, both sat)
+      if (ea.sup >= 8 && this.pow_vs(field, ea.kinds).reduce((a, b) => a - 0.8 * (this.sk.edge ?? 1) * this.wary() * b) < 0
+          && !(fsup >= 60 && quiet0 > TICKS(330)) && !(fsup >= 30 && quiet0 > TICKS(480))) return false;
     }
-    if (fsup >= this.threshold) return true;
+    // an easy Automaton attacks now and then, not whenever it can (its waves are small and die)
+    if (this.level === "easy" && this.wave > 0 && quiet0 < TICKS(360)) return false;
+    if (fsup >= this.threshold && mo) return true;
     // never sit for ever: a long quiet spell (the army stopped growing, or the wave size outgrew the economy) ends
     // with whatever is at hand, and so does a base that has run dry
     const quiet = now - Math.max(this.last_wave_t ?? 0, this.attack_t ?? 0);
-    if (quiet > TICKS(this.level === "easy" ? 600 : 300) && fsup >= Math.max(8, this.threshold * 0.5)) return true;
-    if (quiet > TICKS(60) && !count(g.ents.values(), e => e.owner === this.pidx && g.is_worker(e)) && p.coal < 50 && p.aether < 50) return true;
-    if (quiet > TICKS(120) && fsup >= 6 && this.main_left(this.halls()) < 400 && (FACTIONS[p.faction].main === "coal" ? p.coal : p.aether) < 200) return true;
+    if (quiet > TICKS(this.level === "easy" ? 600 : 300) && fsup >= Math.max(8, this.threshold * 0.5) && mo) { this.go_why = this.go_why || "quiet"; return true; }
+    if (quiet > TICKS(60) && !count(g.ents.values(), e => e.owner === this.pidx && g.is_worker(e)) && p.coal < 50 && p.aether < 50) { this.go_why = "dry"; return true; }
+    if (quiet > TICKS(120) && fsup >= 6 && this.main_left(this.halls()) < 400 && (FACTIONS[p.faction].main === "coal" ? p.coal : p.aether) < 200) { this.go_why = "dry"; return true; }
     // the enemy army we last saw is much weaker than ours
-    if (this.sk.fog && fsup >= 16) {
+    if (this.sk.fog && fsup >= 16 && mo) {
       const ea = this.enemy_army(60);
-      if (ea.sup > 0 && this.power(field) > 2.2 * this.est_power(ea.kinds)) return true;
+      if (ea.sup > 0 && this.pow_vs(field, ea.kinds).reduce((a, b) => a - 2.2 * b) > 0) { this.go_why = this.go_why || "weak"; return true; }
     }
     // no enemy army seen for two minutes and a while since the last wave, with an army of some size: the enemy is
     // likely spent, so go and look rather than wait at home for a full wave (a late game against a broken player
     // otherwise ran out the clock with the winner's army waiting for its threshold)
-    if (this.sk.fog && now > TICKS(600) && fsup >= Math.max(12, this.threshold * 0.6) && quiet0 > TICKS(60)
-        && this.known.size && this.enemy_army(120).sup === 0) return true;
+    if (this.sk.fog && now > TICKS(600) && fsup >= Math.max(12, this.threshold * 0.6) && quiet0 > TICKS(60) && mo
+        && this.known.size && this.enemy_army(120).sup === 0) { this.go_why = this.go_why || "unseen"; return true; }
+    return false;
+  }
+
+  // The smallest main attack this level sends now (LEVELS "mass"), or 0 for a level that has none.
+  mass_need() {
+    const pts = this.cfg["mass"];
+    if (!pts || !pts.length) return 0;
+    const m = this.g.tick / TICK / 60;
+    if (m <= pts[0][0]) return pts[0][1];
+    for (let i = 1; i < pts.length; i++) {
+      const [m1, s1] = pts[i], [m0, s0] = pts[i - 1];
+      if (m <= m1) return Math.round(s0 + (s1 - s0) * (m - m0) / (m1 - m0));
+    }
+    return pts[pts.length - 1][1];
+  }
+
+  // Big enough to set out (normal and hard Automatons): the army is at the size the clock asks for (mass_need), or
+  // as big as it can get (the supply cap, or the level's army allowance, LEVELS "army"), or it has 70% of
+  // that and a clear edge over the enemy army it believes in (1.8 to 1: at 1.6 to 1 and two thirds of the size, hard
+  // Automatons still went out at about 35 supply three times a game; at 2 to 1 and three quarters they massed so
+  // long that normal ones caught up and won 5 of 12), or has seen no enemy army for two minutes
+  // after 10:00 (the enemy is likely spent). Meanwhile it keeps producing, expanding and researching at home, and
+  // defends from there. Hard Automatons' raids are not waves and do not ask this. Sets go_why (why it went: the
+  // wave log).
+  mass_ok(field, fsup) {
+    const need = this.mass_need();
+    if (!need || fsup >= need) { this.go_why = this.go_why || "mass"; return true; }
+    const p = this.g.players[this.pidx];
+    if (p.used >= 180 || (this.cfg["army"] && fsup >= 0.75 * need && this.army_room() < 4)) { this.go_why = "cap"; return true; }
+    // Never mass for ever (two massing armies sat at home until the clock ran out): two and a half minutes after it
+    // first had 70% of the size, it goes; and an army that has stopped growing (the economy stalled, or it trades at
+    // home as fast as it builds) goes after three minutes with what it has, from a quarter of the size. (Reset when a
+    // wave sets out.)
+    const now = this.g.tick;
+    if (fsup >= 0.7 * need && this.mass_t == null) this.mass_t = now;
+    if (this.mass_t != null && now - this.mass_t > TICKS(150)) { this.go_why = "long"; return true; }
+    const pk = this.mass_pk;
+    if (!pk || fsup > pk.sup + Math.max(3, 0.08 * pk.sup)) this.mass_pk = { sup: fsup, t: now };
+    else if (now - pk.t > TICKS(180) && fsup >= Math.max(16, 0.25 * need)) { this.go_why = "stall"; return true; }
+    if (!this.sk.fog) return false;
+    // After 14:00 an enemy that is spent (no army seen for two minutes, or one a third of ours) is gone for from 30% of
+    // the size: a late clock asked for 150 supply and an army of 51 sat at home beside a beaten enemy until the end.
+    // (Not earlier: from 10:00 it sent normal Automatons out at 39 supply every few minutes, and they traded away the
+    // army they were meant to mass.)
+    const ea = this.enemy_est();
+    if (now > TICKS(840) && fsup >= Math.max(20, 0.3 * need) && this.known.size
+        && (this.enemy_army(120).sup === 0 || this.pow_vs(field, ea.kinds).reduce((a, b) => a - 3 * b) >= 0)) { this.go_why = "unseen"; return true; }
+    if (fsup < 0.7 * need) return false;
+    if (ea.sup >= 6 && this.pow_vs(field, ea.kinds).reduce((a, b) => a - 1.8 * this.wary() * b) >= 0) { this.go_why = "edge"; return true; }
+    if (now > TICKS(600) && this.known.size && this.enemy_army(120).sup === 0) { this.go_why = "unseen"; return true; }
     return false;
   }
 
@@ -10030,9 +12101,10 @@ class AI {
       k[0] += p.lost - (this._lost ?? 0); k[1] += p.killed - (this._killed ?? 0);
       this._lost = p.lost; this._killed = p.killed;
     }
-    const field = army.filter(u => !this.role.has(u.id) && !u.inside && !u.illusion && !["balloon", "mite", "dropship", "duskowl"].includes(u.kind));
+    let field = army.filter(u => !this.role.has(u.id) && !u.inside && !u.illusion && !["balloon", "mite", "dropship", "duskowl"].includes(u.kind));
     this.attacking = this.mode === "attack";
     const fsup = sum(field, u => u.data.supply);
+    if (this.cw && this.mode !== "attack") this.wave_close();
     this.finish_check(fsup);
     this.hunt_think(field);
     if (!field.length) {
@@ -10041,18 +12113,24 @@ class AI {
     }
     const [rx, ry] = this.rally_point(home);
     this.unstick(field);
+    // The gather area round the rally grows with the army (gather_r): a hundred supply does not fit on one spot, and
+    // units sent to the point itself stood for good on an attack-move into the crowd, "stuck" and slow to answer
+    // raiders beside them. Those in the area who have reached the middle, or stopped making way, stop where they are.
+    const gr = this.gather_r(fsup);
+    this.settle(field, rx, ry, gr);
     const busy = (u) => u.target != null || (u.order && ["attack", "cast", "snipe", "ground", "board", "pickup", "hold"].includes(u.order.t))
                         || u.rooted || u.root_tr > 0 || now - (this.touched.get(u.id) ?? -1e9) < TICKS(2);
     const go = (units, x, y, c = "amove") => {
       const ids = [];
       for (const u of units) {
         const ug = this.ugoal.get(u.id);
-        if (u.order && u.order.t === c && ug && Math.hypot(ug[0] - x, ug[1] - y) < 3 * T) continue;
+        if (u.order && u.order.t === c && ug && DM.hypot(ug[0] - x, ug[1] - y) < 3 * T) continue;
         ids.push(u.id);
         this.ugoal.set(u.id, [x, y]);
       }
       if (ids.length) this.cmd({ c, ids, x, y });
     };
+    this.wake(field, busy);
     const thr = this.home_threat(mine);
     this._thr = thr;
     if (thr) this.aggr = Math.min(200, this.aggr + thr.sup * this.period / TICK);
@@ -10060,15 +12138,17 @@ class AI {
     // a scout or a lone raider: a couple of units see to it
     if (thr && thr.sup <= 2 && this.mode !== "attack") {
       const tgt = thr.units[0];
-      const hunters = sortedBy(field.filter(u => !busy(u) && g.can_engage(u, tgt)), u => Math.hypot(u.x - tgt.x, u.y - tgt.y)).slice(0, 2);
+      const hunters = sortedBy(field.filter(u => !busy(u) && g.can_engage(u, tgt)), u => DM.hypot(u.x - tgt.x, u.y - tgt.y)).slice(0, 2);
       go(hunters, tgt.x, tgt.y);
     }
     const big = thr && thr.sup > 2;
+    const shelled_answer = this.outranged(field, busy, rx, ry, big, mine);
+    if (shelled_answer) field = field.filter(u => !this.role.has(u.id));
     if (big && this.mode === "attack") {
       // the base is in real danger: bring the army home (a small raid is left to the defences and reinforcements)
       const c = this.centroid(field);
       const tgt = this.wave_tgt;
-      const near_goal = tgt && Math.hypot(c[0] - tgt.x, c[1] - tgt.y) < 15 * T;
+      const near_goal = tgt && DM.hypot(c[0] - tgt.x, c[1] - tgt.y) < 15 * T;
       if (thr.pow > 0.6 * this.power(field) || (thr.pow > 0.3 * this.power(field) && !near_goal)) this.mode = "defend";
     }
     if (thr && thr.sup >= 2 && this.mode === "attack" && sk.fog && ![...this.role.values()].some(r => r.r === "det" && r.raid)) {
@@ -10078,13 +12158,13 @@ class AI {
       const pick = [];
       let pw = 0;
       const need = 1.5 * Math.max(thr.pow, 1);
-      for (const u of sortedBy(field.filter(u => !busy(u) && thr.units.some(e => g.can_engage(u, e))), u => Math.hypot(u.x - thr.x, u.y - thr.y))) {
+      for (const u of sortedBy(field.filter(u => !busy(u) && thr.units.some(e => g.can_engage(u, e))), u => DM.hypot(u.x - thr.x, u.y - thr.y))) {
         if (pw >= need) break;
         pick.push(u); pw += this.power([u]);
       }
       if (pick.length && pw >= need && sum(pick, u => u.data.supply) <= 0.5 * fsup) {
-        if ((this.shimmer || []).some(e => Math.hypot(e.x - thr.x, e.y - thr.y) < 14 * T)) {
-          const dt = minBy(army.filter(u => truthy(u.data.detect) && !this.role.has(u.id)), u => Math.hypot(u.x - thr.x, u.y - thr.y));
+        if ((this.shimmer || []).some(e => DM.hypot(e.x - thr.x, e.y - thr.y) < 14 * T)) {
+          const dt = minBy(army.filter(u => truthy(u.data.detect) && !this.role.has(u.id)), u => DM.hypot(u.x - thr.x, u.y - thr.y));
           if (dt) pick.push(dt);
         }
         for (const u of pick) this.role.set(u.id, { r: "det", t: now, raid: true });
@@ -10092,13 +12172,70 @@ class AI {
         this.stat.answers = (this.stat.answers ?? 0) + 1;
       }
     }
+    {
+      // shelled from beyond sight (Mortars, Marksmen): a squad of the nearest ground troops at home goes where the
+      // shells come from instead of standing under them (they took 27k of value a suite for free, mostly buildings
+      // shelled while the army waited). Only a squad, for 25 s (role "det"): sending the whole army out left the base
+      // open to a Landship or a Dragon, and the boss scenario went from 6 of 8 to 2 of 8.
+      // Only for guns that reach our buildings or the rally, and only a squad that outweighs what was seen about them: shells on a
+      // raid party or on troops far out (Marksmen behind the Concord's army, its towers) sent a squad every 10 s to
+      // the enemy's army or base, where it died; it was the Court's biggest single loss in hard games, 1500 a game
+      // from 9:00 to 16:00 (2500 for the mixed host), the Concord's almost nothing.
+      const sh = g.players[this.pidx].shelled;
+      if (!shelled_answer && !big && sh && now - sh[2] < TICKS(4) && this.mode !== "attack" && sk.fog && !(this.shell_t > now - TICKS(10))
+          && (mine.some(b => b.is_bld && DM.hypot(b.x - sh[0], b.y - sh[1]) < 14 * T) || DM.hypot(rx - sh[0], ry - sh[1]) < 16 * T)) {
+        const pick = [], kinds = {};
+        let s = 0, esup = 0;
+        for (const v of this.seen.values()) {
+          const d = UNITS[v.kind];
+          if (now - v.t > TICKS(20) || !d || (d.tags ?? []).includes("worker") || !((d.dmg ?? 0) > 0) || DM.hypot(v.x - sh[0], v.y - sh[1]) > 10 * T) continue;
+          kinds[v.kind] = (kinds[v.kind] ?? 0) + 1;
+          esup += d.supply ?? 1;
+        }
+        if (!esup) { kinds.sniper = 2; esup = 4; }
+        const need = Math.max(6, fsup / 3, 1.5 * esup);
+        for (const u of sortedBy(field.filter(u => !busy(u) && !u.air && (u.data.dmg ?? 0) > 0 && (u.data.targets ?? "both") !== "air"),
+                                 u => DM.hypot(u.x - sh[0], u.y - sh[1]))) {
+          if (s >= need) break;
+          pick.push(u); s += u.data.supply;
+        }
+        if (s >= 4 && s >= need && this.power(pick) >= 1.2 * this.est_power(kinds)) {
+          this.shell_t = now;
+          this.stat.shelled = (this.stat.shelled ?? 0) + 1;
+          for (const u of pick) this.role.set(u.id, { r: "det", t: now });
+          go(pick, sh[0], sh[1]);
+        }
+      }
+    }
     if (big && this.mode !== "attack") {
       this.mode = "defend";
       // (those who can fight what came: ground-only troops don't run after aircraft)
       const able = field.filter(u => !busy(u) && thr.units.some(e => g.can_engage(u, e)));
-      const [dx, dy] = this.defend_point(thr, able);
+      let [dx, dy] = this.defend_point(thr, able);
+      // Outmatched by what came, away from the main town hall: no feeding it one new soldier at a time. The army
+      // gathers on the far side of the main hall and goes in once it is a match (or the enemy comes to it, when it
+      // fights there, beside the hall). Against a Normal rush a hard Automaton sent each Rifleman and Archer to the
+      // rush at its natural as it came out, and sat at 0 to 2 army on a growing bank until it lost.
+      if (sk.fog && thr.pow > 1.4 * this.power(field) && DM.hypot(thr.x - home.x, thr.y - home.y) > 12 * T) {
+        const a = DM.atan2(home.y - thr.y, home.x - thr.x);
+        const [tx, ty] = g.nearest_free(Math.floor((home.x + DM.cos(a) * 4 * T) / T), Math.floor((home.y + DM.sin(a) * 4 * T) / T));
+        [dx, dy] = [(tx + 0.5) * T, (ty + 0.5) * T];
+        this.stat.outmatched = (this.stat.outmatched ?? 0) + 1;
+      } else if (this.power(field) >= 1.3 * thr.pow) {
+        // Winning, with guns standing back from the attack (Marksmen, Mortars, Glimmerwings): the defence goes on
+        // through the attackers to them (an attack-move fights what it meets on the way) rather than holding where
+        // the front is. Held there, the defenders beat the front while the guns behind shelled them and their
+        // buildings, never hurt back: 40-90k damage a suite while defending, the biggest share of the free hits.
+        const guns = thr.units.filter(e => !e.is_bld && !g.is_worker(e) && (e.data.range ?? 0) >= 7.5 && !e.data.boss && DM.hypot(e.x - thr.x, e.y - thr.y) > 4 * T
+                                           && able.some(u => g.can_engage(u, e)));
+        if (guns.length) {
+          const gc = this.centroid(guns);
+          [dx, dy] = [gc[0], gc[1]];
+          this.stat.through = (this.stat.through ?? 0) + 1;
+        }
+      }
       go(able, dx, dy);
-      go(field.filter(u => !busy(u) && !able.includes(u) && u.order == null && Math.hypot(u.x - rx, u.y - ry) > 6 * T), rx, ry);
+      go(field.filter(u => !busy(u) && !able.includes(u) && u.order == null && DM.hypot(u.x - rx, u.y - ry) > 6 * T), rx, ry);
       return;
     }
     if (this.mode === "defend" && !thr) {
@@ -10110,11 +12247,11 @@ class AI {
     this.relic_alert = null;
     if (ra && now - ra.t < TICKS(6) && this.mode !== "defend") {
       const c = this.mode === "attack" ? this.centroid(field) : null;
-      if (!c || Math.hypot(c[0] - ra.x, c[1] - ra.y) < 25 * T) {
+      if (!c || DM.hypot(c[0] - ra.x, c[1] - ra.y) < 25 * T) {
         let s = 0;
         const need = Math.min(ra.sup * 1.6 + 2, fsup * 0.6);
         const det = [];
-        for (const u of sortedBy(field.filter(u => !busy(u) && !u.air), u => Math.hypot(u.x - ra.x, u.y - ra.y))) {
+        for (const u of sortedBy(field.filter(u => !busy(u) && !u.air), u => DM.hypot(u.x - ra.x, u.y - ra.y))) {
           if (s >= need) break;
           det.push(u); s += u.data.supply;
         }
@@ -10132,7 +12269,7 @@ class AI {
       // no chasing far from home in defence
       const halls = this.halls();
       for (const u of field) {
-        if (this.engaged(u) && Math.hypot(u.x - rx, u.y - ry) > 18 * T && !halls.some(h => Math.hypot(u.x - h.x, u.y - h.y) < 20 * T)
+        if (this.engaged(u) && DM.hypot(u.x - rx, u.y - ry) > 18 * T && !halls.some(h => DM.hypot(u.x - h.x, u.y - h.y) < 20 * T)
             && !(u.order && u.order.t === "attack")) {
           this.cmd({ c: "move", ids: [u.id], x: rx, y: ry });
           this.ugoal.set(u.id, [rx, ry]);
@@ -10145,48 +12282,70 @@ class AI {
       }
       if (this.mode === "gather") {
         // gather at the rally first, so the push goes out together
-        const near = sum(field.filter(u => Math.hypot(u.x - rx, u.y - ry) < 10 * T), u => u.data.supply);
+        const near = sum(field.filter(u => DM.hypot(u.x - rx, u.y - ry) < gr + 3 * T), u => u.data.supply);
         if (!busy_home && (near >= fsup * 0.75 || now - this.gather_t > TICKS(sk.fog ? 20 : 1))) {
           this.mode = "attack"; this.attacking = true;
           this.start_sup = fsup; this.attack_t = now; this.wave_tgt = null;
+          this.mass_t = null; this.mass_pk = null;
+          this.probe = !!this.cfg["probe"] && this.wave === 0 && !this.finishing && fsup < 0.9 * this.mass_need();
+          if (this.level === "easy" && fsup > this.threshold * 1.2) {
+            // (an easy wave is the size it meant: the rest stays at home until the wave is over, see wave_close)
+            let s0 = 0;
+            for (const u of sortedBy(field, u => DM.hypot(u.x - rx, u.y - ry))) {
+              if (s0 >= this.threshold) this.role.set(u.id, { r: "keep", t: now }); else s0 += u.data.supply;
+            }
+            field = field.filter(u => !this.role.has(u.id));
+            this.start_sup = s0;
+          }
+          this.wave_open(field, this.start_sup);
         }
       }
       if (this.mode !== "attack") {
-        go(field.filter(u => !busy(u) && (u.order == null || this.mode === "gather") && Math.hypot(u.x - rx, u.y - ry) > 5 * T), rx, ry);
+        go(field.filter(u => !busy(u) && (u.order == null || this.mode === "gather") && DM.hypot(u.x - rx, u.y - ry) > gr), rx, ry);
         return;
       }
     }
     // --- attack: move as one body along the way to the target, judge each fight, fall back when it is lost
     let c = this.body(field);
-    const core = field.filter(u => Math.hypot(u.x - c[0], u.y - c[1]) < 16 * T);
+    const core = field.filter(u => DM.hypot(u.x - c[0], u.y - c[1]) < 16 * T);
     if (core.length) c = this.centroid(core);
     this.army_c = c;
     const tgt = this.attack_target(c[0], c[1]);
     this.wave_tgt = tgt;
-    const lf = this.foes.filter(e => !g.is_worker(e) && Math.hypot(e.x - c[0], e.y - c[1]) < 13 * T);
+    const lf = this.foes.filter(e => !g.is_worker(e) && DM.hypot(e.x - c[0], e.y - c[1]) < 13 * T);
     const towers = [];
     for (const k of this.known.values()) {
-      if (!k.def || Math.hypot(k.x - c[0], k.y - c[1]) > 11 * T) continue;
+      if (!k.def || DM.hypot(k.x - c[0], k.y - c[1]) > 11 * T) continue;
       const b = g.ents.get(k.id);
       if (b && !b.dead && b.done) towers.push(b);
     }
     const [mp, fp] = this.matchup(core.length ? core : field, lf.concat(towers));
     // invisible attackers and no detector with the army: nothing to shoot at, so back to where the detectors are
-    const ghosts = (this.shimmer || []).filter(e => (e.data.dmg ?? 0) > 0 && Math.hypot(e.x - c[0], e.y - c[1]) < 11 * T);
-    const blind = ghosts.length >= 2 && this.level !== "easy" && !mine.some(e => truthy(e.data.detect) && (!e.is_bld || e.done) && Math.hypot(e.x - c[0], e.y - c[1]) < 12 * T);
+    const ghosts = (this.shimmer || []).filter(e => (e.data.dmg ?? 0) > 0 && DM.hypot(e.x - c[0], e.y - c[1]) < 11 * T);
+    const blind = ghosts.length >= 2 && this.level !== "easy" && !mine.some(e => truthy(e.data.detect) && (!e.is_bld || e.done) && DM.hypot(e.x - c[0], e.y - c[1]) < 12 * T);
     // (finishing a beaten enemy, a wave thinned by its hunting parties and its losses goes on while it wins its fights)
     const lost = (sk.retreat && fp > 40 && mp < fp * sk.retreat) || blind
                  || (this.finishing ? fsup < 8 : fsup < Math.min(this.threshold, this.start_sup ?? this.threshold) * 0.35);
-    if (lost || !tgt) {
+    if (this.cw) this.wave_track(field, c, tgt, lf.length > 0);
+    // (an easy wave is a visit, not a siege: after two and a half minutes it goes home, whatever it has done)
+    // (LEVELS "spare": early on, a wave in an enemy base with no enemy soldiers left near it goes home: on attack-move
+    // its units took the town halls on the way to anything else and wiped a beginner out by 10:00)
+    const sparing = this.cfg["spare"] && now < TICKS(this.cfg["spare"] * 60) && !lf.length
+                    && [...this.known.values()].some(k => k.th && this.hostile(k.owner) && DM.hypot(k.x - c[0], k.y - c[1]) < 14 * T);
+    const over = sparing || (this.level === "easy" && now - (this.attack_t ?? now) > TICKS(150))
+                 || (this.probe && ((fp > 10 && mp < fp * 1.5) || (this.cw && this.cw.arr != null && now - this.cw.arr > TICKS(60))));
+    if (lost || !tgt || over) {
       if (lost) this.stat.retreats += 1;
+      if (this.cw) this.cw.ret = !!lost;
       this.mode = "home"; this.attacking = false;
       this.wave += 1; this.last_wave_t = now;
-      this.threshold = Math.min(70, this.threshold + this.cfg["wave_step"]);
-      this.calm_until = now + TICKS(lost ? 25 : 5);
+      // (the next wave is bigger than this one: after a lost fight a quarter again what went out)
+      this.threshold = Math.min(this.level === "easy" ? 50 : 120, Math.max(this.threshold + this.cfg["wave_step"], lost ? Math.round(1.25 * (this.start_sup ?? 0)) : 0));
+      this.calm_until = now + TICKS(lost ? 25 : this.probe || sparing ? 60 : 5);       // (a probe is not sent straight back out)
       const rooted = field.filter(u => u.rooted && u.root_tr <= 0);
       if (rooted.length) this.cmd({ c: "root", ids: rooted.map(u => u.id) });       // rooted units pull up their roots
       // fall back (move orders: no stopping to shoot) unless the fight is already at home, where they stand and fight
-      if (Math.hypot(c[0] - rx, c[1] - ry) > 22 * T) {
+      if (DM.hypot(c[0] - rx, c[1] - ry) > 22 * T) {
         go(field, rx, ry, "move");
         if (lost) this.retreat_t = now;
       }
@@ -10194,13 +12353,31 @@ class AI {
     }
     if (sk.regroup && this.regroup_think(field, c, lf, home, go)) return;
     const air = field.every(u => u.air);
-    const d = Math.hypot(tgt.x - c[0], tgt.y - c[1]);
+    const d = DM.hypot(tgt.x - c[0], tgt.y - c[1]);
     this.stalled(tgt, d, lf.length > 0);
     if (this.stall.skip.size && tgt.id != null && d < 16 * T) {
       // (those still shooting a building the army gave up on are sent at the new target: on attack-move they would
       // pick the old one again on the way)
       const st = field.filter(u => u.target != null && this.stall.skip.get(u.target) > now && (u.data.targets ?? "both") !== "air");
       if (st.length) this.cmd({ c: "attack", ids: st.map(u => u.id), tid: tgt.id });
+    }
+    // Staging (not easy): 30 tiles out, the wave gathers at a point 14 tiles short of its target, outside the fight,
+    // until most of it is there (or 25 s pass), and goes in together: on attack-move each unit keeps its own pace,
+    // and the fast ones reached the enemy well before the slow and fought alone.
+    let stg = this.stg_pt && this.stg_pt.wave === this.wave && this.stg_pt.tid === (tgt.id ?? null) ? this.stg_pt : null;
+    if (this.level !== "easy" && !air && !(stg && stg.done) && d < 30 * T && d > 16 * T && !lf.length) {
+      if (!stg) {
+        const a = DM.atan2(c[1] - tgt.y, c[0] - tgt.x);
+        const [sx, sy] = g.nearest_free(Math.floor((tgt.x + DM.cos(a) * 14 * T) / T), Math.floor((tgt.y + DM.sin(a) * 14 * T) / T));
+        stg = this.stg_pt = { wave: this.wave, tid: tgt.id ?? null, x: (sx + 0.5) * T, y: (sy + 0.5) * T, t0: now, done: false };
+      }
+      const near = sum(field.filter(u => DM.hypot(u.x - stg.x, u.y - stg.y) < 6 * T), u => u.data.supply);
+      if (near >= 0.85 * fsup || now - stg.t0 > TICKS(25)) stg.done = true;
+      else {
+        this.goal = [stg.x, stg.y];
+        go(field.filter(u => !busy(u)), stg.x, stg.y);
+        return;
+      }
     }
     const need = air ? 0 : this.need_width(core.length ? core : field);
     const cp = d < 12 * T ? null : this.choke_point(field, core.length ? core : field, c, tgt, need, mp);
@@ -10213,10 +12390,291 @@ class AI {
     const at_bld = d < 12 * T && tgt.kind != null;
     go(core.filter(u => !busy(u) && (!at_bld || hits(u))), wx, wy);
     if (at_bld) go(core.filter(u => !busy(u) && !hits(u)), c[0], c[1]);
-    // stragglers and reinforcements catch up (from the rally only in a group, so they don't trickle in to die)
-    const at_rally = stragglers.filter(u => Math.hypot(u.x - rx, u.y - ry) < 12 * T);
-    if (sum(at_rally, u => u.data.supply) >= 6 || core.length < field.length * 0.3) go(at_rally, c[0], c[1]);
-    go(stragglers.filter(u => !at_rally.includes(u)), c[0], c[1]);
+    // Stragglers near the body catch up; reinforcements gather at the rally and go out as a group worth sending (a
+    // third of the wave, at least six supply) while the body is winning, else they wait at home. New troops sent
+    // one by one from their buildings to the fight reached it a few at a time all game and died there. (Easy sends
+    // none: its wave stays the size it set out with.)
+    const reinf = this.reinf = this.reinf && this.reinf.wave === this.wave ? this.reinf : { wave: this.wave, ids: new Set() };
+    const at_rally = stragglers.filter(u => !reinf.ids.has(u.id) && DM.hypot(u.x - rx, u.y - ry) < Math.max(12 * T, gr + 2 * T));
+    // (once the body has been at the target a while, a group goes only if it is half the wave: a smaller one arrives
+    // after the fight is decided, and is better kept for the next wave)
+    const holds = !lf.length || mp >= fp * 1.2;
+    const there = this.cw && this.cw.arr != null && now - this.cw.arr > TICKS(20);
+    if (holds && this.level !== "easy" && sum(at_rally, u => u.data.supply) >= Math.max(6, (there ? 0.5 : 0.33) * (this.start_sup ?? fsup))) {
+      for (const u of at_rally) reinf.ids.add(u.id);
+      go(at_rally, c[0], c[1]);
+    }
+    // While the body fights, those on their way wait at the staging point, out of reach, until a quarter of the
+    // wave is there or the fight is over, rather than walking into it a few at a time.
+    const rest = stragglers.filter(u => !at_rally.includes(u));
+    const wp = lf.length && stg && stg.done ? stg : null;
+    const at_wp = wp ? rest.filter(u => DM.hypot(u.x - wp.x, u.y - wp.y) < 6 * T) : [];
+    const join = !wp || sum(at_wp, u => u.data.supply) >= Math.max(4, 0.25 * (this.start_sup ?? fsup));
+    const close = (u) => DM.hypot(u.x - c[0], u.y - c[1]) < 12 * T;
+    const way = rest.filter(u => reinf.ids.has(u.id) || DM.hypot(u.x - c[0], u.y - c[1]) < 25 * T);
+    go(way.filter(u => close(u) || join), c[0], c[1]);
+    if (wp) go(way.filter(u => !close(u) && !join), wp.x, wp.y);
+    go(rest.filter(u => !way.includes(u) && DM.hypot(u.x - rx, u.y - ry) > gr), rx, ry);
+  }
+
+  // Idle soldiers with an armed enemy soldier in sight that they can hit go for the nearest (sight is longer than
+  // reach: they stood and watched raiders and Marksmen pick at their friends; an army massing at home most of all).
+  wake(field, busy) {
+    const g = this.g, by = new Map();
+    const foes = this.foes.filter(e => !e.is_bld && ((e.data.dmg ?? 0) > 0 || e.data.lightning) && !g.is_worker(e));
+    if (!foes.length) return;
+    for (const u of field) {
+      if (u.order != null || u.target != null || !((u.data.dmg ?? 0) > 0) || busy(u)) continue;
+      const sight = (u.data.sight ?? 8) * T;
+      const e = minBy(foes.filter(e => DM.hypot(e.x - u.x, e.y - u.y) < sight && g.can_engage(u, e)), e => DM.hypot(e.x - u.x, e.y - u.y));
+      if (!e) continue;
+      if (!by.has(e.id)) by.set(e.id, [e, []]);
+      by.get(e.id)[1].push(u.id);
+    }
+    for (const [e, ids] of by.values()) this.cmd({ c: "amove", ids, x: e.x, y: e.y });
+  }
+
+  // Hit from beyond its reach (Marksmen and Mortars at 11 tiles, Glimmerwings at 9): the body under fire answers
+  // within a couple of seconds (SKILL shell_react) instead of standing in it. If it is a match for what stands there
+  // (the enemies seen about the guns, by supply and strength; guns nobody sees are counted as a few Marksmen) it
+  // closes with them; if not, at home it steps back out of their reach toward the rally, and the rally moves back
+  // with it for a while (else the army walked straight back into the fire). Defending against an attack, it never
+  // steps back (where it stands then is the defence's business), but a strike group goes for guns standing behind. Massed at home, the armies took 170k damage a suite
+  // from Marksmen and Mortars they never hurt back, a squad sent at a time. Returns whether it gave orders (those
+  // who went carry the role "shell" for a while; the rest of the army is left as it was).
+  outranged(field, busy, rx, ry, big, mine) {
+    const g = this.g, now = g.tick, sk = this.sk;
+    for (const [id, r] of this.role) {
+      if (r.r !== "shell") continue;
+      const u = g.ents.get(id);
+      if (!u || u.dead || now - r.t > TICKS(r.back ? 6 : 14) || (!r.back && DM.hypot(u.x - r.x, u.y - r.y) < 2 * T && !this.engaged(u))) this.role.delete(id);
+    }
+    // who was hit by the enemy since the last look (units of the army and buildings): a unit whose last wound came
+    // from its own side or an ally (an Inferno Sweep's fire laid through it, its own splash) is not under the guns'
+    // fire, so a human ally's Dragon burning our army near an enemy Marksman does not send it at the Marksman
+    const hp0 = this.hp_seen || (this.hp_seen = new Map()), hit = [], fs = new Set(field);
+    for (const e of mine) {
+      if (!(e.is_bld || fs.has(e))) continue;
+      const h = hp0.get(e.id);
+      if (h != null && e.hp < h - 0.5 && !(e.last_by != null && e.last_by >= 0 && !g.hostile(e.last_by, e.owner))) hit.push(e);
+      hp0.set(e.id, e.hp);
+    }
+    if (hp0.size > 4 * mine.length + 200) this.hp_seen = null;
+    if (this.mode === "attack" || !hit.length) { if (!hit.length && now - (this.sh_seen?.[2] ?? -1e9) > TICKS(6)) this.sh_seen = null; return false; }
+    // the guns: long-ranged enemies we see with something of ours under fire in their reach and nothing of ours in
+    // reach of them, and the place shells come from that we cannot see (Player.shelled)
+    let gun = null, best = 0;
+    for (const e of this.foes) {
+      if (e.is_bld || g.is_worker(e) || (e.data.range ?? 0) < 7.5 || e.data.boss) continue;
+      const rr = g.stat_range(e) + e.r + T;
+      const under = hit.filter(u => DM.hypot(u.x - e.x, u.y - e.y) < rr + u.r);
+      if (!under.length || field.some(u => g.can_engage(u, e) && DM.hypot(u.x - e.x, u.y - e.y) <= g.stat_range(u) + u.r + e.r + T)) continue;
+      if (under.length > best) { best = under.length; gun = [e.x, e.y, g.stat_range(e), !!e.air]; }
+    }
+    const sh = g.players[this.pidx].shelled;
+    if (!gun && sh && now - sh[2] < TICKS(2)) gun = [sh[0], sh[1], 11 * T, false];
+    if (!gun) return false;
+    // (noticed first, answered after the level's reaction time; the same guns while they keep firing)
+    const ss = this.sh_seen;
+    if (!ss || DM.hypot(ss[0] - gun[0], ss[1] - gun[1]) > 8 * T) { this.sh_seen = [gun[0], gun[1], now]; return false; }
+    ss[0] = gun[0]; ss[1] = gun[1];
+    if (now - ss[2] < TICKS(sk.shell_react ?? 2)) return false;
+    const [gx, gy, grange, gair] = gun;
+    // the body under fire: the army within the guns' reach and a little more that is not busy with a fight of its own
+    // (and those who would go in: all of it near by that can hit the guns)
+    const free = field.filter(u => !busy(u) && !this.engaged(u));
+    const body = free.filter(u => DM.hypot(u.x - gx, u.y - gy) < grange + 4 * T);
+    if (!body.length && !big) return false;
+    const able = free.filter(u => (u.data.dmg ?? 0) > 0 && DM.hypot(u.x - gx, u.y - gy) < grange + 10 * T
+                                  && (gair ? (u.data.targets ?? "both") !== "ground" : (u.data.targets ?? "both") !== "air"));
+    // what stands about the guns: the enemy fighters seen there lately
+    const kinds = {};
+    let esup = 0;
+    for (const v of this.seen.values()) {
+      const d = UNITS[v.kind];
+      if (now - v.t > TICKS(20) || !d || (d.tags ?? []).includes("worker") || !((d.dmg ?? 0) > 0 || d.lightning) || DM.hypot(v.x - gx, v.y - gy) > 10 * T) continue;
+      kinds[v.kind] = (kinds[v.kind] ?? 0) + 1;
+      esup += d.supply ?? 1;
+    }
+    if (!esup) { kinds.sniper = 2; esup = 4; }
+    const asup = sum(able, u => u.data.supply ?? 1);
+    const go_in = able.length && asup >= (this.level === "easy" ? 1.5 : 1.2) * esup && this.power(able) >= (this.level === "easy" ? 1.4 : 1.1) * this.est_power(kinds);
+    this.stat.outranged = (this.stat.outranged ?? 0) + 1;
+    if (go_in) {
+      for (const u of able) { this.role.set(u.id, { r: "shell", t: now, x: gx, y: gy }); this.ugoal.set(u.id, [gx, gy]); }
+      this.cmd({ c: "amove", ids: able.map(u => u.id), x: gx, y: gy });
+      this.stat.shell_in = (this.stat.shell_in ?? 0) + 1;
+      return true;
+    }
+    if (big) {
+      // (defending against an attack the guns stand behind: a strike group of the nearest that can reach them, worth
+      // half again what stands right beside them, goes round for them while the rest hold; the Marksmen and Mortars
+      // behind attacks shelled the defenders and their buildings for 100k damage a suite, never hurt back)
+      const lk = {};
+      let lsup = 0;
+      for (const v of this.seen.values()) {
+        const d = UNITS[v.kind];
+        if (now - v.t > TICKS(20) || !d || (d.tags ?? []).includes("worker") || !((d.dmg ?? 0) > 0) || DM.hypot(v.x - gx, v.y - gy) > 5 * T) continue;
+        lk[v.kind] = (lk[v.kind] ?? 0) + 1;
+        lsup += d.supply ?? 1;
+      }
+      if (!lsup) { lk.sniper = 2; lsup = 4; }
+      // (those already fighting may go too, the nearest first: an attack-move fights its way there. Taken only from
+      // the free troops and asked for half again the escort, it went out once in some 900 times the guns were seen)
+      const cand = field.filter(u => !(busy(u) && !this.engaged(u)) && (u.data.dmg ?? 0) > 0 && DM.hypot(u.x - gx, u.y - gy) < grange + 10 * T
+                                     && (gair ? (u.data.targets ?? "both") !== "ground" : (u.data.targets ?? "both") !== "air"));
+      const csup = sum(cand, u => u.data.supply ?? 1);
+      const need = Math.max(4, 1.2 * lsup), pick = [];
+      let s = 0;
+      for (const u of sortedBy(cand, u => DM.hypot(u.x - gx, u.y - gy))) {
+        if (s >= need) break;
+        pick.push(u); s += u.data.supply ?? 1;
+      }
+      if (s < need || s > 0.5 * csup + 2 || this.power(pick) < this.est_power(lk)) return false;
+      for (const u of pick) { this.role.set(u.id, { r: "shell", t: now, x: gx, y: gy }); this.ugoal.set(u.id, [gx, gy]); }
+      this.cmd({ c: "amove", ids: pick.map(u => u.id), x: gx, y: gy });
+      this.stat.shell_strike = (this.stat.shell_strike ?? 0) + 1;
+      return true;
+    }
+    // out of their reach: past the rally if the rally is in it (and the rally goes there for a while). Only if the
+    // army itself is under the guns: stepping back saves no building, and moved the army off for 25 s while the base
+    // was shelled (that is left to the shelled squad below)
+    if (!hit.some(u => !u.is_bld && DM.hypot(u.x - gx, u.y - gy) < grange + u.r + 2 * T)) return false;
+    const home = this.halls()[0];
+    let [bx, by] = [rx, ry];
+    const dr = DM.hypot(rx - gx, ry - gy);
+    if (dr < grange + 3 * T) {
+      const a0 = dr > T ? DM.atan2(ry - gy, rx - gx) : DM.atan2(home ? home.y - gy : ry - gy, home ? home.x - gx : rx - gx);
+      // (straight away from the guns, else a little to either side: on ground the army walks to from home without a
+      // long way round, and off the mining lines. A tile picked only by its bearing was now and then a ledge below the
+      // base or the middle of the workers' line, and the whole army stood there for 25 s)
+      const dist = home ? this.ground_dist(home) : null, lines = this.halls().filter(h => h.done).map(h => this.line_mid(h));
+      let pick = null;
+      for (const da of [0, 0.4, -0.4, 0.8, -0.8]) {
+        const a = a0 + da;
+        const [tx, ty] = g.nearest_free(Math.floor((gx + DM.cos(a) * (grange + 4 * T)) / T), Math.floor((gy + DM.sin(a) * (grange + 4 * T)) / T));
+        const px = (tx + 0.5) * T, py = (ty + 0.5) * T;
+        if (DM.hypot(px - gx, py - gy) < grange + 2 * T || lines.some(m => DM.hypot(m[0] - px, m[1] - py) < 5 * T)) continue;
+        if (dist) {
+          const d = dist[ty * W + tx];
+          if (d < 0 || d > 2.2 * DM.hypot(px - home.x, py - home.y) / T + 14) continue;
+        }
+        pick = [px, py];
+        break;
+      }
+      // (nowhere sound to step back to: those that can reach the guns go for them after all, rather than stand)
+      if (!pick) {
+        if (!able.length) return false;
+        for (const u of able) { this.role.set(u.id, { r: "shell", t: now, x: gx, y: gy }); this.ugoal.set(u.id, [gx, gy]); }
+        this.cmd({ c: "amove", ids: able.map(u => u.id), x: gx, y: gy });
+        this.stat.shell_in = (this.stat.shell_in ?? 0) + 1;
+        return true;
+      }
+      [bx, by] = pick;
+      if (home) this.rp_off = [bx, by, now + TICKS(25), home.id];
+    }
+    const ids = body.map(u => u.id);
+    for (const u of body) { this.role.set(u.id, { r: "shell", t: now, x: bx, y: by, back: true }); this.ugoal.set(u.id, [bx, by]); }
+    this.cmd({ c: "move", ids, x: bx, y: by });
+    this.stat.shell_back = (this.stat.shell_back ?? 0) + 1;
+    return true;
+  }
+
+  // The radius of the gather area round the rally for an army of fsup supply: about a tile and a half of ground per
+  // supply in a disc, and a margin (5 tiles for a small army, 9.5 for 100 supply, 11 for 150).
+  gather_r(fsup) {
+    return T * Math.max(5, 2 + 0.75 * Math.sqrt(Math.max(0, fsup)));
+  }
+
+  // Units walking to the rally (move or attack-move to it) inside the gather area stop where they are once they reach
+  // its inner half, or once they have all but stopped (under a quarter of their speed since the last look: the crowd
+  // is in their way). Then they stand idle, and so fight whatever comes into reach.
+  settle(field, rx, ry, gr) {
+    const g = this.g, now = g.tick, last = this.spos || (this.spos = new Map()), ids = [];
+    for (const u of field) {
+      const o = u.order;
+      if (!o || (o.t !== "amove" && o.t !== "move") || u.target != null || o.x == null || DM.hypot(o.x - rx, o.y - ry) > 2 * T
+          || DM.hypot(u.x - rx, u.y - ry) > gr) { last.delete(u.id); continue; }
+      const l = last.get(u.id);
+      last.set(u.id, [u.x, u.y, now]);
+      if (DM.hypot(u.x - rx, u.y - ry) < 0.5 * gr
+          || (l && now > l[2] && DM.hypot(u.x - l[0], u.y - l[1]) < 0.25 * g.stat_speed(u) * (now - l[2]) / TICK)) ids.push(u.id);
+    }
+    if (ids.length) {
+      this.cmd({ c: "stop", ids });
+      for (const id of ids) { last.delete(id); this.ugoal.delete(id); }
+    }
+    if (last.size > 400) last.clear();
+  }
+
+  // The wave log (stat.waves, read by dev/aiwatch.js; it decides nothing): each attack with the supply it set out
+  // with and that joined it later, what we believed the enemy army was and what stood at the place when the body got
+  // there, its losses and kills, whether it pulled out, and how much of it reached the body more than 20 s after the
+  // body got there or died on the way (units that stayed at home all along are not counted in it).
+  wave_open(field, fsup) {
+    const p = this.g.players[this.pidx], ids = new Map();
+    for (const u of field) ids.set(u.id, { sup: u.data.supply, val: this.value(u), t_in: null, j: false });
+    this.cw = { t: this.g.tick, ids, sup0: fsup, need: this.mass_need(), why: this.go_why ?? null, k0: p.killed, l0: p.lost, arr: null, known: null, actual: null, ret: false, E: null, iso: 0 };
+  }
+
+  wave_track(field, c, tgt, contact) {
+    const g = this.g, now = g.tick, w = this.cw;
+    if (w.E == null && contact) w.E = now;
+    // (a member that died since the last look with fewer than three friends within 8 tiles, away from the body)
+    for (const [id, m] of w.ids) {
+      if (m.dead || m.x == null) continue;
+      const u = g.ents.get(id);
+      if (u && !u.dead && u.owner === this.pidx) continue;
+      m.dead = true;
+      if (DM.hypot(m.x - c[0], m.y - c[1]) > 12 * T && count(field, f => DM.hypot(f.x - m.x, f.y - m.y) < 8 * T) < 3) w.iso += 1;
+    }
+    for (const u of field) {
+      let m = w.ids.get(u.id);
+      if (!m) { m = { sup: u.data.supply, val: this.value(u), t_in: null, j: true }; w.ids.set(u.id, m); }
+      if (m.t_in == null && DM.hypot(u.x - c[0], u.y - c[1]) < 16 * T) m.t_in = now;
+      m.x = u.x; m.y = u.y;
+      if (m.e == null && this.engaged(u)) m.e = now;
+    }
+    if (w.arr == null && tgt && DM.hypot(tgt.x - c[0], tgt.y - c[1]) < 20 * T) {
+      w.arr = now; w.known = this.enemy_army(60).sup;
+      let a = 0;
+      for (const e of g.ents.values()) {
+        if (e.dead || e.is_bld || !e.data || !this.hostile(e.owner) || g.is_worker(e) || !((e.data.dmg ?? 0) > 0)) continue;
+        if (DM.hypot(e.x - c[0], e.y - c[1]) < 20 * T) a += e.data.supply ?? 1;
+      }
+      w.actual = a;
+    }
+  }
+
+  wave_close() {
+    const g = this.g, w = this.cw, p = g.players[this.pidx];
+    this.cw = null;
+    for (const [id, r] of [...this.role]) if (r.r === "keep") this.role.delete(id);
+    let sup = 0, val = 0, joined = 0, lsup = 0, late = 0;
+    for (const [id, m] of w.ids) {
+      const u = g.ents.get(id), dead = !u || u.dead || u.owner !== this.pidx;
+      if (m.t_in == null && !dead) continue;          // (kept at home all along: not part of the wave)
+      sup += m.sup; val += m.val;
+      if (m.j) joined += m.sup;
+      if (dead) lsup += m.sup;
+      if (w.arr != null && (m.t_in == null || m.t_in > w.arr + TICKS(20))) late += m.sup;
+    }
+    // entering combat: the supply that came into the fight in a group under a quarter of the wave (within 5 s of
+    // each other) or more than 15 s after the body met the enemy; and the spread (10th to 90th percentile) of the
+    // times the units that set out together came into it
+    const ent = [...w.ids.values()].filter(m => m.e != null).sort((a, b) => a.e - b.e);
+    let piece = 0, esup = 0;
+    for (const m of ent) {
+      esup += m.sup;
+      const win = sum(ent.filter(o => Math.abs(o.e - m.e) <= TICKS(5)), o => o.sup);
+      if (win < 0.25 * sup || (w.E != null && m.e > w.E + TICKS(15))) piece += m.sup;
+    }
+    const oe = ent.filter(m => !m.j).map(m => m.e);
+    const spread = oe.length >= 3 ? Math.round((oe[Math.floor(oe.length * 0.9) - (oe.length * 0.9 % 1 === 0 ? 1 : 0)] - oe[Math.floor(oe.length * 0.1)]) / TICK) : null;
+    const st = this.stat.waves = this.stat.waves || [];
+    if (st.length < 80) st.push({ t: w.t, dur: g.tick - w.t, sup0: w.sup0, need: w.need, why: w.why, sup, joined, late, val, lost_sup: lsup, lost: Math.round(p.lost - w.l0),
+                                  killed: Math.round(p.killed - w.k0), arrived: w.arr != null, known: w.known, actual: w.actual, ret: w.ret,
+                                  esup, piece, iso: w.iso, spread });
   }
 
   // Regroup to mend (an attacking army, hard Automatons): after a fight that cost it more than a third of its value,
@@ -10240,7 +12698,7 @@ class AI {
         return false;
       }
       go(field.filter(u => u.target == null && !(u.order && ["attack", "cast", "snipe", "ground", "board"].includes(u.order.t))
-                           && now - (this.touched.get(u.id) ?? -1e9) >= TICKS(2) && Math.hypot(u.x - rg.x, u.y - rg.y) > 3 * T), rg.x, rg.y);
+                           && now - (this.touched.get(u.id) ?? -1e9) >= TICKS(2) && DM.hypot(u.x - rg.x, u.y - rg.y) > 3 * T), rg.x, rg.y);
       return true;
     }
     if (fighting) {
@@ -10270,7 +12728,7 @@ class AI {
     if (!mode) return false;
     // (the enemy we saw lately is beaten: press on instead)
     const ea = this.enemy_army(45);
-    if (!costly && ea.sup > 0 && this.power(field) > 2.5 * this.est_power(ea.kinds)) return false;
+    if (!costly && ea.sup > 0 && this.pow_vs(field, ea.kinds).reduce((a, b) => a - 2.5 * b) > 0) return false;
     const [rx, ry] = this.rally_point(home);
     const [x, y] = mode === "home" ? [rx, ry] : this.advance_point(c[0], c[1], rx, ry, 6, field.every(u => u.air), 0);
     this.regroup = { t0: now, x, y, home: mode === "home", wave: this.wave };
@@ -10291,7 +12749,7 @@ class AI {
       const o = u.order;
       if (!o || (o.t !== "move" && o.t !== "amove") || u.target != null || u.rooted || now - u.shot_tick < TICKS(4)) { this.anchor.delete(u.id); continue; }
       const a = this.anchor.get(u.id);
-      if (!a || Math.hypot(u.x - a.x, u.y - a.y) > 0.75 * T) { this.anchor.set(u.id, { x: u.x, y: u.y, t: now }); continue; }
+      if (!a || DM.hypot(u.x - a.x, u.y - a.y) > 0.75 * T) { this.anchor.set(u.id, { x: u.x, y: u.y, t: now }); continue; }
       if (now - a.t > TICKS(8)) { ids.push(u.id); this.anchor.delete(u.id); this.ugoal.delete(u.id); }
     }
     if (ids.length) {
@@ -10316,16 +12774,26 @@ class AI {
     const r = this.raid;
     if (r) {
       const units = r.ids.map(id => g.ents.get(id)).filter(u => u && !u.dead && u.owner === this.pidx);
-      const end = () => { for (const id of r.ids) this.role.delete(id); this.raid = null; this.next_raid = now + TICKS(80); };
+      // (an opening raid that paid, as much of theirs killed as of ours lost, goes again soon: see pressure)
+      const end = () => {
+        for (const id of r.ids) this.role.delete(id);
+        const pl = g.players[this.pidx], paid = r.early && pl.killed - r.k0 >= pl.lost - r.l0 && pl.killed - r.k0 >= 150;
+        // (one that met nobody, at a start the enemy was not at, looks again; one turned back by soldiers ends it)
+        const empty = r.early && !r.met && pl.killed === r.k0 && pl.lost === r.l0;
+        this.raid = null; this.next_raid = now + TICKS(paid || empty ? 25 : 80);
+        if (r.early && !paid && !empty) this.pressure = false;
+        if (paid) this.stat.pressure_paid = (this.stat.pressure_paid ?? 0) + 1;
+      };
       if (!units.length) { end(); return; }
       const ids = units.map(u => u.id), c = this.centroid(units);
-      const near = this.foes.filter(e => Math.hypot(e.x - c[0], e.y - c[1]) < 10 * T);
+      const near = this.foes.filter(e => DM.hypot(e.x - c[0], e.y - c[1]) < 10 * T);
       const guards = near.filter(e => !g.is_worker(e) && (e.data.dmg ?? 0) > 0 && units.some(u => g.can_engage(e, u)));
       for (const k of this.known.values()) {
-        if (!k.def || Math.hypot(k.x - c[0], k.y - c[1]) > 9 * T) continue;
+        if (!k.def || DM.hypot(k.x - c[0], k.y - c[1]) > 9 * T) continue;
         const b = g.ents.get(k.id);
         if (b && !b.dead && b.done && units.some(u => g.can_engage(b, u))) guards.push(b);
       }
+      if (guards.length) r.met = true;
       const [mp, fp] = this.matchup(units, guards);
       if (r.phase !== "back" && (fp > mp * 0.7 || sum(units, u => u.data.supply) < r.sup0 * 0.5 || now - r.t0 > TICKS(150) || this.mode === "defend")) {
         r.phase = "back";
@@ -10333,19 +12801,19 @@ class AI {
         this.stat.raids_back = (this.stat.raids_back ?? 0) + 1;
       }
       if (r.phase === "back") {
-        if (Math.hypot(c[0] - rx, c[1] - ry) < 14 * T || now - r.t0 > TICKS(260)) end();
+        if (DM.hypot(c[0] - rx, c[1] - ry) < 14 * T || now - r.t0 > TICKS(260)) end();
         else if (units.some(u => u.order == null)) this.cmd({ c: "move", ids: units.filter(u => u.order == null).map(u => u.id), x: rx, y: ry });
         return;
       }
       if (r.phase === "go") {
-        if (Math.hypot(r.x - c[0], r.y - c[1]) < 9 * T) r.phase = "hit";
+        if (DM.hypot(r.x - c[0], r.y - c[1]) < 9 * T) r.phase = "hit";
         else if (units.some(u => u.order == null)) this.cmd({ c: "move", ids: units.filter(u => u.order == null).map(u => u.id), x: r.x, y: r.y });
       }
       if (r.phase === "hit") {
         const prey = near.filter(e => g.is_worker(e) && !e.hidden && units.some(u => g.can_engage(u, e)));
         if (prey.length) {
           r.idle_t = null;
-          const t = minBy(prey, e => Math.hypot(e.x - c[0], e.y - c[1]));
+          const t = minBy(prey, e => DM.hypot(e.x - c[0], e.y - c[1]));
           const free = units.filter(u => { const o = u.order, tg = o && o.t === "attack" ? g.ents.get(o.id) : null; return !(tg && !tg.dead && g.is_worker(tg)); });
           if (free.length) this.cmd({ c: "attack", ids: free.map(u => u.id), tid: t.id });
         } else {
@@ -10355,6 +12823,7 @@ class AI {
       }
       return;
     }
+    if (this.pressure && this.pressure_think(army, now, rx, ry)) return;
     if (now < (this.next_raid ?? TICKS(270)) || this.mode === "defend" || this._pressed) return;
     this.next_raid = now + TICKS(20);
     // (fast units, and Veilblades: unseen, they need no speed. With ten supply of other army at home, not fourteen:
@@ -10365,30 +12834,88 @@ class AI {
     let pool = sum(air, u => u.data.supply) >= 4 ? air : gnd;
     const squad = [];
     let sup = 0;
-    for (const u of sortedBy(pool, u => Math.hypot(u.x - rx, u.y - ry))) {
+    for (const u of sortedBy(pool, u => DM.hypot(u.x - rx, u.y - ry))) {
       if (sup >= 8) break;
       squad.push(u); sup += u.data.supply;
     }
-    if (sup < 4 || sum(army, u => (u.data.dmg ?? 0) > 0 ? u.data.supply : 0) - sup < 10) return;
+    // (and with at least as much army at home as the enemy's we saw lately: raids out of a thin army fed the enemy
+    // free kills, and hard Automatons won 15 of 23 against normal ones with raids off, 12 of 23 with them)
+    const rest = sum(army, u => (u.data.dmg ?? 0) > 0 ? u.data.supply : 0) - sup;
+    if (sup < 4 || rest < Math.max(10, this.enemy_army(90).sup)) return;
     // where: an enemy town hall with no defences by it and no soldiers seen near it for a minute; the one furthest
     // from where their army was last seen
     const lim = now - TICKS(60);
     const seen = [...this.seen.values()].filter(s0 => s0.t >= lim && UNITS[s0.kind] && (UNITS[s0.kind].dmg ?? 0) > 0 && !(UNITS[s0.kind].tags ?? []).includes("worker"));
     const defs = [...this.known.values()].filter(k => k.def);
     const halls = [...this.known.values()].filter(k => k.th && this.hostile(k.owner)
-      && !defs.some(d => Math.hypot(d.x - k.x, d.y - k.y) < 10 * T) && !seen.some(s0 => Math.hypot(s0.x - k.x, s0.y - k.y) < 14 * T));
+      && !defs.some(d => DM.hypot(d.x - k.x, d.y - k.y) < 10 * T) && !seen.some(s0 => DM.hypot(s0.x - k.x, s0.y - k.y) < 14 * T));
     if (!halls.length) return;
     const ec = seen.length ? [sum(seen, s0 => s0.x) / seen.length, sum(seen, s0 => s0.y) / seen.length] : null;
-    const tgt = ec ? maxBy(halls, k => Math.hypot(k.x - ec[0], k.y - ec[1])) : random.choice(halls);
+    const tgt = ec ? maxBy(halls, k => DM.hypot(k.x - ec[0], k.y - ec[1])) : this.g.rng.choice(halls);
     // onto its mining line: half-way between the hall and the middle of the resources round it
     let tx = tgt.x, ty = tgt.y, n = 0, sx = 0, sy = 0;
-    for (const e of g.ents.values()) if (e.is_res && Math.hypot(e.x - tgt.x, e.y - tgt.y) < 12 * T) { sx += e.x; sy += e.y; n += 1; }
+    for (const e of g.ents.values()) if (e.is_res && DM.hypot(e.x - tgt.x, e.y - tgt.y) < 12 * T) { sx += e.x; sy += e.y; n += 1; }
     if (n) { tx = (tgt.x + sx / n) / 2; ty = (tgt.y + sy / n) / 2; }
     if (!squad[0].air) { const [fx, fy] = g.nearest_free(Math.floor(tx / T), Math.floor(ty / T)); tx = (fx + 0.5) * T; ty = (fy + 0.5) * T; }
     this.raid = { ids: squad.map(u => u.id), x: tx, y: ty, phase: "go", t0: now, sup0: sup };
     for (const u of squad) this.role.set(u.id, { r: "raid", t: now });
     this.cmd({ c: "move", ids: this.raid.ids, x: tx, y: ty });
     this.stat.raids = (this.stat.raids ?? 0) + 1;
+  }
+
+  // Where an opening raid goes: the mining line of an enemy hall with no defences by it, the one furthest from where
+  // their army was last seen
+  raid_site(now) {
+    const g = this.g, lim = now - TICKS(60);
+    const seen = [...this.seen.values()].filter(s0 => s0.t >= lim && UNITS[s0.kind] && (UNITS[s0.kind].dmg ?? 0) > 0 && !(UNITS[s0.kind].tags ?? []).includes("worker"));
+    const defs = [...this.known.values()].filter(k => k.def);
+    const halls = [...this.known.values()].filter(k => k.th && this.hostile(k.owner) && !defs.some(d => DM.hypot(d.x - k.x, d.y - k.y) < 10 * T));
+    if (!halls.length) {
+      // (no enemy hall found yet, as on a generated map with many starts: the party goes to look at the nearest
+      // start no scout has seen, and hits what it finds there)
+      if ([...this.known.values()].some(k => k.th && this.hostile(k.owner))) return null;
+      const home = this.halls()[0], st = home && minBy((this.starts || []).filter(s0 => !s0.seen), s0 => DM.hypot(s0.x - home.x, s0.y - home.y));
+      if (!st) return null;
+      const [fx, fy] = g.nearest_free(Math.floor(st.x / T), Math.floor(st.y / T));
+      return [(fx + 0.5) * T, (fy + 0.5) * T];
+    }
+    const ec = seen.length ? [sum(seen, s0 => s0.x) / seen.length, sum(seen, s0 => s0.y) / seen.length] : null;
+    const tgt = ec ? maxBy(halls, k => DM.hypot(k.x - ec[0], k.y - ec[1])) : halls[0];
+    let tx = tgt.x, ty = tgt.y, n = 0, sx = 0, sy = 0;
+    for (const e of g.ents.values()) if (e.is_res && DM.hypot(e.x - tgt.x, e.y - tgt.y) < 12 * T) { sx += e.x; sy += e.y; n += 1; }
+    if (n) { tx = (tgt.x + sx / n) / 2; ty = (tgt.y + sy / n) / 2; }
+    const [fx, fy] = g.nearest_free(Math.floor(tx / T), Math.floor(ty / T));
+    return [(fx + 0.5) * T, (fy + 0.5) * T];
+  }
+
+  // The pressure opening (hard Automatons, half their games; see tac_init): from 3:00 to 7:00 the first soldiers
+  // out, four to six supply of whatever is made, go for the enemy's mining line, as a player keeps an opponent busy
+  // while their own second base gets going. Only while the enemy army we saw lately is no bigger than the party, and
+  // back when soldiers turn up (the raid logic above). A raid that paid goes again within half a minute; one turned
+  // back by soldiers ends the pressure for this game. Returns true when it started a raid.
+  pressure_think(army, now, rx, ry) {
+    const g = this.g;
+    if (now >= TICKS(420)) { this.pressure = false; return false; }
+    if (now < TICKS(180) || now < (this.next_raid ?? 0) || this.mode === "defend" || this._pressed) return false;
+    this.next_raid = now + TICKS(5);
+    const able = army.filter(u => !this.role.has(u.id) && !u.inside && !u.air && (u.data.dmg ?? 0) > 0 && (u.data.speed ?? 0) >= 2.5
+                                  && (u.data.targets ?? "both") !== "air" && u.hp > u.maxhp * 0.7 && !(u.data.dmg < 3));
+    const squad = [];
+    let sup = 0;
+    for (const u of sortedBy(able, u => DM.hypot(u.x - rx, u.y - ry))) {
+      if (sup >= 6) break;
+      squad.push(u); sup += u.data.supply;
+    }
+    if (sup < 4 || this.enemy_army(90).sup > sup) return false;
+    const site = this.raid_site(now);
+    if (!site) return false;
+    const pl = g.players[this.pidx];
+    this.raid = { ids: squad.map(u => u.id), x: site[0], y: site[1], phase: "go", t0: now, sup0: sup, early: true, k0: pl.killed, l0: pl.lost };
+    for (const u of squad) this.role.set(u.id, { r: "raid", t: now });
+    this.cmd({ c: "move", ids: this.raid.ids, x: site[0], y: site[1] });
+    this.stat.raids = (this.stat.raids ?? 0) + 1;
+    this.stat.pressure = (this.stat.pressure ?? 0) + 1;
+    return true;
   }
 
   // Dropship raids (Concord plans with "drops"): one Dropship takes eight supply of Riflemen and Flame Troopers
@@ -10408,9 +12935,9 @@ class AI {
         D.hunt = null;
       } else {
         const c = this.centroid(party);
-        const prey = this.foes.filter(e => g.is_worker(e) && !e.hidden && Math.hypot(e.x - c[0], e.y - c[1]) < 12 * T);
+        const prey = this.foes.filter(e => g.is_worker(e) && !e.hidden && DM.hypot(e.x - c[0], e.y - c[1]) < 12 * T);
         if (prey.length && party.some(u => u.order == null || u.order.t !== "attack")) {
-          const t = minBy(prey, e => Math.hypot(e.x - c[0], e.y - c[1]));
+          const t = minBy(prey, e => DM.hypot(e.x - c[0], e.y - c[1]));
           this.cmd({ c: "attack", ids: party.map(u => u.id), tid: t.id });
         } else if (!prey.length && party.some(u => u.order == null)) this.cmd({ c: "amove", ids: party.map(u => u.id), x: D.x, y: D.y });
       }
@@ -10434,7 +12961,7 @@ class AI {
       let have = sum(D.cargo, id => g.ents.get(id).data.supply);
       const cap = ship.data.capacity ?? 8;
       for (const u of sortedBy(army.filter(u => ["rifleman", "flamer"].includes(u.kind) && !this.role.has(u.id) && !u.inside && u.target == null
-                                                  && u.hp > u.maxhp * 0.8 && Math.hypot(u.x - rx, u.y - ry) < 16 * T), u => Math.hypot(u.x - ship.x, u.y - ship.y))) {
+                                                  && u.hp > u.maxhp * 0.8 && DM.hypot(u.x - rx, u.y - ry) < 16 * T), u => DM.hypot(u.x - ship.x, u.y - ship.y))) {
         if (have + u.data.supply > cap) continue;
         D.cargo.push(u.id); this.role.set(u.id, { r: "drop", t: now }); have += u.data.supply;
       }
@@ -10448,16 +12975,16 @@ class AI {
       const lim = now - TICKS(60);
       const seen = [...this.seen.values()].filter(s0 => s0.t >= lim && UNITS[s0.kind] && (UNITS[s0.kind].dmg ?? 0) > 0 && !(UNITS[s0.kind].tags ?? []).includes("worker"));
       const defs = [...this.known.values()].filter(k => k.def);
-      const halls = [...this.known.values()].filter(k => k.th && this.hostile(k.owner) && !defs.some(d => Math.hypot(d.x - k.x, d.y - k.y) < 9 * T)
-                                                      && !seen.some(s0 => Math.hypot(s0.x - k.x, s0.y - k.y) < 12 * T));
+      const halls = [...this.known.values()].filter(k => k.th && this.hostile(k.owner) && !defs.some(d => DM.hypot(d.x - k.x, d.y - k.y) < 9 * T)
+                                                      && !seen.some(s0 => DM.hypot(s0.x - k.x, s0.y - k.y) < 12 * T));
       if (!halls.length) return;
       const ec = seen.length ? this.centroid(seen) : [rx, ry];
-      const tg = maxBy(halls, k => Math.hypot(k.x - ec[0], k.y - ec[1]));
+      const tg = maxBy(halls, k => DM.hypot(k.x - ec[0], k.y - ec[1]));
       let n = 0, sx = 0, sy = 0;
-      for (const e of g.ents.values()) if (e.is_res && Math.hypot(e.x - tg.x, e.y - tg.y) < 12 * T) { sx += e.x; sy += e.y; n += 1; }
+      for (const e of g.ents.values()) if (e.is_res && DM.hypot(e.x - tg.x, e.y - tg.y) < 12 * T) { sx += e.x; sy += e.y; n += 1; }
       const [tx, ty] = n ? [(tg.x + sx / n) / 2, (tg.y + sy / n) / 2] : [tg.x, tg.y];
       // (round the side: a waypoint off the straight line, so it doesn't fly over their army)
-      const dx = tx - rx, dy = ty - ry, L = Math.hypot(dx, dy) || 1, side = D.n % 2 ? 1 : -1;
+      const dx = tx - rx, dy = ty - ry, L = DM.hypot(dx, dy) || 1, side = D.n % 2 ? 1 : -1;
       const wx = Math.max(T, Math.min((W - 1) * T, rx + dx * 0.5 - dy / L * side * L * 0.35));
       const wy = Math.max(T, Math.min((H - 1) * T, ry + dy * 0.5 + dx / L * side * L * 0.35));
       this.cmd({ c: "move", ids: [ship.id], x: wx, y: wy });
@@ -10470,7 +12997,7 @@ class AI {
     if (D.phase === "fly" || D.phase === "home") {
       // (Afterburners when it is being shot at: out of the guns' reach the sooner)
       if (ship.boost_t <= 0 && ship.abil_cd <= 0 && ship.data.boost && ship.hp < ship.maxhp * 0.9 && ship.last_by != null && this.hostile(ship.last_by)
-          && this.foes.some(e => g.can_engage(e, ship) && Math.hypot(e.x - ship.x, e.y - ship.y) < g.stat_range(e) + 2 * T)) this.cmd({ c: "boost", ids: [ship.id] });
+          && this.foes.some(e => g.can_engage(e, ship) && DM.hypot(e.x - ship.x, e.y - ship.y) < g.stat_range(e) + 2 * T)) this.cmd({ c: "boost", ids: [ship.id] });
     }
     if (D.phase === "fly") {
       if (!ship.cargo.length) {
@@ -10514,11 +13041,11 @@ class AI {
     let lead = null, best = -1;
     for (const u of list) {
       let sc = 0;
-      for (const v of list) if (Math.abs(v.x - u.x) < R && Math.abs(v.y - u.y) < R && Math.hypot(v.x - u.x, v.y - u.y) < R) sc += v.data.supply ?? 1;
-      if (prev && Math.hypot(u.x - prev[0], u.y - prev[1]) < R) sc *= 1.2;
+      for (const v of list) if (Math.abs(v.x - u.x) < R && Math.abs(v.y - u.y) < R && DM.hypot(v.x - u.x, v.y - u.y) < R) sc += v.data.supply ?? 1;
+      if (prev && DM.hypot(u.x - prev[0], u.y - prev[1]) < R) sc *= 1.2;
       if (sc > best) { best = sc; lead = u; }
     }
-    return this.centroid(list.filter(v => Math.hypot(v.x - lead.x, v.y - lead.y) < 16 * T));
+    return this.centroid(list.filter(v => DM.hypot(v.x - lead.x, v.y - lead.y) < 16 * T));
   }
 
   // ---------------------------------------------------------------------------------------- micro (the one fight)
@@ -10553,8 +13080,8 @@ class AI {
     if (!inc.length) { this.fight = null; return; }
     const [fx, fy] = this.centroid(inc);
     this.fight = { x: fx, y: fy };
-    const near = army.filter(u => !u.inside && Math.hypot(u.x - fx, u.y - fy) < 14 * T);
-    const foes = this.foes.filter(e => Math.hypot(e.x - fx, e.y - fy) < 16 * T);
+    const near = army.filter(u => !u.inside && DM.hypot(u.x - fx, u.y - fy) < 14 * T);
+    const foes = this.foes.filter(e => DM.hypot(e.x - fx, e.y - fy) < 16 * T);
     if (!foes.length) return;
     // in order of importance: spells and abilities, saving the wounded, focus fire, kiting
     this.casts(near, foes, home);
@@ -10588,11 +13115,11 @@ class AI {
     // (Engineers patch machines there, and the Court heals on its Bloom)
     const g = this.g, tags = u.data.tags ?? [];
     const ec = this.centroid(foes);
-    const away = (x, y) => Math.hypot(x - ec[0], y - ec[1]) > Math.hypot(u.x - ec[0], u.y - ec[1]) + 1.5 * T;
+    const away = (x, y) => DM.hypot(x - ec[0], y - ec[1]) > DM.hypot(u.x - ec[0], u.y - ec[1]) + 1.5 * T;
     let h = null;
-    if (tags.includes("infantry") && u.data.faction === "concord") h = minBy(near.filter(s => s.kind === "surgeon" && away(s.x, s.y)), s => Math.hypot(s.x - u.x, s.y - u.y));
+    if (tags.includes("infantry") && u.data.faction === "concord") h = minBy(near.filter(s => s.kind === "surgeon" && away(s.x, s.y)), s => DM.hypot(s.x - u.x, s.y - u.y));
     if (!h && u.data.faction === "court" && !u.air) {
-      h = minBy(near.filter(s => s.kind === "oracle" && (s.energy ?? 0) >= 75 && s.abil_cd <= 0 && this.has_up("bloomsong") && away(s.x, s.y)), s => Math.hypot(s.x - u.x, s.y - u.y));
+      h = minBy(near.filter(s => s.kind === "oracle" && (s.energy ?? 0) >= 75 && s.abil_cd <= 0 && this.has_up("bloomsong") && away(s.x, s.y)), s => DM.hypot(s.x - u.x, s.y - u.y));
     }
     if (h) return [h.x, h.y, true];
     // the rally point, unless the fight is there: then deeper, by the town hall
@@ -10651,7 +13178,7 @@ class AI {
       if ((u.data.dmg ?? 0) <= 0 || u.rooted || u.root_tr > 0 || u.data.boss || u.data.minRange || this.role.has(u.id)) continue;
       if (u.order && ["cast", "snipe", "ground", "move"].includes(u.order.t)) continue;
       const rng = g.stat_range(u);
-      if (rng < 3.5 * T || u.cd < 0.35) continue;
+      if (rng < 3.5 * T || u.cd < 0.35 || u.atk_ph === 1) continue;      // (not in the wind-up of a shot: it would be lost)
       let thr = null, td = 1e18;
       for (const e of foes) {
         if (e.is_bld || !g.can_engage(e, u) || (e.data.dmg ?? 0) <= 0) continue;
@@ -10661,9 +13188,9 @@ class AI {
       }
       if (!thr || td > g.stat_range(thr) + 2.5 * T) continue;
       if (g.stat_speed(u) < g.stat_speed(thr) * 0.8) continue;      // can't get away from it: stand and shoot
-      const a = Math.atan2(u.y - thr.y, u.x - thr.x);
+      const a = DM.atan2(u.y - thr.y, u.x - thr.x);
       for (const da of [0, 0.6, -0.6, 1.2, -1.2]) {
-        const x = u.x + Math.cos(a + da) * 1.7 * T, y = u.y + Math.sin(a + da) * 1.7 * T;
+        const x = u.x + DM.cos(a + da) * 1.7 * T, y = u.y + DM.sin(a + da) * 1.7 * T;
         if (u.air || g.pos_free(x, y)) { moves.push([u, x, y]); break; }
       }
     }
@@ -10679,13 +13206,13 @@ class AI {
     let best = null;
     for (const e of foes) {
       if (e.is_bld || (opts.ground && e.air) || (opts.air === false && e.air)) continue;
-      if (Math.hypot(e.x - cx, e.y - cy) > reach) continue;
+      if (DM.hypot(e.x - cx, e.y - cy) > reach) continue;
       let v = 0, n = 0;
       for (const f of foes) {
         if (f.is_bld || (opts.ground && f.air)) continue;
-        if (Math.hypot(f.x - e.x, f.y - e.y) <= radius) { v += this.value(f) * (f.moved ? 0.6 : 1) * (FOCUS_X[f.kind] ?? 1); n += 1; }
+        if (DM.hypot(f.x - e.x, f.y - e.y) <= radius) { v += this.value(f) * (f.moved ? 0.6 : 1) * (FOCUS_X[f.kind] ?? 1); n += 1; }
       }
-      if (own) for (const m of own) if (!m.air && Math.hypot(m.x - e.x, m.y - e.y) <= radius + 0.5 * T) v -= this.value(m) * 1.5;
+      if (own) for (const m of own) if (!m.air && DM.hypot(m.x - e.x, m.y - e.y) <= radius + 0.5 * T) v -= this.value(m) * 1.5;
       if (!best || v > best[0]) best = [v, e.x, e.y, n];
     }
     return best;
@@ -10705,12 +13232,12 @@ class AI {
       } else if (u.kind === "mortar" && u.cd <= 0 && !(u.order && u.order.t === "ground")) {
         // shell a clump (never one with our own men in it)
         const rng = g.stat_range(u), sr = g.stat_splash(u);
-        const best = this.clump(foes.filter(e => Math.hypot(e.x - u.x, e.y - u.y) > (u.data.minRange ?? 0) * T + T), u.x, u.y, rng, sr, near, { ground: true });
+        const best = this.clump(foes.filter(e => DM.hypot(e.x - u.x, e.y - u.y) > (u.data.minRange ?? 0) * T + T), u.x, u.y, rng, sr, near, { ground: true });
         if (best && best[0] >= 220 && best[3] >= 3 && this.spend()) { this.cmd({ c: "ground", ids: [u.id], x: best[1], y: best[2] }); this.touch([u.id]); this.stat.casts++; }
       } else if (u.kind === "dreadnought" && u.fuse == null && u.hp < u.maxhp * 0.2) {
         const sd = u.data.selfDestruct, r = sd.radius * T;
-        const foe_v = sum(foes.filter(e => !e.is_bld && Math.hypot(e.x - u.x, e.y - u.y) < r), e => this.value(e));
-        const own_v = sum(near.filter(m => m !== u && Math.hypot(m.x - u.x, m.y - u.y) < r), m => this.value(m));
+        const foe_v = sum(foes.filter(e => !e.is_bld && DM.hypot(e.x - u.x, e.y - u.y) < r), e => this.value(e));
+        const own_v = sum(near.filter(m => m !== u && DM.hypot(m.x - u.x, m.y - u.y) < r), m => this.value(m));
         if (foe_v >= 350 && own_v < foe_v * 0.4 && this.spend()) { this.cmd({ c: "selfdestruct", ids: [u.id] }); this.stat.casts++; }
       } else if (u.kind === "sniper" && u.data.camo && this.has_up(u.data.camo.research) && u.camo_cd <= 0 && u.target != null
                  && !this.detector_near(u)) {
@@ -10719,8 +13246,8 @@ class AI {
         // (no automatic mites: 18 a game at 25 coal each did a fifth of their price. Two are assembled for a fight the
         // Aerostat is in, and dropped on ground troops below it)
         if (u.auto) this.cmd({ c: "miteauto", ids: [u.id] });
-        if ((u.mites ?? 0) + (u.mite_q ?? 0) < 2 && p.coal >= 150 && foes.some(e => !e.air && Math.hypot(e.x - u.x, e.y - u.y) < 8 * T)) this.cmd({ c: "mite", ids: [u.id] });
-        if (u.mites >= 2 && foes.some(e => !e.air && Math.hypot(e.x - u.x, e.y - u.y) < 6 * T) && this.spend()) { this.cmd({ c: "drop", ids: [u.id] }); this.stat.casts++; }
+        if ((u.mites ?? 0) + (u.mite_q ?? 0) < 2 && p.coal >= 150 && foes.some(e => !e.air && DM.hypot(e.x - u.x, e.y - u.y) < 8 * T)) this.cmd({ c: "mite", ids: [u.id] });
+        if (u.mites >= 2 && foes.some(e => !e.air && DM.hypot(e.x - u.x, e.y - u.y) < 6 * T) && this.spend()) { this.cmd({ c: "drop", ids: [u.id] }); this.stat.casts++; }
       }
     }
     // Laudanum Tonic for the infantry in the thick of it
@@ -10733,8 +13260,8 @@ class AI {
 
   detector_near(u) {
     // an enemy detector we know of close to u (towers, aerostats, owls)
-    for (const k of this.known.values()) if (k.det && Math.hypot(k.x - u.x, k.y - u.y) < 13 * T) return true;
-    return this.foes.some(e => e.data.detect && Math.hypot(e.x - u.x, e.y - u.y) < 11 * T);
+    for (const k of this.known.values()) if (k.det && DM.hypot(k.x - u.x, k.y - u.y) < 13 * T) return true;
+    return this.foes.some(e => e.data.detect && DM.hypot(e.x - u.x, e.y - u.y) < 11 * T);
   }
 
   // Concord extras on the higher levels: Pressure Mines across the way the enemy comes (researched at the Town Hall
@@ -10765,18 +13292,18 @@ class AI {
     if (this.mode === "defend" || p.coal < 200) return;
     const laid = mine.filter(b => b.kind === "mine");
     if (laid.length >= 8 || engs.some(e => e.order && e.order.t === "build" && e.order.kind === "mine")) return;
-    const foe = minBy([...this.known.values()].filter(k => k.th), k => Math.hypot(k.x - home.x, k.y - home.y)) || this.starts[0];
+    const foe = minBy([...this.known.values()].filter(k => k.th), k => DM.hypot(k.x - home.x, k.y - home.y)) || this.starts[0];
     if (!foe) return;
     // a belt across their way in: 8 to 15 tiles out from the rally point, a little to either side of the path
     const [rx, ry] = this.rally_point(home);
     const path = this.flow_path(rx, ry, foe.x, foe.y, 16, 0);
     if (path.length < 10) return;
     for (let tries = 0; tries < 6; tries++) {
-      const i = path[random.randint(8, path.length - 1)];
-      const tx = pmod(i, W) + random.randint(-2, 2), ty = fdiv(i, W) + random.randint(-2, 2);
+      const i = path[this.g.rng.randint(8, path.length - 1)];
+      const tx = pmod(i, W) + this.g.rng.randint(-2, 2), ty = fdiv(i, W) + this.g.rng.randint(-2, 2);
       if (tx < 1 || ty < 1 || tx >= W - 1 || ty >= H - 1 || no_build(g.terrain[ty * W + tx]) || !g.can_place("mine", tx, ty, me)) continue;
       if (laid.some(b => Math.abs(b.ox - tx) < 2 && Math.abs(b.oy - ty) < 2)) continue;
-      if (this.foes.some(e => Math.hypot(e.x - (tx + 0.5) * T, e.y - (ty + 0.5) * T) < 12 * T)) return;
+      if (this.foes.some(e => DM.hypot(e.x - (tx + 0.5) * T, e.y - (ty + 0.5) * T) < 12 * T)) return;
       if (this.build_on("mine", [tx, ty])) this.stat.mines = (this.stat.mines ?? 0) + 1;
       return;
     }
@@ -10792,21 +13319,21 @@ class AI {
     if (repairing.length >= (this.regroup && this.regroup.home ? 4 : 2) || p.coal < 100) return;
     const halls = this.halls();
     const hurt = mine.filter(e => e.hp < e.maxhp * (e.is_bld ? 0.6 : 0.75) && (e.is_bld ? e.done : (e.data.tags ?? []).includes("mech") && !e.air)
-                                  && halls.some(h => Math.hypot(e.x - h.x, e.y - h.y) < 22 * T)
-                                  && !this.foes.some(f => Math.hypot(f.x - e.x, f.y - e.y) < 12 * T)
+                                  && halls.some(h => DM.hypot(e.x - h.x, e.y - h.y) < 22 * T)
+                                  && !this.foes.some(f => DM.hypot(f.x - e.x, f.y - e.y) < 12 * T)
                                   && !repairing.some(w => w.order.id === e.id));
     if (!hurt.length) return;
     const t = maxBy(hurt, e => this.value(e) * (1 - e.hp / e.maxhp));
-    const w = minBy(workers.filter(w => w.order && w.order.t === "gather" && !w.carry && !this.role.has(w.id)), w => Math.hypot(w.x - t.x, w.y - t.y));
+    const w = minBy(workers.filter(w => w.order && w.order.t === "gather" && !w.carry && !this.role.has(w.id)), w => DM.hypot(w.x - t.x, w.y - t.y));
     if (w) this.cmd({ c: "repair", ids: [w.id], tid: t.id });
   }
 
   summary() {
     const s = this.stat || {};
-    return `${this.level} ${this.strat} acts ${this.acts ?? 0} timing ${this.timing ? this.timing.name + "@" + (s.timing >= 0 ? (s.timing / TICK / 60).toFixed(1) : "-") : "-"}`
+    return `${this.level} ${this.strat} opening ${s.opening ?? this.opening ?? "-"} acts ${this.acts ?? 0} timing ${this.timing ? this.timing.name + "@" + (s.timing >= 0 ? (s.timing / TICK / 60).toFixed(1) : "-") : "-"}`
       + ` scouted ${s.scouted >= 0 ? (s.scouted / TICK / 60).toFixed(1) : "-"} waves ${this.wave} retreats ${s.retreats} relics ${s.relics}`
       + ` kite ${s.kites} focus ${s.focus} pulls ${s.pulls} casts ${s.casts} adapt ${JSON.stringify(s.adapt)}`
-      + ` raids ${s.raids ?? 0} flees ${s.flees ?? 0} unbuilt ${s.unbuilt ?? 0} unstuck ${s.unstuck ?? 0}`
+      + ` raids ${s.raids ?? 0}${this.pressure != null ? ` pressure ${s.pressure ?? 0}/${s.pressure_paid ?? 0}` : ""} flees ${s.flees ?? 0} unbuilt ${s.unbuilt ?? 0} unstuck ${s.unstuck ?? 0}`
       + ` lost/killed ${JSON.stringify(Object.fromEntries(Object.entries(s.lk || {}).map(([k, v]) => [k, v.map(Math.round)])))}`;
   }
 
@@ -10830,11 +13357,21 @@ class AI {
 // guard: when the enemy army it saw (or early on, could expect) outweighs its own, army and a defence come first.
 // flee: workers leave a mining line under attack (1: those being hit, 2: all within reach). harass: it raids
 // unguarded mining lines with a few fast units. mines: the Concord lays Pressure Mines and refits towers with cannon.
-// regroup: an attacking army stops to mend after a costly fight (see regroup_think).
+// regroup: an attacking army stops to mend after a costly fight (see regroup_think). edge: how much stronger than the
+// enemy army it saw lately its own must be before it sets out (as a share of 0.8 for a wave, 0.9 for a timing push;
+// a defender at home has its towers and reinforcements, so a hard Automaton waits for a clear edge).
 const SKILL = {
-  "easy":    { "apm": 0.4, "burst": 1, "fog": false, "scout": false, "adapt": 0,   "kite": false, "focus": false, "wounded": false, "relics": 1, "spires": 0, "timing": false, "retreat": 0,    "guard": false, "flee": 0, "harass": false, "mines": false },
-  "normal":  { "apm": 0.8, "burst": 1, "fog": true,  "scout": true,  "adapt": 0.4, "kite": false, "focus": false, "wounded": true,  "relics": 2, "spires": 0, "timing": true,  "retreat": 0.4,  "guard": false, "flee": 1, "harass": false, "mines": false },
-  "hard":    { "apm": 3.5, "burst": 4, "fog": true,  "scout": true,  "adapt": 1.0, "kite": true,  "focus": true,  "wounded": true,  "relics": 3, "spires": 1, "timing": true,  "retreat": 0.5,  "guard": true,  "flee": 2, "harass": true,  "mines": true, "regroup": true },
+  "easy":    { "apm": 0.4, "burst": 1, "fog": false, "scout": false, "adapt": 0,   "kite": false, "focus": false, "wounded": false, "relics": 1, "spires": 0, "timing": false, "retreat": 0,    "guard": false, "flee": 0, "harass": false, "mines": false,
+               // (attention that comes and goes, late housing, research from 12:00: see AI.lapsed)
+               "lapse": [15, 35, 30, 55], "house_late": 1, "research_at": 720,
+               // (seconds of losses to unseen cloaked raiders before it answers them: AI.detection, worker_safety)
+               "ghost_wait": 8,
+               // (seconds under fire from guns out of reach before the army answers them: AI.outranged)
+               "shell_react": 3 },
+  "normal":  { "apm": 0.8, "burst": 1, "fog": true,  "scout": true,  "adapt": 0.2, "kite": false, "focus": false, "wounded": true,  "relics": 2, "spires": 0, "timing": true,  "retreat": 0.55,  "guard": false, "flee": 1, "harass": false, "mines": false,
+               // (unhurried: its attention lapses now and then, briefly, and its housing comes a little late)
+               "lapse": [35, 70, 10, 25], "house_late": 2, "shell_react": 2 },
+  "hard":    { "apm": 3.5, "burst": 4, "fog": true,  "scout": true,  "adapt": 1.0, "kite": true,  "focus": true,  "wounded": true,  "relics": 3, "spires": 1, "timing": true,  "retreat": 0.65, "guard": true,  "flee": 2, "harass": true,  "mines": true, "regroup": true, "edge": 1.35, "shell_react": 1 },
 };
 SKILL["cheater"] = SKILL["hard"];
 
@@ -10848,8 +13385,8 @@ const TIMINGS = {
             { name: "boilers", research: "mechWeapons", sup: 28, by: 600 }],
   "air":   [{ name: "gyros", units: { gyro: 6 }, sup: 20, by: 540 }, { name: "dreadnought", units: { dreadnought: 1 }, sup: 30, by: 720 }],
   "rush":  [{ name: "rush", sup: 8, by: 240 }, { name: "rush+", sup: 12, by: 300 }],
-  "fey":   [{ name: "hunters", research: "patientHunter", sup: 22, by: 540 }, { name: "spears", units: { sentinel: 8 }, sup: 24, by: 520 },
-            { name: "storm", units: { stormcaller: 2 }, sup: 26, by: 600 }],
+  "fey":   [{ name: "hunters", research: "patientHunter", sup: 22, by: 540 }, { name: "spears", units: { sentinel: 6 }, sup: 24, by: 520 },
+            { name: "storm", units: { stormcaller: 1 }, sup: 26, by: 600 }],
   "beast": [{ name: "charge", research: "boarCharge", sup: 18, by: 420 }, { name: "wolves", units: { wolf: 12 }, sup: 16, by: 330 },
             { name: "spitters", units: { spitter: 5 }, sup: 24, by: 540 }],
   "mixed": [{ name: "charge", research: "boarCharge", sup: 22, by: 480 }, { name: "fey+1", research: "feyWeapons", sup: 26, by: 560 }],
@@ -10872,6 +13409,20 @@ const FOCUS_X = { "stormcaller": 2.2, "thornweaver": 2, "oracle": 1.8, "surgeon"
 // balance changes): log of (a's damage a second on b x a's health) over (b's on a x b's health), each per cost^1.5.
 // Positive: a wins. Only units with a weapon (or Call Lightning) are rated.
 let _CTR = null;
+// Fights with an aircraft on one side, as measured rather than estimated (node dev/duel.js . matrix --ups 1: equal
+// cost, the share of its army's value the winner kept; + = the row's aircraft wins). The estimate below missed what
+// decides these fights (a Dreadnought's armour and splash, the turn of its bow cannon, a Roc's dive): it had the
+// Gyrocopter even with the Dreadnought and the Bog Spitter losing to it, where both win, and no Concord unit at all as
+// an answer, so no Aerodrome was ever built against them. (The Walker against the Dreadnought, which the roles table
+// in AGENTS.md has the Walker winning, is under review by the owner; this is what the units do now.) Rerun the
+// matrix and update these rows when the balance of an aircraft or an anti-air unit changes.
+const CTR_AIR = {
+  "gyro": { rifleman: -.65, flamer: 1.00, rocketeer: -.33, sniper: .62, spider: 1.00, walker: -.76, ironclad: 1.00, mortar: 1.00, dreadnought: .68, archer: -.80, sentinel: 1.00, veilblade: 1.00, stormcaller: 1.00, glimmerwing: 1.00, wolf: 1.00, boar: 1.00, spitter: -.82, swarm: 1.00, roc: -.56, behemoth: 1.00, thornweaver: -.21 },
+  "dreadnought": { rifleman: .72, flamer: 1.00, rocketeer: .39, sniper: .33, spider: 1.00, walker: .37, ironclad: 1.00, mortar: 1.00, archer: .71, sentinel: 1.00, veilblade: 1.00, stormcaller: 1.00, glimmerwing: 1.00, wolf: 1.00, boar: 1.00, spitter: -.14, swarm: 1.00, roc: -.78, behemoth: 1.00, thornweaver: .89 },
+  "glimmerwing": { rifleman: -.59, flamer: 1.00, rocketeer: -.61, sniper: -.41, spider: 1.00, walker: -.85, ironclad: 1.00, mortar: 1.00, archer: -.75, sentinel: 1.00, veilblade: 1.00, stormcaller: 1.00, wolf: 1.00, boar: 1.00, spitter: -.78, swarm: .00, roc: -1.00, behemoth: 1.00, thornweaver: -.06 },
+  "swarm": { rifleman: -.59, flamer: 1.00, rocketeer: .37, sniper: .75, spider: 1.00, walker: -.44, ironclad: 1.00, mortar: 1.00, archer: -.66, sentinel: 1.00, veilblade: 1.00, stormcaller: 1.00, wolf: 1.00, boar: 1.00, spitter: -.61, roc: -1.00, behemoth: 1.00, thornweaver: .26 },
+  "roc": { rifleman: -.73, flamer: 1.00, rocketeer: -.58, sniper: -.52, spider: 1.00, walker: -.88, ironclad: 1.00, mortar: 1.00, archer: -.85, sentinel: 1.00, veilblade: 1.00, stormcaller: 1.00, wolf: 1.00, boar: 1.00, spitter: -.93, behemoth: 1.00, thornweaver: -.28 },
+};
 function _shot(a, b) {
   // a's best damage a second against b (unit data), after armour, piercing, bonuses and splash
   const air = (b.tags ?? []).includes("air");
@@ -10885,7 +13436,7 @@ function _shot(a, b) {
   for (const [w, f] of ws) {
     let dmg = w.dmg;
     const bonus = w.bonus ?? a.bonus ?? {};
-    for (const t of (b.tags ?? [])) dmg += bonus[t] ?? 0;
+    if (!(a.noBossBonus && b.boss)) for (const t of (b.tags ?? [])) dmg += bonus[t] ?? 0;
     const ap = w.ap ?? a.ap ?? "none";
     const arm = ap === "full" ? 0 : (ap === "light" ? (b.armor ?? 0) / 2 : (b.armor ?? 0));
     let dps = Math.max(0.5, dmg / (1 + ARMOR_PCT * Math.max(0, arm))) / (w.cd ?? a.cd ?? 1);     // as armor_mult
@@ -10900,10 +13451,13 @@ function counter_table() {
   const rated = Object.keys(UNITS).filter(k => !UNITS[k].boss && k !== "mite" && !(UNITS[k].tags ?? []).includes("worker")
                                               && ((UNITS[k].dmg ?? 0) > 0 || UNITS[k].lightning));
   const cost = (d) => Math.max(25, (d.cost[0] + d.cost[1]) / (d.pack ?? 1));
+  // (the bosses are rated as targets too, so that a Landship or a Dragon seen is answered with what hurts it: left
+  // out, an Automaton went on making the Riflemen and Archers a Landship's armour turns)
+  const bosses = Object.keys(UNITS).filter(k => UNITS[k].boss && (UNITS[k].dmg ?? 0) > 0 && UNITS[k].faction !== "syndicate");
   for (const a of rated) {
     const A = UNITS[a];
     _CTR[a] = {};
-    for (const b of rated) {
+    for (const b of rated.concat(bosses)) {
       const B = UNITS[b];
       const ab = _shot(A, B), ba = _shot(B, A);
       let s;
@@ -10913,11 +13467,15 @@ function counter_table() {
       else {
         // reach: the longer-ranged side gets shots in while the other closes (and melee crowds can't all strike)
         const rf = Math.min(1.7, Math.max(0.6, 1 + 0.1 * ((A.range ?? 0) - (B.range ?? 0))));
-        s = Math.log(ab * A.hp * rf / Math.pow(cost(A), 1.5)) - Math.log(ba * B.hp / Math.pow(cost(B), 1.5));
+        s = DM.log(ab * A.hp * rf / DM.pow(cost(A), 1.5)) - DM.log(ba * B.hp / DM.pow(cost(B), 1.5));
         s = Math.max(-2.5, Math.min(2.5, s));
       }
       _CTR[a][b] = s;
     }
+  }
+  for (const a in CTR_AIR) for (const b in CTR_AIR[a]) {
+    if (!_CTR[a] || !_CTR[b]) continue;
+    _CTR[a][b] = 2.5 * CTR_AIR[a][b]; _CTR[b][a] = -2.5 * CTR_AIR[a][b];
   }
   return _CTR;
 }
@@ -10933,6 +13491,13 @@ function TICKS(seconds) {
 class CourtAI extends AI {
   static PLANS = COURT_PLANS;
 
+  // The Court sets out only on a clearer edge than its estimate asks for. Its waves met the Concord's longer guns
+  // (Riflemen 5, Rocketeers 6.5, Marksmen 11 against the Archer's 4.75), towers and Surgeons at home: in 56 Court waves
+  // of hard games, Court timing pushes sent at 0.9-1.2 times the true enemy army killed 0.44 of what they lost, and
+  // "edge" waves at 1.2-1.8 times 0.91, where the Concord's at the same odds killed 1.3-1.8 times their losses; the
+  // Court's army then sat a war behind. (Not a co-op ally: the missions are tuned as they are.)
+  wary() { return this.co_me == null ? 1.3 : 1; }
+
   think() {
     const g = this.g, me = this.pidx;
     const p = g.players[me];
@@ -10941,6 +13506,7 @@ class CourtAI extends AI {
     }
     const mine = [];
     for (const e of g.ents.values()) if (e.owner === me) mine.push(e);
+    if (this.concede_think(mine)) return;
     const groves = mine.filter(e => e.kind === "heartgrove");
     if (!groves.length) {
       this.no_hall(mine);
@@ -10953,6 +13519,7 @@ class CourtAI extends AI {
     this.intel(mine);
     this.scout_think(army, sprigs, home);
     this._pressed = this.pressed(mine, army);
+    const short = this._lag = this.army_short(army, sprigs.length);
     const counts = this.counts = {};
     for (const e of mine) {
       if (e.is_bld) {
@@ -10966,7 +13533,7 @@ class CourtAI extends AI {
       }
     }
     // Aetherium first: 3 Sprigs on each vent near a grove; coal (the tech resource) gets a share once tech starts
-    const vents = g.vents.filter(v => v.amount > 0 && groves.some(gr => gr.done && Math.hypot(v.x - gr.x, v.y - gr.y) < 12 * T));
+    const vents = g.vents.filter(v => v.amount > 0 && groves.some(gr => gr.done && DM.hypot(v.x - gr.x, v.y - gr.y) < 12 * T));
     const on = new Map();
     for (const v of vents) on.set(v.id, 0);
     for (const e of sprigs) {
@@ -10979,6 +13546,15 @@ class CourtAI extends AI {
     if (p.coal > 250) {
       coal_want = p.coal > 500 ? 0 : Math.min(coal_want, 1);
     }
+    // (cloaked raiders about and no coal for a Quillspire: a couple of Sprigs dig some. A small easy Court had no coal
+    // miner at all, so it never put one up and Veilblades took every Sprig it had)
+    const gh = p.ghost;
+    const det_coal = (this._det_need || (gh && g.tick - gh[2] < TICKS(60))) && p.coal < BLDS.watcher.cost[0] + 25;
+    if (det_coal) coal_want = Math.max(coal_want, 2);
+    // (and from 4:00 always two: an easy Court that stayed under 16 supply had no coal at all, so it could train next to
+    // nothing and sat at 7:00 on 4,000 Aetherium with two soldiers)
+    const coal_low = g.tick > TICKS(240) && p.coal < 300;
+    if (coal_low) coal_want = Math.max(coal_want, 2 * Math.max(1, count(groves, gr => gr.done && g.tick > TICKS(480))));
     if (coal_want && !g.coal_dropoff_ok(me)) {
       // coal needs Coal Roots on a Heart Grove first
       const gr = first(groves, gr => gr.done && !gr.queue.some(q => q.addon));
@@ -10993,7 +13569,9 @@ class CourtAI extends AI {
         }
         // (spare Sprigs, kept for the next building, dig coal meanwhile instead of standing about)
         const spare = need == null && coal_miners.length >= coal_want && p.coal < 400 && g.coal_dropoff_ok(me);
-        const tgt = need || (coal_miners.length < coal_want || spare ? g.nearest_res(e.x, e.y, "coal", 30 * T) : null);
+        let tgt = need || (coal_miners.length < coal_want || spare ? g.nearest_res(e.x, e.y, "coal", 30 * T) : null);
+        // (every grove's vents drunk dry: a vent further off, see far_res)
+        if (!tgt && !vents.length) tgt = this.far_res(e, "vent");
         if (tgt) {
           this.cmd({c: "gather", ids: [e.id], tid: tgt.id});
           if (need) {
@@ -11004,6 +13582,18 @@ class CourtAI extends AI {
         }
       }
     }
+    // (and when they are wanted for that, they come off the vents: only idle Sprigs were ever sent to coal)
+    if ((det_coal || coal_low) && g.coal_dropoff_ok(me)) {
+      for (const e of sprigs) {
+        if (coal_miners.length >= coal_want) break;
+        if (this.role.has(e.id) || !(truthy(e.order) && e.order.t === "gather" && on.has(e.gres))) continue;
+        const tgt = g.nearest_res(e.x, e.y, "coal", 30 * T);
+        if (!tgt) break;
+        on.set(e.gres, on.get(e.gres) - 1);
+        this.cmd({c: "gather", ids: [e.id], tid: tgt.id});
+        coal_miners.push(e);
+      }
+    }
     for (const v of vents) {
       while (on.get(v.id) < 3 && coal_miners.length > coal_want) {
         const w = coal_miners.pop();
@@ -11011,7 +13601,12 @@ class CourtAI extends AI {
         on.set(v.id, on.get(v.id) + 1);
       }
     }
-    const want = Math.min(vents.length * 3 + coal_want + 3, 44);
+    // (an easy Court being cut down by killers it cannot see hatches no Sprigs into them meanwhile: it lost more Sprigs
+    // in a Veilblade raid than it had when the raid began)
+    // (until a finished detector sees where they were dying: then the line is safe to fill again)
+    const unseen = this.level === "easy" && gh && g.tick - gh[2] < TICKS(20)
+                   && !mine.some(b => b.is_bld && b.done && b.data.detect && DM.hypot(b.x - gh[0], b.y - gh[1]) < (b.data.detect - 1) * T);
+    const want = unseen ? 0 : Math.min(vents.length * 3 + coal_want + 3, this.cfg["sprigs"] ?? 44, this.open_cap(), short ? Math.max(14, sprigs.length) : 1e9);
     for (const gr of groves) {
       if (gr.done && gr.queue.length < this.cfg["queue"] && sprigs.length + sum(groves, x => x.queue.length) < want) {
         if (p.aether >= 50 && p.used < p.cap) {
@@ -11030,8 +13625,11 @@ class CourtAI extends AI {
     // build order (saving up for an expansion comes first once it's due)
     let reserve = [0, 0];
     const behind = this._behind = this.behind(army);
-    if (behind) this.defend_build(mine, home, "thornspitter", counts);
-    const exp_due = this.expand_due(groves) && !behind;
+    // (behind early with aether piling up, as when a rush comes: up to four Thornspitters, and more production below;
+    // a hard Court Automaton met a Normal rush with two Glades and two Thornspitters on 400 aether unspent)
+    const flush = behind && g.tick < TICKS(540) && p.aether > 300;
+    if (behind) this.defend_build(mine, home, "thornspitter", counts, flush ? 4 : 2);
+    const exp_due = this.expand_due(groves) && !behind && !short;
     if (exp_due) {
       reserve = [0, 350];
     }
@@ -11046,7 +13644,7 @@ class CourtAI extends AI {
       planned[kind] = (planned[kind] ?? 0) + 1;
       if ((counts[kind] ?? 0) < planned[kind] && this.due(at, p.used)) {
         const d = BLDS[kind];
-        if (behind && !truthy(d.trains) && kind !== "hollow") break;
+        if ((behind || short) && !truthy(d.trains) && kind !== "hollow" && !(p.coal >= d.cost[0] + 150 && p.aether >= d.cost[1] + 250)) break;
         if (g.reqs_met(me, d.requires ?? null)) {
           const need = [d["cost"][0] + reserve[0], d["cost"][1] + reserve[1]];
           if (teq(reserve, [0, 0])) {
@@ -11059,8 +13657,8 @@ class CourtAI extends AI {
         break;
       }
     }
-    if (this.cfg["extra"] && p.aether > 600 && p.used < 180 && sprigs.length > 14) {
-      const extra = truthy(this.plan["mix"]) && (!this.plan["hatch"].length || random.random() < 0.5) ? "glade" : "hollow";
+    if (this.cfg["extra"] && (flush ? p.aether > 350 && sprigs.length > 10 : p.aether > 600 && sprigs.length > 14) && p.used < 180) {
+      const extra = truthy(this.plan["mix"]) && (!this.plan["hatch"].length || this.g.rng.random() < 0.5) ? "glade" : "hollow";
       if (!any(sprigs, e => truthy(e.order) && e.order.t === "build" && !("bid" in e.order))) {
         this.build(extra, home);
       }
@@ -11110,17 +13708,17 @@ class CourtAI extends AI {
       const opts = hopts;
       let k = this.next_unit.get("hatch");
       if (!opts.some(o => o[0] === k)) {
-        k = random.choices(opts.map(o => o[0]), opts.map(o => o[1]))[0];
+        k = this.g.rng.choices(opts.map(o => o[0]), opts.map(o => o[1]))[0];
         this.next_unit.set("hatch", k);
       }
       let d = UNITS[k];
       if ((this._behind || this._pressed) && (p.coal - reserve[0] < d["cost"][0] || p.aether - reserve[1] < d["cost"][1])) {
         const top = Math.max(...hol.map(b => b.charges));
         const aff = opts.filter(o => UNITS[o[0]].charges <= top && p.coal - reserve[0] >= UNITS[o[0]].cost[0] && p.aether - reserve[1] >= UNITS[o[0]].cost[1]);
-        if (aff.length) { k = random.choices(aff.map(o => o[0]), aff.map(o => o[1]))[0]; d = UNITS[k]; }
+        if (aff.length) { k = this.g.rng.choices(aff.map(o => o[0]), aff.map(o => o[1]))[0]; d = UNITS[k]; }
       }
       if (Math.max(...hol.map(b => b.charges)) >= d["charges"] && p.coal - reserve[0] >= d["cost"][0] && p.aether - reserve[1] >= d["cost"][1]
-          && p.used + d.supply * (d.pack ?? 1) <= p.cap) {
+          && p.used + d.supply * (d.pack ?? 1) <= p.cap && this.army_room() >= d.supply * (d.pack ?? 1)) {
         this.cmd({c: "hatch", ids: hol.map(b => b.id), kind: k});
         this.next_unit.delete("hatch");
       }
@@ -11131,6 +13729,7 @@ class CourtAI extends AI {
         }
       }
     }
+    this.land_answer(mine, army, hol, home, reserve);
     this.riders(army);
     this.build_watch(sprigs);
     this.worker_safety(mine, sprigs, army);
@@ -11138,6 +13737,36 @@ class CourtAI extends AI {
     this.army_control(mine, army, home);
     this.harass_think(army, home);
     this.micro(army, home);                // spells, the wounded, focus fire, kiting: in the one fight it watches
+  }
+
+  land_answer(mine, army, hol, home, reserve) {
+    // The Landship: the Court's arrows and spears barely scratch its plate, and in a mixed army it was the Concord's
+    // hammer from 12:00 on (a quarter of its army's value at 14:00, almost never lost; with it an army beat Court
+    // armies a third bigger than itself). Its answer is the Stinger Swarm, which pierces all armour and which the
+    // Landship's two guns cannot shoot down fast enough. Once a Landship or its Slipway has been seen, a flight of
+    // Swarms is hatched (with a Hollow and the Den first, if this plan has none), and they go for the Landship
+    // whenever it comes near, past whatever screens it.
+    const g = this.g, p = g.players[this.pidx];
+    if (this.level === "easy") return;
+    const ships = this.foes.filter(e => e.kind === "landship" && !e.dead);
+    const n = Math.max(ships.length, count(this.seen.values(), s => s.kind === "landship"));
+    if (!n && !any(this.known.values(), k => k.kind === "slipway")) return;
+    const sw = army.filter(u => u.kind === "swarm");
+    const d = UNITS.swarm, counts = this.counts || {};
+    if (sw.length < 14 * Math.max(1, n) && !this._pressed) {
+      if (!g.reqs_met(this.pidx, d.requires ?? null)) {
+        const k = !counts["hollow"] ? "hollow" : !counts["den"] ? "den" : null;
+        if (k && p.coal >= BLDS[k].cost[0] + reserve[0] && p.aether >= BLDS[k].cost[1] + reserve[1]) this.build(k, home);
+      } else if (hol.length && Math.max(...hol.map(b => b.charges)) >= d.charges && p.coal - reserve[0] >= d.cost[0]
+                 && p.aether - reserve[1] >= d.cost[1] && p.used + d.supply <= p.cap && this.army_room() >= d.supply) {
+        this.cmd({c: "hatch", ids: hol.map(b => b.id), kind: "swarm"});
+      }
+    }
+    for (const s of ships) {
+      const go = sw.filter(u => DM.hypot(u.x - s.x, u.y - s.y) < 16 * T && !this.role.has(u.id)
+                                && !(truthy(u.order) && u.order.t === "attack" && u.order.id === s.id));
+      if (go.length >= 4) this.cmd({c: "attack", ids: go.map(u => u.id), tid: s.id});
+    }
   }
 
   riders(army) {
@@ -11150,15 +13779,39 @@ class CourtAI extends AI {
       if (!hd || b.inside || b.cargo.length >= hd.capacity || b.target != null) continue;
       const coming = count(army, u => u.order && u.order.t === "board" && u.order.id === b.id);
       const pick = sortedBy(army.filter(u => hd.units.includes(u.kind) && !u.inside && !this.role.has(u.id) && u.target == null
-                                             && !(u.order && u.order.t === "board") && Math.hypot(u.x - b.x, u.y - b.y) < 9 * T),
-                            u => Math.hypot(u.x - b.x, u.y - b.y)).slice(0, hd.capacity - b.cargo.length - coming);
+                                             && !(u.order && u.order.t === "board") && DM.hypot(u.x - b.x, u.y - b.y) < 9 * T),
+                            u => DM.hypot(u.x - b.x, u.y - b.y)).slice(0, hd.capacity - b.cargo.length - coming);
       if (pick.length) this.cmd({c: "board", ids: pick.map(u => u.id), tid: b.id});
     }
   }
 
+  // How many of each caster the Court keeps at most (with those in the queues). Casters are support, worth their
+  // price only as a few in an army of fighters: in the battle lab, the real 12:00 and 14:00 armies of 36 hard games
+  // (19-30% of their value in Stormcallers, Oracles, Thornweavers and Owls, the Moonwell training casters for as long
+  // as it had money) lost 1.3-1.4 times what they killed against the Concord's at equal value, with the computer's
+  // own casting, a scripted one or none alike (a Stormcaller's storms and bolts did 0.54 of its price in damage a
+  // fight, an Archer 0.93, a Bog Spitter 1.02). Held to two Stormcallers the armies still lost 1.3 to 1; with one of
+  // each caster, the rest of the value in the army's own fighters, 1.1 (none at all: 1.0).
+  caster_cap(k) {
+    const cap = COURT_CASTER_CAP[k];
+    if (cap == null) return true;
+    const g = this.g;
+    if (!this._ccap || this._ccap.t !== g.tick) {
+      const n = {};
+      for (const e of g.ents.values()) {
+        if (e.owner !== this.pidx) continue;
+        if (e.is_bld) { for (const q of e.queue) if (!q.res && !q.conv && !q.addon && COURT_CASTER_CAP[q.k] != null) n[q.k] = (n[q.k] ?? 0) + 1; }
+        else if (!e.illusion && COURT_CASTER_CAP[e.kind] != null) n[e.kind] = (n[e.kind] ?? 0) + 1;
+      }
+      this._ccap = { t: g.tick, n };
+    }
+    return (this._ccap.n[k] ?? 0) < cap;
+  }
+
   produce_from(b, mix, reserve, home) {
     const g = this.g, p = this.g.players[this.pidx];
-    let opts = mix.filter(([k, w]) => UNITS[k] && g.reqs_met(this.pidx, UNITS[k].requires ?? null) && (b.data.trains ?? []).includes(k));
+    let opts = mix.filter(([k, w]) => UNITS[k] && g.reqs_met(this.pidx, UNITS[k].requires ?? null) && (b.data.trains ?? []).includes(k)
+                                      && this.caster_cap(k));
     // (a caster the plan wants and lacks comes first, even one the counter weights left out of the mix)
     const cast = this.caster_need((b.data.trains ?? []).filter(k => UNITS[k] && g.reqs_met(this.pidx, UNITS[k].requires ?? null)));
     if (cast) {
@@ -11170,16 +13823,17 @@ class CourtAI extends AI {
     }
     let k = this.next_unit.get(b.id);
     if (!opts.some(o => o[0] === k)) {
-      k = random.choices(opts.map(o => o[0]), opts.map(o => o[1]))[0];
+      k = this.g.rng.choices(opts.map(o => o[0]), opts.map(o => o[1]))[0];
       this.next_unit.set(b.id, k);
     }
     let d = UNITS[k];
     if ((this._behind || this._pressed) && (p.coal - reserve[0] < d["cost"][0] || p.aether - reserve[1] < d["cost"][1])) {
       // (outweighed or under attack: whatever can be afforded now instead of saving for the dear one)
       const aff = opts.filter(o => p.coal - reserve[0] >= UNITS[o[0]].cost[0] && p.aether - reserve[1] >= UNITS[o[0]].cost[1]);
-      if (aff.length) { k = random.choices(aff.map(o => o[0]), aff.map(o => o[1]))[0]; d = UNITS[k]; }
+      if (aff.length) { k = this.g.rng.choices(aff.map(o => o[0]), aff.map(o => o[1]))[0]; d = UNITS[k]; }
     }
-    if (p.coal - reserve[0] >= d["cost"][0] && p.aether - reserve[1] >= d["cost"][1] && p.used + (d.supply ?? 0) <= p.cap) {
+    if (p.coal - reserve[0] >= d["cost"][0] && p.aether - reserve[1] >= d["cost"][1] && p.used + (d.supply ?? 0) <= p.cap
+        && this.army_room() >= (d.supply ?? 0)) {
       this.cmd({c: "train", ids: [b.id], kind: k});
       this.next_unit.delete(b.id);
     }
@@ -11213,8 +13867,8 @@ class CourtAI extends AI {
       if (this.tok < 1) return;
       if (u.kind === "oracle" && u.abil_cd <= 0 && !(truthy(u.order) && u.order.t === "cast")) {
         // Healing Bloom under a hurt group, or under a wounded unit we pulled back to it (once researched)
-        const hurt = army.filter(f => !f.air && f.hp < f.maxhp * 0.8 && Math.hypot(f.x - u.x, f.y - u.y) < 7 * T);
-        const pulled = hurt.filter(f => this.role.has(f.id) && Math.hypot(f.x - u.x, f.y - u.y) < 3 * T && this.value(f) >= 150);
+        const hurt = army.filter(f => !f.air && f.hp < f.maxhp * 0.8 && DM.hypot(f.x - u.x, f.y - u.y) < 7 * T);
+        const pulled = hurt.filter(f => this.role.has(f.id) && DM.hypot(f.x - u.x, f.y - u.y) < 3 * T && this.value(f) >= 150);
         if (has_res(u.data.bloomheal) && (hurt.length >= 3 || pulled.length) && (u.energy || 0) >= u.data.bloomheal.energy) {
           const grp = hurt.length >= 3 ? hurt : pulled;
           const cx = sum(grp, f => f.x) / grp.length, cy = sum(grp, f => f.y) / grp.length;
@@ -11224,20 +13878,20 @@ class CourtAI extends AI {
         // Thornwall: a force field of briars (fields.js) that massive units trample, so not with one of those close
         // by; and one field of ours at a time near here is enough
         const tw = u.data.thornwall, twr = (tw.radius ?? 1.6) * T;
-        const walled = g.fields.some(f => f.owner === this.pidx && Math.hypot(f.x - u.x, f.y - u.y) < 10 * T)
-                       || foes.some(e => !e.air && (e.data.massive || e.data.rail) && Math.hypot(e.x - u.x, e.y - u.y) < 10 * T);
+        const walled = g.fields.some(f => f.owner === this.pidx && DM.hypot(f.x - u.x, f.y - u.y) < 10 * T)
+                       || foes.some(e => !e.air && (e.data.massive || e.data.rail) && DM.hypot(e.x - u.x, e.y - u.y) < 10 * T);
         const stops = (e) => !e.air && !e.data.massive && !e.data.rail;
         // across the way behind us when the army falls back: the chasers walk round it (or wait at a choke). Just
         // behind the hindmost of ours near the Oracle, toward the chasers, so it catches none of ours (whoever of
         // theirs it catches is put out on their own side)
         if ((u.energy || 0) >= tw.energy && !walled && this.retreat_t != null && g.tick - this.retreat_t < TICKS(8)) {
-          const ch = foes.filter(e => stops(e) && (e.data.dmg ?? 0) > 0 && Math.hypot(e.x - u.x, e.y - u.y) < 9 * T);
+          const ch = foes.filter(e => stops(e) && (e.data.dmg ?? 0) > 0 && DM.hypot(e.x - u.x, e.y - u.y) < 9 * T);
           if (ch.length >= 2) {
-            const [ex, ey] = this.centroid(ch), d = Math.hypot(ex - u.x, ey - u.y);
+            const [ex, ey] = this.centroid(ch), d = DM.hypot(ex - u.x, ey - u.y);
             const dx = (ex - u.x) / d, dy = (ey - u.y) / d;
             let k = 0;
             for (const f of army) {
-              if (f.air || Math.hypot(f.x - u.x, f.y - u.y) > 6 * T) continue;
+              if (f.air || DM.hypot(f.x - u.x, f.y - u.y) > 6 * T) continue;
               k = Math.max(k, (f.x - u.x) * dx + (f.y - u.y) * dy + f.r + twr + 4);
             }
             if (k > 0 && k < tw.range * T && d - k > twr * 0.5) {
@@ -11248,15 +13902,15 @@ class CourtAI extends AI {
         }
         // on the melee attackers closing on our archers and casters: raised over the leading one, it throws it (and
         // whoever is at its side) back out on its own side, and the rest must go round
-        if ((u.energy || 0) >= tw.energy && !walled && random.random() < 0.5) {
+        if ((u.energy || 0) >= tw.energy && !walled && this.g.rng.random() < 0.5) {
           const soft = army.filter(f => !f.air && ["archer", "oracle", "stormcaller", "thornweaver", "spitter"].includes(f.kind)
-                                        && Math.hypot(f.x - u.x, f.y - u.y) < 8 * T);
+                                        && DM.hypot(f.x - u.x, f.y - u.y) < 8 * T);
           const brutes = foes.filter(e => stops(e) && (e.data.dmg ?? 0) > 0 && (e.data.range ?? 0) <= 1.5 && !g.is_worker(e)
-                                          && Math.hypot(e.x - u.x, e.y - u.y) < 9 * T);
+                                          && DM.hypot(e.x - u.x, e.y - u.y) < 9 * T);
           if (soft.length && brutes.length >= 2) {
-            const m = minBy(brutes, e => Math.min(...soft.map(f => Math.hypot(f.x - e.x, f.y - e.y))));
-            const f = minBy(soft, s => Math.hypot(s.x - m.x, s.y - m.y));
-            const d = Math.hypot(f.x - m.x, f.y - m.y);
+            const m = minBy(brutes, e => Math.min(...soft.map(f => DM.hypot(f.x - e.x, f.y - e.y))));
+            const f = minBy(soft, s => DM.hypot(s.x - m.x, s.y - m.y));
+            const d = DM.hypot(f.x - m.x, f.y - m.y);
             if (d > 1.6 * T && d < 5 * T) {
               // its middle a little on our side of the leading brute, so the brute is put back on its own side
               const k = Math.min(0.5 * d, twr * 0.6);
@@ -11266,25 +13920,25 @@ class CourtAI extends AI {
           }
         }
         // Wisp Mark the nearest enemy now and then, to keep an eye on the enemy army
-        const far = foes.filter(e => Math.hypot(e.x - u.x, e.y - u.y) < 9 * T && !e.mark_t);
-        if (has_res(u.data.wispmark) && far.length && (u.energy || 0) >= u.data.wispmark.energy + 75 && random.random() < 0.1) {
-          const e = minBy(far, f => Math.hypot(f.x - u.x, f.y - u.y));
+        const far = foes.filter(e => DM.hypot(e.x - u.x, e.y - u.y) < 9 * T && !e.mark_t);
+        if (has_res(u.data.wispmark) && far.length && (u.energy || 0) >= u.data.wispmark.energy + 75 && this.g.rng.random() < 0.1) {
+          const e = minBy(far, f => DM.hypot(f.x - u.x, f.y - u.y));
           this.cmd({c: "wispmark", ids: [u.id], x: e.x, y: e.y, tid: e.id});
         }
       } else if (u.kind === "behemoth" && u.abil_cd <= 0 && truthy(u.data.stomp)) {
         // Stomp when a crowd of small enemies swarms it (or when hurt and anything is at its feet)
         const r = u.data.stomp.radius * T;
-        const feet = foes.filter(e => !e.air && Math.hypot(e.x - u.x, e.y - u.y) - e.r <= r);
+        const feet = foes.filter(e => !e.air && DM.hypot(e.x - u.x, e.y - u.y) - e.r <= r);
         const light = count(feet, e => !(e.data.tags ?? []).includes("heavy"));
         if (light >= 3 || (feet.length >= 1 && u.hp < u.maxhp * 0.5)) {
           this.cmd({c: "stomp", ids: [u.id]});
         }
       } else if (truthy(u.data.root)) {
         // units that can take root (if any still can): root when the fight comes to them, uproot when it's gone
-        const close = any(foes, e => Math.hypot(e.x - u.x, e.y - u.y) < 5 * T && !e.air);
+        const close = any(foes, e => DM.hypot(e.x - u.x, e.y - u.y) < 5 * T && !e.air);
         if (close && !u.rooted && (u.target || !this.attacking)) {
           this.cmd({c: "root", ids: [u.id]});
-        } else if (u.rooted && !any(foes, e => Math.hypot(e.x - u.x, e.y - u.y) < 8 * T)) {
+        } else if (u.rooted && !any(foes, e => DM.hypot(e.x - u.x, e.y - u.y) < 8 * T)) {
           this.cmd({c: "root", ids: [u.id]});
         }
       } else if (u.kind === "veilblade" && u.abil_cd <= 0) {
@@ -11292,8 +13946,8 @@ class CourtAI extends AI {
           this.cmd({c: "mirror", ids: [u.id], x: home.x, y: home.y});           // slip away home
         } else if (u.hp > u.maxhp * 0.7) {
           // blink onto a caster or artillery piece behind their line
-          const prey = maxBy(foes.filter(e => !e.air && (FOCUS_X[e.kind] ?? 0) >= 1.5 && Math.hypot(e.x - u.x, e.y - u.y) < u.data.mirror.range * T
-                                              && Math.hypot(e.x - u.x, e.y - u.y) > 3 * T), e => this.value(e) * FOCUS_X[e.kind]);
+          const prey = maxBy(foes.filter(e => !e.air && (FOCUS_X[e.kind] ?? 0) >= 1.5 && DM.hypot(e.x - u.x, e.y - u.y) < u.data.mirror.range * T
+                                              && DM.hypot(e.x - u.x, e.y - u.y) > 3 * T), e => this.value(e) * FOCUS_X[e.kind]);
           if (prey) {
             this.cmd({c: "mirror", ids: [u.id], x: prey.x, y: prey.y});
             this.cmd({c: "attack", ids: [u.id], tid: prey.id, q: true});
@@ -11345,7 +13999,7 @@ class CourtAI extends AI {
     for (const e of this.g.ents.values()) {
       if (e.owner === this.pidx && e.kind === "sprig" && !(truthy(e.order) && ["build", "sacrifice", "capture"].includes(e.order.t))
           && !(this.role && this.role.has(e.id))) {
-        const d = Math.hypot(e.x - near[0], e.y - near[1]) + e.carry * 40;
+        const d = DM.hypot(e.x - near[0], e.y - near[1]) + e.carry * 40;
         if (d < bd) {
           best = e; bd = d;
         }
@@ -11380,7 +14034,7 @@ class CourtAI extends AI {
     if (pend) {
       // once the Sprig's Bloom is down beside the building, grow the Lanternshroom on it
       const b = g.ents.get(pend.bid);
-      const ready = b && g.zones.some(z => z.owner === me && Math.hypot(z.x - b.x, z.y - b.y) < 4 * T);
+      const ready = b && g.zones.some(z => z.owner === me && DM.hypot(z.x - b.x, z.y - b.y) < 4 * T);
       if (!b || b.dead || g.tick - pend.t > TICKS(40)) this.shroom_for = null;
       else if (ready && g.tick - pend.t > TICKS(2) && p.aether >= BLDS.lanternshroom.cost[1]) {
         this.shroom_for = null;
@@ -11401,8 +14055,8 @@ class CourtAI extends AI {
       const last = this.rescued.get(b.id);
       if (last != null && g.tick - last < TICKS(55)) continue;
       const s = minBy(sprigs.filter(sp => !(truthy(sp.order) && ["build", "cast"].includes(sp.order.t)) && !sp.carry
-                                          && Math.hypot(sp.x - b.x, sp.y - b.y) < 30 * T),
-                      sp => Math.hypot(sp.x - b.x, sp.y - b.y));
+                                          && DM.hypot(sp.x - b.x, sp.y - b.y) < 30 * T),
+                      sp => DM.hypot(sp.x - b.x, sp.y - b.y));
       if (!s) return;
       this.rescued.set(b.id, g.tick);
       const [tx, ty] = g.spawn_tile(b, s.x, s.y);
@@ -11418,7 +14072,7 @@ class CourtAI extends AI {
     let best = null;
     for (let ty = b.oy - s - 4; ty <= b.oy + b.h + 4; ty++) {
       for (let tx = b.ox - s - 4; tx <= b.ox + b.w + 4; tx++) {
-        const d = Math.hypot(tx + s / 2 - b.x / T, ty + s / 2 - b.y / T);
+        const d = DM.hypot(tx + s / 2 - b.x / T, ty + s / 2 - b.y / T);
         if ((best && d >= best[0]) || !g.can_place(kind, tx, ty, this.pidx)) continue;
         best = [d, tx, ty];
       }
@@ -11431,6 +14085,10 @@ class CourtAI extends AI {
   find_spot(kind, home) {
     const g = this.g;
     const s = BLDS[kind]["size"];
+    if (BLDS[kind].detect) {
+      const hb = this.line_uncovered(kind), sp = hb && this.line_spot(kind, hb);
+      if (sp) return sp;
+    }
     const res = [];
     for (const e of g.ents.values()) if (e.is_res) res.push(e);
     const done_groves = this.halls().filter(gr => gr.done);
@@ -11440,18 +14098,18 @@ class CourtAI extends AI {
     let sealed = 0;
     for (let r = 3; r < 15; r++) {
       for (let _ = 0; _ < 28; _++) {
-        const gr = random.choice(groves);
+        const gr = this.g.rng.choice(groves);
         const hx = gr.x / T, hy = gr.y / T;
         let a;
-        if (towards && ch && Math.hypot(ch[0] - gr.x, ch[1] - gr.y) < 16 * T) {
+        if (towards && ch && DM.hypot(ch[0] - gr.x, ch[1] - gr.y) < 16 * T) {
           // defences toward the choke we guard (as far as our Bloom reaches)
-          a = Math.atan2(ch[1] - gr.y, ch[0] - gr.x) + random.uniform(-0.5, 0.5);
+          a = DM.atan2(ch[1] - gr.y, ch[0] - gr.x) + this.g.rng.uniform(-0.5, 0.5);
         } else if (towards) {          // defences go out toward the middle of the map
-          a = Math.atan2(H / 2 - hy, W / 2 - hx) + random.uniform(-0.8, 0.8);
+          a = DM.atan2(H / 2 - hy, W / 2 - hx) + this.g.rng.uniform(-0.8, 0.8);
         } else {
-          a = random.uniform(0, 6.283);
+          a = this.g.rng.uniform(0, 6.283);
         }
-        const tx = Math.trunc(hx + Math.cos(a) * r - s / 2), ty = Math.trunc(hy + Math.sin(a) * r - s / 2);
+        const tx = Math.trunc(hx + DM.cos(a) * r - s / 2), ty = Math.trunc(hy + DM.sin(a) * r - s / 2);
         if (!g.can_place(kind, tx, ty, this.pidx)) {
           continue;
         }
@@ -11480,27 +14138,34 @@ class CourtAI extends AI {
 //                and {t: "tut", ev: "raid_over"} follows once every raider is dead
 //   ev "target": {t: "tut", ev: "target", x, y} gives the outpost's position for the final assault
 // It sits in g.ai, so the game loop calls think() every `period` ticks.
+// A tutorial can begin at a later lesson (the menu's "Continue", start spec `lesson`): the student's side is then set
+// up as the earlier lessons would have left it (lesson_start), so the lesson asked for has what it talks about.
 
 
 // (the raid is meant to be beaten by the five Riflemen the lessons ask for, even standing idle at home)
 const TUT_RAID = ["wolf", "wolf", "wolf", "wolf", "wolf"];
-const TUT_GUARDS = ["archer", "archer", "sentinel", "sentinel"];
+const TUT_GUARDS = ["archer", "archer", "sentinel"];      // (two Thornspears before the Court's foot soldiers grew dearer and tougher)
 const TUT_HASTE = 2.5, TUT_TRAIN = 1.5;
 
+// the lessons (as public/tutorial.js numbers them, from 0) after which the student has each thing
+const TUT_L = { mining: 1, engineers: 3, tenement: 4, barracks: 5, pump: 6, crew: 7, rifleman: 8, army: 9, academy: 10, rocketeers: 11, last: 11 };
+
 class Tutorial {
-  constructor(g, pidx = 1) {
+  constructor(g, pidx = 1, lesson = 0) {
     this.g = g;
     this.pidx = pidx;
     this.period = P20(10);
     this.raid = null;          // ids of the raiding party once it has been sent
     this.raid_t = 0;
+    this.lesson = Number.isInteger(lesson) && lesson > 0 && lesson <= TUT_L.last ? lesson : 0;
     g.tutorial = this;
     this.setup();
+    if (this.lesson) this.lesson_start(this.lesson);
   }
 
   setup() {
     const g = this.g, me = this.pidx;
-    // no Sprigs: the outpost is a Heart Grove with a Glade Court, two Lanternshrooms, a Thornspitter and a few guards
+    // no Sprigs: the outpost is a Heart Grove with a Glade Court, two Lanternshrooms, a Stormbough and a few guards
     for (const e of [...g.ents.values()]) {
       if (e.owner === me && !e.is_bld) { e.dead = true; g.ents.delete(e.id); }
     }
@@ -11508,9 +14173,9 @@ class Tutorial {
     this.hall = hall;
     hall.bloom_r = hall.data.bloom;
     g.update_bloom();
-    // towards the map centre (where the player comes from) for the Glade and the Thornspitter, sideways for the rest
-    const a = Math.atan2(H / 2 - hall.y / T, W / 2 - hall.x / T);
-    const at = (ang, dist) => [hall.x / T + Math.cos(a + ang) * dist, hall.y / T + Math.sin(a + ang) * dist];
+    // towards the map centre (where the player comes from) for the Glade and the Stormbough, sideways for the rest
+    const a = DM.atan2(H / 2 - hall.y / T, W / 2 - hall.x / T);
+    const at = (ang, dist) => [hall.x / T + DM.cos(a + ang) * dist, hall.y / T + DM.sin(a + ang) * dist];
     const glade = this.place("glade", ...at(0.5, 7));
     this.place("thornspitter", ...at(0, 9));
     this.place("lanternshroom", ...at(-1.3, 6.5));
@@ -11522,7 +14187,7 @@ class Tutorial {
     }
     g.update_bloom();
     const [gx, gy] = glade ? [glade.x, glade.y] : [hall.x, hall.y];
-    for (const k of TUT_GUARDS) g.spawn_unit(k, me, ...this.spot(gx / T + Math.cos(a) * 3, gy / T + Math.sin(a) * 3));
+    for (const k of TUT_GUARDS) g.spawn_unit(k, me, ...this.spot(gx / T + DM.cos(a) * 3, gy / T + DM.sin(a) * 3));
     // a little head start for the student, and everything quicker
     const st = g.players[1 - me];
     st.coal += 250;
@@ -11536,18 +14201,52 @@ class Tutorial {
   }
 
   // a building on the nearest open spot to (x, y) in tiles, a tile clear of everything else so nothing gets walled in
-  place(kind, x, y) {
+  place(kind, x, y, owner = this.pidx) {
     const g = this.g, s = BLDS[kind].size;
     let best = null, bd = Infinity;
     for (let dy = -8; dy <= 8; dy++) {
       for (let dx = -8; dx <= 8; dx++) {
         const tx = Math.round(x - s / 2) + dx, ty = Math.round(y - s / 2) + dy, d = dx * dx + dy * dy;
-        if (d >= bd || !g.can_place(kind, tx, ty, this.pidx)) continue;
+        if (d >= bd || !g.can_place(kind, tx, ty, owner)) continue;
         if (any(g.ents.values(), (e) => (e.is_bld || e.is_res) && _overlap(["", tx, ty, s, s], ["", e.ox, e.oy, e.w, e.h], 1))) continue;
         best = [tx, ty]; bd = d;
       }
     }
-    return best ? this.g.place_building(kind, this.pidx, best[0], best[1], true) : null;
+    return best ? this.g.place_building(kind, owner, best[0], best[1], true) : null;
+  }
+
+  // The student's side as the lessons before `k` would have left it: Engineers at work, the buildings standing, the
+  // soldiers trained, and a little coal and aether for what was spent meanwhile. Buildings go between the Town Hall
+  // and the map's middle, off the line to the coal and the vents.
+  lesson_start(k) {
+    const g = this.g, st = 1 - this.pidx, pl = g.players[st];
+    const hall = [...g.ents.values()].find((e) => e.owner === st && e.is_bld && e.data.townhall);
+    if (!hall) return;
+    const hx = hall.x / T, hy = hall.y / T, a = DM.atan2(H / 2 - hy, W / 2 - hx);
+    const at = (ang, dist) => [hx + DM.cos(a + ang) * dist, hy + DM.sin(a + ang) * dist];
+    const near = (kind) => minBy([...g.ents.values()].filter((e) => e.kind === kind && !e.dead), (e) => DM.hypot(e.x - hall.x, e.y - hall.y));
+    const units = (kind, n, ang) => { for (let i = 0; i < n; i++) g.spawn_unit(kind, st, ...this.spot(...at(ang, 5 + (i % 3)))); };
+    if (k >= TUT_L.engineers) units("engineer", 2, 3.6);
+    if (k >= TUT_L.tenement) this.place("tenement", ...at(1.9, 6), st);
+    if (k >= TUT_L.barracks) this.place("barracks", ...at(0.75, 7), st);
+    let pump = null;
+    if (k >= TUT_L.pump) {
+      const v = near("vent");
+      if (v && !any(g.ents.values(), (e) => e.kind === "pump" && e.vent === v.id)) pump = g.place_building("pump", st, v.ox, v.oy, true);
+    }
+    if (k >= TUT_L.academy) { this.place("academy", ...at(-0.75, 7), st); this.place("tenement", ...at(2.6, 6), st); }   // (and the Tenement the supply reminder would have asked for by then)
+    if (k >= TUT_L.rifleman) units("rifleman", k >= TUT_L.army ? 5 : 1, 0.1);
+    if (k >= TUT_L.rocketeers) units("rocketeer", 4, -0.3);
+    // the Engineers to work: all to the nearest coal, one to the pump
+    if (k >= TUT_L.mining) {
+      const engs = [...g.ents.values()].filter((e) => e.owner === st && !e.is_bld && g.is_worker(e));
+      const coal = near("coal");
+      if (pump && k >= TUT_L.crew && engs.length > 1) g.assign_gather([engs.pop()], pump);
+      if (coal) g.assign_gather(engs, coal);
+    }
+    pl.coal += k >= TUT_L.academy ? 300 : k >= TUT_L.tenement ? 150 : 0;
+    pl.aether += k >= TUT_L.academy ? 150 : k >= TUT_L.crew ? 50 : 0;
+    g.update_supply && g.update_supply();
   }
 
   // the centre of the free tile nearest (x, y) in tiles that no ground unit stands on yet (units made in one tick
@@ -11586,7 +14285,7 @@ class Tutorial {
       const home = this.home();
       if (!home) return;
       // the raiders gather on the way from the outpost, out of sight of the player's base, and march in
-      const d = Math.hypot(this.hall.x - home.x, this.hall.y - home.y), f = Math.min(0.8, 34 * T / Math.max(d, 1));
+      const d = DM.hypot(this.hall.x - home.x, this.hall.y - home.y), f = Math.min(0.8, 34 * T / Math.max(d, 1));
       const [fx, fy] = g.nearest_free(Math.floor((home.x + (this.hall.x - home.x) * f) / T), Math.floor((home.y + (this.hall.y - home.y) * f) / T));
       const src = [fx + 0.5, fy + 0.5];
       this.raid = [];
@@ -11699,7 +14398,7 @@ function coop_track(name, ctrl) {
   const P = (i) => ctrl[Math.max(0, Math.min(ctrl.length - 1, i))];
   for (let i = 0; i + 1 < ctrl.length; i++) {
     const p0 = P(i - 1), p1 = P(i), p2 = P(i + 1), p3 = P(i + 2);
-    const n = Math.max(2, Math.ceil(Math.hypot(p2[0] - p1[0], p2[1] - p1[1]) * 3));
+    const n = Math.max(2, Math.ceil(DM.hypot(p2[0] - p1[0], p2[1] - p1[1]) * 3));
     for (let k = 0; k < n; k++) {
       const u = k / n, u2 = u * u, u3 = u2 * u;          // Catmull-Rom
       pts.push([0.5 * (2 * p1[0] + (p2[0] - p0[0]) * u + (2 * p0[0] - 5 * p1[0] + 4 * p2[0] - p3[0]) * u2 + (3 * p1[0] - p0[0] - 3 * p2[0] + p3[0]) * u3) * T,
@@ -11709,7 +14408,7 @@ function coop_track(name, ctrl) {
   const last = ctrl[ctrl.length - 1];
   pts.push([last[0] * T, last[1] * T]);
   const cum = [0];
-  for (let i = 1; i < pts.length; i++) cum.push(cum[i - 1] + Math.hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1]));
+  for (let i = 1; i < pts.length; i++) cum.push(cum[i - 1] + DM.hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1]));
   return { name, ctrl, pts, cum, len: cum[cum.length - 1] };
 }
 // the point at distance s (px) from the line's start, and the heading there: [x, y, angle]
@@ -11718,7 +14417,7 @@ function coop_track_at(tr, s) {
   let lo = 0, hi = tr.cum.length - 1;
   while (hi - lo > 1) { const mid = (lo + hi) >> 1; if (tr.cum[mid] <= s) lo = mid; else hi = mid; }
   const a = tr.pts[lo], b = tr.pts[hi], d = tr.cum[hi] - tr.cum[lo] || 1, u = (s - tr.cum[lo]) / d;
-  return [a[0] + (b[0] - a[0]) * u, a[1] + (b[1] - a[1]) * u, Math.atan2(b[1] - a[1], b[0] - a[0])];
+  return [a[0] + (b[0] - a[0]) * u, a[1] + (b[1] - a[1]) * u, DM.atan2(b[1] - a[1], b[0] - a[0])];
 }
 
 // ---------------------------------------------------------------------------------------- the mission
@@ -11809,6 +14508,10 @@ function coop_run(k) {
   const d = k % 2 ? -1 : 1;
   return [{ track: 0, dir: d, cars, escort, hp }, { track: 1, dir: -d, cars, escort, hp }];
 }
+// The mission tables count units as they were written; a kind that has since grown dearer and tougher is sent in
+// smaller numbers of the same worth (spawn_group): the Court's foot soldiers cost half as much again, so two of them
+// stand for three. (A hard co-op game the commanders used to win was lost with the tables' full counts.)
+const COOP_WORTH = { archer: 2 / 3, sentinel: 2 / 3 };
 // What marches on each base in wave k: growing and more mixed, with aircraft from the fifth and Veilblades (unseen
 // without a detector) from the sixth.
 function coop_wave(k) {
@@ -11854,7 +14557,7 @@ class CoopDirector {
     this.rail = new Uint8Array(W * H);
     for (const tr of this.tracks) for (const [x, y] of tr.pts) {
       for (let ty = Math.floor(y / T - 1.4); ty <= Math.floor(y / T + 1.4); ty++) for (let tx = Math.floor(x / T - 1.4); tx <= Math.floor(x / T + 1.4); tx++) {
-        if (0 <= tx && tx < W && 0 <= ty && ty < H && Math.hypot((tx + 0.5) * T - x, (ty + 0.5) * T - y) <= 1.5 * T) this.rail[ty * W + tx] = 1;
+        if (0 <= tx && tx < W && 0 <= ty && ty < H && DM.hypot((tx + 0.5) * T - x, (ty + 0.5) * T - y) <= 1.5 * T) this.rail[ty * W + tx] = 1;
       }
     }
     this.trains = [];                    // every train so far (see launch)
@@ -11957,10 +14660,10 @@ class CoopDirector {
     const g = this.g, ids = [];
     let i = 0;
     for (const kind of Object.keys(counts)) {
-      const want = counts[kind] * mult, n = Math.max(want >= 0.4 ? 1 : 0, Math.round(want));
+      const want = counts[kind] * mult * (COOP_WORTH[kind] ?? 1), n = Math.max(want >= 0.4 ? 1 : 0, Math.round(want));
       for (let k = 0; k < n; k++, i++) {
         const a = i * 2.4, r = 0.75 * Math.sqrt(i);
-        let x = (cx + Math.cos(a) * r) * T, y = (cy + Math.sin(a) * r) * T;
+        let x = (cx + DM.cos(a) * r) * T, y = (cy + DM.sin(a) * r) * T;
         if (!UNITS[kind].tags.includes("air")) {
           const [tx, ty] = g.nearest_free(fdiv(x, T), fdiv(y, T));
           if (tx !== fdiv(x, T) || ty !== fdiv(y, T)) { x = (tx + 0.5) * T; y = (ty + 0.5) * T; }
@@ -11983,8 +14686,8 @@ class CoopDirector {
       if (!g.players[who].alive) continue;
       let best = null, bd = 1e18;
       for (const e of g.ents.values()) {
-        if (e.owner !== who || !e.is_bld || e.kind === "mine" || e.kind === "bulb") continue;
-        const d = Math.hypot(e.x - x, e.y - y) - (e.data.townhall ? 6 * T : 0);
+        if (e.owner !== who || !e.is_bld || e.kind === "mine") continue;
+        const d = DM.hypot(e.x - x, e.y - y) - (e.data.townhall ? 6 * T : 0);
         if (d < bd) { bd = d; best = e; }
       }
       if (best) return [best.x, best.y];
@@ -12354,7 +15057,7 @@ class CoopDirector {
         const [lx, ly] = this.train_at(tr, Math.min(tr.len, tr.s + 4 * T));
         const run = [], walk = [];
         for (const u of us) {
-          const d = Math.hypot(u.x - eng.x, u.y - eng.y);
+          const d = DM.hypot(u.x - eng.x, u.y - eng.y);
           if (d > 9 * T) run.push(u.id);
           else if (u.target == null || d > 6 * T) walk.push(u.id);
         }
@@ -12369,7 +15072,7 @@ class CoopDirector {
         for (const u of us) { cx += u.x; cy += u.y; }
         cx /= us.length; cy /= us.length;
         const ids = idle(us), wp = gr.route[gr.i];
-        if (!wp || ids.length === us.length || Math.hypot(cx - wp[0], cy - wp[1]) < 3.5 * T) {
+        if (!wp || ids.length === us.length || DM.hypot(cx - wp[0], cy - wp[1]) < 3.5 * T) {
           if (gr.i + gr.d < 0 || gr.i + gr.d >= gr.route.length) gr.d = -gr.d;
           gr.i += gr.d;
           const [x, y] = gr.route[gr.i];
@@ -12378,7 +15081,7 @@ class CoopDirector {
       } else if (gr.kind === "post") {
         // a party's escort at the post it put up: whoever stands about there holds, whoever is away goes back
         const near = [], far = [];
-        for (const id of idle(us)) { const u = g.ents.get(id); (Math.hypot(u.x - gr.x, u.y - gr.y) < 4 * T ? near : far).push(id); }
+        for (const id of idle(us)) { const u = g.ents.get(id); (DM.hypot(u.x - gr.x, u.y - gr.y) < 4 * T ? near : far).push(id); }
         this.order("hold", near, gr.x, gr.y);
         this.order("amove", far, gr.x, gr.y);
       }
@@ -12401,7 +15104,7 @@ class CoopDirector {
     const idle = (list) => list.filter((u) => !u.order && u.target == null).map((u) => u.id);
     if (gr.st === "go") {
       if (!eng.length) gr.st = "hold";
-      else if (eng.some((u) => Math.hypot(u.x - tx, u.y - ty) < 5 * T)) {
+      else if (eng.some((u) => DM.hypot(u.x - tx, u.y - ty) < 5 * T)) {
         gr.st = "build";
         let k = 0;
         for (const [kind, ox, oy] of st.blds) {
@@ -12431,12 +15134,12 @@ class CoopDirector {
     let tgt = null, td = 1e18;
     for (const e of g.query(f.x, f.y, f.r)) {
       if (!this.allies.includes(e.owner) || e.dead || e.inside || e.hidden) continue;
-      const d = Math.hypot(e.x - f.x, e.y - f.y);
+      const d = DM.hypot(e.x - f.x, e.y - f.y);
       if (d <= f.r && d < td) { td = d; tgt = e; }
     }
     if (tgt) {
       f.alarm = now;
-      const go = us.filter((u) => u.target == null && (!u.order || u.order.t !== "amove" || Math.hypot(u.order.x - tgt.x, u.order.y - tgt.y) > 6 * T));
+      const go = us.filter((u) => u.target == null && (!u.order || u.order.t !== "amove" || DM.hypot(u.order.x - tgt.x, u.order.y - tgt.y) > 6 * T));
       this.order("amove", go.map((u) => u.id), tgt.x, tgt.y);
       return;
     }
@@ -12445,7 +15148,7 @@ class CoopDirector {
     for (const u of us) {
       const h = gr.home.get(u.id);
       if (!h || (u.order && u.order.t !== "amove") || u.target != null) continue;
-      if (Math.hypot(u.x - h[0], u.y - h[1]) > 2 * T) this.order("move", [u.id], h[0], h[1]);
+      if (DM.hypot(u.x - h[0], u.y - h[1]) > 2 * T) this.order("move", [u.id], h[0], h[1]);
       else if (!u.order) hold.push(u.id);
     }
     this.order("hold", hold, f.x, f.y);
@@ -12461,7 +15164,7 @@ class CoopDirector {
         if (b.owner !== p || !b.is_bld) continue;
         for (const e of g.query(b.x, b.y, 11 * T)) {
           if (e.owner !== this.foe || e.is_bld || e.dead || e.co_rail || seen.has(e.id)) continue;
-          if (Math.hypot(e.x - b.x, e.y - b.y) > 11 * T) continue;
+          if (DM.hypot(e.x - b.x, e.y - b.y) > 11 * T) continue;
           seen.add(e.id);
           const w = e.data.supply || 1;
           sup += w; sx += e.x * w; sy += e.y * w;
@@ -12479,7 +15182,7 @@ class CoopDirector {
     const forts = this.fortresses.map((f) => ({ x: f.x, y: f.y, r: f.r, str: 1e6, guns: [], blds: [], n: 0, fortress: true }));
     for (const b of g.ents.values()) {
       if (b.owner !== this.foe || !b.is_bld || b.dead) continue;
-      let f = b.co_fort != null ? forts[b.co_fort] : first(forts, (q) => !q.fortress && Math.hypot(q.x - b.x, q.y - b.y) < 12 * T);
+      let f = b.co_fort != null ? forts[b.co_fort] : first(forts, (q) => !q.fortress && DM.hypot(q.x - b.x, q.y - b.y) < 12 * T);
       if (!f) { f = { x: b.x, y: b.y, str: 0, guns: [], blds: [], n: 0 }; forts.push(f); }
       if (!f.fortress) { f.x = (f.x * f.n + b.x) / (f.n + 1); f.y = (f.y * f.n + b.y) / (f.n + 1); }
       f.n += 1;
@@ -12492,7 +15195,7 @@ class CoopDirector {
       for (const id of gr.ids) {
         const e = g.ents.get(id);
         if (!e) continue;
-        const f = first(forts, (q) => !q.fortress && Math.hypot(q.x - e.x, q.y - e.y) < 12 * T);
+        const f = first(forts, (q) => !q.fortress && DM.hypot(q.x - e.x, q.y - e.y) < 12 * T);
         if (f) f.str += e.data.supply || 1;
       }
     }
@@ -12502,20 +15205,20 @@ class CoopDirector {
   // Is a coal patch or vent held by the Syndicate: by one of its buildings, or at a base site with one of its
   // buildings nearby (the far bases' outposts stand on the approach, a little away from the patches)?
   held_res(r) {
-    const g = this.g, near = (x, y, d) => this.forts.some((f) => f.blds.some((b) => Math.hypot(b[0] - x, b[1] - y) < d));
+    const g = this.g, near = (x, y, d) => this.forts.some((f) => f.blds.some((b) => DM.hypot(b[0] - x, b[1] - y) < d));
     if (near(r.x, r.y, 14 * T)) return true;
-    const site = first(g.bases || [], ([bx, by]) => Math.hypot(bx * T - r.x, by * T - r.y) < 13 * T);
+    const site = first(g.bases || [], ([bx, by]) => DM.hypot(bx * T - r.x, by * T - r.y) < 13 * T);
     return !!site && near(site[0] * T, site[1] * T, 16 * T);
   }
 
   // does this stronghold (from scan_forts) stand on a base site's approach, holding the base?
   base_fort(f) {
-    return !f.fortress && (this.g.bases || []).some(([bx, by]) => f.blds.some((b) => Math.hypot(b[0] - bx * T, b[1] - by * T) < 16 * T));
+    return !f.fortress && (this.g.bases || []).some(([bx, by]) => f.blds.some((b) => DM.hypot(b[0] - bx * T, b[1] - by * T) < 16 * T));
   }
 
   // is (x, y) under an outpost's guns?
   danger(x, y) {
-    for (const f of this.forts) for (const [gx, gy, r] of f.guns) if (Math.hypot(gx - x, gy - y) < r) return true;
+    for (const f of this.forts) for (const [gx, gy, r] of f.guns) if (DM.hypot(gx - x, gy - y) < r) return true;
     return false;
   }
 
@@ -12545,13 +15248,18 @@ class CoopDirector {
     for (const pi of this.allies) {
       const p = g.players[pi];
       if (!p.alive) continue;
-      if (!any(g.ents.values(), (e) => e.owner === pi && e.is_bld && e.kind !== "mine" && e.kind !== "bulb")) {
+      if (!any(g.ents.values(), (e) => e.owner === pi && e.is_bld && e.kind !== "mine")) {
         p.alive = false;
         g.broadcast({ "t": "msg", "text": p.name + " has been defeated!" });
-        for (const e of [...g.ents.values()]) if (e.owner === pi) e.hp = 0;
+        g.wipe_out(pi);
       }
     }
-    if (!this.allies.some((pi) => g.players[pi].alive)) this.finish(false, "Both commanders have fallen.");
+    if (!this.allies.some((pi) => g.players[pi].alive)) { this.finish(false, "Both commanders have fallen."); return; }
+    // A mission with human commanders is lost once none of them is left in it (all surrendered, beaten or gone),
+    // whatever an Automaton ally is still doing: it used to play on alone, and the page waited for an end that took
+    // the rest of the mission. One who surrenders while another human plays on just drops out.
+    const hum = this.allies.filter((pi) => !g.players[pi].ai);
+    if (hum.length && !hum.some((pi) => g.players[pi].alive && !g.players[pi].left)) this.finish(false, "No commander is left in the field.");
   }
 
   finish(won, why) {
@@ -12635,7 +15343,7 @@ class CoopDirector {
           // it has gone by: stay on its heels while the army is still in touch with it (few troops outrun a
           // train, but the fast ones keep hitting it and the others shoot as long as they can)
           const e = g.ents.get(tr.cars[0].id);
-          if (e && Math.hypot(e.x - cx, e.y - cy) < 15 * T && !hot(e.x, e.y + side)) {
+          if (e && DM.hypot(e.x - cx, e.y - cy) < 15 * T && !hot(e.x, e.y + side)) {
             const q = co.train_at(tr, Math.min(tr.len, tr.s + 4 * T));
             task = { t: "train", tr, x: q[0], y: q[1] + side };
           }
@@ -12648,7 +15356,7 @@ class CoopDirector {
       const [ti] = co.warn.length > 1 ? first(co.warn, (w) => mine(w[1])) || co.warn[0] : co.warn[0], tk = co.tracks[ti];
       let best = null, bd = 1e18;
       for (let s = 10 * T; s <= tk.len - 10 * T; s += 2 * T) {
-        const q = coop_track_at(tk, s), d = Math.hypot(q[0] - hall.x, q[1] - hall.y);
+        const q = coop_track_at(tk, s), d = DM.hypot(q[0] - hall.x, q[1] - hall.y);
         if (d < bd && clear(q[0], q[1] + (q[1] < hall.y ? 2.5 * T : -2.5 * T))) { bd = d; best = q; }
       }
       if (best && (co.next_run - now) / TICK <= reach(best[0], best[1]) + 14) task = { t: "stage", x: best[0], y: best[1] + (best[1] < hall.y ? 2.5 * T : -2.5 * T) };
@@ -12664,13 +15372,13 @@ class CoopDirector {
       // with less of a margin: the mission's map has only the main and the natural free, and a starved economy
       // loses the mission more surely than a costly fight.
       let coal = 0;
-      for (const r of g.ents.values()) if (r.kind === "coal" && r.amount > 0 && blds.some((b) => Math.hypot(b[0] - r.x, b[1] - r.y) < 12 * T)) coal += 1;
+      for (const r of g.ents.values()) if (r.kind === "coal" && r.amount > 0 && blds.some((b) => DM.hypot(b[0] - r.x, b[1] - r.y) < 12 * T)) coal += 1;
       const starved = coal < 13;
       let best = null, bd = 1e18;
       for (const f of co.forts) {
         const base = co.base_fort(f);
         if (f.fortress || sup < (base && starved ? 1.2 * f.str + 4 : 1.8 * f.str + 8) || !clear(f.x, f.y)) continue;
-        const d = Math.hypot(f.x - hall.x, f.y - hall.y) - (base ? 40 * T : 0);
+        const d = DM.hypot(f.x - hall.x, f.y - hall.y) - (base ? 40 * T : 0);
         if (d < bd) { bd = d; best = f; }
       }
       if (best && (co.next_run - now) / TICK > reach(best.x, best.y) + 30) task = { t: "outpost", x: best.x, y: best.y };
@@ -12683,6 +15391,7 @@ class CoopDirector {
     const g = this.g;
     if (g.over || !this.allies.includes(pidx) || !g.players[pidx].alive || (g.ai || []).some((ai) => ai.co_me === pidx)) return;
     g.ai.push(this.make_ai(pidx, g.players[pidx].faction, "normal"));
+    g.players[pidx].left = true;          // (no commander of this seat in the field: see check_end)
     this.say(`An Automaton takes over ${g.players[pidx].name}'s forces.`, "info");
   }
 
@@ -12704,13 +15413,30 @@ class CoopDirector {
 //     last one is given when the errand ends.
 // Everything else (workers, production, research, abilities) passes untouched. The director calls coop_think()
 // twice a second.
+// what a unit kind does to a boss with these tags and this armour: damage a second per cost (anti-building weapons
+// ignore the armour of a boss armoured like a building; aircraft count half, the boss's flak being what it is)
+function coop_boss_eff(k, tags, armor) {
+  const d = UNITS[k];
+  if (!d || !(d.dmg > 0) || !(d.cd > 0) || d.targets === "air") return 0;
+  let dmg = d.dmg;
+  for (const t of tags) if (d.bonus && d.bonus[t]) dmg += d.bonus[t];
+  const f = d.antiBuilding ? 1 : 1 / (1 + armor * ARMOR_PCT * (d.ap === "full" ? 0 : d.ap === "light" ? 0.5 : 1));
+  return dmg * f / d.cd / Math.max(1, d.cost[0] + d.cost[1]) * ((d.tags || []).includes("air") ? 0.5 : 1);
+}
 const COOP_ARMY_CMDS = new Set(["move", "amove", "attack", "patrol", "hold", "stop"]);
 const COOP_LEASH = 24;         // tiles from its own buildings within which the ordinary play may send the army
+const COOP_NORMAL_CFG = { "expand": 480, "wcap": 24, "sprigs": 24, "attack_at": null, "army": null };
 function coop_ai_class(Base) {
   return class extends Base {
     constructor(game, idx, level) {
       super(game, idx, level);
       this.co_g = game; this.co_me = idx;
+      // (a normal ally plays as normal Automatons did before their level was made unhurried for the versus game: the
+      // missions are tuned with it as it was; no lapses either, see AI.lapsed)
+      if (this.level === "normal") this.cfg = Object.assign({}, this.cfg, COOP_NORMAL_CFG);
+      // (no massing before an attack: an ally's job is the objective in front of it now, and its army is leashed
+      // to its own buildings anyway; see AI.mass_ok)
+      this.cfg = Object.assign({}, this.cfg, { "mass": null, "push": false });
       this.co_ids = new Set();          // units on an errand
       this.co_last = new Map();         // id -> the errand order it has (not repeated every think)
       this.co_held = new Map();         // id -> the ordinary order held back meanwhile
@@ -12730,8 +15456,8 @@ function coop_ai_class(Base) {
         const g = this.co_g, t = m.tid != null ? g.ents.get(m.tid) : null;
         const x = t ? t.x : m.x, y = t ? t.y : m.y;
         // (nor into a fortress's reach, where its garrison would sally out: a raid seen leaving one is not chased home)
-        const fort = typeof x === "number" && g.coop && g.coop.fortresses.some((f) => !f.fallen && Math.hypot(f.x - x, f.y - y) < f.r + 3 * T);
-        if (typeof x === "number" && typeof y === "number" && (fort || (this.co_blds.length && !this.co_blds.some((b) => Math.hypot(b[0] - x, b[1] - y) < COOP_LEASH * T)))) {
+        const fort = typeof x === "number" && g.coop && g.coop.fortresses.some((f) => !f.fallen && DM.hypot(f.x - x, f.y - y) < f.r + 3 * T);
+        if (typeof x === "number" && typeof y === "number" && (fort || (this.co_blds.length && !this.co_blds.some((b) => DM.hypot(b[0] - x, b[1] - y) < COOP_LEASH * T)))) {
           const ids = m.ids.filter((i) => { const e = g.ents.get(i); return e && g.is_worker(e); });       // (workers go where they like: expansions)
           if (!ids.length) return;
           m = Object.assign({}, m, { ids });
@@ -12744,6 +15470,33 @@ function coop_ai_class(Base) {
         }
       }
       super.cmd(m);
+    }
+
+    // (a mission may ask for the army first: see SiegeDirector.army_short. Not the towers at home that the ordinary
+    // play puts up when an enemy army outweighs its own: the errand is fought away from home.)
+    behind(army) {
+      const co = this.co_g.coop;
+      this.co_army_first = false;
+      if (super.behind(army)) return true;
+      if (this.mode !== "attack" && co && co.army_short && co.army_short()) { this.co_army_first = true; return true; }
+      return false;
+    }
+    defend_build(...args) {
+      if (!this.co_army_first) return super.defend_build(...args);
+    }
+
+    // A mission's boss on its way (see SiegeDirector.boss_prep: from about two thirds of the build on): production
+    // leans toward what hurts it, by damage a second per cost against its tags and armour (anti-building weapons
+    // ignore the Colossus's armour, as they do a building's). A Court host of Archers did a fifth of what the same
+    // coal in Riflemen and Rocketeers did to it and lost every Court+Court game; its Thornspears (bonus against
+    // machines) and Bog Spitters (against heavy, piercing) are its answer.
+    mix_for(bk) {
+      const out = super.mix_for(bk), co = this.co_g.coop;
+      const B = co && co.boss_prep ? co.boss_prep() : null;
+      if (!B || !out.length) return out;
+      const es = out.map(([k]) => coop_boss_eff(k, B.tags, B.armor)), top = Math.max(...es);
+      if (!(top > 0)) return out;
+      return out.map(([k, w], i) => [k, w * DM.pow(Math.min(1.5, Math.max(0.15, es[i] / top * 1.5)), 2 * B.s)]);
     }
 
     // an errand order for some units, given once per unit until its key changes (or the unit runs out of orders)
@@ -12783,21 +15536,21 @@ function coop_ai_class(Base) {
         let bx = 0, by = 0, bs = 0;
         for (const u of body) { const w = u.data.supply || 1; bs += w; bx += u.x * w; by += u.y * w; }
         bx /= bs; by /= bs;
-        body = army.filter((u) => this.co_ids.has(u.id) || Math.hypot(u.x - bx, u.y - by) < 14 * T);
+        body = army.filter((u) => this.co_ids.has(u.id) || DM.hypot(u.x - bx, u.y - by) < 14 * T);
         sup = 0; cx = 0; cy = 0; spd = 0;
         for (const u of body) { const w = u.data.supply || 1; sup += w; cx += u.x * w; cy += u.y * w; spd += g.stat_speed(u) * w; }
       } else body = army;
       if (sup) { cx /= sup; cy /= sup; spd = Math.max(1.2 * T, spd / sup); }
-      const reach = (x, y) => Math.hypot(x - cx, y - cy) * 1.15 / spd;         // seconds for the army to get there, roughly
+      const reach = (x, y) => DM.hypot(x - cx, y - cy) * 1.15 / spd;         // seconds for the army to get there, roughly
       // an outpost or a post by the line is kept clear of (its guns' reach, and near enough to be drawn into a fight
       // with its garrison) until the army is a match for it; then it is simply fought. A fortress never is.
       const strong = (f) => !f.fortress && sup >= 1.5 * f.str + 6;
       // (a fortress: anywhere its garrison would sally out to, and a little more)
-      const hot = (x, y) => co.forts.some((f) => f.fortress ? Math.hypot(f.x - x, f.y - y) < f.r + 4 * T
-                                                            : !strong(f) && f.blds.some((b) => Math.hypot(b[0] - x, b[1] - y) < 13 * T));
+      const hot = (x, y) => co.forts.some((f) => f.fortress ? DM.hypot(f.x - x, f.y - y) < f.r + 4 * T
+                                                            : !strong(f) && f.blds.some((b) => DM.hypot(b[0] - x, b[1] - y) < 13 * T));
       // can the army walk straight to (x, y) without passing such an outpost?
       const clear = (x, y) => {
-        const n = Math.ceil(Math.hypot(x - cx, y - cy) / (2 * T));
+        const n = Math.ceil(DM.hypot(x - cx, y - cy) / (2 * T));
         for (let k = 1; k <= n; k++) if (hot(cx + (x - cx) * k / n, cy + (y - cy) * k / n)) return false;
         return true;
       };
@@ -12818,7 +15571,7 @@ function coop_ai_class(Base) {
         for (const u of body) {
           if (eng && !g.can_engage(u, eng)) continue;
           out.add(u.id);
-          if (eng && Math.hypot(u.x - eng.x, u.y - eng.y) < 11 * T && g.visible_to(me, eng) && !hot(u.x, u.y)) near.push(u); else far.push(u);
+          if (eng && DM.hypot(u.x - eng.x, u.y - eng.y) < 11 * T && g.visible_to(me, eng) && !hot(u.x, u.y)) near.push(u); else far.push(u);
         }
         if (eng) this.co_send(near, "a" + eng.id, { c: "attack", tid: eng.id });
         this.co_send(far, `m${Math.round(task.x / (2 * T))},${Math.round(task.y / (2 * T))}`, { c: "amove", x: task.x, y: task.y });
@@ -12827,22 +15580,32 @@ function coop_ai_class(Base) {
         for (const u of body) {
           if (!g.can_engage(u, b)) continue;
           out.add(u.id);
-          if (Math.hypot(u.x - b.x, u.y - b.y) < 12 * T && g.visible_to(me, b)) near.push(u); else far.push(u);
+          if (DM.hypot(u.x - b.x, u.y - b.y) < 12 * T && g.visible_to(me, b)) near.push(u); else far.push(u);
         }
         this.co_send(near, "a" + b.id, { c: "attack", tid: b.id });
         // head it off: where it will be in a few seconds
         const lead = 5 * UNITS.courier.speed * T;
-        const fx = Math.min(Math.max(b.x + Math.cos(b.face) * lead, T), (W - 1) * T), fy = Math.min(Math.max(b.y + Math.sin(b.face) * lead, T), (H - 1) * T);
+        const fx = Math.min(Math.max(b.x + DM.cos(b.face) * lead, T), (W - 1) * T), fy = Math.min(Math.max(b.y + DM.sin(b.face) * lead, T), (H - 1) * T);
         this.co_send(far, `m${Math.round(fx / (3 * T))},${Math.round(fy / (3 * T))}`, { c: "amove", x: fx, y: fy });
       } else if (task && task.t === "hunt") {
         // after one thing (task.e): those close to it and able to hit it attack it, the rest attack-move to (x, y)
-        const b = task.e, near = [], far = [];
+        const b = task.e, near = [], far = [], fight = [];
+        // A boss with its escort still about it: only the troops that really hurt it go for it; the rest fight the
+        // escort first (attack-move at it), then turn on the boss. A Court host all ordered onto the Colossus died
+        // to its escort, which it never shot back at, having done a third of the hull.
+        let esc = 0;
+        if (b.data.boss) for (const e of g.query(b.x, b.y, 10 * T)) if (e !== b && e.owner === b.owner && !e.is_bld && !e.dead && (e.data.dmg ?? 0) > 0) esc += e.data.supply || 1;
+        const tags = b.data.tags || [], arm = g.stat_armor(b);
+        const top = esc >= 6 ? Math.max(...body.map((u) => coop_boss_eff(u.kind, tags, arm))) : 0;
         for (const u of body) {
           if (!g.can_engage(u, b)) { if (task.all) { out.add(u.id); far.push(u); } continue; }
           out.add(u.id);
-          if (Math.hypot(u.x - b.x, u.y - b.y) < (task.r || 11 * T) && g.visible_to(me, b)) near.push(u); else far.push(u);
+          if (!(DM.hypot(u.x - b.x, u.y - b.y) < (task.r || 11 * T) && g.visible_to(me, b))) far.push(u);
+          else if (top > 0 && coop_boss_eff(u.kind, tags, arm) < 0.6 * top) fight.push(u);
+          else near.push(u);
         }
         this.co_send(near, "a" + b.id, { c: "attack", tid: b.id });
+        this.co_send(fight, `e${Math.round(b.x / (3 * T))},${Math.round(b.y / (3 * T))}`, { c: "amove", x: b.x, y: b.y });
         this.co_send(far, `m${Math.round(task.x / (2 * T))},${Math.round(task.y / (2 * T))}`, { c: "amove", x: task.x, y: task.y });
       } else if (task) {
         for (const u of body) out.add(u.id);
@@ -12872,10 +15635,11 @@ const CoopAI = coop_ai_class(AI), CoopCourtAI = coop_ai_class(CourtAI);
 // ---- coop_siege.js
 // The second co-op mission, the Siege of Bellwether (map CS). The Cinder Combine is building a Colossus in its
 // Cinderworks at the north end of Bellwether Pass to break Bellwether Keep, an allied garrison at the south end. All
-// match long the Combine runs errands (ms.objectives), each of which adds something to the final attack if it is
-// carried out: a structure held at a site for a while (the commanders raze it), cargo hauled along a road to the
-// works (they wreck the haulers), a forward camp that musters a war band (they raze it). When the Colossus is
-// finished it walks the Causeway to the Keep with whatever the errands won it. Destroy it and the mission is won;
+// match long the Combine runs errands (ms.objectives): a structure held at a site for a while (the commanders raze
+// it), cargo hauled along a road to the works (they wreck the haulers), a forward camp that musters a war band (they
+// raze it). When the Colossus is finished it drives the Causeway to the Keep, carrying a module for the errands that
+// were carried out (SIEGE_MODULES: one to three extra weapon systems bolted onto it, which the page draws and nobody
+// explains), with the war bands of the camps still standing. Destroy it and the mission is won;
 // lose the Keep (or both bases) and it is lost. Castellan Brack, who holds the Keep, speaks for the garrison.
 //
 // The SiegeDirector extends the CoopDirector (coop.js section) and reuses its machinery: the hostile groups and
@@ -12884,7 +15648,7 @@ const CoopAI = coop_ai_class(AI), CoopCourtAI = coop_ai_class(CourtAI);
 // Keep belongs to a fourth seat, allied with the commanders, that nobody plays (ms.garrison, see coop_slots).
 //
 // What the page gets besides the CoopDirector's: start.coop.kind "siege" with the objectives, roads and the
-// speaker; snapshot.co {pg, ta, ob, col, keep, fa}; events ["coop", "voice", text, mood] (the Castellan).
+// speaker; snapshot.co {pg, ta, ob, col, keep, md}; events ["coop", "voice", text, mood] (the Castellan).
 
 MAPS["CS"] = { name: "Bellwether Pass", theme: "desert", size: 144, players: 2, sym: "mirrorx", fixed: true, hidden: true, coop: true,
                seats: { 1: [0], 2: [0, 1], 3: [0, 1, 0], 4: [0, 1, 0, 1] }, teams: { 2: [0, 0], 3: [0, 0, 1], 4: [0, 0, 1, 0] },
@@ -12933,24 +15697,51 @@ FIXED_MAPS["CS"] = {
 // the troops that walk with it; wave: the raids on the commanders, probe: on the Keep; guard: the errands' guards and
 // escorts; muster: seconds between recruits at a forward camp, band: most it gathers; hold: the hold errands' timers;
 // hspeed: the haulers' speed; keep: the Keep's garrison, tier: which of its towers stand (tier t and below); ward:
-// the Aether Ward's strength; ups: how fast the Combine's weapons improve (0 never); reward: salvage.
+// the Heart Cage's ward, what it soaks up each time (SIEGE_MODULES); ups: how fast the Combine's weapons improve (0 never); reward: salvage.
 const SIEGE_LEVELS = {
   "casual": { name: "Casual", time: 1.12, col: 0.6, escort: 0.45, wave: 0.35, probe: 0.3, guard: 0.6, muster: 24, band: 9, hold: 1.25, hspeed: 0.85,
               keep: 1.4, tier: 2, ward: 1600, ups: 0, reward: 1.2 },
   "normal": { name: "Normal", time: 1.0, col: 1.0, escort: 0.8, wave: 0.5, probe: 0.45, guard: 0.85, muster: 15, band: 16, hold: 1.0, hspeed: 1.0,
               keep: 1.0, tier: 1, ward: 4000, ups: 0, reward: 1.0 },
-  "hard":   { name: "Hard", time: 0.95, col: 0.8, escort: 0.6, wave: 0.75, probe: 0.6, guard: 1.15, muster: 13, band: 18, hold: 0.9, hspeed: 1.08,
+  "hard":   { name: "Hard", time: 0.95, col: 1.0, escort: 0.6, wave: 0.75, probe: 0.6, guard: 1.15, muster: 13, band: 18, hold: 0.9, hspeed: 1.08,
               keep: 0.85, tier: 1, ward: 3800, ups: 1, reward: 1.0 },
-  "brutal": { name: "Brutal", time: 0.9, col: 0.9, escort: 0.6, wave: 1.0, probe: 0.8, guard: 1.5, muster: 10, band: 24, hold: 0.85, hspeed: 1.15,
+  "brutal": { name: "Brutal", time: 0.9, col: 0.8, escort: 0.6, wave: 1.0, probe: 0.8, guard: 1.5, muster: 10, band: 24, hold: 0.85, hspeed: 1.15,
               keep: 0.7, tier: 0, ward: 4800, ups: 2, reward: 0.8 },
 };
-// What each errand carried out adds to the final attack (convoys by the share of their haulers that got through):
-// plating: hull and armour; shells: the Great Bombard's damage; range: its reach in tiles (and the opening barrage,
-// a share of each Keep tower's health); ward_cd: seconds between the Aether Ward's raisings (it soaks up to the
-// level's ward for 4 s of them); a forward camp still standing sends its war band along.
-const SIEGE_FX = { plating_hp: 1.5, plating_armor: 5, shells: 1.0, range: 3, barrage: 0.55, ward_cd: 7 };
+// The Colossus's modules: the extra weapon systems the Combine bolts onto it from the errands it carried out (the
+// guns are the colossus kind's weapons marked with a module, silent unless it is fitted: e.mods; the rest are in its
+// data's `modules`). An errand carried out (a convoy: at least half its haulers through) counts toward the modules it
+// would plausibly supply, by `from` (3 for what it mainly feeds, 1 for a share); the machine carries SIEGE_MOD_N of
+// them by how many errands were carried out (none, then one for one or two, two for three or four, three for five or
+// six), the best scored, ties in this order. So two games that lose different errands meet different machines.
+//   mortars: a ranging mast and a battery of siege mortars that shells the Keep's buildings from beyond the Great
+//            Bombard's reach (lobbed, slow, the spot marked as they fall);
+//   skirts:  armour skirts hung over the track units (hull and armour) and a casemate gun on each flank that punishes
+//            heavy units alongside;
+//   rockets: rocket racks that ripple a salvo into the thickest crowd in reach, its ground marked before it lands;
+//   arc:     an aether arc coil (stolen Court-and-aether craft) throwing chain lightning at whatever comes close,
+//            aircraft too;
+//   ward:    a caged Court heart-tree that throws a ward of bark over the machine, soaking up hits for a few
+//            seconds at a time (the level's `ward`);
+//   censer:  a blight censer that leaves patches of miasma behind and beside the machine, hurting and slowing the
+//            ground troops inside.
+const SIEGE_MODULES = [
+  { id: "mortars", from: { ranging: 3, shells: 1, plating: 1 } },
+  { id: "skirts", from: { plating: 3 } },
+  { id: "rockets", from: { shells: 3, ranging: 1 } },
+  { id: "arc", from: { ward: 3, camp_w: 1 } },
+  { id: "ward", from: { camp_e: 3, ward: 1 } },
+  { id: "censer", from: { camp_w: 3, camp_e: 1 } },
+];
+const SIEGE_MOD_N = [0, 1, 1, 2, 2, 3, 3];
+const SIEGE_LOST_HP = 0.08;      // the hull each errand carried out adds (plan)
 const SIEGE_WARN = 40;         // an errand is foreseen (the Castellan's warning) this many seconds before it begins
 const SIEGE_ASSAULT_WARN = 60; // and the assault
+// How much each errand carried out costs the defence at the end, for the allied computer players choosing between
+// two live ones (errand_pick), by the modules it leads to (SIEGE_MODULES): the ranging tower's mortars shell the Keep
+// from beyond its guns' reach and the plating's skirts add hull, armour and broadside guns; the shells' rockets come
+// next, then the ward's arc coil; a camp gives a module of its own and a war band with the Colossus.
+const SIEGE_WORTH = { plating: 2.6, ward: 2, shells: 2.2, ranging: 2.6, camp_e: 1.8, camp_w: 1.8 };
 const SIEGE_WALK = 0.55;       // the Colossus's pace on the Causeway, tiles a second
 
 // The Castellan's lines: key -> [mood, text] (or a list of them, said in turn). Moods pick her face on the page:
@@ -12958,43 +15749,43 @@ const SIEGE_WALK = 0.55;       // the Colossus's pace on the Causeway, tiles a s
 const SIEGE_LINES = {
   intro: [["calm", "Castellan Brack, Bellwether Keep. Welcome to the pass, commanders. Mind the dust: it gets in the tea."],
           ["grim", "That glow to the north is the Cinderworks. The Combine is building something in there big enough to walk through my walls, and it will be done in about {mins} minutes."],
-          ["calm", "Every errand of theirs you spoil is one trick fewer that machine brings to my gate. You needn't spoil them all. But I'd take it kindly."]],
-  ranging_warn: ["alarm", "Spotters with heavy optics are climbing toward the Knoll. If they get a tower up there they'll have the range of my walls."],
+          ["calm", "While they build it they'll be busy all over the pass: towers, convoys, camps. Make a nuisance of yourselves, would you? I'd take it kindly."]],
+  ranging_warn: ["alarm", "Spotters with heavy optics are climbing toward the Knoll. I don't like the way they keep looking at my walls."],
   ranging_start: ["grim", "The Ranging Tower is up on the Knoll. Knock it down before they finish their sums: {secs} seconds, by my watch."],
-  ranging_won: ["glad", "Tower down! Their gunners will have to guess the range. Guessing is not their strong suit."],
-  ranging_lost: ["grim", "Too late: they have the range. When the Colossus comes it will shell my towers from beyond their reach, and it will open with a barrage."],
+  ranging_won: ["glad", "Tower down! Lovely work. Their spotters are running for the works with their coats on fire."],
+  ranging_lost: ["grim", "Too late. They've packed up their optics and carted them north."],
   plating_warn: ["calm", "Haulers are loading at the west quarry. Armour plate, by the sound of it. A great deal of it."],
   plating_start: ["grim", "Armour convoy on the West Road: {n} haulers bound for the Cinderworks. Wreck them before they reach the gate."],
-  plating_won: ["glad", "Not one plate reached the works. That machine goes to war in its shirtsleeves."],
-  plating_part: ["calm", "{d} of {n} haulers got through. Some plating, then. Better than all of it."],
-  plating_lost: ["grim", "The whole convoy made the gate. The Colossus will be wearing a great deal more armour."],
-  shells_warn: ["calm", "The east quarry's powder carts are rolling out. Powder for the Great Bombard, I'd wager."],
-  shells_start: ["grim", "Powder convoy on the East Road, {n} haulers. Every one that gets through puts a heavier shell in that great gun."],
-  shells_won: ["glad", "Powder convoy scattered! Their gunners will be firing ordinary shells. Merely enormous ones."],
-  shells_part: ["calm", "{d} of {n} powder haulers got through. The shells will hit harder. Not as hard as they hoped."],
+  plating_won: ["glad", "Not one plate reached the works. Splendid. Scrap iron for my smiths."],
+  plating_part: ["calm", "{d} of {n} haulers got through. Better than all of them."],
+  plating_lost: ["grim", "The whole convoy made the gate. Every plate of it."],
+  shells_warn: ["calm", "The east quarry's powder carts are rolling out. Quite a lot of powder, by the way they creak."],
+  shells_start: ["grim", "Powder convoy on the East Road, {n} haulers. Don't let them reach the gate."],
+  shells_won: ["glad", "Powder convoy scattered! You could hear that one in the cellars."],
+  shells_part: ["calm", "{d} of {n} powder haulers got through. Not as many as they hoped."],
   shells_lost: ["grim", "The powder's all delivered. Prudence and Mercy are not amused."],
-  ward_warn: ["alarm", "Drill crews heading for Ember Springs. If they tap that aether, the Colossus gets a ward."],
+  ward_warn: ["alarm", "Drill crews heading for Ember Springs. Whatever they want with that aether, I'd rather they didn't have it."],
   ward_start: ["grim", "A siphon rig is drilling at Ember Springs, right beside the Causeway. {secs} seconds until its cells are full."],
-  ward_won: ["glad", "The siphon's wrecked and the spring is spitting aether at the sky. No ward for the Colossus."],
-  ward_lost: ["grim", "The cells are full and on their way north. The Colossus will walk behind an aether ward: hit it hard and keep hitting."],
+  ward_won: ["glad", "The siphon's wrecked and the spring is spitting aether at the sky. Pretty, in its way."],
+  ward_lost: ["grim", "The cells are full and on their way north. Too late for that one."],
   camp_e_warn: ["grim", "A column of engineers is forming up in the works yard. They're looking east, toward my flank."],
   camp_w_warn: ["grim", "Another camp party in the yard, facing west this time. They do like their tents."],
-  camp_start: ["grim", "Engineers marching to raise a forward camp on the {side} flank. Every minute it stands it gathers soldiers for the final push."],
-  camp_up: ["alarm", "The {side} camp is up and recruiting. Burn it before its war band is ready to march."],
-  camp_won: ["glad", "The {side} camp is ashes. Its war band won't be joining the party."],
+  camp_start: ["grim", "Engineers marching to raise a forward camp on the {side} flank. Catch them on the road if you can."],
+  camp_up: ["alarm", "The {side} camp is up and recruiting. Burn it."],
+  camp_won: ["glad", "The {side} camp is ashes. I can smell the canvas from here."],
   camp_none: ["glad", "Those engineers never got their camp up on the {side} flank. Good shooting."],
-  camp_lost: ["grim", "The {side} camp still stands. Its war band of {n} marches with the Colossus."],
+  camp_lost: ["grim", "The {side} camp still stands. Too late to burn it now."],
   pg25: ["calm", "The hammers in the works haven't stopped all night. My engineer reckons the Colossus is a quarter built."],
   pg50: ["grim", "Half built. I can see its back over the works wall from my tower now. It's ugly."],
   pg75: ["grim", "Three quarters done. They're mounting the Great Bombard. I've ordered the cellars cleared."],
   pg90: ["alarm", "They're firing its boilers. Not long now, commanders."],
   assault_warn: ["alarm", "The gantry is opening. One minute, commanders: get your armies onto the Causeway."],
-  assault: ["alarm", "There it is. The Colossus is walking. Everything you have, on the Causeway, now!"],
-  assault_bare: ["glad", "Thanks to you it comes with nothing but its own escort. We can do this."],
-  assault_full: ["grim", "It comes with everything they promised it. Heaven help us all."],
-  barrage: ["alarm", "Incoming! They had the range all along: the towers are hit!"],
+  assault: ["alarm", "There it is. The Colossus is out of the works. Everything you have, on the Causeway, now!"],
+  assault_bare: ["glad", "You kept them busy all day, commanders. Now let's finish it."],
+  assault_full: ["grim", "Look at the size of it. Heaven help us all."],
+  barrage: ["alarm", "Incoming! Shells on my walls, and that thing's still out of reach of my guns!"],
   col75: ["calm", "It's hurt! Keep at it!"],
-  col50: ["alarm", "Half its hull is gone and it's still walking. Keep firing!"],
+  col50: ["alarm", "Half its hull is gone and it's still rolling. Keep firing!"],
   col25: ["alarm", "It's burning! One more push, commanders!"],
   inrange: ["alarm", "It's in range of the Keep. Prudence, Mercy: give it everything!"],
   keep75: ["grim", "The Keep's taking hits. We'll hold."],
@@ -13035,14 +15826,15 @@ class SiegeDirector extends CoopDirector {
     for (const rd of this.roads) for (const [x, y] of rd.pts) {
       const r = rd.w + 0.5;
       for (let ty = Math.floor(y / T - r); ty <= Math.floor(y / T + r); ty++) for (let tx = Math.floor(x / T - r); tx <= Math.floor(x / T + r); tx++) {
-        if (0 <= tx && tx < W && 0 <= ty && ty < H && Math.hypot((tx + 0.5) * T - x, (ty + 0.5) * T - y) <= (rd.w + 0.5) * T) this.rail[ty * W + tx] = 1;
+        if (0 <= tx && tx < W && 0 <= ty && ty < H && DM.hypot((tx + 0.5) * T - x, (ty + 0.5) * T - y) <= (rd.w + 0.5) * T) this.rail[ty * W + tx] = 1;
       }
     }
     this.t_assault = Math.round(ms.assault * L.time) * TICK;
     this.objs = ms.objectives.map((d, i) => ({ i, d, key: d.key, st: "wait", t0: Math.round(d.at * L.time) * TICK, t1: 0, frac: 0, warned: false }));
     this.next_wave = Math.round(ms.waves.t0 * L.time) * TICK;
     this.wave_k = 0;
-    this.assault = null;                  // once the Colossus is out: {id, s, halt, plan, said}
+    this.assault = null;                  // once the Colossus is out: {id, s, halt, mods, plan, said, cen_t, cen_k}
+    this.miasma = [];                     // the Blight Censer's patches: {x, y, r, t (the tick it ends)}
     this.said = {}; this.idle_k = 0; this.last_voice = 0;
     this.stat = { kills: this.allies.map(() => 0), waves: 0, probes: 0, foes: 0, lost_units: 0, made: 0, forts: 0, outposts: 0, posts: 0 };
     this.lay_out();
@@ -13151,7 +15943,7 @@ class SiegeDirector extends CoopDirector {
     if (L.ups && now % (60 * TICK) === 0) {
       const tier = Math.min(3, Math.floor(now / TICK / 60 / (L.ups > 1 ? 6 : 9)));
       for (const u of ["infWeapons", "mechWeapons", "feyWeapons", "beastWeapons"]) if (tier) g.players[this.foe].lvl[u] = tier;
-      if (L.ups > 1 && tier > 1) for (const u of ["infArmor", "feyArmor", "beastArmor"]) g.players[this.foe].lvl[u] = tier - 1;
+      if (L.ups > 1 && tier > 1) for (const u of ["infArmor", "feyArmor"]) g.players[this.foe].lvl[u] = tier - 1;
     }
     // something to say in a long quiet stretch before the assault
     if (!this.assault && now - this.last_voice > 95 * TICK && sec > 60 && !this.objs.some((o) => o.st === "live" || (o.warned && o.st === "wait"))) this.voice("idle");
@@ -13280,7 +16072,7 @@ class SiegeDirector extends CoopDirector {
     const side = this.side_name(d.side);
     if (won) {
       this.voice(d.kind === "camp" ? (how === "none" ? "camp_none" : "camp_won") : d.key + "_won", { side });
-      this.say(`${d.name} ${d.where} spoiled: ${d.denied}.`, "good");
+      this.say(`${d.name} ${d.where} spoiled!`, "good");
       const [c, a] = this.reward(d.reward[0], d.reward[1]);
       if (c || a) this.say(`Salvage: +${c} coal and +${a} aether each`, "good");
     } else if (d.kind === "convoy" && o.frac < 1) {
@@ -13307,7 +16099,7 @@ class SiegeDirector extends CoopDirector {
     const goal0 = this.march_goal(0, x / n, y / n), goal1 = this.march_goal(1, x / n, y / n);
     if (!goal0) return 1;
     if (!goal1) return 0;
-    return Math.hypot(goal0[0] - x / n, goal0[1] - y / n) <= Math.hypot(goal1[0] - x / n, goal1[1] - y / n) ? 0 : 1;
+    return DM.hypot(goal0[0] - x / n, goal0[1] - y / n) <= DM.hypot(goal1[0] - x / n, goal1[1] - y / n) ? 0 : 1;
   }
 
   // ---------------------------------------------------------- convoys
@@ -13347,7 +16139,7 @@ class SiegeDirector extends CoopDirector {
           continue;
         }
         const [x, y, a] = coop_track_at(rd, cs);
-        e.x = x; e.y = y; e.face = a; e.moved = true;
+        e.x = x; e.y = y; e.face = g.turn_toward(e.face, a, e.data.turn || 9); e.moved = true;      // (turning at its rate)
         if (!e.order || e.order.t !== "hold") e.order = { t: "hold" };
         e.oq = []; e.path = []; e.path_goal = null;
       }
@@ -13360,20 +16152,29 @@ class SiegeDirector extends CoopDirector {
   }
 
   // ---------------------------------------------------------- the Colossus and the assault
-  // What the final attack holds, from the errands so far: the Colossus's hull, armour, ward, shell damage (a
-  // multiplier) and extra range (tiles), the war bands of the camps still standing, and the escort's numbers.
+  // The modules it will carry, from the errands carried out (SIEGE_MODULES): ids in SIEGE_MODULES order.
+  // the errands the Combine carried out (a convoy only if half its haulers got through)
+  lost_objs() { return this.objs.filter((o) => o.st === "lost" && (o.d.kind !== "convoy" || o.frac >= 0.5)); }
+  pick_modules() {
+    const lost = this.lost_objs();
+    const n = SIEGE_MOD_N[Math.min(SIEGE_MOD_N.length - 1, lost.length)];
+    const score = SIEGE_MODULES.map((m, i) => [sum(lost, (o) => m.from[o.key] || 0), i]).filter(([v]) => v > 0);
+    score.sort((a, b) => b[0] - a[0] || a[1] - b[1]);
+    return score.slice(0, n).map(([, i]) => i).sort((a, b) => a - b).map((i) => SIEGE_MODULES[i].id);
+  }
+  // What marches (for dev/coop.js): the modules, the hull and armour they make, the camps' war bands, the escort.
   plan() {
-    const L = this.L, by = (k) => first(this.objs, (o) => o.key === k);
-    const got = (k) => { const o = by(k); return o && o.st === "lost" ? o.frac : 0; };
-    const C = UNITS.colossus;
+    const L = this.L, C = UNITS.colossus, mods = this.assault ? this.assault.mods : this.pick_modules(), sk = mods.includes("skirts");
     let bands = 0;
     for (const o of this.objs) {
       if (o.forced_band) bands += L.band;
       else if (o.d.kind === "camp" && o.st !== "won" && o.gr && o.camp != null) bands += o.gr.ids.size;
     }
-    return { hp: Math.round(C.hp * L.col * (1 + SIEGE_FX.plating_hp * got("plating"))), armor: C.armor + Math.round(SIEGE_FX.plating_armor * got("plating")),
-             ward: got("ward") ? L.ward : 0, dmg: 1 + SIEGE_FX.shells * got("shells"), range: got("ranging") ? SIEGE_FX.range : 0,
-             barrage: got("ranging") > 0, bands, escort: Math.round(sum(Object.entries(this.ms.escort), ([k, n]) => Math.max(1, Math.round(n * L.escort)) * UNITS[k].supply)) };
+    // every errand carried out also brings the machine more plate and men to mend it (SIEGE_LOST_HP of its hull
+    // each), so each one is felt at the end even when it adds no module of its own
+    const nl = this.lost_objs().length;
+    return { mods, hp: Math.round(C.hp * L.col * (1 + SIEGE_LOST_HP * nl) * (sk ? 1 + C.modules.skirts.hp : 1)), armor: C.armor + (sk ? C.modules.skirts.armor : 0), bands,
+             escort: Math.round(sum(Object.entries(this.ms.escort), ([k, n]) => Math.max(1, Math.round(n * L.escort)) * UNITS[k].supply)) };
   }
 
   launch_colossus() {
@@ -13386,19 +16187,22 @@ class SiegeDirector extends CoopDirector {
         else this.obj_done(o, true, "none");
       }
     }
-    const P = this.plan(), rd = this.roads[0];
+    const mods = this.pick_modules(), rd = this.roads[0], C = UNITS.colossus, MD = C.modules;
+    this.assault = { id: null, s: 0, halt: false, mods, plan: null, said: {}, t0: now, cen_t: 0, cen_k: 0 };
+    const P = this.assault.plan = this.plan();
     const [x, y, a] = coop_track_at(rd, 0);
     const e = g.spawn_unit("colossus", this.foe, x, y);
-    // its own data, with what the errands added (stat_range, stat_dmg and the ward read it from there)
-    e.data = Object.assign({}, UNITS.colossus, { armor: P.armor, dmg: UNITS.colossus.dmg * P.dmg, range: UNITS.colossus.range + P.range,
-                                                  bonus: { structure: UNITS.colossus.bonus.structure * P.dmg },
-                                                  barrier: P.ward ? { absorb: P.ward, duration: 4, cooldown: SIEGE_FX.ward_cd } : null,
-                                                  weapons: UNITS.colossus.weapons.map((w) => Object.assign({}, w, { dmg: w.dmg * (0.5 + 0.5 * P.dmg) })) });
+    this.assault.id = e.id;
+    // its modules (boss_weapons fires a module's guns only while it is fitted) and its own data with what they add:
+    // the skirts' armour, the ranging mast's sight for the mortars, the heart-tree's ward (stat_armor, the sight and
+    // the ward read it from there)
+    e.mods = mods;
+    e.data = Object.assign({}, C, { armor: P.armor, sight: mods.includes("mortars") ? Math.max(C.sight, C.weapons.find((w) => w.module === "mortars").range + 1) : C.sight,
+                                    barrier: mods.includes("ward") ? { absorb: L.ward, duration: MD.ward.duration, cooldown: MD.ward.cooldown } : null });
     e.hp = e.maxhp = P.hp;
     e.face = e.tface = a;
     e.order = { t: "hold" };
     e.co_rail = true;
-    this.assault = { id: e.id, s: 0, halt: false, plan: P, said: {}, t0: now };
     // the escort marches out of the yard with it
     const f = ms.fortresses[0];
     const ids = this.spawn_group(ms.escort, f.yard[0], f.yard[1] + 2, L.escort);
@@ -13413,19 +16217,8 @@ class SiegeDirector extends CoopDirector {
     this.voice("assault");
     this.say("The Colossus is marching on Bellwether Keep! Destroy it!", "warn");
     this.ping(x, y, "wave", 10);
-    const adds = this.objs.filter((o) => o.st === "lost").length;
-    if (!adds) this.voice("assault_bare");
-    else if (adds >= this.objs.length - 1) this.voice("assault_full");
-    // the opening barrage: shells were ranged on the Keep's towers before the machine even set out
-    if (P.barrage) {
-      for (const id of this.keep.blds) {
-        const b = g.ents.get(id);
-        if (!b) continue;
-        b.hp = Math.max(1, b.hp - b.maxhp * (b.id === this.keep.id ? 0.15 : SIEGE_FX.barrage));
-        g.events.push(["boom", Math.round(b.x), Math.round(b.y), 50]);
-      }
-      this.voice("barrage");
-    }
+    if (!mods.length) this.voice("assault_bare");
+    else if (mods.length >= 3) this.voice("assault_full");
     this.dirty = true;
   }
 
@@ -13434,6 +16227,188 @@ class SiegeDirector extends CoopDirector {
     if (!A) return null;
     const e = this.g.ents.get(A.id);
     return e && !e.dead && e.hp > 0 ? e : null;
+  }
+
+  // ---------------------------------------------------------- the modules' guns (from boss_weapons, game_e.js)
+  // A module gun with a mode of its own, each tick while it is fitted: st is the gun's state there (cd, tgt, ang
+  // relative to nothing: a heading on the map, t the tick it last fired; the snapshot's ab.wa / wt / wf read them).
+  module_gun(u, w, st, mx, my, cdk) {
+    if (w.mode === "lob") this.gun_lob(u, w, st, mx, my, cdk);
+    else if (w.mode === "salvo") this.gun_salvo(u, w, st, mx, my, cdk);
+    else if (w.mode === "chain") this.gun_chain(u, w, st, mx, my, cdk);
+  }
+  // the damage multiplier of a module gun (damage research, as boss_fire)
+  gun_mult(u) { return u.data.dmg ? this.g.stat_dmg(u) / u.data.dmg : 1; }
+
+  // The siege mortars: a volley of w.salvo slow shells, w.gap s apart, at a building of the enemy's between minRange
+  // and range (armed ones first), each landing a little off its mark (w.scatter tiles, as drawn). A shell has no splash in
+  // the game (a big building would be found once per hash cell it spans): the building aimed at takes the hit.
+  gun_lob(u, w, st, mx, my, cdk) {
+    const g = this.g;
+    const ok = (b) => b && !b.dead && b.is_bld && b.hp > 0 && g.hostile(u.owner, b.owner) && g.visible_to(u.owner, b)
+      && g.rect_dist(mx, my, b) <= w.range * T && g.rect_dist(mx, my, b) >= (w.minRange || 0) * T;
+    if (st.q > 0) {
+      const b = g.ents.get(st.qid);
+      if (g.tick >= st.qt) {
+        if (b && !b.dead && b.hp > 0) { this.lob_shell(u, w, b, mx, my); st.t = g.tick; }
+        st.q -= 1; st.qt = g.tick + Math.max(1, Math.round(w.gap * TICK));
+      }
+      if (b) st.ang = g.turn_toward(st.ang, DM.atan2(b.y - my, b.x - mx), w.turret);
+      return;
+    }
+    let tg = st.tgt != null ? (g.ents.get(st.tgt) ?? null) : null;
+    if (tg && !ok(tg)) tg = null;
+    if (!tg && (g.tick + u.id) % 15 === 0) {
+      let bd = 1e18;
+      for (const id of this.mortar_marks(u)) {
+        const b = g.ents.get(id);
+        if (!ok(b)) continue;
+        const d = g.rect_dist(mx, my, b) + (b.data.dmg ? 0 : 12 * T);
+        if (d < bd) { bd = d; tg = b; }
+      }
+    }
+    st.tgt = tg ? tg.id : null;
+    if (!tg) { st.ang = g.turn_toward(st.ang, u.face + (w.rest ?? 0), w.turret * 0.4); return; }
+    const ta = DM.atan2(tg.y - my, tg.x - mx);
+    st.ang = g.turn_toward(st.ang, ta, w.turret);
+    if (st.cd <= 0 && Math.abs(g.angdiff(st.ang, ta)) < 0.15) {
+      st.q = w.salvo; st.qid = tg.id; st.qt = g.tick; st.cd = w.cd * cdk;
+      if (!this.assault.said.barrage && this.keep.blds.includes(tg.id)) { this.assault.said.barrage = true; this.voice("barrage"); }
+    }
+  }
+  // the buildings the mortars may shell: the Keep's, and any of the commanders' (in the order the map keeps them)
+  mortar_marks(u) {
+    const g = this.g, out = this.keep.blds.slice();
+    for (const e of g.query(u.x, u.y, 24 * T)) if (e.is_bld && !out.includes(e.id) && g.hostile(u.owner, e.owner)) out.push(e.id);
+    return out;
+  }
+  lob_shell(u, w, b, mx, my) {
+    const g = this.g, mult = this.gun_mult(u), bon = [w.bonus ?? {}, mult], extra = g.bonus_vs(bon, b);
+    const a = g.rng.uniform(0, 6.283), r = (w.scatter || 0) * T * Math.sqrt(g.rng.uniform(0, 1));
+    const ax = b.x + DM.cos(a) * r, ay = b.y + DM.sin(a) * r, tt = Math.max(0.5, DM.hypot(ax - mx, ay - my) / (PROJ_SPEED.mortar * T));
+    g.events.push(["shot", u.id, w.weapon, Math.round(mx), Math.round(my), Math.round(ax), Math.round(ay)]);
+    g.projectiles.push({ "t": tt, "tid": b.id, "x": ax, "y": ay, "dmg": w.dmg * mult, "extra": extra, "splash": 0, "owner": u.owner,
+                         "w": w.weapon, "air": false, "ap": w.ap ?? "none", "ff": false, "src": u, "core": 0, "nobld": false, "bon": bon });
+    u.fired = 0.3;
+  }
+
+  // The rocket racks: every w.cd s they lock onto the thickest crowd of the enemy's ground troops in reach (at least
+  // w.need within w.spread tiles of one of them), mark its ground at once (a "warn" event: the page draws the
+  // ring until the last rocket lands), turn onto it for w.lock s and ripple w.salvo rockets into it, each at a
+  // random spot inside the ring. Troops that see the ring and move are spared.
+  gun_salvo(u, w, st, mx, my, cdk) {
+    const g = this.g;
+    if (st.q > 0) {
+      if (g.tick >= st.qt) {
+        const a = g.rng.uniform(0, 6.283), r = w.spread * T * Math.sqrt(g.rng.uniform(0, 1));
+        this.salvo_rocket(u, w, st.ax + DM.cos(a) * r, st.ay + DM.sin(a) * r, mx, my);
+        st.t = g.tick;
+        st.q -= 1; st.qt = g.tick + Math.max(1, Math.round(w.gap * TICK));
+      }
+      st.ang = g.turn_toward(st.ang, DM.atan2(st.ay - my, st.ax - mx), w.turret);
+      return;
+    }
+    if (st.lk) {
+      st.ang = g.turn_toward(st.ang, DM.atan2(st.ay - my, st.ax - mx), w.turret);
+      if (g.tick >= st.lk) { st.lk = 0; st.q = w.salvo; st.qt = g.tick; }
+      return;
+    }
+    if (st.cd > 0 || (g.tick + u.id) % 10 !== 0) {
+      if (st.cd <= 0 || st.cd < w.cd - 3) st.ang = g.turn_toward(st.ang, u.face + (w.rest ?? 0), w.turret * 0.4);
+      return;
+    }
+    const c = this.crowd(u, w, mx, my);
+    if (!c) { st.tgt = null; return; }
+    st.ax = c[0]; st.ay = c[1]; st.tgt = c[2];
+    const turn = Math.abs(g.angdiff(st.ang, DM.atan2(st.ay - my, st.ax - mx))) / w.turret;
+    st.lk = g.tick + Math.max(1, Math.round((w.lock + turn) * TICK));
+    st.cd = w.cd * cdk;
+    const fly = DM.hypot(st.ax - mx, st.ay - my) / (PROJ_SPEED.rocket * T);
+    g.events.push(["warn", Math.round(st.ax), Math.round(st.ay), Math.round((w.spread + 0.5) * T), Math.trunc((w.lock + turn + w.salvo * w.gap + fly) * 1000), "fire"]);
+  }
+  // the thickest crowd of enemy ground troops between minRange and range: [x, y, id of the one at its middle], the
+  // middle being the mean of those within w.spread of the best one; null when no crowd is big enough
+  crowd(u, w, mx, my) {
+    const g = this.g, R = w.spread * T, cand = [];
+    for (const e of g.query(mx, my, w.range * T + T)) {
+      if (e.dead || e.is_bld || e.is_res || e.air || e.hidden || !g.hostile(u.owner, e.owner) || !g.visible_to(u.owner, e)) continue;
+      const d = DM.hypot(e.x - mx, e.y - my);
+      if (d <= w.range * T && d >= (w.minRange || 0) * T) cand.push(e);
+    }
+    if (cand.length < (w.need || 1)) return null;
+    let best = null, bn = 0;
+    for (let i = 0; i < cand.length && i < 60; i++) {
+      const c = cand[i];
+      let n = 0;
+      for (const e of cand) if (DM.hypot(e.x - c.x, e.y - c.y) <= R) n += e.data.supply || 1;
+      if (n > bn) { bn = n; best = c; }
+    }
+    if (!best || bn < (w.need || 1)) return null;
+    let x = 0, y = 0, k = 0;
+    for (const e of cand) if (DM.hypot(e.x - best.x, e.y - best.y) <= R) { x += e.x; y += e.y; k += 1; }
+    return [x / k, y / k, best.id];
+  }
+  salvo_rocket(u, w, x, y, mx, my) {
+    const g = this.g, mult = this.gun_mult(u), tt = Math.max(0.15, DM.hypot(x - mx, y - my) / (PROJ_SPEED.rocket * T));
+    g.events.push(["shot", u.id, w.weapon, Math.round(mx), Math.round(my), Math.round(x), Math.round(y)]);
+    g.projectiles.push({ "t": tt, "tid": null, "x": x, "y": y, "dmg": w.dmg * mult, "extra": 0, "splash": w.splash * T, "owner": u.owner,
+                         "w": w.weapon, "air": false, "ap": w.ap ?? "none", "ff": false, "src": u, "core": 0, "nobld": true, "bon": [w.bonus ?? {}, mult] });
+    u.fired = 0.3;
+  }
+
+  // The arc coil: a bolt at the nearest enemy in reach (aircraft too, not buildings) every w.cd s, jumping on to up
+  // to w.jumps more, each the nearest not yet struck within w.jump tiles of the last, w.falloff weaker each time.
+  gun_chain(u, w, st, mx, my, cdk) {
+    const g = this.g;
+    const ok = (e) => e && !e.dead && !e.is_bld && !e.is_res && !e.hidden && e.hp > 0 && g.hostile(u.owner, e.owner) && g.visible_to(u.owner, e)
+      && DM.hypot(e.x - mx, e.y - my) - e.r <= w.range * T;
+    let tg = st.tgt != null ? (g.ents.get(st.tgt) ?? null) : null;
+    if (tg && !ok(tg)) tg = null;
+    if (!tg && (g.tick + u.id) % 5 === 0) tg = minBy(g.query(mx, my, w.range * T + 2 * T).filter(ok), (e) => DM.hypot(e.x - mx, e.y - my));
+    st.tgt = tg ? tg.id : null;
+    if (!tg) return;
+    st.ang = DM.atan2(tg.y - my, tg.x - mx);
+    if (st.cd > 0) return;
+    st.cd = w.cd * cdk; st.t = g.tick; u.fired = 0.3;
+    let amt = w.dmg * this.gun_mult(u), cur = tg;
+    const hit = new Set([tg.id]);
+    g.events.push(["shot", u.id, w.weapon, Math.round(mx), Math.round(my), Math.round(tg.x), Math.round(tg.y)]);
+    g.damage(tg, amt, u.owner, w.ap ?? "none", u);
+    for (let j = 0; j < w.jumps; j++) {
+      const c0 = cur, nxt = minBy(g.query(c0.x, c0.y, w.jump * T + T).filter((e) => !hit.has(e.id) && !e.dead && !e.is_bld && !e.is_res && !e.hidden && e.hp > 0
+        && g.hostile(u.owner, e.owner) && g.visible_to(u.owner, e) && DM.hypot(e.x - c0.x, e.y - c0.y) <= w.jump * T), (e) => DM.hypot(e.x - c0.x, e.y - c0.y));
+      if (!nxt) break;
+      amt *= w.falloff;
+      g.events.push(["chain", Math.round(c0.x), Math.round(c0.y), Math.round(nxt.x), Math.round(nxt.y)]);
+      g.damage(nxt, amt, u.owner, w.ap ?? "none", u);
+      hit.add(nxt.id); cur = nxt;
+    }
+  }
+
+  // The blight censer: every `every` s a patch of miasma is left behind the machine or beside it (in turn: astern,
+  // port, astern, starboard), for `duration` s; twice a second each patch hurts the enemy's ground troops inside it
+  // (dps, through armour; a unit in several patches is hurt once) and slows them.
+  step_censer(e) {
+    const g = this.g, A = this.assault, cs = UNITS.colossus.modules.censer;
+    if (!this.miasma) this.miasma = [];
+    if (e && A.mods.includes("censer") && g.tick >= A.cen_t) {
+      A.cen_t = g.tick + Math.round(cs.every * TICK);
+      const k = A.cen_k++ % 4, fwd = k % 2 === 0 ? -3.4 : -0.9, side = k === 1 ? -2.9 : k === 3 ? 2.9 : 0;
+      const c = DM.cos(e.face), sn = DM.sin(e.face), x = e.x + (fwd * c - side * sn) * T, y = e.y + (fwd * sn + side * c) * T;
+      this.miasma.push({ x, y, r: cs.radius * T, t: g.tick + Math.round(cs.duration * TICK) });
+      g.events.push(["blight", Math.round(x), Math.round(y), Math.round(cs.radius * T), Math.trunc(cs.duration * 1000)]);
+    }
+    if (!this.miasma.length || g.tick % 15 !== 0) return;
+    this.miasma = this.miasma.filter((m) => m.t > g.tick);
+    const hit = new Set();
+    for (const m of this.miasma) {
+      for (const u of g.query(m.x, m.y, m.r + T)) {
+        if (hit.has(u.id) || u.dead || u.is_bld || u.is_res || u.air || u.hp <= 0 || !g.hostile(this.foe, u.owner) || DM.hypot(u.x - m.x, u.y - m.y) > m.r) continue;
+        hit.add(u.id);
+        g.damage(u, cs.dps * 0.5, this.foe, "full");
+        u.slow_t = Math.max(u.slow_t, cs.slow);
+      }
+    }
   }
 
   // Each tick: it walks the Causeway at its own pace, whatever is in the way, until the Keep is within reach of the
@@ -13448,13 +16423,15 @@ class SiegeDirector extends CoopDirector {
       this.finish(true, "The Colossus is destroyed and Bellwether Keep stands.");
       return;
     }
+    this.step_censer(e);
     const keep = g.ents.get(this.keep.id), rng = g.stat_range(e);
     if (!A.halt) {
       if (keep && g.edge_dist(e, keep) <= rng - 1.5 * T) { A.halt = true; this.voice("inrange"); this.dirty = true; }
       else if (A.s >= rd.len) A.halt = true;
       else A.s += SIEGE_WALK * T * DT;
       const [x, y, a] = coop_track_at(rd, Math.min(rd.len, A.s));
-      e.x = x; e.y = y; e.face = a; e.moved = !A.halt;
+      // (its hull swings round the Causeway's bends at its own rate, data turn, as the page draws it)
+      e.x = x; e.y = y; e.face = g.turn_toward(e.face, a, e.data.turn || 9); e.moved = !A.halt;
     }
     if (!e.order || e.order.t !== "hold") e.order = { t: "hold" };
     e.oq = []; e.path = []; e.path_goal = null;
@@ -13492,7 +16469,7 @@ class SiegeDirector extends CoopDirector {
     const idle = (list) => list.filter((u) => !u.order && u.target == null).map((u) => u.id);
     const keep_goal = (x, y) => {
       let best = null, bd = 1e18;
-      for (const id of this.keep.blds) { const b = g.ents.get(id); if (b && !b.dead) { const d = Math.hypot(b.x - x, b.y - y) - (id === this.keep.id ? 4 * T : 0); if (d < bd) { bd = d; best = b; } } }
+      for (const id of this.keep.blds) { const b = g.ents.get(id); if (b && !b.dead) { const d = DM.hypot(b.x - x, b.y - y) - (id === this.keep.id ? 4 * T : 0); if (d < bd) { bd = d; best = b; } } }
       return best ? [best.x, best.y] : null;
     };
     for (const gr of this.groups) {
@@ -13507,7 +16484,7 @@ class SiegeDirector extends CoopDirector {
         const [lx, ly] = coop_track_at(this.roads[gr.o.d.road], Math.min(gr.o.len, s + 4 * T));
         const run = [], walk = [];
         for (const u of us) {
-          const d = Math.hypot(u.x - lead.x, u.y - lead.y);
+          const d = DM.hypot(u.x - lead.x, u.y - lead.y);
           if (d > 10 * T) run.push(u.id);
           else if (u.target == null || d > 7 * T) walk.push(u.id);
         }
@@ -13526,7 +16503,7 @@ class SiegeDirector extends CoopDirector {
           const [lx, ly] = coop_track_at(rd, Math.min(rd.len, A.s + 7 * T));
           const run = [], walk = [];
           for (const u of us) {
-            const d = Math.hypot(u.x - col.x, u.y - col.y);
+            const d = DM.hypot(u.x - col.x, u.y - col.y);
             if (d > 16 * T) run.push(u.id);
             else if (u.target == null || d > 10 * T) walk.push(u.id);
           }
@@ -13574,11 +16551,9 @@ class SiegeDirector extends CoopDirector {
     const thin = (rd) => rd.pts.filter((p, i) => i % 3 === 0 || i === rd.pts.length - 1).map((p) => [Math.round(p[0]), Math.round(p[1])]);
     return { "kind": "siege", "title": ms.title, "enemy": ms.enemy.name, "foe": this.foe, "keeper": this.keeper, "level": this.level, "levelName": L.name,
              "speaker": ms.garrison.speaker, "speakerTitle": ms.garrison.speakerTitle, "keepName": ms.garrison.keep,
-             "objs": this.objs.map((o) => { const [x, y] = this.obj_at(o); return { "key": o.key, "kind": o.d.kind, "name": o.d.name, "where": o.d.where, "gives": o.d.gives, "denied": o.d.denied, "x": Math.round(x * T), "y": Math.round(y * T) }; }),
+             "objs": this.objs.map((o) => { const [x, y] = this.obj_at(o); return { "key": o.key, "kind": o.d.kind, "name": o.d.name, "where": o.d.where, "x": Math.round(x * T), "y": Math.round(y * T) }; }),
              "roads": this.roads.map((rd) => ({ "name": rd.name, "w": rd.w, "pts": thin(rd) })), "tracks": [],
-             "keep": [Math.round(K.x), Math.round(K.y)], "warn": SIEGE_WARN, "gantry": this.gantry,
-             // the Colossus as it would march with none of the errands carried out: [hull, armour, range in tiles]
-             "base": [Math.round(UNITS.colossus.hp * L.col), UNITS.colossus.armor, UNITS.colossus.range] };
+             "keep": [Math.round(K.x), Math.round(K.y)], "warn": SIEGE_WARN, "gantry": this.gantry };
   }
 
   snapshot(snap) {
@@ -13601,12 +16576,13 @@ class SiegeDirector extends CoopDirector {
       }
       return row;
     });
-    const P = this.plan(), col = this.colossus(), K = g.ents.get(this.keep.id);
+    const col = this.colossus(), K = g.ents.get(this.keep.id);
     if (col) hp.push([col.id, col.maxhp]);
     snap.co = { "pg": Math.round(1000 * Math.min(1, g.tick / this.t_assault)), "ta": this.t_assault, "ob": ob, "hp": hp,
-                "fa": [P.hp, P.armor, P.ward, Math.round(P.dmg * 100), P.range, P.bands, P.escort],
                 "col": col ? [col.id, Math.round(100 * Math.min(1, this.assault.s / this.roads[0].len)), this.assault.halt ? 1 : 0, Math.round(col.bar_t > 0 ? col.bar_hp : 0)] : (this.assault ? -1 : null),
-                "keep": K && !K.dead ? [K.id, Math.round(K.hp), K.maxhp] : null };
+                "keep": K && !K.dead ? [K.id, Math.round(K.hp), K.maxhp] : null,
+                // the modules the Colossus carries, once it is out (the page shows them on the machine)
+                "md": this.assault ? this.assault.mods : null };
   }
 
   map_info() {
@@ -13616,9 +16592,166 @@ class SiegeDirector extends CoopDirector {
   }
 
   // ---------------------------------------------------------- the allied computer players
+  // One errand for both commanders at once. Early on neither army alone is a match for an errand's guard (the
+  // Ranging Tower at 3:20 went uncontested in every game while each commander waited to be strong enough by itself),
+  // so their free armies are counted together against the guard actually standing there, and both go: to a rally
+  // point out of the guard's reach first, then in together once enough of them have gathered (or the errand's time is
+  // nearly up). Among the live errands the one whose success would hurt the defence most is preferred, nearer ones
+  // over farther. A commander playing in person decides it: the errand their army is heading for is the one their
+  // computer ally joins, whatever the numbers. Worked out once a half-second for both (errand_pick).
+  ally_force(p) {
+    const g = this.g, units = [];
+    let sup = 0, x = 0, y = 0;
+    for (const e of g.ents.values()) {
+      if (e.owner !== p || e.is_bld || e.is_res || e.dead || e.inside || e.illusion || e.hidden || g.is_worker(e) || e.kind === "mite") continue;
+      if (!((e.data.dmg ?? 0) > 0) && !g.aa_weapon(e)) continue;
+      const w = e.data.supply || 1;
+      units.push(e); sup += w; x += e.x * w; y += e.y * w;
+    }
+    return { p, units, sup, x: sup ? x / sup : 0, y: sup ? y / sup : 0 };
+  }
+  // where an errand is fought now ([x, y]) and the strength standing there in supply (guards, and its buildings' guns)
+  // (an errand foreseen but not begun: where it will be met, and its guard as the level will send it)
+  errand_front(o) {
+    const g = this.g, d = o.d;
+    let gs = 0;
+    if (o.st === "wait" || this.unrolled(o)) {
+      const comp = d.guard || d.escort || {};
+      for (const k in comp) { const want = comp[k] * this.L.guard; gs += Math.max(want >= 0.4 ? 1 : 0, Math.round(want)) * (UNITS[k].supply || 1); }
+      // (a convoy is best met a third of the way along its road, far from the works' guns)
+      const at = d.kind === "convoy" ? coop_track_at(this.roads[d.road], this.roads[d.road].len * 0.35).slice(0, 2) : this.obj_at(o).map((v) => v * T);
+      return [at, gs + (d.kind === "hold" ? 3 : d.kind === "camp" ? 8 : 2)];
+    }
+    if (o.gr) for (const id of o.gr.ids) { const e = g.ents.get(id); if (e && !e.dead) gs += e.data.supply || 1; }
+    if (d.kind === "hold") {
+      const b = g.ents.get(o.bid);
+      return b ? [[b.x, b.y], gs + 3] : null;
+    }
+    if (d.kind === "convoy") {
+      const [lead] = this.convoy_lead(o);
+      return lead ? [[lead.x, lead.y], gs + 2] : null;
+    }
+    const c = o.camp != null ? g.ents.get(o.camp) : null;
+    if (c) return [[c.x, c.y], gs + 8];                         // (the camp's tower and cannon tower)
+    let x = 0, y = 0, n = 0;
+    if (o.gr) for (const id of o.gr.ids) { const e = g.ents.get(id); if (e) { x += e.x; y += e.y; n++; } }
+    return n ? [[x / n, y / n], gs + 2] : null;
+  }
+  errand_pick() {
+    const g = this.g, now = g.tick;
+    if (this.co_pick && now - this.co_pick.t < 15) return this.co_pick.P;
+    const ais = new Map();
+    for (const ai of g.ai || []) if (ai.coop_think) ais.set(ai.co_me, ai);
+    const free = [], people = [];
+    for (const p of this.allies) {
+      if (!g.players[p].alive) continue;
+      const F = this.ally_force(p);
+      if (!ais.has(p)) { people.push(F); continue; }
+      // (a commander with raiders at home sees to them first: see coop_think)
+      if (F.sup >= 4 && !(this.threat[p].sup >= Math.max(3, 0.12 * F.sup))) free.push(F);
+    }
+    const near_fortress = (x, y) => this.forts.some((f) => f.fortress && DM.hypot(f.x - x, f.y - y) < f.r + 4 * T);
+    let P = null, best = -1;
+    for (const o of this.objs) {
+      // (one foreseen, its warning given: the armies wait where it will be met)
+      const soon = (o.st === "wait" && o.warned) || this.unrolled(o);
+      if (o.st !== "live" && !soon) continue;
+      const fr = this.errand_front(o);
+      if (!fr) continue;
+      const [[x, y], gs] = fr;
+      if (near_fortress(x, y)) continue;
+      // a commander in person heading there: their troops ordered to it or already at it
+      let hs = 0;
+      for (const F of people) for (const u of F.units) {
+        const t = u.order && u.order.id != null ? g.ents.get(u.order.id) : null;
+        const ox = t ? t.x : u.order && typeof u.order.x === "number" ? u.order.x : u.x, oy = t ? t.y : u.order && typeof u.order.y === "number" ? u.order.y : u.y;
+        if (DM.hypot(ox - x, oy - y) < 16 * T || DM.hypot(u.x - x, u.y - y) < 12 * T) hs += u.data.supply || 1;
+      }
+      const person = hs >= 3;
+      const need = 1.25 * gs + 4;
+      const have = hs + sum(free, (F) => F.sup);
+      if (!free.length || (!person && have < need)) continue;
+      const dist = sum(free, (F) => DM.hypot(F.x - x, F.y - y)) / free.length;
+      const score = (SIEGE_WORTH[o.key] ?? 1.5) * (person ? 4 : 1) * (soon ? 0.4 : 1) / (1 + dist / (60 * T));
+      if (score > best) { best = score; P = { o, x, y, need, hs, person, soon, with: free.map((F) => F.p), forces: free, people }; }
+    }
+    if (P && P.soon && P.o.d.kind === "convoy") {
+      // beside the road where the convoy will be met, on the side the armies come from
+      const ax = sum(P.forces, (F) => F.x) / P.forces.length - P.x, ay = sum(P.forces, (F) => F.y) / P.forces.length - P.y;
+      const l = Math.max(1, DM.hypot(ax, ay));
+      P.rally = [P.x + ax / l * 3 * T, P.y + ay / l * 3 * T];
+      P.go = false;
+    } else if (P && P.o.d.kind !== "convoy") {
+      // the rally: 13 tiles short of the errand on the side the armies come from, until they are there together
+      const ax = sum(P.forces, (F) => F.x) / P.forces.length - P.x, ay = sum(P.forces, (F) => F.y) / P.forces.length - P.y;
+      const l = Math.max(1, DM.hypot(ax, ay));
+      P.rally = [P.x + ax / l * 13 * T, P.y + ay / l * 13 * T];
+      if (this.co_go !== P.o.i && !P.soon) {          // (not before it begins)
+        let there = 0;
+        for (const F of P.forces.concat(P.people)) for (const u of F.units) {
+          if (DM.hypot(u.x - P.rally[0], u.y - P.rally[1]) < 10 * T || DM.hypot(u.x - P.x, u.y - P.y) < 15 * T) there += u.data.supply || 1;
+        }
+        const late = P.o.d.kind === "hold" && P.o.t1 - now < 40 * TICK;
+        if (there >= 0.8 * P.need || late || (P.person && P.hs >= 3 && P.people.some((F) => F.units.some((u) => DM.hypot(u.x - P.x, u.y - P.y) < 15 * T)))) this.co_go = P.o.i;
+      }
+      P.go = this.co_go === P.o.i;
+    }
+    this.co_pick = { t: now, P };
+    return P;
+  }
+
+  // Is an errand coming (within a minute and a half) or on that both commanders' armies together are no match for?
+  // Then the allied computer players put their army before tech and greed (CoopAI.behind) until they are: in their
+  // usual greedy opening the two held 8 and 9 supply of army from 3:00 to 5:00, while the Ranging Tower stood.
+  army_short() {
+    const g = this.g, now = g.tick;
+    if (this.co_short && now - this.co_short.t < 30) return this.co_short.v;
+    let v = false;
+    if (!this.assault) {
+      let have = 0;
+      for (const p of this.allies) if (g.players[p].alive) have += this.ally_force(p).sup;
+      for (const o of this.objs) {
+        let gs = 0;
+        if (!(o.st === "live" || (o.st === "wait" && o.t0 - now < 90 * TICK))) continue;
+        const fr = this.errand_front(o);
+        if (!fr) continue;
+        gs = fr[1];
+        if (have < 1.25 * gs + 4) { v = true; break; }
+      }
+    }
+    this.co_short = { t: now, v };
+    return v;
+  }
+
+  // a convoy begun whose first hauler has not yet rolled out of the quarry
+  unrolled(o) { return o.d.kind === "convoy" && o.st === "live" && !!o.cars && o.cars.every((c) => c.st === 0); }
+
+  // the Colossus for the allied computer players' production (CoopAI.mix_for): s rises from 0 at 60% of its build to
+  // 1 at 85%, with its tags and the armour it will have
+  boss_prep() {
+    const pg = this.g.tick / this.t_assault, s = Math.min(1, Math.max(0, (pg - 0.6) / 0.25));
+    if (!(s > 0) || (this.assault && !this.colossus())) return null;
+    return { s, tags: UNITS.colossus.tags, armor: this.plan().armor };
+  }
+
+  // the first point ahead of a convoy's lead hauler the army can get to before it does, out of the works' reach
+  convoy_meet(o, reach, clear, cx, cy) {
+    const [lead, ls] = this.convoy_lead(o);
+    if (!lead) return null;
+    const rdc = this.roads[o.d.road];
+    for (let s = ls + 2 * T; s < rdc.len - 4 * T; s += 2 * T) {
+      const q = coop_track_at(rdc, s);
+      if (reach(q[0], q[1]) > (s - ls) / o.speed + 3 || !clear(q[0], q[1])) continue;
+      return { t: "hunt", e: lead, x: q[0], y: q[1] + 2 * T, r: 12 * T };
+    }
+    if (DM.hypot(lead.x - cx, lead.y - cy) < 14 * T && clear(lead.x, lead.y)) return { t: "hunt", e: lead, x: lead.x, y: lead.y, r: 12 * T };
+    return null;
+  }
+
   // Their errands in the siege: once the Colossus is out, everything at it; shortly before, take up a place by the
-  // Causeway in front of the Keep; meanwhile the live errand the army is a match for, nearest first (a convoy is
-  // met ahead of its lead hauler, a camp party caught on its way); else help the other commander.
+  // Causeway in front of the Keep; meanwhile the errand picked for both (errand_pick), or else the live errand the
+  // army alone is a match for, nearest first (a convoy is met ahead of its lead hauler, a camp party caught on its
+  // way); else help the other commander.
   ai_task(ai, A) {
     const g = this.g, { now, hall, body, sup, cx, cy, tha, other, reach, clear } = A, rd = this.roads[0];
     const ours = hall.x < W * T / 2 ? -1 : 1;                 // which side of the Causeway is ours
@@ -13627,17 +16760,24 @@ class SiegeDirector extends CoopDirector {
     // works' guns and garrison, which would join in if it were fought as it walks out of the gantry)
     const stage = coop_track_at(rd, rd.len * 0.62);
     if (col) {
-      if (!this.assault.halt && this.assault.s < rd.len * 0.62 - 18 * T && Math.hypot(col.x - cx, col.y - cy) > 14 * T) {
+      if (!this.assault.halt && this.assault.s < rd.len * 0.62 - 18 * T && DM.hypot(col.x - cx, col.y - cy) > 14 * T) {
         return { t: "stage", x: stage[0] + ours * 5 * T, y: stage[1], all: true };
       }
       const q = this.assault.halt ? [col.x, col.y] : coop_track_at(rd, Math.min(rd.len, this.assault.s + 5 * T));
       return { t: "hunt", e: col, x: q[0] + ours * 2 * T, y: q[1], r: 13 * T, all: true };
     }
     if (this.t_assault - now < (reach(stage[0], stage[1]) + 30) * TICK) return { t: "stage", x: stage[0] + ours * 5 * T, y: stage[1], all: true };
+    const P = this.errand_pick();
+    if (P && P.with.includes(ai.co_me)) {
+      const o = P.o;
+      if (o.d.kind === "convoy" && !P.soon) { const t = this.convoy_meet(o, reach, clear, cx, cy); if (t) return t; }
+      else if (!P.go) return { t: "rally", x: P.rally[0], y: P.rally[1] };
+      else return { t: "obj", x: P.x, y: P.y + (o.d.kind === "hold" ? 2 * T : 0) };
+    }
     let best = null, bd = 1e18;
     const guard_sup = (gr) => { let n = 0; if (gr) for (const id of gr.ids) { const e = g.ents.get(id); if (e) n += e.data.supply || 1; } return n; };
     for (const o of this.objs) {
-      if (o.st !== "live") continue;
+      if (o.st !== "live" || (P && P.o === o)) continue;
       const d = o.d;
       let task = null, str = 0;
       if (d.kind === "hold") {
@@ -13646,18 +16786,8 @@ class SiegeDirector extends CoopDirector {
         str = guard_sup(o.gr) + 4;
         task = { t: "obj", x: b.x, y: b.y + 2 * T };
       } else if (d.kind === "convoy") {
-        const [lead, ls] = this.convoy_lead(o);
         str = guard_sup(o.gr) + 2;
-        if (!lead) continue;
-        // the first point ahead of the lead hauler we can get to before it does, out of the works' reach
-        const rdc = this.roads[d.road];
-        for (let s = ls + 2 * T; s < rdc.len - 4 * T; s += 2 * T) {
-          const q = coop_track_at(rdc, s);
-          if (reach(q[0], q[1]) > (s - ls) / o.speed + 3 || !clear(q[0], q[1])) continue;
-          task = { t: "hunt", e: lead, x: q[0], y: q[1] + 2 * T, r: 12 * T };
-          break;
-        }
-        if (!task && Math.hypot(lead.x - cx, lead.y - cy) < 14 * T && clear(lead.x, lead.y)) task = { t: "hunt", e: lead, x: lead.x, y: lead.y, r: 12 * T };
+        task = this.convoy_meet(o, reach, clear, cx, cy);
       } else if (d.kind === "camp") {
         const c = o.camp != null ? g.ents.get(o.camp) : null;
         str = guard_sup(o.gr) + (c ? 6 : 0) + 10;
@@ -13669,7 +16799,7 @@ class SiegeDirector extends CoopDirector {
         }
       }
       if (!task || sup < 1.2 * str + 5) continue;
-      const dist = Math.hypot(task.x - hall.x, task.y - hall.y);
+      const dist = DM.hypot(task.x - hall.x, task.y - hall.y);
       if (dist < bd) { bd = dist; best = task; }
     }
     if (best) return best;
@@ -13686,7 +16816,7 @@ function coop_clock(ticks) { const s = Math.max(0, Math.ceil(ticks / TICK)); ret
 //   objectives: the Combine's errands in order. kind hold (a structure bld [kind, ox, oy] raised at at_xy with
 //     guards, to stand hold seconds), convoy (haulers along road number `road` at speed tiles a second, with an
 //     escort), camp (engineers and an escort from the works raise ms.camp on `side`, which then musters ms.band);
-//     at: when it begins; gives: what it adds to the final attack; denied: what spoiling it denies; reward: salvage
+//     at: when it begins; reward: salvage
 //     [coal, aether] to each commander when it is spoiled
 //   escort: the troops that march with the Colossus; keep: the Keep (citadel origin, towers [kind, ox, oy, tier],
 //     its garrison's units and where they stand); gantry: where the Colossus is built; assault: when it marches
@@ -13698,8 +16828,7 @@ COOP_MISSIONS["CS"] = {
   enemy: { name: "Cinder Combine", color: "#ef7d1a" },
   garrison: { name: "Bellwether Garrison", color: "#1fa3a0", speaker: "Castellan Brack", speakerTitle: "Castellan Odile Brack, Bellwether Keep", keep: "Bellwether Keep" },
   brief: ["The Cinder Combine is building a Colossus in its Cinderworks at the north end of the pass, to break Bellwether Keep at the south end. Castellan Brack's garrison cannot stop it alone.",
-          "While it is built, the Combine sends out errands that each make the final attack stronger: a ranging tower, convoys of armour and powder, a siphon rig, forward camps. Spoil them, and the panel shows what each one took away.",
-          "You don't have to spoil them all if you can mount a strong enough defence. Let most of them through and the Colossus will be very hard to stop.",
+          "While it is built, the Combine sends out errands across the pass: a ranging tower, convoys of armour and powder, a siphon rig, forward camps. Spoil what you can.",
           "When it is finished the Colossus walks the Causeway to the Keep. Destroy it before it breaks the Keep's walls.",
           "Combine raiders march on your bases now and then; the Cinderworks itself is too strong to storm."],
   goal: (L) => ["Destroy the Colossus before it breaks Bellwether Keep. It marches in {0} minutes.", [Math.round(1320 * L.time / 60)]],
@@ -13719,23 +16848,17 @@ COOP_MISSIONS["CS"] = {
   band: ["rifleman", "sentinel", "archer", "walker", "rocketeer", "rifleman", "boar", "flamer", "spitter", "ironclad", "archer", "gyro"],
   objectives: [
     { key: "ranging", kind: "hold", name: "Ranging Tower", where: "on the Knoll", at: 200, hold: 150, bld: ["rangefinder", 74, 59], at_xy: [75.5, 60.5],
-      guard: { rifleman: 4, sentinel: 2, rocketeer: 2, walker: 1 }, reward: [100, 50],
-      gives: `Ranged guns: +${SIEGE_FX.range} range for the Great Bombard, and an opening barrage on the Keep's towers`, denied: "no ranged guns, no opening barrage" },
+      guard: { rifleman: 4, sentinel: 2, rocketeer: 2, walker: 1 }, reward: [100, 50] },
     { key: "plating", kind: "convoy", name: "Armour Convoy", where: "on the West Road", at: 380, road: 1, haulers: 3, speed: 1.1, reward: [60, 30],
-      escort: { walker: 2, rifleman: 4, sentinel: 2, gyro: 1 },
-      gives: `Armour plating: +${Math.round(SIEGE_FX.plating_hp * 100)}% hull and +${SIEGE_FX.plating_armor} armour for the Colossus`, denied: "no armour plating" },
+      escort: { walker: 2, rifleman: 4, sentinel: 2, gyro: 1 } },
     { key: "camp_e", kind: "camp", name: "Forward Camp", where: "on the east flank", side: 1, at: 530, reward: [120, 60],
-      escort: { rifleman: 4, sentinel: 2, walker: 1, rocketeer: 1 },
-      gives: "A war band mustered at the camp joins the attack", denied: "no war band from the east" },
+      escort: { rifleman: 4, sentinel: 2, walker: 1, rocketeer: 1 } },
     { key: "ward", kind: "hold", name: "Aether Siphon", where: "at Ember Springs", at: 710, hold: 180, bld: ["siphon", 66, 90], at_xy: [67.5, 91.5],
-      guard: { archer: 4, sentinel: 3, walker: 2, spitter: 2, gyro: 1 }, reward: [100, 80],
-      gives: "Aether Ward: a shield that soaks up shot for the Colossus, again and again", denied: "no Aether Ward" },
+      guard: { archer: 4, sentinel: 3, walker: 2, spitter: 2, gyro: 1 }, reward: [100, 80] },
     { key: "shells", kind: "convoy", name: "Powder Convoy", where: "on the East Road", at: 920, road: 2, haulers: 3, speed: 1.1, reward: [60, 30],
-      escort: { ironclad: 1, walker: 2, rifleman: 4, archer: 2, gyro: 2 },
-      gives: `Heavy shells: +${Math.round(SIEGE_FX.shells * 100)}% damage for the Colossus's guns`, denied: "no heavy shells" },
+      escort: { ironclad: 1, walker: 2, rifleman: 4, archer: 2, gyro: 2 } },
     { key: "camp_w", kind: "camp", name: "Forward Camp", where: "on the west flank", side: 0, at: 1040, reward: [120, 60],
-      escort: { rifleman: 4, archer: 2, walker: 2, rocketeer: 2 },
-      gives: "A second war band joins the attack", denied: "no war band from the west" },
+      escort: { rifleman: 4, archer: 2, walker: 2, rocketeer: 2 } },
   ],
   escort: { ironclad: 2, walker: 3, rifleman: 8, rocketeer: 3, archer: 6, sentinel: 4, spitter: 2, gyro: 2 },
   // for the room's map picture: [x, y, kind] in tiles (the works, the Keep, the errands' sites)
@@ -13752,11 +16875,395 @@ COOP_MISSIONS["CS"] = {
   salvage: [30, 20],
 };
 
+// ---- det.js
+// The rolling hash lockstep play compares (Game.hash_slice): fed after every tick, it gives a value at each whole
+// second (tick % TICK === 0) from that second's thirty slices, or null when it did not see the whole second (it
+// started, or the game was replaced by a resync, part way through).
+class RollHash {
+  constructor() { this.H = null; }
+  step(g) {
+    const i = pmod(g.tick, TICK);
+    if (i === 1) this.H = new Hasher();
+    if (!this.H) return null;
+    this.H.w(g.hash_slice(i));
+    if (i !== 0) return null;
+    const h = this.H.h >>> 0;
+    this.H = null;
+    return h;
+  }
+}
+
+// The state hash for lockstep play and the determinism checks (dev/det.js). Every player's machine runs this
+// simulation from the same commands, so the hash of two machines at the same tick must agree; when they don't, one
+// has desynchronised. hash() walks everything that decides the future: every entity field (bar its static data),
+// the players, the projectiles and area effects, the random stream, the computer players' and the co-op director's
+// memory, the per-tile maps that change in play, and every other field of the Game except the caches and the
+// per-viewer presentation state listed in HASH_SKIP (those are rebuilt from the rest, or only feed the snapshot, which
+// each machine takes at its own pace). A new field on Game, Ent, the AI or the director is covered automatically:
+// add it to HASH_SKIP only if it is a cache or presentation, and say why there.
+const HASH_SKIP = new Set([
+  "send", "broadcast", "ai", "coop",       // callbacks; the computer players and the director are hashed on their own
+  "events",                                // events for the page: the snapshot takes and clears them
+  "terrain", "level", "base_block",        // the map's static layers (the same for the same seed and map)
+  "vision", "vision_air", "detect", "vision_v", "vision_k",        // rebuilt from the units every few ticks
+  "_bl", "_bl_t",                          // the per-tick list of buildings and resources (_blds)
+  "block_v",                               // the blocking grid's version: keys the computer players' caches
+  "_circles", "_los", "_fsat", "_vlv", "grid", "orca_cells", "orca_grid", "orca_rmax", "sw_cache", "sw_tick", "astar_nodes", "astar_found", "orca_walker", "path_now",
+  "bloom_dirty", "field_dirty", "field_sent",       // whether the snapshot should send the Bloom / fields again
+  "trk",                                   // tracks in the snow: cosmetic, and what each viewer was sent
+]);
+// the computer players and the director: their game, the snapshot's own bookkeeping, and caches (_gdm: ground
+// distances from a base, rail: the director's map of the rail tiles, fixed at the start)
+const HASH_SKIP_AI = new Set(["g", "dirty", "sent", "_gdm", "rail", "_seal"]);   // _seal: seals() answers until the blocking grid changes
+const _HF = new Float64Array(1), _HU = new Uint32Array(_HF.buffer);
+class Hasher {
+  constructor() { this.h = 0x2545F491; this.seen = new Set(); }
+  w(x) {                     // one 32-bit word (murmur3's mixing)
+    let k = Math.imul(x | 0, 0xcc9e2d51);
+    k = (k << 15) | (k >>> 17);
+    k = Math.imul(k, 0x1b873593);
+    let h = this.h ^ k;
+    h = (h << 13) | (h >>> 19);
+    this.h = (Math.imul(h, 5) + 0xe6546b64) | 0;
+  }
+  num(v) {
+    if ((v | 0) === v) { this.w(1); this.w(v); }
+    else if (v !== v) this.w(4);                   // NaN (its bits may differ between engines: one value for all)
+    else { _HF[0] = v; this.w(2); this.w(_HU[0]); this.w(_HU[1]); }
+  }
+  str(s) { this.w(3); this.w(s.length); for (let i = 0; i < s.length; i++) this.w(s.charCodeAt(i)); }
+  // any value: depth limits how far into nested objects it goes; an entity met inside another value counts by its id
+  val(v, depth, skip) {
+    switch (typeof v) {
+      case "number": this.num(v); return;
+      case "string": this.str(v); return;
+      case "boolean": this.w(v ? 7 : 8); return;
+      case "undefined": this.w(6); return;
+      case "function": this.w(17); return;
+    }
+    if (v === null) { this.w(5); return; }
+    if (v instanceof Ent) { this.w(9); this.num(v.id); return; }
+    if (v instanceof Game) { this.w(10); return; }
+    if (depth <= 0) { this.w(11); return; }
+    if (this.seen.has(v)) { this.w(12); return; }
+    this.seen.add(v);
+    if (Array.isArray(v)) {
+      this.w(13); this.w(v.length);
+      for (let i = 0; i < v.length; i++) this.val(v[i], depth - 1);
+    } else if (ArrayBuffer.isView(v)) {
+      this.w(14); this.w(v.length);
+      if (v instanceof Float64Array || v instanceof Float32Array) for (let i = 0; i < v.length; i++) this.num(v[i]);
+      else if (v.BYTES_PER_ELEMENT === 1 && v.byteOffset % 4 === 0) {
+        // bytes four at a time (the per-tile maps)
+        const n = v.length >> 2, q = new Int32Array(v.buffer, v.byteOffset, n);
+        for (let i = 0; i < n; i++) this.w(q[i]);
+        for (let i = n * 4; i < v.length; i++) this.w(v[i]);
+      } else for (let i = 0; i < v.length; i++) this.w(v[i]);
+    } else if (v instanceof Map) {
+      this.w(15); this.w(v.size);
+      for (const [k, x] of v) { this.val(k, depth - 1); this.val(x, depth - 1); }
+    } else if (v instanceof Set) {
+      this.w(16); this.w(v.size);
+      for (const x of v) this.val(x, depth - 1);
+    } else {
+      this.w(18);
+      for (const k of Object.keys(v)) {
+        if (skip && skip.has(k)) continue;
+        this.str(k);
+        this.val(v[k], depth - 1);
+      }
+    }
+  }
+  // an entity: its fields in order (the same order on every machine: they are all set in Ent's constructor or added
+  // by the same code), bar its static data
+  ent(e) {
+    this.w(19);
+    for (const k in e) {             // (Ent has no enumerable inherited properties: this is Object.keys, faster)
+      const v = e[k];
+      if (typeof v === "number") this.num(v);
+      else if (v === null) this.w(5);
+      else if (typeof v === "boolean") this.w(v ? 7 : 8);
+      else if (k === "data") this.str(v.name ?? "");
+      else this.val(v, 4);
+    }
+  }
+}
+
+Object.assign(Game.prototype, {
+  // the state hash (an unsigned 32-bit number); see the top of this section
+  hash() {
+    const H = new Hasher();
+    this.hash_core(H);
+    for (const e of this.ents.values()) H.ent(e);
+    for (const ai of this.ai || []) H.val(ai, 5, HASH_SKIP_AI);
+    if (this.coop) H.val(this.coop, 6, HASH_SKIP_AI);
+    return H.h >>> 0;
+  },
+
+  hash_core(H) {
+    H.w(this.tick); H.w(this.rng.s);
+    for (const k of Object.keys(this)) {
+      if (HASH_SKIP.has(k) || k === "ents") continue;
+      H.str(k);
+      H.val(this[k], 6);
+    }
+  },
+
+  // A thirtieth of the hash, for a tick's place in the second (slice i = tick % TICK): 0 and 1 the game's own fields
+  // (every other one; 1 also the mission), 2..7 the computer players, one each, 8..29 the entities whose id falls to
+  // it. Lockstep play compares a second's thirty slices mixed together (RollHash): the whole hash costs some 10-20 ms
+  // with 600 entities, a tick's worth of time spent at once every second; a slice costs a thirtieth of it or so.
+  hash_slice(i) {
+    const H = new Hasher();
+    H.w(i);
+    if (i < 2) {
+      if (i === 0) { H.w(this.tick); H.w(this.rng.s); }
+      Object.keys(this).forEach((k, n) => {
+        if ((n & 1) !== i || HASH_SKIP.has(k) || k === "ents") return;
+        H.str(k);
+        H.val(this[k], 6);
+      });
+      if (i === 1 && this.coop) H.val(this.coop, 6, HASH_SKIP_AI);
+    } else if (i < 8) {
+      const ai = (this.ai || [])[i - 2];
+      if (ai) H.val(ai, 5, HASH_SKIP_AI);
+    } else for (const e of this.ents.values()) if (e.id % (TICK - 8) === i - 8) H.ent(e);
+    return H.h >>> 0;
+  },
+
+  // The hash in parts, to find where two machines part ways: {core, ents: {id: hash}, ai: [hash], coop}.
+  hash_parts() {
+    const one = (f) => { const H = new Hasher(); f(H); return H.h >>> 0; };
+    const ents = {};
+    for (const e of this.ents.values()) ents[e.id] = one((H) => H.ent(e));
+    return { tick: this.tick, core: one((H) => this.hash_core(H)), ents,
+             ai: (this.ai || []).map((ai) => one((H) => H.val(ai, 5, HASH_SKIP_AI))),
+             coop: this.coop ? one((H) => H.val(this.coop, 6, HASH_SKIP_AI)) : 0 };
+  },
+
+  // A readable copy of one entity's fields (or of the game's own fields, id null) for comparing two machines'
+  // states field by field: numbers as their exact decimal form, entities as "#id", nesting cut at depth 3.
+  dump_state(id = null) {
+    const seen = new Set();
+    const dump = (v, d) => {
+      if (typeof v === "number") return Number.isNaN(v) ? "NaN" : Object.is(v, -0) ? "-0" : Number.isFinite(v) ? v : String(v);
+      if (v === undefined) return "undefined";
+      if (v === null || typeof v !== "object") return typeof v === "function" ? "fn" : v;
+      if (v instanceof Ent) return "#" + v.id;
+      if (v instanceof Game) return "game";
+      if (d <= 0 || seen.has(v)) return "...";
+      seen.add(v);
+      if (Array.isArray(v)) return v.map((x) => dump(x, d - 1));
+      if (ArrayBuffer.isView(v)) { const H = new Hasher(); H.val(v, 1); return "typed:" + v.length + ":" + (H.h >>> 0); }
+      if (v instanceof Map) return { "<Map>": [...v].map(([k, x]) => [dump(k, d - 1), dump(x, d - 1)]) };
+      if (v instanceof Set) return { "<Set>": [...v].map((x) => dump(x, d - 1)) };
+      const o = {};
+      for (const k of Object.keys(v)) if (!HASH_SKIP_AI.has(k)) o[k] = dump(v[k], d - 1);
+      return o;
+    };
+    if (id === null) {
+      const o = { tick: this.tick, rng: this.rng.s };
+      for (const k of Object.keys(this)) if (!HASH_SKIP.has(k) && k !== "ents") o[k] = dump(this[k], 3);
+      return o;
+    }
+    if (id === "ai") return (this.ai || []).map((ai) => dump(ai, 4));
+    if (id === "coop") return this.coop ? dump(this.coop, 4) : null;
+    const e = this.ents.get(id);
+    if (!e) return null;
+    const o = {};
+    for (const k of Object.keys(e)) o[k] = k === "data" ? (e.data ? e.data.name : null) : dump(e[k], 3);
+    return o;
+  },
+});
+
+// ---------------------------------------------------------- saving and restoring a whole game
+// Game.serialize() is the complete state of a game as JSON-safe data: every object reachable from the Game (its
+// entities, players, computer players, the director, the random stream, caches included, so that a restored game
+// makes exactly the same decisions), each stored once and referred to by number, so shared objects stay shared.
+// The game's static tables (unit data, maps, plans, levels, missions) are stored by name, not copied: every machine
+// has them. Game.deserialize(blob, send, broadcast) rebuilds it; the copy's hash and its whole future are the
+// original's (dev/det.js serial checks both). For a guest catching up after a desync or a dropped connection, and
+// for saved games. A function found in the state is an error (it could not be restored): keep state to plain data.
+let _static = null;
+function static_refs() {
+  if (_static && _static.boss === BOSS_LANDED.size) return _static;
+  const by_obj = new Map(), by_path = new Map();
+  const walk = (v, p) => {
+    if (v === null || (typeof v !== "object" && typeof v !== "function") || by_obj.has(v)) return;
+    by_obj.set(v, p);
+    if (!by_path.has(p)) by_path.set(p, v);
+    if (typeof v === "function" || v instanceof Set || ArrayBuffer.isView(v)) return;
+    if (v instanceof Map) { for (const [k, x] of v) walk(x, p + ":" + k); return; }
+    for (const k of Object.keys(v)) walk(v[k], p + "." + k);
+  };
+  const roots = { DATA, MAPS, MAP_ALIAS, DEFAULT_MAP, FIXED_MAPS, LAYOUTS, THEMES, PLANS, COURT_PLANS, LEVELS, STRAT_W,
+                  SKILL, TIMINGS, POOL, FOCUS_X, TUT_RAID, TUT_GUARDS, COOP_LEVELS, COOP_MISSIONS, SIEGE_LEVELS,
+                  SIEGE_MODULES, SIEGE_LINES, PROJ_SPEED, DELAYED, AP_RANK, TRACK_KIND, POWER_SPEED, POWER_COST, COLORS,
+                  DIRS, BLOCKING, AIR_T: _AIR_T, CTR: counter_table(), BOSS: BOSS_LANDED };
+  for (const k of Object.keys(roots)) walk(roots[k], k);
+  return (_static = { by_obj, by_path, boss: BOSS_LANDED.size });
+}
+function static_get(p) {
+  let S = static_refs();
+  if (!S.by_path.has(p) && p.startsWith("BOSS:")) { boss_landed_data(p.slice(5).split(/[.:]/)[0]); S = static_refs(); }
+  if (!S.by_path.has(p)) throw new Error("deserialize: no static table " + p);
+  return S.by_path.get(p);
+}
+// the classes whose instances can be in a game's state, by name
+function ser_classes() {
+  return { GroundTarget, Ent, Player, Game, AI, CourtAI, Tutorial, CoopDirector, SiegeDirector, CoopAI, CoopCourtAI, Rand };
+}
+const TYPED = { Uint8Array, Int8Array, Uint16Array, Int16Array, Uint32Array, Int32Array, Float32Array, Float64Array, Uint8ClampedArray };
+function bytes_b64(v) {
+  const u = new Uint8Array(v.buffer, v.byteOffset, v.byteLength);
+  let s = "";
+  for (let i = 0; i < u.length; i += 0x8000) s += String.fromCharCode.apply(null, u.subarray(i, i + 0x8000));
+  return btoa(s);
+}
+function b64_typed(name, b64) {
+  const s = atob(b64), u = new Uint8Array(s.length);
+  for (let i = 0; i < s.length; i++) u[i] = s.charCodeAt(i);
+  return new TYPED[name](u.buffer);
+}
+
+Object.assign(Game.prototype, {
+  serialize() {
+    const S = static_refs(), names = new Map(), C = ser_classes();
+    for (const k of Object.keys(C)) names.set(C[k].prototype, k);
+    const ids = new Map(), table = [];
+    const enc = (v, where) => {
+      switch (typeof v) {
+        case "number": return Number.isFinite(v) && !Object.is(v, -0) ? v : { "#": Object.is(v, -0) ? "-0" : String(v) };
+        case "string": case "boolean": return v;
+        case "undefined": return { "#": "u" };
+      }
+      if (v === null) return null;
+      const sp = S.by_obj.get(v);
+      if (sp !== undefined) return { "@": sp };
+      if (typeof v === "function") throw new Error("serialize: a function in the game's state at " + where);
+      let i = ids.get(v);
+      if (i !== undefined) return { "$": i };
+      i = table.length; ids.set(v, i); table.push(null);
+      let n;
+      if (Array.isArray(v)) n = { "a": v.map((x, j) => enc(x, where + "[" + j + "]")) };
+      else if (ArrayBuffer.isView(v)) n = { "t": v.constructor.name, "b": bytes_b64(v) };
+      else if (v instanceof Map) n = { "m": [...v].map(([k, x]) => [enc(k, where + ":key"), enc(x, where + ":" + k)]) };
+      else if (v instanceof Set) n = { "s": [...v].map((x) => enc(x, where + ":item")) };
+      else {
+        const pr = Object.getPrototypeOf(v);
+        const c = pr === Object.prototype ? "" : pr === null ? "0" : names.get(pr);
+        if (c === undefined) throw new Error("serialize: an object of an unknown class at " + where);
+        const f = {};
+        for (const k of Object.keys(v)) {
+          // the game's links to the server are not state: deserialize() is given new ones
+          if (v === this && (k === "send" || k === "broadcast")) continue;
+          f[k] = enc(v[k], where + "." + k);
+        }
+        n = { "c": c, "f": f };
+      }
+      table[i] = n;
+      return { "$": i };
+    };
+    const root = enc(this, "game");
+    return { "v": 1, "W": W, "H": H, "tick": this.tick, "root": root, "table": table };
+  },
+});
+
+Game.deserialize = function (blob, send, broadcast) {
+  if (!blob || blob.v !== 1) throw new Error("deserialize: not a saved game");
+  const C = ser_classes(), T_ = blob.table, objs = new Array(T_.length);
+  // shells first (so references in any order resolve), then their contents in the order they were saved
+  T_.forEach((n, i) => {
+    if (n.a) objs[i] = [];
+    else if (n.t) objs[i] = b64_typed(n.t, n.b);
+    else if (n.m) objs[i] = new Map();
+    else if (n.s) objs[i] = new Set();
+    else if (n.c === "") objs[i] = {};
+    else if (n.c === "0") objs[i] = Object.create(null);
+    else {
+      if (!C[n.c]) throw new Error("deserialize: unknown class " + n.c);
+      objs[i] = Object.create(C[n.c].prototype);
+    }
+  });
+  const dec = (e) => {
+    if (e === null || typeof e !== "object") return e;
+    if ("$" in e) return objs[e["$"]];
+    if ("@" in e) return static_get(e["@"]);
+    const s = e["#"];
+    return s === "u" ? undefined : s === "-0" ? -0 : Number(s);
+  };
+  T_.forEach((n, i) => {
+    const o = objs[i];
+    if (n.a) { for (const x of n.a) o.push(dec(x)); }
+    else if (n.m) { for (const [k, x] of n.m) o.set(dec(k), dec(x)); }
+    else if (n.s) { for (const x of n.s) o.add(dec(x)); }
+    else if (n.f) { for (const k of Object.keys(n.f)) o[k] = dec(n.f[k]); }
+  });
+  const g = dec(blob.root);
+  if (!(g instanceof Game)) throw new Error("deserialize: not a game");
+  W = blob.W; H = blob.H;                  // the map size the module's per-tile code works with
+  g.send = send; g.broadcast = broadcast;
+  return g;
+};
+
+Object.assign(Game.prototype, {
+  // Commands that come from the room rather than a player (player index -1 in a turn), applied on every machine
+  // between two ticks, in turn order: {c: "__leave", i} a commander left (in a mission an Automaton takes over),
+  // {c: "__rejoin", i} they came back.
+  system_cmd(m) {
+    if (m && m.c === "__leave" && Number.isInteger(m.i) && this.coop) this.coop.take_over(m.i);
+    // a commander back after a lost connection: the Automaton that took over their seat (take_over) steps down
+    if (m && m.c === "__rejoin" && Number.isInteger(m.i) && this.coop && this.ai && this.ai.some((ai) => ai.pidx === m.i)) {
+      this.ai = this.ai.filter((ai) => ai.pidx !== m.i);
+      this.players[m.i].left = false;
+      this.coop.say(`${this.players[m.i].name} takes command again.`, "info");
+    }
+  },
+
+  // One tick of a lockstep game: the turn's commands (a list of [player, command], player -1 for the room's own),
+  // in the order the host closed them, then step().
+  step_turn(list) {
+    const cmds = [];
+    for (const pc of list || []) {
+      if (pc[0] < 0) { try { this.system_cmd(pc[1]); } catch (err) { console.warn(err); } }
+      // (a copy: handle_cmd clamps a command's coordinates in place, and the turn is also sent on and logged)
+      else cmds.push([pc[0], JSON.parse(JSON.stringify(pc[1]))]);
+    }
+    this.cmds = cmds;
+    this.step();
+  },
+});
+
 // ---- server.js
 // JavaScript port of server.py's lobby + game loop, for ONE local human client in the browser (no sockets).
-//   const srv = new LocalServer(post);   // post(msgObject): delivers one server->client message
+//   const srv = new LocalServer(post, {remote});   // post(msgObject): delivers one server->client message
 //   srv.receive(m);                      // one client->server message object (what server.py's handle(c, m) gets)
 // Module state (clients, rooms, the id counter) lives inside this closure, like server.py's module globals.
+//
+// Online games are lockstep: every player's machine runs the same game from the same commands, and only commands
+// cross the network. The host's room is the relay and the clock, not an authority over the state:
+// * Each tick the room closes a turn: the commands due at that tick, ordered by player then the sender's own order
+//   (queue_cmd, take_turn), and steps its own copy of the game with them (Game.step_turn). Commands are due a few
+//   ticks after the tick their sender saw: the input delay r.D, the host's own as much as a guest's. It follows the
+//   link (adapt_delay): each guest's heartbeat says which tick it was at, and how far the host's clock had gone on
+//   when it arrived is just what a command sent then would have needed; the delay covers three in four of the last
+//   two seconds' worth, and a tick more, going down as readily as up (a player's commands never fall due before one of
+//   theirs already sent). A turn whose guest is only just late is held a few milliseconds (grace_wait); a command
+//   that is late anyway goes into the next open turn.
+// * A guest's commands go on both channels: on the reliable one, and in its heartbeats on the unreliable one ({t:
+//   "lsh", k, kc, d, b, c: commands not yet acknowledged}), so a lost packet costs nothing; the guest numbers them
+//   (q), the host takes each once and acknowledges them in the turns (q: {seat: highest taken in order}).
+// * Guests (clients with remote set: they are reached over the network) get the start with the game's settings
+//   (game_spec) and then every closed turn ({t: "ls", a, k, c: [[tick, player, command]], d}: ticks a..k, each sent
+//   again in the next few messages, so a lost one on the unreliable channel costs nothing), the room's state ({t:
+//   "lsst": paused, countdown, waiting}), and never snapshots: their own worker runs the game (LockstepClient below)
+//   and makes the snapshots for their page, with their own fog, as the host's copy does here for the host.
+// * Every second a guest reports its tick and hash ({t: "lsa", k, h, rtt, b}); a different hash is a desync: both
+//   sides are told and keep a report (the settings and the command log), and the guest is sent the host's whole
+//   state (Game.serialize) to carry on from. A guest more than three seconds behind holds the clock ("waiting for")
+//   and after twenty seconds the host may drop it ({t: "drop"}), as if it had left.
+// * A commander leaving mid-game is a command of the room's own (player -1, Game.system_cmd), so every machine
+//   applies it at the same tick. Without guests (alone, or against Automatons) there is no delay and no relay.
 
 
 const LocalServer = (() => {
@@ -13780,9 +17287,10 @@ const LocalServer = (() => {
   }
 
   class Client {
-    constructor(ws) {
+    constructor(ws, remote = false) {
       this.id = next_id();
       this.ws = ws;
+      this.remote = remote;           // reached over the network (a guest): runs its own copy of the game
       this.name = `Commander ${this.id}`;
       this.room = null;
     }
@@ -13809,7 +17317,7 @@ const LocalServer = (() => {
   }
 
   function lobby_msg() {
-    return {"t": "lobby", "rooms": [...rooms.values()].filter(r => !r.tutorial).map(r => ({"id": r.id, "name": r.name, "n": r.slots.length, "started": r.game != null}))};
+    return {"t": "lobby", "rooms": [...rooms.values()].filter(r => !r.tutorial && !r.replay).map(r => ({"id": r.id, "name": r.name, "n": r.slots.length, "started": r.game != null}))};
   }
 
   function push_lobby() {
@@ -13868,8 +17376,32 @@ const LocalServer = (() => {
     return pv;
   }
 
+  // Seat colours: a seat that has chosen one (a palette index, the "color" message) has it; the rest keep their seat's
+  // colour where it is free, else the first free one. The menu's lobby shows them by the same rule (ui.js seatColors).
+  function seat_colors(slots) {
+    const out = slots.map(() => null), used = new Set();
+    slots.forEach((s, i) => { const k = s.color; if (Number.isInteger(k) && k >= 0 && k < COLORS.length && !used.has(k)) { out[i] = k; used.add(k); } });
+    slots.forEach((s, i) => { if (out[i] != null) return; let k = i < COLORS.length && !used.has(i) ? i : 0; while (used.has(k) && k < COLORS.length - 1) k++; out[i] = k; used.add(k); });
+    return out;
+  }
+  // The co-op mission's own seats (the enemy, the Keep's garrison) bring their own colours: one that a commander has
+  // taken, or one too like it, goes to a colour nobody has (a commander's choice wins over the scenario's)
+  const NEAR = { "#a04be0": 4, "#ef7d1a": 3, "#1fa3a0": 5 };
+  const SPARE = ["#a04be0", "#ef7d1a", "#e05a8a", "#8a6a3a", "#1fa3a0", "#c9c9c9"];
+  function free_colors(g, n) {
+    const mine = g.players.slice(0, n).map((p) => p.color), near = new Set(g.players.slice(0, n).map((p) => COLORS.indexOf(p.color)));
+    const bad = (c) => mine.includes(c) || (NEAR[c] != null && near.has(NEAR[c]));
+    for (let i = n; i < g.players.length; i++) {
+      const p = g.players[i];
+      if (!bad(p.color)) { mine.push(p.color); continue; }
+      p.color = SPARE.find((c) => !bad(c) && !g.players.some((q) => q !== p && q.color === c)) || p.color;
+      mine.push(p.color);
+    }
+  }
+
   function push_room(r) {
     auto_map(r);
+    const cols = seat_colors(r.slots);
     // a smaller map has fewer starts, so fewer teams: seats on a team it no longer has go back to no team
     if (!r.game) for (const s of r.slots) if (s.team != null && s.team >= MAPS[r.map].players) s.team = null;
     const mt = MAPS[r.map].teams;
@@ -13882,8 +17414,9 @@ const LocalServer = (() => {
                  "mapTeams": mt ? (mt[r.slots.length] ?? null) : null,
                  "preview": map_preview(r.map),
                  "coop": coop_room(r),          // co-op mode: difficulty and the mission briefing (null in a versus room)
-                 "you": c.id, "slots": r.slots.map(s => ({"name": s.name, "ai": s.ai, "cid": s.cid, "level": s.level ?? null,
-                                                          "faction": s.faction ?? "concord", "team": s.team ?? null, "hc": s.hc ?? 0}))});
+                 "you": c.id, "slots": r.slots.map((s, i) => ({"name": s.name, "ai": s.ai, "cid": s.cid, "level": s.level ?? null,
+                                                          "faction": s.faction ?? "concord", "team": s.team ?? null, "hc": s.hc ?? 0,
+                                                          "color": cols[i], "colorSet": Number.isInteger(s.color)}))});
     }
   }
 
@@ -13893,8 +17426,10 @@ const LocalServer = (() => {
     if (!r) {
       return;
     }
+    const seat = r.slots.findIndex(s => s.cid === c.id);
     r.slots = r.game == null ? r.slots.filter(s => s.cid !== c.id)
       : r.slots.map(s => (s.cid === c.id ? {...s, cid: null} : s));
+    if (r.ls) r.ls.peers.delete(c.id);
     if (!r.humans().length) {
       if (r.task) {
         r.task.cancel();
@@ -13905,15 +17440,322 @@ const LocalServer = (() => {
         r.host = r.humans()[0].id;
       }
       if (r.game) {
-        const pidx = r.slots.findIndex(s => s.name === c.name && s.cid == null);   // unused, as in server.py
         for (const h of r.humans()) {
           h.ws.send({"t": "msg", "text": c.name + " left the game."});
         }
-        if (r.game.coop) r.game.coop.take_over(pidx);       // co-op: an Automaton takes the seat (coop.js)
+        // on every machine at the next turn (co-op: an Automaton takes the seat, coop.js)
+        if (seat >= 0) queue_cmd(r, -1, {"c": "__leave", "i": seat}, 0);
       }
       push_room(r);
     }
     push_lobby();
+  }
+
+  // A game's settings, as the room has them when the host starts it: everything needed to build the same game on
+  // another machine (make_game). Anything left to chance (a "random" faction, the random stream's seed) is settled
+  // here, once, so every machine builds the same game from it.
+  function game_spec(r) {
+    const factions = r.slots.map(s => s.faction ?? "concord").map(f => (f === "random" ? random.choice(["concord", "court"]) : f));
+    const cols = seat_colors(r.slots);
+    return { "map": r.map, "seed": r.seed, "rseed": random.randrange(4294967296), "tutorial": !!r.tutorial,
+             "lesson": r.tutorial ? (r.lesson ?? 0) : 0,
+             // a computer player driving the human seats (dev/play.js --auto), and a development game (the "dev"
+             // command, Game opts.dev): both asked for in the start message (a launch descriptor may carry them), and
+             // granted only to a room with exactly one human seat and no remote players, never a tutorial: a host
+             // must not be able to hand a guest's seat to a computer player
+             "auto": !!r.auto && !r.tutorial && r.slots.filter(s => !s.ai).length === 1 && r.humans().length === 1 && !r.humans().some(h => h.remote),
+             "coop": r.mode === "coop" ? (r.diff || "normal") : null,
+             "dev": !!r.dev && !r.tutorial && r.slots.filter(s => !s.ai).length === 1 && r.humans().length === 1 && !r.humans().some(h => h.remote),
+             // lobby teams count with three or more seats (the lobby only offers them then)
+             "teams": r.slots.length > 2,
+             "slots": r.slots.map((s, i) => ({ "name": s.name, "ai": !!s.ai, "faction": factions[i], "team": s.team ?? null,
+                                               "hc": s.hc ?? 0, "level": s.level ?? null, "color": cols[i] })) };
+  }
+
+  // the more-than-once pieces of start_game: the Game and its computer players
+  function make_game(spec, send, broadcast) {
+    const g = new Game(spec.slots.map(s => [s.name, s.ai, s.faction, spec.teams ? s.team : null, s.ai ? 0 : s.hc, s.color]),
+                       send, broadcast, spec.seed, spec.map, { rseed: spec.rseed, dev: spec.dev === true });
+    const ais = [];
+    // (spec.auto, a development aid: a computer player also drives the human seats, so a test page shows a real battle)
+    const level = (s) => s.level ?? (spec.auto ? "hard" : "normal");
+    if (spec.tutorial) ais.push(new Tutorial(g, 1, spec.lesson ?? 0));
+    else if (g.coop) {
+      // co-op: the difficulty, and the commanders' Automatons that know the mission (the hostile seat is the director's)
+      g.coop.set_level(spec.coop || "normal");
+      spec.slots.forEach((s, i) => { if (s.ai || spec.auto) ais.push(g.coop.make_ai(i, s.faction, level(s))); });
+    } else spec.slots.forEach((s, i) => { if (s.ai || spec.auto) ais.push(new (s.faction === "court" ? CourtAI : AI)(g, i, level(s))); });
+    g.ai = ais;
+    free_colors(g, spec.slots.length);
+    return g;
+  }
+
+  // ---- the lockstep relay (see the top of this section)
+  const STEP_MS = 1000 / TICK;
+  const LAG_TICKS = 3 * TICK;          // a guest this far behind holds the clock
+  const DROP_AFTER = 20000;            // ms of holding before the host may drop the guests it waits for
+  const LAT_WINDOW = 2000;             // ms of a guest's heartbeats the input delay is reckoned from
+  const GRACE_MS = 12;                 // the most a turn waits for a guest that is only just late
+  function new_relay() {
+    return { D: 3, R: 6, recent: [], hashes: new Map(), peers: new Map(), stall: 0, st_key: "", st_n: 0, lower_t: 0,
+             resync: new Map(), wait_k: 0, wait_t: 0, late: 0, cmds: 0, roll: new RollHash() };
+  }
+  // a command for tick k (clamped to the turns still open, and to three seconds ahead); ord: its place among its
+  // player's commands (a guest numbers its own; otherwise the order they came in)
+  function queue_cmd(r, pidx, m, k, ord) {
+    const t = Math.max(r.next, Math.min(r.next + 90, Number.isInteger(k) ? k : 0));
+    let q = r.pend.get(t);
+    if (!q) r.pend.set(t, q = []);
+    q.push([pidx, Number.isInteger(ord) ? ord : r.seq++, m]);
+  }
+  function cmd_open(r, m) {
+    return r && r.game && !r.replay && (!r.paused || (m && m.c === "surrender")) && !r.waiting && !(r.countdown > 0);
+  }
+  function peer_of(r, c) {
+    let p = r.ls.peers.get(c.id);
+    if (!p) r.ls.peers.set(c.id, p = {k: 0});
+    return p;
+  }
+  // a guest's command, by either channel: taken once (by its number q), due at the tick the guest gave it (k)
+  function guest_cmd(r, c, m) {
+    const pidx = r.slots.findIndex(s => s.cid === c.id);
+    if (pidx < 0 || !_isdict(m)) return;
+    const p = peer_of(r, c), q = m.q;
+    if (Number.isInteger(q)) {
+      if (!p.qs) { p.qc = 0; p.qs = new Set(); }
+      if (q <= p.qc || p.qs.has(q) || q > p.qc + 1000) return;
+      p.qs.add(q);
+      while (p.qs.has(p.qc + 1)) p.qs.delete(++p.qc);
+    }
+    if (!cmd_open(r, m)) return;
+    const cm = Object.assign({}, m), k = m.k;
+    delete cm.t; delete cm.k; delete cm.q;
+    r.ls.cmds++;
+    if (Number.isInteger(k) && k < r.next) r.ls.late++;
+    queue_cmd(r, pidx, cm, k, Number.isInteger(q) ? q : null);
+  }
+  // a guest's heartbeat (every tick it steps, on the unreliable channel): where it is, and its commands not yet
+  // acknowledged. r.next - k is the delay a command sent at that moment needed; while the guest's own game is
+  // catching up (a slow machine, a stall) that is not the link's doing, and is left out.
+  function ls_beat(r, c, m) {
+    const p = peer_of(r, c), now = performance.now();
+    if (Number.isInteger(m.k) && m.k >= 0 && m.k < r.next) {
+      p.k = Math.max(p.k || 0, m.k);
+      // after a silence (the link froze for a moment) what was held up comes all at once: it says how long the
+      // freeze was, not what the link needs now, and is left out
+      if (p.heard && now - p.heard > 250) p.backlog = now + 50;
+      p.heard = now;
+      p.u = m.k + (Number.isInteger(m.d) ? m.d : r.D) - 1;
+      if (!(Number.isInteger(m.kc) && Number.isInteger(m.b) && m.kc - m.k > m.b + 3) && !(now < p.backlog)) {
+        if (!p.lat) p.lat = [];
+        p.lat.push([now, r.next - m.k]);
+      }
+    }
+    if (Array.isArray(m.c)) for (const x of m.c.slice(0, 32)) guest_cmd(r, c, x);
+    adapt_delay(r);
+  }
+  // hold the turn about to close a few milliseconds for a guest whose heartbeat has not yet covered it (its
+  // commands for it may be on the way): a little wait now instead of a longer delay for everyone from then on.
+  // Not for a guest not heard from lately (a frozen link, a stalled machine: waiting would not bring anything).
+  function grace_wait(r) {
+    const L = r.ls, now = performance.now(), k = r.next;
+    for (const h of r.humans()) {
+      if (!h.remote) continue;
+      const p = L.peers.get(h.id);
+      if (!p || p.u == null || p.u >= k || now - (p.heard || 0) > 100) continue;
+      if (L.wait_k !== k) { L.wait_k = k; L.wait_t = now; }
+      return now - L.wait_t < GRACE_MS;
+    }
+    return false;
+  }
+  // close turn k: its commands by player (the room's own first), then in the order they came
+  function take_turn(r, k) {
+    if (r.replay) return r.replay_turns.get(k) || [];        // watching a replay: its recorded turns
+    const q = r.pend.get(k) || [];
+    r.pend.delete(k);
+    q.sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+    const list = q.map(([p, s, m]) => [p, m]);
+    if (list.length) r.log.push([k, list]);
+    return list;
+  }
+  function after_turn(r, k, list) {
+    const L = r.ls;
+    L.recent.push([k, list]);
+    while (L.recent.length > L.R) L.recent.shift();
+    if (r.arch) r.arch.feed(k, list);
+    const c = [];
+    for (const [t, li] of L.recent) for (const [p, m] of li) c.push([t, p, m]);
+    // (q: each guest's commands taken so far, by seat, so it can stop sending them again)
+    const ack = {};
+    for (const h of r.humans()) {
+      if (!h.remote) continue;
+      const p = L.peers.get(h.id);
+      if (p && p.qc) ack[r.slots.findIndex(s => s.cid === h.id)] = p.qc;
+    }
+    const msg = {"t": "ls", "a": L.recent[0][0], "k": k, "c": c, "d": r.D, "q": ack};
+    for (const h of r.humans()) if (h.remote) h.ws.send(msg);
+    const h = L.roll.step(r.game);           // (each tick a slice; a whole second's value at its end)
+    if (h != null) {
+      L.hashes.set(k, h);
+      L.hashes.delete(k - TICK * 300);
+    }
+  }
+  // the room's state for the guests' pages (paused, countdown, waiting): on a change, and every second
+  function ls_status(r) {
+    const L = r.ls;
+    const st = {"t": "lsst", "pz": r.paused || null, "cd": !r.waiting && r.countdown > 0 ? Math.ceil(r.countdown / TICK) : 0,
+                "wait": r.waiting ? r.wait_names || [] : null, "lw": r.lag_names || null};
+    const key = JSON.stringify(st);
+    if (key === L.st_key && ++L.st_n % TICK) return;
+    L.st_key = key; L.st_n = 0;
+    for (const h of r.humans()) if (h.remote) h.ws.send(st);
+  }
+  // hold the clock while a guest is far behind (a slow machine, a hidden tab, a bad connection)
+  function lag_stall(r) {
+    const L = r.ls;
+    if (!L) return false;
+    // (the most the input delay can be, not the current one: a stall must not come and go as the delay moves)
+    const behind = r.humans().filter(h => h.remote && (r.next - 1) - ((L.peers.get(h.id) || {}).k || 0) > LAG_TICKS + 20);
+    if (!behind.length) { L.stall = 0; r.lag_names = null; return false; }
+    if (!L.stall) L.stall = performance.now();
+    r.lag_names = behind.map(h => h.name);
+    return true;
+  }
+  // the input delay: what three in four of the slowest guest's heartbeats of the last two seconds needed (ls_beat),
+  // and a tick; up at once, down a tick every tenth of a second (so a spike is forgotten two seconds on)
+  function adapt_delay(r) {
+    const L = r.ls, now = performance.now();
+    let want = 2;
+    for (const p of L.peers.values()) {
+      if (!p.lat) continue;
+      while (p.lat.length && now - p.lat[0][0] > LAT_WINDOW) p.lat.shift();
+      if (!p.lat.length) continue;
+      const v = p.lat.map(x => x[1]).sort((a, b) => a - b);
+      // (a heartbeat leaves as its tick starts and a command any time in it: the tick more is for that, and the
+      // grace wait catches most of the quarter above the three-quarter mark)
+      want = Math.max(want, v[Math.floor(v.length * 0.75)] + 1);
+    }
+    want = Math.min(20, want);
+    if (want > L.D) L.D = want;
+    else if (want < L.D && now - L.lower_t > 100) { L.D -= 1; L.lower_t = now; }
+    r.D = L.D;
+  }
+  // a guest's tick report: its progress, its connection, and its hash
+  function ls_ack(r, c, m) {
+    const L = r.ls, k = m.k;
+    if (!Number.isInteger(k) || k < 0 || k >= r.next) return;
+    const p = peer_of(r, c);
+    p.k = Math.max(p.k || 0, k);
+    if (typeof m.rtt === "number" && m.rtt >= 0 && m.rtt < 5000) p.rtt = m.rtt;
+    if (Number.isInteger(m.h) && L.hashes.has(k) && L.hashes.get(k) !== m.h) desync(r, c, k, m.h);
+  }
+  // a guest's game is not the host's: tell everyone, keep the evidence, and send the guest the host's whole state
+  function desync(r, c, k, h) {
+    const L = r.ls, now = performance.now();
+    if (now - (L.resync.get(c.id) ?? -1e9) < 10000) return;
+    L.resync.set(c.id, now);
+    const text = `Desync: ${c.name}'s game differed from the host's at ${coop_clock(k)} (tick ${k}). Resynchronising from the host's game.`;
+    console.warn(text);
+    for (const x of r.humans()) x.ws.send({"t": "msg", "text": text});
+    const report = {"kind": "desync", "side": "host", "who": c.name, "tick": k, "host_hash": L.hashes.get(k), "guest_hash": h, "replay": replay_of(r)};
+    for (const x of r.humans()) if (!x.remote) x.ws.send({"t": "desync", "report": report});
+    c.ws.send({"t": "lsdesync", "k": k, "host_hash": L.hashes.get(k)});
+    send_state(r, c);
+  }
+  // The whole game for a guest (after a desync, or rejoining): {t: "lsstate", k, st, log, turns, K}: the state at
+  // tick k, the command log up to it (for the guest's replay), and the turns after it up to the newest closed one, K
+  // (the guest may have stepped past k already, or have none of them). Serializing a big game takes 50-200 ms, too
+  // long to stop the host's clock for: when it can, the host keeps an archive, a second copy of the game in a worker
+  // of its own (the archivist, worker.js), fed every turn, which serializes in its own thread; the host only sends
+  // the text on. Without one (no nested workers, tests) the host serializes itself.
+  let archivist = null;
+  function start_archive(r) {
+    if (!archivist || r.arch) return;
+    try { r.arch = archivist(r.spec); } catch (err) { console.warn("archivist", err); r.arch = null; }
+    if (r.arch && r.next > 1) r.arch.catchup(r.log, r.next - 1);         // (started late: from the log)
+  }
+  function stop_archive(r) {
+    if (r.arch) { try { r.arch.close(); } catch (err) { } r.arch = null; }
+  }
+  function send_state(r, c) {
+    let done = false;
+    const go = (k, st_text) => {
+      if (done) return;
+      done = true;
+      if (!r.game || !clients.has(c.id) || c.room !== r.id) return;
+      const K = r.next - 1;
+      const head = {"t": "lsstate", "k": k, "K": K, "log": r.log.filter(e => e[0] <= k), "turns": r.log.filter(e => e[0] > k)};
+      // (the state as text the archivist made, spliced in as it is: no second pass over a megabyte here)
+      if (st_text != null) c.ws.send({"__raw": JSON.stringify(head).slice(0, -1) + ',"st":' + st_text + "}"});
+      else c.ws.send(Object.assign(head, {"st": r.game.serialize()}));
+    };
+    if (r.arch) {
+      r.arch.save(go);
+      setTimeout(() => go(r.game ? r.game.tick : 0, null), 8000);       // (an archivist that does not answer)
+    } else go(r.game.tick, null);
+  }
+  // the archive's side (in the archivist's worker): the game from its settings, stepped turn by turn
+  class Archive {
+    constructor(spec) { this.g = make_game(spec, () => {}, () => {}); }
+    feed(k, list) { if (k === this.g.tick + 1) this.g.step_turn(list || []); }
+    catchup(log, K) {
+      const m = new Map(log);
+      while (this.g.tick < K) this.g.step_turn(m.get(this.g.tick + 1) || []);
+    }
+    save() { return {"k": this.g.tick, "st": JSON.stringify(this.g.serialize())}; }
+  }
+
+  // A guest who lost the connection comes back (to the same game code, under the same name): it takes its seat
+  // again, gets the start and the host's whole game, and carries on from there; in a mission the Automaton that
+  // stood in for it steps down (system command __rejoin, at the next turn on every machine).
+  function rejoin(r, c) {
+    if (!c.remote || r.tutorial || r.replay || r.game.over) return false;
+    const i = r.slots.findIndex(s => s.cid == null && !s.ai && s.name === c.name);
+    if (i < 0) return false;
+    if (!r.ls) r.ls = new_relay();
+    r.slots[i] = {...r.slots[i], cid: c.id};
+    c.room = r.id;
+    const g = r.game;
+    r.ls.peers.set(c.id, {k: g.tick});
+    r.ready.add(c.id);
+    c.ws.send({...g.start_msg(), you: i, ls: {"spec": r.spec, "D": r.D}});
+    if (!r.arch) start_archive(r);
+    send_state(r, c);
+    queue_cmd(r, -1, {"c": "__rejoin", "i": i}, 0);
+    for (const h of r.humans()) h.ws.send({"t": "msg", "text": c.name + " rejoined the game.", "good": true});
+    push_lobby();
+    return true;
+  }
+
+  // a replay: the game's settings and every turn's commands (dev/replay.js plays one back and checks the hash)
+  function replay_of(r) {
+    if (!r.game) return r.last_replay || null;
+    return {"v": 1, "spec": r.spec, "log": r.log.slice(), "ticks": r.game.tick, "hash": r.game.hash(), "date": Date.now()};
+  }
+
+  // a replay to watch: a room of its own, its seats as recorded, the watcher in the first commander's seat
+  function watch_replay(c, rp) {
+    const sp = rp.spec, ok = Array.isArray(sp.slots) && sp.slots.length && sp.slots.length <= MAX_SLOTS && Array.isArray(rp.log) &&
+      typeof sp.map === "string" && Object.prototype.hasOwnProperty.call(MAPS, MAP_ALIAS[sp.map] || sp.map) && Number.isInteger(rp.ticks);
+    if (!ok) { c.ws.send({"t": "msg", "text": "That replay can't be played here."}); return; }
+    const r = new Room("Replay", c.id);
+    r.replay = rp; r.map = sp.map; r.map_auto = false;
+    r.replay_turns = new Map();
+    for (const e of rp.log) if (Array.isArray(e) && Number.isInteger(e[0]) && Array.isArray(e[1])) r.replay_turns.set(e[0], e[1]);
+    const me = Math.max(0, sp.slots.findIndex(s => !s.ai));
+    r.slots = sp.slots.map((s, i) => ({"cid": i === me ? c.id : null, "ai": !!s.ai, "name": _str(s.name), "faction": s.faction, "level": s.level ?? null, "team": s.team ?? null, "hc": s.hc ?? 0}));
+    rooms.set(r.id, r);
+    c.room = r.id;
+    start_game(r);
+  }
+  // the replay has played to its end: say whether the game came out as recorded (the hash), and hold it there
+  function replay_end(r) {
+    r.replay_done = true;
+    const same = r.replay.hash == null ? null : r.game.hash() === r.replay.hash;
+    const text = same === false ? "The replay has ended, but the game came out differently from the recording (another version of the game?)."
+      : "The replay has ended" + (same ? ": the game came out exactly as recorded." : ".");
+    for (const h of r.humans()) h.ws.send({"t": "msg", "text": text, "good": same !== false});
+    r.paused = "the replay's end";
   }
 
   // run_game: a timer loop at TICK Hz with drift correction. Returns a task with cancel().
@@ -13921,20 +17763,25 @@ const LocalServer = (() => {
     const g = r.game;
     const task = {
       cancelled: false, timer: null,
-      cancel() { this.cancelled = true; if (this.timer !== null) { clearTimeout(this.timer); this.timer = null; } },
+      cancel() { this.cancelled = true; if (this.timer !== null) { clearTimeout(this.timer); this.timer = null; } stop_archive(r); },
+      // an ended game, back to the room screen now rather than after its last few seconds (see handle)
+      wrap_up() { if (this.cancelled) return; this.cancelled = true; if (this.timer !== null) { clearTimeout(this.timer); this.timer = null; } finish(); },
     };
     let nxt = 0;
     let end_ticks = null;
     const finish = () => {
-      if (r.tutorial) {
+      if (r.tutorial || r.replay) {
         // the tutorial has no room to go back to: straight back to the lobby
         rooms.delete(r.id);
         for (const h of r.humans()) { h.room = null; h.ws.send(lobby_msg()); }
         return;
       }
       // back to the room screen for a rematch
+      r.last_replay = replay_of(r);
+      stop_archive(r);
       r.game = null;
       r.task = null;
+      r.ls = null; r.lag_names = null;
       r.slots = r.slots.filter(s => s.ai || clients.has(s.cid));
       push_room(r);
       push_lobby();
@@ -13944,9 +17791,13 @@ const LocalServer = (() => {
       if (task.cancelled) return;
       let send_now;
       if (r.waiting) {
-        // everyone loads the map first (up to 15s), then a 3-second countdown over the frozen battlefield
+        // everyone loads first, then a 3-second countdown over the frozen battlefield. A page says it has loaded only
+        // when everything the game can show is in and its shaders are compiled (game.js loadWait: it stops fetching
+        // after 44 s, then still warms what it has, which takes a while more on a slow machine); so the clock waits
+        // for every page up to 70 s, meanwhile the others are told whom they wait for (wait_names)
         const loading = r.humans().filter(h => !r.ready.has(h.id));
-        if (!loading.length || performance.now() - r.start_t > 15000) {
+        const cap = 70000;
+        if (!loading.length || performance.now() - r.start_t > cap) {
           r.waiting = false;
           r.countdown = TICK * 3;
         }
@@ -13956,27 +17807,40 @@ const LocalServer = (() => {
       } else if (r.countdown > 0) {
         r.countdown -= 1;
         send_now = r.countdown % 2 === 0;
-      } else if (!r.paused) {
+      } else if (!r.paused && !lag_stall(r)) {
+        if (r.ls && grace_wait(r)) { task.timer = setTimeout(iter, 2); return; }     // (the clock catches up after)
+        const k = r.next++, list = take_turn(r, k);
         try {
-          g.step();
+          g.step_turn(list);
         } catch (err) {
           console.error(err);
         }
-        send_now = g.tick % 2 === 0 || r.humans().length > 1;     // 15 a second alone (the client carries motion on), every tick online
+        if (r.ls) after_turn(r, k, list);
+        if (r.replay && g.tick >= r.replay.ticks && !r.replay_done) replay_end(r);
+        // every tick, alone too: the page draws the game a little behind its newest snapshot (game.js clockStep), and
+        // that margin is a snapshot interval and a bit; at 15 a second it held every order's visible answer and the
+        // whole picture a tick (33 ms) later than needed. A snapshot costs the worker about half a millisecond and the
+        // page about two (measured with 180 units in a fight), so the fresher picture is worth it
+        send_now = true;
       } else {
         r.idle = (r.idle ?? 0) + 1;
         send_now = r.idle % 10 === 0;
       }
+      if (r.ls) ls_status(r);
       if (send_now) {
         const snap = g.snapshot();
         snap.pz = r.paused;
         if (r.waiting) snap.wait = r.wait_names;
         else if (r.countdown > 0) snap.cd = Math.ceil(r.countdown / TICK);
+        if (r.ls) snap.ld = [r.D, 0];                  // (the input delay, for the page's instant feedback)
+        if (r.lag_names) { snap.lw = r.lag_names; if (performance.now() - r.ls.stall > DROP_AFTER) snap.lwd = 1; }
         for (let i = 0; i < r.slots.length; i++) {
           const c = clients.get(r.slots[i].cid);
-          if (c) {
+          if (c && !c.remote) {               // (guests make their own)
             snap.you = i;
             snap.tr = g.track_cells(i) || undefined;      // enemy tracks in the snow this player now sees (tracks.js)
+            if (c.vmemo_g !== g) { c.vmemo_g = g; c.vmemo = []; }
+            fog_view(g, i, c.vmemo, snap);                 // this player's sight, when it has moved on
             c.ws.send(snap, true);
           }
         }
@@ -13997,10 +17861,11 @@ const LocalServer = (() => {
   }
 
   function start_game(r) {
+    // what the game itself says goes to the players on this machine only: each guest's own copy says it to them
     const send = (pidx, m) => {
       if (pidx < r.slots.length) {
         const c = clients.get(r.slots[pidx].cid);
-        if (c) {
+        if (c && !c.remote) {
           c.ws.send(m);
         }
       }
@@ -14008,27 +17873,20 @@ const LocalServer = (() => {
 
     const broadcast = (m) => {
       for (const c of r.humans()) {
-        c.ws.send(m);
+        if (!c.remote) c.ws.send(m);
       }
     };
 
-    let factions = r.slots.map(s => s.faction ?? "concord");
-    factions = factions.map(f => (f === "random" ? random.choice(["concord", "court"]) : f));
-    // lobby teams count with three or more seats (the lobby only offers them then)
-    const lobby_teams = r.slots.length > 2;
-    r.game = new Game(r.slots.map((s, i) => [s.name, s.ai, factions[i], lobby_teams ? (s.team ?? null) : null, s.ai ? 0 : (s.hc ?? 0)]), send, broadcast, r.seed, r.map);
+    r.spec = r.replay ? r.replay.spec : game_spec(r);
+    r.game = make_game(r.spec, send, broadcast);
     r.paused = null; r.pauses = new Map();
-    const ais = [];
-    if (r.tutorial) ais.push(new Tutorial(r.game, 1));
-    else if (r.game.coop) ais.push(...coop_start(r, factions));      // co-op: difficulty, and Automatons that know the mission
-    else for (let i = 0; i < r.slots.length; i++) {
-      const s = r.slots[i], f = factions[i];
-      // (r.auto, a development aid: a computer player also drives the human seats, so a test page shows a real battle)
-      if (s.ai || r.auto) {
-        ais.push(new (f === "court" ? CourtAI : AI)(r.game, i, s.level ?? (r.auto ? "hard" : "normal")));
-      }
-    }
-    r.game.ai = ais;
+    r.next = 1; r.pend = new Map(); r.seq = 0; r.log = []; r.lag_names = null;
+    // lockstep with guests: the relay's state (see the top of this section)
+    r.ls = r.humans().some(h => h.remote) ? new_relay() : null;
+    r.lastk = [];
+    stop_archive(r);
+    if (r.ls) start_archive(r);
+    r.D = r.ls ? r.ls.D : 0;
     if (DEBUG) {
       r.game.speed = 10.0;
       for (const p of r.game.players) {
@@ -14047,7 +17905,8 @@ const LocalServer = (() => {
     for (let i = 0; i < r.slots.length; i++) {
       const c = clients.get(r.slots[i].cid);
       if (c) {
-        c.ws.send({...start, you: i});
+        // a guest also gets what it needs to build the same game itself
+        c.ws.send(c.remote ? {...start, you: i, ls: {"spec": r.spec, "D": r.D}} : {...start, you: i});
       }
     }
     r.task = run_game(r);
@@ -14081,16 +17940,6 @@ const LocalServer = (() => {
       r.mode = null; r.map_auto = true; r.map = DEFAULT_MAP[1];
     }
   }
-  // the room's game is starting: the level, and the commanders' Automatons (the hostile seat is the director's)
-  function coop_start(r, factions) {
-    const co = r.game.coop, ais = [];
-    co.set_level(r.diff || "normal");
-    for (let i = 0; i < r.slots.length; i++) {
-      const s = r.slots[i];
-      if (s.ai || r.auto) ais.push(co.make_ai(i, factions[i], s.level ?? (r.auto ? "hard" : "normal")));
-    }
-    return ais;
-  }
   // lobby messages a co-op room answers differently (true: handled here)
   function coop_lobby(c, m, r) {
     const t = m.t, tell = (text) => c.ws.send({"t": "msg", "text": text});
@@ -14111,7 +17960,7 @@ const LocalServer = (() => {
       if (jr && !jr.game && jr.mode === "coop" && jr.slots.length >= 2) { tell("That mission already has its two commanders."); return true; }
       return false;
     }
-    if (!r || r.game) return false;
+    if (!r || r.game) return false;          // (a rematch started while the last game's end is held: handle's wrap_up has ended it)
     if (t === "mode" && r.host === c.id && COOP_MAP) {
       if (m.mode === "coop") {
         if (r.slots.length > 2) { tell("A co-op mission has two commander seats: remove a seat first."); return true; }
@@ -14143,15 +17992,21 @@ const LocalServer = (() => {
         r.slots.push({"cid": null, "ai": true, "level": "normal", "faction": random.choice(["concord", "court"]), "name": "Automaton I"});
       }
       r.auto = m.auto === true;
+      r.dev = m.dev === true;          // (granted or not in game_spec: a lone commander with a computer ally may have it)
       start_game(r);
       return true;
     }
     return false;
   }
 
+  const ROOM_MSGS = new Set(["start", "addAI", "faction", "team", "handicap", "aiLevel", "kick", "map", "mode", "difficulty", "mission", "color"]);
   function handle(c, m) {
     const t = m.t;
     let r = rooms.get(c.room);
+    // An ended game stays up for four seconds (the last snapshots, the result) before the room screen comes back. A
+    // room-screen message in that time (the host pressing Commence Battle straight after Return to the Club) wraps
+    // it up at once; it used to fall on r.game still being set and was dropped without a word.
+    if (r && r.game && r.game.over && !r.tutorial && !r.replay && r.task && ROOM_MSGS.has(t)) r.task.wrap_up();
     if (coop_lobby(c, m, r)) return;      // co-op rooms: mode, difficulty, two seats (above)
     if (t === "hello") {
       const name = _str(_get(m, "name", "")).trim().slice(0, 20);
@@ -14169,6 +18024,7 @@ const LocalServer = (() => {
       push_lobby();
     } else if (t === "join" && !r) {
       r = rooms.get(m.id);
+      if (r && r.game && rejoin(r, c)) return;          // back into a game in progress, after a lost connection
       if (!r || r.game || r.slots.length >= MAX_SLOTS) {
         c.ws.send({"t": "msg", "text": "Cannot join that game."});
         return;
@@ -14182,6 +18038,8 @@ const LocalServer = (() => {
       if (r) leave_room(c);
       r = new Room("Tutorial", c.id);
       r.tutorial = true;
+      // (a later lesson to begin at: the menu's Continue; the outpost sets the student's side up for it)
+      r.lesson = Number.isInteger(m.lesson) && m.lesson >= 0 && m.lesson <= TUT_L.last ? m.lesson : 0;
       r.map = "TU"; r.map_auto = false;
       r.slots.push({"cid": c.id, "ai": false, "name": c.name, "faction": "concord"});
       r.slots.push({"cid": null, "ai": true, "level": "normal", "faction": "court", "name": "Verdant Outpost"});
@@ -14222,6 +18080,17 @@ const LocalServer = (() => {
       if (Number.isInteger(i) && 0 <= i && i < r.slots.length && r.slots[i].cid === c.id && !r.slots[i].ai) {
         r.slots[i].hc = handicap_pct(m.hc);
         push_room(r);
+      }
+    } else if (t === "color" && r && !r.game) {
+      // a commander picks its own seat's colour, the host its automatons'; a colour another seat has chosen is refused
+      // (the lobby shows it taken), one another seat only holds by its place is taken from it (seat_colors)
+      const i = m.i, k = m.color;
+      if (Number.isInteger(i) && 0 <= i && i < r.slots.length && Number.isInteger(k) && k >= 0 && k < COLORS.length) {
+        const sl = r.slots[i];
+        if (sl.cid === c.id || (sl.ai && r.host === c.id)) {
+          if (r.slots.some((q, j) => j !== i && q.color === k)) c.ws.send({"t": "msg", "text": "Another commander has that colour."});
+          else { sl.color = k; push_room(r); }
+        }
       }
     } else if (t === "aiLevel" && r && r.host === c.id && !r.game) {
       const i = m.i, lv = m.level;
@@ -14267,6 +18136,7 @@ const LocalServer = (() => {
         return;
       }
       r.auto = m.auto === true;
+      r.dev = m.dev === true;          // (granted or not in game_spec)
       start_game(r);   // a lone commander may start a sandbox game (the client warns first)
     } else if (t === "pause" && r && r.game && !r.game.over) {
       let msg;
@@ -14299,12 +18169,31 @@ const LocalServer = (() => {
       }
     } else if (t === "ready" && r && r.game) {
       r.ready.add(c.id);
-    } else if (t === "cmd" && r && r.game && (!r.paused || (m && m.c === "surrender")) && !r.waiting && !(r.countdown > 0)) {
-      const i = r.slots.findIndex(s => s.cid === c.id);
-      const pidx = i >= 0 ? i : null;
-      if (pidx != null) {
-        r.game.cmds.push([pidx, m]);
+    } else if (t === "watch" && !r && _isdict(m.replay) && m.replay.v === 1 && _isdict(m.replay.spec)) {
+      watch_replay(c, m.replay);
+    } else if (t === "cmd" && c.remote && r && r.game && r.ls) {
+      guest_cmd(r, c, m);                   // (a guest's: numbered, due at the tick it gave)
+    } else if (t === "cmd" && cmd_open(r, m)) {
+      const pidx = r.slots.findIndex(s => s.cid === c.id);
+      if (pidx >= 0) {
+        // due r.D ticks from now, and never before this player's previous command (the delay may have come down)
+        const cm = Object.assign({}, m), k = Math.max(r.next - 1 + r.D, r.lastk[pidx] || 0);
+        r.lastk[pidx] = k;
+        delete cm.t; delete cm.k;
+        queue_cmd(r, pidx, cm, k);
       }
+    } else if (t === "lsh" && r && r.game && r.ls && c.remote) {
+      ls_beat(r, c, m);
+    } else if (t === "lsa" && r && r.game && r.ls && c.remote) {
+      ls_ack(r, c, m);
+    } else if (t === "drop" && r && r.game && r.ls && r.host === c.id && r.lag_names && performance.now() - r.ls.stall > DROP_AFTER) {
+      // the host gives up waiting: the guests it waits for leave the game (their page is told why)
+      for (const h of r.humans().filter(h => h.remote && r.lag_names.includes(h.name))) {
+        h.ws.send({"t": "kicked", "text": "The host dropped you from the game: your game fell too far behind."});
+        leave_room(h);
+      }
+    } else if (t === "replay") {
+      c.ws.send({"t": "replay", "replay": r ? replay_of(r) : null});
     } else if (t === "chat") {
       const text = _str(_get(m, "text", "")).slice(0, 200);
       if (!text) {
@@ -14323,18 +18212,215 @@ const LocalServer = (() => {
     }
   }
 
+  // ---- a guest's own copy of a lockstep game (in the guest's worker; the host's room is the relay, above)
+  // The page hands it the start's settings ({t: "ls_start", spec, you, D}) and then everything the host sends for it
+  // (turns, the room's state, a resync); it steps the game as turns arrive, a few ticks behind the newest so their
+  // uneven arrival never shows (B, from how unevenly they come), catches up several ticks a frame when behind, and
+  // makes the page's snapshots. The page's commands come here first and leave for the host tagged with the tick
+  // they are due (now + D); messages for the host carry __host (the page sends those on).
+  class LockstepClient {
+    constructor(post, m) {
+      this.post = post;
+      this.you = m.you; this.spec = m.spec; this.D = Number.isInteger(m.D) ? m.D : 3;
+      this.g = make_game(m.spec, (p, x) => { if (p === this.you) post(x); }, (x) => post(x));
+      this.closed = 0; this.turns = new Map(); this.held = []; this.log = [];
+      this.st = {}; this.rtt = 0; this.B = 2; this.offs = []; this.arr_t = 0;
+      this.cq = 0; this.out = []; this.lastK = 0; this.roll = new RollHash();       // commands: numbered, those not yet acknowledged, the last's tick
+      this.p = 0; this.last = performance.now(); this.idle = 0; this.stopped = false;
+      this.timer = setTimeout(() => this.iter(), 0);
+    }
+    stop() { this.stopped = true; if (this.timer !== null) clearTimeout(this.timer); this.timer = null; }
+    // turns closed: ticks a..k with their commands; a message with a gap before it waits for the one that fills it
+    turn(m) {
+      if (Number.isInteger(m.d)) this.D = m.d;
+      const ack = m.q && m.q[this.you];
+      if (Number.isInteger(ack) && this.out.length) this.out = this.out.filter((x) => x.q > ack);
+      if (!Number.isInteger(m.k) || !Number.isInteger(m.a) || m.k <= this.closed) return;
+      if (m.a > this.closed + 1) { this.held.push(m); return; }
+      for (const [t, p, x] of m.c || []) {
+        if (t <= this.closed || t > m.k) continue;
+        let q = this.turns.get(t);
+        if (!q) this.turns.set(t, q = []);
+        q.push([p, x]);
+      }
+      this.closed = m.k;
+      // how unevenly turns arrive: the buffer B (at least a tick) covers nine in ten of the last three seconds' delays.
+      // Turns that arrive together (the backlog after the link froze for a moment) count once: a freeze is one
+      // event, not a jittery link, and must not hold the game a third of a second behind for the next three seconds.
+      const now = performance.now(), o = this.offs;
+      if (now - this.arr_t > 4 || !o.length) o.push(now - m.k * STEP_MS);
+      this.arr_t = now;
+      if (o.length > 90) o.shift();
+      const lo = Math.min(...o), srt = o.map((x) => x - lo).sort((a, b) => a - b);
+      this.B = Math.max(1, Math.min(12, Math.ceil(srt[Math.floor(srt.length * 0.9)] / STEP_MS + 0.2)));
+      if (this.held.length) {
+        const h = this.held; this.held = [];
+        h.sort((a, b) => a.a - b.a);
+        for (const x of h) this.turn(x);
+      }
+    }
+    iter() {
+      this.timer = null;
+      if (this.stopped) return;
+      const now = performance.now(), dt = Math.min(1000, now - this.last);
+      this.last = now;
+      const want = this.closed - this.B;
+      this.p += dt / STEP_MS;
+      if (want - this.p > this.B + TICK) this.p = want;           // far behind: catch up as fast as the budget allows
+      else this.p += (want - this.p) * Math.min(1, 0.1 * dt / STEP_MS);
+      if (this.p > this.closed) this.p = this.closed;
+      let n = 0;
+      while (this.g.tick < Math.floor(this.p) && this.g.tick < this.closed) {
+        this.step_one();
+        n++;
+        if (performance.now() - now > 20) break;                 // a frame's budget: the rest next time
+      }
+      if (n) this.beat();
+      if (n || ++this.idle % 10 === 0) this.snap();
+      if (!this.stopped) this.timer = setTimeout(() => this.iter(), 8);
+    }
+    step_one() {
+      const k = this.g.tick + 1, list = this.turns.get(k) || [];
+      this.turns.delete(k);
+      if (list.length) this.log.push([k, list]);
+      try { this.g.step_turn(list); } catch (err) { console.error(err); }
+      const h = this.roll.step(this.g);
+      if (k % TICK === 0) this.post({"t": "lsa", "k": k, "h": h, "rtt": this.rtt, "b": this.B, "__host": 1});
+    }
+    // to the host on the unreliable channel (__u): this tick, the newest closed turn, the delay and buffer it plays
+    // with, and the commands the host has not acknowledged yet
+    beat() {
+      this.post({"t": "lsh", "k": this.g.tick, "kc": this.closed, "d": this.D, "b": this.B, "c": this.out.slice(-16), "__host": 1, "__u": 1});
+    }
+    snap() {
+      const g = this.g, s = g.snapshot();
+      s.you = this.you;
+      s.tr = g.track_cells(this.you) || undefined;
+      fog_view(g, this.you, this.vmemo || (this.vmemo = []), s);   // (the memo is the page's: kept across a resync)
+      s.pz = this.st.pz || null;
+      if (this.st.wait) s.wait = this.st.wait;
+      else if (this.st.cd) s.cd = this.st.cd;
+      if (this.st.lw) s.lw = this.st.lw;
+      s.ld = [this.D, this.B];                    // (for the page's connection panel: input delay and buffer, ticks)
+      this.post(s);
+    }
+    // the host's whole game, after a desync or on rejoining: carry on from it (the turns after it are here or coming)
+    resync(m) {
+      this.g = Game.deserialize(m.st, (p, x) => { if (p === this.you) this.post(x); }, (x) => this.post(x));
+      const k = this.g.tick;
+      this.roll = new RollHash();               // (this second's slices so far were of the old game)
+      for (const t of [...this.turns.keys()]) if (t <= k) this.turns.delete(t);
+      // the turns after the state, up to the host's newest: this side may have stepped past them, or never had them
+      if (Number.isInteger(m.K) && Array.isArray(m.turns) && m.K >= k) {
+        const got = new Map(m.turns.filter((e) => Array.isArray(e) && e[0] > k && e[0] <= m.K));
+        for (let t = k + 1; t <= m.K; t++) this.turns.set(t, got.get(t) || []);
+        this.closed = Math.max(this.closed, m.K);
+      }
+      this.closed = Math.max(this.closed, k);
+      this.p = k;
+      // the host's command log up to its state, so this side's replay stays whole
+      if (Array.isArray(m.log)) this.log = m.log.filter((e) => e[0] <= k);
+      if (this.held.length) { const h = this.held; this.held = []; h.sort((a, b) => a.a - b.a); for (const x of h) this.turn(x); }
+    }
+    replay() {
+      return {"v": 1, "spec": this.spec, "log": this.log.slice(), "ticks": this.g.tick, "hash": this.g.hash(), "date": Date.now()};
+    }
+    receive(m) {
+      const t = m.t;
+      if (t === "ls") this.turn(m);
+      else if (t === "lsst") this.st = m;
+      else if (t === "ls_rtt") {
+        // the median of the last five pings: one held up by a resend after a lost packet must not raise the delay
+        if (typeof m.ms === "number") { (this.rtts = this.rtts || []).push(m.ms); if (this.rtts.length > 5) this.rtts.shift(); this.rtt = this.rtts.slice().sort((a, b) => a - b)[this.rtts.length >> 1]; }
+      }
+      else if (t === "lsstate") { try { this.resync(m); } catch (err) { console.error("resync failed", err); } }
+      else if (t === "lsdesync") {
+        this.post({"t": "desync", "report": {"kind": "desync", "side": "guest", "tick": m.k, "host_hash": m.host_hash,
+                                              "replay": this.replay()}});
+      } else if (t === "cmd") {
+        // due D ticks from now, never before the previous one (the delay may have come down meanwhile); sent on the
+        // reliable channel and at once in a heartbeat on the unreliable one, then in every heartbeat until taken
+        const cm = Object.assign({}, m);
+        cm.k = Math.max(this.g.tick + this.D, this.lastK);
+        this.lastK = cm.k;
+        cm.q = ++this.cq;
+        this.out.push(cm);
+        this.post(Object.assign({"__host": 1}, cm));
+        this.beat();
+      } else if (t === "replay") this.post({"t": "replay", "replay": this.replay()});
+    }
+  }
+
+  // Snapshots to the page as deltas. The page keeps the last row of every entity (snapents.js), so a snapshot need
+  // only carry the rows that changed since the one before (e), the ids gone (rm) and everything else as usual; d
+  // marks it and n numbers it, so the page knows one went missing. A whole one goes every SNAP_WHOLE ticks, when
+  // the page asks, and when the ticks go back (a new game). A row is compared by its JSON text, which is kept and
+  // spliced into the message (__raw) so nothing is turned into text twice. Most entities stand still most of the
+  // time (buildings, resources, idle units), so a delta is a small part of the whole and the page applies only it.
+  const SNAP_WHOLE = TICK * 5;
+  function new_snap_delta() { return {rows: null, k: -1, whole_k: 0, n: 0, want: false}; }
+  function snap_delta(sd, snap) {
+    const rows = new Map(), ch = [], texts = [];
+    const whole = !sd.rows || sd.want || snap.k < sd.k || snap.k - sd.whole_k >= SNAP_WHOLE;
+    for (const a of snap.e) {
+      const t = JSON.stringify(a);
+      rows.set(a[0], t);
+      if (whole || sd.rows.get(a[0]) !== t) { ch.push(a); texts.push(t); }
+    }
+    const m = {...snap, e: ch, n: ++sd.n};
+    if (snap.__fv) Object.defineProperty(m, "__fv", { value: snap.__fv, enumerable: false, configurable: true });   // (fog_view's grid)
+    if (!whole) {
+      m.d = 1;
+      m.rm = [];
+      for (const id of sd.rows.keys()) if (!rows.has(id)) m.rm.push(id);
+    } else { sd.whole_k = snap.k; sd.want = false; }
+    sd.rows = rows; sd.k = snap.k;
+    const rest = JSON.stringify({...m, e: 0});
+    const at = rest.indexOf('"e":0');        // (the third key, after "t" and "k")
+    m.__raw = rest.slice(0, at) + '"e":[' + texts.join(",") + "]" + rest.slice(at + 5);
+    return m;
+  }
+
   class LocalServer {
-    constructor(post) {
+    static make_game(spec, send, broadcast) { return make_game(spec, send, broadcast); }
+    // where the host keeps its archive (see send_state): fn(spec) -> {feed(k, list), catchup(log, K), save(cb(k, text)), close()}
+    static archivist(fn) { archivist = fn; }
+    static archive(spec) { return new Archive(spec); }
+    // (for dev/snapdelta.js: the deltas as the page gets them)
+    static snap_delta(sd, snap) { return snap_delta(sd || new_snap_delta(), snap); }
+    static new_snap_delta() { return new_snap_delta(); }
+
+    // opts.remote: this client is a guest on another machine (online play): it runs its own copy of the game
+    constructor(post, opts = {}) {
+      // snapshots to a page on this machine go as deltas once it asks (snapd; see snap_delta); everything else as is
+      this.sd = null;
+      const out = (m) => post(this.sd && m && m.t === "s" ? snap_delta(this.sd, m) : m);
       // on_ws: one connected client whose socket send delivers straight to the page
-      const c = new Client({send: (m, droppable = false) => post(m)});
+      const c = new Client({send: (m, droppable = false) => out(m)}, !!opts.remote);
       clients.set(c.id, c);
       this.c = c;
+      this.post = out;
+      this.lsc = null;                // a guest's own copy of a lockstep game (LockstepClient)
     }
 
     receive(m) {
       try {
         if (_isdict(m)) {
-          handle(this.c, m);
+          if (m.t === "snapd") {
+            // (not for snapshots that cross the network: they may be lost on the way)
+            if (m.full) { if (this.sd) this.sd.want = true; }
+            else this.sd = m.on && !this.c.remote ? new_snap_delta() : null;      // (on: 0, whole ones again)
+          } else if (m.t === "ls_start") {
+            if (this.lsc) this.lsc.stop();
+            this.lsc = new LockstepClient(this.post, m);
+          } else if (m.t === "ls_stop") {
+            if (this.lsc) this.lsc.stop();
+            this.lsc = null;
+          } else if (this.lsc && /^(ls|lsst|ls_rtt|lsstate|lsdesync|cmd|replay)$/.test(m.t)) {
+            this.lsc.receive(m);
+          } else {
+            handle(this.c, m);
+          }
         }
       } catch (err) {
         console.error(err);
@@ -14343,6 +18429,7 @@ const LocalServer = (() => {
 
     // the socket closed (on_ws's finally): drop the client and leave its room
     close() {
+      if (this.lsc) { this.lsc.stop(); this.lsc = null; }
       if (clients.has(this.c.id)) {
         clients.delete(this.c.id);
         leave_room(this.c);
@@ -14354,5 +18441,6 @@ const LocalServer = (() => {
 })();
 
 // (the names after CourtAI are for the dev tools: map building and checks)
-(typeof self !== "undefined" ? self : globalThis).SIM = { LocalServer, Game, AI, CourtAI, Tutorial, MAPS, FIXED_MAPS, build_fixed_map, gen_map, map_theme, map_code };
+(typeof self !== "undefined" ? self : globalThis).SIM = { LocalServer, Game, AI, CourtAI, Tutorial, MAPS, FIXED_MAPS, build_fixed_map, gen_map, map_theme, map_code,
+  make_game: LocalServer.make_game, DM, Hasher, LEVELS, SKILL, STRAT_W, TIMINGS };
 })();

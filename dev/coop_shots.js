@@ -17,7 +17,7 @@ for (let i = 0; i < a.length; i++) o[a[i].replace(/^--/, "")] = a[i + 1] && !a[i
   let code = 0;
   const shot = (name) => b.shot(path.join(o.out, name + ".png"));
   try {
-    await b.goto(o.base);
+    await b.goto(o.base + "?lobby=old");          // (the root hands over to the new menu)
     await b.eval(`(document.getElementById("nameInput").value = "Tester", document.getElementById("connectBtn").click(), 1)`);
     await b.wait(800);
     await b.eval(`(document.getElementById("coopBtn").click(), 1)`);          // the title menu's Co-op Mission

@@ -16,17 +16,20 @@
 // the frame itself only draws the chunks on screen, one drawImage each, over the terrain and under everything else
 // (in the oblique view too: the ground is drawn 1:1 with the map; trees standing in front are cut out of the chunk).
 // At dusk and night the ink is graded like the terrain (LIGHT.groundRatio), so the marks keep their contrast.
+// The 3D view reads the same record (_cells) and lays its own prints, at each kind's stride and size, only zoomed in and
+// never on the Court's Bloom (view3d/fx.js trackCell, FEET).
 "use strict";
 const TRACKS = (() => {
   const T = 32, CH = 4, LIFE = 24000, HOLD = 0.15, REFRESH = 2000, DIRTY_GAP = 400, BUDGET = 2, WEAR_MS = 6000;
   // mark styles (as the simulation's TRACK_KIND / track_style: keep the two alike): 0 boots, 1 paws, 2 hooves,
   // 3 wheel ruts, 4 track ruts, 5 the Walker's feet, 6 spider legs, 7 great pads
-  const KIND = { wolf: 1, spitter: 1, boar: 2, mortar: 3, ironclad: 4, landship: 4, walker: 5, spider: 6, mite: 6, behemoth: 7 };
+  const KIND = { wolf: 1, spitter: 1, boar: 2, mortar: 3, ironclad: 4, landship: 4, walker: 5, spider: 6, mite: 6, behemoth: 7, dragon: 7 };
   function code(kind) {
     const d = D.units[kind];
     if (!d) return -1;
     const tg = d.tags || [];
-    if (tg.includes("air") || tg.includes("rail")) return -1;
+    // (a kind that can land, the Dragon, is judged per frame by the caller: e.air is false once it is on the ground)
+    if ((tg.includes("air") && !d.flight) || tg.includes("rail") || d.noTracks) return -1;     // (noTracks: the light-footed fey)
     const st = kind in KIND ? KIND[kind] : tg.includes("infantry") || tg.includes("fey") ? 0 : tg.includes("beast") ? 1 : 4;
     return st * 8 + Math.max(0, Math.min(7, Math.round((d.radius || 0.3) * 5)));
   }
