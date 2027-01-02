@@ -148,8 +148,9 @@ function loft(K, isl, rows, cols, mat, weights, o = {}) {
   // ground (owner: "top of behemoth's legs is transparent"). A low dome (a fifth of the rim's radius, so a foreleg's
   // does not rise through the back), skinned like its rim.
   if (o.cap0) {
-    // (the rim's texels kept off the page's very edge too: it shows now, at the top of the stump)
-    for (let i = 0; i <= cols; i++) uv[i * 2 + 1] = Math.max(uv[i * 2 + 1], 0.008);
+    // (the rim's texels kept off the page's very edge too: it shows now, at the top of the stump. [fig24] 0.025 of the
+    // page, not 0.008: the bump's filter still reached over the edge and lit the dome in a blue-white patch of sky)
+    for (let i = 0; i <= cols; i++) uv[i * 2 + 1] = Math.max(uv[i * 2 + 1], 0.025);
     const n0 = cols + 1, c0 = [0, 0, 0], c1 = [0, 0, 0];
     for (let i = 0; i < cols; i++) for (let k = 0; k < 3; k++) { c0[k] += P[i][k] / cols; c1[k] += P[n0 + i][k] / cols; }
     let ax = [c0[0] - c1[0], c0[1] - c1[1], c0[2] - c1[2]]; const al = Math.hypot(...ax) || 1; ax = ax.map((v) => v / al);
@@ -157,8 +158,13 @@ function loft(K, isl, rows, cols, mat, weights, o = {}) {
     const tip = pos.length / 3; pos.push(c0[0] + ax[0] * rad * 0.2, c0[1] + ax[1] * rad * 0.2, c0[2] + ax[2] * rad * 0.2);
     // (its texel a little way down the leg's own island: the first ring lies on the page's edge, which bleeds the
     // neighbouring paint in as a dark red wound)
-    const rr = Math.min(2, rows) * (cols + 1); let u0 = 0; for (let i = 0; i < cols; i++) u0 += uv[i * 2] / cols;
-    nor.push(...ax); uv.push(u0, uv[rr * 2 + 1]); ss.push(sAt[0]);
+    const rr = Math.min(4, rows) * (cols + 1); let u0 = 0; for (let i = 0; i < cols; i++) u0 += uv[i * 2] / cols;
+    // ([fig24] its normal turned out from the body's middle, as the hide round it faces: facing straight up the leg, the dome took the full sun and read in the Codex as a pale lid on the top of a
+    // tube, the foreleg's top standing in front of the chest)
+    // (a little up, as the trunk's upper flank faces there: straight up it went white, level or down it mirrored the
+    // dusk sky in a dark blue slot)
+    const tn = nrm([c0[0], 0.3, c0[2] - A.SHELL.cz]);
+    nor.push(...tn); uv.push(u0, uv[rr * 2 + 1]); ss.push(sAt[0]);
     for (let i = 0; i < cols; i++) { if (mir > 0) idx.push(tip, i + 1, i); else idx.push(tip, i, i + 1); }
   }
   K.skin(geom(K, pos, nor, uv, idx), mat, (i, x, y, z) => weights(x, y, z, ss[i]), { label: 'behemoth.' + (o.label || isl.chain) });
@@ -237,7 +243,10 @@ function growth(K, lod, mPlant, mBark) {
     const planes = lod <= 0 ? 3 : 2;
     for (let i = 0; i < planes; i++) {
       const th = i * PI / planes + rnd() * 0.3, wv = [Math.cos(th), 0, Math.sin(th)];
-      crowns.push({ sprite: i % 2 ? 'crown2' : s.sprite, root: [topP[0], topP[1] - s.w * 0.55, topP[2]], ax: [0, 1, 0], wv, n: [0, 1, 0], L: s.w * 1.1, W: s.w, bone: s.bone });
+      // ([fig24] the card's normal half across its face and half up: straight up, every leaf took the full sun and the
+      // sky's sheen and the crowns went white in the Codex's light, three pompoms)
+      const face = [-wv[2], 0, wv[0]];
+      crowns.push({ sprite: i % 2 ? 'crown2' : s.sprite, root: [topP[0], topP[1] - s.w * 0.55, topP[2]], ax: [0, 1, 0], wv, n: nrm([face[0], 0.6, face[2]]), L: s.w * 1.1, W: s.w, bone: s.bone });
     }
   }
   cards(K, crowns, mPlant, (c) => ({ [c.bone]: 1 }), 'plants');
@@ -261,7 +270,8 @@ function growth(K, lod, mPlant, mBark) {
   cards(K, fr, mPlant, () => ({ body: 1 }), 'plants');
   // bracket fungi: shelves standing out of the shell's flanks in tiers
   if (lod <= 1) {
-    const cap = K.M.custom({ name: 'behemoth.fungus', color: 0xc9a46a, rough: 0.8, grime: 0.4, ao: 0.6 });
+    // ([fig24] the colour of old bracket fungus on bark, a dull ochre-brown: the pale tan read as biscuits)
+    const cap = K.M.custom({ name: 'behemoth.fungus', color: 0x8a6a45, rough: 0.8, grime: 0.5, ao: 0.6 });
     for (const [a, t, r] of G.fungi) for (let i = 0; i < (lod <= 0 ? 2 : 1); i++) {
       const { p, n } = onShell(a, t - i * 0.035), out = nrm([n[0], 0, n[2]]);
       const g = new T.SphereGeometry(r * (1 - i * 0.22), lod <= 0 ? 6 : 4, 2, 0, PI);
@@ -339,7 +349,8 @@ export function build(K, { lod }) {
   const mHide = mat('hide'), mHead = mat('head'), mShell = mat('shell', { rough: 0.95, bump: 3 });
   K.layer(A.layerName('plants'), { albedo: A.paintPlants, alpha: true, team: A.paintPlantsTeam });
   const mGear = K.M.custom({ name: 'behemoth.gear', color: 0xffffff, rough: 0.85, layer: A.layerName('plants'), team: 1, grime: 0.3 });
-  const mCloth = K.M.custom({ name: 'behemoth.cloth', color: 0xffffff, rough: 0.9, layer: A.layerName('plants'), team: 1, alpha: 'cutout', side: 'double', sheen: 0.3, grime: 0.25 });
+  const mCloth = K.M.custom({ name: 'behemoth.cloth', color: 0xffffff, rough: 0.9, layer: A.layerName('plants'), team: 1, alpha: 'cutout', side: 'double', sheen: 0.05, grime: 0.25 });
+  // ([fig24] the cloth's sheen 0.3 to 0.05: seen edge on in the Codex's light the pennant went white-pink)
   const mPlant = K.M.custom({ name: 'behemoth.plant', color: 0xffffff, rough: 0.85, layer: A.layerName('plants'), alpha: 'cutout', side: 'double', sheen: 0.2, grime: 0.1 });
   const mBark = K.M.custom({ name: 'behemoth.bark', color: 0xffffff, rough: 0.9, layer: A.layerName('plants'), grime: 0.2 });
 
@@ -357,6 +368,18 @@ export function build(K, { lod }) {
     loft(K, ISLANDS.hind, Lq(22, 12, 6), Lq(13, 9, 6), mHide, W['hind' + side], { mirror: m, label: 'legs', relief: L <= 0, cap0: true });
   }
   loft(K, ISLANDS.tail, Lq(14, 8, 5), Lq(11, 8, 5), mHide, W.tail, { label: 'tail' });
+  // [fig24] a tuft of coarse dark hair out of the club's end, a few crossed cards: the bare round end, pale, read as a
+  // toy's pompom
+  if (L <= 1) {
+    const E = A.TAILEND, side = nrm(crs(E.d, [0, 1, 0])), tuft = [];
+    const n = L <= 0 ? 5 : 3;
+    for (let i = 0; i < n; i++) {
+      const th = (i / n) * PI + 0.3, wv = nrm([side[0] * Math.cos(th), Math.sin(th), side[2] * Math.cos(th)]);
+      const ax = nrm([E.d[0] + wv[0] * 0.25, E.d[1] - 0.45, E.d[2] + wv[2] * 0.25]);
+      tuft.push({ sprite: 'hair', root: E.p.map((v, k) => v - E.d[k] * 0.02), ax, wv, n: nrm(crs(ax, wv)), L: 0.2, W: 0.12 });
+    }
+    cards(K, tuft, mPlant, () => ({ tail1: 1 }), 'plants');
+  }
   shell(K, Lq(48, 28, 14), Lq(14, 7, 4), mShell);
   growth(K, L, mPlant, mBark);
   // the harness: two girth straps round the shell and the belly, either side of the hollow, a drop hanging from each

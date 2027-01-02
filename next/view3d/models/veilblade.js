@@ -36,7 +36,7 @@ const DR = SC.dress({ id: KIND, skin: [194, 148, 118], eyes: [120, 112, 70], hai
   const NOSE = SF.LM.face.noseTip[0];
   DR.face.paint = (x, y, z, dx, dy) => { const k = SD.sm((NOSE + 0.006 - y) / 0.002); return k > 0 ? [[40, 42, 34], k] : null; };
 }
-const FG = SC.figure(KIND, DR, { build: 'f', preset: { stance: 1.06 }, girth: { thigh_L: 1.44, thigh_R: 1.44, shin_L: 1.38, shin_R: 1.38, uarm_L: 1.44, uarm_R: 1.44, farm_L: 1.38, farm_R: 1.38, pelvis: 1.26, spine: 1.26, chest: 1.26 } });
+const FG = SC.figure(KIND, DR, { build: 'f', shoes: 'soft', preset: { stance: 1.06 }, girth: { thigh_L: 1.44, thigh_R: 1.44, shin_L: 1.38, shin_R: 1.38, uarm_L: 1.44, uarm_R: 1.44, farm_L: 1.38, farm_R: 1.38, pelvis: 1.26, spine: 1.26, chest: 1.26 } });
 const P0 = SF.preset(FG), PS = P0.h / 0.7;
 const info = (c) => H.clipInfo(c, P0);
 

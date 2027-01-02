@@ -27,7 +27,7 @@ const DR = SC.dress({ id: KIND, skin: [198, 154, 126], eyes: [110, 124, 132], ha
   legs: { col: ROBE, boots: { col: [50, 40, 32], top: 0.07 } } });
 // (30 Dec, the owner: "make stormcaller masculine": a man's build, broad in the shoulder and deep in the chest over
 // narrower hips, a thick neck, heavier arms; and a beard under the stag's skull)
-const FG = SC.figure(KIND, DR, { build: 'm', preset: { stance: 1.1, shoulder: 1.13 }, girth: { thigh_L: 1.42, thigh_R: 1.42, shin_L: 1.36, shin_R: 1.36, uarm_L: 1.56, uarm_R: 1.56, farm_L: 1.44, farm_R: 1.44, pelvis: 1.22, spine: 1.38, chest: 1.46, neck: 1.3 } });
+const FG = SC.figure(KIND, DR, { build: 'm', shoes: 'slipper', preset: { stance: 1.1, shoulder: 1.13 }, girth: { thigh_L: 1.42, thigh_R: 1.42, shin_L: 1.36, shin_R: 1.36, uarm_L: 1.56, uarm_R: 1.56, farm_L: 1.44, farm_R: 1.44, pelvis: 1.22, spine: 1.38, chest: 1.46, neck: 1.3 } });
 const P0 = SF.preset(FG), PS = P0.h / 0.7;
 const info = (c) => H.clipInfo(c, P0);
 

@@ -830,13 +830,12 @@ export function makeScenery(stage, terrain, map, opt = {}) {
       if (r) resStats.stage++; else resStats.added++;
       dirty = true;
     }
-    // [n-fx] (a coal seam is taken off the map when its last coal is dug, so its worked-out stage never showed and the
-    // seam simply vanished: one that goes while it was down to its last third (r.frac) stays as the worked-out mine,
-    // boarded up, no heap: it reads as empty. It is low, and walked over as the open ground it now is.)
+    // (a coal seam is taken off the map when its last coal is dug, and goes from the view with it. For a while one that
+    // went while down to its last third stayed as a boarded-up, worked-out mine; the owner read that as coal that had
+    // not gone, note 198: "mined out coal does not disappear". The ground it stood on is open ground, and now looks it.)
     for (const [id, r] of res) if (!seen.has(id) && !r.dead) {
       if (tNow - r.seenAt <= RES_GONE) { resStats.held++; continue; }
-      if (r.kind === 'coal' && r.frac < 0.2) { const st = r.stage - (r.stage % 4) + 3; resFree(r); r.dead = true; r.stage = st; r.m = null; const parts = getProp('coal', { theme, variant: st, lod: 1 }); r.light = parts.lights && parts.lights[0]; }
-      else { resFree(r); res.delete(id); }
+      resFree(r); res.delete(id);
       dirty = true; resStats.gone++;
     }
     let sig = '', need = false;

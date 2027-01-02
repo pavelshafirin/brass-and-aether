@@ -3210,7 +3210,7 @@ function currentButtons() {
       return slots;
     }
     slots[0] = { kind: "move", icon: R.icon("move"), hotkey: "W", name: "Move", desc: "Move to a location, ignoring enemies.", act: "target", cmd: "move" };
-    slots[1] = { kind: "stop", icon: R.icon("stop"), hotkey: "S", name: "Stop", desc: "Drop every order, the queued ones too, and stand still. Units still fire at enemies that come into range.", act: "stop" };   // [qa7] it had no tooltip text
+    slots[1] = { kind: "stop", icon: R.icon("stop"), hotkey: "S", name: "Stop", desc: "Drop every order, the queued ones too, stand still and stop shooting the current target: not for 6 seconds, unless it attacks. Other enemies that come into range are still fought.", act: "stop" };   // [qa7] it had no tooltip text
     slots[2] = { kind: "hold", icon: R.icon("hold"), hotkey: "H", name: "Hold Position", desc: "Stay put and fire only at enemies in range.", act: "hold" };
     slots[3] = { kind: "attack", icon: R.icon("attack"), hotkey: "A", name: "Attack", desc: "Attack a target, or attack-move: engage anything met on the way.", act: "target", cmd: "amove" };
     if (units.some((e) => !isWorker(e))) slots[4] = { kind: "patrolCmd", icon: R.icon("patrolCmd"), hotkey: "E", name: "Patrol", desc: "Walk back and forth between here and the chosen spot, attacking enemies met on the way.", act: "target", cmd: "patrol" };
@@ -3298,7 +3298,7 @@ function currentButtons() {
     return slots;
   }
   if (d.dmg && d.range) {
-    slots[1] = { kind: "stop", icon: R.icon("stop"), hotkey: "S", name: "Stop", desc: "Stop shooting the current target. The defence goes back to firing at whatever enemy comes near.", act: "stop" };
+    slots[1] = { kind: "stop", icon: R.icon("stop"), hotkey: "S", name: "Stop", desc: "Stop shooting the current target: not for 6 seconds, unless it attacks. The defence still fires at any other enemy that comes near.", act: "stop" };
     slots[3] = { kind: "attack", icon: R.icon("attack"), hotkey: "A", name: "Attack", desc: "Pick a target for this defence to focus.", act: "target", cmd: "amove" };
   }
   if (d.brood) {

@@ -1570,7 +1570,9 @@ function dragonGround(clip, ph, p, o, st, ALT) {
     // collapses: the legs give on one side, it rolls onto its flank, the neck falls in an arc and the head strikes
     // last; a final breath goes out
     const sd = hash(seed, 9) < 0.5 ? 1 : -1, c = sst(ramp(ph, 0.1, 0.55)), hd = sst(ramp(ph, 0.4, 0.75));
-    st.crouch = 0.9 * c; st.roll = sd * 0.35 * c; st.bob = -(p.hip * k - 0.34) * c;
+    // (fig23: it rolls less, 0.15 rather than 0.35: rolled further, the hip on the low side sank to the ground and its
+    // knee, turned down below it, went 0.05 under the ground; now it rests on the ground)
+    st.crouch = 0.9 * c; st.roll = sd * 0.15 * c; st.bob = -(p.hip * k - 0.34) * c;
     // (the legs splay out under the falling weight rather than folding through the ground)
     st.stand = 1; st.tuck = 0; st.feet = {};
     // ([dragon6] the forefoot on the side the spread wing falls to reaches forward, not out under the wing's arm)
@@ -1580,7 +1582,9 @@ function dragonGround(clip, ph, p, o, st, ALT) {
     // pole's height): splayed wide with the knees up, the thigh and shin rose through the wing's root over the haunch,
     // 59 leg edges through the membrane a frame (dev: dmem), now 18, about as many as in the perched rest (15). Tucking the legs
     // instead sent the feet a tile into the ground)
-    st.poleY = lerp(0.3, -0.6, c);
+    // (fig23: turned down to -0.35 rather than -0.6, the knees on the ground and not under it, with the roll above; leg
+    // edges through the membrane 12.6 a frame, under the 14.8 of the perched rest)
+    st.poleY = lerp(0.3, -0.35, c);
     st.neckLift = -0.15 * hd + 0.3 * bump(ph, 0, 0.3); st.neckY = sd * 0.4 * hd; st.hp = -0.1 * hd; st.stab = 0.6 * (1 - hd); st.jaw = 0.3 * hd;
     st.chestT = -0.03 * k * ramp(ph, 0.8, 1);
     st.tailY = Array.from({ length: 8 }, (_, i) => sd * 0.1 * c * (i / 7));
@@ -1648,7 +1652,10 @@ function dragonDeath(ph, p, o, st, ALT) {
     st.alt = 0; st.fz = 1.4 * Math.sin(1.6) + 1.2 * k * sst(after / 0.25); st.fx = sd * 0.8 * (1 - Math.cos(1.6));
     st.yaw = 1.6 * sd + 0.25 * sd * sst(after / 0.25);
     // (lying on its belly and side: the trunk's centre about its own half depth above the ground)
-    st.bob = -(p.hip * k - 0.34) + 0.12 * k * slam; st.roll = sd * lerp(0.45, 0.4, sst(after / 0.2)); st.pitch = lerp(-0.15, 0.02, sst(after / 0.12));
+    // (fig23: the trunk a little higher, 0.42 rather than 0.34, so that the knees, turned down under it, rest on the
+    // ground: lower, the knee on the side it lies on went 0.035 under it; the hind legs cross the membrane a little
+    // less for it, 13.1 edges a frame)
+    st.bob = -(p.hip * k - 0.42) + 0.12 * k * slam; st.roll = sd * lerp(0.45, 0.4, sst(after / 0.2)); st.pitch = lerp(-0.15, 0.02, sst(after / 0.12));
     const whip = keys(after, [[0, 0], [0.08, 1], [0.18, -0.3], [0.3, 0], [1, 0]]);
     st.neckLift = 0.25 - 0.45 * sst(after / 0.2) + 0.4 * whip - 0.1 * keys(after, [[0.5, 0], [0.62, 1], [0.7, 0.85], [0.9, 1], [1, 1]]);
     st.neckY = sd * (0.6 * sst(after / 0.3)); st.hp = -0.3 * sst(after / 0.2); st.stab = 0; st.jaw = 0.35 * sst(after / 0.3) + 0.25 * bump(after, 0.55, 0.75);

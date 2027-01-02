@@ -215,8 +215,12 @@ export function lantern(K, o = {}) {
   if (cord > 0 && lod < 2) B.add(sweep(K, [[0, 0, 0], [0.002, -cord * 0.5, 0], [0, -cord, 0]], 0.0028, { seg: L(lod, 4, 3, 3), steps: L(lod, 3, 2, 1), cap: false }), M.cord(), { color: col(K, CPAL.cord) });
   // the cap: cord wound into a cone where the cage's withies gather
   if (lod < 2) B.add(new T.ConeGeometry(s * 0.45, s * 0.6, L(lod, 6, 4, 3)), M.bark('yew', [1, 2]), { pos: [0, -cord - s * 0.2, 0], rot: [PI, 0, 0], color: col(K, CPAL.withy) });
-  // the bead (dimmer and darker when cracked)
-  const bead = o.cracked ? M.glow(c, 0.15, 0.9, { color: 0x1a1410, rough: 0.4 }) : M.bead(c);
+  // the bead: by day dark glass tinted by its light, shaded and taking the sky's highlights; it lights up as the light
+  // fails, through the night uniform that every glow follows (DESIGN.md "Light"). (fig23: it had glowed by day at a
+  // fifth of its night strength, and a lit ball has no shading, so seen close in the Codex by day it read as a flat
+  // disc filling its cage, at the game camera a flat bright hexagon.) Dimmer and duller when cracked.
+  const tint = new T.Color(c).multiplyScalar(0.16).lerp(new T.Color(0x141210), 0.35).getHex();
+  const bead = K.M.glow(c, 0.02, { night: o.cracked ? 0.9 : 3.2, color: tint, rough: o.cracked ? 0.45 : 0.1, metal: o.cracked ? 0.1 : 0.45 });
   B.add(lod === 2 ? new T.IcosahedronGeometry(s, 0) : new T.SphereGeometry(s, L(lod, 10, 6), L(lod, 7, 5)), bead, { pos: [0, by, 0], scale: [1, 1.1, 1] });
   // the cage: meridian withies from the cap to a bottom knot, and a band round the middle
   const nm = L(lod, 4, 3, 0);
@@ -231,7 +235,7 @@ export function lantern(K, o = {}) {
   if (lod < 2) B.add(new T.SphereGeometry(s * 0.22, 5, 3), M.cord(), { pos: [0, by - s * 1.3, 0], color: col(K, CPAL.cord) });
   if (lod === 0) B.add(sweep(K, [[0, by - s * 1.35, 0], [0.002, by - s * 2.2, 0]], [0.004, 0.002], { seg: 4, steps: 2 }), M.cord(), { color: col(K, CPAL.cord) });
   B.flush(swing);
-  if (o.halo !== false) light(swing, [0, by, 0], { color: c, size: s * 9, day: 0.12, night: o.cracked ? 0.4 : 1.1, flicker: 0.06 });
+  if (o.halo !== false) light(swing, [0, by, 0], { color: c, size: s * 9, day: 0.02, night: o.cracked ? 0.4 : 1.1, flicker: 0.06 });
   return done(root, { sockets: { hang: [0, 0, 0], light: [0, by, 0] }, moving: { swing } });
 }
 

@@ -2146,13 +2146,6 @@ export function makeFx(stage, opts = {}) {
   // the game's camera; a real cloud catches the light)
   const PALE = lin(0xe8e0d0);
   const paleDust = (dc) => [dc[0] * 0.4 + PALE[0] * 0.6, dc[1] * 0.4 + PALE[1] * 0.6, dc[2] * 0.4 + PALE[2] * 0.6];
-  function unloadDust(e, gy) {
-    const dc = (GROUND[surfaceAt(e.x, e.z)] || GROUND.earth).dust, R = Math.max(1, e.r * 1.6), dk = paleDust(dc);
-    for (let i = 0, k = n(18); i < k; i++) { const a = i / k * TAU + rnd() * 0.3, sp = rr(2.2, 3.6); P.emit(PR.dust, e.x + Math.cos(a) * 0.3, gy + 0.08, e.z + Math.sin(a) * 0.3, Math.cos(a) * sp, rr(0.1, 0.3), Math.sin(a) * sp, now + rnd() * 0.05, rr(1, 1.4), { gy, c0: dk, a: 0.75, drag: 3.2 }); }
-    for (let i = 0, k = n(8); i < k; i++) { const a = rnd() * TAU, sp = rr(2, 3.5); P.emit(rnd() < 0.5 ? PR.leaf : PR.deadLeaf, e.x + Math.cos(a) * 0.4, gy + 0.1, e.z + Math.sin(a) * 0.4, Math.cos(a) * sp, rr(0.5, 1.2), Math.sin(a) * sp, now, 1.2, { gy }); }
-    P.emit(PR.shock, e.x, gy + 0.04, e.z, 0, 0, 0, now, 1, { s0: 0.3, s1: R * 2.6, life: 0.45, a: 0.7, c0: dk });
-    for (let i = 0, k = n(4); i < k; i++) P.emit(PR.feather, e.x, e.y + 0.3, e.z, (rnd() - 0.5) * 1.5, rr(0, 0.6), (rnd() - 0.5) * 1.5, now + rnd() * 0.2, 1, { gy });
-  }
   function footfall(e, gy, side, t) {
     const f = Math.cos(e.face), g = Math.sin(e.face), r = Math.max(0.5, e.r), x = e.x + f * r * 0.3 - g * side * r * 0.8, z = e.z + g * r * 0.3 + f * side * r * 0.8;
     const ox = -g * side, oz = f * side;   // outward, to the foot's side
@@ -2187,9 +2180,8 @@ export function makeFx(stage, opts = {}) {
       const k = 1 - e.hp / (e.maxhp * 0.5);
       runEmitterLike(s, 'hs', dt, 4 + 10 * k, (t) => { P.emit(PR.hurtSmoke, e.x, e.y + e.h * 0.5, e.z, 0, 0.3, 0, t, 0.5 + 0.4 * k); if (k > 0.5 && rnd() < 0.3) sparks(e.x, e.y + e.h * 0.5, e.z, 1, t); });
     }
-    // a transport setting a unit down (the load in fl bits 9-12 drops): the downdraught's ring of dust under it and a
-    // puff where the passenger lands
-    if (u.capacity) { const ld = (fl >> 9) & 15; if (s.ld != null && ld < s.ld && visible(e.x, e.z)) unloadDust(e, gy); s.ld = ld; }
+    // (a transport setting a unit down raises nothing from the ground: the ring of dust, leaves and feathers that was
+    // here is gone at the owner's word, note 197, "remove the ground effect from unloading units")
     // a massive beast walking: each footfall shakes up dust and a little earth beside it, left and right in turn
     if (u.massive && !air && !tg.includes('mech') && (fl & FL.moved)) runEmitterLike(s, 'ff', dt, 2.4 / Q.mult, (t) => { s.fs = -(s.fs || 1); footfall(e, gy, s.fs, t); });
     // statuses (the per-frame block: drawn at the unit wherever it is this frame)

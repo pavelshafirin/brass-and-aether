@@ -24,7 +24,7 @@ const ROBE = [166, 168, 132];
 const DR = SC.dress({ id: KIND, skin: [212, 166, 138], eyes: [96, 120, 110], hair: { col: [96, 92, 86], style: 'long' }, brows: [118, 110, 98],
   tunic: { col: ROBE, hem: 0.2, sleeve: 'long', neck: 'laced', lace: [120, 104, 84], flare: 0.14 }, sash: 'team',
   legs: { col: ROBE, boots: { col: [74, 58, 44], top: 0.07 } } });
-const FG = SC.figure(KIND, DR, { build: 'f', preset: { stance: 1.05 }, girth: { thigh_L: 1.36, thigh_R: 1.36, shin_L: 1.3, shin_R: 1.3, uarm_L: 1.36, uarm_R: 1.36, farm_L: 1.3, farm_R: 1.3, pelvis: 1.24, spine: 1.22, chest: 1.2 } });
+const FG = SC.figure(KIND, DR, { build: 'f', shoes: 'slipper', preset: { stance: 1.05 }, girth: { thigh_L: 1.36, thigh_R: 1.36, shin_L: 1.3, shin_R: 1.3, uarm_L: 1.36, uarm_R: 1.36, farm_L: 1.3, farm_R: 1.3, pelvis: 1.24, spine: 1.22, chest: 1.2 } });
 const P0 = SF.preset(FG), PS = P0.h / 0.7;
 const info = (c) => H.clipInfo(c, P0);
 

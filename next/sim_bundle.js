@@ -329,7 +329,10 @@ function handicap_pct(v) {
   return Number.isFinite(x) ? Math.min(MAX_HANDICAP, Math.max(0, Math.round(x / 5) * 5)) : 0;
 }
 const KNOCK_TICKS = 10;    // a Stomp's knock-back slides over this many ticks (a third of a second: knock_step)
-const ATK_KEEP = new Set(["amove", "patrol", "hold", "attack", "ground", "snipe", "cast"]);     // (set_order)
+const ATK_KEEP = new Set(["amove", "patrol", "hold", "attack", "ground", "snipe", "cast"]);     // orders to fight (set_order)
+// Stop (stop_fire): for this many seconds a unit or tower passes over the enemies it was shooting, unless one of them
+// hurts it or a friend within STOP_NEAR tiles of it (spare_end)
+const STOP_PASS = 6, STOP_NEAR = 6;
 function minr_of(u) { return (u.data.minRange ?? 0) * T; }     // a weapon's minimum range, px
 // shots that fly (tiles a second, data.json projSpeed, which the page's effects read too, so a drawn shell lands on the
 // tick its damage does): fire sends them off and update_projectiles lands them max(0.15, distance / speed) s later.
@@ -1689,6 +1692,7 @@ class Ent {
     this.ms_tick = this.ms_x = this.ms_y = this.mv_tick = this.s_home = this.s_mov = this.s_pm = this.s_static = undefined;
     this.s_tick = this.sivx = this.sivy = this.steer_tick = this.svx = this.svy = this.sx = this.sy = this.turn_tick = undefined;
     this.wedged = this.wriggle_t = this.yield_tick = undefined;
+    this.stop_ids = this.stop_t = this.spared_t = undefined;       // Stop's pass-over (stop_fire)
   }
 }
 
@@ -2953,6 +2957,14 @@ class Game {
     }
     u.order = order;
     if (order != null) u.arr_g = null;      // no longer standing where its last move put it (orca.js)
+    if (order != null && ATK_KEEP.has(order.t)) {
+      // an order to fight after a Stop (an attack, attack-move, patrol, Hold Position, a cast) ends its pass-over
+      // (stop_fire): it fights as it is told, and so do the archers on a beast's back, who take no orders of their
+      // own. A move does not: it says nothing of whom to shoot, and an Ironclad driving off after a Stop went
+      // straight back to shelling the target it was told to leave.
+      u.stop_ids = null;
+      if (u.data.howdah) for (const id of u.cargo) { const r = this.ents.get(id); if (r) r.stop_ids = null; }
+    }
     u.home = null; u.homing = 0; u.home_off = null;     // it stands somewhere new once this order is done (idle_home)
     u.target = null;
     u.path = [];
@@ -3071,6 +3083,7 @@ Object.assign(Game.prototype, {
         if (b !== t && b.data.dmg && b.done && this.can_hit(b, t)) {
           b.target = t.id;
           b.forced = true;
+          b.stop_ids = null;                 // told what to shoot again: a Stop's pass-over is over (stop_fire)
         }
       }
       for (const u of units) {
@@ -3546,16 +3559,15 @@ Object.assign(Game.prototype, {
         this.wipe_out(pidx);
       }
     } else if (c === "stop") {
+      // every order dropped, the queued ones too, and whatever it was shooting at (stop_fire): the archers on a
+      // beast's back as well, and a tower stops shooting the target it was given or had picked
       for (const u of units) {
+        this.stop_fire(u);
         this.set_order(u, null);
+        if (u.data.howdah) for (const id of u.cargo) { const r = this.ents.get(id); if (r && !r.dead) this.stop_fire(r); }
       }
-      // a tower told to stop drops the target it was given (or had picked) and goes back to picking its own: it
-      // still shoots whatever comes near, but passes over the dropped target for a few seconds while anything else
-      // is in range (otherwise it would often pick the same enemy straight back)
       for (const b of blds) {
-        if (!b.data.dmg) continue;
-        if (b.target) { b.stop_id = b.target; b.stop_t = this.tick + TICKS(6); }
-        b.target = null; b.forced = false;
+        if (b.data.dmg) this.stop_fire(b);
       }
     } else if (c === "hold") {
       for (const u of units) {
@@ -4128,7 +4140,7 @@ Object.assign(Game.prototype, {
         }
       }
       if (!b.target && (this.tick + b.id) % P20(4) === 0) {
-        const t = this.acquire(b, this.stat_range(b), false, b.stop_t > this.tick ? b.stop_id : null);
+        const t = this.acquire(b, this.stat_range(b));
         b.target = t ? t.id : null;
       }
       if (b.target) {
@@ -4584,11 +4596,50 @@ Object.assign(Game.prototype, {
     return this.can_hit(u, t) || (t.air && this.aa_weapon(u) != null && !u.burrowed);
   },
 
-  acquire(u, rad, only_air = false, avoid = null) {
+  stop_fire(e) {
+    // Stop: e (a unit, an archer on a beast's back, a tower) drops whatever it was shooting at, by every field that
+    // remembers a target (its attack order's, the one it picked, the mark of a gun firing on the move, its anti-air
+    // gun's, each of a boss's mounts), and passes over those enemies for STOP_PASS seconds (acquire, boss_acquire).
+    // Left to pick its own targets again as an idle unit, it took the one it was told to stop shooting straight
+    // back, a moment later (the owner's note: "pressing stop does not stop units that can shoot on the move from
+    // attacking their target", on a Dreadnought; every armed unit did the same). Any other enemy in reach is fair
+    // game at once; a spared one that hurts e or a friend near it is fair game again from then on (spare_end).
+    const ids = [];
+    const add = (id) => { if (id != null && !ids.includes(id) && this.ents.has(id)) ids.push(id); };
+    if (e.order && e.order.t === "attack") add(e.order.id);
+    add(e.target); add(e.fom_id); add(e.aa_tgt);
+    if (e.bs && e.bs.w) for (const st of e.bs.w) { add(st.tgt); st.tgt = null; }
+    e.target = null; e.forced = false; e.fom_id = undefined; e.aa_tgt = null;
+    const until = this.tick + TICKS(STOP_PASS);
+    e.stop_ids = ids.length ? ids : null;
+    e.stop_t = until;
+    for (const id of ids) { const t = this.ents.get(id); if (!(t.spared_t >= until)) t.spared_t = until; }
+  },
+
+  spare_end(a, t) {
+    // a, an enemy some of t's side were told to stop shooting (stop_fire), has hurt t: those of them within
+    // STOP_NEAR tiles of t (t itself, and archers on a beast's back) may shoot it again
+    const near = STOP_NEAR * T;
+    const drop = (f) => {
+      if (f && f.stop_ids && f.stop_t > this.tick && f.stop_ids.includes(a.id) && this.allied(f.owner, t.owner)) {
+        f.stop_ids = f.stop_ids.filter((id) => id !== a.id);
+      }
+    };
+    drop(t);
+    for (const f of this.query(t.x, t.y, near)) {
+      if (f === t || DM.hypot(f.x - t.x, f.y - t.y) > near) continue;
+      drop(f);
+      if (f.data && f.data.howdah) for (const id of f.cargo) drop(this.ents.get(id));
+    }
+  },
+
+  acquire(u, rad, only_air = false) {
     let best = null, bscore = 1e18;
     const rng = only_air ? (this.aa_weapon(u)?.range ?? 0) * T : this.stat_range(u);
+    const spare = u.stop_t > this.tick ? u.stop_ids : null;       // told to stop shooting these (stop_fire)
     for (const e of this.query(u.x, u.y, rad + 2 * T)) {
       if (!this.hostile(u.owner, e.owner) || e.dead || e.hidden) continue;
+      if (spare && spare.includes(e.id)) continue;
       // the distance first: most of what the grid returns is out of reach, and the tests below cost more
       const d = this.edge_dist(u, e);
       if (d > rad) continue;
@@ -4598,7 +4649,7 @@ Object.assign(Game.prototype, {
         continue;
       }
       if (!this.visible_to(u.owner, e)) continue;
-      const score = this.target_score(u, e, d, rng) + (e.id === avoid ? 1e9 : 0);   // avoid: only if nothing else
+      const score = this.target_score(u, e, d, rng);
       if (score < bscore) { best = e; bscore = score; }
     }
     return best;
@@ -5833,6 +5884,7 @@ Object.assign(Game.prototype, {
     if (t.dead || t.owner < 0 || amount <= 0) {
       return;
     }
+    if (attacker && attacker.spared_t > this.tick && this.hostile(attacker.owner, t.owner)) this.spare_end(attacker, t);
     let dmg = Math.max(0.5, amount * this.armor_mult(t, ap, attacker));
     if (t.illusion) {
       dmg *= 2;
@@ -7362,8 +7414,10 @@ Object.assign(Game.prototype, {
 
   boss_acquire(u, w, mx, my) {
     let best = null, bscore = 1e18;
+    const spare = u.stop_t > this.tick ? u.stop_ids : null;       // told to stop shooting these (stop_fire)
     for (const e of this.query(mx, my, w.range * T + 2 * T)) {
       if (!this.boss_can_shoot(u, w, e, mx, my)) continue;
+      if (spare && spare.includes(e.id)) continue;
       const d = e.is_bld ? this.rect_dist(mx, my, e) : DM.hypot(e.x - mx, e.y - my);
       const threat = (!e.is_bld && (e.data.dmg ?? 0) > 0) || (e.is_bld && e.data.dmg && e.done);
       const score = d + (threat ? 0 : (!e.is_bld ? 300 : 900));

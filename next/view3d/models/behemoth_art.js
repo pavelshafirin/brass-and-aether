@@ -93,6 +93,8 @@ const FORE = pillar('L', J('humL'), J('radL'), J('metaFL'), 0.19, false);
 const HIND = pillar('L', J('femL'), J('tibL'), J('metaHL'), 0.2, true);
 // the tail, from its tip to its root (so the seam lies underneath): a bony club, then thick and heavy to the rump
 const tE = TL('tail1'), tD = norm(sub(TL('tail1'), J('tail1'))), tAt = (k) => add(tE, mul(tD, k));
+// (the club's end and the way the tail points: where the tuft of coarse hair grows, models/behemoth.js)
+export const TAILEND = { p: tAt(0.13), d: tD };
 const TAIL = [
   R(tAt(0.2), 0.02, 0.02), R(tAt(0.15), 0.12, 0.09, 0.1), R(tAt(0.06), 0.21, 0.15, 0.16), R(tAt(-0.04), 0.2, 0.14, 0.15), R(tAt(-0.1), 0.1, 0.09, 0.1),
   R(mix3(J('tail1'), TL('tail1'), 0.55), 0.105, 0.1, 0.11), R(J('tail1'), 0.14, 0.13, 0.14), R(mix3(J('tail0'), TL('tail0'), 0.45), 0.18, 0.17, 0.18),
@@ -155,7 +157,9 @@ export function relief(part, p, n) {
   }
   if (part === 'fore' || part === 'hind') {
     const y = p[1], rolls = part === 'fore' ? [[0.36, 0.014], [0.24, 0.01], [0.155, 0.012]] : [[0.35, 0.014], [0.25, 0.01], [0.16, 0.012]];
-    let d = 0; for (const [y0, A] of rolls) d += A * (-Math.exp(-(((y - y0 - 0.02 * (nb - 0.5)) / 0.018) ** 2)) + 0.9 * Math.exp(-(((y - y0 + 0.03) / 0.025) ** 2)));
+    // ([fig24] each roll deep on one side of the leg and dying out round the other, by noise: at an even depth all
+    // round the rolls read as the seams between the sewn rings of a soft toy's leg)
+    let d = 0; for (const [y0, A] of rolls) { const k = 0.15 + 0.85 * smooth((fbm([p[0] * 2, y0 * 9, p[2] * 2], 3) - 0.35) / 0.3); d += k * A * (-Math.exp(-(((y - y0 - 0.02 * (nb - 0.5)) / 0.018) ** 2)) + 0.9 * Math.exp(-(((y - y0 + 0.03) / 0.025) ** 2))); }
     return d;
   }
   return 0;
@@ -246,72 +250,141 @@ function vnoise(x, y, z) {
 }
 const fbm = (p, f) => 0.5 * vnoise(p[0] * f, p[1] * f, p[2] * f) + 0.3 * vnoise(p[0] * f * 2.1 + 7, p[1] * f * 2.1, p[2] * f * 2.1) + 0.2 * vnoise(p[0] * f * 4.3, p[1] * f * 4.3 + 3, p[2] * f * 4.3);
 const hex = (h) => [((h >> 16) & 255) / 255, ((h >> 8) & 255) / 255, (h & 255) / 255];
+// [fig24] The palette of an old, heavy animal, not of felt: the owner found the Codex's close view "a plush toy" (a pale,
+// even grey-white hide with pale folds, pale cuffs and white nails over brown socks). So the hide is a warm dark
+// grey-brown with a real range of value (near black underneath and inside the legs, dull and sun-worn on the ridges
+// of the back and the shoulders), its creases dark and only the roll over each crease caught by the light; the horn,
+// the nails and the tail's club are dark horn, worn paler only at their edges; the mud is wet and dark at the foot
+// and dries in ragged, streaked crusts toward the knee, with no line where it stops.
 const C = {
-  hide: hex(0x8a826d), hideDk: hex(0x5a5447), fold: hex(0xb9ae92), crease: hex(0x2a2620), belly: hex(0x8d846e),
-  face: hex(0x7a7363), socket: hex(0x1d1a16), lip: hex(0xa59a7e), beak: hex(0x3a332a), nostril: hex(0x15120f),
-  horn: hex(0xcfc2a0), hornDk: hex(0x5d5140), hornTip: hex(0x2e2820), nail: hex(0xd8ccae), earth: hex(0x5a4630), earthDk: hex(0x3a2d1f),
-  moss: hex(0x4f6a2a), mossLt: hex(0x86a443), mossDk: hex(0x2f4219), plate: hex(0x8b7f64), plateLt: hex(0xb9ab86), plateDk: hex(0x4e4536),
-  lichen: hex(0xb8c29a), lichenY: hex(0xcaa548), clay: hex(0x6e5a3e),
+  hide: hex(0x706555), hideLt: hex(0xa3967c), hideDk: hex(0x38312a), fold: hex(0x887c66), crease: hex(0x17140f), belly: hex(0x3e372f),
+  face: hex(0x564d40), socket: hex(0x110e0b), lip: hex(0x6e6454), beak: hex(0x2a241d), nostril: hex(0x0d0b09),
+  horn: hex(0xa59679), hornDk: hex(0x3a3026), hornTip: hex(0x1b1712), nail: hex(0x3e352b), nailLt: hex(0x7e705a),
+  earth: hex(0x4a3b2c), earthDk: hex(0x2e241b), earthDry: hex(0x6e604b), clay: hex(0x5a4b38),
+  moss: hex(0x435a26), mossLt: hex(0x7d9a42), mossDk: hex(0x1c2912), plate: hex(0x665c4b), plateLt: hex(0x8c8066), plateDk: hex(0x2f2921),
+  lichen: hex(0x97a07f), lichenY: hex(0xa3873c), scar: hex(0x8a7868),
 };
+// old wounds: short gouges healed pale and raised, across the flanks, the shoulder and the haunch (in the signed
+// place, so the two sides differ) [from, to] at rest
+const SCARS = [[[0.5, 0.74, 0.33], [0.47, 0.6, 0.16]], [[0.52, 0.66, 0.02], [0.49, 0.56, -0.12]], [[-0.5, 0.8, -0.42], [-0.46, 0.64, -0.6]],
+  [[-0.51, 0.7, 0.2], [-0.5, 0.78, 0.04]], [[0.3, 1.02, 0.66], [0.33, 0.9, 0.58]]];
+const segD = (p, a0, b0) => { const ab = sub(b0, a0), tt = clamp(dot(sub(p, a0), ab) / dot(ab, ab)); return Math.hypot(...sub(p, add(a0, mul(ab, tt)))); };
+// moss on the hide: cushions creeping down from under the shell's rim, over the withers and along the top of the neck,
+// thinning out in ragged tongues; a darker edge where a cushion stands off the skin. Returns how much, 0..1.
+function hideMoss(part, p, up) {
+  const mf = fbm([p[0] * 1.3, p[1] * 0.8, p[2] * 1.3], 7), fine = fbm(p, 31);
+  let k = 0;
+  if (part === 'main') {
+    // (the rim is at about 0.95 over the flanks; the tongues reach down a third of the way to the belly)
+    k = smooth((p[1] - 0.87 + 0.3 * (mf - 0.5) - 0.04 * fine) / 0.035) * smooth((up + 0.35) / 0.4) * smooth((fbm(p, 4) - 0.35) / 0.12);
+    // the top of the neck and the withers in front of the shell, as far as the nape
+    if (p[2] > 0.45) k = Math.max(k, smooth((up - 0.6 + 0.35 * (mf - 0.5)) / 0.12) * smooth((1.0 - p[2]) / 0.1) * smooth((mf - 0.5) / 0.08));
+  } else if (part === 'fore' || part === 'hind') {
+    // the top of the shoulder and the thigh, under the overhang of the shell, in patches
+    k = smooth((p[1] - 0.66 + 0.2 * (mf - 0.5)) / 0.05) * smooth((up - 0.1) / 0.4) * smooth((mf - 0.55) / 0.08);
+  }
+  return k * smooth((fine - 0.25) / 0.15);
+}
 // p, n: the texel's place and normal at rest (a painter folds the right side onto the left); s, a: along and round
 // its chain. Returns the sRGB colour and a height for the bump (0.5 flat).
 export function skin(part, p, n, s = 0, a = 0) {
   // q folds the right side onto the left for the anatomy (eyes, nostrils, folds' places); the noise, moss, crackle and
   // scars run on the signed place p, so nothing but the anatomy is a mirror image (no ink-blot from above)
-  const q = [Math.abs(p[0]), p[1], p[2]], up = n[1], nz = fbm(p, 14), nb = fbm(p, 5);
-  let c = mix3(C.hide, C.hideDk, 0.25 + 0.3 * (nb - 0.5)), h = 0.5;
-  // large forms: dark below, a little lighter on top, the belly's skin paler and smoother
-  c = mix3(c, C.belly, 0.35 * smooth((-up - 0.55) / 0.3));
-  // the hide's folds: deep creases across the neck and round the legs, the skin pale inside each fold (where the
-  // sun and the mud do not reach), cracked into plates between them like an old tortoise's
-  let fold = 0;
-  if (part === 'main' || part === 'head') {
-    const z = p[2];
-    if (part === 'main' && z > 0.3) fold = Math.sin((s * 64 + nb * 3.2)) * smooth((z - 0.4) / 0.12);
-    // the great fold behind the shoulder and the one before the thigh
-    if (part === 'main') for (const [z0, , w] of FOLDZ) {
-      const zc = z0 + 0.05 * (nb - 0.5), wf = z0 > 0.5 ? smooth((0.85 - up) / 0.4) : smooth((0.55 - up) / 0.5);
-      fold = Math.max(fold, 1.05 * Math.exp(-(((z - zc) / 0.022) ** 2)) * wf);
-      // the slack roll over each crease a little paler, with small wrinkles running into it
-      const roll = Math.exp(-(((z - zc - w * 0.055) / 0.04) ** 2)) * wf;
-      if (roll > 0.2) { c = mix3(c, C.fold, 0.12 * roll); if (Math.sin((p[1] * 90 + nb * 8)) > 0.75) { c = mix3(c, C.crease, 0.3 * roll); h -= 0.15 * roll; } }
-    }
+  // (on a leg's top, where it goes into the trunk, the large forms are shaded as the trunk's side is there, not by the
+  // leg's own normal: the leg's top turned to the sky, lit, against the trunk's shaded flank drew the join as a seam)
+  const q = [Math.abs(p[0]), p[1], p[2]], nz = fbm(p, 14), nb = fbm(p, 5);
+  const up = part === 'fore' || part === 'hind' ? lerp(n[1], 0, smooth((p[1] - 0.52) / 0.15)) : n[1];
+  // large forms first: dark below and inside, the hide's own colour on the sides, worn and bleached on the ridges the
+  // sun and the weather reach (the back's edge under the shell, the shoulders and haunches, the top of the neck)
+  let c = mix3(C.hideDk, C.hide, smooth((up + 0.8) / 0.85));
+  c = mix3(c, C.belly, 0.6 * smooth((-up - 0.45) / 0.35));
+  // (less on the head: the Codex's key light falls full on its brow and muzzle, and there it went white)
+  c = mix3(c, C.hideLt, (part === 'head' ? 0.15 : 0.45) * smooth((up - 0.15) / 0.55) * smooth((nb - 0.3) / 0.4));
+  c = mix3(c, mix3(C.hideDk, C.hide, 0.5), 0.25 * smooth((0.45 - nb) / 0.2));
+  let h = 0.5;
+  // the relief the loft gives the great folds and the legs' rolls, painted as well: the crease itself dark, the roll
+  // over it lit along its top (a pale fill inside a fold is what made the old skin read as quilted cloth)
+  if (part === 'main' || part === 'fore' || part === 'hind') {
+    const d = relief(part, p, n);
+    if (d < 0) { const k = smooth(-d / 0.02); c = mix3(c, C.crease, 0.6 * k); h -= 0.25 * k; }
+    else { const k = smooth(d / 0.02) * smooth((up + 0.3) / 0.6); c = mix3(c, C.fold, 0.35 * k); h += 0.15 * k; }
   }
-  if (part === 'fore' || part === 'hind') fold = Math.sin(p[1] * 55 + nb * 9 + fbm(p, 9) * 6) * smooth((p[1] - 0.12) / 0.06) * (0.55 + 0.45 * smooth((0.5 - p[1]) / 0.2)) * (0.7 + 0.5 * nz);
+  // wrinkles: on the neck and behind the shoulder fine crossing creases, round the legs rings of them as on an
+  // elephant's, broken and uneven, each a thin dark line with a lighter lip above it
+  if (part === 'main' && p[2] > 0.3) {
+    const w = Math.sin(s * 64 + nb * 3.2 + fbm(p, 12) * 4) * smooth((p[2] - 0.4) / 0.12), patch = smooth((fbm(p, 8) - 0.35) / 0.15);
+    if (w > 0.75) { const k = smooth((w - 0.75) / 0.2) * patch; c = mix3(c, C.crease, 0.55 * k); h -= 0.22 * k; } else if (w < -0.55) { c = mix3(c, C.fold, 0.18 * patch); h += 0.08 * patch; }
+  }
   if (part === 'fore' || part === 'hind') {
-    // the leg's hide cracked into coarse plates like dry mud (an elephant's), the cracks deep
-    // (irregular and faint, warped by noise, strongest low on the leg: a regular net read as cobbles)
+    const y = p[1], wn = fbm(p, 9), patch = smooth((fbm(p, 6) - 0.3) / 0.2);
+    const w = Math.sin(y * 150 + wn * 10 + fbm(p, 21) * 5), w2 = Math.sin(y * 70 + wn * 7 + 2);
+    if (w > 0.85) { const k = smooth((w - 0.85) / 0.12) * patch * smooth((y - 0.1) / 0.05) * smooth((fbm(p, 17) - 0.4) / 0.15); c = mix3(c, C.crease, 0.3 * k); h -= 0.18 * k; } else if (w < -0.4) { c = mix3(c, C.fold, 0.06 * patch); h += 0.05; }
+    if (w2 > 0.92) { const k = smooth((w2 - 0.92) / 0.07) * smooth((wn - 0.45) / 0.15) * smooth((y - 0.1) / 0.05); c = mix3(c, C.crease, 0.35 * k); h -= 0.2 * k; }
+    // the hide cracked into coarse plates like dry mud (an elephant's), strongest low on the leg
     const wp = fbm(p, 7), lp = plates(p[1] * 1.6 + wp * 0.25, Math.atan2(p[0] - Math.sign(p[0]) * 0.6, p[2] - (p[2] > 0 ? 0.5 : -0.58)) * 0.2 + p[1] * 0.4 + wp * 0.2, 0.11);
     const low = 0.4 + 0.6 * smooth((0.4 - p[1]) / 0.15);
-    if (lp.edge < 0.008) { const k = (1 - lp.edge / 0.008) * low * smooth((fbm(p, 13) - 0.3) / 0.15); c = mix3(c, C.crease, 0.4 * k); h -= 0.25 * k; }
+    if (lp.edge < 0.008) { const k = (1 - lp.edge / 0.008) * low * smooth((fbm(p, 13) - 0.3) / 0.15); c = mix3(c, C.crease, 0.35 * k); h -= 0.25 * k; }
+    // the inside of the leg, toward the belly, in the body's shadow
+    const inward = -n[0] * Math.sign(p[0] || 1);
+    c = mul(c, 1 - 0.3 * smooth((inward - 0.1) / 0.5));
+    // the leg's top in the trunk's shade, as the trunk's flank is there
+    c = mul(c, lerp(0.85, 1, smooth((0.8 - p[1]) / 0.2)));
   }
-  if (part === 'tail') fold = Math.sin(s * 50 + nb * 3) * 0.8;
-  if (fold > 0.55) { const k = smooth((fold - 0.55) / 0.3); c = mix3(c, C.fold, 0.55 * k); h -= 0.25 * k; }
-  if (fold > 0.9) { c = mix3(c, C.crease, 0.75 * smooth((fold - 0.9) / 0.08)); h -= 0.2; }
-  // the crackle: a net of fine pale cracks between small scales
+  if (part === 'tail') { const w = Math.sin(s * 50 + nb * 3); if (w > 0.7) { c = mix3(c, C.crease, 0.4 * smooth((w - 0.7) / 0.25)); h -= 0.15; } }
+  // the crackle: a net of fine cracks between small scales, dark, no paler than the skin round it
   const pl = plates(p[2] * 1.0 + p[1] * 0.6, p[0] * 1.1 + p[1] * 0.4, 0.055);
-  if (pl.edge < 0.008) { c = mix3(c, mix3(C.crease, C.fold, 0.45), 0.5 * (1 - pl.edge / 0.008)); h -= 0.1; }
-  c = mul(c, 0.92 + 0.16 * nz);
-  // painted shade: under the shell's rim (the hide close under it), the armpits and groin, under the jaw
+  if (pl.edge < 0.007) { c = mix3(c, C.crease, 0.3 * (1 - pl.edge / 0.007) * smooth((nz - 0.3) / 0.3)); h -= 0.08; }
+  c = mul(c, 0.9 + 0.2 * nz);
+  // painted shade under the shell's rim (the hide close under it), strongest right under its edge
   if (part === 'main') {
-    const rimShade = smooth((p[1] - 0.82) / 0.12) * smooth((0.75 - p[2]) / 0.2);
-    c = mul(c, 1 - 0.35 * rimShade);
+    const rimShade = smooth((p[1] - 0.8) / 0.12) * smooth((0.75 - p[2]) / 0.2);
+    c = mul(c, 1 - 0.45 * rimShade);
+  }
+  // moss and lichen on the hide (not on the head: it has its own on the brow)
+  if (part === 'main' || part === 'fore' || part === 'hind' || part === 'tail') {
+    const mk = part === 'tail' ? smooth((up - 0.2) / 0.3) * smooth((fbm(p, 9) - 0.45) / 0.1) * smooth((0.5 - s) / 0.15) : hideMoss(part, p, up);
+    if (mk > 0) {
+      const m = fbm(p, 38), cu = plates(p[2] + p[1] * 0.5 + 3.1, p[0] + p[1] * 0.5 + 1.7, 0.06);
+      let mc = mix3(mix3(C.mossDk, C.moss, smooth((m - 0.3) / 0.3)), C.mossLt, 0.6 * smooth((m - 0.62) / 0.15) * smooth(up));
+      mc = mix3(mix3(mc, C.mossDk, 0.6 * (1 - smooth(cu.edge / 0.01))), C.mossLt, 0.25 * (1 - smooth(cu.d1 / 0.04)) * smooth(up));
+      // (the cushion's edge darker: it stands off the skin and shades it)
+      const edge = mk > 0.1 && mk < 0.5 ? 0.5 : 0;
+      c = mix3(c, mix3(mc, C.mossDk, edge), smooth((mk - 0.15) / 0.2)); h += 0.25 * mk * m;
+    }
+    const li = fbm([p[0] * 1.7 + 5, p[1] * 1.7, p[2] * 1.7], 24);
+    if (mk < 0.2 && up > -0.15 && li > 0.7 && part !== 'tail') c = mix3(c, nb > 0.55 ? C.lichenY : C.lichen, 0.55 * smooth((li - 0.7) / 0.05) * smooth((p[1] - 0.45) / 0.15));
+  }
+  // scars: a raised pale line with a dark edge either side
+  if (part === 'main') for (const [a0, b0] of SCARS) {
+    const ds = segD(p, a0, b0);
+    if (ds < 0.016) { const k = ds < 0.006 ? 1 : 0; c = mix3(c, k ? mix3(C.scar, C.fold, 0.4 * nz) : C.crease, k ? 0.75 : 0.35); h += k ? 0.15 : -0.15; }
   }
   if (part === 'fore' || part === 'hind') {
-    c = mul(c, lerp(0.72, 1, smooth((0.75 - p[1]) / 0.25)));
-    // the feet: crusted with earth and wet mud up to the ankles, ragged; the nails pale at the front
-    // (caked to the wrist and the hock, splashed and dried in flakes up toward the knee)
-    const mud = smooth((0.26 + 0.1 * (nb - 0.5) - p[1]) / 0.05), splash = smooth((0.42 - p[1]) / 0.15) * smooth((fbm(p, 26) - 0.55) / 0.08);
-    c = mix3(c, mix3(C.earth, C.earthDk, nz), 0.85 * Math.max(mud, 0.7 * splash)); h += 0.15 * Math.max(mud * (nz - 0.5), splash * 0.4);
-    const front = Math.atan2(n[2], Math.abs(n[0])), nailBand = smooth((0.12 - p[1]) / 0.02) * smooth((p[1] - 0.008) / 0.012);
-    let nail = 0; for (const c0 of [-0.75, 0, 0.75]) nail = Math.max(nail, Math.exp(-(((front - (part === 'fore' ? 0.9 : 1.0) - c0 * 0.55) / 0.22) ** 2)));
-    const nk = nailBand * smooth((nail - 0.45) / 0.2) * smooth((n[2] + 0.1) / 0.3);
-    c = mix3(c, mix3(C.nail, C.clay, 0.35 * nz), nk); h += 0.2 * nk;
+    // the feet: wet dark mud round the foot, drying upward into a pale crust that breaks off in flakes and streaks
+    // toward the knee; its top edge ragged and run down by rain, never a line round the leg
+    const y = p[1], mn = fbm(p, 9), streak = fbm([p[0] * 4, p[1] * 0.7, p[2] * 4], 13), spot = fbm(p, 26);
+    const dryTop = 0.3 + 0.16 * (mn - 0.5) * 2 + 0.1 * (streak - 0.5) * 2;
+    const dry = smooth((dryTop - y) / 0.09), wet = smooth((0.12 + 0.05 * (mn - 0.5) * 2 - y) / 0.06);
+    const splash = smooth((0.5 - y) / 0.2) * smooth((spot - 0.62) / 0.05);
+    c = mix3(c, mix3(C.earthDry, C.clay, 0.2 + 0.6 * nz), 0.5 * Math.max(dry * smooth((streak - 0.4) / 0.2), 0.8 * splash));
+    c = mix3(c, mix3(C.earthDk, C.earth, nz * 0.7), 0.85 * wet);
+    h += 0.12 * Math.max(dry * (nz - 0.5), splash * 0.4);
+    // the nails: broad blunt hooves of dark horn at the front of the foot, worn paler along their lower edge, grooved
+    // down their length, dark between them
+    const front = Math.atan2(n[2], Math.abs(n[0])), nailBand = smooth((0.11 - y) / 0.02) * smooth((y - 0.006) / 0.01);
+    let nail = 0; for (const c0 of [-0.75, 0, 0.75]) nail = Math.max(nail, Math.exp(-(((front - (part === 'fore' ? 0.9 : 1.0) - c0 * 0.55) / 0.2) ** 2)));
+    const nk = nailBand * smooth((nail - 0.4) / 0.2) * smooth((n[2] + 0.1) / 0.3);
+    if (nk > 0) {
+      const groove = Math.sin(front * 60 + fbm(p, 30) * 4) > 0.7 ? 0.8 : 1, worn = smooth((0.05 - y) / 0.035);
+      c = mix3(c, mul(mix3(C.nail, C.nailLt, 0.55 * worn + 0.15 * nz), groove), nk); h += 0.2 * nk;
+    }
+    c = mix3(c, C.crease, 0.6 * nailBand * smooth((0.4 - nail) / 0.15) * smooth((n[2] + 0.1) / 0.3) * smooth((nail - 0.1) / 0.1));
   }
   if (part === 'tail') {
-    // the club: bare bone-coloured horn knobs
+    // the club: knobs of dark horn, the knobs' crowns worn paler, moss in the hollows between them
     const club = smooth((0.42 - s) / 0.1) * smooth((s - 0.03) / 0.05), kn = fbm(p, 24);
-    c = mix3(c, mix3(C.plate, C.plateLt, smooth((kn - 0.45) / 0.2)), 0.85 * club); h += 0.3 * club * (kn - 0.5);
+    c = mix3(c, mix3(C.plateDk, C.plate, smooth((kn - 0.5) / 0.15)), 0.85 * club); h += 0.35 * club * (kn - 0.5);
+    if (club > 0.5 && kn < 0.42) c = mix3(c, C.mossDk, 0.6);
   }
   if (part === 'head') {
     const t = headT(s), as = Math.atan2(Math.sin(a), Math.abs(Math.cos(a)));
@@ -364,8 +437,9 @@ export function skin(part, p, n, s = 0, a = 0) {
     c = mix3(c, C.fold, 0.18 * smooth((nb - 0.55) / 0.2));
   }
   if (part === 'jaw') {
-    // (lighter than the face: it hangs in its own shadow, and dark it read as a strap; its horny rim pale, wrinkled)
-    c = mix3(mix3(C.face, C.fold, 0.3), C.beak, smooth((s - 0.7) / 0.2) * 0.6);
+    // (the face's own value, in the upper lip's shadow along its top: paler than the face, under the dark mouth line,
+    // it read as a grin; darker, as a strap; its horny rim dark, wrinkled)
+    c = mix3(mix3(C.face, C.hideDk, 0.45 * smooth((up - 0.1) / 0.5)), C.beak, smooth((s - 0.7) / 0.2) * 0.6);
     const jw = Math.sin(s * 45 + fbm(p, 19) * 9) * smooth((fbm(p, 10) - 0.45) / 0.12);
     if (jw > 0.75 && s < 0.75) c = mix3(c, C.crease, 0.25);
     c = mul(c, 0.9 + 0.2 * nz);
@@ -382,7 +456,10 @@ export function skin(part, p, n, s = 0, a = 0) {
     const ring = Math.sin(s * (part === 'horn' ? 160 : 90) + nz * 5 + nb * 4);
     c = mix3(C.hornDk, C.horn, smooth((s - 0.05) / 0.3));
     c = mix3(c, mix3(C.horn, C.plate, 0.5), 0.4 * smooth((nb - 0.45) / 0.2));
-    c = mix3(c, C.hornTip, smooth((s - 0.8) / 0.18));
+    c = mix3(c, C.hornTip, smooth((s - 0.72) / 0.25));
+    // ([fig24] the grain of old horn along its length, in dark and pale streaks: an even pale horn read as plastic)
+    const grain = fbm([Math.cos(a) * 4, s * 1.2, Math.sin(a) * 4], 5);
+    c = mul(c, 0.78 + 0.44 * grain);
     if (ring > 0.75) { const k = (1 - smooth((s - 0.15) / 0.5)) * 0.18; c = mul(c, 1 - k); h -= k; }
     c = mul(c, 0.88 + 0.24 * fbm(p, 40) * (0.6 + 0.4 * Math.max(0, up)));
     h += 0.1 * (nz - 0.5);
@@ -404,7 +481,12 @@ export function shellPaint(u, v) {
   const crag = smooth((p[1] - 1.5) / 0.15) * 0.6, flat = smooth((n[1] - 0.35) / 0.3);
   const mossK0 = clamp(smooth((0.95 - rise - crag + 0.6 * (pl.id - 0.5)) / 0.5) * (0.65 + 0.35 * flat) + 0.5 * (1 - smooth(pl.edge / 0.05)) * flat);
   const mossK = mossK0;
-  const mc = mix3(mix3(C.mossDk, C.moss, smooth((m - 0.3) / 0.25)), C.mossLt, smooth((m - 0.62) / 0.2) * (0.5 + 0.5 * n[1]));
+  let mc = mix3(mix3(C.mossDk, C.moss, smooth((m - 0.3) / 0.25)), C.mossLt, smooth((m - 0.62) / 0.2) * (0.5 + 0.5 * n[1]));
+  // ([fig24] moss grows in cushions: each a small dome lit on its crown and dark in the cracks between it and the next;
+  // the even mottle of noise alone read as a printed camouflage cloth)
+  const cu = plates(p[0] + 3.1, p[2] + 1.7, 0.075), dome = 1 - smooth(cu.d1 / 0.05);
+  mc = mix3(mc, C.mossDk, 0.65 * (1 - smooth(cu.edge / 0.012)));
+  mc = mix3(mc, C.mossLt, 0.3 * dome * smooth(n[1]));
   c = mix3(c, mc, smooth((mossK - 0.35 + 0.3 * (m - 0.5)) / 0.2));
   // the owner's rings: a few of the big plates scraped bare and painted with a ring (and a dot) in the owner's colour
   const marked = 0, rd = pl.d1;
@@ -423,11 +505,15 @@ export function shellPaint(u, v) {
   for (const u of H.humps) {
     const dx = Math.abs(p[0] - u.x * 0.4), dz = p[2] - u.z, e = dz - (0.1 - 0.62 * dx), w = 0.08 + 0.015 * (nb - 0.5);
     const arm = 1 - smooth((dx - 0.42) / 0.06);
-    chev = Math.max(chev, smooth((w - Math.abs(e)) / 0.012) * arm);
+    chev = Math.max(chev, smooth((w - Math.abs(e)) / 0.006) * arm);
   }
-  // (the paint worn: flaking where the noise is low)
-  const tk = Math.max(ring, chev) * smooth((fbm(q, 70) - 0.3) / 0.1);
-  if (tk > 0) c = mix3(c, [0.86, 0.84, 0.8], tk);
+  // (the paint worn: flaking where the noise is low, in a few large flakes with crisp edges. [fig24] The flakes were
+  // fine and soft-edged, and every part-painted texel mixed the owner's red with the pale paint under it: a pink
+  // speckle, a strawberry's skin. Now the mask is nearly all or nothing and a flake shows the dark horn under it)
+  const fl = fbm(q, 26) + 0.25 * fbm(q, 90), tk = Math.max(ring, chev) * smooth((fl - 0.36) / 0.03);
+  if (Math.max(ring, chev) > 0.5 && tk < 0.5) c = mix3(c, C.plateDk, 0.6);
+  // (the paint's own value middling, so the owner's colour under the Codex's strong light stays a deep red, not pink)
+  if (tk > 0) c = mix3(c, [0.64, 0.62, 0.59], tk);
   return { c: c.map((v) => clamp(v)), h: clamp(0.5 + rise * 0.3 + 0.2 * (mossK > 0.5 ? m - 0.5 : 0)), t: tk };
 }
 
@@ -478,8 +564,8 @@ export const SPRITES = {
   // the howdah's gear (L6): the woven girth straps (u across, v along), the side panels and the drops hanging from
   // the straps (a fringe at the bottom), the banner (a swallow-tail); the owner's colour where the team mask is white
   strap: [0.48, 0.5, 0.6, 1], panel: [0.6, 0.5, 0.8, 1], banner: [0.8, 0.5, 1, 0.75], drop: [0.8, 0.75, 1, 1],
-  // the archers' dress: tunic, skin, hood (owner's colour), bow
-  dress: [0.4, 0.5, 0.48, 0.75],
+  // the tail's tuft: coarse dark hair from the root (bottom) out (the archers' dress was here; no riders since 27 Dec)
+  hair: [0.4, 0.5, 0.48, 0.75],
 };
 // where things grow, by angle and place from crown to rim on the shell: the saplings on their bones (P.extras
 // plant0..2: the saddle, the front crag's right flank, the rear crag's left), ferns and grass in the hollows and the
@@ -496,7 +582,9 @@ function rngP(seed) { let s = seed >>> 0 || 1; return () => { s = Math.imul(s ^ 
 const css = (c, a = 1) => 'rgba(' + c.map((v) => Math.round(clamp(v) * 255)).join(',') + ',' + a + ')';
 export function paintPlants(ctx, S) {
   ctx.clearRect(0, 0, S, S);
-  const R = rngP(9091), G = { fern: hex(0x4f7a2a), fernLt: hex(0x8db248), fernDk: hex(0x2c4a17), leaf: hex(0x557d2c), leafLt: hex(0x9cbf52), leafDk: hex(0x24401a), beard: hex(0x9fae86), beardDk: hex(0x5d6b4c), grass: hex(0x7f9a44), bark: hex(0x5b4a37) };
+  // [fig24] the greens of shade under an old wood's canopy, not of spring lawn: the light lime crowns read as three
+  // pompoms in the Codex and the pale beards of moss as icicles
+  const R = rngP(9091), G = { fern: hex(0x3b5a21), fernLt: hex(0x6b8b36), fernDk: hex(0x1d3110), leaf: hex(0x34501f), leafLt: hex(0x6f8e39), leafDk: hex(0x15260e), beard: hex(0x77825c), beardDk: hex(0x3c4630), grass: hex(0x6a7739), bark: hex(0x4a3c2d) };
   const cell = (k) => { const [x0, y0, x1, y1] = SPRITES[k]; return { X: x0 * S, Y: y0 * S, W: (x1 - x0) * S, H: (y1 - y0) * S }; };
   // a fern frond: a curving stem from the root (bottom middle) to the tip, paired leaflets shortening toward the tip
   for (const k of ['fern', 'fern2']) {
@@ -513,18 +601,29 @@ export function paintPlants(ctx, S) {
     }
     ctx.strokeStyle = css(G.fernDk); ctx.lineWidth = W * 0.025; ctx.beginPath(); ctx.moveTo(...at(0)); for (let i = 1; i <= 20; i++) ctx.lineTo(...at(i / 20)); ctx.stroke();
   }
-  // a sapling's crown: a ragged mass of small leaves, dark inside, lit at the top edge
+  // a sapling's crown: not a ball but a ragged, windblown head of leaf in four to six clumps of different sizes with
+  // sky between them, each clump dark inside and lit only along its top edge; the twigs run up into it and show in
+  // the gaps, and a trailing briar hangs from it with a few small flowers in the Court's colours (pale fey green, a
+  // deep violet)
   for (const k of ['crown', 'crown2']) {
-    const { X, Y, W, H } = cell(k);
-    for (let layer = 0; layer < 3; layer++) for (let i = 0; i < 260; i++) {
-      const a = R() * TAU, r = Math.sqrt(R()) * 0.42, x = X + W * (0.5 + Math.cos(a) * r), y = Y + H * (0.42 + Math.sin(a) * r * 0.82);
-      const lit = clamp(0.5 - Math.sin(a) * r * 1.2 + layer * 0.25 + (R() - 0.5) * 0.3);
-      ctx.fillStyle = css(mix3(mix3(G.leafDk, G.leaf, clamp(lit * 1.6)), G.leafLt, clamp(lit * 1.4 - 0.6)));
-      ctx.beginPath(); ctx.ellipse(x, y, W * 0.026, W * 0.014, R() * PI, 0, TAU); ctx.fill();
+    const { X, Y, W, H } = cell(k), clumps = [];
+    const nC = k === 'crown' ? 6 : 5;
+    for (let i = 0; i < nC; i++) { const a = -PI / 2 + (i - (nC - 1) / 2) * 0.62 + (R() - 0.5) * 0.4, d = i === 0 ? 0.05 : 0.14 + 0.14 * R(); clumps.push({ x: 0.5 + Math.cos(a) * d * 1.2, y: 0.44 + Math.sin(a) * d * 0.9 + (R() - 0.5) * 0.06, r: 0.09 + 0.08 * R() }); }
+    // the twigs first, under the leaves: from the root to each clump's middle
+    ctx.strokeStyle = css(G.bark); ctx.lineCap = 'round';
+    for (const cl of clumps) { ctx.lineWidth = W * (0.012 + 0.01 * R()); ctx.beginPath(); ctx.moveTo(X + W * 0.5, Y + H * 0.99); ctx.quadraticCurveTo(X + W * (0.5 + (cl.x - 0.5) * 0.3), Y + H * 0.75, X + W * cl.x, Y + H * (cl.y + 0.05)); ctx.stroke(); }
+    for (const cl of clumps) for (let layer = 0; layer < 3; layer++) for (let i = 0; i < 90; i++) {
+      const a = R() * TAU, r = Math.sqrt(R()) * cl.r * (0.75 + 0.35 * Math.sin(a * 3 + cl.x * 20)), x = X + W * (cl.x + Math.cos(a) * r), y = Y + H * (cl.y + Math.sin(a) * r * 0.85);
+      const lit = clamp(0.35 - Math.sin(a) * (r / cl.r) * 0.6 + layer * 0.22 + (R() - 0.5) * 0.35 - (cl.y - 0.35) * 0.8);
+      ctx.fillStyle = css(mix3(mix3(G.leafDk, G.leaf, clamp(lit * 1.5)), G.leafLt, clamp(lit * 1.5 - 0.75)));
+      const ang = R() * PI; ctx.beginPath(); ctx.ellipse(x, y, W * 0.022, W * 0.009, ang, 0, TAU); ctx.fill();
     }
-    // a few twigs showing under the crown, down to the root
-    ctx.strokeStyle = css(G.bark); ctx.lineWidth = W * 0.02;
-    for (let i = 0; i < 4; i++) { ctx.beginPath(); ctx.moveTo(X + W * 0.5, Y + H * 0.99); ctx.quadraticCurveTo(X + W * (0.5 + (R() - 0.5) * 0.1), Y + H * 0.7, X + W * (0.5 + (R() - 0.5) * 0.5), Y + H * (0.45 + R() * 0.15)); ctx.stroke(); }
+    // the trailing briar: a thin dark cane arching down from one clump, its few leaves, and small five-petalled flowers
+    const cl = clumps[1 + Math.floor(R() * (nC - 1))], bx = X + W * cl.x, by = Y + H * cl.y, ex = bx + W * (cl.x < 0.5 ? -0.12 : 0.12), ey = by + H * 0.3;
+    ctx.strokeStyle = css(mix3(G.bark, G.leafDk, 0.5)); ctx.lineWidth = W * 0.008; ctx.beginPath(); ctx.moveTo(bx, by); ctx.quadraticCurveTo(ex, by, ex, ey); ctx.stroke();
+    const flower = (x, y, rr, col) => { for (let pI = 0; pI < 5; pI++) { const a = pI / 5 * TAU; ctx.fillStyle = css(col); ctx.beginPath(); ctx.ellipse(x + Math.cos(a) * rr * 0.6, y + Math.sin(a) * rr * 0.6, rr * 0.55, rr * 0.35, a, 0, TAU); ctx.fill(); } ctx.fillStyle = css(hex(0xb89a3a)); ctx.beginPath(); ctx.arc(x, y, rr * 0.3, 0, TAU); ctx.fill(); };
+    for (let i = 0; i < 4; i++) { const t = 0.3 + 0.7 * R(), x = bx + (ex - bx) * (1 - (1 - t) * (1 - t)), y = by + (ey - by) * t * t; flower(x, y, W * 0.014, i % 2 ? hex(0x5a3a78) : hex(0xb9d8bf)); }
+    for (let i = 0; i < 3; i++) { const c2 = clumps[Math.floor(R() * nC)]; flower(X + W * (c2.x + (R() - 0.5) * c2.r), Y + H * (c2.y - c2.r * 0.6 * R()), W * 0.012, R() < 0.5 ? hex(0x5a3a78) : hex(0xb9d8bf)); }
   }
   // hanging moss: a beard of fine grey-green strands from the top of the cell, ragged at the bottom
   for (const k of ['hang', 'hang2']) {
@@ -536,6 +635,11 @@ export function paintPlants(ctx, S) {
       ctx.beginPath(); ctx.moveTo(x0, Y); ctx.bezierCurveTo(x0 + sw, Y + L * 0.3, x0 - sw, Y + L * 0.7, x0 + sw * 0.5, Y + L); ctx.stroke();
     }
   }
+  // the tail's tuft: coarse, matted strands, near black at the root, grizzled at the ends, clumped into locks
+  { const { X, Y, W, H } = cell('hair');
+    for (let i = 0; i < 90; i++) { const bx = X + W * (0.3 + 0.4 * R()), tx = bx + W * (R() - 0.5) * 0.7, ty = Y + H * (0.05 + 0.35 * R()), g = ctx.createLinearGradient(bx, Y + H, tx, ty);
+      g.addColorStop(0, css(hex(0x14110d))); g.addColorStop(0.7, css(hex(0x2e2821))); g.addColorStop(1, css(mix3(hex(0x3a332a), hex(0x6a6052), R() * 0.6))); ctx.strokeStyle = g; ctx.lineWidth = W * (0.03 + 0.03 * R()); ctx.lineCap = 'round';
+      ctx.beginPath(); ctx.moveTo(bx, Y + H); ctx.bezierCurveTo(bx, Y + H * 0.7, tx + (R() - 0.5) * W * 0.2, (Y + H + ty) / 2, tx, ty); ctx.stroke(); } }
   // grass: a tuft of blades
   { const { X, Y, W, H } = cell('grass');
     for (let i = 0; i < 70; i++) { const bx = X + W * (0.35 + 0.3 * R()), tx = X + W * (0.1 + 0.8 * R()), ty = Y + H * (0.1 + 0.5 * R()), g = ctx.createLinearGradient(bx, Y + H, tx, ty);
@@ -563,7 +667,7 @@ function paintGear(ctx, S, team) {
     const rib = Math.abs(u) < 0.035 && y > -0.75, vein = Math.abs(u) > 0.06 && Math.abs(u) < w - 0.06 && Math.abs(pmodf(y + Math.abs(u) * 0.75, 0.3) - 0.15) < 0.025;
     return !(rib || vein);
   };
-  for (const k of ['strap', 'panel', 'banner', 'drop', 'wicker', 'dress']) {
+  for (const k of ['strap', 'panel', 'banner', 'drop', 'wicker']) {
     const { X, Y, W, H } = cell(k);
     for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
       const u = (x + 0.5) / W, v = (y + 0.5) / H, n = vnoise(x * 0.35, y * 0.35, k.length);
@@ -581,14 +685,13 @@ function paintGear(ctx, S, team) {
         if (bord) c = mix3(LEATHER_DK, LEATHER, n * 0.5);
         else { tm = 1; c = mul(WHITE, 0.88 + 0.12 * n); }
         const sx = k === 'banner' ? (u - 0.38) / 0.24 : (u - 0.5) / 0.3, sy = k === 'banner' ? (v - 0.5) / 0.4 : (v - 0.45) / (k === 'drop' ? 0.3 * W / H : 0.36);
-        if (!bord && sigil(sx, sy)) { c = mix3(CREAM, WHITE, 0.4 * n); tm = 0; }
+        // ([fig24] the sign dyed dark into the cloth, not left cream: a pale leaf on the owner's red averaged to pink
+        // at any distance, the banner most)
+        if (!bord && sigil(sx, sy)) { c = mix3(LEATHER_DK, CREAM, 0.3 + 0.15 * n); tm = 0; }
         if (v > 0.9 && k !== 'banner' && !fringe) { c = mix3(LEATHER, LEATHER_DK, n); tm = 0; }
       } else if (k === 'wicker') {
         const wv = (Math.floor(x / 4) + Math.floor(y / 4)) % 2, st = wv ? Math.sin(y * 1.6) : Math.sin(x * 1.6);
         c = mix3(WICKER_DK, WICKER, 0.55 + 0.45 * st * (0.6 + 0.4 * n));
-      } else if (k === 'dress') {
-        // the archers: a hide tunic (top half), the hood and cloak (owner's colour, the third quarter), skin, bow wood
-        if (v < 0.5 && u < 0.5) c = mix3(hex(0x5f4b30), hex(0x7a6440), n); else if (v < 0.5) c = mix3(hex(0x45482c), hex(0x5c5a36), n); else if (v < 0.75) { tm = 1; c = mul(WHITE, 0.85 + 0.15 * n); } else if (u < 0.5) c = hex(0xb58866); else c = hex(0x4a3420);
       }
       px(X + x, Y + y, team ? (tm ? T1 : T0) : c, team ? 1 : a);
     }

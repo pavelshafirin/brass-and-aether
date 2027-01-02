@@ -22,7 +22,7 @@
 //   tabard { col ('team'), w (half width, 0.05), bottom (0.3) }: a panel down the chest and back and a yoke over the shoulders
 //   extra(p, n, region, side, out): the kind's own marks
 import * as SF from './skin_figure.js';
-import { Y, clamp, sm, gs, band, mix, mul, noise, headRing } from './skin_dress.js';
+import { Y, clamp, sm, gs, band, mix, mul, noise, headRing, boots as footwear, wear } from './skin_dress.js';
 import { begin, Batch, sweep, strip, rng, L, CPAL, mats, lay } from './court.js';
 
 const LM = SF.LM, EY = LM.eyeL.c[1], EX = Math.abs(LM.eyeL.c[0]), NOSE = LM.face.noseTip[0], MOUTH = LM.face.mouth ? LM.face.mouth[0] : NOSE - 0.009, CHIN = LM.face.chin[0];
@@ -389,7 +389,7 @@ export function dress(spec) {
     if (y < 0.2) d = Math.max(d, 0.0028 * band(y, boots.top - 0.025, boots.top, 0.002));
     return d;
   }
-  return { id: S.id, paint, cloth, swell, face: F0, spec: S };
+  return { id: S.id, paint, cloth, swell, face: F0, spec: S, boots };
 }
 
 // ---- the Court's build: the rig's own fey preset (already taller and leaner than the Concord's), the head 1.15 times
@@ -401,8 +401,33 @@ export function dress(spec) {
 // tall, a child's measure; at 1.07 she is about 7 heads, still a head the game camera reads)
 const HEAD_S = 1.07;
 const SLIGHT = 0.9, slight = (g) => { const r = {}; for (const k in g || {}) r[k] = g[k] * SLIGHT; return r; };
+// ---- (fig23) the Court's footwear over the sculpted foot (skin_dress.js boots: the form laid over the skin's foot,
+// moved by its bones, the bare foot drawn in under it and left out; LOD 0 only). Not the Concord's boot with its toe
+// box and welt: soft, close-fitting leather with a thin supple sole, the toe narrowing to a sober point and lifting a
+// hair off the ground. The hunters (Archer, Thornspear, Veilblade) wear a soft boot to the ankle, bound round the ankle
+// and over the instep with a thong (the Thornspear; the Archer and the Veilblade, whose budgets go to their capes, hoods
+// and circlet, wear the same boot plain); the robed casters (Oracle, Stormcaller) a soft, low slipper that shows under
+// the hem. The painted leather of the skin (the dress's boots, up the shin) carries on above either.
+export const SHOES = {
+  hunter: { top: 0.056, w: 0.0122, ball: 0.0046, h: 0.041, drop: 0.026, len: [0.021, 0.05], cx: [0.036, 0.005], shaft: [0.034, 0.0158, 0.0185, -0.0105],
+    point: 0.13, upturn: 0.003, ey: 2.3, warp: 1.35, rim: 1, welt: 0.0026, under: { k: 0.74, cx: 0.037, lift: 0.011 }, res: [10, 8], thong: { turns: 1.5, y0: 0.046, y1: 0.028, w: 0.0028, n: 20 } },
+  // (the Archer's and the Veilblade's: the hunter's boot without the thong and a little coarser, their LOD 0 budgets
+  // being nearly spent on capes, hood and circlet)
+  get soft() { return Object.assign({}, this.hunter, { thong: null, res: [9, 6] }); },
+  slipper: { top: 0.047, w: 0.0128, ball: 0.005, h: 0.04, drop: 0.027, len: [0.019, 0.049], cx: [0.036, 0.006], shaft: [0.034, 0.0165, 0.019, -0.0105],
+    point: 0.15, upturn: 0.002, ey: 2.3, warp: 1.35, rim: 1, welt: 0.0024, under: { k: 0.76, cx: 0.037, lift: 0.011 }, res: [11, 8] },
+};
+function shoeMats(K, kind, col) {
+  const M = K.M, hex = (c) => (Math.round(c[0]) << 16) | (Math.round(c[1]) << 8) | Math.round(c[2]);
+  // (supple leather: rougher and duller than the Concord's blacked boot, its colour the painted leather's above it)
+  return {
+    upper: M.custom({ name: 'shoe.' + kind, color: hex(mul(col, 0.8)), rough: kind === 'slipper' ? 0.72 : 0.62, layer: 'mottle', bump: 0.7, grime: 0.7, ao: 0.6, noRim: true }),
+    sole: M.custom({ name: 'shoe.sole', color: 0x2a2018, rough: 0.95, grime: 1, ao: 0.6, noRim: true }),
+    thong: M.custom({ name: 'shoe.thong', color: hex(mix(col, [150, 122, 90], 0.45)), rough: 0.8, layer: 'mottle', bump: 0.5, grime: 0.5, ao: 0.6, noRim: true }),
+  };
+}
 export function figure(kind, DR, o = {}) {
-  const H0 = SF.presetOf(kind), HD = DR.spec.head || null;
+  const H0 = SF.presetOf(kind), HD = DR.spec.head || null, S = o.shoes === false ? null : SHOES[o.shoes || 'hunter'], W = S ? wear(S) : null;
   const FG = SF.figure({
     build: o.build || 'm', ears: HD ? 0 : o.ears ?? 1, fey: HD ? 0 : o.fey ?? 0.07, hair: HD ? HD.hair : { key: DR.face.hair.style, lift: hairLift(DR.face.hair.style) },
     // [faces8] a designed head (face.js, the dress's `head`): its form, its mesh and its face on a page of its own
@@ -421,9 +446,11 @@ export function figure(kind, DR, o = {}) {
     preset: Object.assign({ preset: kind, h: H0.h * 1.06 * 1.12, leg: 1.02, head: H0.head * 1.08 / 1.06, shoulder: (H0.shoulder || 1) * 0.96, stance: 1.0 }, o.preset || {}),
     girth: Object.assign({ uarm_L: 1.16, uarm_R: 1.16, farm_L: 1.12, farm_R: 1.12, thigh_L: 1.14, thigh_R: 1.14, shin_L: 1.12, shin_R: 1.12, pelvis: 1.0, spine: 1.02, chest: 1.0, neck: 1.0 }, slight(o.girth)),
     scale: { head: { s: HEAD_S }, hand_L: { s: 1.06 }, hand_R: { s: 1.06 }, foot_L: { a: 1.06, c: 1.08 }, foot_R: { a: 1.06, c: 1.08 }, toe_L: { c: 1.08 }, toe_R: { c: 1.08 } },
-    swell: DR.swell, fist: 1, cloth: DR.cloth,
+    swell: DR.swell, fist: 1, cloth: DR.cloth, morph: S ? W.morph : null,
   });
   SF.FIGURES.set(kind, { FG, DR });
+  // (the shoes go on with the skin: SF.skin calls each of FG.addOns after it; o.shoes: 'hunter' | 'slipper' | false)
+  if (S) { FG.addOns = [(K, F, lod, so) => footwear(K, F, lod, { form: S, outline: so.outline, mats: so.outline ? null : shoeMats(K, o.shoes === 'slipper' ? 'slipper' : 'hunter', DR.boots.col) })]; FG.hidden = W.hidden; }
   return FG;
 }
 

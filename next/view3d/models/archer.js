@@ -64,7 +64,7 @@ const DR = SC.dress({ id: KIND, head: HEAD, skin: [214, 162, 132], eyes: [86, 10
   tunic: { col: [52, 50, 40], hem: 0.24, sleeve: 'rolled', neck: 'laced', lace: [196, 168, 122], trim: [62, 44, 30], flare: 0.3 }, sash: [40, 34, 28], bracer: { side: 1 }, strap: { col: [70, 50, 34], a: [0.05, 0.505], b: [-0.075, 0.345] },
   legs: { col: [46, 46, 38], boots: { col: [40, 32, 26], top: 0.105 } } });
 const SM = (x) => (x <= 0 ? 0 : x >= 1 ? 1 : x * x * (3 - 2 * x));
-const FG = SC.figure(KIND, DR, { build: 'f', preset: { stance: 1.25 }, girth: { thigh_L: 1.44, thigh_R: 1.44, shin_L: 1.38, shin_R: 1.38, uarm_L: 1.44, uarm_R: 1.44, farm_L: 1.36, farm_R: 1.36, pelvis: 1.28, spine: 1.28, chest: 1.28 } });
+const FG = SC.figure(KIND, DR, { build: 'f', shoes: 'soft', preset: { stance: 1.25 }, girth: { thigh_L: 1.44, thigh_R: 1.44, shin_L: 1.38, shin_R: 1.38, uarm_L: 1.44, uarm_R: 1.44, farm_L: 1.36, farm_R: 1.36, pelvis: 1.28, spine: 1.28, chest: 1.28 } });
 const P0 = SF.preset(FG), PS = P0.h / 0.7;
 // (30 Dec, the owner: "test a version with their cape being longer too") The cloak's length, for him to choose: 'knee'
 // (to just above the knee, as she had it) or 'long' (to mid-calf: the swallow-tail's points to the calf, the notch
@@ -138,8 +138,13 @@ export function build(K, { lod, options = {} }) {
   // (3.1 and 2.4), so only the top is narrowed: 57 degrees each side under the shoulders, widening to the full 70 by 0.4
   // of its length, the fall and the swallow-tail as they were (hunterCape's open(t) caps the span down the cloak). Jog:
   // the cloak 0.9 against the right arm, the mantle 0.3 (was 0.9), its largest stretch 2.35x as before; dev/cloth3d.mjs)
-  const spanAt = (t) => (57 + 13 * Math.min(1, Math.max(0, t / 0.4)) ** 1.5) * Math.PI / 180;
-  if (caped) C.hunterCape(F, { pin, len: cl.len, span: 70, open: (t) => Math.PI - 0.03 - spanAt(t), armOut: -0.04, off: 0.006, foldAmp: 0.005, hug: 0.012, hang: 0.8, spread: cl.spread, rag: 0.03, cols: 9, zones: [{ u0: -1, u1: 1, t0: 0, t1: 1, mat: team }], lining: HM.wool(0x24221c), seed: 5, curve: 0.5,
+  // ([fig23] the drawn-in top brought the cloak's left edge onto her left collarbone in the jog, 1.3 vertices a frame,
+  // where the bow shoulder comes forward. Held closer to the back (hug 0.012 -> 0.017) and 3 degrees narrower below
+  // (67), it clears it: jog, the collarbone 0.1, the cloak on the arms 0.4 (right only), the mantle 0.1, largest
+  // stretch over all clips 2.30x; the mantle touches the right shoulder a little more in the shot (attack 11.4 a frame
+  // in all, was 10.3))
+  const spanAt = (t) => (57 + 10 * Math.min(1, Math.max(0, t / 0.4)) ** 1.5) * Math.PI / 180;
+  if (caped) C.hunterCape(F, { pin, len: cl.len, span: 67, open: (t) => Math.PI - 0.03 - spanAt(t), armOut: -0.04, off: 0.006, foldAmp: 0.005, hug: 0.017, hang: 0.8, spread: cl.spread, rag: 0.03, cols: 9, zones: [{ u0: -1, u1: 1, t0: 0, t1: 1, mat: team }], lining: HM.wool(0x24221c), seed: 5, curve: 0.5,
     hem: (u) => 1 - cl.notch * Math.exp(-((u / 0.16) ** 2)) + 0.12 * Math.exp(-(((Math.abs(u) - 0.42) / 0.15) ** 2)) });
   // (30 Dec, the owner: "make archer's cape cover their shoulders"; 30 Dec: "the cape is still on the sides of their
   // shoulders") a mantle over both shoulders and the tops of the upper arms, closed round the base of the neck at the
