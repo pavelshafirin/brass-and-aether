@@ -312,6 +312,10 @@ const CLOTH = {
   cloakF_R1: { parent: 'chest', rel: true, at: [-0.075, 0.08, 0.1], dir: [0, -1, 0], len: 0.2 },
   cloakF_R2: { parent: 'cloakF_R1', from: 'tail', dir: [0, -1, 0], len: 0.22 },
   cloakF_R3: { parent: 'cloakF_R2', from: 'tail', dir: [0, -1, 0], len: 0.2 },
+  // ([storm2] the great mantle's shoulders: a bone at each shoulder's joint that takes part of the upper arm's turn,
+  // shoulderCloak() below, so the yoke over the shoulder rides up with a raised arm as a cope does)
+  cloakS_L: { parent: 'clav_L', from: 'tail', dir: [1, 0, 0], len: 0.05 },
+  cloakS_R: { parent: 'clav_R', from: 'tail', dir: [-1, 0, 0], len: 0.05 },
   mantle_1: { parent: 'chest', rel: true, at: [0, 0.12, -0.07], dir: [0, -1, -0.2], len: 0.12 },
   mantle_2: { parent: 'mantle_1', from: 'tail', dir: [0, -1, 0], len: 0.12 },
   pennant_1: { parent: 'gun', rel: true, at: [0, 0.03, 1.0], dir: [0, -1, 0], len: 0.05 },
@@ -344,7 +348,7 @@ const SET_EXTRAS = {
   oracle: ['skirt_F2', 'skirt_B2', 'stole_F1', 'stole_F2', 'stole_B1', 'stole_B2', 'lantern_1', 'lantern_2'],
   // ([storm1] 31 Dec: the Stormcaller's one great mantle hangs at the back on the rig's cloak chains, posed by cloth()
   // below against his body and the ground; its front and sides below the hips ride the skirt bones over his thighs)
-  storm: ['skirt_F2', 'skirt_B2', 'mantle_1', ...CLOAK_BONES, 'cloakF_L1', 'cloakF_L2', 'cloakF_L3', 'cloakF_R1', 'cloakF_R2', 'cloakF_R3'],
+  storm: ['skirt_F2', 'skirt_B2', 'mantle_1', ...CLOAK_BONES, 'cloakF_L1', 'cloakF_L2', 'cloakF_L3', 'cloakF_R1', 'cloakF_R2', 'cloakF_R3', 'cloakS_L', 'cloakS_R'],
   weaver: ['skirt_F2', 'skirt_B2'],
   blades: ['hood', 'scarf_A1', 'scarf_A2', 'scarf_A3', 'scarf_A4', 'scarf_B1', 'scarf_B2', 'scarf_B3', 'scarf_B4'],
   flame: ['mantle_1'],
@@ -1109,7 +1113,7 @@ Q.fromTo = (a, b) => { a = V.norm(a); b = V.norm(b); const c = V.dot(a, b); if (
 // with the stream of a run (a world vector) and a sway taken more by the later links
 const CHAINS = [['cloak_L1', 'cloak_L2', 'cloak_L3'], ['cloak_R1', 'cloak_R2', 'cloak_R3'], ['mantle_1', 'mantle_2'], ['pennant_1', 'pennant_2'], ['stole_F1', 'stole_F2'], ['stole_B1', 'stole_B2'],
   ['scarf_A1', 'scarf_A2', 'scarf_A3', 'scarf_A4'], ['scarf_B1', 'scarf_B2', 'scarf_B3', 'scarf_B4'], ['lantern_1', 'lantern_2'], ['hood'],
-  ['cloakF_L1', 'cloakF_L2', 'cloakF_L3'], ['cloakF_R1', 'cloakF_R2', 'cloakF_R3']];
+  ['cloakF_L1', 'cloakF_L2', 'cloakF_L3'], ['cloakF_R1', 'cloakF_R2', 'cloakF_R3'], ['cloakS_L'], ['cloakS_R']];
 const CLOTH_BODY = { cloak: 0.75, mantle: 0.85, stole: 0.8, scarf: 0.2, pennant: 0, lantern: 0, hood: 0.9 };
 // [archer9] (30 Dec, the owner on the Archer: "the cloak clips through the body and seems to split into little shreds
 // in some animations") The cloak's chains, three links down each side of the back. Each link hangs by gravity (a little
@@ -1250,12 +1254,45 @@ function frontCloak(B, p, c, ch) {
     B.setW(n, Q.mul(Q.fromTo(along, dir), par.q));
   }
 }
+// [storm2] (31 Dec: the Stormcaller's upper arms came through his mantle at the shoulders as he raised the staff)
+// A great mantle's shoulder, one bone at each shoulder's joint, carrying the yoke over it and the cloth that lies on
+// the upper arm (court_hunt.js hunterCape's yoke): it turns with the clavicle and as much of the upper arm's turn beyond
+// it as keeps the places where that cloth lies out of the arm's capsule (a slerp about the joint: blended as weights
+// between the arm and the chest, the same cloth was drawn in toward the joint and into the deltoid). An arm raised for
+// the storm lifts the yoke with it, as a cope's shoulders ride up on the arms; an arm that moves away under the cloth
+// leaves it where it hangs. (dev/cloth3d.mjs, LOD 0, cloth inside the body a frame: idle 20 -> 13, turns 17-18 -> 9-10,
+// jog 10 -> 5, the call 23 -> 19; the largest stretch in the call 3.1x -> 4.2x, at the back of the shoulder as the
+// arms go up, where the yoke rising with them pulls on the cloth the back's chains hold)
+const CLOAKS = { k: 0.04, arm: 0.058, margin: 0.012 };
+function shoulderCloak(B, p, n) {
+  const S = n.slice(-1), s = S === 'L' ? 1 : -1, H = p.h, cl = B.world('clav_' + S), cq = cl.q, ua = B.world('uarm_' + S), uq = ua.q, J = ua.p;
+  // (the upper arm's capsule as posed, and the cloth's places round it at rest: over the joint, and round its outer
+  // half, front, side and back, a little down its length, as far off its line as the capsule and the margin; in the
+  // clavicle's frame, which carries them when the mantle takes none of the arm)
+  const el = B.world('farm_' + S).p, ra = CLOAKS.arm * H, rc = ra + CLOAKS.margin * H, pts = [[0, rc, 0]];
+  for (const dy of [0.02, 0.07, 0.12]) for (const a of [-70, -35, 0, 35, 70]) pts.push([s * rc * Math.cos(a * D), -dy * H, rc * Math.sin(a * D)]);
+  const inArm = (f) => {
+    const q = Q.slerp(cq, uq, f), ab = V.sub(el, J);
+    let worst = 0;
+    for (const pt of pts) {
+      const w = V.add(J, Q.rot(q, pt)), t = clamp(V.dot(V.sub(w, J), ab) / (V.dot(ab, ab) || 1), 0, 1), dist = V.len(V.sub(w, V.add(J, V.mul(ab, t))));
+      worst = Math.max(worst, ra - dist);
+    }
+    return worst;
+  };
+  // (as little of the arm's turn as keeps those places out of it, and never less than CLOAKS.k: the cloth goes with the
+  // arm that pushes into it and lags the arm that moves away under it)
+  let f = CLOAKS.k;
+  if (inArm(f) > 0) { let lo = f, hi = 1; for (let i = 0; i < 7; i++) { const m = (lo + hi) / 2; if (inArm(m) > 0) lo = m; else hi = m; } f = hi; }
+  B.setW(n, Q.slerp(cq, uq, f));
+}
 function cloth(B, p, c) {
   for (const ch of CHAINS) {
     if (!B.rest[ch[0]]) continue;
     const kind = ch[0].replace(/_.*/, ''), body = CLOTH_BODY[kind] || 0;
     if (kind === 'cloak') { cloak(B, p, c, ch); continue; }
     if (kind === 'cloakF') { frontCloak(B, p, c, ch); continue; }
+    if (kind === 'cloakS') { shoulderCloak(B, p, ch[0]); continue; }
     for (let i = 0; i < ch.length; i++) {
       if (!B.rest[ch[i]]) break;
       const n = ch[i], r = B.rest[n], restDir = V.norm(V.sub(r.b.tail, r.b.head)), f = (i + 1) / ch.length;
@@ -3068,9 +3105,50 @@ function deathClip(B, p, t, v, set, o) {
   if (B.rest.cloakF_L1) {
     for (const b of B.S.bones) { const l = out[b.name]; if (l) B.set(b.name, l.q, l.t); }
     cloth(B, p, clothCtx(B, null, t, null));
+    deadMantle(B, p);
     for (const ch of CHAINS) for (const n of ch) if (B.rest[n] && B.L[n]) out[n] = { q: B.L[n].q.slice(), t: B.L[n].t.slice() };
   }
   return out;
+}
+// [storm3] (the Stormcaller's deaths: his mantle's cloth went under the ground, the fronts' last links most, a front
+// stood up beside him at the end, and the two halves of the back, each laid on the ground its own way, splayed apart
+// and tore the hem between them, 4.2 times its length) A great mantle comes to rest as one spread of cloth: a link of
+// the back or of the fronts that reaches the ground is laid along it, the back's two halves on one heading (the mean of
+// theirs, link by link, so the hem between them keeps its width), the fronts falling open to either side of him. How
+// high the line of a link lies depends on which way the cloth faces: each part of the mantle stands off its chain's
+// line toward its outside (the back behind the chain, the fronts before theirs, DEAD_MANTLE.off, H), so the line lies
+// that much above the ground where the cloth is under it and on it where the cloth is above it.
+const DEAD_MANTLE = { floor: 0.012, band: 0.06, open: 1.2, off: { cloak: 0.12, cloakF: 0.14 } };
+function deadMantle(B, p) {
+  const H = p.h, C = B.world('chest'), fwd = Q.rot(C.q, [0, 0, 1]);
+  let sx = Q.rot(C.q, [1, 0, 0]); sx = [sx[0], 0, sx[2]]; sx = V.len(sx) > 1e-3 ? V.norm(sx) : [1, 0, 0];
+  const flatOf = (v, alt) => { const f = [v[0], 0, v[2]]; return V.len(f) > 1e-3 ? V.norm(f) : alt; };
+  const curDir = (n) => Q.rot(B.world(n).q, V.norm(V.sub(B.rest[n].b.tail, B.rest[n].b.head)));
+  for (let i = 0; i < 3; i++) for (const kind of ['cloak', 'cloakF']) {
+    const pair = ['L', 'R'].map((S) => kind + '_' + S + (i + 1)).filter((n) => B.rest[n]);
+    if (pair.length < 2) continue;
+    // (the outside's way: behind the back for the back's cloth, before the chest for the fronts'; where it points down,
+    // the cloth hangs under the line by the stand-off)
+    const outY = (kind === 'cloak' ? -fwd[1] : fwd[1]), floor = (DEAD_MANTLE.floor + DEAD_MANTLE.off[kind] * Math.max(0, -outY)) * H;
+    const dirs = pair.map(curDir), base = kind === 'cloak' ? ['cloak_L1', 'cloak_R1'].map(curDir) : dirs, mean = flatOf(V.add(flatOf(base[0], [0, 0, -1]), flatOf(base[1], [0, 0, -1])), [0, 0, -1]);
+    pair.forEach((n, j) => {
+      const r = B.rest[n], hp = B.headAt(n), L = V.len(V.sub(r.b.tail, r.b.head)), d0 = dirs[j], side = n.includes('_L') ? 1 : -1;
+      // (the back's first links, on his back or his face, share one heading and keep their own slope: apart, the middle
+      // of the back and the hood on it, weighed half to each, were torn between them)
+      if (kind === 'cloak' && i === 0) {
+        const gl = smooth((0.8 - Q.rot(C.q, [0, 1, 0])[1]) / 0.5), dir = V.norm(V.add(V.mul(mean, Math.hypot(d0[0], d0[2])), [0, d0[1], 0]));
+        if (gl > 0) B.setW(n, Q.mul(Q.fromTo(d0, V.norm(V.lerp(d0, dir, gl))), B.world(n).q));
+        return;
+      }
+      const g = 1 - smooth((hp[1] + d0[1] * L - floor) / (DEAD_MANTLE.band * H));
+      if (g <= 0) return;
+      const hd = kind === 'cloak' ? mean : flatOf(V.add(flatOf(d0, mean), V.mul(sx, side * DEAD_MANTLE.open)), mean);
+      const y = clamp((floor - hp[1]) / L, -1, 1), lay = V.add(V.mul(hd, Math.sqrt(1 - y * y)), [0, y, 0]);
+      let dir = V.norm(V.lerp(d0, lay, g));
+      if (hp[1] + dir[1] * L < floor) dir = lay;
+      B.setW(n, Q.mul(Q.fromTo(d0, dir), B.world(n).q));
+    });
+  }
 }
 function dropProp(B, p, t, drop, set, out, bone = 'gun') {
   const [t0, t1, land, rot] = drop, H = p.h;

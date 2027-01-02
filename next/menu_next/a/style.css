@@ -23,21 +23,10 @@ body { font: 400 1rem/1.45 var(--sans); }
 #scene { position: fixed; inset: 0; width: 100vw; height: 100vh; display: block; }
 .stillbg { position: fixed; inset: 0; background: #14151b center / cover no-repeat; transition: background-image 0.3s; }
 .cut { position: fixed; inset: 0; background: #07080b; opacity: 0; pointer-events: none; z-index: 1; }
-.loading { position: fixed; inset: 0; display: grid; place-content: center; text-align: center; background: #0c0d12 url(stills/home.jpg) center / cover; z-index: 20; transition: opacity 1.2s; }
-/* (the still of the scene shows at once, dimmed under the title; the live scene fades in over it when it is built) */
-.loading::before { content: ''; position: absolute; inset: 0; background: radial-gradient(ellipse at center, rgba(12, 13, 18, 0.45), rgba(12, 13, 18, 0.8)); }
-.loading > * { position: relative; }
-.loading i.bar { display: block; justify-self: center; width: 0; max-width: 16rem; height: 3px; margin-top: 1rem; background: var(--brass, #c9a45c); transition: width 0.3s; }
-.loading span { font: italic 3.4rem var(--serif); } .loading small { display: block; color: var(--dim); margin-top: 0.4rem; letter-spacing: 0.04em; font-size: 1.05rem; }
-body.ready .loading, body.uiup .loading { opacity: 0; pointer-events: none; } body.uiup .loading { transition: opacity 0.25s; }
-/* the still behind the interface while the scene is built (boot.js), faded out over the live picture */
-.stillbg.boot { z-index: 1; transition: opacity 0.9s; } .stillbg.boot.gone { opacity: 0; }
-.bootbar { position: fixed; left: 0; right: 0; bottom: 0; height: 3px; z-index: 3; pointer-events: none; background: rgba(8, 8, 12, 0.4); transition: opacity 0.8s; }
-.bootbar i { display: block; height: 100%; width: 0; background: var(--acc, #c9a45c); opacity: 0.9; transition: width 0.3s linear; box-shadow: 0 0 6px var(--acc, #c9a45c); }
-/* (the loading bar's words: what is being made and how far, at the window's foot on the right, out of the column's way) */
-.bootbar b { position: absolute; right: 1.3rem; bottom: 0.75rem; font: 600 0.74rem/1 "Fira Sans Condensed", "Fira Sans", sans-serif; letter-spacing: 0.11em; text-transform: uppercase;
-  color: rgba(238, 228, 208, 0.88); text-shadow: 0 1px 3px rgba(0, 0, 0, 0.7), 0 0 12px rgba(0, 0, 0, 0.5); white-space: nowrap; font-variant-numeric: tabular-nums; }
-body.live .bootbar, body.still .bootbar { opacity: 0; }
+/* (The loading screen is loading.css and loading.js, shared with the game page: the battle's loading screen is this one.) */
+/* the interface arrives with the live scene (with WebGL2), not before it: nothing to click under the loading screen */
+body:not(.live):not(.still) #ui { visibility: hidden; opacity: 0; }
+#ui { transition: opacity 0.4s ease-out; }
 button, input, select { font: inherit; color: inherit; }
 button { cursor: pointer; }
 :focus-visible { outline: 2px solid var(--acc); outline-offset: 2px; }

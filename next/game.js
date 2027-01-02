@@ -668,7 +668,7 @@ function startGame(m) {
   $("pauseBanner").classList.add("hidden");
   // the server holds the clock until everyone has loaded, then counts down from 3
   G.countdown = "wait";
-  G.loadF = 0;                              // (how far the loading has come, 0..1: the front door's bar, launch.js)
+  G.loadF = 0;                              // (how far the loading has come, 0..1, for the old lobby's line; the front door's bar has its own steps, launch.js)
   showCountdown("Preparing the battlefield…", true);
   V3B.onProgress = (f, what) => { G.loadF = Math.max(G.loadF || 0, 0.25 * f); if (G.countdown === "wait") showCountdown("Preparing the battlefield… " + Math.round(f * 100) + "% (" + what + ")", true); };   // view3d
   if (m.tutorial) TUT.start(m.lesson || 0); else TUT.stop();

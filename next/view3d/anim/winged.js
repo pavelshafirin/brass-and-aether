@@ -1311,8 +1311,8 @@ function applyDragon(P, p, st, o) {
     // ([beasts6] the forefeet folded back and a little out, the claws curled back along the forearm: aimed up and in,
     // as they were, the toes rose into the wing's root and, halfway through a take-off or a landing, the right foot
     // passed through the left arm. Legs under the body ([dragon6]) tuck in closer still, under the wing's downstroke)
-    const UN = p.legs === 'under', aims = [['armU', [UN ? 0.12 : 0.3, -0.55, -0.8]], ['armL', [UN ? 0.06 : 0.22, -0.3, 1]], ['hand', [0.12, -0.05, -1]], ['ftoes', [0.08, 0.35, -0.93]],
-      ['thigh', UN ? [0.3, -0.5, -0.8] : [0.3, -0.3, -0.9]], ['shin', [0.06, 0.05, -1]], ['foot', [0, 0.25, -1]], ['htoes', [0, 0.8, -0.6]]];
+    const UN = p.legs === 'under', aims = [['armU', UN ? [-0.05, -0.75, -0.6] : [0.3, -0.55, -0.8]], ['armL', UN ? [-0.15, -0.35, 1] : [0.22, -0.3, 1]], ['hand', UN ? [0, -0.2, -1] : [0.12, -0.05, -1]], ['ftoes', UN ? [0, 0.2, -1] : [0.08, 0.35, -0.93]],
+      ['thigh', UN ? [0.02, -0.5, -0.85] : [0.3, -0.3, -0.9]], ['shin', UN ? [-0.15, 0, -1] : [0.06, 0.05, -1]], ['foot', UN ? [-0.05, 0.1, -1] : [0, 0.25, -1]], ['htoes', UN ? [0, 0.5, -0.85] : [0, 0.8, -0.6]]];
     for (const [n, d] of aims) { P.aim(n + S, bx(s, d), bx(s, [1, 0, 0]), [1, 0, 0]); fly[n + S] = P.out[n + S].q; }
     for (const [n] of aims) { const q = qslerp(QI, fly[n + S], tk * (1 - 0.8 * rc)); fly[n + S] = q; P.set(n + S, q); }
   }
@@ -1331,7 +1331,8 @@ function applyDragon(P, p, st, o) {
           // the hock above and behind the toes, the foot bone steep, the knee forward
           const mh = v3.len(v3.sub(P.by['foot' + S].tail, P.by['foot' + S].head)), lift = ft[1] > 0.02 ? ft[3] || 0 : 0;
           const hock = v3.add(T, qrot(yawQ, [0, mh * Math.cos(0.35 + lift), -mh * Math.sin(0.35 + lift)]));
-          ik2(P, 'thigh' + S, 'shin' + S, hock, v3.add(qrot(yawQ, [s * PL[0], 0.3, 0]), v3.mul(fwd, PL[1])), [-1, 0, 0]);
+          // (st.poleY: a clip may turn the knee down, the deaths, where the body lies low over folded legs)
+          ik2(P, 'thigh' + S, 'shin' + S, hock, v3.add(qrot(yawQ, [s * PL[0], st.poleY ?? 0.3, 0]), v3.mul(fwd, PL[1])), [-1, 0, 0]);
           P.aim('foot' + S, v3.sub(T, hock), qrot(yawQ, [1, 0, 0]), [1, 0, 0]);
           P.hold('htoes' + S, qm(yawQ, R.fwd(-(ft[4] || 0))));
         } else {
@@ -1574,7 +1575,12 @@ function dragonGround(clip, ph, p, o, st, ALT) {
     st.stand = 1; st.tuck = 0; st.feet = {};
     // ([dragon6] the forefoot on the side the spread wing falls to reaches forward, not out under the wing's arm)
     const dnS = sd * (p.deathWingSide ?? 1) > 0 ? 'R' : 'L';
-    for (const f in home) { const under = f === dnS + 'F'; st.feet[f] = [home[f][0] * (1 + (under ? 0.15 : 0.55) * c), home[f][1], home[f][2] * (1 + 0.1 * c) + (under ? 0.3 * k * c : 0)]; }
+    for (const f in home) { const hind = f[1] === 'H', under = f === dnS + 'F'; st.feet[f] = [home[f][0] * (1 + (under ? 0.15 : hind ? 0.35 : 0.55) * c), home[f][1], home[f][2] * (1 + 0.1 * c) + (under ? 0.3 * k * c : hind ? 0.08 * k * c : 0)]; }
+    // (the hind feet only a little out and a little forward, the knees turned down as the body sinks (poleY, the knee
+    // pole's height): splayed wide with the knees up, the thigh and shin rose through the wing's root over the haunch,
+    // 59 leg edges through the membrane a frame (dev: dmem), now 18, about as many as in the perched rest (15). Tucking the legs
+    // instead sent the feet a tile into the ground)
+    st.poleY = lerp(0.3, -0.6, c);
     st.neckLift = -0.15 * hd + 0.3 * bump(ph, 0, 0.3); st.neckY = sd * 0.4 * hd; st.hp = -0.1 * hd; st.stab = 0.6 * (1 - hd); st.jaw = 0.3 * hd;
     st.chestT = -0.03 * k * ramp(ph, 0.8, 1);
     st.tailY = Array.from({ length: 8 }, (_, i) => sd * 0.1 * c * (i / 7));
@@ -1628,7 +1634,10 @@ function dragonDeath(ph, p, o, st, ALT) {
   // under the body ([dragon6]) splay as wide as the old sprawl's did. The footholds are in the root's frame, which
   // already carries fx and fz: adding them again sent the feet a body length off in the skid, legs through each other)
   const legsOut = (yaw, fx, fz) => { const H0 = dragonFeet(p), yq = R.yawL(yaw), o2 = {};
-    for (const f in H0) { const q = qrot(yq, [H0[f][0] * (p.legs === 'under' ? 2.5 : 1.5), 0, H0[f][2] * 1.1]); o2[f] = [q[0], H0[f][1], q[2]]; } return o2; };
+    // (the hind feet less splayed than the fore and set a little forward, and after the impact the knees turned down
+    // (poleY): splayed as wide as the forefeet with the knees up, the shins cut through the wing's root at the tail and
+    // the thighs through it over the haunch, 52 leg edges a frame through the membrane, now 15)
+    for (const f in H0) { const hind = f[1] === 'H', q = qrot(yq, [H0[f][0] * (p.legs === 'under' ? (hind ? 1.6 : 2.5) : 1.5), 0, H0[f][2] * 1.1 + (hind ? 0.12 * k : 0)]); o2[f] = [q[0], H0[f][1], q[2]]; } return o2; };
   // (in the air they only swing down from the tuck; the feet are set on the ground at the impact itself, where the
   // slam hides the change: blending the tucked limbs into the planted ones in the air turns them through each other)
   if (ph < imp) { st.reach = 0.5 * sst(1 - st.alt / (1.4 * k)); const sp = sst(1 - st.alt / (0.8 * k)); if (sp > 0) { st.stand = sp; st.tuck = 1 - sp; st.feet = legsOut(st.yaw, st.fx, st.fz); } }
@@ -1653,7 +1662,7 @@ function dragonDeath(ph, p, o, st, ALT) {
     st.wL = mixState(st.wL, Object.assign({}, DW0, { elev: sd > 0 ? -0.2 : 0.8, sweep: 0.4, flex: 0.7, fold: 0.45, spread: 0.4, billow: -0.3 }), crumple);
     st.wR = mixState(st.wR, Object.assign({}, DW0, { elev: sd > 0 ? 0.8 : -0.2, sweep: 0.5, flex: 0.8, fold: 0.5, spread: 0.3, billow: -0.3 }), crumple);
     // (the legs come down splayed under the fallen body, the feet on the ground round it, turned with it)
-    st.stand = 1; st.tuck = 0; st.reach = 0; st.feet = legsOut(st.yaw, st.fx, st.fz);
+    st.stand = 1; st.tuck = 0; st.reach = 0; st.poleY = lerp(0.3, -0.6, sst(after / 0.3)); st.feet = legsOut(st.yaw, st.fx, st.fz);
   }
   return st;
 }

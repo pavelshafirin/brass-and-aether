@@ -623,7 +623,7 @@ export function makeScenery(stage, terrain, map, opt = {}) {
       chunkInst(c, 1);
       chunkMerge(c, 1, 'main', batchGroup, need.main);
       chunkMerge(c, 1, 'shadow', shadGroup, need.shadow);
-      if (tick) tick(++i / chunks.length);
+      if (tick) { ++i; tick(i / chunks.length, i, chunks.length); }
       if (performance.now() - ts > 12) { await new Promise((r) => setTimeout(r, 0)); ts = performance.now(); }
     }
     // (the instanced batches made once at the size of the whole map's props, and the impostors' at every tree: made
@@ -945,11 +945,11 @@ export function makeScenery(stage, terrain, map, opt = {}) {
     // hundreds of them, ten to twenty seconds on a busy machine)
     let t0 = performance.now();
     for (const [kind, o] of want.values()) {
-      getProp(kind, o); tick(0.8 * ++i / want.size);
+      getProp(kind, o); ++i; tick(0.8 * i / want.size, i, want.size, 'props');
       if (performance.now() - t0 > 12) { await new Promise((r) => setTimeout(r, 0)); t0 = performance.now(); }
     }
     makeImp(); selSig = ''; for (const c of chunks) { c.mg = null; c.ig = null; }   // (far trees now impostors: the kept merges go)
-    await prepare((f) => tick(0.8 + 0.2 * f));
+    await prepare((f, n, m) => tick(0.8 + 0.2 * f, n, m, 'chunks'));
   }
   // the Bloom's ground cover: moss-loving plants on the Court's living ground (small flowers that glow a little at
   // night where the theme has them, ferns, toadstools, grass), laid again soon after the Bloom changes. Each plant

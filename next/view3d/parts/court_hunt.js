@@ -203,7 +203,9 @@ function farHit(parts, o, d, lod, maxT = Infinity) {
 // radians from the front's middle; a mantle all round hangs its fronts on the rig's front chains, cloakF_L1.. and
 // cloakF_R1.., humanoid.js frontCloak, passing to the back's chains between a0 and a1 round the sides; frontTop, H under
 // the top where the fronts' chains begin to take it, 0.1), frontOut (H the front stands off farther at the hem), trunk (the body's share passing from the chest down the
-// spine to the pelvis toward the hips))
+// spine to the pelvis toward the hips); [storm2] yoke ({ r0, r1, down, dz }: the cloth over the shoulders and on the
+// upper arms on the rig's shoulder bones for a mantle, cloakS_L / _R, humanoid.js shoulderCloak); [storm3] foldFrom (u => t:
+// where the folds begin, under a yoke's curve), zones' t0f / t1f (curved panel edges), hood (below))
 export function hunterCape(F, o = {}) {
   const { K, d, H, lod } = F;
   ensureCloak(F);
@@ -246,7 +248,7 @@ export function hunterCape(F, o = {}) {
     // (below the shoulder it hangs in against the upper arm: o.hang of the stand-off taken back by the hem; a few folds
     // deepening toward the hem)
     const hang = 1 - (o.hang ?? 0.5) * smooth((t - 0.3) / 0.7) * (1 - Math.abs(c));
-    const RX = (Math.max(r.rx, armX) * lerp(0.82, 1, k) + off * hang) * sp, fold = lod < 2 ? (o.foldAmp ?? (lod === 0 ? 0.011 : 0.007)) * H * Math.sin(a * (o.folds ?? 6) + seed) * smooth(t * 1.5) : 0;
+    const RX = (Math.max(r.rx, armX) * lerp(0.82, 1, k) + off * hang) * sp, fold = lod < 2 ? (o.foldAmp ?? (lod === 0 ? 0.011 : 0.007)) * H * Math.sin(a * (o.folds ?? 6) + seed) * (o.foldFrom ? smooth((t - o.foldFrom(u)) / 0.3) : smooth(t * 1.5)) : 0;
     // (LOD 0: a second, finer set of folds between the big ones, deepening toward the hem as cloth hangs)
     const fold2 = lod === 0 ? 0.35 * (o.foldAmp ?? 0.011) * H * Math.sin(a * (o.folds ?? 6) * 2.3 + seed * 1.7) * smooth((t - 0.2) / 0.8) : 0;
     // ([storm1] o.frontOut, H: a mantle all round stands off the front more and more down its length, clear of the
@@ -320,6 +322,21 @@ export function hunterCape(F, o = {}) {
   // cloak's chain, link by link, the left and the right side's blended across the back. Every share changes over a
   // hand's breadth or more, never between two neighbours.
   const cy1 = F.J.cloak_L1[1] - 0.2 * H, cy2 = cy1 - 0.22 * H;
+  // ([storm2] o.yoke: a great mantle's share of each upper arm goes to the rig's shoulder bone for it, cloakS_L / _R
+  // (humanoid.js shoulderCloak: part of the arm's turn, as a slerp about the joint), so the cloth over a raised arm
+  // rides up on it instead of being drawn in to the joint through the deltoid)
+  const yoke = (w, x, y, z) => {
+    if (!o.yoke || !F.J.cloakS_L) return w;
+    const S = x > 0 ? 'L' : 'R', j = F.J['uarm_' + S], Y = o.yoke;
+    for (const s of ['L', 'R']) if (w['uarm_' + s]) { w['cloakS_' + s] = (w['cloakS_' + s] || 0) + w['uarm_' + s]; delete w['uarm_' + s]; }
+    // (all of it where the cloth lies on the upper arm, from over the joint down o.yoke.down (H), dying away over
+    // o.yoke.r1 (H) beyond o.yoke.r0 from the arm's line: toward the neck, the shoulder blade, the chest and the fall
+    // below, so the cloth over the shoulder moves as one piece and stretches evenly round it)
+    const yb = j[1] - (Y.down ?? 0.15) * H, yc = clamp(y, yb, j[1] + 0.02 * H), dd = Math.hypot(Math.abs(x) - Math.abs(j[0]), y - yc, (z - j[2]) * (Y.dz ?? 1));
+    const k = 1 - smooth((dd - (Y.r0 ?? 0.06) * H) / ((Y.r1 ?? 0.05) * H));
+    if (k > 0) { for (const n in w) w[n] *= 1 - k; w['cloakS_' + S] = (w['cloakS_' + S] || 0) + k; }
+    return w;
+  };
   let wts = (i, x, y, z) => {
     const ax = Math.abs(x), S = x > 0 ? 'L' : 'R', side = smooth(ax / (0.08 * H)), sL = smooth(0.5 + x / (0.16 * H));
     // the chain's share: none at the collar, all of it from a quarter of the height down (the middle of the back a
@@ -363,9 +380,9 @@ export function hunterCape(F, o = {}) {
     // the shoulder that moves under it carries it; they give way to the field above by a hand's breadth under the
     // shoulder line
     const gs = smooth((d.shY - 0.015 * H - y) / (0.08 * H)), sw = gs < 1 ? skinW([x, y, z]) : null;
-    if (!sw) return top4(w);
+    if (!sw) return top4(yoke(w, x, y, z));
     const m = {}; for (const n in w) m[n] = w[n] * gs; for (const n in sw) if (F.J[n]) m[n] = (m[n] || 0) + sw[n] * (1 - gs);
-    return top4(m);
+    return top4(yoke(m, x, y, z));
   };
   // ([archer10] o.weights 'v8': the weights as they were before the smooth field, the skin's own under the cloth
   // where it lies on it (a ray from inside to the skin triangle under the vertex) and the two upper links of the chain
@@ -404,7 +421,10 @@ export function hunterCape(F, o = {}) {
   const out = (p) => { const r = F.ring('torso', clamp(p[1], yLo, yHi)); return [p[0], 0, p[2] - r.c[2]]; }, inn = Object.assign((p) => out(p), { inward: true });
   const sheet = (z, lift, face) => {
     const T0 = lift < 0 ? ts0 : ts, cols = Math.max(2, Math.round((z.u1 - z.u0) / 2 * (nc - 1)) + 1), tt = [z.t0, ...T0.filter((t) => t > z.t0 + 0.02 && t < z.t1 - 0.02), z.t1];
-    return gridGeo(K, tt.map((t) => Array.from({ length: cols }, (_, k) => surf(lerp(z.u0, z.u1, k / (cols - 1)), t, lift))), face);
+    // ([storm3] z.t0f / z.t1f, u => t: a panel whose top or bottom edge is a curve across the cloth, a yoke dipping to a
+    // point down the back; the rows of the nominal z.t0..z.t1 are spread to fit each column, so the count stays)
+    const tu = !z.t0f && !z.t1f ? (t) => t : (t, u) => { const t0 = z.t0f ? z.t0f(u) : z.t0, t1 = z.t1f ? z.t1f(u) : z.t1; return t0 + (t - z.t0) / (z.t1 - z.t0) * (t1 - t0); };
+    return gridGeo(K, tt.map((t) => Array.from({ length: cols }, (_, k) => { const u = lerp(z.u0, z.u1, k / (cols - 1)); return surf(u, tu(t, u), lift); })), face);
   };
   // the outside, one-sided, and the lining inside it (the outside's own cloth unless o.lining)
   // (the outside joins the soup the next cape is laid on, once this one is done; its vertices' weights are this cape's)
@@ -438,6 +458,26 @@ export function hunterCape(F, o = {}) {
       for (let i = Math.max(0, j - 3 * sg); i <= Math.min(nr2, j + 3 * sg); i++) { const k = Math.exp(-(((i - j) / sg) ** 2) / 2); ss += k; for (const b in raw[i]) m[b] = (m[b] || 0) + raw[i][b] * k; }
       for (const b in m) m[b] /= ss; return top4soft(m); });
     K.skin(new K.THREE.TubeGeometry(curve, n * 2, 0.0035 * H, 4, false), z.mat, (i) => ringW[Math.min(n * 2, Math.floor(i / 5))], { label });
+  }
+  // ([storm3] o.hood ({ t1, w, mat, cols: [LOD 0, 1], rows: [LOD 0, 1] }): a great mantle's hood lying down flat on the
+  // back, part of the cloth: from the collar, where its opening lies rolled round the back of the neck, to a soft point
+  // o.hood.t1 down the back, o.hood.w (u) each side at its widest; a doubled layer of cloth, fullest down its middle,
+  // its edges lying down on the mantle. Laid on the cape's own surface and weighed as the cloth under it, so it goes
+  // with the back wherever the back goes. None at LOD 2)
+  if (o.hood && lod < 2) {
+    const h = o.hood, hc = (h.cols || [11, 5])[lod], hr = (h.rows || [10, 4])[lod], base = [], rows = [];
+    const half = (s) => h.w * (s < 0.35 ? lerp(1, 1.06, s / 0.35) : 1.06 * Math.cos((s - 0.35) / 0.65 * PI / 2) ** 0.8);
+    for (let i = 0; i <= hr; i++) {
+      const s = i / hr, row = [];
+      for (let k = 0; k < hc; k++) {
+        const v = lerp(-1, 1, k / (hc - 1)), u = v * half(s), t = s * h.t1;
+        const lift = H * (0.005 + 0.011 * (1 - v ** 4) ** 0.5 * (1 - 0.5 * s) + 0.01 * (1 - smooth(s / 0.18)) * (1 - 0.5 * v * v));
+        row.push(surf(u, t, lift)); base.push(surf(u, t, 0));
+      }
+      rows.push(row);
+    }
+    const W = base.map((q) => wts(0, q[0], q[1], q[2]));
+    K.skin(gridGeo(K, rows, out), h.mat, (i) => W[i], { label });
   }
   if (soup) soup.push(...laid);
   return { surf, weights: wts, top, len };

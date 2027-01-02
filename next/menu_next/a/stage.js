@@ -111,6 +111,9 @@ void menuMist(float fl) {
 { const a = 'directionalLightShadow.shadowRadius, vDirectionalShadowCoord[ i ] ) : 1.0;\n\t\t#endif\n';
   if (!THREE.ShaderChunk.lights_fragment_begin.includes(a)) console.warn('stage: the canopy light found no place in three\'s light loop');
   THREE.ShaderChunk.lights_fragment_begin = THREE.ShaderChunk.lights_fragment_begin.replace(a, a + '\t\t#ifdef USE_FOG\n\t\tdirectLight.color *= menuDapple();\n\t\t#endif\n'); }
+// where the wood's mist begins (uMistN): the hour's own (n0, set with the look) and the Codex's (codex: at night, just behind
+// the Court's kind on show, codexstage.js), the further of the two
+export const MIST_NEAR = { n0: 0, codex: 0 };
 export const FOG_U = { uFogW: { value: new THREE.Color() }, uFogE: { value: new THREE.Color() }, uFogSun: { value: new THREE.Color() },
   uFogSunDir: { value: new THREE.Vector3(-1, 0.2, 0) }, uFogP: { value: new THREE.Vector4(0.004, 0.02, 0.35, 0) },
   uRim: { value: new THREE.Vector4(0.55, 0.68, 1.0, 0) }, uRimDir: { value: new THREE.Vector3(0.78, 0.36, -0.52).normalize() },
@@ -401,7 +404,7 @@ export function makeStage(canvas, opt = {}) {
     // the Court's pages by day looked milky. Measured: with every light off, the wood still stood at a pale grey-green,
     // the mist laid over everything from the camera out; mixed in linear light, a tenth of a pale colour lifts the
     // blacks to a third of white. At dusk and night it comes in close again, the wood's own character after dark.)
-    FOG_U.uMistN.value = 24 * Math.max(0, 1 - L.night * 1.6);
+    MIST_NEAR.n0 = 24 * Math.max(0, 1 - L.night * 1.6); FOG_U.uMistN.value = Math.max(MIST_NEAR.n0, MIST_NEAR.codex);
     // (after dark a deeper blue than the moonlit air it was: a pale mist laid the whole wood under one glowing sheet
     // from the home view, crowns, landmarks and the Court's lamps all sunk in it, while the town across the water stood
     // clear; owner, 31 Dec: the Court's side read as dark silhouettes at night. Its amount is kept, so the night is no

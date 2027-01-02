@@ -14,6 +14,7 @@ import { makeFader, fadeMesh, fadePut, FADE_MIN } from './fade.js';
 import { SITE, riverX, riverW, treeLineX, PATH_V, ROAD, polyDist, inCourtView, courtViewAt, COURT_WAY, COURT_GLADES, COURT_EYES, COURT_VIEW_OPEN, nearCourtLens, inCoopView, inStage, crestX, RAIL } from './layout.js';
 
 const TAU = Math.PI * 2;
+const _pv = new THREE.Vector3();
 // the Court's species, by share: old oaks and limes, dark spruce, a few dead and twisted, the fey crimson ash
 const COURT = [['oak', 0.32], ['broadleaf', 0.14], ['spruce', 0.24], ['pine', 0.08], ['willow', 0.06], ['bare', 0.145], ['crimson', 0.015]];
 const UNDER = [['fern', 0.45], ['bush', 0.25], ['mushrooms', 0.1], ['log', 0.1], ['stump', 0.1]];
@@ -231,7 +232,25 @@ export function makeForest(ctx, stage, o = {}) {
     // sphere and a little past it, keepClear; a tree's crown counted, since from a stage's camera crowns are in view)
     const inCone = (it) => { if (!cone) return false; const dx = cone.c.x - cone.p.x, dz = cone.c.z - cone.p.z, L = Math.hypot(dx, dz) || 1, ux = dx / L, uz = dz / L;
       const qx = it.x - cone.p.x, qz = it.z - cone.p.z, u = qx * ux + qz * uz, rr = it.fam === 'trees' ? (it.elder ? 6 : 1.4) * it.s : 0.6 * it.s;
-      if (u < -rr || u > L + cone.r * 2 + rr) return false; return Math.abs(qx * uz - qz * ux) < cone.r * Math.max(0.15, Math.min(1, u / L)) + 0.4 + rr; };
+      // (and a tree the lens stands in or under, whichever way it is from the line: rr is a crown's rough reach, and an
+      // oak's spreads to more than twice its scale. The Behemoth turned a quarter had the lens in the crown of an oak
+      // standing beside it, level with the camera and just off the cone, and its picture was a screen of leaves at
+      // 2560 x 1440 (dev/codexstage.js --orbit, vis 0.13))
+      // (not one wholly behind the lens: beside and behind it a wider rule left out trees whose smoke or lanterns then
+      // hung in the air in the picture, tools/orphans.js)
+      if (it.fam === 'trees' && u > -0.5 * it.s && Math.hypot(qx, qz) < (it.elder ? 7 : 2.2) * it.s + 0.5 && cone.p.y > heightAt(it.x, it.z) - 1) return true;
+      if (u < -rr || u > L + cone.r * 2 + rr) return false; if (Math.abs(qx * uz - qz * ux) < cone.r * Math.max(0.15, Math.min(1, u / L)) + 0.4 + rr) return true;
+      // (and a tree in the near half of the way anywhere in the picture: beside the cone a bough at the edge of the view,
+      // a third of the way from the lens, hung its leaves over the Moonwell's and the Ironclad's pictures when the view was
+      // turned (tools/nearlens.js); seen that close a crown fills a corner, and the Codex's picture is the kind's alone)
+      // (and the wood's floor in the near half of the way, in the picture: a clump of toadstools or a fern a pace or two
+      // from the lens, at the foot of the picture, was a blown-white blur bigger than the Veilblade's head when the view
+      // was raised over her at dusk)
+      if (it.fam !== 'trees') { if (u > L * 0.5 || u < 0) return false; _pv.set(it.x, heightAt(it.x, it.z) + 0.4 * it.s, it.z).project(camera); const m = rr / Math.max(1, u) * 2; return _pv.z < 1 && Math.abs(_pv.x) < 1 + m && Math.abs(_pv.y) < 1 + m; }
+      if (u > L * 0.55) return false;
+      for (const k of [0.3, 0.7, 1.1]) { _pv.set(it.x, heightAt(it.x, it.z) + it.s * (it.elder ? 10 : 4.5) * k, it.z).project(camera);
+        const m = rr / Math.max(1, u) * 2; if (_pv.z < 1 && Math.abs(_pv.x) < 1 + m && Math.abs(_pv.y) < 1 + m) return true; }
+      return false; };
     const inWay = (it) => { const dx = bx - ax, dz = bz - az, L = dx * dx + dz * dz || 1, u = Math.max(0, Math.min(1.08, ((it.x - ax) * dx + (it.z - az) * dz) / L));
       return Math.hypot(ax + dx * u - it.x, az + dz * u - it.z) < (it.fam === 'trees' ? 0.5 + it.s * 0.2 : 0.7 + it.s * 0.25); };
     for (const s of sets.values()) s.n2 = 0;
@@ -242,8 +261,9 @@ export function makeForest(ctx, stage, o = {}) {
         const d = Math.hypot(cp.x - it.x, cp.y - heightAt(it.x, it.z), cp.z - it.z) / Math.max(1, it.s * 0.8) / (it.elder ? 5 : 1);   // (an elder is six times a tree's size)
         let l = d < L[0] ? 0 : d < L[1] ? 1 : 2;
         if (l === 2 && s.fam !== 'trees') return;              // (ground cover is not drawn far off)
-        // (n-menu-c hook: what the line of sight leaves out fades over a quarter of a second, fade.js)
-        if (it.gone) return; it.fam = s.fam; const f = l === 2 ? 1 : FADER.step(it, (near && inWay(it)) || inCone(it), fnow); if (f < FADE_MIN) return;
+        // (n-menu-c hook: what the line of sight leaves out fades over a quarter of a second, fade.js; a far tree is whole,
+        // and so is what hangs on it, fade.js shownOf)
+        if (it.gone) return; it.fam = s.fam; const f = l === 2 ? (it._fv = 1) : FADER.step(it, (near && inWay(it)) || inCone(it), fnow); if (f < FADE_MIN) return;
         if (l === 1 && s.cast && target && Math.hypot(it.x - target.x, it.z - target.z) < SHADOW_R) { for (const im of s.cast) fadePut(im, cc.n, s.mats[i], f); cc.n++; return; }
         if (l === 0 && target) t0 = Math.min(t0, Math.hypot(it.x - target.x, it.z - target.z));
         if (l === 2) { const tg = s.farTo || s; if (!tg.ready) return; for (const im of tg.levels[2]) im.setMatrixAt(tg.n2, s.mats[i]); tg.n2++; return; }

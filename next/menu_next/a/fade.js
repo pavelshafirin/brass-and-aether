@@ -16,6 +16,16 @@ export const FADE_S = 0.25;
 // (a fade below this is drawn as nothing: the instance colour is divided back out, and a tiny one loses precision)
 export const FADE_MIN = 0.02;
 
+// How far a thing is shown (0 left out, 1 whole) by its owner: a tree of the forest (gone, or its fade _fv), a figure
+// or prop of rigs.js (hidden, cx, or its fade). What hangs on or burns at something drawn elsewhere (a lamp's halo in
+// fx.js, a chimney's smoke, a thread strung from a loom, a lamp hung from a bough) is tied to its owner and asks this,
+// so when the Codex's line of sight leaves the owner out, or the Codex puts a set piece away, all of it goes together
+// and nothing is left hanging in the air (owner's note 195).
+export function shownOf(o) {
+  if (!o) return 1; if (o.gone || o.hidden || o.cx) return 0;
+  const f = o.fade != null ? o.fade : o._fv != null ? o._fv : 1; return f < FADE_MIN ? 0 : f;
+}
+
 export function makeFader() {
   let moving = 0, busy = false;
   return {

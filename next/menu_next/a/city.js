@@ -92,19 +92,21 @@ export async function makeCity(ctx, rigs) {
   // the back kitchens behind the terrace houses (plan.js places them where the yards have room)
   for (const o of P.outshuts || []) rigs.add('outshut', { x: o.x, y: o.y - 0.03, z: o.z, yaw: o.yaw, team: 0x3a5a8c, seed: R() });
   const lit = kindsReady.then(() => {
-  // the lamps on the house fronts
-  for (const inst of rows) { const K2 = rigs.kinds.get(inst.key); for (const l of K2.lights) { const w = rigs.worldOf(K2, inst, l); ctx.glows.add(w.x, w.y, w.z, 0xffc070, 0.32, 0); } }
+  // the lamps on the house fronts (each halo and each stack's smoke tied to its house or works: where the Codex leaves
+  // the building out, or puts it away for the kind shown on its place, they go with it, fade.js shownOf)
+  for (const inst of rows) { const K2 = rigs.kinds.get(inst.key); for (const l of K2.lights) { const w = rigs.worldOf(K2, inst, l); ctx.glows.tie(ctx.glows.add(w.x, w.y, w.z, 0xffc070, 0.32, 0), inst); } }
   // chimney smoke: most hearths cold by day, here one in eight a thin grey wisp leaning off with the one wind (more in
   // the streets nearest the works, where the houses' fires bank up all day); never a white puff over every stack
   for (const inst of rows) {
     const K2 = rigs.kinds.get(inst.key), near = inst.z < -26 ? 2.2 : 1;
-    for (const e of K2.emitters) if (R() < (low ? 0.04 : 0.11) * near) { const w = rigs.worldOf(K2, inst, e); smoke.add(w.x, w.y, w.z, { rate: 0.9, life: 9, rise: 0.22, size: [0.05, 0.8], spread: 0.05, dark: 0.75, alpha: 0.1 }); }
+    for (const e of K2.emitters) if (R() < (low ? 0.04 : 0.11) * near) { const w = rigs.worldOf(K2, inst, e); smoke.tie(smoke.add(w.x, w.y, w.z, { rate: 0.9, life: 9, rise: 0.22, size: [0.05, 0.8], spread: 0.05, dark: 0.75, alpha: 0.1 }), inst); }
   }
-  // (many fainter puffs overlapping: a column, not a string of discs)
+  // (many fainter puffs overlapping: a column, not a string of discs; a big stack's kept narrow and let spread only
+  // slowly, so the wind draws it out into a thin leaning ribbon rather than swelling it into a cloud over the works)
   for (const inst of works) {
     const K2 = rigs.kinds.get(inst.key);
-    for (const e of K2.emitters) { const w = rigs.worldOf(K2, inst, e); const big = e.size && e.size[1] > 1; smoke.add(w.x, w.y, w.z, big ? { rate: 6, life: 13, rise: 0.6, size: [0.35, 4.2], spread: 0.24, dark: 1, alpha: 0.32 } : { rate: 2, life: 6, rise: 0.4, size: [0.1, 0.9], spread: 0.1, dark: 0.6, alpha: 0.1 }); }
-    for (const l of K2.lights) { const w = rigs.worldOf(K2, inst, l); ctx.glows.add(w.x, w.y, w.z, l.color || 0xffb060, Math.min(0.7, (l.size || 0.6) * S * 0.55), l.flicker ? 3 : 0); }
+    for (const e of K2.emitters) { const w = rigs.worldOf(K2, inst, e); const big = e.size && e.size[1] > 1; smoke.tie(smoke.add(w.x, w.y, w.z, big ? { rate: 11, life: 14, rise: 0.7, size: [0.3, 2.9], spread: 0.13, dark: 1, alpha: 0.22 } : { rate: 2, life: 6, rise: 0.4, size: [0.1, 0.9], spread: 0.1, dark: 0.6, alpha: 0.1 }), inst); }
+    for (const l of K2.lights) { const w = rigs.worldOf(K2, inst, l); ctx.glows.tie(ctx.glows.add(w.x, w.y, w.z, l.color || 0xffb060, Math.min(0.7, (l.size || 0.6) * S * 0.55), l.flicker ? 3 : 0), inst); }
   }
   });
   return Object.assign(ctxOut, { rows, works, hold, streets: STREETS, lit });

@@ -102,7 +102,7 @@ export function makeRail(ctx) {
     B.box(mat.brick, 1.5, 1.2, 1.2, { p: [0, 0.6, 0], m: hm }); B.roof(M.slate({ color: 0x5e6672 }), 1.5, 1.2, 1.2, 0.4, 0.1, { m: hm }); for (const s2 of [-1, 1]) B.gable(mat.brick, s2 * 0.75, 1.2, 1.2, 0.4, 0.1, { m: hm });
     B.box(mat.woodD, 0.4, 0.8, 0.04, { p: [0.3, 0.4, 0.61], m: hm }); B.box(lamps.window, 0.3, 0.3, 0.04, { p: [-0.35, 0.75, 0.61], m: hm });
     const br = new THREE.Vector3(0.2, 0, 1.3).applyMatrix4(hm); B.cyl(mat.dark, 0.12, 0.09, 0.3, 8, { p: [br.x, br.y + 0.3, br.z], open: true }); B.cyl(lamps.fire, 0.11, 0.11, 0.02, 8, { p: [br.x, br.y + 0.4, br.z] });
-    glows.add(br.x, br.y + 0.5, br.z, 0xff7020, 1.3, 3); smoke.add(br.x, br.y + 0.5, br.z, { rate: 0.8, life: 4, rise: 0.4, size: [0.1, 0.8], dark: 0.4, alpha: 0.3 });
+    glows.add(br.x, br.y + 0.5, br.z, 0xff7020, 1.3, 3); smoke.add(br.x, br.y + 0.5, br.z, { rate: 2.6, life: 5, rise: 0.4, size: [0.08, 0.9], spread: 0.12, dark: 0.4, alpha: 0.1 });   // (many faint puffs, not a few dense balls)
   }
 
   // ---- the yard's furniture: a water tower on the town side of the line (a riveted iron tank on a brick base, its

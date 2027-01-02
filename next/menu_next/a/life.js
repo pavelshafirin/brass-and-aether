@@ -71,12 +71,15 @@ export async function makeLife(ctx) {
   const greatLanterns = (q) => { const E = [3, 64], g = heightAt(q.x, q.z), dl = Math.hypot(E[0] - q.x, E[1] - q.z), dx = (E[0] - q.x) / dl, dz = (E[1] - q.z) / dl;
     const on = (h, r, side, s) => [q.x + dx * r - dz * side, g + h, q.z + dz * r + dx * side, s, 0xffc27a, false, 0.6 + s * 0.6];
     return q.kind === 'eyrie' ? [on(2.4, 0.95, 0.4, 0.8), on(5.2, 0.7, -0.5, 0.7), on(0.9, 1.6, -0.3, 0.6)] : [on(5.9, 0.3, 0.1, 0.75), on(0.9, 0.9, 0.3, 0.6)]; };
-  const great = ctx.rigs ? Promise.all([
+  // (greatOf: how many of them have come, for the menu's loading bar while it waits for them)
+  const greatOf = { n: 0, done: 0 }, counted = (ps) => { greatOf.n = ps.length; for (const p of ps) p.then(() => { greatOf.done++; }, () => { greatOf.done++; }); return ps; };
+  const great = ctx.rigs ? Promise.all(counted([
     dressGreat(ctx.rigs, 'm:heartgrove_great', at(grove), { crown: [0, 3.6, -0.2, 1.4], bloom: 11, rimWall: 2, rim: 0.6, cloth: ['heartgrove.banner', 'heartgrove.awning'] }),
     // (the Eyrie and the Quillspires stand out of the mist into clear air: the sky's fill a little raised on them and
     // the moon on their bark, so they are not black cut-outs; the Eyrie's moon-lights lit)
     ...COURT_LANDMARKS.map((q) => dressGreat(ctx.rigs, 'm:' + q.kind + '_great', at(q.actor), q.kind === 'eyrie' ? { fill: 0.8, rimWall: 3, rim: 0.6, minNight: 0.2, lamp: 1.4, extra: greatLanterns(q) } : { fill: 0.6, rimWall: 3, rim: 0.6, team: 0xe4ffc8, extra: greatLanterns(q), vane: 0.28, lamp: 0.4 })),
-  ]).catch((e) => { console.warn('menu: the great landmarks keep the game\'s night', e); return []; }) : Promise.resolve([]);
+  ])).catch((e) => { console.warn('menu: the great landmarks keep the game\'s night', e); return []; }) : Promise.resolve([]);
+  great.of = greatOf;
   // the Moonwell in its glade, its front step toward the way in from the river (the Court's Online page looks at it)
   const well = await add('moonwell', TEAM.court); put(well, SITE.moonwell.x, SITE.moonwell.z, -0.85, -0.04);
   well.st = { active: 1 };
@@ -151,7 +154,7 @@ export async function makeLife(ctx) {
   const way = smoothPath(COURT_WAY, 0.3), WL = way[way.length - 1].s;
   const shrine = await add('shrine', TEAM.court); put(shrine, SITE.shrine.x, SITE.shrine.z, SITE.shrine.yaw, -0.04); shrine.st = { active: 1 };
   const shrooms = [];
-  for (const [x, z, yaw] of SITE.shrooms) { const m = await add('lanternshroom', TEAM.court); put(m, x, z, yaw, -0.03); m.st = { active: 1 }; shrooms.push(m); }
+  for (const [x, z, yaw] of SITE.shrooms) { const m = await add('lanternshroom', TEAM.court); put(m, x, z, yaw, -0.03); m.st = { active: 1 }; shrooms.push(m); if (ctx.glows && m.inst) ctx.glows.tieAt(x, z, m.inst); }
   for (let i = 0; i < (low ? 1 : 3); i++) { const s = await add('sprig', TEAM.court), sp = 0.5 + i * 0.07;
     jobs.push((t) => { const c = ((t * sp + i * WL * 0.66) % (WL * 2)), back = c > WL, p = along(way, back ? WL * 2 - c : c), off = back ? 0.32 : -0.32;
       put(s, p.x - p.dz * off, p.z + p.dx * off, yawTo(p.dx * (back ? -1 : 1), p.dz * (back ? -1 : 1))); s.st = { anim: 'walk', clip: 'carry', dist: t * sp, speed: sp }; }); }

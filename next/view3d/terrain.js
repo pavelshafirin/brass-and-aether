@@ -475,7 +475,7 @@ export function fieldInWorker(map, extra = {}) {
 // Returns [[i0, j0, node indices of the triangles], ...] per chunk.
 export const GROUND_ERR = 0.012;
 const CHN = 64;
-function simplify(F, PX, PZ, diag) {
+function* simplify(F, PX, PZ, diag) {
   const { nw, nh, H } = F;
   let S = 1; while (S < Math.max(nw - 1, nh - 1)) S *= 2;
   const G = S + 1, err = new Float32Array(G * G);
@@ -496,6 +496,7 @@ function simplify(F, PX, PZ, diag) {
     tc[0] = ax; tc[1] = ay; tc[2] = bx; tc[3] = by;
   };
   for (let i = nTri - 1; i >= 0; i--) {
+    if (!(i & 16383)) yield 'simplify';
     coords(i);
     const ax = tc[0], ay = tc[1], bx = tc[2], by = tc[3], mx = (ax + bx) >> 1, my = (ay + by) >> 1, cx = mx + my - ay, cy = my + ax - mx;
     // (wholly past the map's edge: nothing to draw, no error)
@@ -527,8 +528,9 @@ function simplify(F, PX, PZ, diag) {
       walk(cx, cy, ax, ay, mx, my); walk(bx, by, cx, cy, mx, my);
     } else emit(ax, ay, bx, by, cx, cy);
   };
-  walk(0, 0, S, S, S, 0); walk(S, S, 0, 0, 0, S);
+  yield 'walk'; walk(0, 0, S, S, S, 0); yield 'walk'; walk(S, S, 0, 0, 0, S); yield 'simplify squares';
   for (let j = 0; j < nh - 1; j++) for (let i = 0; i < nw - 1; i++) {
+    if (!i && !(j & 31)) yield 'simplify squares';
     if (!full[j * nw + i]) continue;
     const L = out[Math.floor((i + 0.5) / CHN) + Math.floor((j + 0.5) / CHN) * nxC], a = j * nw + i, b = a + 1, c = a + nw, d = c + 1;
     if (diag[a]) L.push(a, c, b, b, c, d); else L.push(a, d, b, a, c, d);
@@ -536,7 +538,28 @@ function simplify(F, PX, PZ, diag) {
   return out.map((tri, k) => [(k % nxC) * CHN, Math.floor(k / nxC) * CHN, tri]).filter((c) => c[2].length);
 }
 
+// The ground is built in steps (terrainSteps, a generator: each `yield` a place where the page may draw a frame), so
+// the battle's loading screen goes on moving while it is made: built in one go on the page it held the page 1 to 3 s
+// with no frame (after the worker's heights, the roughening, normals, the mesh's simplification, the chunks, the skirt).
+// makeTerrain builds it at once (the dev pages); makeTerrainSliced gives the page a frame whenever a step has run
+// SLICE_MS. The steps are the same code in the same order either way, so the ground comes out the same.
 export function makeTerrain(stage, map, extra = {}) {
+  const it = terrainSteps(stage, map, extra);
+  for (;;) { const r = it.next(); if (r.done) return r.value; }
+}
+export async function makeTerrainSliced(stage, map, extra = {}, sliceMs = 40) {
+  const it = terrainSteps(stage, map, extra), nextFrame = () => new Promise((r) => requestAnimationFrame(() => setTimeout(r, 0)));
+  // (the longest slice and the step it began in, for the console's "ground up" line)
+  let t = performance.now(), longest = 0, pauses = 0, at = 'start', from = 'start', where = '';
+  for (;;) {
+    const ts = performance.now(), r = it.next(), te = performance.now(), ms = te - t;
+    if (globalThis.TERRAIN_SLOW && te - ts > 50) globalThis.TERRAIN_SLOW.push(['step', at, r.value, Math.round(te - ts)]);
+    if (r.done) { if (ms > longest) { longest = ms; where = from; } r.value.slices = { longest: Math.round(longest), where, pauses }; return r.value; }
+    if (r.value) at = r.value;
+    if (ms > sliceMs) { if (ms > longest) { longest = ms; where = from; } if (ms > 80 && globalThis.TERRAIN_SLOW) globalThis.TERRAIN_SLOW.push([from, at, Math.round(ms)]); pauses++; await nextFrame(); t = performance.now(); from = at; }
+  }
+}
+function* terrainSteps(stage, map, extra = {}) {
   const t0 = performance.now();
   const theme = themeOf(map.theme), PT = P[theme];
   const pre = extra.pre, bridges = pre ? pre.bridges : findBridges(map, extra.tracks || map.tracks);
@@ -554,6 +577,7 @@ export function makeTerrain(stage, map, extra = {}) {
       surf[q] = Math.max(surf[q], deckY(b, x, y));
     }
   }
+  yield 'surface';
   let hMin = 1e9, hMax = -1e9;
   for (let q = 0; q < N; q++) { hMin = Math.min(hMin, H[q]); hMax = Math.max(hMax, surf[q]); }
   // heightAt: the walkable surface at a point (tiles), bilinear between the nodes, as the mesh is drawn
@@ -568,6 +592,7 @@ export function makeTerrain(stage, map, extra = {}) {
   };
   // which diagonal each quad is cut along (the one whose ends are nearer in height: cliffs keep crisp edges)
   const diag = new Uint8Array(N);
+  yield 'diagonals';
   for (let j = 0; j < nh - 1; j++) for (let i = 0; i < nw - 1; i++) {
     const k = j * nw + i;
     diag[k] = Math.abs(H[k + 1] - H[k + nw]) < Math.abs(H[k] - H[k + nw + 1]) ? 1 : 0;
@@ -586,6 +611,7 @@ export function makeTerrain(stage, map, extra = {}) {
     return a + (b - a) * fx + (c - a) * fy + (a - b - c + d) * fx * fy;
   };
 
+  yield 'field';
   const tField = performance.now();
   const paint = pre ? pre.paint : paintGround(map, F, theme, extra);
   const tPaint = performance.now();
@@ -595,6 +621,7 @@ export function makeTerrain(stage, map, extra = {}) {
   const PX = new Float32Array(N), PZ = new Float32Array(N);
   const ns = (map.seed | 0) % 9973;
   for (let j = 0; j < nh; j++) for (let i = 0; i < nw; i++) {
+    if (!i && !(j & 7)) yield 'roughening';
     const q = j * nw + i;
     let x = i / Q, z = j / Q;
     const b = F.band[q];
@@ -612,6 +639,7 @@ export function makeTerrain(stage, map, extra = {}) {
   // normals from the final positions, over the whole grid (no seams between chunks)
   const NX = new Float32Array(N), NY = new Float32Array(N), NZ = new Float32Array(N);
   for (let j = 0; j < nh; j++) for (let i = 0; i < nw; i++) {
+    if (!i && !(j & 31)) yield 'normals';
     const q = j * nw + i, l = j * nw + Math.max(0, i - 1), r = j * nw + Math.min(nw - 1, i + 1), u = Math.max(0, j - 1) * nw + i, d = Math.min(nh - 1, j + 1) * nw + i;
     const ax = PX[r] - PX[l], ay = H[r] - H[l], az = PZ[r] - PZ[l], bx = PX[d] - PX[u], by = H[d] - H[u], bz = PZ[d] - PZ[u];
     let nx = ay * bz - az * by, ny = az * bx - ax * bz, nz = ax * by - ay * bx;
@@ -624,6 +652,7 @@ export function makeTerrain(stage, map, extra = {}) {
   const gMat = groundMaterial(theme, shared);
   // the node textures (sampled by grid coordinate, linear between nodes, as the old vertex attributes interpolated)
   const nodeTex = (data) => { const t = new THREE.DataTexture(data, nw, nh, THREE.RGBAFormat); t.minFilter = t.magFilter = THREE.LinearFilter; t.needsUpdate = true; return t; };
+  yield 'normal texture';
   const nrm8 = new Uint8Array(N * 4);
   // (alpha: the heat of lava near by, for the ground's scorch and glow; 0 on maps without lava)
   const lavaK = PT.water === 'lava';
@@ -631,6 +660,7 @@ export function makeTerrain(stage, map, extra = {}) {
   // the cliffs' profile per node (r: 0 at the foot to 1 at the rim; g: 1 on the face, fading out over a few nodes onto
   // the ground above and below, which takes the rim's or the foot's end of the profile), for the face's beds, the turf
   // breaking off at the lip and the talus at the foot (GROUND_FS_MAP); not onto a ramp's road
+  yield 'cliff profile';
   const cl8 = new Uint8Array(N * 4);
   { const prof = F.prof, sv = new Float32Array(N).fill(-1), dd = new Uint8Array(N).fill(255); let front = [];
     if (prof) for (let q = 0; q < N; q++) if (prof[q] >= 0) { sv[q] = prof[q]; dd[q] = 0; front.push(q); }
@@ -641,9 +671,11 @@ export function makeTerrain(stage, map, extra = {}) {
           dd[u] = d; sv[u] = H[u] >= H[q] ? 1 : 0; nx.push(u); } }
       front = nx;
     }
+    yield 'cliff profile';
     for (let q = 0; q < N; q++) { cl8[q * 4] = sv[q] < 0 ? 128 : Math.round(sv[q] * 255); cl8[q * 4 + 1] = dd[q] === 255 ? 0 : Math.round(255 * (1 - dd[q] / 5)); }
     // (b, a: how far from the middle of a ramp road's nearest wheel track (0 to 2 tiles), and how much road there is:
     // the ramp's own blend, ending at its verges)
+    yield 'ramps';
     const rx = F.rampX, rd = F.rampD;
     for (let q = 0; q < N; q++) { const v = rx ? rx[q] : NaN, ok = !Number.isNaN(v); cl8[q * 4 + 2] = ok ? Math.round(clamp(rd[q] / 2) * 255) : 255; cl8[q * 4 + 3] = ok ? Math.round(clamp(F.rampK[q] * 1.25) * (1 - sstep(0.85, 1.08, Math.abs(v))) * 255) : 0; } }
   Object.assign(shared, { tGCol: { value: nodeTex(paint.col) }, tGMat: { value: nodeTex(paint.mat) }, tGNrm: { value: nodeTex(nrm8) }, tGCliff: { value: nodeTex(cl8) }, gridSize: { value: new THREE.Vector2(nw, nh) } });
@@ -651,11 +683,13 @@ export function makeTerrain(stage, map, extra = {}) {
   // (drawn in meshes of 2 x 2 chunks: a draw call costs the frame far more than the few thousand triangles a coarser
   // cull lets through, and this halves the ground's calls in the main pass and in the shadow pass)
   const groups = new Map();
-  for (const [i0, j0, tri] of simplify(F, PX, PZ, diag)) {
+  yield 'simplify';
+  for (const [i0, j0, tri] of yield* simplify(F, PX, PZ, diag)) {
     const k = Math.floor(i0 / (2 * CHN)) + ',' + Math.floor(j0 / (2 * CHN)), g = groups.get(k);
     if (!g) groups.set(k, [i0 - (i0 % (2 * CHN)), j0 - (j0 % (2 * CHN)), tri]); else g[2] = g[2].concat(tri);
   }
   for (const [i0, j0, tri] of groups.values()) {
+    yield 'chunks';
     // the chunk's own vertices (the grid nodes its triangles use)
     const vid = new Map(), ids = [];
     const idx = new (tri.length > 65535 ? Uint32Array : Uint16Array)(tri.length);
@@ -686,6 +720,7 @@ export function makeTerrain(stage, map, extra = {}) {
   const wMat = waterMaterial(PT.water, PT, shared);
   const waters = [];
   for (let cz = 0; cz < nzC; cz++) for (let cx = 0; cx < nxC; cx++) {
+    yield 'water';
     const i0 = cx * CH * Q, j0 = cz * CH * Q, i1 = Math.min(nw - 1, (cx + 1) * CH * Q), j1 = Math.min(nh - 1, (cz + 1) * CH * Q);
     const pos = [], dep = [], flw = [], idx = [], map2 = new Map();
     const vert = (i, j) => {
@@ -714,6 +749,7 @@ export function makeTerrain(stage, map, extra = {}) {
     group.add(mesh); waters.push(mesh);
   }
 
+  yield 'lava';
   // ---- embers rising off lava: one cloud of points over the whole map, each point a spark that rises, drifts and
   // dies on a loop of its own, moved on the GPU (one draw call, nothing to update per frame)
   if (PT.water === 'lava') {
@@ -794,6 +830,7 @@ export function makeTerrain(stage, map, extra = {}) {
     deckMats.set(mat, m); return m;
   };
   for (const b of bridges) {
+    yield 'bridges';
     // (raised by b.rise over the river, the deck's height there: terrain_field.js deckY)
     const s0 = b.s0, s1 = b.s1, span = s1 - s0, width = b.b1 - b.b0 + 2 * (BR_REACH + (BR_INSET[PT.bridge] ?? 0.26)), g = new THREE.Group(), pm = (s0 + s1) / 2, sm = (b.b0 + b.b1) / 2;
     const gy = (b.y0 + b.y1) / 2 + (b.rise || 0) - 0.15;
@@ -859,6 +896,7 @@ export function makeTerrain(stage, map, extra = {}) {
       if ((bx - ax) * (cz - az) - (bz - az) * (cx - ax) > 0) V.idx.push(a, c, b); else V.idx.push(a, b, c);
     };
     for (let j0 = -E; j0 < nh - 1 + E; j0 += Q) for (let i0 = -E; i0 < nw - 1 + E; i0 += Q) {
+      if (i0 === -E && !(j0 & 15)) yield 'skirt';
       const i1 = i0 + Q, j1 = j0 + Q;
       if (i0 >= 0 && i1 <= nw - 1 && j0 >= 0 && j1 <= nh - 1) continue;          // (on the map)
       const V = verts(Math.floor((i0 / Q + SK) / B) + Math.floor((j0 / Q + SK) / B) * nbx);
@@ -878,6 +916,7 @@ export function makeTerrain(stage, map, extra = {}) {
       tri(V, a, b2, d); tri(V, a, d, c);
     }
     for (const V of buckets.values()) {
+      yield 'skirt meshes';
       const g = new THREE.BufferGeometry();
       g.setAttribute('position', new THREE.Float32BufferAttribute(V.pos, 3));
       g.setAttribute('normal', new THREE.Float32BufferAttribute(V.nor, 3));
@@ -901,6 +940,7 @@ export function makeTerrain(stage, map, extra = {}) {
       return k;
     };
     const wet = (i, j) => F.wY[mir(j, nh) * nw + mir(i, nw)] > -50;
+    yield 'skirt water';
     for (let j0 = -E; j0 < nh - 1 + E; j0 += Q) for (let i0 = -E; i0 < nw - 1 + E; i0 += Q) {
       const i1 = i0 + Q, j1 = j0 + Q;
       if (i0 >= 0 && i1 <= nw - 1 && j0 >= 0 && j1 <= nh - 1) continue;
@@ -919,6 +959,7 @@ export function makeTerrain(stage, map, extra = {}) {
       group.add(m); waters.push(m);
     }
   }
+  yield 'apron';
   // under everything, a dark apron so the view never shows the void (below the deepest bed: at -0.2 it covered the
   // beds of the lowest level's water, which then showed black through the water instead of their sand and weed)
   {
@@ -930,6 +971,7 @@ export function makeTerrain(stage, map, extra = {}) {
   group.updateMatrixWorld(true); group.traverse((o) => { o.matrixAutoUpdate = false; });
   stage.scene.add(group);
 
+  yield 'bloom';
   // the Bloom: eased presence and depth per tile, and the veins (bloom.js)
   const BL = makeBloom(w, h);
   shared.tBloom.value = BL.tex; shared.tVein.value = BL.vtex;

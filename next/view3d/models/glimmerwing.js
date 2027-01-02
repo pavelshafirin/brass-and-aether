@@ -77,7 +77,7 @@ function paintWing(ctx, S, mode, under) {
     }
     // the ground: sea-green near the body, paler lime toward the margins, the tails flushing yellow then rose
     const g = ctx.createRadialGradient(root[0], root[1], 0, root[0], root[1], S * 0.52);
-    (under ? [[0, '#e6f6ec'], [0.45, '#fcfdfa'], [1, '#ece8f4']] : [[0, '#d0f2de'], [0.3, '#eefaf2'], [0.55, '#fefefc'], [0.8, '#f6f4fa'], [1, '#e6e0f2']]).forEach(([q, c]) => g.addColorStop(q, c));
+    (under ? [[0, '#bcdcc6'], [0.45, '#d6e4d6'], [1, '#d0cce0']] : [[0, '#a2d2ac'], [0.3, '#c4e4c8'], [0.55, '#dcecd6'], [0.8, '#e0e2dc'], [1, '#d6d0e2']]).forEach(([q, c]) => g.addColorStop(q, c));
     ctx.fillStyle = g; ctx.fillRect(X(0), 0, S * 0.5, S);
     if (!fore) {
       const t = ctx.createLinearGradient(0, Y(0.5), 0, Y(1));
@@ -97,7 +97,7 @@ function paintWing(ctx, S, mode, under) {
     // the forewing's leading edge: a maroon band (white-edged behind), as the collar across the thorax
     if (fore) {
       const c0 = Wg.costa, cpath = () => { ctx.beginPath(); ctx.moveTo(X(c0[0][0]), Y(c0[0][1])); const c = c0[1]; ctx.bezierCurveTo(X(c[0]), Y(c[1]), X(c[2]), Y(c[3]), X(c[4]), Y(c[5])); ctx.lineTo(X(1.05), Y(c[5])); };
-      ctx.lineCap = 'round'; ctx.strokeStyle = 'rgba(240,236,244,0.9)'; ctx.lineWidth = 0.13 * S; cpath(); ctx.stroke();
+      ctx.lineCap = 'round'; ctx.strokeStyle = 'rgba(226,222,232,0.9)'; ctx.lineWidth = 0.13 * S; cpath(); ctx.stroke();
       ctx.strokeStyle = under ? '#a06878' : '#5e2238'; ctx.lineWidth = 0.09 * S; cpath(); ctx.stroke();
       // the stalk joining the eye-spot to the leading edge
       ctx.strokeStyle = under ? '#a06878' : '#6a2840'; ctx.lineWidth = 6 * k; ctx.beginPath(); ctx.moveTo(X(Wg.eye[0] - 0.03), Y(0.12)); ctx.lineTo(X(Wg.eye[0]), Y(Wg.eye[1] - Wg.er * 1.1)); ctx.stroke();
@@ -111,7 +111,7 @@ function paintWing(ctx, S, mode, under) {
     // the margin: a broad band in the owner's colour (painted pale here, the team mask tints it; it was a thin yellow
     // edge, and from the game camera the big white wings showed nothing of the owner)
     // (inside a thin darker line at the very edge, so the outline holds on snow)
-    ctx.strokeStyle = under ? 'rgba(232,228,222,0.95)' : '#ece8e2'; ctx.lineWidth = MARGIN * k; path(); ctx.stroke();
+    ctx.strokeStyle = under ? 'rgba(222,218,212,0.95)' : '#dcd8d2'; ctx.lineWidth = MARGIN * k; path(); ctx.stroke();
     ctx.strokeStyle = 'rgba(96,70,104,0.85)'; ctx.lineWidth = 2.5 * k; path(); ctx.stroke();
     ctx.restore();
   }
@@ -152,9 +152,13 @@ export function build(K, { lod }) {
   BM.bones(K, SK, H);
   const lay = K.layer('glimmerwing.wing.' + REV, { albedo: (c, S) => paintWing(c, S, 'albedo'), height: (c, S) => paintWing(c, S, 'height'), team: (c, S) => paintWing(c, S, 'team'), alpha: true });
   // (the dust: the scales give back a faint green light at night)
-  const mTop = M.custom({ name: 'glimmerwing.wing', color: 0xffffff, team: 1, layer: lay, alpha: 'cutout', side: lod === 2 ? 'double' : 'front', rough: 0.6, sheen: 0.7, bump: 0.4, grime: 0, ao: 0.15, emissive: 0xe8fff4, glow: 0.03, night: 0.35 });
+  // (fig22: the wing's ground was painted near pure white, albedo about 1, with a strong sheen and a white glow: under the
+  // dusk and night exposure the broad flat sheet, lit face-on or at a grazing angle over its whole face, went to a blank
+  // white shape with a bloom halo. Now a pale luna green at most about 0.75, half the sheen, and a glow that is green and
+  // weaker, so the eye-spots, veins and margin still read in moonlight)
+  const mTop = M.custom({ name: 'glimmerwing.wing', color: 0xffffff, team: 1, layer: lay, alpha: 'cutout', side: lod === 2 ? 'double' : 'front', rough: 0.6, sheen: 0.45, bump: 0.4, grime: 0, ao: 0.15, emissive: 0xb0ffc8, glow: 0.03, night: 0.14 });
   const layU = K.layer('glimmerwing.under.' + REV, { albedo: (c, S) => paintWing(c, S, 'albedo', true), height: (c, S) => paintWing(c, S, 'height', true), team: (c, S) => paintWing(c, S, 'team', true), alpha: true });
-  const mUnder = M.custom({ name: 'glimmerwing.under', color: 0xffffff, team: 1, layer: layU, alpha: 'cutout', side: 'front', rough: 0.65, sheen: 0.6, bump: 0.3, grime: 0, ao: 0.15, emissive: 0xe8fff4, glow: 0.02, night: 0.22 });
+  const mUnder = M.custom({ name: 'glimmerwing.under', color: 0xffffff, team: 1, layer: layU, alpha: 'cutout', side: 'front', rough: 0.65, sheen: 0.35, bump: 0.3, grime: 0, ao: 0.15, emissive: 0xb0ffc8, glow: 0.02, night: 0.09 });
   const furW = M.custom({ name: 'glimmerwing.fur', color: 0xf0eee4, rough: 1, layer: 'fur', bump: 1.6 });
   const furA = M.custom({ name: 'glimmerwing.abdomen', color: 0xf0eadc, rough: 1, layer: 'fur', bump: 1.4 });
   const furM = M.custom({ name: 'glimmerwing.collar', color: 0x6a2840, rough: 1, layer: 'fur', bump: 1.4 });

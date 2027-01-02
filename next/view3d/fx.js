@@ -16,7 +16,7 @@ import { makeCocoons } from './fx/cocoon.js';
 import { makeBriars } from './fx/briar.js';
 import { makeRoots } from './fx/roots.js';
 import { makeSwooshes } from './fx/swoosh.js';
-import { paintParticles, paintDecals, TILE, DTILE } from './fx/atlas.js';
+import { paintParticles, paintDecals, paintAtlasesSliced, TILE, DTILE } from './fx/atlas.js';
 import { makeShared, makeParticles, makeDecals, makeDebris, overdrawMaterial, lin } from './fx/gpu.js';
 import { drawScale } from './drawscale.js';
 import { intact } from './health.js';
@@ -133,7 +133,9 @@ export function makeFx(stage, opts = {}) {
   const DATA = opts.data || globalThis.GAME_DATA || { units: {}, buildings: {}, upgrades: {} };
   const scene = opts.parent || stage.scene;
   const shared = makeShared();
-  const atlasP = paintParticles(), atlasD = paintDecals();
+  // (opts.sliced: the atlases painted in steps with frames between, the battle's loading: fx.ready says when they are)
+  const sliced = opts.sliced ? paintAtlasesSliced() : null;
+  const atlasP = sliced ? sliced.particles : paintParticles(), atlasD = sliced ? sliced.decals : paintDecals();
   let Q = TIERS.medium, tier = 'medium';
   let P, DC, DB, DT;
   // prints and ruts have a mesh of their own (DT), so they fade with the zoom (uTrackK: the owner, "zooming out tracks
@@ -2493,6 +2495,7 @@ export function makeFx(stage, opts = {}) {
     clear() { shakeA = 0; now = 0; shared.uTime.value = 0; P.clear(); DC.clear(); DB.clear(); DT.clear(); timed.length = 0; storms.length = 0; markList.length = 0; pings.length = 0; fields = []; marks.clear(); est.clear(); emitters.clear(); hatches.length = 0; hatchWait.length = 0; growing.length = 0; CC.begin(); CC.end(); BR.begin(); BR.end(); RT.begin(); RT.end(); SW.clear(); rootBursts.length = 0; },
     dispose() { scene.remove(group); P.dispose(); DC.dispose(); DB.dispose(); DT.dispose(); CC.dispose(); BR.dispose(); RT.dispose(); SW.dispose(); atlasP.tex.dispose(); atlasD.tex.dispose(); },
     atlas: { particles: atlasP.canvas, decals: atlasD.canvas },
+    ready: sliced ? sliced.ready : Promise.resolve(),
     // for the gallery and tools: the presets and building blocks
     overdrawMaterial: () => overdrawMaterial(P.mesh.material), particleMesh: () => P.mesh,
     _: { PR, C, explosion, impact, sparks, groundBurst, lightningBolt, healBeam, arc, burningGround, bloomPatch, flare, collapse, died, stomp, flash, pool, P: () => P, DC: () => DC, DB: () => DB, DT: () => DT },

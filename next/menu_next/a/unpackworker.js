@@ -27,9 +27,14 @@ function buffers(o, out = new Set()) {
 // seconds late. Here nothing waits for the page.
 const IMPORT = /(?:import|export)\s[^'"]*?from\s*['"](\.{1,2}\/[^'"]+)['"]|import\(\s*['"](\.{1,2}\/[^'"]+)['"]\s*\)/g;
 const texts = new Map(), hashes = new Map();
+// (the hash names each file by its path below the repository's root, never by its URL: the web server's origin and the
+// folder the site is served from are not part of what a model is made of, so a bake shipped from one place is current
+// in every other, GitHub Pages under /<repo>/next/ included)
+const ROOT = new URL('../../', import.meta.url).href, rel = (u) => (u.startsWith(ROOT) ? u.slice(ROOT.length) : u);
+
 const text = (u) => texts.get(u) || (texts.set(u, fetch(u, { cache: 'no-cache' }).then((r) => (r.ok ? r.text() : '')).catch(() => '')), texts.get(u));
 async function crawl(u, seen) { if (seen.has(u)) return; seen.set(u, ''); const t = await text(u); seen.set(u, t); const sub = []; let m; const re = new RegExp(IMPORT.source, 'g'); while ((m = re.exec(t))) sub.push(new URL(m[1] || m[2], u).href); await Promise.all(sub.map((x) => crawl(x, seen))); }
-function srcHash(url, ver) { const k = ver + ' ' + url; return hashes.get(k) || (hashes.set(k, (async () => { const seen = new Map(); await crawl(url, seen); let a = 2166136261, b = 5381; const s = 'v' + ver + [...seen.keys()].sort().map((k) => k + seen.get(k)).join('');
+function srcHash(url, ver) { const k = ver + ' ' + url; return hashes.get(k) || (hashes.set(k, (async () => { const seen = new Map(); await crawl(url, seen); let a = 2166136261, b = 5381; const s = 'v' + ver + [...seen.keys()].sort().map((k) => rel(k) + seen.get(k)).join('');
   for (let i = 0; i < s.length; i++) { const c = s.charCodeAt(i); a = Math.imul(a ^ c, 16777619); b = (Math.imul(b, 33) + c) | 0; } return (a >>> 0).toString(36) + (b >>> 0).toString(36); })()), hashes.get(k)); }
 let dbP = null;
 const db = () => dbP || (dbP = typeof indexedDB === 'undefined' ? Promise.resolve(null) : new Promise((res) => {

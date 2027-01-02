@@ -23,16 +23,28 @@ const say = (ok, what, extra) => { if (!ok) fails++; console.log((ok ? "PASS " :
 
 async function run(size) {
   const b = await startGame({ base, query: "?view=3d", map: "CF", ais: 1, faction: o.faction || (size === sizes[0] ? "concord" : "court"), dev: true, size, port });
-  const ev = async (js) => JSON.parse(await b.eval(`JSON.stringify((() => { ${js} })())`));
+  // (a unit a snippet needs is looked up with U3need(id, what): if it is gone, the case FAILs naming it, instead of a
+  // page error that ended the run and skipped every later case and size)
+  const ev = async (js) => {
+    const r = JSON.parse(await b.eval(`(() => { try { return JSON.stringify((() => { ${js} })()); } catch (x) { if (/^MISSING /.test(x.message)) return JSON.stringify({ U3missing: x.message.slice(8) }); throw x; } })()`));
+    if (r && r.U3missing) throw new Error("missing: " + r.U3missing);
+    return r;
+  };
+  const guard = async (name, fn) => { try { await fn(); } catch (e) { say(false, tag(`${name}: ${String(e && e.message || e).split("\n")[0]}`)); } };
   const shiftDown = () => b.act([{ type: "key", id: "k", actions: [{ type: "keyDown", value: SHIFT }] }]);
   const shiftUp = () => b.act([{ type: "key", id: "k", actions: [{ type: "keyUp", value: SHIFT }] }]);
   const tag = (s) => `[${size}] ${s}`;
   try {
     for (let i = 0; i < 300 && !(await b.eval("!!(G && G.tick > 30 && V3B.mod && V3B.mod.S && V3B.mod.S.actors)")); i++) await b.wait(300);
+    // (the computer player stands down for the whole run: the only enemies are the ones a case spawns, and the
+    // health-bar case sends its two home again at once, so no fight can take our test units)
     await ev(`cmd({c:'dev',ai:false}); const m=[...G.ents.values()].find(e=>e.owner===G.me&&e.isBld&&D.buildings[e.kind].townhall);
-      window.TH=m.id; cmd({c:'dev',spawn:'rifleman',n:3,x:m.x+90,y:m.y+110}); cmd({c:'dev',give:{coal:5000,aether:5000}}); return 1`);
-    await b.wait(1500);
-    const mine = `[...G.ents.values()].filter(e=>e.owner===G.me&&e.kind==='rifleman')`;
+      window.TH=m.id; window.U3need=(id,what)=>{ const e=G.ents.get(id); if(!e) throw new Error('MISSING '+what+' (id '+id+')'); return e; };
+      window.UI3D_BEFORE=new Set(G.ents.keys()); cmd({c:'dev',spawn:'rifleman',n:3,x:m.x+90,y:m.y+110}); cmd({c:'dev',give:{coal:5000,aether:5000}}); return 1`);
+    // our three test Riflemen, by their ids (waited for: a spawn reaches the page a snapshot or more later)
+    for (let i = 0; i < 50 && (await ev(`window.UI3D_MINE=[...G.ents.values()].filter(e=>e.owner===G.me&&e.kind==='rifleman'&&!UI3D_BEFORE.has(e.id)).map(e=>e.id); return UI3D_MINE.length`)) < 3; i++) await b.wait(200);
+    await b.wait(500);
+    const mine = `UI3D_MINE.map(id=>G.ents.get(id)).filter(Boolean)`;
     const selMine = () => ev(`const u=${mine}; setSel(u.map(e=>e.id)); cmd({c:'stop',ids:u.map(e=>e.id)}); return u.length`);
     // a world point (px) as a main-view screen point and as a minimap screen point
     const scr = (wx, wy) => ev(`const r=document.getElementById('minimap').getBoundingClientRect(); return [r.left+${wx}/(G.w*T)*r.width, r.top+${wy}/(G.h*T)*r.height]`);
@@ -40,7 +52,7 @@ async function run(size) {
     await ev(`window.SENT=[]; const c0=window.cmd; window.cmd=function(m){ if(m.c!=='dev'&&m.c!=='stop') SENT.push([m.c,!!m.q,(m.ids||[]).length]); return c0.apply(this,arguments); }; return 1`);
     const home = await ev(`const u=${mine}[0]; return [u.x,u.y]`);
 
-    if (only.includes("minimap")) {
+    if (only.includes("minimap")) await guard("minimap", async () => {
       // for each order: the same world point ordered on the main view and on the minimap leaves the same record
       // (queue kinds, the page's patrol note); Shift-queued orders on the minimap queue like the main view's
       for (const [name, key, btn] of [["move", null, 2], ["amove", "a", 0], ["patrol", "e", 0]]) {
@@ -76,11 +88,11 @@ async function run(size) {
       await ev(`setSel([TH]); return 1`); await b.wait(300);
       const w = [home[0] + 200, home[1] + 60], p = await scr(w[0], w[1]);
       await b.click(p[0], p[1], 2); await b.wait(500);
-      const r = await ev(`const e=G.ents.get(TH), r=FB.rallyOf(e); return r`);
+      const r = await ev(`const e=U3need(TH,'the town hall'), r=FB.rallyOf(e); return r`);
       say(!!r && Math.hypot(r[0] - w[0], r[1] - w[1]) < 40, tag("rally set on the minimap is recorded for its line"), JSON.stringify(r));
-    }
+    });
 
-    if (only.includes("shift")) {
+    if (only.includes("shift")) await guard("shift", async () => {
       // attack-move armed by its key, Shift held across two clicks: stays armed while held, disarms on release, keeps the queue
       await selMine(); await b.wait(400);
       await shiftDown(); await b.wait(100);
@@ -107,7 +119,7 @@ async function run(size) {
         await shiftDown(); await b.key(hk.toLowerCase()); await b.wait(200);
         // (spots round the town hall, tried until three orders to build went out: some are not buildable)
         await ev(`SENT.length=0; return 1`);
-        const th = await ev(`const e=G.ents.get(TH); return [e.x,e.y]`);
+        const th = await ev(`const e=U3need(TH,'the town hall'); return [e.x,e.y]`);
         for (let i = 0; i < 16 && (await ev(`return SENT.filter(m=>m[0]==='build').length`)) < 3; i++) {
           const ang = i * 2.4, r = 170 + (i % 4) * 40, [x, y] = await ev(`return toScreen(${th[0] + Math.cos(ang) * r},${th[1] + Math.sin(ang) * r})`);
           await b.click(x, y, 0); await b.wait(250);
@@ -118,21 +130,28 @@ async function run(size) {
         const after = await ev(`return [G.mode&&G.mode.type, G.menu]`);
         say(armed === "build" && after[0] == null, tag("placements stay armed while Shift is held and end when it is let go"), `held ${armed}, after ${after}`);
       } else say(false, tag("a building button for the placement check"));
-    }
+    });
 
-    if (only.includes("bars")) {
-      await ev(`cmd({c:'dev',spawn:'rifleman',n:2,owner:1,x:window.TH?G.ents.get(TH).x+300:600,y:G.ents.get(TH).y+300}); return 1`); await b.wait(1200);
+    if (only.includes("bars")) await guard("bars", async () => {
+      await ev(`const h=U3need(TH,'the town hall'); window.UI3D_BEFORE=new Set(G.ents.keys()); cmd({c:'stop',ids:UI3D_MINE}); cmd({c:'dev',spawn:'rifleman',n:2,owner:1,x:h.x+300,y:h.y+300}); return 1`);
+      let foes = [];
+      for (let i = 0; i < 50 && foes.length < 2; i++) { await b.wait(200); foes = await ev(`return [...G.ents.values()].filter(e=>e.owner===1&&e.kind==='rifleman'&&!UI3D_BEFORE.has(e.id)).map(e=>e.id)`); }
+      await b.wait(300);
       const r = await ev(`setSel([]); G.hover=null; const mine=${mine}.find(e=>e.hp>=e.maxhp)||${mine}[0], en=[...G.ents.values()].find(e=>e.owner===1&&!e.isBld&&e.hp>=e.maxhp);
         const out={mode:BARS.mode, enemy:en?showBar(en):-1, mine:mine?showBar(mine):-1};
         BARS.mode='all'; out.allMine=showBar(mine); BARS.mode='sel'; out.selEnemy=showBar(en); BARS.mode='enemy'; return out`);
       say(r.mode === "enemy" && r.enemy === 1 && r.mine === 0 && r.allMine === 1 && r.selEnemy === 0, tag("health bars: enemies always by default, mine hidden when whole"), JSON.stringify(r));
+      // (the two enemies walk home at once: left by our base they fought our test Riflemen, and on some runs killed
+      // them, so the cargo case found none left at home and the run ended in a page error)
+      await ev(`const e=[...G.ents.values()].find(e=>e.owner===1&&e.isBld&&D.buildings[e.kind].townhall), h=U3need(TH,'the town hall');
+        cmd({c:'dev',as:1,cmd:{c:'move',ids:${JSON.stringify(foes)},x:e?e.x:G.w*T-h.x,y:e?e.y:G.h*T-h.y}}); return 1`);
       await ev(`localStorage.setItem('ba.hpbars','hurt'); return 1`);
       const mig = await ev(`const v=localStorage.getItem('ba.hpbars'); return v==='all'||v==='sel'?v:'enemy'`);
       say(mig === "enemy", tag("a stored old default migrates to the new one"));
       await ev(`localStorage.removeItem('ba.hpbars'); return 1`);
-    }
+    });
 
-    if (only.includes("panel")) {
+    if (only.includes("panel")) await guard("panel", async () => {
       // every building and unit kind selected in turn (a stand-in entity with the fullest queue, charges, cargo or cocoons
       // the kind can show, in the page's own renderPanel), then grids of 1, 12, 40 and 100: nothing past the panel's edge
       const out = await ev(`
@@ -171,8 +190,10 @@ async function run(size) {
         await b.wait(300);
         await b.shot(path.join(shots, `${size}_broodhollow.png`), { x: 0, y: Math.round(+size.split("x")[1] * 0.78), width: +size.split("x")[0], height: Math.round(+size.split("x")[1] * 0.22) });
       }
-    }
-    if (only.includes("cargo") && size === sizes[0]) {
+    });
+    // (UI3D_DEBUG=1: our test Riflemen's health and any enemy within 28 tiles of the town hall, before the last case)
+    if (process.env.UI3D_DEBUG) console.log("  [debug] " + JSON.stringify(await ev(`const h=G.ents.get(TH); return {mine:${mine}.map(e=>e.hp+'/'+e.maxhp), foes:[...G.ents.values()].filter(e=>e.owner!==G.me&&e.owner>=0&&!e.isBld&&!e.isRes&&h&&Math.hypot(e.x-h.x,e.y-h.y)<900).map(e=>e.kind+':'+e.owner+':'+Math.round(Math.hypot(e.x-h.x,e.y-h.y)/32)), tick:G.tick}`)));
+    if (only.includes("cargo") && size === sizes[0]) await guard("cargo", async () => {
       // Units aboard a transport (the owner: "units in transports hover under them and can be selected"): a
       // Transport Dirigible takes four Riflemen and an Engineer that were selected and in control groups; then every
       // selection path is tried on them (real mouse and keys where the page has them) and an order sent for them as
@@ -180,12 +201,23 @@ async function run(size) {
       const ship = FACTION_SHIP[await ev(`return G.faction`)];
       // (the units that board are exactly the ones spawned here, told apart by their ids: the Riflemen left at home by the
       // earlier cases sometimes stood within reach of the ship and were counted as boarding, so the case failed by chance)
-      const ids = await ev(`const h=G.ents.get(TH), F=G.faction==='court'; window.UI3D_BEFORE=new Set(G.ents.keys()); cmd({c:'dev',spawn:'${ship[0]}',n:1,x:h.x+330,y:h.y-40});
+      // (and the Rifleman that stays at home is spawned here too, before them, and found by its id: the case used one of
+      // the Riflemen the earlier cases had left, which some runs had lost)
+      await ev(`const h=U3need(TH,'the town hall'); window.UI3D_BEFORE=new Set(G.ents.keys()); cmd({c:'dev',spawn:'rifleman',n:1,x:h.x+90,y:h.y+110}); return 1`);
+      let home1 = [];
+      for (let i = 0; i < 50 && !home1.length; i++) { await b.wait(200); home1 = await ev(`return [...G.ents.values()].filter(e=>e.owner===G.me&&e.kind==='rifleman'&&!UI3D_BEFORE.has(e.id)).map(e=>e.id)`); }
+      const ids = await ev(`const h=U3need(TH,'the town hall'), F=G.faction==='court'; window.UI3D_BEFORE=new Set(G.ents.keys()); cmd({c:'dev',spawn:'${ship[0]}',n:1,x:h.x+330,y:h.y-40});
         cmd({c:'dev',spawn:'${ship[1]}',n:4,x:h.x+330,y:h.y+60}); cmd({c:'dev',spawn:F?'sprig':'engineer',n:1,x:h.x+380,y:h.y+60}); return 1`);
-      await b.wait(1500);
-      const got = await ev(`const fresh=(e)=>!window.UI3D_BEFORE.has(e.id)&&e.owner===G.me;
+      // (all six waited for: the ship, four of its kind of infantry and a worker)
+      const gotJs = `const fresh=(e)=>!window.UI3D_BEFORE.has(e.id)&&e.owner===G.me;
         const s=[...G.ents.values()].find(e=>fresh(e)&&e.kind==='${ship[0]}'), r=[...G.ents.values()].filter(e=>fresh(e)&&(e.kind==='${ship[1]}'||isWorker(e))).map(e=>e.id);
-        const out=${mine}.filter(e=>!r.includes(e.id)).map(e=>e.id); G.groups[7]=r.slice(); G.groups[8]=r.concat([out[0]]); setSel(r); return {s:s.id, r, out}`);
+        return {s:s?s.id:null, r, out:${JSON.stringify(home1)}}`;
+      let got = await ev(gotJs);
+      for (let i = 0; i < 50 && (got.s == null || got.r.length < 5); i++) { await b.wait(200); got = await ev(gotJs); }
+      await b.wait(500);
+      if (got.s == null) throw new Error("missing: the transport, never seen after its spawn");
+      if (!got.out.length) throw new Error("missing: the Rifleman left at home, never seen after its spawn");
+      await ev(`G.groups[7]=${JSON.stringify(got.r)}; G.groups[8]=${JSON.stringify(got.r.concat([got.out[0]]))}; setSel(${JSON.stringify(got.r)}); return 1`);
       const R = JSON.stringify(got.r), aboardSel = `${R}.filter(id=>G.sel.has(id)).length`;
       await ev(`cmd({c:'board',ids:${R},tid:${got.s}}); return 1`);
       let inside = 0;
@@ -193,13 +225,13 @@ async function run(size) {
       say(inside === got.r.length, tag(`cargo: all ${got.r.length} aboard`), `${inside}`);
       say(await ev(`return ${aboardSel}`) === 0, tag("cargo: dropped from the selection on boarding"), `left in selection ${await ev(`return ${aboardSel}`)}, card ${await ev(`return mySelected().map(e=>e.kind).join(',')`)}`);
       // an order for them (a selection kept from before boarding): the simulation must refuse it, and they stay inside
-      await ev(`cmd({c:'move',ids:${R}.concat([${got.s}]),x:G.ents.get(TH).x+520,y:G.ents.get(TH).y-200}); return 1`);
+      await ev(`cmd({c:'move',ids:${R}.concat([${got.s}]),x:U3need(TH,'the town hall').x+520,y:U3need(TH,'the town hall').y-200}); return 1`);
       await b.wait(2500);
       say(await ev(`return ${R}.every(id=>{const e=G.ents.get(id);return e&&(e.fl&16)})`), tag("cargo: an order for carried units leaves them inside"));
-      await ev(`centerOn(G.ents.get(${got.s}).x, G.ents.get(${got.s}).y); return 1`); await b.wait(600);
+      await ev(`centerOn(U3need(${got.s},'the transport').x, U3need(${got.s},'the transport').y); return 1`); await b.wait(600);
       if (shots) await b.shot(path.join(shots, `${size}_cargo_flight.png`));
       // where they would be drawn: the ship as drawn, and the ground under it (a carried unit's x, y are the ship's)
-      const pts = await ev(`const s=G.ents.get(${got.s}); return [V3B.mod.screenAt(s).slice(0,2), toScreen(s.x,s.y)]`);
+      const pts = await ev(`const s=U3need(${got.s},'the transport'); return [V3B.mod.screenAt(s).slice(0,2), toScreen(s.x,s.y)]`);
       const picked = async () => ev(`return ${aboardSel}`);
       let n = 0;
       for (const [x, y] of pts) { await b.click(x, y); await b.wait(250); n += await picked(); await b.move(x, y); await b.wait(300); n += await ev(`return G.hover&&${R}.includes(G.hover.id)?1:0`); }
@@ -208,8 +240,8 @@ async function run(size) {
       await b.drag(gx - 140, gy - 160, gx + 140, gy + 120); await b.wait(300);
       say(await picked() === 0, tag("cargo: drag box over the ship"), `${await picked()} ${await ev(`return [...G.sel].map(id=>G.ents.get(id)&&G.ents.get(id).kind).join(',')`)}`);
       // double-click and Q on one of the Riflemen left at home, with the ship on the screen too
-      await ev(`const u=G.ents.get(${got.out[0]}); centerOn((u.x+G.ents.get(${got.s}).x)/2,(u.y+G.ents.get(${got.s}).y)/2); return 1`); await b.wait(600);
-      const up = await ev(`return V3B.mod.screenAt(G.ents.get(${got.out[0]})).slice(0,2)`);
+      await ev(`const u=U3need(${got.out[0]},'the Rifleman left at home'); centerOn((u.x+U3need(${got.s},'the transport').x)/2,(u.y+U3need(${got.s},'the transport').y)/2); return 1`); await b.wait(600);
+      const up = await ev(`return V3B.mod.screenAt(U3need(${got.out[0]},'the Rifleman left at home')).slice(0,2)`);
       await b.click(up[0], up[1]); await b.click(up[0], up[1]); await b.wait(300); const dbl = await picked();
       await b.click(up[0], up[1]); await b.wait(200); await b.key("q"); await b.wait(300); const qk = await picked();
       await b.key("z"); await b.wait(300); const zk = await picked();
@@ -222,17 +254,17 @@ async function run(size) {
       const cam0 = await ev(`return [G.cam.x,G.cam.y]`);
       await b.key("7"); await b.wait(300); const g7 = await ev(`return G.sel.size`);
       await b.key("8"); await b.wait(150); await b.key("8"); await b.wait(400);
-      const g8 = await ev(`return {n:G.sel.size, home:G.sel.has(${got.out[0]}), c:(()=>{const u=G.ents.get(${got.out[0]}), p=V3B.mod.screenAt(u); return Math.round(Math.hypot(p[0]-innerWidth/2, p[1]-(innerHeight-hudPx())/2))})()}`);
+      const g8 = await ev(`return {n:G.sel.size, home:G.sel.has(${got.out[0]}), c:(()=>{const u=U3need(${got.out[0]},'the Rifleman left at home'), p=V3B.mod.screenAt(u); return Math.round(Math.hypot(p[0]-innerWidth/2, p[1]-(innerHeight-hudPx())/2))})()}`);
       const kept = await ev(`return G.groups[7].length===${got.r.length}&&G.groups[8].length===${got.r.length + 1}`);
       say(g7 === 0 && g8.n === 1 && g8.home && g8.c < 200 && kept, tag("cargo: control groups (kept; recall selects and centres on the unit outside only)"), JSON.stringify({ g7, g8, kept, cam0 }));
       // set down: the group selects them again
-      await ev(`cmd({c:'unload',ids:[${got.s}],x:G.ents.get(${got.s}).x,y:G.ents.get(${got.s}).y}); return 1`);
+      await ev(`cmd({c:'unload',ids:[${got.s}],x:U3need(${got.s},'the transport').x,y:U3need(${got.s},'the transport').y}); return 1`);
       let outN = 0;
       for (let i = 0; i < 60 && outN < got.r.length; i++) { await b.wait(500); outN = await ev(`return ${R}.filter(id=>{const e=G.ents.get(id);return e&&!(e.fl&16)}).length`); }
       await b.key("7"); await b.wait(300);
       say(outN === got.r.length && await ev(`return ${aboardSel}`) === got.r.length, tag("cargo: after unloading, group 7 selects them again"), `${outN} out, ${await ev(`return ${aboardSel}`)} selected`);
       if (shots) await b.shot(path.join(shots, `${size}_cargo_unloaded.png`));
-    }
+    });
     const errs = b.logs.filter((l) => /^\[(error|exception)\]/i.test(l) && !/model\]/.test(l));
     say(errs.length === 0, tag("no console errors"), errs.slice(0, 2).join(" | ").slice(0, 200));
   } finally { await b.close(); }

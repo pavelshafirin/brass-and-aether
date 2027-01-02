@@ -5,6 +5,7 @@
 // (land.js), its people and buildings the game's own models drawn by rigs.js, and a few things made here.
 import * as K from '../../view3d_demo/kit.js';
 import { builder } from './build.js';
+import { shownOf } from './fade.js';
 import { rigSource, unitScale, TEAM } from './cast.js';
 import { standIn } from '../../view3d/actors.js';
 import { SITE, COURT_GLADES, GLADE_SHROOMS } from './layout.js';
@@ -12,15 +13,16 @@ import * as GL from './models/glade.js';
 const THREE = K.THREE, M = K.M, TAU = Math.PI * 2;
 
 export function makeGlades(ctx) {
-  const { heightAt: H, rigs, data, glows } = ctx, B = builder(), group = new THREE.Group(), R = K.rng(311);
+  const { heightAt: H, rigs, data, glows } = ctx, B = builder(), group = new THREE.Group(), R = K.rng(311), loomG = new THREE.Group(), loomOn = [];
   group.name = 'glades';
   const mat = { stone: M.stone({ color: 0x8c9088 }), moss: M.moss({ color: 0x5a7a3a }), bark: M.bark({ rep: [1, 1] }), barkD: M.bark({ rep: [1, 1], color: 0x46362a }),
     straw: new THREE.MeshStandardMaterial({ color: 0xc8a860, roughness: 1, map: K.tex('mottle', 2, 2), bumpMap: K.tex('rough', 2, 2), bumpScale: 3 }),
     paintR: M.cloth(0x9a2a22), paintW: M.cloth(0xe8e0c8), cloth: M.cloth(0x8a2420), clothG: M.cloth(0x3e6a34),
     thread: new THREE.MeshStandardMaterial({ color: 0x223018, roughness: 0.6, emissive: 0xc8ffb0, emissiveIntensity: 0.25 }),
     // sap in the war-stone's carved lines and the lanternshrooms' caps: pale by day, glowing at night (update)
-    sap: K.lampMat(0x9dffb0, 0.15, 2.4), cap: K.lampMat(0xffd880, 0.3, 2.2), stem: new THREE.MeshStandardMaterial({ color: 0xd8d0b8, roughness: 0.8 }) };
-  mat.sap.color.set(0xd8e8c8); mat.sap.roughness = 0.6; mat.sap.metalness = 0; mat.cap.color.set(0x8a6a3a); mat.cap.roughness = 0.5; mat.cap.metalness = 0;
+    sap: K.lampMat(0x9dffb0, 0.15, 2.4), cap: K.lampMat(0xffd880, 0.06, 2.2), stem: new THREE.MeshStandardMaterial({ color: 0x76684e, roughness: 0.95 }),
+    capTop: new THREE.MeshStandardMaterial({ color: 0x7a5630, roughness: 0.8, map: K.tex('mottle', 2, 2), bumpMap: K.tex('rough', 2, 2), bumpScale: 3 }) };
+  mat.sap.color.set(0xd8e8c8); mat.sap.roughness = 0.6; mat.sap.metalness = 0; mat.cap.color.set(0x5e4e36); mat.cap.roughness = 0.9; mat.cap.metalness = 0;
   // a unit or building of the game, standing still or at a clip of its own; returns the instance
   const live = {};
   const put = (id, x, z, yaw, o = {}) => {
@@ -54,7 +56,7 @@ export function makeGlades(ctx) {
     const fx = Math.sin(face), fz = Math.cos(face), sx = Math.cos(face), sz = -Math.sin(face);   // forward (toward the camera) and across
     put('glade', W.x - fx * 3.2, W.z - fz * 3.2, face, { live: true });
     const tx = W.x + fx * 0.6, tz = W.z + fz * 0.6, ty = H(tx, tz);
-    prop('warstone', tx, tz, face, { lodPx: [400, 80] });
+    const stone = prop('warstone', tx, tz, face, { lodPx: [400, 80] });
     // the river and the ridge scratched on its top in light lines, and the armies as pebbles
     for (let i = 0; i < 8; i++) { const u = -0.8 + i * 0.22, w = Math.sin(i * 1.3) * 0.12; B.box(mat.sap, 0.2, 0.005, 0.018, { p: [tx + sx * u + fx * w, ty + 0.87, tz + sz * u + fz * w], r: [0, face + Math.PI / 2 + Math.cos(i) * 0.4, 0], s: [1, 1, 1] }); }
     for (let i = 0; i < 9; i++) { const a = (R() - 0.5) * 1.5, b = (R() - 0.5) * 0.9, red = i < 4; B.geo(red ? mat.paintR : mat.clothG, new THREE.SphereGeometry(0.045, 8, 6), { p: [tx + sx * a + fx * b * 0.5, ty + 0.88, tz + sz * a + fz * b * 0.5], s: [1, 0.6, 1] }); }
@@ -68,7 +70,7 @@ export function makeGlades(ctx) {
     const bx = W.x - sx * 2.6 - fx * 1.4, bz = W.z - sz * 2.6 - fz * 1.4;
     prop('warbanner', bx, bz, face);
     floor(W.x, W.z, 7.5, [W.x + fx * 7.6, W.z + fz * 7.6], [[W.x - fx * 3.2, W.z - fz * 3.2, 2.6], [bx, bz, 0.8], [tx, tz, 1.4], [W.x + fx * 3.2, W.z + fz * 3.2, 2.6]], 9);
-    glows.add(tx, ty + 1.3, tz, 0xffd890, 0.5, 1);
+    glows.tie(glows.add(tx, ty + 1.3, tz, 0xffd890, 0.5, 1), stone);
   }
 
   // ---- the Oracle's loom: a warp-weighted loom of two living ash posts (models/glade.js) in a hollow of the wood. The
@@ -76,11 +78,13 @@ export function makeGlades(ctx) {
   // glowing thread runs down to the stones that weight it, every other thread drawn forward to the heddle rod. The
   // Oracle stands at its side, turned from the work toward whoever has come; a stump with spindles beside her.
   { const L = SITE.loom, face = L.yaw, fx = Math.sin(face), fz = Math.cos(face), sx = Math.cos(face), sz = -Math.sin(face), y0 = H(L.x, L.z);
-    prop('loom', L.x, L.z, face, { lodPx: [500, 100] });
+    // (what is strung on the loom, its warp threads and the cloth on its beam, is a mesh of its own tied to the loom:
+    // where the Codex's line of sight leaves the loom out, they go with it and do not hang in the air, fade.js shownOf)
+    const loomR = prop('loom', L.x, L.z, face, { lodPx: [500, 100] }), BL = builder(); loomOn.push(loomR);
     const at = (u, y, v) => [L.x + sx * u + fx * v, y0 + y, L.z + sz * u + fz * v];
     for (let i = 0; i < 40; i++) { const u = -0.74 + i * 0.038, wu = -0.75 + Math.round((u + 0.75) / 0.15) * 0.15;
-      if (i % 2) { B.beam(mat.thread, at(u, 1.92, 0.0), at(u, 1.165, 0.2), 0.0025); B.beam(mat.thread, at(u, 1.165, 0.2), at(wu, 0.36, 0.0), 0.0025); }
-      else B.beam(mat.thread, at(u, 1.92, 0.0), at(wu, 0.36, 0.0), 0.0025); }
+      if (i % 2) { BL.beam(mat.thread, at(u, 1.92, 0.0), at(u, 1.165, 0.2), 0.0025); BL.beam(mat.thread, at(u, 1.165, 0.2), at(wu, 0.36, 0.0), 0.0025); }
+      else BL.beam(mat.thread, at(u, 1.92, 0.0), at(wu, 0.36, 0.0), 0.0025); }
     // the woven part under the beam: the Court's red with bands of moss green and gold and a row of leaf lozenges,
     // the weft still loose at its foot
     const wc = document.createElement('canvas'); wc.width = 256; wc.height = 96; const g2 = wc.getContext('2d');
@@ -92,15 +96,17 @@ export function makeGlades(ctx) {
     g2.globalAlpha = 1; g2.clearRect(0, 90, 256, 6); for (let x = 0; x < 256; x += 3) { g2.fillStyle = '#7a1e1a'; g2.fillRect(x, 88, 1, 3 + (x * 7 % 5)); }
     const wt = new THREE.CanvasTexture(wc); wt.colorSpace = THREE.SRGBColorSpace; wt.anisotropy = 4;
     const woven = new THREE.MeshStandardMaterial({ map: wt, roughness: 0.95, side: THREE.DoubleSide, alphaTest: 0.5 });
-    { const wm = new THREE.Mesh(new THREE.PlaneGeometry(1.55, 0.58), woven); wm.position.set(...at(0, 2.08, 0.0)); wm.rotation.y = face; wm.castShadow = wm.receiveShadow = true; group.add(wm); }   // (its own mesh: the builder lays its own UVs)
+    { const wm = new THREE.Mesh(new THREE.PlaneGeometry(1.55, 0.58), woven); wm.position.set(...at(0, 2.08, 0.0)); wm.rotation.y = face; wm.castShadow = wm.receiveShadow = true; loomG.add(wm); }
+    BL.build(loomG); group.add(loomG);   // (its own mesh: the builder lays its own UVs)
     const ox = L.x + fx * 1.05 + sx * 1.15, oz = L.z + fz * 1.05 + sz * 1.15, cam = [L.x + fx * 4.6 + sx * 0.9, L.z + fz * 4.6 + sz * 0.9];
     const yl = toward(ox, oz, L.x, L.z), yc = toward(ox, oz, cam[0], cam[1]);
     put('oracle', ox, oz, yl + Math.atan2(Math.sin(yc - yl), Math.cos(yc - yl)) * 0.62, { clip: 'cast_wisp', rate: 0.35 });
     const st = [L.x + fx * 0.5 - sx * 1.7, L.z + fz * 0.5 - sz * 1.7];
     B.geo(mat.bark, K.cyl(0.26, 0.3, 0.42, 12), { p: [st[0], H(st[0], st[1]) + 0.2, st[1]] });
     for (let i = 0; i < 3; i++) B.geo(i === 1 ? mat.clothG : mat.paintW, K.cyl(0.05, 0.05, 0.14, 10), { p: [st[0] + (i - 1) * 0.12, H(st[0], st[1]) + 0.48, st[1] + (i % 2) * 0.06] });
-    glows.add(L.x, y0 + 1.4, L.z, 0xc8ffb0, 0.6, 1); glows.add(ox, y0 + 1.5, oz, 0xd8ffc0, 0.3, 2);
-    for (let i = 0; i < 6; i++) { const a = i / 6 * TAU, r = 2.6 + R() * 0.8; glows.add(L.x + Math.cos(a) * r, y0 + 0.15, L.z + Math.sin(a) * r, 0x6affd0, 0.22, 1); }
+    glows.tie(glows.add(L.x, y0 + 1.4, L.z, 0xc8ffb0, 0.6, 1), loomR); glows.add(ox, y0 + 1.5, oz, 0xd8ffc0, 0.3, 2);
+    // (on the ground where each stands: at the loom's own height, one over the falling ground hung in the air)
+    for (let i = 0; i < 6; i++) { const a = i / 6 * TAU, r = 2.6 + R() * 0.8, x = L.x + Math.cos(a) * r, z = L.z + Math.sin(a) * r; glows.add(x, H(x, z) + 0.15, z, 0x6affd0, 0.22, 1); }
     floor(L.x, L.z, 4.6, cam, [[L.x, L.z, 1.6], [st[0], st[1], 0.7], [ox, oz, 0.8]], 6);
   }
 
@@ -130,11 +136,21 @@ export function makeGlades(ctx) {
 
   // ---- the night: lanternshrooms round each glade's rim (a cluster of three to five, their caps lit from within,
   // their light on the floor laid by main.js from the same places) and fireflies drifting over each clearing
+  // (each a fungus, not a toy: a stem swelling to a bulb at its foot, a tawny cap domed and then flaring to a thin rim,
+  // its edge wavering, and under it the gills, which are what glows at night; by day the gills are dun and the cap brown.
+  // The smooth cream half-spheres on cream posts read beside the Boar and round the Moonwell as toadstools from a toy box)
+  const lathe = (pts, seg, wob, seed) => { const g = new THREE.LatheGeometry(pts.map(([r, y]) => new THREE.Vector2(r, y)), seg), P = g.attributes.position;
+    for (let i = 0; i < P.count; i++) { const x = P.getX(i), z = P.getZ(i), a = Math.atan2(z, x), k = 1 + wob * (Math.sin(a * 3 + seed) * 0.6 + Math.sin(a * 7 + seed * 2.3) * 0.4); P.setX(i, x * k); P.setZ(i, z * k); }
+    g.computeVertexNormals(); return g; };
+  const STEM = [[0.001, 0], [0.05, 0.005], [0.052, 0.03], [0.036, 0.08], [0.029, 0.5], [0.025, 1]], TOP = [[0.142, -0.006], [0.14, 0.004], [0.125, 0.03], [0.095, 0.056], [0.05, 0.074], [0.001, 0.078]], GILL = [[0.02, -0.028], [0.05, -0.026], [0.1, -0.018], [0.141, -0.006]];   // (each from its foot up, so its outside faces out)
   for (const [x, z] of GLADE_SHROOMS) { const y = H(x, z), n = 3 + Math.floor(R() * 3);
-    for (let i = 0; i < n; i++) { const a = R() * TAU, r = i ? 0.12 + R() * 0.25 : 0, mx = x + Math.cos(a) * r, mz = z + Math.sin(a) * r, my = H(mx, mz), s = i ? 0.45 + R() * 0.4 : 1, h = 0.32 * s;
-      B.geo(mat.stem, K.cyl(0.03 * s, 0.045 * s, h, 7), { p: [mx, my + h / 2, mz], r: [(R() - 0.5) * 0.25, 0, (R() - 0.5) * 0.25] });
-      B.geo(mat.cap, new THREE.SphereGeometry(0.13 * s, 12, 6, 0, TAU, 0, Math.PI / 2).scale(1, 0.7, 1), { p: [mx, my + h, mz] }); }
-    glows.add(x, y + 0.4, z, 0xffd890, 0.55, 1); }
+    for (let i = 0; i < n; i++) { const a = R() * TAU, r = i ? 0.12 + R() * 0.25 : 0, mx = x + Math.cos(a) * r, mz = z + Math.sin(a) * r, my = H(mx, mz), s = i ? 0.45 + R() * 0.4 : 1, h = 0.32 * s, sd = R() * 6;
+      const lx = (R() - 0.5) * 0.25, lz = (R() - 0.5) * 0.25, tip = new THREE.Vector3(0, h, 0).applyEuler(new THREE.Euler(lx, 0, lz));
+      B.geo(mat.stem, lathe(STEM.map(([rr, yy]) => [rr * s * 0.75, yy < 0.1 ? yy * s : yy * h]), 8, 0.06, sd), { p: [mx, my - 0.01, mz], r: [lx, 0, lz] });
+      const cp = [mx + tip.x, my + tip.y - 0.01, mz + tip.z], cr = [lx * 0.6 + (R() - 0.5) * 0.2, R() * TAU, lz * 0.6 + (R() - 0.5) * 0.2];
+      B.geo(mat.capTop, lathe(TOP, 14, 0.05, sd), { p: cp, r: cr, s: [s, s * (0.8 + R() * 0.4), s] });
+      B.geo(mat.cap, lathe(GILL, 14, 0.05, sd), { p: cp, r: cr, s: [s, s, s] }); }
+    glows.stand(glows.add(x, y + 0.28, z, 0xffd890, 0.45, 1)); }
   for (const [gx, gz, gr] of COURT_GLADES) for (let i = 0; i < 14; i++) { const a = R() * TAU, r = gr * (0.3 + R() * 0.7), x = gx + Math.cos(a) * r, z = gz + Math.sin(a) * r;
     glows.add(x, H(x, z) + 0.5 + R() * 1.6, z, 0xd8ff90, 0.14 + R() * 0.08, 2); }
 
@@ -143,5 +159,5 @@ export function makeGlades(ctx) {
   // (the glades' own small things only when the camera is in the wood near them: from the home views they are specks)
   const gc = COURT_GLADES.concat([[SITE.moonwell.x, SITE.moonwell.z, 5.2]]);
   const near = (p) => { group.visible = gc.some(([x, z, r]) => Math.hypot(p.x - x, p.z - z) < 20 + r); };
-  return { group, live, near, update(t, L) { mat.sap.userData.set(L.night); mat.cap.userData.set(L.night); mat.thread.emissiveIntensity = 0.25 + L.night * 0.9; } };
+  return { group, live, near, update(t, L) { loomG.visible = loomOn.every((o) => shownOf(o) > 0.5); mat.sap.userData.set(L.night); mat.cap.userData.set(L.night); mat.thread.emissiveIntensity = 0.25 + L.night * 0.9; } };
 }

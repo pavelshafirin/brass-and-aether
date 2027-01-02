@@ -4,15 +4,21 @@
 import * as K from '../../view3d_demo/kit.js';
 import { builder } from './build.js';
 import { SITE, COURT_WAY, treeLineX, riverX, riverW, smoothPath, inStage } from './layout.js';
+import { palisadeX } from './plan.js';
 const THREE = K.THREE, M = K.M, TAU = Math.PI * 2;
 
 export function makeCourt(ctx) {
   const { heightAt, glows, lamps, mask, PATHS, trees, low } = ctx, B = builder(), group = new THREE.Group(), R = K.rng(61);
   const mat = { stone: M.stone({ color: 0x8a8e88 }), moss: M.moss({ color: 0x4e6e3a }), bark: M.bark({ rep: [1, 1] }), barkD: M.bark({ rep: [1, 1], color: 0x3a2c20 }), bone: M.bone(),
     rock: new THREE.MeshStandardMaterial({ color: 0x7a7e78, roughness: 0.95, map: K.tex('mottle', 2, 2), bumpMap: K.tex('rough', 2, 2), bumpScale: 4 }),
-    cap: new THREE.MeshStandardMaterial({ color: 0x1c2a28, roughness: 0.6, emissive: 0x6affd0, emissiveIntensity: 0.6 }), stem: new THREE.MeshStandardMaterial({ color: 0xc8d0c0, roughness: 0.8 }),
+    // (a wood fungus's colours: a tawny cap, a dun stem gone earthy at its foot. The grey cap with a satin sheen and the pale
+    // stem read close to a kind as pale blue-white pins in the litter, the sky caught on every cap)
+    cap: new THREE.MeshStandardMaterial({ color: 0x3e2c1a, roughness: 0.92, emissive: 0x6affd0, emissiveIntensity: 0.6 }), stem: new THREE.MeshStandardMaterial({ color: 0x5e5240, roughness: 0.95 }),
   };
-  mat.cap.userData.r = [0.25, 2.2];
+  // (by day a dull grey-green cap, as the fungus is: lit from within in full daylight, the rings at the old trees' feet
+  // were rows of bright cyan pins across the ground behind the Thornspear and the Veilblade in the Codex; they glow as
+  // the light fails)
+  mat.cap.userData.r = [0.015, 2.2];
   // a stone carved and weathered: a rounded slab with its corners knocked off by noise
   const slab = (w, h, d, seed) => { const g = K.box(w, h, d, Math.min(w, d) * 0.3, 3), p = g.attributes.position, n = K.noise2(seed, 4);
     for (let k = 0; k < p.count; k++) { const x = p.getX(k), y = p.getY(k), z = p.getZ(k), f = 0.84 + n(x * 5 + 3, y * 3 + z * 5) * 0.32, top = (y / h + 0.5); p.setXYZ(k, x * f * (1 - top * 0.25), y, z * f * (1 - top * 0.15)); }
@@ -63,24 +69,30 @@ export function makeCourt(ctx) {
 
   // ---- fey lanterns on grown crooks along the path to the Grove, and at the forest edge facing the river
   // (none by the Online page's lens, where one would be a lamp the size of the well)
-  const lantern = (x, z, h = 1.7) => { if (Math.hypot(x - SITE.moonwell.x + 5.2, z - SITE.moonwell.z - 4.6) < 4) return; const y = heightAt(x, z), bend = R() * TAU;
+  const lantern = (x, z, h = 1.7, toward = null) => { if (Math.hypot(x - SITE.moonwell.x + 5.2, z - SITE.moonwell.z - 4.6) < 4) return; const y = heightAt(x, z), bend = toward == null ? R() * TAU : toward + (R() - 0.5) * 1.2;
     const pts = [[0, 0], [0.02, h * 0.5], [0.08, h * 0.85], [0.3, h], [0.48, h * 0.94]].map(([u, v]) => new THREE.Vector3(x + Math.cos(bend) * u, y + v, z + Math.sin(bend) * u));
     B.geo(mat.bark, new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts), 10, 0.035, 5), { uv: 3 });
     const lx = x + Math.cos(bend) * 0.48, lz = z + Math.sin(bend) * 0.48, ly = y + h * 0.94 - 0.28;
     B.beam(mat.barkD, [lx, ly + 0.28, lz], [lx, ly + 0.1, lz], 0.01, { round: true });
-    B.geo(lamps.fey, new THREE.SphereGeometry(0.075, 10, 8), { p: [lx, ly, lz], s: [1, 1.3, 1] });
-    for (let k = 0; k < 5; k++) { const a = k / 5 * TAU; B.beam(mat.barkD, [lx, ly + 0.11, lz], [lx + Math.cos(a) * 0.09, ly, lz + Math.sin(a) * 0.09], 0.006, { round: true }); }
-    glows.add(lx, ly, lz, 0xb0ffd0, 1.4, 1);
+    // (a light in a cage of grown withies, top to foot: the bare glowing ball with five hairline ribs over its crown read,
+    // seen close from the Codex by day, as a flat green disc hung in the air: an unshaded lit ball has no form. Now a
+    // small bud of light inside an open cage, the cage's ribs dark against it)
+    B.geo(lamps.fey, new THREE.SphereGeometry(0.036, 10, 8), { p: [lx, ly, lz], s: [1, 1.3, 1] });
+    for (let k = 0; k < 6; k++) { const a = k / 6 * TAU + 0.3, ex = lx + Math.cos(a) * 0.085, ez = lz + Math.sin(a) * 0.085;
+      B.beam(mat.barkD, [lx, ly + 0.12, lz], [ex, ly + 0.01, ez], 0.011, { round: true }); B.beam(mat.barkD, [ex, ly + 0.01, ez], [lx + Math.cos(a) * 0.02, ly - 0.11, lz + Math.sin(a) * 0.02], 0.009, { round: true }); }
+    glows.stand(glows.add(lx, ly, lz, 0xb0ffd0, 0.9, 4));
   };
   const pv = PATHS.pathV;
   // (none by the Online page's lens: SITE.onlineEye)
   for (let i = 4; i < pv.length; i += 9) { const p = pv[i], sd = (i / 9) % 2 ? 1 : -1, x = p.x + p.dz * sd * 1.3, z = p.z - p.dx * sd * 1.3; if (Math.hypot(x - mw.x + 5.2, z - mw.z - 4.6) > 3.5) lantern(x, z); }
-  for (let z = -40; z < 40; z += 9 + R() * 6) { const x = treeLineX(z) - 0.5 + R(); if (mask.at(x, z)[0] < 0.1 && !inStage(x, z, 0.5)) lantern(x, z, 1.5 + R() * 0.6); }
+  // (the edge's stand on the bank in front of the grown palisade, their crooks reaching out over the river side: set
+  // into the briar, as they were, the thorn hid the crook and the lamp hung over the wall from nothing, owner's note 195)
+  for (let z = -40; z < 40; z += 9 + R() * 6) { const x = palisadeX(z) - 0.75 - R() * 0.3; if (mask.at(x, z)[0] < 0.1 && !inStage(x, z, 0.5)) lantern(x, z, 1.5 + R() * 0.6, Math.PI); }
   // ---- waystones where the Court's paths meet open ground
   for (const [x, z] of [[17.2, 13.5], [16, -21], [18.5, 30]]) { const y = heightAt(x, z), a = R() * TAU;
     B.geo(mat.stone, slab(0.4, 1.3, 0.28, 120 + x | 0), { p: [x, y + 0.55, z], r: [0, a, (R() - 0.5) * 0.12] });
     B.box(lamps.fey, 0.03, 0.7, 0.02, { p: [x + Math.sin(a) * 0.12, y + 0.7, z + Math.cos(a) * 0.12], r: [0, a, 0] });
-    glows.add(x + Math.sin(a) * 0.2, y + 0.75, z + Math.cos(a) * 0.2, 0x9dffc8, 0.8, 1); }
+    glows.stand(glows.add(x + Math.sin(a) * 0.2, y + 0.75, z + Math.cos(a) * 0.2, 0x9dffc8, 0.8, 1)); }
   // ---- the way from the Moonwell to the Grove: flat stepping stones sunk in the moss, a stride apart and set a little
   // either side of the line as feet would want them, mossed at their edges; old roots arching across and along it, worn
   // smooth on top where they are stepped over
@@ -94,10 +106,15 @@ export function makeCourt(ctx) {
     const G = SITE.grove;
     for (let i = 0; i < 7; i++) {
       const p = way[Math.min(way.length - 1, Math.floor((0.62 + i * 0.05) * way.length))], ax = G.x + (R3() - 0.5) * 1.5, az = G.z + 1.5 + (R3() - 0.5) * 2, bx = p.x + (R3() - 0.5) * 2.5, bz = p.z + (R3() - 0.5) * 1.5;
-      const pts = []; for (let k = 0; k <= 8; k++) { const u = k / 8, x = ax + (bx - ax) * u + Math.sin(u * 7 + i) * 0.25, z = az + (bz - az) * u; pts.push(new THREE.Vector3(x, heightAt(x, z) + 0.02 + Math.max(0, Math.sin(u * 9 + i * 2)) * 0.05, z)); }
-      const tube = new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts), 24, 1, 7), pa = tube.attributes.position, c = new THREE.CatmullRomCurve3(pts);
+      // (winding across the line from the Grove and diving under the moss and out again: nine points on a gentle wave,
+      // all standing a little proud, made seven roots seen from the Grove's Codex view at dusk into a run of straight
+      // parallel pipes, a railway on the moss)
+      const L0 = Math.hypot(bx - ax, bz - az) || 1, nx = -(bz - az) / L0, nz = (bx - ax) / L0, pts = [];
+      for (let k = 0; k <= 16; k++) { const u = k / 16, w = (Math.sin(u * 5.3 + i * 1.7) * 0.4 + Math.sin(u * 13 + i * 2.9) * 0.12) * Math.min(1, u * 4), x = ax + (bx - ax) * u + nx * w, z = az + (bz - az) * u + nz * w;
+        pts.push(new THREE.Vector3(x, heightAt(x, z) - 0.03 + Math.sin(u * 8.5 + i * 2) * 0.07 * (1 - u * 0.5), z)); }
+      const tube = new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts), 40, 1, 7), pa = tube.attributes.position, c = new THREE.CatmullRomCurve3(pts);
       // (taper: each ring pulled toward its point on the curve by how far along it is)
-      for (let k = 0; k < pa.count; k++) { const seg = Math.floor(k / 8), u = Math.min(1, seg / 24), q = c.getPointAt(u), r = 0.16 * (1 - u * 0.8); pa.setXYZ(k, q.x + (pa.getX(k) - q.x) * r, q.y + (pa.getY(k) - q.y) * r * 0.75 - r * 0.35, q.z + (pa.getZ(k) - q.z) * r); }
+      for (let k = 0; k < pa.count; k++) { const seg = Math.floor(k / 8), u = Math.min(1, seg / 40), q = c.getPointAt(u), r = 0.16 * (1 - u * 0.8) * (0.85 + 0.15 * Math.sin(u * 17 + i)); pa.setXYZ(k, q.x + (pa.getX(k) - q.x) * r, q.y + (pa.getY(k) - q.y) * r * 0.75 - r * 0.35, q.z + (pa.getZ(k) - q.z) * r); }
       tube.computeVertexNormals();
       B.geo(i % 3 ? mat.bark : mat.barkD, tube, { uv: 3 });
     }
@@ -109,12 +126,19 @@ export function makeCourt(ctx) {
     for (let i = 0; i < 7; i++) { const a = R() * TAU, r = 1.2 + R() * 2.4, x = w.x + Math.cos(a) * r, z = w.z + Math.sin(a) * r, s = 0.4 + R() * 0.7;
       B.geo(i % 2 ? mat.rock : mat.moss, new THREE.IcosahedronGeometry(1, 2), { p: [x, heightAt(x, z) + s * 0.2, z], s: [s * 1.3, s * 0.7, s], r: [0, R() * 6, 0] }); } }
 
-  // ---- glowing mushrooms at the feet of the old trees nearest the edge, and round the Grove
-  const caps = [], stems = [];
-  const ring = (x, z, n, r0) => { for (let k = 0; k < n; k++) { const a = k / n * TAU + R() * 0.5, r = r0 * (0.8 + R() * 0.4), mx = x + Math.cos(a) * r, mz = z + Math.sin(a) * r, my = heightAt(mx, mz), s = 0.6 + R() * 0.8;
-    stems.push({ p: [mx, my + 0.05 * s, mz], s: [s, s, s] }); caps.push({ p: [mx, my + 0.1 * s, mz], s: [s, s * 0.55, s], r: [(R() - 0.5) * 0.3, 0, (R() - 0.5) * 0.3] }); if (k % 3 === 0) glows.add(mx, my + 0.15, mz, 0x6affd0, 0.35, 1); } };
+  // ---- glowing mushrooms at the feet of the old trees nearest the edge, and round the Grove (their halo low and no
+  // wider than the cluster: a larger one, seen close from the Codex across a dark bank, was a pale ball in the air; and
+  // a ring's light goes with its tree where the Codex leaves the tree out, fade.js shownOf)
+  const caps = [], stems = [], RM = K.rng(67);
+  const ring = (x, z, n, r0, tree = null) => { for (let k = 0; k < n; k++) { const a = k / n * TAU + R() * 0.5, r = r0 * (0.8 + R() * 0.4), mx = x + Math.cos(a) * r, mz = z + Math.sin(a) * r, my = heightAt(mx, mz), s = 0.6 + R() * 0.8;
+    stems.push({ p: [mx, my + 0.05 * s, mz], s: [s, s, s] }); caps.push({ p: [mx, my + 0.1 * s, mz], s: [s, s * 0.55, s], r: [(R() - 0.5) * 0.3, 0, (R() - 0.5) * 0.3] }); if (k % 3 === 0) glows.tie(glows.add(mx, my + 0.1, mz, 0x6affd0, 0.2, 1), tree);
+    // (and round each a few smaller ones of the same flush, leaning out from it: one to a spot, evenly spaced round the
+    // tree, they read from the Codex as pins stuck in the ground, not fungus. A hash of their own, so the rest is as it was.)
+    const m = 1 + Math.floor(RM() * 3);   // (caps of fewer facets than before, so the ring costs what it did)
+    for (let j = 0; j < m; j++) { const b = RM() * TAU, d = 0.05 + RM() * 0.07, cx = mx + Math.cos(b) * d, cz = mz + Math.sin(b) * d, cy = heightAt(cx, cz), q = s * (0.35 + RM() * 0.45), lx = Math.sin(b) * 0.35, lz = -Math.cos(b) * 0.35;
+      stems.push({ p: [cx, cy + 0.05 * q, cz], s: [q, q, q], r: [lx, 0, lz] }); caps.push({ p: [cx + Math.cos(b) * 0.035 * q, cy + 0.095 * q, cz + Math.sin(b) * 0.035 * q], s: [q, q * 0.55, q], r: [lx, 0, lz] }); } } };
   let nr = 0;
-  for (const [, x, z, s] of trees.place) { if (nr > (low ? 20 : 60)) break; if (x < treeLineX(z) + 12 && z > -60 && z < 50 && R() < 0.35) { ring(x, z, 6 + (R() * 6 | 0), 0.7 * s); nr++; } }
+  for (const [ti, [, x, z, s]] of trees.place.entries()) { if (nr > (low ? 20 : 60)) break; if (x < treeLineX(z) + 12 && z > -60 && z < 50 && R() < 0.35) { ring(x, z, 6 + (R() * 6 | 0), 0.7 * s, trees.trees[ti]); nr++; } }
   ring(SITE.grove.x - 3.5, SITE.grove.z + 3, 9, 1.0); ring(SITE.grove.x - 4, SITE.grove.z - 4, 7, 0.8);
   // ---- the Court's lit hollows: its people live in the old trees, and at night a lamp burns at a door in the roots or
   // hangs from a low bough, honey-gold as the Heart Grove's windows, so that the wood is lived in after dark as the town
@@ -124,13 +148,14 @@ export function makeCourt(ctx) {
   const hollows = [];
   { const ok = ([, x, z, s]) => x > treeLineX(z) + 3 && z > -78 && z < 56 && s > 0.85 && !inStage(x, z, 1.5);
     const n = trees.place.filter(ok).length, want = low ? 22 : 46, RH = K.rng(83);
-    for (const t of trees.place) { if (!ok(t) || RH() > want / Math.max(n, 1)) continue; const [, x, z, s] = t, g = heightAt(x, z);
+    for (const [ti, t] of trees.place.entries()) { if (!ok(t) || RH() > want / Math.max(n, 1)) continue; const [, x, z, s] = t, g = heightAt(x, z);
       const dl = Math.hypot(3 - x, 64 - z), dx = (3 - x) / dl, dz = (64 - z) / dl, side = (RH() - 0.5) * 0.8, hung = RH() < 0.35;
       const r = hung ? 1.1 + RH() * 0.9 : 0.42 * s + 0.15, h = hung ? 2.6 + RH() * 1.8 : 0.45 + RH() * 0.5, lx = x + (dx - dz * side) * r, lz = z + (dz + dx * side) * r;
-      glows.add(lx, g + h, lz, hung ? 0xffd49a : 0xffb262, hung ? 1.0 : 0.9, 0);
+      // (tied to its tree: where the Codex leaves the tree out, its lamp goes with it, fade.js shownOf)
+      glows.tie(glows.add(lx, g + h, lz, hung ? 0xffd49a : 0xffb262, hung ? 1.0 : 0.9, 0), trees.trees[ti]);
       if (!hung) hollows.push([lx, heightAt(lx, lz) + 0.05, lz, 1.5, 1.0, 0.62, 0.3, 0.55]); } }
   K.scatter(new THREE.CylinderGeometry(0.012, 0.018, 0.1, 5), mat.stem, stems, group).castShadow = false;
-  K.scatter(new THREE.SphereGeometry(0.045, 8, 5, 0, TAU, 0, Math.PI / 2), mat.cap, caps, group).castShadow = false;
+  K.scatter(new THREE.SphereGeometry(0.045, 7, 3, 0, TAU, 0, Math.PI / 2), mat.cap, caps, group).castShadow = false;
 
   // ---- the Bloom's lights in the grass: tiny glowing buds wherever the Bloom has spread, a few of them haloed
   const buds = [];
@@ -148,12 +173,19 @@ export function makeCourt(ctx) {
   group.name = 'court'; ctx.scene.add(group);
   const WP = wellLight.position.clone(), WC = wellLight.color.clone(), cWood = new THREE.Color(0xc8f0d0), cTown = new THREE.Color(0xffc488);
   // p, t: the camera and what it looks at; town: on the Concord's side of the river
+  // (out while the Codex shows a kind (codexstage.js sets ctx.codexAt; update, below): the Codex lights its kind with a
+  // key and a rim of its own, set as shares of the moon, and this lamp hung three tiles over the kind lit a round of the
+  // ground about it at several times the moon, warm: after dark every kind stood in a disc of day-bright lawn or pale
+  // setts with the night beyond its edge, the lawn under the Mite brightest. Its intensity only: no light is added or
+  // taken away, so nothing is compiled)
   const stopLight = (p, t, town) => { const d = p.distanceTo(t);
     if (d > 32) { wellLight.position.copy(WP); wellLight.color.copy(WC); wellLight.distance = 11; wellLight.userData.k = 1; return; }
     // (over the subject, a little toward the camera and to its left, so faces and fronts are lit and the shapes model)
     const dx = p.x - t.x, dz = p.z - t.z, L = Math.hypot(dx, dz) || 1;
     wellLight.position.set(t.x + (dx * 0.45 - dz * 0.3) / L * Math.min(d, 6) * 0.6, t.y + 3.2, t.z + (dz * 0.45 + dx * 0.3) / L * Math.min(d, 6) * 0.6);
     wellLight.color.copy(town ? cTown : cWood); wellLight.distance = 14; wellLight.userData.k = town ? 1.25 : 2.0; };
-  return { group, stopLight, hollows, update(t, L) { PU.uTime.value = t; PU.uNight.value = L.night; PU.uSky.value.copy(L.zenE).lerp(L.horE, 0.3); PU.uHor.value.copy(L.ground).multiplyScalar(0.35); wellLight.intensity = Math.max(0, L.night - 0.3) * 9 * (wellLight.userData.k ?? 1);
-    for (const m of [mat.cap]) m.emissiveIntensity = K.lerp(m.userData.r[0], m.userData.r[1], L.night) * (0.5 + L.glow * 0.6); } };
+  return { group, stopLight, hollows, update(t, L) { PU.uTime.value = t; PU.uNight.value = L.night; PU.uSky.value.copy(L.zenE).lerp(L.horE, 0.3); PU.uHor.value.copy(L.ground).multiplyScalar(0.35); wellLight.intensity = Math.max(0, L.night - 0.3) * 9 * (wellLight.userData.k ?? 1) * (ctx.codexAt ? 0 : 1);
+    // (the caps kindle only as the light goes: by the Court's day, its own night a little over nothing, a straight lerp left
+    // them a faint cyan in full daylight, pale pins in the litter round the Boar and the Thornspear)
+    for (const m of [mat.cap]) m.emissiveIntensity = K.lerp(m.userData.r[0], m.userData.r[1], THREE.MathUtils.smoothstep(L.night, 0.25, 0.9)) * (0.5 + L.glow * 0.6); } };
 }

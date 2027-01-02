@@ -73,7 +73,7 @@ export function makeValley(ctx) {
   B.geo(mapMat, new THREE.PlaneGeometry(1.3, 0.8), { p: [0, 0.427, 0.2], r: [-Math.PI / 2, 0, 0], m: post, keepUV: true });
   for (const [px, pz, c] of [[-0.3, 0.1, 0xb83a28], [-0.2, 0.3, 0xb83a28], [0.35, 0.0, 0x3f9d4b], [0.25, 0.32, 0x3f9d4b], [0.05, 0.15, 0xd8b050]]) B.cyl(M.paint(c, { rough: 0.5 }), 0.025, 0.03, 0.05, 8, { p: [px, 0.45, 0.2 + pz], m: post });
   B.cyl(mat.dark, 0.06, 0.07, 0.03, 10, { p: [0.55, 0.44, 0.45], m: post }); B.cyl(lamps.gas, 0.045, 0.045, 0.1, 10, { p: [0.55, 0.5, 0.45], m: post }); B.cyl(mat.dark, 0.015, 0.05, 0.05, 8, { p: [0.55, 0.57, 0.45], m: post });
-  const lampP = new THREE.Vector3(0.55, 0.52, 0.45).applyMatrix4(post); glows.add(lampP.x, lampP.y, lampP.z, 0xffc070, 0.9, 3);
+  const lampP = new THREE.Vector3(0.55, 0.52, 0.45).applyMatrix4(post); glows.stand(glows.add(lampP.x, lampP.y, lampP.z, 0xffc070, 0.9, 3));
   // the telescope: brass tube on a wooden tripod, aimed at the far end of the valley
   const tp = new THREE.Vector3(-1.1, 0, -0.5).applyMatrix4(post);
   for (let i = 0; i < 3; i++) { const a = i / 3 * TAU + 0.4; B.beam(mat.woodD, [tp.x + Math.cos(a) * 0.32, ky, tp.z + Math.sin(a) * 0.32], [tp.x, ky + 0.62, tp.z], 0.035); }

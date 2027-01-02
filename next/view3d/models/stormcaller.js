@@ -67,14 +67,29 @@ export function build(K, { lod, options = {} }) {
   // ground), the sides and fronts below the hips on the skirt bones over his thighs, the cloth over the arms with them.
   const storm = HM.wool(0x26292e), lining = SC.wornDye(K, { shade: 0.5 });
   const body = storm, ty = 0.17, te = 0.955, th = 0.94;
-  const zones = lod === 2 ? [{ u0: -1, u1: 1, t0: 0, t1: ty, mat: team }, { u0: -1, u1: 1, t0: ty, t1: 1, mat: body }]
-    : [{ u0: -1, u1: 1, t0: 0, t1: ty, mat: team }, { u0: -1, u1: -te, t0: ty, t1: 1, mat: team }, { u0: te, u1: 1, t0: ty, t1: 1, mat: team },
-      ...(lod === 0 ? [{ u0: -te, u1: te, t0: ty, t1: th, mat: body }, { u0: -te, u1: te, t0: th, t1: 1, mat: team }] : [{ u0: -te, u1: te, t0: ty, t1: 1, mat: body }])];
+  // ([storm3] from behind and above, the game's view, the yoke was a straight band across the shoulders with square
+  // corners. Its lower edge now follows the shoulders: level under the shoulder caps, it turns without a corner behind
+  // them and curves down to a soft point between the shoulder blades, where the hood lies (below); in front it keeps to
+  // the top of the chest and meets the bands down the front edges. u is 0 down the middle of the back, 1 at the fronts.
+  // (Its line under the caps is kept where it was: drawn higher there, the rows over the shoulders moved and the cloth
+  // went into the body more at rest, dev/cloth3d.mjs)
+  // (and the mantle's hood, lying down flat on his back from the collar to a soft point below the yoke's, in a deeper
+  // dye than the lining so it reads on the yoke from above: the one thing on the back, and what the yoke's curve follows;
+  // the back's deep folds begin under the two, court_hunt.js foldFrom)
+  const ySh = 0.17, yTip = 0.3, yk = (u) => { const x = Math.abs(u);
+    if (x >= 0.45) return ySh + (ty - ySh) * ((k) => k * k * (3 - 2 * k))(Math.min(1, (x - 0.45) / 0.3));
+    const q = Math.hypot(x / 0.45, 0.12) - 0.12; return ySh + (yTip - ySh) * Math.max(0, 1 - q) ** 1.6; };
+  const zones = lod === 2 ? [{ u0: -1, u1: 1, t0: 0, t1: ty, t1f: yk, mat: team }, { u0: -1, u1: 1, t0: ty, t0f: yk, t1: 1, mat: body }]
+    : [{ u0: -1, u1: 1, t0: 0, t1: ty, t1f: yk, mat: team }, { u0: -1, u1: -te, t0: ty, t1: 1, mat: team }, { u0: te, u1: 1, t0: ty, t1: 1, mat: team },
+      ...(lod === 0 ? [{ u0: -te, u1: te, t0: ty, t0f: yk, t1: th, mat: body }, { u0: -te, u1: te, t0: th, t1: 1, mat: team }] : [{ u0: -te, u1: te, t0: ty, t0f: yk, t1: 1, mat: body }])];
+  // ([storm2] yoke: the cloth over each shoulder and on the upper arm rides the rig's shoulder bone for the mantle,
+  // humanoid.js shoulderCloak, lifted by the arm that pushes into it, so his arms raised for the storm take the yoke up
+  // with them instead of coming through it)
   if (options.cape !== 'none') C.hunterCape(F, { len: 0.66, span: 180, vee: 0, open: (t) => 0.03 + 0.25 * Math.min(1, Math.max(0, (t - 0.07) / 0.35)) ** 1.2,
     off: 0.006, hug: 0.012, armOut: 0.065, hang: 0.1, spread: 0.28, frontOut: 0.09, drop: 0.1, rag: 0.012, cleanFront: true, curve: 0.16, folds: 9, foldAmp: 0.024,
     colsL: [33, 12, 8], rows: [[0, 0.05, 0.12, 0.2, 0.3, 0.42, 0.55, 0.69, 0.84, 1], [0, ty, 0.5, 1]], hemRoll: false,
-    fronts: [0.9, 2.5], frontTop: 0.1, armFollow: 0.6, armFall: 0.12, armBack: 0.35, trunk: 1,
-    zones, lining, seed: 17 });
+    fronts: [0.9, 2.5], frontTop: 0.1, armFollow: 0.6, armFall: 0.12, armBack: 0.35, trunk: 1, yoke: { r0: 0.022, r1: 0.113, down: 0.126, dz: 1.24 },
+    zones, lining, seed: 17, foldFrom: (u) => Math.max(yk(u) * 0.8, 0.36 * (1 - Math.abs(u) / 0.25)), hood: { t1: 0.38, w: 0.145, cols: [11, 3], rows: [10, 2], mat: SC.wornDye(K, { shade: 0.3 }) } });
   // his long dark hair falling behind to the shoulders, bound with the band the antlers spring from
   SC.hairFall(K, FG, lod, DR);
   SC.headBand(K, FG, lod);
@@ -108,7 +123,8 @@ export function build(K, { lod, options = {} }) {
     const M = C.mats(K), s = PS * 1.65, z = 0.43 * PS + 0.012;
     K.mesh(new K.THREE.OctahedronGeometry(0.02 * s, 0), M.crystal(0xa898ff), { bone: 'prop_R', pos: [0, 0.006 * s, z], scale: [0.7, 0.7, 1.5], label: 'focus' });
     const B = new C.Batch(K), WM = W.warMats(K);
-    if (lod < 2) for (let i = 0; i < 4; i++) { const a = i / 4 * Math.PI * 2 + 0.4, r = 0.026 * s; B.add(C.sweep(K, [[0, 0, z - 0.04 * s], [Math.cos(a) * r, Math.sin(a) * r, z - 0.01 * s], [Math.cos(a) * r * 0.9, Math.sin(a) * r * 0.9, z + 0.03 * s], [0, 0, z + 0.055 * s]], 0.0028 * s, { seg: 3, steps: lod ? 2 : 3, cap: false }), WM.horn(), { color: 0x1e1a18 }); }
+    // ([storm3] three bars at LOD 1, four close up: the hood on his back took the game camera's level to its budget)
+    if (lod < 2) for (let i = 0, nb = lod ? 3 : 4; i < nb; i++) { const a = i / nb * Math.PI * 2 + 0.4, r = 0.026 * s; B.add(C.sweep(K, [[0, 0, z - 0.04 * s], [Math.cos(a) * r, Math.sin(a) * r, z - 0.01 * s], [Math.cos(a) * r * 0.9, Math.sin(a) * r * 0.9, z + 0.03 * s], [0, 0, z + 0.055 * s]], 0.0028 * s, { seg: 3, steps: lod ? 2 : 3, cap: false }), WM.horn(), { color: 0x1e1a18 }); }
     B.flush({ bone: 'prop_R', label: 'court.stormcage' });
     // (26 Dec, the owner: "a bit more glow": a paler, brighter shard, a soft halo round the cage by day, a clear violet
     // light with a faint flicker at night, and a flare round it while he calls the storm)

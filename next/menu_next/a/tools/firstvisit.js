@@ -1,7 +1,7 @@
 // The menu's first and second visit, timed from outside: for each quality a browser on an empty profile (no IndexedDB,
 // no caches) and, by default, an empty graphics-driver shader cache (__GL_SHADER_DISK_CACHE_PATH: the owner's first
 // visit after an update finds none of the new programs there), then the same profile and driver cache opened again.
-// Per visit: the still picture up, the live scene's first frame, everything loaded, when the page last froze for over
+// Per visit: the live scene's first frame, the loading screen giving way to it (main.js reveal), everything loaded, when the page last froze for over
 // 100 ms (the interface answering from then on), the longest freezes before and after the scene appeared, shader
 // programs linked on the page (?links: count, their sum, the longest), bytes fetched, the browser's peak memory (PSS of
 // its processes) and its graphics memory, and the load average at the start and the end.
@@ -56,14 +56,13 @@ async function visit(q, n, glDir) {
     }
     Object.assign(r, await b.eval(`(() => { const B = window.BOOT || [], at = (n) => { const e = B.find((x) => x[0] === n); return e ? e[1] : null; };
       const first = at('first frame'), G = window.GAPS || [], L = window.LINKS || [];
-      const still = performance.getEntriesByType('resource').filter((e) => /stills\\/home/.test(e.name)).map((e) => e.responseEnd).sort((a, b) => a - b)[0];
       const res = performance.getEntriesByType('resource'), nav = performance.getEntriesByType('navigation')[0];
       const bytes = res.reduce((s, e) => s + (e.transferSize || e.encodedBodySize || 0), nav ? nav.transferSize || 0 : 0);
       const big = (a) => a.filter((g) => g[1] > 100);
       const pre = G.filter((g) => first == null || g[0] < first), post = G.filter((g) => first != null && g[0] >= first);
       const lastBig = big(G).reduce((m, g) => Math.max(m, g[0] + g[1]), 0);
       const pl = L.filter((e) => first == null || e.t < first), ql = L.filter((e) => first != null && e.t >= first);
-      return { iface: at('interface'), still: still != null ? Math.round(Math.max(still, at('interface') || 0)) : null, first, all: at('all loaded'), lastFreeze: lastBig,
+      return { iface: at('interface'), revealed: at('revealed'), first, all: at('all loaded'), lastFreeze: lastBig,
         preWorst: Math.max(0, ...pre.map((g) => g[1])), preOver100: big(pre).length, postWorst: Math.max(0, ...post.map((g) => g[1])), postOver100: big(post).length,
         progs: L.length, progsPre: pl.length, progsPost: ql.length, progMs: Math.round(L.reduce((s, e) => s + e.ms, 0)), progMax: Math.round(Math.max(0, ...L.map((e) => e.ms))),
         progPostMs: Math.round(ql.reduce((s, e) => s + e.ms, 0)), warm: window.MENU_BOOT && window.MENU_BOOT.warm ? { k: window.MENU_BOOT.warm.k, ms: window.MENU_BOOT.warm.ms.map(Math.round) } : null,
@@ -85,7 +84,7 @@ async function visit(q, n, glDir) {
       for (let n = 1; n <= VISITS; n++) {
         const r = await visit(q, n, glDir); out.push(r);
         const s = (ms) => (ms == null ? "  -  " : (ms / 1000).toFixed(1).padStart(5));
-        console.log(`${q.padEnd(6)} visit ${n}: still ${s(r.still)} s, live ${s(r.first)} s, all loaded ${s(r.all)} s, last >100 ms freeze ends ${s(r.lastFreeze)} s; ` +
+        console.log(`${q.padEnd(6)} visit ${n}: live ${s(r.first)} s, revealed ${s(r.revealed)} s, all loaded ${s(r.all)} s, last >100 ms freeze ends ${s(r.lastFreeze)} s; ` +
           `before live worst ${r.preWorst} ms (${r.preOver100} over 100), after live worst ${r.postWorst} ms (${r.postOver100} over 100); ` +
           `programs ${r.progs} (${r.progsPre} before live, ${r.progsPost} after: ${r.progPostMs} ms), ${r.progMs} ms in all, longest ${r.progMax} ms; worker warmed ${r.warm ? r.warm.k : "-"}; ` +
           `${(r.bytes / 1048576).toFixed(1)} MB in ${r.files} files; peak PSS ${r.peakPss} MB, GPU ${r.peakGpu} MB; load ${r.load0} -> ${r.load1}${r.timeout ? "; TIMED OUT" : ""}${r.err ? "; ERROR " + r.err : ""}`);

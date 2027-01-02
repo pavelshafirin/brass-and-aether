@@ -104,8 +104,10 @@ export function makeYards(ctx) {
       cone(i % 3, w, h, 6, px, y + 0.1 + h / 2, pz, (R() - 0.5) * 0.3, R() * 3, (R() - 0.5) * 0.3 + 0.08);
       cone(2, w * 0.5, h * 0.6, 5, px, y + 0.1 + h * 0.3, pz, 0, 0, 0); }
     G3.forEach((gs, k) => { if (!gs.length) return; const m = new THREE.Mesh(mergeGeometries(gs, false), FL[k]); m.renderOrder = 3 + (k === 2); cur.add(m); });
-    glows.add(x, y + 0.35, z, 0xff8a30, 1.5 * glowK, 3); glows.add(x + 0.05, y + 0.6, z - 0.04, 0xffb050, 0.9 * glowK, 3); glows.add(x - 0.08, y + 0.2, z + 0.06, 0xff6020, 1.1 * glowK, 3);
-    if (smoke) smoke.add(x, y + 1.2, z, { rate: 0.9, life: 6, rise: 0.5, size: [0.15, 1.2], spread: 0.1, dark: 0.35, alpha: 0.35 });
+    glows.add(x, y + 0.35, z, 0xff8a30, 1.5 * glowK, 3); glows.stand(glows.add(x + 0.05, y + 0.6, z - 0.04, 0xffb050, 0.9 * glowK, 3)); glows.add(x - 0.08, y + 0.2, z + 0.06, 0xff6020, 1.1 * glowK, 3);
+    // (wood smoke as a column of many faint puffs overlapping, torn thin as it climbs: five or six strong puffs alive at a
+    // time, each as dense as the one before, read from the home view and the Play page as cotton balls strung over the bank)
+    if (smoke) smoke.add(x, y + 1.0, z, { rate: 3.2, life: 7, rise: 0.45, size: [0.12, 1.5], spread: 0.16, dark: 0.3, alpha: 0.1 });
     return y; }
   // the picket fires along both banks (plan.js PIECES 'a picket fire'): smaller, a log or two beside each
   { const knoll = cur; for (const pc of PIECES.filter((q) => q.name === 'a picket fire')) { cur = site(); campfire(pc.x, pc.z, 1.15, 0.8); cyl(woodD, 0.09, 0.1, 1.0, pc.x - 0.95, H(pc.x, pc.z) + 0.09, pc.z + 0.3, Math.PI / 2, 0.5, 0, 8); } cur = knoll; }
@@ -133,7 +135,7 @@ export function makeYards(ctx) {
     gb(iron, 0.08, 0.5, 0.08, -0.6, 1.9, -0.3);
     gb(lamps.gas, 0.1, 0.14, 0.1, -0.3, 1.38, 0.74);
     glows.add(...((p) => [p[0], y + 1.38, p[1]])(L(-0.3, 0.76)), 0xffc070, 0.5, 0);
-    if (smoke) { const [sx, sz] = L(-0.6, -0.3); smoke.add(sx, y + 2.2, sz, { rate: 0.25, life: 5, rise: 0.35, size: [0.06, 0.5], spread: 0.08, dark: 0.6, alpha: 0.35 }); }
+    if (smoke) { const [sx, sz] = L(-0.6, -0.3); smoke.add(sx, y + 2.2, sz, { rate: 1.2, life: 6, rise: 0.3, size: [0.05, 0.6], spread: 0.06, dark: 0.6, alpha: 0.09 }); }
     // the trolley: a flat deck on four small wheels, on the cess beside the rails, a pick, shovels and a keying hammer
     const tx = tu.x + 2.2, tz = tu.z + 13.5, ty = H(tx, tz);
     box(wood, 1.3, 0.06, 0.9, tx, ty + 0.3, tz, 0.05); for (const a of [-1, 1]) for (const b of [-1, 1]) cyl(iron, 0.14, 0.14, 0.05, tx + a * 0.5, ty + 0.14, tz + b * 0.42, Math.PI / 2, 0, 0, 12);

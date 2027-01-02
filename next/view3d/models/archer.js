@@ -71,6 +71,7 @@ const P0 = SF.preset(FG), PS = P0.h / 0.7;
 // between them to the back of the knee). The model's option `cape` overrides it (viewer.html?m=archer&opts={"cape":"long"}).
 // (30 Dec, the owner: "go with the longer cape.")
 export const CAPE = 'long';
+const ARM_HOLD = { L: 0.85, R: 0.6 }, ARM_BACK = 0.1, ARM_RAMP = 0.12;     // ([fig20] the mantle at the shoulder's point on the upper arm: build)
 const CLOAK = { knee: { len: 0.42, spread: 0.32, notch: 0.42 }, long: { len: 0.6, spread: 0.3, notch: 0.3 } };
 
 // the rig's locomotion (walk and jog by speed), turns, hit, three idles and three deaths
@@ -132,7 +133,13 @@ export function build(K, { lod, options = {} }) {
   const qv = (yy) => { const v = new K.THREE.Vector3(0, yy, 0).applyEuler(new K.THREE.Euler(...QV.rot)); return [F.J.pack[0] + QV.pos[0] + v.x, F.J.pack[1] + QV.pos[1] + v.y, F.J.pack[2] + QV.pos[2] + v.z]; };
   const pin = F.J.pack && options.pin !== 'off' ? [{ a: qv(0), b: qv(QV.length), r: 0.03 * PS }] : [];
   const cl = CLOAK[(options.cape in CLOAK) ? options.cape : CAPE], caped = options.cape !== 'none';   // ('none': bare shoulders, for measuring)
-  if (caped) C.hunterCape(F, { pin, len: cl.len, span: 70, armOut: -0.04, off: 0.006, foldAmp: 0.005, hug: 0.012, hang: 0.8, spread: cl.spread, rag: 0.03, cols: 9, zones: [{ u0: -1, u1: 1, t0: 0, t1: 1, mat: team }], lining: HM.wool(0x24221c), seed: 5, curve: 0.5,
+  // ([fig22] its upper sides drawn in: in the jog her upper arms swung into the cloak's top corners (3.5 and 1.9 vertices
+  // a frame inside them). The whole fall narrowed (span 60) cured that but let the mantle laid over it sink into the arms
+  // (3.1 and 2.4), so only the top is narrowed: 57 degrees each side under the shoulders, widening to the full 70 by 0.4
+  // of its length, the fall and the swallow-tail as they were (hunterCape's open(t) caps the span down the cloak). Jog:
+  // the cloak 0.9 against the right arm, the mantle 0.3 (was 0.9), its largest stretch 2.35x as before; dev/cloth3d.mjs)
+  const spanAt = (t) => (57 + 13 * Math.min(1, Math.max(0, t / 0.4)) ** 1.5) * Math.PI / 180;
+  if (caped) C.hunterCape(F, { pin, len: cl.len, span: 70, open: (t) => Math.PI - 0.03 - spanAt(t), armOut: -0.04, off: 0.006, foldAmp: 0.005, hug: 0.012, hang: 0.8, spread: cl.spread, rag: 0.03, cols: 9, zones: [{ u0: -1, u1: 1, t0: 0, t1: 1, mat: team }], lining: HM.wool(0x24221c), seed: 5, curve: 0.5,
     hem: (u) => 1 - cl.notch * Math.exp(-((u / 0.16) ** 2)) + 0.12 * Math.exp(-(((Math.abs(u) - 0.42) / 0.15) ** 2)) });
   // (30 Dec, the owner: "make archer's cape cover their shoulders"; 30 Dec: "the cape is still on the sides of their
   // shoulders") a mantle over both shoulders and the tops of the upper arms, closed round the base of the neck at the
@@ -150,7 +157,22 @@ export function build(K, { lod, options = {} }) {
   // ([fig14] reached by the body instead: the cloak's capsules a little fuller (humanoid.js CLOAK_R) and the quiver a
   //  little farther off her back (BOW_QUIVER), 4,676 at LOD 0 and 2,594 at LOD 1, was 3,755. Riding the cloth under the
   //  quiver's strap on the pack bone took the quiver out of it too but tore the mantle at the loose, 2.9x)
+  const nMantle = K.parts.length;
   if (caped) C.hunterCape(F, { pin, len: 0.1, span: 180, vee: 0.06, hem: (u) => { const k = Math.min(1, Math.max(0, (Math.abs(u) - 0.5) / 0.42)); return 1 - 0.8 * k * k * (3 - 2 * k); }, off: 0.002, hug: 0.013, armOut: -0.02, armFollow: 1, armBack: 0.3, weltBlur: 2, drop: 0, spread: 0, rag: 0.006, cols: 11, folds: 5, foldAmp: 0.003, curve: 0.3, hang: 0.9, cleanFront: true, rows: [[0, 0.1, 0.3, 0.55, 0.8, 1], [0, 0.4, 1]], zones: [{ u0: -1, u1: 1, t0: 0, t1: 1, mat: team }], lining: HM.wool(0x24221c), seed: 9, label: 'capelet' });
+  // ([fig20] the mantle against her arms in the jog: her upper arms swung through its sides at the shoulder's point,
+  //  just behind the joint, where hunterCape's armBack leaves the arm only a share of the cloth that lies on it (the
+  //  jog's mantle inside the upper arms, 15 vertices a frame). Out at the shoulder's point and under the shoulder's
+  //  line the mantle takes more of the upper arm (ARM_HOLD, the drawing right arm less), front and back as far as a
+  //  hand's breadth behind the joint (ARM_BACK, H); over the top, towards the spine and on the shoulder blade it keeps
+  //  the weights it had, so the draw's pull of the arm back does not tear it from the back. The rest pose, and so the
+  //  idle look, is unchanged)
+  // ([fig21] the hold fades in over a longer way behind the joint, ARM_RAMP 0.12 H from ARM_BACK 0.1 H behind it (was
+  //  0.03 from 0.05): changed within 0.02 tiles, the short edges behind the shoulder stretched to 3.03x (now 2.35x, the
+  //  draw's), and the jog's mantle inside the upper arms went from 2.2 vertices a frame to 0.9)
+  if (caped) { const { d } = F, Hh = F.H, sm = (t) => { t = Math.min(1, Math.max(0, t)); return t * t * (3 - 2 * t); };
+    for (let q = nMantle; q < K.parts.length; q++) { const p = K.parts[q]; if (p.type !== 'skin' || typeof p.weights !== 'function' || !/capelet/.test(p.src)) continue;
+      const w0 = p.weights; p.weights = (i, x, y, z) => { const w = w0(i, x, y, z), S = x > 0 ? 'L' : 'R', k = ARM_HOLD[S] * sm((Math.abs(x) - 0.45 * d.shX) / (0.55 * d.shX)) * sm((d.shY + 0.01 * Hh - y) / (0.08 * Hh)) * sm((z - F.J['uarm_' + S][2] + ARM_BACK * Hh) / (ARM_RAMP * Hh));
+        if (!(k > 0) || !F.J['uarm_' + S]) return w; const o = {}; for (const n in w) o[n] = w[n] * (1 - k); o['uarm_' + S] = (o['uarm_' + S] || 0) + k; return o; }; } }
   if (caped) C.hoodDown(F, { mat: team });
   C.beltKit(F, { y: belt, pouches: 1 });
   // (LOD 0) a hardened bracer on the bow arm (the string's guard), and the shoulder's quiver strap's cord

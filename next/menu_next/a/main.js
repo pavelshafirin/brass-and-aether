@@ -34,26 +34,41 @@ import { makeYards, yardPools } from './yards.js';
 import { SITE, PLATEAU, riverX, riverW, WATER_Y, COURT_GLADES, GLADE_SHROOMS, nearCourtLens } from './layout.js';
 import { palisadeX } from './plan.js';
 const THREE = K.THREE, qs = new URLSearchParams(location.search);
-// boot stages: each logged with its time, and shown on the title screen as a line filling under the title; after each
-// one the page gets a frame to paint it (a few milliseconds), so the title over its still is never a frozen screen
+// boot stages: each logged with its time, and shown on the loading screen's bar; after each one the page gets a frame to
+// paint it (a few milliseconds), so the loading screen is never a frozen one
 const BOOT0 = window.MENU_BOOT, T0 = BOOT0.T0, STAGES = ['land', 'forest', 'town', 'models', 'city', 'ground', 'rail', 'furnish', 'valley', 'court', 'life', 'watchers', 'fx', 'wood', 'shaders'];
-// The loading bar (owner's note 57): what is being made and how far, by the share of the load each step took on a
-// first visit (measured 30 Dec on High: the compiling of the programs and the dressing of the wood the longest).
-// Each step's weight is counted as done when its tick comes; warmUp moves the bar through its own share as it goes.
-const STEPW = [['scene modules', 4, 'Fetching the scene'], ['stage', 3, 'Setting the stage'], ['found', 1, 'Finding the models'], ['land', 8, 'Raising the land'],
-  ['forest', 7, 'Planting the old wood'], ['town', 3, 'Building the town'], ['city', 8, 'Building the works'], ['ground', 3, 'Paving the streets'], ['rail', 2, 'Laying the line'],
-  ['furnish', 4, 'Furnishing the streets'], ['valley', 2, 'Shaping the valley'], ['court', 2, 'Growing the Court'], ['life', 4, 'Waking the valley'], ['watchers', 3, 'The watchers in the wood'],
-  ['city lit', 2, 'Lighting the lamps'], ['fx', 2, 'Smoke and mist'], ['wood dressed', 8, 'Dressing the wood'], ['smoothing', 2, 'Readying the textures'], ['shaders', 30, 'Compiling the light'],
-  ['menu kinds', 2, 'Last touches']];
+// The loading bar (owner's notes 57 and 196): what is being made and how far, each step weighted by the time it took.
+// The weights are this browser's own last load (kept at the reveal, ba_menu_load), else the milliseconds below (measured
+// 1 Jan on High at 1920 x 1080, a first visit and a second averaged: the land's heights, the landmarks' models and the
+// compiling of the programs the longest). Each step's weight is counted as done when its tick comes; the land, warmUp
+// and the settling move the bar through their own shares as they go, so it never stands still for long.
+const STEPW = [['scene modules', 555, 'Fetching the scene'], ['stage', 85, 'Setting the stage'], ['found', 85, 'Finding the models'], ['land', 9250, 'Raising the land'],
+  ['forest', 180, 'Planting the old wood'], ['town', 375, 'Building the town'], ['city', 5, 'Building the works'], ['ground', 200, 'Paving the streets'], ['rail', 105, 'Laying the line'],
+  ['furnish', 2000, 'Furnishing the streets'], ['valley', 180, 'Shaping the valley'], ['court', 160, 'Growing the Court'], ['life', 85, 'Waking the valley'], ['watchers', 125, 'The watchers in the wood'],
+  ['city lit', 120, 'Lighting the lamps'], ['great', 3380, 'Unpacking the landmarks'], ['fx', 5, 'Smoke and mist'], ['wood dressed', 395, 'Dressing the wood'], ['smoothing', 7, 'Readying the textures'],
+  ['shaders', 6530, 'Compiling the light'], ['menu kinds', 1, 'Last touches'], ['first frame', 66, 'Drawing the view'], ['steady', 550, 'Settling the view']];
+// (the height field's share of the land, and the pauses it makes on the way: its progress is counted by them)
+let HEIGHTS = { f: 0.9, pauses: 100 }; const PACE = { n: 0, furnish: 17 };
+{ let kept = null; try { kept = JSON.parse(localStorage.getItem('ba_menu_load') || 'null'); } catch (e) { }
+  if (kept && kept.v === 1 && kept.steps) { for (const s of STEPW) { const ms = kept.steps[s[0]]; if (ms > 0 && ms < 600000) s[1] = Math.max(1, ms); }
+    if (kept.heights && kept.heights.pauses > 0) HEIGHTS = kept.heights; if (kept.furnish > 0) PACE.furnish = kept.furnish; } }
 const STEPSUM = STEPW.reduce((a, s) => a + s[1], 0);
-const barEl = document.querySelector('.bootbar'), barI = barEl && barEl.querySelector('i'), barB = barEl && barEl.querySelector('b');
-let barDone = 0;
+// (never backwards: boot.js may have moved it a little before this module came)
+const barEl = document.querySelector('.bootbar');
+let barDone = barEl ? +barEl.getAttribute('aria-valuenow') || 0 : 0, barLabel = null;
 const bar = (f, label) => {
-  if (!barEl) return; const p = Math.max(barDone, Math.min(100, Math.round(f * 100))); barDone = p;
-  barI.style.width = p + '%'; barEl.setAttribute('aria-valuenow', String(p)); if (label != null) barB.textContent = label + ' \u00b7 ' + p + '%';
+  const p = Math.max(barDone, Math.min(100, Math.round(f * 100))); if (label != null) barLabel = label;
+  if (p === barDone && label == null) return; barDone = p; BOOT0.setBar(p, barLabel);
 };
+// (the bar part way through step k, whose tick ends it: f of its share)
+const within = (k, f, label) => { const s = stepAt(k); bar((s.w - STEPW[s.i][1] * (1 - Math.min(1, Math.max(0, f)))) / STEPSUM, label); };
+// (and where a step has only a few counts far apart, between them by the time it has taken against the time it took last
+// (its weight), never past the next count given: on a first visit the landmarks take five seconds or more)
+let tickAt = performance.now();
+const creepIn = (k, f, next) => { const s = stepAt(k), w = STEPW[s.i][1], e = performance.now() - tickAt, c = e < w ? 0.85 * e / w : 0.85 + 0.14 * (1 - Math.exp(-(e - w) / (0.6 * w)));
+  within(k, Math.max(f, Math.min(next, c))); };
 const stepAt = (n) => { let w = 0, best = null; for (let i = 0; i < STEPW.length; i++) { w += STEPW[i][1]; const k = STEPW[i][0]; if ((n === k || n.startsWith(k + ' ')) && (!best || k.length > STEPW[best.i][0].length)) best = { i, w }; } return best; };
-const tick = (n) => { console.log('boot menu ' + n + ' ' + Math.round(performance.now() - T0) + ' ms'); window.BOOT.push([n, Math.round(performance.now())]);
+const tick = (n) => { console.log('boot menu ' + n + ' ' + Math.round(performance.now() - T0) + ' ms'); window.BOOT.push([n, Math.round(performance.now())]); tickAt = performance.now();
   const s = stepAt(n); if (s) { const nx = STEPW[s.i + 1]; bar(s.w / STEPSUM, nx ? nx[2] : 'Ready'); }
   return new Promise((r) => requestAnimationFrame(() => setTimeout(r, 0))); };
 // (the data, the detail and the interface: boot.js, which put the interface up before this module was fetched)
@@ -96,7 +111,10 @@ const patchRig = (m) => {
   };
   m.customProgramCacheKey = () => key + '|on';
 };
-const rigs = makeRigs(stage, { lean: Q !== 'high', auto0: Q !== 'low', patch: patchRig, night: () => stage.look ? stage.look.night : 0.6 });
+// (the detail arrays made with room for every layer the menu's kinds and all the Codex's bring: 169 on 2 Jan, with some
+// to spare; outgrown, they were made anew and sent whole in one frame of 0.4 to 0.5 s as the Codex's kinds came. About
+// 500 MB of the graphics card at 512, mipmaps included: what they come to anyway once every kind has been shown)
+const rigs = makeRigs(stage, { detail: 184, lean: Q !== 'high', auto0: Q !== 'low', patch: patchRig, night: () => stage.look ? stage.look.night : 0.6 });
 // (the menu's own kinds, the town's and the wood's, need nothing from the game's files: asked for before those are
 // looked for, so their kept bakes are read while the page does the rest)
 const own = Promise.all([cityOwnKinds(rigs), woodOwnKinds(rigs)]); own.catch(() => {}); tick('stage');
@@ -108,7 +126,17 @@ const early = Promise.all([cityKinds({ data: DATA }, rigs), woodKinds(rigs, DATA
 // to a second and a half. Asked first, they are in before the first frame (waited for below, a little).
 const VALE_KINDS = ['archer', 'wolf', 'sentinel', 'oracle', 'sprig', 'moonwell', 'heartgrove', 'shrine', 'lanternshroom', 'glade', 'behemoth', 'hauler', 'engineer', 'surgeon', 'engine', 'gunwagon', 'duskowl'];
 const valeEarly = Promise.all(VALE_KINDS.map((id) => { const s = rigSource(id, DATA, standIn); return s.kind ? s.kind().catch(() => null) : null; }));
-const land = await makeLand(stage, { q: Q, trees: false, noStreets: qs.get('nostreets') !== null }); await tick('land');
+// (the land's own parts move the bar through its share: the height field by the pauses it makes, as many as last time,
+// the rest by its parts' count)
+const LANDP = ['heights', 'fields', 'masks', 'textures', 'ground', 'water+rocks', 'grass', 'trees'], landT0 = performance.now();
+let landPauses = 0, landPart = -1;
+const landStep = (n) => {
+  if (n == null) { if (landPart < 0) { landPauses++; within('land', HEIGHTS.f * Math.min(0.97, landPauses / HEIGHTS.pauses)); } return; }
+  landPart = LANDP.indexOf(n); window.BOOT.push(['land:' + n, Math.round(performance.now())]);
+  if (n === 'heights') HEIGHTS = { f: HEIGHTS.f, pauses: HEIGHTS.pauses, now: { pauses: landPauses, ms: performance.now() - landT0 } };
+  within('land', HEIGHTS.f + (1 - HEIGHTS.f) * (landPart + 1) / LANDP.length);
+};
+const land = await makeLand(stage, { q: Q, trees: false, noStreets: qs.get('nostreets') !== null, step: landStep }); await tick('land');
 const lamps = makeLamps(), glows = makeGlows(), smoke = makeSmoke(), trainSmoke = makeTrail();
 const ctx = { q: Q, renderer: stage.renderer, scene: stage.scene, heightAt: land.heightAt, PATHS: land.PATHS, mask: land.mask, trees: land.trees, lamps, glows, smoke, low: Q === 'low', inclineS, patch: patchTree, trainSmoke };
 const country = makeCountry(ctx, land.fields); await tick('country');
@@ -157,9 +185,11 @@ const rail = makeRail(ctx); ctx.rail = rail; await tick('rail');
   // (the standing-stone gate on the old road: a faint cold light in its stones and on the ground between them, so at
   // night the Court's way through its wall is found across the water)
   { const gx = palisadeX(SITE.bridge.z), gz = SITE.bridge.z; ctx.lightPools.push([gx + 0.5, H0(gx, gz) + 0.06, gz, 3.0, 0.55, 0.9, 0.8, 0.55]);
-    for (const sz of [-1, 1]) for (let i = 0; i < 5; i++) { const z = gz + sz * 2.9 + (R() - 0.5) * 0.3; glows.add(gx - 0.38, H0(gx, z) + 0.4 + i * 0.42, z, 0x9dffd0, 0.035 + R() * 0.03, 1); } }
+    for (const sz of [-1, 1]) for (let i = 0; i < 5; i++) { const z = gz + sz * 2.9 + (R() - 0.5) * 0.3; glows.stand(glows.add(gx - 0.38, H0(gx, z) + 0.4 + i * 0.42, z, 0x9dffd0, 0.035 + R() * 0.03, 1)); } }
   for (let i = 0; i < 260; i++) { const z = -70 + R() * 130, x = riverX(z) + riverW(z) + 2 + R() * 24; glows.add(x, H0(x, z) + 0.04, z, 0x9dffb0, 0.05 + R() * 0.04, 1); } }
-const furnish = await makeFurnish(ctx, city); stage.scene.add(furnish.group); await tick('furnish');
+// (the streets' furnishing moves the bar by the yields it makes, as many as last time (ba_menu_load), else as measured)
+ctx.pace = () => { PACE.n++; within('furnish', Math.min(0.97, PACE.n / PACE.furnish)); };
+const furnish = await makeFurnish(ctx, city); ctx.pace = null; stage.scene.add(furnish.group); await tick('furnish');
 stage.scene.add(makeSquare(ctx, ctx.PATHS.plan).group);
 const valley = makeValley(ctx); await tick('valley');
 const court = makeCourt(ctx); const glades = makeGlades(ctx); ctx.glades = glades; await tick('court');
@@ -199,15 +229,22 @@ await city.lit; await tick('city lit');
   furnish.addPools(sp); window.FURNACE_POOLS = sp.length; }
 // the Court's great landmarks' lamps (greatlight.js): a halo at each, a pool of their light on the glade's ground under
 // the low ones, and a warm haze in the mist at the Heart Grove's foot
-{ const sp = [], kinds = await life.great;
+// (the bar through the landmarks' share as each one comes: on a first visit they are unpacked for seconds)
+{ let got = false; life.great.then(() => { got = true; }, () => { got = true; }); const G = life.great.of;
+  // (by time: the three models are unpacked side by side and come within moments of each other at the end, so their
+  // count alone stood the bar still for seconds and then jumped)
+  while (!got) { if (G && G.n) creepIn('great', G.done / G.n, 1); await new Promise((r) => setTimeout(r, 50)); } }
+{ const sp = [], kinds = await life.great; tick('great');
   for (const K2 of kinds) { if (!K2 || !K2.great) continue;
     for (const l of K2.great.lamps) { const g = H0(l.x, l.z), h = l.y - g;
-      glows.add(l.x, l.y, l.z, l.c.getHex(), l.halo || Math.min(0.9, 0.3 + l.s * 0.35), l.fey ? 1 : 0);
+      // (each halo tied to the landmark it hangs on, the nearest of its kind: left out with it, fade.js shownOf)
+      const own = rigs.list.filter((a) => a.key === K2.key || a.key.endsWith('_great')).reduce((b, a) => (!b || Math.hypot(a.x - l.x, a.z - l.z) < Math.hypot(b.x - l.x, b.z - l.z) ? a : b), null);
+      glows.tie(glows.add(l.x, l.y, l.z, l.c.getHex(), l.halo || Math.min(0.9, 0.3 + l.s * 0.35), l.fey ? 1 : 0), own);
       if (h < 4) sp.push([l.x, g + 0.05, l.z, 1.4 + h * 0.6 + l.s * 0.8, l.c.r, l.c.g * 0.8, l.c.b * 0.5, 0.7]); } }
   // (and a lantern under each of the palisade's watch-trees, on the river side, with its light on the ground below)
   sp.push(...(court.hollows || []));
-  for (const [x, y, z] of furnish.watch || []) { const lx = x - 0.85, lz = z + 0.25; glows.add(lx, y - 0.45, lz, 0xffc27a, 1.1, 0); sp.push([lx, H0(lx, lz) + 0.05, lz, 3.2, 1.0, 0.62, 0.3, 0.6]); }
-  const G = SITE.grove; if (kinds[0] && kinds[0].great) { const g = H0(G.x, G.z); glows.add(G.x, g + 1.4, G.z, 0xffb070, 3.2, 0); sp.push([G.x, g + 0.05, G.z, 9, 1.0, 0.6, 0.3, 0.35]); }
+  for (const [x, y, z] of furnish.watch || []) { const lx = x - 0.85, lz = z + 0.25; glows.stand(glows.add(lx, y - 0.45, lz, 0xffc27a, 1.1, 0)); sp.push([lx, H0(lx, lz) + 0.05, lz, 3.2, 1.0, 0.62, 0.3, 0.6]); }
+  const G = SITE.grove; if (kinds[0] && kinds[0].great) { const g = H0(G.x, G.z); glows.tie(glows.add(G.x, g + 1.4, G.z, 0xffb070, 3.2, 0), rigs.list.find((a) => a.key === 'm:heartgrove_great')); sp.push([G.x, g + 0.05, G.z, 9, 1.0, 0.6, 0.3, 0.35]); }
   furnish.addPools(sp); window.GREAT_LAMPS = kinds.map((K2) => K2 && K2.great ? K2.great.lamps.length : 0); }
 // the town's lamps, the bridge's and the quay's in the river (those within sight of the water: the near half of the town)
 const riverLights = makeRiverLights((ctx.lampSpots || []).filter(([x]) => x > -70).map(([x, y, z]) => [x, y, z, 1.0, 0.62, 0.3]), WATER_Y);
@@ -241,21 +278,80 @@ for (const o of [...(town.moving || []), ...(rail.moving || []), flags.group, bi
     const same = c.get(k); if (same) return same; c.set(k, t);
     const src = bySrc.get(t.image); if (src) t.source = src; else bySrc.set(t.image, t.source); return t; };
   stage.scene.traverse((o) => { for (const m of [].concat(o.material || [])) for (const key of ['map', 'bumpMap', 'roughnessMap', 'normalMap', 'emissiveMap', 'alphaMap']) if (m[key]) m[key] = one(m[key]); }); }
-let codexSel = null;
-function codex(id, side) {
+let codexSel = null, codexAt = null, pickT = -1e9;
+function codex(id, side, again = false) {
   codexSel = id; window.CODEX_SEL = id;   // (read by tools/codexlist.js)
-  if (ui.page !== 'codex') return {};
+  if (!again) pickT = performance.now();
+  if (ui.page !== 'codex') { codexAt = null; return {}; }
   const kid = id && id.startsWith('b:') ? id.slice(2) : id, h = kid && muster.homes[kid];
-  if (!h) { goStop(cams.stopFor('codex', side)); return {}; }
+  if (!h) { codexAt = null; goStop(cams.stopFor('codex', side)); return {}; }
   // (framed in the middle of the view the interface leaves open, not where the muster would put it on a bare screen)
-  const goTo = () => { if (codexSel !== id) return; const f = muster.frame(kid); cams.go({ p: V(f.p.x, f.p.y, f.p.z), t: V(f.t.x, f.t.y, f.t.z), fov: f.fov, fx: f.fx, light: side === 'court' ? 1 : -1 }, now); };
-  // (a kind still loading: go to its place now, framed by its data's size, and frame it again when it comes)
-  goTo(); if (!h.inst) muster.ensure(kid).then(goTo);
+  // (one move to each kind picked, about it (cams.js CODEX_TRAVEL); the same kind framed again, as its model comes,
+  // once it can be measured, or when the card changes shape, bends that move's end rather than starting another:
+  // owner's note 193, the camera went in, out and in again as each of three journeys started)
+  const goTo = (bend) => { if (codexSel !== id) return; const f = muster.frame(kid), st = { p: V(f.p.x, f.p.y, f.p.z), t: V(f.t.x, f.t.y, f.t.z), fov: f.fov, fx: f.fx, light: side === 'court' ? 1 : -1 }, o = { about: V(f.c.x, f.c.y, f.c.z) };
+    if (bend) cams.bend(st, now, o); else cams.go(st, now, o); codexAt = id; };
+  // (a kind still loading: go to its place now, framed by the shipped table of its measures (muster.js tableFit), or by
+  // its data's size for a kind the table does not know, and frame it again when it comes)
+  goTo(again && codexAt === id); if (!h.inst) muster.ensure(kid).then(() => goTo(true));
+  // (and the readying of the kinds ahead started, or turned towards those beside it in the list: preload below)
+  readyNear(kid);
   return { where: h.where, standin: !h.model, unfinished: h.unfinished };
 }
 
+// Every Codex kind readied ahead, out of sight, while the player reads (owner's notes 193 and 194: the camera's move
+// stuttered on a kind's first visit, in the frame that brought its model in): its model unpacked and built (ensure), its
+// batches made and drawn once alone into a small target (muster.readySteps: geometry, bones' texture and detail slices
+// on the graphics card). One step at a time, in a frame of its own, only while the camera stands still and the frames
+// come quickly; the side on show first, nearest to the kind on show in its list, then the other side. A kind picked before
+// it is ready is gone to at once and appears when whole, as before. Kept once readied (rigs.js lazy0), so a second visit
+// costs nothing either. PRELOAD says how far it is (tools/codexmove.js).
+const PRELOAD = window.PRELOAD = { done: 0, of: 0, busy: false, ms: 0, at: '' };
+let preOn = false, lastFrameW = 0, frameGap = 0, gaps = [], leavingPage = false; addEventListener('pagehide', () => { leavingPage = true; });
+const codexKinds = () => Object.keys(muster.homes).filter((k) => { const h = muster.homes[k], d = DATA.units[k] || DATA.buildings[k]; return h.world && d && (d.faction === 'concord' || d.faction === 'court'); });
+// (the order: the list on show from the kind on show outwards, then the side on show, then the rest)
+function preOrder() {
+  const all = codexKinds(), side = ui.page === 'codex' && ui.S.codexTab === 'court' ? 'court' : ui.page === 'codex' && ui.S.codexTab === 'concord' ? 'concord' : ui.S.side;
+  const rows = [...document.querySelectorAll('.panel.codex .entry')].map((e) => e.dataset.u || e.dataset.b).filter((k) => muster.homes[k]);
+  // (before the Codex is first opened: the kind it will open on first, ui.S.codexSel)
+  const sel = (codexSel || ui.S.codexSel || '').replace(/^b:/, '') || null, i = sel ? rows.indexOf(sel) : -1;
+  const near = i >= 0 ? rows.map((k, j) => [k, Math.abs(j - i) + (j < i ? 0.5 : 0)]).sort((x, y) => x[1] - y[1]).map((x) => x[0]) : sel && muster.homes[sel] ? [sel, ...rows] : rows;
+  const fac = (k) => (DATA.units[k] || DATA.buildings[k]).faction;
+  return [...new Set([...near, ...all.filter((k) => fac(k) === side), ...all])].filter((k) => !muster.homes[k].warm && !muster.homes[k].failed);
+}
+// (a frame free for a step: the camera standing (no move, no turning by hand's run-on), the last frame no longer than
+// this machine's usual one by half again (a slow card draws every frame slowly, evenly: 50 to 80 ms at 1920 x 1080 in
+// the headless browser here), the page shown)
+const gapUsual = () => { const v = gaps.slice().sort((x, y) => x - y); return v.length ? v[v.length >> 1] : 16; };
+// (and a second's rest after a pick's move has ended, and after the pick itself: the kind just picked has its own
+// settling then, its fit checked and its turning table begun (muster.js work), and a step of the readying on top of it
+// made the first pick after the Codex opened end its move with a frame of 0.18 s (tools/codexmove.js --cases open))
+// (the move's end is the first frame it is seen standing since the pick)
+let standT = -1e9;
+const preIdle = () => { const st = cams.progress(now) >= 1, t = performance.now(); if (!st || standT < pickT) standT = t; return st && t - standT > 1000 && preIdle0(); };
+const preIdle0 = () => cams.progress(now) >= 1 && frameGap < Math.max(45, gapUsual() * 1.5) && !document.hidden && !(ui.page === 'codex' && muster.orbit.busy);
+const nextFrame = () => new Promise((r) => requestAnimationFrame(() => setTimeout(r, 0)));
+async function preload() {
+  if (preOn || qs.has('nopre')) return; preOn = true;   // (?nopre: none readied ahead, for measuring a cold pick)
+  try {
+    for (;;) {
+      if (leavingPage) return;
+      const todo = preOrder(); PRELOAD.of = codexKinds().length; PRELOAD.done = PRELOAD.of - todo.length;
+      if (!todo.length) return;
+      const k = todo[0], h = muster.homes[k];
+      PRELOAD.at = k; while (!preIdle()) await nextFrame();
+      const t0 = performance.now(); PRELOAD.busy = true;
+      if (!h.inst) { await muster.ensure(k); if (!h.inst) { h.failed = true; PRELOAD.busy = false; continue; } await nextFrame(); }
+      for (const _ of muster.readySteps(k)) { PRELOAD.busy = false; await nextFrame(); while (!preIdle()) await nextFrame(); PRELOAD.busy = true; }
+      PRELOAD.busy = false; PRELOAD.ms += performance.now() - t0;
+      await nextFrame();
+    }
+  } catch (e) { PRELOAD.err = String(e && e.stack || e); console.warn('menu: readying the Codex\'s kinds stopped', e); } finally { preOn = false; }
+}
+function readyNear() { if (BOOT0.api.live && BOOT0.api.live()) preload(); }
+
 // (the muster asks for the kind on show to be framed again once it can measure it, or when the panels change shape)
-ctx.reframe = () => { if (ui.page !== 'codex' || !codexSel) return; const k = codexSel.replace(/^b:/, ''), d = DATA.units[k] || DATA.buildings[k]; codex(codexSel, d && d.faction); };
+ctx.reframe = () => { if (ui.page !== 'codex' || !codexSel) return; const k = codexSel.replace(/^b:/, ''), d = DATA.units[k] || DATA.buildings[k]; codex(codexSel, d && d.faction, true); };
 
 // ---------------------------------------------------------------- the interface and what it asks of the scene
 let now = 10, lightV = -0.55, lightTo = -0.55, lean = null, evV = 1, evTo = 1, fogV = 1, fogTo = 1;
@@ -269,7 +365,7 @@ function goStop(s, o) { cams.go(Object.assign({}, s, { fx: ui.focusX(s.fxHome ? 
 // (a stop may also open the exposure a little, ev, as a photographer would for a subject in the dark: the Moonwell)
 function lightFor(stop) { evTo = stop.ev && getHour() !== 'day' ? stop.ev : 1; return stop.light === 'half' ? -0.55 : stop.light; }
 // The day's cycle (stage.js cycleLook): CYC.u0 is where on the loop the clock's zero stands, so the loop starts at the
-// hour of the still the page opened on. ?cycle=<seconds> sets the loop's length (films: 30 for six times the speed;
+// hour of the player's clock (the hour boot.js reads for the stills). ?cycle=<seconds> sets the loop's length (films: 30 for six times the speed;
 // 0 holds the light where it is).
 const CYC = { S: (() => { const v = new URLSearchParams(location.search).get('cycle'); return v != null && v !== '' && isFinite(+v) ? +v : CYCLE_S; })(), u0: cycleAt(startHour()), t0: 0 };
 const cycleU = () => CYC.u0 + (CYC.S > 0 ? (now - CYC.t0) / CYC.S : 0);
@@ -288,7 +384,7 @@ Object.assign(BOOT0.api, {
   live: () => true,
   go(p, was) {
     if (p === 'codex') { return; }          // the codex page picks its own view when it shows its first entry
-    goStop(stopOf(p));
+    codexAt = null; goStop(stopOf(p));
     if (p === 'coop' && (life && ctx.train) && !trainRunning()) ctx.train.go(now, 1.8);
   },
   // a faction chosen in a lobby: the place behind the panel swaps to that side's at once (a dim of a fifth of a
@@ -298,7 +394,7 @@ Object.assign(BOOT0.api, {
   // the hour (Settings): the light changes at once
   setHour(h) { setHour(h); if (getHour() === 'cycle') { CYC.u0 = cycleAt(startHour()); CYC.t0 = now; } stage.setLook(lookNow(), now, true); window.HOUR = getHour(); },
   // (the Court's units are shown in the last of the light, not the dead of night: the model has to read)
-  codex(id, side) { const r = codex(id, side || ui.S.side), ct = (side || ui.S.side) === 'court'; lightTo = ct ? 1 : -1; evTo = ct ? 1.2 : 1; fogTo = id ? (ct ? 0.35 : 0.6) : 1; return r; },   // (the Court's kinds stand under its trees: a little more exposure)
+  codex(id, side) { const r = codex(id, side || ui.S.side, !!id && id === codexAt), ct = (side || ui.S.side) === 'court'; lightTo = ct ? 1 : -1; evTo = ct ? 1.2 : 1; fogTo = id ? (ct ? 0.35 : 0.6) : 1; return r; },   // (the Court's kinds stand under its trees: a little more exposure)
   train() { if (!trainRunning()) ctx.train.go(now, 0.5); },
   // (a Codex tab opens on its first kind with a finished model: a stand-in is no picture to arrive at)
   hasModel: (k) => hasRig(k) && !UNFINISHED.has(k),
@@ -325,6 +421,9 @@ ctx.freeRect = () => ui.freeRect();
     const k = e.key; if (!e.shiftKey && (k === 'ArrowLeft' || k === 'ArrowRight')) { muster.orbit.push(k === 'ArrowLeft' ? 1.6 : -1.6, 0); ui.turned(); e.preventDefault(); }
     else if (e.shiftKey && (k === 'ArrowUp' || k === 'ArrowDown')) { muster.orbit.push(0, k === 'ArrowUp' ? 0.9 : -0.9); ui.turned(); e.preventDefault(); e.stopImmediatePropagation(); } }, true); }
 addEventListener('menulayout', () => ctx.reframe());
+// (the muster measures the kind on show, its table checked and the orbit's fits round it, only while the view stands:
+// during a pick's move it would stutter, muster.js work)
+ctx.codexStill = () => cams.progress(now) >= 1;
 if (qs.get('motion')) ui.S.motion = qs.get('motion');
 cams.motion(ui.S.motion);
 function trainRunning() { const dt = now - ctx.train.t0; return dt > -2 && dt < 40; }
@@ -334,7 +433,7 @@ stage.setLook(lookNow(), 0, true);
 const fadeEl = document.createElement('div'); fadeEl.className = 'cut'; document.body.appendChild(fadeEl);
 
 function frame(t, dt, show = true) {
-  now = t;
+  now = t; { const w = performance.now(); frameGap = w - lastFrameW; lastFrameW = w; gaps.push(frameGap); if (gaps.length > 30) gaps.shift(); }
   // the light follows the place: quickly while travelling, never in a jump
   const lightMoves = Math.abs(lightTo - lightV) > 1e-3 || Math.abs(evTo - evV) > 1e-3 || Math.abs(fogTo - fogV) > 1e-3;
   if (lightMoves) { fogV += Math.sign(fogTo - fogV) * Math.min(Math.abs(fogTo - fogV), dt * 0.8); lightV += Math.sign(lightTo - lightV) * Math.min(Math.abs(lightTo - lightV), dt * 0.9); evV += Math.sign(evTo - evV) * Math.min(Math.abs(evTo - evV), dt * 0.6); }
@@ -484,15 +583,51 @@ function loop() { if (manual) return; const n = performance.now(), dt = Math.min
 // (a short grace for the vale's own kinds, no longer 3 s: the engine now reserves its detail textures at full size, so a
 // kind arriving after the first frame does not re-send them and stall a frame: the wait only delayed the first frame)
 await Promise.race([valeEarly, new Promise((r) => setTimeout(r, 300))]); await tick('menu kinds');
+// (the menu gone to its stills meanwhile, taking the build for hung (boot.js): the scene stands down)
+if (document.body.classList.contains('still')) throw new Error('menu: the scene came after the menu had gone to its stills');
 tick('settling frames'); BOOT0.looping = false; frame(now, 0); requestAnimationFrame(loop); rigs.live();
-// the hand-over: the scene's loop drives the interface now, the Codex frames what it shows, and the still that stood
-// behind the interface fades out over the live picture
+// the hand-over: the scene's loop drives the interface now, and the Codex frames what it shows
 BOOT0.api.live = () => true;
 if (ui.page === 'codex' && ui.S.codexSel) BOOT0.api.codex(ui.S.codexSel, ui.S.codexTab === 'court' ? 'court' : 'concord');
-requestAnimationFrame(() => { BOOT0.bg.classList.add('gone'); setTimeout(() => BOOT0.bg.remove(), 1500); document.body.classList.add('live'); });
-// The Codex's kinds load when the Codex asks for them (muster.ensure, the entry on show), not in the background:
-// readying a kind to draw costs the page a few hundred milliseconds each, which on the home page was a hitch every
-// half second for a minute.
+// The reveal (owner's note 196): the loading screen stands until the live view is drawn and its frames come steadily
+// (the first ones after the hand-over still send the last textures and fill the shadow map: a hitch shown to the player
+// reads as a stumble), then gives way to it and the interface in one fade. Steady: the last STEADY_N frames each within
+// half as long again as their median (and under STEADY_MS, or the machine's own pace where that is slower: a slow
+// card draws every frame slowly, evenly); never held longer than STEADY_MAX after the first frame, whatever the
+// machine. The screen's own rules (its grace, its least time up) are boot.js unveil's.
+const STEADY_N = 8, STEADY_MS = 40, STEADY_MAX = 1400;
+function reveal() {
+  return new Promise((res) => {
+    const t1 = performance.now(), dts = []; let lt = t1, run = 0;
+    const step = (t) => {
+      dts.push(t - lt); lt = t; if (dts.length > STEADY_N) dts.shift();
+      const md = dts.slice().sort((a, b) => a - b)[dts.length >> 1], lim = Math.min(200, Math.max(STEADY_MS, md * 1.5));
+      run = dts.length === STEADY_N && dts.every((d) => d <= lim) ? STEADY_N : Math.max(0, dts.length - 1 - dts.map((d) => d > lim).lastIndexOf(true));
+      const waited = t - t1, f = Math.max(Math.min(1, run / STEADY_N), Math.min(1, waited / STEADY_MAX));
+      within('steady', f);
+      if (run < STEADY_N && waited < STEADY_MAX) { requestAnimationFrame(step); return; }
+      tick('steady ' + JSON.stringify({ frames: run, ms: Math.round(waited) }));
+      // (this load's steps kept for the next one's weights: the time from the step before to each step's tick)
+      try { const B = window.BOOT, at = (k) => { const e = B.find((x) => x[0] === k || x[0].startsWith(k + ' ')); return e ? e[1] : null; }, steps = {}; let prev = 0;
+        for (const [k] of STEPW) { const t = at(k); if (t != null) { steps[k] = Math.round(t - prev); prev = t; } }
+        const lt = at('land'), l0 = at('found'), hn = HEIGHTS.now;
+        localStorage.setItem('ba_menu_load', JSON.stringify({ v: 1, steps, heights: hn && lt > l0 ? { f: Math.min(0.98, hn.ms / (lt - l0)), pauses: Math.max(1, hn.pauses) } : HEIGHTS, furnish: PACE.n || PACE.furnish })); } catch (e) { }
+      BOOT0.unveil(['live']).then((up) => {
+        window.BOOT.push(['revealed', Math.round(performance.now())]); console.log('boot menu revealed ' + Math.round(performance.now() - T0) + ' ms');
+        // (the interface could not take the focus while hidden: the home's first item gets it, as ui.go gives it)
+        if (ui.page === 'home' && (!document.activeElement || document.activeElement === document.body)) { const it = document.querySelector('#ui .rail .item'); if (it) it.focus({ preventScroll: true }); }
+        setTimeout(res, up ? 450 : 0);
+      });
+    };
+    requestAnimationFrame(step);
+  });
+}
+const revealed = reveal();
+// (the Codex's kinds readied from a little after the menu is up, whatever page it is on: readyNear above)
+revealed.then(() => setTimeout(preload, 1500));
+// (The Codex's kinds are readied in the background one step a frame, in frames where the camera stands (preload above):
+// loaded all at once they cost the page a few hundred milliseconds each, which on the home page was a hitch every half
+// second for a minute.)
 tick('first frame');
 rigs.settled().then(() => { window.BOOT.push(['all loaded', Math.round(performance.now())]); console.log('boot all loaded ' + Math.round(performance.now() - T0) + ' ms'); });
 // Once the menu is idle, the battle's files are fetched into the browser's cache, quietly and one at a time: every
@@ -519,13 +654,13 @@ rigs.settled().then(() => new Promise((r) => setTimeout(r, 1500))).then(async ()
   }
   PREFETCH.done = true;
 });
-let leavingPage = false; addEventListener('pagehide', () => { leavingPage = true; });
 console.log('boot kinds ' + [...rigs.kinds.values()].map((K) => [K.key + (K.kind.source ? '(' + K.kind.source + ')' : '') + ':' + K.kind.wall, K.kind.cpu || 0]).sort((a, b) => b[1] - a[1]).slice(0, 25).map((a) => a.join(':')).join(' ') + ' | total ' + [...rigs.kinds.values()].reduce((a, K) => a + (K.kind.cpu || 0), 0) + ' ms (after the bake) in ' + rigs.kinds.size);
 window.SETHOUR = (h) => { setHour(h); if (getHour() === 'cycle') { CYC.u0 = cycleAt(startHour()); CYC.t0 = now; } stage.setLook(lookNow(), now, true); return getHour(); };
 // (tools: the cycle put at a point of its loop, u 0 .. 1, and held there or let run: films, the contact sheet)
 window.SETCYCLE = (u, run = false) => { setHour('cycle'); CYC.u0 = u; CYC.t0 = now; if (!run) CYC.S = 0; else if (!CYC.S) CYC.S = CYCLE_S; stage.setLook(lookNow(), now, true); return u; };
 window.CYCSPEED = (k) => { const u = cycleU(); CYC.S = CYCLE_S / k; CYC.u0 = u; CYC.t0 = now; return CYC.S; };
 window.CYCLE = () => ({ u: ((cycleU() % 1) + 1) % 1, S: CYC.S, hour: getHour() }); window.WOOD = forest; window.UI = ui; window.RIGS = rigs; window.MUSTER = muster; window.CAMS = cams; window.STAGE = stage; window.TRAIN = ctx.train; window.HEIGHTAT = H;
+window.PREIDLE = () => [Math.round(frameGap), Math.round(gapUsual()), cams.progress(now), muster.orbit.busy, document.hidden];   // (why the readying waits: tools)
 window.FILM = { start() { manual = true; }, frame(dt) { frame(now + dt, dt); }, ui, now: () => now };
 window.STATS = () => ({ rigs: rigs.stats(), calls: stage.renderer.info.render.calls, tris: stage.renderer.info.render.triangles, forest: forest.stats() });
 // frame cost, from a quiet start: n frames of the whole loop (scene, camera, interface), synchronised with the GPU
@@ -533,7 +668,8 @@ window.BENCH = (n = 60) => { manual = true; const gl = stage.renderer.getContext
   for (let i = 0; i < n; i++) { const a = performance.now(); frame(now + 1 / 60, 1 / 60); gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px); ts.push(performance.now() - a); }
   manual = false; last = performance.now(); requestAnimationFrame(loop); ts.sort((a, b) => a - b); return { mean: +(ts.reduce((a, b) => a + b) / n).toFixed(2), p50: +ts[n >> 1].toFixed(2), p95: +ts[Math.floor(n * 0.95)].toFixed(2) }; };
 window.BOOT_MS = performance.now() - T0;
-window.READY = true; document.body.classList.add("ready");
+// (READY once the loading screen has gone: the tools that wait for it take their pictures of the live menu)
+revealed.then(() => { window.READY = true; document.body.classList.add("ready"); });
 window.PROFA = (n = 20) => { const by = {}; for (const a of life.actors) { const k = a.id; const t0 = performance.now(); for (let i = 0; i < n; i++) a.update(now + i / 30, Object.assign({ night: 0.6, active: 1 }, a.st)); by[k] = (by[k] || 0) + (performance.now() - t0) / n; } for (const k in by) by[k] = +by[k].toFixed(3); return by; };
 window.PROF = (n = 10) => { const r = {}; const T = (k, f) => { const a = performance.now(); for (let i = 0; i < n; i++) f(now + i / 30); r[k] = +((performance.now() - a) / n).toFixed(2); };
   T('land', (t) => land.update(t, stage.look)); T('town', (t) => town.update(t, stage.look)); T('rail', (t) => rail.update(t)); T('life', (t) => life.update(t, stage.look)); T('court', (t) => court.update(t, stage.look));

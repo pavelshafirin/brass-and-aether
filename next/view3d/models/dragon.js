@@ -224,6 +224,9 @@ export function trunkRings() {
   R.push({ p: add(H('head'), [0, 0.04, -0.02]), rx: 0.19, ry: 0.19 });
   return R;
 }
+// the haunch's muscle mass: a ball at HZ along the trunk, 0.65 of the ring's half width out, of radii HRAD (the wing's
+// root is laid over its crown)
+const HZ = T('spH2')[2] - 0.02, HRAD = [0.23, 0.28, 0.42];
 const SPINE = ['tail8', 'tail7', 'tail6', 'tail5', 'tail4', 'tail3', 'tail2', 'tail1', 'spH2', 'spH1', 'spC1', 'spC2', 'neck1', 'neck2', 'neck3', 'neck4', 'neck5', 'head'];
 // the trunk's ring at z (for things laid on it: the saddle cloth, the flank's line)
 function ringAt(R, z) {
@@ -358,7 +361,7 @@ export function build(K, { lod }) {
       K.skin(g, mHide, (i, x, y, zz) => wfn(Math.abs(x - c[0]) / rad[0], (zz - c[2]) / rad[2]), { label: lbl });
     };
     mass(T('spC2')[2] - 0.12, 0.7, 0.05, [0.21, 0.29, 0.34], (ox) => wmix([[0.65, { spC2: 1 }], [0.2 * (0.5 + ox), { ['armU' + Sd]: 1 }], [0.15, { ['hum' + Sd]: 1 }]]), 'shoulder girdle');
-    mass(T('spH2')[2] - 0.02, 0.65, 0.0, [0.23, 0.28, 0.42], (ox, oz) => wmix([[0.6, { spH2: 1 }], [0.25 * (0.5 + ox), { ['thigh' + Sd]: 1 }], [0.15 * clamp(-oz + 0.3), { tail1: 1 }]]), 'haunch');
+    mass(HZ, 0.65, 0.0, HRAD, (ox, oz) => wmix([[0.6, { spH2: 1 }], [0.25 * (0.5 + ox), { ['thigh' + Sd]: 1 }], [0.15 * clamp(-oz + 0.3), { tail1: 1 }]]), 'haunch');
   }
   // the belly scutes: a pale strip under the tail's root, the belly, the chest and the throat, standing just proud of
   // the hide (the painted bands segment it)
@@ -502,7 +505,16 @@ export function build(K, { lod }) {
       // (the root runs along the flank from the shoulder over the hip and on to the first quarter of the tail, high on
       // the flank at the hip ([dragon6]), above the haunch, so the thigh swinging forward in the walk does not cut it)
       const tb = add(T('tail2'), [s * 0.08, 0.1, 0]);
-      const flank = poly([[sh, w1('hum')], [side(H('spC1')[2], 0.55), { spC1: 1 }], [side(H('spH1')[2] - 0.15, 0.6), { spH1: 1 }], [side(T('spH2')[2], 0.7), { spH2: 1 }], [side(T('tail1')[2], 0.7), { tail1: 1 }], [tb, { tail2: 1 }]]);
+      // (over the hip the root rides on the haunch's crown, a little above it and sharing a fifth of the thigh as the
+      // haunch does there: laid along the flank under the crown, the haunch's top stood up through the wing's root from
+      // above, and with the thigh swung back in flight its ball pushed through the panel)
+      const hr = ringAt(RR, HZ), hx = s * hr.rx * 0.65;
+      const onHaunch = (z, up, w) => {
+        const p = side(z, up), a = 1 - ((z - HZ) / HRAD[2]) ** 2 - ((p[0] - hx) / HRAD[0]) ** 2, y = a > 0 ? hr.p[1] + HRAD[1] * Math.sqrt(a) + 0.03 : -1;
+        return y > p[1] ? [[p[0], y, z], wmix([[0.8, w], [0.2, w1('thigh')]])] : [p, w];
+      };
+      const flank = poly([[sh, w1('hum')], [side(H('spC1')[2], 0.55), { spC1: 1 }], [side(H('spH1')[2] - 0.15, 0.6), { spH1: 1 }], onHaunch(HZ + 0.25, 0.65, { spH2: 1 }), onHaunch(T('spH2')[2], 0.7, { spH2: 1 }),
+        onHaunch(HZ - 0.2, 0.7, wmix([[0.5, { spH2: 1 }], [0.5, { tail1: 1 }]])), onHaunch(T('tail1')[2], 0.7, { tail1: 1 }), [tb, { tail2: 1 }]]);
       const arm = poly([[sh, w1('hum')], [el, w1('fore')], [wr, w1('wrist')]]);
       // (the last panel's edge sweeps in from the fourth finger's tip to the tail in one concave arc)
       const trail = poly(scallop(NE).map((t) => [lerp3(lerp3(tb, tip, t), el, 0.22 * Math.sin(Math.PI * t) + notch(t, s > 0 ? 0.7 : 0.55, 0.05, lod < 2 ? 0.07 : 0)), wmix([[1 - t, { tail2: 1 }], [t, w1('f4b')]])]));

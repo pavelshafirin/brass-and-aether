@@ -8,7 +8,7 @@ import * as WOOD from './models/wood.js';
 import { rigSource, unitScale } from './cast.js';
 import { standIn } from '../../view3d/actors.js';
 import { SITE, riverX, riverW, PATH_V, inCourtPlace, COURT_GLADES, STAGES, inStage } from './layout.js';
-import { FADE_S } from './fade.js';
+import { FADE_S, shownOf } from './fade.js';
 import { makeWires } from './wires.js';
 
 const TAU = Math.PI * 2;
@@ -59,7 +59,7 @@ export async function makeWatchers(ctx, rigs, stage, data) {
   }
   // each archer has a tell for the second look: now and then a glint (an arrowhead, an eye) and breath in the cold
   const tells = archers.map((a) => [a.x, a.y + 0.62 * unitScale('archer', data), a.z]);
-  for (const [x, y, z] of tells) ctx.smoke.add(x - 0.1, y, z, { rate: 0.18, life: 2.2, rise: 0.12, size: [0.04, 0.28], spread: 0.03, dark: 0, alpha: 0.1 });
+  tells.forEach(([x, y, z], i) => ctx.smoke.tie(ctx.smoke.add(x - 0.1, y, z, { rate: 0.18, life: 2.2, rise: 0.12, size: [0.04, 0.28], spread: 0.03, dark: 0, alpha: 0.1 }), archers[i]));
   // ---- the wolf behind the ferns: walks the edge slowly one way and back again
   const prowl = rigs.add('m:wolf', { team: 0x5e3a58, clip: 'walk', phase: 0 });
   const pz0 = -10, pz1 = 12;
@@ -71,12 +71,16 @@ export async function makeWatchers(ctx, rigs, stage, data) {
   // ---- rune-stones, toadstool rings, fallen trunks, lanterns, crystals along the edge and round the Grove
   const props = [];
   for (let i = 0; i < 90; i++) {
-    const z = -70 + R() * 130, x = bank(z) + 1.5 + Math.pow(R(), 1.6) * 16, kind = ['runestone', 'toadstools', 'toadstools', 'fungus', 'lantern', 'menhir', 'crystals'][(R() * 7) | 0];
+    const z = -70 + R() * 130, x0 = bank(z) + 1.5 + Math.pow(R(), 1.6) * 16, kind = ['runestone', 'toadstools', 'toadstools', 'fungus', 'lantern', 'menhir', 'crystals'][(R() * 7) | 0];
+    // (none inside the grown palisade's briar, furnish.js, from 6 to 8 past the bank: one set in it showed only its tips
+    // above the dark core, white crystals hanging in the air in the Codex, owner's note 195; moved into the wood behind)
+    const w0 = bank(z) + 5.6, x = x0 > w0 && x0 < w0 + 2.8 ? w0 + 2.8 + (x0 - w0) * 0.5 : x0;
     if (Math.hypot(x - SITE.grove.x, z - SITE.grove.z) < 7 || Math.hypot(x - SITE.moonwell.x, z - SITE.moonwell.z) < 4 || inStage(x, z, 0.5)) continue;
     props.push(rigs.add(kind, { x, y: H(x, z) - 0.03, z, yaw: R() * TAU, team: 0x6a4a8a, shadow: kind !== 'toadstools' }));
   }
   for (const [x, z] of PATH_V) props.push(rigs.add('lantern', { x: x - 1.2, y: H(x - 1.2, z), z, yaw: R() * TAU, team: 0x6a4a8a }));
-  for (const inst of props) { const K = rigs.kinds.get(inst.key); for (const l of K.lights) { const w = rigs.worldOf(K, inst, l); glows.add(w.x, w.y, w.z, l.color || 0x9dffb0, 0.5 * 1.6, 1); } }
+  // (each light tied to its prop: left out with it, fade.js shownOf)
+  for (const inst of props) { const K = rigs.kinds.get(inst.key); for (const l of K.lights) { const w = rigs.worldOf(K, inst, l); glows.tie(glows.add(w.x, w.y, w.z, l.color || 0x9dffb0, 0.5 * 1.6, inst.key === 'lantern' ? 4 : 1), inst); } }   // (a lantern's light a bud in its cage, fx.js kind 4)
   // ---- motes and wisps deep in the wood
   for (let i = 0; i < 160; i++) { const z = -80 + R() * 150, x = bank(z) + 4 + R() * 22; glows.add(x, H(x, z) + 0.4 + R() * 3, z, R() < 0.7 ? 0x9dffb0 : 0xd8c0ff, 0.12 + R() * 0.2, 2); }
   // ---- eyes in the dark between the trunks: a pair each, blinking, now and then gone
@@ -173,6 +177,7 @@ export async function makeWatchers(ctx, rigs, stage, data) {
     for (let i = 0; i < 7; i++) { const a = i / 7 * TAU, x = cx + Math.cos(a) * 2.6, z = cz + Math.sin(a) * 2.6; rigs.add('menhir', { x, y: H(x, z) - 0.05, z, yaw: -a + Math.PI / 2, team: 0x6a4a8a }); }
     glows.add(cx, H(cx, cz) + 0.6, cz, 0x9fd8ff, 1.6, 1); glows.add(cx, H(cx, cz) + 1.4, cz, 0xb8a0ff, 0.9, 2); }
   // ---- a spider's web strung between two trunks near the edge, and a cocoon hanging below a bough
+  const hung = [];
   { const wx = bank(31) + 3.2, wz = 31, wy = H(wx, wz) + 2.2, pts = [], R2 = rng(91), spokes = 13, rings = 9, rad = 1.6;
     const at = (a, r) => [wx, wy + Math.sin(a) * r, wz + Math.cos(a) * r];
     for (let i = 0; i < spokes; i++) { const a = i / spokes * TAU; pts.push(...at(a, 0.05), ...at(a, rad * (0.9 + R2() * 0.2))); }
@@ -182,7 +187,11 @@ export async function makeWatchers(ctx, rigs, stage, data) {
     const web = makeWires(pts, { color: 0xb8c8d8, width: 0.006, opacity: 0.45 }); group.add(web);
     const coc = new THREE.Mesh(new THREE.SphereGeometry(1, 10, 8).scale(0.22, 0.55, 0.22), new THREE.MeshStandardMaterial({ color: 0xa8a898, roughness: 0.9 }));
     coc.position.set(wx + 0.6, wy - 0.4, wz - 2.4); group.add(coc);
-    group.add(makeWires([wx + 0.6, wy + 2.4, wz - 2.4, wx + 0.6, wy + 0.15, wz - 2.4], { color: 0xb8c8d8, width: 0.006, opacity: 0.45 })); }
+    const thread = makeWires([wx + 0.6, wy + 2.4, wz - 2.4, wx + 0.6, wy + 0.15, wz - 2.4], { color: 0xb8c8d8, width: 0.006, opacity: 0.45 }); group.add(thread);
+    // (the web hangs from the trunks nearest its two anchors and the cocoon from the bough over it: where the Codex's
+    // line of sight leaves one of them out, the web, the cocoon and its thread go with it, fade.js shownOf)
+    const trunk = (x, z) => trees.reduce((b, t) => (Math.hypot(t.x - x, t.z - z) < Math.hypot(b.x - x, b.z - z) ? t : b), trees[0]);
+    hung.push({ parts: [web], by: [trunk(wx, wz + 1.6), trunk(wx, wz - 1.4)] }, { parts: [coc, thread], by: [trunk(wx + 0.6, wz - 2.4)] }); }
   // ---- will-o'-the-wisps drifting at the edge and over the water's margin
   for (let i = 0; i < 24; i++) { const z = -60 + R() * 110, x = bank(z) - 1 + R() * 8; glows.add(x, H(x, z) + 0.8 + R() * 1.2, z, R() < 0.5 ? 0x9dffd0 : 0xa8c8ff, 0.45 + R() * 0.3, 2); }
   // ---- a shape that crosses a gap between the trunks every so often and is gone
@@ -203,6 +212,7 @@ export async function makeWatchers(ctx, rigs, stage, data) {
     update(t, L) {
       { const dt = Math.min(0.1, Math.max(0, t - coneT)); coneT = t; MU.uCF.value = Math.max(0, Math.min(1, MU.uCF.value + (coneOn ? 1 : -1) * dt / FADE_S)); }
       prowlAt(t); shadeAt(t);
+      for (const h of hung) { const on = h.by.every((o) => shownOf(o) > 0.5); for (const m of h.parts) m.visible = on; }
       if (curtain) { const c = stage.camera.position; curtain.visible = c.x < bank(c.z) + 3; }
       EU.uTime.value = t; EU.uGlow.value = L.glow; EU.uH.value = stage.H;
       MU.uTime.value = t; MU.uCol.value.copy(L.fogE).lerp(L.sky, 0.3).multiplyScalar(0.9 + L.night * 0.2); const cIn = stage.camera.position.x > bank(stage.camera.position.z) + 3;

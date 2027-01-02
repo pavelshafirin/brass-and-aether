@@ -25,7 +25,13 @@ const P0 = SF.preset(FG), PS = P0.h / 0.7;
 const RUN_DUR = H.clipInfo('run', P0).dur, RUN_DIST = H.stride('run', P0);
 
 // the rig's locomotion (walk and jog by speed), turns, hit, three idles and three deaths
-const IC = H.infantryClips(P0, { via: 'attack@0', death: 2, idleFps: 6 });
+// (the pose a change of clip passes through, actors.js [court7], is the rest's own carry: it was the aim, so a Rifleman
+// at rest brought his rifle up to the shoulder for an instant each time he turned or set off, 0.14 tiles above either
+// end. Through the carry no change lifts it, and the rifle keeps as clear of the legs as it did through the aim, or
+// clearer (dev check: the rifle's line against the legs' through every change from and to the rest, the walk, the jog,
+// the turns and the shot); a plain blend, with no via pose, let it pass 0.01 tiles deeper into a leg from the walk or
+// jog into the shot)
+const IC = H.infantryClips(P0, { via: 'idle:0@0', death: 2, idleFps: 6 });
 export const meta = {
   variants: SD.variants(KIND),
   id: 'rifleman', name: 'Rifleman', kind: 'unit', faction: 'concord', class: 'infantry',

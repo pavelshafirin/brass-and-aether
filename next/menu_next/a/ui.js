@@ -131,12 +131,6 @@ export function makeUI(api) {
     d = Object.assign({ v: 1, name: S.name, look: S.side, from: page }, d);
     const url = '../../index.html#launch=' + encodeURIComponent(JSON.stringify(d));
     document.body.classList.add('leaving');
-    // the game page's loading screen stands on the view the player has just left: this frame of the scene, without
-    // the interface (taken in the frame's own animation callback, after the scene has drawn into it), kept for this
-    // tab only; without WebGL, or before the scene has drawn, the place's still is used there instead
-    const cv = document.getElementById('scene');
-    if (cv && (!api.live || api.live())) requestAnimationFrame(() => { try { const w = Math.min(1280, cv.width), h = Math.round(cv.height * w / cv.width), c = document.createElement('canvas'); c.width = w; c.height = h; c.getContext('2d').drawImage(cv, 0, 0, w, h); sessionStorage.setItem('ba_launch_bg', c.toDataURL('image/jpeg', 0.8)); } catch (e) { try { sessionStorage.removeItem('ba_launch_bg'); } catch (e2) { } } });
-    else try { sessionStorage.removeItem('ba_launch_bg'); } catch (e) { }
     setTimeout(() => location.assign(url), S.motion === 'reduced' ? 60 : 200);
   }
   let leaving = false;

@@ -20,8 +20,9 @@ const { startGame } = require(path.join(__dirname, "play.js"));
     const ev = async (js) => JSON.parse(await b.eval(`JSON.stringify((() => { ${js} })())`));
     try {
       for (let i = 0; i < 300; i++) { if (await b.eval("!!(G && G.tick > 30 && V3B.mod && V3B.mod.S && V3B.mod.S.actors && V3B.mod.S.actors.audit)")) break; await b.wait(500); }
+      // (boss: true lets the sim's dev spawn make a boss kind, the Dragon or the Landship; an ordinary kind ignores it)
       await ev(`const h = [...G.ents.values()].find((e) => e.owner === G.me && e.isBld); window.H0 = h; G.cam.z = 0.8; centerOn(h.x + 200, h.y + 200);
-        cmd({ c: 'dev', spawn: '${kind}', n: ${N}, x: h.x + 200, y: h.y + 150 }); return 1;`);
+        cmd({ c: 'dev', spawn: '${kind}', n: ${N}, x: h.x + 200, y: h.y + 150, boss: true }); return 1;`);
       const check = async (step) => {
         await b.wait(2500);
         const r = await ev(`const A = V3B.mod.S.actors.audit(); let live = 0; for (const e of G.ents.values()) if (e.kind === '${kind}') live++; return { live, a: A['${kind}'] || null, all: A };`);
@@ -31,7 +32,7 @@ const { startGame } = require(path.join(__dirname, "play.js"));
         if (o.shot) await b.shot(path.join(o.shot, `${kind}-${step}.png`));
       };
       await check("after " + N);
-      for (let i = 0; i < M; i++) { await ev(`cmd({ c: 'dev', spawn: '${kind}', n: 1, x: H0.x + 200 + ${(i % 8) * 20}, y: H0.y + 260 + ${Math.floor(i / 8) * 20} }); return 1;`); await b.wait(200); }
+      for (let i = 0; i < M; i++) { await ev(`cmd({ c: 'dev', spawn: '${kind}', n: 1, x: H0.x + 200 + ${(i % 8) * 20}, y: H0.y + 260 + ${Math.floor(i / 8) * 20}, boss: true }); return 1;`); await b.wait(200); }
       await check("after " + (N + M));
     } catch (err) { console.log(kind + " FAILED " + err.message); bad++; } finally { await b.close(); }
   }

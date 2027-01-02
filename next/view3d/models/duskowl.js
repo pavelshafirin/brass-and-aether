@@ -45,7 +45,7 @@ const CLIP = { idle: 'glide', fly: 'cruise', load: 'load', unload: 'unload', hit
 const { H, T } = BM.joints(SK), { add, sub, mul, lerp3, len, norm } = BM.V3;
 const lerp = (a, b, k) => a + (b - a) * k, clamp = (x, a, b) => Math.max(a, Math.min(b, x));
 const sm = (e0, e1, x) => { const t = clamp((x - e0) / (e1 - e0), 0, 1); return t * t * (3 - 2 * t); };
-const REV = 's8';   // bump with any change to the painters (the page caches painted layers by name and source)
+const REV = 's9';   // bump with any change to the painters (the page caches painted layers by name and source)
 
 // ---- shared shape tables (geometry and painters read the same numbers) ----
 
@@ -87,6 +87,11 @@ function plan(s) {
   const ch = x < 0.27 ? lerp(0.46, 0.6, sm(0.05, 0.27, x)) : x < 0.48 ? lerp(0.6, 0.56, (x - 0.27) / 0.21) : lerp(0.56, 0.46, (x - 0.48) / 0.08);
   return { x, le, ch, te: le - ch };
 }
+// the shoulder cape (see build; the Roc's, inside the blanket's span here): spine angle th0 and shell scale k on the back, where it meets the wing (aJ of the way
+// across), out to x1 on the wing; from zF (the chest) to zB over the back and cB of the chord on the wing; the roll
+// over the leading edge (wrap ahead of it, dropping roll per unit); the lift off the skin (off); f0: where the wing's
+// weights are whole (f1 of the way across); uS: the wing page's u where the cape leaves the body (its root: the scapulars)
+const SHOULDER = { th0: 0.9, k: 1.02, aJ: 0.4, x1: 0.27, zF: 0.1, zB: -0.12, cB: 0.62, wrap: 0.035, roll: 0.55, off: 0.012, f1: 0.55, uS: 0.16, cols: 6, colsMin: 3, rows: 5, rowsMin: 2, far: { th0: 0.75, k: 0.995, zF: 0.08 } };
 // the primaries: broad soft blades, the middle ones longest so the tip is round, little splayed (an owl's hand)
 const FING = [0.21, 0.255, 0.275, 0.27, 0.25, 0.22], FW = 0.1, SPLAY = 0.7;
 // atlas regions (u0, v0, u1, v1) on the body page; the body loft fills v BV0..BV1 (head at the top)
@@ -281,12 +286,13 @@ function paintWing(c, S, side, mode, dye) {
     c.restore();
   }
   if (!Hm) {
-    // form shading: the leading edge's roll catches light on top and darkens below; the root in the body's shadow
+    // form shading: the leading edge's roll catches light on top and darkens below; the root a little in the body's
+    // shadow (lightly: the root shows when the wing is raised, and the shoulder cape covers it at rest)
     c.save(); c.globalCompositeOperation = 'source-atop';
     const g = c.createLinearGradient(0, 0, 0, S);
     (top ? [[0, 'rgba(255,240,220,0.14)'], [0.08, 'rgba(0,0,0,0)'], [1, 'rgba(0,0,0,0)']] : [[0, 'rgba(0,0,0,0.35)'], [0.12, 'rgba(0,0,0,0)'], [1, 'rgba(0,0,0,0)']]).forEach(([k, col]) => g.addColorStop(k, col));
     c.fillStyle = g; c.fillRect(0, 0, S, S);
-    const r = c.createLinearGradient(0, 0, X(0.16), 0); r.addColorStop(0, 'rgba(0,0,0,0.45)'); r.addColorStop(1, 'rgba(0,0,0,0)');
+    const r = c.createLinearGradient(0, 0, X(0.16), 0); r.addColorStop(0, 'rgba(0,0,0,' + (top ? 0.12 : 0.3) + ')'); r.addColorStop(1, 'rgba(0,0,0,0)');
     c.fillStyle = r; c.fillRect(0, 0, X(0.16), S);
     c.restore();
   }
@@ -483,7 +489,10 @@ export function build(K, { lod }) {
     return [pl.x * sd, y, pl.le - pl.ch * c];
   };
   const wWt = (x, Sd) => {
-    const ax = Math.abs(x), eb = H('hum' + Sd)[0], el = H('fore' + Sd)[0], wr = H('hand' + Sd)[0];
+    // (the joints' distances out from the middle: the right wing's joints lie at negative x, and read signed they put
+    // every point of that wing past the wrist, so the whole right wing rode on the hand as one rigid plate, tearing
+    // away from the shoulder in every stroke)
+    const ax = Math.abs(x), eb = Math.abs(H('hum' + Sd)[0]), el = Math.abs(H('fore' + Sd)[0]), wr = Math.abs(H('hand' + Sd)[0]);
     // (the root: the wing's surface where it leaves the body follows the body, and takes up the humerus's turn over
     // the next 0.09 out, a short soft shoulder; ending at the body's surface, the root swung its trailing edge out of
     // the flank with the arm's twist and sweep, up to 0.05-0.1 of the model's units in a wingbeat and a stoop)
@@ -513,6 +522,51 @@ export function build(K, { lod }) {
       const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2)); g.setIndex(idx); g.computeVertexNormals();
       for (const [gg] of twoFaced(g, sd > 0)) K.mesh(gg, mQuill, { bone: 'prim' + k + Sd, space: 'model', label: 'fingers' });
     });
+    // the shoulder: the scapulars and the marginal coverts as one feathered cape over the join. Its inner edge lies on
+    // the back under the saddle blanket, its outer edge on the wing's upper skin out to SHO.x1, and its front row rolls
+    // over the leading edge down onto the breast, so the wing's root has no free edge. Each point blends from the
+    // body to the wing's own weights over the back (f), so from the join out it moves with the wing's skin under it:
+    // when the arm rises the part on the back lifts a little with it, a feathered slope from under the blanket into the
+    // wing, and folded in the stoop the cape lies on the folded wing instead of crossing the blanket (a real bird's
+    // scapulars and coverts cover the join the same way, and the muscle under them rounds the shoulder from the front)
+    {
+      // (at the far level the blanket and the body are coarse, so the cape starts lower on the back and lies closer to
+      // it, or its corners show through the blanket's edge)
+      const SHO = lod >= 2 ? Object.assign({}, SHOULDER, SHOULDER.far) : SHOULDER;
+      const ca = Sg(SHO.cols, SHO.colsMin), cb = Sg(SHO.rows, SHO.rowsMin);
+      const cape = (a, b) => {
+        // across (a): over the back from the spine to where the wing leaves the body, then along the wing's upper skin
+        const z0 = lerp(SHO.zF, SHO.zB, b), r0 = fineAt('z', z0);
+        const thJ = Math.asin(clamp((Y0 + 0.012 - r0.y) / (r0.ry * SHO.k), -1, 1)), xJ = Math.cos(thJ) * r0.rx * SHO.k;
+        let p, u0;
+        if (a <= SHO.aJ) { const th = lerp(SHO.th0, thJ, sm(0, 1, a / SHO.aJ) * 0.5 + 0.5 * a / SHO.aJ); p = [Math.cos(th) * r0.rx * SHO.k * sd, r0.y + Math.sin(th) * r0.ry * SHO.k, z0]; u0 = SHO.uS * a / SHO.aJ; }
+        else {
+          const u = (a - SHO.aJ) / (1 - SHO.aJ), x = lerp(xJ, SHO.x1, u); u0 = lerp(SHO.uS, (x - WX0) / (WX1 - WX0), sm(0, 0.5, u));
+          const pl = plan((x - WX0) / (WX1 - WX0)), zW = lerp(pl.le + SHO.wrap, pl.le - SHO.cB * (1 - 0.45 * u) * pl.ch, b), c = (pl.le - zW) / pl.ch;
+          const on = surf((x - WX0) / (WX1 - WX0), clamp(c, 0, 1), sd, false);
+          // (ahead of the leading edge the front rows roll down over it, toward the breast; the lift off the skin tapers
+          // toward the outer edge, where the cape is welded to the wing, and toward the rear hem, which lies flush; the hem
+          // curves forward toward the outer edge, so the cape ends in a rounded lobe on the wing, not a square step)
+          const roll = c < 0 ? -c * pl.ch : 0;
+          p = [x * sd, on[1] + SHO.off * (1 - 0.6 * u) * (1 - 0.6 * b * b) - roll * SHO.roll * (1 - 0.5 * u), zW];
+          // (blend the wing part's front into the body's front edge near the join, so the roll meets the chest)
+          const kz = 1 - sm(0, 0.35, u); p[2] = lerp(p[2], z0, kz * (1 - b)); p[1] = lerp(p[1], r0.y + Math.sin(thJ) * r0.ry * SHO.k, kz * 0.5);
+        }
+        return { p, uv: [u0, 0.5 + 0.5 * (0.98 - 0.96 * clamp(lerp(-0.02, SHO.cB, b), 0, 1))] };
+      };
+      const { g } = grid(K, ca, cb, cape, 1);
+      const cw = (i, x, y, z) => {
+        const w = wWt(x, Sd);
+        // (f: how much of the wing's own weighting a point takes, from none at the spine to all a little past the join)
+        const f = sm(0, SHO.f1, capeA[i]), o = {};
+        for (const k in w) o[k] = (o[k] || 0) + f * w[k];
+        o.body = (o.body || 0) + (1 - f);
+        for (const k in o) if (o[k] < 1e-4) delete o[k];
+        return o;
+      };
+      const capeA = []; for (let i = 0; i <= ca; i++) for (let j = 0; j <= cb; j++) capeA.push(i / ca);
+      K.skin(g, mTop, cw, { label: 'shoulder' });
+    }
   }
 
   // ---- the tail: one fan, skinned across the outer feathers' bones, its wedge and ragged tips cut out ----

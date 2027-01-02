@@ -96,15 +96,32 @@ export async function makeLand(stage, o = {}) {
     // worker compiling the kit's programs holds the graphics card, frames came a tenth of a second apart, and the
     // height field's few seconds of work took half a minute waiting for them. The interface still paints whenever
     // the card lets it; the work no longer waits for that)
-    pause = () => { const t = performance.now(); W.n++; return new Promise((r) => setTimeout(() => { W.ms += performance.now() - t; r(); }, 0)); },
-    tick = (n) => { console.log('land ' + n + ' ' + Math.round(performance.now() - T[T.length - 1]) + ' ms (waited ' + Math.round(W.ms) + ' ms in ' + W.n + ' pauses)'); W.ms = W.n = 0; return pause().then(() => { T.push(performance.now()); }); };
+    pause = () => { if (o.step) o.step(null); const t = performance.now(); W.n++; return new Promise((r) => setTimeout(() => { W.ms += performance.now() - t; r(); }, 0)); },
+    // (o.step: each part reported as it is done, and every pause with null, for the menu's loading bar: the land is a third
+    // of a first visit's wait)
+    tick = (n) => { console.log('land ' + n + ' ' + Math.round(performance.now() - T[T.length - 1]) + ' ms (waited ' + Math.round(W.ms) + ' ms in ' + W.n + ' pauses)'); W.ms = W.n = 0; if (o.step) o.step(n); return pause().then(() => { T.push(performance.now()); }); };
   await buildHeights(pause); await tick('heights');
   // the country round the town (fields.js): its streams cut into the ground before the ground is made
   const F = await makeFields(PATHS.plan, pause); cutStreams(F); await tick('fields');
   const mask = buildMasks(); await tick('masks');
   // ---- textures, all tiling and made here
   const B = (size, body, srgb) => bakeTex(stage.renderer, size, body, srgb);
-  const grassT = B(512, `float a = pf(uv, 16.0, 4), b = pn(uv * 128.0, 128.0), k = 0.72 + a * 0.5 + (b - 0.5) * 0.25; c.rgb = vec3(0.36 * k, 0.45 * k + (b - 0.5) * 0.03, 0.2 * k);`);
+  // the grass: its patches (a) over a turf of single blades, two to each of 64 x 64 cells, lying every way, a blade lighter
+  // toward its tip, the gaps between them in shade. It was the patches over a value noise alone, which from the Codex's
+  // few paces read as a blur under every kind on a lawn; the blades give the close view a grain, and further off the
+  // mipmaps average them back to the colour the grass had. (At 1024 a blade is a few texels wide with a soft edge: at 512
+  // the Codex's close view magnified each into a jagged hairline.)
+  const grassT = B(1024, `float a = pf(uv, 16.0, 4), b = pn(uv * 128.0, 128.0);
+    vec2 P = uv * 64.0, ci = floor(P); float lum = 0.8, tip = 0.0;
+    for (int j = -1; j <= 1; j++) for (int i = -1; i <= 1; i++) for (int n = 0; n < 2; n++) {
+      vec2 cc = ci + vec2(float(i), float(j)), q = cc + vec2(float(n) * 17.0, float(n) * 29.0);
+      float r1 = hp(q, 64.0), r2 = hp(q + 31.0, 64.0), r3 = hp(q + 63.0, 64.0), r4 = hp(q + 97.0, 64.0);
+      vec2 dir = vec2(cos(r3 * 6.2832), sin(r3 * 6.2832)), d = P - cc - vec2(r1, r2); float L = 0.55 + r4 * 0.85;
+      float t = clamp(dot(d, dir), -L, L), u = (t + L) / (2.0 * L), w = 0.2 * (1.0 - u * 0.6);
+      float cov = (1.0 - smoothstep(w * 0.3, w, length(d - dir * t))) * 0.85;
+      lum = mix(lum, 0.92 + r2 * 0.22 + u * 0.1, cov); tip = mix(tip, u * u, cov); }
+    float k = (0.72 + a * 0.5 + (b - 0.5) * 0.15) * lum / 0.98;
+    c.rgb = vec3(0.36 * k, 0.45 * k + (b - 0.5) * 0.03, 0.2 * k) * mix(vec3(1.0), vec3(1.03, 1.02, 0.9), tip);`);
   const dirtT = (`float a = pf(uv + 0.3, 32.0, 4), b = pn(uv * 128.0 + 9.0, 128.0), peb = b > 0.84 ? 1.3 : b < 0.2 ? 0.8 : 1.0, k = (0.7 + a * 0.5) * peb; c.rgb = vec3(0.45, 0.37, 0.28) * k;`);
   const gravT = (`float b = pn(uv * 128.0, 128.0), d = pn(uv * 128.0 + vec2(40.0, 17.0), 128.0), s = (b > 0.55 ? 0.55 + (b - 0.55) * 1.5 : 0.35 + b * 0.3) * (0.85 + d * 0.3); c.rgb = vec3(0.52, 0.5, 0.47) * s;`);
   // cliff rock: sandstone in strata, cracked across them
@@ -306,7 +323,13 @@ export async function makeLand(stage, o = {}) {
     for (let j = 0; j <= RINGS; j++) for (let i = 0; i <= SEG; i++) { const a = i / SEG * TAU, r = RS[j], x = Math.cos(a) * r * 1.05, z = Math.sin(a) * r * 1.25 - 24;
       // low toward the west and south-west so the sunset shows over the ridge; high and wooded to the north and east
       const k = smooth((r - 120) / 140) * (1 - smooth((r - 330) / 230)), ht = (10 + K.fbm(hn, i / SEG * 24, j * 0.9, 4) * 46) * (0.5 + 0.5 * Math.sin(a + 0.9)) + 6;
-      hp.push(x, lerp(heightAt(x, z) - 0.8, ht, k), z); }
+      // (the rings that lie flat under the height field sunk well under it: a ring is 16 to 20 tiles from the next and
+      // the ground between them rises and falls, so a face spanning the flat rings, 0.8 under the ground at its corners,
+      // stood over a dip of the ground between them, a wall in the Codex's line of sight: the Airship Dock, turned a
+      // quarter to the west, was seen through it as a brown wall (dev/codexstage.js vis 0.02). Outside the field, where
+      // the hills show, as before)
+      const under = k === 0 && x > X0 + 4 && x < X1 - 4 && z > Z0 + 4 && z < Z1 - 4 ? 8 : 0.8;
+      hp.push(x, lerp(heightAt(x, z) - under, ht, k), z); }
     for (let j = 0; j < RINGS; j++) for (let i = 0; i < SEG; i++) { const a = j * (SEG + 1) + i, b = a + 1, c = a + SEG + 1, d = c + 1; hi.push(a, c, b, b, c, d); }
     const hg = new THREE.BufferGeometry(); hg.setAttribute('position', new THREE.Float32BufferAttribute(hp, 3)); hg.setIndex(hi); hg.computeVertexNormals();
     const hills = new THREE.Mesh(hg, new THREE.MeshStandardMaterial({ color: 0x2c3a30, roughness: 1 })); group.add(hills); }

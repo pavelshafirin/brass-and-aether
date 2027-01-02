@@ -20,7 +20,7 @@ import { drawScale } from './drawscale.js';
 import * as THREE from 'three';
 import { makeCamera, TURN_DEG } from './camera.js';
 import { makeStage, lightFor } from './stage.js';
-import { makeTerrain, fieldInWorker, overlayUniforms, themeOf } from './terrain.js';
+import { makeTerrainSliced, fieldInWorker, overlayUniforms, themeOf } from './terrain.js';
 import { groundLayers } from './textures.js';
 import { makeScenery } from './scenery.js';
 import { makeOverlay, unitHeight, bldHeight, AIR_ALT } from './overlay.js';
@@ -40,6 +40,8 @@ async function optional(path) {
 }
 // ?hitch: the dev recorder of long frames and memory (view3d/hitch.js, dev/hitch3d.js); not loaded otherwise
 const HITCH = /[?&]hitch\b/.test(location.search) ? await import('./hitch.js') : null;
+// (the next animation frame, then out of it: what follows runs after the frame is drawn)
+const nextFrame = () => new Promise((r) => requestAnimationFrame(() => setTimeout(r, 0)));
 const actorsMod = await optional('./actors.js');
 const bakeryMod = actorsMod && await optional('./bakery.js');
 const fxMod = await optional('./fx.js');
@@ -266,7 +268,7 @@ async function start(G, canvas, opt = {}) {
   // (the theme's trees and rocks begin now, in their workers, beside the ground's: they were begun only once the ground
   // was up, and on a first visit their painting is the longest part of the loading; more() waits for them)
   const envFP = { k: 0 };
-  const envP = envPrepare(themeOf(G.theme), { renderer: stage.renderer, lods: [1, 2], workers: 3, maxTex: { high: 1024, medium: 512, low: 256 }[stage.tierName] || 512, onProgress: (k) => { envFP.k = k; if (S && S.G === G) S.load.fP = k * 0.9; } })
+  const envP = envPrepare(themeOf(G.theme), { renderer: stage.renderer, lods: [1, 2], workers: 3, maxTex: { high: 1024, medium: 512, low: 256 }[stage.tierName] || 512, onProgress: (k) => { envFP.k = k; if (S && S.G === G) { S.load.fP = k * 0.9; S.load.pw = 'textures'; } } })
     .catch((e) => { console.warn('3D view: environment prepare', e); return null; });
   await new Promise((r) => setTimeout(r, 0));
   const t0 = performance.now();
@@ -276,15 +278,23 @@ async function start(G, canvas, opt = {}) {
   const pre = await fieldInWorker(map, extra);
   prog(0.2, 'terrain');
   if (G !== S0) { stage.dispose(); return; }
-  const terrain = makeTerrain(stage, map, Object.assign({ pre }, extra));
-  const t1 = performance.now();
+  // (the ground's meshes built in slices with frames between them, and a frame between each part of the view after
+  // it: the loading screen's bar and the page go on moving, where the whole of it was one freeze of 1.5 to 3 s)
+  const terrain = await makeTerrainSliced(stage, map, Object.assign({ pre }, extra));
+  if (G !== S0) { terrain.dispose(); stage.dispose(); return; }
+  const t1 = performance.now(), parts = {}, step = async (name, f) => { const t = performance.now(), v = f(); parts[name] = Math.round(performance.now() - t); await nextFrame(); return v; };
+  await nextFrame();
   setRenderer(stage.renderer); bloomRenderer(stage.renderer);
-  const scenery = makeScenery(stage, terrain, map, { blocked: (x, y) => !!(G.blocked && G.blocked[y * G.w + x]) });
+  const scenery = await step('scenery', () => makeScenery(stage, terrain, map, { blocked: (x, y) => !!(G.blocked && G.blocked[y * G.w + x]) }));
   cam.setGround(terrain.heightAt, terrain.hMin, terrain.hMax);
-  const fx = fxMod ? fxMod.makeFx(stage, { bloom: terrain.shared, heightAt: terrain.heightAt, surfaceAt: (x, z) => fxSurface(x, z), data: GAME_DATA }) : null;
+  const fx = await step('fx', () => fxMod ? fxMod.makeFx(stage, { sliced: true, bloom: terrain.shared, heightAt: terrain.heightAt, surfaceAt: (x, z) => fxSurface(x, z), data: GAME_DATA }) : null);
   const mk = actorsMod ? actorsMod.makeActors : stub.makeActors;
-  const actors = mk(stage, { heightAt: terrain.heightAt, data: GAME_DATA, quality: stage.tierName, teamColor: (o) => myColor(o), me: G.me, isAlly, channels: actorChannel, variants: actorVariants, fx: fx || undefined,
-    unitScale: (k) => drawScale(k, D.units) });
+  // (the models' detail arrays made with room for the layers the match's kinds bring, about 2.45 a kind, measured: 162
+  // for the 66 kinds of a Concord and Court match; outgrown, they were made anew and sent again halfway through the
+  // load: rig.js reserveDetail)
+  if (RIGM && RIGM.reserveDetail && actorsMod) RIGM.reserveDetail(Math.ceil(matchKinds(G).length * 2.6) + 8);
+  const actors = await step('actors', () => mk(stage, { heightAt: terrain.heightAt, data: GAME_DATA, quality: stage.tierName, teamColor: (o) => myColor(o), me: G.me, isAlly, channels: actorChannel, variants: actorVariants, fx: fx || undefined,
+    unitScale: (k) => drawScale(k, D.units) }));
   // The view covers its own start: the ground, the fog, the marks and the actors' layer are up as soon as the ground
   // is built (seconds), and start() resolves then, so the page shows the 3D picture (boot.js) and the server's count
   // can begin. The match's kinds (models and stand-ins of both sides' units and buildings, from the bakery: baked
@@ -293,7 +303,8 @@ async function start(G, canvas, opt = {}) {
   // appear when built, and a small mark in the corner says models are still loading. Before, the whole build was
   // waited for, and on a busy machine the server's 15 s wait ran out first: the game began in the old 2D art and
   // turned into another game 45 s later.
-  const overlay = makeOverlay(stage, terrain, cam, ovU);
+  const overlay = await step('overlay', () => makeOverlay(stage, terrain, cam, ovU));
+  if (G !== S0) { for (const o of [overlay, actors, fx, scenery, terrain]) if (o && o.dispose) o.dispose(); stage.dispose(); return; }
   const fog = makeFog(G.w, G.h);
   stage.setFog(fog.tex, G.w, G.h, G.blind);
   const t3 = performance.now();
@@ -315,18 +326,22 @@ async function start(G, canvas, opt = {}) {
   resize();
   frame(performance.now(), 0);
   prog(1, 'ground');
-  console.info(`3D view: ground up in ${buildMs | 0} ms (heights ${terrain.times.field | 0}, painting ${terrain.times.paint | 0}, meshes ${terrain.times.mesh | 0}, waiting for textures ${waitTex | 0}); ${terrain.tris} ground triangles; models and props loading behind it`);
+  console.info(`3D view: ground up in ${buildMs | 0} ms (heights ${terrain.times.field | 0}, painting ${terrain.times.paint | 0}, meshes ${terrain.times.mesh | 0}, waiting for textures ${waitTex | 0}; its longest slice ${terrain.slices.longest} ms (${terrain.slices.where}) of ${terrain.slices.pauses + 1}; then scenery ${parts.scenery}, effects ${parts.fx}, actors ${parts.actors}, overlay ${parts.overlay}); ${terrain.tris} ground triangles; models and props loading behind it`);
   more(S, t1);
+}
+// the match's kinds: the players' factions, the map's neutral works, and in a co-op mission its enemy's own kinds
+function matchKinds(G) {
+  const fs = new Set(G.players.map((p) => p && p.faction).filter(Boolean).concat(['neutral'], G.coop ? ['syndicate'] : [])), kinds = [];
+  for (const [k, d] of Object.entries(D.units)) if (!d.faction || fs.has(d.faction)) kinds.push(k);
+  for (const [k, d] of Object.entries(D.buildings)) if (!d.faction || fs.has(d.faction)) kinds.push(k);
+  return kinds;
 }
 // the rest of the start, behind the picture: the match's models and the props
 async function more(s, t1) {
   const { G, stage, actors, scenery, load } = s, live = () => S === s;
   let models = Promise.resolve(), preload = () => {};
   if (actors.preload && actorsMod) {
-    // (the players' factions, the map's neutral works, and in a co-op mission its enemy's own kinds)
-    const fs = new Set(G.players.map((p) => p && p.faction).filter(Boolean).concat(['neutral'], G.coop ? ['syndicate'] : [])), kinds = [];
-    for (const [k, d] of Object.entries(D.units)) if (!d.faction || fs.has(d.faction)) kinds.push(k);
-    for (const [k, d] of Object.entries(D.buildings)) if (!d.faction || fs.has(d.faction)) kinds.push(k);
+    const kinds = matchKinds(G);
     // (in order of need: the kinds on the screen are already asked for, by the first frame's sync; then this player's
     // own side, units before buildings as the data lists them, so what the player trains or builds first comes first;
     // then the other sides')
@@ -344,13 +359,19 @@ async function more(s, t1) {
   if (!live()) return;
   if (envSt) console.info('3D view: environment props ready in ' + (envSt.ms.total | 0) + ' ms (painted ' + envSt.painted + ', baked ' + envSt.baked + ', from cache ' + envSt.fromCache + ', from files ' + envSt.fromFiles + ', ' + envSt.workers + ' workers)');
   const tPb = performance.now();
-  await scenery.prebuild((f) => { load.fP = 0.9 + 0.1 * f; });
+  // (with the counts for the loading screen: the props built n of m, then the map's chunks merged n of m)
+  await scenery.prebuild((f, n, m, what) => { load.fP = 0.9 + 0.05 * f; load.pw = what; load.pn = n; load.pm = m; });
   s.prebuildMs = performance.now() - tPb;
   // (the environment maps of every hour, so the change to dusk or night in play does not make them: stage.js)
   if (stage.prepareLights) stage.prepareLights(['day', 'dusk', 'night'].map((t) => lightFor(t, G.theme)));
   if (!live()) return;
-  // (the clock already running, warmNow: the props' programs a few a frame, out of sight, before any is shown)
-  if (s.load.early) await warmPartsLate(s);
+  // (the props' programs a few a frame, out of sight, before any is shown: shown at once, their first frame compiled
+  // some forty programs, 0.5 to 0.8 s with the loading screen frozen; and the clock already running, warmNow, a
+  // freeze in play)
+  await warmPartsLate(s, (f, n, m) => { load.fP = 0.95 + 0.049 * f; load.pw = 'shaders'; load.pn = n; load.pm = m; });
+  if (!live()) return;
+  // (the effects' atlases, painted in steps meanwhile: fx.js sliced)
+  if (s.fx && s.fx.ready) { load.pw = 'effects'; load.pn = load.pm = 0; await s.fx.ready; }
   if (!live()) return;
   load.props = true; load.fP = 1; scenery.setTier(stage.T);
   const t2 = performance.now();
@@ -368,7 +389,7 @@ async function more(s, t1) {
   const t4 = performance.now();
   // (after the cap, warmNow, the clock has started: what came since is warmed a kind a frame, out of sight, not in one
   // frame that holds the battle)
-  const w = s.load.early ? await warmLate(s, s.load.early) : await warmUp(s);
+  const w = s.load.early ? await warmLate(s, s.load.early) : await warmLoad(s);
   load.warming = false;
   if (!live()) return;
   load.done = true; s.buildMs = performance.now() - s.t0;
@@ -437,6 +458,34 @@ function warmUp(s) {
     if (s.postRender) s.postRender();       // (were the frame not drawn)
   });
 }
+// The loading's warm-up in steps (warmStaged: a few groups of things by material a frame, then the one frame with
+// everything shown that warmUp draws, so the same programs are made): in one frame it held the page 2.4 s with 63
+// programs on a loaded machine, the loading screen frozen. load.warmF counts it for the bar. Then, as warmUp, the
+// detail arrays' bytes on the page are let go.
+async function warmLoad(s) {
+  s.load.warmF = 0;
+  const t0 = performance.now(), p0 = (s.stage.renderer.info.programs || []).length;
+  await warmKinds(s, (f) => { s.load.warmF = 0.6 * f; });
+  const w = await warmStaged(s, (i, n) => { s.load.warmF = 0.6 + 0.4 * (n ? i / n : 1); });
+  w.ms = performance.now() - t0; w.programs = w.total - p0;
+  s.load.warmF = 1;
+  if (w.cancelled) return w;
+  w.freed = RIGM && RIGM.releaseDetail ? RIGM.releaseDetail() : 0;
+  return w;
+}
+// every kind loaded drawn once in every role and level of detail, under the ground, a few kinds a frame (more while
+// the frames come quickly, down to one when a program is slow to make), as warmLate does in play
+async function warmKinds(s, onStep) {
+  const { actors, cam } = s, ks = actors.kinds ? [...actors.kinds.keys()] : [];
+  const frameOf = () => new Promise((res) => requestAnimationFrame((t) => res(t)));
+  let per = 1, last = await frameOf();
+  for (let i = 0; i < ks.length && S === s; i += per) {
+    actors.warm(cam.st.tx, -1e4, cam.st.tz, new Set(ks.slice(i, i + per)));
+    await frameOf(); const t = await frameOf(), ms = t - last; last = t;
+    if (onStep) onStep(Math.min(1, (i + per) / ks.length));
+    per = ms > 120 ? Math.max(1, per >> 1) : ms < 60 ? Math.min(8, per * 2) : per;
+  }
+}
 // [qa9] Settings' Smoothing switches the temporal pass in play (stage.js setTAA), and the picture without it draws the
 // see-through things with the rest and runs the fog and occlusion passes in the chain: other programs (11 on high,
 // a 14.6 s freeze the first time it was switched off in a battle). Every warm-up frame is drawn a second time the
@@ -461,6 +510,7 @@ function pinPrograms(r) { for (const p of r.info.programs || []) if (!p.__pinned
 // combination asks for (one frame, as warmUp, but by then all is compiled). A newer choice (Cancel on the veil puts
 // the old quality back, whose programs are kept: pinPrograms) supersedes one under way.
 let warmGen = 0;
+const GEO_PART = 24 << 20;
 function warmStaged(s, onStep) {
   if (s.warmStop) s.warmStop();
   const gen = ++warmGen;
@@ -472,7 +522,7 @@ function warmStaged(s, onStep) {
     if (s.overlay && s.overlay.warm) s.overlay.warm();
     const drawable = (o) => o.isMesh || o.isPoints || o.isLine || o.isSprite;
     // the groups, made at the first staged frame (the actors' warm instances are in the scene by then)
-    let groups = null, gi = 0, per = 1, last = false, fT = 0;
+    let groups = null, gi = 0, per = 1, last = false, fT = 0, took = 0;
     const key = (o) => (Array.isArray(o.material) ? o.material.map((m) => m.uuid).join(',') : o.material ? o.material.uuid : '') + '|' + (o.isInstancedMesh ? 'i' : o.isBatchedMesh ? 'b' : '') + (o.castShadow ? 'c' : '') + (o.customDepthMaterial ? o.customDepthMaterial.uuid : '');
     let over = false;
     const finish = (cancelled) => {
@@ -494,9 +544,18 @@ function warmStaged(s, onStep) {
         if (!groups) {
           const by = new Map();
           scene.traverse((o) => { if (!drawable(o)) return; const k = key(o); let g = by.get(k); if (!g) by.set(k, g = []); g.push(o); });
-          groups = [...by.values()];
+          // (a group's geometry goes up to the GPU in the frame that first draws it: a material shared by the merged
+          // scenery's big meshes brought 190 MB in one frame, half a second. So a group is cut into parts of at most
+          // GEO_PART bytes of geometry not counted before, each in a frame of its own; the programs are the same)
+          const seen = new Set(), bytes = (o) => { let b = 0; const g = o.geometry;
+            if (g && !seen.has(g)) { seen.add(g); for (const a of Object.values(g.attributes)) { const arr = a.array || (a.data && a.data.array); b += arr ? arr.byteLength : 0; } if (g.index && g.index.array) b += g.index.array.byteLength; }
+            if (o.isInstancedMesh && o.instanceMatrix) b += o.instanceMatrix.array.byteLength; return b; };
+          groups = [];
+          for (const g of by.values()) { let part = [], b = 0; for (const o of g) { const ob = bytes(o); if (part.length && b + ob > GEO_PART) { part.b = b; groups.push(part); part = []; b = 0; } part.push(o); b += ob; } if (part.length) { part.b = b; groups.push(part); } }
         }
-        const on = new Set(); if (!last) for (let k = gi; k < Math.min(groups.length, gi + per); k++) for (const o of groups[k]) on.add(o);
+        // (per groups, fewer where their geometry to send passes GEO_PART)
+        const on = new Set(); took = 0;
+        if (!last) for (let k = gi, b = 0; k < Math.min(groups.length, gi + per) && (!took || b + groups[k].b <= GEO_PART); k++, took++) { b += groups[k].b; for (const o of groups[k]) on.add(o); }
         scene.traverse((o) => {
           const v = last || !drawable(o) || on.has(o);
           if (o.visible !== v) { shown.push([o, o.visible]); o.visible = v; }
@@ -512,7 +571,7 @@ function warmStaged(s, onStep) {
         shown = []; culled = [];
         if (gen !== warmGen) { finish(true); return; }
         if (last) { finish(false); return; }
-        gi += per;
+        gi += Math.max(1, took);
         // (about 50 ms a frame: more groups while they come cheap, down to one when a program is slow. [qa8] Was a
         // tenth of a second with doubling under 40 ms: frames of 200 to 390 ms in a change on FB at 1280x720, as a
         // doubled step met a run of new programs)
@@ -542,19 +601,22 @@ async function warmNow() {
 // The props' materials after warmNow (the battle under way), as warmUp shows them (warmParts), under the ground where
 // nothing shows, a group of a material or two a frame: three.js compiles a program at an object's first draw, so each
 // frame compiles a few, not all in one
-async function warmPartsLate(s) {
+async function warmPartsLate(s, onStep) {
   const { stage, cam } = s, scene = stage.scene;
   const tmp = warmParts(cam.st.tx, -1e4, cam.st.tz), by = new Map();
   for (const o of tmp.children) { const k = o.material.uuid; if (!by.has(k)) by.set(k, []); by.get(k).push(o); o.visible = false; }
   scene.add(tmp);
-  const nextFrame = () => new Promise((res) => requestAnimationFrame(() => res()));
-  let prev = null;
-  for (const g of by.values()) {
-    if (S !== s) break;
-    if (prev) for (const o of prev) o.visible = false;
-    for (const o of g) o.visible = true;
-    prev = g;
-    await nextFrame(); await nextFrame();
+  const frameOf = () => new Promise((res) => requestAnimationFrame((t) => res(t)));
+  // (several materials a frame while the frames come quickly, down to one when a program is slow to make)
+  const groups = [...by.values()];
+  let prev = [], per = 1, last = await frameOf();
+  for (let i = 0; i < groups.length && S === s; i += per) {
+    for (const o of prev) o.visible = false;
+    prev = groups.slice(i, i + per).flat();
+    for (const o of prev) o.visible = true;
+    await frameOf(); const t = await frameOf(), ms = t - last; last = t;
+    if (onStep) onStep(Math.min(1, (i + per) / groups.length), Math.min(groups.length, i + per), groups.length);
+    per = ms > 120 ? Math.max(1, per >> 1) : ms < 60 ? Math.min(16, per * 2) : per;
   }
   scene.remove(tmp);
   for (const o of tmp.children) if (o.isInstancedMesh) o.dispose();
@@ -1186,15 +1248,16 @@ function onTier(s, n, TT) {
 
 // For the game page's loading screen (game.js loadWait, launch.js): how many things the view knows (n), the kinds of
 // what the player can see that are not drawn yet, whether the theme's trees and rocks are up (and how far they are,
-// fP), and the whole load's progress (f, 0..1, as the corner mark counts it)
+// fP; what they are doing, pw: textures, props, chunks, shaders or effects, with its count pn of pm), and the whole
+// load's progress (f, 0..1, as the corner mark counts it)
 function opening() {
   if (!S) return null;
   const L = S.load, w = S.actors.waiting ? [...S.actors.waiting()] : [];
   // (f: the models 0.5, the props 0.3, the detail layers 0.08 and the shaders' warm-up the last 0.12: the bar does
   // not sit full while programs compile; warming: the warm-up is under way)
   return { n: S.unitsOnly ? S.unitsOnly.length : 0, wait: w, props: !!L.props, fP: L.fP, done: !!L.done, nM: L.nM, dM: L.dM, programs: (S.stage.renderer.info.programs || []).length,
-    layers: !!L.layers, warming: !!L.warming,
-    f: (L.nM ? L.dM / L.nM : 1) * 0.5 + L.fP * 0.3 + (L.layers ? 0.08 : 0) + (L.done ? 0.12 : 0) };
+    layers: !!L.layers, warming: !!L.warming, warmF: L.warmF || 0, pw: L.pw || '', pn: L.pn || 0, pm: L.pm || 0,
+    f: (L.nM ? L.dM / L.nM : 1) * 0.5 + L.fP * 0.3 + (L.layers ? 0.08 : 0) + (L.done ? 0.12 : 0.11 * (L.warmF || 0)) };
 }
 function timing() {
   if (!S) return null;

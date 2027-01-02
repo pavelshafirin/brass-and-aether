@@ -27,6 +27,12 @@
 //        one where at least 0.9 of it is seen from both eyes (written to <out>/arcs.json); how far off the middle it
 //        stood is printed beside (that is the framing's to answer, not the scenery's: --orbit checks it)
 //        (--orbit then turns each kind through its arc only)
+//   --idle: instead, for each unit kind step the clip it is shown with (its idle, or the one muster.js SHOW_CLIP names)
+//        through its whole cycle (--steps, 24) and its action's too if the Codex plays one, holding each pose
+//        (muster.js hold), and print per kind the range of lim, the worst centre and vis over the cycle, and the stretches
+//        of the cycle where it shrinks under the framing's floor (lim under 0.9 of its median or under LIM.lo), leaves the
+//        middle (|dx| or |dy| over 0.10), is hidden (vis under 0.95) or grows out of the open part (fill over 0.82, wide
+//        over 0.92); a stretch the Codex skips (muster.js IDLE_SKIP) is marked and not counted (written to <out>/idle.json)
 //   --search: instead, for each kind try a fan of camera bearings (muster.js search) and print the best as az, el
 //        entries for muster.js (also written to <out>/views.json)
 // Exit code 1 if any kind fails. Needs a web server at the repository root (python3 -m http.server).
@@ -38,6 +44,10 @@ const { launch } = require(path.join(__dirname, "ffx.js"));
 // half-faded tree)
 const settle = async (b, s = 0.7) => { const t0 = await b.eval("FILM.now()"), w0 = Date.now(); await b.wait(300); while (Date.now() - w0 < 8000 && (await b.eval("FILM.now()")) - t0 < s) await b.wait(150); };
 const avg = (a, k) => a.reduce((t, x) => t + x[k], 0) / a.length;
+// (the middle value of a measure: a kind whose idle holds an odd pose for a moment, the Thornspear lowering its spear
+// across its body for an eighth of the cycle, read 0.38 there and 0.68 at every other moment, and a mean over five
+// samples passed or failed by how many of them fell in that moment)
+const med = (a, k) => { const v = a.map((x) => x[k]).sort((p, q) => p - q), n = v.length; return n % 2 ? v[(n - 1) / 2] : (v[n / 2 - 1] + v[n / 2]) / 2; };
 // the interface's boxes in the window, in fractions of it (those shown)
 const UI_JS = `(() => { const W = innerWidth, H = innerHeight, r = (s) => { const e = document.querySelector(s); if (!e) return null; const b = e.getBoundingClientRect();
   return b.width > 4 && b.height > 4 && getComputedStyle(e).display !== 'none' && getComputedStyle(e).visibility !== 'hidden' ? [b.left / W, b.top / H, b.right / W, b.bottom / H] : null; };
@@ -51,6 +61,7 @@ const HOURS = arg("hour", "dusk").split(","), OUT = arg("out", path.join(require
 // (turning, what is seen is held to the arcs' measure, 0.9: a bearing seen less is outside the kind's arc)
 const ORB_VIS = 0.9;
 const LIM = { vis: 0.95, c: 0.10, lo: 0.55, hi: 0.82, wide: 0.92, sep: 0.10 };
+const IDLE = process.argv.includes("--idle"), STEPS = +arg("steps", 24), idles = {};
 const SEARCH = process.argv.includes("--search"), ORBIT = process.argv.includes("--orbit"), ARCS = process.argv.includes("--arcs"), views = {}, arcs = {};
 fs.mkdirSync(OUT, { recursive: true });
 
@@ -89,10 +100,13 @@ const SHEET_JS = `(window.SHEET = { c: null, n: 0, add(url, i, cols, tw, th, lab
           const [k] = L[i];
           await b.eval(`UI.codexOpen('${k}')`);
           // wait for the kind to come and be framed, and the camera to stand still
+          // (framed the second time too, a second after the first (muster.js show: settled): on a busy machine the camera
+          // had stood still for a moment on the first fit, made before the kind was drawn as it will be, and the Roc was
+          // measured on it, a seventh too close, its wings under both panels, in one run of three)
           let m = null, last = null, still = 0; const t1 = Date.now();
           while (Date.now() - t1 < 60000) {
             await b.wait(300);
-            const s = await b.eval(`(() => { const h = MUSTER.homes['${k}'], p = STAGE.camera.position; return { ok: MUSTER.ready('${k}') && !!h.fitted, p: [p.x, p.y, p.z] }; })()`);
+            const s = await b.eval(`(() => { const h = MUSTER.homes['${k}'], p = STAGE.camera.position; return { ok: MUSTER.ready('${k}') && !!h.fitted && (!!h.settled || !!h.view || performance.now() - (h.fitT || 0) > 2500), p: [p.x, p.y, p.z] }; })()`);
             if (s.ok && last && Math.hypot(s.p[0] - last[0], s.p[1] - last[1], s.p[2] - last[2]) < 0.002) still++; else still = 0;
             last = s.p; if (still >= 3) break;
           }
@@ -124,6 +138,30 @@ const SHEET_JS = `(window.SHEET = { c: null, n: 0, add(url, i, cols, tw, th, lab
             console.log(`${size} ${HOUR} ${fac} ${k}: ${arcs[k] ? "arc " + Math.round(-lo * 15) + " to " + Math.round(hi * 15) + " deg (" + Math.round((hi + lo) * 15) + ")" : "full circle"} | off the middle at most ${cmax.toFixed(2)} | vis low/high by 15 deg: ${rows.join(" ")}`);
             continue;
           }
+          if (IDLE) {
+            const info = await b.eval(`(() => { const h = MUSTER.homes['${k}']; return h && h.inst ? { building: !!h.building, air: !!h.air, clip: h.clip0, skip: (MUSTER.idleSkip || {})['${k}'] || null, act: MUSTER.actOf ? MUSTER.actOf('${k}') : null } : null; })()`);
+            if (!info || info.building) continue;
+            const clips = [[info.clip, "rest"]].concat(info.act ? [[info.act, "act"]] : []), out = { clip: info.clip, act: info.act, skip: info.skip, rows: [] };
+            for (const [clip, role] of clips) for (let si = 0; si < STEPS; si++) {
+              const ph = si / STEPS; await b.eval(`MUSTER.homes['${k}'].hold = ['${clip}', ${ph}], 1`); await b.wait(160);
+              const x = await b.eval(`MUSTER.measure(STAGE.camera, FILM.now())`); if (x.err) { out.rows.push({ role, ph, err: x.err }); continue; }
+              const skip = role === "rest" && info.skip && ph >= info.skip[0] && ph <= info.skip[1];
+              out.rows.push({ role, ph, skip, vis: +x.vis.toFixed(3), dx: +x.dx.toFixed(3), dy: +x.dy.toFixed(3), fill: +x.fill.toFixed(3), wide: +x.wide.toFixed(3), lim: +Math.max(x.fill, x.wide).toFixed(3) });
+            }
+            await b.eval(`MUSTER.homes['${k}'].hold = null, 1`);
+            const R = out.rows.filter((r) => !r.err && r.role === "rest" && !r.skip), A = out.rows.filter((r) => !r.err && r.role === "act");
+            const medLim = med(R, "lim"), bad = (r) => [r.lim < Math.min(LIM.lo, medLim * 0.9) || r.lim < medLim * 0.9 ? "small" : "", Math.max(Math.abs(r.dx), Math.abs(r.dy)) > LIM.c ? "off" : "", r.vis < LIM.vis ? "hid" : "", r.fill > LIM.hi || r.wide > LIM.wide ? "big" : ""].filter(Boolean);
+            // (the stretches: runs of steps that fail, by phase)
+            const runs = []; for (const r of R) { const w = bad(r); if (w.length) { const last = runs[runs.length - 1]; if (last && Math.abs(last.to + 1 / STEPS - r.ph) < 1e-6) { last.to = r.ph; w.forEach((q) => last.why.add(q)); } else runs.push({ from: r.ph, to: r.ph, why: new Set(w) }); } }
+            const actOut = A.filter((r) => r.vis < 0.9 || r.fill > 0.95 || r.wide > 1).length;
+            out.medLim = medLim; out.runs = runs.map((r) => ({ from: r.from, to: r.to, why: [...r.why] })); out.actOut = actOut; idles[k] = out;
+            const mn = (a, f) => Math.min(...a.map(f)), mx = (a, f) => Math.max(...a.map(f));
+            const ok = !runs.length; if (!ok) fails++;
+            console.log(`${size} ${HOUR} ${fac} ${ok ? "PASS" : "FAIL"} ${k} (${info.clip}${info.skip ? ", skips " + info.skip.join("-") : ""}${info.act ? ", act " + info.act : ""}): lim ${mn(R, (r) => r.lim).toFixed(2)}-${mx(R, (r) => r.lim).toFixed(2)} (median ${medLim.toFixed(2)}) centre ${mx(R, (r) => Math.max(Math.abs(r.dx), Math.abs(r.dy))).toFixed(3)} vis ${mn(R, (r) => r.vis).toFixed(3)}` +
+              (runs.length ? ` | stretches: ${out.runs.map((r) => `${r.from.toFixed(2)}-${(r.to + 1 / STEPS).toFixed(2)} ${r.why.join("+")}`).join(", ")}` : "") + (A.length ? ` | act: lim ${mn(A, (r) => r.lim).toFixed(2)}-${mx(A, (r) => r.lim).toFixed(2)}, out of the picture at ${actOut} of ${A.length}` : ""));
+            if (arg("detail")) console.log(`    lim ${R.map((r) => (r.lim * 100).toFixed(0)).join(" ")} | dy ${R.map((r) => (r.dy * 100).toFixed(0)).join(" ")}`);
+            continue;
+          }
           if (ORBIT) {
             let w = null; const rows = [];
             // (through the kind's arc only, if it has one: ends included)
@@ -151,12 +189,12 @@ const SHEET_JS = `(window.SHEET = { c: null, n: 0, add(url, i, cols, tw, th, lab
             continue;
           }
           // (five measures half a second apart, over the subject's sway, wingbeat or bob: what is seen is the worst of them, the
-          // middle and the fill their mean, the furthest the middle strays printed beside)
+          // middle and the fill their middle value (med, above), the furthest the middle strays printed beside)
           const ms = [];
           for (let j = 0; j < 5; j++) { if (j) await b.wait(500); ms.push(await b.eval(`MUSTER.measure(STAGE.camera, FILM.now())`)); }
           const ub = await b.eval(UI_JS), ov = Math.max(0, ...ms.filter((x) => x.box).map((x) => Math.max(under(x.box, ub.rail, W, Hh), under(x.box, ub.panel, W, Hh), under(x.box, ub.card, W, Hh))));
           const rest = ms.filter((x) => !x.act).length ? ms.filter((x) => !x.act) : ms;
-          m = ms.find((x) => x.err) || Object.assign({}, ms[0], { vis: Math.min(...ms.map((x) => x.vis)), lum: avg(ms, "lum"), dx: avg(rest, "dx"), dy: avg(rest, "dy"), fill: avg(rest, "fill"), wide: avg(rest, "wide"),
+          m = ms.find((x) => x.err) || Object.assign({}, ms[0], { vis: Math.min(...ms.map((x) => x.vis)), lum: avg(ms, "lum"), dx: med(rest, "dx"), dy: med(rest, "dy"), fill: med(rest, "fill"), wide: med(rest, "wide"),
             stray: Math.max(...rest.map((x) => Math.hypot(x.dx, x.dy))), acts: ms.length - rest.length, sep: avg(ms, "sep"), ov, card: ub.card });
           if (!m.err) m.lim = Math.max(m.fill, m.wide);
           // (a kind whose anchor asks for a smaller fill, the Aerostat's wide view with the scene under it, is held to that
@@ -171,13 +209,14 @@ const SHEET_JS = `(window.SHEET = { c: null, n: 0, add(url, i, cols, tw, th, lab
           await b.eval(`SHEET.add(${JSON.stringify(url)}, ${i}, ${cols}, ${THUMB}, ${th}, ${JSON.stringify(`${k}  ${ok ? "PASS" : "FAIL"}  ` + (m.err ? m.err : `vis ${m.vis.toFixed(2)} sep ${m.sep.toFixed(2)} fill ${m.fill.toFixed(2)} dx ${m.dx.toFixed(2)} dy ${m.dy.toFixed(2)}`))}, ${ok}, ${JSON.stringify(m.free || null)}, ${JSON.stringify(m.box || null)})`);
           if (!arg("keep")) fs.unlinkSync(shot);
         }
-        if (SEARCH || ARCS) continue;
+        if (SEARCH || ARCS || IDLE) continue;
         const png = await b.eval(`SHEET.png()`); const f = path.join(OUT, `sheet-${fac}-${size}-${HOUR}${ORBIT ? "-orbit" : ""}.png`); fs.writeFileSync(f, Buffer.from(png, "base64")); console.log("wrote " + f);
       }
       }
       const err = await b.eval("window.ERR"); if (err) { console.log(size, "page error:", err); fails++; }
     } finally { await b.close(); }
   }
+  if (IDLE) { fs.writeFileSync(path.join(OUT, "idle.json"), JSON.stringify(idles, null, 1)); console.log(`${Object.values(idles).filter((q) => !q.runs.length).length} of ${Object.keys(idles).length} whole through their cycle`); process.exitCode = fails ? 1 : 0; return; }
   if (ARCS) { fs.writeFileSync(path.join(OUT, "arcs.json"), JSON.stringify(arcs)); console.log(JSON.stringify(arcs)); return; }
   if (SEARCH) { fs.writeFileSync(path.join(OUT, "views.json"), JSON.stringify(views)); console.log("const VIEWS = {\n" + Object.entries(views).map(([k, v]) => `  ${k}: [${v[0]}, ${v[1]}],`).join("\n") + "\n};"); return; }
   fs.writeFileSync(path.join(OUT, `results-${HOURS.join("-")}.json`), JSON.stringify(all, null, 1));

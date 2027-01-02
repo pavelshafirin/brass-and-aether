@@ -24,8 +24,12 @@ const idb = (mode, fn) => db().then((d) => d && new Promise((res) => { try { con
 const texts = new Map(), IMPORT = /(?:import|export)\s[^'"]*?from\s*['"](\.{1,2}\/[^'"]+)['"]|import\(\s*['"](\.{1,2}\/[^'"]+)['"]\s*\)/g;
 const text = (u) => texts.get(u) || (texts.set(u, fetch(u, { cache: 'no-cache' }).then((r) => (r.ok ? r.text() : '')).catch(() => '')), texts.get(u));
 async function crawl(u, seen) { if (seen.has(u)) return; seen.set(u, ''); const t = await text(u); seen.set(u, t); const sub = []; let m; const re = new RegExp(IMPORT.source, 'g'); while ((m = re.exec(t))) sub.push(new URL(m[1] || m[2], u).href); await Promise.all(sub.map((x) => crawl(x, seen))); }
+// (the hash names each file by its path below the repository's root, never by its URL: the web server's origin and the
+// folder the site is served from are not part of what a model is made of, so a bake shipped from one place is current
+// in every other, GitHub Pages under /<repo>/next/ included)
+const ROOT = new URL('../../', import.meta.url).href, rel = (u) => (u.startsWith(ROOT) ? u.slice(ROOT.length) : u);
 const hashes = new Map(), LOADS = { busy: 0, waiting: 0 };
-function srcHash(url) { return hashes.get(url) || (hashes.set(url, (async () => { const seen = new Map(); await crawl(url, seen); let a = 2166136261, b = 5381; const s = 'v' + RIG.BAKE_VERSION + [...seen.keys()].sort().map((k) => k + seen.get(k)).join('');
+function srcHash(url) { return hashes.get(url) || (hashes.set(url, (async () => { const seen = new Map(); await crawl(url, seen); let a = 2166136261, b = 5381; const s = 'v' + RIG.BAKE_VERSION + [...seen.keys()].sort().map((k) => rel(k) + seen.get(k)).join('');
   for (let i = 0; i < s.length; i++) { const c = s.charCodeAt(i); a = Math.imul(a ^ c, 16777619); b = (Math.imul(b, 33) + c) | 0; } return (a >>> 0).toString(36) + (b >>> 0).toString(36); })()), hashes.get(url)); }
 // kept bakes are unpacked in two workers (unpackworker.js), so the page only builds the kind from ready arrays; where
 // workers cannot start, on the page as before
@@ -114,6 +118,9 @@ export function makeRigs(stage, o = {}) {
   const root = new THREE.Group(), shadowRoot = new THREE.Group(); root.name = 'rigs'; shadowRoot.name = 'rig-shadows';
   stage.scene.add(root, shadowRoot);
   RIG.attachShadows(stage, [shadowRoot]);
+  // (o.detail: the room the detail arrays are made with from the first kind on, rig.js reserveDetail: an array outgrown is
+  // made anew and sent whole, 250 to 290 MB in one frame, 0.4 to 0.5 s, when the Codex's kinds were readied or shown)
+  if (o.detail) RIG.reserveDetail(o.detail);
   const kinds = new Map(), pending = new Map(), list = [], fromBakery = new Set();
   const frustum = new THREE.Frustum(), _m = new THREE.Matrix4(), _s = new THREE.Sphere(), _v = new THREE.Vector3(), _w = new THREE.Vector3();
   const teams = new Map(), team = (c) => { let t = teams.get(c); if (!t) teams.set(c, t = new THREE.Color(c)); return t; };
@@ -141,8 +148,11 @@ export function makeRigs(stage, o = {}) {
       const K = { key, kind: kd, main: [], shad: [], lights: kd.lights, emitters: kd.emitters, px: opt.lodPx || [LOD0_PX, LOD2_PX] };
       // (o.lean, the Medium tier: a building is never drawn at its finest level, which then is never made or uploaded;
       // its middle level stands in close up. A building's finest level is most of its geometry.)
-      // (opt.lazy0: a kind seen only now and then, one at a time (the Codex's): its batches are made when it is shown
-      // (need0) and given back when another is (drop0), so seventy kinds' geometry is not all held at once)
+      // (opt.lazy0: a kind seen only now and then, one at a time (the Codex's): its batches are made when it is first shown
+      // or readied (need0) and kept from then on, hidden and empty, costing nothing to draw. Given back when another kind
+      // was shown (drop0), every visit made them anew and sent its geometry to the graphics card again in the frame that
+      // first drew it: a second visit as slow as the first. The Codex's 62 kinds' geometry on the card is about
+      // 100 MB, menu_next/a/README.md)
       // (o.auto0: on High a building's finest level is made when one of its instances first comes close enough to want it,
       // and given back a few seconds after the last has gone: most of the town is seen from afar from most stops)
       // (on Medium, lean, every unit's finest level is made the same way: the town's figures are seen close at one stop or two)
@@ -251,7 +261,7 @@ export function makeRigs(stage, o = {}) {
   }
   function drop0(key) {
     const K = kinds.get(key); if (!K) return;
-    if (K.whole) { for (const b of new Set([...K.main, ...K.shad])) { b.group.removeFromParent(); for (const m of b.meshes) m.geometry.dispose(); } K.main = []; K.shad = []; return; }
+    if (K.whole) return;   // (kept: see lazy0 in load)
     if (!K.has0) return;
     for (const b of [K.main[0], K.shad[0]]) { b.group.removeFromParent(); for (const m of b.meshes || b.group.children) m.geometry.dispose(); }
     K.main[0] = K.main[1]; K.shad[0] = K.shad[1]; K.px = [Infinity, K.px0[1]]; K.has0 = false; for (const a of list) if (a.key === key) a.lodNow = -1;

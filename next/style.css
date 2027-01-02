@@ -892,15 +892,17 @@ select.lvl { font-family: inherit; font-size: 14px; padding: 4px 6px; border-rad
 #game #tutPanel .tutBar i { background: linear-gradient(90deg, var(--pn-edge), var(--pn-accent)); }
 #game :is(#tutPanel, #tutOver) kbd { border-color: var(--pn-edge); background: var(--pn-field); color: var(--pn-ink); }
 
-/* ==== The front door (launch.js): the loading screen, refusals and online rooms of games sent by the new menu
-   (menu_next/a/), in the menu's own interface language: dark clear glass, hairline rules, one accent (lamp brass for
-   the Concord, moon green for the Court), place names in Noto Serif Display Italic and the rest in Fira Sans, over a
-   still of the place the player came from. The old lobby is not shown at all on this door. */
-@font-face { font-family: "Fira Sans"; src: url(menu_next/a/fonts/FiraSans-Book.otf) format("opentype"); font-weight: 400; font-display: swap; }
-@font-face { font-family: "Fira Sans"; src: url(menu_next/a/fonts/FiraSans-Medium.otf) format("opentype"); font-weight: 500; font-display: swap; }
-@font-face { font-family: "Fira Sans"; src: url(menu_next/a/fonts/FiraSans-SemiBold.otf) format("opentype"); font-weight: 600; font-display: swap; }
-@font-face { font-family: "Fira Sans Condensed"; src: url(menu_next/a/fonts/FiraSansCondensed-SemiBold.otf) format("opentype"); font-weight: 600; font-display: swap; }
-@font-face { font-family: "Noto Serif Display"; src: url(menu_next/a/fonts/NotoSerifDisplay-Italic.ttf) format("truetype"); font-style: italic; font-display: swap; }
+/* ==== The front door (launch.js): refusals and online rooms of games sent by the new menu (menu_next/a/), in the menu's
+   own interface language: dark clear glass, hairline rules, one accent (lamp brass for the Concord, moon green for the
+   Court), place names in Noto Serif Display Italic and the rest in Fira Sans, on the loading screen's dark ground (no
+   still picture). The loading screen itself is the menu's (menu_next/a/loading.css, linked by index.html). The old
+   lobby is not shown at all on this door. (The faces wait for their files rather than showing another font first: they
+   are preloaded, and a line set twice read as a jump.) */
+@font-face { font-family: "Fira Sans"; src: url(menu_next/a/fonts/FiraSans-Book.otf) format("opentype"); font-weight: 400; font-display: block; }
+@font-face { font-family: "Fira Sans"; src: url(menu_next/a/fonts/FiraSans-Medium.otf) format("opentype"); font-weight: 500; font-display: block; }
+@font-face { font-family: "Fira Sans"; src: url(menu_next/a/fonts/FiraSans-SemiBold.otf) format("opentype"); font-weight: 600; font-display: block; }
+@font-face { font-family: "Fira Sans Condensed"; src: url(menu_next/a/fonts/FiraSansCondensed-SemiBold.otf) format("opentype"); font-weight: 600; font-display: block; }
+@font-face { font-family: "Noto Serif Display"; src: url(menu_next/a/fonts/NotoSerifDisplay-Italic.ttf) format("truetype"); font-style: italic; font-display: block; }
 /* IM Fell English has only old-style figures, so "10%" read as "1o%" and "50" as "5o" wherever numbers matter (the
    Codex / Field Manual, tooltips). Its digits are taken from Noto Serif Display, whose figures line up, by a face
    that covers the digits alone and is listed before Fell in every body font; the letters stay Fell's. */
@@ -911,11 +913,10 @@ html.front-away body { visibility: hidden; }
 /* (sized in em from a size that follows the window, as the menu's rem does: the same weight on a big screen) */
 html.front-launch #launch, html.front-join #launch { display: grid; position: fixed; inset: 0; z-index: 800; place-items: center; padding: 5em 1.5em 2.4em; box-sizing: border-box;
   --acc: #e8b46a; --acc2: rgba(232, 180, 106, 0.17); --rule: rgba(255, 255, 255, 0.14); --txt: #ece6da; --dim: rgba(236, 230, 218, 0.66); --ink2: rgba(255, 255, 255, 0.06);
-  background: #0c0d12; color: var(--txt); font: 400 clamp(14px, min(0.9vw, 1.6vh), 40px)/1.45 "Fira Sans", system-ui, sans-serif; transition: opacity 0.6s ease, visibility 0s 0s; overflow: auto; }
+  background: radial-gradient(ellipse 70% 60% at 50% 46%, #17181f 0%, #0e0f14 55%, #08090c 100%); color: var(--txt); font: 400 clamp(14px, min(0.9vw, 1.6vh), 40px)/1.45 "Fira Sans", system-ui, sans-serif; transition: opacity 0.4s ease, visibility 0s 0s; overflow: auto; }
 html[data-side="court"] #launch { --acc: #9fe2c0; --acc2: rgba(159, 226, 192, 0.15); }
-#launch.lx-gone { opacity: 0; visibility: hidden; pointer-events: none; transition: opacity 0.6s ease, visibility 0s 0.6s; }
-#launch .lx-bg { position: fixed; inset: -12px; background: #14151b center / cover no-repeat; filter: blur(3px); }
-#launch .lx-bg::after { content: ""; position: absolute; inset: 0; background: radial-gradient(ellipse at center, rgba(12, 13, 18, 0.5), rgba(12, 13, 18, 0.86)); }
+/* (put away under the loading screen: gone at once, the loading screen fading in over it, or out over it) */
+#launch.lx-gone { opacity: 0; visibility: hidden; pointer-events: none; transition: none; }
 #launch .lx-bar { position: fixed; left: 0; right: 0; top: 0; height: 4em; display: flex; align-items: center; gap: 1.5em; padding: 0 2em;
   background: linear-gradient(rgba(6, 7, 10, 0.62), rgba(6, 7, 10, 0)); z-index: 1; }
 #launch .lx-mark { font: italic 1.9em/1 "Noto Serif Display", Georgia, serif; color: var(--txt); text-decoration: none; white-space: nowrap; }
@@ -926,15 +927,7 @@ html[data-side="court"] #launch { --acc: #9fe2c0; --acc2: rgba(159, 226, 192, 0.
 #launch .lx-eyebrow, #launch .lx-lab, #launch .lx-tag { font: 600 0.8em/1.2 "Fira Sans Condensed", "Fira Sans", sans-serif; letter-spacing: 0.14em; text-transform: uppercase; }
 #launch .lx-eyebrow { color: var(--acc); }
 #launch .lx-title { font: italic 400 2.3em/1.12 "Noto Serif Display", Georgia, serif; margin: 0.15em 0 0.25em; color: var(--txt); border: 0; padding: 0; }
-#launch .lx-line { margin: 0; color: var(--dim); min-height: 1.45em; }
-#launch .lx-prog { display: block; height: 0.3em; border-radius: 0.15em; margin-top: 1.1em; background: linear-gradient(90deg, transparent, var(--acc), transparent) 0 0 / 40% 100% no-repeat, var(--rule);
-  animation: lxprog 1.6s ease-in-out infinite; }
-@keyframes lxprog { from { background-position: -40% 0, 0 0; } to { background-position: 140% 0, 0 0; } }
-/* (once the page knows how far the loading has come: a plain fill, eased) */
-#launch .lx-prog.lx-det { animation: none; background: linear-gradient(var(--acc), var(--acc)) 0 0 / calc(var(--f, 0) * 100%) 100% no-repeat, var(--rule);
-  transition: background-size 0.4s ease-out; }
-#launch .lx-pct { float: right; color: var(--txt); font-variant-numeric: tabular-nums; }
-@media (prefers-reduced-motion: reduce) { #launch .lx-prog { animation: none; background: var(--acc); opacity: 0.5; } #launch, #launch.lx-gone { transition: none; } }
+@media (prefers-reduced-motion: reduce) { #launch { transition: none; } }
 #launch .lx-err { margin: 0.8em 0 0; padding: 0.6em 0.8em; border-left: 2px solid #e0705a; background: rgba(224, 112, 90, 0.1); color: #f3c8bc; }
 #launch .lx-acts { display: flex; gap: 0.7em; margin-top: 1.2em; flex-wrap: wrap; }
 #launch button { font: 500 1em "Fira Sans", sans-serif; letter-spacing: 0; color: var(--txt); cursor: pointer; }

@@ -11,6 +11,7 @@
 //   const FG = SF.figure(spec);                      (once, at the model's top level: the shape and its UVs)
 //     spec: { preset (humanoid preset object or name), girth: { bone: k }, scale: { bone: { s | a | c | t } },
 //             swell: (p0, n0) -> tiles out along the normal (base space), fist: 0..1, build: 'm' | 'f',
+//             morph: (p, footWeight, lod) -> p or null (base space, after the swells: the foot under the boots),
 //             ears: the Court's pointed ears (0..1), fey: the jaw narrower by this much, hair: { key, lift: (p) -> tiles
 //             the head's surface stands off the skull at p (the hair's mass) },
 //             [concord6] sculpt: { key, out: (p) -> tiles out along the head's direction at p (a face's own modelling) },
@@ -558,7 +559,7 @@ export function figure(spec = {}) {
   const P = H.preset(spec.preset || 'rifleman'), SK = H.skeleton(P), look = { ears: spec.ears || 0, fey: spec.fey || 0, hair: spec.hair && spec.hair.lift, sculpt: spec.sculpt && spec.sculpt.out, res: spec.headRes, face: spec.face || null, key: [spec.face ? spec.face.key : '', spec.ears || 0, spec.fey || 0, spec.hair ? spec.hair.key : '', spec.sculpt ? spec.sculpt.key : '', spec.headRes ? JSON.stringify(spec.headRes) : ''].join() };
   const HB = withHead(BODIES[spec.build || 'm'], spec.build || 'm', look);
   // 1. in base space: the hands closed, the cloth draped (drape(), below), the swells along the normals
-  const pre = Object.assign({}, HB, { lods: HB.lods.map((L) => {
+  const pre = Object.assign({}, HB, { lods: HB.lods.map((L, li) => {
     const pos = Float32Array.from(L.pos), hand = new Uint8Array(L.verts);
     for (let t = 0; t < L.tris; t++) if (HB.parts[L.part[t]] === 'hand') for (let k = 0; k < 3; k++) hand[L.idx[t * 3 + k]] = 1;
     if (spec.fist) for (let i = 0; i < L.verts; i++) if (hand[i]) pos.set(fist([L.pos[i * 3], L.pos[i * 3 + 1], L.pos[i * 3 + 2]], spec.fist), i * 3);
@@ -567,6 +568,16 @@ export function figure(spec = {}) {
     if (spec.swell) for (let i = 0; i < L.verts; i++) {
       const p = [L.pos[i * 3], L.pos[i * 3 + 1], L.pos[i * 3 + 2]], n = [L.nrm[i * 3], L.nrm[i * 3 + 1], L.nrm[i * 3 + 2]], d = spec.swell(p, n);
       for (let k = 0; k < 3; k++) pos[i * 3 + k] += n[k] * d;
+    }
+    // (fig22) and a reshaping of its own where a swell along the normals cannot make the form: the Concord's boots, whose
+    // toe box the base's bare forefoot (a slab a hundredth of a tile thick, the toes modelled) has no height for
+    if (spec.morph) {
+      const fb = ['foot_L', 'toe_L', 'foot_R', 'toe_R'].map((b) => HB.bones.indexOf(b));
+      for (let i = 0; i < L.verts; i++) {
+        let wf = 0; for (let k = 0; k < 4; k++) if (fb.includes(L.bi[i * 4 + k])) wf += L.bw[i * 4 + k] / 255;
+        const q = spec.morph([pos[i * 3], pos[i * 3 + 1], pos[i * 3 + 2]], wf, li);
+        if (q) pos.set(q, i * 3);
+      }
     }
     return Object.assign({}, L, { pos });
   }) });
@@ -754,7 +765,10 @@ export function skin(K, FG, lod, o) {
   PAINTERS.set(o.name, { FG, o });
   for (const page of PAGES) {
     const idx = [];
-    for (let t = 0; t < m.isl.length; t++) if (ISL[m.isl[t]][0] === page) idx.push(m.index[t * 3], m.index[t * 3 + 1], m.index[t * 3 + 2]);
+    // (FG.hidden(p0): a corner under something a dress puts on over the skin (the boots); a triangle whose corners all
+    //  are is not drawn at LOD 0, where the boots are: it cannot be seen, and it could only come through)
+    const hid = FG.hidden ? (v) => FG.hidden([m.p0[v * 3], m.p0[v * 3 + 1], m.p0[v * 3 + 2]]) : null;
+    for (let t = 0; t < m.isl.length; t++) if (ISL[m.isl[t]][0] === page && !(hid && lod === 0 && hid(m.index[t * 3]) && hid(m.index[t * 3 + 1]) && hid(m.index[t * 3 + 2]))) idx.push(m.index[t * 3], m.index[t * 3 + 1], m.index[t * 3 + 2]);
     if (!idx.length) continue;
     const g = new THREE.BufferGeometry();
     g.setAttribute('position', new THREE.Float32BufferAttribute(m.position, 3));
@@ -766,6 +780,8 @@ export function skin(K, FG, lod, o) {
     const mat = o.outline ? M.custom({ name: 'outline', color: 0x050505, rough: 1 }) : M.custom({ name, color: 0xffffff, layer: LAY, team: 1, rough: o.rough ?? 0.85, bump: o.bump ?? 0.6, grime: 0, ao: o.ao ?? 0.5 });
     K.skin(g, mat, { names: m.bones, index: Uint8Array.from(m.joints), weight: Float32Array.from(m.weights) }, { label: o.name + '.skin' });
   }
+  // (what a dress puts on with the skin: the Concord's boots, skin_dress.js)
+  if (FG.addOns) for (const f of FG.addOns) f(K, FG, lod, o);
 }
 
 // a shell over part of the skin (a face variant): the triangles of LOD lod whose corners all pass o.select(p0, n0)

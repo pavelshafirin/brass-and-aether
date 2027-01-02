@@ -6,7 +6,7 @@
 //        [--sides concord,court] [--hours day,night] [--out dir (pictures: codex-<side>-<hour>-<w>x<h>.png)] [--json file]
 "use strict";
 const path = require("path"), fs = require("fs");
-const { launch } = require(path.join(__dirname, "..", "..", "..", "dev", "ffx.js"));
+const { launch, crashExit } = require(path.join(__dirname, "..", "..", "..", "dev", "ffx.js"));
 const a = process.argv.slice(2), o = {};
 for (let i = 0; i < a.length; i++) if (a[i].startsWith("--")) { o[a[i].slice(2)] = a[i + 1]; i++; }
 const BASE = o.base || "http://127.0.0.1:8520/", sizes = (o.sizes || "2560x1440,1920x1080,1280x720").split(",").map((s) => s.split("x").map(Number));
@@ -41,6 +41,7 @@ const MEASURE = `(() => {
   const [w0, h0] = sizes[0], out = o.out, res = [], fail = [];
   if (out) fs.mkdirSync(out, { recursive: true });
   const b = await launch({ port: +o.port || 9650, width: w0, height: h0 });
+  b.onCrash(crashExit);       // (a crashed test browser: the line "TEST BROWSER CRASHED ...", exit code 75, see dev/ffx.js)
   try {
     for (const hour of hours) {
       await b.goto(BASE + "menu_next/a/index.html?time=" + hour + "&motion=reduced");

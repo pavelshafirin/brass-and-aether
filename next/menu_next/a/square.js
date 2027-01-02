@@ -99,7 +99,14 @@ export function makeSquare(ctx, P) {
     for (const [ax, az, bx, bz] of [[-1, -1, 1, -1], [1, -1, 1, 1], [1, 1, -1, 1], [-1, 1, -1, -1]]) {
       const x0 = q.x + ax * q.w / 2, z0 = q.z + az * q.d / 2, x1 = q.x + bx * q.w / 2, z1 = q.z + bz * q.d / 2, L = Math.hypot(x1 - x0, z1 - z0);
       for (let s = 0; s < L; s += 0.55) { const x = x0 + (x1 - x0) * s / L, z = z0 + (z1 - z0) * s / L; if (P.roadGap(x, z) < 0.4) continue;
-        box({ x, y: H(x, z), z, yaw: Math.atan2(x1 - x0, z1 - z0) }, 0xdcd8cc, 0.12, 0.07, 0.2, 0, 0.02, 0, rnd() * 0.15); } } }
+        // (field stones, not bricks: each a rough lump (its corners pulled in or out by where they are, so the faces still
+        // meet) of its own size and turn, bedded a third into the ground, its limewash
+        // old and grey-cream with the odd one gone dull: as clean white boxes in one even row, seen close from the Codex
+        // behind a Rifleman, they read as a toy's building blocks)
+        const w = 0.17 + rnd() * 0.08, h = 0.08 + rnd() * 0.05, d = 0.14 + rnd() * 0.07, g = new THREE.DodecahedronGeometry(0.5, 0), p = g.attributes.position;
+        const sd = rnd() * 100; for (let i = 0; i < p.count; i++) { const hsh = Math.sin(p.getX(i) * 12.9 + p.getY(i) * 78.2 + p.getZ(i) * 37.7 + sd) * 43758.5, k = 0.85 + (hsh - Math.floor(hsh)) * 0.3; p.setXYZ(i, p.getX(i) * w * k, p.getY(i) * h * k, p.getZ(i) * d * k); } g.computeVertexNormals();
+        const lime = rnd() < 0.15 ? 0x9d978a : rnd() < 0.5 ? 0xbfb8a8 : 0xcdc6b4;
+        put(g, lime, { x, y: H(x, z), z, yaw: Math.atan2(x1 - x0, z1 - z0) }, (rnd() - 0.5) * 0.08, h * 0.15, 0, rnd() * Math.PI * 2, (rnd() - 0.5) * 0.3, (rnd() - 0.5) * 0.3); } } }
   // the chapel's churchyard: headstones in rows facing east on the free ground round it, some leaning, a few crosses
   // and a chest tomb, lichen-grey and dark with age (never inside a road, a lot, a Codex circle)
   { const ch = (P.pieces || []).find((p) => p.id === 'chapel');

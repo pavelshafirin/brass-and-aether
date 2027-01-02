@@ -7,13 +7,14 @@
 //   node menu_next/a/tools/programs.js [--base http://127.0.0.1:8367/] [--port 9590] [--q high,medium,low] [--check]
 "use strict";
 const path = require("path"), fs = require("fs"), crypto = require("crypto");
-const { launch } = require(path.join(__dirname, "../../../dev/ffx.js"));
+const { launch, crashExit } = require(path.join(__dirname, "../../../dev/ffx.js"));
 const arg = (k, d) => { const i = process.argv.indexOf("--" + k); return i > 0 ? process.argv[i + 1] : d; };
 const BASE = arg("base", "http://127.0.0.1:8367/"), PORT = +arg("port", 9590), OUT = path.join(__dirname, "../baked"), CHECK = process.argv.includes("--check");
 const hash = (s) => crypto.createHash("sha1").update(s.vs + "\n--\n" + s.fs).digest("hex").slice(0, 12);
 (async () => {
   const b = await launch({ port: PORT, width: 1280, height: 720 });
   let bad = 0;
+  b.onCrash(crashExit);       // (a crashed test browser: the line "TEST BROWSER CRASHED ...", exit code 75, see dev/ffx.js)
   try {
     for (const q of arg("q", "high,medium,low").split(",")) {
       await b.goto(BASE + `menu_next/a/index.html?q=${q}&links=1&nowarm=1&motion=reduced`);

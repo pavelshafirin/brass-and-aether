@@ -2,8 +2,10 @@
 // Begin buttons put a small launch descriptor in this page's address (#launch=<JSON>, so a reload starts the same
 // battle again) and this file plays the lobby for the player: it connects (game.js's connect()), sends the same lobby
 // messages a player's clicks would (create, addAI, map, faction, aiLevel, team, handicap, coop, difficulty, start,
-// tutorial, watch) and waits for the room to say it took them before it starts. Meanwhile it shows a quiet loading
-// screen in the menu's glass, over the still of the place the player came from, until the battlefield is ready.
+// tutorial, watch) and waits for the room to say it took them before it starts. Meanwhile it shows the menu's own loading
+// screen (menu_next/a/loading.js and loading.css: the same screen, up from this page's first paint when the menu sent
+// it here, so going from the menu to the battle shows one screen going on), its bar filled by the battle's real steps
+// (BSTEPS below), until the battlefield is ready and drawing steadily; and the same screen back to the menu.
 // Whatever the server refuses (a bad map code, too many commanders for the map) is said there with a way back.
 // Online rooms live here too, since a live connection cannot cross a navigation: `host` opens a room and `join`
 // enters a friend's by its code (an invite link, #join=CODE, comes straight here); the room screen is drawn from the
@@ -83,14 +85,16 @@ const LAUNCH = (() => {
   const h = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-  // ---- the screen: a still of the place the player came from, under one glass card (loading, refusal or room)
+  // ---- the screens: the loading screen (LOADING, loading.js), and for a refusal or an online room one glass card on the
+  // same dark ground (no still picture: owner's notes 196 and of 1 Jan)
+  const LD = window.LOADING;
   const root = $("launch");
-  const still = (from, look) => (["skirmish", "online", "codex"].includes(from) ? `${from}-${look}` : from) + ".jpg";
-  const bg = h("div", "lx-bg"), bar = h("header", "lx-bar"), card = h("section", "lx-card");
+  const bar = h("header", "lx-bar"), card = h("section", "lx-card");
   const mark = h("a", "lx-mark"); mark.href = MENU; mark.append("Brass ", h("i", null, "&"), " Aether");
   const crumb = h("span", "lx-crumb");
   bar.append(mark, crumb);
-  root.append(bg, bar, card);
+  root.append(bar, card);
+  root.classList.add("lx-gone");
 
   function frame(eyebrow, title) {
     card.className = "lx-card"; card.textContent = "";
@@ -98,13 +102,16 @@ const LAUNCH = (() => {
     if (title) card.append(h("h2", "lx-title", title));
     return card;
   }
-  function loading(eyebrow, title, line) {
-    frame(eyebrow, title);
-    card.classList.add("lx-load");
-    card.append(h("p", "lx-line", line || ""), h("i", "lx-prog"));
-    root.classList.remove("lx-gone");
+  // the loading screen up (the card put away under it), with what is being loaded and the step
+  function loading(what, line) {
+    if (what != null) LD.what(what);
+    if (line != null) LD.set(LD.value, line);
+    LD.show();
+    root.classList.add("lx-gone");
   }
-  const setLine = (t) => { const l = card.querySelector(".lx-line"); if (l) l.textContent = t; };
+  // (the card up, the loading screen fading off it)
+  function showCard() { root.classList.remove("lx-gone"); LD.hide(); }
+  const setLine = (t) => LD.set(LD.value, t);
   function button(text, cls, fn) { const b = h("button", cls, text); b.type = "button"; b.onclick = fn; return b; }
   // a refusal: said in words, with the way back (and for a code that found no game, another try)
   function fail(text) {
@@ -122,7 +129,7 @@ const LAUNCH = (() => {
     }
     acts.append(button("Back to the menu", joining ? "lx-ghost" : "lx-primary", home));
     card.append(acts);
-    root.classList.remove("lx-gone");
+    showCard();
     const b = card.querySelector("input, .lx-primary"); if (b) b.focus();
   }
   // the code (and name, if none is kept) for joining: from an invite link opened cold, or another try
@@ -148,12 +155,15 @@ const LAUNCH = (() => {
 
   // ---- going home: the replay of a game just left is kept first (IndexedDB, game.js's RSTORE), then to the menu,
   // at the stop the player launched from
+  // (the loading screen fades in over the battle or the card, and the menu opens with it already up: one screen)
   async function home() {
     if (st === "away") return;
     st = "away";
     clearTimeout(timer);
-    loading("", "Back to the menu", "");
+    root.classList.add("lx-gone");
+    LD.cover("Back to the menu", "");
     const t0 = performance.now();
+    await sleep(220);
     while ((NETX.wantAuto || pend.size) && performance.now() - t0 < 3000) await sleep(40);
     // (and the side just played, so the menu's places come back on that side, not on the one kept from before)
     const side = played === "concord" || played === "court" ? "&side=" + played : "";
@@ -171,27 +181,29 @@ const LAUNCH = (() => {
     if (typeof NET !== "undefined") { NET.pendingJoin = null; NET.onChange(() => { if (st === "room" && room && !G) drawRoom(room); }); }
     const look = D ? D.look : "concord";
     document.documentElement.dataset.side = look;
-    // behind the card: the frame of the vale the player left (ui.js launch(), this tab only), or the place's still
-    let shot = null;
-    try { shot = sessionStorage.getItem("ba_launch_bg"); } catch (e) { }
-    bg.style.backgroundImage = shot && shot.length < 3e6 && /^data:image\/jpeg;base64,[A-Za-z0-9+/=]+$/.test(shot) ? `url("${shot}")` : `url("${MENU}stills/${still(D ? D.from : "home", look)}")`;
+    progress.mark("page");
     if (!D) { D = { mode: "skirmish", from: "home", name: savedName() || "Commander" }; fail("The menu's instructions for this battle could not be read. Go back to the menu and begin it again."); return; }
     $("nameInput").value = D.name;
     api.private = ["skirmish", "coop", "tutorial", "replay"].includes(D.mode);
     crumb.textContent = { skirmish: "Skirmish", coop: "Co-op", tutorial: "Tutorial", host: "Online", join: "Online", replay: "Replay" }[D.mode];
     if (D.mode === "join") {
       // an invite link opened cold, with no name kept: ask for the name first
-      if (!savedName() || !D.code) { st = "failed"; frame("Online", "Join a friend’s game"); card.classList.add("lx-fail"); card.append(joinForm(D.code)); const a = h("div", "lx-acts"); a.append(button("Back to the menu", "lx-ghost", home)); card.append(a); card.querySelector("input").focus(); return; }
+      if (!savedName() || !D.code) { st = "failed"; frame("Online", "Join a friend’s game"); card.classList.add("lx-fail"); card.append(joinForm(D.code)); const a = h("div", "lx-acts"); a.append(button("Back to the menu", "lx-ghost", home)); card.append(a); showCard(); card.querySelector("input").focus(); return; }
       join();
       return;
     }
-    const title = D.title || { skirmish: "Skirmish", coop: D.mission === "CS" ? "The Siege of Bellwether" : "The Nightrail Run", tutorial: "The Training Grounds", host: "Your game", replay: "A replay" }[D.mode];
-    loading(crumb.textContent, title, "Opening the field…");
+    title = D.title || { skirmish: "", coop: D.mission === "CS" ? "The Siege of Bellwether" : "The Nightrail Run", tutorial: "The Training Grounds", host: "Your game", replay: "A replay" }[D.mode];
+    loading(whatLine(), "Opening the field");
     st = "hello";
+    // (the room's step moves by time until the game begins: a few messages to and fro)
+    const rc = setInterval(() => { if (st === "hello" || st === "setup" || st === "config" || st === "starting") progress.creep("room"); else clearInterval(rc); }, 100);
     connect();
   }
+  // (the line under the step: the kind of battle and, once the room has it, where)
+  let title = "";
+  const whatLine = () => [crumb.textContent, title].filter(Boolean).join(" · ");
   function join() {
-    loading("Online", "Game BA-" + D.code, "Looking for game " + D.code + "…");
+    loading("Online · game BA-" + D.code, "Looking for the game");
     $("nameInput").value = D.name;
     st = "room"; room = null;
     connect({ code: D.code, host: "BA-" + D.code });
@@ -205,6 +217,8 @@ const LAUNCH = (() => {
         return false;
       case "room":
         room = m;
+        // (the place, under the step while loading: the map's name, once the room has it)
+        if (D && !D.title && (D.mode === "skirmish" || D.mode === "replay")) { const mp = (m.maps || []).find((x) => x.id === m.map); if (mp && mp.name && mp.name !== title) { title = String(mp.name).slice(0, 40); LD.what(whatLine()); } }
         if (st === "setup") configure(m);
         else if (st === "config") check(m);
         else if (st === "hostsetup") { hostSetup(m); st = "room"; drawRoom(m); }
@@ -310,32 +324,107 @@ const LAUNCH = (() => {
     if (D.color != null) send({ t: "color", i: 0, color: D.color });
     if (D.coop && r.coop) { const lv = (r.coop.levels || []).map((x) => x[0]); if (lv.includes(D.diff)) send({ t: "difficulty", level: D.diff }); }
   }
-  // The game has begun: the screen stays up, with the page's own progress, until the battlefield is ready: the
-  // server's clock is held until every page has loaded everything the game can show (game.js loadWait: all players'
-  // rosters, the mission's kinds, the trees and rocks), then the 3-2-1 over the battlefield. A page that finished
-  // first says whom it waits for.
+  // The game has begun: the screen stays up, its bar moving through the steps of the battle's loading, until the
+  // battlefield is ready: the server's clock is held until every page has loaded everything the game can show
+  // (game.js loadWait: all players' rosters, the mission's kinds, the trees and rocks), and this page's screen until
+  // the battle's frames come steadily (as the menu's reveal does), then it fades off the 3-2-1 over the battlefield.
+  // A page that finished first says whom it waits for.
   function begun() {
     clearTimeout(timer);
     st = "game";
-    loading(crumb.textContent, card.querySelector(".lx-title") ? card.querySelector(".lx-title").textContent : "", "Preparing the battlefield…");
-    if (room && (D.mode === "host" || D.mode === "join")) { const t = card.querySelector(".lx-title"); if (t) t.textContent = room.name; }
-    const t0 = performance.now(), prog = card.querySelector(".lx-prog"), pct = h("span", "lx-pct");
-    card.querySelector(".lx-line").before(pct);
-    const watch = () => {
+    if (room && (D.mode === "host" || D.mode === "join")) title = room.name;
+    progress.mark("room");
+    loading(whatLine(), null);
+    // (the game's screen under the loading screen from now, so its first frames are drawn and measured there)
+    document.documentElement.classList.add("ld-play");
+    const t0 = performance.now(), dts = []; let lt = 0, steadyT = 0, was = "";
+    const watch = (t) => {
       if (st !== "game") return;
-      if (!G) { if (performance.now() - t0 < 5000) requestAnimationFrame(watch); return; }
-      // the bar: determinate once the page knows how far it is (game.js G.loadF)
-      if (prog && G.loadF > 0) { prog.classList.add("lx-det"); prog.style.setProperty("--f", Math.min(1, G.loadF).toFixed(3)); pct.textContent = Math.floor(Math.min(1, G.loadF) * 100) + "%"; }
-      if (G.countdown === "wait" && performance.now() - t0 < 90000) { const c = $("countdown").textContent; if (c) setLine(c); requestAnimationFrame(watch); return; }
-      if (prog) prog.style.setProperty("--f", "1");
-      pct.textContent = "100%";
-      hide();
+      if (!G) { progress.creep("ground"); if (performance.now() - t0 < 5000) requestAnimationFrame(watch); return; }
+      const o = openingState(), give = performance.now() - t0 > 90000;
+      if (!G.loadDone && !give) {
+        // the ground, then the props and the models together, then the last touches, as the 3D view counts them
+        // (V3.opening): each step's bar moves by its real counts, and between two counts by the time the step took
+        // last time, never more than a little past the count (the props and models step: 8% of it, the longest wait
+        // between two of its counts, before the props are built, is 2 to 3 s)
+        // (the ground's own marks, 0.02 and 0.2, are not its shares of the time: its heights are made in a worker, then
+        // its meshes on the page with no frame between (a freeze the bar cannot move through), so it goes by time alone)
+        // (the props and the models load side by side, so they are one step, half each: as two, the one that finished
+        // first was kept with no time of its own for the next battle's weights, and the bar then stood 10 s at 49%)
+        if (!o) progress.creep("ground");
+        else if (!o.props || (o.nM && o.dM < o.nM)) {
+          progress.mark("ground");
+          const fp = o.props ? 1 : Math.min(1, o.fP || 0), fm = o.nM ? o.dM / o.nM : o.props ? 1 : 0, f = 0.5 * fp + 0.5 * fm;
+          progress.creep("props", f, Math.min(1, f + 0.08), worldLine(o));
+        }
+        else { progress.mark("props"); const f = o.layers ? 0.1 + 0.9 * (o.warmF || 0) : 0; progress.creep("finish", f, Math.min(1, f + 0.05), o.warming ? "Preparing the shaders" + (o.warmF ? ", " + Math.round(100 * o.warmF) + "%" : "") : null); }
+        requestAnimationFrame(watch); return;
+      }
+      progress.mark("finish");
+      // the others (online: whom the server still waits for)
+      if (G.countdown === "wait" && !give) {
+        // (the names under the step, where there is room for them: G.waitNames, from the server's start messages)
+        const w = G.waitNames && G.waitNames.length ? G.waitNames.join(", ") + (G.waitNames.length > 1 ? " are" : " is") + " still loading" : whatLine();
+        if (w !== was) { was = w; LD.what(w); }
+        progress.creep("others", 0, 1);
+        requestAnimationFrame(watch); return;
+      }
+      progress.mark("others");
+      // steady: the last STEADY_N frames each within half as long again as their median (and under 40 ms, or the
+      // machine's own pace where slower), never held over STEADY_MAX
+      if (!steadyT) steadyT = t;
+      dts.push(t - (lt || t)); lt = t; if (dts.length > STEADY_N) dts.shift();
+      const md = dts.slice().sort((a, b) => a - b)[dts.length >> 1], lim = Math.min(200, Math.max(40, md * 1.5));
+      const run = dts.length === STEADY_N && dts.every((d) => d <= lim), waited = t - steadyT;
+      progress.creep("steady", Math.max(dts.filter((d) => d <= lim).length / STEADY_N, waited / STEADY_MAX) * 0.99);
+      if (!run && waited < STEADY_MAX) { requestAnimationFrame(watch); return; }
+      progress.mark("steady");
+      progress.keep();
+      LD.hide().then(() => { window.LAUNCH_READY = performance.now(); });
     };
     requestAnimationFrame(watch);
   }
+  const STEADY_N = 8, STEADY_MAX = 1400;
+  // what the props and models step is doing, with its counts (V3.opening's pw, pn of pm; the models dM of nM)
+  function worldLine(o) {
+    const c = (n, m) => (m ? ", " + n + " of " + m : "");
+    const p = o.props ? null : o.pw === "props" ? "Planting the trees" + c(o.pn, o.pm) : o.pw === "chunks" ? "Laying out the woods" + c(o.pn, o.pm)
+      : o.pw === "shaders" ? "Preparing the trees" + c(o.pn, o.pm) : o.pw === "effects" ? "Preparing the effects" : "Painting the trees and rocks";
+    const m = o.nM && o.dM < o.nM ? "the models" + c(o.dM, o.nM) : null;
+    return p && m ? p + " · " + m : p || (m ? m[0].toUpperCase() + m.slice(1) : null);
+  }
+  // ---- the bar: the battle's steps, each weighted by the milliseconds it took on this browser's last battle (kept at the
+  // reveal, ba_battle_load v 2), else the defaults below (measured 1 Jan on first battles of fresh profiles, a skirmish
+  // from the menu: the props and models step holds the props' programs' warm-up too). A step is counted done when its end
+  // comes (mark); within it the bar moves by the step's own count where it has one, and between counts by the time it has
+  // taken against the time it took last (creep), so it never stands still for long and never goes back.
+  const BSTEPS = [["page", 550, "Opening the field"], ["room", 650, "Calling the commanders"], ["ground", 5800, "Raising the land"],
+    ["props", 12000, "Planting the trees"], ["finish", 3000, "Preparing the shaders"],
+    ["others", 80, "Waiting for the others"], ["steady", 190, "Settling the view"]];
+  const progress = (() => {
+    try { const k = JSON.parse(localStorage.getItem("ba_battle_load") || "null");
+      if (k && k.v === 2 && k.steps) for (const s of BSTEPS) { const ms = k.steps[s[0]]; if (ms > 0 && ms < 600000) s[1] = Math.max(50, ms); } } catch (e) { }
+    const sum = BSTEPS.reduce((a, s) => a + s[1], 0), idx = (k) => BSTEPS.findIndex((s) => s[0] === k);
+    const start = (i) => BSTEPS.slice(0, i).reduce((a, s) => a + s[1], 0);
+    let at = 0, since = 0, label = null;
+    const took = {};
+    const put = (i, f, lab) => { const l = lab || BSTEPS[i][2]; LD.set(100 * (start(i) + BSTEPS[i][1] * Math.max(0, Math.min(1, f))) / sum, l !== label ? (label = l) : null); };
+    return {
+      // step k is over (and every step before it)
+      mark(k) { const i = idx(k); if (i < at) return; const now = performance.now();
+        for (let j = at; j <= i; j++) took[BSTEPS[j][0]] = j === i ? Math.round(now - since) : 0;
+        at = i + 1; since = now; if (at < BSTEPS.length) put(at, 0); else LD.set(100, "Ready"); },
+      // within step k: the real count f, and between counts the time taken against last time's, up to the next count
+      creep(k, f = 0, next = 1, lab) { const i = idx(k); if (i < at) return; if (i > at) { at = i; }
+        const w = BSTEPS[i][1], e = performance.now() - since, c = e < w ? 0.85 * e / w : 0.85 + 0.14 * (1 - Math.exp(-(e - w) / w));
+        put(i, Math.max(f, Math.min(next, c)), lab); },
+      keep() { try { took.others = Math.min(took.others || 0, 2000); localStorage.setItem("ba_battle_load", JSON.stringify({ v: 2, steps: took })); } catch (e) { } },
+      took,
+    };
+  })();
   // a game over: home, unless the line was lost (game.js then tries once to rejoin, or calls lost())
   function afterGame() {
-    if (api.dropped) { api.dropped = false; loading("Online", "The line was lost", "Trying to rejoin…"); st = "room"; return; }
+    if (api.dropped) { api.dropped = false; LD.reset("Trying to rejoin"); loading("Online · the line was lost", null); st = "room"; return; }
     home();
   }
   function lost(why) {
@@ -346,7 +435,7 @@ const LAUNCH = (() => {
   // lobby words (a refusal in a room, a warning from online play)
   function say(text) {
     if (st === "room" && !G && room) { roomSay(text, true); return true; }
-    if (st === "room" && !G) { setLine(text); return true; }
+    if (st === "room" && !G) { LD.what(text); return true; }
     return false;
   }
 
@@ -472,7 +561,7 @@ const LAUNCH = (() => {
       });
       E.foot.append(go);
     } else E.foot.append(h("span", "lx-dim", "Waiting for the host to begin…"));
-    root.classList.remove("lx-gone");
+    showCard();
   }
   function field(label, inner, note) { const f = h("div", "lx-field"); f.append(h("div", "lx-lab", label), inner); if (note) f.append(h("div", "lx-note", note)); return f; }
   function select(title, opts, value, onchange) {
@@ -481,7 +570,7 @@ const LAUNCH = (() => {
     s.onchange = () => onchange(s.value);
     return s;
   }
-  function roomSay(text, bad) { if (!roomEls) { setLine(text); return; } roomEls.status.textContent = text; roomEls.status.classList.toggle("lx-bad", !!bad); }
+  function roomSay(text, bad) { if (!roomEls) { LD.what(text); return; } roomEls.status.textContent = text; roomEls.status.classList.toggle("lx-bad", !!bad); }
   function chatLine(m) {
     if (!roomEls) return;
     const p = h("p"); const b = h("b", null, m.from + ": "); if (m.color) b.style.color = m.color; p.append(b, document.createTextNode(m.text)); roomEls.log.append(p);

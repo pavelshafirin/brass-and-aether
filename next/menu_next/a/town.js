@@ -8,6 +8,7 @@ import * as K from '../../view3d_demo/kit.js';
 import { builder, frame } from './build.js';
 import { makeWorkshop } from './workshop.js';
 import { SITE } from './layout.js';
+import { CODEX_LOTS } from './plan.js';
 const THREE = K.THREE, M = K.M, TAU = Math.PI * 2;
 
 export function makeTown(ctx) {
@@ -95,11 +96,17 @@ export function makeTown(ctx) {
   // ---- the drill yard: a gravel square edged with whitewashed stones, a flagstaff, a barracks hut, the target
   // butts against an earth bank at the far end, a rack of rifles
   const flags = [];
-  { const s = SITE.drill, y = heightAt(s.x, s.z);
+  { const s = SITE.drill, y = heightAt(s.x, s.z), SPIDER = CODEX_LOTS.find((q) => q.kind === 'spider');
     for (let i = 0; i < 52; i++) { const t = i / 52, per = t * 4, side = Math.floor(per), k = per - side; const pts = [[-6.5, -5.5], [6.5, -5.5], [6.5, 5.5], [-6.5, 5.5]], a = pts[side], b = pts[(side + 1) % 4];
-      const x = s.x + K.lerp(a[0], b[0], k), z = s.z + K.lerp(a[1], b[1], k); if (side === 0 && k > 0.85) continue; B.rbox(mat.white, 0.22, 0.12, 0.16, 0.04, { p: [x, heightAt(x, z) + 0.05, z], r: [0, R() * 0.5, 0] }); }
-    // the flagstaff with its halyard and a cleat
-    const fx = s.x + 5.2, fz = s.z - 4.4, fy = heightAt(fx, fz);
+      const x = s.x + K.lerp(a[0], b[0], k), z = s.z + K.lerp(a[1], b[1], k); if (side === 0 && k > 0.85) continue;
+      // (none along the yard's east side, where the Clockwork Spider stands in the Codex: turned a quarter either way its
+      // lens came down a pace or two from the edge stones, and they filled the foot of its picture as big white blobs)
+      if (Math.hypot(x - SPIDER.x, z - SPIDER.z) < 5.5) continue; B.rbox(mat.white, 0.22, 0.12, 0.16, 0.04, { p: [x, heightAt(x, z) + 0.05, z], r: [0, R() * 0.5, 0] }); }
+    // the flagstaff with its halyard and a cleat, at the yard's south-west corner beside the butts' bank (at its
+    // south-east corner it stood two paces from the Clockwork Spider's place in the Codex, and its pole and its stone
+    // stood in the Spider's picture at a third of the way from the lens, tools/nearlens.js; here it is behind every
+    // Codex kind of the yard or far to one side of it)
+    const fx = s.x - 4.4, fz = s.z - 5.0, fy = heightAt(fx, fz);
     B.cyl(mat.white, 0.04, 0.07, 6.2, 8, { p: [fx, fy + 3.1, fz] }); B.cyl(mat.brass, 0.08, 0.08, 0.1, 8, { p: [fx, fy + 6.25, fz] });
     B.box(mat.stone, 0.5, 0.3, 0.5, { p: [fx, fy + 0.15, fz] });
     flags.push({ x: fx, y: fy + 5.2, z: fz, w: 1.4, h: 0.9, kind: 'concord' });

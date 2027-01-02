@@ -166,7 +166,15 @@ const PAINT = {
 };
 const canv = {}, LAZY = {};
 // painted on first use: a bake worker never needs the pixels, and a page paints only the layers it draws
-export const canvasOf = (name) => canv[name] || (canv[name] = (LAZY[name] || PAINT[name])());
+export const canvasOf = (name) => {
+  if (canv[name]) return canv[name];
+  const fn = LAZY[name] || PAINT[name];
+  // (a layer registered from pixels, layerFromPixels, has no painter here: rig.js asks canPaint first)
+  if (!fn) throw new Error('kit: no painter for canvas "' + name + '"');
+  return (canv[name] = fn());
+};
+// whether this page can paint a canvas itself (false for a layer that arrived as pixels with a baked kind)
+export const canPaint = (name) => !!(canv[name] || LAZY[name] || PAINT[name]);
 // what a canvas's pixels depend on (its painter's source text): the key of a page's cache of painted layers
 export const canvasSig = (name) => name + '|' + TS + '|' + String(LAZY[name] ? LAZY[name].sig : PAINT[name]);
 // a CanvasTexture of one of the canvases (for pages: the viewer's ground, sprite textures)

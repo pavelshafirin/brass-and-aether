@@ -38,20 +38,43 @@ function noise(seed, P = 16) {
 }
 const fbm = (n, x, y, o = 4) => { let v = 0, a = 0.5, s = 0; for (let i = 0; i < o; i++) { v += a * n(x, y); s += a; x *= 2.03; y *= 2.03; a *= 0.5; } return v / s; };
 
+// Each atlas is painted in steps (a generator yielding after each tile painted pixel by pixel): paintParticles and
+// paintDecals paint it at once; paintAtlasesSliced gives the page a frame whenever a step has run sliceMs, with the
+// textures made at once and sent when the painting is done (ready). Painted in one go the two held the page about 1.4 s
+// while a battle loaded (the effects are made then, index.js). The same steps in the same order: the same pixels.
+const runAll = (it) => { for (;;) { const r = it.next(); if (r.done) return r.value; } };
+export function paintParticles() { const cv = document.createElement('canvas'); runAll(particleSteps(cv)); return particleTex(cv); }
+export function paintDecals() { const cv = document.createElement('canvas'); runAll(decalSteps(cv)); return decalTex(cv); }
+export function paintAtlasesSliced(sliceMs = 30) {
+  const cvP = document.createElement('canvas'), cvD = document.createElement('canvas');
+  const itP = particleSteps(cvP), itD = decalSteps(cvD);
+  itP.next(); itD.next();                  // (each canvas sized and its first tile painted before the textures are made)
+  const P = particleTex(cvP), D = decalTex(cvD), nextFrame = () => new Promise((r) => requestAnimationFrame(() => setTimeout(r, 0)));
+  const ready = (async () => {
+    for (const [it, a] of [[itP, P], [itD, D]]) {
+      let t = performance.now();
+      for (;;) { const r = it.next(); if (r.done) break; if (performance.now() - t > sliceMs) { await nextFrame(); t = performance.now(); } }
+      a.tex.needsUpdate = true;
+    }
+  })();
+  return { particles: P, decals: D, ready };
+}
+
 // ---- the particle atlas
 const PS = 128, PN = 8;
-export function paintParticles() {
-  const cv = document.createElement('canvas'); cv.width = cv.height = PS * PN;
+function* particleSteps(cv) {
+  cv.width = cv.height = PS * PN;
   const cx = cv.getContext('2d');
   const img = cx.createImageData(PS * PN, PS * PN), D = img.data;
   // per-pixel painter: fn(x, y) with x, y in -1..1 (y up) returns [brightness, alpha]
-  const pix = (tile, fn) => {
+  const pix = function* (tile, fn) {
     const ox = (tile % PN) * PS, oy = Math.floor(tile / PN) * PS;
     for (let j = 0; j < PS; j++) for (let i = 0; i < PS; i++) {
       const v = fn((i + 0.5) / PS * 2 - 1, 1 - (j + 0.5) / PS * 2), q = ((oy + j) * PS * PN + ox + i) * 4;
       const l = clamp(v[0]) * 255, a = clamp(v[1]) * 255;
       D[q] = l; D[q + 1] = l; D[q + 2] = l; D[q + 3] = a;
     }
+    yield;
   };
   const n1 = noise(11, 16), n2 = noise(12, 32), n3 = noise(13, 8);
   // billowing smoke: overlapping round lumps of different sizes, each a dome (bright on top of the lump, dark in
@@ -71,7 +94,7 @@ export function paintParticles() {
       return [0.5 + 0.42 * dome + 0.2 * (fbm(n2, x * 6 + oy, y * 6 + ox, 3) - 0.5), a];
     };
   };
-  for (let k = 0; k < 8; k++) pix(TILE.SMOKE + k, billow(100 + k * 7, 7 + (k % 3) * 2, 0.4 + (k % 4) * 0.04, 0.9));
+  for (let k = 0; k < 8; k++) yield* pix(TILE.SMOKE + k, billow(100 + k * 7, 7 + (k % 3) * 2, 0.4 + (k % 4) * 0.04, 0.9));
   // a flame tongue: a teardrop that wavers, hottest low in the middle
   const flame = (seed) => { const R = rng(seed), o = R() * 40; return (x, y) => {
     const t = (y + 1) / 2, sway = (fbm(n2, t * 3 + o, o, 3) - 0.5) * 0.5 * t, xx = x - sway;
@@ -80,49 +103,49 @@ export function paintParticles() {
     const a = smooth(1.05, 0.55, e + (n - 0.5) * 0.7) * smooth(0.02, 0.12, t);
     return [0.45 + 0.55 * (1 - e) * (1 - t * 0.55), a];
   }; };
-  pix(TILE.FLAME, flame(5)); pix(TILE.FLAME2, flame(9));
+  yield* pix(TILE.FLAME, flame(5)); yield* pix(TILE.FLAME2, flame(9));
   const fireball = (seed) => { const b = billow(seed, 8, 0.3, 1.1); return (x, y) => { const [, a] = b(x, y), r = Math.hypot(x, y); return [0.4 + 0.6 * smooth(0.9, 0.1, r) * (0.6 + 0.4 * fbm(n2, x * 6 + seed, y * 6, 3)), a]; }; };
-  pix(TILE.FIREBALL, fireball(301)); pix(TILE.FIREBALL2, fireball(317));
+  yield* pix(TILE.FIREBALL, fireball(301)); yield* pix(TILE.FIREBALL2, fireball(317));
   // a spark seen moving: a thin hot line, its head at the top
-  pix(TILE.SPARK, (x, y) => [1, Math.exp(-(x * x) / 0.012) * smooth(-1, 0.4, y) * smooth(1, 0.8, y) + Math.exp(-(x * x + (y - 0.62) * (y - 0.62)) / 0.02) * 0.6]);
-  pix(TILE.EMBER, (x, y) => { const r2 = x * x + y * y; return [1, Math.exp(-r2 / 0.03) + 0.35 * Math.exp(-r2 / 0.18) * smooth(1, 0.7, Math.sqrt(r2))]; });
-  pix(TILE.GLOW, (x, y) => { const r2 = x * x + y * y; return [1, Math.exp(-r2 / 0.16) * smooth(1, 0.75, Math.sqrt(r2))]; });
-  pix(TILE.FLASH, (x, y) => { const r = Math.hypot(x, y), th = Math.atan2(y, x), rays = Math.pow(Math.abs(Math.cos(th * 3 + 0.3)), 24) + 0.6 * Math.pow(Math.abs(Math.cos(th * 4 + 1.1)), 40);
+  yield* pix(TILE.SPARK, (x, y) => [1, Math.exp(-(x * x) / 0.012) * smooth(-1, 0.4, y) * smooth(1, 0.8, y) + Math.exp(-(x * x + (y - 0.62) * (y - 0.62)) / 0.02) * 0.6]);
+  yield* pix(TILE.EMBER, (x, y) => { const r2 = x * x + y * y; return [1, Math.exp(-r2 / 0.03) + 0.35 * Math.exp(-r2 / 0.18) * smooth(1, 0.7, Math.sqrt(r2))]; });
+  yield* pix(TILE.GLOW, (x, y) => { const r2 = x * x + y * y; return [1, Math.exp(-r2 / 0.16) * smooth(1, 0.75, Math.sqrt(r2))]; });
+  yield* pix(TILE.FLASH, (x, y) => { const r = Math.hypot(x, y), th = Math.atan2(y, x), rays = Math.pow(Math.abs(Math.cos(th * 3 + 0.3)), 24) + 0.6 * Math.pow(Math.abs(Math.cos(th * 4 + 1.1)), 40);
     return [1, (Math.exp(-r * r * 9) + 0.75 * Math.exp(-r * 3.2) * rays + 0.3 * Math.exp(-r * r * 2.5)) * smooth(1, 0.8, r)]; });
-  pix(TILE.RING, (x, y) => { const r = Math.hypot(x, y), n = fbm(n3, Math.atan2(y, x) * 2.5 + 9, r * 3, 3); return [1, Math.exp(-Math.pow((r - 0.8) / 0.075, 2)) * (0.55 + 0.6 * n) + 0.18 * smooth(0.95, 0.5, r) * smooth(0.3, 0.8, r)]; });
-  pix(TILE.SOFTRING, (x, y) => { const r = Math.hypot(x, y); return [1, Math.exp(-Math.pow((r - 0.72) / 0.18, 2)) * smooth(1, 0.9, r)]; });
+  yield* pix(TILE.RING, (x, y) => { const r = Math.hypot(x, y), n = fbm(n3, Math.atan2(y, x) * 2.5 + 9, r * 3, 3); return [1, Math.exp(-Math.pow((r - 0.8) / 0.075, 2)) * (0.55 + 0.6 * n) + 0.18 * smooth(0.95, 0.5, r) * smooth(0.3, 0.8, r)]; });
+  yield* pix(TILE.SOFTRING, (x, y) => { const r = Math.hypot(x, y); return [1, Math.exp(-Math.pow((r - 0.72) / 0.18, 2)) * smooth(1, 0.9, r)]; });
   // dust: flatter, grainier billows
   const dust = (seed) => { const b = billow(seed, 9, 0.42, 1.3, 0.75); return (x, y) => { const [l, a] = b(x, y); return [l * (0.85 + 0.25 * n2(x * 22 + seed, y * 22)), a * (0.8 + 0.2 * n2(x * 30, y * 30 + seed))]; }; };
-  pix(TILE.DUST, dust(401)); pix(TILE.DUST2, dust(433));
-  pix(TILE.CLOD, (x, y) => { const r = Math.hypot(x, y), th = Math.atan2(y, x), e = 0.55 + 0.25 * fbm(n3, Math.cos(th) * 2 + 3, Math.sin(th) * 2 + 3, 3);
+  yield* pix(TILE.DUST, dust(401)); yield* pix(TILE.DUST2, dust(433));
+  yield* pix(TILE.CLOD, (x, y) => { const r = Math.hypot(x, y), th = Math.atan2(y, x), e = 0.55 + 0.25 * fbm(n3, Math.cos(th) * 2 + 3, Math.sin(th) * 2 + 3, 3);
     return [0.45 + 0.45 * fbm(n2, x * 8, y * 8, 3) + 0.2 * smooth(0.2, -0.4, y), smooth(e, e - 0.12, r)]; });
-  pix(TILE.SPLINTER, (x, y) => { const t = (y + 1) / 2, w = 0.16 * Math.sin(Math.PI * Math.pow(t, 0.8)) + 0.005, a = smooth(w, w * 0.6, Math.abs(x + (t - 0.5) * 0.08));
+  yield* pix(TILE.SPLINTER, (x, y) => { const t = (y + 1) / 2, w = 0.16 * Math.sin(Math.PI * Math.pow(t, 0.8)) + 0.005, a = smooth(w, w * 0.6, Math.abs(x + (t - 0.5) * 0.08));
     return [0.6 + 0.35 * n2(x * 3, y * 40) , a * smooth(1, 0.92, Math.abs(y))]; });
   const leaf = (curl) => (x, y) => { const t = (y + 1) / 2, xx = x - curl * (t - 0.5) * (t - 0.5) * 1.6, w = 0.42 * Math.pow(Math.sin(Math.PI * t), 0.85) + 0.002;
     const a = smooth(w, w * 0.82, Math.abs(xx)) * smooth(0.98, 0.9, Math.abs(y)), vein = Math.exp(-(xx * xx) / 0.0015) * smooth(0.95, 0.4, t) + Math.exp(-Math.pow(Math.abs(xx) - (t - 0.4) * 0.35, 2) / 0.001) * 0.4 * smooth(0.3, 0.6, t);
     return [0.85 - vein * 0.35 + 0.15 * smooth(0, w, Math.abs(xx)) * (xx > 0 ? -1 : 1) * 0.6, a]; };
-  pix(TILE.LEAF, leaf(0.15)); pix(TILE.LEAF2, leaf(-0.4));
-  pix(TILE.MOTE, (x, y) => { const r2 = x * x + y * y; return [1, Math.exp(-r2 / 0.012) + 0.45 * Math.exp(-r2 / 0.1) + 0.25 * (Math.exp(-(x * x) / 0.0015 - y * y / 0.4) + Math.exp(-(y * y) / 0.0015 - x * x / 0.4))]; });
-  pix(TILE.GLINT, (x, y) => { const r2 = x * x + y * y; return [1, (Math.exp(-r2 / 0.01) + Math.exp(-(x * x) / 0.0012 - y * y / 0.5) + Math.exp(-(y * y) / 0.0012 - x * x / 0.5) + 0.5 * Math.exp(-Math.pow(x - y, 2) / 0.002 - (x + y) * (x + y) / 0.25) + 0.5 * Math.exp(-Math.pow(x + y, 2) / 0.002 - (x - y) * (x - y) / 0.25)) * smooth(1, 0.8, Math.sqrt(r2))]; });
+  yield* pix(TILE.LEAF, leaf(0.15)); yield* pix(TILE.LEAF2, leaf(-0.4));
+  yield* pix(TILE.MOTE, (x, y) => { const r2 = x * x + y * y; return [1, Math.exp(-r2 / 0.012) + 0.45 * Math.exp(-r2 / 0.1) + 0.25 * (Math.exp(-(x * x) / 0.0015 - y * y / 0.4) + Math.exp(-(y * y) / 0.0015 - x * x / 0.4))]; });
+  yield* pix(TILE.GLINT, (x, y) => { const r2 = x * x + y * y; return [1, (Math.exp(-r2 / 0.01) + Math.exp(-(x * x) / 0.0012 - y * y / 0.5) + Math.exp(-(y * y) / 0.0012 - x * x / 0.5) + 0.5 * Math.exp(-Math.pow(x - y, 2) / 0.002 - (x + y) * (x + y) / 0.25) + 0.5 * Math.exp(-Math.pow(x + y, 2) / 0.002 - (x - y) * (x - y) / 0.25)) * smooth(1, 0.8, Math.sqrt(r2))]; });
   { const R = rng(77), drops = Array.from({ length: 16 }, () => { const a = R() * 6.28, d = Math.sqrt(R()) * 0.62; return [Math.cos(a) * d, Math.sin(a) * d, 0.04 + R() * 0.08]; });
-    pix(TILE.SPRAY, (x, y) => { let a = 0; for (const [dx, dy, r] of drops) a = Math.max(a, smooth(r, r * 0.4, Math.hypot(x - dx, y - dy))); return [0.85 + 0.15 * y, a * 0.95 + 0.12 * Math.exp(-(x * x + y * y) / 0.2)]; }); }
-  pix(TILE.TRACER, (x, y) => { const t = (y + 1) / 2; return [1, (Math.exp(-(x * x) / 0.035) + 0.35 * Math.exp(-(x * x) / 0.2)) * Math.pow(t, 1.6) * smooth(1, 0.9, y)]; });
-  pix(TILE.BEAM, (x, y) => [1, (Math.exp(-(x * x) / 0.03) * 0.9 + 0.25 * Math.exp(-(x * x) / 0.25)) * smooth(1, 0.94, Math.abs(y))]);
-  pix(TILE.STREAKPUFF, (x, y) => { const b = billow(509, 7, 0.32, 1)(x * 1.6, y * 0.6); return [b[0], b[1] * smooth(1, 0.85, Math.abs(y))]; });
-  pix(TILE.DROP, (x, y) => { const t = (y + 1) / 2, w = 0.36 * Math.sqrt(Math.max(0, Math.sin(Math.PI * Math.min(1, t * 1.15)))) * smooth(1, 0.55, t) + 0.001;
+    yield* pix(TILE.SPRAY, (x, y) => { let a = 0; for (const [dx, dy, r] of drops) a = Math.max(a, smooth(r, r * 0.4, Math.hypot(x - dx, y - dy))); return [0.85 + 0.15 * y, a * 0.95 + 0.12 * Math.exp(-(x * x + y * y) / 0.2)]; }); }
+  yield* pix(TILE.TRACER, (x, y) => { const t = (y + 1) / 2; return [1, (Math.exp(-(x * x) / 0.035) + 0.35 * Math.exp(-(x * x) / 0.2)) * Math.pow(t, 1.6) * smooth(1, 0.9, y)]; });
+  yield* pix(TILE.BEAM, (x, y) => [1, (Math.exp(-(x * x) / 0.03) * 0.9 + 0.25 * Math.exp(-(x * x) / 0.25)) * smooth(1, 0.94, Math.abs(y))]);
+  yield* pix(TILE.STREAKPUFF, (x, y) => { const b = billow(509, 7, 0.32, 1)(x * 1.6, y * 0.6); return [b[0], b[1] * smooth(1, 0.85, Math.abs(y))]; });
+  yield* pix(TILE.DROP, (x, y) => { const t = (y + 1) / 2, w = 0.36 * Math.sqrt(Math.max(0, Math.sin(Math.PI * Math.min(1, t * 1.15)))) * smooth(1, 0.55, t) + 0.001;
     const e = Math.abs(x) / w; return [0.6 + 0.4 * smooth(0.6, 0, Math.hypot(x + 0.1, y + 0.35)), smooth(1, 0.8, e) * smooth(0.95, 0.85, t)]; });
-  pix(TILE.RAIN, (x, y) => [1, Math.exp(-(x * x) / 0.004) * smooth(1, 0.6, Math.abs(y)) * 0.9]);
-  pix(TILE.SHELL, (x, y) => { const r = Math.hypot(x, y * 1.15); return [0.25 + 0.7 * smooth(0.5, 0, Math.hypot(x + 0.15, y - 0.2)), smooth(0.62, 0.5, r)]; });
-  pix(TILE.HAZE, (x, y) => { const r = Math.hypot(x, y), n = fbm(n1, x * 1.6 + 30, y * 1.6 + 30, 4); return [0.75 + 0.3 * n, smooth(1, 0.15, r) * (0.45 + 0.75 * n) * smooth(1, 0.85, r)]; });
-  pix(TILE.SWIRL, (x, y) => { const r = Math.hypot(x, y), th = Math.atan2(y, x), s = Math.sin(th * 2 + r * 9); return [1, smooth(0.95, 0.3, r) * smooth(0.05, 0.3, r) * (0.35 + 0.65 * smooth(0.2, 1, s)) * (0.6 + 0.4 * fbm(n2, x * 4, y * 4, 2))]; });
-  pix(TILE.WISP, (x, y) => { const t = (y + 1) / 2, sw = Math.sin(t * 7.5 + 1) * 0.18 * t, w = 0.14 + 0.18 * t; return [1, smooth(w, 0, Math.abs(x - sw)) * smooth(0, 0.3, t) * smooth(1, 0.65, t)]; });
-  pix(TILE.STAR, (x, y) => { const r = Math.hypot(x, y), th = Math.atan2(y, x), k = 0.32 + 0.32 * Math.pow(Math.abs(Math.cos(th * 2.5)), 3); return [1, smooth(k, k - 0.08, r) + 0.4 * Math.exp(-r * r / 0.2)]; });
-  pix(TILE.RAINSHEET, (x, y) => {
+  yield* pix(TILE.RAIN, (x, y) => [1, Math.exp(-(x * x) / 0.004) * smooth(1, 0.6, Math.abs(y)) * 0.9]);
+  yield* pix(TILE.SHELL, (x, y) => { const r = Math.hypot(x, y * 1.15); return [0.25 + 0.7 * smooth(0.5, 0, Math.hypot(x + 0.15, y - 0.2)), smooth(0.62, 0.5, r)]; });
+  yield* pix(TILE.HAZE, (x, y) => { const r = Math.hypot(x, y), n = fbm(n1, x * 1.6 + 30, y * 1.6 + 30, 4); return [0.75 + 0.3 * n, smooth(1, 0.15, r) * (0.45 + 0.75 * n) * smooth(1, 0.85, r)]; });
+  yield* pix(TILE.SWIRL, (x, y) => { const r = Math.hypot(x, y), th = Math.atan2(y, x), s = Math.sin(th * 2 + r * 9); return [1, smooth(0.95, 0.3, r) * smooth(0.05, 0.3, r) * (0.35 + 0.65 * smooth(0.2, 1, s)) * (0.6 + 0.4 * fbm(n2, x * 4, y * 4, 2))]; });
+  yield* pix(TILE.WISP, (x, y) => { const t = (y + 1) / 2, sw = Math.sin(t * 7.5 + 1) * 0.18 * t, w = 0.14 + 0.18 * t; return [1, smooth(w, 0, Math.abs(x - sw)) * smooth(0, 0.3, t) * smooth(1, 0.65, t)]; });
+  yield* pix(TILE.STAR, (x, y) => { const r = Math.hypot(x, y), th = Math.atan2(y, x), k = 0.32 + 0.32 * Math.pow(Math.abs(Math.cos(th * 2.5)), 3); return [1, smooth(k, k - 0.08, r) + 0.4 * Math.exp(-r * r / 0.2)]; });
+  yield* pix(TILE.RAINSHEET, (x, y) => {
     const n = fbm(n1, x * 3 + 70, y * 0.6 + 70, 3), st = Math.pow(0.5 + 0.5 * Math.sin(x * 95 + 9 * Math.sin(x * 11) + n * 4), 5);
     return [0.85 + 0.15 * n, (0.25 + 0.75 * st) * (0.35 + 0.9 * n) * smooth(1, 0.45, Math.abs(x) + 0.25 * n) * smooth(1, 0.7, y) * smooth(-1, -0.6, y)];
   });
-  pix(TILE.SCALE, (x, y) => { const r = Math.hypot(x / 0.62, y / 0.9); return [0.55 + 0.4 * n2(x * 3, y * 26) + 0.2 * smooth(0, 0.8, y), smooth(1, 0.86, r)]; });
-  pix(TILE.SHARD, (x, y) => { const t = (y + 1) / 2, w = 0.3 * (1 - t) * smooth(0, 0.15, t) + 0.005, a = smooth(w, w * 0.7, Math.abs(x + 0.1 * (1 - t))); return [0.75 + 0.25 * smooth(-0.3, 0.3, x), a]; });
+  yield* pix(TILE.SCALE, (x, y) => { const r = Math.hypot(x / 0.62, y / 0.9); return [0.55 + 0.4 * n2(x * 3, y * 26) + 0.2 * smooth(0, 0.8, y), smooth(1, 0.86, r)]; });
+  yield* pix(TILE.SHARD, (x, y) => { const t = (y + 1) / 2, w = 0.3 * (1 - t) * smooth(0, 0.15, t) + 0.005, a = smooth(w, w * 0.7, Math.abs(x + 0.1 * (1 - t))); return [0.75 + 0.25 * smooth(-0.3, 0.3, x), a]; });
   cx.putImageData(img, 0, 0);
 
   // ---- tiles drawn with canvas paths (white on clear; the glow is the canvas's shadow blur)
@@ -207,6 +230,8 @@ export function paintParticles() {
   drawUp(TILE.ROCKET, (c) => { c.fillStyle = grey(0.75); c.fillRect(-0.1, -0.6, 0.2, 1.2); c.fillStyle = grey(0.45); c.beginPath(); c.moveTo(-0.1, 0.6); c.lineTo(0, 0.92); c.lineTo(0.1, 0.6); c.fill(); for (const s of [-1, 1]) { c.beginPath(); c.moveTo(0.1 * s, -0.3); c.lineTo(0.28 * s, -0.7); c.lineTo(0.1 * s, -0.6); c.fill(); } });
   draw(TILE.FEATHER, (c) => { c.fillStyle = grey(0.9); c.beginPath(); c.ellipse(0, 0, 0.22, 0.85, 0.15, 0, 7); c.fill(); c.strokeStyle = grey(0.5); c.lineWidth = 0.03; c.beginPath(); c.moveTo(0, -0.95); c.lineTo(0.05, 0.8); c.stroke(); });
   draw(TILE.BOLT, (c) => { c.shadowColor = '#fff'; c.shadowBlur = 10; c.strokeStyle = grey(1); c.lineWidth = 0.08; c.beginPath(); c.moveTo(0.1, 0.95); c.lineTo(-0.2, 0.15); c.lineTo(0.15, 0.05); c.lineTo(-0.1, -0.95); c.stroke(); });
+}
+function particleTex(cv) {
   const tex = new THREE.CanvasTexture(cv);
   tex.colorSpace = THREE.NoColorSpace;
   tex.generateMipmaps = true; tex.minFilter = THREE.LinearMipmapLinearFilter; tex.magFilter = THREE.LinearFilter; tex.anisotropy = 4;
@@ -216,15 +241,16 @@ export function paintParticles() {
 
 // ---- the decal atlas: colour and coverage, seen from above
 const DS = 256, DN = 4;
-export function paintDecals() {
-  const cv = document.createElement('canvas'); cv.width = DS * DN; cv.height = DS * DECAL_ROWS;
+function* decalSteps(cv) {
+  cv.width = DS * DN; cv.height = DS * DECAL_ROWS;
   const cx = cv.getContext('2d'), img = cx.createImageData(DS * DN, DS * DECAL_ROWS), D = img.data;
-  const pix = (tile, fn) => {
+  const pix = function* (tile, fn) {
     const ox = (tile % DN) * DS, oy = Math.floor(tile / DN) * DS;
     for (let j = 0; j < DS; j++) for (let i = 0; i < DS; i++) {
       const v = fn((i + 0.5) / DS * 2 - 1, 1 - (j + 0.5) / DS * 2), q = ((oy + j) * DS * DN + ox + i) * 4;
       D[q] = clamp(v[0]) * 255; D[q + 1] = clamp(v[1]) * 255; D[q + 2] = clamp(v[2]) * 255; D[q + 3] = clamp(v[3]) * 255;
     }
+    yield;
   };
   const n1 = noise(21, 16), n2 = noise(22, 64), n3 = noise(23, 8);
   // a scorch: a soft, irregular patch of soot, thicker in places, no streaks and no rings (thrown rays and a dark core
@@ -236,50 +262,52 @@ export function paintDecals() {
     const a = clamp(smooth(e, e * 0.15, r + (lump - 0.5) * 0.35) * (0.35 + 0.35 * lump + 0.2 * n)) * smooth(1, 0.85, r);
     const v = 0.08 + 0.07 * n; return [v, v * 0.95, v * 0.9, a];
   }; };
-  pix(DTILE.SCORCH, scorch(1)); pix(DTILE.SCORCH2, scorch(2)); pix(DTILE.SCORCH3, scorch(3));
+  yield* pix(DTILE.SCORCH, scorch(1)); yield* pix(DTILE.SCORCH2, scorch(2)); yield* pix(DTILE.SCORCH3, scorch(3));
   // a crater: torn, darkened earth with clods thrown about, soft edged; no pit and no rim (from above they read as a
   // hole or a lid)
-  pix(DTILE.CRATER, (x, y) => { const r = Math.hypot(x, y), th = Math.atan2(y, x), e = 0.5 + 0.2 * fbm(n3, Math.cos(th) * 2 + 7, Math.sin(th) * 2 + 7, 3), n = fbm(n2, x * 12, y * 12, 3), lump = fbm(n1, x * 2.5 + 3, y * 2.5, 3);
+  yield* pix(DTILE.CRATER, (x, y) => { const r = Math.hypot(x, y), th = Math.atan2(y, x), e = 0.5 + 0.2 * fbm(n3, Math.cos(th) * 2 + 7, Math.sin(th) * 2 + 7, 3), n = fbm(n2, x * 12, y * 12, 3), lump = fbm(n1, x * 2.5 + 3, y * 2.5, 3);
     const body = smooth(e, e * 0.2, r + (lump - 0.5) * 0.3), clod = smooth(0.62, 0.72, fbm(n2, x * 20 + 5, y * 20 + 5, 2)) * smooth(0.95, 0.4, r);
     const a = clamp(body * (0.3 + 0.3 * n) + clod * 0.6) * smooth(1, 0.85, r), v = 0.13 + 0.08 * n - clod * 0.04;
     return [v * 1.05, v * 0.92, v * 0.78, a]; });
-  pix(DTILE.OIL, (x, y) => { const r = Math.hypot(x, y), n = fbm(n1, x * 3 + 4, y * 3, 4), a = smooth(0.75, 0.45, r + (n - 0.5) * 0.6), sheen = Math.sin((x * 3 + y * 2 + n * 5) * 4) * 0.5 + 0.5;
+  yield* pix(DTILE.OIL, (x, y) => { const r = Math.hypot(x, y), n = fbm(n1, x * 3 + 4, y * 3, 4), a = smooth(0.75, 0.45, r + (n - 0.5) * 0.6), sheen = Math.sin((x * 3 + y * 2 + n * 5) * 4) * 0.5 + 0.5;
     return [0.06 + 0.08 * sheen * a, 0.05 + 0.06 * sheen, 0.07 + 0.1 * (1 - sheen), a * 0.9]; });
-  pix(DTILE.ACID, (x, y) => { const r = Math.hypot(x, y), n = fbm(n1, x * 4 + 9, y * 4, 4), a = smooth(0.7, 0.35, r + (n - 0.5) * 0.7), ring = Math.exp(-Math.pow((r + (n - 0.5) * 0.7 - 0.6) / 0.06, 2));
+  yield* pix(DTILE.ACID, (x, y) => { const r = Math.hypot(x, y), n = fbm(n1, x * 4 + 9, y * 4, 4), a = smooth(0.7, 0.35, r + (n - 0.5) * 0.7), ring = Math.exp(-Math.pow((r + (n - 0.5) * 0.7 - 0.6) / 0.06, 2));
     return [0.45 + 0.3 * ring, 0.62 + 0.3 * ring, 0.18, Math.max(a * 0.8, ring)]; });
   // rubble: broken brick and stone lying in a heap, dark gaps between (the brick dusty and brown-grey: a stronger
   // brick-red read as red splats, like blood, beside the wrecks)
   { const R = rng(5), bits = Array.from({ length: 70 }, () => { const a = R() * 6.28, d = Math.sqrt(R()) * 0.78; return [Math.cos(a) * d, Math.sin(a) * d, 0.04 + R() * 0.09, R() * 3, R()]; });
-    pix(DTILE.RUBBLE, (x, y) => { const r = Math.hypot(x, y); let c = null; for (const [bx, by, s, rot, k] of bits) { const dx = x - bx, dy = y - by, u = dx * Math.cos(rot) + dy * Math.sin(rot), v = -dx * Math.sin(rot) + dy * Math.cos(rot); if (Math.abs(u) < s && Math.abs(v) < s * 0.7) { c = k; break; } }
+    yield* pix(DTILE.RUBBLE, (x, y) => { const r = Math.hypot(x, y); let c = null; for (const [bx, by, s, rot, k] of bits) { const dx = x - bx, dy = y - by, u = dx * Math.cos(rot) + dy * Math.sin(rot), v = -dx * Math.sin(rot) + dy * Math.cos(rot); if (Math.abs(u) < s && Math.abs(v) < s * 0.7) { c = k; break; } }
       // (a ragged edge and the ground showing between the pieces: a round, nearly solid heap read as a lid from above)
       const n = fbm(n2, x * 14, y * 14, 2), lump = fbm(n1, x * 2.6 + 11, y * 2.6 - 5, 3), base = smooth(0.92, 0.3, r + (lump - 0.5) * 0.55);
       if (c !== null && base > 0.15) { const lit = 0.85 + 0.25 * n; return c < 0.45 ? [0.4 * lit, 0.33 * lit, 0.29 * lit, Math.min(1, base * 1.3)] : c < 0.8 ? [0.47 * lit, 0.45 * lit, 0.42 * lit, Math.min(1, base * 1.3)] : [0.3 * lit, 0.27 * lit, 0.24 * lit, Math.min(1, base * 1.3)]; }
       return [0.24 + 0.1 * n, 0.21 + 0.08 * n, 0.18 + 0.06 * n, base * (0.35 + 0.3 * lump)]; }); }
-  pix(DTILE.WRECK, (x, y) => { const s = scorch(9, 9)(x * 0.85, y * 0.85), n = fbm(n2, x * 20, y * 20, 2); return [s[0] + (n > 0.72 ? 0.25 : 0), s[1] + (n > 0.72 ? 0.18 : 0), s[2] + (n > 0.72 ? 0.12 : 0), s[3]]; });
+  yield* pix(DTILE.WRECK, (x, y) => { const s = scorch(9, 9)(x * 0.85, y * 0.85), n = fbm(n2, x * 20, y * 20, 2); return [s[0] + (n > 0.72 ? 0.25 : 0), s[1] + (n > 0.72 ? 0.18 : 0), s[2] + (n > 0.72 ? 0.12 : 0), s[3]]; });
   // prints: a pressed hollow (dark) with its edge pushed up (light), seen from above, toe pointing up the tile
   const press = (shape) => (x, y) => { const d = shape(x, y); const a = smooth(0.06, -0.06, d), rim = Math.exp(-Math.pow(d / 0.06, 2)) * 0.6;
     return [0.35 + rim * 0.7, 0.37 + rim * 0.7, 0.42 + rim * 0.7, Math.max(a * 0.85, rim * 0.5)]; };
   const ell = (x, y, cx, cy, rx, ry) => Math.hypot((x - cx) / rx, (y - cy) / ry) - 1;
-  pix(DTILE.BOOT, press((x, y) => Math.min(ell(x, y, 0, 0.25, 0.3, 0.5) * 0.3, ell(x, y, 0, -0.55, 0.24, 0.25) * 0.24)));
-  pix(DTILE.PAW, press((x, y) => Math.min(ell(x, y, 0, -0.2, 0.36, 0.3) * 0.3, ...[[-0.38, 0.25], [-0.13, 0.45], [0.13, 0.45], [0.38, 0.25]].map(([a, b]) => ell(x, y, a, b, 0.13, 0.16) * 0.13))));
-  pix(DTILE.HOOF, press((x, y) => Math.min(ell(x, y, -0.18, 0.05, 0.17, 0.5) * 0.17, ell(x, y, 0.18, 0.05, 0.17, 0.5) * 0.17)));
+  yield* pix(DTILE.BOOT, press((x, y) => Math.min(ell(x, y, 0, 0.25, 0.3, 0.5) * 0.3, ell(x, y, 0, -0.55, 0.24, 0.25) * 0.24)));
+  yield* pix(DTILE.PAW, press((x, y) => Math.min(ell(x, y, 0, -0.2, 0.36, 0.3) * 0.3, ...[[-0.38, 0.25], [-0.13, 0.45], [0.13, 0.45], [0.38, 0.25]].map(([a, b]) => ell(x, y, a, b, 0.13, 0.16) * 0.13))));
+  yield* pix(DTILE.HOOF, press((x, y) => Math.min(ell(x, y, -0.18, 0.05, 0.17, 0.5) * 0.17, ell(x, y, 0.18, 0.05, 0.17, 0.5) * 0.17)));
   // (ruts are laid as overlapping strips, one per tile crossed (fx.js trackCell): at full strength to their ends the
   // overlaps showed as darker blocks every tile, a dashed line; each strip fades out over its last fifth instead)
   const taper = (f) => (x, y) => { const v = f(x, y); v[3] *= smooth(1.0, 0.62, Math.abs(y)); return v; };
-  pix(DTILE.RUT, taper(press((x, y) => Math.min(Math.abs(x + 0.55) - 0.13, Math.abs(x - 0.55) - 0.13))));
+  yield* pix(DTILE.RUT, taper(press((x, y) => Math.min(Math.abs(x + 0.55) - 0.13, Math.abs(x - 0.55) - 0.13))));
   // (a belt's rut as wide as the belt: at 0.18 the dark floor of each rut was 0.19 tiles under the Ironclad's 0.27 tile
   // belts, two thin lines behind a broad tank; 0.22 gives a floor of 0.28 tiles at its size, the rim outside the belt)
-  pix(DTILE.TREAD, taper(press((x, y) => Math.min(Math.abs(x + 0.55) - 0.22, Math.abs(x - 0.55) - 0.22) + (Math.abs(((y * 8 + 100) % 1) - 0.5) < 0.12 ? 0.08 : 0))));
-  pix(DTILE.WALKER, press((x, y) => Math.min(ell(x, y, 0, -0.35, 0.3, 0.3) * 0.3, ...[-0.5, 0, 0.5].map((a) => ell(x, y, Math.sin(a) * 0.55, -0.35 + Math.cos(a) * 0.65, 0.12, 0.28) * 0.12))));
+  yield* pix(DTILE.TREAD, taper(press((x, y) => Math.min(Math.abs(x + 0.55) - 0.22, Math.abs(x - 0.55) - 0.22) + (Math.abs(((y * 8 + 100) % 1) - 0.5) < 0.12 ? 0.08 : 0))));
+  yield* pix(DTILE.WALKER, press((x, y) => Math.min(ell(x, y, 0, -0.35, 0.3, 0.3) * 0.3, ...[-0.5, 0, 0.5].map((a) => ell(x, y, Math.sin(a) * 0.55, -0.35 + Math.cos(a) * 0.65, 0.12, 0.28) * 0.12))));
   // a spider's step: the tips of its eight legs, four a side in a slight arc, small sharp holes (one decal a step)
-  pix(DTILE.SPIDER, press((x, y) => Math.min(...[-0.72, -0.25, 0.25, 0.72].flatMap((b) => [-1, 1].map((s) => ell(x, y, s * (0.62 - Math.abs(b) * 0.18), b, 0.09, 0.12) * 0.09)))));
-  pix(DTILE.PAD, press((x, y) => Math.min(ell(x, y, 0, -0.15, 0.55, 0.5) * 0.5, ...[-0.6, -0.2, 0.2, 0.6].map((a) => ell(x, y, a * 0.9, 0.5 - Math.abs(a) * 0.25, 0.16, 0.17) * 0.16))));
+  yield* pix(DTILE.SPIDER, press((x, y) => Math.min(...[-0.72, -0.25, 0.25, 0.72].flatMap((b) => [-1, 1].map((s) => ell(x, y, s * (0.62 - Math.abs(b) * 0.18), b, 0.09, 0.12) * 0.09)))));
+  yield* pix(DTILE.PAD, press((x, y) => Math.min(ell(x, y, 0, -0.15, 0.55, 0.5) * 0.5, ...[-0.6, -0.2, 0.2, 0.6].map((a) => ell(x, y, a * 0.9, 0.5 - Math.abs(a) * 0.25, 0.16, 0.17) * 0.16))));
   // the Bloom taking a patch: moss and small flowers spreading from the middle
   { const R = rng(31), fl = Array.from({ length: 40 }, () => { const a = R() * 6.28, d = Math.sqrt(R()) * 0.8; return [Math.cos(a) * d, Math.sin(a) * d, 0.025 + R() * 0.035, R()]; });
-    pix(DTILE.BLOOM, (x, y) => { const r = Math.hypot(x, y), n = fbm(n1, x * 4 + 3, y * 4, 4), a = smooth(0.95, 0.4, r + (n - 0.5) * 0.5);
+    yield* pix(DTILE.BLOOM, (x, y) => { const r = Math.hypot(x, y), n = fbm(n1, x * 4 + 3, y * 4, 4), a = smooth(0.95, 0.4, r + (n - 0.5) * 0.5);
       for (const [fx, fy, s, k] of fl) { const d = Math.hypot(x - fx, y - fy); if (d < s) return k < 0.5 ? [0.95, 0.95, 0.9, 1] : k < 0.8 ? [0.95, 0.85, 0.45, 1] : [0.85, 0.6, 0.95, 1]; }
       return [0.16 + 0.1 * n, 0.36 + 0.14 * n, 0.2 + 0.08 * n, a * 0.85]; }); }
   cx.putImageData(img, 0, 0);
+}
+function decalTex(cv) {
   const tex = new THREE.CanvasTexture(cv);
   tex.colorSpace = THREE.SRGBColorSpace; tex.anisotropy = 8;
   tex.generateMipmaps = true; tex.minFilter = THREE.LinearMipmapLinearFilter;

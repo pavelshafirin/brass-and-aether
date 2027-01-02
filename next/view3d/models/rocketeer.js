@@ -9,7 +9,7 @@
 // The body: one painted skin (view3d/parts/skin_figure.js on the human_body base, dressed by skin_dress.js),
 // the soldier preset. Painted on it: a trim-moustached face, the team-colour tunic with a deeper collar and navy cuffs,
 // cinched at the belt, dark trousers into gaiters, black boots. Added here: the leather helmet with its goggles on the
-// brow (skin_dress.js helmet), the leather yoke where the tube rubs and the rack's two team-colour straps. The gear
+// brow (skin_dress.js helmet), the leather yoke where the tube rubs and the rack's two leather straps. The gear
 // (concord_arms.js): the rocket tube (rocketTube, in brass, its blast cone on its own hinge, a red-nosed Hale round in
 // it) on the rig's `gun` bone; three Hale rockets nose-up in a rack on `pack`, their red noses over the left shoulder
 // where the left hand reaches for them; a fourth on a bone of this model's own in the left hand while loading. At LOD 1
@@ -57,17 +57,108 @@ const CLIP = IC.map;
 const D = P0.dim, Hh = D.H, HS = Hh / 0.61;
 let ROCKET = null, VENT = null, T3 = null;        // the tube's round and its venturi hinge (bones; set in build, read in pose)
 
-// a shell over the torso between two heights (the body's own sections pushed out by off): the leather yoke
-function yoke(F, K, mat, y0, y1, off, rows, seg) {
-  const A = Array.from({ length: seg }, (_, k) => k / seg * PI * 2), rings = [];
-  for (let i = 0; i < rows; i++) {
-    const y = y0 + (y1 - y0) * i / (rows - 1), r = F.ring('torso', y), e = 2 / 2.4, o = off * (i === rows - 1 ? 0.5 : 1);
-    rings.push(A.map((a) => {
-      const s = Math.sin(a), c = Math.cos(a), sx = Math.sign(s) * Math.abs(s) ** e, sz = Math.sign(c) * Math.abs(c) ** e;
-      return [sx * (r.rx + o), y, r.c[2] + sz * ((c >= 0 ? r.rf : r.rb) + o)];
-    }));
+// [fig19] The leather yoke the tube rides on, laid on the figure's own skin. (It was a band round the chest cut straight
+// across under the collar: from the front a barrel-shaped bib standing off the chest, from the side a breastplate, and
+// the shoulders, where the tube's weight rests, bare above it.) Now a saddle over the shoulders: from a collar clear of
+// the coat's own round the neck, over the trapezius and out to each shoulder's point, down the chest and the shoulder
+// blades a hand's breadth, thicker on the right shoulder under the tube. Each point is found by a ray from inside the
+// upper chest through a guide point, to the skin's outer surface there (the fitted LOD 0 skin, F.skinMesh), lifted off it,
+// and takes the skin's own weights where it lands, so it moves with the clavicles and the upper arms as the skin does.
+// (low: the straps' soup, down to the belt: the waist's sides there are the legs' islands, and the arms, hanging
+// beside the waist, are left out below the chest. m: the skin of the level being built, FG.lods[lod], whose coarser
+// surface lies elsewhere than the fitted one between its vertices: laid on LOD 0's, the yoke let the coat of LOD 1
+// and 2 show through in dark patches and the straps stood off the small of the back)
+function skinSoup(F, low = false, m = F.skinMesh) {
+  const P = m.position, t = [];
+  for (let k = 0; k < m.isl.length; k++) {
+    const r = m.isl[k], a = m.index[k * 3], b = m.index[k * 3 + 1], c = m.index[k * 3 + 2], y = Math.max(P[a * 3 + 1], P[b * 3 + 1], P[c * 3 + 1]);
+    if (low ? !(r === 'trunk' || r === 'leg1' || r === 'leg_1' || ((r === 'arm1' || r === 'arm_1') && y > F.d.chestY)) : r !== 'trunk' && r !== 'arm1' && r !== 'arm_1' && r !== 'head') continue;
+    if (y < F.d.chestY - 0.2 * F.H || (r === 'head' && y > F.d.neckY + 0.05 * F.H)) continue;
+    t.push(a, b, c);
   }
-  K.skin(BODY.sheet(K.THREE, rings), mat, F.weights.torso, { label: 'yoke' });
+  return { P, t, w: (a) => { const o = {}; for (let j = 0; j < 4; j++) { const wt = m.weights[a * 4 + j]; if (wt > 0) { const n = m.bones[m.joints[a * 4 + j]]; o[n] = (o[n] || 0) + wt; } } return o; } };
+}
+// the outermost crossing of the ray from o through q (within 1.35 times as far as q), lifted by lift along the ray
+function onSkin(S, o, q, lift) {
+  const d = [q[0] - o[0], q[1] - o[1], q[2] - o[2]], L = Math.hypot(...d); d[0] /= L; d[1] /= L; d[2] /= L;
+  const p = S.P, T = S.t; let bt = -1, ba = 0;
+  for (let k = 0; k < T.length; k += 3) {
+    const a = 3 * T[k], b = 3 * T[k + 1], c = 3 * T[k + 2];
+    const e1 = [p[b] - p[a], p[b + 1] - p[a + 1], p[b + 2] - p[a + 2]], e2 = [p[c] - p[a], p[c + 1] - p[a + 1], p[c + 2] - p[a + 2]];
+    const h = [d[1] * e2[2] - d[2] * e2[1], d[2] * e2[0] - d[0] * e2[2], d[0] * e2[1] - d[1] * e2[0]], det = e1[0] * h[0] + e1[1] * h[1] + e1[2] * h[2];
+    if (Math.abs(det) < 1e-12) continue;
+    const s = [o[0] - p[a], o[1] - p[a + 1], o[2] - p[a + 2]], u = (s[0] * h[0] + s[1] * h[1] + s[2] * h[2]) / det; if (u < 0 || u > 1) continue;
+    const qq = [s[1] * e1[2] - s[2] * e1[1], s[2] * e1[0] - s[0] * e1[2], s[0] * e1[1] - s[1] * e1[0]], v = (d[0] * qq[0] + d[1] * qq[1] + d[2] * qq[2]) / det; if (v < 0 || u + v > 1) continue;
+    const t = (e2[0] * qq[0] + e2[1] * qq[1] + e2[2] * qq[2]) / det; if (t > 0 && t < L * 1.35 && t > bt) { bt = t; ba = T[k]; }
+  }
+  if (bt < 0) return { p: q, w: null };
+  const t = bt + lift; return { p: [o[0] + d[0] * t, o[1] + d[1] * t, o[2] + d[2] * t], w: S.w(ba) };
+}
+// (extra: a little more lift for the coarse levels, whose few rows and columns cut their chords across the coat's
+// curve; skin: the level's own skin to lie on, FG.lods[lod])
+function yoke(F, K, mat, rows, seg, extra = 0, skin = F.skinMesh) {
+  const { d, H } = F, S = skinSoup(F, false, skin), O = [0, d.shY - 0.07 * H, F.ring('torso', d.shY).c[2]], W = [];
+  const XS = Math.abs(F.J.uarm_L[0]) * 1.12, rows0 = [];
+  for (let i = 0; i < rows; i++) {
+    const v = i / (rows - 1), ring = [];
+    for (let k = 0; k < seg; k++) {
+      const a = k / seg * PI * 2, sa = Math.sin(a), ca = Math.cos(a);
+      // (the collar: outside the coat's standing collar; the edge: to the shoulder's point at the sides, a hand's
+      // breadth down the chest in front and a little further down the shoulder blades behind, under the rack)
+      const col = [sa * 0.068 * H, d.neckY - 0.004 * H, O[2] + ca * 0.062 * H];
+      const drop = (ca > 0 ? 0.085 : 0.11) * H * ca * ca, ey = d.shY + 0.012 * H - drop, r = F.ring('torso', ey);
+      const edge = [sa * XS, ey, r.c[2] + ca * (ca > 0 ? r.rf : r.rb) * 1.1];
+      // (between them the guide bows outward, so the rays fan over the shoulder's top rather than into the neck)
+      const g = [col[0] + (edge[0] - col[0]) * v, col[1] + (edge[1] - col[1]) * v + 0.03 * H * Math.sin(PI * v) * sa * sa, col[2] + (edge[2] - col[2]) * v];
+      // (thicker on the right shoulder (-x), the pad under the tube)
+      const pad = sa < 0 ? 0.012 * H * Math.max(0, -sa) ** 3 * Math.sin(PI * Math.min(1, v * 1.15)) : 0;
+      const hit = onSkin(S, O, g, (0.013 + 0.006 * v) * H + pad + extra);
+      ring.push(hit.p); W.push(hit.w || F.weights.torso(0, ...hit.p));
+    }
+    rows0.push(ring);
+  }
+  // (the sheet's vertices run row by row, each row's first point repeated to close it: BODY.sheet)
+  const ws = []; for (let i = 0; i < rows; i++) for (let k = 0; k <= seg; k++) ws.push(W[i * seg + (k % seg)]);
+  K.skin(BODY.sheet(K.THREE, rows0), mat, (q) => ws[q], { label: 'yoke' });
+}
+
+// [fig20] The rack's two straps, flat and lying on the coat. (They were round team-colour tubes on the chest bone in a
+// fixed curve: rigid, and from the side their front ends hung in loops in the air before the chest.) Each runs from
+// under the yoke's edge, where the yoke hides its end, down the chest to a brass buckle on the belt over the pouch, and
+// its twin down the back, under the rack, to the belt. Dark leather, not the owner's colour: on the coat, which is,
+// a team-colour strap lying flat does not show. Every point is found as the yoke's are, by a ray to the skin's outer
+// surface (here straight through the trunk, front to back, at the strap's own breadth), lifted off it, with the skin's
+// weights where it lands, so the straps bend with the chest and the shoulders; on each level's own skin.
+function straps(F, K, mat, brass, lod) {
+  const { d, H } = F, S = skinSoup(F, true, FG.lods[lod]), yB = SD.Y.belt, lift = (lod ? 0.007 : 0.0055) * H, th = 0.0035 * H, w = 0.0125 * H;
+  // (an open band: the outer face and its two edges, the face on the coat never seen; at LOD 1 a low ridge, two faces.
+  // Each ray runs straight through the trunk front to back, so the band lies where it is drawn across)
+  const XS = lod ? [[-1, 0], [0, 1], [1, 0]] : [[-1, 0], [-1, 1], [1, 1], [1, 0]];
+  const band = (pts, m, label) => {
+    const rows = [], W = [];
+    for (const [x, y, fz, wk = 1, up = 0] of pts) {
+      const r = F.ring('torso', y), o = [x, y, r.c[2]], g = [x, y, r.c[2] + fz * (fz > 0 ? r.rf : r.rb) * 1.5];
+      const ring = [], ws = [];
+      for (const [dx, t] of XS) {
+        // (a ray that slips through the seam between two islands of the skin is tried again a millimetre aside)
+        const hw = dx * wk * w / 2; let hit = null;
+        for (const e of [0, 0.002, -0.002]) { hit = onSkin(S, [o[0] + hw + e, o[1], o[2]], [g[0] + hw + e, g[1], g[2]], lift + up + t * th); if (hit.w) break; }
+        ring.push(hit.p); ws.push(hit.w || F.weights.torso(0, ...hit.p));
+      }
+      rows.push(ring); W.push(ws);
+    }
+    const wq = [].concat(...W);
+    K.skin(BODY.sheet(K.THREE, rows, { open: true }), m, (q) => wq[q], { label });
+  };
+  for (const s of [-1, 1]) for (const fz of [1, -1]) {
+    // from under the yoke (its front edge a hand's breadth down the chest, its back edge a little lower) to the belt
+    const yTop = d.shY + 0.012 * H - (fz > 0 ? 0.085 : 0.11) * H + 0.03 * H, yBot = yB + 0.004, n = lod ? 3 : 5, pts = [];
+    const x0 = s * 0.055 * H, x1 = s * 0.072 * H;
+    for (let i = 0; i <= n; i++) { const v = i / n; pts.push([x0 + (x1 - x0) * v, yTop + (yBot - yTop) * v, fz]); }
+    band(pts, mat, 'straps');
+    // the buckle on the belt: a brass plate a little wider than the strap, standing on its end
+    if (!lod) band([[x1, yB + 0.011 * H, fz, 1.5, 0.002 * H], [x1, yB - 0.006 * H, fz, 1.5, 0.002 * H]], brass, 'straps');
+  }
 }
 
 // A Hale rocket of this model's own (the library's haleRocket, with its vanes, is 130 triangles: four of them are more
@@ -85,7 +176,7 @@ export function build(K, { lod, options = {} }) {
   if (options.outline) SD.outline(K);                                     // (L1: every material flat black)
   const M = K.M, m = mats(K), L0 = lod === 0, THREE = K.THREE;
   T3 = THREE;
-  const team = M.cloth({ team: 1 }), leather = M.hide({ color: 0x5c3d26, rough: 0.6 });
+  const team = M.cloth({ team: 1 }), leather = M.hide({ color: 0x5c3d26, rough: 0.6, side: 'double' });
   const brass2 = M.custom({ ...m.brass, side: 'double' });     // the tube's bore shows at its open ends
   // ---- the body and its dress
   // the one skin (bones, painted dress, the face variants), and the context the yoke is laid on
@@ -95,13 +186,12 @@ export function build(K, { lod, options = {} }) {
   const F = SF.context(K, FG, KIND);
   // the leather helmet, the goggles pushed up on the brow
   SD.helmet(K, FG, lod, { goggles: 'brow', flap: false, col: 0x4a3524 });
-  yoke(F, K, leather, D.chestY - (L0 ? 0.02 : 0.01) * Hh, D.neckY + 0.004 * Hh, 0.028 * Hh, L0 ? 4 : lod === 1 ? 3 : 2, L0 ? 12 : lod === 1 ? 8 : 6);
+  // (LOD 2: one-sided, its underside never seen from that far, for the third row that keeps its chords out of the coat)
+  // (fig22: LOD 0's yoke 22 columns round, from 24, toward the boots' triangles: skin_dress.js boots)
+  yoke(F, K, lod === 2 ? M.hide({ color: 0x5c3d26, rough: 0.6 }) : leather, L0 ? 6 : 3, L0 ? 22 : lod === 1 ? 14 : 10, [0, 0.007, 0.009][lod] * Hh, FG.lods[lod]);
   // ---- helmet with goggles, belt, pouches
-  // the rack's straps over both shoulders and down to the belt (team colour, so the colour shows past the rack from above)
-  if (lod < 2) for (const s of [-1, 1]) {
-    const c = F.J.chest, p = (x, y, z) => [s * x * Hh, y, z * Hh];
-    K.mesh(K.tube([p(0.06, D.chestY + 0.02 * Hh, -0.125), p(0.07, D.shY + 0.035 * Hh, -0.03), p(0.065, D.shY + 0.01 * Hh, 0.075), p(0.06, D.chestY, 0.125), p(0.055, D.hipY + 0.05 * Hh, 0.115)], 0.009 * Hh, { seg: L0 ? 8 : 5, radial: 3 }).translate(-c[0], -c[1], -c[2]), team, { bone: 'chest', scale: [1, 1, 1], label: 'straps' });
-  }
+  // the rack's straps, from under the yoke down the chest to buckles on the belt and down the back past the rack
+  if (lod < 2) straps(F, K, M.hide({ color: 0x3e2818, rough: 0.55 }), M.custom({ ...m.brass }), lod);
   // ---- the rocket in the left hand while loading (a bone of the model's own; hidden outside its window)
   K.bone('rocket_hand', { parent: 'prop_L', pos: [0, 0, -0.06 * PS] });
   const sc = new THREE.Matrix4().makeScale(PS, PS, PS);

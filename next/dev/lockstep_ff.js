@@ -10,10 +10,14 @@
 // standing in meanwhile), how long it took, and the longest gap in the host's own snapshots around it.
 //   node dev/lockstep_ff.js [--http 8313 | --base http://host:port/] [--ports 9462,9463] [--secs 90] [--cut 30] [--coop]
 //                           [--netsim 150,30,0.03] [--map CF] [--shot /tmp/g.png] [--save /tmp/rp]  (rp-host.json, rp-guest.json)
+//                           [--limit 1200]   (an overall time limit in seconds, counted from when both browsers are up; default --secs + 600)
 // (--http: it serves the repository itself on that port; --base: a server that already does)
+// If either page crashes (the content process segfaults now and then), both browsers are stopped at once, the line
+// "TEST BROWSER CRASHED ..." is printed and the exit code is 75 (dev/retry.sh runs the check again on that). If the
+// time limit runs out, both are stopped and the exit code is 124.
 "use strict";
 const fs = require("fs"), path = require("path"), http = require("http"), vm = require("vm");
-const { launch } = require("./ffx.js");
+const { launch, isCrash, crashExit } = require("./ffx.js");
 const argv = process.argv.slice(2);
 const opt = (k, d) => { const i = argv.indexOf("--" + k); return i >= 0 ? argv[i + 1] : d; };
 const DIR = path.resolve(opt("dir", path.join(__dirname, "..")));
@@ -61,6 +65,11 @@ const BOT = `(() => { if (window.__bot) return 1;
   let A, B, code = 0;
   try {
     [A, B] = await Promise.all([launch({ port: P1, width: 1200, height: 800 }), launch({ port: P2, width: 1200, height: 800 })]);
+    // a crash of either page ends everything now (the exit handler of ffx.js kills both browsers), and so does the limit:
+    // before this a dead host left the guest waiting for a game that was gone, up to the outer 30-minute timeout
+    for (const b of [A, B]) b.onCrash((e) => { console.log("lockstep in Firefox: FAILED (browser crashed)"); crashExit(e); });
+    const LIMIT = Number(opt("limit", SECS + 600));
+    setTimeout(() => { console.error("lockstep in Firefox: TIMED OUT after " + LIMIT + " s (limit counted from when both browsers were up)"); process.exit(124); }, LIMIT * 1000).unref();
     const until = async (b, expr, what, n = 300) => { for (let i = 0; i < n; i++) { if (await b.eval(expr)) return; await b.wait(200); } throw new Error("timed out waiting for " + what); };
     const shown = (id) => `!document.getElementById("${id}").classList.contains("hidden")`;
     await A.goto(base + "?lobby=old");          // (the root hands over to the new menu)
@@ -155,6 +164,7 @@ const BOT = `(() => { if (window.__bot) return 1;
     }
     if (!okA || !okB || !same || desync.length || errs.length) code = 1;
   } catch (e) {
+    if (isCrash(e)) crashExit(e);
     console.error(String(e && e.stack || e)); code = 1;
     for (const [n, b] of [["host", A], ["guest", B]]) if (b) {
       console.error(n + " console:\n  " + b.logs.slice(-15).join("\n  "));

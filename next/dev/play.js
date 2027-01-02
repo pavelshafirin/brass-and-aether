@@ -22,7 +22,7 @@
 // then b.eval / b.shot / b.click as in ffx.js. Useful page globals: G (game state: G.ents, G.cam, G.me), send(msg),
 // cmd({c: ...}) (a player command), R (render.js), SFX (audio.js), D (game data).
 "use strict";
-const { launch } = require("./ffx.js");
+const { launch, isCrash, crashExit } = require("./ffx.js");
 
 // a page address with more query parameters merged in ("?view=3d" + "lobby=old" -> "?view=3d&lobby=old")
 function withQuery(q, more) { q = q || ""; return more ? (q ? q + (q.endsWith("?") || q.endsWith("&") ? "" : "&") : "?") + more : q; }
@@ -99,7 +99,9 @@ if (require.main === module) (async () => {
     if (o.shot) await b.shot(o.shot);
     const errs = b.logs.filter((l) => /^\[error\]/.test(l));
     console.log(errs.length ? "console errors:\n" + errs.join("\n") : "no console errors");
-  } catch (e) { console.error(String(e && e.stack || e)); code = 1; }
+  // (a crashed test browser is its own exit code, 75, so a check run can tell it from a fault of the game and run again:
+  // dev/retry.sh)
+  } catch (e) { if (isCrash(e)) crashExit(e); console.error(String(e && e.stack || e)); code = 1; }
   if (b) await b.close();
   setTimeout(() => process.exit(code), 500);
 })();

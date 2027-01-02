@@ -8,8 +8,8 @@ import { bakeTex } from './bake.js';
 import { mergeGeometries, mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import { riverX, riverW, SITE, WATER_Y } from './layout.js';
-import { palisadeX, STOPS, stopCam } from './plan.js';
-import { blobGeo } from './country.js';
+import { palisadeX, STOPS, stopCam, CODEX_LOTS } from './plan.js';
+import { makeFader, fadeMesh, fadePut, FADE_MIN } from './fade.js';
 import { PAVE, SHELF, FRONT } from './streets.js';
 import { makeWires } from './wires.js';
 import * as HOUSES from './models/houses.js';
@@ -17,7 +17,8 @@ import * as HOUSES from './models/houses.js';
 // (async: between its parts, whenever 40 ms have gone, the page gets a frame; the menu's interface is up meanwhile)
 export async function makeFurnish(ctx, city) {
   // (a yield, not a frame: land.js makeLand says why)
-  const pause = () => new Promise((r) => setTimeout(r, 0));
+  // (ctx.pace: each yield counted for the menu's loading bar, main.js)
+  const pause = () => { if (ctx.pace) ctx.pace(); return new Promise((r) => setTimeout(r, 0)); };
   let tS = performance.now(); const slice = async () => { if (performance.now() - tS > 40) { await pause(); tS = performance.now(); } };
   const { heightAt: H } = ctx, group = new THREE.Group(); group.name = 'furnish';
   const R = rng(321);
@@ -64,6 +65,10 @@ export async function makeFurnish(ctx, city) {
     { const [x, z] = P(0, r.hz + 0.1); box(plinthM, 2 * r.hx, 0.07, 0.2, x, y0 + 0.0, z, r.yaw, false); }
     const W = 1.1 * 1.15, n = Math.max(1, Math.round(2 * r.hx / W)), yd = 1.25, vb = -r.hz - yd;
     for (let i = 0; i < n; i++) { const u0 = -r.hx + i * 2 * r.hx / n, u1 = u0 + 2 * r.hx / n, um = (u0 + u1) / 2;
+      // (no yard behind a house near a building of the Codex: its lens stands a little past the building's clear radius,
+      // and turned a quarter round the Tenement it stood over the yards of the row behind, their walls, privies and a line
+      // of washing filling the foot of the picture. The houses stand; their yards there are open ground)
+      { const [x, z] = P(um, -r.hz - yd / 2); if (CODEX_LOTS.some((q) => q.bld && Math.hypot(x - q.x, z - q.z) < q.clear + 2.5)) continue; }
       // the back wall of this yard, with a gate in it
       for (const [a, b] of [[u0, um - 0.2], [um + 0.2, u1]]) { const [x, z] = P((a + b) / 2, vb), g = H(x, z); bbox(b - a, 0.5, 0.1, x, g + 0.2, z, r.yaw); }
       // the party wall
@@ -78,13 +83,18 @@ export async function makeFurnish(ctx, city) {
           const o = box(c, 0.006, 0.14 + R() * 0.16, w, x, gy - 0.1, z, yaw + (R() - 0.5) * 0.15, true); o.position.y = gy - o.geometry.parameters.height / 2; d += w + 0.04; } }
     }
   }
+  // Where a unit of the Codex stands its lens is a few paces off, about its clear radius, at whatever bearing the player
+  // turns to: there the scenery gives way, and no wall is built within that radius and a pace (a building's lens stands
+  // further back, over the walls round it). The Walker's lens stood a hand over a street wall's coping and the Ironclad's
+  // two paces behind a field wall (tools/nearlens.js)
+  const nearCodex = (x, z) => CODEX_LOTS.some((q) => !q.bld && !q.fly && Math.hypot(x - q.x, z - q.z) < q.clear + 1);
   // retaining walls: each street stands on a shelf cut into the hill (streets.js); where the shelf ends, a wall of
   // rough stone holds the bank above it, or drops to the bank below, so the hill steps up in walls, not in raw slopes
   await slice();
   for (const S of city.streets || []) { if (S.flat) continue;
     for (let i = 0; i < S.pts.length; i += 2) { const p = S.pts[i], nx = p.tz, nz = -p.tx;
       for (const sd of [-1, 1]) { const x = p.x + sd * nx * (SHELF + 0.15), z = p.z + sd * nz * (SHELF + 0.15), yb = H(p.x + sd * nx * (SHELF + 1.3), p.z + sd * nz * (SHELF + 1.3));
-        const lo = Math.min(p.y, yb) - 0.3, hi = Math.max(p.y, yb) + 0.3; if (hi - lo < 0.9) continue;
+        const lo = Math.min(p.y, yb) - 0.3, hi = Math.max(p.y, yb) + 0.3; if (hi - lo < 0.9) continue; if (nearCodex(x, z)) continue;
         const o = box(plinthM, 0.35, hi - lo, 1.04, x, (lo + hi) / 2, z, Math.atan2(nx, nz) + Math.PI / 2); o.castShadow = false;
         // a buttress every few yards on the low side, battered back toward the top, and a coping along the top
         const up = p.y > yb ? -sd : sd;   // (the buttress stands on the low ground, against the wall's face)
@@ -106,10 +116,16 @@ export async function makeFurnish(ctx, city) {
   // cliff foot; rough stones of every size laid in courses with throughs and a row of copes on edge (packed tight and leaning a
   // little each, as they are set: thin copes with gaps between read as battlements)
   const wallPts = [], segD = (x, z, ax, az, bx, bz) => { const dx = bx - ax, dz = bz - az, t = Math.max(0, Math.min(1, ((x - ax) * dx + (z - az) * dz) / (dx * dx + dz * dz || 1))); return Math.hypot(x - ax - t * dx, z - az - t * dz); };
+  // (a gap in the wall round a unit of the Codex (nearCodex): the Ironclad's lens stood two paces behind the wall along
+  // the line, and its stones, each a plain box of one colour, filled the foot of the picture as a row of brown slabs.
+  // The wall stops either side as a field wall does at a gateway)
   const dry = (pts) => { for (const p of pts) wallPts.push(p); for (let i = 1; i < pts.length; i++) { const [ax, az] = pts[i - 1], [bx, bz] = pts[i], L = Math.hypot(bx - ax, bz - az), yaw = Math.atan2(bx - ax, bz - az);
-    for (let d = 0; d < L; d += 0.28) { const x = ax + (bx - ax) * d / L, z = az + (bz - az) * d / L, g = H(x, z);
+    for (let d = 0; d < L; d += 0.28) { const x = ax + (bx - ax) * d / L, z = az + (bz - az) * d / L, g = H(x, z); if (nearCodex(x, z)) continue;
+      // (each stone weathered paler on its top, darker under its bed and at its joints, so close to it reads as stone
+      // laid dry, not as a block of one colour)
       for (let c = 0; c < 3; c++) { const w = 0.22 + R() * 0.12, h = 0.12 + R() * 0.06, o = box(dryM, 0.34 - c * 0.07, h, w, x + (R() - 0.5) * 0.04, g + 0.06 + c * 0.13 + h / 2 - 0.05, z, yaw + (R() - 0.5) * 0.2, c === 0);
-        const cc = new THREE.Color().setHSL(0.08 + R() * 0.05, 0.1 + R() * 0.08, 0.07 + R() * 0.06), n = o.geometry.attributes.position.count, col = new Float32Array(n * 3); for (let q = 0; q < n; q++) col.set([cc.r, cc.g, cc.b], q * 3); o.geometry.setAttribute('color', new THREE.BufferAttribute(col, 3)); }
+        const cc = new THREE.Color().setHSL(0.08 + R() * 0.05, 0.1 + R() * 0.08, 0.07 + R() * 0.06), nrm = o.geometry.attributes.normal, n = o.geometry.attributes.position.count, col = new Float32Array(n * 3);
+        for (let q = 0; q < n; q++) { const ny = nrm.getY(q), k = (ny > 0.5 ? 1.45 : ny < -0.5 ? 0.55 : 0.95) * (0.85 + R() * 0.3); col.set([cc.r * k, cc.g * k, cc.b * k], q * 3); } o.geometry.setAttribute('color', new THREE.BufferAttribute(col, 3)); }
       const co = box(dryM, 0.22 + R() * 0.06, 0.13 + R() * 0.05, 0.3, x, g + 0.46, z, yaw + Math.PI / 2 + (R() - 0.5) * 0.12, false); co.rotation.z = (R() - 0.5) * 0.3; const n = co.geometry.attributes.position.count, cc2 = new THREE.Color().setHSL(0.09, 0.1, 0.05 + R() * 0.03), col = new Float32Array(n * 3); for (let q = 0; q < n; q++) col.set([cc2.r, cc2.g, cc2.b], q * 3); co.geometry.setAttribute('color', new THREE.BufferAttribute(col, 3)); } } };
   const railX = (z) => { const r = ctx.PATHS && ctx.PATHS.rail; if (!r) return -11; let b = r[0]; for (const p of r) if (Math.abs(p.z - z) < Math.abs(b.z - z)) b = p; return b.x; };
   await slice();
@@ -141,10 +157,13 @@ export async function makeFurnish(ctx, city) {
     // (and none within ten tiles of a page's camera: close to, a clump is a smooth mound, not a bush)
     const eyes = Object.values(STOPS).flatMap((side) => Object.values(side)).map((st) => stopCam(st).p);
     const nearEye = (x, z) => eyes.some((p) => Math.hypot(p[0] - x, p[2] - z) < 10);
-    const okAt = (x, z) => { if (nearEye(x, z)) return false; const sl = Math.hypot(H(x + 0.5, z) - H(x - 0.5, z), H(x, z + 0.5) - H(x, z - 0.5)); return sl > 0.22 && sl < 1.6 && x < riverX(z) - riverW(z) - 1 && x > -86 && z > -80 && z < 60 && !built.has(Math.round(x / 1.4) + ',' + Math.round(z / 1.4)) && !onFoot(x, z); };
+    // (nor within a Codex unit's clear radius and a pace (nearCodex, as the walls): its lens stands about that far off,
+    // and a clump between it and the kind was a dark mound at the foot of the picture, the Ironclad's and the Spider's,
+    // tools/nearlens.js)
+    const okAt = (x, z) => { if (nearEye(x, z) || nearCodex(x, z)) return false; const sl = Math.hypot(H(x + 0.5, z) - H(x - 0.5, z), H(x, z + 0.5) - H(x, z - 0.5)); return sl > 0.22 && sl < 1.6 && x < riverX(z) - riverW(z) - 1 && x > -86 && z > -80 && z < 60 && !built.has(Math.round(x / 1.4) + ',' + Math.round(z / 1.4)) && !onFoot(x, z); };
     for (let z = -110; z < 100; z += 3.2) for (let x = -108; x < 2; x += 3.2) { if (R() < 0.45) continue; const cx = x + (R() - 0.5) * 3, cz = z + (R() - 0.5) * 3; if (!okAt(cx, cz)) continue;
       const n = 2 + ((R() * 7) | 0), fl = R() < 0.65; for (let k = 0; k < n; k++) { const a = R() * 6.3, r = R() * 1.8, x2 = cx + Math.cos(a) * r, z2 = cz + Math.sin(a) * r; if (okAt(x2, z2)) spots.push([x2, z2, fl]); } }
-    for (const [x, z] of wallPts) if (R() < 0.3) { const x2 = x + (R() - 0.5) * 1.2, z2 = z + (R() - 0.5) * 1.2; if (!onFoot(x2, z2)) spots.push([x2, z2, R() < 0.5]); }
+    for (const [x, z] of wallPts) if (R() < 0.3) { const x2 = x + (R() - 0.5) * 1.2, z2 = z + (R() - 0.5) * 1.2; if (!onFoot(x2, z2) && !nearCodex(x2, z2)) spots.push([x2, z2, R() < 0.5]); }
     for (const fl of [true, false]) { const S = spots.filter((p) => p[2] === fl); if (!S.length) continue;
       // (a clump: three overlapping lumps, the colour broken up; gorse's flowers on its sunlit tops. Finely broken, at
       // twice the facets and a shorter wave, or close to it read as a smooth pill)
@@ -301,7 +320,7 @@ export async function makeFurnish(ctx, city) {
   // ---- the Court's grown palisade along its bank: thorn stakes grown, not cut, two staggered rows leaning out over
   // the water, briars woven between; at the old road a gate of two standing stones under a lintel of living root; and
   // three watch-trees behind it, each a platform of woven withies high in its trunk
-  { const thorn = new THREE.MeshStandardMaterial({ color: 0x2e2a1c, roughness: 0.95 }), briar = new THREE.MeshStandardMaterial({ color: 0x2f3a1e, roughness: 0.9 }), mossy = new THREE.MeshStandardMaterial({ color: 0x5a6150, roughness: 0.95 });
+  { const thorn = new THREE.MeshStandardMaterial({ color: 0x2e2a1c, roughness: 0.95 }), briar = new THREE.MeshStandardMaterial({ color: 0x2f3a1e, roughness: 0.9 });
     const stake = new THREE.CylinderGeometry(0.008, 0.055, 1, 5);
     // (few stakes now: the odd old one standing out of the briar at its foot, not a fence of them)
     for (let z = -100; z < 92; z += 0.45) { if (Math.abs(z - SITE.bridge.z) < 2.6) continue;
@@ -314,49 +333,178 @@ export async function makeFurnish(ctx, city) {
     // it woody stems as thick as a wrist arching up and over and down again, tangled, and on them the briar itself as
     // cards (twisted canes with their thorns, a few leaves, moss, the odd pale flower; gaps of darkness between), so up
     // close it is grown thorn and from across the water a dark ragged wall.
-    { const TAU = Math.PI * 2, lump = blobGeo(11), wallM = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 1 }), L = [], c = new THREE.Color(), o = new THREE.Object3D();
+    { const TAU = Math.PI * 2, L = [], c = new THREE.Color(), o = new THREE.Object3D(); let lump;
+      // (the core's lumps were single smooth eggs of one dark colour: from the Codex, a figure three paces in front of the
+      // wall, they read as green plasticine boulders. Now each is a clump of four smaller knobbly ones (as many triangles
+      // as the one was), so its outline is broken, and wears the briar's own leaf: sprays of small leaves lit on their
+      // upper sides, canes with hooked thorns through them, and near-black hollows between (the wall's few roses are on its canes),
+      // so the mass reads as grown leaf over shadow. The texture is wrapped round each knob (its facets unshared, so the
+      // wrap has no seam), and each lump is turned and stretched differently.)
+      { const RJ = rng(41), vn = new THREE.Vector3(), parts = [];
+        for (const [ox, oy, oz, r] of [[0, 0.12, 0, 0.66], [0.42, -0.05, 0.1, 0.52], [-0.28, 0.02, 0.36, 0.5], [-0.12, 0.3, -0.38, 0.48]]) {
+          let g = mergeVertices(new THREE.IcosahedronGeometry(1, 0).deleteAttribute('normal').deleteAttribute('uv')); const p0 = g.attributes.position;
+          for (let i = 0; i < p0.count; i++) { const k = 0.82 + RJ() * 0.36; p0.setXYZ(i, p0.getX(i) * k, p0.getY(i) * k, p0.getZ(i) * k); }
+          g.computeVertexNormals(); g = g.toNonIndexed(); const p = g.attributes.position, uv = new Float32Array(p.count * 2), REP = 2;
+          for (let t = 0; t < p.count; t += 3) { const u = [0, 1, 2].map((j) => Math.hypot(p.getX(t + j), p.getZ(t + j)) < 0.05 ? null : (Math.atan2(p.getZ(t + j), p.getX(t + j)) / TAU + 0.5) * REP), ok = u.filter((v) => v != null);
+            if (Math.max(...ok) - Math.min(...ok) > REP / 2) for (let j = 0; j < 3; j++) if (u[j] != null && u[j] < REP / 2) u[j] += REP;
+            const mu = ok.length ? u.filter((v) => v != null).reduce((q, w) => q + w, 0) / ok.length : 0;
+            for (let j = 0; j < 3; j++) { uv[(t + j) * 2] = (u[j] == null ? mu : u[j]) + ox; uv[(t + j) * 2 + 1] = (p.getY(t + j) * r + oy) * 1.45; } }
+          g.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
+          // (the light broken on it: each corner's normal turned a little at random, so the shading goes in patches, as on
+          // a mass of leaf clusters, not in one smooth sweep from lit top to dark foot)
+          const nn = g.attributes.normal;
+          for (let i = 0; i < nn.count; i++) { vn.set(nn.getX(i) + (RJ() - 0.5) * 0.6, nn.getY(i) + (RJ() - 0.5) * 0.6, nn.getZ(i) + (RJ() - 0.5) * 0.6).normalize(); nn.setXYZ(i, vn.x, vn.y, vn.z); }
+          g.scale(r, r, r); g.translate(ox, oy, oz); parts.push(g); }
+        lump = mergeGeometries(parts, false); }
+      const lv = document.createElement('canvas'); lv.width = lv.height = 256; const lq = lv.getContext('2d'), RL = rng(17), S = 256;
+      lq.fillStyle = '#060904'; lq.fillRect(0, 0, S, S);
+      // (drawn wrapped at the edges, so the texture repeats without a line)
+      const wrap = (f) => { for (const ox of [-S, 0, S]) for (const oy of [-S, 0, S]) { lq.save(); lq.translate(ox, oy); f(); lq.restore(); } };
+      // sprays of leaves: each a cluster round a point, its lower leaves darker (in the shade of its own upper ones)
+      for (let n = 0; n < 150; n++) { const cx = RL() * S, cy = RL() * S, rr = 9 + RL() * 14, tone = RL(), ls = [];
+        for (let j = 0; j < 16; j++) { const a = RL() * TAU, d = Math.sqrt(RL()) * rr; ls.push([cx + Math.cos(a) * d, cy + Math.sin(a) * d * 0.8, RL() * TAU, 2.6 + RL() * 2.2, RL()]); }
+        ls.sort((a, b) => a[1] - b[1]).reverse();
+        wrap(() => { for (const [x, y, a, w, t] of ls) { const up = 1 - (y - cy + rr) / (2 * rr), v = 0.35 + 0.65 * up * (0.6 + tone * 0.5) + (t - 0.5) * 0.2;
+          lq.fillStyle = `rgb(${(28 + 40 * v * (tone < 0.15 ? 1.6 : 1)) | 0},${(38 + 70 * v) | 0},${(14 + 22 * v) | 0})`; lq.beginPath(); lq.ellipse(x, y, w, w * 0.5, a, 0, TAU); lq.fill();
+          if (v > 0.75) { lq.fillStyle = 'rgba(160,190,110,0.35)'; lq.beginPath(); lq.ellipse(x - 0.6, y - 0.6, w * 0.5, w * 0.22, a, 0, TAU); lq.fill(); } } }); }
+      // canes through the leaf, with hooked thorns
+      for (let n = 0; n < 22; n++) { let x = RL() * S, y = RL() * S, a = RL() * TAU; const w = 1.4 + RL() * 1.6, segs = [];
+        for (let j = 0; j < 14; j++) { const nx = x + Math.cos(a) * 7, ny = y + Math.sin(a) * 7; segs.push([x, y, nx, ny, a]); x = nx; y = ny; a += (RL() - 0.5) * 0.6; }
+        wrap(() => { lq.lineCap = 'round'; for (const [x0, y0, x1, y1, aa] of segs) { lq.strokeStyle = '#3a2c1e'; lq.lineWidth = w; lq.beginPath(); lq.moveTo(x0, y0); lq.lineTo(x1, y1); lq.stroke();
+          lq.fillStyle = '#54392c'; const s = ((x0 * 7 + y0 * 3) | 0) % 2 ? 1 : -1; lq.beginPath(); lq.moveTo(x1 + Math.cos(aa) * 1.5, y1 + Math.sin(aa) * 1.5); lq.lineTo(x1 - Math.cos(aa) * 1.5, y1 - Math.sin(aa) * 1.5); lq.lineTo(x1 + Math.cos(aa + s * 2) * (w + 3.5), y1 + Math.sin(aa + s * 2) * (w + 3.5)); lq.fill(); } }); }
+      // (and hollows: the shadow deep in the mass, where no leaf is lit)
+      for (let n = 0; n < 12; n++) { const x = RL() * S, y = RL() * S, r = 14 + RL() * 22; wrap(() => { const gr = lq.createRadialGradient(x, y, 0, x, y, r); gr.addColorStop(0, 'rgba(3,5,2,0.85)'); gr.addColorStop(1, 'rgba(3,5,2,0)'); lq.fillStyle = gr; lq.fillRect(x - r, y - r, 2 * r, 2 * r); }); }
+      const lt = new THREE.CanvasTexture(lv); lt.wrapS = lt.wrapT = THREE.RepeatWrapping; lt.colorSpace = THREE.SRGBColorSpace; lt.anisotropy = 4;
+      const wallM = new THREE.MeshStandardMaterial({ map: lt, color: 0xffffff, roughness: 1 });
       // (a mass, not a row of lumps: three rows overlapping, each lump tilted a little and as wide as it is high, so the
       // wall's face is one dark leafy bank with only its top broken)
       for (let z = -100; z < 92; z += 0.5) { if (Math.abs(z - SITE.bridge.z) < 3.3) continue;
         for (const row of [0.5, 1.0, 1.55]) { const x = palisadeX(z) + row + (R() - 0.5) * 0.3, g = H(x, z), h = (row > 1.2 ? 1.55 : row > 0.7 ? 1.3 : 0.85) * (0.8 + R() * 0.4);
           o.position.set(x, g - 0.25, z + (R() - 0.5) * 0.3); o.rotation.set((R() - 0.5) * 0.3, R() * TAU, (R() - 0.5) * 0.3); o.scale.set(0.55 + R() * 0.2, h, 0.5 + R() * 0.2); o.updateMatrix(); L.push([o.matrix.clone(), R()]); } }
       const im = new THREE.InstancedMesh(lump, wallM, L.length);
-      L.forEach(([m, k], i) => { im.setMatrixAt(i, m); im.setColorAt(i, k < 0.25 ? c.setRGB(0.022, 0.024, 0.014) : c.setRGB(0.018 + k * 0.01, 0.034 + k * 0.022, 0.014)); });   // (dark leaf, not bare wood)
+      L.forEach(([m, k], i) => { im.setMatrixAt(i, m); im.setColorAt(i, k < 0.25 ? c.setRGB(0.4, 0.36, 0.32) : c.setRGB(0.32 + k * 0.45, 0.36 + k * 0.52, 0.3 + k * 0.25)); });   // (the leaf's own colours, some lumps in shadow, some duller and browner)
       im.castShadow = true; im.receiveShadow = true; im.computeBoundingSphere(); im.name = 'palisade core'; group.add(im);
       // the stems: tubes along tangled arches, bark grey-brown to black, some green with moss on their upper side
       const SG = [], BARK = [[0.16, 0.12, 0.09], [0.1, 0.08, 0.06], [0.2, 0.17, 0.12], [0.12, 0.14, 0.07]];
       for (let z = -100; z < 92; z += 0.2) { if (Math.abs(z - SITE.bridge.z) < 3.3) continue;
-        const x0 = palisadeX(z) + 0.45 + R() * 1.2, g0 = H(x0, z), up = 0.9 + R() * 1.4, lean = (R() - 0.5) * 1.6, side = (R() - 0.5) * 1.2, r0 = 0.015 + R() * 0.03;
+        // (only the stems rooted in the river's half of the mass, arching out over the river's side: one rooted in the wood's
+        // half, its foot hidden in the dark core, came out of the core toward the wood and read from there, where the Codex
+        // looks, as a bare branch hanging in the air, owner's note 195. Drawn from the same draws, so the wall is as it was.)
+        const dx0 = 0.45 + R() * 1.2, x0 = palisadeX(z) + dx0, g0 = H(x0, z), up = 0.9 + R() * 1.4, lean = -Math.abs(R() - 0.5) * 1.6, side = (R() - 0.5) * 1.2, r0 = 0.015 + R() * 0.03;
         const pts = [[0, -0.1, 0], [lean * 0.15, up * 0.55, side * 0.2], [lean * 0.45, up, side * 0.55], [lean * 0.85, up * 0.75 + R() * 0.3, side * 0.9], [lean * 1.1, up * 0.3 + R() * 0.4, side * 1.1]]
           .map(([dx, dy, dz]) => new THREE.Vector3(x0 + dx + (R() - 0.5) * 0.12, g0 + dy, z + dz + (R() - 0.5) * 0.12));
         const tg = new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts), 8, r0, 3, false), n = tg.attributes.position.count, cc = new Float32Array(n * 3), b = BARK[(R() * 4) | 0];
         for (let i = 0; i < n; i++) { const t = Math.floor(i / 4) / 8, k = (1 - t * 0.35) * (0.85 + R() * 0.3); cc.set([b[0] * k, b[1] * k, b[2] * k], i * 3); }
-        tg.deleteAttribute('uv'); tg.setAttribute('color', new THREE.BufferAttribute(cc, 3)); SG.push(tg.index ? tg.toNonIndexed() : tg); await slice(); }
+        tg.deleteAttribute('uv'); tg.setAttribute('color', new THREE.BufferAttribute(cc, 3)); if (dx0 <= 0.75) SG.push(tg.index ? tg.toNonIndexed() : tg); await slice(); }
       if (SG.length) { const sm = new THREE.Mesh(mergeGeometries(SG, false), new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.9, vertexColors: true, side: THREE.DoubleSide })); sm.castShadow = sm.receiveShadow = true; sm.name = 'briar stems'; group.add(sm); }
       // the briar cards: a canvas of canes with thorns, leaves, moss and a few flowers, crossed in pairs along the wall
-      const cv = document.createElement('canvas'); cv.width = 256; cv.height = 512; const q = cv.getContext('2d'), RR = rng(9);
+      const cv = document.createElement('canvas'); cv.width = 512; cv.height = 512; const q = cv.getContext('2d'), RR = rng(9);
       const cane = (x, y, a, len, w) => { let px = x, py = y, ang = a; q.lineCap = 'round';
         for (let i = 0; i < len; i++) { const nx = px + Math.cos(ang) * 9, ny = py + Math.sin(ang) * 9; const k = 0.6 + RR() * 0.4;
           q.strokeStyle = `rgb(${82 * k | 0},${64 * k | 0},${46 * k | 0})`; q.lineWidth = w * (1 - i / len * 0.6); q.beginPath(); q.moveTo(px, py); q.lineTo(nx, ny); q.stroke();
           // thorns: hooked, pale-tipped, on both sides
-          if (RR() < 0.7) { const s = RR() < 0.5 ? 1 : -1, tx = nx + Math.cos(ang + s * 1.9) * (w + 5), ty = ny + Math.sin(ang + s * 1.9) * (w + 5); q.fillStyle = '#9a8a68'; q.beginPath(); q.moveTo(nx + Math.cos(ang) * 2, ny + Math.sin(ang) * 2); q.lineTo(nx - Math.cos(ang) * 2, ny - Math.sin(ang) * 2); q.lineTo(tx, ty); q.fill(); }
+          if (RR() < 0.7) { const s = RR() < 0.5 ? 1 : -1, tx = nx + Math.cos(ang + s * 1.9) * (w + 5), ty = ny + Math.sin(ang + s * 1.9) * (w + 5); q.fillStyle = '#54392c'; q.beginPath(); q.moveTo(nx + Math.cos(ang) * 2, ny + Math.sin(ang) * 2); q.lineTo(nx - Math.cos(ang) * 2, ny - Math.sin(ang) * 2); q.lineTo(tx, ty); q.fill(); }
           if (RR() < 0.42) { q.fillStyle = RR() < 0.5 ? '#34481e' : '#283a18'; q.beginPath(); q.ellipse(nx + (RR() - 0.5) * 10, ny + (RR() - 0.5) * 10, 6, 3.5, ang + RR(), 0, TAU); q.fill(); }
           if (RR() < 0.05) { q.fillStyle = '#3e5a26'; q.beginPath(); q.ellipse(nx, ny - w * 0.5, w * 1.3, w * 0.8, ang, 0, TAU); q.fill(); }
-          if (RR() < 0.012) { for (let f = 0; f < 5; f++) { q.fillStyle = '#e8dcd4'; q.beginPath(); q.arc(nx + Math.cos(f * 1.26) * 3, ny + Math.sin(f * 1.26) * 3, 2.6, 0, TAU); q.fill(); } q.fillStyle = '#c8a840'; q.beginPath(); q.arc(nx, ny, 1.6, 0, TAU); q.fill(); }
+          if (RR() < 0.003) { for (let f = 0; f < 5; f++) { q.fillStyle = '#cdb8b4'; q.beginPath(); q.arc(nx + Math.cos(f * 1.26) * 3, ny + Math.sin(f * 1.26) * 3, 2.6, 0, TAU); q.fill(); } q.fillStyle = '#c8a840'; q.beginPath(); q.arc(nx, ny, 1.6, 0, TAU); q.fill(); }
           px = nx; py = ny; ang += (RR() - 0.5) * 0.5 + (py < 60 ? 0.12 : 0); } };
       for (let i = 0; i < 46; i++) cane(20 + RR() * 216, 512 - RR() * 40, -Math.PI / 2 + (RR() - 0.5) * 1.3, 25 + RR() * 30, 3 + RR() * 4);
       for (let i = 0; i < 30; i++) cane(RR() * 256, 120 + RR() * 300, RR() * TAU, 10 + RR() * 16, 2 + RR() * 2);
+      // (its right half: sprays of briar in leaf, canes arching up out of the mass and over, their leaves in fives along
+      // them, thorns; set over the core's lumps on the wood's face and along the top, so the wall's outline
+      // is leaf and cane against the light, never the round edge of a lump. A hash of its own, so the canes are as they were.)
+      { const RS = rng(23); q.save(); q.beginPath(); q.rect(258, 2, 252, 508); q.clip(); q.lineCap = 'round';
+        const leaf = (x, y, a, r, v) => { for (let f = -2; f <= 2; f++) { const b = a + f * 0.55, l = r * (1 - Math.abs(f) * 0.15), cx = x + Math.cos(b) * l * 0.55, cy = y + Math.sin(b) * l * 0.55;
+          q.fillStyle = `rgb(${(26 + 44 * v) | 0},${(40 + 74 * v) | 0},${(14 + 24 * v) | 0})`; q.beginPath(); q.ellipse(cx, cy, l * 0.55, l * 0.26, b, 0, TAU); q.fill(); } };
+        for (let n = 0; n < 11; n++) { let x = 300 + RS() * 170, y = 512, a = -Math.PI / 2 + (RS() - 0.5) * 0.9; const len = 30 + RS() * 24, w = 3 + RS() * 3, bend = (RS() < 0.5 ? 1 : -1) * (0.03 + RS() * 0.04);
+          for (let i = 0; i < len; i++) { const nx = x + Math.cos(a) * 11, ny = y + Math.sin(a) * 11, up = 1 - ny / 512, k = 0.55 + RS() * 0.35;
+            q.strokeStyle = `rgb(${(70 * k) | 0},${(52 * k) | 0},${(38 * k) | 0})`; q.lineWidth = w * (1 - i / len * 0.65); q.beginPath(); q.moveTo(x, y); q.lineTo(nx, ny); q.stroke();
+            if (RS() < 0.6) { const sd = RS() < 0.5 ? 1 : -1; q.fillStyle = '#54392c'; q.beginPath(); q.moveTo(nx + Math.cos(a) * 2, ny + Math.sin(a) * 2); q.lineTo(nx - Math.cos(a) * 2, ny - Math.sin(a) * 2); q.lineTo(nx + Math.cos(a + sd * 1.9) * (w + 5), ny + Math.sin(a + sd * 1.9) * (w + 5)); q.fill(); }
+            // (leaves thicker toward the top, where the light is; a dark one below now and then)
+            if (RS() < 0.35 + up * 0.5) { const sd = RS() < 0.5 ? 1 : -1; leaf(nx + Math.cos(a + sd * 1.4) * 8, ny + Math.sin(a + sd * 1.4) * 8, a + sd * 1.1 + (RS() - 0.5) * 0.6, 11 + RS() * 7, Math.min(1, 0.15 + up * 0.9 * (0.6 + RS() * 0.5))); }
+            x = nx; y = ny; a += bend + (RS() - 0.5) * 0.35; if (y < 20 || x < 262 || x > 508) break; } }
+        q.restore(); }
       const tex = new THREE.CanvasTexture(cv); tex.colorSpace = THREE.SRGBColorSpace; tex.anisotropy = 4;
-      const cardM = new THREE.MeshStandardMaterial({ map: tex, roughness: 0.95, side: THREE.DoubleSide, alphaTest: 0.5 }), CG = [];
+      // (each card one instance of a unit card standing on its foot, in two sets, the canes and the sprays, and the grown
+      // trunks one set: so what stands between the Codex's lens and the kind it shows can be left out whole, as the wood's
+      // trees are, wallClear below)
+      const cardM = new THREE.MeshStandardMaterial({ map: tex, roughness: 0.95, side: THREE.DoubleSide, alphaTest: 0.5 }), CANE = [], SPRAY = [], TRUNK = [], _e4 = new THREE.Euler(0, 0, 0, 'YXZ'), _q4 = new THREE.Quaternion();
+      const card = (list, x, y, z, ry, rx, w, h) => list.push({ m: new THREE.Matrix4().compose(new THREE.Vector3(x, y, z), _q4.setFromEuler(_e4.set(rx, ry, 0)), new THREE.Vector3(w, h, 1)), x, z, top: y + h, rr: w / 2 });
       for (let z = -100; z < 92; z += 0.5) { if (Math.abs(z - SITE.bridge.z) < 3.3) continue;
         // (three crossed cards a step, the tallest standing out of the mass: canes breaking the wall's top)
-        for (let k = 0; k < 3; k++) { const x = palisadeX(z) + 0.4 + R() * 1.4, g = H(x, z), w = 1.0 + R() * 0.6, h = (k === 2 ? 2.2 : 1.6) + R() * 0.9, pg = new THREE.PlaneGeometry(w, h);
-          pg.applyMatrix4(new THREE.Matrix4().makeRotationY((k === 0 ? -0.5 : k === 1 ? 0.5 : 0) + (R() - 0.5) * 0.6 + Math.PI / 2)); pg.translate(x, g + h / 2 - 0.2, z + (R() - 0.5) * 0.3); CG.push(pg); } }
-      if (CG.length) { const cm = new THREE.Mesh(mergeGeometries(CG, false), cardM); cm.castShadow = true; cm.receiveShadow = true; cm.name = 'briar'; group.add(cm); }
-      const trunk = new THREE.CylinderGeometry(0.015, 0.24, 1, 7);   // (tapering to a thorn's point: grown, not sawn)
+        for (let k = 0; k < 3; k++) { const x = palisadeX(z) + 0.4 + R() * 1.4, g = H(x, z), w = 1.0 + R() * 0.6, h = (k === 2 ? 2.2 : 1.6) + R() * 0.9, ry = (k === 0 ? -0.5 : k === 1 ? 0.5 : 0) + (R() - 0.5) * 0.6 + Math.PI / 2;
+          card(CANE, x, g - 0.2, z + (R() - 0.5) * 0.3, ry, 0, w, h); } }
+      // the sprays: on the wood's face of the mass leaning out toward the wood, and along its top
+      { const RS = rng(61);
+        for (let z = -100; z < 92; z += 0.55) { if (Math.abs(z - SITE.bridge.z) < 3.3) continue;
+          for (const top of [false, true]) { const x = palisadeX(z) + (top ? 0.5 + RS() * 1.1 : 1.55 + RS() * 0.4), g = H(x, z), w = 0.8 + RS() * 0.5, h = top ? 0.8 + RS() * 0.5 : 1.0 + RS() * 0.7;
+            const rx = top ? (RS() - 0.5) * 0.6 : 0.2 + RS() * 0.35, ry = top ? RS() * TAU : Math.PI / 2 + (RS() - 0.5) * 0.9;
+            card(SPRAY, x, g + (top ? 0.75 + RS() * 0.35 : -0.15), z + (RS() - 0.5) * 0.3, ry, rx, w, h); } }
+        // (and its feet: a low ragged skirt of briar sprays on either side, leaning out and broken here and there, so the
+        // wall is a bank that climbs from the ground to its crest and falls again, not a sheet standing on the grass: seen
+        // along the wall, as the Codex sees it from beside a kind, its rows stood one behind another as a single flat face.
+        // Cards, not more of the core's lumps, for the triangles. A hash of its own, so the wall above is as it was.)
+        { const RK = rng(77);
+          for (let z = -100; z < 92; z += 0.55 + RK() * 0.3) { if (Math.abs(z - SITE.bridge.z) < 3.6) continue;
+            for (const [row, p, out] of [[2.15, 0.8, 1], [2.55, 0.45, 1], [-0.05, 0.5, -1]]) { if (RK() > p) continue;
+              const x = palisadeX(z) + row + (RK() - 0.5) * 0.35, g = H(x, z), w = 0.7 + RK() * 0.45, h = (out < 0 ? 0.55 : row > 2.3 ? 0.5 : 0.8) * (0.75 + RK() * 0.5);
+              card(SPRAY, x, g - 0.12, z + (RK() - 0.5) * 0.3, Math.PI / 2 + (RK() - 0.5) * 1.2, out * (0.25 + RK() * 0.35), w, h); } } }
+        // (and one out of the crown of each lump of the two rows behind, the ones whose tops are seen: no lump's round top
+        // is left bare against the light)
+        const v = new THREE.Vector3(), sc = new THREE.Vector3(), qq = new THREE.Quaternion();
+        for (const [m] of L) { m.decompose(v, qq, sc); if (v.x - palisadeX(v.z) < 0.75) continue; const w = 0.9 + RS() * 0.45, h = 0.75 + RS() * 0.4, rx = (RS() - 0.5) * 0.7, ry = RS() * TAU;
+          card(SPRAY, v.x + (RS() - 0.5) * 0.2, v.y + sc.y * 0.72, v.z, ry, rx, w, h);
+          // (and one over its flank on the wood's side, leaning out: the lump's curved edge, seen from the wood, under leaf)
+          const w2 = 0.8 + RS() * 0.4, h2 = 0.9 + RS() * 0.5, rx2 = 0.25 + RS() * 0.4, ry2 = Math.PI / 2 + (RS() - 0.5) * 1.4;
+          card(SPRAY, v.x + sc.x * 0.8, v.y + sc.y * (0.15 + RS() * 0.35), v.z + (RS() < 0.5 ? -1 : 1) * sc.z * (0.3 + RS() * 0.4), ry2, rx2, w2, h2); } }
+      const trunk = new THREE.CylinderGeometry(0.015, 0.24, 1, 7), o2 = new THREE.Object3D();   // (tapering to a thorn's point: grown, not sawn)
       for (let z = -97; z < 90; z += 4.5 + R() * 3) { if (Math.abs(z - SITE.bridge.z) < 4) continue; const x = palisadeX(z) + 1.0, g = H(x, z);
-        for (let k = 0; k < 3; k++) { const h = 2.6 + R() * 1.2, t = new THREE.Mesh(trunk, thorn); t.scale.set(1, h, 1); t.position.set(x + (R() - 0.5) * 0.3, g + h / 2 - 0.1, z + (k - 1) * 0.22); t.rotation.set((k - 1) * 0.22, R() * TAU, (R() - 0.5) * 0.3); t.castShadow = true; group.add(t); } } }
-    { const x = palisadeX(SITE.bridge.z); for (const sz of [-1, 1]) { const z = SITE.bridge.z + sz * 2.9, g = H(x, z), st = box(mossy, 0.7, 2.6, 0.55, x, g + 1.2, z); st.rotation.z = sz * 0.05; }
+        for (let k = 0; k < 3; k++) { const h = 2.6 + R() * 1.2; o2.scale.set(1, h, 1); o2.position.set(x + (R() - 0.5) * 0.3, g + h / 2 - 0.1, z + (k - 1) * 0.22); o2.rotation.set((k - 1) * 0.22, R() * TAU, (R() - 0.5) * 0.3); o2.updateMatrix();
+          TRUNK.push({ m: o2.matrix.clone(), x: o2.position.x, z: o2.position.z, top: g + h - 0.1, rr: 0.35 }); } }
+      const cardG = (u0) => { const pg = new THREE.PlaneGeometry(1, 1).translate(0, 0.5, 0), pu = pg.attributes.uv; for (let i = 0; i < pu.count; i++) pu.setX(i, u0 + pu.getX(i) * 0.5); return pg; };
+      // (each card is two, crossed square on their foot, the second a little narrower: a single card seen along the wall,
+      // as the Codex sees the wall from a kind's side, was a hairline, and a run of them read as a sheet of flat cut-outs.
+      // Crossed, the spray has a body from every bearing; two triangles more a card.)
+      const crossG = (u0) => mergeGeometries([cardG(u0), cardG(u0).rotateY(Math.PI / 2).scale(1, 1, 0.8)], false);
+      const SETS = [[crossG(0), cardM, CANE, 'briar'], [crossG(0.5), cardM, SPRAY, 'briar sprays'], [trunk, thorn.clone(), TRUNK, 'palisade trunks']].map(([geo, mat, list, name]) => {
+        const im = new THREE.InstancedMesh(geo, mat, list.length); list.forEach((it, i) => im.setMatrixAt(i, it.m)); fadeMesh(im);
+        im.castShadow = true; im.receiveShadow = name !== 'palisade trunks'; im.computeBoundingSphere(); im.name = name; group.add(im); return [im, list]; });
+      // The Codex's line of sight through the wall: a kind standing in front of it, seen from the river's side, was seen
+      // through a grown trunk filling half the frame and the briar's canes. Whatever of the wall rises into the line from
+      // the lens to the kind is left out whole and faded over a quarter of a second, as the wood's trees are (fade.js);
+      // the cone is muster.js's, handed to the wood (ctx.trees.keepClear), and taken on the way here. Only what stands
+      // between the lens and the kind: the wall behind it is its backdrop.
+      { const F = makeFader(), Z = new THREE.Matrix4().makeScale(0, 0, 0); let cone = null, busy = false;
+        const blocks = (it) => { const p = cone.p, c = cone.c, dx = c.x - p.x, dz = c.z - p.z, Lc = Math.hypot(dx, dz) || 1, ux = dx / Lc, uz = dz / Lc, qx = it.x - p.x, qz = it.z - p.z, u = qx * ux + qz * uz;
+          if (u < -it.rr || u > Lc - 0.2) return false; const k = Math.max(0.15, Math.min(1, u / Lc));
+          if (Math.abs(qx * uz - qz * ux) > cone.r * k + 0.3 + it.rr) return false;
+          return it.top > p.y + (c.y - p.y) * Math.max(0, u / Lc) - cone.r * k - 0.2; };
+        const step = () => { if (!cone && !busy) return; const t = performance.now() / 1000; F.begin();
+          for (const [im, list] of SETS) { let ch = false;
+            for (let i = 0; i < list.length; i++) { const it = list[i], out = !!cone && blocks(it); if (!out && it._fv == null) continue;
+              const f = F.step(it, out, t); ch = true; if (f >= 1) { it._fv = null; fadePut(im, i, it.m, 1); } else if (f < FADE_MIN) fadePut(im, i, Z, 0); else fadePut(im, i, it.m, f); }
+            if (ch) im.instanceMatrix.needsUpdate = true; }
+          busy = F.end(); };
+        SETS[0][0].onBeforeRender = step;
+        if (ctx.trees && ctx.trees.keepClear) { const kc = ctx.trees.keepClear; ctx.trees.keepClear = (c) => { cone = c || null; return kc(c); }; } } }
+    // (the gate's two standing stones: each a rough pillar of grey stone, narrowing and rounding toward its top, its
+    // faces dished and bulged, moss thick at its foot and on its weather side and lichen in pale spots. They were plain
+    // mossy boxes, and from the Archer's Codex view one stood behind her as a flat dark-green slab on a pole)
+    const gateStone = (x, g, z, seed) => { const RS = rng(seed), geo = new THREE.BoxGeometry(0.7, 2.6, 0.55, 8, 22, 6).toNonIndexed(), P = geo.attributes.position, col = new Float32Array(P.count * 3);
+      const ph = [RS() * 6, RS() * 6, RS() * 6, RS() * 6], bump = (x, y, z) => Math.sin(x * 7.1 + ph[0] + y * 2.3) * Math.cos(z * 6.3 + ph[1] - y * 1.7) + 0.5 * Math.sin(y * 5.3 + x * 3.1 + ph[2]) * Math.sin(z * 9.1 + ph[3]);
+      for (let i = 0; i < P.count; i++) { let x0 = P.getX(i), y0 = P.getY(i), z0 = P.getZ(i); const u = (y0 + 1.3) / 2.6, nar = 1 - 0.28 * u * u, rx = 0.35 * nar, rz = 0.275 * nar;
+        // (rounded: each point pulled toward an ellipse round the stone's axis, more toward the top)
+        const r = Math.hypot(x0 / 0.35, z0 / 0.275) || 1, k = 0.55 + 0.3 * u, ex = x0 / r * 0.35, ez = z0 / r * 0.275;
+        x0 = (x0 + (ex - x0) * k) * nar; z0 = (z0 + (ez - z0) * k) * nar; const b = bump(x0, y0, z0) * 0.06 + Math.sin(y0 * 1.9 + ph[0]) * Math.cos(Math.atan2(z0, x0) * 2 + ph[1]) * 0.09 + Math.abs(Math.sin(Math.atan2(z0, x0) * 5 + y0 * 0.6 + ph[2])) * -0.05;   // (bulges, and runnels down it where the rain has cut)
+        const top = u > 0.93 ? (u - 0.93) / 0.07 : 0; y0 = y0 - top * top * 0.12 * (1 - Math.hypot(x0 / rx, z0 / rz));
+        P.setXYZ(i, x0 * (1 + b / 0.5), y0 + b * 0.2, z0 * (1 + b / 0.5)); }
+      geo.computeVertexNormals(); const N = geo.attributes.normal;
+      for (let i = 0; i < P.count; i++) { const y0 = P.getY(i), u = (y0 + 1.3) / 2.6, n = bump(P.getX(i) * 2.2, y0 * 1.7, P.getZ(i) * 2.2), up = N.getY(i);
+        const moss = Math.min(1, Math.max(0, (0.22 - u) * 3 + (n - 0.6) * 0.45 + (N.getX(i) < -0.5 ? 0.2 : 0) + Math.max(0, up - 0.3) * 0.8)), lich = n > 0.9 && u > 0.15 ? 0.6 : 0, g0 = 0.42 + n * 0.08 + Math.sin(P.getY(i) * 23 + P.getX(i) * 31) * 0.03;
+        col.set([g0 * (1 - moss) + 0.16 * moss + lich * 0.18, g0 * 0.97 * (1 - moss) + 0.22 * moss + lich * 0.18, g0 * 0.9 * (1 - moss) + 0.08 * moss + lich * 0.12].map((v) => v * v), i * 3); }   // (linear)
+      geo.setAttribute('color', new THREE.BufferAttribute(col, 3));
+      const o = new THREE.Mesh(geo, dryM); o.position.set(x, g + 1.2, z); o.castShadow = o.receiveShadow = true; group.add(o); return o; };
+    { const x = palisadeX(SITE.bridge.z); for (const sz of [-1, 1]) { const z = SITE.bridge.z + sz * 2.9, g = H(x, z), st = gateStone(x, g, z, sz > 0 ? 71 : 73); st.rotation.set(0, (sz > 0 ? 0.2 : -0.15), sz * 0.05); }
       const g = H(x, 0); const root = new THREE.Mesh(new THREE.TorusGeometry(2.9, 0.16, 6, 16, Math.PI), thorn); root.position.set(x, g + 2.3, SITE.bridge.z); root.rotation.y = Math.PI / 2; root.scale.set(1, 0.35, 1); group.add(root); }
     const limbG = new THREE.CylinderGeometry(0.015, 0.24, 1, 7);
     for (const z of [-34, 9, 41]) { const x = palisadeX(z) + 4.6, g = H(x, z), hP = 4.2; WATCH.push([x, g + hP, z]);

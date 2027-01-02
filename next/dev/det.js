@@ -179,7 +179,16 @@ async function twice() {
     if (t == null) { console.log(line + "  identical"); return; }
     ok = false;
     const lo = a.hashes.filter(([k]) => k < t).length ? t - 1 : 0;
-    console.log(line + "  DIFFER\n" + await explain(name, (n, o) => child_run(n, o), (n, o) => child_run(n, Object.assign({ snap: 1 }, o)), lo, t, "no snapshots", "snapshots"));
+    // (how the two runs differed, for a difference that a rerun does not show again: how many of the compared ticks
+    // differ and until when, so a state that parted for good is told from one wrong hash, and which of the two runs
+    // the rerun agrees with at that tick, so the odd one out is known)
+    const mb = new Map(b.hashes), bad = a.hashes.filter(([k, h]) => mb.has(k) && mb.get(k) !== h).map(([k]) => k);
+    const re = await child_run(name, { ticks: t, every: 1e9, from: t, to: t }), rh = re.fine.length ? re.fine[0][1] : null;
+    const ha = new Map(a.hashes).get(t), hb = mb.get(t);
+    const who = rh == null ? "no rerun hash" : rh === ha && rh !== hb ? "a rerun agrees with the run without snapshots: the run with snapshots was the odd one" :
+      rh === hb && rh !== ha ? "a rerun agrees with the run with snapshots: the run without was the odd one" : rh === ha ? "a rerun agrees with both" : "a rerun agrees with neither";
+    console.log(line + `  DIFFER\n  first at tick ${t}; ${bad.length} of ${a.hashes.length} compared ticks differ, the last at ${bad[bad.length - 1]}; ${who}\n` +
+      await explain(name, (n, o) => child_run(n, o), (n, o) => child_run(n, Object.assign({ snap: 1 }, o)), lo, t, "no snapshots", "snapshots"));
   });
   return ok;
 }

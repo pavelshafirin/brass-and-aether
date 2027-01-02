@@ -25,7 +25,9 @@ if (process.argv.includes('--codex')) { const { CODEX_LOTS } = await import('../
   const { inRect, riverX, riverW, heightAt } = await import('../plan.js'), fs = await import('fs');
   const D = JSON.parse(fs.readFileSync(new URL('../../../data.json', import.meta.url))); let plots = 0, nb = 0;
   for (const q of CODEX_LOTS) { const d = D.buildings[q.kind]; if (!d) continue; nb++;
-    const s = d.size * 1.15 / 2, c = Math.cos(q.yaw), sn = Math.sin(q.yaw); let road = 9, lo = 9, hi = -9, wet = 9, blk = null;
+    // (the lowest and highest ground start from the infinities, not from 9 and -9: the Dragon Roost stands on its crag at
+    // 12.3, and starting from 9 its level plot was measured as a step of 3.27)
+    const s = d.size * 1.15 / 2, c = Math.cos(q.yaw), sn = Math.sin(q.yaw); let road = 9, lo = Infinity, hi = -Infinity, wet = 9, blk = null;
     for (let i = -4; i <= 4; i++) for (let j = -4; j <= 4; j++) { const u = i / 4 * s, v = j / 4 * s, x = q.x + u * c + v * sn, z = q.z - u * sn + v * c, h = heightAt(x, z);
       road = Math.min(road, P.roadGap(x, z, { pave: true })); wet = Math.min(wet, Math.abs(x - riverX(z)) - riverW(z)); lo = Math.min(lo, h); hi = Math.max(hi, h);
       if (!blk) { const b = P.blocks.find((b) => !(q.piece && b.id === q.piece) && inRect(b, x, z, 0)); if (b) blk = b.name; } }
@@ -35,7 +37,7 @@ if (process.argv.includes('--codex')) { const { CODEX_LOTS } = await import('../
   // (a unit on the ground on level ground: under its body the ground steps 0.1 at most, or a foot is sunk or hangs: the
   // Steam Walker's left foot was 0.11 in the drill yard's slope (owner's note 187))
   let lev = 0, nu = 0;
-  for (const q of CODEX_LOTS) { const d = D.units[q.kind]; if (!d || q.fly != null) continue; nu++; const s = (d.radius || 0.4) * 1.3 + 0.2; let lo = 9, hi = -9;
+  for (const q of CODEX_LOTS) { const d = D.units[q.kind]; if (!d || q.fly != null) continue; nu++; const s = (d.radius || 0.4) * 1.3 + 0.2; let lo = Infinity, hi = -Infinity;
     for (let i = -4; i <= 4; i++) for (let j = -4; j <= 4; j++) { const h = heightAt(q.x + i / 4 * s, q.z + j / 4 * s); lo = Math.min(lo, h); hi = Math.max(hi, h); }
     if (hi - lo <= 0.1) lev++; if (hi - lo > 0.1 || process.argv.includes('--all')) console.log(`  ${q.kind} ground: step ${(hi - lo).toFixed(2)} under its body`); }
   console.log(`codex: ${lev} of ${nu} units on the ground on level ground`); if (lev < nu) process.exitCode = 1; }

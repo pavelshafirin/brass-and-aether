@@ -369,8 +369,9 @@ export const CODEX_LOTS = [
   // ---- the Concord: buildings
   L('hall', -50, -11.5, 0, 10, 'On the square', { piece: 'hall' }),
   // (the Tenement on the Exchange's lot at the square's corner, the Exchange put away while it is shown: at -55, 1 it
-  // stood in the High Street's carriageway (owner's note 191); the town has no empty plot nearer)
-  L('tenement', -62.5, -5.2, Math.PI / 2, 6, 'On the corner of the square', { piece: 'exchange' }),
+  // stood in the High Street's carriageway (owner's note 191); the town has no empty plot nearer) (half a tile north of the
+  // lot's middle: there its stone steps, reaching out past its south-west corner, met the paving south of the lot)
+  L('tenement', -62.5, -5.7, Math.PI / 2, 6, 'On the corner of the square', { piece: 'exchange' }),
   L('academy', -33, 47, -Math.PI / 2, 8, 'At the head of the parade ground'),
   L('barracks', -58, 38, Math.PI, 8, 'By the drill yard', { piece: 'barracks' }),
   L('lodge', -58.5, 26, 0, 8, 'At the end of the drill yard'),   // (at -68.5, 23 it stood in Hill Street)
@@ -423,9 +424,14 @@ export const CODEX_LOTS = [
   L('watcher', 22, -40, -2, 6, 'Behind the thorn palisade'),
   // ---- the Court: units
   L('oracle', 30, 0, -1.95, 3.5, 'In the stone ring'),
-  L('stormcaller', 31, -27, -1.95, 3.5, 'In the war-glade'),
+  // (the Stormcaller too, in his near-black mantle: in the war-glade at 31, -27 he stood 0.10 apart from the leaf litter
+  // and the trunks; on the bank, the river and the far shore's sky behind him, 0.2)
+  L('stormcaller', 8.5, -24, -1.95, 3.5, 'On the river bank, the storm called over the water'),
   L('thornweaver', 44, 17, -1.95, 3.5, 'By the loom'),
-  L('veilblade', 26, -21, -1.95, 3.5, 'In the war-glade'),
+  // (the Veilblade, nearly black, on the river bank below the thorn palisade, the pale water and the bank's grass behind her
+  // from head to foot: in the war-glade at 26, -21 she read above the waist against the mist and her legs melted into the
+  // dark leaf litter, 0.06-0.09 apart from it at every bearing tried)
+  L('veilblade', 9.5, -18, -1.95, 3.5, 'On the river bank, watching the far shore'),
   L('archer', 21, -3, -1.95, 3.5, 'At the wood’s edge'),
   L('sentinel', 22, 6, -1.95, 3.5, 'At the wood’s edge'),
   L('sprig', 24, 30, -1.95, 3.5, 'At the wood’s edge'),
@@ -443,7 +449,7 @@ export const CODEX_LOTS = [
 // (as they were when the town was laid out: a kind moved since keeps its old circle here. The rows are laid one after
 // another from one random sequence, so moving a single circle laid every house of the town afresh, the home views and
 // every other kind's surroundings with them; the old circles are open ground the town has always had)
-const MOVED = { tenement: [-55, 1], lodge: [-68.5, 23], tower: [-16, -23], cannontower: [-13, 40], walker: [-61, 30], spider: [-55, 26], shrine: [45, 3], lanternshroom: [33, -12], thornspitter: [32, 12] };
+const MOVED = { veilblade: [26, -21], stormcaller: [31, -27], tenement: [-55, 1], lodge: [-68.5, 23], tower: [-16, -23], cannontower: [-13, 40], walker: [-61, 30], spider: [-55, 26], shrine: [45, 3], lanternshroom: [33, -12], thornspitter: [32, 12] };
 const KEEP_LOTS = CODEX_LOTS.map((q) => MOVED[q.kind] ? { ...q, x: MOVED[q.kind][0], z: MOVED[q.kind][1], piece: null } : q);
 export const codexHit = (x, z, m = 0) => KEEP_LOTS.find((q) => Math.hypot(x - q.x, z - q.z) < q.clear + m);
 

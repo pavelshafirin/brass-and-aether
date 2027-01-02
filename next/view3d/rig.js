@@ -70,9 +70,22 @@ export function dropPixels() {
     for (const k of ['a', 'h', 'r', 'team']) { const n = L[k]; if (n && PIXELS.has(n) && !PIXELS_NEW.has(n) && !keep.has(n)) { PIXELS.delete(n); PIXELS_DONE.add(n); } }
   }
 }
+// A map whose pixels are gone and that nobody can paint: a layer that came as pixels with a baked kind (layerFromPixels),
+// let go once in the arrays (dropPixels), then asked for again when the arrays were made anew (a kind arriving after
+// releaseDetail, or a size change), with a worker that could not paint it either (the model's current build() no
+// longer registers that layer: the kind's bake is older than its code). It used to throw in kit.js's canvasOf on every
+// frame; now it is said once per layer and its slice keeps its mean colour (LAYER_MEAN), plain and without team colour.
+const LOST = new Set();
+function lostMap(name) {
+  if (LOST.has(name)) return;
+  LOST.add(name);
+  const L = KIT.LAYERS.find((l) => l.a === name || l.h === name || l.r === name || l.team === name), reg = registeredBy.get(name);
+  console.warn('[rig] ' + (reg && reg.id ? reg.id : 'a baked kind') + ': detail layer "' + (L ? L.name : name) + '" cannot be painted again on this page or in a worker (its bake is stale: the model no longer registers it; run node dev/bake3d.js); drawn in its mean colour');
+}
 function pixelsOf(name) {
   if (!name) return null;
   let p = PIXELS.get(name);
+  if (!p && !KIT.canPaint(name)) { lostMap(name); return null; }
   if (!p) {
     const t0 = performance.now(), c = KIT.canvasOf(name); p = c.getContext('2d').getImageData(0, 0, KIT.TS, KIT.TS).data; PIXELS.set(name, p); PIXELS_NEW.add(name);
     if (globalThis.BAKE_TRACE) globalThis.BAKE_TRACE.push(['paint on the page', name + (painting.get(name) === 'page' ? ' (the worker could not)' : ''), t0, performance.now() - t0]);
@@ -118,6 +131,15 @@ const DET_ROOM = 16, DET_BUDGET = 25, DET_FIRST = 80;
 // with nothing allocated, filled or copied (a growth used to make and fill two new arrays of up to 250 MB, copy the
 // slices over and drop the old ones: pauses of 0.5 to 1 s, and as long again for the collector).
 let detCap = 0, detFilled = 0, detS = 0, detA = null, detB = null, detSoon = false, detBufA = null, detBufB = null;
+// The slices go up to the GPU a few at a time (DET_UP a call, about 16 MB with both arrays at 512): a new array is
+// storage only (texStorage3D) with its slices sent as layer updates, never the whole array at once. Sent whole, a
+// battle's array (room for 120 to 200 slices) was 250 to 430 MB in one frame: freezes of 0.8 to 1.2 s while it loaded.
+// detPend: the slices with something new for the current arrays, not sent yet. detReserve: the room a new array is made
+// with at least (reserveDetail: a battle knows roughly how many layers its rosters bring, so the array is not outgrown
+// and made anew halfway through the load).
+const DET_UP = 8;
+let detPend = new Set(), detReserve = 0, detSentAt = -1e9;
+export function reserveDetail(n) { detReserve = Math.max(0, Math.min(KIT.MAX_LAYERS + 1, n | 0)); }
 // A layer's slice before its pixels come: its mean colour from the baked data (LAYER_MEAN, by layer name, bakeData's
 // layerMean), else MEAN_GREY: never the white the arrays start as (a Dire Wolf drawn white for seconds of a cold
 // load). detMean[li]: the slice holds its mean; detMeanAt: the lowest slice whose mean may be new.
@@ -126,7 +148,7 @@ const MEAN_GREY = [128, 124, 118];
 let detMean = [], detMeanAt = 0, plainB = [];
 export function detailArrays() {
   const ver = KIT.LAYERS.version || 0;
-  if (detVersion === ver && SHARED.uDetA.value) return SHARED;
+  if (detVersion === ver && SHARED.uDetA.value && !detPend.size) return SHARED;
   const TS = KIT.TS, S = detSize || TS, st = TS / S, N = KIT.LAYERS.length, sz = S * S * 4;
   // (a smaller size: each texel the mean of its st x st block of the painted pixels)
   const down = (p) => {
@@ -143,7 +165,7 @@ export function detailArrays() {
     // load, which grew the first array, made at about 47, once, to about 77: a frame of 0.25 s on the page and 0.3 s
     // more in the GPU process. Copying the old layers across on the GPU instead was tried and was slower in Firefox,
     // 0.8 to 1.2 s. Room for 80 from the start costs about 90 MB more at 512, 23 MB at 256.)
-    const cap = Math.min(KIT.MAX_LAYERS + 1, Math.max(N + DET_ROOM, Math.ceil(N * 1.5), DET_FIRST));
+    const cap = Math.min(KIT.MAX_LAYERS + 1, Math.max(N + DET_ROOM, Math.ceil(N * 1.5), DET_FIRST, detReserve));
     if (S !== detS || !detBufA) {
       detBufA = new ArrayBuffer(sz * (KIT.MAX_LAYERS + 1)); detBufB = new ArrayBuffer(sz * (KIT.MAX_LAYERS + 1));
       detFilled = 0; detMean = []; detMeanAt = 0; plainB = []; PIXELS_DONE.clear();
@@ -161,13 +183,16 @@ export function detailArrays() {
     { const L = KIT.LAYERS[li]; if (waiting && ![L.a, L.h, L.r, L.team].every((n) => !n || PIXELS.has(n) || painting.get(n) === 'page' || !painter)) break; }
     to = li + 1;
     const L = KIT.LAYERS[li], a = down(pixelsOf(L.a)), h = down(pixelsOf(L.h)), r = down(pixelsOf(L.r)), tm = down(pixelsOf(L.team)), o = li * sz;
+    // (an albedo that is lost, lostMap: its mean colour, as before its pixels first came)
+    const lostA = !a && L.a && LOST.has(L.a) ? LAYER_MEAN.get(L.name) || MEAN_GREY : null;
     // a canvas's first row is its top, and the top of a texture is v = 1: rows are turned over on the way in (a
     // data texture's first row is v = 0), so a layer is painted the right way up, as it will be seen
     for (let i = 0; i < S * S; i++) {
       const j = ((S - 1 - Math.floor(i / S)) * S + (i % S)) * 4, k = o + i * 4;
       if (a) { detA[k] = a[j]; detA[k + 1] = a[j + 1]; detA[k + 2] = a[j + 2]; detA[k + 3] = L.alpha ? a[j + 3] : 255; }
+      else if (lostA) { detA[k] = lostA[0]; detA[k + 1] = lostA[1]; detA[k + 2] = lostA[2]; detA[k + 3] = 255; }
       else { detA[k] = detA[k + 1] = detA[k + 2] = detA[k + 3] = 255; }
-      detB[k] = h ? h[j] : 128; detB[k + 1] = r ? r[j + 1] : 255; detB[k + 2] = tm ? tm[j] : 255; detB[k + 3] = 255;
+      detB[k] = h ? h[j] : 128; detB[k + 1] = r ? r[j + 1] : 255; detB[k + 2] = tm ? tm[j] : L.team ? 0 : 255; detB[k + 3] = 255;
     }
   }
   // the slices still to come: their mean colour (or grey) meanwhile, each set once (again when its mean arrives)
@@ -187,19 +212,40 @@ export function detailArrays() {
     t.format = THREE.RGBAFormat; t.type = THREE.UnsignedByteType; t.wrapS = t.wrapT = THREE.RepeatWrapping;
     t.minFilter = THREE.LinearMipmapLinearFilter; t.magFilter = THREE.LinearFilter; t.generateMipmaps = true; t.anisotropy = 8;
     if (srgb) t.colorSpace = THREE.SRGBColorSpace;
-    t.userData.rev = 1; t.userData.layers = to;
-    // (until its first upload a texture must go up whole: three.js, given layer updates, uploads only those layers
-    // even into fresh storage, and the rest stays black)
-    t.userData.fresh = true; t.onUpdate = () => { t.userData.fresh = false; };
-    t.needsUpdate = true; return t;
+    t.userData.rev = 0; t.userData.layers = 0;
+    // (three.js, given layer updates, allocates the storage and uploads only those slices into it: the slices not
+    // sent yet are black, and nothing samples them until they are, below)
+    t.userData.fresh = false;
+    return t;
   };
+  // (an array made anew in place of one in use, outgrown: every slice is sent at once, as before the batches; sent a
+  // batch a frame, whatever was drawn from the slices not sent yet was black meanwhile, for seconds in the menu, whose
+  // Codex grows the array as kinds are shown. A battle reserves its room, reserveDetail, and does not grow it)
+  const regrown = anew && !!SHARED.uDetA.value;
   if (anew) {
     if (SHARED.uDetA.value) { SHARED.uDetA.value.dispose(); SHARED.uDetB.value.dispose(); }
     SHARED.uDetA.value = mk(detA, true); SHARED.uDetB.value = mk(detB, false);
-  } else if (to > from || meanUp.length) {
-    for (const t of [SHARED.uDetA.value, SHARED.uDetB.value]) { if (!t.userData.fresh) for (let li = from; li < to; li++) t.addLayerUpdate(li); t.userData.rev++; t.userData.layers = to; t.needsUpdate = true; }
+    // (every slice with something in it: filled, or its mean colour)
+    detPend = new Set(); for (let li = 0; li < N; li++) if (li < to || detMean[li]) detPend.add(li);
+  } else {
+    for (let li = from; li < to; li++) detPend.add(li);
     // (a slice still to come: its mean colour, and the first time its plain other map)
-    for (const t of [SHARED.uDetA.value, SHARED.uDetB.value]) if (!t.userData.fresh) for (const li of meanUp) if (li >= to) t.addLayerUpdate(li);
+    for (const li of meanUp) if (li >= to) detPend.add(li);
+  }
+  // this call's share of the slices to send, lowest first (the kinds that came first are drawn first)
+  if (detPend.size) {
+    const send = [...detPend].sort((x, y) => x - y).slice(0, regrown ? detPend.size : DET_UP); detSentAt = performance.now();
+    for (const li of send) detPend.delete(li);
+    const shown = detPend.size ? Math.min(to, Math.min(...detPend)) : to;
+    // (the GPU's mipmaps are made over the whole array with every batch, as they were before the batches came: made
+    // only with the first batch and the last, the slices sent between were drawn black wherever they were sampled below
+    // full size, and after the last batch too in Firefox (read back: the lower levels of all but the last batch's
+    // slices still empty): the Codex's kinds black after the first one, at night most, and a kind arriving late in a
+    // battle the same)
+    for (const t of [SHARED.uDetA.value, SHARED.uDetB.value]) {
+      for (const li of send) t.addLayerUpdate(li);
+      t.userData.rev++; t.userData.layers = Math.max(t.userData.layers, shown); t.needsUpdate = true;
+    }
   }
   detFilled = to; if (to >= N) detVersion = ver;
   if (to > from) dropPixels();
@@ -214,7 +260,7 @@ export function detailArrays() {
 // context the same (detailRefill, index.js). Returns the megabytes let go.
 export function releaseDetail() {
   const A = SHARED.uDetA.value, B = SHARED.uDetB.value;
-  if (!A || !detA || detFilled < KIT.LAYERS.length || A.userData.fresh || B.userData.fresh || (A.layerUpdates && A.layerUpdates.size) || (B.layerUpdates && B.layerUpdates.size)) return 0;
+  if (!A || !detA || detFilled < KIT.LAYERS.length || detPend.size || A.userData.fresh || B.userData.fresh || (A.layerUpdates && A.layerUpdates.size) || (B.layerUpdates && B.layerUpdates.size)) return 0;
   const mb = (detFilled * detS * detS * 4 * 2) / 1048576;
   // (the textures keep their size and layer count; their data is gone, so nothing may upload them again: detailArrays
   // makes new ones first)
@@ -225,14 +271,22 @@ export function detailRefill() { if (!detA && SHARED.uDetA.value) { detVersion =
 // Whether every registered layer's pixels are in the arrays. The game never waits for this (a layer still being
 // painted draws plain meanwhile); a page that takes pictures must (view3d/viewer.html, base_show.html), or its first
 // pictures show people as bare, plainly coloured bodies with their clothes still to come.
-export function detailReady() { return !!SHARED.uDetA.value && detFilled >= KIT.LAYERS.length; }
+export function detailReady() { return !!SHARED.uDetA.value && detFilled >= KIT.LAYERS.length && !detPend.size; }
 // (kindFromData: the arrays brought up to date a moment later, once for all the kinds arriving together)
 function detailArraysSoon() {
   if (!SHARED.uDetA.value) detailArrays();
-  if (detSoon || detFilled >= KIT.LAYERS.length) return; detSoon = true;
-  // (on again while it gets on; a layer still being painted away calls this again when it comes)
-  setTimeout(() => { detSoon = false; const f = detFilled; detailArrays(); if (detFilled > f && detFilled < KIT.LAYERS.length) detailArraysSoon(); }, 0);
+  if (detSoon || (detFilled >= KIT.LAYERS.length && !detPend.size)) return; detSoon = true;
+  // (on again while it gets on; a layer still being painted away calls this again when it comes. The slices still to
+  // send go up a batch a frame until none is left: a battle also sends them with each frame's call (actors.update), but
+  // the menu makes no such call, and slices left waiting there were never sent, drawn black)
+  const again = (f) => { if ((detFilled > f && detFilled < KIT.LAYERS.length) || detPend.size) detailArraysSoonNext(); };
+  setTimeout(() => { detSoon = false; const f = detFilled; detailArrays(); again(f); }, 0);
 }
+// (a batch a frame in all: a frame whose own call, actors.update, has just sent one is left alone)
+const detailArraysSoonNext = () => {
+  const go = () => { if (performance.now() - detSentAt < 10) detailArraysSoonNext(); else detailArraysSoon(); };
+  if (typeof requestAnimationFrame === 'function') requestAnimationFrame(go); else setTimeout(go, 16);
+};
 
 // @bake-hash on
 // ---------------------------------------------------------------------------------------------- the bake
@@ -550,7 +604,8 @@ export function kindFromData(D, mod, opt = {}) {
   for (const n in D.layerMean || {}) if (!LAYER_MEAN.has(n)) { LAYER_MEAN.set(n, D.layerMean[n]); detMeanAt = Math.min(detMeanAt, KIT.layerIndex(n) < 0 ? detMeanAt : KIT.layerIndex(n)); }
   for (const n in D.layerPix || {}) {
     const L = D.layerPix[n], i = KIT.layerIndex(n);
-    if (i < 0) { const keys = KIT.layerFromPixels(n, L); for (const k of ['a', 'h', 'r', 'team']) if (keys[k]) PIXELS.set(keys[k], new Uint8ClampedArray(L[k].buffer, L[k].byteOffset, L[k].length)); }
+    // (and by which kind: should its pixels be let go and asked for again, a worker builds that model to paint them anew)
+    if (i < 0) { const keys = KIT.layerFromPixels(n, L); for (const k of ['a', 'h', 'r', 'team']) if (keys[k]) { PIXELS.set(keys[k], new Uint8ClampedArray(L[k].buffer, L[k].byteOffset, L[k].length)); registeredBy.set(keys[k], { id, options: opt.options || {} }); } }
     else { const R = KIT.LAYERS[i]; for (const k of ['a', 'h', 'r', 'team']) if (R[k] && L[k] && !PIXELS.has(R[k]) && !PIXELS_DONE.has(R[k])) PIXELS.set(R[k], new Uint8ClampedArray(L[k].buffer, L[k].byteOffset, L[k].length)); }   // (registered here already, by another kind's build, but not yet painted)
   }
   // layers this page still lacks were registered inside build() and could not travel: build the model's coarsest LOD

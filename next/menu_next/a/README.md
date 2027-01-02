@@ -90,13 +90,27 @@ kit's town 74, rail 54, valley 34, the remaining demo figures 32). Graphics memo
 
 ## Start-up
 
-The interface comes first and the scene arrives behind it. `index.html` loads `boot.js`, which needs only `ui.js` and
-`content.js` (no three.js, no models): it reads `data.json` and `maps.json`, puts the column and every panel up over a
-still of the home view at the hour (`stills/home-<hour>.webp`, made by `tools/stills.js`; back from a battle, the frame
-the player left), and only then imports `main.js`, the scene. Until the scene's first frame is drawn the interface's
-scene hooks are quiet stand-ins (`window.MENU_BOOT.api`): every page works, Begin launches a battle (the game's own
-loading screen takes over), and the Codex's text is there; the camera goes to whatever page is open when the scene
-comes, and the still fades out over it. The scene's steps are sliced so the interface keeps answering: the land, the
+A loading screen stands until the live menu is ready, and none when it is ready at once (owner's note 196: never the
+still picture first with the live scene swapped in after it). `index.html` loads `boot.js`, which needs only `ui.js`
+and `content.js` (no three.js, no models): it reads `data.json` and `maps.json`, makes the column and every panel
+(hidden until the scene comes), and only then imports `main.js`, the scene. The loading screen (`.loading`: the title's
+lettering, the two crests, a bar and the step named under it) is the whole game's: `loading.css` and `loading.js`
+(`window.LOADING`: `set`, `what`, `reset`, `show`, `hide`, `cover`, `leave`) are linked by this page and by the game
+page, each of which has the same few lines of markup (marked TWIN), so the battle's loading screen is this one. Leaving
+one page for the other (Begin; Back to the menu) fades it in over the page (`cover`) and the next page opens with it
+already up from its first paint (`sessionStorage` `ba_ld_cont`, read by a line in each page's head; the crests kept in
+`ba_crests`): one screen going on, never a frame of anything else. A page's head also holds the screen's dark ground
+inline, so a frame drawn before the style sheets never shows its words unstyled. Opened by itself it waits a grace of
+0.3 s unseen, so a menu ready at once opens with no screen flashing up; the bar fills by the build's real steps, each weighted by the time it
+took on this browser's last load (`ba_menu_load`, else the measured defaults in `STEPW`), the land, the furnishing, the
+landmarks' models and the compiling moving it through their own shares as they go. When the first frame is drawn
+`reveal()` waits for the frames to come steadily (eight in a row within half as long again as their median, 1.4 s at
+most), keeps a screen that has shown up at least 0.5 s, then fades it off the live view with the interface in 0.4 s;
+`window.READY` is set once it has gone. Back from a battle the same. Without WebGL2 the stills are the whole menu, shown
+when the data is in; if the scene fails to build, the menu falls back to them the same way (`stillMenu` in `boot.js`,
+said in the console). `node tools/loadcheck.js` opens the menu cold and warm and fails if a still picture ever shows
+with WebGL2, the bar goes back, or the screen outstays the first frame by 2 s.
+The scene's steps are sliced so the interface keeps answering: the land, the
 street furniture and the merges give the page a frame every 40 ms (`makeLand`, `makeFurnish`, `mergeStaticSliced`),
 and before the first frame every material's program is compiled and linked, and every texture sent, a slice at a time
 (`warmUp` in `main.js`: the link waited for in its slice, since the driver links lazily and the wait otherwise came
@@ -134,7 +148,7 @@ pinned). The three hours of before (day, dusk, night) and a dawn are keys on a l
 `cycleLook`): between two keys every number and colour of the look is blended with an ease that rests at each key,
 the sun turns from the east at dawn round to the west at dusk, the moon travels over the night, and where the light
 that casts the shadows hands over between sun and moon it fades to nothing, turns and comes back, so no shadow jumps.
-The loop starts at the hour of the player's clock, whose still (`stills/home-<hour>.webp`) the page opened on. Lamps,
+The loop starts at the hour of the player's clock (the hour the no-WebGL2 menu's still, `stills/home-<hour>.webp`, shows). Lamps,
 windows and the kit's lit panes come on one by one as the light fails and go out one by one at dawn (each draws its
 moment from where it is: `fx.js` `makeLamps`, `main.js` `patchRig`, the glow points in `fx.js`), with no light added
 or taken away, so nothing is compiled as they switch. A lamp's pool on the setts and its light on the wall behind come
@@ -224,9 +238,12 @@ The site's root (`/`, the game's `index.html`) hands over to this menu at once, 
 simulation: Play and every Begin build a launch descriptor (`ui.js` `launch()`: mode `skirmish` | `coop` | `tutorial` |
 `host` | `join` | `replay`, the name, side, map or map code, computer players with level, faction and team, handicap,
 co-op mission, difficulty and ally, room name, game code, replay id, the stop it came from) and open
-`../../index.html#launch=<JSON>`. There `launch.js` checks every field again, plays the lobby's messages under a
-glass loading screen standing on the frame of the menu screen the player left (kept in `sessionStorage` `ba_launch_bg`),
-shows any refusal with the way back, and holds until the battlefield is up. Online rooms live on the game page too
+`../../index.html#launch=<JSON>`. There `launch.js` checks every field again, plays the lobby's messages under the
+menu's own loading screen (no still picture), its bar moving by the battle's steps (`BSTEPS`: the page, the room, the
+land's heights and its ground, the trees, the models counted one by one, the last touches, the other players, the
+frames settling; each weighted by its time on this browser's last battle, `ba_battle_load`, and between two counts by
+the time taken), shows any refusal with the way back on a card on the same dark ground, and holds until the
+battlefield is up and drawing steadily. Online rooms live on the game page too
 (an invite link, `#join=CODE`, opens there directly). Back to the menu and Leave Game come back here with
 `#at=<stop>`. The settings the game has too are kept in its own keys (`ba_name`, `ba_vol`, `ba_vol_ui`,
 `ba_vol_music`, `ba_music`, `ba.view`, `ba.light`, `ba.bars`, `ba_lock`); the menu's own state is `ba_menu_next`.

@@ -51,7 +51,7 @@ export function coverageMips(top, S) {
 export function fixCutoutMips(renderer) {
   const tex = SHARED.uDetA.value;
   if (!tex || (tex === done && (tex.userData.rev || 0) === doneRev) || !renderer) return;
-  const L = KIT.LAYERS, img = tex.image, S = img.width, N = Math.min(img.depth, tex.userData.layers || img.depth);
+  const L = KIT.LAYERS, img = tex.image, S = img.width, N = Math.min(img.depth, tex.userData.layers ?? img.depth);   // (layers: the slices sent and filled so far, rig.js; 0 before the first)
   const alpha = []; for (let i = 0; i < Math.min(N, L.length); i++) if (L[i].alpha) alpha.push(i);
   done = tex; doneRev = tex.userData.rev || 0;
   const t0 = performance.now();

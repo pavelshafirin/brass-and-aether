@@ -1,0 +1,45 @@
+/* The loading screen, one for the whole game (owner's notes 196 and of 1 Jan): the menu's (menu_next/a/index.html) and
+   the battle's (the game page, index.html's front door, launch.js) are the same screen, so going from one to the other
+   shows no change at all: the two crests, the title's lettering, a 2 px brass bar filling by real steps, the step named
+   under it with the percent. The two pages are separate documents, so each has the markup (a twin block of eight lines,
+   marked in both) and links this file and loading.js, which hold everything else: the look, the timings and the fades.
+   Sized in em from a size of its own that follows the window as the menu's rem does (about 16.5 px at 1920 x 1080), so it
+   is the same size on both pages whatever their own root size. Always brass, whichever side the player last chose.
+   States, on the .loading element (loading.js):
+     (none)   waits a grace of 0.3 s unseen, then fades in in 0.25 s: a page ready within the grace shows no screen at all
+     ld-now   up from the page's first paint: the page was opened from another page's loading screen (html.ld-cont, set
+              by a line in the page's head before anything is drawn), so the screen simply goes on
+     ld-in    fading in over what the page shows (0.2 s): leaving for another page
+     ld-off   fading off what it covered (0.4 s); ld-cut: gone at once (it never showed) */
+@font-face { font-family: "BA Loading Serif"; src: url(fonts/NotoSerifDisplay-Italic.ttf) format("truetype"); font-style: italic; font-display: block; }
+@font-face { font-family: "BA Loading Sans"; src: url(fonts/FiraSans-Book.otf) format("opentype"); font-weight: 400; font-display: block; }
+.loading { position: fixed; inset: 0; z-index: 900; display: flex; flex-direction: column; align-items: center; justify-content: center;
+  font-size: clamp(14px, min(0.9vw, 1.6vh), 40px); color: #ece6da;
+  background: radial-gradient(ellipse 70% 60% at 50% 46%, #17181f 0%, #0e0f14 55%, #08090c 100%);
+  opacity: 0; visibility: hidden; animation: ld-in 0.25s ease-out 0.3s both; transition: opacity 0.4s ease-in-out, visibility 0s linear 0.4s; }
+/* (the pages' heads hide the screen's words until this file has come: a frame drawn before it shows the dark ground only) */
+.loading > * { visibility: inherit; }
+@keyframes ld-in { from { opacity: 0; visibility: visible; } to { opacity: 1; visibility: visible; } }
+html.ld-cont .loading, .loading.ld-now { animation: none; opacity: 1; visibility: visible; transition: none; }
+.loading.ld-in { animation: none; opacity: 1; visibility: visible; transition: opacity 0.2s ease-out, visibility 0s; }
+html.ld-cont .loading.ld-off, .loading.ld-off { animation: none; opacity: 0; visibility: hidden; pointer-events: none; transition: opacity 0.4s ease-in-out, visibility 0s linear 0.4s; }
+html.ld-cont .loading.ld-cut, .loading.ld-cut { animation: none; opacity: 0; visibility: hidden; pointer-events: none; transition: none; }
+.ld-crests { display: flex; align-items: center; gap: 1.6em; margin-bottom: 1.9em; opacity: 0; transition: opacity 0.3s; }
+.ld-crests.on { opacity: 1; }
+.ld-crests span { display: block; width: 3.6em; height: 3.6em; filter: drop-shadow(0 0.15em 0.6em rgba(0, 0, 0, 0.6)); }
+.ld-crests svg { display: block; width: 100%; height: 100%; }
+.ld-crests i { display: block; width: 5.5em; height: 1px; background: linear-gradient(90deg, rgba(232, 180, 106, 0), rgba(232, 180, 106, 0.55), rgba(232, 180, 106, 0)); }
+.ld-title { margin: 0; padding: 0; border: 0; font: italic 400 4em/1 "BA Loading Serif", Georgia, serif; letter-spacing: 0.01em; white-space: nowrap; color: #ece6da; text-shadow: 0 2px 24px rgba(0, 0, 0, 0.7); }
+.ld-title i { color: #e8b46a; }
+.loading .bootbar { width: 22em; height: 2px; margin-top: 2.4em; background: rgba(236, 230, 218, 0.1); overflow: hidden; }
+.loading .bootbar i { display: block; height: 100%; width: 0; background: #e8b46a; box-shadow: 0 0 8px rgba(232, 180, 106, 0.55); transition: width 0.3s linear; }
+/* (a new load on the same screen: the bar back to its start at once, not drawn running backwards) */
+.loading .bootbar.ld-reset i { transition: none; }
+.ld-stage { display: flex; justify-content: space-between; gap: 1em; width: 22em; margin: 0.7em 0 0; font: 400 0.78em/1.2 "BA Loading Sans", system-ui, sans-serif; letter-spacing: 0.12em;
+  text-transform: uppercase; color: rgba(236, 230, 218, 0.66); font-variant-numeric: tabular-nums; }
+.ld-stage b { font-weight: 400; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; } .ld-stage span { color: rgba(232, 180, 106, 0.85); }
+/* (what is being loaded, under the step: the battle's kind and place, whom an online game still waits for; set apart
+   from the column so the column never moves when it comes or goes) */
+.ld-what { position: absolute; top: calc(50% + 7.2em); left: 0; right: 0; margin: 0; text-align: center; font: italic 400 1.15em/1.3 "BA Loading Serif", Georgia, serif; color: rgba(236, 230, 218, 0.55); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; padding: 0 2em; }
+.ld-what:empty { display: none; }
+@media (prefers-reduced-motion: reduce) { .loading { animation-duration: 0.01s; } .ld-crests { transition: none; } .loading .bootbar i { transition: none; } }

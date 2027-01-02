@@ -8,6 +8,7 @@
 //   SD.faces(K, FG, lod, kind)                          the face variants (shells over the face, shared layers)
 //   meta.variants = SD.variants(kind)
 //   SD.kepi(K, FG, lod) / SD.helmet(K, FG, lod, o)     hats; SD.headRing(FG, y) the head's section for one's own
+//   boots: SD.figure puts them on (SF.skin draws them after the skin, LOD 0; { boots: false } in its options leaves them off)
 //
 // Every place is the base's at rest (tiles, the 0.61 figure, facing +z): the same for every kind, whatever its
 // preset, so the heights below hold for all of them. spec (colours [r, g, b] 0..255, 'team' for the owner's colour):
@@ -418,6 +419,102 @@ export function helmet(K, FG, lod, o = {}) {
 export function eyeAt(FG) { return SF.headMap(FG)(SF.headSurface(FG, LM.eyeL.c)); }
 function eyeY(FG) { const c = SF.slice(FG, EY, (q) => q[2] > 0.025); return c.reduce((a, { p }) => a + p[1], 0) / c.length; }
 
+// ---- boots (fig22). The base's foot is bare: its forefoot a slab about a hundredth of a tile thick over modelled toes,
+// some thirty corners a foot, so painted dark it read as a bare dark foot, and raising its corners into a toe box only
+// made a lumpy one. So each foot wears a boot of its own: a closed form (a last with a flat sole, a toe box, an instep
+// and a heel, joined smoothly to a short shaft round the ankle) laid over the skin's foot, its top just over the painted
+// edge of the gaiter or the boot's leg, moved by the same bones as the skin under it (each corner takes the blended
+// weights of the skin's nearest corners), and the skin's foot drawn in a little under it so no corner of it comes out
+// in any pose. All in base space at rest (both feet by |x|, +x the left), carried to the fitted figure by the affine
+// map that best carries the skin's own foot there.
+const SOLE = (z) => -0.017 + clamp((z + 0.015) / 0.07) * 0.017;          // (the sole line: the base's heel sits lower)
+const BOOT_TOP = Y.boot + 0.004;
+function bootSdf(x, y, z) {
+  const ys = SOLE(z);
+  // the foot: a rounded box (a superellipsoid) from the heel to the toe, fuller across the ball, lower toward the toe
+  const u = clamp((z + 0.03) / 0.1), cx = 0.036 + 0.006 * sm(u * 1.6), hw = 0.0135 + 0.0055 * Math.sin(Math.PI * Math.min(1, u * 1.15)) ** 0.7;
+  const top = ys + 0.046 - 0.028 * sm((z - 0.0) / 0.06), cy = (ys + top) / 2, hh = (top - ys) / 2;
+  const fz = (z - 0.019) / 0.049, fx = (x - cx) / hw, fy = (y - cy) / hh;
+  const foot = (Math.pow(Math.abs(fx), 2.6) + Math.pow(Math.abs(fy), 3) + Math.pow(Math.abs(fz), 2.4)) ** (1 / 2.6) - 1;
+  // the shaft: round the ankle, from the heel up to its top
+  const shaft = Math.max(Math.hypot((x - 0.034) / 0.0168, (z + 0.0085) / 0.0175) - 1, (y - BOOT_TOP) / 0.016, (ys - y) / 0.02);
+  const k = 0.35, h = clamp(0.5 + 0.5 * (shaft - foot) / k);
+  const d = shaft * (1 - h) + foot * h - k * h * (1 - h);                   // (a smooth union: the instep runs into the shaft)
+  return Math.max(d, (ys - 0.0015 - y) / 0.02, (y - BOOT_TOP) / 0.016);
+}
+// the skin's foot drawn in under the boot: toward the boot's middle below its top, fading out above it
+export function footUnder(p, wf, lod = 0) {
+  if (lod > 0) return null;
+  const ax = Math.abs(p[0]), s = Math.sign(p[0]) || 1, k = 0.82 + 0.18 * sm((p[1] - (BOOT_TOP - 0.008)) / 0.008);
+  if (k >= 0.999 || (wf <= 0.02 && p[1] > BOOT_TOP)) return null;
+  const ys = SOLE(p[2]) + 0.012, cx = 0.038;
+  return [s * (cx + (ax - cx) * k), p[1] < ys ? p[1] + (ys - p[1]) * (1 - k) * 0.5 : ys + (p[1] - ys) * k, p[2]];
+}
+// the boot's corners: a sphere about the boot's middle, each ray out to where the form's field crosses 0
+function bootGeo(THREE, cols, rows) {
+  const C = [0.0375, 0.016, 0.008], pos = [], idx = [];
+  for (let j = 0; j <= rows; j++) for (let i = 0; i <= cols; i++) {
+    const ph = -Math.PI / 2 + Math.PI * j / rows, th = 2 * Math.PI * i / cols, d = [Math.cos(ph) * Math.sin(th), Math.sin(ph), Math.cos(ph) * Math.cos(th)];
+    // (the rays laid closer toward the front and the sole, where the toe's form is)
+    let a = 0, b = 0.13; for (let it = 0; it < 30; it++) { const m = (a + b) / 2; if (bootSdf(C[0] + d[0] * m, C[1] + d[1] * m, C[2] + d[2] * m) < 0) a = m; else b = m; }
+    pos.push(C[0] + d[0] * a, C[1] + d[1] * a, C[2] + d[2] * a);
+  }
+  // (faces on the top's cap, inside the leg, are left out: no one sees them)
+  const cap = (v) => pos[v * 3 + 1] > BOOT_TOP - 0.0008, tri = (a, b, c) => { if (!(cap(a) && cap(b) && cap(c))) idx.push(a, b, c); };
+  for (let j = 0; j < rows; j++) for (let i = 0; i < cols; i++) { const q = j * (cols + 1) + i, r = q + cols + 1; tri(q, r, q + 1); tri(q + 1, r, r + 1); }
+  const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setIndex(idx);
+  return g;
+}
+// the affine map (least squares) that carries the skin's foot at rest from base space to the figure's model space
+function footMap(m, side) {
+  const A = Array.from({ length: 4 }, () => Array(4).fill(0)), Bm = Array.from({ length: 4 }, () => Array(3).fill(0));
+  for (let i = 0; i < m.p0.length / 3; i++) {
+    const p = [m.p0[i * 3], m.p0[i * 3 + 1], m.p0[i * 3 + 2], 1]; if (p[1] > BOOT_TOP + 0.012 || p[0] * side <= 0.012) continue;
+    for (let r = 0; r < 4; r++) { for (let c = 0; c < 4; c++) A[r][c] += p[r] * p[c]; for (let c = 0; c < 3; c++) Bm[r][c] += p[r] * m.position[i * 3 + c]; }
+  }
+  // (solve A X = B by Gauss-Jordan; X is 4 x 3)
+  for (let c = 0; c < 4; c++) { let pv = c; for (let r = c + 1; r < 4; r++) if (Math.abs(A[r][c]) > Math.abs(A[pv][c])) pv = r; [A[c], A[pv]] = [A[pv], A[c]]; [Bm[c], Bm[pv]] = [Bm[pv], Bm[c]];
+    const f = A[c][c]; for (let k = 0; k < 4; k++) A[c][k] /= f; for (let k = 0; k < 3; k++) Bm[c][k] /= f;
+    for (let r = 0; r < 4; r++) if (r !== c) { const g = A[r][c]; for (let k = 0; k < 4; k++) A[r][k] -= g * A[c][k]; for (let k = 0; k < 3; k++) Bm[r][k] -= g * Bm[c][k]; } }
+  return (p) => [0, 1, 2].map((c) => p[0] * Bm[0][c] + p[1] * Bm[1][c] + p[2] * Bm[2][c] + Bm[3][c]);
+}
+export function boots(K, FG, lod, o = {}) {
+  const THREE = K.THREE, m = FG.lods[Math.min(2, Math.max(0, lod))], M = K.M;
+  // (LOD 0 only: at the game camera a foot is a few pixels and the infantry's LOD 1 budget, 1,000, has no room for them)
+  if (lod >= 1) return;
+  const col = o.col || COL.boot, hex = (c) => (c[0] << 16) | (c[1] << 8) | c[2];
+  const upper = o.outline ? M.custom({ name: 'outline', color: 0x050505, rough: 1 }) : M.custom({ name: 'boot.leather', color: hex(col), rough: 0.42, layer: 'mottle', bump: 0.6, grime: 0.6, ao: 0.6, noRim: true });
+  const sole = o.outline ? upper : M.custom({ name: 'boot.sole', color: 0x3c2c20, rough: 0.9, grime: 1, ao: 0.6, noRim: true });
+  const base = bootGeo(THREE, 9, 7), P = base.attributes.position;
+  for (const side of [1, -1]) {
+    const map = footMap(m, side), cand = [];
+    for (let i = 0; i < m.p0.length / 3; i++) if (m.p0[i * 3 + 1] < BOOT_TOP + 0.02 && m.p0[i * 3] * side > 0.012) cand.push(i);
+    const pos = [], jn = [], wt = [], soleTri = [], upTri = [];
+    for (let v = 0; v < P.count; v++) {
+      const q = [P.getX(v) * side, P.getY(v), P.getZ(v)];
+      pos.push(...map(q));
+      // the weights: the skin's four nearest corners' (at rest, base space), blended by inverse square distance
+      const nr = cand.map((i) => [i, (m.p0[i * 3] - q[0]) ** 2 + (m.p0[i * 3 + 1] - q[1]) ** 2 + (m.p0[i * 3 + 2] - q[2]) ** 2]).sort((a, b) => a[1] - b[1]).slice(0, 4);
+      const acc = new Map();
+      for (const [i, d2] of nr) { const w0 = 1 / (d2 + 1e-7); for (let k = 0; k < 4; k++) { const w = m.weights[i * 4 + k]; if (w > 0) acc.set(m.joints[i * 4 + k], (acc.get(m.joints[i * 4 + k]) || 0) + w * w0); } }
+      const top = [...acc].sort((a, b) => b[1] - a[1]).slice(0, 4), tot = top.reduce((t, x) => t + x[1], 0);
+      for (let k = 0; k < 4; k++) { jn.push(top[k] ? top[k][0] : 0); wt.push(top[k] ? top[k][1] / tot : 0); }
+    }
+    const I = base.index.array;
+    for (let t = 0; t < I.length; t += 3) {
+      // (the sole: faces whose corners all lie on the sole line or just over it, a darker, rougher welt and sole)
+      const low = [0, 1, 2].every((k) => { const v = I[t + k]; return P.getY(v) - SOLE(P.getZ(v)) < 0.0045; });
+      const tri = side < 0 ? [I[t], I[t + 1], I[t + 2]] : [I[t], I[t + 2], I[t + 1]];
+      (low ? soleTri : upTri).push(...tri);
+    }
+    for (const [ix, mat] of [[upTri, upper], [soleTri, sole]]) {
+      if (!ix.length) continue;
+      const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setIndex(ix); g.computeVertexNormals();
+      K.skin(g, mat, { names: m.bones, index: Uint8Array.from(jn), weight: Float32Array.from(wt) }, { label: 'boots' });
+    }
+  }
+}
+
 // ---- the heroic figure of a kind in its dress (DESIGN.md L2): at the game camera bulk is legibility, so each figure
 // covers at least the area the older built-up models did: the rig's preset with shoulders 1.05 and the stance 1.12
 // wide (humanoid.js `stance`), the head 1.22 times on it (and 1.3 times the base's, the hats fitted to it), legs
@@ -428,13 +525,17 @@ export function figure(kind, DR, o = {}) {
     preset: Object.assign({ preset: kind, h: H0.h * 1.04, head: H0.head * 1.22, leg: H0.leg * 0.95, shoulder: (H0.shoulder || 1) * 1.08, stance: 1.15 }, o.preset || {}),
     girth: Object.assign({ uarm_L: 1.4, uarm_R: 1.4, farm_L: 1.34, farm_R: 1.34, thigh_L: 1.38, thigh_R: 1.38, shin_L: 1.34, shin_R: 1.34, pelvis: 1.18, spine: 1.24, chest: 1.2, neck: 1.2 }, o.girth || {}),
     scale: { head: { s: 1.3 }, hand_L: { s: 1.2 }, hand_R: { s: 1.2 }, foot_L: { a: 1.15, c: 1.2, t: [0, 0.004, 0] }, foot_R: { a: 1.15, c: 1.2, t: [0, 0.004, 0] }, toe_L: { c: 1.2, t: [0, 0.004, 0.006] }, toe_R: { c: 1.2, t: [0, 0.004, 0.006] } },
-    swell: DR.swell, fist: 1, cloth: DR.cloth, build: o.build,
+    swell: DR.swell, fist: 1, cloth: DR.cloth, build: o.build, morph: o.boots === false ? null : footUnder,
     fey: o.fey, sculpt: o.sculpt, headRes: o.headRes,          // [concord6] a face's own modelling (the Surgeon's)
     // [faces8] a designed head (face.js, the dress's `head`): its form, its hair's mass, its mesh
     face: DR.spec.head || undefined, hair: DR.spec.head ? DR.spec.head.hair : undefined,
     facePage: DR.spec.head ? DR.spec.head.page : o.facePage,                                        // the face on a page of its own at LOD 0 (skin_figure.js FACE PAGE)
   });
   SF.FIGURES.set(kind, { FG, DR });
+  // (the boots go on with the skin: SF.skin calls each of FG.addOns after it)
+  if (o.boots !== false) { FG.addOns = [(K, F, lod, so) => boots(K, F, lod, { col: DR.spec.boots, outline: so.outline })];
+    // (the skin's foot inside the boot, below its top by a little more than the skin's own corners lie apart there)
+    FG.hidden = (p) => p[1] < BOOT_TOP - 0.006 && Math.abs(p[0]) > 0.01; }
   return FG;
 }
 // L1's flat black: every material the build asks for from here on

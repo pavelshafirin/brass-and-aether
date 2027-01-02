@@ -2,6 +2,9 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
+<!-- (dark from the very first frame, whichever door: the browser's own canvas too, before any style has come) -->
+<meta name="color-scheme" content="dark">
+<style>html { background: #0c0d12; }</style>
 <script>
 // The front door. The game's home is the new menu (menu_next/a/): this page opened with nothing to do hands over to it
 // before anything else loads. It is the game page when the menu sends a battle to start (#launch=, launch.js) or a
@@ -16,14 +19,45 @@
   document.documentElement.classList.add("front-" + F.door);
   // (?cursorinfo here is kept for the game page, which the menu opens without this address: the pointer's readout, game.js PTR)
   var ci = /[?&]cursorinfo(?:=([01]))?\b/.exec(q); if (ci) try { localStorage.setItem("ba_cursorinfo", ci[1] === "0" ? "0" : "1"); } catch (e) { }
-  if (F.door === "away") location.replace("menu_next/a/");
+  if (F.door === "away") { location.replace("menu_next/a/"); return; }
 })();
 </script>
+<!-- (the front door's first frame: only the dark page and the loading screen, whatever of the old lobby and the game's
+     screens is in the page, before any other style has come) -->
+<style>html.front-launch, html.front-join, html.front-away { background: #0c0d12; } html.front-away body { visibility: hidden; }
+html.front-launch:not(.ld-play) body > :not(.loading):not(#launch), html.front-join:not(.ld-play) body > :not(.loading):not(#launch) { visibility: hidden; }</style>
+<!-- (the loading screen's first frame, should one be drawn before loading.css has come: the dark ground only, never
+     its words unstyled. TWIN: the same line is in both pages' heads) -->
+<style>html { background: #0c0d12; } .loading { position: fixed; inset: 0; z-index: 900; background: radial-gradient(ellipse 70% 60% at 50% 46%, #17181f 0%, #0e0f14 55%, #08090c 100%); opacity: 0; } html.ld-cont .loading { opacity: 1; } .loading > * { visibility: hidden; }</style>
+<!-- (opened from the other page's loading screen (Begin, Back to the menu): the screen is up from this page's first
+     frame, whole, with its style and crests as the page before kept them (loading.js), since Firefox may draw a first
+     frame before the style sheets have come. TWIN: the same script is in both pages' heads) -->
+<script>(function () { try { var S = sessionStorage, c = JSON.parse(S.getItem("ba_ld_cont") || "null"); S.removeItem("ba_ld_cont");
+  if (!c || !(Date.now() - c.t < 15000) || (window.BA_FRONT && BA_FRONT.door === "old")) return;
+  document.documentElement.classList.add("ld-cont"); window.LD_CONT = c;
+  var css = S.getItem("ba_ld_css") || "", k = JSON.parse(S.getItem("ba_crests") || "null");
+  // (the crests and the words put in as the parser makes their places, before anything is drawn)
+  var ok = Array.isArray(k) && k.length === 2 && k.every(function (x) { return typeof x === "string" && /^<svg[\s>]/.test(x); });
+  var mo = new MutationObserver(function () { var w = document.querySelector(".loading .ld-what"); if (!w) return; mo.disconnect();
+    var s = document.querySelectorAll(".ld-crests [data-crest]"), b = document.querySelector(".ld-stage b");
+    if (ok && s.length === 2) { s[0].innerHTML = k[0]; s[1].innerHTML = k[1]; s[0].parentNode.style.transition = "none"; s[0].parentNode.classList.add("on"); }
+    if (b && typeof c.label === "string" && c.label) b.textContent = c.label.slice(0, 80); if (typeof c.what === "string") w.textContent = c.what.slice(0, 120); });
+  mo.observe(document.documentElement, { childList: true, subtree: true });
+  if (css) { var st = document.createElement("style"); st.textContent = css; document.head.appendChild(st); } } catch (e) { } })();</script>
+<link rel="stylesheet" href="menu_next/a/loading.css">
+<link rel="preload" href="menu_next/a/fonts/FiraSans-Book.otf" as="font" type="font/otf" crossorigin>
+<link rel="preload" href="menu_next/a/fonts/NotoSerifDisplay-Italic.ttf" as="font" type="font/ttf" crossorigin>
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Brass &amp; Aether</title>
 <link rel="icon" type="image/svg+xml" href="favicon.svg">
 <link rel="preconnect" href="https://fonts.googleapis.com">
-<link href="https://fonts.googleapis.com/css2?family=Cinzel:wght@500;700;900&family=IM+Fell+English:ital@0;1&family=Alegreya+Sans:wght@400;500;700;800&display=swap" rel="stylesheet">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<!-- The web faces of the game's own screens, not waited for: loaded as a style sheet once they come (a stylesheet link
+     held the first paint, the loading screen included, until Google answered, and an offline player waited out the
+     timeout). Meanwhile, and without them, the text is set in each stack's fallback (style.css: Georgia, serif); the
+     loading screen's own faces are local and preloaded above. -->
+<link rel="preload" as="style" href="https://fonts.googleapis.com/css2?family=Cinzel:wght@500;700;900&family=IM+Fell+English:ital@0;1&family=Alegreya+Sans:wght@400;500;700;800&display=swap" onload="this.onload=null;this.rel='stylesheet'">
+<noscript><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Cinzel:wght@500;700;900&family=IM+Fell+English:ital@0;1&family=Alegreya+Sans:wght@400;500;700;800&display=swap"></noscript>
 <link rel="stylesheet" href="style.css">
 <style>
 /* Title screen: a 2.39:1 cinematic frame between black letterbox bars; the menu rides over the frame's dark left side
@@ -275,6 +309,16 @@ html.menu-ready #cine .menu { opacity: 1; }
 </head>
 <body>
 <!-- ============ FRONT DOOR: loading, refusals and online rooms for games sent by the new menu (launch.js) ============ -->
+<!-- The loading screen: the menu's own (loading.css, loading.js). TWIN: menu_next/a/index.html has the same block. -->
+<div class="loading">
+  <div class="ld-crests" aria-hidden="true"><span data-crest="concord"></span><i></i><span data-crest="court"></span></div>
+  <h1 class="ld-title">Brass <i>&amp;</i> Aether</h1>
+  <div class="bootbar" role="progressbar" aria-label="Loading" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><i></i></div>
+  <p class="ld-stage"><b>Opening the field</b><span>0%</span></p>
+  <p class="ld-what"></p>
+</div>
+<script>if (BA_FRONT.door === "old") document.currentScript.previousElementSibling.remove();</script>
+<script src="menu_next/a/loading.js"></script>
 <div id="launch" aria-live="polite"></div>
 
 <!-- ============ LOBBY ============ -->
